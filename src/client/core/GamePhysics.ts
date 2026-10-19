@@ -132,6 +132,23 @@ export function regenerateObjectPhysics(this: Game, objectMesh: THREE.Object3D) 
 				}
 			}
 		});
+	} else if (objectMesh.userData.mapObjectType === "road_track") {
+		if (objectMesh.geometry) {
+			const positions = objectMesh.geometry.getAttribute("position");
+			if (positions && positions.count > 0) {
+				const vertices = new Float32Array(positions.count * 3);
+				for (let i = 0; i < positions.count; i++) {
+					vertices.set([positions.getX(i), positions.getY(i), positions.getZ(i)], i * 3);
+				}
+				const indices = objectMesh.geometry.index
+					? new Uint32Array(objectMesh.geometry.index.array)
+					: Uint32Array.from({ length: positions.count }, (_, i) => i);
+				colDesc = RAPIER.ColliderDesc.trimesh(vertices, indices);
+				colDesc.setFriction(1.3);
+				colDesc.setRestitution(0.05);
+				this.world.createCollider(colDesc, rigidBody);
+			}
+		}
 	} else {
 		colDesc = RAPIER.ColliderDesc.cuboid(dims.x / 2, dims.y / 2, dims.z / 2);
 		this.world.createCollider(colDesc, rigidBody);

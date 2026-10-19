@@ -10,6 +10,8 @@ import { PlayerConfigPanel } from "./PlayerConfigPanel";
 import { GunItem } from "../items/GunItem";
 import { WEAPONS_CONFIG } from "../items/WeaponSettings";
 import { MapShapeEditor } from "./MapShapeEditor";
+import { RoadTrackEditor } from "../roads/RoadTrackEditor";
+import { RoadTrackObject } from "../roads/RoadTrackObject";
 import { AdvancedWeaponConfigPanel } from "./AdvancedWeaponConfigPanel";
 import { getActiveFarmingGroups } from "./GameHUD";
 import { MOTORBIKE_SIZE, normalizeMotorbikeSettings } from "../vehicles/MotorbikeSettings";
@@ -130,6 +132,8 @@ export class ConstructionMenu {
         this.isVisible = false;
         this.skyboxAssetPromise = null;
         this.mapShapeEditor = new MapShapeEditor(this.game, this);
+        this.roadTrackEditor = new RoadTrackEditor(this.game, this);
+        if (this.game) this.game.roadTrackEditor = this.roadTrackEditor;
 
         // Systems
         this.logicSystem = new LogicSystem(this.game);
@@ -4566,6 +4570,129 @@ export class ConstructionMenu {
             section.appendChild(grid);
             container.appendChild(section);
         });
+
+        // Section: Calles o Pistas (Objeto especial con "Crear nuevo" y editor dedicado)
+        const roadSection = document.createElement("details");
+        roadSection.open = true;
+        roadSection.style.cssText = `
+            background: #2a2a2a;
+            border: 1px solid #444;
+            border-radius: 8px;
+            padding: 10px;
+        `;
+
+        const roadSummary = document.createElement("summary");
+        roadSummary.textContent = "Calles o Pistas";
+        roadSummary.style.cssText = `
+            cursor: pointer;
+            color: #fff;
+            font-weight: bold;
+            user-select: none;
+            padding-bottom: 8px;
+        `;
+        roadSection.appendChild(roadSummary);
+
+        const roadContainer = document.createElement("div");
+        roadContainer.style.cssText = "display: flex; flex-direction: column; gap: 8px;";
+
+        const roadCard = document.createElement("div");
+        roadCard.style.cssText = `
+            background: rgba(18, 22, 31, 0.85);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            border-radius: 8px;
+            padding: 12px 14px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        `;
+        roadCard.onmouseenter = () => {
+            roadCard.style.background = "rgba(30, 41, 59, 0.9)";
+            roadCard.style.borderColor = "#00f0ff";
+        };
+        roadCard.onmouseleave = () => {
+            roadCard.style.background = "rgba(18, 22, 31, 0.85)";
+            roadCard.style.borderColor = "rgba(255, 255, 255, 0.15)";
+        };
+
+        const roadInfo = document.createElement("div");
+        roadInfo.style.cssText = "display: flex; align-items: center; gap: 12px;";
+        roadInfo.innerHTML = `
+            <span style="font-size: 26px; line-height: 1;">🛣️</span>
+            <div style="display: flex; flex-direction: column; gap: 2px;">
+                <span style="font-size: 13px; font-weight: bold; color: #fff;">Calles y Pistas 3D</span>
+                <span style="font-size: 11px; color: #94a3b8;">Trazados, circuitos de carreras y carreteras con texturas</span>
+            </div>
+        `;
+
+        const btnCreateNew = document.createElement("button");
+        btnCreateNew.innerHTML = "+ Crear nuevo";
+        btnCreateNew.style.cssText = `
+            background: linear-gradient(135deg, #0284c7, #00f0ff);
+            border: none;
+            color: #000;
+            font-weight: 700;
+            font-size: 11.5px;
+            padding: 7px 14px;
+            border-radius: 6px;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: all 0.15s;
+            box-shadow: 0 2px 8px rgba(0, 240, 255, 0.3);
+        `;
+        btnCreateNew.onclick = (e) => {
+            e.stopPropagation();
+            this.createNewRoadTrack();
+        };
+
+        roadCard.onclick = () => {
+            this.createNewRoadTrack();
+        };
+
+        roadCard.appendChild(roadInfo);
+        roadCard.appendChild(btnCreateNew);
+        roadContainer.appendChild(roadCard);
+        roadSection.appendChild(roadContainer);
+        container.appendChild(roadSection);
+    }
+
+    createNewRoadTrack() {
+        const existingCount = (this.game.editableMapObjects || []).filter(o => o.userData?.mapObjectType === "road_track").length;
+        const trackName = `Pista ${existingCount + 1}`;
+        const road = new RoadTrackObject({ name: trackName }, this.game);
+
+        this.game.sceneManager.scene.add(road);
+        if (!this.game.editableMapObjects) this.game.editableMapObjects = [];
+        this.game.editableMapObjects.push(road);
+
+        if (this.game.editorHierarchy) {
+            this.game.editorHierarchy.addNode({
+                id: road.userData.uuid,
+                name: trackName,
+                type: "road_track",
+                parentId: null,
+                order: this.game.editorHierarchy.getChildren(null).length,
+                isGroup: false,
+                customName: trackName
+            });
+        }
+
+        if (this.game.editorExplorer) {
+            this.game.editorExplorer.renderTree();
+        }
+        this.refreshLogicList();
+
+        // Select the new road in inspector & open panel
+        if (this.game.objectInspector) {
+            this.game.objectInspector.show(road);
+        }
+
+        // Open RoadTrackEditor
+        if (this.roadTrackEditor) {
+            this.roadTrackEditor.open(road);
+        }
     }
 
     renderLibraryPanel(container) {
@@ -7359,6 +7486,8 @@ export class ConstructionMenu {
                 type = "movement_object";
             } else if (obj.userData.mapObjectType === "damage_controller" || (obj.userData.logicProperties && obj.userData.logicProperties.enableDamage === true)) {
                 type = "damage_controller";
+            } else if (obj.userData.mapObjectType === "road_track") {
+                type = "road_track";
             } else {
                 // Fallback to base type if it has some other unknown logic
                 type = obj.userData.mapObjectType || "Desconocido";

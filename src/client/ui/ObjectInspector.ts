@@ -1212,6 +1212,7 @@ export class ObjectInspector {
 
         const isEnv = object.userData.mapObjectType?.startsWith("environment_");
         const isGroupPivot = !!object.userData.isEditorGroupPivot;
+        const isRoadTrack = !isEnv && object.userData.mapObjectType === "road_track";
         
         if (isEnv) {
             if (this.positionSection) this.positionSection.style.display = "none";
@@ -1232,6 +1233,7 @@ export class ObjectInspector {
             if (this.preferenceSection) this.preferenceSection.style.display = "none";
             if (this.identificationSection) this.identificationSection.style.display = "block";
             if (this.actionsSection) this.actionsSection.style.display = "block";
+            if (isRoadTrack && this.dimensionsSection) this.dimensionsSection.style.display = "none";
         } else {
             if (this.positionSection) this.positionSection.style.display = "block";
             if (this.rotationSection) this.rotationSection.style.display = "block";
@@ -1240,6 +1242,7 @@ export class ObjectInspector {
             if (this.preferenceSection) this.preferenceSection.style.display = "block";
             if (this.identificationSection) this.identificationSection.style.display = "block";
             if (this.actionsSection) this.actionsSection.style.display = "block";
+            if (isRoadTrack && this.dimensionsSection) this.dimensionsSection.style.display = "none";
         }
 
         // Populate Data
@@ -1377,6 +1380,27 @@ export class ObjectInspector {
             if (this.rowTubeBends) this.rowTubeBends.style.display = "none";
         }
 
+        if (isRoadTrack) {
+            if (!this.roadTrackSection) {
+                this.roadTrackSection = document.createElement("div");
+                this.roadTrackSection.style.cssText = `
+                    margin-top: 10px;
+                    padding: 12px;
+                    background: rgba(18, 22, 31, 0.75);
+                    border: 1px solid rgba(0, 240, 255, 0.25);
+                    border-radius: 8px;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 8px;
+                `;
+                this.content.appendChild(this.roadTrackSection);
+            }
+            this.roadTrackSection.style.display = "flex";
+            this.renderRoadTrackInspector(object);
+        } else {
+            if (this.roadTrackSection) this.roadTrackSection.style.display = "none";
+        }
+
         // Disable Game Input - REMOVED to allow movement
         // if (this.game.inputManager) this.game.inputManager.enabled = false
         if (this.game?.updateEditorInteractionMode) {
@@ -1394,6 +1418,55 @@ export class ObjectInspector {
         } else {
             this.game?.logicCameraSystem?.closeCameraPreview?.()
         }
+    }
+
+    renderRoadTrackInspector(object) {
+        if (!this.roadTrackSection) return;
+        this.roadTrackSection.innerHTML = "";
+
+        const title = document.createElement("div");
+        title.innerHTML = `<span style="font-size:16px;">🛣️</span> <b style="color:#00f0ff; font-size:13px;">Carretera / Pista 3D</b>`;
+        this.roadTrackSection.appendChild(title);
+
+        const settings = object.userData.roadSettings || object.userData.logicProperties || {};
+        const pts = settings.points || [];
+        const width = settings.width || 12;
+        const closed = settings.closed ? "Bucle cerrado" : "Carretera abierta";
+
+        const stats = document.createElement("div");
+        stats.style.cssText = "font-size: 11.5px; color: #cbd5e1; display: flex; flex-direction: column; gap: 4px;";
+        stats.innerHTML = `
+            <div>• <b>Ancho:</b> ${width} m</div>
+            <div>• <b>Puntos de control:</b> ${pts.length}</div>
+            <div>• <b>Modo:</b> ${closed}</div>
+        `;
+        this.roadTrackSection.appendChild(stats);
+
+        const btnEditWithPanel = document.createElement("button");
+        btnEditWithPanel.innerHTML = "🛣️ Editar con panel";
+        btnEditWithPanel.style.cssText = `
+            width: 100%;
+            background: linear-gradient(135deg, #0284c7, #00f0ff);
+            color: #000;
+            border: none;
+            font-weight: 700;
+            padding: 9px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 12px;
+            box-shadow: 0 2px 10px rgba(0, 240, 255, 0.25);
+            transition: all 0.15s;
+            margin-top: 4px;
+        `;
+        btnEditWithPanel.onmouseenter = () => btnEditWithPanel.style.filter = "brightness(1.1)";
+        btnEditWithPanel.onmouseleave = () => btnEditWithPanel.style.filter = "brightness(1.0)";
+        btnEditWithPanel.onclick = () => {
+            const editor = this.game.roadTrackEditor || this.game.constructionMenu?.roadTrackEditor;
+            if (editor) {
+                editor.open(object);
+            }
+        };
+        this.roadTrackSection.appendChild(btnEditWithPanel);
     }
 
     hide() {
@@ -1897,6 +1970,9 @@ export class ObjectInspector {
             return;
         }
         this.selectedObject.position[axis] = value
+        if (this.selectedObject.userData?.rigidBody) {
+            this.selectedObject.userData.rigidBody.setTranslation(this.selectedObject.position, true);
+        }
         this.transformGizmo.update()
         this.refreshPhysicsAndVisuals()
     }
@@ -1927,6 +2003,9 @@ export class ObjectInspector {
             return;
         }
         this.selectedObject.position[axis] += amount
+        if (this.selectedObject.userData?.rigidBody) {
+            this.selectedObject.userData.rigidBody.setTranslation(this.selectedObject.position, true);
+        }
         // Update input
         if (axis === 'x') this.inputPosX.input.value = this.selectedObject.position.x.toFixed(2)
         if (axis === 'y') this.inputPosY.input.value = this.selectedObject.position.y.toFixed(2)
@@ -1978,6 +2057,9 @@ export class ObjectInspector {
         // Convert to radians
         const radians = valueDegrees * (Math.PI / 180)
         this.selectedObject.rotation[axis] = radians
+        if (this.selectedObject.userData?.rigidBody) {
+            this.selectedObject.userData.rigidBody.setRotation(this.selectedObject.quaternion, true);
+        }
         this.transformGizmo.update()
         this.refreshPhysicsAndVisuals()
     }
@@ -2004,6 +2086,9 @@ export class ObjectInspector {
         }
         // Add degrees, handle wrapping logic if we want, or just let Three.js handle > 360
         this.selectedObject.rotation[axis] += amountDegrees * (Math.PI / 180)
+        if (this.selectedObject.userData?.rigidBody) {
+            this.selectedObject.userData.rigidBody.setRotation(this.selectedObject.quaternion, true);
+        }
 
         // Update inputs (Convert back to degrees)
         const deg = this.selectedObject.rotation[axis] * (180 / Math.PI)
@@ -2418,7 +2503,14 @@ export class ObjectInspector {
         this.selectedObject.userData.color = colorNum
         this.selectedObject.fuelZoneVisual?.update(0, [])
 
-        if (this.selectedObject.material) {
+        if (this.selectedObject.userData.mapObjectType === "road_track") {
+            if (this.selectedObject.roadSettings) {
+                this.selectedObject.roadSettings.asphaltColor = hex;
+            }
+            if (typeof this.selectedObject.refreshTexture === "function") {
+                this.selectedObject.refreshTexture();
+            }
+        } else if (this.selectedObject.material) {
             this.selectedObject.material.color.set(hex)
         }
         // If Group (Stairs, Spiked Floor)
@@ -2492,6 +2584,16 @@ export class ObjectInspector {
         this.selectedObject.userData.texturePath = pathOrDataUrl
         this.selectedObject.userData.textureAssetId = assetId
         this.selectedObject.userData.textureSettings = normalizeTextureSettings(this.selectedObject.userData.textureSettings)
+
+        if (this.selectedObject.userData.mapObjectType === "road_track") {
+            if (typeof this.selectedObject.setCustomTexture === "function") {
+                this.selectedObject.setCustomTexture(pathOrDataUrl, assetId, this.selectedObject.userData.textureSettings);
+            }
+            if (this.game && this.game.broadcastObjectUpdate) {
+                this.game.broadcastObjectUpdate(this.selectedObject);
+            }
+            return;
+        }
 
         if (pathOrDataUrl) {
             this.reapplySelectedTexture()
@@ -2601,7 +2703,15 @@ export class ObjectInspector {
         if (supportsCurvature(this.selectedObject.userData.mapObjectType) && this.selectedObject.userData.originalScale?.curvature?.enabled) {
             this.updateDimensions('x', this.selectedObject.userData.originalScale.x, false)
         }
-        if (this.selectedObject.userData.texturePath) {
+        if (this.selectedObject.userData.mapObjectType === "road_track") {
+            if (typeof this.selectedObject.setCustomTexture === "function") {
+                this.selectedObject.setCustomTexture(
+                    this.selectedObject.userData.texturePath,
+                    this.selectedObject.userData.textureAssetId,
+                    this.selectedObject.userData.textureSettings
+                );
+            }
+        } else if (this.selectedObject.userData.texturePath) {
             this.reapplySelectedTexture()
         }
         if (this.game && this.game.broadcastObjectUpdate) {
@@ -2611,6 +2721,17 @@ export class ObjectInspector {
 
     reapplySelectedTexture() {
         if (!this.selectedObject) return;
+
+        if (this.selectedObject.userData.mapObjectType === "road_track") {
+            if (typeof this.selectedObject.setCustomTexture === "function") {
+                this.selectedObject.setCustomTexture(
+                    this.selectedObject.userData.texturePath,
+                    this.selectedObject.userData.textureAssetId,
+                    this.selectedObject.userData.textureSettings
+                );
+            }
+            return;
+        }
 
         if (this.selectedObject.userData.mapObjectType === "tube") {
             const scale = this.selectedObject.userData.originalScale || {};

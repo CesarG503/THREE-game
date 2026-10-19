@@ -449,6 +449,11 @@ export class TransformGizmo {
 			const nextWorld = this.dragState.targetWorldPositionStart.clone().add(delta);
 			this.applyWorldPositionToTarget(nextWorld);
 
+			if (this.target.userData?.rigidBody) {
+				this.target.userData.rigidBody.setTranslation(this.target.position, true);
+				this.target.userData.rigidBody.setRotation(this.target.quaternion, true);
+			}
+
 			if (this.target.userData.isEditorGroupPivot && this.game.editorGroupManager) {
 				this.game.editorGroupManager.updateGroupTransform(
 					this.target.userData.groupId,
@@ -479,6 +484,11 @@ export class TransformGizmo {
 				const deltaQuat = this.proxy.quaternion.clone().multiply(this.dragState.proxyQuaternionStart.clone().invert());
 				nextQuat = deltaQuat.multiply(this.dragState.targetQuaternionStart);
 				this.target.quaternion.copy(nextQuat);
+			}
+
+			if (this.target.userData?.rigidBody) {
+				this.target.userData.rigidBody.setTranslation(this.target.position, true);
+				this.target.userData.rigidBody.setRotation(this.target.quaternion, true);
 			}
 
 			if (this.target.userData.isEditorGroupPivot && this.game.editorGroupManager) {

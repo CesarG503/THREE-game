@@ -754,8 +754,9 @@ export class LogicSystem {
 					const isDamageController = child.userData.mapObjectType === "damage_controller";
 					const hasDamage = child.userData.logicProperties?.enableDamage === true;
 					const isLogicLight = child.userData.mapObjectType === "logic_light";
+					const isRoadTrack = child.userData.mapObjectType === "road_track";
 
-					if (isSpawn || isButton || isCollision || isTarget || isLogicCamera || isCameraPanel || isInteractiveZone || hasWaypoints || isDamageController || hasDamage || isLogicLight) {
+					if (isSpawn || isButton || isCollision || isTarget || isLogicCamera || isCameraPanel || isInteractiveZone || hasWaypoints || isDamageController || hasDamage || isLogicLight || isRoadTrack) {
 						logicObjects.push(child);
 					}
 				}
@@ -906,6 +907,10 @@ export class LogicSystem {
 
 		if (object.userData.mapObjectType === "farming_zone") {
 			this.renderFarmingZoneUI(container, object, props);
+		}
+
+		if (object.userData.mapObjectType === "road_track") {
+			this.renderRoadTrackUI(container, object, props, refreshCallback);
 		}
 
 		// Render damage logic options for any object
@@ -2120,6 +2125,65 @@ export class LogicSystem {
 		container.appendChild(row);
 	}
 
+	renderRoadTrackUI(container: HTMLElement, object: any, props: any, refreshCallback: any) {
+		const trackCard = document.createElement("div");
+		trackCard.style.cssText = `
+			background: rgba(18, 22, 31, 0.75);
+			border: 1px solid rgba(0, 240, 255, 0.25);
+			border-radius: 8px;
+			padding: 12px;
+			display: flex;
+			flex-direction: column;
+			gap: 10px;
+			margin-top: 8px;
+		`;
+
+		const title = document.createElement("div");
+		title.innerHTML = `<span style="font-size:16px;">🛣️</span> <b style="color:#00f0ff; font-size:13px;">Carretera / Pista 3D</b>`;
+		trackCard.appendChild(title);
+
+		const settings = object.userData.roadSettings || props || {};
+		const pointsCount = (settings.points || []).length;
+		const width = settings.width || 12;
+		const closed = settings.closed ? "Circuito cerrado" : "Calle abierta";
+
+		const stats = document.createElement("div");
+		stats.style.cssText = "font-size: 11.5px; color: #cbd5e1; display: flex; flex-direction: column; gap: 4px;";
+		stats.innerHTML = `
+			<div>• <b>Ancho:</b> ${width} metros</div>
+			<div>• <b>Puntos de curva:</b> ${pointsCount}</div>
+			<div>• <b>Tipo:</b> ${closed}</div>
+		`;
+		trackCard.appendChild(stats);
+
+		const btnEdit = document.createElement("button");
+		btnEdit.innerHTML = "🛣️ Editar con panel";
+		btnEdit.style.cssText = `
+			width: 100%;
+			background: linear-gradient(135deg, #0284c7, #00f0ff);
+			color: #000;
+			border: none;
+			font-weight: 700;
+			padding: 9px;
+			border-radius: 6px;
+			cursor: pointer;
+			font-size: 12px;
+			box-shadow: 0 2px 10px rgba(0, 240, 255, 0.25);
+			transition: all 0.15s;
+		`;
+		btnEdit.onmouseenter = () => btnEdit.style.filter = "brightness(1.1)";
+		btnEdit.onmouseleave = () => btnEdit.style.filter = "brightness(1.0)";
+		btnEdit.onclick = () => {
+			const editor = this.game.roadTrackEditor || this.game.constructionMenu?.roadTrackEditor;
+			if (editor) {
+				editor.open(object);
+			}
+		};
+		trackCard.appendChild(btnEdit);
+
+		container.appendChild(trackCard);
+	}
+
 	broadcastSignal(signalName: string) {
 		if (!this.game) return;
 
@@ -2153,6 +2217,7 @@ export class LogicSystem {
 			case "gravity_pad": return "Pad de Gravedad";
 			case "fuel_zone": return "Zona de recarga de gasolina";
 			case "farming_zone": return "Zona de Farmeo";
+			case "road_track": return "Calles y Pistas";
 			default: return type ? (type.charAt(0).toUpperCase() + type.slice(1)) : "Objeto";
 		}
 	}

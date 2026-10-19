@@ -1,0 +1,1887 @@
+// @ts-nocheck
+import * as THREE from "three";
+import {
+    type RoadTrackSettings,
+    type RoadPoint,
+    getDefaultRoadSettings,
+    calculateTrackLength,
+    simplifyPath,
+    createPresetShape,
+    smoothAndRefineTrackPoints,
+    evaluateHeightProfile
+} from "./RoadTrackData";
+import { RoadTrackObject } from "./RoadTrackObject";
+
+export class RoadTrackEditor {
+    private game: any;
+    private constructionMenu: any;
+    public isVisible: boolean = false;
+    public currentRoad: RoadTrackObject | null = null;
+    public settings: RoadTrackSettings;
+
+    // History for Undo / Redo
+    private history: string[] = [];
+    private historyIndex: number = -1;
+
+    // 2D Viewport & Grid (zoom: pixels per meter)
+    private zoom: number = 3.5;
+    private panX: number = 0; // World meters offset
+    private panZ: number = 0;
+
+    // Interaction State
+    private isPanning: boolean = false;
+    private isDrawing: boolean = false;
+    private drawPoints: RoadPoint[] = [];
+    private currentDrawMousePos: { x: number; z: number } | null = null;
+    private activeMode: "draw" | "points" = "draw";
+    private activeTab: "draw" | "size" | "curves" | "heights" = "draw";
+    private selectedPointIndex: number = -1;
+    private hoveredPointIndex: number = -1;
+    private draggedPointIndex: number = -1;
+    private lastMousePos = { x: 0, y: 0 };
+
+    // DOM Elements
+    public container!: HTMLElement;
+    private canvas!: HTMLCanvasElement;
+    private ctx!: CanvasRenderingContext2D;
+    private leftSidebar!: HTMLElement;
+    private lengthBadge!: HTMLElement;
+    private pointsCountBadge!: HTMLElement;
+    private trackNameInput!: HTMLInputElement;
+    private tabButtons = new Map();
+    private tabContentArea!: HTMLElement;
+    private zoomReadout!: HTMLElement;
+
+    // Bottom Profile
+    private profileContainer!: HTMLElement;
+    private profileCanvas!: HTMLCanvasElement;
+    private profileCtx!: CanvasRenderingContext2D;
+    private draggedHeightPointIndex: number = -1;
+
+    constructor(game: any, constructionMenu: any = null) {
+        this.game = game;
+        this.constructionMenu = constructionMenu;
+        this.settings = getDefaultRoadSettings();
+
+        this.initUI();
+        this.setupEventListeners();
+    }
+
+    private initUI() {
+        // Main Backdrop Overlay
+        this.container = document.createElement("div");
+        this.container.id = "road-track-editor";
+        this.container.style.cssText = `
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background: rgba(0, 0, 0, 0.75);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 10050;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            color: #f1f5f9;
+            user-select: none;
+        `;
+
+        // Editor Dialog Window (Styling matching lateral right-click panel & EditorExplorer)
+        const modal = document.createElement("div");
+        modal.style.cssText = `
+            width: 95vw;
+            max-width: 1560px;
+            height: 92vh;
+            max-height: 960px;
+            background: rgba(15, 15, 15, 0.88);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            border-radius: 12px;
+            box-shadow: 0 16px 48px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            position: relative;
+        `;
+        this.container.appendChild(modal);
+
+        // 1. Top Header Bar
+        const header = this.buildHeader();
+        modal.appendChild(header);
+
+        // 2. Main Content Area (Sidebar + Canvas + Bottom Profile)
+        const contentArea = document.createElement("div");
+        contentArea.style.cssText = `
+            display: flex;
+            flex: 1;
+            width: 100%;
+            height: calc(100% - 60px);
+            position: relative;
+            overflow: hidden;
+        `;
+        modal.appendChild(contentArea);
+
+        // Left Sidebar
+        this.leftSidebar = this.buildSidebar();
+        contentArea.appendChild(this.leftSidebar);
+
+        // Center Area (Canvas + Toolbar + Profile)
+        const centerWrapper = document.createElement("div");
+        centerWrapper.style.cssText = `
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            position: relative;
+            background: #141416;
+            overflow: hidden;
+        `;
+        contentArea.appendChild(centerWrapper);
+
+        // 2D Interactive Grid Canvas
+        this.canvas = document.createElement("canvas");
+        this.canvas.style.cssText = `
+            flex: 1;
+            width: 100%;
+            height: 100%;
+            cursor: crosshair;
+            display: block;
+            background: #141416;
+        `;
+        centerWrapper.appendChild(this.canvas);
+        this.ctx = this.canvas.getContext("2d")!;
+
+        // Canvas Overlay Toolbar
+        const canvasToolbar = this.buildCanvasToolbar();
+        centerWrapper.appendChild(canvasToolbar);
+
+        // Bottom Elevation Profile Drawer
+        this.profileContainer = this.buildProfileDrawer();
+        centerWrapper.appendChild(this.profileContainer);
+
+        document.body.appendChild(this.container);
+
+        // Resize observer
+        const ro = new ResizeObserver(() => {
+            this.resizeCanvas();
+            this.draw2D();
+            this.drawProfile();
+        });
+        ro.observe(this.canvas);
+    }
+
+    private buildHeader(): HTMLElement {
+        const header = document.createElement("div");
+        header.style.cssText = `
+            height: 56px;
+            background: rgba(0, 0, 0, 0.42);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 18px;
+            gap: 16px;
+            flex-shrink: 0;
+            box-sizing: border-box;
+        `;
+
+        // Left brand & track name
+        const leftBox = document.createElement("div");
+        leftBox.style.cssText = "display: flex; align-items: center; gap: 14px;";
+
+        const logo = document.createElement("div");
+        logo.innerHTML = `<span style="font-size: 16px;">🛣️</span> <span style="font-weight: 700; font-size: 13.5px; letter-spacing: 0.5px; color: #ffffff;">EDITOR DE CALLES Y PISTAS</span>`;
+
+        this.trackNameInput = document.createElement("input");
+        this.trackNameInput.type = "text";
+        this.trackNameInput.value = this.settings.name || "Pista 1";
+        this.trackNameInput.style.cssText = `
+            background: #222;
+            border: 1px solid #444;
+            border-radius: 4px;
+            color: #fff;
+            padding: 5px 10px;
+            font-size: 12.5px;
+            font-weight: bold;
+            outline: none;
+            width: 160px;
+            transition: border-color 0.15s;
+        `;
+        this.trackNameInput.onchange = () => {
+            this.settings.name = this.trackNameInput.value.trim() || "Pista";
+            if (this.currentRoad) {
+                this.currentRoad.name = this.settings.name;
+                this.currentRoad.userData.customName = this.settings.name;
+            }
+        };
+
+        leftBox.appendChild(logo);
+        leftBox.appendChild(this.trackNameInput);
+
+        // Center Stats & Hints
+        const centerBox = document.createElement("div");
+        centerBox.style.cssText = "display: flex; align-items: center; gap: 10px; font-size: 12px;";
+
+        this.lengthBadge = document.createElement("div");
+        this.lengthBadge.style.cssText = `
+            background: #222;
+            border: 1px solid #444;
+            color: #e2e8f0;
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-weight: 600;
+            font-size: 11px;
+        `;
+        this.lengthBadge.textContent = "Longitud: 0 m";
+
+        this.pointsCountBadge = document.createElement("div");
+        this.pointsCountBadge.style.cssText = `
+            background: #222;
+            border: 1px solid #444;
+            color: #aaa;
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 11px;
+        `;
+        this.pointsCountBadge.textContent = "Puntos: 0";
+
+        const centerHint = document.createElement("span");
+        centerHint.style.cssText = "color: #888; font-size: 11px;";
+        centerHint.textContent = "Cuadrícula desde (0, 0, 0) centro del mapa. Dibuja o crea con formas.";
+
+        centerBox.appendChild(this.lengthBadge);
+        centerBox.appendChild(this.pointsCountBadge);
+        centerBox.appendChild(centerHint);
+
+        // Right Action Buttons
+        const rightBox = document.createElement("div");
+        rightBox.style.cssText = "display: flex; align-items: center; gap: 8px;";
+
+        const btnFocus3D = document.createElement("button");
+        btnFocus3D.innerHTML = "👁️ Enfocar en 3D";
+        btnFocus3D.style.cssText = `
+            background: #282828;
+            border: 1px solid #444;
+            color: #ddd;
+            padding: 6px 12px;
+            border-radius: 4px;
+            font-size: 11.5px;
+            cursor: pointer;
+            transition: all 0.15s;
+        `;
+        btnFocus3D.onmouseenter = () => btnFocus3D.style.background = "#383838";
+        btnFocus3D.onmouseleave = () => btnFocus3D.style.background = "#282828";
+        btnFocus3D.onclick = () => this.focus3DCamera();
+
+        const btnSave = document.createElement("button");
+        btnSave.innerHTML = "Listo / Guardar";
+        btnSave.style.cssText = `
+            background: rgba(255, 255, 255, 0.16);
+            border: 1px solid rgba(255, 255, 255, 0.32);
+            color: #ffffff;
+            padding: 6px 14px;
+            border-radius: 4px;
+            font-size: 11.5px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.15s;
+        `;
+        btnSave.onmouseenter = () => btnSave.style.background = "rgba(255, 255, 255, 0.26)";
+        btnSave.onmouseleave = () => btnSave.style.background = "rgba(255, 255, 255, 0.16)";
+        btnSave.onclick = () => {
+            this.syncToRoadObject();
+            this.close();
+        };
+
+        const btnClose = document.createElement("button");
+        btnClose.innerHTML = "✕";
+        btnClose.style.cssText = `
+            background: #282828;
+            border: 1px solid #444;
+            color: #aaa;
+            width: 30px;
+            height: 30px;
+            border-radius: 4px;
+            font-size: 13px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.15s;
+        `;
+        btnClose.onmouseenter = () => {
+            btnClose.style.background = "rgba(239, 68, 68, 0.2)";
+            btnClose.style.color = "#f87171";
+            btnClose.style.borderColor = "#ef4444";
+        };
+        btnClose.onmouseleave = () => {
+            btnClose.style.background = "#282828";
+            btnClose.style.color = "#aaa";
+            btnClose.style.borderColor = "#444";
+        };
+        btnClose.onclick = () => this.close();
+
+        rightBox.appendChild(btnFocus3D);
+        rightBox.appendChild(btnSave);
+        rightBox.appendChild(btnClose);
+
+        header.appendChild(leftBox);
+        header.appendChild(centerBox);
+        header.appendChild(rightBox);
+
+        return header;
+    }
+
+    private buildSidebar(): HTMLElement {
+        const sidebar = document.createElement("div");
+        sidebar.style.cssText = `
+            width: 310px;
+            background: rgba(18, 18, 18, 0.95);
+            border-right: 1px solid rgba(255, 255, 255, 0.12);
+            display: flex;
+            flex-direction: column;
+            padding: 14px;
+            gap: 10px;
+            overflow-y: auto;
+            flex-shrink: 0;
+            box-sizing: border-box;
+        `;
+
+        // Step Tabs
+        const tabsContainer = document.createElement("div");
+        tabsContainer.style.cssText = "display: flex; flex-direction: column; gap: 6px;";
+
+        const tabDefs = [
+            { id: "draw", num: "1", title: "Trazado", subtitle: "Mano alzada y Formas" },
+            { id: "size", num: "2", title: "Dimensiones", subtitle: "Ancho y Escala" },
+            { id: "curves", num: "3", title: "Textura y Bordes", subtitle: "Textura, Líneas y Asfalto" },
+            { id: "heights", num: "4", title: "Elevación", subtitle: "Alturas y Peralte" }
+        ];
+
+        this.tabButtons = new Map();
+        tabDefs.forEach(def => {
+            const btn = document.createElement("div");
+            btn.style.cssText = `
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                padding: 8px 10px;
+                background: ${this.activeTab === def.id ? "rgba(255, 255, 255, 0.15)" : "rgba(255, 255, 255, 0.04)"};
+                border: 1px solid ${this.activeTab === def.id ? "#666" : "rgba(255, 255, 255, 0.08)"};
+                border-radius: 6px;
+                cursor: pointer;
+                transition: all 0.15s;
+            `;
+
+            const badge = document.createElement("span");
+            badge.style.cssText = `
+                width: 20px;
+                height: 20px;
+                border-radius: 50%;
+                background: ${this.activeTab === def.id ? "#ffffff" : "#333"};
+                color: ${this.activeTab === def.id ? "#000" : "#cbd5e1"};
+                font-size: 10.5px;
+                font-weight: 700;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                flex-shrink: 0;
+            `;
+            badge.textContent = def.num;
+
+            const textCol = document.createElement("div");
+            textCol.style.cssText = "display: flex; flex-direction: column; gap: 1px;";
+            textCol.innerHTML = `
+                <span style="font-size: 12.5px; font-weight: 600; color: #f8fafc;">${def.title}</span>
+                <span style="font-size: 10.5px; color: #888;">${def.subtitle}</span>
+            `;
+
+            btn.appendChild(badge);
+            btn.appendChild(textCol);
+
+            btn.onclick = () => {
+                this.activeTab = def.id;
+                this.updateSidebarContent();
+            };
+
+            this.tabButtons.set(def.id, { btn, badge });
+            tabsContainer.appendChild(btn);
+        });
+
+        sidebar.appendChild(tabsContainer);
+
+        // Dynamic Tab Content Container
+        this.tabContentArea = document.createElement("div");
+        this.tabContentArea.style.cssText = `
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            margin-top: 8px;
+            padding-top: 12px;
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+        `;
+        sidebar.appendChild(this.tabContentArea);
+
+        this.updateSidebarContent();
+
+        return sidebar;
+    }
+
+    private updateSidebarContent() {
+        this.tabButtons.forEach((val, id) => {
+            const isActive = this.activeTab === id;
+            val.btn.style.background = isActive ? "rgba(255, 255, 255, 0.15)" : "rgba(255, 255, 255, 0.04)";
+            val.btn.style.borderColor = isActive ? "#666" : "rgba(255, 255, 255, 0.08)";
+            val.badge.style.background = isActive ? "#ffffff" : "#333";
+            val.badge.style.color = isActive ? "#000" : "#cbd5e1";
+        });
+
+        this.tabContentArea.innerHTML = "";
+
+        if (this.activeTab === "draw") {
+            this.renderDrawTab(this.tabContentArea);
+        } else if (this.activeTab === "size") {
+            this.renderSizeTab(this.tabContentArea);
+        } else if (this.activeTab === "curves") {
+            this.renderCurvesTab(this.tabContentArea);
+        } else if (this.activeTab === "heights") {
+            this.renderHeightsTab(this.tabContentArea);
+        }
+    }
+
+    private renderDrawTab(container: HTMLElement) {
+        // Mode Switcher (Draw freehand vs Point editing)
+        const modeLabel = document.createElement("div");
+        modeLabel.textContent = "MODO DE EDICIÓN";
+        modeLabel.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px;";
+        container.appendChild(modeLabel);
+
+        const modeRow = document.createElement("div");
+        modeRow.style.cssText = "display: flex; gap: 8px;";
+
+        const btnDraw = document.createElement("button");
+        btnDraw.innerHTML = "✏️ Mano Alzada";
+        btnDraw.style.cssText = `
+            flex: 1;
+            padding: 7px;
+            background: ${this.activeMode === "draw" ? "rgba(255, 255, 255, 0.18)" : "rgba(255, 255, 255, 0.05)"};
+            border: 1px solid ${this.activeMode === "draw" ? "rgba(255, 255, 255, 0.35)" : "rgba(255, 255, 255, 0.12)"};
+            color: #fff;
+            border-radius: 4px;
+            font-size: 11.5px;
+            font-weight: 600;
+            cursor: pointer;
+        `;
+        btnDraw.onclick = () => {
+            this.activeMode = "draw";
+            this.updateSidebarContent();
+        };
+
+        const btnPoints = document.createElement("button");
+        btnPoints.innerHTML = "📍 Puntos";
+        btnPoints.style.cssText = `
+            flex: 1;
+            padding: 7px;
+            background: ${this.activeMode === "points" ? "rgba(255, 255, 255, 0.18)" : "rgba(255, 255, 255, 0.05)"};
+            border: 1px solid ${this.activeMode === "points" ? "rgba(255, 255, 255, 0.35)" : "rgba(255, 255, 255, 0.12)"};
+            color: #fff;
+            border-radius: 4px;
+            font-size: 11.5px;
+            font-weight: 600;
+            cursor: pointer;
+        `;
+        btnPoints.onclick = () => {
+            this.activeMode = "points";
+            this.updateSidebarContent();
+        };
+
+        modeRow.appendChild(btnDraw);
+        modeRow.appendChild(btnPoints);
+        container.appendChild(modeRow);
+
+        // Shape Presets
+        const shapeLabel = document.createElement("div");
+        shapeLabel.textContent = "FORMAS PREDEFINIDAS";
+        shapeLabel.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px; margin-top: 4px;";
+        container.appendChild(shapeLabel);
+
+        const shapesGrid = document.createElement("div");
+        shapesGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 6px;";
+
+        const presets = [
+            { id: "gp", label: "🏎️ Circuito GP" },
+            { id: "oval", label: "🔄 Óvalo" },
+            { id: "figure8", label: "♾️ Figura en 8" },
+            { id: "rounded_rect", label: "📐 Rectángulo" },
+            { id: "s_curve", label: "〰️ Curva S" },
+            { id: "circle", label: "🟢 Círculo" },
+            { id: "straight", label: "🛣️ Recta / Calle" }
+        ];
+
+        presets.forEach(p => {
+            const btn = document.createElement("button");
+            btn.textContent = p.label;
+            btn.style.cssText = `
+                padding: 6px 8px;
+                background: #282828;
+                border: 1px solid #444;
+                color: #ddd;
+                border-radius: 4px;
+                font-size: 11px;
+                cursor: pointer;
+                text-align: left;
+                transition: all 0.15s;
+            `;
+            btn.onmouseenter = () => btn.style.background = "#383838";
+            btn.onmouseleave = () => btn.style.background = "#282828";
+            btn.onclick = () => {
+                this.pushHistory();
+                this.settings.points = createPresetShape(p.id);
+                this.settings.closed = (p.id !== "s_curve" && p.id !== "straight");
+                this.selectedPointIndex = -1;
+                this.syncToRoadObject();
+                this.draw2D();
+            };
+            shapesGrid.appendChild(btn);
+        });
+        container.appendChild(shapesGrid);
+
+        // Circuit Settings Options
+        const optLabel = document.createElement("div");
+        optLabel.textContent = "OPCIONES DE TRAZADO";
+        optLabel.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px; margin-top: 6px;";
+        container.appendChild(optLabel);
+
+        // Closed Circuit Checkbox
+        const closedRow = this.createCheckbox(
+            "Cerrar Bucle de Circuito",
+            this.settings.closed,
+            (val) => {
+                this.pushHistory();
+                this.settings.closed = val;
+                this.syncToRoadObject();
+                this.draw2D();
+            }
+        );
+        container.appendChild(closedRow);
+
+        // Smoothing / Tension Slider
+        const tensionRow = this.createSlider(
+            "Tensión de Curva (Suavizado)",
+            this.settings.tension,
+            0.1,
+            0.9,
+            0.05,
+            (val) => {
+                this.settings.tension = val;
+                this.syncToRoadObject();
+                this.draw2D();
+            }
+        );
+        container.appendChild(tensionRow);
+    }
+
+    private renderSizeTab(container: HTMLElement) {
+        const title = document.createElement("div");
+        title.textContent = "ANCHO Y ESCALA";
+        title.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px;";
+        container.appendChild(title);
+
+        // Road Width
+        const widthRow = this.createSlider(
+            "Ancho de Calzada (metros)",
+            this.settings.width,
+            4,
+            32,
+            1,
+            (val) => {
+                this.pushHistory();
+                this.settings.width = val;
+                this.syncToRoadObject();
+                this.draw2D();
+            },
+            "m"
+        );
+        container.appendChild(widthRow);
+
+        // Subdivision Resolution
+        const resRow = this.createSlider(
+            "Resolución de Malla (metros por segmento)",
+            this.settings.resolution,
+            0.5,
+            4.0,
+            0.25,
+            (val) => {
+                this.settings.resolution = val;
+                this.syncToRoadObject();
+            },
+            "m"
+        );
+        container.appendChild(resRow);
+
+        // Scale Quick Buttons
+        const scaleLabel = document.createElement("div");
+        scaleLabel.textContent = "ESCALA GLOBAL";
+        scaleLabel.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px; margin-top: 6px;";
+        container.appendChild(scaleLabel);
+
+        const scaleRow = document.createElement("div");
+        scaleRow.style.cssText = "display: flex; gap: 6px;";
+
+        const scaleFactors = [
+            { label: "-20%", f: 0.8 },
+            { label: "-10%", f: 0.9 },
+            { label: "+10%", f: 1.1 },
+            { label: "+20%", f: 1.2 }
+        ];
+
+        scaleFactors.forEach(sf => {
+            const btn = document.createElement("button");
+            btn.textContent = sf.label;
+            btn.style.cssText = `
+                flex: 1; padding: 6px;
+                background: #282828;
+                border: 1px solid #444;
+                color: #ddd; border-radius: 4px; font-size: 11px; cursor: pointer;
+            `;
+            btn.onclick = () => {
+                this.pushHistory();
+                this.settings.points.forEach(p => {
+                    p.x *= sf.f;
+                    p.z *= sf.f;
+                });
+                this.syncToRoadObject();
+                this.draw2D();
+            };
+            scaleRow.appendChild(btn);
+        });
+        container.appendChild(scaleRow);
+
+        // Curb Thickness
+        const curbRow = this.createSlider(
+            "Espesor de Borde 3D (Curb)",
+            this.settings.curbHeight,
+            0.05,
+            0.6,
+            0.05,
+            (val) => {
+                this.settings.curbHeight = val;
+                this.syncToRoadObject();
+            },
+            "m"
+        );
+        container.appendChild(curbRow);
+    }
+
+    private renderCurvesTab(container: HTMLElement) {
+        const title = document.createElement("div");
+        title.textContent = "TEXTURAS Y LÍNEAS";
+        title.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px;";
+        container.appendChild(title);
+
+        // Preset Textures Grid
+        const texLabel = document.createElement("div");
+        texLabel.textContent = "TEXTURA DE SUPERFICIE";
+        texLabel.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; margin-top: 4px;";
+        container.appendChild(texLabel);
+
+        const texGrid = document.createElement("div");
+        texGrid.style.cssText = "display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 6px;";
+
+        const availableTextures = [
+            { name: "Asfalto", path: null },
+            { name: "Hormigón", path: "/assets/textures/concrete.jpg" },
+            { name: "Adoquines", path: "/assets/textures/cobblestone.jpg" },
+            { name: "Grava", path: "/assets/textures/gravel.jpg" },
+            { name: "Ladrillo", path: "/assets/textures/brick.jpg" },
+            { name: "Metal", path: "/assets/textures/metal.jpg" }
+        ];
+
+        // Also add custom uploaded textures if available
+        const customAssets = this.game?.objectInspector?.customTextureAssets || [];
+        customAssets.forEach(a => {
+            if (a.fileUrl) {
+                availableTextures.push({ name: a.name || "Subida", path: a.fileUrl });
+            }
+        });
+
+        availableTextures.forEach(t => {
+            const btn = document.createElement("button");
+            btn.textContent = t.name;
+            const isSelected = (this.settings.texturePath === t.path);
+            btn.style.cssText = `
+                padding: 6px 4px;
+                background: ${isSelected ? "rgba(255, 255, 255, 0.2)" : "rgba(255, 255, 255, 0.05)"};
+                border: 1px solid ${isSelected ? "rgba(255, 255, 255, 0.4)" : "rgba(255, 255, 255, 0.12)"};
+                color: ${isSelected ? "#ffffff" : "#cbd5e1"};
+                border-radius: 4px;
+                font-size: 11px;
+                cursor: pointer;
+                text-align: center;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            `;
+            btn.onclick = () => {
+                this.settings.texturePath = t.path;
+                if (this.currentRoad) {
+                    this.currentRoad.setCustomTexture(t.path, null, this.settings.textureSettings);
+                }
+                this.updateSidebarContent();
+                this.draw2D();
+            };
+            texGrid.appendChild(btn);
+        });
+        container.appendChild(texGrid);
+
+        // Tile size
+        const tileSize = this.settings.textureSettings?.tileSize || 10;
+        const tileRow = this.createSlider(
+            "Escala de Baldosa / Repetición",
+            tileSize,
+            2,
+            30,
+            1,
+            (val) => {
+                if (!this.settings.textureSettings) this.settings.textureSettings = {};
+                this.settings.textureSettings.tileSize = val;
+                if (this.currentRoad) {
+                    this.currentRoad.setCustomTexture(this.settings.texturePath, null, this.settings.textureSettings);
+                }
+                this.draw2D();
+            },
+            "m"
+        );
+        container.appendChild(tileRow);
+
+        // Line width
+        const lwRow = this.createSlider(
+            "Grosor de Línea Blanca",
+            Math.round(this.settings.whiteLineWidth * 1000),
+            15,
+            70,
+            5,
+            (val) => {
+                this.settings.whiteLineWidth = val / 1000;
+                this.syncToRoadObject();
+                this.draw2D();
+            }
+        );
+        container.appendChild(lwRow);
+
+        // Line Inset
+        const insetRow = this.createSlider(
+            "Margen de Línea al Borde",
+            Math.round(this.settings.whiteLineInset * 1000),
+            20,
+            150,
+            5,
+            (val) => {
+                this.settings.whiteLineInset = val / 1000;
+                this.syncToRoadObject();
+                this.draw2D();
+            }
+        );
+        container.appendChild(insetRow);
+
+        // Center line toggle
+        const centerLineRow = this.createCheckbox(
+            "Línea Central Discontinua",
+            this.settings.hasCenterLine,
+            (val) => {
+                this.settings.hasCenterLine = val;
+                this.syncToRoadObject();
+                this.draw2D();
+            }
+        );
+        container.appendChild(centerLineRow);
+
+        // Colors
+        const colorLabel = document.createElement("div");
+        colorLabel.textContent = "COLOR BASE DE CALZADA";
+        colorLabel.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px; margin-top: 6px;";
+        container.appendChild(colorLabel);
+
+        const colorRow = document.createElement("div");
+        colorRow.style.cssText = "display: flex; align-items: center; gap: 10px;";
+
+        const colorPicker = document.createElement("input");
+        colorPicker.type = "color";
+        colorPicker.value = this.settings.asphaltColor || "#1c1d22";
+        colorPicker.style.cssText = "width: 36px; height: 28px; border: none; background: transparent; cursor: pointer;";
+        colorPicker.onchange = () => {
+            this.settings.asphaltColor = colorPicker.value;
+            this.syncToRoadObject();
+            this.draw2D();
+        };
+
+        const colorText = document.createElement("span");
+        colorText.style.cssText = "font-size: 11.5px; color: #cbd5e1;";
+        colorText.textContent = "Tono de asfalto";
+
+        colorRow.appendChild(colorPicker);
+        colorRow.appendChild(colorText);
+        container.appendChild(colorRow);
+    }
+
+    private renderHeightsTab(container: HTMLElement) {
+        const title = document.createElement("div");
+        title.textContent = "ELEVACIÓN Y PERALTE";
+        title.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px;";
+        container.appendChild(title);
+
+        // Base Elevation
+        const elevRow = this.createSlider(
+            "Altura Base del Suelo (Y)",
+            this.settings.elevation,
+            0.05,
+            5.0,
+            0.05,
+            (val) => {
+                this.settings.elevation = val;
+                this.syncToRoadObject();
+            },
+            "m"
+        );
+        container.appendChild(elevRow);
+
+        // Banking Angle
+        const bankRow = this.createSlider(
+            "Peralte Global (Inclinación en Curvas)",
+            this.settings.banking,
+            0,
+            25,
+            1,
+            (val) => {
+                this.settings.banking = val;
+                this.syncToRoadObject();
+            },
+            "°"
+        );
+        container.appendChild(bankRow);
+
+        // Info hint for bottom profile
+        const hint = document.createElement("div");
+        hint.style.cssText = `
+            font-size: 11px;
+            color: #ccc;
+            line-height: 1.45;
+            background: rgba(255, 255, 255, 0.04);
+            padding: 8px 10px;
+            border-radius: 4px;
+            border-left: 3px solid rgba(255, 255, 255, 0.4);
+            margin-top: 8px;
+        `;
+        hint.innerHTML = "💡 <b>Perfil de Alturas:</b> Arrastra los nodos en el panel inferior para crear desniveles, pendientes y puentes a lo largo del recorrido.";
+        container.appendChild(hint);
+    }
+
+    private buildCanvasToolbar(): HTMLElement {
+        const toolbar = document.createElement("div");
+        toolbar.style.cssText = `
+            position: absolute;
+            bottom: 120px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(18, 18, 18, 0.92);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            border-radius: 6px;
+            padding: 5px 12px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
+            z-index: 10;
+        `;
+
+        // Zoom Controls
+        const btnZoomOut = this.createToolbarBtn("−", () => this.adjustZoom(0.8));
+        this.zoomReadout = document.createElement("span");
+        this.zoomReadout.style.cssText = "font-size: 11px; font-weight: 600; color: #aaa; min-width: 40px; text-align: center;";
+        this.zoomReadout.textContent = "100%";
+        const btnZoomIn = this.createToolbarBtn("+", () => this.adjustZoom(1.25));
+
+        const btnCenterZero = this.createToolbarBtn("🎯 Centro (0,0)", () => {
+            this.panX = 0;
+            this.panZ = 0;
+            this.draw2D();
+        });
+
+        const btnFit = this.createToolbarBtn("⛶ Ajustar", () => this.fitViewToTrack());
+
+        const sep1 = this.createToolbarSeparator();
+
+        // Track Operations
+        const btnUndo = this.createToolbarBtn("↩ Deshacer", () => this.undo());
+        const btnRedo = this.createToolbarBtn("↪ Rehacer", () => this.redo());
+        const btnInvert = this.createToolbarBtn("🔄 Invertir", () => this.invertDirection());
+        const btnClear = this.createToolbarBtn("🗑️ Borrar", () => this.clearTrack());
+
+        toolbar.appendChild(btnZoomOut);
+        toolbar.appendChild(this.zoomReadout);
+        toolbar.appendChild(btnZoomIn);
+        toolbar.appendChild(btnCenterZero);
+        toolbar.appendChild(btnFit);
+        toolbar.appendChild(sep1);
+        toolbar.appendChild(btnUndo);
+        toolbar.appendChild(btnRedo);
+        toolbar.appendChild(btnInvert);
+        toolbar.appendChild(btnClear);
+
+        return toolbar;
+    }
+
+    private buildProfileDrawer(): HTMLElement {
+        const drawer = document.createElement("div");
+        drawer.style.cssText = `
+            height: 105px;
+            background: rgba(15, 15, 15, 0.95);
+            border-top: 1px solid rgba(255, 255, 255, 0.12);
+            display: flex;
+            flex-direction: column;
+            padding: 6px 14px;
+            gap: 4px;
+            flex-shrink: 0;
+            box-sizing: border-box;
+            position: relative;
+        `;
+
+        // Profile Header Tabs
+        const topRow = document.createElement("div");
+        topRow.style.cssText = "display: flex; align-items: center; justify-content: space-between;";
+
+        const tabBox = document.createElement("div");
+        tabBox.style.cssText = "display: flex; align-items: center; gap: 8px;";
+
+        const tabAlturas = document.createElement("span");
+        tabAlturas.textContent = "Perfil de Alturas (Elevación)";
+        tabAlturas.style.cssText = `
+            font-size: 11.5px;
+            font-weight: 700;
+            color: #eee;
+        `;
+
+        const hint = document.createElement("span");
+        hint.style.cssText = "font-size: 10.5px; color: #777;";
+        hint.textContent = "Arrastra los puntos circulares hacia arriba/abajo para cambiar la elevación.";
+
+        tabBox.appendChild(tabAlturas);
+        tabBox.appendChild(hint);
+        topRow.appendChild(tabBox);
+
+        drawer.appendChild(topRow);
+
+        // Profile Canvas
+        this.profileCanvas = document.createElement("canvas");
+        this.profileCanvas.style.cssText = `
+            width: 100%;
+            height: 68px;
+            cursor: ns-resize;
+            display: block;
+            background: #141416;
+            border-radius: 4px;
+        `;
+        drawer.appendChild(this.profileCanvas);
+        this.profileCtx = this.profileCanvas.getContext("2d")!;
+
+        return drawer;
+    }
+
+    private createToolbarBtn(label: string, onClick: () => void): HTMLElement {
+        const btn = document.createElement("button");
+        btn.textContent = label;
+        btn.style.cssText = `
+            background: #282828;
+            border: 1px solid #444;
+            color: #ddd;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 11px;
+            cursor: pointer;
+            transition: all 0.15s;
+            white-space: nowrap;
+        `;
+        btn.onmouseenter = () => btn.style.background = "#383838";
+        btn.onmouseleave = () => btn.style.background = "#282828";
+        btn.onclick = onClick;
+        return btn;
+    }
+
+    private createToolbarSeparator(): HTMLElement {
+        const sep = document.createElement("div");
+        sep.style.cssText = "width: 1px; height: 16px; background: rgba(255, 255, 255, 0.15); margin: 0 4px;";
+        return sep;
+    }
+
+    private createSlider(
+        label: string,
+        value: number,
+        min: number,
+        max: number,
+        step: number,
+        onChange: (val: number) => void,
+        unit: string = ""
+    ): HTMLElement {
+        const container = document.createElement("div");
+        container.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+
+        const top = document.createElement("div");
+        top.style.cssText = "display: flex; justify-content: space-between; font-size: 11px; color: #ccc;";
+
+        const title = document.createElement("span");
+        title.textContent = label;
+
+        const valSpan = document.createElement("span");
+        valSpan.style.cssText = "color: #fff; font-weight: 600;";
+        valSpan.textContent = `${value} ${unit}`;
+
+        top.appendChild(title);
+        top.appendChild(valSpan);
+
+        const slider = document.createElement("input");
+        slider.type = "range";
+        slider.min = String(min);
+        slider.max = String(max);
+        slider.step = String(step);
+        slider.value = String(value);
+        slider.style.cssText = `
+            width: 100%;
+            height: 4px;
+            accent-color: #ffffff;
+            cursor: pointer;
+        `;
+        slider.oninput = () => {
+            const num = parseFloat(slider.value);
+            valSpan.textContent = `${num} ${unit}`;
+            onChange(num);
+        };
+
+        container.appendChild(top);
+        container.appendChild(slider);
+        return container;
+    }
+
+    private createCheckbox(label: string, checked: boolean, onChange: (val: boolean) => void): HTMLElement {
+        const lbl = document.createElement("label");
+        lbl.style.cssText = "display: flex; align-items: center; gap: 8px; color: #ccc; font-size: 11.5px; cursor: pointer;";
+
+        const chk = document.createElement("input");
+        chk.type = "checkbox";
+        chk.checked = checked;
+        chk.style.cssText = "cursor: pointer; accent-color: #ffffff; width: 14px; height: 14px;";
+        chk.onchange = () => onChange(chk.checked);
+
+        lbl.appendChild(chk);
+        lbl.appendChild(document.createTextNode(label));
+        return lbl;
+    }
+
+    // ── Open / Close Lifecycle ───────────────────────────────────────────────
+
+    public open(roadObject: RoadTrackObject | null = null) {
+        this.isVisible = true;
+        this.container.style.display = "flex";
+
+        const targetRoad = roadObject || (this.game?.editableMapObjects?.find(
+            (o: any) => o.userData && o.userData.mapObjectType === "road_track"
+        ) as RoadTrackObject | null);
+
+        if (targetRoad) {
+            this.currentRoad = targetRoad;
+            // If the road was moved in 3D with gizmo or position inputs, update 2D control points
+            const trackCenter = targetRoad.userData.trackCenter || { x: 0, y: 0.18, z: 0 };
+            const dx = targetRoad.position.x - trackCenter.x;
+            const dz = targetRoad.position.z - trackCenter.z;
+            if (Math.abs(dx) > 0.001 || Math.abs(dz) > 0.001) {
+                if (targetRoad.roadSettings?.points) {
+                    targetRoad.roadSettings.points.forEach(p => {
+                        p.x += dx;
+                        p.z += dz;
+                    });
+                }
+                targetRoad.userData.trackCenter = {
+                    x: targetRoad.position.x,
+                    y: targetRoad.position.y,
+                    z: targetRoad.position.z
+                };
+            }
+            this.settings = { ...getDefaultRoadSettings(), ...(targetRoad.userData.roadSettings || targetRoad.roadSettings || {}) };
+        } else {
+            this.currentRoad = null;
+            this.settings = getDefaultRoadSettings();
+        }
+
+        this.trackNameInput.value = this.settings.name || "Pista 1";
+        this.history = [];
+        this.historyIndex = -1;
+        this.pushHistory();
+
+        this.resizeCanvas();
+        this.fitViewToTrack();
+        this.draw2D();
+        this.drawProfile();
+        this.updateSidebarContent();
+    }
+
+    public close() {
+        this.isVisible = false;
+        this.container.style.display = "none";
+    }
+
+    // ── Coordinate Conversions ───────────────────────────────────────────────
+
+    private worldToCanvas(wx: number, wz: number): { x: number; y: number } {
+        const cx = this.canvas.width / 2;
+        const cy = this.canvas.height / 2;
+        return {
+            x: cx + (wx - this.panX) * this.zoom,
+            y: cy + (wz - this.panZ) * this.zoom
+        };
+    }
+
+    private canvasToWorld(cx: number, cy: number): { x: number; z: number } {
+        const midX = this.canvas.width / 2;
+        const midY = this.canvas.height / 2;
+        return {
+            x: (cx - midX) / this.zoom + this.panX,
+            z: (cy - midY) / this.zoom + this.panZ
+        };
+    }
+
+    // ── 2D Rendering ─────────────────────────────────────────────────────────
+
+    private resizeCanvas() {
+        if (!this.canvas) return;
+        const rect = this.canvas.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+            this.canvas.width = rect.width;
+            this.canvas.height = rect.height;
+        }
+
+        if (this.profileCanvas) {
+            const pRect = this.profileCanvas.getBoundingClientRect();
+            if (pRect.width > 0 && pRect.height > 0) {
+                this.profileCanvas.width = pRect.width;
+                this.profileCanvas.height = pRect.height;
+            }
+        }
+    }
+
+    public draw2D() {
+        if (!this.ctx || !this.canvas) return;
+        const w = this.canvas.width;
+        const h = this.canvas.height;
+        this.ctx.clearRect(0, 0, w, h);
+
+        // 1. Draw Grid originating from (0,0,0)
+        this.drawGrid();
+
+        // 2. Draw Track Ribbon
+        this.drawTrackRibbon();
+
+        // 3. Draw Active Freehand Trail if dragging
+        if (this.isDrawing && this.drawPoints.length > 0) {
+            this.drawActiveDrawingTrail();
+        }
+
+        // 4. Draw Turn Numbers & Control Points
+        this.drawCornerMarkersAndPoints();
+
+        // 5. Update Stats Readout
+        this.updateStats();
+    }
+
+    private drawGrid() {
+        const ctx = this.ctx;
+        const w = this.canvas.width;
+        const h = this.canvas.height;
+
+        const minorStepMeters = 10;
+        const majorStepMeters = 50;
+
+        const topLeft = this.canvasToWorld(0, 0);
+        const bottomRight = this.canvasToWorld(w, h);
+
+        const startX = Math.floor(topLeft.x / minorStepMeters) * minorStepMeters;
+        const endX = Math.ceil(bottomRight.x / minorStepMeters) * minorStepMeters;
+        const startZ = Math.floor(topLeft.z / minorStepMeters) * minorStepMeters;
+        const endZ = Math.ceil(bottomRight.z / minorStepMeters) * minorStepMeters;
+
+        // Minor Grid Lines
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.035)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = startX; x <= endX; x += minorStepMeters) {
+            const pt = this.worldToCanvas(x, 0);
+            ctx.moveTo(pt.x, 0);
+            ctx.lineTo(pt.x, h);
+        }
+        for (let z = startZ; z <= endZ; z += minorStepMeters) {
+            const pt = this.worldToCanvas(0, z);
+            ctx.moveTo(0, pt.y);
+            ctx.lineTo(w, pt.y);
+        }
+        ctx.stroke();
+
+        // Major Grid Lines
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = Math.floor(topLeft.x / majorStepMeters) * majorStepMeters; x <= endX; x += majorStepMeters) {
+            const pt = this.worldToCanvas(x, 0);
+            ctx.moveTo(pt.x, 0);
+            ctx.lineTo(pt.x, h);
+        }
+        for (let z = Math.floor(topLeft.z / majorStepMeters) * majorStepMeters; z <= endZ; z += majorStepMeters) {
+            const pt = this.worldToCanvas(0, z);
+            ctx.moveTo(0, pt.y);
+            ctx.lineTo(w, pt.y);
+        }
+        ctx.stroke();
+
+        // Main Axes X and Z intersecting at (0,0)
+        const origin = this.worldToCanvas(0, 0);
+
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(origin.x, 0);
+        ctx.lineTo(origin.x, h);
+        ctx.moveTo(0, origin.y);
+        ctx.lineTo(w, origin.y);
+        ctx.stroke();
+
+        // Origin Marker (0,0,0)
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(origin.x, origin.y, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = "10px sans-serif";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.75)";
+        ctx.fillText("(0, 0, 0)", origin.x + 6, origin.y - 6);
+
+        // Coordinate labels along axes
+        ctx.fillStyle = "rgba(255, 255, 255, 0.25)";
+        ctx.font = "9px sans-serif";
+        for (let x = Math.floor(topLeft.x / majorStepMeters) * majorStepMeters; x <= endX; x += majorStepMeters) {
+            if (x === 0) continue;
+            const pt = this.worldToCanvas(x, 0);
+            ctx.fillText(`${x}m`, pt.x + 2, origin.y + 12);
+        }
+        for (let z = Math.floor(topLeft.z / majorStepMeters) * majorStepMeters; z <= endZ; z += majorStepMeters) {
+            if (z === 0) continue;
+            const pt = this.worldToCanvas(0, z);
+            ctx.fillText(`${z}m`, origin.x + 6, pt.y - 2);
+        }
+    }
+
+    private drawTrackRibbon() {
+        const points = this.settings.points;
+        if (!points || points.length < 2) return;
+
+        const ctx = this.ctx;
+        const isClosed = this.settings.closed && points.length >= 3;
+        const roadWidthPx = (this.settings.width || 12) * this.zoom;
+
+        const vectors = points.map(p => new THREE.Vector3(p.x, 0, p.z));
+        const curve = new THREE.CatmullRomCurve3(vectors, isClosed, 'catmullrom', this.settings.tension ?? 0.5);
+        const sampleCount = Math.max(48, points.length * 20);
+        const curvePoints = curve.getPoints(sampleCount);
+
+        // 1. Draw Road Body (Asphalt)
+        ctx.beginPath();
+        const startPt = this.worldToCanvas(curvePoints[0].x, curvePoints[0].z);
+        ctx.moveTo(startPt.x, startPt.y);
+        for (let i = 1; i < curvePoints.length; i++) {
+            const p = this.worldToCanvas(curvePoints[i].x, curvePoints[i].z);
+            ctx.lineTo(p.x, p.y);
+        }
+        if (isClosed) ctx.closePath();
+
+        ctx.strokeStyle = this.settings.asphaltColor || "#1b1c20";
+        ctx.lineWidth = roadWidthPx;
+        ctx.lineCap = isClosed ? "round" : "butt";
+        ctx.lineJoin = "round";
+        ctx.stroke();
+
+        // 2. Draw Left and Right White Border Stripes
+        const lineWidthPx = Math.max(1.8, roadWidthPx * (this.settings.whiteLineWidth || 0.035));
+        const insetPx = roadWidthPx * (this.settings.whiteLineInset || 0.07);
+        const stripeOffsetPx = Math.max(2, (roadWidthPx / 2) - insetPx - lineWidthPx / 2);
+
+        const leftPoints: { x: number; y: number }[] = [];
+        const rightPoints: { x: number; y: number }[] = [];
+
+        for (let i = 0; i < curvePoints.length; i++) {
+            const u = i / (curvePoints.length - 1);
+            const tan = curve.getTangentAt(isClosed ? (u % 1.0) : Math.min(1.0, u)).normalize();
+            // 2D Normal perpendicular to tangent in screen coordinates
+            const nx = -tan.z;
+            const ny = tan.x;
+            const centerCanvas = this.worldToCanvas(curvePoints[i].x, curvePoints[i].z);
+
+            leftPoints.push({
+                x: centerCanvas.x - nx * stripeOffsetPx,
+                y: centerCanvas.y - ny * stripeOffsetPx
+            });
+            rightPoints.push({
+                x: centerCanvas.x + nx * stripeOffsetPx,
+                y: centerCanvas.y + ny * stripeOffsetPx
+            });
+        }
+
+        ctx.strokeStyle = this.settings.whiteLineColor || "#f2f4f8";
+        ctx.lineWidth = lineWidthPx;
+        ctx.lineCap = isClosed ? "round" : "butt";
+        ctx.lineJoin = "round";
+
+        // Draw Left Stripe
+        ctx.beginPath();
+        ctx.moveTo(leftPoints[0].x, leftPoints[0].y);
+        for (let i = 1; i < leftPoints.length; i++) {
+            ctx.lineTo(leftPoints[i].x, leftPoints[i].y);
+        }
+        if (isClosed) ctx.closePath();
+        ctx.stroke();
+
+        // Draw Right Stripe
+        ctx.beginPath();
+        ctx.moveTo(rightPoints[0].x, rightPoints[0].y);
+        for (let i = 1; i < rightPoints.length; i++) {
+            ctx.lineTo(rightPoints[i].x, rightPoints[i].y);
+        }
+        if (isClosed) ctx.closePath();
+        ctx.stroke();
+
+        // 3. Optional Center Dashed Line
+        if (this.settings.hasCenterLine) {
+            ctx.save();
+            ctx.setLineDash([12, 10]);
+            ctx.strokeStyle = "rgba(240, 244, 250, 0.75)";
+            ctx.lineWidth = Math.max(1.2, lineWidthPx * 0.7);
+            ctx.beginPath();
+            ctx.moveTo(startPt.x, startPt.y);
+            for (let i = 1; i < curvePoints.length; i++) {
+                const p = this.worldToCanvas(curvePoints[i].x, curvePoints[i].z);
+                ctx.lineTo(p.x, p.y);
+            }
+            if (isClosed) ctx.closePath();
+            ctx.stroke();
+            ctx.restore();
+        }
+    }
+
+    private drawActiveDrawingTrail() {
+        const ctx = this.ctx;
+        if (this.drawPoints.length < 1) return;
+
+        const start = this.worldToCanvas(this.drawPoints[0].x, this.drawPoints[0].z);
+
+        // 1. Draw solid stroke of drawn points + live pointer
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.95)";
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        ctx.beginPath();
+        ctx.moveTo(start.x, start.y);
+
+        for (let i = 1; i < this.drawPoints.length; i++) {
+            const pt = this.worldToCanvas(this.drawPoints[i].x, this.drawPoints[i].z);
+            ctx.lineTo(pt.x, pt.y);
+        }
+        if (this.currentDrawMousePos) {
+            const livePt = this.worldToCanvas(this.currentDrawMousePos.x, this.currentDrawMousePos.z);
+            ctx.lineTo(livePt.x, livePt.y);
+        }
+        ctx.stroke();
+
+        // 2. Start / Origin anchor marker (Punto de origen)
+        ctx.save();
+        ctx.fillStyle = "rgba(255, 255, 255, 0.25)";
+        ctx.beginPath();
+        ctx.arc(start.x, start.y, 14, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(start.x, start.y, 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = "bold 10px sans-serif";
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText("🏁 Origen", start.x + 10, start.y - 8);
+        ctx.restore();
+
+        // 3. Dashed line to origin if closed is active!
+        if (this.settings.closed && this.drawPoints.length >= 1) {
+            const lastPt = this.currentDrawMousePos
+                ? this.worldToCanvas(this.currentDrawMousePos.x, this.currentDrawMousePos.z)
+                : this.worldToCanvas(
+                    this.drawPoints[this.drawPoints.length - 1].x,
+                    this.drawPoints[this.drawPoints.length - 1].z
+                );
+
+            ctx.save();
+            ctx.setLineDash([8, 6]);
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(lastPt.x, lastPt.y);
+            ctx.lineTo(start.x, start.y);
+            ctx.stroke();
+
+            // Label "Cierre de circuito"
+            const midX = (lastPt.x + start.x) / 2;
+            const midY = (lastPt.y + start.y) / 2;
+            ctx.font = "10px sans-serif";
+            ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+            ctx.fillText("⤹ Cierre", midX + 8, midY - 6);
+            ctx.restore();
+        }
+    }
+
+    private drawCornerMarkersAndPoints() {
+        const points = this.settings.points;
+        if (!points || points.length === 0) return;
+        const ctx = this.ctx;
+
+        points.forEach((p, idx) => {
+            const pt = this.worldToCanvas(p.x, p.z);
+            const isSelected = (idx === this.selectedPointIndex);
+            const isHovered = (idx === this.hoveredPointIndex);
+
+            const radius = isSelected ? 12 : (isHovered ? 11 : 9);
+
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, radius, 0, Math.PI * 2);
+            ctx.fillStyle = isSelected
+                ? "#ffffff"
+                : (isHovered ? "rgba(255, 255, 255, 0.35)" : "#222225");
+            ctx.fill();
+
+            ctx.strokeStyle = isSelected
+                ? "rgba(255, 255, 255, 0.6)"
+                : (isHovered ? "#ffffff" : "rgba(255, 255, 255, 0.25)");
+            ctx.lineWidth = isSelected ? 2.5 : 1.2;
+            ctx.stroke();
+
+            // Number inside
+            ctx.font = `bold ${isSelected ? "10px" : "9px"} sans-serif`;
+            ctx.fillStyle = isSelected ? "#000000" : "#ffffff";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(String(idx + 1), pt.x, pt.y);
+        });
+
+        ctx.textAlign = "start";
+        ctx.textBaseline = "alphabetic";
+    }
+
+    private updateStats() {
+        const length = calculateTrackLength(this.settings.points, this.settings.closed);
+        const km = (length / 1000).toFixed(2);
+        this.lengthBadge.textContent = length >= 1000 ? `Longitud: ${km} km` : `Longitud: ${Math.round(length)} m`;
+        this.pointsCountBadge.textContent = `Puntos: ${this.settings.points.length}`;
+        if (this.zoomReadout) {
+            this.zoomReadout.textContent = `${Math.round(this.zoom * 28)}%`;
+        }
+    }
+
+    // ── Profile Elevation Drawer ─────────────────────────────────────────────
+
+    public drawProfile() {
+        if (!this.profileCtx || !this.profileCanvas) return;
+        const ctx = this.profileCtx;
+        const w = this.profileCanvas.width;
+        const h = this.profileCanvas.height;
+
+        ctx.clearRect(0, 0, w, h);
+
+        const keypoints = this.settings.heightPoints || [];
+        const baseY = h - 18;
+
+        // Ground baseline
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.15)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(20, baseY);
+        ctx.lineTo(w - 20, baseY);
+        ctx.stroke();
+
+        ctx.fillStyle = "#777";
+        ctx.font = "9px sans-serif";
+        ctx.fillText("0m", 4, baseY + 3);
+        ctx.fillText("10m", 2, 16);
+
+        if (keypoints.length < 2) return;
+
+        // Elevation curve
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+
+        const samples = 60;
+        for (let i = 0; i <= samples; i++) {
+            const norm = i / samples;
+            const x = 20 + norm * (w - 40);
+            const height = this.evaluateProfileHeight(norm);
+            const y = baseY - (height / 10) * (baseY - 14);
+
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        // Keypoint Circles
+        keypoints.forEach((kp, idx) => {
+            const x = 20 + kp.distanceNorm * (w - 40);
+            const y = baseY - (kp.height / 10) * (baseY - 14);
+
+            ctx.beginPath();
+            ctx.arc(x, y, 5, 0, Math.PI * 2);
+            ctx.fillStyle = idx === this.draggedHeightPointIndex ? "#ffffff" : "#cccccc";
+            ctx.fill();
+            ctx.strokeStyle = "rgba(0, 0, 0, 0.7)";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+
+            const totalLen = calculateTrackLength(this.settings.points, this.settings.closed);
+            const distMeters = Math.round(kp.distanceNorm * totalLen);
+            const label = distMeters >= 1000 ? `${(distMeters / 1000).toFixed(1)}km` : `${distMeters}m`;
+            ctx.fillStyle = "#888";
+            ctx.font = "9px sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText(label, x, baseY + 12);
+        });
+
+        ctx.textAlign = "start";
+    }
+
+    private evaluateProfileHeight(norm: number): number {
+        return evaluateHeightProfile(norm, this.settings.heightPoints || [], Boolean(this.settings.closed)).height;
+    }
+
+    // ── Mouse & Touch Event Listeners ────────────────────────────────────────
+
+    private setupEventListeners() {
+        this.canvas.addEventListener("pointerdown", (e) => this.handleCanvasPointerDown(e));
+        window.addEventListener("pointermove", (e) => this.handleCanvasPointerMove(e));
+        window.addEventListener("pointerup", (e) => this.handleCanvasPointerUp(e));
+        this.canvas.addEventListener("wheel", (e) => this.handleCanvasWheel(e), { passive: false });
+        this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+        this.profileCanvas.addEventListener("pointerdown", (e) => {
+            const rect = this.profileCanvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const w = this.profileCanvas.width;
+            const baseY = this.profileCanvas.height - 18;
+
+            this.settings.heightPoints.forEach((kp, idx) => {
+                const x = 20 + kp.distanceNorm * (w - 40);
+                const y = baseY - (kp.height / 10) * (baseY - 14);
+                if (Math.hypot(mouseX - x, e.clientY - rect.top - y) < 14) {
+                    this.draggedHeightPointIndex = idx;
+                }
+            });
+        });
+
+        window.addEventListener("pointermove", (e) => {
+            if (this.draggedHeightPointIndex >= 0) {
+                const rect = this.profileCanvas.getBoundingClientRect();
+                const mouseY = e.clientY - rect.top;
+                const baseY = this.profileCanvas.height - 18;
+                const normHeight = Math.max(0, Math.min(10, ((baseY - mouseY) / (baseY - 14)) * 10));
+                const roundedHeight = Math.round(normHeight * 10) / 10;
+                this.settings.heightPoints[this.draggedHeightPointIndex].height = roundedHeight;
+
+                // On closed circuits, keep start and end heights in sync
+                if (this.settings.closed) {
+                    if (this.draggedHeightPointIndex === 0) {
+                        this.settings.heightPoints[this.settings.heightPoints.length - 1].height = roundedHeight;
+                    } else if (this.draggedHeightPointIndex === this.settings.heightPoints.length - 1) {
+                        this.settings.heightPoints[0].height = roundedHeight;
+                    }
+                }
+
+                this.syncToRoadObject();
+                this.drawProfile();
+            }
+        });
+
+        window.addEventListener("pointerup", () => {
+            if (this.draggedHeightPointIndex >= 0) {
+                this.draggedHeightPointIndex = -1;
+                this.pushHistory();
+            }
+        });
+    }
+
+    private handleCanvasPointerDown(e: PointerEvent) {
+        if (!this.isVisible) return;
+        const rect = this.canvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+
+        if (e.button === 1 || e.button === 2) {
+            this.isPanning = true;
+            this.lastMousePos = { x: e.clientX, y: e.clientY };
+            return;
+        }
+
+        if (this.activeMode === "draw") {
+            this.isDrawing = true;
+            const worldPt = this.canvasToWorld(mx, my);
+            this.drawPoints = [{ x: worldPt.x, y: 0, z: worldPt.z }];
+            this.draw2D();
+        } else if (this.activeMode === "points") {
+            const hitIdx = this.hitTestPoint(mx, my);
+            if (hitIdx >= 0) {
+                this.selectedPointIndex = hitIdx;
+                this.draggedPointIndex = hitIdx;
+            } else {
+                const worldPt = this.canvasToWorld(mx, my);
+                this.pushHistory();
+                this.settings.points.push({ x: worldPt.x, y: 0, z: worldPt.z });
+                this.selectedPointIndex = this.settings.points.length - 1;
+                this.syncToRoadObject();
+            }
+            this.draw2D();
+        }
+    }
+
+    private handleCanvasPointerMove(e: PointerEvent) {
+        if (!this.isVisible) return;
+        const rect = this.canvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+
+        if (this.isPanning) {
+            const dx = e.clientX - this.lastMousePos.x;
+            const dy = e.clientY - this.lastMousePos.y;
+            this.panX -= dx / this.zoom;
+            this.panZ -= dy / this.zoom;
+            this.lastMousePos = { x: e.clientX, y: e.clientY };
+            this.draw2D();
+            return;
+        }
+
+        if (this.isDrawing) {
+            const worldPt = this.canvasToWorld(mx, my);
+            this.currentDrawMousePos = worldPt;
+            const last = this.drawPoints[this.drawPoints.length - 1];
+            const dist = Math.hypot(worldPt.x - last.x, worldPt.z - last.z);
+
+            if (dist > 2.5) {
+                this.drawPoints.push({ x: worldPt.x, y: 0, z: worldPt.z });
+            }
+            this.draw2D();
+            return;
+        }
+
+        if (this.draggedPointIndex >= 0) {
+            const worldPt = this.canvasToWorld(mx, my);
+            this.settings.points[this.draggedPointIndex].x = worldPt.x;
+            this.settings.points[this.draggedPointIndex].z = worldPt.z;
+            this.syncToRoadObject();
+            this.draw2D();
+            return;
+        }
+
+        const hitIdx = this.hitTestPoint(mx, my);
+        if (hitIdx !== this.hoveredPointIndex) {
+            this.hoveredPointIndex = hitIdx;
+            this.draw2D();
+        }
+    }
+
+    private handleCanvasPointerUp(e: PointerEvent) {
+        if (this.isPanning) {
+            this.isPanning = false;
+        }
+
+        if (this.isDrawing) {
+            this.isDrawing = false;
+            this.currentDrawMousePos = null;
+            if (this.drawPoints.length >= 3) {
+                this.pushHistory();
+
+                // Intelligently smooth, resample and refine points with continuous curvature & safe inner radius
+                const refined = smoothAndRefineTrackPoints(
+                    this.drawPoints,
+                    Boolean(this.settings.closed),
+                    this.settings.width || 12
+                );
+
+                this.settings.points = refined;
+                this.drawPoints = [];
+
+                this.syncToRoadObject();
+                this.draw2D();
+                this.drawProfile();
+            } else {
+                this.drawPoints = [];
+                this.draw2D();
+            }
+        }
+
+        if (this.draggedPointIndex >= 0) {
+            this.draggedPointIndex = -1;
+            this.pushHistory();
+        }
+    }
+
+    private handleCanvasWheel(e: WheelEvent) {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.15 : 0.87;
+        this.adjustZoom(factor, e.clientX, e.clientY);
+    }
+
+    private adjustZoom(factor: number, centerX?: number, centerY?: number) {
+        const oldZoom = this.zoom;
+        const newZoom = Math.max(0.5, Math.min(25.0, this.zoom * factor));
+        if (Math.abs(newZoom - oldZoom) < 0.001) return;
+
+        if (centerX !== undefined && centerY !== undefined) {
+            const rect = this.canvas.getBoundingClientRect();
+            const mouseX = centerX - rect.left;
+            const mouseY = centerY - rect.top;
+            const worldBefore = this.canvasToWorld(mouseX, mouseY);
+
+            this.zoom = newZoom;
+            const worldAfter = this.canvasToWorld(mouseX, mouseY);
+
+            this.panX += (worldBefore.x - worldAfter.x);
+            this.panZ += (worldBefore.z - worldAfter.z);
+        } else {
+            this.zoom = newZoom;
+        }
+
+        this.draw2D();
+    }
+
+    private hitTestPoint(cx: number, cy: number): number {
+        const points = this.settings.points;
+        for (let i = 0; i < points.length; i++) {
+            const pt = this.worldToCanvas(points[i].x, points[i].z);
+            const dist = Math.hypot(cx - pt.x, cy - pt.y);
+            if (dist <= 14) return i;
+        }
+        return -1;
+    }
+
+    // ── Track Manipulations & Undo / Redo ─────────────────────────────────────
+
+    private pushHistory() {
+        const state = JSON.stringify(this.settings);
+        if (this.historyIndex >= 0 && this.history[this.historyIndex] === state) return;
+        this.history = this.history.slice(0, this.historyIndex + 1);
+        this.history.push(state);
+        this.historyIndex = this.history.length - 1;
+    }
+
+    public undo() {
+        if (this.historyIndex > 0) {
+            this.historyIndex--;
+            this.settings = JSON.parse(this.history[this.historyIndex]);
+            this.syncToRoadObject();
+            this.draw2D();
+            this.drawProfile();
+        }
+    }
+
+    public redo() {
+        if (this.historyIndex < this.history.length - 1) {
+            this.historyIndex++;
+            this.settings = JSON.parse(this.history[this.historyIndex]);
+            this.syncToRoadObject();
+            this.draw2D();
+            this.drawProfile();
+        }
+    }
+
+    public invertDirection() {
+        this.pushHistory();
+        this.settings.points.reverse();
+        this.syncToRoadObject();
+        this.draw2D();
+    }
+
+    public clearTrack() {
+        if (confirm("¿Estás seguro de que deseas borrar el trazado de la pista?")) {
+            this.pushHistory();
+            this.settings.points = [];
+            this.syncToRoadObject();
+            this.draw2D();
+        }
+    }
+
+    public fitViewToTrack() {
+        const points = this.settings.points;
+        if (!points || points.length === 0) {
+            this.panX = 0;
+            this.panZ = 0;
+            this.zoom = 3.5;
+            this.draw2D();
+            return;
+        }
+
+        let minX = Infinity, maxX = -Infinity;
+        let minZ = Infinity, maxZ = -Infinity;
+
+        points.forEach(p => {
+            if (p.x < minX) minX = p.x;
+            if (p.x > maxX) maxX = p.x;
+            if (p.z < minZ) minZ = p.z;
+            if (p.z > maxZ) maxZ = p.z;
+        });
+
+        minX = Math.min(minX, -20);
+        maxX = Math.max(maxX, 20);
+        minZ = Math.min(minZ, -20);
+        maxZ = Math.max(maxZ, 20);
+
+        this.panX = (minX + maxX) / 2;
+        this.panZ = (minZ + maxZ) / 2;
+
+        const w = this.canvas.width || 800;
+        const h = this.canvas.height || 600;
+        const spanX = Math.max(40, maxX - minX + 40);
+        const spanZ = Math.max(40, maxZ - minZ + 40);
+
+        this.zoom = Math.min(w / spanX, h / spanZ) * 0.85;
+        this.draw2D();
+    }
+
+    // ── Synchronization with 3D Scene ────────────────────────────────────────
+
+    public syncToRoadObject() {
+        if (!this.currentRoad) {
+            return;
+        }
+        this.currentRoad.updateRoad(this.settings);
+    }
+
+    private focus3DCamera() {
+        if (!this.game?.cameraController || !this.currentRoad) return;
+        const points = this.settings.points;
+        if (!points || points.length === 0) return;
+
+        let avgX = 0, avgZ = 0;
+        points.forEach(p => {
+            avgX += p.x;
+            avgZ += p.z;
+        });
+        avgX /= points.length;
+        avgZ /= points.length;
+
+        if (this.game.camera) {
+            this.game.camera.position.set(avgX, 70, avgZ + 70);
+            this.game.camera.lookAt(avgX, 0, avgZ);
+        }
+    }
+}

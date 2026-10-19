@@ -15,6 +15,7 @@ import type { ItemContext } from "../types";
 import { normalizeGravityOrientation } from "../utils/GravityOrientation";
 import { MapAssetManager } from "../map/MapAssetManager";
 import { NeonImpulseVisual, updateImpulsePadVisuals } from "../fx/NeonImpulseVisual";
+import { RoadTrackObject } from "../roads/RoadTrackObject";
 
 type MapObjectScale = {
   curvature?: CurvatureSettings;
@@ -715,6 +716,9 @@ export class MapObjectItem extends Item {
       object3D.receiveShadow = true;
 
       collidersDesc.push(RampUtils.createColliderDesc(this.scale, RAPIER));
+    } else if (this.type === "road_track") {
+      const roadSettings = this.logicProperties?.roadSettings || this.logicProperties || {};
+      object3D = new RoadTrackObject(roadSettings, { world, RAPIER }, this.uuid);
     } else if (this.type === "spawn_point") {
       const shapeType = this.scale.shapeType || "circle";
 
@@ -1732,7 +1736,7 @@ export class MapObjectItem extends Item {
 
     scene.add(object3D);
 
-    if (world && RAPIER) {
+    if (this.type !== "road_track" && world && RAPIER) {
       const bodyDesc = RAPIER.RigidBodyDesc.fixed()
         .setTranslation(object3D.position.x, object3D.position.y, object3D.position.z)
         .setRotation(object3D.quaternion);

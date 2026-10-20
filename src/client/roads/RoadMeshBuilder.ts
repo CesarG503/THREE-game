@@ -19,13 +19,19 @@ export function createAsphaltRoadTexture(settings: RoadTrackSettings, customImag
     if (customImage) {
         // Tile custom texture onto the road surface supporting all texture settings
         const texSettings = normalizeTextureSettings(settings.textureSettings);
-        const repX = Math.max(0.1, Number(texSettings.repeatX) || 1);
-        const repY = Math.max(0.1, Number(texSettings.repeatY) || 1);
-        const rotDeg = Number(texSettings.rotation || texSettings.globalRotation || 0);
+        const repX = Math.max(0.05, Number(texSettings.repeatX) || 1);
+        const repY = Math.max(0.05, Number(texSettings.repeatY) || 1);
+        const rotDeg = Number(texSettings.rotation || 0) + Number(texSettings.globalRotation || 0);
         const offX = (Number(texSettings.offsetX) || 0) * 1024;
         const offY = (Number(texSettings.offsetY) || 0) * 1024;
 
         try {
+            // Base background
+            if (settings.asphaltColor) {
+                ctx.fillStyle = settings.asphaltColor;
+                ctx.fillRect(0, 0, 1024, 1024);
+            }
+
             const pattern = ctx.createPattern(customImage as any, "repeat");
             if (pattern) {
                 const matrix = new DOMMatrix();
@@ -46,12 +52,22 @@ export function createAsphaltRoadTexture(settings: RoadTrackSettings, customImag
             } else {
                 ctx.drawImage(customImage, 0, 0, 1024, 1024);
             }
+
+            // Tint custom texture if asphaltColor is customized
+            if (settings.asphaltColor && settings.asphaltColor !== "#1b1c20" && settings.asphaltColor !== "#1c1d22" && settings.asphaltColor !== "#ffffff") {
+                ctx.save();
+                ctx.globalCompositeOperation = "multiply";
+                ctx.fillStyle = settings.asphaltColor;
+                ctx.fillRect(0, 0, 1024, 1024);
+                ctx.restore();
+            }
         } catch (e) {
             ctx.drawImage(customImage, 0, 0, 1024, 1024);
         }
     } else {
-        // 1. Base dark asphalt color
-        ctx.fillStyle = settings.asphaltColor || "#1b1c20";
+        // 1. Base asphalt color (supports any user-defined color: hex, rgb, hsl)
+        const baseColor = settings.asphaltColor || "#1b1c20";
+        ctx.fillStyle = baseColor;
         ctx.fillRect(0, 0, 1024, 1024);
 
         // 2. Realistic multi-frequency asphalt aggregate / noise grain
@@ -59,20 +75,20 @@ export function createAsphaltRoadTexture(settings: RoadTrackSettings, customImag
         const data = imgData.data;
         const len = data.length;
         for (let i = 0; i < len; i += 4) {
-            const noise = (Math.random() - 0.5) * 32;
-            data[i] = Math.max(10, Math.min(65, data[i] + noise));
-            data[i + 1] = Math.max(10, Math.min(65, data[i + 1] + noise));
-            data[i + 2] = Math.max(12, Math.min(70, data[i + 2] + noise));
+            const noise = (Math.random() - 0.5) * 28;
+            data[i] = Math.max(0, Math.min(255, data[i] + noise));
+            data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + noise));
+            data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + noise));
         }
         ctx.putImageData(imgData, 0, 0);
 
         // 3. Subtle tire track aggregate gradient
         const grad = ctx.createLinearGradient(0, 0, 1024, 0);
-        grad.addColorStop(0.0, "rgba(0,0,0,0.3)");
-        grad.addColorStop(0.2, "rgba(255,255,255,0.03)");
-        grad.addColorStop(0.5, "rgba(0,0,0,0.12)");
-        grad.addColorStop(0.8, "rgba(255,255,255,0.03)");
-        grad.addColorStop(1.0, "rgba(0,0,0,0.3)");
+        grad.addColorStop(0.0, "rgba(0,0,0,0.22)");
+        grad.addColorStop(0.2, "rgba(255,255,255,0.04)");
+        grad.addColorStop(0.5, "rgba(0,0,0,0.10)");
+        grad.addColorStop(0.8, "rgba(255,255,255,0.04)");
+        grad.addColorStop(1.0, "rgba(0,0,0,0.22)");
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, 1024, 1024);
     }
@@ -153,12 +169,15 @@ export function buildRoadGeometry(
 
     const halfWidth = (settings.width || 12) / 2;
     const curbHeight = settings.curbHeight ?? 0.22;
-    const textureRepeatDistance = (settings.textureSettings?.tileSize || 10.0);
+    const texSettings = normalizeTextureSettings(settings.textureSettings);
+    const fitMode = texSettings.fitMode;
+    const tileSize = Math.max(0.2, Number(texSettings.tileSize) || 2.0);
+    const textureRepeatDistance = fitMode === "stretch" ? length2D : tileSize * 3.5;
 
     // Integer repeat count for closed loops guarantees 100% seamless white lines and center dashes
     const numRepeats = isClosed
         ? Math.max(1, Math.round(length2D / textureRepeatDistance))
-        : length2D / textureRepeatDistance;
+        : Math.max(1, length2D / textureRepeatDistance);
 
     const positions: number[] = [];
     const uvs: number[] = [];

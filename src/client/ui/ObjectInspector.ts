@@ -1302,6 +1302,9 @@ export class ObjectInspector {
         // Color
         if (groupColor) {
             this.colorPicker.value = groupColor.startsWith("#") ? groupColor : '#' + groupColor;
+        } else if (object.userData.mapObjectType === "road_track") {
+            const trackColor = object.roadSettings?.asphaltColor || (typeof object.userData.color === "string" ? object.userData.color : "#1c1d22");
+            this.colorPicker.value = trackColor.startsWith("#") ? trackColor : "#" + trackColor;
         } else if (object.material && object.material.color) {
             this.colorPicker.value = '#' + object.material.color.getHexString()
         }
@@ -2507,6 +2510,7 @@ export class ObjectInspector {
             if (this.selectedObject.roadSettings) {
                 this.selectedObject.roadSettings.asphaltColor = hex;
             }
+            this.selectedObject.userData.color = hex;
             if (typeof this.selectedObject.refreshTexture === "function") {
                 this.selectedObject.refreshTexture();
             }

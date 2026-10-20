@@ -89,6 +89,18 @@ export class RoadTrackObject extends THREE.Mesh {
             this.name = newSettings.name;
             this.userData.customName = newSettings.name;
         }
+        if (newSettings.asphaltColor) {
+            this.userData.color = newSettings.asphaltColor;
+        }
+        if (newSettings.textureSettings) {
+            this.userData.textureSettings = normalizeTextureSettings(newSettings.textureSettings);
+        }
+        if (newSettings.texturePath !== undefined) {
+            this.userData.texturePath = newSettings.texturePath;
+        }
+        if (newSettings.textureAssetId !== undefined) {
+            this.userData.textureAssetId = newSettings.textureAssetId;
+        }
 
         // 1. Recalculate center
         const center = calculatePointsCenter(this.roadSettings.points);
@@ -146,6 +158,7 @@ export class RoadTrackObject extends THREE.Mesh {
         const mat = this.material as THREE.MeshStandardMaterial;
         if (!mat) return;
 
+        mat.color.set(0xffffff);
         const path = this.userData.texturePath || this.roadSettings.texturePath;
         if (path) {
             const img = new Image();

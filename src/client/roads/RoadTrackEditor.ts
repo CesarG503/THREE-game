@@ -11,6 +11,8 @@ import {
     evaluateHeightProfile
 } from "./RoadTrackData";
 import { RoadTrackObject } from "./RoadTrackObject";
+import { listAssets, uploadAsset } from "../platform/api";
+import { normalizeTextureSettings } from "../utils/TextureMapping";
 
 export class RoadTrackEditor {
     private game: any;
@@ -18,6 +20,7 @@ export class RoadTrackEditor {
     public isVisible: boolean = false;
     public currentRoad: RoadTrackObject | null = null;
     public settings: RoadTrackSettings;
+    public customTextureAssets: any[] = [];
 
     // History for Undo / Redo
     private history: string[] = [];
@@ -676,88 +679,340 @@ export class RoadTrackEditor {
         container.appendChild(curbRow);
     }
 
+    public async refreshCustomTextures() {
+        try {
+            if (this.game?.objectInspector?.customTextureAssets?.length) {
+                this.customTextureAssets = this.game.objectInspector.customTextureAssets;
+            } else {
+                this.customTextureAssets = await listAssets("mine", "TEXTURE");
+                if (this.game?.objectInspector) {
+                    this.game.objectInspector.customTextureAssets = this.customTextureAssets;
+                }
+            }
+        } catch (err) {
+            this.customTextureAssets = [];
+            console.warn("No se pudieron cargar las texturas", err);
+        }
+        if (this.activeTab === "curves") {
+            this.updateSidebarContent();
+        }
+    }
+
+    public updateTextureSetting(key: string, value: any) {
+        if (!this.settings.textureSettings) {
+            this.settings.textureSettings = normalizeTextureSettings(null);
+        }
+        (this.settings.textureSettings as any)[key] = value;
+        if (this.currentRoad) {
+            this.currentRoad.setCustomTexture(
+                this.settings.texturePath || null,
+                this.settings.textureAssetId || null,
+                this.settings.textureSettings
+            );
+        }
+        this.syncToRoadObject();
+        this.draw2D();
+    }
+
     private renderCurvesTab(container: HTMLElement) {
         const title = document.createElement("div");
-        title.textContent = "TEXTURAS Y LÍNEAS";
+        title.textContent = "TEXTURAS Y ACABADOS";
         title.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px;";
         container.appendChild(title);
 
-        // Preset Textures Grid
+        // 1. Base Color of Road (CALZADA)
+        const colorLabel = document.createElement("div");
+        colorLabel.textContent = "COLOR BASE DE CALZADA";
+        colorLabel.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px; margin-top: 4px;";
+        container.appendChild(colorLabel);
+
+        const colorRow = document.createElement("div");
+        colorRow.style.cssText = "display: flex; align-items: center; gap: 8px; flex-wrap: wrap;";
+
+        const colorPicker = document.createElement("input");
+        colorPicker.type = "color";
+        colorPicker.value = this.settings.asphaltColor || "#1c1d22";
+        colorPicker.style.cssText = `
+            width: 38px; height: 32px; border: 1px solid #444; border-radius: 4px;
+            background: transparent; cursor: pointer; padding: 0;
+        `;
+
+        const colorHex = document.createElement("span");
+        colorHex.textContent = (this.settings.asphaltColor || "#1c1d22").toUpperCase();
+        colorHex.style.cssText = "font-size: 11.5px; color: #cbd5e1; font-family: monospace; min-width: 60px;";
+
+        const applyColor = (hex: string) => {
+            this.settings.asphaltColor = hex;
+            colorPicker.value = hex;
+            colorHex.textContent = hex.toUpperCase();
+            if (this.currentRoad) {
+                this.currentRoad.roadSettings.asphaltColor = hex;
+                this.currentRoad.userData.color = hex;
+                this.currentRoad.refreshTexture();
+            }
+            this.syncToRoadObject();
+            this.draw2D();
+        };
+
+        colorPicker.oninput = () => applyColor(colorPicker.value);
+        colorPicker.onchange = () => applyColor(colorPicker.value);
+
+        colorRow.appendChild(colorPicker);
+        colorRow.appendChild(colorHex);
+
+        // Quick Swatches
+        const swatchesContainer = document.createElement("div");
+        swatchesContainer.style.cssText = "display: flex; gap: 4px; align-items: center;";
+        const palette = ["#1b1c20", "#2c303b", "#475569", "#dc2626", "#d97706", "#16a34a", "#2563eb", "#ffffff"];
+        palette.forEach(hex => {
+            const swatch = document.createElement("div");
+            swatch.title = hex;
+            swatch.style.cssText = `
+                width: 18px; height: 18px; border-radius: 3px; background: ${hex};
+                border: 1px solid ${this.settings.asphaltColor === hex ? "#fff" : "#555"};
+                cursor: pointer; transition: transform 0.1s;
+            `;
+            swatch.onmouseenter = () => swatch.style.transform = "scale(1.2)";
+            swatch.onmouseleave = () => swatch.style.transform = "scale(1.0)";
+            swatch.onclick = () => applyColor(hex);
+            swatchesContainer.appendChild(swatch);
+        });
+        colorRow.appendChild(swatchesContainer);
+        container.appendChild(colorRow);
+
+        // 2. Preset Textures Grid
         const texLabel = document.createElement("div");
-        texLabel.textContent = "TEXTURA DE SUPERFICIE";
-        texLabel.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; margin-top: 4px;";
+        texLabel.textContent = "TEXTURAS";
+        texLabel.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; margin-top: 10px;";
         container.appendChild(texLabel);
 
         const texGrid = document.createElement("div");
         texGrid.style.cssText = "display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 6px;";
 
-        const availableTextures = [
-            { name: "Asfalto", path: null },
-            { name: "Hormigón", path: "/assets/textures/concrete.jpg" },
-            { name: "Adoquines", path: "/assets/textures/cobblestone.jpg" },
-            { name: "Grava", path: "/assets/textures/gravel.jpg" },
-            { name: "Ladrillo", path: "/assets/textures/brick.jpg" },
-            { name: "Metal", path: "/assets/textures/metal.jpg" }
+        const builtInTextures = [
+            { name: "Ninguna", path: null, color: this.settings.asphaltColor || "#1c1d22" },
+            { name: "Ladrillo", path: "/assets/textures/obj/brick.png" },
+            { name: "Concreto", path: "/assets/textures/obj/concrete.png" },
+            { name: "Madera", path: "/assets/textures/obj/wood.png" },
+            { name: "Hierro", path: "/assets/textures/obj/hierro.png" }
         ];
 
-        // Also add custom uploaded textures if available
-        const customAssets = this.game?.objectInspector?.customTextureAssets || [];
-        customAssets.forEach(a => {
-            if (a.fileUrl) {
-                availableTextures.push({ name: a.name || "Subida", path: a.fileUrl });
-            }
-        });
-
-        availableTextures.forEach(t => {
-            const btn = document.createElement("button");
-            btn.textContent = t.name;
-            const isSelected = (this.settings.texturePath === t.path);
-            btn.style.cssText = `
-                padding: 6px 4px;
-                background: ${isSelected ? "rgba(255, 255, 255, 0.2)" : "rgba(255, 255, 255, 0.05)"};
-                border: 1px solid ${isSelected ? "rgba(255, 255, 255, 0.4)" : "rgba(255, 255, 255, 0.12)"};
-                color: ${isSelected ? "#ffffff" : "#cbd5e1"};
-                border-radius: 4px;
-                font-size: 11px;
-                cursor: pointer;
-                text-align: center;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                white-space: nowrap;
+        builtInTextures.forEach(tex => {
+            const t = document.createElement("div");
+            t.title = tex.name;
+            const isSelected = (!this.settings.texturePath && !tex.path) || (this.settings.texturePath === tex.path);
+            t.style.cssText = `
+                aspect-ratio: 1; border: ${isSelected ? "2px solid #ffffff" : "1px solid #444"};
+                cursor: pointer; border-radius: 4px;
+                background-color: ${tex.color || "#222"};
+                background-size: cover; background-position: center;
+                box-shadow: ${isSelected ? "0 0 8px rgba(255, 255, 255, 0.4)" : "none"};
+                transition: all 0.15s;
+                position: relative;
+                display: flex; align-items: flex-end; justify-content: center;
             `;
-            btn.onclick = () => {
-                this.settings.texturePath = t.path;
+            if (tex.path) {
+                t.style.backgroundImage = `url(${tex.path})`;
+            }
+
+            const labelTag = document.createElement("div");
+            labelTag.textContent = tex.name;
+            labelTag.style.cssText = `
+                font-size: 9.5px; color: #eee; background: rgba(0,0,0,0.65);
+                width: 100%; text-align: center; padding: 2px 0; border-radius: 0 0 3px 3px;
+                backdrop-filter: blur(2px);
+            `;
+            t.appendChild(labelTag);
+
+            t.onclick = () => {
+                this.settings.texturePath = tex.path;
+                this.settings.textureAssetId = null;
                 if (this.currentRoad) {
-                    this.currentRoad.setCustomTexture(t.path, null, this.settings.textureSettings);
+                    this.currentRoad.setCustomTexture(tex.path, null, this.settings.textureSettings);
                 }
                 this.updateSidebarContent();
                 this.draw2D();
             };
-            texGrid.appendChild(btn);
+            texGrid.appendChild(t);
         });
         container.appendChild(texGrid);
 
-        // Tile size
-        const tileSize = this.settings.textureSettings?.tileSize || 10;
-        const tileRow = this.createSlider(
-            "Escala de Baldosa / Repetición",
-            tileSize,
-            2,
-            30,
-            1,
-            (val) => {
-                if (!this.settings.textureSettings) this.settings.textureSettings = {};
-                this.settings.textureSettings.tileSize = val;
-                if (this.currentRoad) {
-                    this.currentRoad.setCustomTexture(this.settings.texturePath, null, this.settings.textureSettings);
-                }
-                this.draw2D();
-            },
-            "m"
-        );
-        container.appendChild(tileRow);
+        // 3. Uploaded Textures Grid
+        const uploadedLabel = document.createElement("div");
+        uploadedLabel.textContent = "Texturas subidas";
+        uploadedLabel.style.cssText = "font-size: 11px; color: #999; margin: 8px 0 4px;";
+        container.appendChild(uploadedLabel);
 
-        // Line width
+        const customGrid = document.createElement("div");
+        customGrid.style.cssText = "display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; min-height: 32px;";
+
+        const customAssets = this.customTextureAssets || this.game?.objectInspector?.customTextureAssets || [];
+        if (!customAssets.length) {
+            const empty = document.createElement("div");
+            empty.textContent = "Sin texturas subidas.";
+            empty.style.cssText = "grid-column: 1 / -1; color: #777; font-size: 11px; padding: 6px 0;";
+            customGrid.appendChild(empty);
+        } else {
+            customAssets.forEach(asset => {
+                const t = document.createElement("div");
+                t.title = asset.name || "Textura subida";
+                const isSelected = (this.settings.texturePath === asset.fileUrl);
+                t.style.cssText = `
+                    aspect-ratio: 1; border: ${isSelected ? "2px solid #ffffff" : "1px solid #444"};
+                    cursor: pointer; border-radius: 4px;
+                    background-image: url(${asset.fileUrl});
+                    background-size: cover; background-position: center; image-rendering: pixelated;
+                    box-shadow: ${isSelected ? "0 0 8px rgba(255, 255, 255, 0.4)" : "none"};
+                    transition: all 0.15s;
+                `;
+                t.onclick = () => {
+                    this.settings.texturePath = asset.fileUrl;
+                    this.settings.textureAssetId = asset.id;
+                    if (this.currentRoad) {
+                        this.currentRoad.setCustomTexture(asset.fileUrl, asset.id, this.settings.textureSettings);
+                    }
+                    this.updateSidebarContent();
+                    this.draw2D();
+                };
+                customGrid.appendChild(t);
+            });
+        }
+        container.appendChild(customGrid);
+
+        // 4. "Cargar Textura..." Button
+        const uploadBtn = document.createElement("button");
+        uploadBtn.textContent = "Cargar Textura...";
+        uploadBtn.style.cssText = `
+            width: 100%; padding: 7px; cursor: pointer; background: #333; color: white;
+            border: 1px solid #555; border-radius: 4px; font-size: 11.5px; font-weight: 600;
+            transition: all 0.15s;
+        `;
+        uploadBtn.onmouseenter = () => uploadBtn.style.background = "#444";
+        uploadBtn.onmouseleave = () => uploadBtn.style.background = "#333";
+
+        const fileInput = document.createElement("input");
+        fileInput.type = "file";
+        fileInput.accept = "image/*";
+        fileInput.style.display = "none";
+        fileInput.onchange = async (e: any) => {
+            const file = e.target?.files?.[0];
+            if (file) {
+                const originalText = uploadBtn.textContent;
+                uploadBtn.textContent = "Subiendo...";
+                uploadBtn.disabled = true;
+                try {
+                    const asset = await uploadAsset(file, {
+                        kind: "TEXTURE",
+                        visibility: "UNLISTED",
+                        name: file.name,
+                        metadata: { source: "road-track-editor" }
+                    });
+                    this.settings.texturePath = asset.fileUrl;
+                    this.settings.textureAssetId = asset.id;
+                    if (this.currentRoad) {
+                        this.currentRoad.setCustomTexture(asset.fileUrl, asset.id, this.settings.textureSettings);
+                    }
+                    this.customTextureAssets = [asset, ...(this.customTextureAssets || []).filter(item => item.id !== asset.id)];
+                    if (this.game?.objectInspector) {
+                        this.game.objectInspector.customTextureAssets = this.customTextureAssets;
+                    }
+                    uploadBtn.textContent = "Textura cargada";
+                    this.updateSidebarContent();
+                    this.draw2D();
+                } catch (err: any) {
+                    console.error("No se pudo subir la textura", err);
+                    alert(err instanceof Error ? err.message : "No se pudo subir la textura");
+                    uploadBtn.textContent = originalText;
+                } finally {
+                    uploadBtn.disabled = false;
+                    fileInput.value = "";
+                }
+            }
+        };
+        uploadBtn.onclick = () => fileInput.click();
+
+        container.appendChild(fileInput);
+        container.appendChild(uploadBtn);
+
+        // 5. Full Settings Panel (Matching screenshot media_1794443611776_4d933a01.png)
+        const texSettings = normalizeTextureSettings(this.settings.textureSettings);
+        const settingsPanel = document.createElement("div");
+        settingsPanel.style.cssText = `
+            display: flex; flex-direction: column; gap: 8px; margin-top: 10px;
+            background: rgba(255, 255, 255, 0.04); border: 1px solid #333;
+            border-radius: 6px; padding: 8px;
+        `;
+
+        // Modo dropdown
+        const modeRow = document.createElement("div");
+        modeRow.style.cssText = "display: flex; align-items: center; justify-content: space-between; gap: 8px;";
+        const modeLabel = document.createElement("span");
+        modeLabel.textContent = "Modo";
+        modeLabel.style.cssText = "font-size: 11px; color: #aaa;";
+        const modeSelect = document.createElement("select");
+        modeSelect.style.cssText = "width: 140px; background: #222; color: white; border: 1px solid #444; border-radius: 4px; padding: 4px; font-size: 11px;";
+        modeSelect.innerHTML = `
+            <option value="auto">Repetir por tamaño</option>
+            <option value="stretch">Estirar por cara</option>
+        `;
+        modeSelect.value = texSettings.fitMode;
+        modeSelect.onchange = (e: any) => this.updateTextureSetting("fitMode", e.target.value);
+        modeRow.appendChild(modeLabel);
+        modeRow.appendChild(modeSelect);
+        settingsPanel.appendChild(modeRow);
+
+        // Grid 2 columns for numeric fields
+        const settingsGrid = document.createElement("div");
+        settingsGrid.style.cssText = "display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;";
+
+        const makeTextureInput = (key: string, label: string, step: number, min: number | null = null) => {
+            const wrap = document.createElement("label");
+            wrap.style.cssText = "display: flex; flex-direction: column; gap: 3px; color: #aaa; font-size: 10px;";
+            const input = document.createElement("input");
+            input.type = "number";
+            input.step = String(step);
+            if (min !== null) input.min = String(min);
+            input.style.cssText = "width: 100%; box-sizing: border-box; background: #222; color: white; border: 1px solid #444; border-radius: 4px; padding: 4px; font-size: 11px;";
+            input.value = String((texSettings as any)[key] ?? 0);
+            input.onchange = (e: any) => {
+                const val = parseFloat(e.target.value);
+                if (!isNaN(val)) this.updateTextureSetting(key, val);
+            };
+            wrap.textContent = label;
+            wrap.appendChild(input);
+            return wrap;
+        };
+
+        settingsGrid.appendChild(makeTextureInput("tileSize", "Baldosa", 0.25, 0.1));
+        settingsGrid.appendChild(makeTextureInput("repeatX", "Repetir U", 0.25, 0.05));
+        settingsGrid.appendChild(makeTextureInput("repeatY", "Repetir V", 0.25, 0.05));
+        settingsGrid.appendChild(makeTextureInput("rotation", "Rotación", 5));
+        settingsGrid.appendChild(makeTextureInput("globalRotation", "Rotación Global", 5));
+        settingsGrid.appendChild(makeTextureInput("offsetX", "Mover U", 0.05));
+        settingsGrid.appendChild(makeTextureInput("offsetY", "Mover V", 0.05));
+        settingsPanel.appendChild(settingsGrid);
+
+        // Variar patrón por bloque checkbox
+        const patternRow = document.createElement("label");
+        patternRow.style.cssText = "display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #ddd; font-size: 11px; cursor: pointer;";
+        const patternText = document.createElement("span");
+        patternText.textContent = "Variar patrón por bloque";
+        const patternChk = document.createElement("input");
+        patternChk.type = "checkbox";
+        patternChk.checked = Boolean(texSettings.patternVariation);
+        patternChk.onchange = (e: any) => this.updateTextureSetting("patternVariation", e.target.checked);
+        patternRow.appendChild(patternText);
+        patternRow.appendChild(patternChk);
+        settingsPanel.appendChild(patternRow);
+
+        container.appendChild(settingsPanel);
+
+        // 6. White Border Lines & Center Lines Section
+        const linesTitle = document.createElement("div");
+        linesTitle.textContent = "LÍNEAS BLANCAS Y BORDES";
+        linesTitle.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px; margin-top: 12px;";
+        container.appendChild(linesTitle);
+
         const lwRow = this.createSlider(
             "Grosor de Línea Blanca",
             Math.round(this.settings.whiteLineWidth * 1000),
@@ -772,7 +1027,6 @@ export class RoadTrackEditor {
         );
         container.appendChild(lwRow);
 
-        // Line Inset
         const insetRow = this.createSlider(
             "Margen de Línea al Borde",
             Math.round(this.settings.whiteLineInset * 1000),
@@ -787,7 +1041,6 @@ export class RoadTrackEditor {
         );
         container.appendChild(insetRow);
 
-        // Center line toggle
         const centerLineRow = this.createCheckbox(
             "Línea Central Discontinua",
             this.settings.hasCenterLine,
@@ -798,33 +1051,6 @@ export class RoadTrackEditor {
             }
         );
         container.appendChild(centerLineRow);
-
-        // Colors
-        const colorLabel = document.createElement("div");
-        colorLabel.textContent = "COLOR BASE DE CALZADA";
-        colorLabel.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px; margin-top: 6px;";
-        container.appendChild(colorLabel);
-
-        const colorRow = document.createElement("div");
-        colorRow.style.cssText = "display: flex; align-items: center; gap: 10px;";
-
-        const colorPicker = document.createElement("input");
-        colorPicker.type = "color";
-        colorPicker.value = this.settings.asphaltColor || "#1c1d22";
-        colorPicker.style.cssText = "width: 36px; height: 28px; border: none; background: transparent; cursor: pointer;";
-        colorPicker.onchange = () => {
-            this.settings.asphaltColor = colorPicker.value;
-            this.syncToRoadObject();
-            this.draw2D();
-        };
-
-        const colorText = document.createElement("span");
-        colorText.style.cssText = "font-size: 11.5px; color: #cbd5e1;";
-        colorText.textContent = "Tono de asfalto";
-
-        colorRow.appendChild(colorPicker);
-        colorRow.appendChild(colorText);
-        container.appendChild(colorRow);
     }
 
     private renderHeightsTab(container: HTMLElement) {
@@ -1119,6 +1345,7 @@ export class RoadTrackEditor {
         this.historyIndex = -1;
         this.pushHistory();
 
+        void this.refreshCustomTextures();
         this.resizeCanvas();
         this.fitViewToTrack();
         this.draw2D();

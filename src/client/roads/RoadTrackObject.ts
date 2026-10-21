@@ -1,12 +1,13 @@
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { type RoadTrackSettings, type RoadPoint, getDefaultRoadSettings, calculatePointsCenter } from "./RoadTrackData";
-import { buildRoadGeometry, createAsphaltRoadTexture, buildRoadCollider } from "./RoadMeshBuilder";
+import { buildRoadGeometry, createAsphaltRoadTexture, buildRoadCollider, buildFinishLineMesh, createCheckeredFinishLineTexture } from "./RoadMeshBuilder";
 import { normalizeTextureSettings } from "../utils/TextureMapping";
 
 export class RoadTrackObject extends THREE.Mesh {
     public game: any;
     public roadSettings: RoadTrackSettings;
+    public finishLineMesh: THREE.Mesh | null = null;
     private world: any;
 
     constructor(settings: Partial<RoadTrackSettings> = {}, game: any = null, uuid?: string) {
@@ -64,6 +65,14 @@ export class RoadTrackObject extends THREE.Mesh {
         if (this.world) {
             buildRoadCollider(this, this.world);
         }
+
+        // Create finish line mesh if enabled
+        if (fullSettings.hasFinishLine) {
+            this.finishLineMesh = buildFinishLineMesh(fullSettings, center);
+            if (this.finishLineMesh) {
+                this.add(this.finishLineMesh);
+            }
+        }
     }
 
     /**
@@ -117,15 +126,39 @@ export class RoadTrackObject extends THREE.Mesh {
         // 3. Rebuild texture
         this.refreshTexture();
 
-        // 4. Rebuild Physics
-        if (this.world) {
-            if (this.userData.rigidBody) {
-                try {
-                    this.world.removeRigidBody(this.userData.rigidBody);
-                } catch (e) { }
-                this.userData.rigidBody = null;
+        // 3b. Rebuild Finish Line Mesh
+        try {
+            if (this.finishLineMesh) {
+                this.remove(this.finishLineMesh);
+                if (this.finishLineMesh.geometry) this.finishLineMesh.geometry.dispose();
+                if (this.finishLineMesh.material) {
+                    const m = this.finishLineMesh.material as any;
+                    if (m.map) m.map.dispose();
+                    m.dispose();
+                }
+                this.finishLineMesh = null;
             }
-            buildRoadCollider(this, this.world);
+
+            if (this.roadSettings.hasFinishLine) {
+                this.finishLineMesh = buildFinishLineMesh(this.roadSettings, center);
+                if (this.finishLineMesh) {
+                    this.add(this.finishLineMesh);
+                }
+            }
+        } catch (e) {
+            console.error("[RoadTrackObject] Error updating finish line mesh:", e);
+        }
+
+        // 4. Rebuild Physics
+        try {
+            if (this.game?.world) {
+                this.world = this.game.world;
+            }
+            if (this.world) {
+                buildRoadCollider(this, this.world);
+            }
+        } catch (e) {
+            console.error("[RoadTrackObject] Error updating road physics collider:", e);
         }
 
         this.updateMatrixWorld(true);
@@ -152,6 +185,11 @@ export class RoadTrackObject extends THREE.Mesh {
         if (oldGeom) oldGeom.dispose();
 
         this.refreshTexture();
+
+        try {
+            if (this.game?.world) this.world = this.game.world;
+            if (this.world) buildRoadCollider(this, this.world);
+        } catch (e) { }
     }
 
     public refreshTexture() {
@@ -176,6 +214,13 @@ export class RoadTrackObject extends THREE.Mesh {
             mat.needsUpdate = true;
             if (oldMap) oldMap.dispose();
         }
+
+        if (this.finishLineMesh && (this.finishLineMesh.material as any)?.map) {
+            const oldMap = (this.finishLineMesh.material as any).map;
+            (this.finishLineMesh.material as any).map = createCheckeredFinishLineTexture(this.roadSettings.asphaltColor || null);
+            (this.finishLineMesh.material as any).needsUpdate = true;
+            if (oldMap) oldMap.dispose();
+        }
     }
 
     public dispose() {
@@ -184,6 +229,17 @@ export class RoadTrackObject extends THREE.Mesh {
                 this.world.removeRigidBody(this.userData.rigidBody);
             } catch (e) { }
             this.userData.rigidBody = null;
+        }
+
+        if (this.finishLineMesh) {
+            this.remove(this.finishLineMesh);
+            if (this.finishLineMesh.geometry) this.finishLineMesh.geometry.dispose();
+            if (this.finishLineMesh.material) {
+                const m = this.finishLineMesh.material as any;
+                if (m.map) m.map.dispose();
+                m.dispose();
+            }
+            this.finishLineMesh = null;
         }
 
         if (this.geometry) {

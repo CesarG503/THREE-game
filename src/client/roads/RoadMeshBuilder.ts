@@ -16,6 +16,8 @@ export function createAsphaltRoadTexture(settings: RoadTrackSettings, customImag
         return new THREE.CanvasTexture(canvas);
     }
 
+    const hasBaseColor = Boolean(settings.asphaltColor && settings.asphaltColor !== "none" && settings.asphaltColor.trim() !== "");
+
     if (customImage) {
         // Tile custom texture onto the road surface supporting all texture settings
         const texSettings = normalizeTextureSettings(settings.textureSettings);
@@ -27,8 +29,11 @@ export function createAsphaltRoadTexture(settings: RoadTrackSettings, customImag
 
         try {
             // Base background
-            if (settings.asphaltColor) {
-                ctx.fillStyle = settings.asphaltColor;
+            if (hasBaseColor) {
+                ctx.fillStyle = settings.asphaltColor!;
+                ctx.fillRect(0, 0, 1024, 1024);
+            } else {
+                ctx.fillStyle = "#1b1c20";
                 ctx.fillRect(0, 0, 1024, 1024);
             }
 
@@ -53,11 +58,11 @@ export function createAsphaltRoadTexture(settings: RoadTrackSettings, customImag
                 ctx.drawImage(customImage, 0, 0, 1024, 1024);
             }
 
-            // Tint custom texture if asphaltColor is customized
-            if (settings.asphaltColor && settings.asphaltColor !== "#1b1c20" && settings.asphaltColor !== "#1c1d22" && settings.asphaltColor !== "#ffffff") {
+            // Tint custom texture only if a custom base color is explicitly selected
+            if (hasBaseColor && settings.asphaltColor !== "#1b1c20" && settings.asphaltColor !== "#1c1d22" && settings.asphaltColor !== "#ffffff") {
                 ctx.save();
                 ctx.globalCompositeOperation = "multiply";
-                ctx.fillStyle = settings.asphaltColor;
+                ctx.fillStyle = settings.asphaltColor!;
                 ctx.fillRect(0, 0, 1024, 1024);
                 ctx.restore();
             }
@@ -65,8 +70,8 @@ export function createAsphaltRoadTexture(settings: RoadTrackSettings, customImag
             ctx.drawImage(customImage, 0, 0, 1024, 1024);
         }
     } else {
-        // 1. Base asphalt color (supports any user-defined color: hex, rgb, hsl)
-        const baseColor = settings.asphaltColor || "#1b1c20";
+        // 1. Base asphalt color (supports any user-defined color: hex, rgb, hsl, or default if none)
+        const baseColor = hasBaseColor ? settings.asphaltColor! : "#1b1c20";
         ctx.fillStyle = baseColor;
         ctx.fillRect(0, 0, 1024, 1024);
 
@@ -106,15 +111,19 @@ export function createAsphaltRoadTexture(settings: RoadTrackSettings, customImag
     // Right border line
     ctx.fillRect(1024 - lineInsetPx - lineWidthPx, 0, lineWidthPx, 1024);
 
-    // 5. Optional center dashed line
+    // 5. Optional center dashed line with customizable dash length, gap, width and color
     if (settings.hasCenterLine) {
-        ctx.fillStyle = "rgba(244, 246, 250, 0.9)";
-        const centerDashW = Math.max(10, Math.round(lineWidthPx * 0.55));
+        const dashLen = Math.max(8, Number(settings.centerLineDashLength) || 60);
+        const gapLen = Math.max(6, Number(settings.centerLineGapLength) || 45);
+        const widthMultiplier = Math.max(0.1, Number(settings.centerLineWidth) || 0.55);
+        const centerDashW = Math.max(6, Math.round(lineWidthPx * widthMultiplier));
         const centerX = Math.round(512 - centerDashW / 2);
-        const dashLen = 68;
-        const gapLen = 48;
+        const centerColor = settings.centerLineColor || "#f4f6fa";
+
+        ctx.fillStyle = centerColor;
         for (let y = 0; y < 1024; y += dashLen + gapLen) {
-            ctx.fillRect(centerX, y, centerDashW, dashLen);
+            const h = Math.min(dashLen, 1024 - y);
+            ctx.fillRect(centerX, y, centerDashW, h);
         }
     }
 
@@ -340,6 +349,13 @@ export function buildRoadMesh(settings: RoadTrackSettings, center: { x: number; 
 export function buildRoadCollider(mesh: THREE.Mesh, world: any): any {
     if (!world || !RAPIER || !mesh.geometry) return null;
 
+    if (mesh.userData.rigidBody) {
+        try {
+            world.removeRigidBody(mesh.userData.rigidBody);
+        } catch (e) { }
+        mesh.userData.rigidBody = null;
+    }
+
     const positions = mesh.geometry.getAttribute("position");
     if (!positions || positions.count === 0) return null;
 
@@ -373,4 +389,161 @@ export function buildRoadCollider(mesh: THREE.Mesh, world: any): any {
     mesh.userData.rigidBody = rigidBody;
 
     return rigidBody;
+}
+
+/**
+ * Creates high-res 2-row checkered racing finish line texture.
+ * Exactly matches the reference image: 2 alternating rows of white and dark road squares.
+ */
+export function createCheckeredFinishLineTexture(asphaltColor: string | null = null): THREE.CanvasTexture {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1024;
+    canvas.height = 128;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return new THREE.CanvasTexture(canvas);
+
+    const cols = 16;
+    const rows = 2;
+    const cellW = 1024 / cols;
+    const cellH = 128 / rows;
+
+    const darkColor = (asphaltColor && asphaltColor !== "none" && asphaltColor.trim() !== "") ? asphaltColor : "#141518";
+    const whiteColor = "#f8fafc";
+
+    for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+            const isWhite = (c + r) % 2 === 0;
+            ctx.fillStyle = isWhite ? whiteColor : darkColor;
+            ctx.fillRect(c * cellW, r * cellH, cellW, cellH);
+        }
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.ClampToEdgeWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    texture.generateMipmaps = true;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.anisotropy = 8;
+    texture.needsUpdate = true;
+    return texture;
+}
+
+/**
+ * Builds 3D finish line mesh positioned right at track origin (u = 0).
+ * Spans between the white borders and aligns with road surface, elevation and banking.
+ */
+export function buildFinishLineMesh(
+    settings: RoadTrackSettings,
+    centerOffset: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 }
+): THREE.Mesh | null {
+    if (!settings.hasFinishLine || !settings.points || settings.points.length < 2) {
+        return null;
+    }
+
+    const rawPoints = settings.points;
+    const isClosed = Boolean(settings.closed && rawPoints.length >= 3);
+    const vectors = rawPoints.map(p => new THREE.Vector3(
+        p.x - centerOffset.x,
+        0,
+        p.z - centerOffset.z
+    ));
+
+    const curve2D = new THREE.CatmullRomCurve3(vectors, isClosed, 'catmullrom', settings.tension ?? 0.5);
+
+    // Evaluate tangent and position at origin (u = 0)
+    const T2D = curve2D.getTangentAt(0).normalize();
+    const pos2D = curve2D.getPointAt(0);
+
+    const startProfile = evaluateHeightProfile(0, settings.heightPoints || [], isClosed);
+    const startH = Number(startProfile.height) || 0;
+    const startPos = new THREE.Vector3(pos2D.x, startH - centerOffset.y, pos2D.z);
+
+    // Look slightly ahead for true 3D slope tangent
+    const deltaU = 0.005;
+    const nextProfile = evaluateHeightProfile(deltaU, settings.heightPoints || [], isClosed);
+    const nextH = Number(nextProfile.height) || 0;
+    const nextPos2D = curve2D.getPointAt(deltaU);
+    const nextPos = new THREE.Vector3(nextPos2D.x, nextH - centerOffset.y, nextPos2D.z);
+    const T3D = new THREE.Vector3().subVectors(nextPos, startPos).normalize();
+
+    // Binormal (perpendicular across track)
+    const B_level = new THREE.Vector3(-T2D.z, 0, T2D.x).normalize();
+    let N = new THREE.Vector3().crossVectors(B_level, T3D).normalize();
+    if (N.y < 0) N.negate();
+    const B = new THREE.Vector3().crossVectors(T3D, N).normalize();
+
+    // Apply global banking or point banking
+    const bankDeg = (rawPoints[0].banking ?? settings.banking ?? 0);
+    if (Math.abs(bankDeg) > 0.01) {
+        const bankRad = (bankDeg * Math.PI) / 180;
+        B.applyAxisAngle(T3D, bankRad);
+        N.applyAxisAngle(T3D, bankRad);
+    }
+
+    const roadWidth = settings.width || 12;
+    const halfWidth = roadWidth / 2;
+    const lineWidthRatio = settings.whiteLineWidth || 0.035;
+    const lineInsetRatio = settings.whiteLineInset || 0.07;
+    // Inset from road edges so the checkered stripe sits neatly between the white border lines
+    const borderSpan = (lineInsetRatio + lineWidthRatio) * roadWidth;
+    const finishSpan = Math.max(1.0, halfWidth - borderSpan);
+
+    const finishLen = Math.max(0.8, Number(settings.finishLineWidth) || 1.8);
+    const halfLen = finishLen / 2;
+    const liftN = 0.015; // 15mm lift above road to avoid Z-fighting
+
+    // 4 corners of finish line ribbon in local coordinates
+    const pBL = new THREE.Vector3().copy(startPos).addScaledVector(B, -finishSpan).addScaledVector(T3D, -halfLen).addScaledVector(N, liftN);
+    const pBR = new THREE.Vector3().copy(startPos).addScaledVector(B, finishSpan).addScaledVector(T3D, -halfLen).addScaledVector(N, liftN);
+    const pTL = new THREE.Vector3().copy(startPos).addScaledVector(B, -finishSpan).addScaledVector(T3D, halfLen).addScaledVector(N, liftN);
+    const pTR = new THREE.Vector3().copy(startPos).addScaledVector(B, finishSpan).addScaledVector(T3D, halfLen).addScaledVector(N, liftN);
+
+    const positions = [
+        pTL.x, pTL.y, pTL.z, // 0: Top Left
+        pTR.x, pTR.y, pTR.z, // 1: Top Right
+        pBL.x, pBL.y, pBL.z, // 2: Bottom Left
+        pBR.x, pBR.y, pBR.z  // 3: Bottom Right
+    ];
+
+    const uvs = [
+        0, 0,
+        1, 0,
+        0, 1,
+        1, 1
+    ];
+
+    const normals = [
+        N.x, N.y, N.z,
+        N.x, N.y, N.z,
+        N.x, N.y, N.z,
+        N.x, N.y, N.z
+    ];
+
+    const indices = [
+        0, 2, 1,
+        1, 2, 3
+    ];
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geom.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    geom.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+    geom.setIndex(indices);
+
+    const texture = createCheckeredFinishLineTexture(settings.asphaltColor || null);
+    const mat = new THREE.MeshStandardMaterial({
+        map: texture,
+        roughness: 0.6,
+        metalness: 0.1,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2
+    });
+
+    const mesh = new THREE.Mesh(geom, mat);
+    mesh.name = "FinishLine";
+    mesh.receiveShadow = true;
+    return mesh;
 }

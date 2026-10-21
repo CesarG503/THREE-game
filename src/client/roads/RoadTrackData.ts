@@ -22,11 +22,17 @@ export interface RoadTrackSettings {
     tension: number;         // CatmullRom tension (0.0 to 1.0, default 0.5)
     elevation: number;       // base elevation Y above terrain (default 0.18)
     banking: number;         // global banking angle in degrees (default 0)
-    asphaltColor: string;    // default "#1c1d22"
+    asphaltColor?: string | null;    // default "#1c1d22", null/empty for no base color (raw textures)
     whiteLineColor: string;  // default "#f2f4f8"
     whiteLineWidth: number;  // relative width (default 0.035)
     whiteLineInset: number;  // inset from road edge (default 0.07)
     hasCenterLine: boolean;  // center dashed lane divider (default false)
+    centerLineDashLength?: number; // length of each dash (default 60)
+    centerLineGapLength?: number;  // gap between dashes (default 45)
+    centerLineWidth?: number;      // relative dash width (default 0.55)
+    centerLineColor?: string;      // color of dashed line (default "#f4f6fa")
+    hasFinishLine?: boolean;       // checkered racing finish line (default false)
+    finishLineWidth?: number;      // width along track in meters (default 1.8)
     curbHeight: number;      // 3D edge thickness (default 0.22)
     texturePath?: string | null;
     textureAssetId?: string | null;
@@ -49,6 +55,12 @@ export function getDefaultRoadSettings(): RoadTrackSettings {
         whiteLineWidth: 0.035,
         whiteLineInset: 0.07,
         hasCenterLine: false,
+        centerLineDashLength: 60,
+        centerLineGapLength: 45,
+        centerLineWidth: 0.55,
+        centerLineColor: "#f4f6fa",
+        hasFinishLine: false,
+        finishLineWidth: 1.8,
         curbHeight: 0.22,
         texturePath: null,
         textureAssetId: null,
@@ -263,19 +275,27 @@ function perpendicularDistance(p: RoadPoint, p1: RoadPoint, p2: RoadPoint): numb
  * If closed is true, wraps boundary distance 0.0 and 1.0 seamlessly.
  */
 export function evaluateHeightProfile(
-    normDist: number,
-    keypoints: HeightKeypoint[],
+    normDist: any,
+    keypoints: any,
     closed: boolean = true
 ): { height: number; slope: number } {
-    if (!keypoints || keypoints.length === 0) {
+    // Defensive check: swap if arguments were accidentally inverted
+    if (Array.isArray(normDist) && typeof keypoints === "number") {
+        const temp = normDist;
+        normDist = keypoints;
+        keypoints = temp;
+    }
+
+    if (!keypoints || !Array.isArray(keypoints) || keypoints.length === 0) {
         return { height: 0, slope: 0 };
     }
     if (keypoints.length === 1) {
-        return { height: keypoints[0].height, slope: 0 };
+        return { height: Number(keypoints[0]?.height) || 0, slope: 0 };
     }
 
+    let u = typeof normDist === "number" ? normDist : (parseFloat(normDist) || 0);
+
     // Wrap normDist into [0, 1] if closed
-    let u = normDist;
     if (closed) {
         u = ((u % 1.0) + 1.0) % 1.0;
     } else {
@@ -283,7 +303,16 @@ export function evaluateHeightProfile(
     }
 
     // Ensure sorted copy
-    const sorted = [...keypoints].sort((a, b) => a.distanceNorm - b.distanceNorm);
+    const sorted = [...keypoints]
+        .filter(kp => kp && typeof kp.distanceNorm === "number")
+        .sort((a, b) => a.distanceNorm - b.distanceNorm);
+
+    if (sorted.length === 0) {
+        return { height: 0, slope: 0 };
+    }
+    if (sorted.length === 1) {
+        return { height: sorted[0].height || 0, slope: 0 };
+    }
 
     // If closed, ensure start and end heights match seamlessly
     if (closed) {

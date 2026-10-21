@@ -729,22 +729,29 @@ export class RoadTrackEditor {
         const colorRow = document.createElement("div");
         colorRow.style.cssText = "display: flex; align-items: center; gap: 8px; flex-wrap: wrap;";
 
+        const hasBase = Boolean(this.settings.asphaltColor && this.settings.asphaltColor !== "none" && this.settings.asphaltColor.trim() !== "");
+
         const colorPicker = document.createElement("input");
         colorPicker.type = "color";
-        colorPicker.value = this.settings.asphaltColor || "#1c1d22";
+        colorPicker.value = hasBase ? this.settings.asphaltColor! : "#1c1d22";
         colorPicker.style.cssText = `
             width: 38px; height: 32px; border: 1px solid #444; border-radius: 4px;
             background: transparent; cursor: pointer; padding: 0;
         `;
 
         const colorHex = document.createElement("span");
-        colorHex.textContent = (this.settings.asphaltColor || "#1c1d22").toUpperCase();
+        colorHex.textContent = hasBase ? this.settings.asphaltColor!.toUpperCase() : "SIN COLOR";
         colorHex.style.cssText = "font-size: 11.5px; color: #cbd5e1; font-family: monospace; min-width: 60px;";
 
-        const applyColor = (hex: string) => {
+        const applyColor = (hex: string | null) => {
             this.settings.asphaltColor = hex;
-            colorPicker.value = hex;
-            colorHex.textContent = hex.toUpperCase();
+            if (hex) {
+                colorPicker.value = hex;
+                colorHex.textContent = hex.toUpperCase();
+            } else {
+                colorPicker.value = "#1c1d22";
+                colorHex.textContent = "SIN COLOR";
+            }
             if (this.currentRoad) {
                 this.currentRoad.roadSettings.asphaltColor = hex;
                 this.currentRoad.userData.color = hex;
@@ -752,6 +759,7 @@ export class RoadTrackEditor {
             }
             this.syncToRoadObject();
             this.draw2D();
+            this.updateSidebarContent();
         };
 
         colorPicker.oninput = () => applyColor(colorPicker.value);
@@ -760,9 +768,33 @@ export class RoadTrackEditor {
         colorRow.appendChild(colorPicker);
         colorRow.appendChild(colorHex);
 
+        // "Sin color base" Button
+        const btnNoColor = document.createElement("button");
+        btnNoColor.textContent = "✕ Sin color base";
+        btnNoColor.title = "Desactiva el tinte: muestra la textura en sus colores originales o asfalto estándar neutro";
+        btnNoColor.style.cssText = `
+            padding: 5px 9px;
+            font-size: 10.5px;
+            font-weight: 600;
+            cursor: pointer;
+            border-radius: 4px;
+            background: ${!hasBase ? "rgba(255, 255, 255, 0.22)" : "rgba(255, 255, 255, 0.05)"};
+            border: 1px solid ${!hasBase ? "#ffffff" : "rgba(255, 255, 255, 0.15)"};
+            color: ${!hasBase ? "#ffffff" : "#cbd5e1"};
+            transition: all 0.15s;
+        `;
+        btnNoColor.onmouseenter = () => {
+            if (hasBase) btnNoColor.style.background = "rgba(255, 255, 255, 0.12)";
+        };
+        btnNoColor.onmouseleave = () => {
+            if (hasBase) btnNoColor.style.background = "rgba(255, 255, 255, 0.05)";
+        };
+        btnNoColor.onclick = () => applyColor(null);
+        colorRow.appendChild(btnNoColor);
+
         // Quick Swatches
         const swatchesContainer = document.createElement("div");
-        swatchesContainer.style.cssText = "display: flex; gap: 4px; align-items: center;";
+        swatchesContainer.style.cssText = "display: flex; gap: 4px; align-items: center; width: 100%; margin-top: 4px;";
         const palette = ["#1b1c20", "#2c303b", "#475569", "#dc2626", "#d97706", "#16a34a", "#2563eb", "#ffffff"];
         palette.forEach(hex => {
             const swatch = document.createElement("div");
@@ -1007,9 +1039,9 @@ export class RoadTrackEditor {
 
         container.appendChild(settingsPanel);
 
-        // 6. White Border Lines & Center Lines Section
+        // 6. White Border Lines, Center Line & Finish Line Section
         const linesTitle = document.createElement("div");
-        linesTitle.textContent = "LÍNEAS BLANCAS Y BORDES";
+        linesTitle.textContent = "LÍNEAS, BORDES Y META";
         linesTitle.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px; margin-top: 12px;";
         container.appendChild(linesTitle);
 
@@ -1041,16 +1073,162 @@ export class RoadTrackEditor {
         );
         container.appendChild(insetRow);
 
+        // Center line toggle
         const centerLineRow = this.createCheckbox(
             "Línea Central Discontinua",
-            this.settings.hasCenterLine,
+            Boolean(this.settings.hasCenterLine),
             (val) => {
                 this.settings.hasCenterLine = val;
                 this.syncToRoadObject();
                 this.draw2D();
+                this.updateSidebarContent();
             }
         );
         container.appendChild(centerLineRow);
+
+        // Sub-controls if center line is active
+        if (this.settings.hasCenterLine) {
+            const centerSubPanel = document.createElement("div");
+            centerSubPanel.style.cssText = `
+                margin-left: 10px;
+                padding: 8px 10px;
+                background: rgba(255, 255, 255, 0.03);
+                border-left: 2px solid #3b82f6;
+                border-radius: 0 6px 6px 0;
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+            `;
+
+            // Dash Length
+            const dashRow = this.createSlider(
+                "Largo del Trazo (Dash)",
+                this.settings.centerLineDashLength ?? 60,
+                15,
+                150,
+                5,
+                (val) => {
+                    this.settings.centerLineDashLength = val;
+                    this.syncToRoadObject();
+                    this.draw2D();
+                }
+            );
+            centerSubPanel.appendChild(dashRow);
+
+            // Gap Length
+            const gapRow = this.createSlider(
+                "Espaciado entre Trazos (Gap)",
+                this.settings.centerLineGapLength ?? 45,
+                10,
+                120,
+                5,
+                (val) => {
+                    this.settings.centerLineGapLength = val;
+                    this.syncToRoadObject();
+                    this.draw2D();
+                }
+            );
+            centerSubPanel.appendChild(gapRow);
+
+            // Width multiplier
+            const widthRow = this.createSlider(
+                "Grosor de Línea Central (%)",
+                Math.round((this.settings.centerLineWidth ?? 0.55) * 100),
+                20,
+                150,
+                5,
+                (val) => {
+                    this.settings.centerLineWidth = val / 100;
+                    this.syncToRoadObject();
+                    this.draw2D();
+                },
+                "%"
+            );
+            centerSubPanel.appendChild(widthRow);
+
+            // Center Line Color
+            const clColorLabel = document.createElement("div");
+            clColorLabel.textContent = "Color de Línea Central";
+            clColorLabel.style.cssText = "font-size: 10.5px; color: #888; font-weight: 600;";
+            centerSubPanel.appendChild(clColorLabel);
+
+            const clColorRow = document.createElement("div");
+            clColorRow.style.cssText = "display: flex; align-items: center; gap: 8px; flex-wrap: wrap;";
+
+            const clColorPicker = document.createElement("input");
+            clColorPicker.type = "color";
+            clColorPicker.value = this.settings.centerLineColor || "#f4f6fa";
+            clColorPicker.style.cssText = "width: 32px; height: 26px; border: 1px solid #444; border-radius: 4px; background: transparent; cursor: pointer; padding: 0;";
+
+            const clApplyColor = (c: string) => {
+                this.settings.centerLineColor = c;
+                clColorPicker.value = c;
+                this.syncToRoadObject();
+                this.draw2D();
+            };
+            clColorPicker.oninput = () => clApplyColor(clColorPicker.value);
+            clColorPicker.onchange = () => clApplyColor(clColorPicker.value);
+
+            clColorRow.appendChild(clColorPicker);
+
+            const clSwatches = ["#f4f6fa", "#eab308", "#f97316", "#38bdf8", "#a855f7"];
+            clSwatches.forEach(sw => {
+                const s = document.createElement("div");
+                s.title = sw;
+                s.style.cssText = `width: 18px; height: 18px; border-radius: 3px; background: ${sw}; border: 1px solid ${this.settings.centerLineColor === sw ? '#fff' : '#555'}; cursor: pointer; transition: transform 0.1s;`;
+                s.onmouseenter = () => s.style.transform = "scale(1.15)";
+                s.onmouseleave = () => s.style.transform = "scale(1.0)";
+                s.onclick = () => clApplyColor(sw);
+                clColorRow.appendChild(s);
+            });
+
+            centerSubPanel.appendChild(clColorRow);
+            container.appendChild(centerSubPanel);
+        }
+
+        // Finish Line Checkbox
+        const finishLineRow = this.createCheckbox(
+            "🏁 Línea de Meta (Ajedrezada)",
+            Boolean(this.settings.hasFinishLine),
+            (val) => {
+                this.settings.hasFinishLine = val;
+                this.syncToRoadObject();
+                this.draw2D();
+                this.updateSidebarContent();
+            }
+        );
+        container.appendChild(finishLineRow);
+
+        // Sub-controls if finish line is active
+        if (this.settings.hasFinishLine) {
+            const finishSubPanel = document.createElement("div");
+            finishSubPanel.style.cssText = `
+                margin-left: 10px;
+                padding: 8px 10px;
+                background: rgba(255, 255, 255, 0.03);
+                border-left: 2px solid #22c55e;
+                border-radius: 0 6px 6px 0;
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+            `;
+
+            const finishWidthRow = this.createSlider(
+                "Ancho de Franja de Meta",
+                this.settings.finishLineWidth ?? 1.8,
+                0.8,
+                4.0,
+                0.2,
+                (val) => {
+                    this.settings.finishLineWidth = val;
+                    this.syncToRoadObject();
+                    this.draw2D();
+                },
+                "m"
+            );
+            finishSubPanel.appendChild(finishWidthRow);
+            container.appendChild(finishSubPanel);
+        }
     }
 
     private renderHeightsTab(container: HTMLElement) {
@@ -1587,9 +1765,14 @@ export class RoadTrackEditor {
         // 3. Optional Center Dashed Line
         if (this.settings.hasCenterLine) {
             ctx.save();
-            ctx.setLineDash([12, 10]);
-            ctx.strokeStyle = "rgba(240, 244, 250, 0.75)";
-            ctx.lineWidth = Math.max(1.2, lineWidthPx * 0.7);
+            const dashLenRatio = Math.max(8, Number(this.settings.centerLineDashLength) || 60);
+            const gapLenRatio = Math.max(6, Number(this.settings.centerLineGapLength) || 45);
+            const dashPx = Math.max(4, (dashLenRatio / 60) * 14 * (this.zoom / 3.5));
+            const gapPx = Math.max(3, (gapLenRatio / 45) * 10 * (this.zoom / 3.5));
+            ctx.setLineDash([dashPx, gapPx]);
+            ctx.strokeStyle = this.settings.centerLineColor || "#f4f6fa";
+            const widthMult = Math.max(0.1, Number(this.settings.centerLineWidth) || 0.55);
+            ctx.lineWidth = Math.max(1.2, lineWidthPx * widthMult);
             ctx.beginPath();
             ctx.moveTo(startPt.x, startPt.y);
             for (let i = 1; i < curvePoints.length; i++) {
@@ -1598,6 +1781,35 @@ export class RoadTrackEditor {
             }
             if (isClosed) ctx.closePath();
             ctx.stroke();
+            ctx.restore();
+        }
+
+        // 4. Optional Checkered Finish Line (Start / Finish)
+        if (this.settings.hasFinishLine && curvePoints.length >= 2) {
+            const centerPt = this.worldToCanvas(curvePoints[0].x, curvePoints[0].z);
+            const tan = curve.getTangentAt(0).normalize();
+            const spanPx = stripeOffsetPx * 2;
+            const finishLenPx = Math.max(8, (Number(this.settings.finishLineWidth) || 1.8) * this.zoom);
+            const cols = 16;
+            const rows = 2;
+            const cellW = spanPx / cols;
+            const cellH = finishLenPx / rows;
+
+            ctx.save();
+            ctx.translate(centerPt.x, centerPt.y);
+            const angle = Math.atan2(tan.z, tan.x);
+            ctx.rotate(angle);
+
+            const startX = -finishLenPx / 2;
+            const startY = -spanPx / 2;
+
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const isWhite = (c + r) % 2 === 0;
+                    ctx.fillStyle = isWhite ? "#ffffff" : (this.settings.asphaltColor || "#1b1c20");
+                    ctx.fillRect(startX + r * cellH, startY + c * cellW, cellH + 0.5, cellW + 0.5);
+                }
+            }
             ctx.restore();
         }
     }

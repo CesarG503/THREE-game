@@ -44,6 +44,8 @@ export class RoadTrackObject extends THREE.Mesh {
         // Standard MapObject userData flags
         this.userData = {
             isEditableMapObject: true,
+            isMapObject: true,
+            isRoadTrack: true,
             mapObjectType: "road_track",
             customName: fullSettings.name || "Pista 1",
             uuid: objectUuid,
@@ -217,7 +219,17 @@ export class RoadTrackObject extends THREE.Mesh {
 
         if (this.finishLineMesh && (this.finishLineMesh.material as any)?.map) {
             const oldMap = (this.finishLineMesh.material as any).map;
-            (this.finishLineMesh.material as any).map = createCheckeredFinishLineTexture(this.roadSettings.asphaltColor || null);
+            const roadWidth = this.roadSettings.width || 12;
+            const lineWidthRatio = this.roadSettings.whiteLineWidth || 0.035;
+            const lineInsetRatio = this.roadSettings.whiteLineInset || 0.07;
+            const borderSpan = (lineInsetRatio + lineWidthRatio) * roadWidth;
+            const finishSpan = Math.max(1.0, (roadWidth / 2) - borderSpan);
+            const finishLen = Math.max(0.6, Number(this.roadSettings.finishLineWidth) || 1.4);
+            const cellH = finishLen / 2;
+            let numCols = Math.max(4, Math.round((finishSpan * 2) / cellH));
+            if (numCols % 2 !== 0) numCols++;
+
+            (this.finishLineMesh.material as any).map = createCheckeredFinishLineTexture(this.roadSettings.asphaltColor || null, numCols);
             (this.finishLineMesh.material as any).needsUpdate = true;
             if (oldMap) oldMap.dispose();
         }

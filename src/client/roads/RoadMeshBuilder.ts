@@ -111,19 +111,30 @@ export function createAsphaltRoadTexture(settings: RoadTrackSettings, customImag
     // Right border line
     ctx.fillRect(1024 - lineInsetPx - lineWidthPx, 0, lineWidthPx, 1024);
 
-    // 5. Optional center dashed line with customizable dash length, gap, width and color
+    // 5. Optional center line (dashed or continuous when gap is 0)
     if (settings.hasCenterLine) {
-        const dashLen = Math.max(8, Number(settings.centerLineDashLength) || 60);
-        const gapLen = Math.max(6, Number(settings.centerLineGapLength) || 45);
-        const widthMultiplier = Math.max(0.1, Number(settings.centerLineWidth) || 0.55);
-        const centerDashW = Math.max(6, Math.round(lineWidthPx * widthMultiplier));
+        const gapVal = settings.centerLineGapLength !== undefined ? Number(settings.centerLineGapLength) : 45;
+        const dashVal = Math.max(8, Number(settings.centerLineDashLength ?? 60));
+        const widthMultiplier = Math.max(0.05, Number(settings.centerLineWidth ?? 0.55));
+        const centerDashW = Math.max(3, Math.round(lineWidthPx * widthMultiplier));
         const centerX = Math.round(512 - centerDashW / 2);
         const centerColor = settings.centerLineColor || "#f4f6fa";
 
         ctx.fillStyle = centerColor;
-        for (let y = 0; y < 1024; y += dashLen + gapLen) {
-            const h = Math.min(dashLen, 1024 - y);
-            ctx.fillRect(centerX, y, centerDashW, h);
+
+        if (gapVal <= 0) {
+            // Gap is 0: Draw a complete, continuous solid center line
+            ctx.fillRect(centerX, 0, centerDashW, 1024);
+        } else {
+            // Dashed line: Fit an integer number of cycles seamlessly across the 1024px repeat
+            const targetCycle = Math.max(16, dashVal + gapVal);
+            const numCycles = Math.max(1, Math.round(1024 / targetCycle));
+            const cycleLen = 1024 / numCycles;
+            const actualDashLen = Math.max(4, cycleLen * (dashVal / targetCycle));
+
+            for (let c = 0; c < numCycles; c++) {
+                ctx.fillRect(centerX, Math.round(c * cycleLen), centerDashW, Math.round(actualDashLen));
+            }
         }
     }
 
@@ -282,17 +293,17 @@ export function buildRoadGeometry(
         const curRing = i * 4;
         const nextRing = (i + 1) * 4;
 
-        // Top road surface: Normal points UP/surface (+N)
-        indices.push(curRing + 0, nextRing + 0, curRing + 1);
-        indices.push(curRing + 1, nextRing + 0, nextRing + 1);
+        // Top road surface: Counter-clockwise winding ensures normal points UP (+Y/surface)
+        indices.push(curRing + 0, curRing + 1, nextRing + 0);
+        indices.push(curRing + 1, nextRing + 1, nextRing + 0);
 
-        // Left curb skirt: Normal points OUTWARDS (left)
-        indices.push(curRing + 0, curRing + 2, nextRing + 0);
-        indices.push(curRing + 2, nextRing + 2, nextRing + 0);
+        // Left curb skirt: Outward facing normal
+        indices.push(curRing + 0, nextRing + 0, curRing + 2);
+        indices.push(nextRing + 0, nextRing + 2, curRing + 2);
 
-        // Right curb skirt: Normal points OUTWARDS (right)
-        indices.push(curRing + 1, nextRing + 1, curRing + 3);
-        indices.push(curRing + 3, nextRing + 1, nextRing + 3);
+        // Right curb skirt: Outward facing normal
+        indices.push(curRing + 1, curRing + 3, nextRing + 1);
+        indices.push(curRing + 3, nextRing + 3, nextRing + 1);
     }
 
     // End caps for open roads
@@ -393,28 +404,26 @@ export function buildRoadCollider(mesh: THREE.Mesh, world: any): any {
 
 /**
  * Creates high-res 2-row checkered racing finish line texture.
- * Exactly matches the reference image: 2 alternating rows of white and dark road squares.
+ * Ensures 100% square 1:1 aspect ratio cells matching real racing start/finish lines.
  */
-export function createCheckeredFinishLineTexture(asphaltColor: string | null = null): THREE.CanvasTexture {
+export function createCheckeredFinishLineTexture(asphaltColor: string | null = null, numCols: number = 16): THREE.CanvasTexture {
+    const cols = Math.max(4, numCols);
+    const rows = 2;
+    const cellPixelSize = 64;
     const canvas = document.createElement("canvas");
-    canvas.width = 1024;
-    canvas.height = 128;
+    canvas.width = cols * cellPixelSize;
+    canvas.height = rows * cellPixelSize;
     const ctx = canvas.getContext("2d");
     if (!ctx) return new THREE.CanvasTexture(canvas);
 
-    const cols = 16;
-    const rows = 2;
-    const cellW = 1024 / cols;
-    const cellH = 128 / rows;
-
     const darkColor = (asphaltColor && asphaltColor !== "none" && asphaltColor.trim() !== "") ? asphaltColor : "#141518";
-    const whiteColor = "#f8fafc";
+    const whiteColor = "#ffffff";
 
     for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
             const isWhite = (c + r) % 2 === 0;
             ctx.fillStyle = isWhite ? whiteColor : darkColor;
-            ctx.fillRect(c * cellW, r * cellH, cellW, cellH);
+            ctx.fillRect(c * cellPixelSize, r * cellPixelSize, cellPixelSize, cellPixelSize);
         }
     }
 
@@ -489,9 +498,15 @@ export function buildFinishLineMesh(
     const borderSpan = (lineInsetRatio + lineWidthRatio) * roadWidth;
     const finishSpan = Math.max(1.0, halfWidth - borderSpan);
 
-    const finishLen = Math.max(0.8, Number(settings.finishLineWidth) || 1.8);
+    const finishLen = Math.max(0.6, Number(settings.finishLineWidth) || 1.4);
     const halfLen = finishLen / 2;
     const liftN = 0.015; // 15mm lift above road to avoid Z-fighting
+
+    // Dynamic columns: cell width = cell height = finishLen / 2
+    const totalPhysicalWidth = finishSpan * 2;
+    const cellH = finishLen / 2;
+    let numCols = Math.max(4, Math.round(totalPhysicalWidth / cellH));
+    if (numCols % 2 !== 0) numCols++; // Even columns for clean alternating borders
 
     // 4 corners of finish line ribbon in local coordinates
     const pBL = new THREE.Vector3().copy(startPos).addScaledVector(B, -finishSpan).addScaledVector(T3D, -halfLen).addScaledVector(N, liftN);
@@ -531,7 +546,7 @@ export function buildFinishLineMesh(
     geom.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
     geom.setIndex(indices);
 
-    const texture = createCheckeredFinishLineTexture(settings.asphaltColor || null);
+    const texture = createCheckeredFinishLineTexture(settings.asphaltColor || null, numCols);
     const mat = new THREE.MeshStandardMaterial({
         map: texture,
         roughness: 0.6,
@@ -545,5 +560,10 @@ export function buildFinishLineMesh(
     const mesh = new THREE.Mesh(geom, mat);
     mesh.name = "FinishLine";
     mesh.receiveShadow = true;
+    mesh.userData = {
+        isRoadTrack: true,
+        isMapObject: true,
+        mapObjectType: "road_track"
+    };
     return mesh;
 }

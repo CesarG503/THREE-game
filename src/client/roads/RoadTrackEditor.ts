@@ -1104,8 +1104,8 @@ export class RoadTrackEditor {
             const dashRow = this.createSlider(
                 "Largo del Trazo (Dash)",
                 this.settings.centerLineDashLength ?? 60,
-                15,
-                150,
+                10,
+                250,
                 5,
                 (val) => {
                     this.settings.centerLineDashLength = val;
@@ -1115,12 +1115,12 @@ export class RoadTrackEditor {
             );
             centerSubPanel.appendChild(dashRow);
 
-            // Gap Length
+            // Gap Length (0 = Continuous Line)
             const gapRow = this.createSlider(
                 "Espaciado entre Trazos (Gap)",
                 this.settings.centerLineGapLength ?? 45,
-                10,
-                120,
+                0,
+                200,
                 5,
                 (val) => {
                     this.settings.centerLineGapLength = val;
@@ -1134,8 +1134,8 @@ export class RoadTrackEditor {
             const widthRow = this.createSlider(
                 "Grosor de Línea Central (%)",
                 Math.round((this.settings.centerLineWidth ?? 0.55) * 100),
-                20,
-                150,
+                10,
+                250,
                 5,
                 (val) => {
                     this.settings.centerLineWidth = val / 100;
@@ -1215,10 +1215,10 @@ export class RoadTrackEditor {
 
             const finishWidthRow = this.createSlider(
                 "Ancho de Franja de Meta",
-                this.settings.finishLineWidth ?? 1.8,
-                0.8,
+                this.settings.finishLineWidth ?? 1.4,
+                0.6,
                 4.0,
-                0.2,
+                0.1,
                 (val) => {
                     this.settings.finishLineWidth = val;
                     this.syncToRoadObject();
@@ -1440,7 +1440,12 @@ export class RoadTrackEditor {
 
         const valSpan = document.createElement("span");
         valSpan.style.cssText = "color: #fff; font-weight: 600;";
-        valSpan.textContent = `${value} ${unit}`;
+        const formatValue = (num: number) => {
+            if (label.includes("Gap") && num === 0) return "0 (Continua)";
+            return `${num} ${unit}`.trim();
+        };
+
+        valSpan.textContent = formatValue(value);
 
         top.appendChild(title);
         top.appendChild(valSpan);
@@ -1459,7 +1464,7 @@ export class RoadTrackEditor {
         `;
         slider.oninput = () => {
             const num = parseFloat(slider.value);
-            valSpan.textContent = `${num} ${unit}`;
+            valSpan.textContent = formatValue(num);
             onChange(num);
         };
 
@@ -1762,17 +1767,24 @@ export class RoadTrackEditor {
         if (isClosed) ctx.closePath();
         ctx.stroke();
 
-        // 3. Optional Center Dashed Line
+        // 3. Optional Center Dashed or Continuous Line
         if (this.settings.hasCenterLine) {
             ctx.save();
-            const dashLenRatio = Math.max(8, Number(this.settings.centerLineDashLength) || 60);
-            const gapLenRatio = Math.max(6, Number(this.settings.centerLineGapLength) || 45);
-            const dashPx = Math.max(4, (dashLenRatio / 60) * 14 * (this.zoom / 3.5));
-            const gapPx = Math.max(3, (gapLenRatio / 45) * 10 * (this.zoom / 3.5));
-            ctx.setLineDash([dashPx, gapPx]);
+            const gapVal = this.settings.centerLineGapLength !== undefined ? Number(this.settings.centerLineGapLength) : 45;
+            const widthMult = Math.max(0.05, Number(this.settings.centerLineWidth ?? 0.55));
             ctx.strokeStyle = this.settings.centerLineColor || "#f4f6fa";
-            const widthMult = Math.max(0.1, Number(this.settings.centerLineWidth) || 0.55);
-            ctx.lineWidth = Math.max(1.2, lineWidthPx * widthMult);
+            ctx.lineWidth = Math.max(1.0, lineWidthPx * widthMult);
+
+            if (gapVal <= 0) {
+                // Gap is 0: Draw as a solid continuous line
+                ctx.setLineDash([]);
+            } else {
+                const dashVal = Math.max(8, Number(this.settings.centerLineDashLength ?? 60));
+                const dashPx = Math.max(4, (dashVal / 30) * (this.zoom * 0.8));
+                const gapPx = Math.max(3, (gapVal / 30) * (this.zoom * 0.8));
+                ctx.setLineDash([dashPx, gapPx]);
+            }
+
             ctx.beginPath();
             ctx.moveTo(startPt.x, startPt.y);
             for (let i = 1; i < curvePoints.length; i++) {
@@ -1789,11 +1801,12 @@ export class RoadTrackEditor {
             const centerPt = this.worldToCanvas(curvePoints[0].x, curvePoints[0].z);
             const tan = curve.getTangentAt(0).normalize();
             const spanPx = stripeOffsetPx * 2;
-            const finishLenPx = Math.max(8, (Number(this.settings.finishLineWidth) || 1.8) * this.zoom);
-            const cols = 16;
+            const finishLenPx = Math.max(8, (Number(this.settings.finishLineWidth) || 1.4) * this.zoom);
             const rows = 2;
-            const cellW = spanPx / cols;
             const cellH = finishLenPx / rows;
+            let cols = Math.max(4, Math.round(spanPx / cellH));
+            if (cols % 2 !== 0) cols++; // Even columns for clean symmetry
+            const cellW = spanPx / cols;
 
             ctx.save();
             ctx.translate(centerPt.x, centerPt.y);

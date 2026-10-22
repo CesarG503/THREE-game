@@ -60,7 +60,7 @@ export function getDefaultRoadSettings(): RoadTrackSettings {
         centerLineWidth: 0.55,
         centerLineColor: "#f4f6fa",
         hasFinishLine: false,
-        finishLineWidth: 1.8,
+        finishLineWidth: 1.4,
         curbHeight: 0.22,
         texturePath: null,
         textureAssetId: null,

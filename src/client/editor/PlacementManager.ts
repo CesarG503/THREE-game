@@ -665,14 +665,26 @@ export class PlacementManager {
         return this.aerialGridFixed;
     }
 
+    isRoadSurface(object: any): boolean {
+        let current = object;
+        while (current) {
+            if (current.userData && (current.userData.isRoadTrack || current.userData.mapObjectType === "road_track")) return true;
+            if (current.name === "FinishLine" || current.name === "RoadTrack") return true;
+            current = current.parent;
+        }
+        return false;
+    }
+
     /**
      * Checks if the object is considered "Ground" (terrain/floor)
      * vs a constructed block.
      */
     isGround(object) {
-        // Simple heuristic: if it's explicitly explicitly the aerial collider or flagged as ground
+        // Simple heuristic: if it's explicitly the aerial collider or flagged as ground
         if (object === this.aerialCollider) return true;
         if (object.userData && object.userData.isGround) return true;
+        // Road tracks are drivable, buildable ground surfaces
+        if (this.isRoadSurface(object)) return true;
         // If it's a MapObject (constructed), it's NOT ground
         if (object.userData && object.userData.isMapObject) return false;
 
@@ -723,6 +735,9 @@ export class PlacementManager {
 
             // Check against other MapObjects logic
             if (obj.userData && obj.userData.isMapObject && (obj as any).geometry) {
+                // Ignore roads/tracks: they are drivable surfaces to build ON, not obstacle blocks!
+                if (this.isRoadSurface(obj)) continue;
+
                 // If it's a mesh, get its bounding box
                 const objBox = new THREE.Box3().setFromObject(obj);
 
@@ -1347,7 +1362,8 @@ export class PlacementManager {
             // --- Snapping Logic ---
             if (this.snapToGrid || this.aerialGridActive) {
                 const isAerialHit = (hit.object === this.aerialCollider);
-                const isMapObject = hit.object.userData && hit.object.userData.isMapObject;
+                const isRoadHit = this.isRoadSurface(hit.object);
+                const isMapObject = (hit.object.userData && hit.object.userData.isMapObject) && !isRoadHit;
 
                 if (surfaceAlignedTypes.includes(item.type) && hit.face) {
                     // --- BUTTON/TARGET SURFACE LOGIC (GRID) ---
@@ -1560,6 +1576,9 @@ export class PlacementManager {
                     targetPos.add(snapped.sub(targetPos).projectOnPlane(up));
                 }
                 const normal = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize() : up;
+                if (normal.dot(up) < 0) {
+                    normal.negate();
+                }
                 const extent = ['x', 'y', 'z'].reduce((sum, axis, i) => sum + Math.abs(new THREE.Vector3().setComponent(i, 1).applyQuaternion(this.lastValidQuaternion!).dot(normal)) * item.scale[axis] / 2, 0);
                 targetPos.addScaledVector(normal, extent + 0.03);
             }

@@ -31,6 +31,50 @@ const state = (page: any) => page.evaluate(() => {
     attack: g.inputManager.keys.attack };
 });
 
+test('road transform controls open with H/right click and retain physics after map reload', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const panel = page.locator('#road-track-editor');
+  await expect(panel).toBeVisible();
+  await page.keyboard.press('h');
+  await expect(panel.getByText('ROTACIÓN (GRADOS)', { exact: true })).toBeVisible();
+  const inputs = panel.locator('input[type="number"]');
+  await expect(inputs).toHaveCount(6);
+  for (const [index, value] of ['240', '12.78', '-125', '20', '45', '-15'].entries()) {
+    await inputs.nth(index).fill(value);
+    await inputs.nth(index).press('Tab');
+  }
+  await panel.getByRole('button', { name: '+X', exact: true }).click();
+  await expect(inputs.first()).toHaveValue('240.50');
+  await panel.getByRole('button', { name: '+90°', exact: true }).nth(1).click();
+  await expect(inputs.nth(4)).toHaveValue('135.0');
+  await panel.getByText('Trazado', { exact: true }).click();
+  await panel.locator('canvas').first().click({ button: 'right', position: { x: 100, y: 100 } });
+  await expect(panel.getByText('ROTACIÓN (GRADOS)', { exact: true })).toBeVisible();
+  await page.screenshot({ path: 'test-results/road-transform-controls.png' });
+
+  const result = await page.evaluate(() => {
+    const g = (window as any).game;
+    const editor = g.constructionMenu.roadTrackEditor;
+    editor.syncToRoadObject();
+    editor.close();
+    const before = editor.currentRoad;
+    const saved = JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(saved);
+    const loaded = g.sceneManager.scene.children.find((o: any) => o.userData.isRoadTrack);
+    const body = loaded.userData.rigidBody;
+    return {
+      position: loaded.position.toArray(), expected: before.position.toArray(),
+      rotation: loaded.quaternion.toArray(), bodyRotation: Object.values(body.rotation()),
+      bodyPosition: Object.values(body.translation()),
+      geometryMatches: JSON.stringify(Array.from(loaded.geometry.attributes.position.array)) === JSON.stringify(Array.from(before.geometry.attributes.position.array))
+    };
+  });
+  expect(result.position).toEqual(result.expected);
+  expect(result.geometryMatches).toBe(true);
+  result.bodyPosition.forEach((v: number, i: number) => expect(v).toBeCloseTo(result.position[i], 4));
+  result.bodyRotation.forEach((v: number, i: number) => expect(v).toBeCloseTo(result.rotation[i], 4));
+});
+
 test('H/E, Escape priority, input focus, real pointer lock and canvas clicks', async ({ page }) => {
   await page.evaluate(() => { (window as any).game.cameraController.isFirstPerson = true; });
   await page.mouse.click(900, 600);

@@ -30,7 +30,20 @@ export class RoadTrackObject extends THREE.Mesh {
 
         super(geometry, material);
 
-        this.position.set(center.x, center.y, center.z);
+        if (fullSettings.worldPosition) {
+            this.position.set(fullSettings.worldPosition.x, fullSettings.worldPosition.y, fullSettings.worldPosition.z);
+        } else {
+            this.position.set(center.x, fullSettings.elevation ?? 0.18, center.z);
+            fullSettings.worldPosition = { x: this.position.x, y: this.position.y, z: this.position.z };
+        }
+
+        if (fullSettings.worldRotation) {
+            this.rotation.set(fullSettings.worldRotation.x, fullSettings.worldRotation.y, fullSettings.worldRotation.z);
+            this.quaternion.setFromEuler(this.rotation);
+        } else {
+            fullSettings.worldRotation = { x: this.rotation.x, y: this.rotation.y, z: this.rotation.z };
+        }
+
         this.game = game;
         this.world = game?.world || null;
         this.roadSettings = fullSettings;
@@ -50,6 +63,8 @@ export class RoadTrackObject extends THREE.Mesh {
             customName: fullSettings.name || "Pista 1",
             uuid: objectUuid,
             roadSettings: fullSettings,
+            position: { x: this.position.x, y: this.position.y, z: this.position.z },
+            rotation: { x: this.rotation.x, y: this.rotation.y, z: this.rotation.z },
             logicProperties: {
                 isRoadTrack: true,
                 ...fullSettings
@@ -113,10 +128,29 @@ export class RoadTrackObject extends THREE.Mesh {
             this.userData.textureAssetId = newSettings.textureAssetId;
         }
 
-        // 1. Recalculate center
+        // Only an explicit transform edit may replace the current mesh pose.
+        // The gizmo can move the mesh without updating the cached road settings.
+        if (newSettings.worldPosition) {
+            this.position.set(
+                newSettings.worldPosition.x,
+                newSettings.worldPosition.y,
+                newSettings.worldPosition.z
+            );
+        }
+
+        if (newSettings.worldRotation) {
+            this.rotation.set(
+                newSettings.worldRotation.x,
+                newSettings.worldRotation.y,
+                newSettings.worldRotation.z
+            );
+        }
+
+        this.syncTransformFromMesh();
+
+        // Center is used purely as local offset to center BufferGeometry around (0,0,0)
         const center = calculatePointsCenter(this.roadSettings.points);
         center.y = this.roadSettings.elevation ?? 0.18;
-        this.position.set(center.x, center.y, center.z);
         this.userData.trackCenter = center;
 
         // 2. Rebuild Geometry
@@ -164,6 +198,41 @@ export class RoadTrackObject extends THREE.Mesh {
         }
 
         this.updateMatrixWorld(true);
+    }
+
+    /** Keep saved settings and the collider aligned with the authoritative mesh pose. */
+    public syncTransformFromMesh() {
+        const position = { x: this.position.x, y: this.position.y, z: this.position.z };
+        const rotation = { x: this.rotation.x, y: this.rotation.y, z: this.rotation.z };
+        this.roadSettings.worldPosition = position;
+        this.roadSettings.worldRotation = rotation;
+        this.userData.roadSettings = this.roadSettings;
+        this.userData.position = { ...position };
+        this.userData.rotation = { ...rotation };
+        const props = this.userData.logicProperties || {};
+        this.userData.logicProperties = {
+            ...props,
+            ...this.roadSettings,
+            isRoadTrack: true,
+            // Older maps may store their road settings inside logicProperties.
+            ...(props.roadSettings ? { roadSettings: { ...this.roadSettings } } : {})
+        };
+        const body = this.userData.rigidBody;
+        if (body) {
+            body.setTranslation(this.position, true);
+            body.setRotation(this.quaternion, true);
+        }
+        this.updateMatrixWorld(true);
+    }
+
+    public setWorldPosition(x: number, y: number, z: number) {
+        this.position.set(x, y, z);
+        this.syncTransformFromMesh();
+    }
+
+    public setWorldRotation(xRad: number, yRad: number, zRad: number) {
+        this.rotation.set(xRad, yRad, zRad);
+        this.syncTransformFromMesh();
     }
 
     /**

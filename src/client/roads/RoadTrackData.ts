@@ -32,7 +32,10 @@ export interface RoadTrackSettings {
     centerLineWidth?: number;      // relative dash width (default 0.55)
     centerLineColor?: string;      // color of dashed line (default "#f4f6fa")
     hasFinishLine?: boolean;       // checkered racing finish line (default false)
-    finishLineWidth?: number;      // width along track in meters (default 1.8)
+    finishLineWidth?: number;      // width along track in meters (default 1.4)
+    finishLineDistanceNorm?: number; // position along circuit: 0.0 to 1.0 (default 0.0)
+    worldPosition?: { x: number; y: number; z: number }; // persistent 3D world coordinates
+    worldRotation?: { x: number; y: number; z: number }; // persistent 3D world rotation in radians
     curbHeight: number;      // 3D edge thickness (default 0.22)
     texturePath?: string | null;
     textureAssetId?: string | null;
@@ -61,6 +64,9 @@ export function getDefaultRoadSettings(): RoadTrackSettings {
         centerLineColor: "#f4f6fa",
         hasFinishLine: false,
         finishLineWidth: 1.4,
+        finishLineDistanceNorm: 0.0,
+        worldPosition: undefined,
+        worldRotation: undefined,
         curbHeight: 0.22,
         texturePath: null,
         textureAssetId: null,

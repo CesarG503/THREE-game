@@ -37,7 +37,7 @@ export class RoadTrackEditor {
     private drawPoints: RoadPoint[] = [];
     private currentDrawMousePos: { x: number; z: number } | null = null;
     private activeMode: "draw" | "points" = "draw";
-    private activeTab: "draw" | "size" | "curves" | "heights" = "draw";
+    private activeTab: "draw" | "size" | "curves" | "heights" | "transform" = "draw";
     private selectedPointIndex: number = -1;
     private hoveredPointIndex: number = -1;
     private draggedPointIndex: number = -1;
@@ -60,6 +60,16 @@ export class RoadTrackEditor {
     private profileCanvas!: HTMLCanvasElement;
     private profileCtx!: CanvasRenderingContext2D;
     private draggedHeightPointIndex: number = -1;
+
+    // Position & Rotation UI Inputs
+    private inputPosX: HTMLInputElement | null = null;
+    private inputPosY: HTMLInputElement | null = null;
+    private inputPosZ: HTMLInputElement | null = null;
+    private inputRotX: HTMLInputElement | null = null;
+    private inputRotY: HTMLInputElement | null = null;
+    private inputRotZ: HTMLInputElement | null = null;
+    private elevSliderInput: HTMLInputElement | null = null;
+    private elevValSpan: HTMLElement | null = null;
 
     constructor(game: any, constructionMenu: any = null) {
         this.game = game;
@@ -361,7 +371,8 @@ export class RoadTrackEditor {
             { id: "draw", num: "1", title: "Trazado", subtitle: "Mano alzada y Formas" },
             { id: "size", num: "2", title: "Dimensiones", subtitle: "Ancho y Escala" },
             { id: "curves", num: "3", title: "Textura y Bordes", subtitle: "Textura, Líneas y Asfalto" },
-            { id: "heights", num: "4", title: "Elevación", subtitle: "Alturas y Peralte" }
+            { id: "heights", num: "4", title: "Elevación", subtitle: "Alturas y Peralte" },
+            { id: "transform", num: "5", title: "Posición y rotación", subtitle: "Ejes X, Y, Z · H o clic derecho" }
         ];
 
         this.tabButtons = new Map();
@@ -443,6 +454,9 @@ export class RoadTrackEditor {
         });
 
         this.tabContentArea.innerHTML = "";
+        this.inputPosX = this.inputPosY = this.inputPosZ = null;
+        this.inputRotX = this.inputRotY = this.inputRotZ = null;
+        this.elevSliderInput = this.elevValSpan = null;
 
         if (this.activeTab === "draw") {
             this.renderDrawTab(this.tabContentArea);
@@ -452,6 +466,8 @@ export class RoadTrackEditor {
             this.renderCurvesTab(this.tabContentArea);
         } else if (this.activeTab === "heights") {
             this.renderHeightsTab(this.tabContentArea);
+        } else if (this.activeTab === "transform") {
+            this.renderTransformTab(this.tabContentArea);
         }
     }
 
@@ -1227,32 +1243,274 @@ export class RoadTrackEditor {
                 "m"
             );
             finishSubPanel.appendChild(finishWidthRow);
+
+            const finishPosRow = this.createSlider(
+                "Posición en la Pista (%)",
+                Math.round((this.settings.finishLineDistanceNorm ?? 0.0) * 100),
+                0,
+                100,
+                1,
+                (val) => {
+                    this.settings.finishLineDistanceNorm = val / 100;
+                    this.syncToRoadObject();
+                    this.draw2D();
+                },
+                "%"
+            );
+            finishSubPanel.appendChild(finishPosRow);
+
             container.appendChild(finishSubPanel);
         }
     }
 
-    private renderHeightsTab(container: HTMLElement) {
-        const title = document.createElement("div");
-        title.textContent = "ELEVACIÓN Y PERALTE";
-        title.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px;";
-        container.appendChild(title);
+    private renderTransformTab(container: HTMLElement) {
+        // ── 1. POSICIÓN Section (matching ObjectInspector dark aesthetic) ────
+        const posSection = document.createElement("div");
+        posSection.style.cssText = `
+            border: 1px solid #33363f;
+            padding: 10px 12px;
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.04);
+            margin-bottom: 12px;
+        `;
+        const posTitle = document.createElement("div");
+        posTitle.textContent = "POSICIÓN";
+        posTitle.style.cssText = "font-size: 11.5px; color: #a1a1aa; margin-bottom: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;";
+        posSection.appendChild(posTitle);
 
-        // Base Elevation
+        const posGrid = document.createElement("div");
+        posGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px;";
+
+        const createAxisPosCol = (axis: 'x' | 'y' | 'z', label: string, color: string) => {
+            const col = document.createElement("div");
+            col.style.cssText = "display: flex; flex-direction: column; gap: 3px;";
+
+            // Header with colored tag
+            const hdr = document.createElement("div");
+            hdr.style.cssText = "display: flex; align-items: center; gap: 4px; margin-bottom: 2px;";
+            const tag = document.createElement("span");
+            tag.style.cssText = `width: 3px; height: 12px; background: ${color}; border-radius: 1px; display: inline-block;`;
+            const lbl = document.createElement("span");
+            lbl.textContent = label;
+            lbl.style.cssText = `font-size: 11px; font-weight: 700; color: ${color};`;
+            hdr.appendChild(tag);
+            hdr.appendChild(lbl);
+
+            // Input element
+            const input = document.createElement("input");
+            input.type = "number";
+            input.step = "0.5";
+            input.style.cssText = `
+                width: 100%;
+                box-sizing: border-box;
+                background: #1c1d22;
+                border: 1px solid #3a3b40;
+                border-radius: 4px;
+                padding: 4px 6px;
+                font-size: 11.5px;
+                color: #ffffff;
+                font-weight: 600;
+                outline: none;
+            `;
+            input.onchange = () => {
+                const val = parseFloat(input.value);
+                if (!isNaN(val)) this.updatePositionFromUI(axis, val);
+            };
+
+            if (axis === 'x') this.inputPosX = input;
+            if (axis === 'y') this.inputPosY = input;
+            if (axis === 'z') this.inputPosZ = input;
+
+            // Colored underline accent
+            const underline = document.createElement("div");
+            underline.style.cssText = `height: 2px; width: 100%; background: ${color}; border-radius: 1px; margin: 3px 0 5px 0;`;
+
+            // Nudge buttons (+ and -)
+            const btnPlus = document.createElement("button");
+            btnPlus.textContent = `+${label}`;
+            btnPlus.style.cssText = `
+                background: #2b2d33;
+                color: #e4e4e7;
+                border: 1px solid #3d4048;
+                border-radius: 4px;
+                padding: 4px 0;
+                font-size: 10.5px;
+                font-weight: 600;
+                cursor: pointer;
+                text-align: center;
+                transition: background 0.15s;
+                margin-bottom: 3px;
+            `;
+            btnPlus.onmouseenter = () => btnPlus.style.background = "#373a42";
+            btnPlus.onmouseleave = () => btnPlus.style.background = "#2b2d33";
+            btnPlus.onclick = () => this.nudgePosition(axis, 0.5);
+
+            const btnMinus = document.createElement("button");
+            btnMinus.textContent = `-${label}`;
+            btnMinus.style.cssText = `
+                background: #2b2d33;
+                color: #e4e4e7;
+                border: 1px solid #3d4048;
+                border-radius: 4px;
+                padding: 4px 0;
+                font-size: 10.5px;
+                font-weight: 600;
+                cursor: pointer;
+                text-align: center;
+                transition: background 0.15s;
+            `;
+            btnMinus.onmouseenter = () => btnMinus.style.background = "#373a42";
+            btnMinus.onmouseleave = () => btnMinus.style.background = "#2b2d33";
+            btnMinus.onclick = () => this.nudgePosition(axis, -0.5);
+
+            col.appendChild(hdr);
+            col.appendChild(input);
+            col.appendChild(underline);
+            col.appendChild(btnPlus);
+            col.appendChild(btnMinus);
+            return col;
+        };
+
+        posGrid.appendChild(createAxisPosCol('x', 'X', '#ff4d4f'));
+        posGrid.appendChild(createAxisPosCol('y', 'Y', '#22c55e'));
+        posGrid.appendChild(createAxisPosCol('z', 'Z', '#3b82f6'));
+        posSection.appendChild(posGrid);
+        container.appendChild(posSection);
+
+        // ── 2. ROTACIÓN (GRADOS) Section ─────────────────────────────────────
+        const rotSection = document.createElement("div");
+        rotSection.style.cssText = `
+            border: 1px solid #33363f;
+            padding: 10px 12px;
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.04);
+            margin-bottom: 12px;
+        `;
+        const rotTitle = document.createElement("div");
+        rotTitle.textContent = "ROTACIÓN (GRADOS)";
+        rotTitle.style.cssText = "font-size: 11.5px; color: #a1a1aa; margin-bottom: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;";
+        rotSection.appendChild(rotTitle);
+
+        const rotGrid = document.createElement("div");
+        rotGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px;";
+
+        const createAxisRotCol = (axis: 'x' | 'y' | 'z', label: string, color: string) => {
+            const col = document.createElement("div");
+            col.style.cssText = "display: flex; flex-direction: column; gap: 3px;";
+
+            const hdr = document.createElement("div");
+            hdr.style.cssText = "display: flex; align-items: center; gap: 4px; margin-bottom: 2px;";
+            const tag = document.createElement("span");
+            tag.style.cssText = `width: 3px; height: 12px; background: ${color}; border-radius: 1px; display: inline-block;`;
+            const lbl = document.createElement("span");
+            lbl.textContent = label;
+            lbl.style.cssText = `font-size: 11px; font-weight: 700; color: ${color};`;
+            hdr.appendChild(tag);
+            hdr.appendChild(lbl);
+
+            const input = document.createElement("input");
+            input.type = "number";
+            input.step = "15";
+            input.style.cssText = `
+                width: 100%;
+                box-sizing: border-box;
+                background: #1c1d22;
+                border: 1px solid #3a3b40;
+                border-radius: 4px;
+                padding: 4px 6px;
+                font-size: 11.5px;
+                color: #ffffff;
+                font-weight: 600;
+                outline: none;
+            `;
+            input.onchange = () => {
+                const val = parseFloat(input.value);
+                if (!isNaN(val)) this.updateRotationFromUI(axis, val);
+            };
+
+            if (axis === 'x') this.inputRotX = input;
+            if (axis === 'y') this.inputRotY = input;
+            if (axis === 'z') this.inputRotZ = input;
+
+            const underline = document.createElement("div");
+            underline.style.cssText = `height: 2px; width: 100%; background: ${color}; border-radius: 1px; margin: 3px 0 5px 0;`;
+
+            const btnPlus = document.createElement("button");
+            btnPlus.textContent = "+90°";
+            btnPlus.style.cssText = `
+                background: #2b2d33;
+                color: #e4e4e7;
+                border: 1px solid #3d4048;
+                border-radius: 4px;
+                padding: 4px 0;
+                font-size: 10.5px;
+                font-weight: 600;
+                cursor: pointer;
+                text-align: center;
+                transition: background 0.15s;
+                margin-bottom: 3px;
+            `;
+            btnPlus.onmouseenter = () => btnPlus.style.background = "#373a42";
+            btnPlus.onmouseleave = () => btnPlus.style.background = "#2b2d33";
+            btnPlus.onclick = () => this.nudgeRotation(axis, 90);
+
+            const btnMinus = document.createElement("button");
+            btnMinus.textContent = "-90°";
+            btnMinus.style.cssText = `
+                background: #2b2d33;
+                color: #e4e4e7;
+                border: 1px solid #3d4048;
+                border-radius: 4px;
+                padding: 4px 0;
+                font-size: 10.5px;
+                font-weight: 600;
+                cursor: pointer;
+                text-align: center;
+                transition: background 0.15s;
+            `;
+            btnMinus.onmouseenter = () => btnMinus.style.background = "#373a42";
+            btnMinus.onmouseleave = () => btnMinus.style.background = "#2b2d33";
+            btnMinus.onclick = () => this.nudgeRotation(axis, -90);
+
+            col.appendChild(hdr);
+            col.appendChild(input);
+            col.appendChild(underline);
+            col.appendChild(btnPlus);
+            col.appendChild(btnMinus);
+            return col;
+        };
+
+        rotGrid.appendChild(createAxisRotCol('x', 'X°', '#ff4d4f'));
+        rotGrid.appendChild(createAxisRotCol('y', 'Y°', '#22c55e'));
+        rotGrid.appendChild(createAxisRotCol('z', 'Z°', '#3b82f6'));
+        rotSection.appendChild(rotGrid);
+        container.appendChild(rotSection);
+        this.syncTransformInputs();
+    }
+
+    private renderHeightsTab(container: HTMLElement) {
+        // ── 3. Base Elevation & Global Banking Sliders ─────────────────────────
+        const titleElev = document.createElement("div");
+        titleElev.textContent = "ELEVACIÓN Y PERALTE";
+        titleElev.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px; margin-top: 4px;";
+        container.appendChild(titleElev);
+
+        const currentElev = this.currentRoad ? this.currentRoad.position.y : (this.settings.worldPosition?.y ?? (this.settings.elevation ?? 0.18));
         const elevRow = this.createSlider(
             "Altura Base del Suelo (Y)",
-            this.settings.elevation,
+            currentElev,
             0.05,
-            5.0,
+            10.0,
             0.05,
             (val) => {
-                this.settings.elevation = val;
-                this.syncToRoadObject();
+                this.updatePositionFromUI('y', val);
             },
             "m"
         );
+        this.elevSliderInput = elevRow.querySelector("input");
+        this.elevValSpan = elevRow.querySelector("span:last-child");
         container.appendChild(elevRow);
 
-        // Banking Angle
         const bankRow = this.createSlider(
             "Peralte Global (Inclinación en Curvas)",
             this.settings.banking,
@@ -1267,7 +1525,7 @@ export class RoadTrackEditor {
         );
         container.appendChild(bankRow);
 
-        // Info hint for bottom profile
+        // ── 4. Profile Hint ──────────────────────────────────────────────────
         const hint = document.createElement("div");
         hint.style.cssText = `
             font-size: 11px;
@@ -1281,6 +1539,75 @@ export class RoadTrackEditor {
         `;
         hint.innerHTML = "💡 <b>Perfil de Alturas:</b> Arrastra los nodos en el panel inferior para crear desniveles, pendientes y puentes a lo largo del recorrido.";
         container.appendChild(hint);
+
+        // Sync inputs with current values
+        this.syncTransformInputs();
+    }
+
+    public syncTransformInputs() {
+        const posX = this.currentRoad ? this.currentRoad.position.x : (this.settings.worldPosition?.x ?? 0);
+        const posY = this.currentRoad ? this.currentRoad.position.y : (this.settings.worldPosition?.y ?? (this.settings.elevation ?? 0.18));
+        const posZ = this.currentRoad ? this.currentRoad.position.z : (this.settings.worldPosition?.z ?? 0);
+
+        if (this.inputPosX) this.inputPosX.value = posX.toFixed(2);
+        if (this.inputPosY) this.inputPosY.value = posY.toFixed(2);
+        if (this.inputPosZ) this.inputPosZ.value = posZ.toFixed(2);
+
+        const rotXRad = this.currentRoad ? this.currentRoad.rotation.x : (this.settings.worldRotation?.x ?? 0);
+        const rotYRad = this.currentRoad ? this.currentRoad.rotation.y : (this.settings.worldRotation?.y ?? 0);
+        const rotZRad = this.currentRoad ? this.currentRoad.rotation.z : (this.settings.worldRotation?.z ?? 0);
+
+        const toDeg = 180 / Math.PI;
+        if (this.inputRotX) this.inputRotX.value = (rotXRad * toDeg).toFixed(1);
+        if (this.inputRotY) this.inputRotY.value = (rotYRad * toDeg).toFixed(1);
+        if (this.inputRotZ) this.inputRotZ.value = (rotZRad * toDeg).toFixed(1);
+
+        if (this.elevSliderInput) {
+            this.elevSliderInput.value = posY.toString();
+        }
+        if (this.elevValSpan) {
+            this.elevValSpan.textContent = `${posY.toFixed(2)} m`;
+        }
+    }
+
+    private updatePositionFromUI(axis: 'x' | 'y' | 'z', value: number) {
+        if (!Number.isFinite(value)) return;
+        const position = this.currentRoad?.position || this.settings.worldPosition || { x: 0, y: this.settings.elevation ?? 0.18, z: 0 };
+        this.settings.worldPosition = { x: position.x, y: position.y, z: position.z, [axis]: value };
+        // Elevation is also the geometry's local Y offset; moving the object must
+        // not change it, or the next rebuild would cancel the movement.
+        if (this.currentRoad) {
+            const { x, y, z } = this.settings.worldPosition;
+            this.currentRoad.setWorldPosition(x, y, z);
+            this.game?.broadcastObjectUpdate?.(this.currentRoad);
+        }
+        this.pushHistory();
+        this.syncTransformInputs();
+    }
+
+    private nudgePosition(axis: 'x' | 'y' | 'z', delta: number) {
+        const currentVal = this.currentRoad ? this.currentRoad.position[axis] : (this.settings.worldPosition?.[axis] ?? 0);
+        this.updatePositionFromUI(axis, parseFloat((currentVal + delta).toFixed(2)));
+    }
+
+    private updateRotationFromUI(axis: 'x' | 'y' | 'z', degrees: number) {
+        if (!Number.isFinite(degrees)) return;
+        const radians = degrees * (Math.PI / 180);
+        const rotation = this.currentRoad?.rotation || this.settings.worldRotation || { x: 0, y: 0, z: 0 };
+        this.settings.worldRotation = { x: rotation.x, y: rotation.y, z: rotation.z, [axis]: radians };
+        if (this.currentRoad) {
+            const { x, y, z } = this.settings.worldRotation;
+            this.currentRoad.setWorldRotation(x, y, z);
+            this.game?.broadcastObjectUpdate?.(this.currentRoad);
+        }
+        this.pushHistory();
+        this.syncTransformInputs();
+    }
+
+    private nudgeRotation(axis: 'x' | 'y' | 'z', deltaDeg: number) {
+        const currentRad = this.currentRoad ? this.currentRoad.rotation[axis] : (this.settings.worldRotation?.[axis] ?? 0);
+        const currentDeg = currentRad * (180 / Math.PI);
+        this.updateRotationFromUI(axis, parseFloat((currentDeg + deltaDeg).toFixed(1)));
     }
 
     private buildCanvasToolbar(): HTMLElement {
@@ -1500,27 +1827,17 @@ export class RoadTrackEditor {
 
         if (targetRoad) {
             this.currentRoad = targetRoad;
-            // If the road was moved in 3D with gizmo or position inputs, update 2D control points
-            const trackCenter = targetRoad.userData.trackCenter || { x: 0, y: 0.18, z: 0 };
-            const dx = targetRoad.position.x - trackCenter.x;
-            const dz = targetRoad.position.z - trackCenter.z;
-            if (Math.abs(dx) > 0.001 || Math.abs(dz) > 0.001) {
-                if (targetRoad.roadSettings?.points) {
-                    targetRoad.roadSettings.points.forEach(p => {
-                        p.x += dx;
-                        p.z += dz;
-                    });
-                }
-                targetRoad.userData.trackCenter = {
-                    x: targetRoad.position.x,
-                    y: targetRoad.position.y,
-                    z: targetRoad.position.z
-                };
-            }
+            targetRoad.syncTransformFromMesh();
             this.settings = { ...getDefaultRoadSettings(), ...(targetRoad.userData.roadSettings || targetRoad.roadSettings || {}) };
         } else {
             this.currentRoad = null;
             this.settings = getDefaultRoadSettings();
+            if (!this.settings.worldPosition) {
+                this.settings.worldPosition = { x: 0, y: 0.18, z: 0 };
+            }
+            if (!this.settings.worldRotation) {
+                this.settings.worldRotation = { x: 0, y: 0, z: 0 };
+            }
         }
 
         this.trackNameInput.value = this.settings.name || "Pista 1";
@@ -1798,8 +2115,10 @@ export class RoadTrackEditor {
 
         // 4. Optional Checkered Finish Line (Start / Finish)
         if (this.settings.hasFinishLine && curvePoints.length >= 2) {
-            const centerPt = this.worldToCanvas(curvePoints[0].x, curvePoints[0].z);
-            const tan = curve.getTangentAt(0).normalize();
+            const uNorm = Math.max(0, Math.min(1.0, this.settings.finishLineDistanceNorm ?? 0.0));
+            const pt3D = curve.getPointAt(uNorm);
+            const centerPt = this.worldToCanvas(pt3D.x, pt3D.z);
+            const tan = curve.getTangentAt(uNorm).normalize();
             const spanPx = stripeOffsetPx * 2;
             const finishLenPx = Math.max(8, (Number(this.settings.finishLineWidth) || 1.4) * this.zoom);
             const rows = 2;
@@ -2025,7 +2344,11 @@ export class RoadTrackEditor {
         window.addEventListener("pointermove", (e) => this.handleCanvasPointerMove(e));
         window.addEventListener("pointerup", (e) => this.handleCanvasPointerUp(e));
         this.canvas.addEventListener("wheel", (e) => this.handleCanvasWheel(e), { passive: false });
-        this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+        this.canvas.addEventListener("contextmenu", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            this.showTransformControls();
+        });
 
         this.profileCanvas.addEventListener("pointerdown", (e) => {
             const rect = this.profileCanvas.getBoundingClientRect();
@@ -2311,11 +2634,17 @@ export class RoadTrackEditor {
 
     // ── Synchronization with 3D Scene ────────────────────────────────────────
 
+    public showTransformControls() {
+        this.activeTab = "transform";
+        this.updateSidebarContent();
+    }
+
     public syncToRoadObject() {
         if (!this.currentRoad) {
             return;
         }
         this.currentRoad.updateRoad(this.settings);
+        this.syncTransformInputs();
     }
 
     private focus3DCamera() {

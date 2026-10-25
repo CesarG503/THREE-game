@@ -1736,6 +1736,12 @@ export class MapObjectItem extends Item {
 
     scene.add(object3D);
 
+    // Roads create their own body in the constructor. Apply the final saved pose
+    // after the generic loader has assigned position, rotation and logic properties.
+    if (this.type === "road_track") {
+      object3D.syncTransformFromMesh();
+    }
+
     if (this.type !== "road_track" && world && RAPIER) {
       const bodyDesc = RAPIER.RigidBodyDesc.fixed()
         .setTranslation(object3D.position.x, object3D.position.y, object3D.position.z)

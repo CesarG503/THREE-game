@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { createServer } from 'vite';
+
+const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error', optimizeDeps: { noDiscovery: true, include: [] } });
+after(() => server.close());
+const { RoadTrackObject } = await server.ssrLoadModule('/src/client/roads/RoadTrackObject.ts');
+const { RoadTrackEditor } = await server.ssrLoadModule('/src/client/roads/RoadTrackEditor.ts');
+const { MapObjectItem } = await server.ssrLoadModule('/src/client/items/MapObjectItem.ts');
+const { saveMap, loadMap, _loadSingleMapObject, deleteObjectByUuid, broadcastObjectUpdate } = await server.ssrLoadModule('/src/client/core/GameEditor.ts');
+const { regenerateObjectPhysics } = await server.ssrLoadModule('/src/client/core/GamePhysics.ts');
+await RAPIER.init();
+
+// These tests exercise geometry and real Rapier physics; no raster texture is needed.
+const originalDocument = globalThis.document;
+globalThis.document = { createElement: () => ({ getContext: () => null }) };
+const generateIcon = MapObjectItem.prototype.generateIcon;
+MapObjectItem.prototype.generateIcon = () => '';
+after(() => {
+  globalThis.document = originalDocument;
+  MapObjectItem.prototype.generateIcon = generateIcon;
+});
+
+const near = (actual, expected, epsilon = 1e-4) => assert.ok(Math.abs(actual - expected) < epsilon, `${actual} != ${expected}`);
+const xyz = v => ({ x: v.x, y: v.y, z: v.z });
+const snapshot = game => JSON.parse(JSON.stringify(saveMap.call(game)));
+const roadIn = game => game.sceneManager.scene.children.find(o => o.userData.isRoadTrack);
+
+function fixture() {
+  const world = new RAPIER.World({ x: 0, y: 0, z: 0 });
+  const scene = new THREE.Scene();
+  const game = { world, sceneManager: { scene }, updateEnvironmentConfig() {}, gameMode: 'editor' };
+  game.deleteObjectByUuid = uuid => deleteObjectByUuid.call(game, uuid);
+  const road = new RoadTrackObject({
+    closed: false,
+    points: [{ x: 10, y: 0, z: 20 }, { x: 10, y: 0, z: 60 }],
+    heightPoints: [{ distanceNorm: 0, height: 0 }, { distanceNorm: 1, height: 0 }]
+  }, game);
+  scene.add(road);
+  return { game, road, world };
+}
+
+function assertAligned(road, world) {
+  const body = road.userData.rigidBody;
+  for (const axis of ['x', 'y', 'z']) near(body.translation()[axis], road.position[axis]);
+  near(Math.abs(road.quaternion.dot(new THREE.Quaternion(...['x', 'y', 'z', 'w'].map(k => body.rotation()[k])))), 1);
+  assert.equal(body.numColliders(), 1);
+  assert.equal(body.collider(0).shapeType(), RAPIER.ShapeType.TriMesh);
+
+  // A ray aimed at an actual rendered triangle must hit its physical surface.
+  road.updateMatrixWorld(true);
+  const positions = road.geometry.attributes.position;
+  const triangle = [0, 1, 2].map(i => new THREE.Vector3().fromBufferAttribute(positions, road.geometry.index.getX(i)).applyMatrix4(road.matrixWorld));
+  const center = triangle.reduce((sum, p) => sum.add(p), new THREE.Vector3()).divideScalar(3);
+  const normal = new THREE.Vector3().subVectors(triangle[1], triangle[0]).cross(new THREE.Vector3().subVectors(triangle[2], triangle[0])).normalize();
+  world.step();
+  const ray = new RAPIER.Ray(center.clone().addScaledVector(normal, 3), normal.clone().negate());
+  const hit = world.castRay(ray, 4, true);
+  assert.ok(hit, 'The rendered road surface must have a collider');
+  near(hit.timeOfImpact, 3, 0.002);
+  assert.equal(world.bodies.len(), 1);
+  assert.equal(world.colliders.len(), 1);
+}
+
+test('gizmo movement survives repeated real map save/load with stale cached transforms', () => {
+  const { game, road, world } = fixture();
+  try {
+    // TransformControls modifies the mesh directly; old maps can retain stale metadata.
+    road.position.set(240, 12.78, -125);
+    road.rotation.set(0.2, 0.7, -0.15);
+    const expectedPosition = xyz(road.position);
+    const expectedRotation = xyz(road.rotation);
+    const stored = snapshot(game);
+    assert.notDeepEqual(stored.objects[0].logicProperties.worldPosition, stored.objects[0].pos);
+    for (let pass = 0; pass < 3; pass++) {
+      loadMap.call(game, pass === 0 ? stored : snapshot(game));
+      const loaded = roadIn(game);
+      assert.deepEqual(xyz(loaded.position), expectedPosition);
+      assert.deepEqual(xyz(loaded.rotation), expectedRotation);
+      assert.deepEqual(loaded.roadSettings.worldPosition, expectedPosition);
+      assert.deepEqual(loaded.userData.logicProperties.worldRotation, expectedRotation);
+      assertAligned(loaded, world);
+      assert.equal(world.castRay(new RAPIER.Ray({ x: 10, y: 5, z: 40 }, { x: 0, y: -1, z: 0 }), 10, true), null, 'No ghost collision at the original location');
+    }
+  } finally { world.free(); }
+});
+
+test('legacy flat and nested road settings use the saved map pose, including zero coordinates', () => {
+  const { game, world } = fixture();
+  try {
+    const saved = snapshot(game);
+    delete saved.objects[0].logicProperties.worldPosition;
+    delete saved.objects[0].logicProperties.worldRotation;
+    saved.objects[0].pos = { x: 0, y: 0, z: -90 };
+    saved.objects[0].rot = { x: 0, y: Math.PI / 2, z: 0 };
+    for (const nested of [false, true]) {
+      const input = structuredClone(saved);
+      if (nested) input.objects[0].logicProperties = { roadSettings: input.objects[0].logicProperties };
+      loadMap.call(game, input);
+      const loaded = roadIn(game);
+      assert.deepEqual(xyz(loaded.position), input.objects[0].pos);
+      assertAligned(loaded, world);
+      if (nested) assert.deepEqual(loaded.userData.logicProperties.roadSettings.worldPosition, input.objects[0].pos);
+    }
+  } finally { world.free(); }
+});
+
+test('gizmo physics refresh and collaborative reload keep geometry edits at the moved pose', () => {
+  const { game, road, world } = fixture();
+  try {
+    road.position.set(-140, 8, 200);
+    road.rotation.set(0.1, -0.4, 0.2);
+    regenerateObjectPhysics.call(game, road);
+    assert.deepEqual(road.userData.logicProperties.worldPosition, xyz(road.position));
+    road.updateRoad({ width: 18, hasFinishLine: true });
+    assertAligned(road, world);
+    let message;
+    game.networkManager = { playerId: 'test', sendEditorPlace(data) { message = JSON.parse(JSON.stringify(data)); } };
+    broadcastObjectUpdate.call(game, road);
+    _loadSingleMapObject.call(game, message);
+    const loaded = roadIn(game);
+    assert.deepEqual(xyz(loaded.position), xyz(road.position));
+    assert.deepEqual(Array.from(loaded.geometry.attributes.position.array), Array.from(road.geometry.attributes.position.array));
+    assertAligned(loaded, world);
+  } finally { world.free(); }
+});
+
+test('position and degree controls persist through rebuild, undo/redo and map reload', () => {
+  const { game, road, world } = fixture();
+  try {
+    const editor = Object.create(RoadTrackEditor.prototype);
+    Object.assign(editor, { game, currentRoad: road, settings: structuredClone(road.roadSettings), history: [], historyIndex: -1, draw2D() {}, drawProfile() {} });
+    editor.pushHistory();
+    const originalVertices = Array.from(road.geometry.attributes.position.array);
+    editor.updatePositionFromUI('y', 12.78);
+    editor.updatePositionFromUI('x', -25);
+    editor.updateRotationFromUI('x', 20);
+    editor.updateRotationFromUI('y', 90);
+    editor.nudgeRotation('z', -90);
+    editor.syncToRoadObject();
+    assert.deepEqual(Array.from(road.geometry.attributes.position.array), originalVertices, 'Y movement must not change the local geometry offset');
+    near(road.position.y, 12.78);
+    assertAligned(road, world);
+    editor.undo();
+    near(road.rotation.z, 0);
+    editor.redo();
+    near(road.rotation.z, -Math.PI / 2);
+    loadMap.call(game, snapshot(game));
+    const loaded = roadIn(game);
+    near(loaded.position.y, 12.78);
+    near(loaded.rotation.y, Math.PI / 2);
+    assertAligned(loaded, world);
+  } finally { world.free(); }
+});
+
+test('rebuilding road properties after a direct transform preserves the live mesh pose', () => {
+  const { road, world } = fixture();
+  try {
+    road.position.set(70, 5, -40);
+    road.rotation.set(-0.2, 0.5, 0.1);
+    road.updateRoad({ width: 20 });
+    assert.deepEqual(xyz(road.position), { x: 70, y: 5, z: -40 });
+    assertAligned(road, world);
+  } finally { world.free(); }
+});

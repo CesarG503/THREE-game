@@ -148,6 +148,12 @@ export class InteractionCoordinator {
       if (key === 'escape') { (document.activeElement as HTMLElement)?.blur(); consume(); }
       return;
     }
+    const roadEditor = this.game.constructionMenu?.roadTrackEditor;
+    if (roadEditor?.isVisible && key === 'h' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      consume();
+      if (!event.repeat) roadEditor.showTransformControls();
+      return;
+    }
     if (key === 'escape') {
       if (event.repeat) { consume(); return; }
       if (this.gesture) this.cancelGesture();

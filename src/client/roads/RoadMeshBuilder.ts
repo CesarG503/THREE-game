@@ -439,8 +439,8 @@ export function createCheckeredFinishLineTexture(asphaltColor: string | null = n
 }
 
 /**
- * Builds 3D finish line mesh positioned right at track origin (u = 0).
- * Spans between the white borders and aligns with road surface, elevation and banking.
+ * Builds 3D finish line mesh positioned along the track contour.
+ * Fully accounts for elevation, continuous slope, Catmull-Rom curvature and banking (peralte).
  */
 export function buildFinishLineMesh(
     settings: RoadTrackSettings,
@@ -459,36 +459,8 @@ export function buildFinishLineMesh(
     ));
 
     const curve2D = new THREE.CatmullRomCurve3(vectors, isClosed, 'catmullrom', settings.tension ?? 0.5);
-
-    // Evaluate tangent and position at origin (u = 0)
-    const T2D = curve2D.getTangentAt(0).normalize();
-    const pos2D = curve2D.getPointAt(0);
-
-    const startProfile = evaluateHeightProfile(0, settings.heightPoints || [], isClosed);
-    const startH = Number(startProfile.height) || 0;
-    const startPos = new THREE.Vector3(pos2D.x, startH - centerOffset.y, pos2D.z);
-
-    // Look slightly ahead for true 3D slope tangent
-    const deltaU = 0.005;
-    const nextProfile = evaluateHeightProfile(deltaU, settings.heightPoints || [], isClosed);
-    const nextH = Number(nextProfile.height) || 0;
-    const nextPos2D = curve2D.getPointAt(deltaU);
-    const nextPos = new THREE.Vector3(nextPos2D.x, nextH - centerOffset.y, nextPos2D.z);
-    const T3D = new THREE.Vector3().subVectors(nextPos, startPos).normalize();
-
-    // Binormal (perpendicular across track)
-    const B_level = new THREE.Vector3(-T2D.z, 0, T2D.x).normalize();
-    let N = new THREE.Vector3().crossVectors(B_level, T3D).normalize();
-    if (N.y < 0) N.negate();
-    const B = new THREE.Vector3().crossVectors(T3D, N).normalize();
-
-    // Apply global banking or point banking
-    const bankDeg = (rawPoints[0].banking ?? settings.banking ?? 0);
-    if (Math.abs(bankDeg) > 0.01) {
-        const bankRad = (bankDeg * Math.PI) / 180;
-        B.applyAxisAngle(T3D, bankRad);
-        N.applyAxisAngle(T3D, bankRad);
-    }
+    const length2D = curve2D.getLength();
+    const uCenter = typeof settings.finishLineDistanceNorm === "number" ? settings.finishLineDistanceNorm : 0.0;
 
     const roadWidth = settings.width || 12;
     const halfWidth = roadWidth / 2;
@@ -500,6 +472,7 @@ export function buildFinishLineMesh(
 
     const finishLen = Math.max(0.6, Number(settings.finishLineWidth) || 1.4);
     const halfLen = finishLen / 2;
+    const deltaU = halfLen / Math.max(1.0, length2D);
     const liftN = 0.015; // 15mm lift above road to avoid Z-fighting
 
     // Dynamic columns: cell width = cell height = finishLen / 2
@@ -508,11 +481,67 @@ export function buildFinishLineMesh(
     let numCols = Math.max(4, Math.round(totalPhysicalWidth / cellH));
     if (numCols % 2 !== 0) numCols++; // Even columns for clean alternating borders
 
-    // 4 corners of finish line ribbon in local coordinates
-    const pBL = new THREE.Vector3().copy(startPos).addScaledVector(B, -finishSpan).addScaledVector(T3D, -halfLen).addScaledVector(N, liftN);
-    const pBR = new THREE.Vector3().copy(startPos).addScaledVector(B, finishSpan).addScaledVector(T3D, -halfLen).addScaledVector(N, liftN);
-    const pTL = new THREE.Vector3().copy(startPos).addScaledVector(B, -finishSpan).addScaledVector(T3D, halfLen).addScaledVector(N, liftN);
-    const pTR = new THREE.Vector3().copy(startPos).addScaledVector(B, finishSpan).addScaledVector(T3D, halfLen).addScaledVector(N, liftN);
+    // Evaluates the exact road surface frame (position, tangent, binormal, normal with banking)
+    const getRoadSurfaceFrame = (uVal: number) => {
+        let uSample = uVal;
+        if (isClosed) {
+            uSample = ((uVal % 1.0) + 1.0) % 1.0;
+        } else {
+            uSample = Math.max(0, Math.min(1.0, uVal));
+        }
+
+        const center2D = curve2D.getPointAt(uSample);
+        const tangent2D = curve2D.getTangentAt(uSample).normalize();
+
+        // 1. Evaluate elevation profile and continuous slope at this exact uSample
+        const { height, slope } = evaluateHeightProfile(uSample, settings.heightPoints, isClosed);
+        const center3D = new THREE.Vector3(
+            center2D.x,
+            height - centerOffset.y,
+            center2D.y || center2D.z
+        );
+
+        // 2. True 3D Tangent Vector incorporating slope (identical to buildRoadGeometry)
+        const dy_ds = slope / Math.max(1.0, length2D);
+        const T = new THREE.Vector3(tangent2D.x, dy_ds, tangent2D.z).normalize();
+
+        // 3. Level transverse binormal (perpendicular to T in horizontal plane)
+        const B0 = new THREE.Vector3(-tangent2D.z, 0, tangent2D.x).normalize();
+
+        // 4. True surface normal perpendicular to B0 and T
+        const N0 = new THREE.Vector3().crossVectors(B0, T).normalize();
+
+        // 5. Apply Banking Angle (Peralte) identical to buildRoadGeometry
+        const bankRad = (settings.banking || 0) * (Math.PI / 180);
+        let B = B0;
+        let N = N0;
+        if (Math.abs(bankRad) > 0.001) {
+            const cosB = Math.cos(bankRad);
+            const sinB = Math.sin(bankRad);
+            B = B0.clone().multiplyScalar(cosB).add(N0.clone().multiplyScalar(sinB)).normalize();
+            N = B0.clone().multiplyScalar(-sinB).add(N0.clone().multiplyScalar(cosB)).normalize();
+        }
+
+        return { center3D, T, B, N };
+    };
+
+    // Sample the back and front cross sections along the curve
+    const frameBack = getRoadSurfaceFrame(uCenter - deltaU);
+    const frameFront = getRoadSurfaceFrame(uCenter + deltaU);
+
+    // 4 corners of finish line ribbon in local coordinates hugging the road
+    const pBL = frameBack.center3D.clone()
+        .sub(frameBack.B.clone().multiplyScalar(finishSpan))
+        .add(frameBack.N.clone().multiplyScalar(liftN));
+    const pBR = frameBack.center3D.clone()
+        .add(frameBack.B.clone().multiplyScalar(finishSpan))
+        .add(frameBack.N.clone().multiplyScalar(liftN));
+    const pTL = frameFront.center3D.clone()
+        .sub(frameFront.B.clone().multiplyScalar(finishSpan))
+        .add(frameFront.N.clone().multiplyScalar(liftN));
+    const pTR = frameFront.center3D.clone()
+        .add(frameFront.B.clone().multiplyScalar(finishSpan))
+        .add(frameFront.N.clone().multiplyScalar(liftN));
 
     const positions = [
         pTL.x, pTL.y, pTL.z, // 0: Top Left
@@ -529,10 +558,10 @@ export function buildFinishLineMesh(
     ];
 
     const normals = [
-        N.x, N.y, N.z,
-        N.x, N.y, N.z,
-        N.x, N.y, N.z,
-        N.x, N.y, N.z
+        frameFront.N.x, frameFront.N.y, frameFront.N.z,
+        frameFront.N.x, frameFront.N.y, frameFront.N.z,
+        frameBack.N.x, frameBack.N.y, frameBack.N.z,
+        frameBack.N.x, frameBack.N.y, frameBack.N.z
     ];
 
     const indices = [

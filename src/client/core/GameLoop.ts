@@ -38,6 +38,7 @@ export function setupOrientationGizmo(this: any) {
 
 export function renderOrientationGizmo(this: any) {
 	if (!this.gizmoScene || !this.gizmoCamera || !this.sceneManager) return;
+	if (this.sceneManager.hasDeathScreenScene?.()) return;
 
 	const renderer = this.sceneManager.renderer;
 	const width = window.innerWidth;
@@ -390,7 +391,18 @@ export function animate(this: any) {
 							}
 
 							const finalDamage = Math.round(proj.damage * damageMult);
-							this.character.takeDamage(finalDamage);
+							const headshot = damageMult >= 1.0;
+							// Report the hit before applying it, so the server has it before any death report.
+							if (proj.networkProjectileId && this.networkManager?.sendPlayerHit) {
+								this.networkManager.sendPlayerHit(proj.networkProjectileId, finalDamage, headshot);
+							}
+							this.character.takeDamage(finalDamage, {
+								shooterPlayerId: proj.shooterPlayerId ?? null,
+								projectileId: proj.networkProjectileId ?? null,
+								weaponId: proj.weaponId ?? null,
+								weaponLabel: proj.weaponLabel ?? null,
+								headshot,
+							});
 
 							const hitPosVec = new THREE.Vector3(hitPos.x, hitPos.y, hitPos.z);
 

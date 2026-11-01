@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { CharacterRig, DeathStage, DeathStageFx, DeathStageLights } from "./studio/DeathStage";
 
 export interface ArticulatedLimb {
   group: THREE.Group;
@@ -26,7 +27,7 @@ export interface ArticulatedPlayer {
   setPose: (progress: number) => void;
 }
 
-export class DeathLabScene {
+export class DeathLabScene implements DeathStage {
   public container: HTMLElement;
   public scene: THREE.Scene;
   public camera: THREE.PerspectiveCamera;
@@ -62,6 +63,8 @@ export class DeathLabScene {
   public cameraBasePos: THREE.Vector3 = new THREE.Vector3(0, 1.8, 4.5);
   public cameraTarget: THREE.Vector3 = new THREE.Vector3(0, 1.0, 0);
   public spectatorTargetPos: THREE.Vector3 = new THREE.Vector3(14, 1.2, -10);
+  /** Death point. The lab victim stands at the origin. */
+  public readonly anchor: THREE.Vector3 = new THREE.Vector3(0, 0, 0);
   private shakeIntensity: number = 0;
   private shakeDecay: number = 0.92;
   private orbitAngle: number = 0;
@@ -467,6 +470,39 @@ export class DeathLabScene {
     this.glitchGhostC.add(cTorso);
     this.glitchGhostC.visible = false;
     this.scene.add(this.glitchGhostC);
+  }
+
+  // ── DeathStage ──────────────────────────────────────────────────────────
+  public get root(): THREE.Scene {
+    return this.scene;
+  }
+
+  public get victimRig(): CharacterRig {
+    return this.playerActor;
+  }
+
+  public get killerRig(): THREE.Object3D {
+    return this.killerActor;
+  }
+
+  public get fx(): DeathStageFx {
+    return {
+      shockwave: this.shockwaveMesh,
+      droppedWeapon: this.droppedWeapon,
+      glitchGhostR: this.glitchGhostR,
+      glitchGhostC: this.glitchGhostC,
+    };
+  }
+
+  public get lights(): DeathStageLights {
+    return { ambient: this.ambientLight, directional: this.dirLight, accent: this.accentLight };
+  }
+
+  public spawnTemp(obj: THREE.Object3D): () => void {
+    this.scene.add(obj);
+    return () => {
+      this.scene.remove(obj);
+    };
   }
 
   public setParticles(type: "embers" | "confetti" | "sparks" | "warp" | "matrix" | "none") {

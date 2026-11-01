@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../utils/sanitize";
 import { createTimeline } from "animejs";
 import { AbstractDeathVariant } from "./AbstractDeathVariant";
 import type { DeathScenario } from "../DeathLabScenarios";
@@ -39,7 +40,7 @@ export class V15_RealityCorruption extends AbstractDeathVariant {
       background: radial-gradient(circle at center, rgba(168, 85, 247, 0.15) 0%, rgba(5, 0, 10, 0.95) 100%);
     `;
 
-    root.innerHTML = `
+    root.innerHTML = safeHtml`
       <!-- Top Corrupt Hex Stream -->
       <div id="v15-top" style="opacity:0; font-size:12px; color:#c084fc; letter-spacing:0.2em;">
         SEGFAULT AT 0xDEADBEEF // NULL_POINTER_EXCEPTION: REALITY_BUFFER_EMPTY

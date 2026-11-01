@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../utils/sanitize";
 import { createTimeline } from "animejs";
 import { AbstractDeathVariant } from "./AbstractDeathVariant";
 import type { DeathScenario } from "../DeathLabScenarios";
@@ -40,7 +41,7 @@ export class V01_Tactical extends AbstractDeathVariant {
     `;
 
     // Discreet in-universe military optical HUD (no giant glass cards)
-    root.innerHTML = `
+    root.innerHTML = safeHtml`
       <!-- Optical Target Box on the distant Sniper (Placed via 3D tracking illusion) -->
       <div id="v01-sniper-bracket" style="position:absolute; top:28%; left:62%; transform:translate(-50%, -50%) scale(0.8); opacity:0; display:flex; flex-direction:column; align-items:center; gap:4px;">
         <div style="border:1px solid rgba(239, 68, 68, 0.85); width:50px; height:50px; position:relative; display:flex; align-items:center; justify-content:center;">

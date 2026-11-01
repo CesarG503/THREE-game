@@ -9,6 +9,16 @@ import {
 	createDefaultExperienceModes,
 	normalizeExperienceModesConfig,
 } from "../types/experienceMode.types";
+import type { PlayerKilledEvent } from "../network/deathEventSchema";
+import { sanitizeText } from "../utils/sanitize";
+
+/** How long the death screen waits for the server's verified kill data before showing anyway. */
+export const VERIFIED_KILL_WAIT_MS = 350;
+
+/** Fields that may only come from a server-verified playerKilled event. */
+const VERIFIED_ONLY_FIELDS: Array<keyof DeathContext> = [
+	"killerName", "killerWeapon", "killerId", "weaponId", "assistIds", "assistNames", "isHeadshot", "distance", "damageTaken", "verified",
+];
 
 export class DeathManager {
 	public game: any;
@@ -55,10 +65,11 @@ export class DeathManager {
 	private respawnTimer: number | null = null;
 	private respawnAvailableAt = 0;
 	private lastDeathState: DeathState | null = null;
+	private pendingDeathPresentation: { state: DeathState; timer: number | null } | null = null;
 
 	constructor(game: any) {
 		this.game = game;
-		this.deathScreen = new DeathScreen((action) => this.handleDeathAction(action));
+		this.deathScreen = new DeathScreen((action) => this.handleDeathAction(action), game?.sceneManager);
 	}
 
 	/**
@@ -136,6 +147,12 @@ export class DeathManager {
 		if (context.cause === "logic" && !mode.enabledCauses.logic) {
 			return false;
 		}
+
+		// Killer data must never come from local callers: strip it, then fill it only from the server event.
+		const projectileId = typeof context.projectileId === "string" ? context.projectileId : null;
+		context = { ...context };
+		delete context.projectileId;
+		for (const field of VERIFIED_ONLY_FIELDS) delete (context as any)[field];
 
 		this.isProcessingDeath = true;
 		character.endRespawnProtection?.();
@@ -222,6 +239,72 @@ export class DeathManager {
 		};
 		this.lastDeathState = deathState;
 
+		// Online: report the death; the server answers with verified killer data. Wait briefly for it.
+		const reported = this.game?.networkManager?.sendPlayerDied?.(context.cause, projectileId) === true;
+		if (reported && VERIFIED_KILL_WAIT_MS > 0) {
+			this.cancelPendingPresentation();
+			this.pendingDeathPresentation = {
+				state: deathState,
+				timer: setTimeout(() => this.presentDeath(deathState), VERIFIED_KILL_WAIT_MS) as any,
+			};
+		} else {
+			this.presentDeath(deathState);
+		}
+
+		return true;
+	}
+
+	/**
+	 * Applies a server-verified kill event. For the local victim it fills the pending death screen
+	 * with killer data resolved locally from ids (names come from the peer list, never the event).
+	 */
+	public handleVerifiedKill(event: PlayerKilledEvent) {
+		const localId = this.game?.networkManager?.playerId;
+		if (!localId || event.victimId !== localId) return;
+		const pending = this.pendingDeathPresentation;
+		const state = pending?.state || this.lastDeathState;
+		if (!state) return;
+
+		const context: DeathContext = { ...(state.context || { cause: state.cause }) };
+		const nameOf = (id: string) => {
+			const peer = this.game?.networkManager?.remotePlayers?.get(id);
+			return sanitizeText(peer?.playerName, 24, id.slice(-4));
+		};
+		if (event.killerId) {
+			context.killerId = event.killerId;
+			context.killerName = nameOf(event.killerId);
+			if (event.weaponLabel || event.weaponId) context.killerWeapon = sanitizeText(event.weaponLabel || event.weaponId, 32);
+			if (event.weaponId) context.weaponId = event.weaponId;
+			context.isHeadshot = event.headshot;
+			if (event.distance !== null) context.distance = event.distance;
+		}
+		if (event.assistIds.length) {
+			context.assistIds = [...event.assistIds];
+			context.assistNames = event.assistIds.map(nameOf);
+		}
+		if (event.damageTaken > 0) context.damageTaken = event.damageTaken;
+		context.verified = true;
+		state.context = context;
+
+		if (pending) this.presentDeath(state);
+	}
+
+	private cancelPendingPresentation() {
+		if (this.pendingDeathPresentation?.timer) clearTimeout(this.pendingDeathPresentation.timer);
+		this.pendingDeathPresentation = null;
+	}
+
+	/** Shows the death screen and schedules the respawn for a computed death state. */
+	private presentDeath(deathState: DeathState) {
+		this.cancelPendingPresentation();
+		if (this.lastDeathState !== deathState) return; // superseded (respawned meanwhile)
+		const mode = deathState.activeMode;
+		const willRespawn = deathState.willRespawn;
+		const delay = deathState.respawnDelay;
+		const behavior = deathState.respawnDelayBehavior || "auto";
+		// Count the mandatory wait from when the player actually sees the screen.
+		this.respawnAvailableAt = (willRespawn && delay > 0) ? Date.now() + delay * 1000 : 0;
+
 		// Show custom death screen
 		this.deathScreen.show(deathState);
 
@@ -244,8 +327,6 @@ export class DeathManager {
 			// Auto transition to spectator after short moment if desired
 			this.enterSpectator();
 		}
-
-		return true;
 	}
 
 	/**
@@ -314,9 +395,11 @@ export class DeathManager {
 			return;
 		}
 		this.clearTimer();
+		this.cancelPendingPresentation();
 		this.lastDeathState = null;
 		const character = this.game?.character;
 		if (!character) return;
+		this.game?.networkManager?.sendPlayerRespawn?.();
 
 		let targetPos: THREE.Vector3;
 		if (options?.forceStart || mode.respawnPolicy === "start") {
@@ -448,7 +531,12 @@ export class DeathManager {
 		this.game?.networkManager?.remotePlayers?.forEach((player: any) => {
 			const roleId = player.state?.roleId || player.roleId;
 			if (allowedRoles.length > 0 && (!roleId || !allowedRoles.includes(roleId))) return;
-			if (player.state?.isDead || player.isDead) return;
+			// Life state comes from the server when connected; client-reported flags are only an offline fallback.
+			const nm = this.game?.networkManager;
+			const dead = nm?.isConnected && typeof nm.isPlayerDead === "function"
+				? nm.isPlayerDead(player.playerId)
+				: (player.state?.isDead || player.isDead);
+			if (dead) return;
 			peers.push(player);
 		});
 		return peers;
@@ -682,6 +770,7 @@ export class DeathManager {
 
 	public destroy() {
 		this.clearTimer();
+		this.cancelPendingPresentation();
 		this.cleanupSpectator();
 		this.deathScreen.destroy();
 	}

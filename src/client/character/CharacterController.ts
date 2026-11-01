@@ -1338,8 +1338,24 @@ export class CharacterController {
     }
   }
 
-  takeDamage(amount: number) {
+  /** Last attributed damage source; used to tell the server which shot killed us. */
+  lastDamageSource: { shooterPlayerId: string | null; projectileId: string | null; weaponId: string | null; weaponLabel: string | null; headshot: boolean; at: number } | null = null;
+
+  takeDamage(
+    amount: number,
+    source?: { shooterPlayerId?: string | null; projectileId?: string | null; weaponId?: string | null; weaponLabel?: string | null; headshot?: boolean } | null,
+  ) {
     if (this.isDead || this.noClip || !Number.isFinite(amount) || amount <= 0) return;
+    if (source && (source.shooterPlayerId || source.projectileId)) {
+      this.lastDamageSource = {
+        shooterPlayerId: source.shooterPlayerId ?? null,
+        projectileId: source.projectileId ?? null,
+        weaponId: source.weaponId ?? null,
+        weaponLabel: source.weaponLabel ?? null,
+        headshot: source.headshot === true,
+        at: Date.now(),
+      };
+    }
 
     let appliedDamage = amount;
     if (this.isRespawnProtectionActive() && this.respawnProtectionConfig) {
@@ -1406,7 +1422,11 @@ export class CharacterController {
 
     if (this.currentHealth <= 0) {
       if (this.game && this.game.deathManager) {
-        const handled = this.game.deathManager.handleDeath({ cause: "damage" });
+        const recent = this.lastDamageSource && Date.now() - this.lastDamageSource.at < 10_000 ? this.lastDamageSource : null;
+        const handled = this.game.deathManager.handleDeath({
+          cause: "damage",
+          ...(recent?.projectileId ? { projectileId: recent.projectileId } : {}),
+        });
         if (!handled) {
           this.currentHealth = 1;
           this.emit("healthChanged", { current: this.currentHealth, max: this.maxHealth });
@@ -1512,6 +1532,7 @@ export class CharacterController {
 
     this.isDead = false;
     this.currentHealth = this.maxHealth;
+    this.lastDamageSource = null;
 
     this.emit("healthChanged", { current: this.currentHealth, max: this.maxHealth });
     this.emit("jumpChanged", { current: this.maxMultiJumps, max: this.maxMultiJumps });

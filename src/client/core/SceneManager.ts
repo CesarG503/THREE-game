@@ -4,6 +4,8 @@ import { SunMoonVisual } from "./SunMoonVisual";
 import { normalizeSolarVisualTimeline, sampleSolarVisualPoints } from "../platform/solarVisualTimeline";
 import { getSkyboxPresetDefaults } from "../platform/skyboxPresets";
 import { calculateSolarCyclePosition, interpolateTimelineState } from "../platform/timelineDefaults";
+import type { DeathCubeEnvironmentConfig } from "../types/experienceMode.types";
+import { DeathCubeEnvironment } from "../ui/deathScreen/DeathCubeEnvironment";
 
 const SKYBOX_PREFIX = "skybox:";
 const SKYBOX_FACE_LAYOUT = {
@@ -40,6 +42,12 @@ export class SceneManager {
   private skyboxTransitionRequestId: number;
   private activeVisualSkyType: string | null;
   private skyboxRequestId: number;
+  private renderUpdaters = new Set<(timeSeconds: number) => void>();
+  private deathScene: DeathCubeEnvironment | null = null;
+  private deathSceneSignature = "";
+  private removeDeathSceneUpdater: (() => void) | null = null;
+  private pendingDeathScene: { config: DeathCubeEnvironmentConfig; reducedMotion: boolean; signature: string } | null = null;
+  private deathSceneRefreshTimer: number | null = null;
 
   constructor(containerId: any) {
     this.container = document.getElementById(containerId);
@@ -384,6 +392,10 @@ export class SceneManager {
     const height = window.visualViewport?.height || window.innerHeight;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    if (this.deathScene) {
+      this.deathScene.camera.aspect = width / height;
+      this.deathScene.camera.updateProjectionMatrix();
+    }
     this.renderer.setSize(width, height);
   }
 
@@ -718,11 +730,115 @@ export class SceneManager {
     if (this.skyboxTransitionMesh && this.skyboxTransitionMesh.visible) {
       this.skyboxTransitionMesh.position.copy(this.camera.position);
     }
+    if (this.renderUpdaters.size > 0) {
+      const timeSeconds = performance.now() / 1000;
+      this.renderUpdaters.forEach((updater) => {
+        try {
+          updater(timeSeconds);
+        } catch (error) {
+          console.warn("Scene render updater failed", error);
+        }
+      });
+    }
     this.sunMoonVisual.updateCameraPosition();
-    this.renderer.render(this.scene, this.camera);
+    if (this.deathScene?.config.composition === "standalone") {
+      this.renderer.clear(true, true, true);
+      this.renderer.render(this.deathScene.scene, this.deathScene.camera);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+      if (this.deathScene) {
+        this.deathScene.syncToGameCamera(this.camera);
+        this.renderer.clearDepth();
+        this.renderer.render(this.deathScene.scene, this.deathScene.camera);
+      }
+    }
+  }
+
+  /** Display an editable death environment using the existing WebGL context. */
+  setDeathScreenScene(config: DeathCubeEnvironmentConfig | null | undefined, reducedMotion = false, inheritMapLighting = true) {
+    let resolvedConfig = config || null;
+    if (resolvedConfig && inheritMapLighting) {
+      const ambient: THREE.AmbientLight[] = [];
+      const directional: THREE.DirectionalLight[] = [];
+      this.scene.traverse((object) => {
+        if ((object as THREE.AmbientLight).isAmbientLight) ambient.push(object as THREE.AmbientLight);
+        if ((object as THREE.DirectionalLight).isDirectionalLight) directional.push(object as THREE.DirectionalLight);
+      });
+      const key = directional[0];
+      const rim = directional[1];
+      resolvedConfig = {
+        ...resolvedConfig,
+        lighting: {
+          ...resolvedConfig.lighting,
+          ...(ambient.length ? { ambient: ambient.reduce((sum, light) => sum + light.intensity, 0) } : {}),
+          ...(key ? { key: `#${key.color.getHexString()}`, keyIntensity: key.intensity } : {}),
+          ...(rim ? { rim: `#${rim.color.getHexString()}`, rimIntensity: rim.intensity } : {}),
+        },
+      };
+    }
+    const signature = resolvedConfig ? `${JSON.stringify(resolvedConfig)}:${reducedMotion ? "reduced" : "motion"}` : "";
+    if (signature === this.deathSceneSignature || signature === this.pendingDeathScene?.signature) return;
+    if (!config) {
+      if (this.deathSceneRefreshTimer !== null) window.clearTimeout(this.deathSceneRefreshTimer);
+      this.deathSceneRefreshTimer = null;
+      this.pendingDeathScene = null;
+      this.disposeDeathScreenScene();
+      return;
+    }
+    this.pendingDeathScene = { config: resolvedConfig!, reducedMotion, signature };
+    // Range controls emit many input events; coalesce scene rebuilds while keeping the preview responsive.
+    if (this.deathSceneRefreshTimer !== null) return;
+    if (!this.deathScene) {
+      this.flushPendingDeathScene();
+      return;
+    }
+    this.deathSceneRefreshTimer = window.setTimeout(() => this.flushPendingDeathScene(), 80);
+  }
+
+  private disposeDeathScreenScene() {
+    this.removeDeathSceneUpdater?.();
+    this.removeDeathSceneUpdater = null;
+    this.deathScene?.dispose();
+    this.deathScene = null;
+    this.deathSceneSignature = "";
+  }
+
+  private flushPendingDeathScene() {
+    this.deathSceneRefreshTimer = null;
+    const pending = this.pendingDeathScene;
+    this.pendingDeathScene = null;
+    if (!pending || pending.signature === this.deathSceneSignature) return;
+    this.disposeDeathScreenScene();
+    try {
+      this.deathScene = new DeathCubeEnvironment(pending.config, pending.reducedMotion, this.camera);
+      this.deathSceneSignature = pending.signature;
+      this.deathScene.camera.aspect = this.camera.aspect;
+      this.deathScene.camera.updateProjectionMatrix();
+      this.removeDeathSceneUpdater = this.addRenderUpdater((time) => this.deathScene?.update(time));
+    } catch (error) {
+      this.deathSceneSignature = "";
+      console.warn("[SceneManager] Could not initialize death scene", error);
+    }
+  }
+
+  hasDeathScreenScene(): boolean {
+    return this.deathScene !== null;
+  }
+
+  /** Register lightweight scene animation work into the existing render loop. */
+  addRenderUpdater(updater: (timeSeconds: number) => void): () => void {
+    this.renderUpdaters.add(updater);
+    return () => this.renderUpdaters.delete(updater);
   }
 
   dispose() {
+    this.renderUpdaters.clear();
+    if (this.deathSceneRefreshTimer !== null) window.clearTimeout(this.deathSceneRefreshTimer);
+    this.pendingDeathScene = null;
+    this.deathSceneRefreshTimer = null;
+    this.removeDeathSceneUpdater = null;
+    this.deathScene?.dispose();
+    this.deathScene = null;
     window.removeEventListener("resize", this.boundResize);
     window.visualViewport?.removeEventListener("resize", this.boundResize);
     this.sunMoonVisual.dispose();

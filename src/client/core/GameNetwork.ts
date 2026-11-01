@@ -21,7 +21,7 @@ export function updateConnectionStatus(this: any, connected: boolean, playerId: 
 	void playerId;
 }
 
-export function handleRemoteShoot(this: any, startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer = false, hasTrajectoryLine = false, customTracerVFX = "Ninguno", customImpactVFX = "Ninguno", tracerDestroyOnCollision = false, tracerStayForever = false, tracerCollisionVFX = "Ninguno", shooterPlayerId: any = null) {
+export function handleRemoteShoot(this: any, startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer = false, hasTrajectoryLine = false, customTracerVFX = "Ninguno", customImpactVFX = "Ninguno", tracerDestroyOnCollision = false, tracerStayForever = false, tracerCollisionVFX = "Ninguno", shooterPlayerId: any = null, meta: { projectileId?: string | null; weaponId?: string | null; weaponLabel?: string | null } | null = null) {
 	if (!this.sceneManager || !this.world) return;
 
 	const projectileType = type || "bullet";
@@ -72,6 +72,11 @@ export function handleRemoteShoot(this: any, startPos: any, direction: any, type
 	proj.tracerDestroyOnCollision = tracerDestroyOnCollision;
 	proj.tracerStayForever = tracerStayForever;
 	proj.tracerCollisionVFX = tracerCollisionVFX;
+	// Kill attribution: the server-issued id lets the server verify who fired this shot.
+	proj.shooterPlayerId = shooterPlayerId || null;
+	proj.networkProjectileId = meta?.projectileId || null;
+	proj.weaponId = meta?.weaponId || null;
+	proj.weaponLabel = meta?.weaponLabel || null;
 	proj.ownerColliderHandle = shooterPlayerId ? (this.networkManager?.remotePlayers?.get(shooterPlayerId)?.collider?.handle ?? null) : null;
 
 	this.projectiles.push(proj);

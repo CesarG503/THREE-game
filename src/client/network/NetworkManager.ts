@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { RemotePlayer } from "./RemotePlayer";
 import { randomPlayerNames } from "../data/playerNames";
+import { parsePlayerKilledEvent, type PlayerKilledEvent } from "./deathEventSchema";
 
 export class NetworkManager {
     scene: any;
@@ -32,6 +33,13 @@ export class NetworkManager {
     particleSystem: any;
     reconnectEnabled: boolean;
     localRoleId: any;
+    /** Server-verified kill events (already validated by parsePlayerKilledEvent). */
+    onPlayerKilled: ((event: PlayerKilledEvent) => void) | null = null;
+    onPlayerRespawned: ((playerId: string) => void) | null = null;
+    /** Server-tracked dead players. Never derived from client-reported state. */
+    readonly deadPlayerIds = new Set<string>();
+    /** Recent verified kills in this room, newest last (for kill feeds). */
+    readonly recentKills: PlayerKilledEvent[] = [];
 
     constructor(scene: any, world: any, roomId: any, onConnected?: any) {
         this.scene = scene;
@@ -104,6 +112,8 @@ export class NetworkManager {
                     player.dispose();
                 });
                 this.remotePlayers.clear();
+                this.deadPlayerIds.clear();
+                this.recentKills.length = 0;
 
                 setTimeout(() => {
                     if (this.reconnectEnabled && this.serverUrl) {
@@ -140,6 +150,7 @@ export class NetworkManager {
                 break;
 
             case "playerLeft":
+                this.deadPlayerIds.delete(message.playerId);
                 this.removeRemotePlayer(message.playerId);
                 console.log(`[Network] Player ${message.playerId} left`);
                 break;
@@ -152,6 +163,8 @@ export class NetworkManager {
 
             case "gameState":
                 message.players.forEach((playerData: any) => {
+                    if (playerData.alive === false) this.deadPlayerIds.add(playerData.id);
+                    else this.deadPlayerIds.delete(playerData.id);
                     if (playerData.id !== this.playerId) {
                         if (!this.remotePlayers.has(playerData.id)) {
                             this.addRemotePlayer(playerData.id, playerData.name, playerData.position, playerData.rotation);
@@ -241,8 +254,33 @@ export class NetworkManager {
                         message.customImpactVFX,
                         message.tracerDestroyOnCollision,
                         message.tracerStayForever,
-                        message.tracerCollisionVFX
+                        message.tracerCollisionVFX,
+                        {
+                            projectileId: typeof message.projectileId === "string" ? message.projectileId : null,
+                            weaponId: typeof message.weaponId === "string" ? message.weaponId : null,
+                            weaponLabel: typeof message.weaponLabel === "string" ? message.weaponLabel : null,
+                        }
                     );
+                }
+                break;
+
+            case "playerKilled": {
+                const event = parsePlayerKilledEvent(message);
+                if (!event) {
+                    console.warn("[Network] Dropped malformed playerKilled event");
+                    break;
+                }
+                this.deadPlayerIds.add(event.victimId);
+                this.recentKills.push(event);
+                if (this.recentKills.length > 20) this.recentKills.shift();
+                this.onPlayerKilled?.(event);
+                break;
+            }
+
+            case "playerRespawned":
+                if (typeof message.playerId === "string") {
+                    this.deadPlayerIds.delete(message.playerId);
+                    this.onPlayerRespawned?.(message.playerId);
                 }
                 break;
 
@@ -438,7 +476,7 @@ export class NetworkManager {
         }));
     }
 
-    sendPlayerShoot(startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any = false, hasTrajectoryLine: any = false, customTracerVFX: any = "Ninguno", customImpactVFX: any = "Ninguno", tracerDestroyOnCollision: any = false, tracerStayForever: any = false, tracerCollisionVFX: any = "Ninguno") {
+    sendPlayerShoot(startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any = false, hasTrajectoryLine: any = false, customTracerVFX: any = "Ninguno", customImpactVFX: any = "Ninguno", tracerDestroyOnCollision: any = false, tracerStayForever: any = false, tracerCollisionVFX: any = "Ninguno", weapon: { id?: string | null; label?: string | null } | null = null) {
         if (!this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
         this.socket.send(JSON.stringify({
             type: "playerShoot",
@@ -456,8 +494,33 @@ export class NetworkManager {
             customImpactVFX: customImpactVFX,
             tracerDestroyOnCollision: tracerDestroyOnCollision,
             tracerStayForever: tracerStayForever,
-            tracerCollisionVFX: tracerCollisionVFX
+            tracerCollisionVFX: tracerCollisionVFX,
+            ...(weapon?.id ? { weaponId: String(weapon.id) } : {}),
+            ...(weapon?.label ? { weaponLabel: String(weapon.label) } : {})
         }));
+    }
+
+    /** Reports that a remote, server-issued projectile hit the local character. */
+    sendPlayerHit(projectileId: string, damage: number, headshot: boolean) {
+        if (!projectileId || !this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+        this.socket.send(JSON.stringify({ type: "playerHit", projectileId, damage, headshot }));
+    }
+
+    /** Reports the local death. The server answers with a verified playerKilled event. Returns false when offline. */
+    sendPlayerDied(cause: string, projectileId?: string | null): boolean {
+        if (!this.isConnected || !this.playerId || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+        this.socket.send(JSON.stringify({ type: "playerDied", cause, ...(projectileId ? { projectileId } : {}) }));
+        return true;
+    }
+
+    sendPlayerRespawn() {
+        if (!this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+        this.socket.send(JSON.stringify({ type: "playerRespawn" }));
+    }
+
+    /** Server-tracked life state of a player in this room. */
+    isPlayerDead(playerId: string): boolean {
+        return this.deadPlayerIds.has(playerId);
     }
 
     sendPlayerAction(actionType: any, data: any) {

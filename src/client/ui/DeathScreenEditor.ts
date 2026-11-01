@@ -8,6 +8,9 @@ import type {
 	DeathActionButtonType,
 	DeathState,
 	DeathScreenBackgroundConfig,
+	DeathCubeEnvironmentConfig,
+	DeathCubeLayer,
+	DeathCubeLayout,
 	DeathScreenBackgroundType,
 	DeathScreenBgAnimationType,
 	DeathScreenAnimationPreset,
@@ -16,6 +19,7 @@ import type {
 	DeathScreenEasing,
 	DeathScreenKeyframe,
 	DeathScreenCustomComponent,
+	DeathScreenTemplateId,
 } from "../types/experienceMode.types";
 import {
 	createDefaultDeathScreenElements,
@@ -27,23 +31,31 @@ import {
 } from "../types/experienceMode.types";
 import { DeathAnimationService, resolveEasing } from "../managers/DeathAnimationService";
 import { StudioTokens } from "./studio/StudioTokens";
-import { renderStudioIcon } from "./studio/StudioIcons";
+import { renderStudioIcon, type StudioIconName } from "./studio/StudioIcons";
 import { StudioBackgroundManager } from "./studio/StudioBackgroundManager";
 import { StudioGraphEditor, type BezierCurveTuple } from "./studio/StudioGraphEditor";
+import { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } from "./deathScreen/DeathScreenTemplates";
+import { createDefaultCubeEnvironment } from "./deathScreen/DeathCubeEnvironment";
 
 export interface DeathScreenEditorOptions {
 	mode: ExperienceModeProfile;
 	onSync: () => void;
+	onPersist?: () => Promise<{ version: number; hasPendingChanges?: boolean }>;
+	initialSavedVersion?: number | null;
+	initiallyModified?: boolean;
 	onPreviewFullscreen?: (previewState: "respawn" | "last_life" | "game_over" | "spectator") => void;
+	onTemplatePreview?: (mode: ExperienceModeProfile) => void;
 }
 
 export type StudioWorkspaceMode = "design" | "animate" | "test";
-export type StudioLeftTab = "layers" | "elements" | "backgrounds" | "assets";
+export type StudioLeftTab = "home" | "quick_design" | "backgrounds" | "layers" | "animations" | "advanced";
 
 export class DeathScreenEditor {
 	public mode: ExperienceModeProfile;
 	private onSync: () => void;
+	private onPersist?: () => Promise<{ version: number; hasPendingChanges?: boolean }>;
 	private onPreviewFullscreen?: (previewState: "respawn" | "last_life" | "game_over" | "spectator") => void;
+	private onTemplatePreview?: (mode: ExperienceModeProfile) => void;
 
 	// Containers
 	public container: HTMLElement | null = null;
@@ -63,11 +75,21 @@ export class DeathScreenEditor {
 
 	// Studio Workspace States
 	public isStudioExpanded = false;
+	public isAdvancedMode = false;
 	public activeWorkspaceMode: StudioWorkspaceMode = "design";
-	public activeLeftTab: StudioLeftTab = "layers";
+	public activeLeftTab: StudioLeftTab = "home";
+	private lastSimpleTab: Exclude<StudioLeftTab, "advanced"> = "home";
 	private layerSearchQuery = "";
 	private elementSearchQuery = "";
 	private hasUnsavedChanges = false;
+	private isSaving = false;
+	private saveState: "modified" | "saving" | "saved" | "error" = "saved";
+	private saveError = "";
+	private savedVersion: number | null = null;
+	private editRevision = 0;
+	private saveSession = 0;
+	private selectedTemplateId: DeathScreenTemplateId | null = null;
+	private selectedCubeLayerId: string | null = null;
 
 	// Multi-selection & Layers
 	public selectedElementIds: Set<string> = new Set();
@@ -94,7 +116,11 @@ export class DeathScreenEditor {
 	public timelineHeight = 220;
 	public isLeftPanelCollapsed = false;
 	public isRightPanelCollapsed = false;
-	public isTimelineCollapsed = false;
+	public isTimelineCollapsed = true;
+	public emptyCanvasGuideDismissed = false;
+	public expandedSectionKeys: Set<string> = new Set(["Ajustes Básicos", "Contenido", "adv_design"]);
+	public inspectorScrollTop = 0;
+	public contextualActionBarEl: HTMLElement | null = null;
 
 	// Marquee Selection & Context Menu
 	private isMarqueeSelecting = false;
@@ -141,11 +167,32 @@ export class DeathScreenEditor {
 
 	// Background Manager Premium
 	public backgroundManager: StudioBackgroundManager;
+	private guideLinesContainer: HTMLElement | null = null;
+	private inlineEditorEl: HTMLElement | null = null;
+	private keyboardShortcutsHandler: ((event: KeyboardEvent) => void) | null = null;
+	private resizeHandler: (() => void) | null = null;
+	private spacePressed = false;
+	private spaceKeyUpHandler: ((event: KeyboardEvent) => void) | null = null;
+	private canvasPanMoveHandler: ((event: MouseEvent) => void) | null = null;
+	private canvasPanUpHandler: (() => void) | null = null;
+	private contextMenuOutsideHandler: ((event: MouseEvent) => void) | null = null;
 
 	constructor(options: DeathScreenEditorOptions) {
 		this.mode = options.mode;
-		this.onSync = options.onSync;
+		this.onPersist = options.onPersist;
+		this.savedVersion = options.initialSavedVersion ?? null;
+		this.hasUnsavedChanges = options.initiallyModified === true;
+		this.saveState = this.hasUnsavedChanges ? "modified" : "saved";
+		this.onSync = () => {
+			this.hasUnsavedChanges = true;
+			this.saveState = "modified";
+			this.saveError = "";
+			this.editRevision += 1;
+			options.onSync();
+			this.updateSaveIndicator();
+		};
 		this.onPreviewFullscreen = options.onPreviewFullscreen;
+		this.onTemplatePreview = options.onTemplatePreview;
 
 		this.backgroundManager = new StudioBackgroundManager((bg) => {
 			this.recordHistory();
@@ -174,14 +221,27 @@ export class DeathScreenEditor {
 
 		this.ensureConfig();
 		this.loadCustomComponents();
+		this.bindKeyboardShortcuts();
 	}
 
 	public setMode(mode: ExperienceModeProfile) {
+		const sameMode = this.mode.id === mode.id;
 		this.mode = mode;
-		this.selectedElementIds.clear();
-		this.undoStack = [];
-		this.redoStack = [];
-		this.hasUnsavedChanges = false;
+		if (sameMode) {
+			this.hasUnsavedChanges = true;
+			this.saveState = "modified";
+			this.saveError = "";
+			this.editRevision += 1;
+		} else {
+			this.selectedElementIds.clear();
+			this.undoStack = [];
+			this.redoStack = [];
+			this.hasUnsavedChanges = false;
+			this.saveState = "saved";
+			this.saveError = "";
+			this.editRevision += 1;
+			this.saveSession += 1;
+		}
 		this.stopTimelineSequence();
 		this.ensureConfig();
 		if (this.container) {
@@ -216,19 +276,112 @@ export class DeathScreenEditor {
 	}
 
 	public setLeftTab(tab: StudioLeftTab) {
+		if (tab === "advanced") {
+			this.setAdvancedMode(true);
+			return;
+		}
 		this.activeLeftTab = tab;
+		if (!this.isAdvancedMode) this.lastSimpleTab = tab;
 		this.updateLayersList();
+		this.updateActivityNavigation();
+	}
+
+	public switchLeftTab(tab: StudioLeftTab | string) {
+		if (tab === "elements") tab = "quick_design";
+		if (tab === "assets") tab = "backgrounds";
+		this.setLeftTab(tab as StudioLeftTab);
 	}
 
 	public setWorkspaceMode(mode: StudioWorkspaceMode) {
+		if (mode !== "design" && !this.isAdvancedMode) {
+			this.lastSimpleTab = this.activeLeftTab === "advanced" ? "home" : this.activeLeftTab;
+			this.isAdvancedMode = true;
+			this.activeLeftTab = "advanced";
+		}
 		this.activeWorkspaceMode = mode;
 		if (mode === "animate") {
 			this.isTimelineCollapsed = false;
 			if (this.timelineHeight < 240) this.timelineHeight = 280;
+			this.isLeftPanelCollapsed = false;
+			this.isRightPanelCollapsed = false;
+		} else if (mode === "test") {
+			this.isLeftPanelCollapsed = true;
+			this.isRightPanelCollapsed = true;
+			this.isTimelineCollapsed = true;
+		} else if (mode === "design") {
+			this.isLeftPanelCollapsed = false;
+			this.isRightPanelCollapsed = false;
+			this.isTimelineCollapsed = true;
 		}
 		if (this.container) {
 			this.render(this.container);
 		}
+	}
+
+	public setAdvancedMode(enabled: boolean) {
+		if (this.isAdvancedMode === enabled) {
+			if (enabled && this.activeLeftTab !== "advanced") {
+				this.activeLeftTab = "advanced";
+				this.updateLayersList();
+				this.updateActivityNavigation();
+			}
+			return;
+		}
+		this.isAdvancedMode = enabled;
+		if (enabled) {
+			if (this.activeLeftTab !== "advanced") this.lastSimpleTab = this.activeLeftTab;
+			this.activeLeftTab = "advanced";
+			this.activeWorkspaceMode = "design";
+			this.isLeftPanelCollapsed = false;
+			this.isRightPanelCollapsed = false;
+			this.isTimelineCollapsed = false;
+			if (this.timelineHeight < 220) this.timelineHeight = 220;
+		} else {
+			this.activeLeftTab = this.lastSimpleTab;
+			this.activeWorkspaceMode = "design";
+			this.isLeftPanelCollapsed = false;
+			this.isRightPanelCollapsed = false;
+			this.isTimelineCollapsed = true;
+			this.stopTimelineSequence();
+		}
+		if (this.container) this.render(this.container);
+	}
+
+	public setActiveLeftTab(tab: StudioLeftTab) {
+		if (tab === "advanced") {
+			this.setAdvancedMode(true);
+			return;
+		}
+		this.activeLeftTab = tab;
+		if (!this.isAdvancedMode) this.lastSimpleTab = tab;
+		this.updateLayersList();
+		this.updateActivityNavigation();
+	}
+
+	public zoomToSelection() {
+		const sel = this.getSelectedElements();
+		if (sel.length === 0) {
+			this.zoomLevel = 1.0;
+			this.canvasPanX = 0;
+			this.canvasPanY = 0;
+			this.recalculateCanvasFit();
+			return;
+		}
+
+		let minX = 100, minY = 100, maxX = 0, maxY = 0;
+		sel.forEach((e) => {
+			minX = Math.min(minX, e.x);
+			minY = Math.min(minY, e.y);
+			maxX = Math.max(maxX, e.x + (e.width || 20));
+			maxY = Math.max(maxY, e.y + (e.height || 10));
+		});
+
+		const centerX = (minX + maxX) / 2;
+		const centerY = (minY + maxY) / 2;
+		this.zoomLevel = 1.4;
+		this.canvasPanX = (50 - centerX) * 4;
+		this.canvasPanY = (50 - centerY) * 4;
+		this.recalculateCanvasFit();
 	}
 
 	public selectElement(id: string | null, multi = false) {
@@ -263,6 +416,7 @@ export class DeathScreenEditor {
 			this.mode.deathScreen = {
 				enabled: true,
 				title: "HAS MUERTO",
+				message: "Volviendo al punto de inicio...",
 				subtitle: "Volviendo al punto de inicio...",
 				accentColor: "#00d2ff",
 				backgroundColor: "#090b0e",
@@ -482,8 +636,7 @@ export class DeathScreenEditor {
 
 		this.customComponents.push(newComp);
 		this.saveCustomComponentsToStorage();
-		this.activeLeftTab = "assets";
-		this.updateLayersList();
+		this.setActiveLeftTab("advanced");
 	}
 
 	public instantiateCustomComponent(compId: string, targetX = 50, targetY = 50) {
@@ -503,6 +656,8 @@ export class DeathScreenEditor {
 
 		comp.elements.forEach((srcElem, idx) => {
 			const clone: DeathScreenElement = JSON.parse(JSON.stringify(srcElem));
+			clone.content = clone.content ?? clone.text;
+			delete clone.text;
 			clone.id = `elem_${Date.now()}_${Math.floor(Math.random() * 1000)}_${idx}`;
 			clone.name = `${srcElem.name || "Elemento"}`;
 			clone.x = Math.max(5, Math.min(95, (clone.x || 50) + deltaX));
@@ -517,6 +672,472 @@ export class DeathScreenEditor {
 		this.hasUnsavedChanges = true;
 		this.onSync();
 		this.updateAll();
+	}
+
+	// --- FREEFORM VISUAL COMPOSER 4.2 METHODS ---
+	public groupSelectedElements() {
+		const sel = this.getSelectedElements();
+		if (sel.length < 2) return;
+		this.recordHistory();
+
+		const minX = Math.min(...sel.map((e) => e.x - e.width / 2));
+		const maxX = Math.max(...sel.map((e) => e.x + e.width / 2));
+		const minY = Math.min(...sel.map((e) => e.y - e.height / 2));
+		const maxY = Math.max(...sel.map((e) => e.y + e.height / 2));
+		const cx = (minX + maxX) / 2;
+		const cy = (minY + maxY) / 2;
+		const w = Math.max(10, maxX - minX + 2);
+		const h = Math.max(6, maxY - minY + 2);
+
+		const groupCount = (this.screen.elements?.filter((e) => e.type === "container").length || 0) + 1;
+		const groupElem: DeathScreenElement = {
+			id: `group_${Date.now()}`,
+			name: `Grupo ${groupCount}`,
+			type: "container",
+			x: Math.round(cx * 10) / 10,
+			y: Math.round(cy * 10) / 10,
+			width: Math.round(w * 10) / 10,
+			height: Math.round(h * 10) / 10,
+			zIndex: Math.max(...sel.map((e) => e.zIndex || 10)) + 1,
+			style: {
+				backgroundColor: "rgba(10, 15, 25, 0.4)",
+				borderColor: StudioTokens.colors.accentBorder,
+				borderStyle: "dashed",
+				borderWidth: 1,
+				borderRadius: 6,
+				backdropBlur: 2,
+			},
+		};
+
+		sel.forEach((e) => {
+			e.groupId = groupElem.id;
+		});
+
+		this.screen.elements!.push(groupElem);
+		this.selectedElementIds.clear();
+		this.selectedElementIds.add(groupElem.id);
+		this.hasUnsavedChanges = true;
+		this.onSync();
+		this.updateAll();
+	}
+
+	public ungroupSelectedElements() {
+		const sel = this.getSelectedElements();
+		if (sel.length === 0) return;
+		this.recordHistory();
+
+		let modified = false;
+		sel.forEach((s) => {
+			const children = this.screen.elements?.filter((c) => c.groupId === s.id) || [];
+			if (children.length > 0) {
+				children.forEach((c) => delete c.groupId);
+				this.screen.elements = this.screen.elements?.filter((e) => e.id !== s.id);
+				this.selectedElementIds.delete(s.id);
+				modified = true;
+			} else if (s.groupId) {
+				delete s.groupId;
+				modified = true;
+			}
+		});
+
+		if (modified) {
+			this.hasUnsavedChanges = true;
+			this.onSync();
+			this.updateAll();
+		}
+	}
+
+	public alignSelectedElements(alignment: "left" | "center-h" | "right" | "top" | "center-v" | "bottom") {
+		const sel = this.getSelectedElements();
+		if (sel.length === 0) return;
+		this.recordHistory();
+
+		if (sel.length === 1) {
+			const el = sel[0];
+			if (alignment === "left") el.x = el.width / 2 + 5;
+			else if (alignment === "center-h") el.x = 50;
+			else if (alignment === "right") el.x = 100 - el.width / 2 - 5;
+			else if (alignment === "top") el.y = el.height / 2 + 5;
+			else if (alignment === "center-v") el.y = 50;
+			else if (alignment === "bottom") el.y = 100 - el.height / 2 - 5;
+		} else {
+			if (alignment === "left") {
+				const minLeft = Math.min(...sel.map((e) => e.x - e.width / 2));
+				sel.forEach((e) => { e.x = Math.round((minLeft + e.width / 2) * 10) / 10; });
+			} else if (alignment === "center-h") {
+				const avgCenter = sel.reduce((acc, e) => acc + e.x, 0) / sel.length;
+				sel.forEach((e) => { e.x = Math.round(avgCenter * 10) / 10; });
+			} else if (alignment === "right") {
+				const maxRight = Math.max(...sel.map((e) => e.x + e.width / 2));
+				sel.forEach((e) => { e.x = Math.round((maxRight - e.width / 2) * 10) / 10; });
+			} else if (alignment === "top") {
+				const minTop = Math.min(...sel.map((e) => e.y - e.height / 2));
+				sel.forEach((e) => { e.y = Math.round((minTop + e.height / 2) * 10) / 10; });
+			} else if (alignment === "center-v") {
+				const avgCenter = sel.reduce((acc, e) => acc + e.y, 0) / sel.length;
+				sel.forEach((e) => { e.y = Math.round(avgCenter * 10) / 10; });
+			} else if (alignment === "bottom") {
+				const maxBottom = Math.max(...sel.map((e) => e.y + e.height / 2));
+				sel.forEach((e) => { e.y = Math.round((maxBottom - e.height / 2) * 10) / 10; });
+			}
+		}
+
+		this.hasUnsavedChanges = true;
+		this.onSync();
+		this.updateAll();
+	}
+
+	public distributeSelectedElements(axis: "h" | "v") {
+		const sel = this.getSelectedElements();
+		if (sel.length < 3) return;
+		this.recordHistory();
+
+		if (axis === "h") {
+			const sorted = [...sel].sort((a, b) => a.x - b.x);
+			const first = sorted[0];
+			const last = sorted[sorted.length - 1];
+			const step = (last.x - first.x) / (sorted.length - 1);
+			sorted.forEach((e, idx) => {
+				e.x = Math.round((first.x + step * idx) * 10) / 10;
+			});
+		} else {
+			const sorted = [...sel].sort((a, b) => a.y - b.y);
+			const first = sorted[0];
+			const last = sorted[sorted.length - 1];
+			const step = (last.y - first.y) / (sorted.length - 1);
+			sorted.forEach((e, idx) => {
+				e.y = Math.round((first.y + step * idx) * 10) / 10;
+			});
+		}
+
+		this.hasUnsavedChanges = true;
+		this.onSync();
+		this.updateAll();
+	}
+
+	public insertShape(shapeType: DeathScreenShapeType): DeathScreenElement {
+		const isCorner = shapeType === "corner";
+		const isDivider = shapeType === "line";
+		const isArrow = shapeType === "arrow";
+		const isCircle = shapeType === "circle";
+		const isPill = shapeType === "pill";
+
+		const elem = this.addElement("shape", `Forma ${shapeType}`, shapeType);
+		elem.x = 50;
+		elem.y = 50;
+		elem.width = isCorner ? 6 : (isDivider ? 40 : (isArrow ? 24 : 14));
+		elem.height = isCorner ? 6 : (isDivider ? 0.5 : (isArrow ? 10 : 14));
+		elem.style = {
+			...elem.style,
+			shapeType,
+			backgroundColor: isDivider ? "#00d2ff" : (isCorner ? "transparent" : "rgba(0, 210, 255, 0.22)"),
+			borderColor: "#00d2ff",
+			borderWidth: isCorner ? 2 : 1,
+			borderRadius: isCircle ? 50 : (isPill ? 9999 : 4),
+		};
+
+		this.selectElement(elem.id);
+		this.hasUnsavedChanges = true;
+		this.onSync();
+		this.updateAll();
+		return elem;
+	}
+
+	private openInlineTextEditor(elem: DeathScreenElement, node: HTMLElement) {
+		if (this.inlineEditorEl) {
+			this.inlineEditorEl.remove();
+			this.inlineEditorEl = null;
+		}
+		if (!this.canvasEl) return;
+
+		const s = elem.style || {};
+		const input = document.createElement("input");
+		input.type = "text";
+		input.className = "studio-inline-text-editor";
+		input.value = elem.content || elem.text || node.textContent || "";
+
+		input.style.cssText = `
+			position: absolute;
+			left: ${elem.x}%;
+			top: ${elem.y}%;
+			width: ${Math.max(elem.width, 24)}%;
+			height: ${Math.max(elem.height, 5)}%;
+			transform: translate(-50%, -50%) rotate(${s.rotation || 0}deg);
+			transform-origin: ${s.transformOrigin || "center center"};
+			background: ${StudioTokens.colors.surface1};
+			border: 2px solid ${StudioTokens.colors.accent};
+			box-shadow: ${StudioTokens.shadows.accentGlow};
+			color: ${s.color || "#ffffff"};
+			font-family: ${s.fontFamily || StudioTokens.typography.fontFamily};
+			font-size: ${s.fontSize ? `${s.fontSize}px` : "20px"};
+			font-weight: ${s.fontWeight || "bold"};
+			text-align: ${s.textAlign || "center"};
+			letter-spacing: ${s.letterSpacing ? `${s.letterSpacing}px` : "normal"};
+			padding: 2px 6px;
+			border-radius: ${s.borderRadius || 4}px;
+			outline: none;
+			z-index: 10000;
+			box-sizing: border-box;
+		`;
+
+		const commit = () => {
+			const newVal = input.value.trim();
+			if (newVal) {
+				this.recordHistory();
+				elem.content = newVal;
+				this.hasUnsavedChanges = true;
+				this.onSync();
+				this.updateAll();
+			}
+			if (this.inlineEditorEl) {
+				this.inlineEditorEl.remove();
+				this.inlineEditorEl = null;
+			}
+		};
+
+		input.onkeydown = (e) => {
+			if (e.key === "Enter") {
+				e.preventDefault();
+				commit();
+			} else if (e.key === "Escape") {
+				e.preventDefault();
+				if (this.inlineEditorEl) {
+					this.inlineEditorEl.remove();
+					this.inlineEditorEl = null;
+				}
+			}
+		};
+
+		input.onblur = () => commit();
+
+		this.inlineEditorEl = input;
+		this.canvasEl.appendChild(input);
+		input.focus();
+		input.select();
+	}
+
+	private renderSnapGuides(snapX: number | null, snapY: number | null) {
+		if (!this.canvasEl) return;
+		let guidesLayer = this.canvasEl.querySelector(".studio-snap-guides-layer") as HTMLElement;
+		if (!guidesLayer) {
+			guidesLayer = document.createElement("div");
+			guidesLayer.className = "studio-snap-guides-layer";
+			guidesLayer.style.cssText = "position:absolute; inset:0; pointer-events:none; z-index:9999;";
+			this.canvasEl.appendChild(guidesLayer);
+		}
+		guidesLayer.innerHTML = "";
+
+		if (snapX !== null) {
+			const vLine = document.createElement("div");
+			vLine.style.cssText = `
+				position: absolute;
+				left: ${snapX}%;
+				top: 0;
+				bottom: 0;
+				width: 1px;
+				border-left: 1px dashed ${StudioTokens.colors.accent};
+				box-shadow: 0 0 6px ${StudioTokens.colors.accent};
+			`;
+			const badge = document.createElement("span");
+			badge.textContent = `X: ${snapX}%`;
+			badge.style.cssText = `
+				position: absolute;
+				top: 6px;
+				left: 4px;
+				font-size: 9px;
+				font-family: ${StudioTokens.typography.fontMono};
+				background: ${StudioTokens.colors.accent};
+				color: #05070b;
+				padding: 1px 4px;
+				border-radius: 2px;
+				font-weight: bold;
+			`;
+			vLine.appendChild(badge);
+			guidesLayer.appendChild(vLine);
+		}
+
+		if (snapY !== null) {
+			const hLine = document.createElement("div");
+			hLine.style.cssText = `
+				position: absolute;
+				top: ${snapY}%;
+				left: 0;
+				right: 0;
+				height: 1px;
+				border-top: 1px dashed ${StudioTokens.colors.accent};
+				box-shadow: 0 0 6px ${StudioTokens.colors.accent};
+			`;
+			const badge = document.createElement("span");
+			badge.textContent = `Y: ${snapY}%`;
+			badge.style.cssText = `
+				position: absolute;
+				left: 6px;
+				top: 4px;
+				font-size: 9px;
+				font-family: ${StudioTokens.typography.fontMono};
+				background: ${StudioTokens.colors.accent};
+				color: #05070b;
+				padding: 1px 4px;
+				border-radius: 2px;
+				font-weight: bold;
+			`;
+			hLine.appendChild(badge);
+			guidesLayer.appendChild(hLine);
+		}
+	}
+
+	private clearSnapGuides() {
+		if (!this.canvasEl) return;
+		const guidesLayer = this.canvasEl.querySelector(".studio-snap-guides-layer");
+		if (guidesLayer) guidesLayer.remove();
+	}
+
+	private bindKeyboardShortcuts() {
+		if (typeof window === "undefined" || this.keyboardShortcutsHandler) return;
+		this.keyboardShortcutsHandler = (e: KeyboardEvent) => {
+			if (!this.isExpanded()) return;
+
+			const target = e.target as HTMLElement;
+			if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+				return;
+			}
+
+			const isCtrl = e.ctrlKey || e.metaKey;
+			if (e.code === "Space") {
+				this.spacePressed = true;
+				e.preventDefault();
+				return;
+			}
+
+			// Delete / Backspace
+			if (e.key === "Delete" || e.key === "Backspace") {
+				if (this.selectedElementIds.size > 0) {
+					e.preventDefault();
+					this.deleteSelectedElements();
+				}
+				return;
+			}
+
+			// Ctrl+D: Duplicate
+			if (isCtrl && (e.key === "d" || e.key === "D")) {
+				e.preventDefault();
+				this.duplicateSelectedElements();
+				return;
+			}
+
+			// Ctrl+G: Group
+			if (isCtrl && !e.shiftKey && (e.key === "g" || e.key === "G")) {
+				e.preventDefault();
+				this.groupSelectedElements();
+				return;
+			}
+
+			// Ctrl+Shift+G: Ungroup
+			if (isCtrl && e.shiftKey && (e.key === "g" || e.key === "G")) {
+				e.preventDefault();
+				this.ungroupSelectedElements();
+				return;
+			}
+
+			// Ctrl+C: Copy
+			if (isCtrl && (e.key === "c" || e.key === "C")) {
+				const sel = this.getSelectedElements();
+				if (sel.length > 0) {
+					this.clipboardElement = JSON.parse(JSON.stringify(sel[0]));
+				}
+				return;
+			}
+
+			// Ctrl+V: Paste
+			if (isCtrl && (e.key === "v" || e.key === "V")) {
+				if (this.clipboardElement) {
+					e.preventDefault();
+					this.duplicateElement(this.clipboardElement.id);
+				}
+				return;
+			}
+
+			// Ctrl+Z: Undo
+			if (isCtrl && !e.shiftKey && (e.key === "z" || e.key === "Z")) {
+				e.preventDefault();
+				this.undo();
+				return;
+			}
+
+			// Ctrl+Y or Ctrl+Shift+Z: Redo
+			if ((isCtrl && (e.key === "y" || e.key === "Y")) || (isCtrl && e.shiftKey && (e.key === "z" || e.key === "Z"))) {
+				e.preventDefault();
+				this.redo();
+				return;
+			}
+
+			// Escape: Exit test mode or Deselect
+			if (e.key === "Escape") {
+				if (this.activeWorkspaceMode === "test") {
+					this.setWorkspaceMode("design");
+					return;
+				}
+				this.selectElement(null);
+				return;
+			}
+
+			// Arrow keys nudge
+			if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) {
+				const sel = this.getSelectedElements();
+				if (sel.length > 0) {
+					e.preventDefault();
+					const step = e.shiftKey ? 2 : 0.5;
+					sel.forEach((el) => {
+						if (e.key === "ArrowUp") el.y = Math.max(0, el.y - step);
+						if (e.key === "ArrowDown") el.y = Math.min(100, el.y + step);
+						if (e.key === "ArrowLeft") el.x = Math.max(0, el.x - step);
+						if (e.key === "ArrowRight") el.x = Math.min(100, el.x + step);
+					});
+					this.updateCanvas();
+					this.updatePropertiesPanel();
+				}
+			}
+		};
+		window.addEventListener("keydown", this.keyboardShortcutsHandler);
+		this.spaceKeyUpHandler = (event) => {
+			if (event.code === "Space") this.spacePressed = false;
+		};
+		window.addEventListener("keyup", this.spaceKeyUpHandler);
+	}
+
+	public dispose() {
+		if (this.keyboardShortcutsHandler && typeof window !== "undefined") {
+			window.removeEventListener("keydown", this.keyboardShortcutsHandler);
+			this.keyboardShortcutsHandler = null;
+		}
+		if (this.resizeHandler && typeof window !== "undefined") {
+			window.removeEventListener("resize", this.resizeHandler);
+			this.resizeHandler = null;
+		}
+		if (this.spaceKeyUpHandler && typeof window !== "undefined") {
+			window.removeEventListener("keyup", this.spaceKeyUpHandler);
+			this.spaceKeyUpHandler = null;
+		}
+		if (this.canvasPanMoveHandler && typeof window !== "undefined") {
+			window.removeEventListener("mousemove", this.canvasPanMoveHandler);
+			this.canvasPanMoveHandler = null;
+		}
+		if (this.canvasPanUpHandler && typeof window !== "undefined") {
+			window.removeEventListener("mouseup", this.canvasPanUpHandler);
+			this.canvasPanUpHandler = null;
+		}
+		if (this.contextMenuOutsideHandler && typeof document !== "undefined") {
+			document.removeEventListener("mousedown", this.contextMenuOutsideHandler);
+			this.contextMenuOutsideHandler = null;
+		}
+		this.spacePressed = false;
+		this.stopTimelineSequence();
+		this.inlineEditorEl?.remove();
+		this.contextMenuEl?.remove();
+		this.studioOverlayEl?.remove();
+		this.inlineEditorEl = null;
+		this.contextMenuEl = null;
+		this.studioOverlayEl = null;
 	}
 
 	// --- HISTORY MANAGEMENT ---
@@ -719,6 +1340,21 @@ export class DeathScreenEditor {
 		if (!this.isStudioExpanded) {
 			this.embeddedContainer = container;
 		}
+		if (this.canvasPanMoveHandler) {
+			window.removeEventListener("mousemove", this.canvasPanMoveHandler);
+			this.canvasPanMoveHandler = null;
+		}
+		if (this.canvasPanUpHandler) {
+			window.removeEventListener("mouseup", this.canvasPanUpHandler);
+			this.canvasPanUpHandler = null;
+		}
+		if (this.contextMenuOutsideHandler) {
+			document.removeEventListener("mousedown", this.contextMenuOutsideHandler);
+			this.contextMenuOutsideHandler = null;
+		}
+		this.contextMenuEl?.remove();
+		this.contextMenuEl = null;
+		this.isPanning = false;
 		this.container.innerHTML = "";
 
 		const shell = document.createElement("div");
@@ -809,8 +1445,8 @@ export class DeathScreenEditor {
 
 		shell.appendChild(workArea);
 
-		// 3. Timeline Horizontal Splitter
-		if (!this.isTimelineCollapsed) {
+		// Professional timeline is mounted only in Advanced mode.
+		if (this.isAdvancedMode && !this.isTimelineCollapsed) {
 			const timeSplitter = document.createElement("div");
 			timeSplitter.className = "viper-studio-splitter-h";
 			timeSplitter.onmousedown = (e) => this.startResizeTimeline(e);
@@ -818,23 +1454,26 @@ export class DeathScreenEditor {
 		}
 
 		// 4. Timeline Dock
-		shell.appendChild(this.createTimelineDock());
+		if (this.isAdvancedMode) shell.appendChild(this.createTimelineDock());
 
-		// 5. Status Bar
-		shell.appendChild(this.createStatusBar());
+		// The technical status strip belongs to the professional workspace.
+		if (this.isAdvancedMode) shell.appendChild(this.createStatusBar());
 
 		this.container.appendChild(shell);
 
 		// Initialize resize observer for auto-fit
 		requestAnimationFrame(() => {
 			this.recalculateCanvasFit();
-			window.addEventListener("resize", () => this.recalculateCanvasFit(), { passive: true });
+			if (!this.resizeHandler) {
+				this.resizeHandler = () => this.recalculateCanvasFit();
+				window.addEventListener("resize", this.resizeHandler, { passive: true });
+			}
 		});
 
 		this.updateAll();
 	}
 
-	// --- 1. TOP BAR PREMIUM ---
+	// --- 1. TOP BAR PREMIUM 4.4 ---
 	private createTopBar(): HTMLElement {
 		const bar = document.createElement("div");
 		bar.className = "studio-top-bar";
@@ -847,17 +1486,17 @@ export class DeathScreenEditor {
 			justify-content: space-between;
 			padding: 0 12px;
 			user-select: none;
-			gap: 8px;
+			gap: 10px;
 			z-index: 30;
 		`;
 
-		// LEFT SECTION: Mode switch & Breadcrumbs
+		// LEFT SECTION: Back, Brand, Mode Pill, Save Status, Undo/Redo
 		const leftSec = document.createElement("div");
-		leftSec.style.cssText = "display: flex; align-items: center; gap: 8px;";
+		leftSec.style.cssText = "display: flex; align-items: center; gap: 8px; flex-shrink: 0;";
 
 		const modeToggleBtn = document.createElement("button");
 		modeToggleBtn.type = "button";
-		modeToggleBtn.title = this.isStudioExpanded ? "Volver al modo integrado" : "Expandir Studio a pantalla completa";
+		modeToggleBtn.title = this.isStudioExpanded ? "Volver al modo integrado" : "Expandir Studio";
 		modeToggleBtn.style.cssText = `
 			background: ${StudioTokens.colors.surface2};
 			color: ${StudioTokens.colors.textSecondary};
@@ -872,7 +1511,7 @@ export class DeathScreenEditor {
 			font-weight: 500;
 			transition: ${StudioTokens.transitions.fast};
 		`;
-		modeToggleBtn.innerHTML = `${renderStudioIcon(this.isStudioExpanded ? "minimize" : "maximize", 13)} <span>${this.isStudioExpanded ? "Integrado" : "Expandir"}</span>`;
+		modeToggleBtn.innerHTML = `${renderStudioIcon(this.isStudioExpanded ? "arrow-left" : "maximize", 13)} <span>${this.isStudioExpanded ? "Volver" : "Expandir"}</span>`;
 		modeToggleBtn.onclick = () => {
 			if (this.isStudioExpanded) this.collapseStudio();
 			else this.expandStudio();
@@ -880,10 +1519,10 @@ export class DeathScreenEditor {
 		leftSec.appendChild(modeToggleBtn);
 
 		const titleBadge = document.createElement("div");
-		titleBadge.style.cssText = "display: flex; align-items: center; gap: 6px;";
+		titleBadge.style.cssText = "display: flex; align-items: center; gap: 5px;";
 		titleBadge.innerHTML = `
 			<span style="font-size:${StudioTokens.typography.sizeSm}; font-weight:700; color:${StudioTokens.colors.accent}; letter-spacing:0.5px;">VIPER STUDIO</span>
-			<span style="font-size:9px; font-weight:700; background:${StudioTokens.colors.accentMuted}; color:${StudioTokens.colors.accent}; padding:1px 5px; border-radius:3px; border:1px solid ${StudioTokens.colors.accentBorder};">PREMIUM</span>
+			<span style="font-size:9px; font-weight:700; background:${StudioTokens.colors.accentMuted}; color:${StudioTokens.colors.accent}; padding:1px 5px; border-radius:3px; border:1px solid ${StudioTokens.colors.accentBorder};">4.4.1</span>
 		`;
 		leftSec.appendChild(titleBadge);
 
@@ -895,7 +1534,7 @@ export class DeathScreenEditor {
 			border: 1px solid ${StudioTokens.colors.borderSubtle};
 			padding: 3px 8px;
 			border-radius: ${StudioTokens.radii.pill};
-			max-width: 150px;
+			max-width: 140px;
 			white-space: nowrap;
 			overflow: hidden;
 			text-overflow: ellipsis;
@@ -914,61 +1553,57 @@ export class DeathScreenEditor {
 			padding: 2px 6px;
 		`;
 		saveStatePill.innerHTML = this.hasUnsavedChanges
-			? `<span style="width:6px; height:6px; border-radius:50%; background:${StudioTokens.colors.warning};"></span> Modificado`
-			: `${renderStudioIcon("check", 12, StudioTokens.colors.success)} Guardado`;
+			? `<span style="width:6px; height:6px; border-radius:50%; background:${StudioTokens.colors.warning};"></span> Modificado · pendiente de guardar`
+			: `${renderStudioIcon("circle", 12, StudioTokens.colors.textSecondary)} Sin cambios guardados`;
 		leftSec.appendChild(saveStatePill);
 
-		const saveBtn = document.createElement("button");
-		saveBtn.type = "button";
-		saveBtn.title = "Guardar cambios en el modo";
-		saveBtn.style.cssText = `
-			background: ${StudioTokens.colors.accent};
-			color: #090b0e;
-			border: none;
-			padding: 4px 10px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: ${StudioTokens.typography.sizeSm};
-			font-weight: 600;
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			gap: 5px;
-			transition: ${StudioTokens.transitions.fast};
-		`;
-		saveBtn.innerHTML = `${renderStudioIcon("save", 13, "#090b0e")} <span>Guardar</span>`;
-		saveBtn.onclick = () => {
-			this.hasUnsavedChanges = false;
-			this.onSync();
-			this.updateSaveIndicator();
-		};
-		leftSec.appendChild(saveBtn);
+		// Undo / Redo
+		const undoGroup = document.createElement("div");
+		undoGroup.style.cssText = "display: flex; gap: 2px; margin-left: 2px;";
 
+		const undoBtn = document.createElement("button");
+		undoBtn.type = "button";
+		undoBtn.title = "Deshacer (Ctrl+Z)";
+		undoBtn.style.cssText = `background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; color: ${StudioTokens.colors.textSecondary}; padding: 4px 7px; border-radius: ${StudioTokens.radii.sm}; cursor: pointer; display: flex; align-items: center;`;
+		undoBtn.innerHTML = renderStudioIcon("undo", 13);
+		undoBtn.onclick = () => this.undo();
+
+		const redoBtn = document.createElement("button");
+		redoBtn.type = "button";
+		redoBtn.title = "Rehacer (Ctrl+Y)";
+		redoBtn.style.cssText = `background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; color: ${StudioTokens.colors.textSecondary}; padding: 4px 7px; border-radius: ${StudioTokens.radii.sm}; cursor: pointer; display: flex; align-items: center;`;
+		redoBtn.innerHTML = renderStudioIcon("redo", 13);
+		redoBtn.onclick = () => this.redo();
+
+		undoGroup.append(undoBtn, redoBtn);
+		leftSec.appendChild(undoGroup);
 		bar.appendChild(leftSec);
 
-		// CENTER SECTION: Direct Tools & Layout Presets
+		// CENTER SECTION: Modes (Diseñar, Animar, Probar) + Primary Canvas Tools (Seleccionar, Mover)
 		const centerSec = document.createElement("div");
 		centerSec.style.cssText = "display: flex; align-items: center; gap: 8px;";
 
-		// Layout presets
-		const layoutGroup = document.createElement("div");
-		layoutGroup.style.cssText = `display: flex; background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; border-radius: ${StudioTokens.radii.sm}; padding: 2px;`;
+		// Modes group
+		const modeGroup = document.createElement("div");
+		modeGroup.style.cssText = `display: flex; background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; border-radius: ${StudioTokens.radii.sm}; padding: 2px;`;
 
-		const layouts = [
-			{ id: "design", label: "Diseño", icon: "layout" },
-			{ id: "timeline", label: "Timeline", icon: "timeline" },
-			{ id: "canvas", label: "Canvas Full", icon: "maximize" },
+		const modes = [
+			{ id: "design", label: "Diseñar", icon: "layout" },
+			{ id: "animate", label: "Animar", icon: "sparkles" },
+			{ id: "test", label: "Probar", icon: "play" },
 		];
 
-		layouts.forEach((lay) => {
+		modes.forEach((m) => {
 			const b = document.createElement("button");
 			b.type = "button";
-			b.title = `Distribución ${lay.label}`;
+			const isA = this.activeWorkspaceMode === m.id;
 			b.style.cssText = `
-				background: transparent;
+				background: ${isA ? StudioTokens.colors.accent : "transparent"};
+				color: ${isA ? "#090b0e" : StudioTokens.colors.textSecondary};
 				border: none;
-				color: ${StudioTokens.colors.textSecondary};
-				padding: 3px 8px;
+				padding: 3px 9px;
 				font-size: ${StudioTokens.typography.sizeSm};
+				font-weight: 600;
 				border-radius: ${StudioTokens.radii.xs};
 				cursor: pointer;
 				display: flex;
@@ -976,15 +1611,13 @@ export class DeathScreenEditor {
 				gap: 5px;
 				transition: ${StudioTokens.transitions.fast};
 			`;
-			b.innerHTML = `${renderStudioIcon(lay.icon as any, 13)} <span>${lay.label}</span>`;
-			b.onmouseenter = () => (b.style.color = StudioTokens.colors.textPrimary);
-			b.onmouseleave = () => (b.style.color = StudioTokens.colors.textSecondary);
-			b.onclick = () => this.setLayoutPreset(lay.id as any);
-			layoutGroup.appendChild(b);
+			b.innerHTML = `${renderStudioIcon(m.icon as any, 12, isA ? "#090b0e" : "currentColor")} <span>${m.label}</span>`;
+			b.onclick = () => this.setWorkspaceMode(m.id as any);
+			modeGroup.appendChild(b);
 		});
-		centerSec.appendChild(layoutGroup);
+		centerSec.appendChild(modeGroup);
 
-		// Canvas Tools (Select, Pan)
+		// Tool group
 		const toolGroup = document.createElement("div");
 		toolGroup.style.cssText = `display: flex; background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; border-radius: ${StudioTokens.radii.sm}; padding: 2px;`;
 
@@ -1003,7 +1636,7 @@ export class DeathScreenEditor {
 			gap: 4px;
 			font-size: ${StudioTokens.typography.sizeSm};
 		`;
-		selectToolBtn.innerHTML = `${renderStudioIcon("cursor", 13)} <span>Seleccionar</span>`;
+		selectToolBtn.innerHTML = `${renderStudioIcon("cursor", 12)} <span>Seleccionar</span>`;
 		selectToolBtn.onclick = () => {
 			this.activeCanvasTool = "select";
 			this.updateCanvasToolUI();
@@ -1024,7 +1657,7 @@ export class DeathScreenEditor {
 			gap: 4px;
 			font-size: ${StudioTokens.typography.sizeSm};
 		`;
-		handToolBtn.innerHTML = `${renderStudioIcon("hand", 13)} <span>Mover</span>`;
+		handToolBtn.innerHTML = `${renderStudioIcon("hand", 12)} <span>Mover</span>`;
 		handToolBtn.onclick = () => {
 			this.activeCanvasTool = "hand";
 			this.updateCanvasToolUI();
@@ -1032,66 +1665,93 @@ export class DeathScreenEditor {
 
 		toolGroup.append(selectToolBtn, handToolBtn);
 		centerSec.appendChild(toolGroup);
+		if (this.isAdvancedMode) bar.appendChild(centerSec);
 
-		bar.appendChild(centerSec);
-
-		// RIGHT SECTION: Fast Add + Undo/Redo
+		// RIGHT SECTION: Quick Add, Preview, Save, Secondary Layout
 		const rightSec = document.createElement("div");
-		rightSec.style.cssText = "display: flex; align-items: center; gap: 6px;";
+		rightSec.style.cssText = "display: flex; align-items: center; gap: 8px; flex-shrink: 0;";
 
-		const makeQuickAddBtn = (iconName: any, label: string, type: DeathScreenElementType, shapeType?: DeathScreenShapeType) => {
-			const b = document.createElement("button");
-			b.type = "button";
-			b.title = `Añadir ${label}`;
-			b.style.cssText = `
-				background: ${StudioTokens.colors.surface2};
-				border: 1px solid ${StudioTokens.colors.borderSubtle};
-				color: ${StudioTokens.colors.textSecondary};
-				padding: 3px 7px;
-				border-radius: ${StudioTokens.radii.sm};
-				font-size: ${StudioTokens.typography.sizeSm};
-				cursor: pointer;
-				display: flex;
-				align-items: center;
-				gap: 4px;
-				transition: ${StudioTokens.transitions.fast};
-			`;
-			b.innerHTML = `${renderStudioIcon(iconName, 13)} <span>${label}</span>`;
-			b.onmouseenter = () => {
-				b.style.color = StudioTokens.colors.textPrimary;
-				b.style.borderColor = StudioTokens.colors.borderNormal;
-			};
-			b.onmouseleave = () => {
-				b.style.color = StudioTokens.colors.textSecondary;
-				b.style.borderColor = StudioTokens.colors.borderSubtle;
-			};
-			b.onclick = () => {
-				this.addElement(type, `Nuevo ${label}`, shapeType);
-			};
-			return b;
+		// Quick Add shortcut
+		const quickAddBtn = document.createElement("button");
+		quickAddBtn.type = "button";
+		quickAddBtn.title = "Añadir elementos rápidos";
+		quickAddBtn.style.cssText = `
+			background: ${StudioTokens.colors.surface2};
+			border: 1px solid ${StudioTokens.colors.borderSubtle};
+			color: ${StudioTokens.colors.textPrimary};
+			padding: 4px 10px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: ${StudioTokens.typography.sizeSm};
+			font-weight: 600;
+			cursor: pointer;
+			display: flex;
+			align-items: center;
+			gap: 5px;
+			transition: ${StudioTokens.transitions.fast};
+		`;
+		quickAddBtn.innerHTML = `${renderStudioIcon("plus", 13, StudioTokens.colors.accent)} <span>Añadir</span>`;
+		quickAddBtn.onclick = () => {
+			this.switchLeftTab("quick_design");
 		};
+		if (this.isAdvancedMode) rightSec.appendChild(quickAddBtn);
 
-		rightSec.appendChild(makeQuickAddBtn("type", "Texto", "title"));
-		rightSec.appendChild(makeQuickAddBtn("square", "Forma", "shape", "rectangle"));
-		rightSec.appendChild(makeQuickAddBtn("crosshair", "Killfeed", "killfeed"));
-		rightSec.appendChild(makeQuickAddBtn("loader", "Respawn", "progress_bar"));
+		if (this.isAdvancedMode) {
+			const simpleModeBtn = document.createElement("button");
+			simpleModeBtn.type = "button";
+			simpleModeBtn.className = "studio-simple-mode-btn";
+			simpleModeBtn.title = "Volver a la creación sencilla";
+			simpleModeBtn.style.cssText = `background:${StudioTokens.colors.surface2}; color:${StudioTokens.colors.textSecondary}; border:1px solid ${StudioTokens.colors.borderNormal}; padding:4px 9px; border-radius:${StudioTokens.radii.sm}; font-size:${StudioTokens.typography.sizeSm}; cursor:pointer; display:flex; align-items:center; gap:5px;`;
+			simpleModeBtn.innerHTML = `${renderStudioIcon("arrow-left", 13)} <span>Diseño sencillo</span>`;
+			simpleModeBtn.onclick = () => this.setAdvancedMode(false);
+			rightSec.appendChild(simpleModeBtn);
+		}
 
-		// Undo / Redo
-		const undoBtn = document.createElement("button");
-		undoBtn.type = "button";
-		undoBtn.title = "Deshacer (Ctrl+Z)";
-		undoBtn.style.cssText = `background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; color: ${StudioTokens.colors.textSecondary}; padding: 4px 7px; border-radius: ${StudioTokens.radii.sm}; cursor: pointer;`;
-		undoBtn.innerHTML = renderStudioIcon("undo", 13);
-		undoBtn.onclick = () => this.undo();
+		// Preview button
+		const prevBtn = document.createElement("button");
+		prevBtn.type = "button";
+		prevBtn.title = "Previsualizar experiencia a pantalla completa";
+		prevBtn.style.cssText = `
+			background: ${StudioTokens.colors.surface3};
+			color: ${StudioTokens.colors.accent};
+			border: 1px solid ${StudioTokens.colors.accentBorder};
+			padding: 4px 10px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: ${StudioTokens.typography.sizeSm};
+			font-weight: 600;
+			cursor: pointer;
+			display: flex;
+			align-items: center;
+			gap: 5px;
+			transition: ${StudioTokens.transitions.fast};
+		`;
+		prevBtn.innerHTML = `${renderStudioIcon("maximize", 13, StudioTokens.colors.accent)} <span>Previsualizar</span>`;
+		prevBtn.onclick = () => {
+			if (this.onPreviewFullscreen) this.onPreviewFullscreen("respawn");
+		};
+		rightSec.appendChild(prevBtn);
 
-		const redoBtn = document.createElement("button");
-		redoBtn.type = "button";
-		redoBtn.title = "Rehacer (Ctrl+Y)";
-		redoBtn.style.cssText = `background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; color: ${StudioTokens.colors.textSecondary}; padding: 4px 7px; border-radius: ${StudioTokens.radii.sm}; cursor: pointer;`;
-		redoBtn.innerHTML = renderStudioIcon("redo", 13);
-		redoBtn.onclick = () => this.redo();
-
-		rightSec.append(undoBtn, redoBtn);
+		// Save button
+		const saveBtn = document.createElement("button");
+		saveBtn.type = "button";
+		saveBtn.title = "Guardar cambios permanentemente en el mapa";
+		saveBtn.className = "studio-save-map-btn";
+		saveBtn.style.cssText = `
+			background: ${StudioTokens.colors.accent};
+			color: #090b0e;
+			border: none;
+			padding: 4px 12px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: ${StudioTokens.typography.sizeSm};
+			font-weight: 700;
+			cursor: pointer;
+			display: flex;
+			align-items: center;
+			gap: 5px;
+			transition: ${StudioTokens.transitions.fast};
+		`;
+		saveBtn.innerHTML = `${renderStudioIcon("save", 13, "#090b0e")} <span>Guardar en mapa</span>`;
+		saveBtn.onclick = () => { void this.saveToMap(); };
+		rightSec.appendChild(saveBtn);
 
 		bar.appendChild(rightSec);
 		return bar;
@@ -1132,74 +1792,123 @@ export class DeathScreenEditor {
 			z-index: 10;
 		`;
 
-		// Tabs (Capas, Elementos, Fondos, Prefabs)
+		// Activity navigation follows the main editor order; the complete workspace is last.
 		const tabsBar = document.createElement("div");
 		tabsBar.style.cssText = `
-			display: grid;
-			grid-template-columns: repeat(4, 1fr);
-			background: ${StudioTokens.colors.surface2};
-			border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};
-			padding: 2px;
-			gap: 2px;
+			width: 56px;
+			flex: 0 0 56px;
+			background: rgba(0, 0, 0, 0.42);
+			border-right: 1px solid rgba(255, 255, 255, 0.12);
+			padding: 7px 4px;
+			display: flex;
+			flex-direction: column;
+			align-items: stretch;
+			gap: 4px;
 		`;
 
-		const tabs = [
-			{ id: "layers", label: "Capas", icon: "layers" },
-			{ id: "elements", label: "Elementos", icon: "box" },
+		const tabs: { id: StudioLeftTab; label: string; icon: StudioIconName }[] = [
+			{ id: "home", label: "Inicio", icon: "home" },
+			{ id: "quick_design", label: "Diseño", icon: "layout" },
 			{ id: "backgrounds", label: "Fondos", icon: "palette" },
-			{ id: "assets", label: "Prefabs", icon: "component" },
+			{ id: "animations", label: "Animar", icon: "play" },
+			{ id: "layers", label: "Capas", icon: "layers" },
+			{ id: "advanced", label: "Avanzado", icon: "settings" },
 		];
 
 		tabs.forEach((t) => {
 			const b = document.createElement("button");
 			b.type = "button";
-			b.title = t.label;
+			b.title = t.id === "advanced" ? "Avanzado — Editor completo" : t.label;
+			b.className = "studio-activity-tab";
+			b.dataset.tab = t.id;
+			b.setAttribute("aria-label", b.title);
+			b.setAttribute("aria-pressed", String(this.activeLeftTab === t.id));
 			const isA = this.activeLeftTab === t.id;
 			b.style.cssText = `
-				padding: 6px 2px;
-				font-size: ${StudioTokens.typography.sizeXs};
-				font-weight: 500;
-				background: ${isA ? StudioTokens.colors.surface3 : "transparent"};
-				color: ${isA ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-				border: 1px solid ${isA ? StudioTokens.colors.borderNormal : "transparent"};
-				border-radius: ${StudioTokens.radii.xs};
+				min-height: 46px;
+				padding: 5px 2px;
+				font-size: 9px;
+				font-weight: ${isA ? 700 : 500};
+				background: ${isA ? "rgba(255,255,255,0.08)" : "transparent"};
+				color: ${isA ? StudioTokens.colors.textPrimary : "#888"};
+				border: 1px solid ${isA ? "rgba(255,255,255,0.18)" : "transparent"};
+				border-left: 2px solid ${isA ? "#e5e7eb" : "transparent"};
+				border-radius: 6px;
 				cursor: pointer;
 				display: flex;
 				flex-direction: column;
 				align-items: center;
-				gap: 3px;
+				gap: 4px;
 				transition: ${StudioTokens.transitions.fast};
 			`;
-			b.innerHTML = `${renderStudioIcon(t.icon as any, 14, isA ? StudioTokens.colors.accent : "currentColor")} <span>${t.label}</span>`;
+			b.innerHTML = `${renderStudioIcon(t.icon as any, 18, isA ? StudioTokens.colors.textPrimary : "currentColor")} <span>${t.id === "advanced" ? "Avanzado" : t.label}</span>`;
+			b.onmouseenter = () => {
+				if (this.activeLeftTab !== t.id) b.style.background = "rgba(255,255,255,0.08)";
+			};
+			b.onmouseleave = () => {
+				if (this.activeLeftTab !== t.id) b.style.background = "transparent";
+			};
 			b.onclick = () => {
-				this.activeLeftTab = t.id as any;
+				if (t.id === "advanced") {
+					this.setAdvancedMode(true);
+					return;
+				}
+				this.activeLeftTab = t.id;
+				if (!this.isAdvancedMode) this.lastSimpleTab = t.id;
 				this.updateLayersList();
+				this.updateActivityNavigation();
 			};
 			tabsBar.appendChild(b);
 		});
 		panel.appendChild(tabsBar);
 
 		// Dynamic Container
+		const leftContent = document.createElement("div");
+		leftContent.className = "death-screen-editor-left-content";
+		leftContent.style.cssText = "flex:1; min-width:0; display:flex; flex-direction:column; overflow:hidden;";
 		this.layersListEl = document.createElement("div");
 		this.layersListEl.className = "custom-scrollbar";
-		this.layersListEl.style.cssText = "flex: 1; overflow-y: auto; display: flex; flex-direction: column;";
-		panel.appendChild(this.layersListEl);
+		this.layersListEl.style.cssText = "flex: 1; min-height:0; overflow-y: auto; display: flex; flex-direction: column;";
+		leftContent.appendChild(this.layersListEl);
+		panel.append(tabsBar, leftContent);
 
 		return panel;
+	}
+
+	private updateActivityNavigation() {
+		this.container?.querySelectorAll<HTMLButtonElement>(".studio-activity-tab").forEach((button) => {
+			const active = button.dataset.tab === this.activeLeftTab;
+			button.setAttribute("aria-pressed", String(active));
+			button.style.background = active ? "rgba(255,255,255,0.08)" : "transparent";
+			button.style.color = active ? StudioTokens.colors.textPrimary : "#888";
+			button.style.borderColor = active ? "rgba(255,255,255,0.18)" : "transparent";
+			button.style.borderLeftColor = active ? "#e5e7eb" : "transparent";
+			button.style.fontWeight = active ? "700" : "500";
+		});
 	}
 
 	private updateLayersList() {
 		if (!this.layersListEl) return;
 		this.layersListEl.innerHTML = "";
 
-		if (this.activeLeftTab === "layers") {
-			this.renderLayersTree();
-		} else if (this.activeLeftTab === "elements") {
-			this.renderElementsCatalog();
-		} else if (this.activeLeftTab === "backgrounds") {
+		const tab = this.activeLeftTab as string;
+		if (tab === "home") {
+			this.renderHomeTab();
+		} else if (tab === "quick_design" || tab === "elements") {
+			if (this.isAdvancedMode) this.renderQuickDesignTab();
+			else this.renderSimpleDesignTab();
+		} else if (tab === "backgrounds") {
 			this.renderBackgroundsManagerTab();
-		} else if (this.activeLeftTab === "assets") {
-			this.renderCustomComponentsTab();
+		} else if (tab === "layers") {
+			if (this.isAdvancedMode) this.renderLayersTree();
+			else this.renderSimpleLayersTab();
+		} else if (tab === "animations") {
+			if (this.isAdvancedMode) this.renderAnimationsTab();
+			else this.renderSimpleAnimationsTab();
+		} else if (tab === "advanced" || tab === "assets") {
+			this.renderAdvancedTab();
+		} else {
+			this.renderHomeTab();
 		}
 	}
 
@@ -1265,7 +1974,7 @@ export class DeathScreenEditor {
 
 			const typeIcon = document.createElement("span");
 			typeIcon.innerHTML = renderStudioIcon(
-				elem.type === "title" ? "type" : (elem.type === "shape" ? "square" : (elem.type === "crosshair" || elem.type === "killfeed" ? "crosshair" : "box")),
+				elem.type === "title" ? "type" : (elem.type === "shape" ? "square" : (elem.type === "killfeed" ? "crosshair" : "square")),
 				13,
 				isSelected ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary
 			);
@@ -1331,6 +2040,1799 @@ export class DeathScreenEditor {
 		this.layersListEl!.appendChild(list);
 	}
 
+	// --- VIPER STUDIO PREMIUM 4.3 NAVIGATION TABS ---
+
+	private createSimpleActionButton(
+		label: string,
+		icon: StudioIconName,
+		onClick: () => void,
+		primary = false,
+	): HTMLButtonElement {
+		const button = document.createElement("button");
+		button.type = "button";
+		button.style.cssText = `
+			min-height: 38px; padding: 8px 10px; border-radius: ${StudioTokens.radii.sm};
+			border: 1px solid ${primary ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderSubtle};
+			background: ${primary ? StudioTokens.colors.accent : StudioTokens.colors.surface2};
+			color: ${primary ? StudioTokens.colors.surfaceBase : StudioTokens.colors.textPrimary};
+			font: 600 ${StudioTokens.typography.sizeSm} ${StudioTokens.typography.fontFamily};
+			cursor: pointer; display: flex; align-items: center; gap: 8px; text-align: left;
+			transition: ${StudioTokens.transitions.fast};
+		`;
+		const iconWrap = document.createElement("span");
+		iconWrap.innerHTML = renderStudioIcon(icon, 15, primary ? StudioTokens.colors.surfaceBase : StudioTokens.colors.accent);
+		const labelWrap = document.createElement("span");
+		labelWrap.textContent = label;
+		button.append(iconWrap, labelWrap);
+		button.onclick = onClick;
+		return button;
+	}
+
+	private renderSimpleHomeTab() {
+		const wrap = document.createElement("div");
+		wrap.className = "studio-home-tab studio-simple-home studio-template-gallery";
+		wrap.style.cssText = "flex:1; min-height:0; overflow-y:auto; padding:12px; display:flex; flex-direction:column; gap:10px;";
+
+		const heading = document.createElement("div");
+		heading.innerHTML = `<span style="display:block;color:${StudioTokens.colors.accent};font-size:9px;font-weight:800;letter-spacing:1.4px;">VIPER DEATH STUDIO</span><strong style="display:block;margin-top:4px;color:${StudioTokens.colors.textPrimary};font-size:15px;">Elige una pantalla</strong><span style="display:block;margin-top:4px;color:${StudioTokens.colors.textSecondary};font-size:10px;line-height:1.45;">Parte de un diseño listo para jugar y personalízalo después.</span>`;
+		wrap.appendChild(heading);
+
+		const activeId = this.selectedTemplateId || this.screen.templateId || "viper_overdrive";
+		const active = DEATH_SCREEN_TEMPLATES.find((template) => template.id === activeId) || DEATH_SCREEN_TEMPLATES[0]!;
+		const featured = document.createElement("section");
+		featured.setAttribute("aria-label", `Plantilla seleccionada: ${active.name}`);
+		featured.style.cssText = `position:relative;overflow:hidden;min-height:94px;border:1px solid ${active.accent}66;border-radius:7px;background:${active.thumbnail};padding:10px;display:flex;flex-direction:column;justify-content:flex-end;gap:5px;`;
+		featured.innerHTML = `<span style="color:${active.accent};font-size:8px;font-weight:800;letter-spacing:1.5px;">${active.shortName} · ${active.showcase ? "PRO SHOWCASE" : "PREVIEW"}</span><strong style="color:#fff;font-size:12px;letter-spacing:.4px;">${active.name}</strong><span style="color:rgba(235,242,255,.78);font-size:9px;line-height:1.35;">${active.description}</span>`;
+		wrap.appendChild(featured);
+
+		const previewActions = document.createElement("div");
+		previewActions.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:6px;";
+		const previewButton = this.createSimpleActionButton("Vista inmersiva", "eye", () => this.previewTemplate(activeId));
+		previewButton.title = "Ver la plantilla en la pantalla real del juego";
+		const applyButton = this.createSimpleActionButton("Usar plantilla", "check", () => this.applyTemplate(activeId), true);
+		previewActions.append(previewButton, applyButton);
+		wrap.appendChild(previewActions);
+
+		const grid = document.createElement("div");
+		grid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:7px;";
+		DEATH_SCREEN_TEMPLATES.forEach((template) => {
+			const selected = template.id === activeId;
+			const card = document.createElement("button");
+			card.type = "button";
+			card.setAttribute("aria-selected", String(selected));
+			card.title = `${template.name}: ${template.description}`;
+			card.style.cssText = `min-width:0;padding:5px;text-align:left;cursor:pointer;border-radius:6px;border:1px solid ${selected ? template.accent : StudioTokens.colors.borderSubtle};background:${selected ? StudioTokens.colors.surfaceActive : StudioTokens.colors.surface2};transition:border-color .16s ease,transform .16s ease;`;
+			const thumb = document.createElement("span");
+			thumb.style.cssText = `position:relative;display:block;height:45px;overflow:hidden;border-radius:3px;background:${template.thumbnail};`;
+			const ghost = document.createElement("span");
+			ghost.setAttribute("aria-hidden", "true");
+			ghost.style.cssText = `position:absolute;left:50%;top:50%;width:42%;height:1px;background:linear-gradient(90deg,transparent,${template.accent},transparent);transform:translate(-50%,-50%);box-shadow:0 0 8px ${template.accent};`;
+			thumb.appendChild(ghost);
+			const name = document.createElement("span");
+			name.textContent = template.name;
+			name.style.cssText = `display:block;margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:${selected ? template.accent : StudioTokens.colors.textPrimary};font-size:9px;font-weight:750;`;
+			card.append(thumb, name);
+			card.onmouseenter = () => { card.style.transform = "translateY(-1px)"; };
+			card.onmouseleave = () => { card.style.transform = "translateY(0)"; };
+			card.onclick = () => {
+				this.selectedTemplateId = template.id;
+				this.updateLayersList();
+				this.previewTemplate(template.id);
+			};
+			grid.appendChild(card);
+		});
+		wrap.appendChild(grid);
+
+		const footer = document.createElement("div");
+		footer.style.cssText = `padding-top:8px;border-top:1px solid ${StudioTokens.colors.borderSubtle};color:${StudioTokens.colors.textMuted};font-size:9px;line-height:1.4;`;
+		footer.textContent = `${this.screen.elements?.length || 0} elementos actuales · Avanzado conserva el editor completo.`;
+		wrap.appendChild(footer);
+		this.layersListEl?.appendChild(wrap);
+	}
+
+	private previewTemplate(templateId: DeathScreenTemplateId): void {
+		const previewMode = JSON.parse(JSON.stringify(this.mode)) as ExperienceModeProfile;
+		previewMode.deathScreen = createDeathScreenTemplate(templateId, this.screen);
+		this.onTemplatePreview?.(previewMode);
+	}
+
+	private applyTemplate(templateId: DeathScreenTemplateId): void {
+		if (this.screen.elements?.length && typeof window !== "undefined") {
+			const template = DEATH_SCREEN_TEMPLATES.find((item) => item.id === templateId);
+			const confirmed = window.confirm(`Usar “${template?.name || "esta plantilla"}” reemplazará los elementos y el fondo de esta pantalla. ¿Continuar?`);
+			if (!confirmed) return;
+		}
+		this.recordHistory();
+		const next = createDeathScreenTemplate(templateId, this.screen);
+		Object.assign(this.screen, next);
+		this.selectedTemplateId = templateId;
+		this.selectedElementIds.clear();
+		const title = this.screen.elements?.find((element) => element.type === "title");
+		if (title) this.selectedElementIds.add(title.id);
+		this.activeLeftTab = "quick_design";
+		this.lastSimpleTab = "quick_design";
+		this.hasUnsavedChanges = true;
+		this.onSync();
+		this.updateAll();
+	}
+
+	private renderSimpleDesignTab() {
+		if (!this.layersListEl) return;
+		const wrap = document.createElement("div");
+		wrap.className = "studio-quick-design studio-simple-design";
+		wrap.style.cssText = "flex:1; min-height:0; overflow-y:auto; padding:12px; display:flex; flex-direction:column; gap:12px;";
+
+		const intro = document.createElement("div");
+		intro.innerHTML = `<strong style="display:block;color:${StudioTokens.colors.textPrimary};font-size:12px;">Contenido</strong><span style="display:block;margin-top:3px;color:${StudioTokens.colors.textSecondary};font-size:10px;">Los elementos nuevos aparecen seleccionados y listos para editar.</span>`;
+		wrap.appendChild(intro);
+
+		const addGrid = document.createElement("div");
+		addGrid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:6px;";
+		[
+			{ label: "Título", icon: "type" as StudioIconName, action: () => this.addElement("title", "Título") },
+			{ label: "Texto", icon: "align-left" as StudioIconName, action: () => this.addElement("text", "Texto") },
+			{ label: "Forma", icon: "square" as StudioIconName, action: () => this.insertShape("rectangle") },
+			{ label: "Botón", icon: "check" as StudioIconName, action: () => this.addElement("action_button", "Reaparecer") },
+		].forEach((item) => addGrid.appendChild(this.createSimpleActionButton(item.label, item.icon, item.action)));
+		wrap.appendChild(addGrid);
+
+		const hint = document.createElement("div");
+		hint.style.cssText = `padding:9px;background:${StudioTokens.colors.surface2};border:1px solid ${StudioTokens.colors.borderSubtle};border-radius:${StudioTokens.radii.sm};color:${StudioTokens.colors.textSecondary};font-size:10px;line-height:1.45;`;
+		hint.textContent = this.selectedElementId
+			? "Usa el Inspector de la derecha para cambiar las propiedades principales. Arrastra el elemento en el lienzo para colocarlo."
+			: "Selecciona un elemento en el lienzo o en Capas para editarlo.";
+		wrap.appendChild(hint);
+		this.layersListEl.appendChild(wrap);
+	}
+
+	private renderSimpleLayersTab() {
+		if (!this.layersListEl) return;
+		const wrap = document.createElement("div");
+		wrap.className = "studio-simple-layers";
+		wrap.style.cssText = "flex:1; min-height:0; overflow-y:auto; padding:8px; display:flex; flex-direction:column; gap:4px;";
+		const heading = document.createElement("div");
+		heading.style.cssText = `padding:3px 4px 7px;color:${StudioTokens.colors.textSecondary};font-size:10px;`;
+		heading.textContent = `${this.screen.elements?.length || 0} elementos · selecciona para editar`;
+		wrap.appendChild(heading);
+		[...(this.screen.elements || [])].slice().reverse().forEach((element) => {
+			const row = this.createSimpleActionButton(element.name || element.type, "layers", () => this.selectElement(element.id));
+			row.style.justifyContent = "space-between";
+			row.style.background = this.selectedElementIds.has(element.id) ? StudioTokens.colors.surfaceActive : StudioTokens.colors.surface2;
+			row.style.borderColor = this.selectedElementIds.has(element.id) ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderSubtle;
+			row.setAttribute("aria-pressed", String(this.selectedElementIds.has(element.id)));
+			wrap.appendChild(row);
+		});
+		this.layersListEl.appendChild(wrap);
+	}
+
+	private renderSimpleBackgroundsTab() {
+		if (!this.layersListEl) return;
+		const wrap = document.createElement("div");
+		wrap.className = "studio-simple-backgrounds";
+		wrap.style.cssText = "flex:1; min-height:0; overflow-y:auto; padding:12px; display:flex; flex-direction:column; gap:9px;";
+		const heading = document.createElement("div");
+		heading.innerHTML = `<strong style="display:block;color:${StudioTokens.colors.textPrimary};font-size:12px;">Fondo</strong><span style="display:block;margin-top:3px;color:${StudioTokens.colors.textSecondary};font-size:10px;">Elige un punto de partida; puedes ajustar los colores en el Inspector.</span>`;
+		wrap.appendChild(heading);
+		this.renderCubeEnvironmentEditor(wrap);
+		const choices = [
+			{ label: "Cubos 3D · VIPER IO", color: "radial-gradient(ellipse at 70% 20%, #48267a 0%, transparent 42%), linear-gradient(135deg,#071526,#071019 54%,#130b26)", value: { type: "viper_cubes" as const, color: "#050812", gradient: "", overlayColor: "rgba(3, 8, 18, 0.72)", overlayOpacity: 0.5, cubePrimaryColor: "#16d9ff", cubeSecondaryColor: "#a34dff", cubeIntensity: 0.62, cubeSpeed: 0.55, cubeScale: 1 } },
+			{ label: "Táctico", color: "linear-gradient(135deg,#101b20,#081014)", value: { type: "gradient" as const, gradient: "linear-gradient(135deg, #101b20 0%, #081014 100%)", vignette: 35 } },
+			{ label: "Cinemático", color: "linear-gradient(135deg,#181b27,#090b12)", value: { type: "gradient" as const, gradient: "linear-gradient(135deg, #181b27 0%, #090b12 100%)", vignette: 55 } },
+			{ label: "Carmesí", color: "linear-gradient(135deg,#32131b,#09090d)", value: { type: "gradient" as const, gradient: "linear-gradient(135deg, #32131b 0%, #09090d 100%)", vignette: 40 } },
+			{ label: "Azul profundo", color: "linear-gradient(135deg,#102437,#080d15)", value: { type: "gradient" as const, gradient: "linear-gradient(135deg, #102437 0%, #080d15 100%)", vignette: 35 } },
+		];
+		choices.forEach((choice) => {
+			const button = this.createSimpleActionButton(choice.label, "palette", () => {
+				this.recordHistory();
+				this.screen.background = { ...choice.value };
+				this.screen.backgroundColor = "#090b0e";
+				this.onSync();
+				this.updateCanvas();
+				this.updatePropertiesPanel();
+				this.updateLayersList();
+			});
+			button.style.backgroundImage = choice.color;
+			button.style.backgroundColor = StudioTokens.colors.surface2;
+			wrap.appendChild(button);
+		});
+		if (this.screen.background?.type === "viper_cubes") {
+			const bg = this.screen.background;
+			wrap.appendChild(this.createColorPickerInput("Cubo principal", bg.cubePrimaryColor || "#16d9ff", (color) => {
+				this.recordHistory();
+				this.screen.background = { ...bg, cubePrimaryColor: color };
+				this.syncLegacyCubeEnvironmentControl("primary", color);
+				this.onSync();
+				this.updateCanvas();
+			}));
+			wrap.appendChild(this.createColorPickerInput("Cubo secundario", bg.cubeSecondaryColor || "#a34dff", (color) => {
+				this.recordHistory();
+				this.screen.background = { ...bg, cubeSecondaryColor: color };
+				this.syncLegacyCubeEnvironmentControl("secondary", color);
+				this.onSync();
+				this.updateCanvas();
+			}));
+			wrap.appendChild(this.createSliderInput("Intensidad", Math.round((bg.cubeIntensity ?? 0.62) * 100), 0, 100, "%", (value) => {
+				this.screen.background = { ...bg, cubeIntensity: value / 100 };
+				this.syncLegacyCubeEnvironmentControl("intensity", value / 100);
+				this.onSync();
+				this.updateCanvas();
+			}, () => this.recordHistory()));
+			wrap.appendChild(this.createSliderInput("Velocidad", Math.round((bg.cubeSpeed ?? 0.55) * 100), 0, 150, "%", (value) => {
+				this.screen.background = { ...bg, cubeSpeed: value / 100 };
+				this.syncLegacyCubeEnvironmentControl("speed", value / 100);
+				this.onSync();
+				this.updateCanvas();
+			}, () => this.recordHistory()));
+			wrap.appendChild(this.createSliderInput("Escala", Math.round((bg.cubeScale ?? 1) * 100), 50, 200, "%", (value) => {
+				this.screen.background = { ...bg, cubeScale: value / 100 };
+				this.syncLegacyCubeEnvironmentControl("scale", value / 100);
+				this.onSync();
+				this.updateCanvas();
+			}, () => this.recordHistory()));
+			wrap.appendChild(this.createSliderInput("Oscurecimiento", Math.round((bg.overlayOpacity ?? 0.5) * 100), 0, 100, "%", (value) => {
+				this.screen.background = { ...bg, overlayOpacity: value / 100 };
+				this.onSync();
+				this.updateCanvas();
+			}, () => this.recordHistory()));
+			wrap.appendChild(this.createSliderInput("Desenfoque", Math.round(bg.backdropBlur ?? 0), 0, 24, "px", (value) => {
+				this.screen.background = { ...bg, backdropBlur: value };
+				this.onSync();
+			}, () => this.recordHistory()));
+			wrap.appendChild(this.createSimpleActionButton("Restaurar fondo VIPER", "check", () => {
+				this.recordHistory();
+				this.screen.background = { type: "viper_cubes", color: "#050812", cubePrimaryColor: "#16d9ff", cubeSecondaryColor: "#a34dff", cubeIntensity: 0.62, cubeSpeed: 0.55, cubeScale: 1, overlayColor: "rgba(3, 8, 18, 0.72)", overlayOpacity: 0.5 };
+				this.onSync();
+				this.updateCanvas();
+				this.updateLayersList();
+			}));
+		}
+		wrap.appendChild(this.createSimpleActionButton("Abrir galería de fondos", "image", () => {
+			this.backgroundManager.openGalleryModal(this.screen.background || {}, (background) => {
+				this.recordHistory();
+				this.screen.background = background;
+				this.onSync();
+				this.updateCanvas();
+				this.updatePropertiesPanel();
+			});
+		}));
+		this.layersListEl.appendChild(wrap);
+	}
+
+	private syncLegacyCubeEnvironmentControl(control: "primary" | "secondary" | "intensity" | "speed" | "scale", value: string | number) {
+		const bg = this.screen.background;
+		if (!bg || bg.type !== "viper_cubes") return;
+		const environment = bg.cubeEnvironment || (bg.cubeEnvironment = createDefaultCubeEnvironment(bg));
+		if (control === "primary") environment.layers.forEach((layer) => { if (layer.layout !== "image") layer.color = value as string; });
+		if (control === "secondary") environment.layers.forEach((layer) => { if (layer.layout !== "image") layer.secondaryColor = value as string; });
+		if (control === "intensity") environment.density = Math.max(0.15, (value as number) * 1.45);
+		if (control === "speed") environment.layers.forEach((layer) => { layer.animationSpeed = value as number; });
+		if (control === "scale") environment.cubeSize = 0.38 * (value as number);
+	}
+
+	private renderCubeEnvironmentEditor(wrap: HTMLElement) {
+		const bg = this.screen.background || (this.screen.background = { type: "gradient" });
+		const scene = bg.cubeEnvironment || (bg.type === "viper_cubes" ? (bg.cubeEnvironment = createDefaultCubeEnvironment(bg)) : undefined);
+		const card = document.createElement("section");
+		card.style.cssText = `padding:10px;border:1px solid ${scene ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderSubtle};border-radius:7px;background:${StudioTokens.colors.surface1};display:flex;flex-direction:column;gap:8px;`;
+		const heading = document.createElement("div");
+		heading.innerHTML = `<strong style="display:block;color:${StudioTokens.colors.textPrimary};font-size:12px;">Volumen de cubos 3D</strong><span style="display:block;margin-top:3px;color:${StudioTokens.colors.textSecondary};font-size:10px;line-height:1.4;">Formaciones cúbicas con perspectiva, luz y profundidad real. Se usan igual en esta previsualización y durante la partida.</span>`;
+		card.appendChild(heading);
+		const commit = (rerender = false) => {
+			this.hasUnsavedChanges = true;
+			this.onSync();
+			this.updateCanvas();
+			if (rerender) this.updateLayersList();
+		};
+		const makeBlank = (): DeathCubeEnvironmentConfig => ({
+			composition: "standalone", backgroundColor: "#050812",
+			camera: { position: [0, 1, 10], target: [0, 0, -8], fov: 50 },
+			lighting: { ambient: 0.55, key: "#58d9ff", keyIntensity: 3, rim: "#c150ff", rimIntensity: 3 },
+			density: 1, cubeSize: 0.42, depth: 48, layers: [],
+		});
+		const starterBtn = this.createSimpleActionButton(scene ? "Reiniciar volumen" : "Crear volumen de cubos", "plus", () => {
+			this.recordHistory(); bg.cubeEnvironment = makeBlank(); bg.type = "viper_cubes"; this.selectedCubeLayerId = null; commit(true);
+		});
+		card.appendChild(starterBtn);
+		card.appendChild(this.createSimpleActionButton("Restaurar ambiente VIPER", "check", () => {
+			this.recordHistory(); bg.type = "viper_cubes"; bg.cubeEnvironment = createDefaultCubeEnvironment(bg); this.selectedCubeLayerId = bg.cubeEnvironment.layers[0]?.id || null; commit(true);
+		}));
+		if (!scene) { wrap.appendChild(card); return; }
+		card.appendChild(this.createSimpleActionButton("Previsualizar cubos en 3D", "play", () => {
+			const previewMode = JSON.parse(JSON.stringify(this.mode)) as ExperienceModeProfile;
+			previewMode.deathScreen = JSON.parse(JSON.stringify(this.screen)) as DeathScreenConfig;
+			this.onTemplatePreview?.(previewMode);
+		}));
+		const selectRow = (label: string, value: string, entries: Array<[string, string]>, onChange: (value: string) => void) => {
+			const row = document.createElement("label"); row.style.cssText = `display:flex;align-items:center;justify-content:space-between;gap:8px;color:${StudioTokens.colors.textSecondary};font-size:10px;`;
+			const title = document.createElement("span"); title.textContent = label;
+			const select = document.createElement("select"); select.style.cssText = `max-width:58%;background:${StudioTokens.colors.surface2};color:${StudioTokens.colors.textPrimary};border:1px solid ${StudioTokens.colors.borderNormal};border-radius:4px;padding:5px;font-size:10px;`;
+			for (const [key, text] of entries) { const option = document.createElement("option"); option.value = key; option.textContent = text; option.selected = key === value; select.appendChild(option); }
+			select.onchange = () => { this.recordHistory(); onChange(select.value); commit(true); };
+			row.append(title, select); card.appendChild(row);
+		};
+		selectRow("Composición", scene.composition, [["standalone", "Reemplazar mapa"], ["hybrid", "Combinar con mapa"]], (value) => scene.composition = value as DeathCubeEnvironmentConfig["composition"]);
+		card.appendChild(this.createSliderInput("Densidad", Math.round(scene.density * 100), 15, 200, "%", (value) => { scene.density = value / 100; commit(); }, () => this.recordHistory()));
+		card.appendChild(this.createSliderInput("Tamaño base de cubos", Math.round(scene.cubeSize * 100), 8, 250, "%", (value) => { scene.cubeSize = value / 100; commit(); }, () => this.recordHistory()));
+		card.appendChild(this.createSliderInput("Profundidad del volumen", scene.depth, 8, 120, " m", (value) => { scene.depth = value; commit(); }, () => this.recordHistory()));
+		const cameraTitle = document.createElement("div"); cameraTitle.textContent = "Cámara · posición"; cameraTitle.style.cssText = `padding-top:5px;color:${StudioTokens.colors.textPrimary};font-size:10px;font-weight:700;`; card.appendChild(cameraTitle);
+		(["x", "y", "z"] as const).forEach((axis, index) => card.appendChild(this.createSliderInput(`Cámara ${axis.toUpperCase()}`, Math.round(scene.camera.position[index] * 10), -160, 160, "/10", (value) => { scene.camera.position[index] = value / 10; commit(); }, () => this.recordHistory())));
+		(["x", "y", "z"] as const).forEach((axis, index) => card.appendChild(this.createSliderInput(`Enfoque ${axis.toUpperCase()}`, Math.round(scene.camera.target[index] * 10), -100, 100, "/10", (value) => { scene.camera.target[index] = value / 10; commit(); }, () => this.recordHistory())));
+		card.appendChild(this.createSliderInput("Campo visual", scene.camera.fov, 25, 90, "°", (value) => { scene.camera.fov = value; commit(); }, () => this.recordHistory()));
+		card.appendChild(this.createColorPickerInput("Fondo 3D", scene.backgroundColor, (color) => { scene.backgroundColor = color; commit(); }));
+		card.appendChild(this.createSliderInput("Luz ambiente", Math.round(scene.lighting.ambient * 10), 0, 30, "/10", (value) => { scene.lighting.ambient = value / 10; commit(); }, () => this.recordHistory()));
+		card.appendChild(this.createColorPickerInput("Luz principal", scene.lighting.key, (color) => { scene.lighting.key = color; commit(); }));
+		card.appendChild(this.createSliderInput("Intensidad de luz", Math.round(scene.lighting.keyIntensity * 10), 0, 80, "/10", (value) => { scene.lighting.keyIntensity = value / 10; commit(); }, () => this.recordHistory()));
+		card.appendChild(this.createColorPickerInput("Luz de contorno", scene.lighting.rim, (color) => { scene.lighting.rim = color; commit(); }));
+		card.appendChild(this.createSliderInput("Intensidad de contorno", Math.round(scene.lighting.rimIntensity * 10), 0, 80, "/10", (value) => { scene.lighting.rimIntensity = value / 10; commit(); }, () => this.recordHistory()));
+		const library = document.createElement("div"); library.textContent = "Biblioteca de formaciones de cubos"; library.style.cssText = `padding-top:5px;color:${StudioTokens.colors.textPrimary};font-size:10px;font-weight:700;`; card.appendChild(library);
+		const layouts: Array<[DeathCubeLayout, string, number]> = [["single", "Cubo individual", 1], ["cluster", "Campo volumétrico", 120], ["arena", "Arena", 160], ["corridor", "Corredor", 120], ["orbit", "Órbita", 90], ["image", "Imagen secundaria", 1]];
+		const assetGrid = document.createElement("div"); assetGrid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:5px;";
+		layouts.forEach(([layout, name, count]) => { const button = this.createSimpleActionButton(`+ ${name}`, "plus", () => {
+			this.recordHistory(); const layer: DeathCubeLayer = { id: `cube_${Date.now().toString(36)}`, name, layout, position: [0, 0, layout === "image" ? -24 : -8], rotation: [0, 0, 0], scale: [1, 1, 1], count, spacing: 1, color: "#33445a", secondaryColor: "#16d9ff", emissive: "#06101a", metalness: 0.68, roughness: 0.28, animation: layout === "orbit" ? "orbit" : "none", animationSpeed: 0.5 };
+			scene.layers.push(layer); this.selectedCubeLayerId = layer.id; commit(true);
+		}); button.style.fontSize = "9px"; assetGrid.appendChild(button); }); card.appendChild(assetGrid);
+		if (scene.layers.length) {
+			const listTitle = document.createElement("div"); listTitle.textContent = `Capas · ${scene.layers.length}`; listTitle.style.cssText = `padding-top:5px;color:${StudioTokens.colors.textPrimary};font-size:10px;font-weight:700;`; card.appendChild(listTitle);
+			const selected = scene.layers.find((layer) => layer.id === this.selectedCubeLayerId) || scene.layers[scene.layers.length - 1]!;
+			this.selectedCubeLayerId = selected.id;
+			scene.layers.forEach((layer, index) => {
+				const row = document.createElement("div"); row.style.cssText = `display:flex;align-items:center;gap:3px;padding:4px;border-radius:4px;background:${layer.id === selected.id ? StudioTokens.colors.surfaceActive : StudioTokens.colors.surface2};`;
+				const select = document.createElement("button"); select.textContent = `${layer.visible === false ? "◌" : "●"}  ${layer.name}`; select.title = "Seleccionar formación"; select.style.cssText = `flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:none;border:0;color:${StudioTokens.colors.textPrimary};font-size:9px;cursor:pointer;`; select.onclick = () => { this.selectedCubeLayerId = layer.id; this.updateLayersList(); };
+				const action = (label: string, title: string, callback: () => void) => { const button = document.createElement("button"); button.textContent = label; button.title = title; button.style.cssText = `background:${StudioTokens.colors.surface3};border:0;border-radius:3px;color:${StudioTokens.colors.textPrimary};padding:3px 5px;font-size:9px;cursor:pointer;`; button.onclick = () => { this.recordHistory(); callback(); commit(true); }; row.appendChild(button); };
+				row.appendChild(select);
+				action("↑", "Subir", () => { if (index > 0) [scene.layers[index - 1], scene.layers[index]] = [scene.layers[index]!, scene.layers[index - 1]!]; });
+				action("↓", "Bajar", () => { if (index < scene.layers.length - 1) [scene.layers[index + 1], scene.layers[index]] = [scene.layers[index]!, scene.layers[index + 1]!]; });
+				action("◉", layer.visible === false ? "Mostrar" : "Ocultar", () => layer.visible = layer.visible === false);
+				action("⧉", "Duplicar", () => { const copy = JSON.parse(JSON.stringify(layer)) as DeathCubeLayer; copy.id = `cube_${Date.now().toString(36)}`; copy.name += " copia"; copy.position[0] += 0.6; scene.layers.splice(index + 1, 0, copy); this.selectedCubeLayerId = copy.id; });
+				action("×", "Eliminar", () => { scene.layers.splice(scene.layers.indexOf(layer), 1); this.selectedCubeLayerId = scene.layers.at(-1)?.id || null; });
+				card.appendChild(row);
+			});
+			const transformTitle = document.createElement("div"); transformTitle.textContent = `Inspector · ${selected.name}`; transformTitle.style.cssText = `padding-top:5px;color:${StudioTokens.colors.textPrimary};font-size:10px;font-weight:700;`; card.appendChild(transformTitle);
+			(["x", "y", "z"] as const).forEach((axis, index) => card.appendChild(this.createSliderInput(`Posición ${axis.toUpperCase()}`, Math.round(selected.position[index] * 10), -120, 120, "/10", (value) => { selected.position[index] = value / 10; commit(); }, () => this.recordHistory())));
+			(["x", "y", "z"] as const).forEach((axis, index) => card.appendChild(this.createSliderInput(`Rotación ${axis.toUpperCase()}`, Math.round((selected.rotation[index] * 180 / Math.PI)), -180, 180, "°", (value) => { selected.rotation[index] = value * Math.PI / 180; commit(); }, () => this.recordHistory())));
+			(["x", "y", "z"] as const).forEach((axis, index) => card.appendChild(this.createSliderInput(`Escala ${axis.toUpperCase()}`, Math.round(selected.scale[index] * 20), 2, 100, "/20", (value) => { selected.scale[index] = value / 20; commit(); }, () => this.recordHistory())));
+			card.appendChild(this.createColorPickerInput("Material", selected.color || "#354254", (color) => { selected.color = color; commit(); }));
+			card.appendChild(this.createColorPickerInput("Emisión", selected.emissive || "#000000", (color) => { selected.emissive = color; commit(); }));
+			card.appendChild(this.createSliderInput("Metal", Math.round((selected.metalness ?? 0.72) * 100), 0, 100, "%", (value) => { selected.metalness = value / 100; commit(); }, () => this.recordHistory()));
+			card.appendChild(this.createSliderInput("Rugosidad", Math.round((selected.roughness ?? 0.3) * 100), 0, 100, "%", (value) => { selected.roughness = value / 100; commit(); }, () => this.recordHistory()));
+			card.appendChild(this.createSliderInput("Opacidad", Math.round((selected.opacity ?? 1) * 100), 5, 100, "%", (value) => { selected.opacity = value / 100; commit(); }, () => this.recordHistory()));
+			card.appendChild(this.createSliderInput("Cantidad de cubos", selected.count ?? 64, 1, 400, "", (value) => { selected.count = value; commit(); }, () => this.recordHistory()));
+			card.appendChild(this.createSliderInput("Separación", Math.round((selected.spacing ?? 1) * 100), 25, 400, "%", (value) => { selected.spacing = value / 100; commit(); }, () => this.recordHistory()));
+			selectRow("Animación", selected.animation || "none", [["none", "Quieto"], ["float", "Flotar"], ["rotate", "Girar"], ["orbit", "Orbitar"], ["pulse", "Pulsar"]], (value) => selected.animation = value as DeathCubeLayer["animation"]);
+			if (selected.layout === "image") {
+				const image = document.createElement("input"); image.type = "url"; image.placeholder = "URL de imagen secundaria"; image.value = selected.imageUrl || ""; image.style.cssText = `width:100%;box-sizing:border-box;background:${StudioTokens.colors.surface2};color:${StudioTokens.colors.textPrimary};border:1px solid ${StudioTokens.colors.borderNormal};border-radius:4px;padding:6px;font-size:10px;`;
+				image.onchange = () => { this.recordHistory(); selected.imageUrl = image.value; commit(); }; card.appendChild(image);
+			}
+		}
+		wrap.appendChild(card);
+	}
+
+	private renderSimpleAnimationsTab() {
+		if (!this.layersListEl) return;
+		const wrap = document.createElement("div");
+		wrap.className = "studio-simple-animations";
+		wrap.style.cssText = "flex:1; min-height:0; overflow-y:auto; padding:12px; display:flex; flex-direction:column; gap:10px;";
+		const target = this.getSelectedElements()[0] || null;
+		const heading = document.createElement("div");
+		heading.innerHTML = `<strong style="display:block;color:${StudioTokens.colors.textPrimary};font-size:12px;">Animación sencilla</strong><span style="display:block;margin-top:3px;color:${StudioTokens.colors.textSecondary};font-size:10px;">${target ? `Aplicada a ${target.name || "elemento seleccionado"}` : "Selecciona un elemento para empezar."}</span>`;
+		wrap.appendChild(heading);
+		if (!target) {
+			wrap.appendChild(this.createSimpleActionButton("Ir a Diseño", "layout", () => this.setActiveLeftTab("quick_design")));
+			this.layersListEl.appendChild(wrap);
+			return;
+		}
+		const hasCustomKeyframes = this.isAnimationLockedByKeyframes(target);
+		const presets: Array<{ label: string; type: DeathScreenAnimationType; easing: DeathScreenEasing }> = [
+			{ label: "Aparecer", type: "fade", easing: "easeOutCubic" },
+			{ label: "Deslizar", type: "slide_up", easing: "easeOutCubic" },
+			{ label: "Escalar", type: "scale_up", easing: "easeOutCubic" },
+			{ label: "Girar", type: "rotate_in", easing: "easeOutCubic" },
+			{ label: "Rebote", type: "pop", easing: "easeOutBack" },
+			{ label: "Desaparecer", type: "fade_out" as DeathScreenAnimationType, easing: "easeOutCubic" },
+		];
+		const grid = document.createElement("div");
+		grid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:6px;";
+		presets.forEach((preset) => {
+			const button = this.createSimpleActionButton(preset.label, "play", () => this.applySimpleAnimation(target, preset.type, preset.easing));
+			button.disabled = hasCustomKeyframes;
+			button.title = button.disabled ? "Abre Avanzado para editar una animación con keyframes sin reemplazarla." : `Aplicar ${preset.label}`;
+			button.style.opacity = button.disabled ? "0.65" : "1";
+			grid.appendChild(button);
+		});
+		wrap.appendChild(grid);
+		if (hasCustomKeyframes) {
+			const notice = document.createElement("div");
+			notice.style.cssText = `padding:8px;background:${StudioTokens.colors.surface2};border:1px solid ${StudioTokens.colors.borderSubtle};border-radius:${StudioTokens.radii.sm};color:${StudioTokens.colors.textSecondary};font-size:10px;line-height:1.45;`;
+			notice.textContent = "Este elemento tiene keyframes personalizados. La vista sencilla los protege; ábrelos en Avanzado para editarlos.";
+			wrap.appendChild(notice);
+		} else {
+			wrap.appendChild(this.createSliderInput("Duración", target.animation?.duration ?? 600, 150, 3000, "ms", (value) => {
+				if (!target.animation) target.animation = {};
+				target.animation.duration = value;
+				this.onSync();
+				this.playElementQuickPreview(target.id);
+			}, () => this.recordHistory()));
+			wrap.appendChild(this.createSliderInput("Retraso", target.animation?.delay ?? 0, 0, 2000, "ms", (value) => {
+				if (!target.animation) target.animation = {};
+				target.animation.delay = value;
+				this.onSync();
+			}, () => this.recordHistory()));
+			wrap.appendChild(this.createSliderInput("Intensidad", Math.round((target.animation?.intensity ?? 0.75) * 100), 20, 120, "%", (value) => {
+				if (!target.animation) target.animation = {};
+				target.animation.intensity = value / 100;
+				this.onSync();
+				this.playElementQuickPreview(target.id);
+			}, () => this.recordHistory()));
+		}
+		wrap.appendChild(this.createSimpleActionButton("Reproducir", "play", () => this.playElementQuickPreview(target.id), true));
+		wrap.appendChild(this.createSimpleActionButton("Editar animación avanzada", "bezier", () => {
+			this.setAdvancedMode(true);
+			this.setWorkspaceMode("animate");
+			this.setTimelineViewMode("dopesheet");
+		}));
+		this.layersListEl.appendChild(wrap);
+	}
+
+	private isAnimationLockedByKeyframes(element: DeathScreenElement) {
+		return Boolean(element.keyframes?.length || element.animation?.keyframes?.length);
+	}
+
+	private applySimpleAnimation(element: DeathScreenElement, type: DeathScreenAnimationType, easing: DeathScreenEasing) {
+		if (this.isAnimationLockedByKeyframes(element)) return;
+		this.recordHistory();
+		if (!element.animation) element.animation = {};
+		element.animation.type = type;
+		element.animation.easing = easing;
+		element.animation.duration = Math.max(350, Math.min(900, element.animation.duration ?? 600));
+		element.animation.delay = element.animation.delay ?? 0;
+		element.animation.intensity = Math.max(0.2, Math.min(1.2, element.animation.intensity ?? 0.75));
+		this.onSync();
+		this.updatePropertiesPanel();
+		this.updateLayersList();
+		this.playElementQuickPreview(element.id);
+	}
+
+	public renderHomeTab() {
+		if (!this.isAdvancedMode) {
+			this.renderSimpleHomeTab();
+			return;
+		}
+		const wrap = document.createElement("div");
+		wrap.className = "studio-home-tab custom-scrollbar";
+		wrap.style.cssText = "flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 14px;";
+
+		// 1. Welcome Header
+		const welcomeCard = document.createElement("div");
+		welcomeCard.style.cssText = `
+			background: linear-gradient(135deg, ${StudioTokens.colors.surface2} 0%, rgba(0, 210, 255, 0.08) 100%);
+			border: 1px solid ${StudioTokens.colors.accentBorder};
+			border-radius: ${StudioTokens.radii.md};
+			padding: 12px;
+			display: flex;
+			flex-direction: column;
+			gap: 6px;
+		`;
+		welcomeCard.innerHTML = `
+			<div style="display:flex; align-items:center; gap:6px;">
+				${renderStudioIcon("home", 15, StudioTokens.colors.accent)}
+				<strong style="color:${StudioTokens.colors.textPrimary}; font-size:${StudioTokens.typography.sizeMd};">VIPER DEATH STUDIO</strong>
+			</div>
+			<p style="margin:0; font-size:11px; color:${StudioTokens.colors.textSecondary}; line-height:1.4;">
+				Diseña experiencias visuales de muerte cinematográficas para el modo <strong style="color:${StudioTokens.colors.accent};">${this.mode.name || "Activo"}</strong>.
+			</p>
+		`;
+		wrap.appendChild(welcomeCard);
+
+		const elemCount = this.screen.elements?.length || 0;
+
+		if (elemCount === 0) {
+			// --- EMPTY COMPOSITION: FRIENDLY GUIDANCE ---
+			const startCard = document.createElement("div");
+			startCard.style.cssText = `
+				background: ${StudioTokens.colors.surface2};
+				border: 1px dashed ${StudioTokens.colors.accentBorder};
+				border-radius: ${StudioTokens.radii.md};
+				padding: 14px;
+				display: flex;
+				flex-direction: column;
+				gap: 10px;
+			`;
+			startCard.innerHTML = `
+				<div style="display:flex; align-items:center; gap:8px;">
+					${renderStudioIcon("spark", 16, StudioTokens.colors.accent)}
+					<strong style="color:${StudioTokens.colors.textPrimary}; font-size:12px;">Empieza a crear tu experiencia</strong>
+				</div>
+				<p style="margin:0; font-size:11px; color:${StudioTokens.colors.textSecondary}; line-height:1.4;">
+					El lienzo está despejado. Elige una acción inmediata para comenzar tu diseño:
+				</p>
+			`;
+
+			const actionsGrid = document.createElement("div");
+			actionsGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 8px;";
+
+			const createActionBtn = (label: string, icon: StudioIconName, onClick: () => void) => {
+				const b = document.createElement("button");
+				b.type = "button";
+				b.style.cssText = `
+					background: ${StudioTokens.colors.surface3};
+					border: 1px solid ${StudioTokens.colors.borderSubtle};
+					border-radius: ${StudioTokens.radii.sm};
+					padding: 9px 8px;
+					display: flex;
+					align-items: center;
+					gap: 6px;
+					font-size: 11px;
+					font-weight: 600;
+					color: ${StudioTokens.colors.textPrimary};
+					cursor: pointer;
+					text-align: left;
+					transition: ${StudioTokens.transitions.fast};
+				`;
+				b.innerHTML = `${renderStudioIcon(icon, 13, StudioTokens.colors.accent)} <span>${label}</span>`;
+				b.onmouseenter = () => { b.style.borderColor = StudioTokens.colors.accent; };
+				b.onmouseleave = () => { b.style.borderColor = StudioTokens.colors.borderSubtle; };
+				b.onclick = onClick;
+				return b;
+			};
+
+			actionsGrid.appendChild(createActionBtn("+ Añadir Texto", "type", () => {
+				const element = this.addElement("text", "Has Sido Eliminado");
+				this.selectElement(element.id);
+				this.setActiveLeftTab("quick_design");
+			}));
+
+			actionsGrid.appendChild(createActionBtn("+ Elegir Fondo", "palette", () => {
+				this.setActiveLeftTab("backgrounds");
+			}));
+
+			actionsGrid.appendChild(createActionBtn("+ Agregar Elemento", "square", () => {
+			const element = this.addElement("title", "FIN DE LA PARTIDA");
+			this.selectElement(element.id);
+				this.setActiveLeftTab("quick_design");
+			}));
+
+			actionsGrid.appendChild(createActionBtn("+ Usar Diseño Inicial", "layout", () => {
+				this.applyPresetDesign("tactical");
+			}));
+
+			startCard.appendChild(actionsGrid);
+			wrap.appendChild(startCard);
+
+		} else {
+			// --- ACTIVE COMPOSITION: DESIGN SUMMARY & QUICK NAVIGATION ---
+			const summaryCard = document.createElement("div");
+			summaryCard.style.cssText = `
+				background: ${StudioTokens.colors.surface2};
+				border: 1px solid ${StudioTokens.colors.borderNormal};
+				border-radius: ${StudioTokens.radii.md};
+				padding: 12px;
+				display: flex;
+				flex-direction: column;
+				gap: 8px;
+			`;
+			summaryCard.innerHTML = `
+				<div style="display:flex; justify-content:space-between; align-items:center;">
+					<div style="display:flex; align-items:center; gap:6px;">
+						${renderStudioIcon("layers", 14, StudioTokens.colors.accent)}
+						<strong style="color:${StudioTokens.colors.textPrimary}; font-size:12px;">Composición Activa</strong>
+					</div>
+					<span style="font-size:10px; color:${StudioTokens.colors.accent}; background:rgba(0,210,255,0.12); padding:2px 6px; border-radius:4px; font-weight:700;">${elemCount} capa(s)</span>
+				</div>
+				<div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px; font-size:10px; color:${StudioTokens.colors.textSecondary};">
+					<span>Fondo: <strong style="color:#fff;">${this.screen.background?.type || "Color"}</strong></span>
+				<span>Animación: <strong style="color:#fff;">${this.screen.animations?.preset || "pop"}</strong></span>
+				</div>
+			`;
+
+			const continueBtn = document.createElement("button");
+			continueBtn.type = "button";
+			continueBtn.style.cssText = `
+				width: 100%;
+				background: ${StudioTokens.colors.accent};
+				color: #07090c;
+				border: none;
+				padding: 9px;
+				border-radius: ${StudioTokens.radii.sm};
+				font-size: ${StudioTokens.typography.sizeSm};
+				font-weight: 700;
+				cursor: pointer;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				gap: 6px;
+				margin-top: 4px;
+				transition: ${StudioTokens.transitions.fast};
+			`;
+			continueBtn.innerHTML = `${renderStudioIcon("edit", 14, "#07090c")} <span>Continuar Editando</span>`;
+			continueBtn.onclick = () => this.setActiveLeftTab("quick_design");
+			summaryCard.appendChild(continueBtn);
+
+			const navRow = document.createElement("div");
+			navRow.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px;";
+
+			const bgShortcut = document.createElement("button");
+			bgShortcut.type = "button";
+			bgShortcut.style.cssText = `background:${StudioTokens.colors.surface3}; border:1px solid ${StudioTokens.colors.borderSubtle}; color:${StudioTokens.colors.textPrimary}; padding:6px; font-size:10px; border-radius:4px; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:4px;`;
+			bgShortcut.innerHTML = `${renderStudioIcon("palette", 12)} <span>Cambiar Fondo</span>`;
+			bgShortcut.onclick = () => this.setActiveLeftTab("backgrounds");
+
+			const animShortcut = document.createElement("button");
+			animShortcut.type = "button";
+			animShortcut.style.cssText = `background:${StudioTokens.colors.surface3}; border:1px solid ${StudioTokens.colors.borderSubtle}; color:${StudioTokens.colors.textPrimary}; padding:6px; font-size:10px; border-radius:4px; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:4px;`;
+			animShortcut.innerHTML = `${renderStudioIcon("play", 12)} <span>Animaciones</span>`;
+			animShortcut.onclick = () => this.setActiveLeftTab("animations");
+
+			navRow.append(bgShortcut, animShortcut);
+			summaryCard.appendChild(navRow);
+
+			wrap.appendChild(summaryCard);
+		}
+
+		// 3. Preset Templates (Protected when composition active)
+		const tmplSec = document.createElement("div");
+		tmplSec.style.cssText = "display: flex; flex-direction: column; gap: 8px;";
+		const tmplHeader = document.createElement("span");
+		tmplHeader.textContent = "DISEÑOS PREESTABLECIDOS";
+		tmplHeader.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; font-weight: 700; color: ${StudioTokens.colors.accent}; letter-spacing: 0.5px;`;
+		tmplSec.appendChild(tmplHeader);
+
+		const tmplGrid = document.createElement("div");
+		tmplGrid.style.cssText = "display: flex; flex-direction: column; gap: 6px;";
+
+		const templates = [
+			{ id: "tactical", name: "Militar Táctico", desc: "Verde oliva / cian con telemetría de asesino y rangos.", color: "#00d2ff" },
+			{ id: "cyberpunk", name: "Cyberpunk Neón", desc: "Púrpura y cian con rejilla cibernética y resplandor.", color: "#ff0055" },
+			{ id: "cinematic", name: "Cinematográfico Épico", desc: "Oscuro con viñeta profunda y tipografía solemne.", color: "#ffd700" },
+			{ id: "arcade", name: "Arcade Combate", desc: "Rojo carmesí con impacto directo de vidas restantes.", color: "#ff4444" },
+		];
+
+		templates.forEach((t) => {
+			const tCard = document.createElement("button");
+			tCard.type = "button";
+			tCard.style.cssText = `
+				background: ${StudioTokens.colors.surface2};
+				border: 1px solid ${StudioTokens.colors.borderSubtle};
+				border-left: 3px solid ${t.color};
+				border-radius: ${StudioTokens.radii.sm};
+				padding: 8px 10px;
+				display: flex;
+				flex-direction: column;
+				gap: 2px;
+				cursor: pointer;
+				text-align: left;
+				transition: ${StudioTokens.transitions.fast};
+			`;
+			tCard.innerHTML = `
+				<strong style="font-size:11px; color:${StudioTokens.colors.textPrimary};">${t.name}</strong>
+				<span style="font-size:10px; color:${StudioTokens.colors.textSecondary};">${t.desc}</span>
+			`;
+			tCard.onmouseenter = () => { tCard.style.background = StudioTokens.colors.surface3; };
+			tCard.onmouseleave = () => { tCard.style.background = StudioTokens.colors.surface2; };
+			tCard.onclick = () => {
+				if ((this.screen.elements?.length || 0) > 0) {
+					if (!confirm(`¿Deseas reemplazar tu diseño actual por la plantilla "${t.name}"? Se perderán las capas actuales.`)) return;
+				}
+				this.applyPresetDesign(t.id as any);
+			};
+			tmplGrid.appendChild(tCard);
+		});
+		tmplSec.appendChild(tmplGrid);
+		wrap.appendChild(tmplSec);
+
+		// 4. Fondos Rápidos
+		const bgSec = document.createElement("div");
+		bgSec.style.cssText = "display: flex; flex-direction: column; gap: 8px;";
+		const bgHeader = document.createElement("span");
+		bgHeader.textContent = "FONDOS RÁPIDOS";
+		bgHeader.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; font-weight: 700; color: ${StudioTokens.colors.accent}; letter-spacing: 0.5px;`;
+		bgSec.appendChild(bgHeader);
+
+		const bgGrid = document.createElement("div");
+		bgGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 6px;";
+
+		const quickBgs = [
+			{ n: "Escena 3D", set: () => { this.screen.background = { type: "color", color: "transparent" }; } },
+			{ n: "Oscuro Viñeta", set: () => { this.screen.background = { type: "gradient", gradient: DEFAULT_DEATH_SCREEN_VIGNETTE, vignette: 70 }; } },
+			{ n: "Gradiente Neón", set: () => { this.screen.background = { type: "gradient", gradient: "linear-gradient(135deg, #091322 0%, #2a0822 100%)", pattern: "grid" }; } },
+			{ n: "Scanlines CRT", set: () => { this.screen.background = { type: "gradient", gradient: "linear-gradient(180deg, #050b14 0%, #152233 100%)", pattern: "scanlines" }; } },
+		];
+
+		quickBgs.forEach((qb) => {
+			const qbBtn = document.createElement("button");
+			qbBtn.type = "button";
+			qbBtn.style.cssText = `
+				background: ${StudioTokens.colors.surface2};
+				border: 1px solid ${StudioTokens.colors.borderSubtle};
+				border-radius: ${StudioTokens.radii.sm};
+				padding: 6px;
+				font-size: 10px;
+				color: ${StudioTokens.colors.textPrimary};
+				cursor: pointer;
+				text-align: center;
+			`;
+			qbBtn.textContent = qb.n;
+			qbBtn.onclick = () => {
+				this.recordHistory();
+				qb.set();
+				this.hasUnsavedChanges = true;
+				this.onSync();
+				this.updateCanvas();
+			};
+			bgGrid.appendChild(qbBtn);
+		});
+		bgSec.appendChild(bgGrid);
+		wrap.appendChild(bgSec);
+
+		// 5. Actions Footer
+		const actSec = document.createElement("div");
+		actSec.style.cssText = "display: flex; flex-direction: column; gap: 6px; margin-top: auto; padding-top: 10px; border-top: 1px solid " + StudioTokens.colors.borderSubtle + ";";
+
+		const prevBtn = document.createElement("button");
+		prevBtn.type = "button";
+		prevBtn.style.cssText = `
+			background: ${StudioTokens.colors.surface3};
+			color: ${StudioTokens.colors.accent};
+			border: 1px solid ${StudioTokens.colors.accentBorder};
+			padding: 9px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: ${StudioTokens.typography.sizeSm};
+			font-weight: 600;
+			cursor: pointer;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			gap: 6px;
+		`;
+		prevBtn.innerHTML = `${renderStudioIcon("play", 14, StudioTokens.colors.accent)} <span>Previsualizar Secuencia Completa</span>`;
+		prevBtn.onclick = () => this.previewAnimation();
+
+		const saveBtn = document.createElement("button");
+		saveBtn.type = "button";
+		saveBtn.style.cssText = `
+			background: ${StudioTokens.colors.accent};
+			color: #050810;
+			border: none;
+			padding: 9px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: ${StudioTokens.typography.sizeSm};
+			font-weight: 700;
+			cursor: pointer;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			gap: 6px;
+		`;
+		saveBtn.className = "studio-save-map-btn";
+		saveBtn.title = "Guardar permanentemente en el mapa activo";
+		saveBtn.innerHTML = `${renderStudioIcon("save", 14, "#050810")} <span>Guardar en mapa</span>`;
+		saveBtn.onclick = () => { void this.saveToMap(); };
+
+		actSec.append(prevBtn, saveBtn);
+		wrap.appendChild(actSec);
+
+		this.layersListEl!.appendChild(wrap);
+	}
+
+	public renderQuickDesignTab() {
+		if (!this.isAdvancedMode) {
+			this.renderSimpleDesignTab();
+			return;
+		}
+		const wrap = document.createElement("div");
+		wrap.className = "studio-quick-design custom-scrollbar";
+		wrap.style.cssText = "flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 14px;";
+
+		// 1. Añadir Elementos Rápidos
+		const addSec = document.createElement("div");
+		addSec.style.cssText = "display: flex; flex-direction: column; gap: 8px;";
+		const addHeader = document.createElement("span");
+		addHeader.textContent = "AÑADIR ELEMENTOS RÁPIDOS";
+		addHeader.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; font-weight: 700; color: ${StudioTokens.colors.accent}; letter-spacing: 0.5px;`;
+		addSec.appendChild(addHeader);
+
+		const addGrid = document.createElement("div");
+		addGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 6px;";
+
+		const quickItems = [
+			{ n: "Título", icon: "type", act: () => this.addElement("title", "Título Principal") },
+			{ n: "Texto / Info", icon: "type", act: () => this.addElement("text", "Texto Descriptivo") },
+			{ n: "Insignia", icon: "badge", act: () => this.addElement("badge", "Insignia Táctica") },
+			{ n: "Forma Cuadrada", icon: "square", act: () => this.insertShape("rectangle") },
+			{ n: "Forma Círculo", icon: "circle", act: () => this.insertShape("circle") },
+			{ n: "Forma Estrella", icon: "star", act: () => this.insertShape("star") },
+			{ n: "Forma Hexágono", icon: "shield", act: () => this.insertShape("hexagon") },
+			{ n: "Botón Acción", icon: "check", act: () => this.addElement("action_button", "Botón Reaparecer") },
+			{ n: "Línea Divisora", icon: "sliders", act: () => this.insertShape("line") },
+			{ n: "Catálogo Completo", icon: "component", act: () => this.renderElementsCatalog() },
+		];
+
+		quickItems.forEach((it) => {
+			const b = document.createElement("button");
+			b.type = "button";
+			b.style.cssText = `
+				background: ${StudioTokens.colors.surface2};
+				border: 1px solid ${StudioTokens.colors.borderSubtle};
+				border-radius: ${StudioTokens.radii.sm};
+				padding: 7px 6px;
+				font-size: 11px;
+				color: ${StudioTokens.colors.textPrimary};
+				cursor: pointer;
+				display: flex;
+				align-items: center;
+				gap: 6px;
+				transition: ${StudioTokens.transitions.fast};
+			`;
+			b.innerHTML = `${renderStudioIcon(it.icon as any, 14, StudioTokens.colors.accent)} <span>${it.n}</span>`;
+			b.onmouseenter = () => { b.style.borderColor = StudioTokens.colors.accent; b.style.background = StudioTokens.colors.surface3; };
+			b.onmouseleave = () => { b.style.borderColor = StudioTokens.colors.borderSubtle; b.style.background = StudioTokens.colors.surface2; };
+			b.onclick = it.act;
+			addGrid.appendChild(b);
+		});
+		addSec.appendChild(addGrid);
+		wrap.appendChild(addSec);
+
+		// 2. Ajustes Rápidos del Elemento Seleccionado
+		const sel = this.getSelectedElements();
+		const editSec = document.createElement("div");
+		editSec.style.cssText = "display: flex; flex-direction: column; gap: 8px; border-top: 1px solid " + StudioTokens.colors.borderSubtle + "; padding-top: 10px;";
+
+		const editHeader = document.createElement("span");
+		editHeader.textContent = "AJUSTES RÁPIDOS";
+		editHeader.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; font-weight: 700; color: ${StudioTokens.colors.accent}; letter-spacing: 0.5px;`;
+		editSec.appendChild(editHeader);
+
+		if (sel.length === 1) {
+			const elem = sel[0];
+			const infoBadge = document.createElement("div");
+			infoBadge.style.cssText = `font-size: 11px; color: ${StudioTokens.colors.textSecondary}; background: ${StudioTokens.colors.surface2}; padding: 6px 8px; border-radius: 4px; display: flex; justify-content: space-between;`;
+			infoBadge.innerHTML = `<span>Capa: <strong style="color:${StudioTokens.colors.textPrimary};">${elem.name}</strong></span><span style="color:${StudioTokens.colors.accent};">${elem.type}</span>`;
+			editSec.appendChild(infoBadge);
+
+			// Paleta de Colores Rápidos
+			const colorWrap = document.createElement("div");
+			colorWrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+			const colLbl = document.createElement("span");
+			colLbl.textContent = "Color Rápido:";
+			colLbl.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textMuted};`;
+			colorWrap.appendChild(colLbl);
+
+			const colRow = document.createElement("div");
+			colRow.style.cssText = "display: flex; gap: 6px;";
+			const palette = ["#ffffff", "#00d2ff", "#ff0055", "#ffd700", "#00ffaa", "#9d4edd"];
+			palette.forEach((hex) => {
+				const cBtn = document.createElement("button");
+				cBtn.type = "button";
+				cBtn.style.cssText = `width: 26px; height: 26px; border-radius: 4px; background: ${hex}; border: 1px solid rgba(255,255,255,0.2); cursor: pointer;`;
+				cBtn.onclick = () => {
+					this.recordHistory();
+					if (!elem.style) elem.style = {};
+					if (elem.type === "title" || elem.type === "subtitle" || elem.type === "text" || elem.type === "badge") {
+						elem.style.color = hex;
+					} else {
+						elem.style.backgroundColor = hex;
+					}
+					this.onSync();
+					this.updateCanvas();
+				};
+				colRow.appendChild(cBtn);
+			});
+			colorWrap.appendChild(colRow);
+			editSec.appendChild(colorWrap);
+
+			// Posición Rápida (Centrar, Arriba, Abajo)
+			const posRow = document.createElement("div");
+			posRow.style.cssText = "display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;";
+			[
+				{ l: "Arriba", fn: () => { elem.y = 25; } },
+				{ l: "Centrar", fn: () => { elem.x = 50; elem.y = 50; } },
+				{ l: "Abajo", fn: () => { elem.y = 75; } },
+			].forEach((p) => {
+				const pBtn = document.createElement("button");
+				pBtn.type = "button";
+				pBtn.textContent = p.l;
+				pBtn.style.cssText = `background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; color: ${StudioTokens.colors.textPrimary}; font-size: 10px; padding: 5px; border-radius: 4px; cursor: pointer;`;
+				pBtn.onclick = () => {
+					this.recordHistory();
+					p.fn();
+					this.onSync();
+					this.updateCanvas();
+				};
+				posRow.appendChild(pBtn);
+			});
+			editSec.appendChild(posRow);
+
+			// Duplicar y Eliminar
+			const actRow = document.createElement("div");
+			actRow.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px;";
+
+			const dupBtn = document.createElement("button");
+			dupBtn.type = "button";
+			dupBtn.style.cssText = `background: ${StudioTokens.colors.surface3}; border: 1px solid ${StudioTokens.colors.borderNormal}; color: ${StudioTokens.colors.textPrimary}; padding: 6px; font-size: 11px; border-radius: 4px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px;`;
+			dupBtn.innerHTML = `${renderStudioIcon("copy", 12, "currentColor")} <span>Duplicar</span>`;
+			dupBtn.onclick = () => this.duplicateElement(elem.id);
+
+			const delBtn = document.createElement("button");
+			delBtn.type = "button";
+			delBtn.style.cssText = `background: rgba(255, 68, 68, 0.15); border: 1px solid rgba(255, 68, 68, 0.3); color: #ff6666; padding: 6px; font-size: 11px; border-radius: 4px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px;`;
+			delBtn.innerHTML = `${renderStudioIcon("trash", 12, "#ff6666")} <span>Eliminar</span>`;
+			delBtn.onclick = () => this.removeElement(elem.id);
+
+			actRow.append(dupBtn, delBtn);
+			editSec.appendChild(actRow);
+		} else {
+			const hint = document.createElement("span");
+			hint.textContent = "Haz clic en cualquier elemento en el lienzo para ajustar sus propiedades básicas, o añade uno arriba.";
+			hint.style.cssText = `font-size: 11px; color: ${StudioTokens.colors.textMuted}; line-height: 1.4;`;
+			editSec.appendChild(hint);
+		}
+
+		wrap.appendChild(editSec);
+		this.layersListEl!.appendChild(wrap);
+	}
+
+	public renderAnimationsTab() {
+		const wrap = document.createElement("div");
+		wrap.className = "studio-animations-tab custom-scrollbar";
+		wrap.style.cssText = "flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 14px;";
+
+		const sel = this.getSelectedElements();
+		const targetElem = sel.length > 0 ? sel[0] : (this.screen.elements?.[0] || null);
+
+		if (!targetElem) {
+			const emptyHint = document.createElement("div");
+			emptyHint.style.cssText = `background: ${StudioTokens.colors.surface2}; padding: 14px; border-radius: 6px; text-align: center; color: ${StudioTokens.colors.textMuted}; font-size: 11px;`;
+			emptyHint.textContent = "Añade al menos un elemento a la composición para animarlo.";
+			wrap.appendChild(emptyHint);
+			this.layersListEl!.appendChild(wrap);
+			return;
+		}
+
+		// Target indicator
+		const targetCard = document.createElement("div");
+		targetCard.style.cssText = `background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; border-radius: 4px; padding: 8px 10px; display: flex; justify-content: space-between; align-items: center; font-size: 11px;`;
+		targetCard.innerHTML = `<span>Animando: <strong style="color:${StudioTokens.colors.textPrimary};">${targetElem.name}</strong></span><span style="font-size:9px; color:${StudioTokens.colors.accent}; background:${StudioTokens.colors.accentMuted}; padding:1px 4px; border-radius:2px;">${targetElem.type}</span>`;
+		wrap.appendChild(targetCard);
+
+		// Animation Presets
+		const anim = targetElem.animation || {};
+		const presetSec = document.createElement("div");
+		presetSec.style.cssText = "display: flex; flex-direction: column; gap: 8px;";
+		const presetHeader = document.createElement("span");
+		presetHeader.textContent = "PRESET DE ANIMACIÓN (ENTRADA)";
+		presetHeader.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; font-weight: 700; color: ${StudioTokens.colors.accent}; letter-spacing: 0.5px;`;
+		presetSec.appendChild(presetHeader);
+
+		const presetGrid = document.createElement("div");
+		presetGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 6px;";
+
+		const presets: { id: DeathScreenAnimationType; name: string }[] = [
+			{ id: "fade", name: "Aparecer Suave" },
+			{ id: "slide_up", name: "Deslizar Abajo" },
+			{ id: "slide_down", name: "Deslizar Arriba" },
+			{ id: "pop", name: "Impacto / Pop" },
+			{ id: "rotate_in", name: "Giro Cinemático" },
+			{ id: "blur_in", name: "Enfoque Progresivo" },
+		];
+
+		presets.forEach((p) => {
+			const pBtn = document.createElement("button");
+			pBtn.type = "button";
+			const isActive = (anim.type || "fade") === p.id;
+			pBtn.style.cssText = `
+				background: ${isActive ? StudioTokens.colors.surface3 : StudioTokens.colors.surface2};
+				border: 1px solid ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
+				color: ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.textPrimary};
+				padding: 7px 6px;
+				font-size: 11px;
+				font-weight: ${isActive ? "700" : "400"};
+				border-radius: ${StudioTokens.radii.sm};
+				cursor: pointer;
+				text-align: center;
+			`;
+			pBtn.textContent = p.name;
+			pBtn.onclick = () => {
+				this.recordHistory();
+				if (!targetElem.animation) targetElem.animation = {};
+				targetElem.animation.type = p.id;
+				this.onSync();
+				this.updateLayersList();
+				this.playElementQuickPreview(targetElem.id);
+			};
+			presetGrid.appendChild(pBtn);
+		});
+		presetSec.appendChild(presetGrid);
+		wrap.appendChild(presetSec);
+
+		// Simple Controls: Duración & Retraso
+		const ctrlSec = document.createElement("div");
+		ctrlSec.style.cssText = "display: flex; flex-direction: column; gap: 8px;";
+		ctrlSec.appendChild(this.createSliderInput("Duración", anim.duration || 600, 200, 3000, "ms", (v) => {
+			if (!targetElem.animation) targetElem.animation = {};
+			targetElem.animation.duration = v;
+			this.onSync();
+		}));
+		ctrlSec.appendChild(this.createSliderInput("Retraso (Delay)", anim.delay || 0, 0, 2000, "ms", (v) => {
+			if (!targetElem.animation) targetElem.animation = {};
+			targetElem.animation.delay = v;
+			this.onSync();
+		}));
+		wrap.appendChild(ctrlSec);
+
+		// Play Preview Button
+		const playBtn = document.createElement("button");
+		playBtn.type = "button";
+		playBtn.style.cssText = `
+			background: ${StudioTokens.colors.surface3};
+			color: ${StudioTokens.colors.accent};
+			border: 1px solid ${StudioTokens.colors.accentBorder};
+			padding: 9px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: ${StudioTokens.typography.sizeSm};
+			font-weight: 600;
+			cursor: pointer;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			gap: 6px;
+		`;
+		playBtn.innerHTML = `${renderStudioIcon("play", 14, StudioTokens.colors.accent)} <span>Probar Animación</span>`;
+		playBtn.onclick = () => {
+			this.playElementQuickPreview(targetElem.id);
+		};
+		wrap.appendChild(playBtn);
+
+		// Advanced Timeline / Graph Editor link button
+		const advLink = document.createElement("div");
+		advLink.style.cssText = "border-top: 1px solid " + StudioTokens.colors.borderSubtle + "; padding-top: 10px; margin-top: auto; display: flex; flex-direction: column; gap: 6px;";
+
+		const openTimelineBtn = document.createElement("button");
+		openTimelineBtn.type = "button";
+		openTimelineBtn.style.cssText = `
+			background: ${StudioTokens.colors.surface2};
+			color: ${StudioTokens.colors.textPrimary};
+			border: 1px solid ${StudioTokens.colors.borderNormal};
+			padding: 8px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: 11px;
+			cursor: pointer;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			gap: 6px;
+		`;
+		openTimelineBtn.innerHTML = `${renderStudioIcon("timeline", 13, StudioTokens.colors.accent)} <span>Personalizar en Timeline Avanzada</span>`;
+		openTimelineBtn.onclick = () => {
+			this.setLayoutPreset("timeline");
+			this.setWorkspaceMode("animate");
+		};
+
+		const openGraphBtn = document.createElement("button");
+		openGraphBtn.type = "button";
+		openGraphBtn.style.cssText = `
+			background: ${StudioTokens.colors.surface2};
+			color: ${StudioTokens.colors.textPrimary};
+			border: 1px solid ${StudioTokens.colors.borderNormal};
+			padding: 8px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: 11px;
+			cursor: pointer;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			gap: 6px;
+		`;
+		openGraphBtn.innerHTML = `${renderStudioIcon("bezier", 13, StudioTokens.colors.accent)} <span>Editar Curvas en Graph Editor</span>`;
+		openGraphBtn.onclick = () => {
+			this.setLayoutPreset("timeline");
+			this.setTimelineViewMode("graph");
+		};
+
+		advLink.append(openTimelineBtn, openGraphBtn);
+		wrap.appendChild(advLink);
+
+		this.layersListEl!.appendChild(wrap);
+	}
+
+	public renderAdvancedTab() {
+		const wrap = document.createElement("div");
+		wrap.className = "studio-advanced-tab custom-scrollbar";
+		wrap.style.cssText = "flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px;";
+
+		const header = document.createElement("div");
+		header.style.cssText = `background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; border-radius: 4px; padding: 8px 10px; font-size: 11px; color: ${StudioTokens.colors.textSecondary}; display: flex; align-items: center; gap: 6px;`;
+		header.innerHTML = `${renderStudioIcon("settings", 14, StudioTokens.colors.accent)} <span>Suite de Herramientas Avanzadas</span>`;
+		wrap.appendChild(header);
+
+		const sel = this.getSelectedElements();
+		const currentElem = sel.length > 0 ? sel[0] : null;
+
+		// 1. Diseño Avanzado (adv_design)
+		const trSec = this.createCollapsibleSection("1. Diseño Avanzado", false, "crop", "adv_design");
+		if (currentElem) {
+			const trGrid = document.createElement("div");
+			trGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; grid-gap: 8px;";
+			trGrid.appendChild(this.createNumericInput("X (%)", currentElem.x, 0, 100, (v) => { currentElem.x = v; this.updateCanvas(); }));
+			trGrid.appendChild(this.createNumericInput("Y (%)", currentElem.y, 0, 100, (v) => { currentElem.y = v; this.updateCanvas(); }));
+			trGrid.appendChild(this.createNumericInput("Ancho (%)", currentElem.width, 1, 100, (v) => { currentElem.width = v; this.updateCanvas(); }));
+			trGrid.appendChild(this.createNumericInput("Alto (%)", currentElem.height, 1, 100, (v) => { currentElem.height = v; this.updateCanvas(); }));
+			trSec.content.appendChild(trGrid);
+
+			trSec.content.appendChild(this.createSliderInput("Rotación", currentElem.style?.rotation || 0, 0, 360, "°", (v) => {
+				if (!currentElem.style) currentElem.style = {};
+				currentElem.style.rotation = v;
+				this.updateCanvas();
+			}));
+
+			trSec.content.appendChild(this.createAnchorPointGrid(currentElem.style?.transformOrigin || "center center", (orig) => {
+				this.recordHistory();
+				if (!currentElem.style) currentElem.style = {};
+				currentElem.style.transformOrigin = orig;
+				this.onSync();
+				this.updateCanvas();
+			}));
+		} else {
+			const h = document.createElement("span");
+			h.textContent = "Selecciona un elemento en el lienzo para ajustar coordenadas y anclajes exactos.";
+			h.style.cssText = `font-size:10px; color:${StudioTokens.colors.textMuted};`;
+			trSec.content.appendChild(h);
+		}
+		wrap.appendChild(trSec.box);
+
+		// 2. Apariencia Avanzada (adv_appearance)
+		const blendSec = this.createCollapsibleSection("2. Apariencia Avanzada", false, "sparkles", "adv_appearance");
+		if (currentElem) {
+			const bmOptions = [
+				{ value: "normal", label: "Normal" },
+				{ value: "screen", label: "Screen (Trama)" },
+				{ value: "multiply", label: "Multiply (Multiplicar)" },
+				{ value: "overlay", label: "Overlay (Superponer)" },
+				{ value: "difference", label: "Difference (Inversión)" },
+			];
+			blendSec.content.appendChild(this.createSelectInput("Modo de Fusión (Blend Mode)", currentElem.style?.blendMode || "normal", bmOptions, (bm) => {
+				if (!currentElem.style) currentElem.style = {};
+				currentElem.style.blendMode = bm as any;
+				this.onSync();
+				this.updateCanvas();
+			}));
+
+			blendSec.content.appendChild(this.createSliderInput("Opacidad", Math.round((currentElem.style?.opacity ?? 1) * 100), 0, 100, "%", (op) => {
+				if (!currentElem.style) currentElem.style = {};
+				currentElem.style.opacity = op / 100;
+				this.onSync();
+				this.updateCanvas();
+			}));
+
+			blendSec.content.appendChild(this.createSliderInput("Backdrop Blur", currentElem.style?.backdropBlur || 0, 0, 30, "px", (bl) => {
+				if (!currentElem.style) currentElem.style = {};
+				currentElem.style.backdropBlur = bl;
+				this.onSync();
+				this.updateCanvas();
+			}));
+		} else {
+			const h = document.createElement("span");
+			h.textContent = "Selecciona un elemento para modificar su modo de mezcla y desenfoque.";
+			h.style.cssText = `font-size:10px; color:${StudioTokens.colors.textMuted};`;
+			blendSec.content.appendChild(h);
+		}
+		wrap.appendChild(blendSec.box);
+
+		// 3. Animación Avanzada (adv_animation)
+		const tlSec = this.createCollapsibleSection("3. Animación Avanzada", false, "timeline", "adv_animation");
+		const tlDesc = document.createElement("p");
+		tlDesc.style.cssText = `margin:0; font-size:10px; color:${StudioTokens.colors.textSecondary}; line-height:1.4;`;
+		tlDesc.textContent = "Acceso directo a la suite de animación cinemática multipista y curvas Bézier:";
+		tlSec.content.appendChild(tlDesc);
+
+		const tlBtn = document.createElement("button");
+		tlBtn.type = "button";
+		tlBtn.style.cssText = `background:${StudioTokens.colors.surface3}; border:1px solid ${StudioTokens.colors.borderNormal}; color:${StudioTokens.colors.textPrimary}; padding:7px; border-radius:4px; font-size:11px; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;`;
+		tlBtn.innerHTML = `${renderStudioIcon("timeline", 13, StudioTokens.colors.accent)} <span>Abrir Timeline Multipista</span>`;
+		tlBtn.onclick = () => {
+			this.setLayoutPreset("timeline");
+			this.setWorkspaceMode("animate");
+		};
+
+		const graphBtn = document.createElement("button");
+		graphBtn.type = "button";
+		graphBtn.style.cssText = `background:${StudioTokens.colors.surface3}; border:1px solid ${StudioTokens.colors.borderNormal}; color:${StudioTokens.colors.textPrimary}; padding:7px; border-radius:4px; font-size:11px; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;`;
+		graphBtn.innerHTML = `${renderStudioIcon("bezier", 13, StudioTokens.colors.accent)} <span>Abrir Graph Editor Bézier</span>`;
+		graphBtn.onclick = () => {
+			this.setLayoutPreset("timeline");
+			this.setTimelineViewMode("graph");
+		};
+
+		tlSec.content.append(tlBtn, graphBtn);
+		wrap.appendChild(tlSec.box);
+
+		// 4. Datos y Lógica (adv_data)
+		const tokSec = this.createCollapsibleSection("4. Datos y Lógica", false, "help", "adv_data");
+		const tokDesc = document.createElement("p");
+		tokDesc.style.cssText = `margin:0; font-size:10px; color:${StudioTokens.colors.textSecondary}; line-height:1.4;`;
+		tokDesc.textContent = "Tokens dinámicos de telemetría con inserción directa en la capa de texto seleccionada:";
+		tokSec.content.appendChild(tokDesc);
+
+		const tokensList = [
+			{ t: "{killer_name}", d: "Nombre del atacante o jugador asesino" },
+			{ t: "{killer_weapon}", d: "Arma o causa de daño causante" },
+			{ t: "{damage_dealt}", d: "Cantidad de daño recibido" },
+			{ t: "{survival_time}", d: "Tiempo total de supervivencia" },
+		];
+
+		tokensList.forEach((it) => {
+			const row = document.createElement("div");
+			row.style.cssText = `background:${StudioTokens.colors.surface3}; border:1px solid ${StudioTokens.colors.borderSubtle}; border-radius:4px; padding:6px 8px; display:flex; justify-content:space-between; align-items:center; font-size:10px;`;
+
+			const left = document.createElement("div");
+			left.style.cssText = "display:flex; flex-direction:column;";
+			left.innerHTML = `<code style="color:${StudioTokens.colors.accent}; font-weight:700;">${it.t}</code><span style="color:${StudioTokens.colors.textMuted}; font-size:9px;">${it.d}</span>`;
+			row.appendChild(left);
+
+			const insBtn = document.createElement("button");
+			insBtn.type = "button";
+			insBtn.textContent = "+ Insertar";
+			insBtn.title = "Insertar token en el texto del elemento seleccionado";
+			insBtn.style.cssText = `background:${StudioTokens.colors.surface2}; border:1px solid ${StudioTokens.colors.borderNormal}; color:${StudioTokens.colors.accent}; font-size:10px; padding:3px 7px; border-radius:3px; cursor:pointer; font-weight:600;`;
+			insBtn.onclick = () => {
+				if (currentElem) {
+					this.recordHistory();
+					currentElem.content = (currentElem.content || "") + " " + it.t;
+					this.hasUnsavedChanges = true;
+					this.onSync();
+					this.updateCanvas();
+					this.updatePropertiesPanel();
+				}
+			};
+			row.appendChild(insBtn);
+			tokSec.content.appendChild(row);
+		});
+
+		if (currentElem) {
+			const condNote = document.createElement("span");
+			condNote.textContent = "Condiciones de activación según causa de muerte:";
+			condNote.style.cssText = `font-size:10px; color:${StudioTokens.colors.textMuted}; margin-top:6px;`;
+			tokSec.content.appendChild(condNote);
+
+			const causesWrap = document.createElement("div");
+			causesWrap.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
+			const causes: DeathCause[] = ["damage", "fall", "logic", "vehicle"];
+			const elemCauses = new Set(currentElem.conditions?.causes || []);
+			causes.forEach((cause) => {
+				const badge = document.createElement("button");
+				badge.type = "button";
+				const isActive = elemCauses.size === 0 || elemCauses.has(cause);
+				badge.style.cssText = `
+					background: ${isActive ? StudioTokens.colors.accentMuted : StudioTokens.colors.surface3};
+					border: 1px solid ${isActive ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderSubtle};
+					color: ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.textMuted};
+					font-size: 10px;
+					padding: 3px 8px;
+					border-radius: 4px;
+					cursor: pointer;
+				`;
+				badge.textContent = cause.toUpperCase();
+				badge.onclick = () => {
+					this.recordHistory();
+					if (!currentElem.conditions) currentElem.conditions = {};
+					let arr = currentElem.conditions.causes ? [...currentElem.conditions.causes] : [];
+					if (arr.includes(cause)) {
+						arr = arr.filter((c) => c !== cause);
+					} else {
+						arr.push(cause);
+					}
+					currentElem.conditions.causes = arr.length > 0 ? arr : undefined;
+					this.hasUnsavedChanges = true;
+					this.onSync();
+					this.renderAdvancedTab();
+				};
+				causesWrap.appendChild(badge);
+			});
+			tokSec.content.appendChild(causesWrap);
+
+			const statesNote = document.createElement("span");
+			statesNote.textContent = "Filtrar por estado de la partida:";
+			statesNote.style.cssText = `font-size:10px; color:${StudioTokens.colors.textMuted}; margin-top:8px;`;
+			tokSec.content.appendChild(statesNote);
+
+			const statesWrap = document.createElement("div");
+			statesWrap.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
+			const statesList: Array<"respawn" | "last_life" | "game_over" | "spectator"> = ["respawn", "last_life", "game_over", "spectator"];
+			const elemStates = new Set(currentElem.conditions?.states || []);
+			const stateLabels: Record<string, string> = {
+				respawn: "RESPAWN",
+				last_life: "ÚLTIMA VIDA",
+				game_over: "GAME OVER",
+				spectator: "ESPECTADOR",
+			};
+			statesList.forEach((st) => {
+				const badge = document.createElement("button");
+				badge.type = "button";
+				const isActive = elemStates.size === 0 || elemStates.has(st);
+				badge.style.cssText = `
+					background: ${isActive ? StudioTokens.colors.accentMuted : StudioTokens.colors.surface3};
+					border: 1px solid ${isActive ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderSubtle};
+					color: ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.textMuted};
+					font-size: 10px;
+					padding: 3px 8px;
+					border-radius: 4px;
+					cursor: pointer;
+				`;
+				badge.textContent = stateLabels[st] || st.toUpperCase();
+				badge.onclick = () => {
+					this.recordHistory();
+					if (!currentElem.conditions) currentElem.conditions = {};
+					let arr = currentElem.conditions.states ? [...currentElem.conditions.states] : [];
+					if (arr.includes(st)) {
+						arr = arr.filter((s) => s !== st);
+					} else {
+						arr.push(st);
+					}
+					currentElem.conditions.states = arr.length > 0 ? arr : undefined;
+					this.hasUnsavedChanges = true;
+					this.onSync();
+					this.renderAdvancedTab();
+				};
+				statesWrap.appendChild(badge);
+			});
+			tokSec.content.appendChild(statesWrap);
+
+			const reqNote = document.createElement("span");
+			reqNote.textContent = "Requerir datos presentes en contexto:";
+			reqNote.style.cssText = `font-size:10px; color:${StudioTokens.colors.textMuted}; margin-top:8px;`;
+			tokSec.content.appendChild(reqNote);
+
+			const reqWrap = document.createElement("div");
+			reqWrap.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
+			const reqList: Array<"killer" | "countdown"> = ["killer", "countdown"];
+			const elemReq = new Set(currentElem.conditions?.requireData || []);
+			const reqLabels: Record<string, string> = {
+				killer: "REQUIERE ASESINO",
+				countdown: "REQUIERE CUENTA ATRÁS",
+			};
+			reqList.forEach((rd) => {
+				const badge = document.createElement("button");
+				badge.type = "button";
+				const isActive = elemReq.has(rd);
+				badge.style.cssText = `
+					background: ${isActive ? StudioTokens.colors.accentMuted : StudioTokens.colors.surface3};
+					border: 1px solid ${isActive ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderSubtle};
+					color: ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.textMuted};
+					font-size: 10px;
+					padding: 3px 8px;
+					border-radius: 4px;
+					cursor: pointer;
+				`;
+				badge.textContent = reqLabels[rd] || rd.toUpperCase();
+				badge.onclick = () => {
+					this.recordHistory();
+					if (!currentElem.conditions) currentElem.conditions = {};
+					let arr = currentElem.conditions.requireData ? [...currentElem.conditions.requireData] : [];
+					if (arr.includes(rd)) {
+						arr = arr.filter((r) => r !== rd);
+					} else {
+						arr.push(rd);
+					}
+					currentElem.conditions.requireData = arr.length > 0 ? arr : undefined;
+					this.hasUnsavedChanges = true;
+					this.onSync();
+					this.renderAdvancedTab();
+				};
+				reqWrap.appendChild(badge);
+			});
+			tokSec.content.appendChild(reqWrap);
+		}
+		wrap.appendChild(tokSec.box);
+
+		// 5. Componentes y Prefabs (adv_prefabs)
+		const pfSec = this.createCollapsibleSection("5. Componentes y Prefabs", false, "component", "adv_prefabs");
+		const makePfBtn = document.createElement("button");
+		makePfBtn.type = "button";
+		makePfBtn.style.cssText = `background:${StudioTokens.colors.surface3}; border:1px dashed ${StudioTokens.colors.accent}; color:${StudioTokens.colors.accent}; padding:7px; border-radius:4px; font-size:11px; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;`;
+		makePfBtn.innerHTML = `${renderStudioIcon("plus", 13, StudioTokens.colors.accent)} <span>Crear Prefab de Selección</span>`;
+		makePfBtn.onclick = () => this.createCustomComponentFromSelection();
+		pfSec.content.appendChild(makePfBtn);
+
+		const pfList = document.createElement("div");
+		pfList.style.cssText = "display: flex; flex-direction: column; gap: 6px; margin-top: 4px;";
+		this.customComponents.forEach((comp) => {
+			const cCard = document.createElement("div");
+			cCard.style.cssText = `background:${StudioTokens.colors.surface3}; border:1px solid ${StudioTokens.colors.borderSubtle}; border-radius:4px; padding:6px 8px; display:flex; justify-content:space-between; align-items:center; font-size:11px;`;
+			cCard.innerHTML = `<span><strong style="color:${StudioTokens.colors.textPrimary};">${comp.name}</strong> <span style="font-size:9px; color:${StudioTokens.colors.textMuted};">(${comp.elements?.length || 0} el.)</span></span>`;
+			const instBtn = document.createElement("button");
+			instBtn.type = "button";
+			instBtn.textContent = "Insertar";
+			instBtn.style.cssText = `background:${StudioTokens.colors.accentMuted}; border:1px solid ${StudioTokens.colors.accentBorder}; color:${StudioTokens.colors.accent}; font-size:10px; padding:2px 6px; border-radius:3px; cursor:pointer;`;
+			instBtn.onclick = () => this.instantiateCustomComponent(comp.id);
+			cCard.appendChild(instBtn);
+			pfList.appendChild(cCard);
+		});
+		pfSec.content.appendChild(pfList);
+		wrap.appendChild(pfSec.box);
+
+		this.layersListEl!.appendChild(wrap);
+	}
+
+	public applyPresetDesign(presetId: "tactical" | "cyberpunk" | "cinematic" | "arcade") {
+		this.recordHistory();
+		if (!this.screen.elements) this.screen.elements = [];
+
+		if (presetId === "tactical") {
+			this.screen.title = "ELIMINADO EN COMBATE";
+			this.screen.accentColor = "#00d2ff";
+			this.screen.background = {
+				type: "gradient",
+				gradient: "linear-gradient(135deg, #060e14 0%, #0c1a1a 50%, #03080b 100%)",
+				pattern: "grid",
+				vignette: 75,
+				overlayOpacity: 0.3,
+			};
+			this.screen.elements = [
+				{
+					id: `elem_star_${Date.now()}`,
+					name: "Insignia Militar",
+					type: "shape",
+					x: 50,
+					y: 35,
+					width: 12,
+					height: 12,
+					zIndex: 8,
+					style: {
+						shapeType: "star",
+						gradient: "linear-gradient(135deg, #00d2ff 0%, #00ffaa 100%)",
+						borderStyle: "solid",
+						borderWidth: 2,
+						borderColor: "#ffffff",
+						boxShadow: "0 0 25px rgba(0,210,255,0.6)",
+					},
+				},
+				{
+					id: `elem_title_${Date.now()}`,
+					name: "Título Táctico",
+					type: "title",
+					x: 50,
+					y: 48,
+					width: 60,
+					height: 8,
+					zIndex: 10,
+					text: "ELIMINADO EN COMBATE",
+					style: {
+						fontFamily: "'Orbitron', sans-serif",
+						fontSize: 32,
+						fontWeight: "900",
+						color: "#ffffff",
+						textAlign: "center",
+						letterSpacing: 4,
+						textTransform: "uppercase",
+						textShadow: "0 0 15px #00d2ff",
+					},
+					animation: { type: "slide_up", duration: 600, delay: 100, easing: "easeOutCubic" },
+				},
+				{
+					id: `elem_killer_${Date.now()}`,
+					name: "Badge Asesino",
+					type: "badge",
+					x: 50,
+					y: 58,
+					width: 30,
+					height: 6,
+					zIndex: 10,
+					text: "POR: {killer_name}",
+					style: {
+						fontFamily: "'Rajdhani', sans-serif",
+						fontSize: 14,
+						color: "#00d2ff",
+						backgroundColor: "rgba(0, 210, 255, 0.1)",
+						borderStyle: "solid",
+						borderWidth: 1,
+						borderColor: "#00d2ff",
+						borderRadius: 4,
+					},
+				},
+				{
+					id: `elem_btn_${Date.now()}`,
+					name: "Botón Reaparecer",
+					type: "action_button",
+					action: "respawn",
+					x: 50,
+					y: 72,
+					width: 28,
+					height: 7,
+					zIndex: 12,
+					text: "REAPARECER ({respawn_seconds}s)",
+					style: {
+						fontFamily: "'Rajdhani', sans-serif",
+						fontSize: 16,
+						fontWeight: "700",
+						color: "#050810",
+						gradient: "linear-gradient(90deg, #00d2ff 0%, #00ffaa 100%)",
+						borderStyle: "none",
+						borderRadius: 4,
+					},
+				},
+			];
+		} else if (presetId === "cyberpunk") {
+			this.screen.title = "SISTEMA DESCONECTADO";
+			this.screen.accentColor = "#ff007f";
+			this.screen.background = {
+				type: "gradient",
+				gradient: "linear-gradient(135deg, #0a0414 0%, #1a0826 50%, #020814 100%)",
+				pattern: "scanlines",
+				vignette: 80,
+				overlayOpacity: 0.25,
+			};
+			this.screen.elements = [
+				{
+					id: `elem_hex_${Date.now()}`,
+					name: "Hexágono Neón",
+					type: "shape",
+					x: 50,
+					y: 35,
+					width: 14,
+					height: 14,
+					zIndex: 8,
+					style: {
+						shapeType: "hexagon",
+						gradient: "linear-gradient(180deg, #ff0055 0%, #9d4edd 100%)",
+						boxShadow: "0 0 30px rgba(255, 0, 85, 0.8)",
+					},
+				},
+				{
+					id: `elem_title_${Date.now()}`,
+					name: "Título Cyberpunk",
+					type: "title",
+					x: 50,
+					y: 48,
+					width: 65,
+					height: 8,
+					zIndex: 10,
+					text: "SISTEMA DESCONECTADO",
+					style: {
+						fontFamily: "'Orbitron', sans-serif",
+						fontSize: 30,
+						fontWeight: "900",
+						color: "#00d2ff",
+						textAlign: "center",
+						letterSpacing: 5,
+						textTransform: "uppercase",
+						textShadow: "0 0 20px #ff0055",
+					},
+					animation: { type: "pop", duration: 500, delay: 100, easing: "easeOutBack" },
+				},
+				{
+					id: `elem_btn_${Date.now()}`,
+					name: "Botón Reconectar",
+					type: "action_button",
+					action: "respawn",
+					x: 50,
+					y: 70,
+					width: 30,
+					height: 7,
+					zIndex: 12,
+					text: "REINICIALIZAR",
+					style: {
+						fontFamily: "'Orbitron', sans-serif",
+						fontSize: 14,
+						fontWeight: "700",
+						color: "#ffffff",
+						gradient: "linear-gradient(90deg, #ff0055 0%, #9d4edd 100%)",
+						borderStyle: "none",
+						borderRadius: 2,
+					},
+				},
+			];
+		} else if (presetId === "cinematic") {
+			this.screen.title = "HAS PERECIDO";
+			this.screen.accentColor = "#ffd700";
+			this.screen.background = {
+				type: "gradient",
+				gradient: DEFAULT_DEATH_SCREEN_VIGNETTE,
+				pattern: "vignette",
+				vignette: 85,
+				overlayOpacity: 0.5,
+			};
+			this.screen.elements = [
+				{
+					id: `elem_title_${Date.now()}`,
+					name: "Título Cinemático",
+					type: "title",
+					x: 50,
+					y: 45,
+					width: 60,
+					height: 10,
+					zIndex: 10,
+					text: "HAS PERECIDO",
+					style: {
+						fontFamily: "'Playfair Display', serif",
+						fontSize: 42,
+						fontWeight: "700",
+						color: "#ffd700",
+						textAlign: "center",
+						letterSpacing: 6,
+						textShadow: "0 4px 20px rgba(0,0,0,0.9)",
+					},
+					animation: { type: "fade", duration: 1200, delay: 200, easing: "easeOutCubic" },
+				},
+				{
+					id: `elem_div_${Date.now()}`,
+					name: "Separador Dorado",
+					type: "divider",
+					x: 50,
+					y: 54,
+					width: 35,
+					height: 1,
+					zIndex: 10,
+					style: {
+						gradient: "linear-gradient(90deg, transparent 0%, #ffd700 50%, transparent 100%)",
+					},
+				},
+				{
+					id: `elem_sub_${Date.now()}`,
+					name: "Subtítulo Solemne",
+					type: "subtitle",
+					x: 50,
+					y: 62,
+					width: 50,
+					height: 6,
+					zIndex: 10,
+					text: "Tu historia en VIPER.IO continuará en breve...",
+					style: {
+						fontFamily: "'Playfair Display', serif",
+						fontSize: 14,
+						color: "#cccccc",
+						textAlign: "center",
+					},
+				},
+			];
+		} else if (presetId === "arcade") {
+			this.screen.title = "GAME OVER";
+			this.screen.accentColor = "#ff2222";
+			this.screen.background = {
+				type: "gradient",
+				gradient: "linear-gradient(180deg, #1f0505 0%, #050202 100%)",
+				pattern: "dots",
+				vignette: 60,
+				overlayOpacity: 0.4,
+			};
+			this.screen.elements = [
+				{
+					id: `elem_title_${Date.now()}`,
+					name: "Título Arcade",
+					type: "title",
+					x: 50,
+					y: 42,
+					width: 70,
+					height: 12,
+					zIndex: 10,
+					text: "GAME OVER",
+					style: {
+						fontFamily: "'Black Ops One', cursive",
+						fontSize: 48,
+						fontWeight: "900",
+						color: "#ff2222",
+						textAlign: "center",
+						letterSpacing: 6,
+						textShadow: "0 0 25px rgba(255,0,0,0.8)",
+					},
+					animation: { type: "pop", duration: 400, delay: 0, easing: "easeOutElastic" },
+				},
+				{
+					id: `elem_lives_${Date.now()}`,
+					name: "Vidas Restantes",
+					type: "badge",
+					x: 50,
+					y: 56,
+					width: 30,
+					height: 6,
+					zIndex: 10,
+					text: "VIDAS: {lives_remaining}",
+					style: {
+						fontFamily: "'Russo One', sans-serif",
+						fontSize: 14,
+						color: "#ffff00",
+						backgroundColor: "rgba(255,255,0,0.1)",
+						borderStyle: "dashed",
+						borderWidth: 1,
+						borderColor: "#ffff00",
+						borderRadius: 4,
+					},
+				},
+				{
+					id: `elem_btn_${Date.now()}`,
+					name: "Botón Continuar",
+					type: "action_button",
+					action: "respawn",
+					x: 50,
+					y: 70,
+					width: 32,
+					height: 8,
+					zIndex: 12,
+					text: "INSERT COIN / REINTENTAR",
+					style: {
+						fontFamily: "'Russo One', sans-serif",
+						fontSize: 15,
+						color: "#ffffff",
+						backgroundColor: "#ff2222",
+						borderStyle: "none",
+						borderRadius: 4,
+						boxShadow: "0 0 20px rgba(255,34,34,0.7)",
+					},
+				},
+			];
+		}
+
+		this.hasUnsavedChanges = true;
+		this.onSync();
+		this.updateAll();
+	}
+
+	public playElementQuickPreview(elemId: string) {
+		const elem = this.screen.elements?.find((e) => e.id === elemId);
+		if (!elem || !this.canvasEl) return;
+		const node = this.canvasEl.querySelector(`[data-element-id="${elem.id}"]`) as HTMLElement;
+		if (!node) return;
+
+		const anim = elem.animation || {};
+		const type = anim.type || "fade";
+		const dur = anim.duration || 600;
+		const delay = anim.delay || 0;
+		const intensity = Math.max(0.2, Math.min(1.5, anim.intensity ?? 1));
+
+		const origTransform = node.style.transform;
+		const origOpacity = node.style.opacity;
+
+		if (type === "fade") {
+			node.style.opacity = "0";
+		} else if (type === "fade_out") {
+			node.style.opacity = origOpacity || "1";
+		} else if (type === "slide_up") {
+			node.style.opacity = "0";
+			node.style.transform = `${origTransform} translateY(${40 * intensity}px)`;
+		} else if (type === "slide_down") {
+			node.style.opacity = "0";
+			node.style.transform = `${origTransform} translateY(${-40 * intensity}px)`;
+		} else if (type === "slide_left") {
+			node.style.opacity = "0";
+			node.style.transform = `${origTransform} translateX(40px)`;
+		} else if (type === "slide_right") {
+			node.style.opacity = "0";
+			node.style.transform = `${origTransform} translateX(-40px)`;
+		} else if (type === "scale_up" || type === "pop") {
+			node.style.opacity = "0";
+			node.style.transform = `${origTransform} scale(${Math.max(0.1, 1 - 0.7 * intensity)})`;
+		} else if (type === "rotate_in") {
+			node.style.opacity = "0";
+			node.style.transform = `${origTransform} rotate(${-90 * intensity}deg) scale(${Math.max(0.3, 1 - 0.5 * intensity)})`;
+		} else if (type === "blur_in") {
+			node.style.opacity = "0";
+			node.style.filter = "blur(12px)";
+		}
+
+		void node.offsetWidth; // force reflow
+
+		node.style.transition = `all ${dur}ms cubic-bezier(0.16, 1, 0.3, 1) ${delay}ms`;
+		node.style.opacity = type === "fade_out" ? "0" : String(elem.style?.opacity ?? 1);
+		node.style.transform = origTransform;
+		if (type === "blur_in") {
+			node.style.filter = elem.style?.filter || "none";
+		}
+
+		setTimeout(() => {
+			node.style.transition = "";
+			this.updateCanvas();
+		}, dur + delay + 50);
+	}
+
+	public previewAnimation() {
+		const animatedElements = (this.screen.elements || []).filter((element) =>
+			element.visible !== false && element.animation && element.animation.type !== "none",
+		);
+		if (animatedElements.length === 0) {
+			if (this.isAdvancedMode) this.setWorkspaceMode("animate");
+			else this.setActiveLeftTab("animations");
+			return;
+		}
+		animatedElements.forEach((element) => this.playElementQuickPreview(element.id));
+	}
+
 	private renderElementsCatalog() {
 		const searchWrap = document.createElement("div");
 		searchWrap.style.cssText = `padding: 8px 10px; background: ${StudioTokens.colors.surface1}; border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};`;
@@ -1373,7 +3875,7 @@ export class DeathScreenEditor {
 			{
 				title: "FORMAS Y MARCOS",
 				items: [
-					{ n: "Tarjeta Contenedor (Glass)", t: "card", icon: "square" },
+					{ n: "Tarjeta Contenedor (Glass)", t: "container", icon: "square" },
 					{ n: "Marco Táctico Agrupador", t: "container", icon: "layout" },
 					{ n: "Rectángulo Sólido", t: "shape", s: "rectangle", icon: "square" },
 					{ n: "Círculo / Diana", t: "shape", s: "circle", icon: "circle" },
@@ -1391,8 +3893,8 @@ export class DeathScreenEditor {
 				items: [
 					{ n: "Ficha del Asesino", t: "killer_info", icon: "crosshair" },
 					{ n: "Estadísticas y Causa", t: "stats", icon: "sliders" },
-					{ n: "Vidas Restantes", t: "lives", icon: "shield" },
-					{ n: "Cuenta Regresiva", t: "countdown", icon: "timeline" },
+					{ n: "Vidas Restantes", t: "remaining_lives", icon: "shield" },
+					{ n: "Cuenta Regresiva", t: "respawn_countdown", icon: "timeline" },
 					{ n: "Botón de Acción", t: "action_button", icon: "check" },
 					{ n: "Barra de Progreso", t: "progress_bar", icon: "loader" },
 					{ n: "Efecto / Superposición", t: "effect_overlay", icon: "sparkles" },
@@ -1466,6 +3968,10 @@ export class DeathScreenEditor {
 
 	private renderBackgroundsManagerTab() {
 		if (!this.layersListEl) return;
+		if (!this.isAdvancedMode) {
+			this.renderSimpleBackgroundsTab();
+			return;
+		}
 		this.backgroundManager.renderSidebarPanel(
 			this.layersListEl,
 			this.screen.background || {},
@@ -1555,227 +4061,7 @@ export class DeathScreenEditor {
 		const col = document.createElement("div");
 		col.style.cssText = "flex: 1; display: flex; flex-direction: column; overflow: hidden; position: relative;";
 
-		// Secondary Toolbar (Aspect ratio, Zoom, Snapping, Grid, Safe Area, Modes)
-		const subBar = document.createElement("div");
-		subBar.className = "studio-sub-bar";
-		subBar.style.cssText = `
-			height: 36px;
-			background: ${StudioTokens.colors.surface1};
-			border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};
-			display: flex;
-			align-items: center;
-			justify-content: space-between;
-			padding: 0 12px;
-			user-select: none;
-			font-size: ${StudioTokens.typography.sizeSm};
-			color: ${StudioTokens.colors.textSecondary};
-			z-index: 25;
-		`;
-
-		// Left Controls: Aspect ratio, Backdrop selector, Zoom
-		const leftC = document.createElement("div");
-		leftC.style.cssText = "display: flex; align-items: center; gap: 8px;";
-
-		const aspectSelect = document.createElement("select");
-		aspectSelect.style.cssText = `
-			background: ${StudioTokens.colors.surface2};
-			color: ${StudioTokens.colors.textPrimary};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			padding: 2px 6px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: 11px;
-		`;
-		[
-			{ v: "desktop", t: "16:9 1080p" },
-			{ v: "ultrawide", t: "21:9 Ultrawide" },
-			{ v: "tablet", t: "4:3 Tablet" },
-			{ v: "mobile", t: "9:16 Vertical" },
-		].forEach((opt) => {
-			const o = document.createElement("option");
-			o.value = opt.v;
-			o.textContent = opt.t;
-			if (this.previewDevice === opt.v) o.selected = true;
-			aspectSelect.appendChild(o);
-		});
-		aspectSelect.onchange = () => {
-			this.previewDevice = aspectSelect.value as any;
-			this.recalculateCanvasFit();
-		};
-		leftC.appendChild(aspectSelect);
-
-		// Reference Backdrop selector
-		const bgSelect = document.createElement("select");
-		bgSelect.style.cssText = `
-			background: ${StudioTokens.colors.surface2};
-			color: ${StudioTokens.colors.textPrimary};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			padding: 2px 6px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: 11px;
-		`;
-		[
-			{ v: "dark", t: "Fondo Oscuro" },
-			{ v: "checker", t: "Transparencia" },
-			{ v: "cyberpunk", t: "Escenario Ciberpunk" },
-			{ v: "hangar", t: "Hangar Espacial" },
-		].forEach((bg) => {
-			const opt = document.createElement("option");
-			opt.value = bg.v;
-			opt.textContent = bg.t;
-			if (this.canvasBackdropMode === bg.v) opt.selected = true;
-			bgSelect.appendChild(opt);
-		});
-		bgSelect.onchange = () => {
-			this.canvasBackdropMode = bgSelect.value as any;
-			this.updateCanvas();
-		};
-		leftC.appendChild(bgSelect);
-
-		// Zoom controls
-		const zoomGroup = document.createElement("div");
-		zoomGroup.style.cssText = `display: flex; align-items: center; background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; border-radius: ${StudioTokens.radii.sm};`;
-		const zoomOut = document.createElement("button");
-		zoomOut.type = "button";
-		zoomOut.style.cssText = "background:none; border:none; color:#888; padding:2px 6px; cursor:pointer;";
-		zoomOut.innerHTML = renderStudioIcon("zoom-out", 12);
-		zoomOut.onclick = () => {
-			this.zoomLevel = Math.max(0.25, this.zoomLevel - 0.1);
-			this.recalculateCanvasFit();
-		};
-		const zoomFit = document.createElement("button");
-		zoomFit.type = "button";
-		zoomFit.style.cssText = "background:none; border:none; color:#ccc; padding:2px 6px; font-size:10px; cursor:pointer;";
-		zoomFit.textContent = "Fit";
-		zoomFit.onclick = () => {
-			this.zoomLevel = 1.0;
-			this.canvasPanX = 0;
-			this.canvasPanY = 0;
-			this.recalculateCanvasFit();
-		};
-		const zoomIn = document.createElement("button");
-		zoomIn.type = "button";
-		zoomIn.style.cssText = "background:none; border:none; color:#888; padding:2px 6px; cursor:pointer;";
-		zoomIn.innerHTML = renderStudioIcon("zoom-in", 12);
-		zoomIn.onclick = () => {
-			this.zoomLevel = Math.min(3.0, this.zoomLevel + 0.1);
-			this.recalculateCanvasFit();
-		};
-		zoomGroup.append(zoomOut, zoomFit, zoomIn);
-		leftC.appendChild(zoomGroup);
-
-		subBar.appendChild(leftC);
-
-		// Center Controls: Workspace Modes
-		const modeGroup = document.createElement("div");
-		modeGroup.style.cssText = `display: flex; background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; border-radius: ${StudioTokens.radii.sm}; padding: 2px;`;
-
-		const modes = [
-			{ id: "design", label: "Diseñar", icon: "layout" },
-			{ id: "animate", label: "Animar", icon: "sparkles" },
-			{ id: "test", label: "Probar", icon: "play" },
-		];
-
-		modes.forEach((m) => {
-			const b = document.createElement("button");
-			b.type = "button";
-			const isA = this.activeWorkspaceMode === m.id;
-			b.style.cssText = `
-				background: ${isA ? StudioTokens.colors.accent : "transparent"};
-				color: ${isA ? "#090b0e" : StudioTokens.colors.textSecondary};
-				border: none;
-				padding: 3px 10px;
-				font-size: ${StudioTokens.typography.sizeSm};
-				font-weight: 600;
-				border-radius: ${StudioTokens.radii.xs};
-				cursor: pointer;
-				display: flex;
-				align-items: center;
-				gap: 5px;
-				transition: ${StudioTokens.transitions.fast};
-			`;
-			b.innerHTML = `${renderStudioIcon(m.icon as any, 12, isA ? "#090b0e" : "currentColor")} <span>${m.label}</span>`;
-			b.onclick = () => this.setWorkspaceMode(m.id as any);
-			modeGroup.appendChild(b);
-		});
-		subBar.appendChild(modeGroup);
-
-		// Right Controls: Safe Area, Grid, Snapping
-		const rightC = document.createElement("div");
-		rightC.style.cssText = "display: flex; align-items: center; gap: 8px;";
-
-		const snapBtn = document.createElement("button");
-		snapBtn.type = "button";
-		snapBtn.title = "Ajuste Inteligente (Snapping)";
-		snapBtn.style.cssText = `
-			background: ${this.smartSnappingEnabled ? StudioTokens.colors.surfaceActive : "transparent"};
-			border: 1px solid ${this.smartSnappingEnabled ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
-			color: ${this.smartSnappingEnabled ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-			padding: 3px 6px;
-			border-radius: ${StudioTokens.radii.xs};
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			gap: 4px;
-			font-size: 11px;
-		`;
-		snapBtn.innerHTML = `${renderStudioIcon("magnet", 12)} <span>Ajuste</span>`;
-		snapBtn.onclick = () => {
-			this.smartSnappingEnabled = !this.smartSnappingEnabled;
-			this.render(this.container!);
-		};
-
-		const gridBtn = document.createElement("button");
-		gridBtn.type = "button";
-		gridBtn.title = "Cuadrícula Guía";
-		gridBtn.style.cssText = `
-			background: ${this.showGrid ? StudioTokens.colors.surfaceActive : "transparent"};
-			border: 1px solid ${this.showGrid ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
-			color: ${this.showGrid ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-			padding: 3px 6px;
-			border-radius: ${StudioTokens.radii.xs};
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			gap: 4px;
-			font-size: 11px;
-		`;
-		gridBtn.innerHTML = `${renderStudioIcon("grid", 12)} <span>Cuadrícula</span>`;
-		gridBtn.onclick = () => {
-			this.showGrid = !this.showGrid;
-			if (this.gridOverlayEl) this.gridOverlayEl.style.display = this.showGrid ? "block" : "none";
-			gridBtn.style.borderColor = this.showGrid ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle;
-			gridBtn.style.color = this.showGrid ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
-		};
-
-		const safeBtn = document.createElement("button");
-		safeBtn.type = "button";
-		safeBtn.title = "Área Segura 90%";
-		safeBtn.style.cssText = `
-			background: ${this.showSafeArea ? StudioTokens.colors.surfaceActive : "transparent"};
-			border: 1px solid ${this.showSafeArea ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
-			color: ${this.showSafeArea ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-			padding: 3px 6px;
-			border-radius: ${StudioTokens.radii.xs};
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			gap: 4px;
-			font-size: 11px;
-		`;
-		safeBtn.innerHTML = `${renderStudioIcon("shield", 12)} <span>Safe Area</span>`;
-		safeBtn.onclick = () => {
-			this.showSafeArea = !this.showSafeArea;
-			if (this.safeAreaEl) this.safeAreaEl.style.display = this.showSafeArea ? "block" : "none";
-			safeBtn.style.borderColor = this.showSafeArea ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle;
-			safeBtn.style.color = this.showSafeArea ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
-		};
-
-		rightC.append(snapBtn, gridBtn, safeBtn);
-		subBar.appendChild(rightC);
-
-		col.appendChild(subBar);
-
-		// Canvas Viewport & Wrapper
+		// Canvas Viewport & Wrapper - Reclaims full height without stacked subBar (Studio 4.4 Protagonist Canvas)
 		this.canvasViewport = document.createElement("div");
 		this.canvasViewport.className = "studio-canvas-viewport";
 		this.canvasViewport.style.cssText = "flex: 1; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #07090c;";
@@ -1786,7 +4072,7 @@ export class DeathScreenEditor {
 
 		// Pan & Zoom events
 		this.canvasViewport.onmousedown = (e) => {
-			if (e.button === 1 || this.activeCanvasTool === "hand" || e.spaceKey) {
+			if (e.button === 1 || this.activeCanvasTool === "hand" || this.spacePressed) {
 				this.isPanning = true;
 				this.panStartX = e.clientX - this.canvasPanX;
 				this.panStartY = e.clientY - this.canvasPanY;
@@ -1800,22 +4086,24 @@ export class DeathScreenEditor {
 			}
 		};
 
-		window.addEventListener("mousemove", (e) => {
+		this.canvasPanMoveHandler = (e) => {
 			if (this.isPanning && this.canvasWrapper) {
 				this.canvasPanX = e.clientX - this.panStartX;
 				this.canvasPanY = e.clientY - this.panStartY;
 				this.recalculateCanvasFit();
 			}
-		});
+		};
+		window.addEventListener("mousemove", this.canvasPanMoveHandler);
 
-		window.addEventListener("mouseup", () => {
+		this.canvasPanUpHandler = () => {
 			if (this.isPanning) {
 				this.isPanning = false;
 				if (this.canvasViewport) {
 					this.canvasViewport.style.cursor = this.activeCanvasTool === "hand" ? "grab" : "default";
 				}
 			}
-		});
+		};
+		window.addEventListener("mouseup", this.canvasPanUpHandler);
 
 		// Wheel Zoom
 		this.canvasViewport.onwheel = (e) => {
@@ -1845,9 +4133,480 @@ export class DeathScreenEditor {
 
 		this.canvasWrapper.appendChild(this.canvasEl);
 		this.canvasViewport.appendChild(this.canvasWrapper);
-		col.appendChild(this.canvasViewport);
 
+		// Floating Canvas Controls (Studio 4.4 Protagonist Overlay)
+		this.canvasViewport.appendChild(this.createFloatingCanvasControls());
+
+		// Floating Contextual Action Bar (Studio 4.4 Quick Actions on Canvas Selection)
+		this.contextualActionBarEl = this.createContextualActionBar();
+		this.canvasViewport.appendChild(this.contextualActionBarEl);
+
+		// Floating Test Mode Exit Banner
+		this.canvasViewport.appendChild(this.createTestModeExitBanner());
+
+		col.appendChild(this.canvasViewport);
 		return col;
+	}
+
+	private createFloatingCanvasControls(): HTMLElement {
+		const bar = document.createElement("div");
+		bar.className = "studio-floating-canvas-controls";
+		bar.style.cssText = `
+			position: absolute;
+			top: 12px;
+			left: 14px;
+			background: rgba(12, 16, 22, 0.88);
+			backdrop-filter: blur(10px);
+			-webkit-backdrop-filter: blur(10px);
+			border: 1px solid rgba(255, 255, 255, 0.09);
+			box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+			border-radius: ${StudioTokens.radii.md};
+			padding: 4px 8px;
+			display: flex;
+			align-items: center;
+			gap: 6px;
+			z-index: 40;
+			user-select: none;
+		`;
+		if (!this.isAdvancedMode) {
+			const zoomOut = document.createElement("button");
+			zoomOut.type = "button";
+			zoomOut.title = "Alejar";
+			zoomOut.setAttribute("aria-label", "Alejar lienzo");
+			zoomOut.style.cssText = `background:transparent;border:0;color:${StudioTokens.colors.textSecondary};padding:5px 7px;cursor:pointer;`;
+			zoomOut.innerHTML = renderStudioIcon("zoom-out", 14);
+			zoomOut.onclick = () => { this.zoomLevel = Math.max(0.25, this.zoomLevel - 0.1); this.recalculateCanvasFit(); };
+			const fit = document.createElement("button");
+			fit.type = "button";
+			fit.title = "Ajustar al lienzo";
+			fit.textContent = "Ajustar";
+			fit.style.cssText = `background:transparent;border:0;color:${StudioTokens.colors.accent};padding:5px 7px;font-size:${StudioTokens.typography.sizeXs};font-weight:600;cursor:pointer;`;
+			fit.onclick = () => { this.zoomLevel = 1; this.canvasPanX = 0; this.canvasPanY = 0; this.recalculateCanvasFit(); };
+			const zoomIn = document.createElement("button");
+			zoomIn.type = "button";
+			zoomIn.title = "Acercar";
+			zoomIn.setAttribute("aria-label", "Acercar lienzo");
+			zoomIn.style.cssText = `background:transparent;border:0;color:${StudioTokens.colors.textSecondary};padding:5px 7px;cursor:pointer;`;
+			zoomIn.innerHTML = renderStudioIcon("zoom-in", 14);
+			zoomIn.onclick = () => { this.zoomLevel = Math.min(3, this.zoomLevel + 0.1); this.recalculateCanvasFit(); };
+			bar.append(zoomOut, fit, zoomIn);
+			return bar;
+		}
+
+		// Aspect Ratio Select
+		const aspectSelect = document.createElement("select");
+		aspectSelect.style.cssText = `
+			background: ${StudioTokens.colors.surface2};
+			color: ${StudioTokens.colors.textPrimary};
+			border: 1px solid ${StudioTokens.colors.borderSubtle};
+			padding: 2px 6px;
+			border-radius: ${StudioTokens.radii.xs};
+			font-size: 11px;
+			cursor: pointer;
+		`;
+		[
+			{ v: "desktop", t: "16:9 1080p" },
+			{ v: "ultrawide", t: "21:9 Ultrawide" },
+			{ v: "tablet", t: "4:3 Tablet" },
+			{ v: "mobile", t: "9:16 Vertical" },
+		].forEach((opt) => {
+			const o = document.createElement("option");
+			o.value = opt.v;
+			o.textContent = opt.t;
+			if (this.previewDevice === opt.v) o.selected = true;
+			aspectSelect.appendChild(o);
+		});
+		aspectSelect.onchange = () => {
+			this.previewDevice = aspectSelect.value as any;
+			this.recalculateCanvasFit();
+		};
+		bar.appendChild(aspectSelect);
+
+		// Reference Backdrop Select
+		const bgSelect = document.createElement("select");
+		bgSelect.style.cssText = `
+			background: ${StudioTokens.colors.surface2};
+			color: ${StudioTokens.colors.textPrimary};
+			border: 1px solid ${StudioTokens.colors.borderSubtle};
+			padding: 2px 6px;
+			border-radius: ${StudioTokens.radii.xs};
+			font-size: 11px;
+			cursor: pointer;
+		`;
+		[
+			{ v: "dark", t: "Fondo Oscuro" },
+			{ v: "checker", t: "Transparencia" },
+			{ v: "cyberpunk", t: "Escenario Ciberpunk" },
+			{ v: "hangar", t: "Hangar Espacial" },
+		].forEach((bg) => {
+			const opt = document.createElement("option");
+			opt.value = bg.v;
+			opt.textContent = bg.t;
+			if (this.canvasBackdropMode === bg.v) opt.selected = true;
+			bgSelect.appendChild(opt);
+		});
+		bgSelect.onchange = () => {
+			this.canvasBackdropMode = bgSelect.value as any;
+			this.updateCanvas();
+		};
+		bar.appendChild(bgSelect);
+
+		// Separator
+		const sep1 = document.createElement("div");
+		sep1.style.cssText = "width: 1px; height: 16px; background: rgba(255,255,255,0.12); margin: 0 2px;";
+		bar.appendChild(sep1);
+
+		// Zoom Group
+		const zoomGroup = document.createElement("div");
+		zoomGroup.style.cssText = "display: flex; align-items: center; gap: 2px;";
+
+		const zoomOut = document.createElement("button");
+		zoomOut.type = "button";
+		zoomOut.title = "Alejar Zoom";
+		zoomOut.style.cssText = "background:none; border:none; color:#888; padding:3px 5px; cursor:pointer; border-radius:3px; display:flex; align-items:center;";
+		zoomOut.innerHTML = renderStudioIcon("zoom-out", 12);
+		zoomOut.onclick = () => {
+			this.zoomLevel = Math.max(0.25, this.zoomLevel - 0.1);
+			this.recalculateCanvasFit();
+		};
+
+		const zoomFit = document.createElement("button");
+		zoomFit.type = "button";
+		zoomFit.title = "Ajustar al Lienzo (Auto-Fit)";
+		zoomFit.style.cssText = "background:none; border:none; color:#00d2ff; padding:2px 6px; font-size:10px; font-weight:600; cursor:pointer; border-radius:3px;";
+		zoomFit.textContent = "Fit";
+		zoomFit.onclick = () => {
+			this.zoomLevel = 1.0;
+			this.canvasPanX = 0;
+			this.canvasPanY = 0;
+			this.recalculateCanvasFit();
+		};
+
+		const zoom100 = document.createElement("button");
+		zoom100.type = "button";
+		zoom100.title = "Escala Real 100%";
+		zoom100.style.cssText = "background:none; border:none; color:#ccc; padding:2px 5px; font-size:10px; cursor:pointer; border-radius:3px;";
+		zoom100.textContent = "100%";
+		zoom100.onclick = () => {
+			this.zoomLevel = 1.0;
+			this.recalculateCanvasFit();
+		};
+
+		const zoomIn = document.createElement("button");
+		zoomIn.type = "button";
+		zoomIn.title = "Acercar Zoom";
+		zoomIn.style.cssText = "background:none; border:none; color:#888; padding:3px 5px; cursor:pointer; border-radius:3px; display:flex; align-items:center;";
+		zoomIn.innerHTML = renderStudioIcon("zoom-in", 12);
+		zoomIn.onclick = () => {
+			this.zoomLevel = Math.min(3.0, this.zoomLevel + 0.1);
+			this.recalculateCanvasFit();
+		};
+
+		const zoomSel = document.createElement("button");
+		zoomSel.type = "button";
+		zoomSel.title = "Ajustar a Selección";
+		zoomSel.style.cssText = "background:none; border:none; color:#888; padding:3px 5px; cursor:pointer; border-radius:3px; display:flex; align-items:center;";
+		zoomSel.innerHTML = renderStudioIcon("crop", 12);
+		zoomSel.onclick = () => this.zoomToSelection();
+
+		zoomGroup.append(zoomOut, zoomFit, zoom100, zoomIn, zoomSel);
+		bar.appendChild(zoomGroup);
+
+		// Separator
+		const sep2 = document.createElement("div");
+		sep2.style.cssText = "width: 1px; height: 16px; background: rgba(255,255,255,0.12); margin: 0 2px;";
+		bar.appendChild(sep2);
+
+		// View Helpers (Snapping, Grid, Safe Area)
+		const snapBtn = document.createElement("button");
+		snapBtn.type = "button";
+		snapBtn.title = "Ajuste Inteligente (Snapping)";
+		snapBtn.style.cssText = `
+			background: ${this.smartSnappingEnabled ? "rgba(0, 210, 255, 0.15)" : "transparent"};
+			border: 1px solid ${this.smartSnappingEnabled ? StudioTokens.colors.accent : "transparent"};
+			color: ${this.smartSnappingEnabled ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
+			padding: 3px 6px;
+			border-radius: ${StudioTokens.radii.xs};
+			cursor: pointer;
+			display: flex;
+			align-items: center;
+			gap: 4px;
+			font-size: 11px;
+		`;
+		snapBtn.innerHTML = `${renderStudioIcon("magnet", 12)} <span>Ajuste</span>`;
+		snapBtn.onclick = () => {
+			this.smartSnappingEnabled = !this.smartSnappingEnabled;
+			snapBtn.style.background = this.smartSnappingEnabled ? "rgba(0, 210, 255, 0.15)" : "transparent";
+			snapBtn.style.borderColor = this.smartSnappingEnabled ? StudioTokens.colors.accent : "transparent";
+			snapBtn.style.color = this.smartSnappingEnabled ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
+		};
+
+		const gridBtn = document.createElement("button");
+		gridBtn.type = "button";
+		gridBtn.title = "Cuadrícula Guía";
+		gridBtn.style.cssText = `
+			background: ${this.showGrid ? "rgba(0, 210, 255, 0.15)" : "transparent"};
+			border: 1px solid ${this.showGrid ? StudioTokens.colors.accent : "transparent"};
+			color: ${this.showGrid ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
+			padding: 3px 6px;
+			border-radius: ${StudioTokens.radii.xs};
+			cursor: pointer;
+			display: flex;
+			align-items: center;
+			gap: 4px;
+			font-size: 11px;
+		`;
+		gridBtn.innerHTML = `${renderStudioIcon("grid", 12)} <span>Cuadrícula</span>`;
+		gridBtn.onclick = () => {
+			this.showGrid = !this.showGrid;
+			if (this.gridOverlayEl) this.gridOverlayEl.style.display = this.showGrid ? "block" : "none";
+			gridBtn.style.background = this.showGrid ? "rgba(0, 210, 255, 0.15)" : "transparent";
+			gridBtn.style.borderColor = this.showGrid ? StudioTokens.colors.accent : "transparent";
+			gridBtn.style.color = this.showGrid ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
+		};
+
+		const safeBtn = document.createElement("button");
+		safeBtn.type = "button";
+		safeBtn.title = "Área Segura 90%";
+		safeBtn.style.cssText = `
+			background: ${this.showSafeArea ? "rgba(0, 210, 255, 0.15)" : "transparent"};
+			border: 1px solid ${this.showSafeArea ? StudioTokens.colors.accent : "transparent"};
+			color: ${this.showSafeArea ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
+			padding: 3px 6px;
+			border-radius: ${StudioTokens.radii.xs};
+			cursor: pointer;
+			display: flex;
+			align-items: center;
+			gap: 4px;
+			font-size: 11px;
+		`;
+		safeBtn.innerHTML = `${renderStudioIcon("shield", 12)} <span>Safe Area</span>`;
+		safeBtn.onclick = () => {
+			this.showSafeArea = !this.showSafeArea;
+			if (this.safeAreaEl) this.safeAreaEl.style.display = this.showSafeArea ? "block" : "none";
+			safeBtn.style.background = this.showSafeArea ? "rgba(0, 210, 255, 0.15)" : "transparent";
+			safeBtn.style.borderColor = this.showSafeArea ? StudioTokens.colors.accent : "transparent";
+			safeBtn.style.color = this.showSafeArea ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
+		};
+
+		bar.append(snapBtn, gridBtn, safeBtn);
+		return bar;
+	}
+
+	private createContextualActionBar(): HTMLElement {
+		const bar = document.createElement("div");
+		bar.className = "studio-floating-contextual-bar";
+		bar.style.cssText = `
+			position: absolute;
+			bottom: 20px;
+			left: 50%;
+			transform: translateX(-50%);
+			background: rgba(14, 18, 25, 0.94);
+			backdrop-filter: blur(12px);
+			-webkit-backdrop-filter: blur(12px);
+			border: 1px solid rgba(0, 210, 255, 0.28);
+			box-shadow: 0 10px 32px rgba(0, 0, 0, 0.65);
+			border-radius: ${StudioTokens.radii.lg};
+			padding: 6px 14px;
+			display: none;
+			align-items: center;
+			gap: 8px;
+			z-index: 60;
+			user-select: none;
+			transition: opacity 0.15s ease, transform 0.15s ease;
+		`;
+		return bar;
+	}
+
+	public updateContextualActionBar() {
+		if (!this.contextualActionBarEl) return;
+		if (!this.isAdvancedMode || this.activeWorkspaceMode === "test" || this.selectedElementIds.size === 0) {
+			this.contextualActionBarEl.style.display = "none";
+			return;
+		}
+
+		this.contextualActionBarEl.innerHTML = "";
+		this.contextualActionBarEl.style.display = "flex";
+
+		const sel = this.getSelectedElements();
+
+		if (sel.length === 1) {
+			const elem = sel[0];
+
+			// Name & Type Badge
+			const badge = document.createElement("div");
+			badge.style.cssText = "display: flex; align-items: center; gap: 6px; padding-right: 6px; border-right: 1px solid rgba(255,255,255,0.12);";
+			badge.innerHTML = `
+				<span style="font-weight: 700; color: #00d2ff; font-size: 11px;">${elem.name}</span>
+				<span style="font-size: 9px; color: #8fa3b8; background: rgba(255,255,255,0.08); padding: 2px 5px; border-radius: 3px;">${elem.type}</span>
+			`;
+			this.contextualActionBarEl.appendChild(badge);
+
+			// Inline Text Edit Button (if text-based)
+			const isText = ["title", "subtitle", "text", "badge", "action_button"].includes(elem.type);
+			if (isText) {
+				const editBtn = document.createElement("button");
+				editBtn.type = "button";
+				editBtn.title = "Editar Texto en Lienzo (Doble Clic)";
+				editBtn.style.cssText = `
+					background: ${StudioTokens.colors.surface2};
+					border: 1px solid ${StudioTokens.colors.borderSubtle};
+					color: ${StudioTokens.colors.textPrimary};
+					padding: 4px 8px;
+					font-size: 11px;
+					border-radius: ${StudioTokens.radii.xs};
+					cursor: pointer;
+					display: flex;
+					align-items: center;
+					gap: 4px;
+				`;
+				editBtn.innerHTML = `${renderStudioIcon("edit", 12, StudioTokens.colors.accent)} <span>Editar</span>`;
+				editBtn.onclick = () => {
+					const elDom = this.canvasEl?.querySelector(`[data-element-id="${elem.id}"]`) as HTMLElement;
+					if (elDom) this.openInlineTextEditor(elem, elDom);
+				};
+				this.contextualActionBarEl.appendChild(editBtn);
+			}
+
+			// Quick Color Palette
+			const palWrap = document.createElement("div");
+			palWrap.style.cssText = "display: flex; align-items: center; gap: 4px; padding: 0 4px;";
+			const colors = ["#ffffff", "#00d2ff", "#ff0055", "#ffd700", "#00ffaa", "#9d4edd"];
+			colors.forEach((hex) => {
+				const dot = document.createElement("button");
+				dot.type = "button";
+				dot.title = `Aplicar ${hex}`;
+				dot.style.cssText = `width: 16px; height: 16px; border-radius: 50%; background: ${hex}; border: 1px solid rgba(255,255,255,0.3); cursor: pointer; padding: 0;`;
+				dot.onclick = () => {
+					this.recordHistory();
+					if (!elem.style) elem.style = {};
+					if (isText) elem.style.color = hex;
+					else elem.style.backgroundColor = hex;
+					this.hasUnsavedChanges = true;
+					this.onSync();
+					this.updateCanvas();
+				};
+				palWrap.appendChild(dot);
+			});
+			this.contextualActionBarEl.appendChild(palWrap);
+
+			// Action Buttons (Duplicate, Delete, Preview Anim)
+			const sep = document.createElement("div");
+			sep.style.cssText = "width: 1px; height: 16px; background: rgba(255,255,255,0.12); margin: 0 2px;";
+			this.contextualActionBarEl.appendChild(sep);
+
+			const dupBtn = document.createElement("button");
+			dupBtn.type = "button";
+			dupBtn.title = "Duplicar Capa (Ctrl+D)";
+			dupBtn.style.cssText = `background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; color: ${StudioTokens.colors.textPrimary}; padding: 4px 6px; border-radius: 4px; cursor: pointer; display: flex; align-items: center; gap: 4px; font-size: 11px;`;
+			dupBtn.innerHTML = `${renderStudioIcon("copy", 12)} <span>Duplicar</span>`;
+			dupBtn.onclick = () => this.duplicateElement(elem.id);
+			this.contextualActionBarEl.appendChild(dupBtn);
+
+			const animBtn = document.createElement("button");
+			animBtn.type = "button";
+			animBtn.title = "Previsualizar Animación";
+			animBtn.style.cssText = `background: ${StudioTokens.colors.surface3}; border: 1px solid ${StudioTokens.colors.accentBorder}; color: ${StudioTokens.colors.accent}; padding: 4px 7px; border-radius: 4px; cursor: pointer; display: flex; align-items: center; gap: 4px; font-size: 11px;`;
+			animBtn.innerHTML = `${renderStudioIcon("sparkles", 12, StudioTokens.colors.accent)} <span>Animar</span>`;
+			animBtn.onclick = () => this.playElementQuickPreview(elem.id);
+			this.contextualActionBarEl.appendChild(animBtn);
+
+			const delBtn = document.createElement("button");
+			delBtn.type = "button";
+			delBtn.title = "Eliminar Capa (Del)";
+			delBtn.style.cssText = "background: rgba(255,68,68,0.15); border: 1px solid rgba(255,68,68,0.3); color: #ff6666; padding: 4px 6px; border-radius: 4px; cursor: pointer; display: flex; align-items: center;";
+			delBtn.innerHTML = renderStudioIcon("trash", 12, "#ff6666");
+			delBtn.onclick = () => this.removeElement(elem.id);
+			this.contextualActionBarEl.appendChild(delBtn);
+
+		} else if (sel.length > 1) {
+			// Multi-selection actions
+			const badge = document.createElement("span");
+			badge.style.cssText = "font-weight: 700; color: #00d2ff; font-size: 11px; padding-right: 6px; border-right: 1px solid rgba(255,255,255,0.12);";
+			badge.textContent = `${sel.length} seleccionados`;
+			this.contextualActionBarEl.appendChild(badge);
+
+			const alignTools = [
+				{ icon: "align-left", title: "Alinear Izquierda", fn: () => this.alignSelectedElements("left") },
+				{ icon: "align-center", title: "Alinear Centro Horizontal", fn: () => this.alignSelectedElements("center-h") },
+				{ icon: "align-right", title: "Alinear Derecha", fn: () => this.alignSelectedElements("right") },
+				{ icon: "align-top", title: "Alinear Arriba", fn: () => this.alignSelectedElements("top") },
+				{ icon: "align-middle", title: "Alinear Centro Vertical", fn: () => this.alignSelectedElements("center-v") },
+				{ icon: "align-bottom", title: "Alinear Abajo", fn: () => this.alignSelectedElements("bottom") },
+				{ icon: "distribute-h", title: "Distribuir Horizontalmente", fn: () => this.distributeSelectedElements("h") },
+				{ icon: "distribute-v", title: "Distribuir Verticalmente", fn: () => this.distributeSelectedElements("v") },
+				{ icon: "group", title: "Agrupar (Ctrl+G)", fn: () => this.groupSelectedElements() },
+			];
+
+			alignTools.forEach((tool) => {
+				const tb = document.createElement("button");
+				tb.type = "button";
+				tb.title = tool.title;
+				tb.style.cssText = "background:none; border:none; color:" + StudioTokens.colors.textSecondary + "; padding:3px 5px; cursor:pointer; border-radius:3px; display:flex; align-items:center;";
+				tb.innerHTML = renderStudioIcon(tool.icon as any, 12);
+				tb.onclick = () => tool.fn();
+				this.contextualActionBarEl!.appendChild(tb);
+			});
+
+			const delBtn = document.createElement("button");
+			delBtn.type = "button";
+			delBtn.title = "Eliminar Selección (Del)";
+			delBtn.style.cssText = "background: rgba(255,68,68,0.15); border: 1px solid rgba(255,68,68,0.3); color: #ff6666; padding: 4px 6px; border-radius: 4px; cursor: pointer; display: flex; align-items: center; margin-left: 4px;";
+			delBtn.innerHTML = renderStudioIcon("trash", 12, "#ff6666");
+			delBtn.onclick = () => this.deleteSelectedElements();
+			this.contextualActionBarEl.appendChild(delBtn);
+		}
+	}
+
+	private createTestModeExitBanner(): HTMLElement {
+		const banner = document.createElement("div");
+		banner.className = "studio-test-mode-exit-banner";
+		const isTest = this.activeWorkspaceMode === "test";
+		banner.style.cssText = `
+			position: absolute;
+			top: 14px;
+			left: 50%;
+			transform: translateX(-50%);
+			background: rgba(9, 13, 20, 0.92);
+			backdrop-filter: blur(10px);
+			-webkit-backdrop-filter: blur(10px);
+			border: 1px solid ${StudioTokens.colors.accent};
+			box-shadow: 0 4px 20px rgba(0, 210, 255, 0.25);
+			border-radius: ${StudioTokens.radii.pill};
+			padding: 6px 16px;
+			display: ${isTest ? "flex" : "none"};
+			align-items: center;
+			gap: 12px;
+			z-index: 80;
+			user-select: none;
+			font-size: 11px;
+			color: ${StudioTokens.colors.textPrimary};
+		`;
+
+		banner.innerHTML = `
+			<div style="display:flex; align-items:center; gap:6px;">
+				${renderStudioIcon("play", 13, StudioTokens.colors.accent)}
+				<span>Modo Probar Activo — Presiona <strong style="color:${StudioTokens.colors.accent};">ESC</strong> para volver a Diseñar</span>
+			</div>
+		`;
+
+		const exitBtn = document.createElement("button");
+		exitBtn.type = "button";
+		exitBtn.style.cssText = `
+			background: ${StudioTokens.colors.accent};
+			color: #07090c;
+			border: none;
+			padding: 3px 10px;
+			border-radius: ${StudioTokens.radii.xs};
+			font-size: 10px;
+			font-weight: 700;
+			cursor: pointer;
+		`;
+		exitBtn.textContent = "Salir a Diseñar";
+		exitBtn.onclick = () => this.setWorkspaceMode("design");
+		banner.appendChild(exitBtn);
+
+		return banner;
 	}
 
 	private handleCanvasDrop(e: DragEvent) {
@@ -1933,17 +4692,55 @@ export class DeathScreenEditor {
 		} else {
 			// Dark Studio / Screen Background
 			const bg = this.screen.background;
-			if (bg && bg.type === "image" && bg.imageUrl) {
+			if (bg?.type === "viper_cubes" || bg?.cubeEnvironment) {
+				this.canvasBgLayer.style.background = "linear-gradient(180deg,#071019 0%,#050812 100%)";
+			} else if (bg && bg.type === "image" && bg.imageUrl) {
 				this.canvasBgLayer.style.backgroundImage = `url("${bg.imageUrl}")`;
 				this.canvasBgLayer.style.backgroundSize = bg.imageFit || "cover";
 				this.canvasBgLayer.style.backgroundPosition = bg.imagePosition || "center";
-			} else if (bg && bg.type === "gradient" && bg.gradient) {
-				this.canvasBgLayer.style.background = bg.gradient;
+			} else if (bg && (bg.type === "gradient" || bg.gradient)) {
+				this.canvasBgLayer.style.background = bg.gradient || "radial-gradient(circle at center, #1a0b12 0%, #06080c 100%)";
 			} else {
-				this.canvasBgLayer.style.background = this.screen.backgroundColor || "#090b0e";
+				this.canvasBgLayer.style.background = this.screen.backgroundColor || bg?.color || "#090b0e";
 			}
 		}
 		this.canvasEl.appendChild(this.canvasBgLayer);
+		// Procedural pattern overlay (scanlines, grid, dots, vignette, voronoi)
+		const bgConfig = this.screen.background;
+		if (bgConfig?.pattern && bgConfig.pattern !== "none") {
+			const patEl = document.createElement("div");
+			patEl.className = "studio-canvas-pattern";
+			patEl.style.cssText = "position: absolute; inset: 0; pointer-events: none; z-index: 1;";
+			if (bgConfig.pattern === "scanlines") {
+				patEl.style.background = "repeating-linear-gradient(0deg, rgba(0,0,0,0.3) 0px, rgba(0,0,0,0.3) 1px, transparent 1px, transparent 3px)";
+			} else if (bgConfig.pattern === "grid") {
+				patEl.style.backgroundImage = "linear-gradient(to right, rgba(0,210,255,0.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(0,210,255,0.12) 1px, transparent 1px)";
+				patEl.style.backgroundSize = "24px 24px";
+			} else if (bgConfig.pattern === "dots") {
+				patEl.style.backgroundImage = "radial-gradient(circle, rgba(255,255,255,0.18) 1px, transparent 1px)";
+				patEl.style.backgroundSize = "18px 18px";
+			} else if (bgConfig.pattern === "vignette") {
+				patEl.style.background = "radial-gradient(circle at center, transparent 30%, rgba(0,0,0,0.85) 100%)";
+			} else if (bgConfig.pattern === "voronoi") {
+				patEl.style.background = "radial-gradient(circle at 20% 30%, rgba(0,210,255,0.15) 0%, transparent 40%), radial-gradient(circle at 80% 70%, rgba(255,0,85,0.12) 0%, transparent 40%)";
+			}
+			this.canvasEl.appendChild(patEl);
+		}
+
+		// Procedural tactical vignette
+		const vignetteAmount = typeof bgConfig?.vignette === "number" ? bgConfig.vignette : (bgConfig?.vignette ? 35 : 0);
+		if (vignetteAmount > 0) {
+			const vigEl = document.createElement("div");
+			vigEl.className = "studio-canvas-vignette";
+			vigEl.style.cssText = `
+				position: absolute;
+				inset: 0;
+				background: radial-gradient(circle at center, transparent ${Math.max(10, 100 - vignetteAmount)}%, rgba(0,0,0,${vignetteAmount / 100}) 100%);
+				pointer-events: none;
+				z-index: 1;
+			`;
+			this.canvasEl.appendChild(vigEl);
+		}
 
 		// Background overlay tint for text readability
 		const overlayEl = document.createElement("div");
@@ -2013,6 +4810,7 @@ export class DeathScreenEditor {
 			`;
 
 			if (s.backgroundColor) node.style.backgroundColor = s.backgroundColor;
+			if (s.gradient) node.style.backgroundImage = s.gradient;
 			if (s.borderColor) node.style.borderColor = s.borderColor;
 			if (s.borderWidth) node.style.borderWidth = `${s.borderWidth}px`;
 			if (s.borderStyle) node.style.borderStyle = s.borderStyle;
@@ -2024,10 +4822,27 @@ export class DeathScreenEditor {
 			if (s.fontWeight) node.style.fontWeight = String(s.fontWeight);
 			if (s.fontFamily) node.style.fontFamily = s.fontFamily;
 			if (s.textAlign) node.style.textAlign = s.textAlign;
+			if (s.textTransform) node.style.textTransform = s.textTransform;
 			if (s.letterSpacing) node.style.letterSpacing = `${s.letterSpacing}px`;
+			if (s.lineHeight) node.style.lineHeight = String(s.lineHeight);
+			if (s.textShadow) node.style.textShadow = s.textShadow;
+			if (s.textStroke) (node.style as any).webkitTextStroke = s.textStroke;
+			if (s.filter) node.style.filter = s.filter;
+
+			// Shape Geometries
+			if (elem.type === "shape" || s.shapeType) {
+				const shape = s.shapeType || "rectangle";
+				if (shape === "circle") node.style.borderRadius = "50%";
+				else if (shape === "pill") node.style.borderRadius = "9999px";
+				else if (shape === "triangle") node.style.clipPath = "polygon(50% 0%, 0% 100%, 100% 100%)";
+				else if (shape === "hexagon") node.style.clipPath = "polygon(25% 0%, 75% 0%, 100% 50%, 75% 100%, 25% 100%, 0% 50%)";
+				else if (shape === "star") node.style.clipPath = "polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%)";
+				else if (shape === "arrow") node.style.clipPath = "polygon(0% 20%, 60% 20%, 60% 0%, 100% 50%, 60% 100%, 60% 80%, 0% 80%)";
+				else if (shape === "corner") node.style.clipPath = "polygon(0 0, 100% 0, 100% 25%, 25% 25%, 25% 100%, 0 100%)";
+			}
 
 			// Content evaluation
-			let rawContent = elem.text || elem.content || "";
+		let rawContent = elem.content || elem.text || "";
 			if (!rawContent && elem.type === "title") rawContent = this.screen.title || "HAS MUERTO";
 			if (!rawContent && elem.type === "subtitle") rawContent = this.screen.subtitle || "Volviendo al punto de inicio...";
 			node.textContent = evaluateDynamicTokens(rawContent, {
@@ -2049,6 +4864,12 @@ export class DeathScreenEditor {
 				}
 			};
 
+			node.ondblclick = (e) => {
+				e.stopPropagation();
+				e.preventDefault();
+				this.openInlineTextEditor(elem, node);
+			};
+
 			node.oncontextmenu = (e) => {
 				e.preventDefault();
 				e.stopPropagation();
@@ -2062,6 +4883,194 @@ export class DeathScreenEditor {
 				this.renderElementGizmo(elem);
 			}
 		});
+
+		// 4b. Rewards Panel 2D Canvas Preview
+		if (this.screen.rewards?.enabled) {
+			const rewards = this.screen.rewards;
+			const rows = (rewards.rows || []).filter((r) => r.visible !== false);
+			const panel = document.createElement("section");
+			panel.className = "studio-canvas-rewards-preview";
+			panel.setAttribute("aria-label", rewards.title || "Recompensas");
+			panel.style.cssText = `
+				position: absolute;
+				left: 50%;
+				bottom: 6%;
+				transform: translateX(-50%);
+				z-index: 25;
+				max-width: 92%;
+				width: max-content;
+				padding: 12px 18px;
+				border-radius: 12px;
+				border: 1px solid ${rewards.accentColor || this.screen.accentColor || StudioTokens.colors.accent};
+				background: ${rewards.backgroundColor || "rgba(8, 13, 22, 0.88)"};
+				color: #fff;
+				box-sizing: border-box;
+				backdrop-filter: blur(10px);
+				pointer-events: none;
+				box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+			`;
+
+			const heading = document.createElement("strong");
+			heading.textContent = rewards.title || "Recompensas de la partida";
+			heading.style.cssText = `display: block; color: ${rewards.accentColor || this.screen.accentColor || StudioTokens.colors.accent}; font-size: 13px; font-weight: 700; margin-bottom: 3px;`;
+			const badge = document.createElement("span");
+			badge.className = "studio-rewards-demo-pill";
+			badge.style.cssText = "font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(255,180,0,0.25);color:#ffcc00;border:1px solid rgba(255,180,0,0.4);font-weight:700;margin-left:6px;";
+			badge.textContent = "PREVIEW / DEMO";
+			heading.appendChild(badge);
+			panel.appendChild(heading);
+
+			if (rewards.copy) {
+				const copy = document.createElement("div");
+				copy.textContent = rewards.copy;
+				copy.style.cssText = "font-size: 10px; opacity: 0.75; margin-bottom: 8px;";
+				panel.appendChild(copy);
+			}
+
+			const list = document.createElement("div");
+			const isCol = rewards.layout === "column";
+			list.style.cssText = `display: flex; flex-direction: ${isCol ? "column" : "row"}; flex-wrap: wrap; gap: ${isCol ? "6px" : "8px 16px"};`;
+
+			const mockStats: Record<string, string> = {
+				xpGained: "+125 XP",
+				score: "840",
+				killCount: "3",
+				placement: "#4",
+				timeAlive: "03:42",
+				damageDealt: "620",
+				damageTaken: "440",
+			};
+
+			const displayRows = rows.length > 0 ? rows : [
+				{ label: "Experiencia", icon: "✦", dataKey: "xpGained" as const, color: rewards.accentColor || this.screen.accentColor },
+				{ label: "Puntuación", icon: "★", dataKey: "score" as const, color: rewards.accentColor || this.screen.accentColor },
+			];
+
+			displayRows.forEach((row: any) => {
+				const item = document.createElement("div");
+				item.style.cssText = `display: flex; align-items: center; gap: 6px; font-size: 11px; color: ${row.color || "#fff"};`;
+				const iconEl = document.createElement("span");
+				iconEl.textContent = row.icon || "✦";
+				const labelEl = document.createElement("span");
+				labelEl.textContent = row.label || "Estadística";
+				labelEl.style.opacity = "0.85";
+				const valueEl = document.createElement("b");
+				const previewVal = (row.dataKey && mockStats[row.dataKey]) ? mockStats[row.dataKey] : (row.value || (row.type === "reward" ? "Recompensa" : "100"));
+				valueEl.textContent = String(previewVal);
+				valueEl.style.color = row.color || rewards.accentColor || this.screen.accentColor || StudioTokens.colors.accent;
+				item.append(iconEl, labelEl, valueEl);
+				list.appendChild(item);
+			});
+
+			panel.appendChild(list);
+			this.canvasEl.appendChild(panel);
+		}
+
+		// 5. Empty Canvas Discrete Guidance Card
+		if (sorted.length === 0 && this.activeWorkspaceMode !== "test" && !this.emptyCanvasGuideDismissed) {
+			const emptyGuide = document.createElement("div");
+			emptyGuide.className = "studio-empty-canvas-guide";
+			emptyGuide.style.cssText = `
+				position: absolute;
+				left: 50%;
+				top: 50%;
+				transform: translate(-50%, -50%);
+				width: 380px;
+				background: rgba(14, 18, 26, 0.90);
+				backdrop-filter: blur(14px);
+				border: 1px dashed ${StudioTokens.colors.accentBorder};
+				border-radius: ${StudioTokens.radii.lg};
+				padding: 24px;
+				display: flex;
+				flex-direction: column;
+				align-items: center;
+				gap: 16px;
+				box-shadow: 0 16px 36px rgba(0,0,0,0.6);
+				z-index: 50;
+				pointer-events: auto;
+			`;
+
+			const guideHeader = document.createElement("div");
+			guideHeader.style.cssText = "display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px;";
+			guideHeader.innerHTML = `
+				<div style="display:flex; align-items:center; justify-content:center; width:38px; height:38px; border-radius:50%; background:${StudioTokens.colors.accentMuted}; border:1px solid ${StudioTokens.colors.accentBorder};">
+					${renderStudioIcon("spark", 18, StudioTokens.colors.accent)}
+				</div>
+				<h3 style="margin:0; font-size:15px; font-weight:700; color:${StudioTokens.colors.textPrimary}; letter-spacing:0.5px;">Lienzo en Blanco</h3>
+				<p style="margin:0; font-size:11px; color:${StudioTokens.colors.textMuted}; line-height:1.4;">Comienza agregando un elemento básico o explorando las plantillas de partida.</p>
+			`;
+			emptyGuide.appendChild(guideHeader);
+
+			const btnGrid = document.createElement("div");
+			btnGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%;";
+
+			const makeQuickBtn = (label: string, icon: any, onClick: () => void, highlight = false) => {
+				const btn = document.createElement("button");
+				btn.type = "button";
+				btn.style.cssText = `
+					background: ${highlight ? StudioTokens.colors.accentMuted : StudioTokens.colors.surface2};
+					border: 1px solid ${highlight ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderNormal};
+					color: ${highlight ? StudioTokens.colors.accent : StudioTokens.colors.textPrimary};
+					border-radius: ${StudioTokens.radii.md};
+					padding: 8px 10px;
+					font-size: 11px;
+					font-weight: 600;
+					cursor: pointer;
+					display: flex;
+					align-items: center;
+					justify-content: center;
+					gap: 6px;
+					transition: all 0.15s ease;
+				`;
+				btn.innerHTML = `${renderStudioIcon(icon, 13, highlight ? StudioTokens.colors.accent : StudioTokens.colors.textMuted)} <span>${label}</span>`;
+				btn.onmouseenter = () => { btn.style.borderColor = StudioTokens.colors.accent; };
+				btn.onmouseleave = () => { btn.style.borderColor = highlight ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderNormal; };
+				btn.onclick = onClick;
+				return btn;
+			};
+
+			btnGrid.appendChild(makeQuickBtn("+ Añadir Título", "text", () => {
+				this.addElement("title");
+				this.updateCanvas();
+				this.updatePropertiesPanel();
+			}, true));
+
+			btnGrid.appendChild(makeQuickBtn("+ Añadir Forma", "shapes", () => {
+				this.addElement("shape");
+				this.updateCanvas();
+				this.updatePropertiesPanel();
+			}));
+
+			btnGrid.appendChild(makeQuickBtn("+ Elegir Fondo", "palette", () => {
+				this.switchLeftTab("backgrounds");
+			}));
+
+			btnGrid.appendChild(makeQuickBtn("+ Usar Plantilla Base", "spark", () => {
+				this.switchLeftTab("home");
+			}));
+
+			emptyGuide.appendChild(btnGrid);
+
+			const dismissBtn = document.createElement("button");
+			dismissBtn.type = "button";
+			dismissBtn.textContent = "Descartar sugerencia";
+			dismissBtn.style.cssText = `
+				background: transparent;
+				border: none;
+				color: ${StudioTokens.colors.textMuted};
+				font-size: 10px;
+				cursor: pointer;
+				text-decoration: underline;
+				padding: 2px 6px;
+			`;
+			dismissBtn.onclick = () => {
+				this.emptyCanvasGuideDismissed = true;
+				this.updateCanvas();
+			};
+			emptyGuide.appendChild(dismissBtn);
+
+			this.canvasEl.appendChild(emptyGuide);
+		}
 	}
 
 	private renderElementGizmo(elem: DeathScreenElement) {
@@ -2167,7 +5176,17 @@ export class DeathScreenEditor {
 		this.multiDragStartPositions.clear();
 		this.getSelectedElements().forEach((sel) => {
 			this.multiDragStartPositions.set(sel.id, { x: sel.x, y: sel.y });
+			if (sel.type === "container") {
+				this.screen.elements?.forEach((child) => {
+					if (child.groupId === sel.id && !this.selectedElementIds.has(child.id)) {
+						this.multiDragStartPositions.set(child.id, { x: child.x, y: child.y });
+					}
+				});
+			}
 		});
+
+		let activeSnapX: number | null = null;
+		let activeSnapY: number | null = null;
 
 		const onMove = (ev: MouseEvent) => {
 			if (!this.isDragging || !this.canvasEl) return;
@@ -2175,20 +5194,63 @@ export class DeathScreenEditor {
 			const deltaXPct = ((ev.clientX - this.dragStartX) / rect.width) * 100;
 			const deltaYPct = ((ev.clientY - this.dragStartY) / rect.height) * 100;
 
-			this.getSelectedElements().forEach((sel) => {
-				const start = this.multiDragStartPositions.get(sel.id);
+			let deltaX = deltaXPct;
+			let deltaY = deltaYPct;
+			activeSnapX = null;
+			activeSnapY = null;
+
+			if (this.smartSnappingEnabled && elem) {
+				const start = this.multiDragStartPositions.get(elem.id);
 				if (start) {
-					sel.x = Math.max(0, Math.min(100, Math.round((start.x + deltaXPct) * 10) / 10));
-					sel.y = Math.max(0, Math.min(100, Math.round((start.y + deltaYPct) * 10) / 10));
+					const candX = start.x + deltaXPct;
+					const candY = start.y + deltaYPct;
+
+					const snapTargetsX = [50, 10, 90];
+					this.screen.elements?.forEach((other) => {
+						if (!this.selectedElementIds.has(other.id) && other.groupId !== elem.id) {
+							snapTargetsX.push(other.x, other.x - other.width / 2, other.x + other.width / 2);
+						}
+					});
+					for (const tx of snapTargetsX) {
+						if (Math.abs(candX - tx) < 1.4) {
+							deltaX = tx - start.x;
+							activeSnapX = tx;
+							break;
+						}
+					}
+
+					const snapTargetsY = [50, 10, 90];
+					this.screen.elements?.forEach((other) => {
+						if (!this.selectedElementIds.has(other.id) && other.groupId !== elem.id) {
+							snapTargetsY.push(other.y, other.y - other.height / 2, other.y + other.height / 2);
+						}
+					});
+					for (const ty of snapTargetsY) {
+						if (Math.abs(candY - ty) < 1.4) {
+							deltaY = ty - start.y;
+							activeSnapY = ty;
+							break;
+						}
+					}
+				}
+			}
+
+			this.multiDragStartPositions.forEach((start, id) => {
+				const target = this.screen.elements?.find((e) => e.id === id);
+				if (target) {
+					target.x = Math.max(0, Math.min(100, Math.round((start.x + deltaX) * 10) / 10));
+					target.y = Math.max(0, Math.min(100, Math.round((start.y + deltaY) * 10) / 10));
 				}
 			});
 
+			this.renderSnapGuides(activeSnapX, activeSnapY);
 			this.updateCanvas();
 			this.updatePropertiesPanel();
 		};
 
 		const onUp = () => {
 			this.isDragging = false;
+			this.clearSnapGuides();
 			window.removeEventListener("mousemove", onMove);
 			window.removeEventListener("mouseup", onUp);
 
@@ -2377,7 +5439,10 @@ export class DeathScreenEditor {
 		`;
 
 		const items = [
-			{ l: "Duplicar", icon: "copy", action: () => this.duplicateElement(elem.id) },
+			{ l: "Duplicar (Ctrl+D)", icon: "copy", action: () => this.duplicateElement(elem.id) },
+			{ l: "Agrupar (Ctrl+G)", icon: "group", action: () => this.groupSelectedElements() },
+			{ l: "Desagrupar (Ctrl+Shift+G)", icon: "ungroup", action: () => this.ungroupSelectedElements() },
+			{ l: "Centrar en Canvas", icon: "crosshair", action: () => { this.alignSelectedElements("center-h"); this.alignSelectedElements("center-v"); } },
 			{ l: "Copiar Elemento", icon: "copy", action: () => (this.clipboardElement = JSON.parse(JSON.stringify(elem))) },
 			{ l: elem.locked ? "Desbloquear" : "Bloquear", icon: elem.locked ? "unlock" : "lock", action: () => { elem.locked = !elem.locked; this.updateAll(); } },
 			{ l: elem.visible === false ? "Mostrar" : "Ocultar", icon: elem.visible === false ? "eye" : "eye-off", action: () => { elem.visible = !elem.visible; this.updateAll(); } },
@@ -2409,18 +5474,27 @@ export class DeathScreenEditor {
 			btn.onclick = () => {
 				it.action();
 				this.contextMenuEl?.remove();
+				if (this.contextMenuOutsideHandler) {
+					document.removeEventListener("mousedown", this.contextMenuOutsideHandler);
+					this.contextMenuOutsideHandler = null;
+				}
+				this.contextMenuEl = null;
 			};
 			this.contextMenuEl!.appendChild(btn);
 		});
 
-		const onDocClick = (ev: MouseEvent) => {
+		if (this.contextMenuOutsideHandler) {
+			document.removeEventListener("mousedown", this.contextMenuOutsideHandler);
+		}
+		this.contextMenuOutsideHandler = (ev: MouseEvent) => {
 			if (this.contextMenuEl && !this.contextMenuEl.contains(ev.target as Node)) {
 				this.contextMenuEl.remove();
 				this.contextMenuEl = null;
-				document.removeEventListener("mousedown", onDocClick);
+				document.removeEventListener("mousedown", this.contextMenuOutsideHandler!);
+				this.contextMenuOutsideHandler = null;
 			}
 		};
-		document.addEventListener("mousedown", onDocClick);
+		document.addEventListener("mousedown", this.contextMenuOutsideHandler);
 		document.body.appendChild(this.contextMenuEl);
 	}
 
@@ -2429,7 +5503,8 @@ export class DeathScreenEditor {
 		this.propertiesPanelEl = document.createElement("div");
 		this.propertiesPanelEl.className = "death-screen-editor-inspector custom-scrollbar";
 		this.propertiesPanelEl.style.cssText = `
-			width: ${this.rightPanelWidth}px;
+			width: ${this.isAdvancedMode ? this.rightPanelWidth : 248}px;
+			flex: 0 0 ${this.isAdvancedMode ? this.rightPanelWidth : 248}px;
 			background: ${StudioTokens.colors.surface1};
 			border-left: 1px solid ${StudioTokens.colors.borderSubtle};
 			display: ${this.isRightPanelCollapsed ? "none" : "flex"};
@@ -2443,10 +5518,21 @@ export class DeathScreenEditor {
 
 	private updatePropertiesPanel() {
 		if (!this.propertiesPanelEl) return;
+		const prevScroll = this.propertiesPanelEl.firstElementChild ? (this.propertiesPanelEl.firstElementChild as HTMLElement).scrollTop : this.inspectorScrollTop;
 		this.propertiesPanelEl.innerHTML = "";
 
 		const selectedCount = this.selectedElementIds.size;
-		if (selectedCount === 0) {
+		if (!this.isAdvancedMode) {
+			if (selectedCount === 1) {
+				const elem = this.screen.elements?.find((e) => e.id === this.selectedElementId);
+				if (elem) this.renderSimpleElementInspector(elem);
+				else this.renderSimpleGlobalInspector();
+			} else if (selectedCount > 1) {
+				this.renderSimpleMultiSelectInspector();
+			} else {
+				this.renderSimpleGlobalInspector();
+			}
+		} else if (selectedCount === 0) {
 			this.renderGlobalInspector();
 		} else if (selectedCount > 1) {
 			this.renderMultiSelectInspector();
@@ -2455,33 +5541,231 @@ export class DeathScreenEditor {
 			if (elem) this.renderElementInspector(elem);
 			else this.renderGlobalInspector();
 		}
+		if (this.propertiesPanelEl.firstElementChild) {
+			(this.propertiesPanelEl.firstElementChild as HTMLElement).scrollTop = prevScroll;
+		}
+		this.updateContextualActionBar();
+	}
+
+	private renderSimpleInspectorHeader(title: string, kind = ""): HTMLElement {
+		const header = document.createElement("div");
+		header.style.cssText = `padding:10px 11px;background:${StudioTokens.colors.surface2};border-bottom:1px solid ${StudioTokens.colors.borderSubtle};display:flex;align-items:center;justify-content:space-between;gap:8px;`;
+		const titleWrap = document.createElement("div");
+		titleWrap.style.cssText = "min-width:0;display:flex;flex-direction:column;gap:2px;";
+		const titleEl = document.createElement("strong");
+		titleEl.textContent = title;
+		titleEl.style.cssText = `overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:${StudioTokens.colors.textPrimary};font-size:${StudioTokens.typography.sizeSm};`;
+		titleWrap.appendChild(titleEl);
+		if (kind) {
+			const kindEl = document.createElement("span");
+			kindEl.textContent = kind;
+			kindEl.style.cssText = `color:${StudioTokens.colors.textMuted};font-size:${StudioTokens.typography.sizeXs};text-transform:capitalize;`;
+			titleWrap.appendChild(kindEl);
+		}
+		header.appendChild(titleWrap);
+		const more = document.createElement("button");
+		more.type = "button";
+		more.title = "Abrir el Inspector completo y las herramientas profesionales";
+		more.setAttribute("aria-label", "Más opciones: abrir editor avanzado");
+		more.style.cssText = `flex:0 0 auto;background:transparent;border:1px solid ${StudioTokens.colors.borderNormal};border-radius:${StudioTokens.radii.sm};padding:5px 7px;color:${StudioTokens.colors.textSecondary};font-size:10px;cursor:pointer;`;
+		more.textContent = "Más opciones";
+		more.onclick = () => this.setAdvancedMode(true);
+		header.appendChild(more);
+		return header;
+	}
+
+	private renderSimpleElementInspector(element: DeathScreenElement) {
+		if (!this.propertiesPanelEl) return;
+		this.propertiesPanelEl.appendChild(this.renderSimpleInspectorHeader(element.name || "Elemento", element.type));
+		const body = document.createElement("div");
+		body.style.cssText = "flex:1;min-height:0;overflow-y:auto;padding:11px;display:flex;flex-direction:column;gap:10px;";
+		const update = (mutate: () => void) => {
+			this.recordHistory();
+			mutate();
+			this.onSync();
+			this.updateCanvas();
+			this.updateLayersList();
+		};
+		const isText = ["title", "subtitle", "text", "badge"].includes(element.type);
+		const isShape = element.type === "shape" || Boolean(element.style?.shapeType);
+
+		if (isText) {
+			body.appendChild(this.createTextInput("Contenido", element.content || element.text || "", "Escribe el texto…", (value) => update(() => { element.content = value; })));
+			const fonts = [
+				{ label: "Rajdhani", value: "'Rajdhani', sans-serif" },
+				{ label: "Inter", value: "'Inter', sans-serif" },
+				{ label: "Orbitron", value: "'Orbitron', sans-serif" },
+			];
+			body.appendChild(this.createSelectInput("Fuente", element.style?.fontFamily || "'Rajdhani', sans-serif", fonts, (font) => update(() => { element.style = { ...element.style, fontFamily: font }; })));
+			const textGrid = document.createElement("div");
+			textGrid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:8px;";
+			textGrid.appendChild(this.createNumericInput("Tamaño", element.style?.fontSize ?? 24, 8, 120, (size) => update(() => { element.style = { ...element.style, fontSize: size }; })));
+			textGrid.appendChild(this.createColorPickerInput("Color", element.style?.color || "#ffffff", (color) => update(() => { element.style = { ...element.style, color }; })));
+			body.appendChild(textGrid);
+			body.appendChild(this.createSelectInput("Alineación", element.style?.textAlign || "center", [
+				{ label: "Izquierda", value: "left" }, { label: "Centrada", value: "center" }, { label: "Derecha", value: "right" },
+			], (align) => update(() => { element.style = { ...element.style, textAlign: align as any }; })));
+		} else if (isShape) {
+			body.appendChild(this.createSelectInput("Tipo", element.style?.shapeType || "rectangle", [
+				{ label: "Rectángulo", value: "rectangle" }, { label: "Círculo", value: "circle" }, { label: "Píldora", value: "pill" }, { label: "Triángulo", value: "triangle" }, { label: "Estrella", value: "star" }, { label: "Hexágono", value: "hexagon" },
+			], (shapeType) => update(() => { element.style = { ...element.style, shapeType: shapeType as any }; })));
+			body.appendChild(this.createColorPickerInput("Color", element.style?.backgroundColor || "#18232d", (color) => update(() => { element.style = { ...element.style, backgroundColor: color }; })));
+			const shapeGrid = document.createElement("div");
+			shapeGrid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:8px;";
+			shapeGrid.appendChild(this.createNumericInput("Ancho (%)", element.width, 1, 100, (width) => update(() => { element.width = width; })));
+			shapeGrid.appendChild(this.createNumericInput("Alto (%)", element.height, 1, 100, (height) => update(() => { element.height = height; })));
+			body.appendChild(shapeGrid);
+			body.appendChild(this.createNumericInput("Borde", element.style?.borderWidth ?? 1, 0, 12, (borderWidth) => update(() => { element.style = { ...element.style, borderWidth }; })));
+		} else if (element.type === "action_button") {
+			body.appendChild(this.createTextInput("Etiqueta", element.content || element.text || "Reaparecer", "Etiqueta", (content) => update(() => { element.content = content; })));
+			body.appendChild(this.createSelectInput("Acción", element.action || "respawn", [
+				{ label: "Reaparecer", value: "respawn" }, { label: "Observar", value: "spectate" }, { label: "Reiniciar", value: "restart" }, { label: "Salir al lobby", value: "lobby" },
+			], (action) => update(() => { element.action = action as any; })));
+			body.appendChild(this.createColorPickerInput("Color", element.style?.backgroundColor || this.screen.accentColor || "#00d2ff", (color) => update(() => { element.style = { ...element.style, backgroundColor: color }; })));
+			const sizeGrid = document.createElement("div");
+			sizeGrid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:8px;";
+			sizeGrid.appendChild(this.createNumericInput("Ancho (%)", element.width, 8, 100, (width) => update(() => { element.width = width; })));
+			sizeGrid.appendChild(this.createNumericInput("Alto (%)", element.height, 4, 40, (height) => update(() => { element.height = height; })));
+			body.appendChild(sizeGrid);
+		} else {
+			body.appendChild(this.createTextInput("Contenido", element.content || element.text || "", "Contenido", (content) => update(() => { element.content = content; })));
+			body.appendChild(this.createColorPickerInput("Color", element.style?.color || "#ffffff", (color) => update(() => { element.style = { ...element.style, color }; })));
+		}
+
+		const actions = document.createElement("div");
+		actions.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:2px;";
+		actions.append(
+			this.createSimpleActionButton("Animar", "play", () => this.setActiveLeftTab("animations")),
+			this.createSimpleActionButton("Duplicar", "copy", () => this.duplicateElement(element.id)),
+		);
+		body.appendChild(actions);
+		this.propertiesPanelEl.appendChild(body);
+	}
+
+	private renderSimpleMultiSelectInspector() {
+		if (!this.propertiesPanelEl) return;
+		this.propertiesPanelEl.appendChild(this.renderSimpleInspectorHeader(`${this.selectedElementIds.size} elementos seleccionados`));
+		const body = document.createElement("div");
+		body.style.cssText = "padding:11px;color:" + StudioTokens.colors.textSecondary + ";font-size:11px;line-height:1.5;";
+		body.textContent = "La selección múltiple y sus herramientas completas están disponibles en Avanzado.";
+		body.appendChild(this.createSimpleActionButton("Abrir selección avanzada", "settings", () => this.setAdvancedMode(true)));
+		this.propertiesPanelEl.appendChild(body);
+	}
+
+	private renderSimpleGlobalInspector() {
+		if (!this.propertiesPanelEl) return;
+		this.propertiesPanelEl.appendChild(this.renderSimpleInspectorHeader("Pantalla de muerte", "Fondo y acento"));
+		const body = document.createElement("div");
+		body.style.cssText = "flex:1;min-height:0;overflow-y:auto;padding:11px;display:flex;flex-direction:column;gap:10px;";
+		body.appendChild(this.createSimpleActionButton("Elegir fondo", "palette", () => this.setActiveLeftTab("backgrounds")));
+		body.appendChild(this.createColorPickerInput("Color de acento", this.screen.accentColor || "#00d2ff", (color) => {
+			this.recordHistory();
+			this.screen.accentColor = color;
+			this.onSync();
+			this.updateCanvas();
+		}));
+		const bg = this.screen.background || {};
+		if (bg.type === "viper_cubes") {
+			body.appendChild(this.createColorPickerInput("Cubos · principal", bg.cubePrimaryColor || "#16d9ff", (color) => {
+				this.recordHistory();
+				this.screen.background = { ...bg, cubePrimaryColor: color };
+				this.syncLegacyCubeEnvironmentControl("primary", color);
+				this.onSync();
+				this.updateCanvas();
+			}));
+			body.appendChild(this.createColorPickerInput("Cubos · secundario", bg.cubeSecondaryColor || "#a34dff", (color) => {
+				this.recordHistory();
+				this.screen.background = { ...bg, cubeSecondaryColor: color };
+				this.syncLegacyCubeEnvironmentControl("secondary", color);
+				this.onSync();
+				this.updateCanvas();
+			}));
+			body.appendChild(this.createSliderInput("Intensidad", Math.round((bg.cubeIntensity ?? 0.6) * 100), 0, 100, "%", (value) => {
+				this.screen.background = { ...bg, cubeIntensity: value / 100 };
+				this.syncLegacyCubeEnvironmentControl("intensity", value / 100);
+				this.onSync();
+				this.updateCanvas();
+			}, () => this.recordHistory()));
+			body.appendChild(this.createSliderInput("Velocidad", Math.round((bg.cubeSpeed ?? 0.55) * 100), 0, 150, "%", (value) => {
+				this.screen.background = { ...bg, cubeSpeed: value / 100 };
+				this.syncLegacyCubeEnvironmentControl("speed", value / 100);
+				this.onSync();
+			}, () => this.recordHistory()));
+			body.appendChild(this.createSliderInput("Escala", Math.round((bg.cubeScale ?? 1) * 100), 50, 200, "%", (value) => {
+				this.screen.background = { ...bg, cubeScale: value / 100 };
+				this.syncLegacyCubeEnvironmentControl("scale", value / 100);
+				this.onSync();
+				this.updateCanvas();
+			}, () => this.recordHistory()));
+			body.appendChild(this.createSliderInput("Desenfoque", Math.round(bg.backdropBlur ?? 0), 0, 24, "px", (value) => {
+				this.screen.background = { ...bg, backdropBlur: value };
+				this.onSync();
+			}, () => this.recordHistory()));
+		} else {
+			body.appendChild(this.createColorPickerInput("Color de fondo", bg.color || this.screen.backgroundColor || "#090b0e", (color) => {
+				this.recordHistory();
+				this.screen.background = { ...bg, type: "color", color };
+				this.screen.backgroundColor = color;
+				this.onSync();
+				this.updateCanvas();
+			}));
+		}
+		body.appendChild(this.createSliderInput("Opacidad de superposición", Math.round((bg.overlayOpacity ?? 0) * 100), 0, 100, "%", (value) => {
+			this.screen.background = { ...bg, overlayOpacity: value / 100 };
+			this.onSync();
+			this.updateCanvas();
+		}, () => this.recordHistory()));
+		this.propertiesPanelEl.appendChild(body);
 	}
 
 	private renderGlobalInspector() {
 		const header = document.createElement("div");
-		header.style.cssText = `padding: 10px 12px; background: ${StudioTokens.colors.surface2}; border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};`;
-		header.innerHTML = `<strong style="color:${StudioTokens.colors.accent}; font-size:${StudioTokens.typography.sizeMd};">Ajustes Globales</strong>`;
+		header.style.cssText = `padding: 10px 12px; background: ${StudioTokens.colors.surface2}; border-bottom: 1px solid ${StudioTokens.colors.borderSubtle}; display: flex; align-items: center; justify-content: space-between;`;
+		header.innerHTML = `
+			<div style="display:flex; align-items:center; gap:6px;">
+				${renderStudioIcon("settings", 14, StudioTokens.colors.accent)}
+				<strong style="color:${StudioTokens.colors.textPrimary}; font-size:${StudioTokens.typography.sizeMd};">Ajustes Globales</strong>
+			</div>
+			<span style="font-size:10px; color:${StudioTokens.colors.textMuted};">Experiencia</span>
+		`;
 		this.propertiesPanelEl!.appendChild(header);
 
 		const scroll = document.createElement("div");
 		scroll.style.cssText = "flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px;";
+		const toggleControl = (label: string, checked: boolean, onChange: (value: boolean) => void) => {
+			const wrap = document.createElement("label"); wrap.style.cssText = `display:flex;align-items:center;justify-content:space-between;gap:8px;color:${StudioTokens.colors.textSecondary};font-size:${StudioTokens.typography.sizeSm};`;
+			const text = document.createElement("span"); text.textContent = label;
+			const input = document.createElement("input"); input.type = "checkbox"; input.checked = checked; input.onchange = () => onChange(input.checked);
+			wrap.append(text, input); return wrap;
+		};
 
-		scroll.appendChild(this.createTextInput("Título Global", this.screen.title || "HAS MUERTO", "", (v) => {
+		// --- 1. CONTROLES ESENCIALES (SIMPLES, VISIBLES) ---
+		const simpleCard = document.createElement("div");
+		simpleCard.style.cssText = `
+			background: ${StudioTokens.colors.surface2};
+			border: 1px solid ${StudioTokens.colors.borderSubtle};
+			border-radius: ${StudioTokens.radii.md};
+			padding: 12px;
+			display: flex;
+			flex-direction: column;
+			gap: 10px;
+		`;
+
+		simpleCard.appendChild(this.createTextInput("Título Global", this.screen.title || "HAS MUERTO", "", (v) => {
 			this.recordHistory();
 			this.screen.title = v;
 			this.onSync();
 			this.updateCanvas();
 		}));
 
-		scroll.appendChild(this.createColorPickerInput("Color de Acento", this.screen.accentColor || "#00d2ff", (c) => {
+		simpleCard.appendChild(this.createColorPickerInput("Color de Acento", this.screen.accentColor || "#00d2ff", (c) => {
 			this.recordHistory();
 			this.screen.accentColor = c;
 			this.onSync();
 			this.updateCanvas();
 		}));
 
-		// Background Launcher inside inspector
-		const bgSec = this.createSectionBox("Gestor de Fondos");
+		// Quick Background Launcher
 		const launchBgBtn = document.createElement("button");
 		launchBgBtn.type = "button";
 		launchBgBtn.style.cssText = `
@@ -2489,7 +5773,7 @@ export class DeathScreenEditor {
 			background: ${StudioTokens.colors.surface3};
 			color: ${StudioTokens.colors.textPrimary};
 			border: 1px solid ${StudioTokens.colors.borderNormal};
-			padding: 7px;
+			padding: 8px;
 			border-radius: ${StudioTokens.radii.sm};
 			font-size: ${StudioTokens.typography.sizeSm};
 			cursor: pointer;
@@ -2497,8 +5781,9 @@ export class DeathScreenEditor {
 			align-items: center;
 			justify-content: center;
 			gap: 6px;
+			transition: all 0.15s ease;
 		`;
-		launchBgBtn.innerHTML = `${renderStudioIcon("palette", 14, StudioTokens.colors.accent)} <span>Explorar y Cambiar Fondo</span>`;
+		launchBgBtn.innerHTML = `${renderStudioIcon("palette", 14, StudioTokens.colors.accent)} <span>Explorar Galería de Fondos</span>`;
 		launchBgBtn.onclick = () => {
 			this.backgroundManager.openGalleryModal(this.screen.background || {}, (newBg) => {
 				this.recordHistory();
@@ -2508,9 +5793,253 @@ export class DeathScreenEditor {
 				this.updateCanvas();
 			});
 		};
-		bgSec.appendChild(launchBgBtn);
-		scroll.appendChild(bgSec);
+		simpleCard.appendChild(launchBgBtn);
 
+		// Overlay Opacity slider
+		const bg = this.screen.background || {};
+		const environment = this.screen.environment || (this.screen.environment = { inheritMapLandscape: false, inheritMapLighting: true });
+		const environmentCard = this.createCollapsibleSection("Entorno del mapa", true, "palette");
+		environmentCard.content.appendChild(toggleControl("Heredar paisaje del mapa", environment.inheritMapLandscape === true, (checked) => {
+			this.recordHistory(); environment.inheritMapLandscape = checked;
+			this.onSync(); this.updateCanvas();
+		}));
+		environmentCard.content.appendChild(toggleControl("Heredar iluminación del mapa", environment.inheritMapLighting !== false, (checked) => {
+			this.recordHistory(); environment.inheritMapLighting = checked; this.onSync(); this.updateCanvas();
+		}));
+		environmentCard.content.appendChild(this.createSelectInput("Iluminación de cubos", environment.inheritMapLighting === false ? "custom" : "map", [
+			{ label: "Usar valores del mapa", value: "map" }, { label: "Usar ajustes de esta pantalla", value: "custom" },
+		], (value) => { this.recordHistory(); environment.inheritMapLighting = value === "map"; this.onSync(); this.updateCanvas(); }));
+		scroll.appendChild(environmentCard.box);
+
+		const rewardConfig = this.screen.rewards || (this.screen.rewards = { enabled: false, title: "Recompensas de la partida", copy: "Resumen de recompensas y estadísticas confirmadas.", layout: "row", rows: [] });
+		const rewardCard = this.createCollapsibleSection("Panel de recompensas", true, "star");
+		const syncRewards = () => { this.hasUnsavedChanges = true; this.onSync(); this.updateCanvas(); };
+		rewardCard.content.appendChild(toggleControl("Mostrar panel", rewardConfig.enabled === true, (checked) => { this.recordHistory(); rewardConfig.enabled = checked; syncRewards(); }));
+		rewardCard.content.appendChild(this.createTextInput("Título", rewardConfig.title || "Recompensas de la partida", "Título del panel", (value) => { rewardConfig.title = value; syncRewards(); }));
+		rewardCard.content.appendChild(this.createTextInput("Descripción", rewardConfig.copy || "", "Texto de apoyo", (value) => { rewardConfig.copy = value; syncRewards(); }));
+		rewardCard.content.appendChild(this.createSelectInput("Distribución", rewardConfig.layout || "row", [
+			{ label: "Horizontal", value: "row" }, { label: "Vertical", value: "column" },
+		], (value) => { this.recordHistory(); rewardConfig.layout = value as "row" | "column"; syncRewards(); }));
+		rewardCard.content.appendChild(this.createColorPickerInput("Acento", rewardConfig.accentColor || this.screen.accentColor, (value) => { rewardConfig.accentColor = value; syncRewards(); }));
+		rewardCard.content.appendChild(this.createColorPickerInput("Fondo del panel", rewardConfig.backgroundColor || "#080d16", (value) => { rewardConfig.backgroundColor = value; syncRewards(); }));
+		const addReward = document.createElement("button"); addReward.type = "button"; addReward.textContent = "+ Añadir estadística";
+		addReward.style.cssText = `width:100%;padding:7px;background:${StudioTokens.colors.surface3};color:${StudioTokens.colors.textPrimary};border:1px solid ${StudioTokens.colors.borderNormal};border-radius:${StudioTokens.radii.sm};cursor:pointer;`;
+		addReward.onclick = () => { this.recordHistory(); rewardConfig.rows = [...(rewardConfig.rows || []), { id: `stat_${Date.now()}`, type: "stat", label: "Experiencia", dataKey: "xpGained", icon: "✦", color: rewardConfig.accentColor || this.screen.accentColor, visible: true, condition: "always" }]; syncRewards(); this.updatePropertiesPanel(); };
+		rewardCard.content.appendChild(addReward);
+		(rewardConfig.rows || []).forEach((row, index) => {
+			const rowBox = document.createElement("div"); rowBox.style.cssText = `display:flex;flex-direction:column;gap:7px;padding:9px;border:1px solid ${StudioTokens.colors.borderSubtle};border-radius:${StudioTokens.radii.sm};`;
+			rowBox.appendChild(this.createTextInput("Etiqueta", row.label, "Etiqueta", (value) => { row.label = value; syncRewards(); }));
+			rowBox.appendChild(toggleControl("Fila visible", row.visible !== false, (checked) => { row.visible = checked; syncRewards(); }));
+			if (row.type === "reward") rowBox.appendChild(this.createTextInput("ID de recompensa", row.claimId || "", "Clave enviada por el juego", (value) => { row.claimId = value; syncRewards(); }));
+			rowBox.appendChild(this.createSelectInput("Dato real", row.type === "reward" ? "claim" : (row.dataKey || "xpGained"), [
+				{ label: "XP ganada", value: "xpGained" }, { label: "Puntuación", value: "score" }, { label: "Eliminaciones", value: "killCount" },
+				{ label: "Posición", value: "placement" }, { label: "Tiempo vivo", value: "timeAlive" }, { label: "Daño hecho", value: "damageDealt" }, { label: "Daño recibido", value: "damageTaken" }, { label: "Recompensa confirmada por el juego", value: "claim" },
+			], (value) => { row.type = value === "claim" ? "reward" : "stat"; if (value !== "claim") { row.dataKey = value as any; delete row.claimId; } else { delete row.dataKey; } syncRewards(); this.updatePropertiesPanel(); }));
+			rowBox.appendChild(this.createTextInput("Icono", row.icon || "✦", "Emoji / icono", (value) => { row.icon = value; syncRewards(); }));
+			rowBox.appendChild(this.createColorPickerInput("Color", row.color || rewardConfig.accentColor || this.screen.accentColor, (value) => { row.color = value; syncRewards(); }));
+			rowBox.appendChild(this.createSelectInput("Condición", row.condition || "always", [
+				{ label: "Siempre", value: "always" }, { label: "Solo con reaparición", value: "respawn" }, { label: "Solo fin de partida", value: "game_over" }, { label: "Solo si hay asesino", value: "has_killer" },
+			], (value) => { row.condition = value as any; syncRewards(); }));
+			const remove = document.createElement("button"); remove.type = "button"; remove.textContent = "Eliminar fila"; remove.style.cssText = `padding:5px;background:transparent;color:${StudioTokens.colors.danger};border:1px solid ${StudioTokens.colors.borderSubtle};border-radius:${StudioTokens.radii.sm};cursor:pointer;`;
+			remove.onclick = () => { this.recordHistory(); rewardConfig.rows = rewardConfig.rows!.filter((_, rowIndex) => rowIndex !== index); syncRewards(); this.updatePropertiesPanel(); };
+			rowBox.appendChild(remove); rewardCard.content.appendChild(rowBox);
+		});
+		scroll.appendChild(rewardCard.box);
+
+		// Screen conditions card
+		const screenConditions = (this.screen as any).conditions || ((this.screen as any).conditions = {});
+		const screenCondCard = this.createCollapsibleSection("Condiciones de Pantalla", false, "shield");
+		const syncScreenCond = () => { this.hasUnsavedChanges = true; this.onSync(); };
+
+		const sCausesLabel = document.createElement("div");
+		sCausesLabel.textContent = "Causas de muerte aplicables:";
+		sCausesLabel.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textMuted}; margin-bottom: 4px;`;
+		screenCondCard.content.appendChild(sCausesLabel);
+
+		const sCausesWrap = document.createElement("div");
+		sCausesWrap.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
+		const causesList: DeathCause[] = ["damage", "fall", "logic", "vehicle"];
+		const sCausesSet = new Set(screenConditions.causes || []);
+		causesList.forEach((cause) => {
+			const badge = document.createElement("button");
+			badge.type = "button";
+			const isActive = sCausesSet.size === 0 || sCausesSet.has(cause);
+			badge.style.cssText = `
+				background: ${isActive ? StudioTokens.colors.surface3 : "transparent"};
+				border: 1px solid ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
+				color: ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.textMuted};
+				padding: 3px 8px;
+				border-radius: 9999px;
+				font-size: 10px;
+				cursor: pointer;
+			`;
+			badge.textContent = cause.toUpperCase();
+			badge.onclick = () => {
+				if (!screenConditions.causes) screenConditions.causes = [];
+				const idx = screenConditions.causes.indexOf(cause);
+				if (idx >= 0) screenConditions.causes.splice(idx, 1);
+				else screenConditions.causes.push(cause);
+				if (screenConditions.causes.length === 0) delete screenConditions.causes;
+				syncScreenCond();
+				this.updatePropertiesPanel();
+			};
+			sCausesWrap.appendChild(badge);
+		});
+		screenCondCard.content.appendChild(sCausesWrap);
+
+		const sStatesLabel = document.createElement("div");
+		sStatesLabel.textContent = "Estados de partida aplicables:";
+		sStatesLabel.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textMuted}; margin-top: 8px; margin-bottom: 4px;`;
+		screenCondCard.content.appendChild(sStatesLabel);
+
+		const sStatesWrap = document.createElement("div");
+		sStatesWrap.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
+		const sStatesList: Array<"respawn" | "last_life" | "game_over" | "spectator"> = ["respawn", "last_life", "game_over", "spectator"];
+		const sStatesSet = new Set(screenConditions.states || []);
+		const sStateLabels: Record<string, string> = {
+			respawn: "RESPAWN",
+			last_life: "ÚLTIMA VIDA",
+			game_over: "GAME OVER",
+			spectator: "ESPECTADOR",
+		};
+		sStatesList.forEach((st) => {
+			const badge = document.createElement("button");
+			badge.type = "button";
+			const isActive = sStatesSet.size === 0 || sStatesSet.has(st);
+			badge.style.cssText = `
+				background: ${isActive ? StudioTokens.colors.surface3 : "transparent"};
+				border: 1px solid ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
+				color: ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.textMuted};
+				padding: 3px 8px;
+				border-radius: 9999px;
+				font-size: 10px;
+				cursor: pointer;
+			`;
+			badge.textContent = sStateLabels[st] || st.toUpperCase();
+			badge.onclick = () => {
+				if (!screenConditions.states) screenConditions.states = [];
+				const idx = screenConditions.states.indexOf(st);
+				if (idx >= 0) screenConditions.states.splice(idx, 1);
+				else screenConditions.states.push(st);
+				if (screenConditions.states.length === 0) delete screenConditions.states;
+				syncScreenCond();
+				this.updatePropertiesPanel();
+			};
+			sStatesWrap.appendChild(badge);
+		});
+		screenCondCard.content.appendChild(sStatesWrap);
+
+		const sReqLabel = document.createElement("div");
+		sReqLabel.textContent = "Datos requeridos:";
+		sReqLabel.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textMuted}; margin-top: 8px; margin-bottom: 4px;`;
+		screenCondCard.content.appendChild(sReqLabel);
+
+		const sReqWrap = document.createElement("div");
+		sReqWrap.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
+		const sReqList: Array<"killer" | "countdown"> = ["killer", "countdown"];
+		const sReqSet = new Set(screenConditions.requireData || []);
+		const sReqLabels: Record<string, string> = {
+			killer: "REQUIERE ASESINO",
+			countdown: "REQUIERE CUENTA ATRÁS",
+		};
+		sReqList.forEach((rd) => {
+			const badge = document.createElement("button");
+			badge.type = "button";
+			const isActive = sReqSet.has(rd);
+			badge.style.cssText = `
+				background: ${isActive ? StudioTokens.colors.surface3 : "transparent"};
+				border: 1px solid ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
+				color: ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.textMuted};
+				padding: 3px 8px;
+				border-radius: 9999px;
+				font-size: 10px;
+				cursor: pointer;
+			`;
+			badge.textContent = sReqLabels[rd] || rd.toUpperCase();
+			badge.onclick = () => {
+				if (!screenConditions.requireData) screenConditions.requireData = [];
+				const idx = screenConditions.requireData.indexOf(rd);
+				if (idx >= 0) screenConditions.requireData.splice(idx, 1);
+				else screenConditions.requireData.push(rd);
+				if (screenConditions.requireData.length === 0) delete screenConditions.requireData;
+				syncScreenCond();
+				this.updatePropertiesPanel();
+			};
+			sReqWrap.appendChild(badge);
+		});
+		screenCondCard.content.appendChild(sReqWrap);
+		scroll.appendChild(screenCondCard.box);
+		const overlayOp = Math.round((bg.overlayOpacity ?? 0.4) * 100);
+		simpleCard.appendChild(this.createSliderInput("Oscurecimiento / Overlay", overlayOp, 0, 100, "%", (v) => {
+			if (!this.screen.background) this.screen.background = { type: "color", color: "#090b0e" };
+			this.screen.background.overlayOpacity = v / 100;
+			this.hasUnsavedChanges = true;
+			this.onSync();
+			this.updateCanvas();
+		}));
+
+		// Fullscreen preview action
+		const prevBtn = document.createElement("button");
+		prevBtn.type = "button";
+		prevBtn.style.cssText = `
+			width: 100%;
+			background: ${StudioTokens.colors.accentMuted};
+			color: ${StudioTokens.colors.accent};
+			border: 1px solid ${StudioTokens.colors.accentBorder};
+			padding: 8px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: ${StudioTokens.typography.sizeSm};
+			font-weight: 600;
+			cursor: pointer;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			gap: 6px;
+		`;
+		prevBtn.innerHTML = `${renderStudioIcon("maximize", 14, StudioTokens.colors.accent)} <span>Previsualizar Experiencia</span>`;
+		prevBtn.onclick = () => {
+			if (this.onPreviewFullscreen) this.onPreviewFullscreen("respawn");
+		};
+		simpleCard.appendChild(prevBtn);
+
+		scroll.appendChild(simpleCard);
+
+		// --- 2. SECCIÓN PLEGABLE AVANZADA: FONDOS PROCEDIMENTALES & RENDER ---
+		const advFold = this.createCollapsibleSection("Fondo Avanzado & Render", false, "palette");
+
+		const patterns = [
+			{ value: "none", label: "Ninguno (Plano / Gradiente)" },
+			{ value: "scanlines", label: "Líneas CRT (Scanlines)" },
+			{ value: "grid", label: "Grid Táctico Cuadriculado" },
+			{ value: "dots", label: "Matriz de Puntos (Dots)" },
+			{ value: "vignette", label: "Viñeta Procedimental" },
+			{ value: "voronoi", label: "Resplandor Dual (Voronoi)" },
+		];
+		advFold.content.appendChild(this.createSelectInput("Patrón de Fondo", bg.pattern || "none", patterns, (pat) => {
+			if (!this.screen.background) this.screen.background = { type: "color", color: "#090b0e" };
+			this.screen.background.pattern = pat as any;
+			this.hasUnsavedChanges = true;
+			this.onSync();
+			this.updateCanvas();
+		}));
+
+		advFold.content.appendChild(this.createSliderInput("Intensidad de Viñeta", typeof bg.vignette === "number" ? bg.vignette : (bg.vignette ? 35 : 0), 0, 100, "%", (vig) => {
+			if (!this.screen.background) this.screen.background = { type: "color", color: "#090b0e" };
+			this.screen.background.vignette = vig;
+			this.hasUnsavedChanges = true;
+			this.onSync();
+			this.updateCanvas();
+		}));
+
+		advFold.content.appendChild(this.createColorPickerInput("Color de Tinte Overlay", bg.overlayColor || "rgba(0,0,0,0.4)", (oc) => {
+			if (!this.screen.background) this.screen.background = { type: "color", color: "#090b0e" };
+			this.screen.background.overlayColor = oc;
+			this.hasUnsavedChanges = true;
+			this.onSync();
+			this.updateCanvas();
+		}));
+
+		scroll.appendChild(advFold.box);
 		this.propertiesPanelEl!.appendChild(scroll);
 	}
 
@@ -2523,9 +6052,9 @@ export class DeathScreenEditor {
 		const scroll = document.createElement("div");
 		scroll.style.cssText = "flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px;";
 
-		const saveCompBtn = document.createElement("button");
-		saveCompBtn.type = "button";
-		saveCompBtn.style.cssText = `
+		const groupBtn = document.createElement("button");
+		groupBtn.type = "button";
+		groupBtn.style.cssText = `
 			background: ${StudioTokens.colors.accent};
 			color: #090b0e;
 			border: none;
@@ -2539,9 +6068,53 @@ export class DeathScreenEditor {
 			justify-content: center;
 			gap: 6px;
 		`;
-		saveCompBtn.innerHTML = `${renderStudioIcon("component", 14, "#090b0e")} <span>Crear Prefab de Selección</span>`;
+		groupBtn.innerHTML = `${renderStudioIcon("group", 14, "#090b0e")} <span>Agrupar Elementos (Ctrl+G)</span>`;
+		groupBtn.onclick = () => this.groupSelectedElements();
+		scroll.appendChild(groupBtn);
+
+		const saveCompBtn = document.createElement("button");
+		saveCompBtn.type = "button";
+		saveCompBtn.style.cssText = `
+			background: ${StudioTokens.colors.surface3};
+			color: ${StudioTokens.colors.accent};
+			border: 1px solid ${StudioTokens.colors.accentBorder};
+			padding: 8px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: ${StudioTokens.typography.sizeSm};
+			font-weight: 600;
+			cursor: pointer;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			gap: 6px;
+		`;
+		saveCompBtn.innerHTML = `${renderStudioIcon("component", 14, StudioTokens.colors.accent)} <span>Crear Prefab de Selección</span>`;
 		saveCompBtn.onclick = () => this.createCustomComponentFromSelection();
 		scroll.appendChild(saveCompBtn);
+
+		// Alignment block in multi-select inspector
+		const alignSec = this.createSectionBox("Alineación y Distribución");
+		const alignGrid = document.createElement("div");
+		alignGrid.style.cssText = "display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;";
+		[
+			{ l: "Izq", fn: () => this.alignSelectedElements("left") },
+			{ l: "Centro H", fn: () => this.alignSelectedElements("center-h") },
+			{ l: "Der", fn: () => this.alignSelectedElements("right") },
+			{ l: "Arriba", fn: () => this.alignSelectedElements("top") },
+			{ l: "Centro V", fn: () => this.alignSelectedElements("center-v") },
+			{ l: "Abajo", fn: () => this.alignSelectedElements("bottom") },
+			{ l: "Dist H", fn: () => this.distributeSelectedElements("h") },
+			{ l: "Dist V", fn: () => this.distributeSelectedElements("v") },
+		].forEach((a) => {
+			const ab = document.createElement("button");
+			ab.type = "button";
+			ab.textContent = a.l;
+			ab.style.cssText = "background:" + StudioTokens.colors.surface2 + "; color:" + StudioTokens.colors.textPrimary + "; border:1px solid " + StudioTokens.colors.borderNormal + "; border-radius:4px; padding:4px; font-size:10px; cursor:pointer;";
+			ab.onclick = a.fn;
+			alignGrid.appendChild(ab);
+		});
+		alignSec.appendChild(alignGrid);
+		scroll.appendChild(alignSec);
 
 		this.propertiesPanelEl!.appendChild(scroll);
 	}
@@ -2558,9 +6131,9 @@ export class DeathScreenEditor {
 		this.propertiesPanelEl!.appendChild(header);
 
 		const scroll = document.createElement("div");
-		scroll.style.cssText = "flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px;";
+		scroll.style.cssText = "flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px;";
 
-		// 1. Text & Name
+		// 1. Layer Name
 		scroll.appendChild(this.createTextInput("Nombre Capa", elem.name, "", (v) => {
 			this.recordHistory();
 			elem.name = v;
@@ -2568,244 +6141,643 @@ export class DeathScreenEditor {
 			this.updateLayersList();
 		}));
 
-		if (elem.type === "title" || elem.type === "subtitle" || elem.type === "text" || elem.type === "badge" || elem.type === "action_button") {
-			scroll.appendChild(this.createTextInput("Contenido", elem.text || elem.content || "", "", (v) => {
+		// Container / Group Status
+		if (elem.type === "container" || elem.groupId) {
+			const isContainer = elem.type === "container";
+			const childCount = isContainer ? (this.screen.elements?.filter((e) => e.groupId === elem.id).length || 0) : 0;
+			const grpCard = document.createElement("div");
+			grpCard.style.cssText = `background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; border-radius: 4px; padding: 8px 10px; display: flex; justify-content: space-between; align-items: center; font-size: 11px;`;
+			grpCard.innerHTML = `<span>${isContainer ? `Grupo con ${childCount} capa(s)` : `Pertenece a grupo`}</span>`;
+
+			const ungrpBtn = document.createElement("button");
+			ungrpBtn.type = "button";
+			ungrpBtn.style.cssText = `background:${StudioTokens.colors.surface3}; border:1px solid ${StudioTokens.colors.borderNormal}; color:${StudioTokens.colors.textPrimary}; padding:3px 8px; border-radius:3px; font-size:10px; cursor:pointer;`;
+			ungrpBtn.textContent = "Desagrupar";
+			ungrpBtn.onclick = () => this.ungroupSelectedElements();
+			grpCard.appendChild(ungrpBtn);
+			scroll.appendChild(grpCard);
+
+			const pfFold = this.createCollapsibleSection("Guardar como Prefab Compuesto", false, "component");
+			const makePrefabBtn = document.createElement("button");
+			makePrefabBtn.type = "button";
+			makePrefabBtn.style.cssText = `width:100%; background:${StudioTokens.colors.surface3}; color:${StudioTokens.colors.accent}; border:1px solid ${StudioTokens.colors.accentBorder}; padding:6px; border-radius:4px; font-size:11px; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:5px;`;
+			makePrefabBtn.innerHTML = `${renderStudioIcon("component", 13, StudioTokens.colors.accent)} <span>Crear Prefab de este Grupo</span>`;
+			makePrefabBtn.onclick = () => this.createCustomComponentFromSelection(elem.name);
+			pfFold.content.appendChild(makePrefabBtn);
+			scroll.appendChild(pfFold.box);
+		}
+
+		// --- CASO A: ELEMENTOS DE TEXTO ---
+		if (elem.type === "title" || elem.type === "subtitle" || elem.type === "text" || elem.type === "badge") {
+			// NIVEL SIMPLE (Arriba, siempre abierto)
+			const simpleBox = this.createSectionBox("Ajustes Esenciales");
+
+			// 1. Contenido
+			const textInput = document.createElement("textarea");
+			textInput.rows = 2;
+			textInput.value = elem.content || elem.text || "";
+			textInput.placeholder = "Escribe el texto aquí...";
+			textInput.style.cssText = `
+				width: 100%;
+				box-sizing: border-box;
+				background: ${StudioTokens.colors.surface1};
+				color: ${StudioTokens.colors.textPrimary};
+				border: 1px solid ${StudioTokens.colors.borderNormal};
+				padding: 6px 8px;
+				border-radius: ${StudioTokens.radii.sm};
+				font-size: ${StudioTokens.typography.sizeSm};
+				resize: vertical;
+				outline: none;
+			`;
+			textInput.oninput = () => {
 				this.recordHistory();
-				elem.text = v;
+				elem.content = textInput.value;
+				this.onSync();
+				this.updateCanvas();
+			};
+			simpleBox.appendChild(textInput);
+
+			// 2. Fuente
+			const fonts = [
+				{ label: "Rajdhani (Militar Táctico)", value: "'Rajdhani', sans-serif" },
+				{ label: "Orbitron (Cyberpunk Sci-Fi)", value: "'Orbitron', sans-serif" },
+				{ label: "Black Ops One (Combate)", value: "'Black Ops One', cursive" },
+				{ label: "Russo One (Pesado / Brutal)", value: "'Russo One', sans-serif" },
+				{ label: "JetBrains Mono (Terminal)", value: "'JetBrains Mono', monospace" },
+				{ label: "Playfair Display (Cinemático)", value: "'Playfair Display', serif" },
+				{ label: "Inter (Moderno Limpio)", value: "'Inter', sans-serif" },
+			];
+			simpleBox.appendChild(this.createSelectInput("Fuente", elem.style?.fontFamily || "'Rajdhani', sans-serif", fonts, (f) => {
+				if (!elem.style) elem.style = {};
+				elem.style.fontFamily = f;
+				this.onSync();
+				this.updateCanvas();
+			}));
+
+			// 3. Tamaño y Color en fila
+			const tcGrid = document.createElement("div");
+			tcGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 8px;";
+			tcGrid.appendChild(this.createNumericInput("Tamaño (px)", elem.style?.fontSize || 24, 8, 120, (v) => {
+				if (!elem.style) elem.style = {};
+				elem.style.fontSize = v;
+				this.onSync();
+				this.updateCanvas();
+			}));
+			tcGrid.appendChild(this.createColorPickerInput("Color", elem.style?.color || "#ffffff", (c) => {
+				if (!elem.style) elem.style = {};
+				elem.style.color = c;
+				this.onSync();
+				this.updateCanvas();
+			}));
+			simpleBox.appendChild(tcGrid);
+
+			// 4. Posición Rápida (Izquierda, Centro, Derecha)
+			const posRow = document.createElement("div");
+			posRow.style.cssText = "display: flex; flex-direction: column; gap: 3px;";
+			const posLbl = document.createElement("span");
+			posLbl.textContent = "Posición Rápida";
+			posLbl.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textSecondary};`;
+			const posBtns = document.createElement("div");
+			posBtns.style.cssText = "display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;";
+			[
+				{ l: "Izquierda", x: 25, al: "left" },
+				{ l: "Centro", x: 50, al: "center" },
+				{ l: "Derecha", x: 75, al: "right" },
+			].forEach((pb) => {
+				const b = document.createElement("button");
+				b.type = "button";
+				b.textContent = pb.l;
+				b.style.cssText = `background:${StudioTokens.colors.surface1}; border:1px solid ${StudioTokens.colors.borderSubtle}; color:${StudioTokens.colors.textPrimary}; font-size:10px; padding:4px; border-radius:3px; cursor:pointer;`;
+				b.onclick = () => {
+					this.recordHistory();
+					elem.x = pb.x;
+					if (!elem.style) elem.style = {};
+					elem.style.textAlign = pb.al as any;
+					this.onSync();
+					this.updateCanvas();
+				};
+				posBtns.appendChild(b);
+			});
+			posRow.append(posLbl, posBtns);
+			simpleBox.appendChild(posRow);
+
+			// 5. Animación Rápida con botón Probar
+			const animRow = document.createElement("div");
+			animRow.style.cssText = "display: flex; flex-direction: column; gap: 4px; border-top: 1px solid " + StudioTokens.colors.borderSubtle + "; padding-top: 6px;";
+			const animHeader = document.createElement("div");
+			animHeader.style.cssText = "display: flex; justify-content: space-between; align-items: center;";
+			const animLbl = document.createElement("span");
+			animLbl.textContent = "Animación Rápida";
+			animLbl.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textSecondary};`;
+
+			const testAnimBtn = document.createElement("button");
+			testAnimBtn.type = "button";
+			testAnimBtn.style.cssText = `background:${StudioTokens.colors.surface3}; border:1px solid ${StudioTokens.colors.accentBorder}; color:${StudioTokens.colors.accent}; font-size:10px; padding:2px 8px; border-radius:3px; cursor:pointer; display:flex; align-items:center; gap:3px;`;
+			testAnimBtn.innerHTML = `${renderStudioIcon("play", 10, StudioTokens.colors.accent)} <span>Probar</span>`;
+			testAnimBtn.onclick = () => this.playElementQuickPreview(elem.id);
+			animHeader.append(animLbl, testAnimBtn);
+
+			const animPresets = [
+				{ value: "none", label: "Ninguna" },
+				{ value: "fade", label: "Aparecer Suave" },
+				{ value: "slide_up", label: "Deslizar Abajo" },
+				{ value: "slide_down", label: "Deslizar Arriba" },
+				{ value: "pop", label: "Impacto / Pop" },
+				{ value: "rotate_in", label: "Giro Cinemático" },
+				{ value: "blur_in", label: "Enfoque Progresivo" },
+			];
+			const animSelect = this.createSelectInput("", elem.animation?.type || "fade", animPresets, (at) => {
+				this.recordHistory();
+				if (!elem.animation) elem.animation = {};
+				elem.animation.type = at as any;
+				this.onSync();
+				this.playElementQuickPreview(elem.id);
+			});
+			animRow.append(animHeader, animSelect);
+			simpleBox.appendChild(animRow);
+
+			scroll.appendChild(simpleBox);
+
+			// SECCIONES PLEGABLES DE PERSONALIZACIÓN Y AVANZADO
+			// 1. Tipografía Adicional
+			const typoFold = this.createCollapsibleSection("Personalizar Tipografía", false, "type");
+			const wList = [
+				{ label: "Light (300)", value: "300" },
+				{ label: "Regular (400)", value: "400" },
+				{ label: "SemiBold (600)", value: "600" },
+				{ label: "Bold (700)", value: "700" },
+				{ label: "Black (900)", value: "900" },
+			];
+			typoFold.content.appendChild(this.createSelectInput("Peso (Weight)", String(elem.style?.fontWeight || "700"), wList, (w) => {
+				if (!elem.style) elem.style = {};
+				elem.style.fontWeight = w as any;
+				this.onSync();
+				this.updateCanvas();
+			}));
+
+			const transforms = [
+				{ label: "Normal", value: "none" },
+				{ label: "MAYÚSCULAS", value: "uppercase" },
+				{ label: "minúsculas", value: "lowercase" },
+				{ label: "Capitalizar", value: "capitalize" },
+			];
+			typoFold.content.appendChild(this.createSelectInput("Transformación", elem.style?.textTransform || "none", transforms, (t) => {
+				if (!elem.style) elem.style = {};
+				elem.style.textTransform = t as any;
+				this.onSync();
+				this.updateCanvas();
+			}));
+
+			typoFold.content.appendChild(this.createSliderInput("Interlineado", elem.style?.lineHeight || 1.2, 0.8, 3, "", (lh) => {
+				if (!elem.style) elem.style = {};
+				elem.style.lineHeight = lh;
+				this.onSync();
+				this.updateCanvas();
+			}));
+
+			typoFold.content.appendChild(this.createSliderInput("Espaciado de Letras", Number(elem.style?.letterSpacing ?? 0), -2, 25, "px", (ls) => {
+				if (!elem.style) elem.style = {};
+				elem.style.letterSpacing = ls;
+				this.onSync();
+				this.updateCanvas();
+			}));
+			scroll.appendChild(typoFold.box);
+
+			// 2. Resplandor y Sombra
+			const glowFold = this.createCollapsibleSection("Resplandor y Sombra (Glow)", false, "sparkles");
+			const glowRow = document.createElement("div");
+			glowRow.style.cssText = "display: flex; gap: 8px; align-items: center;";
+			const glowColor = document.createElement("input");
+			glowColor.type = "color";
+			glowColor.value = "#00d2ff";
+			glowColor.style.cssText = "width: 30px; height: 26px; border: none; border-radius: 4px; background: transparent; cursor: pointer;";
+			const glowBlur = document.createElement("input");
+			glowBlur.type = "range";
+			glowBlur.min = "0";
+			glowBlur.max = "30";
+			glowBlur.value = elem.style?.textShadow ? "12" : "0";
+			glowBlur.style.cssText = "flex: 1;";
+
+			const updateGlow = () => {
+				const b = parseInt(glowBlur.value);
+				if (!elem.style) elem.style = {};
+				if (b === 0) {
+					delete elem.style.textShadow;
+				} else {
+					elem.style.textShadow = `0 0 ${b}px ${glowColor.value}, 0 0 ${b * 2}px ${glowColor.value}`;
+				}
+				this.onSync();
+				this.updateCanvas();
+			};
+			glowColor.oninput = updateGlow;
+			glowBlur.oninput = updateGlow;
+			glowRow.append(glowColor, glowBlur);
+			glowFold.content.appendChild(glowRow);
+			scroll.appendChild(glowFold.box);
+
+			// 3. Tokens Dinámicos
+			const tokFold = this.createCollapsibleSection("Insertar Tokens Dinámicos", false, "help");
+			const chipsRow = document.createElement("div");
+			chipsRow.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
+			const tokens = [
+				{ label: "Asesino", token: "{killer_name}" },
+				{ label: "Arma", token: "{killer_weapon}" },
+				{ label: "Daño", token: "{damage_dealt}" },
+				{ label: "Respawn", token: "{respawn_seconds}" },
+				{ label: "Vidas", token: "{lives_remaining}" },
+				{ label: "Modo", token: "{game_mode_name}" },
+			];
+			tokens.forEach((t) => {
+				const chip = document.createElement("button");
+				chip.type = "button";
+				chip.textContent = `+ ${t.label}`;
+				chip.title = `Inserta ${t.token}`;
+				chip.style.cssText = `background:${StudioTokens.colors.surface3}; border:1px solid ${StudioTokens.colors.accentBorder}; color:${StudioTokens.colors.accent}; border-radius:9999px; padding:2px 7px; font-size:10px; cursor:pointer;`;
+				chip.onclick = () => {
+					this.recordHistory();
+					const cur = elem.content || elem.text || "";
+					const updated = cur ? `${cur} ${t.token}` : t.token;
+					elem.content = updated;
+					textInput.value = updated;
+					this.onSync();
+					this.updateCanvas();
+				};
+				chipsRow.appendChild(chip);
+			});
+			tokFold.content.appendChild(chipsRow);
+			scroll.appendChild(tokFold.box);
+
+			// 4. Transformación Numérica Precisa
+			const trFold = this.createCollapsibleSection("Transformación Numérica Precisa", false, "crop");
+			const trGrid = document.createElement("div");
+			trGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; grid-gap: 8px;";
+			trGrid.appendChild(this.createNumericInput("X (%)", elem.x, 0, 100, (v) => { elem.x = v; this.updateCanvas(); }));
+			trGrid.appendChild(this.createNumericInput("Y (%)", elem.y, 0, 100, (v) => { elem.y = v; this.updateCanvas(); }));
+			trGrid.appendChild(this.createNumericInput("Ancho (%)", elem.width, 1, 100, (v) => { elem.width = v; this.updateCanvas(); }));
+			trGrid.appendChild(this.createNumericInput("Alto (%)", elem.height, 1, 100, (v) => { elem.height = v; this.updateCanvas(); }));
+			trFold.content.appendChild(trGrid);
+
+			trFold.content.appendChild(this.createSliderInput("Rotación", elem.style?.rotation || 0, 0, 360, "°", (v) => {
+				if (!elem.style) elem.style = {};
+				elem.style.rotation = v;
+				this.updateCanvas();
+			}));
+
+			trFold.content.appendChild(this.createAnchorPointGrid(elem.style?.transformOrigin || "center center", (orig) => {
+				this.recordHistory();
+				if (!elem.style) elem.style = {};
+				elem.style.transformOrigin = orig;
+				this.onSync();
+				this.updateCanvas();
+			}));
+			scroll.appendChild(trFold.box);
+
+			// 5. Efectos y Fusión
+			const effFold = this.createCollapsibleSection("Efectos y Fusión (Blend Mode)", false, "sparkles");
+			const bmOptions = [
+				{ value: "normal", label: "Normal" },
+				{ value: "screen", label: "Screen (Trama)" },
+				{ value: "multiply", label: "Multiply (Multiplicar)" },
+				{ value: "overlay", label: "Overlay (Superponer)" },
+				{ value: "difference", label: "Difference (Inversión)" },
+			];
+			effFold.content.appendChild(this.createSelectInput("Modo de Fusión", elem.style?.blendMode || "normal", bmOptions, (bm) => {
+				if (!elem.style) elem.style = {};
+				elem.style.blendMode = bm as any;
+				this.onSync();
+				this.updateCanvas();
+			}));
+			effFold.content.appendChild(this.createSliderInput("Opacidad", Math.round((elem.style?.opacity ?? 1) * 100), 0, 100, "%", (op) => {
+				if (!elem.style) elem.style = {};
+				elem.style.opacity = op / 100;
+				this.onSync();
+				this.updateCanvas();
+			}));
+			scroll.appendChild(effFold.box);
+
+			// 6. Condiciones de Activación
+			const condFold = this.createCollapsibleSection("Condiciones de Activación", false, "shield");
+			const causesLabel = document.createElement("div");
+			causesLabel.textContent = "Causas de muerte:";
+			causesLabel.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textMuted}; margin-bottom: 4px;`;
+			condFold.content.appendChild(causesLabel);
+
+			const causesWrap = document.createElement("div");
+			causesWrap.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
+			const causes: DeathCause[] = ["damage", "fall", "logic", "vehicle"];
+			const elemCauses = new Set(elem.conditions?.causes || []);
+			causes.forEach((cause) => {
+				const badge = document.createElement("button");
+				badge.type = "button";
+				const isActive = elemCauses.size === 0 || elemCauses.has(cause);
+				badge.style.cssText = `
+					background: ${isActive ? StudioTokens.colors.surface3 : "transparent"};
+					border: 1px solid ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
+					color: ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.textMuted};
+					padding: 3px 8px;
+					border-radius: 9999px;
+					font-size: 10px;
+					cursor: pointer;
+				`;
+				badge.textContent = cause.toUpperCase();
+				badge.onclick = () => {
+					if (!elem.conditions) elem.conditions = {};
+					if (!elem.conditions.causes) elem.conditions.causes = [];
+					const idx = elem.conditions.causes.indexOf(cause);
+					if (idx >= 0) elem.conditions.causes.splice(idx, 1);
+					else elem.conditions.causes.push(cause);
+					if (elem.conditions.causes.length === 0) delete elem.conditions.causes;
+					this.hasUnsavedChanges = true;
+					this.onSync();
+					this.updatePropertiesPanel();
+				};
+				causesWrap.appendChild(badge);
+			});
+			condFold.content.appendChild(causesWrap);
+
+			const statesLabel = document.createElement("div");
+			statesLabel.textContent = "Estados de partida:";
+			statesLabel.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textMuted}; margin-top: 8px; margin-bottom: 4px;`;
+			condFold.content.appendChild(statesLabel);
+
+			const statesWrap = document.createElement("div");
+			statesWrap.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
+			const statesList: Array<"respawn" | "last_life" | "game_over" | "spectator"> = ["respawn", "last_life", "game_over", "spectator"];
+			const elemStates = new Set(elem.conditions?.states || []);
+			const stateLabels: Record<string, string> = {
+				respawn: "RESPAWN",
+				last_life: "ÚLTIMA VIDA",
+				game_over: "GAME OVER",
+				spectator: "ESPECTADOR",
+			};
+			statesList.forEach((st) => {
+				const badge = document.createElement("button");
+				badge.type = "button";
+				const isActive = elemStates.size === 0 || elemStates.has(st);
+				badge.style.cssText = `
+					background: ${isActive ? StudioTokens.colors.surface3 : "transparent"};
+					border: 1px solid ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
+					color: ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.textMuted};
+					padding: 3px 8px;
+					border-radius: 9999px;
+					font-size: 10px;
+					cursor: pointer;
+				`;
+				badge.textContent = stateLabels[st] || st.toUpperCase();
+				badge.onclick = () => {
+					if (!elem.conditions) elem.conditions = {};
+					if (!elem.conditions.states) elem.conditions.states = [];
+					const idx = elem.conditions.states.indexOf(st);
+					if (idx >= 0) elem.conditions.states.splice(idx, 1);
+					else elem.conditions.states.push(st);
+					if (elem.conditions.states.length === 0) delete elem.conditions.states;
+					this.hasUnsavedChanges = true;
+					this.onSync();
+					this.updatePropertiesPanel();
+				};
+				statesWrap.appendChild(badge);
+			});
+			condFold.content.appendChild(statesWrap);
+
+			const reqLabel = document.createElement("div");
+			reqLabel.textContent = "Datos requeridos en contexto:";
+			reqLabel.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textMuted}; margin-top: 8px; margin-bottom: 4px;`;
+			condFold.content.appendChild(reqLabel);
+
+			const reqWrap = document.createElement("div");
+			reqWrap.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
+			const reqList: Array<"killer" | "countdown"> = ["killer", "countdown"];
+			const elemReq = new Set(elem.conditions?.requireData || []);
+			const reqLabels: Record<string, string> = {
+				killer: "REQUIERE ASESINO",
+				countdown: "REQUIERE CUENTA ATRÁS",
+			};
+			reqList.forEach((rd) => {
+				const badge = document.createElement("button");
+				badge.type = "button";
+				const isActive = elemReq.has(rd);
+				badge.style.cssText = `
+					background: ${isActive ? StudioTokens.colors.surface3 : "transparent"};
+					border: 1px solid ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
+					color: ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.textMuted};
+					padding: 3px 8px;
+					border-radius: 9999px;
+					font-size: 10px;
+					cursor: pointer;
+				`;
+				badge.textContent = reqLabels[rd] || rd.toUpperCase();
+				badge.onclick = () => {
+					if (!elem.conditions) elem.conditions = {};
+					if (!elem.conditions.requireData) elem.conditions.requireData = [];
+					const idx = elem.conditions.requireData.indexOf(rd);
+					if (idx >= 0) elem.conditions.requireData.splice(idx, 1);
+					else elem.conditions.requireData.push(rd);
+					if (elem.conditions.requireData.length === 0) delete elem.conditions.requireData;
+					this.hasUnsavedChanges = true;
+					this.onSync();
+					this.updatePropertiesPanel();
+				};
+				reqWrap.appendChild(badge);
+			});
+			condFold.content.appendChild(reqWrap);
+			scroll.appendChild(condFold.box);
+
+			// Botón de salto al Graph Editor
+			const openGraphBtn = document.createElement("button");
+			openGraphBtn.type = "button";
+			openGraphBtn.style.cssText = `
+				background: ${StudioTokens.colors.surface2};
+				color: ${StudioTokens.colors.textPrimary};
+				border: 1px solid ${StudioTokens.colors.borderNormal};
+				padding: 7px;
+				border-radius: ${StudioTokens.radii.sm};
+				font-size: 11px;
+				cursor: pointer;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				gap: 6px;
+				margin-top: 4px;
+			`;
+			openGraphBtn.innerHTML = `${renderStudioIcon("bezier", 13, StudioTokens.colors.accent)} <span>Editar Curvas en Graph Editor</span>`;
+			openGraphBtn.onclick = () => {
+				this.setLayoutPreset("timeline");
+				this.setTimelineViewMode("graph");
+			};
+			scroll.appendChild(openGraphBtn);
+		}
+
+		// --- CASO B: FORMAS GEOMÉTRICAS ---
+		else if (elem.type === "shape" || elem.style?.shapeType) {
+			// NIVEL SIMPLE (Arriba, siempre abierto)
+			const simpleShapeBox = this.createSectionBox("Ajustes Esenciales");
+
+			// 1. Geometría
+			const geometries = [
+				{ label: "Rectángulo", value: "rectangle" },
+				{ label: "Círculo", value: "circle" },
+				{ label: "Píldora", value: "pill" },
+				{ label: "Triángulo", value: "triangle" },
+				{ label: "Estrella", value: "star" },
+				{ label: "Hexágono", value: "hexagon" },
+				{ label: "Flecha", value: "arrow" },
+				{ label: "Cantonera", value: "corner" },
+			];
+			simpleShapeBox.appendChild(this.createSelectInput("Figura Geométrica", elem.style?.shapeType || "rectangle", geometries, (sh) => {
+				if (!elem.style) elem.style = {};
+				elem.style.shapeType = sh as any;
+				this.onSync();
+				this.updateCanvas();
+			}));
+
+			// 2. Color Fondo
+			simpleShapeBox.appendChild(this.createColorPickerInput("Color de Relleno", elem.style?.backgroundColor || "#121826", (c) => {
+				if (!elem.style) elem.style = {};
+				elem.style.backgroundColor = c;
+				delete elem.style.gradient;
+				this.onSync();
+				this.updateCanvas();
+			}));
+
+			// 3. Tamaño Rápido
+			const sGrid = document.createElement("div");
+			sGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 8px;";
+			sGrid.appendChild(this.createNumericInput("Ancho (%)", elem.width, 1, 100, (w) => { elem.width = w; this.updateCanvas(); }));
+			sGrid.appendChild(this.createNumericInput("Alto (%)", elem.height, 1, 100, (h) => { elem.height = h; this.updateCanvas(); }));
+			simpleShapeBox.appendChild(sGrid);
+
+			// 4. Borde Rápido
+			const bGrid = document.createElement("div");
+			bGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 8px;";
+			bGrid.appendChild(this.createNumericInput("Grosor Borde", elem.style?.borderWidth ?? 1, 0, 16, (bw) => {
+				if (!elem.style) elem.style = {};
+				elem.style.borderWidth = bw;
+				this.onSync();
+				this.updateCanvas();
+			}));
+			bGrid.appendChild(this.createColorPickerInput("Color Borde", elem.style?.borderColor || "rgba(0,210,255,0.4)", (bc) => {
+				if (!elem.style) elem.style = {};
+				elem.style.borderColor = bc;
+				this.onSync();
+				this.updateCanvas();
+			}));
+			simpleShapeBox.appendChild(bGrid);
+
+			// 5. Rotación
+			simpleShapeBox.appendChild(this.createSliderInput("Rotación", elem.style?.rotation || 0, 0, 360, "°", (r) => {
+				if (!elem.style) elem.style = {};
+				elem.style.rotation = r;
+				this.onSync();
+				this.updateCanvas();
+			}));
+
+			scroll.appendChild(simpleShapeBox);
+
+			// SECCIONES PLEGABLES
+			// 1. Relleno con Gradiente
+			const gradFold = this.createCollapsibleSection("Relleno con Gradiente", false, "palette");
+			let gAngle = 135;
+			let gCol1 = "#00d2ff";
+			let gCol2 = "#ff0055";
+
+			const applyGrad = () => {
+				if (!elem.style) elem.style = {};
+				elem.style.gradient = `linear-gradient(${gAngle}deg, ${gCol1} 0%, ${gCol2} 100%)`;
+				this.onSync();
+				this.updateCanvas();
+			};
+
+			gradFold.content.appendChild(this.createSliderInput("Ángulo", gAngle, 0, 360, "°", (a) => { gAngle = a; applyGrad(); }));
+			const gradColGrid = document.createElement("div");
+			gradColGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 8px;";
+			gradColGrid.appendChild(this.createColorPickerInput("Color 1", gCol1, (c) => { gCol1 = c; applyGrad(); }));
+			gradColGrid.appendChild(this.createColorPickerInput("Color 2", gCol2, (c) => { gCol2 = c; applyGrad(); }));
+			gradFold.content.appendChild(gradColGrid);
+
+			const removeGradBtn = document.createElement("button");
+			removeGradBtn.type = "button";
+			removeGradBtn.textContent = "Volver a Color Sólido";
+			removeGradBtn.style.cssText = `background:${StudioTokens.colors.surface3}; border:1px solid ${StudioTokens.colors.borderSubtle}; color:${StudioTokens.colors.textSecondary}; font-size:10px; padding:4px; border-radius:3px; cursor:pointer;`;
+			removeGradBtn.onclick = () => {
+				if (elem.style) delete elem.style.gradient;
+				this.onSync();
+				this.updateCanvas();
+			};
+			gradFold.content.appendChild(removeGradBtn);
+			scroll.appendChild(gradFold.box);
+
+			// 2. Bordes y Radio
+			const borderFold = this.createCollapsibleSection("Bordes Avanzados y Radio", false, "crop");
+			const bStyles = [
+				{ label: "Sólido", value: "solid" },
+				{ label: "Punteado (Dashed)", value: "dashed" },
+				{ label: "Puntos (Dotted)", value: "dotted" },
+				{ label: "Sin Borde", value: "none" },
+			];
+			borderFold.content.appendChild(this.createSelectInput("Estilo Borde", elem.style?.borderStyle || "solid", bStyles, (bs) => {
+				if (!elem.style) elem.style = {};
+				elem.style.borderStyle = bs as any;
+				this.onSync();
+				this.updateCanvas();
+			}));
+			borderFold.content.appendChild(this.createSliderInput("Radio de Esquinas", elem.style?.borderRadius || 0, 0, 50, "px", (br) => {
+				if (!elem.style) elem.style = {};
+				elem.style.borderRadius = br;
+				this.onSync();
+				this.updateCanvas();
+			}));
+			scroll.appendChild(borderFold.box);
+
+			// 3. Glassmorphism y Filtros
+			const glassFold = this.createCollapsibleSection("Glassmorphism y Opacidad", false, "sparkles");
+			glassFold.content.appendChild(this.createSliderInput("Desenfoque (Blur)", elem.style?.backdropBlur || 0, 0, 30, "px", (bl) => {
+				if (!elem.style) elem.style = {};
+				elem.style.backdropBlur = bl;
+				this.onSync();
+				this.updateCanvas();
+			}));
+			glassFold.content.appendChild(this.createSliderInput("Opacidad", Math.round((elem.style?.opacity ?? 1) * 100), 0, 100, "%", (op) => {
+				if (!elem.style) elem.style = {};
+				elem.style.opacity = op / 100;
+				this.onSync();
+				this.updateCanvas();
+			}));
+			scroll.appendChild(glassFold.box);
+
+			// 4. Transformación Numérica
+			const trFold = this.createCollapsibleSection("Transformación Numérica", false, "crop");
+			trFold.content.appendChild(this.createAnchorPointGrid(elem.style?.transformOrigin || "center center", (orig) => {
+				this.recordHistory();
+				if (!elem.style) elem.style = {};
+				elem.style.transformOrigin = orig;
+				this.onSync();
+				this.updateCanvas();
+			}));
+			scroll.appendChild(trFold.box);
+		}
+
+		// --- CASO C: BOTÓN DE ACCIÓN ---
+		else if (elem.type === "action_button") {
+			const btnBox = this.createSectionBox("Ajustes del Botón");
+			btnBox.appendChild(this.createTextInput("Texto del Botón", elem.content || elem.text || "REAPARECER", "", (v) => {
+				this.recordHistory();
 				elem.content = v;
 				this.onSync();
 				this.updateCanvas();
 			}));
-		}
 
-		// 2. Transform (X, Y, W, H, Rotation, Anchor Grid)
-		const trBox = this.createSectionBox("Transformación");
-		const trGrid = document.createElement("div");
-		trGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; grid-gap: 8px;";
-		trGrid.appendChild(this.createNumericInput("X (%)", elem.x, 0, 100, (v) => { elem.x = v; this.updateCanvas(); }));
-		trGrid.appendChild(this.createNumericInput("Y (%)", elem.y, 0, 100, (v) => { elem.y = v; this.updateCanvas(); }));
-		trGrid.appendChild(this.createNumericInput("Ancho (%)", elem.width, 1, 100, (v) => { elem.width = v; this.updateCanvas(); }));
-		trGrid.appendChild(this.createNumericInput("Alto (%)", elem.height, 1, 100, (v) => { elem.height = v; this.updateCanvas(); }));
-		trBox.appendChild(trGrid);
-
-		// Rotation Dial & Slider
-		trBox.appendChild(this.createSliderInput("Rotación", elem.style?.rotation || 0, 0, 360, "°", (v) => {
-			if (!elem.style) elem.style = {};
-			elem.style.rotation = v;
-			this.updateCanvas();
-		}));
-
-		// Visual 3x3 Anchor Grid
-		trBox.appendChild(this.createAnchorPointGrid(elem.style?.transformOrigin || "center center", (orig) => {
-			this.recordHistory();
-			if (!elem.style) elem.style = {};
-			elem.style.transformOrigin = orig;
-			this.onSync();
-			this.updateCanvas();
-		}));
-		scroll.appendChild(trBox);
-
-		// 3. Typography (if applicable)
-		if (elem.type === "title" || elem.type === "subtitle" || elem.type === "text" || elem.type === "badge") {
-			const typoBox = this.createSectionBox("Tipografía");
-			typoBox.appendChild(this.createSliderInput("Tamaño", elem.style?.fontSize || 24, 8, 96, "px", (v) => {
-				if (!elem.style) elem.style = {};
-				elem.style.fontSize = v;
-				this.updateCanvas();
-			}));
-			typoBox.appendChild(this.createColorPickerInput("Color Texto", elem.style?.color || "#ffffff", (c) => {
-				if (!elem.style) elem.style = {};
-				elem.style.color = c;
-				this.updateCanvas();
-			}));
-			scroll.appendChild(typoBox);
-		}
-
-		// 4. Appearance, Borders & Blend Mode
-		const appBox = this.createSectionBox("Apariencia y Bordes");
-		appBox.appendChild(this.createColorPickerInput("Color Fondo", elem.style?.backgroundColor || "transparent", (c) => {
-			if (!elem.style) elem.style = {};
-			elem.style.backgroundColor = c;
-			this.updateCanvas();
-		}));
-		appBox.appendChild(this.createColorPickerInput("Color Borde", elem.style?.borderColor || "transparent", (c) => {
-			if (!elem.style) elem.style = {};
-			elem.style.borderColor = c;
-			if (!elem.style.borderWidth) elem.style.borderWidth = 1;
-			this.updateCanvas();
-		}));
-		appBox.appendChild(this.createSliderInput("Radio Borde", elem.style?.borderRadius || 0, 0, 40, "px", (v) => {
-			if (!elem.style) elem.style = {};
-			elem.style.borderRadius = v;
-			this.updateCanvas();
-		}));
-
-		// Blend Mode
-		const bmWrap = document.createElement("div");
-		bmWrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
-		const bmLbl = document.createElement("span");
-		bmLbl.textContent = "Modo de Fusión (Blend Mode)";
-		bmLbl.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textSecondary};`;
-		const bmSelect = document.createElement("select");
-		bmSelect.style.cssText = `
-			background: ${StudioTokens.colors.surface1};
-			color: ${StudioTokens.colors.textPrimary};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			padding: 4px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: ${StudioTokens.typography.sizeSm};
-		`;
-		[
-			{ v: "normal", t: "Normal" },
-			{ v: "screen", t: "Screen (Trama)" },
-			{ v: "multiply", t: "Multiply (Multiplicar)" },
-			{ v: "overlay", t: "Overlay (Superponer)" },
-			{ v: "difference", t: "Difference (Inversión)" },
-		].forEach((bm) => {
-			const o = document.createElement("option");
-			o.value = bm.v;
-			o.textContent = bm.t;
-			if (elem.style?.blendMode === bm.v) o.selected = true;
-			bmSelect.appendChild(o);
-		});
-		bmSelect.onchange = () => {
-			if (!elem.style) elem.style = {};
-			elem.style.blendMode = bmSelect.value;
-			this.updateCanvas();
-		};
-		bmWrap.append(bmLbl, bmSelect);
-		appBox.appendChild(bmWrap);
-
-		scroll.appendChild(appBox);
-
-		// 5. Animation & Keyframe
-		const animBox = this.createSectionBox("Animación Anime.js");
-		animBox.appendChild(this.createNumericInput("Duración (ms)", elem.animation?.duration || 400, 50, 4000, (v) => {
-			if (!elem.animation) elem.animation = {};
-			elem.animation.duration = v;
-			this.updateTimelineDock();
-		}));
-		const addKfBtn = document.createElement("button");
-		addKfBtn.type = "button";
-		addKfBtn.style.cssText = `
-			background: ${StudioTokens.colors.surface3};
-			color: ${StudioTokens.colors.accent};
-			border: 1px solid ${StudioTokens.colors.accentBorder};
-			padding: 5px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: ${StudioTokens.typography.sizeSm};
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			justify-content: center;
-			gap: 5px;
-		`;
-		addKfBtn.innerHTML = `${renderStudioIcon("keyframe", 13, StudioTokens.colors.accent)} <span>Añadir Keyframe (${this.timelineCurrentTime}ms)</span>`;
-		addKfBtn.onclick = () => {
-			this.addKeyframe(elem.id, "opacity", elem.style?.opacity ?? 1);
-		};
-		animBox.appendChild(addKfBtn);
-
-		const openGraphBtn = document.createElement("button");
-		openGraphBtn.type = "button";
-		openGraphBtn.style.cssText = `
-			background: ${StudioTokens.colors.surface3};
-			color: ${StudioTokens.colors.textPrimary};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			padding: 6px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: ${StudioTokens.typography.sizeSm};
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			justify-content: center;
-			gap: 6px;
-		`;
-		openGraphBtn.innerHTML = `${renderStudioIcon("bezier", 13, StudioTokens.colors.accent)} <span>Editar Curva Bézier en Graph Editor</span>`;
-		openGraphBtn.onclick = () => {
-			this.setTimelineViewMode("graph");
-		};
-		animBox.appendChild(openGraphBtn);
-		scroll.appendChild(animBox);
-
-		// 6. Conditions & Gameplay
-		const condBox = this.createSectionBox("Condiciones de Activación");
-		const condNote = document.createElement("span");
-		condNote.textContent = "Mostrar solo en causas de muerte específicas:";
-		condNote.style.cssText = `font-size: 11px; color: ${StudioTokens.colors.textMuted};`;
-		condBox.appendChild(condNote);
-
-		const causesWrap = document.createElement("div");
-		causesWrap.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
-		const causes: DeathCause[] = ["damage", "fall", "logic", "vehicle"];
-		const elemCauses = new Set(elem.conditions?.causes || []);
-		causes.forEach((cause) => {
-			const badge = document.createElement("button");
-			badge.type = "button";
-			const isActive = elemCauses.size === 0 || elemCauses.has(cause);
-			badge.style.cssText = `
-				background: ${isActive ? StudioTokens.colors.surface3 : "transparent"};
-				border: 1px solid ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
-				color: ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.textMuted};
-				padding: 3px 8px;
-				border-radius: 9999px;
-				font-size: 10px;
-				cursor: pointer;
-			`;
-			badge.textContent = cause.toUpperCase();
-			badge.onclick = () => {
-				if (!elem.conditions) elem.conditions = {};
-				if (!elem.conditions.causes) elem.conditions.causes = [];
-				const idx = elem.conditions.causes.indexOf(cause);
-				if (idx >= 0) elem.conditions.causes.splice(idx, 1);
-				else elem.conditions.causes.push(cause);
-				this.hasUnsavedChanges = true;
-				this.onSync();
-				this.updatePropertiesPanel();
-			};
-			causesWrap.appendChild(badge);
-		});
-		condBox.appendChild(causesWrap);
-		scroll.appendChild(condBox);
-
-		// 7. Action Button Specific Settings
-		if (elem.type === "action_button") {
-			const actBox = this.createSectionBox("Interacción de Botón");
-			const actWrap = document.createElement("div");
-			actWrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
-			const actLbl = document.createElement("span");
-			actLbl.textContent = "Acción al pulsar";
-			actLbl.style.cssText = `font-size: 11px; color: ${StudioTokens.colors.textSecondary};`;
-			const actSelect = document.createElement("select");
-			actSelect.style.cssText = `
-				background: ${StudioTokens.colors.surface1};
-				color: ${StudioTokens.colors.textPrimary};
-				border: 1px solid ${StudioTokens.colors.borderNormal};
-				padding: 4px;
-				border-radius: ${StudioTokens.radii.sm};
-				font-size: 11px;
-			`;
-			[
-				{ v: "respawn", l: "Reaparecer (Respawn)" },
-				{ v: "spectate", l: "Modo Observador (Spectate)" },
-				{ v: "restart", l: "Reiniciar Partida" },
-				{ v: "lobby", l: "Salir al Lobby" },
-			].forEach((act) => {
-				const opt = document.createElement("option");
-				opt.value = act.v;
-				opt.textContent = act.l;
-				if ((elem.action || "respawn") === act.v) opt.selected = true;
-				actSelect.appendChild(opt);
-			});
-			actSelect.onchange = () => {
-				elem.action = actSelect.value as any;
-				this.hasUnsavedChanges = true;
+			const acts = [
+				{ value: "respawn", label: "Reaparecer (Respawn)" },
+				{ value: "spectate", label: "Modo Observador" },
+				{ value: "restart", label: "Reiniciar Partida" },
+				{ value: "lobby", label: "Salir al Lobby" },
+			];
+			btnBox.appendChild(this.createSelectInput("Acción al Pulsar", elem.action || "respawn", acts, (a) => {
+				elem.action = a as any;
 				this.onSync();
 				this.updateCanvas();
-			};
-			actWrap.append(actLbl, actSelect);
-			actBox.appendChild(actWrap);
-			scroll.appendChild(actBox);
+			}));
+			scroll.appendChild(btnBox);
 		}
 
 		this.propertiesPanelEl!.appendChild(scroll);
@@ -2827,6 +6799,79 @@ export class DeathScreenEditor {
 		h.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; font-weight: 700; color: ${StudioTokens.colors.accent}; letter-spacing: 0.5px;`;
 		box.appendChild(h);
 		return box;
+	}
+
+	public createCollapsibleSection(title: string, defaultOpen = false, icon?: StudioIconName, sectionKey?: string): { box: HTMLElement; header: HTMLElement; content: HTMLElement } {
+		const box = document.createElement("div");
+		box.style.cssText = `
+			background: ${StudioTokens.colors.surface2};
+			border: 1px solid ${StudioTokens.colors.borderSubtle};
+			border-radius: ${StudioTokens.radii.md};
+			overflow: hidden;
+			transition: ${StudioTokens.transitions.fast};
+		`;
+
+		let isOpen = sectionKey ? (this.expandedSectionKeys.has(sectionKey) ? true : defaultOpen) : defaultOpen;
+		if (isOpen && sectionKey) {
+			this.expandedSectionKeys.add(sectionKey);
+		}
+
+		const header = document.createElement("button");
+		header.type = "button";
+		header.style.cssText = `
+			width: 100%;
+			background: transparent;
+			border: none;
+			padding: 8px 10px;
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			cursor: pointer;
+			color: ${isOpen ? StudioTokens.colors.textPrimary : StudioTokens.colors.textSecondary};
+			font-size: ${StudioTokens.typography.sizeXs};
+			font-weight: 600;
+			text-align: left;
+			transition: ${StudioTokens.transitions.fast};
+		`;
+
+		const titleWrap = document.createElement("div");
+		titleWrap.style.cssText = "display: flex; align-items: center; gap: 6px;";
+		if (icon) {
+			titleWrap.innerHTML = `${renderStudioIcon(icon, 13, StudioTokens.colors.accent)} <span>${title}</span>`;
+		} else {
+			titleWrap.innerHTML = `<span>${title}</span>`;
+		}
+
+		const chevron = document.createElement("span");
+		chevron.innerHTML = renderStudioIcon(isOpen ? "chevron-down" : "chevron-right", 12, StudioTokens.colors.textMuted);
+
+		header.append(titleWrap, chevron);
+
+		const content = document.createElement("div");
+		content.style.display = isOpen ? "flex" : "none";
+		content.style.cssText = `
+			padding: ${isOpen ? "10px" : "0 10px"};
+			display: ${isOpen ? "flex" : "none"};
+			flex-direction: column;
+			gap: 8px;
+			border-top: ${isOpen ? `1px solid ${StudioTokens.colors.borderSubtle}` : "none"};
+		`;
+
+		header.onclick = () => {
+			isOpen = !isOpen;
+			if (sectionKey) {
+				if (isOpen) this.expandedSectionKeys.add(sectionKey);
+				else this.expandedSectionKeys.delete(sectionKey);
+			}
+			content.style.display = isOpen ? "flex" : "none";
+			content.style.padding = isOpen ? "10px" : "0 10px";
+			content.style.borderTop = isOpen ? `1px solid ${StudioTokens.colors.borderSubtle}` : "none";
+			chevron.innerHTML = renderStudioIcon(isOpen ? "chevron-down" : "chevron-right", 12, StudioTokens.colors.textMuted);
+			header.style.color = isOpen ? StudioTokens.colors.textPrimary : StudioTokens.colors.textSecondary;
+		};
+
+		box.append(header, content);
+		return { box, header, content };
 	}
 
 	private createTextInput(label: string, value: string, placeholder: string, onChange: (v: string) => void): HTMLElement {
@@ -2878,7 +6923,7 @@ export class DeathScreenEditor {
 		return wrap;
 	}
 
-	private createSliderInput(label: string, value: number, min: number, max: number, unit: string, onChange: (v: number) => void): HTMLElement {
+	private createSliderInput(label: string, value: number, min: number, max: number, unit: string, onChange: (v: number) => void, onStart?: () => void): HTMLElement {
 		const wrap = document.createElement("div");
 		wrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
 		const top = document.createElement("div");
@@ -2897,11 +6942,21 @@ export class DeathScreenEditor {
 		slider.max = String(max);
 		slider.value = String(value);
 		slider.style.cssText = "width: 100%;";
+		let interactionStarted = false;
+		const beginInteraction = () => {
+			if (!interactionStarted) onStart?.();
+			interactionStarted = true;
+		};
+		slider.onpointerdown = beginInteraction;
+		slider.onkeydown = beginInteraction;
 		slider.oninput = () => {
+			beginInteraction();
 			const v = parseFloat(slider.value);
 			valSpan.textContent = `${v}${unit}`;
 			onChange(v);
 		};
+		slider.onpointerup = () => { interactionStarted = false; };
+		slider.onchange = () => { interactionStarted = false; };
 		wrap.append(top, slider);
 		return wrap;
 	}
@@ -2945,6 +7000,35 @@ export class DeathScreenEditor {
 
 		row.append(picker, textInput);
 		wrap.append(lbl, row);
+		return wrap;
+	}
+
+	private createSelectInput(label: string, value: string, options: { value: string; label: string }[], onChange: (v: string) => void): HTMLElement {
+		const wrap = document.createElement("div");
+		wrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+		const lbl = document.createElement("span");
+		lbl.textContent = label;
+		lbl.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textSecondary};`;
+		const select = document.createElement("select");
+		select.style.cssText = `
+			background: ${StudioTokens.colors.surface1};
+			color: ${StudioTokens.colors.textPrimary};
+			border: 1px solid ${StudioTokens.colors.borderNormal};
+			padding: 5px 8px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: ${StudioTokens.typography.sizeSm};
+			outline: none;
+			cursor: pointer;
+		`;
+		options.forEach((opt) => {
+			const o = document.createElement("option");
+			o.value = opt.value;
+			o.textContent = opt.label;
+			if (opt.value === value) o.selected = true;
+			select.appendChild(o);
+		});
+		select.onchange = () => onChange(select.value);
+		wrap.append(lbl, select);
 		return wrap;
 	}
 
@@ -3009,12 +7093,12 @@ export class DeathScreenEditor {
 			overflow: hidden;
 			z-index: 10;
 		`;
-		this.updateTimelineDock();
+		if (this.isAdvancedMode && !this.isTimelineCollapsed) this.updateTimelineDock();
 		return this.timelineDockEl;
 	}
 
 	private updateTimelineDock() {
-		if (!this.timelineDockEl) return;
+		if (!this.timelineDockEl || !this.isAdvancedMode || this.isTimelineCollapsed) return;
 		this.timelineDockEl.innerHTML = "";
 
 		// Timeline Transport Header
@@ -3178,7 +7262,7 @@ export class DeathScreenEditor {
 		delKfBtn.style.cssText = `
 			background: ${StudioTokens.colors.surface3};
 			border: 1px solid ${StudioTokens.colors.borderNormal};
-			color: ${this.selectedKeyframeInfo ? StudioTokens.colors.error : StudioTokens.colors.textMuted};
+			color: ${this.selectedKeyframeInfo ? StudioTokens.colors.danger : StudioTokens.colors.textMuted};
 			padding: 3px 8px;
 			border-radius: ${StudioTokens.radii.sm};
 			font-size: 11px;
@@ -3445,7 +7529,7 @@ export class DeathScreenEditor {
 					background: ${isSelectedKf ? StudioTokens.colors.accent : "#8a99ad"};
 					border: 1.5px solid ${isSelectedKf ? "#ffffff" : StudioTokens.colors.surfaceBase};
 					cursor: pointer;
-					box-shadow: ${isSelectedKf ? "0 0 6px " + StudioTokens.colors.accentGlow : "none"};
+					box-shadow: ${isSelectedKf ? StudioTokens.shadows.accentGlow : "none"};
 					z-index: 10;
 					transition: transform 0.1s;
 				`;
@@ -3752,10 +7836,67 @@ export class DeathScreenEditor {
 	public updateSaveIndicator() {
 		const ind = this.container?.querySelector(".studio-save-indicator");
 		if (ind) {
-			ind.innerHTML = this.hasUnsavedChanges
-				? `<span style="width:6px; height:6px; border-radius:50%; background:${StudioTokens.colors.warning};"></span> Modificado`
-				: `${renderStudioIcon("check", 12, StudioTokens.colors.success)} Guardado`;
-			(ind as HTMLElement).style.color = this.hasUnsavedChanges ? StudioTokens.colors.warning : StudioTokens.colors.success;
+			const status = this.isSaving
+				? { label: "Guardando…", color: StudioTokens.colors.accent, icon: "save" }
+				: this.saveState === "error"
+					? { label: "Error al guardar", color: StudioTokens.colors.danger, icon: "help" }
+					: this.hasUnsavedChanges
+						? { label: "Modificado · pendiente de guardar", color: StudioTokens.colors.warning, icon: "circle" }
+						: this.savedVersion !== null
+							? { label: `Guardado en mapa v${this.savedVersion}`, color: StudioTokens.colors.success, icon: "check" }
+							: { label: "Sin cambios guardados", color: StudioTokens.colors.textSecondary, icon: "circle" };
+			ind.innerHTML = `${renderStudioIcon(status.icon as any, 12, status.color)} ${status.label}`;
+			(ind as HTMLElement).style.color = status.color;
+			(ind as HTMLElement).title = this.saveError || status.label;
+		}
+		this.updateSaveButtons();
+	}
+
+	private updateSaveButtons() {
+		if (!this.container) return;
+		const saving = this.isSaving;
+		this.container.querySelectorAll<HTMLButtonElement>(".studio-save-map-btn").forEach((button) => {
+			button.disabled = saving;
+			button.setAttribute("aria-busy", String(saving));
+			const compact = button.closest(".studio-quick-save") !== null;
+			const label = this.isSaving ? "Guardando…"
+				: this.saveState === "error" ? "Reintentar guardado"
+					: compact ? "Guardar en mapa" : "Guardar en mapa";
+			const color = this.saveState === "error" ? StudioTokens.colors.danger : "#090b0e";
+			button.innerHTML = `${renderStudioIcon(this.isSaving ? "save" : this.saveState === "saved" && this.savedVersion !== null ? "check" : this.saveState === "error" ? "help" : "save", compact ? 14 : 13, color)} <span>${label}</span>`;
+		});
+	}
+
+	private async saveToMap() {
+		if (this.isSaving) return;
+		if (!this.onPersist) {
+			this.saveState = "error";
+			this.saveError = "No hay un guardado persistente configurado. Usa Construcción > Guardar Mapa (Descargar).";
+			this.updateSaveIndicator();
+			return;
+		}
+
+		const revision = this.editRevision;
+		const session = this.saveSession;
+		this.isSaving = true;
+		this.saveState = "saving";
+		this.saveError = "";
+		this.updateSaveIndicator();
+		try {
+			const result = await this.onPersist();
+			if (session !== this.saveSession) return;
+			this.savedVersion = result.version;
+			this.hasUnsavedChanges = this.editRevision !== revision || result.hasPendingChanges === true;
+			this.saveState = this.hasUnsavedChanges ? "modified" : "saved";
+		} catch (error) {
+			if (session !== this.saveSession) return;
+			this.hasUnsavedChanges = true;
+			this.saveState = "error";
+			this.saveError = error instanceof Error ? error.message : "No se pudo guardar el mapa.";
+			console.error("No se pudo guardar la pantalla de muerte en el mapa:", error);
+		} finally {
+			this.isSaving = false;
+			this.updateSaveIndicator();
 		}
 	}
 
@@ -3763,30 +7904,40 @@ export class DeathScreenEditor {
 	public addElement(type: DeathScreenElementType, name?: string, shapeType?: DeathScreenShapeType): DeathScreenElement {
 		this.recordHistory();
 		if (!this.screen.elements) this.screen.elements = [];
+		const isText = ["title", "subtitle", "text", "badge"].includes(type);
+		const isActionButton = type === "action_button";
+		const isShape = type === "shape";
 
 		const baseElem: DeathScreenElement = {
 			id: `elem_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
 			name: name || `Nuevo ${type}`,
 			type,
 			x: 50,
-			y: 50,
-			width: type === "title" ? 60 : (type === "card" || type === "container" ? 50 : 30),
-			height: type === "title" ? 12 : (type === "card" || type === "container" ? 25 : 8),
+			y: type === "title" ? 36 : (type === "subtitle" ? 46 : (isActionButton ? 76 : 57)),
+			width: type === "title" ? 64 : (type === "container" ? 50 : (isActionButton ? 34 : (isShape ? 18 : 42))),
+			height: type === "title" ? 12 : (type === "container" ? 25 : (isActionButton ? 9 : (isShape ? 18 : 8))),
 			zIndex: this.screen.elements.length + 1,
 			style: {
-				fontSize: type === "title" ? 32 : 14,
-				fontWeight: type === "title" ? "bold" : "normal",
+				fontFamily: isText ? "'Rajdhani', sans-serif" : undefined,
+				fontSize: type === "title" ? 32 : (isActionButton ? 16 : 15),
+				fontWeight: type === "title" || isActionButton ? "700" : "400",
 				color: "#ffffff",
 				textAlign: "center",
 				shapeType,
-				backgroundColor: type === "container" || type === "card" ? "rgba(20,25,35,0.85)" : "transparent",
+				backgroundColor: isActionButton ? (this.screen.accentColor || "#00d2ff") : (type === "container" ? "rgba(20,25,35,0.85)" : (isShape ? "rgba(24,35,45,0.9)" : "transparent")),
+				borderColor: isActionButton ? (this.screen.accentColor || "#00d2ff") : "rgba(0,210,255,0.45)",
+				borderWidth: isActionButton || isShape ? 1 : 0,
+				borderStyle: "solid",
 				borderRadius: type === "badge" || shapeType === "pill" ? 9999 : 4,
 			},
-			content: type === "title" ? "HAS CAÍDO" : (type === "subtitle" ? "Reiniciando..." : (type === "action_button" ? "Aceptar" : "")),
+			content: type === "title" ? "HAS CAÍDO" : (type === "subtitle" ? "Reiniciando..." : (isActionButton ? "Reaparecer" : (type === "text" ? "Has sido eliminado" : ""))),
+			action: isActionButton ? "respawn" : undefined,
 			animation: {
-				type: "fade_in",
-				duration: 400,
-				delay: 100,
+				type: "fade",
+				duration: 600,
+				delay: 0,
+				easing: "easeOutCubic",
+				intensity: 0.75,
 			},
 		};
 
@@ -3838,12 +7989,46 @@ export class DeathScreenEditor {
 		this.updateAll();
 	}
 
+	public duplicateSelectedElements() {
+		const selected = this.getSelectedElements();
+		if (selected.length === 0) return;
+		if (selected.length === 1) {
+			this.duplicateElement(selected[0].id);
+			return;
+		}
+
+		this.recordHistory();
+		const clones = selected.map((source, index) => {
+			const clone: DeathScreenElement = JSON.parse(JSON.stringify(source));
+			clone.id = `elem_${Date.now()}_${index}_${Math.floor(Math.random() * 100000)}`;
+			clone.name = `${source.name} (Copia)`;
+			clone.x = Math.min(95, clone.x + 3);
+			clone.y = Math.min(95, clone.y + 3);
+			clone.zIndex = (this.screen.elements?.length || 0) + index + 1;
+			return clone;
+		});
+		this.screen.elements?.push(...clones);
+		this.selectedElementIds = new Set(clones.map((clone) => clone.id));
+		this.onSync();
+		this.updateAll();
+	}
+
 	public removeElement(elemId: string) {
 		if (!this.screen.elements) return;
 		this.recordHistory();
 		this.screen.elements = this.screen.elements.filter((e) => e.id !== elemId);
 		this.selectedElementIds.delete(elemId);
 		this.hasUnsavedChanges = true;
+		this.onSync();
+		this.updateAll();
+	}
+
+	public deleteSelectedElements() {
+		const ids = new Set(this.selectedElementIds);
+		if (ids.size === 0 || !this.screen.elements) return;
+		this.recordHistory();
+		this.screen.elements = this.screen.elements.filter((element) => !ids.has(element.id));
+		this.selectedElementIds.clear();
 		this.onSync();
 		this.updateAll();
 	}

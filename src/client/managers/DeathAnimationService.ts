@@ -317,12 +317,15 @@ export class DeathAnimationService {
 			const duration = elemAnim?.duration ?? defaultDuration;
 			const delay = (elemAnim?.delay ?? 0) + index * staggerMs;
 			const easing = resolveEasing(elemAnim?.easing ?? (config?.easing as any) ?? defaultEasing);
+			const intensity = Math.max(0, Math.min(1.5, Number(elemAnim?.intensity ?? 1)));
+			const baseOpacity = Math.max(0, Math.min(1, Number(elem.style?.opacity ?? 1)));
+			const fadesOut = animType === "fade_out";
 
 			// Preserve existing CSS anchor transform (e.g. translate(-50%, -50%))
 			const baseTransform = node.style.transform || "";
 			this.screenAnimatedNodes.set(node, {
 				baseTransform,
-				baseOpacity: "1",
+				baseOpacity: String(baseOpacity),
 			});
 
 			let startX = 0;
@@ -332,39 +335,39 @@ export class DeathAnimationService {
 
 			switch (animType) {
 				case "slide_up":
-					startY = preset === "subtle" ? 14 : 28;
+					startY = (preset === "subtle" ? 14 : 28) * intensity;
 					break;
 				case "slide_down":
-					startY = preset === "subtle" ? -14 : -28;
+					startY = (preset === "subtle" ? -14 : -28) * intensity;
 					break;
 				case "slide_left":
-					startX = 30;
+					startX = 30 * intensity;
 					break;
 				case "slide_right":
-					startX = -30;
+					startX = -30 * intensity;
 					break;
 				case "scale_up":
-					startScale = preset === "arcade" ? 0.4 : 0.8;
+					startScale = 1 - (1 - (preset === "arcade" ? 0.4 : 0.8)) * intensity;
 					break;
 				case "pop":
-					startScale = 0.2;
+					startScale = 1 - 0.8 * intensity;
 					break;
 				case "rotate_in":
-					startScale = 0.6;
+					startScale = 1 - 0.4 * intensity;
 					break;
 				case "blur_in":
-					startBlur = 6;
+					startBlur = 6 * intensity;
 					break;
 				case "fade":
 				default:
 					break;
 			}
 
-			node.style.opacity = "0";
+			node.style.opacity = fadesOut ? String(baseOpacity) : "0";
 			this.applyTransformWithBase(node, baseTransform, startX, startY, startScale, startBlur);
 
 			const animProxy = {
-				opacity: 0,
+				opacity: fadesOut ? baseOpacity : 0,
 				x: startX,
 				y: startY,
 				scale: startScale,
@@ -372,7 +375,7 @@ export class DeathAnimationService {
 			};
 
 			const animInstance = anime.animate(animProxy, {
-				opacity: 1,
+				opacity: fadesOut ? 0 : baseOpacity,
 				x: 0,
 				y: 0,
 				scale: 1,
@@ -389,7 +392,7 @@ export class DeathAnimationService {
 					this.screenAnimations.delete(animInstance);
 					this.screenAnimatedNodes.delete(node);
 					if (node.style) {
-						node.style.opacity = "1";
+						node.style.opacity = fadesOut ? "0" : String(baseOpacity);
 						node.style.transform = baseTransform;
 						node.style.filter = "";
 					}

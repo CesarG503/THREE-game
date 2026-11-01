@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../utils/sanitize";
 import { createTimeline, stagger } from "animejs";
 import { AbstractDeathVariant } from "./AbstractDeathVariant";
 import type { DeathScenario } from "../DeathLabScenarios";
@@ -40,7 +41,7 @@ export class V13_SciFiSpace extends AbstractDeathVariant {
       perspective: 1000px;
     `;
 
-    root.innerHTML = `
+    root.innerHTML = safeHtml`
       <!-- Top Orbital Telemetry -->
       <div id="v13-top" style="display:flex; justify-content:space-between; opacity:0; transform: translateY(-20px);">
         <div>

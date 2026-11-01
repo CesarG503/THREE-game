@@ -431,7 +431,7 @@ export class StudioGraphEditor {
 			height: 10px;
 			border-radius: 50%;
 			background: ${StudioTokens.colors.accent};
-			box-shadow: 0 0 6px ${StudioTokens.colors.accentGlow};
+			box-shadow: ${StudioTokens.shadows.accentGlow};
 			transition: transform 0.05s linear;
 		`;
 

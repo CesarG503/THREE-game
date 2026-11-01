@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../utils/sanitize";
 import { createTimeline } from "animejs";
 import { AbstractDeathVariant } from "./AbstractDeathVariant";
 import type { DeathScenario } from "../DeathLabScenarios";
@@ -39,7 +40,7 @@ export class V11_MemeAbsurd extends AbstractDeathVariant {
       background: radial-gradient(circle at center, rgba(234, 179, 8, 0.2) 0%, rgba(20, 10, 0, 0.88) 100%);
     `;
 
-    root.innerHTML = `
+    root.innerHTML = safeHtml`
       <!-- Top LOL Banner -->
       <div id="v11-top" style="opacity:0; transform: translateY(-30px); font-size:24px; color:#facc15; text-shadow:2px 2px 0 #000; letter-spacing:0.1em;">
         🤡 MOMENTO VIPER.IO CERTIFICADO 🤡

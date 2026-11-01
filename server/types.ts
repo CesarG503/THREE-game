@@ -1,4 +1,5 @@
 import type { WebSocket } from "ws"
+import type { PlayerKilledEvent } from "./game/deathSchema.js"
 
 // ── Vector Types ──────────────────────────────────
 export interface Vector3 {
@@ -41,6 +42,8 @@ export interface PlayerData {
   position: Vector3
   rotation: number
   state: PlayerState
+  /** Server-tracked life state (from CombatTracker), sent in gameState snapshots. */
+  alive?: boolean
 }
 
 // ── Extended WebSocket ────────────────────────────
@@ -105,6 +108,36 @@ export interface PlayerShootMessage extends BaseMessage {
   tracerDestroyOnCollision: boolean
   tracerStayForever?: boolean
   tracerCollisionVFX?: string
+  /** Catalog id of the weapon item (validated by pattern). */
+  weaponId?: string
+  /** Display name of the weapon (sanitized, length-capped). */
+  weaponLabel?: string
+  /** Server-issued, only on outgoing broadcasts. */
+  projectileId?: string
+}
+
+/** A remote, server-issued projectile hit the sender's own character. */
+export interface PlayerHitMessage extends BaseMessage {
+  type: "playerHit"
+  projectileId: string
+  damage: number
+  headshot?: boolean
+}
+
+/** The sender's character died locally. The server builds the kill event. */
+export interface PlayerDiedMessage extends BaseMessage {
+  type: "playerDied"
+  cause: string
+  projectileId?: string
+}
+
+export interface PlayerRespawnMessage extends BaseMessage {
+  type: "playerRespawn"
+}
+
+export interface PlayerRespawnedMessage extends BaseMessage {
+  type: "playerRespawned"
+  playerId: string
 }
 
 export interface PlayerActionMessage extends BaseMessage {
@@ -171,6 +204,9 @@ export type IncomingMessage =
   | GameConfigUpdateMessage
   | PlayerConfigUpdateMessage
   | SimulationControlMessage
+  | PlayerHitMessage
+  | PlayerDiedMessage
+  | PlayerRespawnMessage
 
 // ── Outgoing Messages ─────────────────────────────
 export interface WelcomeMessage extends BaseMessage {
@@ -221,3 +257,5 @@ export type OutgoingMessage =
   | GameConfigUpdateMessage
   | PlayerConfigUpdateMessage
   | SimulationControlMessage
+  | PlayerKilledEvent
+  | PlayerRespawnedMessage

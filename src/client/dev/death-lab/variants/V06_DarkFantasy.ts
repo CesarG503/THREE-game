@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../utils/sanitize";
 import { createTimeline } from "animejs";
 import { AbstractDeathVariant } from "./AbstractDeathVariant";
 import type { DeathScenario } from "../DeathLabScenarios";
@@ -39,7 +40,7 @@ export class V06_DarkFantasy extends AbstractDeathVariant {
       background: radial-gradient(circle at center, rgba(30, 0, 5, 0.4) 0%, rgba(5, 0, 2, 0.92) 100%);
     `;
 
-    root.innerHTML = `
+    root.innerHTML = safeHtml`
       <!-- Top Rune Marker -->
       <div id="v06-top" style="opacity:0; transform: translateY(-20px); letter-spacing:0.3em; color:#991b1b; font-size:12px; font-weight:700;">
         † TIERRAS SOMBRÍAS // VÍNCULO EXTINTO †

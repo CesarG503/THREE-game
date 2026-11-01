@@ -295,6 +295,10 @@ export class Game {
 		this.activePlatformMap = null;
 		this._routeMapLoadStarted = false;
 
+		this.networkManager.onPlayerKilled = (event) => {
+			this.deathManager?.handleVerifiedKill?.(event);
+		};
+
 		this.networkManager.onChatMessage = (playerId: any, playerName: any, msg: any) => {
 			this.chatManager.addChatMessage(playerId, playerName, msg);
 		};
@@ -383,9 +387,9 @@ export class Game {
 			}
 		};
 
-		this.networkManager.onPlayerShoot = (playerId: any, startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any, hasTrajectoryLine: any, customTracerVFX = "Ninguno", customImpactVFX = "Ninguno", tracerDestroyOnCollision = false, tracerStayForever = false, tracerCollisionVFX = "Ninguno") => {
+		this.networkManager.onPlayerShoot = (playerId: any, startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any, hasTrajectoryLine: any, customTracerVFX = "Ninguno", customImpactVFX = "Ninguno", tracerDestroyOnCollision = false, tracerStayForever = false, tracerCollisionVFX = "Ninguno", meta: any = null) => {
 			console.log(`[Collab] Player ${playerId} disparó un ${type}!`);
-			this.handleRemoteShoot(startPos, direction, type, speed, damage, drop, rebote, hasImpactEffect, hasTracer, hasTrajectoryLine, customTracerVFX, customImpactVFX, tracerDestroyOnCollision, tracerStayForever, tracerCollisionVFX, playerId);
+			this.handleRemoteShoot(startPos, direction, type, speed, damage, drop, rebote, hasImpactEffect, hasTracer, hasTrajectoryLine, customTracerVFX, customImpactVFX, tracerDestroyOnCollision, tracerStayForever, tracerCollisionVFX, playerId, meta);
 		};
 
 		this.networkManager.onGroundItemsSync = (items: any[]) => {

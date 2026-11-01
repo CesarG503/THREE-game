@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../utils/sanitize";
 import { createTimeline } from "animejs";
 import { AbstractDeathVariant } from "./AbstractDeathVariant";
 import type { DeathScenario } from "../DeathLabScenarios";
@@ -40,7 +41,7 @@ export class V09_Horror extends AbstractDeathVariant {
       background: radial-gradient(circle at center, rgba(127, 29, 29, 0.2) 0%, rgba(0, 0, 0, 0.96) 100%);
     `;
 
-    root.innerHTML = `
+    root.innerHTML = safeHtml`
       <!-- Vignette Pulse Overlay -->
       <div id="v09-vignette" style="position:absolute; inset:0; box-shadow:inset 0 0 120px rgba(185,28,28,0.7); pointer-events:none; opacity:0;"></div>
 

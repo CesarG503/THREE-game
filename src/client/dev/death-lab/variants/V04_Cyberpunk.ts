@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../utils/sanitize";
 import { createTimeline, stagger } from "animejs";
 import { AbstractDeathVariant } from "./AbstractDeathVariant";
 import type { DeathScenario } from "../DeathLabScenarios";
@@ -57,7 +58,7 @@ export class V04_Cyberpunk extends AbstractDeathVariant {
     const weaponName = (scenario.weaponName || scenario.weapon || "Katana Neón / Plasma").toUpperCase();
     const distanceM = scenario.distanceMeters || scenario.distance || 4;
 
-    root.innerHTML = `
+    root.innerHTML = safeHtml`
       <!-- SCANLINE RASTER OVERLAY -->
       <div id="v04-scanlines" style="position:absolute; inset:0; background:linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.45) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.04), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.04)); background-size: 100% 3px, 6px 100%; pointer-events:none; z-index:2; opacity:0.85;"></div>
 
@@ -395,7 +396,7 @@ export class V04_Cyberpunk extends AbstractDeathVariant {
     if (!this.containerEl) return;
     const bottomEl = this.containerEl.querySelector("#v04-bottom");
     if (bottomEl) {
-      bottomEl.innerHTML = `
+      bottomEl.innerHTML = safeHtml`
         <div style="background:rgba(5, 7, 15, 0.95); border:1px solid #00f0ff; border-left:4px solid #00f0ff; padding:12px 24px; box-shadow:0 0 25px rgba(0,240,255,0.4); display:flex; align-items:center; justify-content:space-between; width:100%; box-sizing:border-box;">
           <div style="display:flex; align-items:center; gap:14px;">
             <span style="background:#00f0ff; color:#030712; font-size:10px; font-weight:900; padding:2px 8px;">OPTICAL_FEED // ACTIVE</span>

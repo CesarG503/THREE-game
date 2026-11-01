@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../utils/sanitize";
 import { createTimeline, stagger } from "animejs";
 import { AbstractDeathVariant } from "./AbstractDeathVariant";
 import type { DeathScenario } from "../DeathLabScenarios";
@@ -61,7 +62,7 @@ export class V02_BattleRoyale extends AbstractDeathVariant {
     const weaponName = (scenario.weaponName || scenario.weapon || "Escopeta de Combate").toUpperCase();
     const distanceM = scenario.distanceMeters || scenario.distance || 3;
 
-    root.innerHTML = `
+    root.innerHTML = safeHtml`
       <!-- TOP: Giant Stamped Placement Rank (Stamped directly into camera view) -->
       <div id="v02-rank-container" style="display:flex; flex-direction:column; align-items:center; margin-top:16px; opacity:0; transform: scale(3.2) rotate(14deg); filter: drop-shadow(0 12px 30px rgba(0,0,0,0.85));">
         <div style="font-size:18px; color:#f472b6; letter-spacing:0.25em; text-transform:uppercase; text-shadow:2px 2px 0px #831843;">
@@ -376,7 +377,7 @@ export class V02_BattleRoyale extends AbstractDeathVariant {
     if (!this.containerEl) return;
     const detailsBar = this.containerEl.querySelector("#v02-details-bar");
     if (detailsBar) {
-      detailsBar.innerHTML = `
+      detailsBar.innerHTML = safeHtml`
         <div style="background:rgba(24, 13, 46, 0.94); border:2px solid #38bdf8; border-radius:14px; padding:12px 24px; box-shadow:0 0 20px rgba(56,189,248,0.4); display:flex; align-items:center; justify-content:space-between; width:100%; box-sizing:border-box;">
           <div style="display:flex; align-items:center; gap:12px;">
             <div style="background:#38bdf8; color:#0f172a; font-size:11px; font-weight:900; padding:2px 8px; border-radius:8px;">

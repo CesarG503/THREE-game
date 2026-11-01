@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../utils/sanitize";
 import { createTimeline } from "animejs";
 import { AbstractDeathVariant } from "./AbstractDeathVariant";
 import type { DeathScenario } from "../DeathLabScenarios";
@@ -36,7 +37,7 @@ export class V05_CinematicStory extends AbstractDeathVariant {
       user-select: none;
     `;
 
-    root.innerHTML = `
+    root.innerHTML = safeHtml`
       <!-- Top Letterbox Bar -->
       <div id="v05-top-bar" style="height:0; width:100%; background:#000; z-index:10;"></div>
 

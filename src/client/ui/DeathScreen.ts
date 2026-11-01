@@ -10,8 +10,10 @@ import {
 	sanitizeImageUrl,
 	normalizeDeathScreenBackground,
 	DEFAULT_DEATH_SCREEN_VIGNETTE,
+	resolveDeathScreenRewardRows,
 } from "../types/experienceMode.types";
 import { DeathAnimationService } from "../managers/DeathAnimationService";
+import { createDefaultCubeEnvironment, type DeathCubeRenderHost } from "./deathScreen/DeathCubeEnvironment";
 
 export type DeathScreenActionCallback = (action: DeathActionButtonType) => void;
 
@@ -68,10 +70,14 @@ export class DeathScreen {
 	private currentButtons: Array<{ button: HTMLButtonElement; action: DeathActionButtonType; isPrimary?: boolean }> = [];
 	private countdownElements: Array<{ el: HTMLElement; template: string; fallback?: string }> = [];
 	private lastDeathState: DeathState | null = null;
+	private renderHost?: DeathCubeRenderHost;
+	private previewHiddenElements: Array<{ element: HTMLElement; display: string }> = [];
+	private previewBodyOverflow: string | null = null;
 	public animationService: DeathAnimationService;
 
-	constructor(onAction?: DeathScreenActionCallback) {
+	constructor(onAction?: DeathScreenActionCallback, renderHost?: DeathCubeRenderHost) {
 		this.onActionCallback = onAction || null;
+		this.renderHost = renderHost;
 		this.animationService = new DeathAnimationService();
 
 		if (typeof document === "undefined") {
@@ -113,8 +119,39 @@ export class DeathScreen {
 			font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 			user-select: none;
 			pointer-events: auto;
+			overflow: hidden;
 			transition: opacity 0.25s ease;
 		`;
+		const responsiveStyle = document.createElement("style");
+		responsiveStyle.textContent = `
+			@media (max-width: 760px) {
+				#viper-death-visual-viewport .viper-death-title {
+					width: 94% !important;
+					font-size: clamp(22px, 4.2vw, 38px) !important;
+					letter-spacing: clamp(1px, .42vw, 3px) !important;
+					line-height: 1 !important;
+				}
+				#viper-death-visual-viewport .viper-death-subtitle {
+					width: 90% !important;
+					font-size: clamp(9px, 1.8vw, 13px) !important;
+					letter-spacing: clamp(.4px, .2vw, 1.2px) !important;
+					line-height: 1.2 !important;
+				}
+				#viper-death-visual-viewport .viper-death-stats,
+				#viper-death-visual-viewport .viper-death-killer_info {
+					width: 84% !important;
+					font-size: clamp(9px, 1.75vw, 12px) !important;
+					letter-spacing: .5px !important;
+					padding: 8px !important;
+				}
+				#viper-death-visual-viewport .viper-death-action_button {
+					font-size: clamp(10px, 2vw, 14px) !important;
+					letter-spacing: .7px !important;
+					padding: 9px !important;
+				}
+			}
+		`;
+		this.element.appendChild(responsiveStyle);
 
 		// Preview top banner
 		this.previewBanner = document.createElement("div");
@@ -248,11 +285,6 @@ export class DeathScreen {
 		this.card.append(this.titleEl, this.messageEl, this.statusEl, this.countdownEl, this.buttonsContainer);
 		this.element.appendChild(this.card);
 		document.body.appendChild(this.element);
-
-		// Handle keyboard navigation (Enter, Space, Escape, Tab focus loop)
-		if (typeof window !== "undefined") {
-			window.addEventListener("keydown", this.handleKeyDown);
-		}
 	}
 
 	setActionCallback(callback: DeathScreenActionCallback) {
@@ -260,11 +292,16 @@ export class DeathScreen {
 	}
 
 	show(state: DeathState) {
+		if (this.isPreviewing) this.restorePreviewChrome();
 		this.clearCountdown();
 		this.isPreviewing = false;
 		this.lastDeathState = state;
 		if (typeof document === "undefined") {
 			return;
+		}
+		if (typeof window !== "undefined") {
+			window.removeEventListener("keydown", this.handleKeyDown);
+			window.addEventListener("keydown", this.handleKeyDown);
 		}
 		this.previewBanner.style.display = "none";
 
@@ -272,6 +309,7 @@ export class DeathScreen {
 		const config = mode.deathScreen;
 
 		if (!config.enabled) {
+			this.renderHost?.setDeathScreenScene?.(null);
 			this.element.style.display = "none";
 			return;
 		}
@@ -346,11 +384,17 @@ export class DeathScreen {
 		previewState: "respawn" | "last_life" | "game_over" | "spectator" = "respawn",
 		previewContext?: Partial<DeathContext>
 	) {
+		if (this.isPreviewing) this.restorePreviewChrome();
 		this.clearCountdown();
 		this.isPreviewing = true;
 		if (typeof document === "undefined") {
 			return;
 		}
+		if (typeof window !== "undefined") {
+			window.removeEventListener("keydown", this.handleKeyDown);
+			window.addEventListener("keydown", this.handleKeyDown);
+		}
+		this.hidePreviewChrome();
 		this.previewBanner.style.display = "flex";
 
 		const isRespawn = previewState === "respawn" || previewState === "last_life";
@@ -365,6 +409,23 @@ export class DeathScreen {
 				killerName: previewContext?.killerName ?? "Fantasma_99",
 				killerWeapon: previewContext?.killerWeapon ?? "Rifle de Plasma",
 				details: previewContext?.details ?? "Eliminado en sector central",
+				...(mode.deathScreen.rewards?.enabled ? {
+					xpGained: previewContext?.xpGained ?? 125,
+					score: previewContext?.score ?? 840,
+					killCount: previewContext?.killCount ?? 3,
+					placement: previewContext?.placement ?? "#4",
+					timeAlive: previewContext?.timeAlive ?? "03:42",
+					damageDealt: previewContext?.damageDealt ?? 620,
+					damageTaken: previewContext?.damageTaken ?? 440,
+					rewards: previewContext?.rewards ?? (mode.deathScreen.rewards?.rows || [])
+						.filter((r) => r.type === "reward")
+						.map((r) => ({
+							id: r.claimId || r.id,
+							label: r.label ? `${r.label} [PREVIEW / DEMO]` : "Recompensa [DEMO]",
+							value: "MUESTRA DEMO",
+							icon: r.icon || "✦",
+						})),
+				} : {}),
 				...previewContext,
 			},
 		};
@@ -417,6 +478,11 @@ export class DeathScreen {
 	hide() {
 		this.clearCountdown();
 		this.animationService.cancelScreenAnimations(true);
+		this.renderHost?.setDeathScreenScene?.(null);
+		this.restorePreviewChrome();
+		if (typeof window !== "undefined") {
+			window.removeEventListener("keydown", this.handleKeyDown);
+		}
 		if (this.element && this.element.style) {
 			this.element.style.display = "none";
 		}
@@ -428,12 +494,38 @@ export class DeathScreen {
 
 	destroy() {
 		this.clearCountdown();
+		this.renderHost?.setDeathScreenScene?.(null);
+		this.restorePreviewChrome();
 		this.animationService.dispose();
 		if (typeof window !== "undefined") {
 			window.removeEventListener("keydown", this.handleKeyDown);
 		}
 		if (this.element && typeof this.element.remove === "function") {
 			this.element.remove();
+		}
+	}
+
+	private hidePreviewChrome(): void {
+		if (typeof document === "undefined" || typeof document.querySelector !== "function") return;
+		if (document.body && this.previewBodyOverflow === null) {
+			this.previewBodyOverflow = document.body.style.overflow;
+			document.body.style.overflow = "hidden";
+		}
+		for (const selector of ["#construction-menu", "#game-hud-layer", "#crosshair", "#chat-container", "#scope-ui-overlay"]) {
+			const element = document.querySelector<HTMLElement>(selector);
+			if (!element || this.previewHiddenElements.some((entry) => entry.element === element)) continue;
+			this.previewHiddenElements.push({ element, display: element.style.display });
+			element.style.display = "none";
+		}
+	}
+
+	private restorePreviewChrome(): void {
+		for (const entry of this.previewHiddenElements.splice(0)) {
+			entry.element.style.display = entry.display;
+		}
+		if (typeof document !== "undefined" && document.body && this.previewBodyOverflow !== null) {
+			document.body.style.overflow = this.previewBodyOverflow;
+			this.previewBodyOverflow = null;
 		}
 	}
 
@@ -538,13 +630,14 @@ export class DeathScreen {
 
 			// Styling
 			if (s.fontSize) el.style.fontSize = `${s.fontSize}px`;
-			if (s.fontWeight) el.style.fontWeight = s.fontWeight;
+			if (s.fontWeight) el.style.fontWeight = String(s.fontWeight);
 			if (s.fontFamily) el.style.fontFamily = s.fontFamily;
 			if (elemColor) el.style.color = elemColor;
 			if (s.textAlign) el.style.textAlign = s.textAlign;
 			if (s.textTransform) el.style.textTransform = s.textTransform;
-			if (s.letterSpacing) el.style.letterSpacing = s.letterSpacing;
+			if (s.letterSpacing !== undefined) el.style.letterSpacing = typeof s.letterSpacing === "number" ? `${s.letterSpacing}px` : String(s.letterSpacing);
 			if (s.lineHeight) el.style.lineHeight = String(s.lineHeight);
+			if (s.whiteSpace) el.style.whiteSpace = s.whiteSpace;
 			if (s.textStroke) (el.style as any).webkitTextStroke = s.textStroke;
 			if (s.backgroundColor) el.style.backgroundColor = s.backgroundColor;
 			if (s.gradient) el.style.backgroundImage = s.gradient;
@@ -668,6 +761,8 @@ export class DeathScreen {
 			this.visualContainer.appendChild(el);
 		});
 
+		this.renderRewardsPanel(config, state, currentStateType);
+
 		// Start ticker if willRespawn and delay > 0
 		if (willRespawn && state.respawnDelay > 0) {
 			this.respawnAt = Date.now() + state.respawnDelay * 1000;
@@ -676,8 +771,41 @@ export class DeathScreen {
 		}
 	}
 
+	private renderRewardsPanel(config: DeathScreenConfig, state: DeathState, currentState: "respawn" | "last_life" | "game_over" | "spectator") {
+		const rewards = config.rewards;
+		if (!rewards?.enabled) return;
+		const rows = resolveDeathScreenRewardRows(config, state);
+		if (rows.length === 0) return;
+
+		const panel = document.createElement("section");
+		panel.className = "viper-death-rewards";
+		panel.setAttribute("aria-label", rewards.title || "Recompensas");
+		panel.style.cssText = `position:absolute;left:50%;bottom:7%;transform:translateX(-50%);z-index:20;max-width:min(760px,92vw);width:max-content;padding:14px 18px;border-radius:14px;border:1px solid ${rewards.accentColor || config.accentColor};background:${rewards.backgroundColor || "rgba(8,13,22,.88)"};color:#fff;box-sizing:border-box;backdrop-filter:blur(10px);font-family:inherit;`;
+		const heading = document.createElement("strong"); heading.textContent = evaluateDynamicTokens(rewards.title || "Recompensas", state); heading.style.cssText = `display:block;color:${rewards.accentColor || config.accentColor};font-size:14px;margin-bottom:3px;`;
+		if (this.isPreviewing) {
+			const demoPill = document.createElement("span");
+			demoPill.className = "studio-rewards-demo-pill";
+			demoPill.style.cssText = "font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(255,180,0,0.2);color:#ffcc00;border:1px solid rgba(255,180,0,0.4);font-weight:700;margin-left:8px;letter-spacing:0.5px;";
+			demoPill.textContent = "PREVIEW / DEMO";
+			heading.appendChild(demoPill);
+		}
+		panel.appendChild(heading);
+		if (rewards.copy) { const copy = document.createElement("div"); copy.textContent = evaluateDynamicTokens(rewards.copy, state); copy.style.cssText = "font-size:11px;opacity:.7;margin-bottom:9px"; panel.appendChild(copy); }
+		const list = document.createElement("div"); list.style.cssText = `display:flex;flex-direction:${rewards.layout === "column" ? "column" : "row"};flex-wrap:wrap;gap:8px 16px;`;
+		rows.forEach(({ row, value, icon, label }) => {
+			const item = document.createElement("div"); item.style.cssText = `display:flex;align-items:center;gap:7px;font-size:12px;color:${row.color || "#fff"};`;
+			const iconEl = document.createElement("span"); iconEl.textContent = icon; iconEl.setAttribute("aria-hidden", "true");
+			const labelEl = document.createElement("span"); labelEl.textContent = label;
+			const valueEl = document.createElement("b"); valueEl.textContent = String(value); valueEl.style.color = row.color || rewards.accentColor || config.accentColor;
+			item.append(iconEl, labelEl, valueEl); list.appendChild(item);
+		});
+		panel.appendChild(list);
+		this.visualContainer.appendChild(panel);
+	}
+
 	private applyVisualStyles(config: DeathScreenConfig) {
 		const bg = normalizeDeathScreenBackground(config.background, config.backgroundColor, config.backgroundImage);
+		const bgType = bg.type || (bg.imageUrl ? "image" : "gradient");
 		const rawBg = bg.color || config.backgroundColor || "rgba(13, 15, 23, 0.92)";
 		const accent = config.accentColor || "#ff3b47";
 		const blur = typeof config.transitions?.blur === "number"
@@ -688,6 +816,13 @@ export class DeathScreen {
 		// Accessibility check for reduced motion
 		const prefersReducedMotion = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 		const isReducedMotion = config.accessibility?.reduceMotion || prefersReducedMotion;
+		const hasCubeBackdrop = bgType === "viper_cubes" || Boolean(bg.cubeEnvironment);
+		const rawCubeEnvironment = bg.cubeEnvironment || (hasCubeBackdrop ? createDefaultCubeEnvironment(bg) : null);
+		const inheritMapLandscape = config.environment?.inheritMapLandscape === true;
+		const cubeEnvironment = rawCubeEnvironment && inheritMapLandscape
+			? { ...rawCubeEnvironment, composition: "hybrid" as const }
+			: rawCubeEnvironment;
+		this.renderHost?.setDeathScreenScene?.(cubeEnvironment, isReducedMotion, config.environment?.inheritMapLighting !== false);
 
 		const duration = isReducedMotion ? 0 : (config.transitions?.duration ?? 0.25);
 		this.element.style.transition = `opacity ${duration}s ease`;
@@ -698,9 +833,17 @@ export class DeathScreen {
 			this.bgLayer.style.background = "";
 			this.bgLayer.style.filter = "";
 
-			const bgType = bg.type || (bg.imageUrl ? "image" : "gradient");
-
-			if (bgType === "color") {
+			if (cubeEnvironment || inheritMapLandscape) {
+				this.bgLayer.style.background = "transparent";
+				this.bgLayer.style.backgroundColor = "transparent";
+				const overlayOpacity = bg.overlayOpacity ?? (inheritMapLandscape && !cubeEnvironment ? 0.35 : 0);
+				const overlayColor = bg.overlayColor || (bgType === "color" && bg.color ? bg.color : "rgba(2,5,11,.55)");
+				if (overlayOpacity > 0) {
+					const overlay = document.createElement("div");
+					overlay.style.cssText = `position:absolute;inset:0;background:${overlayColor};opacity:${overlayOpacity};pointer-events:none;`;
+					this.bgLayer.appendChild(overlay);
+				}
+			} else if (bgType === "color") {
 				// Pure solid color without forced gradients
 				this.bgLayer.style.backgroundColor = bg.color || rawBg;
 			} else if (bgType === "gradient") {
@@ -709,6 +852,17 @@ export class DeathScreen {
 					this.bgLayer.style.background = bg.gradient;
 				} else {
 					this.bgLayer.style.background = DEFAULT_DEATH_SCREEN_VIGNETTE;
+				}
+			} else if (bgType === "viper_cubes") {
+				// If Three.js is unavailable, retain a clean color fallback; never fake 3D with CSS squares.
+				this.bgLayer.style.backgroundColor = bg.color || "#050812";
+				this.bgLayer.style.background = bg.gradient || DEFAULT_DEATH_SCREEN_VIGNETTE;
+				const overlayOpacity = bg.overlayOpacity ?? 0.48;
+				if (overlayOpacity > 0) {
+					const overlayEl = document.createElement("div");
+					overlayEl.className = "viper-death-cubes-readability-overlay";
+					overlayEl.style.cssText = `position:absolute;inset:0;background:${bg.overlayColor || "rgba(3, 7, 15, 0.72)"};opacity:${overlayOpacity};pointer-events:none;z-index:1;`;
+					this.bgLayer.appendChild(overlayEl);
 				}
 			} else if (bgType === "image" || bgType === "animated") {
 				// Base backdrop color and gradient fallback for robustness if image fails or is loading
@@ -751,7 +905,7 @@ export class DeathScreen {
 				}
 
 				// Scanline decorative layer if requested
-				if (bg.animation?.type === "scanlines" && !isReducedMotion) {
+				if ((bg.animation?.type === "scanlines" || bg.pattern === "scanlines") && !isReducedMotion) {
 					const scanlinesEl = document.createElement("div");
 					scanlinesEl.className = "viper-death-bg-scanlines";
 					scanlinesEl.style.cssText = `
@@ -759,11 +913,55 @@ export class DeathScreen {
 						inset: 0;
 						width: 100%;
 						height: 100%;
-						background: repeating-linear-gradient(0deg, rgba(0,0,0,0.15) 0px, rgba(0,0,0,0.15) 1px, transparent 1px, transparent 3px);
+						background: repeating-linear-gradient(0deg, rgba(0,0,0,0.2) 0px, rgba(0,0,0,0.2) 1px, transparent 1px, transparent 3px);
 						pointer-events: none;
 						opacity: 0.8;
+						z-index: 1;
 					`;
 					this.bgLayer.appendChild(scanlinesEl);
+				}
+
+				// Procedural pattern layer if configured
+				if (bg.pattern && bg.pattern !== "none" && bg.pattern !== "scanlines") {
+					const patternEl = document.createElement("div");
+					patternEl.className = "viper-death-bg-pattern";
+					patternEl.style.cssText = `
+						position: absolute;
+						inset: 0;
+						width: 100%;
+						height: 100%;
+						pointer-events: none;
+						z-index: 1;
+					`;
+					if (bg.pattern === "grid") {
+						patternEl.style.backgroundImage = "linear-gradient(to right, rgba(0,210,255,0.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(0,210,255,0.12) 1px, transparent 1px)";
+						patternEl.style.backgroundSize = "24px 24px";
+					} else if (bg.pattern === "dots") {
+						patternEl.style.backgroundImage = "radial-gradient(circle, rgba(255,255,255,0.18) 1px, transparent 1px)";
+						patternEl.style.backgroundSize = "18px 18px";
+					} else if (bg.pattern === "vignette") {
+						patternEl.style.background = "radial-gradient(circle at center, transparent 30%, rgba(0,0,0,0.85) 100%)";
+					} else if (bg.pattern === "voronoi") {
+						patternEl.style.background = "radial-gradient(circle at 20% 30%, rgba(0,210,255,0.15) 0%, transparent 40%), radial-gradient(circle at 80% 70%, rgba(255,0,85,0.12) 0%, transparent 40%)";
+					}
+					this.bgLayer.appendChild(patternEl);
+				}
+
+				// Procedural tactical vignette
+				const vignetteAmount = typeof bg.vignette === "number" ? bg.vignette : (bg.vignette ? 35 : 0);
+				if (vignetteAmount > 0) {
+					const vigEl = document.createElement("div");
+					vigEl.className = "viper-death-bg-vignette";
+					vigEl.style.cssText = `
+						position: absolute;
+						inset: 0;
+						width: 100%;
+						height: 100%;
+						background: radial-gradient(circle at center, transparent ${Math.max(10, 100 - vignetteAmount)}%, rgba(0,0,0,${vignetteAmount / 100}) 100%);
+						pointer-events: none;
+						z-index: 2;
+					`;
+					this.bgLayer.appendChild(vigEl);
 				}
 
 				// Trigger independent background animation

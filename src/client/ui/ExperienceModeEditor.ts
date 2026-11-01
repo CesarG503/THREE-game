@@ -7,9 +7,11 @@ import type {
 import {
 	createDefaultExperienceModes,
 	normalizeExperienceModesConfig,
+	sanitizeImageUrl,
 } from "../types/experienceMode.types";
 import type { DeathScreenEditor } from "./DeathScreenEditor";
 import { renderStudioIcon } from "./studio/StudioIcons";
+import { savePlatformMapForRoom } from "../platform/mapRuntime";
 
 export class ExperienceModeEditor {
 	private game: any;
@@ -19,6 +21,8 @@ export class ExperienceModeEditor {
 	private previewState: "respawn" | "last_life" | "game_over" | "spectator" = "respawn";
 	private visualEditor: DeathScreenEditor | null = null;
 	private showVisualEditor = true;
+	private hasUnsavedChanges = false;
+	private editRevision = 0;
 
 	constructor(game: any, gameConfigPanel: any) {
 		this.game = game;
@@ -45,13 +49,19 @@ export class ExperienceModeEditor {
 		return normalized;
 	}
 
-	private sync() {
+	private sync(markModified = true) {
+		if (markModified) {
+			this.hasUnsavedChanges = true;
+			this.editRevision += 1;
+		}
 		if (this.gameConfigPanel && typeof this.gameConfigPanel.syncConfig === "function") {
 			this.gameConfigPanel.syncConfig();
 		}
 	}
 
 	public render(container: HTMLElement) {
+		this.visualEditor?.dispose();
+		this.visualEditor = null;
 		this.container = container;
 		container.innerHTML = "";
 
@@ -896,7 +906,6 @@ export class ExperienceModeEditor {
 		toggleVisualBtn.style.cssText = "background: #232734; border: 1px solid #3d445c; color: #eee; font-size: 11px; padding: 4px 10px; border-radius: 4px; cursor: pointer; display: flex; align-items: center; gap: 5px;";
 		toggleVisualBtn.onclick = () => {
 			this.showVisualEditor = !this.showVisualEditor;
-			if (!this.showVisualEditor) this.visualEditor = null;
 			if (this.container) this.render(this.container);
 		};
 		btnGroup.append(expandStudioBtn, toggleVisualBtn);
@@ -913,6 +922,31 @@ export class ExperienceModeEditor {
 				if (!editorContainer.isConnected) return;
 				const editor = new Editor({
 					mode,
+					initialSavedVersion: this.game?.activePlatformMap?.version ?? null,
+					initiallyModified: this.hasUnsavedChanges,
+					onPersist: async () => {
+						const revision = this.editRevision;
+						this.sync(false);
+						const activeMap = this.game?.activePlatformMap;
+						if (!activeMap?.id) {
+							throw new Error("No hay un mapa persistido abierto. Abre un mapa desde Biblioteca o usa Construcción > Guardar Mapa (Descargar).");
+						}
+						if (typeof this.game?.saveMap !== "function") {
+							throw new Error("No se pudo preparar el documento del mapa.");
+						}
+						const savedMap = await savePlatformMapForRoom(activeMap.id, this.game.saveMap());
+						const version = savedMap?.currentVersion?.version;
+						if (!savedMap?.currentVersionId || typeof version !== "number") {
+							throw new Error("La plataforma no confirmó una nueva versión del mapa.");
+						}
+						if (this.game?.activePlatformMap?.id !== activeMap.id) {
+							throw new Error("El mapa activo cambió durante el guardado. Vuelve a abrir Death Studio desde el mapa actual.");
+						}
+						this.game.activePlatformMap = savedMap;
+						const hasPendingChanges = this.editRevision !== revision;
+						if (!hasPendingChanges) this.hasUnsavedChanges = false;
+						return { version, hasPendingChanges };
+					},
 					onSync: () => {
 						// Synchronize primary title and action buttons
 						const titleElem = mode.deathScreen.elements?.find((e) => e.type === "title");
@@ -930,6 +964,9 @@ export class ExperienceModeEditor {
 					},
 					onPreviewFullscreen: (previewState) => {
 						if (this.game?.deathManager?.deathScreen) this.game.deathManager.deathScreen.showPreview(mode, previewState);
+					},
+					onTemplatePreview: (previewMode) => {
+						if (this.game?.deathManager?.deathScreen) this.game.deathManager.deathScreen.showPreview(previewMode, this.previewState);
 					},
 				});
 				this.visualEditor = editor;

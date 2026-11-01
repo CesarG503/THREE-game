@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../utils/sanitize";
 import { createTimeline, stagger } from "animejs";
 import { AbstractDeathVariant } from "./AbstractDeathVariant";
 import type { DeathScenario } from "../DeathLabScenarios";
@@ -39,7 +40,7 @@ export class V10_AnimeMecha extends AbstractDeathVariant {
       background: radial-gradient(circle at center, rgba(245, 158, 11, 0.08) 0%, rgba(10, 5, 20, 0.94) 100%);
     `;
 
-    root.innerHTML = `
+    root.innerHTML = safeHtml`
       <!-- Cockpit Warning Banner -->
       <div id="v10-alarm-banner" style="background:rgba(239, 68, 68, 0.25); border:2px solid #ef4444; border-radius:4px; padding:8px 24px; display:flex; justify-content:space-between; align-items:center; opacity:0; transform: translateY(-20px);">
         <div style="color:#ef4444; font-weight:900; letter-spacing:0.2em; font-size:14px;">

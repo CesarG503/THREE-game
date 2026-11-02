@@ -22,6 +22,7 @@ export interface RoadTrackSettings {
     name: string;
     width: number;           // total road width in meters (default 12)
     closed: boolean;         // closed loop circuit or open street
+    autoCloseLoop?: boolean; // automatically complete logical closure when ending far from origin
     resolution: number;      // distance between spline sample points (default 1.5)
     tension: number;         // CatmullRom tension (0.0 to 1.0, default 0.5)
     elevation: number;       // base elevation Y above terrain (default 0.18)
@@ -53,6 +54,7 @@ export function getDefaultRoadSettings(): RoadTrackSettings {
         name: "Pista 1",
         width: 12,
         closed: true,
+        autoCloseLoop: false,
         resolution: 1.5,
         tension: 0.5,
         elevation: 0.18,

@@ -46,6 +46,111 @@ export function evaluateRoadHeight(u: number, settings: RoadTrackSettings, lengt
     return base;
 }
 
+function strokeStats(pts: RoadPoint[]) {
+    let totalLen = 0, minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.z < minZ) minZ = p.z;
+        if (p.z > maxZ) maxZ = p.z;
+        if (i > 0) totalLen += distance(pts[i - 1], p);
+    }
+    const spanX = pts.length ? maxX - minX : 0;
+    const spanZ = pts.length ? maxZ - minZ : 0;
+    return {
+        totalLen,
+        minX, maxX, minZ, maxZ,
+        spanX, spanZ,
+        maxSpan: Math.max(spanX, spanZ),
+        diag: Math.hypot(spanX, spanZ)
+    };
+}
+
+/** Collapse micro-jitter duplicates and tight single-point backtracking spikes from hand tremor. */
+function removeJitterSpikes(raw: RoadPoint[], width: number): RoadPoint[] {
+    const minStep = Math.max(0.25, Math.min(1.5, width * 0.08));
+    let pts: RoadPoint[] = [];
+    for (let i = 0; i < raw.length; i++) {
+        const p = { x: raw[i].x, y: 0, z: raw[i].z };
+        if (!pts.length || i === raw.length - 1 || distance(p, pts[pts.length - 1]) >= minStep) {
+            pts.push(p);
+        }
+    }
+    if (pts.length >= 2 && distance(pts[pts.length - 1], pts[pts.length - 2]) < 1e-4 && pts.length > 2) {
+        pts.splice(pts.length - 2, 1);
+    }
+    for (let pass = 0; pass < 2 && pts.length >= 3; pass++) {
+        const next: RoadPoint[] = [pts[0]];
+        for (let i = 1; i < pts.length - 1; i++) {
+            const prev = next[next.length - 1];
+            const curr = pts[i];
+            const nxt = pts[i + 1];
+            const l1 = distance(prev, curr), l2 = distance(curr, nxt), chord = distance(prev, nxt);
+            if (l1 < 1e-4 || l2 < 1e-4) continue;
+            const dot = ((curr.x - prev.x) * (nxt.x - curr.x) + (curr.z - prev.z) * (nxt.z - curr.z)) / (l1 * l2);
+            const detour = l1 + l2 - chord;
+            // Remove acute reversals or local jitter spikes while keeping wide deliberate turns
+            if (dot < -0.15 && detour < Math.max(2.0, width * 0.8) && Math.min(l1, l2) < Math.max(3.0, width * 0.9)) {
+                continue;
+            }
+            next.push(curr);
+        }
+        next.push(pts[pts.length - 1]);
+        pts = next;
+    }
+    return pts;
+}
+
+function perpendicularDistance(p: RoadPoint, a: RoadPoint, b: RoadPoint): number {
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const lenSq = dx * dx + dz * dz;
+    if (lenSq < 1e-10) return distance(p, a);
+    return Math.abs((p.x - a.x) * dz - (p.z - a.z) * dx) / Math.sqrt(lenSq);
+}
+
+function rdpOpen(pts: RoadPoint[], epsilon: number): RoadPoint[] {
+    if (pts.length <= 2) return pts.slice();
+    const keep = new Uint8Array(pts.length);
+    keep[0] = 1;
+    keep[pts.length - 1] = 1;
+    const stack: [number, number][] = [[0, pts.length - 1]];
+    while (stack.length) {
+        const [start, end] = stack.pop()!;
+        let maxD = -1, index = -1;
+        for (let i = start + 1; i < end; i++) {
+            const d = perpendicularDistance(pts[i], pts[start], pts[end]);
+            if (d > maxD) { maxD = d; index = i; }
+        }
+        if (maxD > epsilon && index > start && index < end) {
+            keep[index] = 1;
+            stack.push([start, index], [index, end]);
+        }
+    }
+    return pts.filter((_, i) => keep[i] === 1);
+}
+
+function rdpSimplify(pts: RoadPoint[], epsilon: number, closed: boolean): RoadPoint[] {
+    if (!closed || pts.length < 4) return rdpOpen(pts, epsilon);
+    let split = 1, bestDist = -1;
+    for (let i = 1; i < pts.length; i++) {
+        const d = distance(pts[0], pts[i]);
+        if (d > bestDist) { bestDist = d; split = i; }
+    }
+    const firstHalf = rdpOpen(pts.slice(0, split + 1), epsilon);
+    const secondHalf = rdpOpen([...pts.slice(split), pts[0]], epsilon);
+    return [...firstHalf.slice(0, -1), ...secondHalf.slice(0, -1)];
+}
+
+function isDegenerateScribble(raw: RoadPoint[], settings: RoadTrackSettings, checkSpan = true): boolean {
+    const stats = strokeStats(raw);
+    if (raw.length < 2 || stats.totalLen < 2) return true;
+    // Dense overlapping loops crammed into a tiny bounding box
+    if (stats.totalLen > Math.max(stats.diag, 1) * 7 && stats.diag < settings.width * 4) return true;
+    if (checkSpan && settings.closed && stats.diag < settings.width * 2.15) return true;
+    return false;
+}
+
 function resample(raw: RoadPoint[], closed: boolean, width: number): RoadPoint[] {
     const clean: RoadPoint[] = [];
     for (const p of raw) if (!clean.length || distance(p, clean[clean.length - 1]) > 0.05) clean.push({ x: p.x, y: 0, z: p.z });
@@ -67,17 +172,167 @@ function resample(raw: RoadPoint[], closed: boolean, width: number): RoadPoint[]
     });
 }
 
-/** Bounded smoothing preserves stroke order and endpoints; never invents a new route. */
-export function planFreehandRoad(raw: RoadPoint[], settings: RoadTrackSettings): RoadPlan {
-    if (raw.length > 8192 || raw.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.z))) return fail('el trazado es demasiado complejo o contiene coordenadas inválidas.');
-    if (raw.length < 2) return fail('dibuja un recorrido más largo.');
-    if (settings.closed && distance(raw[0], raw[raw.length - 1]) > Math.max(settings.width * 2, 8)) return fail('acerca el final al inicio para cerrar el circuito, o desactiva «Cerrar bucle».');
-    const anchors = resample(raw, settings.closed, settings.width);
+function sampleCubicBezier(p0: RoadPoint, c1: RoadPoint, c2: RoadPoint, p1: RoadPoint, width: number): RoadPoint[] {
+    const chord = distance(p0, p1);
+    const poly = distance(p0, c1) + distance(c1, c2) + distance(c2, p1);
+    const approx = (chord + poly) * 0.5;
+    const count = Math.max(6, Math.min(64, Math.ceil(approx / Math.max(3, width * 0.45))));
+    const out: RoadPoint[] = [];
+    for (let i = 1; i <= count; i++) {
+        const s = i / (count + 1);
+        const u = 1 - s;
+        out.push({
+            x: u ** 3 * p0.x + 3 * u * u * s * c1.x + 3 * u * s * s * c2.x + s ** 3 * p1.x,
+            y: 0,
+            z: u ** 3 * p0.z + 3 * u * u * s * c1.z + 3 * u * s * s * c2.z + s ** 3 * p1.z
+        });
+    }
+    return out;
+}
+
+function endpointTangents(pts: RoadPoint[], width: number) {
+    const total = strokeStats(pts).totalLen;
+    const look = Math.min(total * 0.28, Math.max(width * 1.25, 10));
+    const p0 = pts[0], p1 = pts[pts.length - 1];
+
+    let acc = 0, q0 = pts[1];
+    for (let i = 0; i < pts.length - 1; i++) {
+        const d = distance(pts[i], pts[i + 1]);
+        if (acc + d >= look && d > 1e-6) {
+            const f = (look - acc) / d;
+            q0 = { x: pts[i].x + (pts[i + 1].x - pts[i].x) * f, y: 0, z: pts[i].z + (pts[i + 1].z - pts[i].z) * f };
+            break;
+        }
+        acc += d;
+        q0 = pts[i + 1];
+    }
+
+    acc = 0;
+    let q1 = pts[pts.length - 2];
+    for (let i = pts.length - 1; i > 0; i--) {
+        const d = distance(pts[i], pts[i - 1]);
+        if (acc + d >= look && d > 1e-6) {
+            const f = (look - acc) / d;
+            q1 = { x: pts[i].x + (pts[i - 1].x - pts[i].x) * f, y: 0, z: pts[i].z + (pts[i - 1].z - pts[i].z) * f };
+            break;
+        }
+        acc += d;
+        q1 = pts[i - 1];
+    }
+
+    const norm = (dx: number, dz: number) => {
+        const l = Math.hypot(dx, dz) || 1;
+        return { x: dx / l, z: dz / l };
+    };
+    return {
+        p0, p1,
+        t0: norm(q0.x - p0.x, q0.z - p0.z),
+        t1: norm(p1.x - q1.x, p1.z - q1.z)
+    };
+}
+
+function buildClosureSegments(pts: RoadPoint[], width: number): RoadPoint[][] {
+    const { p0, p1, t0, t1 } = endpointTangents(pts, width);
+    const D = distance(p0, p1);
+    if (D < 1e-4) return [];
+    const d = { x: (p0.x - p1.x) / D, z: (p0.z - p1.z) / D }; // p1 -> p0
+    const u = { x: -d.x, z: -d.z };                           // p0 -> p1
+    const candidates: RoadPoint[][] = [];
+
+    const dot1 = t1.x * d.x + t1.z * d.z;
+    const dot0 = t0.x * d.x + t0.z * d.z;
+
+    // 1 & 2: Direct smooth tangent-matched Hermite/Bezier closure when endpoints aren't collinearly opposite
+    if (dot1 > -0.75 || dot0 > -0.75) {
+        const turn1 = 1 - Math.max(-1, dot1);
+        const turn0 = 1 - Math.max(-1, dot0);
+        for (const scale of [0.38, 0.56]) {
+            const h1 = Math.min(Math.max(width * 3, D * 0.9), Math.max(width * 1.1, D * scale * (0.65 + 0.5 * turn1)));
+            const h0 = Math.min(Math.max(width * 3, D * 0.9), Math.max(width * 1.1, D * scale * (0.65 + 0.5 * turn0)));
+            const c1 = { x: p1.x + t1.x * h1, y: 0, z: p1.z + t1.z * h1 };
+            const c2 = { x: p0.x - t0.x * h0, y: 0, z: p0.z - t0.z * h0 };
+            candidates.push(sampleCubicBezier(p1, c1, c2, p0, width));
+        }
+    }
+
+    // 3 & 4: Outer Stadium / Rounded-Loop Return clearing the drawn side (handles straight lines, shallow arcs, or tight hooks)
+    for (const side of [1, -1]) {
+        const n = { x: -u.z * side, z: u.x * side };
+        let maxSide = 0;
+        for (const p of pts) {
+            const proj = (p.x - p0.x) * n.x + (p.z - p0.z) * n.z;
+            if (proj > maxSide) maxSide = proj;
+        }
+        const offset = maxSide + Math.max(width * 2.8, Math.min(D * 0.42, 48));
+        const shift1 = Math.min(D * 0.28, offset * 0.55) * Math.max(0, 0.5 + 0.5 * dot1);
+        const shift0 = Math.min(D * 0.28, offset * 0.55) * Math.max(0, 0.5 + 0.5 * dot0);
+        const a1 = { x: p1.x + n.x * offset + d.x * shift1, y: 0, z: p1.z + n.z * offset + d.z * shift1 };
+        const a0 = { x: p0.x + n.x * offset - d.x * shift0, y: 0, z: p0.z + n.z * offset - d.z * shift0 };
+        const maxH1 = dot1 > 0.1 ? distance(p1, a1) * 0.55 : offset * 0.667;
+        const maxH0 = dot0 > 0.1 ? distance(p0, a0) * 0.55 : offset * 0.667;
+        const h1 = Math.max(width * 0.9, Math.min(maxH1, offset * (dot1 < -0.5 ? 0.667 : 0.52)));
+        const h0 = Math.max(width * 0.9, Math.min(maxH0, offset * (dot0 < -0.5 ? 0.667 : 0.52)));
+
+        const arc1 = sampleCubicBezier(
+            p1,
+            { x: p1.x + t1.x * h1, y: 0, z: p1.z + t1.z * h1 },
+            { x: a1.x - d.x * h1, y: 0, z: a1.z - d.z * h1 },
+            a1,
+            width
+        );
+        const backDist = distance(a1, a0);
+        const backSteps = Math.max(1, Math.min(16, Math.ceil(backDist / Math.max(6, width))));
+        const backMid = Array.from({ length: backSteps }, (_, idx) => {
+            const f = idx / backSteps;
+            return { x: a1.x + (a0.x - a1.x) * f, y: 0, z: a1.z + (a0.z - a1.z) * f };
+        });
+        const arc2 = sampleCubicBezier(
+            a0,
+            { x: a0.x + d.x * h0, y: 0, z: a0.z + d.z * h0 },
+            { x: p0.x - t0.x * h0, y: 0, z: p0.z - t0.z * h0 },
+            p0,
+            width
+        );
+        candidates.push([...arc1, ...backMid, a0, ...arc2]);
+    }
+
+    return candidates;
+}
+
+/** Fast live 2D preview of the logical auto-closing return curve while drawing. */
+export function previewLogicalClosure(raw: RoadPoint[], settings: RoadTrackSettings): RoadPoint[] {
+    if (!settings.closed || !settings.autoCloseLoop || raw.length < 2) return [];
+    const cleaned = removeJitterSpikes(raw, settings.width);
+    if (cleaned.length < 2) return [];
+    const start = cleaned[0], end = cleaned[cleaned.length - 1];
+    const D = distance(start, end);
+    if (D <= Math.max(settings.width * 2, 8)) return [];
+    const { t0, t1 } = endpointTangents(cleaned, settings.width);
+    const d = { x: (start.x - end.x) / D, z: (start.z - end.z) / D };
+    const dot1 = t1.x * d.x + t1.z * d.z;
+    const dot0 = t0.x * d.x + t0.z * d.z;
+    const segments = buildClosureSegments(cleaned, settings.width);
+    if (!segments.length) return [];
+    // When nearly straight / opposing tangents, prefer the outer stadium loop opposite the stroke's slight bow
+    if (dot1 < -0.45 && dot0 < -0.45 && segments.length >= 2) {
+        const side1 = segments[segments.length - 2];
+        const side2 = segments[segments.length - 1];
+        const len1 = strokeStats([end, ...side1, start]).totalLen;
+        const len2 = strokeStats([end, ...side2, start]).totalLen;
+        return len1 <= len2 ? side1 : side2;
+    }
+    return segments[0];
+}
+
+function fitSmoothedPath(rawStroke: RoadPoint[], settings: RoadTrackSettings): RoadPlan {
+    const anchors = resample(rawStroke, settings.closed, settings.width);
     if (anchors.length < (settings.closed ? 4 : 2)) return fail('el trazo es muy pequeño o demasiado extenso.');
+
+    // Tier 1: Light, shape-faithful Laplacian smoothing
     let points = anchors;
     let result: RoadPlan = fail('las curvas son demasiado cerradas para este ancho. Amplía el dibujo o reduce el ancho.');
-    for (let pass = 0; pass <= 32; pass++) {
-        if ([2, 4, 8, 16, 24, 32].includes(pass)) {
+    for (let pass = 0; pass <= 16; pass++) {
+        if ([2, 4, 8, 12, 16].includes(pass)) {
             result = planRoad({ ...settings, points, crossingOrderReversed: false });
             if (result.ok) return result;
         }
@@ -90,7 +345,109 @@ export function planFreehandRoad(raw: RoadPoint[], settings: RoadTrackSettings):
             return q;
         });
     }
+
+    // Tier 2: Progressively straighten trembling / zigzag segments that are incompatible with this road width
+    for (const epsFactor of [0.18, 0.35, 0.55, 0.85, 1.25]) {
+        const eps = Math.max(1.5, settings.width * epsFactor);
+        const simplified = rdpSimplify(rawStroke, eps, settings.closed);
+        if (simplified.length < (settings.closed ? 3 : 2)) continue;
+        const simStats = strokeStats(simplified);
+        const closedPerimeter = settings.closed
+            ? simStats.totalLen + distance(simplified[0], simplified[simplified.length - 1])
+            : simStats.totalLen;
+        if (closedPerimeter < settings.width * 1.8) continue;
+
+        const stageAnchors = resample(simplified, settings.closed, settings.width);
+        if (stageAnchors.length < (settings.closed ? 4 : 2)) continue;
+
+        let pts = stageAnchors;
+        for (let pass = 0; pass <= 28; pass++) {
+            if ([2, 4, 8, 14, 20, 28].includes(pass)) {
+                const candidate = planRoad({ ...settings, points: pts, crossingOrderReversed: false });
+                if (candidate.ok) return candidate;
+            }
+            pts = pts.map((p, i) => {
+                if (!settings.closed && (i === 0 || i === pts.length - 1)) return p;
+                const prev = pts[(i + pts.length - 1) % pts.length], next = pts[(i + 1) % pts.length];
+                const l1 = distance(prev, p), l2 = distance(p, next);
+                const dot = l1 > 1e-4 && l2 > 1e-4
+                    ? ((p.x - prev.x) * (next.x - p.x) + (p.z - prev.z) * (next.z - p.z)) / (l1 * l2)
+                    : 1;
+                const isSharpOrLate = dot < 0.78 || pass >= 8;
+                const wSelf = isSharpOrLate ? 0.35 : 0.6;
+                const wNbr = (1 - wSelf) * 0.5;
+                const q = {
+                    x: p.x * wSelf + (prev.x + next.x) * wNbr,
+                    y: 0,
+                    z: p.z * wSelf + (prev.z + next.z) * wNbr
+                };
+                const limit = isSharpOrLate ? Math.max(3, settings.width * 2.2) : Math.max(2, settings.width * 0.75);
+                const d = distance(q, stageAnchors[i]);
+                if (d > limit) {
+                    q.x = stageAnchors[i].x + (q.x - stageAnchors[i].x) * limit / d;
+                    q.z = stageAnchors[i].z + (q.z - stageAnchors[i].z) * limit / d;
+                }
+                return q;
+            });
+        }
+    }
+
     return result;
+}
+
+/** Bounded smoothing preserves stroke order and endpoints; straightens incompatible jitter and completes auto-closure when enabled. */
+export function planFreehandRoad(raw: RoadPoint[], settings: RoadTrackSettings): RoadPlan {
+    if (raw.length > 8192 || raw.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.z))) return fail('el trazado es demasiado complejo o contiene coordenadas inválidas.');
+    if (raw.length < 2) return fail('dibuja un recorrido más largo.');
+
+    const cleanedRaw = removeJitterSpikes(raw, settings.width);
+    if (cleanedRaw.length < 2) return fail('dibuja un recorrido más largo.');
+
+    const gap = distance(cleanedRaw[0], cleanedRaw[cleanedRaw.length - 1]);
+    const farFromOrigin = settings.closed && gap > Math.max(settings.width * 2, 8);
+
+    if (farFromOrigin && !settings.autoCloseLoop) {
+        return fail('acerca el final al inicio para cerrar el circuito, desactiva «Cerrar bucle» o activa «Auto-cerrar circuito».');
+    }
+
+    if (farFromOrigin && settings.autoCloseLoop) {
+        if (isDegenerateScribble(cleanedRaw, settings, false)) {
+            return fail('el trazo es demasiado pequeño o enredado para auto-cerrarlo.');
+        }
+        const rawStats = strokeStats(cleanedRaw);
+        if (rawStats.totalLen < Math.max(8, settings.width * 0.75) || rawStats.maxSpan < Math.max(6, settings.width * 0.5)) {
+            return fail('dibuja un recorrido más largo para completar el circuito automáticamente.');
+        }
+
+        const returnOptions = buildClosureSegments(cleanedRaw, settings.width);
+        let bestPlan: RoadPlan | null = null;
+        let bestScore = Infinity;
+        let lastError: RoadPlan = fail('no se pudo cerrar el circuito suavemente sin solapamientos.');
+
+        for (const ext of returnOptions) {
+            const fullStroke = [...cleanedRaw, ...ext];
+            const plan = fitSmoothedPath(fullStroke, settings);
+            if (plan.ok) {
+                const bridges = plan.settings.autoBridges?.length || 0;
+                const totalLength = createRoadCurve(plan.settings).getLength();
+                // Strongly prefer zero extra bridges/overpasses added by closure, then shortest clean loop
+                const score = bridges * 100000 + totalLength;
+                if (score < bestScore) {
+                    bestScore = score;
+                    bestPlan = plan;
+                }
+            } else {
+                lastError = plan;
+            }
+        }
+        return bestPlan || lastError;
+    }
+
+    if (isDegenerateScribble(cleanedRaw, settings, true)) {
+        return fail('el trazo es muy pequeño o demasiado enredado para este ancho.');
+    }
+
+    return fitSmoothedPath(cleanedRaw, settings);
 }
 
 /** Validate the entire finite-width ribbon, including the closing seam and bridge ramps. */

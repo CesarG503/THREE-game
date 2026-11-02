@@ -311,3 +311,58 @@ test('freehand roads show overpasses and reject impossible strokes without repla
   await expect(page.locator('#road-track-editor [role="status"]')).toContainText('No es posible este dibujo');
   await page.screenshot({ path: 'test-results/road-freehand-rejected.png' });
 });
+
+test('auto-close completes open freehand strokes logically and straightens trembling zigzags', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  await page.locator('#road-track-editor label:has-text("Auto-cerrar aunque esté lejos del origen") input').check();
+
+  // Draw half an oval ending far from the start point
+  const stroke = await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    editor.zoom = 1.7;
+    editor.panX = editor.panZ = 0;
+    const rect = editor.canvas.getBoundingClientRect();
+    return Array.from({ length: 35 }, (_, i) => {
+      const a = -Math.PI / 2 + (i / 34) * Math.PI;
+      return {
+        x: rect.left + rect.width / 2 + 70 * Math.cos(a) * editor.zoom,
+        y: rect.top + rect.height / 2 + 70 * Math.sin(a) * editor.zoom
+      };
+    });
+  });
+  await page.mouse.move(stroke[0].x, stroke[0].y);
+  await page.mouse.down();
+  for (const point of stroke.slice(1)) await page.mouse.move(point.x, point.y);
+  await page.mouse.up();
+
+  const closedSummary = await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    return {
+      closed: editor.currentRoad.roadSettings.closed,
+      bridges: editor.currentRoad.roadSettings.autoBridges?.length ?? -1,
+      points: editor.currentRoad.roadSettings.points.length
+    };
+  });
+  expect(closedSummary.closed).toBe(true);
+  expect(closedSummary.bridges).toBe(0);
+  expect(closedSummary.points).toBeGreaterThanOrEqual(8);
+
+  // Also test straightening a trembling/zigzagging open stroke
+  const zigzagResult = await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    editor.settings.closed = false;
+    editor.isDrawing = true;
+    editor.drawPoints = Array.from({ length: 16 }, (_, i) => ({
+      x: -100 + i * 14,
+      y: 0,
+      z: (i === 0 || i === 15) ? 0 : (i % 2 === 0 ? 15 : -15)
+    }));
+    editor.handleCanvasPointerUp(new PointerEvent('pointerup'));
+    return {
+      ok: editor.currentRoad.roadSettings.closed === false,
+      maxZ: Math.max(...editor.currentRoad.roadSettings.points.map((p: any) => Math.abs(p.z)))
+    };
+  });
+  expect(zigzagResult.ok).toBe(true);
+  expect(zigzagResult.maxZ).toBeLessThan(8);
+});

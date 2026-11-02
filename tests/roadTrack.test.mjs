@@ -292,3 +292,66 @@ test('reversing travel direction retains the originally later branch on top', ()
   assert.ok(reversed.autoBridges[0].upper < reversed.autoBridges[0].lower);
   assert.ok(createRoadCurve(reversed).getPointAt(reversed.autoBridges[0].upper).distanceTo(original) < 0.1);
 });
+
+test('autoCloseLoop completes far-ended C-shapes and straight strokes into smooth, crossing-free closed circuits', () => {
+  const base = { ...getDefaultRoadSettings(), closed: true, autoCloseLoop: true, width: 12 };
+
+  // 1. Half-oval / C-shape ending 120m away from origin
+  const cShape = Array.from({ length: 45 }, (_, i) => {
+    const a = -Math.PI / 2 + (i / 44) * Math.PI;
+    return { x: 60 * Math.cos(a), y: 0, z: 60 * Math.sin(a) };
+  });
+  const cPlan = assertPlan(planFreehandRoad(cShape, base));
+  assert.equal(cPlan.autoBridges.length, 0);
+  const { geometry: cGeom } = buildRoadGeometry(cPlan);
+  const cp = cGeom.attributes.position;
+  for (let j = 0; j < 4; j++) {
+    near(new THREE.Vector3().fromBufferAttribute(cp, j).distanceTo(new THREE.Vector3().fromBufferAttribute(cp, cp.count - 4 + j)), 0, 1e-4);
+  }
+  cGeom.dispose();
+
+  // 2. Straight stroke ending 160m away from origin forms a smooth stadium oval without self-overlap
+  const straight = Array.from({ length: 40 }, (_, i) => ({ x: -80 + (160 * i) / 39, y: 0, z: 0 }));
+  const sPlan = assertPlan(planFreehandRoad(straight, base));
+  assert.equal(sPlan.autoBridges.length, 0);
+  assert.ok(createRoadCurve(sPlan).getLength() > 350);
+
+  // 3. L-shape ending 140m away from origin
+  const lShape = [
+    ...Array.from({ length: 25 }, (_, i) => ({ x: i * 4, y: 0, z: 0 })),
+    ...Array.from({ length: 25 }, (_, i) => ({ x: 96, y: 0, z: (i + 1) * 4 }))
+  ];
+  const lPlan = assertPlan(planFreehandRoad(lShape, base));
+  assert.equal(lPlan.autoBridges.length, 0);
+});
+
+test('trembling and heavy zigzag strokes are straightened instead of being rejected as tight curves', () => {
+  const settings = { ...getDefaultRoadSettings(), closed: false, width: 12 };
+
+  // 1. Sharp sawtooth zigzag ±16m every 14m along X
+  const zigzag = Array.from({ length: 16 }, (_, i) => ({
+    x: i * 14,
+    y: 0,
+    z: i === 0 || i === 15 ? 0 : (i % 2 === 0 ? 16 : -16)
+  }));
+  const zPlan = assertPlan(planFreehandRoad(zigzag, settings));
+  const zCurve = createRoadCurve(zPlan).getSpacedPoints(100);
+  assert.ok(zCurve.every(p => Math.abs(p.z) < 8), 'Zigzag peaks incompatible with width must flatten straight');
+
+  // 2. Stroke with hand-tremor micro-backtracks along a closed oval
+  const shakyOval = [];
+  for (let i = 0; i < 120; i++) {
+    const t = (i / 120) * Math.PI * 2;
+    const bx = 90 * Math.cos(t);
+    const bz = 55 * Math.sin(t);
+    // Inject localized tremble spikes and small backtracks
+    const jitterX = (i % 5 === 2 ? -2.5 : (i % 3 === 0 ? 2.0 : 0));
+    const jitterZ = (i % 4 === 1 ? 3.5 : (i % 4 === 3 ? -3.5 : 0));
+    shakyOval.push({ x: bx + jitterX, y: 0, z: bz + jitterZ });
+  }
+  const oPlan = assertPlan(planFreehandRoad(shakyOval, { ...getDefaultRoadSettings(), closed: true, width: 12 }));
+  assert.equal(oPlan.autoBridges.length, 0);
+  const { geometry } = buildRoadGeometry(oPlan);
+  assert.ok(geometry.attributes.position.count > 0);
+  geometry.dispose();
+});

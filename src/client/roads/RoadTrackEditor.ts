@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as THREE from "three";
-import { createRoadCurve, planRoad, planFreehandRoad, evaluateRoadHeight } from "./RoadPathPlanner";
+import { createRoadCurve, planRoad, planFreehandRoad, evaluateRoadHeight, previewLogicalClosure } from "./RoadPathPlanner";
 import {
     type RoadTrackSettings,
     type RoadPoint,
@@ -592,15 +592,63 @@ export class RoadTrackEditor {
             (val) => {
                 this.pushHistory();
                 this.settings.closed = val;
+                if (val && this.settings.autoCloseLoop && this.settings.points.length >= 2) {
+                    const p0 = this.settings.points[0];
+                    const p1 = this.settings.points[this.settings.points.length - 1];
+                    const gap = Math.hypot(p0.x - p1.x, p0.z - p1.z);
+                    if (gap > Math.max(this.settings.width * 2, 8)) {
+                        const plan = planFreehandRoad(this.settings.points, this.settings);
+                        if (plan.ok) {
+                            this.settings = plan.settings;
+                        }
+                    }
+                }
                 this.syncToRoadObject();
                 this.draw2D();
+                this.updateSidebarContent();
             }
         );
         container.appendChild(closedRow);
 
+        if (this.settings.closed) {
+            const closeSubPanel = document.createElement("div");
+            closeSubPanel.style.cssText = `
+                margin-left: 10px;
+                padding: 8px 10px;
+                background: rgba(255, 255, 255, 0.03);
+                border-left: 2px solid #22c55e;
+                border-radius: 0 6px 6px 0;
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+            `;
+            const autoCloseRow = this.createCheckbox(
+                "Auto-cerrar aunque esté lejos del origen",
+                Boolean(this.settings.autoCloseLoop),
+                (val) => {
+                    this.settings.autoCloseLoop = val;
+                    if (this.currentRoad) {
+                        this.currentRoad.roadSettings.autoCloseLoop = val;
+                        this.currentRoad.userData.roadSettings = this.currentRoad.roadSettings;
+                    }
+                    if (this.lastValidSettings) {
+                        this.lastValidSettings.autoCloseLoop = val;
+                    }
+                    this.draw2D();
+                }
+            );
+            closeSubPanel.appendChild(autoCloseRow);
+
+            const autoCloseHint = document.createElement("div");
+            autoCloseHint.style.cssText = "font-size: 10.5px; color: #94a3b8; line-height: 1.35;";
+            autoCloseHint.textContent = "Completa con lógica el tramo faltante si sueltas lejos del inicio.";
+            closeSubPanel.appendChild(autoCloseHint);
+            container.appendChild(closeSubPanel);
+        }
+
         const smoothingHint = document.createElement("div");
         smoothingHint.style.cssText = "color:#b8d7ca;font-size:12px;line-height:1.5;";
-        smoothingHint.textContent = "Suavizado automático según el ancho. En cada cruce, el tramo dibujado después pasa por arriba. Deja espacio para las rampas.";
+        smoothingHint.textContent = "Suavizado automático y enderezado si el trazo tiembla o zigzaguea. En cada cruce, el tramo dibujado después pasa por arriba.";
         container.appendChild(smoothingHint);
     }
 
@@ -2218,28 +2266,37 @@ export class RoadTrackEditor {
 
         // 3. Dashed line to origin if closed is active!
         if (this.settings.closed && this.drawPoints.length >= 1) {
-            const lastPt = this.currentDrawMousePos
-                ? this.worldToCanvas(this.currentDrawMousePos.x, this.currentDrawMousePos.z)
-                : this.worldToCanvas(
-                    this.drawPoints[this.drawPoints.length - 1].x,
-                    this.drawPoints[this.drawPoints.length - 1].z
-                );
+            const livePoints = this.currentDrawMousePos
+                ? [...this.drawPoints, { x: this.currentDrawMousePos.x, y: 0, z: this.currentDrawMousePos.z }]
+                : this.drawPoints;
+            const lastPt = this.worldToCanvas(
+                livePoints[livePoints.length - 1].x,
+                livePoints[livePoints.length - 1].z
+            );
+            const logicalPreview = previewLogicalClosure(livePoints, this.settings);
 
             ctx.save();
             ctx.setLineDash([8, 6]);
-            ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+            ctx.strokeStyle = logicalPreview.length > 0 ? "rgba(74, 222, 128, 0.9)" : "rgba(255, 255, 255, 0.85)";
             ctx.lineWidth = 2;
             ctx.beginPath();
             ctx.moveTo(lastPt.x, lastPt.y);
+            if (logicalPreview.length > 0) {
+                for (const pt of logicalPreview) {
+                    const cp = this.worldToCanvas(pt.x, pt.z);
+                    ctx.lineTo(cp.x, cp.y);
+                }
+            }
             ctx.lineTo(start.x, start.y);
             ctx.stroke();
 
-            // Label "Cierre de circuito"
-            const midX = (lastPt.x + start.x) / 2;
-            const midY = (lastPt.y + start.y) / 2;
+            // Label "Cierre de circuito" or "Auto-cierre lógico"
+            const midSample = logicalPreview.length > 0
+                ? this.worldToCanvas(logicalPreview[Math.floor(logicalPreview.length / 2)].x, logicalPreview[Math.floor(logicalPreview.length / 2)].z)
+                : { x: (lastPt.x + start.x) / 2, y: (lastPt.y + start.y) / 2 };
             ctx.font = "10px sans-serif";
-            ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
-            ctx.fillText("⤹ Cierre", midX + 8, midY - 6);
+            ctx.fillStyle = logicalPreview.length > 0 ? "rgba(134, 239, 172, 0.95)" : "rgba(255, 255, 255, 0.85)";
+            ctx.fillText(logicalPreview.length > 0 ? "⤹ Auto-cierre lógico" : "⤹ Cierre", midSample.x + 8, midSample.y - 6);
             ctx.restore();
         }
     }

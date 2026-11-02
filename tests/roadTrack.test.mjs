@@ -11,6 +11,9 @@ const { RoadTrackEditor } = await server.ssrLoadModule('/src/client/roads/RoadTr
 const { MapObjectItem } = await server.ssrLoadModule('/src/client/items/MapObjectItem.ts');
 const { saveMap, loadMap, _loadSingleMapObject, deleteObjectByUuid, broadcastObjectUpdate } = await server.ssrLoadModule('/src/client/core/GameEditor.ts');
 const { regenerateObjectPhysics } = await server.ssrLoadModule('/src/client/core/GamePhysics.ts');
+const { planRoad, planFreehandRoad, createRoadCurve, evaluateRoadHeight } = await server.ssrLoadModule('/src/client/roads/RoadPathPlanner.ts');
+const { getDefaultRoadSettings, createPresetShape } = await server.ssrLoadModule('/src/client/roads/RoadTrackData.ts');
+const { buildRoadGeometry } = await server.ssrLoadModule('/src/client/roads/RoadMeshBuilder.ts');
 await RAPIER.init();
 
 // These tests exercise geometry and real Rapier physics; no raster texture is needed.
@@ -164,4 +167,128 @@ test('rebuilding road properties after a direct transform preserves the live mes
     assert.deepEqual(xyz(road.position), { x: 70, y: 5, z: -40 });
     assertAligned(road, world);
   } finally { world.free(); }
+});
+
+const eight = (radius = 150, phase = 0) => Array.from({ length: 241 }, (_, i) => {
+  const t = i / 240 * Math.PI * 2 + phase;
+  return { x: radius * Math.sin(t), y: 0, z: radius * Math.sin(t) * Math.cos(t) };
+});
+function assertPlan(result) { assert.equal(result.ok, true, result.message); return result.settings; }
+
+test('freehand resampling preserves endpoints and follows a noisy open stroke within one road width', () => {
+  const points = Array.from({ length: 201 }, (_, i) => ({ x: i * 1.5, y: 0, z: 20 * Math.sin(i / 60) + 0.5 * Math.sin(i * 3) }));
+  const settings = assertPlan(planFreehandRoad(points, { ...getDefaultRoadSettings(), closed: false }));
+  assert.deepEqual(settings.points[0], points[0]);
+  assert.deepEqual(settings.points.at(-1), points.at(-1));
+  for (const p of createRoadCurve(settings).getSpacedPoints(300)) {
+    assert.ok(Math.min(...points.map(q => Math.hypot(q.x - p.x, q.z - p.z))) < 3);
+  }
+});
+
+test('figure-eight crossings put the later stroke above the earlier one, including a crossing at the closing seam', () => {
+  for (const phase of [0, 0.3, 1.8]) {
+    const settings = assertPlan(planFreehandRoad(eight(150, phase), getDefaultRoadSettings()));
+    assert.equal(settings.autoBridges.length, 1);
+    const length = createRoadCurve(settings).getLength(), b = settings.autoBridges[0];
+    assert.ok(b.upper > b.lower);
+    assert.ok(evaluateRoadHeight(b.upper, settings, length).height - evaluateRoadHeight(b.lower, settings, length).height >= 5.7);
+    for (let i = 0; i <= 1000; i++) {
+      const value = evaluateRoadHeight(i / 1000, settings, length);
+      assert.ok(Number.isFinite(value.height));
+      assert.ok(Math.abs(value.slope / length) <= 0.22);
+    }
+    const start = evaluateRoadHeight(0, settings, length), end = evaluateRoadHeight(1, settings, length);
+    near(start.height, end.height); near(start.slope, end.slope);
+  }
+});
+
+test('validated full-width ribbons have finite, non-inverted surface triangles and a continuous seam', () => {
+  for (const width of [4, 12, 24, 32]) {
+    const settings = assertPlan(planFreehandRoad(eight(250), { ...getDefaultRoadSettings(), width, banking: 8, resolution: 4 }));
+    const { geometry } = buildRoadGeometry(settings);
+    const p = geometry.attributes.position;
+    assert.ok(Array.from(p.array).every(Number.isFinite));
+    for (let i = 0; i < p.count - 4; i += 4) {
+      const a = new THREE.Vector3().fromBufferAttribute(p, i), b = new THREE.Vector3().fromBufferAttribute(p, i + 1);
+      const c = new THREE.Vector3().fromBufferAttribute(p, i + 4), d = new THREE.Vector3().fromBufferAttribute(p, i + 5);
+      near(a.distanceTo(b), width, 1e-3);
+      assert.ok(b.clone().sub(a).cross(c.clone().sub(a)).y > 0, 'first top triangle must not fold');
+      assert.ok(d.clone().sub(b).cross(c.clone().sub(b)).y > 0, 'second top triangle must not fold');
+    }
+    for (let j = 0; j < 4; j++) near(new THREE.Vector3().fromBufferAttribute(p, j).distanceTo(new THREE.Vector3().fromBufferAttribute(p, p.count - 4 + j)), 0, 1e-4);
+    geometry.dispose();
+  }
+});
+
+test('rejects dots, reversals, scribbles, disconnected closure, shallow crossings and excessive widening', () => {
+  const defaults = getDefaultRoadSettings();
+  for (const points of [[], [{ x: 0, y: 0, z: 0 }], Array(100).fill({ x: 1, y: 0, z: 1 }), eight(10),
+    Array.from({ length: 200 }, (_, i) => ({ x: Math.sin(i * 3.7) * 9, y: 0, z: Math.cos(i * 1.1) * 9 }))]) {
+    const result = planFreehandRoad(points, defaults);
+    assert.equal(result.ok, false); assert.match(result.message, /No es posible/);
+  }
+  const open = [{ x: 0, y: 0, z: 0 }, { x: 200, y: 0, z: 0 }];
+  assert.equal(planFreehandRoad(open, defaults).ok, false);
+  assert.equal(planFreehandRoad(open, { ...defaults, closed: false }).ok, true);
+  const circle = Array.from({ length: 40 }, (_, i) => ({ x: 12 * Math.cos(i * Math.PI / 20), y: 0, z: 12 * Math.sin(i * Math.PI / 20) }));
+  assert.equal(planRoad({ ...defaults, points: circle, width: 4 }).ok, true);
+  assert.equal(planRoad({ ...defaults, points: circle, width: 32 }).ok, false);
+  assert.equal(planRoad({ ...defaults, points: [{ x: 0, y: 0, z: 0 }, { x: 100, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }], closed: false }).ok, false);
+});
+
+test('rejected dimension or point edits preserve the committed road, collider and draft', () => {
+  const { game, road, world } = fixture();
+  try {
+    const editor = Object.create(RoadTrackEditor.prototype);
+    Object.assign(editor, { game, currentRoad: road, settings: structuredClone(road.roadSettings), lastValidSettings: structuredClone(road.roadSettings), updateSidebarContent() {}, drawProfile() {} });
+    const geometry = road.geometry, body = road.userData.rigidBody;
+    editor.settings.points[1].z = 21;
+    assert.equal(editor.syncToRoadObject(), false);
+    assert.equal(road.geometry, geometry); assert.equal(road.userData.rigidBody, body);
+    assert.equal(road.roadSettings.points[1].z, 60); assert.equal(editor.settings.points[1].z, 60);
+    editor.settings.width = 80;
+    assert.equal(editor.syncToRoadObject(), false);
+    assert.equal(road.geometry, geometry); assert.equal(road.userData.rigidBody, body);
+  } finally { world.free(); }
+});
+
+test('auto bridges survive real map save/load and both decks have independent Rapier collisions', () => {
+  const { game, road, world } = fixture();
+  try {
+    const settings = assertPlan(planFreehandRoad(eight(), getDefaultRoadSettings()));
+    road.updateRoad(settings);
+    loadMap.call(game, snapshot(game));
+    const loaded = roadIn(game), b = loaded.roadSettings.autoBridges[0];
+    assert.deepEqual(loaded.roadSettings.autoBridges, settings.autoBridges);
+    const curve = createRoadCurve(settings), length = curve.getLength();
+    const center = loaded.userData.trackCenter;
+    world.step();
+    for (const u of [b.lower, b.upper]) {
+      const p = curve.getPointAt(u);
+      const expected = evaluateRoadHeight(u, settings, length).height - center.y + loaded.position.y;
+      const origin = { x: p.x - center.x + loaded.position.x, y: expected + 1, z: p.z - center.z + loaded.position.z };
+      const hit = world.castRay(new RAPIER.Ray(origin, { x: 0, y: -1, z: 0 }), 2, true);
+      assert.ok(hit, 'each deck must be collidable without hitting the other deck');
+      near(hit.timeOfImpact, 1, 0.02);
+    }
+  } finally { world.free(); }
+});
+
+test('several separated crossings are solved together without excessive grades', () => {
+  const points = Array.from({ length: 401 }, (_, i) => {
+    const t = i / 400 * Math.PI * 2;
+    return { x: 200 * Math.sin(2 * t + 0.2), y: 0, z: 200 * Math.sin(3 * t) };
+  });
+  const settings = assertPlan(planFreehandRoad(points, { ...getDefaultRoadSettings(), width: 8 }));
+  assert.ok(settings.autoBridges.length > 1);
+  const length = createRoadCurve(settings).getLength();
+  for (const b of settings.autoBridges) assert.ok(evaluateRoadHeight(b.upper, settings, length).height - evaluateRoadHeight(b.lower, settings, length).height >= 5.7);
+});
+
+test('reversing travel direction retains the originally later branch on top', () => {
+  const settings = assertPlan(planFreehandRoad(eight(150, 0.3), getDefaultRoadSettings()));
+  const original = createRoadCurve(settings).getPointAt(settings.autoBridges[0].upper);
+  const reversed = assertPlan(planRoad({ ...settings, crossingOrderReversed: true, points: [...settings.points].reverse() }));
+  assert.ok(reversed.autoBridges[0].upper < reversed.autoBridges[0].lower);
+  assert.ok(createRoadCurve(reversed).getPointAt(reversed.autoBridges[0].upper).distanceTo(original) < 0.1);
 });

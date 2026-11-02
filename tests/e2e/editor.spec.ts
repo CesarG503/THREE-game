@@ -272,3 +272,42 @@ test('comprehensive: movement with H open, coupling mode top boxes, and full gro
   expect(stats.types).toContain('wall');
   expect(stats.types).toContain('crate');
 });
+
+test('freehand roads show overpasses and reject impossible strokes without replacing the road', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const stroke = await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    editor.settings.closed = true;
+    editor.zoom = 1.7;
+    editor.panX = editor.panZ = 0;
+    const rect = editor.canvas.getBoundingClientRect();
+    return Array.from({ length: 121 }, (_, i) => {
+      const t = i / 120 * Math.PI * 2;
+      return { x: rect.left + rect.width / 2 + 150 * Math.sin(t) * editor.zoom,
+        y: rect.top + rect.height / 2 + 150 * Math.sin(t) * Math.cos(t) * editor.zoom };
+    });
+  });
+  await page.mouse.move(stroke[0].x, stroke[0].y);
+  await page.mouse.down();
+  for (const point of stroke.slice(1)) await page.mouse.move(point.x, point.y);
+  await page.mouse.up();
+  const result = await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    editor.fitViewToTrack();
+    return editor.currentRoad.roadSettings.autoBridges?.length;
+  });
+  expect(result).toBe(1);
+  await expect(page.locator('#road-track-editor [role="status"]')).toContainText('paso libre mínimo');
+  await page.screenshot({ path: 'test-results/road-freehand-overpass.png' });
+  const unchanged = await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    const geometry = editor.currentRoad.geometry, body = editor.currentRoad.userData.rigidBody;
+    editor.isDrawing = true;
+    editor.drawPoints = Array.from({ length: 100 }, (_, i) => ({ x: Math.sin(i * 2) * 4, y: 0, z: Math.cos(i * 3) * 4 }));
+    editor.handleCanvasPointerUp(new PointerEvent('pointerup'));
+    return geometry === editor.currentRoad.geometry && body === editor.currentRoad.userData.rigidBody;
+  });
+  expect(unchanged).toBe(true);
+  await expect(page.locator('#road-track-editor [role="status"]')).toContainText('No es posible este dibujo');
+  await page.screenshot({ path: 'test-results/road-freehand-rejected.png' });
+});

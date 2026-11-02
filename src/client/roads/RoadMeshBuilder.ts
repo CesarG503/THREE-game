@@ -1,6 +1,7 @@
+import { createRoadCurve, evaluateRoadHeight } from "./RoadPathPlanner";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { type RoadTrackSettings, calculatePointsCenter, evaluateHeightProfile } from "./RoadTrackData";
+import { type RoadTrackSettings, calculatePointsCenter } from "./RoadTrackData";
 import { normalizeTextureSettings } from "../utils/TextureMapping";
 
 /**
@@ -174,17 +175,10 @@ export function buildRoadGeometry(
 
     const isClosed = Boolean(settings.closed && rawPoints.length >= 3);
 
-    // Convert points to local space relative to centerOffset
-    const vectors = rawPoints.map(p => new THREE.Vector3(
-        p.x - centerOffset.x,
-        0, // Base horizontal plane
-        p.z - centerOffset.z
-    ));
-
-    const curve2D = new THREE.CatmullRomCurve3(vectors, isClosed, 'catmullrom', settings.tension ?? 0.5);
+    const curve2D = createRoadCurve(settings, centerOffset);
     const length2D = curve2D.getLength();
 
-    const resolution = Math.max(0.5, Math.min(5.0, settings.resolution || 1.5));
+    const resolution = Math.max(0.25, Math.min(settings.pathVersion === 1 ? Math.min(1, settings.width / 6) : 5.0, settings.resolution || 1.5));
     const segmentCount = Math.max(24, Math.round(length2D / resolution));
 
     const halfWidth = (settings.width || 12) / 2;
@@ -216,11 +210,11 @@ export function buildRoadGeometry(
         const tangent2D = curve2D.getTangentAt(uSample).normalize();
 
         // 1. Evaluate elevation profile and continuous slope
-        const { height, slope } = evaluateHeightProfile(uSample, settings.heightPoints, isClosed);
+        const { height, slope } = evaluateRoadHeight(uSample, settings, length2D);
         const center3D = new THREE.Vector3(
             center2D.x,
             height - centerOffset.y,
-            center2D.y || center2D.z
+            center2D.z
         );
 
         // 2. True 3D Tangent Vector incorporating slope
@@ -252,7 +246,7 @@ export function buildRoadGeometry(
         const turnRate = Math.abs(crossTurnY) / Math.max(0.1, sampleDist);
 
         // If turn is sharp, clamp the inner side so consecutive inner vertices never cross backwards
-        const safeInnerWidth = turnRate > 0.005
+        const safeInnerWidth = settings.pathVersion !== 1 && turnRate > 0.005
             ? Math.min(halfWidth, Math.max(halfWidth * 0.65, 0.85 / turnRate))
             : halfWidth;
         const leftW = crossTurnY > 0 ? safeInnerWidth : halfWidth;
@@ -296,6 +290,9 @@ export function buildRoadGeometry(
         // Top road surface: Counter-clockwise winding ensures normal points UP (+Y/surface)
         indices.push(curRing + 0, curRing + 1, nextRing + 0);
         indices.push(curRing + 1, nextRing + 1, nextRing + 0);
+
+        indices.push(curRing + 2, nextRing + 2, curRing + 3);
+        indices.push(curRing + 3, nextRing + 2, nextRing + 3);
 
         // Left curb skirt: Outward facing normal
         indices.push(curRing + 0, nextRing + 0, curRing + 2);
@@ -452,13 +449,7 @@ export function buildFinishLineMesh(
 
     const rawPoints = settings.points;
     const isClosed = Boolean(settings.closed && rawPoints.length >= 3);
-    const vectors = rawPoints.map(p => new THREE.Vector3(
-        p.x - centerOffset.x,
-        0,
-        p.z - centerOffset.z
-    ));
-
-    const curve2D = new THREE.CatmullRomCurve3(vectors, isClosed, 'catmullrom', settings.tension ?? 0.5);
+    const curve2D = createRoadCurve(settings, centerOffset);
     const length2D = curve2D.getLength();
     const uCenter = typeof settings.finishLineDistanceNorm === "number" ? settings.finishLineDistanceNorm : 0.0;
 
@@ -494,11 +485,11 @@ export function buildFinishLineMesh(
         const tangent2D = curve2D.getTangentAt(uSample).normalize();
 
         // 1. Evaluate elevation profile and continuous slope at this exact uSample
-        const { height, slope } = evaluateHeightProfile(uSample, settings.heightPoints, isClosed);
+        const { height, slope } = evaluateRoadHeight(uSample, settings, length2D);
         const center3D = new THREE.Vector3(
             center2D.x,
             height - centerOffset.y,
-            center2D.y || center2D.z
+            center2D.z
         );
 
         // 2. True 3D Tangent Vector incorporating slope (identical to buildRoadGeometry)

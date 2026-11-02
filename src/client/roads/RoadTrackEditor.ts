@@ -1,14 +1,12 @@
 // @ts-nocheck
 import * as THREE from "three";
+import { createRoadCurve, planRoad, planFreehandRoad, evaluateRoadHeight } from "./RoadPathPlanner";
 import {
     type RoadTrackSettings,
     type RoadPoint,
     getDefaultRoadSettings,
     calculateTrackLength,
-    simplifyPath,
     createPresetShape,
-    smoothAndRefineTrackPoints,
-    evaluateHeightProfile
 } from "./RoadTrackData";
 import { RoadTrackObject } from "./RoadTrackObject";
 import { listAssets, uploadAsset } from "../platform/api";
@@ -54,6 +52,8 @@ export class RoadTrackEditor {
     private tabButtons = new Map();
     private tabContentArea!: HTMLElement;
     private zoomReadout!: HTMLElement;
+    private pathMessage!: HTMLElement;
+    private lastValidSettings: RoadTrackSettings | null = null;
 
     // Bottom Profile
     private profileContainer!: HTMLElement;
@@ -125,6 +125,11 @@ export class RoadTrackEditor {
         // 1. Top Header Bar
         const header = this.buildHeader();
         modal.appendChild(header);
+        this.pathMessage = document.createElement("div");
+        this.pathMessage.setAttribute("role", "status");
+        this.pathMessage.setAttribute("aria-live", "polite");
+        this.pathMessage.style.cssText = "display:none;padding:10px 18px;background:#382b13;color:#ffe1a6;font-size:13px;flex-shrink:0;";
+        modal.appendChild(this.pathMessage);
 
         // 2. Main Content Area (Sidebar + Canvas + Bottom Profile)
         const contentArea = document.createElement("div");
@@ -132,7 +137,7 @@ export class RoadTrackEditor {
             display: flex;
             flex: 1;
             width: 100%;
-            height: calc(100% - 60px);
+            min-height: 0;
             position: relative;
             overflow: hidden;
         `;
@@ -150,6 +155,7 @@ export class RoadTrackEditor {
             flex-direction: column;
             position: relative;
             background: #141416;
+            min-height: 0;
             overflow: hidden;
         `;
         contentArea.appendChild(centerWrapper);
@@ -157,9 +163,10 @@ export class RoadTrackEditor {
         // 2D Interactive Grid Canvas
         this.canvas = document.createElement("canvas");
         this.canvas.style.cssText = `
-            flex: 1;
+            flex: 1 1 0;
+            min-height: 0;
             width: 100%;
-            height: 100%;
+            height: 0;
             cursor: crosshair;
             display: block;
             background: #141416;
@@ -210,6 +217,9 @@ export class RoadTrackEditor {
 
         this.trackNameInput = document.createElement("input");
         this.trackNameInput.type = "text";
+        this.settings = structuredClone(this.settings);
+        this.lastValidSettings = structuredClone(this.settings);
+        this.showPathMessage("");
         this.trackNameInput.value = this.settings.name || "Pista 1";
         this.trackNameInput.style.cssText = `
             background: #222;
@@ -559,6 +569,7 @@ export class RoadTrackEditor {
             btn.onclick = () => {
                 this.pushHistory();
                 this.settings.points = createPresetShape(p.id);
+                this.settings.crossingOrderReversed = false;
                 this.settings.closed = (p.id !== "s_curve" && p.id !== "straight");
                 this.selectedPointIndex = -1;
                 this.syncToRoadObject();
@@ -587,20 +598,10 @@ export class RoadTrackEditor {
         );
         container.appendChild(closedRow);
 
-        // Smoothing / Tension Slider
-        const tensionRow = this.createSlider(
-            "Tensión de Curva (Suavizado)",
-            this.settings.tension,
-            0.1,
-            0.9,
-            0.05,
-            (val) => {
-                this.settings.tension = val;
-                this.syncToRoadObject();
-                this.draw2D();
-            }
-        );
-        container.appendChild(tensionRow);
+        const smoothingHint = document.createElement("div");
+        smoothingHint.style.cssText = "color:#b8d7ca;font-size:12px;line-height:1.5;";
+        smoothingHint.textContent = "Suavizado automático según el ancho. En cada cruce, el tramo dibujado después pasa por arriba. Deja espacio para las rampas.";
+        container.appendChild(smoothingHint);
     }
 
     private renderSizeTab(container: HTMLElement) {
@@ -1581,6 +1582,7 @@ export class RoadTrackEditor {
             this.currentRoad.setWorldPosition(x, y, z);
             this.game?.broadcastObjectUpdate?.(this.currentRoad);
         }
+        this.lastValidSettings = structuredClone(this.settings);
         this.pushHistory();
         this.syncTransformInputs();
     }
@@ -1600,6 +1602,7 @@ export class RoadTrackEditor {
             this.currentRoad.setWorldRotation(x, y, z);
             this.game?.broadcastObjectUpdate?.(this.currentRoad);
         }
+        this.lastValidSettings = structuredClone(this.settings);
         this.pushHistory();
         this.syncTransformInputs();
     }
@@ -1840,6 +1843,9 @@ export class RoadTrackEditor {
             }
         }
 
+        this.settings = structuredClone(this.settings);
+        this.lastValidSettings = structuredClone(this.settings);
+        this.showPathMessage("");
         this.trackNameInput.value = this.settings.name || "Pista 1";
         this.history = [];
         this.historyIndex = -1;
@@ -1915,7 +1921,7 @@ export class RoadTrackEditor {
         }
 
         // 4. Draw Turn Numbers & Control Points
-        this.drawCornerMarkersAndPoints();
+        if (this.activeMode === "points") this.drawCornerMarkersAndPoints();
 
         // 5. Update Stats Readout
         this.updateStats();
@@ -2014,10 +2020,9 @@ export class RoadTrackEditor {
         const isClosed = this.settings.closed && points.length >= 3;
         const roadWidthPx = (this.settings.width || 12) * this.zoom;
 
-        const vectors = points.map(p => new THREE.Vector3(p.x, 0, p.z));
-        const curve = new THREE.CatmullRomCurve3(vectors, isClosed, 'catmullrom', this.settings.tension ?? 0.5);
-        const sampleCount = Math.max(48, points.length * 20);
-        const curvePoints = curve.getPoints(sampleCount);
+        const curve = createRoadCurve(this.settings);
+        const sampleCount = Math.min(4096, Math.max(48, Math.ceil(curve.getLength())));
+        const curvePoints = curve.getSpacedPoints(sampleCount);
 
         // 1. Draw Road Body (Asphalt)
         ctx.beginPath();
@@ -2111,6 +2116,29 @@ export class RoadTrackEditor {
             if (isClosed) ctx.closePath();
             ctx.stroke();
             ctx.restore();
+        }
+
+        // Paint each upper deck last so crossings read as over/under, not a junction.
+        const length = curve.getLength();
+        for (const bridge of this.settings.autoBridges || []) {
+            const deck = [];
+            for (let i = 0; i <= 32; i++) {
+                let u = bridge.upper + (i / 16 - 1) * bridge.plateau / length;
+                u = isClosed ? (u + 1) % 1 : Math.max(0, Math.min(1, u));
+                const p = curve.getPointAt(u);
+                deck.push(this.worldToCanvas(p.x, p.z));
+            }
+            const strokeDeck = (color, width) => {
+                ctx.beginPath(); ctx.moveTo(deck[0].x, deck[0].y);
+                deck.slice(1).forEach(p => ctx.lineTo(p.x, p.y));
+                ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = "butt"; ctx.stroke();
+            };
+            strokeDeck("#070d10", roadWidthPx + 5);
+            strokeDeck(this.settings.whiteLineColor || "#ffffff", roadWidthPx);
+            strokeDeck(this.settings.asphaltColor || "#1b1c20", Math.max(1, roadWidthPx - lineWidthPx * 2));
+            const p = deck[16];
+            ctx.font = "bold 11px sans-serif"; ctx.fillStyle = "#ffc857";
+            ctx.fillText("Paso superior · 5 m libres", p.x + roadWidthPx / 2 + 5, p.y - 8);
         }
 
         // 4. Optional Checkered Finish Line (Start / Finish)
@@ -2296,11 +2324,12 @@ export class RoadTrackEditor {
         ctx.lineWidth = 2;
         ctx.beginPath();
 
-        const samples = 60;
+        const profileLength = this.settings.points.length > 1 ? createRoadCurve(this.settings).getLength() : 1;
+        const samples = 160;
         for (let i = 0; i <= samples; i++) {
             const norm = i / samples;
             const x = 20 + norm * (w - 40);
-            const height = this.evaluateProfileHeight(norm);
+            const height = evaluateRoadHeight(norm, this.settings, profileLength).height;
             const y = baseY - (height / 10) * (baseY - 14);
 
             if (i === 0) ctx.moveTo(x, y);
@@ -2331,10 +2360,6 @@ export class RoadTrackEditor {
         });
 
         ctx.textAlign = "start";
-    }
-
-    private evaluateProfileHeight(norm: number): number {
-        return evaluateHeightProfile(norm, this.settings.heightPoints || [], Boolean(this.settings.closed)).height;
     }
 
     // ── Mouse & Touch Event Listeners ────────────────────────────────────────
@@ -2451,7 +2476,7 @@ export class RoadTrackEditor {
             const last = this.drawPoints[this.drawPoints.length - 1];
             const dist = Math.hypot(worldPt.x - last.x, worldPt.z - last.z);
 
-            if (dist > 2.5) {
+            if (dist > Math.max(0.3, Math.min(2, this.settings.width / 8))) {
                 this.drawPoints.push({ x: worldPt.x, y: 0, z: worldPt.z });
             }
             this.draw2D();
@@ -2482,26 +2507,16 @@ export class RoadTrackEditor {
         if (this.isDrawing) {
             this.isDrawing = false;
             this.currentDrawMousePos = null;
-            if (this.drawPoints.length >= 3) {
-                this.pushHistory();
-
-                // Intelligently smooth, resample and refine points with continuous curvature & safe inner radius
-                const refined = smoothAndRefineTrackPoints(
-                    this.drawPoints,
-                    Boolean(this.settings.closed),
-                    this.settings.width || 12
-                );
-
-                this.settings.points = refined;
-                this.drawPoints = [];
-
-                this.syncToRoadObject();
-                this.draw2D();
-                this.drawProfile();
+            const plan = planFreehandRoad(this.drawPoints, this.settings);
+            this.drawPoints = [];
+            if (plan.ok) {
+                this.settings = plan.settings;
+                if (this.syncToRoadObject()) this.pushHistory();
             } else {
-                this.drawPoints = [];
-                this.draw2D();
+                this.showPathMessage(plan.message);
             }
+            this.draw2D();
+            this.drawProfile();
         }
 
         if (this.draggedPointIndex >= 0) {
@@ -2582,6 +2597,7 @@ export class RoadTrackEditor {
     public invertDirection() {
         this.pushHistory();
         this.settings.points.reverse();
+        this.settings.crossingOrderReversed = !this.settings.crossingOrderReversed;
         this.syncToRoadObject();
         this.draw2D();
     }
@@ -2590,6 +2606,7 @@ export class RoadTrackEditor {
         if (confirm("¿Estás seguro de que deseas borrar el trazado de la pista?")) {
             this.pushHistory();
             this.settings.points = [];
+            this.settings.autoBridges = [];
             this.syncToRoadObject();
             this.draw2D();
         }
@@ -2639,12 +2656,34 @@ export class RoadTrackEditor {
         this.updateSidebarContent();
     }
 
-    public syncToRoadObject() {
-        if (!this.currentRoad) {
-            return;
+    private showPathMessage(message: string) {
+        if (!this.pathMessage) return;
+        this.pathMessage.textContent = message;
+        this.pathMessage.style.display = message ? "block" : "none";
+    }
+
+    public syncToRoadObject(): boolean {
+        // The preview edits a detached draft: rejected changes never mutate the
+        // committed mesh, its collider or the serialized settings.
+        const geometryKey = (v) => JSON.stringify([v.points, v.width, v.closed, v.banking, v.curbHeight, v.heightPoints, v.pathVersion, v.crossingOrderReversed]);
+        const previous = this.lastValidSettings || this.currentRoad?.roadSettings;
+        if (this.settings.points.length && (!previous || geometryKey(previous) !== geometryKey(this.settings))) {
+            const plan = planRoad(this.settings);
+            if (!plan.ok) {
+                this.showPathMessage(plan.message + " Se conserva la última carretera válida.");
+                if (this.lastValidSettings) this.settings = structuredClone(this.lastValidSettings);
+                this.updateSidebarContent();
+                this.drawProfile();
+                return false;
+            }
+            this.settings = plan.settings;
         }
-        this.currentRoad.updateRoad(this.settings);
+        this.currentRoad?.updateRoad(structuredClone(this.settings));
+        this.lastValidSettings = structuredClone(this.settings);
         this.syncTransformInputs();
+        const count = this.settings.autoBridges?.length || 0;
+        this.showPathMessage(count ? `${count} cruce(s) a distinto nivel: el tramo más reciente pasa por arriba; paso libre mínimo de 5 m.` : "");
+        return true;
     }
 
     private focus3DCamera() {

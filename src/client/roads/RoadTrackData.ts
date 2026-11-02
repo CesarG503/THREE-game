@@ -1,3 +1,4 @@
+import type { RoadBridge } from "./RoadPathPlanner";
 import * as THREE from "three";
 import { type MapTextureSettings, normalizeTextureSettings } from "../utils/TextureMapping";
 
@@ -15,6 +16,9 @@ export interface HeightKeypoint {
 }
 
 export interface RoadTrackSettings {
+    crossingOrderReversed?: boolean; // preserve stroke chronology when reversing travel direction
+    pathVersion?: 1; // validated centripetal path; absent on legacy maps
+    autoBridges?: RoadBridge[]; // deterministic grade separation, saved with the map
     name: string;
     width: number;           // total road width in meters (default 12)
     closed: boolean;         // closed loop circuit or open street
@@ -371,144 +375,4 @@ export function evaluateHeightProfile(
     const slope = (dh00 * pA.height + dh10 * m0 + dh01 * pB.height + dh11 * m1) / deltaU;
 
     return { height, slope };
-}
-
-/**
- * Intelligently smooths and refines freehand drawn stroke points:
- * 1. Handles closed loops without redundant duplicate endpoints.
- * 2. Resamples polyline by uniform arc-length (optimal spacing ~16-24m).
- * 3. Applies iterative Laplacian smoothing to eliminate jitter while preserving circuit shape.
- * 4. Ensures minimum turning radius to prevent inner-curb overlaps / self-intersections.
- */
-export function smoothAndRefineTrackPoints(
-    rawPoints: RoadPoint[],
-    closed: boolean = true,
-    roadWidth: number = 12
-): RoadPoint[] {
-    if (!rawPoints || rawPoints.length < 3) return rawPoints || [];
-
-    // 1. Remove jittery micro-steps (< 1.5m)
-    let filtered: RoadPoint[] = [rawPoints[0]];
-    for (let i = 1; i < rawPoints.length; i++) {
-        const last = filtered[filtered.length - 1];
-        const dist = Math.hypot(rawPoints[i].x - last.x, rawPoints[i].z - last.z);
-        if (dist >= 1.5) {
-            filtered.push(rawPoints[i]);
-        }
-    }
-    if (filtered.length < 3) return filtered;
-
-    // 2. Loop closure deduplication
-    if (closed) {
-        const first = filtered[0];
-        const last = filtered[filtered.length - 1];
-        const endDist = Math.hypot(first.x - last.x, first.z - last.z);
-        // If the stroke ends near the start point, remove the redundant end point
-        if (endDist < 25.0 && filtered.length > 3) {
-            filtered.pop();
-        }
-    }
-
-    // 3. Compute cumulative arc-length
-    const arcLengths: number[] = [0];
-    for (let i = 0; i < filtered.length - 1; i++) {
-        const d = Math.hypot(filtered[i + 1].x - filtered[i].x, filtered[i + 1].z - filtered[i].z);
-        arcLengths.push(arcLengths[i] + d);
-    }
-    if (closed && filtered.length > 2) {
-        const d = Math.hypot(filtered[0].x - filtered[filtered.length - 1].x, filtered[0].z - filtered[filtered.length - 1].z);
-        arcLengths.push(arcLengths[arcLengths.length - 1] + d);
-    }
-    const totalLength = arcLengths[arcLengths.length - 1];
-    if (totalLength < 10) return filtered;
-
-    // 4. Determine optimal number of control points (ideal spacing 16-26m)
-    const targetSpacing = Math.max(14, Math.min(26, totalLength / 18));
-    const pointCount = Math.max(closed ? 8 : 4, Math.round(totalLength / targetSpacing));
-
-    // Sample along polyline at uniform distances
-    const resampled: RoadPoint[] = [];
-    for (let i = 0; i < pointCount; i++) {
-        const targetDist = (i / (closed ? pointCount : pointCount - 1)) * totalLength;
-        // Interpolate along polyline
-        let segIdx = 0;
-        while (segIdx < arcLengths.length - 2 && arcLengths[segIdx + 1] < targetDist) {
-            segIdx++;
-        }
-        const segStartDist = arcLengths[segIdx];
-        const segEndDist = arcLengths[segIdx + 1];
-        const segLen = segEndDist - segStartDist;
-        const t = segLen > 0.0001 ? (targetDist - segStartDist) / segLen : 0;
-
-        const pA = filtered[segIdx % filtered.length];
-        const pB = filtered[(segIdx + 1) % filtered.length];
-        resampled.push({
-            x: pA.x + (pB.x - pA.x) * t,
-            y: (pA.y || 0) + ((pB.y || 0) - (pA.y || 0)) * t,
-            z: pA.z + (pB.z - pA.z) * t
-        });
-    }
-
-    // 5. Laplacian smoothing iterations (preserves circuit shape, eliminates noise)
-    let smoothed = resampled;
-    const passes = 3;
-    const weight = 0.32;
-    for (let p = 0; p < passes; p++) {
-        const next: RoadPoint[] = [];
-        const n = smoothed.length;
-        for (let i = 0; i < n; i++) {
-            if (!closed && (i === 0 || i === n - 1)) {
-                next.push(smoothed[i]);
-                continue;
-            }
-            const prev = smoothed[(i - 1 + n) % n];
-            const curr = smoothed[i];
-            const nxt = smoothed[(i + 1) % n];
-
-            const avgX = (prev.x + nxt.x) * 0.5;
-            const avgZ = (prev.z + nxt.z) * 0.5;
-
-            next.push({
-                x: curr.x * (1 - weight) + avgX * weight,
-                y: curr.y || 0,
-                z: curr.z * (1 - weight) + avgZ * weight
-            });
-        }
-        smoothed = next;
-    }
-
-    // 6. Fillet tight corners to respect minimum turning radius (preventing inner-edge fold)
-    const minTurnRadius = (roadWidth / 2) * 1.25;
-    const n = smoothed.length;
-    for (let i = 0; i < n; i++) {
-        if (!closed && (i === 0 || i === n - 1)) continue;
-        const prev = smoothed[(i - 1 + n) % n];
-        const curr = smoothed[i];
-        const nxt = smoothed[(i + 1) % n];
-
-        const v1x = curr.x - prev.x;
-        const v1z = curr.z - prev.z;
-        const v2x = nxt.x - curr.x;
-        const v2z = nxt.z - curr.z;
-        const l1 = Math.hypot(v1x, v1z);
-        const l2 = Math.hypot(v2x, v2z);
-        if (l1 < 0.1 || l2 < 0.1) continue;
-
-        // Angle between incoming and outgoing direction
-        const dot = (v1x * v2x + v1z * v2z) / (l1 * l2);
-        // If angle is sharp (dot < 0.25, i.e. turn > ~75 degrees)
-        if (dot < 0.25) {
-            // Push apex outward along angle bisector
-            const bX = (v1x / l1 - v2x / l2);
-            const bZ = (v1z / l1 - v2z / l2);
-            const bLen = Math.hypot(bX, bZ);
-            if (bLen > 0.01) {
-                const pushDist = Math.min(minTurnRadius * 0.4, (1 - dot) * 3.5);
-                curr.x -= (bX / bLen) * pushDist;
-                curr.z -= (bZ / bLen) * pushDist;
-            }
-        }
-    }
-
-    return smoothed;
 }

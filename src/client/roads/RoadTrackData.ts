@@ -326,12 +326,22 @@ export function evaluateHeightProfile(
         return { height: sorted[0].height || 0, slope: 0 };
     }
 
-    // If closed, ensure start and end heights match seamlessly
+    // If closed, ensure start (0.0) and end (1.0) heights match seamlessly without overwriting interior nodes
     if (closed) {
-        sorted[sorted.length - 1] = {
-            distanceNorm: 1.0,
-            height: sorted[0].height
-        };
+        if (sorted[0].distanceNorm > 0.001) {
+            sorted.unshift({ distanceNorm: 0.0, height: sorted[sorted.length - 1].height });
+        }
+        if (Math.abs(sorted[sorted.length - 1].distanceNorm - 1.0) < 0.001) {
+            sorted[sorted.length - 1] = {
+                distanceNorm: 1.0,
+                height: sorted[0].height
+            };
+        } else {
+            sorted.push({
+                distanceNorm: 1.0,
+                height: sorted[0].height
+            });
+        }
     }
 
     // Find segment
@@ -349,14 +359,32 @@ export function evaluateHeightProfile(
 
     const t = Math.max(0, Math.min(1, (u - pA.distanceNorm) / deltaU));
 
-    // Catmull-Rom / Hermite tangent estimation at endpoints
+    // C1 continuous chord-scaled Hermite tangents for non-uniformly spaced user keypoints
     const n = sorted.length;
-    const pPrev = closed ? sorted[(idx - 1 + n) % n] : sorted[Math.max(0, idx - 1)];
-    const pNext = closed ? sorted[(idx + 2) % n] : sorted[Math.min(n - 1, idx + 2)];
+    let prevU: number, prevH: number;
+    if (closed && idx === 0 && n >= 3) {
+        prevU = sorted[n - 2].distanceNorm - 1.0;
+        prevH = sorted[n - 2].height;
+    } else {
+        const pPrev = sorted[Math.max(0, idx - 1)];
+        prevU = pPrev.distanceNorm;
+        prevH = pPrev.height;
+    }
 
-    // Tangents m0 and m1
-    const m0 = (pB.height - pPrev.height) * 0.5;
-    const m1 = (pNext.height - pA.height) * 0.5;
+    let nextU: number, nextH: number;
+    if (closed && idx + 1 === n - 1 && n >= 3) {
+        nextU = sorted[1].distanceNorm + 1.0;
+        nextH = sorted[1].height;
+    } else {
+        const pNext = sorted[Math.min(n - 1, idx + 2)];
+        nextU = pNext.distanceNorm;
+        nextH = pNext.height;
+    }
+
+    const span0 = pB.distanceNorm - prevU;
+    const span1 = nextU - pA.distanceNorm;
+    const m0 = span0 > 0.0001 ? ((pB.height - prevH) / span0) * deltaU : 0;
+    const m1 = span1 > 0.0001 ? ((nextH - pA.height) / span1) * deltaU : 0;
 
     // Cubic Hermite basis functions
     const t2 = t * t;

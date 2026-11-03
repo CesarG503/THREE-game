@@ -13,6 +13,7 @@ const fail = (reason: string): RoadPlan => ({ ok: false, message: `No es posible
 const distance = (a: RoadPoint, b: RoadPoint) => Math.hypot(a.x - b.x, a.z - b.z);
 const MAX_SAMPLES = 4096;
 const MAX_GRADE = 0.22;
+const MAX_MANUAL_GRADE = 1.25;
 
 /** Same curve and arc-length parameterization for preview, mesh and finish line. */
 export function createRoadCurve(settings: RoadTrackSettings, offset = { x: 0, z: 0 }) {
@@ -517,7 +518,9 @@ export function planRoad(input: RoadTrackSettings): RoadPlan {
         }
     }
     const heights = points.map((_, i) => evaluateRoadHeight(i / count, settings, length));
-    if (heights.some(h => !Number.isFinite(h.height) || Math.abs(h.slope / length) > MAX_GRADE)) return fail('las pendientes serían demasiado fuertes. Separa los cruces o alarga las rampas.');
+    const hasManualHeights = Boolean(settings.heightPoints?.some(hp => Math.abs(hp.height || 0) > 1e-4));
+    const gradeLimit = hasManualHeights ? MAX_MANUAL_GRADE : MAX_GRADE;
+    if (heights.some(h => !Number.isFinite(h.height) || Math.abs(h.slope / length) > gradeLimit)) return fail('las pendientes serían demasiado fuertes. Separa los puntos de altura o alarga las rampas.');
     for (const bridge of bridges) {
         if (evaluateRoadHeight(bridge.upper, settings, length).height - evaluateRoadHeight(bridge.lower, settings, length).height < clearance - 0.01) return fail('no se puede mantener el orden de los pasos superiores. Separa los cruces.');
     }

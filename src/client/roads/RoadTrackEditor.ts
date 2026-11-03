@@ -60,6 +60,16 @@ export class RoadTrackEditor {
     private profileCanvas!: HTMLCanvasElement;
     private profileCtx!: CanvasRenderingContext2D;
     private draggedHeightPointIndex: number = -1;
+    private selectedHeightPointIndex: number = -1;
+    private playheadNorm: number = 0.0;
+    private isScrubbingProfile: boolean = false;
+    private profileRangeMin: number = -15;
+    private profileRangeMax: number = 25;
+    private activeDragRange: { min: number; max: number } | null = null;
+    private profileStatsSpan: HTMLElement | null = null;
+    private profileCursorInfo: HTMLElement | null = null;
+    private profileHeightInput: HTMLInputElement | null = null;
+    private profileDeleteBtn: HTMLButtonElement | null = null;
 
     // Position & Rotation UI Inputs
     private inputPosX: HTMLInputElement | null = null;
@@ -219,6 +229,11 @@ export class RoadTrackEditor {
         this.trackNameInput.type = "text";
         this.settings = structuredClone(this.settings);
         this.lastValidSettings = structuredClone(this.settings);
+        this.playheadNorm = 0.0;
+        this.selectedHeightPointIndex = -1;
+        this.draggedHeightPointIndex = -1;
+        this.isScrubbingProfile = false;
+        this.activeDragRange = null;
         this.showPathMessage("");
         this.trackNameInput.value = this.settings.name || "Pista 1";
         this.trackNameInput.style.cssText = `
@@ -1665,7 +1680,7 @@ export class RoadTrackEditor {
         const toolbar = document.createElement("div");
         toolbar.style.cssText = `
             position: absolute;
-            bottom: 120px;
+            bottom: 156px;
             left: 50%;
             transform: translateX(-50%);
             background: rgba(18, 18, 18, 0.92);
@@ -1719,40 +1734,147 @@ export class RoadTrackEditor {
     private buildProfileDrawer(): HTMLElement {
         const drawer = document.createElement("div");
         drawer.style.cssText = `
-            height: 105px;
-            background: rgba(15, 15, 15, 0.95);
+            height: 142px;
+            background: rgba(15, 15, 15, 0.96);
             border-top: 1px solid rgba(255, 255, 255, 0.12);
             display: flex;
             flex-direction: column;
-            padding: 6px 14px;
-            gap: 4px;
+            padding: 6px 14px 8px 14px;
+            gap: 5px;
             flex-shrink: 0;
             box-sizing: border-box;
             position: relative;
         `;
 
-        // Profile Header Tabs
+        // Profile Header Bar
         const topRow = document.createElement("div");
-        topRow.style.cssText = "display: flex; align-items: center; justify-content: space-between;";
+        topRow.style.cssText = "display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: nowrap;";
 
         const tabBox = document.createElement("div");
-        tabBox.style.cssText = "display: flex; align-items: center; gap: 8px;";
+        tabBox.style.cssText = "display: flex; align-items: center; gap: 8px; min-width: 0;";
 
         const tabAlturas = document.createElement("span");
-        tabAlturas.textContent = "Perfil de Alturas (Elevación)";
+        tabAlturas.textContent = "Perfil de Alturas";
         tabAlturas.style.cssText = `
             font-size: 11.5px;
             font-weight: 700;
             color: #eee;
+            white-space: nowrap;
         `;
 
-        const hint = document.createElement("span");
-        hint.style.cssText = "font-size: 10.5px; color: #777;";
-        hint.textContent = "Arrastra los puntos circulares hacia arriba/abajo para cambiar la elevación.";
+        this.profileStatsSpan = document.createElement("span");
+        this.profileStatsSpan.style.cssText = "font-size: 10.5px; color: #8b95a5; white-space: nowrap;";
+        this.profileStatsSpan.textContent = "Doble clic en la curva o usa el punto móvil azul";
 
         tabBox.appendChild(tabAlturas);
-        tabBox.appendChild(hint);
+        tabBox.appendChild(this.profileStatsSpan);
         topRow.appendChild(tabBox);
+
+        // Video-Editor Playhead & Quick Height Controls
+        const controlsBox = document.createElement("div");
+        controlsBox.style.cssText = "display: flex; align-items: center; gap: 5px; flex-shrink: 0;";
+
+        this.profileCursorInfo = document.createElement("span");
+        this.profileCursorInfo.style.cssText = `
+            font-size: 10.5px;
+            font-weight: 600;
+            color: #93c5fd;
+            background: rgba(59, 130, 246, 0.14);
+            border: 1px solid rgba(59, 130, 246, 0.35);
+            padding: 2px 7px;
+            border-radius: 4px;
+            white-space: nowrap;
+        `;
+        this.profileCursorInfo.textContent = "📍 0m · +0.0%";
+
+        const makeStepBtn = (label: string, delta: number) => {
+            const b = document.createElement("button");
+            b.textContent = label;
+            b.title = `Ajustar altura ${delta > 0 ? "+" : ""}${delta}m en el punto móvil`;
+            b.style.cssText = `
+                background: #23252b;
+                border: 1px solid #3c3f49;
+                color: #e2e8f0;
+                padding: 2px 6px;
+                border-radius: 4px;
+                font-size: 10.5px;
+                font-weight: 600;
+                cursor: pointer;
+                transition: background 0.12s;
+            `;
+            b.onmouseenter = () => b.style.background = "#32353e";
+            b.onmouseleave = () => b.style.background = "#23252b";
+            b.onclick = () => this.nudgeHeightAtPlayhead(delta);
+            return b;
+        };
+
+        this.profileHeightInput = document.createElement("input");
+        this.profileHeightInput.type = "number";
+        this.profileHeightInput.step = "0.5";
+        this.profileHeightInput.min = "-80";
+        this.profileHeightInput.max = "120";
+        this.profileHeightInput.value = "0.0";
+        this.profileHeightInput.title = "Altura exacta en metros (+ sube, - baja bajo tierra)";
+        this.profileHeightInput.style.cssText = `
+            width: 54px;
+            background: #1b1d22;
+            border: 1px solid #3b82f6;
+            color: #ffffff;
+            border-radius: 4px;
+            padding: 2px 5px;
+            font-size: 11px;
+            font-weight: 700;
+            text-align: center;
+            outline: none;
+        `;
+        this.profileHeightInput.onchange = () => {
+            const v = parseFloat(this.profileHeightInput!.value);
+            if (Number.isFinite(v)) {
+                this.setOrCreateHeightAtPlayhead(Math.max(-80, Math.min(120, Math.round(v * 10) / 10)));
+            }
+        };
+
+        const btnAddPt = document.createElement("button");
+        btnAddPt.textContent = "+ Punto";
+        btnAddPt.title = "Agregar punto de altura en la posición actual del punto azul";
+        btnAddPt.style.cssText = `
+            background: rgba(59, 130, 246, 0.22);
+            border: 1px solid rgba(59, 130, 246, 0.55);
+            color: #bfdbfe;
+            padding: 2px 7px;
+            border-radius: 4px;
+            font-size: 10.5px;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+        `;
+        btnAddPt.onclick = () => this.ensureHeightPointAtPlayhead();
+
+        this.profileDeleteBtn = document.createElement("button");
+        this.profileDeleteBtn.textContent = "✕ Quitar";
+        this.profileDeleteBtn.title = "Eliminar el punto seleccionado";
+        this.profileDeleteBtn.style.cssText = `
+            background: rgba(239, 68, 68, 0.14);
+            border: 1px solid rgba(239, 68, 68, 0.38);
+            color: #fca5a5;
+            padding: 2px 7px;
+            border-radius: 4px;
+            font-size: 10.5px;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+        `;
+        this.profileDeleteBtn.onclick = () => this.deleteSelectedHeightPoint();
+
+        controlsBox.appendChild(this.profileCursorInfo);
+        controlsBox.appendChild(makeStepBtn("-5m", -5));
+        controlsBox.appendChild(makeStepBtn("-1m", -1));
+        controlsBox.appendChild(this.profileHeightInput);
+        controlsBox.appendChild(makeStepBtn("+1m", 1));
+        controlsBox.appendChild(makeStepBtn("+5m", 5));
+        controlsBox.appendChild(btnAddPt);
+        controlsBox.appendChild(this.profileDeleteBtn);
+        topRow.appendChild(controlsBox);
 
         drawer.appendChild(topRow);
 
@@ -1760,8 +1882,9 @@ export class RoadTrackEditor {
         this.profileCanvas = document.createElement("canvas");
         this.profileCanvas.style.cssText = `
             width: 100%;
-            height: 68px;
-            cursor: ns-resize;
+            flex: 1;
+            min-height: 82px;
+            cursor: crosshair;
             display: block;
             background: #141416;
             border-radius: 4px;
@@ -1893,6 +2016,11 @@ export class RoadTrackEditor {
 
         this.settings = structuredClone(this.settings);
         this.lastValidSettings = structuredClone(this.settings);
+        this.playheadNorm = 0.0;
+        this.selectedHeightPointIndex = -1;
+        this.draggedHeightPointIndex = -1;
+        this.isScrubbingProfile = false;
+        this.activeDragRange = null;
         this.showPathMessage("");
         this.trackNameInput.value = this.settings.name || "Pista 1";
         this.history = [];
@@ -1971,8 +2099,66 @@ export class RoadTrackEditor {
         // 4. Draw Turn Numbers & Control Points
         if (this.activeMode === "points") this.drawCornerMarkersAndPoints();
 
+        // 4b. Draw Movable Blue Elevation Cursor on the Track
+        if (!this.isDrawing) {
+            this.drawPlayheadOnTrack();
+        }
+
         // 5. Update Stats Readout
         this.updateStats();
+    }
+
+    private drawPlayheadOnTrack() {
+        const points = this.settings.points;
+        if (!points || points.length < 2) return;
+        const ctx = this.ctx;
+        const isClosed = this.settings.closed && points.length >= 3;
+        const curve = createRoadCurve(this.settings);
+        const totalLength = curve.getLength();
+        if (!Number.isFinite(totalLength) || totalLength <= 0.01) return;
+
+        const u = isClosed
+            ? (((this.playheadNorm % 1.0) + 1.0) % 1.0)
+            : Math.max(0, Math.min(1.0, this.playheadNorm));
+        const pt3 = curve.getPointAt(u);
+        const cp = this.worldToCanvas(pt3.x, pt3.z);
+        const height = evaluateRoadHeight(u, this.settings, totalLength).height;
+
+        ctx.save();
+        // Outer blue glow
+        ctx.fillStyle = "rgba(59, 130, 246, 0.30)";
+        ctx.beginPath();
+        ctx.arc(cp.x, cp.y, 13, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Main blue movable dot with crisp white rim
+        ctx.fillStyle = "#3b82f6";
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(cp.x, cp.y, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Height label pill next to the blue dot (e.g. "15 m" or "-6.5 m")
+        const hText = `${Number(height.toFixed(1))} m`;
+        ctx.font = "bold 11px sans-serif";
+        const textW = ctx.measureText(hText).width;
+        const boxX = cp.x + 12;
+        const boxY = cp.y - 10;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+        ctx.strokeStyle = "rgba(96, 165, 250, 0.7)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, textW + 10, 19, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#f8fafc";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(hText, boxX + 5, boxY + 9.5);
+        ctx.restore();
     }
 
     private drawGrid() {
@@ -2350,73 +2536,335 @@ export class RoadTrackEditor {
 
     // ── Profile Elevation Drawer ─────────────────────────────────────────────
 
+    private getProfileMetrics(forceRefreshRange = true) {
+        const w = this.profileCanvas?.width || 800;
+        const h = this.profileCanvas?.height || 92;
+        const padLeft = 38;
+        const padRight = 22;
+        const padTop = 14;
+        const padBottom = 18;
+        const plotW = Math.max(10, w - padLeft - padRight);
+        const plotH = Math.max(10, h - padTop - padBottom);
+
+        let minH = this.profileRangeMin;
+        let maxH = this.profileRangeMax;
+        if (this.activeDragRange) {
+            minH = this.activeDragRange.min;
+            maxH = this.activeDragRange.max;
+        } else if (forceRefreshRange) {
+            const keypoints = this.settings.heightPoints || [];
+            const profileLength = this.settings.points.length > 1 ? createRoadCurve(this.settings).getLength() : 1;
+            let dataMin = 0;
+            let dataMax = 0;
+            for (const kp of keypoints) {
+                if (kp.height < dataMin) dataMin = kp.height;
+                if (kp.height > dataMax) dataMax = kp.height;
+            }
+            for (let i = 0; i <= 64; i++) {
+                const hv = evaluateRoadHeight(i / 64, this.settings, profileLength).height;
+                if (hv < dataMin) dataMin = hv;
+                if (hv > dataMax) dataMax = hv;
+            }
+            minH = Math.max(-80, Math.min(-15, Math.floor((dataMin - 4) / 5) * 5));
+            maxH = Math.min(120, Math.max(25, Math.ceil((dataMax + 4) / 5) * 5));
+            this.profileRangeMin = minH;
+            this.profileRangeMax = maxH;
+        }
+
+        const span = Math.max(1, maxH - minH);
+        const xForNorm = (norm: number) => padLeft + Math.max(0, Math.min(1, norm)) * plotW;
+        const normForX = (px: number) => Math.max(0, Math.min(1, (px - padLeft) / plotW));
+        const yForHeight = (val: number) => padTop + ((maxH - val) / span) * plotH;
+        const heightForY = (py: number) => maxH - ((py - padTop) / plotH) * span;
+
+        return { w, h, padLeft, padRight, padTop, padBottom, plotW, plotH, minH, maxH, xForNorm, normForX, yForHeight, heightForY };
+    }
+
+    private findHeightPointNear(norm: number, tol = 0.015): number {
+        const keypoints = this.settings.heightPoints || [];
+        let bestIdx = -1;
+        let bestDiff = tol;
+        for (let i = 0; i < keypoints.length; i++) {
+            const diff = Math.abs(keypoints[i].distanceNorm - norm);
+            if (diff <= bestDiff) {
+                bestDiff = diff;
+                bestIdx = i;
+            }
+        }
+        if (bestIdx < 0 && this.settings.closed && norm > 1 - tol && keypoints.length > 0) {
+            return 0;
+        }
+        return bestIdx;
+    }
+
+    public nudgeHeightAtPlayhead(delta: number) {
+        const profileLength = this.settings.points.length > 1 ? createRoadCurve(this.settings).getLength() : 1;
+        const curHeight = evaluateRoadHeight(this.playheadNorm, this.settings, profileLength).height;
+        const nearIdx = this.findHeightPointNear(this.playheadNorm);
+        const baseVal = nearIdx >= 0 ? this.settings.heightPoints[nearIdx].height : curHeight;
+        const nextVal = Math.max(-80, Math.min(120, Math.round((baseVal + delta) * 10) / 10));
+        this.setOrCreateHeightAtPlayhead(nextVal);
+    }
+
+    public ensureHeightPointAtPlayhead() {
+        const nearIdx = this.findHeightPointNear(this.playheadNorm);
+        if (nearIdx >= 0) {
+            this.selectedHeightPointIndex = nearIdx;
+            this.playheadNorm = this.settings.heightPoints[nearIdx].distanceNorm;
+            this.updateProfileToolbarReadout();
+            this.drawProfile();
+            this.draw2D();
+            return;
+        }
+        const profileLength = this.settings.points.length > 1 ? createRoadCurve(this.settings).getLength() : 1;
+        const curHeight = Math.round(evaluateRoadHeight(this.playheadNorm, this.settings, profileLength).height * 10) / 10;
+        this.setOrCreateHeightAtPlayhead(curHeight);
+    }
+
+    public setOrCreateHeightAtPlayhead(heightMeters: number) {
+        if (!this.settings.heightPoints || this.settings.heightPoints.length < 2) {
+            this.settings.heightPoints = [
+                { distanceNorm: 0.0, height: 0 },
+                { distanceNorm: 1.0, height: 0 }
+            ];
+        }
+        const nearIdx = this.findHeightPointNear(this.playheadNorm);
+        if (nearIdx >= 0) {
+            this.settings.heightPoints[nearIdx].height = heightMeters;
+            if (this.settings.closed) {
+                if (nearIdx === 0) {
+                    this.settings.heightPoints[this.settings.heightPoints.length - 1].height = heightMeters;
+                } else if (nearIdx === this.settings.heightPoints.length - 1) {
+                    this.settings.heightPoints[0].height = heightMeters;
+                }
+            }
+            this.selectedHeightPointIndex = nearIdx;
+            this.playheadNorm = this.settings.heightPoints[nearIdx].distanceNorm;
+        } else {
+            const clampedNorm = Math.max(0.02, Math.min(0.98, Math.round(this.playheadNorm * 1000) / 1000));
+            const newPt = { distanceNorm: clampedNorm, height: heightMeters };
+            this.settings.heightPoints.push(newPt);
+            this.settings.heightPoints.sort((a, b) => a.distanceNorm - b.distanceNorm);
+            this.selectedHeightPointIndex = this.settings.heightPoints.indexOf(newPt);
+            this.playheadNorm = clampedNorm;
+        }
+
+        if (this.syncToRoadObject()) {
+            this.pushHistory();
+        }
+        this.drawProfile();
+        this.draw2D();
+    }
+
+    public deleteSelectedHeightPoint() {
+        const keypoints = this.settings.heightPoints || [];
+        let idx = this.selectedHeightPointIndex;
+        if (idx < 0 || idx >= keypoints.length) {
+            idx = this.findHeightPointNear(this.playheadNorm);
+        }
+        if (idx <= 0 || idx >= keypoints.length - 1 || keypoints.length <= 2) return;
+        keypoints.splice(idx, 1);
+        this.selectedHeightPointIndex = -1;
+        if (this.syncToRoadObject()) {
+            this.pushHistory();
+        }
+        this.drawProfile();
+        this.draw2D();
+    }
+
+    private updateProfileToolbarReadout() {
+        const totalLen = this.settings.points.length > 1
+            ? calculateTrackLength(this.settings.points, this.settings.closed)
+            : 0;
+        const curveLen = this.settings.points.length > 1 ? createRoadCurve(this.settings).getLength() : 1;
+        const evalRes = evaluateRoadHeight(this.playheadNorm, this.settings, curveLen);
+        const gradePct = curveLen > 0.1 ? (evalRes.slope / curveLen) * 100 : 0;
+        const distMeters = Math.round(this.playheadNorm * totalLen);
+        const distLabel = distMeters >= 1000 ? `${(distMeters / 1000).toFixed(2)} km` : `${distMeters} m`;
+
+        if (this.profileCursorInfo) {
+            this.profileCursorInfo.textContent = `📍 ${distLabel} · ${gradePct >= 0 ? "+" : ""}${gradePct.toFixed(1)}%`;
+        }
+        if (this.profileHeightInput && document.activeElement !== this.profileHeightInput) {
+            this.profileHeightInput.value = evalRes.height.toFixed(1);
+        }
+        if (this.profileDeleteBtn) {
+            const keypoints = this.settings.heightPoints || [];
+            const nearIdx = this.selectedHeightPointIndex >= 0 ? this.selectedHeightPointIndex : this.findHeightPointNear(this.playheadNorm);
+            const canDelete = nearIdx > 0 && nearIdx < keypoints.length - 1 && keypoints.length > 2;
+            this.profileDeleteBtn.disabled = !canDelete;
+            this.profileDeleteBtn.style.opacity = canDelete ? "1" : "0.45";
+            this.profileDeleteBtn.style.cursor = canDelete ? "pointer" : "not-allowed";
+        }
+    }
+
     public drawProfile() {
         if (!this.profileCtx || !this.profileCanvas) return;
         const ctx = this.profileCtx;
-        const w = this.profileCanvas.width;
-        const h = this.profileCanvas.height;
+        const { w, h, padLeft, padRight, padTop, padBottom, minH, maxH, xForNorm, yForHeight } = this.getProfileMetrics();
 
         ctx.clearRect(0, 0, w, h);
 
         const keypoints = this.settings.heightPoints || [];
-        const baseY = h - 18;
+        const baseY = yForHeight(0);
+        const bottomAxisY = h - padBottom;
 
-        // Ground baseline
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.15)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(20, baseY);
-        ctx.lineTo(w - 20, baseY);
-        ctx.stroke();
+        // Subtle negative underground region shading below 0m
+        if (baseY < bottomAxisY) {
+            ctx.fillStyle = "rgba(59, 130, 246, 0.06)";
+            ctx.fillRect(padLeft, baseY, w - padLeft - padRight, bottomAxisY - baseY);
+        }
 
-        ctx.fillStyle = "#777";
+        // Horizontal reference lines (minH, 0m, maxH and intermediate grid)
         ctx.font = "9px sans-serif";
-        ctx.fillText("0m", 4, baseY + 3);
-        ctx.fillText("10m", 2, 16);
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        const refHeights = [minH, 0, maxH];
+        if (maxH >= 20 && !refHeights.includes(10)) refHeights.push(Math.round(maxH / 2));
+        for (const rh of refHeights) {
+            const ry = yForHeight(rh);
+            if (ry < padTop - 4 || ry > bottomAxisY + 4) continue;
+            ctx.strokeStyle = rh === 0 ? "rgba(255, 255, 255, 0.28)" : "rgba(255, 255, 255, 0.08)";
+            ctx.lineWidth = rh === 0 ? 1.2 : 1;
+            ctx.beginPath();
+            ctx.moveTo(padLeft, ry);
+            ctx.lineTo(w - padRight, ry);
+            ctx.stroke();
+            ctx.fillStyle = rh === 0 ? "#cbd5e1" : "#64748b";
+            ctx.fillText(`${rh > 0 ? "+" : ""}${rh}m`, padLeft - 5, ry);
+        }
+        ctx.textAlign = "start";
+        ctx.textBaseline = "alphabetic";
 
-        if (keypoints.length < 2) return;
-
-        // Elevation curve
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
+        if (keypoints.length < 2) {
+            this.updateProfileToolbarReadout();
+            return;
+        }
 
         const profileLength = this.settings.points.length > 1 ? createRoadCurve(this.settings).getLength() : 1;
-        const samples = 160;
+        const samples = 180;
+        const curvePts: { x: number; y: number; height: number; grade: number }[] = [];
+        let maxCurveH = -Infinity, minCurveH = Infinity, maxGradePct = 0;
+
         for (let i = 0; i <= samples; i++) {
             const norm = i / samples;
-            const x = 20 + norm * (w - 40);
-            const height = evaluateRoadHeight(norm, this.settings, profileLength).height;
-            const y = baseY - (height / 10) * (baseY - 14);
-
-            if (i === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
+            const res = evaluateRoadHeight(norm, this.settings, profileLength);
+            const grade = profileLength > 0.1 ? Math.abs(res.slope / profileLength) : 0;
+            if (res.height > maxCurveH) maxCurveH = res.height;
+            if (res.height < minCurveH) minCurveH = res.height;
+            if (grade * 100 > maxGradePct) maxGradePct = grade * 100;
+            curvePts.push({
+                x: xForNorm(norm),
+                y: yForHeight(res.height),
+                height: res.height,
+                grade
+            });
         }
+
+        if (this.profileStatsSpan) {
+            this.profileStatsSpan.textContent = `Máx: ${maxCurveH >= 0 ? "+" : ""}${maxCurveH.toFixed(1)}m · Mín: ${minCurveH >= 0 ? "+" : ""}${minCurveH.toFixed(1)}m · Pendiente: ${maxGradePct.toFixed(1)}% · Doble clic para añadir punto`;
+        }
+
+        // Translucent fill between curve and 0m baseline
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(curvePts[0].x, baseY);
+        for (const p of curvePts) ctx.lineTo(p.x, p.y);
+        ctx.lineTo(curvePts[curvePts.length - 1].x, baseY);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(74, 222, 128, 0.10)";
+        ctx.fill();
+        ctx.restore();
+
+        // Color-coded grade elevation curve (green -> amber -> red)
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = "round";
+        for (let i = 0; i < curvePts.length - 1; i++) {
+            const a = curvePts[i], b = curvePts[i + 1];
+            const g = Math.max(a.grade, b.grade);
+            ctx.strokeStyle = g >= 0.15 ? "#f87171" : (g >= 0.06 ? "#fb923c" : "#4ade80");
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.stroke();
+        }
+
+        // Movable Video-Editor Playhead Scrubber Line & Blue Curve Marker
+        const px = xForNorm(this.playheadNorm);
+        const pEval = evaluateRoadHeight(this.playheadNorm, this.settings, profileLength);
+        const py = yForHeight(pEval.height);
+        const pGrade = profileLength > 0.1 ? (pEval.slope / profileLength) * 100 : 0;
+
+        ctx.save();
+        ctx.strokeStyle = "rgba(96, 165, 250, 0.78)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(px, 2);
+        ctx.lineTo(px, bottomAxisY);
         ctx.stroke();
 
-        // Keypoint Circles
+        // Top Scrubber Cap Handle
+        ctx.fillStyle = "#3b82f6";
+        ctx.beginPath();
+        ctx.moveTo(px - 6, 2);
+        ctx.lineTo(px + 6, 2);
+        ctx.lineTo(px + 6, 8);
+        ctx.lineTo(px, 13);
+        ctx.lineTo(px - 6, 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Editable Keypoint Circles
+        const totalLen = calculateTrackLength(this.settings.points, this.settings.closed);
         keypoints.forEach((kp, idx) => {
-            const x = 20 + kp.distanceNorm * (w - 40);
-            const y = baseY - (kp.height / 10) * (baseY - 14);
+            const x = xForNorm(kp.distanceNorm);
+            const y = yForHeight(kp.height);
+            const isSelected = idx === this.draggedHeightPointIndex || idx === this.selectedHeightPointIndex;
 
             ctx.beginPath();
-            ctx.arc(x, y, 5, 0, Math.PI * 2);
-            ctx.fillStyle = idx === this.draggedHeightPointIndex ? "#ffffff" : "#cccccc";
+            ctx.arc(x, y, isSelected ? 6 : 4.5, 0, Math.PI * 2);
+            ctx.fillStyle = isSelected ? "#f59e0b" : "#e2e8f0";
             ctx.fill();
-            ctx.strokeStyle = "rgba(0, 0, 0, 0.7)";
-            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = isSelected ? "#ffffff" : "rgba(0, 0, 0, 0.85)";
+            ctx.lineWidth = 1.6;
             ctx.stroke();
 
-            const totalLen = calculateTrackLength(this.settings.points, this.settings.closed);
             const distMeters = Math.round(kp.distanceNorm * totalLen);
             const label = distMeters >= 1000 ? `${(distMeters / 1000).toFixed(1)}km` : `${distMeters}m`;
-            ctx.fillStyle = "#888";
+            ctx.fillStyle = isSelected ? "#fbbf24" : "#778190";
             ctx.font = "9px sans-serif";
             ctx.textAlign = "center";
-            ctx.fillText(label, x, baseY + 12);
+            ctx.fillText(label, x, bottomAxisY + 12);
         });
 
+        // Blue Dot for Playhead on the Curve
+        ctx.save();
+        ctx.fillStyle = "#3b82f6";
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Live floating readout next to the vertical scrubber line
+        const pDistM = Math.round(this.playheadNorm * totalLen);
+        const pDistStr = pDistM >= 1000 ? `${(pDistM / 1000).toFixed(2)} km` : `${pDistM} m`;
+        const hudStr = `${pDistStr} · ${pEval.height >= 0 ? "+" : ""}${pEval.height.toFixed(1)} m · ${pGrade >= 0 ? "+" : ""}${pGrade.toFixed(1)}%`;
+        ctx.font = "bold 10px sans-serif";
+        const hudW = ctx.measureText(hudStr).width;
+        const flipLeft = px + hudW + 14 > w - padRight;
+        const hudX = flipLeft ? px - hudW - 8 : px + 7;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.86)";
+        ctx.fillRect(hudX - 3, 4, hudW + 6, 15);
+        ctx.fillStyle = "#93c5fd";
+        ctx.textAlign = "left";
+        ctx.fillText(hudStr, hudX, 15);
+        ctx.restore();
+
         ctx.textAlign = "start";
+        this.updateProfileToolbarReadout();
     }
 
     // ── Mouse & Touch Event Listeners ────────────────────────────────────────
@@ -2435,45 +2883,136 @@ export class RoadTrackEditor {
         this.profileCanvas.addEventListener("pointerdown", (e) => {
             const rect = this.profileCanvas.getBoundingClientRect();
             const mouseX = e.clientX - rect.left;
-            const w = this.profileCanvas.width;
-            const baseY = this.profileCanvas.height - 18;
+            const mouseY = e.clientY - rect.top;
+            const metrics = this.getProfileMetrics(false);
 
+            // Right-click on an interior keypoint deletes it cleanly
+            if (e.button === 2) {
+                for (let idx = 1; idx < this.settings.heightPoints.length - 1; idx++) {
+                    const kp = this.settings.heightPoints[idx];
+                    const x = metrics.xForNorm(kp.distanceNorm);
+                    const y = metrics.yForHeight(kp.height);
+                    if (Math.hypot(mouseX - x, mouseY - y) < 12) {
+                        this.selectedHeightPointIndex = idx;
+                        this.deleteSelectedHeightPoint();
+                        return;
+                    }
+                }
+                return;
+            }
+
+            // 1. Check existing elevation keypoints first
+            let hitIdx = -1;
+            let bestHitDist = 13;
             this.settings.heightPoints.forEach((kp, idx) => {
-                const x = 20 + kp.distanceNorm * (w - 40);
-                const y = baseY - (kp.height / 10) * (baseY - 14);
-                if (Math.hypot(mouseX - x, e.clientY - rect.top - y) < 14) {
-                    this.draggedHeightPointIndex = idx;
+                const x = metrics.xForNorm(kp.distanceNorm);
+                const y = metrics.yForHeight(kp.height);
+                const d = Math.hypot(mouseX - x, mouseY - y);
+                if (d < bestHitDist) {
+                    bestHitDist = d;
+                    hitIdx = idx;
                 }
             });
+
+            if (hitIdx >= 0) {
+                this.draggedHeightPointIndex = hitIdx;
+                this.selectedHeightPointIndex = hitIdx;
+                this.playheadNorm = this.settings.heightPoints[hitIdx].distanceNorm;
+                this.activeDragRange = { min: this.profileRangeMin, max: this.profileRangeMax };
+                this.drawProfile();
+                this.draw2D();
+                return;
+            }
+
+            // 2. Otherwise scrub the movable video-editor playhead along the road
+            this.isScrubbingProfile = true;
+            this.playheadNorm = metrics.normForX(mouseX);
+            const nearIdx = this.findHeightPointNear(this.playheadNorm, 0.012);
+            this.selectedHeightPointIndex = nearIdx;
+            this.drawProfile();
+            this.draw2D();
+        });
+
+        this.profileCanvas.addEventListener("dblclick", (e) => {
+            const rect = this.profileCanvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+            const metrics = this.getProfileMetrics(false);
+            this.playheadNorm = metrics.normForX(mouseX);
+            const rawH = metrics.heightForY(mouseY);
+            const hVal = Math.max(-80, Math.min(120, Math.round(rawH * 10) / 10));
+            this.setOrCreateHeightAtPlayhead(hVal);
+        });
+
+        this.profileCanvas.addEventListener("contextmenu", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
         });
 
         window.addEventListener("pointermove", (e) => {
+            if (this.isScrubbingProfile) {
+                const rect = this.profileCanvas.getBoundingClientRect();
+                const mouseX = e.clientX - rect.left;
+                const metrics = this.getProfileMetrics(false);
+                this.playheadNorm = metrics.normForX(mouseX);
+                this.selectedHeightPointIndex = this.findHeightPointNear(this.playheadNorm, 0.012);
+                this.drawProfile();
+                this.draw2D();
+                return;
+            }
+
             if (this.draggedHeightPointIndex >= 0) {
                 const rect = this.profileCanvas.getBoundingClientRect();
+                const mouseX = e.clientX - rect.left;
                 const mouseY = e.clientY - rect.top;
-                const baseY = this.profileCanvas.height - 18;
-                const normHeight = Math.max(0, Math.min(10, ((baseY - mouseY) / (baseY - 14)) * 10));
-                const roundedHeight = Math.round(normHeight * 10) / 10;
-                this.settings.heightPoints[this.draggedHeightPointIndex].height = roundedHeight;
+                const metrics = this.getProfileMetrics(false);
+                const rawHeight = Math.max(-80, Math.min(120, metrics.heightForY(mouseY)));
+                const roundedHeight = Math.round(rawHeight * 10) / 10;
+
+                const keypoints = this.settings.heightPoints;
+                const idx = this.draggedHeightPointIndex;
+                if (!keypoints[idx]) return;
+                keypoints[idx].height = roundedHeight;
+
+                // Allow moving interior keypoints horizontally along the track between adjacent nodes
+                if (idx > 0 && idx < keypoints.length - 1) {
+                    const prevNorm = keypoints[idx - 1].distanceNorm;
+                    const nextNorm = keypoints[idx + 1].distanceNorm;
+                    const minNorm = prevNorm + 0.015;
+                    const maxNorm = nextNorm - 0.015;
+                    if (maxNorm > minNorm) {
+                        const targetNorm = Math.max(minNorm, Math.min(maxNorm, metrics.normForX(mouseX)));
+                        keypoints[idx].distanceNorm = Math.round(targetNorm * 1000) / 1000;
+                    }
+                    this.playheadNorm = keypoints[idx].distanceNorm;
+                } else {
+                    this.playheadNorm = keypoints[idx].distanceNorm;
+                }
 
                 // On closed circuits, keep start and end heights in sync
                 if (this.settings.closed) {
-                    if (this.draggedHeightPointIndex === 0) {
-                        this.settings.heightPoints[this.settings.heightPoints.length - 1].height = roundedHeight;
-                    } else if (this.draggedHeightPointIndex === this.settings.heightPoints.length - 1) {
-                        this.settings.heightPoints[0].height = roundedHeight;
+                    if (idx === 0) {
+                        keypoints[keypoints.length - 1].height = roundedHeight;
+                    } else if (idx === keypoints.length - 1) {
+                        keypoints[0].height = roundedHeight;
                     }
                 }
 
                 this.syncToRoadObject();
                 this.drawProfile();
+                this.draw2D();
             }
         });
 
         window.addEventListener("pointerup", () => {
+            if (this.isScrubbingProfile) {
+                this.isScrubbingProfile = false;
+            }
             if (this.draggedHeightPointIndex >= 0) {
                 this.draggedHeightPointIndex = -1;
+                this.activeDragRange = null;
                 this.pushHistory();
+                this.drawProfile();
             }
         });
     }
@@ -2635,6 +3174,7 @@ export class RoadTrackEditor {
         if (this.historyIndex > 0) {
             this.historyIndex--;
             this.settings = JSON.parse(this.history[this.historyIndex]);
+            this.selectedHeightPointIndex = -1;
             this.syncToRoadObject();
             this.draw2D();
             this.drawProfile();
@@ -2645,6 +3185,7 @@ export class RoadTrackEditor {
         if (this.historyIndex < this.history.length - 1) {
             this.historyIndex++;
             this.settings = JSON.parse(this.history[this.historyIndex]);
+            this.selectedHeightPointIndex = -1;
             this.syncToRoadObject();
             this.draw2D();
             this.drawProfile();

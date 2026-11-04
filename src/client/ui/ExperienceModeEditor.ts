@@ -1133,6 +1133,9 @@ export class ExperienceModeEditor {
 				{ v: "spectate", t: "Acción: Observar (Espectador)" },
 				{ v: "restart", t: "Acción: Reiniciar Partida" },
 				{ v: "lobby", t: "Acción: Volver al Lobby" },
+				{ v: "spectate_killer", t: "Acción: Observar al Asesino" },
+				{ v: "switch_loadout", t: "Acción: Cambiar Equipamiento (señal)" },
+				{ v: "report", t: "Acción: Reportar (señal)" },
 			];
 			actions.forEach((act) => {
 				const opt = document.createElement("option");

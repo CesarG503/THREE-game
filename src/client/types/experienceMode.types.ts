@@ -2,6 +2,17 @@
  * Experience Mode and Death/Respawn System Types
  */
 
+import {
+	DEATH_EXPERIENCE_VERSION,
+	DEFAULT_DEATH_WORLD,
+	normalizeDeathAction,
+	normalizeDeathExperience,
+	type DeathBasicStat,
+	type DeathExperience,
+	type DeathExperienceTone,
+	type DeathPhase,
+} from "./deathExperience.types";
+
 export type DeathCause = "damage" | "fall" | "logic" | "vehicle" | "custom";
 
 export type RespawnPolicy = "start" | "checkpoint" | "spectator" | "none";
@@ -38,7 +49,21 @@ export interface RespawnProtectionConfig {
 	cancelOnAttack?: boolean;
 }
 
-export type DeathActionButtonType = "respawn" | "spectate" | "restart" | "lobby";
+export type DeathActionButtonType =
+	| "respawn"
+	| "spectate"
+	| "restart"
+	| "lobby"
+	/** Spectate the verified killer when they are still in the match; otherwise normal spectate. */
+	| "spectate_killer"
+	/** Emits the "death_switch_loadout" logic signal; the map decides what it does. */
+	| "switch_loadout"
+	/** Placeholder: emits "death_report". No report flow exists yet. */
+	| "report";
+
+export const DEATH_ACTION_TYPES: readonly DeathActionButtonType[] = [
+	"respawn", "spectate", "restart", "lobby", "spectate_killer", "switch_loadout", "report",
+];
 
 export interface DeathScreenActionButton {
 	id: string;
@@ -403,6 +428,8 @@ export interface DeathScreenConfig {
 	accessibility?: DeathScreenAccessibility;
 	elements?: DeathScreenElement[];
 	animations?: DeathScreenAnimationConfig;
+	/** v3 model (phases, tracks, world, actions). Derived from the fields above for older configs. */
+	experience?: DeathExperience;
 }
 
 export interface ExperienceModeProfile {
@@ -448,6 +475,11 @@ export interface DeathContext {
 	distance?: number;
 	/** True when the killer/assist/damage fields come from a server-verified playerKilled event. */
 	verified?: boolean;
+	/** Display fields for {victim_name}, {killer_clan}, {match_time}, {role} tokens. */
+	victimName?: string;
+	killerClan?: string;
+	matchTime?: string;
+	playerRole?: string;
 	position?: { x: number; y: number; z: number };
 	checkpoint?: { x: number; y: number; z: number };
 	/** Supplied by the game/server when earned; the death screen never grants rewards. */
@@ -470,6 +502,8 @@ export interface DeathState {
 	remainingRespawns: number;
 	activeMode: ExperienceModeProfile;
 	context?: DeathContext;
+	/** Role of the local player, used by element role conditions. */
+	playerRoleId?: string;
 }
 
 /**
@@ -1319,6 +1353,33 @@ export function createDefaultDeathScreenElements(
 /**
  * Validates and clamps visual elements into normalized ranges (0-100%).
  */
+const DEATH_SCREEN_ANIMATION_TYPES: readonly DeathScreenAnimationType[] = [
+	"none", "fade", "slide_up", "slide_down", "slide_left", "slide_right", "scale_up", "blur_in", "pop", "rotate_in", "fade_out",
+];
+const DEATH_SCREEN_EASINGS: readonly DeathScreenEasing[] = [
+	"linear", "easeInQuad", "easeOutQuad", "easeInOutQuad", "easeOutCubic", "easeOutBack", "easeOutElastic", "cubicBezier",
+];
+const KEYFRAME_NUMERIC_FIELDS = ["opacity", "x", "y", "scale", "rotation"] as const;
+const KEYFRAME_PROPERTY_RE = /^[a-zA-Z][a-zA-Z0-9_.]{0,47}$/;
+
+/** Keeps only the declared keyframe fields, with finite numbers and bounded strings. */
+export function normalizeDeathScreenKeyframes(raw: unknown[]): DeathScreenKeyframe[] {
+	const finite = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+	return raw.slice(0, 128).flatMap((k: any) => {
+		if (!k || typeof k !== "object" || !finite(k.time)) return [];
+		const out: DeathScreenKeyframe = { time: Math.max(0, Math.min(60_000, k.time)) };
+		if (typeof k.property === "string" && KEYFRAME_PROPERTY_RE.test(k.property)) out.property = k.property;
+		if (finite(k.value)) out.value = k.value;
+		else if (typeof k.value === "string") out.value = k.value.slice(0, 64);
+		if (typeof k.easing === "string" && k.easing.length <= 48) out.easing = k.easing;
+		if (Array.isArray(k.bezierCurve) && k.bezierCurve.length === 4 && k.bezierCurve.every(finite)) {
+			out.bezierCurve = [k.bezierCurve[0], k.bezierCurve[1], k.bezierCurve[2], k.bezierCurve[3]];
+		}
+		for (const field of KEYFRAME_NUMERIC_FIELDS) if (finite(k[field])) out[field] = k[field];
+		return [out];
+	});
+}
+
 export function normalizeDeathScreenElements(rawElements: any[]): DeathScreenElement[] {
 	if (!Array.isArray(rawElements)) return [];
 	const allowedTypes: DeathScreenElementType[] = [
@@ -1348,28 +1409,33 @@ export function normalizeDeathScreenElements(rawElements: any[]): DeathScreenEle
 			const name = typeof e.name === "string" ? e.name : `Elemento ${idx + 1}`;
 			const x = typeof e.x === "number" ? Math.max(0, Math.min(100, e.x)) : 50;
 			const y = typeof e.y === "number" ? Math.max(0, Math.min(100, e.y)) : 50;
-			const width = typeof e.width === "number" ? Math.max(1, Math.min(100, e.width)) : 40;
-			const height = typeof e.height === "number" ? Math.max(1, Math.min(100, e.height)) : 10;
+			// 0.1% minimum: default dividers and lines are thinner than 1%.
+			const width = typeof e.width === "number" ? Math.max(0.1, Math.min(100, e.width)) : 40;
+			const height = typeof e.height === "number" ? Math.max(0.1, Math.min(100, e.height)) : 10;
 			const anchor: DeathScreenAnchor = [
 				"top-left", "top-center", "top-right",
 				"center-left", "center", "center-right",
 				"bottom-left", "bottom-center", "bottom-right",
 			].includes(e.anchor) ? e.anchor : "center";
 
-			const action: DeathActionButtonType = ["respawn", "spectate", "restart", "lobby"].includes(e.action)
+			const action: DeathActionButtonType = DEATH_ACTION_TYPES.includes(e.action)
 				? e.action
 				: "respawn";
 
 			const animation = e.animation && typeof e.animation === "object"
 				? {
-						type: (["none", "fade", "slide_up", "slide_down", "slide_left", "slide_right", "scale_up", "blur_in", "pop", "rotate_in"].includes(e.animation.type)
+						type: (DEATH_SCREEN_ANIMATION_TYPES.includes(e.animation.type)
 							? e.animation.type
 							: "slide_up") as DeathScreenAnimationType,
 						duration: typeof e.animation.duration === "number" ? Math.max(0, e.animation.duration) : undefined,
 						delay: typeof e.animation.delay === "number" ? Math.max(0, e.animation.delay) : undefined,
-						easing: (["linear", "easeInQuad", "easeOutQuad", "easeInOutQuad", "easeOutCubic", "easeOutBack", "easeOutElastic"].includes(e.animation.easing)
+						...(typeof e.animation.intensity === "number" && Number.isFinite(e.animation.intensity)
+							? { intensity: Math.max(0, Math.min(1.5, e.animation.intensity)) }
+							: {}),
+						easing: (DEATH_SCREEN_EASINGS.includes(e.animation.easing)
 							? e.animation.easing
 							: undefined) as DeathScreenEasing,
+						...(Array.isArray(e.animation.keyframes) ? { keyframes: normalizeDeathScreenKeyframes(e.animation.keyframes) } : {}),
 					}
 				: undefined;
 
@@ -1399,7 +1465,7 @@ export function normalizeDeathScreenElements(rawElements: any[]): DeathScreenEle
 				locked: Boolean(e.locked),
 				groupId: typeof e.groupId === "string" ? e.groupId : undefined,
 				childrenIds: Array.isArray(e.childrenIds) ? e.childrenIds : undefined,
-				keyframes: Array.isArray(e.keyframes) ? e.keyframes : undefined,
+				keyframes: Array.isArray(e.keyframes) ? normalizeDeathScreenKeyframes(e.keyframes) : undefined,
 				sfx: e.sfx && typeof e.sfx === "object" ? { ...e.sfx } : undefined,
 				conditions: e.conditions && typeof e.conditions === "object" ? { ...e.conditions } : undefined,
 				causeOverrides: e.causeOverrides && typeof e.causeOverrides === "object" ? { ...e.causeOverrides } : undefined,
@@ -1616,7 +1682,7 @@ export function migrateDeathScreenConfig(rawScreen: any, mode?: Partial<Experien
 		? rawScreen.buttons.map((b: any, idx: number) => ({
 				id: typeof b.id === "string" ? b.id : `btn_${idx}`,
 				label: typeof b.label === "string" ? b.label : "Aceptar",
-				action: (["respawn", "spectate", "restart", "lobby"].includes(b.action) ? b.action : "respawn") as DeathActionButtonType,
+				action: (DEATH_ACTION_TYPES.includes(b.action) ? b.action : "respawn") as DeathActionButtonType,
 				isPrimary: Boolean(b.isPrimary),
 			}))
 		: [
@@ -1624,11 +1690,12 @@ export function migrateDeathScreenConfig(rawScreen: any, mode?: Partial<Experien
 			];
 
 	let elements: DeathScreenElement[] = [];
-	if (Array.isArray(rawScreen?.elements) && (rawScreen?.version === 2 || rawScreen.elements.length > 0)) {
+	if (Array.isArray(rawScreen?.elements) && (rawScreen?.version >= 2 || rawScreen.elements.length > 0)) {
 		elements = normalizeDeathScreenElements(rawScreen.elements);
 	} else {
 		// Generate equivalent starter elements from legacy attributes
-		elements = createDefaultDeathScreenElements(defaultTemplate, accentColor, backgroundColor, title, message);
+		// Normalized now so the first load matches every later save/load.
+		elements = normalizeDeathScreenElements(createDefaultDeathScreenElements(defaultTemplate, accentColor, backgroundColor, title, message));
 
 		// Synchronize action buttons from legacy buttons array
 		const existingButtonElems = elements.filter((e) => e.type === "action_button");
@@ -1655,8 +1722,8 @@ export function migrateDeathScreenConfig(rawScreen: any, mode?: Partial<Experien
 	];
 	const templateId = allowedTemplates.includes(rawScreen?.templateId) ? rawScreen.templateId as DeathScreenTemplateId : undefined;
 
-	return {
-		version: 2,
+	const screen: DeathScreenConfig = {
+		version: DEATH_EXPERIENCE_VERSION,
 		...(templateId ? { templateId } : {}),
 		enabled: rawScreen?.enabled !== false,
 		title,
@@ -1723,12 +1790,116 @@ export function migrateDeathScreenConfig(rawScreen: any, mode?: Partial<Experien
 			})) : [],
 		},
 	};
+	const derived = deriveDeathExperience(screen, mode);
+	screen.experience = normalizeDeathExperience(rawScreen?.experience, derived) ?? derived;
+	return screen;
+}
+
+const TONE_BY_PRESET: Partial<Record<DeathScreenAnimationPreset, DeathExperienceTone>> = {
+	dramatic: "dramatic",
+	cinematic: "dramatic",
+	arcade: "playful",
+	tactical: "tactical",
+};
+
+/**
+ * v2 → v3: builds the phase model from the legacy fields so old maps keep
+ * working. Pure and idempotent; the legacy fields stay untouched (the current
+ * DeathScreen still reads them until the v3 player replaces it).
+ *  - freeze / slow motion → `world` and a short "impact" phase
+ *  - respawn delay → "recap" phase that advances by time, or by the respawn button
+ *  - buttons → actions
+ */
+export function deriveDeathExperience(screen: DeathScreenConfig, mode?: Partial<ExperienceModeProfile>): DeathExperience {
+	const t = screen.transitions || {};
+	const freezeMs = Math.round(Math.max(0, Math.min(5, t.freezeDuration ?? 0)) * 1000);
+	const world = {
+		...DEFAULT_DEATH_WORLD,
+		timeScale: t.slowMotion ? 0.35 : 1,
+		desaturate: Math.max(0, Math.min(1, (screen.background?.desaturation ?? 0) / 100)),
+		freezeMs,
+	};
+
+	const phases: DeathPhase[] = [];
+	if (freezeMs > 0 || t.slowMotion) {
+		const introMs = Math.round(Math.max(0, t.duration ?? 0.25) * 1000);
+		phases.push({ id: "impact", name: "Impacto", advance: { kind: "time", durationMs: Math.max(freezeMs, introMs) }, tracks: [] });
+	}
+	phases.push({
+		id: "recap",
+		name: "Resumen",
+		advance: mode?.respawnDelayBehavior === "button"
+			? { kind: "input", action: "respawn" }
+			: { kind: "time", durationMs: "respawn_delay" },
+		tracks: [],
+	});
+
+	const elements = screen.elements || [];
+	const stats = new Set<DeathBasicStat>();
+	if (screen.rewards?.enabled) {
+		for (const row of screen.rewards.rows || []) {
+			if (row.visible !== false && row.type === "stat" && row.dataKey) stats.add(row.dataKey);
+		}
+	}
+
+	return {
+		version: DEATH_EXPERIENCE_VERSION,
+		basic: {
+			...(screen.templateId ? { recipeId: screen.templateId } : {}),
+			tone: TONE_BY_PRESET[screen.animations?.preset ?? "subtle"] ?? "neutral",
+			palette: { accent: screen.accentColor, background: screen.backgroundColor },
+			title: screen.title,
+			message: screen.message,
+			showKiller: elements.length === 0 || elements.some((e) => e.type === "killer_info" && e.visible !== false),
+			stats: [...stats],
+		},
+		phases,
+		world,
+		actions: screen.buttons
+			.map((b, i) => normalizeDeathAction(b, i))
+			.filter((a): a is NonNullable<typeof a> => a !== null),
+	};
+}
+
+/**
+ * Converts a legacy entry animation preset into keyframes on one timeline
+ * (opacity / x / y in % / scale / rotation). Used by the v3 HUD runtime so
+ * presets and hand-made keyframes share a single animation model.
+ */
+export function entryAnimationToKeyframes(
+	animation: DeathScreenElementAnimation | undefined,
+	defaults: { duration: number; easing?: DeathScreenEasing } = { duration: 350 },
+): DeathScreenKeyframe[] {
+	const type = animation?.type ?? "none";
+	if (type === "none") return [];
+	const delay = Math.max(0, animation?.delay ?? 0);
+	const duration = Math.max(1, animation?.duration ?? defaults.duration);
+	const easing = animation?.easing ?? defaults.easing ?? "easeOutCubic";
+	const k = Math.max(0, Math.min(1.5, animation?.intensity ?? 1));
+	const end = delay + duration;
+	const pair = (from: Partial<DeathScreenKeyframe>, to: Partial<DeathScreenKeyframe>): DeathScreenKeyframe[] => [
+		{ time: delay, easing: "linear", ...from },
+		{ time: end, easing, ...to },
+	];
+
+	switch (type) {
+		case "fade": case "blur_in": return pair({ opacity: 0 }, { opacity: 1 });
+		case "fade_out": return pair({ opacity: 1 }, { opacity: 0 });
+		case "slide_up": return pair({ opacity: 0, y: 4 * k }, { opacity: 1, y: 0 });
+		case "slide_down": return pair({ opacity: 0, y: -4 * k }, { opacity: 1, y: 0 });
+		case "slide_left": return pair({ opacity: 0, x: 4 * k }, { opacity: 1, x: 0 });
+		case "slide_right": return pair({ opacity: 0, x: -4 * k }, { opacity: 1, x: 0 });
+		case "scale_up": return pair({ opacity: 0, scale: 1 - 0.2 * k }, { opacity: 1, scale: 1 });
+		case "pop": return pair({ opacity: 0, scale: 1 - 0.4 * k }, { opacity: 1, scale: 1 });
+		case "rotate_in": return pair({ opacity: 0, rotation: -12 * k }, { opacity: 1, rotation: 0 });
+	}
+	return [];
 }
 
 /**
  * Evaluates dynamic tokens in templates such as {killer_name}, {cause}, {remaining_lives}, {countdown}.
  */
-export function evaluateDynamicTokens(template: string, state?: DeathState | any, fallback = ""): string {
+export function evaluateDynamicTokens(template: string, state?: Partial<DeathState>, fallback = ""): string {
 	if (!template || typeof template !== "string") return fallback;
 	const causeLabels: Record<string, string> = {
 		damage: "Daño de combate",
@@ -1759,16 +1930,16 @@ export function evaluateDynamicTokens(template: string, state?: DeathState | any
 	const distance = state?.context?.distance ?? "";
 	const placement = state?.context?.placement ?? "";
 	const timeAlive = state?.context?.timeAlive ?? "";
-	const role = state?.context?.playerRole || (state as any)?.playerRoleId || "";
+	const role = state?.context?.playerRole || state?.playerRoleId || "";
 	const gameMode = state?.activeMode?.name || "VIPER.IO";
 	const score = state?.context?.score ?? "";
 
-	const victimName = state?.context?.victimName || (state as any)?.victimName || "Jugador";
-	const killerClan = state?.context?.killerClan || (state as any)?.killerClan || "VIPER";
-	const headshot = (state?.context?.isHeadshot ?? (state as any)?.isHeadshot) ? "SÍ" : "NO";
-	const killCount = (state?.context?.killCount ?? (state as any)?.killCount) !== undefined ? String(state?.context?.killCount ?? (state as any)?.killCount) : "";
-	const matchTime = state?.context?.matchTime || (state as any)?.matchTime || "";
-	const xpGained = (state?.context?.xpGained ?? (state as any)?.xpGained) !== undefined ? String(state?.context?.xpGained ?? (state as any)?.xpGained) : "";
+	const victimName = state?.context?.victimName || "Jugador";
+	const killerClan = state?.context?.killerClan || "VIPER";
+	const headshot = state?.context?.isHeadshot ? "SÍ" : "NO";
+	const killCount = state?.context?.killCount !== undefined ? String(state.context.killCount) : "";
+	const matchTime = state?.context?.matchTime || "";
+	const xpGained = state?.context?.xpGained !== undefined ? String(state.context.xpGained) : "";
 
 	text = text.replace(/\{killer_name\}/g, killerName);
 	text = text.replace(/\{killer_weapon\}/g, killerWeapon);

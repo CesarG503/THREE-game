@@ -17,7 +17,7 @@ export const VERIFIED_KILL_WAIT_MS = 350;
 
 /** Fields that may only come from a server-verified playerKilled event. */
 const VERIFIED_ONLY_FIELDS: Array<keyof DeathContext> = [
-	"killerName", "killerWeapon", "killerId", "weaponId", "assistIds", "assistNames", "isHeadshot", "distance", "damageTaken", "verified",
+	"killerName", "killerWeapon", "killerId", "killerClan", "weaponId", "assistIds", "assistNames", "isHeadshot", "distance", "damageTaken", "verified",
 ];
 
 export class DeathManager {
@@ -208,12 +208,7 @@ export class DeathManager {
 			context,
 		});
 
-		// Avoid double emission of player_death signal
-		if (typeof this.game.emitSignal === "function") {
-			this.game.emitSignal("player_death");
-		} else if (this.game.constructionMenu?.logicSystem?.emitSignal) {
-			this.game.constructionMenu.logicSystem.emitSignal("player_death");
-		}
+		this.emitLogicSignal("player_death");
 
 		this.clearTimer();
 
@@ -329,6 +324,15 @@ export class DeathManager {
 		}
 	}
 
+	/** Sends a signal to the map logic once (game.emitSignal already forwards to the logic system). */
+	private emitLogicSignal(signal: string) {
+		if (typeof this.game?.emitSignal === "function") {
+			this.game.emitSignal(signal);
+		} else if (this.game?.constructionMenu?.logicSystem?.emitSignal) {
+			this.game.constructionMenu.logicSystem.emitSignal(signal);
+		}
+	}
+
 	/**
 	 * Returns true if the player is allowed to respawn right now, based on mode settings and countdown.
 	 */
@@ -367,6 +371,21 @@ export class DeathManager {
 				const mode = this.getActiveMode();
 				this.remainingLives = mode.respawns;
 				this.executeRespawn({ forceStart: true });
+				break;
+			case "spectate_killer": {
+				this.clearTimer();
+				const killerId = this.lastDeathState?.context?.verified ? this.lastDeathState.context.killerId : undefined;
+				this.enterSpectator();
+				if (killerId && this.isSpectator && this.getAvailableSpectatorPeers(this.spectatorMode || this.getActiveMode()).some((p: any) => p.playerId === killerId)) {
+					this.spectatorTargetId = killerId;
+				}
+				this.deathScreen.hide();
+				break;
+			}
+			case "switch_loadout":
+			case "report":
+				// The map's logic decides what these do; the death screen stays open.
+				this.emitLogicSignal(action === "switch_loadout" ? "death_switch_loadout" : "death_report");
 				break;
 			case "lobby":
 				this.clearTimer();

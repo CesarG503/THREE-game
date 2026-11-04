@@ -1056,7 +1056,7 @@ test("23. Migración de pantallas antiguas v1 a diseño visual v2 con elementos 
 	};
 
 	const migrated = migrateDeathScreenConfig(legacyScreen, { id: "mode_survival" });
-	assert.equal(migrated.version, 2, "Debe versionar el esquema a v2");
+	assert.equal(migrated.version, 3, "Debe versionar el esquema a v3 (DeathExperience)");
 	assert.equal(migrated.title, "¡HAS CAÍDO!");
 	assert.equal(migrated.accentColor, "#ff0055");
 	assert.ok(Array.isArray(migrated.elements), "Debe generar la lista de elementos");
@@ -1107,7 +1107,7 @@ test("24. Normalización defensiva de elementos, anclajes y sanitización de URL
 	assert.equal(normalized[0].x, 0, "Acota X mínimo a 0%");
 	assert.equal(normalized[0].y, 100, "Acota Y máximo a 100%");
 	assert.equal(normalized[0].width, 100, "Acota ancho máximo a 100%");
-	assert.equal(normalized[0].height, 1, "Acota alto mínimo a 1%");
+	assert.equal(normalized[0].height, 0.1, "Acota alto mínimo a 0.1% (divisores finos)");
 	assert.equal(normalized[0].anchor, "center", "Anclaje inválido cae a 'center'");
 	assert.equal(normalized[0].action, "respawn", "Acción inválida cae a 'respawn'");
 });
@@ -2217,7 +2217,7 @@ test("55. Retrocompatibilidad: configuraciones antiguas v1 sin background ni ele
 	};
 
 	const migrated = migrateDeathScreenConfig(legacyScreen);
-	assert.equal(migrated.version, 2);
+	assert.equal(migrated.version, 3);
 	assert.equal(migrated.title, "PANTALLA ANTIGUA");
 	assert.equal(migrated.background.type, "image");
 	assert.equal(migrated.background.imageUrl, "assets/legacy_bg.png");

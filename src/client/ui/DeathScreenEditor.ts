@@ -4846,13 +4846,16 @@ export class DeathScreenEditor {
 			if (!rawContent && elem.type === "title") rawContent = this.screen.title || "HAS MUERTO";
 			if (!rawContent && elem.type === "subtitle") rawContent = this.screen.subtitle || "Volviendo al punto de inicio...";
 			node.textContent = evaluateDynamicTokens(rawContent, {
-				killerName: "Fantasma_99",
-				killerWeapon: "Cañón Riel MK-II",
-				killerClan: "APEX",
-				cause: "Daño letal",
-				countdown: "0.0",
-				headshot: "SÍ",
+				cause: "damage",
+				respawnDelay: 0,
 				remainingRespawns: 0,
+				context: {
+					cause: "damage",
+					killerName: "Fantasma_99",
+					killerWeapon: "Cañón Riel MK-II",
+					killerClan: "APEX",
+					isHeadshot: true,
+				},
 			});
 
 			// Direct Element Interaction Events
@@ -5620,6 +5623,7 @@ export class DeathScreenEditor {
 			body.appendChild(this.createTextInput("Etiqueta", element.content || element.text || "Reaparecer", "Etiqueta", (content) => update(() => { element.content = content; })));
 			body.appendChild(this.createSelectInput("Acción", element.action || "respawn", [
 				{ label: "Reaparecer", value: "respawn" }, { label: "Observar", value: "spectate" }, { label: "Reiniciar", value: "restart" }, { label: "Salir al lobby", value: "lobby" },
+				{ label: "Observar al asesino", value: "spectate_killer" }, { label: "Cambiar equipamiento", value: "switch_loadout" }, { label: "Reportar", value: "report" },
 			], (action) => update(() => { element.action = action as any; })));
 			body.appendChild(this.createColorPickerInput("Color", element.style?.backgroundColor || this.screen.accentColor || "#00d2ff", (color) => update(() => { element.style = { ...element.style, backgroundColor: color }; })));
 			const sizeGrid = document.createElement("div");
@@ -6771,6 +6775,9 @@ export class DeathScreenEditor {
 				{ value: "spectate", label: "Modo Observador" },
 				{ value: "restart", label: "Reiniciar Partida" },
 				{ value: "lobby", label: "Salir al Lobby" },
+				{ value: "spectate_killer", label: "Observar al Asesino" },
+				{ value: "switch_loadout", label: "Cambiar Equipamiento (señal)" },
+				{ value: "report", label: "Reportar (señal)" },
 			];
 			btnBox.appendChild(this.createSelectInput("Acción al Pulsar", elem.action || "respawn", acts, (a) => {
 				elem.action = a as any;

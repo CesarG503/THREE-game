@@ -7,6 +7,7 @@ import {
     getDefaultRoadSettings,
     calculateTrackLength,
     createPresetShape,
+    evaluateHeightProfile,
 } from "./RoadTrackData";
 import { RoadTrackObject } from "./RoadTrackObject";
 import { listAssets, uploadAsset } from "../platform/api";
@@ -61,6 +62,8 @@ export class RoadTrackEditor {
     private profileCtx!: CanvasRenderingContext2D;
     private draggedHeightPointIndex: number = -1;
     private selectedHeightPointIndex: number = -1;
+    private draggedBridgeIndex: number = -1;
+    private selectedBridgeIndex: number = -1;
     private playheadNorm: number = 0.0;
     private isScrubbingProfile: boolean = false;
     private profileRangeMin: number = -15;
@@ -232,6 +235,8 @@ export class RoadTrackEditor {
         this.playheadNorm = 0.0;
         this.selectedHeightPointIndex = -1;
         this.draggedHeightPointIndex = -1;
+        this.selectedBridgeIndex = -1;
+        this.draggedBridgeIndex = -1;
         this.isScrubbingProfile = false;
         this.activeDragRange = null;
         this.showPathMessage("");
@@ -585,10 +590,12 @@ export class RoadTrackEditor {
                 this.pushHistory();
                 this.settings.points = createPresetShape(p.id);
                 this.settings.crossingOrderReversed = false;
+                this.settings.bridgeCustomHeights = [];
                 this.settings.closed = (p.id !== "s_curve" && p.id !== "straight");
                 this.selectedPointIndex = -1;
                 this.syncToRoadObject();
                 this.draw2D();
+                this.drawProfile();
             };
             shapesGrid.appendChild(btn);
         });
@@ -2019,6 +2026,8 @@ export class RoadTrackEditor {
         this.playheadNorm = 0.0;
         this.selectedHeightPointIndex = -1;
         this.draggedHeightPointIndex = -1;
+        this.selectedBridgeIndex = -1;
+        this.draggedBridgeIndex = -1;
         this.isScrubbingProfile = false;
         this.activeDragRange = null;
         this.showPathMessage("");
@@ -2622,6 +2631,14 @@ export class RoadTrackEditor {
     }
 
     public setOrCreateHeightAtPlayhead(heightMeters: number) {
+        const bridges = this.settings.autoBridges || [];
+        if (this.selectedBridgeIndex >= 0 && bridges[this.selectedBridgeIndex]
+            && Math.abs(this.playheadNorm - bridges[this.selectedBridgeIndex].upper) < 0.025) {
+            this.setBridgeArcHeight(this.selectedBridgeIndex, heightMeters);
+            this.drawProfile();
+            this.draw2D();
+            return;
+        }
         if (!this.settings.heightPoints || this.settings.heightPoints.length < 2) {
             this.settings.heightPoints = [
                 { distanceNorm: 0.0, height: 0 },
@@ -2698,6 +2715,95 @@ export class RoadTrackEditor {
         }
     }
 
+    private setBridgeArcHeight(bridgeIdx: number, targetTotalHeight: number) {
+        const bridges = this.settings.autoBridges || [];
+        const b = bridges[bridgeIdx];
+        if (!b) return;
+        const profileLength = this.settings.points.length > 1 ? createRoadCurve(this.settings).getLength() : 1;
+        const baseH = evaluateHeightProfile(b.upper, this.settings.heightPoints, this.settings.closed).height;
+        const lowH = evaluateRoadHeight(b.lower, this.settings, profileLength).height;
+        const clearance = 5 + this.settings.curbHeight + this.settings.width * Math.abs(Math.sin(this.settings.banking * Math.PI / 180)) + 0.5;
+        const minTotal = Math.max(baseH + clearance, lowH + clearance);
+        const clampedTotal = Math.max(minTotal, Math.min(120, targetTotalHeight));
+        const customH = Math.max(clearance, Math.round((clampedTotal - baseH) * 10) / 10);
+
+        if (!this.settings.bridgeCustomHeights) this.settings.bridgeCustomHeights = [];
+        this.settings.bridgeCustomHeights[bridgeIdx] = customH;
+        this.playheadNorm = b.upper;
+        this.selectedBridgeIndex = bridgeIdx;
+        if (this.syncToRoadObject() && this.draggedBridgeIndex < 0) {
+            this.pushHistory();
+        }
+    }
+
+    private isSampleUnderpass(norm: number, profileLength: number, worldPosY: number, otherTracks: any[]): boolean {
+        const isClosed = Boolean(this.settings.closed);
+        const bridges = this.settings.autoBridges || [];
+        for (const b of bridges) {
+            const halfSpan = Math.min(0.12, Math.max(b.plateau * 0.5, this.settings.width * 0.75) / Math.max(1, profileLength));
+            let d = Math.abs(norm - b.lower);
+            if (isClosed) d = Math.min(d, 1 - d);
+            if (d <= halfSpan) return true;
+        }
+        if (otherTracks.length > 0 && this.settings.points.length > 1) {
+            const curve = createRoadCurve(this.settings);
+            const pt = curve.getPointAt(isClosed ? ((norm % 1) + 1) % 1 : Math.max(0, Math.min(1, norm)));
+            const myWorldY = worldPosY + evaluateRoadHeight(norm, this.settings, profileLength).height - (this.settings.elevation ?? 0.18);
+            const myPos = this.currentRoad?.position || { x: 0, z: 0 };
+            const trackCenter = this.currentRoad?.userData?.trackCenter || { x: 0, z: 0 };
+            const wx = pt.x - trackCenter.x + myPos.x;
+            const wz = pt.z - trackCenter.z + myPos.z;
+            for (const ot of otherTracks) {
+                if (myWorldY < ot.minWorldY - 1.0 && Math.abs(wx - ot.cx) <= ot.rx && Math.abs(wz - ot.cz) <= ot.rz) {
+                    for (const op of ot.samples) {
+                        if (Math.hypot(wx - op.x, wz - op.z) <= ot.halfTotalW && op.y > myWorldY + 1.5) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private collectOtherTrackSamples() {
+        const list = (this.game?.editableMapObjects || []).filter(
+            (o: any) => o && o !== this.currentRoad && o.userData?.mapObjectType === "road_track" && o.roadSettings?.points?.length >= 2
+        );
+        return list.map((o: any) => {
+            const s = o.roadSettings as RoadTrackSettings;
+            const c = createRoadCurve(s);
+            const len = c.getLength();
+            const tc = o.userData?.trackCenter || { x: 0, y: s.elevation ?? 0.18, z: 0 };
+            const pos = o.position || { x: 0, y: s.elevation ?? 0.18, z: 0 };
+            const samples: { x: number; y: number; z: number }[] = [];
+            let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, minY = Infinity;
+            const n = Math.min(96, Math.max(24, Math.ceil(len / 8)));
+            for (let i = 0; i <= n; i++) {
+                const u = i / n;
+                const p = c.getPointAt(u);
+                const h = evaluateRoadHeight(u, s, len).height;
+                const wx = p.x - tc.x + pos.x;
+                const wy = pos.y + h - tc.y;
+                const wz = p.z - tc.z + pos.z;
+                if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
+                if (wz < minZ) minZ = wz; if (wz > maxZ) maxZ = wz;
+                if (wy < minY) minY = wy;
+                samples.push({ x: wx, y: wy, z: wz });
+            }
+            const halfTotalW = ((s.width || 12) + (this.settings.width || 12)) * 0.55;
+            return {
+                samples,
+                minWorldY: minY,
+                cx: (minX + maxX) * 0.5,
+                cz: (minZ + maxZ) * 0.5,
+                rx: (maxX - minX) * 0.5 + halfTotalW,
+                rz: (maxZ - minZ) * 0.5 + halfTotalW,
+                halfTotalW
+            };
+        });
+    }
+
     public drawProfile() {
         if (!this.profileCtx || !this.profileCanvas) return;
         const ctx = this.profileCtx;
@@ -2742,14 +2848,17 @@ export class RoadTrackEditor {
         }
 
         const profileLength = this.settings.points.length > 1 ? createRoadCurve(this.settings).getLength() : 1;
+        const otherTracks = this.collectOtherTrackSamples();
+        const myWorldPosY = this.currentRoad?.position?.y ?? (this.settings.elevation ?? 0.18);
         const samples = 180;
-        const curvePts: { x: number; y: number; height: number; grade: number }[] = [];
+        const curvePts: { x: number; y: number; height: number; grade: number; underpass: boolean }[] = [];
         let maxCurveH = -Infinity, minCurveH = Infinity, maxGradePct = 0;
 
         for (let i = 0; i <= samples; i++) {
             const norm = i / samples;
             const res = evaluateRoadHeight(norm, this.settings, profileLength);
             const grade = profileLength > 0.1 ? Math.abs(res.slope / profileLength) : 0;
+            const underpass = this.isSampleUnderpass(norm, profileLength, myWorldPosY, otherTracks);
             if (res.height > maxCurveH) maxCurveH = res.height;
             if (res.height < minCurveH) minCurveH = res.height;
             if (grade * 100 > maxGradePct) maxGradePct = grade * 100;
@@ -2757,13 +2866,25 @@ export class RoadTrackEditor {
                 x: xForNorm(norm),
                 y: yForHeight(res.height),
                 height: res.height,
-                grade
+                grade,
+                underpass
             });
         }
 
         if (this.profileStatsSpan) {
-            this.profileStatsSpan.textContent = `Máx: ${maxCurveH >= 0 ? "+" : ""}${maxCurveH.toFixed(1)}m · Mín: ${minCurveH >= 0 ? "+" : ""}${minCurveH.toFixed(1)}m · Pendiente: ${maxGradePct.toFixed(1)}% · Doble clic para añadir punto`;
+            this.profileStatsSpan.textContent = `Máx: ${maxCurveH >= 0 ? "+" : ""}${maxCurveH.toFixed(1)}m · Mín: ${minCurveH >= 0 ? "+" : ""}${minCurveH.toFixed(1)}m · Pendiente: ${maxGradePct.toFixed(1)}% · Clic en pelota azul para crear punto`;
         }
+
+        // Subtle blue underpass highlight columns where the road passes below another track
+        ctx.save();
+        for (let i = 0; i < curvePts.length - 1; i++) {
+            if (curvePts[i].underpass || curvePts[i + 1].underpass) {
+                const segW = Math.max(2, curvePts[i + 1].x - curvePts[i].x + 0.5);
+                ctx.fillStyle = "rgba(56, 189, 248, 0.16)";
+                ctx.fillRect(curvePts[i].x, padTop, segW, bottomAxisY - padTop);
+            }
+        }
+        ctx.restore();
 
         // Translucent fill between curve and 0m baseline
         ctx.save();
@@ -2776,13 +2897,16 @@ export class RoadTrackEditor {
         ctx.fill();
         ctx.restore();
 
-        // Color-coded grade elevation curve (green -> amber -> red)
-        ctx.lineWidth = 2.4;
+        // Color-coded curve: bright blue for underpasses, green/amber/red for grade elsewhere
         ctx.lineCap = "round";
         for (let i = 0; i < curvePts.length - 1; i++) {
             const a = curvePts[i], b = curvePts[i + 1];
+            const isUnder = a.underpass || b.underpass;
             const g = Math.max(a.grade, b.grade);
-            ctx.strokeStyle = g >= 0.15 ? "#f87171" : (g >= 0.06 ? "#fb923c" : "#4ade80");
+            ctx.lineWidth = isUnder ? 3.4 : 2.4;
+            ctx.strokeStyle = isUnder
+                ? "#38bdf8"
+                : (g >= 0.15 ? "#f87171" : (g >= 0.06 ? "#fb923c" : "#4ade80"));
             ctx.beginPath();
             ctx.moveTo(a.x, a.y);
             ctx.lineTo(b.x, b.y);
@@ -2838,13 +2962,36 @@ export class RoadTrackEditor {
             ctx.fillText(label, x, bottomAxisY + 12);
         });
 
+        // Editable Overpass Arc Peak Handles (one per autoBridge arc)
+        (this.settings.autoBridges || []).forEach((b, k) => {
+            const bx = xForNorm(b.upper);
+            const bh = evaluateRoadHeight(b.upper, this.settings, profileLength).height;
+            const by = yForHeight(bh);
+            const isSel = k === this.draggedBridgeIndex || k === this.selectedBridgeIndex;
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(bx, by, isSel ? 6.5 : 5.2, 0, Math.PI * 2);
+            ctx.fillStyle = isSel ? "#f59e0b" : "#06b6d4";
+            ctx.fill();
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+
+            ctx.font = "bold 8.5px sans-serif";
+            ctx.fillStyle = "#67e8f9";
+            ctx.textAlign = "center";
+            ctx.fillText("Arco", bx, Math.max(10, by - 9));
+            ctx.restore();
+        });
+
         // Blue Dot for Playhead on the Curve
         ctx.save();
         ctx.fillStyle = "#3b82f6";
         ctx.strokeStyle = "#ffffff";
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+        ctx.arc(px, py, 6, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
@@ -2917,6 +3064,7 @@ export class RoadTrackEditor {
             if (hitIdx >= 0) {
                 this.draggedHeightPointIndex = hitIdx;
                 this.selectedHeightPointIndex = hitIdx;
+                this.selectedBridgeIndex = -1;
                 this.playheadNorm = this.settings.heightPoints[hitIdx].distanceNorm;
                 this.activeDragRange = { min: this.profileRangeMin, max: this.profileRangeMax };
                 this.drawProfile();
@@ -2924,8 +3072,50 @@ export class RoadTrackEditor {
                 return;
             }
 
+            // 1b. Check editable bridge/overpass arc peak handles
+            const profileLength = this.settings.points.length > 1 ? createRoadCurve(this.settings).getLength() : 1;
+            const bridges = this.settings.autoBridges || [];
+            let hitBridgeIdx = -1;
+            let bestBridgeDist = 13;
+            bridges.forEach((b, k) => {
+                const bx = metrics.xForNorm(b.upper);
+                const bh = evaluateRoadHeight(b.upper, this.settings, profileLength).height;
+                const by = metrics.yForHeight(bh);
+                const d = Math.hypot(mouseX - bx, mouseY - by);
+                if (d < bestBridgeDist) {
+                    bestBridgeDist = d;
+                    hitBridgeIdx = k;
+                }
+            });
+
+            if (hitBridgeIdx >= 0) {
+                this.draggedBridgeIndex = hitBridgeIdx;
+                this.selectedBridgeIndex = hitBridgeIdx;
+                this.selectedHeightPointIndex = -1;
+                this.playheadNorm = bridges[hitBridgeIdx].upper;
+                this.activeDragRange = { min: this.profileRangeMin, max: this.profileRangeMax };
+                this.drawProfile();
+                this.draw2D();
+                return;
+            }
+
+            // 1c. Click directly on the movable blue ball: if no keypoint exists there, create one and start dragging it
+            const px = metrics.xForNorm(this.playheadNorm);
+            const pEval = evaluateRoadHeight(this.playheadNorm, this.settings, profileLength);
+            const py = metrics.yForHeight(pEval.height);
+            if (Math.hypot(mouseX - px, mouseY - py) < 13 && this.findHeightPointNear(this.playheadNorm, 0.015) < 0) {
+                this.activeDragRange = { min: this.profileRangeMin, max: this.profileRangeMax };
+                this.ensureHeightPointAtPlayhead();
+                if (this.selectedHeightPointIndex >= 0) {
+                    this.draggedHeightPointIndex = this.selectedHeightPointIndex;
+                    this.selectedBridgeIndex = -1;
+                }
+                return;
+            }
+
             // 2. Otherwise scrub the movable video-editor playhead along the road
             this.isScrubbingProfile = true;
+            this.selectedBridgeIndex = -1;
             this.playheadNorm = metrics.normForX(mouseX);
             const nearIdx = this.findHeightPointNear(this.playheadNorm, 0.012);
             this.selectedHeightPointIndex = nearIdx;
@@ -3001,6 +3191,17 @@ export class RoadTrackEditor {
                 this.syncToRoadObject();
                 this.drawProfile();
                 this.draw2D();
+                return;
+            }
+
+            if (this.draggedBridgeIndex >= 0) {
+                const rect = this.profileCanvas.getBoundingClientRect();
+                const mouseY = e.clientY - rect.top;
+                const metrics = this.getProfileMetrics(false);
+                const rawHeight = Math.max(-80, Math.min(120, metrics.heightForY(mouseY)));
+                this.setBridgeArcHeight(this.draggedBridgeIndex, rawHeight);
+                this.drawProfile();
+                this.draw2D();
             }
         });
 
@@ -3010,6 +3211,12 @@ export class RoadTrackEditor {
             }
             if (this.draggedHeightPointIndex >= 0) {
                 this.draggedHeightPointIndex = -1;
+                this.activeDragRange = null;
+                this.pushHistory();
+                this.drawProfile();
+            }
+            if (this.draggedBridgeIndex >= 0) {
+                this.draggedBridgeIndex = -1;
                 this.activeDragRange = null;
                 this.pushHistory();
                 this.drawProfile();
@@ -3205,8 +3412,17 @@ export class RoadTrackEditor {
             this.pushHistory();
             this.settings.points = [];
             this.settings.autoBridges = [];
+            this.settings.bridgeCustomHeights = [];
+            this.settings.heightPoints = [
+                { distanceNorm: 0.0, height: 0 },
+                { distanceNorm: 1.0, height: 0 }
+            ];
+            this.playheadNorm = 0.0;
+            this.selectedHeightPointIndex = -1;
+            this.selectedBridgeIndex = -1;
             this.syncToRoadObject();
             this.draw2D();
+            this.drawProfile();
         }
     }
 
@@ -3263,7 +3479,7 @@ export class RoadTrackEditor {
     public syncToRoadObject(): boolean {
         // The preview edits a detached draft: rejected changes never mutate the
         // committed mesh, its collider or the serialized settings.
-        const geometryKey = (v) => JSON.stringify([v.points, v.width, v.closed, v.banking, v.curbHeight, v.heightPoints, v.pathVersion, v.crossingOrderReversed]);
+        const geometryKey = (v) => JSON.stringify([v.points, v.width, v.closed, v.banking, v.curbHeight, v.heightPoints, v.bridgeCustomHeights, v.pathVersion, v.crossingOrderReversed]);
         const previous = this.lastValidSettings || this.currentRoad?.roadSettings;
         if (this.settings.points.length && (!previous || geometryKey(previous) !== geometryKey(this.settings))) {
             const plan = planRoad(this.settings);

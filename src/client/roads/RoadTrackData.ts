@@ -19,6 +19,7 @@ export interface RoadTrackSettings {
     crossingOrderReversed?: boolean; // preserve stroke chronology when reversing travel direction
     pathVersion?: 1; // validated centripetal path; absent on legacy maps
     autoBridges?: RoadBridge[]; // deterministic grade separation, saved with the map
+    bridgeCustomHeights?: number[]; // user-adjusted heights for each autoBridge overpass arc
     name: string;
     width: number;           // total road width in meters (default 12)
     closed: boolean;         // closed loop circuit or open street
@@ -80,9 +81,6 @@ export function getDefaultRoadSettings(): RoadTrackSettings {
         points: createDefaultGPPoints(),
         heightPoints: [
             { distanceNorm: 0.0, height: 0 },
-            { distanceNorm: 0.25, height: 0 },
-            { distanceNorm: 0.5, height: 0 },
-            { distanceNorm: 0.75, height: 0 },
             { distanceNorm: 1.0, height: 0 }
         ]
     };

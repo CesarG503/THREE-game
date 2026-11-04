@@ -355,3 +355,74 @@ test('trembling and heavy zigzag strokes are straightened instead of being rejec
   assert.ok(geometry.attributes.position.count > 0);
   geometry.dispose();
 });
+
+test('default road starts flat with only start/end height points, and playhead/arc controls support negative and tall elevations', () => {
+  const { game, road, world } = fixture();
+  try {
+    const defaults = getDefaultRoadSettings();
+    assert.deepEqual(defaults.heightPoints, [
+      { distanceNorm: 0.0, height: 0 },
+      { distanceNorm: 1.0, height: 0 }
+    ]);
+
+    // Check C1 continuity across closed seam even with non-zero endpoint & negative interior point
+    const closedEight = assertPlan(planFreehandRoad(eight(150), {
+      ...defaults,
+      heightPoints: [
+        { distanceNorm: 0.0, height: 4 },
+        { distanceNorm: 0.35, height: -12 },
+        { distanceNorm: 0.65, height: 18 },
+        { distanceNorm: 1.0, height: 4 }
+      ]
+    }));
+    const length = createRoadCurve(closedEight).getLength();
+    const h0 = evaluateRoadHeight(0, closedEight, length);
+    const h1 = evaluateRoadHeight(1, closedEight, length);
+    near(h0.height, h1.height, 1e-4);
+    near(h0.slope, h1.slope, 1e-3);
+
+    // Editor playhead creates/edits negative & tall points and raises overpass bridge arcs cleanly
+    road.updateRoad(closedEight);
+    const editor = Object.create(RoadTrackEditor.prototype);
+    Object.assign(editor, {
+      game,
+      currentRoad: road,
+      settings: structuredClone(road.roadSettings),
+      lastValidSettings: structuredClone(road.roadSettings),
+      history: [],
+      historyIndex: -1,
+      playheadNorm: 0.25,
+      selectedHeightPointIndex: -1,
+      draggedHeightPointIndex: -1,
+      selectedBridgeIndex: -1,
+      draggedBridgeIndex: -1,
+      draw2D() {},
+      drawProfile() {},
+      syncTransformInputs() {},
+      showPathMessage() {},
+      updateSidebarContent() {}
+    });
+    editor.pushHistory();
+
+    // Create height point at playhead (blue ball click / + Punto) and push negative (-14m)
+    editor.ensureHeightPointAtPlayhead();
+    assert.equal(editor.settings.heightPoints.length, 5);
+    editor.setOrCreateHeightAtPlayhead(-14);
+    assert.equal(editor.settings.heightPoints[editor.selectedHeightPointIndex].height, -14);
+    near(evaluateRoadHeight(0.25, road.roadSettings, createRoadCurve(road.roadSettings).getLength()).height, -14, 0.2);
+
+    // Deleting interior point removes it; endpoints (0 & last) cannot be deleted
+    editor.deleteSelectedHeightPoint();
+    assert.equal(editor.settings.heightPoints.length, 4);
+
+    // Raising the overpass arc point via bridgeCustomHeights updates geometry & collider validly
+    const bUpper = road.roadSettings.autoBridges[0].upper;
+    const bLower = road.roadSettings.autoBridges[0].lower;
+    editor.setBridgeArcHeight(0, 16);
+    assert.ok(road.roadSettings.bridgeCustomHeights[0] >= 5.7);
+    assert.ok(evaluateRoadHeight(bUpper, road.roadSettings, length).height >= 15.5);
+    assert.equal(editor.isSampleUnderpass(bLower, length, road.position.y, []), true);
+    assert.equal(editor.isSampleUnderpass(bUpper, length, road.position.y, []), false);
+    assertAligned(road, world);
+  } finally { world.free(); }
+});

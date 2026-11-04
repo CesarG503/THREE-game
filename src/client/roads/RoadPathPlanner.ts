@@ -411,23 +411,25 @@ export function planFreehandRoad(raw: RoadPoint[], settings: RoadTrackSettings):
         return fail('acerca el final al inicio para cerrar el circuito, desactiva «Cerrar bucle» o activa «Auto-cerrar circuito».');
     }
 
-    if (farFromOrigin && settings.autoCloseLoop) {
-        if (isDegenerateScribble(cleanedRaw, settings, false)) {
+    const baseSettings: RoadTrackSettings = { ...settings, bridgeCustomHeights: [] };
+
+    if (farFromOrigin && baseSettings.autoCloseLoop) {
+        if (isDegenerateScribble(cleanedRaw, baseSettings, false)) {
             return fail('el trazo es demasiado pequeño o enredado para auto-cerrarlo.');
         }
         const rawStats = strokeStats(cleanedRaw);
-        if (rawStats.totalLen < Math.max(8, settings.width * 0.75) || rawStats.maxSpan < Math.max(6, settings.width * 0.5)) {
+        if (rawStats.totalLen < Math.max(8, baseSettings.width * 0.75) || rawStats.maxSpan < Math.max(6, baseSettings.width * 0.5)) {
             return fail('dibuja un recorrido más largo para completar el circuito automáticamente.');
         }
 
-        const returnOptions = buildClosureSegments(cleanedRaw, settings.width);
+        const returnOptions = buildClosureSegments(cleanedRaw, baseSettings.width);
         let bestPlan: RoadPlan | null = null;
         let bestScore = Infinity;
         let lastError: RoadPlan = fail('no se pudo cerrar el circuito suavemente sin solapamientos.');
 
         for (const ext of returnOptions) {
             const fullStroke = [...cleanedRaw, ...ext];
-            const plan = fitSmoothedPath(fullStroke, settings);
+            const plan = fitSmoothedPath(fullStroke, baseSettings);
             if (plan.ok) {
                 const bridges = plan.settings.autoBridges?.length || 0;
                 const totalLength = createRoadCurve(plan.settings).getLength();
@@ -444,11 +446,11 @@ export function planFreehandRoad(raw: RoadPoint[], settings: RoadTrackSettings):
         return bestPlan || lastError;
     }
 
-    if (isDegenerateScribble(cleanedRaw, settings, true)) {
+    if (isDegenerateScribble(cleanedRaw, baseSettings, true)) {
         return fail('el trazo es muy pequeño o demasiado enredado para este ancho.');
     }
 
-    return fitSmoothedPath(cleanedRaw, settings);
+    return fitSmoothedPath(cleanedRaw, baseSettings);
 }
 
 /** Validate the entire finite-width ribbon, including the closing seam and bridge ramps. */
@@ -496,20 +498,39 @@ export function planRoad(input: RoadTrackSettings): RoadPlan {
                 const plateau = (settings.width + 2 * ds) / sin;
                 const ramp = clearance * 1.875 / 0.14;
                 if (plateau + ramp > length / 2 || (!settings.closed && (upper * length < plateau + ramp || (1 - upper) * length < plateau + ramp))) return fail('no hay recorrido suficiente para subir y bajar suavemente en el cruce. Alarga las aproximaciones.');
-                bridges.push({ lower, upper, plateau, ramp, height: clearance });
+                const customH = input.bridgeCustomHeights?.[bridges.length];
+                const hasCustom = typeof customH === 'number' && Number.isFinite(customH) && customH > clearance;
+                const bridgeH = hasCustom ? customH : clearance;
+                const maxAvailRamp = (settings.closed ? length / 2 : Math.min(upper * length, (1 - upper) * length)) - plateau - 1;
+                const finalRamp = hasCustom ? Math.min(Math.max(ramp, bridgeH * 1.875 / 0.22), Math.max(ramp, maxAvailRamp)) : ramp;
+                bridges.push({ lower, upper, plateau, ramp: finalRamp, height: bridgeH });
             }
         }
         const key = `${gx},${gz}`;
         if (!grid.has(key)) grid.set(key, []);
         grid.get(key)!.push(j);
     }
-    // Solve crossing constraints in stroke order, accounting for nearby ramps and manual heights.
+    // Solve crossing constraints in stroke order, accounting for nearby ramps, manual heights and sloped intersection footprints.
     const clearance = 5 + settings.curbHeight + settings.width * Math.abs(Math.sin(settings.banking * Math.PI / 180)) + 0.5;
     for (let pass = 0; pass < 8; pass++) {
         for (const bridge of bridges) {
-            const high = evaluateRoadHeight(bridge.upper, settings, length).height;
-            const low = evaluateRoadHeight(bridge.lower, settings, length).height;
-            const deficit = clearance - (high - low);
+            let minGap = evaluateRoadHeight(bridge.upper, settings, length).height - evaluateRoadHeight(bridge.lower, settings, length).height;
+            const spanU = (bridge.plateau + settings.width) / Math.max(1, length);
+            for (const [i, j] of overlaps) {
+                const uI = i / count, uJ = j / count;
+                const upperIsJ = arcDistance(uJ * length, bridge.upper * length, length, settings.closed) <= spanU * length &&
+                    arcDistance(uI * length, bridge.lower * length, length, settings.closed) <= spanU * length;
+                const upperIsI = arcDistance(uI * length, bridge.upper * length, length, settings.closed) <= spanU * length &&
+                    arcDistance(uJ * length, bridge.lower * length, length, settings.closed) <= spanU * length;
+                if (upperIsJ) {
+                    const g = evaluateRoadHeight(uJ, settings, length).height - evaluateRoadHeight(uI, settings, length).height;
+                    if (g < minGap) minGap = g;
+                } else if (upperIsI) {
+                    const g = evaluateRoadHeight(uI, settings, length).height - evaluateRoadHeight(uJ, settings, length).height;
+                    if (g < minGap) minGap = g;
+                }
+            }
+            const deficit = clearance - minGap;
             if (deficit > 0.001) {
                 const gain = 1 - bridgeWeight(bridge.lower * length, bridge, length, settings.closed).value;
                 if (gain < 0.25) return fail('los cruces están demasiado juntos para mantener libre el paso inferior.');
@@ -519,7 +540,8 @@ export function planRoad(input: RoadTrackSettings): RoadPlan {
     }
     const heights = points.map((_, i) => evaluateRoadHeight(i / count, settings, length));
     const hasManualHeights = Boolean(settings.heightPoints?.some(hp => Math.abs(hp.height || 0) > 1e-4));
-    const gradeLimit = hasManualHeights ? MAX_MANUAL_GRADE : MAX_GRADE;
+    const hasCustomBridges = Boolean(settings.bridgeCustomHeights?.some(h => typeof h === 'number' && Number.isFinite(h) && h > clearance));
+    const gradeLimit = (hasManualHeights || hasCustomBridges) ? MAX_MANUAL_GRADE : MAX_GRADE;
     if (heights.some(h => !Number.isFinite(h.height) || Math.abs(h.slope / length) > gradeLimit)) return fail('las pendientes serían demasiado fuertes. Separa los puntos de altura o alarga las rampas.');
     for (const bridge of bridges) {
         if (evaluateRoadHeight(bridge.upper, settings, length).height - evaluateRoadHeight(bridge.lower, settings, length).height < clearance - 0.01) return fail('no se puede mantener el orden de los pasos superiores. Separa los cruces.');

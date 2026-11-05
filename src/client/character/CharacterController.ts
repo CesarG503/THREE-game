@@ -1141,11 +1141,11 @@ export class CharacterController {
   }
 
   getPosition() {
-    if (this.rigidBody) {
+    if (this.rigidBody && (typeof this.rigidBody.isValid !== "function" || this.rigidBody.isValid())) {
       const t = this.rigidBody.translation();
       return new THREE.Vector3(t.x, t.y, t.z);
     }
-    return new THREE.Vector3();
+    return this.model?.position?.clone() || new THREE.Vector3();
   }
 
   getRotation() {

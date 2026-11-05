@@ -426,3 +426,55 @@ test('default road starts flat with only start/end height points, and playhead/a
     assertAligned(road, world);
   } finally { world.free(); }
 });
+
+test('new tracks spawn at world Y = 0.25 without overlapping ground Y = 0 and editor reads map bounds/shapes', () => {
+  const { game, road, world } = fixture();
+  try {
+    near(road.position.y, 0.25);
+    near(road.userData.trackCenter.y, 0);
+
+    // Top surface world Y must be +0.25 and bottom skirt +0.03 (above ground Y = 0)
+    road.updateMatrixWorld(true);
+    const posAttr = road.geometry.attributes.position;
+    let minWorldY = Infinity, maxWorldY = -Infinity;
+    for (let i = 0; i < posAttr.count; i++) {
+      const wy = new THREE.Vector3().fromBufferAttribute(posAttr, i).applyMatrix4(road.matrixWorld).y;
+      if (wy < minWorldY) minWorldY = wy;
+      if (wy > maxWorldY) maxWorldY = wy;
+    }
+    near(maxWorldY, 0.25, 1e-4);
+    near(minWorldY, 0.03, 1e-4);
+
+    // Check map reference info across rect, circle, and custom shapes
+    const editor = Object.create(RoadTrackEditor.prototype);
+    Object.assign(editor, { game });
+
+    game.environmentConfig = { shapeType: 'rect', mapSizeX: 240, mapSizeZ: 160 };
+    let info = editor.getMapBoundsInfo();
+    assert.equal(info.shapeType, 'rect');
+    assert.equal(info.width, 240);
+    assert.equal(info.depth, 160);
+    assert.equal(info.minX, -120);
+    assert.equal(info.maxZ, 80);
+
+    game.environmentConfig = { shapeType: 'circle', mapSizeX: 180 };
+    info = editor.getMapBoundsInfo();
+    assert.equal(info.shapeType, 'circle');
+    assert.equal(info.radius, 90);
+
+    game.environmentConfig = {
+      shapeType: 'custom',
+      customCellSize: 10,
+      customGrid: ['-2,-1', '3,2'],
+      customGridShapes: { '-2,-1': 'full', '3,2': 'nw' }
+    };
+    info = editor.getMapBoundsInfo();
+    assert.equal(info.shapeType, 'custom');
+    assert.equal(info.minX, -25);
+    assert.equal(info.maxX, 35);
+    assert.equal(info.minZ, -15);
+    assert.equal(info.maxZ, 25);
+    assert.equal(info.width, 60);
+    assert.equal(info.depth, 40);
+  } finally { world.free(); }
+});

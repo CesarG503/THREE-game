@@ -26,7 +26,7 @@ export interface RoadTrackSettings {
     autoCloseLoop?: boolean; // automatically complete logical closure when ending far from origin
     resolution: number;      // distance between spline sample points (default 1.5)
     tension: number;         // CatmullRom tension (0.0 to 1.0, default 0.5)
-    elevation: number;       // base elevation Y above terrain (default 0.18)
+    elevation: number;       // base elevation Y above terrain (default 0.25)
     banking: number;         // global banking angle in degrees (default 0)
     asphaltColor?: string | null;    // default "#1c1d22", null/empty for no base color (raw textures)
     whiteLineColor: string;  // default "#f2f4f8"
@@ -58,7 +58,7 @@ export function getDefaultRoadSettings(): RoadTrackSettings {
         autoCloseLoop: false,
         resolution: 1.5,
         tension: 0.5,
-        elevation: 0.18,
+        elevation: 0.25,
         banking: 0,
         asphaltColor: "#1c1d22",
         whiteLineColor: "#f2f4f8",

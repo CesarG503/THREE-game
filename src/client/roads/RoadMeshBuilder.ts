@@ -359,22 +359,50 @@ export function buildRoadCollider(mesh: THREE.Mesh, world: any): any {
 
     if (mesh.userData.rigidBody) {
         try {
-            world.removeRigidBody(mesh.userData.rigidBody);
+            const canRemove = typeof mesh.userData.rigidBody.isValid !== "function" || mesh.userData.rigidBody.isValid();
+            if (canRemove) {
+                world.removeRigidBody(mesh.userData.rigidBody);
+            }
         } catch (e) { }
         mesh.userData.rigidBody = null;
     }
 
     const positions = mesh.geometry.getAttribute("position");
-    if (!positions || positions.count === 0) return null;
+    if (!positions || positions.count < 3) return null;
 
     const vertices = new Float32Array(positions.count * 3);
     for (let i = 0; i < positions.count; i++) {
-        vertices.set([positions.getX(i), positions.getY(i), positions.getZ(i)], i * 3);
+        const vx = positions.getX(i), vy = positions.getY(i), vz = positions.getZ(i);
+        vertices.set([
+            Number.isFinite(vx) ? vx : 0,
+            Number.isFinite(vy) ? vy : 0,
+            Number.isFinite(vz) ? vz : 0
+        ], i * 3);
     }
 
-    const indices = mesh.geometry.index
-        ? new Uint32Array(mesh.geometry.index.array)
+    const rawIndices = mesh.geometry.index
+        ? mesh.geometry.index.array
         : Uint32Array.from({ length: positions.count }, (_, i) => i);
+
+    // Filter out degenerate / zero-area triangles so Rapier FIX_INTERNAL_EDGES never panics in Rust WASM
+    const validIndicesList: number[] = [];
+    for (let i = 0; i + 2 < rawIndices.length; i += 3) {
+        const a = rawIndices[i], b = rawIndices[i + 1], c = rawIndices[i + 2];
+        if (a === b || b === c || a === c) continue;
+        const ax = vertices[a * 3], ay = vertices[a * 3 + 1], az = vertices[a * 3 + 2];
+        const bx = vertices[b * 3], by = vertices[b * 3 + 1], bz = vertices[b * 3 + 2];
+        const cx = vertices[c * 3], cy = vertices[c * 3 + 1], cz = vertices[c * 3 + 2];
+        const abx = bx - ax, aby = by - ay, abz = bz - az;
+        const acx = cx - ax, acy = cy - ay, acz = cz - az;
+        const nx = aby * acz - abz * acy;
+        const ny = abz * acx - abx * acz;
+        const nz = abx * acy - aby * acx;
+        if (nx * nx + ny * ny + nz * nz > 1e-10) {
+            validIndicesList.push(a, b, c);
+        }
+    }
+    if (validIndicesList.length < 3) return null;
+    const indices = new Uint32Array(validIndicesList);
 
     mesh.updateMatrixWorld(true);
 

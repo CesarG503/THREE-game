@@ -13,9 +13,9 @@ export class RoadTrackObject extends THREE.Mesh {
     constructor(settings: Partial<RoadTrackSettings> = {}, game: any = null, uuid?: string) {
         const fullSettings: RoadTrackSettings = { ...getDefaultRoadSettings(), ...settings };
         
-        // 1. Calculate center of track
+        // 1. Calculate horizontal XZ center of track; keep local Y at 0 so worldPosition.y rests cleanly above ground
         const center = calculatePointsCenter(fullSettings.points);
-        center.y = fullSettings.elevation ?? 0.18;
+        center.y = 0;
 
         // 2. Build local geometry centered around (0,0,0)
         const { geometry } = buildRoadGeometry(fullSettings, center);
@@ -33,7 +33,7 @@ export class RoadTrackObject extends THREE.Mesh {
         if (fullSettings.worldPosition) {
             this.position.set(fullSettings.worldPosition.x, fullSettings.worldPosition.y, fullSettings.worldPosition.z);
         } else {
-            this.position.set(center.x, fullSettings.elevation ?? 0.18, center.z);
+            this.position.set(center.x, fullSettings.elevation ?? 0.25, center.z);
             fullSettings.worldPosition = { x: this.position.x, y: this.position.y, z: this.position.z };
         }
 
@@ -107,7 +107,7 @@ export class RoadTrackObject extends THREE.Mesh {
     /**
      * Updates track geometry, texture and physics in real time as the user edits
      */
-    public updateRoad(newSettings: Partial<RoadTrackSettings>) {
+    public updateRoad(newSettings: Partial<RoadTrackSettings>, options: { skipPhysics?: boolean; skipTexture?: boolean } = {}) {
         this.roadSettings = { ...this.roadSettings, ...newSettings };
         this.userData.roadSettings = this.roadSettings;
         this.userData.logicProperties = { ...this.userData.logicProperties, ...this.roadSettings };
@@ -148,9 +148,9 @@ export class RoadTrackObject extends THREE.Mesh {
 
         this.syncTransformFromMesh();
 
-        // Center is used purely as local offset to center BufferGeometry around (0,0,0)
+        // Center is used purely as horizontal offset to center BufferGeometry around (0,0,0)
         const center = calculatePointsCenter(this.roadSettings.points);
-        center.y = this.roadSettings.elevation ?? 0.18;
+        center.y = 0;
         this.userData.trackCenter = center;
 
         // 2. Rebuild Geometry
@@ -159,8 +159,10 @@ export class RoadTrackObject extends THREE.Mesh {
         this.geometry = geometry;
         if (oldGeom) oldGeom.dispose();
 
-        // 3. Rebuild texture
-        this.refreshTexture();
+        // 3. Rebuild texture (skip during live height/drag preview when asphalt look didn't change)
+        if (!options.skipTexture) {
+            this.refreshTexture();
+        }
 
         // 3b. Rebuild Finish Line Mesh
         try {
@@ -185,16 +187,18 @@ export class RoadTrackObject extends THREE.Mesh {
             console.error("[RoadTrackObject] Error updating finish line mesh:", e);
         }
 
-        // 4. Rebuild Physics
-        try {
-            if (this.game?.world) {
-                this.world = this.game.world;
+        // 4. Rebuild Physics (deferred during live pointermove drag for smooth 60fps UI)
+        if (!options.skipPhysics) {
+            try {
+                if (this.game?.world) {
+                    this.world = this.game.world;
+                }
+                if (this.world) {
+                    buildRoadCollider(this, this.world);
+                }
+            } catch (e) {
+                console.error("[RoadTrackObject] Error updating road physics collider:", e);
             }
-            if (this.world) {
-                buildRoadCollider(this, this.world);
-            }
-        } catch (e) {
-            console.error("[RoadTrackObject] Error updating road physics collider:", e);
         }
 
         this.updateMatrixWorld(true);

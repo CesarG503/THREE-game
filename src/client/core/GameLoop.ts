@@ -355,16 +355,28 @@ export function animate(this: any) {
 	}
 
 	// Step Physics
-	this.world.step(this.eventQueue);
+	this._isPhysicsStepping = true;
+	const collisionPairs: Array<{ handle1: any; handle2: any; started: any }> = [];
+	try {
+		this.world.step(this.eventQueue);
+		this.eventQueue.drainCollisionEvents((handle1: any, handle2: any, started: any) => {
+			if (started) collisionPairs.push({ handle1, handle2, started });
+		});
+	} finally {
+		this._isPhysicsStepping = false;
+	}
 
-	// Handle Projectile Collisions
-	this.eventQueue.drainCollisionEvents((handle1: any, handle2: any, started: any) => {
-		if (started) this.vehicleSystem?.handleProjectileCollision?.(handle1, handle2, this.projectiles);
-		if (started && this.projectiles) {
+	// Handle Projectile Collisions AFTER drainCollisionEvents so Rapier WASM never suffers recursive borrow aliasing
+	for (const { handle1, handle2 } of collisionPairs) {
+		this.vehicleSystem?.handleProjectileCollision?.(handle1, handle2, this.projectiles);
+		if (this.projectiles) {
 			for (let i = 0; i < this.projectiles.length; i++) {
 				const proj = this.projectiles[i];
 				if (!proj.isDead && !proj.rebote) {
 					if (proj.colliderHandle === handle1 || proj.colliderHandle === handle2) {
+						if (!proj.rigidBody || (typeof proj.rigidBody.isValid === "function" && !proj.rigidBody.isValid())) {
+							continue;
+						}
 						const hitPos = proj.rigidBody.translation();
 						const otherHandle = proj.colliderHandle === handle1 ? handle2 : handle1;
 						if (proj.ownerColliderHandle !== null && proj.ownerColliderHandle === otherHandle) {
@@ -433,7 +445,7 @@ export function animate(this: any) {
 				}
 			}
 		}
-	});
+	}
 
 	// Character Update
 	const remotePlayers = this.networkManager ? this.networkManager.remotePlayers : null;

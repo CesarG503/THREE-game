@@ -1,0 +1,114 @@
+/**
+ * GameDeathStage — the real game world as a DeathStage, so death-lab
+ * modules (camera, character, effects, HUD) play at the actual death point.
+ *
+ * - anchor: where the player died (feet of the character model).
+ * - camera: the game's main camera, taken over by DeathCameraTakeover.
+ * - victimRig: the active character model. setPose tilts the model's first
+ *   child to the ground and restores its original transform at pose 0.
+ * - fx: only a floor shockwave ring, created on demand. Lights, fog and
+ *   particles of the map are never touched.
+ */
+
+import * as THREE from "three";
+import type { CharacterRig, DeathStage, DeathStageFx } from "../../dev/death-lab/studio/DeathStage";
+
+/** Wraps a character model so modules can collapse it and stand it back up. */
+export function createCharacterRig(model: THREE.Object3D | null | undefined): CharacterRig {
+	const root = model ?? new THREE.Group();
+	const body = root.children[0] ?? null;
+	const rest = body ? { position: body.position.clone(), rotation: body.rotation.clone() } : null;
+	// Modules that move the pelvis directly get a detached pivot: harmless on real models.
+	const pelvis = new THREE.Group();
+
+	return {
+		root,
+		pelvis,
+		materials: {},
+		setPose(progress: number) {
+			if (!body || !rest) return;
+			const p = Math.max(0, Math.min(1, progress));
+			body.position.copy(rest.position);
+			body.rotation.copy(rest.rotation);
+			if (p <= 0) return;
+			// Flinch back, then fall forward onto the ground.
+			const fall = p < 0.35 ? (p / 0.35) * 0.25 : 0.25 + ((p - 0.35) / 0.65) * (Math.PI / 2 - 0.25);
+			body.rotation.x = rest.rotation.x - fall;
+		},
+	};
+}
+
+export class GameDeathStage implements DeathStage {
+	readonly root: THREE.Scene;
+	readonly camera: THREE.PerspectiveCamera;
+	readonly cameraTarget: THREE.Vector3;
+	readonly anchor: THREE.Vector3;
+	readonly victimRig: CharacterRig;
+	readonly fx: DeathStageFx;
+	private readonly temps = new Set<THREE.Object3D>();
+	private readonly shockwave: THREE.Mesh;
+
+	constructor(opts: { scene: THREE.Scene; camera: THREE.PerspectiveCamera; anchor: THREE.Vector3; model?: THREE.Object3D | null }) {
+		this.root = opts.scene;
+		this.camera = opts.camera;
+		this.anchor = opts.anchor.clone();
+		this.cameraTarget = this.anchor.clone().add(new THREE.Vector3(0, 1, 0));
+		this.victimRig = createCharacterRig(opts.model);
+
+		this.shockwave = new THREE.Mesh(
+			new THREE.RingGeometry(0.8, 1.05, 48),
+			new THREE.MeshBasicMaterial({ color: 0x10b981, side: THREE.DoubleSide, transparent: true, opacity: 0, depthWrite: false }),
+		);
+		this.shockwave.rotation.x = -Math.PI / 2;
+		this.shockwave.position.copy(this.anchor).add(new THREE.Vector3(0, 0.04, 0));
+		this.spawnTemp(this.shockwave);
+		this.fx = { shockwave: this.shockwave };
+	}
+
+	spawnTemp(obj: THREE.Object3D): () => void {
+		this.root.add(obj);
+		this.temps.add(obj);
+		return () => {
+			this.root.remove(obj);
+			this.temps.delete(obj);
+		};
+	}
+
+	/** Removes anything still on stage and stands the character back up. */
+	dispose(): void {
+		for (const obj of this.temps) this.root.remove(obj);
+		this.temps.clear();
+		this.shockwave.geometry.dispose();
+		(this.shockwave.material as THREE.Material).dispose();
+		this.victimRig.setPose(0);
+	}
+}
+
+/**
+ * Saves the camera when the experience takes it and gives it back afterwards.
+ * While active, GameLoop skips the gameplay camera controller (same pattern
+ * as LogicCameraSystem.activateCamera / deactivateCamera).
+ */
+export class DeathCameraTakeover {
+	private saved: { position: THREE.Vector3; quaternion: THREE.Quaternion; fov: number } | null = null;
+
+	constructor(private readonly camera: THREE.PerspectiveCamera) {}
+
+	get active(): boolean {
+		return this.saved !== null;
+	}
+
+	activate(): void {
+		if (this.saved) return;
+		this.saved = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone(), fov: this.camera.fov };
+	}
+
+	release(): void {
+		if (!this.saved) return;
+		this.camera.position.copy(this.saved.position);
+		this.camera.quaternion.copy(this.saved.quaternion);
+		this.camera.fov = this.saved.fov;
+		this.camera.updateProjectionMatrix();
+		this.saved = null;
+	}
+}

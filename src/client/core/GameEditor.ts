@@ -796,6 +796,9 @@ export function emitSignal(this: any, signalId: string) {
 		}
 	}
 
+	// Death experience phases can wait for map signals.
+	this.deathManager?.onLogicSignal?.(signalId);
+
 	if (this.sceneManager && this.sceneManager.scene) {
 		this.sceneManager.scene.traverse((obj: any) => {
 			if (obj.userData.logicProperties && obj.userData.logicProperties.sequences) {

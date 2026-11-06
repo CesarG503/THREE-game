@@ -41,6 +41,8 @@ const startGame = () => {
 	stopGame();
 	activeGameKey = nextGameKey;
 	game = new Game(router);
+	// Dev-only handle for console debugging (stripped from production builds).
+	if (import.meta.env.DEV) (window as any).__viperGame = game;
 };
 
 const generateRoomId = () => Math.random().toString(36).substring(2, 7).toUpperCase();

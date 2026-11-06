@@ -408,6 +408,10 @@ export function updateEnvironmentConfig(this: any, config: any) {
 		}
 	}
 
+    for (const road of this.sceneManager.scene.children) {
+        if (road.userData.isRoadTrack && road.userData.roadSettings?.structures) road.rebuildRoadPhysics?.();
+    }
+
 	const oldGrids = this.sceneManager.scene.children.filter((c: any) => c.name === "mapGrid");
 	oldGrids.forEach((child: any) => {
 		this.sceneManager.scene.remove(child);

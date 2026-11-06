@@ -718,7 +718,7 @@ export class MapObjectItem extends Item {
       collidersDesc.push(RampUtils.createColliderDesc(this.scale, RAPIER));
     } else if (this.type === "road_track") {
       const roadSettings = this.logicProperties?.roadSettings || this.logicProperties || {};
-      object3D = new RoadTrackObject(roadSettings, { world, RAPIER }, this.uuid);
+      object3D = new RoadTrackObject(roadSettings, { world, RAPIER, scene }, this.uuid);
     } else if (this.type === "spawn_point") {
       const shapeType = this.scale.shapeType || "circle";
 
@@ -1740,6 +1740,7 @@ export class MapObjectItem extends Item {
     // after the generic loader has assigned position, rotation and logic properties.
     if (this.type === "road_track") {
       object3D.syncTransformFromMesh();
+      if (object3D.roadSettings.structures) object3D.rebuildRoadPhysics();
     }
 
     if (this.type !== "road_track" && world && RAPIER) {

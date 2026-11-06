@@ -1,3 +1,4 @@
+import { buildRoadStructures, clearRoadStructures } from "./RoadStructures";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { type RoadTrackSettings, type RoadPoint, getDefaultRoadSettings, calculatePointsCenter } from "./RoadTrackData";
@@ -78,10 +79,7 @@ export class RoadTrackObject extends THREE.Mesh {
             trackCenter: center
         };
 
-        // Create physics collider if world exists
-        if (this.world) {
-            buildRoadCollider(this, this.world);
-        }
+        this.rebuildRoadPhysics();
 
         // Create finish line mesh if enabled
         if (fullSettings.hasFinishLine) {
@@ -193,15 +191,20 @@ export class RoadTrackObject extends THREE.Mesh {
                 if (this.game?.world) {
                     this.world = this.game.world;
                 }
-                if (this.world) {
-                    buildRoadCollider(this, this.world);
-                }
+                this.rebuildRoadPhysics();
             } catch (e) {
                 console.error("[RoadTrackObject] Error updating road physics collider:", e);
             }
         }
 
         this.updateMatrixWorld(true);
+    }
+
+    public rebuildRoadPhysics() {
+        const scene = this.game?.sceneManager?.scene || this.game?.scene;
+        const terrain = this.game?.groundGroup || scene?.getObjectByName("map-terrain") || null;
+        buildRoadStructures(this, this.roadSettings, terrain, this.userData.trackCenter);
+        if (this.world) buildRoadCollider(this, this.world);
     }
 
     /** Keep saved settings and the collider aligned with the authoritative mesh pose. */
@@ -232,11 +235,13 @@ export class RoadTrackObject extends THREE.Mesh {
     public setWorldPosition(x: number, y: number, z: number) {
         this.position.set(x, y, z);
         this.syncTransformFromMesh();
+        if (this.roadSettings.structures) this.rebuildRoadPhysics();
     }
 
     public setWorldRotation(xRad: number, yRad: number, zRad: number) {
         this.rotation.set(xRad, yRad, zRad);
         this.syncTransformFromMesh();
+        if (this.roadSettings.structures) this.rebuildRoadPhysics();
     }
 
     /**
@@ -309,6 +314,7 @@ export class RoadTrackObject extends THREE.Mesh {
     }
 
     public dispose() {
+        clearRoadStructures(this);
         if (this.world && this.userData.rigidBody) {
             try {
                 this.world.removeRigidBody(this.userData.rigidBody);

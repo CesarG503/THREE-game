@@ -100,7 +100,9 @@ export function loadMap(this: any, jsonData: any) {
 	for (let i = this.sceneManager.scene.children.length - 1; i >= 0; i--) {
 		const obj = this.sceneManager.scene.children[i];
 		if (obj.userData.isEditableMapObject) {
-			if (obj.userData.rigidBody) {
+			if (obj.userData.isRoadTrack && typeof obj.dispose === "function") {
+				obj.dispose();
+			} else if (obj.userData.rigidBody) {
 				try { this.world.removeRigidBody(obj.userData.rigidBody); } catch (e) { }
 			}
 			this.sceneManager.scene.remove(obj);
@@ -570,7 +572,9 @@ export function deleteObjectByUuid(this: any, uuid: string) {
 	if (!uuid) return;
 	const obj = this.sceneManager.scene.children.find((c: any) => c.userData && c.userData.uuid === uuid);
 	if (!obj) return;
-	if (obj.userData.rigidBody) {
+	if (obj.userData.isRoadTrack && typeof obj.dispose === "function") {
+		obj.dispose();
+	} else if (obj.userData.rigidBody) {
 		try { this.world.removeRigidBody(obj.userData.rigidBody); } catch (e) { }
 	}
 	this.sceneManager.scene.remove(obj);

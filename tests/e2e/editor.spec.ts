@@ -366,3 +366,28 @@ test('auto-close completes open freehand strokes logically and straightens tremb
   expect(zigzagResult.ok).toBe(true);
   expect(zigzagResult.maxZ).toBeLessThan(8);
 });
+
+test('road finishes panel generates selectable bridge and tunnel structures', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const panel = page.locator('#road-track-editor');
+  await panel.getByRole('button', { name: /Figura en 8/ }).click();
+  await panel.getByText('Textura y Bordes', { exact: true }).click();
+  await panel.getByText('Pasos a desnivel y túneles', { exact: true }).click();
+  await panel.getByRole('button', { name: 'Agregar paso a desnivel automático' }).click();
+  await expect(panel.getByLabel('Túnel automático del tramo inferior')).toHaveValue('arch');
+  await panel.getByLabel('Túnel automático del tramo inferior').selectOption('box');
+  await panel.getByLabel('Acabado · Túnel').selectOption('stone');
+  const result = await page.evaluate(() => {
+    const road = (window as any).game.constructionMenu.roadTrackEditor.currentRoad;
+    return {
+      tunnel: road.roadSettings.structures.tunnel,
+      finish: road.roadSettings.structures.tunnelSurface,
+      parts: road.children.map((child: any) => child.userData.roadStructure),
+      colliders: road.userData.rigidBody.numColliders()
+    };
+  });
+  expect(result).toMatchObject({ tunnel: 'box', finish: 'stone' });
+  expect(result.parts).toContain('tunnel');
+  expect(result.parts).toContain('support');
+  expect(result.colliders).toBeGreaterThanOrEqual(3);
+});

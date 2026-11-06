@@ -1,5 +1,6 @@
 // @ts-nocheck
 import * as THREE from "three";
+import { defaultRoadStructures } from "./RoadStructures";
 import { createRoadCurve, planRoad, planFreehandRoad, evaluateRoadHeight, previewLogicalClosure } from "./RoadPathPlanner";
 import {
     type RoadTrackSettings,
@@ -822,11 +823,119 @@ export class RoadTrackEditor {
         this.draw2D();
     }
 
+    private renderStructuresPanel(container: HTMLElement) {
+        const panel = document.createElement("details");
+        panel.open = Boolean(this.settings.structures);
+        panel.style.cssText = "padding:10px;background:#222;border:1px solid #444;border-radius:6px;font-size:12px;";
+        const title = document.createElement("summary");
+        title.textContent = "Pasos a desnivel y túneles";
+        panel.appendChild(title);
+        container.appendChild(panel);
+
+        const measurement = document.createElement("div");
+        measurement.style.cssText = "margin-top:8px;color:#b9c8c8;";
+        const showMeasurements = () => {
+            const samples = this.currentRoad?.userData.roadGroundProfile || [];
+            const heights = samples.flatMap(sample => [sample.left, sample.right]).filter(value => value !== null);
+            const missing = samples.length - samples.filter(sample => sample.left !== null && sample.right !== null).length;
+            measurement.textContent = heights.length
+                ? `Altura sobre el suelo: ${Math.min(...heights).toFixed(1)} a ${Math.max(...heights).toFixed(1)} m${missing ? " · Hay tramos sin suelo bajo los bordes" : ""}.`
+                : samples.length ? "No hay suelo del mapa bajo esta carretera." : "";
+        };
+        showMeasurements();
+        panel.appendChild(measurement);
+
+        const update = (patch) => {
+            this.pushHistory();
+            this.settings.structures = { ...defaultRoadStructures, ...this.settings.structures, ...patch };
+            if (this.syncToRoadObject()) this.pushHistory();
+            showMeasurements();
+        };
+        const select = (label, options, value, onChange) => {
+            const row = document.createElement("label");
+            row.style.cssText = "display:grid;gap:3px;margin:8px 0;";
+            row.append(document.createTextNode(label));
+            const input = document.createElement("select");
+            input.style.cssText = "background:#292929;color:white;padding:5px;min-width:0;width:100%;";
+            for (const [key, text] of options) input.add(new Option(text, key));
+            input.value = value || "";
+            input.onchange = () => onChange(input.value);
+            row.appendChild(input);
+            panel.appendChild(row);
+            return input;
+        };
+        const settings = { ...defaultRoadStructures, ...this.settings.structures };
+        const automatic = document.createElement("button");
+        automatic.type = "button";
+        automatic.textContent = "Agregar paso a desnivel automático";
+        automatic.style.cssText = "margin-top:8px;background:#343434;color:white;border:1px solid #555;border-radius:4px;padding:6px;cursor:pointer;";
+        automatic.onclick = () => {
+            update({ support: "round", approach: "fill", deck: "bent", tunnel: "arch", barriers: true });
+            this.updateSidebarContent();
+        };
+        panel.appendChild(automatic);
+
+        const styles = [
+            ["none", "Sin soporte"], ["fill", "Terraplén inclinado"], ["wall", "Muro de contención"],
+            ["square", "Pilar cuadrado"], ["round", "Pilar circular"], ["bent", "Doble pilar"]
+        ];
+        select("Soportes del resto de la carretera", styles, settings.support, support => update({ support }));
+        select("Soportes de rampas de cruce", styles, settings.approach, approach => update({ approach }));
+        select("Soportes del tablero de cruce", styles, settings.deck, deck => update({ deck }));
+        select("Túnel automático del tramo inferior", [
+            ["none", "Sin cubierta"], ["arch", "Bóveda"], ["box", "Cajón rectangular"]
+        ], settings.tunnel, tunnel => update({ tunnel }));
+        panel.appendChild(this.createCheckbox("Pretiles en tramos elevados", settings.barriers, barriers => update({ barriers })));
+        panel.appendChild(this.createSlider("Separación entre pilares", settings.spacing, 4, 30, 1,
+            spacing => update({ spacing }), "m"));
+
+        const finishes = [["concrete", "Hormigón"], ["stone", "Piedra"], ["earth", "Tierra compactada"], ["steel", "Acero"]];
+        for (const [part, label] of [["support", "Apoyos"], ["tunnel", "Túnel"], ["barrier", "Pretiles"]]) {
+            const surfaceKey = part + "Surface", textureKey = part + "Texture";
+            select("Acabado · " + label, finishes, settings[surfaceKey], surface => update({ [surfaceKey]: surface }));
+            const assets = this.customTextureAssets.filter(asset => asset.fileUrl);
+            const textures = [["", "Usar acabado integrado"], ...assets.map(asset => [asset.fileUrl, asset.name || "Textura"])];
+            if (settings[textureKey] && !assets.some(asset => asset.fileUrl === settings[textureKey])) textures.push([settings[textureKey], "Textura guardada"]);
+            const textureSelect = select("Textura · " + label, textures, settings[textureKey], url => update({ [textureKey]: url || undefined }));
+            const file = document.createElement("input");
+            file.type = "file";
+            file.accept = "image/*";
+            file.setAttribute("aria-label", "Subir textura para " + label.toLowerCase());
+            file.style.cssText = "display:block;width:100%;font-size:11px;";
+            const status = document.createElement("span");
+            status.setAttribute("role", "status");
+            file.onchange = async () => {
+                const image = file.files?.[0];
+                if (!image) return;
+                const road = this.currentRoad;
+                file.disabled = true;
+                status.textContent = "Subiendo textura…";
+                try {
+                    const asset = await uploadAsset(image, { kind: "TEXTURE", visibility: "UNLISTED", name: image.name });
+                    this.customTextureAssets = [asset, ...this.customTextureAssets.filter(item => item.id !== asset.id)];
+                    if (this.isVisible && this.currentRoad === road && panel.isConnected) {
+                        textureSelect.add(new Option(asset.name || image.name, asset.fileUrl));
+                        textureSelect.value = asset.fileUrl;
+                        update({ [textureKey]: asset.fileUrl });
+                    }
+                    status.textContent = "";
+                } catch {
+                    status.textContent = "No se pudo subir la textura.";
+                } finally {
+                    file.disabled = false;
+                    file.value = "";
+                }
+            };
+            panel.append(file, status);
+        }
+    }
+
     private renderCurvesTab(container: HTMLElement) {
         const title = document.createElement("div");
         title.textContent = "TEXTURAS Y ACABADOS";
         title.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px;";
         container.appendChild(title);
+        this.renderStructuresPanel(container);
 
         // 1. Base Color of Road (CALZADA)
         const colorLabel = document.createElement("div");
@@ -3846,7 +3955,7 @@ export class RoadTrackEditor {
         this.lastValidSettings = structuredClone(this.settings);
         this.syncTransformInputs();
         const count = this.settings.autoBridges?.length || 0;
-        this.showPathMessage(count ? `${count} cruce(s) a distinto nivel: el tramo más reciente pasa por arriba; paso libre mínimo de 5 m.` : "");
+        this.showPathMessage(count ? `${count} cruce(s) a distinto nivel: el tramo más reciente pasa por arriba; ${this.settings.structures?.tunnel !== "none" && this.settings.structures?.tunnel ? "cubierta configurada en el tramo inferior." : "paso libre mínimo de 5 m."}` : "");
         return true;
     }
 

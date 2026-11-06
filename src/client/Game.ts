@@ -536,6 +536,7 @@ export class Game {
 		this.invisibleWallBodies = [];
 
 		this.groundGroup = new THREE.Group();
+		this.groundGroup.name = "map-terrain";
 		this.groundGroup.position.y = -0.5;
 		this.sceneManager.scene.add(this.groundGroup);
 

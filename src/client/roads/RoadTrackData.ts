@@ -1,3 +1,4 @@
+import type { RoadStructureSettings } from "./RoadStructures";
 import type { RoadBridge } from "./RoadPathPlanner";
 import * as THREE from "three";
 import { type MapTextureSettings, normalizeTextureSettings } from "../utils/TextureMapping";
@@ -16,6 +17,7 @@ export interface HeightKeypoint {
 }
 
 export interface RoadTrackSettings {
+    structures?: RoadStructureSettings;
     crossingOrderReversed?: boolean; // preserve stroke chronology when reversing travel direction
     pathVersion?: 1; // validated centripetal path; absent on legacy maps
     autoBridges?: RoadBridge[]; // deterministic grade separation, saved with the map

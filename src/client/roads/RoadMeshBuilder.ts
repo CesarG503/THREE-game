@@ -423,6 +423,14 @@ export function buildRoadCollider(mesh: THREE.Mesh, world: any): any {
 
     world.createCollider(colliderDesc, rigidBody);
     mesh.userData.rigidBody = rigidBody;
+    for (const part of mesh.children) {
+        if (!(part instanceof THREE.Mesh) || !part.userData.roadStructure) continue;
+        const position = part.geometry.getAttribute("position");
+        if (position.count < 3) continue;
+        const triangles = Uint32Array.from({ length: position.count }, (_, i) => i);
+        world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(position.array), triangles)
+            .setFriction(0.9), rigidBody);
+    }
 
     return rigidBody;
 }

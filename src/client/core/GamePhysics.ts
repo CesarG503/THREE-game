@@ -22,9 +22,11 @@ export const getTubeSegments = (scale: any) => {
 
 export function regenerateObjectPhysics(this: Game, objectMesh: THREE.Object3D) {
 	if (!objectMesh || !this.world) return;
-	if (objectMesh.userData.isRoadTrack) {
-		(objectMesh as any).syncTransformFromMesh?.();
-	}
+	if (objectMesh.userData.isRoadTrack && (objectMesh as any).rebuildRoadPhysics) {
+        (objectMesh as any).syncTransformFromMesh();
+        (objectMesh as any).rebuildRoadPhysics();
+        return;
+    }
 
 	if (objectMesh.userData.rigidBody) {
 		this.world.removeRigidBody(objectMesh.userData.rigidBody);

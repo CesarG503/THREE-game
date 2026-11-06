@@ -478,3 +478,52 @@ test('new tracks spawn at world Y = 0.25 without overlapping ground Y = 0 and ed
     assert.equal(info.depth, 40);
   } finally { world.free(); }
 });
+
+test('road structures touch real terrain, rebuild after movement and persist through map loading', () => {
+  const { game, road, world } = fixture();
+  const scene = game.sceneManager.scene;
+  const terrain = new THREE.Group();
+  terrain.name = 'map-terrain';
+  const groundMesh = new THREE.Mesh(new THREE.BoxGeometry(200, 1, 200));
+  groundMesh.position.y = 1.5;
+  terrain.add(groundMesh);
+  scene.add(terrain);
+  try {
+    road.updateRoad({ structures: { support: 'square', barriers: true }, worldPosition: { x: 10, y: 9, z: 40 } });
+    const verify = (object, groundY) => {
+      const support = object.children.find(o => o.userData.roadStructure === 'support');
+      assert.ok(support);
+      object.updateWorldMatrix(true, true);
+      near(new THREE.Box3().setFromObject(support).min.y, groundY - 0.07, 0.001);
+      assert.equal(object.userData.rigidBody.numColliders(), 3);
+      assert.equal(world.bodies.len(), 1);
+    };
+    verify(road, 2);
+    road.setWorldPosition(12, 11, 41);
+    verify(road, 2);
+    groundMesh.position.y = 2.5;
+    road.rebuildRoadPhysics();
+    verify(road, 3);
+    loadMap.call(game, snapshot(game));
+    verify(roadIn(game), 3);
+  } finally { world.free(); }
+});
+
+test('automatic tunnel has a collidable roof and leaves both roadway levels open', () => {
+  const { road, world } = fixture();
+  try {
+    const settings = assertPlan(planFreehandRoad(eight(), getDefaultRoadSettings()));
+    road.updateRoad({ ...settings, structures: { tunnel: 'arch', deck: 'bent' } });
+    assert.ok(road.children.some(o => o.userData.roadStructure === 'tunnel'));
+    assert.equal(road.userData.rigidBody.numColliders(), 2);
+    const curve = createRoadCurve(settings, road.userData.trackCenter);
+    const crossing = settings.autoBridges[0];
+    const center = curve.getPointAt(crossing.lower).add(road.position);
+    world.step();
+    const ray = (y, direction) => world.castRay(new RAPIER.Ray({ x: center.x, y, z: center.z }, { x: 0, y: direction, z: 0 }), 10, true);
+    const ceiling = ray(road.position.y + 1, 1);
+    assert.ok(ceiling);
+    assert.ok(ceiling.timeOfImpact > 3 && ceiling.timeOfImpact < 5);
+    assert.ok(ray(road.position.y + 1, -1).timeOfImpact < 2);
+  } finally { world.free(); }
+});

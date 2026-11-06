@@ -11,6 +11,9 @@ import {
 } from "../types/experienceMode.types";
 import type { PlayerKilledEvent } from "../network/deathEventSchema";
 import { sanitizeText } from "../utils/sanitize";
+import type { DeathWorldConfig } from "../types/deathExperience.types";
+import { experienceNeedsPlayer, type DeathPlayerEvent } from "./death/DeathExperiencePlayer";
+import type { GameDeathExperienceHandle } from "./death/GameDeathExperience";
 
 /** How long the death screen waits for the server's verified kill data before showing anyway. */
 export const VERIFIED_KILL_WAIT_MS = 350;
@@ -66,6 +69,13 @@ export class DeathManager {
 	private respawnAvailableAt = 0;
 	private lastDeathState: DeathState | null = null;
 	private pendingDeathPresentation: { state: DeathState; timer: number | null } | null = null;
+	/** Local simulation speed while a death experience runs (read by GameLoop). Never slows network interpolation. */
+	public worldTimeScale = 1;
+	private deathExperience: GameDeathExperienceHandle | null = null;
+	/** Bumped on every start/stop so a late dynamic import never starts a stale experience. */
+	private deathExperienceToken = 0;
+	private deathScenario: Record<string, unknown> | null = null;
+	private respawnReadyTimer: number | null = null;
 
 	constructor(game: any) {
 		this.game = game;
@@ -233,6 +243,7 @@ export class DeathManager {
 			context,
 		};
 		this.lastDeathState = deathState;
+		this.startDeathExperience(deathState);
 
 		// Online: report the death; the server answers with verified killer data. Wait briefly for it.
 		const reported = this.game?.networkManager?.sendPlayerDied?.(context.cause, projectileId) === true;
@@ -280,6 +291,12 @@ export class DeathManager {
 		if (event.damageTaken > 0) context.damageTaken = event.damageTaken;
 		context.verified = true;
 		state.context = context;
+		if (this.deathScenario) {
+			if (context.killerName) this.deathScenario.killerName = context.killerName;
+			if (context.killerWeapon) this.deathScenario.weaponName = context.killerWeapon;
+			if (typeof context.distance === "number") this.deathScenario.distanceMeters = Math.round(context.distance * 10) / 10;
+		}
+		this.notifyDeathExperience({ kind: "data", field: "verified_kill" });
 
 		if (pending) this.presentDeath(state);
 	}
@@ -302,6 +319,13 @@ export class DeathManager {
 
 		// Show custom death screen
 		this.deathScreen.show(deathState);
+		this.clearRespawnReadyTimer();
+		if (willRespawn) {
+			this.respawnReadyTimer = setTimeout(() => {
+				this.respawnReadyTimer = null;
+				this.notifyDeathExperience({ kind: "data", field: "respawn_ready" });
+			}, Math.max(0, delay) * 1000) as any;
+		}
 
 		// Schedule respawn if applicable
 		if (willRespawn) {
@@ -353,6 +377,7 @@ export class DeathManager {
 	 * Handles actions triggered by the death screen buttons.
 	 */
 	public handleDeathAction(action: DeathActionButtonType) {
+		this.notifyDeathExperience({ kind: "input", action });
 		switch (action) {
 			case "respawn":
 				if (!this.canRespawnNow()) {
@@ -415,6 +440,7 @@ export class DeathManager {
 		}
 		this.clearTimer();
 		this.cancelPendingPresentation();
+		this.stopDeathExperience();
 		this.lastDeathState = null;
 		const character = this.game?.character;
 		if (!character) return;
@@ -462,6 +488,7 @@ export class DeathManager {
 		const mode = this.spectatorMode || this.getBaseActiveMode();
 		const spectator = mode.spectator || {};
 		if (spectator.enabled === false) return;
+		this.stopDeathExperience();
 		this.isSpectator = true;
 		this.spectatorMode = mode;
 		if (typeof document !== "undefined" && typeof CustomEvent !== "undefined") document.dispatchEvent(new CustomEvent("gameSpectatorChanged", { detail: { isSpectator: true } }));
@@ -778,6 +805,7 @@ export class DeathManager {
 	 * Resets lives and state on round or mode reset.
 	 */
 	public reset() {
+		this.stopDeathExperience();
 		this.clearTimer();
 		this.isProcessingDeath = false;
 		this.cleanupSpectator();
@@ -790,8 +818,65 @@ export class DeathManager {
 	public destroy() {
 		this.clearTimer();
 		this.cancelPendingPresentation();
+		this.stopDeathExperience();
 		this.cleanupSpectator();
 		this.deathScreen.destroy();
+	}
+
+	// ── Death experience (v3 phases, world, camera) ────────────────────────
+
+	/** True while the death experience drives the main camera; GameLoop then skips the camera controller. */
+	public get isDeathCameraActive(): boolean {
+		return this.deathExperience?.cameraActive === true;
+	}
+
+	/** Forwarded from emitSignal so phases can advance on map logic signals. */
+	public onLogicSignal(signal: string) {
+		this.notifyDeathExperience({ kind: "signal", signal });
+	}
+
+	private notifyDeathExperience(event: DeathPlayerEvent) {
+		this.deathExperience?.notify(event);
+	}
+
+	private startDeathExperience(state: DeathState) {
+		this.stopDeathExperience();
+		const screen = state.activeMode?.deathScreen;
+		const experience = screen?.experience;
+		if (!experienceNeedsPlayer(experience) || typeof document === "undefined" || !this.game?.sceneManager?.camera) return;
+		const token = this.deathExperienceToken;
+		const scenario: Record<string, unknown> = { cause: state.cause };
+		this.deathScenario = scenario;
+
+		import("./death/GameDeathExperience")
+			.then(({ startGameDeathExperience }) => {
+				if (token !== this.deathExperienceToken || this.lastDeathState !== state) return;
+				this.deathExperience = startGameDeathExperience(this.game, experience, {
+					respawnDelayMs: Math.max(0, state.respawnDelay) * 1000,
+					reduceMotion: screen?.accessibility?.reduceMotion === true,
+					scenario,
+					onWorld: (world: DeathWorldConfig) => {
+						this.worldTimeScale = world.timeScale;
+					},
+				});
+			})
+			.catch((err) => console.warn("[DeathManager] Death experience failed to load:", err));
+	}
+
+	private stopDeathExperience() {
+		this.deathExperienceToken++;
+		this.clearRespawnReadyTimer();
+		this.deathExperience?.stop();
+		this.deathExperience = null;
+		this.deathScenario = null;
+		this.worldTimeScale = 1;
+	}
+
+	private clearRespawnReadyTimer() {
+		if (this.respawnReadyTimer !== null) {
+			clearTimeout(this.respawnReadyTimer);
+			this.respawnReadyTimer = null;
+		}
 	}
 
 	private clearTimer() {

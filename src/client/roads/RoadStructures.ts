@@ -1,15 +1,25 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { createRoadCurve, evaluateRoadHeight } from "./RoadPathPlanner";
+import { createRoadCurve, evaluateRoadHeight, type RoadBridge } from "./RoadPathPlanner";
 import type { RoadTrackSettings } from "./RoadTrackData";
 
 export type SupportStyle = "none" | "fill" | "wall" | "square" | "round" | "bent";
 export type StructureSurface = "concrete" | "stone" | "earth" | "steel";
+export type TunnelStyle = "none" | "arch" | "box";
+export interface RoadStructureSection {
+    id: string;
+    start: number;
+    end: number;
+    support?: SupportStyle;
+    tunnel?: TunnelStyle;
+    barriers?: boolean;
+}
 export interface RoadStructureSettings {
+    sections?: RoadStructureSection[];
     support: SupportStyle;
     approach: SupportStyle;
     deck: SupportStyle;
-    tunnel: "none" | "arch" | "box";
+    tunnel: TunnelStyle;
     barriers: boolean;
     spacing: number;
     supportSurface: StructureSurface;
@@ -25,6 +35,55 @@ export const defaultRoadStructures: RoadStructureSettings = {
     barriers: false, spacing: 12, supportSurface: "concrete",
     tunnelSurface: "concrete", barrierSurface: "steel"
 };
+
+export const supportLabels: Record<SupportStyle, string> = {
+    none: "Sin soporte", fill: "Terraplén", wall: "Muro", square: "Pilar cuadrado",
+    round: "Pilar circular", bent: "Doble pilar"
+};
+export const tunnelLabels: Record<TunnelStyle, string> = {
+    none: "Sin cubierta", arch: "Bóveda", box: "Cajón rectangular"
+};
+
+export function resolveRoadStructureSpans(settings: RoadTrackSettings, length: number) {
+    const config = { ...defaultRoadStructures, ...settings.structures };
+    const sections = (config.sections || []).filter(section =>
+        Number.isFinite(section.start) && Number.isFinite(section.end) && section.start >= 0 && section.end <= 1 && section.end > section.start);
+    const bridges = settings.autoBridges || [];
+    const boundaries = new Set<number>([0, 1]);
+    const wrap = (u: number) => settings.closed ? ((u % 1) + 1) % 1 : THREE.MathUtils.clamp(u, 0, 1);
+    const distance = (a: number, b: number) => settings.closed
+        ? Math.min(Math.abs(a - b), 1 - Math.abs(a - b)) : Math.abs(a - b);
+    for (const bridge of bridges) {
+        for (const [at, radius] of [[bridge.upper, bridge.plateau], [bridge.upper, bridge.plateau + bridge.ramp],
+            [bridge.lower, Math.min(bridge.plateau, length * 0.12)]]) {
+            boundaries.add(wrap(at - radius / length));
+            boundaries.add(wrap(at + radius / length));
+        }
+    }
+    for (const section of sections) {
+        boundaries.add(section.start);
+        boundaries.add(section.end);
+    }
+    const cuts = [...boundaries].sort((a, b) => a - b);
+    return cuts.slice(0, -1).map((start, index) => {
+        const end = cuts[index + 1];
+        const middle = (start + end) / 2;
+        const upper = bridges.find(bridge => distance(middle, bridge.upper) * length <= bridge.plateau + bridge.ramp);
+        const deck = Boolean(upper && distance(middle, upper.upper) * length <= upper.plateau);
+        const lower = bridges.find(bridge => distance(middle, bridge.lower) * length <= Math.min(bridge.plateau, length * 0.12));
+        let support = deck ? config.deck : upper ? config.approach : config.support;
+        let tunnel: TunnelStyle = lower ? config.tunnel : "none";
+        let barriers = config.barriers;
+        const overrides = { support: undefined, tunnel: undefined, barriers: undefined } as Record<"support" | "tunnel" | "barriers", string | undefined>;
+        for (const section of sections) {
+            if (middle < section.start || middle >= section.end) continue;
+            if (section.support !== undefined) { support = section.support; overrides.support = section.id; }
+            if (section.tunnel !== undefined) { tunnel = section.tunnel; overrides.tunnel = section.id; }
+            if (section.barriers !== undefined) { barriers = section.barriers; overrides.barriers = section.id; }
+        }
+        return { start, end, support, tunnel, barriers, deck, lower, overrides };
+    });
+}
 
 type Part = "support" | "tunnel" | "barrier";
 const palette: Record<StructureSurface, [number, number, number]> = {
@@ -99,7 +158,7 @@ export function buildRoadStructures(road: THREE.Mesh, settings: RoadTrackSetting
     delete road.userData.roadGroundProfile;
     const config = { ...defaultRoadStructures, ...settings.structures };
     if (!settings.structures || settings.points.length < 2) return;
-    if (config.support === "none" && config.approach === "none" && config.deck === "none" && config.tunnel === "none" && !config.barriers) return;
+    if (config.support === "none" && config.approach === "none" && config.deck === "none" && config.tunnel === "none" && !config.barriers && !config.sections?.length) return;
 
     if (!road.geometry.getAttribute("position")) return;
     road.updateWorldMatrix(true, false);
@@ -112,6 +171,7 @@ export function buildRoadStructures(road: THREE.Mesh, settings: RoadTrackSetting
     const distance = (a: number, b: number) => settings.closed ? Math.min(Math.abs(a - b), length - Math.abs(a - b)) : Math.abs(a - b);
     const half = settings.width / 2;
     const bridges = settings.autoBridges || [];
+    const spans = resolveRoadStructureSpans(settings, length);
     const ray = new THREE.Raycaster();
     const down = new THREE.Vector3(0, -1, 0);
     const ground = (p: THREE.Vector3) => {
@@ -167,10 +227,20 @@ export function buildRoadStructures(road: THREE.Mesh, settings: RoadTrackSetting
     };
     let lastPier = -Infinity;
     const groundProfile: { distance: number; left: number | null; right: number | null }[] = [];
-    for (let i = 0; i <= intervals; i++) {
-        const s = i * length / intervals;
-        const left = new THREE.Vector3().fromBufferAttribute(positions, i * 4 + 2);
-        const right = new THREE.Vector3().fromBufferAttribute(positions, i * 4 + 3);
+    const samples = spans.flatMap(span => {
+        const count = Math.max(1, Math.ceil((span.end - span.start) * intervals));
+        return Array.from({ length: count + 1 }, (_, i) => ({ span, u: THREE.MathUtils.lerp(span.start, span.end, i / count) }));
+    });
+    const shoulder = (u: number, offset: number) => {
+        const ring = u * intervals;
+        const first = Math.floor(ring);
+        return new THREE.Vector3().fromBufferAttribute(positions, first * 4 + offset)
+            .lerp(new THREE.Vector3().fromBufferAttribute(positions, Math.min(first + 1, intervals) * 4 + offset), ring - first);
+    };
+    for (const { u, span } of samples) {
+        const s = u * length;
+        const left = shoulder(u, 2);
+        const right = shoulder(u, 3);
         const mid = left.clone().lerp(right, 0.5);
         const side = right.clone().sub(left).setY(0).normalize();
         const leftGround = ground(left), rightGround = ground(right);
@@ -179,9 +249,8 @@ export function buildRoadStructures(road: THREE.Mesh, settings: RoadTrackSetting
         const leftHeight = elevation(left, leftGround), rightHeight = elevation(right, rightGround);
         groundProfile.push({ distance: s, left: leftHeight, right: rightHeight });
         const rise = Math.max(leftHeight ?? 0, rightHeight ?? 0);
-        const crossing = bridges.find(b => distance(s, b.upper * length) <= b.plateau + b.ramp);
-        const deck = crossing && distance(s, crossing.upper * length) <= crossing.plateau;
-        const style = deck ? config.deck : crossing ? config.approach : config.support;
+        const { support: style, deck } = span;
+        if (previous && previous.style !== style) lastPier = -Infinity;
         const slope = style === "fill" ? Math.min(rise * 0.8, settings.width) : 0;
         let fill: THREE.Vector3[] | null = null;
         if ((style === "fill" || style === "wall") && rise > 0.12 && !hitsLower(s, mid, half + slope + 2)) {
@@ -190,15 +259,15 @@ export function buildRoadStructures(road: THREE.Mesh, settings: RoadTrackSetting
             if (toeL && toeR) fill = [left, toeL, toeR, right];
         }
         if (fill && previous?.fill && previous.style === style) {
-            strip(parts.support, previous.fill, fill, s - previous.s);
+            if (s > previous.s + 1e-6) strip(parts.support, previous.fill, fill, s - previous.s);
         } else {
             if (previous?.fill) capFill(previous.fill);
-            if (fill && (i !== 0 || !settings.closed)) capFill(fill);
+            if (fill && (u > 0 || !settings.closed)) capFill(fill);
         }
         const pierStyle = style === "round" || style === "square" || style === "bent";
         const radius = THREE.MathUtils.clamp(settings.width * 0.07, 0.35, 1.4);
         if (pierStyle && rise > 0.35 && s - lastPier >= THREE.MathUtils.clamp(config.spacing || 12, 3, 60)
-            && (!settings.closed || i < intervals)) {
+            && (!settings.closed || u < 1)) {
             const offsets = style === "bent" ? [-0.64, 0.64] : [0];
             let placed = false;
             for (const offset of offsets) {
@@ -211,34 +280,50 @@ export function buildRoadStructures(road: THREE.Mesh, settings: RoadTrackSetting
             }
             if (placed) lastPier = s;
         }
-        const rails = config.barriers && (rise > 0.45 || deck) ? [left, right].map((shoulder, index) => {
+        const rails = span.barriers && (rise > 0.45 || deck || span.overrides.barriers !== undefined) ? [left, right].map((shoulder, index) => {
             const edge = shoulder.clone().lerp(mid, 0.025).add(new THREE.Vector3(0, settings.curbHeight, 0));
             const outer = edge.clone().addScaledVector(side, index ? 0.18 : -0.18);
             return [edge, edge.clone().add(new THREE.Vector3(0, 0.85, 0)), outer.clone().add(new THREE.Vector3(0, 0.85, 0)), outer];
         }) : null;
-        if (rails && previous?.rails) rails.forEach((rail, index) => strip(parts.barrier, previous!.rails![index], rail, s - previous!.s));
+        if (rails && previous?.rails && s > previous.s + 1e-6) rails.forEach((rail, index) => strip(parts.barrier, previous!.rails![index], rail, s - previous!.s));
         previous = { s, style, fill, rails };
     }
 
     if (previous?.fill && !settings.closed) capFill(previous.fill);
     road.userData.roadGroundProfile = groundProfile;
 
-    if (config.tunnel !== "none") for (const bridge of bridges) {
-        const span = Math.min(bridge.plateau, length * 0.12);
-        const upper = frame(bridge.upper * length).p;
-        const lower = frame(bridge.lower * length).p;
-        const roof = Math.min(5, upper.y - lower.y - settings.curbHeight - half * Math.abs(Math.sin(THREE.MathUtils.degToRad(settings.banking))) - 0.4);
+    // Merge adjacent intervals of the same cover before making the tube, so
+    // edits to supports or guardrails do not create extra portals.
+    const covers: { start: number; end: number; tunnel: TunnelStyle; lower?: RoadBridge }[] = [];
+    for (const span of spans) {
+        if (span.tunnel === "none") continue;
+        const last = covers[covers.length - 1];
+        if (last && last.end === span.start && last.tunnel === span.tunnel && last.lower === span.lower) last.end = span.end;
+        else covers.push({ start: span.start, end: span.end, tunnel: span.tunnel, lower: span.lower });
+    }
+    if (settings.closed && covers.length > 1) {
+        const first = covers[0], last = covers[covers.length - 1];
+        if (first.start === 0 && last.end === 1 && first.tunnel === last.tunnel && first.lower === last.lower) {
+            last.end += first.end;
+            covers.shift();
+        }
+    }
+    for (const cover of covers) {
+        const bridge = cover.lower;
+        const bankMargin = half * Math.abs(Math.sin(THREE.MathUtils.degToRad(settings.banking)));
+        const gap = bridge ? frame(bridge.upper * length).p.y - frame(bridge.lower * length).p.y : Infinity;
+        const roof = Math.min(5, gap - settings.curbHeight - bankMargin - 0.4);
         if (roof < 3.5) continue;
         let previousRing: THREE.Vector3[] | null = null;
         let previousOuter: THREE.Vector3[] | null = null;
-        const rings = Math.max(2, Math.ceil(span * 2));
+        const coverLength = (cover.end - cover.start) * length;
+        const rings = Math.max(2, Math.min(4096, Math.ceil(coverLength)));
         for (let i = 0; i <= rings; i++) {
-            const s = bridge.lower * length + (2 * i / rings - 1) * span;
-            if (!settings.closed && (s < 0 || s > length)) continue;
+            const s = cover.start * length + coverLength * i / rings;
             const { p, side } = frame(s);
             const width = half + 0.7;
             const point = (x: number, y: number) => p.clone().addScaledVector(side, x).add(new THREE.Vector3(0, y, 0));
-            const shape = config.tunnel === "box" ? [point(-width, -0.35), point(-width, roof), point(width, roof), point(width, -0.35)]
+            const shape = cover.tunnel === "box" ? [point(-width, -0.35), point(-width, roof), point(width, roof), point(width, -0.35)]
                 : [point(-width, -0.35), ...Array.from({ length: 13 }, (_, j) => {
                     const angle = Math.PI * j / 12;
                     return point(-width * Math.cos(angle), roof - 0.9 + 0.9 * Math.sin(angle));
@@ -249,8 +334,8 @@ export function buildRoadStructures(road: THREE.Mesh, settings: RoadTrackSetting
                     .add(new THREE.Vector3(0, Math.max(0, offset.y) / roof * 0.28, 0));
             });
             if (previousRing && previousOuter) {
-                strip(parts.tunnel, previousRing, shape, span * 2 / rings);
-                strip(parts.tunnel, previousOuter, outer, span * 2 / rings);
+                strip(parts.tunnel, previousRing, shape, coverLength / rings);
+                strip(parts.tunnel, previousOuter, outer, coverLength / rings);
             } else {
                 strip(parts.tunnel, shape, outer, 0.28);
             }

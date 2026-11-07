@@ -527,3 +527,35 @@ test('automatic tunnel has a collidable roof and leaves both roadway levels open
     assert.ok(ray(road.position.y + 1, -1).timeOfImpact < 2);
   } finally { world.free(); }
 });
+
+test('section overrides combine supports, covers and barriers and persist after map reload', async () => {
+  const { resolveRoadStructureSpans } = await server.ssrLoadModule('/src/client/roads/RoadStructures.ts');
+  const { game, road, world } = fixture();
+  const terrain = new THREE.Mesh(new THREE.BoxGeometry(200, 1, 200));
+  terrain.position.y = -0.5;
+  terrain.name = 'map-terrain';
+  game.sceneManager.scene.add(terrain);
+  try {
+    road.updateRoad({ pathVersion: 1, worldPosition: { x: 10, y: 6, z: 40 }, structures: { sections: [
+      { id: 'fill', start: 0, end: 0.5, support: 'fill' },
+      { id: 'portal', start: 0.25, end: 0.75, tunnel: 'box', barriers: true },
+      { id: 'pillars', start: 0.5, end: 1, support: 'round' }
+    ] } });
+    const getSpans = object => resolveRoadStructureSpans(object.roadSettings, 40).map(span => [
+      span.start, span.end, span.support, span.tunnel, span.barriers
+    ]);
+    const expected = [
+      [0, 0.25, 'fill', 'none', false], [0.25, 0.5, 'fill', 'box', true],
+      [0.5, 0.75, 'round', 'box', true], [0.75, 1, 'round', 'none', false]
+    ];
+    assert.deepEqual(getSpans(road), expected);
+    loadMap.call(game, snapshot(game));
+    const loaded = roadIn(game);
+    assert.deepEqual(getSpans(loaded), expected);
+    assert.equal(loaded.userData.rigidBody.numColliders(), 4);
+    const shell = loaded.children.find(child => child.userData.roadStructure === 'tunnel');
+    shell.geometry.computeBoundingBox();
+    near(shell.geometry.boundingBox.min.z, -10, 0.03);
+    near(shell.geometry.boundingBox.max.z, 10, 0.03);
+  } finally { world.free(); }
+});

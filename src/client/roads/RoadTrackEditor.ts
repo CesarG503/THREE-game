@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as THREE from "three";
-import { defaultRoadStructures } from "./RoadStructures";
+import { defaultRoadStructures, resolveRoadStructureSpans, supportLabels, tunnelLabels } from "./RoadStructures";
 import { createRoadCurve, planRoad, planFreehandRoad, evaluateRoadHeight, previewLogicalClosure } from "./RoadPathPlanner";
 import {
     type RoadTrackSettings,
@@ -220,11 +220,14 @@ export class RoadTrackEditor {
 
         // Resize observer
         const ro = new ResizeObserver(() => {
+            centerWrapper.style.setProperty("--road-profile-height", this.profileContainer.offsetHeight + "px");
             this.resizeCanvas();
             this.draw2D();
             this.drawProfile();
         });
         ro.observe(this.canvas);
+        ro.observe(this.profileContainer);
+        ro.observe(this.profileCanvas);
     }
 
     private buildHeader(): HTMLElement {
@@ -505,6 +508,11 @@ export class RoadTrackEditor {
             val.badge.style.color = isActive ? "#000" : "#cbd5e1";
         });
 
+        if (this.structurePanel) {
+            const visible = this.activeTab === "curves";
+            this.structurePanel.hidden = !visible;
+            this.structureDivider.hidden = !visible;
+        }
         this.tabContentArea.innerHTML = "";
         this.inputPosX = this.inputPosY = this.inputPosZ = null;
         this.inputRotX = this.inputRotY = this.inputRotZ = null;
@@ -1817,7 +1825,7 @@ export class RoadTrackEditor {
         const toolbar = document.createElement("div");
         toolbar.style.cssText = `
             position: absolute;
-            bottom: 156px;
+            bottom: calc(var(--road-profile-height, 156px) + 10px);
             left: 50%;
             transform: translateX(-50%);
             background: rgba(18, 18, 18, 0.92);
@@ -1868,10 +1876,307 @@ export class RoadTrackEditor {
         return toolbar;
     }
 
+    private structurePanel!: HTMLElement;
+    private structureBody!: HTMLElement;
+    private structureDivider!: HTMLElement;
+    private structureTimeline!: HTMLElement;
+    private structureForm!: HTMLElement;
+    private structureList!: HTMLSelectElement;
+    private structureTimelineKey = "";
+    private structureEditingId: string | null = null;
+
+    private buildStructureTimeline() {
+        const panel = document.createElement("section");
+        this.structurePanel = panel;
+        panel.hidden = this.activeTab !== "curves";
+        panel.style.cssText = "flex:0 0 auto;min-width:0;";
+        this.structureBody = document.createElement("div");
+        this.structureBody.style.cssText = "height:82px;overflow-y:auto;";
+        panel.setAttribute("aria-label", "Estructuras por tramo");
+        const header = document.createElement("div");
+        header.style.cssText = "display:flex;justify-content:space-between;align-items:center;font-size:11px;margin-bottom:4px;";
+        const title = document.createElement("strong");
+        title.textContent = "Estructuras por tramo";
+        const add = document.createElement("button");
+        add.type = "button";
+        add.textContent = "+ Agregar tramo";
+        add.onclick = () => this.editStructureSection();
+        this.structureList = document.createElement("select");
+        this.structureList.setAttribute("aria-label", "Tramos guardados");
+        this.structureList.style.cssText = "margin-left:auto;margin-right:6px;max-width:45%;font-size:11px;color:white;background:#242830;";
+        this.structureList.onchange = () => {
+            if (this.structureList.value) this.editStructureSection(this.structureList.value);
+        };
+        header.append(title, this.structureList, add);
+        this.structureTimeline = document.createElement("div");
+        // The endpoints align with the horizontal scale of the height profile.
+        this.structureTimeline.style.cssText = "display:grid;gap:2px;position:relative;margin:0 22px 0 38px;";
+        this.structureForm = document.createElement("div");
+        this.structureForm.hidden = true;
+        this.structureBody.append(header, this.structureTimeline);
+        panel.append(this.structureBody, this.structureForm);
+        return panel;
+    }
+
+    private renderStructureTimeline(length: number) {
+        if (!this.structureTimeline) return;
+        const key = JSON.stringify([length, this.settings.closed, this.settings.autoBridges, this.settings.structures, this.structureEditingId]);
+        if (key === this.structureTimelineKey) return;
+        this.structureTimelineKey = key;
+        this.structureTimeline.replaceChildren();
+        const saved = this.settings.structures?.sections || [];
+        this.structureList.replaceChildren(new Option("Tramos guardados", ""));
+        for (const section of saved) {
+            const range = `${(section.start * length).toFixed(1)}–${(section.end * length).toFixed(1)} m`;
+            const types = [
+                section.support && supportLabels[section.support],
+                section.tunnel && tunnelLabels[section.tunnel],
+                section.barriers === undefined ? "" : section.barriers ? "Pretiles" : "Sin pretiles"
+            ].filter(Boolean).join(" + ");
+            this.structureList.add(new Option(`${range} · ${types}`, section.id));
+        }
+        this.structureList.hidden = !saved.length || length < 1;
+        this.structureList.value = this.structureEditingId || "";
+        if (length < 1) return;
+        const spans = resolveRoadStructureSpans(this.settings, length);
+        const supportColors = { none: "#242830", fill: "#6c472b", wall: "#52596b", square: "#275670", round: "#365f4e", bent: "#655083" };
+        const lanes = [
+            { type: "support", label: "Apoyos", name: span => supportLabels[span.support], color: span => supportColors[span.support] },
+            { type: "tunnel", label: "Cubiertas", name: span => tunnelLabels[span.tunnel], color: span => span.tunnel === "arch" ? "#3d5292" : span.tunnel === "box" ? "#62417c" : "#242830" },
+            { type: "barriers", label: "Pretiles", name: span => span.barriers ? "Pretiles" : "Sin pretiles", color: span => span.barriers ? "#5b5528" : "#242830" }
+        ];
+        for (const lane of lanes) {
+            const row = document.createElement("div");
+            row.setAttribute("role", "group");
+            row.setAttribute("aria-label", lane.label);
+            row.style.cssText = "display:flex;height:17px;min-width:0;position:relative;";
+            const label = document.createElement("span");
+            label.textContent = lane.label;
+            label.style.cssText = "position:absolute;right:100%;padding-right:4px;font-size:8px;line-height:17px;color:#acb5c5;";
+            row.appendChild(label);
+            const merged = [];
+            for (const span of spans) {
+                const previous = merged.at(-1);
+                const id = span.overrides[lane.type];
+                const name = lane.name(span);
+                if (previous && previous.id === id && previous.name === name) previous.end = span.end;
+                else merged.push({ start: span.start, end: span.end, id, name, color: lane.color(span) });
+            }
+            for (const segment of merged) {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.style.cssText = `flex:0 0 ${(segment.end - segment.start) * 100}%;box-sizing:border-box;min-width:0;padding:0 2px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border:1px solid #141416;border-radius:3px;background:${segment.color};color:#fff;font:10px system-ui;`;
+                button.textContent = segment.name;
+                button.title = `${segment.name} · ${(segment.start * length).toFixed(1)}–${(segment.end * length).toFixed(1)} m`;
+                button.setAttribute("aria-label", button.title);
+                if (segment.id && segment.id === this.structureEditingId) button.style.outline = "1px solid #b5e3ff";
+                button.onclick = () => {
+                    this.playheadNorm = (segment.start + segment.end) / 2;
+                    this.editStructureSection(segment.id, segment.start, segment.end);
+                    this.drawProfile();
+                    this.draw2D();
+                };
+                row.appendChild(button);
+            }
+            this.structureTimeline.appendChild(row);
+        }
+        const selected = saved.find(section => section.id === this.structureEditingId);
+        if (selected) this.addStructureRangeHandles(selected, length);
+    }
+
+    private resizeGrip(label: string, target: HTMLElement, minimum: number, maximum: number) {
+        const grip = document.createElement("div");
+        grip.setAttribute("role", "separator");
+        grip.setAttribute("aria-label", label);
+        grip.setAttribute("aria-orientation", "horizontal");
+        grip.tabIndex = 0;
+        grip.title = label;
+        grip.style.cssText = "height:8px;flex:none;cursor:ns-resize;touch-action:none;background:linear-gradient(transparent 38%,#5a6271 38%,#5a6271 63%,transparent 63%);";
+        const resize = (height: number) => {
+            const available = this.profileContainer.parentElement?.clientHeight || 600;
+            const limit = Math.max(minimum, Math.min(maximum, available * 0.55 - 28));
+            target.style.height = `${THREE.MathUtils.clamp(height, minimum, limit)}px`;
+        };
+        grip.onpointerdown = event => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            grip.setPointerCapture(event.pointerId);
+            const start = event.clientY;
+            const height = target.offsetHeight;
+            grip.onpointermove = move => resize(height + start - move.clientY);
+            grip.onlostpointercapture = () => { grip.onpointermove = null; };
+        };
+        grip.onkeydown = event => {
+            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+            event.preventDefault();
+            resize(target.offsetHeight + (event.key === "ArrowUp" ? 10 : -10));
+        };
+        return grip;
+    }
+
+    private addStructureRangeHandles(section, length: number) {
+        const overlay = document.createElement("div");
+        overlay.style.cssText = "position:absolute;top:0;bottom:0;pointer-events:none;border:1px solid #9edbff;background:#64b5ff20;box-sizing:border-box;z-index:2;";
+        const paint = (from, to) => {
+            overlay.style.left = `${from * 100}%`;
+            overlay.style.width = `${(to - from) * 100}%`;
+        };
+        paint(section.start, section.end);
+        const minimum = Math.min(1, 0.25 / length);
+        for (const edge of ["start", "end"]) {
+            const grip = document.createElement("button");
+            grip.type = "button";
+            const label = edge === "start" ? "Arrastrar inicio del tramo" : "Arrastrar fin del tramo";
+            grip.setAttribute("aria-label", label);
+            grip.title = label;
+            grip.style.cssText = `position:absolute;${edge === "start" ? "left" : "right"}:-5px;top:0;bottom:0;width:11px;padding:0;border:1px solid #bdeaff;border-radius:3px;background:#376681;color:white;pointer-events:auto;cursor:ew-resize;touch-action:none;`;
+            grip.textContent = "⋮";
+            const adjust = value => edge === "start"
+                ? THREE.MathUtils.clamp(value, 0, section.end - minimum)
+                : THREE.MathUtils.clamp(value, section.start + minimum, 1);
+            const commit = value => {
+                if (Math.abs(value - section[edge]) < 1e-8) return;
+                this.pushHistory();
+                this.settings.structures.sections = this.settings.structures.sections.map(item =>
+                    item.id === section.id ? { ...item, [edge]: value } : item);
+                if (this.syncToRoadObject()) this.pushHistory();
+                this.editStructureSection(section.id);
+                this.drawProfile();
+                this.draw2D();
+            };
+            grip.onpointerdown = event => {
+                if (event.button !== 0) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const width = this.structureTimeline.getBoundingClientRect().width;
+                if (!width) return;
+                grip.setPointerCapture(event.pointerId);
+                const valueAt = clientX => adjust(section[edge] + (clientX - event.clientX) / width);
+                grip.onpointermove = move => {
+                    const value = valueAt(move.clientX);
+                    paint(edge === "start" ? value : section.start, edge === "end" ? value : section.end);
+                    const input = this.structureForm.querySelector(edge === "start" ? '[aria-label="Inicio (m)"]' : '[aria-label="Fin (m)"]');
+                    if (input) input.value = (value * length).toFixed(2);
+                };
+                grip.onpointerup = up => commit(valueAt(up.clientX));
+                grip.onlostpointercapture = () => {
+                    grip.onpointermove = grip.onpointerup = null;
+                    if (overlay.isConnected) {
+                        paint(section.start, section.end);
+                        const input = this.structureForm.querySelector(edge === "start" ? '[aria-label="Inicio (m)"]' : '[aria-label="Fin (m)"]');
+                        if (input) input.value = (section[edge] * length).toFixed(2);
+                    }
+                };
+            };
+            grip.onkeydown = event => {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault();
+                commit(adjust(section[edge] + (event.key === "ArrowRight" ? 1 : -1) / length));
+                this.structureTimeline.querySelector(`[aria-label="${label}"]`)?.focus();
+            };
+            overlay.appendChild(grip);
+        }
+        this.structureTimeline.appendChild(overlay);
+    }
+
+    private editStructureSection(id?: string, rangeStart?: number, rangeEnd?: number) {
+        const length = this.getCachedCurveData()?.length || 0;
+        if (length < 1) {
+            this.showPathMessage("Dibuja una carretera para agregar estructuras por tramo.");
+            return;
+        }
+        const sections = this.settings.structures?.sections || [];
+        const section = sections.find(item => item.id === id);
+        this.structureEditingId = section?.id || null;
+        this.structureForm.hidden = false;
+        const form = document.createElement("form");
+        form.style.cssText = "display:flex;align-items:end;gap:6px;flex-wrap:wrap;background:#262931;padding:5px;border-radius:4px;font:11px system-ui;";
+        const field = (name, input) => {
+            const label = document.createElement("label");
+            label.style.cssText = "display:grid;gap:2px;min-width:0;";
+            label.append(name, input);
+            input.setAttribute("aria-label", name);
+            input.style.cssText = "background:#15171b;color:white;border:1px solid #4b515d;border-radius:3px;padding:2px;";
+            form.appendChild(label);
+            return input;
+        };
+        const position = (name, value) => {
+            const input = document.createElement("input");
+            input.type = "number"; input.step = "any"; input.min = "0"; input.required = true;
+            input.value = (value * length).toFixed(2);
+            field(name, input).style.width = "65px";
+            return input;
+        };
+        const start = position("Inicio (m)", section?.start ?? rangeStart ?? Math.min(this.playheadNorm, 0.95));
+        const end = position("Fin (m)", section?.end ?? rangeEnd ?? Math.min(1, Math.min(this.playheadNorm, 0.95) + 0.1));
+        const choice = (label, options, value) => {
+            const input = document.createElement("select");
+            input.add(new Option("Heredar", ""));
+            for (const [key, text] of Object.entries(options)) input.add(new Option(text, key));
+            input.value = value ?? "";
+            return field(label, input);
+        };
+        const support = choice("Apoyo", supportLabels, section?.support);
+        const tunnel = choice("Cubierta", tunnelLabels, section?.tunnel);
+        const barriers = choice("Pretiles", { yes: "Con pretiles", no: "Sin pretiles" },
+            section?.barriers === undefined ? "" : section.barriers ? "yes" : "no");
+        const button = (text, action?) => {
+            const element = document.createElement("button");
+            element.type = action ? "button" : "submit";
+            element.textContent = text;
+            if (action) element.onclick = action;
+            form.appendChild(element);
+        };
+        const close = () => {
+            this.structureForm.hidden = true;
+            this.structureEditingId = null;
+            this.renderStructureTimeline(length);
+        };
+        const apply = next => {
+            this.pushHistory();
+            this.settings.structures = { ...defaultRoadStructures, ...this.settings.structures, sections: next };
+            if (this.syncToRoadObject()) this.pushHistory();
+            close();
+            this.drawProfile();
+        };
+        const error = document.createElement("span");
+        error.setAttribute("role", "status");
+        error.style.color = "#fcb3a7";
+        form.onsubmit = event => {
+            event.preventDefault();
+            const from = Number(start.value), to = Number(end.value);
+            if (!Number.isFinite(from) || !Number.isFinite(to) || from < 0 || to > length + 0.01 || to - from < Math.min(0.25, length)) {
+                error.textContent = `Indica un intervalo válido entre 0 y ${length.toFixed(2)} m.`;
+                return;
+            }
+            if (!support.value && !tunnel.value && !barriers.value) {
+                error.textContent = "Elige al menos una estructura o un ajuste.";
+                return;
+            }
+            const edited = {
+                id: section?.id || THREE.MathUtils.generateUUID(),
+                start: from / length, end: Math.min(1, to / length),
+                support: support.value || undefined,
+                tunnel: tunnel.value || undefined,
+                barriers: barriers.value ? barriers.value === "yes" : undefined
+            };
+            const current = this.settings.structures?.sections || [];
+            apply(section ? current.map(item => item.id === section.id ? edited : item) : [...current, edited]);
+        };
+        button("Guardar tramo");
+        if (section) button("Quitar tramo", () => apply((this.settings.structures?.sections || []).filter(item => item.id !== section.id)));
+        button("Cerrar", close);
+        form.appendChild(error);
+        this.structureForm.replaceChildren(form);
+        this.renderStructureTimeline(length);
+
+    }
+
     private buildProfileDrawer(): HTMLElement {
         const drawer = document.createElement("div");
         drawer.style.cssText = `
-            height: 142px;
+            max-height: 55%;
+            overflow-y: auto;
             background: rgba(15, 15, 15, 0.96);
             border-top: 1px solid rgba(255, 255, 255, 0.12);
             display: flex;
@@ -2019,8 +2324,8 @@ export class RoadTrackEditor {
         this.profileCanvas = document.createElement("canvas");
         this.profileCanvas.style.cssText = `
             width: 100%;
-            flex: 1;
-            min-height: 82px;
+            flex: 0 0 auto;
+            height: 62px;
             cursor: crosshair;
             display: block;
             background: #141416;
@@ -2028,6 +2333,12 @@ export class RoadTrackEditor {
         `;
         drawer.appendChild(this.profileCanvas);
         this.profileCtx = this.profileCanvas.getContext("2d")!;
+        const timeline = this.buildStructureTimeline();
+        const profileDivider = this.resizeGrip("Cambiar altura del perfil", this.profileCanvas, 50, 320);
+        this.structureDivider = this.resizeGrip("Cambiar altura de estructuras por tramo", this.structureBody, 65, 260);
+        this.structureDivider.hidden = this.activeTab !== "curves";
+        drawer.prepend(profileDivider);
+        drawer.append(this.structureDivider, timeline);
 
         return drawer;
     }
@@ -2130,6 +2441,8 @@ export class RoadTrackEditor {
 
     public open(roadObject: RoadTrackObject | null = null) {
         this.isVisible = true;
+        if (this.structureForm) this.structureForm.hidden = true;
+        this.structureEditingId = null;
         this.container.style.display = "flex";
 
         const targetRoad = roadObject || (this.game?.editableMapObjects?.find(
@@ -3246,6 +3559,7 @@ export class RoadTrackEditor {
 
         const cached = this.getCachedCurveData();
         const profileLength = cached?.length || 1;
+        this.renderStructureTimeline(cached?.length || 0);
         const otherTracks = this.collectOtherTrackSamples();
         const myWorldPosY = this.currentRoad?.position?.y ?? (this.settings.elevation ?? 0.25);
         const samples = 180;
@@ -3861,7 +4175,16 @@ export class RoadTrackEditor {
 
     public invertDirection() {
         this.pushHistory();
-        this.settings.points.reverse();
+        if (this.settings.closed && this.settings.points.length > 2) {
+            this.settings.points = [this.settings.points[0], ...this.settings.points.slice(1).reverse()];
+        } else {
+            this.settings.points.reverse();
+        }
+        if (this.settings.structures?.sections) {
+            this.settings.structures.sections = this.settings.structures.sections.map(section => ({
+                ...section, start: 1 - section.end, end: 1 - section.start
+            }));
+        }
         this.settings.crossingOrderReversed = !this.settings.crossingOrderReversed;
         this.syncToRoadObject();
         this.draw2D();
@@ -3872,6 +4195,7 @@ export class RoadTrackEditor {
             this.pushHistory();
             this.settings.points = [];
             this.settings.autoBridges = [];
+            if (this.settings.structures) this.settings.structures.sections = [];
             this.settings.bridgeCustomHeights = [];
             this.settings.heightPoints = [
                 { distanceNorm: 0.0, height: 0 },
@@ -3950,8 +4274,9 @@ export class RoadTrackEditor {
             }
             this.settings = plan.settings;
         }
-        this.currentRoad?.updateRoad(structuredClone(this.settings));
+        this.currentRoad?.updateRoad(structuredClone({ ...this.settings, structures: this.settings.structures }));
         this.invalidateEditorCaches();
+        this.renderStructureTimeline(this.getCachedCurveData()?.length || 0);
         this.lastValidSettings = structuredClone(this.settings);
         this.syncTransformInputs();
         const count = this.settings.autoBridges?.length || 0;

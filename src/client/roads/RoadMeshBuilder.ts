@@ -1,3 +1,5 @@
+import { buildCityGeometry } from "./CityStreetGeometry";
+import { distance } from "./CityStreetNetwork";
 import { createRoadCurve, evaluateRoadHeight } from "./RoadPathPlanner";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
@@ -164,6 +166,12 @@ export function buildRoadGeometry(
     settings: RoadTrackSettings,
     centerOffset: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 }
 ): { geometry: THREE.BufferGeometry; totalLength: number; center: { x: number; y: number; z: number } } {
+    if (settings.city) {
+        const city = settings.city;
+        const totalLength = city.streets.reduce((sum, s) => sum + distance(s.a, s.b), 0)
+            + city.roundabouts.reduce((sum, r) => sum + 2 * Math.PI * r.radius, 0);
+        return { geometry: buildCityGeometry(city), totalLength, center: centerOffset };
+    }
     const rawPoints = settings.points;
     if (!rawPoints || rawPoints.length < 2) {
         return {

@@ -1,0 +1,9 @@
+.city-street-panel { display: grid; gap: 12px; color: #dce1e6; font-size: 12px; }
+.city-street-tools, .city-street-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.city-street-tools button, .city-street-fields input { font: inherit; color: inherit; background: #25292c; border: 1px solid #444a4d; border-radius: 5px; padding: 7px; }
+.city-street-tools button { cursor: pointer; }
+.city-street-tools button[aria-pressed=true] { border-color: #60b6aa; background: #24413d; color: #dcfff7; }
+.city-street-panel p { margin: 0; line-height: 1.5; color: #bfc6cc; }
+.city-street-fields label { display: grid; gap: 4px; }
+.city-street-fields input { min-width: 0; }
+.city-street-panel input[type=checkbox] { accent-color: #60b6aa; }

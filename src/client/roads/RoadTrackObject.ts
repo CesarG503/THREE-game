@@ -1,3 +1,4 @@
+import { buildCityPaint } from "./CityStreetGeometry";
 import { buildRoadStructures, clearRoadStructures } from "./RoadStructures";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
@@ -10,6 +11,8 @@ export class RoadTrackObject extends THREE.Mesh {
     public roadSettings: RoadTrackSettings;
     public finishLineMesh: THREE.Mesh | null = null;
     private world: any;
+    private cityPaint: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> | null = null;
+
 
     constructor(settings: Partial<RoadTrackSettings> = {}, game: any = null, uuid?: string) {
         const fullSettings: RoadTrackSettings = { ...getDefaultRoadSettings(), ...settings };
@@ -20,10 +23,11 @@ export class RoadTrackObject extends THREE.Mesh {
 
         // 2. Build local geometry centered around (0,0,0)
         const { geometry } = buildRoadGeometry(fullSettings, center);
-        const texture = createAsphaltRoadTexture(fullSettings);
+        const texture = fullSettings.city ? null : createAsphaltRoadTexture(fullSettings);
 
         const material = new THREE.MeshStandardMaterial({
             map: texture,
+            vertexColors: !!fullSettings.city,
             roughness: 0.85,
             metalness: 0.08,
             side: THREE.DoubleSide
@@ -79,6 +83,7 @@ export class RoadTrackObject extends THREE.Mesh {
             trackCenter: center
         };
 
+        this.updateCityPaint();
         this.rebuildRoadPhysics();
 
         // Create finish line mesh if enabled
@@ -106,7 +111,12 @@ export class RoadTrackObject extends THREE.Mesh {
      * Updates track geometry, texture and physics in real time as the user edits
      */
     public updateRoad(newSettings: Partial<RoadTrackSettings>, options: { skipPhysics?: boolean; skipTexture?: boolean } = {}) {
-        this.roadSettings = { ...this.roadSettings, ...newSettings };
+        const next = { ...this.roadSettings, ...newSettings };
+        // Build before committing so a failed geometry edit preserves the previous mesh.
+        const center = calculatePointsCenter(next.points);
+        center.y = 0;
+        const { geometry } = buildRoadGeometry(next, center);
+        this.roadSettings = next;
         this.userData.roadSettings = this.roadSettings;
         this.userData.logicProperties = { ...this.userData.logicProperties, ...this.roadSettings };
         if (newSettings.name) {
@@ -147,14 +157,12 @@ export class RoadTrackObject extends THREE.Mesh {
         this.syncTransformFromMesh();
 
         // Center is used purely as horizontal offset to center BufferGeometry around (0,0,0)
-        const center = calculatePointsCenter(this.roadSettings.points);
-        center.y = 0;
         this.userData.trackCenter = center;
 
         // 2. Rebuild Geometry
         const oldGeom = this.geometry;
-        const { geometry } = buildRoadGeometry(this.roadSettings, center);
         this.geometry = geometry;
+        this.updateCityPaint();
         if (oldGeom) oldGeom.dispose();
 
         // 3. Rebuild texture (skip during live height/drag preview when asphalt look didn't change)
@@ -200,10 +208,20 @@ export class RoadTrackObject extends THREE.Mesh {
         this.updateMatrixWorld(true);
     }
 
+    private updateCityPaint() {
+        this.clearCityPaint();
+        if (this.roadSettings.city) {
+            this.cityPaint = new THREE.Mesh(buildCityPaint(this.roadSettings.city),
+                new THREE.MeshBasicMaterial({ color: "#dbdcd5", polygonOffset: true, polygonOffsetFactor: -1 }));
+            this.cityPaint.name = "Marcas viales";
+            this.add(this.cityPaint);
+        }
+    }
+
     public rebuildRoadPhysics() {
         const scene = this.game?.sceneManager?.scene || this.game?.scene;
         const terrain = this.game?.groundGroup || scene?.getObjectByName("map-terrain") || null;
-        buildRoadStructures(this, this.roadSettings, terrain, this.userData.trackCenter);
+        if (!this.roadSettings.city) buildRoadStructures(this, this.roadSettings, terrain, this.userData.trackCenter);
         if (this.world) buildRoadCollider(this, this.world);
     }
 
@@ -277,11 +295,19 @@ export class RoadTrackObject extends THREE.Mesh {
         if (!mat) return;
 
         mat.color.set(0xffffff);
+        mat.vertexColors = !!this.roadSettings.city;
+        if (this.roadSettings.city) {
+            mat.map?.dispose();
+            mat.map = null;
+            mat.needsUpdate = true;
+            return;
+        }
         const path = this.userData.texturePath || this.roadSettings.texturePath;
         if (path) {
             const img = new Image();
             img.crossOrigin = "anonymous";
             img.onload = () => {
+                if (this.roadSettings.city) return;
                 const oldMap = mat.map;
                 mat.map = createAsphaltRoadTexture(this.roadSettings, img);
                 mat.needsUpdate = true;
@@ -313,7 +339,17 @@ export class RoadTrackObject extends THREE.Mesh {
         }
     }
 
+    private clearCityPaint() {
+        if (this.cityPaint) {
+            this.remove(this.cityPaint);
+            this.cityPaint.geometry.dispose();
+            this.cityPaint.material.dispose();
+            this.cityPaint = null;
+        }
+    }
+
     public dispose() {
+        this.clearCityPaint();
         clearRoadStructures(this);
         if (this.world && this.userData.rigidBody) {
             try {

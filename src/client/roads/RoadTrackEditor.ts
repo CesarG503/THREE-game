@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { CityStreetEditor } from "./CityStreetEditor";
+import { distance, type CityStreetNetwork } from "./CityStreetNetwork";
 import * as THREE from "three";
 import { defaultRoadStructures, resolveRoadStructureSpans, supportLabels, tunnelLabels } from "./RoadStructures";
 import { createRoadCurve, planRoad, planFreehandRoad, evaluateRoadHeight, previewLogicalClosure } from "./RoadPathPlanner";
@@ -37,7 +39,10 @@ export class RoadTrackEditor {
     private drawPoints: RoadPoint[] = [];
     private currentDrawMousePos: { x: number; z: number } | null = null;
     private activeMode: "draw" | "points" = "draw";
-    private activeTab: "draw" | "size" | "curves" | "heights" | "transform" = "draw";
+    private cityEditor = new CityStreetEditor(city => this.applyCityEdit(city), () => this.draw2D(), text => this.showPathMessage(text));
+    private pristineNewRoad = false;
+    private get cityView() { return this.activeTab === "city" || !!this.settings.city; }
+    private activeTab: "city" | "draw" | "size" | "curves" | "heights" | "transform" = "draw";
     private selectedPointIndex: number = -1;
     private hoveredPointIndex: number = -1;
     private draggedPointIndex: number = -1;
@@ -279,6 +284,7 @@ export class RoadTrackEditor {
             transition: border-color 0.15s;
         `;
         this.trackNameInput.onchange = () => {
+            this.pristineNewRoad = false;
             this.settings.name = this.trackNameInput.value.trim() || "Pista";
             if (this.currentRoad) {
                 this.currentRoad.name = this.settings.name;
@@ -317,6 +323,7 @@ export class RoadTrackEditor {
         this.pointsCountBadge.textContent = "Puntos: 0";
 
         const centerHint = document.createElement("span");
+        centerHint.dataset.trackOnly = "";
         centerHint.style.cssText = "color: #888; font-size: 11px;";
         centerHint.textContent = "Cuadrícula desde (0, 0, 0) centro del mapa. Dibuja o crea con formas.";
 
@@ -427,7 +434,8 @@ export class RoadTrackEditor {
             { id: "size", num: "2", title: "Dimensiones", subtitle: "Ancho y Escala" },
             { id: "curves", num: "3", title: "Textura y Bordes", subtitle: "Textura, Líneas y Asfalto" },
             { id: "heights", num: "4", title: "Elevación", subtitle: "Alturas y Peralte" },
-            { id: "transform", num: "5", title: "Posición y rotación", subtitle: "Ejes X, Y, Z · H o clic derecho" }
+            { id: "transform", num: "5", title: "Posición y rotación", subtitle: "Ejes X, Y, Z · H o clic derecho" },
+            { id: "city", num: "6", title: "Crear calles de ciudad", subtitle: "Cuadrículas, diagonales y rotondas" }
         ];
 
         this.tabButtons = new Map();
@@ -472,11 +480,15 @@ export class RoadTrackEditor {
             btn.appendChild(textCol);
 
             btn.onclick = () => {
+                this.cityEditor.cancel();
+                this.showPathMessage("");
                 this.activeTab = def.id;
                 this.updateSidebarContent();
+                this.draw2D();
+                this.drawProfile();
             };
 
-            this.tabButtons.set(def.id, { btn, badge });
+            this.tabButtons.set(def.id, { btn, badge, title: def.title });
             tabsContainer.appendChild(btn);
         });
 
@@ -484,6 +496,7 @@ export class RoadTrackEditor {
 
         // Dynamic Tab Content Container
         this.tabContentArea = document.createElement("div");
+        this.tabContentArea.setAttribute("role", "region");
         this.tabContentArea.style.cssText = `
             display: flex;
             flex-direction: column;
@@ -501,6 +514,7 @@ export class RoadTrackEditor {
 
     private updateSidebarContent() {
         this.tabButtons.forEach((val, id) => {
+            val.btn.style.display = this.settings.city && id !== "city" && id !== "transform" ? "none" : "flex";
             const isActive = this.activeTab === id;
             val.btn.style.background = isActive ? "rgba(255, 255, 255, 0.15)" : "rgba(255, 255, 255, 0.04)";
             val.btn.style.borderColor = isActive ? "#666" : "rgba(255, 255, 255, 0.08)";
@@ -508,17 +522,24 @@ export class RoadTrackEditor {
             val.badge.style.color = isActive ? "#000" : "#cbd5e1";
         });
 
+        if (this.profileContainer) this.profileContainer.style.display = this.cityView ? "none" : "flex";
+        this.container.querySelectorAll<HTMLElement>("[data-track-only]").forEach(el => {
+            el.style.display = this.cityView ? "none" : "";
+        });
         if (this.structurePanel) {
             const visible = this.activeTab === "curves";
             this.structurePanel.hidden = !visible;
             this.structureDivider.hidden = !visible;
         }
+        this.tabContentArea.setAttribute("aria-label", this.tabButtons.get(this.activeTab)?.title ?? "");
         this.tabContentArea.innerHTML = "";
         this.inputPosX = this.inputPosY = this.inputPosZ = null;
         this.inputRotX = this.inputRotY = this.inputRotZ = null;
         this.elevSliderInput = this.elevValSpan = null;
 
-        if (this.activeTab === "draw") {
+        if (this.activeTab === "city") {
+            this.cityEditor.panel(this.tabContentArea);
+        } else if (this.activeTab === "draw") {
             this.renderDrawTab(this.tabContentArea);
         } else if (this.activeTab === "size") {
             this.renderSizeTab(this.tabContentArea);
@@ -1870,6 +1891,8 @@ export class RoadTrackEditor {
         toolbar.appendChild(sep1);
         toolbar.appendChild(btnUndo);
         toolbar.appendChild(btnRedo);
+        btnInvert.dataset.trackOnly = "";
+        btnClear.dataset.trackOnly = "";
         toolbar.appendChild(btnInvert);
         toolbar.appendChild(btnClear);
 
@@ -2439,7 +2462,8 @@ export class RoadTrackEditor {
 
     // ── Open / Close Lifecycle ───────────────────────────────────────────────
 
-    public open(roadObject: RoadTrackObject | null = null) {
+    public open(roadObject: RoadTrackObject | null = null, newlyCreated = false) {
+        this.pristineNewRoad = newlyCreated;
         this.isVisible = true;
         if (this.structureForm) this.structureForm.hidden = true;
         this.structureEditingId = null;
@@ -2464,6 +2488,10 @@ export class RoadTrackEditor {
             }
         }
 
+        this.cityEditor.reset(this.settings.city);
+        if (this.settings.city) this.activeTab = "city";
+        else if (this.activeTab === "city") this.activeTab = "draw";
+        this.updateSidebarContent();
         this.settings = structuredClone(this.settings);
         this.lastValidSettings = structuredClone(this.settings);
         this.playheadNorm = 0.0;
@@ -2545,6 +2573,11 @@ export class RoadTrackEditor {
         this.drawMapFootprint();
 
         // 2. Draw Track Ribbon
+        if (this.cityView) {
+            this.cityEditor.draw(this.ctx, this.zoom, this.worldToCanvas(0, 0));
+            this.updateStats();
+            return;
+        }
         this.drawTrackRibbon();
 
         // 3. Draw Active Freehand Trail if dragging
@@ -2827,8 +2860,8 @@ export class RoadTrackEditor {
         const w = this.canvas.width;
         const h = this.canvas.height;
 
-        const minorStepMeters = 10;
-        const majorStepMeters = 50;
+        const minorStepMeters = this.cityView ? this.cityEditor.city.cellSize : 10;
+        const majorStepMeters = minorStepMeters * 5;
 
         const topLeft = this.canvasToWorld(0, 0);
         const bottomRight = this.canvasToWorld(w, h);
@@ -3219,10 +3252,13 @@ export class RoadTrackEditor {
     }
 
     private updateStats() {
-        const length = calculateTrackLength(this.settings.points, this.settings.closed);
+        const city = this.cityView ? this.cityEditor.city : null;
+        const length = city ? city.streets.reduce((n, s) => n + distance(s.a, s.b), 0)
+            + city.roundabouts.reduce((n, r) => n + 2 * Math.PI * r.radius, 0)
+            : calculateTrackLength(this.settings.points, this.settings.closed);
         const km = (length / 1000).toFixed(2);
         this.lengthBadge.textContent = length >= 1000 ? `Longitud: ${km} km` : `Longitud: ${Math.round(length)} m`;
-        this.pointsCountBadge.textContent = `Puntos: ${this.settings.points.length}`;
+        this.pointsCountBadge.textContent = city ? `${city.streets.length} tramos · ${city.roundabouts.length} rotondas` : `Puntos: ${this.settings.points.length}`;
         if (this.zoomReadout) {
             this.zoomReadout.textContent = `${Math.round(this.zoom * 28)}%`;
         }
@@ -3515,7 +3551,7 @@ export class RoadTrackEditor {
     }
 
     public drawProfile() {
-        if (!this.profileCtx || !this.profileCanvas) return;
+        if (this.cityView || !this.profileCtx || !this.profileCanvas) return;
         const ctx = this.profileCtx;
         const { w, h, padLeft, padRight, padTop, padBottom, minH, maxH, xForNorm, yForHeight } = this.getProfileMetrics();
 
@@ -3733,6 +3769,9 @@ export class RoadTrackEditor {
         this.canvas.addEventListener("pointerdown", (e) => this.handleCanvasPointerDown(e));
         window.addEventListener("pointermove", (e) => this.handleCanvasPointerMove(e));
         window.addEventListener("pointerup", (e) => this.handleCanvasPointerUp(e));
+        this.canvas.addEventListener("pointerleave", () => {
+            if (this.cityView) { this.cityEditor.leave(); this.schedule2DRedraw(); }
+        });
         this.canvas.addEventListener("wheel", (e) => this.handleCanvasWheel(e), { passive: false });
         this.canvas.addEventListener("contextmenu", (e) => {
             e.preventDefault();
@@ -3978,6 +4017,11 @@ export class RoadTrackEditor {
             return;
         }
 
+        if (this.cityView) {
+            if (this.activeTab === "city" && e.button === 0) this.cityEditor.click(this.canvasToWorld(mx, my), this.zoom);
+            return;
+        }
+
         if (this.activeMode === "draw") {
             this.isDrawing = true;
             const worldPt = this.canvasToWorld(mx, my);
@@ -4012,6 +4056,14 @@ export class RoadTrackEditor {
             this.panZ -= dy / this.zoom;
             this.lastMousePos = { x: e.clientX, y: e.clientY };
             this.schedule2DRedraw();
+            return;
+        }
+
+        if (this.cityView) {
+            if (this.activeTab === "city" && e.target === this.canvas) {
+                this.cityEditor.move(this.canvasToWorld(mx, my));
+                this.schedule2DRedraw();
+            }
             return;
         }
 
@@ -4152,9 +4204,14 @@ export class RoadTrackEditor {
     }
 
     public undo() {
+        if (this.activeTab === "city" && !this.settings.city) return;
         if (this.historyIndex > 0) {
             this.historyIndex--;
             this.settings = JSON.parse(this.history[this.historyIndex]);
+            if (this.settings.city) {
+                this.cityEditor.reset(this.settings.city);
+                this.updateSidebarContent();
+            }
             this.selectedHeightPointIndex = -1;
             this.syncToRoadObject();
             this.draw2D();
@@ -4163,9 +4220,14 @@ export class RoadTrackEditor {
     }
 
     public redo() {
+        if (this.activeTab === "city" && !this.settings.city) return;
         if (this.historyIndex < this.history.length - 1) {
             this.historyIndex++;
             this.settings = JSON.parse(this.history[this.historyIndex]);
+            if (this.settings.city) {
+                this.cityEditor.reset(this.settings.city);
+                this.updateSidebarContent();
+            }
             this.selectedHeightPointIndex = -1;
             this.syncToRoadObject();
             this.draw2D();
@@ -4211,7 +4273,14 @@ export class RoadTrackEditor {
     }
 
     public fitViewToTrack() {
-        const points = this.settings.points;
+        const city = this.cityEditor.city;
+        const points = this.cityView ? [
+            ...city.streets.flatMap(s => [s.a, s.b]),
+            ...city.roundabouts.flatMap(r => [
+                { x: r.center.x - r.radius, z: r.center.z - r.radius },
+                { x: r.center.x + r.radius, z: r.center.z + r.radius }
+            ])
+        ] : this.settings.points;
         const mapInfo = this.getMapBoundsInfo();
 
         let minX = mapInfo.minX;
@@ -4248,6 +4317,7 @@ export class RoadTrackEditor {
     // ── Synchronization with 3D Scene ────────────────────────────────────────
 
     public showTransformControls() {
+        this.cityEditor.cancel();
         this.activeTab = "transform";
         this.updateSidebarContent();
     }
@@ -4258,7 +4328,49 @@ export class RoadTrackEditor {
         this.pathMessage.style.display = message ? "block" : "none";
     }
 
+    private applyCityEdit(city: CityStreetNetwork) {
+        const firstEdit = !this.settings.city;
+        if (firstEdit) {
+            if (!city.streets.length && !city.roundabouts.length) return;
+            const fresh = { ...getDefaultRoadSettings(), city: { ...city, streets: [], roundabouts: [] },
+                name: "Calles de ciudad", points: [], closed: false, elevation: 0.04,
+                worldPosition: { x: 0, y: 0.04, z: 0 }, worldRotation: { x: 0, y: 0, z: 0 } };
+            if (this.pristineNewRoad && this.currentRoad && this.history.length === 1
+                && JSON.stringify(this.settings) === this.history[0]) {
+                this.settings = fresh;
+                this.history = [];
+                this.historyIndex = -1;
+                this.pushHistory();
+            } else {
+                const view = { zoom: this.zoom, panX: this.panX, panZ: this.panZ };
+                this.constructionMenu.createNewRoadTrack(fresh);
+                Object.assign(this, view);
+            }
+            this.trackNameInput.value = this.settings.name;
+        }
+        const next = { ...this.settings, city };
+        this.currentRoad?.updateRoad(structuredClone(next));
+        this.settings = next;
+        this.pristineNewRoad = false;
+        this.lastValidSettings = structuredClone(next);
+        this.pushHistory();
+        if (firstEdit) {
+            this.cityEditor.city = city;
+            this.updateSidebarContent();
+            const node = this.game?.editorHierarchy?.getNode(this.currentRoad?.userData.uuid);
+            if (node) node.name = node.customName = this.settings.name;
+            this.game?.editorExplorer?.renderTree();
+        }
+    }
+
     public syncToRoadObject(): boolean {
+        this.pristineNewRoad = false;
+        if (this.settings.city) {
+            this.currentRoad?.updateRoad(structuredClone(this.settings));
+            this.lastValidSettings = structuredClone(this.settings);
+            this.syncTransformInputs();
+            return true;
+        }
         // The preview edits a detached draft: rejected changes never mutate the
         // committed mesh, its collider or the serialized settings.
         const geometryKey = (v) => JSON.stringify([v.points, v.width, v.closed, v.banking, v.curbHeight, v.heightPoints, v.bridgeCustomHeights, v.pathVersion, v.crossingOrderReversed]);
@@ -4287,6 +4399,15 @@ export class RoadTrackEditor {
     private focus3DCamera() {
         if (!this.game?.cameraController || !this.currentRoad) return;
         const points = this.settings.points;
+        if (this.settings.city && this.game.camera) {
+            const box = new THREE.Box3().setFromObject(this.currentRoad);
+            if (box.isEmpty()) return;
+            const center = box.getCenter(new THREE.Vector3());
+            const span = Math.max(30, box.getSize(new THREE.Vector3()).length() * 0.65);
+            this.game.camera.position.copy(center).add(new THREE.Vector3(0, span, span));
+            this.game.camera.lookAt(center);
+            return;
+        }
         if (!points || points.length === 0) return;
 
         let avgX = 0, avgZ = 0;

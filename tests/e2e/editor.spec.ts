@@ -37,7 +37,7 @@ test('road transform controls open with H/right click and retain physics after m
   await expect(panel).toBeVisible();
   await page.keyboard.press('h');
   await expect(panel.getByText('ROTACIÓN (GRADOS)', { exact: true })).toBeVisible();
-  const inputs = panel.locator('input[type="number"]');
+  const inputs = panel.getByRole('region', { name: /Posición y rotación/ }).getByRole('spinbutton');
   await expect(inputs).toHaveCount(6);
   for (const [index, value] of ['240', '12.78', '-125', '20', '45', '-15'].entries()) {
     await inputs.nth(index).fill(value);
@@ -437,4 +437,68 @@ test('height profile timeline adds, combines, edits and removes structures by di
   await profile.getByRole('button', { name: /Cajón rectangular ·/ }).click();
   await profile.getByRole('button', { name: 'Quitar tramo' }).click();
   await expect(profile.getByRole('button', { name: /Pilar circular/ })).toHaveCount(0);
+});
+
+test('city street tools place blocks, cut diagonals, add a roundabout and erase a single street', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const panel = page.locator('#road-track-editor');
+  await panel.getByText('Crear calles de ciudad', { exact: true }).click();
+  await panel.getByLabel('Columnas').fill('2');
+  await panel.getByLabel('Filas', { exact: true }).fill('2');
+  await panel.getByLabel('Cuadrícula (m)', { exact: true }).fill('24');
+  await panel.getByLabel('Cuadrícula (m)', { exact: true }).press('Tab');
+  const city = () => page.evaluate(() => (window as any).game.constructionMenu.roadTrackEditor.currentRoad.roadSettings.city);
+  const place = async (x: number, z: number) => {
+    const pt = await page.evaluate(({x,z}) => {
+      const e = (window as any).game.constructionMenu.roadTrackEditor;
+      const p = e.worldToCanvas(x,z), r = e.canvas.getBoundingClientRect();
+      return { x: r.left + p.x, y: r.top + p.y };
+    }, { x, z });
+    await page.mouse.click(pt.x, pt.y);
+  };
+  await place(-24, -24);
+  expect((await city()).streets).toHaveLength(12);
+  await panel.getByRole('button', { name: 'Calle / diagonal' }).click();
+  await place(-24, -24); await place(24, 24);
+  expect((await city()).streets).toHaveLength(14);
+  await panel.getByRole('button', { name: 'Rotonda', exact: true }).click();
+  await place(0, 0);
+  expect((await city()).roundabouts).toHaveLength(1);
+  await panel.getByRole('button', { name: 'Borrador' }).click();
+  await place(-24, 12);
+  expect((await city()).streets).toHaveLength(13);
+  await panel.getByText('↩ Deshacer', { exact: true }).click();
+  expect((await city()).streets).toHaveLength(14);
+  await panel.getByRole('button', { name: 'Listo / Guardar' }).click();
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const saved = JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(saved);
+    const road = g.sceneManager.scene.children.find(o => o.roadSettings?.city);
+    g.constructionMenu.roadTrackEditor.open(road);
+  });
+  await expect(panel.getByLabel('Cuadrícula (m)', { exact: true })).toHaveValue('24');
+  expect((await city()).roundabouts).toHaveLength(1);
+  expect((await city()).streets).toHaveLength(14);
+});
+
+test('starting a city from an existing circuit keeps the original road and its collider', async ({ page }) => {
+  const original = await page.evaluate(() => {
+    const menu = (window as any).game.constructionMenu;
+    menu.createNewRoadTrack();
+    const road = menu.roadTrackEditor.currentRoad;
+    menu.roadTrackEditor.close();
+    menu.roadTrackEditor.open(road);
+    return { uuid: road.userData.uuid, points: road.roadSettings.points };
+  });
+  const panel = page.locator('#road-track-editor');
+  await panel.getByText('Crear calles de ciudad', { exact: true }).click();
+  await panel.locator('canvas').first().click({ position: { x: 150, y: 150 } });
+  const result = await page.evaluate(uuid => {
+    const g = (window as any).game, roads = g.editableMapObjects.filter(o => o.userData.isRoadTrack);
+    const original = roads.find(o => o.userData.uuid === uuid);
+    return { count: roads.length, points: original.roadSettings.points, colliders: original.userData.rigidBody.numColliders(),
+      city: !!g.constructionMenu.roadTrackEditor.currentRoad.roadSettings.city };
+  }, original.uuid);
+  expect(result).toEqual({ count: 2, points: original.points, colliders: 1, city: true });
 });

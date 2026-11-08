@@ -1,3 +1,4 @@
+import type { CityStreetNetwork } from "./CityStreetNetwork";
 import type { RoadStructureSettings } from "./RoadStructures";
 import type { RoadBridge } from "./RoadPathPlanner";
 import * as THREE from "three";
@@ -17,6 +18,7 @@ export interface HeightKeypoint {
 }
 
 export interface RoadTrackSettings {
+    city?: CityStreetNetwork;
     structures?: RoadStructureSettings;
     crossingOrderReversed?: boolean; // preserve stroke chronology when reversing travel direction
     pathVersion?: 1; // validated centripetal path; absent on legacy maps

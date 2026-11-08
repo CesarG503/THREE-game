@@ -4658,10 +4658,10 @@ export class ConstructionMenu {
         container.appendChild(roadSection);
     }
 
-    createNewRoadTrack() {
+    createNewRoadTrack(settings = {}) {
         const existingCount = (this.game.editableMapObjects || []).filter(o => o.userData?.mapObjectType === "road_track").length;
-        const trackName = `Pista ${existingCount + 1}`;
-        const road = new RoadTrackObject({ name: trackName }, this.game);
+        const trackName = settings.name || `Pista ${existingCount + 1}`;
+        const road = new RoadTrackObject({ ...settings, name: trackName }, this.game);
 
         this.game.sceneManager.scene.add(road);
         if (!this.game.editableMapObjects) this.game.editableMapObjects = [];
@@ -4691,8 +4691,9 @@ export class ConstructionMenu {
 
         // Open RoadTrackEditor
         if (this.roadTrackEditor) {
-            this.roadTrackEditor.open(road);
+            this.roadTrackEditor.open(road, true);
         }
+        return road;
     }
 
     renderLibraryPanel(container) {

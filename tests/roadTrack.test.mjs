@@ -559,3 +559,51 @@ test('section overrides combine supports, covers and barriers and persist after 
     near(shell.geometry.boundingBox.max.z, 10, 0.03);
   } finally { world.free(); }
 });
+
+const { emptyCity, addCityStreets, addRoundabout, cityGrid } = await server.ssrLoadModule('/src/client/roads/CityStreetNetwork.ts');
+
+test('city blocks, diagonals and overlapping streets share junctions and erase locally', () => {
+  const grid = cityGrid({ x: 0, z: 0 }, 32, 2, 2);
+  const city = addCityStreets(emptyCity(), grid);
+  assert.equal(city.streets.length, 12);
+  assert.equal(addCityStreets(city, grid).streets.length, 12);
+  const diagonal = { a: { x: 0, z: 16 }, b: { x: 64, z: 48 } };
+  const crossed = addCityStreets(city, [diagonal]);
+  const atCenter = crossed.streets.filter(s => [s.a, s.b].some(p => p.x === 32 && p.z === 32));
+  assert.equal(atCenter.length, 6);
+  assert.equal(crossed.streets.length, 16);
+  const erased = crossed.streets.filter(s => ![s.a, s.b].every(p => p.z === 16 + p.x / 2 && p.x <= 32));
+  assert.equal(erased.length, 15);
+  assert.ok(erased.some(s => s.b.x === 64 && s.b.z === 48));
+});
+
+test('city roundabout connects four exits, leaves the island open, and restores pavement and sidewalks with real physics', () => {
+  const { game, road, world } = fixture();
+  try {
+    const axis = { a: { x: -40, z: 0 }, b: { x: 40, z: 0 } };
+    let city = addRoundabout(addCityStreets(emptyCity(), [axis]), { x: 0, z: 0 }, 12);
+    city = addCityStreets(city, [{ a: { x: 0, z: -40 }, b: { x: 0, z: 40 } }]);
+    assert.equal(city.streets.length, 4);
+    assert.throws(() => addRoundabout(city, { x: 10, z: 0 }, 12));
+    const transform = { x: 120, y: 2, z: -80 };
+    road.updateRoad({ city, points: [], closed: false, worldPosition: transform });
+    loadMap.call(game, snapshot(game));
+    const restored = roadIn(game);
+    assert.deepEqual(restored.roadSettings.city, city);
+    assert.ok(restored.material.vertexColors);
+    world.step();
+    const height = (x,z) => {
+      const hit = world.castRay(new RAPIER.Ray({ x: x + 120, y: 8, z: z - 80 }, { x: 0, y: -1, z: 0 }), 10, true);
+      return hit ? 8 - hit.timeOfImpact : null;
+    };
+    assert.equal(height(0, 0), null);
+    near(height(12, 0), 2);
+    near(height(30, 0), 2);
+    near(height(30, 5), 2.14);
+    near(height(8.5, 8.5), 2);
+    restored.updateRoad({ city: { ...city, sidewalk: 0 } });
+    world.step();
+    assert.equal(height(30, 5), null);
+    near(height(30, 0), 2);
+  } finally { world.free(); }
+});

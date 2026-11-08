@@ -62,6 +62,12 @@ export interface DeathStage {
   setParticles?(type: DeathStageParticles): void;
   /** Adds an object to the stage; the returned function removes it. */
   spawnTemp(obj: THREE.Object3D): () => void;
+  /**
+   * Optional camera collision: how far from `from` toward `to` the camera can
+   * go before hitting world geometry (≤ the full distance). Stages without
+   * collision (the death lab) leave it out.
+   */
+  clipCamera?(from: THREE.Vector3, to: THREE.Vector3): number;
 }
 
 /** Audio cues the built-in modules can trigger. All optional on other stages. */

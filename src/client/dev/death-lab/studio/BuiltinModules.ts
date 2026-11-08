@@ -23,12 +23,12 @@ function cameraKeyframes(ctx: ModuleContext, keyframes: Keyframe[], offset: numb
   applyTrackKeyframes(ctx, { camera, target: cameraTarget }, keyframes, offset, () => {
     camera.updateProjectionMatrix();
     camera.lookAt(cameraTarget);
-  });
+  }, ["camera", "target"]);
 }
 
 function rigKeyframes(ctx: ModuleContext, keyframes: Keyframe[], offset: number): void {
   const rig = ctx.scene.victimRig;
-  applyTrackKeyframes(ctx, { victim: rig.root, pelvis: rig.pelvis }, keyframes, offset);
+  applyTrackKeyframes(ctx, { victim: rig.root, pelvis: rig.pelvis }, keyframes, offset, undefined, ["victim"]);
 }
 
 function numberList(value: unknown, fallback: number[]): number[] {
@@ -161,12 +161,13 @@ export const CamOrbit360Module: DeathModule = {
         duration: dur,
         ease: String(params.ease ?? "linear"),
         onUpdate: () => {
-          stage.camera.position.set(
+          stage.cameraTarget.set(anchor.x, anchor.y + targetHeight, anchor.z);
+          placeCamera(
+            stage,
             anchor.x + Math.sin(orbitProxy.angle) * orbitProxy.radius,
             anchor.y + orbitProxy.camY,
             anchor.z + Math.cos(orbitProxy.angle) * orbitProxy.radius
           );
-          stage.cameraTarget.set(anchor.x, anchor.y + targetHeight, anchor.z);
           stage.camera.lookAt(stage.cameraTarget);
         },
       },
@@ -265,6 +266,179 @@ export const CamGlitchDesyncModule: DeathModule = {
       stage.camera.rotation.z = 0;
       stage.camera.fov = baseFov;
       stage.camera.updateProjectionMatrix();
+    };
+  },
+};
+
+const DEG = Math.PI / 180;
+const CAMERA_WALL_MARGIN = 0.25;
+const _desired = new THREE.Vector3();
+
+/** Puts the camera at `x,y,z`, pulled in front of walls when the stage reports collisions. */
+function placeCamera(stage: ModuleContext["scene"], x: number, y: number, z: number): void {
+  _desired.set(x, y, z);
+  if (stage.clipCamera) {
+    const full = _desired.distanceTo(stage.cameraTarget);
+    const free = stage.clipCamera(stage.cameraTarget, _desired);
+    if (free < full) {
+      const keep = Math.max(0.3, free - CAMERA_WALL_MARGIN);
+      _desired.sub(stage.cameraTarget).setLength(keep).add(stage.cameraTarget);
+    }
+  }
+  stage.camera.position.copy(_desired);
+}
+const INTERACTIVE_SELECTOR = "button, a, input, select, textarea, [role='button'], [data-action]";
+
+export const CamFreeLookModule: DeathModule = {
+  id: "cam_free_look",
+  name: "Free Look Around Body",
+  category: "camera",
+  description: "El jugador gira la cámara alrededor de su cuerpo arrastrando (ratón o dedo) y hace zoom con la rueda, dentro de los límites que definas.",
+  defaultParams: {
+    radius: 4,
+    minRadius: 2,
+    maxRadius: 8,
+    startPitch: 20,
+    minPitch: -5,
+    maxPitch: 70,
+    yawRange: 360,
+    targetHeight: 1,
+    sensitivity: 1,
+    autoRotate: 0,
+    smoothing: 0.18,
+    showHint: true,
+    duration: 6000,
+  },
+  paramSchema: [
+    { name: "radius", label: "Start Distance (m)", type: "number", min: 1, max: 20, step: 0.1, default: 4, group: "Distance" },
+    { name: "minRadius", label: "Min Zoom (m)", type: "number", min: 0.5, max: 20, step: 0.1, default: 2, group: "Distance" },
+    { name: "maxRadius", label: "Max Zoom (m)", type: "number", min: 1, max: 40, step: 0.5, default: 8, group: "Distance" },
+    { name: "startPitch", label: "Start Angle (°)", type: "number", min: -30, max: 89, step: 1, default: 20, group: "Angles" },
+    { name: "minPitch", label: "Min Angle (°)", type: "number", min: -30, max: 89, step: 1, default: -5, group: "Angles" },
+    { name: "maxPitch", label: "Max Angle (°)", type: "number", min: -30, max: 89, step: 1, default: 70, group: "Angles" },
+    { name: "yawRange", label: "Turn Range (°, 360 = free)", type: "number", min: 0, max: 360, step: 5, default: 360, group: "Angles" },
+    { name: "targetHeight", label: "Look Height (m)", type: "number", min: 0, max: 3, step: 0.05, default: 1, group: "Angles" },
+    { name: "sensitivity", label: "Sensitivity", type: "number", min: 0.1, max: 4, step: 0.1, default: 1, group: "Feel" },
+    { name: "autoRotate", label: "Auto Rotate (°/s)", type: "number", min: -90, max: 90, step: 1, default: 0, group: "Feel" },
+    { name: "smoothing", label: "Smoothing (0-1)", type: "number", min: 0, max: 0.95, step: 0.01, default: 0.18, group: "Feel" },
+    { name: "showHint", label: "Show Drag Hint", type: "boolean", default: true, group: "Feel" },
+    { name: "duration", label: "Duration (ms)", type: "number", min: 500, max: 30000, step: 100, default: 6000 },
+  ],
+  apply(ctx, params, keyframes, offset, duration) {
+    const stage = ctx.scene;
+    const anchor = stage.anchor;
+    const dur = resolveDuration(params, duration, 6000);
+    const minR = Math.max(0.5, numParam(params, "minRadius", 2));
+    const maxR = Math.max(minR, numParam(params, "maxRadius", 8));
+    const minP = numParam(params, "minPitch", -5) * DEG;
+    const maxP = Math.max(minP, numParam(params, "maxPitch", 70) * DEG);
+    const yawRange = Math.max(0, Math.min(360, numParam(params, "yawRange", 360))) * DEG;
+    const lookY = numParam(params, "targetHeight", 1);
+    const sens = numParam(params, "sensitivity", 1);
+    const autoRotate = numParam(params, "autoRotate", 0) * DEG; // rad per second
+    const smoothing = Math.max(0, Math.min(0.95, numParam(params, "smoothing", 0.18)));
+    const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+    const view = { yaw: 0, pitch: 0, radius: 0 };
+    const goal = { yaw: 0, pitch: clamp(numParam(params, "startPitch", 20) * DEG, minP, maxP), radius: clamp(numParam(params, "radius", 4), minR, maxR) };
+    let baseYaw = 0;
+    let active = false;
+    let dragging = false;
+    let lastT = 0;
+
+    const clampYaw = (yaw: number) => (yawRange >= 2 * Math.PI - 1e-6 ? yaw : clamp(yaw, baseYaw - yawRange / 2, baseYaw + yawRange / 2));
+
+    const onDown = (e: PointerEvent) => {
+      if (!active) return;
+      const target = e.target as Element | null;
+      if (target?.closest?.(INTERACTIVE_SELECTOR)) return; // keep buttons clickable
+      dragging = true;
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!active || (!dragging && !document.pointerLockElement)) return;
+      goal.yaw = clampYaw(goal.yaw - e.movementX * 0.006 * sens);
+      goal.pitch = clamp(goal.pitch + e.movementY * 0.005 * sens, minP, maxP);
+    };
+    const onUp = () => {
+      dragging = false;
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (!active) return;
+      goal.radius = clamp(goal.radius * (1 + Math.sign(e.deltaY) * 0.1), minR, maxR);
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("pointercancel", onUp, true);
+    window.addEventListener("wheel", onWheel, { capture: true, passive: true });
+
+    let hint: HTMLElement | null = null;
+    if (params.showHint !== false && ctx.container) {
+      hint = el(
+        "div",
+        "position:absolute; left:50%; bottom:18%; transform:translateX(-50%); padding:6px 14px; border-radius:999px; background:rgba(2,6,23,0.6); color:#e2e8f0; font:600 12px system-ui, sans-serif; letter-spacing:0.04em; pointer-events:none; opacity:0;",
+        "Arrastra para mirar · Rueda para acercar"
+      );
+      hint.className = "studio-hud-element";
+      ctx.container.appendChild(hint);
+      ctx.timeline.add(hint, { opacity: [0, 1, 1, 0], duration: Math.min(3000, dur), ease: "linear" }, offset + 200);
+    }
+
+    const proxy = { t: 0 };
+    ctx.timeline.add(
+      proxy,
+      {
+        t: 1,
+        duration: dur,
+        ease: "linear",
+        onBegin: () => {
+          // Continue from wherever the previous shot left the camera.
+          const dx = stage.camera.position.x - anchor.x;
+          const dz = stage.camera.position.z - anchor.z;
+          baseYaw = Math.atan2(dx, dz);
+          view.yaw = goal.yaw = baseYaw;
+          view.pitch = goal.pitch;
+          view.radius = goal.radius;
+          lastT = 0;
+          active = true;
+        },
+        onUpdate: () => {
+          if (!active) return;
+          const dtSec = Math.max(0, (proxy.t - lastT) * dur) / 1000;
+          lastT = proxy.t;
+          if (autoRotate && !dragging) goal.yaw = clampYaw(goal.yaw + autoRotate * dtSec);
+          const k = 1 - smoothing;
+          view.yaw += (goal.yaw - view.yaw) * k;
+          view.pitch += (goal.pitch - view.pitch) * k;
+          view.radius += (goal.radius - view.radius) * k;
+          const flat = Math.cos(view.pitch) * view.radius;
+          stage.cameraTarget.set(anchor.x, anchor.y + lookY, anchor.z);
+          placeCamera(
+            stage,
+            anchor.x + Math.sin(view.yaw) * flat,
+            anchor.y + lookY + Math.sin(view.pitch) * view.radius,
+            anchor.z + Math.cos(view.yaw) * flat
+          );
+          stage.camera.lookAt(stage.cameraTarget);
+        },
+        onComplete: () => {
+          active = false;
+          dragging = false;
+        },
+      },
+      offset
+    );
+
+    cameraKeyframes(ctx, keyframes, offset);
+
+    return () => {
+      active = false;
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("pointercancel", onUp, true);
+      window.removeEventListener("wheel", onWheel, true);
+      hint?.remove();
     };
   },
 };
@@ -431,7 +605,7 @@ export const FxShockwaveModule: DeathModule = {
       offset
     );
 
-    applyTrackKeyframes(ctx, { ring, material: shockMat }, keyframes, offset);
+    applyTrackKeyframes(ctx, { ring, material: shockMat }, keyframes, offset, undefined, ["ring"]);
 
     return () => {
       ring.scale.set(1, 1, 1);
@@ -493,7 +667,7 @@ export const FxWeaponDropModule: DeathModule = {
       offset
     );
 
-    applyTrackKeyframes(ctx, { weapon }, keyframes, offset);
+    applyTrackKeyframes(ctx, { weapon }, keyframes, offset, undefined, ["weapon"]);
 
     return () => {
       weapon.visible = false;
@@ -574,7 +748,7 @@ export const FxVoxelBurstModule: DeathModule = {
       );
     }
 
-    applyTrackKeyframes(ctx, { group: voxelGroup }, keyframes, offset);
+    applyTrackKeyframes(ctx, { group: voxelGroup }, keyframes, offset, undefined, ["group"]);
 
     return () => {
       despawn();
@@ -630,7 +804,7 @@ export const FxGlitchGhostsModule: DeathModule = {
       offset
     );
 
-    applyTrackKeyframes(ctx, { ghostR, ghostC }, keyframes, offset);
+    applyTrackKeyframes(ctx, { ghostR, ghostC }, keyframes, offset, undefined, ["ghostR", "ghostC"]);
 
     return () => {
       ghostR.visible = false;
@@ -986,6 +1160,7 @@ export const ALL_BUILTIN_MODULES: DeathModule[] = [
   CamOrbit360Module,
   CamCraneOverheadModule,
   CamGlitchDesyncModule,
+  CamFreeLookModule,
   // Character
   CharKinematicCollapseModule,
   CharComedicLaunchModule,

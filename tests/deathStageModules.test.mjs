@@ -133,3 +133,67 @@ test("safeHtml escapes every interpolated value", () => {
 	assert.equal(escapeHtml("a & 'b'"), "a &amp; &#39;b&#39;");
 	assert.equal(safeHtml`${null}|${42}`, "|42");
 });
+
+test("world-space keyframes are relative to the death point", () => {
+	const stage = fakeStage(); // anchor (10, 2, -5)
+	const { ctx } = ctxFor(stage);
+	applyTrackKeyframes(ctx, { camera: stage.camera, target: stage.cameraTarget, pelvis: stage.victimRig.pelvis }, [
+		{ time: 0, property: "camera.position.y", value: 3, easing: "linear" },
+		{ time: 0, property: "target.x", value: 1, easing: "linear" },
+		{ time: 0, property: "camera.fov", value: 40, easing: "linear" },
+		{ time: 0, property: "pelvis.position.y", value: 0.5, easing: "linear" },
+	], 0, undefined, ["camera", "target"]);
+	const values = ctx.timeline.adds.map((a) => Object.entries(a.params).find(([k]) => k !== "duration" && k !== "ease")[1]);
+	assert.deepEqual(values, [5, 11, 40, 0.5], "positions shift by the anchor; fov and local pelvis do not");
+});
+
+function fakeDom() {
+	const win = new EventTarget();
+	const prev = { window: globalThis.window, document: globalThis.document };
+	globalThis.window = win;
+	globalThis.document = { pointerLockElement: null, createElement: () => ({ style: {}, remove() {} }) };
+	const fire = (type, props = {}) => win.dispatchEvent(Object.assign(new Event(type), props));
+	return { fire, restore: () => Object.assign(globalThis, prev) };
+}
+
+test("free camera: drag turns, wheel zooms, limits hold, listeners go away", () => {
+	const dom = fakeDom();
+	try {
+		const stage = fakeStage();
+		stage.camera.position.set(10, 3, 0); // straight "behind" the anchor on +z
+		const { ctx } = ctxFor(stage);
+		const mod = modules.CamFreeLookModule;
+		const cleanup = mod.apply(ctx, { ...mod.defaultParams, smoothing: 0, yawRange: 90, showHint: false }, [], 0, 4000);
+		const { params } = ctx.timeline.adds.find((a) => a.params.onBegin);
+		const tick = (t) => { ctx.timeline.adds.find((a) => a.params.onBegin).target.t = t; params.onUpdate(); };
+		params.onBegin();
+		tick(0.1);
+		const a = stage.anchor;
+		const dist = () => stage.camera.position.distanceTo(new THREE.Vector3(a.x, a.y + 1, a.z));
+		assert.ok(Math.abs(dist() - 4) < 1e-6, "starts at the configured distance");
+		assert.ok(Math.abs(stage.camera.position.x - a.x) < 1e-6, "keeps the previous camera's side");
+
+		dom.fire("pointerdown");
+		dom.fire("pointermove", { movementX: -10000, movementY: 0 });
+		tick(0.2);
+		const yaw = Math.atan2(stage.camera.position.x - a.x, stage.camera.position.z - a.z);
+		assert.ok(Math.abs(yaw - Math.PI / 4) < 1e-6, "turn range clamps to ±45°");
+
+		for (let i = 0; i < 50; i++) dom.fire("wheel", { deltaY: 100 });
+		tick(0.3);
+		assert.ok(Math.abs(dist() - 8) < 1e-6, "zoom stops at max distance");
+
+		dom.fire("pointerup");
+		dom.fire("pointermove", { movementX: 500, movementY: 0 });
+		tick(0.4);
+		assert.ok(Math.abs(Math.atan2(stage.camera.position.x - a.x, stage.camera.position.z - a.z) - Math.PI / 4) < 1e-6, "no turning without a drag");
+
+		cleanup();
+		dom.fire("pointerdown");
+		dom.fire("pointermove", { movementX: 3000, movementY: 0 });
+		tick(0.5);
+		assert.ok(Math.abs(Math.atan2(stage.camera.position.x - a.x, stage.camera.position.z - a.z) - Math.PI / 4) < 1e-6, "no input after cleanup");
+	} finally {
+		dom.restore();
+	}
+});

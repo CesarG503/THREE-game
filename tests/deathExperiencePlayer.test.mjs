@@ -188,3 +188,15 @@ test("camera takeover gives the exact camera back", () => {
 	assert.ok(camera.quaternion.equals(q));
 	assert.equal(takeover.active, false);
 });
+
+test("game stage camera collision: stops in front of walls, free when nothing is hit", () => {
+	const hits = [];
+	const stage = new GameDeathStage({
+		scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), anchor: new THREE.Vector3(),
+		raycast: (origin, dir, max) => { hits.push(max); return dir.x > 0 ? 1.5 : null; },
+	});
+	const from = new THREE.Vector3(0, 1, 0);
+	assert.equal(stage.clipCamera(from, new THREE.Vector3(4, 1, 0)), 1.5, "wall at 1.5 m on +x");
+	assert.equal(stage.clipCamera(from, new THREE.Vector3(-4, 1, 0)), 4, "open space");
+	stage.dispose();
+});

@@ -47,6 +47,17 @@ function resolveTarget(targets: Record<string, object | undefined>, property: st
   return typeof (obj as Record<string, unknown>)[key] === "number" ? { obj: obj as object, key } : null;
 }
 
+const AXES = new Set(["x", "y", "z"]);
+
+function anchorShift(ctx: ModuleContext, property: string, worldRoots: readonly string[]): number {
+  const segs = property.split(".");
+  if (!worldRoots.includes(segs[0]!)) return 0;
+  const axis = segs[segs.length - 1]!;
+  const isWorldPosition = (segs.length === 3 && segs[1] === "position") || segs.length === 2;
+  if (!isWorldPosition || !AXES.has(axis)) return 0;
+  return ctx.scene.anchor[axis as "x" | "y" | "z"];
+}
+
 /**
  * Plays a track's keyframes on top of what the module animated.
  *
@@ -54,6 +65,10 @@ function resolveTarget(targets: Record<string, object | undefined>, property: st
  * (e.g. "camera.position.y", "pelvis.rotation.x", "hud.opacity"). Only
  * existing numeric fields are animated; unknown paths are ignored.
  * Keyframe `time` is relative to the track start.
+ *
+ * Roots listed in `worldRoots` live in world space: their `position.x|y|z`
+ * (or `x|y|z` for a bare vector such as the camera target) are authored
+ * relative to the death point, so the same path works wherever you die.
  */
 export function applyTrackKeyframes(
   ctx: ModuleContext,
@@ -61,6 +76,7 @@ export function applyTrackKeyframes(
   keyframes: Keyframe[] | undefined,
   offset: number,
   onUpdate?: () => void,
+  worldRoots: readonly string[] = [],
 ): void {
   if (!keyframes || keyframes.length === 0) return;
 
@@ -77,6 +93,7 @@ export function applyTrackKeyframes(
     const target = resolveTarget(targets, property);
     if (!target) continue;
     list.sort((a, b) => a.time - b.time);
+    const shift = anchorShift(ctx, property, worldRoots);
 
     let prevTime = list[0]!.time;
     for (let i = 0; i < list.length; i++) {
@@ -85,7 +102,7 @@ export function applyTrackKeyframes(
       // The first keyframe snaps to its value; later ones tween from the previous one.
       const duration = i === 0 ? 1 : Math.max(1, kf.time - prevTime);
       const at = offset + (i === 0 ? kf.time : prevTime);
-      ctx.timeline.add(target.obj, { [target.key]: kf.value as number, duration, ease, ...(onUpdate ? { onUpdate } : {}) }, at);
+      ctx.timeline.add(target.obj, { [target.key]: (kf.value as number) + shift, duration, ease, ...(onUpdate ? { onUpdate } : {}) }, at);
       prevTime = kf.time;
     }
   }

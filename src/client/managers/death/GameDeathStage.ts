@@ -48,7 +48,17 @@ export class GameDeathStage implements DeathStage {
 	private readonly temps = new Set<THREE.Object3D>();
 	private readonly shockwave: THREE.Mesh;
 
-	constructor(opts: { scene: THREE.Scene; camera: THREE.PerspectiveCamera; anchor: THREE.Vector3; model?: THREE.Object3D | null }) {
+	/** Distance free of world geometry from `origin` along unit `dir`, up to `max` (null = no hit). */
+	private readonly raycast?: (origin: THREE.Vector3, dir: THREE.Vector3, max: number) => number | null;
+
+	constructor(opts: {
+		scene: THREE.Scene;
+		camera: THREE.PerspectiveCamera;
+		anchor: THREE.Vector3;
+		model?: THREE.Object3D | null;
+		raycast?: (origin: THREE.Vector3, dir: THREE.Vector3, max: number) => number | null;
+	}) {
+		this.raycast = opts.raycast;
 		this.root = opts.scene;
 		this.camera = opts.camera;
 		this.anchor = opts.anchor.clone();
@@ -63,6 +73,14 @@ export class GameDeathStage implements DeathStage {
 		this.shockwave.position.copy(this.anchor).add(new THREE.Vector3(0, 0.04, 0));
 		this.spawnTemp(this.shockwave);
 		this.fx = { shockwave: this.shockwave };
+	}
+
+	clipCamera(from: THREE.Vector3, to: THREE.Vector3): number {
+		const dir = to.clone().sub(from);
+		const full = dir.length();
+		if (!this.raycast || full < 1e-4) return full;
+		const hit = this.raycast(from, dir.divideScalar(full), full);
+		return hit === null ? full : Math.min(full, Math.max(0, hit));
 	}
 
 	spawnTemp(obj: THREE.Object3D): () => void {

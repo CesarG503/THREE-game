@@ -560,7 +560,7 @@ test('section overrides combine supports, covers and barriers and persist after 
   } finally { world.free(); }
 });
 
-const { emptyCity, addCityStreets, addRoundabout, cityGrid } = await server.ssrLoadModule('/src/client/roads/CityStreetNetwork.ts');
+const { emptyCity, addCityStreets, addRoundabout, cityGrid, setCityDefaults, resizeCityPart, streetReplacement } = await server.ssrLoadModule('/src/client/roads/CityStreetNetwork.ts');
 
 test('city blocks, diagonals and overlapping streets share junctions and erase locally', () => {
   const grid = cityGrid({ x: 0, z: 0 }, 32, 2, 2);
@@ -601,9 +601,28 @@ test('city roundabout connects four exits, leaves the island open, and restores 
     near(height(30, 0), 2);
     near(height(30, 5), 2.14);
     near(height(8.5, 8.5), 2);
-    restored.updateRoad({ city: { ...city, sidewalk: 0 } });
+    const index = city.streets.findIndex(s => s.a.z === 0 && s.b.x === 40);
+    restored.updateRoad({ city: resizeCityPart(city, { kind: "street", index }, { sidewalk: 0 }) });
     world.step();
     assert.equal(height(30, 5), null);
     near(height(30, 0), 2);
   } finally { world.free(); }
+});
+
+test('legacy widths stay local when defaults change and when a mixed-width crossing splits a street', () => {
+  const a = { x: -40, z: 0 }, b = { x: 40, z: 0 };
+  const legacy = { ...emptyCity(), streets: [{ a, b }], roundabouts: [{ center: { x: 100, z: 100 }, radius: 12 }] };
+  const city = setCityDefaults(legacy, { width: 16, sidewalk: 3 });
+  const crossed = addCityStreets(city, [{ a: { x: 0, z: -32 }, b: { x: 0, z: 32 } }]);
+  assert.deepEqual(crossed.streets.map(s => [s.width, s.sidewalk]), [[8, 1.5], [8, 1.5], [16, 3], [16, 3]]);
+  assert.equal(crossed.roundabouts[0].width, 8);
+  const branches = streetReplacement(city, 0);
+  assert.equal(branches.length, 6);
+  assert.ok(branches.every(s => s.width === 4 && s.sidewalk === 0.75));
+  assert.deepEqual(branches.filter(s => s.a === a).length, 2);
+  assert.deepEqual(branches.filter(s => s.b === b).length, 2);
+  const waypoint = { x: 0, z: 12 };
+  const detour = streetReplacement(city, 0, waypoint);
+  assert.deepEqual(detour.map(s => [s.width, s.sidewalk]), [[8, 1.5], [8, 1.5]]);
+  assert.deepEqual(detour.map(s => [s.a, s.b]), [[a, waypoint], [waypoint, b]]);
 });

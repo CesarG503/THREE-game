@@ -1,8 +1,9 @@
 // Coordinates are metres on the local XZ plane. A street ends at each junction.
 // Roundabout circumference connects its entries in angular order.
 export interface CityPoint { x: number; z: number }
-export interface CityStreet { a: CityPoint; b: CityPoint }
-export interface CityRoundabout { center: CityPoint; radius: number }
+export interface CityDimensions { width?: number; sidewalk?: number }
+export interface CityStreet extends CityDimensions { a: CityPoint; b: CityPoint }
+export interface CityRoundabout extends CityDimensions { center: CityPoint; radius: number }
 export interface CityStreetNetwork {
     cellSize: number;
     width: number;
@@ -13,6 +14,32 @@ export interface CityStreetNetwork {
 
 export function emptyCity(): CityStreetNetwork {
     return { cellSize: 32, width: 8, sidewalk: 1.5, streets: [], roundabouts: [] };
+}
+
+export function cityDimensions(city: CityStreetNetwork, part: CityDimensions) {
+    return { width: part.width ?? city.width, sidewalk: part.sidewalk ?? city.sidewalk };
+}
+
+export function cityOuterRadius(city: CityStreetNetwork, part: CityDimensions) {
+    const { width, sidewalk } = cityDimensions(city, part);
+    return width / 2 + sidewalk;
+}
+
+export function setCityDefaults(city: CityStreetNetwork, dimensions: CityDimensions): CityStreetNetwork {
+    return {
+        ...city, ...dimensions,
+        streets: city.streets.map(street => ({ ...street, ...cityDimensions(city, street) })),
+        roundabouts: city.roundabouts.map(ring => ({ ...ring, ...cityDimensions(city, ring) }))
+    };
+}
+
+export function resizeCityPart(city: CityStreetNetwork, hit: CityHit, dimensions: CityDimensions) {
+    if (hit.kind === 'street') return {
+        ...city, streets: city.streets.map((street, index) => index === hit.index ? { ...street, ...dimensions } : street)
+    };
+    const ring = { ...city.roundabouts[hit.index]!, ...dimensions };
+    validateRoundabout(city, ring, hit.index);
+    return { ...city, roundabouts: city.roundabouts.map((part, index) => index === hit.index ? ring : part) };
 }
 
 const epsilon = 1e-6;
@@ -62,11 +89,12 @@ function cutAtCircle(street: CityStreet, ring: CityRoundabout, cuts: number[]) {
 }
 
 export function addCityStreets(city: CityStreetNetwork, additions: CityStreet[]): CityStreetNetwork {
-    const streets = [...city.streets, ...additions].filter(s => distance(s.a, s.b) > 0.01);
+    const existing = city.streets.filter(s => distance(s.a, s.b) > 0.01);
+    const streets = [...existing, ...additions.filter(s => distance(s.a, s.b) > 0.01)];
     const cuts = streets.map(() => [0, 1]);
     for (let i = 0; i < streets.length; i++) {
         const s = streets[i]!;
-        for (let j = Math.max(i + 1, city.streets.length); j < streets.length; j++) {
+        for (let j = Math.max(i + 1, existing.length); j < streets.length; j++) {
             intersect(s, streets[j]!, cuts[i]!, cuts[j]!);
         }
         for (const ring of city.roundabouts) cutAtCircle(s, ring, cuts[i]!);
@@ -80,7 +108,8 @@ export function addCityStreets(city: CityStreetNetwork, additions: CityStreet[])
             if (distance(a, b) < 0.01) continue;
             const mid = at(s, (start + end) / 2);
             if (city.roundabouts.some(r => distance(mid, r.center) < r.radius - epsilon)) continue;
-            unique.set([key(a), key(b)].sort().join('/'), { a, b });
+            const id = [key(a), key(b)].sort().join('/');
+            if (!unique.has(id)) unique.set(id, { ...s, ...cityDimensions(city, s), a, b });
         }
     });
     return { ...city, streets: [...unique.values()] };
@@ -94,30 +123,73 @@ export function cityGrid(origin: CityPoint, cell: number, columns: number, rows:
     return lines;
 }
 
-export function addRoundabout(city: CityStreetNetwork, center: CityPoint, radius: number) {
-    const border = city.width / 2 + city.sidewalk;
-    if (radius <= border + 1) throw new Error('Aumenta el radio para dejar espacio a la isla central.');
-    if (city.roundabouts.some(r => distance(center, r.center) < radius + r.radius + 2 * border)) {
+function validateRoundabout(city: CityStreetNetwork, ring: CityRoundabout, excluded = -1) {
+    const border = cityOuterRadius(city, ring);
+    if (ring.radius <= border + 1) throw new Error('La rotonda necesita espacio para la isla central.');
+    if (city.roundabouts.some((other, index) => index !== excluded &&
+        distance(ring.center, other.center) < ring.radius + other.radius + border + cityOuterRadius(city, other))) {
         throw new Error('Separa las rotondas para que sus calzadas y aceras tengan espacio.');
     }
-    return addCityStreets({ ...city, roundabouts: [...city.roundabouts, { center, radius }] }, []);
 }
 
-export function nearestCityStreet(city: CityStreetNetwork, p: CityPoint, tolerance: number) {
-    let hit: { kind: 'street' | 'ring'; index: number; point: CityPoint } | null = null;
-    function consider(kind: 'street' | 'ring', index: number, point: CityPoint) {
+export function addRoundabout(city: CityStreetNetwork, center: CityPoint, radius: number) {
+    const ring = { center, radius, ...cityDimensions(city, {}) };
+    validateRoundabout(city, ring);
+    return addCityStreets({ ...city, roundabouts: [...city.roundabouts, ring] }, []);
+}
+
+export type CityHit = { kind: 'street' | 'ring'; index: number; point: CityPoint };
+
+export function nearestCityStreet(city: CityStreetNetwork, p: CityPoint, tolerance: number, includeWidth = false) {
+    let hit: CityHit | null = null;
+    let best = Infinity;
+    function consider(kind: 'street' | 'ring', index: number, point: CityPoint, part: CityDimensions) {
         const d = distance(p, point);
-        if (d <= tolerance) {
+        if (d < best && d <= tolerance + (includeWidth ? cityOuterRadius(city, part) : 0)) {
             hit = { kind, index, point };
-            tolerance = d;
+            best = d;
         }
     }
-    city.streets.forEach((s, i) => consider('street', i, at(s, Math.max(0, Math.min(1, fraction(s, p))))));
+    city.streets.forEach((s, i) => {
+        const t = Math.max(0, Math.min(1, fraction(s, p)));
+        consider('street', i, at(s, t), s);
+    });
     city.roundabouts.forEach((r, i) => {
         const angle = Math.atan2(p.z - r.center.z, p.x - r.center.x);
-        consider('ring', i, { x: r.center.x + r.radius * Math.cos(angle), z: r.center.z + r.radius * Math.sin(angle) });
+        consider('ring', i, { x: r.center.x + r.radius * Math.cos(angle), z: r.center.z + r.radius * Math.sin(angle) }, r);
     });
     return hit;
+}
+
+export function streetReplacement(city: CityStreetNetwork, index: number, waypoint?: CityPoint): CityStreet[] {
+    const street = city.streets[index]!;
+    const dimensions = cityDimensions(city, street);
+    const length = distance(street.a, street.b);
+    const path = (points: CityPoint[], style: CityDimensions) => points.slice(1).map((b, i) =>
+        ({ a: points[i]!, b, ...style }));
+    if (waypoint) {
+        const offset = distance(waypoint, at(street, Math.max(0, Math.min(1, fraction(street, waypoint)))));
+        if (offset < Math.max(0.5, dimensions.width / 4) ||
+            Math.min(distance(waypoint, street.a), distance(waypoint, street.b)) < cityOuterRadius(city, street)) {
+            throw new Error('Marca un punto más alejado del tramo y de sus extremos.');
+        }
+        return path([street.a, waypoint, street.b], dimensions);
+    }
+    const width = dimensions.width / 2;
+    if (width < 2) throw new Error('El tramo necesita al menos 4 m de calzada para dividirse.');
+    const sidewalk = dimensions.sidewalk / 2;
+    const offset = width / 2 + sidewalk + 0.75;
+    const transition = offset * 2;
+    if (length < transition * 2 + width * 2) throw new Error('Este tramo es demasiado corto para separar las calzadas.');
+    const branch = (side: number) => {
+        const shifted = (t: number) => {
+            const p = at(street, t);
+            return { x: p.x - (street.b.z - street.a.z) / length * side * offset,
+                z: p.z + (street.b.x - street.a.x) / length * side * offset };
+        };
+        return path([street.a, shifted(transition / length), shifted(1 - transition / length), street.b], { width, sidewalk });
+    };
+    return [...branch(-1), ...branch(1)];
 }
 
 // Store painted rectangles separately from the driveable surface. The same plan
@@ -128,33 +200,37 @@ export function cityMarkings(city: CityStreetNetwork): CityMarking[] {
     const cached = paintCache.get(city);
     if (cached) return cached;
     const marks: CityMarking[] = [];
-    const arms = new Map<string, number[]>();
-    const record = (p: CityPoint, angle: number) => {
+    const arms = new Map<string, { angle: number; radius: number }[]>();
+    const record = (p: CityPoint, angle: number, radius: number) => {
         const id = key(p), entries = arms.get(id) ?? [];
-        entries.push(angle);
+        entries.push({ angle, radius });
         arms.set(id, entries);
     };
-    for (const { a, b } of city.streets) {
-        record(a, Math.atan2(b.z - a.z, b.x - a.x));
-        record(b, Math.atan2(a.z - b.z, a.x - b.x));
+    for (const street of city.streets) {
+        const { a, b } = street, radius = cityOuterRadius(city, street);
+        record(a, Math.atan2(b.z - a.z, b.x - a.x), radius);
+        record(b, Math.atan2(a.z - b.z, a.x - b.x), radius);
     }
-    function approach(p: CityPoint, heading: number) {
+    function approach(p: CityPoint, heading: number, width: number) {
         const headings = [...arms.get(key(p))!];
         for (const ring of city.roundabouts) {
             if (Math.abs(distance(p, ring.center) - ring.radius) > 0.01) continue;
             const radiusAngle = Math.atan2(p.z - ring.center.z, p.x - ring.center.x);
-            headings.push(radiusAngle + Math.PI / 2, radiusAngle - Math.PI / 2);
+            const radius = cityOuterRadius(city, ring);
+            headings.push({ angle: radiusAngle + Math.PI / 2, radius }, { angle: radiusAngle - Math.PI / 2, radius });
         }
         // Move the crossing past the corner of the sidewalk at oblique junctions.
-        let setback = city.width / 2 + 2;
+        let setback = width / 2 + 2;
         for (const other of headings) {
-            const angle = Math.acos(Math.max(-1, Math.min(1, Math.cos(other - heading))));
+            const angle = Math.acos(Math.max(-1, Math.min(1, Math.cos(other.angle - heading))));
             if (angle < 0.001) continue;
-            setback = Math.max(setback, (city.width / 2 + city.sidewalk) / Math.tan(angle / 2) + 1.5);
+            setback = Math.max(setback, other.radius / Math.tan(angle / 2) + 1.5);
         }
         return { setback, junction: headings.length >= 3 };
     }
-    for (const { a, b } of city.streets) {
+    for (const street of city.streets) {
+        const { a, b } = street;
+        const { width, sidewalk } = cityDimensions(city, street);
         const length = distance(a, b);
         const dx = (b.x - a.x) / length, dz = (b.z - a.z) / length;
         const angle = Math.atan2(dz, dx);
@@ -162,17 +238,17 @@ export function cityMarkings(city: CityStreetNetwork): CityMarking[] {
             marks.push({ x: a.x + dx * along - dz * across, z: a.z + dz * along + dx * across,
                 angle, length: size, width });
         };
-        const first = approach(a, angle), last = approach(b, angle + Math.PI);
+        const first = approach(a, angle, width), last = approach(b, angle + Math.PI, width);
         const room = length > first.setback + last.setback + 4;
         const crossings = [];
-        if (city.sidewalk && room && first.junction) crossings.push(first.setback);
-        if (city.sidewalk && room && last.junction) crossings.push(length - last.setback);
+        if (sidewalk && room && first.junction) crossings.push(first.setback);
+        if (sidewalk && room && last.junction) crossings.push(length - last.setback);
         for (const along of crossings) {
-            for (let across = -city.width / 2 + 0.65; across <= city.width / 2 - 0.5; across += 0.95) {
+            for (let across = -width / 2 + 0.65; across <= width / 2 - 0.5; across += 0.95) {
                 mark(along, across, 1.8, 0.45);
             }
         }
-        if (city.width < 5) continue;
+        if (width < 5) continue;
         const start = first.setback + (crossings.length ? 2 : 0);
         const end = length - last.setback - (crossings.length ? 2 : 0);
         for (let along = start + 1.25; along <= end - 1.25; along += 6) mark(along, 0, 2.5, 0.14);

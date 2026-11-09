@@ -1,12 +1,15 @@
-import { addCityStreets, addRoundabout, cityGrid, cityMarkings, distance, emptyCity, nearestCityStreet,
+import { addCityStreets, addRoundabout, cityGrid, cityMarkings, cityDimensions, cityOuterRadius, resizeCityPart, setCityDefaults, streetReplacement, type CityHit, distance, emptyCity, nearestCityStreet,
     type CityPoint, type CityStreet, type CityStreetNetwork } from './CityStreetNetwork';
 import './CityStreetEditor.css';
 
-type Tool = 'grid' | 'street' | 'roundabout' | 'erase';
+type Tool = 'grid' | 'street' | 'roundabout' | 'erase' | 'resize' | 'detour' | 'split';
 const tools: Record<Tool, [string, string]> = {
     grid: ['Cuadrícula', 'Haz clic para colocar la esquina inicial de la cuadrícula.'],
     street: ['Calle / diagonal', 'Marca dos extremos. Cada cruce crea una intersección.'],
     roundabout: ['Rotonda', 'Marca el centro sobre una calle o cruce. Puedes dibujar más salidas después.'],
+    resize: ['Ancho por tramo', 'Selecciona una calle o rotonda para ajustar su calzada y aceras.'],
+    detour: ['Desviar tramo', 'Selecciona el tramo y marca por dónde debe pasar. Sus extremos siguen conectados.'],
+    split: ['Dividir en dos', 'Haz clic en un tramo para crear dos calzadas de la mitad del ancho.'],
     erase: ['Borrador', 'Haz clic en el tramo resaltado para quitarlo. Sobre un anillo se quita la rotonda.']
 };
 
@@ -17,6 +20,8 @@ export class CityStreetEditor {
     private rows = 3;
     private radius = 12;
     private snap = true;
+    private selection: CityHit | null = null;
+    private panelHost: HTMLElement | null = null;
     private start: CityPoint | null = null;
     private hover: CityPoint | null = null;
 
@@ -27,7 +32,7 @@ export class CityStreetEditor {
         this.city = city ?? emptyCity();
         this.cancel();
     }
-    cancel() { this.start = null; this.hover = null; }
+    cancel() { this.start = null; this.hover = null; this.selection = null; }
     leave() { this.hover = null; }
     move(p: CityPoint) { this.hover = p; }
 
@@ -71,8 +76,25 @@ export class CityStreetEditor {
                 this.commit(next);
             } else if (this.tool === 'roundabout') {
                 this.commit(addRoundabout(city, target, this.radius));
+            } else if (this.tool === 'resize') {
+                this.selection = nearestCityStreet(city, p, 3 / zoom, true);
+                if (this.panelHost) this.panel(this.panelHost);
+                this.redraw();
+            } else if (this.tool === 'detour' || this.tool === 'split') {
+                const hit = this.selection ?? nearestCityStreet(city, p, 3 / zoom, true);
+                if (hit?.kind !== 'street') return;
+                if (this.tool === 'detour' && !this.selection) {
+                    this.selection = hit;
+                    this.redraw();
+                    return;
+                }
+                const replacement = streetReplacement(city, hit.index, this.tool === 'detour' ? target : undefined);
+                const remaining = { ...city, streets: city.streets.filter((_, index) => index !== hit.index) };
+                this.commit(addCityStreets(remaining, replacement));
+                this.selection = null;
+                this.redraw();
             } else {
-                const hit = nearestCityStreet(city, p, city.width / 2 + city.sidewalk + 3 / zoom);
+                const hit = nearestCityStreet(city, p, 3 / zoom, true);
                 if (hit?.kind === 'street') this.commit({ ...city, streets: city.streets.filter((_, i) => i !== hit.index) });
                 if (hit?.kind === 'ring') this.commit({ ...city, roundabouts: city.roundabouts.filter((_, i) => i !== hit.index) });
             }
@@ -82,6 +104,7 @@ export class CityStreetEditor {
     }
 
     panel(host: HTMLElement) {
+        this.panelHost = host;
         const body = document.createElement('div');
         body.className = 'city-street-panel';
         host.replaceChildren(body);
@@ -112,7 +135,7 @@ export class CityStreetEditor {
             const label = document.createElement('label'), input = document.createElement('input');
             label.append(title, input);
             input.type = 'number'; input.min = String(min); input.max = String(max);
-            input.step = String(step); input.value = String(value);
+            input.step = Number.isInteger(step) ? String(step) : "any"; input.value = String(value);
             input.onchange = () => {
                 if (!Number.isFinite(input.valueAsNumber) || !input.checkValidity()) {
                     input.reportValidity(); input.value = String(value); return;
@@ -128,23 +151,28 @@ export class CityStreetEditor {
             };
             fields.append(label);
         };
-        const dimension = (key: 'width' | 'sidewalk' | 'cellSize', value: number) => {
-            const next = { ...this.city, [key]: value };
-            const border = next.width / 2 + next.sidewalk;
-            if (next.roundabouts.some((r, i) => r.radius <= border + 1 ||
-                next.roundabouts.slice(i + 1).some(other => distance(other.center, r.center) < other.radius + r.radius + 2 * border))) {
-                throw new Error('Este ancho dejaría sin espacio la isla o las aceras de una rotonda.');
-            }
-            this.commit(next);
-        };
-        field('Cuadrícula (m)', this.city.cellSize, 4, 250, 1, n => dimension('cellSize', n));
+        if (this.tool === 'resize') {
+            const hit = this.selection;
+            const part = hit && (hit.kind === 'street' ? this.city.streets[hit.index] : this.city.roundabouts[hit.index]);
+            if (!part || !hit) return;
+            const { width, sidewalk } = cityDimensions(this.city, part);
+            field('Calzada seleccionada (m)', width, 2, 32, 0.5, value =>
+                this.commit(resizeCityPart(this.city, hit, { width: value })));
+            field('Acera seleccionada por lado (m)', sidewalk, 0, 8, 0.5, value =>
+                this.commit(resizeCityPart(this.city, hit, { sidewalk: value })));
+            return;
+        }
+        if (this.tool === 'erase' || this.tool === 'split') return;
+        field('Cuadrícula (m)', this.city.cellSize, 4, 250, 1, n => this.commit({ ...this.city, cellSize: n }));
         if (this.tool === 'grid') {
             field('Columnas', this.columns, 1, 12, 1, n => { this.columns = n; });
             field('Filas', this.rows, 1, 12, 1, n => { this.rows = n; });
         }
         if (this.tool === 'roundabout') field('Radio de rotonda (m)', this.radius, 4, 100, 1, n => { this.radius = n; });
-        field('Ancho de calle (m)', this.city.width, 2, 32, 0.5, n => dimension('width', n));
-        field('Acera por lado (m)', this.city.sidewalk, 0, 8, 0.5, n => dimension('sidewalk', n));
+        if (this.tool !== 'detour') {
+            field('Calzada nueva (m)', this.city.width, 2, 32, 0.5, width => this.commit(setCityDefaults(this.city, { width })));
+            field('Acera nueva por lado (m)', this.city.sidewalk, 0, 8, 0.5, sidewalk => this.commit(setCityDefaults(this.city, { sidewalk })));
+        }
         const label = document.createElement('label'), checkbox = document.createElement('input');
         checkbox.type = 'checkbox'; checkbox.checked = this.snap;
         checkbox.onchange = () => { this.snap = checkbox.checked; this.redraw(); };
@@ -160,11 +188,16 @@ export class CityStreetEditor {
         ctx.lineCap = 'round';
         const line = ({ a, b }: CityStreet) => { ctx.moveTo(a.x, a.z); ctx.lineTo(b.x, b.z); };
         const circle = (c: CityPoint, r: number) => { ctx.moveTo(c.x + r, c.z); ctx.arc(c.x, c.z, r, 0, Math.PI * 2); };
-        ctx.beginPath();
-        city.streets.forEach(line);
-        city.roundabouts.forEach(r => circle(r.center, r.radius));
-        ctx.strokeStyle = '#b3ada2'; ctx.lineWidth = city.width + 2 * city.sidewalk; ctx.stroke();
-        ctx.strokeStyle = '#494e55'; ctx.lineWidth = city.width; ctx.stroke();
+        for (const sidewalk of [true, false]) {
+            ctx.strokeStyle = sidewalk ? '#b3ada2' : '#494e55';
+            for (const part of [...city.streets, ...city.roundabouts]) {
+                ctx.beginPath();
+                ctx.lineWidth = sidewalk ? 2 * cityOuterRadius(city, part) : cityDimensions(city, part).width;
+                if ('a' in part) line(part);
+                else circle(part.center, part.radius);
+                ctx.stroke();
+            }
+        }
         ctx.fillStyle = '#dbdcd5';
         for (const mark of cityMarkings(city)) {
             ctx.save();
@@ -173,15 +206,32 @@ export class CityStreetEditor {
             ctx.fillRect(-mark.length / 2, -mark.width / 2, mark.length, mark.width);
             ctx.restore();
         }
-        if (this.hover || this.start) {
-            const p = this.target(this.hover ?? this.start!, zoom);
+        if (this.hover || this.start || this.selection) {
+            const p = this.target(this.hover ?? this.start ?? this.selection!.point, zoom);
             ctx.beginPath();
             ctx.strokeStyle = '#70dcca'; ctx.lineWidth = Math.max(1.5 / zoom, city.width * 0.12);
-            if (this.tool === 'erase') {
-                const hit = nearestCityStreet(city, this.hover!, city.width / 2 + city.sidewalk + 3 / zoom);
-                ctx.strokeStyle = '#f77771'; ctx.lineWidth = city.width;
-                if (hit?.kind === 'street') line(city.streets[hit.index]!);
-                if (hit?.kind === 'ring') { const r = city.roundabouts[hit.index]!; circle(r.center, r.radius); }
+            if (this.tool === 'erase' || this.tool === 'resize' || this.tool === 'split' || this.tool === 'detour') {
+                const hit = this.selection ?? (this.hover && nearestCityStreet(city, this.hover, 3 / zoom, true));
+                const part = hit && (hit.kind === 'street' ? city.streets[hit.index] : city.roundabouts[hit.index]);
+                if (part) {
+                    ctx.strokeStyle = this.tool === 'erase' ? '#f77771' : '#70dcca';
+                    ctx.globalAlpha = 0.55;
+                    ctx.lineWidth = cityDimensions(city, part).width;
+                    if ('a' in part) line(part);
+                    else circle(part.center, part.radius);
+                    ctx.stroke();
+                    ctx.beginPath();
+                }
+                if (hit?.kind === 'street' && (this.tool === 'split' || (this.tool === 'detour' && this.selection && this.hover))) {
+                    try {
+                        const preview = streetReplacement(city, hit.index, this.tool === 'detour' ? p : undefined);
+                        ctx.lineWidth = Math.max(2 / zoom, 0.35);
+                        ctx.setLineDash([5 / zoom, 4 / zoom]);
+                        preview.forEach(line);
+                    } catch {
+                        // Invalid previews keep the selected segment highlighted.
+                    }
+                }
             } else {
                 ctx.setLineDash([5 / zoom, 4 / zoom]);
                 if (this.tool === 'grid') cityGrid(p, city.cellSize, this.columns, this.rows).forEach(line);

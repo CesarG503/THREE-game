@@ -477,6 +477,7 @@ test('city street tools place blocks, cut diagonals, add a roundabout and erase 
     const road = g.sceneManager.scene.children.find(o => o.roadSettings?.city);
     g.constructionMenu.roadTrackEditor.open(road);
   });
+  await panel.getByRole('button', { name: 'Cuadrícula', exact: true }).click();
   await expect(panel.getByLabel('Cuadrícula (m)', { exact: true })).toHaveValue('24');
   expect((await city()).roundabouts).toHaveLength(1);
   expect((await city()).streets).toHaveLength(14);
@@ -501,4 +502,44 @@ test('starting a city from an existing circuit keeps the original road and its c
       city: !!g.constructionMenu.roadTrackEditor.currentRoad.roadSettings.city };
   }, original.uuid);
   expect(result).toEqual({ count: 2, points: original.points, colliders: 1, city: true });
+});
+
+test('city dimensions are local and the split and detour tools preserve connected ends', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const panel = page.locator('#road-track-editor');
+  await panel.getByText('Crear calles de ciudad', { exact: true }).click();
+  const field = async (name: string, value: string) => {
+    const input = panel.getByLabel(name, { exact: true });
+    await input.fill(value);
+    await input.press('Tab');
+  };
+  const streets = () => page.evaluate(() =>
+    (window as any).game.constructionMenu.roadTrackEditor.currentRoad.roadSettings.city.streets);
+  const tool = (name: string) => panel.getByRole('button', { name, exact: true }).click();
+  const place = async (x: number, z: number) => {
+    const point = await page.evaluate(({ x, z }) => {
+      const editor = (window as any).game.constructionMenu.roadTrackEditor;
+      const p = editor.worldToCanvas(x, z), rect = editor.canvas.getBoundingClientRect();
+      return { x: p.x + rect.left, y: p.y + rect.top };
+    }, { x, z });
+    await page.mouse.click(point.x, point.y);
+  };
+  await tool('Calle / diagonal');
+  await place(-32, 0); await place(32, 0);
+  await field('Calzada nueva (m)', '12');
+  await place(-32, 32); await place(32, 32);
+  expect((await streets()).map(s => s.width)).toEqual([8, 12]);
+  await tool('Ancho por tramo');
+  await place(0, 0);
+  await field('Acera seleccionada por lado (m)', '2.5');
+  expect((await streets()).map(s => s.sidewalk)).toEqual([2.5, 1.5]);
+  await tool('Dividir en dos');
+  await place(0, 0);
+  expect((await streets()).map(s => s.width)).toEqual([12, 4, 4, 4, 4, 4, 4]);
+  await tool('Desviar tramo');
+  await panel.getByLabel('Ajustar a la cuadrícula').uncheck();
+  await place(0, 32); await place(0, 46);
+  const result = await streets();
+  expect(result.filter(s => s.width === 12)).toHaveLength(2);
+  expect(result.filter(s => s.width === 12).every(s => Math.max(s.a.z, s.b.z) > 44)).toBe(true);
 });

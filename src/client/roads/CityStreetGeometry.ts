@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import clipping, { type Pair, type Polygon, type MultiPolygon } from 'polygon-clipping';
-import { cityMarkings, type CityPoint, type CityStreetNetwork } from './CityStreetNetwork';
+import { cityDimensions, cityMarkings, type CityPoint, type CityStreetNetwork } from './CityStreetNetwork';
 
 const tau = 2 * Math.PI;
 function polar(center: CityPoint, r: number, angle: number): Pair {
@@ -8,16 +8,22 @@ function polar(center: CityPoint, r: number, angle: number): Pair {
     return [Math.round((center.x + r * Math.cos(angle)) * 1e5) / 1e5,
         Math.round((center.z + r * Math.sin(angle)) * 1e5) / 1e5];
 }
-function outline(city: CityStreetNetwork, half: number): MultiPolygon {
+function outline(city: CityStreetNetwork, sidewalk: boolean): MultiPolygon {
     const parts: Polygon[] = [];
-    for (const { a, b } of city.streets) {
+    for (const street of city.streets) {
+        const { a, b } = street;
+        const dimensions = cityDimensions(city, street);
+        const half = dimensions.width / 2 + (sidewalk ? dimensions.sidewalk : 0);
         const angle = Math.atan2(b.z - a.z, b.x - a.x);
         const ring: Pair[] = [];
         for (let i = 0; i <= 8; i++) ring.push(polar(b, half, angle + (i / 8 - 0.5) * Math.PI));
         for (let i = 0; i <= 8; i++) ring.push(polar(a, half, angle + (i / 8 + 0.5) * Math.PI));
         parts.push([ring]);
     }
-    for (const { center, radius } of city.roundabouts) {
+    for (const ring of city.roundabouts) {
+        const { center, radius } = ring;
+        const dimensions = cityDimensions(city, ring);
+        const half = dimensions.width / 2 + (sidewalk ? dimensions.sidewalk : 0);
         const steps = Math.max(48, Math.ceil(radius * 2));
         const circle = (r: number) => Array.from({ length: steps }, (_, i) => polar(center, r, tau * i / steps));
         parts.push([circle(radius + half), circle(radius - half).reverse()]);
@@ -26,9 +32,9 @@ function outline(city: CityStreetNetwork, half: number): MultiPolygon {
 }
 
 export function buildCityGeometry(city: CityStreetNetwork) {
-    const asphalt = outline(city, city.width / 2);
-    const pavement = city.sidewalk > 0 && asphalt.length
-        ? clipping.difference(outline(city, city.width / 2 + city.sidewalk), asphalt) : [];
+    const asphalt = outline(city, false);
+    const pavement = asphalt.length && [...city.streets, ...city.roundabouts].some(part => cityDimensions(city, part).sidewalk > 0)
+        ? clipping.difference(outline(city, true), asphalt) : [];
     const positions: number[] = [], colors: number[] = [], indices: number[] = [];
     const roadColor = new THREE.Color('#494e55'), walkColor = new THREE.Color('#b3ada2');
     function vertex(p: Pair, y: number, color: THREE.Color) {

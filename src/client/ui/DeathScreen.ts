@@ -14,6 +14,25 @@ import {
 } from "../types/experienceMode.types";
 import { DeathAnimationService } from "../managers/DeathAnimationService";
 import { createDefaultCubeEnvironment, type DeathCubeRenderHost } from "./deathScreen/DeathCubeEnvironment";
+import {
+	buildKillerCard,
+	buildKillFeed,
+	buildPlacement,
+	buildProgressBar,
+	buildRadialTimer,
+	fitInside,
+	playHudKeyframes,
+	respawnProgress,
+	type HudLiveWidget,
+} from "./deathScreen/DeathHudRuntime";
+import type { DeathScreenElement, DeathScreenKeyframe } from "../types/experienceMode.types";
+
+/** Hand-made keyframes of an element (top-level or inside its animation). */
+function elementKeyframes(elem: DeathScreenElement): DeathScreenKeyframe[] {
+	if (Array.isArray(elem.keyframes) && elem.keyframes.length > 0) return elem.keyframes;
+	if (Array.isArray(elem.animation?.keyframes) && elem.animation!.keyframes!.length > 0) return elem.animation!.keyframes!;
+	return [];
+}
 
 export type DeathScreenActionCallback = (action: DeathActionButtonType) => void;
 
@@ -69,6 +88,12 @@ export class DeathScreen {
 	private isPreviewing = false;
 	private currentButtons: Array<{ button: HTMLButtonElement; action: DeathActionButtonType; isPrimary?: boolean }> = [];
 	private countdownElements: Array<{ el: HTMLElement; template: string; fallback?: string }> = [];
+	/** Progress bars and radial timers that follow the respawn countdown. */
+	private liveWidgets: HudLiveWidget[] = [];
+	private respawnTotalSeconds = 0;
+	/** Cancels running keyframe animations of HUD elements. */
+	private hudAnimationCancels: Array<() => void> = [];
+	private onResize = () => this.fitElementsInside();
 	private lastDeathState: DeathState | null = null;
 	private renderHost?: DeathCubeRenderHost;
 	private previewHiddenElements: Array<{ element: HTMLElement; display: string }> = [];
@@ -211,9 +236,10 @@ export class DeathScreen {
 		this.visualContainer.id = "viper-death-visual-viewport";
 		this.visualContainer.style.cssText = `
 			position: absolute;
-			inset: 0;
-			width: 100%;
-			height: 100%;
+			top: env(safe-area-inset-top, 0px);
+			right: env(safe-area-inset-right, 0px);
+			bottom: env(safe-area-inset-bottom, 0px);
+			left: env(safe-area-inset-left, 0px);
 			overflow: hidden;
 			display: none;
 			pointer-events: auto;
@@ -362,13 +388,7 @@ export class DeathScreen {
 
 		this.element.style.display = "flex";
 
-		// Trigger entrance animations via DeathAnimationService
-		const isReducedMotion = config.accessibility?.reduceMotion || this.animationService.isReducedMotion();
-		if (Array.isArray(config.elements) && (config.version === 2 || config.elements.length > 0)) {
-			this.animationService.animateScreenEntrance(this.visualContainer, config.elements, config.animations, { reducedMotion: isReducedMotion });
-		} else {
-			this.animationService.animateScreenEntrance(this.card, [], config.animations, { reducedMotion: isReducedMotion });
-		}
+		this.startEntrance(config);
 
 		// Auto-focus primary button for screen-readers and gamepad/keyboard navigation
 		setTimeout(() => {
@@ -466,22 +486,18 @@ export class DeathScreen {
 
 		this.element.style.display = "flex";
 
-		// Trigger entrance animations in preview mode too
-		const isReducedMotion = config.accessibility?.reduceMotion || this.animationService.isReducedMotion();
-		if (Array.isArray(config.elements) && (config.version === 2 || config.elements.length > 0)) {
-			this.animationService.animateScreenEntrance(this.visualContainer, config.elements, config.animations, { reducedMotion: isReducedMotion });
-		} else {
-			this.animationService.animateScreenEntrance(this.card, [], config.animations, { reducedMotion: isReducedMotion });
-		}
+		this.startEntrance(config);
 	}
 
 	hide() {
 		this.clearCountdown();
+		this.stopHudAnimations();
 		this.animationService.cancelScreenAnimations(true);
 		this.renderHost?.setDeathScreenScene?.(null);
 		this.restorePreviewChrome();
 		if (typeof window !== "undefined") {
 			window.removeEventListener("keydown", this.handleKeyDown);
+			window.removeEventListener("resize", this.onResize);
 		}
 		if (this.element && this.element.style) {
 			this.element.style.display = "none";
@@ -494,11 +510,13 @@ export class DeathScreen {
 
 	destroy() {
 		this.clearCountdown();
+		this.stopHudAnimations();
 		this.renderHost?.setDeathScreenScene?.(null);
 		this.restorePreviewChrome();
 		this.animationService.dispose();
 		if (typeof window !== "undefined") {
 			window.removeEventListener("keydown", this.handleKeyDown);
+			window.removeEventListener("resize", this.onResize);
 		}
 		if (this.element && typeof this.element.remove === "function") {
 			this.element.remove();
@@ -530,8 +548,10 @@ export class DeathScreen {
 	}
 
 	private renderVisualElements(config: DeathScreenConfig, state: DeathState) {
+		this.stopHudAnimations();
 		this.visualContainer.innerHTML = "";
 		this.countdownElements = [];
+		this.liveWidgets = [];
 		this.currentButtons = [];
 
 		const willRespawn = state.willRespawn;
@@ -673,15 +693,7 @@ export class DeathScreen {
 				if (s.padding === undefined) el.style.padding = "4px 12px";
 				if (!s.letterSpacing) el.style.letterSpacing = "0.08em";
 			} else if (elem.type === "progress_bar") {
-				el.style.display = "flex";
-				el.style.alignItems = "center";
-				el.style.overflow = "hidden";
-				const bar = document.createElement("div");
-				bar.style.height = "100%";
-				bar.style.width = "75%";
-				bar.style.backgroundColor = s.color || config.accentColor || "#00d2ff";
-				bar.style.borderRadius = "inherit";
-				el.appendChild(bar);
+				this.liveWidgets.push(buildProgressBar(el, s.color || config.accentColor || "#00d2ff"));
 			} else if (elem.type === "effect_overlay") {
 				el.style.pointerEvents = "none";
 				el.style.zIndex = "999";
@@ -693,7 +705,19 @@ export class DeathScreen {
 			}
 
 			// Content injection (strict textContent to prevent XSS)
-			if (elem.type === "image") {
+			const accent = config.accentColor || "#ff3b47";
+			if (elem.type === "progress_bar") {
+				// fill only, no text
+			} else if (elem.type === "radial_timer") {
+				if (!willRespawn) return;
+				this.liveWidgets.push(buildRadialTimer(el, accent, contentTemplate, state));
+			} else if (elem.type === "killer_card") {
+				if (!buildKillerCard(el, state, accent, this.isPreviewing)) return;
+			} else if (elem.type === "placement") {
+				if (!buildPlacement(el, state, contentTemplate)) return;
+			} else if (elem.type === "killfeed" && !contentTemplate.trim()) {
+				buildKillFeed(el, state, accent); // empty content = built-in row; custom text keeps working
+			} else if (elem.type === "image") {
 				const sanitizedSrc = sanitizeImageUrl(elem.imageUrl);
 				if (sanitizedSrc) {
 					const img = document.createElement("img");
@@ -765,9 +789,13 @@ export class DeathScreen {
 
 		// Start ticker if willRespawn and delay > 0
 		if (willRespawn && state.respawnDelay > 0) {
+			this.respawnTotalSeconds = state.respawnDelay;
 			this.respawnAt = Date.now() + state.respawnDelay * 1000;
 			this.updateCountdown();
 			this.intervalId = setInterval(() => this.updateCountdown(), 100) as any;
+		} else {
+			this.respawnTotalSeconds = 0;
+			for (const w of this.liveWidgets) w.update(1, 0);
 		}
 	}
 
@@ -1059,6 +1087,59 @@ export class DeathScreen {
 		});
 	}
 
+	/**
+	 * Entrance: keeps elements inside the safe area, then plays hand-made
+	 * keyframes with the HUD keyframe player and the rest with the preset
+	 * animations of DeathAnimationService.
+	 */
+	private startEntrance(config: DeathScreenConfig): void {
+		const isReducedMotion = config.accessibility?.reduceMotion || this.animationService.isReducedMotion();
+		const isVisual = Array.isArray(config.elements) && (config.version === 2 || config.elements.length > 0);
+		if (!isVisual) {
+			this.animationService.animateScreenEntrance(this.card, [], config.animations, { reducedMotion: isReducedMotion });
+			return;
+		}
+		this.fitElementsInside();
+		if (typeof window !== "undefined") {
+			window.removeEventListener("resize", this.onResize);
+			window.addEventListener("resize", this.onResize);
+		}
+		const elements = config.elements || [];
+		const keyed = elements.filter((e) => elementKeyframes(e).length > 0);
+		const preset = elements.filter((e) => elementKeyframes(e).length === 0);
+		if (preset.length > 0) {
+			this.animationService.animateScreenEntrance(this.visualContainer, preset, config.animations, { reducedMotion: isReducedMotion });
+		} else {
+			this.animationService.cancelScreenAnimations(true);
+		}
+		if (keyed.length === 0) return;
+		const rect = this.visualContainer.getBoundingClientRect?.();
+		const size = { width: rect?.width || window.innerWidth, height: rect?.height || window.innerHeight };
+		const nodes = new Map<string, HTMLElement>();
+		for (const node of Array.from(this.visualContainer.children) as HTMLElement[]) {
+			if (node?.dataset?.elementId) nodes.set(node.dataset.elementId, node);
+		}
+		for (const elem of keyed) {
+			const node = nodes.get(elem.id);
+			if (!node?.style) continue;
+			this.hudAnimationCancels.push(playHudKeyframes(node, elementKeyframes(elem), size, { reducedMotion: isReducedMotion }));
+		}
+	}
+
+	private stopHudAnimations(): void {
+		for (const cancel of this.hudAnimationCancels.splice(0)) cancel();
+	}
+
+	/** Moves elements that spill out of the screen (small or narrow phones) back inside. */
+	private fitElementsInside(): void {
+		if (typeof document === "undefined" || this.visualContainer.style.display === "none") return;
+		if (typeof this.visualContainer.getBoundingClientRect !== "function") return;
+		for (const node of Array.from(this.visualContainer.children) as HTMLElement[]) {
+			if (!node?.dataset?.elementId || typeof node.getBoundingClientRect !== "function") continue;
+			if (String(node.className || "").includes("viper-death-element")) fitInside(node, this.visualContainer, 8);
+		}
+	}
+
 	public canRespawnNow(): boolean {
 		if (this.isPreviewing) return true;
 		if (!this.lastDeathState || !this.lastDeathState.willRespawn) return false;
@@ -1166,6 +1247,8 @@ export class DeathScreen {
 	private updateCountdown() {
 		const seconds = Math.max(0, (this.respawnAt - Date.now()) / 1000);
 		const behavior = this.lastDeathState?.activeMode?.respawnDelayBehavior || "auto";
+		const progress = respawnProgress(this.respawnTotalSeconds, seconds);
+		for (const w of this.liveWidgets) w.update(progress, seconds);
 
 		if (seconds > 0) {
 			this.countdownEl.textContent = behavior === "button"

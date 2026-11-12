@@ -28,6 +28,7 @@ import {
 	evaluateDynamicTokens,
 	sanitizeImageUrl,
 	DEFAULT_DEATH_SCREEN_VIGNETTE,
+	anchorTranslate,
 } from "../types/experienceMode.types";
 import { DeathAnimationService, resolveEasing } from "../managers/DeathAnimationService";
 import { StudioTokens } from "./studio/StudioTokens";
@@ -36,6 +37,8 @@ import { StudioBackgroundManager } from "./studio/StudioBackgroundManager";
 import { StudioGraphEditor, type BezierCurveTuple } from "./studio/StudioGraphEditor";
 import { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } from "./deathScreen/DeathScreenTemplates";
 import { createDefaultCubeEnvironment } from "./deathScreen/DeathCubeEnvironment";
+import { DeathExperienceStore } from "./deathEditor/DeathExperienceStore";
+import { renderDeathBasicPanel } from "./deathEditor/BasicPanel";
 
 export interface DeathScreenEditorOptions {
 	mode: ExperienceModeProfile;
@@ -48,10 +51,11 @@ export interface DeathScreenEditorOptions {
 }
 
 export type StudioWorkspaceMode = "design" | "animate" | "test";
-export type StudioLeftTab = "home" | "quick_design" | "backgrounds" | "layers" | "animations" | "advanced";
+export type StudioLeftTab = "home" | "experience" | "quick_design" | "backgrounds" | "layers" | "animations" | "advanced";
 
 export class DeathScreenEditor {
-	public mode: ExperienceModeProfile;
+	/** Load, history, save and v3 sync for the death experience; both editor levels go through it. */
+	public readonly store: DeathExperienceStore;
 	private onSync: () => void;
 	private onPersist?: () => Promise<{ version: number; hasPendingChanges?: boolean }>;
 	private onPreviewFullscreen?: (previewState: "respawn" | "last_life" | "game_over" | "spectator") => void;
@@ -81,13 +85,6 @@ export class DeathScreenEditor {
 	private lastSimpleTab: Exclude<StudioLeftTab, "advanced"> = "home";
 	private layerSearchQuery = "";
 	private elementSearchQuery = "";
-	private hasUnsavedChanges = false;
-	private isSaving = false;
-	private saveState: "modified" | "saving" | "saved" | "error" = "saved";
-	private saveError = "";
-	private savedVersion: number | null = null;
-	private editRevision = 0;
-	private saveSession = 0;
 	private selectedTemplateId: DeathScreenTemplateId | null = null;
 	private selectedCubeLayerId: string | null = null;
 
@@ -130,10 +127,6 @@ export class DeathScreenEditor {
 	private contextMenuEl: HTMLElement | null = null;
 	private clipboardElement: DeathScreenElement | null = null;
 
-	// Undo / Redo history stacks
-	private undoStack: string[] = [];
-	private redoStack: string[] = [];
-	private maxHistory = 40;
 
 	// Dragging, Resizing & Rotating state
 	private isDragging = false;
@@ -155,7 +148,8 @@ export class DeathScreenEditor {
 	private timelineTimerId: number | null = null;
 	public playbackSpeed: 0.5 | 1 | 2 = 1;
 	public isLooping = false;
-	public autoKeyEnabled = true;
+	/** Off by default: dragging an element should not silently create keyframes. */
+	public autoKeyEnabled = false;
 	public timelineViewMode: "dopesheet" | "graph" = "dopesheet";
 	public graphEditor: StudioGraphEditor | null = null;
 	public activeCurve: BezierCurveTuple = [0.34, 1.56, 0.64, 1];
@@ -178,19 +172,16 @@ export class DeathScreenEditor {
 	private contextMenuOutsideHandler: ((event: MouseEvent) => void) | null = null;
 
 	constructor(options: DeathScreenEditorOptions) {
-		this.mode = options.mode;
 		this.onPersist = options.onPersist;
-		this.savedVersion = options.initialSavedVersion ?? null;
-		this.hasUnsavedChanges = options.initiallyModified === true;
-		this.saveState = this.hasUnsavedChanges ? "modified" : "saved";
-		this.onSync = () => {
-			this.hasUnsavedChanges = true;
-			this.saveState = "modified";
-			this.saveError = "";
-			this.editRevision += 1;
-			options.onSync();
-			this.updateSaveIndicator();
-		};
+		this.store = new DeathExperienceStore(options.mode, {
+			savedVersion: options.initialSavedVersion ?? null,
+			modified: options.initiallyModified === true,
+			persist: options.onPersist,
+			onChange: () => options.onSync(),
+		});
+		this.store.subscribe(() => this.updateSaveIndicator());
+		// Studio code edits the screen in place and then calls onSync.
+		this.onSync = () => this.store.touch();
 		this.onPreviewFullscreen = options.onPreviewFullscreen;
 		this.onTemplatePreview = options.onTemplatePreview;
 
@@ -224,26 +215,38 @@ export class DeathScreenEditor {
 		this.bindKeyboardShortcuts();
 	}
 
+	public get mode(): ExperienceModeProfile {
+		return this.store.mode;
+	}
+
+	private get hasUnsavedChanges(): boolean {
+		return this.store.dirty;
+	}
+
+	private set hasUnsavedChanges(value: boolean) {
+		this.store.dirty = value;
+	}
+
+	private get isSaving(): boolean {
+		return this.store.isSaving;
+	}
+
+	private get saveState() {
+		return this.store.saveState;
+	}
+
+	private get saveError(): string {
+		return this.store.saveError;
+	}
+
+	private get savedVersion(): number | null {
+		return this.store.savedVersion;
+	}
+
 	public setMode(mode: ExperienceModeProfile) {
-		const sameMode = this.mode.id === mode.id;
-		this.mode = mode;
-		if (sameMode) {
-			this.hasUnsavedChanges = true;
-			this.saveState = "modified";
-			this.saveError = "";
-			this.editRevision += 1;
-		} else {
-			this.selectedElementIds.clear();
-			this.undoStack = [];
-			this.redoStack = [];
-			this.hasUnsavedChanges = false;
-			this.saveState = "saved";
-			this.saveError = "";
-			this.editRevision += 1;
-			this.saveSession += 1;
-		}
+		if (this.mode.id !== mode.id) this.selectedElementIds.clear();
+		this.store.setMode(mode);
 		this.stopTimelineSequence();
-		this.ensureConfig();
 		if (this.container) {
 			this.render(this.container);
 		}
@@ -347,15 +350,9 @@ export class DeathScreenEditor {
 		if (this.container) this.render(this.container);
 	}
 
+	/** Alias of setLeftTab kept for existing callers. */
 	public setActiveLeftTab(tab: StudioLeftTab) {
-		if (tab === "advanced") {
-			this.setAdvancedMode(true);
-			return;
-		}
-		this.activeLeftTab = tab;
-		if (!this.isAdvancedMode) this.lastSimpleTab = tab;
-		this.updateLayersList();
-		this.updateActivityNavigation();
+		this.setLeftTab(tab);
 	}
 
 	public zoomToSelection() {
@@ -412,28 +409,7 @@ export class DeathScreenEditor {
 	}
 
 	private ensureConfig() {
-		if (!this.mode.deathScreen) {
-			this.mode.deathScreen = {
-				enabled: true,
-				title: "HAS MUERTO",
-				message: "Volviendo al punto de inicio...",
-				subtitle: "Volviendo al punto de inicio...",
-				accentColor: "#00d2ff",
-				backgroundColor: "#090b0e",
-				buttons: [{ id: "btn_respawn", action: "respawn", label: "Reaparecer", isPrimary: true }],
-				elements: createDefaultDeathScreenElements(),
-			};
-		}
-		if (!this.mode.deathScreen.elements || this.mode.deathScreen.elements.length === 0) {
-			this.mode.deathScreen.elements = createDefaultDeathScreenElements();
-		}
-		this.mode.deathScreen.elements = normalizeDeathScreenElements(this.mode.deathScreen.elements);
-		if (!this.mode.deathScreen.background) {
-			this.mode.deathScreen.background = normalizeDeathScreenBackground(
-				undefined,
-				this.mode.deathScreen.backgroundColor
-			);
-		}
+		this.store.ensure();
 	}
 
 	// --- CUSTOM COMPONENTS SYSTEM ---
@@ -1142,48 +1118,15 @@ export class DeathScreenEditor {
 
 	// --- HISTORY MANAGEMENT ---
 	public recordHistory() {
-		const snapshot = JSON.stringify(this.screen);
-		this.undoStack.push(snapshot);
-		if (this.undoStack.length > this.maxHistory) {
-			this.undoStack.shift();
-		}
-		this.redoStack = [];
+		this.store.record();
 	}
 
 	public undo() {
-		if (this.undoStack.length === 0) return;
-		const currentSnapshot = JSON.stringify(this.screen);
-		this.redoStack.push(currentSnapshot);
-		const previousSnapshot = this.undoStack.pop();
-		if (previousSnapshot) {
-			try {
-				const restored = JSON.parse(previousSnapshot);
-				this.mode.deathScreen = restored;
-				this.hasUnsavedChanges = true;
-				this.onSync();
-				this.updateAll();
-			} catch (e) {
-				console.error("Failed to restore undo state", e);
-			}
-		}
+		if (this.store.undo()) this.updateAll();
 	}
 
 	public redo() {
-		if (this.redoStack.length === 0) return;
-		const currentSnapshot = JSON.stringify(this.screen);
-		this.undoStack.push(currentSnapshot);
-		const nextSnapshot = this.redoStack.pop();
-		if (nextSnapshot) {
-			try {
-				const restored = JSON.parse(nextSnapshot);
-				this.mode.deathScreen = restored;
-				this.hasUnsavedChanges = true;
-				this.onSync();
-				this.updateAll();
-			} catch (e) {
-				console.error("Failed to restore redo state", e);
-			}
-		}
+		if (this.store.redo()) this.updateAll();
 	}
 
 	// --- EXPAND / COLLAPSE STUDIO WORKSPACE ---
@@ -1787,7 +1730,7 @@ export class DeathScreenEditor {
 			background: ${StudioTokens.colors.surface1};
 			border-right: 1px solid ${StudioTokens.colors.borderSubtle};
 			display: ${this.isLeftPanelCollapsed ? "none" : "flex"};
-			flex-direction: column;
+			flex-direction: row; /* icon bar beside the tab content */
 			overflow: hidden;
 			z-index: 10;
 		`;
@@ -1808,6 +1751,7 @@ export class DeathScreenEditor {
 
 		const tabs: { id: StudioLeftTab; label: string; icon: StudioIconName }[] = [
 			{ id: "home", label: "Inicio", icon: "home" },
+			{ id: "experience", label: "Experiencia", icon: "sliders" },
 			{ id: "quick_design", label: "Diseño", icon: "layout" },
 			{ id: "backgrounds", label: "Fondos", icon: "palette" },
 			{ id: "animations", label: "Animar", icon: "play" },
@@ -1848,16 +1792,7 @@ export class DeathScreenEditor {
 			b.onmouseleave = () => {
 				if (this.activeLeftTab !== t.id) b.style.background = "transparent";
 			};
-			b.onclick = () => {
-				if (t.id === "advanced") {
-					this.setAdvancedMode(true);
-					return;
-				}
-				this.activeLeftTab = t.id;
-				if (!this.isAdvancedMode) this.lastSimpleTab = t.id;
-				this.updateLayersList();
-				this.updateActivityNavigation();
-			};
+			b.onclick = () => this.setLeftTab(t.id);
 			tabsBar.appendChild(b);
 		});
 		panel.appendChild(tabsBar);
@@ -1894,6 +1829,15 @@ export class DeathScreenEditor {
 		const tab = this.activeLeftTab as string;
 		if (tab === "home") {
 			this.renderHomeTab();
+		} else if (tab === "experience") {
+			this.layersListEl.appendChild(renderDeathBasicPanel(this.store, {
+				onChanged: () => {
+					this.updateCanvas();
+					this.updatePropertiesPanel();
+				},
+				openTemplates: () => this.setLeftTab("home"),
+				preview: this.onPreviewFullscreen ? () => this.onPreviewFullscreen?.(this.previewState) : undefined,
+			}));
 		} else if (tab === "quick_design" || tab === "elements") {
 			if (this.isAdvancedMode) this.renderQuickDesignTab();
 			else this.renderSimpleDesignTab();
@@ -2136,23 +2080,20 @@ export class DeathScreenEditor {
 		this.onTemplatePreview?.(previewMode);
 	}
 
-	private applyTemplate(templateId: DeathScreenTemplateId): void {
-		if (this.screen.elements?.length && typeof window !== "undefined") {
+	/** Copies a template in as editable data (asks first when it would replace a design). */
+	public applyTemplate(templateId: DeathScreenTemplateId, opts: { confirm?: boolean } = {}): void {
+		if (opts.confirm !== false && this.screen.elements?.length && typeof window !== "undefined" && typeof window.confirm === "function") {
 			const template = DEATH_SCREEN_TEMPLATES.find((item) => item.id === templateId);
 			const confirmed = window.confirm(`Usar “${template?.name || "esta plantilla"}” reemplazará los elementos y el fondo de esta pantalla. ¿Continuar?`);
 			if (!confirmed) return;
 		}
-		this.recordHistory();
-		const next = createDeathScreenTemplate(templateId, this.screen);
-		Object.assign(this.screen, next);
+		this.store.applyTemplate(templateId);
 		this.selectedTemplateId = templateId;
 		this.selectedElementIds.clear();
 		const title = this.screen.elements?.find((element) => element.type === "title");
 		if (title) this.selectedElementIds.add(title.id);
 		this.activeLeftTab = "quick_design";
 		this.lastSimpleTab = "quick_design";
-		this.hasUnsavedChanges = true;
-		this.onSync();
 		this.updateAll();
 	}
 
@@ -2592,7 +2533,7 @@ export class DeathScreenEditor {
 			}));
 
 			actionsGrid.appendChild(createActionBtn("+ Usar Diseño Inicial", "layout", () => {
-				this.applyPresetDesign("tactical");
+				this.applyTemplate("viper_overdrive");
 			}));
 
 			startCard.appendChild(actionsGrid);
@@ -2679,12 +2620,8 @@ export class DeathScreenEditor {
 		const tmplGrid = document.createElement("div");
 		tmplGrid.style.cssText = "display: flex; flex-direction: column; gap: 6px;";
 
-		const templates = [
-			{ id: "tactical", name: "Militar Táctico", desc: "Verde oliva / cian con telemetría de asesino y rangos.", color: "#00d2ff" },
-			{ id: "cyberpunk", name: "Cyberpunk Neón", desc: "Púrpura y cian con rejilla cibernética y resplandor.", color: "#ff0055" },
-			{ id: "cinematic", name: "Cinematográfico Épico", desc: "Oscuro con viñeta profunda y tipografía solemne.", color: "#ffd700" },
-			{ id: "arcade", name: "Arcade Combate", desc: "Rojo carmesí con impacto directo de vidas restantes.", color: "#ff4444" },
-		];
+		// Same template library as the simple home tab (one source of templates).
+		const templates = DEATH_SCREEN_TEMPLATES.map((t) => ({ id: t.id, name: t.name, desc: t.description, color: t.accent }));
 
 		templates.forEach((t) => {
 			const tCard = document.createElement("button");
@@ -2708,12 +2645,7 @@ export class DeathScreenEditor {
 			`;
 			tCard.onmouseenter = () => { tCard.style.background = StudioTokens.colors.surface3; };
 			tCard.onmouseleave = () => { tCard.style.background = StudioTokens.colors.surface2; };
-			tCard.onclick = () => {
-				if ((this.screen.elements?.length || 0) > 0) {
-					if (!confirm(`¿Deseas reemplazar tu diseño actual por la plantilla "${t.name}"? Se perderán las capas actuales.`)) return;
-				}
-				this.applyPresetDesign(t.id as any);
-			};
+			tCard.onclick = () => this.applyTemplate(t.id);
 			tmplGrid.appendChild(tCard);
 		});
 		tmplSec.appendChild(tmplGrid);
@@ -3451,319 +3383,6 @@ export class DeathScreenEditor {
 		this.layersListEl!.appendChild(wrap);
 	}
 
-	public applyPresetDesign(presetId: "tactical" | "cyberpunk" | "cinematic" | "arcade") {
-		this.recordHistory();
-		if (!this.screen.elements) this.screen.elements = [];
-
-		if (presetId === "tactical") {
-			this.screen.title = "ELIMINADO EN COMBATE";
-			this.screen.accentColor = "#00d2ff";
-			this.screen.background = {
-				type: "gradient",
-				gradient: "linear-gradient(135deg, #060e14 0%, #0c1a1a 50%, #03080b 100%)",
-				pattern: "grid",
-				vignette: 75,
-				overlayOpacity: 0.3,
-			};
-			this.screen.elements = [
-				{
-					id: `elem_star_${Date.now()}`,
-					name: "Insignia Militar",
-					type: "shape",
-					x: 50,
-					y: 35,
-					width: 12,
-					height: 12,
-					zIndex: 8,
-					style: {
-						shapeType: "star",
-						gradient: "linear-gradient(135deg, #00d2ff 0%, #00ffaa 100%)",
-						borderStyle: "solid",
-						borderWidth: 2,
-						borderColor: "#ffffff",
-						boxShadow: "0 0 25px rgba(0,210,255,0.6)",
-					},
-				},
-				{
-					id: `elem_title_${Date.now()}`,
-					name: "Título Táctico",
-					type: "title",
-					x: 50,
-					y: 48,
-					width: 60,
-					height: 8,
-					zIndex: 10,
-					text: "ELIMINADO EN COMBATE",
-					style: {
-						fontFamily: "'Orbitron', sans-serif",
-						fontSize: 32,
-						fontWeight: "900",
-						color: "#ffffff",
-						textAlign: "center",
-						letterSpacing: 4,
-						textTransform: "uppercase",
-						textShadow: "0 0 15px #00d2ff",
-					},
-					animation: { type: "slide_up", duration: 600, delay: 100, easing: "easeOutCubic" },
-				},
-				{
-					id: `elem_killer_${Date.now()}`,
-					name: "Badge Asesino",
-					type: "badge",
-					x: 50,
-					y: 58,
-					width: 30,
-					height: 6,
-					zIndex: 10,
-					text: "POR: {killer_name}",
-					style: {
-						fontFamily: "'Rajdhani', sans-serif",
-						fontSize: 14,
-						color: "#00d2ff",
-						backgroundColor: "rgba(0, 210, 255, 0.1)",
-						borderStyle: "solid",
-						borderWidth: 1,
-						borderColor: "#00d2ff",
-						borderRadius: 4,
-					},
-				},
-				{
-					id: `elem_btn_${Date.now()}`,
-					name: "Botón Reaparecer",
-					type: "action_button",
-					action: "respawn",
-					x: 50,
-					y: 72,
-					width: 28,
-					height: 7,
-					zIndex: 12,
-					text: "REAPARECER ({respawn_seconds}s)",
-					style: {
-						fontFamily: "'Rajdhani', sans-serif",
-						fontSize: 16,
-						fontWeight: "700",
-						color: "#050810",
-						gradient: "linear-gradient(90deg, #00d2ff 0%, #00ffaa 100%)",
-						borderStyle: "none",
-						borderRadius: 4,
-					},
-				},
-			];
-		} else if (presetId === "cyberpunk") {
-			this.screen.title = "SISTEMA DESCONECTADO";
-			this.screen.accentColor = "#ff007f";
-			this.screen.background = {
-				type: "gradient",
-				gradient: "linear-gradient(135deg, #0a0414 0%, #1a0826 50%, #020814 100%)",
-				pattern: "scanlines",
-				vignette: 80,
-				overlayOpacity: 0.25,
-			};
-			this.screen.elements = [
-				{
-					id: `elem_hex_${Date.now()}`,
-					name: "Hexágono Neón",
-					type: "shape",
-					x: 50,
-					y: 35,
-					width: 14,
-					height: 14,
-					zIndex: 8,
-					style: {
-						shapeType: "hexagon",
-						gradient: "linear-gradient(180deg, #ff0055 0%, #9d4edd 100%)",
-						boxShadow: "0 0 30px rgba(255, 0, 85, 0.8)",
-					},
-				},
-				{
-					id: `elem_title_${Date.now()}`,
-					name: "Título Cyberpunk",
-					type: "title",
-					x: 50,
-					y: 48,
-					width: 65,
-					height: 8,
-					zIndex: 10,
-					text: "SISTEMA DESCONECTADO",
-					style: {
-						fontFamily: "'Orbitron', sans-serif",
-						fontSize: 30,
-						fontWeight: "900",
-						color: "#00d2ff",
-						textAlign: "center",
-						letterSpacing: 5,
-						textTransform: "uppercase",
-						textShadow: "0 0 20px #ff0055",
-					},
-					animation: { type: "pop", duration: 500, delay: 100, easing: "easeOutBack" },
-				},
-				{
-					id: `elem_btn_${Date.now()}`,
-					name: "Botón Reconectar",
-					type: "action_button",
-					action: "respawn",
-					x: 50,
-					y: 70,
-					width: 30,
-					height: 7,
-					zIndex: 12,
-					text: "REINICIALIZAR",
-					style: {
-						fontFamily: "'Orbitron', sans-serif",
-						fontSize: 14,
-						fontWeight: "700",
-						color: "#ffffff",
-						gradient: "linear-gradient(90deg, #ff0055 0%, #9d4edd 100%)",
-						borderStyle: "none",
-						borderRadius: 2,
-					},
-				},
-			];
-		} else if (presetId === "cinematic") {
-			this.screen.title = "HAS PERECIDO";
-			this.screen.accentColor = "#ffd700";
-			this.screen.background = {
-				type: "gradient",
-				gradient: DEFAULT_DEATH_SCREEN_VIGNETTE,
-				pattern: "vignette",
-				vignette: 85,
-				overlayOpacity: 0.5,
-			};
-			this.screen.elements = [
-				{
-					id: `elem_title_${Date.now()}`,
-					name: "Título Cinemático",
-					type: "title",
-					x: 50,
-					y: 45,
-					width: 60,
-					height: 10,
-					zIndex: 10,
-					text: "HAS PERECIDO",
-					style: {
-						fontFamily: "'Playfair Display', serif",
-						fontSize: 42,
-						fontWeight: "700",
-						color: "#ffd700",
-						textAlign: "center",
-						letterSpacing: 6,
-						textShadow: "0 4px 20px rgba(0,0,0,0.9)",
-					},
-					animation: { type: "fade", duration: 1200, delay: 200, easing: "easeOutCubic" },
-				},
-				{
-					id: `elem_div_${Date.now()}`,
-					name: "Separador Dorado",
-					type: "divider",
-					x: 50,
-					y: 54,
-					width: 35,
-					height: 1,
-					zIndex: 10,
-					style: {
-						gradient: "linear-gradient(90deg, transparent 0%, #ffd700 50%, transparent 100%)",
-					},
-				},
-				{
-					id: `elem_sub_${Date.now()}`,
-					name: "Subtítulo Solemne",
-					type: "subtitle",
-					x: 50,
-					y: 62,
-					width: 50,
-					height: 6,
-					zIndex: 10,
-					text: "Tu historia en VIPER.IO continuará en breve...",
-					style: {
-						fontFamily: "'Playfair Display', serif",
-						fontSize: 14,
-						color: "#cccccc",
-						textAlign: "center",
-					},
-				},
-			];
-		} else if (presetId === "arcade") {
-			this.screen.title = "GAME OVER";
-			this.screen.accentColor = "#ff2222";
-			this.screen.background = {
-				type: "gradient",
-				gradient: "linear-gradient(180deg, #1f0505 0%, #050202 100%)",
-				pattern: "dots",
-				vignette: 60,
-				overlayOpacity: 0.4,
-			};
-			this.screen.elements = [
-				{
-					id: `elem_title_${Date.now()}`,
-					name: "Título Arcade",
-					type: "title",
-					x: 50,
-					y: 42,
-					width: 70,
-					height: 12,
-					zIndex: 10,
-					text: "GAME OVER",
-					style: {
-						fontFamily: "'Black Ops One', cursive",
-						fontSize: 48,
-						fontWeight: "900",
-						color: "#ff2222",
-						textAlign: "center",
-						letterSpacing: 6,
-						textShadow: "0 0 25px rgba(255,0,0,0.8)",
-					},
-					animation: { type: "pop", duration: 400, delay: 0, easing: "easeOutElastic" },
-				},
-				{
-					id: `elem_lives_${Date.now()}`,
-					name: "Vidas Restantes",
-					type: "badge",
-					x: 50,
-					y: 56,
-					width: 30,
-					height: 6,
-					zIndex: 10,
-					text: "VIDAS: {lives_remaining}",
-					style: {
-						fontFamily: "'Russo One', sans-serif",
-						fontSize: 14,
-						color: "#ffff00",
-						backgroundColor: "rgba(255,255,0,0.1)",
-						borderStyle: "dashed",
-						borderWidth: 1,
-						borderColor: "#ffff00",
-						borderRadius: 4,
-					},
-				},
-				{
-					id: `elem_btn_${Date.now()}`,
-					name: "Botón Continuar",
-					type: "action_button",
-					action: "respawn",
-					x: 50,
-					y: 70,
-					width: 32,
-					height: 8,
-					zIndex: 12,
-					text: "INSERT COIN / REINTENTAR",
-					style: {
-						fontFamily: "'Russo One', sans-serif",
-						fontSize: 15,
-						color: "#ffffff",
-						backgroundColor: "#ff2222",
-						borderStyle: "none",
-						borderRadius: 4,
-						boxShadow: "0 0 20px rgba(255,34,34,0.7)",
-					},
-				},
-			];
-		}
-
-		this.hasUnsavedChanges = true;
-		this.onSync();
-		this.updateAll();
-	}
-
 	public playElementQuickPreview(elemId: string) {
 		const elem = this.screen.elements?.find((e) => e.id === elemId);
 		if (!elem || !this.canvasEl) return;
@@ -3988,78 +3607,6 @@ export class DeathScreenEditor {
 		);
 	}
 
-	private renderCustomComponentsTab() {
-		const wrap = document.createElement("div");
-		wrap.style.cssText = "flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px;";
-
-		const createBtn = document.createElement("button");
-		createBtn.type = "button";
-		createBtn.style.cssText = `
-			background: ${StudioTokens.colors.surface2};
-			border: 1px dashed ${StudioTokens.colors.accent};
-			color: ${StudioTokens.colors.accent};
-			padding: 8px 10px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: ${StudioTokens.typography.sizeSm};
-			font-weight: 600;
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			justify-content: center;
-			gap: 6px;
-			transition: ${StudioTokens.transitions.fast};
-		`;
-		createBtn.innerHTML = `${renderStudioIcon("plus", 14, StudioTokens.colors.accent)} <span>Crear desde Selección</span>`;
-		createBtn.onclick = () => this.createCustomComponentFromSelection();
-		wrap.appendChild(createBtn);
-
-		const list = document.createElement("div");
-		list.style.cssText = "display: flex; flex-direction: column; gap: 8px;";
-
-		this.customComponents.forEach((comp) => {
-			const card = document.createElement("div");
-			card.draggable = true;
-			card.style.cssText = `
-				background: ${StudioTokens.colors.surface2};
-				border: 1px solid ${StudioTokens.colors.borderSubtle};
-				border-radius: ${StudioTokens.radii.md};
-				padding: 10px;
-				display: flex;
-				flex-direction: column;
-				gap: 4px;
-				cursor: grab;
-				transition: ${StudioTokens.transitions.fast};
-			`;
-			card.ondragstart = (e) => {
-				e.dataTransfer?.setData("text/plain", JSON.stringify({ customComponentId: comp.id }));
-			};
-			card.onmouseenter = () => (card.style.borderColor = StudioTokens.colors.accent);
-			card.onmouseleave = () => (card.style.borderColor = StudioTokens.colors.borderSubtle);
-			card.onclick = () => this.instantiateCustomComponent(comp.id, 50, 50);
-
-			const top = document.createElement("div");
-			top.style.cssText = "display: flex; align-items: center; justify-content: space-between;";
-			top.innerHTML = `
-				<div style="display:flex; align-items:center; gap:6px;">
-					${renderStudioIcon((comp.icon || "component") as any, 14, StudioTokens.colors.accent)}
-					<strong style="font-size:${StudioTokens.typography.sizeSm}; color:${StudioTokens.colors.textPrimary};">${comp.name}</strong>
-				</div>
-				<span style="font-size:10px; color:${StudioTokens.colors.textMuted};">${comp.elements.length} elems</span>
-			`;
-
-			const desc = document.createElement("span");
-			desc.textContent = comp.description || "Componente reutilizable";
-			desc.style.cssText = `font-size: 11px; color: ${StudioTokens.colors.textSecondary};`;
-
-			card.append(top, desc);
-			list.appendChild(card);
-		});
-
-		wrap.appendChild(list);
-		this.layersListEl!.appendChild(wrap);
-	}
-
-	// --- 3. CENTER CANVAS COLUMN PREMIUM ---
 	private createCanvasColumn(): HTMLElement {
 		const col = document.createElement("div");
 		col.style.cssText = "flex: 1; display: flex; flex-direction: column; overflow: hidden; position: relative;";
@@ -4803,7 +4350,7 @@ export class DeathScreenEditor {
 				top: ${elem.y}%;
 				width: ${elem.width}%;
 				height: ${elem.height}%;
-				transform: translate(-50%, -50%) rotate(${s.rotation || 0}deg) scale(${s.scaleX || 1}, ${s.scaleY || 1});
+				transform: ${anchorTranslate(elem.anchor)} rotate(${s.rotation || 0}deg) scale(${s.scaleX || 1}, ${s.scaleY || 1});
 				transform-origin: ${s.transformOrigin || "center center"};
 				mix-blend-mode: ${s.blendMode || "normal"};
 				opacity: ${s.opacity ?? 1};
@@ -5091,7 +4638,7 @@ export class DeathScreenEditor {
 			top: ${elem.y}%;
 			width: ${elem.width}%;
 			height: ${elem.height}%;
-			transform: translate(-50%, -50%) rotate(${s.rotation || 0}deg);
+			transform: ${anchorTranslate(elem.anchor)} rotate(${s.rotation || 0}deg);
 			transform-origin: ${s.transformOrigin || "center center"};
 			border: 1px solid ${StudioTokens.colors.accent};
 			box-shadow: 0 0 6px rgba(0, 210, 255, 0.4);
@@ -6414,30 +5961,8 @@ export class DeathScreenEditor {
 			tokFold.content.appendChild(chipsRow);
 			scroll.appendChild(tokFold.box);
 
-			// 4. Transformación Numérica Precisa
-			const trFold = this.createCollapsibleSection("Transformación Numérica Precisa", false, "crop");
-			const trGrid = document.createElement("div");
-			trGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; grid-gap: 8px;";
-			trGrid.appendChild(this.createNumericInput("X (%)", elem.x, 0, 100, (v) => { elem.x = v; this.updateCanvas(); }));
-			trGrid.appendChild(this.createNumericInput("Y (%)", elem.y, 0, 100, (v) => { elem.y = v; this.updateCanvas(); }));
-			trGrid.appendChild(this.createNumericInput("Ancho (%)", elem.width, 1, 100, (v) => { elem.width = v; this.updateCanvas(); }));
-			trGrid.appendChild(this.createNumericInput("Alto (%)", elem.height, 1, 100, (v) => { elem.height = v; this.updateCanvas(); }));
-			trFold.content.appendChild(trGrid);
-
-			trFold.content.appendChild(this.createSliderInput("Rotación", elem.style?.rotation || 0, 0, 360, "°", (v) => {
-				if (!elem.style) elem.style = {};
-				elem.style.rotation = v;
-				this.updateCanvas();
-			}));
-
-			trFold.content.appendChild(this.createAnchorPointGrid(elem.style?.transformOrigin || "center center", (orig) => {
-				this.recordHistory();
-				if (!elem.style) elem.style = {};
-				elem.style.transformOrigin = orig;
-				this.onSync();
-				this.updateCanvas();
-			}));
-			scroll.appendChild(trFold.box);
+			// 4. Transformación Numérica
+			this.renderTransformSection(elem, scroll);
 
 			// 5. Efectos y Fusión
 			const effFold = this.createCollapsibleSection("Efectos y Fusión (Blend Mode)", false, "sparkles");
@@ -6463,131 +5988,7 @@ export class DeathScreenEditor {
 			scroll.appendChild(effFold.box);
 
 			// 6. Condiciones de Activación
-			const condFold = this.createCollapsibleSection("Condiciones de Activación", false, "shield");
-			const causesLabel = document.createElement("div");
-			causesLabel.textContent = "Causas de muerte:";
-			causesLabel.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textMuted}; margin-bottom: 4px;`;
-			condFold.content.appendChild(causesLabel);
-
-			const causesWrap = document.createElement("div");
-			causesWrap.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
-			const causes: DeathCause[] = ["damage", "fall", "logic", "vehicle"];
-			const elemCauses = new Set(elem.conditions?.causes || []);
-			causes.forEach((cause) => {
-				const badge = document.createElement("button");
-				badge.type = "button";
-				const isActive = elemCauses.size === 0 || elemCauses.has(cause);
-				badge.style.cssText = `
-					background: ${isActive ? StudioTokens.colors.surface3 : "transparent"};
-					border: 1px solid ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
-					color: ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.textMuted};
-					padding: 3px 8px;
-					border-radius: 9999px;
-					font-size: 10px;
-					cursor: pointer;
-				`;
-				badge.textContent = cause.toUpperCase();
-				badge.onclick = () => {
-					if (!elem.conditions) elem.conditions = {};
-					if (!elem.conditions.causes) elem.conditions.causes = [];
-					const idx = elem.conditions.causes.indexOf(cause);
-					if (idx >= 0) elem.conditions.causes.splice(idx, 1);
-					else elem.conditions.causes.push(cause);
-					if (elem.conditions.causes.length === 0) delete elem.conditions.causes;
-					this.hasUnsavedChanges = true;
-					this.onSync();
-					this.updatePropertiesPanel();
-				};
-				causesWrap.appendChild(badge);
-			});
-			condFold.content.appendChild(causesWrap);
-
-			const statesLabel = document.createElement("div");
-			statesLabel.textContent = "Estados de partida:";
-			statesLabel.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textMuted}; margin-top: 8px; margin-bottom: 4px;`;
-			condFold.content.appendChild(statesLabel);
-
-			const statesWrap = document.createElement("div");
-			statesWrap.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
-			const statesList: Array<"respawn" | "last_life" | "game_over" | "spectator"> = ["respawn", "last_life", "game_over", "spectator"];
-			const elemStates = new Set(elem.conditions?.states || []);
-			const stateLabels: Record<string, string> = {
-				respawn: "RESPAWN",
-				last_life: "ÚLTIMA VIDA",
-				game_over: "GAME OVER",
-				spectator: "ESPECTADOR",
-			};
-			statesList.forEach((st) => {
-				const badge = document.createElement("button");
-				badge.type = "button";
-				const isActive = elemStates.size === 0 || elemStates.has(st);
-				badge.style.cssText = `
-					background: ${isActive ? StudioTokens.colors.surface3 : "transparent"};
-					border: 1px solid ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
-					color: ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.textMuted};
-					padding: 3px 8px;
-					border-radius: 9999px;
-					font-size: 10px;
-					cursor: pointer;
-				`;
-				badge.textContent = stateLabels[st] || st.toUpperCase();
-				badge.onclick = () => {
-					if (!elem.conditions) elem.conditions = {};
-					if (!elem.conditions.states) elem.conditions.states = [];
-					const idx = elem.conditions.states.indexOf(st);
-					if (idx >= 0) elem.conditions.states.splice(idx, 1);
-					else elem.conditions.states.push(st);
-					if (elem.conditions.states.length === 0) delete elem.conditions.states;
-					this.hasUnsavedChanges = true;
-					this.onSync();
-					this.updatePropertiesPanel();
-				};
-				statesWrap.appendChild(badge);
-			});
-			condFold.content.appendChild(statesWrap);
-
-			const reqLabel = document.createElement("div");
-			reqLabel.textContent = "Datos requeridos en contexto:";
-			reqLabel.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textMuted}; margin-top: 8px; margin-bottom: 4px;`;
-			condFold.content.appendChild(reqLabel);
-
-			const reqWrap = document.createElement("div");
-			reqWrap.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
-			const reqList: Array<"killer" | "countdown"> = ["killer", "countdown"];
-			const elemReq = new Set(elem.conditions?.requireData || []);
-			const reqLabels: Record<string, string> = {
-				killer: "REQUIERE ASESINO",
-				countdown: "REQUIERE CUENTA ATRÁS",
-			};
-			reqList.forEach((rd) => {
-				const badge = document.createElement("button");
-				badge.type = "button";
-				const isActive = elemReq.has(rd);
-				badge.style.cssText = `
-					background: ${isActive ? StudioTokens.colors.surface3 : "transparent"};
-					border: 1px solid ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
-					color: ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.textMuted};
-					padding: 3px 8px;
-					border-radius: 9999px;
-					font-size: 10px;
-					cursor: pointer;
-				`;
-				badge.textContent = reqLabels[rd] || rd.toUpperCase();
-				badge.onclick = () => {
-					if (!elem.conditions) elem.conditions = {};
-					if (!elem.conditions.requireData) elem.conditions.requireData = [];
-					const idx = elem.conditions.requireData.indexOf(rd);
-					if (idx >= 0) elem.conditions.requireData.splice(idx, 1);
-					else elem.conditions.requireData.push(rd);
-					if (elem.conditions.requireData.length === 0) delete elem.conditions.requireData;
-					this.hasUnsavedChanges = true;
-					this.onSync();
-					this.updatePropertiesPanel();
-				};
-				reqWrap.appendChild(badge);
-			});
-			condFold.content.appendChild(reqWrap);
-			scroll.appendChild(condFold.box);
+			this.renderConditionsSection(elem, scroll);
 
 			// Botón de salto al Graph Editor
 			const openGraphBtn = document.createElement("button");
@@ -6751,16 +6152,9 @@ export class DeathScreenEditor {
 			}));
 			scroll.appendChild(glassFold.box);
 
-			// 4. Transformación Numérica
-			const trFold = this.createCollapsibleSection("Transformación Numérica", false, "crop");
-			trFold.content.appendChild(this.createAnchorPointGrid(elem.style?.transformOrigin || "center center", (orig) => {
-				this.recordHistory();
-				if (!elem.style) elem.style = {};
-				elem.style.transformOrigin = orig;
-				this.onSync();
-				this.updateCanvas();
-			}));
-			scroll.appendChild(trFold.box);
+			// 4. Transformación Numérica + condiciones
+			this.renderTransformSection(elem, scroll);
+			this.renderConditionsSection(elem, scroll);
 		}
 
 		// --- CASO C: BOTÓN DE ACCIÓN ---
@@ -6783,14 +6177,198 @@ export class DeathScreenEditor {
 				{ value: "report", label: "Reportar (señal)" },
 			];
 			btnBox.appendChild(this.createSelectInput("Acción al Pulsar", elem.action || "respawn", acts, (a) => {
+				this.recordHistory();
 				elem.action = a as any;
 				this.onSync();
 				this.updateCanvas();
 			}));
 			scroll.appendChild(btnBox);
+			this.renderTransformSection(elem, scroll);
+			this.renderConditionsSection(elem, scroll);
+		}
+
+		// --- CASO D: WIDGETS DE DATOS (contador, barra, tarjeta del asesino, puesto…) ---
+		else {
+			const box = this.createSectionBox("Ajustes Esenciales");
+			if (elem.type !== "progress_bar" && elem.type !== "killer_card" && elem.type !== "image") {
+				box.appendChild(this.createTextInput("Texto / plantilla (admite {tokens})", elem.content || "", "", (v) => {
+					this.recordHistory();
+					elem.content = v;
+					this.onSync();
+					this.updateCanvas();
+				}));
+			}
+			box.appendChild(this.createColorPickerInput("Color", elem.style?.color || "#ffffff", (c) => {
+				this.recordHistory();
+				if (!elem.style) elem.style = {};
+				elem.style.color = c;
+				this.onSync();
+				this.updateCanvas();
+			}));
+			scroll.appendChild(box);
+			this.renderTransformSection(elem, scroll);
+			this.renderConditionsSection(elem, scroll);
 		}
 
 		this.propertiesPanelEl!.appendChild(scroll);
+	}
+
+	/** Position, size, rotation and pivot, shared by every element kind. Every edit is undoable and saved. */
+	private renderTransformSection(elem: DeathScreenElement, scroll: HTMLElement): void {
+		const trFold = this.createCollapsibleSection("Transformación Numérica", false, "crop");
+		const edit = (apply: () => void) => {
+			this.recordHistory();
+			apply();
+			this.onSync();
+			this.updateCanvas();
+		};
+		const trGrid = document.createElement("div");
+		trGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; grid-gap: 8px;";
+		trGrid.appendChild(this.createNumericInput("X (%)", elem.x, 0, 100, (v) => edit(() => { elem.x = Math.max(0, Math.min(100, v)); })));
+		trGrid.appendChild(this.createNumericInput("Y (%)", elem.y, 0, 100, (v) => edit(() => { elem.y = Math.max(0, Math.min(100, v)); })));
+		trGrid.appendChild(this.createNumericInput("Ancho (%)", elem.width, 0.1, 100, (v) => edit(() => { elem.width = Math.max(0.1, Math.min(100, v)); })));
+		trGrid.appendChild(this.createNumericInput("Alto (%)", elem.height, 0.1, 100, (v) => edit(() => { elem.height = Math.max(0.1, Math.min(100, v)); })));
+		trFold.content.appendChild(trGrid);
+		trFold.content.appendChild(this.createSliderInput("Rotación", elem.style?.rotation || 0, -180, 180, "°", (v) => {
+			if (!elem.style) elem.style = {};
+			elem.style.rotation = v;
+			this.onSync();
+			this.updateCanvas();
+		}, () => this.recordHistory()));
+		trFold.content.appendChild(this.createAnchorPointGrid(elem.style?.transformOrigin || "center center", (orig) => edit(() => {
+			if (!elem.style) elem.style = {};
+			elem.style.transformOrigin = orig;
+		})));
+		scroll.appendChild(trFold.box);
+	}
+
+	/** When an element shows (causes, states, roles, required data), shared by every element kind. */
+	private renderConditionsSection(elem: DeathScreenElement, scroll: HTMLElement): void {
+		const condFold = this.createCollapsibleSection("Condiciones de Activación", false, "shield");
+		const causesLabel = document.createElement("div");
+		causesLabel.textContent = "Causas de muerte:";
+		causesLabel.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textMuted}; margin-bottom: 4px;`;
+		condFold.content.appendChild(causesLabel);
+
+		const causesWrap = document.createElement("div");
+		causesWrap.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
+		const causes: DeathCause[] = ["damage", "fall", "logic", "vehicle"];
+		const elemCauses = new Set(elem.conditions?.causes || []);
+		causes.forEach((cause) => {
+			const badge = document.createElement("button");
+			badge.type = "button";
+			const isActive = elemCauses.size === 0 || elemCauses.has(cause);
+			badge.style.cssText = `
+				background: ${isActive ? StudioTokens.colors.surface3 : "transparent"};
+				border: 1px solid ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
+				color: ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.textMuted};
+				padding: 3px 8px;
+				border-radius: 9999px;
+				font-size: 10px;
+				cursor: pointer;
+			`;
+			badge.textContent = cause.toUpperCase();
+			badge.onclick = () => {
+				if (!elem.conditions) elem.conditions = {};
+				if (!elem.conditions.causes) elem.conditions.causes = [];
+				const idx = elem.conditions.causes.indexOf(cause);
+				if (idx >= 0) elem.conditions.causes.splice(idx, 1);
+				else elem.conditions.causes.push(cause);
+				if (elem.conditions.causes.length === 0) delete elem.conditions.causes;
+				this.hasUnsavedChanges = true;
+				this.onSync();
+				this.updatePropertiesPanel();
+			};
+			causesWrap.appendChild(badge);
+		});
+		condFold.content.appendChild(causesWrap);
+
+		const statesLabel = document.createElement("div");
+		statesLabel.textContent = "Estados de partida:";
+		statesLabel.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textMuted}; margin-top: 8px; margin-bottom: 4px;`;
+		condFold.content.appendChild(statesLabel);
+
+		const statesWrap = document.createElement("div");
+		statesWrap.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
+		const statesList: Array<"respawn" | "last_life" | "game_over" | "spectator"> = ["respawn", "last_life", "game_over", "spectator"];
+		const elemStates = new Set(elem.conditions?.states || []);
+		const stateLabels: Record<string, string> = {
+			respawn: "RESPAWN",
+			last_life: "ÚLTIMA VIDA",
+			game_over: "GAME OVER",
+			spectator: "ESPECTADOR",
+		};
+		statesList.forEach((st) => {
+			const badge = document.createElement("button");
+			badge.type = "button";
+			const isActive = elemStates.size === 0 || elemStates.has(st);
+			badge.style.cssText = `
+				background: ${isActive ? StudioTokens.colors.surface3 : "transparent"};
+				border: 1px solid ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
+				color: ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.textMuted};
+				padding: 3px 8px;
+				border-radius: 9999px;
+				font-size: 10px;
+				cursor: pointer;
+			`;
+			badge.textContent = stateLabels[st] || st.toUpperCase();
+			badge.onclick = () => {
+				if (!elem.conditions) elem.conditions = {};
+				if (!elem.conditions.states) elem.conditions.states = [];
+				const idx = elem.conditions.states.indexOf(st);
+				if (idx >= 0) elem.conditions.states.splice(idx, 1);
+				else elem.conditions.states.push(st);
+				if (elem.conditions.states.length === 0) delete elem.conditions.states;
+				this.hasUnsavedChanges = true;
+				this.onSync();
+				this.updatePropertiesPanel();
+			};
+			statesWrap.appendChild(badge);
+		});
+		condFold.content.appendChild(statesWrap);
+
+		const reqLabel = document.createElement("div");
+		reqLabel.textContent = "Datos requeridos en contexto:";
+		reqLabel.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textMuted}; margin-top: 8px; margin-bottom: 4px;`;
+		condFold.content.appendChild(reqLabel);
+
+		const reqWrap = document.createElement("div");
+		reqWrap.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
+		const reqList: Array<"killer" | "countdown"> = ["killer", "countdown"];
+		const elemReq = new Set(elem.conditions?.requireData || []);
+		const reqLabels: Record<string, string> = {
+			killer: "REQUIERE ASESINO",
+			countdown: "REQUIERE CUENTA ATRÁS",
+		};
+		reqList.forEach((rd) => {
+			const badge = document.createElement("button");
+			badge.type = "button";
+			const isActive = elemReq.has(rd);
+			badge.style.cssText = `
+				background: ${isActive ? StudioTokens.colors.surface3 : "transparent"};
+				border: 1px solid ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
+				color: ${isActive ? StudioTokens.colors.accent : StudioTokens.colors.textMuted};
+				padding: 3px 8px;
+				border-radius: 9999px;
+				font-size: 10px;
+				cursor: pointer;
+			`;
+			badge.textContent = reqLabels[rd] || rd.toUpperCase();
+			badge.onclick = () => {
+				if (!elem.conditions) elem.conditions = {};
+				if (!elem.conditions.requireData) elem.conditions.requireData = [];
+				const idx = elem.conditions.requireData.indexOf(rd);
+				if (idx >= 0) elem.conditions.requireData.splice(idx, 1);
+				else elem.conditions.requireData.push(rd);
+				if (elem.conditions.requireData.length === 0) delete elem.conditions.requireData;
+				this.hasUnsavedChanges = true;
+				this.onSync();
+				this.updatePropertiesPanel();
+			};
+			reqWrap.appendChild(badge);
+		});
+		condFold.content.appendChild(reqWrap);
+		scroll.appendChild(condFold.box);
 	}
 
 	private createSectionBox(title: string): HTMLElement {
@@ -7844,8 +7422,9 @@ export class DeathScreenEditor {
 	}
 
 	public updateSaveIndicator() {
-		const ind = this.container?.querySelector(".studio-save-indicator");
-		if (ind) {
+		// The embedded and the expanded studio each have an indicator: update all of them.
+		const indicators = Array.from(this.container?.querySelectorAll?.(".studio-save-indicator") ?? []);
+		for (const ind of indicators) {
 			const status = this.isSaving
 				? { label: "Guardando…", color: StudioTokens.colors.accent, icon: "save" }
 				: this.saveState === "error"
@@ -7878,36 +7457,7 @@ export class DeathScreenEditor {
 	}
 
 	private async saveToMap() {
-		if (this.isSaving) return;
-		if (!this.onPersist) {
-			this.saveState = "error";
-			this.saveError = "No hay un guardado persistente configurado. Usa Construcción > Guardar Mapa (Descargar).";
-			this.updateSaveIndicator();
-			return;
-		}
-
-		const revision = this.editRevision;
-		const session = this.saveSession;
-		this.isSaving = true;
-		this.saveState = "saving";
-		this.saveError = "";
-		this.updateSaveIndicator();
-		try {
-			const result = await this.onPersist();
-			if (session !== this.saveSession) return;
-			this.savedVersion = result.version;
-			this.hasUnsavedChanges = this.editRevision !== revision || result.hasPendingChanges === true;
-			this.saveState = this.hasUnsavedChanges ? "modified" : "saved";
-		} catch (error) {
-			if (session !== this.saveSession) return;
-			this.hasUnsavedChanges = true;
-			this.saveState = "error";
-			this.saveError = error instanceof Error ? error.message : "No se pudo guardar el mapa.";
-			console.error("No se pudo guardar la pantalla de muerte en el mapa:", error);
-		} finally {
-			this.isSaving = false;
-			this.updateSaveIndicator();
-		}
+		await this.store.save();
 	}
 
 	// --- ELEMENT OPERATIONS ---

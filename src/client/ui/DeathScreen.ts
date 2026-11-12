@@ -11,6 +11,7 @@ import {
 	normalizeDeathScreenBackground,
 	DEFAULT_DEATH_SCREEN_VIGNETTE,
 	resolveDeathScreenRewardRows,
+	anchorTranslate,
 } from "../types/experienceMode.types";
 import { DeathAnimationService } from "../managers/DeathAnimationService";
 import { createDefaultCubeEnvironment, type DeathCubeRenderHost } from "./deathScreen/DeathCubeEnvironment";
@@ -625,18 +626,7 @@ export class DeathScreen {
 			el.style.boxSizing = "border-box";
 			el.style.zIndex = String(elem.zIndex ?? 1);
 
-			let anchorTransform = "translate(-50%, -50%)";
-			switch (elem.anchor) {
-				case "top-left": anchorTransform = "translate(0, 0)"; break;
-				case "top-center": anchorTransform = "translate(-50%, 0)"; break;
-				case "top-right": anchorTransform = "translate(-100%, 0)"; break;
-				case "center-left": anchorTransform = "translate(0, -50%)"; break;
-				case "center": anchorTransform = "translate(-50%, -50%)"; break;
-				case "center-right": anchorTransform = "translate(-100%, -50%)"; break;
-				case "bottom-left": anchorTransform = "translate(0, -100%)"; break;
-				case "bottom-center": anchorTransform = "translate(-50%, -100%)"; break;
-				case "bottom-right": anchorTransform = "translate(-100%, -100%)"; break;
-			}
+			const anchorTransform = anchorTranslate(elem.anchor);
 
 			const s = elem.style || {};
 			let transformStr = anchorTransform;

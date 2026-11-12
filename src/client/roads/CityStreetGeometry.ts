@@ -1,6 +1,7 @@
+import { cityTransitions } from './CityStreetEdits';
 import * as THREE from 'three';
 import clipping, { type Pair, type Polygon, type MultiPolygon } from 'polygon-clipping';
-import { cityDimensions, cityMarkings, type CityPoint, type CityStreetNetwork } from './CityStreetNetwork';
+import { cityDimensions, cityMarkings, markingPieces, type CityPoint, type CityStreetNetwork } from './CityStreetNetwork';
 
 const tau = 2 * Math.PI;
 function polar(center: CityPoint, r: number, angle: number): Pair {
@@ -27,6 +28,9 @@ function outline(city: CityStreetNetwork, sidewalk: boolean): MultiPolygon {
         const steps = Math.max(48, Math.ceil(radius * 2));
         const circle = (r: number) => Array.from({ length: steps }, (_, i) => polar(center, r, tau * i / steps));
         parts.push([circle(radius + half), circle(radius - half).reverse()]);
+    }
+    for (const transition of cityTransitions(city, sidewalk)) {
+        parts.push([transition.map(p => polar(p, 0, 0))]);
     }
     return parts.length ? clipping.union(parts[0]!, ...parts.slice(1)) : [];
 }
@@ -75,16 +79,19 @@ export function buildCityGeometry(city: CityStreetNetwork) {
 }
 
 export function buildCityPaint(city: CityStreetNetwork) {
-    const positions: number[] = [];
-    for (const mark of cityMarkings(city)) {
+    const positions: number[] = [], colors: number[] = [];
+    for (const mark of cityMarkings(city).flatMap(markingPieces)) {
+        const color = new THREE.Color(mark.color);
         const dx = Math.cos(mark.angle), dz = Math.sin(mark.angle);
         for (const [u, v] of paintCorners) {
+            colors.push(color.r, color.g, color.b);
             positions.push(mark.x + u * mark.length * dx - v * mark.width * dz, 0.012,
                 mark.z + u * mark.length * dz + v * mark.width * dx);
         }
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     return geometry;
 }
 

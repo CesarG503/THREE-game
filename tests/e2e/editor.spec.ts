@@ -516,12 +516,13 @@ test('city dimensions are local and the split and detour tools preserve connecte
   const streets = () => page.evaluate(() =>
     (window as any).game.constructionMenu.roadTrackEditor.currentRoad.roadSettings.city.streets);
   const tool = (name: string) => panel.getByRole('button', { name, exact: true }).click();
-  const place = async (x: number, z: number) => {
-    const point = await page.evaluate(({ x, z }) => {
+  const pixel = (x: number, z: number) => page.evaluate(({ x, z }) => {
       const editor = (window as any).game.constructionMenu.roadTrackEditor;
       const p = editor.worldToCanvas(x, z), rect = editor.canvas.getBoundingClientRect();
       return { x: p.x + rect.left, y: p.y + rect.top };
     }, { x, z });
+  const place = async (x: number, z: number) => {
+    const point = await pixel(x, z);
     await page.mouse.click(point.x, point.y);
   };
   await tool('Calle / diagonal');
@@ -538,8 +539,53 @@ test('city dimensions are local and the split and detour tools preserve connecte
   expect((await streets()).map(s => s.width)).toEqual([12, 4, 4, 4, 4, 4, 4]);
   await tool('Desviar tramo');
   await panel.getByLabel('Ajustar a la cuadrícula').uncheck();
-  await place(0, 32); await place(0, 46);
-  const result = await streets();
-  expect(result.filter(s => s.width === 12)).toHaveLength(2);
-  expect(result.filter(s => s.width === 12).every(s => Math.max(s.a.z, s.b.z) > 44)).toBe(true);
+  await place(0, 32); await place(-12, 39); await place(12, 43);
+  const from = await pixel(12, 43), to = await pixel(12, 49);
+  await page.mouse.move(from.x, from.y); await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 4 }); await page.mouse.up();
+  await tool('Aplicar desvío');
+  const result = (await streets()).filter(s => s.width === 12);
+  expect(result.length).toBeGreaterThan(8);
+  expect(Math.max(...result.flatMap(s => [s.a.z, s.b.z]))).toBeGreaterThan(45);
+});
+
+test('city paint edits automatic lines, places a crosswalk, and erases a dragged area', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const panel = page.locator('#road-track-editor');
+  await panel.getByText('Crear calles de ciudad', { exact: true }).click();
+  const tool = (name: string) => panel.getByRole('button', { name, exact: true }).click();
+  const point = (x: number, z: number) => page.evaluate(({ x, z }) => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    const p = editor.worldToCanvas(x, z), rect = editor.canvas.getBoundingClientRect();
+    return { x: p.x + rect.left, y: p.y + rect.top };
+  }, { x, z });
+  const click = async (x: number, z: number) => {
+    const p = await point(x, z); await page.mouse.click(p.x, p.y);
+  };
+  const drag = async (x: number, z: number, endX: number, endZ: number) => {
+    const a = await point(x, z), b = await point(endX, endZ);
+    await page.mouse.move(a.x, a.y); await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 4 }); await page.mouse.up();
+  };
+  const city = () => page.evaluate(() =>
+    (window as any).game.constructionMenu.roadTrackEditor.currentRoad.roadSettings.city);
+  await tool('Calle / diagonal');
+  await click(-32, 0); await click(32, 0);
+  await click(-32, 32); await click(32, 32);
+  await tool('Marcas viales');
+  await click(0, 0);
+  await tool('Borrar marca');
+  expect((await city()).hiddenMarkings).toHaveLength(1);
+  await panel.getByLabel('Tipo de marca').selectOption('crossing');
+  await tool('Agregar marca');
+  await click(0, 0);
+  await drag(0, 0, 5, 0);
+  expect((await city()).markings[0].x).toBeCloseTo(5, 0);
+  await tool('Borrar por área');
+  await drag(-6, -7, 12, 7);
+  expect((await city()).streets).toHaveLength(1);
+  expect((await city()).markings).toHaveLength(0);
+  await panel.getByText('↩ Deshacer', { exact: true }).click();
+  expect((await city()).streets).toHaveLength(2);
+  expect((await city()).markings).toHaveLength(1);
 });

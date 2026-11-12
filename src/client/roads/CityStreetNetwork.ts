@@ -5,6 +5,9 @@ export interface CityDimensions { width?: number; sidewalk?: number }
 export interface CityStreet extends CityDimensions { a: CityPoint; b: CityPoint }
 export interface CityRoundabout extends CityDimensions { center: CityPoint; radius: number }
 export interface CityStreetNetwork {
+    markings?: CityMarking[];
+    hiddenMarkings?: string[];
+    automaticMarkings?: boolean;
     cellSize: number;
     width: number;
     sidewalk: number;
@@ -194,7 +197,60 @@ export function streetReplacement(city: CityStreetNetwork, index: number, waypoi
 
 // Store painted rectangles separately from the driveable surface. The same plan
 // is drawn on the map and in 3D, without adding collision edges to the asphalt.
-export interface CityMarking { x: number; z: number; angle: number; length: number; width: number }
+export type CityMarkingKind = 'solid' | 'dashed' | 'crossing' | 'stop' | 'arrow' | 'double' | 'yield';
+export interface CityMarking {
+    id: string; kind: CityMarkingKind; color: string;
+    x: number; z: number; angle: number; length: number; width: number;
+}
+
+export function markingPieces(mark: CityMarking) {
+    const dx = Math.cos(mark.angle), dz = Math.sin(mark.angle);
+    const piece = (along: number, across: number, length: number, width: number, turn = 0) => ({
+        ...mark, x: mark.x + dx * along - dz * across, z: mark.z + dz * along + dx * across,
+        length, width, angle: mark.angle + turn
+    });
+    if (mark.kind === 'crossing') {
+        const stripes = Math.max(1, Math.floor(mark.width / 0.9));
+        const spacing = mark.width / stripes;
+        return Array.from({ length: stripes }, (_, i) =>
+            piece(0, (i + 0.5) * spacing - mark.width / 2, mark.length, spacing / 2));
+    }
+    if (mark.kind === 'dashed') {
+        const dashes = Math.max(1, Math.round(mark.length / 5));
+        const spacing = mark.length / dashes;
+        return Array.from({ length: dashes }, (_, i) =>
+            piece((i + 0.5) * spacing - mark.length / 2, 0, spacing * 0.6, mark.width));
+    }
+    if (mark.kind === 'double') return [
+        piece(0, -mark.width / 3, mark.length, mark.width / 3),
+        piece(0, mark.width / 3, mark.length, mark.width / 3)
+    ];
+    if (mark.kind === 'yield') {
+        const teeth = Math.max(1, Math.floor(mark.width / 0.85));
+        const spacing = mark.width / teeth;
+        const turn = Math.atan2(spacing * 0.3, mark.length);
+        return Array.from({ length: teeth }, (_, i) => {
+            const across = (i + 0.5) * spacing - mark.width / 2;
+            return [piece(-mark.length / 2, across, spacing * 0.6, 0.1, Math.PI / 2),
+                piece(0, across - spacing * 0.15, mark.length, 0.1, turn),
+                piece(0, across + spacing * 0.15, mark.length, 0.1, -turn)];
+        }).flat();
+    }
+    if (mark.kind === 'arrow') return [
+        piece(-mark.length * 0.1, 0, mark.length * 0.8, mark.width * 0.25),
+        piece(mark.length * 0.3, -mark.width * 0.22, Math.hypot(mark.length * 0.4, mark.width * 0.44), mark.width * 0.2,
+            Math.atan2(mark.width * 0.44, mark.length * 0.4)),
+        piece(mark.length * 0.3, mark.width * 0.22, Math.hypot(mark.length * 0.4, mark.width * 0.44), mark.width * 0.2,
+            -Math.atan2(mark.width * 0.44, mark.length * 0.4))
+    ];
+    return [mark];
+}
+
+export function changeCityMarking(city: CityStreetNetwork, id: string, marking?: CityMarking): CityStreetNetwork {
+    const existing = city.markings ?? [];
+    return { ...city, markings: [...existing.filter(mark => mark.id !== id), ...(marking ? [marking] : [])],
+        hiddenMarkings: id.startsWith('auto:') ? [...new Set([...(city.hiddenMarkings ?? []), id])] : city.hiddenMarkings };
+}
 const paintCache = new WeakMap<CityStreetNetwork, CityMarking[]>();
 export function cityMarkings(city: CityStreetNetwork): CityMarking[] {
     const cached = paintCache.get(city);
@@ -234,25 +290,25 @@ export function cityMarkings(city: CityStreetNetwork): CityMarking[] {
         const length = distance(a, b);
         const dx = (b.x - a.x) / length, dz = (b.z - a.z) / length;
         const angle = Math.atan2(dz, dx);
-        const mark = (along: number, across: number, size: number, width: number) => {
-            marks.push({ x: a.x + dx * along - dz * across, z: a.z + dz * along + dx * across,
-                angle, length: size, width });
+        const mark = (along: number, length: number, width: number, kind: CityMarkingKind, anchor?: CityPoint) => {
+            const p = { x: a.x + dx * along, z: a.z + dz * along };
+            const id = 'auto:' + kind + ':' + (anchor ? key(anchor) : 'center') + ':' + [key(a), key(b)].sort().join('/');
+            marks.push({ ...p, id, kind, color: '#dbdcd5', angle, length, width });
         };
         const first = approach(a, angle, width), last = approach(b, angle + Math.PI, width);
         const room = length > first.setback + last.setback + 4;
         const crossings = [];
         if (sidewalk && room && first.junction) crossings.push(first.setback);
         if (sidewalk && room && last.junction) crossings.push(length - last.setback);
-        for (const along of crossings) {
-            for (let across = -width / 2 + 0.65; across <= width / 2 - 0.5; across += 0.95) {
-                mark(along, across, 1.8, 0.45);
-            }
-        }
+        for (const along of crossings) mark(along, 1.8, Math.max(0.5, width - 1), 'crossing', along === first.setback ? a : b);
         if (width < 5) continue;
         const start = first.setback + (crossings.length ? 2 : 0);
         const end = length - last.setback - (crossings.length ? 2 : 0);
-        for (let along = start + 1.25; along <= end - 1.25; along += 6) mark(along, 0, 2.5, 0.14);
+        if (end - start >= 2.5) mark((start + end) / 2, end - start, 0.14, 'dashed');
     }
-    paintCache.set(city, marks);
-    return marks;
+    const suppressed = new Set(city.hiddenMarkings);
+    const visible = [...(city.automaticMarkings === false ? [] : marks.filter(mark => !suppressed.has(mark.id))),
+        ...(city.markings ?? [])];
+    paintCache.set(city, visible);
+    return visible;
 }

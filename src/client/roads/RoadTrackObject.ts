@@ -212,7 +212,7 @@ export class RoadTrackObject extends THREE.Mesh {
         this.clearCityPaint();
         if (this.roadSettings.city) {
             this.cityPaint = new THREE.Mesh(buildCityPaint(this.roadSettings.city),
-                new THREE.MeshBasicMaterial({ color: "#dbdcd5", polygonOffset: true, polygonOffsetFactor: -1 }));
+                new THREE.MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1 }));
             this.cityPaint.name = "Marcas viales";
             this.add(this.cityPaint);
         }

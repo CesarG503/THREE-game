@@ -626,3 +626,24 @@ test('legacy widths stay local when defaults change and when a mixed-width cross
   assert.deepEqual(detour.map(s => [s.width, s.sidewalk]), [[8, 1.5], [8, 1.5]]);
   assert.deepEqual(detour.map(s => [s.a, s.b]), [[a, waypoint], [waypoint, b]]);
 });
+
+test('a mixed-width connection tapers into the narrower street and manual markings survive loading', async () => {
+  const { game, road, world } = fixture();
+  try {
+    const city = addCityStreets(emptyCity(), [
+      { a: { x: -50, z: 0 }, b: { x: 0, z: 0 }, width: 16, sidewalk: 0 },
+      { a: { x: 0, z: 0 }, b: { x: 50, z: 0 }, width: 6, sidewalk: 0 }
+    ]);
+    city.markings = [{ id: 'paint-1', x: 20, z: 0, width: 0.2, length: 12, angle: 0, kind: 'double', color: '#ffcc00' }];
+    road.updateRoad({ city, points: [], worldPosition: { x: 0, y: 0, z: 0 } });
+    loadMap.call(game, snapshot(game));
+    const loaded = roadIn(game);
+    assert.deepEqual(loaded.roadSettings.city.markings, city.markings);
+    assert.ok(loaded.children.find(child => child.name === 'Marcas viales').geometry.attributes.color.count > 0);
+    world.step();
+    const hit = (x, z) => world.castRay(new RAPIER.Ray({ x, y: 2, z }, { x: 0, y: -1, z: 0 }), 3, true);
+    assert.ok(hit(10, 5), 'transition remains wider than the narrow street near the junction');
+    assert.equal(hit(35, 5), null);
+    assert.ok(hit(35, 2));
+  } finally { world.free(); }
+});

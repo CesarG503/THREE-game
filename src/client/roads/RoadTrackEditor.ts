@@ -40,6 +40,7 @@ export class RoadTrackEditor {
     private currentDrawMousePos: { x: number; z: number } | null = null;
     private activeMode: "draw" | "points" = "draw";
     private cityEditor = new CityStreetEditor(city => this.applyCityEdit(city), () => this.draw2D(), text => this.showPathMessage(text));
+    private cityPointer: number | null = null;
     private pristineNewRoad = false;
     private get cityView() { return this.activeTab === "city" || !!this.settings.city; }
     private activeTab: "city" | "draw" | "size" | "curves" | "heights" | "transform" = "draw";
@@ -3769,6 +3770,12 @@ export class RoadTrackEditor {
         this.canvas.addEventListener("pointerdown", (e) => this.handleCanvasPointerDown(e));
         window.addEventListener("pointermove", (e) => this.handleCanvasPointerMove(e));
         window.addEventListener("pointerup", (e) => this.handleCanvasPointerUp(e));
+        this.canvas.addEventListener("lostpointercapture", () => {
+            if (this.cityPointer === null) return;
+            this.cityPointer = null;
+            this.cityEditor.cancel();
+            this.schedule2DRedraw();
+        });
         this.canvas.addEventListener("pointerleave", () => {
             if (this.cityView) { this.cityEditor.leave(); this.schedule2DRedraw(); }
         });
@@ -4018,7 +4025,12 @@ export class RoadTrackEditor {
         }
 
         if (this.cityView) {
-            if (this.activeTab === "city" && e.button === 0) this.cityEditor.click(this.canvasToWorld(mx, my), this.zoom);
+            if (this.activeTab === "city" && e.button === 0 && this.cityPointer === null &&
+                this.cityEditor.pointerDown(this.canvasToWorld(mx, my), this.zoom)) {
+                this.cityPointer = e.pointerId;
+                this.canvas.setPointerCapture(e.pointerId);
+                this.schedule2DRedraw();
+            }
             return;
         }
 
@@ -4060,8 +4072,8 @@ export class RoadTrackEditor {
         }
 
         if (this.cityView) {
-            if (this.activeTab === "city" && e.target === this.canvas) {
-                this.cityEditor.move(this.canvasToWorld(mx, my));
+            if (this.activeTab === "city" && (this.cityPointer === e.pointerId || (this.cityPointer === null && e.target === this.canvas))) {
+                this.cityEditor.move(this.canvasToWorld(mx, my), this.zoom);
                 this.schedule2DRedraw();
             }
             return;
@@ -4116,6 +4128,14 @@ export class RoadTrackEditor {
     }
 
     private handleCanvasPointerUp(e: PointerEvent) {
+        if (this.cityPointer === e.pointerId) {
+            this.cityPointer = null;
+            if (this.isVisible && this.activeTab === "city") {
+                const rect = this.canvas.getBoundingClientRect();
+                this.cityEditor.pointerUp(this.canvasToWorld(e.clientX - rect.left, e.clientY - rect.top), this.zoom);
+            }
+            return;
+        }
         if (this.isPanning) {
             this.isPanning = false;
         }

@@ -119,6 +119,21 @@ export type DeathScreenAnchor =
 	| "bottom-center"
 	| "bottom-right";
 
+/** CSS translate that puts an element's anchor point on its (x, y). Shared by the game HUD and the editor canvas. */
+export function anchorTranslate(anchor: DeathScreenAnchor | undefined): string {
+	switch (anchor) {
+		case "top-left": return "translate(0, 0)";
+		case "top-center": return "translate(-50%, 0)";
+		case "top-right": return "translate(-100%, 0)";
+		case "center-left": return "translate(0, -50%)";
+		case "center-right": return "translate(-100%, -50%)";
+		case "bottom-left": return "translate(0, -100%)";
+		case "bottom-center": return "translate(-50%, -100%)";
+		case "bottom-right": return "translate(-100%, -100%)";
+		default: return "translate(-50%, -50%)";
+	}
+}
+
 export type DeathScreenAnimationType =
 	| "none"
 	| "fade"

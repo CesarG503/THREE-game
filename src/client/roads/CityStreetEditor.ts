@@ -1,9 +1,15 @@
 import { MathUtils } from 'three';
-import { cityTransitions, curveStreet, eraseCityArea } from './CityStreetEdits';
-import { changeCityMarking, markingPieces, type CityMarking, type CityMarkingKind } from './CityStreetNetwork';
+import { cityTransitions, curveStreet, eraseCityArea, recoverCityCurve } from './CityStreetEdits';
+import { changeCityMarking, markingPieces, removeCityStreets, type CityDetour, type CityMarking, type CityMarkingKind } from './CityStreetNetwork';
 import { addCityStreets, addRoundabout, cityGrid, cityMarkings, cityDimensions, cityOuterRadius, resizeCityPart, setCityDefaults, streetReplacement, type CityHit, distance, emptyCity, nearestCityStreet,
     type CityPoint, type CityStreet, type CityStreetNetwork } from './CityStreetNetwork';
 import './CityStreetEditor.css';
+
+export const cityMarkingDragType = 'application/x-city-marking';
+const markKinds: Record<CityMarkingKind, string> = {
+    solid: 'Línea continua', dashed: 'Línea discontinua', crossing: 'Paso peatonal',
+    stop: 'Línea de alto', arrow: 'Flecha', double: 'Doble línea', yield: 'Ceda el paso'
+};
 
 type Tool = 'grid' | 'street' | 'roundabout' | 'erase' | 'resize' | 'detour' | 'split' | 'area' | 'marks';
 const tools: Record<Tool, [string, string]> = {
@@ -28,6 +34,9 @@ export class CityStreetEditor {
     private areaStart: CityPoint | null = null;
     private areaEnd: CityPoint | null = null;
     private controls: CityPoint[] = [];
+    private legacyEdges: CityStreet[] = [];
+    private detour: CityDetour | null = null;
+    private selectedControl = -1;
     private dragControl = -1;
     private markId: string | null = null;
     private markDraft: CityMarking | null = null;
@@ -49,6 +58,9 @@ export class CityStreetEditor {
     cancel() { this.start = null; this.hover = null; this.selection = null;
         this.areaStart = this.areaEnd = null;
         this.controls = [];
+        this.detour = null;
+        this.legacyEdges = [];
+        this.selectedControl = -1;
         this.dragControl = -1;
         this.markId = null;
         this.markDraft = null;
@@ -77,7 +89,11 @@ export class CityStreetEditor {
         }
         if (this.tool === 'detour' && this.selection) {
             this.dragControl = this.controls.findIndex(point => distance(point, p) < 9 / zoom);
-            if (this.dragControl >= 0) return true;
+            if (this.dragControl >= 0) {
+                this.selectedControl = this.dragControl;
+                this.refreshPanel();
+                return true;
+            }
         }
         this.click(p, zoom);
         return false;
@@ -109,21 +125,49 @@ export class CityStreetEditor {
         this.refreshPanel();
     }
 
+    get acceptsMarkingDrop() { return this.tool === 'marks'; }
+
+    placeMark(kind: string, p: CityPoint, zoom: number) {
+        if (!Object.hasOwn(markKinds, kind) || !this.acceptsMarkingDrop) return;
+        const hit = nearestCityStreet(this.city, p, 3 / zoom, true);
+        if (!hit) { this.message('Haz clic sobre una calzada para colocar la marca.'); return; }
+        const part = hit.kind === 'street' ? this.city.streets[hit.index]! : this.city.roundabouts[hit.index]!;
+        const { width } = cityDimensions(this.city, part);
+        const angle = 'a' in part ? Math.atan2(part.b.z - part.a.z, part.b.x - part.a.x)
+            : Math.atan2(p.z - part.center.z, p.x - part.center.x) + Math.PI / 2;
+        const sizes = { solid: [10, 0.16], dashed: [15, 0.16], crossing: [2, width * 0.85],
+            stop: [0.35, width * 0.85], arrow: [3, 1], double: [10, 0.46], yield: [0.55, width * 0.85] };
+        const [length, breadth] = sizes[kind as CityMarkingKind];
+        this.placing = null;
+        this.markId = null;
+        const location = distance(hit.point, p) <= width / 2 ? p : hit.point;
+        this.saveMark({ ...location, id: MathUtils.generateUUID(), kind: kind as CityMarkingKind, angle, length, width: breadth, color: '#ffffff' });
+    }
+
+    deleteSelection() {
+        if (this.tool === 'marks') {
+            if (this.markId) {
+                this.commit(changeCityMarking(this.city, this.markId));
+                this.markId = null;
+                this.markDraft = null;
+                this.refreshPanel();
+            }
+            return true;
+        }
+        if (this.tool === 'detour' && this.selection) {
+            if (this.selectedControl >= 0) {
+                this.controls.splice(this.selectedControl, 1);
+                this.selectedControl = -1;
+                this.refreshPanel();
+            }
+            return true;
+        }
+        return false;
+    }
+
     private pickMark(p: CityPoint, zoom: number) {
         if (this.placing) {
-            const kind = this.placing;
-            const hit = nearestCityStreet(this.city, p, 3 / zoom, true);
-            if (!hit) { this.message('Haz clic sobre una calzada para colocar la marca.'); return; }
-            const part = hit.kind === 'street' ? this.city.streets[hit.index]! : this.city.roundabouts[hit.index]!;
-            const { width } = cityDimensions(this.city, part);
-            const angle = 'a' in part ? Math.atan2(part.b.z - part.a.z, part.b.x - part.a.x)
-                : Math.atan2(p.z - part.center.z, p.x - part.center.x) + Math.PI / 2;
-            const sizes = { solid: [10, 0.16], dashed: [15, 0.16], crossing: [2, width * 0.85],
-                stop: [0.35, width * 0.85], arrow: [3, 1], double: [10, 0.46], yield: [0.55, width * 0.85] };
-            const [length, breadth] = sizes[kind];
-            this.placing = null;
-            this.markId = null;
-            this.saveMark({ ...hit.point, id: MathUtils.generateUUID(), kind, angle, length, width: breadth, color: '#ffffff' });
+            this.placeMark(this.placing, p, zoom);
             return;
         }
         const mark = cityMarkings(this.city).slice().reverse().find(mark => markingPieces(mark).some(piece => {
@@ -186,11 +230,19 @@ export class CityStreetEditor {
                 const hit = this.selection ?? nearestCityStreet(city, p, 3 / zoom, true);
                 if (hit?.kind !== 'street') return;
                 if (this.tool === 'detour') {
-                    if (this.selection) this.controls.push(target);
-                    else this.selection = hit;
+                    if (this.selection) {
+                        this.selectedControl = this.insertControl(target);
+                    } else {
+                        this.selection = hit;
+                        const street = city.streets[hit.index]!;
+                        this.detour = city.detours?.find(detour => detour.id === street.detourId)
+                            ?? { id: MathUtils.generateUUID(), a: street.a, b: street.b, controls: [] };
+                        this.controls = [...this.detour.controls];
+                    }
                     this.refreshPanel();
                     return;
                 }
+                if (city.streets[hit.index]?.detourId) throw new Error('Usa Desviar tramo para editar esta curva.');
                 const replacement = streetReplacement(city, hit.index);
                 const remaining = { ...city, streets: city.streets.filter((_, index) => index !== hit.index) };
                 this.commit(addCityStreets(remaining, replacement));
@@ -198,12 +250,26 @@ export class CityStreetEditor {
                 this.redraw();
             } else {
                 const hit = nearestCityStreet(city, p, 3 / zoom, true);
-                if (hit?.kind === 'street') this.commit({ ...city, streets: city.streets.filter((_, i) => i !== hit.index) });
+                if (hit?.kind === 'street') this.commit(removeCityStreets(city, [city.streets[hit.index]!]));
                 if (hit?.kind === 'ring') this.commit({ ...city, roundabouts: city.roundabouts.filter((_, i) => i !== hit.index) });
             }
         } catch (error) {
             this.message(error instanceof Error ? error.message : 'No se pudo colocar la calle.');
         }
+    }
+
+    private insertControl(point: CityPoint) {
+        const route = [this.detour!.a, ...this.controls, this.detour!.b];
+        let best = Infinity, index = 0;
+        for (let i = 0; i < route.length - 1; i++) {
+            const a = route[i]!, b = route[i + 1]!;
+            const x = b.x - a.x, z = b.z - a.z;
+            const t = Math.max(0, Math.min(1, ((point.x - a.x) * x + (point.z - a.z) * z) / (x * x + z * z || 1)));
+            const gap = distance(point, { x: a.x + x * t, z: a.z + z * t });
+            if (gap < best) { best = gap; index = i; }
+        }
+        this.controls.splice(index, 0, point);
+        return index;
     }
 
     panel(host: HTMLElement) {
@@ -261,22 +327,29 @@ export class CityStreetEditor {
             buttons.append(button);
         };
         if (this.tool === 'marks') {
-            const kinds: Record<CityMarkingKind, string> = {
-                solid: 'Línea continua', dashed: 'Línea discontinua', crossing: 'Paso peatonal',
-                stop: 'Línea de alto', arrow: 'Flecha', double: 'Doble línea', yield: 'Ceda el paso'
-            };
-            const type = document.createElement('select');
-            type.setAttribute('aria-label', 'Tipo de marca');
-            for (const [id, title] of Object.entries(kinds)) type.add(new Option(title, id));
+            const palette = document.createElement('div');
+            palette.className = 'city-mark-palette city-street-tools';
+            for (const [id, title] of Object.entries(markKinds)) {
+                const tile = document.createElement('button');
+                tile.textContent = title;
+                tile.draggable = true;
+                tile.setAttribute('aria-pressed', String(this.placing === id));
+                tile.ondragstart = event => {
+                    event.dataTransfer?.setData(cityMarkingDragType, id);
+                    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'copy';
+                };
+                tile.onclick = () => {
+                    this.markId = null;
+                    this.placing = id as CityMarkingKind;
+                    this.refreshPanel();
+                };
+                palette.append(tile);
+            }
+            body.insertBefore(palette, fields);
             const mark = cityMarkings(this.city).find(mark => mark.id === this.markId);
-            type.value = this.placing ?? 'solid';
-            fields.append(type);
-            action('Agregar marca', () => {
-                this.markId = null;
-                this.placing = type.value as CityMarkingKind;
-                this.refreshPanel();
-            });
-            if (this.placing) hint.textContent = 'Haz clic sobre la calzada para colocar ' + kinds[this.placing].toLowerCase() + '.';
+            hint.textContent = this.placing
+                ? 'Haz clic en la calzada para colocar ' + markKinds[this.placing].toLowerCase() + '.'
+                : 'Arrastra una marca del panel a la calzada. También puedes pulsarla y hacer clic en el plano.';
             const auto = document.createElement('label'), toggle = document.createElement('input');
             toggle.type = 'checkbox';
             toggle.checked = this.city.automaticMarkings !== false;
@@ -284,7 +357,8 @@ export class CityStreetEditor {
             auto.append(toggle, ' Generar marcas automáticas');
             body.append(auto);
             if (!mark) return;
-            const selectedType = type.cloneNode(true) as HTMLSelectElement;
+            const selectedType = document.createElement('select');
+            for (const [id, title] of Object.entries(markKinds)) selectedType.add(new Option(title, id));
             selectedType.setAttribute('aria-label', 'Tipo de marca seleccionada');
             selectedType.value = mark.kind;
             selectedType.onchange = () => this.saveMark({ ...mark, kind: selectedType.value as CityMarkingKind });
@@ -298,21 +372,30 @@ export class CityStreetEditor {
             field('Ancho (m)', mark.width, 0.05, 40, 0.05, width => this.saveMark({ ...mark, width }));
             field('Giro (°)', Math.round(mark.angle * 180 / Math.PI), -360, 360, 1,
                 degrees => this.saveMark({ ...mark, angle: degrees * Math.PI / 180 }));
-            action('Borrar marca', () => {
-                this.commit(changeCityMarking(this.city, mark.id));
-                this.markId = null;
-                this.refreshPanel();
-            });
+            action('Borrar marca', () => this.deleteSelection());
             return;
         }
         if (this.tool === 'detour' && this.selection) {
-            action('Quitar último punto', () => { this.controls.pop(); this.refreshPanel(); });
+            const selected = this.city.streets[this.selection.index]!;
+            if (!selected.detourId && !this.legacyEdges.length && !this.controls.length) {
+                const recovered = recoverCityCurve(this.city, selected);
+                if (recovered) action('Recuperar desvío anterior', () => {
+                    const { a, b, controls, edges } = recovered;
+                    this.detour = { ...this.detour!, a, b, controls };
+                    this.legacyEdges = edges;
+                    this.controls = [...controls];
+                    this.refreshPanel();
+                });
+            }
+            if (this.selectedControl >= 0) action('Borrar punto', () => this.deleteSelection());
             action('Aplicar desvío', () => {
-                if (!this.controls.length) return;
-                const index = this.selection!.index;
+                const detour = { ...this.detour!, controls: [...this.controls] };
+                const street = this.city.streets[this.selection!.index]!;
                 try {
-                    const replacement = curveStreet(this.city.streets[index]!, this.controls);
-                    const remaining = { ...this.city, streets: this.city.streets.filter((_, i) => i !== index) };
+                    const replacement = curveStreet({ ...street, a: detour.a, b: detour.b, detourId: detour.id }, detour.controls);
+                    const remaining = { ...this.city,
+                        streets: this.city.streets.filter(part => part !== street && part.detourId !== detour.id && !this.legacyEdges.includes(part)),
+                        detours: [...(this.city.detours ?? []).filter(part => part.id !== detour.id), detour] };
                     this.commit(addCityStreets(remaining, replacement));
                     this.cancel();
                     this.refreshPanel();
@@ -406,7 +489,8 @@ export class CityStreetEditor {
                     ctx.strokeStyle = this.tool === 'erase' ? '#f77771' : '#70dcca';
                     ctx.globalAlpha = 0.55;
                     ctx.lineWidth = cityDimensions(city, part).width;
-                    if ('a' in part) line(part);
+                    if ('a' in part && part.detourId) city.streets.filter(s => s.detourId === part.detourId).forEach(line);
+                    else if ('a' in part) line(part);
                     else circle(part.center, part.radius);
                     ctx.stroke();
                     ctx.beginPath();
@@ -414,7 +498,7 @@ export class CityStreetEditor {
                 if (hit?.kind === 'street' && (this.tool === 'split' || (this.tool === 'detour' && this.selection))) {
                     try {
                         const preview = this.tool === 'detour'
-                            ? curveStreet(city.streets[hit.index]!, this.controls) : streetReplacement(city, hit.index);
+                            ? curveStreet({ ...city.streets[hit.index]!, a: this.detour!.a, b: this.detour!.b }, this.controls) : streetReplacement(city, hit.index);
                         ctx.lineWidth = Math.max(2 / zoom, 0.35);
                         ctx.setLineDash([5 / zoom, 4 / zoom]);
                         preview.forEach(line);
@@ -432,10 +516,16 @@ export class CityStreetEditor {
             ctx.stroke();
             if (this.tool === 'detour') {
                 ctx.setLineDash([]);
-                ctx.fillStyle = '#70dcca';
-                for (const point of this.controls) {
-                    ctx.beginPath(); circle(point, 5 / zoom); ctx.fill();
+                if (this.detour) {
+                    ctx.fillStyle = '#ffffff';
+                    for (const point of [this.detour.a, this.detour.b]) {
+                        ctx.beginPath(); circle(point, 3 / zoom); ctx.fill();
+                    }
                 }
+                this.controls.forEach((point, index) => {
+                    ctx.fillStyle = index === this.selectedControl ? '#ffffff' : '#70dcca';
+                    ctx.beginPath(); circle(point, 5 / zoom); ctx.fill();
+                });
             }
         }
         ctx.restore();

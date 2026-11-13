@@ -7,3 +7,5 @@
 .city-street-fields label { display: grid; gap: 4px; }
 .city-street-fields input { min-width: 0; }
 .city-street-panel input[type=checkbox] { accent-color: #60b6aa; }
+.city-mark-palette button[draggable] { cursor: grab; }
+.city-mark-palette button[draggable]:active { cursor: grabbing; }

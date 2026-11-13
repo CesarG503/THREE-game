@@ -1,4 +1,4 @@
-import { changeCityMarking, cityMarkings, cityOuterRadius, distance, markingPieces,
+import { changeCityMarking, cityMarkings, cityOuterRadius, distance, markingPieces, removeCityStreets,
     type CityPoint, type CityStreet, type CityStreetNetwork } from './CityStreetNetwork';
 
 export function curveStreet(street: CityStreet, controls: CityPoint[]): CityStreet[] {
@@ -53,14 +53,14 @@ export function eraseCityArea(city: CityStreetNetwork, a: CityPoint, b: CityPoin
             return distance(p, { x: a.x + t * dx, z: a.z + t * dz }) <= radius;
         });
     }
-    const streets = city.streets.filter(s => !intersects(s.a, s.b, cityOuterRadius(city, s)));
+    const removed = city.streets.filter(s => intersects(s.a, s.b, cityOuterRadius(city, s)));
     const roundabouts = city.roundabouts.filter(r => {
         const center = r.center, margin = cityOuterRadius(city, r);
         const closest = closestInBox(center);
         return distance(center, closest) > r.radius + margin ||
             Math.max(...corners.map(point => distance(center, point))) < r.radius - margin;
     });
-    let next = { ...city, streets, roundabouts };
+    let next = { ...removeCityStreets(city, removed), roundabouts };
     for (const mark of cityMarkings(city)) {
         if (markingPieces(mark).some(piece => {
             const x = Math.cos(piece.angle) * piece.length / 2, z = Math.sin(piece.angle) * piece.length / 2;
@@ -108,4 +108,53 @@ export function cityTransitions(city: CityStreetNetwork, sidewalk: boolean) {
     }
     transitionCache.set(city, result);
     return sidewalk ? result.walk : result.road;
+}
+
+// Older maps stored a rounded detour as short edges joined to straight leads.
+// Recover only continuous runs with several short, turning edges.
+export function recoverCityCurve(city: CityStreetNetwork, street: CityStreet) {
+    const samePoint = (a: CityPoint, b: CityPoint) => distance(a, b) < 1e-5;
+    const used = new Set([street]);
+    const nodeKey = (point: CityPoint) => [point.x, point.z].map(value => Math.round(value * 1e5)).join(',');
+    const byNode = new Map<string, CityStreet[]>();
+    for (const edge of city.streets) for (const point of [edge.a, edge.b]) {
+        const key = nodeKey(point), adjacent = byNode.get(key) ?? [];
+        adjacent.push(edge);
+        byNode.set(key, adjacent);
+    }
+    function walk(start: CityPoint) {
+        const edges: CityStreet[] = [], points: CityPoint[] = [];
+        let p = start;
+        for (;;) {
+            const adjacent = byNode.get(nodeKey(p)) ?? [];
+            if (adjacent.length !== 2) break;
+            const next = adjacent.find(edge => !used.has(edge));
+            if (!next || next.detourId || (next.width ?? city.width) !== (street.width ?? city.width) ||
+                (next.sidewalk ?? city.sidewalk) !== (street.sidewalk ?? city.sidewalk)) break;
+            used.add(next);
+            edges.push(next);
+            p = samePoint(next.a, p) ? next.b : next.a;
+            points.push(p);
+        }
+        return { edges, points };
+    }
+    const left = walk(street.a), right = walk(street.b);
+    const edges = [...left.edges.reverse(), street, ...right.edges];
+    const points = [...left.points.reverse(), street.a, street.b, ...right.points];
+    const bends: number[] = [];
+    for (let i = 1; i < points.length - 1; i++) {
+        const a = points[i - 1]!, b = points[i]!, c = points[i + 1]!;
+        const before = distance(a, b), after = distance(b, c);
+        if (Math.min(before, after) > 3 ||
+            Math.abs((b.x - a.x) * (c.z - b.z) - (b.z - a.z) * (c.x - b.x)) < before * after * 0.01) continue;
+        bends.push(i);
+    }
+    if (bends.length < 4) return null;
+    const start = bends[0]! - 1, end = bends[bends.length - 1]! + 1;
+    if (left.edges.length < start || left.edges.length >= end) return null;
+    const a = points[start]!, b = points[end]!;
+    if (samePoint(a, b)) return null;
+    const controls = points.slice(start + 1, end).filter((p, i) => i % 3 === 0 &&
+        distance(p, a) > 0.5 && distance(p, b) > 0.5);
+    return controls.length ? { a, b, controls, edges: edges.slice(start, end) } : null;
 }

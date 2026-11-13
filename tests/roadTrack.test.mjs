@@ -647,3 +647,14 @@ test('a mixed-width connection tapers into the narrower street and manual markin
     assert.ok(hit(35, 2));
   } finally { world.free(); }
 });
+
+test('a legacy sampled curve recovers editable points and both leads', async () => {
+  const { curveStreet, recoverCityCurve } = await server.ssrLoadModule('/src/client/roads/CityStreetEdits.ts');
+  const a = { x: -40, z: 0 }, b = { x: 40, z: 0 };
+  const legacy = addCityStreets(emptyCity(), curveStreet({ a, b }, [{ x: 0, z: 18 }]));
+  const recovered = recoverCityCurve(legacy, legacy.streets[Math.floor(legacy.streets.length / 2)]);
+  assert.ok(recovered);
+  assert.deepEqual(recovered.a, a);
+  assert.deepEqual(recovered.b, b);
+  assert.equal(recovered.edges.length, legacy.streets.length);
+});

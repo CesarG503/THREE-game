@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { CityStreetEditor } from "./CityStreetEditor";
+import { CityStreetEditor, cityMarkingDragType } from "./CityStreetEditor";
 import { distance, type CityStreetNetwork } from "./CityStreetNetwork";
 import * as THREE from "three";
 import { defaultRoadStructures, resolveRoadStructureSpans, supportLabels, tunnelLabels } from "./RoadStructures";
@@ -3766,7 +3766,25 @@ export class RoadTrackEditor {
 
     // ── Mouse & Touch Event Listeners ────────────────────────────────────────
 
+    public deleteCitySelection() {
+        return this.isVisible && this.activeTab === "city" && this.cityEditor.deleteSelection();
+    }
+
     private setupEventListeners() {
+        this.canvas.addEventListener("dragover", event => {
+            if (this.activeTab !== "city" || !this.cityEditor.acceptsMarkingDrop ||
+                !event.dataTransfer?.types.includes(cityMarkingDragType)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "copy";
+        });
+        this.canvas.addEventListener("drop", event => {
+            const kind = event.dataTransfer?.getData(cityMarkingDragType);
+            if (!kind || this.activeTab !== "city" || !this.cityEditor.acceptsMarkingDrop) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const rect = this.canvas.getBoundingClientRect();
+            this.cityEditor.placeMark(kind, this.canvasToWorld(event.clientX - rect.left, event.clientY - rect.top), this.zoom);
+        });
         this.canvas.addEventListener("pointerdown", (e) => this.handleCanvasPointerDown(e));
         window.addEventListener("pointermove", (e) => this.handleCanvasPointerMove(e));
         window.addEventListener("pointerup", (e) => this.handleCanvasPointerUp(e));

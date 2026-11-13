@@ -149,6 +149,11 @@ export class InteractionCoordinator {
       return;
     }
     const roadEditor = this.game.constructionMenu?.roadTrackEditor;
+    if ((key === 'delete' || key === 'suprimir') && roadEditor?.isVisible &&
+        !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (event.repeat) { consume(); return; }
+      if (roadEditor.deleteCitySelection?.()) { consume(); return; }
+    }
     if (roadEditor?.isVisible && key === 'h' && !event.ctrlKey && !event.metaKey && !event.altKey) {
       consume();
       if (!event.repeat) roadEditor.showTransformControls();

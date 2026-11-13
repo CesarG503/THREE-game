@@ -547,6 +547,27 @@ test('city dimensions are local and the split and detour tools preserve connecte
   const result = (await streets()).filter(s => s.width === 12);
   expect(result.length).toBeGreaterThan(8);
   expect(Math.max(...result.flatMap(s => [s.a.z, s.b.z]))).toBeGreaterThan(45);
+  const original = await page.evaluate(() => {
+    const game = (window as any).game;
+    const map = JSON.parse(JSON.stringify(game.saveMap()));
+    game.loadMap(map);
+    const road = game.sceneManager.scene.children.find(o => o.roadSettings?.city);
+    game.constructionMenu.roadTrackEditor.open(road);
+    return road.roadSettings.city.detours[0];
+  });
+  const middle = result[Math.floor(result.length / 2)];
+  await place((middle.a.x + middle.b.x) / 2, (middle.a.z + middle.b.z) / 2);
+  const control = await pixel(original.controls[0].x, original.controls[0].z);
+  await page.mouse.click(control.x, control.y);
+  await page.keyboard.press('Delete');
+  await place(-10, 39);
+  await tool('Aplicar desvío');
+  const edited = await page.evaluate(() =>
+    (window as any).game.constructionMenu.roadTrackEditor.currentRoad.roadSettings.city.detours);
+  expect(edited).toHaveLength(1);
+  expect(edited[0]).toMatchObject({ id: original.id, a: original.a, b: original.b });
+  expect(edited[0].controls).not.toEqual(original.controls);
+
 });
 
 test('city paint edits automatic lines, places a crosswalk, and erases a dragged area', async ({ page }) => {
@@ -574,11 +595,15 @@ test('city paint edits automatic lines, places a crosswalk, and erases a dragged
   await click(-32, 32); await click(32, 32);
   await tool('Marcas viales');
   await click(0, 0);
-  await tool('Borrar marca');
+  await page.keyboard.press('Delete');
   expect((await city()).hiddenMarkings).toHaveLength(1);
-  await panel.getByLabel('Tipo de marca').selectOption('crossing');
-  await tool('Agregar marca');
-  await click(0, 0);
+  const palette = await panel.getByRole('button', { name: 'Paso peatonal', exact: true }).boundingBox();
+  const drop = await point(0, 0);
+  await page.mouse.move(palette!.x + 10, palette!.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(drop.x, drop.y, { steps: 12 });
+  await page.mouse.move(drop.x + 1, drop.y);
+  await page.mouse.up();
   await drag(0, 0, 5, 0);
   expect((await city()).markings[0].x).toBeCloseTo(5, 0);
   await tool('Borrar por área');

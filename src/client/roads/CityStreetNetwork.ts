@@ -2,9 +2,11 @@
 // Roundabout circumference connects its entries in angular order.
 export interface CityPoint { x: number; z: number }
 export interface CityDimensions { width?: number; sidewalk?: number }
-export interface CityStreet extends CityDimensions { a: CityPoint; b: CityPoint }
+export interface CityStreet extends CityDimensions { a: CityPoint; b: CityPoint; detourId?: string }
 export interface CityRoundabout extends CityDimensions { center: CityPoint; radius: number }
+export interface CityDetour { id: string; a: CityPoint; b: CityPoint; controls: CityPoint[] }
 export interface CityStreetNetwork {
+    detours?: CityDetour[];
     markings?: CityMarking[];
     hiddenMarkings?: string[];
     automaticMarkings?: boolean;
@@ -36,10 +38,19 @@ export function setCityDefaults(city: CityStreetNetwork, dimensions: CityDimensi
     };
 }
 
+export function removeCityStreets(city: CityStreetNetwork, removed: CityStreet[]) {
+    const selected = new Set(removed);
+    const detours = new Set(removed.flatMap(street => street.detourId ? [street.detourId] : []));
+    return { ...city, streets: city.streets.filter(street => !selected.has(street) && !detours.has(street.detourId ?? '')),
+        detours: city.detours?.filter(detour => !detours.has(detour.id)) };
+}
+
 export function resizeCityPart(city: CityStreetNetwork, hit: CityHit, dimensions: CityDimensions) {
-    if (hit.kind === 'street') return {
-        ...city, streets: city.streets.map((street, index) => index === hit.index ? { ...street, ...dimensions } : street)
-    };
+    if (hit.kind === 'street') {
+        const id = city.streets[hit.index]?.detourId;
+        return { ...city, streets: city.streets.map((street, index) =>
+            index === hit.index || (id && street.detourId === id) ? { ...street, ...dimensions } : street) };
+    }
     const ring = { ...city.roundabouts[hit.index]!, ...dimensions };
     validateRoundabout(city, ring, hit.index);
     return { ...city, roundabouts: city.roundabouts.map((part, index) => index === hit.index ? ring : part) };

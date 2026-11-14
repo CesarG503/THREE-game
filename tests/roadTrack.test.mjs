@@ -658,3 +658,25 @@ test('a legacy sampled curve recovers editable points and both leads', async () 
   assert.deepEqual(recovered.b, b);
   assert.equal(recovered.edges.length, legacy.streets.length);
 });
+
+test('roundabout markings form an editable dashed ring and a chosen street radius creates a tangent arc', async () => {
+  const { cityMarkings, markingPieces, changeCityMarking } = await server.ssrLoadModule('/src/client/roads/CityStreetNetwork.ts');
+  const { curveStreet, cityCurveRadius } = await server.ssrLoadModule('/src/client/roads/CityStreetEdits.ts');
+  const city = addRoundabout(emptyCity(), { x: 10, z: 10 }, 12);
+  const [ring] = cityMarkings(city);
+  assert.equal(ring.kind, 'dashed');
+  const pieces = markingPieces(ring);
+  assert.ok(pieces.length > 20);
+  assert.ok(pieces.every(p => Math.abs(Math.hypot(p.x - 10, p.z - 10) - 12) < 0.02));
+  const edited = changeCityMarking(city, ring.id, { ...ring, id: 'manual-ring', color: '#ffcc00', dashSpacing: 8 });
+  assert.deepEqual(cityMarkings(edited).map(mark => mark.color), ['#ffcc00']);
+  assert.equal(cityMarkings(changeCityMarking(city, ring.id)).length, 0);
+  const street = { a: { x: -30, z: 0 }, b: { x: 0, z: 30 } };
+  const point = { x: 0, z: 0, radius: 8 };
+  const curve = cityCurveRadius(street.a, point, street.b);
+  near(curve.radius, 8);
+  const segments = curveStreet(street, [point]);
+  assert.deepEqual(segments[0].a, street.a);
+  assert.deepEqual(segments.at(-1).b, street.b);
+  for (const segment of segments.slice(0, -1)) near(Math.hypot(segment.b.x - curve.center.x, segment.b.z - curve.center.z), 8);
+});

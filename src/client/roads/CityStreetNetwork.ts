@@ -4,7 +4,8 @@ export interface CityPoint { x: number; z: number }
 export interface CityDimensions { width?: number; sidewalk?: number }
 export interface CityStreet extends CityDimensions { a: CityPoint; b: CityPoint; detourId?: string }
 export interface CityRoundabout extends CityDimensions { center: CityPoint; radius: number }
-export interface CityDetour { id: string; a: CityPoint; b: CityPoint; controls: CityPoint[] }
+export interface CityCurvePoint extends CityPoint { radius?: number }
+export interface CityDetour { id: string; a: CityPoint; b: CityPoint; controls: CityCurvePoint[] }
 export interface CityStreetNetwork {
     detours?: CityDetour[];
     markings?: CityMarking[];
@@ -212,9 +213,26 @@ export type CityMarkingKind = 'solid' | 'dashed' | 'crossing' | 'stop' | 'arrow'
 export interface CityMarking {
     id: string; kind: CityMarkingKind; color: string;
     x: number; z: number; angle: number; length: number; width: number;
+    arcRadius?: number; dashSpacing?: number;
 }
 
-export function markingPieces(mark: CityMarking) {
+export function markingPieces(mark: CityMarking): CityMarking[] {
+    if (mark.arcRadius && (mark.kind === 'dashed' || mark.kind === 'solid')) {
+        const radius = mark.arcRadius;
+        const span = Math.min(2 * Math.PI, mark.length / radius);
+        const count = mark.kind === 'solid' ? 1 : Math.max(1, Math.round(span * radius / (mark.dashSpacing ?? 5)));
+        const period = span / count;
+        const dash = period * (mark.kind === 'solid' ? 1 : 0.6);
+        const steps = Math.max(1, Math.ceil(dash / 0.1), Math.ceil(dash * radius / 0.75));
+        const halfStep = dash / steps / 2;
+        return Array.from({ length: count * steps }, (_, index) => {
+            const angle = mark.angle - span / 2 + (Math.floor(index / steps) + 0.5) * period
+                - dash / 2 + (index % steps + 0.5) * halfStep * 2;
+            const center = radius * Math.cos(halfStep);
+            return { ...mark, x: mark.x + center * Math.cos(angle), z: mark.z + center * Math.sin(angle),
+                angle: angle + Math.PI / 2, length: 2 * radius * Math.sin(halfStep), arcRadius: undefined };
+        });
+    }
     const dx = Math.cos(mark.angle), dz = Math.sin(mark.angle);
     const piece = (along: number, across: number, length: number, width: number, turn = 0) => ({
         ...mark, x: mark.x + dx * along - dz * across, z: mark.z + dz * along + dx * across,
@@ -316,6 +334,10 @@ export function cityMarkings(city: CityStreetNetwork): CityMarking[] {
         const start = first.setback + (crossings.length ? 2 : 0);
         const end = length - last.setback - (crossings.length ? 2 : 0);
         if (end - start >= 2.5) mark((start + end) / 2, end - start, 0.14, 'dashed');
+    }
+    for (const ring of city.roundabouts) {
+        marks.push({ ...ring.center, id: 'auto:roundabout:' + key(ring.center), kind: 'dashed',
+            color: '#dbdcd5', angle: 0, length: ring.radius * Math.PI * 2, width: 0.16, arcRadius: ring.radius });
     }
     const suppressed = new Set(city.hiddenMarkings);
     const visible = [...(city.automaticMarkings === false ? [] : marks.filter(mark => !suppressed.has(mark.id))),

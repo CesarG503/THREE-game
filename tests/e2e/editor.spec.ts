@@ -481,6 +481,14 @@ test('city street tools place blocks, cut diagonals, add a roundabout and erase 
   await expect(panel.getByLabel('Cuadrícula (m)', { exact: true })).toHaveValue('24');
   expect((await city()).roundabouts).toHaveLength(1);
   expect((await city()).streets).toHaveLength(14);
+  await panel.getByRole('button', { name: 'Marcas viales', exact: true }).click();
+  await place(12, 0);
+  await expect(panel.getByLabel('Radio de la línea (m)', { exact: true })).toHaveValue('12');
+  const spacing = panel.getByLabel('Separación entre trazos (m)', { exact: true });
+  await spacing.fill('7');
+  await spacing.press('Tab');
+  expect((await city()).markings[0]).toMatchObject({ arcRadius: 12, dashSpacing: 7 });
+
 });
 
 test('starting a city from an existing circuit keeps the original road and its collider', async ({ page }) => {
@@ -561,12 +569,26 @@ test('city dimensions are local and the split and detour tools preserve connecte
   await page.mouse.click(control.x, control.y);
   await page.keyboard.press('Delete');
   await place(-10, 39);
+  const radiusField = panel.getByLabel('Radio de curva (m)', { exact: true });
+  const startRadius = Number(await radiusField.inputValue());
+  const handle = await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    return editor.cityEditor.radiusHandle(editor.zoom);
+  });
+  const handleStart = await pixel(handle.handle.x, handle.handle.z);
+  const handleEnd = await pixel(handle.handle.x + handle.incoming.x * 2, handle.handle.z + handle.incoming.z * 2);
+  await page.mouse.move(handleStart.x, handleStart.y);
+  await page.mouse.down();
+  await page.mouse.move(handleEnd.x, handleEnd.y, { steps: 4 });
+  await page.mouse.up();
+  expect(Number(await radiusField.inputValue())).toBeLessThan(startRadius);
   await tool('Aplicar desvío');
   const edited = await page.evaluate(() =>
     (window as any).game.constructionMenu.roadTrackEditor.currentRoad.roadSettings.city.detours);
   expect(edited).toHaveLength(1);
   expect(edited[0]).toMatchObject({ id: original.id, a: original.a, b: original.b });
   expect(edited[0].controls).not.toEqual(original.controls);
+  expect(edited[0].controls.some(point => Number.isFinite(point.radius))).toBe(true);
 
 });
 

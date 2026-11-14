@@ -1,6 +1,6 @@
 import { MathUtils } from 'three';
-import { cityTransitions, curveStreet, eraseCityArea, recoverCityCurve } from './CityStreetEdits';
-import { changeCityMarking, markingPieces, removeCityStreets, type CityDetour, type CityMarking, type CityMarkingKind } from './CityStreetNetwork';
+import { cityCurveRadius, cityTransitions, curveStreet, eraseCityArea, recoverCityCurve } from './CityStreetEdits';
+import { changeCityMarking, markingPieces, removeCityStreets, type CityDetour, type CityCurvePoint, type CityMarking, type CityMarkingKind } from './CityStreetNetwork';
 import { addCityStreets, addRoundabout, cityGrid, cityMarkings, cityDimensions, cityOuterRadius, resizeCityPart, setCityDefaults, streetReplacement, type CityHit, distance, emptyCity, nearestCityStreet,
     type CityPoint, type CityStreet, type CityStreetNetwork } from './CityStreetNetwork';
 import './CityStreetEditor.css';
@@ -33,11 +33,12 @@ export class CityStreetEditor {
     private snap = true;
     private areaStart: CityPoint | null = null;
     private areaEnd: CityPoint | null = null;
-    private controls: CityPoint[] = [];
+    private controls: CityCurvePoint[] = [];
     private legacyEdges: CityStreet[] = [];
     private detour: CityDetour | null = null;
     private selectedControl = -1;
     private dragControl = -1;
+    private radiusDrag: { start: CityPoint; radius: number } | null = null;
     private markId: string | null = null;
     private markDraft: CityMarking | null = null;
     private markDragOrigin: CityPoint | null = null;
@@ -61,6 +62,7 @@ export class CityStreetEditor {
         this.detour = null;
         this.legacyEdges = [];
         this.selectedControl = -1;
+        this.radiusDrag = null;
         this.dragControl = -1;
         this.markId = null;
         this.markDraft = null;
@@ -68,10 +70,31 @@ export class CityStreetEditor {
         this.placing = null;
     }
     leave() { this.hover = null; }
+    private selectedCurve() {
+        const i = this.selectedControl;
+        if (!this.detour || i < 0 || !this.controls[i]) return null;
+        return cityCurveRadius(this.controls[i - 1] ?? this.detour.a, this.controls[i]!, this.controls[i + 1] ?? this.detour.b);
+    }
+
+    private radiusHandle(zoom: number) {
+        const curve = this.selectedCurve();
+        if (!curve) return null;
+        const { entry, incoming, turn } = curve;
+        const offset = 15 / zoom * Math.sign(turn);
+        return { ...curve, handle: { x: entry.x + incoming.z * offset, z: entry.z - incoming.x * offset } };
+    }
+
     move(p: CityPoint, zoom: number) {
         this.hover = p;
         if (this.areaStart) this.areaEnd = p;
-        if (this.dragControl >= 0) this.controls[this.dragControl] = p;
+        if (this.dragControl >= 0) this.controls[this.dragControl] = { ...this.controls[this.dragControl], ...p };
+        const curve = this.radiusDrag && this.selectedCurve();
+        if (curve && this.radiusDrag) {
+            const { start, radius } = this.radiusDrag;
+            const shift = (start.x - p.x) * curve.incoming.x + (start.z - p.z) * curve.incoming.z;
+            this.controls[this.selectedControl]!.radius = Math.max(Math.min(0.05, curve.limit),
+                Math.min(curve.limit, radius + shift / curve.factor));
+        }
         if (this.markDraft && this.markDragOrigin && distance(this.markDragOrigin, p) > 2 / zoom) {
             this.markMove = { x: this.markDraft.x + p.x - this.markDragOrigin.x,
                 z: this.markDraft.z + p.z - this.markDragOrigin.z };
@@ -88,6 +111,11 @@ export class CityStreetEditor {
             return !!this.markDraft;
         }
         if (this.tool === 'detour' && this.selection) {
+            const curve = this.radiusHandle(zoom);
+            if (curve && distance(p, curve.handle) < 8 / zoom) {
+                this.radiusDrag = { start: p, radius: curve.radius };
+                return true;
+            }
             this.dragControl = this.controls.findIndex(point => distance(point, p) < 9 / zoom);
             if (this.dragControl >= 0) {
                 this.selectedControl = this.dragControl;
@@ -107,8 +135,11 @@ export class CityStreetEditor {
         }
         if (this.markMove && this.markDraft) this.saveMark({ ...this.markDraft, ...this.markMove });
         this.markDragOrigin = this.markMove = null;
+        const changedCurve = this.dragControl >= 0 || this.radiusDrag;
         this.dragControl = -1;
-        this.redraw();
+        this.radiusDrag = null;
+        if (changedCurve) this.refreshPanel();
+        else this.redraw();
     }
 
     private refreshPanel() {
@@ -358,7 +389,9 @@ export class CityStreetEditor {
             body.append(auto);
             if (!mark) return;
             const selectedType = document.createElement('select');
-            for (const [id, title] of Object.entries(markKinds)) selectedType.add(new Option(title, id));
+            for (const [id, title] of Object.entries(markKinds)) {
+                if (!mark.arcRadius || id === 'dashed' || id === 'solid') selectedType.add(new Option(title, id));
+            }
             selectedType.setAttribute('aria-label', 'Tipo de marca seleccionada');
             selectedType.value = mark.kind;
             selectedType.onchange = () => this.saveMark({ ...mark, kind: selectedType.value as CityMarkingKind });
@@ -368,6 +401,13 @@ export class CityStreetEditor {
             color.setAttribute('aria-label', 'Color de marca');
             color.onchange = () => this.saveMark({ ...mark, color: color.value });
             fields.append(color);
+            if (mark.arcRadius && (mark.kind === 'solid' || mark.kind === 'dashed')) {
+                hint.textContent = 'Línea de rotonda seleccionada. Arrastra el anillo o ajusta sus medidas.';
+                field('Radio de la línea (m)', mark.arcRadius, 0.5, 200, 0.05, arcRadius =>
+                    this.saveMark({ ...mark, arcRadius, length: mark.length * arcRadius / mark.arcRadius! }));
+                if (mark.kind === 'dashed') field('Separación entre trazos (m)', mark.dashSpacing ?? 5, 0.5, 50, 0.05,
+                    dashSpacing => this.saveMark({ ...mark, dashSpacing }));
+            }
             field('Largo (m)', mark.length, 0.1, 500, 0.1, length => this.saveMark({ ...mark, length }));
             field('Ancho (m)', mark.width, 0.05, 40, 0.05, width => this.saveMark({ ...mark, width }));
             field('Giro (°)', Math.round(mark.angle * 180 / Math.PI), -360, 360, 1,
@@ -388,6 +428,13 @@ export class CityStreetEditor {
                 });
             }
             if (this.selectedControl >= 0) action('Borrar punto', () => this.deleteSelection());
+            const curve = this.selectedCurve();
+            if (curve) {
+                hint.textContent = 'Arrastra el rombo amarillo para ajustar el radio. Los círculos ajustan el trazado.';
+                field('Radio de curva (m)', Number(curve.radius.toFixed(2)), Math.min(0.05, curve.limit), curve.limit, 0.05, radius => {
+                    this.controls[this.selectedControl]!.radius = radius;
+                });
+            }
             action('Aplicar desvío', () => {
                 const detour = { ...this.detour!, controls: [...this.controls] };
                 const street = this.city.streets[this.selection!.index]!;
@@ -521,6 +568,22 @@ export class CityStreetEditor {
                     for (const point of [this.detour.a, this.detour.b]) {
                         ctx.beginPath(); circle(point, 3 / zoom); ctx.fill();
                     }
+                }
+                const radius = this.radiusHandle(zoom);
+                if (radius) {
+                    const { entry, handle } = radius;
+                    const size = 5 / zoom;
+                    ctx.lineWidth = 1.5 / zoom;
+                    ctx.strokeStyle = ctx.fillStyle = '#ffd36f';
+                    ctx.beginPath();
+                    line({ a: entry, b: handle });
+                    ctx.stroke();
+                    ctx.beginPath();
+                    ctx.moveTo(handle.x - size, handle.z);
+                    ctx.lineTo(handle.x, handle.z - size);
+                    ctx.lineTo(handle.x + size, handle.z);
+                    ctx.lineTo(handle.x, handle.z + size);
+                    ctx.fill();
                 }
                 this.controls.forEach((point, index) => {
                     ctx.fillStyle = index === this.selectedControl ? '#ffffff' : '#70dcca';

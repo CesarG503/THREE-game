@@ -1,23 +1,40 @@
 import { changeCityMarking, cityMarkings, cityOuterRadius, distance, markingPieces, removeCityStreets,
-    type CityPoint, type CityStreet, type CityStreetNetwork } from './CityStreetNetwork';
+    type CityCurvePoint, type CityPoint, type CityStreet, type CityStreetNetwork } from './CityStreetNetwork';
 
-export function curveStreet(street: CityStreet, controls: CityPoint[]): CityStreet[] {
+export function cityCurveRadius(previous: CityPoint, corner: CityCurvePoint, next: CityPoint) {
+    const before = distance(previous, corner), after = distance(corner, next);
+    if (Math.min(before, after) < 0.5) return null;
+    const incoming = { x: (corner.x - previous.x) / before, z: (corner.z - previous.z) / before };
+    const outgoing = { x: (next.x - corner.x) / after, z: (next.z - corner.z) / after };
+    const turn = Math.atan2(incoming.x * outgoing.z - incoming.z * outgoing.x,
+        incoming.x * outgoing.x + incoming.z * outgoing.z);
+    if (Math.abs(turn) < 0.005 || Math.abs(turn) > Math.PI - 0.005) return null;
+    const factor = Math.tan(Math.abs(turn) / 2);
+    const limit = Math.min(before, after) * 0.48 / factor;
+    const radius = Math.min(corner.radius ?? limit * 0.8, limit);
+    const entry = { x: corner.x - incoming.x * radius * factor, z: corner.z - incoming.z * radius * factor };
+    const direction = Math.sign(turn);
+    const center = { x: entry.x - incoming.z * radius * direction, z: entry.z + incoming.x * radius * direction };
+    return { radius, limit, factor, entry, center, turn, incoming };
+}
+
+export function curveStreet(street: CityStreet, controls: CityCurvePoint[]): CityStreet[] {
     const points = [street.a, ...controls, street.b];
     const samples = [street.a];
-    const interpolate = (a: CityPoint, b: CityPoint, t: number): CityPoint =>
-        ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
     for (let i = 1; i < points.length - 1; i++) {
         const previous = points[i - 1]!, corner = points[i]!, next = points[i + 1]!;
-        const before = distance(previous, corner), after = distance(corner, next);
-        if (Math.min(before, after) < 0.5) throw new Error('Separa los puntos del desvío al menos medio metro.');
-        const radius = Math.min(before, after) * 0.45;
-        const entry = interpolate(corner, previous, radius / before);
-        const exit = interpolate(corner, next, radius / after);
+        if (Math.min(distance(previous, corner), distance(corner, next)) < 0.5) {
+            throw new Error('Separa los puntos del desvío al menos medio metro.');
+        }
+        const curve = cityCurveRadius(previous, corner, next);
+        if (!curve) { samples.push(corner); continue; }
+        const { entry, center, turn, radius } = curve;
         samples.push(entry);
-        const steps = Math.min(24, Math.max(8, Math.ceil(radius)));
+        const start = Math.atan2(entry.z - center.z, entry.x - center.x);
+        const steps = Math.min(64, Math.max(8, Math.ceil(Math.abs(turn) * radius / 0.75)));
         for (let k = 1; k <= steps; k++) {
-            const t = k / steps;
-            samples.push(interpolate(interpolate(entry, corner, t), interpolate(corner, exit, t), t));
+            const angle = start + turn * k / steps;
+            samples.push({ x: center.x + radius * Math.cos(angle), z: center.z + radius * Math.sin(angle) });
         }
     }
     samples.push(street.b);
@@ -60,7 +77,7 @@ export function eraseCityArea(city: CityStreetNetwork, a: CityPoint, b: CityPoin
         return distance(center, closest) > r.radius + margin ||
             Math.max(...corners.map(point => distance(center, point))) < r.radius - margin;
     });
-    let next = { ...removeCityStreets(city, removed), roundabouts };
+    let next: CityStreetNetwork = { ...removeCityStreets(city, removed), roundabouts };
     for (const mark of cityMarkings(city)) {
         if (markingPieces(mark).some(piece => {
             const x = Math.cos(piece.angle) * piece.length / 2, z = Math.sin(piece.angle) * piece.length / 2;
@@ -146,7 +163,7 @@ export function recoverCityCurve(city: CityStreetNetwork, street: CityStreet) {
         const a = points[i - 1]!, b = points[i]!, c = points[i + 1]!;
         const before = distance(a, b), after = distance(b, c);
         if (Math.min(before, after) > 3 ||
-            Math.abs((b.x - a.x) * (c.z - b.z) - (b.z - a.z) * (c.x - b.x)) < before * after * 0.01) continue;
+            Math.abs((b.x - a.x) * (c.z - b.z) - (b.z - a.z) * (c.x - b.x)) < before * after * 0.003) continue;
         bends.push(i);
     }
     if (bends.length < 4) return null;

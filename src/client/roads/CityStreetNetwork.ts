@@ -214,9 +214,32 @@ export interface CityMarking {
     id: string; kind: CityMarkingKind; color: string;
     x: number; z: number; angle: number; length: number; width: number;
     arcRadius?: number; dashSpacing?: number;
+    bendRadius?: number;
 }
 
 export function markingPieces(mark: CityMarking): CityMarking[] {
+    const pieces = flatMarkingPieces(mark);
+    if (!mark.bendRadius || mark.arcRadius) return pieces;
+    const radius = Math.sign(mark.bendRadius) * Math.max(Math.abs(mark.bendRadius), mark.width, mark.length / Math.PI);
+    const c = Math.cos(mark.angle), s = Math.sin(mark.angle);
+    return pieces.flatMap(piece => {
+        const steps = Math.min(128, Math.max(1, Math.ceil(piece.length / Math.min(1, Math.abs(radius) * 0.1))));
+        const step = piece.length / steps;
+        const pc = Math.cos(piece.angle), ps = Math.sin(piece.angle);
+        return Array.from({ length: steps }, (_, index) => {
+            const offset = (index + 0.5) * step - piece.length / 2;
+            const x = piece.x - mark.x + pc * offset, z = piece.z - mark.z + ps * offset;
+            const u = x * c + z * s, v = z * c - x * s;
+            const turn = u / radius;
+            const along = (radius - v) * Math.sin(turn);
+            const across = radius - (radius - v) * Math.cos(turn);
+            return { ...piece, x: mark.x + c * along - s * across, z: mark.z + s * along + c * across,
+                angle: piece.angle + turn, length: step, bendRadius: undefined };
+        });
+    });
+}
+
+function flatMarkingPieces(mark: CityMarking): CityMarking[] {
     if (mark.arcRadius && (mark.kind === 'dashed' || mark.kind === 'solid')) {
         const radius = mark.arcRadius;
         const span = Math.min(2 * Math.PI, mark.length / radius);

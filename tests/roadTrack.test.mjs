@@ -680,3 +680,16 @@ test('roundabout markings form an editable dashed ring and a chosen street radiu
   assert.deepEqual(segments.at(-1).b, street.b);
   for (const segment of segments.slice(0, -1)) near(Math.hypot(segment.b.x - curve.center.x, segment.b.z - curve.center.z), 8);
 });
+
+test('a radius bends ordinary lines and pedestrian markings into the same render pieces used by the editor', async () => {
+  const { markingPieces } = await server.ssrLoadModule('/src/client/roads/CityStreetNetwork.ts');
+  const mark = { id: 'road-mark', kind: 'solid', x: 0, z: 0, angle: 0, length: 10, width: 0.2, color: '#ffffff' };
+  assert.equal(markingPieces(mark).length, 1);
+  const bend = markingPieces({ ...mark, bendRadius: 8 });
+  assert.ok(bend.length > 1);
+  assert.ok(bend[0].z > 0.5);
+  near(bend[0].z, bend.at(-1).z);
+  const crossing = markingPieces({ ...mark, kind: 'crossing', width: 4, bendRadius: -8 });
+  assert.ok(crossing.length > bend.length);
+  assert.ok(crossing.every(piece => Number.isFinite(piece.x) && Number.isFinite(piece.z)));
+});

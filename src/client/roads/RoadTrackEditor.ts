@@ -4044,7 +4044,7 @@ export class RoadTrackEditor {
 
         if (this.cityView) {
             if (this.activeTab === "city" && e.button === 0 && this.cityPointer === null &&
-                this.cityEditor.pointerDown(this.canvasToWorld(mx, my), this.zoom)) {
+                this.cityEditor.pointerDown(this.canvasToWorld(mx, my), this.zoom, e.shiftKey)) {
                 this.cityPointer = e.pointerId;
                 this.canvas.setPointerCapture(e.pointerId);
                 this.schedule2DRedraw();

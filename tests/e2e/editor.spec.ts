@@ -635,4 +635,23 @@ test('city paint edits automatic lines, places a crosswalk, and erases a dragged
   await panel.getByText('↩ Deshacer', { exact: true }).click();
   expect((await city()).streets).toHaveLength(2);
   expect((await city()).markings).toHaveLength(1);
+  await tool('Marcas viales');
+  await tool('Paso peatonal');
+  await click(0, 32);
+  const first = await point(5, 0);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(first.x, first.y);
+  await page.keyboard.up('Shift');
+  const lengths = (await city()).markings.map(mark => mark.length);
+  await tool('↔ Alargar');
+  expect((await city()).markings.map(mark => mark.length)).toEqual(lengths.map(length => length + 1));
+  await expect(panel.getByLabel('Radio de la línea (m)', { exact: true })).toHaveValue('0');
+  const handle = await page.evaluate(async () => {
+    const { markHandles } = await import('/src/client/roads/CityMarkingControls.ts');
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    const mark = editor.cityEditor.selectedMarks().find(item => item.id === editor.cityEditor.markId);
+    return markHandles(mark, editor.zoom).curve;
+  });
+  await drag(handle.x, handle.z, handle.x, handle.z - 4);
+  expect((await city()).markings.every(mark => mark.bendRadius > 0)).toBe(true);
 });

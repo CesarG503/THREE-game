@@ -28,13 +28,20 @@ import {
 	DEATH_BASIC_STATS,
 	DEATH_EXPERIENCE_TONES,
 	DEATH_EXPERIENCE_VERSION,
+	DEATH_EXPERIENCE_LIMITS,
 	DEFAULT_DEATH_WORLD,
 	normalizeDeathAction,
+	normalizeDeathPhase,
+	normalizeDeathTrack,
 	type DeathExperience,
 	type DeathExperienceAction,
 	type DeathBasicStat,
 	type DeathExperienceBasic,
 	type DeathExperienceTone,
+	type DeathPhase,
+	type DeathPhaseAdvance,
+	type DeathTrack,
+	type DeathTrackLane,
 	type DeathWorldConfig,
 } from "../../types/deathExperience.types";
 import { sanitizeColor, sanitizeText } from "../../utils/sanitize";
@@ -85,6 +92,32 @@ export const TONE_PRESET: Record<DeathExperienceTone, DeathScreenAnimationPreset
 };
 
 const TEXT_MAX = { title: 60, message: 160 };
+
+/** What the store needs to know about a module to add a track for it (no Three.js / Anime.js). */
+export interface DeathModuleInfo {
+	id: string;
+	name: string;
+	category: string;
+	defaultParams: Record<string, unknown>;
+}
+
+const LANE_BY_CATEGORY: Record<string, DeathTrackLane> = {
+	camera: "camera",
+	transition: "camera",
+	character: "character",
+	effect: "world",
+	hud: "hud",
+	audio: "audio",
+};
+
+/** Where a phase's content ends (ms): the end of its last track. */
+export function phaseContentMs(phase: DeathPhase): number {
+	return phase.tracks.reduce((max, t) => Math.max(max, t.startTime + t.duration), 0);
+}
+
+function uid(prefix: string): string {
+	return `${prefix}_${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
+}
 
 export class DeathExperienceStore {
 	private _mode: ExperienceModeProfile;
@@ -402,6 +435,103 @@ export class DeathExperienceStore {
 			const keepExperience = screen.experience;
 			Object.assign(screen, createDeathScreenTemplate(templateId, screen));
 			if (!screen.experience) screen.experience = keepExperience;
+		});
+	}
+
+	// ─── Phases and tracks (pro editor) ──────────────────────────────────
+	// Every edit goes back through the map-data normalizers, so the editor can
+	// never produce something the game would reject or that breaks the limits.
+
+	get phases(): DeathPhase[] {
+		return this.experience.phases;
+	}
+
+	phase(phaseId: string): DeathPhase | undefined {
+		return this.phases.find((p) => p.id === phaseId);
+	}
+
+	/** Adds a 1.5 s phase after `afterId` (or at the end). Returns its id, or null at the limit. */
+	addPhase(afterId?: string): string | null {
+		if (this.phases.length >= DEATH_EXPERIENCE_LIMITS.maxPhases) return null;
+		const id = uid("phase");
+		this.change(() => {
+			const phases = this.experience.phases;
+			const at = afterId ? phases.findIndex((p) => p.id === afterId) + 1 : phases.length;
+			phases.splice(at <= 0 ? phases.length : at, 0, { id, name: `Fase ${phases.length + 1}`, advance: { kind: "time", durationMs: 1500 }, tracks: [] });
+		});
+		return id;
+	}
+
+	/** Removes a phase; the last remaining phase cannot be removed. */
+	removePhase(phaseId: string): void {
+		if (this.phases.length <= 1 || !this.phase(phaseId)) return;
+		this.change(() => {
+			this.experience.phases = this.experience.phases.filter((p) => p.id !== phaseId);
+		});
+	}
+
+	movePhase(phaseId: string, toIndex: number): void {
+		const from = this.phases.findIndex((p) => p.id === phaseId);
+		const to = Math.max(0, Math.min(this.phases.length - 1, Math.round(toIndex)));
+		if (from < 0 || from === to) return;
+		this.change(() => {
+			const phases = this.experience.phases;
+			const [moved] = phases.splice(from, 1);
+			phases.splice(to, 0, moved);
+		});
+	}
+
+	/** Renames, changes the advance rule or the world override (null clears it). */
+	updatePhase(phaseId: string, patch: { name?: string; advance?: DeathPhaseAdvance; world?: Partial<DeathWorldConfig> | null }): void {
+		const index = this.phases.findIndex((p) => p.id === phaseId);
+		if (index < 0) return;
+		this.change(() => {
+			const current = this.experience.phases[index];
+			const raw: any = { ...current, ...patch };
+			if (patch.world === null) delete raw.world;
+			const next = normalizeDeathPhase(raw, index);
+			if (next) this.experience.phases[index] = next;
+		});
+	}
+
+	/** Adds a track for a module at the start of the phase. Returns its id, or null. */
+	addTrack(phaseId: string, mod: DeathModuleInfo): string | null {
+		const phase = this.phase(phaseId);
+		if (!phase || phase.tracks.length >= DEATH_EXPERIENCE_LIMITS.maxTracksPerPhase) return null;
+		const id = uid("track");
+		const duration = typeof mod.defaultParams.duration === "number" ? mod.defaultParams.duration : 1500;
+		const track = normalizeDeathTrack({
+			id, name: mod.name, moduleId: mod.id, lane: LANE_BY_CATEGORY[mod.category] ?? "world",
+			enabled: true, startTime: 0, duration, params: { ...mod.defaultParams }, keyframes: [],
+		}, phase.tracks.length);
+		if (!track) return null;
+		this.change(() => {
+			this.phase(phaseId)?.tracks.push(track);
+		});
+		return id;
+	}
+
+	track(phaseId: string, trackId: string): DeathTrack | undefined {
+		return this.phase(phaseId)?.tracks.find((t) => t.id === trackId);
+	}
+
+	/** Changes timing, name, enabled or params (params are merged). */
+	updateTrack(phaseId: string, trackId: string, patch: Partial<Pick<DeathTrack, "name" | "enabled" | "startTime" | "duration">> & { params?: Record<string, unknown> }): void {
+		const phase = this.phase(phaseId);
+		const index = phase?.tracks.findIndex((t) => t.id === trackId) ?? -1;
+		if (!phase || index < 0) return;
+		this.change(() => {
+			const current = phase.tracks[index];
+			const next = normalizeDeathTrack({ ...current, ...patch, params: { ...current.params, ...(patch.params ?? {}) } }, index);
+			if (next) phase.tracks[index] = next;
+		});
+	}
+
+	removeTrack(phaseId: string, trackId: string): void {
+		const phase = this.phase(phaseId);
+		if (!phase?.tracks.some((t) => t.id === trackId)) return;
+		this.change(() => {
+			phase.tracks = phase.tracks.filter((t) => t.id !== trackId);
 		});
 	}
 

@@ -965,6 +965,11 @@ export class ExperienceModeEditor {
 					onPreviewFullscreen: (previewState) => {
 						if (this.game?.deathManager?.deathScreen) this.game.deathManager.deathScreen.showPreview(mode, previewState);
 					},
+					onTestExperience: (testMode, done) => {
+						const dm = this.game?.deathManager;
+						if (typeof dm?.previewExperience === "function") dm.previewExperience(testMode, done);
+						else done();
+					},
 					onTemplatePreview: (previewMode) => {
 						if (this.game?.deathManager?.deathScreen) this.game.deathManager.deathScreen.showPreview(previewMode, this.previewState);
 					},

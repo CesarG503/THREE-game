@@ -39,6 +39,7 @@ import { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } from "./deathScreen
 import { createDefaultCubeEnvironment } from "./deathScreen/DeathCubeEnvironment";
 import { DeathExperienceStore } from "./deathEditor/DeathExperienceStore";
 import { renderDeathBasicPanel } from "./deathEditor/BasicPanel";
+import { DeathProPanel } from "./deathEditor/ProPanel";
 
 export interface DeathScreenEditorOptions {
 	mode: ExperienceModeProfile;
@@ -48,10 +49,12 @@ export interface DeathScreenEditorOptions {
 	initiallyModified?: boolean;
 	onPreviewFullscreen?: (previewState: "respawn" | "last_life" | "game_over" | "spectator") => void;
 	onTemplatePreview?: (mode: ExperienceModeProfile) => void;
+	/** Plays the experience in the game world; call `done` when it ends so the studio comes back. */
+	onTestExperience?: (mode: ExperienceModeProfile, done: () => void) => void;
 }
 
 export type StudioWorkspaceMode = "design" | "animate" | "test";
-export type StudioLeftTab = "home" | "experience" | "quick_design" | "backgrounds" | "layers" | "animations" | "advanced";
+export type StudioLeftTab = "home" | "experience" | "phases" | "quick_design" | "backgrounds" | "layers" | "animations" | "advanced";
 
 export class DeathScreenEditor {
 	/** Load, history, save and v3 sync for the death experience; both editor levels go through it. */
@@ -60,6 +63,8 @@ export class DeathScreenEditor {
 	private onPersist?: () => Promise<{ version: number; hasPendingChanges?: boolean }>;
 	private onPreviewFullscreen?: (previewState: "respawn" | "last_life" | "game_over" | "spectator") => void;
 	private onTemplatePreview?: (mode: ExperienceModeProfile) => void;
+	private onTestExperience?: (mode: ExperienceModeProfile, done: () => void) => void;
+	private proPanel: DeathProPanel | null = null;
 
 	// Containers
 	public container: HTMLElement | null = null;
@@ -184,6 +189,7 @@ export class DeathScreenEditor {
 		this.onSync = () => this.store.touch();
 		this.onPreviewFullscreen = options.onPreviewFullscreen;
 		this.onTemplatePreview = options.onTemplatePreview;
+		this.onTestExperience = options.onTestExperience;
 
 		this.backgroundManager = new StudioBackgroundManager((bg) => {
 			this.recordHistory();
@@ -1082,6 +1088,8 @@ export class DeathScreenEditor {
 	}
 
 	public dispose() {
+		this.proPanel?.dispose();
+		this.proPanel = null;
 		if (this.keyboardShortcutsHandler && typeof window !== "undefined") {
 			window.removeEventListener("keydown", this.keyboardShortcutsHandler);
 			this.keyboardShortcutsHandler = null;
@@ -1752,6 +1760,7 @@ export class DeathScreenEditor {
 		const tabs: { id: StudioLeftTab; label: string; icon: StudioIconName }[] = [
 			{ id: "home", label: "Inicio", icon: "home" },
 			{ id: "experience", label: "Experiencia", icon: "sliders" },
+			{ id: "phases", label: "Fases", icon: "timeline" },
 			{ id: "quick_design", label: "Diseño", icon: "layout" },
 			{ id: "backgrounds", label: "Fondos", icon: "palette" },
 			{ id: "animations", label: "Animar", icon: "play" },
@@ -1825,10 +1834,22 @@ export class DeathScreenEditor {
 	private updateLayersList() {
 		if (!this.layersListEl) return;
 		this.layersListEl.innerHTML = "";
+		this.proPanel?.dispose();
+		this.proPanel = null;
+		// The phase timeline needs room: widen the left panel while it is open.
+		const leftEl = this.container?.querySelector?.(".death-screen-editor-left-sidebar") as HTMLElement | null;
+		if (leftEl?.style) leftEl.style.width = `${this.activeLeftTab === "phases" ? Math.max(this.leftPanelWidth, 460) : this.leftPanelWidth}px`;
 
 		const tab = this.activeLeftTab as string;
 		if (tab === "home") {
 			this.renderHomeTab();
+		} else if (tab === "phases") {
+			this.proPanel?.dispose();
+			this.proPanel = new DeathProPanel(this.store, {
+				test: this.onTestExperience ? () => this.testExperience() : undefined,
+				onChanged: () => this.updateCanvas(),
+			});
+			this.layersListEl.appendChild(this.proPanel.el);
 		} else if (tab === "experience") {
 			this.layersListEl.appendChild(renderDeathBasicPanel(this.store, {
 				onChanged: () => {
@@ -7458,6 +7479,19 @@ export class DeathScreenEditor {
 
 	private async saveToMap() {
 		await this.store.save();
+	}
+
+	/** Hides the studio, plays the experience in the world, brings the studio back when it ends. */
+	public testExperience(): void {
+		if (!this.onTestExperience) return;
+		const overlay = this.isStudioExpanded ? this.studioOverlayEl : null;
+		if (overlay) overlay.style.display = "none";
+		let restored = false;
+		this.onTestExperience(this.mode, () => {
+			if (restored) return;
+			restored = true;
+			if (overlay && this.isStudioExpanded) overlay.style.display = "flex";
+		});
 	}
 
 	// --- ELEMENT OPERATIONS ---

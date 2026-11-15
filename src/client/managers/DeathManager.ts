@@ -839,7 +839,38 @@ export class DeathManager {
 		this.deathExperience?.notify(event);
 	}
 
-	private startDeathExperience(state: DeathState) {
+	/**
+	 * Editor "Probar": shows the death screen preview and plays the experience
+	 * at the player's position with demo kill data, without killing anyone.
+	 * Closing the preview stops it and calls `onClosed`.
+	 */
+	public previewExperience(mode: ExperienceModeProfile, onClosed?: () => void) {
+		const delay = Math.max(0, mode.respawnDelay ?? 3);
+		const context = { cause: "damage" as const, killerName: "Fantasma_99", killerWeapon: "Rifle de plasma", killerClan: "DEMO", isHeadshot: true, distance: 24 };
+		this.deathScreen.showPreview(mode, "respawn", context);
+		const state: DeathState = {
+			cause: "damage",
+			willRespawn: true,
+			respawnDelay: Math.max(1, delay),
+			remainingRespawns: mode.respawns ?? -1,
+			activeMode: mode,
+			context,
+		};
+		this.startDeathExperience(state, true);
+		const token = this.deathExperienceToken;
+		// Demo data arrives like the server's verified kill would.
+		setTimeout(() => {
+			if (token !== this.deathExperienceToken || !this.deathScenario) return;
+			Object.assign(this.deathScenario, { killerName: context.killerName, weaponName: context.killerWeapon });
+			this.notifyDeathExperience({ kind: "data", field: "verified_kill" });
+		}, 400);
+		this.deathScreen.onPreviewClosed = () => {
+			if (token === this.deathExperienceToken) this.stopDeathExperience();
+			onClosed?.();
+		};
+	}
+
+	private startDeathExperience(state: DeathState, preview = false) {
 		this.stopDeathExperience();
 		const screen = state.activeMode?.deathScreen;
 		const experience = screen?.experience;
@@ -850,7 +881,7 @@ export class DeathManager {
 
 		import("./death/GameDeathExperience")
 			.then(({ startGameDeathExperience }) => {
-				if (token !== this.deathExperienceToken || this.lastDeathState !== state) return;
+				if (token !== this.deathExperienceToken || (!preview && this.lastDeathState !== state)) return;
 				this.deathExperience = startGameDeathExperience(this.game, experience, {
 					respawnDelayMs: Math.max(0, state.respawnDelay) * 1000,
 					reduceMotion: screen?.accessibility?.reduceMotion === true,

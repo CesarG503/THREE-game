@@ -100,6 +100,8 @@ export class DeathScreen {
 	private previewHiddenElements: Array<{ element: HTMLElement; display: string }> = [];
 	private previewBodyOverflow: string | null = null;
 	public animationService: DeathAnimationService;
+	/** Called once when a preview closes (Probar uses it to stop the world experience). */
+	public onPreviewClosed: (() => void) | null = null;
 
 	constructor(onAction?: DeathScreenActionCallback, renderHost?: DeathCubeRenderHost) {
 		this.onActionCallback = onAction || null;
@@ -405,6 +407,10 @@ export class DeathScreen {
 		previewState: "respawn" | "last_life" | "game_over" | "spectator" = "respawn",
 		previewContext?: Partial<DeathContext>
 	) {
+		// A new preview replaces the old one: let its owner clean up first.
+		const previous = this.onPreviewClosed;
+		this.onPreviewClosed = null;
+		previous?.();
 		if (this.isPreviewing) this.restorePreviewChrome();
 		this.clearCountdown();
 		this.isPreviewing = true;
@@ -491,6 +497,8 @@ export class DeathScreen {
 	}
 
 	hide() {
+		const closedPreview = this.isPreviewing ? this.onPreviewClosed : null;
+		this.onPreviewClosed = null;
 		this.clearCountdown();
 		this.stopHudAnimations();
 		this.animationService.cancelScreenAnimations(true);
@@ -507,6 +515,7 @@ export class DeathScreen {
 			this.previewBanner.style.display = "none";
 		}
 		this.isPreviewing = false;
+		closedPreview?.();
 	}
 
 	destroy() {

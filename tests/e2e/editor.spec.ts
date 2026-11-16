@@ -654,4 +654,34 @@ test('city paint edits automatic lines, places a crosswalk, and erases a dragged
   });
   await drag(handle.x, handle.z, handle.x, handle.z - 4);
   expect((await city()).markings.every(mark => mark.bendRadius > 0)).toBe(true);
+  await tool('Línea continua');
+  await click(0, 32);
+  await tool('Editar puntos de línea');
+  await tool('Agregar punto');
+  await click(-2, 30);
+  await tool('Agregar punto');
+  await click(2, 34);
+  await drag(2, 34, 2, 35);
+  const control = await point(-2, 30);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(control.x, control.y);
+  await page.keyboard.up('Shift');
+  const localRadius = panel.getByLabel('Radio de puntos seleccionados (m)', { exact: true });
+  await localRadius.fill('1');
+  await localRadius.press('Tab');
+  const marked = () => city().then(data => data.markings.find(mark => mark.path));
+  const edited = await marked();
+  expect(edited.path).toHaveLength(4);
+  expect(edited.path.slice(1, -1).map(p => p.radius)).toEqual([1, 1]);
+  expect(edited.path[2].z).toBeCloseTo(3, 0);
+  const rotator = await page.evaluate(async () => {
+    const { markHandles } = await import('/src/client/roads/CityMarkingControls.ts');
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    const mark = editor.cityEditor.primaryMark();
+    return markHandles(mark, editor.zoom).rotate;
+  });
+  await drag(rotator.x, rotator.z, edited.x - (rotator.z - edited.z), edited.z + (rotator.x - edited.x));
+  expect((await marked()).angle - edited.angle).toBeCloseTo(Math.PI / 2, 1);
+  expect((await marked()).path).toEqual(edited.path);
+
 });

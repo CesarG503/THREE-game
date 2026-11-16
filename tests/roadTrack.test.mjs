@@ -693,3 +693,24 @@ test('a radius bends ordinary lines and pedestrian markings into the same render
   assert.ok(crossing.length > bend.length);
   assert.ok(crossing.every(piece => Number.isFinite(piece.x) && Number.isFinite(piece.z)));
 });
+
+test('a painted path keeps separate corner radii, preserves dash spacing, and survives a map reload', async () => {
+  const { markingPieces } = await server.ssrLoadModule('/src/client/roads/CityStreetNetwork.ts');
+  const { markPointRadius } = await server.ssrLoadModule('/src/client/roads/CityMarkingPath.ts');
+  const path = [{ x: -20, z: 0 }, { x: -5, z: 5, radius: 2 }, { x: 6, z: -4, radius: 3 }, { x: 20, z: 0 }];
+  const mark = { id: 'path-paint', kind: 'dashed', x: 0, z: 0, angle: 0, length: 40, width: 0.2,
+    color: '#ffffff', path, dashSpacing: 5 };
+  near(markPointRadius(path, 1).radius, 2);
+  near(markPointRadius(path, 2).radius, 3);
+  const pieces = markingPieces(mark);
+  assert.ok(pieces.some(piece => piece.z > 3));
+  assert.ok(pieces.some(piece => piece.z < -2));
+  const paintLength = pieces.reduce((sum, piece) => sum + piece.length, 0);
+  assert.ok(paintLength > 20 && paintLength < 32);
+  const { game, road, world } = fixture();
+  try {
+    road.updateRoad({ city: { ...emptyCity(), markings: [mark] }, points: [] });
+    loadMap.call(game, snapshot(game));
+    assert.deepEqual(roadIn(game).roadSettings.city.markings[0], mark);
+  } finally { world.free(); }
+});

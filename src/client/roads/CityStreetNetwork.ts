@@ -1,3 +1,4 @@
+import { markingPathPieces } from "./CityMarkingPath";
 // Coordinates are metres on the local XZ plane. A street ends at each junction.
 // Roundabout circumference connects its entries in angular order.
 export interface CityPoint { x: number; z: number }
@@ -215,9 +216,11 @@ export interface CityMarking {
     x: number; z: number; angle: number; length: number; width: number;
     arcRadius?: number; dashSpacing?: number;
     bendRadius?: number;
+    path?: CityCurvePoint[];
 }
 
 export function markingPieces(mark: CityMarking): CityMarking[] {
+    if (mark.path && mark.path.length >= 2) return markingPathPieces(mark);
     const pieces = flatMarkingPieces(mark);
     if (!mark.bendRadius || mark.arcRadius) return pieces;
     const radius = Math.sign(mark.bendRadius) * Math.max(Math.abs(mark.bendRadius), mark.width, mark.length / Math.PI);

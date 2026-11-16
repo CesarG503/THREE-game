@@ -1,4 +1,6 @@
-import { changeMarkRadius, markHandles, transformMark, type MarkHandle } from './CityMarkingControls';
+import { canEditMarkPath, initialMarkPath, insertMarkPoint, markPointRadius,
+    markPointToLocal, markPointToWorld, validMarkPath } from './CityMarkingPath';
+import { changeMarkLength, changeMarkRadius, markHandles, transformMark, type MarkHandle } from './CityMarkingControls';
 import { MathUtils } from 'three';
 import { cityCurveRadius, cityTransitions, curveStreet, eraseCityArea, recoverCityCurve } from './CityStreetEdits';
 import { changeCityMarking, markingPieces, removeCityStreets, type CityDetour, type CityCurvePoint, type CityMarking, type CityMarkingKind } from './CityStreetNetwork';
@@ -44,6 +46,10 @@ export class CityStreetEditor {
     private markIds = new Set<string>();
     private markGesture: { origin: CityPoint; angle: number; mode: MarkHandle | 'move'; marks: CityMarking[] } | null = null;
     private markPreview: CityMarking[] = [];
+    private editingMarkPoints = false;
+    private addingMarkPoint = false;
+    private markPointIds = new Set<number>();
+    private pointGesture: { mark: CityMarking; start: CityPoint; radiusIndex?: number } | null = null;
     private placing: CityMarkingKind | null = null;
     private selection: CityHit | null = null;
     private panelHost: HTMLElement | null = null;
@@ -69,6 +75,7 @@ export class CityStreetEditor {
         this.markIds.clear();
         this.markGesture = null;
         this.markPreview = [];
+        this.clearMarkPoints();
         this.placing = null;
     }
     leave() { this.hover = null; }
@@ -86,6 +93,76 @@ export class CityStreetEditor {
         return { ...curve, handle: { x: entry.x + incoming.z * offset, z: entry.z - incoming.x * offset } };
     }
 
+    private clearMarkPoints() {
+        this.editingMarkPoints = this.addingMarkPoint = false;
+        this.markPointIds.clear();
+        this.pointGesture = null;
+    }
+
+    private primaryMark() {
+        return this.selectedMarks().find(mark => mark.id === this.markId);
+    }
+
+    private pointRadiusHandles(mark: CityMarking, zoom: number) {
+        const path = initialMarkPath(mark);
+        return [...this.markPointIds].flatMap(index => {
+            const curve = markPointRadius(path, index);
+            if (!curve) return [];
+            const offset = 14 / zoom * Math.sign(curve.turn);
+            return [{ index, curve, point: markPointToWorld(mark, {
+                x: curve.entry.x + curve.incoming.z * offset, z: curve.entry.z - curve.incoming.x * offset
+            }) }];
+        });
+    }
+
+    private adjustPointRadii(mark: CityMarking, value: (radius: number) => number) {
+        const path = initialMarkPath(mark);
+        return { ...mark, path: path.map((point, index) => {
+            const curve = this.markPointIds.has(index) && markPointRadius(path, index);
+            return curve ? { ...point, radius: Math.max(Math.min(0.05, curve.limit), Math.min(curve.limit, value(curve.radius))) } : point;
+        }) };
+    }
+
+    private pickMarkPoint(mark: CityMarking, point: CityPoint, zoom: number, additive: boolean) {
+        const local = markPointToLocal(mark, point);
+        const path = initialMarkPath(mark);
+        if (!this.addingMarkPoint && !additive) {
+            const handle = this.pointRadiusHandles(mark, zoom).find(handle => distance(handle.point, point) <= 8 / zoom);
+            if (handle) {
+                this.pointGesture = { mark, start: local, radiusIndex: handle.index };
+                return true;
+            }
+        }
+        const index = path.findIndex(p => distance(p, local) <= 8 / zoom);
+        if (this.addingMarkPoint) {
+            const position = insertMarkPoint(path, local);
+            if (position < 0) {
+                this.message('Separa el punto nuevo al menos medio metro de los demás.');
+                return false;
+            }
+            const next = [...path];
+            next.splice(position, 0, local);
+            this.markPointIds = new Set([position]);
+            this.addingMarkPoint = false;
+            this.saveMark({ ...mark, path: next });
+            return false;
+        }
+        if (index < 0) {
+            this.markPointIds.clear();
+            this.refreshPanel();
+            return false;
+        }
+        if (additive) {
+            if (this.markPointIds.has(index)) this.markPointIds.delete(index);
+            else this.markPointIds.add(index);
+        } else {
+            if (!this.markPointIds.has(index)) this.markPointIds = new Set([index]);
+            this.pointGesture = { mark, start: local };
+        }
+        this.refreshPanel();
+        return !!this.pointGesture;
+    }
+
     move(p: CityPoint, zoom: number) {
         this.hover = p;
         if (this.areaStart) this.areaEnd = p;
@@ -97,13 +174,34 @@ export class CityStreetEditor {
             this.controls[this.selectedControl]!.radius = Math.max(Math.min(0.05, curve.limit),
                 Math.min(curve.limit, radius + shift / curve.factor));
         }
+        const pointGesture = this.pointGesture;
+        if (pointGesture) {
+            const { mark, start, radiusIndex } = pointGesture;
+            const local = markPointToLocal(mark, p);
+            const x = local.x - start.x, z = local.z - start.z;
+            if (Math.hypot(x, z) < 2 / zoom) { this.markPreview = []; return; }
+            const path = initialMarkPath(mark);
+            if (radiusIndex !== undefined) {
+                const curve = markPointRadius(path, radiusIndex)!;
+                const delta = -(x * curve.incoming.x + z * curve.incoming.z) / curve.factor;
+                this.markPreview = [this.adjustPointRadii(mark, radius => radius + delta)];
+            } else {
+                const next = path.map((point, index) => this.markPointIds.has(index)
+                    ? { ...point, x: point.x + x, z: point.z + z } : point);
+                if (validMarkPath(next)) this.markPreview = [{ ...mark, path: next }];
+            }
+            return;
+        }
         const gesture = this.markGesture;
         if (gesture) {
             const x = p.x - gesture.origin.x, z = p.z - gesture.origin.z;
             const c = Math.cos(gesture.angle), s = Math.sin(gesture.angle);
             this.markPreview = Math.hypot(x, z) < 2 / zoom ? [] : gesture.marks.map(mark =>
                 gesture.mode === 'move' ? { ...mark, x: mark.x + x, z: mark.z + z }
-                    : transformMark(mark, gesture.mode, x * c + z * s, z * c - x * s));
+                    : transformMark(mark, gesture.mode, gesture.mode === 'rotate'
+                        ? Math.atan2(p.z - gesture.marks[0]!.z, p.x - gesture.marks[0]!.x) -
+                            Math.atan2(gesture.origin.z - gesture.marks[0]!.z, gesture.origin.x - gesture.marks[0]!.x)
+                        : x * c + z * s, z * c - x * s));
         }
     }
 
@@ -113,14 +211,15 @@ export class CityStreetEditor {
             return true;
         }
         if (this.tool === 'marks') {
-            const primary = this.selectedMarks().find(mark => mark.id === this.markId);
+            const primary = this.primaryMark();
             if (primary && !additive && !this.placing) {
                 for (const [mode, handle] of Object.entries(markHandles(primary, zoom))) {
-                    if (distance(p, handle) > 8 / zoom) continue;
-                    this.markGesture = { origin: p, angle: primary.angle, mode: mode as MarkHandle, marks: this.selectedMarks() };
+                    if ((this.editingMarkPoints && mode !== 'rotate') || (primary.path && mode === 'curve') || distance(p, handle) > 8 / zoom) continue;
+                    this.markGesture = { origin: p, angle: primary.angle, mode: mode as MarkHandle, marks: [primary, ...this.selectedMarks().filter(mark => mark.id !== primary.id)] };
                     return true;
                 }
             }
+            if (primary && this.editingMarkPoints) return this.pickMarkPoint(primary, p, zoom, additive);
             this.pickMark(p, zoom, additive);
             return !!this.markGesture;
         }
@@ -148,6 +247,7 @@ export class CityStreetEditor {
             this.commit(eraseCityArea(this.city, origin, p));
         }
         this.markGesture = null;
+        this.pointGesture = null;
         if (this.markPreview.length) {
             const preview = this.markPreview;
             this.markPreview = [];
@@ -214,6 +314,15 @@ export class CityStreetEditor {
 
     deleteSelection() {
         if (this.tool === 'marks') {
+            if (this.editingMarkPoints) {
+                const mark = this.primaryMark();
+                if (!mark || !this.markPointIds.size) return true;
+                const path = initialMarkPath(mark).filter((_, i) => !this.markPointIds.has(i));
+                if (path.length < 2) { this.message('Una línea necesita al menos dos puntos.'); return true; }
+                this.markPointIds.clear();
+                this.saveMark({ ...mark, path });
+                return true;
+            }
             if (this.markId) {
                 this.commit([...this.markIds].reduce((city, id) => changeCityMarking(city, id), this.city));
                 this.markId = null;
@@ -417,6 +526,7 @@ export class CityStreetEditor {
                 tile.onclick = () => {
                     this.markId = null;
                     this.markIds.clear();
+                    this.clearMarkPoints();
                     this.placing = id as CityMarkingKind;
                     this.refreshPanel();
                 };
@@ -451,11 +561,37 @@ export class CityStreetEditor {
             adjust('↔ Acortar', 'length', -0.5, 0);
             adjust('↕ Ensanchar', 'width', 0, 0.15);
             adjust('↕ Estrechar', 'width', 0, -0.15);
-            adjust('↶ Curvar a la izquierda', 'curve', 0, 0.35);
-            adjust('↷ Curvar a la derecha', 'curve', 0, -0.35);
+            if (!mark.path) {
+                adjust('↶ Curvar a la izquierda', 'curve', 0, 0.35);
+                adjust('↷ Curvar a la derecha', 'curve', 0, -0.35);
+            }
+            adjust('⟲ Girar 15°', 'rotate', -Math.PI / 12, 0);
+            adjust('⟳ Girar 15°', 'rotate', Math.PI / 12, 0);
+            if (this.markIds.size === 1 && canEditMarkPath(mark)) {
+                action(this.editingMarkPoints ? 'Terminar edición de puntos' : 'Editar puntos de línea', () => {
+                    if (this.editingMarkPoints) this.clearMarkPoints();
+                    else this.editingMarkPoints = true;
+                    this.refreshPanel();
+                });
+            }
+            if (this.editingMarkPoints) {
+                modifiers.hidden = true;
+                hint.textContent = this.addingMarkPoint ? 'Haz clic donde quieras insertar un punto.'
+                    : 'Arrastra los puntos. Usa Shift + clic para seleccionar varios y el rombo amarillo para ajustar su radio.';
+                action(this.addingMarkPoint ? 'Cancelar punto nuevo' : 'Agregar punto', () => {
+                    this.addingMarkPoint = !this.addingMarkPoint;
+                    this.refreshPanel();
+                });
+                if (this.markPointIds.size) action('Borrar puntos seleccionados', () => this.deleteSelection());
+                const path = initialMarkPath(mark);
+                const radii = [...this.markPointIds].map(index => markPointRadius(path, index)).filter(Boolean);
+                if (radii.length) field('Radio de puntos seleccionados (m)', Number(radii[0]!.radius.toFixed(2)), 0.001, 10000, 0.05,
+                    radius => this.saveMark(this.adjustPointRadii(mark, () => radius)));
+                return;
+            }
             const selectedType = document.createElement('select');
             for (const [id, title] of Object.entries(markKinds)) {
-                if (!mark.arcRadius || id === 'dashed' || id === 'solid') selectedType.add(new Option(title, id));
+                if (!mark.arcRadius && !mark.path || id === 'dashed' || id === 'solid' || (mark.path && id === 'double')) selectedType.add(new Option(title, id));
             }
             selectedType.setAttribute('aria-label', 'Tipo de marca seleccionada');
             selectedType.value = mark.kind;
@@ -471,14 +607,14 @@ export class CityStreetEditor {
                     this.editSelected(item => changeMarkRadius(item, arcRadius)));
                 if (mark.kind === 'dashed') field('Separación entre trazos (m)', mark.dashSpacing ?? 5, 0.5, 50, 0.05,
                     dashSpacing => this.saveMark({ ...mark, dashSpacing }));
-            } else {
+            } else if (!mark.path) {
                 field('Radio de la línea (m)', Number((mark.bendRadius ?? 0).toFixed(2)), -10000, 10000, 0.05,
                     radius => this.editSelected(item => changeMarkRadius(item, radius)));
                 const radiusHelp = document.createElement('p');
                 radiusHelp.textContent = 'Radio 0 para recta. Usa un valor negativo para invertir el sentido.';
                 body.append(radiusHelp);
             }
-            field('Largo (m)', mark.length, 0.1, 500, 0.1, length => this.editSelected(item => ({ ...item, length })));
+            field('Largo (m)', mark.length, 0.1, 500, 0.1, length => this.editSelected(item => changeMarkLength(item, length)));
             field('Ancho (m)', mark.width, 0.05, 40, 0.05, width => this.editSelected(item => ({ ...item, width })));
             field('Giro (°)', Math.round(mark.angle * 180 / Math.PI), -360, 360, 1,
                 degrees => this.saveMark({ ...mark, angle: degrees * Math.PI / 180 }));
@@ -549,13 +685,14 @@ export class CityStreetEditor {
     }
 
     private drawMarkHandles(ctx: CanvasRenderingContext2D, mark: CityMarking, zoom: number) {
-        const icons = { length: '↔', width: '↕', curve: '⌒' };
+        const icons = { length: '↔', width: '↕', curve: '⌒', rotate: '⟳' };
         const size = 7 / zoom;
         ctx.save();
         ctx.font = (11 / zoom) + 'px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         for (const [mode, handle] of Object.entries(markHandles(mark, zoom))) {
+            if ((this.editingMarkPoints && mode !== 'rotate') || (mark.path && mode === 'curve')) continue;
             ctx.fillStyle = mode === 'curve' ? '#ffd36f' : '#70dcca';
             ctx.fillRect(handle.x - size, handle.z - size, 2 * size, 2 * size);
             ctx.fillStyle = '#152123';
@@ -609,7 +746,26 @@ export class CityStreetEditor {
         if (this.tool === 'marks' && this.markId) {
             const primary = this.markPreview.find(mark => mark.id === this.markId)
                 ?? this.selectedMarks().find(mark => mark.id === this.markId);
-            if (primary) this.drawMarkHandles(ctx, primary, zoom);
+            if (primary) {
+                this.drawMarkHandles(ctx, primary, zoom);
+                if (this.editingMarkPoints) {
+                    initialMarkPath(primary).forEach((point, index) => {
+                        ctx.fillStyle = this.markPointIds.has(index) ? '#ffffff' : '#70dcca';
+                        const p = markPointToWorld(primary, point);
+                        ctx.beginPath(); circle(p, 5 / zoom); ctx.fill();
+                    });
+                    for (const { point } of this.pointRadiusHandles(primary, zoom)) {
+                        const size = 6 / zoom;
+                        ctx.fillStyle = '#ffd36f';
+                        ctx.beginPath();
+                        ctx.moveTo(point.x - size, point.z);
+                        ctx.lineTo(point.x, point.z - size);
+                        ctx.lineTo(point.x + size, point.z);
+                        ctx.lineTo(point.x, point.z + size);
+                        ctx.fill();
+                    }
+                }
+            }
         }
         if (this.areaStart && this.areaEnd) {
             const x = this.areaStart.x, z = this.areaStart.z;

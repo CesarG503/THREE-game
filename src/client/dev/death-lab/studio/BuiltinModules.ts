@@ -947,7 +947,7 @@ export const HudSniperReticleModule: DeathModule = {
 
     const root = hudRoot(
       ctx,
-      `position: absolute; top: 28%; left: 62%; transform: translate(-50%, -50%) scale(0.8); opacity: 0;
+      `position: absolute; top: 28%; left: 62%; translate: -50% -50%; opacity: 0;
        display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; font-family: monospace;`,
       [
         el("div", `border:1px solid ${col}; width:50px; height:50px; position:relative; display:flex; align-items:center; justify-content:center;`, undefined, [
@@ -973,30 +973,48 @@ export const HudStampedRankModule: DeathModule = {
   id: "hud_stamped_rank",
   name: "Elastic Stamped Placement Rank",
   category: "hud",
-  description: "Puesto final (#2 / 100) estampado con impacto elástico frontal brutal.",
+  description: "Texto estampado con impacto elástico (un puesto, una palabra…). Tamaño, posición y colores editables.",
   defaultParams: {
     rankText: "#2 / 100",
     subtitle: "¡CASI LO LOGRAS!",
+    color: "#fef08a",
+    shadowColor: "#b45309",
+    subtitleColor: "#f472b6",
+    size: 96,
+    top: 15,
   },
   paramSchema: [
     { name: "rankText", label: "Rank Display", type: "string", default: "#2 / 100" },
     { name: "subtitle", label: "Subtitle", type: "string", default: "¡CASI LO LOGRAS!" },
+    { name: "color", label: "Color", type: "color", default: "#fef08a" },
+    { name: "shadowColor", label: "Sombra", type: "color", default: "#b45309" },
+    { name: "subtitleColor", label: "Color del subtítulo", type: "color", default: "#f472b6" },
+    { name: "size", label: "Tamaño (px)", type: "number", default: 96, min: 32, max: 160, step: 2 },
+    { name: "top", label: "Altura (%)", type: "number", default: 15, min: 5, max: 85, step: 1 },
   ],
   apply(ctx, params, keyframes, offset, _duration) {
     const rank = sanitizeText(params.rankText, 24, "#2 / 100");
     const sub = sanitizeText(params.subtitle, 48, "¡CASI LO LOGRAS!");
+    const color = sanitizeColor(params.color, "#fef08a");
+    const shadow = sanitizeColor(params.shadowColor, "#b45309");
+    const subColor = sanitizeColor(params.subtitleColor, "#f472b6");
+    const size = Math.min(160, Math.max(32, Number(params.size) || 96));
+    const top = Math.min(85, Math.max(5, Number(params.top) || 15));
 
+    // Font capped by viewport width so long words fit on phones. The outer box only
+    // centers; the inner one gets the stamp animation (its transform is anime's alone).
+    const stamp = el("div", `display:flex; flex-direction:column; align-items:center; opacity:0;`, undefined, [
+      el("div", `font-size:min(18px, 4vw); color:${subColor}; letter-spacing:0.25em;`, sub),
+      el("div", `font-size:min(${size}px, ${Math.round(size / 6)}vw); line-height:0.95; font-weight:900; color:${color}; text-shadow:5px 6px 0px ${shadow}, 10px 14px 0px #000;`, rank),
+    ]);
     const root = hudRoot(
       ctx,
-      `position: absolute; top: 15%; left: 50%; transform: translate(-50%, -50%) scale(3.2) rotate(14deg); opacity: 0;
-       display: flex; flex-direction: column; align-items: center; pointer-events: none; font-family: Impact, sans-serif;`,
-      [
-        el("div", "font-size:18px; color:#f472b6; letter-spacing:0.25em;", sub),
-        el("div", "font-size:96px; line-height:0.95; font-weight:900; color:#fef08a; text-shadow:5px 6px 0px #b45309, 10px 14px 0px #000;", rank),
-      ]
+      `position: absolute; top: ${top}%; left: 50%; transform: translate(-50%, -50%);
+       pointer-events: none; font-family: Impact, sans-serif; white-space: nowrap;`,
+      [stamp]
     );
 
-    ctx.timeline.add(root, { opacity: [0, 1], scale: [3.2, 1], rotate: [14, 0], duration: 950, ease: "outElastic(1, 0.45)" }, offset);
+    ctx.timeline.add(stamp, { opacity: [0, 1], scale: [3.2, 1], rotate: [14, 0], duration: 950, ease: "outElastic(1, 0.45)" }, offset);
     hudKeyframes(ctx, root, keyframes, offset);
     return () => root.remove();
   },
@@ -1066,7 +1084,7 @@ export const HudVisorFrameModule: DeathModule = {
     const root = hudRoot(
       ctx,
       `position: absolute; inset: 20px; border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 32px; pointer-events: none;
-       box-shadow: inset 0 0 40px rgba(16, 185, 129, 0.12); opacity: 0; transform: scale(0.98);`,
+       box-shadow: inset 0 0 40px rgba(16, 185, 129, 0.12); opacity: 0;`,
       [
         corner("top:-2px; left:-2px;", ["top", "left"], "top-left"),
         corner("top:-2px; right:-2px;", ["top", "right"], "top-right"),

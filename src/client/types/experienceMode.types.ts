@@ -284,7 +284,10 @@ export type DeathScreenTemplateId =
 	| "holographic"
 	| "viper_overdrive"
 	| "blackout_protocol"
-	| "holo_reconstruction";
+	| "holo_reconstruction"
+	| "street_down"
+	| "fallen_champion"
+	| "last_stand";
 
 export type DeathScreenBgAnimationType = "none" | "ken_burns" | "pulse_glow" | "scanlines" | "pan";
 
@@ -1743,6 +1746,7 @@ export function migrateDeathScreenConfig(rawScreen: any, mode?: Partial<Experien
 	const allowedTemplates: DeathScreenTemplateId[] = [
 		"cinematic_defeat", "viper_neon", "minimal_competitive", "glitch_terminal", "dark_soul", "holographic",
 		"viper_overdrive", "blackout_protocol", "holo_reconstruction",
+		"street_down", "fallen_champion", "last_stand",
 	];
 	const templateId = allowedTemplates.includes(rawScreen?.templateId) ? rawScreen.templateId as DeathScreenTemplateId : undefined;
 

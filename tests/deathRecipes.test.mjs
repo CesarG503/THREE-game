@@ -1,0 +1,147 @@
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { createServer } from "vite";
+
+const server = await createServer({ server: { middlewareMode: true }, appType: "custom", logLevel: "error" });
+after(() => server.close());
+
+const { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } = await server.ssrLoadModule("/src/client/ui/deathScreen/DeathScreenTemplates.ts");
+const { migrateDeathScreenConfig } = await server.ssrLoadModule("/src/client/types/experienceMode.types.ts");
+const { DEATH_EXPERIENCE_ACTIONS } = await server.ssrLoadModule("/src/client/types/deathExperience.types.ts");
+const { ALL_BUILTIN_MODULES } = await server.ssrLoadModule("/src/client/dev/death-lab/studio/BuiltinModules.ts");
+const { DeathExperienceStore } = await server.ssrLoadModule("/src/client/ui/deathEditor/DeathExperienceStore.ts");
+
+const LANE_BY_CATEGORY = { camera: "camera", transition: "camera", character: "character", effect: "world", hud: "hud", audio: "audio" };
+const WIDGETS = ["radial_timer", "killer_card", "placement", "killfeed", "progress_bar", "respawn_countdown", "remaining_lives", "killer_info", "stats"];
+const recipes = DEATH_SCREEN_TEMPLATES.map((t) => ({ def: t, screen: createDeathScreenTemplate(t.id) }));
+const modules = new Map(ALL_BUILTIN_MODULES.map((m) => [m.id, m]));
+
+test("twelve recipes, including the three genre recipes", () => {
+	assert.equal(recipes.length, 12);
+	for (const id of ["street_down", "fallen_champion", "last_stand"]) assert.ok(recipes.some((r) => r.def.id === id), id);
+});
+
+test("each recipe is complete v3 data that survives the map-data normalizer", () => {
+	for (const { def, screen } of recipes) {
+		const exp = screen.experience;
+		assert.equal(screen.version, 3, def.id);
+		assert.equal(exp.version, 3, def.id);
+		assert.equal(exp.basic.recipeId, def.id);
+		assert.ok(exp.phases.length >= 2, `${def.id}: at least two phases`);
+		assert.ok(exp.phases.some((p) => p.tracks.length > 0), `${def.id}: plays something in the world`);
+		const saved = migrateDeathScreenConfig(JSON.parse(JSON.stringify(screen)), { respawnDelay: 3 });
+		assert.deepEqual(saved.experience.phases, exp.phases, `${def.id}: phases unchanged after save/load`);
+		assert.deepEqual(saved.experience.world, exp.world, `${def.id}: world unchanged`);
+		assert.deepEqual(saved.experience.actions.map((a) => a.action), exp.actions.map((a) => a.action), `${def.id}: actions unchanged`);
+		assert.equal(saved.elements.length, screen.elements.length, `${def.id}: no element dropped`);
+	}
+});
+
+test("recipes only use registered modules, on the lane of their category", () => {
+	for (const { def, screen } of recipes) {
+		for (const phase of screen.experience.phases) {
+			for (const track of phase.tracks) {
+				const mod = modules.get(track.moduleId);
+				assert.ok(mod, `${def.id}: unknown module ${track.moduleId}`);
+				assert.equal(track.lane, LANE_BY_CATEGORY[mod.category], `${def.id}/${track.moduleId}: lane`);
+				for (const key of Object.keys(track.params)) {
+					assert.ok(mod.paramSchema.some((s) => s.name === key), `${def.id}/${track.moduleId}: param ${key} is in the schema, so the inspector can edit it`);
+				}
+				const phaseMs = phase.advance.kind === "time" && typeof phase.advance.durationMs === "number" ? phase.advance.durationMs : Infinity;
+				assert.ok(track.startTime < phaseMs, `${def.id}/${track.moduleId}: starts inside its phase`);
+			}
+		}
+	}
+});
+
+test("together the recipes cover every module, advance rule, action and widget", () => {
+	const usedModules = new Set();
+	const advances = new Set();
+	const actions = new Set();
+	const types = new Set();
+	for (const { screen } of recipes) {
+		for (const phase of screen.experience.phases) {
+			advances.add(phase.advance.kind);
+			if (phase.advance.durationMs === "respawn_delay") advances.add("respawn_delay");
+			for (const t of phase.tracks) usedModules.add(t.moduleId);
+		}
+		for (const a of screen.experience.actions) actions.add(a.action);
+		for (const e of screen.elements) types.add(e.type);
+	}
+	assert.deepEqual([...modules.keys()].filter((id) => !usedModules.has(id)), [], "modules not shown by any recipe");
+	for (const kind of ["time", "respawn_delay", "input", "signal", "data"]) assert.ok(advances.has(kind), `advance rule ${kind}`);
+	assert.deepEqual(DEATH_EXPERIENCE_ACTIONS.filter((a) => !actions.has(a)), [], "actions not shown by any recipe");
+	assert.deepEqual(WIDGETS.filter((w) => !types.has(w)), [], "widgets not shown by any recipe");
+	assert.ok(recipes.some(({ screen }) => screen.experience.phases.some((p) => p.world)), "a phase overrides the world");
+	assert.ok(recipes.some(({ screen }) => screen.experience.phases.some((p) => p.tracks.some((t) => !t.enabled))), "a track shows the on/off switch");
+});
+
+test("buttons, actions and input phases agree", () => {
+	for (const { def, screen } of recipes) {
+		const buttons = screen.elements.filter((e) => e.type === "action_button");
+		assert.deepEqual(screen.experience.actions.map((a) => a.action), buttons.map((b) => b.action), def.id);
+		assert.ok(buttons.some((b) => b.action === "respawn"), `${def.id}: can always respawn when the mode allows it`);
+		for (const p of screen.experience.phases) {
+			if (p.advance.kind === "input") assert.ok(buttons.some((b) => b.action === p.advance.action), `${def.id}: a button advances "${p.name}"`);
+			if (p.advance.kind === "signal") assert.ok(p.advance.timeoutMs > 0, `${def.id}: signal phase has a timeout`);
+		}
+	}
+});
+
+test("no invented data: stats come from tokens, not literals", () => {
+	const fake = /#\s?\d+\s*\/\s*\d+|\bROUND\s+\d|\bINCIDENT\s+\d|\bSECTOR\s+\d|\bZONE:\s*\d/i;
+	for (const { def, screen } of recipes) {
+		for (const e of screen.elements) assert.ok(!fake.test(e.content ?? ""), `${def.id}/${e.name}: "${e.content}"`);
+		for (const p of screen.experience.phases) {
+			for (const t of p.tracks) {
+				const merged = { ...modules.get(t.moduleId).defaultParams, ...t.params };
+				if (t.enabled) for (const v of Object.values(merged)) if (typeof v === "string") assert.ok(!fake.test(v), `${def.id}/${t.moduleId}: "${v}"`);
+			}
+		}
+		for (const e of screen.elements.filter((x) => x.type === "stats")) assert.match(e.content, /\{[a-z_]+\}/, `${def.id}/${e.name}: stat uses a token`);
+	}
+});
+
+test("recipes are see-through: the world stays visible behind the HUD", () => {
+	for (const { def, screen } of recipes) {
+		assert.equal(screen.environment?.inheritMapLandscape, true, def.id);
+		assert.notEqual(screen.background?.type, "image", def.id);
+		assert.ok((screen.background?.overlayOpacity ?? 1) <= 0.4, `${def.id}: overlay light enough to see the world`);
+		assert.notEqual(screen.background?.cubeEnvironment?.composition, "standalone", `${def.id}: cubes combine with the map`);
+	}
+});
+
+test("a picked recipe is fully editable and stays only a 'based on' label", () => {
+	const store = new DeathExperienceStore({ id: "m", name: "Modo", respawnDelay: 3, deathScreen: { enabled: true, title: "X", message: "", accentColor: "#ff0000", buttons: [] } });
+	store.applyTemplate("street_down");
+	assert.equal(store.basic.recipeId, "street_down");
+	const stamp = store.phases.find((p) => p.tracks.some((t) => t.moduleId === "hud_stamped_rank"));
+	const track = stamp.tracks.find((t) => t.moduleId === "hud_stamped_rank");
+	store.updateTrack(stamp.id, track.id, { params: { rankText: "K.O." } });
+	assert.equal(store.track(stamp.id, track.id).params.rankText, "K.O.");
+	store.updatePhase(stamp.id, { name: "Mi sello" });
+	store.setTexts({ title: "MI TÍTULO" });
+	assert.equal(store.experience.basic.title, "MI TÍTULO");
+	assert.equal(store.phase(stamp.id).name, "Mi sello");
+	store.removePhase(store.phases[0].id);
+	assert.equal(store.phases.length, 1);
+	store.undo();
+	assert.equal(store.phases.length, 2, "edits on a recipe are undoable");
+});
+
+test("no code branches on the recipe or template id", () => {
+	const files = [];
+	const walk = (dir) => {
+		for (const name of readdirSync(dir)) {
+			const p = join(dir, name);
+			if (statSync(p).isDirectory()) walk(p);
+			else if (p.endsWith(".ts")) files.push(p);
+		}
+	};
+	walk("src");
+	const branch = /\b(templateId|recipeId)\s*[!=]==?\s*["']|case\s+["'](?:street_down|fallen_champion|last_stand|viper_overdrive|blackout_protocol|holo_reconstruction|cinematic_defeat|viper_neon|minimal_competitive|glitch_terminal|dark_soul|holographic)["']/;
+	const offenders = files.filter((f) => !f.endsWith("DeathScreenTemplates.ts") && branch.test(readFileSync(f, "utf8")));
+	assert.deepEqual(offenders, []);
+});

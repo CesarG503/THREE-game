@@ -1,8 +1,35 @@
+/**
+ * Death recipes — the template gallery of the death studio.
+ *
+ * Every recipe is plain v3 data: HUD elements + phases with tracks + world +
+ * actions. Picking one copies that data into the mode and everything stays
+ * editable in the basic and pro editors. No code outside this file looks at
+ * `templateId` / `recipeId`: they are only a "based on" label.
+ *
+ * Together the recipes show the whole engine: every module, every advance
+ * rule, every action and every live widget (see tests/deathRecipes.test.mjs).
+ * HUD texts use tokens ({killer_name}, {game_mode}…), never invented stats.
+ */
+
 import type {
+	DeathScreenBackgroundConfig,
 	DeathScreenConfig,
 	DeathScreenElement,
 	DeathScreenTemplateId,
 } from "../../types/experienceMode.types";
+import {
+	DEATH_EXPERIENCE_VERSION,
+	normalizeDeathAction,
+	type DeathBasicStat,
+	type DeathExperience,
+	type DeathExperienceAction,
+	type DeathExperienceTone,
+	type DeathPhase,
+	type DeathPhaseAdvance,
+	type DeathTrack,
+	type DeathTrackLane,
+	type DeathWorldConfig,
+} from "../../types/deathExperience.types";
 
 export interface DeathScreenTemplateDefinition {
 	id: DeathScreenTemplateId;
@@ -17,64 +44,10 @@ export interface DeathScreenTemplateDefinition {
 
 export const DEATH_SCREEN_TEMPLATES: DeathScreenTemplateDefinition[] = [
 	{
-		id: "cinematic_defeat",
-		name: "Cinematic Defeat",
-		shortName: "CINEMATIC",
-		description: "Derrota dramática, jerarquía amplia y entrada pausada.",
-		thumbnail: "radial-gradient(ellipse at 50% 36%, #47321d 0%, #15151b 38%, #06080d 100%)",
-		accent: "#f1c978",
-		backgroundLabel: "Vigneta cinematográfica",
-	},
-	{
-		id: "viper_neon",
-		name: "VIPER Neon",
-		shortName: "VIPER / NEON",
-		description: "Cubos flotantes, cian y violeta con movimiento contenido.",
-		thumbnail: "radial-gradient(ellipse at 70% 20%, #48267a 0%, transparent 42%), linear-gradient(135deg, #071526, #071019 54%, #130b26)",
-		accent: "#55eaff",
-		backgroundLabel: "Cubos 3D VIPER",
-	},
-	{
-		id: "minimal_competitive",
-		name: "Minimal Competitive",
-		shortName: "COMPETITIVE",
-		description: "Lectura instantánea y transiciones rápidas para partidas intensas.",
-		thumbnail: "linear-gradient(115deg, #111821, #080c12 60%, #111d25)",
-		accent: "#d7f5ff",
-		backgroundLabel: "Negro táctico",
-	},
-	{
-		id: "glitch_terminal",
-		name: "Glitch Terminal",
-		shortName: "GLITCH / OS",
-		description: "Terminal de señal perdida con acentos digitales y pulsos breves.",
-		thumbnail: "repeating-linear-gradient(0deg, rgba(0,220,255,.12) 0 1px, transparent 1px 4px), linear-gradient(125deg, #07131b, #160b21 70%, #080a12)",
-		accent: "#ff4fc8",
-		backgroundLabel: "Terminal con scanlines",
-	},
-	{
-		id: "dark_soul",
-		name: "Dark Soul",
-		shortName: "DARK / SOUL",
-		description: "Composición monumental en rojo profundo y negro.",
-		thumbnail: "radial-gradient(ellipse at 50% 60%, #541b22 0%, #180c11 42%, #050609 100%)",
-		accent: "#e76e68",
-		backgroundLabel: "Vigneta carmesí",
-	},
-	{
-		id: "holographic",
-		name: "Holographic",
-		shortName: "HOLOGRAPHIC",
-		description: "Capas translúcidas en azul frío con fondo de cubos 3D.",
-		thumbnail: "radial-gradient(ellipse at 25% 15%, rgba(74,220,255,.55), transparent 43%), linear-gradient(135deg, #06152a, #0b2437 48%, #10102c)",
-		accent: "#7cecff",
-		backgroundLabel: "Holograma 3D",
-	},
-	{
 		id: "viper_overdrive",
 		name: "VIPER Overdrive",
 		shortName: "VIPER / OVERDRIVE",
-		description: "Arena de campeonato construida con gradas, vigas y bloques cúbicos a varias profundidades.",
+		description: "Impacto congelado, onda expansiva y órbita completa sobre el punto de caída, con puesto final y arena de cubos.",
 		thumbnail: "url('/assets/death-screens/viper-overdrive.png') center / cover",
 		accent: "#ff5a6e",
 		backgroundLabel: "Arena · caída del piloto",
@@ -84,7 +57,7 @@ export const DEATH_SCREEN_TEMPLATES: DeathScreenTemplateDefinition[] = [
 		id: "blackout_protocol",
 		name: "Blackout Protocol",
 		shortName: "BLACKOUT / PROTOCOL",
-		description: "Corredor táctico de cubos iluminados, con perspectiva marcada y formaciones suspendidas.",
+		description: "Espera la baja verificada por el servidor y luego deja mirar alrededor con cámara libre mientras reconecta.",
 		thumbnail: "url('/assets/death-screens/blackout-protocol.png') center / cover",
 		accent: "#55f0bb",
 		backgroundLabel: "Blackout · expediente orbital",
@@ -94,277 +67,140 @@ export const DEATH_SCREEN_TEMPLATES: DeathScreenTemplateDefinition[] = [
 		id: "holo_reconstruction",
 		name: "Holo Reconstruction",
 		shortName: "HOLO / REBOOT",
-		description: "Cúmulos orbitales de cubos en distintos planos, con profundidad y movimiento independiente.",
+		description: "El cuerpo se disuelve en vóxeles y pierde energía mientras órbitas de cubos reconstruyen al operador.",
 		thumbnail: "url('/assets/death-screens/holo-reconstruction.png') center / cover",
 		accent: "#72e6ff",
 		backgroundLabel: "Cámara cuántica · reconstrucción",
 		showcase: true,
 	},
+	{
+		id: "street_down",
+		name: "Street Down",
+		shortName: "STREET / DOWN",
+		description: "Urbano: el mundo se vuelve gris y lento, la cámara baja al suelo y una sola palabra sella la caída.",
+		thumbnail: "linear-gradient(160deg, #3a3a3a, #121212 55%, #2a0c0c)",
+		accent: "#e8e8e8",
+		backgroundLabel: "Mundo en gris",
+	},
+	{
+		id: "fallen_champion",
+		name: "Fallen Champion",
+		shortName: "FALLEN / CHAMPION",
+		description: "Héroes: tarjeta de quien te venció, repetición orbital, temporizador radial y cambiar de equipamiento.",
+		thumbnail: "linear-gradient(135deg, #2b1747, #11152e 55%, #3b2410)",
+		accent: "#ffb347",
+		backgroundLabel: "Mundo con viñeta cálida",
+	},
+	{
+		id: "last_stand",
+		name: "Last Stand",
+		shortName: "LAST / STAND",
+		description: "Supervivencia: grúa sobre tu caída, puesto final y espectar a quien te eliminó hasta que acabe la ronda.",
+		thumbnail: "linear-gradient(180deg, #1c2a1a, #0b0f0b 60%, #2a2311)",
+		accent: "#c6f35a",
+		backgroundLabel: "Mundo táctico",
+	},
+	{
+		id: "cinematic_defeat",
+		name: "Cinematic Defeat",
+		shortName: "CINEMATIC",
+		description: "Travelling a ras de suelo, caída lenta y arma que rueda; jerarquía amplia y entrada pausada.",
+		thumbnail: "radial-gradient(ellipse at 50% 36%, #47321d 0%, #15151b 38%, #06080d 100%)",
+		accent: "#f1c978",
+		backgroundLabel: "Viñeta cinematográfica",
+	},
+	{
+		id: "viper_neon",
+		name: "VIPER Neon",
+		shortName: "VIPER / NEON",
+		description: "Divertido: el personaje sale despedido entre vóxeles y confeti sonoro, con temporizador radial.",
+		thumbnail: "radial-gradient(ellipse at 70% 20%, #48267a 0%, transparent 42%), linear-gradient(135deg, #071526, #071019 54%, #130b26)",
+		accent: "#55eaff",
+		backgroundLabel: "Cubos 3D VIPER",
+	},
+	{
+		id: "minimal_competitive",
+		name: "Minimal Competitive",
+		shortName: "COMPETITIVE",
+		description: "Retícula del rival hasta confirmar la baja, registro de eliminación y lectura instantánea.",
+		thumbnail: "linear-gradient(115deg, #111821, #080c12 60%, #111d25)",
+		accent: "#d7f5ff",
+		backgroundLabel: "Negro táctico",
+	},
+	{
+		id: "glitch_terminal",
+		name: "Glitch Terminal",
+		shortName: "GLITCH / OS",
+		description: "Cámara desincronizada y fantasmas digitales hasta que el mapa envía una señal; terminal y botón de reportar.",
+		thumbnail: "repeating-linear-gradient(0deg, rgba(0,220,255,.12) 0 1px, transparent 1px 4px), linear-gradient(125deg, #07131b, #160b21 70%, #080a12)",
+		accent: "#ff4fc8",
+		backgroundLabel: "Terminal con scanlines",
+	},
+	{
+		id: "dark_soul",
+		name: "Dark Soul",
+		shortName: "DARK / SOUL",
+		description: "Terror: grúa lenta, el cuerpo se apaga y el mundo pierde el color; espera a que decidas volver.",
+		thumbnail: "radial-gradient(ellipse at 50% 60%, #541b22 0%, #180c11 42%, #050609 100%)",
+		accent: "#e76e68",
+		backgroundLabel: "Viñeta carmesí",
+	},
+	{
+		id: "holographic",
+		name: "Holographic",
+		shortName: "HOLOGRAPHIC",
+		description: "Visor holográfico y onda de escaneo sobre el mundo, con barra de progreso real.",
+		thumbnail: "radial-gradient(ellipse at 25% 15%, rgba(74,220,255,.55), transparent 43%), linear-gradient(135deg, #06152a, #0b2437 48%, #10102c)",
+		accent: "#7cecff",
+		backgroundLabel: "Holograma 3D",
+	},
 ];
 
-const showcaseOrder: DeathScreenTemplateId[] = ["viper_overdrive", "blackout_protocol", "holo_reconstruction"];
-DEATH_SCREEN_TEMPLATES.sort((a, b) => {
-	const aIndex = showcaseOrder.indexOf(a.id);
-	const bIndex = showcaseOrder.indexOf(b.id);
-	return (aIndex < 0 ? showcaseOrder.length : aIndex) - (bIndex < 0 ? showcaseOrder.length : bIndex);
-});
+// ---------------------------------------------------------------------------
+// Kit: small builders shared by every recipe (data helpers, no behaviour)
+// ---------------------------------------------------------------------------
 
-function createProfessionalShowcaseTemplate(
-	templateId: Extract<DeathScreenTemplateId, "viper_overdrive" | "blackout_protocol" | "holo_reconstruction">,
-	current?: Partial<DeathScreenConfig>,
-): DeathScreenConfig {
-	const definition = DEATH_SCREEN_TEMPLATES.find((template) => template.id === templateId)!;
-	const id = `${templateId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-	const isOverdrive = templateId === "viper_overdrive";
-	const isBlackout = templateId === "blackout_protocol";
-	const isHolo = templateId === "holo_reconstruction";
-	const screenTitle = isOverdrive ? "FIN DE TRANSMISIÓN" : isBlackout ? "ELIMINACIÓN CONFIRMADA" : "RECONSTRUCCIÓN INTERRUMPIDA";
-	const accent = definition.accent;
-	const secondary = isOverdrive ? "#a66cff" : isBlackout ? "#b5ff5c" : "#c99cff";
-	const make = (
-		suffix: string,
-		name: string,
-		type: DeathScreenElement["type"],
-		x: number,
-		y: number,
-		width: number,
-		height: number,
-		content: string,
-		style: DeathScreenElement["style"] = {},
-		animation: DeathScreenElement["animation"] = { type: "fade", duration: 460, delay: 80, easing: "easeOutCubic" },
-		options: Pick<DeathScreenElement, "action" | "isPrimary" | "conditions" | "fallbackContent" | "anchor"> = {},
-	): DeathScreenElement => ({
-		id: `${id}_${suffix}`,
-		name,
-		type,
-		x,
-		y,
-		width,
-		height,
-		zIndex: 12,
-		content,
-		style,
-		animation,
-		...options,
-	});
-	const badgeStyle: DeathScreenElement["style"] = {
-		backgroundColor: isBlackout ? "rgba(5, 17, 15, .82)" : "rgba(7, 15, 28, .72)",
-		borderColor: `${accent}88`,
-		borderWidth: 1,
-		borderStyle: "solid",
-		borderRadius: 999,
-		fontFamily: "'Rajdhani', sans-serif",
-		fontSize: 11,
-		fontWeight: 800,
-		color: accent,
-		textAlign: "center",
-		letterSpacing: 2.6,
-		padding: "7px 14px",
-		backdropBlur: 12,
-		boxShadow: `0 0 24px ${accent}22`,
-	};
-	const glassPanel: DeathScreenElement["style"] = {
-		backgroundColor: isBlackout ? "rgba(4, 16, 15, .76)" : "rgba(9, 18, 34, .56)",
-		borderColor: `${accent}55`,
-		borderWidth: 1,
-		borderStyle: "solid",
-		borderRadius: 10,
-		backdropBlur: 14,
-		boxShadow: `0 14px 45px rgba(0,0,0,.28), 0 0 28px ${accent}12`,
-		fontFamily: "'Rajdhani', sans-serif",
-		fontSize: 13,
-		fontWeight: 650,
-		color: "rgba(235,245,255,.88)",
-		textAlign: "center",
-		letterSpacing: 1,
-		padding: 12,
-	};
-	const buttonStyle: DeathScreenElement["style"] = {
-		backgroundColor: accent,
-		borderColor: `${accent}cc`,
-		borderWidth: 1,
-		borderStyle: "solid",
-		borderRadius: 6,
-		fontFamily: "'Rajdhani', sans-serif",
-		fontSize: 15,
-		fontWeight: 900,
-		color: isBlackout ? "#07100e" : "#06101c",
-		textAlign: "center",
-		letterSpacing: 1.6,
-		padding: "12px 16px",
-		boxShadow: `0 0 32px ${accent}44`,
-	};
-	const titleStyle: DeathScreenElement["style"] = {
-		fontFamily: "'Rajdhani', sans-serif", fontSize: 44, fontWeight: 950, color: "#f5fbff",
-		textAlign: "left", textTransform: "uppercase", letterSpacing: 3.6,
-		textShadow: `0 0 14px ${accent}88, 0 0 48px ${accent}33`,
-	};
-	const quietText: DeathScreenElement["style"] = {
-		fontFamily: "'Rajdhani', sans-serif", fontSize: 12, fontWeight: 700,
-		color: "rgba(224,238,250,.72)", textAlign: "left", letterSpacing: 1.3,
-	};
-	const action = (suffix: string, label: string, x: number, y: number, width: number): DeathScreenElement => make(
-		suffix, "Acción principal de reaparición", "action_button", x, y, width, 7, label,
-		buttonStyle, { type: "slide_up", duration: 500, delay: 760, easing: "easeOutCubic" }, { action: "respawn", isPrimary: true },
-	);
-	const spectate = make("spectate-action", "Acción de espectador", "action_button", 88, 91, 15, 7, "OBSERVAR",
-		{ ...buttonStyle, backgroundColor: "rgba(8,18,32,.76)", borderColor: `${secondary}99`, color: "#eaf7ff", fontSize: 12 },
-		{ type: "fade", duration: 400, delay: 850, easing: "easeOutCubic" }, { action: "spectate", isPrimary: false, conditions: { states: ["spectator"] } });
-	const commonElements: DeathScreenElement[] = isOverdrive ? [
-		make("brand", "Señal VIPER", "badge", 7, 8, 27, 5, "VIPER.IO  /  LAST STAND", badgeStyle, { type: "fade", duration: 420, delay: 50 }, { anchor: "top-left" }),
-		make("round-tag", "Marcador de ronda", "text", 93, 9, 24, 4, "RANKED · ROUND 07", { ...quietText, color: accent, textAlign: "right", fontSize: 10, letterSpacing: 2 }, { type: "fade", duration: 420, delay: 100 }, { anchor: "top-right" }),
-		make("title", "Mensaje de eliminación", "title", 9, 30, 68, 17, "FIN DE\nTRANSMISIÓN", { ...titleStyle, fontSize: 56, lineHeight: .88, letterSpacing: 2.6, whiteSpace: "pre-line" }, { type: "blur_in", duration: 900, delay: 140, easing: "easeOutCubic", intensity: .65 }, { anchor: "center-left" }),
-		make("subtitle", "Mensaje de ronda", "subtitle", 10, 46, 53, 5, "TU LEYENDA TERMINA AQUÍ. LA SIGUIENTE RONDA, NO.", quietText, { type: "fade", duration: 480, delay: 280 }, { anchor: "center-left" }),
-		make("hero-slash", "Cicatriz de impacto", "shape", 83, 45, 24, 68, "", { backgroundColor: `${accent}1c`, clipPath: "polygon(76% 0,100% 0,24% 100%,0 100%)", boxShadow: `0 0 55px ${accent}33`, opacity: .75 }, { type: "fade", duration: 500, delay: 100 }),
-		make("hero-line", "Línea de impacto", "shape", 77, 45, 1, 62, "", { backgroundColor: accent, boxShadow: `0 0 24px ${accent}cc`, opacity: .8, rotation: 18 }, { type: "slide_up", duration: 760, delay: 180 }),
-		make("killer-label", "Etiqueta de atacante", "text", 10, 57, 36, 4, "ELIMINADO POR", { ...quietText, color: accent, fontSize: 10, letterSpacing: 2.8 }, { type: "fade", duration: 400, delay: 340 }, { anchor: "center-left" }),
-		make("kill-report", "Informe del atacante", "killer_info", 28, 63, 48, 8, "{killer_name}  /  {killer_weapon}", { ...glassPanel, backgroundColor: "rgba(7,10,18,.78)", borderRadius: 2, textAlign: "left", fontSize: 16, letterSpacing: 1.3, padding: 14 }, { type: "slide_up", duration: 560, delay: 390 }, { fallbackContent: "ELIMINADO EN COMBATE", anchor: "center-left" }),
-		make("damage-label", "Daño infligido", "text", 10, 73, 18, 4, "DAÑO", { ...quietText, color: "#aab3c4", fontSize: 9, letterSpacing: 2.2 }, { type: "fade", duration: 400, delay: 440 }, { anchor: "center-left" }),
-		make("damage", "Valor de daño", "stats", 13, 79, 24, 8, "{damage_taken}", { ...titleStyle, fontSize: 29, color: "#fff", textAlign: "left", letterSpacing: 1 }, { type: "fade", duration: 500, delay: 490 }, { anchor: "center-left" }),
-		make("kills-label", "Eliminaciones", "text", 39, 73, 21, 4, "ELIMINACIONES", { ...quietText, color: "#aab3c4", fontSize: 9, letterSpacing: 2 }, { type: "fade", duration: 400, delay: 500 }, { anchor: "center-left" }),
-		make("kills", "Cuenta de eliminaciones", "stats", 42, 79, 20, 8, "{kill_count}", { ...titleStyle, fontSize: 29, color: accent, textAlign: "left", letterSpacing: 1 }, { type: "fade", duration: 500, delay: 550 }, { anchor: "center-left" }),
-		make("placement", "Posición final", "text", 65, 76, 20, 7, "#12 / 24", { ...titleStyle, fontSize: 22, color: secondary, textAlign: "left", letterSpacing: 1 }, { type: "pop", duration: 440, delay: 600 }, { anchor: "center-left" }),
-		make("lives", "Vidas disponibles", "remaining_lives", 89, 64, 19, 6, "{remaining_lives}  LIVES", { ...quietText, color: secondary, textAlign: "center", fontSize: 12, letterSpacing: 1.8 }, { type: "fade", duration: 380, delay: 530 }),
-		make("countdown", "Cuenta regresiva de reaparición", "respawn_countdown", 86, 75, 26, 10, "{countdown}", { ...titleStyle, color: accent, textAlign: "center", fontSize: 28, letterSpacing: 0, whiteSpace: "pre-line", textShadow: `0 0 22px ${accent}bb` }, { type: "pop", duration: 480, delay: 620 }, { conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] }, fallbackContent: "LISTO" }),
-		make("countdown-label", "Etiqueta de reaparición", "text", 88, 82, 22, 4, "SECONDS TO DROP", { ...quietText, color: "rgba(235,245,255,.65)", textAlign: "center", fontSize: 9, letterSpacing: 2 }, { type: "fade", duration: 360, delay: 680 }),
-		make("lives-rail", "Separador de telemetría", "shape", 76, 58, .5, 31, "", { backgroundColor: `${secondary}88`, boxShadow: `0 0 16px ${secondary}66` }, { type: "slide_up", duration: 580, delay: 300 }),
-		action("respawn-action", "VOLVER A LA ARENA", 87, 92, 24), spectate,
-	] : isBlackout ? [
-		make("terminal-frame", "Marco terminal", "shape", 3, 5, 94, 90, "", { backgroundColor: "rgba(2,9,9,.56)", borderColor: `${accent}66`, borderWidth: 1, borderStyle: "solid", borderRadius: 0, boxShadow: `inset 0 0 80px rgba(0,0,0,.65), 0 0 28px ${accent}12` }, { type: "fade", duration: 350, delay: 0 }),
-		make("scanlines", "Scanlines tácticas", "effect_overlay", 50, 50, 100, 100, "scanlines", { opacity: 0.13 }, { type: "fade", duration: 300, delay: 0 }),
-		make("rail", "Canal de alerta", "shape", 6, 10, .6, 79, "", { backgroundColor: accent, boxShadow: `0 0 18px ${accent}`, opacity: .75 }, { type: "fade", duration: 400, delay: 50 }),
-		make("terminal-id", "Identificador de terminal", "text", 11, 10, 45, 4, "BLACKBOX / INCIDENT 077 / LIVE", { ...quietText, color: accent, fontFamily: "'Courier New', monospace", fontSize: 11, letterSpacing: 2 }, { type: "fade", duration: 350, delay: 50 }, { anchor: "center-left" }),
-		make("signal", "Estado de señal", "badge", 88, 10, 19, 5, "SIGNAL LOST", { ...badgeStyle, borderRadius: 0, fontFamily: "'Courier New', monospace", fontSize: 10, letterSpacing: 1.4, color: secondary, borderColor: `${secondary}88` }, { type: "fade", duration: 350, delay: 100 }),
-		make("title", "Estado del operador", "title", 8, 29, 40, 20, "KIA", { ...titleStyle, fontFamily: "'Courier New', monospace", fontSize: 88, color: accent, textAlign: "left", letterSpacing: -5, textShadow: `0 0 12px ${accent}88` }, { type: "slide_left", duration: 480, delay: 120 }, { anchor: "center-left" }),
-		make("subtitle", "Código de estado", "subtitle", 10, 42, 42, 5, "OPERATOR DOWN  //  RECOVERY REQUIRED", { ...quietText, fontFamily: "'Courier New', monospace", color: secondary, fontSize: 10, letterSpacing: 1.3 }, { type: "fade", duration: 400, delay: 180 }, { anchor: "center-left" }),
-		make("incident", "Código de incidente", "text", 10, 52, 40, 4, "CAUSE: HOSTILE FIRE  /  ZONE: 03-A", { ...quietText, fontFamily: "'Courier New', monospace", fontSize: 9, color: "rgba(215,230,221,.58)" }, { type: "fade", duration: 350, delay: 250 }, { anchor: "center-left" }),
-		make("threat-panel", "Panel de amenaza", "shape", 69, 33, 39, 25, "", { backgroundColor: "rgba(8,24,20,.78)", borderColor: `${accent}55`, borderWidth: 1, borderStyle: "solid", borderRadius: 0, boxShadow: `inset 4px 0 ${accent}55` }, { type: "fade", duration: 350, delay: 120 }),
-		make("threat-label", "Etiqueta de amenaza", "text", 72, 25, 27, 4, "THREAT SOURCE", { ...quietText, fontFamily: "'Courier New', monospace", color: accent, fontSize: 10, letterSpacing: 2 }, { type: "fade", duration: 300, delay: 180 }, { anchor: "center-left" }),
-		make("kill-report", "Registro del atacante", "killer_info", 71, 35, 35, 7, "{killer_name}", { ...quietText, fontFamily: "'Courier New', monospace", color: "#eafff5", fontSize: 17, fontWeight: 800 }, { type: "slide_up", duration: 420, delay: 260 }, { fallbackContent: "UNKNOWN HOSTILE", anchor: "center-left" }),
-		make("weapon", "Arma del atacante", "text", 72, 43, 32, 5, "WEAPON  /  {killer_weapon}", { ...quietText, fontFamily: "'Courier New', monospace", color: secondary, fontSize: 10 }, { type: "fade", duration: 350, delay: 320 }, { anchor: "center-left" }),
-		make("time-card", "Tiempo de supervivencia", "shape", 20, 66, 24, 14, "", { backgroundColor: "rgba(4,18,15,.82)", borderColor: `${accent}44`, borderWidth: 1, borderStyle: "solid", borderRadius: 0 }, { type: "fade", duration: 300, delay: 300 }),
-		make("time-label", "Etiqueta tiempo", "text", 20, 62, 20, 3, "UPTIME", { ...quietText, fontFamily: "'Courier New', monospace", color: accent, fontSize: 9, textAlign: "center", letterSpacing: 2 }, { type: "fade", duration: 300, delay: 350 }),
-		make("time", "Tiempo", "stats", 20, 69, 20, 7, "{time_alive}", { ...titleStyle, fontFamily: "'Courier New', monospace", color: "#eafff5", textAlign: "center", fontSize: 22, letterSpacing: 0 }, { type: "pop", duration: 420, delay: 380 }),
-		make("distance-card", "Distancia de combate", "shape", 50, 66, 24, 14, "", { backgroundColor: "rgba(4,18,15,.82)", borderColor: `${secondary}44`, borderWidth: 1, borderStyle: "solid", borderRadius: 0 }, { type: "fade", duration: 300, delay: 360 }),
-		make("distance-label", "Etiqueta distancia", "text", 50, 62, 20, 3, "RANGE", { ...quietText, fontFamily: "'Courier New', monospace", color: secondary, fontSize: 9, textAlign: "center", letterSpacing: 2 }, { type: "fade", duration: 300, delay: 410 }),
-		make("distance", "Distancia", "stats", 50, 69, 20, 7, "{distance}", { ...titleStyle, fontFamily: "'Courier New', monospace", color: "#eafff5", textAlign: "center", fontSize: 22, letterSpacing: 0 }, { type: "pop", duration: 420, delay: 440 }),
-		make("hit-card", "Precisión del impacto", "shape", 80, 66, 24, 14, "", { backgroundColor: "rgba(4,18,15,.82)", borderColor: `${accent}44`, borderWidth: 1, borderStyle: "solid", borderRadius: 0 }, { type: "fade", duration: 300, delay: 420 }),
-		make("hit-label", "Etiqueta de impacto", "text", 80, 62, 20, 3, "HEADSHOT", { ...quietText, fontFamily: "'Courier New', monospace", color: accent, fontSize: 9, textAlign: "center", letterSpacing: 2 }, { type: "fade", duration: 300, delay: 470 }),
-		make("hit", "Impacto crítico", "stats", 80, 69, 20, 7, "{headshot}", { ...titleStyle, fontFamily: "'Courier New', monospace", color: "#eafff5", textAlign: "center", fontSize: 18, letterSpacing: 0 }, { type: "pop", duration: 420, delay: 500 }),
-		make("lives", "Reservas restantes", "remaining_lives", 20, 83, 25, 5, "RESERVE  //  {remaining_lives}", { ...quietText, fontFamily: "'Courier New', monospace", color: secondary, fontSize: 10 }, { type: "fade", duration: 360, delay: 540 }, { anchor: "center-left" }),
-		make("countdown", "Reingreso en", "respawn_countdown", 62, 83, 26, 6, "RECONNECT IN {countdown}", { ...quietText, fontFamily: "'Courier New', monospace", color: accent, textAlign: "right", fontSize: 12, letterSpacing: 1.5 }, { type: "pop", duration: 420, delay: 580 }, { conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] }, anchor: "center-right" }),
-		make("progress", "Progreso de reconexión", "progress_bar", 50, 89, 76, 1.4, "", { backgroundColor: "rgba(85,240,187,.08)", borderColor: `${accent}66`, borderWidth: 1, borderStyle: "solid", borderRadius: 0, color: accent, boxShadow: `0 0 14px ${accent}44` }, { type: "scale_up", duration: 700, delay: 650 }),
-		action("respawn-action", "RETRY CONNECTION", 85, 95, 24), spectate,
-	] : [
-		make("holo-ring-outer", "Anillo de reconstrucción exterior", "shape", 50, 56, 37, 37, "", { shapeType: "circle", backgroundColor: "rgba(45,203,255,.035)", borderColor: `${accent}55`, borderWidth: 1, borderStyle: "solid", boxShadow: `0 0 34px ${accent}22, inset 0 0 30px ${accent}12` }, { type: "rotate_in", duration: 1000, delay: 100 }),
-		make("holo-ring-inner", "Anillo de reconstrucción interior", "shape", 50, 56, 27, 27, "", { shapeType: "circle", backgroundColor: "transparent", borderColor: `${secondary}66`, borderWidth: 1, borderStyle: "dashed", boxShadow: `0 0 24px ${secondary}22` }, { type: "rotate_in", duration: 1300, delay: 200 }),
-		make("holo-axis", "Eje de reconstrucción", "shape", 50, 56, .4, 37, "", { backgroundColor: `${accent}55`, boxShadow: `0 0 18px ${accent}88` }, { type: "fade", duration: 600, delay: 200 }),
-		make("holo-cross", "Eje holográfico horizontal", "shape", 50, 56, 37, .4, "", { backgroundColor: `${accent}55`, boxShadow: `0 0 18px ${accent}88` }, { type: "fade", duration: 600, delay: 240 }),
-		make("brand", "Firma cuántica", "badge", 50, 9, 32, 5, "VIPER QUANTUM  /  REBOOT", { ...badgeStyle, color: accent, borderColor: `${accent}88` }, { type: "fade", duration: 440, delay: 50 }),
-		make("title", "Estado de reconstrucción", "title", 50, 23, 76, 12, "RECONSTRUCCIÓN\nINTERRUMPIDA", { ...titleStyle, textAlign: "center", fontSize: 38, lineHeight: .94, letterSpacing: 2.4, whiteSpace: "pre-line", textShadow: `0 0 20px ${accent}88, 0 0 48px ${accent}33` }, { type: "blur_in", duration: 680, delay: 120 }),
-		make("subtitle", "Estado de la firma de combate", "subtitle", 50, 33, 60, 4, "TU FIRMA SIGUE ACTIVA EN LA ARENA", { ...quietText, textAlign: "center", color: "rgba(205,236,255,.78)", letterSpacing: 2 }, { type: "fade", duration: 460, delay: 230 }),
-		make("score-panel", "Panel de puntuación", "shape", 17, 56, 22, 22, "", { backgroundColor: "rgba(9,25,45,.62)", borderColor: `${accent}55`, borderWidth: 1, borderStyle: "solid", borderRadius: 4, backdropBlur: 12, boxShadow: `0 0 26px ${accent}18` }, { type: "fade", duration: 380, delay: 260 }),
-		make("score-label", "Etiqueta de puntuación", "text", 17, 49, 20, 4, "COMBAT DATA", { ...quietText, textAlign: "center", color: accent, fontSize: 9, letterSpacing: 2.2 }, { type: "fade", duration: 360, delay: 300 }),
-		make("score", "Puntuación", "stats", 17, 55, 20, 7, "{score}", { ...titleStyle, textAlign: "center", color: "#eafaff", fontSize: 24, letterSpacing: 0 }, { type: "pop", duration: 420, delay: 340 }),
-		make("xp", "Experiencia ganada", "text", 17, 63, 20, 4, "XP  +{xp_gained}", { ...quietText, textAlign: "center", color: secondary, fontSize: 11, letterSpacing: 1.5 }, { type: "fade", duration: 400, delay: 400 }),
-		make("kill-report", "Origen del daño", "killer_info", 83, 56, 22, 22, "{killer_name}\n{killer_weapon}", { ...quietText, textAlign: "center", fontSize: 11, color: "#f1fbff", backgroundColor: "rgba(9,25,45,.62)", borderColor: `${secondary}55`, borderWidth: 1, borderStyle: "solid", borderRadius: 4, padding: 12, backdropBlur: 12, whiteSpace: "pre-line" }, { type: "slide_up", duration: 480, delay: 340 }, { fallbackContent: "SEÑAL DESCONOCIDA" }),
-		make("source-label", "Etiqueta de origen", "text", 83, 49, 20, 4, "SOURCE TRACE", { ...quietText, textAlign: "center", color: secondary, fontSize: 9, letterSpacing: 2.2 }, { type: "fade", duration: 360, delay: 300 }),
-		make("core-countdown", "Cuenta de reconstrucción", "respawn_countdown", 50, 55, 28, 8, "{countdown}", { ...titleStyle, textAlign: "center", color: accent, fontSize: 34, letterSpacing: 0, textShadow: `0 0 18px ${accent}bb, 0 0 40px ${accent}55` }, { type: "pop", duration: 520, delay: 420 }, { conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] } }),
-		make("core-label", "Etiqueta de reconstrucción", "text", 50, 63, 22, 4, "SYNC IN PROGRESS", { ...quietText, textAlign: "center", color: "rgba(214,245,255,.66)", fontSize: 9, letterSpacing: 2 }, { type: "fade", duration: 360, delay: 500 }),
-		make("progress", "Barra de reconstrucción", "progress_bar", 50, 68, 22, 1.4, "", { backgroundColor: "rgba(114,230,255,.1)", borderColor: `${accent}77`, borderWidth: 1, borderStyle: "solid", borderRadius: 999, color: accent, boxShadow: `0 0 16px ${accent}66` }, { type: "scale_up", duration: 720, delay: 540 }),
-		make("lives", "Reservas holográficas", "remaining_lives", 50, 77, 30, 5, "RESERVA  /  {remaining_lives} VIDAS", { ...quietText, textAlign: "center", color: secondary, fontSize: 11, letterSpacing: 2 }, { type: "fade", duration: 400, delay: 580 }),
-		make("holo-shard-left", "Fragmento holográfico izquierdo", "shape", 8, 55, 6, 12, "", { shapeType: "triangle", backgroundColor: `${accent}22`, borderColor: `${accent}88`, borderWidth: 1, borderStyle: "solid", rotation: -20, boxShadow: `0 0 24px ${accent}33` }, { type: "rotate_in", duration: 900, delay: 250 }),
-		make("holo-shard-right", "Fragmento holográfico derecho", "shape", 92, 55, 6, 12, "", { shapeType: "triangle", backgroundColor: `${secondary}22`, borderColor: `${secondary}88`, borderWidth: 1, borderStyle: "solid", rotation: 160, boxShadow: `0 0 24px ${secondary}33` }, { type: "rotate_in", duration: 900, delay: 350 }),
-		make("holo-footer", "Estado de enlace", "text", 50, 87, 44, 4, "QUANTUM LINK  /  STABLE · SECTOR 03", { ...quietText, textAlign: "center", color: "rgba(205,236,255,.48)", fontSize: 9, letterSpacing: 1.8 }, { type: "fade", duration: 400, delay: 620 }),
-		action("respawn-action", "REINICIAR OPERADOR", 50, 94, 28), spectate,
-	];
-	const background = {
-		type: isBlackout ? "gradient" as const : "viper_cubes" as const,
-		color: isBlackout ? "#050a0a" : "#050812",
-		gradient: isBlackout ? "linear-gradient(135deg, #07110f, #090d14 64%, #17101e)" : definition.thumbnail,
-		imageUrl: isOverdrive
-			? "/assets/death-screens/viper-overdrive.png"
-			: isBlackout
-				? "/assets/death-screens/blackout-protocol.png"
-				: "/assets/death-screens/holo-reconstruction.png",
-		imageFit: "cover" as const,
-		imagePosition: "center",
-		overlayColor: "rgba(2, 5, 11, .72)",
-		overlayOpacity: isBlackout ? 0.24 : isOverdrive ? 0.18 : 0.12,
-		pattern: isBlackout ? "scanlines" as const : "none" as const,
-		backdropBlur: 0,
-		cubeEnvironment: {
-			composition: "standalone" as const,
-			backgroundColor: isBlackout ? "#07100e" : isOverdrive ? "#100b16" : "#06121c",
-			camera: { position: isBlackout ? [0, 0.7, 9] as [number, number, number] : isHolo ? [0, 0.4, 10] as [number, number, number] : [0, 1.5, 11] as [number, number, number], target: isBlackout ? [0, 0, -7] as [number, number, number] : [0, 0, -4] as [number, number, number], fov: isBlackout ? 58 : 50 },
-			lighting: isBlackout
-				? { ambient: 0.34, key: "#7effc2", keyIntensity: 2.6, rim: "#c8ff4b", rimIntensity: 3.8 }
-				: isHolo
-					? { ambient: 0.78, key: "#72e6ff", keyIntensity: 4.2, rim: "#a866ff", rimIntensity: 4.6 }
-					: { ambient: 0.55, key: "#ff5a6e", keyIntensity: 4, rim: "#8b58ff", rimIntensity: 4.2 },
-			density: isBlackout ? 0.82 : isHolo ? 0.95 : 1.08,
-			cubeSize: isBlackout ? 0.34 : isHolo ? 0.28 : 0.42,
-			depth: isBlackout ? 58 : isHolo ? 48 : 42,
-			layers: isOverdrive ? [
-				{ id: `${id}_arena`, name: "Arena de campeonato", layout: "arena" as const, position: [0, 0, -3] as [number, number, number], rotation: [0, 0, 0] as [number, number, number], scale: [1, 1, 1] as [number, number, number], count: 180, spacing: 0.9, color: "#302832", secondaryColor: accent, emissive: "#200a17", metalness: 0.82, roughness: 0.22, animation: "none" as const },
-				{ id: `${id}_near_cubes`, name: "Bloques de primer plano", layout: "cluster" as const, position: [0, 0, 1] as [number, number, number], rotation: [0, 0, 0] as [number, number, number], scale: [1, 1, 1] as [number, number, number], count: 42, spacing: 1.2, color: "#4a2c38", secondaryColor: secondary, emissive: "#240913", metalness: 0.72, roughness: 0.24, animation: "float" as const, animationSpeed: 0.28 },
-			] : isBlackout ? [
-				{ id: `${id}_corridor`, name: "Corredor de contención", layout: "corridor" as const, position: [0, 0, 0] as [number, number, number], rotation: [0, 0, 0] as [number, number, number], scale: [1, 1, 1] as [number, number, number], count: 190, spacing: 0.88, color: "#1b2824", secondaryColor: "#97ff68", emissive: "#071810", metalness: 0.88, roughness: 0.36, animation: "none" as const },
-				{ id: `${id}_debris`, name: "Cubos suspendidos", layout: "cluster" as const, position: [0, 0, -4] as [number, number, number], rotation: [0, 0, 0] as [number, number, number], scale: [1, 1, 1] as [number, number, number], count: 36, spacing: 1.3, color: "#27342c", secondaryColor: "#c8ff4b", emissive: "#102010", metalness: 0.74, roughness: 0.3, animation: "float" as const, animationSpeed: 0.12 },
-			] : [
-				{ id: `${id}_orbit_a`, name: "Órbita cercana", layout: "orbit" as const, position: [0, 0, -1] as [number, number, number], rotation: [0.15, 0, 0.2] as [number, number, number], scale: [1, 1, 1] as [number, number, number], count: 72, spacing: 0.82, color: "#164355", secondaryColor: accent, emissive: "#092331", metalness: 0.38, roughness: 0.18, animation: "orbit" as const, animationSpeed: 0.18 },
-				{ id: `${id}_orbit_b`, name: "Órbita exterior", layout: "orbit" as const, position: [0, 0, -5] as [number, number, number], rotation: [0.7, 0.4, -0.35] as [number, number, number], scale: [1.3, 1.3, 1.3] as [number, number, number], count: 54, spacing: 1.1, color: "#273b64", secondaryColor: "#c99cff", emissive: "#111536", metalness: 0.4, roughness: 0.16, animation: "orbit" as const, animationSpeed: 0.11 },
-				{ id: `${id}_deep_cluster`, name: "Cúmulo distante", layout: "cluster" as const, position: [0, 0, -12] as [number, number, number], rotation: [0, 0, 0] as [number, number, number], scale: [1.6, 1.6, 1.6] as [number, number, number], count: 90, spacing: 1.5, color: "#163246", secondaryColor: "#55dfff", emissive: "#082032", metalness: 0.3, roughness: 0.22, animation: "pulse" as const, animationSpeed: 0.32 },
-			],
-		},
-	};
-	const secondaryActions = [
-		{ id: `${id}_respawn`, label: isOverdrive ? "VOLVER A LA ARENA" : "REINTENTAR", action: "respawn" as const, isPrimary: true },
-		{ id: `${id}_spectate`, label: "OBSERVAR", action: "spectate" as const, isPrimary: false },
-	];
-	return {
-		...(current || {} as DeathScreenConfig),
-		version: 2,
-		templateId,
-		enabled: current?.enabled !== false,
-		title: screenTitle,
-		message: isBlackout ? "Operador desconectado. Protocolo de recuperación iniciado." : "La arena te espera. Reconfigura tu estrategia y vuelve al combate.",
-		subtitle: definition.name,
-		backgroundColor: "#050812",
-		accentColor: accent,
-		backgroundImage: undefined,
-		background,
-		screenBlur: 0,
-		buttons: secondaryActions,
-		transitions: { duration: 0.55, fadeIn: true, blur: 7, slowMotion: isOverdrive, freezeDuration: isOverdrive ? 0.3 : 0 },
-		accessibility: current?.accessibility || { reduceMotion: false, highContrast: false, ariaLive: "polite" },
-		animations: { enabled: true, preset: isBlackout ? "arcade" : "cinematic", stagger: 72, duration: isOverdrive ? 920 : 620, easing: "easeOutCubic", exitAnimation: "fade" },
-		elements: commonElements,
-	};
+type ElementOptions = Pick<DeathScreenElement, "action" | "isPrimary" | "conditions" | "fallbackContent" | "anchor">;
+type Anim = DeathScreenElement["animation"];
+
+interface RecipeKit {
+	id: string;
+	accent: string;
+	make(suffix: string, name: string, type: DeathScreenElement["type"], x: number, y: number, width: number, height: number, content: string, style?: DeathScreenElement["style"], animation?: Anim, options?: ElementOptions): DeathScreenElement;
+	track(moduleId: string, lane: DeathTrackLane, name: string, startTime: number, duration: number, params?: Record<string, unknown>, enabled?: boolean): DeathTrack;
+	phase(id: string, name: string, advance: DeathPhaseAdvance, tracks: DeathTrack[], world?: Partial<DeathWorldConfig>): DeathPhase;
 }
 
-export function createDeathScreenTemplate(
-	templateId: DeathScreenTemplateId,
-	current?: Partial<DeathScreenConfig>,
-): DeathScreenConfig {
-	if (templateId === "viper_overdrive" || templateId === "blackout_protocol" || templateId === "holo_reconstruction") {
-		return createProfessionalShowcaseTemplate(templateId, current);
-	}
-	const definition = DEATH_SCREEN_TEMPLATES.find((template) => template.id === templateId) || DEATH_SCREEN_TEMPLATES[0]!;
-	const accent = definition.accent;
+/** What a recipe defines. Everything else (version, ids, actions, legacy mirrors) is derived. */
+interface RecipeOutput {
+	title: string;
+	message: string;
+	tone: DeathExperienceTone;
+	background: DeathScreenBackgroundConfig;
+	backgroundColor?: string;
+	elements: DeathScreenElement[];
+	phases: DeathPhase[];
+	world: DeathWorldConfig;
+	stats?: DeathBasicStat[];
+	animations?: DeathScreenConfig["animations"];
+	transitionSeconds?: number;
+}
+
+const TONE_ANIMATION: Record<DeathExperienceTone, NonNullable<DeathScreenConfig["animations"]>["preset"]> = {
+	neutral: "subtle",
+	dramatic: "cinematic",
+	playful: "arcade",
+	tactical: "tactical",
+	horror: "dramatic",
+};
+
+function createKit(templateId: DeathScreenTemplateId, accent: string): RecipeKit {
 	const id = `${templateId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-	const make = (
-		suffix: string,
-		name: string,
-		type: DeathScreenElement["type"],
-		x: number,
-		y: number,
-		width: number,
-		height: number,
-		content: string,
-		style: DeathScreenElement["style"],
-		animation?: DeathScreenElement["animation"],
-	): DeathScreenElement => ({
+	let trackCount = 0;
+	return {
+		id,
+		accent,
+		make: (suffix, name, type, x, y, width, height, content, style = {}, animation = { type: "fade", duration: 460, delay: 80, easing: "easeOutCubic" }, options = {}) => ({
 			id: `${id}_${suffix}`,
 			name,
 			type,
@@ -375,129 +211,606 @@ export function createDeathScreenTemplate(
 			zIndex: 12,
 			content,
 			style,
-			action: type === "action_button" ? "respawn" : undefined,
-			isPrimary: type === "action_button",
 			animation,
-		});
+			...options,
+		}),
+		track: (moduleId, lane, name, startTime, duration, params = {}, enabled = true) => ({
+			id: `t${++trackCount}_${moduleId}`.slice(0, 48),
+			name,
+			moduleId,
+			lane,
+			enabled,
+			startTime,
+			duration,
+			params,
+			keyframes: [],
+		}),
+		phase: (phaseId, name, advance, tracks, world) => ({ id: phaseId, name, advance, tracks, ...(world ? { world } : {}) }),
+	};
+}
 
-	const isNeon = templateId === "viper_neon";
-	const isHolographic = templateId === "holographic";
-	const isTerminal = templateId === "glitch_terminal";
-	const isMinimal = templateId === "minimal_competitive";
-	const isDark = templateId === "dark_soul";
-	const background = isNeon || isHolographic
-		? {
-				type: "viper_cubes" as const,
-				color: "#050812",
-				gradient: definition.thumbnail,
-				overlayColor: isHolographic ? "rgba(3, 12, 28, 0.42)" : "rgba(3, 8, 18, 0.52)",
-				overlayOpacity: isHolographic ? 0.52 : 0.58,
-				backdropBlur: 0,
-				cubePrimaryColor: isHolographic ? "#73e8ff" : "#16d9ff",
-				cubeSecondaryColor: isHolographic ? "#bd8cff" : "#a34dff",
-				cubeIntensity: isHolographic ? 0.52 : 0.66,
-				cubeSpeed: isHolographic ? 0.45 : 0.62,
-				cubeScale: isHolographic ? 1.05 : 1,
-			}
-		: {
-				type: "gradient" as const,
-				color: "#080a0f",
-				gradient: definition.thumbnail,
-				overlayColor: isDark ? "rgba(9, 2, 5, 0.5)" : "rgba(3, 6, 11, 0.42)",
-				overlayOpacity: 0.55,
-				pattern: isTerminal ? "scanlines" as const : isMinimal ? "none" as const : "vignette" as const,
-				vignette: isMinimal ? 28 : 68,
-				backdropBlur: 0,
-			};
+/** Shared look for the simple recipes: one place for fonts and button styling. */
+function buttonStyle(accent: string, primary: boolean, extra: DeathScreenElement["style"] = {}): DeathScreenElement["style"] {
+	return {
+		fontFamily: "'Rajdhani', sans-serif",
+		fontSize: primary ? 14 : 12,
+		fontWeight: 800,
+		color: primary ? "#06101c" : "#eef6ff",
+		textAlign: "center",
+		letterSpacing: 1.4,
+		backgroundColor: primary ? accent : "rgba(8,12,20,.72)",
+		borderColor: primary ? `${accent}cc` : `${accent}66`,
+		borderStyle: "solid",
+		borderWidth: 1,
+		borderRadius: 4,
+		boxShadow: primary ? `0 0 24px ${accent}44` : "none",
+		...extra,
+	};
+}
 
-	const title = isNeon ? "SEÑAL PERDIDA"
-		: isMinimal ? "ELIMINADO"
-			: isTerminal ? "CONEXIÓN TERMINADA"
-				: isDark ? "HAS PERECIDO"
-					: isHolographic ? "OPERADOR FUERA DE LÍNEA"
-						: "HAS CAÍDO EN COMBATE";
-	const animation = isMinimal ? "fade" : isDark ? "blur_in" : isTerminal ? "slide_left" : isNeon ? "scale_up" : "fade";
-	const duration = isMinimal ? 260 : isDark ? 1050 : isTerminal ? 340 : isNeon ? 520 : 780;
-	const textColor = isMinimal ? "#f5f8fb" : isDark ? "#f0dedb" : "#f5f8ff";
-	const fontFamily = isDark || templateId === "cinematic_defeat" ? "'Rajdhani', sans-serif" : "'Rajdhani', sans-serif";
-	const panelStyle = isHolographic
-		? { backgroundColor: "rgba(74, 204, 255, 0.1)", borderColor: "rgba(112, 227, 255, 0.5)", borderWidth: 1, borderStyle: "solid" as const, borderRadius: 4, backdropBlur: 10 }
-		: isMinimal
-			? { backgroundColor: "rgba(8, 13, 18, 0.68)", borderColor: "rgba(255,255,255,0.15)", borderWidth: 1, borderStyle: "solid" as const, borderRadius: 3 }
-			: { backgroundColor: "rgba(7, 10, 16, 0.58)", borderColor: `${accent}66`, borderWidth: 1, borderStyle: "solid" as const, borderRadius: 3 };
+/** See-through world backdrop: the death camera, slow motion and grey stay visible behind the HUD. */
+function worldBackdrop(overlayColor: string, overlayOpacity: number, extra: DeathScreenBackgroundConfig = {}): DeathScreenBackgroundConfig {
+	return { type: "gradient", color: "#05070c", overlayColor, overlayOpacity, backdropBlur: 0, ...extra };
+}
 
-	const elements: DeathScreenElement[] = [
-		make("eyebrow", "Estado de la partida", "badge", 50, 32, 24, 4, isTerminal ? "// SIGNAL_LOST" : isNeon ? "VIPER.IO  /  ELIMINADO" : isDark ? "FIN DE LA PARTIDA" : "ESTADO  /  ELIMINADO", {
-			...panelStyle,
-			fontFamily,
-			fontSize: isMinimal ? 11 : 12,
-			fontWeight: 700,
-			color: accent,
-			textAlign: "center",
-			letterSpacing: isTerminal ? 2 : 3,
-			padding: 8,
-		}, { type: "fade", duration: Math.max(220, duration - 180), delay: 20, easing: "easeOutCubic" }),
-		make("title", "Título principal", "title", 50, 43, isMinimal ? 62 : 76, isMinimal ? 10 : 13, title, {
-			fontFamily,
-			fontSize: isMinimal ? 38 : isDark ? 42 : 36,
-			fontWeight: 900,
-			color: textColor,
-			textAlign: "center",
-			textTransform: "uppercase",
-			letterSpacing: isMinimal ? 3 : isTerminal ? 2 : 5,
-			textShadow: isTerminal ? `2px 0 ${accent}, -2px 0 #4cecff` : `0 0 22px ${accent}77`,
-		}, { type: animation as NonNullable<DeathScreenElement["animation"]>["type"], duration, delay: 120, easing: isDark ? "easeOutCubic" : "easeOutBack", intensity: 0.75 }),
-		make("divider", "Línea de acento", "divider", 50, 53, isMinimal ? 22 : 35, 1, "", {
-			gradient: `linear-gradient(90deg, transparent, ${accent}, transparent)`,
-		}, { type: "fade", duration: 360, delay: 220, easing: "easeOutCubic" }),
-		make("context", "Causa de muerte", "text", 50, 59, 54, 6, isMinimal ? "{cause} · POR {killer_name}" : "{cause}  /  {details}", {
-			fontFamily,
-			fontSize: isMinimal ? 13 : 15,
-			fontWeight: 600,
-			color: isDark ? "#c8a8a5" : "rgba(228, 239, 248, 0.84)",
-			textAlign: "center",
-			letterSpacing: 1,
-		}, { type: "fade", duration: 440, delay: 320, easing: "easeOutCubic" }),
-		make("respawn", "Botón de reaparecer", "action_button", 50, 73, 27, 7, isMinimal ? "REAPARECER" : "VOLVER A LA PARTIDA", {
-			fontFamily,
-			fontSize: 14,
-			fontWeight: 800,
-			color: "#ffffff",
-			textAlign: "center",
-			letterSpacing: 1,
-			backgroundColor: accent,
-			borderColor: `${accent}cc`,
-			borderStyle: "solid",
-			borderWidth: 1,
-			borderRadius: 3,
-			boxShadow: `0 0 24px ${accent}44`,
-		}, { type: "slide_up", duration: 430, delay: 440, easing: "easeOutCubic" }),
+// ---------------------------------------------------------------------------
+// Recipes
+// ---------------------------------------------------------------------------
+
+type Recipe = (k: RecipeKit, def: DeathScreenTemplateDefinition) => RecipeOutput;
+
+const quiet = (extra: DeathScreenElement["style"] = {}): DeathScreenElement["style"] => ({
+	fontFamily: "'Rajdhani', sans-serif", fontSize: 12, fontWeight: 700,
+	color: "rgba(224,238,250,.72)", textAlign: "left", letterSpacing: 1.3, ...extra,
+});
+
+const bigTitle = (accent: string, extra: DeathScreenElement["style"] = {}): DeathScreenElement["style"] => ({
+	fontFamily: "'Rajdhani', sans-serif", fontSize: 44, fontWeight: 950, color: "#f5fbff",
+	textAlign: "left", textTransform: "uppercase", letterSpacing: 3.6,
+	textShadow: `0 0 14px ${accent}88, 0 0 48px ${accent}33`, ...extra,
+});
+
+/** Overdrive / Blackout / Holo share the arena composition kit. */
+function showcase(k: RecipeKit, variant: "overdrive" | "blackout" | "holo"): Pick<RecipeOutput, "elements" | "background"> {
+	const { make, accent, id } = k;
+	const isOverdrive = variant === "overdrive";
+	const isBlackout = variant === "blackout";
+	const secondary = isOverdrive ? "#a66cff" : isBlackout ? "#b5ff5c" : "#c99cff";
+	const badgeStyle: DeathScreenElement["style"] = {
+		backgroundColor: isBlackout ? "rgba(5, 17, 15, .82)" : "rgba(7, 15, 28, .72)",
+		borderColor: `${accent}88`, borderWidth: 1, borderStyle: "solid", borderRadius: 999,
+		fontFamily: "'Rajdhani', sans-serif", fontSize: 11, fontWeight: 800, color: accent,
+		textAlign: "center", letterSpacing: 2.6, padding: "7px 14px", backdropBlur: 12, boxShadow: `0 0 24px ${accent}22`,
+	};
+	const glassPanel: DeathScreenElement["style"] = {
+		backgroundColor: isBlackout ? "rgba(4, 16, 15, .76)" : "rgba(9, 18, 34, .56)",
+		borderColor: `${accent}55`, borderWidth: 1, borderStyle: "solid", borderRadius: 10, backdropBlur: 14,
+		boxShadow: `0 14px 45px rgba(0,0,0,.28), 0 0 28px ${accent}12`,
+		fontFamily: "'Rajdhani', sans-serif", fontSize: 13, fontWeight: 650, color: "rgba(235,245,255,.88)",
+		textAlign: "center", letterSpacing: 1, padding: 12,
+	};
+	const btn = buttonStyle(accent, true, { fontSize: 15, fontWeight: 900, color: isBlackout ? "#07100e" : "#06101c", borderRadius: 6, padding: "12px 16px", boxShadow: `0 0 32px ${accent}44` });
+	const titleStyle = bigTitle(accent);
+	const quietText = quiet();
+	const respawn = (label: string, x: number, y: number, width: number) => make("respawn-action", "Acción principal de reaparición", "action_button", x, y, width, 7, label,
+		btn, { type: "slide_up", duration: 500, delay: 760, easing: "easeOutCubic" }, { action: "respawn", isPrimary: true });
+	const spectate = make("spectate-action", "Acción de espectador", "action_button", 88, 91, 15, 7, "OBSERVAR",
+		{ ...btn, backgroundColor: "rgba(8,18,32,.76)", borderColor: `${secondary}99`, color: "#eaf7ff", fontSize: 12 },
+		{ type: "fade", duration: 400, delay: 850, easing: "easeOutCubic" }, { action: "spectate", isPrimary: false, conditions: { states: ["spectator"] } });
+
+	const elements: DeathScreenElement[] = isOverdrive ? [
+		make("brand", "Señal VIPER", "badge", 7, 8, 27, 5, "VIPER.IO  /  {game_mode}", badgeStyle, { type: "fade", duration: 420, delay: 50 }, { anchor: "top-left" }),
+		make("round-tag", "Tiempo de partida", "text", 93, 9, 24, 4, "PARTIDA · {match_time}", { ...quietText, color: accent, textAlign: "right", fontSize: 10, letterSpacing: 2 }, { type: "fade", duration: 420, delay: 100 }, { anchor: "top-right" }),
+		make("title", "Mensaje de eliminación", "title", 9, 30, 68, 17, "FIN DE\nTRANSMISIÓN", { ...titleStyle, fontSize: 56, lineHeight: .88, letterSpacing: 2.6, whiteSpace: "pre-line" }, { type: "blur_in", duration: 900, delay: 140, easing: "easeOutCubic", intensity: .65 }, { anchor: "center-left" }),
+		make("subtitle", "Mensaje de ronda", "subtitle", 10, 46, 53, 5, "TU LEYENDA TERMINA AQUÍ. LA SIGUIENTE RONDA, NO.", quietText, { type: "fade", duration: 480, delay: 280 }, { anchor: "center-left" }),
+		make("hero-slash", "Cicatriz de impacto", "shape", 83, 45, 24, 68, "", { backgroundColor: `${accent}1c`, clipPath: "polygon(76% 0,100% 0,24% 100%,0 100%)", boxShadow: `0 0 55px ${accent}33`, opacity: .75 }, { type: "fade", duration: 500, delay: 100 }),
+		make("hero-line", "Línea de impacto", "shape", 77, 45, 1, 62, "", { backgroundColor: accent, boxShadow: `0 0 24px ${accent}cc`, opacity: .8, rotation: 18 }, { type: "slide_up", duration: 760, delay: 180 }),
+		make("killer-label", "Etiqueta de atacante", "text", 10, 57, 36, 4, "ELIMINADO POR", { ...quietText, color: accent, fontSize: 10, letterSpacing: 2.8 }, { type: "fade", duration: 400, delay: 340 }, { anchor: "center-left" }),
+		make("kill-report", "Informe del atacante", "killer_info", 28, 63, 48, 8, "{killer_name}  /  {killer_weapon}", { ...glassPanel, backgroundColor: "rgba(7,10,18,.78)", borderRadius: 2, textAlign: "left", fontSize: 16, letterSpacing: 1.3, padding: 14 }, { type: "slide_up", duration: 560, delay: 390 }, { fallbackContent: "ELIMINADO EN COMBATE", anchor: "center-left" }),
+		make("damage-label", "Daño recibido", "text", 10, 73, 18, 4, "DAÑO", { ...quietText, color: "#aab3c4", fontSize: 9, letterSpacing: 2.2 }, { type: "fade", duration: 400, delay: 440 }, { anchor: "center-left" }),
+		make("damage", "Valor de daño", "stats", 13, 79, 24, 8, "{damage_taken}", { ...titleStyle, fontSize: 29, color: "#fff", textAlign: "left", letterSpacing: 1 }, { type: "fade", duration: 500, delay: 490 }, { anchor: "center-left" }),
+		make("kills-label", "Eliminaciones", "text", 39, 73, 21, 4, "ELIMINACIONES", { ...quietText, color: "#aab3c4", fontSize: 9, letterSpacing: 2 }, { type: "fade", duration: 400, delay: 500 }, { anchor: "center-left" }),
+		make("kills", "Cuenta de eliminaciones", "stats", 42, 79, 20, 8, "{kill_count}", { ...titleStyle, fontSize: 29, color: accent, textAlign: "left", letterSpacing: 1 }, { type: "fade", duration: 500, delay: 550 }, { anchor: "center-left" }),
+		make("placement", "Puesto final", "placement", 66, 78, 16, 12, "PUESTO", { ...titleStyle, fontSize: 18, color: secondary, textAlign: "center", letterSpacing: 1 }, { type: "pop", duration: 440, delay: 600 }),
+		make("lives", "Vidas disponibles", "remaining_lives", 89, 64, 19, 6, "{remaining_lives}  VIDAS", { ...quietText, color: secondary, textAlign: "center", fontSize: 12, letterSpacing: 1.8 }, { type: "fade", duration: 380, delay: 530 }),
+		make("countdown", "Cuenta regresiva de reaparición", "respawn_countdown", 86, 75, 26, 10, "{countdown}", { ...titleStyle, color: accent, textAlign: "center", fontSize: 28, letterSpacing: 0, whiteSpace: "pre-line", textShadow: `0 0 22px ${accent}bb` }, { type: "pop", duration: 480, delay: 620 }, { conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] }, fallbackContent: "LISTO" }),
+		make("countdown-label", "Etiqueta de reaparición", "text", 88, 82, 22, 4, "SEGUNDOS PARA VOLVER", { ...quietText, color: "rgba(235,245,255,.65)", textAlign: "center", fontSize: 9, letterSpacing: 2 }, { type: "fade", duration: 360, delay: 680 }),
+		make("lives-rail", "Separador de telemetría", "shape", 76, 58, .5, 31, "", { backgroundColor: `${secondary}88`, boxShadow: `0 0 16px ${secondary}66` }, { type: "slide_up", duration: 580, delay: 300 }),
+		respawn("VOLVER A LA ARENA", 87, 92, 24), spectate,
+	] : isBlackout ? [
+		make("terminal-frame", "Marco terminal", "shape", 50, 50, 94, 90, "", { backgroundColor: "rgba(2,9,9,.28)", borderColor: `${accent}66`, borderWidth: 1, borderStyle: "solid", borderRadius: 0, boxShadow: `inset 0 0 80px rgba(0,0,0,.65), 0 0 28px ${accent}12` }, { type: "fade", duration: 350, delay: 0 }),
+		make("scanlines", "Scanlines tácticas", "effect_overlay", 50, 50, 100, 100, "scanlines", { opacity: 0.13 }, { type: "fade", duration: 300, delay: 0 }),
+		make("rail", "Canal de alerta", "shape", 6, 50, .6, 79, "", { backgroundColor: accent, boxShadow: `0 0 18px ${accent}`, opacity: .75 }, { type: "fade", duration: 400, delay: 50 }),
+		make("terminal-id", "Identificador de terminal", "text", 11, 10, 45, 4, "BLACKBOX / {victim_name} / EN VIVO", { ...quietText, color: accent, fontFamily: "'Courier New', monospace", fontSize: 11, letterSpacing: 2 }, { type: "fade", duration: 350, delay: 50 }, { anchor: "center-left" }),
+		make("signal", "Estado de señal", "badge", 88, 10, 19, 5, "SEÑAL PERDIDA", { ...badgeStyle, borderRadius: 0, fontFamily: "'Courier New', monospace", fontSize: 10, letterSpacing: 1.4, color: secondary, borderColor: `${secondary}88` }, { type: "fade", duration: 350, delay: 100 }),
+		make("title", "Estado del operador", "title", 8, 29, 40, 20, "KIA", { ...titleStyle, fontFamily: "'Courier New', monospace", fontSize: 88, color: accent, textAlign: "left", letterSpacing: -5, textShadow: `0 0 12px ${accent}88` }, { type: "slide_left", duration: 480, delay: 120 }, { anchor: "center-left" }),
+		make("subtitle", "Código de estado", "subtitle", 10, 42, 42, 5, "OPERADOR CAÍDO  //  RECUPERACIÓN EN CURSO", { ...quietText, fontFamily: "'Courier New', monospace", color: secondary, fontSize: 10, letterSpacing: 1.3 }, { type: "fade", duration: 400, delay: 180 }, { anchor: "center-left" }),
+		make("incident", "Causa", "text", 10, 52, 40, 4, "CAUSA: {cause}", { ...quietText, fontFamily: "'Courier New', monospace", fontSize: 9, color: "rgba(215,230,221,.58)" }, { type: "fade", duration: 350, delay: 250 }, { anchor: "center-left" }),
+		make("threat-panel", "Panel de amenaza", "shape", 69, 33, 39, 25, "", { backgroundColor: "rgba(8,24,20,.62)", borderColor: `${accent}55`, borderWidth: 1, borderStyle: "solid", borderRadius: 0, boxShadow: `inset 4px 0 ${accent}55` }, { type: "fade", duration: 350, delay: 120 }),
+		make("threat-label", "Etiqueta de amenaza", "text", 72, 25, 27, 4, "ORIGEN DE LA AMENAZA", { ...quietText, fontFamily: "'Courier New', monospace", color: accent, fontSize: 10, letterSpacing: 2 }, { type: "fade", duration: 300, delay: 180 }, { anchor: "center-left" }),
+		make("kill-report", "Registro del atacante", "killer_info", 71, 35, 35, 7, "{killer_name}", { ...quietText, fontFamily: "'Courier New', monospace", color: "#eafff5", fontSize: 17, fontWeight: 800 }, { type: "slide_up", duration: 420, delay: 260 }, { fallbackContent: "HOSTIL DESCONOCIDO", anchor: "center-left" }),
+		make("weapon", "Arma del atacante", "text", 72, 43, 32, 5, "ARMA  /  {killer_weapon}", { ...quietText, fontFamily: "'Courier New', monospace", color: secondary, fontSize: 10 }, { type: "fade", duration: 350, delay: 320 }, { anchor: "center-left" }),
+		make("time-card", "Tiempo de supervivencia", "shape", 20, 66, 24, 14, "", { backgroundColor: "rgba(4,18,15,.72)", borderColor: `${accent}44`, borderWidth: 1, borderStyle: "solid", borderRadius: 0 }, { type: "fade", duration: 300, delay: 300 }),
+		make("time-label", "Etiqueta tiempo", "text", 20, 62, 20, 3, "TIEMPO VIVO", { ...quietText, fontFamily: "'Courier New', monospace", color: accent, fontSize: 9, textAlign: "center", letterSpacing: 2 }, { type: "fade", duration: 300, delay: 350 }),
+		make("time", "Tiempo", "stats", 20, 69, 20, 7, "{time_alive}", { ...titleStyle, fontFamily: "'Courier New', monospace", color: "#eafff5", textAlign: "center", fontSize: 22, letterSpacing: 0 }, { type: "pop", duration: 420, delay: 380 }),
+		make("distance-card", "Distancia de combate", "shape", 50, 66, 24, 14, "", { backgroundColor: "rgba(4,18,15,.72)", borderColor: `${secondary}44`, borderWidth: 1, borderStyle: "solid", borderRadius: 0 }, { type: "fade", duration: 300, delay: 360 }),
+		make("distance-label", "Etiqueta distancia", "text", 50, 62, 20, 3, "DISTANCIA", { ...quietText, fontFamily: "'Courier New', monospace", color: secondary, fontSize: 9, textAlign: "center", letterSpacing: 2 }, { type: "fade", duration: 300, delay: 410 }),
+		make("distance", "Distancia", "stats", 50, 69, 20, 7, "{distance}", { ...titleStyle, fontFamily: "'Courier New', monospace", color: "#eafff5", textAlign: "center", fontSize: 22, letterSpacing: 0 }, { type: "pop", duration: 420, delay: 440 }),
+		make("hit-card", "Precisión del impacto", "shape", 80, 66, 24, 14, "", { backgroundColor: "rgba(4,18,15,.72)", borderColor: `${accent}44`, borderWidth: 1, borderStyle: "solid", borderRadius: 0 }, { type: "fade", duration: 300, delay: 420 }),
+		make("hit-label", "Etiqueta de impacto", "text", 80, 62, 20, 3, "A LA CABEZA", { ...quietText, fontFamily: "'Courier New', monospace", color: accent, fontSize: 9, textAlign: "center", letterSpacing: 2 }, { type: "fade", duration: 300, delay: 470 }),
+		make("hit", "Impacto crítico", "stats", 80, 69, 20, 7, "{headshot}", { ...titleStyle, fontFamily: "'Courier New', monospace", color: "#eafff5", textAlign: "center", fontSize: 18, letterSpacing: 0 }, { type: "pop", duration: 420, delay: 500 }),
+		make("lives", "Reservas restantes", "remaining_lives", 20, 83, 25, 5, "RESERVA  //  {remaining_lives}", { ...quietText, fontFamily: "'Courier New', monospace", color: secondary, fontSize: 10 }, { type: "fade", duration: 360, delay: 540 }, { anchor: "center-left" }),
+		make("countdown", "Reingreso en", "respawn_countdown", 62, 83, 26, 6, "RECONEXIÓN EN {countdown}", { ...quietText, fontFamily: "'Courier New', monospace", color: accent, textAlign: "right", fontSize: 12, letterSpacing: 1.5 }, { type: "pop", duration: 420, delay: 580 }, { conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] }, anchor: "center-right" }),
+		make("progress", "Progreso de reconexión", "progress_bar", 50, 89, 76, 1.4, "", { backgroundColor: "rgba(85,240,187,.08)", borderColor: `${accent}66`, borderWidth: 1, borderStyle: "solid", borderRadius: 0, color: accent, boxShadow: `0 0 14px ${accent}44` }, { type: "scale_up", duration: 700, delay: 650 }),
+		respawn("REINTENTAR CONEXIÓN", 85, 95, 24), spectate,
+	] : [
+		make("holo-ring-outer", "Anillo de reconstrucción exterior", "shape", 50, 56, 37, 37, "", { shapeType: "circle", backgroundColor: "rgba(45,203,255,.035)", borderColor: `${accent}55`, borderWidth: 1, borderStyle: "solid", boxShadow: `0 0 34px ${accent}22, inset 0 0 30px ${accent}12` }, { type: "rotate_in", duration: 1000, delay: 100 }),
+		make("holo-ring-inner", "Anillo de reconstrucción interior", "shape", 50, 56, 27, 27, "", { shapeType: "circle", backgroundColor: "transparent", borderColor: `${secondary}66`, borderWidth: 1, borderStyle: "dashed", boxShadow: `0 0 24px ${secondary}22` }, { type: "rotate_in", duration: 1300, delay: 200 }),
+		make("holo-axis", "Eje de reconstrucción", "shape", 50, 56, .4, 37, "", { backgroundColor: `${accent}55`, boxShadow: `0 0 18px ${accent}88` }, { type: "fade", duration: 600, delay: 200 }),
+		make("holo-cross", "Eje holográfico horizontal", "shape", 50, 56, 37, .4, "", { backgroundColor: `${accent}55`, boxShadow: `0 0 18px ${accent}88` }, { type: "fade", duration: 600, delay: 240 }),
+		make("brand", "Firma cuántica", "badge", 50, 9, 32, 5, "VIPER QUANTUM  /  REINICIO", { ...badgeStyle, color: accent, borderColor: `${accent}88` }, { type: "fade", duration: 440, delay: 50 }),
+		make("title", "Estado de reconstrucción", "title", 50, 23, 76, 12, "RECONSTRUCCIÓN\nINTERRUMPIDA", { ...titleStyle, textAlign: "center", fontSize: 38, lineHeight: .94, letterSpacing: 2.4, whiteSpace: "pre-line", textShadow: `0 0 20px ${accent}88, 0 0 48px ${accent}33` }, { type: "blur_in", duration: 680, delay: 120 }),
+		make("subtitle", "Estado de la firma de combate", "subtitle", 50, 33, 60, 4, "TU FIRMA SIGUE ACTIVA EN LA ARENA", { ...quietText, textAlign: "center", color: "rgba(205,236,255,.78)", letterSpacing: 2 }, { type: "fade", duration: 460, delay: 230 }),
+		make("score-panel", "Panel de puntuación", "shape", 17, 56, 22, 22, "", { backgroundColor: "rgba(9,25,45,.5)", borderColor: `${accent}55`, borderWidth: 1, borderStyle: "solid", borderRadius: 4, backdropBlur: 12, boxShadow: `0 0 26px ${accent}18` }, { type: "fade", duration: 380, delay: 260 }),
+		make("score-label", "Etiqueta de puntuación", "text", 17, 49, 20, 4, "DATOS DE COMBATE", { ...quietText, textAlign: "center", color: accent, fontSize: 9, letterSpacing: 2.2 }, { type: "fade", duration: 360, delay: 300 }),
+		make("score", "Puntuación", "stats", 17, 55, 20, 7, "{score}", { ...titleStyle, textAlign: "center", color: "#eafaff", fontSize: 24, letterSpacing: 0 }, { type: "pop", duration: 420, delay: 340 }),
+		make("xp", "Experiencia ganada", "text", 17, 63, 20, 4, "XP  +{xp_gained}", { ...quietText, textAlign: "center", color: secondary, fontSize: 11, letterSpacing: 1.5 }, { type: "fade", duration: 400, delay: 400 }),
+		make("kill-report", "Origen del daño", "killer_info", 83, 56, 22, 22, "{killer_name}\n{killer_weapon}", { ...quietText, textAlign: "center", fontSize: 11, color: "#f1fbff", backgroundColor: "rgba(9,25,45,.5)", borderColor: `${secondary}55`, borderWidth: 1, borderStyle: "solid", borderRadius: 4, padding: 12, backdropBlur: 12, whiteSpace: "pre-line" }, { type: "slide_up", duration: 480, delay: 340 }, { fallbackContent: "SEÑAL DESCONOCIDA" }),
+		make("source-label", "Etiqueta de origen", "text", 83, 49, 20, 4, "RASTRO DEL ORIGEN", { ...quietText, textAlign: "center", color: secondary, fontSize: 9, letterSpacing: 2.2 }, { type: "fade", duration: 360, delay: 300 }),
+		make("core-countdown", "Cuenta de reconstrucción", "respawn_countdown", 50, 55, 28, 8, "{countdown}", { ...titleStyle, textAlign: "center", color: accent, fontSize: 34, letterSpacing: 0, textShadow: `0 0 18px ${accent}bb, 0 0 40px ${accent}55` }, { type: "pop", duration: 520, delay: 420 }, { conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] } }),
+		make("core-label", "Etiqueta de reconstrucción", "text", 50, 63, 22, 4, "SINCRONIZANDO", { ...quietText, textAlign: "center", color: "rgba(214,245,255,.66)", fontSize: 9, letterSpacing: 2 }, { type: "fade", duration: 360, delay: 500 }),
+		make("progress", "Barra de reconstrucción", "progress_bar", 50, 68, 22, 1.4, "", { backgroundColor: "rgba(114,230,255,.1)", borderColor: `${accent}77`, borderWidth: 1, borderStyle: "solid", borderRadius: 999, color: accent, boxShadow: `0 0 16px ${accent}66` }, { type: "scale_up", duration: 720, delay: 540 }),
+		make("lives", "Reservas holográficas", "remaining_lives", 50, 77, 30, 5, "RESERVA  /  {remaining_lives} VIDAS", { ...quietText, textAlign: "center", color: secondary, fontSize: 11, letterSpacing: 2 }, { type: "fade", duration: 400, delay: 580 }),
+		make("holo-shard-left", "Fragmento holográfico izquierdo", "shape", 8, 55, 6, 12, "", { shapeType: "triangle", backgroundColor: `${accent}22`, borderColor: `${accent}88`, borderWidth: 1, borderStyle: "solid", rotation: -20, boxShadow: `0 0 24px ${accent}33` }, { type: "rotate_in", duration: 900, delay: 250 }),
+		make("holo-shard-right", "Fragmento holográfico derecho", "shape", 92, 55, 6, 12, "", { shapeType: "triangle", backgroundColor: `${secondary}22`, borderColor: `${secondary}88`, borderWidth: 1, borderStyle: "solid", rotation: 160, boxShadow: `0 0 24px ${secondary}33` }, { type: "rotate_in", duration: 900, delay: 350 }),
+		make("holo-footer", "Estado de enlace", "text", 50, 87, 44, 4, "ENLACE CUÁNTICO  /  {game_mode}", { ...quietText, textAlign: "center", color: "rgba(205,236,255,.48)", fontSize: 9, letterSpacing: 1.8 }, { type: "fade", duration: 400, delay: 620 }),
+		respawn("REINICIAR OPERADOR", 50, 94, 28), spectate,
 	];
 
+	// Cube backdrops are combined with the map ("hybrid") so the world camera stays visible behind them.
+	const background: DeathScreenBackgroundConfig = {
+		type: isBlackout ? "gradient" : "viper_cubes",
+		color: isBlackout ? "#050a0a" : "#050812",
+		gradient: isBlackout ? "linear-gradient(135deg, #07110f, #090d14 64%, #17101e)" : undefined,
+		overlayColor: "rgba(2, 5, 11, .72)",
+		overlayOpacity: isBlackout ? 0.2 : isOverdrive ? 0.16 : 0.12,
+		pattern: isBlackout ? "scanlines" : "none",
+		backdropBlur: 0,
+		...(isBlackout ? {} : {
+			cubeEnvironment: {
+				composition: "hybrid" as const,
+				backgroundColor: isOverdrive ? "#100b16" : "#06121c",
+				camera: { position: isOverdrive ? [0, 1.5, 11] as [number, number, number] : [0, 0.4, 10] as [number, number, number], target: [0, 0, -4] as [number, number, number], fov: 50 },
+				lighting: isOverdrive
+					? { ambient: 0.55, key: "#ff5a6e", keyIntensity: 4, rim: "#8b58ff", rimIntensity: 4.2 }
+					: { ambient: 0.78, key: "#72e6ff", keyIntensity: 4.2, rim: "#a866ff", rimIntensity: 4.6 },
+				density: isOverdrive ? 0.7 : 0.8,
+				cubeSize: isOverdrive ? 0.36 : 0.28,
+				depth: isOverdrive ? 42 : 48,
+				layers: isOverdrive ? [
+					{ id: `${id}_ring`, name: "Anillo de arena", layout: "orbit" as const, position: [0, 4, -14] as [number, number, number], rotation: [0.2, 0, 0] as [number, number, number], scale: [2.2, 2.2, 2.2] as [number, number, number], count: 64, spacing: 1.2, color: "#4a2c38", secondaryColor: accent, emissive: "#240913", metalness: 0.72, roughness: 0.24, animation: "orbit" as const, animationSpeed: 0.2 },
+				] : [
+					{ id: `${id}_orbit_a`, name: "Órbita cercana", layout: "orbit" as const, position: [0, 3, -10] as [number, number, number], rotation: [0.15, 0, 0.2] as [number, number, number], scale: [1.6, 1.6, 1.6] as [number, number, number], count: 54, spacing: 0.82, color: "#164355", secondaryColor: accent, emissive: "#092331", metalness: 0.38, roughness: 0.18, animation: "orbit" as const, animationSpeed: 0.18 },
+					{ id: `${id}_deep_cluster`, name: "Cúmulo distante", layout: "cluster" as const, position: [0, 6, -22] as [number, number, number], rotation: [0, 0, 0] as [number, number, number], scale: [1.6, 1.6, 1.6] as [number, number, number], count: 48, spacing: 1.5, color: "#163246", secondaryColor: "#55dfff", emissive: "#082032", metalness: 0.3, roughness: 0.22, animation: "pulse" as const, animationSpeed: 0.32 },
+				],
+			},
+		}),
+	};
+	return { elements, background };
+}
+
+/** The six "classic" recipes share one layout: badge, title, divider, context line and buttons. */
+function classic(k: RecipeKit, opts: {
+	eyebrow: string;
+	title: string;
+	context: string;
+	titleAnim: NonNullable<Anim>["type"];
+	duration: number;
+	textColor?: string;
+	contextColor?: string;
+	titleShadow?: string;
+	buttons: Array<{ action: NonNullable<DeathScreenElement["action"]>; label: string; conditions?: DeathScreenElement["conditions"] }>;
+	extras?: DeathScreenElement[];
+}): DeathScreenElement[] {
+	const { make, accent } = k;
+	const font = "'Rajdhani', sans-serif";
+	const elements = [
+		make("eyebrow", "Estado de la partida", "badge", 50, 30, 26, 4, opts.eyebrow, {
+			backgroundColor: "rgba(7, 10, 16, 0.58)", borderColor: `${accent}66`, borderWidth: 1, borderStyle: "solid", borderRadius: 3,
+			fontFamily: font, fontSize: 12, fontWeight: 700, color: accent, textAlign: "center", letterSpacing: 3, padding: 8,
+		}, { type: "fade", duration: Math.max(220, opts.duration - 180), delay: 20, easing: "easeOutCubic" }),
+		make("title", "Título principal", "title", 50, 41, 76, 13, opts.title, {
+			fontFamily: font, fontSize: 40, fontWeight: 900, color: opts.textColor ?? "#f5f8ff", textAlign: "center",
+			textTransform: "uppercase", letterSpacing: 4, textShadow: opts.titleShadow ?? `0 0 22px ${accent}77`,
+		}, { type: opts.titleAnim, duration: opts.duration, delay: 120, easing: "easeOutBack", intensity: 0.75 }),
+		make("divider", "Línea de acento", "divider", 50, 51, 35, 1, "", { gradient: `linear-gradient(90deg, transparent, ${accent}, transparent)` }, { type: "fade", duration: 360, delay: 220, easing: "easeOutCubic" }),
+		make("context", "Causa de muerte", "text", 50, 57, 56, 6, opts.context, {
+			fontFamily: font, fontSize: 15, fontWeight: 600, color: opts.contextColor ?? "rgba(228, 239, 248, 0.84)", textAlign: "center", letterSpacing: 1,
+		}, { type: "fade", duration: 440, delay: 320, easing: "easeOutCubic" }),
+		...(opts.extras ?? []),
+	];
+	const count = opts.buttons.length;
+	opts.buttons.forEach((b, i) => {
+		const primary = i === 0;
+		const width = count > 1 ? 22 : 27;
+		const x = count > 1 ? 50 + (i - (count - 1) / 2) * 24 : 50;
+		elements.push(make(`action-${b.action}`, primary ? "Botón principal" : `Botón ${b.label.toLowerCase()}`, "action_button", x, 84, width, 7, b.label,
+			buttonStyle(accent, primary), { type: "slide_up", duration: 430, delay: 440 + i * 60, easing: "easeOutCubic" },
+			{ action: b.action, isPrimary: primary, ...(b.conditions ? { conditions: b.conditions } : {}) }));
+	});
+	return elements;
+}
+
+const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
+	viper_overdrive: (k) => ({
+		title: "FIN DE TRANSMISIÓN",
+		message: "La arena te espera. Reconfigura tu estrategia y vuelve al combate.",
+		tone: "dramatic",
+		...showcase(k, "overdrive"),
+		backgroundColor: "#050812",
+		world: { timeScale: 0.35, desaturate: 0.2, freezeMs: 300 },
+		stats: ["damageTaken", "killCount", "placement"],
+		phases: [
+			k.phase("impact", "Impacto", { kind: "time", durationMs: 700 }, [
+				k.track("char_bullet_freeze", "character", "Pose congelada", 0, 700),
+				k.track("fx_shockwave", "world", "Onda expansiva", 0, 700, { color: 0xff5a6e, maxScale: 12 }),
+			], { timeScale: 0.1 }),
+			k.phase("orbit", "Órbita", { kind: "time", durationMs: 3200 }, [
+				k.track("cam_orbit_360", "camera", "Órbita completa", 0, 3200, { sweepAngle: 300, radius: 3.4 }),
+			]),
+			k.phase("recap", "Resumen", { kind: "time", durationMs: "respawn_delay" }, []),
+		],
+		animations: { enabled: true, preset: "cinematic", stagger: 72, duration: 920, easing: "easeOutCubic", exitAnimation: "fade" },
+		transitionSeconds: 0.55,
+	}),
+
+	blackout_protocol: (k) => ({
+		title: "ELIMINACIÓN CONFIRMADA",
+		message: "Operador desconectado. Protocolo de recuperación iniciado.",
+		tone: "tactical",
+		...showcase(k, "blackout"),
+		backgroundColor: "#050a0a",
+		world: { timeScale: 0.6, desaturate: 0.45, freezeMs: 0 },
+		stats: ["timeAlive"],
+		phases: [
+			// Waits for the server-verified kill (killer, weapon, distance) before the recon phase.
+			k.phase("confirm", "Confirmación", { kind: "data", field: "verified_kill", timeoutMs: 1200 }, [
+				k.track("hud_tactical_ribbon", "hud", "Cintas tácticas", 0, 1200, { accentColor: "#55f0bb" }),
+				k.track("audio_tactical_pulse", "audio", "Pulso táctico", 0, 600),
+			]),
+			k.phase("recon", "Reconocimiento", { kind: "time", durationMs: "respawn_delay" }, [
+				k.track("cam_free_look", "camera", "Cámara libre", 0, 15000, { radius: 5, autoRotate: 0.15 }),
+			]),
+		],
+		animations: { enabled: true, preset: "tactical", stagger: 72, duration: 620, easing: "easeOutCubic", exitAnimation: "fade" },
+		transitionSeconds: 0.4,
+	}),
+
+	holo_reconstruction: (k) => ({
+		title: "RECONSTRUCCIÓN INTERRUMPIDA",
+		message: "La arena te espera. Reconfigura tu estrategia y vuelve al combate.",
+		tone: "neutral",
+		...showcase(k, "holo"),
+		backgroundColor: "#050812",
+		world: { timeScale: 0.5, desaturate: 0, freezeMs: 0 },
+		stats: ["score", "xpGained"],
+		phases: [
+			k.phase("dissolve", "Disolución", { kind: "time", durationMs: 2000 }, [
+				k.track("fx_power_drain", "world", "Pérdida de energía", 0, 2000),
+				k.track("fx_voxel_burst", "world", "Estallido de vóxeles", 600, 800, { voxelCount: 24, burstRadius: 3.5 }),
+			]),
+			k.phase("rebuild", "Reconstrucción", { kind: "time", durationMs: "respawn_delay" }, []),
+		],
+		animations: { enabled: true, preset: "cinematic", stagger: 72, duration: 620, easing: "easeOutCubic", exitAnimation: "fade" },
+		transitionSeconds: 0.5,
+	}),
+
+	street_down: (k) => {
+		const { make, accent } = k;
+		return {
+			title: "ABATIDO",
+			message: "{cause}",
+			tone: "dramatic",
+			background: worldBackdrop("rgba(0,0,0,.6)", 0.25, { pattern: "vignette", vignette: 70 }),
+			world: { timeScale: 0.25, desaturate: 1, freezeMs: 0 },
+			elements: [
+				make("vignette", "Viñeta", "effect_overlay", 50, 50, 100, 100, "vignette", { opacity: 0.8 }, { type: "fade", duration: 900, delay: 0 }),
+				make("cause", "Causa", "subtitle", 50, 66, 60, 5, "{cause}", quiet({ textAlign: "center", fontSize: 14, color: "rgba(240,240,240,.7)", letterSpacing: 3, textTransform: "uppercase" }), { type: "fade", duration: 600, delay: 2600 }),
+				make("countdown", "Vuelves en", "respawn_countdown", 50, 86, 30, 5, "VUELVES EN {countdown}", quiet({ textAlign: "center", fontSize: 12, color: "rgba(240,240,240,.6)", letterSpacing: 2 }), { type: "fade", duration: 500, delay: 2800 }, { conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] } }),
+				make("action-respawn", "Botón principal", "action_button", 50, 93, 24, 6, "LEVANTARSE", buttonStyle(accent, true, { color: "#111", backgroundColor: "#e8e8e8", borderRadius: 0, letterSpacing: 4 }), { type: "fade", duration: 500, delay: 3000 }, { action: "respawn", isPrimary: true }),
+			],
+			phases: [
+				k.phase("fall", "Caída", { kind: "time", durationMs: 2600 }, [
+					k.track("cam_ground_dolly", "camera", "Cámara a ras de suelo", 0, 2600, { dollyDuration: 1400, panDuration: 1200, panDelay: 1400 }),
+					k.track("char_kinematic_collapse", "character", "Desplome", 0, 1350),
+					k.track("fx_weapon_drop", "world", "Arma al suelo", 250, 650),
+				]),
+				// One word stamped on screen: the module's text is editable like any other parameter.
+				k.phase("stamp", "Sello", { kind: "time", durationMs: "respawn_delay" }, [
+					k.track("hud_stamped_rank", "hud", "Palabra sellada", 0, 1500, { rankText: "ABATIDO", subtitle: "LA CALLE NO PERDONA", color: "#f2f2f2", shadowColor: "#7a1010", subtitleColor: "#d9d9d9", size: 120, top: 38 }),
+				]),
+			],
+			animations: { enabled: true, preset: "cinematic", stagger: 40, duration: 600, easing: "easeOutCubic", exitAnimation: "fade" },
+			transitionSeconds: 0.6,
+		};
+	},
+
+	fallen_champion: (k) => {
+		const { make, accent } = k;
+		return {
+			title: "HAS CAÍDO",
+			message: "Ajusta tu equipamiento y vuelve a la pelea.",
+			tone: "playful",
+			background: worldBackdrop("rgba(20,10,40,.55)", 0.3),
+			world: { timeScale: 0.5, desaturate: 0.15, freezeMs: 0 },
+			stats: ["xpGained", "damageDealt"],
+			elements: [
+				make("title", "Título principal", "title", 50, 14, 60, 9, "HAS CAÍDO", bigTitle(accent, { textAlign: "center", fontSize: 38 }), { type: "pop", duration: 520, delay: 80, easing: "easeOutBack" }),
+				make("killer-card", "Tarjeta del rival", "killer_card", 50, 30, 34, 12, "", { backgroundColor: "rgba(20,12,36,.82)", borderColor: `${accent}88`, borderWidth: 1, borderStyle: "solid", borderRadius: 10, color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 15, fontWeight: 800 }, { type: "slide_down", duration: 500, delay: 200 }),
+				make("timer", "Temporizador radial", "radial_timer", 50, 64, 12, 18, "{countdown}", { color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 26, fontWeight: 900 }, { type: "scale_up", duration: 500, delay: 360 }, { conditions: { states: ["respawn", "last_life"] } }),
+				make("xp", "Experiencia ganada", "stats", 22, 64, 20, 6, "XP +{xp_gained}", quiet({ textAlign: "center", color: accent, fontSize: 16 }), { type: "fade", duration: 400, delay: 420 }),
+				make("damage", "Daño causado", "stats", 78, 64, 20, 6, "DAÑO {damage_dealt}", quiet({ textAlign: "center", color: "#fff", fontSize: 16 }), { type: "fade", duration: 400, delay: 460 }),
+				make("action-respawn", "Botón principal", "action_button", 38, 86, 22, 7, "REAPARECER", buttonStyle(accent, true, { borderRadius: 999 }), { type: "slide_up", duration: 430, delay: 500 }, { action: "respawn", isPrimary: true }),
+				make("action-switch_loadout", "Cambiar equipamiento", "action_button", 62, 86, 22, 7, "CAMBIAR EQUIPO", buttonStyle(accent, false, { borderRadius: 999 }), { type: "slide_up", duration: 430, delay: 560 }, { action: "switch_loadout", isPrimary: false }),
+			],
+			phases: [
+				k.phase("final-blow", "Golpe final", { kind: "data", field: "verified_kill", timeoutMs: 1000 }, [
+					k.track("char_bullet_freeze", "character", "Pose congelada", 0, 1000, { freezePose: 0.35 }),
+				], { timeScale: 0.15 }),
+				k.phase("replay", "Repetición", { kind: "time", durationMs: 3000 }, [
+					k.track("cam_orbit_360", "camera", "Órbita de repetición", 0, 3000, { sweepAngle: 180, radius: 3.8, camHeight: 1.8 }),
+				]),
+				k.phase("loadout", "Equipamiento", { kind: "time", durationMs: "respawn_delay" }, [
+					// Off by default: decorative key prompts. Turn it on to see how HUD modules layer over the screen.
+					k.track("hud_action_buttons", "hud", "Indicaciones de teclado", 0, 1000, { respawnText: "REAPARECER" }, false),
+				]),
+			],
+			animations: { enabled: true, preset: "arcade", stagger: 45, duration: 520, easing: "easeOutBack", exitAnimation: "fade" },
+			transitionSeconds: 0.35,
+		};
+	},
+
+	last_stand: (k) => {
+		const { make, accent } = k;
+		return {
+			title: "FUERA DE LA PARTIDA",
+			message: "Mira quién sigue en pie.",
+			tone: "tactical",
+			background: worldBackdrop("rgba(6,10,6,.5)", 0.22),
+			world: { timeScale: 0.7, desaturate: 0.3, freezeMs: 0 },
+			stats: ["placement", "killCount", "damageDealt"],
+			elements: [
+				make("placement", "Puesto final", "placement", 14, 18, 18, 16, "PUESTO FINAL", { color: accent, fontFamily: "'Rajdhani', sans-serif", fontSize: 26, fontWeight: 900 }, { type: "pop", duration: 520, delay: 200 }, { anchor: "top-left" }),
+				make("title", "Título principal", "title", 50, 12, 50, 7, "FUERA DE LA PARTIDA", bigTitle(accent, { textAlign: "center", fontSize: 30, letterSpacing: 5 }), { type: "fade", duration: 500, delay: 80 }),
+				make("killer", "Eliminado por", "killer_info", 50, 20, 50, 5, "ELIMINADO POR {killer_name} · {killer_weapon}", quiet({ textAlign: "center", fontSize: 13 }), { type: "fade", duration: 500, delay: 260 }, { fallbackContent: "{cause}" }),
+				make("kills", "Eliminaciones", "stats", 86, 14, 20, 5, "BAJAS {kill_count}", quiet({ textAlign: "right", fontSize: 14, color: "#fff" }), { type: "fade", duration: 400, delay: 320 }, { anchor: "top-right" }),
+				make("damage", "Daño causado", "stats", 86, 20, 20, 5, "DAÑO {damage_dealt}", quiet({ textAlign: "right", fontSize: 14, color: "#fff" }), { type: "fade", duration: 400, delay: 360 }, { anchor: "top-right" }),
+				make("action-spectate_killer", "Espectar al rival", "action_button", 34, 90, 22, 7, "ESPECTAR AL RIVAL", buttonStyle(accent, true, { color: "#0b1206" }), { type: "slide_up", duration: 430, delay: 480 }, { action: "spectate_killer", isPrimary: true }),
+				make("action-lobby", "Volver al lobby", "action_button", 58, 90, 18, 7, "SALIR", buttonStyle(accent, false), { type: "slide_up", duration: 430, delay: 540 }, { action: "lobby", isPrimary: false }),
+				make("action-respawn", "Reaparecer (si el modo lo permite)", "action_button", 78, 90, 18, 7, "REAPARECER", buttonStyle(accent, false), { type: "slide_up", duration: 430, delay: 600 }, { action: "respawn", isPrimary: false, conditions: { states: ["respawn", "last_life"] } }),
+			],
+			phases: [
+				k.phase("overview", "Vista aérea", { kind: "time", durationMs: 1700 }, [
+					k.track("cam_crane_overhead", "camera", "Grúa sobre la caída", 0, 1650),
+				]),
+				// Ends when the map logic emits "round_over" (or after 20 s).
+				k.phase("watch", "Espectar", { kind: "signal", signal: "round_over", timeoutMs: 20000 }, [
+					k.track("cam_free_look", "camera", "Cámara libre", 0, 20000, { radius: 6, startPitch: 30 }),
+				]),
+			],
+			animations: { enabled: true, preset: "tactical", stagger: 40, duration: 500, easing: "easeOutCubic", exitAnimation: "fade" },
+			transitionSeconds: 0.35,
+		};
+	},
+
+	cinematic_defeat: (k) => ({
+		title: "HAS CAÍDO EN COMBATE",
+		message: "Tu siguiente ronda empieza cuando vuelvas.",
+		tone: "dramatic",
+		background: worldBackdrop("rgba(5,7,11,.7)", 0.3, { pattern: "vignette", vignette: 68 }),
+		world: { timeScale: 0.35, desaturate: 0.35, freezeMs: 0 },
+		elements: classic(k, {
+			eyebrow: "ESTADO  /  ELIMINADO", title: "HAS CAÍDO EN COMBATE", context: "{cause}  /  {killer_name}",
+			titleAnim: "fade", duration: 780,
+			buttons: [{ action: "respawn", label: "VOLVER A LA PARTIDA" }, { action: "lobby", label: "SALIR AL LOBBY" }],
+		}),
+		phases: [
+			k.phase("fall", "Caída", { kind: "time", durationMs: 3400 }, [
+				k.track("cam_ground_dolly", "camera", "Travelling a ras de suelo", 0, 3400),
+				k.track("char_kinematic_collapse", "character", "Desplome", 0, 1350),
+				k.track("fx_weapon_drop", "world", "Arma que rueda", 200, 650),
+			], { timeScale: 0.25 }),
+			k.phase("recap", "Resumen", { kind: "time", durationMs: "respawn_delay" }, []),
+		],
+		animations: { enabled: true, preset: "cinematic", stagger: 45, duration: 780, easing: "easeOutCubic", exitAnimation: "fade" },
+	}),
+
+	viper_neon: (k) => ({
+		title: "SEÑAL PERDIDA",
+		message: "Tu siguiente ronda empieza cuando vuelvas.",
+		tone: "playful",
+		background: {
+			type: "viper_cubes", color: "#050812", overlayColor: "rgba(3, 8, 18, 0.52)", overlayOpacity: 0.2, backdropBlur: 0,
+			cubePrimaryColor: "#16d9ff", cubeSecondaryColor: "#a34dff", cubeIntensity: 0.66, cubeSpeed: 0.62, cubeScale: 1,
+		},
+		world: { timeScale: 0.6, desaturate: 0, freezeMs: 0 },
+		elements: classic(k, {
+			eyebrow: "VIPER.IO  /  ELIMINADO", title: "SEÑAL PERDIDA", context: "{cause}  /  {killer_name}",
+			titleAnim: "scale_up", duration: 520,
+			buttons: [{ action: "respawn", label: "VOLVER A LA PARTIDA" }, { action: "restart", label: "REINICIAR" }],
+			extras: [
+				k.make("timer", "Temporizador radial", "radial_timer", 50, 70, 10, 15, "", { color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 22, fontWeight: 900 }, { type: "pop", duration: 460, delay: 380 }, { conditions: { states: ["respawn", "last_life"] } }),
+			],
+		}),
+		phases: [
+			k.phase("launch", "Salto", { kind: "time", durationMs: 1400 }, [
+				k.track("char_comedic_launch", "character", "Salida despedida", 0, 900),
+				k.track("fx_voxel_burst", "world", "Vóxeles", 0, 800, { voxelCount: 20 }),
+				k.track("audio_pop_celebration", "audio", "Confeti sonoro", 0, 800),
+			]),
+			k.phase("recap", "Resumen", { kind: "time", durationMs: "respawn_delay" }, []),
+		],
+		animations: { enabled: true, preset: "arcade", stagger: 45, duration: 520, easing: "easeOutCubic", exitAnimation: "fade" },
+	}),
+
+	minimal_competitive: (k) => ({
+		title: "ELIMINADO",
+		message: "El combate continúa.",
+		tone: "tactical",
+		background: worldBackdrop("rgba(3,6,11,.6)", 0.2),
+		world: { timeScale: 1, desaturate: 0.2, freezeMs: 0 },
+		elements: classic(k, {
+			eyebrow: "ESTADO  /  ELIMINADO", title: "ELIMINADO", context: "{cause} · POR {killer_name}",
+			titleAnim: "fade", duration: 260, textColor: "#f5f8fb",
+			buttons: [{ action: "respawn", label: "REAPARECER" }, { action: "spectate", label: "OBSERVAR", conditions: { states: ["spectator"] } }],
+			extras: [
+				k.make("killfeed", "Registro de eliminación", "killfeed", 84, 12, 28, 8, "", { fontFamily: "'Rajdhani', sans-serif", fontSize: 13, fontWeight: 700, color: "#fff", backgroundColor: "rgba(8,13,18,.68)", borderRadius: 3, padding: 8 }, { type: "slide_left", duration: 300, delay: 60 }, { anchor: "top-right" }),
+				k.make("killer", "Atacante", "killer_info", 50, 66, 40, 5, "{killer_weapon}", quiet({ textAlign: "center", fontSize: 12 }), { type: "fade", duration: 260, delay: 200 }, { fallbackContent: "" }),
+			],
+		}),
+		phases: [
+			// Holds the reticle on the killer until the server confirms who it was (max 0.8 s).
+			k.phase("confirm", "Confirmación", { kind: "data", field: "verified_kill", timeoutMs: 800 }, [
+				k.track("hud_sniper_reticle", "hud", "Retícula del rival", 0, 800, { color: "#d7f5ff" }),
+				k.track("audio_tactical_pulse", "audio", "Pulso", 0, 500),
+			]),
+			k.phase("recap", "Resumen", { kind: "time", durationMs: "respawn_delay" }, []),
+		],
+		animations: { enabled: true, preset: "speed", stagger: 18, duration: 260, easing: "easeOutCubic", exitAnimation: "fade" },
+		transitionSeconds: 0.2,
+	}),
+
+	glitch_terminal: (k) => ({
+		title: "CONEXIÓN TERMINADA",
+		message: "Tu siguiente ronda empieza cuando vuelvas.",
+		tone: "tactical",
+		background: worldBackdrop("rgba(3,6,11,.55)", 0.3, { pattern: "scanlines" }),
+		world: { timeScale: 0.8, desaturate: 0.3, freezeMs: 0 },
+		elements: classic(k, {
+			eyebrow: "// SEÑAL_PERDIDA", title: "CONEXIÓN TERMINADA", context: "{cause}  /  {killer_name}",
+			titleAnim: "slide_left", duration: 340, titleShadow: "2px 0 #ff4fc8, -2px 0 #4cecff",
+			buttons: [{ action: "respawn", label: "RECONECTAR" }, { action: "report", label: "REPORTAR" }],
+			extras: [k.make("scanlines", "Scanlines", "effect_overlay", 50, 50, 100, 100, "scanlines", { opacity: 0.18 }, { type: "fade", duration: 200, delay: 0 })],
+		}),
+		phases: [
+			// Advances when the map logic emits "death_glitch_end", or after 1.6 s.
+			k.phase("desync", "Desincronía", { kind: "signal", signal: "death_glitch_end", timeoutMs: 1600 }, [
+				k.track("cam_glitch_desync", "camera", "Cámara desincronizada", 0, 1500),
+				k.track("fx_glitch_ghosts", "world", "Fantasmas digitales", 0, 900),
+				k.track("audio_cyber_glitch", "audio", "Interferencia", 0, 800),
+				k.track("hud_cyber_terminal", "hud", "Terminal", 200, 1400, { terminalHeader: "// CONEXIÓN PERDIDA" }),
+			]),
+			k.phase("recap", "Terminal", { kind: "time", durationMs: "respawn_delay" }, []),
+		],
+		animations: { enabled: true, preset: "arcade", stagger: 45, duration: 340, easing: "easeOutCubic", exitAnimation: "fade" },
+	}),
+
+	dark_soul: (k) => ({
+		title: "HAS PERECIDO",
+		message: "Levántate cuando estés listo.",
+		tone: "horror",
+		background: worldBackdrop("rgba(9,2,5,.7)", 0.35, { pattern: "vignette", vignette: 80 }),
+		world: { timeScale: 0.4, desaturate: 0.85, freezeMs: 0 },
+		elements: classic(k, {
+			eyebrow: "FIN DE LA PARTIDA", title: "HAS PERECIDO", context: "{cause}",
+			titleAnim: "blur_in", duration: 1050, textColor: "#f0dedb", contextColor: "#c8a8a5",
+			buttons: [{ action: "respawn", label: "LEVANTARSE" }, { action: "lobby", label: "ABANDONAR" }],
+		}),
+		phases: [
+			k.phase("dusk", "Ocaso", { kind: "time", durationMs: 2000 }, [
+				k.track("cam_crane_overhead", "camera", "Grúa lenta", 0, 1650, { craneHeight: 5.5, fov: 60 }),
+				k.track("char_kinematic_collapse", "character", "Desplome", 0, 1350),
+				k.track("fx_power_drain", "world", "El cuerpo se apaga", 0, 2000),
+			]),
+			// Holds until the player presses "Levantarse" (or 15 s).
+			k.phase("wait", "Espera", { kind: "input", action: "respawn", timeoutMs: 15000 }, [], { desaturate: 1 }),
+		],
+		animations: { enabled: true, preset: "dramatic", stagger: 90, duration: 1050, easing: "easeOutCubic", exitAnimation: "fade" },
+		transitionSeconds: 0.8,
+	}),
+
+	holographic: (k) => ({
+		title: "OPERADOR FUERA DE LÍNEA",
+		message: "Tu siguiente ronda empieza cuando vuelvas.",
+		tone: "neutral",
+		background: {
+			type: "viper_cubes", color: "#050812", overlayColor: "rgba(3, 12, 28, 0.42)", overlayOpacity: 0.2, backdropBlur: 0,
+			cubePrimaryColor: "#73e8ff", cubeSecondaryColor: "#bd8cff", cubeIntensity: 0.52, cubeSpeed: 0.45, cubeScale: 1.05,
+		},
+		world: { timeScale: 0.7, desaturate: 0.1, freezeMs: 0 },
+		elements: classic(k, {
+			eyebrow: "ESTADO  /  ELIMINADO", title: "OPERADOR FUERA DE LÍNEA", context: "{cause}  /  {killer_name}",
+			titleAnim: "fade", duration: 780,
+			buttons: [{ action: "respawn", label: "VOLVER A LA PARTIDA" }, { action: "spectate", label: "OBSERVAR", conditions: { states: ["spectator"] } }],
+			extras: [
+				k.make("progress", "Progreso de reaparición", "progress_bar", 50, 70, 30, 1.2, "", { backgroundColor: "rgba(124,236,255,.1)", borderColor: "#7cecff77", borderWidth: 1, borderStyle: "solid", borderRadius: 999, color: "#7cecff" }, { type: "scale_up", duration: 600, delay: 400 }),
+			],
+		}),
+		phases: [
+			k.phase("scan", "Escaneo", { kind: "time", durationMs: 1300 }, [
+				k.track("fx_shockwave", "world", "Onda de escaneo", 0, 1250, { color: 0x7cecff }),
+				k.track("hud_visor_frame", "hud", "Visor", 0, 1300, { color: "#7cecff" }),
+			]),
+			k.phase("recap", "Resumen", { kind: "time", durationMs: "respawn_delay" }, []),
+		],
+		animations: { enabled: true, preset: "cinematic", stagger: 45, duration: 780, easing: "easeOutCubic", exitAnimation: "fade" },
+	}),
+};
+
+/** Buttons and v3 actions come from the visible action_button elements (same rule as the store). */
+function actionsFrom(elements: DeathScreenElement[]): DeathExperienceAction[] {
+	return elements
+		.filter((e) => e.type === "action_button" && e.action && e.visible !== false)
+		.map((e, i) => normalizeDeathAction({ id: `action_${e.action}`, label: e.content, action: e.action, isPrimary: e.isPrimary === true }, i))
+		.filter((a): a is DeathExperienceAction => a !== null);
+}
+
+export function createDeathScreenTemplate(
+	templateId: DeathScreenTemplateId,
+	current?: Partial<DeathScreenConfig>,
+): DeathScreenConfig {
+	const definition = DEATH_SCREEN_TEMPLATES.find((t) => t.id === templateId) ?? DEATH_SCREEN_TEMPLATES[0]!;
+	const recipe = RECIPES[definition.id];
+	const k = createKit(definition.id, definition.accent);
+	const out = recipe(k, definition);
+	const actions = actionsFrom(out.elements);
+	const backgroundColor = out.backgroundColor ?? "#080a0f";
+	const experience: DeathExperience = {
+		version: DEATH_EXPERIENCE_VERSION,
+		basic: {
+			recipeId: definition.id,
+			tone: out.tone,
+			palette: { accent: definition.accent, background: backgroundColor },
+			title: out.title,
+			message: out.message,
+			showKiller: out.elements.some((e) => (e.type === "killer_info" || e.type === "killer_card" || e.type === "killfeed") && e.visible !== false),
+			stats: out.stats ?? [],
+		},
+		phases: out.phases,
+		world: out.world,
+		actions,
+	};
 	return {
 		...(current || {} as DeathScreenConfig),
-		version: 2,
-		templateId,
+		version: DEATH_EXPERIENCE_VERSION,
+		templateId: definition.id,
 		enabled: current?.enabled !== false,
-		title,
-		message: isMinimal ? "El combate continúa." : "Tu siguiente ronda empieza cuando vuelvas.",
+		title: out.title,
+		message: out.message,
 		subtitle: definition.name,
-		backgroundColor: "#080a0f",
-		accentColor: accent,
+		backgroundColor,
+		accentColor: definition.accent,
 		backgroundImage: undefined,
-		background,
+		background: out.background,
+		// See-through: the world (death camera, slow motion, grey) stays visible behind the HUD.
+		environment: { inheritMapLandscape: true, inheritMapLighting: true },
 		screenBlur: 0,
-		buttons: [{ id: `${id}_action`, label: "VOLVER A LA PARTIDA", action: "respawn", isPrimary: true }],
-		transitions: { duration: 0.3, fadeIn: true, blur: 0, slowMotion: false, freezeDuration: 0 },
+		buttons: actions.map((a) => ({ id: `${k.id}_${a.action}`, label: a.label, action: a.action, isPrimary: a.isPrimary === true })),
+		// Legacy mirrors of `world`, kept in sync by the store's setWorld.
+		transitions: { duration: out.transitionSeconds ?? 0.3, fadeIn: true, blur: 0, slowMotion: out.world.timeScale < 1, freezeDuration: out.world.freezeMs / 1000 },
 		accessibility: current?.accessibility || { reduceMotion: false, highContrast: false, ariaLive: "polite" },
-		animations: {
-			enabled: true,
-			preset: isDark ? "dramatic" : isTerminal ? "arcade" : isMinimal ? "speed" : "cinematic",
-			stagger: isMinimal ? 18 : isDark ? 90 : 45,
-			duration,
-			easing: isDark ? "easeOutCubic" : "easeOutCubic",
-			exitAnimation: "fade",
-		},
-		elements,
+		animations: out.animations ?? { enabled: true, preset: TONE_ANIMATION[out.tone], stagger: 45, duration: 520, easing: "easeOutCubic", exitAnimation: "fade" },
+		elements: out.elements,
+		experience,
 	};
 }

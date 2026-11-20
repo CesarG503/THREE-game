@@ -229,6 +229,29 @@ export interface DeathScreenElementConditions {
 	hideWhenMissingData?: boolean;
 }
 
+/** Looping light / motion effect on a HUD element (see deathScreen/DeathAmbientFx.ts). */
+export type DeathAmbientType = "none" | "glow_pulse" | "breathe" | "float" | "light_sweep" | "flicker" | "glitch" | "spin" | "halo";
+export const DEATH_AMBIENT_TYPES: readonly DeathAmbientType[] = ["none", "glow_pulse", "breathe", "float", "light_sweep", "flicker", "glitch", "spin", "halo"];
+
+export interface DeathScreenElementAmbient {
+	type: DeathAmbientType;
+	/** 0.25 – 4, multiplies the loop speed. */
+	speed?: number;
+	/** 0 – 1.5. */
+	intensity?: number;
+	/** Light color; defaults to the screen accent. */
+	color?: string;
+}
+
+export function normalizeDeathAmbient(raw: any): DeathScreenElementAmbient | undefined {
+	if (!raw || typeof raw !== "object" || !DEATH_AMBIENT_TYPES.includes(raw.type) || raw.type === "none") return undefined;
+	const n = (v: unknown, min: number, max: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : undefined);
+	const speed = n(raw.speed, 0.25, 4);
+	const intensity = n(raw.intensity, 0, 1.5);
+	const color = typeof raw.color === "string" && /^#[0-9a-f]{3,8}$/i.test(raw.color) ? raw.color : undefined;
+	return { type: raw.type, ...(speed !== undefined ? { speed } : {}), ...(intensity !== undefined ? { intensity } : {}), ...(color ? { color } : {}) };
+}
+
 export interface DeathScreenElement {
 	id: string;
 	name: string;
@@ -257,6 +280,8 @@ export interface DeathScreenElement {
 	conditions?: DeathScreenElementConditions;
 	causeOverrides?: Record<string, { content?: string; color?: string; style?: DeathScreenElementStyle }>;
 	animation?: DeathScreenElementAnimation;
+	/** Looping light / motion after the entrance. */
+	ambient?: DeathScreenElementAmbient;
 }
 
 export interface DeathScreenTransitions {
@@ -1497,6 +1522,7 @@ export function normalizeDeathScreenElements(rawElements: any[]): DeathScreenEle
 				conditions: e.conditions && typeof e.conditions === "object" ? { ...e.conditions } : undefined,
 				causeOverrides: e.causeOverrides && typeof e.causeOverrides === "object" ? { ...e.causeOverrides } : undefined,
 				animation,
+				...(normalizeDeathAmbient(e.ambient) ? { ambient: normalizeDeathAmbient(e.ambient) } : {}),
 			};
 		});
 }

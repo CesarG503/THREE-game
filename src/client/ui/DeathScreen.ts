@@ -14,6 +14,7 @@ import {
 	anchorTranslate,
 } from "../types/experienceMode.types";
 import { DeathAnimationService } from "../managers/DeathAnimationService";
+import { applyDeathAmbient, applyDeathOverlay } from "./deathScreen/DeathAmbientFx";
 import { createDefaultCubeEnvironment, type DeathCubeRenderHost } from "./deathScreen/DeathCubeEnvironment";
 import {
 	buildKillerCard,
@@ -701,12 +702,14 @@ export class DeathScreen {
 				} else if (elem.content?.includes("vignette")) {
 					el.style.background = "radial-gradient(circle, transparent 40%, rgba(0,0,0,0.85) 100%)";
 				}
+				// viper light overlays: streaks, grid, impact flash, heartbeat, scrolling scanlines
+				applyDeathOverlay(el, elem.content, config.accentColor || "#ff3b47", { reducedMotion: this.isLoopReduced(config) });
 			}
 
 			// Content injection (strict textContent to prevent XSS)
 			const accent = config.accentColor || "#ff3b47";
-			if (elem.type === "progress_bar") {
-				// fill only, no text
+			if (elem.type === "progress_bar" || elem.type === "effect_overlay") {
+				// fill / light layer only: the content is a keyword, not text
 			} else if (elem.type === "radial_timer") {
 				if (!willRespawn) return;
 				this.liveWidgets.push(buildRadialTimer(el, accent, contentTemplate, state));
@@ -781,6 +784,12 @@ export class DeathScreen {
 				});
 			}
 
+			// Looping light / motion, starting once the entrance has played.
+			if (elem.ambient) {
+				const entranceEnd = (elem.animation?.delay ?? 0) + (elem.animation?.duration ?? config.animations?.duration ?? 400);
+				applyDeathAmbient(el, elem.ambient, config.accentColor || "#ff3b47", { reducedMotion: this.isLoopReduced(config), delayMs: entranceEnd });
+			}
+
 			this.visualContainer.appendChild(el);
 		});
 
@@ -796,6 +805,11 @@ export class DeathScreen {
 			this.respawnTotalSeconds = 0;
 			for (const w of this.liveWidgets) w.update(1, 0);
 		}
+	}
+
+	private isLoopReduced(config: DeathScreenConfig): boolean {
+		const prefers = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		return config.accessibility?.reduceMotion === true || prefers;
 	}
 
 	private renderRewardsPanel(config: DeathScreenConfig, state: DeathState, currentState: "respawn" | "last_life" | "game_over" | "spectator") {

@@ -8,7 +8,7 @@ const server = await createServer({ server: { middlewareMode: true }, appType: "
 after(() => server.close());
 
 const { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } = await server.ssrLoadModule("/src/client/ui/deathScreen/DeathScreenTemplates.ts");
-const { migrateDeathScreenConfig } = await server.ssrLoadModule("/src/client/types/experienceMode.types.ts");
+const { migrateDeathScreenConfig, normalizeDeathScreenElements, DEATH_AMBIENT_TYPES } = await server.ssrLoadModule("/src/client/types/experienceMode.types.ts");
 const { DEATH_EXPERIENCE_ACTIONS } = await server.ssrLoadModule("/src/client/types/deathExperience.types.ts");
 const { ALL_BUILTIN_MODULES } = await server.ssrLoadModule("/src/client/dev/death-lab/studio/BuiltinModules.ts");
 const { DeathExperienceStore } = await server.ssrLoadModule("/src/client/ui/deathEditor/DeathExperienceStore.ts");
@@ -144,4 +144,31 @@ test("no code branches on the recipe or template id", () => {
 	const branch = /\b(templateId|recipeId)\s*[!=]==?\s*["']|case\s+["'](?:street_down|fallen_champion|last_stand|viper_overdrive|blackout_protocol|holo_reconstruction|cinematic_defeat|viper_neon|minimal_competitive|glitch_terminal|dark_soul|holographic)["']/;
 	const offenders = files.filter((f) => !f.endsWith("DeathScreenTemplates.ts") && branch.test(readFileSync(f, "utf8")));
 	assert.deepEqual(offenders, []);
+});
+
+test("recipes use viper light: looping effects and light layers, all of them shown somewhere", () => {
+	const ambients = new Set();
+	const overlays = new Set();
+	for (const { def, screen } of recipes) {
+		const lit = screen.elements.filter((e) => e.ambient);
+		assert.ok(lit.length >= 3, `${def.id}: at least three elements with light/motion (${lit.length})`);
+		assert.ok(screen.elements.some((e) => e.type === "effect_overlay"), `${def.id}: has a light layer`);
+		for (const e of lit) ambients.add(e.ambient.type);
+		for (const e of screen.elements) if (e.type === "effect_overlay") overlays.add(e.content);
+		const saved = migrateDeathScreenConfig(JSON.parse(JSON.stringify(screen)), {});
+		assert.deepEqual(saved.elements.filter((e) => e.ambient).map((e) => e.ambient), lit.map((e) => e.ambient), `${def.id}: light survives save/load`);
+	}
+	assert.deepEqual(DEATH_AMBIENT_TYPES.filter((t) => t !== "none" && !ambients.has(t)), [], "effects not shown by any recipe");
+	for (const kind of ["light_streaks", "grid", "flash", "heartbeat"]) assert.ok(overlays.has(kind), `overlay ${kind}`);
+});
+
+test("light effects from map data are bounded", () => {
+	const [a, b, c] = normalizeDeathScreenElements([
+		{ id: "a", type: "title", ambient: { type: "glow_pulse", speed: 99, intensity: -3, color: "red;background:url(x)" } },
+		{ id: "b", type: "title", ambient: { type: "explode" } },
+		{ id: "c", type: "title", ambient: { type: "none" } },
+	]);
+	assert.deepEqual(a.ambient, { type: "glow_pulse", speed: 4, intensity: 0 });
+	assert.equal(b.ambient, undefined);
+	assert.equal(c.ambient, undefined);
 });

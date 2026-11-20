@@ -37,6 +37,7 @@ import { StudioBackgroundManager } from "./studio/StudioBackgroundManager";
 import { StudioGraphEditor, type BezierCurveTuple } from "./studio/StudioGraphEditor";
 import { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } from "./deathScreen/DeathScreenTemplates";
 import { createDefaultCubeEnvironment } from "./deathScreen/DeathCubeEnvironment";
+import { applyDeathAmbient, applyDeathOverlay, DEATH_AMBIENT_LABELS, DEATH_OVERLAY_LABELS } from "./deathScreen/DeathAmbientFx";
 import { DeathExperienceStore } from "./deathEditor/DeathExperienceStore";
 import { renderDeathBasicPanel } from "./deathEditor/BasicPanel";
 import { DeathProPanel } from "./deathEditor/ProPanel";
@@ -4412,10 +4413,16 @@ export class DeathScreenEditor {
 				else if (shape === "corner") node.style.clipPath = "polygon(0 0, 100% 0, 100% 25%, 25% 25%, 25% 100%, 0 100%)";
 			}
 
+			// viper light: overlays and looping effects play live on the canvas too.
+			const canvasAccent = this.screen.accentColor || "#ff3b47";
+			if (elem.type === "effect_overlay") applyDeathOverlay(node, elem.content, canvasAccent);
+			if (elem.ambient) applyDeathAmbient(node, elem.ambient, canvasAccent);
+
 			// Content evaluation
 		let rawContent = elem.content || elem.text || "";
 			if (!rawContent && elem.type === "title") rawContent = this.screen.title || "HAS MUERTO";
 			if (!rawContent && elem.type === "subtitle") rawContent = this.screen.subtitle || "Volviendo al punto de inicio...";
+			if (elem.type === "effect_overlay") rawContent = "";
 			node.textContent = evaluateDynamicTokens(rawContent, {
 				cause: "damage",
 				respawnDelay: 0,
@@ -5206,6 +5213,8 @@ export class DeathScreenEditor {
 			body.appendChild(this.createTextInput("Contenido", element.content || element.text || "", "Contenido", (content) => update(() => { element.content = content; })));
 			body.appendChild(this.createColorPickerInput("Color", element.style?.color || "#ffffff", (color) => update(() => { element.style = { ...element.style, color }; })));
 		}
+
+		body.appendChild(this.renderLightSection(element));
 
 		const actions = document.createElement("div");
 		actions.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:2px;";
@@ -6231,7 +6240,42 @@ export class DeathScreenEditor {
 			this.renderConditionsSection(elem, scroll);
 		}
 
+		scroll.appendChild(this.renderLightSection(elem));
 		this.propertiesPanelEl!.appendChild(scroll);
+	}
+
+	/** "Luz y movimiento": looping viper light effect (and overlay look) for one element. */
+	private renderLightSection(elem: DeathScreenElement): HTMLElement {
+		const box = this.createSectionBox("Luz y movimiento");
+		const update = (mutate: () => void) => {
+			this.recordHistory();
+			mutate();
+			this.onSync();
+			this.updateCanvas();
+			this.updatePropertiesPanel();
+		};
+		if (elem.type === "effect_overlay") {
+			box.appendChild(this.createSelectInput("Superposición", Object.keys(DEATH_OVERLAY_LABELS).find((k) => elem.content?.includes(k)) || "scanlines",
+				Object.entries(DEATH_OVERLAY_LABELS).map(([value, label]) => ({ value, label })),
+				(value) => update(() => { elem.content = value; })));
+		}
+		const current = elem.ambient?.type ?? "none";
+		box.appendChild(this.createSelectInput("Efecto continuo", current,
+			Object.entries(DEATH_AMBIENT_LABELS).map(([value, label]) => ({ value, label })),
+			(value) => update(() => {
+				if (value === "none") delete elem.ambient;
+				else elem.ambient = { ...elem.ambient, type: value as NonNullable<DeathScreenElement["ambient"]>["type"] };
+			})));
+		if (elem.ambient) {
+			const ambient = elem.ambient;
+			// Sliders: one undo step per drag, live canvas while dragging.
+			const live = (mutate: () => void) => { mutate(); this.onSync(); this.updateCanvas(); };
+			const begin = () => this.recordHistory();
+			box.appendChild(this.createSliderInput("Velocidad", Math.round((ambient.speed ?? 1) * 100), 25, 400, "%", (v) => live(() => { ambient.speed = v / 100; }), begin));
+			box.appendChild(this.createSliderInput("Intensidad", Math.round((ambient.intensity ?? 1) * 100), 0, 150, "%", (v) => live(() => { ambient.intensity = v / 100; }), begin));
+			box.appendChild(this.createColorPickerInput("Color de la luz", ambient.color || this.screen.accentColor || "#08d9ff", (c) => update(() => { ambient.color = c; })));
+		}
+		return box;
 	}
 
 	/** Position, size, rotation and pivot, shared by every element kind. Every edit is undoable and saved. */

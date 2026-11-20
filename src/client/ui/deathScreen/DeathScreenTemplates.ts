@@ -160,7 +160,9 @@ export const DEATH_SCREEN_TEMPLATES: DeathScreenTemplateDefinition[] = [
 // Kit: small builders shared by every recipe (data helpers, no behaviour)
 // ---------------------------------------------------------------------------
 
-type ElementOptions = Pick<DeathScreenElement, "action" | "isPrimary" | "conditions" | "fallbackContent" | "anchor">;
+type ElementOptions = Pick<DeathScreenElement, "action" | "isPrimary" | "conditions" | "fallbackContent" | "anchor" | "ambient">;
+type Ambient = NonNullable<DeathScreenElement["ambient"]>;
+type OverlayKind = "light_streaks" | "grid" | "flash" | "heartbeat" | "scanlines" | "vignette";
 type Anim = DeathScreenElement["animation"];
 
 interface RecipeKit {
@@ -169,6 +171,17 @@ interface RecipeKit {
 	make(suffix: string, name: string, type: DeathScreenElement["type"], x: number, y: number, width: number, height: number, content: string, style?: DeathScreenElement["style"], animation?: Anim, options?: ElementOptions): DeathScreenElement;
 	track(moduleId: string, lane: DeathTrackLane, name: string, startTime: number, duration: number, params?: Record<string, unknown>, enabled?: boolean): DeathTrack;
 	phase(id: string, name: string, advance: DeathPhaseAdvance, tracks: DeathTrack[], world?: Partial<DeathWorldConfig>): DeathPhase;
+	/** Full-screen viper light layer (streaks, grid, impact flash, heartbeat…). */
+	overlay(kind: OverlayKind, opacity?: number, delay?: number): DeathScreenElement;
+}
+
+/** Adds looping light to elements by id suffix (e.g. { title: { type: "glow_pulse" } }). Plain data: editable afterwards. */
+function withLight(elements: DeathScreenElement[], lights: Record<string, Ambient>): DeathScreenElement[] {
+	for (const e of elements) {
+		const key = Object.keys(lights).find((suffix) => e.id.endsWith(`_${suffix}`));
+		if (key) e.ambient = { ...lights[key]! };
+	}
+	return elements;
 }
 
 /** What a recipe defines. Everything else (version, ids, actions, legacy mirrors) is derived. */
@@ -192,6 +205,15 @@ const TONE_ANIMATION: Record<DeathExperienceTone, NonNullable<DeathScreenConfig[
 	playful: "arcade",
 	tactical: "tactical",
 	horror: "dramatic",
+};
+
+const OVERLAY_NAMES: Record<OverlayKind, string> = {
+	light_streaks: "Haces de luz",
+	grid: "Rejilla de luz",
+	flash: "Destello de impacto",
+	heartbeat: "Latido",
+	scanlines: "Scanlines",
+	vignette: "Viñeta",
 };
 
 function createKit(templateId: DeathScreenTemplateId, accent: string): RecipeKit {
@@ -226,6 +248,16 @@ function createKit(templateId: DeathScreenTemplateId, accent: string): RecipeKit
 			keyframes: [],
 		}),
 		phase: (phaseId, name, advance, tracks, world) => ({ id: phaseId, name, advance, tracks, ...(world ? { world } : {}) }),
+		overlay: (kind, opacity = 1, delay = 0) => ({
+			id: `${id}_fx-${kind}`,
+			name: OVERLAY_NAMES[kind],
+			type: "effect_overlay",
+			x: 50, y: 50, width: 100, height: 100,
+			zIndex: 2,
+			content: kind,
+			style: { opacity },
+			animation: { type: "fade", duration: 300, delay, easing: "easeOutCubic" },
+		}),
 	};
 }
 
@@ -396,7 +428,45 @@ function showcase(k: RecipeKit, variant: "overdrive" | "blackout" | "holo"): Pic
 			},
 		}),
 	};
-	return { elements, background };
+	// viper light: every showcase gets its own loop set and light layers.
+	const lights: Record<string, Ambient> = isOverdrive ? {
+		"brand": { type: "light_sweep", speed: 0.8 },
+		"title": { type: "glow_pulse", intensity: 1.1 },
+		"hero-line": { type: "glow_pulse", speed: 1.6, intensity: 1.4 },
+		"hero-slash": { type: "breathe", speed: 0.6, intensity: 0.8 },
+		"kill-report": { type: "light_sweep", speed: 0.6, intensity: 0.7 },
+		"kills": { type: "glow_pulse", speed: 1.2 },
+		"countdown": { type: "breathe", speed: 1.8 },
+		"lives-rail": { type: "glow_pulse", speed: 1.4, color: secondary },
+		"respawn-action": { type: "light_sweep", speed: 1.2 },
+	} : isBlackout ? {
+		"title": { type: "flicker", speed: 0.7 },
+		"signal": { type: "flicker", speed: 1.3 },
+		"rail": { type: "glow_pulse", speed: 1.5, intensity: 1.3 },
+		"threat-panel": { type: "halo", speed: 0.7, intensity: 0.6 },
+		"kill-report": { type: "glitch", speed: 0.7, intensity: 0.6 },
+		"progress": { type: "glow_pulse", speed: 1.2 },
+		"respawn-action": { type: "light_sweep", speed: 1.1 },
+	} : {
+		"holo-ring-outer": { type: "spin", speed: 0.7 },
+		"holo-ring-inner": { type: "spin", speed: 1.6 },
+		"holo-axis": { type: "glow_pulse", speed: 1.4 },
+		"holo-cross": { type: "glow_pulse", speed: 1.1 },
+		"brand": { type: "light_sweep", speed: 0.8 },
+		"title": { type: "float", speed: 0.8, intensity: 0.6 },
+		"core-countdown": { type: "breathe", speed: 1.6, intensity: 1.2 },
+		"progress": { type: "glow_pulse", speed: 1.3 },
+		"holo-shard-left": { type: "float", speed: 1.1 },
+		"holo-shard-right": { type: "float", speed: 0.9 },
+		"kill-report": { type: "halo", speed: 0.7, intensity: 0.5, color: secondary },
+		"respawn-action": { type: "light_sweep", speed: 1 },
+	};
+	const layers = isOverdrive
+		? [k.overlay("flash"), k.overlay("light_streaks", 0.9, 200)]
+		: isBlackout
+			? [k.overlay("grid", 0.55, 100)]
+			: [k.overlay("light_streaks", 0.7, 300), k.overlay("grid", 0.35, 200)];
+	return { elements: withLight([...layers, ...elements], lights), background };
 }
 
 /** The six "classic" recipes share one layout: badge, title, divider, context line and buttons. */
@@ -411,6 +481,9 @@ function classic(k: RecipeKit, opts: {
 	titleShadow?: string;
 	buttons: Array<{ action: NonNullable<DeathScreenElement["action"]>; label: string; conditions?: DeathScreenElement["conditions"] }>;
 	extras?: DeathScreenElement[];
+	/** Loop on the title; the badge, divider and main button get matching viper light. */
+	titleLight: Ambient;
+	overlays?: DeathScreenElement[];
 }): DeathScreenElement[] {
 	const { make, accent } = k;
 	const font = "'Rajdhani', sans-serif";
@@ -438,7 +511,13 @@ function classic(k: RecipeKit, opts: {
 			buttonStyle(accent, primary), { type: "slide_up", duration: 430, delay: 440 + i * 60, easing: "easeOutCubic" },
 			{ action: b.action, isPrimary: primary, ...(b.conditions ? { conditions: b.conditions } : {}) }));
 	});
-	return elements;
+	withLight(elements, {
+		"eyebrow": { type: "light_sweep", speed: 0.7 },
+		"title": opts.titleLight,
+		"divider": { type: "glow_pulse", speed: 1.3, intensity: 1.2 },
+		[`action-${opts.buttons[0]?.action}`]: { type: "light_sweep", speed: 1.1 },
+	});
+	return [...(opts.overlays ?? []), ...elements];
 }
 
 const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
@@ -513,12 +592,13 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			tone: "dramatic",
 			background: worldBackdrop("rgba(0,0,0,.6)", 0.25, { pattern: "vignette", vignette: 70 }),
 			world: { timeScale: 0.25, desaturate: 1, freezeMs: 0 },
-			elements: [
+			elements: withLight([
+				k.overlay("flash", 1),
 				make("vignette", "Viñeta", "effect_overlay", 50, 50, 100, 100, "vignette", { opacity: 0.8 }, { type: "fade", duration: 900, delay: 0 }),
 				make("cause", "Causa", "subtitle", 50, 66, 60, 5, "{cause}", quiet({ textAlign: "center", fontSize: 14, color: "rgba(240,240,240,.7)", letterSpacing: 3, textTransform: "uppercase" }), { type: "fade", duration: 600, delay: 2600 }),
 				make("countdown", "Vuelves en", "respawn_countdown", 50, 86, 30, 5, "VUELVES EN {countdown}", quiet({ textAlign: "center", fontSize: 12, color: "rgba(240,240,240,.6)", letterSpacing: 2 }), { type: "fade", duration: 500, delay: 2800 }, { conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] } }),
 				make("action-respawn", "Botón principal", "action_button", 50, 93, 24, 6, "LEVANTARSE", buttonStyle(accent, true, { color: "#111", backgroundColor: "#e8e8e8", borderRadius: 0, letterSpacing: 4 }), { type: "fade", duration: 500, delay: 3000 }, { action: "respawn", isPrimary: true }),
-			],
+			], { "action-respawn": { type: "light_sweep", speed: 0.9, color: "#ffffff" }, "cause": { type: "flicker", speed: 0.5, intensity: 0.5, color: "#ffffff" }, "countdown": { type: "glow_pulse", speed: 0.8, intensity: 0.5, color: "#ffffff" } }),
 			phases: [
 				k.phase("fall", "Caída", { kind: "time", durationMs: 2600 }, [
 					k.track("cam_ground_dolly", "camera", "Cámara a ras de suelo", 0, 2600, { dollyDuration: 1400, panDuration: 1200, panDelay: 1400 }),
@@ -544,7 +624,8 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			background: worldBackdrop("rgba(20,10,40,.55)", 0.3),
 			world: { timeScale: 0.5, desaturate: 0.15, freezeMs: 0 },
 			stats: ["xpGained", "damageDealt"],
-			elements: [
+			elements: withLight([
+				k.overlay("light_streaks", 0.9, 200), k.overlay("flash", 0.7),
 				make("title", "Título principal", "title", 50, 14, 60, 9, "HAS CAÍDO", bigTitle(accent, { textAlign: "center", fontSize: 38 }), { type: "pop", duration: 520, delay: 80, easing: "easeOutBack" }),
 				make("killer-card", "Tarjeta del rival", "killer_card", 50, 30, 34, 12, "", { backgroundColor: "rgba(20,12,36,.82)", borderColor: `${accent}88`, borderWidth: 1, borderStyle: "solid", borderRadius: 10, color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 15, fontWeight: 800 }, { type: "slide_down", duration: 500, delay: 200 }),
 				make("timer", "Temporizador radial", "radial_timer", 50, 64, 12, 18, "{countdown}", { color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 26, fontWeight: 900 }, { type: "scale_up", duration: 500, delay: 360 }, { conditions: { states: ["respawn", "last_life"] } }),
@@ -552,7 +633,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 				make("damage", "Daño causado", "stats", 78, 64, 20, 6, "DAÑO {damage_dealt}", quiet({ textAlign: "center", color: "#fff", fontSize: 16 }), { type: "fade", duration: 400, delay: 460 }),
 				make("action-respawn", "Botón principal", "action_button", 38, 86, 22, 7, "REAPARECER", buttonStyle(accent, true, { borderRadius: 999 }), { type: "slide_up", duration: 430, delay: 500 }, { action: "respawn", isPrimary: true }),
 				make("action-switch_loadout", "Cambiar equipamiento", "action_button", 62, 86, 22, 7, "CAMBIAR EQUIPO", buttonStyle(accent, false, { borderRadius: 999 }), { type: "slide_up", duration: 430, delay: 560 }, { action: "switch_loadout", isPrimary: false }),
-			],
+			], { "title": { type: "breathe", speed: 0.8, intensity: 0.9 }, "killer-card": { type: "halo", speed: 0.8, intensity: 0.9 }, "timer": { type: "glow_pulse", speed: 1.4 }, "xp": { type: "glow_pulse", speed: 1 }, "action-respawn": { type: "light_sweep", speed: 1.1 }, "action-switch_loadout": { type: "halo", speed: 0.9, intensity: 0.6, color: "#8b5cf6" } }),
 			phases: [
 				k.phase("final-blow", "Golpe final", { kind: "data", field: "verified_kill", timeoutMs: 1000 }, [
 					k.track("char_bullet_freeze", "character", "Pose congelada", 0, 1000, { freezePose: 0.35 }),
@@ -579,7 +660,8 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			background: worldBackdrop("rgba(6,10,6,.5)", 0.22),
 			world: { timeScale: 0.7, desaturate: 0.3, freezeMs: 0 },
 			stats: ["placement", "killCount", "damageDealt"],
-			elements: [
+			elements: withLight([
+				k.overlay("grid", 0.45, 200),
 				make("placement", "Puesto final", "placement", 14, 18, 18, 16, "PUESTO FINAL", { color: accent, fontFamily: "'Rajdhani', sans-serif", fontSize: 26, fontWeight: 900 }, { type: "pop", duration: 520, delay: 200 }, { anchor: "top-left" }),
 				make("title", "Título principal", "title", 50, 12, 50, 7, "FUERA DE LA PARTIDA", bigTitle(accent, { textAlign: "center", fontSize: 30, letterSpacing: 5 }), { type: "fade", duration: 500, delay: 80 }),
 				make("killer", "Eliminado por", "killer_info", 50, 20, 50, 5, "ELIMINADO POR {killer_name} · {killer_weapon}", quiet({ textAlign: "center", fontSize: 13 }), { type: "fade", duration: 500, delay: 260 }, { fallbackContent: "{cause}" }),
@@ -588,7 +670,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 				make("action-spectate_killer", "Espectar al rival", "action_button", 34, 90, 22, 7, "ESPECTAR AL RIVAL", buttonStyle(accent, true, { color: "#0b1206" }), { type: "slide_up", duration: 430, delay: 480 }, { action: "spectate_killer", isPrimary: true }),
 				make("action-lobby", "Volver al lobby", "action_button", 58, 90, 18, 7, "SALIR", buttonStyle(accent, false), { type: "slide_up", duration: 430, delay: 540 }, { action: "lobby", isPrimary: false }),
 				make("action-respawn", "Reaparecer (si el modo lo permite)", "action_button", 78, 90, 18, 7, "REAPARECER", buttonStyle(accent, false), { type: "slide_up", duration: 430, delay: 600 }, { action: "respawn", isPrimary: false, conditions: { states: ["respawn", "last_life"] } }),
-			],
+			], { "placement": { type: "breathe", speed: 0.9, intensity: 1.1 }, "title": { type: "glow_pulse", speed: 0.7, intensity: 0.8 }, "action-spectate_killer": { type: "light_sweep", speed: 1.1 } }),
 			phases: [
 				k.phase("overview", "Vista aérea", { kind: "time", durationMs: 1700 }, [
 					k.track("cam_crane_overhead", "camera", "Grúa sobre la caída", 0, 1650),
@@ -613,6 +695,8 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			eyebrow: "ESTADO  /  ELIMINADO", title: "HAS CAÍDO EN COMBATE", context: "{cause}  /  {killer_name}",
 			titleAnim: "fade", duration: 780,
 			buttons: [{ action: "respawn", label: "VOLVER A LA PARTIDA" }, { action: "lobby", label: "SALIR AL LOBBY" }],
+			titleLight: { type: "glow_pulse", speed: 0.6, intensity: 0.9 },
+			overlays: [k.overlay("flash", 0.8), k.overlay("light_streaks", 0.5, 400)],
 		}),
 		phases: [
 			k.phase("fall", "Caída", { kind: "time", durationMs: 3400 }, [
@@ -638,8 +722,10 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			eyebrow: "VIPER.IO  /  ELIMINADO", title: "SEÑAL PERDIDA", context: "{cause}  /  {killer_name}",
 			titleAnim: "scale_up", duration: 520,
 			buttons: [{ action: "respawn", label: "VOLVER A LA PARTIDA" }, { action: "restart", label: "REINICIAR" }],
+			titleLight: { type: "flicker", speed: 0.9, intensity: 1.2 },
+			overlays: [k.overlay("light_streaks", 1, 100), k.overlay("grid", 0.6, 150)],
 			extras: [
-				k.make("timer", "Temporizador radial", "radial_timer", 50, 70, 10, 15, "", { color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 22, fontWeight: 900 }, { type: "pop", duration: 460, delay: 380 }, { conditions: { states: ["respawn", "last_life"] } }),
+				k.make("timer", "Temporizador radial", "radial_timer", 50, 70, 10, 15, "", { color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 22, fontWeight: 900 }, { type: "pop", duration: 460, delay: 380 }, { conditions: { states: ["respawn", "last_life"] }, ambient: { type: "halo", speed: 1.2 } }),
 			],
 		}),
 		phases: [
@@ -663,8 +749,10 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			eyebrow: "ESTADO  /  ELIMINADO", title: "ELIMINADO", context: "{cause} · POR {killer_name}",
 			titleAnim: "fade", duration: 260, textColor: "#f5f8fb",
 			buttons: [{ action: "respawn", label: "REAPARECER" }, { action: "spectate", label: "OBSERVAR", conditions: { states: ["spectator"] } }],
+			titleLight: { type: "glow_pulse", speed: 1.2, intensity: 0.5 },
+			overlays: [k.overlay("flash", 0.5)],
 			extras: [
-				k.make("killfeed", "Registro de eliminación", "killfeed", 84, 12, 28, 8, "", { fontFamily: "'Rajdhani', sans-serif", fontSize: 13, fontWeight: 700, color: "#fff", backgroundColor: "rgba(8,13,18,.68)", borderRadius: 3, padding: 8 }, { type: "slide_left", duration: 300, delay: 60 }, { anchor: "top-right" }),
+				k.make("killfeed", "Registro de eliminación", "killfeed", 84, 12, 28, 8, "", { fontFamily: "'Rajdhani', sans-serif", fontSize: 13, fontWeight: 700, color: "#fff", backgroundColor: "rgba(8,13,18,.68)", borderRadius: 3, padding: 8 }, { type: "slide_left", duration: 300, delay: 60 }, { anchor: "top-right", ambient: { type: "light_sweep", speed: 0.6, intensity: 0.6 } }),
 				k.make("killer", "Atacante", "killer_info", 50, 66, 40, 5, "{killer_weapon}", quiet({ textAlign: "center", fontSize: 12 }), { type: "fade", duration: 260, delay: 200 }, { fallbackContent: "" }),
 			],
 		}),
@@ -690,6 +778,8 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			eyebrow: "// SEÑAL_PERDIDA", title: "CONEXIÓN TERMINADA", context: "{cause}  /  {killer_name}",
 			titleAnim: "slide_left", duration: 340, titleShadow: "2px 0 #ff4fc8, -2px 0 #4cecff",
 			buttons: [{ action: "respawn", label: "RECONECTAR" }, { action: "report", label: "REPORTAR" }],
+			titleLight: { type: "glitch", speed: 1.2, intensity: 1.3 },
+			overlays: [k.overlay("grid", 0.5, 100)],
 			extras: [k.make("scanlines", "Scanlines", "effect_overlay", 50, 50, 100, 100, "scanlines", { opacity: 0.18 }, { type: "fade", duration: 200, delay: 0 })],
 		}),
 		phases: [
@@ -715,6 +805,8 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			eyebrow: "FIN DE LA PARTIDA", title: "HAS PERECIDO", context: "{cause}",
 			titleAnim: "blur_in", duration: 1050, textColor: "#f0dedb", contextColor: "#c8a8a5",
 			buttons: [{ action: "respawn", label: "LEVANTARSE" }, { action: "lobby", label: "ABANDONAR" }],
+			titleLight: { type: "breathe", speed: 0.45, intensity: 0.8, color: "#b3261e" },
+			overlays: [k.overlay("heartbeat", 0.9, 600)],
 		}),
 		phases: [
 			k.phase("dusk", "Ocaso", { kind: "time", durationMs: 2000 }, [
@@ -742,8 +834,10 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			eyebrow: "ESTADO  /  ELIMINADO", title: "OPERADOR FUERA DE LÍNEA", context: "{cause}  /  {killer_name}",
 			titleAnim: "fade", duration: 780,
 			buttons: [{ action: "respawn", label: "VOLVER A LA PARTIDA" }, { action: "spectate", label: "OBSERVAR", conditions: { states: ["spectator"] } }],
+			titleLight: { type: "float", speed: 0.8, intensity: 0.7 },
+			overlays: [k.overlay("grid", 0.7, 100), k.overlay("light_streaks", 0.6, 300)],
 			extras: [
-				k.make("progress", "Progreso de reaparición", "progress_bar", 50, 70, 30, 1.2, "", { backgroundColor: "rgba(124,236,255,.1)", borderColor: "#7cecff77", borderWidth: 1, borderStyle: "solid", borderRadius: 999, color: "#7cecff" }, { type: "scale_up", duration: 600, delay: 400 }),
+				k.make("progress", "Progreso de reaparición", "progress_bar", 50, 70, 30, 1.2, "", { backgroundColor: "rgba(124,236,255,.1)", borderColor: "#7cecff77", borderWidth: 1, borderStyle: "solid", borderRadius: 999, color: "#7cecff" }, { type: "scale_up", duration: 600, delay: 400 }, { ambient: { type: "glow_pulse", speed: 1.3 } }),
 			],
 		}),
 		phases: [

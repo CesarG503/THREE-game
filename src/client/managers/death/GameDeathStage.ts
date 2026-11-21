@@ -13,29 +13,54 @@
 import * as THREE from "three";
 import type { CharacterRig, DeathStage, DeathStageFx } from "../../dev/death-lab/studio/DeathStage";
 
+/** Half the thickness of a lying blocky body, so it rests on the floor instead of sinking in. */
+const LYING_LIFT = 0.18;
+
+/** A rig that can re-apply its last pose after the game's own animation ran. */
+export interface HoldableCharacterRig extends CharacterRig {
+	/** Re-applies the last pose set by a module; does nothing while standing (pose 0). */
+	hold(): void;
+}
+
 /** Wraps a character model so modules can collapse it and stand it back up. */
-export function createCharacterRig(model: THREE.Object3D | null | undefined): CharacterRig {
+export function createCharacterRig(model: THREE.Object3D | null | undefined): HoldableCharacterRig {
 	const root = model ?? new THREE.Group();
 	const body = root.children[0] ?? null;
 	const rest = body ? { position: body.position.clone(), rotation: body.rotation.clone() } : null;
 	// Modules that move the pelvis directly get a detached pivot: harmless on real models.
 	const pelvis = new THREE.Group();
+	let current = 0;
+	// Feet height in the body's parent space: the model root sits on the ground.
+	const feetY = 0;
 
-	return {
+	const rig: HoldableCharacterRig = {
 		root,
 		pelvis,
 		materials: {},
+		hold() {
+			if (current > 0) rig.setPose(current);
+		},
 		setPose(progress: number) {
 			if (!body || !rest) return;
 			const p = Math.max(0, Math.min(1, progress));
+			current = p;
 			body.position.copy(rest.position);
 			body.rotation.copy(rest.rotation);
 			if (p <= 0) return;
 			// Flinch back, then fall forward onto the ground.
 			const fall = p < 0.35 ? (p / 0.35) * 0.25 : 0.25 + ((p - 0.35) / 0.65) * (Math.PI / 2 - 0.25);
 			body.rotation.x = rest.rotation.x - fall;
+			// The body pivots on its middle; turn it around the feet instead so it
+			// ends lying on the ground, not floating at hip height.
+			const h = rest.position.y - feetY;
+			if (h > 0) {
+				const lie = Math.min(1, fall / (Math.PI / 2));
+				body.position.y = feetY + h * Math.cos(fall) + LYING_LIFT * lie;
+				body.position.z = rest.position.z - h * Math.sin(fall);
+			}
 		},
 	};
+	return rig;
 }
 
 export class GameDeathStage implements DeathStage {
@@ -43,7 +68,7 @@ export class GameDeathStage implements DeathStage {
 	readonly camera: THREE.PerspectiveCamera;
 	readonly cameraTarget: THREE.Vector3;
 	readonly anchor: THREE.Vector3;
-	readonly victimRig: CharacterRig;
+	readonly victimRig: HoldableCharacterRig;
 	readonly fx: DeathStageFx;
 	private readonly temps = new Set<THREE.Object3D>();
 	private readonly shockwave: THREE.Mesh;

@@ -830,6 +830,15 @@ export class DeathManager {
 		return this.deathExperience?.cameraActive === true;
 	}
 
+	/**
+	 * Called by GameLoop right after the character update: the character's own
+	 * animation eases the body back upright every frame, so a collapsed pose
+	 * from the experience is re-applied until the experience stops.
+	 */
+	public holdDeathPose() {
+		this.deathExperience?.holdPose();
+	}
+
 	/** Forwarded from emitSignal so phases can advance on map logic signals. */
 	public onLogicSignal(signal: string) {
 		this.notifyDeathExperience({ kind: "signal", signal });

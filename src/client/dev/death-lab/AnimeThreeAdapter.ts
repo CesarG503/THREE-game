@@ -7,6 +7,13 @@ export interface CameraAnimationParams {
   fov?: number;
   duration?: number;
   ease?: string;
+  /**
+   * Start values. Tweens capture their start when they are created, so a move
+   * queued after another one on the same timeline must say where it starts
+   * (the end of the previous move); otherwise it jumps back to the camera's
+   * pose at creation time.
+   */
+  from?: { position?: { x: number; y: number; z: number }; target?: { x: number; y: number; z: number }; fov?: number };
 }
 
 export interface TransformAnimationParams {
@@ -104,11 +111,8 @@ export class AnimeThreeAdapter {
 
     // Camera position interpolation
     if (params.position) {
-      const posProxy = {
-        x: camera.position.x,
-        y: camera.position.y,
-        z: camera.position.z,
-      };
+      const from = params.from?.position ?? camera.position;
+      const posProxy = { x: from.x, y: from.y, z: from.z };
 
       const animProps: any = {
         duration,
@@ -132,11 +136,8 @@ export class AnimeThreeAdapter {
 
     // Camera target (lookAt) interpolation
     if (params.target) {
-      const targetProxy = {
-        x: targetLookAt.x,
-        y: targetLookAt.y,
-        z: targetLookAt.z,
-      };
+      const from = params.from?.target ?? targetLookAt;
+      const targetProxy = { x: from.x, y: from.y, z: from.z };
 
       const animProps: any = {
         duration,
@@ -160,7 +161,7 @@ export class AnimeThreeAdapter {
 
     // Camera FOV zoom interpolation
     if (params.fov !== undefined) {
-      const fovProxy = { fov: camera.fov };
+      const fovProxy = { fov: params.from?.fov ?? camera.fov };
       const animProps: any = {
         fov: params.fov,
         duration,

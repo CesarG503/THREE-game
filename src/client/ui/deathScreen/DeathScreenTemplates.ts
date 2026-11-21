@@ -293,13 +293,13 @@ type Recipe = (k: RecipeKit, def: DeathScreenTemplateDefinition) => RecipeOutput
 
 const quiet = (extra: DeathScreenElement["style"] = {}): DeathScreenElement["style"] => ({
 	fontFamily: "'Rajdhani', sans-serif", fontSize: 12, fontWeight: 700,
-	color: "rgba(224,238,250,.72)", textAlign: "left", letterSpacing: 1.3, ...extra,
+	color: "rgba(224,238,250,.8)", textAlign: "left", letterSpacing: 1.3, textShadow: "0 1px 4px rgba(0,0,0,.85)", ...extra,
 });
 
 const bigTitle = (accent: string, extra: DeathScreenElement["style"] = {}): DeathScreenElement["style"] => ({
 	fontFamily: "'Rajdhani', sans-serif", fontSize: 44, fontWeight: 950, color: "#f5fbff",
 	textAlign: "left", textTransform: "uppercase", letterSpacing: 3.6,
-	textShadow: `0 0 14px ${accent}88, 0 0 48px ${accent}33`, ...extra,
+	textShadow: `0 2px 10px rgba(0,0,0,.7), 0 0 14px ${accent}88, 0 0 48px ${accent}33`, ...extra,
 });
 
 /** Overdrive / Blackout / Holo share the arena composition kit. */
@@ -332,7 +332,7 @@ function showcase(k: RecipeKit, variant: "overdrive" | "blackout" | "holo"): Pic
 
 	const elements: DeathScreenElement[] = isOverdrive ? [
 		make("brand", "Señal VIPER", "badge", 7, 8, 27, 5, "VIPER.IO  /  {game_mode}", badgeStyle, { type: "fade", duration: 420, delay: 50 }, { anchor: "top-left" }),
-		make("round-tag", "Tiempo de partida", "text", 93, 9, 24, 4, "PARTIDA · {match_time}", { ...quietText, color: accent, textAlign: "right", fontSize: 10, letterSpacing: 2 }, { type: "fade", duration: 420, delay: 100 }, { anchor: "top-right" }),
+		make("round-tag", "Operador", "badge", 88, 8, 18, 5, "OPERADOR · {victim_name}", { ...badgeStyle, fontSize: 10, letterSpacing: 2 }, { type: "fade", duration: 420, delay: 100 }, { anchor: "top-right" }),
 		make("title", "Mensaje de eliminación", "title", 9, 30, 68, 17, "FIN DE\nTRANSMISIÓN", { ...titleStyle, fontSize: 56, lineHeight: .88, letterSpacing: 2.6, whiteSpace: "pre-line" }, { type: "blur_in", duration: 900, delay: 140, easing: "easeOutCubic", intensity: .65 }, { anchor: "center-left" }),
 		make("subtitle", "Mensaje de ronda", "subtitle", 10, 46, 53, 5, "TU LEYENDA TERMINA AQUÍ. LA SIGUIENTE RONDA, NO.", quietText, { type: "fade", duration: 480, delay: 280 }, { anchor: "center-left" }),
 		make("hero-slash", "Cicatriz de impacto", "shape", 83, 45, 24, 68, "", { backgroundColor: `${accent}1c`, clipPath: "polygon(76% 0,100% 0,24% 100%,0 100%)", boxShadow: `0 0 55px ${accent}33`, opacity: .75 }, { type: "fade", duration: 500, delay: 100 }),
@@ -344,9 +344,10 @@ function showcase(k: RecipeKit, variant: "overdrive" | "blackout" | "holo"): Pic
 		make("kills-label", "Eliminaciones", "text", 39, 73, 21, 4, "ELIMINACIONES", { ...quietText, color: "#aab3c4", fontSize: 9, letterSpacing: 2 }, { type: "fade", duration: 400, delay: 500 }, { anchor: "center-left" }),
 		make("kills", "Cuenta de eliminaciones", "stats", 42, 79, 20, 8, "{kill_count}", { ...titleStyle, fontSize: 29, color: accent, textAlign: "left", letterSpacing: 1 }, { type: "fade", duration: 500, delay: 550 }, { anchor: "center-left" }),
 		make("placement", "Puesto final", "placement", 66, 78, 16, 12, "PUESTO", { ...titleStyle, fontSize: 18, color: secondary, textAlign: "center", letterSpacing: 1 }, { type: "pop", duration: 440, delay: 600 }),
-		make("lives", "Vidas disponibles", "remaining_lives", 89, 64, 19, 6, "{remaining_lives}  VIDAS", { ...quietText, color: secondary, textAlign: "center", fontSize: 12, letterSpacing: 1.8 }, { type: "fade", duration: 380, delay: 530 }),
+		make("telemetry-card", "Tarjeta de telemetría", "shape", 88, 73, 21, 26, "", { ...glassPanel, backgroundColor: "rgba(7,10,18,.66)", borderColor: `${secondary}44`, borderRadius: 4, padding: 0 }, { type: "fade", duration: 420, delay: 480 }),
+		make("lives", "Vidas disponibles", "remaining_lives", 89, 64, 19, 6, "{remaining_lives}  VIDAS", { ...quietText, color: "#d9ccff", textAlign: "center", fontSize: 12, letterSpacing: 1.8 }, { type: "fade", duration: 380, delay: 530 }),
 		make("countdown", "Cuenta regresiva de reaparición", "respawn_countdown", 86, 75, 26, 10, "{countdown}", { ...titleStyle, color: accent, textAlign: "center", fontSize: 28, letterSpacing: 0, whiteSpace: "pre-line", textShadow: `0 0 22px ${accent}bb` }, { type: "pop", duration: 480, delay: 620 }, { conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] }, fallbackContent: "LISTO" }),
-		make("countdown-label", "Etiqueta de reaparición", "text", 88, 82, 22, 4, "SEGUNDOS PARA VOLVER", { ...quietText, color: "rgba(235,245,255,.65)", textAlign: "center", fontSize: 9, letterSpacing: 2 }, { type: "fade", duration: 360, delay: 680 }),
+		make("countdown-label", "Etiqueta de reaparición", "text", 88, 82, 22, 4, "SEGUNDOS PARA VOLVER", { ...quietText, color: "rgba(235,245,255,.82)", textAlign: "center", fontSize: 9, letterSpacing: 2 }, { type: "fade", duration: 360, delay: 680 }),
 		make("lives-rail", "Separador de telemetría", "shape", 76, 58, .5, 31, "", { backgroundColor: `${secondary}88`, boxShadow: `0 0 16px ${secondary}66` }, { type: "slide_up", duration: 580, delay: 300 }),
 		respawn("VOLVER A LA ARENA", 87, 92, 24), spectate,
 	] : isBlackout ? [
@@ -383,18 +384,18 @@ function showcase(k: RecipeKit, variant: "overdrive" | "blackout" | "holo"): Pic
 		make("brand", "Firma cuántica", "badge", 50, 9, 32, 5, "VIPER QUANTUM  /  REINICIO", { ...badgeStyle, color: accent, borderColor: `${accent}88` }, { type: "fade", duration: 440, delay: 50 }),
 		make("title", "Estado de reconstrucción", "title", 50, 23, 76, 12, "RECONSTRUCCIÓN\nINTERRUMPIDA", { ...titleStyle, textAlign: "center", fontSize: 38, lineHeight: .94, letterSpacing: 2.4, whiteSpace: "pre-line", textShadow: `0 0 20px ${accent}88, 0 0 48px ${accent}33` }, { type: "blur_in", duration: 680, delay: 120 }),
 		make("subtitle", "Estado de la firma de combate", "subtitle", 50, 33, 60, 4, "TU FIRMA SIGUE ACTIVA EN LA ARENA", { ...quietText, textAlign: "center", color: "rgba(205,236,255,.78)", letterSpacing: 2 }, { type: "fade", duration: 460, delay: 230 }),
-		make("score-panel", "Panel de puntuación", "shape", 17, 56, 22, 22, "", { backgroundColor: "rgba(9,25,45,.5)", borderColor: `${accent}55`, borderWidth: 1, borderStyle: "solid", borderRadius: 4, backdropBlur: 12, boxShadow: `0 0 26px ${accent}18` }, { type: "fade", duration: 380, delay: 260 }),
+		make("score-panel", "Panel de puntuación", "shape", 17, 56, 22, 22, "", { backgroundColor: "rgba(9,25,45,.62)", borderColor: `${accent}55`, borderWidth: 1, borderStyle: "solid", borderRadius: 4, backdropBlur: 12, boxShadow: `0 0 26px ${accent}18` }, { type: "fade", duration: 380, delay: 260 }),
 		make("score-label", "Etiqueta de puntuación", "text", 17, 49, 20, 4, "DATOS DE COMBATE", { ...quietText, textAlign: "center", color: accent, fontSize: 9, letterSpacing: 2.2 }, { type: "fade", duration: 360, delay: 300 }),
 		make("score", "Puntuación", "stats", 17, 55, 20, 7, "{score}", { ...titleStyle, textAlign: "center", color: "#eafaff", fontSize: 24, letterSpacing: 0 }, { type: "pop", duration: 420, delay: 340 }),
-		make("xp", "Experiencia ganada", "text", 17, 63, 20, 4, "XP  +{xp_gained}", { ...quietText, textAlign: "center", color: secondary, fontSize: 11, letterSpacing: 1.5 }, { type: "fade", duration: 400, delay: 400 }),
-		make("kill-report", "Origen del daño", "killer_info", 83, 56, 22, 22, "{killer_name}\n{killer_weapon}", { ...quietText, textAlign: "center", fontSize: 11, color: "#f1fbff", backgroundColor: "rgba(9,25,45,.5)", borderColor: `${secondary}55`, borderWidth: 1, borderStyle: "solid", borderRadius: 4, padding: 12, backdropBlur: 12, whiteSpace: "pre-line" }, { type: "slide_up", duration: 480, delay: 340 }, { fallbackContent: "SEÑAL DESCONOCIDA" }),
+		make("xp", "Experiencia ganada", "stats", 17, 63, 20, 4, "XP  +{xp_gained}", { ...quietText, textAlign: "center", color: secondary, fontSize: 11, letterSpacing: 1.5 }, { type: "fade", duration: 400, delay: 400 }),
+		make("kill-report", "Origen del daño", "killer_info", 83, 56, 22, 22, "{killer_name}\n{killer_weapon}", { ...quietText, textAlign: "center", fontSize: 12, color: "#f1fbff", backgroundColor: "rgba(9,25,45,.62)", borderColor: `${secondary}55`, borderWidth: 1, borderStyle: "solid", borderRadius: 4, padding: "44px 12px 12px", backdropBlur: 12, whiteSpace: "pre-line" }, { type: "slide_up", duration: 480, delay: 340 }, { fallbackContent: "SEÑAL DESCONOCIDA" }),
 		make("source-label", "Etiqueta de origen", "text", 83, 49, 20, 4, "RASTRO DEL ORIGEN", { ...quietText, textAlign: "center", color: secondary, fontSize: 9, letterSpacing: 2.2 }, { type: "fade", duration: 360, delay: 300 }),
 		make("core-countdown", "Cuenta de reconstrucción", "respawn_countdown", 50, 55, 28, 8, "{countdown}", { ...titleStyle, textAlign: "center", color: accent, fontSize: 34, letterSpacing: 0, textShadow: `0 0 18px ${accent}bb, 0 0 40px ${accent}55` }, { type: "pop", duration: 520, delay: 420 }, { conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] } }),
 		make("core-label", "Etiqueta de reconstrucción", "text", 50, 63, 22, 4, "SINCRONIZANDO", { ...quietText, textAlign: "center", color: "rgba(214,245,255,.66)", fontSize: 9, letterSpacing: 2 }, { type: "fade", duration: 360, delay: 500 }),
 		make("progress", "Barra de reconstrucción", "progress_bar", 50, 68, 22, 1.4, "", { backgroundColor: "rgba(114,230,255,.1)", borderColor: `${accent}77`, borderWidth: 1, borderStyle: "solid", borderRadius: 999, color: accent, boxShadow: `0 0 16px ${accent}66` }, { type: "scale_up", duration: 720, delay: 540 }),
 		make("lives", "Reservas holográficas", "remaining_lives", 50, 77, 30, 5, "RESERVA  /  {remaining_lives} VIDAS", { ...quietText, textAlign: "center", color: secondary, fontSize: 11, letterSpacing: 2 }, { type: "fade", duration: 400, delay: 580 }),
-		make("holo-shard-left", "Fragmento holográfico izquierdo", "shape", 8, 55, 6, 12, "", { shapeType: "triangle", backgroundColor: `${accent}22`, borderColor: `${accent}88`, borderWidth: 1, borderStyle: "solid", rotation: -20, boxShadow: `0 0 24px ${accent}33` }, { type: "rotate_in", duration: 900, delay: 250 }),
-		make("holo-shard-right", "Fragmento holográfico derecho", "shape", 92, 55, 6, 12, "", { shapeType: "triangle", backgroundColor: `${secondary}22`, borderColor: `${secondary}88`, borderWidth: 1, borderStyle: "solid", rotation: 160, boxShadow: `0 0 24px ${secondary}33` }, { type: "rotate_in", duration: 900, delay: 350 }),
+		make("holo-shard-left", "Fragmento holográfico izquierdo", "shape", 3, 55, 5, 10, "", { shapeType: "triangle", backgroundColor: `${accent}22`, borderColor: `${accent}88`, borderWidth: 1, borderStyle: "solid", rotation: -20, boxShadow: `0 0 24px ${accent}33` }, { type: "rotate_in", duration: 900, delay: 250 }),
+		make("holo-shard-right", "Fragmento holográfico derecho", "shape", 97, 55, 5, 10, "", { shapeType: "triangle", backgroundColor: `${secondary}22`, borderColor: `${secondary}88`, borderWidth: 1, borderStyle: "solid", rotation: 160, boxShadow: `0 0 24px ${secondary}33` }, { type: "rotate_in", duration: 900, delay: 350 }),
 		make("holo-footer", "Estado de enlace", "text", 50, 87, 44, 4, "ENLACE CUÁNTICO  /  {game_mode}", { ...quietText, textAlign: "center", color: "rgba(205,236,255,.48)", fontSize: 9, letterSpacing: 1.8 }, { type: "fade", duration: 400, delay: 620 }),
 		respawn("REINICIAR OPERADOR", 50, 94, 28), spectate,
 	];
@@ -404,8 +405,8 @@ function showcase(k: RecipeKit, variant: "overdrive" | "blackout" | "holo"): Pic
 		type: isBlackout ? "gradient" : "viper_cubes",
 		color: isBlackout ? "#050a0a" : "#050812",
 		gradient: isBlackout ? "linear-gradient(135deg, #07110f, #090d14 64%, #17101e)" : undefined,
-		overlayColor: "rgba(2, 5, 11, .72)",
-		overlayOpacity: isBlackout ? 0.2 : isOverdrive ? 0.16 : 0.12,
+		overlayColor: "rgba(2, 5, 11, .92)",
+		overlayOpacity: isBlackout ? 0.3 : isOverdrive ? 0.32 : 0.34,
 		pattern: isBlackout ? "scanlines" : "none",
 		backdropBlur: 0,
 		...(isBlackout ? {} : {
@@ -494,23 +495,29 @@ function classic(k: RecipeKit, opts: {
 		}, { type: "fade", duration: Math.max(220, opts.duration - 180), delay: 20, easing: "easeOutCubic" }),
 		make("title", "Título principal", "title", 50, 41, 76, 13, opts.title, {
 			fontFamily: font, fontSize: 40, fontWeight: 900, color: opts.textColor ?? "#f5f8ff", textAlign: "center",
-			textTransform: "uppercase", letterSpacing: 4, textShadow: opts.titleShadow ?? `0 0 22px ${accent}77`,
+			textTransform: "uppercase", letterSpacing: 4, textShadow: opts.titleShadow ?? `0 2px 12px rgba(0,0,0,.75), 0 0 22px ${accent}77`,
 		}, { type: opts.titleAnim, duration: opts.duration, delay: 120, easing: "easeOutBack", intensity: 0.75 }),
 		make("divider", "Línea de acento", "divider", 50, 51, 35, 1, "", { gradient: `linear-gradient(90deg, transparent, ${accent}, transparent)` }, { type: "fade", duration: 360, delay: 220, easing: "easeOutCubic" }),
 		make("context", "Causa de muerte", "text", 50, 57, 56, 6, opts.context, {
-			fontFamily: font, fontSize: 15, fontWeight: 600, color: opts.contextColor ?? "rgba(228, 239, 248, 0.84)", textAlign: "center", letterSpacing: 1,
+			fontFamily: font, fontSize: 15, fontWeight: 700, color: opts.contextColor ?? "rgba(236, 244, 250, 0.95)", textAlign: "center", letterSpacing: 1, textShadow: "0 1px 6px rgba(0,0,0,.9)",
 		}, { type: "fade", duration: 440, delay: 320, easing: "easeOutCubic" }),
 		...(opts.extras ?? []),
 	];
-	const count = opts.buttons.length;
-	opts.buttons.forEach((b, i) => {
-		const primary = i === 0;
-		const width = count > 1 ? 22 : 27;
-		const x = count > 1 ? 50 + (i - (count - 1) / 2) * 24 : 50;
-		elements.push(make(`action-${b.action}`, primary ? "Botón principal" : `Botón ${b.label.toLowerCase()}`, "action_button", x, 84, width, 7, b.label,
-			buttonStyle(accent, primary), { type: "slide_up", duration: 430, delay: 440 + i * 60, easing: "easeOutCubic" },
+	// Buttons shown in every state share the main row, centered; buttons that
+	// only appear in some states (e.g. spectator) get a smaller row below, so
+	// the main row never looks off-center when they are hidden.
+	const always = opts.buttons.filter((b) => !b.conditions);
+	const sometimes = opts.buttons.filter((b) => b.conditions);
+	const place = (row: typeof opts.buttons, y: number, height: number, wide: number, narrow: number) => row.forEach((b, i) => {
+		const primary = b === opts.buttons[0];
+		const width = row.length > 1 ? narrow : wide;
+		const x = row.length > 1 ? 50 + (i - (row.length - 1) / 2) * (narrow + 2) : 50;
+		elements.push(make(`action-${b.action}`, primary ? "Botón principal" : `Botón ${b.label.toLowerCase()}`, "action_button", x, y, width, height, b.label,
+			buttonStyle(accent, primary), { type: "slide_up", duration: 430, delay: 440 + opts.buttons.indexOf(b) * 60, easing: "easeOutCubic" },
 			{ action: b.action, isPrimary: primary, ...(b.conditions ? { conditions: b.conditions } : {}) }));
 	});
+	place(always, 84, 7, 27, 22);
+	place(sometimes, 92, 5, 18, 16);
 	withLight(elements, {
 		"eyebrow": { type: "light_sweep", speed: 0.7 },
 		"title": opts.titleLight,
@@ -576,6 +583,8 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 		phases: [
 			k.phase("dissolve", "Disolución", { kind: "time", durationMs: 2000 }, [
 				k.track("fx_power_drain", "world", "Pérdida de energía", 0, 2000),
+				k.track("char_kinematic_collapse", "character", "Desplome", 0, 1350),
+				k.track("cam_crane_overhead", "camera", "Grúa", 0, 1650),
 				k.track("fx_voxel_burst", "world", "Estallido de vóxeles", 600, 800, { voxelCount: 24, burstRadius: 3.5 }),
 			]),
 			k.phase("rebuild", "Reconstrucción", { kind: "time", durationMs: "respawn_delay" }, []),
@@ -590,7 +599,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			title: "ABATIDO",
 			message: "{cause}",
 			tone: "dramatic",
-			background: worldBackdrop("rgba(0,0,0,.6)", 0.25, { pattern: "vignette", vignette: 70 }),
+			background: worldBackdrop("rgba(0,0,0,.92)", 0.38, { pattern: "vignette", vignette: 70 }),
 			world: { timeScale: 0.25, desaturate: 1, freezeMs: 0 },
 			elements: withLight([
 				k.overlay("flash", 1),
@@ -601,13 +610,13 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			], { "action-respawn": { type: "light_sweep", speed: 0.9, color: "#ffffff" }, "cause": { type: "flicker", speed: 0.5, intensity: 0.5, color: "#ffffff" }, "countdown": { type: "glow_pulse", speed: 0.8, intensity: 0.5, color: "#ffffff" } }),
 			phases: [
 				k.phase("fall", "Caída", { kind: "time", durationMs: 2600 }, [
-					k.track("cam_ground_dolly", "camera", "Cámara a ras de suelo", 0, 2600, { dollyDuration: 1400, panDuration: 1200, panDelay: 1400 }),
+					k.track("cam_ground_dolly", "camera", "Cámara a ras de suelo", 0, 2600, { dollyDuration: 1400, panDuration: 1200, panDelay: 1400, sniperPos: [-1.5, 0.45, 1.9], sniperTarget: [0, 0.3, 0] }),
 					k.track("char_kinematic_collapse", "character", "Desplome", 0, 1350),
 					k.track("fx_weapon_drop", "world", "Arma al suelo", 250, 650),
 				]),
 				// One word stamped on screen: the module's text is editable like any other parameter.
 				k.phase("stamp", "Sello", { kind: "time", durationMs: "respawn_delay" }, [
-					k.track("hud_stamped_rank", "hud", "Palabra sellada", 0, 1500, { rankText: "ABATIDO", subtitle: "LA CALLE NO PERDONA", color: "#f2f2f2", shadowColor: "#7a1010", subtitleColor: "#d9d9d9", size: 120, top: 38 }),
+					k.track("hud_stamped_rank", "hud", "Palabra sellada", 0, 1500, { rankText: "ABATIDO", subtitle: "LA CALLE NO PERDONA", color: "#f2f2f2", shadowColor: "#7a1010", subtitleColor: "#ff4b4b", size: 120, top: 38 }),
 				]),
 			],
 			animations: { enabled: true, preset: "cinematic", stagger: 40, duration: 600, easing: "easeOutCubic", exitAnimation: "fade" },
@@ -621,14 +630,14 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			title: "HAS CAÍDO",
 			message: "Ajusta tu equipamiento y vuelve a la pelea.",
 			tone: "playful",
-			background: worldBackdrop("rgba(20,10,40,.55)", 0.3),
+			background: worldBackdrop("rgba(14,8,28,.92)", 0.36),
 			world: { timeScale: 0.5, desaturate: 0.15, freezeMs: 0 },
 			stats: ["xpGained", "damageDealt"],
 			elements: withLight([
 				k.overlay("light_streaks", 0.9, 200), k.overlay("flash", 0.7),
 				make("title", "Título principal", "title", 50, 14, 60, 9, "HAS CAÍDO", bigTitle(accent, { textAlign: "center", fontSize: 38 }), { type: "pop", duration: 520, delay: 80, easing: "easeOutBack" }),
 				make("killer-card", "Tarjeta del rival", "killer_card", 50, 30, 34, 12, "", { backgroundColor: "rgba(20,12,36,.82)", borderColor: `${accent}88`, borderWidth: 1, borderStyle: "solid", borderRadius: 10, color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 15, fontWeight: 800 }, { type: "slide_down", duration: 500, delay: 200 }),
-				make("timer", "Temporizador radial", "radial_timer", 50, 64, 12, 18, "{countdown}", { color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 26, fontWeight: 900 }, { type: "scale_up", duration: 500, delay: 360 }, { conditions: { states: ["respawn", "last_life"] } }),
+				make("timer", "Temporizador radial", "radial_timer", 88, 20, 10, 15, "{countdown}", { color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 26, fontWeight: 900 }, { type: "scale_up", duration: 500, delay: 360 }, { conditions: { states: ["respawn", "last_life"] } }),
 				make("xp", "Experiencia ganada", "stats", 22, 64, 20, 6, "XP +{xp_gained}", quiet({ textAlign: "center", color: accent, fontSize: 16 }), { type: "fade", duration: 400, delay: 420 }),
 				make("damage", "Daño causado", "stats", 78, 64, 20, 6, "DAÑO {damage_dealt}", quiet({ textAlign: "center", color: "#fff", fontSize: 16 }), { type: "fade", duration: 400, delay: 460 }),
 				make("action-respawn", "Botón principal", "action_button", 38, 86, 22, 7, "REAPARECER", buttonStyle(accent, true, { borderRadius: 999 }), { type: "slide_up", duration: 430, delay: 500 }, { action: "respawn", isPrimary: true }),
@@ -657,14 +666,14 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			title: "FUERA DE LA PARTIDA",
 			message: "Mira quién sigue en pie.",
 			tone: "tactical",
-			background: worldBackdrop("rgba(6,10,6,.5)", 0.22),
+			background: worldBackdrop("rgba(4,8,4,.92)", 0.34),
 			world: { timeScale: 0.7, desaturate: 0.3, freezeMs: 0 },
 			stats: ["placement", "killCount", "damageDealt"],
 			elements: withLight([
 				k.overlay("grid", 0.45, 200),
 				make("placement", "Puesto final", "placement", 14, 18, 18, 16, "PUESTO FINAL", { color: accent, fontFamily: "'Rajdhani', sans-serif", fontSize: 26, fontWeight: 900 }, { type: "pop", duration: 520, delay: 200 }, { anchor: "top-left" }),
 				make("title", "Título principal", "title", 50, 12, 50, 7, "FUERA DE LA PARTIDA", bigTitle(accent, { textAlign: "center", fontSize: 30, letterSpacing: 5 }), { type: "fade", duration: 500, delay: 80 }),
-				make("killer", "Eliminado por", "killer_info", 50, 20, 50, 5, "ELIMINADO POR {killer_name} · {killer_weapon}", quiet({ textAlign: "center", fontSize: 13 }), { type: "fade", duration: 500, delay: 260 }, { fallbackContent: "{cause}" }),
+				make("killer", "Eliminado por", "killer_info", 50, 20, 50, 5, "ELIMINADO POR {killer_name} · {killer_weapon}", quiet({ textAlign: "center", fontSize: 14, color: "#f4f7fb", textShadow: "0 1px 3px rgba(0,0,0,.95), 0 0 14px rgba(0,0,0,.75)" }), { type: "fade", duration: 500, delay: 260 }, { fallbackContent: "{cause}" }),
 				make("kills", "Eliminaciones", "stats", 86, 14, 20, 5, "BAJAS {kill_count}", quiet({ textAlign: "right", fontSize: 14, color: "#fff" }), { type: "fade", duration: 400, delay: 320 }, { anchor: "top-right" }),
 				make("damage", "Daño causado", "stats", 86, 20, 20, 5, "DAÑO {damage_dealt}", quiet({ textAlign: "right", fontSize: 14, color: "#fff" }), { type: "fade", duration: 400, delay: 360 }, { anchor: "top-right" }),
 				make("action-spectate_killer", "Espectar al rival", "action_button", 34, 90, 22, 7, "ESPECTAR AL RIVAL", buttonStyle(accent, true, { color: "#0b1206" }), { type: "slide_up", duration: 430, delay: 480 }, { action: "spectate_killer", isPrimary: true }),
@@ -689,7 +698,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 		title: "HAS CAÍDO EN COMBATE",
 		message: "Tu siguiente ronda empieza cuando vuelvas.",
 		tone: "dramatic",
-		background: worldBackdrop("rgba(5,7,11,.7)", 0.3, { pattern: "vignette", vignette: 68 }),
+		background: worldBackdrop("rgba(5,7,11,.92)", 0.36, { pattern: "vignette", vignette: 68 }),
 		world: { timeScale: 0.35, desaturate: 0.35, freezeMs: 0 },
 		elements: classic(k, {
 			eyebrow: "ESTADO  /  ELIMINADO", title: "HAS CAÍDO EN COMBATE", context: "{cause}  /  {killer_name}",
@@ -700,7 +709,8 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 		}),
 		phases: [
 			k.phase("fall", "Caída", { kind: "time", durationMs: 3400 }, [
-				k.track("cam_ground_dolly", "camera", "Travelling a ras de suelo", 0, 3400),
+				// Ends rising over the body (lower third, under the title) instead of panning to the sky.
+				k.track("cam_ground_dolly", "camera", "Travelling a ras de suelo", 0, 3400, { sniperPos: [1.6, 2.4, 3.6], sniperTarget: [0, 0.8, 0] }),
 				k.track("char_kinematic_collapse", "character", "Desplome", 0, 1350),
 				k.track("fx_weapon_drop", "world", "Arma que rueda", 200, 650),
 			], { timeScale: 0.25 }),
@@ -714,7 +724,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 		message: "Tu siguiente ronda empieza cuando vuelvas.",
 		tone: "playful",
 		background: {
-			type: "viper_cubes", color: "#050812", overlayColor: "rgba(3, 8, 18, 0.52)", overlayOpacity: 0.2, backdropBlur: 0,
+			type: "viper_cubes", color: "#050812", overlayColor: "rgba(3, 8, 18, 0.92)", overlayOpacity: 0.36, backdropBlur: 0,
 			cubePrimaryColor: "#16d9ff", cubeSecondaryColor: "#a34dff", cubeIntensity: 0.66, cubeSpeed: 0.62, cubeScale: 1,
 		},
 		world: { timeScale: 0.6, desaturate: 0, freezeMs: 0 },
@@ -730,6 +740,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 		}),
 		phases: [
 			k.phase("launch", "Salto", { kind: "time", durationMs: 1400 }, [
+				k.track("cam_crane_overhead", "camera", "Grúa", 0, 1400, { craneHeight: 6, craneDistance: 5.5 }),
 				k.track("char_comedic_launch", "character", "Salida despedida", 0, 900),
 				k.track("fx_voxel_burst", "world", "Vóxeles", 0, 800, { voxelCount: 20 }),
 				k.track("audio_pop_celebration", "audio", "Confeti sonoro", 0, 800),
@@ -743,7 +754,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 		title: "ELIMINADO",
 		message: "El combate continúa.",
 		tone: "tactical",
-		background: worldBackdrop("rgba(3,6,11,.6)", 0.2),
+		background: worldBackdrop("rgba(3,6,11,.92)", 0.36),
 		world: { timeScale: 1, desaturate: 0.2, freezeMs: 0 },
 		elements: classic(k, {
 			eyebrow: "ESTADO  /  ELIMINADO", title: "ELIMINADO", context: "{cause} · POR {killer_name}",
@@ -752,17 +763,20 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			titleLight: { type: "glow_pulse", speed: 1.2, intensity: 0.5 },
 			overlays: [k.overlay("flash", 0.5)],
 			extras: [
-				k.make("killfeed", "Registro de eliminación", "killfeed", 84, 12, 28, 8, "", { fontFamily: "'Rajdhani', sans-serif", fontSize: 13, fontWeight: 700, color: "#fff", backgroundColor: "rgba(8,13,18,.68)", borderRadius: 3, padding: 8 }, { type: "slide_left", duration: 300, delay: 60 }, { anchor: "top-right", ambient: { type: "light_sweep", speed: 0.6, intensity: 0.6 } }),
+				k.make("killfeed", "Registro de eliminación", "killfeed", 84, 12, 28, 5, "", { fontFamily: "'Rajdhani', sans-serif", fontSize: 13, fontWeight: 700, color: "#fff", backgroundColor: "rgba(8,13,18,.68)", borderRadius: 3, padding: 8 }, { type: "slide_left", duration: 300, delay: 60 }, { anchor: "top-right", ambient: { type: "light_sweep", speed: 0.6, intensity: 0.6 } }),
 				k.make("killer", "Atacante", "killer_info", 50, 66, 40, 5, "{killer_weapon}", quiet({ textAlign: "center", fontSize: 12 }), { type: "fade", duration: 260, delay: 200 }, { fallbackContent: "" }),
 			],
 		}),
 		phases: [
 			// Holds the reticle on the killer until the server confirms who it was (max 0.8 s).
 			k.phase("confirm", "Confirmación", { kind: "data", field: "verified_kill", timeoutMs: 800 }, [
-				k.track("hud_sniper_reticle", "hud", "Retícula del rival", 0, 800, { color: "#d7f5ff" }),
+				k.track("hud_sniper_reticle", "hud", "Retícula del rival", 0, 800, { color: "#d7f5ff", x: 80, y: 44, label: "RIVAL" }),
+				k.track("char_kinematic_collapse", "character", "Desplome rápido", 0, 900),
 				k.track("audio_tactical_pulse", "audio", "Pulso", 0, 500),
 			]),
-			k.phase("recap", "Resumen", { kind: "time", durationMs: "respawn_delay" }, []),
+			k.phase("recap", "Resumen", { kind: "time", durationMs: "respawn_delay" }, [
+				k.track("cam_orbit_360", "camera", "Giro rápido", 0, 1800, { sweepAngle: 90, radius: 3.2, camHeight: 1.6 }),
+			]),
 		],
 		animations: { enabled: true, preset: "speed", stagger: 18, duration: 260, easing: "easeOutCubic", exitAnimation: "fade" },
 		transitionSeconds: 0.2,
@@ -772,11 +786,11 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 		title: "CONEXIÓN TERMINADA",
 		message: "Tu siguiente ronda empieza cuando vuelvas.",
 		tone: "tactical",
-		background: worldBackdrop("rgba(3,6,11,.55)", 0.3, { pattern: "scanlines" }),
+		background: worldBackdrop("rgba(8,4,16,.92)", 0.4, { pattern: "scanlines" }),
 		world: { timeScale: 0.8, desaturate: 0.3, freezeMs: 0 },
 		elements: classic(k, {
 			eyebrow: "// SEÑAL_PERDIDA", title: "CONEXIÓN TERMINADA", context: "{cause}  /  {killer_name}",
-			titleAnim: "slide_left", duration: 340, titleShadow: "2px 0 #ff4fc8, -2px 0 #4cecff",
+			titleAnim: "slide_left", duration: 340, titleShadow: "2px 0 #ff4fc8, -2px 0 #4cecff, 0 2px 12px rgba(0,0,0,.75)",
 			buttons: [{ action: "respawn", label: "RECONECTAR" }, { action: "report", label: "REPORTAR" }],
 			titleLight: { type: "glitch", speed: 1.2, intensity: 1.3 },
 			overlays: [k.overlay("grid", 0.5, 100)],
@@ -787,10 +801,13 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			k.phase("desync", "Desincronía", { kind: "signal", signal: "death_glitch_end", timeoutMs: 1600 }, [
 				k.track("cam_glitch_desync", "camera", "Cámara desincronizada", 0, 1500),
 				k.track("fx_glitch_ghosts", "world", "Fantasmas digitales", 0, 900),
+				k.track("char_kinematic_collapse", "character", "Desplome", 0, 1350),
 				k.track("audio_cyber_glitch", "audio", "Interferencia", 0, 800),
 				k.track("hud_cyber_terminal", "hud", "Terminal", 200, 1400, { terminalHeader: "// CONEXIÓN PERDIDA" }),
 			]),
-			k.phase("recap", "Terminal", { kind: "time", durationMs: "respawn_delay" }, []),
+			k.phase("recap", "Terminal", { kind: "time", durationMs: "respawn_delay" }, [
+				k.track("cam_orbit_360", "camera", "Órbita lenta", 0, 4000, { sweepAngle: 160, radius: 3.6 }),
+			]),
 		],
 		animations: { enabled: true, preset: "arcade", stagger: 45, duration: 340, easing: "easeOutCubic", exitAnimation: "fade" },
 	}),
@@ -799,7 +816,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 		title: "HAS PERECIDO",
 		message: "Levántate cuando estés listo.",
 		tone: "horror",
-		background: worldBackdrop("rgba(9,2,5,.7)", 0.35, { pattern: "vignette", vignette: 80 }),
+		background: worldBackdrop("rgba(9,2,5,.92)", 0.4, { pattern: "vignette", vignette: 80 }),
 		world: { timeScale: 0.4, desaturate: 0.85, freezeMs: 0 },
 		elements: classic(k, {
 			eyebrow: "FIN DE LA PARTIDA", title: "HAS PERECIDO", context: "{cause}",
@@ -826,7 +843,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 		message: "Tu siguiente ronda empieza cuando vuelvas.",
 		tone: "neutral",
 		background: {
-			type: "viper_cubes", color: "#050812", overlayColor: "rgba(3, 12, 28, 0.42)", overlayOpacity: 0.2, backdropBlur: 0,
+			type: "viper_cubes", color: "#050812", overlayColor: "rgba(3, 12, 28, 0.92)", overlayOpacity: 0.36, backdropBlur: 0,
 			cubePrimaryColor: "#73e8ff", cubeSecondaryColor: "#bd8cff", cubeIntensity: 0.52, cubeSpeed: 0.45, cubeScale: 1.05,
 		},
 		world: { timeScale: 0.7, desaturate: 0.1, freezeMs: 0 },
@@ -843,6 +860,8 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 		phases: [
 			k.phase("scan", "Escaneo", { kind: "time", durationMs: 1300 }, [
 				k.track("fx_shockwave", "world", "Onda de escaneo", 0, 1250, { color: 0x7cecff }),
+				k.track("char_kinematic_collapse", "character", "Desplome", 0, 1350),
+				k.track("cam_orbit_360", "camera", "Órbita de escaneo", 0, 4000, { sweepAngle: 140, radius: 3.6, camHeight: 2 }),
 				k.track("hud_visor_frame", "hud", "Visor", 0, 1300, { color: "#7cecff" }),
 			]),
 			k.phase("recap", "Resumen", { kind: "time", durationMs: "respawn_delay" }, []),

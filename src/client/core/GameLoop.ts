@@ -481,6 +481,7 @@ export function animate(this: any) {
 	if (!this.vehicleSystem?.update(dt)) {
 		this.character.update(dt, this.inputManager, remotePlayers);
 	}
+	this.deathManager?.holdDeathPose?.();
 
 	// Update 3D Gravity Helper Group
 	if (this.gravityQteActive && this.gravityHelperGroup && this.character) {

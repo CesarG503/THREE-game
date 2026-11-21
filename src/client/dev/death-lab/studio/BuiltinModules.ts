@@ -63,6 +63,12 @@ export const CamGroundDollyModule: DeathModule = {
     { name: "dollyDuration", label: "Dolly Duration (ms)", type: "number", min: 400, max: 4000, step: 100, default: 1400 },
     { name: "panDuration", label: "Pan Duration (ms)", type: "number", min: 400, max: 4000, step: 100, default: 1700 },
     { name: "panDelay", label: "Pan Delay (ms)", type: "number", min: 0, max: 5000, step: 100, default: 1700 },
+    { name: "startPos", label: "Inicio: cámara", type: "vec3", step: 0.1, default: [0, 1.6, 3.8], group: "Posiciones (relativas al punto de muerte)" },
+    { name: "startTarget", label: "Inicio: mira a", type: "vec3", step: 0.1, default: [0, 1.2, 0], group: "Posiciones (relativas al punto de muerte)" },
+    { name: "dollyPos", label: "Suelo: cámara", type: "vec3", step: 0.1, default: [-0.4, 0.55, 2.1], group: "Posiciones (relativas al punto de muerte)" },
+    { name: "dollyTarget", label: "Suelo: mira a", type: "vec3", step: 0.1, default: [0, 0.25, 0], group: "Posiciones (relativas al punto de muerte)" },
+    { name: "sniperPos", label: "Final: cámara", type: "vec3", step: 0.1, default: [-1.2, 1.6, 2.4], group: "Posiciones (relativas al punto de muerte)" },
+    { name: "sniperTarget", label: "Final: mira a", type: "vec3", step: 0.1, default: [8.5, 4.2, -16.5], group: "Posiciones (relativas al punto de muerte)" },
   ],
   apply(ctx, params, keyframes, offset, duration) {
     const stage = ctx.scene;
@@ -87,12 +93,14 @@ export const CamGroundDollyModule: DeathModule = {
     stage.camera.lookAt(stage.cameraTarget);
 
     // 1. Dolly to ground
+    const dollyPos = stageVec(stage, vec3Param(params.dollyPos, [-0.4, 0.55, 2.1]));
+    const dollyTarget = stageVec(stage, vec3Param(params.dollyTarget, [0, 0.25, 0]));
     ctx.adapter.animateCamera(
       stage.camera,
       stage.cameraTarget,
       {
-        position: stageVec(stage, vec3Param(params.dollyPos, [-0.4, 0.55, 2.1])),
-        target: stageVec(stage, vec3Param(params.dollyTarget, [0, 0.25, 0])),
+        position: dollyPos,
+        target: dollyTarget,
         fov,
         duration: dollyDuration,
         ease: "outCubic",
@@ -111,6 +119,8 @@ export const CamGroundDollyModule: DeathModule = {
         fov: fov - 8,
         duration: panDuration,
         ease: "inOutQuad",
+        // Continue from where the dolly ends instead of the pose at creation.
+        from: { position: dollyPos, target: dollyTarget, fov },
       },
       ctx.timeline,
       offset + panDelay
@@ -273,15 +283,45 @@ export const CamGlitchDesyncModule: DeathModule = {
 const DEG = Math.PI / 180;
 const CAMERA_WALL_MARGIN = 0.25;
 const _desired = new THREE.Vector3();
+const _probe = new THREE.Vector3();
+/** Closer than this to the target, a wall-pressed camera rises instead of filling the screen with the body. */
+const CAMERA_MIN_CLEAR = 1.6;
+const CAMERA_LIFTS = [0, 1.2, 2.4];
+/** Current rise per stage, eased so the camera never jumps when a wall comes and goes. */
+const cameraLift = new WeakMap<object, number>();
 
-/** Puts the camera at `x,y,z`, pulled in front of walls when the stage reports collisions. */
+/** Distance the camera can keep from the target towards `to` (the full distance when nothing is in the way). */
+function clearDistance(stage: ModuleContext["scene"], to: THREE.Vector3): number {
+  const full = to.distanceTo(stage.cameraTarget);
+  const free = stage.clipCamera ? stage.clipCamera(stage.cameraTarget, to) : full;
+  return free < full ? Math.max(0.3, free - CAMERA_WALL_MARGIN) : full;
+}
+
+/**
+ * Puts the camera at `x,y,z`, pulled in front of walls when the stage reports
+ * collisions. When a wall would push it right against the character, it
+ * cranes up over the obstacle (eased) so the shot stays readable.
+ */
 function placeCamera(stage: ModuleContext["scene"], x: number, y: number, z: number): void {
   _desired.set(x, y, z);
   if (stage.clipCamera) {
-    const full = _desired.distanceTo(stage.cameraTarget);
-    const free = stage.clipCamera(stage.cameraTarget, _desired);
-    if (free < full) {
-      const keep = Math.max(0.3, free - CAMERA_WALL_MARGIN);
+    let wanted = 0;
+    let best = -1;
+    for (const lift of CAMERA_LIFTS) {
+      _probe.set(x, y + lift, z);
+      const clear = clearDistance(stage, _probe);
+      if (clear > best + 0.3) {
+        best = clear;
+        wanted = lift;
+      }
+      if (clear >= CAMERA_MIN_CLEAR) break;
+    }
+    const lift = cameraLift.get(stage) ?? 0;
+    const eased = lift + (wanted - lift) * 0.08;
+    cameraLift.set(stage, eased);
+    _desired.y += eased;
+    const keep = clearDistance(stage, _desired);
+    if (keep < _desired.distanceTo(stage.cameraTarget)) {
       _desired.sub(stage.cameraTarget).setLength(keep).add(stage.cameraTarget);
     }
   }
@@ -896,7 +936,7 @@ export const HudTacticalRibbonModule: DeathModule = {
   ],
   apply(ctx, params, keyframes, offset, _duration) {
     const col = sanitizeColor(params.accentColor, "#ef4444");
-    const killerName = sanitizeText(ctx.scenario.killerName, 24, "HostileOperative").toUpperCase();
+    const killerName = sanitizeText(ctx.scenario.killerName, 24, "DESCONOCIDO").toUpperCase();
     const weapon = sanitizeText(ctx.scenario.weaponName || ctx.scenario.weapon, 32, "Rifle Balístico");
     const dist = Math.round((Number(ctx.scenario.distanceMeters) || 30) * 10) / 10;
 
@@ -908,11 +948,11 @@ export const HudTacticalRibbonModule: DeathModule = {
         el("div", "display:flex; justify-content:space-between; font-size:11px; letter-spacing:0.18em; color:#94a3b8;", undefined, [
           el("div", "", undefined, [
             el("span", `color:${col}; font-weight:bold;`, "[● REC]"),
-            document.createTextNode(" TACTICAL PROTOCOL"),
+            document.createTextNode(" PROTOCOLO TÁCTICO"),
           ]),
           el("div", "", undefined, [
-            document.createTextNode("STATUS: "),
-            el("span", `color:${col}; font-weight:bold;`, "K.I.A."),
+            document.createTextNode("ESTADO: "),
+            el("span", `color:${col}; font-weight:bold;`, "CAÍDO"),
           ]),
         ]),
         el("div", `border-left:2px solid ${col}; padding-left:14px;`, undefined, [
@@ -936,18 +976,27 @@ export const HudSniperReticleModule: DeathModule = {
   description: "Caja de rastreo óptico en pantalla que enmarca la posición del agresor.",
   defaultParams: {
     color: "#ef4444",
+    x: 62,
+    y: 28,
+    label: "RIVAL",
   },
   paramSchema: [
     { name: "color", label: "Reticle Color", type: "string", default: "#ef4444" },
+    { name: "x", label: "Posición X (%)", type: "number", default: 62, min: 5, max: 95, step: 1 },
+    { name: "y", label: "Posición Y (%)", type: "number", default: 28, min: 5, max: 95, step: 1 },
+    { name: "label", label: "Etiqueta", type: "string", default: "RIVAL" },
   ],
   apply(ctx, params, keyframes, offset, _duration) {
     const col = sanitizeColor(params.color, "#ef4444");
-    const killerName = sanitizeText(ctx.scenario.killerName, 24, "Hostile").toUpperCase();
+    const label = sanitizeText(params.label, 16, "RIVAL");
+    const killerName = sanitizeText(ctx.scenario.killerName, 24, "").toUpperCase();
+    const px = Math.min(95, Math.max(5, Number(params.x) || 62));
+    const py = Math.min(95, Math.max(5, Number(params.y) || 28));
     const dist = Math.round((Number(ctx.scenario.distanceMeters) || 48) * 10) / 10;
 
     const root = hudRoot(
       ctx,
-      `position: absolute; top: 28%; left: 62%; translate: -50% -50%; opacity: 0;
+      `position: absolute; top: ${py}%; left: ${px}%; translate: -50% -50%; opacity: 0;
        display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; font-family: monospace;`,
       [
         el("div", `border:1px solid ${col}; width:50px; height:50px; position:relative; display:flex; align-items:center; justify-content:center;`, undefined, [
@@ -958,7 +1007,7 @@ export const HudSniperReticleModule: DeathModule = {
         el(
           "div",
           `background:rgba(15, 23, 42, 0.9); border:1px solid ${col}; padding:2px 8px; font-size:10px; color:#fca5a5; font-weight:bold; white-space:nowrap;`,
-          `HOSTILE: ${killerName} [${dist}m]`
+          killerName ? `${label}: ${killerName} [${dist}m]` : `${label} [${dist}m]`
         ),
       ]
     );
@@ -1053,7 +1102,7 @@ export const HudCyberTerminalModule: DeathModule = {
       [
         el("div", "border-left:3px solid #ff0055; padding-left:12px;", undefined, [
           el("div", "font-size:11px; color:#ff0055; font-weight:bold;", hdr),
-          el("div", "font-size:22px; font-weight:900; color:#fff; text-shadow:2px 0 0 #ff0055, -2px 0 0 #00f0ff;", "SYSTEM COLLAPSE · 0 BPM"),
+          el("div", "font-size:22px; font-weight:900; color:#fff; text-shadow:2px 0 0 #ff0055, -2px 0 0 #00f0ff;", "SISTEMA CAÍDO · 0 LPM"),
         ]),
         el("div", "align-self:center; display:flex; align-items:center; gap:8px;", undefined, [svg]),
       ]

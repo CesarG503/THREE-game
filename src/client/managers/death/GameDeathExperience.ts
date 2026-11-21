@@ -33,6 +33,8 @@ export interface GameDeathExperienceHandle {
 	/** True while the experience drives the main camera (GameLoop skips the camera controller). */
 	readonly cameraActive: boolean;
 	notify(event: DeathPlayerEvent): void;
+	/** Keeps a collapsed body down: call after the character's own animation each frame. */
+	holdPose(): void;
 	stop(): void;
 }
 
@@ -138,6 +140,9 @@ export function startGameDeathExperience(game: any, experience: DeathExperience,
 			return takeover.active;
 		},
 		notify: (event) => player.notify(event),
+		holdPose: () => {
+			if (!stopped) stage.victimRig.hold();
+		},
 		stop: () => {
 			if (stopped) return;
 			stopped = true;

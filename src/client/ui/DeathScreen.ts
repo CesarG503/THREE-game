@@ -608,7 +608,10 @@ export class DeathScreen {
 			const elemColor = override?.color || elem.style?.color;
 
 			// Token Evaluation with fallback
-			const resolvedText = evaluateDynamicTokens(contentTemplate, state, elem.fallbackContent || "");
+			// Stats: a value the match didn't provide shows "—" instead of leaving a blank card.
+			const resolvedText = elem.type === "stats"
+				? contentTemplate.replace(/\{[a-z_]+\}/g, (token) => evaluateDynamicTokens(token, state, "") || "—")
+				: evaluateDynamicTokens(contentTemplate, state, elem.fallbackContent || "");
 
 			// Hide if missing required data flag
 			if (cond?.hideWhenMissingData && contentTemplate.includes("{killer_name}") && !state.context?.killerName) {

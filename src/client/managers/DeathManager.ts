@@ -12,6 +12,7 @@ import {
 import type { PlayerKilledEvent } from "../network/deathEventSchema";
 import { sanitizeText } from "../utils/sanitize";
 import type { DeathWorldConfig } from "../types/deathExperience.types";
+import { deathLandscapeUrl } from "../types/deathLandscapes";
 import { experienceNeedsPlayer, type DeathPlayerEvent } from "./death/DeathExperiencePlayer";
 import type { GameDeathExperienceHandle } from "./death/GameDeathExperience";
 
@@ -80,6 +81,26 @@ export class DeathManager {
 	constructor(game: any) {
 		this.game = game;
 		this.deathScreen = new DeathScreen((action) => this.handleDeathAction(action), game?.sceneManager);
+		// Decode the mode's death landscapes ahead of time so the sky swap never stalls the moment of death.
+		if (typeof window !== "undefined" && game?.sceneManager?.preloadSkybox) {
+			this.landscapeTimer = window.setInterval(() => this.preloadDeathLandscapes(), 5000);
+		}
+	}
+
+	private landscapeTimer: number | null = null;
+
+	private preloadDeathLandscapes() {
+		let experience;
+		try {
+			experience = this.getActiveMode()?.deathScreen?.experience;
+		} catch {
+			return;
+		}
+		if (!experience) return;
+		for (const world of [experience.world, ...(experience.phases ?? []).map((p) => p.world)]) {
+			const url = deathLandscapeUrl(world?.sky);
+			if (url) this.game.sceneManager.preloadSkybox(url);
+		}
 	}
 
 	/**
@@ -816,6 +837,8 @@ export class DeathManager {
 	}
 
 	public destroy() {
+		if (this.landscapeTimer !== null) window.clearInterval(this.landscapeTimer);
+		this.landscapeTimer = null;
 		this.clearTimer();
 		this.cancelPendingPresentation();
 		this.stopDeathExperience();
@@ -897,6 +920,7 @@ export class DeathManager {
 					scenario,
 					onWorld: (world: DeathWorldConfig) => {
 						this.worldTimeScale = world.timeScale;
+						this.game?.sceneManager?.setDeathSkyOverride?.(deathLandscapeUrl(world.sky));
 					},
 				});
 			})
@@ -910,6 +934,7 @@ export class DeathManager {
 		this.deathExperience = null;
 		this.deathScenario = null;
 		this.worldTimeScale = 1;
+		this.game?.sceneManager?.setDeathSkyOverride?.(null);
 	}
 
 	private clearRespawnReadyTimer() {

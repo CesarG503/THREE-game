@@ -170,6 +170,6 @@ export class DeathExperiencePlayer {
 export function experienceNeedsPlayer(experience: DeathExperience | undefined): experience is DeathExperience {
 	if (!experience) return false;
 	const w = experience.world;
-	if (w.timeScale !== 1 || w.desaturate > 0 || w.freezeMs > 0) return true;
+	if (w.timeScale !== 1 || w.desaturate > 0 || w.freezeMs > 0 || (w.sky && w.sky !== "map")) return true;
 	return experience.phases.some((p) => p.tracks.some((t) => t.enabled) || p.world !== undefined);
 }

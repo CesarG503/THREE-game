@@ -16,6 +16,7 @@
  * No DOM: testable in node.
  */
 
+import { DEATH_SKY_MAP, normalizeDeathSky } from "../../types/deathLandscapes";
 import type { DeathActionButtonType, DeathScreenAnimationPreset, DeathScreenConfig, DeathScreenElement, ExperienceModeProfile } from "../../types/experienceMode.types";
 import {
 	createDefaultDeathScreenElements,
@@ -390,9 +391,14 @@ export class DeathExperienceStore {
 	}
 
 	/** World effects, mirrored to the legacy fields the HUD runtime still reads. */
-	setWorld(patch: Partial<DeathWorldConfig>): void {
+	setWorld(patch: Partial<Omit<DeathWorldConfig, "sky">> & { sky?: string | null }): void {
 		this.change((screen) => {
-			const world = { ...DEFAULT_DEATH_WORLD, ...this.experience.world };
+			const world: DeathWorldConfig = { ...DEFAULT_DEATH_WORLD, ...this.experience.world };
+			if ("sky" in patch) {
+				const sky = normalizeDeathSky(patch.sky);
+				if (sky && sky !== DEATH_SKY_MAP) world.sky = sky;
+				else delete world.sky;
+			}
 			if (patch.timeScale !== undefined && Number.isFinite(patch.timeScale)) world.timeScale = Math.max(0.05, Math.min(1, patch.timeScale));
 			if (patch.desaturate !== undefined && Number.isFinite(patch.desaturate)) world.desaturate = Math.max(0, Math.min(1, patch.desaturate));
 			if (patch.freezeMs !== undefined && Number.isFinite(patch.freezeMs)) world.freezeMs = Math.round(Math.max(0, Math.min(5000, patch.freezeMs)));

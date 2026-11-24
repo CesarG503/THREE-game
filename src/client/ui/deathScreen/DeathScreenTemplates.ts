@@ -534,7 +534,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 		tone: "dramatic",
 		...showcase(k, "overdrive"),
 		backgroundColor: "#050812",
-		world: { timeScale: 0.35, desaturate: 0.2, freezeMs: 300 },
+		world: { timeScale: 0.35, desaturate: 0.1, freezeMs: 300, sky: "17" },
 		stats: ["damageTaken", "killCount", "placement"],
 		phases: [
 			k.phase("impact", "Impacto", { kind: "time", durationMs: 700 }, [
@@ -556,7 +556,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 		tone: "tactical",
 		...showcase(k, "blackout"),
 		backgroundColor: "#050a0a",
-		world: { timeScale: 0.6, desaturate: 0.45, freezeMs: 0 },
+		world: { timeScale: 0.6, desaturate: 0.2, freezeMs: 0, sky: "14" },
 		stats: ["timeAlive"],
 		phases: [
 			// Waits for the server-verified kill (killer, weapon, distance) before the recon phase.
@@ -578,7 +578,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 		tone: "neutral",
 		...showcase(k, "holo"),
 		backgroundColor: "#050812",
-		world: { timeScale: 0.5, desaturate: 0, freezeMs: 0 },
+		world: { timeScale: 0.5, desaturate: 0, freezeMs: 0, sky: "11" },
 		stats: ["score", "xpGained"],
 		phases: [
 			k.phase("dissolve", "Disolución", { kind: "time", durationMs: 2000 }, [
@@ -600,7 +600,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			message: "{cause}",
 			tone: "dramatic",
 			background: worldBackdrop("rgba(0,0,0,.92)", 0.38, { pattern: "vignette", vignette: 70 }),
-			world: { timeScale: 0.25, desaturate: 1, freezeMs: 0 },
+			world: { timeScale: 0.25, desaturate: 1, freezeMs: 0, sky: "01" },
 			elements: withLight([
 				k.overlay("flash", 1),
 				make("vignette", "Viñeta", "effect_overlay", 50, 50, 100, 100, "vignette", { opacity: 0.8 }, { type: "fade", duration: 900, delay: 0 }),
@@ -631,7 +631,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			message: "Ajusta tu equipamiento y vuelve a la pelea.",
 			tone: "playful",
 			background: worldBackdrop("rgba(14,8,28,.92)", 0.36),
-			world: { timeScale: 0.5, desaturate: 0.15, freezeMs: 0 },
+			world: { timeScale: 0.5, desaturate: 0.15, freezeMs: 0, sky: "21" },
 			stats: ["xpGained", "damageDealt"],
 			elements: withLight([
 				k.overlay("light_streaks", 0.9, 200), k.overlay("flash", 0.7),
@@ -667,7 +667,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			message: "Mira quién sigue en pie.",
 			tone: "tactical",
 			background: worldBackdrop("rgba(4,8,4,.92)", 0.34),
-			world: { timeScale: 0.7, desaturate: 0.3, freezeMs: 0 },
+			world: { timeScale: 0.7, desaturate: 0.3, freezeMs: 0, sky: "09" },
 			stats: ["placement", "killCount", "damageDealt"],
 			elements: withLight([
 				k.overlay("grid", 0.45, 200),
@@ -687,7 +687,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 				// Ends when the map logic emits "round_over" (or after 20 s).
 				k.phase("watch", "Espectar", { kind: "signal", signal: "round_over", timeoutMs: 20000 }, [
 					k.track("cam_free_look", "camera", "Cámara libre", 0, 20000, { radius: 6, startPitch: 30 }),
-				]),
+				], { sky: "15" }), // the sky turns to night while you watch
 			],
 			animations: { enabled: true, preset: "tactical", stagger: 40, duration: 500, easing: "easeOutCubic", exitAnimation: "fade" },
 			transitionSeconds: 0.35,
@@ -699,7 +699,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 		message: "Tu siguiente ronda empieza cuando vuelvas.",
 		tone: "dramatic",
 		background: worldBackdrop("rgba(5,7,11,.92)", 0.36, { pattern: "vignette", vignette: 68 }),
-		world: { timeScale: 0.35, desaturate: 0.35, freezeMs: 0 },
+		world: { timeScale: 0.35, desaturate: 0.35, freezeMs: 0, sky: "03" },
 		elements: classic(k, {
 			eyebrow: "ESTADO  /  ELIMINADO", title: "HAS CAÍDO EN COMBATE", context: "{cause}  /  {killer_name}",
 			titleAnim: "fade", duration: 780,
@@ -727,7 +727,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			type: "viper_cubes", color: "#050812", overlayColor: "rgba(3, 8, 18, 0.92)", overlayOpacity: 0.36, backdropBlur: 0,
 			cubePrimaryColor: "#16d9ff", cubeSecondaryColor: "#a34dff", cubeIntensity: 0.66, cubeSpeed: 0.62, cubeScale: 1,
 		},
-		world: { timeScale: 0.6, desaturate: 0, freezeMs: 0 },
+		world: { timeScale: 0.6, desaturate: 0, freezeMs: 0, sky: "99" },
 		elements: classic(k, {
 			eyebrow: "VIPER.IO  /  ELIMINADO", title: "SEÑAL PERDIDA", context: "{cause}  /  {killer_name}",
 			titleAnim: "scale_up", duration: 520,
@@ -755,7 +755,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 		message: "El combate continúa.",
 		tone: "tactical",
 		background: worldBackdrop("rgba(3,6,11,.92)", 0.36),
-		world: { timeScale: 1, desaturate: 0.2, freezeMs: 0 },
+		world: { timeScale: 1, desaturate: 0.2, freezeMs: 0, sky: "20" },
 		elements: classic(k, {
 			eyebrow: "ESTADO  /  ELIMINADO", title: "ELIMINADO", context: "{cause} · POR {killer_name}",
 			titleAnim: "fade", duration: 260, textColor: "#f5f8fb",
@@ -787,7 +787,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 		message: "Tu siguiente ronda empieza cuando vuelvas.",
 		tone: "tactical",
 		background: worldBackdrop("rgba(8,4,16,.92)", 0.4, { pattern: "scanlines" }),
-		world: { timeScale: 0.8, desaturate: 0.3, freezeMs: 0 },
+		world: { timeScale: 0.8, desaturate: 0.3, freezeMs: 0, sky: "23" },
 		elements: classic(k, {
 			eyebrow: "// SEÑAL_PERDIDA", title: "CONEXIÓN TERMINADA", context: "{cause}  /  {killer_name}",
 			titleAnim: "slide_left", duration: 340, titleShadow: "2px 0 #ff4fc8, -2px 0 #4cecff, 0 2px 12px rgba(0,0,0,.75)",
@@ -817,7 +817,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 		message: "Levántate cuando estés listo.",
 		tone: "horror",
 		background: worldBackdrop("rgba(9,2,5,.92)", 0.4, { pattern: "vignette", vignette: 80 }),
-		world: { timeScale: 0.4, desaturate: 0.85, freezeMs: 0 },
+		world: { timeScale: 0.4, desaturate: 0.4, freezeMs: 0, sky: "22" },
 		elements: classic(k, {
 			eyebrow: "FIN DE LA PARTIDA", title: "HAS PERECIDO", context: "{cause}",
 			titleAnim: "blur_in", duration: 1050, textColor: "#f0dedb", contextColor: "#c8a8a5",
@@ -846,7 +846,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			type: "viper_cubes", color: "#050812", overlayColor: "rgba(3, 12, 28, 0.92)", overlayOpacity: 0.36, backdropBlur: 0,
 			cubePrimaryColor: "#73e8ff", cubeSecondaryColor: "#bd8cff", cubeIntensity: 0.52, cubeSpeed: 0.45, cubeScale: 1.05,
 		},
-		world: { timeScale: 0.7, desaturate: 0.1, freezeMs: 0 },
+		world: { timeScale: 0.7, desaturate: 0.1, freezeMs: 0, sky: "12" },
 		elements: classic(k, {
 			eyebrow: "ESTADO  /  ELIMINADO", title: "OPERADOR FUERA DE LÍNEA", context: "{cause}  /  {killer_name}",
 			titleAnim: "fade", duration: 780,

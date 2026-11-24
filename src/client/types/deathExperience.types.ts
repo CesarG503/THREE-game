@@ -14,6 +14,8 @@
  * `normalizeDeathExperience` bounds every field and drops unknown ones.
  */
 
+import { normalizeDeathSky } from "./deathLandscapes";
+
 export const DEATH_EXPERIENCE_VERSION = 3 as const;
 
 export const DEATH_EXPERIENCE_LIMITS = {
@@ -109,6 +111,12 @@ export interface DeathWorldConfig {
 	desaturate: number;
 	/** Freeze the local simulation for `freezeMs` at the start. */
 	freezeMs: number;
+	/**
+	 * viper.io landscape shown as the 3D sky while the experience plays
+	 * (an id from DEATH_LANDSCAPES, or "map" for the map's own sky). Omitted =
+	 * the map's sky.
+	 */
+	sky?: string;
 }
 
 export interface DeathExperienceAction {
@@ -257,11 +265,14 @@ function advance(raw: any): DeathPhaseAdvance {
 }
 
 function world(raw: any, fallback: DeathWorldConfig): DeathWorldConfig {
-	return {
+	const out: DeathWorldConfig = {
 		timeScale: num(raw?.timeScale, 0, 1, fallback.timeScale),
 		desaturate: num(raw?.desaturate, 0, 1, fallback.desaturate),
 		freezeMs: num(raw?.freezeMs, 0, 5000, fallback.freezeMs),
 	};
+	const sky = normalizeDeathSky(raw?.sky) ?? fallback.sky;
+	if (sky) out.sky = sky;
+	return out;
 }
 
 function partialWorld(raw: any): Partial<DeathWorldConfig> | undefined {
@@ -270,6 +281,8 @@ function partialWorld(raw: any): Partial<DeathWorldConfig> | undefined {
 	if (typeof raw.timeScale === "number") out.timeScale = num(raw.timeScale, 0, 1, 1);
 	if (typeof raw.desaturate === "number") out.desaturate = num(raw.desaturate, 0, 1, 0);
 	if (typeof raw.freezeMs === "number") out.freezeMs = num(raw.freezeMs, 0, 5000, 0);
+	const sky = normalizeDeathSky(raw.sky);
+	if (sky) out.sky = sky;
 	return Object.keys(out).length ? out : undefined;
 }
 

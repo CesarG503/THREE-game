@@ -9,6 +9,7 @@
 import { DEATH_ACTION_TYPES, type DeathActionButtonType } from "../../types/experienceMode.types";
 import { DEATH_BASIC_STATS, DEATH_EXPERIENCE_TONES, DEFAULT_DEATH_WORLD, type DeathExperienceTone } from "../../types/deathExperience.types";
 import { StudioTokens } from "../studio/StudioTokens";
+import { renderLandscapePicker } from "./LandscapePicker";
 import { DEATH_SCREEN_TEMPLATES } from "../deathScreen/DeathScreenTemplates";
 import { DEATH_ACTION_LABELS, DEATH_STAT_LABELS, type DeathExperienceStore } from "./DeathExperienceStore";
 
@@ -202,6 +203,7 @@ export function renderDeathBasicPanel(store: DeathExperienceStore, host: BasicPa
 		box.appendChild(field("Cámara lenta", slider(world.timeScale, 0.1, 1, 0.05, (v) => (v >= 1 ? "Normal" : `×${v.toFixed(2)}`), (v) => edit(() => store.setWorld({ timeScale: v })))));
 		box.appendChild(field("Congelar al impacto", slider(world.freezeMs, 0, 1500, 50, (v) => (v > 0 ? `${v} ms` : "No"), (v) => edit(() => store.setWorld({ freezeMs: v })))));
 		box.appendChild(field("Gris", slider(Math.round(world.desaturate * 100), 0, 100, 5, (v) => `${v}%`, (v) => edit(() => store.setWorld({ desaturate: v / 100 }))), "Se aplican al mundo real del mapa; «reducir movimiento» desactiva cámara lenta y congelado."));
+		box.appendChild(field("Paisaje", renderLandscapePicker(world.sky, (id) => edit(() => store.setWorld({ sky: id }))), "Cielo de viper.io que rodea la escena mientras dura la muerte; al reaparecer vuelve el del mapa."));
 		root.appendChild(box);
 	}
 

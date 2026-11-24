@@ -41,6 +41,8 @@ export class SceneManager {
   private skyboxTransitionKey: string | null;
   private skyboxTransitionRequestId: number;
   private activeVisualSkyType: string | null;
+  /** Landscape atlas a death experience shows instead of the map's sky (null = the map's sky). */
+  private deathSkyOverride: string | null = null;
   private skyboxRequestId: number;
   private renderUpdaters = new Set<(timeSeconds: number) => void>();
   private deathScene: DeathCubeEnvironment | null = null;
@@ -480,7 +482,8 @@ export class SceneManager {
 
     const visualConfig = isDynamicCycle && interpolated ? { ...config, ...interpolated } : config;
     const lightMode = visualConfig.lightMode || config.lightMode || "day";
-    const skyType = visualConfig.skyType || config.skyType || "day";
+    const skyOverride = this.deathSkyOverride;
+    const skyType = skyOverride ? `${SKYBOX_PREFIX}${skyOverride}` : (visualConfig.skyType || config.skyType || "day");
     const isSkyboxActive = typeof skyType === "string" && skyType.startsWith(SKYBOX_PREFIX);
     
     // Apply Scene Environment & Background Parameters (IBL, Brightness, Blur & Rotation)
@@ -497,8 +500,8 @@ export class SceneManager {
     }
 
     // Check if we need to enable Sky Shader
-    const isShaderSky = skyType === "shader" || lightMode === "cycle";
-    const isSkyboxTransitionManaged = isDynamicCycle && interpolated && interpolated.transitionMode !== "instant"
+    const isShaderSky = !skyOverride && (skyType === "shader" || lightMode === "cycle");
+    const isSkyboxTransitionManaged = !skyOverride && isDynamicCycle && interpolated && interpolated.transitionMode !== "instant"
       ? this.updateSkyboxTransition(interpolated.skyTypeFrom, interpolated.skyTypeTo, interpolated.transitionFactor ?? interpolated.factor ?? 0, skyRotRad)
       : false;
     
@@ -524,7 +527,9 @@ export class SceneManager {
         this.setSky(skyType);
       }
       // Apply background color/texture
-      if (skyType === "night" || lightMode === "night") {
+      if (skyOverride) {
+        // Death landscape: the skybox texture is applied by setSky.
+      } else if (skyType === "night" || lightMode === "night") {
         this.scene.background = new THREE.Color(0x020210);
       } else if (skyType === "sunset" || lightMode === "sunset") {
         const sunsetColor = 0xffae88;
@@ -537,7 +542,10 @@ export class SceneManager {
     }
 
     // Unified Fog Application for ALL Sky Types (day, night, sunset, shader, and cubemaps)
-    if (isDynamicCycle && interpolated) {
+    if (skyOverride) {
+      // The map's fog is tinted for its own sky; a different landscape reads cleaner without it.
+      this.scene.fog = null;
+    } else if (isDynamicCycle && interpolated) {
       const isFogEnabled = visualConfig.enableSkyboxFog !== undefined ? !!visualConfig.enableSkyboxFog : !!interpolated.enableSkyboxFog;
       if (isFogEnabled) {
         const fogColor = visualConfig.fogColor || interpolated.fogColor || "#87ceeb";
@@ -752,6 +760,22 @@ export class SceneManager {
         this.renderer.render(this.deathScene.scene, this.deathScene.camera);
       }
     }
+  }
+
+  /**
+   * Shows a viper.io landscape (skybox atlas URL) as the sky while a death
+   * experience plays; null gives the map its own sky back on the next frame.
+   */
+  setDeathSkyOverride(atlasUrl: string | null) {
+    this.deathSkyOverride = atlasUrl || null;
+  }
+
+  /** Decodes a skybox atlas ahead of time (cached; failures are ignored until it is really used). */
+  preloadSkybox(atlasUrl: string) {
+    if (this.skyboxCache.has(atlasUrl)) return;
+    this.loadSkyboxFromAtlas(atlasUrl)
+      .then((texture) => this.renderer.initTexture?.(texture)) // upload to the GPU now, not on the first death frame
+      .catch(() => this.skyboxCache.delete(atlasUrl));
   }
 
   /** Display an editable death environment using the existing WebGL context. */

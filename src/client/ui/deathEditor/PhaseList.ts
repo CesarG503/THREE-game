@@ -4,7 +4,8 @@
  * override. Rows drag to reorder, like the steps of the logic sequence editor.
  */
 
-import { DEATH_EXPERIENCE_ACTIONS, type DeathPhase, type DeathPhaseAdvance, type DeathPhaseDataField } from "../../types/deathExperience.types";
+import { DEATH_EXPERIENCE_ACTIONS, type DeathPhase, type DeathPhaseAdvance, type DeathPhaseDataField, type DeathWorldConfig } from "../../types/deathExperience.types";
+import { DEATH_LANDSCAPES, DEATH_SKY_MAP } from "../../types/deathLandscapes";
 import { StudioTokens } from "../studio/StudioTokens";
 import { DEATH_ACTION_LABELS, type DeathExperienceStore } from "./DeathExperienceStore";
 
@@ -145,6 +146,32 @@ function worldEditor(store: DeathExperienceStore, phase: DeathPhase): HTMLElemen
 		grid.appendChild(num("Velocidad (0–1)", phase.world.timeScale ?? 1, 0, 1, 0.05, (v) => store.updatePhase(phase.id, { world: { ...phase.world, timeScale: v } })));
 		grid.appendChild(num("Gris (0–1)", phase.world.desaturate ?? 0, 0, 1, 0.05, (v) => store.updatePhase(phase.id, { world: { ...phase.world, desaturate: v } })));
 		wrap.appendChild(grid);
+		// Landscape for this phase only: "same as the experience" (none), the map's sky, or a viper.io sky.
+		const skyLabel = document.createElement("label");
+		skyLabel.style.cssText = `display:flex;flex-direction:column;gap:2px;font-size:9px;color:${StudioTokens.colors.textMuted};`;
+		const skyText = document.createElement("span");
+		skyText.textContent = "Paisaje en esta fase";
+		const sky = document.createElement("select");
+		sky.className = "death-phase-sky";
+		sky.style.cssText = inputCss();
+		const opt = (value: string, label: string) => {
+			const o = document.createElement("option");
+			o.value = value;
+			o.textContent = label;
+			sky.appendChild(o);
+		};
+		opt("", "Igual que la experiencia");
+		opt(DEATH_SKY_MAP, "Cielo del mapa");
+		for (const l of DEATH_LANDSCAPES) opt(l.id, l.name);
+		sky.value = phase.world.sky ?? "";
+		sky.onchange = () => {
+			const next: Partial<DeathWorldConfig> = { ...phase.world };
+			if (sky.value) next.sky = sky.value;
+			else delete next.sky;
+			store.updatePhase(phase.id, { world: next });
+		};
+		skyLabel.append(skyText, sky);
+		wrap.appendChild(skyLabel);
 	}
 	return wrap;
 }

@@ -12,6 +12,8 @@ const { migrateDeathScreenConfig, normalizeDeathScreenElements, DEATH_AMBIENT_TY
 const { DEATH_EXPERIENCE_ACTIONS } = await server.ssrLoadModule("/src/client/types/deathExperience.types.ts");
 const { ALL_BUILTIN_MODULES } = await server.ssrLoadModule("/src/client/dev/death-lab/studio/BuiltinModules.ts");
 const { DeathExperienceStore } = await server.ssrLoadModule("/src/client/ui/deathEditor/DeathExperienceStore.ts");
+const { DEATH_LANDSCAPES, deathLandscapeUrl, deathLandscapeThumb } = await server.ssrLoadModule("/src/client/types/deathLandscapes.ts");
+const { normalizeDeathExperience } = await server.ssrLoadModule("/src/client/types/deathExperience.types.ts");
 
 const LANE_BY_CATEGORY = { camera: "camera", transition: "camera", character: "character", effect: "world", hud: "hud", audio: "audio" };
 const WIDGETS = ["radial_timer", "killer_card", "placement", "killfeed", "progress_bar", "respawn_countdown", "remaining_lives", "killer_info", "stats"];
@@ -171,4 +173,48 @@ test("light effects from map data are bounded", () => {
 	assert.deepEqual(a.ambient, { type: "glow_pulse", speed: 4, intensity: 0 });
 	assert.equal(b.ambient, undefined);
 	assert.equal(c.ambient, undefined);
+});
+
+test("recipes show viper.io landscapes, and a phase can change it", () => {
+	const skies = new Set();
+	for (const { def, screen } of recipes) {
+		const sky = screen.experience.world.sky;
+		assert.ok(DEATH_LANDSCAPES.some((l) => l.id === sky), `${def.id}: uses a viper.io landscape (${sky})`);
+		skies.add(sky);
+	}
+	assert.ok(skies.size >= 10, "recipes use different landscapes");
+	assert.ok(recipes.some(({ screen }) => screen.experience.phases.some((p) => p.world?.sky)), "a phase switches the landscape");
+});
+
+test("every landscape has its atlas and thumbnail on disk", () => {
+	for (const l of DEATH_LANDSCAPES) {
+		assert.ok(statSync(join("public", deathLandscapeUrl(l.id))).size > 0, l.id);
+		assert.ok(statSync(join("public", deathLandscapeThumb(l.id))).size > 0, `${l.id} thumb`);
+	}
+});
+
+test("landscapes from map data are whitelisted ids, never URLs", () => {
+	const raw = JSON.parse(JSON.stringify(recipes[0].screen.experience));
+	raw.world.sky = "https://evil.example/x.png";
+	raw.phases[0].world = { sky: "../../secret" };
+	raw.phases[1].world = { sky: "map" };
+	const exp = normalizeDeathExperience(raw, { ...recipes[0].screen.experience, world: { timeScale: 1, desaturate: 0, freezeMs: 0 } });
+	assert.equal(exp.world.sky, undefined);
+	assert.equal(exp.phases[0].world, undefined);
+	assert.equal(exp.phases[1].world.sky, "map");
+	assert.equal(deathLandscapeUrl("map"), null);
+	assert.equal(deathLandscapeUrl("../x"), null);
+});
+
+test("the landscape is editable and undoable", () => {
+	const store = new DeathExperienceStore({ id: "m", name: "Modo", respawnDelay: 3, deathScreen: { enabled: true, title: "X", message: "", accentColor: "#ff0000", buttons: [] } });
+	store.applyTemplate("viper_neon");
+	store.setWorld({ sky: "04" });
+	assert.equal(store.experience.world.sky, "04");
+	store.setWorld({ sky: null });
+	assert.equal(store.experience.world.sky, undefined, "back to the map's sky");
+	store.undo();
+	assert.equal(store.experience.world.sky, "04");
+	store.setWorld({ sky: "javascript:alert(1)" });
+	assert.equal(store.experience.world.sky, undefined);
 });

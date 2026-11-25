@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { CharacterRig, DeathStage, DeathStageFx, DeathStageLights } from "./studio/DeathStage";
+import { DeathOverlayPass } from "./studio/DeathOverlayPass";
 
 export interface ArticulatedLimb {
   group: THREE.Group;
@@ -32,6 +33,9 @@ export class DeathLabScene implements DeathStage {
   public scene: THREE.Scene;
   public camera: THREE.PerspectiveCamera;
   public renderer: THREE.WebGLRenderer;
+  /** Emblem layer (DeathStage.overlay), drawn after the arena. */
+  public readonly overlay = new DeathOverlayPass();
+  private readonly frameFns = new Set<(dt: number) => void>();
   private animFrameId: number | null = null;
   private clock: THREE.Clock;
 
@@ -498,6 +502,13 @@ export class DeathLabScene implements DeathStage {
     return { ambient: this.ambientLight, directional: this.dirLight, accent: this.accentLight };
   }
 
+  public onFrame(fn: (dtSeconds: number) => void): () => void {
+    this.frameFns.add(fn);
+    return () => {
+      this.frameFns.delete(fn);
+    };
+  }
+
   public spawnTemp(obj: THREE.Object3D): () => void {
     this.scene.add(obj);
     return () => {
@@ -512,6 +523,7 @@ export class DeathLabScene implements DeathStage {
       this.particleSystem.geometry.dispose();
       (this.particleSystem.material as THREE.Material).dispose();
       this.particleSystem = null;
+      this.particleGeometry = null;
     }
 
     if (type === "none" || !this.particlesEnabled) return;
@@ -569,6 +581,7 @@ export class DeathLabScene implements DeathStage {
       depthWrite: false,
     });
 
+    this.particleGeometry = geometry; // the render loop animates these positions
     this.particleSystem = new THREE.Points(geometry, material);
     this.scene.add(this.particleSystem);
   }
@@ -722,7 +735,9 @@ export class DeathLabScene implements DeathStage {
           break;
       }
 
+      for (const fn of [...this.frameFns]) fn(Math.min(0.1, delta));
       this.renderer.render(this.scene, this.camera);
+      this.overlay.render(this.renderer, this.camera.aspect);
     };
 
     this.animFrameId = requestAnimationFrame(animate);
@@ -734,6 +749,8 @@ export class DeathLabScene implements DeathStage {
       this.animFrameId = null;
     }
     window.removeEventListener("resize", this.onResize);
+    this.frameFns.clear();
+    this.overlay.dispose();
     this.renderer.dispose();
     this.container.remove();
   }

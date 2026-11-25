@@ -3,6 +3,7 @@
  * duration resolution, track keyframes and safe HUD DOM building.
  */
 
+import * as THREE from "three";
 import type { ModuleContext } from "./ModuleRegistry";
 import type { Keyframe } from "./DeathExperienceTypes";
 
@@ -115,4 +116,49 @@ export function el(tag: string, style: string, text?: string, children: Node[] =
   if (text !== undefined) node.textContent = text;
   for (const child of children) node.appendChild(child);
   return node;
+}
+
+/** Frees every geometry, material and texture under `root` (shared ones are freed once). */
+export function disposeObject3D(root: THREE.Object3D): void {
+  const seen = new Set<object>();
+  const free = (thing: { dispose(): void } | null | undefined) => {
+    if (!thing || seen.has(thing)) return;
+    seen.add(thing);
+    thing.dispose();
+  };
+  root.traverse((node) => {
+    const mesh = node as THREE.Mesh;
+    free(mesh.geometry);
+    const materials = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
+    for (const material of materials) {
+      for (const value of Object.values(material)) {
+        if (value && (value as THREE.Texture).isTexture) free(value as THREE.Texture);
+      }
+      free(material);
+    }
+    const disposable = node as unknown as { dispose?: () => void };
+    if (node !== root && typeof disposable.dispose === "function" && !(node as THREE.Light).isLight) disposable.dispose();
+  });
+}
+
+/**
+ * Adds a module-built object to the stage (or to `layer`, e.g. the overlay
+ * scene) and returns one cleanup that removes it and frees its GPU memory.
+ * Stages only remove what they hold, so modules creating geometry use this.
+ */
+export function spawnOwned(ctx: ModuleContext, obj: THREE.Object3D, layer?: THREE.Object3D): () => void {
+  let remove: () => void;
+  if (layer) {
+    layer.add(obj);
+    remove = () => layer.remove(obj);
+  } else {
+    remove = ctx.scene.spawnTemp(obj);
+  }
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    remove();
+    disposeObject3D(obj);
+  };
 }

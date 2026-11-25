@@ -71,7 +71,7 @@ export function startGameDeathExperience(game: any, experience: DeathExperience,
 			}
 		: undefined;
 
-	const stage = new GameDeathStage({ scene: sceneManager.scene, camera, anchor, model, raycast });
+	const stage = new GameDeathStage({ scene: sceneManager.scene, camera, anchor, model, raycast, host: sceneManager });
 	const takeover = new DeathCameraTakeover(camera);
 	const audio = (sharedAudio ??= new DeathLabAudio());
 

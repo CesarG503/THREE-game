@@ -11,12 +11,16 @@
  *  - Everything in `fx`, `killerRig`, `lights` and `setParticles` is optional:
  *    skip the effect when it is missing instead of throwing.
  *  - Objects a module creates go through `spawnTemp`, which returns the
- *    function that removes them.
+ *    function that removes them (or `spawnOwned` in ModuleHelpers, which also
+ *    frees their GPU memory).
+ *  - `onFrame` and `overlay` are optional too: a module that needs them does
+ *    nothing on a stage without them.
  */
 
 import * as THREE from "three";
 import type { Timeline } from "animejs";
 import type { CameraAnimationParams } from "../AnimeThreeAdapter";
+import type { DeathOverlayPass } from "./DeathOverlayPass";
 
 /** The parts of a character body that modules animate. */
 export interface CharacterRig {
@@ -68,6 +72,17 @@ export interface DeathStage {
    * collision (the death lab) leave it out.
    */
   clipCamera?(from: THREE.Vector3, to: THREE.Vector3): number;
+  /**
+   * Optional per-frame tick in real seconds, independent of the experience's
+   * slow motion or freeze (particles, spinning emblems). Returns unsubscribe.
+   */
+  onFrame?(fn: (dtSeconds: number) => void): () => void;
+  /**
+   * Optional 3D layer drawn over the world but under the DOM HUD (trophies,
+   * skulls, medals). Its camera never moves: place objects in screen terms
+   * with `overlay.screenPoint`.
+   */
+  readonly overlay?: DeathOverlayPass;
 }
 
 /** Audio cues the built-in modules can trigger. All optional on other stages. */

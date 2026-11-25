@@ -45,6 +45,8 @@ export class SceneManager {
   private deathSkyOverride: string | null = null;
   private skyboxRequestId: number;
   private renderUpdaters = new Set<(timeSeconds: number) => void>();
+  /** 3D layers drawn over the world, under the DOM HUD (death-experience emblems). */
+  private overlayPasses = new Set<{ render(renderer: THREE.WebGLRenderer, aspect: number): void }>();
   private deathScene: DeathCubeEnvironment | null = null;
   private deathSceneSignature = "";
   private removeDeathSceneUpdater: (() => void) | null = null;
@@ -760,6 +762,13 @@ export class SceneManager {
         this.renderer.render(this.deathScene.scene, this.deathScene.camera);
       }
     }
+    this.overlayPasses.forEach((pass) => pass.render(this.renderer, this.camera.aspect));
+  }
+
+  /** Adds a 3D layer drawn after the world (depth cleared); returns its removal. */
+  addOverlayPass(pass: { render(renderer: THREE.WebGLRenderer, aspect: number): void }): () => void {
+    this.overlayPasses.add(pass);
+    return () => this.overlayPasses.delete(pass);
   }
 
   /**
@@ -857,6 +866,7 @@ export class SceneManager {
 
   dispose() {
     this.renderUpdaters.clear();
+    this.overlayPasses.clear();
     if (this.deathSceneRefreshTimer !== null) window.clearTimeout(this.deathSceneRefreshTimer);
     this.pendingDeathScene = null;
     this.deathSceneRefreshTimer = null;

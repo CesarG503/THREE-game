@@ -76,11 +76,6 @@ export class ParticleSystem {
     // Lista de sistemas activos para limpieza si es necesario
     this.activeSystems = [];
 
-    // Static test spawn to verify rendering
-    setTimeout(() => {
-      console.log("[VFX] Spawning test static Cartoon Bang...");
-      this.spawnLoadedEffect("Cartoon Bang", new THREE.Vector3(0, 5, 0), null, null, false);
-    }, 5000);
   }
 
   preloadVFX(path: any, name: any) {

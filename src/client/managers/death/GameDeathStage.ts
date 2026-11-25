@@ -8,10 +8,19 @@
  *   child to the ground and restores its original transform at pose 0.
  * - fx: only a floor shockwave ring, created on demand. Lights, fog and
  *   particles of the map are never touched.
+ * - onFrame / overlay: real-time ticks and the emblem layer, when the scene
+ *   manager provides render updaters and overlay passes.
  */
+
+/** The parts of SceneManager the stage hooks into (optional: tests pass none). */
+export interface GameDeathStageHost {
+	addRenderUpdater?(fn: (timeSeconds: number) => void): () => void;
+	addOverlayPass?(pass: DeathOverlayPass): () => void;
+}
 
 import * as THREE from "three";
 import type { CharacterRig, DeathStage, DeathStageFx } from "../../dev/death-lab/studio/DeathStage";
+import { DeathOverlayPass } from "../../dev/death-lab/studio/DeathOverlayPass";
 
 /** Half the thickness of a lying blocky body, so it rests on the floor instead of sinking in. */
 const LYING_LIFT = 0.18;
@@ -70,7 +79,12 @@ export class GameDeathStage implements DeathStage {
 	readonly anchor: THREE.Vector3;
 	readonly victimRig: HoldableCharacterRig;
 	readonly fx: DeathStageFx;
+	readonly overlay?: DeathOverlayPass;
 	private readonly temps = new Set<THREE.Object3D>();
+	private readonly frameFns = new Set<(dt: number) => void>();
+	private removeUpdater: (() => void) | null = null;
+	private removeOverlay: (() => void) | null = null;
+	private readonly host?: GameDeathStageHost;
 	private readonly shockwave: THREE.Mesh;
 
 	/** Distance free of world geometry from `origin` along unit `dir`, up to `max` (null = no hit). */
@@ -82,8 +96,14 @@ export class GameDeathStage implements DeathStage {
 		anchor: THREE.Vector3;
 		model?: THREE.Object3D | null;
 		raycast?: (origin: THREE.Vector3, dir: THREE.Vector3, max: number) => number | null;
+		host?: GameDeathStageHost;
 	}) {
 		this.raycast = opts.raycast;
+		this.host = opts.host;
+		if (opts.host?.addOverlayPass) {
+			this.overlay = new DeathOverlayPass();
+			this.removeOverlay = opts.host.addOverlayPass(this.overlay);
+		}
 		this.root = opts.scene;
 		this.camera = opts.camera;
 		this.anchor = opts.anchor.clone();
@@ -117,10 +137,33 @@ export class GameDeathStage implements DeathStage {
 		};
 	}
 
+	onFrame(fn: (dtSeconds: number) => void): () => void {
+		if (!this.host?.addRenderUpdater) return () => {};
+		this.frameFns.add(fn);
+		if (!this.removeUpdater) {
+			let last = -1;
+			this.removeUpdater = this.host.addRenderUpdater((time) => {
+				// Real seconds between rendered frames, capped so a stalled tab doesn't jump.
+				const dt = last < 0 ? 0 : Math.min(0.1, Math.max(0, time - last));
+				last = time;
+				for (const f of [...this.frameFns]) f(dt);
+			});
+		}
+		return () => {
+			this.frameFns.delete(fn);
+		};
+	}
+
 	/** Removes anything still on stage and stands the character back up. */
 	dispose(): void {
 		for (const obj of this.temps) this.root.remove(obj);
 		this.temps.clear();
+		this.frameFns.clear();
+		this.removeUpdater?.();
+		this.removeUpdater = null;
+		this.removeOverlay?.();
+		this.removeOverlay = null;
+		this.overlay?.dispose();
 		this.shockwave.geometry.dispose();
 		(this.shockwave.material as THREE.Material).dispose();
 		this.victimRig.setPose(0);

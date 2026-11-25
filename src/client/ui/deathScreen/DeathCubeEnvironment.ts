@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { seededRandom } from "../../procedural/SeededRandom";
 import type { DeathCubeEnvironmentConfig, DeathCubeLayer, DeathScreenBackgroundConfig } from "../../types/experienceMode.types";
 
 type AnimatedFormation = { layer: DeathCubeLayer; group: THREE.Group; rotation: THREE.Euler; scale: THREE.Vector3 };
@@ -62,9 +63,7 @@ export class DeathCubeEnvironment {
 	}
 
 	private layerSeed(id: string) {
-		let seed = 2166136261;
-		for (let i = 0; i < id.length; i++) seed = Math.imul(seed ^ id.charCodeAt(i), 16777619);
-		return () => { seed += 0x6d2b79f5; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+		return seededRandom(id);
 	}
 
 	private getCubePositions(layer: DeathCubeLayer): Array<{ position: THREE.Vector3; size: number; rotation: THREE.Euler }> {

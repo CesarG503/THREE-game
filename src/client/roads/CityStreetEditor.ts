@@ -3,7 +3,7 @@ import { canEditMarkPath, initialMarkPath, insertMarkPoint, markPointRadius,
 import { changeMarkLength, changeMarkRadius, markHandles, transformMark, type MarkHandle } from './CityMarkingControls';
 import { MathUtils } from 'three';
 import { cityCurveRadius, cityTransitions, curveStreet, eraseCityArea, recoverCityCurve } from './CityStreetEdits';
-import { changeCityMarking, markingPieces, removeCityStreets, type CityDetour, type CityCurvePoint, type CityMarking, type CityMarkingKind } from './CityStreetNetwork';
+import { changeCityMarking, markingPieces, pointInMarkOutline, removeCityStreets, type CityDetour, type CityCurvePoint, type CityMarking, type CityMarkingKind } from './CityStreetNetwork';
 import { addCityStreets, addRoundabout, cityGrid, cityMarkings, cityDimensions, cityOuterRadius, resizeCityPart, setCityDefaults, streetReplacement, type CityHit, distance, emptyCity, nearestCityStreet,
     type CityPoint, type CityStreet, type CityStreetNetwork } from './CityStreetNetwork';
 import './CityStreetEditor.css';
@@ -304,7 +304,7 @@ export class CityStreetEditor {
         const angle = 'a' in part ? Math.atan2(part.b.z - part.a.z, part.b.x - part.a.x)
             : Math.atan2(p.z - part.center.z, p.x - part.center.x) + Math.PI / 2;
         const sizes = { solid: [10, 0.16], dashed: [15, 0.16], crossing: [2, width * 0.85],
-            stop: [0.35, width * 0.85], arrow: [3, 1], double: [10, 0.46], yield: [0.55, width * 0.85] };
+            stop: [0.35, width * 0.85], arrow: [3.2, Math.min(1.2, width * 0.4)], double: [10, 0.46], yield: [0.55, width * 0.85] };
         const [length, breadth] = sizes[kind as CityMarkingKind];
         this.placing = null;
         this.markId = null;
@@ -348,6 +348,7 @@ export class CityStreetEditor {
             return;
         }
         const mark = cityMarkings(this.city).slice().reverse().find(mark => markingPieces(mark).some(piece => {
+            if (piece.outline) return pointInMarkOutline(p, piece.outline, 4 / zoom);
             const dx = p.x - piece.x, dz = p.z - piece.z;
             const c = Math.cos(piece.angle), s = Math.sin(piece.angle);
             return Math.abs(dx * c + dz * s) <= piece.length / 2 + 4 / zoom &&
@@ -730,6 +731,19 @@ export class CityStreetEditor {
             const active = this.tool === 'marks' && this.markIds.has(mark.id);
             const preview = this.markPreview.find(item => item.id === mark.id);
             for (const piece of markingPieces(preview ?? mark)) {
+                if (piece.outline) {
+                    ctx.beginPath();
+                    piece.outline.forEach((point, i) => i ? ctx.lineTo(point.x, point.z) : ctx.moveTo(point.x, point.z));
+                    ctx.closePath();
+                    ctx.fillStyle = piece.color;
+                    ctx.fill();
+                    if (active) {
+                        ctx.lineWidth = 1 / zoom;
+                        ctx.strokeStyle = '#70dcca';
+                        ctx.stroke();
+                    }
+                    continue;
+                }
                 ctx.save();
                 ctx.translate(piece.x, piece.z);
                 ctx.rotate(piece.angle);

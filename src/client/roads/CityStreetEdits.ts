@@ -1,4 +1,4 @@
-import { changeCityMarking, cityMarkings, cityOuterRadius, distance, markingPieces, removeCityStreets,
+import { changeCityMarking, cityMarkings, cityOuterRadius, distance, markingPieces, pointInMarkOutline, removeCityStreets,
     type CityPoint, type CityStreet, type CityStreetNetwork } from './CityStreetNetwork';
 
 export { cityCurveRadius, curveStreet } from "./CityCurve";
@@ -42,6 +42,11 @@ export function eraseCityArea(city: CityStreetNetwork, a: CityPoint, b: CityPoin
     let next: CityStreetNetwork = { ...removeCityStreets(city, removed), roundabouts };
     for (const mark of cityMarkings(city)) {
         if (markingPieces(mark).some(piece => {
+            if (piece.outline) {
+                const outline = piece.outline;
+                return corners.some(point => pointInMarkOutline(point, outline)) ||
+                    outline.some((point, i) => crossesBox(point, outline[(i + 1) % outline.length]!));
+            }
             const x = Math.cos(piece.angle) * piece.length / 2, z = Math.sin(piece.angle) * piece.length / 2;
             return intersects({ x: piece.x - x, z: piece.z - z }, { x: piece.x + x, z: piece.z + z }, piece.width / 2);
         })) next = changeCityMarking(next, mark.id);

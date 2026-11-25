@@ -219,7 +219,51 @@ export interface CityMarking {
     path?: CityCurvePoint[];
 }
 
-export function markingPieces(mark: CityMarking): CityMarking[] {
+interface CityMarkingPiece extends CityMarking {
+    outline?: CityPoint[];
+}
+
+export function pointInMarkOutline(point: CityPoint, outline: CityPoint[], tolerance = 0) {
+    let inside = false;
+    for (let i = 0; i < outline.length; i++) {
+        const a = outline[i]!, b = outline[(i + 1) % outline.length]!;
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const lengthSquared = dx * dx + dz * dz;
+        if (lengthSquared > 0) {
+            const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.z - a.z) * dz) / lengthSquared));
+            if (distance(point, { x: a.x + t * dx, z: a.z + t * dz }) <= tolerance) return true;
+        }
+        if ((a.z > point.z) !== (b.z > point.z) && point.x < a.x + (point.z - a.z) * dx / dz) inside = !inside;
+    }
+    return inside;
+}
+
+function arrowOutline(mark: CityMarking): CityPoint[] {
+    const tip = mark.length / 2;
+    const headLength = Math.min(mark.length * 0.55, Math.max(mark.length * 0.32, mark.width * 0.8));
+    const shoulder = tip - headLength, edge = mark.width / 2, stem = mark.width * 0.18;
+    const corners = [
+        [-tip, -stem], [-tip, stem], [shoulder, stem], [shoulder, edge],
+        [tip, 0], [shoulder, -edge], [shoulder, -stem]
+    ] as const;
+    const c = Math.cos(mark.angle), s = Math.sin(mark.angle);
+    const radius = mark.bendRadius
+        ? Math.sign(mark.bendRadius) * Math.max(Math.abs(mark.bendRadius), mark.width, mark.length / Math.PI) : 0;
+    return corners.flatMap(([x, z], i) => {
+        const [nextX, nextZ] = corners[(i + 1) % corners.length]!;
+        const steps = radius ? Math.max(1, Math.ceil(Math.abs(nextX - x) / Math.abs(radius) / 0.08)) : 1;
+        return Array.from({ length: steps }, (_, step) => {
+            const t = step / steps;
+            const u = x + (nextX - x) * t, v = z + (nextZ - z) * t;
+            const along = radius ? (radius - v) * Math.sin(u / radius) : u;
+            const across = radius ? radius - (radius - v) * Math.cos(u / radius) : v;
+            return { x: mark.x + c * along - s * across, z: mark.z + s * along + c * across };
+        });
+    });
+}
+
+export function markingPieces(mark: CityMarking): CityMarkingPiece[] {
+    if (mark.kind === 'arrow') return [{ ...mark, outline: arrowOutline(mark) }];
     if (mark.path && mark.path.length >= 2) return markingPathPieces(mark);
     const pieces = flatMarkingPieces(mark);
     if (!mark.bendRadius || mark.arcRadius) return pieces;
@@ -291,13 +335,6 @@ function flatMarkingPieces(mark: CityMarking): CityMarking[] {
                 piece(0, across + spacing * 0.15, mark.length, 0.1, -turn)];
         }).flat();
     }
-    if (mark.kind === 'arrow') return [
-        piece(-mark.length * 0.1, 0, mark.length * 0.8, mark.width * 0.25),
-        piece(mark.length * 0.3, -mark.width * 0.22, Math.hypot(mark.length * 0.4, mark.width * 0.44), mark.width * 0.2,
-            Math.atan2(mark.width * 0.44, mark.length * 0.4)),
-        piece(mark.length * 0.3, mark.width * 0.22, Math.hypot(mark.length * 0.4, mark.width * 0.44), mark.width * 0.2,
-            -Math.atan2(mark.width * 0.44, mark.length * 0.4))
-    ];
     return [mark];
 }
 

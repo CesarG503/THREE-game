@@ -82,6 +82,16 @@ export function buildCityPaint(city: CityStreetNetwork) {
     const positions: number[] = [], colors: number[] = [];
     for (const mark of cityMarkings(city).flatMap(markingPieces)) {
         const color = new THREE.Color(mark.color);
+        if (mark.outline) {
+            const contour = mark.outline.map(point => new THREE.Vector2(point.x, point.z));
+            const triangles = THREE.ShapeUtils.triangulateShape(contour, []);
+            for (const [a, b, c] of triangles) for (const index of [c, b, a]) {
+                const point = contour[index!]!;
+                colors.push(color.r, color.g, color.b);
+                positions.push(point.x, 0.012, point.y);
+            }
+            continue;
+        }
         const dx = Math.cos(mark.angle), dz = Math.sin(mark.angle);
         for (const [u, v] of paintCorners) {
             colors.push(color.r, color.g, color.b);

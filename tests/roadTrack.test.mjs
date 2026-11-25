@@ -714,3 +714,25 @@ test('a painted path keeps separate corner radii, preserves dash spacing, and su
     assert.deepEqual(roadIn(game).roadSettings.city.markings[0], mark);
   } finally { world.free(); }
 });
+
+test('the painted arrow has a filled head joined to its shaft and follows the edited dimensions', async () => {
+  const { buildCityPaint } = await server.ssrLoadModule('/src/client/roads/CityStreetGeometry.ts');
+  const { markingPieces, pointInMarkOutline } = await server.ssrLoadModule('/src/client/roads/CityStreetNetwork.ts');
+  const mark = { id: 'arrow', kind: 'arrow', x: 10, z: 20, angle: Math.PI / 2,
+    length: 4, width: 2, color: '#ffffff' };
+  const [piece] = markingPieces(mark);
+  const xs = piece.outline.map(point => point.x);
+  const zs = piece.outline.map(point => point.z);
+  near(Math.max(...xs) - Math.min(...xs), 2);
+  near(Math.max(...zs) - Math.min(...zs), 4);
+  assert.ok(pointInMarkOutline({ x: 10, z: 21.5 }, piece.outline));
+  assert.ok(pointInMarkOutline({ x: 10, z: 19 }, piece.outline));
+  assert.equal(pointInMarkOutline({ x: 10.7, z: 19 }, piece.outline), false);
+  const geometry = buildCityPaint({ ...emptyCity(), markings: [mark] });
+  const material = new THREE.MeshBasicMaterial();
+  const mesh = new THREE.Mesh(geometry, material);
+  const hits = new THREE.Raycaster(new THREE.Vector3(10, 2, 21.5), new THREE.Vector3(0, -1, 0));
+  assert.ok(hits.intersectObject(mesh).length > 0);
+  geometry.dispose();
+  material.dispose();
+});

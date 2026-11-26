@@ -685,3 +685,47 @@ test('city paint edits automatic lines, places a crosswalk, and erases a dragged
   expect((await marked()).path).toEqual(edited.path);
 
 });
+
+test('the city and an open track share the plan and a street snaps to the track at its saved pose', async ({ page }) => {
+  const coordinates = await page.evaluate(() => {
+    const game = (window as any).game;
+    const track = game.constructionMenu.createNewRoadTrack({
+      name: 'Pista abierta', closed: false,
+      points: [{ x: -40, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }],
+      worldPosition: { x: -15, y: 0.35, z: 10 },
+      worldRotation: { x: 0, y: Math.PI / 2, z: 0 }
+    });
+    game.constructionMenu.roadTrackEditor.open(track);
+    return { x: -15, z: -10 };
+  });
+  const panel = page.locator('#road-track-editor');
+  await panel.getByText('Crear calles de ciudad', { exact: true }).click();
+  await panel.getByRole('button', { name: 'Calle / diagonal', exact: true }).click();
+  const snap = async (x: number, z: number) => {
+    const pointer = await page.evaluate(({ x, z }) => {
+      const editor = (window as any).game.constructionMenu.roadTrackEditor;
+      const p = editor.worldToCanvas(x, z), rect = editor.canvas.getBoundingClientRect();
+      return { x: p.x + rect.left, y: p.y + rect.top };
+    }, { x, z });
+    await page.mouse.click(pointer.x, pointer.y);
+  };
+  await snap(coordinates.x, coordinates.z);
+  await snap(32, -32);
+  const selector = panel.getByLabel('Carretera activa');
+  await expect(selector.locator('option')).toHaveCount(2);
+  const result = await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    return { street: editor.settings.city.streets[0], y: editor.currentRoad.position.y,
+      overlay: editor.contextRoads()[0].name };
+  });
+  expect(result.street.a.x).toBeCloseTo(coordinates.x);
+  expect(result.street.a.z).toBeCloseTo(coordinates.z);
+  expect(result.y).toBeCloseTo(0.35);
+  expect(result.overlay).toBe('Pista abierta');
+  await selector.selectOption({ label: 'Trazado · Pista abierta' });
+  await expect(panel.getByText('Perfil de Alturas', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    return editor.contextRoads()[0].roadSettings.city.streets.length;
+  })).toBe(1);
+});

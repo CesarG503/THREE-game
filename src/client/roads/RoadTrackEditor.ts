@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { RoadEditorContext, roadEditorFrame } from "./RoadEditorContext";
 import { CityStreetEditor, cityMarkingDragType } from "./CityStreetEditor";
 import { distance, type CityStreetNetwork } from "./CityStreetNetwork";
 import * as THREE from "three";
@@ -39,7 +40,10 @@ export class RoadTrackEditor {
     private drawPoints: RoadPoint[] = [];
     private currentDrawMousePos: { x: number; z: number } | null = null;
     private activeMode: "draw" | "points" = "draw";
-    private cityEditor = new CityStreetEditor(city => this.applyCityEdit(city), () => this.draw2D(), text => this.showPathMessage(text));
+    private roadContext = new RoadEditorContext();
+    private showRoadContext = true;
+    private cityEditor = new CityStreetEditor((city, elevation) => this.applyCityEdit(city, elevation),
+        () => this.draw2D(), text => this.showPathMessage(text), () => this.cityConnectionPoints());
     private cityPointer: number | null = null;
     private pristineNewRoad = false;
     private get cityView() { return this.activeTab === "city" || !!this.settings.city; }
@@ -58,6 +62,7 @@ export class RoadTrackEditor {
     private pointsCountBadge!: HTMLElement;
     private trackNameInput!: HTMLInputElement;
     private tabButtons = new Map();
+    private roadContextControls!: HTMLElement;
     private tabContentArea!: HTMLElement;
     private zoomReadout!: HTMLElement;
     private pathMessage!: HTMLElement;
@@ -483,7 +488,9 @@ export class RoadTrackEditor {
             btn.onclick = () => {
                 this.cityEditor.cancel();
                 this.showPathMessage("");
+                const prior = roadEditorFrame(this.currentRoad, this.cityView);
                 this.activeTab = def.id;
+                this.transferRoadView(prior);
                 this.updateSidebarContent();
                 this.draw2D();
                 this.drawProfile();
@@ -494,6 +501,8 @@ export class RoadTrackEditor {
         });
 
         sidebar.appendChild(tabsContainer);
+        this.roadContextControls = document.createElement("div");
+        sidebar.appendChild(this.roadContextControls);
 
         // Dynamic Tab Content Container
         this.tabContentArea = document.createElement("div");
@@ -534,6 +543,7 @@ export class RoadTrackEditor {
         }
         this.tabContentArea.setAttribute("aria-label", this.tabButtons.get(this.activeTab)?.title ?? "");
         this.tabContentArea.innerHTML = "";
+        this.roadContextControls.replaceChildren(this.buildRoadContextControls());
         this.inputPosX = this.inputPosY = this.inputPosZ = null;
         this.inputRotX = this.inputRotY = this.inputRotZ = null;
         this.elevSliderInput = this.elevValSpan = null;
@@ -2544,6 +2554,79 @@ export class RoadTrackEditor {
 
     // ── 2D Rendering ─────────────────────────────────────────────────────────
 
+    private mapRoads(): RoadTrackObject[] {
+        return (this.game?.editableMapObjects ?? []).filter((road: RoadTrackObject) => road.roadSettings);
+    }
+
+    private contextRoads() {
+        return this.mapRoads().filter(road => road !== this.currentRoad ||
+            (this.cityView && !this.settings.city && !this.pristineNewRoad));
+    }
+
+    private transferRoadView(previous: THREE.Matrix4) {
+        const next = roadEditorFrame(this.currentRoad, this.cityView);
+        const center = new THREE.Vector3(this.panX, 0, this.panZ).applyMatrix4(previous.clone().invert()).applyMatrix4(next);
+        this.panX = center.x;
+        this.panZ = center.z;
+    }
+
+    private buildRoadContextControls() {
+        const controls = document.createElement("div");
+        controls.style.cssText = "display:grid;gap:6px;font-size:12px;";
+        const select = document.createElement("select");
+        select.setAttribute("aria-label", "Carretera activa");
+        for (const road of this.mapRoads()) {
+            select.add(new Option((road.roadSettings.city ? "Ciudad · " : "Trazado · ") + road.name, road.userData.uuid));
+        }
+        select.value = this.currentRoad?.userData.uuid ?? "";
+        select.onchange = () => {
+            const road = this.mapRoads().find(item => item.userData.uuid === select.value);
+            if (!road || road === this.currentRoad) return;
+            const previous = roadEditorFrame(this.currentRoad, this.cityView);
+            const view = { panX: this.panX, panZ: this.panZ, zoom: this.zoom };
+            this.open(road);
+            Object.assign(this, view);
+            this.transferRoadView(previous);
+            this.draw2D();
+        };
+        controls.append(select);
+        if (this.settings.city) {
+            const create = document.createElement("button");
+            create.textContent = "Nuevo trazado";
+            create.onclick = () => this.constructionMenu.createNewRoadTrack();
+            controls.append(create);
+        }
+        const label = document.createElement("label");
+        const toggle = document.createElement("input");
+        toggle.type = "checkbox";
+        toggle.checked = this.showRoadContext;
+        toggle.onchange = () => { this.showRoadContext = toggle.checked; this.draw2D(); };
+        label.append(toggle, " Mostrar otras calles y pistas");
+        controls.append(label);
+        return controls;
+    }
+
+    private cityConnectionPoints() {
+        if (!this.showRoadContext) return [];
+        const frame = roadEditorFrame(this.currentRoad, true);
+        const endpoints = this.contextRoads().flatMap(road => this.roadContext.trackEnds(road, frame));
+        return this.settings.city ? endpoints.filter(end => Math.abs(end.y) <= 0.08) : endpoints;
+    }
+
+    private drawRoadContext() {
+        if (!this.showRoadContext) return;
+        const frame = roadEditorFrame(this.currentRoad, this.cityView);
+        const origin = this.worldToCanvas(0, 0);
+        this.ctx.save();
+        this.ctx.translate(origin.x, origin.y);
+        this.ctx.scale(this.zoom, this.zoom);
+        for (const road of this.contextRoads()) {
+            this.ctx.fillStyle = road.roadSettings.city ? "#75838d" : "#47799b";
+            this.ctx.fill(this.roadContext.project(road, frame).outline);
+        }
+        this.ctx.restore();
+    }
+
     private resizeCanvas() {
         if (!this.canvas) return;
         const rect = this.canvas.getBoundingClientRect();
@@ -2572,6 +2655,8 @@ export class RoadTrackEditor {
 
         // 1b. Draw Current Map Size & Shape Footprint Reference
         this.drawMapFootprint();
+
+        this.drawRoadContext();
 
         // 2. Draw Track Ribbon
         if (this.cityView) {
@@ -4318,7 +4403,14 @@ export class RoadTrackEditor {
                 { x: r.center.x - r.radius, z: r.center.z - r.radius },
                 { x: r.center.x + r.radius, z: r.center.z + r.radius }
             ])
-        ] : this.settings.points;
+        ] : [...this.settings.points];
+        if (this.showRoadContext) {
+            const frame = roadEditorFrame(this.currentRoad, this.cityView);
+            for (const road of this.contextRoads()) {
+                const bounds = this.roadContext.project(road, frame).bounds;
+                if (!bounds.isEmpty()) points.push(bounds.min, bounds.max);
+            }
+        }
         const mapInfo = this.getMapBoundsInfo();
 
         let minX = mapInfo.minX;
@@ -4356,8 +4448,11 @@ export class RoadTrackEditor {
 
     public showTransformControls() {
         this.cityEditor.cancel();
+        const previous = roadEditorFrame(this.currentRoad, this.cityView);
         this.activeTab = "transform";
+        this.transferRoadView(previous);
         this.updateSidebarContent();
+        this.draw2D();
     }
 
     private showPathMessage(message: string) {
@@ -4366,13 +4461,13 @@ export class RoadTrackEditor {
         this.pathMessage.style.display = message ? "block" : "none";
     }
 
-    private applyCityEdit(city: CityStreetNetwork) {
+    private applyCityEdit(city: CityStreetNetwork, elevation?: number) {
         const firstEdit = !this.settings.city;
         if (firstEdit) {
             if (!city.streets.length && !city.roundabouts.length) return;
             const fresh = { ...getDefaultRoadSettings(), city: { ...city, streets: [], roundabouts: [] },
-                name: "Calles de ciudad", points: [], closed: false, elevation: 0.04,
-                worldPosition: { x: 0, y: 0.04, z: 0 }, worldRotation: { x: 0, y: 0, z: 0 } };
+                name: "Calles de ciudad", points: [], closed: false, elevation: elevation ?? 0.04,
+                worldPosition: { x: 0, y: elevation ?? 0.04, z: 0 }, worldRotation: { x: 0, y: 0, z: 0 } };
             if (this.pristineNewRoad && this.currentRoad && this.history.length === 1
                 && JSON.stringify(this.settings) === this.history[0]) {
                 this.settings = fresh;

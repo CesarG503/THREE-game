@@ -17,7 +17,7 @@ const markKinds: Record<CityMarkingKind, string> = {
 type Tool = 'grid' | 'street' | 'roundabout' | 'erase' | 'resize' | 'detour' | 'split' | 'area' | 'marks';
 const tools: Record<Tool, [string, string]> = {
     grid: ['Cuadrícula', 'Haz clic para colocar la esquina inicial de la cuadrícula.'],
-    street: ['Calle / diagonal', 'Marca dos extremos. Cada cruce crea una intersección.'],
+    street: ['Calle / diagonal', 'Marca dos extremos. Los puntos azules conectan con pistas abiertas a la misma altura.'],
     roundabout: ['Rotonda', 'Marca el centro sobre una calle o cruce. Puedes dibujar más salidas después.'],
     resize: ['Ancho por tramo', 'Selecciona una calle o rotonda para ajustar su calzada y aceras.'],
     detour: ['Desviar tramo', 'Selecciona un tramo. Añade y arrastra puntos intermedios, luego aplica la curva.'],
@@ -54,16 +54,18 @@ export class CityStreetEditor {
     private selection: CityHit | null = null;
     private panelHost: HTMLElement | null = null;
     private start: CityPoint | null = null;
+    private startElevation?: number;
     private hover: CityPoint | null = null;
 
-    constructor(private change: (city: CityStreetNetwork) => void,
-        private redraw: () => void, private message: (text: string) => void) {}
+    constructor(private change: (city: CityStreetNetwork, elevation?: number) => void,
+        private redraw: () => void, private message: (text: string) => void,
+        private trackEnds: () => (CityPoint & { y: number })[] = () => []) {}
 
     reset(city?: CityStreetNetwork) {
         this.city = city ?? emptyCity();
         this.cancel();
     }
-    cancel() { this.start = null; this.hover = null; this.selection = null;
+    cancel() { this.startElevation = undefined; this.start = null; this.hover = null; this.selection = null;
         this.areaStart = this.areaEnd = null;
         this.controls = [];
         this.detour = null;
@@ -368,7 +370,24 @@ export class CityStreetEditor {
         this.refreshPanel();
     }
 
+    private compatibleTrackEnds() {
+        const hasCity = this.city.streets.length > 0 || this.city.roundabouts.length > 0;
+        const elevation = this.startElevation ?? (hasCity ? 0 : undefined);
+        return this.trackEnds().filter(end => elevation === undefined || Math.abs(end.y - elevation) <= 0.08);
+    }
+
+    private trackEndAt(p: CityPoint, zoom: number) {
+        const tolerance = Math.min(this.city.cellSize / 3, 10 / zoom);
+        let best: (CityPoint & { y: number }) | undefined;
+        for (const end of this.compatibleTrackEnds()) {
+            if (distance(p, end) <= tolerance && (!best || distance(p, end) < distance(p, best))) best = end;
+        }
+        return best;
+    }
+
     private target(p: CityPoint, zoom: number) {
+        const trackEnd = this.tool === 'street' && this.trackEndAt(p, zoom);
+        if (trackEnd) return { x: trackEnd.x, z: trackEnd.z };
         const city = this.city;
         const tolerance = Math.min(city.cellSize / 3, 9 / zoom);
         let best = tolerance, node: CityPoint | null = null;
@@ -384,8 +403,8 @@ export class CityStreetEditor {
         return hit?.point ?? snapped;
     }
 
-    private commit(next: CityStreetNetwork) {
-        this.change(next);
+    private commit(next: CityStreetNetwork, elevation?: number) {
+        this.change(next, elevation);
         this.city = next;
         this.message('');
         this.redraw();
@@ -401,11 +420,19 @@ export class CityStreetEditor {
                 }
                 this.commit(addCityStreets(city, cityGrid(target, city.cellSize, this.columns, this.rows)));
             } else if (this.tool === 'street') {
-                if (!this.start) { this.start = target; this.redraw(); return; }
+                const end = this.trackEndAt(p, zoom);
+                if (!this.start) {
+                    this.start = target;
+                    this.startElevation = end?.y;
+                    this.redraw();
+                    return;
+                }
                 if (distance(this.start, target) < 0.1) return;
                 const next = addCityStreets(city, [{ a: this.start, b: target }]);
+                const elevation = this.startElevation ?? end?.y;
                 this.start = null;
-                this.commit(next);
+                this.startElevation = undefined;
+                this.commit(next, elevation);
             } else if (this.tool === 'roundabout') {
                 this.commit(addRoundabout(city, target, this.radius));
             } else if (this.tool === 'resize') {
@@ -755,6 +782,14 @@ export class CityStreetEditor {
                     ctx.strokeRect(-piece.length / 2, -piece.width / 2, piece.length, piece.width);
                 }
                 ctx.restore();
+            }
+        }
+        if (this.tool === 'street') {
+            ctx.fillStyle = '#85d5ff';
+            for (const end of this.compatibleTrackEnds()) {
+                ctx.beginPath();
+                circle(end, 4 / zoom);
+                ctx.fill();
             }
         }
         if (this.tool === 'marks' && this.markId) {

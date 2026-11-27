@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { RoadEditorContext, roadEditorFrame } from "./RoadEditorContext";
 import { CityStreetEditor, cityMarkingDragType } from "./CityStreetEditor";
-import { distance, type CityStreetNetwork } from "./CityStreetNetwork";
+import { type CityStreetNetwork } from "./CityStreetNetwork";
 import * as THREE from "three";
 import { defaultRoadStructures, resolveRoadStructureSpans, supportLabels, tunnelLabels } from "./RoadStructures";
 import { createRoadCurve, planRoad, planFreehandRoad, evaluateRoadHeight, previewLogicalClosure } from "./RoadPathPlanner";
@@ -58,8 +58,10 @@ export class RoadTrackEditor {
     private canvas!: HTMLCanvasElement;
     private ctx!: CanvasRenderingContext2D;
     private leftSidebar!: HTMLElement;
-    private lengthBadge!: HTMLElement;
-    private pointsCountBadge!: HTMLElement;
+    private roadSelect!: HTMLSelectElement;
+    private roadViewButton!: HTMLButtonElement;
+    private showAllRoads3D = false;
+    private originalRoadVisibility = new Map<RoadTrackObject, boolean>();
     private trackNameInput!: HTMLInputElement;
     private tabButtons = new Map();
     private roadContextControls!: HTMLElement;
@@ -258,7 +260,7 @@ export class RoadTrackEditor {
 
         // Left brand & track name
         const leftBox = document.createElement("div");
-        leftBox.style.cssText = "display: flex; align-items: center; gap: 14px;";
+        leftBox.style.cssText = "display:flex;align-items:center;gap:10px;min-width:0;";
 
         const logo = document.createElement("div");
         logo.innerHTML = `<span style="font-size: 16px;">🛣️</span> <span style="font-weight: 700; font-size: 13.5px; letter-spacing: 0.5px; color: #ffffff;">EDITOR DE CALLES Y PISTAS</span>`;
@@ -296,53 +298,34 @@ export class RoadTrackEditor {
                 this.currentRoad.name = this.settings.name;
                 this.currentRoad.userData.customName = this.settings.name;
             }
+            this.updateRoadSelect();
         };
 
         leftBox.appendChild(logo);
         leftBox.appendChild(this.trackNameInput);
 
-        // Center Stats & Hints
-        const centerBox = document.createElement("div");
-        centerBox.style.cssText = "display: flex; align-items: center; gap: 10px; font-size: 12px;";
-
-        this.lengthBadge = document.createElement("div");
-        this.lengthBadge.style.cssText = `
-            background: #222;
-            border: 1px solid #444;
-            color: #e2e8f0;
-            padding: 3px 8px;
-            border-radius: 4px;
-            font-weight: 600;
-            font-size: 11px;
-        `;
-        this.lengthBadge.textContent = "Longitud: 0 m";
-
-        this.pointsCountBadge = document.createElement("div");
-        this.pointsCountBadge.style.cssText = `
-            background: #222;
-            border: 1px solid #444;
-            color: #aaa;
-            padding: 3px 8px;
-            border-radius: 4px;
-            font-size: 11px;
-        `;
-        this.pointsCountBadge.textContent = "Puntos: 0";
-
-        const centerHint = document.createElement("span");
-        centerHint.dataset.trackOnly = "";
-        centerHint.style.cssText = "color: #888; font-size: 11px;";
-        centerHint.textContent = "Cuadrícula desde (0, 0, 0) centro del mapa. Dibuja o crea con formas.";
-
-        centerBox.appendChild(this.lengthBadge);
-        centerBox.appendChild(this.pointsCountBadge);
-        centerBox.appendChild(centerHint);
+        this.roadSelect = document.createElement("select");
+        this.roadSelect.setAttribute("aria-label", "Carretera activa");
+        this.roadSelect.style.cssText = "min-width:0;max-width:220px;background:#222;color:#eee;border:1px solid #444;border-radius:4px;padding:5px 8px;font-size:12px;";
+        this.roadSelect.onchange = () => {
+            const road = this.mapRoads().find(item => item.userData.uuid === this.roadSelect.value);
+            if (!road || road === this.currentRoad) return;
+            const previous = roadEditorFrame(this.currentRoad, this.cityView);
+            const view = { panX: this.panX, panZ: this.panZ, zoom: this.zoom };
+            this.open(road);
+            Object.assign(this, view);
+            this.transferRoadView(previous);
+            this.draw2D();
+        };
+        leftBox.appendChild(this.roadSelect);
 
         // Right Action Buttons
         const rightBox = document.createElement("div");
         rightBox.style.cssText = "display: flex; align-items: center; gap: 8px;";
 
-        const btnFocus3D = document.createElement("button");
-        btnFocus3D.innerHTML = "👁️ Enfocar en 3D";
+        const btnFocus3D = this.roadViewButton = document.createElement("button");
+        btnFocus3D.textContent = "Ver todas en 3D";
+        btnFocus3D.setAttribute("aria-pressed", "false");
         btnFocus3D.style.cssText = `
             background: #282828;
             border: 1px solid #444;
@@ -355,7 +338,11 @@ export class RoadTrackEditor {
         `;
         btnFocus3D.onmouseenter = () => btnFocus3D.style.background = "#383838";
         btnFocus3D.onmouseleave = () => btnFocus3D.style.background = "#282828";
-        btnFocus3D.onclick = () => this.focus3DCamera();
+        btnFocus3D.onclick = () => {
+            this.showAllRoads3D = !this.showAllRoads3D;
+            this.updateRoadVisibility();
+            this.focus3DCamera();
+        };
 
         const btnSave = document.createElement("button");
         btnSave.innerHTML = "Listo / Guardar";
@@ -410,7 +397,6 @@ export class RoadTrackEditor {
         rightBox.appendChild(btnClose);
 
         header.appendChild(leftBox);
-        header.appendChild(centerBox);
         header.appendChild(rightBox);
 
         return header;
@@ -543,6 +529,7 @@ export class RoadTrackEditor {
         }
         this.tabContentArea.setAttribute("aria-label", this.tabButtons.get(this.activeTab)?.title ?? "");
         this.tabContentArea.innerHTML = "";
+        this.updateRoadSelect();
         this.roadContextControls.replaceChildren(this.buildRoadContextControls());
         this.inputPosX = this.inputPosY = this.inputPosZ = null;
         this.inputRotX = this.inputRotY = this.inputRotZ = null;
@@ -2474,6 +2461,7 @@ export class RoadTrackEditor {
     // ── Open / Close Lifecycle ───────────────────────────────────────────────
 
     public open(roadObject: RoadTrackObject | null = null, newlyCreated = false) {
+        if (!this.isVisible) this.showAllRoads3D = false;
         this.pristineNewRoad = newlyCreated;
         this.isVisible = true;
         if (this.structureForm) this.structureForm.hidden = true;
@@ -2525,11 +2513,14 @@ export class RoadTrackEditor {
         this.draw2D();
         this.drawProfile();
         this.updateSidebarContent();
+        this.updateRoadVisibility();
     }
 
     public close() {
         this.isVisible = false;
         this.container.style.display = "none";
+        for (const [road, visible] of this.originalRoadVisibility) road.visible = visible;
+        this.originalRoadVisibility.clear();
     }
 
     // ── Coordinate Conversions ───────────────────────────────────────────────
@@ -2570,32 +2561,17 @@ export class RoadTrackEditor {
         this.panZ = center.z;
     }
 
+    private updateRoadSelect() {
+        this.roadSelect.replaceChildren();
+        for (const road of this.mapRoads()) {
+            this.roadSelect.add(new Option((road.roadSettings.city ? "Ciudad · " : "Trazado · ") + road.name, road.userData.uuid));
+        }
+        this.roadSelect.value = this.currentRoad?.userData.uuid ?? "";
+    }
+
     private buildRoadContextControls() {
         const controls = document.createElement("div");
-        controls.style.cssText = "display:grid;gap:6px;font-size:12px;";
-        const select = document.createElement("select");
-        select.setAttribute("aria-label", "Carretera activa");
-        for (const road of this.mapRoads()) {
-            select.add(new Option((road.roadSettings.city ? "Ciudad · " : "Trazado · ") + road.name, road.userData.uuid));
-        }
-        select.value = this.currentRoad?.userData.uuid ?? "";
-        select.onchange = () => {
-            const road = this.mapRoads().find(item => item.userData.uuid === select.value);
-            if (!road || road === this.currentRoad) return;
-            const previous = roadEditorFrame(this.currentRoad, this.cityView);
-            const view = { panX: this.panX, panZ: this.panZ, zoom: this.zoom };
-            this.open(road);
-            Object.assign(this, view);
-            this.transferRoadView(previous);
-            this.draw2D();
-        };
-        controls.append(select);
-        if (this.settings.city) {
-            const create = document.createElement("button");
-            create.textContent = "Nuevo trazado";
-            create.onclick = () => this.constructionMenu.createNewRoadTrack();
-            controls.append(create);
-        }
+        controls.style.cssText = "font-size:12px;";
         const label = document.createElement("label");
         const toggle = document.createElement("input");
         toggle.type = "checkbox";
@@ -2661,7 +2637,7 @@ export class RoadTrackEditor {
         // 2. Draw Track Ribbon
         if (this.cityView) {
             this.cityEditor.draw(this.ctx, this.zoom, this.worldToCanvas(0, 0));
-            this.updateStats();
+            this.updateZoomReadout();
             return;
         }
         this.drawTrackRibbon();
@@ -2679,8 +2655,8 @@ export class RoadTrackEditor {
             this.drawPlayheadOnTrack();
         }
 
-        // 5. Update Stats Readout
-        this.updateStats();
+        // Update the zoom indicator.
+        this.updateZoomReadout();
     }
 
     private drawPlayheadOnTrack() {
@@ -3337,14 +3313,7 @@ export class RoadTrackEditor {
         ctx.textBaseline = "alphabetic";
     }
 
-    private updateStats() {
-        const city = this.cityView ? this.cityEditor.city : null;
-        const length = city ? city.streets.reduce((n, s) => n + distance(s.a, s.b), 0)
-            + city.roundabouts.reduce((n, r) => n + 2 * Math.PI * r.radius, 0)
-            : calculateTrackLength(this.settings.points, this.settings.closed);
-        const km = (length / 1000).toFixed(2);
-        this.lengthBadge.textContent = length >= 1000 ? `Longitud: ${km} km` : `Longitud: ${Math.round(length)} m`;
-        this.pointsCountBadge.textContent = city ? `${city.streets.length} tramos · ${city.roundabouts.length} rotondas` : `Puntos: ${this.settings.points.length}`;
+    private updateZoomReadout() {
         if (this.zoomReadout) {
             this.zoomReadout.textContent = `${Math.round(this.zoom * 28)}%`;
         }
@@ -4529,31 +4498,41 @@ export class RoadTrackEditor {
         return true;
     }
 
-    private focus3DCamera() {
-        if (!this.game?.cameraController || !this.currentRoad) return;
-        const points = this.settings.points;
-        if (this.settings.city && this.game.camera) {
-            const box = new THREE.Box3().setFromObject(this.currentRoad);
-            if (box.isEmpty()) return;
-            const center = box.getCenter(new THREE.Vector3());
-            const span = Math.max(30, box.getSize(new THREE.Vector3()).length() * 0.65);
-            this.game.camera.position.copy(center).add(new THREE.Vector3(0, span, span));
-            this.game.camera.lookAt(center);
-            return;
+    private updateRoadVisibility() {
+        for (const road of this.mapRoads()) {
+            if (!this.originalRoadVisibility.has(road)) this.originalRoadVisibility.set(road, road.visible);
+            const wasVisible = this.originalRoadVisibility.get(road)!;
+            road.visible = this.showAllRoads3D ? wasVisible : road === this.currentRoad;
         }
-        if (!points || points.length === 0) return;
+        this.roadViewButton.textContent = this.showAllRoads3D ? "Ver solo la actual en 3D" : "Ver todas en 3D";
+        this.roadViewButton.setAttribute("aria-pressed", String(this.showAllRoads3D));
+    }
 
-        let avgX = 0, avgZ = 0;
-        points.forEach(p => {
-            avgX += p.x;
-            avgZ += p.z;
-        });
-        avgX /= points.length;
-        avgZ /= points.length;
+    private focus3DCamera() {
+        const camera = this.game?.camera;
+        if (!camera) return;
 
-        if (this.game.camera) {
-            this.game.camera.position.set(avgX, 70, avgZ + 70);
-            this.game.camera.lookAt(avgX, 0, avgZ);
+        const bounds = new THREE.Box3();
+        const roads = this.showAllRoads3D ? this.mapRoads().filter(road => road.visible)
+            : this.currentRoad ? [this.currentRoad] : [];
+        for (const road of roads) {
+            road.updateWorldMatrix(true, true);
+            bounds.expandByObject(road);
+        }
+        if (bounds.isEmpty()) return;
+
+        const center = bounds.getCenter(new THREE.Vector3());
+        const radius = bounds.getSize(new THREE.Vector3()).length() / 2;
+        const vertical = THREE.MathUtils.degToRad((camera.fov ?? 60) / 2);
+        const horizontal = Math.atan(Math.tan(vertical) * (camera.aspect || 1));
+        const distance = Math.max(20, radius / Math.sin(Math.min(vertical, horizontal)) * 1.12);
+        camera.position.copy(center).addScaledVector(new THREE.Vector3(0, 1, 1).normalize(), distance);
+        camera.lookAt(center);
+        const controller = this.game.cameraController;
+        if (controller?.mode === "free-fly") {
+            controller.freeFlyPosition.copy(camera.position);
+            controller.theta = 0;
+            controller.phi = Math.PI / 4;
         }
     }
 }

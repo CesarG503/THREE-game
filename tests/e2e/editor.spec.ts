@@ -700,6 +700,7 @@ test('the city and an open track share the plan and a street snaps to the track 
   });
   const panel = page.locator('#road-track-editor');
   await panel.getByText('Crear calles de ciudad', { exact: true }).click();
+  await panel.getByRole('button', { name: 'Mostrar todas las calles y pistas', exact: true }).click();
   await panel.getByRole('button', { name: 'Calle / diagonal', exact: true }).click();
   const snap = async (x: number, z: number) => {
     const pointer = await page.evaluate(({ x, z }) => {
@@ -730,7 +731,7 @@ test('the city and an open track share the plan and a street snaps to the track 
   })).toBe(1);
 });
 
-test('the road header selects the active road and toggles the 3D visibility without changing the map', async ({ page }) => {
+test('the road header eye filters only the editor overlay', async ({ page }) => {
   await page.evaluate(() => {
     const menu = (window as any).game.constructionMenu;
     menu.createNewRoadTrack({ name: 'Circuito norte' });
@@ -740,19 +741,27 @@ test('the road header selects the active road and toggles the 3D visibility with
   const selector = editor.getByLabel('Carretera activa');
   await expect(selector).toBeVisible();
   expect(await selector.evaluate(element => element.previousElementSibling?.tagName)).toBe('INPUT');
-  await expect(editor.getByText(/^Longitud:|^Puntos:|Cuadrícula desde/)).toHaveCount(0);
-  await expect(editor.getByRole('button', { name: 'Nuevo trazado', exact: true })).toHaveCount(0);
-  const modes = () => page.evaluate(() => {
+  const read = () => page.evaluate(() => {
     const game = (window as any).game;
-    return game.editableMapObjects.filter(o => o.userData.isRoadTrack)
-      .map(o => ({ visible: o.visible, collider: !!o.userData.rigidBody }));
+    const editor = game.constructionMenu.roadTrackEditor;
+    return {
+      context: editor.showRoadContext,
+      roads: game.editableMapObjects.filter(o => o.userData.isRoadTrack)
+        .map(o => ({ visible: o.visible, collider: o.userData.rigidBody.handle }))
+    };
   });
-  expect(await modes()).toEqual([{ visible: false, collider: true }, { visible: true, collider: true }]);
-  await editor.getByRole('button', { name: 'Ver todas en 3D', exact: true }).click();
-  expect(await modes()).toEqual([{ visible: true, collider: true }, { visible: true, collider: true }]);
+  const initial = await read();
+  expect(initial.context).toBe(false);
+  expect(initial.roads.every(road => road.visible)).toBe(true);
+  const show = editor.getByRole('button', { name: 'Mostrar todas las calles y pistas', exact: true });
+  const hide = editor.getByRole('button', { name: 'Ocultar las demás calles y pistas', exact: true });
+  await expect(show).toHaveAttribute('aria-pressed', 'false');
+  await show.click();
+  await expect(hide).toHaveAttribute('aria-pressed', 'true');
+  expect(await read()).toEqual({ ...initial, context: true });
   await selector.selectOption({ label: 'Trazado · Circuito norte' });
-  await editor.getByRole('button', { name: 'Ver solo la actual en 3D', exact: true }).click();
-  expect(await modes()).toEqual([{ visible: true, collider: true }, { visible: false, collider: true }]);
+  await hide.click();
+  expect(await read()).toEqual(initial);
   await editor.getByRole('button', { name: 'Listo / Guardar', exact: true }).click();
-  expect(await modes()).toEqual([{ visible: true, collider: true }, { visible: true, collider: true }]);
+  expect((await read()).roads.every(road => road.visible)).toBe(true);
 });

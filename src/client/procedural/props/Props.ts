@@ -54,6 +54,13 @@ export function buildPropPrefab(options: PropOptions = {}): PrefabDataPayload {
 
 /** Lists all generated prefabs in the format used by the local prefab catalog. */
 export function buildPropCatalog(seed: number = 1): PlatformPrefabDto[] {
-	return PROP_KINDS.map(({ id }) => { const data = buildPropPrefab({ kind: id, seed }); return { id: `procedural:${id}`, slug: `procedural-${id}`, name: data.name, description: data.description, category: "procedural", isPublished: false, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", version: 1, versionCount: 1, objectCount: data.objects.length, data, storageStatus: "local" }; });
+	return PROP_KINDS.map(({ id }) => propCatalogEntry(id, seed));
+}
+
+/** One generated prop as a library entry (id `procedural:<kind>`, never stored on the server). */
+export function propCatalogEntry(kind: string, seed: number = 1): PlatformPrefabDto {
+	const data = buildPropPrefab({ kind, seed });
+	const id = PROP_KINDS.find((entry) => entry.id === kind)?.id ?? "pine_tree";
+	return { id: `procedural:${id}`, slug: `procedural-${id}`, name: data.name, description: data.description, category: "procedural", isPublished: false, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", version: 1, versionCount: 1, objectCount: data.objects.length, data, storageStatus: "local" };
 }
 function clamp(value: unknown, min: number, max: number, fallback: number): number { const n = Number(value); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback; }

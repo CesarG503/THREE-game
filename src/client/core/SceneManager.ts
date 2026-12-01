@@ -6,6 +6,7 @@ import { getSkyboxPresetDefaults } from "../platform/skyboxPresets";
 import { calculateSolarCyclePosition, interpolateTimelineState } from "../platform/timelineDefaults";
 import type { DeathCubeEnvironmentConfig } from "../types/experienceMode.types";
 import { DeathCubeEnvironment } from "../ui/deathScreen/DeathCubeEnvironment";
+import { MapLandscapeLayer } from "../procedural/landscapes/MapLandscape";
 
 const SKYBOX_PREFIX = "skybox:";
 const SKYBOX_FACE_LAYOUT = {
@@ -48,6 +49,10 @@ export class SceneManager {
   /** 3D layers drawn over the world, under the DOM HUD (death-experience emblems). */
   private overlayPasses = new Set<{ render(renderer: THREE.WebGLRenderer, aspect: number): void }>();
   private deathScene: DeathCubeEnvironment | null = null;
+  private mapLandscape: MapLandscapeLayer | null = null;
+  /** Editor preview of `landscape3d`; wins over the map config until cleared (undefined). */
+  private landscapePreview: unknown = undefined;
+  private savedLandscape: unknown = null;
   private deathSceneSignature = "";
   private removeDeathSceneUpdater: (() => void) | null = null;
   private pendingDeathScene: { config: DeathCubeEnvironmentConfig; reducedMotion: boolean; signature: string } | null = null;
@@ -419,6 +424,8 @@ export class SceneManager {
 
   updateLightingAndSky(config: any) {
     if (!config) return;
+    this.savedLandscape = config.landscape3d ?? null;
+    this.refreshLandscape();
 
     // 1. Shadow Quality configuration (High Performance default)
     const shadowQuality = config.shadowQuality || "medium";
@@ -751,6 +758,7 @@ export class SceneManager {
       });
     }
     this.sunMoonVisual.updateCameraPosition();
+    this.mapLandscape?.update(this.camera, this.deathSkyOverride !== null);
     if (this.deathScene?.config.composition === "standalone") {
       this.renderer.clear(true, true, true);
       this.renderer.render(this.deathScene.scene, this.deathScene.camera);
@@ -763,6 +771,27 @@ export class SceneManager {
       }
     }
     this.overlayPasses.forEach((pass) => pass.render(this.renderer, this.camera.aspect));
+  }
+
+  /**
+   * Editor preview of a map's 3D landscape: shown instead of the saved one
+   * until `clearLandscapePreview()`. `null` previews "no landscape".
+   */
+  previewLandscape(config: unknown) {
+    this.landscapePreview = config ?? null;
+    this.refreshLandscape();
+  }
+
+  clearLandscapePreview() {
+    this.landscapePreview = undefined;
+    this.refreshLandscape();
+  }
+
+  private refreshLandscape() {
+    const wanted = this.landscapePreview !== undefined ? this.landscapePreview : this.savedLandscape;
+    if (!wanted && !this.mapLandscape) return;
+    this.mapLandscape ??= new MapLandscapeLayer(this.scene);
+    this.mapLandscape.apply(wanted); // no-op while the config is unchanged
   }
 
   /** Adds a 3D layer drawn after the world (depth cleared); returns its removal. */
@@ -873,6 +902,8 @@ export class SceneManager {
     this.removeDeathSceneUpdater = null;
     this.deathScene?.dispose();
     this.deathScene = null;
+    this.mapLandscape?.dispose();
+    this.mapLandscape = null;
     window.removeEventListener("resize", this.boundResize);
     window.visualViewport?.removeEventListener("resize", this.boundResize);
     this.sunMoonVisual.dispose();

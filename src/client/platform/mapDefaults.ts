@@ -18,6 +18,8 @@ export interface SavedMapData {
 		fallDeath: boolean;
 		fallDeathY: number;
 		skyType?: string;
+		/** Generated 3D landscape around the map (null = none). */
+		landscape3d?: import("../procedural/landscapes/MapLandscape").MapLandscapeConfig | null;
 		groundTexturePath?: string | null;
 		groundTextureAssetId?: string | null;
 		groundTextureSettings?: {
@@ -102,6 +104,7 @@ export function createEmptyMapData(): SavedMapData {
 			fallDeath: true,
 			fallDeathY: -20,
 			skyType: DEFAULT_SKYBOX_TYPE,
+			landscape3d: null,
 			solarPathEnabled: true,
 			solarPathSunriseTime: 6,
 			solarPathSunsetTime: 18,

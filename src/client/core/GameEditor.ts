@@ -123,6 +123,8 @@ export function loadMap(this: any, jsonData: any) {
 	if (jsonData.hasOwnProperty("environmentConfig")) {
 		this.updateEnvironmentConfig({
 			...jsonData.environmentConfig,
+			// The config is merged, so a map without a 3D landscape must clear the previous one.
+			landscape3d: jsonData.environmentConfig?.landscape3d ?? null,
 			solarVisualTimeline: normalizeSolarVisualTimeline(jsonData.environmentConfig || {})
 		});
 		if (this.constructionMenu && typeof this.constructionMenu.refreshSettings === "function") {

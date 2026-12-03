@@ -20,8 +20,8 @@ const WIDGETS = ["radial_timer", "killer_card", "placement", "killfeed", "progre
 const recipes = DEATH_SCREEN_TEMPLATES.map((t) => ({ def: t, screen: createDeathScreenTemplate(t.id) }));
 const modules = new Map(ALL_BUILTIN_MODULES.map((m) => [m.id, m]));
 
-test("twelve recipes, including the three genre recipes", () => {
-	assert.equal(recipes.length, 12);
+test("seventeen recipes, including the genre and 3D showcase recipes", () => {
+	assert.equal(recipes.length, 17);
 	for (const id of ["street_down", "fallen_champion", "last_stand"]) assert.ok(recipes.some((r) => r.def.id === id), id);
 });
 
@@ -217,4 +217,44 @@ test("the landscape is editable and undoable", () => {
 	assert.equal(store.experience.world.sky, "04");
 	store.setWorld({ sky: "javascript:alert(1)" });
 	assert.equal(store.experience.world.sky, undefined);
+});
+
+test("the five 3D showcase recipes alone show the whole engine", async () => {
+	const { MODULES_3D } = await server.ssrLoadModule("/src/client/dev/death-lab/studio/Modules3D.ts");
+	const { LANDSCAPE_KINDS } = await server.ssrLoadModule("/src/client/procedural/landscapes/Landscape.ts");
+	const ids = ["redline_wreck", "freefall_flow", "killcam_elite", "confetti_ko", "last_breath"];
+	const five = recipes.filter((r) => ids.includes(r.def.id));
+	assert.equal(five.length, 5);
+	const seen = { advances: new Set(), actions: new Set(), widgets: new Set(), ambients: new Set(), overlays: new Set(), worldKeys: new Set(), modules: new Set(), landscapes: new Set(), skies: new Set() };
+	for (const { def, screen } of five) {
+		assert.ok(def.showcase, `${def.id}: listed with the showcase recipes`);
+		const kinds3d = new Set();
+		for (const phase of screen.experience.phases) {
+			seen.advances.add(phase.advance.durationMs === "respawn_delay" ? "respawn_delay" : phase.advance.kind);
+			for (const key of Object.keys(phase.world ?? {})) seen.worldKeys.add(key);
+			for (const t of phase.tracks) {
+				seen.modules.add(t.moduleId);
+				if (t.moduleId === "fx_landscape_3d") seen.landscapes.add(t.params.kind);
+				if (["fx_landscape_3d", "fx_prop_scatter", "fx_particles_3d", "hud_3d_emblem"].includes(t.moduleId)) kinds3d.add(t.moduleId);
+			}
+		}
+		assert.equal(kinds3d.size, 4, `${def.id}: landscape, map props, particles and a 3D emblem`);
+		for (const a of screen.experience.actions) seen.actions.add(a.action);
+		for (const e of screen.elements) {
+			seen.widgets.add(e.type);
+			if (e.ambient) seen.ambients.add(e.ambient.type);
+			if (e.type === "effect_overlay") seen.overlays.add(e.content);
+		}
+		seen.skies.add(screen.experience.world.sky);
+	}
+	const missing = (all, set) => all.filter((x) => !set.has(x));
+	assert.deepEqual(missing(["time", "respawn_delay", "input", "signal", "data"], seen.advances), [], "advance rules");
+	assert.deepEqual(missing(DEATH_EXPERIENCE_ACTIONS, seen.actions), [], "actions");
+	assert.deepEqual(missing(WIDGETS, seen.widgets), [], "widgets");
+	assert.deepEqual(missing(DEATH_AMBIENT_TYPES.filter((t) => t !== "none"), seen.ambients), [], "light effects");
+	assert.deepEqual(missing(["light_streaks", "grid", "flash", "heartbeat", "scanlines", "vignette"], seen.overlays), [], "light layers");
+	assert.deepEqual(missing(["timeScale", "desaturate", "freezeMs", "sky"], seen.worldKeys), [], "per-phase world overrides");
+	assert.deepEqual(missing(MODULES_3D.map((m) => m.id), seen.modules), [], "3D modules");
+	assert.deepEqual(missing(LANDSCAPE_KINDS.map((l) => l.id), seen.landscapes), [], "landscapes");
+	assert.equal(seen.skies.size, 5, "each uses its own viper.io sky");
 });

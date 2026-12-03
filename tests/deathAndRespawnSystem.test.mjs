@@ -34,7 +34,7 @@ const { useCurrentItem } = await server.ssrLoadModule("/src/client/core/GameEdit
 await loadAnime();
 
 test("Death Studio templates - nueve plantillas completas conservan accesibilidad y botones reales", () => {
-	assert.equal(DEATH_SCREEN_TEMPLATES.length, 12);
+	assert.equal(DEATH_SCREEN_TEMPLATES.length, 17);
 	for (const template of DEATH_SCREEN_TEMPLATES) {
 		const screen = createDeathScreenTemplate(template.id, {
 			enabled: false,

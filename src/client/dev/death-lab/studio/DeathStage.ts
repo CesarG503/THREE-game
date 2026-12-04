@@ -83,6 +83,12 @@ export interface DeathStage {
    * with `overlay.screenPoint`.
    */
   readonly overlay?: DeathOverlayPass;
+  /**
+   * Optional live feet position of whoever killed the player, or null when
+   * unknown (kill not verified yet, killer gone, environment death). Read it
+   * every frame: the killer keeps moving. Never mutate the returned vector.
+   */
+  killerPosition?(): THREE.Vector3 | null;
 }
 
 /** Audio cues the built-in modules can trigger. All optional on other stages. */

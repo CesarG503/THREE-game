@@ -205,6 +205,15 @@ export const DEATH_SCREEN_TEMPLATES: DeathScreenTemplateDefinition[] = [
 		backgroundLabel: "Bosque muerto · paisaje 3D",
 		showcase: true,
 	},
+	{
+		id: "killer_trace",
+		name: "Rastro del Tirador",
+		shortName: "RASTRO / TIRADOR",
+		description: "Battle royale: en tu mapa real, la cámara gira hacia quien te eliminó, dibuja la línea del disparo y le sigue con su nombre, arma y distancia en directo.",
+		thumbnail: "linear-gradient(115deg, transparent 46%, rgba(8,217,255,.75) 49%, #fff 50%, rgba(8,217,255,.75) 51%, transparent 54%), linear-gradient(160deg, #0a1626, #06090f 60%, #10202a)",
+		accent: "#08d9ff",
+		backgroundLabel: "Tu mapa real",
+	},
 ];
 
 // ---------------------------------------------------------------------------
@@ -1141,6 +1150,51 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			],
 			animations: { enabled: true, preset: "dramatic", stagger: 90, duration: 900, easing: "easeOutCubic", exitAnimation: "fade" },
 			transitionSeconds: 0.8,
+		};
+	},
+
+	// Battle royale: everything 3D points at the real shooter in the real map (no sky override, no set dressing).
+	killer_trace: (k) => {
+		const { make, accent } = k;
+		const gold = "#facc15";
+		const panel = { backgroundColor: "rgba(6,10,18,.78)", borderColor: `${accent}55`, borderWidth: 1, borderStyle: "solid" as const, borderRadius: 6 };
+		return {
+			title: "ELIMINADO",
+			message: "{killer_name} · {killer_weapon}",
+			tone: "tactical",
+			background: worldBackdrop("rgba(4,8,16,.9)", 0.12),
+			world: { timeScale: 0.6, desaturate: 0.1, freezeMs: 0, sky: "map" },
+			stats: ["damageTaken"],
+			elements: withLight([
+				k.overlay("flash", 0.7),
+				k.overlay("vignette", 0.55),
+				make("title", "Título principal", "title", 50, 12, 60, 9, "ELIMINADO", bigTitle(accent, { textAlign: "center", fontSize: 44, letterSpacing: 10 }), { type: "slide_down", duration: 420, delay: 150, easing: "easeOutBack" }),
+				make("killer", "Quién te eliminó", "killer_info", 50, 25, 60, 5, "POR {killer_name} · {killer_weapon}", quiet({ textAlign: "center", fontSize: 15, color: "#e2e8f0", letterSpacing: 2 }), { type: "fade", duration: 380, delay: 450 }, { fallbackContent: "{cause}" }),
+				make("placement", "Puesto final", "placement", 10, 16, 16, 14, "PUESTO", { color: gold, fontFamily: "'Rajdhani', sans-serif", fontSize: 26, fontWeight: 900 }, { type: "pop", duration: 460, delay: 600 }, { anchor: "top-left" }),
+				make("killer-card", "Tarjeta del tirador", "killer_card", 18, 72, 28, 11, "", { ...panel, color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 15, fontWeight: 800 }, { type: "slide_right", duration: 420, delay: 1100 }, { anchor: "center-left" }),
+				make("damage", "Daño recibido", "stats", 18, 80, 28, 4, "DAÑO RECIBIDO {damage_taken}", quiet({ textAlign: "left", fontSize: 13, color: "#cbd5e1", letterSpacing: 1 }), { type: "fade", duration: 380, delay: 1250 }, { anchor: "center-left" }),
+				make("timer", "Vuelves en", "radial_timer", 90, 76, 8, 13, "{countdown}", { color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 22, fontWeight: 900 }, { type: "pop", duration: 420, delay: 1200 }, { anchor: "center-right", conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] } }),
+				make("action-respawn", "Reaparecer", "action_button", 30, 91, 18, 6, "REAPARECER", buttonStyle(accent, true), { type: "slide_up", duration: 380, delay: 1400 }, { action: "respawn", isPrimary: true }),
+				make("action-spectate_killer", "Ver al tirador", "action_button", 49, 91, 18, 6, "VER AL TIRADOR", buttonStyle(accent, false), { type: "slide_up", duration: 380, delay: 1450 }, { action: "spectate_killer", isPrimary: false }),
+				make("action-report", "Reportar", "action_button", 64.5, 91, 11, 6, "REPORTAR", buttonStyle(accent, false, { color: "#fecaca" }), { type: "slide_up", duration: 380, delay: 1500 }, { action: "report", isPrimary: false }),
+				make("action-lobby", "Salir", "action_button", 77, 91, 11, 6, "SALIR", buttonStyle(accent, false), { type: "slide_up", duration: 380, delay: 1550 }, { action: "lobby", isPrimary: false }),
+			], { "title": { type: "light_sweep", speed: 0.8, color: "#ffffff" }, "killer-card": { type: "halo", speed: 0.8, intensity: 0.7 }, "action-respawn": { type: "light_sweep", speed: 1.1 } }),
+			phases: [
+				// Short hit, held until the server says who fired (max 1 s): the next phase needs the shooter's position.
+				k.phase("hit", "Impacto", { kind: "data", field: "verified_kill", timeoutMs: 1000 }, [
+					k.track("char_bullet_freeze", "character", "Impacto", 0, 1000, { freezePose: 0.3 }),
+					k.track("audio_tactical_pulse", "audio", "Disparo", 0, 600),
+				], { timeScale: 0.2, freezeMs: 120, desaturate: 0.25 }),
+				// Until respawn: the camera turns to the shooter, the shot is drawn and the marker follows them.
+				k.phase("trace", "Rastro", { kind: "time", durationMs: "respawn_delay" }, [
+					k.track("cam_face_killer", "camera", "Cámara al tirador", 0, 30000, { back: 2.6, height: 1.7, side: 0.8, turnMs: 900, push: 0.6, pushMs: 2600, stopShort: 7, fovStart: 60, fovEnd: 32 }),
+					k.track("char_kinematic_collapse", "character", "Desplome", 0, 1300),
+					k.track("fx_shot_trace", "world", "Línea del disparo", 150, 2600, { color: accent, width: 0.05, drawMs: 380 }),
+					k.track("hud_killer_marker", "hud", "Marca del tirador", 700, 30000, { color: accent, label: "TE ELIMINÓ" }),
+				], { timeScale: 0.6, desaturate: 0.1 }),
+			],
+			animations: { enabled: true, preset: "tactical", stagger: 40, duration: 400, easing: "easeOutCubic", exitAnimation: "fade" },
+			transitionSeconds: 0.25,
 		};
 	},
 };

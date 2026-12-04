@@ -18,6 +18,7 @@ import { stageVec, vec3Param } from "./DeathStage";
 import { applyTrackKeyframes, el, numParam, resolveDuration } from "./ModuleHelpers";
 import { cameraKeyframes, placeCamera } from "./CameraHelpers";
 import { CamFlybyModule, CamHandheldModule, FxLandscape3DModule, FxParticles3DModule, FxPropScatterModule, Hud3DEmblemModule, TrLightWipeModule } from "./Modules3D";
+import { CamFaceKillerModule, FxShotTraceModule, HudKillerMarkerModule } from "./KillerModules";
 import { sanitizeColor, sanitizeText } from "../../../utils/sanitize";
 
 
@@ -1179,6 +1180,7 @@ export const ALL_BUILTIN_MODULES: DeathModule[] = [
   CamFreeLookModule,
   CamHandheldModule,
   CamFlybyModule,
+  CamFaceKillerModule,
   // Transitions
   TrLightWipeModule,
   // Character
@@ -1194,6 +1196,7 @@ export const ALL_BUILTIN_MODULES: DeathModule[] = [
   FxLandscape3DModule,
   FxPropScatterModule,
   FxParticles3DModule,
+  FxShotTraceModule,
   // HUD
   HudTacticalRibbonModule,
   HudSniperReticleModule,
@@ -1202,6 +1205,7 @@ export const ALL_BUILTIN_MODULES: DeathModule[] = [
   HudVisorFrameModule,
   HudActionButtonsModule,
   Hud3DEmblemModule,
+  HudKillerMarkerModule,
   // Audio
   AudioTacticalPulseModule,
   AudioPopCelebrationModule,

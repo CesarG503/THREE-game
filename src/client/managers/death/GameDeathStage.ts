@@ -10,6 +10,8 @@
  *   particles of the map are never touched.
  * - onFrame / overlay: real-time ticks and the emblem layer, when the scene
  *   manager provides render updaters and overlay passes.
+ * - killerPosition: the verified shooter's live position (the remote player),
+ *   supplied by DeathManager; null when nobody killed the player.
  */
 
 /** The parts of SceneManager the stage hooks into (optional: tests pass none). */
@@ -89,6 +91,7 @@ export class GameDeathStage implements DeathStage {
 
 	/** Distance free of world geometry from `origin` along unit `dir`, up to `max` (null = no hit). */
 	private readonly raycast?: (origin: THREE.Vector3, dir: THREE.Vector3, max: number) => number | null;
+	private readonly killerSource?: () => THREE.Vector3 | null;
 
 	constructor(opts: {
 		scene: THREE.Scene;
@@ -97,8 +100,10 @@ export class GameDeathStage implements DeathStage {
 		model?: THREE.Object3D | null;
 		raycast?: (origin: THREE.Vector3, dir: THREE.Vector3, max: number) => number | null;
 		host?: GameDeathStageHost;
+		killerPosition?: () => THREE.Vector3 | null;
 	}) {
 		this.raycast = opts.raycast;
+		this.killerSource = opts.killerPosition;
 		this.host = opts.host;
 		if (opts.host?.addOverlayPass) {
 			this.overlay = new DeathOverlayPass();
@@ -118,6 +123,10 @@ export class GameDeathStage implements DeathStage {
 		this.shockwave.position.copy(this.anchor).add(new THREE.Vector3(0, 0.04, 0));
 		this.spawnTemp(this.shockwave);
 		this.fx = { shockwave: this.shockwave };
+	}
+
+	killerPosition(): THREE.Vector3 | null {
+		return this.killerSource?.() ?? null;
 	}
 
 	clipCamera(from: THREE.Vector3, to: THREE.Vector3): number {

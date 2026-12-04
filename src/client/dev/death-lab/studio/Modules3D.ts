@@ -54,7 +54,7 @@ function easeOutBounce(t: number): number {
  * Runs callbacks across a track's time window via a linear timeline proxy:
  * `update(t)` gets 0..1 progress, `begin`/`complete` fire at its edges.
  */
-function trackWindow(ctx: ModuleContext, offset: number, durationMs: number, cb: { begin?(): void; update?(t: number): void; complete?(): void }): void {
+export function trackWindow(ctx: ModuleContext, offset: number, durationMs: number, cb: { begin?(): void; update?(t: number): void; complete?(): void }): void {
 	const proxy = { t: 0 };
 	ctx.timeline.add(
 		proxy,
@@ -74,7 +74,7 @@ function trackWindow(ctx: ModuleContext, offset: number, durationMs: number, cb:
  * Real-time ticks (seconds) from the stage, or — on stages without `onFrame`
  * — from the track window itself. Returns the unsubscribe.
  */
-function realTimeTicks(ctx: ModuleContext, offset: number, durationMs: number, tick: (dt: number) => void): () => void {
+export function realTimeTicks(ctx: ModuleContext, offset: number, durationMs: number, tick: (dt: number) => void): () => void {
 	if (ctx.scene.onFrame) return ctx.scene.onFrame(tick);
 	let last = -1;
 	let active = true;

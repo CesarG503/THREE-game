@@ -76,6 +76,8 @@ export class DeathManager {
 	/** Bumped on every start/stop so a late dynamic import never starts a stale experience. */
 	private deathExperienceToken = 0;
 	private deathScenario: Record<string, unknown> | null = null;
+	/** Demo shooter shown by the editor preview (a stand-in figure; the real game uses the remote player). */
+	private previewKiller: { object: THREE.Object3D; position: THREE.Vector3; ready: boolean } | null = null;
 	private respawnReadyTimer: number | null = null;
 
 	constructor(game: any) {
@@ -890,16 +892,79 @@ export class DeathManager {
 		};
 		this.startDeathExperience(state, true);
 		const token = this.deathExperienceToken;
+		this.spawnPreviewKiller(context.distance);
 		// Demo data arrives like the server's verified kill would.
 		setTimeout(() => {
 			if (token !== this.deathExperienceToken || !this.deathScenario) return;
-			Object.assign(this.deathScenario, { killerName: context.killerName, weaponName: context.killerWeapon });
+			Object.assign(this.deathScenario, { killerName: context.killerName, weaponName: context.killerWeapon, distanceMeters: context.distance });
+			if (this.previewKiller) this.previewKiller.ready = true;
 			this.notifyDeathExperience({ kind: "data", field: "verified_kill" });
 		}, 400);
 		this.deathScreen.onPreviewClosed = () => {
 			if (token === this.deathExperienceToken) this.stopDeathExperience();
 			onClosed?.();
 		};
+	}
+
+	/**
+	 * Live feet position of the verified killer (the remote player), or null:
+	 * not verified yet, self/environment kill, or the killer left. Death
+	 * modules read it every frame (camera to the shooter, shot tracer, marker).
+	 */
+	private deathKillerPosition(): THREE.Vector3 | null {
+		if (this.previewKiller) return this.previewKiller.ready ? this.previewKiller.position : null;
+		const context = this.lastDeathState?.context;
+		const killerId = context?.verified ? context.killerId : undefined;
+		if (!killerId || killerId === this.game?.networkManager?.playerId) return null;
+		const position = this.game?.networkManager?.remotePlayers?.get(killerId)?.currentPosition;
+		return position instanceof THREE.Vector3 ? position : null;
+	}
+
+	/** Editor preview: a plain blocky stand-in for the demo shooter, off to one side of the player. */
+	private spawnPreviewKiller(distance: number) {
+		this.removePreviewKiller();
+		const scene: THREE.Scene | undefined = this.game?.sceneManager?.scene;
+		const camera: THREE.Camera | undefined = this.game?.sceneManager?.camera;
+		const feet: THREE.Vector3 | undefined = this.game?.character?.getPosition?.()?.clone?.();
+		if (!scene || !camera || !feet) return;
+		const forward = camera.getWorldDirection(new THREE.Vector3()).setY(0);
+		if (forward.lengthSq() < 1e-4) forward.set(0, 0, -1);
+		forward.normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), (125 * Math.PI) / 180);
+		const position = feet.clone().addScaledVector(forward, Math.max(6, distance));
+
+		const figure = new THREE.Group();
+		figure.name = "death-preview-killer";
+		const suit = new THREE.MeshStandardMaterial({ color: 0x2a2f3a, roughness: 0.8 });
+		const visor = new THREE.MeshStandardMaterial({ color: 0xff3b5c, emissive: 0xff3b5c, emissiveIntensity: 0.8 });
+		const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material) => {
+			const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+			mesh.position.set(x, y, z);
+			mesh.castShadow = true;
+			figure.add(mesh);
+		};
+		box(0.22, 0.75, 0.24, -0.12, 0.375, 0, suit);
+		box(0.22, 0.75, 0.24, 0.12, 0.375, 0, suit);
+		box(0.5, 0.72, 0.26, 0, 1.11, 0, suit);
+		box(0.18, 0.7, 0.2, -0.36, 1.1, 0.1, suit);
+		box(0.18, 0.7, 0.2, 0.36, 1.1, 0.1, suit);
+		box(0.46, 0.46, 0.46, 0, 1.7, 0, suit);
+		box(0.4, 0.1, 0.05, 0, 1.74, 0.24, visor);
+		box(0.08, 0.08, 0.7, 0.3, 1.32, 0.45, visor); // the rifle, aimed at the player
+		figure.position.copy(position);
+		figure.lookAt(feet.x, position.y, feet.z);
+		scene.add(figure);
+		this.previewKiller = { object: figure, position: figure.position, ready: false };
+	}
+
+	private removePreviewKiller() {
+		const figure = this.previewKiller?.object;
+		this.previewKiller = null;
+		if (!figure) return;
+		figure.removeFromParent();
+		figure.traverse((o: any) => {
+			o.geometry?.dispose?.();
+			o.material?.dispose?.();
+		});
 	}
 
 	private startDeathExperience(state: DeathState, preview = false) {
@@ -918,6 +983,7 @@ export class DeathManager {
 					respawnDelayMs: Math.max(0, state.respawnDelay) * 1000,
 					reduceMotion: screen?.accessibility?.reduceMotion === true,
 					scenario,
+					killerPosition: () => this.deathKillerPosition(),
 					onWorld: (world: DeathWorldConfig) => {
 						this.worldTimeScale = world.timeScale;
 						this.game?.sceneManager?.setDeathSkyOverride?.(deathLandscapeUrl(world.sky));
@@ -933,6 +999,7 @@ export class DeathManager {
 		this.deathExperience?.stop();
 		this.deathExperience = null;
 		this.deathScenario = null;
+		this.removePreviewKiller();
 		this.worldTimeScale = 1;
 		this.game?.sceneManager?.setDeathSkyOverride?.(null);
 	}

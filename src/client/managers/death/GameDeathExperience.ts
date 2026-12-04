@@ -24,6 +24,8 @@ export interface GameDeathExperienceOptions {
 	reduceMotion?: boolean;
 	/** Live object: fields filled later (verified kill) are seen by phases that start afterwards. */
 	scenario: Partial<DeathScenario>;
+	/** Live position of whoever killed the player (null until verified / when nobody did). */
+	killerPosition?: () => THREE.Vector3 | null;
 	/** Receives the world settings to apply (DeathManager forwards timeScale to GameLoop). */
 	onWorld(world: DeathWorldConfig): void;
 }
@@ -71,7 +73,7 @@ export function startGameDeathExperience(game: any, experience: DeathExperience,
 			}
 		: undefined;
 
-	const stage = new GameDeathStage({ scene: sceneManager.scene, camera, anchor, model, raycast, host: sceneManager });
+	const stage = new GameDeathStage({ scene: sceneManager.scene, camera, anchor, model, raycast, host: sceneManager, killerPosition: opts.killerPosition });
 	const takeover = new DeathCameraTakeover(camera);
 	const audio = (sharedAudio ??= new DeathLabAudio());
 

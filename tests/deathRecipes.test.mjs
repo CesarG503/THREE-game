@@ -12,7 +12,7 @@ const { migrateDeathScreenConfig, normalizeDeathScreenElements, DEATH_AMBIENT_TY
 const { DEATH_EXPERIENCE_ACTIONS } = await server.ssrLoadModule("/src/client/types/deathExperience.types.ts");
 const { ALL_BUILTIN_MODULES } = await server.ssrLoadModule("/src/client/dev/death-lab/studio/BuiltinModules.ts");
 const { DeathExperienceStore } = await server.ssrLoadModule("/src/client/ui/deathEditor/DeathExperienceStore.ts");
-const { DEATH_LANDSCAPES, deathLandscapeUrl, deathLandscapeThumb } = await server.ssrLoadModule("/src/client/types/deathLandscapes.ts");
+const { DEATH_LANDSCAPES, DEATH_SKY_MAP, deathLandscapeUrl, deathLandscapeThumb } = await server.ssrLoadModule("/src/client/types/deathLandscapes.ts");
 const { normalizeDeathExperience } = await server.ssrLoadModule("/src/client/types/deathExperience.types.ts");
 
 const LANE_BY_CATEGORY = { camera: "camera", transition: "camera", character: "character", effect: "world", hud: "hud", audio: "audio" };
@@ -20,8 +20,8 @@ const WIDGETS = ["radial_timer", "killer_card", "placement", "killfeed", "progre
 const recipes = DEATH_SCREEN_TEMPLATES.map((t) => ({ def: t, screen: createDeathScreenTemplate(t.id) }));
 const modules = new Map(ALL_BUILTIN_MODULES.map((m) => [m.id, m]));
 
-test("seventeen recipes, including the genre and 3D showcase recipes", () => {
-	assert.equal(recipes.length, 17);
+test("eighteen recipes, including the genre, 3D showcase and real-map recipes", () => {
+	assert.equal(recipes.length, 18);
 	for (const id of ["street_down", "fallen_champion", "last_stand"]) assert.ok(recipes.some((r) => r.def.id === id), id);
 });
 
@@ -175,11 +175,11 @@ test("light effects from map data are bounded", () => {
 	assert.equal(c.ambient, undefined);
 });
 
-test("recipes show viper.io landscapes, and a phase can change it", () => {
+test("recipes show viper.io landscapes (or keep the real map's sky on purpose), and a phase can change it", () => {
 	const skies = new Set();
 	for (const { def, screen } of recipes) {
 		const sky = screen.experience.world.sky;
-		assert.ok(DEATH_LANDSCAPES.some((l) => l.id === sky), `${def.id}: uses a viper.io landscape (${sky})`);
+		assert.ok(sky === DEATH_SKY_MAP || DEATH_LANDSCAPES.some((l) => l.id === sky), `${def.id}: uses a viper.io landscape or the map's sky (${sky})`);
 		skies.add(sky);
 	}
 	assert.ok(skies.size >= 10, "recipes use different landscapes");

@@ -489,6 +489,11 @@ export class DeathLabScene implements DeathStage {
     return this.killerActor;
   }
 
+  private readonly killerFeet = new THREE.Vector3();
+  public killerPosition(): THREE.Vector3 | null {
+    return this.killerActor ? this.killerActor.getWorldPosition(this.killerFeet) : null;
+  }
+
   public get fx(): DeathStageFx {
     return {
       shockwave: this.shockwaveMesh,

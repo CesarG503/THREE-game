@@ -29,7 +29,8 @@ import { LogicCameraSystem } from "./managers/LogicCameraSystem";
 import { FloatingTextManager } from "./ui/FloatingTextManager";
 import { DeathManager } from "./managers/DeathManager";
 import { createDefaultExperienceModes, normalizeExperienceModesConfig } from "./types/experienceMode.types";
-import { normalizeMapScreensConfig } from "./types/screenExperience.types";
+import { normalizeMapScreensConfig, type MapScreensConfig } from "./types/screenExperience.types";
+import { ScreenExperiencePlayer, resolveScreenPreset } from "./managers/screens/ScreenExperiencePlayer";
 import { Projectile } from "./weapons/Projectile";
 import { BlasterSystem } from "./fx/BlasterSystem";
 import { Router } from "./routing/Router";
@@ -111,6 +112,7 @@ export class Game {
 	GunItemClass: any;
 	PelotaItemClass: any;
 	activePlatformMap: PlatformMap | null;
+	activeScreenPlayer: ScreenExperiencePlayer | null;
 	_routeMapLoadStarted: boolean;
 	isDisposed: boolean;
 	animationFrameId: number | null;
@@ -159,6 +161,7 @@ export class Game {
 		this.router = router || new Router();
 		this.isDisposed = false;
 		this.animationFrameId = null;
+		this.activeScreenPlayer = null;
 		this.bindModuleMethods();
 
 		RAPIER.init().then(() => {
@@ -1112,6 +1115,10 @@ export class Game {
 		this.character?.dispose?.();
 		this.deathManager?.destroy?.();
 		this.deathManager = null;
+		if (this.activeScreenPlayer) {
+			this.activeScreenPlayer.dispose();
+			this.activeScreenPlayer = null;
+		}
 			this.hud?.destroy?.();
 			this.objectInspector?.destroy?.();
 			this.editorExplorer?.dispose?.();
@@ -1156,6 +1163,11 @@ export class Game {
 		console.log(`[Game] Experiencia cerrada: ${this.gameMode} / ${this.roomId}`);
 	}
 
+	getScreensConfig(): MapScreensConfig {
+		const raw = this.constructionMenu?.logicSystem?.gameConfig?.screens ?? this.gameConfig?.screens;
+		return normalizeMapScreensConfig(raw);
+	}
+
 	async loadInitialPlatformMap() {
 		if (this.isDisposed) return;
 		if (!this.roomId || this._routeMapLoadStarted) return;
@@ -1167,13 +1179,109 @@ export class Game {
 		if (!map || !data) return;
 
 		this.activePlatformMap = map;
-		this.loadMap(data);
+
+		const screens = normalizeMapScreensConfig((data as any)?.gameConfig?.screens);
+		const hasEntryScreens = Boolean(screens.loadingPresetId || screens.transitionInPresetId);
+		if (!hasEntryScreens) {
+			this.loadMap(data);
+			if (this.constructionMenu?.refreshLogicList) {
+				this.constructionMenu.refreshLogicList();
+			}
+
+			window.dispatchEvent(new CustomEvent("platformMapLoaded", { detail: map }));
+			console.log(`[Maps] Loaded saved map: ${map.name} (${map.slug})`);
+			return;
+		}
+
+		const screenContext = { mapName: map.name, mode: this.gameMode, roomId: this.roomId };
+		let loadingPlayer: ScreenExperiencePlayer | null = null;
+		if (screens.loadingPresetId) {
+			try {
+				const loadingPreset = await resolveScreenPreset(screens.loadingPresetId);
+				if (this.isDisposed) return;
+				if (loadingPreset) {
+					loadingPlayer = new ScreenExperiencePlayer(loadingPreset, {
+						role: "loading",
+						context: screenContext,
+					});
+					this.activeScreenPlayer?.dispose();
+					this.activeScreenPlayer = loadingPlayer;
+					loadingPlayer.start();
+					if (typeof requestAnimationFrame === "function") {
+						await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+					}
+					if (this.isDisposed) {
+						loadingPlayer.dispose();
+						return;
+					}
+				}
+			} catch (err) {
+				console.warn("[Screens] Loading preset failed, continuing without screen:", err);
+				loadingPlayer?.dispose();
+				loadingPlayer = null;
+			}
+		}
+
+		this.loadMap(
+			data,
+			loadingPlayer ? (progress: number | null, stage?: string) => loadingPlayer?.setProgress({ progress, stage }) : undefined,
+		);
 		if (this.constructionMenu?.refreshLogicList) {
 			this.constructionMenu.refreshLogicList();
 		}
 
 		window.dispatchEvent(new CustomEvent("platformMapLoaded", { detail: map }));
 		console.log(`[Maps] Loaded saved map: ${map.name} (${map.slug})`);
+
+		if (loadingPlayer) {
+			try {
+				await loadingPlayer.finish({ autoDispose: !screens.transitionInPresetId });
+			} catch (err) {
+				console.warn("[Screens] Loading finish failed:", err);
+			}
+			if (this.isDisposed) {
+				loadingPlayer.dispose();
+				return;
+			}
+		}
+
+		if (screens.transitionInPresetId) {
+			let transitionInPlayer: ScreenExperiencePlayer | null = null;
+			try {
+				const transitionPreset = await resolveScreenPreset(screens.transitionInPresetId);
+				if (this.isDisposed) {
+					loadingPlayer?.dispose();
+					return;
+				}
+				if (transitionPreset) {
+					transitionInPlayer = new ScreenExperiencePlayer(transitionPreset, {
+						role: "transition_in",
+						context: screenContext,
+						game: this,
+					});
+					transitionInPlayer.start();
+					if (loadingPlayer) {
+						loadingPlayer.dispose();
+						loadingPlayer = null;
+					}
+					this.activeScreenPlayer = transitionInPlayer;
+					await transitionInPlayer.play({ autoDispose: true });
+					if (this.activeScreenPlayer === transitionInPlayer) {
+						this.activeScreenPlayer = null;
+					}
+				}
+			} catch (err) {
+				console.warn("[Screens] Transition-in preset failed, continuing without screen:", err);
+				transitionInPlayer?.dispose();
+			}
+		}
+
+		if (loadingPlayer) {
+			loadingPlayer.dispose();
+			if (this.activeScreenPlayer === loadingPlayer) {
+				this.activeScreenPlayer = null;
+			}
+		}
 	}
 
 	setupSettingsPanel() {

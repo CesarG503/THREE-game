@@ -765,3 +765,57 @@ test('the road header eye filters only the editor overlay', async ({ page }) => 
   await editor.getByRole('button', { name: 'Listo / Guardar', exact: true }).click();
   expect((await read()).roads.every(road => road.visible)).toBe(true);
 });
+
+test('an off-center freehand road stays put on reload and moves with the plan controls', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const editor = page.locator('#road-track-editor');
+  await editor.getByText(/Recta \/ Calle/).click();
+  const pixel = (x: number, z: number) => page.evaluate(({ x, z }) => {
+    const e = (window as any).game.constructionMenu.roadTrackEditor;
+    const point = e.worldToCanvas(x, z), canvas = e.canvas.getBoundingClientRect();
+    return { x: point.x + canvas.left, y: point.y + canvas.top };
+  }, { x, z });
+  const drag = async (start: { x: number; y: number }, end: { x: number; y: number }) => {
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 24 });
+    await page.mouse.up();
+  };
+  await drag(await pixel(-43, 37), await pixel(18, 37));
+  const pose = () => page.evaluate(() => {
+    const road = (window as any).game.constructionMenu.roadTrackEditor.currentRoad;
+    return { x: road.position.x, z: road.position.z, bodyZ: road.userData.rigidBody.translation().z,
+      yaw: road.rotation.y, points: road.roadSettings.points };
+  });
+  const reload = () => page.evaluate(() => {
+    const game = (window as any).game;
+    const data = JSON.parse(JSON.stringify(game.saveMap()));
+    game.loadMap(data);
+    game.constructionMenu.roadTrackEditor.open(game.editableMapObjects.find(o => o.userData.isRoadTrack));
+  });
+  const drawn = await pose();
+  expect(drawn.points.every(p => Math.abs(p.z - 37) < 1)).toBe(true);
+  expect(drawn.z).toBeCloseTo(37, 0);
+  expect(drawn.bodyZ).toBeCloseTo(drawn.z, 4);
+  await reload();
+  expect(await pose()).toEqual(drawn);
+  await editor.getByText('Posición y rotación', { exact: true }).click();
+  const handles = () => page.evaluate(() => {
+    const e = (window as any).game.constructionMenu.roadTrackEditor;
+    const { center, spin } = e.transformHandles(), r = e.canvas.getBoundingClientRect();
+    return { center: { x: center.x + r.left, y: center.y + r.top }, spin: { x: spin.x + r.left, y: spin.y + r.top } };
+  });
+  const { center } = await handles();
+  await drag(center, { x: center.x + 40, y: center.y - 25 });
+  const moved = await pose();
+  expect(moved.x).toBeGreaterThan(drawn.x);
+  expect(moved.z).toBeLessThan(drawn.z);
+  expect(moved.bodyZ).toBeCloseTo(moved.z, 4);
+  const { spin } = await handles();
+  await drag(spin, { x: spin.x, y: spin.y + 80 });
+  const rotated = await pose();
+  expect(Math.abs(rotated.yaw - moved.yaw)).toBeGreaterThan(0.5);
+  await editor.getByRole('button', { name: 'Listo / Guardar' }).click();
+  await reload();
+  expect(await pose()).toEqual(rotated);
+});

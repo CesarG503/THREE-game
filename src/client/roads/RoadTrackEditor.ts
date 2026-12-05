@@ -10,6 +10,7 @@ import {
     type RoadPoint,
     getDefaultRoadSettings,
     calculateTrackLength,
+    calculatePointsCenter,
     createPresetShape,
     evaluateHeightProfile,
 } from "./RoadTrackData";
@@ -46,6 +47,11 @@ export class RoadTrackEditor {
         () => this.draw2D(), text => this.showPathMessage(text), () => this.cityConnectionPoints());
     private cityPointer: number | null = null;
     private pristineNewRoad = false;
+    private transformGesture: {
+        road: RoadTrackObject; pointer: number; mode: "move" | "rotate";
+        start: { x: number; z: number }; pivot: THREE.Vector3;
+        worldPosition: THREE.Vector3; position: THREE.Vector3; quaternion: THREE.Quaternion;
+    } | null = null;
     private get cityView() { return this.activeTab === "city" || !!this.settings.city; }
     private activeTab: "city" | "draw" | "size" | "curves" | "heights" | "transform" = "draw";
     private selectedPointIndex: number = -1;
@@ -101,6 +107,7 @@ export class RoadTrackEditor {
     private scrubRafId: number = 0;
     private dragPreviewRafId: number = 0;
     private canvasRafId: number = 0;
+    private pointPreviewApplied = false;
     private pointDragRafId: number = 0;
     private hasPendingHeightCommit: boolean = false;
     private hasPendingPointCommit: boolean = false;
@@ -307,7 +314,7 @@ export class RoadTrackEditor {
         this.roadSelect.onchange = () => {
             const road = this.mapRoads().find(item => item.userData.uuid === this.roadSelect.value);
             if (!road || road === this.currentRoad) return;
-            const previous = roadEditorFrame(this.currentRoad, this.cityView);
+            const previous = this.editorFrame();
             const view = { panX: this.panX, panZ: this.panZ, zoom: this.zoom };
             this.open(road);
             Object.assign(this, view);
@@ -458,9 +465,10 @@ export class RoadTrackEditor {
             btn.appendChild(textCol);
 
             btn.onclick = () => {
+                this.finishTransformGesture(false);
                 this.cityEditor.cancel();
                 this.showPathMessage("");
-                const prior = roadEditorFrame(this.currentRoad, this.cityView);
+                const prior = this.editorFrame();
                 this.activeTab = def.id;
                 this.transferRoadView(prior);
                 this.updateSidebarContent();
@@ -771,9 +779,10 @@ export class RoadTrackEditor {
             `;
             btn.onclick = () => {
                 this.pushHistory();
+                const center = calculatePointsCenter(this.settings.points);
                 this.settings.points.forEach(p => {
-                    p.x *= sf.f;
-                    p.z *= sf.f;
+                    p.x = center.x + (p.x - center.x) * sf.f;
+                    p.z = center.z + (p.z - center.z) * sf.f;
                 });
                 this.syncToRoadObject();
                 this.draw2D();
@@ -1475,6 +1484,11 @@ export class RoadTrackEditor {
     }
 
     private renderTransformTab(container: HTMLElement) {
+        const hint = document.createElement("p");
+        hint.style.cssText = "margin:0;color:#bfc6cc;font-size:12px;line-height:1.45;";
+        hint.textContent = "Arrastra la calzada o la cruz azul para moverla. Arrastra el círculo amarillo para girarla.";
+        container.append(hint);
+
         // ── 1. POSICIÓN Section (matching ObjectInspector dark aesthetic) ────
         const posSection = document.createElement("div");
         posSection.style.cssText = `
@@ -1795,6 +1809,7 @@ export class RoadTrackEditor {
         this.lastValidSettings = structuredClone(this.settings);
         this.pushHistory();
         this.syncTransformInputs();
+        if (this.activeTab === "transform") this.draw2D();
     }
 
     private nudgePosition(axis: 'x' | 'y' | 'z', delta: number) {
@@ -1815,6 +1830,7 @@ export class RoadTrackEditor {
         this.lastValidSettings = structuredClone(this.settings);
         this.pushHistory();
         this.syncTransformInputs();
+        if (this.activeTab === "transform") this.draw2D();
     }
 
     private nudgeRotation(axis: 'x' | 'y' | 'z', deltaDeg: number) {
@@ -2448,6 +2464,7 @@ export class RoadTrackEditor {
             this.showRoadContext = false;
             this.updateRoadViewButton();
         }
+        this.finishTransformGesture(false);
         this.pristineNewRoad = newlyCreated;
         this.isVisible = true;
         if (this.structureForm) this.structureForm.hidden = true;
@@ -2502,6 +2519,7 @@ export class RoadTrackEditor {
     }
 
     public close() {
+        this.finishTransformGesture(false);
         this.isVisible = false;
         this.container.style.display = "none";
     }
@@ -2537,8 +2555,12 @@ export class RoadTrackEditor {
             (this.cityView && !this.settings.city && !this.pristineNewRoad));
     }
 
+    private editorFrame() {
+        return this.activeTab === "transform" ? new THREE.Matrix4() : roadEditorFrame(this.currentRoad, this.cityView);
+    }
+
     private transferRoadView(previous: THREE.Matrix4) {
-        const next = roadEditorFrame(this.currentRoad, this.cityView);
+        const next = this.editorFrame();
         const center = new THREE.Vector3(this.panX, 0, this.panZ).applyMatrix4(previous.clone().invert()).applyMatrix4(next);
         this.panX = center.x;
         this.panZ = center.z;
@@ -2572,7 +2594,7 @@ export class RoadTrackEditor {
 
     private drawRoadContext() {
         if (!this.showRoadContext) return;
-        const frame = roadEditorFrame(this.currentRoad, this.cityView);
+        const frame = this.editorFrame();
         const origin = this.worldToCanvas(0, 0);
         this.ctx.save();
         this.ctx.translate(origin.x, origin.y);
@@ -2614,6 +2636,11 @@ export class RoadTrackEditor {
         this.drawMapFootprint();
 
         this.drawRoadContext();
+        if (this.activeTab === "transform") {
+            this.drawTransformHandles();
+            this.updateZoomReadout();
+            return;
+        }
 
         // 2. Draw Track Ribbon
         if (this.cityView) {
@@ -2638,6 +2665,114 @@ export class RoadTrackEditor {
 
         // Update the zoom indicator.
         this.updateZoomReadout();
+    }
+
+    private transformHandles() {
+        if (!this.currentRoad) return null;
+        const projected = this.roadContext.project(this.currentRoad, new THREE.Matrix4());
+        if (projected.bounds.isEmpty()) return null;
+        const pivot = this.transformGesture?.mode === "rotate" ? this.transformGesture.pivot : projected.bounds.getCenter(new THREE.Vector3());
+        const center = this.worldToCanvas(pivot.x, pivot.z);
+        const spin = { x: center.x + 40, y: center.y - 40 };
+        return { pivot, center, spin, outline: projected.outline };
+    }
+
+    private drawTransformHandles() {
+        const handles = this.transformHandles();
+        if (!handles) return;
+        const { center, spin, outline } = handles;
+        const origin = this.worldToCanvas(0, 0), ctx = this.ctx;
+        ctx.save();
+        ctx.translate(origin.x, origin.y);
+        ctx.scale(this.zoom, this.zoom);
+        ctx.fillStyle = "#5d91ac";
+        ctx.fill(outline);
+        ctx.restore();
+
+        ctx.save();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffd36f";
+        ctx.beginPath();
+        ctx.moveTo(center.x, center.y);
+        ctx.lineTo(spin.x, spin.y);
+        ctx.stroke();
+        ctx.fillStyle = "#18262d";
+        for (const [point, color, icon] of [[center, "#85d5ff", "✥"], [spin, "#ffd36f", "⟳"]]) {
+            ctx.strokeStyle = color;
+            ctx.fillStyle = "#18262d";
+            ctx.beginPath();
+            ctx.arc(point.x, point.y, 12, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = color;
+            ctx.font = "16px sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(icon, point.x, point.y);
+        }
+        ctx.restore();
+    }
+
+    private startTransformGesture(pointer: number, x: number, y: number) {
+        const handles = this.transformHandles();
+        if (!handles || !this.currentRoad) return;
+        const start = this.canvasToWorld(x, y);
+        const spin = Math.hypot(x - handles.spin.x, y - handles.spin.y) <= 14;
+        const onRoad = this.ctx.isPointInPath(handles.outline, start.x, start.z);
+        const center = Math.hypot(x - handles.center.x, y - handles.center.y) <= 14;
+        if (!spin && !center && !onRoad) return;
+        const road = this.currentRoad;
+        this.transformGesture = { road, pointer, start, pivot: handles.pivot, mode: spin ? "rotate" : "move",
+            worldPosition: road.getWorldPosition(new THREE.Vector3()),
+            position: road.position.clone(), quaternion: road.quaternion.clone() };
+        this.canvas.setPointerCapture(pointer);
+        this.canvas.style.cursor = "grabbing";
+    }
+
+    private moveTransformGesture(x: number, y: number) {
+        const drag = this.transformGesture!;
+        const current = this.canvasToWorld(x, y);
+        const position = drag.worldPosition.clone();
+        if (drag.mode === "move") {
+            position.x += current.x - drag.start.x;
+            position.z += current.z - drag.start.z;
+        } else {
+            const angle = Math.atan2(drag.start.z - drag.pivot.z, drag.start.x - drag.pivot.x)
+                - Math.atan2(current.z - drag.pivot.z, current.x - drag.pivot.x);
+            const up = new THREE.Vector3(0, 1, 0);
+            position.sub(drag.pivot).applyAxisAngle(up, angle).add(drag.pivot);
+            if (drag.road.parent) up.applyQuaternion(drag.road.parent.getWorldQuaternion(new THREE.Quaternion()).invert());
+            drag.road.quaternion.copy(drag.quaternion).premultiply(new THREE.Quaternion().setFromAxisAngle(up, angle));
+        }
+        drag.road.position.copy(drag.road.parent ? drag.road.parent.worldToLocal(position) : position);
+        drag.road.updateMatrixWorld(true);
+        this.syncTransformInputs();
+        this.schedule2DRedraw();
+    }
+
+    private finishTransformGesture(commit: boolean) {
+        const drag = this.transformGesture;
+        if (!drag) return;
+        this.transformGesture = null;
+        this.canvas.style.cursor = "crosshair";
+        if (this.canvas.hasPointerCapture(drag.pointer)) this.canvas.releasePointerCapture(drag.pointer);
+        const road = drag.road;
+        if (!commit) {
+            road.position.copy(drag.position);
+            road.quaternion.copy(drag.quaternion);
+            road.updateMatrixWorld(true);
+        } else if (!road.position.equals(drag.position) || !road.quaternion.equals(drag.quaternion)) {
+            road.syncTransformFromMesh();
+            if (road.roadSettings.structures) road.rebuildRoadPhysics();
+            this.settings.worldPosition = { ...road.roadSettings.worldPosition };
+            this.settings.worldRotation = { ...road.roadSettings.worldRotation };
+            this.lastValidSettings = structuredClone(this.settings);
+            this.pristineNewRoad = false;
+            this.pushHistory();
+            this.game?.broadcastObjectUpdate?.(road);
+        }
+        this.syncTransformInputs();
+        this.schedule2DRedraw();
     }
 
     private drawPlayheadOnTrack() {
@@ -2777,6 +2912,12 @@ export class RoadTrackEditor {
         const info = this.getMapBoundsInfo();
 
         ctx.save();
+        // The footprint is world-fixed while the drawing tools use the road's local frame.
+        const matrix = this.editorFrame().elements;
+        const origin = this.worldToCanvas(0, 0);
+        ctx.translate(origin.x, origin.y);
+        ctx.transform(matrix[0], matrix[2], matrix[8], matrix[10], matrix[12] * this.zoom, matrix[14] * this.zoom);
+        ctx.translate(-origin.x, -origin.y);
         if (info.shapeType === "circle") {
             const center = this.worldToCanvas(0, 0);
             const rPx = info.radius * this.zoom;
@@ -2878,6 +3019,8 @@ export class RoadTrackEditor {
             ctx.fillText(`${info.depth} m`, br.x + 6, (tl.y + br.y) / 2 + 3);
         }
 
+        ctx.restore();
+        ctx.save();
         // Map Info HUD Badge (Top-Left of Cartesian Canvas)
         const baseY = this.currentRoad ? this.currentRoad.position.y : (this.settings.worldPosition?.y ?? this.settings.elevation ?? 0.25);
         const badgeText = `🗺️ ${info.label} · Base Y = ${baseY.toFixed(2)} m`;
@@ -3823,7 +3966,8 @@ export class RoadTrackEditor {
         this.canvas.addEventListener("pointerdown", (e) => this.handleCanvasPointerDown(e));
         window.addEventListener("pointermove", (e) => this.handleCanvasPointerMove(e));
         window.addEventListener("pointerup", (e) => this.handleCanvasPointerUp(e));
-        this.canvas.addEventListener("lostpointercapture", () => {
+        this.canvas.addEventListener("lostpointercapture", event => {
+            if (this.transformGesture?.pointer === event.pointerId) this.finishTransformGesture(false);
             if (this.cityPointer === null) return;
             this.cityPointer = null;
             this.cityEditor.cancel();
@@ -4077,6 +4221,11 @@ export class RoadTrackEditor {
             return;
         }
 
+        if (this.activeTab === "transform") {
+            if (e.button === 0 && !this.transformGesture) this.startTransformGesture(e.pointerId, mx, my);
+            return;
+        }
+
         if (this.cityView) {
             if (this.activeTab === "city" && e.button === 0 && this.cityPointer === null &&
                 this.cityEditor.pointerDown(this.canvasToWorld(mx, my), this.zoom, e.shiftKey)) {
@@ -4121,6 +4270,11 @@ export class RoadTrackEditor {
             this.panZ -= dy / this.zoom;
             this.lastMousePos = { x: e.clientX, y: e.clientY };
             this.schedule2DRedraw();
+            return;
+        }
+
+        if (this.activeTab === "transform") {
+            if (this.transformGesture?.pointer === e.pointerId) this.moveTransformGesture(mx, my);
             return;
         }
 
@@ -4175,12 +4329,17 @@ export class RoadTrackEditor {
         const schedule = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb: FrameRequestCallback) => setTimeout(cb, 0) as unknown as number;
         this.pointDragRafId = schedule(() => {
             this.pointDragRafId = 0;
-            this.currentRoad?.updateRoad(this.settings, { skipPhysics: true, skipTexture: true });
+            this.currentRoad?.updateRoad(this.keepDrawnRoadPosition(this.settings), { skipPhysics: true, skipTexture: true });
+            this.pointPreviewApplied = !!this.currentRoad;
             this.draw2D();
         });
     }
 
     private handleCanvasPointerUp(e: PointerEvent) {
+        if (this.transformGesture?.pointer === e.pointerId) {
+            this.finishTransformGesture(true);
+            return;
+        }
         if (this.cityPointer === e.pointerId) {
             this.cityPointer = null;
             if (this.isVisible && this.activeTab === "city") {
@@ -4286,7 +4445,7 @@ export class RoadTrackEditor {
                 this.updateSidebarContent();
             }
             this.selectedHeightPointIndex = -1;
-            this.syncToRoadObject();
+            this.syncToRoadObject(true);
             this.draw2D();
             this.drawProfile();
         }
@@ -4302,7 +4461,7 @@ export class RoadTrackEditor {
                 this.updateSidebarContent();
             }
             this.selectedHeightPointIndex = -1;
-            this.syncToRoadObject();
+            this.syncToRoadObject(true);
             this.draw2D();
             this.drawProfile();
         }
@@ -4347,15 +4506,19 @@ export class RoadTrackEditor {
 
     public fitViewToTrack() {
         const city = this.cityEditor.city;
-        const points = this.cityView ? [
+        const points = this.activeTab === "transform" ? [] : this.cityView ? [
             ...city.streets.flatMap(s => [s.a, s.b]),
             ...city.roundabouts.flatMap(r => [
                 { x: r.center.x - r.radius, z: r.center.z - r.radius },
                 { x: r.center.x + r.radius, z: r.center.z + r.radius }
             ])
         ] : [...this.settings.points];
+        if (this.activeTab === "transform" && this.currentRoad) {
+            const bounds = this.roadContext.project(this.currentRoad, this.editorFrame()).bounds;
+            if (!bounds.isEmpty()) points.push(bounds.min, bounds.max);
+        }
         if (this.showRoadContext) {
-            const frame = roadEditorFrame(this.currentRoad, this.cityView);
+            const frame = this.editorFrame();
             for (const road of this.contextRoads()) {
                 const bounds = this.roadContext.project(road, frame).bounds;
                 if (!bounds.isEmpty()) points.push(bounds.min, bounds.max);
@@ -4363,10 +4526,13 @@ export class RoadTrackEditor {
         }
         const mapInfo = this.getMapBoundsInfo();
 
-        let minX = mapInfo.minX;
-        let maxX = mapInfo.maxX;
-        let minZ = mapInfo.minZ;
-        let maxZ = mapInfo.maxZ;
+        const frame = this.editorFrame();
+        const mapCorners = [mapInfo.minX, mapInfo.maxX].flatMap(x =>
+            [mapInfo.minZ, mapInfo.maxZ].map(z => new THREE.Vector3(x, 0, z).applyMatrix4(frame)));
+        let minX = Math.min(...mapCorners.map(point => point.x));
+        let maxX = Math.max(...mapCorners.map(point => point.x));
+        let minZ = Math.min(...mapCorners.map(point => point.z));
+        let maxZ = Math.max(...mapCorners.map(point => point.z));
 
         if (points && points.length > 0) {
             points.forEach(p => {
@@ -4397,8 +4563,9 @@ export class RoadTrackEditor {
     // ── Synchronization with 3D Scene ────────────────────────────────────────
 
     public showTransformControls() {
+        this.finishTransformGesture(false);
         this.cityEditor.cancel();
-        const previous = roadEditorFrame(this.currentRoad, this.cityView);
+        const previous = this.editorFrame();
         this.activeTab = "transform";
         this.transferRoadView(previous);
         this.updateSidebarContent();
@@ -4446,7 +4613,19 @@ export class RoadTrackEditor {
         }
     }
 
-    public syncToRoadObject(): boolean {
+    private keepDrawnRoadPosition(settings: RoadTrackSettings) {
+        const previous = this.lastValidSettings;
+        if (!previous || !settings.worldPosition) return settings;
+        const oldCenter = calculatePointsCenter(previous.points);
+        const newCenter = calculatePointsCenter(settings.points);
+        const delta = new THREE.Vector3(newCenter.x - oldCenter.x, 0, newCenter.z - oldCenter.z);
+        const rotation = settings.worldRotation;
+        if (rotation) delta.applyEuler(new THREE.Euler(rotation.x, rotation.y, rotation.z));
+        const { x, y, z } = settings.worldPosition;
+        return { ...settings, worldPosition: { x: x + delta.x, y: y + delta.y, z: z + delta.z } };
+    }
+
+    public syncToRoadObject(restorePose = false): boolean {
         this.pristineNewRoad = false;
         if (this.settings.city) {
             this.currentRoad?.updateRoad(structuredClone(this.settings));
@@ -4463,13 +4642,17 @@ export class RoadTrackEditor {
             if (!plan.ok) {
                 this.showPathMessage(plan.message + " Se conserva la última carretera válida.");
                 if (this.lastValidSettings) this.settings = structuredClone(this.lastValidSettings);
+                if (this.pointPreviewApplied) this.currentRoad?.updateRoad(structuredClone(this.settings));
+                this.pointPreviewApplied = false;
                 this.updateSidebarContent();
                 this.drawProfile();
                 return false;
             }
             this.settings = plan.settings;
         }
-        this.currentRoad?.updateRoad(structuredClone({ ...this.settings, structures: this.settings.structures }));
+        if (!restorePose) this.settings = this.keepDrawnRoadPosition(this.settings);
+        this.currentRoad?.updateRoad(structuredClone(this.settings));
+        this.pointPreviewApplied = false;
         this.invalidateEditorCaches();
         this.renderStructureTimeline(this.getCachedCurveData()?.length || 0);
         this.lastValidSettings = structuredClone(this.settings);

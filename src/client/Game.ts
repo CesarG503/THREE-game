@@ -30,7 +30,7 @@ import { FloatingTextManager } from "./ui/FloatingTextManager";
 import { DeathManager } from "./managers/DeathManager";
 import { createDefaultExperienceModes, normalizeExperienceModesConfig } from "./types/experienceMode.types";
 import { normalizeMapScreensConfig, type MapScreensConfig } from "./types/screenExperience.types";
-import { ScreenExperiencePlayer, resolveScreenPreset } from "./managers/screens/ScreenExperiencePlayer";
+import type { ScreenExperiencePlayer } from "./managers/screens/ScreenExperiencePlayer";
 import { Projectile } from "./weapons/Projectile";
 import { BlasterSystem } from "./fx/BlasterSystem";
 import { Router } from "./routing/Router";
@@ -1193,6 +1193,24 @@ export class Game {
 			return;
 		}
 
+		let screenPlayerMod: typeof import("./managers/screens/ScreenExperiencePlayer") | null = null;
+		try {
+			screenPlayerMod = await import("./managers/screens/ScreenExperiencePlayer");
+		} catch (err) {
+			console.warn("[Screens] ScreenExperiencePlayer dynamic import failed, continuing without screens:", err);
+		}
+		if (this.isDisposed) return;
+		if (!screenPlayerMod) {
+			this.loadMap(data);
+			if (this.constructionMenu?.refreshLogicList) {
+				this.constructionMenu.refreshLogicList();
+			}
+			window.dispatchEvent(new CustomEvent("platformMapLoaded", { detail: map }));
+			console.log(`[Maps] Loaded saved map: ${map.name} (${map.slug})`);
+			return;
+		}
+		const { ScreenExperiencePlayer: PlayerClass, resolveScreenPreset } = screenPlayerMod;
+
 		const screenContext = { mapName: map.name, mode: this.gameMode, roomId: this.roomId };
 		let loadingPlayer: ScreenExperiencePlayer | null = null;
 		if (screens.loadingPresetId) {
@@ -1200,7 +1218,7 @@ export class Game {
 				const loadingPreset = await resolveScreenPreset(screens.loadingPresetId);
 				if (this.isDisposed) return;
 				if (loadingPreset) {
-					loadingPlayer = new ScreenExperiencePlayer(loadingPreset, {
+					loadingPlayer = new PlayerClass(loadingPreset, {
 						role: "loading",
 						context: screenContext,
 					});
@@ -1254,7 +1272,7 @@ export class Game {
 					return;
 				}
 				if (transitionPreset) {
-					transitionInPlayer = new ScreenExperiencePlayer(transitionPreset, {
+					transitionInPlayer = new PlayerClass(transitionPreset, {
 						role: "transition_in",
 						context: screenContext,
 						game: this,

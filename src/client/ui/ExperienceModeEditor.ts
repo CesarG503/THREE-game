@@ -12,6 +12,15 @@ import {
 import type { DeathScreenEditor } from "./DeathScreenEditor";
 import { renderStudioIcon } from "./studio/StudioIcons";
 import { savePlatformMapForRoom } from "../platform/mapRuntime";
+import { listScreenPresets, type PlatformScreenPreset } from "../platform/api";
+import {
+	normalizeMapScreensConfig,
+	type MapScreensConfig,
+	type ScreenPresetKind,
+} from "../types/screenExperience.types";
+import { SCREEN_TEMPLATES } from "./screens/ScreenTemplates";
+import type { ScreenExperiencePlayer, ScreenPlaybackRole } from "../managers/screens/ScreenExperiencePlayer";
+import type { ScreenPresetEditor } from "./screens/ScreenPresetEditor";
 
 export class ExperienceModeEditor {
 	private game: any;
@@ -23,6 +32,16 @@ export class ExperienceModeEditor {
 	private showVisualEditor = true;
 	private hasUnsavedChanges = false;
 	private editRevision = 0;
+	private cachedScreenPresets: PlatformScreenPreset[] = [];
+	private activeScreenEditor: ScreenPresetEditor | null = null;
+	private activeScreenPreview: ScreenExperiencePlayer | null = null;
+	private activeScreenPreviewCloseBtn: HTMLButtonElement | null = null;
+	private screenSlotSelects: Array<{
+		key: keyof MapScreensConfig;
+		kind: ScreenPresetKind;
+		select: HTMLSelectElement;
+		testBtn: HTMLButtonElement;
+	}> = [];
 
 	constructor(game: any, gameConfigPanel: any) {
 		this.game = game;
@@ -106,6 +125,9 @@ export class ExperienceModeEditor {
 
 		// 7. Interactive Preview Bar
 		wrapper.appendChild(this.createPreviewSection(currentMode));
+
+		// 8. Map Loading & Transition Screens (gameConfig.screens)
+		wrapper.appendChild(this.createScreensSection());
 
 		container.appendChild(wrapper);
 	}
@@ -1253,6 +1275,303 @@ export class ExperienceModeEditor {
 
 		row.append(stateSelectWrap, previewBtn);
 		section.appendChild(row);
+		return section;
+	}
+
+	private getMapScreensConfig(): MapScreensConfig {
+		return normalizeMapScreensConfig(this.gameConfig?.screens);
+	}
+
+	private setMapScreenSlot(key: keyof MapScreensConfig, presetId: string): void {
+		const raw = this.gameConfig;
+		if (!raw) return;
+		const next = normalizeMapScreensConfig({
+			...(raw.screens ?? {}),
+			[key]: presetId || undefined,
+		});
+		if (Object.keys(next).length > 0) {
+			raw.screens = next;
+		} else {
+			delete raw.screens;
+		}
+		if (this.game?.gameConfig && this.game.gameConfig !== raw) {
+			if (Object.keys(next).length > 0) {
+				this.game.gameConfig.screens = next;
+			} else {
+				delete this.game.gameConfig.screens;
+			}
+		}
+		this.sync();
+	}
+
+	private populateScreenSelect(select: HTMLSelectElement, kind: ScreenPresetKind, currentValue: string): void {
+		select.replaceChildren();
+
+		const noneOpt = document.createElement("option");
+		noneOpt.value = "";
+		noneOpt.textContent = "Ninguna (por defecto)";
+		select.appendChild(noneOpt);
+
+		const tplGroup = document.createElement("optgroup");
+		tplGroup.label = "Plantillas integradas";
+		const orderedTemplates = [
+			...SCREEN_TEMPLATES.filter((t) => t.kind === kind),
+			...SCREEN_TEMPLATES.filter((t) => t.kind !== kind),
+		];
+		for (const tpl of orderedTemplates) {
+			const opt = document.createElement("option");
+			opt.value = tpl.presetId;
+			opt.textContent = `${tpl.name} (${tpl.kind === "LOADING" ? "Carga" : "Transición"})`;
+			tplGroup.appendChild(opt);
+		}
+		select.appendChild(tplGroup);
+
+		if (this.cachedScreenPresets.length > 0) {
+			const presetGroup = document.createElement("optgroup");
+			presetGroup.label = "Presets guardados";
+			const orderedPresets = [
+				...this.cachedScreenPresets.filter((p) => p.kind === kind),
+				...this.cachedScreenPresets.filter((p) => p.kind !== kind),
+			];
+			for (const preset of orderedPresets) {
+				const opt = document.createElement("option");
+				opt.value = preset.id;
+				opt.textContent = `${preset.name} (v${preset.version || 1} · ${preset.kind === "LOADING" ? "Carga" : "Transición"})`;
+				presetGroup.appendChild(opt);
+			}
+			select.appendChild(presetGroup);
+		}
+
+		const hasValue = !currentValue || Array.from(select.options).some((o) => o.value === currentValue);
+		if (!hasValue) {
+			const customOpt = document.createElement("option");
+			customOpt.value = currentValue;
+			customOpt.textContent = `Preset guardado (${currentValue})`;
+			select.appendChild(customOpt);
+		}
+		select.value = currentValue;
+	}
+
+	private refreshAllScreenSelects(): void {
+		const screens = this.getMapScreensConfig();
+		for (const entry of this.screenSlotSelects) {
+			const current = screens[entry.key] || "";
+			this.populateScreenSelect(entry.select, entry.kind, current);
+			entry.testBtn.disabled = !current;
+			entry.testBtn.style.opacity = current ? "1" : "0.45";
+		}
+	}
+
+	private stopScreenPreview(): void {
+		if (this.activeScreenPreview) {
+			this.activeScreenPreview.dispose();
+			this.activeScreenPreview = null;
+		}
+		if (this.activeScreenPreviewCloseBtn) {
+			this.activeScreenPreviewCloseBtn.remove();
+			this.activeScreenPreviewCloseBtn = null;
+		}
+	}
+
+	private async openScreenEditorForSlot(slotKey: keyof MapScreensConfig | null, preferredKind: ScreenPresetKind): Promise<void> {
+		const currentId = slotKey ? (this.getMapScreensConfig()[slotKey] || null) : null;
+		this.activeScreenEditor?.dispose();
+		this.activeScreenEditor = null;
+
+		try {
+			const { openScreenPresetEditor } = await import("./screens/ScreenPresetEditor");
+			this.activeScreenEditor = openScreenPresetEditor({
+				initialPresetId: currentId,
+				initialKind: preferredKind,
+				startInGallery: !currentId,
+				previewContext: {
+					mapName: this.game?.activePlatformMap?.name,
+					mode: this.game?.gameMode,
+					roomId: this.game?.roomId,
+				},
+				game: this.game,
+				onSaved: (saved) => {
+					const idx = this.cachedScreenPresets.findIndex((p) => p.id === saved.id);
+					if (idx >= 0) this.cachedScreenPresets[idx] = saved;
+					else this.cachedScreenPresets = [saved, ...this.cachedScreenPresets];
+					if (slotKey && !this.getMapScreensConfig()[slotKey]) {
+						this.setMapScreenSlot(slotKey, saved.id);
+					}
+					this.refreshAllScreenSelects();
+				},
+				onSelect: (presetId) => {
+					if (slotKey) {
+						this.setMapScreenSlot(slotKey, presetId);
+						this.refreshAllScreenSelects();
+					}
+				},
+				onClose: () => {
+					this.activeScreenEditor = null;
+				},
+			});
+		} catch (err) {
+			console.error("[Screens] No se pudo cargar ScreenPresetEditor:", err);
+			this.game?.showToast?.("No se pudo abrir el editor de pantallas.", "warning");
+		}
+	}
+
+	private async testMapScreenSlot(presetId: string, role: ScreenPlaybackRole): Promise<void> {
+		if (!presetId) return;
+		this.stopScreenPreview();
+
+		try {
+			const { ScreenExperiencePlayer: PlayerClass, resolveScreenPreset } = await import(
+				"../managers/screens/ScreenExperiencePlayer"
+			);
+			const experience = await resolveScreenPreset(presetId);
+			if (!experience) {
+				this.game?.showToast?.("No se pudo cargar la pantalla seleccionada.", "warning");
+				return;
+			}
+
+			const player = new PlayerClass(experience, {
+				role,
+				context: {
+					mapName: this.game?.activePlatformMap?.name || "Mi Mapa",
+					mode: this.game?.gameMode || "editor",
+					roomId: this.game?.roomId || "",
+				},
+				game: role === "loading" ? undefined : this.game,
+			});
+			this.activeScreenPreview = player;
+
+			const closeBtn = document.createElement("button");
+			closeBtn.type = "button";
+			closeBtn.textContent = "✕ Cerrar prueba";
+			closeBtn.style.cssText = `
+				position:fixed;top:18px;right:18px;z-index:10060;
+				padding:8px 14px;border-radius:8px;border:1px solid rgba(255,255,255,0.28);
+				background:rgba(9,11,14,0.88);color:#fff;font-size:12px;font-weight:700;cursor:pointer;
+			`;
+			closeBtn.onclick = () => this.stopScreenPreview();
+			document.body.appendChild(closeBtn);
+			this.activeScreenPreviewCloseBtn = closeBtn;
+
+			if (experience.kind === "LOADING") {
+				player.start();
+				const steps = [0.2, 0.5, 0.82, 1];
+				const stages = ["Entorno del mapa", "Jerarquía", "Cargando objetos", "Mapa listo"];
+				for (let i = 0; i < steps.length; i++) {
+					if (this.activeScreenPreview !== player) return;
+					player.setProgress({ progress: steps[i], stage: stages[i] });
+					await new Promise<void>((r) => setTimeout(r, 340));
+				}
+				if (this.activeScreenPreview !== player) return;
+				await player.finish({ autoDispose: true });
+			} else {
+				await player.play({ autoDispose: true });
+			}
+
+			if (this.activeScreenPreview === player) {
+				this.stopScreenPreview();
+			}
+		} catch (err) {
+			console.error("[Screens] Error al probar pantalla:", err);
+			this.stopScreenPreview();
+			this.game?.showToast?.("Error al reproducir la pantalla.", "warning");
+		}
+	}
+
+	private createScreensSection(): HTMLElement {
+		const section = this.createSectionBox("Pantallas");
+		this.screenSlotSelects = [];
+
+		const headerRow = document.createElement("div");
+		headerRow.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;";
+		const intro = document.createElement("p");
+		intro.textContent = "Elige las pantallas de carga y transición de este mapa. Los cambios se guardan en gameConfig.screens junto con el mapa.";
+		intro.style.cssText = "margin:0;color:#aaa;font-size:11.5px;line-height:1.4;flex:1;min-width:200px;";
+
+		const galleryBtn = document.createElement("button");
+		galleryBtn.type = "button";
+		galleryBtn.innerHTML = `${renderStudioIcon("grid", 12, "#00d2ff")} <span>Galería de pantallas</span>`;
+		galleryBtn.style.cssText = "background:#00d2ff1a;border:1px solid #00d2ff66;color:#00d2ff;font-weight:700;font-size:11px;padding:5px 10px;border-radius:5px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;";
+		galleryBtn.onclick = () => {
+			void this.openScreenEditorForSlot(null, "LOADING");
+		};
+		headerRow.append(intro, galleryBtn);
+		section.appendChild(headerRow);
+
+		const slots: Array<{
+			key: keyof MapScreensConfig;
+			label: string;
+			kind: ScreenPresetKind;
+			role: ScreenPlaybackRole;
+		}> = [
+			{ key: "loadingPresetId", label: "Pantalla de carga", kind: "LOADING", role: "loading" },
+			{ key: "transitionInPresetId", label: "Transición de entrada", kind: "TRANSITION", role: "transition_in" },
+			{ key: "transitionOutPresetId", label: "Transición de salida", kind: "TRANSITION", role: "transition_out" },
+		];
+
+		const currentScreens = this.getMapScreensConfig();
+		const list = document.createElement("div");
+		list.style.cssText = "display:flex;flex-direction:column;gap:8px;";
+
+		for (const slot of slots) {
+			const row = document.createElement("div");
+			row.className = `map-screen-slot map-screen-slot-${slot.key}`;
+			row.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:#22242c;padding:8px 10px;border-radius:6px;border:1px solid #333;";
+
+			const label = document.createElement("label");
+			label.textContent = slot.label;
+			label.style.cssText = "min-width:155px;font-weight:600;color:#e2e8f0;font-size:12px;";
+
+			const select = document.createElement("select");
+			select.setAttribute("aria-label", slot.label);
+			select.style.cssText = "background:#111;color:#fff;border:1px solid #555;padding:6px 8px;border-radius:4px;flex:1;min-width:180px;";
+
+			const editBtn = document.createElement("button");
+			editBtn.type = "button";
+			editBtn.innerHTML = `${renderStudioIcon("edit", 12, "#00d2ff")} <span>Editar</span>`;
+			editBtn.style.cssText = "background:#162231;border:1px solid #00d2ff66;color:#00d2ff;font-weight:700;font-size:11px;padding:6px 10px;border-radius:4px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;";
+			editBtn.onclick = () => {
+				void this.openScreenEditorForSlot(slot.key, slot.kind);
+			};
+
+			const testBtn = document.createElement("button");
+			testBtn.type = "button";
+			testBtn.innerHTML = `${renderStudioIcon("play", 11, "#fff")} <span>Probar</span>`;
+			testBtn.style.cssText = "background:#2a9d8f;border:none;color:#fff;font-weight:700;font-size:11px;padding:6px 10px;border-radius:4px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;";
+
+			const initialValue = currentScreens[slot.key] || "";
+			this.populateScreenSelect(select, slot.kind, initialValue);
+			testBtn.disabled = !initialValue;
+			testBtn.style.opacity = initialValue ? "1" : "0.45";
+
+			select.onchange = () => {
+				const value = select.value;
+				this.setMapScreenSlot(slot.key, value);
+				testBtn.disabled = !value;
+				testBtn.style.opacity = value ? "1" : "0.45";
+			};
+			testBtn.onclick = () => {
+				if (select.value) void this.testMapScreenSlot(select.value, slot.role);
+			};
+
+			this.screenSlotSelects.push({ key: slot.key, kind: slot.kind, select, testBtn });
+			row.append(label, select, editBtn, testBtn);
+			list.appendChild(row);
+		}
+
+		section.appendChild(list);
+
+		// Load saved presets asynchronously so selectors list both built-in templates and user presets
+		void listScreenPresets("all", undefined, false)
+			.then((presets) => {
+				this.cachedScreenPresets = presets;
+				if (section.isConnected) {
+					this.refreshAllScreenSelects();
+				}
+			})
+			.catch((err) => {
+				console.warn("[Screens] No se pudieron cargar los presets de pantalla:", err);
+			});
+
 		return section;
 	}
 

@@ -3,7 +3,7 @@ import { Game } from "./Game";
 import { renderLobby } from "./ui/LobbyScreen";
 import { getStoredAuth, renderAuthScreen } from "./ui/AuthScreen";
 import type { GameMode } from "./types";
-import { ScreenExperiencePlayer, resolveScreenPreset } from "./managers/screens/ScreenExperiencePlayer";
+import type { ScreenExperiencePlayer } from "./managers/screens/ScreenExperiencePlayer";
 
 const router = new Router();
 let game: Game | null = null;
@@ -140,10 +140,14 @@ const handleRoute = (mode: GameMode) => {
 
 	void (async () => {
 		try {
+			const { ScreenExperiencePlayer: PlayerClass, resolveScreenPreset } = await import(
+				"./managers/screens/ScreenExperiencePlayer"
+			);
+			if (token !== routeTransitionToken) return;
 			const preset = await resolveScreenPreset(transitionOutPresetId);
 			if (token !== routeTransitionToken) return;
 			if (preset) {
-				const player = new ScreenExperiencePlayer(preset, {
+				const player = new PlayerClass(preset, {
 					role: "transition_out",
 					context,
 					game: leavingGame,

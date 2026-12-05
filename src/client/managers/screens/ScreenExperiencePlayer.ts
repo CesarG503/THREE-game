@@ -230,6 +230,17 @@ export function computeProgressState(
 	};
 }
 
+const BEZIER_EASING_RE = /^cubicBezier\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)$/i;
+
+function parseHudBezier(easing: string | undefined): [number, number, number, number] | undefined {
+	if (!easing) return undefined;
+	const m = BEZIER_EASING_RE.exec(easing.trim());
+	if (!m) return undefined;
+	const nums = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+	if (nums.some((n) => !Number.isFinite(n))) return undefined;
+	return [nums[0]!, nums[1]!, nums[2]!, nums[3]!];
+}
+
 function trackKeyframesToHudKeyframes(
 	keyframes: readonly ScreenTrackKeyframe[],
 	reverseOpacity: boolean,
@@ -239,11 +250,13 @@ function trackKeyframesToHudKeyframes(
 		if (typeof kf.value !== "number" || !Number.isFinite(kf.value)) continue;
 		const prop = kf.property.startsWith("hud.") ? kf.property.slice(4) : kf.property;
 		if (prop !== "opacity" && prop !== "x" && prop !== "y" && prop !== "scale" && prop !== "rotation") continue;
+		const bezierCurve = parseHudBezier(kf.easing);
 		numeric.push({
 			time: kf.time,
 			property: prop,
 			value: kf.value,
 			easing: kf.easing,
+			...(bezierCurve ? { bezierCurve } : {}),
 		});
 	}
 	numeric.sort((a, b) => (a.time || 0) - (b.time || 0));
@@ -734,8 +747,8 @@ export class ScreenExperiencePlayer {
 		if (hudKfs.length === 0) return null;
 
 		const containerSize = {
-			width: typeof window !== "undefined" ? window.innerWidth || 1280 : 1280,
-			height: typeof window !== "undefined" ? window.innerHeight || 720 : 720,
+			width: this.container?.clientWidth || (typeof window !== "undefined" ? window.innerWidth || 1280 : 1280),
+			height: this.container?.clientHeight || (typeof window !== "undefined" ? window.innerHeight || 720 : 720),
 		};
 
 		if (this.experience.progressBinding.enabled && this.experience.progressBinding.mode === "timeline") {
@@ -878,15 +891,16 @@ export class ScreenExperiencePlayer {
 		const accent = sanitizeColor(basic.palette.accent, "#00d2ff");
 		const background = sanitizeColor(basic.palette.background, "#090b0e");
 
+		const isContained = Boolean(this.container);
 		const overlay = document.createElement("div");
 		overlay.className = `viper-screen-overlay viper-screen-${this.experience.kind.toLowerCase()}`;
 		overlay.dataset.screenRole = this.role;
 		overlay.setAttribute("role", "status");
 		overlay.setAttribute("aria-live", "polite");
 		overlay.style.cssText = `
-			position: fixed;
+			position: ${isContained ? "absolute" : "fixed"};
 			inset: 0;
-			z-index: 10050;
+			z-index: ${isContained ? "5" : "10050"};
 			display: flex;
 			flex-direction: column;
 			align-items: center;
@@ -956,7 +970,7 @@ export class ScreenExperiencePlayer {
 				align-items: center;
 				justify-content: center;
 				gap: 14px;
-				max-width: min(560px, 88vw);
+				max-width: min(560px, 88%);
 				width: 100%;
 				padding: 28px 32px;
 				text-align: center;
@@ -1029,7 +1043,7 @@ export class ScreenExperiencePlayer {
 			const barHost = document.createElement("div");
 			barHost.className = "viper-screen-progress-bar";
 			barHost.style.cssText = `
-				width: min(420px, 82vw);
+				width: min(420px, 82%);
 				height: 8px;
 				border-radius: 999px;
 				background: rgba(255, 255, 255, 0.12);
@@ -1129,8 +1143,8 @@ export class ScreenExperiencePlayer {
 				} catch {}
 			}
 			const containerSize = {
-				width: typeof window !== "undefined" ? window.innerWidth || 1280 : 1280,
-				height: typeof window !== "undefined" ? window.innerHeight || 720 : 720,
+				width: this.container?.clientWidth || (typeof window !== "undefined" ? window.innerWidth || 1280 : 1280),
+				height: this.container?.clientHeight || (typeof window !== "undefined" ? window.innerHeight || 720 : 720),
 			};
 			for (const entry of this.timelineKeyframes) {
 				const dur = hudKeyframesDuration(entry.keyframes);

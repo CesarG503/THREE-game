@@ -29,6 +29,7 @@ import { LogicCameraSystem } from "./managers/LogicCameraSystem";
 import { FloatingTextManager } from "./ui/FloatingTextManager";
 import { DeathManager } from "./managers/DeathManager";
 import { createDefaultExperienceModes, normalizeExperienceModesConfig } from "./types/experienceMode.types";
+import { normalizeMapScreensConfig } from "./types/screenExperience.types";
 import { Projectile } from "./weapons/Projectile";
 import { BlasterSystem } from "./fx/BlasterSystem";
 import { Router } from "./routing/Router";
@@ -346,6 +347,14 @@ export class Game {
 			const normalized = normalizeExperienceModesConfig(configData);
 			configData.experienceModes = normalized.modes;
 			configData.activeExperienceModeId = normalized.activeModeId;
+			if (configData && typeof configData === "object" && "screens" in configData) {
+				const normalizedScreens = normalizeMapScreensConfig(configData.screens);
+				if (Object.keys(normalizedScreens).length > 0) {
+					configData.screens = normalizedScreens;
+				} else {
+					delete configData.screens;
+				}
+			}
 			this.gameConfig = configData;
 
 			if (this.constructionMenu && this.constructionMenu.logicSystem) {

@@ -1,4 +1,5 @@
 import { getStoredAuth, type StoredAuthSession } from "./auth";
+import type { ScreenExperience, ScreenPresetKind } from "../types/screenExperience.types";
 
 export interface MapOwner {
 	id: string;
@@ -41,7 +42,7 @@ export interface MapWritePayload {
 	notes?: string;
 }
 
-export type AssetKind = "MAP_IMAGE" | "TEXTURE" | "CHARACTER_SKIN" | "SOUND" | "MODEL" | "VFX" | "OTHER";
+export type AssetKind = "MAP_IMAGE" | "TEXTURE" | "CHARACTER_SKIN" | "SOUND" | "MODEL" | "VFX" | "VIDEO" | "OTHER";
 export type AssetVisibility = "PRIVATE" | "UNLISTED" | "PUBLIC";
 
 export interface PlatformAssetPreview {
@@ -74,6 +75,47 @@ export interface AssetUploadOptions {
 	name?: string;
 	description?: string;
 	metadata?: unknown;
+}
+
+export interface ScreenPresetVersionDto {
+	id: string;
+	version: number;
+	notes?: string | null;
+	createdAt: string;
+	data?: ScreenExperience;
+}
+
+export interface PlatformScreenPreset {
+	id: string;
+	slug: string;
+	name: string;
+	description?: string | null;
+	kind: ScreenPresetKind;
+	isPublished: boolean;
+	ownerId?: string | null;
+	owner?: MapOwner | null;
+	createdAt: string;
+	updatedAt: string;
+	currentVersionId?: string | null;
+	version: number;
+	versionCount: number;
+	phaseCount: number;
+	data?: ScreenExperience;
+	currentVersion?: ScreenPresetVersionDto | null;
+}
+
+export interface ScreenPresetWritePayload {
+	name?: string;
+	description?: string | null;
+	kind?: ScreenPresetKind;
+	isPublished?: boolean;
+	data?: ScreenExperience;
+	notes?: string;
+}
+
+export interface ScreenPresetVersionPayload {
+	data: ScreenExperience;
+	notes?: string;
 }
 
 export async function submitAuth(
@@ -113,6 +155,54 @@ export function updateMap(identifier: string, payload: MapWritePayload) {
 
 export function deleteMap(identifier: string) {
 	return apiFetch<{ ok: boolean }>(`/maps/${encodeURIComponent(identifier)}`, {
+		method: "DELETE",
+	});
+}
+
+export async function listScreenPresets(
+	scope: "public" | "mine" | "all" = "public",
+	kind?: ScreenPresetKind,
+	includeData = false,
+) {
+	const params = new URLSearchParams();
+	if (scope !== "public") params.set("scope", scope);
+	if (kind) params.set("kind", kind);
+	if (includeData) params.set("includeData", "true");
+	const query = params.toString() ? `?${params}` : "";
+	const payload = await apiFetch<{ screenPresets: PlatformScreenPreset[] }>(`/screen-presets${query}`);
+	return payload.screenPresets;
+}
+
+export function getScreenPreset(identifier: string, version?: number) {
+	const query = typeof version === "number" && Number.isInteger(version) && version > 0 ? `?version=${version}` : "";
+	return apiFetch<PlatformScreenPreset>(`/screen-presets/${encodeURIComponent(identifier)}${query}`);
+}
+
+export function createScreenPreset(
+	payload: Required<Pick<ScreenPresetWritePayload, "name" | "kind" | "data">> & ScreenPresetWritePayload,
+) {
+	return apiFetch<PlatformScreenPreset>("/screen-presets", {
+		method: "POST",
+		body: JSON.stringify(payload),
+	});
+}
+
+export function updateScreenPreset(identifier: string, payload: ScreenPresetWritePayload) {
+	return apiFetch<PlatformScreenPreset>(`/screen-presets/${encodeURIComponent(identifier)}`, {
+		method: "PUT",
+		body: JSON.stringify(payload),
+	});
+}
+
+export function createScreenPresetVersion(identifier: string, payload: ScreenPresetVersionPayload) {
+	return apiFetch<PlatformScreenPreset>(`/screen-presets/${encodeURIComponent(identifier)}/versions`, {
+		method: "POST",
+		body: JSON.stringify(payload),
+	});
+}
+
+export function deleteScreenPreset(identifier: string) {
+	return apiFetch<{ ok: boolean; id: string }>(`/screen-presets/${encodeURIComponent(identifier)}`, {
 		method: "DELETE",
 	});
 }

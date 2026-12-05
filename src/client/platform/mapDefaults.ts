@@ -1,5 +1,6 @@
 import { normalizeSolarVisualTimeline } from "./solarVisualTimeline";
 import { createDefaultExperienceModes } from "../types/experienceMode.types";
+import type { MapScreensConfig } from "../types/screenExperience.types";
 
 export interface SavedMapData {
 	gameVersion: string;
@@ -9,6 +10,7 @@ export interface SavedMapData {
 		sequences: unknown[];
 		experienceModes?: unknown[];
 		activeExperienceModeId?: string;
+		screens?: MapScreensConfig;
 		[key: string]: unknown;
 	};
 	environmentConfig: {

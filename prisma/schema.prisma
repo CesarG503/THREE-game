@@ -20,7 +20,13 @@ enum AssetKind {
   SOUND
   MODEL
   VFX
+  VIDEO
   OTHER
+}
+
+enum ScreenPresetKind {
+  LOADING
+  TRANSITION
 }
 
 enum AssetVisibility {
@@ -42,6 +48,7 @@ model User {
   assets       Asset[]
   matches      MatchPlayer[]
   prefabs      Prefab[]
+  screenPresets ScreenPreset[]
 }
 
 model UserSession {
@@ -181,4 +188,36 @@ model PrefabVersion {
 
   @@unique([prefabId, version])
   @@index([prefabId])
+}
+
+model ScreenPreset {
+  id               String                @id @default(cuid())
+  slug             String                @unique
+  name             String
+  description      String?
+  kind             ScreenPresetKind
+  ownerId          String?
+  currentVersionId String?
+  isPublished      Boolean               @default(false)
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+  owner            User?                 @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  versions         ScreenPresetVersion[]
+
+  @@index([ownerId])
+  @@index([kind])
+  @@index([isPublished])
+}
+
+model ScreenPresetVersion {
+  id        String       @id @default(cuid())
+  presetId  String
+  version   Int
+  data      Json
+  notes     String?
+  createdAt DateTime     @default(now())
+  preset    ScreenPreset @relation(fields: [presetId], references: [id], onDelete: Cascade)
+
+  @@unique([presetId, version])
+  @@index([presetId])
 }

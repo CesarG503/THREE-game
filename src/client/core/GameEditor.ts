@@ -5,6 +5,7 @@ import { animate } from "animejs";
 import { MapObjectItem } from "../items/MapObjectItem";
 import { normalizeSolarVisualTimeline } from "../platform/solarVisualTimeline";
 import { normalizeExperienceModesConfig } from "../types/experienceMode.types";
+import { normalizeMapScreensConfig } from "../types/screenExperience.types";
 import {
 	applyAnimatedObjectScale,
 	getWaypointPosition,
@@ -94,6 +95,14 @@ export function loadMap(this: any, jsonData: any) {
 		const normalized = normalizeExperienceModesConfig(rawConfig);
 		rawConfig.experienceModes = normalized.modes;
 		rawConfig.activeExperienceModeId = normalized.activeModeId;
+		if (rawConfig && typeof rawConfig === "object" && "screens" in rawConfig) {
+			const normalizedScreens = normalizeMapScreensConfig(rawConfig.screens);
+			if (Object.keys(normalizedScreens).length > 0) {
+				rawConfig.screens = normalizedScreens;
+			} else {
+				delete rawConfig.screens;
+			}
+		}
 		this.gameConfig = rawConfig;
 
 		if (this.constructionMenu && this.constructionMenu.logicSystem) {

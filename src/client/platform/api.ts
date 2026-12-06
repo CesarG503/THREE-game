@@ -173,8 +173,28 @@ export async function listScreenPresets(
 	return payload.screenPresets;
 }
 
-export function getScreenPreset(identifier: string, version?: number) {
-	const query = typeof version === "number" && Number.isInteger(version) && version > 0 ? `?version=${version}` : "";
+export interface GetScreenPresetOptions {
+	version?: number;
+	mapId?: string | null;
+}
+
+export function getScreenPreset(
+	identifier: string,
+	versionOrOptions?: number | GetScreenPresetOptions,
+	mapIdArg?: string | null,
+) {
+	const version = typeof versionOrOptions === "number" ? versionOrOptions : versionOrOptions?.version;
+	const rawMapId = typeof versionOrOptions === "object" && versionOrOptions !== null ? versionOrOptions.mapId : mapIdArg;
+	const mapId = typeof rawMapId === "string" ? rawMapId.trim() : "";
+
+	const params = new URLSearchParams();
+	if (typeof version === "number" && Number.isInteger(version) && version > 0) {
+		params.set("version", String(version));
+	}
+	if (mapId) {
+		params.set("mapId", mapId);
+	}
+	const query = params.toString() ? `?${params}` : "";
 	return apiFetch<PlatformScreenPreset>(`/screen-presets/${encodeURIComponent(identifier)}${query}`);
 }
 

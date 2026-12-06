@@ -1211,11 +1211,11 @@ export class Game {
 		}
 		const { ScreenExperiencePlayer: PlayerClass, resolveScreenPreset } = screenPlayerMod;
 
-		const screenContext = { mapName: map.name, mode: this.gameMode, roomId: this.roomId };
+		const screenContext = { mapId: map.id, mapName: map.name, mode: this.gameMode, roomId: this.roomId };
 		let loadingPlayer: ScreenExperiencePlayer | null = null;
 		if (screens.loadingPresetId) {
 			try {
-				const loadingPreset = await resolveScreenPreset(screens.loadingPresetId);
+				const loadingPreset = await resolveScreenPreset(screens.loadingPresetId, { mapId: map.id });
 				if (this.isDisposed) return;
 				if (loadingPreset) {
 					loadingPlayer = new PlayerClass(loadingPreset, {
@@ -1266,7 +1266,7 @@ export class Game {
 		if (screens.transitionInPresetId) {
 			let transitionInPlayer: ScreenExperiencePlayer | null = null;
 			try {
-				const transitionPreset = await resolveScreenPreset(screens.transitionInPresetId);
+				const transitionPreset = await resolveScreenPreset(screens.transitionInPresetId, { mapId: map.id });
 				if (this.isDisposed) {
 					loadingPlayer?.dispose();
 					return;

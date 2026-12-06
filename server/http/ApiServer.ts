@@ -231,11 +231,12 @@ export async function handleHttpRequest(
     const versionParam = url.searchParams.get("version")
     const parsedVersion = versionParam ? parseInt(versionParam, 10) : undefined
     const versionNumber = parsedVersion !== undefined && Number.isInteger(parsedVersion) && parsedVersion > 0 ? parsedVersion : undefined
+    const mapId = url.searchParams.get("mapId")?.trim() || null
 
     if (req.method === "GET") {
       return withApiError(res, async () => {
         const user = await getOptionalRequestUser(req)
-        const result = await getScreenPreset(identifier, user?.id ?? null, versionNumber)
+        const result = await getScreenPreset(identifier, user?.id ?? null, versionNumber, mapId)
         sendJson(res, 200, result)
       })
     }

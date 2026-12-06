@@ -80,6 +80,12 @@ export interface ScreenPresetDb {
     findUnique(args: { where: { slug: string }; select: { id: true } }): Promise<{ id: string } | null>
     delete(args: { where: { id: string } }): Promise<unknown>
   }
+  gameMap?: {
+    findFirst(args: Record<string, unknown>): Promise<any>
+  }
+  gameMapVersion?: {
+    findUnique(args: { where: { id: string }; select: Record<string, unknown> }): Promise<any>
+  }
   $transaction<T>(fn: (tx: ScreenPresetTx) => Promise<T>): Promise<T>
 }
 
@@ -93,6 +99,11 @@ const ASSET_REF_KEYS = [
   "logoAssetId",
   "musicAssetId",
   "sfxAssetId",
+] as const
+const MAP_SCREEN_REF_KEYS = [
+  "loadingPresetId",
+  "transitionInPresetId",
+  "transitionOutPresetId",
 ] as const
 const ID_RE = /^[a-z0-9][a-z0-9_.:-]*$/i
 const BLOCKED_KEYS = new Set(["__proto__", "prototype", "constructor"])
@@ -154,10 +165,64 @@ export function createScreenPresetService(
     return presets.map((preset) => toScreenPresetDto(preset, includeData))
   }
 
+  async function isPresetReferencedByPublishedMap(
+    preset: Pick<ScreenPresetRecord, "id" | "slug">,
+    mapIdentifier: string | null | undefined,
+  ): Promise<boolean> {
+    const cleanMapId = typeof mapIdentifier === "string" ? mapIdentifier.trim() : ""
+    if (!cleanMapId || !db.gameMap) return false
+
+    const map = (await db.gameMap.findFirst({
+      where: byIdOrSlug(cleanMapId),
+      select: {
+        id: true,
+        slug: true,
+        isPublished: true,
+        currentVersionId: true,
+        versions: {
+          orderBy: { version: "desc" },
+          take: 1,
+          select: {
+            id: true,
+            version: true,
+            data: true,
+          },
+        },
+      },
+    })) as {
+      id: string
+      slug?: string | null
+      isPublished: boolean
+      currentVersionId?: string | null
+      versions?: Array<{ id: string; version?: number; data: unknown }>
+    } | null
+
+    if (!map || map.isPublished !== true) return false
+
+    const versions = Array.isArray(map.versions) ? map.versions : []
+    let currentVersion =
+      (map.currentVersionId ? versions.find((v) => v.id === map.currentVersionId) : undefined) ?? null
+
+    if (!currentVersion && map.currentVersionId && db.gameMapVersion) {
+      currentVersion = (await db.gameMapVersion.findUnique({
+        where: { id: map.currentVersionId },
+        select: { id: true, version: true, data: true },
+      })) as { id: string; version?: number; data: unknown } | null
+    }
+
+    if (!currentVersion) {
+      currentVersion = versions[0] ?? null
+    }
+
+    const refs = extractMapScreenPresetRefs(currentVersion?.data)
+    return refs.includes(preset.id) || (Boolean(preset.slug) && refs.includes(preset.slug))
+  }
+
   async function getScreenPreset(
     identifier: string,
     userId: string | null,
     versionNumber?: number | null,
+    mapId?: string | null,
   ) {
     const preset = (await db.screenPreset.findFirst({
       where: byIdOrSlug(identifier),
@@ -165,9 +230,14 @@ export function createScreenPresetService(
     })) as ScreenPresetRecord | null
 
     if (!preset) throw new ErrorClass(404, "Screen preset no encontrado")
-    assertCanReadScreenPreset(preset.ownerId, preset.isPublished, userId, ErrorClass)
 
-    return toScreenPresetDto(preset, true, versionNumber)
+    const canReadDirectly = canReadScreenPresetDirectly(preset.ownerId, preset.isPublished, userId)
+    const allowedByPublishedMap = canReadDirectly
+      ? false
+      : await isPresetReferencedByPublishedMap(preset, mapId)
+    assertCanReadScreenPreset(preset.ownerId, preset.isPublished, userId, ErrorClass, allowedByPublishedMap)
+
+    return toScreenPresetDto(preset, true, canReadDirectly ? versionNumber : undefined)
   }
 
   async function createScreenPreset(input: ScreenPresetWriteInput, ownerId: string) {
@@ -321,8 +391,13 @@ export async function listScreenPresets(scope: string | null, userId: string | n
   return (await getDefaultService()).listScreenPresets(scope, userId, kind, includeData)
 }
 
-export async function getScreenPreset(identifier: string, userId: string | null, versionNumber?: number | null) {
-  return (await getDefaultService()).getScreenPreset(identifier, userId, versionNumber)
+export async function getScreenPreset(
+  identifier: string,
+  userId: string | null,
+  versionNumber?: number | null,
+  mapId?: string | null,
+) {
+  return (await getDefaultService()).getScreenPreset(identifier, userId, versionNumber, mapId)
 }
 
 export async function createScreenPreset(input: ScreenPresetWriteInput, ownerId: string) {
@@ -385,13 +460,39 @@ function toScreenPresetDto(
   }
 }
 
+export function extractMapScreenPresetRefs(mapData: unknown): string[] {
+  if (!isPlainObject(mapData)) return []
+  const gameConfig = mapData.gameConfig
+  if (!isPlainObject(gameConfig)) return []
+  const screens = gameConfig.screens
+  if (!isPlainObject(screens)) return []
+
+  const refs: string[] = []
+  for (const key of MAP_SCREEN_REF_KEYS) {
+    const val = screens[key]
+    if (typeof val !== "string") continue
+    const trimmed = val.trim()
+    if (trimmed && !refs.includes(trimmed)) refs.push(trimmed)
+  }
+  return refs
+}
+
+function canReadScreenPresetDirectly(
+  ownerId: string | null,
+  isPublished: boolean,
+  userId: string | null,
+): boolean {
+  return isPublished || Boolean(userId && ownerId === userId)
+}
+
 function assertCanReadScreenPreset(
   ownerId: string | null,
   isPublished: boolean,
   userId: string | null,
   ErrorClass: HttpErrorCtor,
+  allowedByPublishedMap: boolean = false,
 ) {
-  if (isPublished || (userId && ownerId === userId)) return
+  if (canReadScreenPresetDirectly(ownerId, isPublished, userId) || allowedByPublishedMap) return
   throw new ErrorClass(403, "No tienes permiso para ver este screen preset privado")
 }
 

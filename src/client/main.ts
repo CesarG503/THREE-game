@@ -132,7 +132,9 @@ const handleRoute = (mode: GameMode) => {
 		return;
 	}
 
+	const mapId = leavingGame.activePlatformMap?.id;
 	const context = {
+		mapId,
 		mapName: leavingGame.activePlatformMap?.name,
 		mode: leavingGame.gameMode,
 		roomId: leavingGame.roomId,
@@ -144,7 +146,7 @@ const handleRoute = (mode: GameMode) => {
 				"./managers/screens/ScreenExperiencePlayer"
 			);
 			if (token !== routeTransitionToken) return;
-			const preset = await resolveScreenPreset(transitionOutPresetId);
+			const preset = await resolveScreenPreset(transitionOutPresetId, { mapId });
 			if (token !== routeTransitionToken) return;
 			if (preset) {
 				const player = new PlayerClass(preset, {

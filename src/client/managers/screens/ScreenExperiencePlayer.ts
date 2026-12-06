@@ -51,6 +51,7 @@ import { sanitizeColor, sanitizeText } from "../../utils/sanitize";
 export type ScreenPlaybackRole = "loading" | "transition_in" | "transition_out";
 
 export interface ScreenContext {
+	mapId?: string;
 	mapName?: string;
 	mode?: string;
 	roomId?: string;
@@ -98,7 +99,11 @@ export interface ScreenExperiencePlayerOptions {
 }
 
 export interface ResolveScreenPresetOptions {
-	fetchPreset?: (identifier: string) => Promise<PlatformScreenPreset | ScreenExperience | null>;
+	mapId?: string | null;
+	fetchPreset?: (
+		identifier: string,
+		options?: { mapId?: string },
+	) => Promise<PlatformScreenPreset | ScreenExperience | null>;
 }
 
 // ---------------------------------------------------------------------------
@@ -1209,9 +1214,14 @@ export async function resolveScreenPreset(
 		return template;
 	}
 
+	const mapId = typeof options.mapId === "string" ? options.mapId.trim() || undefined : undefined;
+
 	try {
-		const fetchFn = options.fetchPreset ?? ((id: string) => getScreenPreset(id));
-		const result = await fetchFn(trimmed);
+		const fetchFn =
+			options.fetchPreset ??
+			((id: string, fetchOptions?: { mapId?: string }) =>
+				getScreenPreset(id, fetchOptions?.mapId ? { mapId: fetchOptions.mapId } : undefined));
+		const result = await fetchFn(trimmed, mapId ? { mapId } : undefined);
 		if (!result || typeof result !== "object") {
 			console.warn(`[Screens] Empty response for screen preset "${trimmed}"`);
 			return null;
@@ -1244,7 +1254,8 @@ export async function playScreenPreset(
 	presetId: string | null | undefined,
 	options: ScreenExperiencePlayerOptions & ResolveScreenPresetOptions & { autoDispose?: boolean } = {},
 ): Promise<ScreenExperiencePlayer | null> {
-	const experience = await resolveScreenPreset(presetId, options);
+	const mapId = options.mapId ?? options.context?.mapId ?? options.game?.activePlatformMap?.id ?? undefined;
+	const experience = await resolveScreenPreset(presetId, { ...options, mapId });
 	if (!experience) return null;
 
 	const player = new ScreenExperiencePlayer(experience, options);

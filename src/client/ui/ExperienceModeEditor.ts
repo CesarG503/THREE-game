@@ -1423,7 +1423,8 @@ export class ExperienceModeEditor {
 			const { ScreenExperiencePlayer: PlayerClass, resolveScreenPreset } = await import(
 				"../managers/screens/ScreenExperiencePlayer"
 			);
-			const experience = await resolveScreenPreset(presetId);
+			const mapId = this.game?.activePlatformMap?.id;
+			const experience = await resolveScreenPreset(presetId, { mapId });
 			if (!experience) {
 				this.game?.showToast?.("No se pudo cargar la pantalla seleccionada.", "warning");
 				return;

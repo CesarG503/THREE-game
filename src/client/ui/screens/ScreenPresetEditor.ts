@@ -47,6 +47,7 @@ import {
 	isScreenTemplateId,
 	type ScreenTemplateDefinition,
 } from "./ScreenTemplates";
+import { buildScreenTrackCatalog } from "./ScreenTrackCatalog";
 
 export interface ScreenPresetEditorOptions {
 	/** Optional preset id (`template:<name>` or saved preset id) to open directly. */
@@ -124,7 +125,7 @@ export class ScreenPresetEditor {
 	private presetsError = "";
 	private selectedGalleryId: string | null = null;
 
-	private catalog: DeathModuleCatalogEntry[] = [SCREEN_FADE_CATALOG_ENTRY];
+	private catalog: DeathModuleCatalogEntry[] = buildScreenTrackCatalog([SCREEN_FADE_CATALOG_ENTRY]);
 	private catalogLoaded = false;
 	private graphEditor: StudioGraphEditor | null = null;
 
@@ -1030,7 +1031,7 @@ export class ScreenPresetEditor {
 		try {
 			const loaded = await loadDeathModuleCatalog();
 			if (this.disposed) return;
-			this.catalog = [SCREEN_FADE_CATALOG_ENTRY, ...loaded];
+			this.catalog = buildScreenTrackCatalog([SCREEN_FADE_CATALOG_ENTRY, ...loaded]);
 			this.catalogLoaded = true;
 			if (this.activeView === "editor" && this.editorMode === "advanced") {
 				this.renderEditorPanelOnly();

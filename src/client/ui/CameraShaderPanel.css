@@ -1,0 +1,31 @@
+.camera-shaders {
+  padding: 14px;
+  background: #202529;
+  border: 1px solid #485459;
+  border-radius: 8px;
+  color: #e0e9e9;
+  display: grid;
+  gap: 12px;
+  font-size: 13px;
+}
+.camera-shaders h3 { margin: 0; color: #fff; font-size: 18px; }
+.camera-shaders .shader-actions, .camera-shaders .shader-layer {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+}
+.camera-shaders .shader-layer { border-top: 1px solid #42494d; padding: 7px 0; }
+.camera-shaders label { flex: 1 1 145px; display: flex; gap: 6px; align-items: center; }
+.camera-shaders input { accent-color: #69ddcd; }
+.camera-shaders input[type="range"] { flex: 1 1 85px; min-width: 65px; }
+.camera-shaders output { min-width: 4ch; font-variant-numeric: tabular-nums; }
+.camera-shaders button, .camera-shaders select {
+  background: #303a40; color: #f5faf9; border: 1px solid #58666c;
+  border-radius: 4px; padding: 5px 9px; cursor: pointer;
+}
+.camera-shaders button:hover:enabled { background: #415454; }
+.camera-shaders button:disabled, .camera-shaders select:disabled { opacity: .45; cursor: default; }
+
+.camera-shaders summary { cursor: pointer; color: #b5cdca; }
+.camera-shaders details[open] summary { margin-bottom: 8px; }
+.camera-shaders input:not([type]) {
+  color: #f5faf9; background: #1c2226; border: 1px solid #58666c; border-radius: 4px; padding: 6px;
+}

@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { shaderProps, isShaderProp, shaderControls } from "../fx/ShaderProps";
+import { CameraShaderPanel } from "./CameraShaderPanel";
 import { FuelZoneLogic } from './logic_items/FuelZoneLogic';
 import { normalizeFuelZone } from '../fuel/FuelZoneSettings';
 
@@ -216,6 +218,12 @@ export class ConstructionMenu {
             );
             this.libraryItems.push(item);
         });
+
+        for (const [type, preset] of Object.entries(shaderProps)) {
+            const item = new MapObjectItem(type, preset.name, type, "", preset.color, { ...preset.size });
+            item.logicProperties = { shaderStrength: 1, shaderSpeed: 1 };
+            this.libraryItems.push(item);
+        }
 
         // Add Guns to Library
         WEAPONS_CONFIG.forEach(cfg => {
@@ -661,12 +669,13 @@ export class ConstructionMenu {
         };
 
         // Create Sections
-        const sectionConstruction = createCollapsibleSection("Construcción", item => item.type !== "weapon" && item.type !== "consumable" && item.type !== "collectible" && item.type !== "motorbike");
+        const sectionConstruction = createCollapsibleSection("Construcción", item => !isShaderProp(item.type) && item.type !== "weapon" && item.type !== "consumable" && item.type !== "collectible" && item.type !== "motorbike");
         const sectionWeapons = createCollapsibleSection("Armas", item => item.type === "weapon");
         const sectionConsumables = createCollapsibleSection("Consumibles", item => item.type === "consumable");
 
         const sectionVehicles = createCollapsibleSection("Vehículos", item => item.type === "motorbike");
         this.libraryLeftCol.appendChild(sectionVehicles);
+        this.libraryLeftCol.appendChild(createCollapsibleSection("Luces y shaders", item => isShaderProp(item.type)));
         this.libraryLeftCol.appendChild(sectionConstruction);
         this.libraryLeftCol.appendChild(sectionWeapons);
         this.libraryLeftCol.appendChild(sectionConsumables);
@@ -1063,6 +1072,12 @@ export class ConstructionMenu {
         rowAerial.appendChild(checkAerial);
         rowAerial.appendChild(labelAerial);
         container.appendChild(rowAerial);
+
+        this.cameraShaderPanel = new CameraShaderPanel(cameraLayers => {
+            this.game.updateEnvironmentConfig({ cameraLayers });
+            return this.game.environmentConfig.cameraLayers;
+        });
+        container.appendChild(this.cameraShaderPanel.element);
 
         // Environment / Sky Config
         const rowSky = document.createElement("div");
@@ -3585,6 +3600,7 @@ export class ConstructionMenu {
     refreshSettings() {
         if (!this.game || !this.game.environmentConfig) return;
         const config = this.game.environmentConfig;
+        this.cameraShaderPanel?.refresh(config.cameraLayers);
         const timelineContext = this.getTimelineStateContext();
         const selectedState = timelineContext.selected;
         const selectedConfig = selectedState || config;
@@ -6888,7 +6904,12 @@ export class ConstructionMenu {
         header.style.cssText = "font-weight: bold; color: #ffaa00; border-bottom: 1px dashed #555; padding-bottom: 5px; margin-bottom: 10px; font-size: 14px; text-align: left; width: 100%;";
         this.editorLogicControlsContainer.appendChild(header);
 
-        if (type === "spawn_point") {
+        if (isShaderProp(type)) {
+            header.textContent = "Material del objeto";
+            for (const { key, label, min, max, initial } of shaderControls(type)) {
+                this.createLogicDraftInput(this.editorLogicControlsContainer, label, key, "number", initial, max, min);
+            }
+        } else if (type === "spawn_point") {
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Equipo:", "team", "number", 1);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Capacidad:", "capacity", "number", 1);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Orden:", "order", "number", 1);
@@ -7004,7 +7025,7 @@ export class ConstructionMenu {
         }
     }
 
-    createLogicDraftInput(container, labelText, key, type, defaultValue) {
+    createLogicDraftInput(container, labelText, key, type, defaultValue, max = undefined, min = 0) {
         const row = document.createElement("div");
         row.style.cssText = "display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-bottom:5px; width: 100%;";
 
@@ -7030,8 +7051,16 @@ export class ConstructionMenu {
             input.type = "number";
             input.step = "0.1";
             input.value = currentVal;
+            if (max !== undefined) {
+                input.setAttribute("aria-label", labelText);
+                input.step = "0.05";
+                input.min = String(min);
+                input.max = String(max);
+                input.onchange = () => { input.value = String(this.currentDraftItem.logicProperties[key]); };
+            }
             input.addEventListener("input", (e) => {
-                const val = parseFloat(e.target.value);
+                const parsed = parseFloat(e.target.value);
+                const val = max === undefined ? parsed : THREE.MathUtils.clamp(parsed, min, max);
                 if (!isNaN(val)) {
                     this.currentDraftItem.logicProperties[key] = val;
                 }

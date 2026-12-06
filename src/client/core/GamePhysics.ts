@@ -1,3 +1,4 @@
+import { isShaderProp } from "../fx/ShaderProps";
 import { motorbikeCollider } from "../vehicles/MotorbikePhysics";
 import { curvatureCollider, supportsCurvature } from "../utils/CurvatureUtils";
 import * as THREE from "three";
@@ -41,6 +42,8 @@ export function regenerateObjectPhysics(this: Game, objectMesh: THREE.Object3D) 
 
 	const rigidBody = this.world.createRigidBody(bodyDesc);
 	objectMesh.userData.rigidBody = rigidBody;
+
+	if (isShaderProp(objectMesh.userData.mapObjectType)) return;
 
 	let colDesc: any;
 	if (supportsCurvature(objectMesh.userData.mapObjectType) && dims.curvature?.enabled && (objectMesh as THREE.Mesh).geometry) {

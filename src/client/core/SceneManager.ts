@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { CameraShaderPipeline } from "../fx/CameraShaderPipeline";
 import { Sky } from "three/addons/objects/Sky.js";
 import { SunMoonVisual } from "./SunMoonVisual";
 import { normalizeSolarVisualTimeline, sampleSolarVisualPoints } from "../platform/solarVisualTimeline";
@@ -20,6 +21,7 @@ export class SceneManager {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   renderer: THREE.WebGLRenderer;
+  cameraShaders: CameraShaderPipeline;
   ambientLight: THREE.AmbientLight;
   dirLight: THREE.DirectionalLight;
   stars: THREE.Points | null;
@@ -66,6 +68,7 @@ export class SceneManager {
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.cameraShaders = new CameraShaderPipeline(this.renderer, this.scene, this.camera);
     this.renderer.shadowMap.enabled = true;
     if (this.container) {
       this.container.appendChild(this.renderer.domElement);
@@ -380,6 +383,7 @@ export class SceneManager {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.cameraShaders.resize(window.innerWidth, window.innerHeight);
   }
 
   setRenderDistance(distance: any) {
@@ -714,11 +718,12 @@ export class SceneManager {
       this.skyboxTransitionMesh.position.copy(this.camera.position);
     }
     this.sunMoonVisual.updateCameraPosition();
-    this.renderer.render(this.scene, this.camera);
+    this.cameraShaders.render();
   }
 
   dispose() {
     window.removeEventListener("resize", this.boundResize);
+    this.cameraShaders.dispose();
     this.sunMoonVisual.dispose();
 
     this.scene.traverse((object: any) => {

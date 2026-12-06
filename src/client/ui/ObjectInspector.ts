@@ -1,5 +1,6 @@
 // @ts-nocheck
 
+import { ShaderProp, shaderControls } from "../fx/ShaderProps";
 import { renderFuelZoneBorder } from "./logic_items/FuelZoneLogic"
 import { normalizeFuelZone } from "../fuel/FuelZoneSettings"
 
@@ -1305,6 +1306,8 @@ export class ObjectInspector {
         } else if (object.userData.mapObjectType === "road_track") {
             const trackColor = object.roadSettings?.asphaltColor || (typeof object.userData.color === "string" ? object.userData.color : "#1c1d22");
             this.colorPicker.value = trackColor.startsWith("#") ? trackColor : "#" + trackColor;
+        } else if (object instanceof ShaderProp) {
+            this.colorPicker.value = "#" + new THREE.Color(object.userData.color).getHexString();
         } else if (object.material && object.material.color) {
             this.colorPicker.value = '#' + object.material.color.getHexString()
         }
@@ -2177,7 +2180,9 @@ export class ObjectInspector {
 
         let newGeo
         // Detect type (Naively)
-        if (this.selectedObject.userData.mapObjectType === 'motorbike') {
+        if (this.selectedObject instanceof ShaderProp) {
+            this.selectedObject.resize(dims);
+        } else if (this.selectedObject.userData.mapObjectType === 'motorbike') {
             this.selectedObject.resizeMotorbike?.(dims);
         } else if (this.selectedObject.userData.mapObjectType === 'ramp') {
             newGeo = RampUtils.createGeometry(dims)
@@ -2504,6 +2509,7 @@ export class ObjectInspector {
         }
 
         this.selectedObject.userData.color = colorNum
+        if (this.selectedObject instanceof ShaderProp) this.selectedObject.setTint(colorNum);
         this.selectedObject.fuelZoneVisual?.update(0, [])
 
         if (this.selectedObject.userData.mapObjectType === "road_track") {
@@ -2795,6 +2801,7 @@ export class ObjectInspector {
         }
 
         this.selectedObject.userData.opacity = opacity
+        if (this.selectedObject instanceof ShaderProp) this.selectedObject.setOpacity(opacity);
 
         // If "Invisible" is checked, we don't apply manual opacity override in editor
         // because it uses fixed 0.3 for feedback.
@@ -2939,6 +2946,20 @@ export class ObjectInspector {
         }
 
         this.logicItemsManager.renderAll(this.logicContainer, props, updateProp)
+        if (this.selectedObject instanceof ShaderProp) {
+            for (const { key, label, min, max, initial } of shaderControls(this.selectedObject.userData.mapObjectType)) {
+                const { container, input } = this.createNumberInput(label, value => {
+                    const bounded = THREE.MathUtils.clamp(value, min, max);
+                    input.value = String(bounded);
+                    updateProp(key, bounded);
+                    this.selectedObject.setAnimation(props);
+                }, min, 0.05);
+                input.setAttribute("aria-label", label);
+                input.max = String(max);
+                input.value = String(props[key] ?? initial);
+                this.logicContainer.append(container);
+            }
+        }
     }
     openLogicPanel() {
         if (!this.selectedObject || !this.game || !this.game.constructionMenu) return

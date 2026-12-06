@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
+import { normalizeCameraLayers } from "../fx/CameraShaderSettings";
 import { LevelBuilder } from "../environment/LevelBuilder";
 import { LevelLoader } from "../environment/LevelLoader";
 import { applyMapObjectTexture, normalizeTextureSettings, applyWorldSpaceUVs } from "../utils/TextureMapping";
@@ -45,6 +46,11 @@ export async function loadLevelFromFile(this: any, url: string, position: any, s
 
 export function updateEnvironmentConfig(this: any, config: any) {
 	this.environmentConfig = Object.assign(this.environmentConfig || {}, config);
+	if (Object.hasOwn(config, "cameraLayers")) {
+		this.environmentConfig.cameraLayers = normalizeCameraLayers(config.cameraLayers);
+		this.sceneManager?.cameraShaders?.configure(this.environmentConfig.cameraLayers);
+		if (Object.keys(config).length === 1) return;
+	}
 	this.environmentConfig.invisibleWallsAdvanced = !!this.environmentConfig.invisibleWalls;
 	this.environmentConfig.ceilingsAdvanced = !!this.environmentConfig.ceilingsEnabled;
 

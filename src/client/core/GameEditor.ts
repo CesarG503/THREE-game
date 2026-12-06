@@ -112,11 +112,15 @@ export function loadMap(this: any, jsonData: any) {
 	if (jsonData.hasOwnProperty("environmentConfig")) {
 		this.updateEnvironmentConfig({
 			...jsonData.environmentConfig,
+			cameraLayers: jsonData.environmentConfig?.cameraLayers,
 			solarVisualTimeline: normalizeSolarVisualTimeline(jsonData.environmentConfig || {})
 		});
 		if (this.constructionMenu && typeof this.constructionMenu.refreshSettings === "function") {
 			this.constructionMenu.refreshSettings();
 		}
+	} else {
+		this.updateEnvironmentConfig({ cameraLayers: [] });
+		this.constructionMenu?.refreshSettings?.();
 	}
 
 	if (this.editorGroupManager) {

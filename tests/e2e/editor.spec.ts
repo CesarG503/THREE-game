@@ -16,6 +16,8 @@ window.game = new Game(router);
 </script>`);
 
 test.beforeEach(async ({ page }) => {
+  // The editor fixture does not need Vite hot reload.
+  await page.routeWebSocket(/:4178\/\?token=/, socket => socket.send(JSON.stringify({ type: 'connected' })));
   page.on('console', msg => console.log('BROWSER:', msg.text()));
   page.on('pageerror', err => console.log('PAGE ERROR:', err.message));
   await page.route('**/api/**', route => route.fulfill({ json: { assets: [], prefabs: [], maps: [] } }));
@@ -818,4 +820,90 @@ test('an off-center freehand road stays put on reload and moves with the plan co
   await editor.getByRole('button', { name: 'Listo / Guardar' }).click();
   await reload();
   expect(await pose()).toEqual(rotated);
+});
+
+test('camera shader layers and animated library objects survive map reload', async ({ page }) => {
+  const shaderErrors: string[] = [];
+  page.on('pageerror', err => shaderErrors.push(err.message));
+  page.on('console', msg => {
+    if (/shader error|VALIDATE_STATUS|INVALID_FRAMEBUFFER|GL_INVALID_OPERATION/i.test(msg.text())) shaderErrors.push(msg.text());
+  });
+  await page.keyboard.press('e');
+  const menu = page.locator('#construction-menu');
+  await menu.getByText('Config Entorno', { exact: true }).click();
+  const panel = menu.getByRole('region', { name: 'Shaders de cámara' });
+  await panel.getByRole('button', { name: 'Relieve suave' }).click();
+  await panel.getByRole('button', { name: 'Subir Resplandor (Bloom)' }).click();
+  for (const id of ['vignette', 'blur', 'glitch']) {
+    await panel.getByRole('combobox', { name: 'Efecto de cámara' }).selectOption(id);
+    await panel.getByRole('button', { name: 'Añadir efecto' }).click();
+  }
+  await panel.getByRole('slider', { name: 'Intensidad de Viñeta' }).fill('37');
+  await panel.getByRole('checkbox', { name: 'Viñeta' }).uncheck();
+  await panel.getByText('Mis mezclas', { exact: true }).click();
+  await panel.getByRole('textbox', { name: 'Nombre de la mezcla' }).fill('Prueba de cámara');
+  await panel.getByRole('button', { name: 'Guardar mezcla' }).click();
+  await panel.getByRole('button', { name: 'Sin efectos' }).click();
+  await panel.getByRole('button', { name: 'Aplicar', exact: true }).click();
+  await menu.getByText('Librería de Objetos', { exact: true }).click();
+  await menu.getByText('Piscina de cáusticas', { exact: true }).click();
+  await menu.getByRole('spinbutton', { name: 'Dispersión cromática' }).fill('0.8');
+  await menu.getByText('Material del objeto', { exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const scene = g.sceneManager.scene;
+    const items = g.constructionMenu.libraryItems.filter((item: any) => item.type.startsWith('shader_'));
+    items.forEach((template: any, i: number) => {
+      const item = template.type === 'shader_pool' ? g.constructionMenu.currentDraftItem : template;
+      const point = g.sceneManager.camera.position.clone().set((i - 2.5) * 3, 0, -4);
+      item.use({ scene, world: g.world, placementManager: { getCurrentTarget: () => point, getPlacementRotation: () => 0 } });
+    });
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    const beacon = scene.children.find((obj: any) => obj.userData.mapObjectType === 'shader_beacon');
+    g.editorExplorer.show();
+    g.editorExplorer.selectNode(beacon.userData.uuid);
+    g.editorExplorer.switchTab('properties');
+  });
+  const intensity = page.locator('#object-inspector').getByRole('spinbutton', { name: 'Intensidad del shader' });
+  await intensity.fill('2.5');
+  await intensity.press('Tab');
+  const result = await page.evaluate(() => {
+    const g = (window as any).game;
+    g.objectInspector.hide();
+    const scene = g.sceneManager.scene;
+    const camera = g.sceneManager.camera;
+    const saved = JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(saved);
+    camera.position.set(0, 6, 9);
+    camera.lookAt(0, 1, -4);
+    g.sceneManager.update();
+    const loaded = scene.children.filter((obj: any) => obj.userData.mapObjectType?.startsWith('shader_'));
+    let lights = 0, compiledMaterials = 0;
+    loaded.forEach((obj: any) => obj.traverse((child: any) => {
+      if (child.isPointLight && child.intensity > 0) lights++;
+      if (child.material?.uniforms?.uTime?.value > 0) compiledMaterials++;
+    }));
+    const beacon = loaded.find((obj: any) => obj.userData.mapObjectType === 'shader_beacon');
+    const pool = loaded.find((obj: any) => obj.userData.mapObjectType === 'shader_pool');
+    return { layers: g.environmentConfig.cameraLayers, count: loaded.length, lights, compiledMaterials, dispersion: pool.userData.logicProperties.dispersion,
+      strength: beacon.userData.logicProperties.shaderStrength, intensity: beacon.getObjectByProperty('isPointLight', true).intensity };
+  });
+  expect(result.layers.map((row: any) => row.effect)).toEqual(['bloom', 'ssao', 'vignette', 'blur', 'glitch']);
+  expect(result.layers[2]).toEqual({ effect: 'vignette', enabled: false, strength: 0.37 });
+  expect(result.count).toBe(6);
+  expect(result.dispersion).toBe(0.8);
+  expect(result.lights).toBe(2);
+  expect(result.strength).toBe(2.5);
+  expect(result.intensity).toBe(87.5);
+  expect(result.compiledMaterials).toBeGreaterThanOrEqual(7);
+  await page.keyboard.press('e');
+  await menu.getByText('Config Entorno', { exact: true }).click();
+  await expect(panel.getByRole('slider', { name: 'Intensidad de Viñeta' })).toHaveValue('37');
+  await panel.getByRole('button', { name: 'Quitar Desenfoque' }).click();
+  await expect(panel.getByRole('slider', { name: 'Intensidad de Desenfoque' })).toHaveCount(0);
+  await page.evaluate(() => (window as any).game.loadMap({ objects: [], environmentConfig: {} }));
+  await expect(panel.getByText('Sin efectos de cámara activos.')).toBeVisible();
+  expect(shaderErrors).toEqual([]);
 });

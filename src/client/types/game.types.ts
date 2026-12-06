@@ -13,6 +13,7 @@ export interface DayNightProfile {
 }
 
 export interface EnvironmentConfig {
+	cameraLayers?: import("../fx/CameraShaderSettings").CameraLayer[];
 	shapeType?: "rect" | "circle" | "custom";
 	mapSizeX?: number;
 	mapSizeZ?: number;

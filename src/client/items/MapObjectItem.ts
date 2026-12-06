@@ -15,6 +15,7 @@ import type { ItemContext } from "../types";
 import { normalizeGravityOrientation } from "../utils/GravityOrientation";
 import { MapAssetManager } from "../map/MapAssetManager";
 import { NeonImpulseVisual, updateImpulsePadVisuals } from "../fx/NeonImpulseVisual";
+import { isShaderProp, shaderProps, ShaderProp } from "../fx/ShaderProps";
 import { RoadTrackObject } from "../roads/RoadTrackObject";
 
 type MapObjectScale = {
@@ -130,7 +131,19 @@ export class MapObjectItem extends Item {
     ctx.strokeStyle = "white";
     ctx.lineWidth = 2;
 
-    if (this.type === "ramp") {
+    if (isShaderProp(this.type)) {
+      const ink = ctx.fillStyle;
+      const halo = ctx.createRadialGradient(32, 32, 3, 32, 32, 31);
+      halo.addColorStop(0, ink);
+      halo.addColorStop(1, "#182029");
+      ctx.fillStyle = halo;
+      ctx.fillRect(2, 2, 60, 60);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "36px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(shaderProps[this.type].icon, 32, 32);
+    } else if (this.type === "ramp") {
       ctx.beginPath();
       ctx.moveTo(8, 56);
       ctx.lineTo(56, 56);
@@ -677,7 +690,10 @@ export class MapObjectItem extends Item {
     let object3D: any;
     const collidersDesc: any[] = [];
 
-    if (this.type === "motorbike") {
+    if (isShaderProp(this.type)) {
+      this.logicProperties ??= { shaderStrength: 1, shaderSpeed: 1 };
+      object3D = new ShaderProp(this.type, this.color, this.scale, this.logicProperties, this.opacity);
+    } else if (this.type === "motorbike") {
       this.logicProperties = normalizeMotorbikeSettings(this.logicProperties);
       object3D = createMotorbikeModel(this.scale);
       collidersDesc.push(motorbikeCollider(this.scale));

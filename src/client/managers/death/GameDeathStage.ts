@@ -83,6 +83,7 @@ export class GameDeathStage implements DeathStage {
 	readonly fx: DeathStageFx;
 	readonly overlay?: DeathOverlayPass;
 	private readonly temps = new Set<THREE.Object3D>();
+	private readonly visualRay = new THREE.Raycaster();
 	private readonly frameFns = new Set<(dt: number) => void>();
 	private removeUpdater: (() => void) | null = null;
 	private removeOverlay: (() => void) | null = null;
@@ -132,9 +133,32 @@ export class GameDeathStage implements DeathStage {
 	clipCamera(from: THREE.Vector3, to: THREE.Vector3): number {
 		const dir = to.clone().sub(from);
 		const full = dir.length();
-		if (!this.raycast || full < 1e-4) return full;
-		const hit = this.raycast(from, dir.divideScalar(full), full);
-		return hit === null ? full : Math.min(full, Math.max(0, hit));
+		if (full < 1e-4) return full;
+		dir.divideScalar(full);
+		let free = full;
+		if (this.raycast) {
+			const hit = this.raycast(from, dir, full);
+			if (hit !== null) free = Math.min(free, Math.max(0, hit));
+		}
+		const visual = this.visualClearance(from, dir, free);
+		if (visual !== null) free = Math.min(free, visual);
+		return free;
+	}
+
+	/** Distance to the first visible map mesh (decor without colliders) along `dir`, or null. */
+	visualClearance(from: THREE.Vector3, dir: THREE.Vector3, max: number): number | null {
+		const targets: THREE.Object3D[] = [];
+		for (const child of this.root.children) {
+			if (child.visible && child.userData?.isMapObject && !this.temps.has(child)) targets.push(child);
+		}
+		if (targets.length === 0) return null;
+		this.visualRay.set(from, dir);
+		this.visualRay.far = max;
+		const hits = this.visualRay.intersectObjects(targets, true);
+		for (const h of hits) {
+			if ((h.object as THREE.Mesh).isMesh && h.object.visible) return Math.max(0, h.distance);
+		}
+		return null;
 	}
 
 	spawnTemp(obj: THREE.Object3D): () => void {

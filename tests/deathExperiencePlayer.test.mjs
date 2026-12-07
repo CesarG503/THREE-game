@@ -200,3 +200,20 @@ test("game stage camera collision: stops in front of walls, free when nothing is
 	assert.equal(stage.clipCamera(from, new THREE.Vector3(-4, 1, 0)), 4, "open space");
 	stage.dispose();
 });
+
+test("GameDeathStage.clipCamera se detiene ante un objeto visual del mapa sin colisión", () => {
+	const scene = new THREE.Scene();
+	const camera = new THREE.PerspectiveCamera();
+	const wall = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 0.2), new THREE.MeshBasicMaterial());
+	wall.position.set(0, 1, 2);
+	wall.userData.isMapObject = true;
+	scene.add(wall);
+	wall.updateMatrixWorld(true);
+	const stage = new GameDeathStage({ scene, camera, anchor: new THREE.Vector3(0, 0, 0) });
+	const from = new THREE.Vector3(0, 1, 0);
+	const free = stage.clipCamera(from, new THREE.Vector3(0, 1, 5));
+	assert.ok(free > 1.7 && free < 2, `esperaba ~1.9, obtuve ${free}`);
+	const clear = stage.clipCamera(from, new THREE.Vector3(0, 1, -5));
+	assert.equal(clear, 5);
+	stage.dispose();
+});

@@ -48,6 +48,7 @@ import { getAssetFileUrl, getScreenPreset, type PlatformScreenPreset } from "../
 import { createScreenTemplate, isScreenTemplateId } from "../../ui/screens/ScreenTemplates";
 import { sanitizeColor, sanitizeText } from "../../utils/sanitize";
 import { releaseGameHud, suppressGameHud } from "../../ui/hudSuppression";
+import { ensureViperTheme } from "../../ui/viperTheme";
 
 export type ScreenPlaybackRole = "loading" | "transition_in" | "transition_out";
 
@@ -923,6 +924,8 @@ export class ScreenExperiencePlayer {
 			color: #f1f5f9;
 			font-family: 'Rajdhani', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 		`;
+		ensureViperTheme();
+		overlay.style.setProperty("--viper-accent", accent);
 
 		// Background media (image / video by asset id)
 		if (assets.backgroundImageAssetId) {
@@ -997,7 +1000,7 @@ export class ScreenExperiencePlayer {
 
 			if (assets.logoAssetId) {
 				const logo = document.createElement("img");
-				logo.className = "viper-screen-logo";
+				logo.className = "viper-screen-logo viper-logo";
 				logo.alt = titleText || "Logo";
 				logo.src = this.resolveAssetUrl(assets.logoAssetId);
 				logo.style.cssText = "max-height:72px;max-width:240px;object-fit:contain;pointer-events:none;";
@@ -1009,7 +1012,7 @@ export class ScreenExperiencePlayer {
 
 			if (titleText) {
 				const titleEl = document.createElement("h1");
-				titleEl.className = "viper-screen-title";
+				titleEl.className = "viper-screen-title viper-title";
 				titleEl.textContent = titleText;
 				titleEl.style.cssText = `
 					margin: 0;
@@ -1022,6 +1025,7 @@ export class ScreenExperiencePlayer {
 					white-space: nowrap;
 					max-width: 100%;
 					overflow: hidden;
+					font-family: var(--viper-font-display);
 				`;
 				content.appendChild(titleEl);
 				requestAnimationFrame(() => {
@@ -1035,7 +1039,7 @@ export class ScreenExperiencePlayer {
 
 			if (subtitleText) {
 				const subEl = document.createElement("p");
-				subEl.className = "viper-screen-subtitle";
+				subEl.className = "viper-screen-subtitle viper-subtitle";
 				subEl.textContent = subtitleText;
 				subEl.style.cssText = `
 					margin: 0;

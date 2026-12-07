@@ -29,6 +29,7 @@ import {
 } from "./deathScreen/DeathHudRuntime";
 import type { DeathScreenElement, DeathScreenKeyframe } from "../types/experienceMode.types";
 import { resetGameHud, suppressGameHud } from "./hudSuppression";
+import { ensureViperTheme } from "./viperTheme";
 
 /** Hand-made keyframes of an element (top-level or inside its animation). */
 function elementKeyframes(elem: DeathScreenElement): DeathScreenKeyframe[] {
@@ -568,6 +569,15 @@ export class DeathScreen {
 		this.countdownElements = [];
 		this.liveWidgets = [];
 		this.currentButtons = [];
+		ensureViperTheme();
+		if (typeof this.visualContainer.style.setProperty === "function") this.visualContainer.style.setProperty("--viper-accent", config.accentColor || "#ff3b47");
+		// Cinematic grade over the game view: desaturate a bit, add contrast and a vignette (CSS only).
+		const grade = document.createElement("div");
+		grade.className = "viper-death-grade";
+		grade.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:0;opacity:0;transition:opacity 250ms cubic-bezier(0.22,1,0.36,1);backdrop-filter:saturate(0.72) contrast(1.06);-webkit-backdrop-filter:saturate(0.72) contrast(1.06);background:radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,0.55) 100%);";
+		this.visualContainer.appendChild(grade);
+		if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => { grade.style.opacity = "1"; });
+		else grade.style.opacity = "1";
 
 		const willRespawn = state.willRespawn;
 		const remainingLives = state.remainingRespawns;
@@ -635,6 +645,9 @@ export class DeathScreen {
 				: (elem.type === "title" ? "h1" : (elem.type === "subtitle" || elem.type === "text" ? "p" : "div"));
 			const el = document.createElement(tagName);
 			el.className = `viper-death-element viper-death-${elem.type}`;
+			if (elem.type === "title") el.className += " viper-title";
+			else if (elem.type === "subtitle") el.className += " viper-subtitle";
+			else if (elem.type === "action_button") el.className += elem.isPrimary ? " viper-btn viper-btn--primary" : " viper-btn viper-btn--ghost";
 			el.dataset.elementId = elem.id;
 
 			// Positioning & Anchors
@@ -829,7 +842,7 @@ export class DeathScreen {
 		if (rows.length === 0) return;
 
 		const panel = document.createElement("section");
-		panel.className = "viper-death-rewards";
+		panel.className = "viper-death-rewards viper-stats-card";
 		panel.setAttribute("aria-label", rewards.title || "Recompensas");
 		panel.style.cssText = `position:absolute;left:50%;bottom:7%;transform:translateX(-50%);z-index:20;max-width:min(760px,92vw);width:max-content;padding:14px 18px;border-radius:14px;border:1px solid ${rewards.accentColor || config.accentColor};background:${rewards.backgroundColor || "rgba(8,13,22,.88)"};color:#fff;box-sizing:border-box;backdrop-filter:blur(10px);font-family:inherit;`;
 		const heading = document.createElement("strong"); heading.textContent = evaluateDynamicTokens(rewards.title || "Recompensas", state); heading.style.cssText = `display:block;color:${rewards.accentColor || config.accentColor};font-size:14px;margin-bottom:3px;`;

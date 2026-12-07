@@ -324,7 +324,7 @@ function createKit(templateId: DeathScreenTemplateId, accent: string): RecipeKit
 /** Shared look for the simple recipes: one place for fonts and button styling. */
 function buttonStyle(accent: string, primary: boolean, extra: DeathScreenElement["style"] = {}): DeathScreenElement["style"] {
 	return {
-		fontFamily: "'Rajdhani', sans-serif",
+		fontFamily: "var(--viper-font-display)",
 		fontSize: primary ? 14 : 12,
 		fontWeight: 800,
 		color: primary ? "#06101c" : "#eef6ff",
@@ -352,12 +352,12 @@ function worldBackdrop(overlayColor: string, overlayOpacity: number, extra: Deat
 type Recipe = (k: RecipeKit, def: DeathScreenTemplateDefinition) => RecipeOutput;
 
 const quiet = (extra: DeathScreenElement["style"] = {}): DeathScreenElement["style"] => ({
-	fontFamily: "'Rajdhani', sans-serif", fontSize: 12, fontWeight: 700,
+	fontFamily: "var(--viper-font-display)", fontSize: 12, fontWeight: 700,
 	color: "rgba(224,238,250,.8)", textAlign: "left", letterSpacing: 1.3, textShadow: "0 1px 4px rgba(0,0,0,.85)", ...extra,
 });
 
 const bigTitle = (accent: string, extra: DeathScreenElement["style"] = {}): DeathScreenElement["style"] => ({
-	fontFamily: "'Rajdhani', sans-serif", fontSize: 44, fontWeight: 950, color: "#f5fbff",
+	fontFamily: "var(--viper-font-display)", fontSize: 44, fontWeight: 950, color: "#f5fbff",
 	textAlign: "left", textTransform: "uppercase", letterSpacing: 3.6,
 	textShadow: `0 2px 10px rgba(0,0,0,.7), 0 0 14px ${accent}88, 0 0 48px ${accent}33`, ...extra,
 });
@@ -371,14 +371,14 @@ function showcase(k: RecipeKit, variant: "overdrive" | "blackout" | "holo"): Pic
 	const badgeStyle: DeathScreenElement["style"] = {
 		backgroundColor: isBlackout ? "rgba(5, 17, 15, .82)" : "rgba(7, 15, 28, .72)",
 		borderColor: `${accent}88`, borderWidth: 1, borderStyle: "solid", borderRadius: 999,
-		fontFamily: "'Rajdhani', sans-serif", fontSize: 11, fontWeight: 800, color: accent,
+		fontFamily: "var(--viper-font-display)", fontSize: 11, fontWeight: 800, color: accent,
 		textAlign: "center", letterSpacing: 2.6, padding: "7px 14px", backdropBlur: 12, boxShadow: `0 0 24px ${accent}22`,
 	};
 	const glassPanel: DeathScreenElement["style"] = {
 		backgroundColor: isBlackout ? "rgba(4, 16, 15, .76)" : "rgba(9, 18, 34, .56)",
 		borderColor: `${accent}55`, borderWidth: 1, borderStyle: "solid", borderRadius: 10, backdropBlur: 14,
 		boxShadow: `0 14px 45px rgba(0,0,0,.28), 0 0 28px ${accent}12`,
-		fontFamily: "'Rajdhani', sans-serif", fontSize: 13, fontWeight: 650, color: "rgba(235,245,255,.88)",
+		fontFamily: "var(--viper-font-display)", fontSize: 13, fontWeight: 650, color: "rgba(235,245,255,.88)",
 		textAlign: "center", letterSpacing: 1, padding: 12,
 	};
 	const btn = buttonStyle(accent, true, { fontSize: 15, fontWeight: 900, color: isBlackout ? "#07100e" : "#06101c", borderRadius: 6, padding: "12px 16px", boxShadow: `0 0 32px ${accent}44` });
@@ -414,26 +414,26 @@ function showcase(k: RecipeKit, variant: "overdrive" | "blackout" | "holo"): Pic
 		make("terminal-frame", "Marco terminal", "shape", 50, 50, 94, 90, "", { backgroundColor: "rgba(2,9,9,.28)", borderColor: `${accent}66`, borderWidth: 1, borderStyle: "solid", borderRadius: 0, boxShadow: `inset 0 0 80px rgba(0,0,0,.65), 0 0 28px ${accent}12` }, { type: "fade", duration: 350, delay: 0 }),
 		make("scanlines", "Scanlines tácticas", "effect_overlay", 50, 50, 100, 100, "scanlines", { opacity: 0.13 }, { type: "fade", duration: 300, delay: 0 }),
 		make("rail", "Canal de alerta", "shape", 6, 50, .6, 79, "", { backgroundColor: accent, boxShadow: `0 0 18px ${accent}`, opacity: .75 }, { type: "fade", duration: 400, delay: 50 }),
-		make("terminal-id", "Identificador de terminal", "text", 11, 10, 45, 4, "BLACKBOX / {victim_name} / EN VIVO", { ...quietText, color: accent, fontFamily: "'Courier New', monospace", fontSize: 11, letterSpacing: 2 }, { type: "fade", duration: 350, delay: 50 }, { anchor: "center-left" }),
-		make("signal", "Estado de señal", "badge", 88, 10, 19, 5, "SEÑAL PERDIDA", { ...badgeStyle, borderRadius: 0, fontFamily: "'Courier New', monospace", fontSize: 10, letterSpacing: 1.4, color: secondary, borderColor: `${secondary}88` }, { type: "fade", duration: 350, delay: 100 }),
-		make("title", "Estado del operador", "title", 8, 29, 40, 20, "KIA", { ...titleStyle, fontFamily: "'Courier New', monospace", fontSize: 88, color: accent, textAlign: "left", letterSpacing: -5, textShadow: `0 0 12px ${accent}88` }, { type: "slide_left", duration: 480, delay: 120 }, { anchor: "center-left" }),
-		make("subtitle", "Código de estado", "subtitle", 10, 42, 42, 5, "OPERADOR CAÍDO  //  RECUPERACIÓN EN CURSO", { ...quietText, fontFamily: "'Courier New', monospace", color: secondary, fontSize: 10, letterSpacing: 1.3 }, { type: "fade", duration: 400, delay: 180 }, { anchor: "center-left" }),
-		make("incident", "Causa", "text", 10, 52, 40, 4, "CAUSA: {cause}", { ...quietText, fontFamily: "'Courier New', monospace", fontSize: 9, color: "rgba(215,230,221,.58)" }, { type: "fade", duration: 350, delay: 250 }, { anchor: "center-left" }),
+		make("terminal-id", "Identificador de terminal", "text", 11, 10, 45, 4, "BLACKBOX / {victim_name} / EN VIVO", { ...quietText, color: accent, fontFamily: "var(--viper-font-mono)", fontSize: 11, letterSpacing: 2 }, { type: "fade", duration: 350, delay: 50 }, { anchor: "center-left" }),
+		make("signal", "Estado de señal", "badge", 88, 10, 19, 5, "SEÑAL PERDIDA", { ...badgeStyle, borderRadius: 0, fontFamily: "var(--viper-font-mono)", fontSize: 10, letterSpacing: 1.4, color: secondary, borderColor: `${secondary}88` }, { type: "fade", duration: 350, delay: 100 }),
+		make("title", "Estado del operador", "title", 8, 29, 40, 20, "KIA", { ...titleStyle, fontFamily: "var(--viper-font-mono)", fontSize: 88, color: accent, textAlign: "left", letterSpacing: -5, textShadow: `0 0 12px ${accent}88` }, { type: "slide_left", duration: 480, delay: 120 }, { anchor: "center-left" }),
+		make("subtitle", "Código de estado", "subtitle", 10, 42, 42, 5, "OPERADOR CAÍDO  //  RECUPERACIÓN EN CURSO", { ...quietText, fontFamily: "var(--viper-font-mono)", color: secondary, fontSize: 10, letterSpacing: 1.3 }, { type: "fade", duration: 400, delay: 180 }, { anchor: "center-left" }),
+		make("incident", "Causa", "text", 10, 52, 40, 4, "CAUSA: {cause}", { ...quietText, fontFamily: "var(--viper-font-mono)", fontSize: 9, color: "rgba(215,230,221,.58)" }, { type: "fade", duration: 350, delay: 250 }, { anchor: "center-left" }),
 		make("threat-panel", "Panel de amenaza", "shape", 69, 33, 39, 25, "", { backgroundColor: "rgba(8,24,20,.62)", borderColor: `${accent}55`, borderWidth: 1, borderStyle: "solid", borderRadius: 0, boxShadow: `inset 4px 0 ${accent}55` }, { type: "fade", duration: 350, delay: 120 }),
-		make("threat-label", "Etiqueta de amenaza", "text", 72, 25, 27, 4, "ORIGEN DE LA AMENAZA", { ...quietText, fontFamily: "'Courier New', monospace", color: accent, fontSize: 10, letterSpacing: 2 }, { type: "fade", duration: 300, delay: 180 }, { anchor: "center-left" }),
-		make("kill-report", "Registro del atacante", "killer_info", 71, 35, 35, 7, "{killer_name}", { ...quietText, fontFamily: "'Courier New', monospace", color: "#eafff5", fontSize: 17, fontWeight: 800 }, { type: "slide_up", duration: 420, delay: 260 }, { fallbackContent: "HOSTIL DESCONOCIDO", anchor: "center-left" }),
-		make("weapon", "Arma del atacante", "text", 72, 43, 32, 5, "ARMA  /  {killer_weapon}", { ...quietText, fontFamily: "'Courier New', monospace", color: secondary, fontSize: 10 }, { type: "fade", duration: 350, delay: 320 }, { anchor: "center-left" }),
+		make("threat-label", "Etiqueta de amenaza", "text", 72, 25, 27, 4, "ORIGEN DE LA AMENAZA", { ...quietText, fontFamily: "var(--viper-font-mono)", color: accent, fontSize: 10, letterSpacing: 2 }, { type: "fade", duration: 300, delay: 180 }, { anchor: "center-left" }),
+		make("kill-report", "Registro del atacante", "killer_info", 71, 35, 35, 7, "{killer_name}", { ...quietText, fontFamily: "var(--viper-font-mono)", color: "#eafff5", fontSize: 17, fontWeight: 800 }, { type: "slide_up", duration: 420, delay: 260 }, { fallbackContent: "HOSTIL DESCONOCIDO", anchor: "center-left" }),
+		make("weapon", "Arma del atacante", "text", 72, 43, 32, 5, "ARMA  /  {killer_weapon}", { ...quietText, fontFamily: "var(--viper-font-mono)", color: secondary, fontSize: 10 }, { type: "fade", duration: 350, delay: 320 }, { anchor: "center-left" }),
 		make("time-card", "Tiempo de supervivencia", "shape", 20, 66, 24, 14, "", { backgroundColor: "rgba(4,18,15,.72)", borderColor: `${accent}44`, borderWidth: 1, borderStyle: "solid", borderRadius: 0 }, { type: "fade", duration: 300, delay: 300 }),
-		make("time-label", "Etiqueta tiempo", "text", 20, 62, 20, 3, "TIEMPO VIVO", { ...quietText, fontFamily: "'Courier New', monospace", color: accent, fontSize: 9, textAlign: "center", letterSpacing: 2 }, { type: "fade", duration: 300, delay: 350 }),
-		make("time", "Tiempo", "stats", 20, 69, 20, 7, "{time_alive}", { ...titleStyle, fontFamily: "'Courier New', monospace", color: "#eafff5", textAlign: "center", fontSize: 22, letterSpacing: 0 }, { type: "pop", duration: 420, delay: 380 }),
+		make("time-label", "Etiqueta tiempo", "text", 20, 62, 20, 3, "TIEMPO VIVO", { ...quietText, fontFamily: "var(--viper-font-mono)", color: accent, fontSize: 9, textAlign: "center", letterSpacing: 2 }, { type: "fade", duration: 300, delay: 350 }),
+		make("time", "Tiempo", "stats", 20, 69, 20, 7, "{time_alive}", { ...titleStyle, fontFamily: "var(--viper-font-mono)", color: "#eafff5", textAlign: "center", fontSize: 22, letterSpacing: 0 }, { type: "pop", duration: 420, delay: 380 }),
 		make("distance-card", "Distancia de combate", "shape", 50, 66, 24, 14, "", { backgroundColor: "rgba(4,18,15,.72)", borderColor: `${secondary}44`, borderWidth: 1, borderStyle: "solid", borderRadius: 0 }, { type: "fade", duration: 300, delay: 360 }),
-		make("distance-label", "Etiqueta distancia", "text", 50, 62, 20, 3, "DISTANCIA", { ...quietText, fontFamily: "'Courier New', monospace", color: secondary, fontSize: 9, textAlign: "center", letterSpacing: 2 }, { type: "fade", duration: 300, delay: 410 }),
-		make("distance", "Distancia", "stats", 50, 69, 20, 7, "{distance}", { ...titleStyle, fontFamily: "'Courier New', monospace", color: "#eafff5", textAlign: "center", fontSize: 22, letterSpacing: 0 }, { type: "pop", duration: 420, delay: 440 }),
+		make("distance-label", "Etiqueta distancia", "text", 50, 62, 20, 3, "DISTANCIA", { ...quietText, fontFamily: "var(--viper-font-mono)", color: secondary, fontSize: 9, textAlign: "center", letterSpacing: 2 }, { type: "fade", duration: 300, delay: 410 }),
+		make("distance", "Distancia", "stats", 50, 69, 20, 7, "{distance}", { ...titleStyle, fontFamily: "var(--viper-font-mono)", color: "#eafff5", textAlign: "center", fontSize: 22, letterSpacing: 0 }, { type: "pop", duration: 420, delay: 440 }),
 		make("hit-card", "Precisión del impacto", "shape", 80, 66, 24, 14, "", { backgroundColor: "rgba(4,18,15,.72)", borderColor: `${accent}44`, borderWidth: 1, borderStyle: "solid", borderRadius: 0 }, { type: "fade", duration: 300, delay: 420 }),
-		make("hit-label", "Etiqueta de impacto", "text", 80, 62, 20, 3, "A LA CABEZA", { ...quietText, fontFamily: "'Courier New', monospace", color: accent, fontSize: 9, textAlign: "center", letterSpacing: 2 }, { type: "fade", duration: 300, delay: 470 }),
-		make("hit", "Impacto crítico", "stats", 80, 69, 20, 7, "{headshot}", { ...titleStyle, fontFamily: "'Courier New', monospace", color: "#eafff5", textAlign: "center", fontSize: 18, letterSpacing: 0 }, { type: "pop", duration: 420, delay: 500 }),
-		make("lives", "Reservas restantes", "remaining_lives", 20, 83, 25, 5, "RESERVA  //  {remaining_lives}", { ...quietText, fontFamily: "'Courier New', monospace", color: secondary, fontSize: 10 }, { type: "fade", duration: 360, delay: 540 }, { anchor: "center-left" }),
-		make("countdown", "Reingreso en", "respawn_countdown", 62, 83, 26, 6, "RECONEXIÓN EN {countdown}", { ...quietText, fontFamily: "'Courier New', monospace", color: accent, textAlign: "right", fontSize: 12, letterSpacing: 1.5 }, { type: "pop", duration: 420, delay: 580 }, { conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] }, anchor: "center-right" }),
+		make("hit-label", "Etiqueta de impacto", "text", 80, 62, 20, 3, "A LA CABEZA", { ...quietText, fontFamily: "var(--viper-font-mono)", color: accent, fontSize: 9, textAlign: "center", letterSpacing: 2 }, { type: "fade", duration: 300, delay: 470 }),
+		make("hit", "Impacto crítico", "stats", 80, 69, 20, 7, "{headshot}", { ...titleStyle, fontFamily: "var(--viper-font-mono)", color: "#eafff5", textAlign: "center", fontSize: 18, letterSpacing: 0 }, { type: "pop", duration: 420, delay: 500 }),
+		make("lives", "Reservas restantes", "remaining_lives", 20, 83, 25, 5, "RESERVA  //  {remaining_lives}", { ...quietText, fontFamily: "var(--viper-font-mono)", color: secondary, fontSize: 10 }, { type: "fade", duration: 360, delay: 540 }, { anchor: "center-left" }),
+		make("countdown", "Reingreso en", "respawn_countdown", 62, 83, 26, 6, "RECONEXIÓN EN {countdown}", { ...quietText, fontFamily: "var(--viper-font-mono)", color: accent, textAlign: "right", fontSize: 12, letterSpacing: 1.5 }, { type: "pop", duration: 420, delay: 580 }, { conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] }, anchor: "center-right" }),
 		make("progress", "Progreso de reconexión", "progress_bar", 50, 89, 76, 1.4, "", { backgroundColor: "rgba(85,240,187,.08)", borderColor: `${accent}66`, borderWidth: 1, borderStyle: "solid", borderRadius: 0, color: accent, boxShadow: `0 0 14px ${accent}44` }, { type: "scale_up", duration: 700, delay: 650 }),
 		respawn("REINTENTAR CONEXIÓN", 85, 95, 24), spectate,
 	] : [
@@ -547,7 +547,7 @@ function classic(k: RecipeKit, opts: {
 	overlays?: DeathScreenElement[];
 }): DeathScreenElement[] {
 	const { make, accent } = k;
-	const font = "'Rajdhani', sans-serif";
+	const font = "var(--viper-font-display)";
 	const elements = [
 		make("eyebrow", "Estado de la partida", "badge", 50, 30, 26, 4, opts.eyebrow, {
 			backgroundColor: "rgba(7, 10, 16, 0.58)", borderColor: `${accent}66`, borderWidth: 1, borderStyle: "solid", borderRadius: 3,
@@ -696,8 +696,8 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			elements: withLight([
 				k.overlay("light_streaks", 0.9, 200), k.overlay("flash", 0.7),
 				make("title", "Título principal", "title", 50, 14, 60, 9, "HAS CAÍDO", bigTitle(accent, { textAlign: "center", fontSize: 38 }), { type: "pop", duration: 520, delay: 80, easing: "easeOutBack" }),
-				make("killer-card", "Tarjeta del rival", "killer_card", 50, 30, 34, 12, "", { backgroundColor: "rgba(20,12,36,.82)", borderColor: `${accent}88`, borderWidth: 1, borderStyle: "solid", borderRadius: 10, color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 15, fontWeight: 800 }, { type: "slide_down", duration: 500, delay: 200 }),
-				make("timer", "Temporizador radial", "radial_timer", 88, 20, 10, 15, "{countdown}", { color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 26, fontWeight: 900 }, { type: "scale_up", duration: 500, delay: 360 }, { conditions: { states: ["respawn", "last_life"] } }),
+				make("killer-card", "Tarjeta del rival", "killer_card", 50, 30, 34, 12, "", { backgroundColor: "rgba(20,12,36,.82)", borderColor: `${accent}88`, borderWidth: 1, borderStyle: "solid", borderRadius: 10, color: "#fff", fontFamily: "var(--viper-font-display)", fontSize: 15, fontWeight: 800 }, { type: "slide_down", duration: 500, delay: 200 }),
+				make("timer", "Temporizador radial", "radial_timer", 88, 20, 10, 15, "{countdown}", { color: "#fff", fontFamily: "var(--viper-font-display)", fontSize: 26, fontWeight: 900 }, { type: "scale_up", duration: 500, delay: 360 }, { conditions: { states: ["respawn", "last_life"] } }),
 				make("xp", "Experiencia ganada", "stats", 22, 64, 20, 6, "XP +{xp_gained}", quiet({ textAlign: "center", color: accent, fontSize: 16 }), { type: "fade", duration: 400, delay: 420 }),
 				make("damage", "Daño causado", "stats", 78, 64, 20, 6, "DAÑO {damage_dealt}", quiet({ textAlign: "center", color: "#fff", fontSize: 16 }), { type: "fade", duration: 400, delay: 460 }),
 				make("action-respawn", "Botón principal", "action_button", 38, 86, 22, 7, "REAPARECER", buttonStyle(accent, true, { borderRadius: 999 }), { type: "slide_up", duration: 430, delay: 500 }, { action: "respawn", isPrimary: true }),
@@ -731,7 +731,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			stats: ["placement", "killCount", "damageDealt"],
 			elements: withLight([
 				k.overlay("grid", 0.45, 200),
-				make("placement", "Puesto final", "placement", 14, 18, 18, 16, "PUESTO FINAL", { color: accent, fontFamily: "'Rajdhani', sans-serif", fontSize: 26, fontWeight: 900 }, { type: "pop", duration: 520, delay: 200 }, { anchor: "top-left" }),
+				make("placement", "Puesto final", "placement", 14, 18, 18, 16, "PUESTO FINAL", { color: accent, fontFamily: "var(--viper-font-display)", fontSize: 26, fontWeight: 900 }, { type: "pop", duration: 520, delay: 200 }, { anchor: "top-left" }),
 				make("title", "Título principal", "title", 50, 12, 50, 7, "FUERA DE LA PARTIDA", bigTitle(accent, { textAlign: "center", fontSize: 30, letterSpacing: 5 }), { type: "fade", duration: 500, delay: 80 }),
 				make("killer", "Eliminado por", "killer_info", 50, 20, 50, 5, "ELIMINADO POR {killer_name} · {killer_weapon}", quiet({ textAlign: "center", fontSize: 14, color: "#f4f7fb", textShadow: "0 1px 3px rgba(0,0,0,.95), 0 0 14px rgba(0,0,0,.75)" }), { type: "fade", duration: 500, delay: 260 }, { fallbackContent: "{cause}" }),
 				make("kills", "Eliminaciones", "stats", 86, 14, 20, 5, "BAJAS {kill_count}", quiet({ textAlign: "right", fontSize: 14, color: "#fff" }), { type: "fade", duration: 400, delay: 320 }, { anchor: "top-right" }),
@@ -795,7 +795,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			titleLight: { type: "flicker", speed: 0.9, intensity: 1.2 },
 			overlays: [k.overlay("light_streaks", 1, 100), k.overlay("grid", 0.6, 150)],
 			extras: [
-				k.make("timer", "Temporizador radial", "radial_timer", 50, 70, 10, 15, "", { color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 22, fontWeight: 900 }, { type: "pop", duration: 460, delay: 380 }, { conditions: { states: ["respawn", "last_life"] }, ambient: { type: "halo", speed: 1.2 } }),
+				k.make("timer", "Temporizador radial", "radial_timer", 50, 70, 10, 15, "", { color: "#fff", fontFamily: "var(--viper-font-display)", fontSize: 22, fontWeight: 900 }, { type: "pop", duration: 460, delay: 380 }, { conditions: { states: ["respawn", "last_life"] }, ambient: { type: "halo", speed: 1.2 } }),
 			],
 		}),
 		phases: [
@@ -823,7 +823,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			titleLight: { type: "glow_pulse", speed: 1.2, intensity: 0.5 },
 			overlays: [k.overlay("flash", 0.5)],
 			extras: [
-				k.make("killfeed", "Registro de eliminación", "killfeed", 84, 12, 28, 5, "", { fontFamily: "'Rajdhani', sans-serif", fontSize: 13, fontWeight: 700, color: "#fff", backgroundColor: "rgba(8,13,18,.68)", borderRadius: 3, padding: 8 }, { type: "slide_left", duration: 300, delay: 60 }, { anchor: "top-right", ambient: { type: "light_sweep", speed: 0.6, intensity: 0.6 } }),
+				k.make("killfeed", "Registro de eliminación", "killfeed", 84, 12, 28, 5, "", { fontFamily: "var(--viper-font-display)", fontSize: 13, fontWeight: 700, color: "#fff", backgroundColor: "rgba(8,13,18,.68)", borderRadius: 3, padding: 8 }, { type: "slide_left", duration: 300, delay: 60 }, { anchor: "top-right", ambient: { type: "light_sweep", speed: 0.6, intensity: 0.6 } }),
 				k.make("killer", "Atacante", "killer_info", 50, 66, 40, 5, "{killer_weapon}", quiet({ textAlign: "center", fontSize: 12 }), { type: "fade", duration: 260, delay: 200 }, { fallbackContent: "" }),
 			],
 		}),
@@ -947,7 +947,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 				k.overlay("light_streaks", 0.8, 2400),
 				make("title", "Título principal", "title", 50, 12, 70, 9, "FUERA DE PISTA", bigTitle(accent, { textAlign: "center", fontSize: 42, letterSpacing: 5 }), { type: "slide_left", duration: 520, delay: 2500, easing: "easeOutBack" }),
 				make("killer", "Quién te sacó", "killer_info", 50, 20, 60, 5, "{killer_name} TE SACÓ DE PISTA", quiet({ textAlign: "center", fontSize: 14, color: "#ffe9e9" }), { type: "fade", duration: 420, delay: 2700 }, { fallbackContent: "{cause}" }),
-				make("placement", "Posición final", "placement", 13, 18, 18, 16, "POSICIÓN FINAL", { color: gold, fontFamily: "'Rajdhani', sans-serif", fontSize: 26, fontWeight: 900 }, { type: "pop", duration: 520, delay: 2800 }, { anchor: "top-left" }),
+				make("placement", "Posición final", "placement", 13, 18, 18, 16, "POSICIÓN FINAL", { color: gold, fontFamily: "var(--viper-font-display)", fontSize: 26, fontWeight: 900 }, { type: "pop", duration: 520, delay: 2800 }, { anchor: "top-left" }),
 				make("score", "Puntos", "stats", 87, 14, 20, 5, "PUNTOS {score}", quiet({ textAlign: "right", fontSize: 16, color: "#fff" }), { type: "fade", duration: 400, delay: 2900 }, { anchor: "top-right" }),
 				make("progress", "Vuelta a pista", "progress_bar", 50, 79, 34, 1.2, "", { backgroundColor: "rgba(255,59,59,.12)", borderColor: `${accent}77`, borderWidth: 1, borderStyle: "solid", borderRadius: 999, color: accent }, { type: "scale_up", duration: 500, delay: 3000 }),
 				make("action-respawn", "Botón principal", "action_button", 40, 88, 22, 7, "VOLVER A PISTA", buttonStyle(accent, true, { borderRadius: 2 }), { type: "slide_up", duration: 430, delay: 3100 }, { action: "respawn", isPrimary: true }),
@@ -1032,8 +1032,8 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 				k.overlay("flash", 0.8),
 				make("scanlines", "Scanlines", "effect_overlay", 50, 50, 100, 100, "scanlines", { opacity: 0.16 }, { type: "fade", duration: 200, delay: 0 }),
 				make("title", "Título principal", "title", 50, 11, 60, 8, "TE HAN ABATIDO", bigTitle(accent, { textAlign: "center", fontSize: 34, letterSpacing: 6 }), { type: "fade", duration: 320, delay: 1200 }),
-				make("killer-card", "Tarjeta del tirador", "killer_card", 50, 26, 34, 12, "", { backgroundColor: "rgba(26,14,6,.82)", borderColor: `${accent}88`, borderWidth: 1, borderStyle: "solid", borderRadius: 6, color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 15, fontWeight: 800 }, { type: "slide_down", duration: 420, delay: 1300 }),
-				make("killfeed", "Registro de eliminación", "killfeed", 85, 72, 28, 5, "", { fontFamily: "'Rajdhani', sans-serif", fontSize: 13, fontWeight: 700, color: "#fff", backgroundColor: "rgba(20,12,6,.7)", borderRadius: 3, padding: 8 }, { type: "slide_left", duration: 300, delay: 1500 }, { anchor: "center-right" }),
+				make("killer-card", "Tarjeta del tirador", "killer_card", 50, 26, 34, 12, "", { backgroundColor: "rgba(26,14,6,.82)", borderColor: `${accent}88`, borderWidth: 1, borderStyle: "solid", borderRadius: 6, color: "#fff", fontFamily: "var(--viper-font-display)", fontSize: 15, fontWeight: 800 }, { type: "slide_down", duration: 420, delay: 1300 }),
+				make("killfeed", "Registro de eliminación", "killfeed", 85, 72, 28, 5, "", { fontFamily: "var(--viper-font-display)", fontSize: 13, fontWeight: 700, color: "#fff", backgroundColor: "rgba(20,12,6,.7)", borderRadius: 3, padding: 8 }, { type: "slide_left", duration: 300, delay: 1500 }, { anchor: "center-right" }),
 				make("distance", "Distancia", "stats", 15, 70, 22, 5, "DISTANCIA {distance} M", quiet({ textAlign: "left", fontSize: 14, color: amber }), { type: "fade", duration: 400, delay: 1500 }, { anchor: "center-left" }),
 				make("damage", "Daño recibido", "stats", 15, 76, 22, 5, "DAÑO RECIBIDO {damage_taken}", quiet({ textAlign: "left", fontSize: 14, color: "#fff" }), { type: "fade", duration: 400, delay: 1560 }, { anchor: "center-left" }),
 				make("action-respawn", "Botón principal", "action_button", 30, 88, 20, 7, "REAPARECER", buttonStyle(accent, true, { borderRadius: 2 }), { type: "slide_up", duration: 380, delay: 1600 }, { action: "respawn", isPrimary: true }),
@@ -1080,7 +1080,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			elements: withLight([
 				k.overlay("light_streaks", 0.9, 100),
 				make("title", "Título principal", "title", 50, 13, 40, 13, "¡K.O.!", bigTitle(accent, { textAlign: "center", fontSize: 72, color: "#fff7fb", letterSpacing: 6 }), { type: "pop", duration: 560, delay: 300, easing: "easeOutBack" }),
-				make("timer", "Temporizador radial", "radial_timer", 87, 18, 10, 15, "{countdown}", { color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 24, fontWeight: 900 }, { type: "pop", duration: 460, delay: 600 }, { anchor: "top-right", conditions: { states: ["respawn", "last_life"] } }),
+				make("timer", "Temporizador radial", "radial_timer", 87, 18, 10, 15, "{countdown}", { color: "#fff", fontFamily: "var(--viper-font-display)", fontSize: 24, fontWeight: 900 }, { type: "pop", duration: 460, delay: 600 }, { anchor: "top-right", conditions: { states: ["respawn", "last_life"] } }),
 				make("score", "Puntos", "stats", 13, 16, 20, 5, "PUNTOS +{score}", quiet({ textAlign: "left", fontSize: 18, color: yellow }), { type: "slide_right", duration: 420, delay: 700 }, { anchor: "top-left" }),
 				make("star", "Estrella", "text", 71, 9, 6, 6, "★", { fontSize: 34, color: yellow, textAlign: "center", textShadow: `0 0 14px ${yellow}` }, { type: "pop", duration: 420, delay: 500 }),
 				make("xp", "Experiencia", "stats", 13, 22, 20, 5, "XP +{xp_gained}", quiet({ textAlign: "left", fontSize: 15, color: "#fff" }), { type: "slide_right", duration: 420, delay: 760 }, { anchor: "top-left" }),
@@ -1170,10 +1170,10 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 				k.overlay("vignette", 0.55),
 				make("title", "Título principal", "title", 50, 12, 60, 9, "ELIMINADO", bigTitle(accent, { textAlign: "center", fontSize: 44, letterSpacing: 10 }), { type: "slide_down", duration: 420, delay: 150, easing: "easeOutBack" }),
 				make("killer", "Quién te eliminó", "killer_info", 50, 25, 60, 5, "POR {killer_name} · {killer_weapon}", quiet({ textAlign: "center", fontSize: 15, color: "#e2e8f0", letterSpacing: 2 }), { type: "fade", duration: 380, delay: 450 }, { fallbackContent: "{cause}" }),
-				make("placement", "Puesto final", "placement", 10, 16, 16, 14, "PUESTO", { color: gold, fontFamily: "'Rajdhani', sans-serif", fontSize: 26, fontWeight: 900 }, { type: "pop", duration: 460, delay: 600 }, { anchor: "top-left" }),
-				make("killer-card", "Tarjeta del tirador", "killer_card", 18, 72, 28, 11, "", { ...panel, color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 15, fontWeight: 800 }, { type: "slide_right", duration: 420, delay: 1100 }, { anchor: "center-left" }),
+				make("placement", "Puesto final", "placement", 10, 16, 16, 14, "PUESTO", { color: gold, fontFamily: "var(--viper-font-display)", fontSize: 26, fontWeight: 900 }, { type: "pop", duration: 460, delay: 600 }, { anchor: "top-left" }),
+				make("killer-card", "Tarjeta del tirador", "killer_card", 18, 72, 28, 11, "", { ...panel, color: "#fff", fontFamily: "var(--viper-font-display)", fontSize: 15, fontWeight: 800 }, { type: "slide_right", duration: 420, delay: 1100 }, { anchor: "center-left" }),
 				make("damage", "Daño recibido", "stats", 18, 80, 28, 4, "DAÑO RECIBIDO {damage_taken}", quiet({ textAlign: "left", fontSize: 13, color: "#cbd5e1", letterSpacing: 1 }), { type: "fade", duration: 380, delay: 1250 }, { anchor: "center-left" }),
-				make("timer", "Vuelves en", "radial_timer", 90, 76, 8, 13, "{countdown}", { color: "#fff", fontFamily: "'Rajdhani', sans-serif", fontSize: 22, fontWeight: 900 }, { type: "pop", duration: 420, delay: 1200 }, { anchor: "center-right", conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] } }),
+				make("timer", "Vuelves en", "radial_timer", 90, 76, 8, 13, "{countdown}", { color: "#fff", fontFamily: "var(--viper-font-display)", fontSize: 22, fontWeight: 900 }, { type: "pop", duration: 420, delay: 1200 }, { anchor: "center-right", conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] } }),
 				make("action-respawn", "Reaparecer", "action_button", 30, 91, 18, 6, "REAPARECER", buttonStyle(accent, true), { type: "slide_up", duration: 380, delay: 1400 }, { action: "respawn", isPrimary: true }),
 				make("action-spectate_killer", "Ver al tirador", "action_button", 49, 91, 18, 6, "VER AL TIRADOR", buttonStyle(accent, false), { type: "slide_up", duration: 380, delay: 1450 }, { action: "spectate_killer", isPrimary: false }),
 				make("action-report", "Reportar", "action_button", 64.5, 91, 11, 6, "REPORTAR", buttonStyle(accent, false, { color: "#fecaca" }), { type: "slide_up", duration: 380, delay: 1500 }, { action: "report", isPrimary: false }),

@@ -3007,7 +3007,7 @@ test("66. DeathScreen: runtime deathScreen.show con rewards.enabled y filas conf
 			},
 		});
 
-		const rewardsPanels1 = createdElements.filter((e) => e.className === "viper-death-rewards");
+		const rewardsPanels1 = createdElements.filter((e) => String(e.className).split(" ").includes("viper-death-rewards"));
 		assert.equal(rewardsPanels1.length, 0, "No debe montarse ni renderizarse ningún panel de recompensas cuando context.rewards está vacío");
 		const rewardPills1 = createdElements.filter((e) => e.className === "studio-rewards-demo-pill");
 		assert.equal(rewardPills1.length, 0, "No debe existir ninguna píldora de preview en runtime real");
@@ -3025,14 +3025,14 @@ test("66. DeathScreen: runtime deathScreen.show con rewards.enabled y filas conf
 			},
 		});
 
-		const rewardsPanels2 = createdElements.filter((e) => e.className === "viper-death-rewards");
+		const rewardsPanels2 = createdElements.filter((e) => String(e.className).split(" ").includes("viper-death-rewards"));
 		assert.equal(rewardsPanels2.length, 0, "No debe montarse ni renderizarse ningún panel de recompensas cuando context.rewards es ausente");
 
 		// Escenario 3: En showPreview(), el panel SÍ se monta con distintivo 'PREVIEW / DEMO' y valores de muestra rotulados
 		createdElements.length = 0;
 		deathScreen.showPreview(modeWithRewards, "game_over");
 
-		const previewPanel = createdElements.find((e) => e.className === "viper-death-rewards");
+		const previewPanel = createdElements.find((e) => String(e.className).split(" ").includes("viper-death-rewards"));
 		assert.ok(previewPanel, "En showPreview() el panel de muestra sí debe ser montado");
 
 		const demoPill = createdElements.find((e) => e.className === "studio-rewards-demo-pill");

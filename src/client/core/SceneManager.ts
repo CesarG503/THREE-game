@@ -1,3 +1,4 @@
+import { AnimatedTextureRuntime } from "../fx/AnimatedTextureRuntime";
 import * as THREE from "three";
 import { CameraShaderPipeline } from "../fx/CameraShaderPipeline";
 import { Sky } from "three/addons/objects/Sky.js";
@@ -21,6 +22,7 @@ export class SceneManager {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   renderer: THREE.WebGLRenderer;
+  animatedTextures: AnimatedTextureRuntime;
   cameraShaders: CameraShaderPipeline;
   ambientLight: THREE.AmbientLight;
   dirLight: THREE.DirectionalLight;
@@ -68,6 +70,7 @@ export class SceneManager {
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.animatedTextures = new AnimatedTextureRuntime(this.renderer);
     this.cameraShaders = new CameraShaderPipeline(this.renderer, this.scene, this.camera);
     this.renderer.shadowMap.enabled = true;
     if (this.container) {
@@ -718,11 +721,13 @@ export class SceneManager {
       this.skyboxTransitionMesh.position.copy(this.camera.position);
     }
     this.sunMoonVisual.updateCameraPosition();
+    this.animatedTextures.update(this.scene);
     this.cameraShaders.render();
   }
 
   dispose() {
     window.removeEventListener("resize", this.boundResize);
+    this.animatedTextures.dispose();
     this.cameraShaders.dispose();
     this.sunMoonVisual.dispose();
 

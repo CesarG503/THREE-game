@@ -1,3 +1,5 @@
+import { animatedTexturePlaceholder } from "../fx/AnimatedTextureRuntime";
+import { readAnimatedTexture } from "../fx/AnimatedTextureSettings";
 import * as THREE from "three";
 
 export class MapAssetManager {
@@ -12,6 +14,8 @@ export class MapAssetManager {
     if (!url) {
       return Promise.reject(new Error("URL is empty"));
     }
+
+    if (readAnimatedTexture(url)) return Promise.resolve(animatedTexturePlaceholder(url));
 
     const cached = this.textureCache.get(url);
     if (cached) {

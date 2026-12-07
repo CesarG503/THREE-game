@@ -16,7 +16,7 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     rollupOptions: {
-      input: fileURLToPath(new URL('./index.html', import.meta.url))
+      input: { main: fileURLToPath(new URL('./index.html', import.meta.url)), shaderbrew: fileURLToPath(new URL('./shaderbrew.html', import.meta.url)) }
     }
   },
   server: {

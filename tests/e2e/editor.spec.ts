@@ -907,3 +907,55 @@ test('camera shader layers and animated library objects survive map reload', asy
   await expect(panel.getByText('Sin efectos de cámara activos.')).toBeVisible();
   expect(shaderErrors).toEqual([]);
 });
+
+test('animated textures apply from the inspector, persist, and accept ShaderBrew layers', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', err => errors.push(err.message));
+  page.on('console', msg => { if (/Shader Error|VALIDATE_STATUS/.test(msg.text())) errors.push(msg.text()); });
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g._loadSingleMapObject({uuid:'animated-sphere',type:'sphere',color:0xffffff,originalScale:{x:2,y:2,z:2},
+      pos:{x:0,y:2,z:-3},rot:{x:0,y:0,z:0}});
+    g.editorExplorer.show();g.editorExplorer.selectNode('animated-sphere');g.editorExplorer.switchTab('properties');
+  });
+  const inspector=page.locator('#object-inspector');
+  await inspector.getByRole('combobox',{name:'Textura animada'}).selectOption('Lava');
+  await inspector.getByLabel('Animation speed',{exact:true}).fill('2.5');
+  await inspector.getByLabel('Animation speed',{exact:true}).press('Tab');
+  await inspector.getByLabel('Pattern scale',{exact:true}).fill('3');
+  await inspector.getByLabel('Pattern scale',{exact:true}).press('Tab');
+  expect(await page.evaluate(()=>{
+    const g=(window as any).game;
+    const saved=JSON.parse(JSON.stringify(g.saveMap()));g.loadMap(saved);
+    const o=g.sceneManager.scene.children.find((o:any)=>o.userData.uuid==='animated-sphere');
+    g.editorExplorer.selectNode(null);g.editorExplorer.selectNode(o.userData.uuid);g.editorExplorer.switchTab('properties');
+    return JSON.parse(decodeURIComponent(o.userData.texturePath.slice('animated:'.length)));
+  })).toMatchObject({effect:'Lava',speed:2.5,scale:3});
+  await inspector.getByRole('button',{name:'Abrir editor de capas ShaderBrew'}).click();
+  const frame=page.frameLocator('iframe[title="Editor de materiales ShaderBrew"]');
+  await frame.getByRole('button',{name:'Aplicar material al objeto'}).waitFor();
+  await page.locator('iframe[title="Editor de materiales ShaderBrew"]').evaluate((element:any)=>{
+    element.contentWindow.postMessage({type:'shaderbrew-load',project:{
+      resolution:256,
+      layers:[
+        {name:'Base',effectController:{type:'Wood',animate:true},opacity:1,visible:true,blendMode:'Normal'},
+        {name:'Plasma',effectController:{type:'GLSL:Plasma Containment',animate:true},opacity:0.6,visible:true,blendMode:'Screen'}
+      ],pbr:{enabled:true,params:{}},gradient:{enabled:true,intensity:1,stops:[{position:0,color:'#000000'},{position:1,color:'#44ccff'}]}
+    }},location.origin);
+  });
+  await frame.getByRole('button',{name:'Aplicar material al objeto'}).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(inspector.getByRole('combobox',{name:'Textura animada'})).toHaveValue('Composición');
+  await expect.poll(()=>page.evaluate(()=>{
+    const g=(window as any).game;
+    const obj=g.sceneManager.scene.children.find((o:any)=>o.userData.uuid==='animated-sphere');
+    return !!obj.material.map?.userData.animatedPath && !!obj.material.normalMap;
+  })).toBe(true);
+  await inspector.getByRole('button',{name:'Quitar textura animada'}).click();
+  expect(await page.evaluate(()=>{
+    const g=(window as any).game;
+    const obj=g.sceneManager.scene.children.find((o:any)=>o.userData.uuid==='animated-sphere');
+    return {path:obj.userData.texturePath,map:!!obj.material.map,normal:!!obj.material.normalMap};
+  })).toEqual({path:null,map:false,normal:false});
+  expect(errors).toEqual([]);
+});

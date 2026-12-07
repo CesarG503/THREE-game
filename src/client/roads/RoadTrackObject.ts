@@ -1,3 +1,6 @@
+import { readAnimatedTexture } from "../fx/AnimatedTextureSettings";
+import { prepareAnimatedMaterial } from "../fx/AnimatedTextureRuntime";
+import { installGalleryMaterial } from "../fx/ProceduralGallery";
 import { buildCityPaint } from "./CityStreetGeometry";
 import { buildRoadStructures, clearRoadStructures } from "./RoadStructures";
 import * as THREE from "three";
@@ -303,6 +306,11 @@ export class RoadTrackObject extends THREE.Mesh {
             return;
         }
         const path = this.userData.texturePath || this.roadSettings.texturePath;
+        if (readAnimatedTexture(path)) {
+            prepareAnimatedMaterial(mat, path);
+            return;
+        }
+        installGalleryMaterial(mat, null);
         if (path) {
             const img = new Image();
             img.crossOrigin = "anonymous";

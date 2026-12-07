@@ -1,5 +1,9 @@
 // @ts-nocheck
 
+import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
+import { clearAnimatedPBR } from "../fx/AnimatedTextureRuntime";
+import { installGalleryMaterial } from "../fx/ProceduralGallery";
+import { MapAssetManager } from "../map/MapAssetManager";
 import { ShaderProp, shaderControls } from "../fx/ShaderProps";
 import { renderFuelZoneBorder } from "./logic_items/FuelZoneLogic"
 import { normalizeFuelZone } from "../fuel/FuelZoneSettings"
@@ -1081,6 +1085,9 @@ export class ObjectInspector {
     }
 
     renderTextures(container) {
+        this.animatedTexturePicker = new AnimatedTexturePicker(path => this.updateTexture(path));
+        this.animatedTexturePicker.element.style.gridColumn = "1 / -1";
+        container.append(this.animatedTexturePicker.element);
         const textures = [
             { name: "Ninguna", path: null, color: "#333" },
             { name: "Ladrillo", path: "/assets/textures/obj/brick.png" },
@@ -1289,6 +1296,7 @@ export class ObjectInspector {
             op = (object.userData.opacity !== undefined) ? object.userData.opacity : 1.0;
         }
 
+        this.animatedTexturePicker?.refresh(isEnv ? this.getEnvironmentGroup(object.userData.mapObjectType, object.userData.groupId)?.texturePath : object.userData.texturePath);
         this.fuelBorderControls.replaceChildren()
         this.fuelBorderControls.style.display = 'none'
 
@@ -2291,7 +2299,7 @@ export class ObjectInspector {
             // Reapply texture if present
             if (this.selectedObject.userData.texturePath) {
                 const loader = new THREE.TextureLoader();
-                loader.load(this.selectedObject.userData.texturePath, (texture) => {
+                MapAssetManager.loadTexture(this.selectedObject.userData.texturePath).then((texture) => {
                     applyMapObjectTexture(baseMesh, texture, dims, this.selectedObject.userData.textureSettings);
                 });
             }
@@ -2344,7 +2352,7 @@ export class ObjectInspector {
             // Apply texture to spikes if present
             if (spikeTexturePath) {
                 const loader = new THREE.TextureLoader();
-                loader.load(spikeTexturePath, (texture) => {
+                MapAssetManager.loadTexture(spikeTexturePath).then((texture) => {
                     this.selectedObject.children.forEach(c => {
                         if (c.userData && c.userData.isSpike) {
                             c.material.map = texture.clone();
@@ -2399,7 +2407,7 @@ export class ObjectInspector {
                 const segTexPath = seg.texturePath || this.selectedObject.userData.texturePath;
                 if (segTexPath) {
                     const loader = new THREE.TextureLoader();
-                    loader.load(segTexPath, (texture) => {
+                    MapAssetManager.loadTexture(segTexPath).then((texture) => {
                         applyMapObjectTexture(mesh, texture, dims, segTexSettings);
                     });
                 }
@@ -2417,7 +2425,7 @@ export class ObjectInspector {
 
                     if (segTexPath) {
                         const loader = new THREE.TextureLoader();
-                        loader.load(segTexPath, (texture) => {
+                        MapAssetManager.loadTexture(segTexPath).then((texture) => {
                             if (elbowMesh) applyMapObjectTexture(elbowMesh, texture, dims, segTexSettings);
                         });
                     }
@@ -2539,6 +2547,7 @@ export class ObjectInspector {
 
     updateTexture(pathOrDataUrl, assetId = null) {
         if (!this.selectedObject) return
+        this.animatedTexturePicker?.refresh(pathOrDataUrl);
 
         if (this.spikeTextureSelectionMode) {
             this.selectedObject.userData.originalScale.spikeTexturePath = pathOrDataUrl;
@@ -2611,12 +2620,14 @@ export class ObjectInspector {
             // Remove
             const remove = (mesh) => {
                 if (mesh.material) {
+                    clearAnimatedPBR(mesh.material);
+                    installGalleryMaterial(mesh.material, null);
                     mesh.material.map = null
                     mesh.material.needsUpdate = true
                 }
             }
             if (this.selectedObject.isGroup) {
-                this.selectedObject.children.forEach(remove)
+                this.selectedObject.traverse(remove)
             } else {
                 remove(this.selectedObject)
             }
@@ -2750,9 +2761,10 @@ export class ObjectInspector {
         }
 
         if (!this.selectedObject.userData.texturePath) return
-        const loader = new THREE.TextureLoader()
         const target = this.selectedObject
-        loader.load(target.userData.texturePath, (tex) => {
+        const requestedPath = target.userData.texturePath;
+        MapAssetManager.loadTexture(requestedPath).then((tex) => {
+            if (target.userData.texturePath !== requestedPath) return;
             applyMapObjectTexture(
                 target,
                 tex,

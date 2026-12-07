@@ -1,3 +1,5 @@
+import { prepareAnimatedMaterial, clearAnimatedPBR } from "../fx/AnimatedTextureRuntime";
+import { installGalleryMaterial } from "../fx/ProceduralGallery";
 import * as THREE from "three";
 
 export type MapTextureFitMode = "auto" | "stretch";
@@ -25,6 +27,8 @@ export const DEFAULT_TEXTURE_SETTINGS: Required<MapTextureSettings> = {
   globalRotation: 0,
   patternVariation: false,
 };
+
+const animatedMaterialOwners = new WeakSet<THREE.Material>();
 
 const PATTERN_TARGET_GRID = 16;
 const PATTERN_MAX_CANVAS_SIZE = 4096;
@@ -270,6 +274,18 @@ export function applyMapObjectTexture(object3D: any, texture: THREE.Texture, fal
   const applyToMesh = (mesh: any) => {
     if (!mesh?.isMesh || !mesh.material) return;
     if (mesh.userData && mesh.userData.isSpike) return;
+    if (texture.userData.animatedPath) {
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const owned = materials.map(mat => {
+        if (animatedMaterialOwners.has(mat)) return mat;
+        const copy = mat.clone();
+        animatedMaterialOwners.add(copy);
+        return copy;
+      });
+      mesh.material = Array.isArray(mesh.material) ? owned : owned[0];
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) prepareAnimatedMaterial(material, texture.userData.animatedPath);
+      return;
+    }
     const dimensions = getMeshDimensions(mesh, fallbackDimensions);
 
     if (normalized.fitMode === "auto" && mesh.geometry?.type === "BoxGeometry" && !mesh.geometry.userData.curved) {
@@ -284,6 +300,8 @@ export function applyMapObjectTexture(object3D: any, texture: THREE.Texture, fal
 
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     materials.forEach((material: any) => {
+      clearAnimatedPBR(material);
+      installGalleryMaterial(material, null);
       material.map = meshTexture;
       material.needsUpdate = true;
     });

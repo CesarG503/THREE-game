@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
 import { shaderProps, isShaderProp, shaderControls } from "../fx/ShaderProps";
 import { CameraShaderPanel } from "./CameraShaderPanel";
 import { FuelZoneLogic } from './logic_items/FuelZoneLogic';
@@ -4993,6 +4994,8 @@ export class ConstructionMenu {
         });
         this.editorTextureGrid = textureGrid;
         textureContainer.appendChild(textureGrid);
+        this.animatedTexturePicker = new AnimatedTexturePicker(path => this.updateDraftTexture(path));
+        textureContainer.append(this.animatedTexturePicker.element);
 
         const customTextureTitle = document.createElement("span");
         customTextureTitle.textContent = "Tus texturas subidas:";
@@ -6696,6 +6699,7 @@ export class ConstructionMenu {
 
         // Marcar el ID base para que el dragstart del card pueda comparar
         this.currentDraftItem._baseId = id;
+        this.animatedTexturePicker?.refresh(texturePath);
 
         // Init Image
         if (this.editorImg) {
@@ -7383,6 +7387,7 @@ export class ConstructionMenu {
     updateDraftTexture(texturePath, textureAssetId = null) {
         if (!this.currentDraftItem) return;
         this.currentDraftItem.texturePath = texturePath;
+        this.animatedTexturePicker?.refresh(texturePath);
         this.currentDraftItem.textureAssetId = textureAssetId;
         if (!this.currentDraftItem.textureSettings) {
             this.currentDraftItem.textureSettings = getDefaultTextureSettings();

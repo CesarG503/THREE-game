@@ -47,6 +47,7 @@ import {
 import { getAssetFileUrl, getScreenPreset, type PlatformScreenPreset } from "../../platform/api";
 import { createScreenTemplate, isScreenTemplateId } from "../../ui/screens/ScreenTemplates";
 import { sanitizeColor, sanitizeText } from "../../utils/sanitize";
+import { releaseGameHud, suppressGameHud } from "../../ui/hudSuppression";
 
 export type ScreenPlaybackRole = "loading" | "transition_in" | "transition_out";
 
@@ -400,6 +401,7 @@ export class ScreenExperiencePlayer {
 	private completed = false;
 	private readyToFinish = false;
 	private phasesFinished = false;
+	private suppressedHud = false;
 	private startedAt = 0;
 	private cancelMinDurationTimer: (() => void) | null = null;
 	private completionWaiters: Array<() => void> = [];
@@ -641,6 +643,10 @@ export class ScreenExperiencePlayer {
 				this.overlayEl.remove();
 			} catch {}
 			this.overlayEl = null;
+		}
+		if (this.suppressedHud) {
+			releaseGameHud("screen");
+			this.suppressedHud = false;
 		}
 		this.hudTracksLayerEl = null;
 		this.progressBarEl = null;
@@ -952,6 +958,13 @@ export class ScreenExperiencePlayer {
 			} catch {}
 		}
 
+		if (assets.backgroundImageAssetId || assets.backgroundVideoAssetId) {
+			const scrim = document.createElement("div");
+			scrim.className = "viper-screen-scrim";
+			scrim.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:1;background:radial-gradient(ellipse at center, rgba(0,0,0,0.62) 0%, rgba(0,0,0,0.38) 55%, rgba(0,0,0,0.55) 100%);";
+			overlay.appendChild(scrim);
+		}
+
 		// Layer for CompositionEngine HUD tracks (tr_light_wipe, hud_visor_frame, etc.)
 		const hudTracksLayer = document.createElement("div");
 		hudTracksLayer.className = "viper-screen-tracks-layer";
@@ -975,7 +988,7 @@ export class ScreenExperiencePlayer {
 				align-items: center;
 				justify-content: center;
 				gap: 14px;
-				max-width: min(560px, 88%);
+				max-width: min(1600px, 92vw);
 				width: 100%;
 				padding: 28px 32px;
 				text-align: center;
@@ -1006,8 +1019,18 @@ export class ScreenExperiencePlayer {
 					text-transform: uppercase;
 					color: #f8fafc;
 					text-shadow: 0 2px 14px rgba(0,0,0,0.75), 0 0 24px ${accent}55;
+					white-space: nowrap;
+					max-width: 100%;
+					overflow: hidden;
 				`;
 				content.appendChild(titleEl);
+				requestAnimationFrame(() => {
+					let size = parseFloat(getComputedStyle(titleEl).fontSize) || 44;
+					while (titleEl.scrollWidth > titleEl.clientWidth && size > 18) {
+						size -= 2;
+						titleEl.style.fontSize = size + "px";
+					}
+				});
 			}
 
 			if (subtitleText) {
@@ -1034,6 +1057,10 @@ export class ScreenExperiencePlayer {
 
 		hostEl.appendChild(overlay);
 		this.overlayEl = overlay;
+		if (!isContained) {
+			suppressGameHud("screen");
+			this.suppressedHud = true;
+		}
 	}
 
 	private mountProgressIndicator(parent: HTMLElement, binding: ScreenProgressBinding, accent: string): void {

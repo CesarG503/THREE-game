@@ -39,6 +39,7 @@ export function setupOrientationGizmo(this: any) {
 export function renderOrientationGizmo(this: any) {
 	if (!this.gizmoScene || !this.gizmoCamera || !this.sceneManager) return;
 	if (this.sceneManager.hasDeathScreenScene?.()) return;
+	if (this.gameMode !== "editor") return;
 
 	const renderer = this.sceneManager.renderer;
 	const width = window.innerWidth;

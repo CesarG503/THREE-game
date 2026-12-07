@@ -28,6 +28,7 @@ import {
 	type HudLiveWidget,
 } from "./deathScreen/DeathHudRuntime";
 import type { DeathScreenElement, DeathScreenKeyframe } from "../types/experienceMode.types";
+import { resetGameHud, suppressGameHud } from "./hudSuppression";
 
 /** Hand-made keyframes of an element (top-level or inside its animation). */
 function elementKeyframes(elem: DeathScreenElement): DeathScreenKeyframe[] {
@@ -322,6 +323,8 @@ export class DeathScreen {
 	}
 
 	show(state: DeathState) {
+		resetGameHud("death");
+		suppressGameHud("death");
 		if (this.isPreviewing) this.restorePreviewChrome();
 		this.clearCountdown();
 		this.isPreviewing = false;
@@ -498,6 +501,7 @@ export class DeathScreen {
 	}
 
 	hide() {
+		resetGameHud("death");
 		const closedPreview = this.isPreviewing ? this.onPreviewClosed : null;
 		this.onPreviewClosed = null;
 		this.clearCountdown();
@@ -608,9 +612,12 @@ export class DeathScreen {
 			const elemColor = override?.color || elem.style?.color;
 
 			// Token Evaluation with fallback
-			// Stats: a value the match didn't provide shows "—" instead of leaving a blank card.
+			// Stats: a line whose value the match didn't provide is not rendered (no "+—" placeholders).
+			if (elem.type === "stats" && (contentTemplate.match(/\{[a-z_]+\}/g) || []).some((token) => !evaluateDynamicTokens(token, state, ""))) {
+				return;
+			}
 			const resolvedText = elem.type === "stats"
-				? contentTemplate.replace(/\{[a-z_]+\}/g, (token) => evaluateDynamicTokens(token, state, "") || "—")
+				? contentTemplate.replace(/\{[a-z_]+\}/g, (token) => evaluateDynamicTokens(token, state, ""))
 				: evaluateDynamicTokens(contentTemplate, state, elem.fallbackContent || "");
 
 			// Hide if missing required data flag
@@ -845,6 +852,17 @@ export class DeathScreen {
 		});
 		panel.appendChild(list);
 		this.visualContainer.appendChild(panel);
+		const buttons = this.currentButtons.map((b) => b.button).filter((b) => b.isConnected);
+		if (buttons.length > 0) {
+			requestAnimationFrame(() => {
+				const containerRect = this.visualContainer.getBoundingClientRect();
+				const panelRect = panel.getBoundingClientRect();
+				const overlapping = buttons.map((b) => b.getBoundingClientRect()).filter((r) => r.width > 0 && r.bottom > panelRect.top && r.top < panelRect.bottom && r.right > panelRect.left && r.left < panelRect.right);
+				if (overlapping.length === 0) return;
+				const buttonsTop = Math.min(...overlapping.map((r) => r.top));
+				panel.style.bottom = Math.max(0, containerRect.bottom - buttonsTop + 16) + "px";
+			});
+		}
 	}
 
 	private applyVisualStyles(config: DeathScreenConfig) {

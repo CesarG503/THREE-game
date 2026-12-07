@@ -4,7 +4,7 @@ function ensureStyle(): void {
     if (typeof document === "undefined" || typeof document.getElementById !== "function" || !document.head || document.getElementById(STYLE_ID)) return;
     const style = document.createElement("style");
     style.id = STYLE_ID;
-    style.textContent = "body.viper-hud-suppressed #inventory-container, body.viper-hud-suppressed #inventory-container *, body.viper-hud-suppressed #chat-hint { visibility: hidden !important; }";
+    style.textContent = "body.viper-hud-suppressed #inventory-container, body.viper-hud-suppressed #inventory-container *, body.viper-hud-suppressed #chat-hint, body.viper-hud-suppressed #hud-health, body.viper-hud-suppressed #hud-health *, body.viper-hud-suppressed #hud-stamina, body.viper-hud-suppressed #hud-stamina *, body.viper-hud-suppressed #hud-jump, body.viper-hud-suppressed #hud-jump * { visibility: hidden !important; }";
     document.head.appendChild(style);
 }
 function apply(): void {

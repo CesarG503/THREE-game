@@ -79,7 +79,10 @@ export class InteractionCoordinator {
 
   private get overlay() {
     const panel = this.game.constructionMenu?.advancedWeaponConfigPanel;
-    return panel?.container?.style.display === 'flex' ? panel : null;
+    if (panel?.container?.style.display === 'flex') return panel;
+    // Emote wheel / emote studio: full-screen overlays with isOpen + hide().
+    const emoteOverlay = this.game.activeEmoteOverlay;
+    return emoteOverlay?.isOpen ? emoteOverlay : null;
   }
 
   private get menuOpen() {

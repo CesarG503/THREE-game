@@ -130,6 +130,16 @@ export class GameConfigPanel {
         tabContainer.appendChild(tabSeq)
         tabContainer.appendChild(tabServer)
         tabContainer.appendChild(tabModes)
+
+        // Emote studio: full-screen editor for this map's emotes and dances (loaded on first use).
+        const tabEmotes = document.createElement('button')
+        tabEmotes.textContent = "Emotes ✨"
+        tabEmotes.title = "Crea bailes y emotes para este mapa"
+        tabEmotes.style.cssText = "background: none; border: none; color: #888; font-size: 16px; cursor: pointer; padding: 5px;"
+        tabEmotes.onclick = () => {
+            import('./emotes/EmoteStudio').then(({ openEmoteStudio }) => openEmoteStudio(this.game))
+        }
+        tabContainer.appendChild(tabEmotes)
         this.container.appendChild(tabContainer)
 
         // Content Containers

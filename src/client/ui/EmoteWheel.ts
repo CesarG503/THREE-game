@@ -1,5 +1,5 @@
 import { animate, stagger } from "animejs";
-import { EMOTE_LIBRARY } from "../character/emotes/EmoteLibrary";
+import { wheelEmotes } from "../character/emotes/emoteConfig";
 import { EMOTE_STYLES, type EmoteClip, type EmoteStyle } from "../character/emotes/emote.types";
 import { ensureViperTheme } from "./viperTheme";
 
@@ -44,6 +44,8 @@ const CSS = `
 	border: 1px solid rgba(255,255,255,0.16); background: rgba(8,13,22,0.8); color: inherit;
 }
 #emote-wheel .ew-chip.on { border-color: var(--viper-accent, #00d2ff); color: var(--viper-accent, #00d2ff); }
+#emote-wheel .ew-studio { position: absolute; right: 24px; bottom: 8%; padding: 8px 14px; border-radius: 10px; font-weight: 600; cursor: pointer;
+	border: 1px solid var(--viper-accent, #00d2ff); background: rgba(8,13,22,0.85); color: var(--viper-accent, #00d2ff); }
 #emote-wheel .ew-hint { position: absolute; left: 50%; top: 7%; transform: translateX(-50%); font-size: 12px; color: var(--viper-muted, #aaa); }
 `;
 
@@ -52,6 +54,9 @@ export class EmoteWheel {
 	private game: any;
 	private root: HTMLDivElement;
 	private items: HTMLButtonElement[] = [];
+	private clips: EmoteClip[] = [];
+	private ring: HTMLDivElement;
+	private studioBtn: HTMLButtonElement;
 	private chips = new Map<EmoteStyle | "auto", HTMLButtonElement>();
 	private style: EmoteStyle | "auto" = "auto";
 	private centerName: HTMLElement;
@@ -77,10 +82,11 @@ export class EmoteWheel {
 
 		const hint = document.createElement("div");
 		hint.className = "ew-hint";
-		hint.textContent = "B o Esc para cerrar · 1-6 para elegir · moverte termina el emote";
+		hint.textContent = "B o Esc para cerrar · números para elegir · moverte termina el emote";
 		this.root.appendChild(hint);
 
 		const ring = document.createElement("div");
+		this.ring = ring;
 		ring.className = "ew-ring";
 		const center = document.createElement("div");
 		center.className = "ew-center";
@@ -91,20 +97,6 @@ export class EmoteWheel {
 		center.append(this.centerName, this.centerInfo);
 		ring.appendChild(center);
 
-		const half = RADIUS + 60;
-		EMOTE_LIBRARY.forEach((clip, i) => {
-			const angle = -Math.PI / 2 + (i / EMOTE_LIBRARY.length) * Math.PI * 2;
-			const btn = document.createElement("button");
-			btn.type = "button";
-			btn.className = "ew-item";
-			btn.style.left = `${half + Math.cos(angle) * RADIUS}px`;
-			btn.style.top = `${half + Math.sin(angle) * RADIUS}px`;
-			btn.innerHTML = `<span class="ew-key">${i + 1}</span><span class="ew-icon">${clip.icon}</span><span class="ew-name">${clip.name}</span>`;
-			btn.addEventListener("mouseenter", () => this.showInfo(clip));
-			btn.addEventListener("click", () => this.pick(clip));
-			ring.appendChild(btn);
-			this.items.push(btn);
-		});
 		this.root.appendChild(ring);
 
 		const styles = document.createElement("div");
@@ -122,6 +114,17 @@ export class EmoteWheel {
 		this.root.appendChild(styles);
 		this.setStyle("auto");
 
+		// Creators (editor mode) can jump straight into the emote studio.
+		this.studioBtn = document.createElement("button");
+		this.studioBtn.type = "button";
+		this.studioBtn.className = "ew-studio";
+		this.studioBtn.textContent = "✏️ Crear o editar emotes";
+		this.studioBtn.addEventListener("click", () => {
+			this.close();
+			import("./emotes/EmoteStudio").then(({ openEmoteStudio }) => openEmoteStudio(this.game));
+		});
+		this.root.appendChild(this.studioBtn);
+
 		document.body.appendChild(this.root);
 	}
 
@@ -130,12 +133,48 @@ export class EmoteWheel {
 		else this.open();
 	}
 
+	/** Rebuilds the buttons from the built-in and map emotes (the map can change while playing). */
+	private buildItems() {
+		for (const item of this.items) item.remove();
+		this.items = [];
+		this.clips = wheelEmotes(this.game);
+		const half = RADIUS + 60;
+		const count = Math.max(1, this.clips.length);
+		this.clips.forEach((clip, i) => {
+			const angle = -Math.PI / 2 + (i / count) * Math.PI * 2;
+			const btn = document.createElement("button");
+			btn.type = "button";
+			btn.className = "ew-item";
+			btn.style.left = `${half + Math.cos(angle) * RADIUS}px`;
+			btn.style.top = `${half + Math.sin(angle) * RADIUS}px`;
+			// Map emotes are creator content: text only, never HTML.
+			const key = document.createElement("span");
+			key.className = "ew-key";
+			key.textContent = String((i + 1) % 10);
+			const icon = document.createElement("span");
+			icon.className = "ew-icon";
+			icon.textContent = clip.icon;
+			const name = document.createElement("span");
+			name.className = "ew-name";
+			name.textContent = clip.name;
+			btn.append(key, icon, name);
+			btn.addEventListener("mouseenter", () => this.showInfo(clip));
+			btn.addEventListener("click", () => this.pick(clip));
+			this.ring.appendChild(btn);
+			this.items.push(btn);
+		});
+	}
+
 	open() {
 		if (this.isOpen) return;
 		this.isOpen = true;
+		this.buildItems();
+		this.studioBtn.style.display = this.game?.gameMode === "editor" ? "" : "none";
 		this.root.classList.add("open");
-		if (this.game.cameraController) this.game.cameraController.isUIOpen = true;
 		document.exitPointerLock?.();
+		this.game.activeEmoteOverlay = this;
+		if (this.game.interaction) this.game.interaction.sync();
+		else if (this.game.cameraController) this.game.cameraController.isUIOpen = true;
 		document.addEventListener("keydown", this.keyHandler, true);
 		this.showInfo(null);
 		animate(this.items, {
@@ -151,8 +190,15 @@ export class EmoteWheel {
 		if (!this.isOpen) return;
 		this.isOpen = false;
 		this.root.classList.remove("open");
-		if (this.game.cameraController) this.game.cameraController.isUIOpen = false;
+		if (this.game.activeEmoteOverlay === this) this.game.activeEmoteOverlay = null;
+		if (this.game.interaction) this.game.interaction.sync();
+		else if (this.game.cameraController) this.game.cameraController.isUIOpen = false;
 		document.removeEventListener("keydown", this.keyHandler, true);
+	}
+
+	/** Escape through InteractionCoordinator closes the wheel. */
+	hide() {
+		this.close();
 	}
 
 	dispose() {
@@ -191,11 +237,11 @@ export class EmoteWheel {
 			this.close();
 			return;
 		}
-		const n = Number.parseInt(key, 10);
-		if (n >= 1 && n <= EMOTE_LIBRARY.length) {
+		if (/^[0-9]$/.test(key)) {
+			const n = key === "0" ? 10 : Number(key);
 			e.preventDefault();
 			e.stopImmediatePropagation();
-			this.pick(EMOTE_LIBRARY[n - 1]);
+			if (n <= this.clips.length) this.pick(this.clips[n - 1]);
 		}
 	}
 }

@@ -1,10 +1,24 @@
-import type { EmoteClip } from "./emote.types";
+import * as THREE from "three";
+import type { EmoteClip, EmoteRot } from "./emote.types";
+
+/** Euler (XYZ) for a limb raised by `z`, twisted about its own length by `twist`, then swung by `x`. */
+function limbRot(x: number, z: number, twist: number): EmoteRot {
+	const q = new THREE.Quaternion()
+		.setFromAxisAngle(new THREE.Vector3(1, 0, 0), x)
+		.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), z))
+		.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), twist));
+	const e = new THREE.Euler().setFromQuaternion(q, "XYZ");
+	return { x: e.x, y: e.y, z: e.z };
+}
+
+const FLEX_R = limbRot(0, -1.45, -Math.PI / 2);
+const FLEX_L = limbRot(0, 1.45, Math.PI / 2);
 
 /**
- * Built-in emotes. Joints use the character's physical sides (see emote.types.ts).
+ * Built-in emotes (also the templates of the emote studio). Joints use the character's physical sides (see emote.types.ts).
  * Non-looping clips start and end on the neutral pose so they enter and leave smoothly.
  */
-export const EMOTE_LIBRARY: EmoteClip[] = [
+const BUILTIN_CLIPS: EmoteClip[] = [
 	{
 		id: "wave",
 		name: "Saludo",
@@ -95,7 +109,70 @@ export const EMOTE_LIBRARY: EmoteClip[] = [
 			{ t: 1.6, joints: {} },
 		],
 	},
+	{
+		id: "bow",
+		name: "Reverencia",
+		icon: "🙇",
+		duration: 2,
+		loop: false,
+		style: "heavy",
+		keys: [
+			{ t: 0, joints: {} },
+			{ t: 0.6, joints: { torso: { x: 0.65 }, head: { x: 0.25 }, armR: { x: 0.25 }, armL: { x: 0.25 } } },
+			{ t: 1.3, joints: { torso: { x: 0.6 }, head: { x: 0.25 }, armR: { x: 0.2 }, armL: { x: 0.2 } } },
+			{ t: 2, joints: {} },
+		],
+	},
+	{
+		id: "cheer",
+		name: "Saltar de alegría",
+		icon: "🙌",
+		duration: 1.3,
+		loop: false,
+		style: "cartoon",
+		keys: [
+			{ t: 0, joints: {} },
+			{ t: 0.25, joints: { armR: { x: 0.35, z: -0.2 }, armL: { x: 0.35, z: 0.2 }, torso: { x: 0.15 } }, lift: -0.08, kneeR: 0.9, kneeL: 0.9 },
+			{ t: 0.55, joints: { armR: { z: -2.9 }, armL: { z: 2.9 }, torso: { x: -0.05 }, head: { x: -0.25 } }, lift: 0.4, kneeR: 0.3, kneeL: 0.3 },
+			{ t: 0.85, joints: { armR: { z: -2.6 }, armL: { z: 2.6 }, torso: { x: 0.1 } }, lift: -0.05, kneeR: 0.6, kneeL: 0.6 },
+			{ t: 1.3, joints: {}, lift: 0, kneeR: 0, kneeL: 0 },
+		],
+	},
+	{
+		id: "think",
+		name: "Pensar",
+		icon: "🤔",
+		duration: 2.4,
+		loop: false,
+		style: "smooth",
+		keys: [
+			{ t: 0, joints: {} },
+			{ t: 0.5, joints: { armR: { x: -1.35, z: 0.45 }, armL: { x: -0.55, z: -0.55 }, head: { x: 0.12, z: 0.15 } }, elbowR: 2.1, elbowL: 1.5 },
+			{ t: 1.9, joints: { armR: { x: -1.4, z: 0.45 }, armL: { x: -0.55, z: -0.55 }, head: { x: 0.05, z: 0.2 } }, elbowR: 2.1, elbowL: 1.5 },
+			{ t: 2.4, joints: {} },
+		],
+	},
+	{
+		id: "flex",
+		name: "Músculo",
+		icon: "💪",
+		duration: 1.8,
+		loop: false,
+		style: "cartoon",
+		keys: [
+			{ t: 0, joints: {} },
+			{ t: 0.35, joints: { armR: FLEX_R, armL: FLEX_L, torso: { x: -0.08 } }, elbowR: 1.9, elbowL: 1.9 },
+			{ t: 0.7, joints: { armR: FLEX_R, armL: FLEX_L, torso: { x: -0.12 } }, elbowR: 2.2, elbowL: 2.2, lift: 0.03 },
+			{ t: 1.3, joints: { armR: FLEX_R, armL: FLEX_L, torso: { x: -0.08 } }, elbowR: 1.9, elbowL: 1.9 },
+			{ t: 1.8, joints: {} },
+		],
+	},
 ];
+
+export const EMOTE_LIBRARY: EmoteClip[] = BUILTIN_CLIPS.map((clip) => ({ ...clip, builtin: true }));
+
+/** The emotes the wheel shows by default when a map does not configure its own wheel. */
+export const DEFAULT_WHEEL_IDS = ["wave", "clap", "bounce", "robot", "laugh", "point"];
 
 export function getEmote(id: string | null | undefined): EmoteClip | undefined {
 	if (!id) return undefined;

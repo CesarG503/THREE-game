@@ -29,6 +29,8 @@ import { DeathAnimationService, resolveEasing } from "../managers/DeathAnimation
 import { StudioTokens } from "./studio/StudioTokens";
 import { renderStudioIcon } from "./studio/StudioIcons";
 import { StudioBackgroundManager } from "./studio/StudioBackgroundManager";
+import { createDeathCubeScene, CUBE_DEFAULTS, type DeathCubeScene } from "./studio/DeathCubeBackground";
+import { validateMotionCss, validateMotionJson, BACKGROUND_RANGES, type MotionComposition, type MotionBackgroundProperty } from "./studio/ViperMotion";
 import { StudioGraphEditor, type BezierCurveTuple } from "./studio/StudioGraphEditor";
 
 export interface DeathScreenEditorOptions {
@@ -127,6 +129,7 @@ export class DeathScreenEditor {
 	public timelineCurrentTime = 0; // ms
 	public timelineTotalDuration = 3000; // ms
 	private timelineTimerId: number | null = null;
+	private canvasCubeScene: DeathCubeScene | null = null;
 	public playbackSpeed: 0.5 | 1 | 2 = 1;
 	public isLooping = false;
 	public autoKeyEnabled = true;
@@ -144,7 +147,37 @@ export class DeathScreenEditor {
 
 	constructor(options: DeathScreenEditorOptions) {
 		this.mode = options.mode;
-		this.onSync = options.onSync;
+		this.onSync = () => {
+			const composition = this.screen.motion as MotionComposition | undefined;
+			if (composition?.layers) {
+				const supportedStyle = new Set(["fontSize", "fontWeight", "fontFamily", "color", "textAlign", "textTransform", "letterSpacing", "lineHeight", "backgroundColor", "borderColor", "borderWidth", "borderRadius", "opacity", "padding", "boxShadow", "textShadow", "rotation", "scaleX", "scaleY", "gradient", "filter", "clipPath"]);
+				composition.layers = (this.screen.elements || []).map((element) => ({ id: element.id, type: element.type, content: element.content, x: element.x, y: element.y, width: element.width, height: element.height, style: Object.fromEntries(Object.entries(element.style || {}).filter(([key]) => supportedStyle.has(key))), action: element.action }));
+			const previous = composition.timeline;
+			const tracks: MotionComposition["timeline"] = [];
+			for (const element of this.screen.elements || []) {
+				const frames = [...(element.keyframes || [])].sort((a, b) => a.time - b.time);
+				for (let index = 1; index < frames.length; index++) {
+					const start = frames[index - 1] as unknown as Record<string, unknown>;
+					const end = frames[index] as unknown as Record<string, unknown>;
+					const properties: MotionComposition["timeline"][number]["properties"] = {};
+					for (const key of ["opacity", "translateX", "translateY", "scale", "rotate", "color", "backgroundColor"]) {
+						if (start[key] !== undefined && end[key] !== undefined) properties[key] = [start[key], end[key]] as [number | string, number | string];
+					}
+					if (!Object.keys(properties).length) continue;
+					const at = Number(start.time);
+					const duration = Number(end.time) - at;
+					const prior = previous.find((track) => track.target === element.id && track.at === at && track.duration === duration)
+						|| previous.filter((track) => track.target === element.id)[index - 1];
+					tracks.push({ target: element.id, at, duration, properties, ease: prior?.ease || "linear" });
+				}
+			}
+			composition.timeline = tracks;
+			composition.durationMs = Math.max(composition.durationMs, ...tracks.map((track) => track.at + track.duration));
+				const jsonField = this.propertiesPanelEl?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Motion JSON"]');
+				if (jsonField && document.activeElement !== jsonField) jsonField.value = JSON.stringify(composition, null, 2);
+			}
+			options.onSync();
+		};
 		this.onPreviewFullscreen = options.onPreviewFullscreen;
 
 		this.backgroundManager = new StudioBackgroundManager((bg) => {
@@ -274,6 +307,7 @@ export class DeathScreenEditor {
 			this.mode.deathScreen.elements = createDefaultDeathScreenElements();
 		}
 		this.mode.deathScreen.elements = normalizeDeathScreenElements(this.mode.deathScreen.elements);
+		this.timelineTotalDuration = Math.max(100, (this.mode.deathScreen.motion as MotionComposition | undefined)?.durationMs || 3000);
 		if (!this.mode.deathScreen.background) {
 			this.mode.deathScreen.background = normalizeDeathScreenBackground(
 				undefined,
@@ -915,12 +949,12 @@ export class DeathScreenEditor {
 		`;
 		saveStatePill.innerHTML = this.hasUnsavedChanges
 			? `<span style="width:6px; height:6px; border-radius:50%; background:${StudioTokens.colors.warning};"></span> Modificado`
-			: `${renderStudioIcon("check", 12, StudioTokens.colors.success)} Guardado`;
+			: `${renderStudioIcon("check", 12, StudioTokens.colors.success)} En el mapa`;
 		leftSec.appendChild(saveStatePill);
 
 		const saveBtn = document.createElement("button");
 		saveBtn.type = "button";
-		saveBtn.title = "Guardar cambios en el modo";
+		saveBtn.title = "Aplicar cambios al mapa; usa Guardar mapa para conservarlos al recargar";
 		saveBtn.style.cssText = `
 			background: ${StudioTokens.colors.accent};
 			color: #090b0e;
@@ -935,7 +969,7 @@ export class DeathScreenEditor {
 			gap: 5px;
 			transition: ${StudioTokens.transitions.fast};
 		`;
-		saveBtn.innerHTML = `${renderStudioIcon("save", 13, "#090b0e")} <span>Guardar</span>`;
+		saveBtn.innerHTML = `${renderStudioIcon("save", 13, "#090b0e")} <span>Aplicar</span>`;
 		saveBtn.onclick = () => {
 			this.hasUnsavedChanges = false;
 			this.onSync();
@@ -1702,6 +1736,15 @@ export class DeathScreenEditor {
 		// Right Controls: Safe Area, Grid, Snapping
 		const rightC = document.createElement("div");
 		rightC.style.cssText = "display: flex; align-items: center; gap: 8px;";
+		if (this.onPreviewFullscreen) {
+			const realPreview = document.createElement("button");
+			realPreview.type = "button";
+			realPreview.textContent = "Vista real";
+			realPreview.title = "Reproducir la secuencia completa sobre el mundo, con CSS y Viper Motion";
+			realPreview.style.cssText = `background:${StudioTokens.colors.accent};color:#090b0e;border:0;border-radius:4px;padding:4px 9px;font-size:11px;font-weight:700;cursor:pointer;`;
+			realPreview.onclick = () => this.onPreviewFullscreen?.(this.previewState);
+			rightC.appendChild(realPreview);
+		}
 
 		const snapBtn = document.createElement("button");
 		snapBtn.type = "button";
@@ -1909,6 +1952,7 @@ export class DeathScreenEditor {
 
 		this.canvasEl.style.width = `${canvasW}px`;
 		this.canvasEl.style.height = `${canvasH}px`;
+		this.updateCanvas();
 
 		this.canvasWrapper.style.transform = `translate(${this.canvasPanX}px, ${this.canvasPanY}px) scale(${this.zoomLevel})`;
 		this.updateStatusBar();
@@ -1917,7 +1961,10 @@ export class DeathScreenEditor {
 	// --- 4. UPDATE CANVAS CONTENTS & GIZMOS ---
 	public updateCanvas() {
 		if (!this.canvasEl) return;
+		this.canvasCubeScene?.dispose();
+		this.canvasCubeScene = null;
 		this.canvasEl.innerHTML = "";
+		this.canvasEl.id = "viper-motion-preview";
 
 		// 1. Reference Backdrop
 		this.canvasBgLayer = document.createElement("div");
@@ -1933,17 +1980,33 @@ export class DeathScreenEditor {
 		} else {
 			// Dark Studio / Screen Background
 			const bg = this.screen.background;
-			if (bg && bg.type === "image" && bg.imageUrl) {
+			if (bg && (bg.type === "image" || bg.type === "animated") && bg.imageUrl) {
 				this.canvasBgLayer.style.backgroundImage = `url("${bg.imageUrl}")`;
 				this.canvasBgLayer.style.backgroundSize = bg.imageFit || "cover";
 				this.canvasBgLayer.style.backgroundPosition = bg.imagePosition || "center";
-			} else if (bg && bg.type === "gradient" && bg.gradient) {
+			} else if (bg && (bg.type === "gradient" || bg.type === "animated") && bg.gradient) {
 				this.canvasBgLayer.style.background = bg.gradient;
 			} else {
 				this.canvasBgLayer.style.background = this.screen.backgroundColor || "#090b0e";
 			}
 		}
 		this.canvasEl.appendChild(this.canvasBgLayer);
+		if (this.canvasBackdropMode === "dark" && this.screen.background?.animation?.enabled && this.screen.background.animation.type === "voxel_cubes") {
+			const motion = this.screen.motion as MotionComposition | undefined;
+			this.canvasCubeScene = createDeathCubeScene(motion?.backgroundScene, Boolean(this.screen.accessibility?.reduceMotion));
+			this.canvasBgLayer.appendChild(this.canvasCubeScene.element);
+			this.canvasCubeScene.play(motion?.backgroundTimeline || [], false);
+			this.canvasCubeScene.seek(this.timelineCurrentTime, !this.isPlayingSequence);
+		}
+		const motionCss = this.screen.customCss || (this.screen.motion as MotionComposition | undefined)?.css;
+		if (motionCss) {
+			const checked = validateMotionCss(motionCss);
+			if (!checked.errors.length) {
+				const style = document.createElement("style");
+				style.textContent = checked.css.replaceAll("#viper-death-screen", "#viper-motion-preview");
+				this.canvasEl.appendChild(style);
+			}
+		}
 
 		// Background overlay tint for text readability
 		const overlayEl = document.createElement("div");
@@ -1988,6 +2051,9 @@ export class DeathScreenEditor {
 		// 4. Render Death Screen Elements
 		const elements = this.screen.elements || [];
 		const sorted = [...elements].sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
+		const previewScale = Math.min(1,
+			(this.canvasEl.clientWidth || window.innerWidth) / Math.max(1, window.innerWidth),
+			(this.canvasEl.clientHeight || window.innerHeight) / Math.max(1, window.innerHeight));
 
 		sorted.forEach((elem) => {
 			if (elem.visible === false) return;
@@ -2014,17 +2080,18 @@ export class DeathScreenEditor {
 
 			if (s.backgroundColor) node.style.backgroundColor = s.backgroundColor;
 			if (s.borderColor) node.style.borderColor = s.borderColor;
-			if (s.borderWidth) node.style.borderWidth = `${s.borderWidth}px`;
+			if (s.borderWidth) node.style.borderWidth = `${Math.max(1, s.borderWidth * previewScale)}px`;
 			if (s.borderStyle) node.style.borderStyle = s.borderStyle;
-			if (s.borderRadius) node.style.borderRadius = `${s.borderRadius}px`;
+			if (s.borderRadius) node.style.borderRadius = `${s.borderRadius * previewScale}px`;
 			if (s.boxShadow) node.style.boxShadow = s.boxShadow;
 			if (s.backdropBlur) node.style.backdropFilter = `blur(${s.backdropBlur}px)`;
 			if (s.color) node.style.color = s.color;
-			if (s.fontSize) node.style.fontSize = `${s.fontSize}px`;
+			if (s.fontSize) node.style.fontSize = `${Math.max(6, s.fontSize * previewScale)}px`;
 			if (s.fontWeight) node.style.fontWeight = String(s.fontWeight);
 			if (s.fontFamily) node.style.fontFamily = s.fontFamily;
 			if (s.textAlign) node.style.textAlign = s.textAlign;
 			if (s.letterSpacing) node.style.letterSpacing = `${s.letterSpacing}px`;
+			if (s.padding !== undefined) node.style.padding = typeof s.padding === "number" ? `${s.padding * previewScale}px` : s.padding;
 
 			// Content evaluation
 			let rawContent = elem.text || elem.content || "";
@@ -2465,6 +2532,39 @@ export class DeathScreenEditor {
 
 		const scroll = document.createElement("div");
 		scroll.style.cssText = "flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px;";
+		const motion = this.screen.motion as MotionComposition | undefined;
+		if (motion?.backgroundPreset === "bg_voxel_cubes") {
+			const scene = motion.backgroundScene || (motion.backgroundScene = structuredClone(CUBE_DEFAULTS));
+			const refreshScene = () => { this.onSync(); this.updateCanvas(); this.applyTimelineFrame(this.timelineCurrentTime); this.updateTimelineDock(); };
+			const box = this.createSectionBox("Escena 3D · Cubos VIPER");
+			const layout = document.createElement("select");
+			for (const [value,label] of [["orbital","Órbita"],["tunnel","Túnel"],["scatter","Dispersión"]]) { const option=document.createElement("option");option.value=value;option.textContent=label;layout.appendChild(option); }
+			layout.value=scene.layout;
+			layout.onchange=()=>{scene.layout=layout.value as typeof scene.layout;refreshScene();};
+			box.appendChild(layout);
+			const colors=document.createElement("input");colors.type="text";colors.value=scene.colors.join(", ");colors.title="Colores hexadecimales separados por coma";
+			colors.onchange=()=>{const values=colors.value.split(",").map(v=>v.trim());if(values.length<1||values.length>6||values.some(v=>!/^#[0-9a-fA-F]{6}$/.test(v)))return;scene.colors=values;refreshScene();};
+			box.appendChild(colors);
+			for (const [key,[min,max]] of Object.entries(BACKGROUND_RANGES)) {
+				const row=document.createElement("label");row.style.cssText="display:flex;justify-content:space-between;gap:8px;font-size:11px";row.textContent=key;
+				const input=document.createElement("input");input.type="number";input.min=String(min);input.max=String(max);input.step=key==="count"?"1":"0.1";input.value=String(scene[key as keyof typeof scene] ?? CUBE_DEFAULTS[key as keyof typeof CUBE_DEFAULTS]);input.style.cssText="width:70px;background:#111;color:white;border:1px solid #444";
+				input.onchange=()=>{const value=Number(input.value);if(!Number.isFinite(value)||value<min||value>max||(key==="count"&&!Number.isInteger(value)))return;(scene as unknown as Record<string,unknown>)[key]=value;refreshScene();};
+				row.appendChild(input);box.appendChild(row);
+			}
+			const addTrack=document.createElement("button");addTrack.type="button";addTrack.textContent="Añadir pista del fondo";
+			addTrack.onclick=()=>{if((motion.backgroundTimeline?.length||0)>=16)return;const at=Math.min(this.timelineCurrentTime,Math.max(0,motion.durationMs-1000));(motion.backgroundTimeline ||= []).push({property:"formation",at,duration:Math.min(1000,motion.durationMs-at),from:scene.formation??1,to:scene.formation??1});refreshScene();this.updatePropertiesPanel();};
+			box.appendChild(addTrack);
+			for (const [index,track] of (motion.backgroundTimeline||[]).entries()) {
+				const row=document.createElement("div");row.dataset.backgroundTrackIndex=String(index);row.style.cssText="display:grid;grid-template-columns:1fr 1fr;gap:3px;padding:4px;border-top:1px solid #444";
+				const property=document.createElement("select");
+				for(const key of Object.keys(BACKGROUND_RANGES).filter(key=>key!=="count")){const option=document.createElement("option");option.value=key;option.textContent=key;property.appendChild(option);}property.value=track.property;
+				property.onchange=()=>{track.property=property.value as MotionBackgroundProperty;const value=scene[track.property]??CUBE_DEFAULTS[track.property];track.from=value;track.to=value;refreshScene();this.updatePropertiesPanel();};row.appendChild(property);
+				for(const key of ["at","duration","from","to"] as const){const input=document.createElement("input");input.type="number";input.value=String(track[key]);input.title=key;input.style.cssText="min-width:0;background:#111;color:white;border:1px solid #444";input.onchange=()=>{const value=Number(input.value);const range=key==="from"||key==="to"?BACKGROUND_RANGES[track.property]:key==="at"?[0,motion.durationMs]:[0,motion.durationMs-track.at];if(!Number.isFinite(value)||value<range[0]||value>range[1]){input.value=String(track[key]);return;}track[key]=value;refreshScene();};row.appendChild(input);}
+				const easing=document.createElement("select");easing.title="Curva de movimiento";for(const value of ["linear","inQuad","outQuad","inOutQuad","inCubic","outCubic","inOutCubic","outExpo","outBack"]){const option=document.createElement("option");option.value=value;option.textContent=value;easing.appendChild(option);}easing.value=track.ease||"linear";easing.onchange=()=>{track.ease=easing.value;refreshScene();};row.appendChild(easing);
+				const remove=document.createElement("button");remove.textContent="Eliminar pista";remove.onclick=()=>{motion.backgroundTimeline?.splice(index,1);refreshScene();this.updatePropertiesPanel();};row.appendChild(remove);box.appendChild(row);
+			}
+			scroll.appendChild(box);
+		}
 
 		scroll.appendChild(this.createTextInput("Título Global", this.screen.title || "HAS MUERTO", "", (v) => {
 			this.recordHistory();
@@ -2510,8 +2610,95 @@ export class DeathScreenEditor {
 		};
 		bgSec.appendChild(launchBgBtn);
 		scroll.appendChild(bgSec);
+		scroll.appendChild(this.createMotionProgrammingPanel());
 
 		this.propertiesPanelEl!.appendChild(scroll);
+	}
+
+	private createMotionProgrammingPanel(): HTMLElement {
+		const details = document.createElement("details");
+		details.style.cssText = "border:1px solid #3d445c;border-radius:6px;padding:9px;background:#151a24;";
+		const summary = document.createElement("summary");
+		summary.textContent = "Viper Motion · CSS y Anime.js";
+		summary.style.cssText = "cursor:pointer;color:#00d2ff;font-weight:700;";
+		details.appendChild(summary);
+		const help = document.createElement("p");
+		help.textContent = "Opcional. Usa [data-element-id=\"id\"] para CSS y pistas JSON para animar capas. El código se valida antes de aplicarse.";
+		help.style.cssText = "font-size:11px;color:#aab8c7;line-height:1.5;";
+		details.appendChild(help);
+		const css = document.createElement("textarea");
+		css.setAttribute("aria-label", "CSS personalizado");
+		css.value = this.screen.customCss || (this.screen.motion as MotionComposition | undefined)?.css || "";
+		css.placeholder = '[data-element-id="death-title"] { color: #38bdf8 !important; }';
+		css.style.cssText = "width:100%;height:130px;box-sizing:border-box;background:#090c14;color:#d5e9ff;font:11px/1.5 Consolas,monospace;border:1px solid #405066;border-radius:4px;resize:vertical;";
+		details.appendChild(css);
+		const json = document.createElement("textarea");
+		json.setAttribute("aria-label", "Motion JSON");
+		json.value = this.screen.motion ? JSON.stringify(this.screen.motion, null, 2) : "";
+		json.placeholder = '{ "schemaVersion": 1, "name": "Mi composición", "compatibleTypes": ["death"], "durationMs": 1500, "layers": [], "timeline": [] }';
+		json.style.cssText = css.style.cssText + "height:170px;";
+		details.appendChild(json);
+		const status = document.createElement("p");
+		status.style.cssText = "font-size:11px;white-space:pre-wrap;color:#aab8c7;";
+		details.appendChild(status);
+		const row = document.createElement("div");
+		row.style.cssText = "display:flex;flex-wrap:wrap;gap:5px;";
+		const button = (label: string, action: () => void) => { const b = document.createElement("button"); b.type="button"; b.textContent=label; b.style.cssText="background:#263044;color:#fff;border:1px solid #456078;border-radius:4px;padding:5px;cursor:pointer;font-size:11px;"; b.onclick=action; row.appendChild(b); };
+		const check = () => {
+			const errors = [...validateMotionCss(css.value).errors];
+			const parsed = json.value.trim() ? validateMotionJson(json.value) : { errors: [] };
+			errors.push(...parsed.errors);
+			status.textContent = errors.length ? errors.join("\n") : "Válido para pantalla de muerte.";
+			status.style.color = errors.length ? "#ff7280" : "#56dbb0";
+			return { errors, parsed };
+		};
+		button("Validar", () => { check(); });
+		button("Aplicar", () => {
+			const { errors, parsed } = check();
+			if (errors.length) return;
+			const composition = (parsed as ReturnType<typeof validateMotionJson>).composition;
+			if (composition && !composition.compatibleTypes.includes("death")) { status.textContent = "La composición no admite pantallas de muerte."; return; }
+			this.recordHistory();
+			this.screen.customCss = css.value;
+			if (composition) composition.css = css.value;
+			this.screen.motion = composition;
+			if (composition) this.timelineTotalDuration = Math.max(100, composition.durationMs);
+			if (composition?.backgroundPreset) {
+				const preset = StudioBackgroundManager.PRESETS.find((item) => item.id === composition.backgroundPreset);
+				if (preset) this.screen.background = normalizeDeathScreenBackground(preset.config, this.screen.backgroundColor);
+			}
+			if (composition?.layers.length) {
+				this.screen.elements = composition.layers.map((layer) => ({ id: layer.id, name: layer.id, type: layer.type as DeathScreenElementType, x: layer.x ?? 50, y: layer.y ?? 50, width: layer.width ?? 40, height: layer.height ?? 10, visible: true, content: layer.content || "", action: layer.action as DeathActionButtonType | undefined, style: (layer.style || {}) as DeathScreenElement["style"] }));
+				for (const track of composition.timeline) {
+					const element = this.screen.elements.find((item) => item.id === track.target);
+				if (element) {
+					const frames = element.keyframes || (element.keyframes = []);
+					for (const [time, position] of [[track.at, 0], [track.at + track.duration, 1]] as const) {
+						let frame = frames.find((item) => item.time === time);
+						if (!frame) { frame = { time }; frames.push(frame); }
+						Object.assign(frame, Object.fromEntries(Object.entries(track.properties).map(([key, value]) => [key, value[position]])));
+					}
+					frames.sort((a, b) => a.time - b.time);
+				}
+				}
+			}
+			this.hasUnsavedChanges = true;
+			this.onSync(); this.updateCanvas(); this.updateLayersList(); this.updateTimelineDock(); this.updateStatusBar();
+		});
+		button("Exportar", () => {
+			const supportedStyle = new Set(["fontSize", "fontWeight", "fontFamily", "color", "textAlign", "textTransform", "letterSpacing", "lineHeight", "backgroundColor", "borderColor", "borderWidth", "borderRadius", "opacity", "padding", "boxShadow", "textShadow", "rotation", "scaleX", "scaleY", "gradient", "filter", "clipPath"]);
+			const payload = this.screen.motion || { schemaVersion:1, name:this.screen.title || "Composición nueva", compatibleTypes:["death"], durationMs:3000, layers:(this.screen.elements || []).map((e) => ({ id:e.id,type:e.type,content:e.content,x:e.x,y:e.y,width:e.width,height:e.height,style:Object.fromEntries(Object.entries(e.style || {}).filter(([key]) => supportedStyle.has(key))),action:e.action })), timeline:[], css:this.screen.customCss || "" };
+			const checked = validateMotionJson(payload);
+			if (checked.errors.length) { status.textContent = checked.errors.join("\n"); status.style.color="#ff7280"; return; }
+			const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:"application/json"})); a.download="viper-motion.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href),1000);
+		});
+		const input=document.createElement("input"); input.type="file"; input.accept=".json,.css,application/json,text/css"; input.style.display="none";
+		input.onchange=async () => { const file=input.files?.[0]; if (!file) return; const source=await file.text(); if (file.name.endsWith(".css")) css.value=source; else { json.value=source; const parsed=validateMotionJson(source); if (parsed.composition?.css) css.value=parsed.composition.css; } check(); };
+		details.appendChild(input);
+		button("Importar", () => input.click());
+		button("Restaurar", () => { css.value=this.screen.customCss || (this.screen.motion as MotionComposition | undefined)?.css || ""; json.value=this.screen.motion ? JSON.stringify(this.screen.motion,null,2) : ""; status.textContent="Última versión aplicada restaurada."; });
+		details.appendChild(row);
+		return details;
 	}
 
 	private renderMultiSelectInspector() {
@@ -3050,7 +3237,7 @@ export class DeathScreenEditor {
 		`;
 		playBtn.innerHTML = `${renderStudioIcon(this.isPlayingSequence ? "pause" : "play", 13, "#090b0e")} <span>${this.isPlayingSequence ? "Pausa" : "Play"}</span>`;
 		playBtn.onclick = () => {
-			if (this.isPlayingSequence) this.stopTimelineSequence();
+			if (this.isPlayingSequence) this.pauseTimelineSequence();
 			else this.playTimelineSequence();
 		};
 
@@ -3301,8 +3488,8 @@ export class DeathScreenEditor {
 		const rulerTrack = document.createElement("div");
 		rulerTrack.style.cssText = "flex: 1; height: 100%; position: relative; cursor: crosshair;";
 
-		// Time Marks (0.0s, 0.5s, 1.0s, 1.5s, 2.0s, 2.5s, 3.0s)
-		const intervals = [0, 500, 1000, 1500, 2000, 2500, 3000];
+		const tickStep = this.timelineTotalDuration > 10000 ? 3000 : this.timelineTotalDuration > 5000 ? 1000 : 500;
+		const intervals = Array.from({length: Math.floor(this.timelineTotalDuration / tickStep) + 1}, (_, index) => index * tickStep);
 		intervals.forEach((t) => {
 			const pct = (t / this.timelineTotalDuration) * 100;
 			const tick = document.createElement("div");
@@ -3381,6 +3568,25 @@ export class DeathScreenEditor {
 		const trackContainer = document.createElement("div");
 		trackContainer.className = "custom-scrollbar";
 		trackContainer.style.cssText = "flex: 1; overflow-y: auto; overflow-x: hidden; position: relative;";
+		const backgroundTracks = (this.screen.motion as MotionComposition | undefined)?.backgroundTimeline || [];
+		for (const [index, track] of backgroundTracks.entries()) {
+			const row = document.createElement("div");
+			row.style.cssText = `display:flex;height:28px;border-bottom:1px solid ${StudioTokens.colors.borderSubtle};background:${StudioTokens.colors.surface2};`;
+			const label = document.createElement("button");
+			label.type = "button";
+			label.textContent = `◆ Fondo · ${track.property}`;
+			label.title = "Editar pista del fondo en Ajustes Globales";
+			label.style.cssText = `width:200px;text-align:left;padding:0 8px;border:0;border-right:1px solid ${StudioTokens.colors.borderSubtle};background:transparent;color:${StudioTokens.colors.accent};cursor:pointer;font-size:11px;`;
+			label.onclick = () => { this.selectElement(null); this.updatePropertiesPanel(); };
+			const bar = document.createElement("div");
+			bar.style.cssText = "flex:1;position:relative;background:rgba(0,0,0,.2)";
+			const segment = document.createElement("div");
+			segment.className = "studio-background-track";
+			segment.dataset.trackIndex = String(index);
+			segment.title = `${track.property}: ${track.from} → ${track.to} · ${track.at}–${track.at + track.duration} ms`;
+			segment.style.cssText = `position:absolute;left:${track.at / this.timelineTotalDuration * 100}%;width:${Math.max(.5, track.duration / this.timelineTotalDuration * 100)}%;top:8px;height:12px;border-radius:3px;background:${StudioTokens.colors.accent};opacity:.75;`;
+			bar.appendChild(segment);row.append(label,bar);trackContainer.appendChild(row);
+		}
 
 		const elems = this.screen.elements || [];
 		elems.forEach((elem) => {
@@ -3588,6 +3794,7 @@ export class DeathScreenEditor {
 	}
 
 	public applyTimelineFrame(time: number) {
+		this.canvasCubeScene?.seek(time, !this.isPlayingSequence);
 		const elems = this.screen.elements || [];
 		elems.forEach((elem) => {
 			const dom = this.canvasEl?.querySelector(`[data-element-id="${elem.id}"]`) as HTMLElement;
@@ -3670,7 +3877,8 @@ export class DeathScreenEditor {
 
 	public playTimelineSequence() {
 		this.isPlayingSequence = true;
-		this.timelineCurrentTime = 0;
+		if (this.timelineCurrentTime >= this.timelineTotalDuration) this.timelineCurrentTime = 0;
+		this.applyTimelineFrame(this.timelineCurrentTime);
 		this.updateTimelineDock();
 
 		const step = 33; // ~30 fps update
@@ -3696,6 +3904,14 @@ export class DeathScreenEditor {
 				playhead.style.left = `${(this.timelineCurrentTime / this.timelineTotalDuration) * 100}%`;
 			}
 		}, step);
+	}
+
+	public pauseTimelineSequence() {
+		this.isPlayingSequence = false;
+		if (this.timelineTimerId) clearInterval(this.timelineTimerId);
+		this.timelineTimerId = null;
+		this.applyTimelineFrame(this.timelineCurrentTime);
+		this.updateTimelineDock();
 	}
 
 	public stopTimelineSequence() {
@@ -3754,7 +3970,7 @@ export class DeathScreenEditor {
 		if (ind) {
 			ind.innerHTML = this.hasUnsavedChanges
 				? `<span style="width:6px; height:6px; border-radius:50%; background:${StudioTokens.colors.warning};"></span> Modificado`
-				: `${renderStudioIcon("check", 12, StudioTokens.colors.success)} Guardado`;
+				: `${renderStudioIcon("check", 12, StudioTokens.colors.success)} En el mapa`;
 			(ind as HTMLElement).style.color = this.hasUnsavedChanges ? StudioTokens.colors.warning : StudioTokens.colors.success;
 		}
 	}

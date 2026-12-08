@@ -230,14 +230,14 @@ export class DeathManager {
 			if (delay > 0) {
 				if (behavior === "auto") {
 					this.respawnTimer = setTimeout(() => {
-						this.executeRespawn({ fromTimer: true });
+						this.deathScreen.requestAutoRespawn();
 					}, delay * 1000) as any;
 				}
 				// If behavior === "button", button enables when countdown reaches zero without auto-respawn
 			} else {
 				// Immediate respawn (no delay): execute immediately if auto
 				if (behavior === "auto") {
-					this.executeRespawn({ fromTimer: true });
+					this.deathScreen.requestAutoRespawn();
 				}
 			}
 		} else if (!willRespawn && mode.respawnPolicy === "spectator") {

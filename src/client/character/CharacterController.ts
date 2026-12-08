@@ -1525,6 +1525,7 @@ export class CharacterController {
     } else if (this.currentType === "polygon" && this.polygonModel) {
       this.polygonModel.setVisible(true);
     } else if (this.currentType === "skin" && this.polygonModelSkin) {
+      this.polygonModelSkin.clearDebris();
       this.polygonModelSkin.setVisible(true);
     }
 

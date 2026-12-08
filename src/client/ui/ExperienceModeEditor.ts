@@ -3,13 +3,44 @@ import type {
 	ExperienceModesData,
 	DeathActionButtonType,
 	DeathScreenActionButton,
+	DeathScreenElement,
 } from "../types/experienceMode.types";
 import {
 	createDefaultExperienceModes,
+	createDefaultDeathScreenElements,
+	normalizeDeathScreenBackground,
 	normalizeExperienceModesConfig,
+	sanitizeImageUrl,
 } from "../types/experienceMode.types";
 import type { DeathScreenEditor } from "./DeathScreenEditor";
 import { renderStudioIcon } from "./studio/StudioIcons";
+import type { MotionComposition } from "./studio/ViperMotion";
+import { validateMotionJson } from "./studio/ViperMotion";
+import { StudioBackgroundManager } from "./studio/StudioBackgroundManager";
+import { CUBE_DEFAULTS } from "./studio/DeathCubeBackground";
+import ultimaLuz from "./studio/presets/ultima-luz.json";
+import protocoloFractura from "./studio/presets/protocolo-fractura.json";
+import orbitaImpacto from "./studio/presets/orbita-impacto.json";
+import puntoFinal from "./studio/presets/punto-final.json";
+import eclipseOrbital from "./studio/presets/eclipse-orbital.json";
+import eclipseTunnel from "./studio/presets/eclipse-tunnel.json";
+import eclipseDispersion from "./studio/presets/eclipse-dispersion.json";
+import colapsoOrbital from "./studio/presets/colapso-orbital.json";
+import tunelCinetico from "./studio/presets/tunel-cinetico.json";
+import reconstruccion from "./studio/presets/reconstruccion.json";
+
+const MOTION_DEATH_TEMPLATES: Record<string, unknown> = {
+	"ultima-luz": ultimaLuz,
+	"protocolo-fractura": protocoloFractura,
+	"orbita-impacto": orbitaImpacto,
+	"punto-final": puntoFinal,
+	"eclipse-orbital": eclipseOrbital,
+	"eclipse-tunnel": eclipseTunnel,
+	"eclipse-dispersion": eclipseDispersion,
+	"colapso-orbital": colapsoOrbital,
+	"tunel-cinetico": tunelCinetico,
+	"reconstruccion": reconstruccion,
+};
 
 export class ExperienceModeEditor {
 	private game: any;
@@ -18,7 +49,7 @@ export class ExperienceModeEditor {
 	private selectedModeId: string | null = null;
 	private previewState: "respawn" | "last_life" | "game_over" | "spectator" = "respawn";
 	private visualEditor: DeathScreenEditor | null = null;
-	private showVisualEditor = true;
+	private showVisualEditor = false;
 
 	constructor(game: any, gameConfigPanel: any) {
 		this.game = game;
@@ -46,6 +77,14 @@ export class ExperienceModeEditor {
 	}
 
 	private sync() {
+		const supportedStyle = new Set(["fontSize", "fontWeight", "fontFamily", "color", "textAlign", "textTransform", "letterSpacing", "lineHeight", "backgroundColor", "borderColor", "borderWidth", "borderRadius", "opacity", "padding", "boxShadow", "textShadow", "rotation", "scaleX", "scaleY", "gradient", "filter", "clipPath"]);
+		for (const mode of this.gameConfig?.experienceModes || []) {
+			const screen = mode.deathScreen;
+			const motion = screen?.motion as MotionComposition | undefined;
+			if (motion?.layers && Array.isArray(screen.elements)) {
+				motion.layers = screen.elements.map((element) => ({ id: element.id, type: element.type, content: element.content, x: element.x, y: element.y, width: element.width, height: element.height, style: Object.fromEntries(Object.entries(element.style || {}).filter(([key]) => supportedStyle.has(key))), action: element.action }));
+			}
+		}
 		if (this.gameConfigPanel && typeof this.gameConfigPanel.syncConfig === "function") {
 			this.gameConfigPanel.syncConfig();
 		}
@@ -82,20 +121,9 @@ export class ExperienceModeEditor {
 		// 2. Basic Info (Name, Description)
 		wrapper.appendChild(this.createBasicInfoSection(currentMode));
 
-		// 3. Enabled Death Causes
-		wrapper.appendChild(this.createCausesSection(currentMode));
-
-		// 4. Respawn Rules & Lives
-		wrapper.appendChild(this.createRespawnRulesSection(currentMode));
-
-		// 5. Role-specific death profiles and spectator performance
-		wrapper.appendChild(this.createRoleAndSpectatorSection(modesData, currentMode));
-
-		// 6. Death Screen Visuals & Actions
-		wrapper.appendChild(this.createDeathScreenSection(currentMode));
-
-		// 7. Interactive Preview Bar
-		wrapper.appendChild(this.createPreviewSection(currentMode));
+		// Start with the creator's death-screen workflow. Rules and advanced tools
+		// are placed inside this section in the order they are needed.
+		wrapper.appendChild(this.createDeathScreenSection(currentMode, modesData));
 
 		container.appendChild(wrapper);
 	}
@@ -834,9 +862,88 @@ export class ExperienceModeEditor {
 		return label;
 	}
 
-	private createDeathScreenSection(mode: ExperienceModeProfile): HTMLElement {
-		const section = this.createSectionBox("Personalización de la Pantalla de Muerte");
+	private createDeathScreenSection(mode: ExperienceModeProfile, modesData: ExperienceModesData): HTMLElement {
+		const section = this.createSectionBox("Pantalla de muerte");
 		const screen = mode.deathScreen;
+		const templateHeading = document.createElement("strong");
+		templateHeading.textContent = "1. Elige una plantilla";
+		section.appendChild(templateHeading);
+		const templateHint = document.createElement("small");
+		templateHint.textContent = "Una base lista para jugar. Puedes cambiar cada elemento después.";
+		section.appendChild(templateHint);
+		const templateGrid = document.createElement("div");
+		templateGrid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;";
+		const templates = [
+			{ id: "classic", name: "Cinemática VIPER", accent: "#00d2ff", description: "Mundo visible y jerarquía amplia" },
+			{ id: "tactical", name: "Táctica", accent: "#ff4d5b", description: "Datos de combate y claridad" },
+			{ id: "minimal", name: "Minimal", accent: "#ffffff", description: "Impacto directo y limpio" },
+			{ id: "arcade", name: "Arcade", accent: "#ffc857", description: "Energía y color" },
+			{ id: "racing", name: "Velocidad", accent: "#20d6ff", description: "Ritmo de competición" },
+			{ id: "ultima-luz", name: "Última luz", accent: "#d9ad76", description: "Cinemática cálida y pausada" },
+			{ id: "protocolo-fractura", name: "Protocolo fractura", accent: "#6ceaff", description: "Geometría y cubos 3D" },
+			{ id: "orbita-impacto", name: "Órbita de impacto", accent: "#8ddaff", description: "Movimiento circular sobre el mundo" },
+			{ id: "punto-final", name: "Punto final", accent: "#f4e8ce", description: "Editorial y tipografía cinética" },
+			{ id: "eclipse-orbital", name: "Eclipse · Órbita", accent: "#f4be8d", description: "Círculo profundo y formación cálida" },
+			{ id: "eclipse-tunnel", name: "Eclipse · Túnel", accent: "#78e9f7", description: "Perspectiva frontal y avance continuo" },
+			{ id: "eclipse-dispersion", name: "Eclipse · Dispersión", accent: "#d86f61", description: "Fragmentos cercanos y lejanos" },
+			{ id: "colapso-orbital", name: "Eclipse · Colapso orbital", accent: "#f5d3a7", description: "Forma, gira, colapsa y estalla" },
+			{ id: "tunel-cinetico", name: "Eclipse · Túnel cinético", accent: "#8be7fb", description: "Viaje repetido por la profundidad" },
+			{ id: "reconstruccion", name: "Eclipse · Reconstrucción", accent: "#a7efe2", description: "Fragmentos que se unen y desintegran" },
+		] as const;
+		templates.forEach((template) => {
+			const button = document.createElement("button");
+			button.type = "button";
+			button.style.cssText = `min-height:92px;text-align:left;padding:12px;border-radius:8px;cursor:pointer;color:#fff;background:linear-gradient(145deg,${template.accent}2b,#0b0e17 62%);border:1px solid ${template.accent}66;display:flex;flex-direction:column;gap:5px;`;
+			const name = document.createElement("strong"); name.textContent = template.name;
+			const description = document.createElement("small"); description.textContent = template.description;
+			button.append(name, description);
+			button.setAttribute("aria-label", `Aplicar plantilla ${template.name}`);
+			button.onclick = () => {
+				const preset = MOTION_DEATH_TEMPLATES[template.id];
+				if (preset) {
+					const checked = validateMotionJson(preset);
+					if (!checked.composition) return;
+					const motion = structuredClone(checked.composition);
+					screen.accentColor = template.accent;
+					screen.motion = motion;
+					screen.customCss = motion.css || "";
+					screen.version = 2;
+					screen.elements = motion.layers.map((layer) => ({
+						id: layer.id, name: layer.id, type: layer.type, x: layer.x ?? 50, y: layer.y ?? 50,
+						width: layer.width ?? 40, height: layer.height ?? 10, visible: true,
+						content: layer.content || "", action: layer.action, style: layer.style || {},
+						keyframes: motion.timeline.filter((track) => track.target === layer.id).flatMap((track) => [
+							{ time: track.at, ...Object.fromEntries(Object.entries(track.properties).map(([key, pair]) => [key, pair[0]])) },
+							{ time: track.at + track.duration, ...Object.fromEntries(Object.entries(track.properties).map(([key, pair]) => [key, pair[1]])) },
+						]),
+					})) as DeathScreenElement[];
+					const title = screen.elements.find((element) => element.type === "title");
+					if (title) screen.title = title.content;
+					const background = StudioBackgroundManager.PRESETS.find((item) => item.id === motion.backgroundPreset);
+					if (background) {
+						screen.backgroundImage = "";
+						screen.background = normalizeDeathScreenBackground({ ...background.config, imageUrl: "" }, screen.backgroundColor);
+					}
+				} else {
+					screen.motion = undefined;
+					screen.customCss = "";
+					screen.backgroundImage = "";
+					screen.background = normalizeDeathScreenBackground({ type: "color", color: screen.backgroundColor, imageUrl: "", animation: { enabled: false, type: "none" } }, screen.backgroundColor);
+					screen.elements = createDefaultDeathScreenElements(template.id, screen.accentColor, screen.backgroundColor, screen.title, screen.message);
+				}
+				const actions = screen.elements.filter((element) => element.type === "action_button");
+				if (!preset) actions.forEach((element) => {
+					const existing = screen.buttons.find((button) => button.action === element.action);
+					if (existing) { element.content = existing.label; element.isPrimary = existing.isPrimary; }
+				});
+				screen.buttons = actions.map((element) => ({ id: element.id, label: element.content || "Aceptar", action: element.action || "respawn", isPrimary: Boolean(element.isPrimary) }));
+				this.sync();
+				this.visualEditor?.setMode(mode);
+				if (this.container) this.render(this.container);
+			};
+			templateGrid.appendChild(button);
+		});
+		section.appendChild(templateGrid);
 
 		// Enabled toggle
 		const toggleRow = document.createElement("label");
@@ -864,6 +971,8 @@ export class ExperienceModeEditor {
 		}
 
 		// Header for Visual Designer
+		const advancedPanel = document.createElement("div");
+		advancedPanel.style.cssText = "display:flex;flex-direction:column;min-width:0;width:100%;";
 		const visualHeader = document.createElement("div");
 		visualHeader.style.cssText = "display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; margin: 4px 0 10px; min-width: 0;";
 		const visualTitle = document.createElement("strong");
@@ -901,13 +1010,13 @@ export class ExperienceModeEditor {
 		};
 		btnGroup.append(expandStudioBtn, toggleVisualBtn);
 		visualHeader.append(visualTitle, btnGroup);
-		section.appendChild(visualHeader);
+		// The full designer is appended after quick choices and sequence settings.
 
 		if (this.showVisualEditor) {
 			const editorContainer = document.createElement("div");
 			editorContainer.style.cssText = "margin-bottom: 12px; width: 100%; max-width: 100%; min-width: 0;";
 			editorContainer.textContent = "Cargando editor visual…";
-			section.appendChild(editorContainer);
+			advancedPanel.appendChild(editorContainer);
 			// Load the designer only when the creator opens this section, keeping it out of the initial editor bundle.
 			import("./DeathScreenEditor").then(({ DeathScreenEditor: Editor }) => {
 				if (!editorContainer.isConnected) return;
@@ -927,6 +1036,10 @@ export class ExperienceModeEditor {
 							}));
 						}
 						this.sync();
+						const quickBg = this.container?.querySelector<HTMLSelectElement>('select[data-death-background]');
+						if (quickBg && mode.deathScreen.background?.animation?.type === "voxel_cubes") quickBg.value = "voxel_cubes";
+						const quickTitleInput = this.container?.querySelector<HTMLInputElement>('input[data-death-title]');
+						if (quickTitleInput) quickTitleInput.value = mode.deathScreen.title;
 					},
 					onPreviewFullscreen: (previewState) => {
 						if (this.game?.deathManager?.deathScreen) this.game.deathManager.deathScreen.showPreview(mode, previewState);
@@ -942,7 +1055,7 @@ export class ExperienceModeEditor {
 
 		// Quick basic fields
 		const quickTitle = document.createElement("div");
-		quickTitle.textContent = "Campos Rápidos de Compatibilidad:";
+		quickTitle.textContent = "2. Personalización rápida";
 		quickTitle.style.cssText = "font-size: 11px; color: #888; font-weight: 600; margin-top: 6px;";
 		section.appendChild(quickTitle);
 
@@ -957,6 +1070,7 @@ export class ExperienceModeEditor {
 		titleInput.type = "text";
 		titleInput.value = screen.title || "HAS MUERTO";
 		titleInput.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 6px; border-radius: 4px;";
+		titleInput.dataset.deathTitle = "";
 		titleInput.onchange = () => {
 			screen.title = titleInput.value.trim() || "HAS MUERTO";
 			const titleElem = screen.elements?.find((e) => e.type === "title");
@@ -993,7 +1107,26 @@ export class ExperienceModeEditor {
 		accentInput.value = screen.accentColor || "#ff3b47";
 		accentInput.style.cssText = "width: 100%; height: 34px; background: none; border: 1px solid #555; border-radius: 4px; cursor: pointer;";
 		accentInput.onchange = () => {
+			const previousAccent = screen.accentColor;
 			screen.accentColor = accentInput.value;
+			if (screen.motion && previousAccent) {
+				for (const element of screen.elements || []) {
+					for (const key of ["color", "backgroundColor", "borderColor"] as const) {
+						const value = element.style?.[key];
+						if (typeof value === "string" && value.toLowerCase().startsWith(previousAccent.toLowerCase())) {
+							element.style[key] = accentInput.value + value.slice(previousAccent.length);
+						}
+					}
+				}
+				const motion = screen.motion as MotionComposition;
+				motion.css = (motion.css || "").replaceAll(previousAccent, accentInput.value);
+				screen.customCss = motion.css;
+				if (motion.backgroundScene) {
+					const colors = motion.backgroundScene.colors;
+					const index = colors.findIndex((color) => color.toLowerCase() === previousAccent.toLowerCase());
+					colors[index >= 0 ? index : 0] = accentInput.value;
+				}
+			}
 			this.sync();
 			if (this.visualEditor) this.visualEditor.setMode(mode);
 		};
@@ -1005,7 +1138,9 @@ export class ExperienceModeEditor {
 		bgCol.innerHTML = "<label style='font-weight:600;'>Estilo de Fondo</label>";
 		const bgSelect = document.createElement("select");
 		bgSelect.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 6px; border-radius: 4px;";
+		bgSelect.dataset.deathBackground = "";
 		const bgOptions = [
+			{ v: "voxel_cubes", t: "Cubos 3D VIPER (animado)" },
 			{ v: "rgba(13, 15, 23, 0.92)", t: "Negro Obsidiana (Estándar)" },
 			{ v: "rgba(35, 10, 15, 0.94)", t: "Rojo Carmesí (Dramático)" },
 			{ v: "rgba(10, 24, 38, 0.92)", t: "Azul Cibernético (Sci-Fi)" },
@@ -1016,11 +1151,19 @@ export class ExperienceModeEditor {
 			const opt = document.createElement("option");
 			opt.value = bo.v;
 			opt.textContent = bo.t;
-			if (screen.backgroundColor === bo.v) opt.selected = true;
+			if (bo.v === "voxel_cubes" ? screen.background?.animation?.type === "voxel_cubes" && screen.background.animation.enabled : screen.background?.animation?.type !== "voxel_cubes" && screen.backgroundColor === bo.v) opt.selected = true;
 			bgSelect.appendChild(opt);
 		});
 		bgSelect.onchange = () => {
-			screen.backgroundColor = bgSelect.value;
+			if (screen.motion) (screen.motion as MotionComposition).backgroundPreset = bgSelect.value === "voxel_cubes" ? "bg_voxel_cubes" : undefined;
+			if (bgSelect.value === "voxel_cubes") {
+				screen.backgroundImage = "";
+				screen.background = normalizeDeathScreenBackground({ ...screen.background, type: "animated", color: "#090b16", imageUrl: "", gradient: "radial-gradient(circle at 70% 50%, rgba(22, 30, 54, .6), #080b15 85%)", overlayOpacity: 0.48, backdropBlur: 0, animation: { enabled: true, type: "voxel_cubes" } }, screen.backgroundColor);
+			} else {
+				screen.backgroundColor = bgSelect.value;
+				screen.backgroundImage = "";
+				screen.background = normalizeDeathScreenBackground({ ...screen.background, type: "color", color: bgSelect.value, imageUrl: "", gradient: undefined, animation: { enabled: false, type: "none" } }, bgSelect.value);
+			}
 			this.sync();
 			if (this.visualEditor) this.visualEditor.setMode(mode);
 		};
@@ -1037,12 +1180,33 @@ export class ExperienceModeEditor {
 		bgImgInput.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 6px; border-radius: 4px;";
 		bgImgInput.onchange = () => {
 			screen.backgroundImage = sanitizeImageUrl(bgImgInput.value) || "";
+			screen.background = normalizeDeathScreenBackground({ ...screen.background, type: screen.backgroundImage ? "image" : "gradient", imageUrl: screen.backgroundImage || undefined, animation: { enabled: false, type: "none" } }, screen.backgroundColor, screen.backgroundImage);
 			this.sync();
 			if (this.visualEditor) this.visualEditor.setMode(mode);
 		};
 		bgImgCol.appendChild(bgImgInput);
 
 		formGrid.append(titleCol, msgCol, colorCol1, bgCol, bgImgCol);
+		if (screen.motion && (screen.motion as MotionComposition).backgroundPreset === "bg_voxel_cubes") {
+			const motion = screen.motion as MotionComposition;
+			const scene = motion.backgroundScene || (motion.backgroundScene = structuredClone(CUBE_DEFAULTS));
+			const quickScene = document.createElement("div");
+			quickScene.style.cssText = "grid-column:span 2;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;padding:10px;border:1px solid #444;border-radius:6px;";
+			const fields: Array<[string, keyof typeof scene, number, number, number]> = [
+				["Intensidad","intensity",0,1,.05],["Velocidad","speed",0,3,.1],["Profundidad","depth",0,1200,25],["Dispersión","spread",.1,2.5,.1],["Brillo","glow",0,1,.05],
+			];
+			for (const [label,key,min,max,step] of fields) {
+				const wrap=document.createElement("label"); wrap.style.cssText="display:flex;flex-direction:column;gap:4px;font-size:11px"; wrap.textContent=label;
+				const range=document.createElement("input");range.type="range";range.min=String(min);range.max=String(max);range.step=String(step);range.value=String(scene[key]);
+				range.oninput=()=>{(scene as unknown as Record<string,unknown>)[key]=Number(range.value);this.sync();};
+				wrap.appendChild(range);quickScene.appendChild(wrap);
+			}
+			const layoutWrap=document.createElement("label");layoutWrap.textContent="Estilo";layoutWrap.style.cssText="grid-column:span 5;display:flex;align-items:center;gap:10px;font-size:11px";
+			const layoutSelect=document.createElement("select");
+			for(const [value,label] of [["orbital","Órbita"],["tunnel","Túnel"],["scatter","Dispersión"]]){const option=document.createElement("option");option.value=value;option.textContent=label;layoutSelect.appendChild(option);}
+			layoutSelect.value=scene.layout;layoutSelect.onchange=()=>{scene.layout=layoutSelect.value as typeof scene.layout;this.sync();};layoutWrap.appendChild(layoutSelect);quickScene.appendChild(layoutWrap);
+			formGrid.appendChild(quickScene);
+		}
 		section.appendChild(formGrid);
 
 		// Buttons configuration section
@@ -1059,12 +1223,15 @@ export class ExperienceModeEditor {
 				alert("Máximo 3 botones permitidos");
 				return;
 			}
-			screen.buttons.push({
+				const newButton = {
 				id: `btn_${Date.now()}`,
 				label: "Nuevo Botón",
-				action: "respawn",
+					action: "respawn" as DeathActionButtonType,
 				isPrimary: false,
-			});
+				};
+				screen.buttons.push(newButton);
+				screen.elements ||= [];
+				screen.elements.push({ id: newButton.id, name: newButton.label, type: "action_button", x: 50, y: 78, width: 18, height: 7, anchor: "center", zIndex: 20, visible: true, content: newButton.label, action: newButton.action, isPrimary: false, style: { backgroundColor: "rgba(255,255,255,0.16)", color: "#fff", textAlign: "center", fontSize: 16, borderRadius: 6 } });
 			this.sync();
 			if (this.container) this.render(this.container);
 		};
@@ -1085,7 +1252,10 @@ export class ExperienceModeEditor {
 			lInput.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 4px 6px; border-radius: 4px; width: 120px;";
 			lInput.onchange = () => {
 				b.label = lInput.value.trim() || "Aceptar";
+				const element = screen.elements?.find((item) => item.id === b.id) || screen.elements?.filter((item) => item.type === "action_button")[bIdx];
+				if (element) element.content = b.label;
 				this.sync();
+				this.visualEditor?.setMode(mode);
 			};
 
 			// Action select
@@ -1106,7 +1276,10 @@ export class ExperienceModeEditor {
 			});
 			aSelect.onchange = () => {
 				b.action = aSelect.value as DeathActionButtonType;
+				const element = screen.elements?.find((item) => item.id === b.id) || screen.elements?.filter((item) => item.type === "action_button")[bIdx];
+				if (element) element.action = b.action;
 				this.sync();
+				this.visualEditor?.setMode(mode);
 			};
 
 			// Is primary checkbox
@@ -1117,7 +1290,10 @@ export class ExperienceModeEditor {
 			pCb.checked = Boolean(b.isPrimary);
 			pCb.onchange = () => {
 				screen.buttons.forEach((other) => (other.isPrimary = false));
+				screen.elements?.filter((item) => item.type === "action_button").forEach((item) => (item.isPrimary = false));
 				b.isPrimary = pCb.checked;
+				const element = screen.elements?.find((item) => item.id === b.id) || screen.elements?.filter((item) => item.type === "action_button")[bIdx];
+				if (element) element.isPrimary = b.isPrimary;
 				this.sync();
 				if (this.container) this.render(this.container);
 			};
@@ -1135,6 +1311,8 @@ export class ExperienceModeEditor {
 			} else {
 				delBtn.onclick = () => {
 					screen.buttons.splice(bIdx, 1);
+					const element = screen.elements?.find((item) => item.id === b.id) || screen.elements?.filter((item) => item.type === "action_button")[bIdx];
+					if (element) screen.elements = screen.elements?.filter((item) => item.id !== element.id);
 					this.sync();
 					if (this.container) this.render(this.container);
 				};
@@ -1145,6 +1323,18 @@ export class ExperienceModeEditor {
 		});
 
 		section.appendChild(btnList);
+		const sequenceHeading = document.createElement("strong");
+		sequenceHeading.textContent = "3. Secuencia de muerte";
+		section.appendChild(sequenceHeading);
+		section.appendChild(this.createPreviewSection(mode));
+		section.appendChild(this.createCausesSection(mode));
+		section.appendChild(this.createRespawnRulesSection(mode));
+		section.appendChild(this.createRoleAndSpectatorSection(modesData, mode));
+		const advancedHeading = document.createElement("strong");
+		advancedHeading.textContent = "4. Editor avanzado completo";
+		section.appendChild(advancedHeading);
+		advancedPanel.prepend(visualHeader);
+		section.appendChild(advancedPanel);
 		return section;
 	}
 

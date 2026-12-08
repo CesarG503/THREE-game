@@ -4110,6 +4110,7 @@ export class ConstructionMenu {
             });
         };
 
+        let lastJsonSnapshot = "";
         const updateJson = () => {
             if (!this.game || !this.game.saveMap || isEditing) return;
             try {
@@ -4128,6 +4129,11 @@ export class ConstructionMenu {
                     }
                 }
 
+                // saveMap() regenerates the timestamp on every call. Avoid rebuilding
+                // thousands of highlighted DOM nodes when the map itself did not change.
+                const snapshot = JSON.stringify({ ...filteredData, timestamp: undefined });
+                if (snapshot === lastJsonSnapshot) return;
+                lastJsonSnapshot = snapshot;
                 const rawJson = JSON.stringify(filteredData, null, 2);
                 jsonPre.innerHTML = syntaxHighlight(rawJson);
                 jsonTextArea.value = rawJson;

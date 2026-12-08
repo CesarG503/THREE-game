@@ -11,7 +11,10 @@ import {
 	normalizeDeathScreenBackground,
 	DEFAULT_DEATH_SCREEN_VIGNETTE,
 } from "../types/experienceMode.types";
-import { DeathAnimationService } from "../managers/DeathAnimationService";
+import { DeathAnimationService, loadAnime } from "../managers/DeathAnimationService";
+import { animate } from "animejs/animation";
+import { createDeathCubeScene, type DeathCubeScene } from "./studio/DeathCubeBackground";
+import { validateMotionCss, validateMotionJson, type MotionComposition } from "./studio/ViperMotion";
 
 export type DeathScreenActionCallback = (action: DeathActionButtonType) => void;
 
@@ -68,6 +71,13 @@ export class DeathScreen {
 	private currentButtons: Array<{ button: HTMLButtonElement; action: DeathActionButtonType; isPrimary?: boolean }> = [];
 	private countdownElements: Array<{ el: HTMLElement; template: string; fallback?: string }> = [];
 	private lastDeathState: DeathState | null = null;
+	private hiddenHudElements: Array<{ element: HTMLElement; visibility: string }> = [];
+	private motionStyle: HTMLStyleElement | null = null;
+	private motionAnimations: Array<{ cancel: () => void }> = [];
+	private cubeScene: DeathCubeScene | null = null;
+	private hiddenStudioCanvases: Array<{ element: HTMLElement; visibility: string }> = [];
+	private motionRun = 0;
+	private isExiting = false;
 	public animationService: DeathAnimationService;
 
 	constructor(onAction?: DeathScreenActionCallback) {
@@ -110,6 +120,7 @@ export class DeathScreen {
 			justify-content: center;
 			padding: 0;
 			box-sizing: border-box;
+			overflow: hidden;
 			font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 			user-select: none;
 			pointer-events: auto;
@@ -261,6 +272,8 @@ export class DeathScreen {
 
 	show(state: DeathState) {
 		this.clearCountdown();
+		this.clearCustomMotion();
+		this.respawnAt = 0;
 		this.isPreviewing = false;
 		this.lastDeathState = state;
 		if (typeof document === "undefined") {
@@ -273,8 +286,10 @@ export class DeathScreen {
 
 		if (!config.enabled) {
 			this.element.style.display = "none";
+			this.restoreGameplayHud();
 			return;
 		}
+		this.hideGameplayHud();
 
 		this.applyVisualStyles(config);
 
@@ -322,14 +337,17 @@ export class DeathScreen {
 
 		this.updateRespawnButtonState();
 
-		this.element.style.display = "flex";
-
 		// Trigger entrance animations via DeathAnimationService
 		const isReducedMotion = config.accessibility?.reduceMotion || this.animationService.isReducedMotion();
-		if (Array.isArray(config.elements) && (config.version === 2 || config.elements.length > 0)) {
-			this.animationService.animateScreenEntrance(this.visualContainer, config.elements, config.animations, { reducedMotion: isReducedMotion });
-		} else {
-			this.animationService.animateScreenEntrance(this.card, [], config.animations, { reducedMotion: isReducedMotion });
+		const hasMotion = Boolean(config.motion && validateMotionJson(config.motion).composition?.compatibleTypes.includes("death"));
+		this.applyCustomMotion(config, isReducedMotion);
+		this.element.style.display = "flex";
+		if (!hasMotion) {
+			if (Array.isArray(config.elements) && (config.version === 2 || config.elements.length > 0)) {
+				this.animationService.animateScreenEntrance(this.visualContainer, config.elements, config.animations, { reducedMotion: isReducedMotion });
+			} else {
+				this.animationService.animateScreenEntrance(this.card, [], config.animations, { reducedMotion: isReducedMotion });
+			}
 		}
 
 		// Auto-focus primary button for screen-readers and gamepad/keyboard navigation
@@ -347,9 +365,15 @@ export class DeathScreen {
 		previewContext?: Partial<DeathContext>
 	) {
 		this.clearCountdown();
+		this.clearCustomMotion();
+		this.respawnAt = 0;
 		this.isPreviewing = true;
 		if (typeof document === "undefined") {
 			return;
+		}
+		for (const node of document.querySelectorAll<HTMLElement>("#construction-menu, .studio-canvas-viewport")) {
+			this.hiddenStudioCanvases.push({ element: node, visibility: node.style.visibility });
+			node.style.visibility = "hidden";
 		}
 		this.previewBanner.style.display = "flex";
 
@@ -357,7 +381,7 @@ export class DeathScreen {
 		const mockState: DeathState = {
 			cause: previewContext?.cause || "damage",
 			willRespawn: isRespawn,
-			respawnDelay: isRespawn ? Math.max(1, mode.respawnDelay ?? 3) : 0,
+			respawnDelay: isRespawn ? Math.max(0, mode.respawnDelay ?? 3) : 0,
 			remainingRespawns: previewState === "last_life" ? 1 : (previewState === "game_over" ? 0 : (mode.respawns ?? 3)),
 			activeMode: mode,
 			context: {
@@ -385,14 +409,14 @@ export class DeathScreen {
 
 			if (previewState === "respawn") {
 				this.statusEl.textContent = mode.respawns === -1 ? "Vidas: Infinitas" : `Vidas restantes: ${mode.respawns ?? 3}`;
-				this.respawnAt = Date.now() + Math.max(1, mode.respawnDelay ?? 3) * 1000;
+				this.respawnAt = Date.now() + Math.max(0, mode.respawnDelay ?? 3) * 1000;
 				this.updateCountdown();
-				this.intervalId = setInterval(() => this.updateCountdown(), 100) as any;
+				if (mockState.respawnDelay > 0) this.intervalId = setInterval(() => this.updateCountdown(), 100) as any;
 			} else if (previewState === "last_life") {
 				this.statusEl.textContent = "¡ÚLTIMA VIDA RESTANTE! (1 vida restante)";
-				this.respawnAt = Date.now() + Math.max(1, mode.respawnDelay ?? 3) * 1000;
+				this.respawnAt = Date.now() + Math.max(0, mode.respawnDelay ?? 3) * 1000;
 				this.updateCountdown();
-				this.intervalId = setInterval(() => this.updateCountdown(), 100) as any;
+				if (mockState.respawnDelay > 0) this.intervalId = setInterval(() => this.updateCountdown(), 100) as any;
 			} else {
 				this.statusEl.textContent = "No te quedan más vidas. Fin de la partida.";
 				this.countdownEl.textContent = "Estado: Partida Finalizada";
@@ -403,19 +427,102 @@ export class DeathScreen {
 
 		this.updateRespawnButtonState();
 
-		this.element.style.display = "flex";
-
 		// Trigger entrance animations in preview mode too
 		const isReducedMotion = config.accessibility?.reduceMotion || this.animationService.isReducedMotion();
-		if (Array.isArray(config.elements) && (config.version === 2 || config.elements.length > 0)) {
-			this.animationService.animateScreenEntrance(this.visualContainer, config.elements, config.animations, { reducedMotion: isReducedMotion });
-		} else {
-			this.animationService.animateScreenEntrance(this.card, [], config.animations, { reducedMotion: isReducedMotion });
+		const hasMotion = Boolean(config.motion && validateMotionJson(config.motion).composition?.compatibleTypes.includes("death"));
+		this.applyCustomMotion(config, isReducedMotion);
+		this.element.style.display = "flex";
+		if (!hasMotion) {
+			if (Array.isArray(config.elements) && (config.version === 2 || config.elements.length > 0)) {
+				this.animationService.animateScreenEntrance(this.visualContainer, config.elements, config.animations, { reducedMotion: isReducedMotion });
+			} else {
+				this.animationService.animateScreenEntrance(this.card, [], config.animations, { reducedMotion: isReducedMotion });
+			}
+		}
+	}
+
+	private hideGameplayHud() {
+		if (typeof document === "undefined" || this.hiddenHudElements.length > 0) return;
+		for (const id of ["game-hud-layer", "crosshair", "chat-container", "inventory-container"]) {
+			const element = document.getElementById(id);
+			if (!element) continue;
+			this.hiddenHudElements.push({ element, visibility: element.style.visibility });
+			element.style.visibility = "hidden";
+		}
+	}
+
+	private restoreGameplayHud() {
+		for (const { element, visibility } of this.hiddenHudElements) element.style.visibility = visibility;
+		this.hiddenHudElements = [];
+	}
+
+	private clearCustomMotion() {
+		this.motionRun++;
+		for (const animation of this.motionAnimations) animation.cancel();
+		this.motionAnimations = [];
+		this.cubeScene?.dispose();
+		this.cubeScene = null;
+		this.motionStyle?.remove();
+		this.motionStyle = null;
+	}
+
+	private applyCustomMotion(config: DeathScreenConfig, reducedMotion: boolean) {
+		const checkedMotion = config.motion ? validateMotionJson(config.motion).composition : undefined;
+		const motion = checkedMotion?.compatibleTypes.includes("death") ? checkedMotion : undefined;
+		const css = motion?.css || config.customCss;
+		if (css) {
+			const checked = validateMotionCss(css);
+			if (!checked.errors.length) {
+				this.motionStyle = document.createElement("style");
+				this.motionStyle.textContent = checked.css;
+				this.element.appendChild(this.motionStyle);
+			}
+		}
+		if (!motion || reducedMotion) return;
+		this.applyMotionInitialStates(motion);
+		this.cubeScene?.play(motion.backgroundTimeline || []);
+		for (const track of motion.timeline) {
+			const node = Array.from(this.visualContainer.children).find((child) => (child as HTMLElement).dataset.elementId === track.target) as HTMLElement | undefined;
+			if (!node) continue;
+			const properties = Object.fromEntries(Object.entries(track.properties).map(([key, values]) => [key, values]));
+			const animation = animate(node, { ...properties, duration: track.duration, delay: track.at, ease: track.ease || "linear" });
+			this.motionAnimations.push(animation);
+		}
+	}
+
+	private applyMotionInitialStates(motion: MotionComposition) {
+		const initial = new Map<string, Record<string, number | string>>();
+		for (const track of [...motion.timeline].sort((a, b) => a.at - b.at)) {
+			const values = initial.get(track.target) || {};
+			for (const [key, pair] of Object.entries(track.properties)) {
+				if (!(key in values)) values[key] = pair[0];
+			}
+			initial.set(track.target, values);
+		}
+		for (const child of Array.from(this.visualContainer.children)) {
+			const node = child as HTMLElement;
+			const values = initial.get(node.dataset.elementId || "");
+			if (!values) continue;
+			if (values.opacity !== undefined) node.style.opacity = String(values.opacity);
+			if (values.color !== undefined) node.style.color = String(values.color);
+			if (values.backgroundColor !== undefined) node.style.backgroundColor = String(values.backgroundColor);
+			const transforms = [
+				values.translateX !== undefined ? `translateX(${values.translateX}px)` : "",
+				values.translateY !== undefined ? `translateY(${values.translateY}px)` : "",
+				values.scale !== undefined ? `scale(${values.scale})` : "",
+				values.rotate !== undefined ? `rotate(${values.rotate}deg)` : "",
+			].filter(Boolean);
+			if (transforms.length) node.style.transform += ` ${transforms.join(" ")}`;
 		}
 	}
 
 	hide() {
+		this.isExiting = false;
+		for (const { element, visibility } of this.hiddenStudioCanvases) element.style.visibility = visibility;
+		this.hiddenStudioCanvases = [];
 		this.clearCountdown();
+		this.clearCustomMotion();
+		this.restoreGameplayHud();
 		this.animationService.cancelScreenAnimations(true);
 		if (this.element && this.element.style) {
 			this.element.style.display = "none";
@@ -427,7 +534,11 @@ export class DeathScreen {
 	}
 
 	destroy() {
+		for (const { element, visibility } of this.hiddenStudioCanvases) element.style.visibility = visibility;
+		this.hiddenStudioCanvases = [];
 		this.clearCountdown();
+		this.clearCustomMotion();
+		this.restoreGameplayHud();
 		this.animationService.dispose();
 		if (typeof window !== "undefined") {
 			window.removeEventListener("keydown", this.handleKeyDown);
@@ -620,7 +731,7 @@ export class DeathScreen {
 				} else if (elem.fallbackContent || elem.content) {
 					el.textContent = elem.fallbackContent || elem.content || "";
 				}
-			} else {
+			} else if (elem.type !== "effect_overlay") {
 				el.textContent = resolvedText;
 			}
 
@@ -694,6 +805,8 @@ export class DeathScreen {
 
 		// Compose background layers inside dedicated bgLayer container
 		if (this.bgLayer && this.bgLayer.style) {
+			this.cubeScene?.dispose();
+			this.cubeScene = null;
 			this.bgLayer.innerHTML = "";
 			this.bgLayer.style.background = "";
 			this.bgLayer.style.filter = "";
@@ -732,6 +845,11 @@ export class DeathScreen {
 					`;
 					this.bgLayer.appendChild(imgEl);
 				}
+				if (bg.animation?.enabled && bg.animation.type === "voxel_cubes") {
+					const motion = config.motion ? validateMotionJson(config.motion).composition : undefined;
+					this.cubeScene = createDeathCubeScene(motion?.backgroundScene, isReducedMotion);
+					this.bgLayer.appendChild(this.cubeScene.element);
+				}
 
 				// Readability overlay layer on top of image
 				const overlayOpacity = bg.overlayOpacity ?? 0.7;
@@ -767,7 +885,7 @@ export class DeathScreen {
 				}
 
 				// Trigger independent background animation
-				if ((bgType === "animated" || bg.animation?.enabled) && !isReducedMotion) {
+				if ((bgType === "animated" || bg.animation?.enabled) && bg.animation?.type !== "voxel_cubes" && !isReducedMotion) {
 					this.animationService.animateBackground(this.bgLayer, bg, { reducedMotion: isReducedMotion });
 				} else {
 					this.animationService.cancelBackgroundAnimation(true);
@@ -870,10 +988,16 @@ export class DeathScreen {
 
 	private updateRespawnButtonState() {
 		const canRespawn = this.canRespawnNow();
+		const config = this.lastDeathState?.activeMode?.deathScreen;
+		const motion = config?.motion;
+		const reducedMotion = config?.accessibility?.reduceMotion || this.animationService.isReducedMotion();
 		for (const b of this.currentButtons) {
 			if (b.action === "respawn") {
 				b.button.disabled = !canRespawn;
-				b.button.style.opacity = canRespawn ? "1" : "0.5";
+				const animatedOpacity = !reducedMotion && motion?.timeline?.some((track) =>
+					track.target === b.button.dataset.elementId && track.properties.opacity !== undefined
+				);
+				if (!animatedOpacity) b.button.style.opacity = canRespawn ? "1" : "0.5";
 				b.button.style.cursor = canRespawn ? "pointer" : "not-allowed";
 				if (canRespawn) {
 					b.button.removeAttribute("aria-disabled");
@@ -885,6 +1009,7 @@ export class DeathScreen {
 	}
 
 	private triggerAction(action: DeathActionButtonType) {
+		if (this.isExiting) return;
 		if (this.isPreviewing) {
 			this.hide();
 			return;
@@ -899,22 +1024,30 @@ export class DeathScreen {
 		const isReduced = config?.accessibility?.reduceMotion || this.animationService.isReducedMotion();
 
 		if (exitType !== "none" && !isReduced && this.element?.style?.display === "flex") {
-			this.animationService.animateScreenExit(
-				this.element,
-				() => {
-					this.hide();
-					if (this.onActionCallback) {
-						this.onActionCallback(action);
-					}
-				},
-				exitType
-			);
+			this.isExiting = true;
+			const run = this.motionRun;
+			const playExit = () => {
+				if (run !== this.motionRun || this.element.style.display !== "flex") return;
+				this.animationService.animateScreenExit(
+					this.element,
+					() => {
+						this.hide();
+						this.onActionCallback?.(action);
+					},
+					exitType
+				);
+			};
+			void loadAnime().then(playExit, playExit);
 		} else {
 			this.hide();
 			if (this.onActionCallback) {
 				this.onActionCallback(action);
 			}
 		}
+	}
+
+	public requestAutoRespawn(): void {
+		this.triggerAction("respawn");
 	}
 
 	private handleKeyDown = (e: KeyboardEvent) => {

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "name": "Viper Core",
+  "compatibleTypes": ["death"],
+  "durationMs": 2500,
+  "backgroundPreset": "bg_voxel_cubes",
+  "layers": [
+    { "id": "core-title", "type": "title", "content": "CORE DISRUPTED", "x": 28, "y": 32, "width": 48, "height": 13, "style": { "fontSize": 55, "fontWeight": "800", "color": "#ffffff", "textAlign": "left" } },
+    { "id": "core-cause", "type": "text", "content": "{cause} / {killer_name}", "x": 28, "y": 49, "width": 48, "height": 8, "style": { "fontSize": 19, "color": "#facc15", "textAlign": "left" } },
+    { "id": "core-countdown", "type": "respawn_countdown", "content": "NÚCLEO ESTABLE EN {countdown}s", "x": 28, "y": 60, "width": 48, "height": 8, "style": { "fontSize": 15, "color": "#cbd5e1", "textAlign": "left" } },
+    { "id": "core-respawn", "type": "action_button", "action": "respawn", "content": "REACTIVAR", "x": 17, "y": 80, "width": 26, "height": 9, "style": { "fontSize": 18, "fontWeight": "800", "color": "#070b13", "backgroundColor": "#facc15" } }
+  ],
+  "timeline": [
+    { "target": "core-title", "at": 0, "duration": 700, "properties": { "opacity": [0, 1], "translateX": [-36, 0] }, "ease": "outExpo" },
+    { "target": "core-cause", "at": 370, "duration": 550, "properties": { "opacity": [0, 1] }, "ease": "outCubic" },
+    { "target": "core-countdown", "at": 620, "duration": 550, "properties": { "opacity": [0, 1] }, "ease": "outCubic" },
+    { "target": "core-respawn", "at": 850, "duration": 500, "properties": { "opacity": [0, 1], "scale": [0.8, 1] }, "ease": "outBack" }
+  ],
+  "css": "[data-element-id=\"core-title\"] { letter-spacing: .12em !important; text-shadow: 0 0 30px #a855f7 !important; } [data-element-id=\"core-cause\"] { border-left: 4px solid #facc15 !important; background: linear-gradient(90deg, #4b2765aa, transparent) !important; } [data-element-id=\"core-respawn\"] { box-shadow: 0 0 30px #facc1588 !important; }"
+}

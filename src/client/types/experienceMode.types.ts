@@ -223,7 +223,7 @@ export interface DeathScreenAccessibility {
 
 export type DeathScreenBackgroundType = "color" | "gradient" | "image" | "animated";
 
-export type DeathScreenBgAnimationType = "none" | "ken_burns" | "pulse_glow" | "scanlines" | "pan";
+export type DeathScreenBgAnimationType = "none" | "ken_burns" | "pulse_glow" | "scanlines" | "pan" | "voxel_cubes";
 
 export interface DeathScreenBgAnimationConfig {
 	enabled?: boolean;
@@ -275,6 +275,9 @@ export interface DeathScreenAnimationConfig {
 
 export interface DeathScreenConfig {
 	version?: number;
+	/** Optional Viper Motion source. Validated before rendering. */
+	customCss?: string;
+	motion?: unknown;
 	enabled: boolean;
 	title: string;
 	message: string;
@@ -375,18 +378,14 @@ export function createDefaultDeathScreenElements(
 				visible: true,
 				x: 50,
 				y: 50,
-				width: 60,
-				height: 72,
+				width: 100,
+				height: 100,
 				anchor: "center",
 				zIndex: 1,
 				style: {
-					backgroundColor: "rgba(18, 12, 18, 0.95)",
-					borderColor: accentColor,
-					borderWidth: 2,
-					borderStyle: "solid",
-					borderRadius: 14,
-					backdropBlur: 16,
-					boxShadow: `0 20px 60px rgba(0,0,0,0.8), 0 0 30px ${accentColor}33`,
+					backgroundColor: "rgba(5, 8, 14, 0.28)",
+					gradient: "linear-gradient(90deg, rgba(5,8,14,0.95) 0%, rgba(5,8,14,0.78) 42%, rgba(5,8,14,0.05) 82%)",
+					borderRadius: 0,
 				},
 			},
 			{
@@ -394,18 +393,18 @@ export function createDefaultDeathScreenElements(
 				name: "Encabezado de Alerta",
 				type: "title",
 				visible: true,
-				x: 50,
-				y: 24,
-				width: 52,
-				height: 8,
+				x: 27,
+				y: 30,
+				width: 44,
+				height: 10,
 				anchor: "center",
 				zIndex: 2,
 				content: titleText || "ELIMINADO DE LA PARTIDA",
 				style: {
-					fontSize: 26,
+					fontSize: 42,
 					fontWeight: "800",
 					color: accentColor,
-					textAlign: "center",
+					textAlign: "left",
 					textTransform: "uppercase",
 					letterSpacing: "0.08em",
 					textShadow: `0 0 16px ${accentColor}66`,
@@ -416,8 +415,8 @@ export function createDefaultDeathScreenElements(
 				name: "Línea Separadora",
 				type: "divider",
 				visible: true,
-				x: 50,
-				y: 30,
+				x: 27,
+				y: 39,
 				width: 44,
 				height: 1,
 				anchor: "center",
@@ -431,10 +430,10 @@ export function createDefaultDeathScreenElements(
 				name: "Ficha del Atacante",
 				type: "killer_info",
 				visible: true,
-				x: 50,
-				y: 40,
-				width: 48,
-				height: 14,
+				x: 27,
+				y: 53,
+				width: 44,
+				height: 10,
 				anchor: "center",
 				zIndex: 2,
 				content: "Eliminado por: {killer_name}  ·  Arma: {killer_weapon}",
@@ -443,13 +442,13 @@ export function createDefaultDeathScreenElements(
 					requireData: ["killer"],
 				},
 				style: {
-					fontSize: 14,
+					fontSize: 18,
 					fontWeight: "600",
 					color: "#ffffff",
-					textAlign: "center",
-					backgroundColor: "rgba(255, 255, 255, 0.06)",
-					borderRadius: 8,
-					padding: 10,
+					textAlign: "left",
+					backgroundColor: "rgba(255, 255, 255, 0.04)",
+					borderRadius: 2,
+					padding: 12,
 				},
 			},
 			{
@@ -457,9 +456,9 @@ export function createDefaultDeathScreenElements(
 				name: "Detalles y Causa",
 				type: "stats",
 				visible: true,
-				x: 50,
-				y: 52,
-				width: 48,
+				x: 27,
+				y: 64,
+				width: 44,
 				height: 8,
 				anchor: "center",
 				zIndex: 2,
@@ -468,7 +467,7 @@ export function createDefaultDeathScreenElements(
 					fontSize: 13,
 					fontWeight: "normal",
 					color: "rgba(255, 255, 255, 0.75)",
-					textAlign: "center",
+					textAlign: "left",
 				},
 			},
 			{
@@ -476,9 +475,9 @@ export function createDefaultDeathScreenElements(
 				name: "Vidas Restantes",
 				type: "remaining_lives",
 				visible: true,
-				x: 50,
-				y: 60,
-				width: 48,
+				x: 27,
+				y: 72,
+				width: 44,
 				height: 7,
 				anchor: "center",
 				zIndex: 2,
@@ -488,7 +487,7 @@ export function createDefaultDeathScreenElements(
 					fontSize: 13,
 					fontWeight: "600",
 					color: "#ff6b6b",
-					textAlign: "center",
+					textAlign: "left",
 				},
 			},
 			{
@@ -496,8 +495,8 @@ export function createDefaultDeathScreenElements(
 				name: "Botón Observar",
 				type: "action_button",
 				visible: true,
-				x: 40,
-				y: 72,
+				x: 15,
+				y: 84,
 				width: 22,
 				height: 8,
 				anchor: "center",
@@ -518,8 +517,8 @@ export function createDefaultDeathScreenElements(
 				name: "Botón Salir",
 				type: "action_button",
 				visible: true,
-				x: 60,
-				y: 72,
+				x: 37,
+				y: 84,
 				width: 16,
 				height: 8,
 				anchor: "center",
@@ -1304,7 +1303,7 @@ export function normalizeDeathScreenBackground(
 	const animRaw = raw.animation && typeof raw.animation === "object" ? raw.animation : {};
 	const animation: DeathScreenBgAnimationConfig = {
 		enabled: type === "animated" ? animRaw.enabled !== false : Boolean(animRaw.enabled),
-		type: (["none", "ken_burns", "pulse_glow", "scanlines", "pan"].includes(animRaw.type)
+		type: (["none", "ken_burns", "pulse_glow", "scanlines", "pan", "voxel_cubes"].includes(animRaw.type)
 			? animRaw.type
 			: (type === "animated" ? "ken_burns" : "none")) as DeathScreenBgAnimationType,
 		duration: typeof animRaw.duration === "number" ? Math.max(500, animRaw.duration) : 8000,
@@ -1322,6 +1321,10 @@ export function normalizeDeathScreenBackground(
 		overlayColor,
 		overlayOpacity,
 		animation,
+		filter: typeof raw.filter === "string" ? raw.filter : undefined,
+		backdropBlur: typeof raw.backdropBlur === "number" && Number.isFinite(raw.backdropBlur) ? Math.max(0, Math.min(40, raw.backdropBlur)) : undefined,
+		vignette: typeof raw.vignette === "boolean" ? raw.vignette : (typeof raw.vignette === "number" && Number.isFinite(raw.vignette) ? Math.max(0, Math.min(1, raw.vignette)) : undefined),
+		desaturation: typeof raw.desaturation === "number" && Number.isFinite(raw.desaturation) ? Math.max(0, Math.min(100, raw.desaturation)) : undefined,
 	};
 }
 
@@ -1383,6 +1386,8 @@ export function migrateDeathScreenConfig(rawScreen: any, mode?: Partial<Experien
 
 	return {
 		version: 2,
+		customCss: typeof rawScreen?.customCss === "string" ? rawScreen.customCss : undefined,
+		motion: rawScreen?.motion && typeof rawScreen.motion === "object" ? rawScreen.motion : undefined,
 		enabled: rawScreen?.enabled !== false,
 		title,
 		message,
@@ -1456,21 +1461,22 @@ export function evaluateDynamicTokens(template: string, state?: DeathState | any
 	const message = state?.activeMode?.deathScreen?.message || "Has sido eliminado de la partida.";
 	const accentColor = state?.activeMode?.deathScreen?.accentColor || "#ff3b47";
 
-	const damageDealt = state?.context?.damageDealt ?? "840";
-	const damageTaken = state?.context?.damageTaken ?? "1,250";
-	const distance = state?.context?.distance ?? "38m";
-	const placement = state?.context?.placement ?? "#12 / 24";
-	const timeAlive = state?.context?.timeAlive ?? "04:15";
-	const role = state?.context?.playerRole || (state as any)?.playerRoleId || "Operador";
+	const damageDealt = state?.context?.damageDealt ?? "—";
+	const damageTaken = state?.context?.damageTaken ?? "—";
+	const distance = state?.context?.distance === undefined ? "—" : String(state.context.distance).replace(/\s*m$/i, "");
+	const placement = state?.context?.placement ?? "—";
+	const timeAlive = state?.context?.timeAlive ?? "—";
+	const role = state?.context?.playerRole || (state as any)?.playerRoleId || "—";
 	const gameMode = state?.activeMode?.name || "VIPER.IO";
-	const score = state?.context?.score ?? "1,200";
+	const score = state?.context?.score ?? "—";
 
 	const victimName = state?.context?.victimName || (state as any)?.victimName || "Jugador";
-	const killerClan = state?.context?.killerClan || (state as any)?.killerClan || "VIPER";
-	const headshot = (state?.context?.isHeadshot ?? (state as any)?.isHeadshot) ? "SÍ" : "NO";
-	const killCount = (state?.context?.killCount ?? (state as any)?.killCount) !== undefined ? String(state?.context?.killCount ?? (state as any)?.killCount) : "4";
-	const matchTime = state?.context?.matchTime || (state as any)?.matchTime || "12:45";
-	const xpGained = (state?.context?.xpGained ?? (state as any)?.xpGained) !== undefined ? String(state?.context?.xpGained ?? (state as any)?.xpGained) : "350";
+	const killerClan = state?.context?.killerClan || (state as any)?.killerClan || "—";
+	const headshotValue = state?.context?.isHeadshot ?? (state as any)?.isHeadshot;
+	const headshot = headshotValue === undefined ? "—" : headshotValue ? "SÍ" : "NO";
+	const killCount = (state?.context?.killCount ?? (state as any)?.killCount) !== undefined ? String(state?.context?.killCount ?? (state as any)?.killCount) : "—";
+	const matchTime = state?.context?.matchTime || (state as any)?.matchTime || "—";
+	const xpGained = (state?.context?.xpGained ?? (state as any)?.xpGained) !== undefined ? String(state?.context?.xpGained ?? (state as any)?.xpGained) : "—";
 
 	text = text.replace(/\{killer_name\}/g, killerName);
 	text = text.replace(/\{killer_weapon\}/g, killerWeapon);
@@ -1497,6 +1503,7 @@ export function evaluateDynamicTokens(template: string, state?: DeathState | any
 	text = text.replace(/\{kill_count\}/g, String(killCount));
 	text = text.replace(/\{match_time\}/g, String(matchTime));
 	text = text.replace(/\{xp_gained\}/g, String(xpGained));
+	if (distance === "—") text = text.replace(/—\s*[mM]\b/g, "—");
 
 	return text;
 }

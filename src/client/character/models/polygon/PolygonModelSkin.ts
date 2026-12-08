@@ -866,6 +866,9 @@ export class PolygonModelSkin implements ICharacterModel {
       
       cloneObj.traverse((child: any) => {
         if (child.isMesh && child.material) {
+          // Debris is disposed on respawn; it must not dispose geometry still
+          // owned by the live character model.
+          if (child.geometry) child.geometry = child.geometry.clone();
           child.material = child.material.clone();
         }
       });

@@ -1229,6 +1229,12 @@ test("28. Interpolación de tokens dinámicos con contexto real y texto de fallb
 	assert.doesNotMatch(res2, /undefined|null/, "Nunca debe contener strings 'undefined' o 'null'");
 });
 
+test("Estadísticas de muerte no inventan datos y respetan unidades del mapa", () => {
+	const layout = "DISTANCIA {distance} M · DAÑO RECIBIDO {damage_taken}";
+	assert.equal(evaluateDynamicTokens(layout, { cause: "damage", context: {} }), "DISTANCIA — · DAÑO RECIBIDO —");
+	assert.equal(evaluateDynamicTokens(layout, { cause: "damage", context: { distance: "38m", damageTaken: 125 } }), "DISTANCIA 38 M · DAÑO RECIBIDO 125");
+});
+
 test("29. Normalización y migración de esquemas de animación y transiciones de espectador", () => {
 	// 1. Migrate config with no animations object
 	const legacyConfig = {
@@ -1633,6 +1639,42 @@ test("40. Comportamiento 'button' no reaparece automáticamente hasta acción ex
 	dm.destroy();
 });
 
+test("40b. Reaparición automática espera la animación de salida", async () => {
+	const game = createMockGame();
+	const base = createDefaultExperienceModes().modes[0];
+	const mode = { ...base, id: "mode_auto_exit", respawnPolicy: "start", respawnDelay: 0.025, respawnDelayBehavior: "auto", allowSkipRespawnDelay: false, respawns: -1, deathScreen: { ...base.deathScreen, animations: { ...base.deathScreen.animations, exitAnimation: "fade" } } };
+	game.gameConfig = { activeExperienceModeId: mode.id, experienceModes: [mode] };
+	const dm = new DeathManager(game);
+	game.deathManager = dm;
+	let exits = 0;
+	dm.deathScreen.animationService.animateScreenExit = (_element, done) => { exits++; setTimeout(done, 70); };
+	dm.handleDeath({ cause: "damage" });
+	dm.deathScreen.element.style.display = "flex";
+	await new Promise((resolve) => setTimeout(resolve, 48));
+	assert.equal(exits, 1);
+	assert.equal(game.character.isDead, true, "El personaje espera a que termine la salida");
+	await new Promise((resolve) => setTimeout(resolve, 85));
+	assert.equal(game.character.isDead, false);
+	assert.equal(exits, 1, "La salida no se duplica");
+	dm.destroy();
+});
+
+test("40c. Viper Motion conserva el fundido real antes de la acción de respawn", async () => {
+	const mode = createDefaultExperienceModes().modes[0];
+	mode.deathScreen.animations = { ...mode.deathScreen.animations, exitAnimation: "fade" };
+	let actions = 0;
+	const screen = new DeathScreen(() => { actions++; });
+	screen.show({ activeMode: mode, willRespawn: true, respawnDelay: 0, allowSkipRespawnDelay: true, remainingRespawns: -1, cause: "damage", context: {} });
+	screen.element.style.display = "flex";
+	screen.requestAutoRespawn();
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	assert.equal(actions, 0, "La reaparición no se adelanta al fundido");
+	await new Promise((resolve) => setTimeout(resolve, 260));
+	assert.equal(actions, 1);
+	assert.equal(screen.element.style.display, "none");
+	screen.destroy();
+});
+
 test("41. Modos sin reaparición (spectator, none) no inician espera ni permiten reaparecer", () => {
 	const game = createMockGame();
 	const base = createDefaultExperienceModes().modes[0];
@@ -1881,6 +1923,13 @@ test("49. normalizeDeathScreenBackground valida tipos (color, gradient, image, a
 	assert.equal(animBg.animation.enabled, true);
 	assert.equal(animBg.animation.type, "ken_burns");
 	assert.equal(animBg.animation.duration, 6000);
+	const cubes = normalizeDeathScreenBackground({ type: "animated", animation: { enabled: true, type: "voxel_cubes" } });
+	assert.equal(cubes.animation.type, "voxel_cubes");
+	assert.equal(migrateDeathScreenConfig({ background: cubes }).background.animation.type, "voxel_cubes");
+	const tuned = normalizeDeathScreenBackground({ type: "animated", backdropBlur: 7, desaturation: 35, vignette: true });
+	assert.equal(tuned.backdropBlur, 7);
+	assert.equal(tuned.desaturation, 35);
+	assert.equal(tuned.vignette, true);
 });
 
 test("50. Composición independiente: mostrar únicamente botones sobre imagen propia sin paneles forzados", () => {

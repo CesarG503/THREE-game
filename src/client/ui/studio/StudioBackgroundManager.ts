@@ -274,6 +274,24 @@ export class StudioBackgroundManager {
 				overlayOpacity: 0.2,
 			},
 		},
+		{
+			id: "bg_voxel_cubes",
+			name: "Cubos 3D VIPER",
+			category: "arcade",
+			genre: "Cubos de Death Lab",
+			type: "animated",
+			thumbnail: "linear-gradient(135deg, #38bdf8 0%, #a855f7 38%, #f43f5e 72%, #facc15 100%)",
+			config: {
+				type: "animated",
+				color: "#090b16",
+				imageUrl: "",
+				gradient: "radial-gradient(circle at 70% 50%, rgba(22, 30, 54, .6), #080b15 85%)",
+				overlayColor: "rgba(3, 5, 13, .48)",
+				overlayOpacity: 0.48,
+				backdropBlur: 0,
+				animation: { enabled: true, type: "voxel_cubes" },
+			},
+		},
 	];
 
 	constructor(onUpdate?: (bg: DeathScreenBackgroundConfig) => void) {

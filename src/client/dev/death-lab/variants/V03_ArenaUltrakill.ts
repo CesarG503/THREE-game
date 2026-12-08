@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../utils/sanitize";
 import { createTimeline, stagger } from "animejs";
 import { AbstractDeathVariant } from "./AbstractDeathVariant";
 import type { DeathScenario } from "../DeathLabScenarios";
@@ -38,7 +39,7 @@ export class V03_ArenaUltrakill extends AbstractDeathVariant {
       background: radial-gradient(circle at center, rgba(239, 68, 68, 0.25) 0%, rgba(0, 0, 0, 0.85) 100%);
     `;
 
-    root.innerHTML = `
+    root.innerHTML = safeHtml`
       <!-- Top Killfeed Streak -->
       <div id="v03-top" style="display:flex; justify-content:space-between; align-items:flex-start; opacity:0; transform: translateY(-30px);">
         <div style="background:#000; border:2px solid #ef4444; padding:6px 16px; color:#ef4444; font-size:14px; letter-spacing:0.2em;">

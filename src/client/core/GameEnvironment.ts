@@ -9,6 +9,7 @@ import { MapGeometryBuilder, createPrismGeometryForShape } from "../map/MapGeome
 import { MapPhysicsBuilder } from "../map/MapPhysicsBuilder";
 import { DEFAULT_DAY_NIGHT_PROFILES, DEFAULT_SOLAR_CYCLE_SETTINGS, DEFAULT_SOLAR_VISUAL_SETTINGS, normalizeTimeline } from "../platform/timelineDefaults";
 import { normalizeSolarVisualTimeline } from "../platform/solarVisualTimeline";
+import { normalizeMapLandscape } from "../procedural/landscapes/MapLandscape";
 
 export function buildEnvironment(this: any) {
 	this.levelBuilder = new LevelBuilder(this.sceneManager.scene, this.world);
@@ -59,6 +60,7 @@ export function updateEnvironmentConfig(this: any, config: any) {
 		if (this.environmentConfig[key] === undefined) this.environmentConfig[key] = value;
 	});
 	this.environmentConfig.solarVisualTimeline = normalizeSolarVisualTimeline(this.environmentConfig);
+	this.environmentConfig.landscape3d = normalizeMapLandscape(this.environmentConfig.landscape3d);
 
 	const normalizedProfiles = (this.environmentConfig.dayNightProfiles && this.environmentConfig.dayNightProfiles.length > 0
 		? this.environmentConfig.dayNightProfiles

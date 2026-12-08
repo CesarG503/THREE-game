@@ -5,6 +5,7 @@ import { animate } from "animejs";
 import { MapObjectItem } from "../items/MapObjectItem";
 import { normalizeSolarVisualTimeline } from "../platform/solarVisualTimeline";
 import { normalizeExperienceModesConfig } from "../types/experienceMode.types";
+import { normalizeMapScreensConfig } from "../types/screenExperience.types";
 import {
 	applyAnimatedObjectScale,
 	getWaypointPosition,
@@ -73,11 +74,24 @@ export function saveMap(this: any) {
 	};
 }
 
-export function loadMap(this: any, jsonData: any) {
+export type MapLoadProgressCallback = (progress: number | null, stage?: string) => void;
+
+export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCallback) {
 	if (!jsonData || !jsonData.objects) {
 		console.error("Invalid map format");
 		return;
 	}
+	const reportProgress = (progress: number | null, stage?: string) => {
+		if (!onProgress) return;
+		try {
+			onProgress(progress, stage);
+		} catch (err) {
+			console.warn("[loadMap] onProgress callback failed:", err);
+		}
+	};
+	const totalObjects = Array.isArray(jsonData.objects) ? jsonData.objects.length : 0;
+	const measurable = totalObjects > 0;
+	reportProgress(measurable ? 0.05 : null, "Configuración del mapa");
 	this.editableMapObjects = [];
 
 	if (jsonData.hasOwnProperty("playerConfig") && this.playerConfigManager) {
@@ -94,6 +108,14 @@ export function loadMap(this: any, jsonData: any) {
 		const normalized = normalizeExperienceModesConfig(rawConfig);
 		rawConfig.experienceModes = normalized.modes;
 		rawConfig.activeExperienceModeId = normalized.activeModeId;
+		if (rawConfig && typeof rawConfig === "object" && "screens" in rawConfig) {
+			const normalizedScreens = normalizeMapScreensConfig(rawConfig.screens);
+			if (Object.keys(normalizedScreens).length > 0) {
+				rawConfig.screens = normalizedScreens;
+			} else {
+				delete rawConfig.screens;
+			}
+		}
 		this.gameConfig = rawConfig;
 
 		if (this.constructionMenu && this.constructionMenu.logicSystem) {
@@ -123,12 +145,15 @@ export function loadMap(this: any, jsonData: any) {
 	if (jsonData.hasOwnProperty("environmentConfig")) {
 		this.updateEnvironmentConfig({
 			...jsonData.environmentConfig,
+			// The config is merged, so a map without a 3D landscape must clear the previous one.
+			landscape3d: jsonData.environmentConfig?.landscape3d ?? null,
 			solarVisualTimeline: normalizeSolarVisualTimeline(jsonData.environmentConfig || {})
 		});
 		if (this.constructionMenu && typeof this.constructionMenu.refreshSettings === "function") {
 			this.constructionMenu.refreshSettings();
 		}
 	}
+	reportProgress(measurable ? 0.15 : null, "Entorno del mapa");
 
 	if (this.editorGroupManager) {
 		this.editorGroupManager.clearProxies();
@@ -142,11 +167,13 @@ export function loadMap(this: any, jsonData: any) {
 			this.editorHierarchy.deserialize(null, objectUuids);
 		}
 	}
+	reportProgress(measurable ? 0.2 : null, "Jerarquía del mapa");
 
 	const loader = new MapObjectItem("loader", "Loading...", "wall", "", 0, { x: 1, y: 1, z: 1 });
 	void loader;
 
-	jsonData.objects.forEach((data: any) => {
+	const progressStep = totalObjects <= 20 ? 1 : Math.max(1, Math.floor(totalObjects / 25));
+	jsonData.objects.forEach((data: any, index: number) => {
 		const tempItem = new MapObjectItem(
 			"loaded_" + Math.random(),
 			data.customName || data.type || "Loaded Obj",
@@ -226,6 +253,10 @@ export function loadMap(this: any, jsonData: any) {
 				}
 			}
 		}
+
+		if (onProgress && measurable && ((index + 1) % progressStep === 0 || index + 1 === totalObjects)) {
+			reportProgress(0.2 + 0.75 * ((index + 1) / totalObjects), `Cargando objetos (${index + 1}/${totalObjects})`);
+		}
 	});
 	this.editableMapObjects = this.sceneManager.scene.children.filter((obj: any) => obj.userData?.isEditableMapObject);
 
@@ -249,6 +280,7 @@ export function loadMap(this: any, jsonData: any) {
 		this.editorExplorer.renderTree();
 	}
 
+	reportProgress(measurable ? 1 : null, "Mapa listo");
 	console.log("Map Loaded:", jsonData.objects.length, "objects");
 }
 
@@ -795,6 +827,9 @@ export function emitSignal(this: any, signalId: string) {
 			this.deathManager.setCheckpoint(this.character.getPosition());
 		}
 	}
+
+	// Death experience phases can wait for map signals.
+	this.deathManager?.onLogicSignal?.(signalId);
 
 	if (this.sceneManager && this.sceneManager.scene) {
 		this.sceneManager.scene.traverse((obj: any) => {

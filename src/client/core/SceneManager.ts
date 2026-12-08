@@ -4,6 +4,9 @@ import { SunMoonVisual } from "./SunMoonVisual";
 import { normalizeSolarVisualTimeline, sampleSolarVisualPoints } from "../platform/solarVisualTimeline";
 import { getSkyboxPresetDefaults } from "../platform/skyboxPresets";
 import { calculateSolarCyclePosition, interpolateTimelineState } from "../platform/timelineDefaults";
+import type { DeathCubeEnvironmentConfig } from "../types/experienceMode.types";
+import { DeathCubeEnvironment } from "../ui/deathScreen/DeathCubeEnvironment";
+import { MapLandscapeLayer } from "../procedural/landscapes/MapLandscape";
 
 const SKYBOX_PREFIX = "skybox:";
 const SKYBOX_FACE_LAYOUT = {
@@ -39,7 +42,21 @@ export class SceneManager {
   private skyboxTransitionKey: string | null;
   private skyboxTransitionRequestId: number;
   private activeVisualSkyType: string | null;
+  /** Landscape atlas a death experience shows instead of the map's sky (null = the map's sky). */
+  private deathSkyOverride: string | null = null;
   private skyboxRequestId: number;
+  private renderUpdaters = new Set<(timeSeconds: number) => void>();
+  /** 3D layers drawn over the world, under the DOM HUD (death-experience emblems). */
+  private overlayPasses = new Set<{ render(renderer: THREE.WebGLRenderer, aspect: number): void }>();
+  private deathScene: DeathCubeEnvironment | null = null;
+  private mapLandscape: MapLandscapeLayer | null = null;
+  /** Editor preview of `landscape3d`; wins over the map config until cleared (undefined). */
+  private landscapePreview: unknown = undefined;
+  private savedLandscape: unknown = null;
+  private deathSceneSignature = "";
+  private removeDeathSceneUpdater: (() => void) | null = null;
+  private pendingDeathScene: { config: DeathCubeEnvironmentConfig; reducedMotion: boolean; signature: string } | null = null;
+  private deathSceneRefreshTimer: number | null = null;
 
   constructor(containerId: any) {
     this.container = document.getElementById(containerId);
@@ -384,6 +401,10 @@ export class SceneManager {
     const height = window.visualViewport?.height || window.innerHeight;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    if (this.deathScene) {
+      this.deathScene.camera.aspect = width / height;
+      this.deathScene.camera.updateProjectionMatrix();
+    }
     this.renderer.setSize(width, height);
   }
 
@@ -403,6 +424,8 @@ export class SceneManager {
 
   updateLightingAndSky(config: any) {
     if (!config) return;
+    this.savedLandscape = config.landscape3d ?? null;
+    this.refreshLandscape();
 
     // 1. Shadow Quality configuration (High Performance default)
     const shadowQuality = config.shadowQuality || "medium";
@@ -468,7 +491,8 @@ export class SceneManager {
 
     const visualConfig = isDynamicCycle && interpolated ? { ...config, ...interpolated } : config;
     const lightMode = visualConfig.lightMode || config.lightMode || "day";
-    const skyType = visualConfig.skyType || config.skyType || "day";
+    const skyOverride = this.deathSkyOverride;
+    const skyType = skyOverride ? `${SKYBOX_PREFIX}${skyOverride}` : (visualConfig.skyType || config.skyType || "day");
     const isSkyboxActive = typeof skyType === "string" && skyType.startsWith(SKYBOX_PREFIX);
     
     // Apply Scene Environment & Background Parameters (IBL, Brightness, Blur & Rotation)
@@ -485,8 +509,8 @@ export class SceneManager {
     }
 
     // Check if we need to enable Sky Shader
-    const isShaderSky = skyType === "shader" || lightMode === "cycle";
-    const isSkyboxTransitionManaged = isDynamicCycle && interpolated && interpolated.transitionMode !== "instant"
+    const isShaderSky = !skyOverride && (skyType === "shader" || lightMode === "cycle");
+    const isSkyboxTransitionManaged = !skyOverride && isDynamicCycle && interpolated && interpolated.transitionMode !== "instant"
       ? this.updateSkyboxTransition(interpolated.skyTypeFrom, interpolated.skyTypeTo, interpolated.transitionFactor ?? interpolated.factor ?? 0, skyRotRad)
       : false;
     
@@ -512,7 +536,9 @@ export class SceneManager {
         this.setSky(skyType);
       }
       // Apply background color/texture
-      if (skyType === "night" || lightMode === "night") {
+      if (skyOverride) {
+        // Death landscape: the skybox texture is applied by setSky.
+      } else if (skyType === "night" || lightMode === "night") {
         this.scene.background = new THREE.Color(0x020210);
       } else if (skyType === "sunset" || lightMode === "sunset") {
         const sunsetColor = 0xffae88;
@@ -525,7 +551,10 @@ export class SceneManager {
     }
 
     // Unified Fog Application for ALL Sky Types (day, night, sunset, shader, and cubemaps)
-    if (isDynamicCycle && interpolated) {
+    if (skyOverride) {
+      // The map's fog is tinted for its own sky; a different landscape reads cleaner without it.
+      this.scene.fog = null;
+    } else if (isDynamicCycle && interpolated) {
       const isFogEnabled = visualConfig.enableSkyboxFog !== undefined ? !!visualConfig.enableSkyboxFog : !!interpolated.enableSkyboxFog;
       if (isFogEnabled) {
         const fogColor = visualConfig.fogColor || interpolated.fogColor || "#87ceeb";
@@ -718,11 +747,163 @@ export class SceneManager {
     if (this.skyboxTransitionMesh && this.skyboxTransitionMesh.visible) {
       this.skyboxTransitionMesh.position.copy(this.camera.position);
     }
+    if (this.renderUpdaters.size > 0) {
+      const timeSeconds = performance.now() / 1000;
+      this.renderUpdaters.forEach((updater) => {
+        try {
+          updater(timeSeconds);
+        } catch (error) {
+          console.warn("Scene render updater failed", error);
+        }
+      });
+    }
     this.sunMoonVisual.updateCameraPosition();
-    this.renderer.render(this.scene, this.camera);
+    this.mapLandscape?.update(this.camera, this.deathSkyOverride !== null);
+    if (this.deathScene?.config.composition === "standalone") {
+      this.renderer.clear(true, true, true);
+      this.renderer.render(this.deathScene.scene, this.deathScene.camera);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+      if (this.deathScene) {
+        this.deathScene.syncToGameCamera(this.camera);
+        this.renderer.clearDepth();
+        this.renderer.render(this.deathScene.scene, this.deathScene.camera);
+      }
+    }
+    this.overlayPasses.forEach((pass) => pass.render(this.renderer, this.camera.aspect));
+  }
+
+  /**
+   * Editor preview of a map's 3D landscape: shown instead of the saved one
+   * until `clearLandscapePreview()`. `null` previews "no landscape".
+   */
+  previewLandscape(config: unknown) {
+    this.landscapePreview = config ?? null;
+    this.refreshLandscape();
+  }
+
+  clearLandscapePreview() {
+    this.landscapePreview = undefined;
+    this.refreshLandscape();
+  }
+
+  private refreshLandscape() {
+    const wanted = this.landscapePreview !== undefined ? this.landscapePreview : this.savedLandscape;
+    if (!wanted && !this.mapLandscape) return;
+    this.mapLandscape ??= new MapLandscapeLayer(this.scene);
+    this.mapLandscape.apply(wanted); // no-op while the config is unchanged
+  }
+
+  /** Adds a 3D layer drawn after the world (depth cleared); returns its removal. */
+  addOverlayPass(pass: { render(renderer: THREE.WebGLRenderer, aspect: number): void }): () => void {
+    this.overlayPasses.add(pass);
+    return () => this.overlayPasses.delete(pass);
+  }
+
+  /**
+   * Shows a viper.io landscape (skybox atlas URL) as the sky while a death
+   * experience plays; null gives the map its own sky back on the next frame.
+   */
+  setDeathSkyOverride(atlasUrl: string | null) {
+    this.deathSkyOverride = atlasUrl || null;
+  }
+
+  /** Decodes a skybox atlas ahead of time (cached; failures are ignored until it is really used). */
+  preloadSkybox(atlasUrl: string) {
+    if (this.skyboxCache.has(atlasUrl)) return;
+    this.loadSkyboxFromAtlas(atlasUrl)
+      .then((texture) => this.renderer.initTexture?.(texture)) // upload to the GPU now, not on the first death frame
+      .catch(() => this.skyboxCache.delete(atlasUrl));
+  }
+
+  /** Display an editable death environment using the existing WebGL context. */
+  setDeathScreenScene(config: DeathCubeEnvironmentConfig | null | undefined, reducedMotion = false, inheritMapLighting = true) {
+    let resolvedConfig = config || null;
+    if (resolvedConfig && inheritMapLighting) {
+      const ambient: THREE.AmbientLight[] = [];
+      const directional: THREE.DirectionalLight[] = [];
+      this.scene.traverse((object) => {
+        if ((object as THREE.AmbientLight).isAmbientLight) ambient.push(object as THREE.AmbientLight);
+        if ((object as THREE.DirectionalLight).isDirectionalLight) directional.push(object as THREE.DirectionalLight);
+      });
+      const key = directional[0];
+      const rim = directional[1];
+      resolvedConfig = {
+        ...resolvedConfig,
+        lighting: {
+          ...resolvedConfig.lighting,
+          ...(ambient.length ? { ambient: ambient.reduce((sum, light) => sum + light.intensity, 0) } : {}),
+          ...(key ? { key: `#${key.color.getHexString()}`, keyIntensity: key.intensity } : {}),
+          ...(rim ? { rim: `#${rim.color.getHexString()}`, rimIntensity: rim.intensity } : {}),
+        },
+      };
+    }
+    const signature = resolvedConfig ? `${JSON.stringify(resolvedConfig)}:${reducedMotion ? "reduced" : "motion"}` : "";
+    if (signature === this.deathSceneSignature || signature === this.pendingDeathScene?.signature) return;
+    if (!config) {
+      if (this.deathSceneRefreshTimer !== null) window.clearTimeout(this.deathSceneRefreshTimer);
+      this.deathSceneRefreshTimer = null;
+      this.pendingDeathScene = null;
+      this.disposeDeathScreenScene();
+      return;
+    }
+    this.pendingDeathScene = { config: resolvedConfig!, reducedMotion, signature };
+    // Range controls emit many input events; coalesce scene rebuilds while keeping the preview responsive.
+    if (this.deathSceneRefreshTimer !== null) return;
+    if (!this.deathScene) {
+      this.flushPendingDeathScene();
+      return;
+    }
+    this.deathSceneRefreshTimer = window.setTimeout(() => this.flushPendingDeathScene(), 80);
+  }
+
+  private disposeDeathScreenScene() {
+    this.removeDeathSceneUpdater?.();
+    this.removeDeathSceneUpdater = null;
+    this.deathScene?.dispose();
+    this.deathScene = null;
+    this.deathSceneSignature = "";
+  }
+
+  private flushPendingDeathScene() {
+    this.deathSceneRefreshTimer = null;
+    const pending = this.pendingDeathScene;
+    this.pendingDeathScene = null;
+    if (!pending || pending.signature === this.deathSceneSignature) return;
+    this.disposeDeathScreenScene();
+    try {
+      this.deathScene = new DeathCubeEnvironment(pending.config, pending.reducedMotion, this.camera);
+      this.deathSceneSignature = pending.signature;
+      this.deathScene.camera.aspect = this.camera.aspect;
+      this.deathScene.camera.updateProjectionMatrix();
+      this.removeDeathSceneUpdater = this.addRenderUpdater((time) => this.deathScene?.update(time));
+    } catch (error) {
+      this.deathSceneSignature = "";
+      console.warn("[SceneManager] Could not initialize death scene", error);
+    }
+  }
+
+  hasDeathScreenScene(): boolean {
+    return this.deathScene !== null;
+  }
+
+  /** Register lightweight scene animation work into the existing render loop. */
+  addRenderUpdater(updater: (timeSeconds: number) => void): () => void {
+    this.renderUpdaters.add(updater);
+    return () => this.renderUpdaters.delete(updater);
   }
 
   dispose() {
+    this.renderUpdaters.clear();
+    this.overlayPasses.clear();
+    if (this.deathSceneRefreshTimer !== null) window.clearTimeout(this.deathSceneRefreshTimer);
+    this.pendingDeathScene = null;
+    this.deathSceneRefreshTimer = null;
+    this.removeDeathSceneUpdater = null;
+    this.deathScene?.dispose();
+    this.deathScene = null;
+    this.mapLandscape?.dispose();
+    this.mapLandscape = null;
     window.removeEventListener("resize", this.boundResize);
     window.visualViewport?.removeEventListener("resize", this.boundResize);
     this.sunMoonVisual.dispose();

@@ -21,6 +21,7 @@ import { listAssets, uploadAsset } from "../platform/api";
 import { getDefaultTextureSettings, normalizeTextureSettings } from "../utils/TextureMapping";
 import { GRAVITY_ORIENTATION_OPTIONS } from "../utils/GravityOrientation";
 import { getSkyboxPresetDefaults } from "../platform/skyboxPresets";
+import { createMapLandscapePanel } from "./MapLandscapePanel";
 import { SolarVisualTimelineEditor } from "./SolarVisualTimelineEditor";
 import { sampleSolarVisualPoints, formatSolarPointTime } from "../platform/solarVisualTimeline";
 import {
@@ -2376,6 +2377,11 @@ export class ConstructionMenu {
 
         container.appendChild(rowLighting);
 
+        // Generated 3D landscape around the map (preview → Aplicar)
+        this.landscapePanel?.dispose();
+        this.landscapePanel = createMapLandscapePanel(this.game);
+        container.appendChild(this.landscapePanel.element);
+
         // Map Boundaries and Rules Config
         const rowMap = document.createElement("div");
         rowMap.style.cssText = "display: flex; flex-direction: column; gap: 15px; margin-top: 15px; border-top: 1px solid #444; padding-top: 15px;";
@@ -3580,6 +3586,7 @@ export class ConstructionMenu {
 
     refreshSettings() {
         if (!this.game || !this.game.environmentConfig) return;
+        this.landscapePanel?.refresh();
         const config = this.game.environmentConfig;
         const timelineContext = this.getTimelineStateContext();
         const selectedState = timelineContext.selected;
@@ -7321,6 +7328,7 @@ export class ConstructionMenu {
     toggle() {
         this.isVisible = !this.isVisible;
         this.container.style.display = this.isVisible ? "flex" : "none";
+        if (!this.isVisible) this.landscapePanel?.dispose(); // an unsaved landscape preview does not outlive the menu
 
         if (this.isVisible) {
             // Auto-refresh if Logic Tab is active

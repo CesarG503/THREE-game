@@ -7,6 +7,8 @@
  * disk, transmitted over the network, and diffed in version control.
  */
 
+import type { DeathTrack } from "../../../types/deathExperience.types";
+
 // ---------------------------------------------------------------------------
 // Module taxonomy
 // ---------------------------------------------------------------------------
@@ -66,40 +68,14 @@ export interface ParamSchema {
  * A single fine-grained keyframe within an AnimationTrack.
  * Lets designers inject precise value overrides at exact millisecond offsets.
  */
-export interface Keyframe {
-  /** Milliseconds relative to the owning track's `startTime`. */
-  time: number;
-  /** Dot-path into the module's domain, e.g. "camera.position.y". */
-  property: string;
-  /** Target value at this keyframe. */
-  value: number | string | boolean | number[];
-  /** Anime.js easing function name. */
-  easing: string;
-}
+export type { DeathTrackKeyframe as Keyframe } from "../../../types/deathExperience.types";
 
 // ---------------------------------------------------------------------------
 // Animation track
 // ---------------------------------------------------------------------------
 
-/** One composable track inside a DeathExperience. */
-export interface AnimationTrack {
-  /** Unique id within the experience (e.g. "track_cam_orbit"). */
-  id: string;
-  /** Human-readable display name. */
-  name: string;
-  /** References a registered module by its `id`. */
-  moduleId: string;
-  /** Whether this track participates in playback. */
-  enabled: boolean;
-  /** Start time offset in ms from experience beginning. */
-  startTime: number;
-  /** Duration in ms. */
-  duration: number;
-  /** Module-specific parameters (shape defined by the module). */
-  params: Record<string, unknown>;
-  /** Optional fine-grained keyframe overrides. */
-  keyframes: Keyframe[];
-}
+/** One composable track. Shared with the in-game v3 model (DeathExperience phases). */
+export type AnimationTrack = DeathTrack;
 
 // ---------------------------------------------------------------------------
 // Scene configuration

@@ -38,6 +38,8 @@ export function setupOrientationGizmo(this: any) {
 
 export function renderOrientationGizmo(this: any) {
 	if (!this.gizmoScene || !this.gizmoCamera || !this.sceneManager) return;
+	if (this.sceneManager.hasDeathScreenScene?.()) return;
+	if (this.gameMode !== "editor") return;
 
 	const renderer = this.sceneManager.renderer;
 	const width = window.innerWidth;
@@ -310,7 +312,11 @@ export function animate(this: any) {
 	if (this.isDisposed) return;
 	this.animationFrameId = requestAnimationFrame(this.animate);
 
-	const dt = this.clock.getDelta();
+	// Death experiences can slow or freeze the LOCAL simulation. Network
+	// interpolation and the camera always use real time (rawDt).
+	const rawDt = this.clock.getDelta();
+	const timeScale = typeof this.deathManager?.worldTimeScale === "number" ? Math.max(0, Math.min(1, this.deathManager.worldTimeScale)) : 1;
+	const dt = rawDt * timeScale;
 
 	// 1. Progress day/night cycle and update lights
 	const isSimulatingCycle = this.environmentConfig && (this.environmentConfig.enableDayNightCycle || this.environmentConfig.isCycleSimulating);
@@ -354,8 +360,15 @@ export function animate(this: any) {
 		);
 	}
 
-	// Step Physics
-	this.world.step(this.eventQueue);
+	// Step Physics (skipped while frozen; shorter step in slow motion)
+	if (timeScale >= 1) {
+		this.world.step(this.eventQueue);
+	} else if (timeScale > 0) {
+		const baseTimestep = this.world.timestep;
+		this.world.timestep = baseTimestep * timeScale;
+		this.world.step(this.eventQueue);
+		this.world.timestep = baseTimestep;
+	}
 
 	// Handle Projectile Collisions
 	this.eventQueue.drainCollisionEvents((handle1: any, handle2: any, started: any) => {
@@ -390,7 +403,18 @@ export function animate(this: any) {
 							}
 
 							const finalDamage = Math.round(proj.damage * damageMult);
-							this.character.takeDamage(finalDamage);
+							const headshot = damageMult >= 1.0;
+							// Report the hit before applying it, so the server has it before any death report.
+							if (proj.networkProjectileId && this.networkManager?.sendPlayerHit) {
+								this.networkManager.sendPlayerHit(proj.networkProjectileId, finalDamage, headshot);
+							}
+							this.character.takeDamage(finalDamage, {
+								shooterPlayerId: proj.shooterPlayerId ?? null,
+								projectileId: proj.networkProjectileId ?? null,
+								weaponId: proj.weaponId ?? null,
+								weaponLabel: proj.weaponLabel ?? null,
+								headshot,
+							});
 
 							const hitPosVec = new THREE.Vector3(hitPos.x, hitPos.y, hitPos.z);
 
@@ -458,6 +482,7 @@ export function animate(this: any) {
 	if (!this.vehicleSystem?.update(dt)) {
 		this.character.update(dt, this.inputManager, remotePlayers);
 	}
+	this.deathManager?.holdDeathPose?.();
 
 	// Update 3D Gravity Helper Group
 	if (this.gravityQteActive && this.gravityHelperGroup && this.character) {
@@ -547,18 +572,20 @@ export function animate(this: any) {
 	const spectatorQuality = isSpectator
 		? (this.deathManager.getSpectatorQuality?.() || "balanced")
 		: undefined;
-	this.networkManager?.update(dt, isSpectator
+	this.networkManager?.update(rawDt, isSpectator
 		? {
 			cameraPosition: spectatorCameraPosition,
 			quality: spectatorQuality,
 			targetPlayerId: this.deathManager?.spectatorTargetId || null,
 		}
 		: undefined);
-	this.vehicleSystem?.syncRemote(dt);
+	this.vehicleSystem?.syncRemote(rawDt);
 
 		// Camera Update
 		if (this.logicCameraSystem?.isViewingLogicCamera) {
-			this.logicCameraSystem.update(dt);
+			this.logicCameraSystem.update(rawDt);
+		} else if (this.deathManager?.isDeathCameraActive) {
+			// The death experience timeline drives the camera at the death point.
 		} else {
 			const isFirstPersonSpec = isSpectator && this.deathManager.currentSpectatorPerspective === "first_person";
 
@@ -589,7 +616,7 @@ export function animate(this: any) {
 			this.cameraController.update(
 				trackedPosition,
 				trackedRotation,
-				dt,
+				rawDt,
 				trackedGravity,
 				this.sceneManager.scene,
 				this.inputManager

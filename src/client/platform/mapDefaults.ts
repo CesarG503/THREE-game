@@ -1,5 +1,6 @@
 import { normalizeSolarVisualTimeline } from "./solarVisualTimeline";
 import { createDefaultExperienceModes } from "../types/experienceMode.types";
+import type { MapScreensConfig } from "../types/screenExperience.types";
 
 export interface SavedMapData {
 	gameVersion: string;
@@ -9,6 +10,7 @@ export interface SavedMapData {
 		sequences: unknown[];
 		experienceModes?: unknown[];
 		activeExperienceModeId?: string;
+		screens?: MapScreensConfig;
 		[key: string]: unknown;
 	};
 	environmentConfig: {
@@ -18,6 +20,8 @@ export interface SavedMapData {
 		fallDeath: boolean;
 		fallDeathY: number;
 		skyType?: string;
+		/** Generated 3D landscape around the map (null = none). */
+		landscape3d?: import("../procedural/landscapes/MapLandscape").MapLandscapeConfig | null;
 		groundTexturePath?: string | null;
 		groundTextureAssetId?: string | null;
 		groundTextureSettings?: {
@@ -102,6 +106,7 @@ export function createEmptyMapData(): SavedMapData {
 			fallDeath: true,
 			fallDeathY: -20,
 			skyType: DEFAULT_SKYBOX_TYPE,
+			landscape3d: null,
 			solarPathEnabled: true,
 			solarPathSunriseTime: 6,
 			solarPathSunsetTime: 18,

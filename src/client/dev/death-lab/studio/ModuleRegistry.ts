@@ -7,9 +7,7 @@
  */
 
 import type { Timeline } from "animejs";
-import type { DeathLabScene } from "../DeathLabScene";
-import type { DeathLabAudio } from "../DeathLabAudio";
-import type { AnimeThreeAdapter } from "../AnimeThreeAdapter";
+import type { DeathStage, DeathStageAudio, DeathStageAdapter } from "./DeathStage";
 import type { DeathScenario } from "../DeathLabScenarios";
 import type {
   ModuleCategory,
@@ -29,12 +27,12 @@ import type {
 export interface ModuleContext {
   /** The Anime.js v4 timeline to add animations into. */
   timeline: Timeline;
-  /** The Three.js death-lab scene (camera, actors, lights, etc.). */
-  scene: DeathLabScene;
-  /** Procedural audio synthesizer. */
-  audio: DeathLabAudio;
-  /** High-level Anime ↔ Three bridge (camera, transform, material, light). */
-  adapter: AnimeThreeAdapter;
+  /** The stage the experience plays on (death lab today, the game world in M3). */
+  scene: DeathStage;
+  /** Audio cues; each one is optional. */
+  audio: DeathStageAudio;
+  /** Anime ↔ Three camera bridge. */
+  adapter: DeathStageAdapter;
   /** The HUD overlay container (for DOM-based HUD modules). */
   container: HTMLElement;
   /** Current death scenario data. */

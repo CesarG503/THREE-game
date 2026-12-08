@@ -33,6 +33,11 @@ export class Projectile {
   tracerDestroyOnCollision: boolean;
   tracerStayForever: boolean;
   ownerColliderHandle: number | null;
+  /** Set on remote projectiles: who fired it and the server-issued id used for kill attribution. */
+  shooterPlayerId: string | null = null;
+  networkProjectileId: string | null = null;
+  weaponId: string | null = null;
+  weaponLabel: string | null = null;
 
   constructor(
     scene: THREE.Scene,

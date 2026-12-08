@@ -3,6 +3,7 @@ import { Game } from "./Game";
 import { renderLobby } from "./ui/LobbyScreen";
 import { getStoredAuth, renderAuthScreen } from "./ui/AuthScreen";
 import type { GameMode } from "./types";
+import type { ScreenExperiencePlayer } from "./managers/screens/ScreenExperiencePlayer";
 
 const router = new Router();
 let game: Game | null = null;
@@ -10,6 +11,15 @@ let activeGameKey: string | null = null;
 let cleanupAuth: (() => void) | null = null;
 let cleanupLobby: (() => void) | null = null;
 let cleanupDeathLab: (() => void) | null = null;
+let activeTransitionOut: ScreenExperiencePlayer | null = null;
+let routeTransitionToken = 0;
+
+const disposeTransitionOut = () => {
+	if (activeTransitionOut) {
+		activeTransitionOut.dispose();
+		activeTransitionOut = null;
+	}
+};
 
 const cleanupLobbyScreen = () => {
 	if (cleanupLobby) {
@@ -41,11 +51,21 @@ const startGame = () => {
 	stopGame();
 	activeGameKey = nextGameKey;
 	game = new Game(router);
+	// Dev-only handle for console debugging (stripped from production builds).
+	if (import.meta.env.DEV) (window as any).__viperGame = game;
 };
 
 const generateRoomId = () => Math.random().toString(36).substring(2, 7).toUpperCase();
 
-const handleRoute = (mode: GameMode) => {
+const isLeavingActiveGame = (mode: GameMode): boolean => {
+	if (!game) return false;
+	if (mode === "death-lab" || mode === "lobby") return true;
+	if (mode === "editor" && !getStoredAuth()) return true;
+	if (!router.getRoomId()) return false;
+	return getGameKey() !== activeGameKey;
+};
+
+const applyRoute = (mode: GameMode) => {
 	if (cleanupAuth && mode !== "editor") {
 		cleanupAuth();
 		cleanupAuth = null;
@@ -99,6 +119,52 @@ const handleRoute = (mode: GameMode) => {
 		return;
 	}
 	startGame();
+};
+
+const handleRoute = (mode: GameMode) => {
+	const token = ++routeTransitionToken;
+	disposeTransitionOut();
+
+	const leavingGame = isLeavingActiveGame(mode) ? game : null;
+	const transitionOutPresetId = leavingGame?.getScreensConfig?.()?.transitionOutPresetId;
+	if (!transitionOutPresetId || !leavingGame) {
+		applyRoute(mode);
+		return;
+	}
+
+	const mapId = leavingGame.activePlatformMap?.id;
+	const context = {
+		mapId,
+		mapName: leavingGame.activePlatformMap?.name,
+		mode: leavingGame.gameMode,
+		roomId: leavingGame.roomId,
+	};
+
+	void (async () => {
+		try {
+			const { ScreenExperiencePlayer: PlayerClass, resolveScreenPreset } = await import(
+				"./managers/screens/ScreenExperiencePlayer"
+			);
+			if (token !== routeTransitionToken) return;
+			const preset = await resolveScreenPreset(transitionOutPresetId, { mapId });
+			if (token !== routeTransitionToken) return;
+			if (preset) {
+				const player = new PlayerClass(preset, {
+					role: "transition_out",
+					context,
+					game: leavingGame,
+				});
+				activeTransitionOut = player;
+				await player.play({ autoDispose: true });
+				if (activeTransitionOut === player) activeTransitionOut = null;
+			}
+		} catch (err) {
+			console.warn("[Screens] Transition-out preset failed, continuing navigation:", err);
+			disposeTransitionOut();
+		}
+		if (token !== routeTransitionToken) return;
+		applyRoute(mode);
+	})();
 };
 
 handleRoute(router.getMode());

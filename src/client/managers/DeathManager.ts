@@ -9,6 +9,20 @@ import {
 	createDefaultExperienceModes,
 	normalizeExperienceModesConfig,
 } from "../types/experienceMode.types";
+import type { PlayerKilledEvent } from "../network/deathEventSchema";
+import { sanitizeText } from "../utils/sanitize";
+import type { DeathWorldConfig } from "../types/deathExperience.types";
+import { deathLandscapeUrl } from "../types/deathLandscapes";
+import { experienceNeedsPlayer, type DeathPlayerEvent } from "./death/DeathExperiencePlayer";
+import type { GameDeathExperienceHandle } from "./death/GameDeathExperience";
+
+/** How long the death screen waits for the server's verified kill data before showing anyway. */
+export const VERIFIED_KILL_WAIT_MS = 350;
+
+/** Fields that may only come from a server-verified playerKilled event. */
+const VERIFIED_ONLY_FIELDS: Array<keyof DeathContext> = [
+	"killerName", "killerWeapon", "killerId", "killerClan", "weaponId", "assistIds", "assistNames", "isHeadshot", "distance", "damageTaken", "verified",
+];
 
 export class DeathManager {
 	public game: any;
@@ -55,10 +69,40 @@ export class DeathManager {
 	private respawnTimer: number | null = null;
 	private respawnAvailableAt = 0;
 	private lastDeathState: DeathState | null = null;
+	private pendingDeathPresentation: { state: DeathState; timer: number | null } | null = null;
+	/** Local simulation speed while a death experience runs (read by GameLoop). Never slows network interpolation. */
+	public worldTimeScale = 1;
+	private deathExperience: GameDeathExperienceHandle | null = null;
+	/** Bumped on every start/stop so a late dynamic import never starts a stale experience. */
+	private deathExperienceToken = 0;
+	private deathScenario: Record<string, unknown> | null = null;
+	/** Demo shooter shown by the editor preview (a stand-in figure; the real game uses the remote player). */
+	private previewKiller: { object: THREE.Object3D; position: THREE.Vector3; ready: boolean } | null = null;
+	private respawnReadyTimer: number | null = null;
 
 	constructor(game: any) {
 		this.game = game;
-		this.deathScreen = new DeathScreen((action) => this.handleDeathAction(action));
+		this.deathScreen = new DeathScreen((action) => this.handleDeathAction(action), game?.sceneManager);
+		// Decode the mode's death landscapes ahead of time so the sky swap never stalls the moment of death.
+		if (typeof window !== "undefined" && game?.sceneManager?.preloadSkybox) {
+			this.landscapeTimer = window.setInterval(() => this.preloadDeathLandscapes(), 5000);
+		}
+	}
+
+	private landscapeTimer: number | null = null;
+
+	private preloadDeathLandscapes() {
+		let experience;
+		try {
+			experience = this.getActiveMode()?.deathScreen?.experience;
+		} catch {
+			return;
+		}
+		if (!experience) return;
+		for (const world of [experience.world, ...(experience.phases ?? []).map((p) => p.world)]) {
+			const url = deathLandscapeUrl(world?.sky);
+			if (url) this.game.sceneManager.preloadSkybox(url);
+		}
 	}
 
 	/**
@@ -137,6 +181,12 @@ export class DeathManager {
 			return false;
 		}
 
+		// Killer data must never come from local callers: strip it, then fill it only from the server event.
+		const projectileId = typeof context.projectileId === "string" ? context.projectileId : null;
+		context = { ...context };
+		delete context.projectileId;
+		for (const field of VERIFIED_ONLY_FIELDS) delete (context as any)[field];
+
 		this.isProcessingDeath = true;
 		character.endRespawnProtection?.();
 		character.isDead = true;
@@ -191,12 +241,7 @@ export class DeathManager {
 			context,
 		});
 
-		// Avoid double emission of player_death signal
-		if (typeof this.game.emitSignal === "function") {
-			this.game.emitSignal("player_death");
-		} else if (this.game.constructionMenu?.logicSystem?.emitSignal) {
-			this.game.constructionMenu.logicSystem.emitSignal("player_death");
-		}
+		this.emitLogicSignal("player_death");
 
 		this.clearTimer();
 
@@ -221,9 +266,89 @@ export class DeathManager {
 			context,
 		};
 		this.lastDeathState = deathState;
+		this.startDeathExperience(deathState);
+
+		// Online: report the death; the server answers with verified killer data. Wait briefly for it.
+		const reported = this.game?.networkManager?.sendPlayerDied?.(context.cause, projectileId) === true;
+		if (reported && VERIFIED_KILL_WAIT_MS > 0) {
+			this.cancelPendingPresentation();
+			this.pendingDeathPresentation = {
+				state: deathState,
+				timer: setTimeout(() => this.presentDeath(deathState), VERIFIED_KILL_WAIT_MS) as any,
+			};
+		} else {
+			this.presentDeath(deathState);
+		}
+
+		return true;
+	}
+
+	/**
+	 * Applies a server-verified kill event. For the local victim it fills the pending death screen
+	 * with killer data resolved locally from ids (names come from the peer list, never the event).
+	 */
+	public handleVerifiedKill(event: PlayerKilledEvent) {
+		const localId = this.game?.networkManager?.playerId;
+		if (!localId || event.victimId !== localId) return;
+		const pending = this.pendingDeathPresentation;
+		const state = pending?.state || this.lastDeathState;
+		if (!state) return;
+
+		const context: DeathContext = { ...(state.context || { cause: state.cause }) };
+		const nameOf = (id: string) => {
+			const peer = this.game?.networkManager?.remotePlayers?.get(id);
+			return sanitizeText(peer?.playerName, 24, id.slice(-4));
+		};
+		if (event.killerId) {
+			context.killerId = event.killerId;
+			context.killerName = nameOf(event.killerId);
+			if (event.weaponLabel || event.weaponId) context.killerWeapon = sanitizeText(event.weaponLabel || event.weaponId, 32);
+			if (event.weaponId) context.weaponId = event.weaponId;
+			context.isHeadshot = event.headshot;
+			if (event.distance !== null) context.distance = event.distance;
+		}
+		if (event.assistIds.length) {
+			context.assistIds = [...event.assistIds];
+			context.assistNames = event.assistIds.map(nameOf);
+		}
+		if (event.damageTaken > 0) context.damageTaken = event.damageTaken;
+		context.verified = true;
+		state.context = context;
+		if (this.deathScenario) {
+			if (context.killerName) this.deathScenario.killerName = context.killerName;
+			if (context.killerWeapon) this.deathScenario.weaponName = context.killerWeapon;
+			if (typeof context.distance === "number") this.deathScenario.distanceMeters = Math.round(context.distance * 10) / 10;
+		}
+		this.notifyDeathExperience({ kind: "data", field: "verified_kill" });
+
+		if (pending) this.presentDeath(state);
+	}
+
+	private cancelPendingPresentation() {
+		if (this.pendingDeathPresentation?.timer) clearTimeout(this.pendingDeathPresentation.timer);
+		this.pendingDeathPresentation = null;
+	}
+
+	/** Shows the death screen and schedules the respawn for a computed death state. */
+	private presentDeath(deathState: DeathState) {
+		this.cancelPendingPresentation();
+		if (this.lastDeathState !== deathState) return; // superseded (respawned meanwhile)
+		const mode = deathState.activeMode;
+		const willRespawn = deathState.willRespawn;
+		const delay = deathState.respawnDelay;
+		const behavior = deathState.respawnDelayBehavior || "auto";
+		// Count the mandatory wait from when the player actually sees the screen.
+		this.respawnAvailableAt = (willRespawn && delay > 0) ? Date.now() + delay * 1000 : 0;
 
 		// Show custom death screen
 		this.deathScreen.show(deathState);
+		this.clearRespawnReadyTimer();
+		if (willRespawn) {
+			this.respawnReadyTimer = setTimeout(() => {
+				this.respawnReadyTimer = null;
+				this.notifyDeathExperience({ kind: "data", field: "respawn_ready" });
+			}, Math.max(0, delay) * 1000) as any;
+		}
 
 		// Schedule respawn if applicable
 		if (willRespawn) {
@@ -244,8 +369,15 @@ export class DeathManager {
 			// Auto transition to spectator after short moment if desired
 			this.enterSpectator();
 		}
+	}
 
-		return true;
+	/** Sends a signal to the map logic once (game.emitSignal already forwards to the logic system). */
+	private emitLogicSignal(signal: string) {
+		if (typeof this.game?.emitSignal === "function") {
+			this.game.emitSignal(signal);
+		} else if (this.game?.constructionMenu?.logicSystem?.emitSignal) {
+			this.game.constructionMenu.logicSystem.emitSignal(signal);
+		}
 	}
 
 	/**
@@ -268,6 +400,7 @@ export class DeathManager {
 	 * Handles actions triggered by the death screen buttons.
 	 */
 	public handleDeathAction(action: DeathActionButtonType) {
+		this.notifyDeathExperience({ kind: "input", action });
 		switch (action) {
 			case "respawn":
 				if (!this.canRespawnNow()) {
@@ -286,6 +419,21 @@ export class DeathManager {
 				const mode = this.getActiveMode();
 				this.remainingLives = mode.respawns;
 				this.executeRespawn({ forceStart: true });
+				break;
+			case "spectate_killer": {
+				this.clearTimer();
+				const killerId = this.lastDeathState?.context?.verified ? this.lastDeathState.context.killerId : undefined;
+				this.enterSpectator();
+				if (killerId && this.isSpectator && this.getAvailableSpectatorPeers(this.spectatorMode || this.getActiveMode()).some((p: any) => p.playerId === killerId)) {
+					this.spectatorTargetId = killerId;
+				}
+				this.deathScreen.hide();
+				break;
+			}
+			case "switch_loadout":
+			case "report":
+				// The map's logic decides what these do; the death screen stays open.
+				this.emitLogicSignal(action === "switch_loadout" ? "death_switch_loadout" : "death_report");
 				break;
 			case "lobby":
 				this.clearTimer();
@@ -314,9 +462,12 @@ export class DeathManager {
 			return;
 		}
 		this.clearTimer();
+		this.cancelPendingPresentation();
+		this.stopDeathExperience();
 		this.lastDeathState = null;
 		const character = this.game?.character;
 		if (!character) return;
+		this.game?.networkManager?.sendPlayerRespawn?.();
 
 		let targetPos: THREE.Vector3;
 		if (options?.forceStart || mode.respawnPolicy === "start") {
@@ -360,6 +511,7 @@ export class DeathManager {
 		const mode = this.spectatorMode || this.getBaseActiveMode();
 		const spectator = mode.spectator || {};
 		if (spectator.enabled === false) return;
+		this.stopDeathExperience();
 		this.isSpectator = true;
 		this.spectatorMode = mode;
 		if (typeof document !== "undefined" && typeof CustomEvent !== "undefined") document.dispatchEvent(new CustomEvent("gameSpectatorChanged", { detail: { isSpectator: true } }));
@@ -448,7 +600,12 @@ export class DeathManager {
 		this.game?.networkManager?.remotePlayers?.forEach((player: any) => {
 			const roleId = player.state?.roleId || player.roleId;
 			if (allowedRoles.length > 0 && (!roleId || !allowedRoles.includes(roleId))) return;
-			if (player.state?.isDead || player.isDead) return;
+			// Life state comes from the server when connected; client-reported flags are only an offline fallback.
+			const nm = this.game?.networkManager;
+			const dead = nm?.isConnected && typeof nm.isPlayerDead === "function"
+				? nm.isPlayerDead(player.playerId)
+				: (player.state?.isDead || player.isDead);
+			if (dead) return;
 			peers.push(player);
 		});
 		return peers;
@@ -671,6 +828,7 @@ export class DeathManager {
 	 * Resets lives and state on round or mode reset.
 	 */
 	public reset() {
+		this.stopDeathExperience();
 		this.clearTimer();
 		this.isProcessingDeath = false;
 		this.cleanupSpectator();
@@ -681,9 +839,176 @@ export class DeathManager {
 	}
 
 	public destroy() {
+		if (this.landscapeTimer !== null) window.clearInterval(this.landscapeTimer);
+		this.landscapeTimer = null;
 		this.clearTimer();
+		this.cancelPendingPresentation();
+		this.stopDeathExperience();
 		this.cleanupSpectator();
 		this.deathScreen.destroy();
+	}
+
+	// ── Death experience (v3 phases, world, camera) ────────────────────────
+
+	/** True while the death experience drives the main camera; GameLoop then skips the camera controller. */
+	public get isDeathCameraActive(): boolean {
+		return this.deathExperience?.cameraActive === true;
+	}
+
+	/**
+	 * Called by GameLoop right after the character update: the character's own
+	 * animation eases the body back upright every frame, so a collapsed pose
+	 * from the experience is re-applied until the experience stops.
+	 */
+	public holdDeathPose() {
+		this.deathExperience?.holdPose();
+	}
+
+	/** Forwarded from emitSignal so phases can advance on map logic signals. */
+	public onLogicSignal(signal: string) {
+		this.notifyDeathExperience({ kind: "signal", signal });
+	}
+
+	private notifyDeathExperience(event: DeathPlayerEvent) {
+		this.deathExperience?.notify(event);
+	}
+
+	/**
+	 * Editor "Probar": shows the death screen preview and plays the experience
+	 * at the player's position with demo kill data, without killing anyone.
+	 * Closing the preview stops it and calls `onClosed`.
+	 */
+	public previewExperience(mode: ExperienceModeProfile, onClosed?: () => void) {
+		const delay = Math.max(0, mode.respawnDelay ?? 3);
+		const context = { cause: "damage" as const, killerName: "Fantasma_99", killerWeapon: "Rifle de plasma", killerClan: "DEMO", isHeadshot: true, distance: 24 };
+		this.deathScreen.showPreview(mode, "respawn", context);
+		const state: DeathState = {
+			cause: "damage",
+			willRespawn: true,
+			respawnDelay: Math.max(1, delay),
+			remainingRespawns: mode.respawns ?? -1,
+			activeMode: mode,
+			context,
+		};
+		this.startDeathExperience(state, true);
+		const token = this.deathExperienceToken;
+		this.spawnPreviewKiller(context.distance);
+		// Demo data arrives like the server's verified kill would.
+		setTimeout(() => {
+			if (token !== this.deathExperienceToken || !this.deathScenario) return;
+			Object.assign(this.deathScenario, { killerName: context.killerName, weaponName: context.killerWeapon, distanceMeters: context.distance });
+			if (this.previewKiller) this.previewKiller.ready = true;
+			this.notifyDeathExperience({ kind: "data", field: "verified_kill" });
+		}, 400);
+		this.deathScreen.onPreviewClosed = () => {
+			if (token === this.deathExperienceToken) this.stopDeathExperience();
+			onClosed?.();
+		};
+	}
+
+	/**
+	 * Live feet position of the verified killer (the remote player), or null:
+	 * not verified yet, self/environment kill, or the killer left. Death
+	 * modules read it every frame (camera to the shooter, shot tracer, marker).
+	 */
+	private deathKillerPosition(): THREE.Vector3 | null {
+		if (this.previewKiller) return this.previewKiller.ready ? this.previewKiller.position : null;
+		const context = this.lastDeathState?.context;
+		const killerId = context?.verified ? context.killerId : undefined;
+		if (!killerId || killerId === this.game?.networkManager?.playerId) return null;
+		const position = this.game?.networkManager?.remotePlayers?.get(killerId)?.currentPosition;
+		return position instanceof THREE.Vector3 ? position : null;
+	}
+
+	/** Editor preview: a plain blocky stand-in for the demo shooter, off to one side of the player. */
+	private spawnPreviewKiller(distance: number) {
+		this.removePreviewKiller();
+		const scene: THREE.Scene | undefined = this.game?.sceneManager?.scene;
+		const camera: THREE.Camera | undefined = this.game?.sceneManager?.camera;
+		const feet: THREE.Vector3 | undefined = this.game?.character?.getPosition?.()?.clone?.();
+		if (!scene || !camera || !feet) return;
+		const forward = camera.getWorldDirection(new THREE.Vector3()).setY(0);
+		if (forward.lengthSq() < 1e-4) forward.set(0, 0, -1);
+		forward.normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), (125 * Math.PI) / 180);
+		const position = feet.clone().addScaledVector(forward, Math.max(6, distance));
+
+		const figure = new THREE.Group();
+		figure.name = "death-preview-killer";
+		const suit = new THREE.MeshStandardMaterial({ color: 0x2a2f3a, roughness: 0.8 });
+		const visor = new THREE.MeshStandardMaterial({ color: 0xff3b5c, emissive: 0xff3b5c, emissiveIntensity: 0.8 });
+		const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material) => {
+			const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+			mesh.position.set(x, y, z);
+			mesh.castShadow = true;
+			figure.add(mesh);
+		};
+		box(0.22, 0.75, 0.24, -0.12, 0.375, 0, suit);
+		box(0.22, 0.75, 0.24, 0.12, 0.375, 0, suit);
+		box(0.5, 0.72, 0.26, 0, 1.11, 0, suit);
+		box(0.18, 0.7, 0.2, -0.36, 1.1, 0.1, suit);
+		box(0.18, 0.7, 0.2, 0.36, 1.1, 0.1, suit);
+		box(0.46, 0.46, 0.46, 0, 1.7, 0, suit);
+		box(0.4, 0.1, 0.05, 0, 1.74, 0.24, visor);
+		box(0.08, 0.08, 0.7, 0.3, 1.32, 0.45, visor); // the rifle, aimed at the player
+		figure.position.copy(position);
+		figure.lookAt(feet.x, position.y, feet.z);
+		scene.add(figure);
+		this.previewKiller = { object: figure, position: figure.position, ready: false };
+	}
+
+	private removePreviewKiller() {
+		const figure = this.previewKiller?.object;
+		this.previewKiller = null;
+		if (!figure) return;
+		figure.removeFromParent();
+		figure.traverse((o: any) => {
+			o.geometry?.dispose?.();
+			o.material?.dispose?.();
+		});
+	}
+
+	private startDeathExperience(state: DeathState, preview = false) {
+		this.stopDeathExperience();
+		const screen = state.activeMode?.deathScreen;
+		const experience = screen?.experience;
+		if (!experienceNeedsPlayer(experience) || typeof document === "undefined" || !this.game?.sceneManager?.camera) return;
+		const token = this.deathExperienceToken;
+		const scenario: Record<string, unknown> = { cause: state.cause };
+		this.deathScenario = scenario;
+
+		import("./death/GameDeathExperience")
+			.then(({ startGameDeathExperience }) => {
+				if (token !== this.deathExperienceToken || (!preview && this.lastDeathState !== state)) return;
+				this.deathExperience = startGameDeathExperience(this.game, experience, {
+					respawnDelayMs: Math.max(0, state.respawnDelay) * 1000,
+					reduceMotion: screen?.accessibility?.reduceMotion === true,
+					scenario,
+					killerPosition: () => this.deathKillerPosition(),
+					onWorld: (world: DeathWorldConfig) => {
+						this.worldTimeScale = world.timeScale;
+						this.game?.sceneManager?.setDeathSkyOverride?.(deathLandscapeUrl(world.sky));
+					},
+				});
+			})
+			.catch((err) => console.warn("[DeathManager] Death experience failed to load:", err));
+	}
+
+	private stopDeathExperience() {
+		this.deathExperienceToken++;
+		this.clearRespawnReadyTimer();
+		this.deathExperience?.stop();
+		this.deathExperience = null;
+		this.deathScenario = null;
+		this.removePreviewKiller();
+		this.worldTimeScale = 1;
+		this.game?.sceneManager?.setDeathSkyOverride?.(null);
+	}
+
+	private clearRespawnReadyTimer() {
+		if (this.respawnReadyTimer !== null) {
+			clearTimeout(this.respawnReadyTimer);
+			this.respawnReadyTimer = null;
+		}
 	}
 
 	private clearTimer() {

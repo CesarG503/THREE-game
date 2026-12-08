@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../utils/sanitize";
 import { createTimeline } from "animejs";
 import { AbstractDeathVariant } from "./AbstractDeathVariant";
 import type { DeathScenario } from "../DeathLabScenarios";
@@ -37,7 +38,7 @@ export class V12_Western extends AbstractDeathVariant {
       background: radial-gradient(circle at center, rgba(180, 83, 9, 0.25) 0%, rgba(15, 5, 2, 0.94) 100%);
     `;
 
-    root.innerHTML = `
+    root.innerHTML = safeHtml`
       <!-- Top Letterbox Bar -->
       <div id="v12-top-bar" style="height:0; width:100%; background:#000; z-index:10;"></div>
 

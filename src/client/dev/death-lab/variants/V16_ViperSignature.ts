@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../utils/sanitize";
 import { createTimeline } from "animejs";
 import { AbstractDeathVariant } from "./AbstractDeathVariant";
 import type { DeathScenario } from "../DeathLabScenarios";
@@ -68,7 +69,7 @@ export class V16_ViperSignature extends AbstractDeathVariant {
     const distanceM = scenario.distanceMeters || scenario.distance || 38;
     const bodyPart = (scenario.hitLocation || scenario.bodyPart || "Tórax Superior").toUpperCase();
 
-    root.innerHTML = `
+    root.innerHTML = safeHtml`
       <!-- CURVED HELMET VISOR OS RETICLE CORNERS -->
       <div id="v16-visor-frame" style="position:absolute; inset:20px; border:1px solid rgba(16, 185, 129, 0.25); border-radius:32px; pointer-events:none; box-shadow:inset 0 0 40px rgba(16, 185, 129, 0.12); opacity:0; transform:scale(0.98);">
         <!-- Top Left Corner Bracket -->
@@ -406,7 +407,7 @@ export class V16_ViperSignature extends AbstractDeathVariant {
     if (!this.containerEl) return;
     const bottomEl = this.containerEl.querySelector("#v16-bottom");
     if (bottomEl) {
-      bottomEl.innerHTML = `
+      bottomEl.innerHTML = safeHtml`
         <div style="background:rgba(9, 13, 22, 0.95); border:1px solid #10b981; border-left:4px solid #10b981; border-radius:12px; padding:14px 26px; box-shadow:0 0 30px rgba(16,185,129,0.4); display:flex; align-items:center; justify-content:space-between; width:100%; box-sizing:border-box;">
           <div style="display:flex; align-items:center; gap:14px;">
             <span style="background:#10b981; color:#030712; font-size:10px; font-weight:900; padding:2px 8px; border-radius:4px;">RECON LINK // ACTIVE</span>

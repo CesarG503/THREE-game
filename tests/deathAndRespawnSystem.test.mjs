@@ -1,5 +1,6 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
+import * as THREE from "three";
 import { createServer } from "vite";
 
 const server = await createServer({
@@ -17,6 +18,7 @@ const {
 	normalizeDeathScreenElements,
 	normalizeDeathScreenBackground,
 	evaluateDynamicTokens,
+	resolveDeathScreenRewardRows,
 	sanitizeImageUrl,
 } = await server.ssrLoadModule("/src/client/types/experienceMode.types.ts");
 
@@ -25,9 +27,81 @@ const { CharacterController } = await server.ssrLoadModule("/src/client/characte
 const { DeathScreen, parseToRgba } = await server.ssrLoadModule("/src/client/ui/DeathScreen.ts");
 const { DeathScreenEditor } = await server.ssrLoadModule("/src/client/ui/DeathScreenEditor.ts");
 const { DeathAnimationService, resolveEasing, loadAnime, getAnimeSync, _resetAnimeModuleForTesting } = await server.ssrLoadModule("/src/client/managers/DeathAnimationService.ts");
+const { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } = await server.ssrLoadModule("/src/client/ui/deathScreen/DeathScreenTemplates.ts");
+const { DeathCubeEnvironment, createDefaultCubeEnvironment } = await server.ssrLoadModule("/src/client/ui/deathScreen/DeathCubeEnvironment.ts");
 const { animate: gameLoopAnimate } = await server.ssrLoadModule("/src/client/core/GameLoop.ts");
 const { useCurrentItem } = await server.ssrLoadModule("/src/client/core/GameEditor.ts");
 await loadAnime();
+
+test("Death Studio templates - nueve plantillas completas conservan accesibilidad y botones reales", () => {
+	assert.equal(DEATH_SCREEN_TEMPLATES.length, 18);
+	for (const template of DEATH_SCREEN_TEMPLATES) {
+		const screen = createDeathScreenTemplate(template.id, {
+			enabled: false,
+			accessibility: { reduceMotion: true, highContrast: true, ariaLive: "assertive" },
+		});
+		assert.equal(screen.templateId, template.id);
+		assert.equal(screen.enabled, false);
+		assert.equal(screen.accessibility.reduceMotion, true);
+		assert.ok(screen.elements.length >= 4, `${template.id} debe crear elementos editables`);
+		assert.ok(screen.elements.some((element) => element.type === "action_button" && element.action === "respawn"));
+		assert.ok(screen.elements.every((element) => element.animation?.type));
+	}
+	assert.equal(createDeathScreenTemplate("viper_neon").background.type, "viper_cubes");
+	assert.equal(createDeathScreenTemplate("holographic").background.type, "viper_cubes");
+	for (const id of ["viper_overdrive", "blackout_protocol", "holo_reconstruction"]) {
+		const showcase = createDeathScreenTemplate(id);
+		assert.ok(showcase.elements.length >= 12, `${id} debe mostrar una composición profesional completa`);
+		assert.ok(showcase.elements.some((element) => element.type === "stats" && /\{(?:score|damage_taken|time_alive)/.test(element.content)));
+		assert.ok(showcase.elements.some((element) => element.type === "respawn_countdown"));
+		assert.ok(showcase.elements.some((element) => element.type === "action_button" && element.action === "spectate"));
+	}
+	assert.equal(createDeathScreenTemplate("viper_overdrive").background.type, "viper_cubes");
+	assert.equal(createDeathScreenTemplate("blackout_protocol").background.type, "gradient");
+	assert.equal(createDeathScreenTemplate("holo_reconstruction").background.type, "viper_cubes");
+});
+
+test("Death Studio cube environment - mantiene instancias acotadas y libera recursos", () => {
+	const config = createDefaultCubeEnvironment({
+		type: "viper_cubes",
+		cubePrimaryColor: "#16d9ff",
+		cubeSecondaryColor: "#a34dff",
+		cubeIntensity: 0.6,
+		cubeSpeed: 0.5,
+		cubeScale: 1,
+	});
+	const backdrop = new DeathCubeEnvironment(config);
+	const scene = backdrop.scene;
+	const instances = scene.getObjectByName("cube-formation:cluster");
+	assert.equal(instances?.isInstancedMesh, true);
+	assert.ok(instances.count <= 600, "el volumen mantiene un límite de instancias seguro");
+	backdrop.update(2.5);
+	backdrop.dispose();
+	assert.equal(scene.children.length, 0);
+});
+
+test("Death Studio cube config - normaliza controles 3D y conserva plantillas al migrar", () => {
+	const background = normalizeDeathScreenBackground({
+		type: "viper_cubes",
+		cubePrimaryColor: "#123456",
+		cubeSecondaryColor: "#abcdef",
+		cubeIntensity: 1.7,
+		cubeSpeed: -2,
+		cubeScale: 8,
+	});
+	assert.equal(background.type, "viper_cubes");
+	assert.equal(background.cubePrimaryColor, "#123456");
+	assert.equal(background.cubeIntensity, 1);
+	assert.equal(background.cubeSpeed, 0);
+	assert.equal(background.cubeScale, 2);
+
+	const migrated = migrateDeathScreenConfig({
+		templateId: "viper_neon",
+		background,
+	});
+	assert.equal(migrated.templateId, "viper_neon");
+	assert.equal(migrated.background.type, "viper_cubes");
+});
 
 // Minimal mock classes for testing
 class MockEventEmitter {
@@ -982,7 +1056,7 @@ test("23. Migración de pantallas antiguas v1 a diseño visual v2 con elementos 
 	};
 
 	const migrated = migrateDeathScreenConfig(legacyScreen, { id: "mode_survival" });
-	assert.equal(migrated.version, 2, "Debe versionar el esquema a v2");
+	assert.equal(migrated.version, 3, "Debe versionar el esquema a v3 (DeathExperience)");
 	assert.equal(migrated.title, "¡HAS CAÍDO!");
 	assert.equal(migrated.accentColor, "#ff0055");
 	assert.ok(Array.isArray(migrated.elements), "Debe generar la lista de elementos");
@@ -1033,7 +1107,7 @@ test("24. Normalización defensiva de elementos, anclajes y sanitización de URL
 	assert.equal(normalized[0].x, 0, "Acota X mínimo a 0%");
 	assert.equal(normalized[0].y, 100, "Acota Y máximo a 100%");
 	assert.equal(normalized[0].width, 100, "Acota ancho máximo a 100%");
-	assert.equal(normalized[0].height, 1, "Acota alto mínimo a 1%");
+	assert.equal(normalized[0].height, 0.1, "Acota alto mínimo a 0.1% (divisores finos)");
 	assert.equal(normalized[0].anchor, "center", "Anclaje inválido cae a 'center'");
 	assert.equal(normalized[0].action, "respawn", "Acción inválida cae a 'respawn'");
 });
@@ -1280,6 +1354,35 @@ test("29. Normalización y migración de esquemas de animación y transiciones d
 	assert.equal(specMode.deathScreen.animations.stagger, 50);
 });
 
+test("Death Studio: migración compatible de herencia ambiental y panel de recompensas real", () => {
+	const legacy = migrateDeathScreenConfig({ enabled: true, title: "Derrota", message: "Fin", backgroundColor: "#000", accentColor: "#f00" });
+	assert.equal(legacy.environment.inheritMapLandscape, false, "los mapas guardados antes de la iteración conservan el fondo previo");
+	assert.equal(legacy.environment.inheritMapLighting, true);
+	assert.equal(legacy.rewards.enabled, false, "el panel nuevo está apagado en mapas antiguos");
+	assert.deepEqual(legacy.rewards.rows, []);
+
+	const customized = migrateDeathScreenConfig({
+		enabled: true, title: "Fin", message: "Fin", accentColor: "#00ffff",
+		environment: { inheritMapLandscape: true, inheritMapLighting: false },
+		rewards: { enabled: true, title: "Resumen", layout: "column", rows: [
+			{ id: "earned-xp", type: "stat", label: "XP", dataKey: "xpGained", condition: "game_over" },
+			{ id: "bonus", type: "reward", claimId: "bonus", label: "Bonus", visible: true },
+		] },
+	});
+	assert.equal(customized.environment.inheritMapLandscape, true);
+	assert.equal(customized.environment.inheritMapLighting, false, "los ajustes del Death Studio pueden prevalecer sobre la iluminación heredada");
+	assert.equal(customized.rewards.layout, "column");
+	assert.equal(customized.rewards.rows[0].dataKey, "xpGained");
+	assert.equal(customized.rewards.rows[1].claimId, "bonus");
+	assert.equal(evaluateDynamicTokens("XP {xp_gained}; score {score}; hits {kill_count}", { context: {} }), "XP —; score —; hits —", "no inventa cantidades ausentes: muestra un guion");
+	assert.equal(evaluateDynamicTokens("XP {xp_gained}", { context: { xpGained: 125 } }), "XP 125");
+	const rewardState = { willRespawn: false, context: { xpGained: 125, rewards: [{ id: "bonus", label: "Bonus", value: 10 }] } };
+	const resolvedRows = resolveDeathScreenRewardRows(customized, rewardState);
+	assert.deepEqual(resolvedRows.map((item) => [item.row.id, item.value]), [["earned-xp", 125], ["bonus", 10]], "el panel renderiza solo cifras de contexto o claims confirmados");
+	const absent = resolveDeathScreenRewardRows(customized, { willRespawn: false, context: {} });
+	assert.deepEqual(absent, [], "sin datos reales no se muestran recompensas ficticias");
+});
+
 test("30. DeathAnimationService - resolveEasing mapea a curvas nativas de Anime.js v4", () => {
 	assert.equal(resolveEasing("linear"), "linear");
 	assert.equal(resolveEasing("easeInQuad"), "inQuad");
@@ -1386,6 +1489,32 @@ test("32. DeathAnimationService - animateScreenEntrance respeta elementos condic
 	assert.equal(nodeBtn.style.transform, "translate(0, 0)", "Transform base de nodeBtn restaurado");
 	assert.equal(nodeTitle.style.transform, "translate(-50%, -50%)", "Transform base de nodeTitle restaurado");
 	assert.equal(callbackCalled, true);
+});
+
+test("DeathAnimationService - fade_out e intensidad simple llegan al runtime sin perder el transform base", async () => {
+	await loadAnime();
+	const service = new DeathAnimationService();
+	const node = { dataset: { elementId: "simple-animation" }, style: { opacity: "0.8", transform: "translate(-50%, -50%)" } };
+	const container = { children: [node] };
+	service.animateScreenEntrance(container, [{
+		id: "simple-animation",
+		type: "title",
+		style: { opacity: 0.8 },
+		animation: { type: "slide_up", duration: 70, intensity: 0.5 },
+	}], { preset: "subtle", duration: 70, stagger: 0 });
+	assert.match(node.style.transform, /translate\(0px, 7px\)/, "La intensidad modula el recorrido de la animación");
+	await new Promise((resolve) => setTimeout(resolve, 110));
+
+	const fadeNode = { dataset: { elementId: "fade-out" }, style: { opacity: "0.7", transform: "translate(0, 0)" } };
+	service.animateScreenEntrance({ children: [fadeNode] }, [{
+		id: "fade-out",
+		type: "text",
+		style: { opacity: 0.7 },
+		animation: { type: "fade_out", duration: 60, intensity: 0.75 },
+	}], { preset: "speed", duration: 60, stagger: 0 });
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	assert.equal(fadeNode.style.opacity, "0", "La opción Desaparecer reduce la opacidad a cero en runtime");
+	assert.equal(fadeNode.style.transform, "translate(0, 0)", "El efecto conserva el transform de origen");
 });
 
 test("33. DeathAnimationService - animateScreenExit ejecuta onComplete y anima salida", async () => {
@@ -2137,7 +2266,7 @@ test("55. Retrocompatibilidad: configuraciones antiguas v1 sin background ni ele
 	};
 
 	const migrated = migrateDeathScreenConfig(legacyScreen);
-	assert.equal(migrated.version, 2);
+	assert.equal(migrated.version, 3);
 	assert.equal(migrated.title, "PANTALLA ANTIGUA");
 	assert.equal(migrated.background.type, "image");
 	assert.equal(migrated.background.imageUrl, "assets/legacy_bg.png");
@@ -2439,3 +2568,539 @@ test("61. DeathAnimationService: Scanlines demuestra movimiento activo de backgr
 
 	service.dispose();
 });
+
+test("62. DeathScreen: desacoplamiento de herencia de paisaje sin forzar cubos volumétricos", () => {
+	let setDeathScreenSceneCalls = [];
+	const mockRenderHost = {
+		setDeathScreenScene: (cubeEnv, reducedMotion, inheritLighting) => {
+			setDeathScreenSceneCalls.push({ cubeEnv, reducedMotion, inheritLighting });
+		},
+	};
+
+	const origWindow = globalThis.window;
+	const origDoc = globalThis.document;
+
+	const createMockElement = (tag = "div") => ({
+		tagName: tag.toUpperCase(),
+		style: {},
+		children: [],
+		dataset: {},
+		appendChild(c) { this.children.push(c); return c; },
+		append(...items) { items.forEach((it) => this.appendChild(it)); },
+		setAttribute() {},
+		removeAttribute() {},
+		innerHTML: "",
+	});
+
+	globalThis.window = {
+		addEventListener: () => {},
+		removeEventListener: () => {},
+		matchMedia: () => ({ matches: false }),
+	};
+	globalThis.document = {
+		createElement: createMockElement,
+		body: createMockElement("body"),
+		querySelector: () => null,
+	};
+
+	try {
+		const deathScreen = new DeathScreen(null, mockRenderHost);
+
+		// Caso A: inheritMapLandscape es true, pero el fondo es un degradado ("gradient")
+		const modeGradient = {
+			name: "Batalla",
+			deathScreen: {
+				enabled: true,
+				background: { type: "gradient", gradient: "linear-gradient(#000, #111)", overlayOpacity: 0.5 },
+				environment: { inheritMapLandscape: true, inheritMapLighting: true },
+				elements: [],
+				buttons: [],
+			},
+		};
+
+		deathScreen.show({
+			cause: "damage",
+			willRespawn: true,
+			remainingRespawns: 3,
+			respawnDelay: 3,
+			activeMode: modeGradient,
+		});
+
+		assert.equal(setDeathScreenSceneCalls.length, 1);
+		// El desacoplamiento garantiza que NO se fuerza createDefaultCubeEnvironment cuando el fondo no es viper_cubes
+		assert.equal(setDeathScreenSceneCalls[0].cubeEnv, null, "No debe forzar cubos 3D si el fondo no es viper_cubes");
+		assert.equal(setDeathScreenSceneCalls[0].inheritLighting, true);
+		assert.equal(deathScreen.bgLayer.style.background, "transparent", "El contenedor bgLayer debe ser transparente para dejar ver el paisaje del mapa");
+		assert.equal(deathScreen.bgLayer.style.backgroundColor, "transparent");
+
+		// Caso B: inheritMapLandscape es true Y el fondo sí es viper_cubes
+		setDeathScreenSceneCalls = [];
+		const modeCubes = {
+			name: "Viper Neon",
+			deathScreen: {
+				enabled: true,
+				background: { type: "viper_cubes", cubePrimaryColor: "#16d9ff" },
+				environment: { inheritMapLandscape: true, inheritMapLighting: true },
+				elements: [],
+				buttons: [],
+			},
+		};
+
+		deathScreen.show({
+			cause: "damage",
+			willRespawn: true,
+			remainingRespawns: 3,
+			respawnDelay: 3,
+			activeMode: modeCubes,
+		});
+
+		assert.equal(setDeathScreenSceneCalls.length, 1);
+		assert.ok(setDeathScreenSceneCalls[0].cubeEnv !== null, "Cuando el fondo es viper_cubes, sí genera el entorno de cubos");
+		assert.equal(setDeathScreenSceneCalls[0].cubeEnv.composition, "hybrid", "La composición debe ser híbrida para superponer cubos sobre el paisaje");
+
+		// Caso C: inheritMapLandscape es false con fondo de color puro
+		setDeathScreenSceneCalls = [];
+		const modeColor = {
+			name: "Clásico",
+			deathScreen: {
+				enabled: true,
+				background: { type: "color", color: "#1a2b3c" },
+				environment: { inheritMapLandscape: false, inheritMapLighting: false },
+				elements: [],
+				buttons: [],
+			},
+		};
+
+		deathScreen.show({
+			cause: "damage",
+			willRespawn: true,
+			remainingRespawns: 3,
+			respawnDelay: 3,
+			activeMode: modeColor,
+		});
+
+		assert.equal(setDeathScreenSceneCalls.length, 1);
+		assert.equal(setDeathScreenSceneCalls[0].cubeEnv, null);
+		assert.equal(deathScreen.bgLayer.style.backgroundColor, "#1a2b3c", "Sin herencia de paisaje, conserva su color de fondo opaco");
+
+		deathScreen.destroy();
+	} finally {
+		globalThis.window = origWindow;
+		globalThis.document = origDoc;
+	}
+});
+
+test("63. DeathScreen: desvinculación de keydown en hide() previene acumulación de listeners", () => {
+	const origWindow = globalThis.window;
+	const origDoc = globalThis.document;
+
+	let keydownListeners = [];
+	const mockWindow = {
+		addEventListener: (event, handler) => {
+			if (event === "keydown") keydownListeners.push(handler);
+		},
+		removeEventListener: (event, handler) => {
+			if (event === "keydown") {
+				keydownListeners = keydownListeners.filter((h) => h !== handler);
+			}
+		},
+		matchMedia: () => ({ matches: false }),
+	};
+
+	const createMockElement = (tag = "div") => ({
+		tagName: tag.toUpperCase(),
+		style: {},
+		children: [],
+		dataset: {},
+		appendChild(c) { this.children.push(c); return c; },
+		append(...items) { items.forEach((it) => this.appendChild(it)); },
+		setAttribute() {},
+		removeAttribute() {},
+		remove() {},
+		innerHTML: "",
+	});
+
+	globalThis.window = mockWindow;
+	globalThis.document = {
+		createElement: createMockElement,
+		body: createMockElement("body"),
+		querySelector: () => null,
+	};
+
+	try {
+		const deathScreen = new DeathScreen();
+		// Al instanciar, no debe haber listeners acumulados
+		assert.equal(keydownListeners.length, 0, "No debe registrar listeners activos antes de show()");
+
+		const dummyMode = {
+			name: "Test Mode",
+			deathScreen: {
+				enabled: true,
+				background: { type: "gradient" },
+				elements: [],
+				buttons: [],
+			},
+		};
+		const dummyState = {
+			cause: "damage",
+			willRespawn: true,
+			remainingRespawns: 2,
+			respawnDelay: 2,
+			activeMode: dummyMode,
+		};
+
+		// 1. Mostrar pantalla de muerte por primera vez
+		deathScreen.show(dummyState);
+		assert.equal(keydownListeners.length, 1, "show() debe registrar el listener de keydown");
+
+		// 2. Ocultar pantalla de muerte (ej: respawn o cancelación)
+		deathScreen.hide();
+		assert.equal(keydownListeners.length, 0, "hide() debe desvincular el listener de keydown evitando fugas de memoria");
+
+		// 3. Simular múltiples ciclos consecutivos de muerte y respawn
+		for (let i = 0; i < 5; i++) {
+			deathScreen.show(dummyState);
+			assert.equal(keydownListeners.length, 1, `Ciclo ${i + 1}: show() no debe acumular múltiples listeners duplicados`);
+			deathScreen.hide();
+			assert.equal(keydownListeners.length, 0, `Ciclo ${i + 1}: hide() debe limpiar completamente el listener`);
+		}
+
+		// 4. showPreview también debe registrar y desvincular en hide()
+		deathScreen.showPreview(dummyMode, "respawn");
+		assert.equal(keydownListeners.length, 1, "showPreview() debe registrar listener");
+		deathScreen.hide();
+		assert.equal(keydownListeners.length, 0, "hide() tras showPreview() debe retirar el listener");
+
+		// 5. Destrucción total
+		deathScreen.show(dummyState);
+		assert.equal(keydownListeners.length, 1);
+		deathScreen.destroy();
+		assert.equal(keydownListeners.length, 0, "destroy() asegura que no quedan listeners residuales");
+	} finally {
+		globalThis.window = origWindow;
+		globalThis.document = origDoc;
+	}
+});
+
+test("64. DeathScreen: evaluación de condiciones por states y requireData en runtime", () => {
+	const origWindow = globalThis.window;
+	const origDoc = globalThis.document;
+
+	const createdElements = [];
+	const createMockElement = (tag = "div") => {
+		const el = {
+			tagName: tag.toUpperCase(),
+			style: {},
+			children: [],
+			dataset: {},
+			appendChild(c) { this.children.push(c); return c; },
+			append(...items) { items.forEach((it) => this.appendChild(it)); },
+			setAttribute(k, v) { this[k] = v; },
+			removeAttribute() {},
+			innerHTML: "",
+		};
+		createdElements.push(el);
+		return el;
+	};
+
+	globalThis.window = {
+		addEventListener: () => {},
+		removeEventListener: () => {},
+		matchMedia: () => ({ matches: false }),
+	};
+	globalThis.document = {
+		createElement: createMockElement,
+		body: createMockElement("body"),
+		querySelector: () => null,
+	};
+
+	try {
+		const deathScreen = new DeathScreen();
+
+		const testElements = [
+			{ id: "elem_respawn_only", name: "Respawn Msg", type: "text", content: "Reapareciendo...", visible: true, conditions: { states: ["respawn"] } },
+			{ id: "elem_last_life", name: "Last Life Alert", type: "text", content: "¡ÚLTIMA VIDA!", visible: true, conditions: { states: ["last_life"] } },
+			{ id: "elem_game_over", name: "Game Over Msg", type: "text", content: "FIN DE LA PARTIDA", visible: true, conditions: { states: ["game_over"] } },
+			{ id: "elem_spectator", name: "Spectator Hud", type: "text", content: "MODO ESPECTADOR", visible: true, conditions: { states: ["spectator"] } },
+			{ id: "elem_killer_data", name: "Killer Banner", type: "text", content: "Asesinado por {killer_name}", visible: true, conditions: { requireData: ["killer"] } },
+			{ id: "elem_countdown_data", name: "Countdown Timer", type: "respawn_countdown", content: "{countdown}", visible: true, conditions: { requireData: ["countdown"] } },
+		];
+
+		const baseMode = {
+			name: "Arena",
+			respawnPolicy: "delayed",
+			deathScreen: {
+				enabled: true,
+				version: 2,
+				elements: testElements,
+				buttons: [],
+			},
+		};
+
+		// Escenario 1: Estado 'respawn' con cuenta atrás pero sin asesino
+		createdElements.length = 0;
+		deathScreen.show({
+			cause: "fall",
+			willRespawn: true,
+			remainingRespawns: 3,
+			respawnDelay: 5,
+			activeMode: baseMode,
+			context: { cause: "fall" },
+		});
+
+		const renderedIds1 = createdElements.filter((e) => e.dataset?.elementId).map((e) => e.dataset.elementId);
+		assert.ok(renderedIds1.includes("elem_respawn_only"), "elem_respawn_only debe incluirse en estado respawn");
+		assert.ok(!renderedIds1.includes("elem_last_life"), "elem_last_life NO debe incluirse con 3 vidas");
+		assert.ok(!renderedIds1.includes("elem_game_over"), "elem_game_over NO debe incluirse en estado respawn");
+		assert.ok(!renderedIds1.includes("elem_spectator"), "elem_spectator NO debe incluirse");
+		assert.ok(!renderedIds1.includes("elem_killer_data"), "elem_killer_data NO debe incluirse sin killerName");
+		assert.ok(renderedIds1.includes("elem_countdown_data"), "elem_countdown_data debe incluirse cuando hay cuenta atrás activa");
+
+		// Escenario 2: Estado 'respawn' CON asesino
+		createdElements.length = 0;
+		deathScreen.show({
+			cause: "damage",
+			willRespawn: true,
+			remainingRespawns: 2,
+			respawnDelay: 4,
+			activeMode: baseMode,
+			context: { cause: "damage", killerName: "CyberSniper_99" },
+		});
+		const renderedIds2 = createdElements.filter((e) => e.dataset?.elementId).map((e) => e.dataset.elementId);
+		assert.ok(renderedIds2.includes("elem_killer_data"), "elem_killer_data debe renderizarse cuando context.killerName está presente");
+
+		// Escenario 3: Estado 'last_life' (1 vida restante)
+		createdElements.length = 0;
+		deathScreen.show({
+			cause: "damage",
+			willRespawn: true,
+			remainingRespawns: 1,
+			respawnDelay: 3,
+			activeMode: baseMode,
+			context: { cause: "damage" },
+		});
+		const renderedIds3 = createdElements.filter((e) => e.dataset?.elementId).map((e) => e.dataset.elementId);
+		assert.ok(renderedIds3.includes("elem_last_life"), "elem_last_life debe renderizarse con 1 vida restante");
+		assert.ok(!renderedIds3.includes("elem_respawn_only"), "elem_respawn_only no debe coincidir en estado last_life estricto");
+
+		// Escenario 4: Estado 'game_over' (sin vidas y sin respawn)
+		createdElements.length = 0;
+		deathScreen.show({
+			cause: "damage",
+			willRespawn: false,
+			remainingRespawns: 0,
+			respawnDelay: 0,
+			activeMode: baseMode,
+			context: { cause: "damage" },
+		});
+		const renderedIds4 = createdElements.filter((e) => e.dataset?.elementId).map((e) => e.dataset.elementId);
+		assert.ok(renderedIds4.includes("elem_game_over"), "elem_game_over debe renderizarse cuando no quedan vidas ni respawn");
+		assert.ok(!renderedIds4.includes("elem_countdown_data"), "elem_countdown_data NO debe renderizarse sin cuenta atrás");
+
+		// Escenario 5: Estado 'spectator' (política de respawn es spectator)
+		createdElements.length = 0;
+		const spectatorMode = { ...baseMode, respawnPolicy: "spectator" };
+		deathScreen.show({
+			cause: "damage",
+			willRespawn: false,
+			remainingRespawns: 0,
+			respawnDelay: 0,
+			activeMode: spectatorMode,
+			context: { cause: "damage" },
+		});
+		const renderedIds5 = createdElements.filter((e) => e.dataset?.elementId).map((e) => e.dataset.elementId);
+		assert.ok(renderedIds5.includes("elem_spectator"), "elem_spectator debe renderizarse cuando respawnPolicy es spectator");
+
+		deathScreen.destroy();
+	} finally {
+		globalThis.window = origWindow;
+		globalThis.document = origDoc;
+	}
+});
+
+test("65. Death Studio: integridad hermética de claims y sanitización de estadísticas en runtime", () => {
+	const config = {
+		rewards: {
+			enabled: true,
+			title: "Resumen de Partida",
+			rows: [
+				// Claim no verificado con spoofing de dataKey hacia 'score'
+				{ id: "fake_claim_row", type: "reward", claimId: "unverified_claim", dataKey: "score", label: "Fake Reward" },
+				// Claim verificado y legítimo
+				{ id: "legit_claim_row", type: "reward", claimId: "legit_bonus", label: "Gemas Reales", icon: "💎" },
+				// Clave no permitida fuera de la lista blanca (ej. datos sensibles)
+				{ id: "illegal_key_row", type: "stat", dataKey: "secretApiKey", label: "Secret Key" },
+				// Intento de acceso a propiedades o métodos de prototipo
+				{ id: "proto_key_row", type: "stat", dataKey: "toString", label: "Proto toString" },
+				// Estadísticas válidas para saneamiento de negativos y NaN
+				{ id: "xp_row", type: "stat", dataKey: "xpGained", label: "XP Ganada" },
+				{ id: "damage_row", type: "stat", dataKey: "damageDealt", label: "Daño Causado" },
+				{ id: "kills_row", type: "stat", dataKey: "killCount", label: "Bajas" },
+			],
+		},
+	};
+
+	const state = {
+		cause: "damage",
+		willRespawn: false,
+		respawnDelay: 0,
+		remainingRespawns: 0,
+		activeMode: { id: "classic" },
+		context: {
+			score: 999, // Intentado sustraer como recompensa
+			secretApiKey: "SUPER_SECRET_12345",
+			xpGained: -150, // Debe ser acotado a 0
+			damageDealt: NaN, // Debe ser rechazado
+			killCount: 0, // 0 legítimo debe ser preservado
+			rewards: [
+				{ id: "legit_bonus", label: "Gemas Reales", value: 50, icon: "💎" },
+			],
+		},
+	};
+
+	const resolved = resolveDeathScreenRewardRows(config, state);
+
+	// 1. Rechazo de claims no verificados sin fallback a dataKey ni values
+	const fakeResolved = resolved.find((r) => r.row.id === "fake_claim_row");
+	assert.equal(fakeResolved, undefined, "Un claim inexistente en context.rewards jamás debe resolverse ni caer a stats");
+
+	// Claim legítimo verificado se resuelve adecuadamente
+	const legitResolved = resolved.find((r) => r.row.id === "legit_claim_row");
+	assert.ok(legitResolved, "El claim legítimo debe resolverse");
+	assert.equal(legitResolved.value, 50);
+	assert.equal(legitResolved.icon, "💎");
+
+	// 2. Rechazo de claves no permitidas fuera de lista blanca y métodos de prototipo
+	assert.equal(resolved.some((r) => r.row.dataKey === "secretApiKey"), false, "Claves ajenas a la lista blanca son rechazadas");
+	assert.equal(resolved.some((r) => r.row.dataKey === "toString"), false, "Propiedades y métodos de prototipo son rechazados");
+
+	// 3. Saneamiento numérico: acotación de XP negativo y rechazo de NaN
+	const xpResolved = resolved.find((r) => r.row.id === "xp_row");
+	assert.ok(xpResolved, "Fila de XP debe estar presente");
+	assert.equal(xpResolved.value, 0, "XP negativo debe acotarse a 0");
+
+	assert.equal(resolved.some((r) => r.row.id === "damage_row"), false, "Valores NaN en estadísticas son rechazados");
+
+	// Valor 0 legítimo debe ser conservado
+	const killsResolved = resolved.find((r) => r.row.id === "kills_row");
+	assert.ok(killsResolved, "Fila de bajas legítima debe estar presente");
+	assert.equal(killsResolved.value, 0, "Valor 0 en bajas se conserva como válido");
+});
+
+test("66. DeathScreen: runtime deathScreen.show con rewards.enabled y filas configuradas, pero context.rewards vacíos o ausentes, NUNCA monta ítems de recompensa en el DOM", () => {
+	const origWindow = globalThis.window;
+	const origDoc = globalThis.document;
+
+	const createdElements = [];
+	const createMockElement = (tag = "div") => {
+		const el = {
+			tagName: tag.toUpperCase(),
+			style: {},
+			children: [],
+			dataset: {},
+			appendChild(c) { this.children.push(c); return c; },
+			append(...items) { items.forEach((it) => this.appendChild(it)); },
+			setAttribute(k, v) { this[k] = v; },
+			removeAttribute() {},
+			remove() {},
+			innerHTML: "",
+		};
+		createdElements.push(el);
+		return el;
+	};
+
+	globalThis.window = {
+		addEventListener: () => {},
+		removeEventListener: () => {},
+		matchMedia: () => ({ matches: false }),
+	};
+	globalThis.document = {
+		createElement: createMockElement,
+		body: createMockElement("body"),
+		querySelector: () => null,
+	};
+
+	try {
+		const deathScreen = new DeathScreen();
+
+		const modeWithRewards = {
+			name: "Reward Arena",
+			deathScreen: {
+				enabled: true,
+				version: 2,
+				elements: [
+					{ id: "elem_title", name: "Title", type: "title", content: "HAS MUERTO", visible: true },
+				],
+				rewards: {
+					enabled: true,
+					title: "Recompensas de Partida",
+					rows: [
+						{ id: "row_vip", type: "reward", claimId: "vip_payout", label: "VIP Pass", value: "500 VIP" },
+						{ id: "row_gems", type: "reward", claimId: "gem_payout", label: "Gemas", value: "100" },
+					],
+				},
+			},
+		};
+
+		// Escenario 1: context.rewards es un array vacío [] en runtime
+		createdElements.length = 0;
+		deathScreen.show({
+			cause: "damage",
+			willRespawn: false,
+			remainingRespawns: 0,
+			respawnDelay: 0,
+			activeMode: modeWithRewards,
+			context: {
+				cause: "damage",
+				rewards: [],
+			},
+		});
+
+		const rewardsPanels1 = createdElements.filter((e) => String(e.className).split(" ").includes("viper-death-rewards"));
+		assert.equal(rewardsPanels1.length, 0, "No debe montarse ni renderizarse ningún panel de recompensas cuando context.rewards está vacío");
+		const rewardPills1 = createdElements.filter((e) => e.className === "studio-rewards-demo-pill");
+		assert.equal(rewardPills1.length, 0, "No debe existir ninguna píldora de preview en runtime real");
+
+		// Escenario 2: context.rewards está ausente por completo
+		createdElements.length = 0;
+		deathScreen.show({
+			cause: "fall",
+			willRespawn: true,
+			remainingRespawns: 2,
+			respawnDelay: 3,
+			activeMode: modeWithRewards,
+			context: {
+				cause: "fall",
+			},
+		});
+
+		const rewardsPanels2 = createdElements.filter((e) => String(e.className).split(" ").includes("viper-death-rewards"));
+		assert.equal(rewardsPanels2.length, 0, "No debe montarse ni renderizarse ningún panel de recompensas cuando context.rewards es ausente");
+
+		// Escenario 3: En showPreview(), el panel SÍ se monta con distintivo 'PREVIEW / DEMO' y valores de muestra rotulados
+		createdElements.length = 0;
+		deathScreen.showPreview(modeWithRewards, "game_over");
+
+		const previewPanel = createdElements.find((e) => String(e.className).split(" ").includes("viper-death-rewards"));
+		assert.ok(previewPanel, "En showPreview() el panel de muestra sí debe ser montado");
+
+		const demoPill = createdElements.find((e) => e.className === "studio-rewards-demo-pill");
+		assert.ok(demoPill, "El panel de preview debe incluir el distintivo 'studio-rewards-demo-pill'");
+		assert.equal(demoPill.textContent, "PREVIEW / DEMO", "El distintivo debe contener exactamente 'PREVIEW / DEMO'");
+
+		// Comprobar que los ítems montados muestran 'MUESTRA DEMO' y '[PREVIEW / DEMO]'
+		const demoValues = createdElements.filter((e) => e.tagName === "B" && e.textContent === "MUESTRA DEMO");
+		assert.equal(demoValues.length, 2, "Los dos claims de recompensa de muestra deben tener valor 'MUESTRA DEMO'");
+
+		const demoLabels = createdElements.filter((e) => e.tagName === "SPAN" && typeof e.textContent === "string" && e.textContent.includes("[PREVIEW / DEMO]"));
+		assert.equal(demoLabels.length, 2, "Las etiquetas de recompensa de muestra deben incluir el indicador '[PREVIEW / DEMO]'");
+
+		deathScreen.destroy();
+	} finally {
+		globalThis.window = origWindow;
+		globalThis.document = origDoc;
+	}
+});
+
+
+

@@ -106,6 +106,26 @@ export class StudioBackgroundManager {
 				desaturation: 80,
 			},
 		},
+		{
+			id: "bg_viper_cube_field",
+			name: "VIPER Cube Field (Renderer compartido)",
+			category: "3d_world",
+			genre: "Three.js · VIPER",
+			type: "viper_cubes",
+			thumbnail: "radial-gradient(ellipse at 70% 20%, #48267a 0%, transparent 42%), linear-gradient(135deg,#071526,#071019 54%,#130b26)",
+			config: {
+				type: "viper_cubes",
+				color: "#050812",
+				cubePrimaryColor: "#16d9ff",
+				cubeSecondaryColor: "#a34dff",
+				cubeIntensity: 0.62,
+				cubeSpeed: 0.55,
+				cubeScale: 1,
+				overlayColor: "rgba(3, 8, 18, 0.72)",
+				overlayOpacity: 0.5,
+				backdropBlur: 0,
+			},
+		},
 
 		// --- 2. Competitivo (eSports / Torneo) ---
 		{
@@ -453,6 +473,123 @@ export class StudioBackgroundManager {
 		fitWrap.append(fitLbl, fitSel);
 		customBox.appendChild(fitWrap);
 
+		// 5. Viñeta Táctica
+		const vigWrap = document.createElement("div");
+		vigWrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+		const vigLabelRow = document.createElement("div");
+		vigLabelRow.style.cssText = "display: flex; justify-content: space-between; font-size: 11px; color: " + StudioTokens.colors.textSecondary;
+		const curVig = typeof currentBg.vignette === "number" ? currentBg.vignette : (currentBg.vignette ? 70 : 0);
+		vigLabelRow.innerHTML = `<span>Viñeta Táctica</span><span id="bg_vig_val" style="font-family:${StudioTokens.typography.fontMono}; color:${StudioTokens.colors.accent};">${curVig}%</span>`;
+		const vigSlider = document.createElement("input");
+		vigSlider.type = "range";
+		vigSlider.min = "0";
+		vigSlider.max = "100";
+		vigSlider.value = String(curVig);
+		vigSlider.style.cssText = "width: 100%; cursor: pointer;";
+		vigSlider.oninput = () => {
+			const val = parseInt(vigSlider.value, 10);
+			const disp = vigWrap.querySelector("#bg_vig_val");
+			if (disp) disp.textContent = `${val}%`;
+			currentBg.vignette = val > 0 ? val : false;
+			onApply(currentBg);
+		};
+		vigWrap.append(vigLabelRow, vigSlider);
+		customBox.appendChild(vigWrap);
+
+		// 6. Patrón Procedimental
+		const patWrap = document.createElement("div");
+		patWrap.style.cssText = "display: flex; justify-content: space-between; align-items: center;";
+		const patLbl = document.createElement("span");
+		patLbl.textContent = "Patrón Procedimental";
+		patLbl.style.cssText = `font-size: 11px; color: ${StudioTokens.colors.textSecondary};`;
+		const patSel = document.createElement("select");
+		patSel.style.cssText = `
+			background: ${StudioTokens.colors.surface1};
+			color: ${StudioTokens.colors.textPrimary};
+			border: 1px solid ${StudioTokens.colors.borderNormal};
+			border-radius: ${StudioTokens.radii.sm};
+			padding: 2px 6px;
+			font-size: 11px;
+			outline: none;
+		`;
+		[
+			{ id: "none", label: "Ninguno" },
+			{ id: "scanlines", label: "Scanlines CRT" },
+			{ id: "grid", label: "Rejilla Cibernética" },
+			{ id: "dots", label: "Matriz de Puntos" },
+			{ id: "vignette", label: "Glow Radial" },
+			{ id: "voronoi", label: "Voronoi Táctico" },
+		].forEach((p) => {
+			const opt = document.createElement("option");
+			opt.value = p.id;
+			opt.textContent = p.label;
+			if ((currentBg.pattern || "none") === p.id) opt.selected = true;
+			patSel.appendChild(opt);
+		});
+		patSel.onchange = () => {
+			currentBg.pattern = patSel.value as any;
+			onApply(currentBg);
+		};
+		patWrap.append(patLbl, patSel);
+		customBox.appendChild(patWrap);
+
+		// 7. Diseñador de Gradiente Procedimental
+		const gradWrap = document.createElement("div");
+		gradWrap.style.cssText = `
+			border-top: 1px solid ${StudioTokens.colors.borderSubtle};
+			padding-top: 8px;
+			display: flex;
+			flex-direction: column;
+			gap: 6px;
+		`;
+		const gradHeader = document.createElement("div");
+		gradHeader.style.cssText = "display: flex; justify-content: space-between; align-items: center; font-size: 11px;";
+		gradHeader.innerHTML = `<span style="color:${StudioTokens.colors.textPrimary}; font-weight:600;">Gradiente Dinámico</span>`;
+
+		const gradAngleRow = document.createElement("div");
+		gradAngleRow.style.cssText = "display: flex; justify-content: space-between; align-items: center; font-size: 11px; color:" + StudioTokens.colors.textSecondary;
+		const curAngle = currentBg.gradientAngle ?? 135;
+		gradAngleRow.innerHTML = `<span>Ángulo</span><span id="bg_grad_angle_val" style="font-family:${StudioTokens.typography.fontMono}; color:${StudioTokens.colors.accent};">${curAngle}°</span>`;
+		const angleSlider = document.createElement("input");
+		angleSlider.type = "range";
+		angleSlider.min = "0";
+		angleSlider.max = "360";
+		angleSlider.value = String(curAngle);
+		angleSlider.style.cssText = "width: 100%; cursor: pointer;";
+
+		const colorsRow = document.createElement("div");
+		colorsRow.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 8px;";
+		const c1Input = document.createElement("input");
+		c1Input.type = "color";
+		c1Input.value = currentBg.gradientColor1 || "#060911";
+		c1Input.style.cssText = "width: 100%; height: 26px; border: 1px solid " + StudioTokens.colors.borderNormal + "; border-radius: 4px; background: transparent; cursor: pointer;";
+		const c2Input = document.createElement("input");
+		c2Input.type = "color";
+		c2Input.value = currentBg.gradientColor2 || "#00d2ff";
+		c2Input.style.cssText = "width: 100%; height: 26px; border: 1px solid " + StudioTokens.colors.borderNormal + "; border-radius: 4px; background: transparent; cursor: pointer;";
+
+		const updateGrad = () => {
+			const angle = parseInt(angleSlider.value, 10);
+			const c1 = c1Input.value;
+			const c2 = c2Input.value;
+			const disp = gradAngleRow.querySelector("#bg_grad_angle_val");
+			if (disp) disp.textContent = `${angle}°`;
+			currentBg.type = "gradient";
+			currentBg.gradientAngle = angle;
+			currentBg.gradientColor1 = c1;
+			currentBg.gradientColor2 = c2;
+			currentBg.gradient = `linear-gradient(${angle}deg, ${c1} 0%, ${c2}22 60%, ${c1} 100%)`;
+			onApply(currentBg);
+		};
+
+		angleSlider.oninput = updateGrad;
+		c1Input.oninput = updateGrad;
+		c2Input.oninput = updateGrad;
+
+		colorsRow.append(c1Input, c2Input);
+		gradWrap.append(gradHeader, gradAngleRow, angleSlider, colorsRow);
+		customBox.appendChild(gradWrap);
+
 		wrap.appendChild(customBox);
 
 		// Section: Presets Rápidos
@@ -561,7 +698,7 @@ export class StudioBackgroundManager {
 			background: ${StudioTokens.colors.surface1};
 			border: 1px solid ${StudioTokens.colors.borderNormal};
 			border-radius: ${StudioTokens.radii.lg};
-			box-shadow: ${StudioTokens.shadows.modal};
+			box-shadow: ${StudioTokens.shadows.dropdown};
 			display: flex;
 			flex-direction: column;
 			overflow: hidden;

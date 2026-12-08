@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../utils/sanitize";
 import { createTimeline, stagger } from "animejs";
 import { AbstractDeathVariant } from "./AbstractDeathVariant";
 import type { DeathScenario } from "../DeathLabScenarios";
@@ -39,7 +40,7 @@ export class V14_Esports extends AbstractDeathVariant {
       background: radial-gradient(circle at center, rgba(16, 185, 129, 0.08) 0%, rgba(3, 7, 18, 0.9) 100%);
     `;
 
-    root.innerHTML = `
+    root.innerHTML = safeHtml`
       <!-- Top Tournament Killfeed -->
       <div id="v14-top" style="display:flex; justify-content:space-between; align-items:center; opacity:0; transform: translateY(-20px);">
         <div style="background:#10b981; color:#000; font-size:12px; font-weight:900; letter-spacing:0.15em; padding:4px 12px; border-radius:2px;">

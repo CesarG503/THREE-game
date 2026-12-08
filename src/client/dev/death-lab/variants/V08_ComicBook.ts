@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../utils/sanitize";
 import { createTimeline } from "animejs";
 import { AbstractDeathVariant } from "./AbstractDeathVariant";
 import type { DeathScenario } from "../DeathLabScenarios";
@@ -38,7 +39,7 @@ export class V08_ComicBook extends AbstractDeathVariant {
       background: radial-gradient(circle at center, rgba(254, 240, 138, 0.15) 0%, rgba(15, 23, 42, 0.85) 100%);
     `;
 
-    root.innerHTML = `
+    root.innerHTML = safeHtml`
       <!-- Top Issue Banner -->
       <div id="v08-top" style="display:flex; justify-content:space-between; align-items:center; opacity:0; transform: translateY(-30px);">
         <div style="background:#ef4444; color:#fff; border:3px solid #000; padding:6px 16px; font-size:18px; letter-spacing:0.1em; transform:rotate(-2deg); box-shadow:4px 4px 0 #000;">

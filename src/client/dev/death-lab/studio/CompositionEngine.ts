@@ -8,8 +8,7 @@
 
 import { createTimeline, type Timeline } from "animejs";
 import * as THREE from "three";
-import type { DeathLabScene } from "../DeathLabScene";
-import type { DeathLabAudio } from "../DeathLabAudio";
+import type { DeathStage, DeathStageAudio } from "./DeathStage";
 import { AnimeThreeAdapter } from "../AnimeThreeAdapter";
 import type { DeathScenario } from "../DeathLabScenarios";
 import type { DeathExperience, AnimationTrack, SceneConfig } from "./DeathExperienceTypes";
@@ -33,8 +32,8 @@ export class CompositionEngine {
    */
   public execute(
     experience: DeathExperience,
-    scene: DeathLabScene,
-    audio: DeathLabAudio,
+    scene: DeathStage,
+    audio: DeathStageAudio,
     container: HTMLElement,
     scenario: DeathScenario,
     autoplay: boolean = true
@@ -98,35 +97,38 @@ export class CompositionEngine {
   /**
    * Applies the static scene configuration (fog, lights, particles).
    */
-  private applySceneConfig(config: SceneConfig, scene: DeathLabScene): void {
+  private applySceneConfig(config: SceneConfig, stage: DeathStage): void {
     if (config.background !== undefined) {
-      scene.scene.background = new THREE.Color(config.background);
+      stage.root.background = new THREE.Color(config.background);
     }
 
     if (config.fog) {
-      scene.scene.fog = new THREE.FogExp2(config.fog.color, config.fog.density);
+      stage.root.fog = new THREE.FogExp2(config.fog.color, config.fog.density);
     }
 
-    if (config.ambientLight) {
-      scene.ambientLight.color.setHex(config.ambientLight.color);
-      scene.ambientLight.intensity = config.ambientLight.intensity;
+    const { ambient, directional, accent } = stage.lights ?? {};
+
+    if (config.ambientLight && ambient) {
+      ambient.color.setHex(config.ambientLight.color);
+      ambient.intensity = config.ambientLight.intensity;
     }
 
-    if (config.directionalLight) {
-      scene.dirLight.color.setHex(config.directionalLight.color);
-      scene.dirLight.intensity = config.directionalLight.intensity;
+    if (config.directionalLight && directional) {
+      directional.color.setHex(config.directionalLight.color);
+      directional.intensity = config.directionalLight.intensity;
     }
 
-    if (config.accentLight) {
-      scene.accentLight.color.setHex(config.accentLight.color);
-      scene.accentLight.intensity = config.accentLight.intensity;
+    if (config.accentLight && accent) {
+      accent.color.setHex(config.accentLight.color);
+      accent.intensity = config.accentLight.intensity;
       if (config.accentLight.position) {
-        scene.accentLight.position.set(...config.accentLight.position);
+        const [x, y, z] = config.accentLight.position;
+        accent.position.set(stage.anchor.x + x, stage.anchor.y + y, stage.anchor.z + z);
       }
     }
 
     if (config.particles) {
-      scene.setParticles(config.particles);
+      stage.setParticles?.(config.particles);
     }
   }
 

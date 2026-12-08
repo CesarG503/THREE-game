@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../utils/sanitize";
 import { createTimeline } from "animejs";
 import { AbstractDeathVariant } from "./AbstractDeathVariant";
 import type { DeathScenario } from "../DeathLabScenarios";
@@ -40,7 +41,7 @@ export class V07_RetroArcade extends AbstractDeathVariant {
       background: radial-gradient(circle at center, rgba(30, 0, 50, 0.4) 0%, rgba(5, 2, 15, 0.94) 100%);
     `;
 
-    root.innerHTML = `
+    root.innerHTML = safeHtml`
       <!-- Top 1UP / HIGH SCORE -->
       <div id="v07-top" style="display:flex; justify-content:space-between; width:100%; max-width:800px; font-size:16px; opacity:0; transform: translateY(-20px);">
         <div><span style="color:#ef4444;">1UP</span> 04280</div>

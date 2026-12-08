@@ -5,6 +5,16 @@ import { AuthError, getUserBySessionToken, loginUser, registerUser, requireUserB
 import { createAsset, getAsset, getAssetObject, listAssets, type UploadedAssetFile } from "../services/AssetService.js"
 import { createMap, deleteMap, getMap, listMaps, updateMap, type MapWriteInput } from "../services/MapService.js"
 import { createPrefab, deletePrefab, getPrefab, listPrefabs, updatePrefab, type PrefabWriteInput } from "../services/PrefabService.js"
+import {
+  createScreenPreset,
+  createScreenPresetVersion,
+  deleteScreenPreset,
+  getScreenPreset,
+  listScreenPresets,
+  updateScreenPreset,
+  type ScreenPresetVersionInput,
+  type ScreenPresetWriteInput,
+} from "../services/ScreenPresetService.js"
 import { logger } from "../utils/Logger.js"
 
 const MAX_BODY_BYTES = 1024 * 1024 * 2
@@ -178,6 +188,71 @@ export async function handleHttpRequest(
       return withApiError(res, async () => {
         const user = await getRequiredRequestUser(req)
         const result = await deletePrefab(identifier, user.id)
+        sendJson(res, 200, result)
+      })
+    }
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/screen-presets") {
+    return withApiError(res, async () => {
+      const user = await getOptionalRequestUser(req)
+      const includeData = url.searchParams.get("includeData") === "true"
+      const result = await listScreenPresets(
+        url.searchParams.get("scope"),
+        user?.id ?? null,
+        url.searchParams.get("kind"),
+        includeData,
+      )
+      sendJson(res, 200, { screenPresets: result })
+    })
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/screen-presets") {
+    return withJsonBody(req, res, async (body) => {
+      const user = await getRequiredRequestUser(req)
+      const result = await createScreenPreset(body as ScreenPresetWriteInput, user.id)
+      sendJson(res, 201, result)
+    })
+  }
+
+  const screenPresetVersionMatch = /^\/api\/screen-presets\/([^/]+)\/versions$/.exec(url.pathname)
+  if (screenPresetVersionMatch && req.method === "POST") {
+    const identifier = decodeURIComponent(screenPresetVersionMatch[1] ?? "")
+    return withJsonBody(req, res, async (body) => {
+      const user = await getRequiredRequestUser(req)
+      const result = await createScreenPresetVersion(identifier, body as ScreenPresetVersionInput, user.id)
+      sendJson(res, 201, result)
+    })
+  }
+
+  const screenPresetMatch = /^\/api\/screen-presets\/([^/]+)$/.exec(url.pathname)
+  if (screenPresetMatch) {
+    const identifier = decodeURIComponent(screenPresetMatch[1] ?? "")
+    const versionParam = url.searchParams.get("version")
+    const parsedVersion = versionParam ? parseInt(versionParam, 10) : undefined
+    const versionNumber = parsedVersion !== undefined && Number.isInteger(parsedVersion) && parsedVersion > 0 ? parsedVersion : undefined
+    const mapId = url.searchParams.get("mapId")?.trim() || null
+
+    if (req.method === "GET") {
+      return withApiError(res, async () => {
+        const user = await getOptionalRequestUser(req)
+        const result = await getScreenPreset(identifier, user?.id ?? null, versionNumber, mapId)
+        sendJson(res, 200, result)
+      })
+    }
+
+    if (req.method === "PUT") {
+      return withJsonBody(req, res, async (body) => {
+        const user = await getRequiredRequestUser(req)
+        const result = await updateScreenPreset(identifier, body as ScreenPresetWriteInput, user.id)
+        sendJson(res, 200, result)
+      })
+    }
+
+    if (req.method === "DELETE") {
+      return withApiError(res, async () => {
+        const user = await getRequiredRequestUser(req)
+        const result = await deleteScreenPreset(identifier, user.id)
         sendJson(res, 200, result)
       })
     }

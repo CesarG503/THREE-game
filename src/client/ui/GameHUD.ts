@@ -66,6 +66,72 @@ function ensureStaminaHUDDefaults(hudSettings: any) {
     }
 }
 
+export function isMobileTouchDevice(): boolean {
+    if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+
+    // 1. Explicit query param overrides (?touch=1 or ?touch=0)
+    try {
+        const urlParams = new URLSearchParams(window.location.search);
+        if (urlParams.get("touch") === "1" || urlParams.get("mobile") === "1") return true;
+        if (urlParams.get("touch") === "0" || urlParams.get("mobile") === "0") return false;
+    } catch {
+        // Ignore in test or non-browser environments
+    }
+
+    // 2. Explicit user localStorage preference
+    try {
+        const pref = window.localStorage?.getItem("viper_touch_controls");
+        if (pref === "enabled") return true;
+        if (pref === "disabled") return false;
+    } catch {
+        // Ignore
+    }
+
+    const ua = navigator.userAgent || "";
+
+    // Check for explicit mobile user agents (phones, tablets, mobile browsers)
+    const isMobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua)
+        || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+    const viewportWidth = window.visualViewport?.width || window.innerWidth || 1920;
+    const viewportHeight = window.visualViewport?.height || window.innerHeight || 1080;
+    const isSmallScreen = viewportWidth <= 920 && viewportHeight <= 540;
+
+    // Desktop platforms (Windows, macOS, Linux desktop):
+    // If running on a desktop operating system (like Windows PC, macOS, Linux) and not on a tiny screen:
+    // It is a PC/Laptop! Even if it has a touchscreen or pen tablet (navigator.maxTouchPoints > 0),
+    // we MUST NOT display on-screen mobile touch D-pads or touch buttons.
+    const isWindowsPC = /Windows NT|Win64|WOW64|Win32/i.test(ua);
+    const isDesktopMac = /Macintosh/i.test(ua) && navigator.maxTouchPoints <= 1;
+    const isDesktopLinux = /Linux/i.test(ua) && !/Android/i.test(ua);
+
+    if ((isWindowsPC || isDesktopMac || isDesktopLinux) && !isSmallScreen) {
+        return false;
+    }
+
+    // Check pointer capabilities
+    const hasFinePointer = Boolean(window.matchMedia?.("(pointer: fine)").matches);
+    const hasCoarsePointer = Boolean(window.matchMedia?.("(pointer: coarse)").matches);
+
+    // If mouse / fine pointer is primary on a non-mobile UA, do not show touch controls
+    if (!isMobileUA && hasFinePointer && !isSmallScreen) {
+        return false;
+    }
+
+    const hasTouch = (navigator.maxTouchPoints > 0) || ("ontouchstart" in window);
+    if (!hasTouch) return false;
+
+    // True mobile operating system with touch
+    if (isMobileUA && hasTouch) return true;
+
+    // Touch device without any mouse / fine pointer attached
+    if (hasCoarsePointer && !hasFinePointer && hasTouch) return true;
+
+    // Compact screen without mouse
+    if (isSmallScreen && hasTouch && !hasFinePointer) return true;
+
+    return false;
+}
 export class GameHUD {
     private vehicleWidgets = new Map<VehicleHUDId, VehicleHUDWidget>();
     private lastVehicle: VehicleHUDData | null = null;
@@ -930,18 +996,18 @@ export class GameHUD {
     }
 
     private updateMobileControls() {
-        const viewportWidth = window.visualViewport?.width || window.innerWidth;
-        const viewportHeight = window.visualViewport?.height || window.innerHeight;
-        const compactViewport = viewportWidth <= 760 || (viewportWidth <= 1100 && viewportHeight <= 520);
-        const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches
-            || navigator.maxTouchPoints > 0
-            || compactViewport;
-        const active = coarsePointer && ['play', 'editor'].includes(this.game?.gameMode);
+        const isMobile = isMobileTouchDevice();
+        const active = isMobile && ["play", "editor"].includes(this.game?.gameMode);
         if (!active) {
             this.mobileEvents?.abort();
             this.mobileEvents = null;
-            this.mobileControls?.remove();
-            this.mobileControls = null;
+            if (this.mobileControls) {
+                this.mobileControls.remove();
+                this.mobileControls = null;
+            }
+            if (typeof document !== "undefined") {
+                document.querySelectorAll(".viper-touch-controls").forEach((el) => el.remove());
+            }
             return;
         }
         if (this.mobileControls) {

@@ -212,14 +212,17 @@ test('fases enter, ambient y exit validan límites y helpers puros', () => {
   // exit con at + duration = 1800 es válida
   assert.deepEqual(validateMotionJson(base).errors, []);
 
-  // exit con at + duration = 2500 es inválida
-  const exitTooLong = {
+  // La duración artística de la salida es libre dentro de durationMs (el motor no la espera).
+  const longExit = {
     ...base,
+    durationMs: 6000,
     timeline: [
-      { target: 'title', at: 1000, duration: 1500, phase: 'exit', properties: { opacity: [1, 0] } },
+      { target: 'title', at: 1000, duration: 4500, phase: 'exit', properties: { opacity: [1, 0] } },
     ],
   };
-  assert.ok(validateMotionJson(exitTooLong).errors.length > 0);
+  assert.deepEqual(validateMotionJson(longExit).errors, []);
+  // Pero ninguna pista puede salirse de durationMs.
+  assert.ok(validateMotionJson({ ...longExit, durationMs: 5000 }).errors.length > 0);
 
   // phase o alternate inválidos
   assert.ok(validateMotionJson({

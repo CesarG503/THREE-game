@@ -4,7 +4,7 @@ export type MotionRuntimeContext = "death" | "loading" | "transition";
 export const MOTION_RUNTIME_CONTEXTS: readonly MotionRuntimeContext[] = ["death", "loading", "transition"];
 export type MotionTrackPhase = "enter" | "ambient" | "exit";
 
-export const MOTION_LIMITS = { cssBytes: 8192, jsonBytes: 32768, layers: 32, tracks: 64, durationMs: 30000, exitMs: 2000 } as const;
+export const MOTION_LIMITS = { cssBytes: 8192, jsonBytes: 32768, layers: 32, tracks: 64, durationMs: 30000 } as const;
 export const MOTION_TYPES = ["death", "loading", "transition", "victory", "defeat", "spectator", "intro", "countdown"] as const;
 const SAFE_ID = /^[a-z][a-z0-9_-]{0,63}$/;
 const SAFE_SCOPE = /^#[a-z][a-z0-9_-]{0,63}$/;
@@ -184,7 +184,6 @@ export function validateMotionJson(input: unknown, options?: { context?: MotionR
 		if (track?.phase !== undefined && (typeof track.phase !== "string" || !MOTION_TRACK_PHASES.has(track.phase))) errors.push("Fase de pista no permitida.");
 		if (track?.alternate !== undefined && typeof track.alternate !== "boolean") errors.push("alternate debe ser booleano.");
 		if (!Number.isFinite(track?.at) || track.at < 0 || !Number.isFinite(track?.duration) || track.duration < 0 || track.at + track.duration > raw.durationMs) errors.push("Tiempo de pista inválido.");
-		if (track?.phase === "exit" && Number.isFinite(track?.at) && Number.isFinite(track?.duration) && track.at + track.duration > MOTION_LIMITS.exitMs) errors.push("La pista de salida supera 2000 ms.");
 		if (!track?.properties || typeof track.properties !== "object" || Array.isArray(track.properties) || !Object.keys(track.properties).length || Object.entries(track.properties).some(([key, value]) => !SAFE_MOTION_PROPERTY.has(key) || !Array.isArray(value) || value.length !== 2 || value.some((v) => !validMotionValue(key, v)))) errors.push("Propiedades de animación inválidas.");
 		if (track?.ease !== undefined && !SAFE_EASE.has(track.ease)) errors.push("Easing no permitido.");
 	}

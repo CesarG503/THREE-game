@@ -50,7 +50,7 @@ import { sanitizeColor, sanitizeText } from "../../utils/sanitize";
 import { releaseGameHud, suppressGameHud } from "../../ui/hudSuppression";
 import { ensureViperTheme } from "../../ui/viperTheme";
 import { createMotionRenderer, type MotionRenderer } from "../../ui/studio/MotionCompositionRenderer";
-import { getMotionPhaseDuration, splitMotionTimeline } from "../../ui/studio/ViperMotion";
+import { MOTION_LIMITS, getMotionPhaseDuration, splitMotionTimeline } from "../../ui/studio/ViperMotion";
 
 export type ScreenPlaybackRole = "loading" | "transition_in" | "transition_out";
 
@@ -352,6 +352,12 @@ function createOverlayOnlyStage(): any {
 	};
 }
 
+/**
+ * How long the engine lets a transition-out composition cover the screen before it changes map.
+ * This is not a creative limit: the animation keeps playing over the change; only the wait is capped.
+ */
+export const MOTION_COVER_BUDGET_MS = 2500;
+
 const INDETERMINATE_STYLE_ID = "viper-screen-player-styles";
 
 function ensureScreenPlayerStyles(): void {
@@ -427,8 +433,6 @@ export class ScreenExperiencePlayer {
 	private activeTakeover: { release(): void } | null = null;
 	private activeStage: { dispose(): void } | null = null;
 	private motionRenderer: MotionRenderer | null = null;
-	private motionExitStarted = false;
-	private motionExitPromise: Promise<void> | null = null;
 	private readonly effectiveMinDurationMs: number;
 
 	private currentProgress: ScreenProgressState;
@@ -487,8 +491,9 @@ export class ScreenExperiencePlayer {
 		if (this.role !== "transition_out" || !this.experience.motion) {
 			return base;
 		}
+		// The map change waits for the cover animation, but never longer than the engine budget.
 		const { enter } = splitMotionTimeline(this.experience.motion.timeline || []);
-		return Math.max(base, getMotionPhaseDuration(enter));
+		return Math.max(base, Math.min(getMotionPhaseDuration(enter), MOTION_COVER_BUDGET_MS));
 	}
 
 	get isStarted(): boolean {
@@ -575,11 +580,9 @@ export class ScreenExperiencePlayer {
 		await this.waitForCompletion();
 		if (opts.autoDispose !== false && !this.disposed) {
 			if (this.role !== "transition_out") {
-				await this.runMotionExit();
+				void this.detachForMotionExit();
 			}
-			if (!this.disposed) {
-				this.dispose();
-			}
+			this.dispose();
 		}
 	}
 
@@ -608,53 +611,53 @@ export class ScreenExperiencePlayer {
 			await this.waitForCompletion();
 			if (opts.autoDispose !== false && !this.disposed) {
 				if (this.role !== "transition_out") {
-					await this.runMotionExit();
+					void this.detachForMotionExit();
 				}
-				if (!this.disposed) {
-					this.dispose();
-				}
+				this.dispose();
 			}
 		})();
 
 		return this.finishPromise;
 	}
 
-	/** @internal */
-	public async runMotionExit(): Promise<void> {
-		if (!this.motionRenderer || this.disposed) return;
-		if (this.motionExitStarted && this.motionExitPromise) {
-			return this.motionExitPromise;
-		}
-		this.motionExitStarted = true;
+	/**
+	 * @internal Hands the overlay to the composition's exit animation and returns at once: the engine
+	 * never waits for an exit. Input and the game HUD are released before the exit starts, and the
+	 * overlay removes itself when the exit ends (with the composition length as a safety net).
+	 */
+	public detachForMotionExit(): Promise<void> {
 		const renderer = this.motionRenderer;
-
-		if (this.overlayEl) {
-			this.overlayEl.style.pointerEvents = "none";
-		}
+		const overlay = this.overlayEl;
+		if (!renderer || !overlay || this.disposed) return Promise.resolve();
+		this.motionRenderer = null;
+		this.overlayEl = null;
+		const video = this.videoEl;
+		this.videoEl = null;
+		overlay.style.pointerEvents = "none";
+		overlay.removeAttribute("aria-live");
 		if (this.suppressedHud) {
 			releaseGameHud("screen");
 			this.suppressedHud = false;
 		}
-
-		this.motionExitPromise = new Promise<void>((resolve) => {
-			let settled = false;
-			let timeoutId: ReturnType<typeof setTimeout> | null = null;
-			const done = () => {
-				if (settled) return;
-				settled = true;
-				if (timeoutId !== null) {
-					clearTimeout(timeoutId);
-					timeoutId = null;
-				}
+		return new Promise<void>((resolve) => {
+			let done = false;
+			const cleanup = () => {
+				if (done) return;
+				done = true;
+				clearTimeout(safety);
+				try {
+					renderer.dispose();
+				} catch {}
+				try {
+					video?.pause();
+					video?.removeAttribute("src");
+				} catch {}
+				overlay.remove();
 				resolve();
 			};
-			timeoutId = setTimeout(done, 2000);
-			Promise.resolve()
-				.then(() => renderer.playExit())
-				.then(done, done);
+			const safety = setTimeout(cleanup, MOTION_LIMITS.durationMs + 1000);
+			renderer.playExit().then(cleanup, cleanup);
 		});
-
-		return this.motionExitPromise;
 	}
 
 	/** Cleanly tears down timers, DeathExperiencePlayer, HUD animations, media, and DOM overlay. */
@@ -996,7 +999,7 @@ export class ScreenExperiencePlayer {
 			overflow: hidden;
 			user-select: none;
 			pointer-events: ${this.experience.kind === "LOADING" ? "auto" : "none"};
-			background-color: ${background};
+			background-color: ${this.experience.motion ? "transparent" : background};
 			color: #f1f5f9;
 			font-family: 'Rajdhani', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 		`;
@@ -1366,14 +1369,11 @@ export async function releaseHeldScreen(options?: { withExit?: boolean }): Promi
 		clearTimeout(heldScreenTimer);
 		heldScreenTimer = null;
 	}
-	if (options?.withExit) {
-		try {
-			await player.runMotionExit();
-		} catch {}
-	}
+	const exit = options?.withExit ? player.detachForMotionExit() : Promise.resolve();
 	try {
 		player.dispose();
 	} catch {}
+	await exit;
 }
 
 // ---------------------------------------------------------------------------

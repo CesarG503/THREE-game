@@ -1,10 +1,9 @@
-import { animate } from "animejs/animation";
 import { createDeathCubeScene, type DeathCubeScene } from "./DeathCubeBackground";
+import { buildProgressBar, type HudLiveWidget } from "../deathScreen/DeathHudRuntime";
+import { applyMotionFinalStates, applyMotionInitialStates, playMotionTracks, type MotionAnimation } from "./MotionTimeline";
 import {
 	DEATH_ONLY_LAYER_TYPES,
-	MOTION_LIMITS,
 	formatMotionText,
-	getMotionInitialValues,
 	getMotionPhaseDuration,
 	splitMotionTimeline,
 	validateMotionCss,
@@ -32,25 +31,22 @@ export interface MotionRenderer {
 	start(options?: { covered?: boolean }): void;
 	setVariables(variables: Record<string, string>): void;
 	setProgress(progress: MotionProgress): void;
-	/** Cancela lo ambiental, reproduce las pistas exit y resuelve al terminar (≤ 2000 ms). Idempotente. */
+	/** Cancela lo ambiental, reproduce las pistas exit y resuelve cuando terminan. Idempotente. */
 	playExit(): Promise<void>;
 	dispose(): void;
 }
 
-interface CancelableAnimation {
-	cancel(): void;
-}
+type CancelableAnimation = MotionAnimation;
 
 interface TextBinding {
 	node: HTMLElement;
 	template: string;
 }
 
+/** Same progress bar as the built-in loading screen (DeathHudRuntime.buildProgressBar). */
 interface ProgressBarBinding {
 	node: HTMLElement;
-	fill: HTMLElement;
-	indeterminate: boolean;
-	indeterminateAnim: CancelableAnimation | null;
+	widget: HudLiveWidget;
 }
 
 const SAFE_SCOPE_ID = /^[a-z][a-z0-9_-]{0,63}$/;
@@ -98,21 +94,6 @@ function applyLayerStyle(node: HTMLElement, style?: Record<string, string | numb
 	}
 }
 
-function applyMotionValues(node: HTMLElement, values: Record<string, number | string>): void {
-	if (values.opacity !== undefined) node.style.opacity = String(values.opacity);
-	if (values.color !== undefined) node.style.color = String(values.color);
-	if (values.backgroundColor !== undefined) node.style.backgroundColor = String(values.backgroundColor);
-	const transforms = [
-		values.translateX !== undefined ? `translateX(${values.translateX}px)` : "",
-		values.translateY !== undefined ? `translateY(${values.translateY}px)` : "",
-		values.scale !== undefined ? `scale(${values.scale})` : "",
-		values.rotate !== undefined ? `rotate(${values.rotate}deg)` : "",
-	].filter(Boolean);
-	if (transforms.length) {
-		node.style.transform = transforms.join(" ");
-	}
-}
-
 export function createMotionRenderer(composition: MotionComposition, options: MotionRendererOptions): MotionRenderer {
 	const scopeId = resolveScopeId(options.scopeId);
 	const reducedMotion = Boolean(options.reducedMotion);
@@ -127,18 +108,22 @@ export function createMotionRenderer(composition: MotionComposition, options: Mo
 	root.style.setProperty("--vm-progress", "0");
 
 	let cubeScene: DeathCubeScene | null = null;
+	let backgroundEl: HTMLElement | null = null;
 	if (composition.backgroundPreset === "bg_voxel_cubes") {
 		cubeScene = createDeathCubeScene(composition.backgroundScene, reducedMotion);
+		backgroundEl = cubeScene.element;
 		root.appendChild(cubeScene.element);
 	} else if (composition.backgroundPreset === "bg_3d_vignette") {
 		const bg = document.createElement("div");
 		bg.className = "viper-death-bg";
 		bg.style.cssText = "position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center, rgba(10,14,22,.35) 0%, rgba(3,5,9,.92) 70%);";
+		backgroundEl = bg;
 		root.appendChild(bg);
 	} else if (composition.backgroundPreset === "bg_proc_competitivo") {
 		const bg = document.createElement("div");
 		bg.className = "viper-death-bg";
 		bg.style.cssText = "position:absolute;inset:0;pointer-events:none;background:linear-gradient(160deg, #071019 0%, #0b1622 55%, #050812 100%);";
+		backgroundEl = bg;
 		root.appendChild(bg);
 	}
 
@@ -192,16 +177,11 @@ export function createMotionRenderer(composition: MotionComposition, options: Mo
 			node.textContent = formatMotionText(template, currentVariables);
 			textBindings.push({ node, template });
 		} else if (layer.type === "progress_bar") {
-			node.style.overflow = "hidden";
-			node.classList.add("vm-indeterminate");
+			// The indeterminate sweep is the built-in loading screen CSS (ScreenExperiencePlayer styles).
+			node.classList.add("viper-screen-progress-bar");
+			node.dataset.indeterminate = "true";
 			node.dataset.progressState = "indeterminate";
-			const fill = document.createElement("div");
-			fill.className = "vm-progress-fill";
-			fill.style.height = "100%";
-			fill.style.background = "currentColor";
-			fill.style.width = "30%";
-			node.appendChild(fill);
-			progressBars.push({ node, fill, indeterminate: true, indeterminateAnim: null });
+			progressBars.push({ node, widget: buildProgressBar(node, "currentColor") });
 		} else if (!isNonDeath && typeof layer.content === "string") {
 			node.textContent = formatMotionText(layer.content, currentVariables);
 			textBindings.push({ node, template: layer.content });
@@ -229,100 +209,31 @@ export function createMotionRenderer(composition: MotionComposition, options: Mo
 		}
 	};
 
-	const startIndeterminateBar = (bar: ProgressBarBinding): void => {
-		if (reducedMotion || disposed || exiting || !started || !bar.indeterminate || bar.indeterminateAnim) return;
-		bar.indeterminateAnim = animate(bar.fill, {
-			translateX: ["-100%", "330%"],
-			duration: 1200,
-			ease: "linear",
-			loop: true,
-		});
-	};
-
-	const cancelIndeterminateBars = (): void => {
-		for (const bar of progressBars) {
-			if (bar.indeterminateAnim) {
-				bar.indeterminateAnim.cancel();
-				bar.indeterminateAnim = null;
-			}
-		}
-	};
-
 	const cancelAmbient = (): void => {
 		for (const anim of ambientAnimations) anim.cancel();
 		ambientAnimations.length = 0;
-		cancelIndeterminateBars();
 	};
 
-	const applyEnterFinalValues = (): void => {
-		const finalValues = new Map<string, Record<string, number | string>>();
-		for (const track of [...phases.enter].sort((a, b) => (a.at + a.duration) - (b.at + b.duration))) {
-			const values = finalValues.get(track.target) || {};
-			for (const [key, pair] of Object.entries(track.properties)) {
-				values[key] = pair[1];
-			}
-			finalValues.set(track.target, values);
-		}
-		for (const [targetId, values] of finalValues) {
-			const node = layerNodes.get(targetId);
-			if (node) applyMotionValues(node, values);
-		}
-	};
+	const resolveNode = (targetId: string): HTMLElement | undefined => layerNodes.get(targetId);
 
 	const start = (startOptions?: { covered?: boolean }): void => {
 		if (started || disposed) return;
 		started = true;
 
 		if (reducedMotion) {
-			applyEnterFinalValues();
+			applyMotionFinalStates(resolveNode, phases.enter);
 			return;
 		}
 
 		if (startOptions?.covered) {
-			applyEnterFinalValues();
+			applyMotionFinalStates(resolveNode, phases.enter);
 		} else {
-			const initialValues = getMotionInitialValues(phases.enter);
-			for (const [targetId, values] of initialValues) {
-				const node = layerNodes.get(targetId);
-				if (node) applyMotionValues(node, values);
-			}
-
-			for (const track of phases.enter) {
-				const node = layerNodes.get(track.target);
-				if (!node) continue;
-				const properties = Object.fromEntries(Object.entries(track.properties).map(([key, values]) => [key, values]));
-				enterAnimations.push(
-					animate(node, {
-						...properties,
-						duration: track.duration,
-						delay: track.at,
-						ease: track.ease || "linear",
-					})
-				);
-			}
+			applyMotionInitialStates(resolveNode, phases.enter);
+			enterAnimations.push(...playMotionTracks(resolveNode, phases.enter));
 		}
 
 		cubeScene?.play(composition.backgroundTimeline || []);
-
-		for (const track of phases.ambient) {
-			const node = layerNodes.get(track.target);
-			if (!node) continue;
-			const properties = Object.fromEntries(Object.entries(track.properties).map(([key, values]) => [key, values]));
-			ambientAnimations.push(
-				animate(node, {
-					...properties,
-					duration: track.duration,
-					delay: track.at,
-					ease: track.ease || "linear",
-					loop: true,
-					alternate: track.alternate ?? true,
-				})
-			);
-		}
-
-		for (const bar of progressBars) {
-			startIndeterminateBar(bar);
-		}
+		ambientAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true }));
 	};
 
 	const setVariables = (variables: Record<string, string>): void => {
@@ -368,21 +279,12 @@ export function createMotionRenderer(composition: MotionComposition, options: Mo
 
 		for (const bar of progressBars) {
 			if (pct !== null) {
-				bar.indeterminate = false;
-				if (bar.indeterminateAnim) {
-					bar.indeterminateAnim.cancel();
-					bar.indeterminateAnim = null;
-				}
-				bar.node.classList.remove("vm-indeterminate");
+				delete bar.node.dataset.indeterminate;
 				bar.node.dataset.progressState = "determinate";
-				bar.fill.style.transform = "";
-				bar.fill.style.width = `${pct}%`;
+				bar.widget.update(pct / 100, 0);
 			} else {
-				bar.indeterminate = true;
-				bar.node.classList.add("vm-indeterminate");
+				bar.node.dataset.indeterminate = "true";
 				bar.node.dataset.progressState = "indeterminate";
-				bar.fill.style.width = "30%";
-				startIndeterminateBar(bar);
 			}
 		}
 	};
@@ -392,24 +294,19 @@ export function createMotionRenderer(composition: MotionComposition, options: Mo
 		exiting = true;
 		cancelAmbient();
 
-		const exitDuration = Math.min(MOTION_LIMITS.exitMs, getMotionPhaseDuration(phases.exit));
+		// The artistic length is free (within durationMs). Screens never wait for it: the engine has
+		// already moved on when an exit plays (see ScreenExperiencePlayer.detachForMotionExit).
+		const exitDuration = getMotionPhaseDuration(phases.exit);
 		if (disposed || reducedMotion || phases.exit.length === 0 || exitDuration <= 0) {
 			exitPromise = Promise.resolve();
 			return exitPromise;
 		}
 
-		for (const track of phases.exit) {
-			const node = layerNodes.get(track.target);
-			if (!node) continue;
-			const properties = Object.fromEntries(Object.entries(track.properties).map(([key, values]) => [key, values]));
-			exitAnimations.push(
-				animate(node, {
-					...properties,
-					duration: track.duration,
-					delay: track.at,
-					ease: track.ease || "linear",
-				})
-			);
+		exitAnimations.push(...playMotionTracks(resolveNode, phases.exit));
+		// The background preset is not a layer, so it fades with the exit to reveal what is underneath.
+		if (backgroundEl) {
+			backgroundEl.style.transition = `opacity ${exitDuration}ms ease-in-out`;
+			backgroundEl.style.opacity = "0";
 		}
 
 		exitPromise = new Promise<void>((resolve) => {

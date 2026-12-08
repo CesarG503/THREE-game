@@ -766,7 +766,7 @@ test("transition_out with motion extends effective minDurationMs to enter phase 
 test("holdScreenForHandoff and releaseHeldScreen are idempotent and dispose previous held screen on replacement", async () => {
 	const events = [];
 	const makeDouble = (name) => ({
-		async runMotionExit() {
+		async detachForMotionExit() {
 			events.push(`${name}:exit`);
 		},
 		dispose() {
@@ -792,7 +792,7 @@ test("holdScreenForHandoff and releaseHeldScreen are idempotent and dispose prev
 	await releaseHeldScreen({ withExit: false });
 	assert.deepEqual(events, ["first:dispose", "second:exit", "second:dispose"]);
 
-	// Release without exit skips runMotionExit
+	// Release without exit skips detachForMotionExit
 	const third = makeDouble("third");
 	holdScreenForHandoff(third, 60_000);
 	await releaseHeldScreen({ withExit: false });

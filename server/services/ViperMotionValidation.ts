@@ -23,7 +23,6 @@ const contextVariables: Record<MotionRuntimeContext, ReadonlySet<string>> = {
 }
 const safeColor = /^(?:#[0-9a-fA-F]{3,8}|rgba?\([\d\s.,%]+\)|transparent)$/
 const backgroundRanges: Record<string, [number, number]> = { count:[1,20], size:[8,100], spread:[0.1,2.5], depth:[0,1200], perspective:[350,1800], positionX:[-50,50], positionY:[-50,50], positionZ:[-900,900], formation:[0,1], speed:[0,3], intensity:[0,1], orbit:[0,2], cameraX:[-45,45], cameraY:[-45,45], rotation:[-360,360], glow:[0,1] }
-const EXIT_LIMIT_MS = 2000
 
 function validValue(key: string, value: unknown): boolean {
   if (key === "color" || key === "backgroundColor") return typeof value === "string" && value.length <= 64 && safeColor.test(value)
@@ -96,7 +95,6 @@ export function assertValidMotionComposition(motion: unknown, context?: MotionRu
     if (!track || typeof track !== "object" || Array.isArray(track) || !ids.has(track.target) || !Number.isFinite(track.at) || track.at < 0 || !Number.isFinite(track.duration) || track.duration < 0 || track.at + track.duration > raw.durationMs) throw new AuthError(400, "Viper Motion: pista invalida")
     if (track.phase !== undefined && (typeof track.phase !== "string" || !trackPhases.has(track.phase))) throw new AuthError(400, "Viper Motion: fase de pista invalida")
     if (track.alternate !== undefined && typeof track.alternate !== "boolean") throw new AuthError(400, "Viper Motion: alternate invalido")
-    if (track.phase === "exit" && track.at + track.duration > EXIT_LIMIT_MS) throw new AuthError(400, "Viper Motion: la pista de salida supera 2000 ms")
     if (!track.properties || typeof track.properties !== "object" || Array.isArray(track.properties) || !Object.keys(track.properties).length || Object.entries(track.properties).some(([key, value]) => !motionProperties.has(key) || !Array.isArray(value) || value.length !== 2 || value.some((v) => !validValue(key, v)))) throw new AuthError(400, "Viper Motion: propiedad animada invalida")
     if (track.ease !== undefined && !eases.has(track.ease)) throw new AuthError(400, "Viper Motion: easing invalido")
   }

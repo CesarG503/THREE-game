@@ -14,9 +14,9 @@ import {
 	anchorTranslate,
 } from "../types/experienceMode.types";
 import { DeathAnimationService, loadAnime } from "../managers/DeathAnimationService";
-import { animate } from "animejs/animation";
 import { createDeathCubeScene, type DeathCubeScene } from "./studio/DeathCubeBackground";
-import { validateMotionCss, validateMotionJson, type MotionComposition } from "./studio/ViperMotion";
+import { splitMotionTimeline, validateMotionCss, validateMotionJson, type MotionComposition } from "./studio/ViperMotion";
+import { applyMotionInitialStates, playMotionTracks } from "./studio/MotionTimeline";
 import { applyDeathAmbient, applyDeathOverlay } from "./deathScreen/DeathAmbientFx";
 import { createDefaultCubeEnvironment, type DeathCubeRenderHost } from "./deathScreen/DeathCubeEnvironment";
 import {
@@ -571,41 +571,15 @@ export class DeathScreen {
 			}
 		}
 		if (!motion || reducedMotion) return;
-		this.applyMotionInitialStates(motion);
+		// Same track runner as the loading / transition screens (studio/MotionTimeline).
+		// Tracks without a phase are "enter", so existing compositions play exactly as before.
+		const resolveNode = (targetId: string) =>
+			Array.from(this.visualContainer.children).find((child) => (child as HTMLElement).dataset.elementId === targetId) as HTMLElement | undefined;
+		const phases = splitMotionTimeline(motion.timeline);
+		applyMotionInitialStates(resolveNode, phases.enter, { appendTransform: true });
 		this.cubeScene?.play(motion.backgroundTimeline || []);
-		for (const track of motion.timeline) {
-			const node = Array.from(this.visualContainer.children).find((child) => (child as HTMLElement).dataset.elementId === track.target) as HTMLElement | undefined;
-			if (!node) continue;
-			const properties = Object.fromEntries(Object.entries(track.properties).map(([key, values]) => [key, values]));
-			const animation = animate(node, { ...properties, duration: track.duration, delay: track.at, ease: track.ease || "linear" });
-			this.motionAnimations.push(animation);
-		}
-	}
-
-	private applyMotionInitialStates(motion: MotionComposition) {
-		const initial = new Map<string, Record<string, number | string>>();
-		for (const track of [...motion.timeline].sort((a, b) => a.at - b.at)) {
-			const values = initial.get(track.target) || {};
-			for (const [key, pair] of Object.entries(track.properties)) {
-				if (!(key in values)) values[key] = pair[0];
-			}
-			initial.set(track.target, values);
-		}
-		for (const child of Array.from(this.visualContainer.children)) {
-			const node = child as HTMLElement;
-			const values = initial.get(node.dataset.elementId || "");
-			if (!values) continue;
-			if (values.opacity !== undefined) node.style.opacity = String(values.opacity);
-			if (values.color !== undefined) node.style.color = String(values.color);
-			if (values.backgroundColor !== undefined) node.style.backgroundColor = String(values.backgroundColor);
-			const transforms = [
-				values.translateX !== undefined ? `translateX(${values.translateX}px)` : "",
-				values.translateY !== undefined ? `translateY(${values.translateY}px)` : "",
-				values.scale !== undefined ? `scale(${values.scale})` : "",
-				values.rotate !== undefined ? `rotate(${values.rotate}deg)` : "",
-			].filter(Boolean);
-			if (transforms.length) node.style.transform += ` ${transforms.join(" ")}`;
-		}
+		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.enter));
+		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true }));
 	}
 
 	hide() {

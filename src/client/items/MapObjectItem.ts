@@ -16,6 +16,7 @@ import { normalizeGravityOrientation } from "../utils/GravityOrientation";
 import { MapAssetManager } from "../map/MapAssetManager";
 import { NeonImpulseVisual, updateImpulsePadVisuals } from "../fx/NeonImpulseVisual";
 import { isShaderProp, shaderProps, ShaderProp } from "../fx/ShaderProps";
+import { GrassPatch, normalizeGrassSettings } from "../fx/GrassPatch";
 import { RoadTrackObject } from "../roads/RoadTrackObject";
 
 type MapObjectScale = {
@@ -143,6 +144,24 @@ export class MapObjectItem extends Item {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(shaderProps[this.type].icon, 32, 32);
+    } else if (this.type === "grass") {
+      const grad = ctx.createLinearGradient(0, 56, 0, 12);
+      grad.addColorStop(0, "#118800");
+      grad.addColorStop(1, "#66cc00");
+      ctx.fillStyle = grad;
+      const blades = [
+        [14, 56, 18, 18, 24, 56],
+        [24, 56, 32, 10, 40, 56],
+        [38, 56, 46, 20, 50, 56],
+      ];
+      blades.forEach(([x1, y1, tx, ty, x2, y2]) => {
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(tx, ty);
+        ctx.lineTo(x2, y2);
+        ctx.closePath();
+        ctx.fill();
+      });
     } else if (this.type === "ramp") {
       ctx.beginPath();
       ctx.moveTo(8, 56);
@@ -693,6 +712,9 @@ export class MapObjectItem extends Item {
     if (isShaderProp(this.type)) {
       this.logicProperties ??= { shaderStrength: 1, shaderSpeed: 1 };
       object3D = new ShaderProp(this.type, this.color, this.scale, this.logicProperties, this.opacity);
+    } else if (this.type === "grass") {
+      this.logicProperties = normalizeGrassSettings(this.logicProperties);
+      object3D = new GrassPatch(this.scale, this.logicProperties, this.opacity);
     } else if (this.type === "motorbike") {
       this.logicProperties = normalizeMotorbikeSettings(this.logicProperties);
       object3D = createMotorbikeModel(this.scale);
@@ -1702,7 +1724,7 @@ export class MapObjectItem extends Item {
     }
 
     object3D.position.copy(position);
-    const surfaceAlignedTypes = ["interaction_button", "target", "gravity_pad", "impulse_jump", "impulse_lateral", "impulse_neon", "farming_zone", "fuel_zone", "logic_camera", "camera_panel", "camera_prop", "cone", "spiked_floor"];
+    const surfaceAlignedTypes = ["interaction_button", "target", "gravity_pad", "impulse_jump", "impulse_lateral", "impulse_neon", "farming_zone", "fuel_zone", "logic_camera", "camera_panel", "camera_prop", "cone", "spiked_floor", "grass"];
     const isSurfaceAligned = surfaceAlignedTypes.includes(this.type);
     if (!isSurfaceAligned && this.type !== "motorbike" && this.type !== "spawn_point" && this.type !== "tube" && !isCenterPosition) {
       object3D.position.y += this.scale.y / 2;

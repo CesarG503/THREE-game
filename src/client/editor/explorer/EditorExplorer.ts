@@ -1435,6 +1435,7 @@ export class EditorExplorer {
 			case "light": return "💡";
 			case "tube": return "🧪";
 			case "spiked_floor": return "⚠️";
+			case "grass": return "🌿";
 			case "road_track": return "🛣️";
 			case "farming_zone":
 			case "fuel_zone": return "⛽";

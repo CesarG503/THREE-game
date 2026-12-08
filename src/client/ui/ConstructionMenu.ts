@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
 import { shaderProps, isShaderProp, shaderControls } from "../fx/ShaderProps";
+import { DEFAULT_GRASS_SETTINGS, GRASS_CONTROLS } from "../fx/GrassPatch";
 import { CameraShaderPanel } from "./CameraShaderPanel";
 import { FuelZoneLogic } from './logic_items/FuelZoneLogic';
 import { normalizeFuelZone } from '../fuel/FuelZoneSettings';
@@ -202,7 +203,8 @@ export class ConstructionMenu {
             { id_prefix: "spiked_floor_shape", name: "Suelo de Pinchos", type: "spiked_floor", scale: { x: 5, y: 0.5, z: 5, spikeRadius: 0.15, spikeHeight: 0.4, spikeSpacing: 0.5 } },
             { id_prefix: "circle_shape", name: "Círculo con Superficie", type: "circle", scale: { x: 3, y: 0.05, z: 3, radius: 1.5 } },
             { id_prefix: "tube_shape", name: "Tubo Dobladizo", type: "tube", scale: { x: 1, y: 2, z: 1, radius: 0.5, length2: 2, bendAngleX: 0, bendAngleY: 90 } },
-            { id_prefix: "camera_prop", name: "Cámara (Decorativa)", type: "camera_prop", scale: { x: 0.7, y: 0.7, z: 0.7 } }
+            { id_prefix: "camera_prop", name: "Cámara (Decorativa)", type: "camera_prop", scale: { x: 0.7, y: 0.7, z: 0.7 } },
+            { id_prefix: "grass", name: "Grama", type: "grass", scale: { x: 5, y: 0.5, z: 5 } }
         ];
 
         // Single Color (White)
@@ -214,9 +216,12 @@ export class ConstructionMenu {
                 `${shape.name}`,
                 shape.type,
                 "",
-                whiteHex,
+                shape.type === "grass" ? 0x44aa00 : whiteHex,
                 shape.scale
             );
+            if (shape.type === "grass") {
+                item.logicProperties = { ...DEFAULT_GRASS_SETTINGS };
+            }
             this.libraryItems.push(item);
         });
 
@@ -6913,6 +6918,11 @@ export class ConstructionMenu {
             for (const { key, label, min, max, initial } of shaderControls(type)) {
                 this.createLogicDraftInput(this.editorLogicControlsContainer, label, key, "number", initial, max, min);
             }
+        } else if (type === "grass") {
+            header.textContent = "Propiedades de la Grama";
+            for (const ctrl of GRASS_CONTROLS) {
+                this.createLogicDraftInput(this.editorLogicControlsContainer, ctrl.label, ctrl.key, ctrl.type, ctrl.initial, ctrl.max, ctrl.min ?? 0);
+            }
         } else if (type === "spawn_point") {
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Equipo:", "team", "number", 1);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Capacidad:", "capacity", "number", 1);
@@ -7077,6 +7087,16 @@ export class ConstructionMenu {
             input.style.cursor = "pointer";
             input.addEventListener("change", (e) => {
                 this.currentDraftItem.logicProperties[key] = e.target.checked;
+            });
+        } else if (type === "color") {
+            input.type = "color";
+            input.value = String(currentVal).startsWith("#") ? String(currentVal) : "#44aa00";
+            input.style.width = "50px";
+            input.style.height = "26px";
+            input.style.padding = "0";
+            input.style.cursor = "pointer";
+            input.addEventListener("input", (e) => {
+                this.currentDraftItem.logicProperties[key] = e.target.value;
             });
         } else {
             input.type = "text";

@@ -5,6 +5,7 @@ import { clearAnimatedPBR } from "../fx/AnimatedTextureRuntime";
 import { installGalleryMaterial } from "../fx/ProceduralGallery";
 import { MapAssetManager } from "../map/MapAssetManager";
 import { ShaderProp, shaderControls } from "../fx/ShaderProps";
+import { GrassPatch, GRASS_CONTROLS, normalizeGrassSettings } from "../fx/GrassPatch";
 import { renderFuelZoneBorder } from "./logic_items/FuelZoneLogic"
 import { normalizeFuelZone } from "../fuel/FuelZoneSettings"
 
@@ -2190,6 +2191,8 @@ export class ObjectInspector {
         // Detect type (Naively)
         if (this.selectedObject instanceof ShaderProp) {
             this.selectedObject.resize(dims);
+        } else if (this.selectedObject instanceof GrassPatch) {
+            this.selectedObject.resize(dims);
         } else if (this.selectedObject.userData.mapObjectType === 'motorbike') {
             this.selectedObject.resizeMotorbike?.(dims);
         } else if (this.selectedObject.userData.mapObjectType === 'ramp') {
@@ -2813,7 +2816,7 @@ export class ObjectInspector {
         }
 
         this.selectedObject.userData.opacity = opacity
-        if (this.selectedObject instanceof ShaderProp) this.selectedObject.setOpacity(opacity);
+        if (this.selectedObject instanceof ShaderProp || this.selectedObject instanceof GrassPatch) this.selectedObject.setOpacity(opacity);
 
         // If "Invisible" is checked, we don't apply manual opacity override in editor
         // because it uses fixed 0.3 for feedback.
@@ -2970,6 +2973,41 @@ export class ObjectInspector {
                 input.max = String(max);
                 input.value = String(props[key] ?? initial);
                 this.logicContainer.append(container);
+            }
+        } else if (this.selectedObject instanceof GrassPatch) {
+            const normalized = normalizeGrassSettings(props);
+            for (const ctrl of GRASS_CONTROLS) {
+                if (ctrl.type === "color") {
+                    const row = document.createElement("div");
+                    row.style.cssText = "display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;";
+                    const lbl = document.createElement("span");
+                    lbl.textContent = ctrl.label;
+                    lbl.style.cssText = "font-size: 12px; color: #ccc;";
+                    const colorInput = document.createElement("input");
+                    colorInput.type = "color";
+                    colorInput.value = String(normalized[ctrl.key]);
+                    colorInput.style.cssText = "width: 48px; height: 24px; border: 1px solid #555; border-radius: 4px; background: #222; cursor: pointer; padding: 0;";
+                    colorInput.addEventListener("input", () => {
+                        updateProp(ctrl.key, colorInput.value);
+                        this.selectedObject.updateSettings(props);
+                    });
+                    row.append(lbl, colorInput);
+                    this.logicContainer.append(row);
+                } else {
+                    const min = ctrl.min ?? 0;
+                    const max = ctrl.max ?? 100;
+                    const step = ctrl.step ?? 0.05;
+                    const { container, input } = this.createNumberInput(ctrl.label, value => {
+                        const bounded = THREE.MathUtils.clamp(value, min, max);
+                        input.value = String(bounded);
+                        updateProp(ctrl.key, bounded);
+                        this.selectedObject.updateSettings(props);
+                    }, min, step);
+                    input.setAttribute("aria-label", ctrl.label);
+                    input.max = String(max);
+                    input.value = String(normalized[ctrl.key]);
+                    this.logicContainer.append(container);
+                }
             }
         }
     }

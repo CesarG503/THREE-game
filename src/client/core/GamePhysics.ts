@@ -43,7 +43,7 @@ export function regenerateObjectPhysics(this: Game, objectMesh: THREE.Object3D) 
 	const rigidBody = this.world.createRigidBody(bodyDesc);
 	objectMesh.userData.rigidBody = rigidBody;
 
-	if (isShaderProp(objectMesh.userData.mapObjectType)) return;
+	if (isShaderProp(objectMesh.userData.mapObjectType) || objectMesh.userData.mapObjectType === "grass") return;
 
 	let colDesc: any;
 	if (supportsCurvature(objectMesh.userData.mapObjectType) && dims.curvature?.enabled && (objectMesh as THREE.Mesh).geometry) {

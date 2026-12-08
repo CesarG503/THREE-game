@@ -29,7 +29,7 @@ export interface MotionRendererOptions {
 
 export interface MotionRenderer {
 	readonly element: HTMLElement;
-	start(): void;
+	start(options?: { covered?: boolean }): void;
 	setVariables(variables: Record<string, string>): void;
 	setProgress(progress: MotionProgress): void;
 	/** Cancela lo ambiental, reproduce las pistas exit y resuelve al terminar (≤ 2000 ms). Idempotente. */
@@ -254,47 +254,55 @@ export function createMotionRenderer(composition: MotionComposition, options: Mo
 		cancelIndeterminateBars();
 	};
 
-	const start = (): void => {
+	const applyEnterFinalValues = (): void => {
+		const finalValues = new Map<string, Record<string, number | string>>();
+		for (const track of [...phases.enter].sort((a, b) => (a.at + a.duration) - (b.at + b.duration))) {
+			const values = finalValues.get(track.target) || {};
+			for (const [key, pair] of Object.entries(track.properties)) {
+				values[key] = pair[1];
+			}
+			finalValues.set(track.target, values);
+		}
+		for (const [targetId, values] of finalValues) {
+			const node = layerNodes.get(targetId);
+			if (node) applyMotionValues(node, values);
+		}
+	};
+
+	const start = (startOptions?: { covered?: boolean }): void => {
 		if (started || disposed) return;
 		started = true;
 
 		if (reducedMotion) {
-			const finalValues = new Map<string, Record<string, number | string>>();
-			for (const track of [...phases.enter].sort((a, b) => (a.at + a.duration) - (b.at + b.duration))) {
-				const values = finalValues.get(track.target) || {};
-				for (const [key, pair] of Object.entries(track.properties)) {
-					values[key] = pair[1];
-				}
-				finalValues.set(track.target, values);
-			}
-			for (const [targetId, values] of finalValues) {
-				const node = layerNodes.get(targetId);
-				if (node) applyMotionValues(node, values);
-			}
+			applyEnterFinalValues();
 			return;
 		}
 
-		const initialValues = getMotionInitialValues(phases.enter);
-		for (const [targetId, values] of initialValues) {
-			const node = layerNodes.get(targetId);
-			if (node) applyMotionValues(node, values);
+		if (startOptions?.covered) {
+			applyEnterFinalValues();
+		} else {
+			const initialValues = getMotionInitialValues(phases.enter);
+			for (const [targetId, values] of initialValues) {
+				const node = layerNodes.get(targetId);
+				if (node) applyMotionValues(node, values);
+			}
+
+			for (const track of phases.enter) {
+				const node = layerNodes.get(track.target);
+				if (!node) continue;
+				const properties = Object.fromEntries(Object.entries(track.properties).map(([key, values]) => [key, values]));
+				enterAnimations.push(
+					animate(node, {
+						...properties,
+						duration: track.duration,
+						delay: track.at,
+						ease: track.ease || "linear",
+					})
+				);
+			}
 		}
 
 		cubeScene?.play(composition.backgroundTimeline || []);
-
-		for (const track of phases.enter) {
-			const node = layerNodes.get(track.target);
-			if (!node) continue;
-			const properties = Object.fromEntries(Object.entries(track.properties).map(([key, values]) => [key, values]));
-			enterAnimations.push(
-				animate(node, {
-					...properties,
-					duration: track.duration,
-					delay: track.at,
-					ease: track.ease || "linear",
-				})
-			);
-		}
 
 		for (const track of phases.ambient) {
 			const node = layerNodes.get(track.target);

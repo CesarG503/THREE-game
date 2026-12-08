@@ -3,7 +3,11 @@ import { Game } from "./Game";
 import { renderLobby } from "./ui/LobbyScreen";
 import { getStoredAuth, renderAuthScreen } from "./ui/AuthScreen";
 import type { GameMode } from "./types";
-import type { ScreenExperiencePlayer } from "./managers/screens/ScreenExperiencePlayer";
+import {
+	holdScreenForHandoff,
+	releaseHeldScreen,
+	type ScreenExperiencePlayer,
+} from "./managers/screens/ScreenExperiencePlayer";
 
 const router = new Router();
 let game: Game | null = null;
@@ -19,6 +23,14 @@ const disposeTransitionOut = () => {
 		activeTransitionOut.dispose();
 		activeTransitionOut = null;
 	}
+	void releaseHeldScreen({ withExit: false });
+};
+
+const willLoadPlatformMap = (mode: GameMode): boolean => {
+	if (mode !== "play" && mode !== "editor") return false;
+	if (mode === "editor" && !getStoredAuth()) return false;
+	const roomId = router.getRoomId();
+	return Boolean(roomId) && !/^[A-Z0-9]{5}$/.test(roomId);
 };
 
 const cleanupLobbyScreen = () => {
@@ -141,6 +153,7 @@ const handleRoute = (mode: GameMode) => {
 	};
 
 	void (async () => {
+		let handedOffMotion = false;
 		try {
 			const { ScreenExperiencePlayer: PlayerClass, resolveScreenPreset } = await import(
 				"./managers/screens/ScreenExperiencePlayer"
@@ -155,8 +168,19 @@ const handleRoute = (mode: GameMode) => {
 					game: leavingGame,
 				});
 				activeTransitionOut = player;
-				await player.play({ autoDispose: true });
-				if (activeTransitionOut === player) activeTransitionOut = null;
+				if (player.experience.motion) {
+					await player.play({ autoDispose: false });
+					if (token !== routeTransitionToken) {
+						player.dispose();
+						return;
+					}
+					if (activeTransitionOut === player) activeTransitionOut = null;
+					holdScreenForHandoff(player);
+					handedOffMotion = true;
+				} else {
+					await player.play({ autoDispose: true });
+					if (activeTransitionOut === player) activeTransitionOut = null;
+				}
 			}
 		} catch (err) {
 			console.warn("[Screens] Transition-out preset failed, continuing navigation:", err);
@@ -164,8 +188,17 @@ const handleRoute = (mode: GameMode) => {
 		}
 		if (token !== routeTransitionToken) return;
 		applyRoute(mode);
+		if (handedOffMotion && !willLoadPlatformMap(mode)) {
+			requestAnimationFrame(() => void releaseHeldScreen({ withExit: true }));
+		}
 	})();
 };
+
+if (typeof window !== "undefined") {
+	window.addEventListener("platformMapLoaded", () => {
+		void releaseHeldScreen({ withExit: true });
+	});
+}
 
 handleRoute(router.getMode());
 router.onChange((route) => handleRoute(route.mode));

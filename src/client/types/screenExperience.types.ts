@@ -25,6 +25,7 @@ import {
 	type DeathWorldConfig,
 } from "./deathExperience.types";
 import { normalizeDeathSky } from "./deathLandscapes";
+import { validateMotionJson, type MotionComposition } from "../ui/studio/ViperMotion";
 
 export {
 	DEATH_EXPERIENCE_LIMITS,
@@ -101,6 +102,7 @@ export interface ScreenExperience {
 	basic: ScreenExperienceBasic;
 	phases: ScreenPhase[];
 	world?: Partial<ScreenWorldConfig>;
+	motion?: MotionComposition;
 }
 
 /** Optional reference from a map's `gameConfig.screens` to reusable screen presets. */
@@ -328,6 +330,21 @@ export function normalizeScreenExperience(
 
 	const world = normalizePartialWorld(rawObj.world);
 
+	let motion: MotionComposition | undefined;
+	if (rawObj.motion !== undefined) {
+		try {
+			const motionContext = kind === "LOADING" ? "loading" : "transition";
+			const result = validateMotionJson(rawObj.motion, { context: motionContext });
+			if (result.composition && result.errors.length === 0) {
+				motion = result.composition;
+			} else {
+				console.warn("[Screens] Composición Viper Motion ignorada:", result.errors);
+			}
+		} catch (err) {
+			console.warn("[Screens] Composición Viper Motion ignorada:", err);
+		}
+	}
+
 	return {
 		version: SCREEN_EXPERIENCE_VERSION,
 		kind,
@@ -337,6 +354,7 @@ export function normalizeScreenExperience(
 		basic: normalizeScreenBasic(rawObj.basic, base.basic),
 		phases,
 		...(world ? { world } : {}),
+		...(motion ? { motion } : {}),
 	};
 }
 

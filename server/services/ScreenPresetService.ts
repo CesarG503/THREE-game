@@ -1,4 +1,5 @@
 import type { Prisma, ScreenPresetKind } from "@prisma/client"
+import { assertValidMotionComposition } from "./ViperMotionValidation.js"
 
 export type ScreenPresetKindValue = ScreenPresetKind
 
@@ -39,6 +40,7 @@ export interface NormalizedScreenPresetData {
   basic: Record<string, unknown>
   phases: Array<Record<string, unknown>>
   world?: Record<string, unknown>
+  motion?: Record<string, unknown>
 }
 
 export class ScreenPresetValidationError extends Error {
@@ -589,6 +591,17 @@ export function normalizeScreenPresetData(
   }
   const world = isPlainObject(value.world) && Object.keys(value.world).length > 0 ? value.world : undefined
 
+  let motion: Record<string, unknown> | undefined
+  if (value.motion !== undefined) {
+    try {
+      assertValidMotionComposition(value.motion, isLoading ? "loading" : "transition")
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Viper Motion: composicion invalida"
+      throw new ErrorClass(400, message)
+    }
+    motion = value.motion as Record<string, unknown>
+  }
+
   return {
     version: 1,
     kind,
@@ -598,6 +611,7 @@ export function normalizeScreenPresetData(
     basic: normalizeBasic(value.basic, isLoading, ErrorClass),
     phases: normalizePhases(value.phases, isLoading, ErrorClass),
     ...(world ? { world } : {}),
+    ...(motion !== undefined ? { motion } : {}),
   }
 }
 

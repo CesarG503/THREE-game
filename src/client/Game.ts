@@ -1211,7 +1211,7 @@ export class Game {
 		}
 		const { ScreenExperiencePlayer: PlayerClass, resolveScreenPreset } = screenPlayerMod;
 
-		const screenContext = { mapId: map.id, mapName: map.name, mode: this.gameMode, roomId: this.roomId };
+		const screenContext = { mapId: map.id, mapName: map.name, toMapName: map.name, mode: this.gameMode, roomId: this.roomId };
 		let loadingPlayer: ScreenExperiencePlayer | null = null;
 		if (screens.loadingPresetId) {
 			try {

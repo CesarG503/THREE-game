@@ -14,7 +14,9 @@ const {
 	computeProgressState,
 	filterScreenPhaseTracks,
 	formatScreenText,
+	holdScreenForHandoff,
 	playScreenPreset,
+	releaseHeldScreen,
 	resolveScreenAssetUrl,
 	resolveScreenPreset,
 } = await server.ssrLoadModule("/src/client/managers/screens/ScreenExperiencePlayer.ts");
@@ -30,6 +32,11 @@ const {
 	normalizeMapScreensConfig,
 	normalizeScreenExperience,
 } = await server.ssrLoadModule("/src/client/types/screenExperience.types.ts");
+
+const {
+	ScreenPresetValidationError,
+	normalizeScreenPresetData,
+} = await server.ssrLoadModule("/server/services/ScreenPresetService.ts");
 
 /** Manual deterministic clock/scheduler host — runs completely without DOM or real timers. */
 function fakeHost() {
@@ -591,4 +598,203 @@ test("resolveScreenPreset resolves templates without API, loads API presets, and
 	} finally {
 		console.warn = warnOriginal;
 	}
+});
+
+// ---------------------------------------------------------------------------
+// 8. Viper Motion integration (normalization, server validation, minDuration, handoff)
+// ---------------------------------------------------------------------------
+
+function makeValidMotion(compatibleTypes, extra = {}) {
+	return {
+		schemaVersion: 1,
+		name: "Pantalla Motion",
+		compatibleTypes,
+		durationMs: 3000,
+		layers: [
+			{ id: "title", type: "title", content: "{map_name}", x: 50, y: 40 },
+			...(compatibleTypes.includes("loading")
+				? [{ id: "bar", type: "progress_bar", x: 50, y: 60, width: 40, height: 3 }]
+				: []),
+		],
+		timeline: [
+			{ target: "title", phase: "enter", at: 0, duration: 800, properties: { opacity: [0, 1] }, ease: "outCubic" },
+			{ target: "title", phase: "exit", at: 0, duration: 400, properties: { opacity: [1, 0] }, ease: "inQuad" },
+		],
+		...extra,
+	};
+}
+
+test("normalizeScreenExperience keeps valid loading motion, drops death-only and invalid motion without throwing", () => {
+	const warnOriginal = console.warn;
+	const warnings = [];
+	console.warn = (...args) => warnings.push(args);
+
+	try {
+		const validLoadingMotion = makeValidMotion(["loading"]);
+		const normalizedValid = normalizeScreenExperience({
+			version: 1,
+			kind: "LOADING",
+			minDurationMs: 600,
+			motion: validLoadingMotion,
+			phases: [],
+		});
+		assert.deepEqual(normalizedValid.motion, validLoadingMotion);
+		assert.equal(warnings.length, 0);
+
+		const deathOnlyMotion = makeValidMotion(["death"]);
+		const normalizedDeathOnly = normalizeScreenExperience({
+			version: 1,
+			kind: "LOADING",
+			minDurationMs: 600,
+			motion: deathOnlyMotion,
+			phases: [],
+		});
+		assert.equal("motion" in normalizedDeathOnly, false);
+		assert.equal(warnings.length, 1);
+
+		const normalizedInvalid = normalizeScreenExperience({
+			version: 1,
+			kind: "TRANSITION",
+			minDurationMs: 400,
+			motion: { schemaVersion: 99, name: "", compatibleTypes: ["transition"], layers: "bad", timeline: [] },
+			phases: [],
+		});
+		assert.equal("motion" in normalizedInvalid, false);
+		assert.equal(warnings.length, 2);
+	} finally {
+		console.warn = warnOriginal;
+	}
+});
+
+test("preset without motion normalizes identically to existing template output", () => {
+	const template = createScreenTemplate("template:loading_progress");
+	assert.ok(template);
+	const normalized = normalizeScreenExperience(JSON.parse(JSON.stringify(template)));
+	assert.equal("motion" in normalized, false);
+	assert.deepEqual(normalized, template);
+});
+
+test("server normalizeScreenPresetData validates Viper Motion by kind and rejects death-only / action_button with 400", () => {
+	const validLoadingMotion = makeValidMotion(["loading"]);
+	const accepted = normalizeScreenPresetData(
+		{
+			version: 1,
+			kind: "LOADING",
+			minDurationMs: 600,
+			motion: validLoadingMotion,
+			phases: [],
+		},
+		"LOADING",
+	);
+	assert.deepEqual(accepted.motion, validLoadingMotion);
+
+	// Without motion, result omits motion property
+	const withoutMotion = normalizeScreenPresetData(
+		{
+			version: 1,
+			kind: "LOADING",
+			minDurationMs: 600,
+			phases: [],
+		},
+		"LOADING",
+	);
+	assert.equal("motion" in withoutMotion, false);
+
+	// action_button rejected with 400 on LOADING
+	const withActionButton = makeValidMotion(["loading"], {
+		layers: [
+			{ id: "title", type: "title", content: "{map_name}" },
+			{ id: "btn", type: "action_button", content: "Reintentar", action: "respawn" },
+		],
+	});
+	assert.throws(
+		() =>
+			normalizeScreenPresetData(
+				{ version: 1, kind: "LOADING", motion: withActionButton, phases: [] },
+				"LOADING",
+			),
+		(err) => err instanceof ScreenPresetValidationError && err.status === 400,
+	);
+
+	// death-only composition rejected with 400 on TRANSITION
+	const deathOnly = makeValidMotion(["death"]);
+	assert.throws(
+		() =>
+			normalizeScreenPresetData(
+				{ version: 1, kind: "TRANSITION", motion: deathOnly, phases: [] },
+				"TRANSITION",
+			),
+		(err) => err instanceof ScreenPresetValidationError && err.status === 400,
+	);
+});
+
+test("transition_out with motion extends effective minDurationMs to enter phase duration; loading and transition_in keep minDurationMs", () => {
+	const transitionMotion = makeValidMotion(["transition"], {
+		timeline: [
+			{ target: "title", phase: "enter", at: 100, duration: 900, properties: { opacity: [0, 1] } },
+			{ target: "title", phase: "exit", at: 0, duration: 300, properties: { opacity: [1, 0] } },
+		],
+	});
+	const loadingMotion = makeValidMotion(["loading"], {
+		timeline: [
+			{ target: "title", phase: "enter", at: 100, duration: 900, properties: { opacity: [0, 1] } },
+		],
+	});
+
+	const outPlayer = new ScreenExperiencePlayer(
+		{ version: 1, kind: "TRANSITION", minDurationMs: 400, motion: transitionMotion, phases: [] },
+		{ role: "transition_out", host: fakeHost() },
+	);
+	assert.equal(outPlayer.getRemainingMinDurationMs(), 1000);
+	outPlayer.dispose();
+
+	const inPlayer = new ScreenExperiencePlayer(
+		{ version: 1, kind: "TRANSITION", minDurationMs: 400, motion: transitionMotion, phases: [] },
+		{ role: "transition_in", host: fakeHost() },
+	);
+	assert.equal(inPlayer.getRemainingMinDurationMs(), 400);
+	inPlayer.dispose();
+
+	const loadPlayer = new ScreenExperiencePlayer(
+		{ version: 1, kind: "LOADING", minDurationMs: 500, motion: loadingMotion, phases: [] },
+		{ role: "loading", host: fakeHost() },
+	);
+	assert.equal(loadPlayer.getRemainingMinDurationMs(), 500);
+	loadPlayer.dispose();
+});
+
+test("holdScreenForHandoff and releaseHeldScreen are idempotent and dispose previous held screen on replacement", async () => {
+	const events = [];
+	const makeDouble = (name) => ({
+		async runMotionExit() {
+			events.push(`${name}:exit`);
+		},
+		dispose() {
+			events.push(`${name}:dispose`);
+		},
+	});
+
+	// Clean any leftover state first
+	await releaseHeldScreen({ withExit: false });
+
+	const first = makeDouble("first");
+	const second = makeDouble("second");
+
+	holdScreenForHandoff(first, 60_000);
+	holdScreenForHandoff(second, 60_000);
+	assert.deepEqual(events, ["first:dispose"], "holding a second player disposes the first immediately");
+
+	await releaseHeldScreen({ withExit: true });
+	assert.deepEqual(events, ["first:dispose", "second:exit", "second:dispose"]);
+
+	// Releasing a second time is a safe no-op
+	await releaseHeldScreen({ withExit: true });
+	await releaseHeldScreen({ withExit: false });
+	assert.deepEqual(events, ["first:dispose", "second:exit", "second:dispose"]);
+
+	// Release without exit skips runMotionExit
+	const third = makeDouble("third");
+	holdScreenForHandoff(third, 60_000);
+	await releaseHeldScreen({ withExit: false });
+	assert.deepEqual(events, ["first:dispose", "second:exit", "second:dispose", "third:dispose"]);
 });

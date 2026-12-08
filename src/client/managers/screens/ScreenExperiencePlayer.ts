@@ -49,12 +49,16 @@ import { createScreenTemplate, isScreenTemplateId } from "../../ui/screens/Scree
 import { sanitizeColor, sanitizeText } from "../../utils/sanitize";
 import { releaseGameHud, suppressGameHud } from "../../ui/hudSuppression";
 import { ensureViperTheme } from "../../ui/viperTheme";
+import { createMotionRenderer, type MotionRenderer } from "../../ui/studio/MotionCompositionRenderer";
+import { getMotionPhaseDuration, splitMotionTimeline } from "../../ui/studio/ViperMotion";
 
 export type ScreenPlaybackRole = "loading" | "transition_in" | "transition_out";
 
 export interface ScreenContext {
 	mapId?: string;
 	mapName?: string;
+	fromMapName?: string;
+	toMapName?: string;
 	mode?: string;
 	roomId?: string;
 }
@@ -422,6 +426,10 @@ export class ScreenExperiencePlayer {
 	private timelineKeyframes: Array<{ node: HTMLElement; keyframes: DeathScreenKeyframe[]; base: { transform: string; opacity: number } }> = [];
 	private activeTakeover: { release(): void } | null = null;
 	private activeStage: { dispose(): void } | null = null;
+	private motionRenderer: MotionRenderer | null = null;
+	private motionExitStarted = false;
+	private motionExitPromise: Promise<void> | null = null;
+	private readonly effectiveMinDurationMs: number;
 
 	private currentProgress: ScreenProgressState;
 
@@ -438,6 +446,8 @@ export class ScreenExperiencePlayer {
 		this.onPhaseChange = options.onPhaseChange;
 		this.onProgressChange = options.onProgressChange;
 		this.onComplete = options.onComplete;
+
+		this.effectiveMinDurationMs = this.computeEffectiveMinDurationMs();
 
 		this.runtimeHost = {
 			now: options.host?.now ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now())),
@@ -468,8 +478,17 @@ export class ScreenExperiencePlayer {
 		this.deathPlayer = new DeathExperiencePlayer(
 			screenToDeathExperience(this.experience),
 			deathHost,
-			{ respawnDelayMs: this.experience.minDurationMs, reduceMotion: this.reduceMotion },
+			{ respawnDelayMs: this.effectiveMinDurationMs, reduceMotion: this.reduceMotion },
 		);
+	}
+
+	private computeEffectiveMinDurationMs(): number {
+		const base = this.experience.minDurationMs;
+		if (this.role !== "transition_out" || !this.experience.motion) {
+			return base;
+		}
+		const { enter } = splitMotionTimeline(this.experience.motion.timeline || []);
+		return Math.max(base, getMotionPhaseDuration(enter));
 	}
 
 	get isStarted(): boolean {
@@ -502,9 +521,9 @@ export class ScreenExperiencePlayer {
 
 	/** Remaining milliseconds before `minDurationMs` is satisfied. */
 	getRemainingMinDurationMs(): number {
-		if (!this.started) return this.experience.minDurationMs;
+		if (!this.started) return this.effectiveMinDurationMs;
 		const elapsed = Math.max(0, this.runtimeHost.now() - this.startedAt);
-		return Math.max(0, this.experience.minDurationMs - elapsed);
+		return Math.max(0, this.effectiveMinDurationMs - elapsed);
 	}
 
 	start(): void {
@@ -513,6 +532,8 @@ export class ScreenExperiencePlayer {
 		this.startedAt = this.runtimeHost.now();
 
 		this.mountOverlay();
+		this.motionRenderer?.start({ covered: this.role === "transition_in" });
+		void releaseHeldScreen({ withExit: false });
 		this.startAudioAssets();
 		this.applyProgressToDom(this.currentProgress);
 
@@ -553,7 +574,12 @@ export class ScreenExperiencePlayer {
 		if (!this.started) this.start();
 		await this.waitForCompletion();
 		if (opts.autoDispose !== false && !this.disposed) {
-			this.dispose();
+			if (this.role !== "transition_out") {
+				await this.runMotionExit();
+			}
+			if (!this.disposed) {
+				this.dispose();
+			}
 		}
 	}
 
@@ -581,11 +607,54 @@ export class ScreenExperiencePlayer {
 			this.scheduleCompletionAfterMinDuration();
 			await this.waitForCompletion();
 			if (opts.autoDispose !== false && !this.disposed) {
-				this.dispose();
+				if (this.role !== "transition_out") {
+					await this.runMotionExit();
+				}
+				if (!this.disposed) {
+					this.dispose();
+				}
 			}
 		})();
 
 		return this.finishPromise;
+	}
+
+	/** @internal */
+	public async runMotionExit(): Promise<void> {
+		if (!this.motionRenderer || this.disposed) return;
+		if (this.motionExitStarted && this.motionExitPromise) {
+			return this.motionExitPromise;
+		}
+		this.motionExitStarted = true;
+		const renderer = this.motionRenderer;
+
+		if (this.overlayEl) {
+			this.overlayEl.style.pointerEvents = "none";
+		}
+		if (this.suppressedHud) {
+			releaseGameHud("screen");
+			this.suppressedHud = false;
+		}
+
+		this.motionExitPromise = new Promise<void>((resolve) => {
+			let settled = false;
+			let timeoutId: ReturnType<typeof setTimeout> | null = null;
+			const done = () => {
+				if (settled) return;
+				settled = true;
+				if (timeoutId !== null) {
+					clearTimeout(timeoutId);
+					timeoutId = null;
+				}
+				resolve();
+			};
+			timeoutId = setTimeout(done, 2000);
+			Promise.resolve()
+				.then(() => renderer.playExit())
+				.then(done, done);
+		});
+
+		return this.motionExitPromise;
 	}
 
 	/** Cleanly tears down timers, DeathExperiencePlayer, HUD animations, media, and DOM overlay. */
@@ -637,6 +706,13 @@ export class ScreenExperiencePlayer {
 				audio.pause();
 				audio.src = "";
 			} catch {}
+		}
+
+		if (this.motionRenderer) {
+			try {
+				this.motionRenderer.dispose();
+			} catch {}
+			this.motionRenderer = null;
 		}
 
 		if (this.overlayEl) {
@@ -968,6 +1044,30 @@ export class ScreenExperiencePlayer {
 			overlay.appendChild(scrim);
 		}
 
+		// Optional Viper Motion composition layer
+		if (this.experience.motion) {
+			try {
+				const variables: Record<string, string> = {};
+				if (this.context.mapName) variables.map_name = this.context.mapName;
+				if (this.context.mode) variables.mode = this.context.mode;
+				const fromMap = this.context.fromMapName ?? this.context.mapName;
+				if (fromMap) variables.from_map = fromMap;
+				if (this.context.toMapName) variables.to_map = this.context.toMapName;
+
+				const renderer = createMotionRenderer(this.experience.motion, {
+					context: this.experience.kind === "LOADING" ? "loading" : "transition",
+					variables,
+					reducedMotion: this.reduceMotion,
+				});
+				renderer.element.style.zIndex = "2";
+				overlay.appendChild(renderer.element);
+				this.motionRenderer = renderer;
+			} catch (err) {
+				console.warn("[ScreenExperiencePlayer] Viper Motion renderer failed, falling back to basic screen:", err);
+				this.motionRenderer = null;
+			}
+		}
+
 		// Layer for CompositionEngine HUD tracks (tr_light_wipe, hud_visor_frame, etc.)
 		const hudTracksLayer = document.createElement("div");
 		hudTracksLayer.className = "viper-screen-tracks-layer";
@@ -978,7 +1078,9 @@ export class ScreenExperiencePlayer {
 		// Foreground content (logo, title, subtitle, progress indicator)
 		const titleText = formatScreenText(basic.title, this.context);
 		const subtitleText = formatScreenText(basic.subtitle, this.context);
-		const showContent = Boolean(assets.logoAssetId || titleText || subtitleText || (progressBinding.enabled && progressBinding.mode !== "none"));
+		const showContent =
+			!this.motionRenderer &&
+			Boolean(assets.logoAssetId || titleText || subtitleText || (progressBinding.enabled && progressBinding.mode !== "none"));
 
 		if (showContent) {
 			const content = document.createElement("div");
@@ -1128,6 +1230,13 @@ export class ScreenExperiencePlayer {
 	}
 
 	private applyProgressToDom(state: ScreenProgressState): void {
+		this.motionRenderer?.setProgress({
+			value: state.value,
+			percent: state.percent,
+			stage: state.stage,
+			label: state.label,
+		});
+
 		const binding = this.experience.progressBinding;
 		if (!binding.enabled) return;
 
@@ -1216,6 +1325,55 @@ export class ScreenExperiencePlayer {
 			return false;
 		}
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Seamless transition handoff across route changes
+// ---------------------------------------------------------------------------
+
+let heldScreen: ScreenExperiencePlayer | null = null;
+let heldScreenTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function holdScreenForHandoff(player: ScreenExperiencePlayer, maxMs = 20000): void {
+	if (heldScreen && heldScreen !== player) {
+		try {
+			heldScreen.dispose();
+		} catch {}
+	}
+	if (heldScreenTimer !== null) {
+		clearTimeout(heldScreenTimer);
+		heldScreenTimer = null;
+	}
+	heldScreen = player;
+	if (maxMs > 0 && Number.isFinite(maxMs)) {
+		heldScreenTimer = setTimeout(() => {
+			heldScreenTimer = null;
+			if (heldScreen === player) {
+				void releaseHeldScreen({ withExit: true });
+			}
+		}, maxMs);
+		if (typeof (heldScreenTimer as any)?.unref === "function") {
+			(heldScreenTimer as any).unref();
+		}
+	}
+}
+
+export async function releaseHeldScreen(options?: { withExit?: boolean }): Promise<void> {
+	const player = heldScreen;
+	if (!player) return;
+	heldScreen = null;
+	if (heldScreenTimer !== null) {
+		clearTimeout(heldScreenTimer);
+		heldScreenTimer = null;
+	}
+	if (options?.withExit) {
+		try {
+			await player.runMotionExit();
+		} catch {}
+	}
+	try {
+		player.dispose();
+	} catch {}
 }
 
 // ---------------------------------------------------------------------------

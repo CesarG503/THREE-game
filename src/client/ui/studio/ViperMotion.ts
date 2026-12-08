@@ -1,14 +1,29 @@
 import postcss from "postcss";
 
-export const MOTION_LIMITS = { cssBytes: 8192, jsonBytes: 32768, layers: 32, tracks: 64, durationMs: 30000 } as const;
+export type MotionRuntimeContext = "death" | "loading" | "transition";
+export const MOTION_RUNTIME_CONTEXTS: readonly MotionRuntimeContext[] = ["death", "loading", "transition"];
+export type MotionTrackPhase = "enter" | "ambient" | "exit";
+
+export const MOTION_LIMITS = { cssBytes: 8192, jsonBytes: 32768, layers: 32, tracks: 64, durationMs: 30000, exitMs: 2000 } as const;
 export const MOTION_TYPES = ["death", "loading", "transition", "victory", "defeat", "spectator", "intro", "countdown"] as const;
 const SAFE_ID = /^[a-z][a-z0-9_-]{0,63}$/;
+const SAFE_SCOPE = /^#[a-z][a-z0-9_-]{0,63}$/;
+const DEFAULT_CSS_SCOPE = "#viper-death-screen";
 const SAFE_SELECTOR = /^(?:\[data-element-id="[a-z][a-z0-9_-]{0,63}"\]|\.viper-death-bg(?:-image|-overlay)?)(?:::(?:before|after))?$/;
 const SAFE_PROPERTY = /^(?:--vm-[a-z0-9_-]+|color|background|background-color|background-image|font-family|font-size|font-weight|letter-spacing|line-height|text-align|text-transform|width|height|left|right|top|bottom|border|border-top|border-left|border-right|border-bottom|border-color|border-radius|border-width|box-shadow|text-shadow|opacity|transform|transform-origin|clip-path|mask-image|filter|animation|animation-name|animation-duration|animation-delay|animation-timing-function|content)$/;
 const FORBIDDEN_VALUE = /(?:url\s*\(|expression\s*\(|@import|javascript:|data:|position\s*:|var\s*\(\s*--(?!vm-))/i;
 const SAFE_MOTION_PROPERTY = new Set(["opacity", "translateX", "translateY", "scale", "rotate", "color", "backgroundColor"]);
 const SAFE_EASE = new Set(["linear", "inQuad", "outQuad", "inOutQuad", "inCubic", "outCubic", "inOutCubic", "outExpo", "outBack"]);
+const MOTION_TRACK_PHASES = new Set<string>(["enter", "ambient", "exit"]);
 const DEATH_VARIABLES = new Set(["killer_name", "killer_weapon", "cause", "details", "remaining_lives", "countdown", "title", "message", "accentColor", "damage_dealt", "damage_taken", "distance", "placement", "time_alive", "role", "game_mode", "score", "victim_name", "killer_clan", "headshot", "kill_count", "match_time", "xp_gained"]);
+const LOADING_VARIABLES = new Set(["map_name", "mode", "percent", "stage", "progress_label"]);
+const TRANSITION_VARIABLES = new Set(["map_name", "from_map", "to_map", "mode"]);
+export const MOTION_CONTEXT_VARIABLES: Record<MotionRuntimeContext, ReadonlySet<string>> = {
+	death: DEATH_VARIABLES,
+	loading: LOADING_VARIABLES,
+	transition: TRANSITION_VARIABLES,
+};
+export const DEATH_ONLY_LAYER_TYPES: ReadonlySet<string> = new Set(["respawn_countdown", "remaining_lives", "killer_info", "killfeed", "stats", "action_button"]);
 const SAFE_COLOR = /^(?:#[0-9a-fA-F]{3,8}|rgba?\([\d\s.,%]+\)|transparent)$/;
 
 function validMotionValue(property: string, value: unknown): boolean {
@@ -26,6 +41,8 @@ export interface MotionTrack {
 	duration: number;
 	properties: Record<string, [number | string, number | string]>;
 	ease?: string;
+	phase?: MotionTrackPhase;
+	alternate?: boolean;
 }
 
 export interface MotionBackgroundScene {
@@ -70,8 +87,9 @@ export interface MotionComposition {
 	css?: string;
 }
 
-export function validateMotionCss(css: string): { css: string; errors: string[] } {
+export function validateMotionCss(css: string, scope = DEFAULT_CSS_SCOPE): { css: string; errors: string[] } {
 	const errors: string[] = [];
+	const safeScope = typeof scope === "string" && SAFE_SCOPE.test(scope) ? scope : DEFAULT_CSS_SCOPE;
 	if (new TextEncoder().encode(css).length > MOTION_LIMITS.cssBytes) return { css: "", errors: ["El CSS supera 8 KiB."] };
 	let root: postcss.Root;
 	try { root = postcss.parse(css); } catch (error) { return { css: "", errors: [String(error)] }; }
@@ -96,11 +114,11 @@ export function validateMotionCss(css: string): { css: string; errors: string[] 
 	if (declarationCount > 128) errors.push("El CSS supera 128 declaraciones.");
 	if (keyframeCount > 16) errors.push("El CSS supera 16 reglas de animación.");
 	if (errors.length) return { css: "", errors };
-	root.walkRules((rule) => { if (rule.parent?.type !== "atrule") rule.selectors = rule.selectors.map((selector) => `#viper-death-screen ${selector.trim()}`); });
+	root.walkRules((rule) => { if (rule.parent?.type !== "atrule") rule.selectors = rule.selectors.map((selector) => `${safeScope} ${selector.trim()}`); });
 	return { css: root.toString(), errors: [] };
 }
 
-export function validateMotionJson(input: unknown): { composition?: MotionComposition; errors: string[] } {
+export function validateMotionJson(input: unknown, options?: { context?: MotionRuntimeContext }): { composition?: MotionComposition; errors: string[] } {
 	const errors: string[] = [];
 	let raw: any;
 	try { raw = typeof input === "string" ? JSON.parse(input) : input; } catch { return { errors: ["JSON inválido."] }; }
@@ -108,7 +126,22 @@ export function validateMotionJson(input: unknown): { composition?: MotionCompos
 	if (new TextEncoder().encode(JSON.stringify(raw)).length > MOTION_LIMITS.jsonBytes) errors.push("El JSON supera 32 KiB.");
 	if (raw.schemaVersion !== 1) errors.push("schemaVersion debe ser 1.");
 	if (typeof raw.name !== "string" || !raw.name.trim() || raw.name.length > 80) errors.push("Nombre inválido.");
-	if (!Array.isArray(raw.compatibleTypes) || !raw.compatibleTypes.length || raw.compatibleTypes.some((type: any) => !MOTION_TYPES.includes(type))) errors.push("Tipos compatibles inválidos.");
+	const validCompatibleTypes = Array.isArray(raw.compatibleTypes) && raw.compatibleTypes.length > 0 && raw.compatibleTypes.every((type: any) => MOTION_TYPES.includes(type));
+	if (!validCompatibleTypes) errors.push("Tipos compatibles inválidos.");
+	if (options?.context && (!Array.isArray(raw.compatibleTypes) || !raw.compatibleTypes.includes(options.context))) {
+		errors.push(`La composición no es compatible con ${options.context}.`);
+	}
+	const declaredContexts: MotionRuntimeContext[] = Array.isArray(raw.compatibleTypes)
+		? Array.from(new Set(raw.compatibleTypes.filter((type: unknown): type is MotionRuntimeContext => typeof type === "string" && (MOTION_RUNTIME_CONTEXTS as readonly string[]).includes(type))))
+		: [];
+	// Compatibility rule: with an explicit context (playback in that screen) the rules of that context apply.
+	// Without context (import/save), a composition that declares "death" keeps the death rules it always had;
+	// variables must exist in at least one declared runtime context, and death-only layers need "death".
+	const playbackContext = options?.context;
+	const variableContexts: MotionRuntimeContext[] = playbackContext ? [playbackContext] : declaredContexts;
+	const hasNonDeathRuntime = playbackContext
+		? playbackContext !== "death"
+		: declaredContexts.length > 0 && !declaredContexts.includes("death");
 	if (!Number.isFinite(raw.durationMs) || raw.durationMs < 0 || raw.durationMs > MOTION_LIMITS.durationMs) errors.push("Duración fuera del límite.");
 	if (raw.backgroundPreset !== undefined && !["bg_3d_vignette", "bg_proc_competitivo", "bg_voxel_cubes"].includes(raw.backgroundPreset)) errors.push("Fondo no permitido.");
 	if (raw.backgroundScene !== undefined) {
@@ -128,8 +161,19 @@ export function validateMotionJson(input: unknown): { composition?: MotionCompos
 		if (!SAFE_ID.test(layer?.id) || ids.has(layer.id)) errors.push("ID de capa inválido o repetido.");
 		else ids.add(layer.id);
 		if (!["title", "subtitle", "panel", "divider", "image", "respawn_countdown", "remaining_lives", "killer_info", "stats", "action_button", "text", "shape", "badge", "container", "progress_bar", "killfeed", "effect_overlay"].includes(layer?.type)) errors.push(`Tipo de capa no permitido: ${layer?.type}`);
+		if (hasNonDeathRuntime && (DEATH_ONLY_LAYER_TYPES.has(layer?.type) || layer?.action !== undefined)) {
+			errors.push(`La capa ${layer?.id} solo funciona en pantallas de muerte.`);
+		}
 		if (layer?.content !== undefined && (typeof layer.content !== "string" || layer.content.length > 500)) errors.push("Contenido de capa inválido.");
-		if (raw.compatibleTypes?.includes("death") && typeof layer?.content === "string" && [...layer.content.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].some((match) => !DEATH_VARIABLES.has(match[1]))) errors.push("Variable de muerte no admitida.");
+		if (variableContexts.length && typeof layer?.content === "string") {
+			for (const match of layer.content.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) {
+				const token = match[1];
+				if (!token) continue;
+				if (!variableContexts.some((ctx) => MOTION_CONTEXT_VARIABLES[ctx].has(token))) {
+					errors.push(`Variable {${token}} no disponible en ${variableContexts.join(", ")}.`);
+				}
+			}
+		}
 		for (const key of ["x", "y", "width", "height"]) if (layer?.[key] !== undefined && (!Number.isFinite(layer[key]) || layer[key] < 0 || layer[key] > 100)) errors.push(`Posición inválida: ${key}`);
 		if (layer?.action !== undefined && !["respawn", "spectate", "restart", "lobby"].includes(layer.action)) errors.push("Acción no permitida.");
 		if (layer?.style !== undefined && (!layer.style || typeof layer.style !== "object" || Array.isArray(layer.style) || Object.entries(layer.style).some(([key, value]) => !/^(?:fontSize|fontWeight|fontFamily|color|textAlign|textTransform|letterSpacing|lineHeight|backgroundColor|borderColor|borderWidth|borderRadius|opacity|padding|boxShadow|textShadow|rotation|scaleX|scaleY|gradient|filter|clipPath)$/.test(key) || (typeof value !== "string" && typeof value !== "number") || String(value).length > 200 || FORBIDDEN_VALUE.test(String(value))))) errors.push("Estilo de capa no permitido.");
@@ -137,10 +181,53 @@ export function validateMotionJson(input: unknown): { composition?: MotionCompos
 	if (!Array.isArray(raw.timeline) || raw.timeline.length > MOTION_LIMITS.tracks) errors.push("Pistas fuera del límite.");
 	for (const track of Array.isArray(raw.timeline) ? raw.timeline : []) {
 		if (!ids.has(track?.target)) errors.push(`Destino desconocido: ${track?.target}`);
+		if (track?.phase !== undefined && (typeof track.phase !== "string" || !MOTION_TRACK_PHASES.has(track.phase))) errors.push("Fase de pista no permitida.");
+		if (track?.alternate !== undefined && typeof track.alternate !== "boolean") errors.push("alternate debe ser booleano.");
 		if (!Number.isFinite(track?.at) || track.at < 0 || !Number.isFinite(track?.duration) || track.duration < 0 || track.at + track.duration > raw.durationMs) errors.push("Tiempo de pista inválido.");
+		if (track?.phase === "exit" && Number.isFinite(track?.at) && Number.isFinite(track?.duration) && track.at + track.duration > MOTION_LIMITS.exitMs) errors.push("La pista de salida supera 2000 ms.");
 		if (!track?.properties || typeof track.properties !== "object" || Array.isArray(track.properties) || !Object.keys(track.properties).length || Object.entries(track.properties).some(([key, value]) => !SAFE_MOTION_PROPERTY.has(key) || !Array.isArray(value) || value.length !== 2 || value.some((v) => !validMotionValue(key, v)))) errors.push("Propiedades de animación inválidas.");
 		if (track?.ease !== undefined && !SAFE_EASE.has(track.ease)) errors.push("Easing no permitido.");
 	}
 	if (raw.css !== undefined) errors.push(...(typeof raw.css === "string" ? validateMotionCss(raw.css).errors : ["CSS inválido."]));
 	return errors.length ? { errors } : { composition: raw as MotionComposition, errors: [] };
+}
+
+export function formatMotionText(template: string, variables: Record<string, string>): string {
+	return template.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_match, name: string) => {
+		if (variables && Object.prototype.hasOwnProperty.call(variables, name)) {
+			const value = variables[name];
+			if (value !== undefined && value !== null) return String(value);
+		}
+		return "—";
+	});
+}
+
+export function splitMotionTimeline(timeline: MotionTrack[]): Record<MotionTrackPhase, MotionTrack[]> {
+	const result: Record<MotionTrackPhase, MotionTrack[]> = { enter: [], ambient: [], exit: [] };
+	for (const track of timeline) {
+		const phase: MotionTrackPhase = track.phase === "ambient" || track.phase === "exit" ? track.phase : "enter";
+		result[phase].push(track);
+	}
+	return result;
+}
+
+export function getMotionPhaseDuration(tracks: MotionTrack[]): number {
+	let max = 0;
+	for (const track of tracks) {
+		const end = track.at + track.duration;
+		if (Number.isFinite(end) && end > max) max = end;
+	}
+	return max;
+}
+
+export function getMotionInitialValues(tracks: MotionTrack[]): Map<string, Record<string, number | string>> {
+	const initial = new Map<string, Record<string, number | string>>();
+	for (const track of [...tracks].sort((a, b) => a.at - b.at)) {
+		const values = initial.get(track.target) || {};
+		for (const [key, pair] of Object.entries(track.properties)) {
+			if (!(key in values)) values[key] = pair[0];
+		}
+		initial.set(track.target, values);
+	}
+	return initial;
 }

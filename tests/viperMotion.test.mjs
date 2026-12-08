@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { validateMotionCss, validateMotionJson } from '../src/client/ui/studio/ViperMotion.ts';
+import { readdirSync, readFileSync } from 'node:fs';
+import {
+  formatMotionText,
+  getMotionInitialValues,
+  getMotionPhaseDuration,
+  splitMotionTimeline,
+  validateMotionCss,
+  validateMotionJson,
+} from '../src/client/ui/studio/ViperMotion.ts';
 import { createServer } from 'vite';
 
 test('las tres composiciones se pueden importar y exportar', () => {
@@ -90,5 +97,207 @@ test('editar capas y fotogramas visuales conserva CSS, pistas y easing del JSON'
     assert.equal(motion.timeline[0].ease, 'outExpo');
     assert.equal(motion.css, mode.deathScreen.customCss);
     assert.deepEqual(validateMotionJson(motion).errors, []);
+  } finally { await vite.close(); }
+});
+
+test('todos los presets de studio y ejemplos validan sin errores', () => {
+  const dirs = [
+    new URL('../src/client/ui/studio/presets/', import.meta.url),
+    new URL('../examples/viper-motion/', import.meta.url),
+  ];
+  let total = 0;
+  for (const dir of dirs) {
+    for (const file of readdirSync(dir).filter((name) => name.endsWith('.json'))) {
+      total++;
+      const source = readFileSync(new URL(file, dir), 'utf8');
+      assert.deepEqual(validateMotionJson(source).errors, [], file);
+    }
+  }
+  assert.ok(total >= 13);
+});
+
+test('validador aplica reglas por contexto, variables y capas solo de muerte', () => {
+  const loadingBase = {
+    schemaVersion: 1,
+    name: 'Carga Neon',
+    compatibleTypes: ['loading'],
+    durationMs: 3000,
+    layers: [
+      { id: 'load-title', type: 'title', content: 'CARGANDO {map_name} {percent}%' },
+      { id: 'load-bar', type: 'progress_bar' },
+    ],
+    timeline: [
+      { target: 'load-title', at: 0, duration: 500, properties: { opacity: [0, 1] } },
+    ],
+  };
+  assert.deepEqual(validateMotionJson(loadingBase).errors, []);
+  assert.deepEqual(validateMotionJson(loadingBase, { context: 'loading' }).errors, []);
+
+  // Variable de muerte rechazada en loading
+  const withKiller = {
+    ...loadingBase,
+    layers: [{ id: 'load-title', type: 'title', content: '{killer_name}' }],
+  };
+  const killerRes = validateMotionJson(withKiller);
+  assert.ok(killerRes.errors.some((e) => e.includes('Variable {killer_name} no disponible en loading.')));
+
+  // Composición mixta death + loading: se guarda (compatibilidad con composiciones anteriores),
+  // pero no se reproduce en carga porque usa datos y capas de muerte.
+  const mixed = {
+    ...loadingBase,
+    compatibleTypes: ['death', 'loading'],
+    layers: [
+      { id: 'load-title', type: 'title', content: '{killer_name}' },
+      { id: 'btn-respawn', type: 'action_button', action: 'respawn', content: 'REAPARECER' },
+    ],
+  };
+  assert.deepEqual(validateMotionJson(mixed).errors, []);
+  assert.deepEqual(validateMotionJson(mixed, { context: 'death' }).errors, []);
+  const mixedInLoading = validateMotionJson(mixed, { context: 'loading' }).errors;
+  assert.ok(mixedInLoading.some((e) => e.includes('Variable {killer_name} no disponible en loading.')));
+  assert.ok(mixedInLoading.some((e) => e.includes('La capa btn-respawn solo funciona en pantallas de muerte.')));
+
+  // El ejemplo histórico de Codex declaraba death + transition con capas de muerte: sigue siendo válido para muerte.
+  const legacy = JSON.parse(readFileSync(new URL('../examples/viper-motion/digital-collapse.json', import.meta.url), 'utf8'));
+  assert.deepEqual(legacy.compatibleTypes, ['death', 'transition']);
+  assert.deepEqual(validateMotionJson(legacy).errors, []);
+  assert.ok(validateMotionJson(legacy, { context: 'transition' }).errors.length > 0);
+
+  // Capas y acciones solo de muerte rechazadas en loading
+  const withActionBtn = {
+    ...loadingBase,
+    layers: [
+      ...loadingBase.layers,
+      { id: 'btn-respawn', type: 'action_button', action: 'respawn', content: 'REAPARECER' },
+    ],
+  };
+  assert.ok(validateMotionJson(withActionBtn).errors.some((e) => e.includes('La capa btn-respawn solo funciona en pantallas de muerte.')));
+
+  const withKillerInfo = {
+    ...loadingBase,
+    layers: [
+      ...loadingBase.layers,
+      { id: 'killer-card', type: 'killer_info', content: 'INFO' },
+    ],
+  };
+  assert.ok(validateMotionJson(withKillerInfo).errors.some((e) => e.includes('La capa killer-card solo funciona en pantallas de muerte.')));
+
+  // Contexto incompatible
+  const deathOnly = {
+    schemaVersion: 1,
+    name: 'Solo Muerte',
+    compatibleTypes: ['death'],
+    durationMs: 1500,
+    layers: [{ id: 'title', type: 'title', content: 'ELIMINADO' }],
+    timeline: [{ target: 'title', at: 0, duration: 400, properties: { opacity: [0, 1] } }],
+  };
+  assert.ok(
+    validateMotionJson(deathOnly, { context: 'transition' }).errors.some((e) => e.includes('La composición no es compatible con transition.'))
+  );
+});
+
+test('fases enter, ambient y exit validan límites y helpers puros', () => {
+  const base = {
+    schemaVersion: 1,
+    name: 'Fases',
+    compatibleTypes: ['transition'],
+    durationMs: 4000,
+    layers: [{ id: 'title', type: 'title', content: '{from_map} -> {to_map}' }],
+    timeline: [
+      { target: 'title', at: 0, duration: 500, phase: 'enter', properties: { opacity: [0, 1], translateY: [20, 0] } },
+      { target: 'title', at: 500, duration: 1200, phase: 'ambient', alternate: true, properties: { scale: [1, 1.05] } },
+      { target: 'title', at: 600, duration: 1200, phase: 'exit', properties: { opacity: [1, 0] } },
+    ],
+  };
+  // exit con at + duration = 1800 es válida
+  assert.deepEqual(validateMotionJson(base).errors, []);
+
+  // exit con at + duration = 2500 es inválida
+  const exitTooLong = {
+    ...base,
+    timeline: [
+      { target: 'title', at: 1000, duration: 1500, phase: 'exit', properties: { opacity: [1, 0] } },
+    ],
+  };
+  assert.ok(validateMotionJson(exitTooLong).errors.length > 0);
+
+  // phase o alternate inválidos
+  assert.ok(validateMotionJson({
+    ...base,
+    timeline: [{ target: 'title', at: 0, duration: 300, phase: 'outro', properties: { opacity: [0, 1] } }],
+  }).errors.length > 0);
+  assert.ok(validateMotionJson({
+    ...base,
+    timeline: [{ target: 'title', at: 0, duration: 300, phase: 'ambient', alternate: 'yes', properties: { opacity: [0, 1] } }],
+  }).errors.length > 0);
+
+  // splitMotionTimeline y getMotionPhaseDuration
+  const split = splitMotionTimeline([
+    { target: 'title', at: 100, duration: 400, properties: { opacity: [0, 1] } },
+    { target: 'title', at: 200, duration: 1000, phase: 'ambient', properties: { scale: [1, 1.1] } },
+    { target: 'title', at: 300, duration: 700, phase: 'exit', properties: { opacity: [1, 0] } },
+  ]);
+  assert.equal(split.enter.length, 1);
+  assert.equal(split.ambient.length, 1);
+  assert.equal(split.exit.length, 1);
+  assert.equal(getMotionPhaseDuration(split.enter), 500);
+  assert.equal(getMotionPhaseDuration(split.ambient), 1200);
+  assert.equal(getMotionPhaseDuration(split.exit), 1000);
+  assert.equal(getMotionPhaseDuration([]), 0);
+
+  // getMotionInitialValues
+  const initials = getMotionInitialValues([
+    { target: 'title', at: 400, duration: 200, properties: { opacity: [0.5, 1], scale: [0.8, 1] } },
+    { target: 'title', at: 100, duration: 300, properties: { opacity: [0, 0.5] } },
+  ]);
+  assert.deepEqual(initials.get('title'), { opacity: 0, scale: 0.8 });
+});
+
+test('validateMotionCss aplica scope personalizado y formatMotionText sustituye faltantes', () => {
+  const css = '[data-element-id="title"] { color: #fff; }';
+  assert.match(validateMotionCss(css, '#viper-motion-7').css, /^#viper-motion-7 \[data-element-id="title"\]/);
+  assert.match(validateMotionCss(css).css, /^#viper-death-screen \[data-element-id="title"\]/);
+  assert.match(validateMotionCss(css, 'bad scope!').css, /^#viper-death-screen \[data-element-id="title"\]/);
+
+  assert.equal(
+    formatMotionText('CARGANDO {map_name} {percent}%', { map_name: 'Neon' }),
+    'CARGANDO Neon —%'
+  );
+  assert.equal(
+    formatMotionText('<b>{map_name}</b>', { map_name: '<script>' }),
+    '<b><script></b>'
+  );
+});
+
+test('servidor: assertValidMotionComposition valida contextos y capas de muerte', async () => {
+  const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
+  try {
+    const { assertValidMotionComposition } = await vite.ssrLoadModule('/server/services/ViperMotionValidation.ts');
+    const deathPreset = JSON.parse(readFileSync(new URL('../src/client/ui/studio/presets/colapso-orbital.json', import.meta.url), 'utf8'));
+    assert.doesNotThrow(() => assertValidMotionComposition(deathPreset, 'death'));
+    assert.throws(() => assertValidMotionComposition(deathPreset, 'loading'), { status: 400 });
+
+    const invalidLoading = {
+      schemaVersion: 1,
+      name: 'Carga Invalida',
+      compatibleTypes: ['loading'],
+      durationMs: 2000,
+      layers: [{ id: 'btn', type: 'action_button', action: 'respawn', content: 'GO' }],
+      timeline: [{ target: 'btn', at: 0, duration: 400, properties: { opacity: [0, 1] } }],
+    };
+    assert.throws(() => assertValidMotionComposition(invalidLoading, 'loading'), { status: 400 });
+
+    const validLoading = {
+      schemaVersion: 1,
+      name: 'Carga Valida',
+      compatibleTypes: ['loading'],
+      durationMs: 2500,
+      layers: [{ id: 'title', type: 'title', content: 'CARGANDO {map_name} {percent}%' }],
+      timeline: [
+        { target: 'title', at: 0, duration: 400, phase: 'enter', properties: { opacity: [0, 1] } },
+        { target: 'title', at: 0, duration: 1500, phase: 'exit', properties: { opacity: [1, 0] } },
+      ],
+    };
+    assert.doesNotThrow(() => assertValidMotionComposition(validLoading, 'loading'));
   } finally { await vite.close(); }
 });

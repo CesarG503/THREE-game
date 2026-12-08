@@ -1,16 +1,30 @@
 import postcss from "postcss"
 import { AuthError } from "./AuthService.js"
 
+type MotionRuntimeContext = "death" | "loading" | "transition"
+
 const selector = /^(?:\[data-element-id="[a-z][a-z0-9_-]{0,63}"\]|\.viper-death-bg(?:-image|-overlay)?)(?:::(?:before|after))?$/
 const property = /^(?:--vm-[a-z0-9_-]+|color|background|background-color|background-image|font-family|font-size|font-weight|letter-spacing|line-height|text-align|text-transform|width|height|left|right|top|bottom|border|border-top|border-left|border-right|border-bottom|border-color|border-radius|border-width|box-shadow|text-shadow|opacity|transform|transform-origin|clip-path|mask-image|filter|animation|animation-name|animation-duration|animation-delay|animation-timing-function|content)$/
 const forbidden = /(?:url\s*\(|expression\s*\(|@import|javascript:|data:|position\s*:|var\s*\(\s*--(?!vm-))/i
 const motionProperties = new Set(["opacity", "translateX", "translateY", "scale", "rotate", "color", "backgroundColor"])
 const screenTypes = new Set(["death", "loading", "transition", "victory", "defeat", "spectator", "intro", "countdown"])
+const runtimeContexts: readonly MotionRuntimeContext[] = ["death", "loading", "transition"]
+const trackPhases = new Set(["enter", "ambient", "exit"])
 const layerTypes = new Set(["title", "subtitle", "panel", "divider", "image", "respawn_countdown", "remaining_lives", "killer_info", "stats", "action_button", "text", "shape", "badge", "container", "progress_bar", "killfeed", "effect_overlay"])
+const deathOnlyLayerTypes = new Set(["respawn_countdown", "remaining_lives", "killer_info", "killfeed", "stats", "action_button"])
 const eases = new Set(["linear", "inQuad", "outQuad", "inOutQuad", "inCubic", "outCubic", "inOutCubic", "outExpo", "outBack"])
 const deathVariables = new Set(["killer_name", "killer_weapon", "cause", "details", "remaining_lives", "countdown", "title", "message", "accentColor", "damage_dealt", "damage_taken", "distance", "placement", "time_alive", "role", "game_mode", "score", "victim_name", "killer_clan", "headshot", "kill_count", "match_time", "xp_gained"])
+const loadingVariables = new Set(["map_name", "mode", "percent", "stage", "progress_label"])
+const transitionVariables = new Set(["map_name", "from_map", "to_map", "mode"])
+const contextVariables: Record<MotionRuntimeContext, ReadonlySet<string>> = {
+  death: deathVariables,
+  loading: loadingVariables,
+  transition: transitionVariables,
+}
 const safeColor = /^(?:#[0-9a-fA-F]{3,8}|rgba?\([\d\s.,%]+\)|transparent)$/
 const backgroundRanges: Record<string, [number, number]> = { count:[1,20], size:[8,100], spread:[0.1,2.5], depth:[0,1200], perspective:[350,1800], positionX:[-50,50], positionY:[-50,50], positionZ:[-900,900], formation:[0,1], speed:[0,3], intensity:[0,1], orbit:[0,2], cameraX:[-45,45], cameraY:[-45,45], rotation:[-360,360], glow:[0,1] }
+const EXIT_LIMIT_MS = 2000
+
 function validValue(key: string, value: unknown): boolean {
   if (key === "color" || key === "backgroundColor") return typeof value === "string" && value.length <= 64 && safeColor.test(value)
   if (typeof value !== "number" || !Number.isFinite(value)) return false
@@ -20,60 +34,81 @@ function validValue(key: string, value: unknown): boolean {
   return Math.abs(value) <= 1000
 }
 
+export function assertValidMotionCss(css: unknown): void {
+  if (typeof css !== "string" || Buffer.byteLength(css) > 8192) throw new AuthError(400, "Viper Motion: CSS demasiado grande o invalido")
+  let root: postcss.Root
+  try { root = postcss.parse(css) } catch { throw new AuthError(400, "Viper Motion: CSS invalido") }
+  let declarations = 0
+  let keyframes = 0
+  root.walk((node) => {
+    if (node.type === "atrule") {
+      keyframes++
+      if (node.name !== "keyframes" || !/^vm-[a-z0-9_-]{1,48}$/.test(node.params)) throw new AuthError(400, "Viper Motion: regla CSS no permitida")
+    }
+    if (node.type === "rule") {
+      if (node.parent?.type === "atrule" ? !/^(?:from|to|(?:100|[1-9]?\d)%)$/.test(node.selector) : !node.selectors.every((s) => selector.test(s.trim()))) throw new AuthError(400, "Viper Motion: selector CSS no permitido")
+    }
+    if (node.type === "decl") {
+      declarations++
+      if (!property.test(node.prop) || node.value.length > 500 || forbidden.test(node.value) || /\binfinite\b/i.test(node.value)) throw new AuthError(400, "Viper Motion: propiedad CSS no permitida")
+    }
+  })
+  if (declarations > 128 || keyframes > 16) throw new AuthError(400, "Viper Motion: demasiadas declaraciones CSS")
+}
+
+export function assertValidMotionComposition(motion: unknown, context?: MotionRuntimeContext): void {
+  if (!motion || typeof motion !== "object" || Array.isArray(motion)) throw new AuthError(400, "Viper Motion: composicion invalida")
+  const raw = motion as Record<string, any>
+  if (Buffer.byteLength(JSON.stringify(raw)) > 32768 || raw.schemaVersion !== 1 || typeof raw.name !== "string" || !raw.name.trim() || raw.name.length > 80 || !Array.isArray(raw.compatibleTypes) || !raw.compatibleTypes.length || raw.compatibleTypes.some((v: unknown) => typeof v !== "string" || !screenTypes.has(v))) throw new AuthError(400, "Viper Motion: composicion incompatible")
+  if (context !== undefined && !raw.compatibleTypes.includes(context)) throw new AuthError(400, `Viper Motion: la composicion no es compatible con ${context}`)
+  if (raw.css !== undefined) assertValidMotionCss(raw.css)
+  const declaredContexts: MotionRuntimeContext[] = Array.from(new Set(raw.compatibleTypes.filter((v: unknown): v is MotionRuntimeContext => typeof v === "string" && (runtimeContexts as readonly string[]).includes(v))))
+  // Same compatibility rule as the client: playback context is strict; without it, "death" keeps its old rules.
+  const variableContexts: MotionRuntimeContext[] = context ? [context] : declaredContexts
+  const hasNonDeathRuntime = context ? context !== "death" : declaredContexts.length > 0 && !declaredContexts.includes("death")
+  if (raw.backgroundPreset !== undefined && !["bg_3d_vignette", "bg_proc_competitivo", "bg_voxel_cubes"].includes(raw.backgroundPreset)) throw new AuthError(400, "Viper Motion: fondo no permitido")
+  if (raw.backgroundScene !== undefined) {
+    const scene = raw.backgroundScene
+    if (!scene || typeof scene !== "object" || Array.isArray(scene) || raw.backgroundPreset !== "bg_voxel_cubes" || !["orbital","tunnel","scatter"].includes(scene.layout) || !Array.isArray(scene.colors) || scene.colors.length < 1 || scene.colors.length > 6 || scene.colors.some((color: unknown) => typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color)) || Object.entries(backgroundRanges).some(([key,[min,max]]) => (scene[key] === undefined && (key === "positionZ" || key === "formation")) ? false : !Number.isFinite(scene[key]) || scene[key] < min || scene[key] > max) || !Number.isInteger(scene.count)) throw new AuthError(400, "Viper Motion: escena de fondo invalida")
+  }
+  if (raw.backgroundTimeline !== undefined) {
+    if (!raw.backgroundScene || !Array.isArray(raw.backgroundTimeline) || raw.backgroundTimeline.length > 16 || raw.backgroundTimeline.some((track: any) => { const range = backgroundRanges[track?.property]; return !range || track.property === "count" || !Number.isFinite(track.at) || track.at < 0 || !Number.isFinite(track.duration) || track.duration < 0 || track.at + track.duration > raw.durationMs || !Number.isFinite(track.from) || !Number.isFinite(track.to) || track.from < range[0] || track.from > range[1] || track.to < range[0] || track.to > range[1] || (track.ease !== undefined && !eases.has(track.ease)) })) throw new AuthError(400, "Viper Motion: pistas de fondo invalidas")
+  }
+  if (!Number.isFinite(raw.durationMs) || raw.durationMs < 0 || raw.durationMs > 30000 || !Array.isArray(raw.layers) || raw.layers.length > 32 || !Array.isArray(raw.timeline) || raw.timeline.length > 64) throw new AuthError(400, "Viper Motion: limites excedidos")
+  const ids = new Set<string>()
+  for (const layer of raw.layers) {
+    if (!layer || typeof layer !== "object" || Array.isArray(layer) || !/^[a-z][a-z0-9_-]{0,63}$/.test(layer.id) || ids.has(layer.id) || !layerTypes.has(layer.type)) throw new AuthError(400, "Viper Motion: capa invalida")
+    ids.add(layer.id)
+    if (hasNonDeathRuntime && (deathOnlyLayerTypes.has(layer.type) || layer.action !== undefined)) throw new AuthError(400, `Viper Motion: la capa ${layer.id} solo funciona en pantallas de muerte`)
+    if (layer.content !== undefined && (typeof layer.content !== "string" || layer.content.length > 500)) throw new AuthError(400, "Viper Motion: texto de capa invalido")
+    if (variableContexts.length && typeof layer.content === "string") {
+      for (const match of layer.content.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) {
+        const token = match[1]
+        if (!token) continue
+        if (!variableContexts.some((ctx) => contextVariables[ctx].has(token))) throw new AuthError(400, `Viper Motion: variable {${token}} no disponible en ${variableContexts.join(", ")}`)
+      }
+    }
+    for (const key of ["x", "y", "width", "height"]) if (layer[key] !== undefined && (!Number.isFinite(layer[key]) || layer[key] < 0 || layer[key] > 100)) throw new AuthError(400, "Viper Motion: geometria invalida")
+    if (layer.action !== undefined && !["respawn", "spectate", "restart", "lobby"].includes(layer.action)) throw new AuthError(400, "Viper Motion: accion invalida")
+    if (layer.style !== undefined && (!layer.style || typeof layer.style !== "object" || Array.isArray(layer.style) || Object.entries(layer.style).some(([key, value]) => !/^(?:fontSize|fontWeight|fontFamily|color|textAlign|textTransform|letterSpacing|lineHeight|backgroundColor|borderColor|borderWidth|borderRadius|opacity|padding|boxShadow|textShadow|rotation|scaleX|scaleY|gradient|filter|clipPath)$/.test(key) || (typeof value !== "string" && typeof value !== "number") || String(value).length > 200 || forbidden.test(String(value))))) throw new AuthError(400, "Viper Motion: estilo invalido")
+  }
+  for (const track of raw.timeline) {
+    if (!track || typeof track !== "object" || Array.isArray(track) || !ids.has(track.target) || !Number.isFinite(track.at) || track.at < 0 || !Number.isFinite(track.duration) || track.duration < 0 || track.at + track.duration > raw.durationMs) throw new AuthError(400, "Viper Motion: pista invalida")
+    if (track.phase !== undefined && (typeof track.phase !== "string" || !trackPhases.has(track.phase))) throw new AuthError(400, "Viper Motion: fase de pista invalida")
+    if (track.alternate !== undefined && typeof track.alternate !== "boolean") throw new AuthError(400, "Viper Motion: alternate invalido")
+    if (track.phase === "exit" && track.at + track.duration > EXIT_LIMIT_MS) throw new AuthError(400, "Viper Motion: la pista de salida supera 2000 ms")
+    if (!track.properties || typeof track.properties !== "object" || Array.isArray(track.properties) || !Object.keys(track.properties).length || Object.entries(track.properties).some(([key, value]) => !motionProperties.has(key) || !Array.isArray(value) || value.length !== 2 || value.some((v) => !validValue(key, v)))) throw new AuthError(400, "Viper Motion: propiedad animada invalida")
+    if (track.ease !== undefined && !eases.has(track.ease)) throw new AuthError(400, "Viper Motion: easing invalido")
+  }
+}
+
 export function validateMapMotion(data: Record<string, unknown>): void {
   const modes = (data.gameConfig as any)?.experienceModes
   if (!Array.isArray(modes)) return
   for (const mode of modes) {
     const screen = mode?.deathScreen
     if (!screen) continue
-    const cssValues = [screen.customCss, screen.motion?.css].filter((v) => v !== undefined)
-    for (const css of cssValues) {
-      if (typeof css !== "string" || Buffer.byteLength(css) > 8192) throw new AuthError(400, "Viper Motion: CSS demasiado grande o invalido")
-      let root: postcss.Root
-      try { root = postcss.parse(css) } catch { throw new AuthError(400, "Viper Motion: CSS invalido") }
-      let declarations = 0
-      let keyframes = 0
-      root.walk((node) => {
-        if (node.type === "atrule") {
-          keyframes++
-          if (node.name !== "keyframes" || !/^vm-[a-z0-9_-]{1,48}$/.test(node.params)) throw new AuthError(400, "Viper Motion: regla CSS no permitida")
-        }
-        if (node.type === "rule") {
-          if (node.parent?.type === "atrule" ? !/^(?:from|to|(?:100|[1-9]?\d)%)$/.test(node.selector) : !node.selectors.every((s) => selector.test(s.trim()))) throw new AuthError(400, "Viper Motion: selector CSS no permitido")
-        }
-        if (node.type === "decl") {
-          declarations++
-          if (!property.test(node.prop) || node.value.length > 500 || forbidden.test(node.value) || /\binfinite\b/i.test(node.value)) throw new AuthError(400, "Viper Motion: propiedad CSS no permitida")
-        }
-      })
-      if (declarations > 128 || keyframes > 16) throw new AuthError(400, "Viper Motion: demasiadas declaraciones CSS")
-    }
-    const motion = screen.motion
-    if (!motion) continue
-    if (Buffer.byteLength(JSON.stringify(motion)) > 32768 || motion.schemaVersion !== 1 || typeof motion.name !== "string" || !motion.name.trim() || motion.name.length > 80 || !Array.isArray(motion.compatibleTypes) || !motion.compatibleTypes.length || motion.compatibleTypes.some((v: unknown) => !screenTypes.has(String(v))) || !motion.compatibleTypes.includes("death")) throw new AuthError(400, "Viper Motion: composicion incompatible")
-    if (motion.backgroundPreset !== undefined && !["bg_3d_vignette", "bg_proc_competitivo", "bg_voxel_cubes"].includes(motion.backgroundPreset)) throw new AuthError(400, "Viper Motion: fondo no permitido")
-    if (motion.backgroundScene !== undefined) {
-      const scene = motion.backgroundScene
-      if (!scene || typeof scene !== "object" || Array.isArray(scene) || motion.backgroundPreset !== "bg_voxel_cubes" || !["orbital","tunnel","scatter"].includes(scene.layout) || !Array.isArray(scene.colors) || scene.colors.length < 1 || scene.colors.length > 6 || scene.colors.some((color: unknown) => typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color)) || Object.entries(backgroundRanges).some(([key,[min,max]]) => (scene[key] === undefined && (key === "positionZ" || key === "formation")) ? false : !Number.isFinite(scene[key]) || scene[key] < min || scene[key] > max) || !Number.isInteger(scene.count)) throw new AuthError(400, "Viper Motion: escena de fondo invalida")
-    }
-    if (motion.backgroundTimeline !== undefined) {
-      if (!motion.backgroundScene || !Array.isArray(motion.backgroundTimeline) || motion.backgroundTimeline.length > 16 || motion.backgroundTimeline.some((track: any) => { const range = backgroundRanges[track?.property]; return !range || track.property === "count" || !Number.isFinite(track.at) || track.at < 0 || !Number.isFinite(track.duration) || track.duration < 0 || track.at + track.duration > motion.durationMs || !Number.isFinite(track.from) || !Number.isFinite(track.to) || track.from < range[0] || track.from > range[1] || track.to < range[0] || track.to > range[1] || (track.ease !== undefined && !eases.has(track.ease)) })) throw new AuthError(400, "Viper Motion: pistas de fondo invalidas")
-    }
-    if (!Number.isFinite(motion.durationMs) || motion.durationMs < 0 || motion.durationMs > 30000 || !Array.isArray(motion.layers) || motion.layers.length > 32 || !Array.isArray(motion.timeline) || motion.timeline.length > 64) throw new AuthError(400, "Viper Motion: limites excedidos")
-    const ids = new Set<string>()
-    for (const layer of motion.layers) {
-      if (!/^[a-z][a-z0-9_-]{0,63}$/.test(layer?.id) || ids.has(layer.id) || !layerTypes.has(layer.type)) throw new AuthError(400, "Viper Motion: capa invalida")
-      ids.add(layer.id)
-      if (layer.content !== undefined && (typeof layer.content !== "string" || layer.content.length > 500)) throw new AuthError(400, "Viper Motion: texto de capa invalido")
-      if (typeof layer.content === "string" && [...layer.content.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].some((match: RegExpMatchArray) => !deathVariables.has(match[1]!))) throw new AuthError(400, "Viper Motion: variable de muerte invalida")
-      for (const key of ["x", "y", "width", "height"]) if (layer[key] !== undefined && (!Number.isFinite(layer[key]) || layer[key] < 0 || layer[key] > 100)) throw new AuthError(400, "Viper Motion: geometria invalida")
-      if (layer.action !== undefined && !["respawn", "spectate", "restart", "lobby"].includes(layer.action)) throw new AuthError(400, "Viper Motion: accion invalida")
-      if (layer.style !== undefined && (!layer.style || typeof layer.style !== "object" || Array.isArray(layer.style) || Object.entries(layer.style).some(([key, value]) => !/^(?:fontSize|fontWeight|fontFamily|color|textAlign|textTransform|letterSpacing|lineHeight|backgroundColor|borderColor|borderWidth|borderRadius|opacity|padding|boxShadow|textShadow|rotation|scaleX|scaleY|gradient|filter|clipPath)$/.test(key) || (typeof value !== "string" && typeof value !== "number") || String(value).length > 200 || forbidden.test(String(value))))) throw new AuthError(400, "Viper Motion: estilo invalido")
-    }
-    for (const track of motion.timeline) {
-      if (!ids.has(track?.target) || !Number.isFinite(track.at) || track.at < 0 || !Number.isFinite(track.duration) || track.duration < 0 || track.at + track.duration > motion.durationMs) throw new AuthError(400, "Viper Motion: pista invalida")
-      if (!track.properties || typeof track.properties !== "object" || Array.isArray(track.properties) || !Object.keys(track.properties).length || Object.entries(track.properties).some(([key, value]) => !motionProperties.has(key) || !Array.isArray(value) || value.length !== 2 || value.some((v) => !validValue(key, v)))) throw new AuthError(400, "Viper Motion: propiedad animada invalida")
-      if (track.ease !== undefined && !eases.has(track.ease)) throw new AuthError(400, "Viper Motion: easing invalido")
-    }
+    if (screen.customCss !== undefined) assertValidMotionCss(screen.customCss)
+    if (screen.motion) assertValidMotionComposition(screen.motion, "death")
   }
 }

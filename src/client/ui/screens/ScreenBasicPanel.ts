@@ -24,6 +24,7 @@ import {
 } from "../../platform/api";
 import { StudioTokens } from "../studio/StudioTokens";
 import { renderStudioIcon } from "../studio/StudioIcons";
+import { MOTION_CONTEXT_VARIABLES } from "../studio/ViperMotion";
 import type { ScreenExperienceStore } from "./ScreenExperienceStore";
 
 export interface ScreenBasicPanelHost {
@@ -130,6 +131,171 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 
 	const disabled = store.readOnly;
 	const exp = store.experience;
+
+	// 0. Viper Motion quick customization (shown at top when a composition is active)
+	const motion = store.motion;
+	if (motion) {
+		const box = createSection("Composición Viper Motion");
+
+		// Summary: name, layer count, duration in seconds
+		const summaryRow = document.createElement("div");
+		summaryRow.style.cssText = `display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 8px;border-radius:6px;background:${StudioTokens.colors.surface1};border:1px solid ${StudioTokens.colors.borderSubtle};`;
+		const compName = document.createElement("strong");
+		compName.textContent = motion.name;
+		compName.style.cssText = `font-size:12px;color:${StudioTokens.colors.textPrimary};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;`;
+		const seconds = (motion.durationMs / 1000).toFixed(motion.durationMs % 1000 === 0 ? 0 : 1);
+		const compStats = document.createElement("span");
+		compStats.textContent = `${motion.layers.length} capas · ${seconds} s`;
+		compStats.style.cssText = `font-size:10.5px;font-family:${StudioTokens.typography.fontMono};color:${StudioTokens.colors.accent};flex-shrink:0;`;
+		summaryRow.append(compName, compStats);
+		box.appendChild(summaryRow);
+
+		// Editable text layers (title, subtitle, text, badge)
+		const editableLayerTypes = new Set(["title", "subtitle", "text", "badge"]);
+		const textLayers = motion.layers.filter((layer) => editableLayerTypes.has(layer.type));
+		const layerInputs: Array<{ layerId: string; input: HTMLInputElement }> = [];
+		let lastFocusedEntry: { layerId: string; input: HTMLInputElement } | null = null;
+
+		for (const layer of textLayers) {
+			const input = document.createElement("input");
+			input.type = "text";
+			input.maxLength = 500;
+			input.value = layer.content ?? "";
+			input.disabled = disabled;
+			input.style.cssText = inputCss();
+			const entry = { layerId: layer.id, input };
+			layerInputs.push(entry);
+			if (!lastFocusedEntry) lastFocusedEntry = entry;
+			input.onfocus = () => {
+				lastFocusedEntry = entry;
+			};
+			input.onchange = () => {
+				if (disabled) return;
+				const before = store.motion?.layers.find((item) => item.id === layer.id)?.content ?? "";
+				store.setMotionLayerContent(layer.id, input.value);
+				const after = store.motion?.layers.find((item) => item.id === layer.id)?.content ?? "";
+				if (after !== input.value) {
+					input.value = after;
+				}
+				if (after !== before) {
+					host.requestPreviewRefresh();
+				}
+			};
+			box.appendChild(createField(layer.id, input));
+		}
+
+		// Context variable chips
+		const contextVars = Array.from(MOTION_CONTEXT_VARIABLES[store.motionContext()]);
+		if (contextVars.length > 0 && layerInputs.length > 0) {
+			const chipsWrap = document.createElement("div");
+			chipsWrap.style.cssText = "display:flex;flex-wrap:wrap;gap:5px;";
+			for (const variable of contextVars) {
+				const token = `{${variable}}`;
+				const chip = document.createElement("button");
+				chip.type = "button";
+				chip.textContent = token;
+				chip.disabled = disabled;
+				chip.style.cssText = `padding:2px 7px;border-radius:999px;border:1px solid ${StudioTokens.colors.accentBorder};background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};font-size:10px;font-family:${StudioTokens.typography.fontMono};cursor:${disabled ? "not-allowed" : "pointer"};opacity:${disabled ? "0.55" : "1"};`;
+				chip.onclick = () => {
+					if (disabled) return;
+					const target = lastFocusedEntry ?? layerInputs[0];
+					if (!target) return;
+					const inp = target.input;
+					const start = inp.selectionStart ?? inp.value.length;
+					const end = inp.selectionEnd ?? inp.value.length;
+					const nextVal = `${inp.value.slice(0, start)}${token}${inp.value.slice(end)}`.slice(0, 500);
+					store.setMotionLayerContent(target.layerId, nextVal);
+					const stored = store.motion?.layers.find((item) => item.id === target.layerId)?.content ?? nextVal;
+					inp.value = stored;
+					inp.focus();
+					const caret = Math.min(start + token.length, stored.length);
+					inp.setSelectionRange(caret, caret);
+					host.requestPreviewRefresh();
+				};
+				chipsWrap.appendChild(chip);
+			}
+			box.appendChild(createField("Variables disponibles", chipsWrap));
+		}
+
+		// Color swatches from listMotionColors()
+		const colors = store.listMotionColors();
+		if (colors.length > 0) {
+			const swatchesWrap = document.createElement("div");
+			swatchesWrap.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;";
+			for (const hex of colors) {
+				let currentHex = hex;
+				const item = document.createElement("div");
+				item.style.cssText = `display:inline-flex;align-items:center;gap:5px;padding:3px 6px;border-radius:5px;background:${StudioTokens.colors.surface1};border:1px solid ${StudioTokens.colors.borderNormal};`;
+				const picker = document.createElement("input");
+				picker.type = "color";
+				picker.value = normalizeHexOrFallback(hex, "#00d2ff");
+				picker.disabled = disabled;
+				picker.style.cssText = `width:26px;height:22px;border:none;border-radius:3px;background:transparent;cursor:${disabled ? "not-allowed" : "pointer"};padding:0;`;
+				const hexLbl = document.createElement("span");
+				hexLbl.textContent = hex;
+				hexLbl.style.cssText = `font-size:10px;font-family:${StudioTokens.typography.fontMono};color:${StudioTokens.colors.textSecondary};`;
+				picker.onchange = () => {
+					if (disabled) return;
+					const nextHex = picker.value.toLowerCase();
+					store.replaceMotionColor(currentHex, nextHex);
+					currentHex = nextHex;
+					hexLbl.textContent = nextHex;
+					host.requestPanelRefresh();
+				};
+				item.append(picker, hexLbl);
+				swatchesWrap.appendChild(item);
+			}
+			box.appendChild(createField("Colores de la composición", swatchesWrap));
+		}
+
+		// Background preset selector
+		const bgSelect = document.createElement("select");
+		bgSelect.disabled = disabled;
+		bgSelect.style.cssText = inputCss();
+		const bgOptions: Array<{ value: "" | "bg_3d_vignette" | "bg_proc_competitivo" | "bg_voxel_cubes"; label: string }> = [
+			{ value: "", label: "Ninguno" },
+			{ value: "bg_3d_vignette", label: "Viñeta 3D" },
+			{ value: "bg_proc_competitivo", label: "Competitivo" },
+			{ value: "bg_voxel_cubes", label: "Cubos" },
+		];
+		const activeBg = motion.backgroundPreset ?? "";
+		for (const option of bgOptions) {
+			const opt = document.createElement("option");
+			opt.value = option.value;
+			opt.textContent = option.label;
+			opt.selected = activeBg === option.value;
+			bgSelect.appendChild(opt);
+		}
+		bgSelect.onchange = () => {
+			if (disabled) return;
+			const val = bgSelect.value as "" | "bg_3d_vignette" | "bg_proc_competitivo" | "bg_voxel_cubes";
+			store.setMotionBackground(val === "" ? null : val);
+			host.requestPanelRefresh();
+		};
+		box.appendChild(createField("Fondo de la composición", bgSelect));
+
+		// Remove composition button
+		const removeBtn = document.createElement("button");
+		removeBtn.type = "button";
+		removeBtn.textContent = "Quitar composición";
+		removeBtn.disabled = disabled;
+		removeBtn.style.cssText = `align-self:flex-start;padding:5px 10px;border-radius:5px;border:1px solid ${StudioTokens.colors.danger}66;background:${StudioTokens.colors.dangerBg};color:${StudioTokens.colors.danger};font-size:11px;font-weight:700;cursor:${disabled ? "not-allowed" : "pointer"};opacity:${disabled ? "0.5" : "1"};`;
+		removeBtn.onclick = () => {
+			if (disabled) return;
+			if (typeof confirm === "function" && !confirm("¿Quitar la composición Viper Motion de esta pantalla?")) return;
+			store.setMotion(null);
+			host.requestPanelRefresh();
+		};
+		box.appendChild(removeBtn);
+
+		// Fallback note
+		const note = document.createElement("p");
+		note.textContent = "Con una composición activa, el título y el subtítulo básicos solo se usan como respaldo si la composición falla.";
+		note.style.cssText = `margin:0;font-size:10px;color:${StudioTokens.colors.textMuted};line-height:1.4;`;
+		box.appendChild(note);
+
+		root.appendChild(box);
+	}
 
 	// 1. Identity & Kind
 	{

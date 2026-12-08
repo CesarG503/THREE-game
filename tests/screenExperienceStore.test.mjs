@@ -474,3 +474,171 @@ test("buildSavePayload emits normalized payload and inferScreenAssetKind maps dr
 		transitionInPresetId: "preset_custom_1",
 	});
 });
+
+// ---------------------------------------------------------------------------
+// 7. Viper Motion preservation, quick mutators, validation & readOnly guards
+// ---------------------------------------------------------------------------
+
+function makeLoadingMotion() {
+	return {
+		schemaVersion: 1,
+		name: "Carga Neón",
+		compatibleTypes: ["loading"],
+		durationMs: 1200,
+		layers: [
+			{
+				id: "title",
+				type: "title",
+				content: "{map_name}",
+				x: 50,
+				y: 45,
+				width: 70,
+				height: 14,
+				style: { color: "#08d9ff", fontSize: 36 },
+			},
+		],
+		timeline: [
+			{
+				target: "title",
+				at: 0,
+				duration: 500,
+				phase: "enter",
+				properties: { opacity: [0, 1] },
+				ease: "outCubic",
+			},
+		],
+	};
+}
+
+test("ScreenExperienceStore preserves motion across load, duplicateAsPreset and persist save payload", async () => {
+	const motion = makeLoadingMotion();
+	let savedPayload = null;
+	const store = new ScreenExperienceStore(undefined, {
+		persist: async (payload) => {
+			savedPayload = payload;
+			return { id: "preset_motion_1", version: 1 };
+		},
+	});
+
+	store.load(
+		{
+			...createScreenTemplate("template:loading_progress"),
+			motion,
+		},
+		{
+			presetId: "template:loading_motion",
+			name: "Carga Motion",
+			isTemplate: true,
+		},
+	);
+
+	assert.deepEqual(store.experience.motion, motion);
+	assert.deepEqual(store.motion, motion);
+
+	store.duplicateAsPreset("Mi Carga Motion");
+	assert.deepEqual(store.experience.motion, motion);
+
+	await store.save("Con composición");
+	assert.ok(savedPayload, "persist received save payload");
+	assert.deepEqual(savedPayload.data.motion, motion);
+});
+
+test("ScreenExperienceStore motion mutators edit content, colors, background, kind and support undo", () => {
+	const motion = makeLoadingMotion();
+	const store = new ScreenExperienceStore({
+		...createScreenTemplate("template:loading_progress"),
+		motion,
+	});
+
+	// setMotionLayerContent updates text and undo restores it
+	store.setMotionLayerContent("title", "Cargando {map_name} · {mode}");
+	assert.equal(store.motion.layers[0].content, "Cargando {map_name} · {mode}");
+	assert.ok(store.undo());
+	assert.equal(store.motion.layers[0].content, "{map_name}");
+
+	// Invalid variable for loading context is ignored without changing state
+	store.setMotionLayerContent("title", "Eliminado por {killer_name}");
+	assert.equal(store.motion.layers[0].content, "{map_name}");
+
+	// replaceMotionColor updates style color case-insensitively and listMotionColors reflects it
+	assert.deepEqual(store.listMotionColors(), ["#08d9ff"]);
+	store.replaceMotionColor("#08D9FF", "#ff3366");
+	assert.equal(store.motion.layers[0].style.color, "#ff3366");
+	assert.deepEqual(store.listMotionColors(), ["#ff3366"]);
+
+	// setMotionBackground sets/clears backgroundPreset and cleans voxel scene when switching away
+	store.setMotionBackground("bg_3d_vignette");
+	assert.equal(store.motion.backgroundPreset, "bg_3d_vignette");
+	store.setMotionBackground(null);
+	assert.equal(store.motion.backgroundPreset, undefined);
+
+	// setKind removes incompatible motion atomically and undo restores both kind and motion
+	store.setKind("TRANSITION");
+	assert.equal(store.kind, "TRANSITION");
+	assert.equal(store.motion, undefined);
+	assert.ok(store.undo());
+	assert.equal(store.kind, "LOADING");
+	assert.equal(store.motion.layers[0].style.color, "#ff3366");
+
+	// setMotion rejects invalid composition without changing state; setMotion(null) clears it
+	const errors = store.setMotion({ schemaVersion: 1, name: "", compatibleTypes: ["death"], durationMs: -5, layers: [], timeline: [] });
+	assert.ok(errors.length > 0);
+	assert.equal(store.motion.name, "Carga Neón");
+
+	const clearErrors = store.setMotion(null);
+	assert.deepEqual(clearErrors, []);
+	assert.equal(store.motion, undefined);
+	assert.equal(store.experience.motion, undefined);
+});
+
+test("readOnly ScreenExperienceStore blocks all motion mutators", () => {
+	const motion = makeLoadingMotion();
+	const store = new ScreenExperienceStore(
+		{
+			...createScreenTemplate("template:loading_progress"),
+			motion,
+		},
+		{
+			presetId: "template:readonly_motion",
+			isTemplate: true,
+			readOnly: true,
+		},
+	);
+
+	store.setMotionLayerContent("title", "Nuevo título");
+	store.replaceMotionColor("#08d9ff", "#ff3366");
+	store.setMotionBackground("bg_proc_competitivo");
+	store.setMotion(null);
+	store.setKind("TRANSITION");
+
+	assert.deepEqual(store.experience.motion, motion);
+	assert.equal(store.kind, "LOADING");
+	assert.equal(store.dirty, false);
+});
+
+test("replaceMotionColor keeps the alpha of #rrggbbaa colors and lists them by base color", () => {
+	const motion = makeLoadingMotion();
+	motion.css = '[data-element-id="title"] { text-shadow: 0 0 20px #08d9ff73; border-color: #08D9FF; }';
+	const store = new ScreenExperienceStore(undefined);
+	store.load({ ...createScreenTemplate("template:loading_progress"), motion }, { presetId: null, name: "Alpha" });
+	assert.deepEqual(store.listMotionColors(), ["#08d9ff"]);
+	store.replaceMotionColor("#08d9ff", "#ff3366");
+	assert.equal(store.motion.layers[0].style.color, "#ff3366");
+	assert.match(store.motion.css, /#ff336673/);
+	assert.doesNotMatch(store.motion.css, /08d9ff/i);
+});
+
+test("Viper Motion screen templates load into the store with their composition and stay valid after quick edits", () => {
+	for (const id of ["template:motion_signal", "template:motion_shutter"]) {
+		const store = new ScreenExperienceStore(undefined);
+		store.load(createScreenTemplate(id), { presetId: null, name: id });
+		assert.ok(store.motion, id);
+		assert.ok(store.listMotionColors().includes("#08d9ff"), id);
+		store.replaceMotionColor("#08d9ff", "#ff5a36");
+		assert.ok(store.listMotionColors().includes("#ff5a36"), `${id} color replaced`);
+		const textLayer = store.motion.layers.find((layer) => layer.type === "title");
+		store.setMotionLayerContent(textLayer.id, "Sector {map_name}");
+		assert.equal(store.motion.layers.find((layer) => layer.id === textLayer.id).content, "Sector {map_name}");
+		assert.ok(store.experience.motion, `${id} survives normalization`);
+	}
+});

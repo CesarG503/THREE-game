@@ -1,0 +1,620 @@
+{
+  "schemaVersion": 1,
+  "name": "Obturador táctico",
+  "compatibleTypes": [
+    "transition"
+  ],
+  "durationMs": 3000,
+  "layers": [
+    {
+      "id": "sweep",
+      "type": "shape",
+      "x": 50,
+      "y": 50,
+      "width": 5,
+      "height": 100
+    },
+    {
+      "id": "shutter-top",
+      "type": "panel",
+      "x": 50,
+      "y": 25,
+      "width": 100,
+      "height": 50.6
+    },
+    {
+      "id": "shutter-bottom",
+      "type": "panel",
+      "x": 50,
+      "y": 75,
+      "width": 100,
+      "height": 50.6
+    },
+    {
+      "id": "hatch-top",
+      "type": "shape",
+      "x": 50,
+      "y": 47.6,
+      "width": 100,
+      "height": 1.4
+    },
+    {
+      "id": "mark",
+      "type": "text",
+      "content": "VIPER",
+      "x": 50,
+      "y": 20,
+      "width": 100,
+      "height": 26,
+      "style": {
+        "fontSize": 240,
+        "fontWeight": 900,
+        "color": "#08d9ff",
+        "opacity": 0.05,
+        "textAlign": "center",
+        "letterSpacing": "0.42em",
+        "lineHeight": 1,
+        "fontFamily": "'Segoe UI', Roboto, system-ui, sans-serif"
+      }
+    },
+    {
+      "id": "hatch-bottom",
+      "type": "shape",
+      "x": 50,
+      "y": 52.4,
+      "width": 100,
+      "height": 1.4
+    },
+    {
+      "id": "seam",
+      "type": "shape",
+      "x": 50,
+      "y": 50,
+      "width": 100,
+      "height": 0.3
+    },
+    {
+      "id": "notch-l",
+      "type": "shape",
+      "x": 4,
+      "y": 50,
+      "width": 5,
+      "height": 1.1
+    },
+    {
+      "id": "notch-r",
+      "type": "shape",
+      "x": 96,
+      "y": 50,
+      "width": 5,
+      "height": 1.1
+    },
+    {
+      "id": "kicker",
+      "type": "text",
+      "content": "CAMBIO DE SECTOR",
+      "x": 50,
+      "y": 36.6,
+      "width": 60,
+      "height": 4,
+      "style": {
+        "fontSize": 14,
+        "fontWeight": 700,
+        "letterSpacing": "0.6em",
+        "color": "#08d9ff",
+        "textAlign": "center",
+        "fontFamily": "'Segoe UI', Roboto, system-ui, sans-serif"
+      }
+    },
+    {
+      "id": "name",
+      "type": "title",
+      "content": "{map_name}",
+      "x": 50,
+      "y": 43.4,
+      "width": 84,
+      "height": 8,
+      "style": {
+        "fontSize": 72,
+        "fontWeight": 900,
+        "color": "#f2f8ff",
+        "textAlign": "center",
+        "textTransform": "uppercase",
+        "lineHeight": 1,
+        "fontFamily": "'Segoe UI', Roboto, system-ui, sans-serif"
+      }
+    },
+    {
+      "id": "sub",
+      "type": "text",
+      "content": "RECONSTRUYENDO ENTORNO · ENLACE VIPER",
+      "x": 50,
+      "y": 55.6,
+      "width": 70,
+      "height": 4,
+      "style": {
+        "fontSize": 12,
+        "fontWeight": 600,
+        "letterSpacing": "0.36em",
+        "color": "#7f93a8",
+        "textAlign": "center",
+        "fontFamily": "'Segoe UI', Roboto, system-ui, sans-serif"
+      }
+    }
+  ],
+  "timeline": [
+    {
+      "target": "shutter-top",
+      "at": 0,
+      "duration": 620,
+      "properties": {
+        "translateY": [
+          -560,
+          0
+        ],
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outExpo",
+      "phase": "enter"
+    },
+    {
+      "target": "mark",
+      "at": 0,
+      "duration": 620,
+      "properties": {
+        "translateY": [
+          -560,
+          0
+        ],
+        "opacity": [
+          0.0,
+          0.05
+        ]
+      },
+      "ease": "outExpo",
+      "phase": "enter"
+    },
+    {
+      "target": "hatch-top",
+      "at": 0,
+      "duration": 620,
+      "properties": {
+        "translateY": [
+          -560,
+          0
+        ],
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outExpo",
+      "phase": "enter"
+    },
+    {
+      "target": "shutter-bottom",
+      "at": 0,
+      "duration": 620,
+      "properties": {
+        "translateY": [
+          560,
+          0
+        ],
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outExpo",
+      "phase": "enter"
+    },
+    {
+      "target": "hatch-bottom",
+      "at": 0,
+      "duration": 620,
+      "properties": {
+        "translateY": [
+          560,
+          0
+        ],
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outExpo",
+      "phase": "enter"
+    },
+    {
+      "target": "seam",
+      "at": 420,
+      "duration": 520,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "scale": [
+          0,
+          1
+        ]
+      },
+      "ease": "outExpo",
+      "phase": "enter"
+    },
+    {
+      "target": "notch-l",
+      "at": 520,
+      "duration": 420,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          -60,
+          0
+        ]
+      },
+      "ease": "outCubic",
+      "phase": "enter"
+    },
+    {
+      "target": "notch-r",
+      "at": 520,
+      "duration": 420,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          60,
+          0
+        ]
+      },
+      "ease": "outCubic",
+      "phase": "enter"
+    },
+    {
+      "target": "kicker",
+      "at": 560,
+      "duration": 460,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          -12,
+          0
+        ]
+      },
+      "ease": "outCubic",
+      "phase": "enter"
+    },
+    {
+      "target": "name",
+      "at": 600,
+      "duration": 620,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          22,
+          0
+        ]
+      },
+      "ease": "outExpo",
+      "phase": "enter"
+    },
+    {
+      "target": "sub",
+      "at": 760,
+      "duration": 420,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outCubic",
+      "phase": "enter"
+    },
+    {
+      "target": "sweep",
+      "at": 600,
+      "duration": 400,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outCubic",
+      "phase": "enter"
+    },
+    {
+      "target": "sweep",
+      "at": 0,
+      "duration": 2600,
+      "properties": {
+        "translateX": [
+          -960,
+          960
+        ]
+      },
+      "ease": "inOutQuad",
+      "phase": "ambient"
+    },
+    {
+      "target": "sub",
+      "at": 1200,
+      "duration": 1400,
+      "properties": {
+        "color": [
+          "#7f93a8",
+          "#c9d6e3"
+        ]
+      },
+      "ease": "inOutQuad",
+      "phase": "ambient"
+    },
+    {
+      "target": "kicker",
+      "at": 1200,
+      "duration": 1100,
+      "properties": {
+        "color": [
+          "#08d9ff",
+          "#7ff0ff"
+        ]
+      },
+      "ease": "inOutQuad",
+      "phase": "ambient"
+    },
+    {
+      "target": "name",
+      "at": 0,
+      "duration": 300,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ],
+        "translateY": [
+          0,
+          -16
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "kicker",
+      "at": 0,
+      "duration": 260,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "sub",
+      "at": 0,
+      "duration": 260,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "sweep",
+      "at": 0,
+      "duration": 200,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "seam",
+      "at": 120,
+      "duration": 300,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ],
+        "scale": [
+          1,
+          1.2
+        ]
+      },
+      "ease": "outCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "notch-l",
+      "at": 100,
+      "duration": 300,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ],
+        "translateX": [
+          0,
+          -60
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "notch-r",
+      "at": 100,
+      "duration": 300,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ],
+        "translateX": [
+          0,
+          60
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "shutter-top",
+      "at": 220,
+      "duration": 720,
+      "properties": {
+        "translateY": [
+          0,
+          -560
+        ]
+      },
+      "ease": "inOutCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "mark",
+      "at": 220,
+      "duration": 720,
+      "properties": {
+        "translateY": [
+          0,
+          -560
+        ]
+      },
+      "ease": "inOutCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "shutter-top",
+      "at": 640,
+      "duration": 300,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "linear",
+      "phase": "exit"
+    },
+    {
+      "target": "mark",
+      "at": 640,
+      "duration": 300,
+      "properties": {
+        "opacity": [
+          0.05,
+          0.0
+        ]
+      },
+      "ease": "linear",
+      "phase": "exit"
+    },
+    {
+      "target": "hatch-top",
+      "at": 220,
+      "duration": 720,
+      "properties": {
+        "translateY": [
+          0,
+          -560
+        ]
+      },
+      "ease": "inOutCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "hatch-top",
+      "at": 640,
+      "duration": 300,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "linear",
+      "phase": "exit"
+    },
+    {
+      "target": "shutter-bottom",
+      "at": 220,
+      "duration": 720,
+      "properties": {
+        "translateY": [
+          0,
+          560
+        ]
+      },
+      "ease": "inOutCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "shutter-bottom",
+      "at": 640,
+      "duration": 300,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "linear",
+      "phase": "exit"
+    },
+    {
+      "target": "hatch-bottom",
+      "at": 220,
+      "duration": 720,
+      "properties": {
+        "translateY": [
+          0,
+          560
+        ]
+      },
+      "ease": "inOutCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "hatch-bottom",
+      "at": 640,
+      "duration": 300,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "linear",
+      "phase": "exit"
+    }
+  ],
+  "css": "[data-element-id=\"shutter-top\"] {\n  background: repeating-linear-gradient(0deg, #08d9ff09 0 1px, transparent 1px 6px), linear-gradient(180deg, #03060b 0%, #08111d 78%, #0c1a2b 100%);\n  border-bottom: 2px solid #08d9ff;\n  box-shadow: 0 6px 38px #08d9ff47;\n}\n[data-element-id=\"shutter-bottom\"] {\n  background: repeating-linear-gradient(0deg, #08d9ff09 0 1px, transparent 1px 6px), linear-gradient(0deg, #03060b 0%, #08111d 78%, #0c1a2b 100%);\n  border-top: 2px solid #08d9ff;\n  box-shadow: 0 -6px 38px #08d9ff47;\n}\n[data-element-id=\"hatch-top\"], [data-element-id=\"hatch-bottom\"] {\n  background: repeating-linear-gradient(-45deg, #08d9ff29 0 10px, transparent 10px 22px);\n}\n[data-element-id=\"seam\"] {\n  background: linear-gradient(90deg, transparent, #08d9ff 15%, #ffffff 50%, #08d9ff 85%, transparent);\n  box-shadow: 0 0 22px #08d9ff;\n}\n[data-element-id=\"notch-l\"] { background: #08d9ff; clip-path: polygon(0 0, 100% 0, 82% 100%, 0 100%); }\n[data-element-id=\"notch-r\"] { background: #08d9ff; clip-path: polygon(0 0, 100% 0, 100% 100%, 18% 100%); }\n[data-element-id=\"sweep\"] { background: linear-gradient(90deg, transparent, #08d9ff24, transparent); }\n[data-element-id=\"name\"] {\n  font-size: clamp(34px, 4.4vw, 84px) !important;\n  text-shadow: 0 0 26px #08d9ff66, 0 2px 0 rgba(0,0,0,.7);\n}\n[data-element-id=\"mark\"] { font-size: clamp(120px, 12.5vw, 260px) !important; }\n"
+}

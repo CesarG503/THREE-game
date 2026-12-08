@@ -1,0 +1,813 @@
+{
+  "schemaVersion": 1,
+  "name": "Señal de despliegue",
+  "compatibleTypes": [
+    "loading"
+  ],
+  "durationMs": 4000,
+  "backgroundPreset": "bg_proc_competitivo",
+  "layers": [
+    {
+      "id": "grid",
+      "type": "shape",
+      "x": 50,
+      "y": 50,
+      "width": 100,
+      "height": 100
+    },
+    {
+      "id": "halo",
+      "type": "shape",
+      "x": 50,
+      "y": 48,
+      "width": 70,
+      "height": 80
+    },
+    {
+      "id": "scan",
+      "type": "shape",
+      "x": 50,
+      "y": 50,
+      "width": 100,
+      "height": 0.3,
+      "style": {
+        "opacity": 0.7
+      }
+    },
+    {
+      "id": "side-l",
+      "type": "shape",
+      "x": 3,
+      "y": 50,
+      "width": 0.15,
+      "height": 46
+    },
+    {
+      "id": "side-r",
+      "type": "shape",
+      "x": 97,
+      "y": 50,
+      "width": 0.15,
+      "height": 46
+    },
+    {
+      "id": "corner-tl",
+      "type": "shape",
+      "x": 29.6,
+      "y": 31,
+      "width": 2.4,
+      "height": 4.2
+    },
+    {
+      "id": "corner-tr",
+      "type": "shape",
+      "x": 70.4,
+      "y": 31,
+      "width": 2.4,
+      "height": 4.2
+    },
+    {
+      "id": "corner-bl",
+      "type": "shape",
+      "x": 29.6,
+      "y": 71,
+      "width": 2.4,
+      "height": 4.2
+    },
+    {
+      "id": "corner-br",
+      "type": "shape",
+      "x": 70.4,
+      "y": 71,
+      "width": 2.4,
+      "height": 4.2
+    },
+    {
+      "id": "kicker",
+      "type": "text",
+      "content": "DESPLIEGUE EN CURSO",
+      "x": 50,
+      "y": 37.5,
+      "width": 60,
+      "height": 4,
+      "style": {
+        "fontSize": 15,
+        "fontWeight": 700,
+        "letterSpacing": "0.55em",
+        "color": "#08d9ff",
+        "textAlign": "center",
+        "fontFamily": "'Segoe UI', Roboto, system-ui, sans-serif"
+      }
+    },
+    {
+      "id": "title",
+      "type": "title",
+      "content": "{map_name}",
+      "x": 50,
+      "y": 47.5,
+      "width": 84,
+      "height": 13,
+      "style": {
+        "fontSize": 96,
+        "fontWeight": 900,
+        "color": "#f2f8ff",
+        "textAlign": "center",
+        "textTransform": "uppercase",
+        "letterSpacing": "-0.01em",
+        "lineHeight": 1,
+        "fontFamily": "'Segoe UI', Roboto, system-ui, sans-serif"
+      }
+    },
+    {
+      "id": "charge",
+      "type": "shape",
+      "x": 50,
+      "y": 56,
+      "width": 40,
+      "height": 0.35
+    },
+    {
+      "id": "sub",
+      "type": "text",
+      "content": "SINCRONIZANDO SECTOR",
+      "x": 50,
+      "y": 60.5,
+      "width": 60,
+      "height": 4,
+      "style": {
+        "fontSize": 14,
+        "fontWeight": 600,
+        "letterSpacing": "0.32em",
+        "color": "#9fb3c8",
+        "textAlign": "center",
+        "fontFamily": "'Segoe UI', Roboto, system-ui, sans-serif"
+      }
+    },
+    {
+      "id": "bar",
+      "type": "progress_bar",
+      "x": 50,
+      "y": 67.5,
+      "width": 38,
+      "height": 0.75,
+      "style": {
+        "color": "#08d9ff",
+        "backgroundColor": "rgba(255,255,255,0.08)",
+        "borderRadius": 999
+      }
+    },
+    {
+      "id": "stage",
+      "type": "text",
+      "content": "{stage}",
+      "x": 40.5,
+      "y": 71.3,
+      "width": 19,
+      "height": 3,
+      "style": {
+        "fontSize": 12,
+        "color": "#7f93a8",
+        "textAlign": "left",
+        "textTransform": "uppercase",
+        "letterSpacing": "0.16em",
+        "fontFamily": "'Segoe UI', Roboto, system-ui, sans-serif"
+      }
+    },
+    {
+      "id": "label",
+      "type": "text",
+      "content": "{progress_label}",
+      "x": 59.5,
+      "y": 71.3,
+      "width": 19,
+      "height": 3,
+      "style": {
+        "fontSize": 13,
+        "color": "#e8f4ff",
+        "textAlign": "right",
+        "fontFamily": "Consolas, 'Courier New', monospace"
+      }
+    },
+    {
+      "id": "ticker",
+      "type": "text",
+      "content": "VIPER // ENLACE TÁCTICO 07",
+      "x": 18,
+      "y": 94,
+      "width": 30,
+      "height": 3,
+      "style": {
+        "fontSize": 11,
+        "color": "#5d7186",
+        "letterSpacing": "0.24em",
+        "textAlign": "left",
+        "fontFamily": "Consolas, 'Courier New', monospace"
+      }
+    },
+    {
+      "id": "signal",
+      "type": "text",
+      "content": "SEÑAL ESTABLE ▮▮▮▮",
+      "x": 82,
+      "y": 94,
+      "width": 30,
+      "height": 3,
+      "style": {
+        "fontSize": 11,
+        "color": "#08d9ff",
+        "letterSpacing": "0.2em",
+        "textAlign": "right",
+        "fontFamily": "Consolas, 'Courier New', monospace"
+      }
+    }
+  ],
+  "timeline": [
+    {
+      "target": "grid",
+      "at": 0,
+      "duration": 900,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outCubic",
+      "phase": "enter"
+    },
+    {
+      "target": "halo",
+      "at": 0,
+      "duration": 1200,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outCubic",
+      "phase": "enter"
+    },
+    {
+      "target": "side-l",
+      "at": 100,
+      "duration": 900,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "scale": [
+          0.2,
+          1
+        ]
+      },
+      "ease": "outExpo",
+      "phase": "enter"
+    },
+    {
+      "target": "side-r",
+      "at": 100,
+      "duration": 900,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "scale": [
+          0.2,
+          1
+        ]
+      },
+      "ease": "outExpo",
+      "phase": "enter"
+    },
+    {
+      "target": "corner-tl",
+      "at": 150,
+      "duration": 800,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          -70,
+          0
+        ],
+        "translateY": [
+          -50,
+          0
+        ]
+      },
+      "ease": "outExpo",
+      "phase": "enter"
+    },
+    {
+      "target": "corner-tr",
+      "at": 200,
+      "duration": 800,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          70,
+          0
+        ],
+        "translateY": [
+          -50,
+          0
+        ]
+      },
+      "ease": "outExpo",
+      "phase": "enter"
+    },
+    {
+      "target": "corner-bl",
+      "at": 250,
+      "duration": 800,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          -70,
+          0
+        ],
+        "translateY": [
+          50,
+          0
+        ]
+      },
+      "ease": "outExpo",
+      "phase": "enter"
+    },
+    {
+      "target": "corner-br",
+      "at": 300,
+      "duration": 800,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          70,
+          0
+        ],
+        "translateY": [
+          50,
+          0
+        ]
+      },
+      "ease": "outExpo",
+      "phase": "enter"
+    },
+    {
+      "target": "kicker",
+      "at": 300,
+      "duration": 650,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          14,
+          0
+        ]
+      },
+      "ease": "outCubic",
+      "phase": "enter"
+    },
+    {
+      "target": "title",
+      "at": 380,
+      "duration": 1050,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          40,
+          0
+        ],
+        "scale": [
+          1.06,
+          1
+        ]
+      },
+      "ease": "outExpo",
+      "phase": "enter"
+    },
+    {
+      "target": "charge",
+      "at": 700,
+      "duration": 600,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outCubic",
+      "phase": "enter"
+    },
+    {
+      "target": "sub",
+      "at": 800,
+      "duration": 600,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          10,
+          0
+        ]
+      },
+      "ease": "outCubic",
+      "phase": "enter"
+    },
+    {
+      "target": "bar",
+      "at": 900,
+      "duration": 500,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outCubic",
+      "phase": "enter"
+    },
+    {
+      "target": "stage",
+      "at": 1000,
+      "duration": 500,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outCubic",
+      "phase": "enter"
+    },
+    {
+      "target": "label",
+      "at": 1000,
+      "duration": 500,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outCubic",
+      "phase": "enter"
+    },
+    {
+      "target": "signal",
+      "at": 1100,
+      "duration": 400,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outCubic",
+      "phase": "enter"
+    },
+    {
+      "target": "halo",
+      "at": 0,
+      "duration": 2800,
+      "properties": {
+        "scale": [
+          1,
+          1.07
+        ]
+      },
+      "ease": "inOutQuad",
+      "phase": "ambient"
+    },
+    {
+      "target": "scan",
+      "at": 0,
+      "duration": 3600,
+      "properties": {
+        "translateY": [
+          -430,
+          430
+        ]
+      },
+      "ease": "inOutQuad",
+      "phase": "ambient"
+    },
+    {
+      "target": "signal",
+      "at": 1500,
+      "duration": 900,
+      "properties": {
+        "color": [
+          "#08d9ff",
+          "#2c6a7a"
+        ]
+      },
+      "ease": "inOutQuad",
+      "phase": "ambient"
+    },
+    {
+      "target": "sub",
+      "at": 1500,
+      "duration": 1600,
+      "properties": {
+        "color": [
+          "#9fb3c8",
+          "#e8f4ff"
+        ]
+      },
+      "ease": "inOutQuad",
+      "phase": "ambient"
+    },
+    {
+      "target": "title",
+      "at": 0,
+      "duration": 520,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ],
+        "translateY": [
+          0,
+          -36
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "kicker",
+      "at": 0,
+      "duration": 380,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "sub",
+      "at": 0,
+      "duration": 380,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "charge",
+      "at": 60,
+      "duration": 420,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "bar",
+      "at": 0,
+      "duration": 360,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "stage",
+      "at": 0,
+      "duration": 360,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "label",
+      "at": 0,
+      "duration": 360,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "signal",
+      "at": 0,
+      "duration": 300,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "ticker",
+      "at": 0,
+      "duration": 300,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "scan",
+      "at": 0,
+      "duration": 300,
+      "properties": {
+        "opacity": [
+          0.7,
+          0
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "corner-tl",
+      "at": 80,
+      "duration": 560,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ],
+        "translateX": [
+          0,
+          -70
+        ],
+        "translateY": [
+          0,
+          -50
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "corner-tr",
+      "at": 80,
+      "duration": 560,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ],
+        "translateX": [
+          0,
+          70
+        ],
+        "translateY": [
+          0,
+          -50
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "corner-bl",
+      "at": 80,
+      "duration": 560,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ],
+        "translateX": [
+          0,
+          -70
+        ],
+        "translateY": [
+          0,
+          50
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "corner-br",
+      "at": 80,
+      "duration": 560,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ],
+        "translateX": [
+          0,
+          70
+        ],
+        "translateY": [
+          0,
+          50
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "side-l",
+      "at": 100,
+      "duration": 500,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "side-r",
+      "at": 100,
+      "duration": 500,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "inCubic",
+      "phase": "exit"
+    },
+    {
+      "target": "grid",
+      "at": 150,
+      "duration": 650,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "inOutQuad",
+      "phase": "exit"
+    },
+    {
+      "target": "halo",
+      "at": 100,
+      "duration": 650,
+      "properties": {
+        "opacity": [
+          1,
+          0
+        ]
+      },
+      "ease": "inOutQuad",
+      "phase": "exit"
+    }
+  ],
+  "css": "[data-element-id=\"grid\"] {\n  background: linear-gradient(#08d9ff0f 1px, transparent 1px) 0 0 / 80px 80px, linear-gradient(90deg, #08d9ff0f 1px, transparent 1px) 0 0 / 80px 80px;\n  mask-image: radial-gradient(ellipse at 50% 50%, #000 28%, transparent 78%);\n}\n[data-element-id=\"halo\"] {\n  background: radial-gradient(ellipse at center, #08d9ff2b 0%, #8b5cf614 38%, transparent 68%);\n}\n[data-element-id=\"scan\"] {\n  background: linear-gradient(90deg, transparent 0%, #08d9ffd9 50%, transparent 100%);\n  box-shadow: 0 0 18px #08d9ff8c;\n}\n[data-element-id=\"side-l\"], [data-element-id=\"side-r\"] {\n  background: linear-gradient(180deg, transparent, #08d9ffbf, transparent);\n}\n[data-element-id=\"corner-tl\"] { border-top: 2px solid #08d9ff; border-left: 2px solid #08d9ff; }\n[data-element-id=\"corner-tr\"] { border-top: 2px solid #08d9ff; border-right: 2px solid #08d9ff; }\n[data-element-id=\"corner-bl\"] { border-bottom: 2px solid #08d9ff; border-left: 2px solid #08d9ff; }\n[data-element-id=\"corner-br\"] { border-bottom: 2px solid #08d9ff; border-right: 2px solid #08d9ff; }\n[data-element-id=\"title\"] {\n  font-size: clamp(44px, 5.6vw, 108px) !important;\n  text-shadow: 0 0 34px #08d9ff73, 0 2px 0 rgba(0,0,0,.6);\n}\n[data-element-id=\"charge\"] {\n  background: linear-gradient(90deg, transparent, #08d9ff 20%, #8b5cf6 80%, transparent);\n  box-shadow: 0 0 14px #08d9ff99;\n  transform: scaleX(calc(.06 + var(--vm-progress) * .94));\n}\n[data-element-id=\"bar\"] { box-shadow: 0 0 16px #08d9ff40; }\n[data-element-id=\"ticker\"] { animation: vm-boot 1.1s linear .25s 1 backwards; }\n@keyframes vm-boot {\n  0% { opacity: 0; }\n  18% { opacity: 1; }\n  30% { opacity: .15; }\n  46% { opacity: 1; }\n  62% { opacity: .4; }\n  100% { opacity: 1; }\n}\n"
+}

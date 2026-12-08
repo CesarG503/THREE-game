@@ -47,6 +47,7 @@ import {
 	type DeathModuleInfo,
 	type DeathSaveState,
 } from "../deathEditor/DeathExperienceStore";
+import { validateMotionJson, type MotionComposition } from "../studio/ViperMotion";
 
 export type ScreenSaveState = DeathSaveState;
 
@@ -92,6 +93,7 @@ interface ScreenMetaSnapshot {
 	minDurationMs: number;
 	progressBinding: ScreenProgressBinding;
 	assets: ScreenAssetRefs;
+	motion?: MotionComposition;
 }
 
 interface ScreenHostDeathConfig extends DeathScreenConfig {
@@ -103,6 +105,12 @@ const PRESET_NAME_MAX = 80;
 const PRESET_DESCRIPTION_MAX = 500;
 const PRESET_NOTES_MAX = 300;
 const BEZIER_TUPLE_RE = /^cubicBezier\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)$/i;
+// #rrggbb with an optional alpha pair (#rrggbbaa keeps its alpha when the color is replaced), or #rgb.
+const MOTION_HEX_COLOR_RE = /#([0-9a-fA-F]{6})([0-9a-fA-F]{2})?(?![0-9a-fA-F])|#[0-9a-fA-F]{3}(?![0-9a-fA-F])/g;
+const MOTION_HEX_EXACT_RE = /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/;
+const MOTION_HEX6_RE = /^#[0-9a-fA-F]{6}$/;
+const MAX_MOTION_COLORS = 8;
+const MOTION_LAYER_CONTENT_MAX = 500;
 
 function cloneJson<T>(value: T): T {
 	return JSON.parse(JSON.stringify(value)) as T;
@@ -151,6 +159,7 @@ function buildHostMode(modeId: string, experience: ScreenExperience): Experience
 			minDurationMs: normalized.minDurationMs,
 			progressBinding: cloneJson(normalized.progressBinding),
 			assets: cloneJson(normalized.assets),
+			...(normalized.motion ? { motion: cloneJson(normalized.motion) } : {}),
 		},
 	};
 
@@ -341,6 +350,7 @@ export class ScreenExperienceStore {
 	get minDurationMs(): number { return this.metaSnapshot.minDurationMs; }
 	get progressBinding(): ScreenProgressBinding { return this.metaSnapshot.progressBinding; }
 	get assets(): ScreenAssetRefs { return this.metaSnapshot.assets; }
+	get motion(): MotionComposition | undefined { return this.metaSnapshot.motion; }
 	get phases(): ScreenPhase[] { return this.inner.phases; }
 	get basic(): ScreenExperienceBasic { return this.experience.basic; }
 	get world(): Partial<ScreenWorldConfig> | undefined { return extractOptionalWorld(this.inner.experience.world); }
@@ -369,6 +379,7 @@ export class ScreenExperienceStore {
 			},
 			phases: deathExp.phases,
 			...(world ? { world } : {}),
+			...(meta.motion ? { motion: meta.motion } : {}),
 		});
 	}
 
@@ -488,6 +499,13 @@ export class ScreenExperienceStore {
 					mode: "none",
 				};
 			}
+			if (meta.motion) {
+				const nextContext = nextKind === "LOADING" ? "loading" : "transition";
+				const check = validateMotionJson(meta.motion, { context: nextContext });
+				if (check.errors.length > 0 || !check.composition) {
+					delete meta.motion;
+				}
+			}
 		});
 	}
 
@@ -572,6 +590,211 @@ export class ScreenExperienceStore {
 	setWorld(patch: Partial<Omit<ScreenWorldConfig, "sky">> & { sky?: string | null }): void {
 		if (this._readOnly) return;
 		this.inner.setWorld(patch);
+	}
+
+	// ─── Viper Motion ─────────────────────────────────────────────────────
+
+	motionContext(): "loading" | "transition" {
+		return this.kind === "LOADING" ? "loading" : "transition";
+	}
+
+	setMotion(next: unknown | null): string[] {
+		if (this._readOnly) return ["Esta pantalla es de solo lectura."];
+		try {
+			if (next === null) {
+				if (!this.metaSnapshot.motion) return [];
+				this.inner.change((screen) => {
+					delete (screen as ScreenHostDeathConfig).__screenMeta!.motion;
+				});
+				return [];
+			}
+			const checked = validateMotionJson(next, { context: this.motionContext() });
+			if (checked.errors.length > 0 || !checked.composition) {
+				return checked.errors.length ? checked.errors : ["Composición inválida."];
+			}
+			const cloned = cloneJson(checked.composition);
+			this.inner.change((screen) => {
+				(screen as ScreenHostDeathConfig).__screenMeta!.motion = cloned;
+			});
+			return [];
+		} catch {
+			return ["No se pudo validar la composición."];
+		}
+	}
+
+	setMotionLayerContent(layerId: string, content: string): void {
+		if (this._readOnly) return;
+		const current = this.metaSnapshot.motion;
+		if (!current || typeof layerId !== "string" || typeof content !== "string") return;
+		try {
+			const candidate = cloneJson(current);
+			const layer = candidate.layers.find((item) => item.id === layerId);
+			if (!layer) return;
+			const nextContent = content.slice(0, MOTION_LAYER_CONTENT_MAX);
+			if (layer.content === nextContent) return;
+			layer.content = nextContent;
+			const checked = validateMotionJson(candidate, { context: this.motionContext() });
+			if (checked.errors.length > 0 || !checked.composition) return;
+			const cloned = cloneJson(checked.composition);
+			this.inner.change((screen) => {
+				(screen as ScreenHostDeathConfig).__screenMeta!.motion = cloned;
+			});
+		} catch {
+			// Mutators never throw
+		}
+	}
+
+	listMotionColors(): string[] {
+		const motion = this.metaSnapshot.motion;
+		if (!motion) return [];
+		const colors: string[] = [];
+		const seen = new Set<string>();
+		const collect = (text: unknown): void => {
+			if (typeof text !== "string" || colors.length >= MAX_MOTION_COLORS) return;
+			for (const match of text.matchAll(MOTION_HEX_COLOR_RE)) {
+				const hex = (match[1] ? `#${match[1]}` : match[0]).toLowerCase();
+				if (!seen.has(hex)) {
+					seen.add(hex);
+					colors.push(hex);
+					if (colors.length >= MAX_MOTION_COLORS) return;
+				}
+			}
+		};
+		try {
+			for (const layer of motion.layers) {
+				if (layer.style) {
+					for (const value of Object.values(layer.style)) {
+						collect(value);
+						if (colors.length >= MAX_MOTION_COLORS) return colors;
+					}
+				}
+			}
+			collect(motion.css);
+			if (colors.length >= MAX_MOTION_COLORS) return colors;
+			if (motion.backgroundScene && Array.isArray(motion.backgroundScene.colors)) {
+				for (const c of motion.backgroundScene.colors) {
+					collect(c);
+					if (colors.length >= MAX_MOTION_COLORS) return colors;
+				}
+			}
+			for (const track of motion.timeline) {
+				for (const propKey of ["color", "backgroundColor"] as const) {
+					const pair = track.properties[propKey];
+					if (Array.isArray(pair)) {
+						for (const val of pair) {
+							collect(val);
+							if (colors.length >= MAX_MOTION_COLORS) return colors;
+						}
+					}
+				}
+			}
+		} catch {
+			// Safe read
+		}
+		return colors;
+	}
+
+	replaceMotionColor(from: string, to: string): void {
+		if (this._readOnly) return;
+		const current = this.metaSnapshot.motion;
+		if (!current || typeof from !== "string" || typeof to !== "string") return;
+		const fromTrim = from.trim();
+		const toTrim = to.trim();
+		if (!MOTION_HEX_EXACT_RE.test(fromTrim) || !MOTION_HEX6_RE.test(toTrim)) return;
+		const targetLower = fromTrim.toLowerCase();
+		const toHex = toTrim.toLowerCase();
+		const replaceInString = (value: string): string =>
+			value.replace(MOTION_HEX_COLOR_RE, (match: string, rgb?: string, alpha?: string) => {
+				const baseHex = (rgb ? `#${rgb}` : match).toLowerCase();
+				return baseHex === targetLower ? `${toHex}${alpha ?? ""}` : match;
+			});
+
+		try {
+			const candidate = cloneJson(current);
+			let changed = false;
+
+			for (const layer of candidate.layers) {
+				if (!layer.style) continue;
+				for (const [key, value] of Object.entries(layer.style)) {
+					if (typeof value === "string") {
+						const next = replaceInString(value);
+						if (next !== value) {
+							layer.style[key] = next;
+							changed = true;
+						}
+					}
+				}
+			}
+
+			if (typeof candidate.css === "string") {
+				const nextCss = replaceInString(candidate.css);
+				if (nextCss !== candidate.css) {
+					candidate.css = nextCss;
+					changed = true;
+				}
+			}
+
+			if (candidate.backgroundScene && Array.isArray(candidate.backgroundScene.colors)) {
+				candidate.backgroundScene.colors = candidate.backgroundScene.colors.map((c) => {
+					if (typeof c !== "string") return c;
+					const next = replaceInString(c);
+					if (next !== c) changed = true;
+					return next;
+				});
+			}
+
+			for (const track of candidate.timeline) {
+				for (const propKey of ["color", "backgroundColor"] as const) {
+					const pair = track.properties[propKey];
+					if (Array.isArray(pair)) {
+						const nextPair: [number | string, number | string] = [
+							typeof pair[0] === "string" ? replaceInString(pair[0]) : pair[0],
+							typeof pair[1] === "string" ? replaceInString(pair[1]) : pair[1],
+						];
+						if (nextPair[0] !== pair[0] || nextPair[1] !== pair[1]) {
+							track.properties[propKey] = nextPair;
+							changed = true;
+						}
+					}
+				}
+			}
+
+			if (!changed) return;
+			const checked = validateMotionJson(candidate, { context: this.motionContext() });
+			if (checked.errors.length > 0 || !checked.composition) return;
+			const cloned = cloneJson(checked.composition);
+			this.inner.change((screen) => {
+				(screen as ScreenHostDeathConfig).__screenMeta!.motion = cloned;
+			});
+		} catch {
+			// Mutators never throw
+		}
+	}
+
+	setMotionBackground(preset: "bg_3d_vignette" | "bg_proc_competitivo" | "bg_voxel_cubes" | null): void {
+		if (this._readOnly) return;
+		const current = this.metaSnapshot.motion;
+		if (!current) return;
+		try {
+			const candidate = cloneJson(current);
+			if (preset === null) {
+				delete candidate.backgroundPreset;
+			} else {
+				candidate.backgroundPreset = preset;
+			}
+			if (preset !== "bg_voxel_cubes") {
+				delete candidate.backgroundScene;
+				delete candidate.backgroundTimeline;
+			}
+			const checked = validateMotionJson(candidate, { context: this.motionContext() });
+			if (checked.errors.length > 0 || !checked.composition) return;
+			const cloned = cloneJson(checked.composition);
+			this.inner.change((screen) => {
+				(screen as ScreenHostDeathConfig).__screenMeta!.motion = cloned;
+			});
+		} catch {
+			// Mutators never throw
+		}
 	}
 
 	// ─── Phases & Tracks (delegated to DeathExperienceStore) ──────────────

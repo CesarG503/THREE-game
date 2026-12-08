@@ -1212,6 +1212,13 @@ export class Game {
 		const { ScreenExperiencePlayer: PlayerClass, resolveScreenPreset } = screenPlayerMod;
 
 		const screenContext = { mapId: map.id, mapName: map.name, toMapName: map.name, mode: this.gameMode, roomId: this.roomId };
+		// Fetched in parallel with the loading screen: the transition-in must be ready the moment the map is.
+		const transitionPresetPromise: Promise<unknown> = screens.transitionInPresetId
+			? resolveScreenPreset(screens.transitionInPresetId, { mapId: map.id }).catch((err: unknown) => {
+					console.warn("[Screens] Transition-in preset failed, continuing without screen:", err);
+					return null;
+				})
+			: Promise.resolve(null);
 		let loadingPlayer: ScreenExperiencePlayer | null = null;
 		if (screens.loadingPresetId) {
 			try {
@@ -1248,12 +1255,36 @@ export class Game {
 			this.constructionMenu.refreshLogicList();
 		}
 
+		const transitionPreset = await transitionPresetPromise;
+		if (this.isDisposed) {
+			loadingPlayer?.dispose();
+			return;
+		}
+		let transitionInPlayer: ScreenExperiencePlayer | null = null;
+		if (transitionPreset && !loadingPlayer) {
+			// Without a loading screen, the transition-in mounts (covered) before the map is announced, so it
+			// takes over a held transition-out instead of letting it open and close again.
+			try {
+				transitionInPlayer = new PlayerClass(transitionPreset, {
+					role: "transition_in",
+					context: screenContext,
+					game: this,
+				});
+				transitionInPlayer.start();
+				this.activeScreenPlayer = transitionInPlayer;
+			} catch (err) {
+				console.warn("[Screens] Transition-in preset failed, continuing without screen:", err);
+				transitionInPlayer?.dispose();
+				transitionInPlayer = null;
+			}
+		}
+
 		window.dispatchEvent(new CustomEvent("platformMapLoaded", { detail: map }));
 		console.log(`[Maps] Loaded saved map: ${map.name} (${map.slug})`);
 
 		if (loadingPlayer) {
 			try {
-				await loadingPlayer.finish({ autoDispose: !screens.transitionInPresetId });
+				await loadingPlayer.finish({ autoDispose: !transitionPreset });
 			} catch (err) {
 				console.warn("[Screens] Loading finish failed:", err);
 			}
@@ -1263,30 +1294,24 @@ export class Game {
 			}
 		}
 
-		if (screens.transitionInPresetId) {
-			let transitionInPlayer: ScreenExperiencePlayer | null = null;
+		if (transitionPreset) {
 			try {
-				const transitionPreset = await resolveScreenPreset(screens.transitionInPresetId, { mapId: map.id });
-				if (this.isDisposed) {
-					loadingPlayer?.dispose();
-					return;
-				}
-				if (transitionPreset) {
+				if (!transitionInPlayer) {
 					transitionInPlayer = new PlayerClass(transitionPreset, {
 						role: "transition_in",
 						context: screenContext,
 						game: this,
 					});
 					transitionInPlayer.start();
-					if (loadingPlayer) {
-						loadingPlayer.dispose();
-						loadingPlayer = null;
-					}
-					this.activeScreenPlayer = transitionInPlayer;
-					await transitionInPlayer.play({ autoDispose: true });
-					if (this.activeScreenPlayer === transitionInPlayer) {
-						this.activeScreenPlayer = null;
-					}
+				}
+				if (loadingPlayer) {
+					loadingPlayer.dispose();
+					loadingPlayer = null;
+				}
+				this.activeScreenPlayer = transitionInPlayer;
+				await transitionInPlayer.play({ autoDispose: true });
+				if (this.activeScreenPlayer === transitionInPlayer) {
+					this.activeScreenPlayer = null;
 				}
 			} catch (err) {
 				console.warn("[Screens] Transition-in preset failed, continuing without screen:", err);

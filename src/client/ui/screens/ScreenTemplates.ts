@@ -16,10 +16,13 @@ import {
 	type ScreenTrackKeyframe,
 	type ScreenTrackLane,
 } from "../../types/screenExperience.types";
+import type { MotionComposition } from "../studio/ViperMotion";
+import senalDespliegue from "../studio/presets/screens/senal-despliegue.json";
+import obturadorTactico from "../studio/presets/screens/obturador-tactico.json";
 
 export const SCREEN_TEMPLATE_PREFIX = "template:" as const;
 
-export type ScreenTemplateId = "fade_to_black" | "loading_progress" | "light_wipe";
+export type ScreenTemplateId = "fade_to_black" | "loading_progress" | "light_wipe" | "motion_signal" | "motion_shutter";
 
 export interface ScreenTemplateDefinition {
 	id: ScreenTemplateId;
@@ -63,6 +66,26 @@ export const SCREEN_TEMPLATES: readonly ScreenTemplateDefinition[] = [
 		accent: "#08d9ff",
 		thumbnail: "linear-gradient(115deg, #060a14 36%, rgba(8,217,255,.65) 48%, #ffffff 50%, rgba(139,92,246,.65) 52%, #060a14 64%)",
 	},
+	{
+		id: "motion_signal",
+		presetId: "template:motion_signal",
+		name: "Señal de despliegue",
+		shortName: "CARGA / VIPER MOTION",
+		description: "Composición Viper Motion: retícula, nombre del mapa, progreso real y etapa de carga.",
+		kind: "LOADING",
+		accent: "#08d9ff",
+		thumbnail: "radial-gradient(ellipse at 50% 46%, rgba(8,217,255,.32), transparent 52%), repeating-linear-gradient(0deg, rgba(8,217,255,.08) 0 1px, transparent 1px 10px), linear-gradient(160deg, #071019, #050812)",
+	},
+	{
+		id: "motion_shutter",
+		presetId: "template:motion_shutter",
+		name: "Obturador táctico",
+		shortName: "TRANSICIÓN / VIPER MOTION",
+		description: "Composición Viper Motion: dos compuertas cubren el cambio de mapa y se abren sobre el nuevo.",
+		kind: "TRANSITION",
+		accent: "#08d9ff",
+		thumbnail: "linear-gradient(180deg, #03060b 0%, #0c1a2b 47%, #08d9ff 48.5%, #ffffff 50%, #08d9ff 51.5%, #0c1a2b 53%, #03060b 100%)",
+	},
 ];
 
 const TEMPLATE_ALIASES: Record<string, ScreenTemplateId> = {
@@ -75,6 +98,11 @@ const TEMPLATE_ALIASES: Record<string, ScreenTemplateId> = {
 	light_wipe: "light_wipe",
 	barrido_transicion: "light_wipe",
 	barrido: "light_wipe",
+	motion_signal: "motion_signal",
+	senal_despliegue: "motion_signal",
+	motion_shutter: "motion_shutter",
+	obturador_tactico: "motion_shutter",
+	obturador: "motion_shutter",
 };
 
 function makeTrack(
@@ -232,7 +260,43 @@ const TEMPLATE_BUILDERS: Record<ScreenTemplateId, () => ScreenExperience> = {
 			]),
 		],
 	}),
+	motion_signal: () =>
+		motionTemplate("LOADING", senalDespliegue as unknown as MotionComposition, 1800, "Preparando experiencia..."),
+	motion_shutter: () => motionTemplate("TRANSITION", obturadorTactico as unknown as MotionComposition, 900, ""),
 };
+
+/** Viper Motion templates: the composition is the presentation; a timed phase keeps the screen lifecycle. */
+function motionTemplate(
+	kind: ScreenPresetKind,
+	motion: MotionComposition,
+	minDurationMs: number,
+	fallbackSubtitle: string,
+): ScreenExperience {
+	return {
+		version: SCREEN_EXPERIENCE_VERSION,
+		kind,
+		minDurationMs,
+		progressBinding:
+			kind === "LOADING"
+				? {
+						enabled: true,
+						mode: "bar",
+						labelTemplate: "Sincronizando {percent}%",
+						showPercent: true,
+						showStage: true,
+					}
+				: { enabled: false, mode: "none" },
+		assets: {},
+		basic: {
+			tone: "tactical",
+			palette: { accent: "#08d9ff", background: "#070b14" },
+			title: "{map_name}",
+			subtitle: fallbackSubtitle,
+		},
+		phases: [makePhase("motion_main", "Viper Motion", minDurationMs, [])],
+		motion: JSON.parse(JSON.stringify(motion)) as MotionComposition,
+	};
+}
 
 /** Returns true when a preset id references a built-in `"template:<name>"` preset. */
 export function isScreenTemplateId(presetId: string | null | undefined): boolean {

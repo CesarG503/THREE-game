@@ -35,6 +35,7 @@ import { renderTrackTimeline, type DeathModuleCatalogEntry } from "../deathEdito
 import { StudioGraphEditor, type BezierCurveTuple } from "../studio/StudioGraphEditor";
 import { StudioTokens } from "../studio/StudioTokens";
 import { renderStudioIcon } from "../studio/StudioIcons";
+import { renderMotionCodePanel } from "../studio/MotionCodePanel";
 import { renderScreenBasicPanel } from "./ScreenBasicPanel";
 import {
 	ScreenExperienceStore,
@@ -738,11 +739,20 @@ export class ScreenPresetEditor {
 			desc.style.cssText = `font-size:10.5px;color:${StudioTokens.colors.textSecondary};line-height:1.3;`;
 			meta.append(name, desc);
 
+			const badges = document.createElement("div");
+			badges.style.cssText = "display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end;flex-shrink:0;";
 			const badge = document.createElement("span");
 			badge.textContent = tpl.kind === "LOADING" ? "Carga" : "Transición";
 			badge.style.cssText = `font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:999px;background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textSecondary};border:1px solid ${StudioTokens.colors.borderNormal};`;
+			badges.appendChild(badge);
+			if (createScreenTemplate(tpl.presetId)?.motion) {
+				const motionBadge = document.createElement("span");
+				motionBadge.textContent = "Viper Motion";
+				motionBadge.style.cssText = `font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:999px;background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};border:1px solid ${StudioTokens.colors.accentBorder};`;
+				badges.appendChild(motionBadge);
+			}
 
-			topRow.append(thumb, meta, badge);
+			topRow.append(thumb, meta, badges);
 
 			const actions = document.createElement("div");
 			actions.style.cssText = "display:flex;gap:6px;justify-content:flex-end;";
@@ -831,10 +841,19 @@ export class ScreenPresetEditor {
 					const name = document.createElement("strong");
 					name.textContent = preset.name;
 					name.style.cssText = "font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+					const badges = document.createElement("div");
+					badges.style.cssText = "display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end;flex-shrink:0;";
 					const metaBadge = document.createElement("span");
 					metaBadge.textContent = `${preset.kind === "LOADING" ? "Carga" : "Transición"} · v${preset.version || 1}`;
 					metaBadge.style.cssText = `font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:999px;background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textSecondary};border:1px solid ${StudioTokens.colors.borderNormal};flex-shrink:0;`;
-					row.append(name, metaBadge);
+					badges.appendChild(metaBadge);
+					if (extractPresetData(preset)?.motion) {
+						const motionBadge = document.createElement("span");
+						motionBadge.textContent = "Viper Motion";
+						motionBadge.style.cssText = `font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:999px;background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};border:1px solid ${StudioTokens.colors.accentBorder};flex-shrink:0;`;
+						badges.appendChild(motionBadge);
+					}
+					row.append(name, badges);
 
 					const info = document.createElement("span");
 					info.textContent = preset.description || `${preset.phaseCount ?? 1} fase(s)${preset.isPublished ? " · Público" : " · Privado"}`;
@@ -1023,6 +1042,24 @@ export class ScreenPresetEditor {
 		}
 
 		scroll.appendChild(wrapper);
+		scroll.appendChild(
+			renderMotionCodePanel({
+				context: this.store.motionContext(),
+				allowCssWithoutComposition: false,
+				readOnly: this.store.readOnly,
+				open: Boolean(this.store.motion),
+				read: () => ({ css: this.store.motion?.css ?? "", composition: this.store.motion }),
+				apply: (composition) => {
+					const errors = this.store.setMotion(composition ?? null);
+					if (errors.length === 0) {
+						this.renderTopbar();
+						this.renderEditorPanelOnly();
+						this.schedulePreviewRefresh(true);
+					}
+					return errors;
+				},
+			}),
+		);
 		this.editorPanelHostEl.appendChild(scroll);
 	}
 

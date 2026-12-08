@@ -304,3 +304,33 @@ test('servidor: assertValidMotionComposition valida contextos y capas de muerte'
     assert.doesNotThrow(() => assertValidMotionComposition(validLoading, 'loading'));
   } finally { await vite.close(); }
 });
+
+test('plantillas de pantalla Viper Motion: carga y transición validan en su contexto', async () => {
+  const screensDir = new URL('../src/client/ui/studio/presets/screens/', import.meta.url);
+  const expected = { 'senal-despliegue.json': 'loading', 'obturador-tactico.json': 'transition' };
+  for (const [file, context] of Object.entries(expected)) {
+    const source = readFileSync(new URL(file, screensDir), 'utf8');
+    assert.deepEqual(validateMotionJson(source, { context }).errors, [], `${file} en ${context}`);
+    const other = context === 'loading' ? 'transition' : 'loading';
+    assert.ok(validateMotionJson(source, { context: other }).errors.length > 0, `${file} no debe valer en ${other}`);
+    const phases = splitMotionTimeline(JSON.parse(source).timeline);
+    assert.ok(phases.enter.length > 0 && phases.ambient.length > 0 && phases.exit.length > 0, `${file} usa enter, ambient y exit`);
+  }
+
+  const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  try {
+    const { createScreenTemplate, SCREEN_TEMPLATES } = await vite.ssrLoadModule('/src/client/ui/screens/ScreenTemplates.ts');
+    const signal = createScreenTemplate('template:motion_signal');
+    const shutter = createScreenTemplate('template:obturador');
+    assert.equal(signal.kind, 'LOADING');
+    assert.equal(signal.motion?.name, 'Señal de despliegue');
+    assert.equal(shutter.kind, 'TRANSITION');
+    assert.equal(shutter.motion?.name, 'Obturador táctico');
+    // Las plantillas anteriores siguen sin composición.
+    for (const id of ['fade_to_black', 'loading_progress', 'light_wipe']) {
+      assert.equal(createScreenTemplate(id).motion, undefined, id);
+    }
+    assert.ok(SCREEN_TEMPLATES.some((tpl) => tpl.presetId === 'template:motion_signal'));
+    assert.ok(SCREEN_TEMPLATES.some((tpl) => tpl.presetId === 'template:motion_shutter'));
+  } finally { await vite.close(); }
+});

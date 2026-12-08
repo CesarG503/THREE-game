@@ -37,6 +37,7 @@ import { Router } from "./routing/Router";
 import { GunItem } from "./items/GunItem";
 import { JetpackItem } from "./items/JetpackItem";
 import { setupGameInput } from "./core/GameInput";
+import { EmoteWheel } from "./ui/EmoteWheel";
 import { animate, setupDebugRender, setupOrientationGizmo, updateDebugRender, renderOrientationGizmo } from "./core/GameLoop";
 import { setupMultiplayerUI, updateConnectionStatus, handleRemoteShoot } from "./core/GameNetwork";
 import { buildEnvironment, loadLevelFromFile, updateEnvironmentConfig, updateEnvironmentLighting } from "./core/GameEnvironment";
@@ -72,6 +73,7 @@ export class Game {
 	playerConfigManager: any;
 	hud: any;
 	floatingTextManager: any;
+	emoteWheel: EmoteWheel | null = null;
 		cameraController: any;
 		logicCameraSystem: any;
 	scopeController: any;
@@ -246,6 +248,7 @@ export class Game {
 		this.hud.game = this;
 
 		this.floatingTextManager = new FloatingTextManager(this.sceneManager);
+		this.emoteWheel = new EmoteWheel(this);
 
 			this.cameraController = new CameraController(
 				this.sceneManager.camera,
@@ -1112,6 +1115,8 @@ export class Game {
 		this.fxBlasterSystem?.Destroy?.();
 		this.vehicleSystem?.dispose();
 		this.fuelZoneSystem?.dispose();
+		this.emoteWheel?.dispose();
+		this.emoteWheel = null;
 		this.character?.dispose?.();
 		this.deathManager?.destroy?.();
 		this.deathManager = null;

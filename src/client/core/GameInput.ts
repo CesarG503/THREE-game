@@ -37,6 +37,16 @@ export function setupGameInput(this: Game) {
 			return;
 		}
 
+		// B: emote wheel (dances and gestures). The wheel handles its own keys while it is open.
+		if (key === "b" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && this.emoteWheel && !this.emoteWheel.isOpen) {
+			const blocked = !this.inputManager?.enabled || this.vehicleSystem?.mounted || this.cameraController?.isUIOpen || this.cameraController?.isPaused || this.cameraController?.uiCheckCallback?.();
+			if (!blocked) {
+				e.preventDefault();
+				this.emoteWheel.open();
+				return;
+			}
+		}
+
 		if ((key === "e" || key === "escape") && this.gameMode === "editor" && this.constructionMenu) {
 			if (key === "escape") {
 				if (this.constructionMenu.isVisible) {

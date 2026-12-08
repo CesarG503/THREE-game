@@ -3,6 +3,7 @@ import type { ICharacterModel } from "../../../types";
 import { AnimationRegistry } from "../animations/AnimationSystem";
 import type { AnimationState, LimbParts } from "../animations/AnimationSystem";
 import { LimbBender } from "../bending/LimbBender";
+import { EmotePlayer } from "../../emotes/EmotePlayer";
 import "../animations/ClassicAnimationSystem";
 import "../animations/StylizedAnimationSystem";
 
@@ -50,6 +51,9 @@ export class PolygonModelSkin implements ICharacterModel {
   animationStyle: string;
   limbBending: "none" | "jelly" | "joint";
   airJumpTriggered: boolean;
+
+  /** Dances and emotes, layered on top of the animation system. */
+  emotePlayer = new EmotePlayer();
 
   constructor(scene: THREE.Scene, isLocal = true) {
     this.scene = scene;
@@ -713,6 +717,7 @@ export class PolygonModelSkin implements ICharacterModel {
     };
 
     const animationManager = AnimationRegistry.get(this.animationStyle) || AnimationRegistry.get("classic")!;
+    this.emotePlayer.beforeBase();
     animationManager.update(parts, animState, this);
 
     // 4. Apply limb bending (flexibility of limbs)
@@ -821,6 +826,9 @@ export class PolygonModelSkin implements ICharacterModel {
         this.heldItemMesh.rotation.set(Math.PI / 2, 1.5, 0);
       }
     }
+
+    // 5. Emotes and dances go on top of the finished base pose.
+    this.emotePlayer.apply(this, dt);
   }
 
   explodeBodyParts(duration: number) {

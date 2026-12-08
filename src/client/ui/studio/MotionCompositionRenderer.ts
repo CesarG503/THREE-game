@@ -104,7 +104,9 @@ export function createMotionRenderer(composition: MotionComposition, options: Mo
 	root.id = scopeId;
 	root.className = "viper-motion-root";
 	root.dataset.motionContext = options.context;
-	root.style.cssText = "position:absolute;inset:0;overflow:hidden;pointer-events:none;contain:layout paint;";
+	// container-type:size lets compositions size text with cqw/cqh: the same CSS fits the full screen in the game
+	// and the small preview stage in the editor (vw would always measure the browser window).
+	root.style.cssText = "position:absolute;inset:0;overflow:hidden;pointer-events:none;contain:layout paint;container-type:size;";
 	root.style.setProperty("--vm-progress", "0");
 
 	let cubeScene: DeathCubeScene | null = null;

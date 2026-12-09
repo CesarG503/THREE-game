@@ -62,6 +62,8 @@ const LIMB_OF: Partial<Record<HandleKind, { bend: EmoteBend; isArm: boolean }>> 
 	footL: { bend: "kneeL", isArm: false },
 };
 
+const HANDLE_PRIORITY: HandleKind[] = ["handR", "handL", "footR", "footL", "torso", "head", "body"];
+
 const BEND_OF_JOINT: Partial<Record<EmoteJoint, EmoteBend>> = { armR: "elbowR", armL: "elbowL", legR: "kneeR", legL: "kneeL" };
 
 /** Points the head and torso handles sit on, in their joint's own space. */
@@ -164,6 +166,9 @@ export class EmoteStudio {
 	private undoStack: UndoEntry[] = [];
 	private redoStack: UndoEntry[] = [];
 	private dragging: { kind: HandleKind; plane: THREE.Plane; startY: number; startLift: number } | null = null;
+	/** "Pies fijos": changing the height bends the knees so the feet stay where they were. */
+	private plantFeet = true;
+	private plantRef: { R: THREE.Vector3; L: THREE.Vector3 } | null = null;
 	private keyDrag: { key: EmoteKey; pointerId: number } | null = null;
 	private syncTimer = 0;
 	private unsaved = false;
@@ -336,7 +341,8 @@ export class EmoteStudio {
 				new THREE.SphereGeometry(h.kind === "body" ? 0.07 : 0.055, 16, 12),
 				new THREE.MeshBasicMaterial({ color: h.color, depthTest: false, transparent: true, opacity: 0.9 }),
 			);
-			mesh.renderOrder = 999;
+			// Hands and feet draw over the head and torso dots, so a hand near the face stays visible.
+			mesh.renderOrder = LIMB_OF[h.kind] ? 1001 : 999;
 			mesh.userData.kind = h.kind;
 			this.scene.add(mesh);
 			this.handles.set(h.kind, mesh);
@@ -422,11 +428,32 @@ export class EmoteStudio {
 
 	/** Writes the working copy into the map config and schedules a room sync. */
 	private commit() {
+		this.closeLoop();
 		setMapEmotes(this.game, this.config);
 		this.unsaved = true;
 		this.setStatus("Cambios sin guardar en el mapa");
 		window.clearTimeout(this.syncTimer);
 		this.syncTimer = window.setTimeout(() => this.flushSync(), 500);
+	}
+
+	/**
+	 * Looping emotes close on their own: a pose sitting at the very end is kept equal to pose 1,
+	 * so the loop never snaps. Without a pose at the end, the player already blends back to pose 1.
+	 */
+	private closeLoop() {
+		const clip = this.clip;
+		const closer = clip ? this.loopCloser(clip) : null;
+		if (!clip || !closer) return;
+		const first = this.keysOf(clip)[0];
+		replaceKeyContents(closer, { ...structuredClone(first), t: closer.t, style: undefined });
+	}
+
+	/** The pose at the end of a looping emote, which mirrors pose 1 (null when there is none). */
+	private loopCloser(clip: EmoteClip): EmoteKey | null {
+		if (!clip.loop) return null;
+		const keys = this.keysOf(clip);
+		const last = keys[keys.length - 1];
+		return keys.length >= 2 && last.t >= clip.duration - 0.005 ? last : null;
 	}
 
 	private flushSync() {
@@ -612,6 +639,9 @@ export class EmoteStudio {
 	// ---------------------------------------------------------------------
 
 	private selectKey(key: EmoteKey | null) {
+		const clip = this.clip;
+		// The loop's closing pose is a copy of pose 1: editing goes to pose 1.
+		if (key && clip && key === this.loopCloser(clip)) key = this.keysOf(clip)[0];
 		this.selectedKey = key;
 		if (key) this.setPlayhead(key.t, true);
 		this.renderInspector();
@@ -829,8 +859,11 @@ export class EmoteStudio {
 		const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
 		this.raycaster.setFromCamera(ndc, this.camera);
 		const visible = [...this.handles.values()].filter((m) => m.visible);
-		const hit = this.raycaster.intersectObjects(visible, false)[0];
-		return hit ? (hit.object.userData.kind as HandleKind) : null;
+		const kinds = this.raycaster.intersectObjects(visible, false).map((hit) => hit.object.userData.kind as HandleKind);
+		if (!kinds.length) return null;
+		// Overlapping handles (a hand on the face): the selected part wins, then hands and feet, then the rest.
+		const selected = kinds.find((k) => HANDLES.find((h) => h.kind === k)!.joint === this.selectedJoint);
+		return selected ?? [...kinds].sort((a, b) => HANDLE_PRIORITY.indexOf(a) - HANDLE_PRIORITY.indexOf(b))[0];
 	}
 
 	private rayPoint(e: PointerEvent, plane: THREE.Plane): THREE.Vector3 | null {
@@ -851,6 +884,7 @@ export class EmoteStudio {
 		const point = this.handlePoint(kind);
 		const normal = this.camera.getWorldDirection(new THREE.Vector3());
 		this.dragging = { kind, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, point), startY: point.y, startLift: this.selectedKey.lift ?? 0 };
+		this.plantRef = kind === "body" ? { R: this.handlePoint("footR"), L: this.handlePoint("footL") } : null;
 		if (this.controls) this.controls.enabled = false;
 		this.renderer?.domElement.setPointerCapture(e.pointerId);
 		this.pushUndo();
@@ -874,6 +908,7 @@ export class EmoteStudio {
 	private onViewUp(e: PointerEvent) {
 		if (!this.dragging) return;
 		this.dragging = null;
+		this.plantRef = null;
 		if (this.controls) this.controls.enabled = true;
 		this.renderer?.domElement.releasePointerCapture?.(e.pointerId);
 		this.commit();
@@ -911,7 +946,17 @@ export class EmoteStudio {
 			const lift = THREE.MathUtils.clamp(this.dragging.startLift + (world.y - this.dragging.startY), EMOTE_CONFIG_LIMITS.minLift, EMOTE_CONFIG_LIMITS.maxLift);
 			if (Math.abs(lift) > 1e-4) key.lift = round(lift, 4);
 			else delete key.lift;
+			this.keepFeet(key);
 		}
+	}
+
+	/** After a height change, bend the legs so the feet stay on the spots saved in `plantRef`. */
+	private keepFeet(key: EmoteKey) {
+		const ref = this.plantRef;
+		if (!this.plantFeet || !ref) return;
+		this.poseSkin();
+		this.poseFromHandle(key, "footR", ref.R);
+		this.poseFromHandle(key, "footL", ref.L);
 	}
 
 	// ---------------------------------------------------------------------
@@ -932,6 +977,10 @@ export class EmoteStudio {
 		const index = target.dataset.keyIndex;
 		if (index !== undefined) {
 			const key = this.keysOf(clip)[Number(index)];
+			if (key && key === this.loopCloser(clip)) {
+				this.selectKey(key);
+				return;
+			}
 			if (key) {
 				this.pushUndo();
 				this.keyDrag = { key, pointerId: e.pointerId };
@@ -1068,12 +1117,18 @@ export class EmoteStudio {
 			textField("Icono", clip.icon, EMOTE_CONFIG_LIMITS.maxIcon, (v) => { this.editClip((c) => (c.icon = v || "✨")); this.renderSide(); }),
 			rangeField("Duración", clip.duration, EMOTE_CONFIG_LIMITS.minDuration, EMOTE_CONFIG_LIMITS.maxDuration, 0.05, (v) => `${v.toFixed(2)} s`, (v) =>
 				this.editClip((c) => {
+					// A pose sitting at the end (the usual "back to rest", or the loop closer) follows the end.
+					const atEnd = c.keys.filter((k) => k.t >= c.duration - 0.005);
 					c.duration = v;
 					for (const k of c.keys) k.t = Math.min(k.t, v);
+					for (const k of atEnd) k.t = v;
 				}),
 			),
 			rangeField("Velocidad", clip.speed ?? 1, 0.25, 3, 0.05, (v) => `×${v.toFixed(2)}`, (v) => this.editClip((c) => (v === 1 ? delete c.speed : (c.speed = v)))),
-			checkField("En bucle", clip.loop, (v) => this.editClip((c) => (c.loop = v), true)),
+			checkField("En bucle", clip.loop, (v) => {
+				this.editClip((c) => (c.loop = v), true);
+				if (v) this.setStatus("En bucle: el final vuelve solo a la pose 1");
+			}),
 			selectField("Estilo", EMOTE_STYLES.map((s) => [s.id, s.label]), clip.style, (v) => this.editClip((c) => (c.style = v as EmoteStyle), true)),
 		);
 		const params = resolveStyleParams(clip.styleParams);
@@ -1149,9 +1204,24 @@ export class EmoteStudio {
 		container.replaceChildren();
 		if (joint === "body") {
 			container.append(
-				rangeField("Altura", key.lift ?? 0, EMOTE_CONFIG_LIMITS.minLift, EMOTE_CONFIG_LIMITS.maxLift, 0.01, (v) => v.toFixed(2), (v) =>
-					this.editKey((k) => (Math.abs(v) < 1e-4 ? delete k.lift : (k.lift = round(v, 4)))),
-				),
+				rangeField("Altura", key.lift ?? 0, EMOTE_CONFIG_LIMITS.minLift, EMOTE_CONFIG_LIMITS.maxLift, 0.01, (v) => v.toFixed(2), (v) => {
+					// The feet are measured once per slider gesture, before the first change.
+					if (this.plantFeet && !this.plantRef) {
+						this.poseSkin();
+						this.plantRef = { R: this.handlePoint("footR"), L: this.handlePoint("footL") };
+						const clear = () => (this.plantRef = null);
+						window.addEventListener("pointerup", clear, { once: true, capture: true });
+						window.addEventListener("keyup", clear, { once: true, capture: true });
+					}
+					this.editKey((k) => {
+						if (Math.abs(v) < 1e-4) delete k.lift;
+						else k.lift = round(v, 4);
+						this.keepFeet(k);
+					});
+				}),
+				checkField("Pies fijos", this.plantFeet, (v) => {
+					this.plantFeet = v;
+				}),
 			);
 			return;
 		}

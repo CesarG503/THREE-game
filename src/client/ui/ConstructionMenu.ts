@@ -592,6 +592,18 @@ export class ConstructionMenu {
         header.appendChild(this.tabLogic);
         header.appendChild(this.tabGameConfig);
         header.appendChild(this.tabPlayerConfig);
+
+        // Emote studio in plain sight: opens the full-screen editor for this map's emotes and dances.
+        const tabEmotes = document.createElement("div");
+        tabEmotes.textContent = "Emotes ✨";
+        tabEmotes.title = "Crea bailes y emotes para este mapa";
+        tabEmotes.style.cursor = "pointer";
+        tabEmotes.style.color = "#888";
+        tabEmotes.style.whiteSpace = "nowrap";
+        tabEmotes.onclick = () => {
+            import("./emotes/EmoteStudio").then(({ openEmoteStudio }) => openEmoteStudio(this.game));
+        };
+        header.appendChild(tabEmotes);
         header.appendChild(this.tabSettings);
         header.appendChild(this.tabSaveLoad);
         this.container.appendChild(header);

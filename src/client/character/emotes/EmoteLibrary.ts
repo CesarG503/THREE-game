@@ -13,6 +13,11 @@ function limbRot(x: number, z: number, twist: number): EmoteRot {
 
 const FLEX_R = limbRot(0, -1.45, -Math.PI / 2);
 const FLEX_L = limbRot(0, 1.45, Math.PI / 2);
+/** Fist on the hip: arm out and down, twisted so the elbow folds in toward the waist. */
+const HIP_R = limbRot(0, -0.75, Math.PI / 2);
+const HIP_L = limbRot(0, 0.75, -Math.PI / 2);
+/** Crouch with the feet kept under the hips: thighs forward by θ, knees 2θ, hips down (a+b)(1-cos θ). */
+const CROUCH = { legR: { x: -0.6 }, legL: { x: -0.6 } };
 
 /**
  * Built-in emotes (also the templates of the emote studio). Joints use the character's physical sides (see emote.types.ts).
@@ -165,6 +170,37 @@ const BUILTIN_CLIPS: EmoteClip[] = [
 			{ t: 0.7, joints: { armR: FLEX_R, armL: FLEX_L, torso: { x: -0.12 } }, elbowR: 2.2, elbowL: 2.2, lift: 0.03 },
 			{ t: 1.3, joints: { armR: FLEX_R, armL: FLEX_L, torso: { x: -0.08 } }, elbowR: 1.9, elbowL: 1.9 },
 			{ t: 1.8, joints: {} },
+		],
+	},
+	{
+		// Showcase: every joint, jumps, elbows and knees, a different style per segment and tuned style knobs.
+		id: "showcase",
+		name: "Gran final",
+		icon: "🏆",
+		duration: 6.6,
+		loop: false,
+		style: "smooth",
+		styleParams: { overshoot: 1.4, bounces: 4, weight: 1.3, fps: 7 },
+		keys: [
+			{ t: 0, joints: {}, style: "heavy" },
+			// Wind-up: crouch, arms swung back.
+			{ t: 0.55, joints: { ...CROUCH, torso: { x: 0.35 }, head: { x: -0.2 }, armR: { x: 0.9 }, armL: { x: 0.9 } }, elbowR: 0.4, elbowL: 0.4, kneeR: 1.2, kneeL: 1.2, lift: -0.12, style: "cartoon" },
+			// Jump: arms up in a V, knees tucked.
+			{ t: 1.0, joints: { legR: { x: -1.1 }, legL: { x: -0.5 }, torso: { x: -0.2 }, head: { x: -0.35 }, armR: { z: -2.7 }, armL: { z: 2.7 } }, elbowR: 0.2, elbowL: 0.2, kneeR: 2.0, kneeL: 1.3, lift: 0.6, style: "heavy" },
+			// Landing.
+			{ t: 1.5, joints: { ...CROUCH, torso: { x: 0.4 }, head: { x: -0.1 }, armR: { x: -0.5, z: -0.3 }, armL: { x: -0.5, z: 0.3 } }, elbowR: 0.3, elbowL: 0.3, kneeR: 1.2, kneeL: 1.2, lift: -0.13, style: "elastic" },
+			// Hero pose: turned, pointing up, fist on the hip, feet apart.
+			{ t: 2.2, joints: { body: { y: 0.35 }, torso: { x: -0.1 }, head: { x: -0.1, y: -0.3 }, armR: { x: -2.6 }, armL: HIP_L, legR: { z: -0.25 }, legL: { z: 0.25 } }, elbowL: 1.9, lift: -0.02, style: "stopmotion" },
+			// Robot, in stop-motion.
+			{ t: 2.8, joints: { armR: { x: -1.57 }, armL: { x: -1.57 }, torso: { y: 0.4 }, head: { y: -0.5 } }, elbowR: 1.5, elbowL: 0, style: "stopmotion" },
+			{ t: 3.3, joints: { armR: { x: -1.57 }, armL: { x: -1.57 }, torso: { y: -0.4 }, head: { y: 0.5 } }, elbowR: 0, elbowL: 1.5, style: "stopmotion" },
+			{ t: 3.8, joints: { armR: { x: -1.57 }, armL: { x: -1.57 }, head: { x: 0.3 } }, elbowR: 1.5, elbowL: 1.5, style: "elastic" },
+			// Sway with waving arms, the whole body leaning.
+			{ t: 4.4, joints: { body: { z: 0.12 }, torso: { z: -0.25 }, head: { z: 0.25 }, armR: { z: -2.9 }, armL: { z: 0.5 } }, elbowR: 0.5, style: "elastic" },
+			{ t: 5.0, joints: { body: { z: -0.12 }, torso: { z: 0.25 }, head: { z: -0.25 }, armR: { z: -0.5 }, armL: { z: 2.9 } }, elbowL: 0.5, style: "smooth" },
+			// Bow, with weight.
+			{ t: 5.8, joints: { torso: { x: 0.9 }, head: { x: 0.35 }, armR: { x: -0.4 }, armL: { x: 0.5 } }, elbowR: 1.6, style: "heavy" },
+			{ t: 6.6, joints: {} },
 		],
 	},
 ];

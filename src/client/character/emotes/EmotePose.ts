@@ -106,7 +106,8 @@ export function samplePose(clip: EmoteClip, keys: EmoteKey[], usage: EmoteUsage,
 	for (const [joint, axes] of usage.axes) {
 		let seg = base;
 		const lag = (HEAVY_LAG[joint] || 0) * params.weight;
-		if (lag > 0 && (styleOverride || clip.style) === "heavy") {
+		// Follow-through: arms and head trail behind on heavy segments (clip style, wheel override or per-pose style).
+		if (lag > 0 && base.style === "heavy") {
 			const lagT = clip.loop ? t - lag : Math.max(0, t - lag);
 			seg = easedSegment(clip, keys, lagT, styleOverride);
 		}

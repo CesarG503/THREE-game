@@ -29,7 +29,8 @@ import {
 	type MapEmotesConfig,
 } from "../../character/emotes/emoteConfig";
 import { AXES, HIP, aimJoint, jointGroup, limbTip, mirrorKey, samplePose, solveLimb, sortedKeys, writePose, type Axis, type EmoteUsage } from "../../character/emotes/EmotePose";
-import { getMap, listMaps, type PlatformMap } from "../../platform/api";
+import { deleteEmoteFromLibrary, getMap, listEmoteLibrary, listMaps, saveEmoteToLibrary, type LibraryEmote, type PlatformMap } from "../../platform/api";
+import { getStoredAuth } from "../../platform/auth";
 import { savePlatformMapForRoom } from "../../platform/mapRuntime";
 import { ensureViperTheme } from "../viperTheme";
 
@@ -111,8 +112,9 @@ const CSS = `
 
 #emote-studio .es-body { flex: 1; display: flex; min-height: 0; }
 #emote-studio .es-side { width: 286px; flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; background: var(--es-panel); border-right: 1px solid var(--es-line); }
-#emote-studio .es-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 10px; border-bottom: 1px solid var(--es-line); }
-#emote-studio .es-tab { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 2px 6px; border-radius: 10px; background: transparent; border: 1px solid transparent; color: var(--es-muted); font-size: 11px; font-weight: 600; }
+#emote-studio .es-tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; padding: 10px; border-bottom: 1px solid var(--es-line); }
+#emote-studio .es-tab { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; padding: 7px 0 6px; border-radius: 10px; background: transparent; border: 1px solid transparent; color: var(--es-muted); font-size: 10px; letter-spacing: -0.01em; font-weight: 600; }
+#emote-studio .es-tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #emote-studio .es-tab b { font-size: 17px; line-height: 1; font-weight: 400; filter: grayscale(.7); opacity: .8; }
 #emote-studio .es-tab:hover { color: var(--viper-text, #fff); background: #111925; }
 #emote-studio .es-tab.on { color: var(--viper-text, #fff); background: var(--es-accent-soft); border-color: color-mix(in srgb, var(--es-accent) 45%, transparent); }
@@ -317,10 +319,11 @@ const CAMERA_VIEWS: { id: string; label: string; pos: [number, number, number] }
 ];
 const STUDIO_TARGET = new THREE.Vector3(0, 0.95, 0);
 
-type SideTab = "mine" | "wheel" | "templates" | "import";
+type SideTab = "mine" | "wheel" | "library" | "templates" | "import";
 const SIDE_TABS: [SideTab, string, string][] = [
 	["mine", "✨", "Emotes"],
 	["wheel", "🎡", "Rueda"],
+	["library", "💼", "Biblioteca"],
 	["templates", "📚", "Plantillas"],
 	["import", "📥", "Importar"],
 ];
@@ -375,6 +378,10 @@ export class EmoteStudio {
 	private importMaps: PlatformMap[] | null = null;
 	private importState: "idle" | "loading" | "error" = "idle";
 	private importSource: { slug: string; name: string; clips: EmoteClip[] } | null = null;
+	/** Personal library (account-wide), loaded the first time its tab is shown. */
+	private library: LibraryEmote[] | null = null;
+	private libraryState: "idle" | "loading" | "saving" | "error" = "idle";
+	private libraryError = "";
 	private clipId: string | null = null;
 	private selectedKey: EmoteKey | null = null;
 	private selectedJoint: EmoteJoint = "armR";
@@ -428,6 +435,8 @@ export class EmoteStudio {
 			this.importMaps = null;
 			this.importSource = null;
 			this.importState = "idle";
+			this.library = null;
+			this.libraryState = "idle";
 			this.undoStack = [];
 			this.redoStack = [];
 			this.ensureViewport();
@@ -868,6 +877,105 @@ export class EmoteStudio {
 			this.importState = "error";
 		}
 		if (this.isOpen) this.renderSide();
+	}
+
+	// --- Personal library ------------------------------------------------
+
+	private async loadLibrary() {
+		this.libraryState = "loading";
+		try {
+			this.library = await listEmoteLibrary();
+			this.libraryState = "idle";
+		} catch (err: any) {
+			this.libraryState = "error";
+			this.libraryError = err?.message || String(err);
+		}
+		if (this.isOpen && this.sideTab === "library") this.renderSide();
+	}
+
+	/** Copy of the selected emote into the account; the same name updates the stored copy. */
+	private async saveToLibrary() {
+		const clip = this.clip;
+		if (!clip) return;
+		if (!getStoredAuth()) {
+			this.setStatus("Inicia sesión para usar tu biblioteca de emotes");
+			return;
+		}
+		this.closeLoop();
+		this.setStatus(`Guardando "${clip.name}" en tu biblioteca…`);
+		try {
+			const saved = await saveEmoteToLibrary(structuredClone(clip));
+			const rest = (this.library ?? []).filter((item) => item.id !== saved.id);
+			this.library = [saved, ...rest];
+			this.setStatus(saved.updated ? `"${saved.name}" actualizado en tu biblioteca ✓` : `"${saved.name}" guardado en tu biblioteca ✓`);
+		} catch (err: any) {
+			this.setStatus(`No se pudo guardar en la biblioteca: ${err?.message || err}`);
+		}
+		if (this.sideTab === "library") this.renderSide();
+	}
+
+	private bringFromLibrary(items: LibraryEmote[]) {
+		const clips = items.map((item) => normalizeEmoteClip(item.clip)).filter((c): c is EmoteClip => !!c);
+		if (!clips.length) {
+			this.setStatus("Ese emote de la biblioteca no se pudo leer");
+			return;
+		}
+		this.importClips(clips, "tu biblioteca");
+	}
+
+	private async removeFromLibrary(item: LibraryEmote) {
+		if (!window.confirm(`¿Borrar "${item.name}" de tu biblioteca? Los mapas donde ya lo usaste no cambian.`)) return;
+		try {
+			await deleteEmoteFromLibrary(item.id);
+			this.library = (this.library ?? []).filter((i) => i.id !== item.id);
+			this.setStatus(`"${item.name}" borrado de tu biblioteca`);
+		} catch (err: any) {
+			this.setStatus(`No se pudo borrar: ${err?.message || err}`);
+		}
+		this.renderSide();
+	}
+
+	private renderLibrary(): HTMLElement {
+		const box = el("div");
+		box.append(heading("Mi biblioteca", this.library ? `${this.library.length}/100` : ""));
+		const note = el("div", "es-note", "Tus emotes guardados en tu cuenta. Tráelos a cualquier mapa tuyo; cada mapa recibe su propia copia.");
+		note.style.marginBottom = "10px";
+		box.append(note);
+		if (!getStoredAuth()) {
+			box.append(el("div", "es-note", "Inicia sesión para guardar emotes en tu cuenta."));
+			return box;
+		}
+		const clip = this.clip;
+		if (clip) {
+			const keep = button(`💼 Guardar "${clip.name}" aquí`, () => void this.saveToLibrary(), "primary");
+			keep.style.width = "100%";
+			keep.style.marginBottom = "12px";
+			keep.title = "Si ya tienes uno con ese nombre, se actualiza";
+			box.append(keep);
+		}
+		if (this.library === null) {
+			if (this.libraryState === "idle") void this.loadLibrary();
+			box.append(el("div", "es-note", this.libraryState === "error" ? `No se pudo cargar tu biblioteca: ${this.libraryError}` : "Cargando tu biblioteca…"));
+			return box;
+		}
+		if (!this.library.length) {
+			box.append(el("div", "es-note", "Todavía no guardaste ningún emote. Elige uno y pulsa el botón de arriba."));
+			return box;
+		}
+		const list = el("div", "es-list");
+		for (const item of this.library) {
+			const row = el("div", "es-row clickable");
+			row.title = "Traer una copia a este mapa";
+			row.onclick = () => this.bringFromLibrary([item]);
+			const add = el("span", "es-mini", "＋");
+			const del = plain("✕", () => void this.removeFromLibrary(item), "es-mini x");
+			del.title = "Borrar de mi biblioteca";
+			del.addEventListener("click", (e) => e.stopPropagation());
+			row.append(el("span", "es-ico", item.icon), el("span", "es-name", item.name), add, del);
+			list.append(row);
+		}
+		box.append(list);
+		return box;
 	}
 
 	private renderImport(): HTMLElement {
@@ -1431,6 +1539,7 @@ export class EmoteStudio {
 		const content = el("div", "es-side-body");
 		if (this.sideTab === "mine") content.append(this.renderMine());
 		else if (this.sideTab === "wheel") content.append(this.renderWheelTab());
+		else if (this.sideTab === "library") content.append(this.renderLibrary());
 		else if (this.sideTab === "templates") content.append(this.renderTemplates());
 		else content.append(this.renderImport());
 		side.append(tabs, content);
@@ -1624,6 +1733,11 @@ export class EmoteStudio {
 				if (v) this.setStatus("En bucle: el final vuelve solo a la pose 1");
 			}),
 		);
+		const keep = button("💼 Guardar en mi biblioteca", () => void this.saveToLibrary(), "ghost");
+		keep.title = "Guarda una copia en tu cuenta para usarla en cualquiera de tus mapas";
+		keep.style.width = "100%";
+		keep.style.marginTop = "10px";
+		emote.append(keep);
 		box.append(emote);
 
 		// --- Motion style, with its curve, and the knobs of the styles in use

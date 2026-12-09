@@ -4,6 +4,7 @@ import Busboy from "busboy"
 import { AuthError, getUserBySessionToken, loginUser, registerUser, requireUserBySessionToken, type AuthInput } from "../services/AuthService.js"
 import { createAsset, getAsset, getAssetObject, listAssets, type UploadedAssetFile } from "../services/AssetService.js"
 import { createMap, deleteMap, getMap, listMaps, updateMap, type MapWriteInput } from "../services/MapService.js"
+import { deleteEmoteFromLibrary, listEmoteLibrary, saveEmoteToLibrary, type EmoteLibraryWriteInput } from "../services/EmoteLibraryService.js"
 import { createPrefab, deletePrefab, getPrefab, listPrefabs, updatePrefab, type PrefabWriteInput } from "../services/PrefabService.js"
 import {
   createScreenPreset,
@@ -191,6 +192,29 @@ export async function handleHttpRequest(
         sendJson(res, 200, result)
       })
     }
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/emote-library") {
+    return withApiError(res, async () => {
+      const user = await getRequiredRequestUser(req)
+      sendJson(res, 200, { emotes: await listEmoteLibrary(user.id) })
+    })
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/emote-library") {
+    return withJsonBody(req, res, async (body) => {
+      const user = await getRequiredRequestUser(req)
+      sendJson(res, 200, await saveEmoteToLibrary(body as EmoteLibraryWriteInput, user.id))
+    })
+  }
+
+  const emoteLibraryMatch = /^\/api\/emote-library\/([^/]+)$/.exec(url.pathname)
+  if (emoteLibraryMatch && req.method === "DELETE") {
+    const id = decodeURIComponent(emoteLibraryMatch[1] ?? "")
+    return withApiError(res, async () => {
+      const user = await getRequiredRequestUser(req)
+      sendJson(res, 200, await deleteEmoteFromLibrary(id, user.id))
+    })
   }
 
   if (req.method === "GET" && url.pathname === "/api/screen-presets") {

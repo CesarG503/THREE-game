@@ -159,6 +159,33 @@ export function deleteMap(identifier: string) {
 	});
 }
 
+/** A clip stored in the account's personal emote library (normalize `clip` before using it). */
+export interface LibraryEmote {
+	id: string;
+	name: string;
+	icon: string;
+	clip: unknown;
+	updatedAt: string;
+}
+
+export async function listEmoteLibrary() {
+	const payload = await apiFetch<{ emotes: LibraryEmote[] }>("/emote-library");
+	return payload.emotes;
+}
+
+export function saveEmoteToLibrary(clip: unknown) {
+	return apiFetch<LibraryEmote & { updated: boolean }>("/emote-library", {
+		method: "POST",
+		body: JSON.stringify({ clip }),
+	});
+}
+
+export function deleteEmoteFromLibrary(id: string) {
+	return apiFetch<{ ok: boolean }>(`/emote-library/${encodeURIComponent(id)}`, {
+		method: "DELETE",
+	});
+}
+
 export async function listScreenPresets(
 	scope: "public" | "mine" | "all" = "public",
 	kind?: ScreenPresetKind,

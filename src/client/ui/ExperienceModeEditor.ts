@@ -3,6 +3,7 @@ import type {
 	ExperienceModesData,
 	DeathActionButtonType,
 	DeathScreenActionButton,
+	DeathScreenConfig,
 	DeathScreenElement,
 } from "../types/experienceMode.types";
 import {
@@ -49,6 +50,11 @@ import {
 	type RenderedScreenCard,
 	type ScreenSlotDescriptor,
 } from "./screens/ScreenCards";
+import {
+	openMotionQuickEditor,
+	syncMotionLayersFromElements,
+	type MotionQuickEditorHandle,
+} from "./screens/MotionQuickEditor";
 
 const MOTION_DEATH_TEMPLATES: Record<string, unknown> = {
 	"ultima-luz": ultimaLuz,
@@ -87,11 +93,17 @@ export class ExperienceModeEditor {
 	private activeScreenPreviewCloseBtn: HTMLButtonElement | null = null;
 	private thumbnailRegistry: ScreenThumbnailRegistry | null = null;
 	private activeDeathGallery: DeathTemplateGalleryHandle | null = null;
+	private activeDeathQuickEditor: MotionQuickEditorHandle | null = null;
 	private modeMenuCleanup: (() => void) | null = null;
 	private renderGeneration = 0;
 	private appliedDeathTemplateByMode = new Map<string, string>();
 	private renderedSlotCards = new Map<keyof MapScreensConfig, { card: RenderedScreenCard; slot: ScreenSlotDescriptor }>();
 	private modeSelectEl: HTMLSelectElement | null = null;
+	private unsavedSaveBtn: HTMLButtonElement | null = null;
+	private unsavedStatusText: string | null = null;
+	private unsavedStatusTone: "warning" | "busy" | "success" | "error" = "warning";
+	private unsavedClearTimer: ReturnType<typeof setTimeout> | null = null;
+	private isPersistingMap = false;
 
 	constructor(game: any, gameConfigPanel: any) {
 		this.game = game;
@@ -119,20 +131,133 @@ export class ExperienceModeEditor {
 	}
 
 	private sync(markModified = true) {
-		const supportedStyle = new Set(["fontSize", "fontWeight", "fontFamily", "color", "textAlign", "textTransform", "letterSpacing", "lineHeight", "backgroundColor", "borderColor", "borderWidth", "borderRadius", "opacity", "padding", "boxShadow", "textShadow", "rotation", "scaleX", "scaleY", "gradient", "filter", "clipPath"]);
 		for (const mode of this.gameConfig?.experienceModes || []) {
 			const screen = mode.deathScreen;
 			const motion = screen?.motion as MotionComposition | undefined;
 			if (motion?.layers && Array.isArray(screen.elements)) {
-				motion.layers = screen.elements.map((element) => ({ id: element.id, type: element.type, content: element.content, x: element.x, y: element.y, width: element.width, height: element.height, style: Object.fromEntries(Object.entries(element.style || {}).filter(([key]) => supportedStyle.has(key))), action: element.action }));
+				syncMotionLayersFromElements(motion, screen.elements, screen.customCss);
 			}
 		}
 		if (markModified) {
 			this.hasUnsavedChanges = true;
 			this.editRevision += 1;
+			if (this.unsavedClearTimer !== null) {
+				clearTimeout(this.unsavedClearTimer);
+				this.unsavedClearTimer = null;
+			}
+			this.unsavedStatusText = null;
+			this.unsavedStatusTone = "warning";
 		}
+		this.updateUnsavedIndicator();
 		if (this.gameConfigPanel && typeof this.gameConfigPanel.syncConfig === "function") {
 			this.gameConfigPanel.syncConfig();
+		}
+	}
+
+	private async persistActiveMap(): Promise<{ version: number; hasPendingChanges: boolean }> {
+		const revision = this.editRevision;
+		this.sync(false);
+		const activeMap = this.game?.activePlatformMap;
+		if (!activeMap?.id) {
+			throw new Error("No hay un mapa persistido abierto. Abre un mapa desde Biblioteca o usa Construcción > Guardar Mapa (Descargar).");
+		}
+		if (typeof this.game?.saveMap !== "function") {
+			throw new Error("No se pudo preparar el documento del mapa.");
+		}
+		const savedMap = await savePlatformMapForRoom(activeMap.id, this.game.saveMap());
+		const version = savedMap?.currentVersion?.version;
+		if (!savedMap?.currentVersionId || typeof version !== "number") {
+			throw new Error("La plataforma no confirmó una nueva versión del mapa.");
+		}
+		if (this.game?.activePlatformMap?.id !== activeMap.id) {
+			throw new Error("El mapa activo cambió durante el guardado. Vuelve a intentarlo desde el mapa actual.");
+		}
+		this.game.activePlatformMap = savedMap;
+		const hasPendingChanges = this.editRevision !== revision;
+		if (!hasPendingChanges) this.hasUnsavedChanges = false;
+		this.updateUnsavedIndicator();
+		return { version, hasPendingChanges };
+	}
+
+	private updateUnsavedIndicator(): void {
+		const btn = this.unsavedSaveBtn;
+		if (!btn) return; // styled before it joins the DOM too, so a fresh render shows the right state
+
+		if (this.isPersistingMap) {
+			btn.style.display = "inline-flex";
+			btn.disabled = true;
+			btn.textContent = "Guardando…";
+			btn.style.background = StudioTokens.colors.accentMuted;
+			btn.style.borderColor = StudioTokens.colors.accentBorder;
+			btn.style.color = StudioTokens.colors.accent;
+			btn.style.cursor = "wait";
+			return;
+		}
+
+		if (this.unsavedStatusText) {
+			btn.style.display = "inline-flex";
+			btn.disabled = this.unsavedStatusTone === "success";
+			btn.textContent = this.unsavedStatusText;
+			if (this.unsavedStatusTone === "success") {
+				btn.style.background = StudioTokens.colors.successBg;
+				btn.style.borderColor = "rgba(16, 185, 129, 0.45)";
+				btn.style.color = StudioTokens.colors.success;
+				btn.style.cursor = "default";
+			} else {
+				btn.style.background = StudioTokens.colors.dangerBg;
+				btn.style.borderColor = "rgba(244, 63, 94, 0.5)";
+				btn.style.color = StudioTokens.colors.danger;
+				btn.style.cursor = "pointer";
+			}
+			return;
+		}
+
+		if (this.hasUnsavedChanges) {
+			btn.style.display = "inline-flex";
+			btn.disabled = false;
+			btn.textContent = "Cambios sin guardar · Guardar en el mapa";
+			btn.style.background = StudioTokens.colors.warningBg;
+			btn.style.borderColor = "rgba(245, 158, 11, 0.5)";
+			btn.style.color = StudioTokens.colors.warning;
+			btn.style.cursor = "pointer";
+			return;
+		}
+
+		btn.style.display = "none";
+	}
+
+	private async saveUnsavedFromBar(): Promise<void> {
+		if (this.isPersistingMap) return;
+		if (this.unsavedClearTimer !== null) {
+			clearTimeout(this.unsavedClearTimer);
+			this.unsavedClearTimer = null;
+		}
+		this.isPersistingMap = true;
+		this.unsavedStatusText = null;
+		this.updateUnsavedIndicator();
+		try {
+			const res = await this.persistActiveMap();
+			this.isPersistingMap = false;
+			if (!res.hasPendingChanges) {
+				this.unsavedStatusText = `Guardado en el mapa · v${res.version}`;
+				this.unsavedStatusTone = "success";
+				this.updateUnsavedIndicator();
+				this.unsavedClearTimer = setTimeout(() => {
+					this.unsavedClearTimer = null;
+					if (!this.hasUnsavedChanges) {
+						this.unsavedStatusText = null;
+						this.updateUnsavedIndicator();
+					}
+				}, 4000);
+			} else {
+				this.updateUnsavedIndicator();
+			}
+		} catch (err) {
+			this.isPersistingMap = false;
+			const msg = err instanceof Error ? err.message : "No se pudo guardar en el mapa.";
+			this.unsavedStatusText = `Error: ${msg} · Reintentar`;
+			this.unsavedStatusTone = "error";
+			this.updateUnsavedIndicator();
 		}
 	}
 
@@ -144,6 +269,7 @@ export class ExperienceModeEditor {
 		this.thumbnailRegistry = null;
 		this.renderedSlotCards.clear();
 		this.modeSelectEl = null;
+		this.unsavedSaveBtn = null;
 		if (this.activeDeathGallery) {
 			const gallery = this.activeDeathGallery;
 			this.activeDeathGallery = null;
@@ -495,7 +621,28 @@ export class ExperienceModeEditor {
 		menuWrap.append(menuBtn, menuPopup);
 		left.append(label, select, activeBadge, menuWrap);
 
-		// Right side: Segmented control ("Pantallas" | "Reglas de partida")
+		// Right side: Unsaved changes indicator + Segmented control ("Pantallas" | "Reglas de partida")
+		const rightGroup = document.createElement("div");
+		rightGroup.style.cssText = "display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; flex-shrink: 0;";
+
+		const unsavedBtn = document.createElement("button");
+		unsavedBtn.type = "button";
+		unsavedBtn.className = "viper-em-unsaved-btn";
+		unsavedBtn.dataset.action = "save-map";
+		unsavedBtn.setAttribute("role", "status");
+		unsavedBtn.setAttribute("aria-live", "polite");
+		unsavedBtn.style.cssText = `
+			display: none; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 6px;
+			border: 1px solid rgba(245, 158, 11, 0.5); background: ${StudioTokens.colors.warningBg};
+			color: ${StudioTokens.colors.warning}; font-size: 11.5px; font-weight: 700;
+			cursor: pointer; white-space: nowrap; max-width: 340px; overflow: hidden; text-overflow: ellipsis;
+		`;
+		unsavedBtn.onclick = () => {
+			void this.saveUnsavedFromBar();
+		};
+		this.unsavedSaveBtn = unsavedBtn;
+		this.updateUnsavedIndicator();
+
 		const segmented = document.createElement("div");
 		segmented.className = "viper-em-segmented";
 		segmented.setAttribute("role", "tablist");
@@ -532,7 +679,8 @@ export class ExperienceModeEditor {
 			makeSegBtn("rules", "Reglas de partida"),
 		);
 
-		bar.append(left, segmented);
+		rightGroup.append(unsavedBtn, segmented);
+		bar.append(left, rightGroup);
 		return bar;
 	}
 
@@ -677,6 +825,121 @@ export class ExperienceModeEditor {
 		return true;
 	}
 
+	private buildDeathTemplateScreen(templateId: string, baseScreen: DeathScreenConfig): DeathScreenConfig | null {
+		const template = DEATH_TEMPLATE_CATALOG.find((item) => item.id === templateId);
+		if (!template) return null;
+
+		const screen: DeathScreenConfig = structuredClone(baseScreen);
+		const preset = MOTION_DEATH_TEMPLATES[template.id];
+		if (preset) {
+			const checked = validateMotionJson(preset);
+			if (!checked.composition) return null;
+			const motion = structuredClone(checked.composition);
+			screen.accentColor = template.accent;
+			screen.motion = motion;
+			screen.customCss = motion.css || "";
+			screen.version = 2;
+			screen.elements = motion.layers.map((layer) => ({
+				id: layer.id, name: layer.id, type: layer.type, x: layer.x ?? 50, y: layer.y ?? 50,
+				width: layer.width ?? 40, height: layer.height ?? 10, visible: true,
+				content: layer.content || "", action: layer.action, style: layer.style || {},
+				keyframes: motion.timeline.filter((track) => track.target === layer.id).flatMap((track) => [
+					{ time: resolveTrackStart(track, motion.labels), ...Object.fromEntries(Object.entries(track.properties).map(([key, pair]) => [key, pair[0]])) },
+					{ time: resolveTrackStart(track, motion.labels) + track.duration, ...Object.fromEntries(Object.entries(track.properties).map(([key, pair]) => [key, pair[1]])) },
+				]),
+			})) as DeathScreenElement[];
+			const title = screen.elements.find((element) => element.type === "title");
+			if (title) screen.title = title.content || screen.title;
+			const background = StudioBackgroundManager.PRESETS.find((item) => item.id === motion.backgroundPreset);
+			if (background) {
+				screen.backgroundImage = "";
+				screen.background = normalizeDeathScreenBackground({ ...background.config, imageUrl: "" }, screen.backgroundColor);
+			}
+		} else {
+			screen.accentColor = template.accent;
+			screen.motion = undefined;
+			screen.customCss = "";
+			screen.backgroundImage = "";
+			screen.background = normalizeDeathScreenBackground({ type: "color", color: screen.backgroundColor, imageUrl: "", animation: { enabled: false, type: "none" } }, screen.backgroundColor);
+			screen.elements = createDefaultDeathScreenElements(
+				template.id as Parameters<typeof createDefaultDeathScreenElements>[0],
+				screen.accentColor,
+				screen.backgroundColor,
+				"HAS MUERTO",
+				"Reapareciendo...",
+			);
+		}
+		const actions = (screen.elements || []).filter((element) => element.type === "action_button");
+		screen.buttons = actions.map((element) => ({
+			id: element.id,
+			label: element.content || "Aceptar",
+			action: element.action || "respawn",
+			isPrimary: Boolean(element.isPrimary),
+		}));
+		return screen;
+	}
+
+	private openDeathQuickEditor(mode: ExperienceModeProfile, returnFocusTo?: HTMLElement | null): void {
+		const resolveLiveMode = (): ExperienceModeProfile =>
+			(this.gameConfig?.experienceModes || []).find((m: ExperienceModeProfile) => m.id === mode.id) ?? mode;
+
+		this.activeDeathQuickEditor?.close();
+		this.activeDeathQuickEditor = openMotionQuickEditor({
+			mode: resolveLiveMode(),
+			variables: this.getDeathVariables(mode),
+			returnFocusTo,
+			onSaveAndApply: async (updatedDeathScreen) => {
+				const liveMode = resolveLiveMode();
+				const previous = structuredClone(liveMode.deathScreen);
+				const prevUnsaved = this.hasUnsavedChanges;
+				liveMode.deathScreen = structuredClone(updatedDeathScreen);
+				this.sync(true);
+				try {
+					const result = await this.persistActiveMap();
+					if (this.container && this.container.isConnected) {
+						this.render(this.container);
+					}
+					return result;
+				} catch (err) {
+					liveMode.deathScreen = previous;
+					this.hasUnsavedChanges = prevUnsaved;
+					this.sync(false);
+					throw err;
+				}
+			},
+			onOpenAdvancedStudio: () => {
+				this.activeDeathQuickEditor = null;
+				void this.openDeathStudio(resolveLiveMode(), returnFocusTo);
+			},
+			onTestInGame: (draftMode, onDone) => {
+				const ds = this.game?.deathManager?.deathScreen;
+				if (ds) {
+					ds.showPreview(draftMode, this.previewState);
+					ds.onPreviewClosed = onDone;
+				} else {
+					onDone();
+				}
+			},
+			onResolveTemplateDefaults: (current) => {
+				const motionName = (current.motion as Partial<MotionComposition> | undefined)?.name?.trim().toLowerCase();
+				const trackedName = this.appliedDeathTemplateByMode.get(mode.id)?.trim().toLowerCase();
+				const match = DEATH_TEMPLATE_CATALOG.find((item) => {
+					const n = item.name.trim().toLowerCase();
+					return (motionName && n === motionName) || (trackedName && n === trackedName);
+				});
+				return match ? this.buildDeathTemplateScreen(match.id, current) : null;
+			},
+			onClose: () => {
+				this.activeDeathQuickEditor = null;
+				requestAnimationFrame(() => {
+					const btn = this.container?.querySelector<HTMLElement>('.map-screen-slot-death button[data-action="customize"]');
+					if (btn?.isConnected) btn.focus();
+					else if (returnFocusTo?.isConnected) returnFocusTo.focus();
+				});
+			},
+		});
+	}
+
 	private async openDeathStudio(mode: ExperienceModeProfile, returnFocusTo?: HTMLElement | null): Promise<void> {
 		if (this.visualEditor) {
 			this.visualEditor.dispose();
@@ -688,29 +951,7 @@ export class ExperienceModeEditor {
 				mode,
 				initialSavedVersion: this.game?.activePlatformMap?.version ?? null,
 				initiallyModified: this.hasUnsavedChanges,
-				onPersist: async () => {
-					const revision = this.editRevision;
-					this.sync(false);
-					const activeMap = this.game?.activePlatformMap;
-					if (!activeMap?.id) {
-						throw new Error("No hay un mapa persistido abierto. Abre un mapa desde Biblioteca o usa Construcción > Guardar Mapa (Descargar).");
-					}
-					if (typeof this.game?.saveMap !== "function") {
-						throw new Error("No se pudo preparar el documento del mapa.");
-					}
-					const savedMap = await savePlatformMapForRoom(activeMap.id, this.game.saveMap());
-					const version = savedMap?.currentVersion?.version;
-					if (!savedMap?.currentVersionId || typeof version !== "number") {
-						throw new Error("La plataforma no confirmó una nueva versión del mapa.");
-					}
-					if (this.game?.activePlatformMap?.id !== activeMap.id) {
-						throw new Error("El mapa activo cambió durante el guardado. Vuelve a abrir Death Studio desde el mapa actual.");
-					}
-					this.game.activePlatformMap = savedMap;
-					const hasPendingChanges = this.editRevision !== revision;
-					if (!hasPendingChanges) this.hasUnsavedChanges = false;
-					return { version, hasPendingChanges };
-				},
+				onPersist: () => this.persistActiveMap(),
 				onSync: () => {
 					const titleElem = mode.deathScreen.elements?.find((e) => e.type === "title");
 					if (titleElem && titleElem.content) mode.deathScreen.title = titleElem.content;
@@ -815,7 +1056,7 @@ export class ExperienceModeEditor {
 					});
 				},
 				onCustomize: (btn) => {
-					void this.openDeathStudio(mode, btn);
+					this.openDeathQuickEditor(mode, btn);
 				},
 				onPlay: () => {
 					if (this.game?.deathManager?.deathScreen) {

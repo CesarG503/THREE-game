@@ -52,7 +52,7 @@ export function createDeathCubeScene(config?:MotionBackgroundScene,reducedMotion
 		ambient.style.setProperty("--orbit-y",`${-params.orbit*32}px`);
 		ambient.style.setProperty("--orbit-z",`${params.orbit*130}px`);
 		ambient.style.animation=reducedMotion||params.speed===0?"none":"";
-		world.style.transform=`translate3d(${params.positionX}vmin,${params.positionY}vmin,${params.positionZ}px) rotateX(${params.cameraX}deg) rotateY(${params.cameraY}deg) rotateZ(${params.rotation}deg)`;
+		world.style.transform=`translate3d(${params.positionX}cqmin,${params.positionY}cqmin,${params.positionZ}px) rotateX(${params.cameraX}deg) rotateY(${params.cameraY}deg) rotateZ(${params.rotation}deg)`;
 		for(let i=0;i<cubes.length;i++){
 			const cube=cubes[i],t=(i+.5)/cubes.length,angle=i*2.39996;
 			if(legacy){
@@ -69,7 +69,7 @@ export function createDeathCubeScene(config?:MotionBackgroundScene,reducedMotion
 			else if(params.layout==="tunnel"){const r=(5+t*35)*params.spread;targetX=Math.cos(angle)*r;targetY=Math.sin(angle)*r*.65;targetZ=(t-.72)*params.depth;}
 			const blend=params.formation;
 			const x=scatterX+(targetX-scatterX)*blend,y=scatterY+(targetY-scatterY)*blend,z=scatterZ+(targetZ-scatterZ)*blend;
-			cube.style.transform=`translate3d(${x}vmin,${y}vmin,${z}px)`;
+			cube.style.transform=`translate3d(${x}cqmin,${y}cqmin,${z}px)`;
 			cube.style.setProperty("--size",`${params.size*(.65+hash(i+37)*.8)}px`);
 			cube.style.setProperty("--color",params.colors[i%params.colors.length]);
 			cube.style.boxShadow=params.glow>0?`0 0 ${Math.round(params.glow*12)}px ${params.colors[i%params.colors.length]}`:"";

@@ -191,6 +191,9 @@ export class DeathManager {
 		character.endRespawnProtection?.();
 		character.isDead = true;
 		character.currentHealth = 0;
+		// Death owns the body: drop any emote at once and close the emote wheel.
+		character.polygonModelSkin?.emotePlayer?.cancel?.();
+		if (this.game.emoteWheel?.isOpen) this.game.emoteWheel.close();
 		character.emit("healthChanged", { current: 0, max: character.maxHealth });
 
 		// Dismount vehicle if mounted

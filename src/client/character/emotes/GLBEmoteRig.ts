@@ -162,6 +162,7 @@ export class GLBEmoteRig {
 	// ---------------------------------------------------------------------
 
 	private findBones() {
+		this.root.updateMatrixWorld(true);
 		const bones: { node: THREE.Object3D; base: string; side: Side | null; depth: number }[] = [];
 		this.root.traverse((node) => {
 			if (!(node as THREE.Bone).isBone) return;
@@ -173,7 +174,7 @@ export class GLBEmoteRig {
 			bones.filter((b) => b.side === side && test(b.base)).sort((a, b) => a.depth - b.depth)[0]?.node ?? null;
 
 		this.hips = pick((b) => /(hips?|pelvis)$/.test(b));
-		this.spine = pick((b) => /(spine|chest)/.test(b));
+		this.spine = pick((b) => /(spine|chest|abdomen|torso)/.test(b));
 		this.head = pick((b) => /head$/.test(b) && !/(top|end|nub)/.test(b));
 		for (const side of ["R", "L"] as Side[]) {
 			const upperArm = pick((b) => /(upperarm|(^|[^e])arm)$/.test(b) && !/(fore|lower|twist|shoulder|clavicle)/.test(b), side);
@@ -219,13 +220,31 @@ function conjugate(r: THREE.Quaternion, p: THREE.Quaternion): THREE.Quaternion {
 	return p.clone().multiply(r).multiply(p.clone().invert());
 }
 
-/** upper → its first bone child → that one's first bone child (shoulder → elbow → wrist, hip → knee → ankle). */
+/**
+ * upper → its first bone child → that one's first bone child (shoulder → elbow → wrist, hip → knee → ankle).
+ * Rigs whose shin or forearm has no child bone (feet driven by IK targets elsewhere) get an invisible tip
+ * that continues the limb straight, as long as the upper part.
+ */
 function chain(upper: THREE.Object3D | null): LimbBones | null {
 	if (!upper) return null;
 	const firstBone = (node: THREE.Object3D) => node.children.find((c) => (c as THREE.Bone).isBone) ?? null;
 	const lower = firstBone(upper);
-	const end = lower ? firstBone(lower) : null;
-	return lower && end ? { upper, lower, end } : null;
+	if (!lower) return null;
+	const end = firstBone(lower) ?? lower.getObjectByName(VIRTUAL_TIP) ?? virtualTip(upper, lower);
+	return { upper, lower, end };
+}
+
+const VIRTUAL_TIP = "emoteVirtualTip";
+
+function virtualTip(upper: THREE.Object3D, lower: THREE.Object3D): THREE.Object3D {
+	const a = upper.getWorldPosition(new THREE.Vector3());
+	const b = lower.getWorldPosition(new THREE.Vector3());
+	const tip = new THREE.Object3D();
+	tip.name = VIRTUAL_TIP;
+	lower.add(tip);
+	tip.position.copy(lower.worldToLocal(b.clone().multiplyScalar(2).sub(a)));
+	tip.updateMatrixWorld(true);
+	return tip;
 }
 
 /** "mixamorig:LeftForeArm", "UpperArm_L", "J_Bip_R_UpperLeg", "thigh.L" → base name without side, and the side. */

@@ -76,7 +76,8 @@ const CSS = `
 #emote-studio input[type=range] { padding: 0; accent-color: var(--viper-accent, #00d2ff); }
 #emote-studio .es-top { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid #1c2430; background: #0c1017; }
 #emote-studio .es-title { font-family: var(--viper-font-display, inherit); font-weight: 700; letter-spacing: .12em; text-transform: uppercase; font-size: 16px; }
-#emote-studio .es-status { margin-left: auto; color: var(--viper-muted, #9aa4b2); font-size: 12px; }
+#emote-studio .es-status { margin-left: auto; min-width: 0; color: var(--viper-muted, #9aa4b2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#emote-studio .es-top .es-btn { white-space: nowrap; flex-shrink: 0; }
 #emote-studio .es-btn { background: #141b26; border: 1px solid #263040; border-radius: 8px; padding: 6px 10px; }
 #emote-studio .es-btn:hover { border-color: var(--viper-accent, #00d2ff); }
 #emote-studio .es-btn.primary { background: color-mix(in srgb, var(--viper-accent, #00d2ff) 22%, #0c1017); border-color: var(--viper-accent, #00d2ff); }
@@ -945,8 +946,9 @@ export class EmoteStudio {
 		const emote = el("div", "es-card");
 		emote.append(el("h4", "", "Emote"));
 		emote.append(
-			textField("Nombre", clip.name, EMOTE_CONFIG_LIMITS.maxName, (v) => this.editClip((c) => (c.name = v || "Emote"), true)),
-			textField("Icono", clip.icon, EMOTE_CONFIG_LIMITS.maxIcon, (v) => this.editClip((c) => (c.icon = v || "✨"), true)),
+			// Name and icon only show in the side list: re-rendering the inspector here would drop the focus on Tab.
+			textField("Nombre", clip.name, EMOTE_CONFIG_LIMITS.maxName, (v) => { this.editClip((c) => (c.name = v || "Emote")); this.renderSide(); }),
+			textField("Icono", clip.icon, EMOTE_CONFIG_LIMITS.maxIcon, (v) => { this.editClip((c) => (c.icon = v || "✨")); this.renderSide(); }),
 			rangeField("Duración", clip.duration, EMOTE_CONFIG_LIMITS.minDuration, EMOTE_CONFIG_LIMITS.maxDuration, 0.05, (v) => `${v.toFixed(2)} s`, (v) =>
 				this.editClip((c) => {
 					c.duration = v;
@@ -1170,14 +1172,15 @@ export class EmoteStudio {
 
 	private async saveToPlatform() {
 		this.flushSync();
-		const activeMap = this.game?.activePlatformMap;
-		if (!activeMap?.id || typeof this.game?.saveMap !== "function") {
+		// Same map id the construction menu's "Guardar en Plataforma" uses.
+		const mapId = this.game?.roomId || this.game?.activePlatformMap?.id;
+		if (!mapId || typeof this.game?.saveMap !== "function") {
 			this.setStatus("Los emotes ya están en este mapa. Para guardarlos usa Construcción > Guardar mapa.");
 			return;
 		}
 		this.setStatus("Guardando…");
 		try {
-			const saved = await savePlatformMapForRoom(activeMap.id, this.game.saveMap());
+			const saved = await savePlatformMapForRoom(mapId, this.game.saveMap());
 			if (saved) this.game.activePlatformMap = saved;
 			this.unsaved = false;
 			this.setStatus("Guardado en el mapa ✓");
@@ -1192,6 +1195,9 @@ export class EmoteStudio {
 		if (!clip || !skin?.emotePlayer) return;
 		const stored = findEmote(this.game, clip.id) || clip;
 		this.close();
+		// Opened from the construction menu: hide it too, or it covers the character.
+		const menu = this.game?.constructionMenu;
+		if (menu?.isVisible && typeof menu.toggle === "function") menu.toggle();
 		skin.emotePlayer.play(stored);
 	}
 

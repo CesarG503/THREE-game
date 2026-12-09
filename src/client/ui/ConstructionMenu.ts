@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { TerrainPanel } from "./TerrainPanel";
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
 import { shaderProps, isShaderProp, shaderControls } from "../fx/ShaderProps";
 import { DEFAULT_GRASS_SETTINGS, GRASS_CONTROLS } from "../fx/GrassPatch";
@@ -2619,6 +2620,8 @@ export class ConstructionMenu {
         rowFallY.appendChild(this.inputFallY);
         rowMap.appendChild(rowFallY);
 
+        this.terrainPanel = new TerrainPanel(this.game);
+        rowMap.appendChild(this.terrainPanel.element);
         container.appendChild(rowMap);
     }
 
@@ -3607,6 +3610,7 @@ export class ConstructionMenu {
         if (!this.game || !this.game.environmentConfig) return;
         const config = this.game.environmentConfig;
         this.cameraShaderPanel?.refresh(config.cameraLayers);
+        this.terrainPanel?.refresh();
         const timelineContext = this.getTimelineStateContext();
         const selectedState = timelineContext.selected;
         const selectedConfig = selectedState || config;

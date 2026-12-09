@@ -8,6 +8,7 @@ export interface SavedMapData {
 		sequences: unknown[];
 	};
 	environmentConfig: {
+		proceduralTerrain?: import("../terrain/TerrainSettings").TerrainSettings;
 		mapSizeX: number;
 		mapSizeZ: number;
 		invisibleWalls: boolean;

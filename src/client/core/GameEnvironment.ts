@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { ProceduralTerrain } from "../terrain/ProceduralTerrain";
+import { normalizeTerrain } from "../terrain/TerrainSettings";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { normalizeCameraLayers } from "../fx/CameraShaderSettings";
 import { LevelBuilder } from "../environment/LevelBuilder";
@@ -45,7 +47,24 @@ export async function loadLevelFromFile(this: any, url: string, position: any, s
 }
 
 export function updateEnvironmentConfig(this: any, config: any) {
+	const previousTerrainEnabled = !!this.environmentConfig?.proceduralTerrain?.enabled;
 	this.environmentConfig = Object.assign(this.environmentConfig || {}, config);
+	this.environmentConfig.proceduralTerrain = normalizeTerrain(this.environmentConfig.proceduralTerrain);
+	this.proceduralTerrain ??= new ProceduralTerrain(this.sceneManager.scene, this.world);
+	const terrainChanged = this.proceduralTerrain.configure(this.environmentConfig.proceduralTerrain, this.environmentConfig);
+	if (this.character) {
+		this.character.getTerrainHeight = (x: number, z: number) => this.proceduralTerrain.surfaceHeight(x, z);
+		if (terrainChanged && this.character.rigidBody) {
+			const position = this.character.getPosition();
+			const height = this.proceduralTerrain.surfaceHeight(position.x, position.z);
+			if (height !== null && position.y < height + 0.5) {
+				position.y = height + 0.5;
+				this.character.rigidBody.setTranslation(position, true);
+				this.character.rigidBody.setNextKinematicTranslation(position);
+			}
+		}
+	}
+	if (Object.keys(config).length === 1 && Object.hasOwn(config, "proceduralTerrain") && previousTerrainEnabled === this.environmentConfig.proceduralTerrain.enabled) return;
 	if (Object.hasOwn(config, "cameraLayers")) {
 		this.environmentConfig.cameraLayers = normalizeCameraLayers(config.cameraLayers);
 		this.sceneManager?.cameraShaders?.configure(this.environmentConfig.cameraLayers);
@@ -183,7 +202,7 @@ export function updateEnvironmentConfig(this: any, config: any) {
 	const ceilingGroups = this.environmentConfig.ceilingGroups || [];
 	const defaultCeilingGroup = ceilingGroups.find((g: any) => g.id === "default") || { id: "default", name: "Techo 1", color: "#E040FB" };
 
-	if (shapeType === "rect") {
+	if (shapeType === "rect" && !this.environmentConfig.proceduralTerrain.enabled) {
 		const geo = new THREE.BoxGeometry(sx, 1, sz);
 		const mesh = new THREE.Mesh(geo, createGroundMaterial());
 		mesh.receiveShadow = true;
@@ -198,7 +217,7 @@ export function updateEnvironmentConfig(this: any, config: any) {
 
 		const colDesc = RAPIER.ColliderDesc.cuboid(sx / 2, 0.5, sz / 2);
 		this.groundColliders.push(this.world.createCollider(colDesc, this.groundBody));
-	} else if (shapeType === "circle") {
+	} else if (shapeType === "circle" && !this.environmentConfig.proceduralTerrain.enabled) {
 		const radius = sx / 2;
 		const geo = new THREE.CylinderGeometry(radius, radius, 1, 64);
 		const mesh = new THREE.Mesh(geo, createGroundMaterial());
@@ -220,6 +239,7 @@ export function updateEnvironmentConfig(this: any, config: any) {
 		const customGridGroups = this.environmentConfig.customGridGroups || {};
 		const customGridShapes = this.environmentConfig.customGridShapes || {};
 
+		if (!this.environmentConfig.proceduralTerrain.enabled) {
 		// 1. Build Merged Ground Meshes
 		const mergedGroundGeos = MapGeometryBuilder.buildMergedGround(
 			grid,
@@ -300,6 +320,7 @@ export function updateEnvironmentConfig(this: any, config: any) {
 			this.groundColliders.push(this.world.createCollider(colDesc, this.groundBody));
 		});
 
+		}
 		if (this.environmentConfig.ceilingsEnabled) {
 			// 3. Build Merged Ceiling Meshes
 			const customGridCeilingGroups = this.environmentConfig.customGridCeilingGroups || {};

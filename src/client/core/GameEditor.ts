@@ -113,13 +113,14 @@ export function loadMap(this: any, jsonData: any) {
 		this.updateEnvironmentConfig({
 			...jsonData.environmentConfig,
 			cameraLayers: jsonData.environmentConfig?.cameraLayers,
+			proceduralTerrain: jsonData.environmentConfig?.proceduralTerrain,
 			solarVisualTimeline: normalizeSolarVisualTimeline(jsonData.environmentConfig || {})
 		});
 		if (this.constructionMenu && typeof this.constructionMenu.refreshSettings === "function") {
 			this.constructionMenu.refreshSettings();
 		}
 	} else {
-		this.updateEnvironmentConfig({ cameraLayers: [] });
+		this.updateEnvironmentConfig({ cameraLayers: [], proceduralTerrain: null });
 		this.constructionMenu?.refreshSettings?.();
 	}
 

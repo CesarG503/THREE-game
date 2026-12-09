@@ -1,0 +1,83 @@
+export type TerrainMode = 'map' | 'custom' | 'infinite';
+export type TerrainTool = 'raise' | 'lower' | 'flatten' | 'water' | 'dry' | 'snow' | 'grass' | 'rock' | 'natural';
+export interface TerrainStroke {
+  tool: TerrainTool; x: number; z: number; radius: number; strength: number; height: number;
+}
+export interface TerrainSettings {
+  enabled: boolean; mode: TerrainMode; seed: number;
+  width: number; depth: number; centerX: number; centerZ: number;
+  height: number; baseHeight: number; scale: number; octaves: number;
+  persistence: number; lacunarity: number; ridges: number; erosion: number;
+  chunkSize: number; resolution: number; viewDistance: number;
+  waterEnabled: boolean; waterMode: 'sea' | 'painted'; waterLevel: number;
+  waterColor: string; waterOpacity: number; waveSpeed: number;
+  snowEnabled: boolean; snowLine: number; snowBlend: number; snowSlope: number;
+  rockSlope: number; shoreWidth: number;
+  grassColor: string; rockColor: string; sandColor: string; snowColor: string;
+  spawnPlateau: number; spawnHeight: number; collision: boolean;
+  strokes: TerrainStroke[];
+}
+export const DEFAULT_TERRAIN: TerrainSettings = {
+  enabled: false, mode: 'map', seed: 137, width: 100, depth: 100, centerX: 0, centerZ: 0,
+  height: 35, baseHeight: -4, scale: 70, octaves: 5, persistence: 0.5, lacunarity: 2,
+  ridges: 0.35, erosion: 0.3, chunkSize: 64, resolution: 32, viewDistance: 2,
+  waterEnabled: true, waterMode: 'sea', waterLevel: 0, waterColor: '#248ca8', waterOpacity: 0.75, waveSpeed: 1,
+  snowEnabled: true, snowLine: 20, snowBlend: 5, snowSlope: 0.7, rockSlope: 0.65, shoreWidth: 2,
+  grassColor: '#527d3c', rockColor: '#77746d', sandColor: '#b6a479', snowColor: '#edf5ff',
+  spawnPlateau: 8, spawnHeight: 1, collision: true, strokes: [],
+};
+const limits: Partial<Record<keyof TerrainSettings, [number, number]>> = {
+  seed: [0, 2147483647], width: [10, 100000], depth: [10, 100000], centerX: [-1e6, 1e6], centerZ: [-1e6, 1e6],
+  height: [0, 1000], baseHeight: [-2000, 2000], scale: [5, 5000], octaves: [1, 8], persistence: [0.1, 0.9],
+  lacunarity: [1.2, 3], ridges: [0, 1], erosion: [0, 2], chunkSize: [16, 256], resolution: [8, 64], viewDistance: [1, 4],
+  waterLevel: [-2000, 2000], waterOpacity: [0.05, 1], waveSpeed: [0, 5], snowLine: [-2000, 3000], snowBlend: [0.1, 200],
+  snowSlope: [0, 2], rockSlope: [0.05, 3], shoreWidth: [0.1, 100], spawnPlateau: [0, 200], spawnHeight: [-2000, 2000],
+};
+const integerFields = new Set(['seed', 'octaves', 'resolution', 'viewDistance']);
+export function normalizeTerrain(raw: Partial<TerrainSettings> | null = {}): TerrainSettings {
+  const input = raw || {};
+  const result = { ...DEFAULT_TERRAIN, strokes: [] } as TerrainSettings;
+  for (const key of Object.keys(limits) as (keyof TerrainSettings)[]) {
+    const [min, max] = limits[key]!;
+    const value = Number(input[key] ?? DEFAULT_TERRAIN[key]);
+    let n = Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : Number(DEFAULT_TERRAIN[key]);
+    if (integerFields.has(key)) n = Math.round(n);
+    (result as any)[key] = n;
+  }
+  for (const key of ['enabled', 'waterEnabled', 'snowEnabled', 'collision'] as const) result[key] = typeof input[key] === 'boolean' ? input[key] : DEFAULT_TERRAIN[key];
+  for (const key of ['waterColor', 'grassColor', 'rockColor', 'sandColor', 'snowColor'] as const) result[key] = /^#[\da-f]{6}$/i.test(input[key] || '') ? input[key]! : DEFAULT_TERRAIN[key];
+  result.mode = ['map', 'custom', 'infinite'].includes(input.mode!) ? input.mode! : 'map';
+  result.waterMode = input.waterMode === 'painted' ? 'painted' : 'sea';
+  const tools = ['raise', 'lower', 'flatten', 'water', 'dry', 'snow', 'grass', 'rock', 'natural'];
+  result.strokes = Array.isArray(input.strokes) ? input.strokes.filter(s => s && tools.includes(s.tool) && [s.x, s.z, s.radius, s.strength, s.height].every(Number.isFinite)).map(s => ({
+    tool: s.tool, x: Math.max(-1e6, Math.min(1e6, s.x)), z: Math.max(-1e6, Math.min(1e6, s.z)),
+    radius: Math.max(1, Math.min(500, s.radius)), strength: Math.max(0, Math.min(100, s.strength)), height: Math.max(-2000, Math.min(2000, s.height)),
+  })) : [];
+  return result;
+}
+export interface TerrainBounds { minX: number; maxX: number; minZ: number; maxZ: number }
+export function terrainBounds(settings: TerrainSettings, environment: any): TerrainBounds | null {
+  if (settings.mode === 'infinite') return null;
+  let width = settings.width, depth = settings.depth, x = settings.centerX, z = settings.centerZ;
+  if (settings.mode === 'map') {
+    width = Math.max(10, Number(environment.mapSizeX) || 100);
+    depth = environment.shapeType === 'circle' ? width : Math.max(10, Number(environment.mapSizeZ) || 100);
+    x = z = 0;
+    if (environment.shapeType === 'custom' && environment.customGrid?.length) {
+      const size = Number(environment.customCellSize) || 10;
+      const cells = environment.customGrid.map((key: string) => key.split(',').map(Number)).filter((p: number[]) => p.length === 2 && p.every(Number.isFinite));
+      if (cells.length) {
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        for (const [cx, cz] of cells) { minX = Math.min(minX, cx * size - size / 2); maxX = Math.max(maxX, cx * size + size / 2); minZ = Math.min(minZ, cz * size - size / 2); maxZ = Math.max(maxZ, cz * size + size / 2); }
+        return { minX, maxX, minZ, maxZ };
+      }
+    }
+  }
+  return { minX: x - width / 2, maxX: x + width / 2, minZ: z - depth / 2, maxZ: z + depth / 2 };
+}
+export const TERRAIN_PRESETS: Record<string, Partial<TerrainSettings>> = {
+  'Montañas alpinas': { height: 60, scale: 100, ridges: 0.65, erosion: 0.5, baseHeight: -8, snowLine: 28, waterLevel: 0, snowEnabled: true, waterEnabled: true },
+  'Colinas y lagos': { height: 22, scale: 60, ridges: 0.1, erosion: 0.3, baseHeight: -7, snowLine: 30, waterLevel: 0, snowEnabled: false, waterEnabled: true },
+  'Archipiélago': { height: 35, scale: 55, ridges: 0.2, erosion: 0.1, baseHeight: -20, snowLine: 40, waterLevel: 0, snowEnabled: false, waterEnabled: true },
+  'Desierto': { height: 20, scale: 90, ridges: 0.2, erosion: 0.8, baseHeight: 0, snowEnabled: false, waterEnabled: false, grassColor: '#bc9a59', rockColor: '#90734e' },
+};

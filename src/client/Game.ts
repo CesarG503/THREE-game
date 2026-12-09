@@ -1,3 +1,4 @@
+import { ProceduralTerrain } from "./terrain/ProceduralTerrain";
 import { InteractionCoordinator } from "./input/InteractionCoordinator";
 import { FuelZoneSystem } from './fuel/FuelZoneSystem';
 import * as THREE from "three";
@@ -83,6 +84,7 @@ export class Game {
 	fuegoCount: number;
 	farmingZoneCounts: { [groupId: string]: number };
 	environmentConfig: any;
+	proceduralTerrain: ProceduralTerrain;
 	invisibleWallMeshes: any;
 	invisibleWallBodies: any;
 	groundGroup: any;
@@ -945,6 +947,8 @@ export class Game {
 		this.projectiles?.forEach((projectile: any) => projectile.destroy?.());
 		this.itemDropManager?.droppedItems?.forEach((item: any) => item.dispose?.());
 		this.fxBlasterSystem?.Destroy?.();
+		this.proceduralTerrain?.dispose();
+		this.constructionMenu?.terrainPanel?.dispose();
 		this.vehicleSystem?.dispose();
 		this.fuelZoneSystem?.dispose();
 		this.character?.dispose?.();

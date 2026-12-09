@@ -27,6 +27,7 @@ export class CharacterController {
   polygonModelSkin: PolygonModelSkin;
   currentType: string;
   rigidBody: RAPIER.RigidBody | null;
+  getTerrainHeight?: (x: number, z: number) => number | null;
   characterController: RAPIER.KinematicCharacterController | null;
   speed: number;
   jumpForce: number;
@@ -1331,9 +1332,12 @@ export class CharacterController {
     this.emit("healthChanged", { current: this.currentHealth, max: this.maxHealth });
     this.emit("jumpChanged", { current: this.maxMultiJumps, max: this.maxMultiJumps });
 
-    const respawnPos = this.startPosition;
+    const respawnPos = this.startPosition.clone();
+    const terrainHeight = this.getTerrainHeight?.(respawnPos.x, respawnPos.z);
+    if (terrainHeight != null) respawnPos.y = Math.max(respawnPos.y, terrainHeight + 0.5);
 
     this.rigidBody.setTranslation({ x: respawnPos.x, y: respawnPos.y, z: respawnPos.z }, true);
+    this.rigidBody.setNextKinematicTranslation(respawnPos);
     this.rigidBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
 
     // Restore visual model visibility

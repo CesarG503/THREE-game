@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { EmoteClip, EmoteRot } from "./emote.types";
+import type { EmoteClip, EmoteKey, EmoteRot } from "./emote.types";
 
 /** Euler (XYZ) for a limb raised by `z`, twisted about its own length by `twist`, then swung by `x`. */
 function limbRot(x: number, z: number, twist: number): EmoteRot {
@@ -18,6 +18,104 @@ const HIP_R = limbRot(0, -0.75, Math.PI / 2);
 const HIP_L = limbRot(0, 0.75, -Math.PI / 2);
 /** Crouch with the feet kept under the hips: thighs forward by θ, knees 2θ, hips down (a+b)(1-cos θ). */
 const CROUCH = { legR: { x: -0.6 }, legL: { x: -0.6 } };
+
+/** Same pose on the other side: right and left swap, sideways and twist angles flip. `keepArms` leaves the arms as they are (a dance hold). */
+function mirrored(key: EmoteKey, t: number, keepArms = false): EmoteKey {
+	const swap: Record<string, string> = { armR: "armL", armL: "armR", legR: "legL", legL: "legR" };
+	const joints: EmoteKey["joints"] = {};
+	for (const [joint, rot] of Object.entries(key.joints) as [keyof EmoteKey["joints"], EmoteRot][]) {
+		if (keepArms && (joint === "armR" || joint === "armL")) {
+			joints[joint] = { ...rot };
+			continue;
+		}
+		const out: EmoteRot = {};
+		if (rot.x !== undefined) out.x = rot.x;
+		if (rot.y !== undefined) out.y = -rot.y;
+		if (rot.z !== undefined) out.z = -rot.z;
+		joints[(swap[joint] ?? joint) as keyof EmoteKey["joints"]] = out;
+	}
+	const next: EmoteKey = { t, joints, lift: key.lift, style: key.style };
+	if (keepArms) {
+		next.elbowR = key.elbowR;
+		next.elbowL = key.elbowL;
+	} else {
+		if (key.elbowR !== undefined) next.elbowL = key.elbowR;
+		if (key.elbowL !== undefined) next.elbowR = key.elbowL;
+	}
+	if (key.kneeR !== undefined) next.kneeL = key.kneeR;
+	if (key.kneeL !== undefined) next.kneeR = key.kneeL;
+	return next;
+}
+
+/**
+ * Bachata basic (8 counts, about 130 bpm): side, together, side, tap with a hip pop, then the other way.
+ * The feet cannot slide, so the side steps are a weight shift: the stepping leg opens, the hips sway
+ * (whole body leans one way, torso back the other) and the free foot lifts on the tap.
+ * Arms in a closed dance hold: left hand up holding the partner's, right hand low and forward.
+ */
+const BACHATA_BEAT = 0.46;
+const BACHATA_STEP: EmoteKey = {
+	t: 0,
+	joints: { legR: { z: -0.2 }, legL: { z: 0.06 }, body: { z: -0.05 }, torso: { z: 0.08 }, head: { z: -0.04 }, armR: { x: -0.55, z: -0.3 }, armL: { x: -1.05, z: 0.2 } },
+	elbowR: 1.35,
+	elbowL: 1.75,
+	kneeL: 0.3,
+	kneeR: 0.12,
+};
+const BACHATA_TOGETHER: EmoteKey = {
+	t: BACHATA_BEAT,
+	joints: { body: { z: -0.02 }, torso: { z: 0.03 }, armR: { x: -0.5, z: -0.3 }, armL: { x: -1.0, z: 0.2 } },
+	elbowR: 1.35,
+	elbowL: 1.75,
+	kneeR: 0.25,
+	kneeL: 0.25,
+	lift: -0.01,
+};
+const BACHATA_TAP: EmoteKey = {
+	t: BACHATA_BEAT * 3,
+	joints: { legR: { z: -0.1 }, legL: { x: -0.2, z: 0.05 }, body: { z: -0.09 }, torso: { z: 0.14 }, head: { z: -0.08 }, armR: { x: -0.6, z: -0.32 }, armL: { x: -1.1, z: 0.22 } },
+	elbowR: 1.3,
+	elbowL: 1.8,
+	kneeL: 1.0,
+	kneeR: 0.05,
+	lift: 0.02,
+};
+const BACHATA_HALF: EmoteKey[] = [
+	BACHATA_STEP,
+	BACHATA_TOGETHER,
+	// The step that leads into the tap overshoots a little: that is the hip pop.
+	{ ...BACHATA_STEP, t: BACHATA_BEAT * 2, style: "cartoon" },
+	BACHATA_TAP,
+];
+
+/**
+ * Salsa basic "on 1" (about 170 bpm): forward break with the left foot, replace, together, pause;
+ * back break with the right foot, replace, together, pause. Shoulders turn against the steps
+ * and the bent arms swing with them; snappy cartoon timing with a small overshoot.
+ */
+const SALSA_BEAT = 0.35;
+const SALSA_ARMS_A = { armR: { x: -0.45, z: -0.18 }, armL: { x: -0.15, z: 0.22 } };
+const SALSA_ARMS_B = { armR: { x: -0.15, z: -0.22 }, armL: { x: -0.45, z: 0.18 } };
+const SALSA_ARMS_MID = { armR: { x: -0.3, z: -0.2 }, armL: { x: -0.3, z: 0.2 } };
+const SALSA_ELBOWS = { elbowR: 1.55, elbowL: 1.55 };
+const SALSA_KEYS: EmoteKey[] = [
+	// 1: left foot forward, weight onto it.
+	{ t: 0, joints: { legL: { x: -0.5 }, legR: { x: 0.08 }, torso: { y: 0.16 }, body: { z: 0.03 }, head: { y: -0.08 }, ...SALSA_ARMS_A }, ...SALSA_ELBOWS, kneeL: 0.12, kneeR: 0.25, lift: -0.02 },
+	// 2: weight back onto the right foot.
+	{ t: SALSA_BEAT, joints: { legL: { x: -0.28 }, legR: { x: 0.02 }, torso: { y: 0.06 }, body: { z: -0.03 }, ...SALSA_ARMS_MID }, ...SALSA_ELBOWS, kneeL: 0.08, kneeR: 0.2, lift: -0.01 },
+	// 3: left foot back beside the right.
+	{ t: SALSA_BEAT * 2, joints: { torso: { y: -0.04 }, body: { z: 0.02 }, ...SALSA_ARMS_MID }, ...SALSA_ELBOWS, kneeL: 0.22, kneeR: 0.22, lift: -0.012 },
+	// 4: pause.
+	{ t: SALSA_BEAT * 3, joints: { torso: { y: -0.06 }, head: { y: 0.05 }, ...SALSA_ARMS_MID }, ...SALSA_ELBOWS, kneeL: 0.18, kneeR: 0.18, lift: -0.008 },
+	// 5: right foot back, weight onto it.
+	{ t: SALSA_BEAT * 4, joints: { legR: { x: 0.46 }, legL: { x: -0.08 }, torso: { y: -0.16 }, body: { z: -0.03 }, head: { y: 0.08 }, ...SALSA_ARMS_B }, ...SALSA_ELBOWS, kneeR: 0.4, kneeL: 0.25, lift: -0.02 },
+	// 6: weight forward onto the left foot.
+	{ t: SALSA_BEAT * 5, joints: { legR: { x: 0.26 }, legL: { x: -0.02 }, torso: { y: -0.06 }, body: { z: 0.03 }, ...SALSA_ARMS_MID }, ...SALSA_ELBOWS, kneeR: 0.3, kneeL: 0.2, lift: -0.01 },
+	// 7: right foot back beside the left.
+	{ t: SALSA_BEAT * 6, joints: { torso: { y: 0.04 }, body: { z: -0.02 }, ...SALSA_ARMS_MID }, ...SALSA_ELBOWS, kneeL: 0.22, kneeR: 0.22, lift: -0.012 },
+	// 8: pause.
+	{ t: SALSA_BEAT * 7, joints: { torso: { y: 0.06 }, head: { y: -0.05 }, ...SALSA_ARMS_MID }, ...SALSA_ELBOWS, kneeL: 0.18, kneeR: 0.18, lift: -0.008 },
+];
 
 /**
  * Built-in emotes (also the templates of the emote studio). Joints use the character's physical sides (see emote.types.ts).
@@ -173,6 +271,26 @@ const BUILTIN_CLIPS: EmoteClip[] = [
 		],
 	},
 	{
+		id: "bachata",
+		name: "Bachata",
+		icon: "i:heart",
+		duration: BACHATA_BEAT * 8,
+		loop: true,
+		style: "smooth",
+		styleParams: { overshoot: 0.7 },
+		keys: [...BACHATA_HALF, ...BACHATA_HALF.map((key, i) => mirrored(key, BACHATA_BEAT * (4 + i), true))],
+	},
+	{
+		id: "salsa",
+		name: "Salsa",
+		icon: "i:fire",
+		duration: SALSA_BEAT * 8,
+		loop: true,
+		style: "cartoon",
+		styleParams: { overshoot: 0.45 },
+		keys: SALSA_KEYS,
+	},
+	{
 		// Showcase: every joint, jumps, elbows and knees, a different style per segment and tuned style knobs.
 		id: "showcase",
 		name: "Gran final",
@@ -208,7 +326,7 @@ const BUILTIN_CLIPS: EmoteClip[] = [
 export const EMOTE_LIBRARY: EmoteClip[] = BUILTIN_CLIPS.map((clip) => ({ ...clip, builtin: true }));
 
 /** The emotes the wheel shows by default when a map does not configure its own wheel. */
-export const DEFAULT_WHEEL_IDS = ["wave", "clap", "bounce", "robot", "laugh", "point"];
+export const DEFAULT_WHEEL_IDS = ["wave", "clap", "bounce", "robot", "laugh", "point", "bachata", "salsa"];
 
 export function getEmote(id: string | null | undefined): EmoteClip | undefined {
 	if (!id) return undefined;

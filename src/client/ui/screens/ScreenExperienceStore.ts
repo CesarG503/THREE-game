@@ -556,7 +556,19 @@ export class ScreenExperienceStore {
 		if (nextAccent === "" && nextBg === undefined) return;
 		if (nextBg === "" && nextAccent === undefined) return;
 		this.inner.change((screen) => {
-			if (nextAccent) screen.accentColor = nextAccent;
+			if (nextAccent) {
+				// Tracks painted with the accent follow it (e.g. the sweep of "Barrido de transición"),
+				// so the quick colour control changes what the creator sees. Other colours are left alone.
+				const previous = String(screen.accentColor || "").toLowerCase();
+				if (previous && previous !== nextAccent.toLowerCase()) {
+					for (const phase of screen.experience?.phases ?? []) {
+						for (const track of phase.tracks ?? []) {
+							if (typeof track.params?.color === "string" && track.params.color.toLowerCase() === previous) track.params.color = nextAccent;
+						}
+					}
+				}
+				screen.accentColor = nextAccent;
+			}
 			if (nextBg) screen.backgroundColor = nextBg;
 		});
 	}

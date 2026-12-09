@@ -244,6 +244,12 @@ export class InteractionCoordinator {
     const key = event.key.toLowerCase();
     const consume = () => { event.preventDefault(); event.stopImmediatePropagation(); };
     if (this.screenBlocking) { consume(); return; }
+    // The screen editor dialog owns the keyboard: Esc, Tab and Ctrl/Cmd shortcuts reach its own handler,
+    // text fields type normally, and other keys keep their default action but never reach game shortcuts.
+    if (document.querySelector?.('.viper-screen-preset-editor-modal')) {
+      if (key !== 'escape' && key !== 'tab' && !event.ctrlKey && !event.metaKey && !isTextInput(event.target)) event.stopImmediatePropagation();
+      return;
+    }
     if (isTextInput(event.target) || isTextInput(document.activeElement)) {
       if (key === 'escape') { (document.activeElement as HTMLElement)?.blur(); consume(); }
       return;

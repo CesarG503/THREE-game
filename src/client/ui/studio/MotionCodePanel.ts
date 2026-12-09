@@ -72,6 +72,7 @@ export function renderMotionCodePanel(options: MotionCodePanelOptions): HTMLElem
 	details.appendChild(json);
 
 	const status = document.createElement("p");
+	status.setAttribute("role", "status");
 	status.style.cssText = `font-size:${StudioTokens.typography.sizeSm};white-space:pre-wrap;color:${StudioTokens.colors.textSecondary};margin:6px 0;`;
 	details.appendChild(status);
 

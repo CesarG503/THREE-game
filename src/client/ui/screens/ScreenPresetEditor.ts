@@ -67,6 +67,13 @@ export interface ScreenPresetEditorOptions {
 	onSelect?: (presetId: string) => void;
 	/** Called when the editor closes. */
 	onClose?: () => void;
+	/**
+	 * One-step flow for a map slot: after saving, puts the preset in the slot and persists the map.
+	 * Returns a short status for the creator ("Aplicado al mapa · v12"). Throws with a readable message.
+	 */
+	onSaveAndApply?: (presetId: string) => Promise<string>;
+	/** Opening an official template from a slot starts an editable copy, so beginners never duplicate by hand. */
+	copyTemplatesOnOpen?: boolean;
 }
 
 type EditorView = "gallery" | "editor";
@@ -142,6 +149,9 @@ export class ScreenPresetEditor {
 	private unsubscribeStore: (() => void) | null = null;
 	private keyHandler: ((e: KeyboardEvent) => void) | null = null;
 	private disposed = false;
+	private applyStatus: { text: string; tone: "ok" | "error" | "busy" } | null = null;
+	/** Element that had focus before the modal opened; focus goes back to it on close. */
+	private returnFocusEl: HTMLElement | null = null;
 
 	constructor(options: ScreenPresetEditorOptions = {}) {
 		this.options = options;
@@ -222,10 +232,24 @@ export class ScreenPresetEditor {
 			overflow:hidden;display:flex;flex-direction:column;
 		`;
 		overlay.appendChild(shell);
+		const active = document.activeElement;
+		this.returnFocusEl = active instanceof HTMLElement && active !== document.body ? active : null;
 		document.body.appendChild(overlay);
 		this.overlayEl = overlay;
 
 		this.render(shell);
+		requestAnimationFrame(() => {
+			if (this.disposed || !this.overlayEl) return;
+			const first = this.overlayEl.querySelector<HTMLElement>(".screen-editor-save-btn, .screen-editor-duplicate-btn, .screen-editor-gallery-btn");
+			first?.focus();
+		});
+	}
+
+	/** Focusable controls of the modal, in tab order (used to keep Tab inside the dialog). */
+	private focusableInModal(): HTMLElement[] {
+		if (!this.overlayEl) return [];
+		return Array.from(this.overlayEl.querySelectorAll<HTMLElement>("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])"))
+			.filter((el) => !(el as HTMLButtonElement).disabled && el.getAttribute("type") !== "file" && el.offsetParent !== null);
 	}
 
 	/** Mounts the editor inside an arbitrary DOM container. */
@@ -286,11 +310,13 @@ export class ScreenPresetEditor {
 		this.unsubscribeStore = null;
 
 		if (this.keyHandler && typeof window !== "undefined") {
-			window.removeEventListener("keydown", this.keyHandler);
+			window.removeEventListener("keydown", this.keyHandler, true);
 			this.keyHandler = null;
 		}
 
 		this.overlayEl?.remove();
+		if (this.returnFocusEl?.isConnected) this.returnFocusEl.focus();
+		this.returnFocusEl = null;
 		this.overlayEl = null;
 		this.rootEl = null;
 	}
@@ -303,6 +329,9 @@ export class ScreenPresetEditor {
 
 		if (initialId) {
 			await this.loadPresetById(initialId, this.activeView === "editor");
+			if (!this.disposed && this.options.copyTemplatesOnOpen && this.activeView === "editor" && this.store.readOnly) {
+				this.duplicateCurrentAsPreset(true);
+			}
 		} else {
 			// Preview first matching built-in template in the gallery
 			const firstTpl =
@@ -429,11 +458,35 @@ export class ScreenPresetEditor {
 		this.renderAll();
 	}
 
-	private duplicateCurrentAsPreset(): void {
-		this.store.duplicateAsPreset();
+	private duplicateCurrentAsPreset(personal = false): void {
+		this.store.duplicateAsPreset(personal ? `${this.store.name || "Pantalla"} (mi versión)` : undefined);
 		this.selectedGalleryId = null;
 		this.activeView = "editor";
 		this.renderAll();
+	}
+
+	/** Save, then use the saved preset in the map slot that opened the editor. */
+	private async saveAndApply(): Promise<void> {
+		if (this.store.readOnly || this.store.isSaving || !this.options.onSaveAndApply) return;
+		this.applyStatus = { text: "Guardando…", tone: "busy" };
+		this.renderTopbar();
+		if (this.store.dirty || !this.store.presetId) await this.store.save();
+		if (this.disposed) return;
+		const presetId = this.store.presetId;
+		if (this.store.saveState === "error" || !presetId) {
+			this.applyStatus = null;
+			this.renderTopbar();
+			return;
+		}
+		this.applyStatus = { text: "Aplicando al mapa…", tone: "busy" };
+		this.renderTopbar();
+		try {
+			const text = await this.options.onSaveAndApply(presetId);
+			this.applyStatus = { text, tone: "ok" };
+		} catch (err) {
+			this.applyStatus = { text: err instanceof Error ? err.message : "No se pudo aplicar al mapa.", tone: "error" };
+		}
+		if (!this.disposed) this.renderTopbar();
 	}
 
 	// ─── Rendering: Topbar, Error Banner, Body ────────────────────────────
@@ -446,6 +499,19 @@ export class ScreenPresetEditor {
 	}
 
 	private renderTopbar(): void {
+		if (!this.topbarEl) return;
+		// The top bar is rebuilt on every change: keep keyboard focus on the same control.
+		const focused = document.activeElement instanceof HTMLElement && this.topbarEl.contains(document.activeElement)
+			? (document.activeElement.className || document.activeElement.title || "")
+			: "";
+		this.renderTopbarContent();
+		if (focused) {
+			const again = Array.from(this.topbarEl.querySelectorAll<HTMLElement>("button")).find((el) => (el.className || el.title || "") === focused);
+			again?.focus();
+		}
+	}
+
+	private renderTopbarContent(): void {
 		if (!this.topbarEl) return;
 		this.topbarEl.replaceChildren();
 
@@ -468,6 +534,7 @@ export class ScreenPresetEditor {
 		titleWrap.style.cssText = "display:flex;align-items:center;gap:6px;min-width:0;";
 		const titleEl = document.createElement("strong");
 		titleEl.textContent = this.activeView === "gallery" ? "Editor de Pantallas" : (this.store.name || "Pantalla sin nombre");
+		titleEl.title = titleEl.textContent;
 		titleEl.style.cssText = "font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px;";
 		titleWrap.appendChild(titleEl);
 
@@ -494,6 +561,7 @@ export class ScreenPresetEditor {
 			const undoBtn = document.createElement("button");
 			undoBtn.type = "button";
 			undoBtn.title = "Deshacer (Ctrl+Z)";
+			undoBtn.setAttribute("aria-label", "Deshacer");
 			undoBtn.disabled = !this.store.canUndo;
 			undoBtn.innerHTML = renderStudioIcon("undo", 13);
 			undoBtn.style.cssText = this.iconBtnCss(undoBtn.disabled);
@@ -504,6 +572,7 @@ export class ScreenPresetEditor {
 			const redoBtn = document.createElement("button");
 			redoBtn.type = "button";
 			redoBtn.title = "Rehacer (Ctrl+Y)";
+			redoBtn.setAttribute("aria-label", "Rehacer");
 			redoBtn.disabled = !this.store.canRedo;
 			redoBtn.innerHTML = renderStudioIcon("redo", 13);
 			redoBtn.style.cssText = this.iconBtnCss(redoBtn.disabled);
@@ -517,13 +586,15 @@ export class ScreenPresetEditor {
 			const dupBtn = document.createElement("button");
 			dupBtn.type = "button";
 			dupBtn.className = "screen-editor-duplicate-btn";
-			dupBtn.innerHTML = `${renderStudioIcon("copy", 13, "#06090f")} <span>Duplicar como preset</span>`;
+			dupBtn.innerHTML = `${renderStudioIcon("copy", 13, "#06090f")} <span>Personalizar</span>`;
+			dupBtn.title = "Crea tu propia copia editable; la plantilla original no cambia.";
 			dupBtn.style.cssText = `display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:6px;border:none;background:${StudioTokens.colors.accent};color:#06090f;font-size:11.5px;font-weight:800;cursor:pointer;`;
 			dupBtn.onclick = () => this.duplicateCurrentAsPreset();
 			right.appendChild(dupBtn);
 		} else if (this.activeView === "editor") {
 			const statusPill = document.createElement("span");
 			statusPill.className = "screen-editor-save-status";
+			statusPill.setAttribute("role", "status");
 			const st = this.store.saveState;
 			const ver = this.store.savedVersion;
 			if (st === "saving") {
@@ -551,15 +622,39 @@ export class ScreenPresetEditor {
 			saveBtn.type = "button";
 			saveBtn.className = "screen-editor-save-btn";
 			saveBtn.disabled = this.store.isSaving;
-			saveBtn.innerHTML = `${renderStudioIcon("save", 13, "#06090f")} <span>${this.store.presetId ? "Guardar nueva versión" : "Guardar preset"}</span>`;
+			const applies = Boolean(this.options.onSaveAndApply);
+			saveBtn.innerHTML = applies
+				? `${renderStudioIcon("check", 13, "#06090f")} <span>Guardar y aplicar</span>`
+				: `${renderStudioIcon("save", 13, "#06090f")} <span>${this.store.presetId ? "Guardar nueva versión" : "Guardar preset"}</span>`;
+			if (applies) saveBtn.title = "Guarda la pantalla y la usa en este mapa (Ctrl+S)";
 			saveBtn.style.cssText = `display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:6px;border:none;background:${StudioTokens.colors.accent};color:#06090f;font-size:11.5px;font-weight:800;cursor:${saveBtn.disabled ? "wait" : "pointer"};opacity:${saveBtn.disabled ? "0.65" : "1"};`;
 			saveBtn.onclick = () => {
-				void this.store.save();
+				if (applies) void this.saveAndApply();
+				else void this.store.save();
 			};
+			if (applies) {
+				const saveOnly = document.createElement("button");
+				saveOnly.type = "button";
+				saveOnly.className = "screen-editor-save-only-btn";
+				saveOnly.disabled = this.store.isSaving;
+				saveOnly.textContent = "Solo guardar";
+				saveOnly.title = "Guarda una versión sin cambiar lo que usa el mapa";
+				saveOnly.style.cssText = `padding:6px 10px;border-radius:6px;border:1px solid ${StudioTokens.colors.borderStrong};background:transparent;color:${StudioTokens.colors.textSecondary};font-size:11.5px;font-weight:600;cursor:pointer;`;
+				saveOnly.onclick = () => { void this.store.save(); };
+				right.appendChild(saveOnly);
+			}
 			right.appendChild(saveBtn);
+			if (this.applyStatus) {
+				const applyPill = document.createElement("span");
+				applyPill.className = "screen-editor-apply-status";
+				applyPill.setAttribute("role", "status");
+				applyPill.textContent = this.applyStatus.text;
+				applyPill.style.cssText = `font-size:11px;font-weight:600;max-width:260px;color:${this.applyStatus.tone === "error" ? StudioTokens.colors.danger : this.applyStatus.tone === "busy" ? StudioTokens.colors.accent : StudioTokens.colors.success};`;
+				right.appendChild(applyPill);
+			}
 		}
 
-		if (this.options.onSelect && this.store.presetId) {
+		if (this.options.onSelect && this.store.presetId && !this.options.onSaveAndApply) {
 			const useBtn = document.createElement("button");
 			useBtn.type = "button";
 			useBtn.className = "screen-editor-use-btn";
@@ -577,6 +672,7 @@ export class ScreenPresetEditor {
 		const closeBtn = document.createElement("button");
 		closeBtn.type = "button";
 		closeBtn.title = "Cerrar (Esc)";
+		closeBtn.setAttribute("aria-label", "Cerrar editor");
 		closeBtn.innerHTML = renderStudioIcon("x", 15);
 		closeBtn.style.cssText = this.iconBtnCss(false);
 		closeBtn.onclick = () => this.close();
@@ -765,7 +861,8 @@ export class ScreenPresetEditor {
 
 			const dupBtn = document.createElement("button");
 			dupBtn.type = "button";
-			dupBtn.textContent = "Duplicar como preset";
+			dupBtn.textContent = "Personalizar";
+			dupBtn.title = "Crea tu propia copia editable; la plantilla original no cambia.";
 			dupBtn.style.cssText = `padding:4px 9px;border-radius:5px;border:1px solid ${StudioTokens.colors.accentBorder};background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};font-size:10.5px;font-weight:700;cursor:pointer;`;
 			dupBtn.onclick = () => {
 				this.selectTemplateInGallery(tpl, false);
@@ -1359,14 +1456,30 @@ export class ScreenPresetEditor {
 		if (typeof window === "undefined" || this.keyHandler) return;
 		this.keyHandler = (e: KeyboardEvent) => {
 			if (this.disposed) return;
+			if (e.key === "Tab" && this.overlayEl && !this.fullscreenPlayer) {
+				const items = this.focusableInModal();
+				if (items.length) {
+					const first = items[0]!, last = items[items.length - 1]!;
+					const current = document.activeElement as HTMLElement | null;
+					const inside = Boolean(current && this.overlayEl.contains(current));
+					if (!inside || (e.shiftKey && current === first) || (!e.shiftKey && current === last)) {
+						e.preventDefault();
+						(e.shiftKey ? last : first).focus();
+					}
+				}
+				return;
+			}
 			if (e.key === "Escape") {
 				if (this.fullscreenPlayer) {
 					e.preventDefault();
+					e.stopImmediatePropagation();
 					this.stopFullscreenPreview();
 					return;
 				}
 				if (this.overlayEl) {
+					// Handled here: the game must not also open its pause menu.
 					e.preventDefault();
+					e.stopImmediatePropagation();
 					this.close();
 				}
 				return;
@@ -1378,10 +1491,13 @@ export class ScreenPresetEditor {
 				target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable),
 			);
 			const key = e.key.toLowerCase();
+			// Editor shortcuts never reach the map editor underneath (its own Ctrl+Z / Ctrl+S).
+			if (this.overlayEl && (key === "s" || key === "z" || key === "y")) e.stopImmediatePropagation();
 			if (key === "s") {
 				e.preventDefault();
 				if (!this.store.readOnly && this.activeView === "editor") {
-					void this.store.save();
+					if (this.options.onSaveAndApply) void this.saveAndApply();
+					else void this.store.save();
 				}
 			} else if (!inInput && key === "z" && !e.shiftKey) {
 				e.preventDefault();
@@ -1391,7 +1507,8 @@ export class ScreenPresetEditor {
 				if (this.store.redo()) this.renderEditorPanelOnly();
 			}
 		};
-		window.addEventListener("keydown", this.keyHandler);
+		// Capture phase: the dialog sees its keys before the game's global keyboard handlers.
+		window.addEventListener("keydown", this.keyHandler, true);
 	}
 
 	private navBtnCss(active: boolean): string {

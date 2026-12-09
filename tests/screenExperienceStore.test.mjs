@@ -672,3 +672,13 @@ test("setMotionImage adds a logo layer, replaces its asset and removes it again"
 	assert.equal(store.motion.layers.length, before);
 	assert.ok(!store.motion.timeline.some((track) => track.target === "logo"));
 });
+
+test("setPalette accent also repaints tracks drawn with the previous accent, and nothing else", () => {
+	const store = new ScreenExperienceStore(undefined);
+	store.load(createScreenTemplate("template:light_wipe"), { presetId: null, name: "Barrido" });
+	store.setPalette({ accent: "#ff2d6f" });
+	const params = store.experience.phases[0].tracks[0].params;
+	assert.equal(params.color, "#ff2d6f");
+	assert.equal(params.accent, "#8b5cf6", "secondary colour is kept");
+	assert.equal(store.experience.basic.palette.accent, "#ff2d6f");
+});

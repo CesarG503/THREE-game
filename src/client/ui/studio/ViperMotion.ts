@@ -6,6 +6,7 @@ export type MotionTrackPhase = "enter" | "ambient" | "exit";
 
 export const MOTION_LIMITS = { cssBytes: 8192, jsonBytes: 32768, layers: 32, tracks: 64, durationMs: 30000 } as const;
 export const MOTION_TYPES = ["death", "loading", "transition", "victory", "defeat", "spectator", "intro", "countdown"] as const;
+const MOTION_LAYER_TYPES: string[] = ["title", "subtitle", "panel", "divider", "image", "respawn_countdown", "remaining_lives", "killer_info", "stats", "action_button", "text", "shape", "badge", "container", "progress_bar", "killfeed", "effect_overlay"];
 const SAFE_ID = /^[a-z][a-z0-9_-]{0,63}$/;
 const SAFE_SCOPE = /^#[a-z][a-z0-9_-]{0,63}$/;
 const DEFAULT_CSS_SCOPE = "#viper-death-screen";
@@ -152,11 +153,11 @@ export function validateMotionJson(input: unknown, options?: { context?: MotionR
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { errors: ["La composición debe ser un objeto."] };
 	const adapted = adaptLegacyMotionComposition(raw);
 	raw = adapted.composition;
-	if (new TextEncoder().encode(JSON.stringify(raw)).length > MOTION_LIMITS.jsonBytes) errors.push("El JSON supera 32 KiB.");
-	if (raw.schemaVersion !== 1) errors.push("schemaVersion debe ser 1.");
-	if (typeof raw.name !== "string" || !raw.name.trim() || raw.name.length > 80) errors.push("Nombre inválido.");
+	if (new TextEncoder().encode(JSON.stringify(raw)).length > MOTION_LIMITS.jsonBytes) errors.push("El JSON supera 32 KiB: quita capas o CSS que no uses.");
+	if (raw.schemaVersion !== 1) errors.push("schemaVersion: debe ser 1.");
+	if (typeof raw.name !== "string" || !raw.name.trim() || raw.name.length > 80) errors.push("name: escribe un nombre de 1 a 80 caracteres.");
 	const validCompatibleTypes = Array.isArray(raw.compatibleTypes) && raw.compatibleTypes.length > 0 && raw.compatibleTypes.every((type: any) => MOTION_TYPES.includes(type));
-	if (!validCompatibleTypes) errors.push("Tipos compatibles inválidos.");
+	if (!validCompatibleTypes) errors.push(`compatibleTypes: usa una lista con al menos uno de: ${MOTION_TYPES.join(", ")}.`);
 	if (options?.context && (!Array.isArray(raw.compatibleTypes) || !raw.compatibleTypes.includes(options.context))) {
 		errors.push(`La composición no es compatible con ${options.context}.`);
 	}
@@ -171,54 +172,70 @@ export function validateMotionJson(input: unknown, options?: { context?: MotionR
 	const hasNonDeathRuntime = playbackContext
 		? playbackContext !== "death"
 		: declaredContexts.length > 0 && !declaredContexts.includes("death");
-	if (!Number.isFinite(raw.durationMs) || raw.durationMs < 0 || raw.durationMs > MOTION_LIMITS.durationMs) errors.push("Duración fuera del límite.");
-	if (raw.backgroundPreset !== undefined && !["bg_3d_vignette", "bg_proc_competitivo", "bg_voxel_cubes"].includes(raw.backgroundPreset)) errors.push("Fondo no permitido.");
+	if (!Number.isFinite(raw.durationMs) || raw.durationMs < 0 || raw.durationMs > MOTION_LIMITS.durationMs) errors.push(`durationMs: usa un número entre 0 y ${MOTION_LIMITS.durationMs} (milisegundos).`);
+	if (raw.backgroundPreset !== undefined && !["bg_3d_vignette", "bg_proc_competitivo", "bg_voxel_cubes"].includes(raw.backgroundPreset)) errors.push("backgroundPreset: usa bg_3d_vignette, bg_proc_competitivo o bg_voxel_cubes.");
 	if (raw.backgroundScene !== undefined) {
 		const scene = raw.backgroundScene;
-		if (!scene || typeof scene !== "object" || Array.isArray(scene) || !["orbital","tunnel","scatter"].includes(scene.layout) || !Array.isArray(scene.colors) || scene.colors.length < 1 || scene.colors.length > 6 || scene.colors.some((color: unknown) => typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color)) || Object.entries(BACKGROUND_RANGES).some(([key,[min,max]]) => (scene[key] === undefined && (key === "positionZ" || key === "formation")) ? false : !Number.isFinite(scene[key]) || scene[key] < min || scene[key] > max) || !Number.isInteger(scene.count)) errors.push("Escena de fondo inválida.");
-		if (raw.backgroundPreset !== "bg_voxel_cubes") errors.push("La escena requiere el fondo bg_voxel_cubes.");
+		if (!scene || typeof scene !== "object" || Array.isArray(scene) || !["orbital","tunnel","scatter"].includes(scene.layout) || !Array.isArray(scene.colors) || scene.colors.length < 1 || scene.colors.length > 6 || scene.colors.some((color: unknown) => typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color)) || Object.entries(BACKGROUND_RANGES).some(([key,[min,max]]) => (scene[key] === undefined && (key === "positionZ" || key === "formation")) ? false : !Number.isFinite(scene[key]) || scene[key] < min || scene[key] > max) || !Number.isInteger(scene.count)) errors.push("backgroundScene: revisa layout (orbital, tunnel o scatter), colors (1 a 6 colores #rrggbb) y que cada valor esté en su rango.");
+		if (raw.backgroundPreset !== "bg_voxel_cubes") errors.push("backgroundScene: requiere \"backgroundPreset\": \"bg_voxel_cubes\".");
 	}
 	if (raw.backgroundTimeline !== undefined) {
 		if (!raw.backgroundScene || !Array.isArray(raw.backgroundTimeline) || raw.backgroundTimeline.length > 16 || raw.backgroundTimeline.some((track: any) => {
 			const range = BACKGROUND_RANGES[track?.property as MotionBackgroundProperty];
 			return !range || track.property === "count" || !Number.isFinite(track.at) || track.at < 0 || !Number.isFinite(track.duration) || track.duration < 0 || track.at + track.duration > raw.durationMs || !Number.isFinite(track.from) || !Number.isFinite(track.to) || track.from < range[0] || track.from > range[1] || track.to < range[0] || track.to > range[1] || (track.ease !== undefined && !SAFE_EASE.has(track.ease));
-		})) errors.push("Pistas del fondo inválidas.");
+		})) errors.push("backgroundTimeline: hasta 16 pistas; cada una con una propiedad del fondo (no count), from/to dentro de su rango y que termine antes de durationMs.");
 	}
-	if (!Array.isArray(raw.layers) || raw.layers.length > MOTION_LIMITS.layers) errors.push("Capas fuera del límite.");
+	// Every message says where (property path), why, and how to fix it.
+	if (!Array.isArray(raw.layers) || raw.layers.length > MOTION_LIMITS.layers) errors.push(`layers: usa una lista de hasta ${MOTION_LIMITS.layers} capas.`);
 	const ids = new Set<string>();
-	for (const layer of Array.isArray(raw.layers) ? raw.layers : []) {
-		if (!SAFE_ID.test(layer?.id) || ids.has(layer.id)) errors.push("ID de capa inválido o repetido.");
+	(Array.isArray(raw.layers) ? raw.layers : []).forEach((layer: any, index: number) => {
+		const at = SAFE_ID.test(layer?.id) ? `layers.${layer.id}` : `layers[${index}]`;
+		if (!SAFE_ID.test(layer?.id)) errors.push(`layers[${index}].id: usa minúsculas, números, - o _, empezando por una letra.`);
+		else if (ids.has(layer.id)) errors.push(`layers[${index}].id: "${layer.id}" está repetido; cada capa necesita un id distinto.`);
 		else ids.add(layer.id);
-		if (!["title", "subtitle", "panel", "divider", "image", "respawn_countdown", "remaining_lives", "killer_info", "stats", "action_button", "text", "shape", "badge", "container", "progress_bar", "killfeed", "effect_overlay"].includes(layer?.type)) errors.push(`Tipo de capa no permitido: ${layer?.type}`);
+		if (!MOTION_LAYER_TYPES.includes(layer?.type)) errors.push(`${at}.type: "${String(layer?.type).slice(0, 40)}" no existe. Tipos: ${MOTION_LAYER_TYPES.join(", ")}.`);
 		if (hasNonDeathRuntime && (DEATH_ONLY_LAYER_TYPES.has(layer?.type) || layer?.action !== undefined)) {
-			errors.push(`La capa ${layer?.id} solo funciona en pantallas de muerte.`);
+			errors.push(`${at}: La capa ${layer?.id} solo funciona en pantallas de muerte. Quítala o añade "death" a compatibleTypes.`);
 		}
-		if (layer?.content !== undefined && (typeof layer.content !== "string" || layer.content.length > 500)) errors.push("Contenido de capa inválido.");
-		if (layer?.assetId !== undefined && (layer.type !== "image" || typeof layer.assetId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$/.test(layer.assetId))) errors.push(`layers.${layer?.id}.assetId: usa el identificador de una imagen de la biblioteca.`);
-		if (layer?.alt !== undefined && (typeof layer.alt !== "string" || layer.alt.length > 500)) errors.push(`layers.${layer?.id}.alt: texto alternativo de hasta 500 caracteres.`);
-		if (layer?.fit !== undefined && !["contain", "cover"].includes(layer.fit)) errors.push(`layers.${layer?.id}.fit: usa contain o cover.`);
+		if (layer?.content !== undefined && (typeof layer.content !== "string" || layer.content.length > 500)) errors.push(`${at}.content: texto de hasta 500 caracteres.`);
+		if (layer?.assetId !== undefined && (layer.type !== "image" || typeof layer.assetId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$/.test(layer.assetId))) errors.push(`${at}.assetId: usa el identificador de una imagen de la biblioteca.`);
+		if (layer?.alt !== undefined && (typeof layer.alt !== "string" || layer.alt.length > 500)) errors.push(`${at}.alt: texto alternativo de hasta 500 caracteres.`);
+		if (layer?.fit !== undefined && !["contain", "cover"].includes(layer.fit)) errors.push(`${at}.fit: usa contain o cover.`);
 		if (variableContexts.length && typeof layer?.content === "string") {
 			for (const match of layer.content.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) {
 				const token = match[1];
 				if (!token) continue;
 				if (!variableContexts.some((ctx) => MOTION_CONTEXT_VARIABLES[ctx].has(token))) {
-					errors.push(`Variable {${token}} no disponible en ${variableContexts.join(", ")}.`);
+					const available = [...new Set(variableContexts.flatMap((ctx) => [...MOTION_CONTEXT_VARIABLES[ctx]]))].map((name) => `{${name}}`).join(", ");
+					errors.push(`${at}.content: Variable {${token}} no disponible en ${variableContexts.join(", ")}. Disponibles: ${available || "ninguna"}.`);
 				}
 			}
 		}
-		for (const key of ["x", "y", "width", "height"]) if (layer?.[key] !== undefined && (!Number.isFinite(layer[key]) || layer[key] < 0 || layer[key] > 100)) errors.push(`Posición inválida: ${key}`);
-		if (layer?.action !== undefined && !["respawn", "spectate", "restart", "lobby"].includes(layer.action)) errors.push("Acción no permitida.");
-		if (layer?.style !== undefined && (!layer.style || typeof layer.style !== "object" || Array.isArray(layer.style) || Object.entries(layer.style).some(([key, value]) => !/^(?:fontSize|fontWeight|fontFamily|color|textAlign|textTransform|letterSpacing|lineHeight|backgroundColor|borderColor|borderWidth|borderRadius|opacity|padding|boxShadow|textShadow|rotation|scaleX|scaleY|gradient|filter|clipPath)$/.test(key) || (typeof value !== "string" && typeof value !== "number") || String(value).length > 200 || FORBIDDEN_VALUE.test(String(value))))) errors.push("Estilo de capa no permitido.");
-	}
-	if (!Array.isArray(raw.timeline) || raw.timeline.length > MOTION_LIMITS.tracks) errors.push("Pistas fuera del límite.");
-	for (const track of Array.isArray(raw.timeline) ? raw.timeline : []) {
-		if (!ids.has(track?.target)) errors.push(`Destino desconocido: ${track?.target}`);
-		if (track?.phase !== undefined && (typeof track.phase !== "string" || !MOTION_TRACK_PHASES.has(track.phase))) errors.push("Fase de pista no permitida.");
-		if (track?.alternate !== undefined && typeof track.alternate !== "boolean") errors.push("alternate debe ser booleano.");
-		if (!Number.isFinite(track?.at) || track.at < 0 || !Number.isFinite(track?.duration) || track.duration < 0 || track.at + track.duration > raw.durationMs) errors.push("Tiempo de pista inválido.");
-		if (!track?.properties || typeof track.properties !== "object" || Array.isArray(track.properties) || !Object.keys(track.properties).length || Object.entries(track.properties).some(([key, value]) => !SAFE_MOTION_PROPERTY.has(key) || !Array.isArray(value) || value.length !== 2 || value.some((v) => !validMotionValue(key, v)))) errors.push("Propiedades de animación inválidas.");
-		if (track?.ease !== undefined && !SAFE_EASE.has(track.ease)) errors.push("Easing no permitido.");
-	}
+		for (const key of ["x", "y", "width", "height"]) if (layer?.[key] !== undefined && (!Number.isFinite(layer[key]) || layer[key] < 0 || layer[key] > 100)) errors.push(`${at}.${key}: usa un porcentaje entre 0 y 100.`);
+		if (layer?.action !== undefined && !["respawn", "spectate", "restart", "lobby"].includes(layer.action)) errors.push(`${at}.action: usa respawn, spectate, restart o lobby.`);
+		if (layer?.style !== undefined) {
+			if (!layer.style || typeof layer.style !== "object" || Array.isArray(layer.style)) errors.push(`${at}.style: usa un objeto { "color": "#fff", … }.`);
+			else for (const [key, value] of Object.entries(layer.style)) {
+				if (!/^(?:fontSize|fontWeight|fontFamily|color|textAlign|textTransform|letterSpacing|lineHeight|backgroundColor|borderColor|borderWidth|borderRadius|opacity|padding|boxShadow|textShadow|rotation|scaleX|scaleY|gradient|filter|clipPath)$/.test(key)) errors.push(`${at}.style.${key}: propiedad de estilo no admitida; usa el CSS de la composición para otras.`);
+				else if ((typeof value !== "string" && typeof value !== "number") || String(value).length > 200 || FORBIDDEN_VALUE.test(String(value))) errors.push(`${at}.style.${key}: usa un texto o número de hasta 200 caracteres, sin url() ni expresiones.`);
+			}
+		}
+	});
+	if (!Array.isArray(raw.timeline) || raw.timeline.length > MOTION_LIMITS.tracks) errors.push(`timeline: usa una lista de hasta ${MOTION_LIMITS.tracks} pistas.`);
+	(Array.isArray(raw.timeline) ? raw.timeline : []).forEach((track: any, index: number) => {
+		const at = `timeline[${index}]`;
+		if (!ids.has(track?.target)) errors.push(`${at}.target: "${String(track?.target).slice(0, 64)}" no es el id de ninguna capa.`);
+		if (track?.phase !== undefined && (typeof track.phase !== "string" || !MOTION_TRACK_PHASES.has(track.phase))) errors.push(`${at}.phase: usa enter, ambient o exit.`);
+		if (track?.alternate !== undefined && typeof track.alternate !== "boolean") errors.push(`${at}.alternate: usa true o false.`);
+		if (!Number.isFinite(track?.at) || track.at < 0 || !Number.isFinite(track?.duration) || track.duration < 0) errors.push(`${at}: at y duration son milisegundos iguales o mayores que 0.`);
+		else if (track.at + track.duration > raw.durationMs) errors.push(`${at}: termina en ${track.at + track.duration} ms, después de durationMs (${raw.durationMs}). Acorta la pista o alarga la composición.`);
+		if (!track?.properties || typeof track.properties !== "object" || Array.isArray(track.properties) || !Object.keys(track.properties).length) errors.push(`${at}.properties: usa un objeto como { "opacity": [0, 1] }.`);
+		else for (const [key, value] of Object.entries(track.properties)) {
+			if (!SAFE_MOTION_PROPERTY.has(key)) errors.push(`${at}.properties.${key}: no se puede animar. Propiedades: ${[...SAFE_MOTION_PROPERTY].join(", ")}.`);
+			else if (!Array.isArray(value) || value.length !== 2 || value.some((v) => !validMotionValue(key, v))) errors.push(`${at}.properties.${key}: usa [desde, hasta] con valores válidos para ${key}.`);
+		}
+		if (track?.ease !== undefined && !SAFE_EASE.has(track.ease)) errors.push(`${at}.ease: "${String(track.ease).slice(0, 40)}" no existe. Ejemplos: linear, outCubic, inOutSine, outExpo.`);
+	});
 	if (raw.css !== undefined) errors.push(...(typeof raw.css === "string" ? validateMotionCss(raw.css).errors : ["CSS inválido."]));
 	return errors.length ? { errors, notes: adapted.notes } : { composition: raw as MotionComposition, errors: [], notes: adapted.notes };
 }

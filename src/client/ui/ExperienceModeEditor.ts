@@ -1493,6 +1493,24 @@ export class ExperienceModeEditor {
 		this.sync();
 	}
 
+	/** "Guardar y aplicar": the slot now uses the preset, and the map is saved as a new version. */
+	private async applyScreenToSlotAndSave(key: keyof MapScreensConfig, presetId: string): Promise<string> {
+		this.setMapScreenSlot(key, presetId);
+		this.refreshAllScreenSelects();
+		const activeMap = this.game?.activePlatformMap;
+		if (!activeMap?.id || typeof this.game?.saveMap !== "function") {
+			return "Aplicado. Guarda el mapa para conservarlo.";
+		}
+		const revision = this.editRevision;
+		this.sync(false);
+		const savedMap = await savePlatformMapForRoom(activeMap.id, this.game.saveMap());
+		const version = savedMap?.currentVersion?.version;
+		if (!savedMap?.currentVersionId || typeof version !== "number") throw new Error("La plataforma no confirmó la nueva versión del mapa.");
+		if (this.game?.activePlatformMap?.id === activeMap.id) this.game.activePlatformMap = savedMap;
+		if (this.editRevision === revision) this.hasUnsavedChanges = false;
+		return `Aplicado al mapa · v${version}`;
+	}
+
 	private populateScreenSelect(select: HTMLSelectElement, kind: ScreenPresetKind, currentValue: string): void {
 		select.replaceChildren();
 
@@ -1594,8 +1612,14 @@ export class ExperienceModeEditor {
 						this.refreshAllScreenSelects();
 					}
 				},
+				copyTemplatesOnOpen: Boolean(slotKey),
+				onSaveAndApply: slotKey ? (presetId) => this.applyScreenToSlotAndSave(slotKey, presetId) : undefined,
 				onClose: () => {
 					this.activeScreenEditor = null;
+					// The panel may have been rebuilt while editing: return focus to this slot's "Editar".
+					if (slotKey && !(document.activeElement instanceof HTMLElement && document.activeElement !== document.body)) {
+						document.querySelector<HTMLElement>(`.map-screen-slot-${slotKey} button`)?.focus();
+					}
 				},
 			});
 		} catch (err) {

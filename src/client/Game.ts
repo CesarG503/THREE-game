@@ -1213,6 +1213,10 @@ export class Game {
 			setRouteLoadingStage("Construyendo mapa…");
 			this.loadMap(data, loadingPlayer ? (progress: number | null, stage?: string) => loadingPlayer?.setProgress({ progress, stage }) : undefined);
 			this.constructionMenu?.refreshLogicList?.();
+			// Keep the cover until the world has painted as it will be played: the skybox atlas loads
+			// asynchronously and the camera takes a few frames to reach the player. Read-only, bounded wait.
+			await this.waitForWorldSettled(1500);
+			if (this.isDisposed) return;
 			if (loadingPlayer) await loadingPlayer.finish({ autoDispose: false });
 			if (this.isDisposed) return;
 			if (transitionPreset) {
@@ -1235,6 +1239,24 @@ export class Game {
 			if (this.activeScreenPlayer === loadingPlayer || this.activeScreenPlayer === transitionPlayer) this.activeScreenPlayer = null;
 			this.interaction?.sync();
 		}
+	}
+
+	/** Resolves once the map's sky is in place and a few frames have rendered, or after `maxMs`. */
+	private waitForWorldSettled(maxMs: number): Promise<void> {
+		const started = performance.now();
+		let frames = 0;
+		return new Promise<void>((resolve) => {
+			const tick = () => {
+				if (this.isDisposed) return resolve();
+				frames++;
+				const sm: any = this.sceneManager;
+				const sky = String(sm?.activeVisualSkyType ?? "");
+				const skyReady = !sky.startsWith("skybox:") || Boolean(sm?.scene?.background?.isCubeTexture);
+				if ((skyReady && frames >= 4) || performance.now() - started > maxMs) return resolve();
+				requestAnimationFrame(tick);
+			};
+			requestAnimationFrame(tick);
+		});
 	}
 
 	setupSettingsPanel() {

@@ -2,6 +2,7 @@ import { animate, stagger } from "animejs";
 import { wheelEmotes } from "../character/emotes/emoteConfig";
 import { EMOTE_STYLES, type EmoteClip, type EmoteStyle } from "../character/emotes/emote.types";
 import { ensureViperTheme } from "./viperTheme";
+import { emoteIconNode } from "../character/emotes/emoteIcons";
 
 const STYLE_ID = "emote-wheel-style";
 const RADIUS = 150;
@@ -151,9 +152,8 @@ export class EmoteWheel {
 			const key = document.createElement("span");
 			key.className = "ew-key";
 			key.textContent = String((i + 1) % 10);
-			const icon = document.createElement("span");
-			icon.className = "ew-icon";
-			icon.textContent = clip.icon;
+			const icon = emoteIconNode(clip.icon, 34);
+			icon.classList.add("ew-icon");
 			const name = document.createElement("span");
 			name.className = "ew-name";
 			name.textContent = clip.name;

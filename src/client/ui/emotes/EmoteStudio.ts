@@ -33,6 +33,8 @@ import { deleteEmoteFromLibrary, getMap, listEmoteLibrary, listMaps, saveEmoteTo
 import { getStoredAuth } from "../../platform/auth";
 import { savePlatformMapForRoom } from "../../platform/mapRuntime";
 import { ensureViperTheme } from "../viperTheme";
+import { renderStudioIcon, type StudioIconName } from "../studio/StudioIcons";
+import { EMOTE_ICON_IDS, EMOTE_ICON_LABELS, emoteIconId, emoteIconNode } from "../../character/emotes/emoteIcons";
 
 const STYLE_ID = "emote-studio-style";
 const DEG = 180 / Math.PI;
@@ -89,7 +91,7 @@ const CSS = `
 
 #emote-studio .es-top { display: flex; align-items: center; gap: 8px; height: 58px; padding: 0 14px; flex-shrink: 0; background: linear-gradient(180deg, #0e141e, #0a0e15); border-bottom: 1px solid var(--es-line); }
 #emote-studio .es-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-#emote-studio .es-logo { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; font-size: 19px; flex-shrink: 0;
+#emote-studio .es-logo { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; color: #fff; flex-shrink: 0;
 	background: linear-gradient(135deg, color-mix(in srgb, var(--es-accent) 60%, #000), #231a46); box-shadow: 0 0 20px color-mix(in srgb, var(--es-accent) 28%, transparent); }
 #emote-studio .es-title { font-family: var(--viper-font-display, inherit); font-weight: 700; letter-spacing: .14em; text-transform: uppercase; font-size: 15px; line-height: 1; white-space: nowrap; }
 #emote-studio .es-sub { font-size: 12px; color: var(--es-muted); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
@@ -115,10 +117,11 @@ const CSS = `
 #emote-studio .es-tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; padding: 10px; border-bottom: 1px solid var(--es-line); }
 #emote-studio .es-tab { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; padding: 7px 0 6px; border-radius: 10px; background: transparent; border: 1px solid transparent; color: var(--es-muted); font-size: 10px; letter-spacing: -0.01em; font-weight: 600; }
 #emote-studio .es-tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#emote-studio .es-tab b { font-size: 17px; line-height: 1; font-weight: 400; filter: grayscale(.7); opacity: .8; }
+#emote-studio .es-i { display: inline-flex; align-items: center; justify-content: center; line-height: 0; flex-shrink: 0; }
+#emote-studio .es-tab .es-i { opacity: .75; }
 #emote-studio .es-tab:hover { color: var(--viper-text, #fff); background: #111925; }
 #emote-studio .es-tab.on { color: var(--viper-text, #fff); background: var(--es-accent-soft); border-color: color-mix(in srgb, var(--es-accent) 45%, transparent); }
-#emote-studio .es-tab.on b { filter: none; opacity: 1; }
+#emote-studio .es-tab.on .es-i { opacity: 1; color: var(--es-accent); }
 #emote-studio .es-side-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
 #emote-studio .es-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; font-family: var(--viper-font-display, inherit); font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #dbe4ef; }
 #emote-studio .es-h small { font-family: var(--viper-font-ui, inherit); font-size: 11px; letter-spacing: 0; text-transform: none; color: var(--es-muted); font-weight: 600; }
@@ -195,6 +198,16 @@ const CSS = `
 #emote-studio .es-emoji-pop button { border: none; background: transparent; font-size: 19px; padding: 4px 0; border-radius: 7px; }
 #emote-studio .es-emoji-pop button:hover, #emote-studio .es-emoji-pop button.on { background: #1a2433; }
 #emote-studio .es-emoji-pop input { grid-column: 1 / -1; margin-top: 6px; }
+#emote-studio .es-emoji-pop button.ico { display: grid; place-items: center; color: #cbd5e1; padding: 6px 0; }
+#emote-studio .es-emoji-pop button.ico.on, #emote-studio .es-emoji-pop button.ico:hover { color: var(--es-accent); }
+#emote-studio .es-pop-label { grid-column: 1 / -1; font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--es-muted); margin: 4px 2px 2px; }
+#emote-studio .es-tile-ico { color: var(--es-accent); }
+#emote-studio .es-tile.new .es-tile-ico { color: inherit; }
+#emote-studio .es-emoji-btn { display: grid; place-items: center; color: var(--es-accent); }
+#emote-studio .es-wheel-slot { color: #e2e8f0; }
+#emote-studio .es-ico { display: inline-flex; justify-content: center; color: #cbd5e1; }
+#emote-studio .es-sub .emote-icon { vertical-align: -2px; }
+#emote-studio .es-tile-x { display: grid; place-items: center; }
 #emote-studio .es-field { display: grid; grid-template-columns: 100px 1fr 54px; align-items: center; gap: 8px; margin-bottom: 6px; }
 #emote-studio .es-field.two { grid-template-columns: 100px 1fr; }
 #emote-studio .es-field label { color: var(--es-muted); font-size: 12px; }
@@ -233,17 +246,17 @@ const CSS = `
 #emote-studio .es-part-info span { display: block; margin-top: 4px; font-size: 12px; color: var(--es-muted); line-height: 1.4; }
 #emote-studio .es-actions { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-top: 10px; }
 #emote-studio .es-actions .es-btn { height: auto; padding: 7px 2px 6px; flex-direction: column; gap: 2px; font-size: 10.5px; }
-#emote-studio .es-actions .es-btn b { font-size: 15px; font-weight: 400; line-height: 1.1; }
+#emote-studio .es-actions .es-btn .es-i { margin-bottom: 2px; }
 #emote-studio .es-keys { display: flex; flex-wrap: wrap; gap: 8px 12px; font-size: 11.5px; color: var(--es-muted); padding: 2px 4px; }
 #emote-studio kbd { font: 600 10.5px var(--viper-font-ui, inherit); padding: 2px 6px; border-radius: 5px; background: #141d2a; border: 1px solid var(--es-line-2); border-bottom-width: 2px; color: #e2e8f0; margin-right: 4px; }
 #emote-studio .es-empty-card { text-align: center; padding: 30px 18px; }
-#emote-studio .es-empty-card .big { font-size: 44px; margin-bottom: 10px; }
+#emote-studio .es-empty-card .big { color: var(--es-accent); margin-bottom: 10px; }
 #emote-studio .es-empty-title { font-family: var(--viper-font-display, inherit); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: 17px; margin-bottom: 6px; }
 #emote-studio .es-empty-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 
 #emote-studio .es-timeline { display: flex; align-items: center; gap: 14px; padding: 10px 14px 12px; flex-shrink: 0; background: linear-gradient(0deg, #0d131c, #0a0e15); border-top: 1px solid var(--es-line); }
 #emote-studio .es-transport { display: flex; align-items: center; gap: 6px; }
-#emote-studio .es-play { width: 42px; height: 42px; border-radius: 50%; border: none; flex-shrink: 0; background: var(--es-accent); color: #021017; font-size: 15px; font-weight: 700; box-shadow: 0 4px 18px color-mix(in srgb, var(--es-accent) 35%, transparent); transition: filter .15s; }
+#emote-studio .es-play { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; border: none; flex-shrink: 0; background: var(--es-accent); color: #021017; font-size: 15px; font-weight: 700; box-shadow: 0 4px 18px color-mix(in srgb, var(--es-accent) 35%, transparent); transition: filter .15s; }
 #emote-studio .es-play:hover { filter: brightness(1.1); }
 #emote-studio .es-btn.es-loop.on { color: var(--es-accent); border-color: color-mix(in srgb, var(--es-accent) 55%, transparent); background: var(--es-accent-soft); }
 #emote-studio .es-time { font: 600 12px var(--viper-font-mono, monospace); color: #e2e8f0; min-width: 112px; padding-left: 4px; }
@@ -320,12 +333,12 @@ const CAMERA_VIEWS: { id: string; label: string; pos: [number, number, number] }
 const STUDIO_TARGET = new THREE.Vector3(0, 0.95, 0);
 
 type SideTab = "mine" | "wheel" | "library" | "templates" | "import";
-const SIDE_TABS: [SideTab, string, string][] = [
-	["mine", "✨", "Emotes"],
-	["wheel", "🎡", "Rueda"],
-	["library", "💼", "Biblioteca"],
-	["templates", "📚", "Plantillas"],
-	["import", "📥", "Importar"],
+const SIDE_TABS: [SideTab, StudioIconName, string][] = [
+	["mine", "sparkles", "Emotes"],
+	["wheel", "disc", "Rueda"],
+	["library", "briefcase", "Biblioteca"],
+	["templates", "book", "Plantillas"],
+	["import", "download", "Importar"],
 ];
 
 interface UndoEntry {
@@ -495,16 +508,18 @@ export class EmoteStudio {
 		const titles = el("div");
 		this.subEl = el("div", "es-sub", "");
 		titles.append(el("div", "es-title", "Estudio de emotes"), this.subEl);
-		brand.append(el("div", "es-logo", "💃"), titles);
-		this.undoBtn = button("↶", () => this.undo(), "icon");
+		const logo = el("div", "es-logo");
+		logo.append(icon18("sparkles", 20));
+		brand.append(logo, titles);
+		this.undoBtn = ibutton("undo", "", () => this.undo(), "icon");
 		this.undoBtn.title = "Deshacer (Ctrl+Z)";
-		this.redoBtn = button("↷", () => this.redo(), "icon");
+		this.redoBtn = ibutton("redo", "", () => this.redo(), "icon");
 		this.redoBtn.title = "Rehacer (Ctrl+Y)";
 		this.statusEl = el("div", "es-status");
 		this.statusEl.append(el("i"), el("span", "", "Todo guardado"));
-		const test = button("▶ Probar en mi personaje", () => this.testInGame(), "ghost");
-		const save = button("Guardar en el mapa", () => void this.saveToPlatform(), "primary");
-		const closeBtn = button("✕", () => this.close(), "icon");
+		const test = ibutton("user", "Probar en mi personaje", () => this.testInGame(), "ghost");
+		const save = ibutton("save", "Guardar en el mapa", () => void this.saveToPlatform(), "primary");
+		const closeBtn = ibutton("x", "", () => this.close(), "icon");
 		closeBtn.title = "Cerrar (Esc)";
 		top.append(brand, el("div", "es-sep"), this.undoBtn, this.redoBtn, el("div", "es-spacer"), this.statusEl, test, save, closeBtn);
 
@@ -535,11 +550,12 @@ export class EmoteStudio {
 
 		const timeline = el("div", "es-timeline");
 		const transport = el("div", "es-transport");
-		this.playBtn = plain("▶", () => this.togglePlay(), "es-play");
+		this.playBtn = plain("", () => this.togglePlay(), "es-play");
+		this.playBtn.append(icon18("play", 16));
 		this.playBtn.title = "Reproducir (Espacio)";
-		const rewind = button("⏮", () => this.setPlayhead(0, true), "icon");
+		const rewind = ibutton("skip-back", "", () => this.setPlayhead(0, true), "icon");
 		rewind.title = "Al principio";
-		this.loopBtn = button("↻", () => this.toggleLoop(), "icon es-loop");
+		this.loopBtn = ibutton("repeat", "", () => this.toggleLoop(), "icon es-loop");
 		this.loopBtn.title = "En bucle";
 		this.timeEl = el("div", "es-time", "—");
 		transport.append(this.playBtn, rewind, this.loopBtn, this.timeEl);
@@ -558,11 +574,11 @@ export class EmoteStudio {
 		}
 
 		const actions = el("div", "es-key-actions");
-		const addKey = button("＋ Pose", () => this.addKeyAtPlayhead(), "primary");
+		const addKey = ibutton("plus", "Pose", () => this.addKeyAtPlayhead(), "primary");
 		addKey.title = "Añadir una pose donde está la línea roja";
-		const dupKey = button("⧉ Duplicar", () => this.duplicateKey());
+		const dupKey = ibutton("copy", "Duplicar", () => this.duplicateKey());
 		dupKey.title = "Copiar la pose elegida un poco más adelante";
-		const delKey = button("🗑 Borrar", () => this.deleteKey(), "danger");
+		const delKey = ibutton("trash", "Borrar", () => this.deleteKey(), "danger");
 		delKey.title = "Borrar la pose elegida";
 		actions.append(addKey, dupKey, delKey);
 		timeline.append(transport, wrap, actions);
@@ -834,7 +850,7 @@ export class EmoteStudio {
 		const id = newCustomEmoteId([...EMOTE_LIBRARY.map((c) => c.id), ...this.config.clips.map((c) => c.id)]);
 		const clip: EmoteClip = from
 			? { ...structuredClone(from), id, name: (name ?? from.name).slice(0, EMOTE_CONFIG_LIMITS.maxName), builtin: undefined }
-			: { id, name: "Nuevo emote", icon: "✨", duration: 1.5, loop: false, style: "cartoon", keys: [{ t: 0, joints: {} }, { t: 0.75, joints: { armR: { z: -2.4 } } }, { t: 1.5, joints: {} }] };
+			: { id, name: "Nuevo emote", icon: "i:shine", duration: 1.5, loop: false, style: "cartoon", keys: [{ t: 0, joints: {} }, { t: 0.75, joints: { armR: { z: -2.4 } } }, { t: 1.5, joints: {} }] };
 		delete clip.builtin;
 		this.config.clips.push(clip);
 		// New emotes go on the wheel right away so the creator can try them.
@@ -907,7 +923,7 @@ export class EmoteStudio {
 			const saved = await saveEmoteToLibrary(structuredClone(clip));
 			const rest = (this.library ?? []).filter((item) => item.id !== saved.id);
 			this.library = [saved, ...rest];
-			this.setStatus(saved.updated ? `"${saved.name}" actualizado en tu biblioteca ✓` : `"${saved.name}" guardado en tu biblioteca ✓`);
+			this.setStatus(saved.updated ? `"${saved.name}" actualizado en tu biblioteca` : `"${saved.name}" guardado en tu biblioteca`);
 		} catch (err: any) {
 			this.setStatus(`No se pudo guardar en la biblioteca: ${err?.message || err}`);
 		}
@@ -947,7 +963,7 @@ export class EmoteStudio {
 		}
 		const clip = this.clip;
 		if (clip) {
-			const keep = button(`💼 Guardar "${clip.name}" aquí`, () => void this.saveToLibrary(), "primary");
+			const keep = ibutton("briefcase", `Guardar "${clip.name}" aquí`, () => void this.saveToLibrary(), "primary");
 			keep.style.width = "100%";
 			keep.style.marginBottom = "12px";
 			keep.title = "Si ya tienes uno con ese nombre, se actualiza";
@@ -967,11 +983,13 @@ export class EmoteStudio {
 			const row = el("div", "es-row clickable");
 			row.title = "Traer una copia a este mapa";
 			row.onclick = () => this.bringFromLibrary([item]);
-			const add = el("span", "es-mini", "＋");
-			const del = plain("✕", () => void this.removeFromLibrary(item), "es-mini x");
+			const add = el("span", "es-mini");
+			add.append(icon18("plus", 14));
+			const del = plain("", () => void this.removeFromLibrary(item), "es-mini x");
+			del.append(icon18("x", 13));
 			del.title = "Borrar de mi biblioteca";
 			del.addEventListener("click", (e) => e.stopPropagation());
-			row.append(el("span", "es-ico", item.icon), el("span", "es-name", item.name), add, del);
+			row.append(icoBox(item.icon, 18), el("span", "es-name", item.name), add, del);
 			list.append(row);
 		}
 		box.append(list);
@@ -1014,7 +1032,9 @@ export class EmoteStudio {
 			const row = el("div", "es-row clickable");
 			row.title = "Copiar a este mapa";
 			row.onclick = () => this.importClips([clip], source.name);
-			row.append(el("span", "es-ico", clip.icon), el("span", "es-name", clip.name), el("span", "es-mini", "＋"));
+			const plus = el("span", "es-mini");
+			plus.append(icon18("plus", 14));
+			row.append(icoBox(clip.icon, 18), el("span", "es-name", clip.name), plus);
 			list.append(row);
 		}
 		box.append(list);
@@ -1194,7 +1214,7 @@ export class EmoteStudio {
 		if (!clip) return;
 		this.playing = !this.playing;
 		if (this.playing && !clip.loop && this.playhead >= clip.duration - 0.001) this.playhead = 0;
-		this.playBtn.textContent = this.playing ? "⏸" : "▶";
+		this.playBtn.replaceChildren(icon18(this.playing ? "pause" : "play", 16));
 		this.updateBadge();
 	}
 
@@ -1203,7 +1223,7 @@ export class EmoteStudio {
 		this.playhead = clip ? THREE.MathUtils.clamp(t, 0, clip.duration) : 0;
 		if (pause) {
 			this.playing = false;
-			this.playBtn.textContent = "▶";
+			this.playBtn.replaceChildren(icon18("play", 16));
 		}
 		this.renderPlayhead();
 	}
@@ -1519,7 +1539,9 @@ export class EmoteStudio {
 
 	private renderTitle() {
 		const clip = this.clip;
-		this.subEl.textContent = clip ? `${clip.icon} ${clip.name}` : "Ningún emote elegido";
+		this.subEl.replaceChildren();
+		if (clip) this.subEl.append(emoteIconNode(clip.icon, 13), document.createTextNode(` ${clip.name}`));
+		else this.subEl.textContent = "Ningún emote elegido";
 	}
 
 	// --- Left panel ------------------------------------------------------
@@ -1533,7 +1555,7 @@ export class EmoteStudio {
 				this.sideTab = id;
 				this.renderSide();
 			}, `es-tab${this.sideTab === id ? " on" : ""}`);
-			tab.append(el("b", "", icon), el("span", "", label));
+			tab.append(icon18(icon), el("span", "", label));
 			tabs.append(tab);
 		}
 		const content = el("div", "es-side-body");
@@ -1552,7 +1574,9 @@ export class EmoteStudio {
 		const grid = el("div", "es-grid");
 		const add = el("div", "es-tile new");
 		add.title = "Empezar un emote desde cero";
-		add.append(el("div", "es-tile-ico", "＋"), el("div", "es-tile-name", "Nuevo emote"));
+		const plusIco = el("div", "es-tile-ico");
+		plusIco.append(icon18("plus", 26));
+		add.append(plusIco, el("div", "es-tile-name", "Nuevo emote"));
 		add.onclick = () => this.createClip();
 		grid.append(add);
 		const wheel = this.currentWheel();
@@ -1561,7 +1585,7 @@ export class EmoteStudio {
 			tile.title = "Editar";
 			tile.onclick = () => this.selectClip(clip.id);
 			tile.append(
-				el("div", "es-tile-ico", clip.icon),
+				tileIcon(clip.icon),
 				el("div", "es-tile-name", clip.name),
 				el("div", "es-tile-meta", `${clip.duration.toFixed(1)} s${clip.loop ? " · bucle" : ""}`),
 			);
@@ -1570,7 +1594,8 @@ export class EmoteStudio {
 				badge.title = "Está en la rueda (tecla B)";
 				tile.append(badge);
 			}
-			const del = plain("✕", () => this.deleteClip(clip.id), "es-tile-x");
+			const del = plain("", () => this.deleteClip(clip.id), "es-tile-x");
+			del.append(icon18("x", 13));
 			del.title = "Borrar emote";
 			del.addEventListener("click", (e) => e.stopPropagation());
 			tile.append(del);
@@ -1580,7 +1605,7 @@ export class EmoteStudio {
 		if (!this.config.clips.length) {
 			const note = el("div", "es-note", "Este mapa todavía no tiene emotes propios. Crea uno o copia una plantilla y cámbiala a tu gusto.");
 			note.style.marginTop = "12px";
-			const templates = button("📚 Ver plantillas", () => {
+			const templates = ibutton("book", "Ver plantillas", () => {
 				this.sideTab = "templates";
 				this.renderSide();
 			});
@@ -1603,7 +1628,8 @@ export class EmoteStudio {
 		for (let i = 0; i < max; i++) {
 			const clip = wheel[i] ? this.clipById(wheel[i]) : undefined;
 			const angle = (-90 + (i * 360) / max) * (Math.PI / 180);
-			const slot = el("div", `es-wheel-slot${clip ? "" : " empty"}`, clip?.icon ?? "");
+			const slot = el("div", `es-wheel-slot${clip ? "" : " empty"}`);
+			if (clip) slot.append(emoteIconNode(clip.icon, 20));
 			slot.style.left = `${112 + 84 * Math.cos(angle)}px`;
 			slot.style.top = `${112 + 84 * Math.sin(angle)}px`;
 			if (clip) {
@@ -1620,15 +1646,18 @@ export class EmoteStudio {
 			const clip = this.clipById(id);
 			if (!clip) return;
 			const row = el("div", "es-row");
-			const up = plain("▲", () => this.setWheel(swap(wheel, i, i - 1)), "es-mini");
-			const down = plain("▼", () => this.setWheel(swap(wheel, i, i + 1)), "es-mini");
-			const remove = plain("✕", () => this.setWheel(wheel.filter((w) => w !== id)), "es-mini x");
+			const up = plain("", () => this.setWheel(swap(wheel, i, i - 1)), "es-mini");
+			const down = plain("", () => this.setWheel(swap(wheel, i, i + 1)), "es-mini");
+			const remove = plain("", () => this.setWheel(wheel.filter((w) => w !== id)), "es-mini x");
+			up.append(icon18("chevron-up", 14));
+			down.append(icon18("chevron-down", 14));
+			remove.append(icon18("x", 13));
 			up.title = "Subir";
 			down.title = "Bajar";
 			remove.title = "Quitar de la rueda";
 			up.disabled = i === 0;
 			down.disabled = i === wheel.length - 1;
-			row.append(el("span", "es-num", String((i + 1) % 10)), el("span", "es-ico", clip.icon), el("span", "es-name", clip.name), up, down, remove);
+			row.append(el("span", "es-num", String((i + 1) % 10)), icoBox(clip.icon, 18), el("span", "es-name", clip.name), up, down, remove);
 			list.append(row);
 		});
 		box.append(list);
@@ -1636,9 +1665,9 @@ export class EmoteStudio {
 		const add = document.createElement("select");
 		add.style.width = "100%";
 		add.style.marginTop = "8px";
-		add.append(new Option(wheel.length >= max ? "La rueda está llena" : "＋ Añadir a la rueda…", ""));
+		add.append(new Option(wheel.length >= max ? "La rueda está llena" : "Añadir a la rueda…", ""));
 		for (const clip of [...EMOTE_LIBRARY, ...this.config.clips]) {
-			if (!wheel.includes(clip.id)) add.append(new Option(`${clip.icon} ${clip.name}`, clip.id));
+			if (!wheel.includes(clip.id)) add.append(new Option(emoteIconId(clip.icon) ? clip.name : `${clip.icon} ${clip.name}`, clip.id));
 		}
 		add.disabled = wheel.length >= max;
 		add.onchange = () => {
@@ -1660,7 +1689,7 @@ export class EmoteStudio {
 			tile.title = "Crear una copia editable";
 			tile.onclick = () => this.createClip(clip);
 			tile.append(
-				el("div", "es-tile-ico", clip.icon),
+				tileIcon(clip.icon),
 				el("div", "es-tile-name", clip.name),
 				el("div", "es-tile-meta", `${clip.duration.toFixed(1)} s · ${clip.keys.length} poses`),
 				el("div", "es-tile-hover", "Copiar"),
@@ -1683,13 +1712,15 @@ export class EmoteStudio {
 			const empty = el("div", "es-card es-empty-card");
 			const actions = el("div", "es-empty-actions");
 			actions.append(
-				button("＋ Nuevo emote", () => this.createClip(), "primary"),
-				button("📚 Ver plantillas", () => {
+				ibutton("plus", "Nuevo emote", () => this.createClip(), "primary"),
+				ibutton("book", "Ver plantillas", () => {
 					this.sideTab = "templates";
 					this.renderSide();
 				}),
 			);
-			empty.append(el("div", "big", "💃"), el("div", "es-empty-title", "Empieza un emote"), el("div", "es-note", "Elige uno de la lista, crea uno desde cero o copia una plantilla."), actions);
+			const big = el("div", "big");
+			big.append(icon18("sparkles", 40));
+			empty.append(big, el("div", "es-empty-title", "Empieza un emote"), el("div", "es-note", "Elige uno de la lista, crea uno desde cero o copia una plantilla."), actions);
 			box.append(empty);
 			return;
 		}
@@ -1698,11 +1729,12 @@ export class EmoteStudio {
 		const emote = el("div", "es-card");
 		emote.append(heading("Emote"));
 		const ident = el("div", "es-ident");
-		const emojiBtn = plain(clip.icon, () => {
+		const emojiBtn = plain("", () => {
 			this.emojiOpen = !this.emojiOpen;
 			this.renderInspector();
 		}, "es-emoji-btn");
 		emojiBtn.title = "Cambiar el icono";
+		emojiBtn.append(emoteIconNode(clip.icon, 26));
 		const name = document.createElement("input");
 		name.type = "text";
 		name.className = "es-name-input";
@@ -1733,7 +1765,7 @@ export class EmoteStudio {
 				if (v) this.setStatus("En bucle: el final vuelve solo a la pose 1");
 			}),
 		);
-		const keep = button("💼 Guardar en mi biblioteca", () => void this.saveToLibrary(), "ghost");
+		const keep = ibutton("briefcase", "Guardar en mi biblioteca", () => void this.saveToLibrary(), "ghost");
 		keep.title = "Guarda una copia en tu cuenta para usarla en cualquiera de tus mapas";
 		keep.style.width = "100%";
 		keep.style.marginTop = "10px";
@@ -1776,7 +1808,7 @@ export class EmoteStudio {
 		const count = this.poseCount(clip);
 		if (!key) {
 			pose.append(heading("Pose"), el("div", "es-note", "La línea roja está entre dos poses. Haz clic en un rombo de la línea de tiempo para editar esa pose, o añade una aquí."));
-			const add = button("＋ Añadir pose aquí", () => this.addKeyAtPlayhead(), "primary");
+			const add = ibutton("plus", "Añadir pose aquí", () => this.addKeyAtPlayhead(), "primary");
 			add.style.marginTop = "10px";
 			add.style.width = "100%";
 			pose.append(add);
@@ -1825,17 +1857,17 @@ export class EmoteStudio {
 		pose.append(jointBox);
 
 		const actions = el("div", "es-actions");
-		const action = (icon: string, label: string, title: string, run: () => void, extra = "") => {
+		const action = (icon: StudioIconName, label: string, title: string, run: () => void, extra = "") => {
 			const b = button("", run, extra);
 			b.title = title;
-			b.append(el("b", "", icon), el("span", "", label));
+			b.append(icon18(icon, 16), el("span", "", label));
 			actions.append(b);
 		};
-		action("⇋", "Espejo", "Cambiar izquierda por derecha", () => this.mirrorSelected());
-		action("⧉", "Copiar", "Copiar esta pose", () => this.copyPose());
-		action("📋", "Pegar", "Pegar la pose copiada aquí", () => this.pastePose());
-		action("↺", "Reiniciar", `Reiniciar ${EMOTE_JOINT_LABELS[joint].toLowerCase()}`, () => this.resetJoint(joint));
-		action("○", "Neutra", "Volver toda la pose a la posición de reposo", () => this.resetPose(), "danger");
+		action("flip", "Espejo", "Cambiar izquierda por derecha", () => this.mirrorSelected());
+		action("copy", "Copiar", "Copiar esta pose", () => this.copyPose());
+		action("clipboard", "Pegar", "Pegar la pose copiada aquí", () => this.pastePose());
+		action("rotate-ccw", "Reiniciar", `Reiniciar ${EMOTE_JOINT_LABELS[joint].toLowerCase()}`, () => this.resetJoint(joint));
+		action("user", "Neutra", "Volver toda la pose a la posición de reposo", () => this.resetPose(), "danger");
 		pose.append(actions);
 		box.append(pose, this.renderShortcuts());
 	}
@@ -1857,6 +1889,22 @@ export class EmoteStudio {
 
 	private renderEmojiPicker(clip: EmoteClip): HTMLElement {
 		const pop = el("div", "es-emoji-pop");
+		const label = (text: string) => {
+			const l = el("div", "es-pop-label", text);
+			pop.append(l);
+		};
+		label("Íconos");
+		for (const id of EMOTE_ICON_IDS) {
+			const value = `i:${id}`;
+			const b = plain("", () => {
+				this.emojiOpen = false;
+				this.editClip((c) => (c.icon = value), true);
+			}, `ico${value === clip.icon ? " on" : ""}`);
+			b.title = EMOTE_ICON_LABELS[id];
+			b.append(emoteIconNode(value, 20));
+			pop.append(b);
+		}
+		label("Emojis");
 		for (const emoji of EMOJI_CHOICES) {
 			pop.append(
 				plain(emoji, () => {
@@ -2033,10 +2081,10 @@ export class EmoteStudio {
 		let text = "Entre poses · haz clic en un ◆ para editar";
 		let kind = "";
 		if (this.playing) {
-			text = "▶ Reproduciendo";
+			text = "Reproduciendo";
 			kind = " play";
 		} else if (key && Math.abs(this.playhead - key.t) < 0.005) {
-			text = `✎ Editando la pose ${this.keysOf(clip).indexOf(key) + 1} de ${this.poseCount(clip)}`;
+			text = `Editando la pose ${this.keysOf(clip).indexOf(key) + 1} de ${this.poseCount(clip)}`;
 			kind = " edit";
 		}
 		const className = `es-badge es-glass${kind}`;
@@ -2208,7 +2256,7 @@ export class EmoteStudio {
 			const saved = await savePlatformMapForRoom(mapId, this.game.saveMap());
 			if (saved) this.game.activePlatformMap = saved;
 			this.unsaved = false;
-			this.setStatus("Guardado en el mapa ✓");
+			this.setStatus("Guardado en el mapa");
 		} catch (err: any) {
 			this.setStatus(`No se pudo guardar: ${err?.message || err}`);
 		}
@@ -2302,6 +2350,33 @@ function button(label: string, onClick: () => void, extra = ""): HTMLButtonEleme
 		e.preventDefault();
 		onClick();
 	});
+	return b;
+}
+
+/** Line icon from the studio icon set (static markup, never creator data). */
+function icon18(name: StudioIconName, size = 18): HTMLSpanElement {
+	const span = el("span", "es-i");
+	span.innerHTML = renderStudioIcon(name, size);
+	return span;
+}
+
+/** Emote icon in a fixed box (line icon or the creator's emoji). */
+function icoBox(icon: string, size: number): HTMLSpanElement {
+	const box = el("span", "es-ico");
+	box.append(emoteIconNode(icon, size));
+	return box;
+}
+
+function tileIcon(icon: string): HTMLDivElement {
+	const box = el("div", "es-tile-ico");
+	box.append(emoteIconNode(icon, 28));
+	return box;
+}
+
+function ibutton(icon: StudioIconName, label: string, onClick: () => void, extra = ""): HTMLButtonElement {
+	const b = button("", onClick, extra);
+	b.append(icon18(icon, extra.includes("icon") ? 17 : 15));
+	if (label) b.append(el("span", "", label));
 	return b;
 }
 

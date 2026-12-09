@@ -27,7 +27,7 @@ const BUILTIN_CLIPS: EmoteClip[] = [
 	{
 		id: "wave",
 		name: "Saludo",
-		icon: "👋",
+		icon: "i:wave",
 		duration: 2,
 		loop: false,
 		style: "cartoon",
@@ -44,7 +44,7 @@ const BUILTIN_CLIPS: EmoteClip[] = [
 	{
 		id: "clap",
 		name: "Aplaudir",
-		icon: "👏",
+		icon: "i:shine",
 		duration: 0.8,
 		loop: true,
 		style: "smooth",
@@ -58,7 +58,7 @@ const BUILTIN_CLIPS: EmoteClip[] = [
 	{
 		id: "bounce",
 		name: "Baile bote",
-		icon: "🕺",
+		icon: "i:music",
 		duration: 1,
 		loop: true,
 		style: "elastic",
@@ -72,7 +72,7 @@ const BUILTIN_CLIPS: EmoteClip[] = [
 	{
 		id: "robot",
 		name: "Baile robot",
-		icon: "🤖",
+		icon: "i:robot",
 		duration: 2,
 		loop: true,
 		style: "stopmotion",
@@ -86,7 +86,7 @@ const BUILTIN_CLIPS: EmoteClip[] = [
 	{
 		id: "laugh",
 		name: "Reírse",
-		icon: "😂",
+		icon: "i:laugh",
 		duration: 1.6,
 		loop: false,
 		style: "heavy",
@@ -103,7 +103,7 @@ const BUILTIN_CLIPS: EmoteClip[] = [
 	{
 		id: "point",
 		name: "Señalar",
-		icon: "👉",
+		icon: "i:point",
 		duration: 1.6,
 		loop: false,
 		style: "cartoon",
@@ -117,7 +117,7 @@ const BUILTIN_CLIPS: EmoteClip[] = [
 	{
 		id: "bow",
 		name: "Reverencia",
-		icon: "🙇",
+		icon: "i:medal",
 		duration: 2,
 		loop: false,
 		style: "heavy",
@@ -131,7 +131,7 @@ const BUILTIN_CLIPS: EmoteClip[] = [
 	{
 		id: "cheer",
 		name: "Saltar de alegría",
-		icon: "🙌",
+		icon: "i:party",
 		duration: 1.3,
 		loop: false,
 		style: "cartoon",
@@ -146,7 +146,7 @@ const BUILTIN_CLIPS: EmoteClip[] = [
 	{
 		id: "think",
 		name: "Pensar",
-		icon: "🤔",
+		icon: "i:think",
 		duration: 2.4,
 		loop: false,
 		style: "smooth",
@@ -160,7 +160,7 @@ const BUILTIN_CLIPS: EmoteClip[] = [
 	{
 		id: "flex",
 		name: "Músculo",
-		icon: "💪",
+		icon: "i:strong",
 		duration: 1.8,
 		loop: false,
 		style: "cartoon",
@@ -176,7 +176,7 @@ const BUILTIN_CLIPS: EmoteClip[] = [
 		// Showcase: every joint, jumps, elbows and knees, a different style per segment and tuned style knobs.
 		id: "showcase",
 		name: "Gran final",
-		icon: "🏆",
+		icon: "i:trophy",
 		duration: 6.6,
 		loop: false,
 		style: "smooth",

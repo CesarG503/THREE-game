@@ -247,6 +247,28 @@ const CSS = `
 #emote-studio .es-actions { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-top: 10px; }
 #emote-studio .es-actions .es-btn { height: auto; padding: 7px 2px 6px; flex-direction: column; gap: 2px; font-size: 10.5px; }
 #emote-studio .es-actions .es-btn .es-i { margin-bottom: 2px; }
+#emote-studio .es-fold-toggle { width: 100%; background: none; border: none; padding: 0; cursor: pointer; text-align: left; }
+#emote-studio .es-card > .es-fold-toggle.es-h { margin-bottom: 0; }
+#emote-studio .es-card > .es-fold-toggle.es-h + .es-fold-body { margin-top: 10px; }
+#emote-studio .es-fold-right { display: inline-flex; align-items: center; gap: 8px; color: var(--es-muted); }
+#emote-studio .es-fold-right .es-chip { font-family: var(--viper-font-ui, inherit); letter-spacing: 0; text-transform: none; }
+#emote-studio .es-fold { margin: 4px 0 2px; border-top: 1px solid var(--es-line); padding-top: 8px; }
+#emote-studio .es-fold-h { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; color: #cbd5e1; padding: 2px 0; }
+#emote-studio .es-fold-h:hover { color: #fff; }
+#emote-studio .es-fold-h + .es-fold-body { margin-top: 8px; }
+#emote-studio .es-guide { position: absolute; left: 50%; bottom: 56px; transform: translateX(-50%); width: min(600px, calc(100% - 32px)); padding: 14px 16px; border-radius: 16px; display: none; flex-direction: column; gap: 10px; box-shadow: 0 18px 50px rgba(0,0,0,.5); border-color: color-mix(in srgb, var(--es-accent) 35%, transparent); }
+#emote-studio .es-guide.open { display: flex; }
+#emote-studio .es-guide-title { font-family: var(--viper-font-display, inherit); font-weight: 700; letter-spacing: .1em; text-transform: uppercase; font-size: 14px; }
+#emote-studio .es-guide-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+#emote-studio .es-guide-step { display: flex; gap: 9px; align-items: flex-start; }
+#emote-studio .es-guide-step i { flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 12px; font-weight: 700; background: var(--es-accent); color: #021017; }
+#emote-studio .es-guide-step b { display: block; font-size: 12.5px; margin-bottom: 3px; }
+#emote-studio .es-guide-step span { display: block; font-size: 11.5px; line-height: 1.4; color: #b6c2d2; }
+#emote-studio .es-guide-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#emote-studio .es-dialog-back { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; background: rgba(3, 6, 10, .6); backdrop-filter: blur(3px); }
+#emote-studio .es-dialog { width: min(420px, calc(100% - 32px)); padding: 20px; border-radius: 16px; background: var(--es-card); border: 1px solid var(--es-line-2); box-shadow: 0 24px 60px rgba(0,0,0,.6); }
+#emote-studio .es-dialog-title { font-family: var(--viper-font-display, inherit); font-weight: 700; font-size: 17px; letter-spacing: .04em; margin-bottom: 8px; }
+#emote-studio .es-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
 #emote-studio .es-keys { display: flex; flex-wrap: wrap; gap: 8px 12px; font-size: 11.5px; color: var(--es-muted); padding: 2px 4px; }
 #emote-studio kbd { font: 600 10.5px var(--viper-font-ui, inherit); padding: 2px 6px; border-radius: 5px; background: #141d2a; border: 1px solid var(--es-line-2); border-bottom-width: 2px; color: #e2e8f0; margin-right: 4px; }
 #emote-studio .es-empty-card { text-align: center; padding: 30px 18px; }
@@ -332,6 +354,28 @@ const CAMERA_VIEWS: { id: string; label: string; pos: [number, number, number] }
 ];
 const STUDIO_TARGET = new THREE.Vector3(0, 0.95, 0);
 
+const GUIDE_KEY = "viper.emoteStudio.guideSeen";
+const COLLAPSE_KEY = "viper.emoteStudio.collapsed";
+
+/** Folded inspector sections; by default the number sliders start folded (posing is done by dragging). */
+function readCollapsed(): string[] {
+	try {
+		const raw = localStorage.getItem(COLLAPSE_KEY);
+		const list = raw ? JSON.parse(raw) : ["fine"];
+		return Array.isArray(list) ? list.filter((v): v is string => typeof v === "string") : ["fine"];
+	} catch {
+		return ["fine"];
+	}
+}
+
+function writeCollapsed(list: string[]) {
+	try {
+		localStorage.setItem(COLLAPSE_KEY, JSON.stringify(list));
+	} catch {
+		// Ignore: folding just is not remembered.
+	}
+}
+
 type SideTab = "mine" | "wheel" | "library" | "templates" | "import";
 const SIDE_TABS: [SideTab, StudioIconName, string][] = [
 	["mine", "sparkles", "Emotes"],
@@ -370,6 +414,12 @@ export class EmoteStudio {
 	private camTween: { from: THREE.Vector3; to: THREE.Vector3; fromTarget: THREE.Vector3; t: number } | null = null;
 	private shadow: THREE.Mesh | null = null;
 	private scrubbing: number | null = null;
+	/** Last pose drawn in the viewport (handles follow it, also between two poses). */
+	private lastPose: ReturnType<typeof samplePose> | null = null;
+	/** Inspector sections the creator folded (remembered between sessions). */
+	private collapsed = new Set<string>(readCollapsed());
+	private guideEl!: HTMLDivElement;
+	private dialogEl: HTMLDivElement | null = null;
 	/** Pose selected during the current scrub, to re-render the panels only when it changes. */
 	private scrubKey: EmoteKey | null | undefined = undefined;
 	private undoBtn!: HTMLButtonElement;
@@ -453,6 +503,13 @@ export class EmoteStudio {
 			this.undoStack = [];
 			this.redoStack = [];
 			this.ensureViewport();
+			let seen = false;
+			try {
+				seen = localStorage.getItem(GUIDE_KEY) === "1";
+			} catch {
+				// Storage blocked: show the guide.
+			}
+			this.showGuide(!seen);
 			this.lastTime = performance.now();
 			this.frame = requestAnimationFrame(this.tick);
 		}
@@ -477,6 +534,15 @@ export class EmoteStudio {
 	/** Escape through InteractionCoordinator closes the studio. */
 	hide() {
 		this.close();
+	}
+
+	/** Esc: closes the dialog or the guide first; with unsaved changes it asks before leaving. */
+	onEscape() {
+		if (this.dialogEl) {
+			this.dialogEl.remove();
+			this.dialogEl = null;
+		} else if (this.guideEl?.classList.contains("open")) this.showGuide(false);
+		else this.requestClose();
 	}
 
 	dispose() {
@@ -519,9 +585,11 @@ export class EmoteStudio {
 		this.statusEl.append(el("i"), el("span", "", "Todo guardado"));
 		const test = ibutton("user", "Probar en mi personaje", () => this.testInGame(), "ghost");
 		const save = ibutton("save", "Guardar en el mapa", () => void this.saveToPlatform(), "primary");
-		const closeBtn = ibutton("x", "", () => this.close(), "icon");
+		const closeBtn = ibutton("x", "", () => this.requestClose(), "icon");
 		closeBtn.title = "Cerrar (Esc)";
-		top.append(brand, el("div", "es-sep"), this.undoBtn, this.redoBtn, el("div", "es-spacer"), this.statusEl, test, save, closeBtn);
+		const help = ibutton("help", "Ayuda", () => this.showGuide(!this.guideEl.classList.contains("open")), "ghost");
+		help.title = "Cómo se hace un emote";
+		top.append(brand, el("div", "es-sep"), this.undoBtn, this.redoBtn, help, el("div", "es-spacer"), this.statusEl, test, save, closeBtn);
 
 		const body = el("div", "es-body");
 		this.sideEl = el("div", "es-side");
@@ -545,7 +613,8 @@ export class EmoteStudio {
 		tc.append(this.badgeEl);
 		this.legendEl = el("div", "es-ov bl es-legend");
 		this.tipEl = el("div", "es-tip");
-		this.viewEl.append(tl, tr, tc, this.legendEl, this.tipEl);
+		this.guideEl = this.buildGuide();
+		this.viewEl.append(tl, tr, tc, this.legendEl, this.tipEl, this.guideEl);
 		body.append(this.sideEl, this.viewEl, this.inspectorEl);
 
 		const timeline = el("div", "es-timeline");
@@ -566,6 +635,12 @@ export class EmoteStudio {
 		this.trackEl = el("div", "es-track");
 		lane.append(this.trackEl);
 		wrap.append(this.rulerEl, lane);
+		this.trackEl.title = "Clic o arrastre: ir a otro momento · Doble clic: pose nueva ahí";
+		this.trackEl.addEventListener("dblclick", (e) => {
+			if ((e.target as HTMLElement).dataset.keyIndex !== undefined) return;
+			this.setPlayhead(this.trackTime(e as unknown as PointerEvent), true);
+			this.addKeyAtPlayhead();
+		});
 		for (const target of [this.trackEl, this.rulerEl]) {
 			target.addEventListener("pointerdown", (e) => this.onTrackDown(e));
 			target.addEventListener("pointermove", (e) => this.onTrackMove(e));
@@ -584,6 +659,92 @@ export class EmoteStudio {
 		timeline.append(transport, wrap, actions);
 
 		this.root.append(top, body, timeline);
+	}
+
+	private buildGuide(): HTMLDivElement {
+		const guide = el("div", "es-guide es-glass");
+		const head = el("div", "es-guide-head");
+		head.append(el("div", "es-guide-title", "Cómo hacer un emote"), ibutton("check", "Entendido", () => this.showGuide(false), "primary"));
+		const steps: [string, string][] = [
+			["Posa", "Arrastra los puntos de colores del muñeco."],
+			["Avanza en el tiempo", "Clic en la línea de tiempo y vuelve a posar: ahí nace otra pose."],
+			["Mira y prueba", "Dale a Reproducir, elige un estilo y pruébalo en tu personaje."],
+		];
+		const list = el("div", "es-guide-steps");
+		steps.forEach(([title, text], i) => {
+			const step = el("div", "es-guide-step");
+			const body = el("div");
+			body.append(el("b", "", title), el("span", "", text));
+			step.append(el("i", "", String(i + 1)), body);
+			list.append(step);
+		});
+		guide.append(head, list);
+		return guide;
+	}
+
+	private showGuide(show: boolean) {
+		this.guideEl.classList.toggle("open", show);
+		if (!show) {
+			try {
+				localStorage.setItem(GUIDE_KEY, "1");
+			} catch {
+				// Private mode: the guide shows again next time.
+			}
+		}
+	}
+
+	/** Close button and Esc: ask first when the map has emote changes that were not saved. */
+	private requestClose() {
+		if (!this.unsaved || this.dialogEl) {
+			this.close();
+			return;
+		}
+		const back = el("div", "es-dialog-back");
+		const dialog = el("div", "es-dialog");
+		dialog.append(
+			el("div", "es-dialog-title", "¿Guardar antes de salir?"),
+			el("div", "es-note", "Tus emotes ya están en este mapa, pero todavía no se guardaron. Si sales sin guardar, se pierden al recargar el mapa."),
+		);
+		const actions = el("div", "es-dialog-actions");
+		const done = () => {
+			back.remove();
+			this.dialogEl = null;
+		};
+		actions.append(
+			button("Seguir editando", done, "ghost"),
+			button("Salir sin guardar", () => {
+				done();
+				this.close();
+			}, "danger"),
+			ibutton("save", "Guardar y salir", async () => {
+				done();
+				await this.saveToPlatform();
+				if (!this.unsaved) this.close();
+			}, "primary"),
+		);
+		dialog.append(actions);
+		back.append(dialog);
+		back.addEventListener("pointerdown", (e) => {
+			if (e.target === back) done();
+		});
+		this.dialogEl = back;
+		this.root.append(back);
+	}
+
+	/** The pose under the playhead becomes the edited one; between two poses nothing is selected. */
+	private syncKeyToPlayhead() {
+		const clip = this.clip;
+		if (!clip) return;
+		let key = clip.keys.find((k) => Math.abs(k.t - this.playhead) < 0.005) ?? null;
+		if (key && key === this.loopCloser(clip)) {
+			key = this.keysOf(clip)[0];
+			this.playhead = key.t;
+			this.renderPlayhead();
+		}
+		if (key === this.selectedKey) return;
+		this.selectedKey = key;
+		this.renderInspector();
+		this.renderTimeline();
 	}
 
 	private toggleLoop() {
@@ -1094,8 +1255,16 @@ export class EmoteStudio {
 		if (!clip) return;
 		const existing = clip.keys.find((k) => Math.abs(k.t - this.playhead) < 0.02);
 		if (existing) {
-			this.selectKey(existing);
-			return;
+			// Already on a pose: the new one goes halfway to the next pose (or a bit later at the end).
+			const keys = this.keysOf(clip);
+			const next = keys[keys.indexOf(existing) + 1];
+			const t = next ? (existing.t + next.t) / 2 : Math.min(clip.duration, existing.t + 0.3);
+			if (Math.abs(t - existing.t) < 0.04 || (next && Math.abs(next.t - t) < 0.02)) {
+				this.selectKey(existing);
+				this.setStatus("No hay espacio aquí: arrastra un rombo o alarga la duración");
+				return;
+			}
+			this.playhead = t;
 		}
 		if (clip.keys.length >= EMOTE_CONFIG_LIMITS.maxKeys) {
 			this.setStatus(`Máximo ${EMOTE_CONFIG_LIMITS.maxKeys} poses por emote`);
@@ -1215,6 +1384,7 @@ export class EmoteStudio {
 		this.playing = !this.playing;
 		if (this.playing && !clip.loop && this.playhead >= clip.duration - 0.001) this.playhead = 0;
 		this.playBtn.replaceChildren(icon18(this.playing ? "pause" : "play", 16));
+		if (!this.playing) this.syncKeyToPlayhead();
 		this.updateBadge();
 	}
 
@@ -1278,8 +1448,10 @@ export class EmoteStudio {
 		skin.upperBodyGroup.position.set(0, 0, 0);
 		const clip = this.clip;
 		if (clip) {
-			writePose(skin, samplePose(clip, this.keysOf(clip), FULL_USAGE, this.playhead), 1);
+			this.lastPose = samplePose(clip, this.keysOf(clip), FULL_USAGE, this.playhead);
+			writePose(skin, this.lastPose, 1);
 		} else {
+			this.lastPose = null;
 			writePose(skin, { joints: {}, bends: { elbowR: 0, elbowL: 0, kneeR: 0, kneeL: 0 } }, 1);
 		}
 		skin.model.updateMatrixWorld(true);
@@ -1288,15 +1460,17 @@ export class EmoteStudio {
 
 	private placeHandles() {
 		const key = this.selectedKey;
-		const editable = !!key && !this.playing && Math.abs(this.playhead - key.t) < 0.005;
+		// Paused anywhere: dragging a handle between two poses creates a pose there.
+		const editable = !!this.clip && !this.playing;
+		const onKey = !!key && Math.abs(this.playhead - key.t) < 0.005;
 		for (const h of HANDLES) {
 			const mesh = this.handles.get(h.kind)!;
 			mesh.visible = editable;
 			if (!editable) continue;
 			mesh.position.copy(this.handlePoint(h.kind));
-			const selected = h.joint === this.selectedJoint;
-			mesh.scale.setScalar(selected ? 1.35 : 1);
-			(mesh.material as THREE.MeshBasicMaterial).opacity = selected ? 1 : 0.75;
+			const selected = onKey && h.joint === this.selectedJoint;
+			mesh.scale.setScalar(selected ? 1.35 : onKey ? 1 : 0.85);
+			(mesh.material as THREE.MeshBasicMaterial).opacity = selected ? 1 : onKey ? 0.75 : 0.45;
 		}
 	}
 
@@ -1307,7 +1481,9 @@ export class EmoteStudio {
 		const limb = LIMB_OF[kind];
 		if (limb) {
 			const group = jointGroup(skin, HANDLES.find((h) => h.kind === kind)!.joint)!;
-			return group.localToWorld(limbTip(limb.isArm, key?.[limb.bend] ?? 0));
+			// Between poses the elbow or knee bend is the blended one that is on screen.
+			const bend = key && Math.abs(this.playhead - key.t) < 0.005 ? key[limb.bend] ?? 0 : this.lastPose?.bends[limb.bend] ?? 0;
+			return group.localToWorld(limbTip(limb.isArm, bend));
 		}
 		if (kind === "head") return skin.headGroup.localToWorld(HEAD_POINT.clone());
 		if (kind === "torso") return skin.upperBodyGroup.localToWorld(TORSO_POINT.clone());
@@ -1341,18 +1517,37 @@ export class EmoteStudio {
 
 	private onViewDown(e: PointerEvent) {
 		const kind = this.pickHandle(e);
-		if (!kind || !this.selectedKey) return;
+		const clip = this.clip;
+		if (!kind || !clip) return;
 		e.preventDefault();
 		e.stopPropagation();
 		const handle = HANDLES.find((h) => h.kind === kind)!;
-		this.selectedJoint = handle.joint;
 		const point = this.handlePoint(kind);
+		const onKey = this.selectedKey && Math.abs(this.playhead - this.selectedKey.t) < 0.005;
+		if (!onKey && clip.keys.length >= EMOTE_CONFIG_LIMITS.maxKeys) {
+			this.setStatus(`Máximo ${EMOTE_CONFIG_LIMITS.maxKeys} poses por emote`);
+			return;
+		}
+		this.pushUndo();
+		if (!onKey) {
+			// Posing between two poses freezes what is on screen into a new pose at the red line.
+			const created = this.poseAsKey(clip, this.playhead);
+			clip.keys.push(created);
+			this.selectedKey = created;
+			this.renderTimeline();
+			this.setStatus(`Pose nueva en ${created.t.toFixed(2)} s`);
+		}
+		if (!this.selectedKey) return;
+		this.selectedJoint = handle.joint;
 		const normal = this.camera.getWorldDirection(new THREE.Vector3());
 		this.dragging = { kind, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, point), startY: point.y, startLift: this.selectedKey.lift ?? 0 };
 		this.plantRef = kind === "body" ? { R: this.handlePoint("footR"), L: this.handlePoint("footL") } : null;
 		if (this.controls) this.controls.enabled = false;
-		this.renderer?.domElement.setPointerCapture(e.pointerId);
-		this.pushUndo();
+		try {
+			this.renderer?.domElement.setPointerCapture(e.pointerId);
+		} catch {
+			// Pointer already gone: the drag still ends on pointerup.
+		}
 		this.renderInspector();
 	}
 
@@ -1378,7 +1573,11 @@ export class EmoteStudio {
 		this.dragging = null;
 		this.plantRef = null;
 		if (this.controls) this.controls.enabled = true;
-		this.renderer?.domElement.releasePointerCapture?.(e.pointerId);
+		try {
+			this.renderer?.domElement.releasePointerCapture?.(e.pointerId);
+		} catch {
+			// Not captured: nothing to release.
+		}
 		this.commit();
 		this.renderInspector();
 	}
@@ -1480,9 +1679,12 @@ export class EmoteStudio {
 		const near = clip.keys.find((k) => Math.abs(k.t - this.playhead) < 0.02);
 		if (near) {
 			const closer = this.loopCloser(clip);
-			this.playhead = near.t;
-			this.selectedKey = near === closer ? this.keysOf(clip)[0] : near;
+			const key = near === closer ? this.keysOf(clip)[0] : near;
+			this.playhead = key.t;
+			this.selectedKey = key;
 			this.renderPlayhead();
+		} else {
+			this.selectedKey = null;
 		}
 		const selected = this.selectedKey;
 		if (selected !== this.scrubKey) {
@@ -1727,7 +1929,8 @@ export class EmoteStudio {
 
 		// --- Emote: icon, name, timing, loop
 		const emote = el("div", "es-card");
-		emote.append(heading("Emote"));
+		const emoteChip = el("span", "es-chip on", `${clip.duration.toFixed(2)} s${clip.loop ? " · bucle" : ""}`);
+		const emoteBody = this.foldable(emote, "emote", "Emote", emoteChip);
 		const ident = el("div", "es-ident");
 		const emojiBtn = plain("", () => {
 			this.emojiOpen = !this.emojiOpen;
@@ -1747,9 +1950,9 @@ export class EmoteStudio {
 			this.renderSide();
 		});
 		ident.append(emojiBtn, name);
-		emote.append(ident);
-		if (this.emojiOpen) emote.append(this.renderEmojiPicker(clip));
-		emote.append(
+		emoteBody.append(ident);
+		if (this.emojiOpen) emoteBody.append(this.renderEmojiPicker(clip));
+		emoteBody.append(
 			rangeField("Duración", clip.duration, EMOTE_CONFIG_LIMITS.minDuration, EMOTE_CONFIG_LIMITS.maxDuration, 0.05, (v) => `${v.toFixed(2)} s`, (v) =>
 				this.editClip((c) => {
 					// A pose sitting at the end (the usual "back to rest", or the loop closer) follows the end.
@@ -1769,12 +1972,17 @@ export class EmoteStudio {
 		keep.title = "Guarda una copia en tu cuenta para usarla en cualquiera de tus mapas";
 		keep.style.width = "100%";
 		keep.style.marginTop = "10px";
-		emote.append(keep);
+		emoteBody.append(keep);
 		box.append(emote);
 
 		// --- Motion style, with its curve, and the knobs of the styles in use
 		const motion = el("div", "es-card");
-		motion.append(heading("Estilo de movimiento"));
+		const styleChip = el("span", "es-chip on");
+		styleChip.style.setProperty("--c", STYLE_COLORS[clip.style]);
+		const styleDot = el("span", "es-dot");
+		styleDot.style.setProperty("--c", STYLE_COLORS[clip.style]);
+		styleChip.append(styleDot, document.createTextNode(EMOTE_STYLES.find((s) => s.id === clip.style)?.label ?? ""));
+		const motionBody = this.foldable(motion, "style", "Estilo de movimiento", styleChip);
 		const styles = el("div", "es-styles");
 		for (const style of EMOTE_STYLES) {
 			const card = plain("", () => this.editClip((c) => (c.style = style.id), true), `es-style${clip.style === style.id ? " on" : ""}`);
@@ -1783,7 +1991,7 @@ export class EmoteStudio {
 			card.append(curveSvg(style.id, clip.styleParams), el("span", "", style.label));
 			styles.append(card);
 		}
-		motion.append(styles, el("div", "es-style-desc", STYLE_INFO[clip.style]));
+		motionBody.append(styles, el("div", "es-style-desc", STYLE_INFO[clip.style]));
 		const params = resolveStyleParams(clip.styleParams);
 		const usedStyles = new Set<EmoteStyle>([clip.style, ...clip.keys.map((k) => k.style).filter((s): s is EmoteStyle => !!s)]);
 		for (const [param, range] of Object.entries(STYLE_PARAM_RANGES) as [keyof EmoteStyleParams, (typeof STYLE_PARAM_RANGES)[keyof EmoteStyleParams]][]) {
@@ -1797,7 +2005,7 @@ export class EmoteStudio {
 			const dot = el("span", "es-dot");
 			dot.style.setProperty("--c", STYLE_COLORS[range.style]);
 			field.querySelector("label")?.prepend(dot);
-			motion.append(field);
+			motionBody.append(field);
 		}
 		box.append(motion);
 
@@ -1807,7 +2015,7 @@ export class EmoteStudio {
 		const keys = this.keysOf(clip);
 		const count = this.poseCount(clip);
 		if (!key) {
-			pose.append(heading("Pose"), el("div", "es-note", "La línea roja está entre dos poses. Haz clic en un rombo de la línea de tiempo para editar esa pose, o añade una aquí."));
+			pose.append(heading("Entre dos poses"), el("div", "es-note", "Lo que ves es la mezcla de las poses de al lado. Arrastra un punto del muñeco para crear una pose aquí, o haz clic en un rombo para editar esa pose."));
 			const add = ibutton("plus", "Añadir pose aquí", () => this.addKeyAtPlayhead(), "primary");
 			add.style.marginTop = "10px";
 			add.style.width = "100%";
@@ -1851,10 +2059,13 @@ export class EmoteStudio {
 		map.append(this.bodyMapSvg(), info);
 		pose.append(map);
 
+		const fine = el("div", "es-fold");
+		const fineBody = this.foldable(fine, "fine", "Ajuste fino con números", null, "es-fold-h");
 		const jointBox = el("div");
 		jointBox.dataset.role = "joint-fields";
 		this.fillJointFields(jointBox, key, joint);
-		pose.append(jointBox);
+		fineBody.append(jointBox);
+		pose.append(fine);
 
 		const actions = el("div", "es-actions");
 		const action = (icon: StudioIconName, label: string, title: string, run: () => void, extra = "") => {
@@ -1872,6 +2083,31 @@ export class EmoteStudio {
 		box.append(pose, this.renderShortcuts());
 	}
 
+	/** Card section whose header folds it; returns the element its content goes into. */
+	private foldable(card: HTMLElement, id: string, title: string, summary: HTMLElement | null, headClass = "es-h"): HTMLDivElement {
+		const open = !this.collapsed.has(id);
+		const head = el("button", `${headClass} es-fold-toggle`);
+		head.type = "button";
+		head.title = open ? "Ocultar" : "Mostrar";
+		head.append(el("span", "", title));
+		const right = el("span", "es-fold-right");
+		if (summary && !open) right.append(summary);
+		right.append(icon18(open ? "chevron-up" : "chevron-down", 15));
+		head.append(right);
+		head.addEventListener("click", () => {
+			if (open) this.collapsed.add(id);
+			else this.collapsed.delete(id);
+			writeCollapsed([...this.collapsed]);
+			const scroll = this.inspectorEl.scrollTop;
+			this.renderInspector();
+			this.inspectorEl.scrollTop = scroll;
+		});
+		const body = el("div", "es-fold-body");
+		if (!open) body.style.display = "none";
+		card.append(head, body);
+		return body;
+	}
+
 	private renderShortcuts(): HTMLElement {
 		const keys = el("div", "es-keys");
 		const item = (label: string, ...caps: string[]) => {
@@ -1883,6 +2119,8 @@ export class EmoteStudio {
 		item("reproducir", "Espacio");
 		item("pose anterior / siguiente", "←", "→");
 		item("deshacer", "Ctrl Z");
+		item("borrar pose", "Supr");
+		item("duplicar pose", "Ctrl D");
 		item("cerrar", "Esc");
 		return keys;
 	}
@@ -2078,7 +2316,7 @@ export class EmoteStudio {
 		}
 		badge.style.display = "";
 		const key = this.selectedKey;
-		let text = "Entre poses · haz clic en un ◆ para editar";
+		let text = "Entre dos poses · arrastra un punto para crear una aquí";
 		let kind = "";
 		if (this.playing) {
 			text = "Reproduciendo";
@@ -2291,7 +2529,12 @@ export class EmoteStudio {
 		if (key === "escape") {
 			e.preventDefault();
 			if (typing) target.blur();
-			else this.close();
+			else this.onEscape();
+			return;
+		}
+		if ((e.ctrlKey || e.metaKey) && key === "d" && !typing) {
+			e.preventDefault();
+			this.duplicateKey();
 			return;
 		}
 		if ((e.ctrlKey || e.metaKey) && key === "z" && !typing) {
@@ -2309,6 +2552,11 @@ export class EmoteStudio {
 		if (key === " ") {
 			e.preventDefault();
 			this.togglePlay();
+			return;
+		}
+		if ((key === "delete" || key === "backspace") && this.selectedKey) {
+			e.preventDefault();
+			this.deleteKey();
 			return;
 		}
 		if (key === "arrowleft" || key === "arrowright") {

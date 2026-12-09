@@ -77,7 +77,7 @@ export class Game {
 	floatingTextManager: any;
 	emoteWheel: EmoteWheel | null = null;
 	/** The emote wheel or emote studio while one is open (InteractionCoordinator treats it as an overlay). */
-	activeEmoteOverlay: { isOpen: boolean; hide(): void } | null = null;
+	activeEmoteOverlay: { isOpen: boolean; hide(): void; onEscape?(): void } | null = null;
 		cameraController: any;
 		logicCameraSystem: any;
 	scopeController: any;

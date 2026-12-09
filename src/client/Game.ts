@@ -38,6 +38,8 @@ import { GunItem } from "./items/GunItem";
 import { JetpackItem } from "./items/JetpackItem";
 import { setupGameInput } from "./core/GameInput";
 import { EmoteWheel } from "./ui/EmoteWheel";
+import { setEmoteResolver } from "./character/emotes/emoteNet";
+import { findEmote } from "./character/emotes/emoteConfig";
 import { animate, setupDebugRender, setupOrientationGizmo, updateDebugRender, renderOrientationGizmo } from "./core/GameLoop";
 import { setupMultiplayerUI, updateConnectionStatus, handleRemoteShoot } from "./core/GameNetwork";
 import { buildEnvironment, loadLevelFromFile, updateEnvironmentConfig, updateEnvironmentLighting } from "./core/GameEnvironment";
@@ -251,6 +253,8 @@ export class Game {
 
 		this.floatingTextManager = new FloatingTextManager(this.sceneManager);
 		this.emoteWheel = new EmoteWheel(this);
+		// Remote players' custom emotes: look them up in this map's emotes until the clip itself arrives.
+		setEmoteResolver((id) => findEmote(this, id));
 
 			this.cameraController = new CameraController(
 				this.sceneManager.camera,

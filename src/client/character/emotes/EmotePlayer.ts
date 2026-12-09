@@ -18,6 +18,7 @@ export class EmotePlayer {
 	private time = 0;
 	private weight = 0;
 	private fadingOut = false;
+	private plays = 0;
 	private saved: { node: THREE.Object3D; rotation: THREE.Euler; position: THREE.Vector3 }[] = [];
 
 	get active(): boolean {
@@ -32,6 +33,21 @@ export class EmotePlayer {
 		return this.clip ? this.styleOverride || this.clip.style : null;
 	}
 
+	/** The clip playing (also while it fades out). */
+	get currentClip(): EmoteClip | null {
+		return this.clip;
+	}
+
+	/** Style picked on the wheel for this play, if any. */
+	get currentStyleOverride(): EmoteStyle | undefined {
+		return this.styleOverride;
+	}
+
+	/** Goes up on every play(), so a replay of the same emote is told apart from the one before. */
+	get playCount(): number {
+		return this.plays;
+	}
+
 	/** Seconds since the emote started (clip time, before speed). */
 	get elapsed(): number {
 		return this.time;
@@ -39,6 +55,7 @@ export class EmotePlayer {
 
 	play(clip: EmoteClip, styleOverride?: EmoteStyle, startAt = 0) {
 		const keepWeight = this.clip !== null;
+		this.plays++;
 		this.clip = clip;
 		this.keys = sortedKeys(clip);
 		this.usage = clipUsage(clip);

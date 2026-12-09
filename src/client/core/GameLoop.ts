@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { FuegoItem } from "../items/FuegoItem";
+import { EmoteSender } from "../character/emotes/emoteNet";
 import { normalizeGravityOrientation } from "../utils/GravityOrientation";
 import { vehicleUp } from "../vehicles/VehicleGravity";
 
@@ -704,7 +705,8 @@ export function animate(this: any) {
 				noPitchTilt: this.character.noPitchTilt !== undefined ? this.character.noPitchTilt : false,
 				isUsingJetpack: this.character.isUsingJetpack !== undefined ? this.character.isUsingJetpack : false,
 				gravityOrientation: this.character.getGravityOrientation ? this.character.getGravityOrientation() : "down",
-				gravityTransitionDuration: this.character.gravityTransitionDuration ?? 0.65
+				gravityTransitionDuration: this.character.gravityTransitionDuration ?? 0.65,
+				emote: (this._emoteSender ??= new EmoteSender()).state(this.character.polygonModelSkin?.emotePlayer)
 			};
 
 			this.networkManager.localRoleId = playerState.roleId;

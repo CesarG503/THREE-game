@@ -4,10 +4,14 @@ import { buildProgressBar, type HudLiveWidget } from "../deathScreen/DeathHudRun
 import { applyMotionFinalStates, applyMotionInitialStates, playMotionTracks, type MotionAnimation } from "./MotionTimeline";
 import {
 	DEATH_ONLY_LAYER_TYPES,
+	MOTION_FONTS,
 	formatMotionText,
+	reducedMotionCss,
 	getMotionPhaseDuration,
+	isMotionStyleKey,
 	splitMotionTimeline,
 	validateMotionCss,
+	validateMotionJson,
 	type MotionComposition,
 	type MotionRuntimeContext,
 } from "./ViperMotion";
@@ -65,7 +69,10 @@ function applyLayerStyle(node: HTMLElement, style?: Record<string, string | numb
 	if (!style) return;
 	const cssStyle = node.style as unknown as Record<string, string>;
 	for (const [key, value] of Object.entries(style)) {
+		// Only contract style keys reach the DOM (never cssText or other element.style members).
+		if (!isMotionStyleKey(key)) continue;
 		if (key === "rotation" || key === "scaleX" || key === "scaleY" || key === "gradient") continue;
+		if (key === "fontFamily" && typeof value === "string" && Object.prototype.hasOwnProperty.call(MOTION_FONTS, value)) { node.style.fontFamily = MOTION_FONTS[value]!; continue; }
 		if (PX_STYLE_KEYS.has(key)) {
 			cssStyle[key] = typeof value === "number" ? `${value}px` : String(value);
 		} else {
@@ -95,7 +102,13 @@ function applyLayerStyle(node: HTMLElement, style?: Record<string, string | numb
 	}
 }
 
-export function createMotionRenderer(composition: MotionComposition, options: MotionRendererOptions): MotionRenderer {
+export function createMotionRenderer(input: MotionComposition, options: MotionRendererOptions): MotionRenderer {
+	// The renderer never trusts its caller: it plays the validated copy, and an invalid composition falls back
+	// to the basic screen (the caller catches this error).
+	const checked = validateMotionJson(input, { context: options.context });
+	if (!checked.composition) throw new Error(`Viper Motion: composición no válida para ${options.context}: ${checked.errors.slice(0, 3).join(" · ")}`);
+	const composition = checked.composition;
+	const speed = composition.speed ?? 1;
 	const scopeId = resolveScopeId(options.scopeId);
 	const reducedMotion = Boolean(options.reducedMotion);
 	const currentVariables: Record<string, string> = { ...(options.variables ?? {}) };
@@ -109,6 +122,11 @@ export function createMotionRenderer(composition: MotionComposition, options: Mo
 	// and the small preview stage in the editor (vw would always measure the browser window).
 	root.style.cssText = "position:absolute;inset:0;overflow:hidden;pointer-events:none;contain:layout paint;container-type:size;";
 	root.style.setProperty("--vm-progress", "0");
+	// Simple-level parameters, published as CSS custom properties for the composition CSS and styles.
+	for (const [id, param] of Object.entries(composition.params ?? {})) {
+		const value = param.type === "font" ? MOTION_FONTS[String(param.value)] : param.type === "number" ? String(param.value) : String(param.value);
+		if (value !== undefined) root.style.setProperty(`--vm-${id}`, value);
+	}
 
 	let cubeScene: DeathCubeScene | null = null;
 	let backgroundEl: HTMLElement | null = null;
@@ -135,7 +153,8 @@ export function createMotionRenderer(composition: MotionComposition, options: Mo
 		const checked = validateMotionCss(composition.css, `#${scopeId}`);
 		if (!checked.errors.length) {
 			styleEl = document.createElement("style");
-			styleEl.textContent = checked.css;
+			styleEl.textContent = reducedMotion ? `${checked.css}
+${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 			root.appendChild(styleEl);
 		} else {
 			console.warn("[MotionCompositionRenderer] CSS inválido ignorado:", checked.errors);
@@ -238,19 +257,19 @@ export function createMotionRenderer(composition: MotionComposition, options: Mo
 		started = true;
 
 		if (reducedMotion) {
-			applyMotionFinalStates(resolveNode, phases.enter);
+			applyMotionFinalStates(resolveNode, phases.enter, { composition });
 			return;
 		}
 
 		if (startOptions?.covered) {
-			applyMotionFinalStates(resolveNode, phases.enter);
+			applyMotionFinalStates(resolveNode, phases.enter, { composition });
 		} else {
-			applyMotionInitialStates(resolveNode, phases.enter);
-			enterAnimations.push(...playMotionTracks(resolveNode, phases.enter));
+			applyMotionInitialStates(resolveNode, phases.enter, { composition });
+			enterAnimations.push(...playMotionTracks(resolveNode, phases.enter, { composition }));
 		}
 
 		cubeScene?.play(composition.backgroundTimeline || []);
-		ambientAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true }));
+		ambientAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true, composition }));
 	};
 
 	const setVariables = (variables: Record<string, string>): void => {
@@ -314,13 +333,13 @@ export function createMotionRenderer(composition: MotionComposition, options: Mo
 
 		// The artistic length is free (within durationMs). Screens never wait for it: the engine has
 		// already moved on when an exit plays (see ScreenExperiencePlayer.detachForMotionExit).
-		const exitDuration = getMotionPhaseDuration(phases.exit);
+		const exitDuration = getMotionPhaseDuration(phases.exit, composition.labels) / speed;
 		if (disposed || reducedMotion || phases.exit.length === 0 || exitDuration <= 0) {
 			exitPromise = Promise.resolve();
 			return exitPromise;
 		}
 
-		exitAnimations.push(...playMotionTracks(resolveNode, phases.exit));
+		exitAnimations.push(...playMotionTracks(resolveNode, phases.exit, { composition }));
 		// The background preset is not a layer, so it fades with the exit to reveal what is underneath.
 		if (backgroundEl) {
 			backgroundEl.style.transition = `opacity ${exitDuration}ms ease-in-out`;

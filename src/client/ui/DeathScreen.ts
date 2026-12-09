@@ -15,7 +15,7 @@ import {
 } from "../types/experienceMode.types";
 import { DeathAnimationService, loadAnime } from "../managers/DeathAnimationService";
 import { createDeathCubeScene, type DeathCubeScene } from "./studio/DeathCubeBackground";
-import { splitMotionTimeline, validateMotionCss, validateMotionJson, type MotionComposition } from "./studio/ViperMotion";
+import { getMotionPhaseDuration, reducedMotionCss, splitMotionTimeline, validateMotionCss, validateMotionJson, type MotionComposition } from "./studio/ViperMotion";
 import { applyMotionFinalStates, applyMotionInitialStates, playMotionTracks, playMotionExitSnapshot, cancelMotionExitSnapshots } from "./studio/MotionTimeline";
 import { applyDeathAmbient, applyDeathOverlay } from "./deathScreen/DeathAmbientFx";
 import { createDefaultCubeEnvironment, type DeathCubeRenderHost } from "./deathScreen/DeathCubeEnvironment";
@@ -108,6 +108,8 @@ export class DeathScreen {
 	private cubeScene: DeathCubeScene | null = null;
 	private hiddenStudioCanvases: Array<{ element: HTMLElement; visibility: string }> = [];
 	private motionRun = 0;
+	private actionGuardTimer: ReturnType<typeof setTimeout> | null = null;
+	private actionFallback: HTMLElement | null = null;
 	private isExiting = false;
 	private renderHost?: DeathCubeRenderHost;
 	private previewHiddenElements: Array<{ element: HTMLElement; display: string }> = [];
@@ -557,6 +559,49 @@ export class DeathScreen {
 		this.cubeScene = null;
 		this.motionStyle?.remove();
 		this.motionStyle = null;
+		if (this.actionGuardTimer) clearTimeout(this.actionGuardTimer);
+		this.actionGuardTimer = null;
+		this.actionFallback?.remove();
+		this.actionFallback = null;
+	}
+
+	/**
+	 * Engine guarantee: once a composition's entrance has played, the primary action must be visible, on screen
+	 * and on top. If the composition hides, shrinks, moves or covers it, the engine shows its own button, which
+	 * composition CSS cannot select (Enter / Space also keep working, as always).
+	 */
+	private scheduleActionGuard(afterMs: number) {
+		if (this.actionGuardTimer) clearTimeout(this.actionGuardTimer);
+		const run = this.motionRun;
+		this.actionGuardTimer = setTimeout(() => {
+			this.actionGuardTimer = null;
+			if (run === this.motionRun && !this.isExiting) this.ensureActionReachable();
+		}, Math.max(0, afterMs));
+	}
+
+	private ensureActionReachable() {
+		const primary = this.currentButtons.find((b) => b.isPrimary) || this.currentButtons[0];
+		if (!primary || this.actionFallback || !this.element.isConnected) return;
+		const btn = primary.button;
+		const rect = btn.getBoundingClientRect();
+		const inView = rect.width >= 24 && rect.height >= 16 && rect.right > 0 && rect.bottom > 0 && rect.left < window.innerWidth && rect.top < window.innerHeight;
+		let opacity = 1;
+		for (let node: HTMLElement | null = btn; node && node !== document.body; node = node.parentElement) {
+			const style = getComputedStyle(node);
+			if (style.display === "none" || style.visibility === "hidden") { opacity = 0; break; }
+			opacity *= Number(style.opacity) || 0;
+		}
+		const hit = inView ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) : null;
+		const onTop = !!hit && (hit === btn || btn.contains(hit));
+		if (inView && opacity >= 0.2 && onTop) return;
+		const fallback = document.createElement("button");
+		fallback.type = "button";
+		fallback.className = "viper-btn viper-btn--primary viper-death-action-fallback";
+		fallback.textContent = primary.action === "respawn" ? "Reaparecer (Enter)" : `${btn.textContent?.trim() || "Continuar"} (Enter)`;
+		fallback.style.cssText = "position:fixed;left:50%;bottom:6%;transform:translateX(-50%);z-index:2147483000;pointer-events:auto;opacity:1;min-width:220px;";
+		fallback.onclick = (e) => { e.stopPropagation(); this.triggerAction(primary.action); };
+		this.element.appendChild(fallback);
+		this.actionFallback = fallback;
 	}
 
 	private applyCustomMotion(config: DeathScreenConfig, reducedMotion: boolean) {
@@ -567,13 +612,16 @@ export class DeathScreen {
 			const checked = validateMotionCss(css);
 			if (!checked.errors.length) {
 				this.motionStyle = document.createElement("style");
-				this.motionStyle.textContent = checked.css;
+				// Reduced motion also stops the composition's CSS animations, not only its tracks.
+				this.motionStyle.textContent = reducedMotion ? `${checked.css}
+${reducedMotionCss()}` : checked.css;
 				this.element.appendChild(this.motionStyle);
 			}
 		}
 		if (!motion) return;
 		if (reducedMotion) {
-			applyMotionFinalStates(id => this.visualContainer.querySelector<HTMLElement>(`[data-element-id="${id}"]`) ?? undefined, splitMotionTimeline(motion.timeline).enter, { appendTransform: true });
+			applyMotionFinalStates(id => this.visualContainer.querySelector<HTMLElement>(`[data-element-id="${id}"]`) ?? undefined, splitMotionTimeline(motion.timeline).enter, { appendTransform: true, composition: motion });
+			this.scheduleActionGuard(150);
 			return;
 		}
 		// Same track runner as the loading / transition screens (studio/MotionTimeline).
@@ -581,10 +629,11 @@ export class DeathScreen {
 		const resolveNode = (targetId: string) =>
 			Array.from(this.visualContainer.children).find((child) => (child as HTMLElement).dataset.elementId === targetId) as HTMLElement | undefined;
 		const phases = splitMotionTimeline(motion.timeline);
-		applyMotionInitialStates(resolveNode, phases.enter, { appendTransform: true });
+		applyMotionInitialStates(resolveNode, phases.enter, { appendTransform: true, composition: motion });
 		this.cubeScene?.play(motion.backgroundTimeline || []);
-		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.enter));
-		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true }));
+		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.enter, { composition: motion }));
+		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true, composition: motion }));
+		this.scheduleActionGuard(getMotionPhaseDuration(phases.enter, motion.labels) / (motion.speed ?? 1) + 150);
 	}
 
 	hide() {

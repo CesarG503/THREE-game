@@ -822,11 +822,8 @@ export class ScreenExperienceStore {
 				for (const propKey of ["color", "backgroundColor"] as const) {
 					const pair = track.properties[propKey];
 					if (Array.isArray(pair)) {
-						const nextPair: [number | string, number | string] = [
-							typeof pair[0] === "string" ? replaceInString(pair[0]) : pair[0],
-							typeof pair[1] === "string" ? replaceInString(pair[1]) : pair[1],
-						];
-						if (nextPair[0] !== pair[0] || nextPair[1] !== pair[1]) {
+						const nextPair = pair.map((value) => (typeof value === "string" ? replaceInString(value) : value));
+						if (nextPair.some((value, index) => value !== pair[index])) {
 							track.properties[propKey] = nextPair;
 							changed = true;
 						}

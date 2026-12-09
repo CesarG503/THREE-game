@@ -496,7 +496,7 @@ export class ScreenExperiencePlayer {
 		}
 		// The map change waits for the cover animation, but never longer than the engine budget.
 		const { enter } = splitMotionTimeline(this.experience.motion.timeline || []);
-		return Math.min(Math.max(base, getMotionPhaseDuration(enter)), MOTION_COVER_BUDGET_MS);
+		return Math.min(Math.max(base, getMotionPhaseDuration(enter, this.experience.motion.labels) / (this.experience.motion.speed ?? 1)), MOTION_COVER_BUDGET_MS);
 	}
 
 	get isStarted(): boolean {

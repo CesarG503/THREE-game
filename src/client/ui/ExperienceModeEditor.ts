@@ -15,7 +15,7 @@ import {
 import type { DeathScreenEditor } from "./DeathScreenEditor";
 import { renderStudioIcon } from "./studio/StudioIcons";
 import type { MotionComposition } from "./studio/ViperMotion";
-import { validateMotionJson } from "./studio/ViperMotion";
+import { resolveTrackStart, validateMotionJson } from "./studio/ViperMotion";
 import { StudioBackgroundManager } from "./studio/StudioBackgroundManager";
 import { CUBE_DEFAULTS } from "./studio/DeathCubeBackground";
 import ultimaLuz from "./studio/presets/ultima-luz.json";
@@ -944,8 +944,8 @@ export class ExperienceModeEditor {
 						width: layer.width ?? 40, height: layer.height ?? 10, visible: true,
 						content: layer.content || "", action: layer.action, style: layer.style || {},
 						keyframes: motion.timeline.filter((track) => track.target === layer.id).flatMap((track) => [
-							{ time: track.at, ...Object.fromEntries(Object.entries(track.properties).map(([key, pair]) => [key, pair[0]])) },
-							{ time: track.at + track.duration, ...Object.fromEntries(Object.entries(track.properties).map(([key, pair]) => [key, pair[1]])) },
+							{ time: resolveTrackStart(track, motion.labels), ...Object.fromEntries(Object.entries(track.properties).map(([key, pair]) => [key, pair[0]])) },
+							{ time: resolveTrackStart(track, motion.labels) + track.duration, ...Object.fromEntries(Object.entries(track.properties).map(([key, pair]) => [key, pair[1]])) },
 						]),
 					})) as DeathScreenElement[];
 					const title = screen.elements.find((element) => element.type === "title");

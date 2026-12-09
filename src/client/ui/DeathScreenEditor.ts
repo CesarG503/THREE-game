@@ -35,7 +35,7 @@ import { StudioTokens } from "./studio/StudioTokens";
 import { renderStudioIcon, type StudioIconName } from "./studio/StudioIcons";
 import { StudioBackgroundManager } from "./studio/StudioBackgroundManager";
 import { createDeathCubeScene, CUBE_DEFAULTS, type DeathCubeScene } from "./studio/DeathCubeBackground";
-import { validateMotionCss, validateMotionJson, BACKGROUND_RANGES, type MotionComposition, type MotionBackgroundProperty } from "./studio/ViperMotion";
+import { validateMotionCss, validateMotionJson, resolveTrackStart, BACKGROUND_RANGES, type MotionComposition, type MotionBackgroundProperty } from "./studio/ViperMotion";
 import { renderMotionCodePanel } from "./studio/MotionCodePanel";
 import { StudioGraphEditor, type BezierCurveTuple } from "./studio/StudioGraphEditor";
 import { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } from "./deathScreen/DeathScreenTemplates";
@@ -216,7 +216,7 @@ export class DeathScreenEditor {
 					}
 				}
 				composition.timeline = tracks;
-				composition.durationMs = Math.max(composition.durationMs, ...tracks.map((track) => track.at + track.duration));
+				composition.durationMs = Math.max(composition.durationMs, ...tracks.map((track) => resolveTrackStart(track, composition.labels) + track.duration));
 				const jsonField = this.propertiesPanelEl?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Motion JSON"]');
 				if (jsonField && document.activeElement !== jsonField) jsonField.value = JSON.stringify(composition, null, 2);
 			}
@@ -5790,7 +5790,7 @@ export class DeathScreenEditor {
 						const element = this.screen.elements.find((item) => item.id === track.target);
 						if (element) {
 							const frames = element.keyframes || (element.keyframes = []);
-							for (const [time, position] of [[track.at, 0], [track.at + track.duration, 1]] as const) {
+							for (const [time, position] of [[resolveTrackStart(track, composition.labels), 0], [resolveTrackStart(track, composition.labels) + track.duration, 1]] as const) {
 								let frame = frames.find((item) => item.time === time);
 								if (!frame) { frame = { time }; frames.push(frame); }
 								Object.assign(frame, Object.fromEntries(Object.entries(track.properties).map(([key, value]) => [key, value[position]])));

@@ -1,5 +1,21 @@
 import { animate } from "animejs/animation";
-import { getMotionInitialValues, getMotionPhaseDuration, splitMotionTimeline, validateMotionCss, type MotionComposition, type MotionTrack } from "./ViperMotion";
+import { createSpring, cubicBezier, eases, steps } from "animejs/easings";
+import {
+	MOTION_EASE_NAMES,
+	computeStaggerDelays,
+	getMotionInitialValues,
+	getMotionPhaseDuration,
+	motionGroups,
+	resolveTrackStart,
+	resolveTrackValues,
+	splitMotionTimeline,
+	staggerUpperBound,
+	trackLayerIds,
+	validateMotionCss,
+	type MotionComposition,
+	type MotionEase,
+	type MotionTrack,
+} from "./ViperMotion";
 
 const exitSnapshots = new Set<() => void>();
 let snapshotId = 0;
@@ -17,7 +33,7 @@ export function cancelMotionExitSnapshots(): void {
 export function playMotionExitSnapshot(snapshot: HTMLElement, composition: MotionComposition, anchor?: HTMLElement): void {
 	cancelMotionExitSnapshots();
 	const tracks = splitMotionTimeline(composition.timeline).exit;
-	const duration = getMotionPhaseDuration(tracks);
+	const duration = getMotionPhaseDuration(tracks, composition.labels) / (composition.speed ?? 1);
 	if (!tracks.length || duration <= 0) return;
 	snapshot.dataset.motionExit = "death";
 	snapshot.inert = true;
@@ -36,7 +52,7 @@ export function playMotionExitSnapshot(snapshot: HTMLElement, composition: Motio
 		}
 		document.body.appendChild(snapshot);
 	}
-	const animations = playMotionTracks(id => snapshot.querySelector<HTMLElement>(`[data-element-id="${id}"]`) ?? undefined, tracks);
+	const animations = playMotionTracks(id => snapshot.querySelector<HTMLElement>(`[data-element-id="${id}"]`) ?? undefined, tracks, { composition });
 	// Every composition eventually reveals the live game, even if its own exit leaves a layer opaque.
 	const reveal = snapshot.animate([{ opacity: 1 }, { opacity: 0 }], { duration, fill: "forwards" });
 	let done = false;
@@ -61,7 +77,55 @@ export interface MotionAnimation {
 
 export type MotionNodeResolver = (targetId: string) => HTMLElement | undefined;
 
-/** Applies motion values (opacity, colors and transforms) to a node without animating. */
+/** Composition-wide settings the track runner needs (groups, labels, speed, intensity). */
+export type MotionPlaybackContext = Pick<MotionComposition, "layers" | "labels" | "speed" | "intensity">;
+
+const EASE_NAMES = new Set(MOTION_EASE_NAMES);
+
+/** Builds the Anime.js easing from a validated ease. A spring keeps the track's duration (its curve, not its own length). */
+function toAnimeEase(ease: MotionEase | undefined): string | ((t: number) => number) {
+	if (ease === undefined) return "linear";
+	// Names come from the closed list and resolve to functions here: no creator string reaches the Anime.js parser.
+	if (typeof ease === "string") {
+		const fn = EASE_NAMES.has(ease) ? (eases as Record<string, any>)[ease] : undefined;
+		if (typeof fn !== "function") return "linear";
+		return /Back$|Elastic$/.test(ease) ? fn() : fn;
+	}
+	if (ease.name === "spring") return createSpring({ bounce: (ease as any).bounce ?? 0.3, duration: (ease as any).duration ?? 600 }).ease;
+	if (ease.name === "cubicBezier") { const [a, b, c, d] = (ease as any).points as number[]; return cubicBezier(a!, b!, c!, d!); }
+	if (ease.name === "steps") return steps((ease as any).count);
+	const factory = EASE_NAMES.has(ease.name) ? (eases as Record<string, any>)[ease.name] : undefined;
+	if (typeof factory !== "function") return "linear";
+	if (/Back$/.test(ease.name)) return factory((ease as any).overshoot ?? 1.7);
+	if (/Elastic$/.test(ease.name)) return factory((ease as any).amplitude ?? 1, (ease as any).period ?? 0.3);
+	return factory;
+}
+
+const PX = (v: number | string) => (typeof v === "number" ? `${v}px` : v);
+const DEG = (v: number | string) => (typeof v === "number" ? `${v}deg` : v);
+
+/**
+ * Turns validated keyframe values into Anime.js properties. Every key is chosen here: nothing from the
+ * composition is spread into the Anime.js options.
+ */
+function toAnimeProperties(values: Record<string, Array<number | string>>): Record<string, Array<number | string>> {
+	const out: Record<string, Array<number | string>> = {};
+	for (const key of ["opacity", "translateX", "translateY", "translateZ", "scale", "scaleX", "scaleY", "rotate", "rotateX", "rotateY", "rotateZ", "skewX", "skewY", "color", "backgroundColor", "borderColor", "clipPath"]) {
+		if (values[key]) out[key] = values[key]!;
+	}
+	if (values.letterSpacing) out.letterSpacing = values.letterSpacing.map(PX);
+	const blur = values.blur, brightness = values.brightness;
+	if (blur || brightness) {
+		const length = Math.max(blur?.length ?? 0, brightness?.length ?? 0);
+		out.filter = Array.from({ length }, (_, i) => [
+			blur ? `blur(${blur[Math.min(i, blur.length - 1)]}px)` : "",
+			brightness ? `brightness(${brightness[Math.min(i, brightness.length - 1)]})` : "",
+		].filter(Boolean).join(" "));
+	}
+	return out;
+}
+
+/** Applies motion values (opacity, colors, filters, clipping and transforms) to a node without animating. */
 export function applyMotionValues(
 	node: HTMLElement,
 	values: Record<string, number | string>,
@@ -70,40 +134,64 @@ export function applyMotionValues(
 	if (values.opacity !== undefined) node.style.opacity = String(values.opacity);
 	if (values.color !== undefined) node.style.color = String(values.color);
 	if (values.backgroundColor !== undefined) node.style.backgroundColor = String(values.backgroundColor);
+	if (values.borderColor !== undefined) node.style.borderColor = String(values.borderColor);
+	if (values.letterSpacing !== undefined) node.style.letterSpacing = PX(values.letterSpacing);
+	if (values.clipPath !== undefined) node.style.clipPath = String(values.clipPath);
+	if (values.blur !== undefined || values.brightness !== undefined) {
+		node.style.filter = [values.blur !== undefined ? `blur(${values.blur}px)` : "", values.brightness !== undefined ? `brightness(${values.brightness})` : ""].filter(Boolean).join(" ");
+	}
+	// Same order as the v1 runtime (translate, scale, rotate), then the v2 transforms.
 	const transforms = [
-		values.translateX !== undefined ? `translateX(${values.translateX}px)` : "",
-		values.translateY !== undefined ? `translateY(${values.translateY}px)` : "",
+		values.translateX !== undefined ? `translateX(${PX(values.translateX)})` : "",
+		values.translateY !== undefined ? `translateY(${PX(values.translateY)})` : "",
+		values.translateZ !== undefined ? `translateZ(${PX(values.translateZ)})` : "",
 		values.scale !== undefined ? `scale(${values.scale})` : "",
-		values.rotate !== undefined ? `rotate(${values.rotate}deg)` : "",
+		values.scaleX !== undefined ? `scaleX(${values.scaleX})` : "",
+		values.scaleY !== undefined ? `scaleY(${values.scaleY})` : "",
+		values.rotate !== undefined ? `rotate(${DEG(values.rotate)})` : "",
+		values.rotateX !== undefined ? `rotateX(${DEG(values.rotateX)})` : "",
+		values.rotateY !== undefined ? `rotateY(${DEG(values.rotateY)})` : "",
+		values.rotateZ !== undefined ? `rotateZ(${DEG(values.rotateZ)})` : "",
+		values.skewX !== undefined ? `skewX(${DEG(values.skewX)})` : "",
+		values.skewY !== undefined ? `skewY(${DEG(values.skewY)})` : "",
 	].filter(Boolean);
 	if (!transforms.length) return;
 	// Death screen elements keep their anchor transform, so the motion transform is appended there.
 	node.style.transform = options.appendTransform ? `${node.style.transform} ${transforms.join(" ")}`.trim() : transforms.join(" ");
 }
 
-/** Puts every track target in the first `from` value of its tracks, before any animation starts. */
+/** Puts every track target in the first value of its tracks, before any animation starts. */
 export function applyMotionInitialStates(
 	resolveNode: MotionNodeResolver,
 	tracks: MotionTrack[],
-	options: { appendTransform?: boolean } = {},
+	options: { appendTransform?: boolean; composition?: MotionPlaybackContext } = {},
 ): void {
-	for (const [targetId, values] of getMotionInitialValues(tracks)) {
+	for (const [targetId, values] of getMotionInitialValues(tracks, options.composition)) {
 		const node = resolveNode(targetId);
 		if (node) applyMotionValues(node, values, options);
 	}
 }
 
-/** Puts every track target in the last `to` value of its tracks (reduced motion, already-covered screens). */
+/** Puts every track target in the last value of its tracks (reduced motion, already-covered screens). */
 export function applyMotionFinalStates(
 	resolveNode: MotionNodeResolver,
 	tracks: MotionTrack[],
-	options: { appendTransform?: boolean } = {},
+	options: { appendTransform?: boolean; composition?: MotionPlaybackContext } = {},
 ): void {
+	const composition = options.composition;
+	const groups = composition ? motionGroups(composition) : undefined;
+	const end = (t: MotionTrack) => resolveTrackStart(t, composition?.labels) + t.duration;
 	const finalValues = new Map<string, Record<string, number | string>>();
-	for (const track of [...tracks].sort((a, b) => a.at + a.duration - (b.at + b.duration))) {
-		const values = finalValues.get(track.target) || {};
-		for (const [key, pair] of Object.entries(track.properties)) values[key] = pair[1];
-		finalValues.set(track.target, values);
+	for (const track of [...tracks].sort((a, b) => end(a) - end(b))) {
+		if (track.segments || track.shapes) continue;
+		const ids = trackLayerIds(track, groups);
+		ids.forEach((id, index) => {
+			const values = finalValues.get(id) || {};
+			for (const [key, list] of Object.entries(resolveTrackValues(track, index, ids.length, composition?.intensity ?? 1))) {
+				if (list.length) values[key] = list[list.length - 1]!;
+			}
+			finalValues.set(id, values);
+		});
 	}
 	for (const [targetId, values] of finalValues) {
 		const node = resolveNode(targetId);
@@ -111,25 +199,45 @@ export function applyMotionFinalStates(
 	}
 }
 
-/** Plays tracks with Anime.js. `loop` repeats them (ambient phase) until they are cancelled. */
+/**
+ * Plays tracks with Anime.js. `loop` marks the ambient phase: its tracks repeat until they are cancelled.
+ * Text segments and vector shapes are played by their own runners (kinetic type and 2D graphics).
+ */
 export function playMotionTracks(
 	resolveNode: MotionNodeResolver,
 	tracks: MotionTrack[],
-	options: { loop?: boolean } = {},
+	options: { loop?: boolean; composition?: MotionPlaybackContext } = {},
 ): MotionAnimation[] {
 	const animations: MotionAnimation[] = [];
+	const composition = options.composition;
+	const groups = composition ? motionGroups(composition) : undefined;
+	const speed = composition?.speed ?? 1;
+	const intensity = composition?.intensity ?? 1;
 	for (const track of tracks) {
-		const node = resolveNode(track.target);
-		if (!node) continue;
-		animations.push(
-			animate(node, {
-				...track.properties,
-				duration: track.duration,
-				delay: track.at,
-				ease: track.ease || "linear",
-				...(options.loop ? { loop: true, alternate: track.alternate ?? true } : {}),
-			}),
-		);
+		if (track.segments || track.shapes) continue;
+		const ids = trackLayerIds(track, groups);
+		const delays = computeStaggerDelays(track.stagger, ids.length);
+		const bound = staggerUpperBound(track.stagger, ids.length);
+		const start = resolveTrackStart(track, composition?.labels);
+		const ease = toAnimeEase(track.ease);
+		ids.forEach((id, index) => {
+			const node = resolveNode(id);
+			if (!node) return;
+			const properties = toAnimeProperties(resolveTrackValues(track, index, ids.length, intensity));
+			if (!Object.keys(properties).length) return;
+			const delay = start + Math.min(delays[index] ?? 0, bound);
+			animations.push(
+				animate(node, {
+					...properties,
+					duration: track.duration / speed,
+					delay: delay / speed,
+					ease,
+					...(options.loop
+						? { loop: true, alternate: track.alternate ?? true }
+						: track.loop ? { loop: track.loop, alternate: track.alternate ?? false } : {}),
+				}),
+			);
+		});
 	}
 	return animations;
 }

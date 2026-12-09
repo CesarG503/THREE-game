@@ -3,7 +3,10 @@ import { Game } from "./Game";
 import { renderLobby } from "./ui/LobbyScreen";
 import { getStoredAuth, renderAuthScreen } from "./ui/AuthScreen";
 import type { GameMode } from "./types";
+import { beginRouteLoading, endRouteLoading } from "./managers/screens/RouteLoadingPresentation";
+import { prefetchPlatformMap } from "./platform/mapRuntime";
 import {
+	cancelDetachedScreenExits,
 	holdScreenForHandoff,
 	releaseHeldScreen,
 	type ScreenExperiencePlayer,
@@ -19,6 +22,7 @@ let activeTransitionOut: ScreenExperiencePlayer | null = null;
 let routeTransitionToken = 0;
 
 const disposeTransitionOut = () => {
+	cancelDetachedScreenExits();
 	if (activeTransitionOut) {
 		activeTransitionOut.dispose();
 		activeTransitionOut = null;
@@ -61,6 +65,8 @@ const startGame = () => {
 	if (game && activeGameKey === nextGameKey) return;
 
 	stopGame();
+	if (willLoadPlatformMap(router.getMode())) beginRouteLoading();
+	else endRouteLoading();
 	activeGameKey = nextGameKey;
 	game = new Game(router);
 	// Dev-only handle for console debugging (stripped from production builds).
@@ -136,6 +142,7 @@ const applyRoute = (mode: GameMode) => {
 const handleRoute = (mode: GameMode) => {
 	const token = ++routeTransitionToken;
 	disposeTransitionOut();
+	if (!willLoadPlatformMap(mode)) endRouteLoading();
 
 	const leavingGame = isLeavingActiveGame(mode) ? game : null;
 	const transitionOutPresetId = leavingGame?.getScreensConfig?.()?.transitionOutPresetId;
@@ -144,10 +151,13 @@ const handleRoute = (mode: GameMode) => {
 		return;
 	}
 
+	const destinationMap = willLoadPlatformMap(mode) ? prefetchPlatformMap(router.getRoomId()) : null;
 	const mapId = leavingGame.activePlatformMap?.id;
 	const context = {
 		mapId,
 		mapName: leavingGame.activePlatformMap?.name,
+		fromMapName: leavingGame.activePlatformMap?.name,
+		// {to_map} is filled in when the destination's real name arrives (see prefetch below).
 		mode: leavingGame.gameMode,
 		roomId: leavingGame.roomId,
 	};
@@ -168,6 +178,10 @@ const handleRoute = (mode: GameMode) => {
 					game: leavingGame,
 				});
 				activeTransitionOut = player;
+				// The destination is fetched now (the next game reuses this request) so {to_map} shows its real name.
+				void destinationMap?.then((map) => {
+					if (map?.name && token === routeTransitionToken) player.updateContext({ toMapName: map.name });
+				});
 				if (player.experience.motion) {
 					await player.play({ autoDispose: false });
 					if (token !== routeTransitionToken) {

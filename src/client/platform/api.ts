@@ -256,6 +256,16 @@ export function getAssetFileUrl(assetId: string) {
 	return `${getApiBaseUrl()}/assets/${encodeURIComponent(assetId)}/file`;
 }
 
+/** Reads an existing MinIO resource with the same authorization as the asset API. */
+export async function getAssetFileBlob(assetId: string, signal?: AbortSignal): Promise<Blob> {
+	const headers = new Headers();
+	const token = getStoredAuth()?.session.token;
+	if (token) headers.set("Authorization", `Bearer ${token}`);
+	const response = await fetch(getAssetFileUrl(assetId), { headers, signal });
+	if (!response.ok) throw new Error(`Recurso no disponible (${response.status}).`);
+	return response.blob();
+}
+
 export async function apiFetch<T>(
 	path: string,
 	options: RequestInit & { auth?: boolean } = {},

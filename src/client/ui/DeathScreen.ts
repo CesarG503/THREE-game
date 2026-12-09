@@ -16,7 +16,7 @@ import {
 import { DeathAnimationService, loadAnime } from "../managers/DeathAnimationService";
 import { createDeathCubeScene, type DeathCubeScene } from "./studio/DeathCubeBackground";
 import { splitMotionTimeline, validateMotionCss, validateMotionJson, type MotionComposition } from "./studio/ViperMotion";
-import { applyMotionInitialStates, playMotionTracks } from "./studio/MotionTimeline";
+import { applyMotionFinalStates, applyMotionInitialStates, playMotionTracks, playMotionExitSnapshot, cancelMotionExitSnapshots } from "./studio/MotionTimeline";
 import { applyDeathAmbient, applyDeathOverlay } from "./deathScreen/DeathAmbientFx";
 import { createDefaultCubeEnvironment, type DeathCubeRenderHost } from "./deathScreen/DeathCubeEnvironment";
 import {
@@ -335,6 +335,7 @@ export class DeathScreen {
 	}
 
 	show(state: DeathState) {
+		cancelMotionExitSnapshots();
 		resetGameHud("death");
 		suppressGameHud("death");
 		if (this.isPreviewing) this.restorePreviewChrome();
@@ -570,7 +571,11 @@ export class DeathScreen {
 				this.element.appendChild(this.motionStyle);
 			}
 		}
-		if (!motion || reducedMotion) return;
+		if (!motion) return;
+		if (reducedMotion) {
+			applyMotionFinalStates(id => this.visualContainer.querySelector<HTMLElement>(`[data-element-id="${id}"]`) ?? undefined, splitMotionTimeline(motion.timeline).enter, { appendTransform: true });
+			return;
+		}
 		// Same track runner as the loading / transition screens (studio/MotionTimeline).
 		// Tracks without a phase are "enter", so existing compositions play exactly as before.
 		const resolveNode = (targetId: string) =>
@@ -611,6 +616,7 @@ export class DeathScreen {
 	}
 
 	destroy() {
+		cancelMotionExitSnapshots();
 		for (const { element, visibility } of this.hiddenStudioCanvases) element.style.visibility = visibility;
 		this.hiddenStudioCanvases = [];
 		this.clearCountdown();
@@ -1327,6 +1333,14 @@ export class DeathScreen {
 		const config = this.lastDeathState?.activeMode?.deathScreen;
 		const exitType = config?.animations?.exitAnimation || "none";
 		const isReduced = config?.accessibility?.reduceMotion || this.animationService.isReducedMotion();
+		const motion = config?.motion ? validateMotionJson(config.motion).composition : undefined;
+		if (!isReduced && motion && splitMotionTimeline(motion.timeline).exit.length && action !== "lobby") {
+			const snapshot = this.element.cloneNode(true) as HTMLElement;
+			this.hide();
+			this.onActionCallback?.(action); // gameplay authority is never held by the artistic duration
+			if (this.element.isConnected) playMotionExitSnapshot(snapshot, motion, this.element);
+			return;
+		}
 
 		if (exitType !== "none" && !isReduced && this.element?.style?.display === "flex") {
 			this.isExiting = true;

@@ -82,7 +82,7 @@ export interface MotionComposition {
 	backgroundPreset?: "bg_3d_vignette" | "bg_proc_competitivo" | "bg_voxel_cubes";
 	backgroundScene?: MotionBackgroundScene;
 	backgroundTimeline?: MotionBackgroundTrack[];
-	layers: Array<{ id: string; type: string; content?: string; x?: number; y?: number; width?: number; height?: number; style?: Record<string, string | number>; action?: string }>;
+	layers: Array<{ id: string; type: string; content?: string; assetId?: string; alt?: string; fit?: "contain" | "cover"; x?: number; y?: number; width?: number; height?: number; style?: Record<string, string | number>; action?: string }>;
 	timeline: MotionTrack[];
 	css?: string;
 }
@@ -114,6 +114,9 @@ export function validateMotionCss(css: string, scope = DEFAULT_CSS_SCOPE): { css
 	if (declarationCount > 128) errors.push("El CSS supera 128 declaraciones.");
 	if (keyframeCount > 16) errors.push("El CSS supera 16 reglas de animación.");
 	if (errors.length) return { css: "", errors };
+	const animationNames = new Map<string, string>();
+	root.walkAtRules("keyframes", rule => { const name = rule.params; rule.params = `${safeScope.slice(1)}-${name}`; animationNames.set(name, rule.params); });
+	root.walkDecls(/^(animation|animation-name)$/, decl => { decl.value = decl.value.replace(/\bvm-[a-z0-9_-]+\b/g, name => animationNames.get(name) ?? name); });
 	root.walkRules((rule) => { if (rule.parent?.type !== "atrule") rule.selectors = rule.selectors.map((selector) => `${safeScope} ${selector.trim()}`); });
 	return { css: root.toString(), errors: [] };
 }
@@ -165,6 +168,9 @@ export function validateMotionJson(input: unknown, options?: { context?: MotionR
 			errors.push(`La capa ${layer?.id} solo funciona en pantallas de muerte.`);
 		}
 		if (layer?.content !== undefined && (typeof layer.content !== "string" || layer.content.length > 500)) errors.push("Contenido de capa inválido.");
+		if (layer?.assetId !== undefined && (layer.type !== "image" || typeof layer.assetId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$/.test(layer.assetId))) errors.push(`layers.${layer?.id}.assetId: usa el identificador de una imagen de la biblioteca.`);
+		if (layer?.alt !== undefined && (typeof layer.alt !== "string" || layer.alt.length > 500)) errors.push(`layers.${layer?.id}.alt: texto alternativo de hasta 500 caracteres.`);
+		if (layer?.fit !== undefined && !["contain", "cover"].includes(layer.fit)) errors.push(`layers.${layer?.id}.fit: usa contain o cover.`);
 		if (variableContexts.length && typeof layer?.content === "string") {
 			for (const match of layer.content.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) {
 				const token = match[1];

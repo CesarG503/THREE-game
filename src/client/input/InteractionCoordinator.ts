@@ -87,7 +87,13 @@ export class InteractionCoordinator {
     return menu?.isVisible && menu.container?.style.display !== 'none';
   }
 
+  private get screenBlocking(): boolean {
+    return document.documentElement?.dataset?.routeLoading === 'true' ||
+      !!document.querySelector?.('.viper-screen-overlay[data-blocks-input="true"]');
+  }
+
   get state(): string {
+    if (this.screenBlocking) return 'overlay';
     if (this.suspended) return 'suspended';
     if (this.gesture) return this.gesture.owner;
     if (isTextInput(document.activeElement)) return 'text';
@@ -124,6 +130,7 @@ export class InteractionCoordinator {
    * El Inspector y el Explorer pueden permanecer abiertos sin impedir la construcción.
    */
   get canBuild(): boolean {
+    if (this.screenBlocking) return false;
     if (this.game.gameMode !== 'editor') return false;
     if (this.gesture) return false;
     if (isTextInput(document.activeElement)) return false;
@@ -139,6 +146,7 @@ export class InteractionCoordinator {
    * fuera de campos de texto, modales o gestos bloqueantes.
    */
   get canEdit(): boolean {
+    if (this.screenBlocking) return false;
     if (this.game.gameMode !== 'editor') return false;
     if (isTextInput(document.activeElement)) return false;
     if (this.overlay || this.menuOpen || this.game.cameraController?.isPaused || this.suspended) return false;
@@ -235,6 +243,7 @@ export class InteractionCoordinator {
   private onKeyDown = (event: KeyboardEvent) => {
     const key = event.key.toLowerCase();
     const consume = () => { event.preventDefault(); event.stopImmediatePropagation(); };
+    if (this.screenBlocking) { consume(); return; }
     if (isTextInput(event.target) || isTextInput(document.activeElement)) {
       if (key === 'escape') { (document.activeElement as HTMLElement)?.blur(); consume(); }
       return;

@@ -1,4 +1,5 @@
 import { createDeathCubeScene, type DeathCubeScene } from "./DeathCubeBackground";
+import { getAssetFileBlob } from "../../platform/api";
 import { buildProgressBar, type HudLiveWidget } from "../deathScreen/DeathHudRuntime";
 import { applyMotionFinalStates, applyMotionInitialStates, playMotionTracks, type MotionAnimation } from "./MotionTimeline";
 import {
@@ -142,15 +143,14 @@ export function createMotionRenderer(composition: MotionComposition, options: Mo
 	}
 
 	const layerNodes = new Map<string, HTMLElement>();
+	const mediaAbort = new AbortController();
+	const mediaUrls = new Set<string>();
 	const textBindings: TextBinding[] = [];
 	const progressBars: ProgressBarBinding[] = [];
 	const isNonDeath = options.context === "loading" || options.context === "transition";
 
 	for (const layer of composition.layers || []) {
 		if (isNonDeath && (DEATH_ONLY_LAYER_TYPES.has(layer.type) || layer.action !== undefined)) {
-			continue;
-		}
-		if (layer.type === "image") {
 			continue;
 		}
 
@@ -174,7 +174,22 @@ export function createMotionRenderer(composition: MotionComposition, options: Mo
 
 		applyLayerStyle(node, layer.style);
 
-		if (TEXT_LAYER_TYPES.has(layer.type)) {
+		if (layer.type === "image") {
+			const fallback = layer.alt ?? layer.content ?? "";
+			node.textContent = fallback;
+			if (layer.assetId) {
+				void getAssetFileBlob(layer.assetId, mediaAbort.signal).then(blob => {
+					if (mediaAbort.signal.aborted) return;
+					if (!/^image\/(png|jpeg|webp|gif|avif)$/.test(blob.type)) throw new Error("El recurso no es una imagen compatible.");
+					const url = URL.createObjectURL(blob); mediaUrls.add(url);
+					const img = document.createElement("img"); img.alt = fallback;
+					img.style.cssText = `width:100%;height:100%;object-fit:${layer.fit ?? "contain"};`;
+					img.onload = () => { if (!mediaAbort.signal.aborted) node.replaceChildren(img); };
+					img.onerror = () => { URL.revokeObjectURL(url); mediaUrls.delete(url); };
+					img.src = url;
+				}).catch(err => { if (!mediaAbort.signal.aborted) console.warn(`[Motion] Imagen ${layer.id}:`, err.message); });
+			}
+		} else if (TEXT_LAYER_TYPES.has(layer.type)) {
 			const template = layer.content ?? "";
 			node.textContent = formatMotionText(template, currentVariables);
 			textBindings.push({ node, template });
@@ -295,6 +310,7 @@ export function createMotionRenderer(composition: MotionComposition, options: Mo
 		if (exitPromise) return exitPromise;
 		exiting = true;
 		cancelAmbient();
+		for (const anim of enterAnimations.splice(0)) anim.cancel();
 
 		// The artistic length is free (within durationMs). Screens never wait for it: the engine has
 		// already moved on when an exit plays (see ScreenExperiencePlayer.detachForMotionExit).
@@ -325,6 +341,9 @@ export function createMotionRenderer(composition: MotionComposition, options: Mo
 	const dispose = (): void => {
 		if (disposed) return;
 		disposed = true;
+		mediaAbort.abort();
+		for (const url of mediaUrls) URL.revokeObjectURL(url);
+		mediaUrls.clear();
 		for (const anim of enterAnimations) anim.cancel();
 		enterAnimations.length = 0;
 		cancelAmbient();

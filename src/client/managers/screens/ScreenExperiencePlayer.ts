@@ -51,6 +51,7 @@ import { releaseGameHud, suppressGameHud } from "../../ui/hudSuppression";
 import { ensureViperTheme } from "../../ui/viperTheme";
 import { createMotionRenderer, type MotionRenderer } from "../../ui/studio/MotionCompositionRenderer";
 import { MOTION_LIMITS, getMotionPhaseDuration, splitMotionTimeline } from "../../ui/studio/ViperMotion";
+import { cancelMotionExitSnapshots } from "../../ui/studio/MotionTimeline";
 
 export type ScreenPlaybackRole = "loading" | "transition_in" | "transition_out";
 
@@ -395,7 +396,7 @@ export class ScreenExperiencePlayer {
 	readonly role: ScreenPlaybackRole;
 	readonly hasActiveGame: boolean;
 
-	private readonly context: ScreenContext;
+	private context: ScreenContext;
 	private readonly game: any;
 	private readonly container: HTMLElement | null;
 	private readonly reduceMotion: boolean;
@@ -415,8 +416,10 @@ export class ScreenExperiencePlayer {
 	private suppressedHud = false;
 	private startedAt = 0;
 	private cancelMinDurationTimer: (() => void) | null = null;
+	private cancelCoverDeadline: (() => void) | null = null;
 	private completionWaiters: Array<() => void> = [];
 	private finishPromise: Promise<void> | null = null;
+	private cancelHandoff: (() => void) | null = null;
 
 	private overlayEl: HTMLDivElement | null = null;
 	private hudTracksLayerEl: HTMLDivElement | null = null;
@@ -493,7 +496,7 @@ export class ScreenExperiencePlayer {
 		}
 		// The map change waits for the cover animation, but never longer than the engine budget.
 		const { enter } = splitMotionTimeline(this.experience.motion.timeline || []);
-		return Math.max(base, Math.min(getMotionPhaseDuration(enter), MOTION_COVER_BUDGET_MS));
+		return Math.min(Math.max(base, getMotionPhaseDuration(enter)), MOTION_COVER_BUDGET_MS);
 	}
 
 	get isStarted(): boolean {
@@ -531,18 +534,62 @@ export class ScreenExperiencePlayer {
 		return Math.max(0, this.effectiveMinDurationMs - elapsed);
 	}
 
-	start(): void {
+	start(options: { previous?: ScreenExperiencePlayer } = {}): void {
 		if (this.started || this.disposed) return;
 		this.started = true;
 		this.startedAt = this.runtimeHost.now();
 
+		cancelDetachedScreenExits();
+		cancelMotionExitSnapshots();
 		this.mountOverlay();
 		this.motionRenderer?.start({ covered: this.role === "transition_in" });
-		void releaseHeldScreen({ withExit: false });
+		// A held transition-out hands the screen over with the same short crossfade as loading → transition-in,
+		// instead of a hard cut. Only one presentation owns the screen once the crossfade ends.
+		const held = takeHeldScreen();
+		if (held && held !== this && options.previous && held !== options.previous) held.dispose();
+		if (held && held !== this && !options.previous) options = { ...options, previous: held };
 		this.startAudioAssets();
 		this.applyProgressToDom(this.currentProgress);
 
 		this.deathPlayer.start();
+		if (this.role === "transition_out") {
+			this.cancelCoverDeadline = this.runtimeHost.schedule(() => this.markCompleted(), MOTION_COVER_BUDGET_MS);
+		}
+		const previous = options.previous;
+		if (previous && previous !== this) {
+			const overlay = this.overlayEl;
+			const old = previous.overlayElement;
+			if (!this.reduceMotion && overlay?.animate && old?.animate) {
+				const incoming = overlay.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, fill: "both" });
+				const outgoing = old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: "both" });
+				let finished = false;
+				const cleanup = () => {
+					if (finished) return;
+					finished = true;
+					incoming.cancel(); outgoing.cancel(); previous.dispose(); this.cancelHandoff = null;
+				};
+				this.cancelHandoff = cleanup;
+				void incoming.finished.then(cleanup, cleanup);
+			} else previous.dispose();
+		}
+	}
+
+	/** Context variables known to this screen. Missing data stays missing: the renderer shows its fallback. */
+	private motionVariables(): Record<string, string> {
+		const variables: Record<string, string> = {};
+		if (this.context.mapName) variables.map_name = this.context.mapName;
+		if (this.context.mode) variables.mode = this.context.mode;
+		const fromMap = this.context.fromMapName ?? this.context.mapName;
+		if (fromMap) variables.from_map = fromMap;
+		if (this.context.toMapName) variables.to_map = this.context.toMapName;
+		return variables;
+	}
+
+	/** Real data that arrives after the screen started (e.g. the destination name during a transition-out). */
+	updateContext(next: Partial<ScreenContext>): void {
+		if (this.disposed) return;
+		this.context = { ...this.context, ...next };
+		this.motionRenderer?.setVariables(this.motionVariables());
 	}
 
 	/** Forwards signal/data/input events to the composed DeathExperiencePlayer. */
@@ -634,6 +681,7 @@ export class ScreenExperiencePlayer {
 		const video = this.videoEl;
 		this.videoEl = null;
 		overlay.style.pointerEvents = "none";
+		delete overlay.dataset.blocksInput;
 		overlay.removeAttribute("aria-live");
 		if (this.suppressedHud) {
 			releaseGameHud("screen");
@@ -645,6 +693,7 @@ export class ScreenExperiencePlayer {
 				if (done) return;
 				done = true;
 				clearTimeout(safety);
+				detachedScreenExits.delete(cleanup);
 				try {
 					renderer.dispose();
 				} catch {}
@@ -656,6 +705,7 @@ export class ScreenExperiencePlayer {
 				resolve();
 			};
 			const safety = setTimeout(cleanup, MOTION_LIMITS.durationMs + 1000);
+			detachedScreenExits.add(cleanup);
 			renderer.playExit().then(cleanup, cleanup);
 		});
 	}
@@ -664,6 +714,9 @@ export class ScreenExperiencePlayer {
 	dispose(): void {
 		if (this.disposed) return;
 		this.disposed = true;
+		this.cancelCoverDeadline?.();
+		this.cancelCoverDeadline = null;
+		this.cancelHandoff?.();
 
 		this.cancelMinDurationTimer?.();
 		this.cancelMinDurationTimer = null;
@@ -986,6 +1039,7 @@ export class ScreenExperiencePlayer {
 		const overlay = document.createElement("div");
 		overlay.className = `viper-screen-overlay viper-screen-${this.experience.kind.toLowerCase()}`;
 		overlay.dataset.screenRole = this.role;
+		if (!isContained) overlay.dataset.blocksInput = "true";
 		overlay.setAttribute("role", "status");
 		overlay.setAttribute("aria-live", "polite");
 		overlay.style.cssText = `
@@ -1050,13 +1104,7 @@ export class ScreenExperiencePlayer {
 		// Optional Viper Motion composition layer
 		if (this.experience.motion) {
 			try {
-				const variables: Record<string, string> = {};
-				if (this.context.mapName) variables.map_name = this.context.mapName;
-				if (this.context.mode) variables.mode = this.context.mode;
-				const fromMap = this.context.fromMapName ?? this.context.mapName;
-				if (fromMap) variables.from_map = fromMap;
-				if (this.context.toMapName) variables.to_map = this.context.toMapName;
-
+				const variables = this.motionVariables();
 				const renderer = createMotionRenderer(this.experience.motion, {
 					context: this.experience.kind === "LOADING" ? "loading" : "transition",
 					variables,
@@ -1335,6 +1383,12 @@ export class ScreenExperiencePlayer {
 // ---------------------------------------------------------------------------
 
 let heldScreen: ScreenExperiencePlayer | null = null;
+const detachedScreenExits = new Set<() => void>();
+
+/** A new navigation owns the presentation, including exits already detached from a player. */
+export function cancelDetachedScreenExits(): void {
+	for (const cleanup of [...detachedScreenExits]) cleanup();
+}
 let heldScreenTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function holdScreenForHandoff(player: ScreenExperiencePlayer, maxMs = 20000): void {
@@ -1359,6 +1413,16 @@ export function holdScreenForHandoff(player: ScreenExperiencePlayer, maxMs = 200
 			(heldScreenTimer as any).unref();
 		}
 	}
+}
+
+function takeHeldScreen(): ScreenExperiencePlayer | null {
+	const player = heldScreen;
+	heldScreen = null;
+	if (heldScreenTimer !== null) {
+		clearTimeout(heldScreenTimer);
+		heldScreenTimer = null;
+	}
+	return player;
 }
 
 export async function releaseHeldScreen(options?: { withExit?: boolean }): Promise<void> {

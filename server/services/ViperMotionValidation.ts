@@ -80,6 +80,9 @@ export function assertValidMotionComposition(motion: unknown, context?: MotionRu
     ids.add(layer.id)
     if (hasNonDeathRuntime && (deathOnlyLayerTypes.has(layer.type) || layer.action !== undefined)) throw new AuthError(400, `Viper Motion: la capa ${layer.id} solo funciona en pantallas de muerte`)
     if (layer.content !== undefined && (typeof layer.content !== "string" || layer.content.length > 500)) throw new AuthError(400, "Viper Motion: texto de capa invalido")
+    if (layer.assetId !== undefined && (layer.type !== "image" || typeof layer.assetId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$/.test(layer.assetId))) throw new AuthError(400, `layers.${layer.id}.assetId: usa el identificador de una imagen de la biblioteca`)
+    if (layer.alt !== undefined && (typeof layer.alt !== "string" || layer.alt.length > 500)) throw new AuthError(400, `layers.${layer.id}.alt: texto alternativo de hasta 500 caracteres`)
+    if (layer.fit !== undefined && !["contain", "cover"].includes(layer.fit)) throw new AuthError(400, `layers.${layer.id}.fit: usa contain o cover`)
     if (variableContexts.length && typeof layer.content === "string") {
       for (const match of layer.content.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) {
         const token = match[1]

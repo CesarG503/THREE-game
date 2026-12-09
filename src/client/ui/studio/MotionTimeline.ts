@@ -1,5 +1,53 @@
 import { animate } from "animejs/animation";
-import { getMotionInitialValues, type MotionTrack } from "./ViperMotion";
+import { getMotionInitialValues, getMotionPhaseDuration, splitMotionTimeline, validateMotionCss, type MotionComposition, type MotionTrack } from "./ViperMotion";
+
+const exitSnapshots = new Set<() => void>();
+let snapshotId = 0;
+
+export function cancelMotionExitSnapshots(): void {
+	for (const cancel of [...exitSnapshots]) cancel();
+}
+
+/**
+ * The engine has already respawned. Only a non-interactive visual snapshot remains for the exit.
+ * With `anchor`, the snapshot keeps the original root id and sits right after it, so every rule scoped to
+ * that id (the screen's own styles and the composition CSS) keeps applying: no layout jump at the handoff.
+ * The original is already hidden, and the snapshot lives for the exit only (< durationMs).
+ */
+export function playMotionExitSnapshot(snapshot: HTMLElement, composition: MotionComposition, anchor?: HTMLElement): void {
+	cancelMotionExitSnapshots();
+	const tracks = splitMotionTimeline(composition.timeline).exit;
+	const duration = getMotionPhaseDuration(tracks);
+	if (!tracks.length || duration <= 0) return;
+	snapshot.dataset.motionExit = "death";
+	snapshot.inert = true;
+	snapshot.setAttribute("aria-hidden", "true");
+	snapshot.removeAttribute("aria-live");
+	snapshot.style.pointerEvents = "none";
+	snapshot.querySelectorAll("[id]").forEach(n => n.removeAttribute("id"));
+	if (anchor?.parentNode) {
+		anchor.parentNode.insertBefore(snapshot, anchor.nextSibling);
+	} else {
+		snapshot.id = `viper-motion-exit-${++snapshotId}`;
+		snapshot.querySelectorAll("style").forEach(n => n.remove());
+		if (composition.css) {
+			const css = validateMotionCss(composition.css, `#${snapshot.id}`);
+			const style = document.createElement("style"); style.textContent = css.css; snapshot.appendChild(style);
+		}
+		document.body.appendChild(snapshot);
+	}
+	const animations = playMotionTracks(id => snapshot.querySelector<HTMLElement>(`[data-element-id="${id}"]`) ?? undefined, tracks);
+	// Every composition eventually reveals the live game, even if its own exit leaves a layer opaque.
+	const reveal = snapshot.animate([{ opacity: 1 }, { opacity: 0 }], { duration, fill: "forwards" });
+	let done = false;
+	const cleanup = () => {
+		if (done) return; done = true;
+		clearTimeout(timer); animations.forEach(a => a.cancel()); reveal.cancel(); snapshot.remove(); exitSnapshots.delete(cleanup);
+	};
+	const timer = setTimeout(cleanup, duration + 50);
+	exitSnapshots.add(cleanup);
+	void reveal.finished.then(cleanup, cleanup);
+}
 
 /**
  * The single Viper Motion track runner. The death screen (DeathScreen.applyCustomMotion) and the

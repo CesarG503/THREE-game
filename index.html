@@ -5,10 +5,24 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Veta</title>
+    <script>
+        if (/^\/(play|editor)\/[^/]+/.test(location.pathname) && !/^\/(play|editor)\/[A-Z0-9]{5}\/?$/.test(location.pathname)) {
+            document.documentElement.dataset.routeLoading = 'true';
+        }
+    </script>
+    <style>
+        #viper-route-loading { display:none; }
+        html[data-route-loading] #viper-route-loading { display:grid; position:fixed; inset:0; z-index:10040; place-content:center; gap:18px; text-align:center; background:#090b0e; color:#f1f5f9; font:18px system-ui,sans-serif; }
+        #viper-route-loading .loading-mark { width:32px; height:32px; margin:auto; border:3px solid #ffffff30; border-top-color:#7dd3fc; border-radius:50%; animation:viper-route-spin 1.2s linear infinite; }
+        html[data-route-covered] #viper-route-loading > * { visibility:hidden; }
+        @keyframes viper-route-spin { to { transform:rotate(360deg); } }
+        @media(prefers-reduced-motion:reduce) { #viper-route-loading .loading-mark { animation:none; } }
+    </style>
     <link rel="stylesheet" href="/resources/style/main.css">
 </head>
 
 <body>
+    <div id="viper-route-loading"><div class="loading-mark" aria-hidden="true"></div><div role="status">Preparando experiencia…</div></div>
     <div id="loading">Cargando...</div>
     <div id="game-container"></div>
 

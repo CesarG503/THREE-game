@@ -31,6 +31,7 @@ import { DeathManager } from "./managers/DeathManager";
 import { createDefaultExperienceModes, normalizeExperienceModesConfig } from "./types/experienceMode.types";
 import { normalizeMapScreensConfig, type MapScreensConfig } from "./types/screenExperience.types";
 import type { ScreenExperiencePlayer } from "./managers/screens/ScreenExperiencePlayer";
+import { endRouteLoading, failRouteLoading, setRouteLoadingStage } from "./managers/screens/RouteLoadingPresentation";
 import { Projectile } from "./weapons/Projectile";
 import { BlasterSystem } from "./fx/BlasterSystem";
 import { Router } from "./routing/Router";
@@ -1169,161 +1170,70 @@ export class Game {
 	}
 
 	async loadInitialPlatformMap() {
-		if (this.isDisposed) return;
-		if (!this.roomId || this._routeMapLoadStarted) return;
+		if (this.isDisposed || !this.roomId || this._routeMapLoadStarted) return;
 		this._routeMapLoadStarted = true;
-
-		const map = await loadPlatformMapForRoom(this.roomId);
-		if (this.isDisposed) return;
-		const data = getMapData(map);
-		if (!map || !data) return;
-
-		this.activePlatformMap = map;
-
-		const screens = normalizeMapScreensConfig((data as any)?.gameConfig?.screens);
-		const hasEntryScreens = Boolean(screens.loadingPresetId || screens.transitionInPresetId);
-		if (!hasEntryScreens) {
-			this.loadMap(data);
-			if (this.constructionMenu?.refreshLogicList) {
-				this.constructionMenu.refreshLogicList();
-			}
-
-			window.dispatchEvent(new CustomEvent("platformMapLoaded", { detail: map }));
-			console.log(`[Maps] Loaded saved map: ${map.name} (${map.slug})`);
-			return;
-		}
-
-		let screenPlayerMod: typeof import("./managers/screens/ScreenExperiencePlayer") | null = null;
-		try {
-			screenPlayerMod = await import("./managers/screens/ScreenExperiencePlayer");
-		} catch (err) {
-			console.warn("[Screens] ScreenExperiencePlayer dynamic import failed, continuing without screens:", err);
-		}
-		if (this.isDisposed) return;
-		if (!screenPlayerMod) {
-			this.loadMap(data);
-			if (this.constructionMenu?.refreshLogicList) {
-				this.constructionMenu.refreshLogicList();
-			}
-			window.dispatchEvent(new CustomEvent("platformMapLoaded", { detail: map }));
-			console.log(`[Maps] Loaded saved map: ${map.name} (${map.slug})`);
-			return;
-		}
-		const { ScreenExperiencePlayer: PlayerClass, resolveScreenPreset } = screenPlayerMod;
-
-		const screenContext = { mapId: map.id, mapName: map.name, toMapName: map.name, mode: this.gameMode, roomId: this.roomId };
-		// Fetched in parallel with the loading screen: the transition-in must be ready the moment the map is.
-		const transitionPresetPromise: Promise<unknown> = screens.transitionInPresetId
-			? resolveScreenPreset(screens.transitionInPresetId, { mapId: map.id }).catch((err: unknown) => {
-					console.warn("[Screens] Transition-in preset failed, continuing without screen:", err);
-					return null;
-				})
-			: Promise.resolve(null);
+		const platformRoute = !/^[A-Z0-9]{5}$/.test(this.roomId);
+		if (!platformRoute) { endRouteLoading(); return; }
 		let loadingPlayer: ScreenExperiencePlayer | null = null;
-		if (screens.loadingPresetId) {
-			try {
-				const loadingPreset = await resolveScreenPreset(screens.loadingPresetId, { mapId: map.id });
-				if (this.isDisposed) return;
-				if (loadingPreset) {
-					loadingPlayer = new PlayerClass(loadingPreset, {
-						role: "loading",
-						context: screenContext,
-					});
-					this.activeScreenPlayer?.dispose();
-					this.activeScreenPlayer = loadingPlayer;
-					loadingPlayer.start();
-					if (typeof requestAnimationFrame === "function") {
-						await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-					}
-					if (this.isDisposed) {
-						loadingPlayer.dispose();
-						return;
-					}
-				}
-			} catch (err) {
-				console.warn("[Screens] Loading preset failed, continuing without screen:", err);
-				loadingPlayer?.dispose();
-				loadingPlayer = null;
+		let transitionPlayer: ScreenExperiencePlayer | null = null;
+		try {
+			setRouteLoadingStage("Descargando mapa…");
+			const map = await loadPlatformMapForRoom(this.roomId);
+			if (this.isDisposed) return;
+			const data = getMapData(map);
+			if (!map || !data) { failRouteLoading(); return; }
+			this.activePlatformMap = map;
+			const screens = normalizeMapScreensConfig((data as any)?.gameConfig?.screens);
+			const { ScreenExperiencePlayer: PlayerClass, resolveScreenPreset } = await import("./managers/screens/ScreenExperiencePlayer");
+			if (this.isDisposed) return;
+			setRouteLoadingStage("Preparando presentación…");
+			// A deleted or private preset degrades to "no screen"; it never stops the map from loading.
+			const resolveOptional = (presetId: string | null | undefined) =>
+				presetId
+					? resolveScreenPreset(presetId, { mapId: map.id }).catch((err: unknown) => {
+							console.warn(`[Screens] Preset ${presetId} unavailable, continuing without it:`, err);
+							return null;
+						})
+					: Promise.resolve(null);
+			const [loadingPreset, transitionPreset] = await Promise.all([
+				resolveOptional(screens.loadingPresetId),
+				resolveOptional(screens.transitionInPresetId),
+			]);
+			if (this.isDisposed) return;
+			const context = { mapId: map.id, mapName: map.name, toMapName: map.name, mode: this.gameMode, roomId: this.roomId };
+			if (loadingPreset) {
+				loadingPlayer = new PlayerClass(loadingPreset, { role: "loading", context });
+				this.activeScreenPlayer = loadingPlayer;
+				loadingPlayer.start();
+				document.documentElement.dataset.routeCovered = "true";
 			}
-		}
-
-		this.loadMap(
-			data,
-			loadingPlayer ? (progress: number | null, stage?: string) => loadingPlayer?.setProgress({ progress, stage }) : undefined,
-		);
-		if (this.constructionMenu?.refreshLogicList) {
-			this.constructionMenu.refreshLogicList();
-		}
-
-		const transitionPreset = await transitionPresetPromise;
-		if (this.isDisposed) {
+			// Let the existing presentation paint before synchronous map construction. No invented progress.
+			await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+			if (this.isDisposed) return;
+			setRouteLoadingStage("Construyendo mapa…");
+			this.loadMap(data, loadingPlayer ? (progress: number | null, stage?: string) => loadingPlayer?.setProgress({ progress, stage }) : undefined);
+			this.constructionMenu?.refreshLogicList?.();
+			if (loadingPlayer) await loadingPlayer.finish({ autoDispose: false });
+			if (this.isDisposed) return;
+			if (transitionPreset) {
+				transitionPlayer = new PlayerClass(transitionPreset, { role: "transition_in", context, game: this });
+				transitionPlayer.start({ previous: loadingPlayer ?? undefined });
+				this.activeScreenPlayer = transitionPlayer;
+				loadingPlayer = null; // ownership transferred to the incoming screen until its crossfade ends
+			}
+			endRouteLoading();
+			window.dispatchEvent(new CustomEvent("platformMapLoaded", { detail: map }));
+			console.log(`[Maps] Loaded saved map: ${map.name} (${map.slug})`);
+			if (transitionPlayer) await transitionPlayer.play();
+			else if (loadingPlayer) { void loadingPlayer.detachForMotionExit(); loadingPlayer.dispose(); }
+		} catch (err) {
+			console.warn("[Screens] Map presentation failed:", err);
+			if (!this.isDisposed) failRouteLoading();
+		} finally {
 			loadingPlayer?.dispose();
-			return;
-		}
-		let transitionInPlayer: ScreenExperiencePlayer | null = null;
-		if (transitionPreset && !loadingPlayer) {
-			// Without a loading screen, the transition-in mounts (covered) before the map is announced, so it
-			// takes over a held transition-out instead of letting it open and close again.
-			try {
-				transitionInPlayer = new PlayerClass(transitionPreset, {
-					role: "transition_in",
-					context: screenContext,
-					game: this,
-				});
-				transitionInPlayer.start();
-				this.activeScreenPlayer = transitionInPlayer;
-			} catch (err) {
-				console.warn("[Screens] Transition-in preset failed, continuing without screen:", err);
-				transitionInPlayer?.dispose();
-				transitionInPlayer = null;
-			}
-		}
-
-		window.dispatchEvent(new CustomEvent("platformMapLoaded", { detail: map }));
-		console.log(`[Maps] Loaded saved map: ${map.name} (${map.slug})`);
-
-		if (loadingPlayer) {
-			try {
-				await loadingPlayer.finish({ autoDispose: !transitionPreset });
-			} catch (err) {
-				console.warn("[Screens] Loading finish failed:", err);
-			}
-			if (this.isDisposed) {
-				loadingPlayer.dispose();
-				return;
-			}
-		}
-
-		if (transitionPreset) {
-			try {
-				if (!transitionInPlayer) {
-					transitionInPlayer = new PlayerClass(transitionPreset, {
-						role: "transition_in",
-						context: screenContext,
-						game: this,
-					});
-					transitionInPlayer.start();
-				}
-				if (loadingPlayer) {
-					loadingPlayer.dispose();
-					loadingPlayer = null;
-				}
-				this.activeScreenPlayer = transitionInPlayer;
-				await transitionInPlayer.play({ autoDispose: true });
-				if (this.activeScreenPlayer === transitionInPlayer) {
-					this.activeScreenPlayer = null;
-				}
-			} catch (err) {
-				console.warn("[Screens] Transition-in preset failed, continuing without screen:", err);
-				transitionInPlayer?.dispose();
-			}
-		}
-
-		if (loadingPlayer) {
-			loadingPlayer.dispose();
-			if (this.activeScreenPlayer === loadingPlayer) {
-				this.activeScreenPlayer = null;
-			}
+			transitionPlayer?.dispose();
+			if (this.activeScreenPlayer === loadingPlayer || this.activeScreenPlayer === transitionPlayer) this.activeScreenPlayer = null;
+			this.interaction?.sync();
 		}
 	}
 

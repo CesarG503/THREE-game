@@ -274,6 +274,85 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		};
 		box.appendChild(createField("Fondo de la composición", bgSelect));
 
+		// Image / logo from the asset library (MinIO). Same upload as the basic background image.
+		const imageLayer = motion.layers.find((layer) => layer.type === "image");
+		const imageRow = document.createElement("div");
+		imageRow.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;";
+		const imageStatus = document.createElement("span");
+		imageStatus.setAttribute("role", "status");
+		imageStatus.style.cssText = `font-size:10.5px;color:${StudioTokens.colors.textSecondary};flex:1 1 140px;`;
+		if (imageLayer?.assetId) {
+			const thumb = document.createElement("img");
+			thumb.src = getAssetFileUrl(imageLayer.assetId);
+			thumb.alt = imageLayer.alt || "Imagen de la composición";
+			thumb.style.cssText = `width:40px;height:40px;object-fit:contain;border-radius:4px;background:${StudioTokens.colors.surface1};border:1px solid ${StudioTokens.colors.borderSubtle};`;
+			imageRow.appendChild(thumb);
+			imageStatus.textContent = imageLayer.alt ? `Imagen: ${imageLayer.alt}` : "Imagen elegida";
+		} else {
+			imageStatus.textContent = imageLayer ? "Esta composición tiene un hueco para una imagen." : "Sin imagen. Puedes añadir un logotipo arriba al centro.";
+		}
+		const imageInput = document.createElement("input");
+		imageInput.type = "file";
+		imageInput.accept = "image/png,image/jpeg,image/webp,image/gif,image/avif";
+		imageInput.style.display = "none";
+		const pickImage = document.createElement("button");
+		pickImage.type = "button";
+		pickImage.textContent = imageLayer?.assetId ? "Cambiar imagen…" : "Elegir imagen…";
+		pickImage.disabled = disabled;
+		pickImage.style.cssText = `padding:5px 10px;border-radius:5px;border:1px solid ${StudioTokens.colors.borderStrong};background:${StudioTokens.colors.surface2};color:${StudioTokens.colors.textPrimary};font-size:11px;font-weight:700;cursor:${disabled ? "not-allowed" : "pointer"};`;
+		pickImage.onclick = () => { if (!disabled) imageInput.click(); };
+		imageInput.onchange = async () => {
+			const file = imageInput.files?.[0];
+			imageInput.value = "";
+			if (!file || disabled) return;
+			imageStatus.textContent = `Subiendo "${file.name}"…`;
+			try {
+				const asset = await uploadAsset(file, { kind: "MAP_IMAGE", visibility: "UNLISTED", name: file.name });
+				const alt = file.name.replace(/\.[a-z0-9]+$/i, "").replace(/[-_]+/g, " ").trim() || "Imagen";
+				const errors = store.setMotionImage({ assetId: asset.id, alt });
+				if (errors.length) {
+					imageStatus.textContent = `No se pudo usar la imagen: ${errors[0]}`;
+					imageStatus.style.color = StudioTokens.colors.danger;
+					return;
+				}
+				host.requestPreviewRefresh();
+				host.requestPanelRefresh();
+			} catch (err) {
+				imageStatus.textContent = `Error al subir: ${err instanceof Error ? err.message : "inténtalo de nuevo"}`;
+				imageStatus.style.color = StudioTokens.colors.danger;
+			}
+		};
+		imageRow.append(imageStatus, pickImage, imageInput);
+		if (imageLayer?.assetId) {
+			const removeImage = document.createElement("button");
+			removeImage.type = "button";
+			removeImage.textContent = "Quitar imagen";
+			removeImage.disabled = disabled;
+			removeImage.style.cssText = `padding:5px 10px;border-radius:5px;border:1px solid ${StudioTokens.colors.borderSubtle};background:transparent;color:${StudioTokens.colors.textSecondary};font-size:11px;cursor:${disabled ? "not-allowed" : "pointer"};`;
+			removeImage.onclick = () => {
+				if (disabled) return;
+				store.setMotionImage(null);
+				host.requestPreviewRefresh();
+				host.requestPanelRefresh();
+			};
+			imageRow.appendChild(removeImage);
+			const altInput = document.createElement("input");
+			altInput.type = "text";
+			altInput.maxLength = 500;
+			altInput.value = imageLayer.alt ?? "";
+			altInput.disabled = disabled;
+			altInput.style.cssText = inputCss();
+			altInput.onchange = () => {
+				if (disabled || !imageLayer.assetId) return;
+				store.setMotionImage({ assetId: imageLayer.assetId, alt: altInput.value });
+				host.requestPreviewRefresh();
+			};
+			box.appendChild(createField("Imagen o logotipo", imageRow));
+			box.appendChild(createField("Descripción de la imagen", altInput, "Se lee en voz alta y aparece si la imagen no carga."));
+		} else {
+			box.appendChild(createField("Imagen o logotipo", imageRow));
+		}
+
 		// Remove composition button
 		const removeBtn = document.createElement("button");
 		removeBtn.type = "button";

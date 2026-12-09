@@ -42,17 +42,19 @@ export function assertValidMotionCss(css: unknown): void {
   root.walk((node) => {
     if (node.type === "atrule") {
       keyframes++
-      if (node.name !== "keyframes" || !/^vm-[a-z0-9_-]{1,48}$/.test(node.params)) throw new AuthError(400, "Viper Motion: regla CSS no permitida")
+      if (node.name !== "keyframes" || !/^vm-[a-z0-9_-]{1,48}$/.test(node.params)) throw new AuthError(400, `css: la regla @${node.name} ${node.params} no está permitida. Solo @keyframes con nombre vm-…`)
     }
     if (node.type === "rule") {
-      if (node.parent?.type === "atrule" ? !/^(?:from|to|(?:100|[1-9]?\d)%)$/.test(node.selector) : !node.selectors.every((s) => selector.test(s.trim()))) throw new AuthError(400, "Viper Motion: selector CSS no permitido")
+      if (node.parent?.type === "atrule" ? !/^(?:from|to|(?:100|[1-9]?\d)%)$/.test(node.selector) : !node.selectors.every((s) => selector.test(s.trim()))) throw new AuthError(400, `css: el selector "${String(node.selector).slice(0, 80)}" no está permitido. Usa [data-element-id="…"] o .viper-death-bg`)
     }
     if (node.type === "decl") {
       declarations++
-      if (!property.test(node.prop) || node.value.length > 500 || forbidden.test(node.value) || /\binfinite\b/i.test(node.value)) throw new AuthError(400, "Viper Motion: propiedad CSS no permitida")
+      if (!property.test(node.prop)) throw new AuthError(400, `css: la propiedad "${node.prop}" no está permitida en composiciones`)
+      if (/\binfinite\b/i.test(node.value)) throw new AuthError(400, `css: ${node.prop} usa "infinite". Las repeticiones se hacen con pistas de fase "ambient"`)
+      if (node.value.length > 500 || forbidden.test(node.value)) throw new AuthError(400, `css: el valor de ${node.prop} no está permitido (url(), expresiones o más de 500 caracteres)`)
     }
   })
-  if (declarations > 128 || keyframes > 16) throw new AuthError(400, "Viper Motion: demasiadas declaraciones CSS")
+  if (declarations > 128 || keyframes > 16) throw new AuthError(400, `css: ${declarations} declaraciones y ${keyframes} reglas @; el máximo es 128 y 16`)
 }
 
 export function assertValidMotionComposition(motion: unknown, context?: MotionRuntimeContext): void {
@@ -73,13 +75,19 @@ export function assertValidMotionComposition(motion: unknown, context?: MotionRu
   if (raw.backgroundTimeline !== undefined) {
     if (!raw.backgroundScene || !Array.isArray(raw.backgroundTimeline) || raw.backgroundTimeline.length > 16 || raw.backgroundTimeline.some((track: any) => { const range = backgroundRanges[track?.property]; return !range || track.property === "count" || !Number.isFinite(track.at) || track.at < 0 || !Number.isFinite(track.duration) || track.duration < 0 || track.at + track.duration > raw.durationMs || !Number.isFinite(track.from) || !Number.isFinite(track.to) || track.from < range[0] || track.from > range[1] || track.to < range[0] || track.to > range[1] || (track.ease !== undefined && !eases.has(track.ease)) })) throw new AuthError(400, "Viper Motion: pistas de fondo invalidas")
   }
-  if (!Number.isFinite(raw.durationMs) || raw.durationMs < 0 || raw.durationMs > 30000 || !Array.isArray(raw.layers) || raw.layers.length > 32 || !Array.isArray(raw.timeline) || raw.timeline.length > 64) throw new AuthError(400, "Viper Motion: limites excedidos")
+  if (!Number.isFinite(raw.durationMs) || raw.durationMs < 0 || raw.durationMs > 30000) throw new AuthError(400, "durationMs: usa un número entre 0 y 30000 (milisegundos)")
+  if (!Array.isArray(raw.layers) || raw.layers.length > 32) throw new AuthError(400, "layers: usa una lista de hasta 32 capas")
+  if (!Array.isArray(raw.timeline) || raw.timeline.length > 64) throw new AuthError(400, "timeline: usa una lista de hasta 64 pistas")
   const ids = new Set<string>()
   for (const layer of raw.layers) {
-    if (!layer || typeof layer !== "object" || Array.isArray(layer) || !/^[a-z][a-z0-9_-]{0,63}$/.test(layer.id) || ids.has(layer.id) || !layerTypes.has(layer.type)) throw new AuthError(400, "Viper Motion: capa invalida")
+    const where = `layers[${raw.layers.indexOf(layer)}]`
+    if (!layer || typeof layer !== "object" || Array.isArray(layer)) throw new AuthError(400, `${where}: cada capa es un objeto { id, type, … }`)
+    if (typeof layer.id !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(layer.id)) throw new AuthError(400, `${where}.id: usa minúsculas, números, - o _, empezando por una letra`)
+    if (ids.has(layer.id)) throw new AuthError(400, `${where}.id: "${layer.id}" está repetido; cada capa necesita un id distinto`)
+    if (!layerTypes.has(layer.type)) throw new AuthError(400, `${where}.type: "${String(layer.type).slice(0, 40)}" no existe. Tipos: ${[...layerTypes].join(", ")}`)
     ids.add(layer.id)
     if (hasNonDeathRuntime && (deathOnlyLayerTypes.has(layer.type) || layer.action !== undefined)) throw new AuthError(400, `Viper Motion: la capa ${layer.id} solo funciona en pantallas de muerte`)
-    if (layer.content !== undefined && (typeof layer.content !== "string" || layer.content.length > 500)) throw new AuthError(400, "Viper Motion: texto de capa invalido")
+    if (layer.content !== undefined && (typeof layer.content !== "string" || layer.content.length > 500)) throw new AuthError(400, `layers.${layer.id}.content: texto de hasta 500 caracteres`)
     if (layer.assetId !== undefined && (layer.type !== "image" || typeof layer.assetId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$/.test(layer.assetId))) throw new AuthError(400, `layers.${layer.id}.assetId: usa el identificador de una imagen de la biblioteca`)
     if (layer.alt !== undefined && (typeof layer.alt !== "string" || layer.alt.length > 500)) throw new AuthError(400, `layers.${layer.id}.alt: texto alternativo de hasta 500 caracteres`)
     if (layer.fit !== undefined && !["contain", "cover"].includes(layer.fit)) throw new AuthError(400, `layers.${layer.id}.fit: usa contain o cover`)
@@ -90,16 +98,30 @@ export function assertValidMotionComposition(motion: unknown, context?: MotionRu
         if (!variableContexts.some((ctx) => contextVariables[ctx].has(token))) throw new AuthError(400, `Viper Motion: variable {${token}} no disponible en ${variableContexts.join(", ")}`)
       }
     }
-    for (const key of ["x", "y", "width", "height"]) if (layer[key] !== undefined && (!Number.isFinite(layer[key]) || layer[key] < 0 || layer[key] > 100)) throw new AuthError(400, "Viper Motion: geometria invalida")
-    if (layer.action !== undefined && !["respawn", "spectate", "restart", "lobby"].includes(layer.action)) throw new AuthError(400, "Viper Motion: accion invalida")
-    if (layer.style !== undefined && (!layer.style || typeof layer.style !== "object" || Array.isArray(layer.style) || Object.entries(layer.style).some(([key, value]) => !/^(?:fontSize|fontWeight|fontFamily|color|textAlign|textTransform|letterSpacing|lineHeight|backgroundColor|borderColor|borderWidth|borderRadius|opacity|padding|boxShadow|textShadow|rotation|scaleX|scaleY|gradient|filter|clipPath)$/.test(key) || (typeof value !== "string" && typeof value !== "number") || String(value).length > 200 || forbidden.test(String(value))))) throw new AuthError(400, "Viper Motion: estilo invalido")
+    for (const key of ["x", "y", "width", "height"]) if (layer[key] !== undefined && (!Number.isFinite(layer[key]) || layer[key] < 0 || layer[key] > 100)) throw new AuthError(400, `layers.${layer.id}.${key}: usa un porcentaje entre 0 y 100`)
+    if (layer.action !== undefined && !["respawn", "spectate", "restart", "lobby"].includes(layer.action)) throw new AuthError(400, `layers.${layer.id}.action: usa respawn, spectate, restart o lobby`)
+    if (layer.style !== undefined) {
+      if (!layer.style || typeof layer.style !== "object" || Array.isArray(layer.style)) throw new AuthError(400, `layers.${layer.id}.style: usa un objeto { color: "#fff", … }`)
+      for (const [key, value] of Object.entries(layer.style)) {
+        if (!/^(?:fontSize|fontWeight|fontFamily|color|textAlign|textTransform|letterSpacing|lineHeight|backgroundColor|borderColor|borderWidth|borderRadius|opacity|padding|boxShadow|textShadow|rotation|scaleX|scaleY|gradient|filter|clipPath)$/.test(key)) throw new AuthError(400, `layers.${layer.id}.style.${key}: propiedad de estilo no admitida; usa CSS de la composición para otras`)
+        if ((typeof value !== "string" && typeof value !== "number") || String(value).length > 200 || forbidden.test(String(value))) throw new AuthError(400, `layers.${layer.id}.style.${key}: usa un texto o número de hasta 200 caracteres, sin url() ni expresiones`)
+      }
+    }
   }
   for (const track of raw.timeline) {
-    if (!track || typeof track !== "object" || Array.isArray(track) || !ids.has(track.target) || !Number.isFinite(track.at) || track.at < 0 || !Number.isFinite(track.duration) || track.duration < 0 || track.at + track.duration > raw.durationMs) throw new AuthError(400, "Viper Motion: pista invalida")
-    if (track.phase !== undefined && (typeof track.phase !== "string" || !trackPhases.has(track.phase))) throw new AuthError(400, "Viper Motion: fase de pista invalida")
-    if (track.alternate !== undefined && typeof track.alternate !== "boolean") throw new AuthError(400, "Viper Motion: alternate invalido")
-    if (!track.properties || typeof track.properties !== "object" || Array.isArray(track.properties) || !Object.keys(track.properties).length || Object.entries(track.properties).some(([key, value]) => !motionProperties.has(key) || !Array.isArray(value) || value.length !== 2 || value.some((v) => !validValue(key, v)))) throw new AuthError(400, "Viper Motion: propiedad animada invalida")
-    if (track.ease !== undefined && !eases.has(track.ease)) throw new AuthError(400, "Viper Motion: easing invalido")
+    const where = `timeline[${raw.timeline.indexOf(track)}]`
+    if (!track || typeof track !== "object" || Array.isArray(track)) throw new AuthError(400, `${where}: cada pista es un objeto { target, at, duration, properties }`)
+    if (!ids.has(track.target)) throw new AuthError(400, `${where}.target: "${String(track.target).slice(0, 64)}" no es el id de ninguna capa`)
+    if (!Number.isFinite(track.at) || track.at < 0 || !Number.isFinite(track.duration) || track.duration < 0) throw new AuthError(400, `${where}: at y duration son milisegundos iguales o mayores que 0`)
+    if (track.at + track.duration > raw.durationMs) throw new AuthError(400, `${where}: termina en ${track.at + track.duration} ms, después de durationMs (${raw.durationMs}). Acorta la pista o alarga la composición`)
+    if (track.phase !== undefined && (typeof track.phase !== "string" || !trackPhases.has(track.phase))) throw new AuthError(400, `${where}.phase: usa enter, ambient o exit`)
+    if (track.alternate !== undefined && typeof track.alternate !== "boolean") throw new AuthError(400, `${where}.alternate: usa true o false`)
+    if (!track.properties || typeof track.properties !== "object" || Array.isArray(track.properties) || !Object.keys(track.properties).length) throw new AuthError(400, `${where}.properties: usa un objeto como { "opacity": [0, 1] }`)
+    for (const [key, value] of Object.entries(track.properties)) {
+      if (!motionProperties.has(key)) throw new AuthError(400, `${where}.properties.${key}: no se puede animar. Propiedades: ${[...motionProperties].join(", ")}`)
+      if (!Array.isArray(value) || value.length !== 2 || value.some((v) => !validValue(key, v))) throw new AuthError(400, `${where}.properties.${key}: usa [desde, hasta] con valores válidos para ${key}`)
+    }
+    if (track.ease !== undefined && !eases.has(track.ease)) throw new AuthError(400, `${where}.ease: "${String(track.ease).slice(0, 40)}" no existe. Ejemplos: linear, outCubic, inOutSine, outExpo`)
   }
 }
 

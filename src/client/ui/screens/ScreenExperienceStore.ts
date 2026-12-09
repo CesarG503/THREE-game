@@ -106,7 +106,31 @@ const PRESET_DESCRIPTION_MAX = 500;
 const PRESET_NOTES_MAX = 300;
 const BEZIER_TUPLE_RE = /^cubicBezier\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)$/i;
 // #rrggbb with an optional alpha pair (#rrggbbaa keeps its alpha when the color is replaced), or #rgb.
-const MOTION_HEX_COLOR_RE = /#([0-9a-fA-F]{6})([0-9a-fA-F]{2})?(?![0-9a-fA-F])|#[0-9a-fA-F]{3}(?![0-9a-fA-F])/g;
+const QUICK_IMAGE_LAYER_ID = "logo";
+// Colour tokens the quick colour editor understands: #rgb, #rrggbb, #rrggbbaa, rgb() and rgba() (comma or space
+// syntax). Each token keeps its own format and transparency when it is recoloured.
+const MOTION_HEX_COLOR_RE =
+	/#([0-9a-fA-F]{6})([0-9a-fA-F]{2})?(?![0-9a-fA-F])|#([0-9a-fA-F]{3})(?![0-9a-fA-F])|rgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*(?:[,/]\s*([0-9]*\.?[0-9]+%?)\s*)?\)/gi;
+
+/** Base colour of a matched token as #rrggbb (lowercase), or null when it is not a valid colour. */
+function motionColorTokenHex(match: RegExpMatchArray | string[]): string | null {
+	const [, hex6, , hex3, r, g, b] = match;
+	if (hex6) return `#${hex6}`.toLowerCase();
+	if (hex3) return `#${hex3.split("").map((c) => c + c).join("")}`.toLowerCase();
+	const channels = [r, g, b].map((v) => Number(v));
+	if (channels.some((v) => !Number.isInteger(v) || v < 0 || v > 255)) return null;
+	return `#${channels.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** The token recoloured to `toHex`, keeping its own syntax and alpha. */
+function recolorMotionToken(match: string[], toHex: string): string {
+	const [token, hex6, alpha8, hex3, r, , , alpha] = match;
+	if (hex6) return `${toHex}${alpha8 ?? ""}`;
+	if (hex3) return toHex;
+	if (r === undefined) return token;
+	const [nr, ng, nb] = [1, 3, 5].map((i) => parseInt(toHex.slice(i, i + 2), 16));
+	return alpha !== undefined ? `rgba(${nr}, ${ng}, ${nb}, ${alpha})` : `rgb(${nr}, ${ng}, ${nb})`;
+}
 const MOTION_HEX_EXACT_RE = /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/;
 const MOTION_HEX6_RE = /^#[0-9a-fA-F]{6}$/;
 const MAX_MOTION_COLORS = 8;
@@ -644,6 +668,45 @@ export class ScreenExperienceStore {
 		}
 	}
 
+	/**
+	 * Quick image for the composition: sets the library asset of its first image layer, or adds a small
+	 * "logo" image layer (top centre, fades in) when it has none. `null` removes the image again.
+	 * Returns validation errors; nothing changes when there are any.
+	 */
+	setMotionImage(image: { assetId: string; alt: string } | null): string[] {
+		if (this._readOnly) return ["Esta pantalla es de solo lectura."];
+		const current = this.metaSnapshot.motion;
+		if (!current) return ["La pantalla no tiene composición Viper Motion."];
+		try {
+			const candidate = cloneJson(current);
+			const existing = candidate.layers.find((layer) => layer.type === "image");
+			if (!image) {
+				if (!existing) return [];
+				if (existing.id === QUICK_IMAGE_LAYER_ID) {
+					candidate.layers = candidate.layers.filter((layer) => layer.id !== QUICK_IMAGE_LAYER_ID);
+					candidate.timeline = candidate.timeline.filter((track) => track.target !== QUICK_IMAGE_LAYER_ID);
+				} else {
+					delete existing.assetId;
+				}
+			} else if (existing) {
+				existing.assetId = image.assetId;
+				existing.alt = image.alt.slice(0, 500);
+			} else {
+				candidate.layers.push({ id: QUICK_IMAGE_LAYER_ID, type: "image", x: 50, y: 14, width: 14, height: 14, assetId: image.assetId, alt: image.alt.slice(0, 500), fit: "contain" });
+				candidate.timeline.push({ target: QUICK_IMAGE_LAYER_ID, at: 0, duration: Math.min(700, candidate.durationMs), properties: { opacity: [0, 1], translateY: [-12, 0] }, ease: "outCubic", phase: "enter" } as MotionComposition["timeline"][number]);
+			}
+			const checked = validateMotionJson(candidate, { context: this.motionContext() });
+			if (checked.errors.length > 0 || !checked.composition) return checked.errors;
+			const cloned = cloneJson(checked.composition);
+			this.inner.change((screen) => {
+				(screen as ScreenHostDeathConfig).__screenMeta!.motion = cloned;
+			});
+			return [];
+		} catch (err) {
+			return [err instanceof Error ? err.message : "No se pudo cambiar la imagen."];
+		}
+	}
+
 	listMotionColors(): string[] {
 		const motion = this.metaSnapshot.motion;
 		if (!motion) return [];
@@ -652,8 +715,8 @@ export class ScreenExperienceStore {
 		const collect = (text: unknown): void => {
 			if (typeof text !== "string" || colors.length >= MAX_MOTION_COLORS) return;
 			for (const match of text.matchAll(MOTION_HEX_COLOR_RE)) {
-				const hex = (match[1] ? `#${match[1]}` : match[0]).toLowerCase();
-				if (!seen.has(hex)) {
+				const hex = motionColorTokenHex(match);
+				if (hex && !seen.has(hex)) {
 					seen.add(hex);
 					colors.push(hex);
 					if (colors.length >= MAX_MOTION_COLORS) return;
@@ -701,12 +764,12 @@ export class ScreenExperienceStore {
 		const fromTrim = from.trim();
 		const toTrim = to.trim();
 		if (!MOTION_HEX_EXACT_RE.test(fromTrim) || !MOTION_HEX6_RE.test(toTrim)) return;
-		const targetLower = fromTrim.toLowerCase();
+		const normalizedTarget = motionColorTokenHex([fromTrim, ...(fromTrim.length === 4 ? [undefined, undefined, fromTrim.slice(1)] : [fromTrim.slice(1)])] as string[]);
 		const toHex = toTrim.toLowerCase();
 		const replaceInString = (value: string): string =>
-			value.replace(MOTION_HEX_COLOR_RE, (match: string, rgb?: string, alpha?: string) => {
-				const baseHex = (rgb ? `#${rgb}` : match).toLowerCase();
-				return baseHex === targetLower ? `${toHex}${alpha ?? ""}` : match;
+			value.replace(MOTION_HEX_COLOR_RE, (...args: unknown[]) => {
+				const parts = args.slice(0, 8).map((v) => (typeof v === "string" ? v : undefined)) as string[];
+				return motionColorTokenHex(parts) === normalizedTarget ? recolorMotionToken(parts, toHex) : parts[0];
 			});
 
 		try {

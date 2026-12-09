@@ -642,3 +642,33 @@ test("Viper Motion screen templates load into the store with their composition a
 		assert.ok(store.experience.motion, `${id} survives normalization`);
 	}
 });
+
+test("replaceMotionColor recolors rgb() and rgba() tokens, keeping their alpha and syntax", () => {
+	const motion = makeLoadingMotion();
+	motion.css = '[data-element-id="title"] { text-shadow: 0 0 20px rgba(8, 217, 255, 0.45); border-color: rgb(8 217 255 / 50%); background-color: rgb(8,217,255); }';
+	const store = new ScreenExperienceStore(undefined);
+	store.load({ ...createScreenTemplate("template:loading_progress"), motion }, { presetId: null, name: "Rgba" });
+	assert.deepEqual(store.listMotionColors(), ["#08d9ff"]);
+	store.replaceMotionColor("#08d9ff", "#ff3366");
+	assert.match(store.motion.css, /rgba\(255, 51, 102, 0\.45\)/);
+	assert.match(store.motion.css, /rgba\(255, 51, 102, 50%\)/);
+	assert.match(store.motion.css, /rgb\(255, 51, 102\)/);
+	assert.deepEqual(store.listMotionColors(), ["#ff3366"]);
+});
+
+test("setMotionImage adds a logo layer, replaces its asset and removes it again", () => {
+	const store = new ScreenExperienceStore(undefined);
+	store.load(createScreenTemplate("template:motion_signal"), { presetId: null, name: "Logo" });
+	const before = store.motion.layers.length;
+	assert.deepEqual(store.setMotionImage({ assetId: "asset-1", alt: "Emblema" }), []);
+	const logo = store.motion.layers.find((layer) => layer.type === "image");
+	assert.equal(logo.assetId, "asset-1");
+	assert.equal(logo.alt, "Emblema");
+	assert.equal(store.motion.layers.length, before + 1);
+	assert.deepEqual(store.setMotionImage({ assetId: "asset-2", alt: "Otro" }), []);
+	assert.equal(store.motion.layers.filter((layer) => layer.type === "image").length, 1);
+	assert.equal(store.motion.layers.find((layer) => layer.type === "image").assetId, "asset-2");
+	assert.deepEqual(store.setMotionImage(null), []);
+	assert.equal(store.motion.layers.length, before);
+	assert.ok(!store.motion.timeline.some((track) => track.target === "logo"));
+});

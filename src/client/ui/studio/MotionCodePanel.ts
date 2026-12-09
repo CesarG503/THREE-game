@@ -95,8 +95,10 @@ export function renderMotionCodePanel(options: MotionCodePanelOptions): HTMLElem
 			? validateMotionJson(json.value, { context: options.context })
 			: { errors: [] as string[], composition: undefined };
 		errors.push(...parsed.errors);
-		status.textContent = errors.length ? errors.join("\n") : VALID_MESSAGE_BY_CONTEXT[options.context];
-		status.style.color = errors.length ? StudioTokens.colors.danger : StudioTokens.colors.success;
+		// Legacy compositions play adapted (see adaptLegacyMotionComposition); the creator is told what changed.
+		const notes = "notes" in parsed && Array.isArray(parsed.notes) ? parsed.notes : [];
+		status.textContent = errors.length ? errors.join("\n") : [VALID_MESSAGE_BY_CONTEXT[options.context], ...notes].join("\n");
+		status.style.color = errors.length ? StudioTokens.colors.danger : notes.length ? StudioTokens.colors.warning : StudioTokens.colors.success;
 		return { errors, composition: parsed.composition };
 	};
 

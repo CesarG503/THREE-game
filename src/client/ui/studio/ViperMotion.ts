@@ -121,11 +121,37 @@ export function validateMotionCss(css: string, scope = DEFAULT_CSS_SCOPE): { css
 	return { css: root.toString(), errors: [] };
 }
 
-export function validateMotionJson(input: unknown, options?: { context?: MotionRuntimeContext }): { composition?: MotionComposition; errors: string[] } {
+/**
+ * Compatibility for compositions saved before the current background rules (schemaVersion 1, early cube scenes):
+ * - missing positionX / positionY are filled with 0, which is how those scenes were drawn (centred);
+ * - more than 20 cubes play as 20, the current limit (measured cost; not raised globally).
+ * The input is never modified: the adapted copy is what plays, and `notes` tell the creator what changed.
+ * Data saved in history keeps its original values.
+ */
+export function adaptLegacyMotionComposition(raw: any): { composition: any; notes: string[] } {
+	const scene = raw?.backgroundScene;
+	if (!scene || typeof scene !== "object" || Array.isArray(scene)) return { composition: raw, notes: [] };
+	const missing = (["positionX", "positionY"] as const).filter((key) => scene[key] === undefined);
+	const tooMany = Number.isInteger(scene.count) && scene.count > BACKGROUND_RANGES.count[1];
+	if (!missing.length && !tooMany) return { composition: raw, notes: [] };
+	const composition = JSON.parse(JSON.stringify(raw));
+	const notes: string[] = [];
+	for (const key of missing) composition.backgroundScene[key] = 0;
+	if (missing.length) notes.push(`Composición antigua: ${missing.join(" y ")} ${missing.length > 1 ? "se completaron" : "se completó"} con 0 (centrado), como se mostraba antes.`);
+	if (tooMany) {
+		composition.backgroundScene.count = BACKGROUND_RANGES.count[1];
+		notes.push(`Composición antigua con ${scene.count} cubos: se reproducen ${BACKGROUND_RANGES.count[1]}, el límite actual. El original sigue intacto en el historial; guardar aplica el cambio.`);
+	}
+	return { composition, notes };
+}
+
+export function validateMotionJson(input: unknown, options?: { context?: MotionRuntimeContext }): { composition?: MotionComposition; errors: string[]; notes?: string[] } {
 	const errors: string[] = [];
 	let raw: any;
 	try { raw = typeof input === "string" ? JSON.parse(input) : input; } catch { return { errors: ["JSON inválido."] }; }
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { errors: ["La composición debe ser un objeto."] };
+	const adapted = adaptLegacyMotionComposition(raw);
+	raw = adapted.composition;
 	if (new TextEncoder().encode(JSON.stringify(raw)).length > MOTION_LIMITS.jsonBytes) errors.push("El JSON supera 32 KiB.");
 	if (raw.schemaVersion !== 1) errors.push("schemaVersion debe ser 1.");
 	if (typeof raw.name !== "string" || !raw.name.trim() || raw.name.length > 80) errors.push("Nombre inválido.");
@@ -194,7 +220,7 @@ export function validateMotionJson(input: unknown, options?: { context?: MotionR
 		if (track?.ease !== undefined && !SAFE_EASE.has(track.ease)) errors.push("Easing no permitido.");
 	}
 	if (raw.css !== undefined) errors.push(...(typeof raw.css === "string" ? validateMotionCss(raw.css).errors : ["CSS inválido."]));
-	return errors.length ? { errors } : { composition: raw as MotionComposition, errors: [] };
+	return errors.length ? { errors, notes: adapted.notes } : { composition: raw as MotionComposition, errors: [], notes: adapted.notes };
 }
 
 export function formatMotionText(template: string, variables: Record<string, string>): string {

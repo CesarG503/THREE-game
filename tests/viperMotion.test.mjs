@@ -334,3 +334,38 @@ test('plantillas de pantalla Viper Motion: carga y transición validan en su con
     assert.ok(SCREEN_TEMPLATES.some((tpl) => tpl.presetId === 'template:motion_shutter'));
   } finally { await vite.close(); }
 });
+
+test('composiciones antiguas: se reproducen adaptadas sin modificar el original', () => {
+  const legacy = JSON.parse(readFileSync(new URL('../src/client/ui/studio/presets/colapso-orbital.json', import.meta.url), 'utf8'));
+  delete legacy.backgroundScene.positionX;
+  delete legacy.backgroundScene.positionY;
+  legacy.backgroundScene.count = 28;
+  const original = JSON.stringify(legacy);
+  const result = validateMotionJson(legacy, { context: 'death' });
+  assert.deepEqual(result.errors, []);
+  assert.equal(JSON.stringify(legacy), original, 'el original no cambia');
+  assert.equal(result.composition.backgroundScene.count, 20);
+  assert.equal(result.composition.backgroundScene.positionX, 0);
+  assert.equal(result.composition.backgroundScene.positionY, 0);
+  assert.equal(result.notes.length, 2);
+  // Las composiciones nuevas no reciben notas ni cambios.
+  const current = JSON.parse(readFileSync(new URL('../src/client/ui/studio/presets/colapso-orbital.json', import.meta.url), 'utf8'));
+  assert.deepEqual(validateMotionJson(current).notes, []);
+});
+
+test('servidor: los errores de Motion JSON dicen dónde están y cómo corregirlos', async () => {
+  const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
+  try {
+    const { assertValidMotionComposition } = await vite.ssrLoadModule('/server/services/ViperMotionValidation.ts');
+    const base = () => ({ schemaVersion: 1, name: 'Errores', compatibleTypes: ['loading'], durationMs: 2000, layers: [{ id: 'title', type: 'title', content: 'Hola' }], timeline: [{ target: 'title', at: 0, duration: 400, properties: { opacity: [0, 1] } }] });
+    const message = (mutate) => { const c = base(); mutate(c); try { assertValidMotionComposition(c, 'loading'); return ''; } catch (e) { return e.message; } };
+    assert.match(message((c) => { c.timeline[0].properties.skewX = [0, 1]; }), /^timeline\[0\]\.properties\.skewX: .*opacity/);
+    assert.match(message((c) => { c.timeline[0].duration = 5000; }), /^timeline\[0\]: termina en 5000 ms.*durationMs \(2000\)/);
+    assert.match(message((c) => { c.timeline[0].target = 'nada'; }), /^timeline\[0\]\.target: "nada"/);
+    assert.match(message((c) => { c.layers[0].style = { zIndex: 4 }; }), /^layers\.title\.style\.zIndex: /);
+    assert.match(message((c) => { c.layers.push({ id: 'title', type: 'text' }); }), /^layers\[1\]\.id: "title" está repetido/);
+    assert.match(message((c) => { c.css = '[data-element-id="title"] { animation: vm-a 1s infinite; }'; }), /^css: animation usa "infinite"/);
+  } finally {
+    await vite.close();
+  }
+});

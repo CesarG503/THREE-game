@@ -49,6 +49,7 @@ model User {
   matches      MatchPlayer[]
   prefabs      Prefab[]
   screenPresets ScreenPreset[]
+  emotes       EmoteLibraryItem[]
 }
 
 model UserSession {
@@ -220,4 +221,19 @@ model ScreenPresetVersion {
 
   @@unique([presetId, version])
   @@index([presetId])
+}
+
+/// Personal emote library: emotes a creator keeps in their account to reuse in any of their maps.
+model EmoteLibraryItem {
+  id        String   @id @default(cuid())
+  ownerId   String
+  name      String
+  icon      String
+  data      Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, name])
+  @@index([ownerId])
 }

@@ -823,6 +823,8 @@ export class VehicleSystem {
       if (model) model.rotateZ(character.currentType === 'glb' && model === character.glbModel?.model ? effectiveLean : -effectiveLean);
     }
     const isAttacking = Boolean(this.isPassenger && !this.paused && this.game.inputManager?.keys?.attack);
+    // Riding owns the whole body pose; drop any dance at once.
+    character.polygonModelSkin?.emotePlayer?.cancel();
     this.pose.apply(character, dt, this.speed, this.steering, props.riderLean, this.isPassenger, bikeHeading, aimDiff, isAttacking);
     if (animate) {
       character.particleSystem?.update?.(dt);

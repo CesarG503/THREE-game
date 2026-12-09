@@ -12,11 +12,13 @@ import { PelotaItem } from "../items/PelotaItem";
 import { JetpackItem } from "../items/JetpackItem";
 import type { GunConfig } from "../types";
 import { getGravityQuaternion, normalizeGravityOrientation, type GravityOrientation } from "../utils/GravityOrientation";
+import { EmoteReceiver } from "../character/emotes/emoteNet";
 
 export class RemotePlayer {
     private riderPose = new RiderPose();
     private wasRiding = false;
     private ridingSeat: VehicleSeat | null = null;
+    private emoteReceiver = new EmoteReceiver();
     scene: any;
     world: any;
     playerId: any;
@@ -67,6 +69,9 @@ export class RemotePlayer {
         this.glbModel = new GLBModel(scene, false);
         this.polygonModel = new PolygonModel(scene, false);
         this.polygonModelSkin = new PolygonModelSkin(scene, false);
+        // One emote player for the three rigs, like the local character: only the visible model steps it.
+        this.glbModel.emotePlayer = this.polygonModelSkin.emotePlayer;
+        this.polygonModel.emotePlayer = this.polygonModelSkin.emotePlayer;
         this.currentType = "skin";
 
         this.state = {
@@ -235,6 +240,10 @@ export class RemotePlayer {
             this.polygonModelSkin.setRoleVisual(selectRoleVisualForViewer(state.roleVisual, sameRole));
         }
 
+        if (!this.wasRiding) {
+            this.emoteReceiver.receive(state.emote, this.polygonModelSkin.emotePlayer);
+        }
+
         if (state.playerCollision !== oldPlayerCollision) {
             this.applyCollisionProfile();
         }
@@ -355,6 +364,7 @@ export class RemotePlayer {
         }
 
         if (isRiding) {
+            if (!this.wasRiding) this.emoteReceiver.reset(this.polygonModelSkin.emotePlayer);
             if (this.collider) this.collider.setSensor(true);
             this.wasRiding = true;
             // Early return: while riding, vehicleSystem.syncRemote handles position, rotation, seat anchoring, lean and poses.

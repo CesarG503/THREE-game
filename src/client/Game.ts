@@ -38,6 +38,9 @@ import { Router } from "./routing/Router";
 import { GunItem } from "./items/GunItem";
 import { JetpackItem } from "./items/JetpackItem";
 import { setupGameInput } from "./core/GameInput";
+import { EmoteWheel } from "./ui/EmoteWheel";
+import { setEmoteResolver } from "./character/emotes/emoteNet";
+import { findEmote } from "./character/emotes/emoteConfig";
 import { animate, setupDebugRender, setupOrientationGizmo, updateDebugRender, renderOrientationGizmo } from "./core/GameLoop";
 import { setupMultiplayerUI, updateConnectionStatus, handleRemoteShoot } from "./core/GameNetwork";
 import { buildEnvironment, loadLevelFromFile, updateEnvironmentConfig, updateEnvironmentLighting } from "./core/GameEnvironment";
@@ -73,6 +76,9 @@ export class Game {
 	playerConfigManager: any;
 	hud: any;
 	floatingTextManager: any;
+	emoteWheel: EmoteWheel | null = null;
+	/** The emote wheel or emote studio while one is open (InteractionCoordinator treats it as an overlay). */
+	activeEmoteOverlay: { isOpen: boolean; hide(): void; onEscape?(): void } | null = null;
 		cameraController: any;
 		logicCameraSystem: any;
 	scopeController: any;
@@ -247,6 +253,9 @@ export class Game {
 		this.hud.game = this;
 
 		this.floatingTextManager = new FloatingTextManager(this.sceneManager);
+		this.emoteWheel = new EmoteWheel(this);
+		// Remote players' custom emotes: look them up in this map's emotes until the clip itself arrives.
+		setEmoteResolver((id) => findEmote(this, id));
 
 			this.cameraController = new CameraController(
 				this.sceneManager.camera,
@@ -1113,6 +1122,8 @@ export class Game {
 		this.fxBlasterSystem?.Destroy?.();
 		this.vehicleSystem?.dispose();
 		this.fuelZoneSystem?.dispose();
+		this.emoteWheel?.dispose();
+		this.emoteWheel = null;
 		this.character?.dispose?.();
 		this.deathManager?.destroy?.();
 		this.deathManager = null;

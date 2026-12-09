@@ -79,7 +79,10 @@ export class InteractionCoordinator {
 
   private get overlay() {
     const panel = this.game.constructionMenu?.advancedWeaponConfigPanel;
-    return panel?.container?.style.display === 'flex' ? panel : null;
+    if (panel?.container?.style.display === 'flex') return panel;
+    // Emote wheel / emote studio: full-screen overlays with isOpen + hide().
+    const emoteOverlay = this.game.activeEmoteOverlay;
+    return emoteOverlay?.isOpen ? emoteOverlay : null;
   }
 
   private get menuOpen() {
@@ -182,7 +185,14 @@ export class InteractionCoordinator {
 
   public handleEscapeKey(event?: any): void {
     if (this.gesture) this.cancelGesture();
-    else if (this.overlay) this.overlay.hide();
+    else if (this.overlay) {
+      // An overlay with its own Esc handling (the emote studio asks before losing unsaved work).
+      const overlay = this.overlay as { hide(): void; onEscape?(): void };
+      if (overlay.onEscape) {
+        overlay.onEscape();
+        event?.stopImmediatePropagation?.();
+      } else overlay.hide();
+    }
     else if (this.menuOpen) this.game.constructionMenu.toggle();
     else if (this.game.constructionMenu?.logicSystem?.isEditingMap) this.game.constructionMenu.logicSystem.endMapEdit();
     else if (this.game.editorSelection?.getCount() > 0) this.game.editorSelection.clear();

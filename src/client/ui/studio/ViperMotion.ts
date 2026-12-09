@@ -27,6 +27,8 @@ export {
 	MOTION_EASE_NAMES,
 	MOTION_EFFECTS,
 	MOTION_FONTS,
+	closestMotionFont,
+	upgradeMotionComposition,
 	DEATH_ONLY_LAYER_TYPES,
 	TEXT_LAYER_TYPES,
 	VOLATILE_VARIABLES,

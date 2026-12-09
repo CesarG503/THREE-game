@@ -15,7 +15,7 @@ import {
 } from "../types/experienceMode.types";
 import { DeathAnimationService, loadAnime } from "../managers/DeathAnimationService";
 import { createDeathCubeScene, type DeathCubeScene } from "./studio/DeathCubeBackground";
-import { getMotionPhaseDuration, reducedMotionCss, splitMotionTimeline, validateMotionCss, validateMotionJson, type MotionComposition } from "./studio/ViperMotion";
+import { MOTION_FONTS, getMotionPhaseDuration, reducedMotionCss, splitMotionTimeline, validateMotionCss, validateMotionJson, type MotionComposition } from "./studio/ViperMotion";
 import { applyMotionFinalStates, applyMotionInitialStates, playMotionTracks, playMotionExitSnapshot, cancelMotionExitSnapshots } from "./studio/MotionTimeline";
 import { applyDeathAmbient, applyDeathOverlay } from "./deathScreen/DeathAmbientFx";
 import { createDefaultCubeEnvironment, type DeathCubeRenderHost } from "./deathScreen/DeathCubeEnvironment";
@@ -819,7 +819,7 @@ ${reducedMotionCss()}` : checked.css;
 			// Styling
 			if (s.fontSize) el.style.fontSize = `${s.fontSize}px`;
 			if (s.fontWeight) el.style.fontWeight = String(s.fontWeight);
-			if (s.fontFamily) el.style.fontFamily = s.fontFamily;
+			if (s.fontFamily) el.style.fontFamily = Object.prototype.hasOwnProperty.call(MOTION_FONTS, s.fontFamily) ? MOTION_FONTS[s.fontFamily]! : s.fontFamily;
 			if (elemColor) el.style.color = elemColor;
 			if (s.textAlign) el.style.textAlign = s.textAlign;
 			if (s.textTransform) el.style.textTransform = s.textTransform;

@@ -768,6 +768,40 @@ function canonicalCopy(raw: any, v2: boolean): MotionComposition {
 }
 
 /** Validates any composition (v1 or v2). Never mutates the input; returns the validated (adapted) copy. */
+/** Closest font of the closed list for a free CSS font stack written in a v1 composition. */
+export function closestMotionFont(stack: string): string {
+	const f = stack.toLowerCase();
+	if (Object.prototype.hasOwnProperty.call(MOTION_FONTS, f)) return f;
+	if (/mono|consolas|courier|cascadia/.test(f)) return "mono";
+	if (/rajdhani/.test(f)) return "rajdhani";
+	if (/impact|arial black|bebas|anton/.test(f)) return "display";
+	if (/rounded|nunito|segoe/.test(f)) return "rounded";
+	if (/serif/.test(f) && !/sans-serif/.test(f) || /georgia|times|garamond/.test(f)) return "serif";
+	return "inter";
+}
+
+/**
+ * Turns a valid v1 composition into v2 so the simple editor can use speed, intensity and params.
+ * Free font stacks become the closest font of the closed list; keys v1 tolerated but ignored are dropped.
+ * Returns null composition (with the errors) when the composition cannot be expressed in v2.
+ */
+export function upgradeMotionComposition(input: unknown, options: MotionValidateOptions = {}): MotionValidation {
+	const first = validateMotionComposition(input, options);
+	if (!first.composition) return first;
+	if (first.composition.schemaVersion === 2) return first;
+	const copy = JSON.parse(JSON.stringify(first.composition)) as Record<string, any>;
+	copy.schemaVersion = 2;
+	const keep = (obj: Record<string, any>, keys: string[]) => { for (const k of Object.keys(obj)) if (!keys.includes(k)) delete obj[k]; };
+	keep(copy, V2_ROOT_KEYS);
+	for (const layer of copy.layers ?? []) {
+		keep(layer, V2_LAYER_KEYS);
+		if (layer.style && typeof layer.style.fontFamily === "string") layer.style.fontFamily = closestMotionFont(layer.style.fontFamily);
+	}
+	for (const track of copy.timeline ?? []) keep(track, V2_TRACK_KEYS);
+	const second = validateMotionComposition(copy, options);
+	return second.composition ? { ...second, notes: [...first.notes, ...second.notes, "Convertida al formato v2 para el editor sencillo."] } : second;
+}
+
 export function validateMotionComposition(input: unknown, options: MotionValidateOptions = {}): MotionValidation {
 	const errors: string[] = [];
 	let raw: any;

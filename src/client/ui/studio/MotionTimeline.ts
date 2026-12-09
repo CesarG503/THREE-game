@@ -1,4 +1,5 @@
 import { animate } from "animejs/animation";
+import { createTimeline, type Timeline } from "animejs/timeline";
 import { createSpring, cubicBezier, eases, steps } from "animejs/easings";
 import {
 	MOTION_EASE_NAMES,
@@ -199,16 +200,25 @@ export function applyMotionFinalStates(
 	}
 }
 
-/**
- * Plays tracks with Anime.js. `loop` marks the ambient phase: its tracks repeat until they are cancelled.
- * Text segments and vector shapes are played by their own runners (kinetic type and 2D graphics).
- */
-export function playMotionTracks(
+/** One Anime.js animation of one track on one layer: what the game plays and what the preview seeks. */
+interface MotionTrackInstance {
+	node: HTMLElement;
+	properties: Record<string, Array<number | string>>;
+	/** Start and length in real milliseconds (already divided by the composition speed). */
+	start: number;
+	duration: number;
+	ease: string | ((t: number) => number);
+	loop?: number | true;
+	alternate?: boolean;
+}
+
+/** Turns validated tracks into per-layer animations: the game and the preview use this same list. */
+function resolveTrackInstances(
 	resolveNode: MotionNodeResolver,
 	tracks: MotionTrack[],
-	options: { loop?: boolean; composition?: MotionPlaybackContext } = {},
-): MotionAnimation[] {
-	const animations: MotionAnimation[] = [];
+	options: { loop?: boolean; composition?: MotionPlaybackContext },
+): MotionTrackInstance[] {
+	const instances: MotionTrackInstance[] = [];
 	const composition = options.composition;
 	const groups = composition ? motionGroups(composition) : undefined;
 	const speed = composition?.speed ?? 1;
@@ -226,18 +236,148 @@ export function playMotionTracks(
 			const properties = toAnimeProperties(resolveTrackValues(track, index, ids.length, intensity));
 			if (!Object.keys(properties).length) return;
 			const delay = start + Math.min(delays[index] ?? 0, bound);
-			animations.push(
-				animate(node, {
-					...properties,
-					duration: track.duration / speed,
-					delay: delay / speed,
-					ease,
-					...(options.loop
-						? { loop: true, alternate: track.alternate ?? true }
-						: track.loop ? { loop: track.loop, alternate: track.alternate ?? false } : {}),
-				}),
-			);
+			instances.push({
+				node, properties, start: delay / speed, duration: track.duration / speed, ease,
+				...(options.loop
+					? { loop: true as const, alternate: track.alternate ?? true }
+					: track.loop ? { loop: track.loop, alternate: track.alternate ?? false } : {}),
+			});
 		});
 	}
-	return animations;
+	return instances;
+}
+
+/**
+ * Plays tracks with Anime.js. `loop` marks the ambient phase: its tracks repeat until they are cancelled.
+ * Text segments and vector shapes are played by their own runners (kinetic type and 2D graphics).
+ */
+export function playMotionTracks(
+	resolveNode: MotionNodeResolver,
+	tracks: MotionTrack[],
+	options: { loop?: boolean; composition?: MotionPlaybackContext } = {},
+): MotionAnimation[] {
+	return resolveTrackInstances(resolveNode, tracks, options).map((item) =>
+		animate(item.node, {
+			...item.properties,
+			duration: item.duration,
+			delay: item.start,
+			ease: item.ease,
+			...(item.loop !== undefined ? { loop: item.loop, alternate: item.alternate } : {}),
+		}),
+	);
+}
+
+export type MotionPhaseName = "enter" | "ambient" | "exit";
+
+/** Seekable playback of a whole composition, for editor previews (the game keeps playing phases live). */
+export interface MotionPreviewController {
+	/** Total preview length: entrance, then the ambient phase for a while, then the exit. */
+	readonly duration: number;
+	readonly phases: Record<MotionPhaseName, { start: number; end: number }>;
+	readonly time: number;
+	readonly playing: boolean;
+	play(): void;
+	pause(): void;
+	/** Shows the frame at `ms` (clamped), keeping the current play state. */
+	seek(ms: number): void;
+	restart(): void;
+	/** Plays from the start of a phase. */
+	playPhase(phase: MotionPhaseName): void;
+	onUpdate(listener: (time: number, playing: boolean) => void): () => void;
+	dispose(): void;
+}
+
+export interface MotionPreviewOptions {
+	appendTransform?: boolean;
+	/** How long the ambient phase plays before the exit (at least one cycle of its longest track). */
+	ambientMs?: number;
+	/** CSS animations of the composition (its own @keyframes) follow the same clock. */
+	cssRoot?: HTMLElement;
+	/** Background scenes with their own clock (voxel cubes). */
+	background?: { seek(time: number, paused?: boolean): void };
+	/** Called once the exit reached its end (the preview stays on the last frame). */
+	onComplete?: () => void;
+}
+
+/**
+ * One Anime.js timeline for the three phases, so the editor can play, pause, restart and scrub a composition.
+ * It is built from the same track list as the game (resolveTrackInstances), so every frame matches the game.
+ */
+export function createMotionPreviewTimeline(
+	resolveNode: MotionNodeResolver,
+	composition: MotionComposition,
+	options: MotionPreviewOptions = {},
+): MotionPreviewController {
+	const phases = splitMotionTimeline(composition.timeline || []);
+	const speed = composition.speed ?? 1;
+	const enterEnd = getMotionPhaseDuration(phases.enter, composition.labels) / speed;
+	const ambientLongest = Math.max(0, ...phases.ambient.map((t) => (resolveTrackStart(t, composition.labels) + t.duration) / speed));
+	const ambientMs = phases.ambient.length ? Math.max(options.ambientMs ?? 4000, ambientLongest) : Math.min(options.ambientMs ?? 1500, 1500);
+	const exitStart = enterEnd + ambientMs;
+	const exitEnd = exitStart + getMotionPhaseDuration(phases.exit, composition.labels) / speed;
+	const duration = Math.max(exitEnd, 1);
+	const phaseRanges = { enter: { start: 0, end: enterEnd }, ambient: { start: enterEnd, end: exitStart }, exit: { start: exitStart, end: duration } };
+
+	const listeners = new Set<(time: number, playing: boolean) => void>();
+	let disposed = false;
+	const notify = () => { if (!disposed) for (const l of listeners) l(timeline.currentTime, !timeline.paused); };
+	const timeline: Timeline = createTimeline({
+		autoplay: false,
+		onUpdate: notify,
+		onPause: notify,
+		onComplete: () => { notify(); options.onComplete?.(); },
+	});
+
+	applyMotionInitialStates(resolveNode, phases.enter, { appendTransform: options.appendTransform, composition });
+	const add = (items: MotionTrackInstance[], offset: number, window?: number) => {
+		for (const item of items) {
+			const loop = item.loop === true ? Math.max(0, Math.ceil((window ?? item.duration) / Math.max(1, item.duration)) - 1) : item.loop;
+			timeline.add(item.node, {
+				...item.properties,
+				duration: item.duration,
+				ease: item.ease,
+				...(loop !== undefined ? { loop, alternate: item.alternate } : {}),
+			}, offset + item.start);
+		}
+	};
+	add(resolveTrackInstances(resolveNode, phases.enter, { composition }), 0);
+	add(resolveTrackInstances(resolveNode, phases.ambient, { loop: true, composition }), enterEnd, ambientMs);
+	add(resolveTrackInstances(resolveNode, phases.exit, { composition }), exitStart);
+	// Keeps the timeline as long as the three phases even when a phase has no tracks.
+	timeline.add({ duration: 1 }, duration - 1);
+
+	// The composition's own CSS animations and the background scene follow the preview clock.
+	const cssAnimations = () => (options.cssRoot?.getAnimations?.({ subtree: true }) ?? []).filter((a) => a instanceof CSSAnimation);
+	const syncExternal = () => {
+		const t = timeline.currentTime;
+		for (const anim of cssAnimations()) {
+			try { anim.currentTime = t; if (timeline.paused) anim.pause(); else anim.play(); } catch { /* finished or detached */ }
+		}
+		options.background?.seek(t, timeline.paused);
+	};
+
+	const controller: MotionPreviewController = {
+		duration,
+		phases: phaseRanges,
+		get time() { return timeline.currentTime; },
+		get playing() { return !timeline.paused && !timeline.completed; },
+		play() {
+			if (disposed) return;
+			if (timeline.completed || timeline.currentTime >= duration) timeline.seek(0);
+			timeline.play(); syncExternal(); notify();
+		},
+		pause() { if (disposed) return; timeline.pause(); syncExternal(); notify(); },
+		seek(ms) {
+			if (disposed) return;
+			timeline.seek(Math.max(0, Math.min(duration, ms))); syncExternal(); notify();
+		},
+		restart() { if (disposed) return; timeline.seek(0); timeline.play(); syncExternal(); notify(); },
+		playPhase(phase) { if (disposed) return; timeline.seek(phaseRanges[phase].start); timeline.play(); syncExternal(); notify(); },
+		onUpdate(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+		dispose() {
+			if (disposed) return;
+			disposed = true; listeners.clear(); timeline.cancel();
+		},
+	};
+	return controller;
 }

@@ -1,7 +1,7 @@
 import { createDeathCubeScene, type DeathCubeScene } from "./DeathCubeBackground";
 import { getAssetFileBlob } from "../../platform/api";
 import { buildProgressBar, type HudLiveWidget } from "../deathScreen/DeathHudRuntime";
-import { applyMotionFinalStates, applyMotionInitialStates, playMotionTracks, type MotionAnimation } from "./MotionTimeline";
+import { applyMotionFinalStates, applyMotionInitialStates, createMotionPreviewTimeline, playMotionTracks, type MotionAnimation, type MotionPreviewController } from "./MotionTimeline";
 import {
 	DEATH_ONLY_LAYER_TYPES,
 	MOTION_FONTS,
@@ -29,6 +29,11 @@ export interface MotionRendererOptions {
 	reducedMotion?: boolean;
 	/** id del elemento raíz; se usa como ámbito del CSS. Por defecto `viper-motion-<n>`. */
 	scopeId?: string;
+	/**
+	 * live (default): the game plays phases as they happen. preview: one seekable timeline with the three
+	 * phases (renderer.preview). poster: the composed frame after the entrance, nothing moves (thumbnails).
+	 */
+	mode?: "live" | "preview" | "poster";
 }
 
 export interface MotionRenderer {
@@ -39,6 +44,8 @@ export interface MotionRenderer {
 	/** Cancela lo ambiental, reproduce las pistas exit y resuelve cuando terminan. Idempotente. */
 	playExit(): Promise<void>;
 	dispose(): void;
+	/** Set after start() in preview mode (null with reduced motion: the composed frame is shown). */
+	readonly preview: MotionPreviewController | null;
 }
 
 type CancelableAnimation = MotionAnimation;
@@ -110,7 +117,8 @@ export function createMotionRenderer(input: MotionComposition, options: MotionRe
 	const composition = checked.composition;
 	const speed = composition.speed ?? 1;
 	const scopeId = resolveScopeId(options.scopeId);
-	const reducedMotion = Boolean(options.reducedMotion);
+	const mode = options.mode ?? "live";
+	const reducedMotion = Boolean(options.reducedMotion) || mode === "poster";
 	const currentVariables: Record<string, string> = { ...(options.variables ?? {}) };
 	const phases = splitMotionTimeline(composition.timeline || []);
 
@@ -233,6 +241,7 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 	const exitAnimations: CancelableAnimation[] = [];
 
 	let started = false;
+	let preview: MotionPreviewController | null = null;
 	let exiting = false;
 	let disposed = false;
 	let exitPromise: Promise<void> | null = null;
@@ -258,6 +267,17 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 
 		if (reducedMotion) {
 			applyMotionFinalStates(resolveNode, phases.enter, { composition });
+			return;
+		}
+
+		if (mode === "preview") {
+			cubeScene?.play(composition.backgroundTimeline || [], false);
+			const scene = cubeScene;
+			preview = createMotionPreviewTimeline(resolveNode, composition, {
+				cssRoot: root,
+				background: scene ? { seek: (time, paused) => scene.seek(time, paused) } : undefined,
+			});
+			preview.seek(0);
 			return;
 		}
 
@@ -376,6 +396,8 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 			exitResolve();
 			exitResolve = null;
 		}
+		preview?.dispose();
+		preview = null;
 		cubeScene?.dispose();
 		cubeScene = null;
 		styleEl?.remove();
@@ -390,5 +412,6 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		setProgress,
 		playExit,
 		dispose,
+		get preview() { return preview; },
 	};
 }

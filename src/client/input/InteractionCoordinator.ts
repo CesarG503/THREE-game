@@ -239,7 +239,11 @@ export class InteractionCoordinator {
     if (waypointControls && !this.gesture) waypointControls.enabled = !this.blocksScene;
   }
 
-  private onBlur = () => {
+  private onBlur = (event?: Event) => {
+    // The listener captures on window, so element blurs arrive here too (a death screen button that
+    // closes, a field that loses focus). Only the window itself losing focus suspends gameplay; otherwise
+    // a keyboard-only player stays frozen after respawning until they click.
+    if (event && event.target !== window) return;
     if (this.gesture?.owner === 'tree-drag') return;
     this.suspended = true;
     this.cancelGesture();

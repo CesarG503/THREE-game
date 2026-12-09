@@ -104,6 +104,8 @@ export class CharacterController {
     this.glbModel = new GLBModel(scene);
     this.polygonModel = new PolygonModel(scene);
     this.polygonModelSkin = new PolygonModelSkin(scene);
+    // One emote player for both rigs: the wheel and the studio keep working when the GLB model is shown.
+    this.glbModel.emotePlayer = this.polygonModelSkin.emotePlayer;
     this.currentType = "skin";
 
     this.rigidBody = null;

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { EmoteClip, EmoteKey, EmoteStyle } from "./emote.types";
-import { clipUsage, jointGroup, samplePose, sortedKeys, writePose, type EmoteUsage } from "./EmotePose";
+import { clipUsage, jointGroup, samplePose, sortedKeys, writePose, type EmotePose, type EmoteUsage } from "./EmotePose";
 
 const FADE_IN = 0.15;
 const FADE_OUT = 0.2;
@@ -72,23 +72,10 @@ export class EmotePlayer {
 
 	/** Call after the base animation and limb bending wrote this frame's pose. */
 	apply(skin: any, dt: number) {
-		const clip = this.clip;
-		const usage = this.usage;
-		if (!clip || !usage || !skin?.pivotGroup) return;
-
-		const speed = clip.speed && clip.speed > 0 ? clip.speed : 1;
-		this.time += dt;
-		if (this.fadingOut) {
-			this.weight -= dt / FADE_OUT;
-			if (this.weight <= 0) {
-				this.cancel();
-				return;
-			}
-		} else {
-			this.weight = Math.min(1, this.weight + dt / FADE_IN);
-			if (!clip.loop && this.time * speed >= clip.duration) this.fadingOut = true;
-		}
-		const w = this.weight * this.weight * (3 - 2 * this.weight);
+		if (!skin?.pivotGroup) return;
+		const frame = this.step(dt);
+		if (!frame) return;
+		const { pose, w, usage } = frame;
 
 		for (const joint of usage.axes.keys()) {
 			const node = jointGroup(skin, joint);
@@ -96,8 +83,34 @@ export class EmotePlayer {
 		}
 		if (usage.lift) this.save(skin.pivotGroup);
 
-		const pose = samplePose(clip, this.keys, usage, this.time * speed, this.styleOverride);
 		writePose(skin, pose, w);
+	}
+
+	/**
+	 * Advances time and fade once and returns this frame's pose and blend weight (null when idle).
+	 * PolygonModelSkin goes through `apply`; other rigs (GLB) call this and write the pose themselves.
+	 * Only the visible model calls it, so a shared player is never stepped twice in a frame.
+	 */
+	step(dt: number): { pose: EmotePose; w: number; usage: EmoteUsage } | null {
+		const clip = this.clip;
+		const usage = this.usage;
+		if (!clip || !usage) return null;
+
+		const speed = clip.speed && clip.speed > 0 ? clip.speed : 1;
+		this.time += dt;
+		if (this.fadingOut) {
+			this.weight -= dt / FADE_OUT;
+			if (this.weight <= 0) {
+				this.cancel();
+				return null;
+			}
+		} else {
+			this.weight = Math.min(1, this.weight + dt / FADE_IN);
+			if (!clip.loop && this.time * speed >= clip.duration) this.fadingOut = true;
+		}
+		const w = this.weight * this.weight * (3 - 2 * this.weight);
+		const pose = samplePose(clip, this.keys, usage, this.time * speed, this.styleOverride);
+		return { pose, w, usage };
 	}
 
 	private save(node: THREE.Object3D) {

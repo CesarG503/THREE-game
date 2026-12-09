@@ -24,10 +24,12 @@ import {
 	getMapEmotes,
 	newCustomEmoteId,
 	normalizeEmoteClip,
+	normalizeMapEmotesConfig,
 	setMapEmotes,
 	type MapEmotesConfig,
 } from "../../character/emotes/emoteConfig";
 import { AXES, HIP, aimJoint, jointGroup, limbTip, mirrorKey, samplePose, solveLimb, sortedKeys, writePose, type Axis, type EmoteUsage } from "../../character/emotes/EmotePose";
+import { getMap, listMaps, type PlatformMap } from "../../platform/api";
 import { savePlatformMapForRoom } from "../../platform/mapRuntime";
 import { ensureViperTheme } from "../viperTheme";
 
@@ -149,6 +151,10 @@ export class EmoteStudio {
 	private lastTime = 0;
 
 	private config: MapEmotesConfig = { version: 1, clips: [] };
+	/** "Importar de otro mapa": maps the account can read (published or own), loaded on first render. */
+	private importMaps: PlatformMap[] | null = null;
+	private importState: "idle" | "loading" | "error" = "idle";
+	private importSource: { slug: string; name: string; clips: EmoteClip[] } | null = null;
 	private clipId: string | null = null;
 	private selectedKey: EmoteKey | null = null;
 	private selectedJoint: EmoteJoint = "armR";
@@ -195,6 +201,10 @@ export class EmoteStudio {
 			document.addEventListener("keydown", this.keyHandler, true);
 			document.addEventListener("keyup", this.blockKey, true);
 			this.config = structuredClone(getMapEmotes(this.game));
+			// The map list is read again on every open, so new or newly published maps show up.
+			this.importMaps = null;
+			this.importSource = null;
+			this.importState = "idle";
 			this.undoStack = [];
 			this.redoStack = [];
 			this.ensureViewport();
@@ -449,17 +459,124 @@ export class EmoteStudio {
 			return;
 		}
 		this.pushUndo();
+		const id = this.addClip(from, from ? `${from.name} (mío)` : undefined);
+		this.commit();
+		this.selectClip(id);
+	}
+
+	/** Copies emotes from another map, under new ids, as one undo step. */
+	private importClips(clips: EmoteClip[], mapName: string) {
+		const room = EMOTE_CONFIG_LIMITS.maxClips - this.config.clips.length;
+		if (room <= 0) {
+			this.setStatus(`Máximo ${EMOTE_CONFIG_LIMITS.maxClips} emotes por mapa`);
+			return;
+		}
+		this.pushUndo();
+		const ids = clips.slice(0, room).map((clip) => this.addClip(clip, clip.name));
+		this.commit();
+		this.selectClip(ids[0] ?? null);
+		const skipped = clips.length - ids.length;
+		this.setStatus(`${ids.length === 1 ? "Importado 1 emote" : `Importados ${ids.length} emotes`} de "${mapName}"${skipped > 0 ? ` (${skipped} no cupieron)` : ""}. Falta guardar.`);
+	}
+
+	/** Adds a copy of `from` (or a starter emote) with a fresh id; the caller handles undo and commit. */
+	private addClip(from?: EmoteClip, name?: string): string {
 		const id = newCustomEmoteId([...EMOTE_LIBRARY.map((c) => c.id), ...this.config.clips.map((c) => c.id)]);
 		const clip: EmoteClip = from
-			? { ...structuredClone(from), id, name: `${from.name} (mío)`.slice(0, EMOTE_CONFIG_LIMITS.maxName), builtin: undefined }
+			? { ...structuredClone(from), id, name: (name ?? from.name).slice(0, EMOTE_CONFIG_LIMITS.maxName), builtin: undefined }
 			: { id, name: "Nuevo emote", icon: "✨", duration: 1.5, loop: false, style: "cartoon", keys: [{ t: 0, joints: {} }, { t: 0.75, joints: { armR: { z: -2.4 } } }, { t: 1.5, joints: {} }] };
 		delete clip.builtin;
 		this.config.clips.push(clip);
 		// New emotes go on the wheel right away so the creator can try them.
 		const wheel = this.currentWheel();
 		if (!wheel.includes(id) && wheel.length < EMOTE_CONFIG_LIMITS.maxWheel) this.config.wheel = [...wheel, id];
-		this.commit();
-		this.selectClip(id);
+		return id;
+	}
+
+	private async loadImportMaps() {
+		this.importState = "loading";
+		try {
+			const own = String(this.game?.roomId ?? "");
+			const maps = await listMaps("all");
+			this.importMaps = maps.filter((m) => m.slug !== own && m.id !== own);
+			this.importState = "idle";
+		} catch {
+			this.importState = "error";
+		}
+		if (this.isOpen) this.renderSide();
+	}
+
+	private async pickImportMap(slug: string) {
+		if (!slug) {
+			this.importSource = null;
+			this.renderSide();
+			return;
+		}
+		const name = this.importMaps?.find((m) => m.slug === slug)?.name ?? slug;
+		this.importSource = { slug, name, clips: [] };
+		this.importState = "loading";
+		this.renderSide();
+		try {
+			const map = await getMap(slug);
+			const data = map.currentVersion?.data as { gameConfig?: { emotes?: unknown } } | null | undefined;
+			// Same clamp as any map load: whatever the other map holds is validated before it is shown.
+			const clips = normalizeMapEmotesConfig(data?.gameConfig?.emotes).clips;
+			if (this.importSource?.slug === slug) this.importSource = { slug, name: map.name || name, clips };
+			this.importState = "idle";
+		} catch {
+			this.importState = "error";
+		}
+		if (this.isOpen) this.renderSide();
+	}
+
+	private renderImport(): HTMLElement {
+		const box = el("div");
+		box.append(el("h4", "", "Importar de otro mapa"));
+		if (this.importMaps === null) {
+			if (this.importState === "idle") void this.loadImportMaps();
+			box.append(el("div", "es-empty", this.importState === "error" ? "No se pudo cargar la lista de mapas." : "Cargando mapas…"));
+			return box;
+		}
+		const pick = document.createElement("select");
+		pick.style.width = "100%";
+		pick.append(new Option(this.importMaps.length ? "Elige un mapa…" : "No hay otros mapas tuyos ni publicados", ""));
+		for (const map of this.importMaps) pick.append(new Option(map.name, map.slug));
+		pick.value = this.importSource?.slug ?? "";
+		pick.onchange = () => void this.pickImportMap(pick.value);
+		box.append(pick);
+
+		const source = this.importSource;
+		if (!source) return box;
+		if (this.importState === "loading") {
+			box.append(el("div", "es-empty", "Leyendo emotes…"));
+			return box;
+		}
+		if (this.importState === "error") {
+			box.append(el("div", "es-empty", "No se pudo abrir ese mapa."));
+			return box;
+		}
+		if (!source.clips.length) {
+			box.append(el("div", "es-empty", "Ese mapa no tiene emotes propios."));
+			return box;
+		}
+		const list = el("div", "es-list");
+		list.style.marginTop = "6px";
+		for (const clip of source.clips) {
+			const row = el("div", "es-row");
+			const name = el("span", "es-name", clip.name);
+			name.title = "Copiar a este mapa";
+			name.onclick = () => this.importClips([clip], source.name);
+			row.append(el("span", "es-ico", clip.icon), name, el("span", "es-mini", "+"));
+			list.append(row);
+		}
+		box.append(list);
+		if (source.clips.length > 1) {
+			const all = button(`Importar los ${source.clips.length}`, () => this.importClips(source.clips, source.name));
+			all.style.marginTop = "6px";
+			all.style.width = "100%";
+			box.append(all);
+		}
+		return box;
 	}
 
 	private deleteClip(id: string) {
@@ -930,7 +1047,7 @@ export class EmoteStudio {
 		};
 		wheelBox.append(add);
 
-		side.append(mine, wheelBox, templates);
+		side.append(mine, wheelBox, this.renderImport(), templates);
 	}
 
 	private renderInspector() {

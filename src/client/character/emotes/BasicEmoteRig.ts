@@ -18,6 +18,8 @@ export interface BasicEmoteParts {
 	lift?: THREE.Object3D[];
 	/** Hip point in the torso's parent space, so torso turns keep the hips in place. */
 	hip?: THREE.Vector3;
+	/** Top-level parts of the figure: the whole-body turn ("Cuerpo") rotates them about the hip. */
+	body?: THREE.Object3D[];
 }
 
 export class BasicEmoteRig {
@@ -60,6 +62,18 @@ export class BasicEmoteRig {
 			for (const node of this.parts.lift ?? []) {
 				this.save(node);
 				node.position.y += pose.lift * w;
+			}
+		}
+		const body = pose.joints.body;
+		if (body && this.parts.body && this.parts.hip) {
+			const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(body.x ?? 0, body.y ?? 0, body.z ?? 0));
+			turn.slerp(new THREE.Quaternion(), 1 - w);
+			const pivot = this.parts.hip.clone();
+			pivot.y += (pose.lift ?? 0) * w;
+			for (const node of this.parts.body) {
+				this.save(node);
+				node.position.sub(pivot).applyQuaternion(turn).add(pivot);
+				node.quaternion.premultiply(turn);
 			}
 		}
 	}

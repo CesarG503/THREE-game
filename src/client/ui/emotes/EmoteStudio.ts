@@ -17,7 +17,7 @@ import { PolygonModelSkin } from "../../character/models/polygon/PolygonModelSki
 import type { EmoteBend, EmoteClip, EmoteJoint, EmoteKey, EmoteStyle, EmoteStyleParams } from "../../character/emotes/emote.types";
 import { EMOTE_BENDS, EMOTE_JOINTS, EMOTE_JOINT_LABELS, EMOTE_STYLES } from "../../character/emotes/emote.types";
 import { DEFAULT_WHEEL_IDS, EMOTE_LIBRARY } from "../../character/emotes/EmoteLibrary";
-import { STYLE_PARAM_RANGES, resolveStyleParams } from "../../character/emotes/EmoteStyles";
+import { STYLE_PARAM_RANGES, resolveStyleParams, styleEase } from "../../character/emotes/EmoteStyles";
 import {
 	EMOTE_CONFIG_LIMITS,
 	findEmote,
@@ -36,9 +36,9 @@ import { ensureViperTheme } from "../viperTheme";
 const STYLE_ID = "emote-studio-style";
 const DEG = 180 / Math.PI;
 
-/** Studio preview shows every joint (unset values are the neutral pose). */
+/** Studio preview shows every joint, the whole-body turn included (unset values are the neutral pose). */
 const FULL_USAGE: EmoteUsage = {
-	axes: new Map(EMOTE_JOINTS.filter((j) => j !== "body").map((j) => [j, [...AXES]] as [EmoteJoint, Axis[]])),
+	axes: new Map(EMOTE_JOINTS.map((j) => [j, [...AXES]] as [EmoteJoint, Axis[]])),
 	lift: true,
 	bends: [...EMOTE_BENDS],
 };
@@ -52,7 +52,7 @@ const HANDLES: { kind: HandleKind; joint: EmoteJoint; color: number; label: stri
 	{ kind: "footL", joint: "legL", color: 0xffb020, label: "Pie izq." },
 	{ kind: "head", joint: "head", color: 0xff5fa2, label: "Cabeza" },
 	{ kind: "torso", joint: "torso", color: 0x5be37d, label: "Torso" },
-	{ kind: "body", joint: "body", color: 0xffffff, label: "Altura" },
+	{ kind: "body", joint: "body", color: 0xffffff, label: "Cuerpo y altura" },
 ];
 
 const LIMB_OF: Partial<Record<HandleKind, { bend: EmoteBend; isArm: boolean }>> = {
@@ -73,54 +73,257 @@ const BODY_POINT = new THREE.Vector3(0, 0.02, 0.38);
 
 const CSS = `
 #emote-studio { position: fixed; inset: 0; z-index: 9500; display: none; flex-direction: column;
-	background: var(--viper-bg, #090b0e); color: var(--viper-text, #f1f5f9); font: 13px var(--viper-font-ui, system-ui, sans-serif); }
+	background: #06080c; color: var(--viper-text, #f1f5f9); font: 13px/1.35 var(--viper-font-ui, system-ui, sans-serif);
+	--es-panel: #0b1017; --es-card: #101722; --es-line: rgba(148, 163, 184, 0.12); --es-line-2: rgba(148, 163, 184, 0.22);
+	--es-muted: #8b97a8; --es-accent: var(--viper-accent, #00d2ff); --es-accent-soft: color-mix(in srgb, var(--es-accent) 16%, transparent);
+	--es-danger: var(--viper-danger, #ff3b47); --es-ok: #34d399; --es-warn: #fbbf24; }
 #emote-studio.open { display: flex; }
+#emote-studio * { box-sizing: border-box; }
 #emote-studio button { font: inherit; color: inherit; cursor: pointer; }
-#emote-studio input, #emote-studio select { font: inherit; color: inherit; background: #0f141c; border: 1px solid #263040; border-radius: 6px; padding: 4px 6px; min-width: 0; }
-#emote-studio input[type=range] { padding: 0; accent-color: var(--viper-accent, #00d2ff); }
-#emote-studio .es-top { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid #1c2430; background: #0c1017; }
-#emote-studio .es-title { font-family: var(--viper-font-display, inherit); font-weight: 700; letter-spacing: .12em; text-transform: uppercase; font-size: 16px; }
-#emote-studio .es-status { margin-left: auto; min-width: 0; color: var(--viper-muted, #9aa4b2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#emote-studio .es-top .es-btn { white-space: nowrap; flex-shrink: 0; }
-#emote-studio .es-btn { background: #141b26; border: 1px solid #263040; border-radius: 8px; padding: 6px 10px; }
-#emote-studio .es-btn:hover { border-color: var(--viper-accent, #00d2ff); }
-#emote-studio .es-btn.primary { background: color-mix(in srgb, var(--viper-accent, #00d2ff) 22%, #0c1017); border-color: var(--viper-accent, #00d2ff); }
-#emote-studio .es-btn.danger:hover { border-color: var(--viper-danger, #ff3b47); color: var(--viper-danger, #ff3b47); }
-#emote-studio .es-btn:disabled { opacity: .4; cursor: default; }
+#emote-studio input, #emote-studio select { font: inherit; color: inherit; background: #0a0f16; border: 1px solid var(--es-line-2); border-radius: 8px; padding: 6px 8px; min-width: 0; outline: none; transition: border-color .15s; }
+#emote-studio input:focus, #emote-studio select:focus { border-color: var(--es-accent); }
+#emote-studio ::-webkit-scrollbar { width: 8px; height: 8px; }
+#emote-studio ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 8px; }
+#emote-studio ::-webkit-scrollbar-track { background: transparent; }
+
+#emote-studio .es-top { display: flex; align-items: center; gap: 8px; height: 58px; padding: 0 14px; flex-shrink: 0; background: linear-gradient(180deg, #0e141e, #0a0e15); border-bottom: 1px solid var(--es-line); }
+#emote-studio .es-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+#emote-studio .es-logo { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; font-size: 19px; flex-shrink: 0;
+	background: linear-gradient(135deg, color-mix(in srgb, var(--es-accent) 60%, #000), #231a46); box-shadow: 0 0 20px color-mix(in srgb, var(--es-accent) 28%, transparent); }
+#emote-studio .es-title { font-family: var(--viper-font-display, inherit); font-weight: 700; letter-spacing: .14em; text-transform: uppercase; font-size: 15px; line-height: 1; white-space: nowrap; }
+#emote-studio .es-sub { font-size: 12px; color: var(--es-muted); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+#emote-studio .es-sep { width: 1px; height: 26px; background: var(--es-line-2); margin: 0 6px; flex-shrink: 0; }
+#emote-studio .es-spacer { flex: 1; min-width: 8px; }
+#emote-studio .es-status { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 320px; height: 30px; padding: 0 12px; border-radius: 999px; background: #0f1620; border: 1px solid var(--es-line); font-size: 12px; color: #cbd5e1; }
+#emote-studio .es-status span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#emote-studio .es-status i { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--es-ok); box-shadow: 0 0 8px var(--es-ok); }
+#emote-studio .es-status[data-state="dirty"] i { background: var(--es-warn); box-shadow: 0 0 8px var(--es-warn); }
+
+#emote-studio .es-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 9px; background: #121a26; border: 1px solid var(--es-line-2); font-weight: 600; font-size: 12.5px; white-space: nowrap; flex-shrink: 0; transition: background .15s, border-color .15s, transform .1s, filter .15s; }
+#emote-studio .es-btn:hover:not(:disabled) { border-color: color-mix(in srgb, var(--es-accent) 60%, transparent); background: #16212f; }
+#emote-studio .es-btn:active:not(:disabled) { transform: translateY(1px); }
+#emote-studio .es-btn.primary { background: linear-gradient(180deg, color-mix(in srgb, var(--es-accent) 92%, #fff), color-mix(in srgb, var(--es-accent) 78%, #000)); border-color: transparent; color: #021017; box-shadow: 0 4px 18px color-mix(in srgb, var(--es-accent) 32%, transparent); }
+#emote-studio .es-btn.primary:hover:not(:disabled) { filter: brightness(1.08); }
+#emote-studio .es-btn.ghost { background: transparent; }
+#emote-studio .es-btn.danger:hover:not(:disabled) { border-color: var(--es-danger); color: var(--es-danger); }
+#emote-studio .es-btn.icon { width: 34px; padding: 0; font-size: 16px; }
+#emote-studio .es-btn:disabled { opacity: .35; cursor: default; }
+
 #emote-studio .es-body { flex: 1; display: flex; min-height: 0; }
-#emote-studio .es-side { width: 250px; overflow-y: auto; padding: 10px; border-right: 1px solid #1c2430; display: flex; flex-direction: column; gap: 12px; background: #0b0f15; }
-#emote-studio .es-inspector { width: 320px; overflow-y: auto; padding: 10px; border-left: 1px solid #1c2430; display: flex; flex-direction: column; gap: 12px; background: #0b0f15; }
-#emote-studio h4 { margin: 0 0 6px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--viper-muted, #9aa4b2); }
-#emote-studio .es-list { display: flex; flex-direction: column; gap: 4px; }
-#emote-studio .es-row { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 8px; border: 1px solid transparent; background: #111824; }
-#emote-studio .es-row.sel { border-color: var(--viper-accent, #00d2ff); }
-#emote-studio .es-row .es-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+#emote-studio .es-side { width: 286px; flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; background: var(--es-panel); border-right: 1px solid var(--es-line); }
+#emote-studio .es-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 10px; border-bottom: 1px solid var(--es-line); }
+#emote-studio .es-tab { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 2px 6px; border-radius: 10px; background: transparent; border: 1px solid transparent; color: var(--es-muted); font-size: 11px; font-weight: 600; }
+#emote-studio .es-tab b { font-size: 17px; line-height: 1; font-weight: 400; filter: grayscale(.7); opacity: .8; }
+#emote-studio .es-tab:hover { color: var(--viper-text, #fff); background: #111925; }
+#emote-studio .es-tab.on { color: var(--viper-text, #fff); background: var(--es-accent-soft); border-color: color-mix(in srgb, var(--es-accent) 45%, transparent); }
+#emote-studio .es-tab.on b { filter: none; opacity: 1; }
+#emote-studio .es-side-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+#emote-studio .es-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; font-family: var(--viper-font-display, inherit); font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #dbe4ef; }
+#emote-studio .es-h small { font-family: var(--viper-font-ui, inherit); font-size: 11px; letter-spacing: 0; text-transform: none; color: var(--es-muted); font-weight: 600; }
+#emote-studio .es-note { font-size: 12px; color: var(--es-muted); line-height: 1.45; }
+#emote-studio .es-label { font-size: 11.5px; font-weight: 600; color: var(--es-muted); margin: 2px 0 6px; }
+
+#emote-studio .es-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#emote-studio .es-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; padding: 12px 8px 10px; border-radius: 12px; cursor: pointer; text-align: center;
+	background: linear-gradient(180deg, #131c29, #0f1520); border: 1px solid var(--es-line); transition: border-color .15s, transform .15s, box-shadow .15s; }
+#emote-studio .es-tile:hover { border-color: var(--es-line-2); transform: translateY(-1px); }
+#emote-studio .es-tile.sel { border-color: var(--es-accent); box-shadow: 0 0 0 1px var(--es-accent) inset, 0 6px 22px color-mix(in srgb, var(--es-accent) 18%, transparent); background: linear-gradient(180deg, color-mix(in srgb, var(--es-accent) 12%, #131c29), #0f1520); }
+#emote-studio .es-tile-ico { font-size: 30px; line-height: 1; height: 38px; display: grid; place-items: center; }
+#emote-studio .es-tile-name { font-weight: 600; font-size: 12.5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#emote-studio .es-tile-meta { font-size: 11px; color: var(--es-muted); }
+#emote-studio .es-tile-x { position: absolute; top: 5px; right: 5px; width: 22px; height: 22px; border-radius: 7px; border: none; background: transparent; color: var(--es-muted); opacity: 0; font-size: 12px; }
+#emote-studio .es-tile:hover .es-tile-x { opacity: 1; }
+#emote-studio .es-tile-x:hover { background: color-mix(in srgb, var(--es-danger) 20%, transparent); color: var(--es-danger); }
+#emote-studio .es-tile-badge { position: absolute; top: 7px; left: 7px; font-size: 10px; font-weight: 700; color: var(--es-accent); background: var(--es-accent-soft); border-radius: 5px; padding: 1px 5px; }
+#emote-studio .es-tile.new { border-style: dashed; border-color: color-mix(in srgb, var(--es-accent) 45%, transparent); background: transparent; color: var(--es-accent); justify-content: center; }
+#emote-studio .es-tile.new .es-tile-ico { font-size: 26px; }
+#emote-studio .es-tile-hover { position: absolute; left: 6px; right: 6px; bottom: 6px; font-size: 11px; font-weight: 700; color: #021017; background: var(--es-accent); border-radius: 6px; padding: 3px 0; opacity: 0; transform: translateY(4px); transition: .15s; }
+#emote-studio .es-tile:hover .es-tile-hover { opacity: 1; transform: none; }
+
+#emote-studio .es-wheel { position: relative; width: 224px; height: 224px; margin: 0 auto 4px; border-radius: 50%; border: 1px solid var(--es-line-2);
+	background: radial-gradient(circle, transparent 0 30%, rgba(255,255,255,.02) 31% 100%), conic-gradient(#0f1620, #142033, #0f1620, #142033, #0f1620); }
+#emote-studio .es-wheel-center { position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%; display: grid; place-items: center; background: #0b1119; border: 1px solid var(--es-line-2);
+	font-family: var(--viper-font-display, inherit); font-weight: 700; font-size: 24px; color: var(--es-accent); text-shadow: 0 0 12px color-mix(in srgb, var(--es-accent) 60%, transparent); }
+#emote-studio .es-wheel-slot { position: absolute; width: 42px; height: 42px; margin: -21px 0 0 -21px; border-radius: 50%; display: grid; place-items: center; font-size: 21px; background: #0b1119; border: 1px solid var(--es-line-2); }
+#emote-studio .es-wheel-slot small { position: absolute; bottom: -5px; right: -5px; font-size: 9px; font-weight: 700; background: #1e293b; color: #cbd5e1; border-radius: 6px; padding: 0 4px; }
+#emote-studio .es-wheel-slot.empty { border-style: dashed; opacity: .3; }
+#emote-studio .es-list { display: flex; flex-direction: column; gap: 5px; }
+#emote-studio .es-row { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 5px 8px; border-radius: 10px; border: 1px solid var(--es-line); background: var(--es-card); }
+#emote-studio .es-row .es-num { width: 16px; text-align: center; font-size: 11px; font-weight: 700; color: var(--es-muted); }
 #emote-studio .es-row .es-ico { font-size: 18px; width: 22px; text-align: center; }
-#emote-studio .es-mini { background: none; border: none; padding: 2px 4px; color: var(--viper-muted, #9aa4b2); }
-#emote-studio .es-mini:hover { color: var(--viper-text, #fff); }
-#emote-studio .es-empty { color: var(--viper-muted, #9aa4b2); font-size: 12px; line-height: 1.4; }
-#emote-studio .es-view { flex: 1; position: relative; min-width: 0; }
+#emote-studio .es-row .es-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+#emote-studio .es-row.clickable { cursor: pointer; }
+#emote-studio .es-row.clickable:hover { border-color: color-mix(in srgb, var(--es-accent) 50%, transparent); }
+#emote-studio .es-mini { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: none; border: none; padding: 0; color: var(--es-muted); font-size: 11px; }
+#emote-studio .es-mini:hover:not(:disabled) { color: var(--viper-text, #fff); background: #1a2433; }
+#emote-studio .es-mini:disabled { opacity: .25; cursor: default; }
+#emote-studio .es-mini.x:hover:not(:disabled) { color: var(--es-danger); }
+
+#emote-studio .es-view { flex: 1; position: relative; min-width: 0; overflow: hidden; container-type: inline-size; background: radial-gradient(120% 90% at 50% 36%, #1a2640 0%, #0c121c 50%, #06080c 100%); }
 #emote-studio .es-view canvas { display: block; width: 100%; height: 100%; }
-#emote-studio .es-hint { position: absolute; left: 12px; top: 10px; font-size: 12px; color: var(--viper-muted, #9aa4b2); pointer-events: none; text-shadow: 0 1px 4px #000; }
-#emote-studio .es-legend { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 10px; font-size: 11px; color: var(--viper-muted, #9aa4b2); pointer-events: none; }
-#emote-studio .es-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
-#emote-studio .es-field { display: grid; grid-template-columns: 96px 1fr 52px; align-items: center; gap: 6px; margin-bottom: 6px; }
-#emote-studio .es-field.two { grid-template-columns: 96px 1fr; }
-#emote-studio .es-field label { color: var(--viper-muted, #9aa4b2); font-size: 12px; }
-#emote-studio .es-field output { text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; }
-#emote-studio .es-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
-#emote-studio .es-chip { padding: 4px 8px; border-radius: 999px; border: 1px solid #263040; background: #111824; font-size: 12px; }
-#emote-studio .es-chip.on { border-color: var(--viper-accent, #00d2ff); color: var(--viper-accent, #00d2ff); }
-#emote-studio .es-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-#emote-studio .es-card { background: #0f141c; border: 1px solid #1c2430; border-radius: 10px; padding: 10px; }
-#emote-studio .es-timeline { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid #1c2430; background: #0c1017; }
-#emote-studio .es-time { font-variant-numeric: tabular-nums; width: 108px; color: var(--viper-muted, #9aa4b2); }
-#emote-studio .es-track { flex: 1; position: relative; height: 38px; border-radius: 8px; background: #111824; border: 1px solid #1c2430; cursor: pointer; }
-#emote-studio .es-tick { position: absolute; top: 0; bottom: 0; width: 1px; background: #1c2430; }
-#emote-studio .es-key { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; transform: rotate(45deg); background: #3a4a60; border: 1px solid #6b7c93; cursor: ew-resize; }
-#emote-studio .es-key.sel { background: var(--viper-accent, #00d2ff); border-color: #fff; }
-#emote-studio .es-head { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--viper-danger, #ff3b47); pointer-events: none; }
+#emote-studio .es-ov { position: absolute; display: flex; gap: 6px; align-items: center; pointer-events: none; }
+#emote-studio .es-ov > * { pointer-events: auto; }
+#emote-studio .es-ov.tl { left: 12px; top: 12px; }
+@container (max-width: 940px) { #emote-studio .es-ov.tl { display: none; } }
+#emote-studio .es-ov.tr { right: 12px; top: 12px; }
+#emote-studio .es-ov.tc { left: 50%; top: 56px; transform: translateX(-50%); }
+#emote-studio .es-ov.bl { left: 12px; bottom: 12px; flex-wrap: wrap; right: 12px; }
+#emote-studio .es-glass { background: rgba(8, 12, 18, .72); backdrop-filter: blur(8px); border: 1px solid var(--es-line); }
+#emote-studio .es-chip-ov { display: flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px; font-size: 12px; color: #cbd5e1; }
+#emote-studio .es-seg { display: flex; padding: 3px; gap: 2px; border-radius: 10px; }
+#emote-studio .es-seg button { border: none; background: transparent; padding: 5px 11px; border-radius: 7px; font-size: 12px; font-weight: 600; color: var(--es-muted); }
+#emote-studio .es-seg button:hover { color: var(--viper-text, #fff); }
+#emote-studio .es-seg button.on { background: var(--es-accent-soft); color: var(--viper-text, #fff); }
+#emote-studio .es-badge { padding: 6px 13px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #cbd5e1; white-space: nowrap; }
+#emote-studio .es-badge.edit { border-color: color-mix(in srgb, var(--es-accent) 55%, transparent); color: var(--es-accent); }
+#emote-studio .es-badge.play { border-color: color-mix(in srgb, var(--es-ok) 45%, transparent); color: var(--es-ok); }
+#emote-studio .es-legend button { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; color: #cbd5e1; background: rgba(8, 12, 18, .72); backdrop-filter: blur(8px); border: 1px solid var(--es-line); }
+#emote-studio .es-legend button:hover { border-color: var(--es-line-2); }
+#emote-studio .es-legend button.on { border-color: var(--c); color: #fff; box-shadow: 0 0 12px color-mix(in srgb, var(--c) 30%, transparent); }
+#emote-studio .es-legend i { width: 9px; height: 9px; border-radius: 50%; }
+#emote-studio .es-tip { position: absolute; display: none; pointer-events: none; padding: 3px 8px; border-radius: 6px; background: #0b1119; border: 1px solid var(--es-line-2); font-size: 11.5px; font-weight: 600; white-space: nowrap; transform: translate(14px, 14px); }
+
+#emote-studio .es-inspector { width: 344px; flex-shrink: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; background: var(--es-panel); border-left: 1px solid var(--es-line); }
+#emote-studio .es-card { background: var(--es-card); border: 1px solid var(--es-line); border-radius: 14px; padding: 13px; }
+#emote-studio .es-ident { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; }
+#emote-studio .es-emoji-btn { width: 52px; height: 52px; border-radius: 14px; font-size: 28px; flex-shrink: 0; background: linear-gradient(180deg, #19253c, #111a29); border: 1px solid var(--es-line-2); }
+#emote-studio .es-emoji-btn:hover { border-color: var(--es-accent); }
+#emote-studio input.es-name-input { flex: 1; font-size: 16px; font-weight: 600; padding: 11px 12px; }
+#emote-studio .es-emoji-pop { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; padding: 8px; margin: -4px 0 12px; border-radius: 12px; background: #0a0f16; border: 1px solid var(--es-line-2); }
+#emote-studio .es-emoji-pop button { border: none; background: transparent; font-size: 19px; padding: 4px 0; border-radius: 7px; }
+#emote-studio .es-emoji-pop button:hover, #emote-studio .es-emoji-pop button.on { background: #1a2433; }
+#emote-studio .es-emoji-pop input { grid-column: 1 / -1; margin-top: 6px; }
+#emote-studio .es-field { display: grid; grid-template-columns: 100px 1fr 54px; align-items: center; gap: 8px; margin-bottom: 6px; }
+#emote-studio .es-field.two { grid-template-columns: 100px 1fr; }
+#emote-studio .es-field label { color: var(--es-muted); font-size: 12px; }
+#emote-studio .es-field output { text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 600; color: #e2e8f0; }
+#emote-studio input[type=range] { -webkit-appearance: none; appearance: none; height: 22px; background: transparent; border: none; padding: 0; cursor: pointer; }
+#emote-studio input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: linear-gradient(90deg, var(--es-accent) var(--fill, 50%), #223044 var(--fill, 50%)); }
+#emote-studio input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 15px; height: 15px; margin-top: -5.5px; border-radius: 50%; background: #fff; border: 2px solid var(--es-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--es-accent) 22%, transparent); }
+#emote-studio input[type=range]::-moz-range-track { height: 4px; border-radius: 4px; background: #223044; }
+#emote-studio input[type=range]::-moz-range-progress { height: 4px; border-radius: 4px; background: var(--es-accent); }
+#emote-studio input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 2px solid var(--es-accent); }
+#emote-studio .es-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0 2px; }
+#emote-studio .es-switch b { display: block; font-size: 12.5px; font-weight: 600; }
+#emote-studio .es-switch span { display: block; font-size: 11.5px; color: var(--es-muted); margin-top: 1px; }
+#emote-studio .es-toggle { position: relative; width: 38px; height: 22px; border-radius: 999px; background: #223044; border: none; flex-shrink: 0; transition: background .2s; }
+#emote-studio .es-toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .2s var(--viper-ease, ease); }
+#emote-studio .es-toggle.on { background: var(--es-accent); }
+#emote-studio .es-toggle.on::after { transform: translateX(16px); }
+#emote-studio .es-styles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-bottom: 8px; }
+#emote-studio .es-style { display: flex; flex-direction: column; align-items: center; gap: 3px; line-height: 1.15; text-align: center; padding: 7px 1px 6px; border-radius: 10px; background: #0c121b; border: 1px solid var(--es-line); font-size: 10.5px; font-weight: 600; color: var(--es-muted); }
+#emote-studio .es-style svg { width: 46px; height: 28px; display: block; }
+#emote-studio .es-style:hover { color: var(--viper-text, #fff); border-color: var(--es-line-2); }
+#emote-studio .es-style.on { color: var(--viper-text, #fff); border-color: var(--c); background: color-mix(in srgb, var(--c) 12%, #0c121b); box-shadow: 0 0 0 1px var(--c) inset, 0 4px 16px color-mix(in srgb, var(--c) 20%, transparent); }
+#emote-studio .es-style-desc { font-size: 12px; color: #cbd5e1; margin: 0 0 10px; line-height: 1.4; }
+#emote-studio .es-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--c); margin-right: 6px; flex-shrink: 0; }
+#emote-studio .es-pill { font-family: var(--viper-font-ui, inherit); font-size: 11px; font-weight: 700; letter-spacing: 0; text-transform: none; padding: 3px 8px; border-radius: 999px; background: var(--es-accent-soft); color: var(--es-accent); }
+#emote-studio .es-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 12px; }
+#emote-studio .es-chip { display: inline-flex; align-items: center; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--es-line-2); background: #0c121b; font-size: 11.5px; font-weight: 600; color: #cbd5e1; }
+#emote-studio .es-chip:hover { border-color: color-mix(in srgb, var(--c, var(--es-accent)) 60%, transparent); }
+#emote-studio .es-chip.on { border-color: var(--c, var(--es-accent)); color: #fff; background: color-mix(in srgb, var(--c, var(--es-accent)) 16%, #0c121b); }
+#emote-studio .es-bodymap { display: flex; gap: 12px; align-items: center; margin-bottom: 10px; padding: 8px; border-radius: 12px; background: #0b111a; border: 1px solid var(--es-line); }
+#emote-studio .es-bodymap svg { width: 96px; height: 140px; flex-shrink: 0; }
+#emote-studio .es-bodymap .part { cursor: pointer; fill: color-mix(in srgb, var(--c) 18%, #0c121b); stroke: color-mix(in srgb, var(--c) 55%, transparent); stroke-width: 1.5; transition: fill .15s; }
+#emote-studio .es-bodymap .part:hover { fill: color-mix(in srgb, var(--c) 45%, #0c121b); }
+#emote-studio .es-bodymap .part.on { fill: var(--c); stroke: #fff; }
+#emote-studio .es-part-info b { display: block; font-family: var(--viper-font-display, inherit); font-size: 18px; letter-spacing: .06em; text-transform: uppercase; color: var(--c); }
+#emote-studio .es-part-info span { display: block; margin-top: 4px; font-size: 12px; color: var(--es-muted); line-height: 1.4; }
+#emote-studio .es-actions { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-top: 10px; }
+#emote-studio .es-actions .es-btn { height: auto; padding: 7px 2px 6px; flex-direction: column; gap: 2px; font-size: 10.5px; }
+#emote-studio .es-actions .es-btn b { font-size: 15px; font-weight: 400; line-height: 1.1; }
+#emote-studio .es-keys { display: flex; flex-wrap: wrap; gap: 8px 12px; font-size: 11.5px; color: var(--es-muted); padding: 2px 4px; }
+#emote-studio kbd { font: 600 10.5px var(--viper-font-ui, inherit); padding: 2px 6px; border-radius: 5px; background: #141d2a; border: 1px solid var(--es-line-2); border-bottom-width: 2px; color: #e2e8f0; margin-right: 4px; }
+#emote-studio .es-empty-card { text-align: center; padding: 30px 18px; }
+#emote-studio .es-empty-card .big { font-size: 44px; margin-bottom: 10px; }
+#emote-studio .es-empty-title { font-family: var(--viper-font-display, inherit); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: 17px; margin-bottom: 6px; }
+#emote-studio .es-empty-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+
+#emote-studio .es-timeline { display: flex; align-items: center; gap: 14px; padding: 10px 14px 12px; flex-shrink: 0; background: linear-gradient(0deg, #0d131c, #0a0e15); border-top: 1px solid var(--es-line); }
+#emote-studio .es-transport { display: flex; align-items: center; gap: 6px; }
+#emote-studio .es-play { width: 42px; height: 42px; border-radius: 50%; border: none; flex-shrink: 0; background: var(--es-accent); color: #021017; font-size: 15px; font-weight: 700; box-shadow: 0 4px 18px color-mix(in srgb, var(--es-accent) 35%, transparent); transition: filter .15s; }
+#emote-studio .es-play:hover { filter: brightness(1.1); }
+#emote-studio .es-btn.es-loop.on { color: var(--es-accent); border-color: color-mix(in srgb, var(--es-accent) 55%, transparent); background: var(--es-accent-soft); }
+#emote-studio .es-time { font: 600 12px var(--viper-font-mono, monospace); color: #e2e8f0; min-width: 112px; padding-left: 4px; }
+#emote-studio .es-time small { color: var(--es-muted); font-size: 11px; }
+#emote-studio .es-trackwrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+#emote-studio .es-ruler { position: relative; height: 16px; margin: 0 13px; cursor: pointer; }
+#emote-studio .es-ruler span { position: absolute; top: 0; transform: translateX(-50%); font: 10px var(--viper-font-mono, monospace); color: var(--es-muted); pointer-events: none; }
+#emote-studio .es-lane { position: relative; height: 48px; border-radius: 10px; background: #0a0f16; border: 1px solid var(--es-line); }
+#emote-studio .es-track { position: absolute; top: 0; bottom: 0; left: 12px; right: 12px; cursor: pointer; }
+#emote-studio .es-gridline { position: absolute; top: 6px; bottom: 6px; width: 1px; background: rgba(148, 163, 184, .07); pointer-events: none; }
+#emote-studio .es-seg-bar { position: absolute; top: 50%; height: 6px; margin-top: -3px; border-radius: 6px; background: var(--c); opacity: .55; pointer-events: none; }
+#emote-studio .es-seg-bar.loop { background: repeating-linear-gradient(90deg, var(--c) 0 6px, transparent 6px 11px); opacity: .5; }
+#emote-studio .es-key { position: absolute; top: 50%; width: 16px; height: 16px; margin: -11px 0 0 -8px; transform: rotate(45deg); border-radius: 3px; background: #24324a; border: 2px solid #8796ad; cursor: ew-resize; transition: background .15s, box-shadow .15s, border-color .15s; }
+#emote-studio .es-key:hover { border-color: #fff; }
+#emote-studio .es-key.sel { background: var(--es-accent); border-color: #fff; box-shadow: 0 0 14px color-mix(in srgb, var(--es-accent) 70%, transparent); }
+#emote-studio .es-key.ghost { background: #0a0f16; border-style: dashed; cursor: pointer; }
+#emote-studio .es-key-n { position: absolute; bottom: 2px; transform: translateX(-50%); font-size: 9.5px; font-weight: 700; color: var(--es-muted); pointer-events: none; }
+#emote-studio .es-key-n.sel { color: var(--es-accent); }
+#emote-studio .es-head { position: absolute; top: -20px; bottom: -2px; width: 2px; margin-left: -1px; background: #ff4d6d; pointer-events: none; box-shadow: 0 0 8px rgba(255, 77, 109, .7); }
+#emote-studio .es-head::before { content: ""; position: absolute; top: 0; left: -5px; width: 12px; height: 9px; background: #ff4d6d; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+#emote-studio .es-key-actions { display: flex; gap: 6px; }
 `;
+
+/** One color per motion style, used on the style cards, the pose chips and the timeline segments. */
+const STYLE_COLORS: Record<EmoteStyle, string> = { smooth: "#38bdf8", cartoon: "#f472b6", elastic: "#a3e635", heavy: "#f59e0b", stopmotion: "#a78bfa" };
+
+const STYLE_INFO: Record<EmoteStyle, string> = {
+	smooth: "Suave: entra y sale de cada pose sin prisa.",
+	cartoon: "Caricatura: toma impulso y se pasa un poco antes de llegar.",
+	elastic: "Elástico: llega rebotando, como un resorte.",
+	heavy: "Pesado: arranca lento y los brazos y la cabeza llegan tarde.",
+	stopmotion: "Stop-motion: avanza a saltos, cuadro por cuadro.",
+};
+
+/** Same colors as the handles in the viewport. */
+const JOINT_COLORS: Record<EmoteJoint, string> = { head: "#ff5fa2", torso: "#5be37d", armR: "#00d2ff", armL: "#00d2ff", legR: "#ffb020", legL: "#ffb020", body: "#e2e8f0" };
+
+const JOINT_HELP: Record<EmoteJoint, string> = {
+	head: "Arrastra el punto rosa para mirar hacia otro lado.",
+	torso: "Inclina y gira el pecho con el punto verde.",
+	armR: "Arrastra la mano: el codo se dobla solo.",
+	armL: "Arrastra la mano: el codo se dobla solo.",
+	legR: "Arrastra el pie: la rodilla se dobla sola.",
+	legL: "Arrastra el pie: la rodilla se dobla sola.",
+	body: "Sube, baja, inclina o gira todo el cuerpo.",
+};
+
+const LEGEND: { label: string; joints: EmoteJoint[]; color: string }[] = [
+	{ label: "Manos", joints: ["armR", "armL"], color: "#00d2ff" },
+	{ label: "Pies", joints: ["legR", "legL"], color: "#ffb020" },
+	{ label: "Cabeza", joints: ["head"], color: "#ff5fa2" },
+	{ label: "Torso", joints: ["torso"], color: "#5be37d" },
+	{ label: "Cuerpo", joints: ["body"], color: "#e2e8f0" },
+];
+
+/** Front view of the character: its right side is on the viewer's left. */
+const BODY_MAP: { joint: EmoteJoint; rect?: [number, number, number, number]; ellipse?: [number, number, number, number] }[] = [
+	{ joint: "head", rect: [35, 3, 26, 25] },
+	{ joint: "torso", rect: [31, 31, 34, 42] },
+	{ joint: "armR", rect: [15, 31, 14, 42] },
+	{ joint: "armL", rect: [67, 31, 14, 42] },
+	{ joint: "legR", rect: [32, 76, 15, 46] },
+	{ joint: "legL", rect: [49, 76, 15, 46] },
+	{ joint: "body", ellipse: [48, 131, 36, 7] },
+];
+
+const EMOJI_CHOICES = ["👋", "👏", "🕺", "💃", "🤖", "😂", "👉", "🙇", "🙌", "🤔", "💪", "🏆", "😎", "🎉", "✨", "🔥", "❤️", "😍", "😭", "😡", "🤯", "🥳", "🤘", "✌️", "👍", "👎", "🙏", "🫶", "💥", "⭐", "🎵", "🎤", "🎸", "🥁", "⚽", "🏀", "🚀", "👑", "💀", "👻", "🐍", "🦖", "🐸", "🍕", "⚡", "🌈", "🧊", "🎯"];
+
+const CAMERA_VIEWS: { id: string; label: string; pos: [number, number, number] }[] = [
+	{ id: "front", label: "Frente", pos: [0, 1.3, 4.2] },
+	{ id: "three", label: "3/4", pos: [2.1, 1.6, 3.6] },
+	{ id: "side", label: "Lado", pos: [4.2, 1.3, 0] },
+];
+const STUDIO_TARGET = new THREE.Vector3(0, 0.95, 0);
+
+type SideTab = "mine" | "wheel" | "templates" | "import";
+const SIDE_TABS: [SideTab, string, string][] = [
+	["mine", "✨", "Emotes"],
+	["wheel", "🎡", "Rueda"],
+	["templates", "📚", "Plantillas"],
+	["import", "📥", "Importar"],
+];
 
 interface UndoEntry {
 	config: string;
@@ -135,9 +338,24 @@ export class EmoteStudio {
 	private inspectorEl!: HTMLDivElement;
 	private viewEl!: HTMLDivElement;
 	private trackEl!: HTMLDivElement;
-	private timeEl!: HTMLSpanElement;
+	private rulerEl!: HTMLDivElement;
+	private timeEl!: HTMLDivElement;
 	private playBtn!: HTMLButtonElement;
-	private statusEl!: HTMLSpanElement;
+	private loopBtn!: HTMLButtonElement;
+	private statusEl!: HTMLDivElement;
+	private subEl!: HTMLDivElement;
+	private viewSegEl!: HTMLDivElement;
+	private badgeEl!: HTMLDivElement;
+	private legendEl!: HTMLDivElement;
+	private tipEl!: HTMLDivElement;
+	private sideTab: SideTab = "mine";
+	private emojiOpen = false;
+	private view: string | null = "three";
+	private camTween: { from: THREE.Vector3; to: THREE.Vector3; fromTarget: THREE.Vector3; t: number } | null = null;
+	private shadow: THREE.Mesh | null = null;
+	private scrubbing: number | null = null;
+	/** Pose selected during the current scrub, to re-render the panels only when it changes. */
+	private scrubKey: EmoteKey | null | undefined = undefined;
 	private undoBtn!: HTMLButtonElement;
 	private redoBtn!: HTMLButtonElement;
 
@@ -264,70 +482,162 @@ export class EmoteStudio {
 
 	private buildLayout() {
 		const top = el("div", "es-top");
-		const title = el("span", "es-title", "Estudio de emotes");
-		this.undoBtn = button("↶ Deshacer", () => this.undo());
-		this.redoBtn = button("↷ Rehacer", () => this.redo());
-		const test = button("▶ Probar en mi personaje", () => this.testInGame());
-		const save = button("💾 Guardar en el mapa", () => void this.saveToPlatform(), "primary");
-		this.statusEl = el("span", "es-status", "");
-		const closeBtn = button("Cerrar", () => this.close());
-		top.append(title, this.undoBtn, this.redoBtn, test, save, this.statusEl, closeBtn);
+		const brand = el("div", "es-brand");
+		const titles = el("div");
+		this.subEl = el("div", "es-sub", "");
+		titles.append(el("div", "es-title", "Estudio de emotes"), this.subEl);
+		brand.append(el("div", "es-logo", "💃"), titles);
+		this.undoBtn = button("↶", () => this.undo(), "icon");
+		this.undoBtn.title = "Deshacer (Ctrl+Z)";
+		this.redoBtn = button("↷", () => this.redo(), "icon");
+		this.redoBtn.title = "Rehacer (Ctrl+Y)";
+		this.statusEl = el("div", "es-status");
+		this.statusEl.append(el("i"), el("span", "", "Todo guardado"));
+		const test = button("▶ Probar en mi personaje", () => this.testInGame(), "ghost");
+		const save = button("Guardar en el mapa", () => void this.saveToPlatform(), "primary");
+		const closeBtn = button("✕", () => this.close(), "icon");
+		closeBtn.title = "Cerrar (Esc)";
+		top.append(brand, el("div", "es-sep"), this.undoBtn, this.redoBtn, el("div", "es-spacer"), this.statusEl, test, save, closeBtn);
 
 		const body = el("div", "es-body");
 		this.sideEl = el("div", "es-side");
 		this.viewEl = el("div", "es-view");
 		this.inspectorEl = el("div", "es-inspector");
-		const hint = el("div", "es-hint", "Arrastra los puntos para posar · arrastra el fondo para girar la cámara · rueda para acercar");
-		const legend = el("div", "es-legend");
-		legend.innerHTML = `<span><i style="background:#00d2ff"></i>Manos</span><span><i style="background:#ffb020"></i>Pies</span><span><i style="background:#ff5fa2"></i>Cabeza</span><span><i style="background:#5be37d"></i>Torso</span><span><i style="background:#fff"></i>Altura</span>`;
-		this.viewEl.append(hint, legend);
+
+		// Viewport overlays: how to pose, camera views, what is being edited, and the handle colors.
+		const tl = el("div", "es-ov tl");
+		tl.append(el("div", "es-chip-ov es-glass", "Arrastra los puntos para posar · fondo: girar · rueda: zoom"));
+		const tr = el("div", "es-ov tr");
+		this.viewSegEl = el("div", "es-seg es-glass");
+		for (const view of CAMERA_VIEWS) {
+			const b = plain(view.label, () => this.setView(view.id), "");
+			b.dataset.view = view.id;
+			b.title = `Vista: ${view.label}`;
+			this.viewSegEl.append(b);
+		}
+		tr.append(this.viewSegEl);
+		const tc = el("div", "es-ov tc");
+		this.badgeEl = el("div", "es-badge es-glass", "");
+		tc.append(this.badgeEl);
+		this.legendEl = el("div", "es-ov bl es-legend");
+		this.tipEl = el("div", "es-tip");
+		this.viewEl.append(tl, tr, tc, this.legendEl, this.tipEl);
 		body.append(this.sideEl, this.viewEl, this.inspectorEl);
 
 		const timeline = el("div", "es-timeline");
-		this.playBtn = button("▶", () => this.togglePlay());
-		this.playBtn.style.width = "38px";
-		const rewind = button("⏮", () => this.setPlayhead(0, true));
-		this.timeEl = el("span", "es-time", "0.00 / 0.00 s");
+		const transport = el("div", "es-transport");
+		this.playBtn = plain("▶", () => this.togglePlay(), "es-play");
+		this.playBtn.title = "Reproducir (Espacio)";
+		const rewind = button("⏮", () => this.setPlayhead(0, true), "icon");
+		rewind.title = "Al principio";
+		this.loopBtn = button("↻", () => this.toggleLoop(), "icon es-loop");
+		this.loopBtn.title = "En bucle";
+		this.timeEl = el("div", "es-time", "—");
+		transport.append(this.playBtn, rewind, this.loopBtn, this.timeEl);
+
+		const wrap = el("div", "es-trackwrap");
+		this.rulerEl = el("div", "es-ruler");
+		const lane = el("div", "es-lane");
 		this.trackEl = el("div", "es-track");
-		this.trackEl.addEventListener("pointerdown", (e) => this.onTrackDown(e));
-		this.trackEl.addEventListener("pointermove", (e) => this.onTrackMove(e));
-		this.trackEl.addEventListener("pointerup", (e) => this.onTrackUp(e));
-		const addKey = button("+ Pose", () => this.addKeyAtPlayhead(), "primary");
-		const dupKey = button("Duplicar", () => this.duplicateKey());
-		const delKey = button("Borrar pose", () => this.deleteKey(), "danger");
-		timeline.append(this.playBtn, rewind, this.timeEl, this.trackEl, addKey, dupKey, delKey);
+		lane.append(this.trackEl);
+		wrap.append(this.rulerEl, lane);
+		for (const target of [this.trackEl, this.rulerEl]) {
+			target.addEventListener("pointerdown", (e) => this.onTrackDown(e));
+			target.addEventListener("pointermove", (e) => this.onTrackMove(e));
+			target.addEventListener("pointerup", (e) => this.onTrackUp(e));
+			target.addEventListener("pointercancel", (e) => this.onTrackUp(e));
+		}
+
+		const actions = el("div", "es-key-actions");
+		const addKey = button("＋ Pose", () => this.addKeyAtPlayhead(), "primary");
+		addKey.title = "Añadir una pose donde está la línea roja";
+		const dupKey = button("⧉ Duplicar", () => this.duplicateKey());
+		dupKey.title = "Copiar la pose elegida un poco más adelante";
+		const delKey = button("🗑 Borrar", () => this.deleteKey(), "danger");
+		delKey.title = "Borrar la pose elegida";
+		actions.append(addKey, dupKey, delKey);
+		timeline.append(transport, wrap, actions);
 
 		this.root.append(top, body, timeline);
 	}
 
+	private toggleLoop() {
+		const clip = this.clip;
+		if (!clip) return;
+		const on = !clip.loop;
+		this.editClip((c) => (c.loop = on), true);
+		if (on) this.setStatus("En bucle: el final vuelve solo a la pose 1");
+	}
+
+	private setView(id: string) {
+		const view = CAMERA_VIEWS.find((v) => v.id === id);
+		if (!view || !this.controls) return;
+		this.view = id;
+		this.camTween = { from: this.camera.position.clone(), to: new THREE.Vector3(...view.pos), fromTarget: this.controls.target.clone(), t: 0 };
+		this.renderViewSeg();
+	}
+
+	private renderViewSeg() {
+		this.viewSegEl.querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.classList.toggle("on", b.dataset.view === this.view));
+	}
+
 	private ensureViewport() {
 		if (this.renderer) return;
-		const renderer = new THREE.WebGLRenderer({ antialias: true });
+		// Transparent canvas: the gradient behind it is the studio backdrop.
+		const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+		renderer.setClearColor(0x000000, 0);
 		renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 		renderer.outputColorSpace = THREE.SRGBColorSpace;
 		this.renderer = renderer;
 		this.viewEl.prepend(renderer.domElement);
 
-		this.scene.background = new THREE.Color(0x10141b);
-		this.scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x1a1f28, 1.4));
-		const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+		this.scene.background = null;
+		this.scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x141a24, 1.25));
+		const sun = new THREE.DirectionalLight(0xffffff, 1.7);
 		sun.position.set(2, 4, 3);
 		this.scene.add(sun);
-		const grid = new THREE.GridHelper(6, 24, 0x2a3546, 0x18202c);
-		this.scene.add(grid);
-		const disc = new THREE.Mesh(new THREE.CircleGeometry(0.8, 40), new THREE.MeshBasicMaterial({ color: 0x00d2ff, transparent: true, opacity: 0.07 }));
-		disc.rotation.x = -Math.PI / 2;
-		disc.position.y = 0.002;
-		this.scene.add(disc);
+		const rim = new THREE.DirectionalLight(0x5fe0ff, 1.1);
+		rim.position.set(-2.5, 2.2, -3);
+		this.scene.add(rim);
 
-		this.camera.position.set(1.6, 1.5, 3.1);
+		// Stage: a round floor that fades out, a soft grid, an accent ring and a contact shadow.
+		const floor = new THREE.Mesh(new THREE.CircleGeometry(2.6, 64), new THREE.MeshBasicMaterial({ map: radialTexture(["rgba(56,74,104,0.55)", "rgba(28,38,56,0.35)", "rgba(10,14,20,0)"]), transparent: true, depthWrite: false }));
+		floor.rotation.x = -Math.PI / 2;
+		this.scene.add(floor);
+		const grid = new THREE.GridHelper(5, 20, 0x3a4a62, 0x223044);
+		const gridMat = grid.material as THREE.Material;
+		gridMat.transparent = true;
+		gridMat.opacity = 0.35;
+		gridMat.depthWrite = false;
+		grid.position.y = 0.001;
+		this.scene.add(grid);
+		const ring = new THREE.Mesh(new THREE.RingGeometry(0.74, 0.77, 72), new THREE.MeshBasicMaterial({ color: 0x00d2ff, transparent: true, opacity: 0.45, depthWrite: false }));
+		ring.rotation.x = -Math.PI / 2;
+		ring.position.y = 0.003;
+		this.scene.add(ring);
+		const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.5, 40), new THREE.MeshBasicMaterial({ map: radialTexture(["rgba(0,0,0,0.6)", "rgba(0,0,0,0.25)", "rgba(0,0,0,0)"]), transparent: true, depthWrite: false }));
+		shadow.rotation.x = -Math.PI / 2;
+		shadow.position.y = 0.004;
+		this.scene.add(shadow);
+		this.shadow = shadow;
+
+		this.camera.position.set(...CAMERA_VIEWS.find((v) => v.id === this.view)!.pos);
 		const controls = new OrbitControls(this.camera, renderer.domElement);
-		controls.target.set(0, 0.95, 0);
+		controls.target.copy(STUDIO_TARGET);
 		controls.enableDamping = true;
 		controls.minDistance = 1.2;
 		controls.maxDistance = 8;
 		controls.update();
+		// Orbiting by hand leaves the preset views.
+		controls.addEventListener("start", () => {
+			this.camTween = null;
+			if (this.view) {
+				this.view = null;
+				this.renderViewSeg();
+			}
+		});
 		this.controls = controls;
+		this.renderViewSeg();
 
 		const skin = new PolygonModelSkin(this.scene, false);
 		skin.setVisible(true);
@@ -353,6 +663,7 @@ export class EmoteStudio {
 		canvas.addEventListener("pointermove", (e) => this.onViewMove(e));
 		canvas.addEventListener("pointerup", (e) => this.onViewUp(e));
 		canvas.addEventListener("pointercancel", (e) => this.onViewUp(e));
+		canvas.addEventListener("pointerleave", (e) => this.showTip(null, e));
 
 		this.resizeObserver = new ResizeObserver(() => this.resize());
 		this.resizeObserver.observe(this.viewEl);
@@ -464,7 +775,10 @@ export class EmoteStudio {
 	}
 
 	private setStatus(text: string) {
-		this.statusEl.textContent = text;
+		const span = this.statusEl.querySelector("span");
+		if (span) span.textContent = text;
+		this.statusEl.title = text;
+		this.statusEl.dataset.state = this.unsaved ? "dirty" : "clean";
 	}
 
 	// ---------------------------------------------------------------------
@@ -558,10 +872,13 @@ export class EmoteStudio {
 
 	private renderImport(): HTMLElement {
 		const box = el("div");
-		box.append(el("h4", "", "Importar de otro mapa"));
+		box.append(heading("Importar de otro mapa"));
+		const note = el("div", "es-note", "Copia emotes de otro mapa tuyo o de uno publicado. Se crean copias: el otro mapa no cambia.");
+		note.style.marginBottom = "10px";
+		box.append(note);
 		if (this.importMaps === null) {
 			if (this.importState === "idle") void this.loadImportMaps();
-			box.append(el("div", "es-empty", this.importState === "error" ? "No se pudo cargar la lista de mapas." : "Cargando mapas…"));
+			box.append(el("div", "es-note", this.importState === "error" ? "No se pudo cargar la lista de mapas." : "Cargando mapas…"));
 			return box;
 		}
 		const pick = document.createElement("select");
@@ -574,32 +891,28 @@ export class EmoteStudio {
 
 		const source = this.importSource;
 		if (!source) return box;
-		if (this.importState === "loading") {
-			box.append(el("div", "es-empty", "Leyendo emotes…"));
+		const status = (text: string) => {
+			const line = el("div", "es-note", text);
+			line.style.marginTop = "10px";
+			box.append(line);
 			return box;
-		}
-		if (this.importState === "error") {
-			box.append(el("div", "es-empty", "No se pudo abrir ese mapa."));
-			return box;
-		}
-		if (!source.clips.length) {
-			box.append(el("div", "es-empty", "Ese mapa no tiene emotes propios."));
-			return box;
-		}
+		};
+		if (this.importState === "loading") return status("Leyendo emotes…");
+		if (this.importState === "error") return status("No se pudo abrir ese mapa.");
+		if (!source.clips.length) return status("Ese mapa no tiene emotes propios.");
 		const list = el("div", "es-list");
-		list.style.marginTop = "6px";
+		list.style.marginTop = "10px";
 		for (const clip of source.clips) {
-			const row = el("div", "es-row");
-			const name = el("span", "es-name", clip.name);
-			name.title = "Copiar a este mapa";
-			name.onclick = () => this.importClips([clip], source.name);
-			row.append(el("span", "es-ico", clip.icon), name, el("span", "es-mini", "+"));
+			const row = el("div", "es-row clickable");
+			row.title = "Copiar a este mapa";
+			row.onclick = () => this.importClips([clip], source.name);
+			row.append(el("span", "es-ico", clip.icon), el("span", "es-name", clip.name), el("span", "es-mini", "＋"));
 			list.append(row);
 		}
 		box.append(list);
 		if (source.clips.length > 1) {
-			const all = button(`Importar los ${source.clips.length}`, () => this.importClips(source.clips, source.name));
-			all.style.marginTop = "6px";
+			const all = button(`Importar los ${source.clips.length}`, () => this.importClips(source.clips, source.name), "primary");
+			all.style.marginTop = "8px";
 			all.style.width = "100%";
 			box.append(all);
 		}
@@ -774,6 +1087,7 @@ export class EmoteStudio {
 		this.playing = !this.playing;
 		if (this.playing && !clip.loop && this.playhead >= clip.duration - 0.001) this.playhead = 0;
 		this.playBtn.textContent = this.playing ? "⏸" : "▶";
+		this.updateBadge();
 	}
 
 	private setPlayhead(t: number, pause = false) {
@@ -800,9 +1114,32 @@ export class EmoteStudio {
 			this.renderPlayhead();
 		}
 		this.poseSkin();
-		this.controls?.update();
+		this.updateCamera(dt);
 		this.renderer?.render(this.scene, this.camera);
 	};
+
+	/** Preset view tween (Frente, 3/4, Lado), then the orbit controls' damping. */
+	private updateCamera(dt: number) {
+		const tween = this.camTween;
+		if (tween && this.controls) {
+			tween.t = Math.min(1, tween.t + dt / 0.35);
+			const k = 1 - Math.pow(1 - tween.t, 3);
+			this.camera.position.lerpVectors(tween.from, tween.to, k);
+			this.controls.target.lerpVectors(tween.fromTarget, STUDIO_TARGET, k);
+			if (tween.t >= 1) this.camTween = null;
+		}
+		this.controls?.update();
+		// The contact shadow shrinks and fades as the body goes up.
+		const skin = this.skin;
+		if (this.shadow && skin?.pivotGroup) {
+			const p = skin.pivotGroup.position;
+			const up = THREE.MathUtils.clamp(p.y - 0.9, -0.3, 1);
+			this.shadow.position.x = p.x;
+			this.shadow.position.z = p.z;
+			this.shadow.scale.setScalar(1 - Math.max(0, up) * 0.45);
+			(this.shadow.material as THREE.MeshBasicMaterial).opacity = 1 - Math.max(0, up) * 0.6;
+		}
+	}
 
 	/** Neutral pose, then the clip's pose at the playhead, then the handles on top. */
 	private poseSkin() {
@@ -894,9 +1231,12 @@ export class EmoteStudio {
 	private onViewMove(e: PointerEvent) {
 		const canvas = this.renderer?.domElement;
 		if (!this.dragging) {
-			if (canvas) canvas.style.cursor = this.pickHandle(e) ? "grab" : "";
+			const hover = this.pickHandle(e);
+			if (canvas) canvas.style.cursor = hover ? "grab" : "";
+			this.showTip(hover, e);
 			return;
 		}
+		this.showTip(null, e);
 		const key = this.selectedKey;
 		const point = this.rayPoint(e, this.dragging.plane);
 		if (!key || !point) return;
@@ -989,13 +1329,46 @@ export class EmoteStudio {
 			}
 			return;
 		}
+		if (target.dataset.loopEnd) {
+			// The ghost marker at the end of a loop stands for pose 1.
+			const first = this.keysOf(clip)[0];
+			if (first) this.selectKey(first);
+			return;
+		}
+		// Empty track or ruler: drag to scrub, release near a pose to edit it.
+		this.scrubbing = e.pointerId;
+		try {
+			(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+		} catch {
+			// Synthetic events have no active pointer to capture.
+		}
+		this.scrubTo(e);
+	}
+
+	private scrubTo(e: PointerEvent) {
+		const clip = this.clip;
+		if (!clip) return;
 		this.setPlayhead(this.trackTime(e), true);
-		this.selectedKey = clip.keys.find((k) => Math.abs(k.t - this.playhead) < 0.02) || this.selectedKey;
-		this.renderTimeline();
-		this.renderInspector();
+		const near = clip.keys.find((k) => Math.abs(k.t - this.playhead) < 0.02);
+		if (near) {
+			const closer = this.loopCloser(clip);
+			this.playhead = near.t;
+			this.selectedKey = near === closer ? this.keysOf(clip)[0] : near;
+			this.renderPlayhead();
+		}
+		const selected = this.selectedKey;
+		if (selected !== this.scrubKey) {
+			this.scrubKey = selected;
+			this.renderTimeline();
+			this.renderInspector();
+		}
 	}
 
 	private onTrackMove(e: PointerEvent) {
+		if (this.scrubbing !== null && e.pointerId === this.scrubbing) {
+			this.scrubTo(e);
+			return;
+		}
 		if (!this.keyDrag || e.pointerId !== this.keyDrag.pointerId) return;
 		const clip = this.clip;
 		if (!clip) return;
@@ -1010,6 +1383,13 @@ export class EmoteStudio {
 	}
 
 	private onTrackUp(e: PointerEvent) {
+		if (this.scrubbing !== null && e.pointerId === this.scrubbing) {
+			this.scrubbing = null;
+			this.scrubKey = undefined;
+			this.renderTimeline();
+			this.renderInspector();
+			return;
+		}
 		if (!this.keyDrag || e.pointerId !== this.keyDrag.pointerId) return;
 		this.trackEl.releasePointerCapture(e.pointerId);
 		this.keyDrag = null;
@@ -1029,92 +1409,206 @@ export class EmoteStudio {
 		this.updateUndoButtons();
 	}
 
+	private renderTitle() {
+		const clip = this.clip;
+		this.subEl.textContent = clip ? `${clip.icon} ${clip.name}` : "Ningún emote elegido";
+	}
+
+	// --- Left panel ------------------------------------------------------
+
 	private renderSide() {
 		const side = this.sideEl;
 		side.replaceChildren();
-
-		const mine = el("div");
-		mine.append(el("h4", "", "Emotes de este mapa"));
-		const list = el("div", "es-list");
-		if (!this.config.clips.length) list.append(el("div", "es-empty", "Todavía no hay emotes propios. Crea uno nuevo o parte de una plantilla."));
-		for (const clip of this.config.clips) {
-			const row = el("div", `es-row${clip.id === this.clipId ? " sel" : ""}`);
-			const name = el("span", "es-name", clip.name);
-			name.title = "Editar";
-			name.onclick = () => this.selectClip(clip.id);
-			const del = button("✕", () => this.deleteClip(clip.id), "es-mini");
-			del.title = "Borrar emote";
-			row.append(el("span", "es-ico", clip.icon), name, del);
-			list.append(row);
+		const tabs = el("div", "es-tabs");
+		for (const [id, icon, label] of SIDE_TABS) {
+			const tab = plain("", () => {
+				this.sideTab = id;
+				this.renderSide();
+			}, `es-tab${this.sideTab === id ? " on" : ""}`);
+			tab.append(el("b", "", icon), el("span", "", label));
+			tabs.append(tab);
 		}
-		mine.append(list);
-		const newBtn = button("+ Nuevo emote", () => this.createClip(), "primary");
-		newBtn.style.marginTop = "6px";
-		newBtn.style.width = "100%";
-		mine.append(newBtn);
+		const content = el("div", "es-side-body");
+		if (this.sideTab === "mine") content.append(this.renderMine());
+		else if (this.sideTab === "wheel") content.append(this.renderWheelTab());
+		else if (this.sideTab === "templates") content.append(this.renderTemplates());
+		else content.append(this.renderImport());
+		side.append(tabs, content);
+		this.renderTitle();
+	}
 
-		const templates = el("div");
-		templates.append(el("h4", "", "Plantillas (se copian)"));
-		const tlist = el("div", "es-list");
-		for (const clip of EMOTE_LIBRARY) {
-			const row = el("div", "es-row");
-			const name = el("span", "es-name", clip.name);
-			name.title = "Crear una copia editable";
-			name.onclick = () => this.createClip(clip);
-			row.append(el("span", "es-ico", clip.icon), name, el("span", "es-mini", "+"));
-			tlist.append(row);
-		}
-		templates.append(tlist);
-
-		const wheelBox = el("div");
-		wheelBox.append(el("h4", "", `Rueda del mapa (tecla B) · máx. ${EMOTE_CONFIG_LIMITS.maxWheel}`));
+	private renderMine(): HTMLElement {
+		const box = el("div");
+		box.append(heading("Emotes de este mapa", `${this.config.clips.length}/${EMOTE_CONFIG_LIMITS.maxClips}`));
+		const grid = el("div", "es-grid");
+		const add = el("div", "es-tile new");
+		add.title = "Empezar un emote desde cero";
+		add.append(el("div", "es-tile-ico", "＋"), el("div", "es-tile-name", "Nuevo emote"));
+		add.onclick = () => this.createClip();
+		grid.append(add);
 		const wheel = this.currentWheel();
-		const wlist = el("div", "es-list");
+		for (const clip of this.config.clips) {
+			const tile = el("div", `es-tile${clip.id === this.clipId ? " sel" : ""}`);
+			tile.title = "Editar";
+			tile.onclick = () => this.selectClip(clip.id);
+			tile.append(
+				el("div", "es-tile-ico", clip.icon),
+				el("div", "es-tile-name", clip.name),
+				el("div", "es-tile-meta", `${clip.duration.toFixed(1)} s${clip.loop ? " · bucle" : ""}`),
+			);
+			if (wheel.includes(clip.id)) {
+				const badge = el("span", "es-tile-badge", "B");
+				badge.title = "Está en la rueda (tecla B)";
+				tile.append(badge);
+			}
+			const del = plain("✕", () => this.deleteClip(clip.id), "es-tile-x");
+			del.title = "Borrar emote";
+			del.addEventListener("click", (e) => e.stopPropagation());
+			tile.append(del);
+			grid.append(tile);
+		}
+		box.append(grid);
+		if (!this.config.clips.length) {
+			const note = el("div", "es-note", "Este mapa todavía no tiene emotes propios. Crea uno o copia una plantilla y cámbiala a tu gusto.");
+			note.style.marginTop = "12px";
+			const templates = button("📚 Ver plantillas", () => {
+				this.sideTab = "templates";
+				this.renderSide();
+			});
+			templates.style.marginTop = "10px";
+			templates.style.width = "100%";
+			box.append(note, templates);
+		}
+		return box;
+	}
+
+	private renderWheelTab(): HTMLElement {
+		const box = el("div");
+		const wheel = this.currentWheel();
+		const max = EMOTE_CONFIG_LIMITS.maxWheel;
+		box.append(heading("Rueda del mapa", `${wheel.length}/${max}`));
+
+		// What players see when they press B.
+		const ring = el("div", "es-wheel");
+		ring.append(el("div", "es-wheel-center", "B"));
+		for (let i = 0; i < max; i++) {
+			const clip = wheel[i] ? this.clipById(wheel[i]) : undefined;
+			const angle = (-90 + (i * 360) / max) * (Math.PI / 180);
+			const slot = el("div", `es-wheel-slot${clip ? "" : " empty"}`, clip?.icon ?? "");
+			slot.style.left = `${112 + 84 * Math.cos(angle)}px`;
+			slot.style.top = `${112 + 84 * Math.sin(angle)}px`;
+			if (clip) {
+				slot.title = clip.name;
+				slot.append(el("small", "", String((i + 1) % 10)));
+			}
+			ring.append(slot);
+		}
+		box.append(ring, el("div", "es-note", "Los jugadores la abren con la tecla B y eligen con el ratón o con los números."));
+
+		const list = el("div", "es-list");
+		list.style.marginTop = "12px";
 		wheel.forEach((id, i) => {
 			const clip = this.clipById(id);
 			if (!clip) return;
 			const row = el("div", "es-row");
-			const up = button("▲", () => this.setWheel(swap(wheel, i, i - 1)), "es-mini");
-			const down = button("▼", () => this.setWheel(swap(wheel, i, i + 1)), "es-mini");
-			const remove = button("✕", () => this.setWheel(wheel.filter((w) => w !== id)), "es-mini");
+			const up = plain("▲", () => this.setWheel(swap(wheel, i, i - 1)), "es-mini");
+			const down = plain("▼", () => this.setWheel(swap(wheel, i, i + 1)), "es-mini");
+			const remove = plain("✕", () => this.setWheel(wheel.filter((w) => w !== id)), "es-mini x");
+			up.title = "Subir";
+			down.title = "Bajar";
+			remove.title = "Quitar de la rueda";
 			up.disabled = i === 0;
 			down.disabled = i === wheel.length - 1;
-			row.append(el("span", "es-mini", String((i + 1) % 10)), el("span", "es-ico", clip.icon), el("span", "es-name", clip.name), up, down, remove);
-			wlist.append(row);
+			row.append(el("span", "es-num", String((i + 1) % 10)), el("span", "es-ico", clip.icon), el("span", "es-name", clip.name), up, down, remove);
+			list.append(row);
 		});
-		wheelBox.append(wlist);
+		box.append(list);
+
 		const add = document.createElement("select");
 		add.style.width = "100%";
-		add.style.marginTop = "6px";
-		add.append(new Option("+ Añadir a la rueda…", ""));
+		add.style.marginTop = "8px";
+		add.append(new Option(wheel.length >= max ? "La rueda está llena" : "＋ Añadir a la rueda…", ""));
 		for (const clip of [...EMOTE_LIBRARY, ...this.config.clips]) {
 			if (!wheel.includes(clip.id)) add.append(new Option(`${clip.icon} ${clip.name}`, clip.id));
 		}
-		add.disabled = wheel.length >= EMOTE_CONFIG_LIMITS.maxWheel;
+		add.disabled = wheel.length >= max;
 		add.onchange = () => {
 			if (add.value) this.setWheel([...wheel, add.value]);
 		};
-		wheelBox.append(add);
-
-		side.append(mine, wheelBox, this.renderImport(), templates);
+		box.append(add);
+		return box;
 	}
+
+	private renderTemplates(): HTMLElement {
+		const box = el("div");
+		box.append(heading("Plantillas", `${EMOTE_LIBRARY.length}`));
+		const note = el("div", "es-note", "Elige una y se crea una copia tuya en este mapa, lista para cambiarla.");
+		note.style.marginBottom = "10px";
+		box.append(note);
+		const grid = el("div", "es-grid");
+		for (const clip of EMOTE_LIBRARY) {
+			const tile = el("div", "es-tile");
+			tile.title = "Crear una copia editable";
+			tile.onclick = () => this.createClip(clip);
+			tile.append(
+				el("div", "es-tile-ico", clip.icon),
+				el("div", "es-tile-name", clip.name),
+				el("div", "es-tile-meta", `${clip.duration.toFixed(1)} s · ${clip.keys.length} poses`),
+				el("div", "es-tile-hover", "Copiar"),
+			);
+			grid.append(tile);
+		}
+		box.append(grid);
+		return box;
+	}
+
+	// --- Right panel -----------------------------------------------------
 
 	private renderInspector() {
 		const box = this.inspectorEl;
 		box.replaceChildren();
+		this.renderLegend();
+		this.updateBadge();
 		const clip = this.clip;
 		if (!clip) {
-			box.append(el("div", "es-empty", "Elige un emote de la lista o crea uno nuevo para empezar."));
+			const empty = el("div", "es-card es-empty-card");
+			const actions = el("div", "es-empty-actions");
+			actions.append(
+				button("＋ Nuevo emote", () => this.createClip(), "primary"),
+				button("📚 Ver plantillas", () => {
+					this.sideTab = "templates";
+					this.renderSide();
+				}),
+			);
+			empty.append(el("div", "big", "💃"), el("div", "es-empty-title", "Empieza un emote"), el("div", "es-note", "Elige uno de la lista, crea uno desde cero o copia una plantilla."), actions);
+			box.append(empty);
 			return;
 		}
 
-		// --- Emote settings
+		// --- Emote: icon, name, timing, loop
 		const emote = el("div", "es-card");
-		emote.append(el("h4", "", "Emote"));
+		emote.append(heading("Emote"));
+		const ident = el("div", "es-ident");
+		const emojiBtn = plain(clip.icon, () => {
+			this.emojiOpen = !this.emojiOpen;
+			this.renderInspector();
+		}, "es-emoji-btn");
+		emojiBtn.title = "Cambiar el icono";
+		const name = document.createElement("input");
+		name.type = "text";
+		name.className = "es-name-input";
+		name.value = clip.name;
+		name.maxLength = EMOTE_CONFIG_LIMITS.maxName * 2;
+		name.placeholder = "Nombre del emote";
+		// Only the side list and the title change: re-rendering the inspector here would drop the focus on Tab.
+		name.addEventListener("change", () => {
+			this.editClip((c) => (c.name = name.value.trim() || "Emote"));
+			this.renderSide();
+		});
+		ident.append(emojiBtn, name);
+		emote.append(ident);
+		if (this.emojiOpen) emote.append(this.renderEmojiPicker(clip));
 		emote.append(
-			// Name and icon only show in the side list: re-rendering the inspector here would drop the focus on Tab.
-			textField("Nombre", clip.name, EMOTE_CONFIG_LIMITS.maxName, (v) => { this.editClip((c) => (c.name = v || "Emote")); this.renderSide(); }),
-			textField("Icono", clip.icon, EMOTE_CONFIG_LIMITS.maxIcon, (v) => { this.editClip((c) => (c.icon = v || "✨")); this.renderSide(); }),
 			rangeField("Duración", clip.duration, EMOTE_CONFIG_LIMITS.minDuration, EMOTE_CONFIG_LIMITS.maxDuration, 0.05, (v) => `${v.toFixed(2)} s`, (v) =>
 				this.editClip((c) => {
 					// A pose sitting at the end (the usual "back to rest", or the loop closer) follows the end.
@@ -1125,79 +1619,173 @@ export class EmoteStudio {
 				}),
 			),
 			rangeField("Velocidad", clip.speed ?? 1, 0.25, 3, 0.05, (v) => `×${v.toFixed(2)}`, (v) => this.editClip((c) => (v === 1 ? delete c.speed : (c.speed = v)))),
-			checkField("En bucle", clip.loop, (v) => {
+			switchRow("En bucle", "Se repite y el final vuelve solo a la pose 1", clip.loop, (v) => {
 				this.editClip((c) => (c.loop = v), true);
 				if (v) this.setStatus("En bucle: el final vuelve solo a la pose 1");
 			}),
-			selectField("Estilo", EMOTE_STYLES.map((s) => [s.id, s.label]), clip.style, (v) => this.editClip((c) => (c.style = v as EmoteStyle), true)),
 		);
+		box.append(emote);
+
+		// --- Motion style, with its curve, and the knobs of the styles in use
+		const motion = el("div", "es-card");
+		motion.append(heading("Estilo de movimiento"));
+		const styles = el("div", "es-styles");
+		for (const style of EMOTE_STYLES) {
+			const card = plain("", () => this.editClip((c) => (c.style = style.id), true), `es-style${clip.style === style.id ? " on" : ""}`);
+			card.style.setProperty("--c", STYLE_COLORS[style.id]);
+			card.title = STYLE_INFO[style.id];
+			card.append(curveSvg(style.id, clip.styleParams), el("span", "", style.label));
+			styles.append(card);
+		}
+		motion.append(styles, el("div", "es-style-desc", STYLE_INFO[clip.style]));
 		const params = resolveStyleParams(clip.styleParams);
 		const usedStyles = new Set<EmoteStyle>([clip.style, ...clip.keys.map((k) => k.style).filter((s): s is EmoteStyle => !!s)]);
-		for (const [name, range] of Object.entries(STYLE_PARAM_RANGES) as [keyof EmoteStyleParams, (typeof STYLE_PARAM_RANGES)[keyof EmoteStyleParams]][]) {
+		for (const [param, range] of Object.entries(STYLE_PARAM_RANGES) as [keyof EmoteStyleParams, (typeof STYLE_PARAM_RANGES)[keyof EmoteStyleParams]][]) {
 			if (!usedStyles.has(range.style)) continue;
-			emote.append(
-				rangeField(range.label, params[name], range.min, range.max, range.step, (v) => (range.step >= 1 ? String(v) : v.toFixed(2)), (v) =>
-					this.editClip((c) => {
-						c.styleParams = { ...(c.styleParams || {}), [name]: v };
-					}),
-				),
-			);
+			const field = rangeField(range.label, params[param], range.min, range.max, range.step, (v) => (range.step >= 1 ? String(v) : v.toFixed(2)), (v) => {
+				this.editClip((c) => {
+					c.styleParams = { ...(c.styleParams || {}), [param]: v };
+				});
+				this.refreshStyleCurves();
+			});
+			const dot = el("span", "es-dot");
+			dot.style.setProperty("--c", STYLE_COLORS[range.style]);
+			field.querySelector("label")?.prepend(dot);
+			motion.append(field);
 		}
-		box.append(emote);
+		box.append(motion);
 
 		// --- Selected pose
 		const key = this.selectedKey;
 		const pose = el("div", "es-card");
 		const keys = this.keysOf(clip);
-		pose.append(el("h4", "", key ? `Pose ${keys.indexOf(key) + 1} de ${keys.length}` : "Pose"));
+		const count = this.poseCount(clip);
 		if (!key) {
-			pose.append(el("div", "es-empty", "Haz clic en un rombo de la línea de tiempo, o pulsa “+ Pose”."));
-			box.append(pose);
+			pose.append(heading("Pose"), el("div", "es-note", "La línea roja está entre dos poses. Haz clic en un rombo de la línea de tiempo para editar esa pose, o añade una aquí."));
+			const add = button("＋ Añadir pose aquí", () => this.addKeyAtPlayhead(), "primary");
+			add.style.marginTop = "10px";
+			add.style.width = "100%";
+			pose.append(add);
+			box.append(pose, this.renderShortcuts());
 			return;
 		}
-		const timeField = rangeField("Tiempo", key.t, 0, clip.duration, 0.01, (v) => `${v.toFixed(2)} s`, (v) => {
+		const pill = el("span", "es-pill", `${key.t.toFixed(2)} s`);
+		pill.dataset.role = "key-pill";
+		pose.append(heading(`Pose ${keys.indexOf(key) + 1} de ${count}`, pill));
+		const timeField = rangeField("Momento", key.t, 0, clip.duration, 0.01, (v) => `${v.toFixed(2)} s`, (v) => {
 			if (clip.keys.some((k) => k !== key && Math.abs(k.t - v) < 0.02)) return;
 			this.editKey((k) => (k.t = round(v, 3)));
 			this.setPlayhead(key.t);
 			this.renderTimeline();
+			pill.textContent = `${key.t.toFixed(2)} s`;
 		});
 		timeField.dataset.role = "key-time";
-		pose.append(
-			timeField,
-			selectField("Hacia la siguiente", [["", "Estilo del emote"], ...EMOTE_STYLES.map((s) => [s.id, s.label] as [string, string])], key.style || "", (v) =>
-				this.editKey((k) => (v ? (k.style = v as EmoteStyle) : delete k.style), true),
-			),
-		);
-
+		pose.append(timeField, el("div", "es-label", "Cómo va hacia la siguiente pose"));
 		const chips = el("div", "es-chips");
-		for (const joint of EMOTE_JOINTS) {
-			const chip = button(EMOTE_JOINT_LABELS[joint], () => {
-				this.selectedJoint = joint;
-				this.renderInspector();
-			}, `es-chip${joint === this.selectedJoint ? " on" : ""}`);
+		const addChip = (id: EmoteStyle | "", label: string) => {
+			const chip = plain("", () => this.editKey((k) => (id ? (k.style = id) : delete k.style), true), `es-chip${(key.style || "") === id ? " on" : ""}`);
+			if (id) {
+				chip.style.setProperty("--c", STYLE_COLORS[id]);
+				const dot = el("span", "es-dot");
+				dot.style.setProperty("--c", STYLE_COLORS[id]);
+				chip.append(dot);
+			}
+			chip.append(document.createTextNode(label));
 			chips.append(chip);
-		}
+		};
+		addChip("", "Como el emote");
+		for (const style of EMOTE_STYLES) addChip(style.id, style.label);
 		pose.append(chips);
 
 		const joint = this.selectedJoint;
+		const map = el("div", "es-bodymap");
+		const info = el("div", "es-part-info");
+		info.style.setProperty("--c", JOINT_COLORS[joint]);
+		info.append(el("b", "", EMOTE_JOINT_LABELS[joint]), el("span", "", JOINT_HELP[joint]));
+		map.append(this.bodyMapSvg(), info);
+		pose.append(map);
+
 		const jointBox = el("div");
 		jointBox.dataset.role = "joint-fields";
 		this.fillJointFields(jointBox, key, joint);
 		pose.append(jointBox);
 
 		const actions = el("div", "es-actions");
-		actions.append(
-			button("⇋ Espejo", () => this.mirrorSelected()),
-			button("Copiar pose", () => this.copyPose()),
-			button("Pegar pose", () => this.pastePose()),
-			button(`Reiniciar ${EMOTE_JOINT_LABELS[joint].toLowerCase()}`, () => this.resetJoint(joint)),
-			button("Pose neutra", () => this.resetPose(), "danger"),
-		);
+		const action = (icon: string, label: string, title: string, run: () => void, extra = "") => {
+			const b = button("", run, extra);
+			b.title = title;
+			b.append(el("b", "", icon), el("span", "", label));
+			actions.append(b);
+		};
+		action("⇋", "Espejo", "Cambiar izquierda por derecha", () => this.mirrorSelected());
+		action("⧉", "Copiar", "Copiar esta pose", () => this.copyPose());
+		action("📋", "Pegar", "Pegar la pose copiada aquí", () => this.pastePose());
+		action("↺", "Reiniciar", `Reiniciar ${EMOTE_JOINT_LABELS[joint].toLowerCase()}`, () => this.resetJoint(joint));
+		action("○", "Neutra", "Volver toda la pose a la posición de reposo", () => this.resetPose(), "danger");
 		pose.append(actions);
-		box.append(pose);
+		box.append(pose, this.renderShortcuts());
+	}
 
-		const help = el("div", "es-empty", "Consejo: arrastra las manos y los pies en el visor y los codos y rodillas se doblan solos. Usa los deslizadores para el giro fino. Ctrl+Z deshace, Espacio reproduce.");
-		box.append(help);
+	private renderShortcuts(): HTMLElement {
+		const keys = el("div", "es-keys");
+		const item = (label: string, ...caps: string[]) => {
+			const span = el("span");
+			for (const cap of caps) span.append(el("kbd", "", cap));
+			span.append(document.createTextNode(label));
+			keys.append(span);
+		};
+		item("reproducir", "Espacio");
+		item("pose anterior / siguiente", "←", "→");
+		item("deshacer", "Ctrl Z");
+		item("cerrar", "Esc");
+		return keys;
+	}
+
+	private renderEmojiPicker(clip: EmoteClip): HTMLElement {
+		const pop = el("div", "es-emoji-pop");
+		for (const emoji of EMOJI_CHOICES) {
+			pop.append(
+				plain(emoji, () => {
+					this.emojiOpen = false;
+					this.editClip((c) => (c.icon = emoji), true);
+				}, emoji === clip.icon ? "on" : ""),
+			);
+		}
+		const other = document.createElement("input");
+		other.type = "text";
+		other.placeholder = "Otro: escribe o pega un emoji";
+		other.maxLength = EMOTE_CONFIG_LIMITS.maxIcon * 2;
+		other.addEventListener("change", () => {
+			const value = other.value.trim();
+			if (!value) return;
+			this.emojiOpen = false;
+			this.editClip((c) => (c.icon = value), true);
+		});
+		pop.append(other);
+		return pop;
+	}
+
+	/** Clickable figure: picks which part the sliders edit (same colors as the viewport handles). */
+	private bodyMapSvg(): SVGSVGElement {
+		const svg = svgEl("svg", { viewBox: "0 0 96 140" }) as SVGSVGElement;
+		for (const part of BODY_MAP) {
+			const shape = part.rect
+				? svgEl("rect", { x: part.rect[0], y: part.rect[1], width: part.rect[2], height: part.rect[3], rx: 4 })
+				: svgEl("ellipse", { cx: part.ellipse![0], cy: part.ellipse![1], rx: part.ellipse![2], ry: part.ellipse![3] });
+			shape.classList.add("part");
+			if (part.joint === this.selectedJoint) shape.classList.add("on");
+			shape.style.setProperty("--c", JOINT_COLORS[part.joint]);
+			shape.dataset.joint = part.joint;
+			const title = svgEl("title", {});
+			title.textContent = EMOTE_JOINT_LABELS[part.joint];
+			shape.append(title);
+			shape.addEventListener("click", () => {
+				this.selectedJoint = part.joint;
+				this.renderInspector();
+			});
+			svg.append(shape);
+		}
+		return svg;
 	}
 
 	private fillJointFields(container: HTMLElement, key: EmoteKey, joint: EmoteJoint) {
@@ -1219,17 +1807,19 @@ export class EmoteStudio {
 						this.keepFeet(k);
 					});
 				}),
-				checkField("Pies fijos", this.plantFeet, (v) => {
-					this.plantFeet = v;
-				}),
 			);
-			return;
 		}
-		const labels: Record<Axis, string> = { x: "Adelante / atrás", y: "Girar", z: "Lado" };
+		const labels: Record<Axis, string> =
+			joint === "body"
+				? { x: "Inclinar adelante", y: "Girar todo", z: "Inclinar al lado" }
+				: joint === "head"
+					? { x: "Arriba / abajo", y: "Girar", z: "Ladear" }
+					: { x: "Adelante / atrás", y: "Girar", z: "Al lado" };
+		const limit = joint === "body" ? 180 : 225;
 		for (const axis of AXES) {
 			const value = (key.joints[joint]?.[axis] ?? 0) * DEG;
 			container.append(
-				rangeField(labels[axis], value, -225, 225, 1, (v) => `${Math.round(v)}°`, (v) =>
+				rangeField(labels[axis], value, -limit, limit, 1, (v) => `${Math.round(v)}°`, (v) =>
 					this.editKey((k) => {
 						const rot = { ...(k.joints[joint] || {}) };
 						if (Math.abs(v) < 0.5) delete rot[axis];
@@ -1249,45 +1839,178 @@ export class EmoteStudio {
 				),
 			);
 		}
+		if (joint === "body") {
+			container.append(
+				switchRow("Pies fijos", "Al subir o bajar se doblan las rodillas", this.plantFeet, (v) => {
+					this.plantFeet = v;
+				}),
+			);
+		}
 	}
 
 	/** Live update of the slider values while a handle is dragged. */
 	private refreshJointFields() {
 		const box = this.inspectorEl.querySelector<HTMLElement>('[data-role="joint-fields"]');
 		if (box && this.selectedKey) this.fillJointFields(box, this.selectedKey, this.selectedJoint);
-		this.inspectorEl.querySelectorAll(".es-chip").forEach((chip, i) => chip.classList.toggle("on", EMOTE_JOINTS[i] === this.selectedJoint));
 	}
 
 	private refreshKeyTimeField() {
-		const field = this.inspectorEl.querySelector<HTMLElement>('[data-role="key-time"]');
 		const key = this.selectedKey;
-		if (!field || !key) return;
-		const input = field.querySelector("input");
-		const out = field.querySelector("output");
-		if (input) input.value = String(key.t);
+		if (!key) return;
+		const field = this.inspectorEl.querySelector<HTMLElement>('[data-role="key-time"]');
+		const input = field?.querySelector("input");
+		const out = field?.querySelector("output");
+		if (input) {
+			input.value = String(key.t);
+			setFill(input);
+		}
 		if (out) out.textContent = `${key.t.toFixed(2)} s`;
+		const pill = this.inspectorEl.querySelector<HTMLElement>('[data-role="key-pill"]');
+		if (pill) pill.textContent = `${key.t.toFixed(2)} s`;
 	}
+
+	/** The style cards redraw their curve while a style knob is dragged. */
+	private refreshStyleCurves() {
+		const clip = this.clip;
+		if (!clip) return;
+		this.inspectorEl.querySelectorAll<HTMLElement>(".es-style").forEach((card, i) => {
+			const style = EMOTE_STYLES[i];
+			const old = card.querySelector("svg");
+			if (style && old) old.replaceWith(curveSvg(style.id, clip.styleParams));
+		});
+	}
+
+	/** Poses the user edits: the closing pose of a loop is a copy of pose 1 and does not count. */
+	private poseCount(clip: EmoteClip): number {
+		return clip.keys.length - (this.loopCloser(clip) ? 1 : 0);
+	}
+
+	// --- Viewport overlays -----------------------------------------------
+
+	private renderLegend() {
+		const box = this.legendEl;
+		box.replaceChildren();
+		for (const item of LEGEND) {
+			const on = item.joints.includes(this.selectedJoint);
+			const b = plain("", () => {
+				// Manos and Pies switch between right and left on each click.
+				const i = item.joints.indexOf(this.selectedJoint);
+				this.selectedJoint = item.joints[(i + 1) % item.joints.length];
+				this.renderInspector();
+			}, on ? "on" : "");
+			b.style.setProperty("--c", item.color);
+			b.title = item.joints.length > 1 ? `${item.label}: cambia entre derecha e izquierda` : item.label;
+			const dot = el("i");
+			dot.style.background = item.color;
+			b.append(dot, document.createTextNode(on && item.joints.length > 1 ? EMOTE_JOINT_LABELS[this.selectedJoint] : item.label));
+			box.append(b);
+		}
+	}
+
+	private updateBadge() {
+		const badge = this.badgeEl;
+		const clip = this.clip;
+		if (!clip) {
+			badge.style.display = "none";
+			return;
+		}
+		badge.style.display = "";
+		const key = this.selectedKey;
+		let text = "Entre poses · haz clic en un ◆ para editar";
+		let kind = "";
+		if (this.playing) {
+			text = "▶ Reproduciendo";
+			kind = " play";
+		} else if (key && Math.abs(this.playhead - key.t) < 0.005) {
+			text = `✎ Editando la pose ${this.keysOf(clip).indexOf(key) + 1} de ${this.poseCount(clip)}`;
+			kind = " edit";
+		}
+		const className = `es-badge es-glass${kind}`;
+		if (badge.className !== className) badge.className = className;
+		if (badge.textContent !== text) badge.textContent = text;
+	}
+
+	private showTip(kind: HandleKind | null, e: PointerEvent) {
+		if (!kind) {
+			this.tipEl.style.display = "none";
+			return;
+		}
+		const rect = this.viewEl.getBoundingClientRect();
+		this.tipEl.textContent = HANDLES.find((h) => h.kind === kind)!.label;
+		this.tipEl.style.left = `${e.clientX - rect.left}px`;
+		this.tipEl.style.top = `${e.clientY - rect.top}px`;
+		this.tipEl.style.display = "block";
+	}
+
+	// --- Timeline --------------------------------------------------------
 
 	private renderTimeline() {
 		const track = this.trackEl;
 		track.replaceChildren();
+		this.rulerEl.replaceChildren();
 		const clip = this.clip;
+		this.loopBtn.classList.toggle("on", !!clip?.loop);
 		if (!clip) {
 			this.timeEl.textContent = "—";
 			return;
 		}
-		const steps = Math.min(40, Math.ceil(clip.duration / 0.25));
-		for (let i = 1; i < steps; i++) {
-			const tick = el("div", "es-tick");
-			tick.style.left = `${((i * 0.25) / clip.duration) * 100}%`;
-			track.append(tick);
+		const d = clip.duration;
+		const pct = (t: number) => `${(t / d) * 100}%`;
+
+		// Ruler and grid
+		const step = d <= 1.5 ? 0.25 : d <= 4 ? 0.5 : 1;
+		for (let i = 0; i * step <= d + 1e-6; i++) {
+			const t = i * step;
+			const label = el("span", "", Number.isInteger(t) ? `${t}s` : String(round(t, 2)));
+			label.style.left = pct(t);
+			this.rulerEl.append(label);
+			if (i > 0 && t < d - 1e-6) {
+				const line = el("div", "es-gridline");
+				line.style.left = pct(t);
+				track.append(line);
+			}
 		}
-		this.keysOf(clip).forEach((key, i) => {
-			const diamond = el("div", `es-key${key === this.selectedKey ? " sel" : ""}`);
-			diamond.style.left = `${(key.t / clip.duration) * 100}%`;
+
+		// Segments, colored by the style that drives each one
+		const keys = this.keysOf(clip);
+		const closer = this.loopCloser(clip);
+		const styleOf = (key: EmoteKey) => key.style || clip.style;
+		for (let i = 0; i < keys.length - 1; i++) {
+			const a = keys[i];
+			const b = keys[i + 1];
+			const bar = el("div", "es-seg-bar");
+			bar.style.left = pct(a.t);
+			bar.style.width = `${((b.t - a.t) / d) * 100}%`;
+			bar.style.setProperty("--c", STYLE_COLORS[styleOf(a)]);
+			track.append(bar);
+		}
+		const last = keys[keys.length - 1];
+		if (clip.loop && keys.length > 1 && !closer && last.t < d - 0.005) {
+			// The loop blends back to pose 1 after the last pose.
+			const bar = el("div", "es-seg-bar loop");
+			bar.style.left = pct(last.t);
+			bar.style.width = `${((d - last.t) / d) * 100}%`;
+			bar.style.setProperty("--c", STYLE_COLORS[styleOf(last)]);
+			const ghost = el("div", "es-key ghost");
+			ghost.style.left = "100%";
+			ghost.title = "El bucle vuelve a la pose 1";
+			ghost.dataset.loopEnd = "1";
+			const n = el("div", "es-key-n", "↺1");
+			n.style.left = "100%";
+			track.append(bar, ghost, n);
+		}
+
+		keys.forEach((key, i) => {
+			const isCloser = key === closer;
+			const selected = key === this.selectedKey;
+			const diamond = el("div", `es-key${selected ? " sel" : ""}${isCloser ? " ghost" : ""}`);
+			diamond.style.left = pct(key.t);
 			diamond.dataset.keyIndex = String(i);
-			diamond.title = `Pose ${i + 1} · ${key.t.toFixed(2)} s${key.style ? ` · ${EMOTE_STYLES.find((s) => s.id === key.style)?.label}` : ""}`;
-			track.append(diamond);
+			const style = key.style ? ` · ${EMOTE_STYLES.find((s) => s.id === key.style)?.label}` : "";
+			diamond.title = isCloser ? "Final del bucle: igual que la pose 1" : `Pose ${i + 1} · ${key.t.toFixed(2)} s${style}`;
+			const n = el("div", `es-key-n${selected ? " sel" : ""}`, isCloser ? "↺1" : String(i + 1));
+			n.style.left = pct(key.t);
+			track.append(diamond, n);
 		});
 		const head = el("div", "es-head");
 		head.dataset.role = "playhead";
@@ -1300,7 +2023,8 @@ export class EmoteStudio {
 		const head = this.trackEl.querySelector<HTMLElement>('[data-role="playhead"]');
 		if (!clip) return;
 		if (head) head.style.left = `${(this.playhead / clip.duration) * 100}%`;
-		this.timeEl.textContent = `${this.playhead.toFixed(2)} / ${clip.duration.toFixed(2)} s`;
+		this.timeEl.replaceChildren(document.createTextNode(`${this.playhead.toFixed(2)} s `), el("small", "", `/ ${clip.duration.toFixed(2)} s`));
+		this.updateBadge();
 	}
 
 	// ---------------------------------------------------------------------
@@ -1423,7 +2147,26 @@ export class EmoteStudio {
 		if (key === " ") {
 			e.preventDefault();
 			this.togglePlay();
+			return;
 		}
+		if (key === "arrowleft" || key === "arrowright") {
+			e.preventDefault();
+			this.stepPose(key === "arrowright" ? 1 : -1);
+		}
+	}
+
+	/** ←/→: previous or next pose (the loop closer is skipped, it mirrors pose 1). */
+	private stepPose(dir: 1 | -1) {
+		const clip = this.clip;
+		if (!clip) return;
+		const closer = this.loopCloser(clip);
+		const keys = this.keysOf(clip).filter((k) => k !== closer);
+		if (!keys.length) return;
+		const current = this.selectedKey && Math.abs(this.playhead - this.selectedKey.t) < 0.005 ? keys.indexOf(this.selectedKey) : -1;
+		let next: EmoteKey | undefined;
+		if (current >= 0) next = keys[(current + dir + keys.length) % keys.length];
+		else next = dir > 0 ? keys.find((k) => k.t > this.playhead) ?? keys[0] : [...keys].reverse().find((k) => k.t < this.playhead) ?? keys[keys.length - 1];
+		this.selectKey(next);
 	}
 }
 
@@ -1448,6 +2191,100 @@ function button(label: string, onClick: () => void, extra = ""): HTMLButtonEleme
 	return b;
 }
 
+function plain(label: string, onClick: () => void, className: string): HTMLButtonElement {
+	const b = el("button", className, label);
+	b.type = "button";
+	b.addEventListener("click", (e) => {
+		e.preventDefault();
+		onClick();
+	});
+	return b;
+}
+
+/** Section title, with an optional count or badge on the right. */
+function heading(title: string, extra?: string | HTMLElement): HTMLDivElement {
+	const h = el("div", "es-h");
+	h.append(el("span", "", title));
+	if (typeof extra === "string") h.append(el("small", "", extra));
+	else if (extra) h.append(extra);
+	return h;
+}
+
+function switchRow(title: string, description: string, value: boolean, onChange: (v: boolean) => void): HTMLDivElement {
+	const row = el("div", "es-switch");
+	const text = el("div");
+	text.append(el("b", "", title), el("span", "", description));
+	const toggle = el("button", `es-toggle${value ? " on" : ""}`);
+	toggle.type = "button";
+	toggle.title = title;
+	toggle.setAttribute("role", "switch");
+	toggle.setAttribute("aria-checked", String(value));
+	toggle.addEventListener("click", (e) => {
+		e.preventDefault();
+		const next = !toggle.classList.contains("on");
+		toggle.classList.toggle("on", next);
+		toggle.setAttribute("aria-checked", String(next));
+		onChange(next);
+	});
+	row.append(text, toggle);
+	return row;
+}
+
+/** Paints the part of a range track left of the thumb. */
+function setFill(input: HTMLInputElement) {
+	const min = Number(input.min);
+	const max = Number(input.max);
+	const f = max > min ? ((Number(input.value) - min) / (max - min)) * 100 : 0;
+	input.style.setProperty("--fill", `${Math.min(100, Math.max(0, f))}%`);
+}
+
+/** Round gradient for the studio floor and the contact shadow (center, middle, edge colors). */
+function radialTexture(stops: [string, string, string]): THREE.CanvasTexture {
+	const canvas = document.createElement("canvas");
+	canvas.width = canvas.height = 256;
+	const ctx = canvas.getContext("2d")!;
+	const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+	g.addColorStop(0, stops[0]);
+	g.addColorStop(0.55, stops[1]);
+	g.addColorStop(1, stops[2]);
+	ctx.fillStyle = g;
+	ctx.fillRect(0, 0, 256, 256);
+	const texture = new THREE.CanvasTexture(canvas);
+	texture.colorSpace = THREE.SRGBColorSpace;
+	return texture;
+}
+
+function svgEl(tag: string, attrs: Record<string, string | number>): SVGElement {
+	const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+	for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, String(value));
+	return node;
+}
+
+/** Small drawing of how a style travels from one pose (bottom line) to the next (top line). */
+function curveSvg(style: EmoteStyle, params?: EmoteStyleParams): SVGSVGElement {
+	const W = 46;
+	const H = 28;
+	const pad = 4;
+	const p = resolveStyleParams(params);
+	const steps = Math.min(12, Math.max(2, Math.round(p.fps / 2)));
+	const values: [number, number][] = [];
+	for (let i = 0; i <= 48; i++) {
+		const x = i / 48;
+		const u = style === "stopmotion" ? Math.min(1, Math.floor(x * steps) / steps) : x;
+		values.push([x, styleEase(style, u, p)]);
+	}
+	const lo = Math.min(0, ...values.map((v) => v[1]));
+	const hi = Math.max(1, ...values.map((v) => v[1]));
+	const y = (v: number) => H - pad - ((v - lo) / (hi - lo)) * (H - pad * 2);
+	const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}` }) as SVGSVGElement;
+	for (const level of [0, 1]) {
+		svg.append(svgEl("line", { x1: pad, x2: W - pad, y1: y(level), y2: y(level), stroke: "rgba(148,163,184,.25)", "stroke-width": 1, "stroke-dasharray": "2 2" }));
+	}
+	const points = values.map(([x, v]) => `${(pad + x * (W - pad * 2)).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+	svg.append(svgEl("polyline", { points, fill: "none", stroke: "var(--c)", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+	return svg;
+}
+
 function rangeField(label: string, value: number, min: number, max: number, step: number, fmt: (v: number) => string, onInput: (v: number) => void): HTMLDivElement {
 	const row = el("div", "es-field");
 	const input = document.createElement("input");
@@ -1456,9 +2293,11 @@ function rangeField(label: string, value: number, min: number, max: number, step
 	input.max = String(max);
 	input.step = String(step);
 	input.value = String(value);
+	setFill(input);
 	const out = el("output", "", fmt(value));
 	input.addEventListener("input", () => {
 		const v = Number(input.value);
+		setFill(input);
 		out.textContent = fmt(v);
 		onInput(v);
 	});

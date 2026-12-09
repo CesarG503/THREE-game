@@ -134,6 +134,7 @@ export class PolygonModel implements ICharacterModel {
       legL: this.polyRightLeg,
       lift: [polyBody, this.polyRightLeg, this.polyLeftLeg],
       hip: new THREE.Vector3(0, 0.7, 0),
+      body: [polyBody, this.polyRightLeg, this.polyLeftLeg],
     });
   }
 

@@ -72,18 +72,18 @@ const CSS = `
 	50% { filter: drop-shadow(0 0 calc(16px * var(--vdx-k)) var(--vdx-c)) brightness(calc(1 + .25 * var(--vdx-k))); }
 }
 @keyframes vdx-breathe { 0%, 100% { scale: 1; } 50% { scale: calc(1 + .05 * var(--vdx-k)); } }
-@keyframes vdx-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 calc(-8px * var(--vdx-k)); } }
+@keyframes vdx-float { 0%, 100% { translate: calc(var(--vdx-ax, 0px) + 0px) calc(var(--vdx-ay, 0px) + 0px); } 50% { translate: calc(var(--vdx-ax, 0px) + 0px) calc(var(--vdx-ay, 0px) + (-8px * var(--vdx-k))); } }
 @keyframes vdx-flicker {
 	0%, 18%, 22%, 52%, 58%, 100% { filter: brightness(1) drop-shadow(0 0 calc(8px * var(--vdx-k)) var(--vdx-c)); }
 	19%, 21%, 55% { filter: brightness(calc(1 - .65 * var(--vdx-k))) drop-shadow(0 0 0 transparent); }
 	20%, 56% { filter: brightness(calc(1 + .3 * var(--vdx-k))) drop-shadow(0 0 calc(14px * var(--vdx-k)) var(--vdx-c)); }
 }
 @keyframes vdx-glitch {
-	0%, 84%, 100% { translate: 0 0; filter: none; }
-	86% { translate: calc(4px * var(--vdx-k)) 0; filter: drop-shadow(-3px 0 ${VIPER_LIGHT.magenta}) drop-shadow(3px 0 ${VIPER_LIGHT.cyan}); }
-	88% { translate: calc(-3px * var(--vdx-k)) calc(1px * var(--vdx-k)); filter: drop-shadow(3px 0 ${VIPER_LIGHT.magenta}) drop-shadow(-3px 0 ${VIPER_LIGHT.cyan}); }
-	90% { translate: calc(2px * var(--vdx-k)) 0; filter: none; }
-	92% { translate: 0 0; filter: drop-shadow(-2px 0 ${VIPER_LIGHT.magenta}); }
+	0%, 84%, 100% { translate: calc(var(--vdx-ax, 0px) + 0px) calc(var(--vdx-ay, 0px) + 0px); filter: none; }
+	86% { translate: calc(var(--vdx-ax, 0px) + 4px * var(--vdx-k)) calc(var(--vdx-ay, 0px) + 0px); filter: drop-shadow(-3px 0 ${VIPER_LIGHT.magenta}) drop-shadow(3px 0 ${VIPER_LIGHT.cyan}); }
+	88% { translate: calc(var(--vdx-ax, 0px) + (-3px * var(--vdx-k))) calc(var(--vdx-ay, 0px) + 1px * var(--vdx-k)); filter: drop-shadow(3px 0 ${VIPER_LIGHT.magenta}) drop-shadow(-3px 0 ${VIPER_LIGHT.cyan}); }
+	90% { translate: calc(var(--vdx-ax, 0px) + 2px * var(--vdx-k)) calc(var(--vdx-ay, 0px) + 0px); filter: none; }
+	92% { translate: calc(var(--vdx-ax, 0px) + 0px) calc(var(--vdx-ay, 0px) + 0px); filter: drop-shadow(-2px 0 ${VIPER_LIGHT.magenta}); }
 }
 @keyframes vdx-spin { to { rotate: 360deg; } }
 @keyframes vdx-halo {

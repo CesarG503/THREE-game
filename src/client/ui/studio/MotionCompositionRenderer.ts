@@ -1,21 +1,23 @@
 import { createDeathCubeScene, type DeathCubeScene } from "./DeathCubeBackground";
 import { getAssetFileBlob } from "../../platform/api";
 import { buildProgressBar, type HudLiveWidget } from "../deathScreen/DeathHudRuntime";
-import { applyMotionFinalStates, applyMotionInitialStates, createMotionPreviewTimeline, playMotionTracks, type MotionAnimation, type MotionPreviewController } from "./MotionTimeline";
+import { applyMotionFinalStates, applyMotionInitialStates, createMotionPreviewTimeline, getMotionPhaseSpan, playMotionTracks, type MotionAnimation, type MotionPreviewController } from "./MotionTimeline";
 import {
 	DEATH_ONLY_LAYER_TYPES,
 	MOTION_FONTS,
 	formatMotionText,
 	reducedMotionCss,
-	getMotionPhaseDuration,
 	isMotionStyleKey,
+	motionGroups,
 	splitMotionLayers,
 	splitMotionTimeline,
+	trackLayerIds,
 	validateMotionCss,
 	validateMotionJson,
 	type MotionComposition,
 	type MotionRuntimeContext,
 	type MotionSegmentIndex,
+	type MotionTrack,
 } from "./ViperMotion";
 
 export interface MotionProgress {
@@ -119,12 +121,13 @@ export function createMotionRenderer(input: MotionComposition, options: MotionRe
 	const checked = validateMotionJson(input, { context: options.context });
 	if (!checked.composition) throw new Error(`Viper Motion: composición no válida para ${options.context}: ${checked.errors.slice(0, 3).join(" · ")}`);
 	const composition = checked.composition;
-	const speed = composition.speed ?? 1;
 	const scopeId = resolveScopeId(options.scopeId);
 	const mode = options.mode ?? "live";
 	const reducedMotion = Boolean(options.reducedMotion) || mode === "poster";
 	const currentVariables: Record<string, string> = { ...(options.variables ?? {}) };
 	const phases = splitMotionTimeline(composition.timeline || []);
+	const groups = motionGroups(composition);
+	const splitLayerIds = new Set((composition.layers || []).filter((l) => Boolean(l.split)).map((l) => l.id));
 
 	const root = document.createElement("div");
 	root.id = scopeId;
@@ -255,18 +258,92 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 	let exitTimer: ReturnType<typeof setTimeout> | null = null;
 	let exitResolve: (() => void) | null = null;
 
+	const resolveNode = (targetId: string): HTMLElement | undefined => layerNodes.get(targetId);
+
+	const cancelDetachedAnimations = (list: CancelableAnimation[]): void => {
+		for (let i = list.length - 1; i >= 0; i--) {
+			const anim = list[i]!;
+			if (anim.targetNode && !root.contains(anim.targetNode)) {
+				anim.cancel();
+				list.splice(i, 1);
+			}
+		}
+	};
+
+	const segmentTracksForLayers = (phaseTracks: MotionTrack[], layerIds: ReadonlySet<string>): MotionTrack[] => {
+		const out: MotionTrack[] = [];
+		for (const track of phaseTracks) {
+			if (!track.segments) continue;
+			const ids = trackLayerIds(track, groups);
+			const matched = ids.filter((id) => layerIds.has(id));
+			if (!matched.length) continue;
+			if (matched.length === ids.length) {
+				out.push(track);
+			} else {
+				const copy: MotionTrack = { ...track, targets: matched };
+				delete copy.target;
+				delete copy.group;
+				out.push(copy);
+			}
+		}
+		return out;
+	};
+
+	const buildPreviewTimeline = (seekTime: number, shouldPlay: boolean): void => {
+		preview?.dispose();
+		const scene = cubeScene;
+		preview = createMotionPreviewTimeline(resolveNode, composition, {
+			cssRoot: root,
+			background: scene ? { seek: (time, paused) => scene.seek(time, paused) } : undefined,
+			segments: segmentIndex ?? undefined,
+		});
+		preview.seek(Math.min(seekTime, preview.duration));
+		if (shouldPlay) preview.play();
+	};
+
 	const refreshTextBindings = (): void => {
+		const resplitLayers = new Set<string>();
 		for (const binding of textBindings) {
 			const nextText = formatMotionText(binding.template, currentVariables);
 			if (nextText === binding.lastText) continue;
 			binding.lastText = nextText;
-			if (segmentIndex) {
+			if (segmentIndex && splitLayerIds.has(binding.layerId)) {
 				segmentIndex.revertLayer(binding.layerId);
 				binding.node.textContent = nextText;
 				segmentIndex.resplit(binding.layerId);
+				resplitLayers.add(binding.layerId);
 			} else {
 				binding.node.textContent = nextText;
 			}
+		}
+		if (!resplitLayers.size || !started || disposed || reducedMotion) return;
+
+		if (mode === "preview") {
+			const currentTime = preview?.time ?? 0;
+			const wasPlaying = preview?.playing ?? false;
+			buildPreviewTimeline(currentTime, wasPlaying);
+			return;
+		}
+
+		cancelDetachedAnimations(enterAnimations);
+		cancelDetachedAnimations(ambientAnimations);
+		cancelDetachedAnimations(exitAnimations);
+
+		if (exiting) {
+			const exitSegTracks = segmentTracksForLayers(phases.exit, resplitLayers);
+			if (exitSegTracks.length) {
+				exitAnimations.push(...playMotionTracks(resolveNode, exitSegTracks, { composition, segments: segmentIndex ?? undefined }));
+			}
+			return;
+		}
+
+		const enterSegTracks = segmentTracksForLayers(phases.enter, resplitLayers);
+		if (enterSegTracks.length) {
+			applyMotionFinalStates(resolveNode, enterSegTracks, { composition, segments: segmentIndex ?? undefined });
+		}
+		const ambientSegTracks = segmentTracksForLayers(phases.ambient, resplitLayers);
+		if (ambientSegTracks.length) {
+			ambientAnimations.push(...playMotionTracks(resolveNode, ambientSegTracks, { loop: true, composition, segments: segmentIndex ?? undefined }));
 		}
 	};
 
@@ -274,8 +351,6 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		for (const anim of ambientAnimations) anim.cancel();
 		ambientAnimations.length = 0;
 	};
-
-	const resolveNode = (targetId: string): HTMLElement | undefined => layerNodes.get(targetId);
 
 	const start = (startOptions?: { covered?: boolean }): void => {
 		if (started || disposed) return;
@@ -290,25 +365,21 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 
 		if (mode === "preview") {
 			cubeScene?.play(composition.backgroundTimeline || [], false);
-			const scene = cubeScene;
-			preview = createMotionPreviewTimeline(resolveNode, composition, {
-				cssRoot: root,
-				background: scene ? { seek: (time, paused) => scene.seek(time, paused) } : undefined,
-				segments: segmentIndex,
-			});
-			preview.seek(0);
+			buildPreviewTimeline(0, false);
 			return;
 		}
 
+		let enterSpan = 0;
 		if (startOptions?.covered) {
 			applyMotionFinalStates(resolveNode, phases.enter, { composition, segments: segmentIndex });
 		} else {
 			applyMotionInitialStates(resolveNode, phases.enter, { composition, segments: segmentIndex });
+			enterSpan = getMotionPhaseSpan(resolveNode, phases.enter, { composition, segments: segmentIndex });
 			enterAnimations.push(...playMotionTracks(resolveNode, phases.enter, { composition, segments: segmentIndex }));
 		}
 
 		cubeScene?.play(composition.backgroundTimeline || []);
-		ambientAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true, composition, segments: segmentIndex }));
+		ambientAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true, offset: enterSpan, composition, segments: segmentIndex }));
 	};
 
 	const setVariables = (variables: Record<string, string>): void => {
@@ -372,7 +443,7 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 
 		// The artistic length is free (within durationMs). Screens never wait for it: the engine has
 		// already moved on when an exit plays (see ScreenExperiencePlayer.detachForMotionExit).
-		const exitDuration = getMotionPhaseDuration(phases.exit, composition.labels) / speed;
+		const exitDuration = getMotionPhaseSpan(resolveNode, phases.exit, { composition, segments: segmentIndex ?? undefined });
 		if (disposed || reducedMotion || phases.exit.length === 0 || exitDuration <= 0) {
 			exitPromise = Promise.resolve();
 			return exitPromise;

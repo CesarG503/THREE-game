@@ -22,8 +22,10 @@ import {
 	VOLATILE_VARIABLES,
 	closestMotionFont,
 	expandMotionTimeline,
+	motionGroups,
 	resolveTrackStart,
 	staggerUpperBound,
+	trackLayerIds,
 	upgradeMotionComposition,
 	validateMotionJson,
 	type MotionBackgroundScene,
@@ -43,6 +45,7 @@ export interface MotionQuickEditorSaveResult {
 export interface MotionQuickEditorOptions {
 	mode: ExperienceModeProfile;
 	variables: Record<string, string>;
+	templateMotion?: MotionComposition | null;
 	returnFocusTo?: HTMLElement | null;
 	onSaveAndApply: (updatedDeathScreen: DeathScreenConfig) => Promise<MotionQuickEditorSaveResult>;
 	onOpenAdvancedStudio: () => void;
@@ -483,6 +486,22 @@ function isTitleAnimTrack(track: MotionTrack): boolean {
 	return typeof track.name === "string" && track.name.startsWith(TITLE_ANIM_NAME_PREFIX);
 }
 
+function stripLayerFromTrack(
+	track: MotionTrack,
+	layerId: string,
+	groups: Map<string, string[]>,
+): MotionTrack | null {
+	const ids = trackLayerIds(track, groups);
+	if (!ids.includes(layerId)) return track;
+	const remaining = ids.filter((id) => id !== layerId);
+	if (!remaining.length) return null;
+	const copy = structuredClone(track);
+	delete copy.target;
+	delete copy.group;
+	copy.targets = remaining;
+	return copy;
+}
+
 function estimateSegmentCount(content: string | undefined, kind: "chars" | "words" | "lines"): number {
 	const text = content ?? "";
 	if (kind === "chars") {
@@ -609,15 +628,19 @@ function ensureMotionDurationCoversTimeline(
 	minDuration: number,
 ): void {
 	let maxTrackEnd = minDuration;
+	const groups = motionGroups(motion);
 	const expandedAll = expandMotionTimeline(motion.timeline || []);
 	for (const track of expandedAll) {
 		const start = resolveTrackStart(track, motion.labels);
-		let count = 1;
+		const ids = trackLayerIds(track, groups);
+		let count = Math.max(1, ids.length);
 		if (track.segments) {
-			const targetContent = liveTitleId && track.target === liveTitleId
-				? liveTitleContent
-				: motion.layers.find((layer) => layer.id === track.target)?.content;
-			count = estimateSegmentCount(targetContent, track.segments);
+			count = ids.reduce((sum, id) => {
+				const content = liveTitleId && id === liveTitleId
+					? liveTitleContent
+					: motion.layers.find((layer) => layer.id === id)?.content;
+				return sum + estimateSegmentCount(content, track.segments!);
+			}, 0);
 		}
 		const maxDelay = staggerUpperBound(track.stagger, count);
 		const cycles = getTrackPhase(track) === "ambient" ? 1 : (track.loop ?? 0) + 1;
@@ -643,7 +666,9 @@ function detectTitleAnimChoices(motion: MotionComposition | undefined): {
 	if (!motion) return result;
 	const titleLayer = (motion.layers || []).find((layer) => layer.type === "title");
 	if (!titleLayer) return result;
+	const groups = motionGroups(motion);
 	const titleTracks = (motion.timeline || []).filter((track) => isSoleTargetTrack(track, titleLayer.id));
+	const anyTitleTracks = (motion.timeline || []).filter((track) => trackLayerIds(track, groups).includes(titleLayer.id));
 
 	const enterTrack = titleTracks.find((track) => getTrackPhase(track) === "enter" && isTitleAnimTrack(track));
 	if (enterTrack) {
@@ -660,7 +685,9 @@ function detectTitleAnimChoices(motion: MotionComposition | undefined): {
 		}
 	}
 
-	const ambientTrack = titleTracks.find((track) => getTrackPhase(track) === "ambient");
+	const ambientTrack =
+		titleTracks.find((track) => getTrackPhase(track) === "ambient") ??
+		anyTitleTracks.find((track) => getTrackPhase(track) === "ambient");
 	if (ambientTrack && (ambientTrack.effect === "ola" || ambientTrack.effect === "pulso" || ambientTrack.effect === "flotar")) {
 		result.ambient = ambientTrack.effect;
 	}
@@ -697,11 +724,18 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	let showAllVariables = false;
 
 	const initialMotion = draft.motion as MotionComposition | undefined;
+	const validatedTemplateMotion = options.templateMotion
+		? (validateMotionJson(options.templateMotion, { context: "death" }).composition ?? null)
+		: null;
+	const hasKnownTemplate = Boolean(validatedTemplateMotion);
 	const captureMotionOriginals = (motion: MotionComposition | undefined) => {
 		const base = motion ? (upgradeMotionComposition(motion, { context: "death" }).composition ?? motion) : undefined;
+		const layers = structuredClone(base?.layers ?? []);
 		return {
 			timeline: structuredClone(base?.timeline ?? []),
-			layers: structuredClone(base?.layers ?? []),
+			layers,
+			groups: motionGroups({ layers }),
+			labels: base?.labels ? structuredClone(base.labels) : undefined,
 			durationMs: typeof base?.durationMs === "number" ? base.durationMs : 2500,
 		};
 	};
@@ -711,9 +745,11 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	let stashedCubeTimeline: MotionBackgroundTrack[] | undefined = initialMotion?.backgroundTimeline
 		? structuredClone(initialMotion.backgroundTimeline)
 		: undefined;
-	let initialOriginals = captureMotionOriginals(initialMotion);
+	let initialOriginals = captureMotionOriginals(validatedTemplateMotion ?? initialMotion);
 	let originalTimelineSnapshot: MotionTrack[] = initialOriginals.timeline;
 	let originalLayersSnapshot: MotionLayer[] = initialOriginals.layers;
+	let originalGroupsSnapshot: Map<string, string[]> = initialOriginals.groups;
+	let originalLabelsSnapshot: Record<string, number> | undefined = initialOriginals.labels;
 	let originalDurationSnapshot: number = initialOriginals.durationMs;
 	let titleAnimChoices = detectTitleAnimChoices(initialMotion);
 	let refreshTitleAnimAvailability: (() => void) | null = null;
@@ -1882,9 +1918,16 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 					return { wrap, select: sel };
 				};
 
-				const enterField = makeAnimSelect("Entrada", "title-anim-enter", "Entrada del título", TITLE_ENTER_OPTIONS, titleAnimChoices.enter);
+				const templateChoiceLabel = hasKnownTemplate ? "La de la plantilla" : "Como estaba";
+				const enterOptions = TITLE_ENTER_OPTIONS.map((opt) =>
+					opt.value === "template" ? { ...opt, label: templateChoiceLabel } : opt,
+				);
+				const exitOptions = TITLE_EXIT_OPTIONS.map((opt) =>
+					opt.value === "template" ? { ...opt, label: templateChoiceLabel } : opt,
+				);
+				const enterField = makeAnimSelect("Entrada", "title-anim-enter", "Entrada del título", enterOptions, titleAnimChoices.enter);
 				const ambientField = makeAnimSelect("Mientras está en pantalla", "title-anim-ambient", "Animación del título mientras está en pantalla", TITLE_AMBIENT_OPTIONS, titleAnimChoices.ambient);
-				const exitField = makeAnimSelect("Salida", "title-anim-exit", "Salida del título", TITLE_EXIT_OPTIONS, titleAnimChoices.exit);
+				const exitField = makeAnimSelect("Salida", "title-anim-exit", "Salida del título", exitOptions, titleAnimChoices.exit);
 
 				const titleAnimReason = document.createElement("p");
 				titleAnimReason.className = "viper-mqe-title-anim-unavailable";
@@ -1900,64 +1943,164 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 					return { id, content };
 				};
 
-				const applyTitleAnimChoices = () => {
-					const titleInfo = getLiveTitleLayer();
-					if (!titleInfo) return;
-					if (findVolatileVariables(titleInfo.content).length > 0) return;
+				const buildCandidateBaseV2 = (): MotionComposition | null => {
+					const rawMotion = draft.motion as MotionComposition | undefined;
+					if (!rawMotion || typeof rawMotion !== "object") return null;
+					const synced = structuredClone(rawMotion);
+					if (Array.isArray(draft.elements) && draft.elements.length > 0) {
+						syncMotionLayersFromElements(synced, draft.elements, draft.customCss);
+					}
+					const upgraded = upgradeMotionComposition(synced, { context: "death" });
+					if (upgraded.composition) return upgraded.composition;
+					return synced.schemaVersion === 2 ? synced : null;
+				};
 
-					const v2 = commitUpgradeToV2();
-					if (!v2) return;
-					const titleLayer = v2.layers.find((layer) => layer.type === "title");
-					if (!titleLayer) return;
+				const formatTitleAnimValidationError = (errors: readonly string[], titleContent: string, titleSplitBy?: string): string => {
+					if (
+						titleSplitBy === "chars" &&
+						(estimateSegmentCount(titleContent, "chars") > MOTION_LIMITS.segmentsPerLayer ||
+							errors.some((e) => e.includes("segmentos") || e.includes(String(MOTION_LIMITS.segmentsPerLayer))))
+					) {
+						return `El titular tiene demasiadas letras para animarlo letra a letra (máximo ${MOTION_LIMITS.segmentsPerLayer}). Elige una animación por palabras o acorta el titular.`;
+					}
+					return errors[0] || "Esa animación no es válida para el titular actual.";
+				};
+
+				const applyTitleAnimChoice = (
+					changedPhase: MotionTrackPhase,
+					nextChoices: { enter: TitleEnterChoice; ambient: TitleAmbientChoice; exit: TitleExitChoice },
+				): boolean => {
+					const titleInfo = getLiveTitleLayer();
+					if (!titleInfo) return false;
+					if (findVolatileVariables(titleInfo.content).length > 0) return false;
+
+					const candidate = buildCandidateBaseV2();
+					if (!candidate) return false;
+					const titleLayer = candidate.layers.find((layer) => layer.type === "title");
+					if (!titleLayer) return false;
 					const titleId = titleLayer.id;
-					const origTitleLayer = originalLayersSnapshot.find((layer) => layer.id === titleId);
+					const origTitleLayer =
+						originalLayersSnapshot.find((layer) => layer.id === titleId && layer.type === "title") ??
+						originalLayersSnapshot.find((layer) => layer.type === "title");
+					const origTitleId = origTitleLayer?.id ?? titleId;
 					const origSplit = origTitleLayer?.split;
+					const candidateGroups = motionGroups(candidate);
+					const candidateLayerIds = new Set(candidate.layers.map((layer) => layer.id));
 
 					const earliestStartForPhase = (phase: MotionTrackPhase): number => {
 						const origTracks = originalTimelineSnapshot.filter(
-							(track) => getTrackPhase(track) === phase && isSoleTargetTrack(track, titleId),
+							(track) => getTrackPhase(track) === phase && trackLayerIds(track, originalGroupsSnapshot).includes(origTitleId),
 						);
 						if (!origTracks.length) return 0;
-						return Math.min(...origTracks.map((track) => resolveTrackStart(track, v2.labels)));
+						return Math.min(...origTracks.map((track) => resolveTrackStart(track, originalLabelsSnapshot ?? candidate.labels)));
 					};
 
-					// Keep all tracks that are NOT sole-target tracks on the title.
-					const nextTimeline: MotionTrack[] = v2.timeline.filter((track) => !isSoleTargetTrack(track, titleId));
+					const remapTrackAt = (track: MotionTrack): void => {
+						if (
+							track.at &&
+							typeof track.at === "object" &&
+							!(candidate.labels && Object.prototype.hasOwnProperty.call(candidate.labels, track.at.label))
+						) {
+							track.at = resolveTrackStart(track, originalLabelsSnapshot);
+						}
+					};
 
-					// Enter phase
-					if (titleAnimChoices.enter === "template") {
-						const restored = originalTimelineSnapshot
-							.filter((track) => getTrackPhase(track) === "enter" && isSoleTargetTrack(track, titleId))
-							.map((track) => structuredClone(track));
-						nextTimeline.push(...restored);
+					// Strip the title from tracks of the changed phase (rewriting shared targets/group tracks without the title).
+					const nextTimeline: MotionTrack[] = [];
+					for (const track of candidate.timeline || []) {
+						if (getTrackPhase(track) !== changedPhase) {
+							nextTimeline.push(track);
+							continue;
+						}
+						const stripped = stripLayerFromTrack(track, titleId, candidateGroups);
+						if (stripped) nextTimeline.push(stripped);
+					}
+
+					const restoreOriginalPhase = (phase: "enter" | "exit"): void => {
+						const origPhaseTracks = originalTimelineSnapshot.filter(
+							(track) => getTrackPhase(track) === phase && trackLayerIds(track, originalGroupsSnapshot).includes(origTitleId),
+						);
+						for (const origTrack of origPhaseTracks) {
+							const origIds = trackLayerIds(origTrack, originalGroupsSnapshot);
+							const cloned = structuredClone(origTrack);
+							remapTrackAt(cloned);
+							if (origIds.length <= 1) {
+								delete cloned.targets;
+								delete cloned.group;
+								cloned.target = titleId;
+								nextTimeline.push(cloned);
+								continue;
+							}
+							// Shared original track: replace its stripped remnant if present, otherwise target only the title.
+							const strippedRemnant = stripLayerFromTrack(cloned, origTitleId, originalGroupsSnapshot);
+							const otherIds = origIds.filter((id) => id !== origTitleId);
+							const allOthersExist = otherIds.every((id) => candidateLayerIds.has(id));
+							const remnantSig = strippedRemnant ? JSON.stringify(strippedRemnant) : null;
+							const remnantIdx = remnantSig
+								? nextTimeline.findIndex((t) => getTrackPhase(t) === phase && JSON.stringify(t) === remnantSig)
+								: -1;
+							if (remnantIdx !== -1 && allOthersExist) {
+								const mappedIds = origIds.map((id) => (id === origTitleId ? titleId : id));
+								const groupMembers = cloned.group ? candidateGroups.get(cloned.group) : undefined;
+								const groupMatches = Boolean(
+									groupMembers &&
+									groupMembers.length === mappedIds.length &&
+									mappedIds.every((id) => groupMembers.includes(id)),
+								);
+								if (!groupMatches) {
+									delete cloned.target;
+									delete cloned.group;
+									cloned.targets = mappedIds;
+								}
+								nextTimeline.splice(remnantIdx, 1, cloned);
+							} else {
+								delete cloned.targets;
+								delete cloned.group;
+								cloned.target = titleId;
+								nextTimeline.push(cloned);
+							}
+						}
+					};
+
+					if (changedPhase === "enter") {
+						if (nextChoices.enter === "template") {
+							restoreOriginalPhase("enter");
+						} else {
+							nextTimeline.push(buildTitleEnterTrack(nextChoices.enter, titleId, earliestStartForPhase("enter")));
+						}
+					} else if (changedPhase === "ambient") {
+						if (nextChoices.ambient !== "quieto") {
+							nextTimeline.push(buildTitleAmbientTrack(nextChoices.ambient, titleId));
+						}
 					} else {
-						nextTimeline.push(buildTitleEnterTrack(titleAnimChoices.enter, titleId, earliestStartForPhase("enter")));
+						if (nextChoices.exit === "template") {
+							restoreOriginalPhase("exit");
+						} else {
+							nextTimeline.push(buildTitleExitTrack(nextChoices.exit, titleId, earliestStartForPhase("exit")));
+						}
 					}
 
-					// Ambient phase
-					if (titleAnimChoices.ambient !== "quieto") {
-						nextTimeline.push(buildTitleAmbientTrack(titleAnimChoices.ambient, titleId));
+					// Compute required split for the title layer from all active tracks targeting the title.
+					const activeTitleTracks = nextTimeline.filter((track) => trackLayerIds(track, candidateGroups).includes(titleId));
+					// A kept template track may have been switched from lines to words while another phase needed chars.
+					// Once no phase needs chars, give it back its lines so the template plays as designed.
+					if (origSplit?.by === "lines" && !expandMotionTimeline(activeTitleTracks).some((track) => track.segments === "chars")) {
+						const originalLineTrackNames = new Set(
+							originalTimelineSnapshot
+								.filter((track) => track.segments === "lines" && trackLayerIds(track, originalGroupsSnapshot).includes(origTitleId))
+								.map((track) => track.name),
+						);
+						for (const track of activeTitleTracks) {
+							if (isSoleTargetTrack(track, titleId) && track.segments === "words" && originalLineTrackNames.has(track.name)) track.segments = "lines";
+						}
 					}
-
-					// Exit phase
-					if (titleAnimChoices.exit === "template") {
-						const restored = originalTimelineSnapshot
-							.filter((track) => getTrackPhase(track) === "exit" && isSoleTargetTrack(track, titleId))
-							.map((track) => structuredClone(track));
-						nextTimeline.push(...restored);
-					} else {
-						nextTimeline.push(buildTitleExitTrack(titleAnimChoices.exit, titleId, earliestStartForPhase("exit")));
-					}
-
-					// Compute required split for the title layer from active title tracks.
-					const activeTitleTracks = nextTimeline.filter((track) => isSoleTargetTrack(track, titleId));
 					const expandedTitleTracks = expandMotionTimeline(activeTitleTracks);
 					const usesChars = expandedTitleTracks.some((track) => track.segments === "chars");
 					const usesWords = expandedTitleTracks.some((track) => track.segments === "words");
 					const usesLines = expandedTitleTracks.some((track) => track.segments === "lines");
 					const allBackToDefaultNoSplit =
-						titleAnimChoices.enter === "template" &&
-						titleAnimChoices.exit === "template" &&
+						nextChoices.enter === "template" &&
+						nextChoices.exit === "template" &&
 						!usesChars &&
 						!usesWords &&
 						!usesLines;
@@ -1966,32 +2109,55 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 						if (origSplit) titleLayer.split = structuredClone(origSplit);
 						else delete titleLayer.split;
 					} else if (usesChars) {
-						const needsMask = titleAnimChoices.enter === "rise" || origSplit?.mask === true;
-						titleLayer.split = needsMask ? { by: "chars", mask: true } : { by: "chars" };
-						// split.by "chars" provides chars & words, not lines: adapt any kept template line track so validation succeeds.
+						const needsMask = nextChoices.enter === "rise" || origSplit?.mask === true;
+						if (origSplit?.by === "chars") {
+							titleLayer.split = needsMask ? { ...structuredClone(origSplit), mask: true } : structuredClone(origSplit);
+						} else {
+							titleLayer.split = needsMask ? { by: "chars", mask: true } : { by: "chars" };
+						}
+						// split.by "chars" provides chars & words, not lines: adapt any kept sole-target line track so validation succeeds.
 						for (const track of activeTitleTracks) {
-							if (track.segments === "lines") track.segments = "words";
+							if (isSoleTargetTrack(track, titleId) && track.segments === "lines") track.segments = "words";
 						}
 					} else if (usesLines) {
-						titleLayer.split = origSplit ? structuredClone(origSplit) : { by: "lines", mask: true };
+						titleLayer.split = origSplit?.by === "lines" ? structuredClone(origSplit) : { by: "lines", mask: true };
 					} else if (usesWords) {
-						if (origSplit) {
+						if (origSplit?.by === "words") {
 							titleLayer.split = structuredClone(origSplit);
 						} else {
-							titleLayer.split = { by: "words" };
+							titleLayer.split = origSplit?.mask ? { by: "words", mask: true } : { by: "words" };
 						}
-					} else if (origSplit) {
-						titleLayer.split = structuredClone(origSplit);
 					} else {
 						delete titleLayer.split;
 					}
 
-					v2.timeline = nextTimeline;
+					candidate.timeline = nextTimeline;
 
 					// Ensure durationMs accommodates all tracks (including stagger upper bounds) within contract limits.
-					ensureMotionDurationCoversTimeline(v2, titleId, titleInfo.content, originalDurationSnapshot);
+					ensureMotionDurationCoversTimeline(candidate, titleId, titleInfo.content, originalDurationSnapshot);
 
+					// Validate before applying to the draft so an invalid choice never blocks subsequent changes.
+					const checked = validateMotionJson(candidate, { context: "death" });
+					if (!checked.composition) {
+						titleAnimReason.textContent = formatTitleAnimValidationError(checked.errors, titleInfo.content, titleLayer.split?.by);
+						titleAnimReason.style.display = "block";
+						return false;
+					}
+
+					draft.motion = checked.composition;
+					for (const el of draft.elements || []) {
+						if (el.style && typeof el.style.fontFamily === "string") {
+							const f = el.style.fontFamily;
+							if (!Object.prototype.hasOwnProperty.call(MOTION_FONTS, f) && !/^var\(--vm-[a-z][a-z0-9_-]*\)$/.test(f)) {
+								el.style.fontFamily = closestMotionFont(f);
+							}
+						}
+					}
+					titleAnimChoices = nextChoices;
+					titleAnimReason.textContent = "";
+					titleAnimReason.style.display = "none";
 					markDirty();
+					return true;
 				};
 
 				const updateTitleAnimAvailability = () => {
@@ -2009,9 +2175,12 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 							const titleLayer = m?.layers?.find((layer) => layer.id === titleInfo.id);
 							if (m && titleLayer?.split) {
 								delete titleLayer.split;
-								m.timeline = (m.timeline || []).filter(
-									(track) => !(isSoleTargetTrack(track, titleInfo.id) && (track.segments || track.effect === "descifrar")),
-								);
+								const mGroups = motionGroups(m);
+								m.timeline = (m.timeline || []).flatMap((track) => {
+									if (!(track.segments || track.effect === "descifrar")) return [track];
+									const stripped = stripLayerFromTrack(track, titleInfo.id, mGroups);
+									return stripped ? [stripped] : [];
+								});
 								titleAnimChoices = { enter: "template", ambient: "quieto", exit: "template" };
 								enterField.select.value = "template";
 								ambientField.select.value = "quieto";
@@ -2031,16 +2200,22 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 				};
 
 				enterField.select.onchange = () => {
-					titleAnimChoices.enter = enterField.select.value as TitleEnterChoice;
-					applyTitleAnimChoices();
+					const nextEnter = enterField.select.value as TitleEnterChoice;
+					if (!applyTitleAnimChoice("enter", { ...titleAnimChoices, enter: nextEnter })) {
+						enterField.select.value = titleAnimChoices.enter;
+					}
 				};
 				ambientField.select.onchange = () => {
-					titleAnimChoices.ambient = ambientField.select.value as TitleAmbientChoice;
-					applyTitleAnimChoices();
+					const nextAmbient = ambientField.select.value as TitleAmbientChoice;
+					if (!applyTitleAnimChoice("ambient", { ...titleAnimChoices, ambient: nextAmbient })) {
+						ambientField.select.value = titleAnimChoices.ambient;
+					}
 				};
 				exitField.select.onchange = () => {
-					titleAnimChoices.exit = exitField.select.value as TitleExitChoice;
-					applyTitleAnimChoices();
+					const nextExit = exitField.select.value as TitleExitChoice;
+					if (!applyTitleAnimChoice("exit", { ...titleAnimChoices, exit: nextExit })) {
+						exitField.select.value = titleAnimChoices.exit;
+					}
 				};
 
 				refreshTitleAnimAvailability = updateTitleAnimAvailability;
@@ -2108,9 +2283,11 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 				const nextMotion = draft.motion as MotionComposition | undefined;
 				stashedCubeScene = nextMotion?.backgroundScene ? structuredClone(nextMotion.backgroundScene) : undefined;
 				stashedCubeTimeline = nextMotion?.backgroundTimeline ? structuredClone(nextMotion.backgroundTimeline) : undefined;
-				initialOriginals = captureMotionOriginals(nextMotion);
+				initialOriginals = captureMotionOriginals(validatedTemplateMotion ?? nextMotion);
 				originalTimelineSnapshot = initialOriginals.timeline;
 				originalLayersSnapshot = initialOriginals.layers;
+				originalGroupsSnapshot = initialOriginals.groups;
+				originalLabelsSnapshot = initialOriginals.labels;
 				originalDurationSnapshot = initialOriginals.durationMs;
 				titleAnimChoices = detectTitleAnimChoices(nextMotion);
 				renderSidebarControls();

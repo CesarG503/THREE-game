@@ -15,8 +15,8 @@ import {
 } from "../types/experienceMode.types";
 import { DeathAnimationService, loadAnime } from "../managers/DeathAnimationService";
 import { createDeathCubeScene, type DeathCubeScene } from "./studio/DeathCubeBackground";
-import { MOTION_FONTS, expandMotionTimeline, getMotionPhaseDuration, reducedMotionCss, splitMotionLayers, splitMotionTimeline, validateMotionCss, validateMotionJson, type MotionComposition, type MotionSegmentIndex } from "./studio/ViperMotion";
-import { applyMotionFinalStates, applyMotionInitialStates, playMotionTracks, playMotionExitSnapshot, cancelMotionExitSnapshots } from "./studio/MotionTimeline";
+import { MOTION_FONTS, expandMotionTimeline, reducedMotionCss, splitMotionLayers, splitMotionTimeline, validateMotionCss, validateMotionJson, type MotionComposition, type MotionSegmentIndex } from "./studio/ViperMotion";
+import { applyMotionFinalStates, applyMotionInitialStates, getMotionPhaseSpan, playMotionTracks, playMotionExitSnapshot, cancelMotionExitSnapshots } from "./studio/MotionTimeline";
 import { applyDeathAmbient, applyDeathOverlay } from "./deathScreen/DeathAmbientFx";
 import { createDefaultCubeEnvironment, type DeathCubeRenderHost } from "./deathScreen/DeathCubeEnvironment";
 import {
@@ -646,9 +646,10 @@ ${reducedMotionCss()}` : checked.css;
 		this.motionSplit = splitMotionLayers(resolveNode, motion);
 		applyMotionInitialStates(resolveNode, phases.enter, { appendTransform: true, composition: motion, segments: this.motionSplit });
 		this.cubeScene?.play(motion.backgroundTimeline || []);
+		const enterSpan = getMotionPhaseSpan(resolveNode, phases.enter, { composition: motion, segments: this.motionSplit });
 		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.enter, { composition: motion, segments: this.motionSplit }));
-		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true, composition: motion, segments: this.motionSplit }));
-		this.scheduleActionGuard(getMotionPhaseDuration(phases.enter, motion.labels) / (motion.speed ?? 1) + 150);
+		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true, offset: enterSpan, composition: motion, segments: this.motionSplit }));
+		this.scheduleActionGuard(enterSpan + 150);
 	}
 
 	hide() {
@@ -823,7 +824,16 @@ ${reducedMotionCss()}` : checked.css;
 			const anchorTransform = anchorTranslate(elem.anchor);
 			// Motion compositions animate transforms with Anime.js, which cannot keep a two-value translate() in the
 			// transform it rewrites: the anchor goes to the separate `translate` property, which composes with it.
-			if (anchorAsTranslate) el.style.translate = anchorTransform.replace(/^translate\((.+), (.+)\)$/, "$1 $2");
+			if (anchorAsTranslate) {
+				const match = /^translate\((.+), (.+)\)$/.exec(anchorTransform);
+				const ax = match ? (match[1] === "0" ? "0px" : match[1]!) : "-50%";
+				const ay = match ? (match[2] === "0" ? "0px" : match[2]!) : "-50%";
+				el.style.translate = `${ax} ${ay}`;
+				if (typeof el.style.setProperty === "function") {
+					el.style.setProperty("--vdx-ax", ax);
+					el.style.setProperty("--vdx-ay", ay);
+				}
+			}
 
 			const s = elem.style || {};
 			let transformStr = anchorAsTranslate ? "" : anchorTransform;

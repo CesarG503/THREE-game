@@ -3,6 +3,7 @@ import { createTimeline, type Timeline } from "animejs/timeline";
 import { createSpring, cubicBezier, eases, steps } from "animejs/easings";
 import {
 	MOTION_EASE_NAMES,
+	MOTION_LIMITS,
 	computeStaggerDelays,
 	getMotionPhaseDuration,
 	motionGroups,
@@ -35,25 +36,7 @@ export function cancelMotionExitSnapshots(): void {
 export function playMotionExitSnapshot(snapshot: HTMLElement, composition: MotionComposition, anchor?: HTMLElement): void {
 	cancelMotionExitSnapshots();
 	const tracks = splitMotionTimeline(composition.timeline).exit;
-	const duration = getMotionPhaseDuration(tracks, composition.labels) / (composition.speed ?? 1);
-	if (!tracks.length || duration <= 0) return;
-	snapshot.dataset.motionExit = "death";
-	snapshot.inert = true;
-	snapshot.setAttribute("aria-hidden", "true");
-	snapshot.removeAttribute("aria-live");
-	snapshot.style.pointerEvents = "none";
-	snapshot.querySelectorAll("[id]").forEach(n => n.removeAttribute("id"));
-	if (anchor?.parentNode) {
-		anchor.parentNode.insertBefore(snapshot, anchor.nextSibling);
-	} else {
-		snapshot.id = `viper-motion-exit-${++snapshotId}`;
-		snapshot.querySelectorAll("style").forEach(n => n.remove());
-		if (composition.css) {
-			const css = validateMotionCss(composition.css, `#${snapshot.id}`);
-			const style = document.createElement("style"); style.textContent = css.css; snapshot.appendChild(style);
-		}
-		document.body.appendChild(snapshot);
-	}
+	if (!tracks.length) return;
 	const resolveNode: MotionNodeResolver = id => snapshot.querySelector<HTMLElement>(`[data-element-id="${id}"]`) ?? undefined;
 	const snapshotSegments: MotionSegmentIndex = {
 		segments(layerIds: string[], kind: MotionSegmentKind): HTMLElement[] {
@@ -73,6 +56,25 @@ export function playMotionExitSnapshot(snapshot: HTMLElement, composition: Motio
 		resplit() {},
 		revert() {},
 	};
+	const duration = getMotionPhaseSpan(resolveNode, tracks, { composition, segments: snapshotSegments });
+	if (duration <= 0) return;
+	snapshot.dataset.motionExit = "death";
+	snapshot.inert = true;
+	snapshot.setAttribute("aria-hidden", "true");
+	snapshot.removeAttribute("aria-live");
+	snapshot.style.pointerEvents = "none";
+	snapshot.querySelectorAll("[id]").forEach(n => n.removeAttribute("id"));
+	if (anchor?.parentNode) {
+		anchor.parentNode.insertBefore(snapshot, anchor.nextSibling);
+	} else {
+		snapshot.id = `viper-motion-exit-${++snapshotId}`;
+		snapshot.querySelectorAll("style").forEach(n => n.remove());
+		if (composition.css) {
+			const css = validateMotionCss(composition.css, `#${snapshot.id}`);
+			const style = document.createElement("style"); style.textContent = css.css; snapshot.appendChild(style);
+		}
+		document.body.appendChild(snapshot);
+	}
 	const animations = playMotionTracks(resolveNode, tracks, { composition, segments: snapshotSegments });
 	// Every composition eventually reveals the live game, even if its own exit leaves a layer opaque.
 	const reveal = snapshot.animate([{ opacity: 1 }, { opacity: 0 }], { duration, fill: "forwards" });
@@ -94,12 +96,15 @@ export function playMotionExitSnapshot(snapshot: HTMLElement, composition: Motio
 
 export interface MotionAnimation {
 	cancel(): void;
+	readonly targetNode?: HTMLElement;
 }
 
 export type MotionNodeResolver = (targetId: string) => HTMLElement | undefined;
 
 /** Composition-wide settings the track runner needs (groups, labels, speed, intensity). */
-export type MotionPlaybackContext = Pick<MotionComposition, "layers" | "labels" | "speed" | "intensity">;
+export type MotionPlaybackContext = Pick<MotionComposition, "layers" | "labels" | "speed" | "intensity"> & {
+	durationMs?: number;
+};
 
 const EASE_NAMES = new Set(MOTION_EASE_NAMES);
 
@@ -310,6 +315,18 @@ interface MotionTrackInstance {
 	alternate?: boolean;
 }
 
+function contractSegmentCount(content: string | undefined, kind: MotionSegmentKind): number {
+	const text = content ?? "";
+	if (kind === "chars") {
+		const filled = text.replace(/\{[A-Za-z_][A-Za-z0-9_]*\}/g, "x".repeat(MOTION_LIMITS.variableLength));
+		return Array.from(filled.replace(/\s+/g, "")).length;
+	}
+	if (kind === "words") {
+		return Math.max(1, text.trim().split(/\s+/).length + (text.match(/\{[A-Za-z_][A-Za-z0-9_]*\}/g)?.length ?? 0) * 2);
+	}
+	return 12;
+}
+
 /** Turns validated tracks into per-node animations: the game and the preview use this same list. */
 function resolveTrackInstances(
 	resolveNode: MotionNodeResolver,
@@ -319,14 +336,29 @@ function resolveTrackInstances(
 	const instances: MotionTrackInstance[] = [];
 	const composition = options.composition;
 	const groups = composition ? motionGroups(composition) : undefined;
+	const layerById = composition?.layers ? new Map(composition.layers.map((l) => [l.id, l])) : undefined;
 	const speed = composition?.speed ?? 1;
 	const intensity = composition?.intensity ?? 1;
+	const maxEnd = Math.min(composition?.durationMs ?? MOTION_LIMITS.durationMs, MOTION_LIMITS.durationMs, MOTION_LIMITS.durationMs * speed);
 	for (const track of tracks) {
 		const targets = resolveTrackTargets(resolveNode, track, groups, options.segments);
 		if (!targets || !targets.length) continue;
 		const delays = computeStaggerDelays(track.stagger, targets.length);
-		const bound = staggerUpperBound(track.stagger, targets.length);
+		let boundCount = targets.length;
+		if (track.segments) {
+			const cap = Math.min(targets.length, MOTION_LIMITS.segmentsPerLayer);
+			if (layerById) {
+				const layerIds = trackLayerIds(track, groups);
+				const validatedCount = layerIds.reduce((n, id) => n + contractSegmentCount(layerById.get(id)?.content, track.segments!), 0);
+				boundCount = Math.min(cap, validatedCount);
+			} else {
+				boundCount = cap;
+			}
+		}
 		const start = resolveTrackStart(track, composition?.labels);
+		const cycles = options.loop ? 1 : (track.loop ?? 0) + 1;
+		const maxDelayByEnd = Math.max(0, maxEnd - start - track.duration * cycles);
+		const bound = Math.min(staggerUpperBound(track.stagger, boundCount), maxDelayByEnd);
 		const ease = toAnimeEase(track.ease);
 		targets.forEach((node, index) => {
 			if (!node) return;
@@ -351,32 +383,52 @@ function resolveTrackInstances(
 	return instances;
 }
 
+/** Real end time (ms, after composition speed) of a phase, including stagger and numeric repetitions. */
+export function getMotionPhaseSpan(
+	resolveNode: MotionNodeResolver,
+	tracks: MotionTrack[],
+	options: { composition?: MotionPlaybackContext; segments?: MotionSegmentIndex } = {},
+): number {
+	if (!tracks.length) return 0;
+	const speed = options.composition?.speed ?? 1;
+	const items = resolveTrackInstances(resolveNode, tracks, options);
+	const itemsSpan = Math.max(
+		0,
+		...items.map((i) => i.start + i.duration * (typeof i.loop === "number" ? i.loop + 1 : 1)),
+	);
+	return Math.max(getMotionPhaseDuration(tracks, options.composition?.labels) / speed, itemsSpan);
+}
+
 /**
  * Plays tracks with Anime.js. `loop` marks the ambient phase: its tracks repeat until they are cancelled.
+ * `offset` (ms) delays the start of the phase so it does not overwrite active entrance tweens on the same property.
  * Text segments play when `segments` is supplied; vector shapes are played by their own runner (block 5).
  */
 export function playMotionTracks(
 	resolveNode: MotionNodeResolver,
 	tracks: MotionTrack[],
-	options: { loop?: boolean; composition?: MotionPlaybackContext; segments?: MotionSegmentIndex } = {},
+	options: { loop?: boolean; offset?: number; composition?: MotionPlaybackContext; segments?: MotionSegmentIndex } = {},
 ): MotionAnimation[] {
-	const animations: MotionAnimation[] = [];
-	for (const item of resolveTrackInstances(resolveNode, tracks, options)) {
+	const items = resolveTrackInstances(resolveNode, tracks, options);
+	if (!items.length) return [];
+	const startItem = (item: MotionTrackInstance): MotionAnimation[] => {
+		const started: MotionAnimation[] = [];
 		if (Object.keys(item.properties).length) {
-			animations.push(animate(item.node, {
+			const anim = animate(item.node, {
 				...item.properties,
 				duration: item.duration,
 				delay: item.start,
 				ease: item.ease,
 				...(item.loop !== undefined ? { loop: item.loop, alternate: item.alternate } : {}),
-			}));
+			});
+			started.push({ cancel: () => anim.cancel(), targetNode: item.node });
 		}
 		if (item.scramble) {
 			ensureScrambleOriginal(item.node);
 			const { values, segmentIndex } = item.scramble;
 			const proxy = { s: values[0]! };
 			const update = () => applyScrambleValue(item.node, segmentIndex, proxy.s);
-			animations.push(animate(proxy, {
+			const anim = animate(proxy, {
 				s: values,
 				duration: item.duration,
 				delay: item.start,
@@ -385,10 +437,41 @@ export function playMotionTracks(
 				onUpdate: update,
 				onRender: update,
 				onComplete: update,
-			}));
+			});
+			started.push({ cancel: () => anim.cancel(), targetNode: item.node });
 		}
+		return started;
+	};
+	const offset = Math.max(0, options.offset ?? 0);
+	if (offset <= 0) {
+		return items.flatMap(startItem);
 	}
-	return animations;
+	// Defer creation until `offset` elapses: Anime.js v4 replace-composition subtracts `delay` from
+	// start time and would immediately override active entrance tweens on the same property.
+	const entries = items.map((item) => ({
+		item,
+		wasConnected: item.node.isConnected === true,
+		cancelled: false,
+		active: [] as MotionAnimation[],
+	}));
+	let pending = entries.length;
+	const timer = setTimeout(() => {
+		for (const entry of entries) {
+			if (entry.cancelled) continue;
+			if (entry.wasConnected && !entry.item.node.isConnected) continue;
+			entry.active = startItem(entry.item);
+		}
+	}, offset);
+	return entries.map((entry) => ({
+		targetNode: entry.item.node,
+		cancel() {
+			if (entry.cancelled) return;
+			entry.cancelled = true;
+			if (--pending <= 0) clearTimeout(timer);
+			for (const a of entry.active) a.cancel();
+			entry.active = [];
+		},
+	}));
 }
 
 export type MotionPhaseName = "enter" | "ambient" | "exit";
@@ -439,9 +522,7 @@ export function createMotionPreviewTimeline(
 	const enterItems = resolveTrackInstances(resolveNode, phases.enter, { composition, segments: options.segments });
 	const ambientItems = resolveTrackInstances(resolveNode, phases.ambient, { loop: true, composition, segments: options.segments });
 	const exitItems = resolveTrackInstances(resolveNode, phases.exit, { composition, segments: options.segments });
-	const itemsSpan = (items: MotionTrackInstance[]) =>
-		Math.max(0, ...items.map((i) => i.start + i.duration * (typeof i.loop === "number" ? i.loop + 1 : 1)));
-	const enterEnd = Math.max(getMotionPhaseDuration(phases.enter, composition.labels) / speed, itemsSpan(enterItems));
+	const enterEnd = getMotionPhaseSpan(resolveNode, phases.enter, { composition, segments: options.segments });
 	const ambientLongest = Math.max(
 		0,
 		...phases.ambient.map((t) => (resolveTrackStart(t, composition.labels) + t.duration) / speed),
@@ -449,7 +530,7 @@ export function createMotionPreviewTimeline(
 	);
 	const ambientMs = phases.ambient.length ? Math.max(options.ambientMs ?? 4000, ambientLongest) : Math.min(options.ambientMs ?? 1500, 1500);
 	const exitStart = enterEnd + ambientMs;
-	const exitEnd = exitStart + Math.max(getMotionPhaseDuration(phases.exit, composition.labels) / speed, itemsSpan(exitItems));
+	const exitEnd = exitStart + getMotionPhaseSpan(resolveNode, phases.exit, { composition, segments: options.segments });
 	const duration = Math.max(exitEnd, 1);
 	const phaseRanges = { enter: { start: 0, end: enterEnd }, ambient: { start: enterEnd, end: exitStart }, exit: { start: exitStart, end: duration } };
 

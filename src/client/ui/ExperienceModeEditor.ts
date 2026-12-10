@@ -923,14 +923,34 @@ export class ExperienceModeEditor {
 		return screen;
 	}
 
+	private resolveDeathTemplateMotion(current: DeathScreenConfig, modeId: string): MotionComposition | null {
+		const motionName = (current.motion as Partial<MotionComposition> | undefined)?.name?.trim().toLowerCase();
+		const trackedName = this.appliedDeathTemplateByMode.get(modeId)?.trim().toLowerCase();
+		const lookupName = motionName || trackedName;
+		if (!lookupName) return null;
+		const catalogMatch = DEATH_TEMPLATE_CATALOG.find((item) => item.name.trim().toLowerCase() === lookupName);
+		let preset = catalogMatch ? MOTION_DEATH_TEMPLATES[catalogMatch.id] : undefined;
+		if (!preset) {
+			preset = Object.values(MOTION_DEATH_TEMPLATES).find((tpl) => {
+				const n = (tpl as Partial<MotionComposition> | undefined)?.name?.trim().toLowerCase();
+				return Boolean(n && n === lookupName);
+			});
+		}
+		if (!preset) return null;
+		return validateMotionJson(preset, { context: "death" }).composition ?? null;
+	}
+
 	private openDeathQuickEditor(mode: ExperienceModeProfile, returnFocusTo?: HTMLElement | null): void {
 		const resolveLiveMode = (): ExperienceModeProfile =>
 			(this.gameConfig?.experienceModes || []).find((m: ExperienceModeProfile) => m.id === mode.id) ?? mode;
 
+		const liveInitialMode = resolveLiveMode();
+		const templateMotion = this.resolveDeathTemplateMotion(liveInitialMode.deathScreen, liveInitialMode.id);
 		this.activeDeathQuickEditor?.close();
 		this.activeDeathQuickEditor = openMotionQuickEditor({
-			mode: resolveLiveMode(),
-			variables: this.getDeathVariables(mode),
+			mode: liveInitialMode,
+			variables: this.getDeathVariables(liveInitialMode),
+			templateMotion: templateMotion ?? undefined,
 			returnFocusTo,
 			onSaveAndApply: async (updatedDeathScreen) => {
 				const liveMode = resolveLiveMode();

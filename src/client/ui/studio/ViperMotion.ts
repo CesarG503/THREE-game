@@ -15,6 +15,9 @@ import {
 	type MotionTrack,
 	type MotionValidation,
 } from "../../../../server/shared/viperMotionContract.ts";
+import type { MotionSegmentIndex } from "./MotionTextSplit";
+
+export { splitMotionLayers, type MotionSegmentIndex, type MotionSegmentKind } from "./MotionTextSplit";
 
 export {
 	MOTION_RUNTIME_CONTEXTS,
@@ -93,6 +96,35 @@ export function getMotionInitialValues(tracks: MotionTrack[], composition?: Pick
 				if (!(key in values) && list.length) values[key] = list[0]!;
 			}
 			initial.set(id, values);
+		});
+	}
+	return initial;
+}
+
+/** First value of every animated property per DOM node (layers and text segments). */
+export function getMotionInitialNodeValues(
+	resolveNode: (id: string) => HTMLElement | undefined,
+	tracks: MotionTrack[],
+	options: { composition?: Pick<MotionComposition, "layers" | "labels" | "intensity">; segments?: MotionSegmentIndex } = {},
+): Map<HTMLElement, Record<string, number | string>> {
+	const composition = options.composition;
+	const groups = composition ? motionGroups(composition) : undefined;
+	const initial = new Map<HTMLElement, Record<string, number | string>>();
+	const ordered = [...tracks].sort((a, b) => resolveTrackStart(a, composition?.labels) - resolveTrackStart(b, composition?.labels));
+	for (const track of ordered) {
+		if (track.shapes) continue;
+		if (track.segments && !options.segments) continue;
+		const ids = trackLayerIds(track, groups);
+		const targets: Array<HTMLElement | undefined> = track.segments
+			? options.segments!.segments(ids, track.segments)
+			: ids.map(resolveNode);
+		targets.forEach((node, index) => {
+			if (!node) return;
+			const values = initial.get(node) || {};
+			for (const [key, list] of Object.entries(resolveTrackValues(track, index, targets.length, composition?.intensity ?? 1))) {
+				if (!(key in values) && list.length) values[key] = list[0]!;
+			}
+			initial.set(node, values);
 		});
 	}
 	return initial;

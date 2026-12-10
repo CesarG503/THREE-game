@@ -15,7 +15,7 @@ import {
 } from "../types/experienceMode.types";
 import { DeathAnimationService, loadAnime } from "../managers/DeathAnimationService";
 import { createDeathCubeScene, type DeathCubeScene } from "./studio/DeathCubeBackground";
-import { MOTION_FONTS, getMotionPhaseDuration, reducedMotionCss, splitMotionTimeline, validateMotionCss, validateMotionJson, type MotionComposition } from "./studio/ViperMotion";
+import { MOTION_FONTS, getMotionPhaseDuration, reducedMotionCss, splitMotionLayers, splitMotionTimeline, validateMotionCss, validateMotionJson, type MotionComposition, type MotionSegmentIndex } from "./studio/ViperMotion";
 import { applyMotionFinalStates, applyMotionInitialStates, playMotionTracks, playMotionExitSnapshot, cancelMotionExitSnapshots } from "./studio/MotionTimeline";
 import { applyDeathAmbient, applyDeathOverlay } from "./deathScreen/DeathAmbientFx";
 import { createDefaultCubeEnvironment, type DeathCubeRenderHost } from "./deathScreen/DeathCubeEnvironment";
@@ -105,6 +105,8 @@ export class DeathScreen {
 	private hiddenHudElements: Array<{ element: HTMLElement; visibility: string }> = [];
 	private motionStyle: HTMLStyleElement | null = null;
 	private motionAnimations: Array<{ cancel: () => void }> = [];
+	private motionSplit: MotionSegmentIndex | null = null;
+	private motionParamProps: string[] = [];
 	private cubeScene: DeathCubeScene | null = null;
 	private hiddenStudioCanvases: Array<{ element: HTMLElement; visibility: string }> = [];
 	private motionRun = 0;
@@ -555,6 +557,10 @@ export class DeathScreen {
 		this.motionRun++;
 		for (const animation of this.motionAnimations) animation.cancel();
 		this.motionAnimations = [];
+		this.motionSplit?.revert();
+		this.motionSplit = null;
+		for (const prop of this.motionParamProps) this.element?.style?.removeProperty(prop);
+		this.motionParamProps = [];
 		this.cubeScene?.dispose();
 		this.cubeScene = null;
 		this.motionStyle?.remove();
@@ -619,6 +625,14 @@ ${reducedMotionCss()}` : checked.css;
 			}
 		}
 		if (!motion) return;
+		// Simple-level parameters as CSS custom properties, like the loading and transition renderer.
+		for (const [id, param] of Object.entries(motion.params ?? {})) {
+			const value = param.type === "font" ? MOTION_FONTS[String(param.value)] : String(param.value);
+			if (value !== undefined) {
+				this.element.style.setProperty(`--vm-${id}`, value);
+				this.motionParamProps.push(`--vm-${id}`);
+			}
+		}
 		if (reducedMotion) {
 			applyMotionFinalStates(id => this.visualContainer.querySelector<HTMLElement>(`[data-element-id="${id}"]`) ?? undefined, splitMotionTimeline(motion.timeline).enter, { appendTransform: true, composition: motion });
 			this.scheduleActionGuard(150);
@@ -629,10 +643,11 @@ ${reducedMotionCss()}` : checked.css;
 		const resolveNode = (targetId: string) =>
 			Array.from(this.visualContainer.children).find((child) => (child as HTMLElement).dataset.elementId === targetId) as HTMLElement | undefined;
 		const phases = splitMotionTimeline(motion.timeline);
-		applyMotionInitialStates(resolveNode, phases.enter, { appendTransform: true, composition: motion });
+		this.motionSplit = splitMotionLayers(resolveNode, motion);
+		applyMotionInitialStates(resolveNode, phases.enter, { appendTransform: true, composition: motion, segments: this.motionSplit });
 		this.cubeScene?.play(motion.backgroundTimeline || []);
-		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.enter, { composition: motion }));
-		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true, composition: motion }));
+		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.enter, { composition: motion, segments: this.motionSplit }));
+		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true, composition: motion, segments: this.motionSplit }));
 		this.scheduleActionGuard(getMotionPhaseDuration(phases.enter, motion.labels) / (motion.speed ?? 1) + 150);
 	}
 

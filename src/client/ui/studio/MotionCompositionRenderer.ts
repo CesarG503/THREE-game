@@ -9,11 +9,13 @@ import {
 	reducedMotionCss,
 	getMotionPhaseDuration,
 	isMotionStyleKey,
+	splitMotionLayers,
 	splitMotionTimeline,
 	validateMotionCss,
 	validateMotionJson,
 	type MotionComposition,
 	type MotionRuntimeContext,
+	type MotionSegmentIndex,
 } from "./ViperMotion";
 
 export interface MotionProgress {
@@ -51,8 +53,10 @@ export interface MotionRenderer {
 type CancelableAnimation = MotionAnimation;
 
 interface TextBinding {
+	layerId: string;
 	node: HTMLElement;
 	template: string;
+	lastText: string;
 }
 
 /** Same progress bar as the built-in loading screen (DeathHudRuntime.buildProgressBar). */
@@ -218,8 +222,9 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 			}
 		} else if (TEXT_LAYER_TYPES.has(layer.type)) {
 			const template = layer.content ?? "";
-			node.textContent = formatMotionText(template, currentVariables);
-			textBindings.push({ node, template });
+			const text = formatMotionText(template, currentVariables);
+			node.textContent = text;
+			textBindings.push({ layerId: layer.id, node, template, lastText: text });
 		} else if (layer.type === "progress_bar") {
 			// The indeterminate sweep is the built-in loading screen CSS (ScreenExperiencePlayer styles).
 			node.classList.add("viper-screen-progress-bar");
@@ -227,8 +232,9 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 			node.dataset.progressState = "indeterminate";
 			progressBars.push({ node, widget: buildProgressBar(node, "currentColor") });
 		} else if (!isNonDeath && typeof layer.content === "string") {
-			node.textContent = formatMotionText(layer.content, currentVariables);
-			textBindings.push({ node, template: layer.content });
+			const text = formatMotionText(layer.content, currentVariables);
+			node.textContent = text;
+			textBindings.push({ layerId: layer.id, node, template: layer.content, lastText: text });
 		}
 
 		wrapper.appendChild(node);
@@ -241,6 +247,7 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 	const exitAnimations: CancelableAnimation[] = [];
 
 	let started = false;
+	let segmentIndex: MotionSegmentIndex | null = null;
 	let preview: MotionPreviewController | null = null;
 	let exiting = false;
 	let disposed = false;
@@ -250,7 +257,16 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 
 	const refreshTextBindings = (): void => {
 		for (const binding of textBindings) {
-			binding.node.textContent = formatMotionText(binding.template, currentVariables);
+			const nextText = formatMotionText(binding.template, currentVariables);
+			if (nextText === binding.lastText) continue;
+			binding.lastText = nextText;
+			if (segmentIndex) {
+				segmentIndex.revertLayer(binding.layerId);
+				binding.node.textContent = nextText;
+				segmentIndex.resplit(binding.layerId);
+			} else {
+				binding.node.textContent = nextText;
+			}
 		}
 	};
 
@@ -270,26 +286,29 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 			return;
 		}
 
+		segmentIndex = splitMotionLayers(resolveNode, composition);
+
 		if (mode === "preview") {
 			cubeScene?.play(composition.backgroundTimeline || [], false);
 			const scene = cubeScene;
 			preview = createMotionPreviewTimeline(resolveNode, composition, {
 				cssRoot: root,
 				background: scene ? { seek: (time, paused) => scene.seek(time, paused) } : undefined,
+				segments: segmentIndex,
 			});
 			preview.seek(0);
 			return;
 		}
 
 		if (startOptions?.covered) {
-			applyMotionFinalStates(resolveNode, phases.enter, { composition });
+			applyMotionFinalStates(resolveNode, phases.enter, { composition, segments: segmentIndex });
 		} else {
-			applyMotionInitialStates(resolveNode, phases.enter, { composition });
-			enterAnimations.push(...playMotionTracks(resolveNode, phases.enter, { composition }));
+			applyMotionInitialStates(resolveNode, phases.enter, { composition, segments: segmentIndex });
+			enterAnimations.push(...playMotionTracks(resolveNode, phases.enter, { composition, segments: segmentIndex }));
 		}
 
 		cubeScene?.play(composition.backgroundTimeline || []);
-		ambientAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true, composition }));
+		ambientAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true, composition, segments: segmentIndex }));
 	};
 
 	const setVariables = (variables: Record<string, string>): void => {
@@ -359,7 +378,7 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 			return exitPromise;
 		}
 
-		exitAnimations.push(...playMotionTracks(resolveNode, phases.exit, { composition }));
+		exitAnimations.push(...playMotionTracks(resolveNode, phases.exit, { composition, segments: segmentIndex ?? undefined }));
 		// The background preset is not a layer, so it fades with the exit to reveal what is underneath.
 		if (backgroundEl) {
 			backgroundEl.style.transition = `opacity ${exitDuration}ms ease-in-out`;
@@ -398,6 +417,8 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		}
 		preview?.dispose();
 		preview = null;
+		segmentIndex?.revert();
+		segmentIndex = null;
 		cubeScene?.dispose();
 		cubeScene = null;
 		styleEl?.remove();

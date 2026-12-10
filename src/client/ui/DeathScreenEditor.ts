@@ -57,6 +57,7 @@ import {
 	type MotionComposition,
 	type MotionBackgroundProperty,
 	type MotionLayer,
+	type MotionShape,
 	type MotionTrack,
 	type MotionTrackPhase,
 	type MotionEase,
@@ -199,6 +200,7 @@ export class DeathScreenEditor {
 	public expandedTracks: Set<string> = new Set();
 	public selectedKeyframeInfo: { elemId: string; keyframeIdx: number } | null = null;
 	public selectedMotionTrackIndex: number | null = null;
+	private selectedVectorShapeId: string | null = null;
 	private hiddenPreviewHostEl: HTMLElement | null = null;
 	private hiddenPreviewRenderer: MotionRenderer | null = null;
 	private hiddenPreviewTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1041,6 +1043,68 @@ export class DeathScreenEditor {
 		this.selectElement(elem.id);
 		this.hasUnsavedChanges = true;
 		this.onSync();
+		this.updateAll();
+		return elem;
+	}
+
+	public insertVectorLayer(): DeathScreenElement | null {
+		const motion = this.getV2Motion();
+		if (!motion) {
+			this.setStatusMessage("Las capas vectoriales requieren una composición Viper Motion v2.");
+			return null;
+		}
+
+		const usedIds = new Set<string>([
+			...(this.screen.elements || []).map((e) => e.id),
+			...(motion.layers || []).map((l) => l.id),
+		]);
+		let seq = 1;
+		while (usedIds.has(`vector-${seq}`)) seq++;
+		const id = `vector-${seq}`;
+
+		const newLayer: MotionLayer = {
+			id,
+			type: "vector",
+			x: 50,
+			y: 50,
+			width: 24,
+			height: 24,
+			viewBox: [0, 0, 100, 100],
+			shapes: [
+				{ id: "figura-1", kind: "circle", cx: 50, cy: 50, r: 40, fill: "#00d2ff" },
+			],
+		};
+
+		const candidate = structuredClone(motion);
+		candidate.layers.push(structuredClone(newLayer));
+		const checked = validateMotionJson(candidate, { context: "death" });
+		if (!checked.composition) {
+			this.setStatusMessage(checked.errors[0] || "No se pudo añadir la capa vectorial.");
+			return null;
+		}
+
+		this.recordHistory();
+		motion.layers.push(newLayer);
+		if (!Array.isArray(this.screen.elements)) {
+			this.screen.elements = [];
+		}
+		const elem = {
+			id,
+			type: "vector",
+			name: "Figuras",
+			x: 50,
+			y: 50,
+			width: 24,
+			height: 24,
+			style: {},
+		} as DeathScreenElement;
+		this.screen.elements.push(elem);
+
+		this.selectedVectorShapeId = "figura-1";
+		this.selectElement(elem.id);
+		this.hasUnsavedChanges = true;
+		this.onSync();
+		this.scheduleHiddenMotionPreviewRebuild();
 		this.updateAll();
 		return elem;
 	}
@@ -2473,6 +2537,7 @@ export class DeathScreenEditor {
 			{ label: "Título", icon: "type" as StudioIconName, type: "title" as DeathScreenElementType, action: () => this.addElement("title", "Título") },
 			{ label: "Texto", icon: "align-left" as StudioIconName, type: "text" as DeathScreenElementType, action: () => this.addElement("text", "Texto") },
 			{ label: "Forma", icon: "square" as StudioIconName, type: "shape" as DeathScreenElementType, action: () => this.insertShape("rectangle") },
+			{ label: "Vector", icon: "layers" as StudioIconName, type: "vector" as DeathScreenElementType, action: () => this.insertVectorLayer() },
 			{ label: "Botón", icon: "check" as StudioIconName, type: "action_button" as DeathScreenElementType, action: () => this.addElement("action_button", "Reaparecer") },
 		].forEach((item) => {
 			const button = this.createSimpleActionButton(item.label, item.icon, item.action);
@@ -3170,6 +3235,7 @@ export class DeathScreenEditor {
 			{ n: "Forma Hexágono", icon: "shield", type: "shape", act: () => this.insertShape("hexagon") },
 			{ n: "Botón Acción", icon: "check", type: "action_button", act: () => this.addElement("action_button", "Botón Reaparecer") },
 			{ n: "Línea Divisora", icon: "sliders", type: "shape", act: () => this.insertShape("line") },
+			{ n: "Vector", icon: "layers", type: "vector", act: () => this.insertVectorLayer() },
 			{ n: "Catálogo Completo", icon: "component", act: () => this.renderElementsCatalog() },
 		];
 
@@ -5722,10 +5788,7 @@ export class DeathScreenEditor {
 			sizeGrid.appendChild(this.createNumericInput("Alto (%)", element.height, 4, 40, (height) => update(() => { element.height = height; })));
 			body.appendChild(sizeGrid);
 		} else if (element.type === "vector") {
-			const note = document.createElement("p");
-			note.textContent = "Capa de gráfico vectorial. Las figuras se editan en JSON (Studio → código).";
-			note.style.cssText = `margin:0;font-size:11px;line-height:1.45;color:${StudioTokens.colors.textSecondary};`;
-			body.appendChild(note);
+			this.renderVectorInspector(element, body);
 		} else {
 			body.appendChild(this.createTextInput("Contenido", element.content || element.text || "", "Contenido", (content) => update(() => { element.content = content; })));
 			body.appendChild(this.createColorPickerInput("Color", element.style?.color || "#ffffff", (color) => update(() => { element.style = { ...element.style, color }; })));
@@ -6837,12 +6900,7 @@ export class DeathScreenEditor {
 
 		// --- CASO C2: GRÁFICO VECTORIAL ---
 		else if (elem.type === "vector") {
-			const box = this.createSectionBox("Gráfico vectorial");
-			const note = document.createElement("p");
-			note.textContent = "Las figuras de esta capa se editan en JSON (Studio → código).";
-			note.style.cssText = `margin:0;font-size:11px;line-height:1.45;color:${StudioTokens.colors.textSecondary};`;
-			box.appendChild(note);
-			scroll.appendChild(box);
+			this.renderVectorInspector(elem, scroll);
 			this.renderTransformSection(elem, scroll);
 			this.renderConditionsSection(elem, scroll);
 		}
@@ -7064,6 +7122,642 @@ export class DeathScreenEditor {
 		});
 		condFold.content.appendChild(reqWrap);
 		scroll.appendChild(condFold.box);
+	}
+
+	private renderVectorInspector(elem: DeathScreenElement, container: HTMLElement): void {
+		const motion = this.getV2Motion();
+		const layer = motion?.layers?.find((l) => l.id === elem.id && l.type === "vector");
+		if (!motion || !layer) {
+			const box = this.createSectionBox("Figuras");
+			const note = document.createElement("p");
+			note.textContent = "Esta capa vectorial requiere una composición Viper Motion v2.";
+			note.style.cssText = `margin:0;font-size:11px;line-height:1.45;color:${StudioTokens.colors.textSecondary};`;
+			box.appendChild(note);
+			container.appendChild(box);
+			return;
+		}
+
+		type VectorGradient = {
+			id: string;
+			kind: "linear" | "radial";
+			angle?: number;
+			cx?: number;
+			cy?: number;
+			r?: number;
+			stops: [string, number][];
+		};
+
+		const shapesBox = this.createSectionBox("Figuras");
+		const errBox = document.createElement("div");
+		errBox.setAttribute("role", "alert");
+		errBox.style.cssText = `display:none;color:${StudioTokens.colors.danger};font-size:10px;line-height:1.35;padding:5px 7px;background:${StudioTokens.colors.dangerBg};border-radius:${StudioTokens.radii.sm};`;
+		shapesBox.appendChild(errBox);
+
+		const showErr = (msg: string) => {
+			errBox.textContent = msg;
+			errBox.style.display = "block";
+		};
+
+		const commitVector = (mutate: (targetLayer: MotionLayer, comp: MotionComposition) => void): boolean => {
+			const ok = this.applyMotionEdit((comp) => {
+				const targetLayer = comp.layers.find((l) => l.id === elem.id && l.type === "vector");
+				if (!targetLayer) return;
+				mutate(targetLayer, comp);
+			}, errBox, { rerenderInspector: true });
+			if (ok) {
+				this.updateCanvas();
+			}
+			return ok;
+		};
+
+		const inputStyle = `
+			width: 100%;
+			box-sizing: border-box;
+			background: ${StudioTokens.colors.surface1};
+			color: ${StudioTokens.colors.textPrimary};
+			border: 1px solid ${StudioTokens.colors.borderNormal};
+			padding: 4px 6px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: 11px;
+			outline: none;
+		`;
+
+		const createSmallBtn = (label: string, onClick: () => void, active = false): HTMLButtonElement => {
+			const b = document.createElement("button");
+			b.type = "button";
+			b.textContent = label;
+			b.style.cssText = `
+				background: ${active ? StudioTokens.colors.surfaceActive : StudioTokens.colors.surface1};
+				border: 1px solid ${active ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderSubtle};
+				border-radius: ${StudioTokens.radii.sm};
+				padding: 5px 7px;
+				font-size: 11px;
+				color: ${StudioTokens.colors.textPrimary};
+				cursor: pointer;
+				text-align: left;
+			`;
+			b.onclick = onClick;
+			return b;
+		};
+
+		const createVectorColorRow = (label: string, value: string, onCommit: (color: string) => boolean): HTMLElement => {
+			const wrap = document.createElement("div");
+			wrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+			const lbl = document.createElement("span");
+			lbl.textContent = label;
+			lbl.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textSecondary};`;
+			const row = document.createElement("div");
+			row.style.cssText = "display: flex; align-items: center; gap: 6px;";
+
+			const picker = document.createElement("input");
+			picker.type = "color";
+			picker.value = /^#[0-9a-fA-F]{6}$/.test(value) ? value : "#00d2ff";
+			picker.setAttribute("aria-label", label);
+			picker.style.cssText = "width: 28px; height: 26px; border: none; padding: 0; background: transparent; cursor: pointer; border-radius: 4px;";
+
+			const textInput = document.createElement("input");
+			textInput.type = "text";
+			textInput.value = value;
+			textInput.setAttribute("aria-label", `${label} (valor)`);
+			textInput.style.cssText = `${inputStyle} flex: 1; font-family: ${StudioTokens.typography.fontMono};`;
+
+			picker.oninput = () => { textInput.value = picker.value; };
+			picker.onchange = () => {
+				if (!onCommit(picker.value)) {
+					picker.value = /^#[0-9a-fA-F]{6}$/.test(value) ? value : "#00d2ff";
+					textInput.value = value;
+				}
+			};
+			textInput.onchange = () => {
+				const next = textInput.value.trim();
+				if (!onCommit(next)) {
+					textInput.value = value;
+				}
+			};
+			row.append(picker, textInput);
+			wrap.append(lbl, row);
+			return wrap;
+		};
+
+		const createVectorSliderRow = (
+			label: string,
+			value: number,
+			min: number,
+			max: number,
+			step: number,
+			unit: string,
+			onCommit: (next: number) => boolean,
+		): HTMLElement => {
+			const wrap = document.createElement("div");
+			wrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+			const top = document.createElement("div");
+			top.style.cssText = "display: flex; justify-content: space-between; align-items: center;";
+			const lbl = document.createElement("span");
+			lbl.textContent = label;
+			lbl.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textSecondary};`;
+			const valSpan = document.createElement("span");
+			valSpan.textContent = `${value}${unit}`;
+			valSpan.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textMuted}; font-family: ${StudioTokens.typography.fontMono};`;
+			top.append(lbl, valSpan);
+
+			const slider = document.createElement("input");
+			slider.type = "range";
+			slider.min = String(min);
+			slider.max = String(max);
+			slider.step = String(step);
+			slider.value = String(value);
+			slider.setAttribute("aria-label", label);
+			slider.style.cssText = "width: 100%;";
+			slider.oninput = () => { valSpan.textContent = `${slider.value}${unit}`; };
+			slider.onchange = () => {
+				const parsed = Number(slider.value);
+				if (!onCommit(parsed)) {
+					slider.value = String(value);
+					valSpan.textContent = `${value}${unit}`;
+				}
+			};
+			wrap.append(top, slider);
+			return wrap;
+		};
+
+		const kindLabels: Record<MotionShape["kind"], string> = {
+			rect: "Rectángulo",
+			circle: "Círculo",
+			ellipse: "Elipse",
+			line: "Línea",
+			polyline: "Polilínea",
+			polygon: "Polígono",
+			path: "Trazado",
+		};
+
+		const shapes: MotionShape[] = Array.isArray(layer.shapes) ? layer.shapes : [];
+		const gradients: VectorGradient[] = Array.isArray(layer.gradients) ? (layer.gradients as VectorGradient[]) : [];
+
+		if (!this.selectedVectorShapeId || !shapes.some((s) => s.id === this.selectedVectorShapeId)) {
+			this.selectedVectorShapeId = shapes[0]?.id ?? null;
+		}
+		const selectedShape = shapes.find((s) => s.id === this.selectedVectorShapeId) ?? null;
+
+		const nextUniqueId = (prefix: string, existing: string[]): string => {
+			const used = new Set(existing);
+			let n = 1;
+			while (used.has(`${prefix}-${n}`)) n++;
+			return `${prefix}-${n}`;
+		};
+
+		// 1. Lista de figuras
+		const listWrap = document.createElement("div");
+		listWrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+		shapes.forEach((shape) => {
+			const isSelected = shape.id === this.selectedVectorShapeId;
+			const btn = createSmallBtn(`${shape.id} · ${kindLabels[shape.kind] || shape.kind}`, () => {
+				this.selectedVectorShapeId = shape.id;
+				this.updatePropertiesPanel();
+			}, isSelected);
+			btn.setAttribute("aria-pressed", String(isSelected));
+			listWrap.appendChild(btn);
+		});
+		shapesBox.appendChild(listWrap);
+
+		// 2. + Figura
+		const addLabel = document.createElement("span");
+		addLabel.textContent = "+ Figura";
+		addLabel.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textSecondary}; font-weight: 600;`;
+		shapesBox.appendChild(addLabel);
+
+		const makeStarPoints = (): [number, number][] => {
+			const pts: [number, number][] = [];
+			for (let i = 0; i < 10; i++) {
+				const angle = (-Math.PI / 2) + (i * Math.PI) / 5;
+				const radius = i % 2 === 0 ? 42 : 18;
+				pts.push([
+					Math.round((50 + Math.cos(angle) * radius) * 10) / 10,
+					Math.round((50 + Math.sin(angle) * radius) * 10) / 10,
+				]);
+			}
+			return pts;
+		};
+
+		const addPresets: Array<{ label: string; build: (id: string) => MotionShape }> = [
+			{ label: "Rectángulo", build: (id) => ({ id, kind: "rect", x: 15, y: 20, width: 70, height: 60, rx: 6, ry: 6, fill: "#00d2ff" }) },
+			{ label: "Círculo", build: (id) => ({ id, kind: "circle", cx: 50, cy: 50, r: 40, fill: "#00d2ff" }) },
+			{ label: "Elipse", build: (id) => ({ id, kind: "ellipse", cx: 50, cy: 50, rx: 42, ry: 26, fill: "#00d2ff" }) },
+			{ label: "Línea", build: (id) => ({ id, kind: "line", x1: 10, y1: 50, x2: 90, y2: 50, stroke: "#00d2ff", strokeWidth: 4, strokeLinecap: "round" }) },
+			{ label: "Estrella", build: (id) => ({ id, kind: "polygon", points: makeStarPoints(), fill: "#ffd166" }) },
+			{ label: "Onda", build: (id) => ({ id, kind: "path", d: "M 5 50 Q 27 20 50 50 T 95 50", fill: "none", stroke: "#00d2ff", strokeWidth: 4, strokeLinecap: "round" }) },
+		];
+
+		const presetGrid = document.createElement("div");
+		presetGrid.style.cssText = "display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;";
+		addPresets.forEach((preset) => {
+			const b = createSmallBtn(preset.label, () => {
+				if (shapes.length >= MOTION_LIMITS.shapesPerLayer) {
+					showErr(`Máximo ${MOTION_LIMITS.shapesPerLayer} figuras por capa.`);
+					return;
+				}
+				const newId = nextUniqueId("figura", shapes.map((s) => s.id));
+				const prevSelected = this.selectedVectorShapeId;
+				this.selectedVectorShapeId = newId;
+				const ok = commitVector((tl) => {
+					if (!Array.isArray(tl.shapes)) tl.shapes = [];
+					tl.shapes.push(preset.build(newId));
+				});
+				if (!ok) {
+					this.selectedVectorShapeId = prevSelected;
+				}
+			});
+			b.style.textAlign = "center";
+			presetGrid.appendChild(b);
+		});
+		shapesBox.appendChild(presetGrid);
+
+		// 3. Duplicar y Eliminar figura
+		const actionRow = document.createElement("div");
+		actionRow.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 6px;";
+		const dupBtn = createSmallBtn("Duplicar", () => {
+			if (!selectedShape) return;
+			if (shapes.length >= MOTION_LIMITS.shapesPerLayer) {
+				showErr(`Máximo ${MOTION_LIMITS.shapesPerLayer} figuras por capa.`);
+				return;
+			}
+			const newId = nextUniqueId("figura", shapes.map((s) => s.id));
+			const prevSelected = this.selectedVectorShapeId;
+			this.selectedVectorShapeId = newId;
+			const ok = commitVector((tl) => {
+				const src = tl.shapes?.find((s) => s.id === selectedShape.id);
+				if (!src || !tl.shapes) return;
+				const clone = structuredClone(src);
+				clone.id = newId;
+				tl.shapes.push(clone);
+			});
+			if (!ok) {
+				this.selectedVectorShapeId = prevSelected;
+			}
+		});
+		dupBtn.style.textAlign = "center";
+
+		const delBtn = createSmallBtn("Eliminar", () => {
+			if (!selectedShape) return;
+			if (shapes.length <= 1) {
+				showErr("No se puede eliminar la última figura: la capa necesita al menos una.");
+				return;
+			}
+			const idx = shapes.findIndex((s) => s.id === selectedShape.id);
+			const nextSelected = shapes[idx > 0 ? idx - 1 : 1]?.id ?? null;
+			const prevSelected = this.selectedVectorShapeId;
+			this.selectedVectorShapeId = nextSelected;
+			const ok = commitVector((tl) => {
+				if (!Array.isArray(tl.shapes)) return;
+				const removeIdx = tl.shapes.findIndex((s) => s.id === selectedShape.id);
+				if (removeIdx >= 0) tl.shapes.splice(removeIdx, 1);
+			});
+			if (!ok) {
+				this.selectedVectorShapeId = prevSelected;
+			}
+		});
+		delBtn.style.textAlign = "center";
+		delBtn.style.color = StudioTokens.colors.danger;
+		actionRow.append(dupBtn, delBtn);
+		shapesBox.appendChild(actionRow);
+
+		// 4. Propiedades de la figura seleccionada
+		if (selectedShape) {
+			const propCard = document.createElement("div");
+			propCard.style.cssText = `background:${StudioTokens.colors.surface1};border:1px solid ${StudioTokens.colors.borderSubtle};border-radius:${StudioTokens.radii.sm};padding:8px;display:flex;flex-direction:column;gap:8px;`;
+
+			const propHead = document.createElement("span");
+			propHead.textContent = `Propiedades · ${selectedShape.id}`;
+			propHead.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; font-weight: 700; color: ${StudioTokens.colors.textPrimary};`;
+			propCard.appendChild(propHead);
+
+			const mutateSelectedShape = (fn: (shape: MotionShape) => void): boolean => commitVector((tl) => {
+				const target = tl.shapes?.find((s) => s.id === selectedShape.id);
+				if (target) fn(target);
+			});
+
+			const numericKeysByKind: Record<MotionShape["kind"], Array<{ key: string; label: string; min?: number; optional?: boolean }>> = {
+				rect: [
+					{ key: "x", label: "x" },
+					{ key: "y", label: "y" },
+					{ key: "width", label: "Ancho", min: 0 },
+					{ key: "height", label: "Alto", min: 0 },
+					{ key: "rx", label: "Radio X", min: 0, optional: true },
+					{ key: "ry", label: "Radio Y", min: 0, optional: true },
+				],
+				circle: [
+					{ key: "cx", label: "cx" },
+					{ key: "cy", label: "cy" },
+					{ key: "r", label: "Radio (r)", min: 0 },
+				],
+				ellipse: [
+					{ key: "cx", label: "cx" },
+					{ key: "cy", label: "cy" },
+					{ key: "rx", label: "Radio X", min: 0 },
+					{ key: "ry", label: "Radio Y", min: 0 },
+				],
+				line: [
+					{ key: "x1", label: "x1" },
+					{ key: "y1", label: "y1" },
+					{ key: "x2", label: "x2" },
+					{ key: "y2", label: "y2" },
+				],
+				polyline: [],
+				polygon: [],
+				path: [],
+			};
+
+			const numSpecs = numericKeysByKind[selectedShape.kind] || [];
+			if (numSpecs.length > 0) {
+				const geoGrid = document.createElement("div");
+				geoGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 6px;";
+				for (const spec of numSpecs) {
+					const field = document.createElement("div");
+					field.style.cssText = "display: flex; flex-direction: column; gap: 3px;";
+					const lbl = document.createElement("span");
+					lbl.textContent = spec.label;
+					lbl.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textSecondary};`;
+					const inp = document.createElement("input");
+					inp.type = "number";
+					inp.step = "any";
+					if (spec.min !== undefined) inp.min = String(spec.min);
+					inp.setAttribute("aria-label", spec.label);
+					const prevVal = selectedShape[spec.key];
+					inp.value = typeof prevVal === "number" ? String(prevVal) : "";
+					inp.style.cssText = inputStyle;
+					inp.onchange = () => {
+						const raw = inp.value.trim();
+						if (spec.optional && raw === "") {
+							const ok = mutateSelectedShape((s) => { delete s[spec.key]; });
+							if (!ok) inp.value = typeof prevVal === "number" ? String(prevVal) : "";
+							return;
+						}
+						const parsed = Number(raw);
+						if (!Number.isFinite(parsed)) {
+							showErr(`${spec.label}: escribe un número válido.`);
+							inp.value = typeof prevVal === "number" ? String(prevVal) : "";
+							return;
+						}
+						const ok = mutateSelectedShape((s) => { s[spec.key] = parsed; });
+						if (!ok) {
+							inp.value = typeof prevVal === "number" ? String(prevVal) : "";
+						}
+					};
+					field.append(lbl, inp);
+					geoGrid.appendChild(field);
+				}
+				propCard.appendChild(geoGrid);
+			}
+
+			if (selectedShape.kind === "polygon" || selectedShape.kind === "polyline") {
+				const rawPts = Array.isArray(selectedShape.points) ? (selectedShape.points as [number, number][]) : [];
+				const formattedPts = rawPts.map((p) => `${p[0]},${p[1]}`).join(" ");
+				const ptsWrap = document.createElement("div");
+				ptsWrap.style.cssText = "display: flex; flex-direction: column; gap: 3px;";
+				const ptsLbl = document.createElement("span");
+				ptsLbl.textContent = "Puntos (x,y)";
+				ptsLbl.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textSecondary};`;
+				const ptsInp = document.createElement("input");
+				ptsInp.type = "text";
+				ptsInp.value = formattedPts;
+				ptsInp.placeholder = "50,8 90,90 10,90";
+				ptsInp.setAttribute("aria-label", "Puntos");
+				ptsInp.style.cssText = `${inputStyle} font-family: ${StudioTokens.typography.fontMono};`;
+				ptsInp.onchange = () => {
+					const tokens = ptsInp.value.trim().split(/[\s,;]+/).filter(Boolean);
+					if (tokens.length < 4 || tokens.length % 2 !== 0) {
+						showErr("Puntos inválidos: usa al menos 2 pares x,y separados por espacios.");
+						ptsInp.value = formattedPts;
+						return;
+					}
+					const parsed: [number, number][] = [];
+					for (let i = 0; i < tokens.length; i += 2) {
+						const x = Number(tokens[i]);
+						const y = Number(tokens[i + 1]);
+						if (!Number.isFinite(x) || !Number.isFinite(y)) {
+							showErr("Puntos inválidos: todas las coordenadas deben ser números.");
+							ptsInp.value = formattedPts;
+							return;
+						}
+						parsed.push([x, y]);
+					}
+					const ok = mutateSelectedShape((s) => { s.points = parsed; });
+					if (!ok) {
+						ptsInp.value = formattedPts;
+					}
+				};
+				ptsWrap.append(ptsLbl, ptsInp);
+				propCard.appendChild(ptsWrap);
+			}
+
+			if (selectedShape.kind === "path") {
+				const prevD = typeof selectedShape.d === "string" ? selectedShape.d : "";
+				const dWrap = document.createElement("div");
+				dWrap.style.cssText = "display: flex; flex-direction: column; gap: 3px;";
+				const dLbl = document.createElement("span");
+				dLbl.textContent = "Trazado (d)";
+				dLbl.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textSecondary};`;
+				const dInp = document.createElement("input");
+				dInp.type = "text";
+				dInp.value = prevD;
+				dInp.placeholder = "M 5 50 Q 27 20 50 50 T 95 50";
+				dInp.setAttribute("aria-label", "Trazado (d)");
+				dInp.style.cssText = `${inputStyle} font-family: ${StudioTokens.typography.fontMono};`;
+				dInp.onchange = () => {
+					const nextD = dInp.value.trim();
+					const ok = mutateSelectedShape((s) => { s.d = nextD; });
+					if (!ok) {
+						dInp.value = prevD;
+					}
+				};
+				dWrap.append(dLbl, dInp);
+				propCard.appendChild(dWrap);
+			}
+
+			// Relleno (color, Sin relleno o degradado de la capa)
+			const currentFill = typeof selectedShape.fill === "string" ? selectedShape.fill : "";
+			const fillMode = currentFill === "none"
+				? "none"
+				: (currentFill.startsWith("url(#") ? currentFill : "color");
+			const fillOptions: Array<{ value: string; label: string }> = [
+				{ value: "color", label: "Color" },
+				{ value: "none", label: "Sin relleno" },
+				...gradients.map((g) => ({ value: `url(#${g.id})`, label: `Degradado: ${g.id}` })),
+			];
+			propCard.appendChild(this.createSelectInput("Relleno", fillMode, fillOptions, (mode) => {
+				mutateSelectedShape((s) => {
+					if (mode === "none") {
+						s.fill = "none";
+					} else if (mode === "color") {
+						s.fill = currentFill && currentFill !== "none" && !currentFill.startsWith("url(#") ? currentFill : "#00d2ff";
+					} else {
+						s.fill = mode;
+					}
+				});
+			}));
+			if (fillMode === "color") {
+				const fillColor = currentFill && currentFill !== "none" && !currentFill.startsWith("url(#") ? currentFill : "#00d2ff";
+				propCard.appendChild(createVectorColorRow("Color de relleno", fillColor, (c) => mutateSelectedShape((s) => { s.fill = c; })));
+			}
+
+			// Contorno (ninguno, color o degradado)
+			const currentStroke = typeof selectedShape.stroke === "string" ? selectedShape.stroke : "";
+			const strokeMode = !currentStroke || currentStroke === "none"
+				? "none"
+				: (currentStroke.startsWith("url(#") ? currentStroke : "color");
+			const strokeOptions: Array<{ value: string; label: string }> = [
+				{ value: "none", label: "Ninguno" },
+				{ value: "color", label: "Color" },
+				...gradients.map((g) => ({ value: `url(#${g.id})`, label: `Degradado: ${g.id}` })),
+			];
+			propCard.appendChild(this.createSelectInput("Contorno", strokeMode, strokeOptions, (mode) => {
+				mutateSelectedShape((s) => {
+					if (mode === "none") {
+						delete s.stroke;
+					} else if (mode === "color") {
+						s.stroke = currentStroke && currentStroke !== "none" && !currentStroke.startsWith("url(#") ? currentStroke : "#ffffff";
+						if (s.strokeWidth === undefined || s.strokeWidth === 0) s.strokeWidth = 2;
+					} else {
+						s.stroke = mode;
+						if (s.strokeWidth === undefined || s.strokeWidth === 0) s.strokeWidth = 2;
+					}
+				});
+			}));
+			if (strokeMode === "color") {
+				propCard.appendChild(createVectorColorRow("Color de contorno", currentStroke, (c) => mutateSelectedShape((s) => { s.stroke = c; })));
+			}
+
+			// Grosor (0-50)
+			const currentStrokeWidth = typeof selectedShape.strokeWidth === "number" ? selectedShape.strokeWidth : 0;
+			propCard.appendChild(createVectorSliderRow("Grosor", currentStrokeWidth, 0, 50, 0.5, "px", (v) =>
+				mutateSelectedShape((s) => { s.strokeWidth = v; }),
+			));
+
+			// Opacidad (0-1)
+			const currentOpacity = typeof selectedShape.opacity === "number" ? selectedShape.opacity : 1;
+			propCard.appendChild(createVectorSliderRow("Opacidad", currentOpacity, 0, 1, 0.05, "", (v) =>
+				mutateSelectedShape((s) => { s.opacity = v; }),
+			));
+
+			// Discontinuo ("8 4")
+			const prevDash = Array.isArray(selectedShape.dash) ? (selectedShape.dash as number[]).join(" ") : "";
+			const dashWrap = document.createElement("div");
+			dashWrap.style.cssText = "display: flex; flex-direction: column; gap: 3px;";
+			const dashLbl = document.createElement("span");
+			dashLbl.textContent = "Discontinuo";
+			dashLbl.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textSecondary};`;
+			const dashInp = document.createElement("input");
+			dashInp.type = "text";
+			dashInp.value = prevDash;
+			dashInp.placeholder = "8 4";
+			dashInp.setAttribute("aria-label", "Discontinuo");
+			dashInp.style.cssText = `${inputStyle} font-family: ${StudioTokens.typography.fontMono};`;
+			dashInp.onchange = () => {
+				const raw = dashInp.value.trim();
+				if (!raw) {
+					const ok = mutateSelectedShape((s) => { delete s.dash; });
+					if (!ok) dashInp.value = prevDash;
+					return;
+				}
+				const nums = raw.split(/[\s,]+/).filter(Boolean).map(Number);
+				if (nums.some((n) => !Number.isFinite(n) || n < 0)) {
+					showErr("Discontinuo: usa números positivos separados por espacio (ej. 8 4).");
+					dashInp.value = prevDash;
+					return;
+				}
+				const ok = mutateSelectedShape((s) => { s.dash = nums; });
+				if (!ok) dashInp.value = prevDash;
+			};
+			dashWrap.append(dashLbl, dashInp);
+			propCard.appendChild(dashWrap);
+
+			shapesBox.appendChild(propCard);
+		}
+
+		container.appendChild(shapesBox);
+
+		// 5. Sección «Degradados»
+		const gradBox = this.createSectionBox("Degradados");
+		const addGradBtn = createSmallBtn("+ Degradado", () => {
+			if (gradients.length >= MOTION_LIMITS.gradientsPerLayer) {
+				showErr(`Máximo ${MOTION_LIMITS.gradientsPerLayer} degradados por capa.`);
+				return;
+			}
+			const gid = nextUniqueId("degradado", gradients.map((g) => g.id));
+			commitVector((tl) => {
+				if (!Array.isArray(tl.gradients)) tl.gradients = [];
+				tl.gradients.push({
+					id: gid,
+					kind: "linear",
+					angle: 45,
+					stops: [["#00d2ff", 0], ["#ff3b47", 1]],
+				});
+			});
+		});
+		addGradBtn.style.textAlign = "center";
+		gradBox.appendChild(addGradBtn);
+
+		gradients.forEach((grad, gIdx) => {
+			const gCard = document.createElement("div");
+			gCard.style.cssText = `background:${StudioTokens.colors.surface1};border:1px solid ${StudioTokens.colors.borderSubtle};border-radius:${StudioTokens.radii.sm};padding:7px;display:flex;flex-direction:column;gap:6px;`;
+
+			const gHead = document.createElement("div");
+			gHead.style.cssText = "display: flex; align-items: center; justify-content: space-between; gap: 6px;";
+			const gTitle = document.createElement("span");
+			gTitle.textContent = grad.id;
+			gTitle.style.cssText = `font-size: 11px; font-weight: 600; color: ${StudioTokens.colors.textPrimary};`;
+			const gDel = createSmallBtn("Eliminar", () => {
+				const refUrl = `url(#${grad.id})`;
+				commitVector((tl) => {
+					if (Array.isArray(tl.gradients)) {
+						tl.gradients = tl.gradients.filter((item: VectorGradient) => item.id !== grad.id);
+						if (tl.gradients.length === 0) delete tl.gradients;
+					}
+					if (Array.isArray(tl.shapes)) {
+						for (const s of tl.shapes) {
+							if (s.fill === refUrl) s.fill = "#00d2ff";
+							if (s.stroke === refUrl) delete s.stroke;
+						}
+					}
+				});
+			});
+			gDel.style.color = StudioTokens.colors.danger;
+			gDel.style.padding = "2px 6px";
+			gHead.append(gTitle, gDel);
+			gCard.appendChild(gHead);
+
+			if (grad.kind === "linear") {
+				const currentAngle = typeof grad.angle === "number" ? grad.angle : 0;
+				gCard.appendChild(createVectorSliderRow("Ángulo", currentAngle, 0, 360, 1, "°", (angle) =>
+					commitVector((tl) => {
+						const target = tl.gradients?.[gIdx] as VectorGradient | undefined;
+						if (target) target.angle = angle;
+					}),
+				));
+			}
+
+			const stop0 = Array.isArray(grad.stops) && grad.stops[0] ? grad.stops[0][0] : "#00d2ff";
+			const stop1 = Array.isArray(grad.stops) && grad.stops[1] ? grad.stops[1][0] : "#ff3b47";
+			gCard.appendChild(createVectorColorRow("Color 1", stop0, (color) =>
+				commitVector((tl) => {
+					const target = tl.gradients?.[gIdx] as VectorGradient | undefined;
+					if (target && Array.isArray(target.stops) && target.stops[0]) {
+						target.stops[0][0] = color;
+					}
+				}),
+			));
+			gCard.appendChild(createVectorColorRow("Color 2", stop1, (color) =>
+				commitVector((tl) => {
+					const target = tl.gradients?.[gIdx] as VectorGradient | undefined;
+					if (target && Array.isArray(target.stops) && target.stops[1]) {
+						target.stops[1][0] = color;
+					}
+				}),
+			));
+
+			gradBox.appendChild(gCard);
+		});
+
+		container.appendChild(gradBox);
 	}
 
 	private createSectionBox(title: string): HTMLElement {
@@ -8750,6 +9444,7 @@ export class DeathScreenEditor {
 		if (!layer) return;
 
 		const isTextLayer = DeathScreenEditor.INSPECTOR_TEXT_LAYER_TYPES.has(layer.type);
+		const isVectorLayer = layer.type === "vector";
 		const menu = document.createElement("div");
 		menu.className = "studio-add-animation-menu";
 		menu.setAttribute("role", "menu");
@@ -8819,19 +9514,45 @@ export class DeathScreenEditor {
 		// Group 1: Effects
 		addSectionTitle("Efectos");
 		for (const [id, spec] of Object.entries(MOTION_EFFECTS)) {
-			const compatible = spec.on.includes("layer") || (isTextLayer && spec.on.includes("segment"));
+			const compatible = spec.on.includes("layer")
+				|| (isTextLayer && spec.on.includes("segment"))
+				|| (isVectorLayer && spec.on.includes("shape"));
 			if (!compatible) continue;
 			addMenuItem(spec.label, () => {
 				const segmentOnly = !spec.on.includes("layer") && spec.on.includes("segment");
+				const shapeOnly = !spec.on.includes("layer") && spec.on.includes("shape");
+				const isMorph = id === "morph" || (shapeOnly && Object.prototype.hasOwnProperty.call(spec.options || {}, "to"));
+
+				let morphSourceId: string | null = null;
+				let morphTargetId: string | null = null;
+				if (isMorph) {
+					const morphableKinds = new Set(["path", "polygon", "polyline"]);
+					const morphableShapes = (layer.shapes || []).filter((s) => morphableKinds.has(s.kind));
+					if (morphableShapes.length < 2) {
+						errBox.textContent = "Transformar necesita dos figuras de tipo trazado, polígono o estrella";
+						errBox.style.display = "block";
+						return;
+					}
+					const preferredSource = morphableShapes.find((s) => s.id === this.selectedVectorShapeId) ?? morphableShapes[0]!;
+					const targetShape = morphableShapes.find((s) => s.id !== preferredSource.id)!;
+					morphSourceId = preferredSource.id;
+					morphTargetId = targetShape.id;
+				}
+
 				commitNewTrack((comp) => {
+					const options: Record<string, unknown> = {};
+					if (isMorph && morphTargetId) {
+						options.to = morphTargetId;
+					}
 					const track = {
 						target: layerId,
 						phase: spec.phases[0],
 						at: 0,
 						duration: 600,
 						effect: id,
-						options: {},
+						options,
 						...(segmentOnly ? { segments: "chars" as const } : {}),
+						...(shapeOnly ? { shapes: isMorph && morphSourceId ? [morphSourceId] : "*" as const } : {}),
 					} as unknown as MotionTrack;
 					if (segmentOnly) {
 						this.ensureLayerSplitForSegments(comp, [layerId], "chars");
@@ -9636,6 +10357,61 @@ export class DeathScreenEditor {
 				}, segErr, { rerenderInspector: true });
 			};
 			section.appendChild(makeField("Partir el texto", segSel, segErr));
+		}
+
+		// 7b. Figuras (si la pista tiene shapes)
+		if (track.shapes !== undefined) {
+			const shapeErr = makeErr();
+			const shapeSel = document.createElement("select");
+			shapeSel.setAttribute("aria-label", "Figuras");
+			shapeSel.style.cssText = inputStyle;
+
+			const vectorShapes = targetLayers.flatMap((l) => (l.type === "vector" && Array.isArray(l.shapes) ? l.shapes : []));
+			const currentShapeVal = track.shapes === "*"
+				? "*"
+				: (Array.isArray(track.shapes) && track.shapes.length === 1 ? track.shapes[0]! : "__multi__");
+
+			const allOpt = document.createElement("option");
+			allOpt.value = "*";
+			allOpt.textContent = "Todas";
+			if (currentShapeVal === "*") allOpt.selected = true;
+			shapeSel.appendChild(allOpt);
+
+			if (currentShapeVal === "__multi__") {
+				const multiOpt = document.createElement("option");
+				multiOpt.value = "__multi__";
+				multiOpt.textContent = Array.isArray(track.shapes) ? track.shapes.join(", ") : "Varias";
+				multiOpt.selected = true;
+				shapeSel.appendChild(multiOpt);
+			}
+
+			const seenIds = new Set<string>();
+			for (const s of vectorShapes) {
+				if (seenIds.has(s.id)) continue;
+				seenIds.add(s.id);
+				const opt = document.createElement("option");
+				opt.value = s.id;
+				opt.textContent = s.id;
+				if (currentShapeVal === s.id) opt.selected = true;
+				shapeSel.appendChild(opt);
+			}
+			if (currentShapeVal !== "*" && currentShapeVal !== "__multi__" && !seenIds.has(currentShapeVal)) {
+				const opt = document.createElement("option");
+				opt.value = currentShapeVal;
+				opt.textContent = currentShapeVal;
+				opt.selected = true;
+				shapeSel.appendChild(opt);
+			}
+
+			shapeSel.onchange = () => {
+				const picked = shapeSel.value;
+				if (picked === "__multi__") return;
+				this.applyMotionEdit((c) => {
+					const t = c.timeline[trackIndex]!;
+					t.shapes = picked === "*" ? "*" : [picked];
+				}, shapeErr, { rerenderInspector: true });
+			};
+			section.appendChild(makeField("Figuras", shapeSel, shapeErr));
 		}
 
 		// 8. Escalonado (visible si hay segments o varias capas)

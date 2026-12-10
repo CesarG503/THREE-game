@@ -361,7 +361,11 @@ export function syncMotionLayersFromElements(
 		prevById.set(layer.id, layer);
 	}
 
-	motion.layers = elements.map((element) => {
+	const sourceElements = v2
+		? elements.filter((element) => !(element.type === "container" && element.id.startsWith("group_")))
+		: elements;
+
+	motion.layers = sourceElements.map((element) => {
 		const prev = prevById.get(element.id);
 		const style: Record<string, string | number> = {};
 		for (const [key, rawValue] of Object.entries(element.style || {})) {
@@ -397,6 +401,11 @@ export function syncMotionLayersFromElements(
 					(nextLayer as unknown as Record<string, unknown>)[key] = structuredClone(prev[key]);
 				}
 			}
+		}
+		if (v2 && element.groupId) {
+			let normalized = element.groupId.toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+			if (!/^[a-z]/.test(normalized)) normalized = `g-${normalized}`;
+			nextLayer.group = normalized.slice(0, 64);
 		}
 		return nextLayer;
 	});

@@ -35,7 +35,35 @@ import { StudioTokens } from "./studio/StudioTokens";
 import { renderStudioIcon, type StudioIconName } from "./studio/StudioIcons";
 import { StudioBackgroundManager } from "./studio/StudioBackgroundManager";
 import { createDeathCubeScene, CUBE_DEFAULTS, type DeathCubeScene } from "./studio/DeathCubeBackground";
-import { MOTION_FONTS, buildMotionVector, validateMotionCss, validateMotionJson, resolveTrackStart, resolveBackgroundTrack, splitMotionTimeline, getMotionPhaseDuration, BACKGROUND_RANGES, type MotionComposition, type MotionBackgroundProperty, type MotionLayer } from "./studio/ViperMotion";
+import {
+	MOTION_FONTS,
+	MOTION_EFFECTS,
+	MOTION_PROPERTIES,
+	MOTION_EASE_NAMES,
+	MOTION_LIMITS,
+	closestMotionFont,
+	upgradeMotionComposition,
+	motionGroups,
+	trackLayerIds,
+	buildMotionVector,
+	validateMotionCss,
+	validateMotionJson,
+	resolveTrackStart,
+	resolveBackgroundTrack,
+	splitMotionTimeline,
+	getMotionPhaseDuration,
+	BACKGROUND_RANGES,
+	type MotionComposition,
+	type MotionBackgroundProperty,
+	type MotionLayer,
+	type MotionTrack,
+	type MotionTrackPhase,
+	type MotionEase,
+	type MotionStagger,
+	type MotionValue,
+	TEXT_LAYER_TYPES,
+} from "./studio/ViperMotion";
+import { createMotionRenderer, type MotionRenderer } from "./studio/MotionCompositionRenderer";
 import { renderMotionCodePanel } from "./studio/MotionCodePanel";
 import { StudioGraphEditor, type BezierCurveTuple } from "./studio/StudioGraphEditor";
 import { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } from "./deathScreen/DeathScreenTemplates";
@@ -169,6 +197,21 @@ export class DeathScreenEditor {
 	public activeCurve: BezierCurveTuple = [0.34, 1.56, 0.64, 1];
 	public expandedTracks: Set<string> = new Set();
 	public selectedKeyframeInfo: { elemId: string; keyframeIdx: number } | null = null;
+	public selectedMotionTrackIndex: number | null = null;
+	private hiddenPreviewHostEl: HTMLElement | null = null;
+	private hiddenPreviewRenderer: MotionRenderer | null = null;
+	private hiddenPreviewTimer: ReturnType<typeof setTimeout> | null = null;
+	private hiddenPreviewPhases: Record<MotionTrackPhase, { start: number; end: number }> = {
+		enter: { start: 0, end: 0 },
+		ambient: { start: 0, end: 0 },
+		exit: { start: 0, end: 0 },
+	};
+	private hiddenPreviewDuration = 3000;
+	private hiddenPreviewKey = "";
+	private addAnimationMenuEl: HTMLElement | null = null;
+	private addAnimationMenuOutsideHandler: ((event: MouseEvent) => void) | null = null;
+	private addAnimationMenuKeyHandler: ((event: KeyboardEvent) => void) | null = null;
+	private studioCreatedGroupIds: Set<string> = new Set();
 
 	// Custom Components Library
 	public customComponents: DeathScreenCustomComponent[] = [];
@@ -211,7 +254,26 @@ export class DeathScreenEditor {
 					"editable", "group", "split", "assetId", "alt", "fit",
 					"viewBox", "shapes", "gradients", "patterns",
 				];
-				composition.layers = (this.screen.elements || []).map((element) => {
+				const validV2Actions = new Set(["respawn", "spectate", "restart", "lobby"]);
+				const sourceElements = isV2
+					? (this.screen.elements || []).filter((element) => !(element.type === "container" && element.id.startsWith("group_")))
+					: (this.screen.elements || []);
+				composition.layers = sourceElements.map((element) => {
+					const styleEntries = Object.entries(element.style || {}).filter(([key, rawValue]) =>
+						supportedStyle.has(key) && (!isV2 || typeof rawValue === "string" || typeof rawValue === "number"),
+					);
+					const layerStyle: Record<string, string | number> = {};
+					for (const [key, rawValue] of styleEntries) {
+						if (isV2 && key === "fontFamily" && typeof rawValue === "string") {
+							if (Object.prototype.hasOwnProperty.call(MOTION_FONTS, rawValue) || /^var\(--vm-[a-z][a-z0-9_-]*\)$/.test(rawValue)) {
+								layerStyle[key] = rawValue;
+							} else {
+								layerStyle[key] = closestMotionFont(rawValue);
+							}
+						} else {
+							layerStyle[key] = rawValue as string | number;
+						}
+					}
 					const nextLayer: MotionLayer = {
 						id: element.id,
 						type: element.type,
@@ -220,9 +282,13 @@ export class DeathScreenEditor {
 						y: element.y,
 						width: element.width,
 						height: element.height,
-						style: Object.fromEntries(Object.entries(element.style || {}).filter(([key]) => supportedStyle.has(key))),
-						action: element.action,
+						style: layerStyle,
 					};
+					if (!isV2) {
+						nextLayer.action = element.action;
+					} else if (element.action && validV2Actions.has(element.action)) {
+						nextLayer.action = element.action;
+					}
 					if (isV2) {
 						const prev = prevById.get(element.id);
 						if (prev) {
@@ -231,6 +297,13 @@ export class DeathScreenEditor {
 									(nextLayer as unknown as Record<string, unknown>)[key] = structuredClone(prev[key]);
 								}
 							}
+						}
+						if (element.groupId) {
+							const normalizedGroup = this.normalizeStudioGroupId(element.groupId);
+							this.studioCreatedGroupIds.add(normalizedGroup);
+							nextLayer.group = normalizedGroup;
+						} else if (nextLayer.group && this.studioCreatedGroupIds.has(nextLayer.group)) {
+							delete nextLayer.group;
 						}
 					}
 					return nextLayer;
@@ -257,6 +330,8 @@ export class DeathScreenEditor {
 					}
 					composition.timeline = tracks;
 					composition.durationMs = Math.max(composition.durationMs, ...tracks.map((track) => resolveTrackStart(track, composition.labels) + track.duration));
+				} else {
+					this.scheduleHiddenMotionPreviewRebuild();
 				}
 				const jsonField = this.propertiesPanelEl?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Motion JSON"]');
 				if (jsonField && document.activeElement !== jsonField) jsonField.value = JSON.stringify(composition, null, 2);
@@ -327,9 +402,14 @@ export class DeathScreenEditor {
 	}
 
 	public setMode(mode: ExperienceModeProfile) {
-		if (this.mode.id !== mode.id) this.selectedElementIds.clear();
+		if (this.mode.id !== mode.id) {
+			this.selectedElementIds.clear();
+			this.selectedMotionTrackIndex = null;
+			this.studioCreatedGroupIds.clear();
+		}
 		this.store.setMode(mode);
 		this.stopTimelineSequence();
+		this.disposeHiddenMotionPreview();
 		if (this.container) {
 			this.render(this.container);
 		}
@@ -467,6 +547,7 @@ export class DeathScreenEditor {
 	public selectElement(id: string | null, multi = false) {
 		if (!id) {
 			this.selectedElementIds.clear();
+			this.selectedMotionTrackIndex = null;
 		} else {
 			if (!multi) {
 				this.selectedElementIds.clear();
@@ -477,6 +558,11 @@ export class DeathScreenEditor {
 				} else {
 					this.selectedElementIds.add(id);
 				}
+			}
+			const v2 = this.getV2Motion();
+			const selectedTrack = v2 && this.selectedMotionTrackIndex !== null ? v2.timeline[this.selectedMotionTrackIndex] : null;
+			if (!selectedTrack || multi || selectedTrack.target !== id) {
+				this.selectedMotionTrackIndex = null;
 			}
 		}
 		this.updateLayersList();
@@ -773,6 +859,7 @@ export class DeathScreenEditor {
 			e.groupId = groupElem.id;
 		});
 
+		this.studioCreatedGroupIds.add(this.normalizeStudioGroupId(groupElem.id));
 		this.screen.elements!.push(groupElem);
 		this.selectedElementIds.clear();
 		this.selectedElementIds.add(groupElem.id);
@@ -1194,6 +1281,8 @@ export class DeathScreenEditor {
 		}
 		this.spacePressed = false;
 		this.stopTimelineSequence();
+		this.disposeHiddenMotionPreview();
+		this.closeAddAnimationMenu();
 		this.inlineEditorEl?.remove();
 		this.contextMenuEl?.remove();
 		this.studioOverlayEl?.remove();
@@ -1208,11 +1297,19 @@ export class DeathScreenEditor {
 	}
 
 	public undo() {
-		if (this.store.undo()) this.updateAll();
+		if (this.store.undo()) {
+			this.clampSelectedMotionTrack();
+			this.scheduleHiddenMotionPreviewRebuild();
+			this.updateAll();
+		}
 	}
 
 	public redo() {
-		if (this.store.redo()) this.updateAll();
+		if (this.store.redo()) {
+			this.clampSelectedMotionTrack();
+			this.scheduleHiddenMotionPreviewRebuild();
+			this.updateAll();
+		}
 	}
 
 	// --- EXPAND / COLLAPSE STUDIO WORKSPACE ---
@@ -1244,6 +1341,7 @@ export class DeathScreenEditor {
 	public collapseStudio() {
 		this.isStudioExpanded = false;
 		if (typeof document === "undefined") return;
+		this.closeAddAnimationMenu();
 		if (this.studioOverlayEl) {
 			this.studioOverlayEl.style.display = "none";
 		}
@@ -1383,6 +1481,7 @@ export class DeathScreenEditor {
 		}
 		this.contextMenuEl?.remove();
 		this.contextMenuEl = null;
+		this.closeAddAnimationMenu();
 		this.isPanning = false;
 		this.container.innerHTML = "";
 
@@ -2260,11 +2359,13 @@ export class DeathScreenEditor {
 		}
 		this.store.applyTemplate(templateId);
 		this.selectedTemplateId = templateId;
+		this.selectedMotionTrackIndex = null;
 		this.selectedElementIds.clear();
 		const title = this.screen.elements?.find((element) => element.type === "title");
 		if (title) this.selectedElementIds.add(title.id);
 		this.activeLeftTab = "quick_design";
 		this.lastSimpleTab = "quick_design";
+		this.scheduleHiddenMotionPreviewRebuild();
 		this.updateAll();
 	}
 
@@ -5052,7 +5153,7 @@ export class DeathScreenEditor {
 			window.removeEventListener("mousemove", onMove);
 			window.removeEventListener("mouseup", onUp);
 
-			if (this.autoKeyEnabled) {
+			if (this.autoKeyEnabled && !this.getV2Motion()) {
 				this.getSelectedElements().forEach((sel) => {
 					this.addKeyframe(sel.id, "x", sel.x);
 					this.addKeyframe(sel.id, "y", sel.y);
@@ -5136,7 +5237,7 @@ export class DeathScreenEditor {
 			this.isRotating = false;
 			window.removeEventListener("mousemove", onMove);
 			window.removeEventListener("mouseup", onUp);
-			if (this.autoKeyEnabled) {
+			if (this.autoKeyEnabled && !this.getV2Motion()) {
 				this.addKeyframe(elem.id, "rotation", elem.style?.rotation ?? 0);
 			}
 			this.hasUnsavedChanges = true;
@@ -5338,6 +5439,16 @@ export class DeathScreenEditor {
 			const elem = this.screen.elements?.find((e) => e.id === this.selectedElementId);
 			if (elem) this.renderElementInspector(elem);
 			else this.renderGlobalInspector();
+		}
+		const v2Motion = this.getV2Motion();
+		if (this.isAdvancedMode && v2Motion && this.selectedMotionTrackIndex !== null && v2Motion.timeline[this.selectedMotionTrackIndex]) {
+			const trackSection = this.renderMotionTrackInspector(v2Motion, this.selectedMotionTrackIndex);
+			const scrollEl = this.propertiesPanelEl.lastElementChild as HTMLElement | null;
+			if (scrollEl && scrollEl !== this.propertiesPanelEl.firstElementChild) {
+				scrollEl.prepend(trackSection);
+			} else {
+				this.propertiesPanelEl.prepend(trackSection);
+			}
 		}
 		if (this.propertiesPanelEl.firstElementChild) {
 			(this.propertiesPanelEl.firstElementChild as HTMLElement).scrollTop = prevScroll;
@@ -5927,8 +6038,15 @@ export class DeathScreenEditor {
 						}
 					}
 				}
+				this.selectedMotionTrackIndex = null;
 				this.hasUnsavedChanges = true;
-				this.onSync(); this.updateCanvas(); this.updateLayersList(); this.updateTimelineDock(); this.updateStatusBar();
+				this.onSync();
+				if (composition?.schemaVersion === 2) {
+					this.scheduleHiddenMotionPreviewRebuild(true);
+				} else {
+					this.disposeHiddenMotionPreview();
+				}
+				this.updateCanvas(); this.updateLayersList(); this.updateTimelineDock(); this.updateStatusBar();
 			},
 			exportPayload: () => {
 				const supportedStyle = new Set(["fontSize", "fontWeight", "fontFamily", "color", "textAlign", "textTransform", "letterSpacing", "lineHeight", "backgroundColor", "borderColor", "borderWidth", "borderRadius", "opacity", "padding", "boxShadow", "textShadow", "rotation", "scaleX", "scaleY", "gradient", "filter", "clipPath"]);
@@ -7075,6 +7193,13 @@ export class DeathScreenEditor {
 	private updateTimelineDock() {
 		if (!this.timelineDockEl || !this.isAdvancedMode || this.isTimelineCollapsed) return;
 		this.timelineDockEl.innerHTML = "";
+		const v2Motion = this.getV2Motion();
+		if (v2Motion) {
+			this.clampSelectedMotionTrack();
+			if (!this.hiddenPreviewRenderer) {
+				this.rebuildHiddenMotionPreview(false);
+			}
+		}
 
 		// Timeline Transport Header
 		const header = document.createElement("div");
@@ -7204,75 +7329,156 @@ export class DeathScreenEditor {
 		center.append(dopesheetBtn, graphBtn);
 		header.appendChild(center);
 
-		// Right: Keyframe Operations (Add, Delete, Loop)
+		// Right: Keyframe (v1) or Motion Track (v2) Operations (Add, Delete, Loop)
 		const right = document.createElement("div");
 		right.style.cssText = "display: flex; align-items: center; gap: 8px;";
 
-		const addKfBtn = document.createElement("button");
-		addKfBtn.type = "button";
-		addKfBtn.title = "Añadir keyframe al playhead actual";
-		addKfBtn.style.cssText = `
-			background: ${StudioTokens.colors.surface3};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			color: ${StudioTokens.colors.textPrimary};
-			padding: 3px 8px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: 11px;
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			gap: 4px;
-		`;
-		addKfBtn.innerHTML = `${renderStudioIcon("plus", 12, StudioTokens.colors.accent)} <span>+ Keyframe</span>`;
-		addKfBtn.onclick = () => {
-			const sel = this.getSelectedElements()[0] || this.screen.elements?.[0];
-			if (sel) {
-				this.addKeyframe(sel.id, "opacity", sel.style?.opacity ?? 1);
-			}
-		};
+		if (v2Motion) {
+			const addAnimBtn = document.createElement("button");
+			addAnimBtn.type = "button";
+			addAnimBtn.title = "Añadir animación a la capa seleccionada";
+			addAnimBtn.style.cssText = `
+				background: ${StudioTokens.colors.surface3};
+				border: 1px solid ${StudioTokens.colors.accentBorder};
+				color: ${StudioTokens.colors.textPrimary};
+				padding: 3px 8px;
+				border-radius: ${StudioTokens.radii.sm};
+				font-size: 11px;
+				cursor: pointer;
+				display: flex;
+				align-items: center;
+				gap: 4px;
+			`;
+			const addIcon = document.createElement("span");
+			addIcon.innerHTML = renderStudioIcon("plus", 12, StudioTokens.colors.accent);
+			const addLbl = document.createElement("span");
+			addLbl.textContent = "+ Animación";
+			addAnimBtn.append(addIcon, addLbl);
+			addAnimBtn.onclick = (e) => {
+				e.stopPropagation();
+				const targetId = this.getDefaultAnimationTargetLayerId();
+				if (targetId) {
+					this.openAddAnimationMenu(addAnimBtn, targetId);
+				}
+			};
 
-		const delKfBtn = document.createElement("button");
-		delKfBtn.type = "button";
-		delKfBtn.title = "Eliminar keyframe seleccionado";
-		delKfBtn.style.cssText = `
-			background: ${StudioTokens.colors.surface3};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			color: ${this.selectedKeyframeInfo ? StudioTokens.colors.danger : StudioTokens.colors.textMuted};
-			padding: 3px 8px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: 11px;
-			cursor: ${this.selectedKeyframeInfo ? "pointer" : "default"};
-			display: flex;
-			align-items: center;
-			gap: 4px;
-		`;
-		delKfBtn.innerHTML = `${renderStudioIcon("trash", 12)} <span>Borrar</span>`;
-		delKfBtn.onclick = () => this.deleteSelectedKeyframe();
+			const hasSelectedTrack = this.selectedMotionTrackIndex !== null && Boolean(v2Motion.timeline[this.selectedMotionTrackIndex]);
+			const delTrackBtn = document.createElement("button");
+			delTrackBtn.type = "button";
+			delTrackBtn.title = "Eliminar pista seleccionada";
+			delTrackBtn.disabled = !hasSelectedTrack;
+			delTrackBtn.style.cssText = `
+				background: ${StudioTokens.colors.surface3};
+				border: 1px solid ${StudioTokens.colors.borderNormal};
+				color: ${hasSelectedTrack ? StudioTokens.colors.danger : StudioTokens.colors.textMuted};
+				padding: 3px 8px;
+				border-radius: ${StudioTokens.radii.sm};
+				font-size: 11px;
+				cursor: ${hasSelectedTrack ? "pointer" : "default"};
+				display: flex;
+				align-items: center;
+				gap: 4px;
+			`;
+			const delIcon = document.createElement("span");
+			delIcon.innerHTML = renderStudioIcon("trash", 12);
+			const delLbl = document.createElement("span");
+			delLbl.textContent = "Borrar";
+			delTrackBtn.append(delIcon, delLbl);
+			delTrackBtn.onclick = () => this.deleteSelectedMotionTrack();
 
-		const loopBtn = document.createElement("button");
-		loopBtn.type = "button";
-		loopBtn.style.cssText = `
-			background: ${this.isLooping ? StudioTokens.colors.surfaceActive : "transparent"};
-			border: 1px solid ${this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
-			color: ${this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-			padding: 3px 8px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: 11px;
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			gap: 4px;
-		`;
-		loopBtn.innerHTML = `${renderStudioIcon("repeat", 12)} <span>Loop</span>`;
-		loopBtn.onclick = () => {
-			this.isLooping = !this.isLooping;
-			loopBtn.style.borderColor = this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle;
-			loopBtn.style.color = this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
-		};
+			const loopBtn = document.createElement("button");
+			loopBtn.type = "button";
+			loopBtn.style.cssText = `
+				background: ${this.isLooping ? StudioTokens.colors.surfaceActive : "transparent"};
+				border: 1px solid ${this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
+				color: ${this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
+				padding: 3px 8px;
+				border-radius: ${StudioTokens.radii.sm};
+				font-size: 11px;
+				cursor: pointer;
+				display: flex;
+				align-items: center;
+				gap: 4px;
+			`;
+			loopBtn.innerHTML = `${renderStudioIcon("repeat", 12)} <span>Loop</span>`;
+			loopBtn.onclick = () => {
+				this.isLooping = !this.isLooping;
+				loopBtn.style.borderColor = this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle;
+				loopBtn.style.color = this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
+			};
 
-		right.append(addKfBtn, delKfBtn, loopBtn);
+			right.append(addAnimBtn, delTrackBtn, loopBtn);
+		} else {
+			const addKfBtn = document.createElement("button");
+			addKfBtn.type = "button";
+			addKfBtn.title = "Añadir keyframe al playhead actual";
+			addKfBtn.style.cssText = `
+				background: ${StudioTokens.colors.surface3};
+				border: 1px solid ${StudioTokens.colors.borderNormal};
+				color: ${StudioTokens.colors.textPrimary};
+				padding: 3px 8px;
+				border-radius: ${StudioTokens.radii.sm};
+				font-size: 11px;
+				cursor: pointer;
+				display: flex;
+				align-items: center;
+				gap: 4px;
+			`;
+			addKfBtn.innerHTML = `${renderStudioIcon("plus", 12, StudioTokens.colors.accent)} <span>+ Keyframe</span>`;
+			addKfBtn.onclick = () => {
+				const sel = this.getSelectedElements()[0] || this.screen.elements?.[0];
+				if (sel) {
+					this.addKeyframe(sel.id, "opacity", sel.style?.opacity ?? 1);
+				}
+			};
+
+			const delKfBtn = document.createElement("button");
+			delKfBtn.type = "button";
+			delKfBtn.title = "Eliminar keyframe seleccionado";
+			delKfBtn.style.cssText = `
+				background: ${StudioTokens.colors.surface3};
+				border: 1px solid ${StudioTokens.colors.borderNormal};
+				color: ${this.selectedKeyframeInfo ? StudioTokens.colors.danger : StudioTokens.colors.textMuted};
+				padding: 3px 8px;
+				border-radius: ${StudioTokens.radii.sm};
+				font-size: 11px;
+				cursor: ${this.selectedKeyframeInfo ? "pointer" : "default"};
+				display: flex;
+				align-items: center;
+				gap: 4px;
+			`;
+			delKfBtn.innerHTML = `${renderStudioIcon("trash", 12)} <span>Borrar</span>`;
+			delKfBtn.onclick = () => this.deleteSelectedKeyframe();
+
+			const loopBtn = document.createElement("button");
+			loopBtn.type = "button";
+			loopBtn.style.cssText = `
+				background: ${this.isLooping ? StudioTokens.colors.surfaceActive : "transparent"};
+				border: 1px solid ${this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
+				color: ${this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
+				padding: 3px 8px;
+				border-radius: ${StudioTokens.radii.sm};
+				font-size: 11px;
+				cursor: pointer;
+				display: flex;
+				align-items: center;
+				gap: 4px;
+			`;
+			loopBtn.innerHTML = `${renderStudioIcon("repeat", 12)} <span>Loop</span>`;
+			loopBtn.onclick = () => {
+				this.isLooping = !this.isLooping;
+				loopBtn.style.borderColor = this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle;
+				loopBtn.style.color = this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
+			};
+
+			right.append(addKfBtn, delKfBtn, loopBtn);
+		}
 		header.appendChild(right);
 		this.timelineDockEl.appendChild(header);
+
+		if (!v2Motion) {
+			this.timelineDockEl.appendChild(this.createV2UpgradeBanner());
+		}
 
 		// BODY: Render Graph Editor OR Dope Sheet
 		if (this.timelineViewMode === "graph") {
@@ -7465,6 +7671,11 @@ export class DeathScreenEditor {
 		}
 
 		const elems = this.screen.elements || [];
+		if (motionForTimeline?.schemaVersion === 2) {
+			this.renderV2DopeSheetTracks(trackContainer, motionForTimeline);
+			this.timelineDockEl.appendChild(trackContainer);
+			return;
+		}
 		elems.forEach((elem) => {
 			const isExpanded = this.expandedTracks.has(elem.id);
 			const row = document.createElement("div");
@@ -7630,7 +7841,1907 @@ export class DeathScreenEditor {
 		this.timelineDockEl.appendChild(trackContainer);
 	}
 
+	// --- VIPER MOTION V2 TIMELINE, HIDDEN PREVIEW & MENU ---
+	/** Layers the contract lets split into letters, words or lines (same list as the validator). */
+	private static readonly INSPECTOR_TEXT_LAYER_TYPES: ReadonlySet<string> = TEXT_LAYER_TYPES;
+
+	private getV2Motion(): MotionComposition | null {
+		const motion = this.screen.motion as MotionComposition | undefined;
+		return motion?.schemaVersion === 2 ? motion : null;
+	}
+
+	private normalizeStudioGroupId(groupId: string): string {
+		let normalized = groupId.toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+		if (!/^[a-z]/.test(normalized)) normalized = `g-${normalized}`;
+		return normalized.slice(0, 64);
+	}
+
+	private clampSelectedMotionTrack(): void {
+		const motion = this.getV2Motion();
+		if (!motion || this.selectedMotionTrackIndex === null) {
+			this.selectedMotionTrackIndex = null;
+			return;
+		}
+		if (this.selectedMotionTrackIndex < 0 || this.selectedMotionTrackIndex >= motion.timeline.length) {
+			this.selectedMotionTrackIndex = null;
+		}
+	}
+
+	private getSampleMotionVariables(): Record<string, string> {
+		return {
+			title: this.screen.title || "HAS MUERTO",
+			message: this.screen.message || this.screen.subtitle || "Volviendo al punto de inicio...",
+			accentColor: this.screen.accentColor || "#00d2ff",
+			cause: "damage",
+			details: "Impacto directo",
+			killer_name: "Fantasma_99",
+			killer_weapon: "Cañón Riel MK-II",
+			killer_clan: "APEX",
+			headshot: "true",
+			countdown: "3",
+			remaining_lives: "2",
+			game_mode: this.mode.name || "Combate",
+		};
+	}
+
+	private disposeHiddenMotionPreview(): void {
+		if (this.hiddenPreviewTimer !== null) {
+			clearTimeout(this.hiddenPreviewTimer);
+			this.hiddenPreviewTimer = null;
+		}
+		if (this.hiddenPreviewRenderer) {
+			try {
+				this.hiddenPreviewRenderer.dispose();
+			} catch {
+				/* ignore dispose errors */
+			}
+			this.hiddenPreviewRenderer = null;
+		}
+		if (this.hiddenPreviewHostEl) {
+			this.hiddenPreviewHostEl.remove();
+			this.hiddenPreviewHostEl = null;
+		}
+		this.hiddenPreviewKey = "";
+	}
+
+	private scheduleHiddenMotionPreviewRebuild(immediate = false): void {
+		if (typeof document === "undefined") return;
+		const motion = this.getV2Motion();
+		if (!motion) {
+			this.disposeHiddenMotionPreview();
+			return;
+		}
+		const key = JSON.stringify(motion);
+		if (!immediate && key === this.hiddenPreviewKey && this.hiddenPreviewRenderer) return;
+		if (this.hiddenPreviewTimer !== null) {
+			clearTimeout(this.hiddenPreviewTimer);
+			this.hiddenPreviewTimer = null;
+		}
+		if (immediate) {
+			this.rebuildHiddenMotionPreview(true);
+		} else {
+			this.hiddenPreviewTimer = setTimeout(() => {
+				this.hiddenPreviewTimer = null;
+				this.rebuildHiddenMotionPreview(true);
+			}, 150);
+		}
+	}
+
+	private rebuildHiddenMotionPreview(rerenderDock = true): void {
+		if (this.hiddenPreviewTimer !== null) {
+			clearTimeout(this.hiddenPreviewTimer);
+			this.hiddenPreviewTimer = null;
+		}
+		const motion = this.getV2Motion();
+		this.disposeHiddenMotionPreview();
+		if (!motion || typeof document === "undefined" || !document.body) return;
+
+		const host = document.createElement("div");
+		host.style.cssText = "position:fixed; left:-10000px; width:1280px; height:720px; visibility:hidden; pointer-events:none;";
+		host.setAttribute("aria-hidden", "true");
+		document.body.appendChild(host);
+		this.hiddenPreviewHostEl = host;
+
+		try {
+			const renderer = createMotionRenderer(motion, {
+				context: "death",
+				mode: "preview",
+				variables: this.getSampleMotionVariables(),
+				reducedMotion: false,
+			});
+			host.appendChild(renderer.element);
+			renderer.start();
+			this.hiddenPreviewRenderer = renderer;
+			const preview = renderer.preview;
+			if (preview) {
+				this.hiddenPreviewPhases = {
+					enter: { ...preview.phases.enter },
+					ambient: { ...preview.phases.ambient },
+					exit: { ...preview.phases.exit },
+				};
+				this.hiddenPreviewDuration = Math.max(1000, preview.duration);
+			} else {
+				this.hiddenPreviewPhases = {
+					enter: { start: 0, end: 0 },
+					ambient: { start: 0, end: 0 },
+					exit: { start: 0, end: 0 },
+				};
+				this.hiddenPreviewDuration = Math.max(1000, motion.durationMs || 3000);
+			}
+			this.timelineTotalDuration = this.hiddenPreviewDuration;
+			this.hiddenPreviewKey = JSON.stringify(motion);
+		} catch {
+			this.hiddenPreviewHostEl?.remove();
+			this.hiddenPreviewHostEl = null;
+			this.hiddenPreviewRenderer = null;
+			this.hiddenPreviewDuration = Math.max(1000, motion.durationMs || 3000);
+			this.timelineTotalDuration = this.hiddenPreviewDuration;
+			this.hiddenPreviewKey = JSON.stringify(motion);
+		}
+
+		if (rerenderDock && this.timelineDockEl && this.isAdvancedMode && !this.isTimelineCollapsed) {
+			this.updateTimelineDock();
+		}
+	}
+
+	public selectMotionTrack(index: number | null): void {
+		const motion = this.getV2Motion();
+		if (!motion || index === null || index < 0 || index >= motion.timeline.length) {
+			this.selectedMotionTrackIndex = null;
+			this.updatePropertiesPanel();
+			this.updateTimelineDock();
+			return;
+		}
+		this.selectedMotionTrackIndex = index;
+		const track = motion.timeline[index]!;
+		if (track.target && this.screen.elements?.some((e) => e.id === track.target)) {
+			this.selectedElementIds.clear();
+			this.selectedElementIds.add(track.target);
+		}
+		this.updateLayersList();
+		this.updateCanvas();
+		this.updatePropertiesPanel();
+		this.updateTimelineDock();
+		this.updateStatusBar();
+	}
+
+	private applyMotionEdit(
+		mutate: (composition: MotionComposition) => void,
+		errorTarget?: HTMLElement | null,
+		options: { rerenderInspector?: boolean } = {},
+	): boolean {
+		const motion = this.getV2Motion();
+		if (!motion) return false;
+		const candidate = structuredClone(motion);
+		mutate(candidate);
+		const checked = validateMotionJson(candidate, { context: "death" });
+		if (!checked.composition) {
+			if (errorTarget) {
+				errorTarget.textContent = checked.errors[0] || "El cambio no cumple el contrato de Viper Motion.";
+				errorTarget.style.display = "block";
+			}
+			return false;
+		}
+		if (errorTarget) {
+			errorTarget.textContent = "";
+			errorTarget.style.display = "none";
+		}
+		this.recordHistory();
+		mutate(motion);
+		this.hasUnsavedChanges = true;
+		this.onSync();
+		this.scheduleHiddenMotionPreviewRebuild();
+		this.updateTimelineDock();
+		if (options.rerenderInspector) {
+			this.updatePropertiesPanel();
+		}
+		return true;
+	}
+
+	public deleteSelectedMotionTrack(): void {
+		const motion = this.getV2Motion();
+		const idx = this.selectedMotionTrackIndex;
+		if (!motion || idx === null || idx < 0 || idx >= motion.timeline.length) return;
+		const applied = this.applyMotionEdit((comp) => {
+			comp.timeline.splice(idx, 1);
+		});
+		if (applied) {
+			this.selectedMotionTrackIndex = null;
+			this.updatePropertiesPanel();
+			this.updateTimelineDock();
+		}
+	}
+
+	private getDefaultAnimationTargetLayerId(): string | null {
+		const motion = this.getV2Motion();
+		if (!motion) return null;
+		const validIds = new Set((motion.layers || []).map((l) => l.id));
+		for (const id of this.selectedElementIds) {
+			if (validIds.has(id)) return id;
+		}
+		const firstElem = (this.screen.elements || []).find((e) => validIds.has(e.id));
+		return firstElem?.id ?? motion.layers?.[0]?.id ?? null;
+	}
+
+	private ensureLayerSplitForSegments(
+		composition: MotionComposition,
+		layerIds: readonly string[],
+		segments: "chars" | "words" | "lines",
+	): void {
+		const available: Record<string, readonly string[]> = {
+			chars: ["chars", "words"],
+			words: ["words"],
+			lines: ["lines", "words"],
+		};
+		for (const layerId of layerIds) {
+			const layer = composition.layers.find((item) => item.id === layerId);
+			if (!layer) continue;
+			if (available[layer.split?.by ?? ""]?.includes(segments)) continue;
+			const nextSplit: NonNullable<MotionLayer["split"]> = { by: segments };
+			if (layer.split?.mask !== undefined) nextSplit.mask = layer.split.mask;
+			if (layer.split?.clone !== undefined) nextSplit.clone = layer.split.clone;
+			layer.split = nextSplit;
+		}
+	}
+
+	private formatMotionTrackLabel(track: MotionTrack): string {
+		let base = "";
+		if (typeof track.name === "string" && track.name.trim()) {
+			base = track.name.trim();
+		} else if (track.effect) {
+			base = MOTION_EFFECTS[track.effect]?.label || track.effect;
+		} else {
+			const keys = Object.keys(track.properties || {});
+			base = keys.length ? keys.join(", ") : "Pista";
+		}
+		if (track.segments === "chars") base += " · letras";
+		else if (track.segments === "words") base += " · palabras";
+		else if (track.segments === "lines") base += " · líneas";
+		if (track.shapes !== undefined) base += " · formas";
+		return base;
+	}
+
+	private formatMultiLayerTargetSummary(track: MotionTrack): string {
+		if (track.group) return `grupo ${track.group}`;
+		const targets = track.targets || [];
+		if (targets.length === 0) return "varias capas";
+		const preview = targets.slice(0, 3).join(", ");
+		const suffix = targets.length > 3 ? "…" : "";
+		return `${targets.length} ${targets.length === 1 ? "capa" : "capas"}: ${preview}${suffix}`;
+	}
+
+	private getPhaseUiMeta(phase: MotionTrackPhase): { label: string; color: string; bg: string } {
+		if (phase === "ambient") {
+			return { label: "Ambiente", color: StudioTokens.colors.success, bg: StudioTokens.colors.successBg };
+		}
+		if (phase === "exit") {
+			return { label: "Salida", color: "#f97316", bg: "rgba(249, 115, 22, 0.16)" };
+		}
+		return { label: "Entrada", color: StudioTokens.colors.accent, bg: StudioTokens.colors.accentMuted };
+	}
+
+	private renderV2DopeSheetTracks(trackContainer: HTMLElement, motion: MotionComposition): void {
+		const totalDuration = Math.max(1000, this.timelineTotalDuration);
+		const renderTrackRow = (track: MotionTrack, trackIndex: number, destinationSummary?: string) => {
+			const phase: MotionTrackPhase = track.phase === "ambient" || track.phase === "exit" ? track.phase : "enter";
+			const phaseMeta = this.getPhaseUiMeta(phase);
+			const phaseStart = this.hiddenPreviewPhases[phase]?.start ?? 0;
+			const startMs = phaseStart + resolveTrackStart(track, motion.labels);
+			const durationMs = Math.max(0, track.duration || 0);
+			const labelText = this.formatMotionTrackLabel(track);
+			const isSelected = this.selectedMotionTrackIndex === trackIndex;
+			const ariaDesc = `Pista ${labelText}${destinationSummary ? ` (${destinationSummary})` : ""}, ${phaseMeta.label}, ${Math.round(startMs)} a ${Math.round(startMs + durationMs)} ms`;
+
+			const row = document.createElement("div");
+			row.className = "studio-v2-track-row";
+			row.dataset.motionTrackIndex = String(trackIndex);
+			row.style.cssText = `
+				display: flex;
+				min-height: 28px;
+				border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};
+				background: ${isSelected ? StudioTokens.colors.surfaceActive : StudioTokens.colors.surface1};
+			`;
+
+			const leftBtn = document.createElement("button");
+			leftBtn.type = "button";
+			leftBtn.setAttribute("aria-label", ariaDesc);
+			leftBtn.setAttribute("aria-pressed", String(isSelected));
+			leftBtn.style.cssText = `
+				width: 200px;
+				flex: 0 0 200px;
+				padding: 3px 8px 3px 16px;
+				border: 0;
+				border-right: 1px solid ${StudioTokens.colors.borderSubtle};
+				border-left: 3px solid ${isSelected ? phaseMeta.color : "transparent"};
+				outline: ${isSelected ? `1px solid ${phaseMeta.color}` : "none"};
+				outline-offset: -1px;
+				background: ${isSelected ? StudioTokens.colors.surfaceActive : "transparent"};
+				color: ${StudioTokens.colors.textPrimary};
+				cursor: pointer;
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				gap: 6px;
+				text-align: left;
+				overflow: hidden;
+			`;
+
+			const textCol = document.createElement("span");
+			textCol.style.cssText = "min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; overflow: hidden;";
+
+			const mainLbl = document.createElement("span");
+			mainLbl.textContent = labelText;
+			mainLbl.style.cssText = `font-size: 10px; font-weight: ${isSelected ? "700" : "500"}; color: ${StudioTokens.colors.textPrimary}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`;
+			textCol.appendChild(mainLbl);
+
+			if (destinationSummary) {
+				const subLbl = document.createElement("span");
+				subLbl.textContent = destinationSummary;
+				subLbl.style.cssText = `font-size: 9px; color: ${StudioTokens.colors.textSecondary}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`;
+				textCol.appendChild(subLbl);
+			}
+
+			const phaseChip = document.createElement("span");
+			phaseChip.textContent = phaseMeta.label;
+			phaseChip.style.cssText = `
+				flex-shrink: 0;
+				font-size: 9px;
+				font-weight: 700;
+				color: ${phaseMeta.color};
+				background: ${phaseMeta.bg};
+				border: 1px solid ${phaseMeta.color};
+				border-radius: 3px;
+				padding: 1px 4px;
+				line-height: 1.2;
+			`;
+
+			leftBtn.append(textCol, phaseChip);
+			leftBtn.onclick = () => this.selectMotionTrack(trackIndex);
+
+			const lane = document.createElement("div");
+			lane.style.cssText = "flex: 1; position: relative; background: rgba(0, 0, 0, 0.22); min-height: 28px;";
+
+			const leftPct = Math.max(0, Math.min(99, (startMs / totalDuration) * 100));
+			const widthPct = Math.max(1, Math.min(100 - leftPct, (durationMs / totalDuration) * 100));
+
+			const barBtn = document.createElement("button");
+			barBtn.type = "button";
+			barBtn.className = "studio-v2-track-bar";
+			barBtn.setAttribute("aria-label", ariaDesc);
+			barBtn.setAttribute("aria-pressed", String(isSelected));
+			barBtn.title = `${labelText} · ${phaseMeta.label} (${Math.round(startMs)}–${Math.round(startMs + durationMs)} ms)`;
+			barBtn.style.cssText = `
+				position: absolute;
+				left: ${leftPct}%;
+				width: ${widthPct}%;
+				top: 5px;
+				height: 18px;
+				padding: 0 5px;
+				border-radius: 4px;
+				background: ${phaseMeta.color};
+				color: #090b0e;
+				border: ${isSelected ? "2px solid #ffffff" : "1px solid rgba(9, 11, 14, 0.45)"};
+				box-shadow: ${isSelected ? "0 0 0 1px rgba(255,255,255,0.6), 0 0 10px rgba(0,210,255,0.35)" : "none"};
+				cursor: pointer;
+				font-size: 9px;
+				font-weight: 700;
+				white-space: nowrap;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				text-align: left;
+			`;
+			barBtn.textContent = labelText;
+			barBtn.onclick = () => this.selectMotionTrack(trackIndex);
+
+			lane.appendChild(barBtn);
+			row.append(leftBtn, lane);
+			trackContainer.appendChild(row);
+		};
+
+		// 1. Multi-layer tracks ("Varias capas")
+		const multiTracks: Array<{ track: MotionTrack; index: number }> = [];
+		motion.timeline.forEach((track, index) => {
+			if ((Array.isArray(track.targets) && track.targets.length > 0) || Boolean(track.group)) {
+				multiTracks.push({ track, index });
+			}
+		});
+		if (multiTracks.length > 0) {
+			const groupHeader = document.createElement("div");
+			groupHeader.style.cssText = `
+				display: flex;
+				height: 24px;
+				border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};
+				background: ${StudioTokens.colors.surface2};
+			`;
+			const headerLeft = document.createElement("div");
+			headerLeft.style.cssText = `
+				width: 200px;
+				flex: 0 0 200px;
+				padding: 0 8px;
+				display: flex;
+				align-items: center;
+				border-right: 1px solid ${StudioTokens.colors.borderSubtle};
+				font-size: 10px;
+				font-weight: 700;
+				color: ${StudioTokens.colors.accent};
+				letter-spacing: 0.3px;
+			`;
+			headerLeft.textContent = "Varias capas";
+			const headerRight = document.createElement("div");
+			headerRight.style.cssText = "flex: 1; background: rgba(0, 0, 0, 0.14);";
+			groupHeader.append(headerLeft, headerRight);
+			trackContainer.appendChild(groupHeader);
+
+			for (const entry of multiTracks) {
+				renderTrackRow(entry.track, entry.index, this.formatMultiLayerTargetSummary(entry.track));
+			}
+		}
+
+		// 2. Per-layer rows in this.screen.elements order
+		const validLayerIds = new Set((motion.layers || []).map((l) => l.id));
+		const elems = this.screen.elements || [];
+		elems.forEach((elem) => {
+			if (elem.type === "container" && elem.id.startsWith("group_")) return;
+			const isLayerSelected = this.selectedElementIds.has(elem.id);
+			const layerRow = document.createElement("div");
+			layerRow.className = "studio-v2-layer-row";
+			layerRow.dataset.layerId = elem.id;
+			layerRow.style.cssText = `
+				display: flex;
+				height: 28px;
+				border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};
+				background: ${isLayerSelected ? StudioTokens.colors.surface3 : StudioTokens.colors.surface2};
+			`;
+
+			const layerLeft = document.createElement("div");
+			layerLeft.style.cssText = `
+				width: 200px;
+				flex: 0 0 200px;
+				padding: 0 6px 0 8px;
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				gap: 4px;
+				border-right: 1px solid ${StudioTokens.colors.borderSubtle};
+				overflow: hidden;
+			`;
+
+			const nameBtn = document.createElement("button");
+			nameBtn.type = "button";
+			nameBtn.textContent = elem.name || elem.id;
+			nameBtn.title = elem.name || elem.id;
+			nameBtn.style.cssText = `
+				flex: 1;
+				min-width: 0;
+				background: transparent;
+				border: 0;
+				padding: 0;
+				text-align: left;
+				font-size: ${StudioTokens.typography.sizeSm};
+				font-weight: 600;
+				color: ${StudioTokens.colors.textPrimary};
+				white-space: nowrap;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				cursor: pointer;
+			`;
+			nameBtn.onclick = () => this.selectElement(elem.id);
+
+			const addBtn = document.createElement("button");
+			addBtn.type = "button";
+			addBtn.textContent = "+ Animación";
+			addBtn.setAttribute("aria-label", `Añadir animación a ${elem.name || elem.id}`);
+			addBtn.disabled = !validLayerIds.has(elem.id);
+			addBtn.style.cssText = `
+				flex-shrink: 0;
+				background: ${StudioTokens.colors.surface3};
+				border: 1px solid ${StudioTokens.colors.accentBorder};
+				color: ${StudioTokens.colors.accent};
+				font-size: 9px;
+				font-weight: 600;
+				padding: 2px 5px;
+				border-radius: 3px;
+				cursor: pointer;
+			`;
+			addBtn.onclick = (e) => {
+				e.stopPropagation();
+				this.openAddAnimationMenu(addBtn, elem.id);
+			};
+
+			layerLeft.append(nameBtn, addBtn);
+
+			const layerLane = document.createElement("div");
+			layerLane.style.cssText = "flex: 1; background: rgba(0, 0, 0, 0.14);";
+
+			layerRow.append(layerLeft, layerLane);
+			trackContainer.appendChild(layerRow);
+
+			// Child rows: tracks whose single target is this layer
+			motion.timeline.forEach((track, trackIndex) => {
+				if (track.target === elem.id && !track.targets && !track.group) {
+					renderTrackRow(track, trackIndex);
+				}
+			});
+		});
+	}
+
+	private closeAddAnimationMenu(): void {
+		if (this.addAnimationMenuOutsideHandler && typeof document !== "undefined") {
+			document.removeEventListener("mousedown", this.addAnimationMenuOutsideHandler);
+			this.addAnimationMenuOutsideHandler = null;
+		}
+		if (this.addAnimationMenuKeyHandler && typeof window !== "undefined") {
+			window.removeEventListener("keydown", this.addAnimationMenuKeyHandler, true);
+			this.addAnimationMenuKeyHandler = null;
+		}
+		if (this.addAnimationMenuEl) {
+			this.addAnimationMenuEl.remove();
+			this.addAnimationMenuEl = null;
+		}
+	}
+
+	private openAddAnimationMenu(anchorEl: HTMLElement, layerId: string): void {
+		this.closeAddAnimationMenu();
+		const motion = this.getV2Motion();
+		if (!motion || typeof document === "undefined") return;
+		const layer = motion.layers.find((l) => l.id === layerId);
+		if (!layer) return;
+
+		const isTextLayer = DeathScreenEditor.INSPECTOR_TEXT_LAYER_TYPES.has(layer.type);
+		const menu = document.createElement("div");
+		menu.className = "studio-add-animation-menu";
+		menu.setAttribute("role", "menu");
+		menu.setAttribute("aria-label", "Añadir animación");
+		menu.style.cssText = `
+			position: fixed;
+			width: 230px;
+			max-height: 360px;
+			overflow-y: auto;
+			background: ${StudioTokens.colors.surface1};
+			border: 1px solid ${StudioTokens.colors.borderStrong};
+			border-radius: ${StudioTokens.radii.md};
+			box-shadow: ${StudioTokens.shadows.dropdown};
+			padding: 6px;
+			z-index: 1000010;
+			display: flex;
+			flex-direction: column;
+			gap: 4px;
+			font-family: ${StudioTokens.typography.fontFamily};
+		`;
+
+		const errBox = document.createElement("div");
+		errBox.setAttribute("role", "alert");
+		errBox.style.cssText = `display:none;color:${StudioTokens.colors.danger};font-size:10px;line-height:1.35;padding:4px 6px;background:${StudioTokens.colors.dangerBg};border-radius:4px;`;
+
+		const addSectionTitle = (title: string) => {
+			const h = document.createElement("div");
+			h.textContent = title;
+			h.style.cssText = `font-size: 10px; font-weight: 700; color: ${StudioTokens.colors.accent}; padding: 4px 6px 2px; letter-spacing: 0.4px;`;
+			menu.appendChild(h);
+		};
+
+		const addMenuItem = (label: string, onPick: () => void) => {
+			const btn = document.createElement("button");
+			btn.type = "button";
+			btn.setAttribute("role", "menuitem");
+			btn.textContent = label;
+			btn.style.cssText = `
+				width: 100%;
+				text-align: left;
+				background: transparent;
+				border: 0;
+				border-radius: ${StudioTokens.radii.sm};
+				padding: 5px 8px;
+				font-size: 11px;
+				color: ${StudioTokens.colors.textPrimary};
+				cursor: pointer;
+			`;
+			btn.onmouseenter = () => { btn.style.background = StudioTokens.colors.surface3; };
+			btn.onmouseleave = () => { btn.style.background = "transparent"; };
+			btn.onclick = () => onPick();
+			menu.appendChild(btn);
+		};
+
+		const commitNewTrack = (build: (comp: MotionComposition) => void) => {
+			let createdIndex = -1;
+			const ok = this.applyMotionEdit((comp) => {
+				build(comp);
+				createdIndex = comp.timeline.length - 1;
+			}, errBox);
+			if (ok && createdIndex >= 0) {
+				this.closeAddAnimationMenu();
+				this.selectMotionTrack(createdIndex);
+			}
+		};
+
+		// Group 1: Effects
+		addSectionTitle("Efectos");
+		for (const [id, spec] of Object.entries(MOTION_EFFECTS)) {
+			const compatible = spec.on.includes("layer") || (isTextLayer && spec.on.includes("segment"));
+			if (!compatible) continue;
+			addMenuItem(spec.label, () => {
+				const segmentOnly = !spec.on.includes("layer") && spec.on.includes("segment");
+				commitNewTrack((comp) => {
+					const track = {
+						target: layerId,
+						phase: spec.phases[0],
+						at: 0,
+						duration: 600,
+						effect: id,
+						options: {},
+						...(segmentOnly ? { segments: "chars" as const } : {}),
+					} as unknown as MotionTrack;
+					if (segmentOnly) {
+						this.ensureLayerSplitForSegments(comp, [layerId], "chars");
+					}
+					comp.timeline.push(track);
+				});
+			});
+		}
+
+		// Group 2: Properties
+		addSectionTitle("Propiedades");
+		const propPresets: Array<{ label: string; properties: MotionTrack["properties"] }> = [
+			{ label: "Aparecer", properties: { opacity: [0, 1] } },
+			{ label: "Deslizar", properties: { translateY: [40, 0], opacity: [0, 1] } },
+			{ label: "Escalar", properties: { scale: [0.6, 1] } },
+			{ label: "Girar", properties: { rotate: [-10, 0] } },
+		];
+		for (const preset of propPresets) {
+			addMenuItem(preset.label, () => {
+				commitNewTrack((comp) => {
+					comp.timeline.push({
+						target: layerId,
+						phase: "enter",
+						at: 0,
+						duration: 600,
+						properties: structuredClone(preset.properties),
+						ease: "outCubic",
+					});
+				});
+			});
+		}
+
+		menu.appendChild(errBox);
+		document.body.appendChild(menu);
+		this.addAnimationMenuEl = menu;
+
+		const anchorRect = anchorEl.getBoundingClientRect();
+		const menuRect = menu.getBoundingClientRect();
+		const left = Math.max(8, Math.min(window.innerWidth - menuRect.width - 8, anchorRect.left));
+		const spaceBelow = window.innerHeight - anchorRect.bottom - 8;
+		const top = spaceBelow >= menuRect.height
+			? anchorRect.bottom + 4
+			: Math.max(8, anchorRect.top - menuRect.height - 4);
+		menu.style.left = `${left}px`;
+		menu.style.top = `${top}px`;
+
+		this.addAnimationMenuOutsideHandler = (ev: MouseEvent) => {
+			if (this.addAnimationMenuEl && !this.addAnimationMenuEl.contains(ev.target as Node) && ev.target !== anchorEl) {
+				this.closeAddAnimationMenu();
+			}
+		};
+		this.addAnimationMenuKeyHandler = (ev: KeyboardEvent) => {
+			if (ev.key === "Escape") {
+				ev.preventDefault();
+				ev.stopPropagation();
+				this.closeAddAnimationMenu();
+			}
+		};
+		document.addEventListener("mousedown", this.addAnimationMenuOutsideHandler);
+		window.addEventListener("keydown", this.addAnimationMenuKeyHandler, true);
+	}
+
+	private buildV2LayersFromCurrentElements(): MotionLayer[] {
+		const supportedStyle = new Set([
+			"fontSize", "fontWeight", "fontFamily", "color", "textAlign", "textTransform",
+			"letterSpacing", "lineHeight", "backgroundColor", "borderColor", "borderWidth",
+			"borderRadius", "opacity", "padding", "boxShadow", "textShadow", "rotation",
+			"scaleX", "scaleY", "gradient", "filter", "clipPath",
+			"fontStyle", "perspective", "mixBlendMode", "zIndex",
+		]);
+		const validActions = new Set(["respawn", "spectate", "restart", "lobby"]);
+		return (this.screen.elements || [])
+			.filter((element) => !(element.type === "container" && element.id.startsWith("group_")))
+			.map((element) => {
+				const style: Record<string, string | number> = {};
+				for (const [key, rawValue] of Object.entries(element.style || {})) {
+					if (!supportedStyle.has(key)) continue;
+					if (typeof rawValue !== "string" && typeof rawValue !== "number") continue;
+					if (key === "fontFamily" && typeof rawValue === "string") {
+						style[key] = Object.prototype.hasOwnProperty.call(MOTION_FONTS, rawValue) || /^var\(--vm-[a-z][a-z0-9_-]*\)$/.test(rawValue)
+							? rawValue
+							: closestMotionFont(rawValue);
+					} else {
+						style[key] = rawValue;
+					}
+				}
+				const layer: MotionLayer = {
+					id: element.id,
+					type: element.type,
+					content: element.content,
+					x: element.x,
+					y: element.y,
+					width: element.width,
+					height: element.height,
+					style,
+				};
+				if (element.action && validActions.has(element.action)) {
+					layer.action = element.action;
+				}
+				if (element.groupId) {
+					layer.group = this.normalizeStudioGroupId(element.groupId);
+				}
+				return layer;
+			});
+	}
+
+	private createV2UpgradeBanner(): HTMLElement {
+		const isV1 = (this.screen.motion as MotionComposition | undefined)?.schemaVersion === 1;
+		const banner = document.createElement("div");
+		banner.className = "studio-v2-upgrade-banner";
+		banner.style.cssText = `
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 10px;
+			padding: 6px 12px;
+			background: ${StudioTokens.colors.accentMuted};
+			border-bottom: 1px solid ${StudioTokens.colors.accentBorder};
+			font-size: 11px;
+			color: ${StudioTokens.colors.textPrimary};
+		`;
+
+		const leftCol = document.createElement("div");
+		leftCol.style.cssText = "display: flex; flex-direction: column; gap: 2px; min-width: 0;";
+
+		const msg = document.createElement("span");
+		msg.textContent = isV1
+			? "Esta pantalla usa animaciones v1. Actualiza a Viper Motion para editar pistas, efectos, escalonado y texto por letras."
+			: "Esta pantalla aún no usa Viper Motion. Actívalo para animar por pistas, efectos y curvas.";
+		leftCol.appendChild(msg);
+
+		const errEl = document.createElement("div");
+		errEl.setAttribute("role", "alert");
+		errEl.style.cssText = `display: none; color: ${StudioTokens.colors.danger}; font-size: 10px;`;
+		leftCol.appendChild(errEl);
+
+		const upgradeBtn = document.createElement("button");
+		upgradeBtn.type = "button";
+		upgradeBtn.textContent = "Animar con Viper Motion";
+		upgradeBtn.style.cssText = `
+			flex-shrink: 0;
+			background: ${StudioTokens.colors.accent};
+			color: #090b0e;
+			border: 0;
+			padding: 4px 10px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: 11px;
+			font-weight: 700;
+			cursor: pointer;
+		`;
+		upgradeBtn.onclick = () => {
+			errEl.textContent = "";
+			errEl.style.display = "none";
+			const current = this.screen.motion as MotionComposition | undefined;
+			if (current) {
+				// v1: sync first so v1 rebuilds tracks from element keyframes, then upgrade
+				this.onSync();
+				const upgraded = upgradeMotionComposition(this.screen.motion, { context: "death" });
+				if (!upgraded.composition) {
+					errEl.textContent = upgraded.errors[0] || "No se pudo convertir la composición a Viper Motion v2.";
+					errEl.style.display = "block";
+					return;
+				}
+				const checked = validateMotionJson(upgraded.composition, { context: "death" });
+				if (!checked.composition) {
+					errEl.textContent = checked.errors[0] || "La composición convertida no es válida.";
+					errEl.style.display = "block";
+					return;
+				}
+				this.recordHistory();
+				this.screen.motion = upgraded.composition;
+				this.selectedMotionTrackIndex = null;
+				this.hasUnsavedChanges = true;
+				this.onSync();
+				this.scheduleHiddenMotionPreviewRebuild(true);
+				this.updateAll();
+			} else {
+				const baseMotion: MotionComposition = {
+					schemaVersion: 2,
+					name: "Mi composición",
+					compatibleTypes: ["death"],
+					durationMs: 6000,
+					layers: [],
+					timeline: [],
+				};
+				const candidate: MotionComposition = {
+					...baseMotion,
+					layers: this.buildV2LayersFromCurrentElements(),
+				};
+				const checked = validateMotionJson(candidate, { context: "death" });
+				if (!checked.composition) {
+					errEl.textContent = checked.errors[0] || "No se pudo crear una composición Viper Motion válida con las capas actuales.";
+					errEl.style.display = "block";
+					return;
+				}
+				this.recordHistory();
+				this.screen.motion = baseMotion;
+				this.selectedMotionTrackIndex = null;
+				this.hasUnsavedChanges = true;
+				this.onSync();
+				this.scheduleHiddenMotionPreviewRebuild(true);
+				this.updateAll();
+			}
+		};
+
+		banner.append(leftCol, upgradeBtn);
+		return banner;
+	}
+
+	private getDefaultPropertyValues(propKey: string): MotionValue[] {
+		const defaults: Record<string, MotionValue[]> = {
+			opacity: [0, 1],
+			translateX: [40, 0],
+			translateY: [40, 0],
+			translateZ: [-40, 0],
+			scale: [0.8, 1],
+			scaleX: [0.8, 1],
+			scaleY: [0.8, 1],
+			rotate: [-10, 0],
+			rotateX: [-15, 0],
+			rotateY: [-15, 0],
+			rotateZ: [-10, 0],
+			skewX: [-10, 0],
+			skewY: [-10, 0],
+			color: ["#ffffff", "#00d2ff"],
+			backgroundColor: ["#0f1217", "#00d2ff"],
+			borderColor: ["#283141", "#00d2ff"],
+			fill: ["#ffffff", "#00d2ff"],
+			stroke: ["#ffffff", "#00d2ff"],
+			letterSpacing: [0, 4],
+			blur: [8, 0],
+			brightness: [0.5, 1],
+			clipPath: ["inset(0% 100% 0% 0%)", "inset(0% 0% 0% 0%)"],
+			scramble: [1, 0],
+			strokeWidth: [1, 4],
+			strokeDashoffset: [100, 0],
+			draw: ["0 0", "0 1"],
+		};
+		if (defaults[propKey]) return structuredClone(defaults[propKey]!);
+		const spec = MOTION_PROPERTIES[propKey];
+		if (spec?.kind === "color") return ["#ffffff", "#00d2ff"];
+		if (spec?.kind === "number" || spec?.kind === "length") {
+			return [spec.min ?? 0, spec.max !== undefined ? Math.min(1, spec.max) : 1];
+		}
+		return [0, 1];
+	}
+
+	private collectPreservedTrackItems(track: MotionTrack): string[] {
+		const preserved: string[] = [];
+		if (track.shapes !== undefined) preserved.push("shapes");
+		if (Array.isArray(track.targets) && track.targets.length > 0) preserved.push("targets");
+		if (track.group !== undefined) preserved.push("group");
+		if (track.editable !== undefined) preserved.push("editable");
+		if (track.properties && typeof track.properties === "object") {
+			let hasSpread = false;
+			for (const [key, val] of Object.entries(track.properties)) {
+				if (!Array.isArray(val)) {
+					preserved.push(key);
+				} else if (val.some((item) => typeof item === "object" && item !== null)) {
+					hasSpread = true;
+				}
+			}
+			if (hasSpread) preserved.push("valores spread");
+		}
+		if (track.stagger && typeof track.stagger === "object") {
+			const editableStaggerKeys = new Set(["each", "from", "reversed"]);
+			for (const key of Object.keys(track.stagger)) {
+				if (!editableStaggerKeys.has(key)) {
+					preserved.push(`stagger.${key}`);
+				}
+			}
+			if (typeof track.stagger.from === "number") {
+				preserved.push("stagger.from (índice)");
+			}
+		}
+		if (track.ease && typeof track.ease === "object") {
+			if (track.ease.name === "spring" && "duration" in track.ease && track.ease.duration !== undefined) {
+				preserved.push("ease.duration");
+			} else if (track.ease.name !== "spring" && track.ease.name !== "cubicBezier" && track.ease.name !== "steps") {
+				preserved.push(`ease (${track.ease.name})`);
+			}
+		}
+		return preserved;
+	}
+
+	private renderMotionTrackInspector(motion: MotionComposition, trackIndex: number): HTMLElement {
+		const track = motion.timeline[trackIndex]!;
+		const phase: MotionTrackPhase = track.phase === "ambient" || track.phase === "exit" ? track.phase : "enter";
+		const targetKind: "layer" | "segment" | "shape" = track.segments ? "segment" : track.shapes !== undefined ? "shape" : "layer";
+		const groups = motionGroups(motion);
+		const targetIds = trackLayerIds(track, groups);
+		const targetLayers = targetIds
+			.map((id) => motion.layers.find((l) => l.id === id))
+			.filter((l): l is MotionLayer => Boolean(l));
+
+		const section = document.createElement("section");
+		section.className = "studio-v2-track-inspector";
+		section.setAttribute("aria-label", "Animación");
+		section.style.cssText = `
+			background: ${StudioTokens.colors.surface2};
+			border: 1px solid ${StudioTokens.colors.accentBorder};
+			border-radius: ${StudioTokens.radii.md};
+			padding: 10px;
+			display: flex;
+			flex-direction: column;
+			gap: 9px;
+		`;
+
+		const inputStyle = `
+			width: 100%;
+			box-sizing: border-box;
+			background: ${StudioTokens.colors.surface1};
+			color: ${StudioTokens.colors.textPrimary};
+			border: 1px solid ${StudioTokens.colors.borderNormal};
+			padding: 4px 6px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: 11px;
+			outline: none;
+		`;
+
+		const makeErr = (): HTMLElement => {
+			const el = document.createElement("div");
+			el.setAttribute("role", "alert");
+			el.style.cssText = `display: none; color: ${StudioTokens.colors.danger}; font-size: 10px; line-height: 1.35; margin-top: 2px;`;
+			return el;
+		};
+
+		const makeField = (labelText: string, control: HTMLElement, errEl?: HTMLElement): HTMLElement => {
+			const wrap = document.createElement("div");
+			wrap.style.cssText = "display: flex; flex-direction: column; gap: 3px;";
+			const lbl = document.createElement("span");
+			lbl.textContent = labelText;
+			lbl.style.cssText = `font-size: 10px; font-weight: 600; color: ${StudioTokens.colors.textSecondary};`;
+			wrap.append(lbl, control);
+			if (errEl) wrap.appendChild(errEl);
+			return wrap;
+		};
+
+		// Section Heading
+		const headingRow = document.createElement("div");
+		headingRow.style.cssText = "display: flex; align-items: center; justify-content: space-between; gap: 6px;";
+		const heading = document.createElement("strong");
+		heading.textContent = "Animación";
+		heading.style.cssText = `font-size: 12px; color: ${StudioTokens.colors.accent}; letter-spacing: 0.3px;`;
+		const targetBadge = document.createElement("span");
+		targetBadge.textContent = track.target || this.formatMultiLayerTargetSummary(track);
+		targetBadge.style.cssText = `font-size: 9px; color: ${StudioTokens.colors.textSecondary}; background: ${StudioTokens.colors.surface1}; border: 1px solid ${StudioTokens.colors.borderSubtle}; padding: 1px 6px; border-radius: 3px; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;`;
+		headingRow.append(heading, targetBadge);
+		section.appendChild(headingRow);
+
+		// 1. Nombre
+		const nameErr = makeErr();
+		const nameInput = document.createElement("input");
+		nameInput.type = "text";
+		nameInput.maxLength = 60;
+		nameInput.value = track.name || "";
+		nameInput.placeholder = "Nombre opcional (máx. 60)";
+		nameInput.setAttribute("aria-label", "Nombre");
+		nameInput.style.cssText = inputStyle;
+		nameInput.onchange = () => {
+			const val = nameInput.value.trim();
+			this.applyMotionEdit((c) => {
+				const t = c.timeline[trackIndex]!;
+				if (val) t.name = val;
+				else delete t.name;
+			}, nameErr);
+		};
+		section.appendChild(makeField("Nombre", nameInput, nameErr));
+
+		// 2. Fase
+		const phaseErr = makeErr();
+		const phaseSel = document.createElement("select");
+		phaseSel.setAttribute("aria-label", "Fase");
+		phaseSel.style.cssText = inputStyle;
+		for (const [val, text] of [["enter", "Entrada"], ["ambient", "Ambiente"], ["exit", "Salida"]] as const) {
+			const opt = document.createElement("option");
+			opt.value = val;
+			opt.textContent = text;
+			if (phase === val) opt.selected = true;
+			phaseSel.appendChild(opt);
+		}
+		phaseSel.onchange = () => {
+			const nextPhase = phaseSel.value as MotionTrackPhase;
+			this.applyMotionEdit((c) => {
+				const t = c.timeline[trackIndex]!;
+				t.phase = nextPhase;
+				if (nextPhase === "ambient") delete t.loop;
+			}, phaseErr, { rerenderInspector: true });
+		};
+		section.appendChild(makeField("Fase", phaseSel, phaseErr));
+
+		// 3. Empieza (tiempo o etiqueta + crear etiqueta aquí)
+		const atErr = makeErr();
+		const atWrap = document.createElement("div");
+		atWrap.style.cssText = "display: flex; flex-direction: column; gap: 5px;";
+		const labelEntries = Object.entries(motion.labels || {});
+		const isLabelAt = typeof track.at === "object" && track.at !== null;
+
+		const atModeSel = document.createElement("select");
+		atModeSel.setAttribute("aria-label", "Tipo de inicio");
+		atModeSel.style.cssText = inputStyle;
+		for (const [val, text] of [["time", "Tiempo (ms)"], ["label", "Etiqueta"]] as const) {
+			const opt = document.createElement("option");
+			opt.value = val;
+			opt.textContent = text;
+			if ((isLabelAt ? "label" : "time") === val) opt.selected = true;
+			atModeSel.appendChild(opt);
+		}
+		atWrap.appendChild(atModeSel);
+
+		const atDetailBox = document.createElement("div");
+		atDetailBox.style.cssText = "display: flex; gap: 6px; align-items: center;";
+
+		const renderAtDetail = (mode: "time" | "label") => {
+			atDetailBox.innerHTML = "";
+			if (mode === "time") {
+				const atNum = document.createElement("input");
+				atNum.type = "number";
+				atNum.min = "0";
+				atNum.step = "50";
+				atNum.setAttribute("aria-label", "Empieza (ms)");
+				atNum.value = String(typeof track.at === "number" ? track.at : resolveTrackStart(track, motion.labels));
+				atNum.style.cssText = inputStyle;
+				atNum.onchange = () => {
+					const val = Number(atNum.value);
+					this.applyMotionEdit((c) => {
+						c.timeline[trackIndex]!.at = val;
+					}, atErr);
+				};
+				atDetailBox.appendChild(atNum);
+			} else if (labelEntries.length === 0) {
+				const hint = document.createElement("span");
+				hint.textContent = "Sin etiquetas aún. Usa «Crear etiqueta aquí».";
+				hint.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textMuted};`;
+				atDetailBox.appendChild(hint);
+			} else {
+				const lblSel = document.createElement("select");
+				lblSel.setAttribute("aria-label", "Etiqueta");
+				lblSel.style.cssText = `${inputStyle} flex: 1;`;
+				const currentLbl = isLabelAt ? (track.at as { label: string; offset?: number }).label : labelEntries[0]![0];
+				for (const [lblName, lblMs] of labelEntries) {
+					const opt = document.createElement("option");
+					opt.value = lblName;
+					opt.textContent = `${lblName} (${lblMs} ms)`;
+					if (lblName === currentLbl) opt.selected = true;
+					lblSel.appendChild(opt);
+				}
+				const offNum = document.createElement("input");
+				offNum.type = "number";
+				offNum.step = "50";
+				offNum.title = "Desplazamiento en ms";
+				offNum.setAttribute("aria-label", "Desplazamiento (ms)");
+				offNum.value = String(isLabelAt ? ((track.at as { label: string; offset?: number }).offset ?? 0) : 0);
+				offNum.style.cssText = `${inputStyle} width: 78px; flex-shrink: 0;`;
+
+				const commitLabelAt = () => {
+					const labelName = lblSel.value;
+					const offset = Number(offNum.value);
+					this.applyMotionEdit((c) => {
+						c.timeline[trackIndex]!.at = offset ? { label: labelName, offset } : { label: labelName };
+					}, atErr);
+				};
+				lblSel.onchange = commitLabelAt;
+				offNum.onchange = commitLabelAt;
+				atDetailBox.append(lblSel, offNum);
+			}
+		};
+		renderAtDetail(isLabelAt ? "label" : "time");
+		atModeSel.onchange = () => {
+			if (atModeSel.value === "time") {
+				const resolved = resolveTrackStart(track, motion.labels);
+				this.applyMotionEdit((c) => {
+					c.timeline[trackIndex]!.at = resolved;
+				}, atErr, { rerenderInspector: true });
+			} else if (labelEntries.length > 0) {
+				const firstLabel = labelEntries[0]![0];
+				this.applyMotionEdit((c) => {
+					c.timeline[trackIndex]!.at = { label: firstLabel, offset: 0 };
+				}, atErr, { rerenderInspector: true });
+			} else {
+				renderAtDetail("label");
+			}
+		};
+		atWrap.appendChild(atDetailBox);
+
+		// "Crear etiqueta aquí" inline form
+		const createLabelBtn = document.createElement("button");
+		createLabelBtn.type = "button";
+		createLabelBtn.textContent = "Crear etiqueta aquí";
+		createLabelBtn.style.cssText = `
+			align-self: flex-start;
+			background: ${StudioTokens.colors.surface3};
+			border: 1px solid ${StudioTokens.colors.borderNormal};
+			color: ${StudioTokens.colors.accent};
+			font-size: 10px;
+			font-weight: 600;
+			padding: 3px 7px;
+			border-radius: ${StudioTokens.radii.sm};
+			cursor: pointer;
+		`;
+		const labelCreatorBox = document.createElement("div");
+		labelCreatorBox.style.cssText = "display: none; gap: 4px; align-items: center;";
+		const newLabelInput = document.createElement("input");
+		newLabelInput.type = "text";
+		newLabelInput.placeholder = "ej. golpe_1";
+		newLabelInput.setAttribute("aria-label", "Nombre de la nueva etiqueta");
+		newLabelInput.style.cssText = `${inputStyle} flex: 1;`;
+		const saveLabelBtn = document.createElement("button");
+		saveLabelBtn.type = "button";
+		saveLabelBtn.textContent = "Guardar";
+		saveLabelBtn.style.cssText = `background:${StudioTokens.colors.accent};color:#090b0e;border:0;padding:4px 7px;border-radius:3px;font-size:10px;font-weight:700;cursor:pointer;`;
+		const cancelLabelBtn = document.createElement("button");
+		cancelLabelBtn.type = "button";
+		cancelLabelBtn.textContent = "Cancelar";
+		cancelLabelBtn.style.cssText = `background:${StudioTokens.colors.surface3};color:${StudioTokens.colors.textSecondary};border:1px solid ${StudioTokens.colors.borderNormal};padding:4px 6px;border-radius:3px;font-size:10px;cursor:pointer;`;
+		labelCreatorBox.append(newLabelInput, saveLabelBtn, cancelLabelBtn);
+
+		const submitNewLabel = () => {
+			const name = newLabelInput.value.trim();
+			const currentMs = resolveTrackStart(track, motion.labels);
+			const ok = this.applyMotionEdit((c) => {
+				(c.labels ||= {})[name] = currentMs;
+			}, atErr, { rerenderInspector: true });
+			if (ok) {
+				labelCreatorBox.style.display = "none";
+				newLabelInput.value = "";
+			}
+		};
+		createLabelBtn.onclick = () => {
+			labelCreatorBox.style.display = "flex";
+			newLabelInput.focus();
+		};
+		saveLabelBtn.onclick = submitNewLabel;
+		cancelLabelBtn.onclick = () => {
+			labelCreatorBox.style.display = "none";
+			newLabelInput.value = "";
+			atErr.style.display = "none";
+		};
+		newLabelInput.onkeydown = (e) => {
+			if (e.key === "Enter") {
+				e.preventDefault();
+				submitNewLabel();
+			} else if (e.key === "Escape") {
+				e.preventDefault();
+				cancelLabelBtn.click();
+			}
+		};
+
+		atWrap.append(createLabelBtn, labelCreatorBox);
+		section.appendChild(makeField("Empieza", atWrap, atErr));
+
+		// 4. Duración (ms)
+		const durErr = makeErr();
+		const durInput = document.createElement("input");
+		durInput.type = "number";
+		durInput.min = "0";
+		durInput.max = String(MOTION_LIMITS.durationMs);
+		durInput.step = "50";
+		durInput.value = String(track.duration);
+		durInput.setAttribute("aria-label", "Duración (ms)");
+		durInput.style.cssText = inputStyle;
+		durInput.onchange = () => {
+			const val = Number(durInput.value);
+			this.applyMotionEdit((c) => {
+				c.timeline[trackIndex]!.duration = val;
+			}, durErr);
+		};
+		section.appendChild(makeField("Duración (ms)", durInput, durErr));
+
+		// 5. Curva (MOTION_EASE_NAMES + Rebote spring, Bézier, Pasos)
+		const easeErr = makeErr();
+		const easeWrap = document.createElement("div");
+		easeWrap.style.cssText = "display: flex; flex-direction: column; gap: 5px;";
+		const currentEase = track.ease;
+		let easeMode = "linear";
+		if (typeof currentEase === "string") {
+			easeMode = currentEase;
+		} else if (currentEase && typeof currentEase === "object") {
+			if (currentEase.name === "spring") easeMode = "__spring__";
+			else if (currentEase.name === "cubicBezier") easeMode = "__cubicBezier__";
+			else if (currentEase.name === "steps") easeMode = "__steps__";
+			else easeMode = "__structured_other__";
+		}
+
+		const easeSel = document.createElement("select");
+		easeSel.setAttribute("aria-label", "Curva");
+		easeSel.style.cssText = inputStyle;
+
+		const namedGroup = document.createElement("optgroup");
+		namedGroup.label = "Curvas";
+		for (const name of MOTION_EASE_NAMES) {
+			const opt = document.createElement("option");
+			opt.value = name;
+			opt.textContent = name;
+			if (easeMode === name) opt.selected = true;
+			namedGroup.appendChild(opt);
+		}
+		easeSel.appendChild(namedGroup);
+
+		const structGroup = document.createElement("optgroup");
+		structGroup.label = "Estructuradas";
+		for (const [val, text] of [["__spring__", "Rebote (spring)"], ["__cubicBezier__", "Bézier"], ["__steps__", "Pasos"]] as const) {
+			const opt = document.createElement("option");
+			opt.value = val;
+			opt.textContent = text;
+			if (easeMode === val) opt.selected = true;
+			structGroup.appendChild(opt);
+		}
+		if (easeMode === "__structured_other__" && currentEase && typeof currentEase === "object") {
+			const opt = document.createElement("option");
+			opt.value = "__structured_other__";
+			opt.textContent = `${currentEase.name} (estructurada)`;
+			opt.selected = true;
+			structGroup.appendChild(opt);
+		}
+		easeSel.appendChild(structGroup);
+
+		easeSel.onchange = () => {
+			const picked = easeSel.value;
+			if (picked === "__structured_other__") return;
+			let nextEase: MotionEase;
+			if (picked === "__spring__") nextEase = { name: "spring", bounce: 0.3 };
+			else if (picked === "__cubicBezier__") nextEase = { name: "cubicBezier", points: [0.25, 0.1, 0.25, 1] };
+			else if (picked === "__steps__") nextEase = { name: "steps", count: 4 };
+			else nextEase = picked;
+			this.applyMotionEdit((c) => {
+				c.timeline[trackIndex]!.ease = nextEase;
+			}, easeErr, { rerenderInspector: true });
+		};
+		easeWrap.appendChild(easeSel);
+
+		if (currentEase && typeof currentEase === "object" && currentEase.name === "spring") {
+			const bounceRow = document.createElement("div");
+			bounceRow.style.cssText = "display: flex; align-items: center; gap: 6px;";
+			const bLbl = document.createElement("span");
+			bLbl.textContent = "Rebote (bounce)";
+			bLbl.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textSecondary}; flex-shrink: 0;`;
+			const bNum = document.createElement("input");
+			bNum.type = "number";
+			bNum.min = "0";
+			bNum.max = "1";
+			bNum.step = "0.05";
+			bNum.setAttribute("aria-label", "Rebote (bounce)");
+			bNum.value = String("bounce" in currentEase && currentEase.bounce !== undefined ? currentEase.bounce : 0.3);
+			bNum.style.cssText = inputStyle;
+			bNum.onchange = () => {
+				const val = Number(bNum.value);
+				this.applyMotionEdit((c) => {
+					const prev = c.timeline[trackIndex]!.ease;
+					const prevDur = prev && typeof prev === "object" && prev.name === "spring" && "duration" in prev ? prev.duration : undefined;
+					c.timeline[trackIndex]!.ease = prevDur !== undefined
+						? { name: "spring", bounce: val, duration: prevDur }
+						: { name: "spring", bounce: val };
+				}, easeErr);
+			};
+			bounceRow.append(bLbl, bNum);
+			easeWrap.appendChild(bounceRow);
+		} else if (currentEase && typeof currentEase === "object" && currentEase.name === "cubicBezier" && "points" in currentEase) {
+			const bezGrid = document.createElement("div");
+			bezGrid.style.cssText = "display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;";
+			const pts = currentEase.points;
+			const ptInputs: HTMLInputElement[] = [];
+			(["x1", "y1", "x2", "y2"] as const).forEach((axis, i) => {
+				const inp = document.createElement("input");
+				inp.type = "number";
+				inp.step = "0.05";
+				inp.title = axis;
+				inp.setAttribute("aria-label", `Bézier ${axis}`);
+				inp.value = String(pts[i] ?? 0);
+				inp.style.cssText = inputStyle;
+				ptInputs.push(inp);
+				bezGrid.appendChild(inp);
+			});
+			const commitBezier = () => {
+				const nextPts: [number, number, number, number] = [
+					Number(ptInputs[0]!.value),
+					Number(ptInputs[1]!.value),
+					Number(ptInputs[2]!.value),
+					Number(ptInputs[3]!.value),
+				];
+				this.applyMotionEdit((c) => {
+					c.timeline[trackIndex]!.ease = { name: "cubicBezier", points: nextPts };
+				}, easeErr);
+			};
+			ptInputs.forEach((inp) => { inp.onchange = commitBezier; });
+			easeWrap.appendChild(bezGrid);
+		} else if (currentEase && typeof currentEase === "object" && currentEase.name === "steps" && "count" in currentEase) {
+			const stepsRow = document.createElement("div");
+			stepsRow.style.cssText = "display: flex; align-items: center; gap: 6px;";
+			const sLbl = document.createElement("span");
+			sLbl.textContent = "Pasos (steps)";
+			sLbl.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textSecondary}; flex-shrink: 0;`;
+			const sNum = document.createElement("input");
+			sNum.type = "number";
+			sNum.min = "1";
+			sNum.max = "60";
+			sNum.step = "1";
+			sNum.setAttribute("aria-label", "Pasos (steps)");
+			sNum.value = String(currentEase.count);
+			sNum.style.cssText = inputStyle;
+			sNum.onchange = () => {
+				const val = Number(sNum.value);
+				this.applyMotionEdit((c) => {
+					c.timeline[trackIndex]!.ease = { name: "steps", count: val };
+				}, easeErr);
+			};
+			stepsRow.append(sLbl, sNum);
+			easeWrap.appendChild(stepsRow);
+		}
+		section.appendChild(makeField("Curva", easeWrap, easeErr));
+
+		// 6. Repetir y alternar
+		const repeatErr = makeErr();
+		const repeatRow = document.createElement("div");
+		repeatRow.style.cssText = "display: flex; align-items: center; justify-content: space-between; gap: 8px;";
+
+		const loopWrap = document.createElement("div");
+		loopWrap.style.cssText = "display: flex; align-items: center; gap: 6px; flex: 1;";
+		const loopLbl = document.createElement("span");
+		loopLbl.textContent = "Repetir";
+		loopLbl.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textSecondary};`;
+		loopWrap.appendChild(loopLbl);
+		if (phase === "ambient") {
+			const alwaysTag = document.createElement("span");
+			alwaysTag.textContent = "siempre";
+			alwaysTag.style.cssText = `font-size: 10px; font-weight: 700; color: ${StudioTokens.colors.success}; background: ${StudioTokens.colors.successBg}; border: 1px solid ${StudioTokens.colors.success}; padding: 2px 6px; border-radius: 3px;`;
+			loopWrap.appendChild(alwaysTag);
+		} else {
+			const loopInput = document.createElement("input");
+			loopInput.type = "number";
+			loopInput.min = "0";
+			loopInput.max = String(MOTION_LIMITS.loops);
+			loopInput.step = "1";
+			loopInput.setAttribute("aria-label", "Repetir");
+			loopInput.value = String(track.loop ?? 0);
+			loopInput.style.cssText = `${inputStyle} width: 64px;`;
+			loopInput.onchange = () => {
+				const val = Number(loopInput.value);
+				this.applyMotionEdit((c) => {
+					const t = c.timeline[trackIndex]!;
+					if (val === 0) delete t.loop;
+					else t.loop = val;
+				}, repeatErr);
+			};
+			loopWrap.appendChild(loopInput);
+		}
+
+		const altLabel = document.createElement("label");
+		altLabel.style.cssText = `display: flex; align-items: center; gap: 5px; font-size: 10px; color: ${StudioTokens.colors.textPrimary}; cursor: pointer;`;
+		const altChk = document.createElement("input");
+		altChk.type = "checkbox";
+		altChk.checked = phase === "ambient" ? track.alternate !== false : track.alternate === true;
+		altChk.onchange = () => {
+			this.applyMotionEdit((c) => {
+				const t = c.timeline[trackIndex]!;
+				if (phase === "ambient") {
+					t.alternate = altChk.checked;
+				} else if (altChk.checked) {
+					t.alternate = true;
+				} else {
+					delete t.alternate;
+				}
+			}, repeatErr);
+		};
+		const altText = document.createElement("span");
+		altText.textContent = "Alternar";
+		altLabel.append(altChk, altText);
+
+		repeatRow.append(loopWrap, altLabel);
+		const repeatWrap = document.createElement("div");
+		repeatWrap.style.cssText = "display: flex; flex-direction: column; gap: 2px;";
+		repeatWrap.append(repeatRow, repeatErr);
+		section.appendChild(repeatWrap);
+
+		// 7. Partir el texto (solo si capa de texto)
+		const isTextTarget = targetLayers.length > 0
+			&& targetLayers.every((l) => DeathScreenEditor.INSPECTOR_TEXT_LAYER_TYPES.has(l.type))
+			&& track.shapes === undefined;
+		if (isTextTarget) {
+			const segErr = makeErr();
+			const segSel = document.createElement("select");
+			segSel.setAttribute("aria-label", "Partir el texto");
+			segSel.style.cssText = inputStyle;
+			for (const [val, text] of [["", "Sin partir"], ["chars", "Letras"], ["words", "Palabras"], ["lines", "Líneas"]] as const) {
+				const opt = document.createElement("option");
+				opt.value = val;
+				opt.textContent = text;
+				if ((track.segments ?? "") === val) opt.selected = true;
+				segSel.appendChild(opt);
+			}
+			segSel.onchange = () => {
+				const nextSeg = segSel.value as "" | "chars" | "words" | "lines";
+				this.applyMotionEdit((c) => {
+					const t = c.timeline[trackIndex]!;
+					if (!nextSeg) {
+						delete t.segments;
+					} else {
+						t.segments = nextSeg;
+						const ids = trackLayerIds(t, motionGroups(c));
+						this.ensureLayerSplitForSegments(c, ids, nextSeg);
+					}
+				}, segErr, { rerenderInspector: true });
+			};
+			section.appendChild(makeField("Partir el texto", segSel, segErr));
+		}
+
+		// 8. Escalonado (visible si hay segments o varias capas)
+		// An effect that has its own stagger options (each / from) overrides the track's stagger when it expands:
+		// showing both would offer a control that does nothing, so the effect's form is the only one shown.
+		const effectOwnsStagger = Boolean(track.effect && MOTION_EFFECTS[track.effect] && ("each" in MOTION_EFFECTS[track.effect]!.options || "from" in MOTION_EFFECTS[track.effect]!.options));
+		const showStagger = !effectOwnsStagger && Boolean(track.segments || (Array.isArray(track.targets) && track.targets.length > 1) || track.group);
+		if (showStagger) {
+			const stagErr = makeErr();
+			const stagBox = document.createElement("div");
+			stagBox.style.cssText = `background: ${StudioTokens.colors.surface1}; border: 1px solid ${StudioTokens.colors.borderSubtle}; border-radius: ${StudioTokens.radii.sm}; padding: 7px; display: flex; flex-direction: column; gap: 6px;`;
+
+			const stagRow = document.createElement("div");
+			stagRow.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 6px;";
+
+			const eachInput = document.createElement("input");
+			eachInput.type = "number";
+			eachInput.min = "0";
+			eachInput.max = "1000";
+			eachInput.step = "5";
+			eachInput.setAttribute("aria-label", "Escalonado cada (ms)");
+			eachInput.value = String(track.stagger?.each ?? 0);
+			eachInput.style.cssText = inputStyle;
+
+			const fromSel = document.createElement("select");
+			fromSel.setAttribute("aria-label", "Escalonado desde");
+			fromSel.style.cssText = inputStyle;
+			const currentFrom = track.stagger?.from ?? "first";
+			for (const [val, text] of [
+				["first", "Primero"],
+				["last", "Último"],
+				["center", "Centro"],
+				["edges", "Extremos"],
+				["random", "Aleatorio"],
+			] as const) {
+				const opt = document.createElement("option");
+				opt.value = val;
+				opt.textContent = text;
+				if (currentFrom === val) opt.selected = true;
+				fromSel.appendChild(opt);
+			}
+			if (typeof currentFrom === "number") {
+				const opt = document.createElement("option");
+				opt.value = "__num__";
+				opt.textContent = `Índice ${currentFrom}`;
+				opt.selected = true;
+				fromSel.appendChild(opt);
+			}
+
+			stagRow.append(makeField("Cada (ms)", eachInput), makeField("Desde", fromSel));
+
+			const revLbl = document.createElement("label");
+			revLbl.style.cssText = `display: flex; align-items: center; gap: 5px; font-size: 10px; color: ${StudioTokens.colors.textPrimary}; cursor: pointer;`;
+			const revChk = document.createElement("input");
+			revChk.type = "checkbox";
+			revChk.checked = Boolean(track.stagger?.reversed);
+			const revText = document.createElement("span");
+			revText.textContent = "Invertido (reversed)";
+			revLbl.append(revChk, revText);
+
+			const updateStagger = (patch: (stagger: MotionStagger) => void) => {
+				this.applyMotionEdit((c) => {
+					const t = c.timeline[trackIndex]!;
+					const next: MotionStagger = t.stagger ? structuredClone(t.stagger) : {};
+					patch(next);
+					t.stagger = next;
+				}, stagErr);
+			};
+
+			eachInput.onchange = () => {
+				const val = Number(eachInput.value);
+				updateStagger((s) => { s.each = val; });
+			};
+			fromSel.onchange = () => {
+				if (fromSel.value === "__num__") return;
+				const val = fromSel.value as Exclude<MotionStagger["from"], number | undefined>;
+				updateStagger((s) => { s.from = val; });
+			};
+			revChk.onchange = () => {
+				updateStagger((s) => {
+					if (revChk.checked) s.reversed = true;
+					else delete s.reversed;
+				});
+			};
+
+			stagBox.append(stagRow, revLbl);
+			section.appendChild(makeField("Escalonado", stagBox, stagErr));
+		}
+
+		// 9. Efecto (si tiene effect) O Propiedades (si no tiene effect)
+		if (track.effect !== undefined) {
+			const effErr = makeErr();
+			const effWrap = document.createElement("div");
+			effWrap.style.cssText = "display: flex; flex-direction: column; gap: 7px;";
+
+			const effSel = document.createElement("select");
+			effSel.setAttribute("aria-label", "Efecto");
+			effSel.style.cssText = inputStyle;
+			const compatibleEffects = Object.entries(MOTION_EFFECTS).filter(
+				([, spec]) => spec.phases.includes(phase) && spec.on.includes(targetKind),
+			);
+			const listedIds = new Set(compatibleEffects.map(([id]) => id));
+			if (track.effect && !listedIds.has(track.effect)) {
+				const fallbackSpec = MOTION_EFFECTS[track.effect];
+				const opt = document.createElement("option");
+				opt.value = track.effect;
+				opt.textContent = fallbackSpec ? fallbackSpec.label : track.effect;
+				opt.selected = true;
+				effSel.appendChild(opt);
+			}
+			for (const [id, spec] of compatibleEffects) {
+				const opt = document.createElement("option");
+				opt.value = id;
+				opt.textContent = spec.label;
+				if (track.effect === id) opt.selected = true;
+				effSel.appendChild(opt);
+			}
+			effSel.onchange = () => {
+				const nextId = effSel.value;
+				const nextSpec = MOTION_EFFECTS[nextId];
+				if (!nextSpec) return;
+				this.applyMotionEdit((c) => {
+					const t = c.timeline[trackIndex]!;
+					const prevOpts = t.options || {};
+					const nextOpts: Record<string, unknown> = {};
+					for (const [k, optSpec] of Object.entries(nextSpec.options)) {
+						nextOpts[k] = Object.prototype.hasOwnProperty.call(prevOpts, k) ? prevOpts[k] : optSpec.default;
+					}
+					t.effect = nextId;
+					t.options = nextOpts;
+					delete (t as Partial<MotionTrack>).properties;
+				}, effErr, { rerenderInspector: true });
+			};
+			effWrap.appendChild(makeField("Efecto", effSel, effErr));
+
+			const currentSpec = MOTION_EFFECTS[track.effect];
+			if (currentSpec && Object.keys(currentSpec.options).length > 0) {
+				const optsBox = document.createElement("div");
+				optsBox.style.cssText = `background: ${StudioTokens.colors.surface1}; border: 1px solid ${StudioTokens.colors.borderSubtle}; border-radius: ${StudioTokens.radii.sm}; padding: 7px; display: flex; flex-direction: column; gap: 7px;`;
+				const vectorShapeIds = targetLayers.flatMap((l) => (l.type === "vector" && Array.isArray(l.shapes) ? l.shapes.map((s) => s.id) : []));
+
+				for (const [optKey, optSpec] of Object.entries(currentSpec.options)) {
+					const optErr = makeErr();
+					const currentVal = Object.prototype.hasOwnProperty.call(track.options ?? {}, optKey)
+						? track.options![optKey]
+						: optSpec.default;
+
+					if (optSpec.type === "number") {
+						const min = optSpec.min ?? 0;
+						const max = optSpec.max ?? 100;
+						const step = (max - min) <= 2 ? "0.01" : "1";
+						const numRow = document.createElement("div");
+						numRow.style.cssText = "display: flex; align-items: center; gap: 6px;";
+
+						const range = document.createElement("input");
+						range.type = "range";
+						range.min = String(min);
+						range.max = String(max);
+						range.step = step;
+						range.value = String(currentVal);
+						range.setAttribute("aria-label", `${optSpec.label} (barra)`);
+						range.style.cssText = "flex: 1;";
+
+						const num = document.createElement("input");
+						num.type = "number";
+						num.min = String(min);
+						num.max = String(max);
+						num.step = step;
+						num.value = String(currentVal);
+						num.setAttribute("aria-label", optSpec.label);
+						num.style.cssText = `${inputStyle} width: 68px; flex-shrink: 0;`;
+
+						const commitNumber = (rawVal: string) => {
+							const parsed = Number(rawVal);
+							this.applyMotionEdit((c) => {
+								const t = c.timeline[trackIndex]!;
+								t.options = { ...(t.options || {}), [optKey]: parsed };
+							}, optErr);
+						};
+
+						range.oninput = () => { num.value = range.value; };
+						range.onchange = () => commitNumber(range.value);
+						num.onchange = () => {
+							range.value = num.value;
+							commitNumber(num.value);
+						};
+
+						numRow.append(range, num);
+						optsBox.appendChild(makeField(optSpec.label, numRow, optErr));
+					} else if (optSpec.type === "choice") {
+						const sel = document.createElement("select");
+						sel.setAttribute("aria-label", optSpec.label);
+						sel.style.cssText = inputStyle;
+						const choices = optSpec.choices && optSpec.choices.length > 0 ? [...optSpec.choices] : [...new Set(vectorShapeIds)];
+						if (typeof currentVal === "string" && currentVal && !choices.includes(currentVal)) {
+							choices.unshift(currentVal);
+						}
+						for (const ch of choices) {
+							const opt = document.createElement("option");
+							opt.value = ch;
+							opt.textContent = ch;
+							if (String(currentVal) === ch) opt.selected = true;
+							sel.appendChild(opt);
+						}
+						sel.onchange = () => {
+							const val = sel.value;
+							this.applyMotionEdit((c) => {
+								const t = c.timeline[trackIndex]!;
+								t.options = { ...(t.options || {}), [optKey]: val };
+							}, optErr);
+						};
+						optsBox.appendChild(makeField(optSpec.label, sel, optErr));
+					} else if (optSpec.type === "boolean") {
+						const chkWrap = document.createElement("div");
+						chkWrap.style.cssText = "display: flex; flex-direction: column; gap: 2px;";
+						const lbl = document.createElement("label");
+						lbl.style.cssText = `display: flex; align-items: center; gap: 6px; font-size: 11px; color: ${StudioTokens.colors.textPrimary}; cursor: pointer;`;
+						const chk = document.createElement("input");
+						chk.type = "checkbox";
+						chk.checked = Boolean(currentVal);
+						chk.onchange = () => {
+							const checked = chk.checked;
+							this.applyMotionEdit((c) => {
+								const t = c.timeline[trackIndex]!;
+								t.options = { ...(t.options || {}), [optKey]: checked };
+							}, optErr);
+						};
+						const txt = document.createElement("span");
+						txt.textContent = optSpec.label;
+						lbl.append(chk, txt);
+						chkWrap.append(lbl, optErr);
+						optsBox.appendChild(chkWrap);
+					}
+				}
+				effWrap.appendChild(optsBox);
+			}
+			section.appendChild(effWrap);
+		} else {
+			// Propiedades (no effect)
+			const propsSection = document.createElement("div");
+			propsSection.style.cssText = "display: flex; flex-direction: column; gap: 6px;";
+			const propsTitle = document.createElement("span");
+			propsTitle.textContent = "Propiedades";
+			propsTitle.style.cssText = `font-size: 10px; font-weight: 700; color: ${StudioTokens.colors.accent}; letter-spacing: 0.3px;`;
+			propsSection.appendChild(propsTitle);
+
+			const propEntries = Object.entries(track.properties || {});
+			const totalProps = propEntries.length;
+			for (const [propKey, propVal] of propEntries) {
+				if (!Array.isArray(propVal)) continue;
+				const spec = MOTION_PROPERTIES[propKey];
+				const propErr = makeErr();
+				const propCard = document.createElement("div");
+				propCard.style.cssText = `background: ${StudioTokens.colors.surface1}; border: 1px solid ${StudioTokens.colors.borderSubtle}; border-radius: ${StudioTokens.radii.sm}; padding: 6px; display: flex; flex-direction: column; gap: 5px;`;
+
+				const propHead = document.createElement("div");
+				propHead.style.cssText = "display: flex; align-items: center; justify-content: space-between; gap: 4px;";
+				const propName = document.createElement("span");
+				propName.textContent = spec ? `${propKey} (${spec.label})` : propKey;
+				propName.style.cssText = `font-size: 10px; font-weight: 600; color: ${StudioTokens.colors.textPrimary}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;`;
+				propHead.appendChild(propName);
+
+				if (totalProps > 1) {
+					const rmPropBtn = document.createElement("button");
+					rmPropBtn.type = "button";
+					rmPropBtn.textContent = "×";
+					rmPropBtn.title = `Quitar ${propKey}`;
+					rmPropBtn.setAttribute("aria-label", `Quitar propiedad ${propKey}`);
+					rmPropBtn.style.cssText = `background: transparent; border: 0; color: ${StudioTokens.colors.danger}; cursor: pointer; font-size: 12px; padding: 0 3px;`;
+					rmPropBtn.onclick = () => {
+						this.applyMotionEdit((c) => {
+							delete c.timeline[trackIndex]!.properties[propKey];
+						}, propErr, { rerenderInspector: true });
+					};
+					propHead.appendChild(rmPropBtn);
+				}
+				propCard.appendChild(propHead);
+
+				const valsGrid = document.createElement("div");
+				valsGrid.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px; align-items: center;";
+				const isNumericKind = spec?.kind === "number" || spec?.kind === "scramble";
+
+				propVal.forEach((val, valIdx) => {
+					if (typeof val === "object" && val !== null) {
+						const chip = document.createElement("span");
+						const sp = (val as { spread?: [number, number] }).spread;
+						chip.textContent = Array.isArray(sp) ? `spread [${sp[0]}, ${sp[1]}]` : "objeto";
+						chip.style.cssText = `font-size: 10px; color: ${StudioTokens.colors.textSecondary}; background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderNormal}; padding: 3px 6px; border-radius: 3px;`;
+						valsGrid.appendChild(chip);
+						return;
+					}
+					const inp = document.createElement("input");
+					inp.type = isNumericKind ? "number" : "text";
+					if (isNumericKind) {
+						if (spec?.min !== undefined) inp.min = String(spec.min);
+						if (spec?.max !== undefined) inp.max = String(spec.max);
+						inp.step = spec?.max !== undefined && spec.max <= 5 ? "0.05" : "1";
+					}
+					inp.value = String(val);
+					inp.setAttribute("aria-label", `${propKey} valor ${valIdx + 1}`);
+					inp.style.cssText = `${inputStyle} width: ${isNumericKind ? "62px" : "86px"};`;
+					inp.onchange = () => {
+						const raw = inp.value.trim();
+						let parsed: number | string;
+						if (isNumericKind) {
+							parsed = Number(raw);
+						} else if (spec?.kind === "length" && /^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(raw)) {
+							parsed = Number(raw);
+						} else {
+							parsed = raw;
+						}
+						this.applyMotionEdit((c) => {
+							const arr = c.timeline[trackIndex]!.properties[propKey];
+							if (Array.isArray(arr)) arr[valIdx] = parsed;
+						}, propErr);
+					};
+					valsGrid.appendChild(inp);
+				});
+				propCard.appendChild(valsGrid);
+
+				const valActions = document.createElement("div");
+				valActions.style.cssText = "display: flex; gap: 4px;";
+				const addValBtn = document.createElement("button");
+				addValBtn.type = "button";
+				addValBtn.textContent = "+ valor";
+				addValBtn.disabled = propVal.length >= MOTION_LIMITS.keyframes;
+				addValBtn.style.cssText = `background:${StudioTokens.colors.surface3};border:1px solid ${StudioTokens.colors.borderNormal};color:${addValBtn.disabled ? StudioTokens.colors.textDisabled : StudioTokens.colors.accent};font-size:10px;padding:2px 6px;border-radius:3px;cursor:${addValBtn.disabled ? "default" : "pointer"};`;
+				addValBtn.onclick = () => {
+					this.applyMotionEdit((c) => {
+						const arr = c.timeline[trackIndex]!.properties[propKey];
+						if (Array.isArray(arr) && arr.length < MOTION_LIMITS.keyframes) {
+							arr.push(structuredClone(arr[arr.length - 1]!));
+						}
+					}, propErr, { rerenderInspector: true });
+				};
+
+				const rmValBtn = document.createElement("button");
+				rmValBtn.type = "button";
+				rmValBtn.textContent = "− valor";
+				rmValBtn.disabled = propVal.length <= 2;
+				rmValBtn.style.cssText = `background:${StudioTokens.colors.surface3};border:1px solid ${StudioTokens.colors.borderNormal};color:${rmValBtn.disabled ? StudioTokens.colors.textDisabled : StudioTokens.colors.textSecondary};font-size:10px;padding:2px 6px;border-radius:3px;cursor:${rmValBtn.disabled ? "default" : "pointer"};`;
+				rmValBtn.onclick = () => {
+					this.applyMotionEdit((c) => {
+						const arr = c.timeline[trackIndex]!.properties[propKey];
+						if (Array.isArray(arr) && arr.length > 2) {
+							arr.pop();
+						}
+					}, propErr, { rerenderInspector: true });
+				};
+
+				valActions.append(addValBtn, rmValBtn);
+				propCard.append(valActions, propErr);
+				propsSection.appendChild(propCard);
+			}
+
+			// Añadir propiedad (closed list of MOTION_PROPERTIES valid for targetKind)
+			const addPropErr = makeErr();
+			const existingKeys = new Set(Object.keys(track.properties || {}));
+			const availableProps = Object.entries(MOTION_PROPERTIES).filter(
+				([key, spec]) => spec.on.includes(targetKind) && spec.kind !== "morph" && spec.kind !== "motionPath" && !existingKeys.has(key),
+			);
+			if (availableProps.length > 0) {
+				const addPropSel = document.createElement("select");
+				addPropSel.setAttribute("aria-label", "Añadir propiedad");
+				addPropSel.style.cssText = inputStyle;
+				const placeholderOpt = document.createElement("option");
+				placeholderOpt.value = "";
+				placeholderOpt.textContent = "Añadir propiedad…";
+				addPropSel.appendChild(placeholderOpt);
+				for (const [key, spec] of availableProps) {
+					const opt = document.createElement("option");
+					opt.value = key;
+					opt.textContent = `${key} · ${spec.label}`;
+					addPropSel.appendChild(opt);
+				}
+				addPropSel.onchange = () => {
+					const picked = addPropSel.value;
+					if (!picked) return;
+					const defaults = this.getDefaultPropertyValues(picked);
+					const ok = this.applyMotionEdit((c) => {
+						c.timeline[trackIndex]!.properties[picked] = defaults;
+					}, addPropErr, { rerenderInspector: true });
+					if (!ok) addPropSel.value = "";
+				};
+				propsSection.appendChild(makeField("Añadir propiedad", addPropSel, addPropErr));
+			}
+			section.appendChild(propsSection);
+		}
+
+		// 10. Se conserva (solo lectura)
+		const preservedItems = this.collectPreservedTrackItems(track);
+		if (preservedItems.length > 0) {
+			const preservedNote = document.createElement("div");
+			preservedNote.className = "studio-v2-track-preserved";
+			preservedNote.style.cssText = `
+				background: ${StudioTokens.colors.surface1};
+				border: 1px dashed ${StudioTokens.colors.borderNormal};
+				border-radius: ${StudioTokens.radii.sm};
+				padding: 6px 8px;
+				font-size: 10px;
+				line-height: 1.4;
+				color: ${StudioTokens.colors.textSecondary};
+			`;
+			preservedNote.textContent = `Esta pista también tiene: ${preservedItems.join(", ")}. Se conserva tal cual; se edita en Motion JSON.`;
+			section.appendChild(preservedNote);
+		}
+
+		// 11. Duplicar y Eliminar animación
+		const actionErr = makeErr();
+		const actionRow = document.createElement("div");
+		actionRow.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 2px;";
+
+		const dupBtn = document.createElement("button");
+		dupBtn.type = "button";
+		dupBtn.textContent = "Duplicar animación";
+		dupBtn.style.cssText = `
+			background: ${StudioTokens.colors.surface3};
+			border: 1px solid ${StudioTokens.colors.borderNormal};
+			color: ${StudioTokens.colors.textPrimary};
+			padding: 5px 6px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: 10px;
+			font-weight: 600;
+			cursor: pointer;
+		`;
+		dupBtn.onclick = () => {
+			let nextIdx = -1;
+			const ok = this.applyMotionEdit((c) => {
+				const clone = structuredClone(c.timeline[trackIndex]!);
+				c.timeline.splice(trackIndex + 1, 0, clone);
+				nextIdx = trackIndex + 1;
+			}, actionErr);
+			if (ok && nextIdx >= 0) {
+				this.selectMotionTrack(nextIdx);
+			}
+		};
+
+		const delBtn = document.createElement("button");
+		delBtn.type = "button";
+		delBtn.textContent = "Eliminar animación";
+		delBtn.style.cssText = `
+			background: ${StudioTokens.colors.dangerBg};
+			border: 1px solid rgba(244, 63, 94, 0.35);
+			color: ${StudioTokens.colors.danger};
+			padding: 5px 6px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: 10px;
+			font-weight: 600;
+			cursor: pointer;
+		`;
+		delBtn.onclick = () => {
+			const ok = this.applyMotionEdit((c) => {
+				c.timeline.splice(trackIndex, 1);
+			}, actionErr);
+			if (ok) {
+				this.selectedMotionTrackIndex = null;
+				this.updatePropertiesPanel();
+				this.updateTimelineDock();
+			}
+		};
+
+		actionRow.append(dupBtn, delBtn);
+		section.append(actionRow, actionErr);
+		return section;
+	}
+
 	public addKeyframe(elemId: string, property: string, value: any) {
+		if (this.getV2Motion()) return;
 		const elem = this.screen.elements?.find((e) => e.id === elemId);
 		if (!elem) return;
 		if (!elem.keyframes) elem.keyframes = [];
@@ -7658,6 +9769,10 @@ export class DeathScreenEditor {
 	}
 
 	public deleteSelectedKeyframe() {
+		if (this.getV2Motion()) {
+			this.deleteSelectedMotionTrack();
+			return;
+		}
 		if (!this.selectedKeyframeInfo) return;
 		const elem = this.screen.elements?.find((e) => e.id === this.selectedKeyframeInfo?.elemId);
 		if (elem && elem.keyframes) {

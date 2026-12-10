@@ -15,9 +15,9 @@ import {
 	type MotionTrack,
 	type MotionValidation,
 } from "../../../../server/shared/viperMotionContract.ts";
-import type { MotionSegmentIndex } from "./MotionTextSplit";
+import type { MotionSegmentIndex } from "./MotionTextSplit.ts";
 
-export { splitMotionLayers, type MotionSegmentIndex, type MotionSegmentKind } from "./MotionTextSplit";
+export { splitMotionLayers, type MotionSegmentIndex, type MotionSegmentKind } from "./MotionTextSplit.ts";
 
 export {
 	MOTION_RUNTIME_CONTEXTS,

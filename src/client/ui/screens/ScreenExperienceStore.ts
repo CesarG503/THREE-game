@@ -332,7 +332,7 @@ export class ScreenExperienceStore {
 		return this.inner;
 	}
 
-	private get hostScreen(): ScreenHostDeathConfig {
+	get hostScreen(): ScreenHostDeathConfig {
 		return this.inner.screen as ScreenHostDeathConfig;
 	}
 

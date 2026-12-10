@@ -55,6 +55,7 @@ import {
 	getMotionPhaseDuration,
 	BACKGROUND_RANGES,
 	type MotionComposition,
+	type MotionRuntimeContext,
 	type MotionBackgroundProperty,
 	type MotionLayer,
 	type MotionShape,
@@ -95,6 +96,10 @@ export interface DeathScreenEditorOptions {
 	onTestExperience?: (mode: ExperienceModeProfile, done: () => void) => void;
 	/** Returns to Personalizar keeping all in-memory edits. */
 	onReturnToQuickEditor?: () => void;
+	/** Runtime context for Viper Motion validation and UI adaptation (defaults to "death"). */
+	context?: MotionRuntimeContext;
+	/** Sample variables for live preview when editing non-death contexts. */
+	sampleVariables?: Record<string, string>;
 }
 
 export type StudioWorkspaceMode = "design" | "animate" | "test";
@@ -109,6 +114,8 @@ export class DeathScreenEditor {
 	private onTemplatePreview?: (mode: ExperienceModeProfile) => void;
 	private onTestExperience?: (mode: ExperienceModeProfile, done: () => void) => void;
 	private onReturnToQuickEditor?: () => void;
+	private readonly motionContext: MotionRuntimeContext;
+	private readonly sampleVariables?: Record<string, string>;
 	private proPanel: DeathProPanel | null = null;
 
 	// Containers
@@ -273,6 +280,8 @@ export class DeathScreenEditor {
 	private contextMenuOutsideHandler: ((event: MouseEvent) => void) | null = null;
 
 	constructor(options: DeathScreenEditorOptions) {
+		this.motionContext = options.context ?? "death";
+		this.sampleVariables = options.sampleVariables ? { ...options.sampleVariables } : undefined;
 		this.onPersist = options.onPersist;
 		this.store = new DeathExperienceStore(options.mode, {
 			savedVersion: options.initialSavedVersion ?? null,
@@ -1113,7 +1122,7 @@ export class DeathScreenEditor {
 
 		const candidate = structuredClone(motion);
 		candidate.layers.push(structuredClone(newLayer));
-		const checked = validateMotionJson(candidate, { context: "death" });
+		const checked = validateMotionJson(candidate, { context: this.motionContext });
 		if (!checked.composition) {
 			this.setStatusMessage(checked.errors[0] || "No se pudo añadir la capa vectorial.");
 			return null;
@@ -1870,7 +1879,11 @@ export class DeathScreenEditor {
 			overflow: hidden;
 			text-overflow: ellipsis;
 		`;
-		modePill.textContent = this.mode.name || "Modo Sin Nombre";
+		modePill.textContent = this.motionContext === "loading"
+			? "Carga"
+			: this.motionContext === "transition"
+				? "Transición"
+				: (this.mode.name || "Modo Sin Nombre");
 		leftSec.appendChild(modePill);
 
 		const saveStatePill = document.createElement("div");
@@ -2107,7 +2120,7 @@ export class DeathScreenEditor {
 		`;
 		saveBtn.innerHTML = `${renderStudioIcon("save", 13, "#090b0e")} <span>Guardar en mapa</span>`;
 		saveBtn.onclick = () => { void this.saveToMap(); };
-		rightSec.appendChild(saveBtn);
+		if (this.motionContext === "death") rightSec.appendChild(saveBtn);
 
 		bar.appendChild(rightSec);
 		return bar;
@@ -2162,7 +2175,7 @@ export class DeathScreenEditor {
 			gap: 4px;
 		`;
 
-		const tabs: { id: StudioLeftTab; label: string; icon: StudioIconName }[] = [
+		const allTabs: { id: StudioLeftTab; label: string; icon: StudioIconName }[] = [
 			{ id: "home", label: "Inicio", icon: "home" },
 			{ id: "experience", label: "Experiencia", icon: "sliders" },
 			{ id: "phases", label: "Fases", icon: "timeline" },
@@ -2172,6 +2185,9 @@ export class DeathScreenEditor {
 			{ id: "layers", label: "Capas", icon: "layers" },
 			{ id: "advanced", label: "Avanzado", icon: "settings" },
 		];
+		const tabs = this.motionContext === "death"
+			? allTabs
+			: allTabs.filter((t) => t.id !== "experience" && t.id !== "phases");
 
 		tabs.forEach((t) => {
 			const b = document.createElement("button");
@@ -2476,13 +2492,14 @@ export class DeathScreenEditor {
 		wrap.style.cssText = "flex:1; min-height:0; overflow-y:auto; padding:12px; display:flex; flex-direction:column; gap:10px;";
 
 		const heading = document.createElement("div");
-		heading.innerHTML = `<span style="display:block;color:${StudioTokens.colors.accent};font-size:9px;font-weight:800;letter-spacing:1.4px;">VIPER DEATH STUDIO</span><strong style="display:block;margin-top:4px;color:${StudioTokens.colors.textPrimary};font-size:15px;">Elige una pantalla</strong><span style="display:block;margin-top:4px;color:${StudioTokens.colors.textSecondary};font-size:10px;line-height:1.45;">Parte de un diseño listo para jugar y personalízalo después.</span>`;
+		heading.innerHTML = `<span style="display:block;color:${StudioTokens.colors.accent};font-size:9px;font-weight:800;letter-spacing:1.4px;">VIPER ${this.motionContext === "death" ? "DEATH " : ""}STUDIO</span><strong style="display:block;margin-top:4px;color:${StudioTokens.colors.textPrimary};font-size:15px;">Elige una pantalla</strong><span style="display:block;margin-top:4px;color:${StudioTokens.colors.textSecondary};font-size:10px;line-height:1.45;">Parte de un diseño listo para jugar y personalízalo después.</span>`;
 		wrap.appendChild(heading);
 
 		if (!this.getV2Motion()) {
 			wrap.appendChild(this.createV2UpgradeCard());
 		}
 
+		if (this.motionContext === "death") {
 		const activeId = this.selectedTemplateId || this.screen.templateId || "viper_overdrive";
 		const active = DEATH_SCREEN_TEMPLATES.find((template) => template.id === activeId) || DEATH_SCREEN_TEMPLATES[0]!;
 		const featured = document.createElement("section");
@@ -2528,6 +2545,7 @@ export class DeathScreenEditor {
 			grid.appendChild(card);
 		});
 		wrap.appendChild(grid);
+		}
 
 		wrap.appendChild(this.createStartBlankCard());
 
@@ -2949,7 +2967,7 @@ export class DeathScreenEditor {
 		welcomeIcon.innerHTML = renderStudioIcon("home", 15, StudioTokens.colors.accent);
 		const welcomeTitle = document.createElement("strong");
 		welcomeTitle.style.cssText = `color:${StudioTokens.colors.textPrimary}; font-size:${StudioTokens.typography.sizeMd};`;
-		welcomeTitle.textContent = "VIPER DEATH STUDIO";
+		welcomeTitle.textContent = this.motionContext === "death" ? "VIPER DEATH STUDIO" : "VIPER STUDIO";
 		welcomeHeader.append(welcomeIcon, welcomeTitle);
 
 		const welcomeDesc = document.createElement("p");
@@ -5880,7 +5898,7 @@ export class DeathScreenEditor {
 
 	private renderSimpleGlobalInspector() {
 		if (!this.propertiesPanelEl) return;
-		this.propertiesPanelEl.appendChild(this.renderSimpleInspectorHeader("Pantalla de muerte", "Fondo y acento"));
+		this.propertiesPanelEl.appendChild(this.renderSimpleInspectorHeader(`Pantalla de ${(this.motionContext === "loading" ? "Carga" : this.motionContext === "transition" ? "Transición" : "muerte")}`, "Fondo y acento"));
 		const body = document.createElement("div");
 		body.style.cssText = "flex:1;min-height:0;overflow-y:auto;padding:11px;display:flex;flex-direction:column;gap:10px;";
 		body.appendChild(this.createSimpleActionButton("Elegir fondo", "palette", () => this.setActiveLeftTab("backgrounds")));
@@ -6310,15 +6328,20 @@ export class DeathScreenEditor {
 
 	private createMotionProgrammingPanel(): HTMLElement {
 		return renderMotionCodePanel({
-			context: "death",
+			context: this.motionContext,
 			allowCssWithoutComposition: true,
 			read: () => ({
 				css: this.screen.customCss || (this.screen.motion as MotionComposition | undefined)?.css || "",
 				composition: this.screen.motion as MotionComposition | undefined,
 			}),
 			apply: (composition, cssValue) => {
-				if (composition && !composition.compatibleTypes.includes("death")) {
-					return ["La composición no admite pantallas de muerte."];
+				if (composition && !composition.compatibleTypes.includes(this.motionContext)) {
+					const label = this.motionContext === "loading"
+						? "pantallas de carga"
+						: this.motionContext === "transition"
+							? "pantallas de transición"
+							: "pantallas de muerte";
+					return [`La composición no admite ${label}.`];
 				}
 				this.recordHistory();
 				this.screen.customCss = cssValue;
@@ -8859,6 +8882,9 @@ export class DeathScreenEditor {
 	}
 
 	private getSampleMotionVariables(): Record<string, string> {
+		if (this.motionContext !== "death" && this.sampleVariables) {
+			return { ...this.sampleVariables };
+		}
 		return {
 			title: this.screen.title || "HAS MUERTO",
 			message: this.screen.message || this.screen.subtitle || "Volviendo al punto de inicio...",
@@ -8988,7 +9014,7 @@ export class DeathScreenEditor {
 		this.attachCanvasAnimationOverlay();
 		try {
 			const renderer = createMotionRenderer(motion, {
-				context: "death",
+				context: this.motionContext,
 				mode: "preview",
 				variables: this.getSampleMotionVariables(),
 				reducedMotion: false,
@@ -9077,7 +9103,7 @@ export class DeathScreenEditor {
 
 		try {
 			const renderer = createMotionRenderer(motion, {
-				context: "death",
+				context: this.motionContext,
 				mode: "preview",
 				variables: this.getSampleMotionVariables(),
 				reducedMotion: false,
@@ -9163,7 +9189,7 @@ export class DeathScreenEditor {
 		if (!motion) return false;
 		const candidate = structuredClone(motion);
 		mutate(candidate);
-		const checked = validateMotionJson(candidate, { context: "death" });
+		const checked = validateMotionJson(candidate, { context: this.motionContext });
 		if (!checked.composition) {
 			if (errorTarget) {
 				errorTarget.textContent = checked.errors[0] || "El cambio no cumple el contrato de Viper Motion.";
@@ -9363,7 +9389,7 @@ export class DeathScreenEditor {
 			return false;
 		}
 
-		const merged = mergeLayerFragment(motion, state.layerId, parsed, { context: "death" });
+		const merged = mergeLayerFragment(motion, state.layerId, parsed, { context: this.motionContext });
 		if (!merged.composition || merged.errors.length > 0) {
 			this.setLayerCodePanelStatus(merged.errors.join("\n"), "error");
 			return false;
@@ -10453,11 +10479,11 @@ export class DeathScreenEditor {
 		}
 		const current = this.screen.motion as MotionComposition | undefined;
 		if (current) {
-			const upgraded = upgradeMotionComposition(current, { context: "death" });
+			const upgraded = upgradeMotionComposition(current, { context: this.motionContext });
 			if (!upgraded.composition) {
 				return { ok: false, error: upgraded.errors[0] || "No se pudo convertir la composición a Viper Motion v2." };
 			}
-			const checked = validateMotionJson(upgraded.composition, { context: "death" });
+			const checked = validateMotionJson(upgraded.composition, { context: this.motionContext });
 			if (!checked.composition) {
 				return { ok: false, error: checked.errors[0] || "La composición convertida no es válida." };
 			}
@@ -10477,12 +10503,12 @@ export class DeathScreenEditor {
 		const candidate: MotionComposition = {
 			schemaVersion: 2,
 			name: "Mi composición",
-			compatibleTypes: ["death"],
+			compatibleTypes: [this.motionContext],
 			durationMs: Math.max(6000, maxTrackEnd),
 			layers,
 			timeline,
 		};
-		const checked = validateMotionJson(candidate, { context: "death" });
+		const checked = validateMotionJson(candidate, { context: this.motionContext });
 		if (!checked.composition) {
 			return { ok: false, error: checked.errors[0] || "No se pudo crear una composición Viper Motion válida con las capas actuales." };
 		}
@@ -12242,7 +12268,7 @@ export class DeathScreenEditor {
 				borderStyle: "solid",
 				borderRadius: type === "badge" || shapeType === "pill" ? 9999 : 4,
 			},
-			content: type === "radial_timer" ? "{countdown}" : type === "placement" ? "PUESTO FINAL" : type === "title" ? "HAS CAÍDO" : (type === "subtitle" ? "Reiniciando..." : (isActionButton ? "Reaparecer" : (type === "text" ? "Has sido eliminado" : ""))),
+			content: type === "radial_timer" ? "{countdown}" : type === "placement" ? "PUESTO FINAL" : type === "title" ? (this.motionContext === "loading" ? "CARGANDO" : this.motionContext === "transition" ? "{map_name}" : "HAS CAÍDO") : (type === "subtitle" ? "Reiniciando..." : (isActionButton ? "Reaparecer" : (type === "text" ? "Has sido eliminado" : ""))),
 			action: isActionButton ? "respawn" : undefined,
 			animation: {
 				type: "fade",
@@ -12403,39 +12429,43 @@ export class DeathScreenEditor {
 	public startBlankComposition(): void {
 		this.recordHistory();
 		const prevMotion = this.screen.motion as MotionComposition | undefined;
-		const accent = this.screen.accentColor || "#00d2ff";
-		const respawn: DeathScreenElement = {
-			id: "btn_respawn",
-			name: "Reaparecer",
-			type: "action_button",
-			x: 50,
-			y: 86,
-			width: 24,
-			height: 7,
-			zIndex: 1,
-			content: "Reaparecer",
-			action: "respawn",
-			style: {
-				fontFamily: "rajdhani",
-				fontSize: 16,
-				fontWeight: "700",
-				color: "#ffffff",
-				textAlign: "center",
-				backgroundColor: accent,
-				borderColor: accent,
-				borderWidth: 1,
-				borderStyle: "solid",
-				borderRadius: 4,
-			},
-		};
-		this.screen.elements = [respawn];
+		if (this.motionContext === "death") {
+			const accent = this.screen.accentColor || "#00d2ff";
+			const respawn: DeathScreenElement = {
+				id: "btn_respawn",
+				name: "Reaparecer",
+				type: "action_button",
+				x: 50,
+				y: 86,
+				width: 24,
+				height: 7,
+				zIndex: 1,
+				content: "Reaparecer",
+				action: "respawn",
+				style: {
+					fontFamily: "rajdhani",
+					fontSize: 16,
+					fontWeight: "700",
+					color: "#ffffff",
+					textAlign: "center",
+					backgroundColor: accent,
+					borderColor: accent,
+					borderWidth: 1,
+					borderStyle: "solid",
+					borderRadius: 4,
+				},
+			};
+			this.screen.elements = [respawn];
+		} else {
+			this.screen.elements = [];
+		}
 		this.selectedElementIds.clear();
 		this.studioCreatedGroupIds.clear();
 
 		const nextMotion: MotionComposition = {
 			schemaVersion: 2,
 			name: "Mi composición",
-			compatibleTypes: ["death"],
+			compatibleTypes: [this.motionContext],
 			durationMs: 6000,
 			layers: [],
 			timeline: [],
@@ -12457,7 +12487,7 @@ export class DeathScreenEditor {
 		this.hasUnsavedChanges = true;
 		this.onSync();
 
-		const validation = validateMotionJson(this.screen.motion, { context: "death" });
+		const validation = validateMotionJson(this.screen.motion, { context: this.motionContext });
 		if (!validation.composition && keptBg) {
 			delete nextMotion.backgroundScene;
 			delete nextMotion.backgroundTimeline;
@@ -12560,6 +12590,10 @@ export class DeathScreenEditor {
 		if (removedTracks > 0) {
 			this.setStatusMessage(`Se quitaron ${removedTracks} animaciones de las capas borradas. Ctrl+Z las recupera.`);
 		}
+	}
+
+	public showStatusMessage(message: string): void {
+		this.setStatusMessage(message);
 	}
 
 	public updateAll() {

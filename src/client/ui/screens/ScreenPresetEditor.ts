@@ -36,6 +36,14 @@ import { StudioGraphEditor, type BezierCurveTuple } from "../studio/StudioGraphE
 import { StudioTokens } from "../studio/StudioTokens";
 import { renderStudioIcon } from "../studio/StudioIcons";
 import { renderMotionCodePanel } from "../studio/MotionCodePanel";
+import { DEATH_ONLY_LAYER_TYPES, type MotionComposition } from "../studio/ViperMotion";
+import { DeathScreenEditor } from "../DeathScreenEditor";
+import type {
+	DeathActionButtonType,
+	DeathScreenElement,
+	DeathScreenElementType,
+	ExperienceModeProfile,
+} from "../../types/experienceMode.types";
 import { renderScreenBasicPanel } from "./ScreenBasicPanel";
 import {
 	ScreenExperienceStore,
@@ -142,6 +150,8 @@ export class ScreenPresetEditor {
 	private previewPlayer: ScreenExperiencePlayer | null = null;
 	private fullscreenPlayer: ScreenExperiencePlayer | null = null;
 	private fullscreenCloseBtn: HTMLButtonElement | null = null;
+	private onFullscreenPreviewEnded: (() => void) | null = null;
+	private studioEditor: DeathScreenEditor | null = null;
 	private previewTimer: ReturnType<typeof setTimeout> | null = null;
 	private previewToken = 0;
 	private previewProgress = 0.65;
@@ -306,6 +316,10 @@ export class ScreenPresetEditor {
 		}
 		this.stopLivePreview();
 		this.stopFullscreenPreview();
+		if (this.studioEditor) {
+			this.studioEditor.dispose();
+			this.studioEditor = null;
+		}
 		this.disposeGraphEditor();
 
 		this.unsubscribeStore?.();
@@ -582,6 +596,15 @@ export class ScreenPresetEditor {
 				if (this.store.redo()) this.renderEditorPanelOnly();
 			};
 			right.append(undoBtn, redoBtn);
+
+			const studioBtn = document.createElement("button");
+			studioBtn.type = "button";
+			studioBtn.className = "screen-editor-advanced-studio-btn";
+			studioBtn.title = "Abrir el Studio visual completo de Viper Motion";
+			studioBtn.innerHTML = `${renderStudioIcon("sparkles", 13, StudioTokens.colors.accent)} <span>Studio avanzado</span>`;
+			studioBtn.style.cssText = `display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:6px;border:1px solid ${StudioTokens.colors.accentBorder};background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};font-size:11.5px;font-weight:700;cursor:pointer;`;
+			studioBtn.onclick = () => this.openAdvancedStudio();
+			right.appendChild(studioBtn);
 		}
 
 		if (this.store.readOnly) {
@@ -1236,6 +1259,109 @@ export class ScreenPresetEditor {
 		}
 	}
 
+	private buildStudioSampleVariables(): Record<string, string> {
+		const experience = this.store.experience;
+		const title = experience.basic.title || this.store.name || (experience.kind === "LOADING" ? "Cargando..." : "Transición");
+		const message = experience.basic.subtitle || "";
+		const vars: Record<string, string> = {
+			title,
+			message,
+			subtitle: message,
+			mapName: this.options.previewContext?.mapName || "Arena VIPER",
+			mode: this.options.previewContext?.mode || "play",
+			roomId: this.options.previewContext?.roomId || "DEMO-1",
+			accentColor: experience.basic.palette.accent || "#00d2ff",
+		};
+		if (experience.kind === "LOADING") {
+			vars.progress = this.previewIndeterminate ? "" : `${Math.round(this.previewProgress * 100)}%`;
+			vars.stage = this.previewIndeterminate ? "Conectando al servidor..." : "Cargando objetos del mapa...";
+		}
+		return vars;
+	}
+
+	private openAdvancedStudio(): void {
+		if (this.disposed || this.store.readOnly || this.studioEditor) return;
+
+		const deathScreen = structuredClone(this.store.hostScreen);
+		const currentMotion = this.store.motion ? structuredClone(this.store.motion) : undefined;
+		deathScreen.motion = currentMotion;
+
+		if (currentMotion && Array.isArray(currentMotion.layers)) {
+			deathScreen.elements = currentMotion.layers.map((layer): DeathScreenElement => ({
+				id: layer.id,
+				name: layer.id,
+				type: layer.type as DeathScreenElementType,
+				x: typeof layer.x === "number" ? layer.x : 50,
+				y: typeof layer.y === "number" ? layer.y : 50,
+				width: typeof layer.width === "number" ? layer.width : 40,
+				height: typeof layer.height === "number" ? layer.height : 12,
+				...(layer.content !== undefined ? { content: layer.content } : {}),
+				style: layer.style ? (structuredClone(layer.style) as DeathScreenElement["style"]) : {},
+				...(layer.action !== undefined ? { action: layer.action as DeathActionButtonType } : {}),
+			}));
+		} else if (Array.isArray(deathScreen.elements)) {
+			deathScreen.elements = deathScreen.elements.filter((el) => !DEATH_ONLY_LAYER_TYPES.has(el.type));
+		}
+
+		const hostMode: ExperienceModeProfile = {
+			id: this.store.presetId || `screen_studio_${this.store.kind.toLowerCase()}`,
+			name: this.store.name || (this.store.kind === "LOADING" ? "Carga" : "Transición"),
+			enabledCauses: { damage: false, fall: false, logic: false },
+			respawnPolicy: "start",
+			respawnDelay: 0,
+			respawns: -1,
+			deathScreen,
+		};
+
+		let editor!: DeathScreenEditor;
+		editor = new DeathScreenEditor({
+			mode: hostMode,
+			context: this.store.motionContext(),
+			sampleVariables: this.buildStudioSampleVariables(),
+			onSync: () => {
+				const motion = editor.mode.deathScreen.motion as MotionComposition | undefined;
+				if (!motion || motion.schemaVersion !== 2) return;
+				const errors = this.store.setMotion(motion);
+				if (errors.length > 0) {
+					editor.showStatusMessage(errors[0] || "Composición inválida.");
+					return;
+				}
+				this.schedulePreviewRefresh();
+			},
+			onPreviewFullscreen: () => {
+				const overlay = editor.studioOverlayEl;
+				if (overlay) overlay.style.display = "none";
+				void this.playFullscreenPreview(() => {
+					if (!this.disposed && this.studioEditor === editor && overlay && overlay.isConnected) {
+						overlay.style.display = "";
+					}
+				});
+			},
+		});
+
+		const originalCollapse = editor.collapseStudio.bind(editor);
+		editor.collapseStudio = () => {
+			originalCollapse();
+			editor.dispose();
+			if (this.studioEditor === editor) this.studioEditor = null;
+			if (!this.disposed) {
+				this.renderTopbar();
+				this.renderEditorPanelOnly();
+				this.schedulePreviewRefresh(true);
+			}
+		};
+
+		this.studioEditor = editor;
+		editor.expandStudio();
+		editor.setAdvancedMode(true);
+		if (editor.studioOverlayEl) {
+			const currentZ = Number.parseInt(editor.studioOverlayEl.style.zIndex || "0", 10);
+			if (!Number.isFinite(currentZ) || currentZ <= 10020) {
+				editor.studioOverlayEl.style.zIndex = "10040";
+			}
+		}
+	}
+
 	// ─── Live Preview Pane (powered by ScreenExperiencePlayer) ────────────
 
 	private buildPreviewPane(): HTMLElement {
@@ -1435,8 +1561,9 @@ export class ScreenPresetEditor {
 		}
 	}
 
-	private async playFullscreenPreview(): Promise<void> {
+	private async playFullscreenPreview(onEnded?: () => void): Promise<void> {
 		this.stopFullscreenPreview();
+		this.onFullscreenPreviewEnded = onEnded ?? null;
 		const experience = this.store.experience;
 		const context: ScreenContext = {
 			mapName: this.options.previewContext?.mapName || "Arena VIPER",
@@ -1502,6 +1629,9 @@ export class ScreenPresetEditor {
 			this.fullscreenCloseBtn.remove();
 			this.fullscreenCloseBtn = null;
 		}
+		const onEnded = this.onFullscreenPreviewEnded;
+		this.onFullscreenPreviewEnded = null;
+		onEnded?.();
 	}
 
 	// ─── Keyboard Shortcuts & Style Helpers ───────────────────────────────
@@ -1510,6 +1640,7 @@ export class ScreenPresetEditor {
 		if (typeof window === "undefined" || this.keyHandler) return;
 		this.keyHandler = (e: KeyboardEvent) => {
 			if (this.disposed) return;
+			if (this.studioEditor && !this.fullscreenPlayer) return;
 			if (e.key === "Tab" && this.overlayEl && !this.fullscreenPlayer) {
 				const items = this.focusableInModal();
 				if (items.length) {

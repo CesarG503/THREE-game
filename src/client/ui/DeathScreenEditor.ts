@@ -1,3 +1,4 @@
+import { StudioDock, type StudioWindowId } from "./studio/dock/StudioDock";
 import type {
 	ExperienceModeProfile,
 	DeathScreenConfig,
@@ -286,6 +287,12 @@ export class DeathScreenEditor {
 	private repeatLayerPopoverOutsideHandler: ((event: MouseEvent) => void) | null = null;
 	private repeatLayerPopoverKeyHandler: ((event: KeyboardEvent) => void) | null = null;
 	private repeatLayerPopoverAnchorEl: HTMLElement | null = null;
+	/** Window system of the advanced Studio (null in the simple mode and in the embedded editor). */
+	public studioDock: StudioDock | null = null;
+	private codeWindowEl: HTMLElement | null = null;
+	private validationWindowEl: HTMLElement | null = null;
+	/** Unapplied code per layer, kept when the code window follows another selection. */
+	private layerCodeDrafts = new Map<string, string>();
 	private layerCodePanelState: {
 		layerId: string;
 		initialText: string;
@@ -805,6 +812,7 @@ export class DeathScreenEditor {
 		this.updatePropertiesPanel();
 		this.updateTimelineDock();
 		this.updateStatusBar();
+		this.syncCodeWindowToSelection();
 	}
 
 	public getSelectedElements(): DeathScreenElement[] {
@@ -1603,6 +1611,8 @@ export class DeathScreenEditor {
 	}
 
 	public dispose() {
+		this.studioDock?.dispose();
+		this.studioDock = null;
 		this.proPanel?.dispose();
 		this.proPanel = null;
 		if (this.keyboardShortcutsHandler && typeof window !== "undefined") {
@@ -1944,6 +1954,11 @@ export class DeathScreenEditor {
 
 		// 1. Top Bar
 		shell.appendChild(this.createTopBar());
+
+		if (this.useDockLayout()) {
+			this.renderDockedWorkspace(shell);
+			return;
+		}
 
 		// 2. Middle Row (Left Panel, Center Canvas, Right Inspector)
 		const workArea = document.createElement("div");
@@ -10398,6 +10413,11 @@ export class DeathScreenEditor {
 	public closeLayerCodePanel(): void {
 		const state = this.layerCodePanelState;
 		if (!state) return;
+		const motionNow = this.getV2Motion();
+		const appliedFragment = motionNow ? buildLayerFragment(motionNow, state.layerId) : null;
+		const appliedText = appliedFragment ? JSON.stringify(appliedFragment, null, 2) : "";
+		if (state.textarea.value !== appliedText) this.layerCodeDrafts.set(state.layerId, state.textarea.value);
+		else this.layerCodeDrafts.delete(state.layerId);
 		if (state.debounceTimer !== null) {
 			clearTimeout(state.debounceTimer);
 		}
@@ -10425,7 +10445,8 @@ export class DeathScreenEditor {
 
 		const initialText = JSON.stringify(fragment, null, 2);
 		const elem = (this.screen.elements || []).find((item) => item.id === layerId);
-		const mountHost = this.studioOverlayEl || this.container || document.body;
+		const dockedHost = this.studioDock?.isOpen("code") && this.codeWindowEl?.isConnected ? this.codeWindowEl : null;
+		const mountHost = dockedHost || this.studioOverlayEl || this.container || document.body;
 		const isOverlayMounted = Boolean(this.studioOverlayEl || this.container);
 
 		const panel = document.createElement("aside");
@@ -10742,7 +10763,21 @@ export class DeathScreenEditor {
 		};
 
 		setActiveTab("json");
-		mountHost.appendChild(panel);
+		if (dockedHost) {
+			// Inside the Code window: a region that fills the window, not a floating dialog.
+			panel.setAttribute("role", "region");
+			panel.style.cssText += "position: relative; inset: auto; top: auto; right: auto; bottom: auto; width: 100%; height: 100%; border: none; border-radius: 0; box-shadow: none; z-index: auto;";
+			closeBtn.style.display = "none";
+			window.removeEventListener("keydown", keyHandler, true);
+			dockedHost.replaceChildren(panel);
+		} else {
+			mountHost.appendChild(panel);
+		}
+		const draft = this.layerCodeDrafts.get(layerId);
+		if (draft !== undefined && draft !== initialText) {
+			textarea.value = draft;
+			textarea.dispatchEvent(new Event("input"));
+		}
 
 		if (trackRelIndex !== null) {
 			const range = this.findAnimTrackTextRange(initialText, trackRelIndex);
@@ -14599,5 +14634,148 @@ export class DeathScreenEditor {
 		this.updateSaveIndicator();
 		this.updateTopBarCodeButton();
 		this.updateStatusBar();
+		this.updateValidationWindow();
+	}
+
+	// --- WINDOWS (Dockview) ---
+
+	/** The window system is used by the advanced Studio in fullscreen; the simple mode keeps its layout. */
+	private useDockLayout(): boolean {
+		return this.isStudioExpanded && this.isAdvancedMode && typeof document !== "undefined";
+	}
+
+	private renderDockedWorkspace(shell: HTMLElement): void {
+		if (!this.studioDock) {
+			this.studioDock = new StudioDock({
+				buildWindow: (id) => this.buildStudioWindow(id),
+				onWindowResized: (id) => {
+					if (id === "canvas") this.recalculateCanvasFit();
+				},
+				onLayoutChanged: () => this.updateStatusBar(),
+			});
+		}
+		shell.appendChild(this.studioDock.root);
+		shell.appendChild(this.createStatusBar());
+		this.container!.appendChild(shell);
+		this.studioDock.refreshAll();
+		requestAnimationFrame(() => {
+			this.recalculateCanvasFit();
+			if (!this.resizeHandler) {
+				this.resizeHandler = () => this.recalculateCanvasFit();
+				window.addEventListener("resize", this.resizeHandler, { passive: true });
+			}
+		});
+		this.updateAll();
+	}
+
+	/** Builds the real Studio element shown in a window. The same builders as the fixed layout. */
+	private buildStudioWindow(id: StudioWindowId): HTMLElement {
+		switch (id) {
+			case "canvas": {
+				const col = document.createElement("div");
+				col.className = "death-screen-editor-center-column";
+				col.style.cssText = "display:flex; flex-direction:column; overflow:hidden; background:#07090c; position:relative;";
+				col.appendChild(this.createCanvasColumn());
+				return col;
+			}
+			case "tools":
+				return this.createLeftPanel();
+			case "inspector":
+				return this.createPropertiesPanel();
+			case "timeline":
+				return this.createTimelineDock();
+			case "code": {
+				const host = document.createElement("div");
+				host.style.cssText = `display:flex; flex-direction:column; overflow:auto; background:${StudioTokens.colors.surface1};`;
+				this.codeWindowEl = host;
+				queueMicrotask(() => this.fillCodeWindow());
+				return host;
+			}
+			case "validation":
+			default: {
+				const host = document.createElement("div");
+				host.setAttribute("role", "status");
+				host.style.cssText = `display:flex; flex-direction:column; overflow:auto; padding:10px 12px; gap:6px; background:${StudioTokens.colors.surface1}; font-size:${StudioTokens.typography.sizeSm}; color:${StudioTokens.colors.textSecondary};`;
+				this.validationWindowEl = host;
+				queueMicrotask(() => this.updateValidationWindow());
+				return host;
+			}
+		}
+	}
+
+	/** Code window: the selected layer's code, or the whole composition (Motion JSON and CSS) when nothing is selected. */
+	private fillCodeWindow(): void {
+		const host = this.codeWindowEl;
+		if (!host || !host.isConnected) return;
+		const selected = this.getSelectedElements()[0];
+		if (selected && this.getV2Motion()) {
+			this.openLayerCodePanel(selected.id);
+			if (this.layerCodePanelState?.rootEl.parentElement === host) return;
+		}
+		this.closeLayerCodePanel();
+		const wrap = document.createElement("div");
+		wrap.style.cssText = "padding:10px 12px; display:flex; flex-direction:column; gap:8px;";
+		const hint = document.createElement("p");
+		hint.style.cssText = `margin:0; color:${StudioTokens.colors.textSecondary}; font-size:${StudioTokens.typography.sizeSm};`;
+		hint.textContent = this.getV2Motion()
+			? "Selecciona una capa para editar su código. Aquí abajo está la composición completa (Motion JSON y CSS)."
+			: "Composición completa (Motion JSON y CSS). Pega una composición para activar Viper Motion.";
+		wrap.append(hint, this.createMotionProgrammingPanel());
+		const details = wrap.querySelector("details");
+		if (details) (details as HTMLDetailsElement).open = true;
+		host.replaceChildren(wrap);
+	}
+
+	/** Keeps the Code window on the selected layer (unapplied text is kept as a per-layer draft). */
+	private syncCodeWindowToSelection(): void {
+		if (!this.studioDock?.isOpen("code") || !this.codeWindowEl?.isConnected) return;
+		const selected = this.getSelectedElements()[0]?.id ?? null;
+		const current = this.layerCodePanelState?.rootEl.parentElement === this.codeWindowEl ? this.layerCodePanelState.layerId : null;
+		if (selected === current) return;
+		this.fillCodeWindow();
+	}
+
+	private updateValidationWindow(): void {
+		const host = this.validationWindowEl;
+		if (!host || !host.isConnected) return;
+		const motion = this.getV2Motion();
+		host.replaceChildren();
+		const title = document.createElement("strong");
+		title.style.cssText = `color:${StudioTokens.colors.textPrimary}; font-size:${StudioTokens.typography.sizeMd};`;
+		if (!motion) {
+			title.textContent = "Sin composición Viper Motion";
+			const p = document.createElement("p");
+			p.style.margin = "0";
+			p.textContent = "Esta pantalla usa el formato clásico. Activa Viper Motion para validar contra el contrato.";
+			host.append(title, p);
+			return;
+		}
+		const result = validateMotionJson(motion, { context: this.motionContext }) as unknown as { errors?: string[]; notes?: string[]; budget?: Record<string, number> };
+		const errors = result.errors ?? [];
+		title.textContent = errors.length ? `${errors.length} error${errors.length === 1 ? "" : "es"} de validación` : "Composición válida";
+		title.style.color = errors.length ? StudioTokens.colors.danger : StudioTokens.colors.success;
+		host.appendChild(title);
+		const budget = result.budget;
+		if (budget) {
+			const b = document.createElement("p");
+			b.style.margin = "0";
+			b.textContent = `Capas ${budget.layers ?? "?"} · pistas ${budget.tracks ?? "?"} · segmentos ${budget.segments ?? "?"} · figuras ${budget.shapes ?? "?"}`;
+			host.appendChild(b);
+		}
+		const list = document.createElement("ul");
+		list.style.cssText = "margin:0; padding-left:18px; display:flex; flex-direction:column; gap:3px;";
+		for (const err of errors.slice(0, 40)) {
+			const li = document.createElement("li");
+			li.style.color = StudioTokens.colors.danger;
+			li.textContent = err;
+			list.appendChild(li);
+		}
+		for (const note of (result.notes ?? []).slice(0, 10)) {
+			const li = document.createElement("li");
+			li.style.color = StudioTokens.colors.warning;
+			li.textContent = note;
+			list.appendChild(li);
+		}
+		if (list.childElementCount) host.appendChild(list);
 	}
 }

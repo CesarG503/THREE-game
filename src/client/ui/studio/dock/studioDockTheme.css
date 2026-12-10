@@ -1,0 +1,62 @@
+/* Viper Motion Studio window theme over dockview-core (colors from StudioTokens). */
+.dockview-theme-viper {
+	--dv-group-view-background-color: #0f1217;
+	--dv-tabs-and-actions-container-background-color: #0b0e12;
+	--dv-tabs-and-actions-container-height: 30px;
+	--dv-tabs-and-actions-container-font-size: 12px;
+	--dv-activegroup-visiblepanel-tab-background-color: #161a22;
+	--dv-activegroup-visiblepanel-tab-color: #f1f5f9;
+	--dv-activegroup-hiddenpanel-tab-background-color: #0b0e12;
+	--dv-activegroup-hiddenpanel-tab-color: #94a3b8;
+	--dv-inactivegroup-visiblepanel-tab-background-color: #12161d;
+	--dv-inactivegroup-visiblepanel-tab-color: #cbd5e1;
+	--dv-inactivegroup-hiddenpanel-tab-background-color: #0b0e12;
+	--dv-inactivegroup-hiddenpanel-tab-color: #64748b;
+	--dv-tab-divider-color: #1c222d;
+	--dv-separator-border: #1c222d;
+	--dv-paneview-header-border-color: #1c222d;
+	--dv-sash-color: #1c222d;
+	--dv-active-sash-color: #00d2ff;
+	--dv-active-sash-transition-delay: 0.15s;
+	--dv-drag-over-background-color: rgba(0, 210, 255, 0.16);
+	--dv-drag-over-border-color: rgba(0, 210, 255, 0.85);
+	--dv-drag-over-border: 2px solid rgba(0, 210, 255, 0.85);
+	--dv-edge-dock-indicator-color: rgba(0, 210, 255, 0.9);
+	--dv-icon-hover-background-color: rgba(0, 210, 255, 0.12);
+	--dv-floating-box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+	--dv-floating-border: 1px solid rgba(0, 210, 255, 0.28);
+	--dv-scrollbar-background-color: #2a3240;
+	--dv-paneview-active-outline-color: #00d2ff;
+	font-family: inherit;
+	color: #f1f5f9;
+}
+.viper-studio-dock {
+	flex: 1 1 auto;
+	min-height: 0;
+	position: relative;
+	overflow: hidden;
+}
+.viper-studio-dock .dv-tab { font-weight: 600; letter-spacing: 0.2px; }
+.viper-studio-dock .dv-tab:focus-visible { outline: 2px solid #00d2ff; outline-offset: -2px; }
+.viper-dock-host {
+	width: 100%;
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	min-width: 0;
+	min-height: 0;
+}
+/* The Studio's builders size their panels for the fixed layout; inside a window they fill it. */
+.viper-dock-host > * {
+	flex: 1 1 auto !important;
+	width: 100% !important;
+	max-width: none !important;
+	min-width: 0 !important;
+	height: 100% !important;
+	max-height: none !important;
+	border-left: none !important;
+	border-right: none !important;
+}
+/* Collapse arrows belong to the fixed layout; windows close, float or maximize instead. */
+.viper-dock-host .studio-panel-collapse-btn { display: none !important; }

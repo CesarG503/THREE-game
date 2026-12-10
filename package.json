@@ -43,6 +43,7 @@
     "busboy": "^1.6.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
+    "dockview-core": "8.11.1",
     "dotenv": "^17.4.2",
     "iconify-icon": "^3.0.2",
     "lucide-react": "0.554.0",

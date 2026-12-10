@@ -105,6 +105,26 @@ export interface DeathScreenEditorOptions {
 export type StudioWorkspaceMode = "design" | "animate" | "test";
 export type StudioLeftTab = "home" | "experience" | "phases" | "quick_design" | "backgrounds" | "layers" | "animations" | "advanced";
 
+const STUDIO_ELEMENT_TYPE_LABELS: Record<string, string> = {
+	title: "Título", subtitle: "Subtítulo", text: "Texto", shape: "Forma", badge: "Insignia", action_button: "Botón",
+	container: "Grupo", vector: "Gráfico vectorial", image: "Imagen", radial_timer: "Temporizador", placement: "Puesto",
+	reward: "Recompensas", killer_card: "Tarjeta del rival", killfeed: "Registro de bajas", effect_overlay: "Efecto de pantalla",
+	viper_cubes: "Cubos", voxel_cubes: "Cubos", number: "Número", divider: "Línea divisora",
+};
+/** Natural name for an element type; the internal id stays in titles and code. */
+function studioElementTypeLabel(type: string | undefined): string {
+	return (type && STUDIO_ELEMENT_TYPE_LABELS[type]) || "Elemento";
+}
+const STUDIO_EASE_DIRECTIONS: Record<string, string> = { in: "Acelera", out: "Frena", inOut: "Suave", outIn: "Frena y acelera" };
+const STUDIO_EASE_FAMILIES: Record<string, string> = { Quad: "leve", Cubic: "media", Quart: "marcada", Quint: "fuerte", Sine: "seno", Expo: "exponencial", Circ: "circular", Back: "con retroceso", Elastic: "elástica", Bounce: "con rebote" };
+/** «Frena · exponencial (outExpo)»: natural first, Anime.js name kept visible. */
+function studioEaseLabel(name: string): string {
+	if (name === "linear") return "Lineal (linear)";
+	const m = /^(inOut|outIn|in|out)([A-Z][a-z]+)$/.exec(name);
+	if (!m) return name;
+	return `${STUDIO_EASE_DIRECTIONS[m[1]!] || m[1]} · ${STUDIO_EASE_FAMILIES[m[2]!] || m[2]} (${name})`;
+}
+
 export class DeathScreenEditor {
 	/** Load, history, save and v3 sync for the death experience; both editor levels go through it. */
 	public readonly store: DeathExperienceStore;
@@ -1196,7 +1216,8 @@ export class DeathScreenEditor {
 		const isCircle = shapeType === "circle";
 		const isPill = shapeType === "pill";
 
-		const elem = this.addElement("shape", `Forma ${shapeType}`, shapeType);
+		const shapeNames: Record<string, string> = { rectangle: "Cuadrado", square: "Cuadrado", circle: "Círculo", star: "Estrella", hexagon: "Hexágono", triangle: "Triángulo", diamond: "Rombo" };
+		const elem = this.addElement("shape", shapeNames[shapeType] || "Forma", shapeType);
 		elem.x = 50;
 		elem.y = 50;
 		elem.width = isCorner ? 6 : (isDivider ? 40 : (isArrow ? 24 : 14));
@@ -3660,10 +3681,10 @@ export class DeathScreenEditor {
 			{ n: "Título", icon: "type", type: "title", act: () => this.addElement("title", "Título Principal") },
 			{ n: "Texto / Info", icon: "type", type: "text", act: () => this.addElement("text", "Texto Descriptivo") },
 			{ n: "Insignia", icon: "badge", type: "badge", act: () => this.addElement("badge", "Insignia Táctica") },
-			{ n: "Forma Cuadrada", icon: "square", type: "shape", act: () => this.insertShape("rectangle") },
-			{ n: "Forma Círculo", icon: "circle", type: "shape", act: () => this.insertShape("circle") },
-			{ n: "Forma Estrella", icon: "star", type: "shape", act: () => this.insertShape("star") },
-			{ n: "Forma Hexágono", icon: "shield", type: "shape", act: () => this.insertShape("hexagon") },
+			{ n: "Cuadrado", icon: "square", type: "shape", act: () => this.insertShape("rectangle") },
+			{ n: "Círculo", icon: "circle", type: "shape", act: () => this.insertShape("circle") },
+			{ n: "Estrella", icon: "star", type: "shape", act: () => this.insertShape("star") },
+			{ n: "Hexágono", icon: "shield", type: "shape", act: () => this.insertShape("hexagon") },
 			{ n: "Botón Acción", icon: "check", type: "action_button", act: () => this.addElement("action_button", "Botón Reaparecer") },
 			{ n: "Línea Divisora", icon: "sliders", type: "shape", act: () => this.insertShape("line") },
 			{ n: "Vector", icon: "layers", type: "vector", act: () => this.insertVectorLayer() },
@@ -3719,7 +3740,7 @@ export class DeathScreenEditor {
 			infoLeft.appendChild(infoName);
 			const infoType = document.createElement("span");
 			infoType.style.color = StudioTokens.colors.accent;
-			infoType.textContent = elem.type === "vector" ? "Gráfico vectorial" : elem.type;
+			infoType.textContent = studioElementTypeLabel(elem.type);
 			infoBadge.append(infoLeft, infoType);
 			editSec.appendChild(infoBadge);
 
@@ -4935,7 +4956,7 @@ export class DeathScreenEditor {
 			badgeName.textContent = elem.name || "";
 			const badgeType = document.createElement("span");
 			badgeType.style.cssText = "font-size: 9px; color: #8fa3b8; background: rgba(255,255,255,0.08); padding: 2px 5px; border-radius: 3px;";
-			badgeType.textContent = elem.type === "vector" ? "Gráfico vectorial" : elem.type;
+			badgeType.textContent = studioElementTypeLabel(elem.type);
 			badge.append(badgeName, badgeType);
 			this.contextualActionBarEl.appendChild(badge);
 
@@ -6912,7 +6933,7 @@ export class DeathScreenEditor {
 		headerName.textContent = elem.name || "";
 		const headerType = document.createElement("span");
 		headerType.style.cssText = `font-size:9px; color:${StudioTokens.colors.accent}; background:${StudioTokens.colors.accentMuted}; padding:1px 4px; border-radius:2px;`;
-		headerType.textContent = elem.type === "vector" ? "Gráfico vectorial" : elem.type;
+		headerType.textContent = studioElementTypeLabel(elem.type);
 		headerRow.append(headerName, headerType);
 		header.appendChild(headerRow);
 		header.appendChild(this.createCodeTriggerButton(elem.id, null, "header"));
@@ -7833,7 +7854,7 @@ export class DeathScreenEditor {
 		listWrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
 		shapes.forEach((shape) => {
 			const isSelected = shape.id === this.selectedVectorShapeId;
-			const btn = createSmallBtn(`${shape.id} · ${kindLabels[shape.kind] || shape.kind}`, () => {
+			const btn = createSmallBtn(`${kindLabels[shape.kind] || shape.kind} ${shapes.filter((other) => other.kind === shape.kind).indexOf(shape) + 1}`, () => {
 				this.selectedVectorShapeId = shape.id;
 				this.updatePropertiesPanel();
 			}, isSelected);
@@ -7949,7 +7970,7 @@ export class DeathScreenEditor {
 			propCard.style.cssText = `background:${StudioTokens.colors.surface1};border:1px solid ${StudioTokens.colors.borderSubtle};border-radius:${StudioTokens.radii.sm};padding:8px;display:flex;flex-direction:column;gap:8px;`;
 
 			const propHead = document.createElement("span");
-			propHead.textContent = `Propiedades · ${selectedShape.id}`;
+			propHead.textContent = `Propiedades · ${kindLabels[selectedShape.kind] || selectedShape.kind}`;
 			propHead.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; font-weight: 700; color: ${StudioTokens.colors.textPrimary};`;
 			propCard.appendChild(propHead);
 
@@ -7968,21 +7989,21 @@ export class DeathScreenEditor {
 					{ key: "ry", label: "Radio Y", min: 0, optional: true },
 				],
 				circle: [
-					{ key: "cx", label: "cx" },
-					{ key: "cy", label: "cy" },
-					{ key: "r", label: "Radio (r)", min: 0 },
+					{ key: "cx", label: "Centro X" },
+					{ key: "cy", label: "Centro Y" },
+					{ key: "r", label: "Radio", min: 0 },
 				],
 				ellipse: [
-					{ key: "cx", label: "cx" },
-					{ key: "cy", label: "cy" },
+					{ key: "cx", label: "Centro X" },
+					{ key: "cy", label: "Centro Y" },
 					{ key: "rx", label: "Radio X", min: 0 },
 					{ key: "ry", label: "Radio Y", min: 0 },
 				],
 				line: [
-					{ key: "x1", label: "x1" },
-					{ key: "y1", label: "y1" },
-					{ key: "x2", label: "x2" },
-					{ key: "y2", label: "y2" },
+					{ key: "x1", label: "Inicio X" },
+					{ key: "y1", label: "Inicio Y" },
+					{ key: "x2", label: "Fin X" },
+					{ key: "y2", label: "Fin Y" },
 				],
 				polyline: [],
 				polygon: [],
@@ -11648,7 +11669,9 @@ export class DeathScreenEditor {
 		const headingRight = document.createElement("div");
 		headingRight.style.cssText = "display: flex; align-items: center; gap: 5px; min-width: 0;";
 		const targetBadge = document.createElement("span");
-		targetBadge.textContent = track.target || this.formatMultiLayerTargetSummary(track);
+		const targetElem = track.target ? this.screen.elements?.find((e) => e.id === track.target) : undefined;
+		targetBadge.textContent = track.target ? (targetElem?.name || studioElementTypeLabel(targetElem?.type)) : this.formatMultiLayerTargetSummary(track);
+		if (track.target) targetBadge.title = `Capa: ${track.target}`;
 		targetBadge.style.cssText = `font-size: 9px; color: ${StudioTokens.colors.textSecondary}; background: ${StudioTokens.colors.surface1}; border: 1px solid ${StudioTokens.colors.borderSubtle}; padding: 1px 6px; border-radius: 3px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;`;
 		headingRight.appendChild(targetBadge);
 		const codeLayerId = track.target || targetIds[0] || null;
@@ -11901,7 +11924,7 @@ export class DeathScreenEditor {
 		for (const name of MOTION_EASE_NAMES) {
 			const opt = document.createElement("option");
 			opt.value = name;
-			opt.textContent = name;
+			opt.textContent = studioEaseLabel(name);
 			if (easeMode === name) opt.selected = true;
 			namedGroup.appendChild(opt);
 		}

@@ -119,7 +119,12 @@ export function renderMotionCodePanel(options: MotionCodePanelOptions): HTMLElem
 				return;
 			}
 			if (composition) {
-				composition.css = css.value;
+				// A pasted composition can carry its own css: keep it when the CSS field is empty, and show it there.
+				if (!css.value.trim() && typeof composition.css === "string" && composition.css.trim()) {
+					css.value = composition.css;
+				} else {
+					composition.css = css.value;
+				}
 			}
 			const extraErrors = options.apply(composition, css.value);
 			if (Array.isArray(extraErrors) && extraErrors.length > 0) {

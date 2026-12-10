@@ -1,120 +1,293 @@
-# Viper Motion V1 · especificación para crear composiciones
+# Viper Motion v2 · especificación para crear composiciones
 
-Viper Motion amplía el Studio de la pantalla de muerte. El modo sencillo sigue usando plantillas y controles visuales. En el inspector global del Studio se abre **Viper Motion · CSS y Anime.js** para editar, validar, importar, exportar y aplicar composiciones. El botón **Restaurar** recupera la última versión aplicada. Aplicar actualiza el mapa en memoria; el creador debe guardar el mapa desde VIPER IO para conservarlo en PostgreSQL.
+Este documento es para una persona o una IA externa que quiera crear una pantalla animada para VIPER IO. Una pantalla puede ser de **muerte**, de **carga** o de **transición** (Entrada y Salida son las dos direcciones de una transición).
 
-## JSON compatible
+Entrega **dos piezas de texto**:
+- un **Motion JSON**: la composición declarativa, con capas y pistas;
+- un **CSS** opcional y con ámbito, que va dentro del campo `css` del JSON.
 
-El archivo importado debe contener un único objeto JSON UTF-8. Todos los campos del ejemplo son implementados. `schemaVersion`, `name`, `compatibleTypes`, `durationMs`, `layers` y `timeline` son obligatorios. `css`, `backgroundPreset`, `backgroundScene` y `backgroundTimeline` son opcionales. Para usarlo en la pantalla de muerte, `compatibleTypes` debe incluir `death`. Los tipos adicionales son etiquetas de clasificación; no activan otros runtimes.
+Después se pegan en Viper Motion y se siguen editando visualmente en el Studio.
 
-```json
+> Seguridad. No se ejecuta nada de lo que envíes:
+> - no hay JavaScript, `eval`, funciones, `<script>`, manejadores de eventos, `import`, URLs remotas, `window` ni `document`;
+> - el JSON y el CSS se validan antes de aplicarse, y todo lo que no está en las listas de este documento se rechaza;
+> - las animaciones se traducen internamente a Anime.js, pero nunca se le pasa tu objeto tal cual.
+
+## 1. Forma de la composición
+
+```jsonc
 {
-  "schemaVersion": 1,
-  "name": "Mi composición",
-  "compatibleTypes": ["death"],
-  "durationMs": 1500,
-  "backgroundPreset": "bg_3d_vignette",
-  "layers": [
-    { "id": "death-title", "type": "title", "content": "ELIMINADO", "x": 50, "y": 35, "width": 70, "height": 12 },
-    { "id": "respawn", "type": "action_button", "action": "respawn", "content": "REAPARECER", "x": 50, "y": 80, "width": 25, "height": 8 }
-  ],
-  "timeline": [
-    { "target": "death-title", "at": 0, "duration": 700, "properties": { "opacity": [0, 1], "translateY": [-25, 0] }, "ease": "outExpo" }
-  ],
-  "css": "[data-element-id=\"death-title\"] { color: #f43f5e !important; }"
+  "schemaVersion": 2,
+  "name": "Nombre visible",
+  "compatibleTypes": ["loading"],   // "death", "loading" o "transition"
+  "durationMs": 6000,                // ninguna pista puede terminar después
+  "speed": 1,                        // opcional, 0.25–2
+  "intensity": 1,                    // opcional, 0–1.5
+  "params": { "accent": { "type": "color", "label": "Acento", "value": "#00d2ff" } },
+  "labels": { "golpe": 420 },        // opcional: instantes con nombre
+  "layers": [ /* capas, sección 2 */ ],
+  "timeline": [ /* pistas, sección 3 */ ],
+  "css": ""                          // opcional, sección 5
 }
 ```
 
-`compatibleTypes` admite `death`, `loading`, `transition`, `victory`, `defeat`, `spectator`, `intro` y `countdown`. **Solo `death` se reproduce en esta versión.** Los otros identificadores preparan el formato, sin crear runtimes nuevos. Una composición importada para muerte debe incluir `death`.
+- Cada `param` se publica como variable CSS `--vm-<id>`, por ejemplo `var(--vm-accent)`, y el editor lo muestra como un control sencillo.
+- Los textos pueden usar las **variables del contexto** entre llaves, como `{map_name}` o `{percent}`. La lista está en el apéndice.
 
-Las capas utilizan los tipos del editor: `title`, `subtitle`, `text`, `panel`, `divider`, `image`, `shape`, `badge`, `container`, `progress_bar`, `killfeed`, `effect_overlay`, `killer_info`, `stats`, `remaining_lives`, `respawn_countdown` y `action_button`. Cada capa necesita `id` único (regex `[a-z][a-z0-9_-]{0,63}`) y `type`. `content` admite texto y variables, máximo 500 caracteres. `x`, `y`, `width` y `height` son porcentajes numéricos de 0 a 100. `action` admite `respawn`, `spectate`, `restart` o `lobby`, y se usa en `action_button`. `style` admite solo estas claves: `fontSize`, `fontWeight`, `fontFamily`, `color`, `textAlign`, `textTransform`, `letterSpacing`, `lineHeight`, `backgroundColor`, `borderColor`, `borderWidth`, `borderRadius`, `opacity`, `padding`, `boxShadow`, `textShadow`, `rotation`, `scaleX`, `scaleY`, `gradient`, `filter` y `clipPath`. Cada valor es cadena o número de hasta 200 caracteres, sin `url()`. Las capas se muestran en el Studio; el motor conserva la autoridad de las acciones y del respawn.
+## 2. Capas
 
-Los fondos reconocidos por el importador inicial son `bg_3d_vignette`, `bg_proc_competitivo` y `bg_voxel_cubes`. Los recursos multimedia y campos avanzados del editor nativo siguen guardándose con la configuración del mapa. El JSON V1 de Viper Motion no transporta archivos binarios, URLs de recursos, condiciones, sonidos ni reglas de respawn. Para esos ajustes usa el editor visual existente.
+Todas las capas tienen:
+- `id`: en minúsculas, con números y guiones;
+- `type`;
+- posición `x` e `y` del centro, y `width` y `height`, todo en % del lienzo de 16:9.
 
-## Escena procedural de cubos
+| Tipo | Campos propios |
+|---|---|
+| Texto (`title`, `subtitle`, `text`, `badge`) | `content` (máx. 500 caracteres; admite variables) y `style` (`fontSize`, `fontWeight`, `fontFamily`, `color`, `letterSpacing`, `textAlign`, `textTransform`…). `split`: `{ "by": "chars" }`, `"words"` o `"lines"` para animar por letras, palabras o líneas. |
+| `vector` | `viewBox` `[0, 0, ancho, alto]`, `shapes` (figuras), `gradients` y `patterns`. |
+| `shape`, `panel`, `divider`, `image`, `container`, `progress_bar`… | Elementos clásicos; ver el apéndice. |
+| `action_button` | Solo muerte, con `action` (`respawn`, `spectate`, `restart`, `lobby`). No se pueden crear acciones nuevas. |
 
-`backgroundScene` configura el fondo existente `bg_voxel_cubes`; exige `backgroundPreset: "bg_voxel_cubes"`. `backgroundTimeline` anima parámetros numéricos de esa escena con Anime.js. Ambos campos se conservan en importación, exportación y guardado del mapa. La galería incluye Eclipse Órbita, Eclipse Túnel, Eclipse Dispersión, Colapso orbital, Túnel cinético y Reconstrucción; sus JSON están en `src/client/ui/studio/presets/`. Comparten el mismo componente de cubos y difieren en configuración y secuencia. El Studio ofrece los parámetros detallados y pistas; Personalización rápida ofrece intensidad, velocidad, profundidad, dispersión, brillo y estilo. Usa **Vista real** para juzgar la secuencia completa.
+**Figuras de un `vector`:**
+- `rect` (`x`, `y`, `width`, `height`, `rx`);
+- `circle` (`cx`, `cy`, `r`);
+- `ellipse`;
+- `line` (`x1`, `y1`, `x2`, `y2`);
+- `polyline` y `polygon` (`points: [[x, y], …]`);
+- `path` (`d`: solo comandos SVG).
+
+Campos comunes de las figuras: `id`, `fill` (color, `"none"` o `"url(#idDegradado)"`), `stroke`, `strokeWidth`, `opacity`, `strokeLinecap`, `strokeLinejoin` y `dash` (lista de números, para arcos y discontinuos).
+
+El `viewBox` conserva la proporción. Para una barra alta, usa un `viewBox` estrecho, como `[0, 0, 16, 100]`.
+
+**Grupos.** Varias capas con el mismo `"group": "nombre"` forman un grupo, y una sola pista puede animarlas todas en cadena (sección 3).
+
+## 3. Pistas (`timeline`)
+
+```jsonc
+{
+  "name": "Opcional, visible en el editor",
+  "target": "idDeCapa",            // o "targets": [...], o "group": "nombre"
+  "segments": "chars",             // opcional, en capas de texto con split
+  "shapes": ["idFigura"],          // opcional, en vectores ("*" = todas)
+  "phase": "enter",                // "enter", "ambient" o "exit"
+  "at": 0,                         // ms desde el inicio de su fase, o { "label": "golpe", "offset": 0 }
+  "duration": 600,
+  "properties": { "opacity": [0, 1], "translateY": ["40%", "0%"] },
+  "ease": "outCubic",
+  "alternate": false,
+  "loop": 0,                       // 0–5 repeticiones; no se usa en "ambient", que ya se repite sola
+  "stagger": { "each": 40, "from": "center", "pattern": "wave", "grid": "auto", "reversed": false }
+}
+```
+
+- Cada propiedad es una lista de 2 a 12 valores (fotogramas clave repartidos en la duración).
+- Las unidades permitidas están en el apéndice. `translateX` y `translateY` en `%` se miden respecto al tamaño de la capa, así que se ven igual en el editor y a pantalla completa.
+- **Efectos con nombre:** en lugar de `properties`, usa `"effect": "cascada"` con `"options"`. Por ejemplo, Revelar, Reconstruir, Fragmentar, Ola, Flotar, Barrido, Dibujar, Cascada, Orbitar, Pulso, Descifrar o Transformar. El editor los muestra en la «Biblioteca de efectos».
+- **Fases:**
+  - `enter` se reproduce una vez al aparecer;
+  - `ambient` se repite mientras la pantalla está visible;
+  - `exit` se reproduce al cerrarse.
+- **Reglas de accesibilidad** (el validador las aplica):
+  - nada parpadea más de 3 veces por segundo: ciclos de opacidad, color o filtro de 333 ms o más;
+  - en `ambient`, la escala no cambia más de 0,5 entre su mínimo y su máximo;
+  - en `ambient`, los giros no superan los 180°/s;
+  - los botones de acción siguen visibles después de la entrada.
+- **Figuras:**
+  - `draw` dibuja el trazo (`["0 0", "0 1"]`);
+  - `morph` transforma una figura en otra (`{ "to": "idFigura" }`);
+  - `motionPath` mueve una figura por un trazado (`{ "shape": "idTrazado" }`).
+
+## 4. Equivalencias con Anime.js
+
+| Anime.js | Motion JSON |
+|---|---|
+| `animate(el, { opacity: [0, 1], duration: 600, ease: 'outCubic' })` | `{ "target": "capa", "properties": { "opacity": [0, 1] }, "duration": 600, "ease": "outCubic" }` |
+| `stagger(40, { from: 'center' })` | `"stagger": { "each": 40, "from": "center" }` |
+| `splitText(el, { chars: true })` + `animate(chars, …)` | capa con `"split": { "by": "chars" }` + pista con `"segments": "chars"` |
+| `svg.createDrawable(path)` + `draw: ['0 0', '0 1']` | pista con `"shapes": ["trazo"]` y `"properties": { "draw": ["0 0", "0 1"] }` |
+| `svg.morphTo(otraFigura)` | `"properties": { "morph": { "to": "otraFigura" } }` |
+| `createTimeline().add(…, 400)` | `"at": 400`, o `"at": { "label": "golpe" }` |
+| `loop: true` | fase `"ambient"` |
+| `alternate: true` | `"alternate": true` |
+
+El Studio enseña esta equivalencia de solo lectura en la pestaña «Anime.js» del código de cada capa.
+
+## 5. CSS con ámbito
+
+- Solo selectores de capa: `[data-element-id="id"]`, y dentro `.vm-char`, `.vm-word` o `.vm-line`.
+- Propiedades: solo las que acepta el validador (color, fondo, tipografía, sombras, `transform-origin`, `perspective`, `mix-blend-mode`…); el resto se rechaza con su motivo.
+- `@keyframes` con prefijo `vm-`.
+- Sin `@import`, sin `url()` remotas y sin selectores globales.
+- Máximo 8 KB.
+- Si una regla no es válida, el editor indica cuál.
+
+## 6. Cómo llevarlo al juego y seguir editando
+
+1. Abre en el mapa Config Partida → **Modos y Muerte**, y la tarjeta de la pantalla: Muerte, Carga, Entrada o Salida.
+2. **Muerte:** «Personalizar» → Studio → panel derecho, bloque «Viper Motion · CSS y Anime.js» (un campo para el CSS y otro para el JSON).
+   **Carga o transición:** en el editor de pantallas, pestaña «Avanzado (Timeline)» → el mismo bloque «Viper Motion · CSS y Anime.js».
+3. Si es válido, aparece en la vista previa. Si no, ves la lista de errores con la ruta exacta, como `timeline[2].duration`, y la composición anterior no se toca.
+4. Pulsa **Studio avanzado** para seguir editando visualmente: mover capas, la biblioteca de efectos, el timeline, Repetir o el código por capa.
+5. Para terminar, «Guardar y aplicar» en carga y transición, o «Guardar» en el Studio de muerte.
+
+## 7. Ejemplo completo y válido (carga)
+
+Validado con el contrato real (`validateMotionComposition`, contexto `loading`): 0 errores.
 
 ```json
 {
-  "backgroundPreset": "bg_voxel_cubes",
-  "backgroundScene": {
-    "layout": "orbital", "count": 16,
-    "colors": ["#f4be8d", "#a85c53", "#fce4b9"],
-    "size": 62, "spread": 1.55, "depth": 900, "perspective": 720,
-    "positionX": 30, "positionY": 0, "positionZ": -150,
-    "formation": 0,
-    "speed": 0.8, "intensity": 0.78, "orbit": 0.95,
-    "cameraX": -14, "cameraY": 10, "rotation": 0, "glow": 0.75
+  "schemaVersion": 2,
+  "name": "Pulso de carga",
+  "compatibleTypes": ["loading"],
+  "durationMs": 6000,
+  "params": {
+    "accent": { "type": "color", "label": "Acento", "value": "#00d2ff" }
   },
-  "backgroundTimeline": [
-    {"property":"formation","at":0,"duration":1500,"from":0,"to":1,"ease":"outExpo"},
-    {"property":"rotation","at":350,"duration":2500,"from":-55,"to":0,"ease":"outCubic"},
-    {"property":"formation","at":8000,"duration":2500,"from":1,"to":0,"ease":"inCubic"}
-  ]
-}
-```
-
-Este fragmento se inserta dentro de una composición completa con `durationMs` de al menos 10500; no es un archivo importable por sí solo. `backgroundScene` requiere los campos anteriores, salvo `positionZ` y `formation`, que son opcionales para conservar los JSON anteriores (predeterminados: 0 y 1). `layout` admite `orbital`, `tunnel` y `scatter`. `colors` contiene de 1 a 6 colores hexadecimales `#RRGGBB`. Rangos: `count` entero 1–20; `size` 8–100 px; `spread` 0.1–2.5; `depth` 0–1200 px; `perspective` 350–1800 px; `positionX` y `positionY` −50–50 vmin; `positionZ` −900–900 px; `formation` 0–1; `speed` 0–3; `intensity` 0–1; `orbit` 0–2; `cameraX` y `cameraY` −45–45 grados; `rotation` −360–360 grados; `glow` 0–1. `formation: 0` usa una distribución dispersa y `formation: 1` usa `layout`; los valores intermedios interpolan entre ambas. La profundidad sitúa cubos a distintas distancias con perspectiva CSS 3D. Los colores de las caras y su sombreado son propios del fondo y no alteran materiales ni iluminación del mapa.
-
-Cada pista de `backgroundTimeline` tiene `property`, `at`, `duration`, `from`, `to` y opcionalmente `ease`. Se admiten hasta 16 pistas. `property` puede ser cualquier parámetro numérico anterior **excepto** `count`; cada valor debe respetar el rango del parámetro. `at` y `duration` son milisegundos no negativos y su suma no supera `durationMs` (máximo 30 segundos). `ease` usa la misma lista que las pistas de capas. Se pueden programar varias pistas sucesivas para una misma propiedad: Anime.js conserva el valor entre pistas y aplica la siguiente en su tiempo. La primera posición de cada parámetro animado se aplica antes de mostrar la pantalla. Tras las pistas, el movimiento ambiental CSS continúa mientras la pantalla esté abierta; al cerrarla se cancelan las animaciones y se eliminan los nodos. El respawn puede cerrar la pantalla antes del final de `durationMs`; la vista previa permite verla completa.
-
-El fondo utiliza perspectiva y caras CSS 3D con sombreado por cara. No ofrece geometrías distintas del cubo, iluminación física, cámara Three.js, sombras reales ni audio sincronizado. Esas capacidades exigirían un renderizador 3D aislado o una integración controlada con el renderer del juego y una capa de audio específica. No se exponen objetos ni JavaScript de la escena principal a los creadores. La salida sigue bajo el control de la secuencia de muerte y el respawn; `backgroundTimeline` programa formación y transformación durante la entrada.
-
-En el Studio, las pistas del fondo se editan en **Escena 3D · Cubos VIPER** y aparecen como barras en el dope sheet existente. Sus controles permiten cambiar propiedad, inicio, duración, valores inicial/final y curva; se pueden añadir o eliminar pistas en el inspector. **Play**, **Pausa**, rebobinado y desplazamiento por la regla mueven el fondo hasta el tiempo elegido. **Vista real** reproduce la secuencia de capas y fondo en la pantalla completa. El lienzo conserva una aproximación de algunas pistas de capas; para juzgar la composición final usa Vista real.
-
-## CSS y animación
-
-Los selectores admitidos son `[data-element-id="id"]` y `.viper-death-bg` con `-image` o `-overlay` opcional. Se permiten `::before` y `::after`, y `@keyframes` con nombres `vm-*`. El validador añade el prefijo de la pantalla de muerte a cada selector. Para sobrescribir estilos del editor visual se puede usar `!important` dentro de las propiedades autorizadas.
-
-Las propiedades CSS permitidas son `color`, `background`, `background-color`, `background-image`, `font-family`, `font-size`, `font-weight`, `letter-spacing`, `line-height`, `text-align`, `text-transform`, `width`, `height`, `left`, `right`, `top`, `bottom`, `border`, `border-top`, `border-left`, `border-right`, `border-bottom`, `border-color`, `border-radius`, `border-width`, `box-shadow`, `text-shadow`, `opacity`, `transform`, `transform-origin`, `clip-path`, `mask-image`, `filter`, `animation`, `animation-name`, `animation-duration`, `animation-delay`, `animation-timing-function`, `content` y variables `--vm-*`. No se admiten `position`, `z-index`, selectores generales ni `url()`. Se rechazan `@import`, `expression()`, referencias `javascript:` y `data:`, valores `infinite`, selectores fuera de la composición y propiedades no incluidas. El texto se inserta como texto, sin HTML ejecutable. El CSS validado se limita a `#viper-death-screen` y no tiene acceso a la escena Three.js ni al cielo.
-
-Cada pista apunta al ID de una capa mediante `target`. `at` y `duration` son milisegundos no negativos y su suma no puede superar `durationMs`. `properties` es un objeto no vacío con pares `[inicio, fin]` para `opacity` (0–1), `translateX` y `translateY` (−1000 a 1000), `scale` (0–5), `rotate` (−720 a 720), `color` y `backgroundColor` (hex, `rgb()`, `rgba()` o `transparent`). `ease` opcional admite `linear`, `inQuad`, `outQuad`, `inOutQuad`, `inCubic`, `outCubic`, `inOutCubic`, `outExpo` y `outBack`. Anime.js reproduce las pistas validadas y las cancela cuando se cierra la pantalla. Si hay Motion JSON válido, sus pistas tienen prioridad sobre la animación de entrada predeterminada. El CSS con `!important` tiene prioridad visual sobre las propiedades animadas coincidentes; evita animar la misma propiedad en ambos lugares.
-
-La salida y el respawn se configuran en la **secuencia de muerte del editor**, fuera del JSON V1. `exitAnimation` admite `none`, `fade`, `scale_down` y `slide_down`. Tanto el botón como la reaparición automática esperan el final de una salida animada antes de reaparecer. No incluyas una pista de salida en `timeline`: las pistas describen la entrada y la animación de elementos mientras la pantalla está visible.
-
-Variables de texto implementadas: `{killer_name}`, `{killer_weapon}`, `{cause}`, `{details}`, `{remaining_lives}`, `{countdown}`, `{title}`, `{message}`, `{accentColor}`, `{damage_dealt}`, `{damage_taken}`, `{distance}`, `{placement}`, `{time_alive}`, `{role}`, `{game_mode}`, `{score}`, `{victim_name}`, `{killer_clan}`, `{headshot}`, `{kill_count}`, `{match_time}` y `{xp_gained}`. Si la composición declara `death`, la importación rechaza variables desconocidas. Los valores ausentes utilizan los fallbacks del sistema de muerte; las estadísticas desconocidas se muestran como `—`. Estas variables son de muerte; las etiquetas de otros tipos no les dan valores nuevos.
-
-## Límites iniciales
-
-- CSS: 8 KiB, 128 declaraciones, 16 reglas `@keyframes`; valor de declaración de hasta 500 caracteres.
-- JSON: 32 KiB.
-- Capas: 32; pistas: 64.
-- Duración: hasta 30 segundos; cada pista tiene exactamente dos valores por propiedad.
-- IDs: letras minúsculas, números, guion y guion bajo; máximo 64 caracteres.
-
-Estos límites contienen el trabajo de parseo y el número de nodos animados. No constituyen una medición de rendimiento para todos los dispositivos; deben revisarse con perfiles reales antes de ampliar el formato.
-
-## Ejemplos
-
-Importa los archivos en [examples/viper-motion](examples/viper-motion): `tactical-override.json`, `digital-collapse.json` y `viper-core.json`. La importación valida antes de aplicar y una entrada inválida conserva la composición anterior.
-
-Las tres secuencias de fondo completas están en `src/client/ui/studio/presets/colapso-orbital.json`, `tunel-cinetico.json` y `reconstruccion.json`. Cada archivo es importable por sí solo. `colapso-orbital` muestra formación, giro, contracción y dispersión; `tunel-cinetico` alterna avances por profundidad y perspectiva; `reconstruccion` ensambla una órbita a partir de dispersión y luego la desintegra. Todos utilizan el mismo fondo y las mismas propiedades autorizadas.
-
-**Importar y exportar:** abre el Studio avanzado, despliega **Viper Motion · CSS y Anime.js** en Ajustes Globales, pulsa **Importar** y elige un `.json` o `.css`. Un `.json` carga sus capas, fondo, CSS y pistas en los campos; **Aplicar** valida y actualiza el editor visual. Un `.css` sustituye solo el borrador CSS hasta pulsar **Aplicar**. Después de editar visualmente una capa o sus fotogramas compatibles, el campo JSON y **Exportar** reflejan los cambios. **Restaurar** descarta el borrador y recupera la última composición aplicada. Para persistirla, guarda el mapa con **Guardar en Plataforma** desde un mapa propio autenticado. La composición queda dentro de `gameConfig.experienceModes[].deathScreen` en la versión JSON del mapa; no se genera video ni archivo de composición en MinIO.
-
-## Composición mínima creada desde cero
-
-Guarda este contenido como `mi-muerte.json`, impórtalo desde **Studio avanzado → Ajustes Globales → Viper Motion → Importar** y pulsa **Aplicar**. Después puedes cambiar el título en Personalización rápida, editar capas en el canvas y usar **Exportar** para obtener el JSON actualizado.
-
-```json
-{
-  "schemaVersion": 1,
-  "name": "Pulso final",
-  "compatibleTypes": ["death"],
-  "durationMs": 1400,
-  "backgroundPreset": "bg_voxel_cubes",
   "layers": [
-    {"id":"pulse-title","type":"title","content":"SISTEMA INTERRUMPIDO","x":50,"y":36,"width":72,"height":14,"style":{"fontSize":52,"fontWeight":"800","color":"#ffffff","textAlign":"center"}},
-    {"id":"pulse-count","type":"respawn_countdown","content":"REACTIVACIÓN EN {countdown}s","x":50,"y":58,"width":50,"height":8,"style":{"fontSize":18,"color":"#a5f3fc","textAlign":"center"}},
-    {"id":"pulse-action","type":"action_button","action":"respawn","content":"VOLVER","x":50,"y":78,"width":24,"height":8,"style":{"fontSize":17,"fontWeight":"800","color":"#06131b","backgroundColor":"#a5f3fc"}}
+    { "id": "anillo", "type": "vector", "x": 50, "y": 45, "width": 30, "height": 52, "viewBox": [0, 0, 100, 100],
+      "shapes": [
+        { "id": "aro", "kind": "circle", "cx": 50, "cy": 50, "r": 46, "fill": "none", "stroke": "var(--vm-accent)", "strokeWidth": 1.5, "dash": [60, 14], "strokeLinecap": "round" },
+        { "id": "nucleo", "kind": "circle", "cx": 50, "cy": 50, "r": 12, "fill": "var(--vm-accent)" }
+      ] },
+    { "id": "punto", "type": "vector", "x": 50, "y": 45, "width": 1.4, "height": 2.5, "viewBox": [0, 0, 100, 100], "group": "chispas",
+      "shapes": [ { "id": "p", "kind": "circle", "cx": 50, "cy": 50, "r": 45, "fill": "#ffffff" } ] },
+    { "id": "punto-2", "type": "vector", "x": 62, "y": 45, "width": 1.4, "height": 2.5, "viewBox": [0, 0, 100, 100], "group": "chispas",
+      "shapes": [ { "id": "p", "kind": "circle", "cx": 50, "cy": 50, "r": 45, "fill": "#ffffff" } ] },
+    { "id": "porcentaje", "type": "text", "content": "{percent}%", "x": 50, "y": 45, "width": 14, "height": 8 },
+    { "id": "titulo", "type": "title", "content": "{map_name}", "x": 50, "y": 86, "width": 70, "height": 10, "split": { "by": "chars" },
+      "editable": { "label": "Título" } }
   ],
   "timeline": [
-    {"target":"pulse-title","at":0,"duration":600,"properties":{"opacity":[0,1],"scale":[1.2,1]},"ease":"outExpo"},
-    {"target":"pulse-count","at":420,"duration":450,"properties":{"opacity":[0,1]},"ease":"outCubic"},
-    {"target":"pulse-action","at":700,"duration":500,"properties":{"opacity":[0,1],"translateY":[22,0]},"ease":"outBack"}
+    { "name": "Dibujar aro", "target": "anillo", "shapes": ["aro"], "phase": "enter", "at": 0, "duration": 1000, "properties": { "draw": ["0 0", "0 1"] }, "ease": "inOutSine" },
+    { "name": "Giro", "target": "anillo", "phase": "ambient", "at": 0, "duration": 6000, "properties": { "rotate": [0, 360] }, "ease": "linear" },
+    { "name": "Chispas en cadena", "group": "chispas", "phase": "enter", "at": 200, "duration": 500, "properties": { "opacity": [0, 1], "scale": [0.4, 1] }, "ease": "outCubic", "stagger": { "each": 70, "from": "center", "pattern": "wave" } },
+    { "name": "Título", "effect": "cascada", "target": "titulo", "segments": "chars", "phase": "enter", "at": 300, "duration": 700, "options": { "height": 120, "each": 45 } },
+    { "name": "Latido", "target": "anillo", "shapes": ["nucleo"], "phase": "ambient", "at": 0, "duration": 1100, "alternate": true, "properties": { "scale": [0.85, 1.1] }, "ease": "inOutSine" }
   ],
-  "css": "[data-element-id=\"pulse-title\"] { letter-spacing: .12em !important; text-shadow: 0 0 30px #22d3ee !important; }"
+  "css": "[data-element-id=\"porcentaje\"] { letter-spacing: 2px; }"
 }
 ```
 
-Para pedir una composición a una IA externa, entrega este documento y solicita JSON que pase la validación anterior. No generes JavaScript ni dependencias externas.
+## Apéndice generado desde el contrato
+
+_Este apéndice se generó leyendo `server/shared/viperMotionContract.ts`; si hay diferencias, manda el contrato._
+
+### Contextos y variables
+
+- `death`: `{killer_name}`, `{killer_weapon}`, `{cause}`, `{details}`, `{remaining_lives}`, `{countdown}`, `{title}`, `{message}`, `{accentColor}`, `{damage_dealt}`, `{damage_taken}`, `{distance}`, `{placement}`, `{time_alive}`, `{role}`, `{game_mode}`, `{score}`, `{victim_name}`, `{killer_clan}`, `{headshot}`, `{kill_count}`, `{match_time}`, `{xp_gained}`
+- `loading`: `{map_name}`, `{mode}`, `{percent}`, `{stage}`, `{progress_label}`
+- `transition`: `{map_name}`, `{from_map}`, `{to_map}`, `{mode}`
+
+Capas solo de muerte: `respawn_countdown`, `remaining_lives`, `killer_info`, `killfeed`, `stats`, `action_button`. Acciones de botón (solo muerte): `respawn`, `spectate`, `restart`, `lobby`.
+
+### Tipos de capa
+
+`title`, `subtitle`, `panel`, `divider`, `image`, `respawn_countdown`, `remaining_lives`, `killer_info`, `stats`, `action_button`, `text`, `shape`, `badge`, `container`, `progress_bar`, `killfeed`, `effect_overlay`, `vector`
+
+Capas de texto (admiten `split` y `segments`): `title`, `subtitle`, `text`, `badge`.
+
+### Propiedades animables
+
+| Propiedad | Se aplica a | Valores |
+|---|---|---|
+| `opacity` | layer, segment, shape | opacidad 0–1 |
+| `translateX` | layer, segment, shape | px (±1000), % (±200), cqw/cqh (±200) |
+| `translateY` | layer, segment, shape | px (±1000), % (±200), cqw/cqh (±200) |
+| `translateZ` | layer, segment | px (±1000) |
+| `scale` | layer, segment, shape | 0–5 |
+| `scaleX` | layer, segment, shape | −5–5 |
+| `scaleY` | layer, segment, shape | −5–5 |
+| `rotate` | layer, segment, shape | grados (±720) |
+| `rotateX` | layer, segment | grados (±720) |
+| `rotateY` | layer, segment | grados (±720) |
+| `rotateZ` | layer, segment | grados (±720) |
+| `skewX` | layer, segment, shape | grados (±80) |
+| `skewY` | layer, segment, shape | grados (±80) |
+| `color` | layer, segment | color |
+| `backgroundColor` | layer, segment | color |
+| `borderColor` | layer, segment | color |
+| `letterSpacing` | layer, segment | px (−20–100) |
+| `blur` | layer, segment | px (0–16) |
+| `brightness` | layer, segment | 0–2.5 |
+| `clipPath` | layer, segment | inset(), circle(), ellipse() o polygon() en % |
+| `scramble` | segment | 1 (descifrando) → 0 (texto real) |
+| `fill` | shape | color |
+| `stroke` | shape | color |
+| `strokeWidth` | shape | 0–50 |
+| `strokeDashoffset` | shape | ±10000 |
+| `draw` | shape | "inicio fin" entre 0 y 1, p. ej. "0 1" |
+| `morph` | shape | { "to": "idDeFigura" } |
+| `motionPath` | shape | { "shape": "idDeTrazado" } |
+
+### Efectos con nombre (`"effect"`)
+
+| Efecto | Nombre visible | Sobre | Fases | Opciones (valor por defecto) |
+|---|---|---|---|---|
+| `revelar` | Revelar | layer, segment | enter | `direction`="up", `distance`=40, `each`=30, `from`="first" |
+| `reconstruir` | Reconstruir | segment, layer, shape | enter | `scatter`=220, `spin`=180, `each`=18, `seed`=7 |
+| `fragmentar` | Fragmentar | segment, layer, shape | exit, enter | `scatter`=320, `spin`=240, `each`=12, `seed`=3 |
+| `ola` | Ola | segment, layer, shape | ambient | `amplitude`=10, `each`=60 |
+| `flotar` | Flotar | layer, segment, shape | ambient | `amplitude`=8, `tilt`=2 |
+| `barrido` | Barrido | layer, segment | enter, exit | `direction`="right", `each`=0 |
+| `dibujar` | Dibujar | shape | enter, exit | `each`=80, `reverse`=false |
+| `cascada` | Cascada | segment, layer, shape | enter | `height`=120, `each`=45 |
+| `orbitar` | Orbitar | layer, shape, segment | ambient | `turns`=1, `direction`="cw" |
+| `pulso` | Pulso | layer, shape, segment | ambient | `amount`=0.06 |
+| `descifrar` | Descifrar | segment | enter | `each`=25 |
+| `transformar` | Transformar | shape | enter, ambient, exit | `to`="" |
+
+### Curvas (`"ease"`)
+
+`linear`, `inQuad`, `outQuad`, `inOutQuad`, `outInQuad`, `inCubic`, `outCubic`, `inOutCubic`, `outInCubic`, `inQuart`, `outQuart`, `inOutQuart`, `outInQuart`, `inQuint`, `outQuint`, `inOutQuint`, `outInQuint`, `inSine`, `outSine`, `inOutSine`, `outInSine`, `inExpo`, `outExpo`, `inOutExpo`, `outInExpo`, `inCirc`, `outCirc`, `inOutCirc`, `outInCirc`, `inBack`, `outBack`, `inOutBack`, `outInBack`, `inElastic`, `outElastic`, `inOutElastic`, `outInElastic`, `inBounce`, `outBounce`, `inOutBounce`, `outInBounce`
+
+También estructuradas: `{ "name": "spring", "bounce": 0–1, "duration": ms }`, `{ "name": "cubicBezier", ... }`, `{ "name": "steps", ... }`.
+
+### Fuentes (`params` de tipo `font`)
+
+`rajdhani`, `inter`, `mono`, `serif`, `display`, `rounded`
+
+### Fondos
+
+`bg_3d_vignette`, `bg_proc_competitivo`, `bg_voxel_cubes`
+
+### Límites
+
+| Límite | Valor |
+|---|---|
+| `cssBytes` | 8192 |
+| `jsonBytes` | 32768 |
+| `layers` | 32 |
+| `tracks` | 64 |
+| `durationMs` | 30000 |
+| `depth` | 10 |
+| `listLength` | 256 |
+| `stringLength` | 2000 |
+| `contentLength` | 500 |
+| `propertiesPerTrack` | 8 |
+| `keyframes` | 12 |
+| `targetsPerTrack` | 200 |
+| `animatedTargets` | 1500 |
+| `segmentsPerLayer` | 160 |
+| `segments` | 400 |
+| `variableLength` | 32 |
+| `shapesPerLayer` | 48 |
+| `shapes` | 96 |
+| `pathCommands` | 300 |
+| `pathChars` | 2000 |
+| `polygonPoints` | 64 |
+| `morphTracks` | 8 |
+| `motionPathTracks` | 8 |
+| `gradientsPerLayer` | 8 |
+| `gradientStops` | 8 |
+| `patternsPerLayer` | 4 |
+| `ambientTracks` | 24 |
+| `loops` | 5 |
+| `params` | 16 |
+| `labels` | 16 |
+| `effects` | 24 |
+| `blurLayers` | 6 |
+| `blurPx` | 16 |
+| `cssDeclarations` | 128 |
+| `cssKeyframes` | 16 |
+| `cssIterations` | 5 |

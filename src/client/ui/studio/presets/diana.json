@@ -1,0 +1,393 @@
+{
+	"schemaVersion": 2,
+	"name": "Diana",
+	"description": "Cartel de tiro al blanco sobre papel crema: anillos que se dibujan desde el centro, mira en órbita lenta, golpe de impacto y salida fragmentada.",
+	"compatibleTypes": ["death"],
+	"durationMs": 6000,
+	"speed": 1,
+	"intensity": 1,
+	"params": {
+		"accent": {
+			"type": "color",
+			"label": "Rojo diana",
+			"value": "#d62828"
+		},
+		"papel": {
+			"type": "color",
+			"label": "Papel crema",
+			"value": "#f4ecd8"
+		},
+		"tinta": {
+			"type": "color",
+			"label": "Tinta oscura",
+			"value": "#1a1715"
+		}
+	},
+	"layers": [
+		{
+			"id": "fondo-papel",
+			"type": "panel",
+			"x": 50,
+			"y": 50,
+			"width": 100,
+			"height": 100,
+			"style": {
+				"backgroundColor": "var(--vm-papel)"
+			}
+		},
+		{
+			"id": "cabecera-diana",
+			"type": "text",
+			"content": "CAMPO DE TIRO  ·  {game_mode}  ·  VIDAS: {remaining_lives}",
+			"editable": { "label": "Cabecera" },
+			"x": 50,
+			"y": 6.5,
+			"width": 86,
+			"height": 4,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 15,
+				"fontWeight": 700,
+				"color": "var(--vm-tinta)",
+				"textAlign": "center",
+				"letterSpacing": 3
+			}
+		},
+		{
+			"id": "diana-vector",
+			"type": "vector",
+			"x": 50,
+			"y": 36,
+			"width": 32,
+			"height": 56,
+			"viewBox": [0, 0, 100, 100],
+			"shapes": [
+				{
+					"id": "anillo-1",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 15,
+					"fill": "none",
+					"stroke": "var(--vm-tinta)",
+					"strokeWidth": 2.2
+				},
+				{
+					"id": "anillo-2",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 24,
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 3.4
+				},
+				{
+					"id": "anillo-3",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 33,
+					"fill": "none",
+					"stroke": "var(--vm-tinta)",
+					"strokeWidth": 1.8
+				},
+				{
+					"id": "anillo-4",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 41,
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2.8
+				},
+				{
+					"id": "anillo-5",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 47,
+					"fill": "none",
+					"stroke": "var(--vm-tinta)",
+					"strokeWidth": 1.2,
+					"dash": [3, 2]
+				},
+				{
+					"id": "disco-centro",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 8.5,
+					"fill": "var(--vm-accent)",
+					"stroke": "var(--vm-tinta)",
+					"strokeWidth": 1.2
+				},
+				{
+					"id": "mira-h",
+					"kind": "path",
+					"d": "M 4 50 L 96 50 M 18 47.5 L 18 52.5 M 30 48 L 30 52 M 70 48 L 70 52 M 82 47.5 L 82 52.5",
+					"fill": "none",
+					"stroke": "var(--vm-tinta)",
+					"strokeWidth": 1.1,
+					"strokeLinecap": "round"
+				},
+				{
+					"id": "mira-v",
+					"kind": "path",
+					"d": "M 50 4 L 50 96 M 47.5 18 L 52.5 18 M 48 30 L 52 30 M 48 70 L 52 70 M 47.5 82 L 52.5 82",
+					"fill": "none",
+					"stroke": "var(--vm-tinta)",
+					"strokeWidth": 1.1,
+					"strokeLinecap": "round"
+				},
+				{
+					"id": "impacto",
+					"kind": "polygon",
+					"points": [[62, 28], [65, 35], [73, 33], [67, 39], [74, 45], [65, 43], [63, 51], [59, 43], [51, 45], [57, 39], [52, 32], [59, 35]],
+					"fill": "var(--vm-tinta)",
+					"stroke": "var(--vm-papel)",
+					"strokeWidth": 1.5,
+					"strokeLinejoin": "miter"
+				}
+			]
+		},
+		{
+			"id": "titulo-diana",
+			"type": "title",
+			"content": "TE DIERON",
+			"editable": { "label": "Titular" },
+			"split": { "by": "chars", "mask": true },
+			"x": 50,
+			"y": 70,
+			"width": 88,
+			"height": 14,
+			"style": {
+				"fontFamily": "display",
+				"fontSize": 96,
+				"fontWeight": 900,
+				"color": "var(--vm-tinta)",
+				"textAlign": "center",
+				"letterSpacing": 6,
+				"lineHeight": 1
+			}
+		},
+		{
+			"id": "subtitulo-diana",
+			"type": "subtitle",
+			"content": "IMPACTO DE {killer_name}  ·  {cause}",
+			"editable": { "label": "Detalle" },
+			"x": 50,
+			"y": 79.5,
+			"width": 82,
+			"height": 5,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 18,
+				"fontWeight": 700,
+				"color": "var(--vm-tinta)",
+				"textAlign": "center",
+				"letterSpacing": 1.5
+			}
+		},
+		{
+			"id": "cuenta-diana",
+			"type": "respawn_countdown",
+			"content": "NUEVO INTENTO EN {countdown}s",
+			"x": 50,
+			"y": 85,
+			"width": 50,
+			"height": 4,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 15,
+				"fontWeight": 700,
+				"color": "var(--vm-accent)",
+				"textAlign": "center",
+				"letterSpacing": 2
+			}
+		},
+		{
+			"id": "boton-diana",
+			"type": "action_button",
+			"content": "VOLVER AL CAMPO",
+			"action": "respawn",
+			"x": 50,
+			"y": 92,
+			"width": 26,
+			"height": 7.5,
+			"style": {
+				"fontFamily": "display",
+				"fontSize": 22,
+				"fontWeight": 800,
+				"color": "var(--vm-papel)",
+				"backgroundColor": "var(--vm-accent)",
+				"borderRadius": 2,
+				"letterSpacing": 3,
+				"textAlign": "center"
+			}
+		}
+	],
+	"timeline": [
+		{
+			"name": "Anillos se dibujan",
+			"effect": "dibujar",
+			"target": "diana-vector",
+			"shapes": ["anillo-1", "anillo-2", "anillo-3", "anillo-4", "anillo-5"],
+			"phase": "enter",
+			"at": 0,
+			"duration": 620,
+			"options": { "each": 90, "reverse": false },
+			"editable": true
+		},
+		{
+			"name": "Cabecera entra",
+			"target": "cabecera-diana",
+			"phase": "enter",
+			"at": 200,
+			"duration": 420,
+			"properties": {
+				"opacity": [0, 1],
+				"translateY": [-12, 0]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Mira se dibuja rápida",
+			"effect": "dibujar",
+			"target": "diana-vector",
+			"shapes": ["mira-h", "mira-v"],
+			"phase": "enter",
+			"at": 420,
+			"duration": 380,
+			"options": { "each": 70, "reverse": false },
+			"editable": true
+		},
+		{
+			"name": "Disco central con rebote",
+			"target": "diana-vector",
+			"shapes": ["disco-centro"],
+			"phase": "enter",
+			"at": 640,
+			"duration": 480,
+			"properties": {
+				"scale": [0, 1],
+				"opacity": [0, 1]
+			},
+			"ease": { "name": "spring", "bounce": 0.45, "duration": 480 }
+		},
+		{
+			"name": "Titular letra a letra",
+			"target": "titulo-diana",
+			"segments": "chars",
+			"phase": "enter",
+			"at": 920,
+			"duration": 540,
+			"properties": {
+				"translateY": ["115%", "0%"],
+				"opacity": [0, 1]
+			},
+			"ease": "outExpo",
+			"stagger": { "each": 35, "from": "first" }
+		},
+		{
+			"name": "Golpe de impacto",
+			"target": "diana-vector",
+			"shapes": ["impacto"],
+			"phase": "enter",
+			"at": 960,
+			"duration": 420,
+			"properties": {
+				"scale": [0, 1.25, 1],
+				"rotate": [-18, 6, 0],
+				"opacity": [0, 1, 1]
+			},
+			"ease": "outBack"
+		},
+		{
+			"name": "Subtítulo entra",
+			"target": "subtitulo-diana",
+			"phase": "enter",
+			"at": 1220,
+			"duration": 440,
+			"properties": {
+				"opacity": [0, 1],
+				"translateY": [14, 0]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Cuenta regresiva entra",
+			"target": "cuenta-diana",
+			"phase": "enter",
+			"at": 1340,
+			"duration": 400,
+			"properties": {
+				"opacity": [0, 1]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Botón reaparecer entra",
+			"target": "boton-diana",
+			"phase": "enter",
+			"at": 1420,
+			"duration": 460,
+			"properties": {
+				"opacity": [0, 1],
+				"translateY": [18, 0],
+				"scale": [0.92, 1]
+			},
+			"ease": "outBack"
+		},
+		{
+			"name": "Mira gira despacio",
+			"effect": "orbitar",
+			"target": "diana-vector",
+			"shapes": ["mira-h", "mira-v"],
+			"phase": "ambient",
+			"at": 0,
+			"duration": 6000,
+			"alternate": false,
+			"options": { "turns": 0.25, "direction": "cw" },
+			"editable": true
+		},
+		{
+			"name": "Figuras se dispersan",
+			"effect": "fragmentar",
+			"target": "diana-vector",
+			"shapes": "*",
+			"phase": "exit",
+			"at": 0,
+			"duration": 540,
+			"options": { "scatter": 70, "spin": 160, "each": 16, "seed": 9 },
+			"editable": true
+		},
+		{
+			"name": "Salida titular",
+			"target": "titulo-diana",
+			"segments": "chars",
+			"phase": "exit",
+			"at": 0,
+			"duration": 440,
+			"properties": {
+				"translateY": ["0%", "-115%"],
+				"opacity": [1, 0]
+			},
+			"ease": "inCubic",
+			"stagger": { "each": 18, "from": "center" }
+		},
+		{
+			"name": "Salida fondo",
+			"target": "fondo-papel",
+			"phase": "exit",
+			"at": 200,
+			"duration": 460,
+			"properties": {
+				"opacity": [1, 0]
+			},
+			"ease": "inCubic"
+		}
+	],
+	"css": "[data-element-id=\"boton-diana\"] { border: 2px solid var(--vm-tinta); box-shadow: 4px 4px 0px var(--vm-tinta); }"
+}

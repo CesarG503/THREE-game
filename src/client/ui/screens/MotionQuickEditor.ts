@@ -1604,10 +1604,20 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 			sidebar.appendChild(card);
 		}
 
-		// 2. Paleta (Color de acento)
+		// 2. Paleta (Color de acento y colores de la plantilla)
 		{
 			const { card, bodyEl } = makeSectionCard("Paleta");
-			const currentHex = normalizeHex6(draft.accentColor) ?? "#00d2ff";
+			const accentParam =
+				motion?.params?.accent?.type === "color"
+					? motion.params.accent
+					: motion?.params?.primary?.type === "color"
+						? motion.params.primary
+						: undefined;
+			const accentLabelText =
+				typeof accentParam?.label === "string" && accentParam.label.trim()
+					? accentParam.label.trim()
+					: "Color de acento";
+			const currentHex = normalizeHex6(accentParam?.value) ?? normalizeHex6(draft.accentColor) ?? "#00d2ff";
 
 			const pickerRow = document.createElement("div");
 			pickerRow.style.cssText = "display:flex;align-items:center;gap:10px;";
@@ -1616,7 +1626,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 			colorInput.type = "color";
 			colorInput.value = currentHex;
 			colorInput.dataset.control = "accent-color";
-			colorInput.setAttribute("aria-label", "Color de acento");
+			colorInput.setAttribute("aria-label", accentLabelText);
 			colorInput.style.cssText = `
 				width:44px;height:32px;padding:2px;border-radius:6px;cursor:pointer;
 				border:1px solid ${StudioTokens.colors.borderStrong};background:${StudioTokens.colors.surface1};
@@ -1627,7 +1637,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 			hexLabel.style.cssText = `font-family:${StudioTokens.typography.fontMono};font-size:12px;color:${StudioTokens.colors.textPrimary};font-weight:600;`;
 
 			const accentCaption = document.createElement("span");
-			accentCaption.textContent = "Color de acento";
+			accentCaption.textContent = accentLabelText;
 			accentCaption.style.cssText = `font-size:11.5px;color:${StudioTokens.colors.textSecondary};margin-left:auto;`;
 
 			const applyAccent = (nextHexRaw: string) => {
@@ -1663,6 +1673,93 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 			}
 
 			bodyEl.append(pickerRow, swatchesRow);
+
+			const extraColorParams = Object.entries(motion?.params ?? {})
+				.filter(([key, param]) => key !== "accent" && key !== "primary" && param?.type === "color")
+				.slice(0, 6);
+
+			if (extraColorParams.length > 0) {
+				const templateColorsBox = document.createElement("div");
+				templateColorsBox.className = "viper-mqe-template-colors";
+				templateColorsBox.style.cssText = `
+					display:flex;flex-direction:column;gap:7px;margin-top:4px;padding-top:10px;
+					border-top:1px solid ${StudioTokens.colors.borderSubtle};
+				`;
+
+				const templateColorsHeading = document.createElement("div");
+				templateColorsHeading.textContent = "Colores de la plantilla";
+				templateColorsHeading.style.cssText = `font-size:11.5px;font-weight:700;color:${StudioTokens.colors.textPrimary};`;
+				templateColorsBox.appendChild(templateColorsHeading);
+
+				for (const [paramKey, param] of extraColorParams) {
+					const normalizedHex = normalizeHex6(param.value);
+					const paramLabelText =
+						typeof param.label === "string" && param.label.trim()
+							? param.label.trim()
+							: paramKey;
+
+					const row = document.createElement("div");
+					row.style.cssText = "display:flex;align-items:center;gap:10px;";
+
+					const paramInput = document.createElement("input");
+					paramInput.type = "color";
+					paramInput.dataset.control = "param-color";
+					paramInput.dataset.param = paramKey;
+					paramInput.setAttribute("aria-label", paramLabelText);
+					if (normalizedHex) {
+						paramInput.value = normalizedHex;
+					} else {
+						paramInput.value = "#000000";
+						paramInput.disabled = true;
+					}
+					paramInput.style.cssText = `
+						width:36px;height:28px;padding:2px;border-radius:6px;flex-shrink:0;
+						border:1px solid ${StudioTokens.colors.borderStrong};background:${StudioTokens.colors.surface1};
+						cursor:${normalizedHex ? "pointer" : "not-allowed"};
+						opacity:${normalizedHex ? "1" : "0.45"};
+					`;
+
+					const paramName = document.createElement("span");
+					paramName.textContent = paramLabelText;
+					paramName.style.cssText = `
+						flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+						font-size:11.5px;color:${StudioTokens.colors.textSecondary};
+					`;
+
+					const paramHex = document.createElement("span");
+					paramHex.textContent = normalizedHex ? normalizedHex.toUpperCase() : String(param.value ?? "—");
+					paramHex.style.cssText = `
+						font-family:${StudioTokens.typography.fontMono};font-size:11.5px;font-weight:600;flex-shrink:0;
+						color:${normalizedHex ? StudioTokens.colors.textPrimary : StudioTokens.colors.textMuted};
+					`;
+
+					const applyParamColor = () => {
+						if (paramInput.disabled) return;
+						const nextVal = paramInput.value.trim();
+						if (!/^#[0-9a-f]{6}$/i.test(nextVal)) return;
+						const liveMotion = draft.motion as MotionComposition | undefined;
+						const liveParam = liveMotion?.params?.[paramKey];
+						if (!liveParam || liveParam.type !== "color") return;
+						const nextLower = nextVal.toLowerCase();
+						if (typeof liveParam.value === "string" && liveParam.value.toLowerCase() === nextLower) {
+							paramHex.textContent = nextLower.toUpperCase();
+							return;
+						}
+						liveParam.value = nextLower;
+						paramHex.textContent = nextLower.toUpperCase();
+						markDirty();
+					};
+
+					paramInput.oninput = applyParamColor;
+					paramInput.onchange = applyParamColor;
+
+					row.append(paramInput, paramName, paramHex);
+					templateColorsBox.appendChild(row);
+				}
+
+				bodyEl.appendChild(templateColorsBox);
+			}
+
 			sidebar.appendChild(card);
 		}
 

@@ -50,6 +50,9 @@ export const DEATH_TEMPLATE_CATALOG: readonly DeathTemplateMeta[] = [
 	{ id: "edicion-especial", name: "Edición especial", accent: "#c81e1e", description: "Portada de periódico sobre papel crema" },
 	{ id: "marcador-arcade", name: "Marcador arcade", accent: "#ff006e", description: "Amarillo eléctrico, cascada y ola tipográfica" },
 	{ id: "cartel-suizo", name: "Cartel suizo", accent: "#d90429", description: "Bloque rojo, rejilla modular y líneas con máscara" },
+	{ id: "diana", name: "Diana", accent: "#d62828", description: "Cartel de tiro al blanco sobre papel crema con anillos y mira" },
+	{ id: "bauhaus", name: "Bauhaus", accent: "#e63928", description: "Composición geométrica de primarios con cascada, morph y órbita" },
+	{ id: "plano-tecnico", name: "Plano técnico", accent: "#facc15", description: "Plano azul de ingeniería con cotas, ruta animada y titular descifrado" },
 ] as const;
 
 export type ScreenCardSlotId = "death" | keyof MapScreensConfig;
@@ -245,7 +248,7 @@ export function buildDeathThumbnailComposition(screen: DeathScreenConfig): Motio
 	}
 }
 
-/** Builds a validated poster/preview composition for any of the 18 built-in death templates. */
+/** Builds a validated poster/preview composition for any of the 21 built-in death templates. */
 export function buildDeathTemplateComposition(
 	template: DeathTemplateMeta,
 	motionTemplates: Record<string, unknown>,
@@ -656,7 +659,7 @@ export interface DeathTemplateGalleryHandle {
 	close(): void;
 }
 
-/** Accessible modal gallery displaying the 18 death templates with 16:9 poster thumbnails. */
+/** Accessible modal gallery displaying the 21 death templates with 16:9 poster thumbnails. */
 export function openDeathTemplateGallery(options: DeathTemplateGalleryOptions): DeathTemplateGalleryHandle {
 	const registry = new ScreenThumbnailRegistry();
 	const returnFocus = options.returnFocusTo ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);

@@ -35,7 +35,7 @@ import { StudioTokens } from "./studio/StudioTokens";
 import { renderStudioIcon, type StudioIconName } from "./studio/StudioIcons";
 import { StudioBackgroundManager } from "./studio/StudioBackgroundManager";
 import { createDeathCubeScene, CUBE_DEFAULTS, type DeathCubeScene } from "./studio/DeathCubeBackground";
-import { validateMotionCss, validateMotionJson, resolveTrackStart, BACKGROUND_RANGES, type MotionComposition, type MotionBackgroundProperty } from "./studio/ViperMotion";
+import { MOTION_FONTS, buildMotionVector, validateMotionCss, validateMotionJson, resolveTrackStart, BACKGROUND_RANGES, type MotionComposition, type MotionBackgroundProperty, type MotionLayer } from "./studio/ViperMotion";
 import { renderMotionCodePanel } from "./studio/MotionCodePanel";
 import { StudioGraphEditor, type BezierCurveTuple } from "./studio/StudioGraphEditor";
 import { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } from "./deathScreen/DeathScreenTemplates";
@@ -156,6 +156,7 @@ export class DeathScreenEditor {
 	public timelineTotalDuration = 3000; // ms
 	private timelineTimerId: number | null = null;
 	private canvasCubeScene: DeathCubeScene | null = null;
+	private canvasMotionParamProps: string[] = [];
 	public playbackSpeed: 0.5 | 1 | 2 = 1;
 	public isLooping = false;
 	/** Off by default: dragging an element should not silently create keyframes. */
@@ -194,29 +195,66 @@ export class DeathScreenEditor {
 		this.onSync = () => {
 			const composition = this.screen.motion as MotionComposition | undefined;
 			if (composition?.layers) {
-				const supportedStyle = new Set(["fontSize", "fontWeight", "fontFamily", "color", "textAlign", "textTransform", "letterSpacing", "lineHeight", "backgroundColor", "borderColor", "borderWidth", "borderRadius", "opacity", "padding", "boxShadow", "textShadow", "rotation", "scaleX", "scaleY", "gradient", "filter", "clipPath"]);
-				composition.layers = (this.screen.elements || []).map((element) => ({ id: element.id, type: element.type, content: element.content, x: element.x, y: element.y, width: element.width, height: element.height, style: Object.fromEntries(Object.entries(element.style || {}).filter(([key]) => supportedStyle.has(key))), action: element.action }));
-				const previous = composition.timeline;
-				const tracks: MotionComposition["timeline"] = [];
-				for (const element of this.screen.elements || []) {
-					const frames = [...(element.keyframes || [])].sort((a, b) => a.time - b.time);
-					for (let index = 1; index < frames.length; index++) {
-						const start = frames[index - 1] as unknown as Record<string, unknown>;
-						const end = frames[index] as unknown as Record<string, unknown>;
-						const properties: MotionComposition["timeline"][number]["properties"] = {};
-						for (const key of ["opacity", "translateX", "translateY", "scale", "rotate", "color", "backgroundColor"]) {
-							if (start[key] !== undefined && end[key] !== undefined) properties[key] = [start[key], end[key]] as [number | string, number | string];
+				const isV2 = composition.schemaVersion === 2;
+				const supportedStyle = new Set([
+					"fontSize", "fontWeight", "fontFamily", "color", "textAlign", "textTransform",
+					"letterSpacing", "lineHeight", "backgroundColor", "borderColor", "borderWidth",
+					"borderRadius", "opacity", "padding", "boxShadow", "textShadow", "rotation",
+					"scaleX", "scaleY", "gradient", "filter", "clipPath",
+					...(isV2 ? ["fontStyle", "perspective", "mixBlendMode", "zIndex"] : []),
+				]);
+				const prevById = new Map<string, MotionLayer>(composition.layers.map((layer) => [layer.id, layer]));
+				const preservedKeys: ReadonlyArray<keyof MotionLayer> = [
+					"editable", "group", "split", "assetId", "alt", "fit",
+					"viewBox", "shapes", "gradients", "patterns",
+				];
+				composition.layers = (this.screen.elements || []).map((element) => {
+					const nextLayer: MotionLayer = {
+						id: element.id,
+						type: element.type,
+						content: element.content,
+						x: element.x,
+						y: element.y,
+						width: element.width,
+						height: element.height,
+						style: Object.fromEntries(Object.entries(element.style || {}).filter(([key]) => supportedStyle.has(key))),
+						action: element.action,
+					};
+					if (isV2) {
+						const prev = prevById.get(element.id);
+						if (prev) {
+							for (const key of preservedKeys) {
+								if (prev[key] !== undefined) {
+									(nextLayer as unknown as Record<string, unknown>)[key] = structuredClone(prev[key]);
+								}
+							}
 						}
-						if (!Object.keys(properties).length) continue;
-						const at = Number(start.time);
-						const duration = Number(end.time) - at;
-						const prior = previous.find((track) => track.target === element.id && track.at === at && track.duration === duration)
-							|| previous.filter((track) => track.target === element.id)[index - 1];
-						tracks.push({ target: element.id, at, duration, properties, ease: prior?.ease || "linear" });
 					}
+					return nextLayer;
+				});
+				if (!isV2) {
+					const previous = composition.timeline;
+					const tracks: MotionComposition["timeline"] = [];
+					for (const element of this.screen.elements || []) {
+						const frames = [...(element.keyframes || [])].sort((a, b) => a.time - b.time);
+						for (let index = 1; index < frames.length; index++) {
+							const start = frames[index - 1] as unknown as Record<string, unknown>;
+							const end = frames[index] as unknown as Record<string, unknown>;
+							const properties: MotionComposition["timeline"][number]["properties"] = {};
+							for (const key of ["opacity", "translateX", "translateY", "scale", "rotate", "color", "backgroundColor"]) {
+								if (start[key] !== undefined && end[key] !== undefined) properties[key] = [start[key], end[key]] as [number | string, number | string];
+							}
+							if (!Object.keys(properties).length) continue;
+							const at = Number(start.time);
+							const duration = Number(end.time) - at;
+							const prior = previous.find((track) => track.target === element.id && track.at === at && track.duration === duration)
+								|| previous.filter((track) => track.target === element.id)[index - 1];
+							tracks.push({ target: element.id, at, duration, properties, ease: prior?.ease || "linear" });
+						}
+					}
+					composition.timeline = tracks;
+					composition.durationMs = Math.max(composition.durationMs, ...tracks.map((track) => resolveTrackStart(track, composition.labels) + track.duration));
 				}
-				composition.timeline = tracks;
-				composition.durationMs = Math.max(composition.durationMs, ...tracks.map((track) => resolveTrackStart(track, composition.labels) + track.duration));
 				const jsonField = this.propertiesPanelEl?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Motion JSON"]');
 				if (jsonField && document.activeElement !== jsonField) jsonField.value = JSON.stringify(composition, null, 2);
 			}
@@ -1970,7 +2008,8 @@ export class DeathScreenEditor {
 		const sorted = [...elems].sort((a, b) => (b.zIndex || 0) - (a.zIndex || 0));
 
 		sorted.forEach((elem) => {
-			if (this.layerSearchQuery && !elem.name.toLowerCase().includes(this.layerSearchQuery)) return;
+			const vectorMatch = elem.type === "vector" && "gráfico vectorial".includes(this.layerSearchQuery);
+			if (this.layerSearchQuery && !elem.name.toLowerCase().includes(this.layerSearchQuery) && !vectorMatch) return;
 
 			const isSelected = this.selectedElementIds.has(elem.id);
 			const row = document.createElement("div");
@@ -2007,7 +2046,7 @@ export class DeathScreenEditor {
 			left.appendChild(typeIcon);
 
 			const nameSpan = document.createElement("span");
-			nameSpan.textContent = elem.name;
+			nameSpan.textContent = elem.name || (elem.type === "vector" ? "Gráfico vectorial" : elem.id);
 			nameSpan.style.cssText = `
 				font-size: ${StudioTokens.typography.sizeSm};
 				color: ${isSelected ? StudioTokens.colors.textPrimary : StudioTokens.colors.textSecondary};
@@ -2016,6 +2055,21 @@ export class DeathScreenEditor {
 				text-overflow: ellipsis;
 			`;
 			left.appendChild(nameSpan);
+
+			if (elem.type === "vector") {
+				const typeTag = document.createElement("span");
+				typeTag.textContent = "Gráfico vectorial";
+				typeTag.style.cssText = `
+					font-size: 9px;
+					color: ${StudioTokens.colors.accent};
+					background: ${StudioTokens.colors.accentMuted};
+					padding: 1px 5px;
+					border-radius: 3px;
+					white-space: nowrap;
+					flex-shrink: 0;
+				`;
+				left.appendChild(typeTag);
+			}
 
 			const right = document.createElement("div");
 			right.style.cssText = "display: flex; align-items: center; gap: 4px;";
@@ -2218,7 +2272,10 @@ export class DeathScreenEditor {
 		heading.textContent = `${this.screen.elements?.length || 0} elementos · selecciona para editar`;
 		wrap.appendChild(heading);
 		[...(this.screen.elements || [])].slice().reverse().forEach((element) => {
-			const row = this.createSimpleActionButton(element.name || element.type, "layers", () => this.selectElement(element.id));
+			const rowLabel = element.type === "vector"
+				? (element.name ? `${element.name} · Gráfico vectorial` : "Gráfico vectorial")
+				: (element.name || element.type);
+			const row = this.createSimpleActionButton(rowLabel, "layers", () => this.selectElement(element.id));
 			row.style.justifyContent = "space-between";
 			row.style.background = this.selectedElementIds.has(element.id) ? StudioTokens.colors.surfaceActive : StudioTokens.colors.surface2;
 			row.style.borderColor = this.selectedElementIds.has(element.id) ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderSubtle;
@@ -2899,7 +2956,7 @@ export class DeathScreenEditor {
 			const elem = sel[0];
 			const infoBadge = document.createElement("div");
 			infoBadge.style.cssText = `font-size: 11px; color: ${StudioTokens.colors.textSecondary}; background: ${StudioTokens.colors.surface2}; padding: 6px 8px; border-radius: 4px; display: flex; justify-content: space-between;`;
-			infoBadge.innerHTML = `<span>Capa: <strong style="color:${StudioTokens.colors.textPrimary};">${elem.name}</strong></span><span style="color:${StudioTokens.colors.accent};">${elem.type}</span>`;
+			infoBadge.innerHTML = `<span>Capa: <strong style="color:${StudioTokens.colors.textPrimary};">${elem.name}</strong></span><span style="color:${StudioTokens.colors.accent};">${elem.type === "vector" ? "Gráfico vectorial" : elem.type}</span>`;
 			editSec.appendChild(infoBadge);
 
 			// Paleta de Colores Rápidos
@@ -3004,7 +3061,7 @@ export class DeathScreenEditor {
 		// Target indicator
 		const targetCard = document.createElement("div");
 		targetCard.style.cssText = `background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; border-radius: 4px; padding: 8px 10px; display: flex; justify-content: space-between; align-items: center; font-size: 11px;`;
-		targetCard.innerHTML = `<span>Animando: <strong style="color:${StudioTokens.colors.textPrimary};">${targetElem.name}</strong></span><span style="font-size:9px; color:${StudioTokens.colors.accent}; background:${StudioTokens.colors.accentMuted}; padding:1px 4px; border-radius:2px;">${targetElem.type}</span>`;
+		targetCard.innerHTML = `<span>Animando: <strong style="color:${StudioTokens.colors.textPrimary};">${targetElem.name}</strong></span><span style="font-size:9px; color:${StudioTokens.colors.accent}; background:${StudioTokens.colors.accentMuted}; padding:1px 4px; border-radius:2px;">${targetElem.type === "vector" ? "Gráfico vectorial" : targetElem.type}</span>`;
 		wrap.appendChild(targetCard);
 
 		// Animation Presets
@@ -4088,7 +4145,7 @@ export class DeathScreenEditor {
 			badge.style.cssText = "display: flex; align-items: center; gap: 6px; padding-right: 6px; border-right: 1px solid rgba(255,255,255,0.12);";
 			badge.innerHTML = `
 				<span style="font-weight: 700; color: #00d2ff; font-size: 11px;">${elem.name}</span>
-				<span style="font-size: 9px; color: #8fa3b8; background: rgba(255,255,255,0.08); padding: 2px 5px; border-radius: 3px;">${elem.type}</span>
+				<span style="font-size: 9px; color: #8fa3b8; background: rgba(255,255,255,0.08); padding: 2px 5px; border-radius: 3px;">${elem.type === "vector" ? "Gráfico vectorial" : elem.type}</span>
 			`;
 			this.contextualActionBarEl.appendChild(badge);
 
@@ -4331,6 +4388,19 @@ export class DeathScreenEditor {
 		this.canvasCubeScene = null;
 		this.canvasEl.innerHTML = "";
 		this.canvasEl.id = "viper-motion-preview";
+		for (const prop of this.canvasMotionParamProps) {
+			this.canvasEl.style.removeProperty(prop);
+		}
+		this.canvasMotionParamProps = [];
+		const canvasMotion = this.screen.motion as MotionComposition | undefined;
+		for (const [id, param] of Object.entries(canvasMotion?.params ?? {})) {
+			const value = param.type === "font" ? MOTION_FONTS[String(param.value)] : String(param.value);
+			if (value !== undefined) {
+				const propName = `--vm-${id}`;
+				this.canvasEl.style.setProperty(propName, value);
+				this.canvasMotionParamProps.push(propName);
+			}
+		}
 
 		// 1. Reference Backdrop
 		this.canvasBgLayer = document.createElement("div");
@@ -4493,7 +4563,7 @@ export class DeathScreenEditor {
 			if (s.color) node.style.color = s.color;
 			if (s.fontSize) node.style.fontSize = `${Math.max(6, s.fontSize * previewScale)}px`;
 			if (s.fontWeight) node.style.fontWeight = String(s.fontWeight);
-			if (s.fontFamily) node.style.fontFamily = s.fontFamily;
+			if (s.fontFamily) node.style.fontFamily = Object.prototype.hasOwnProperty.call(MOTION_FONTS, s.fontFamily) ? MOTION_FONTS[s.fontFamily]! : s.fontFamily;
 			if (s.textAlign) node.style.textAlign = s.textAlign;
 			if (s.textTransform) node.style.textTransform = s.textTransform;
 			if (s.letterSpacing) node.style.letterSpacing = `${s.letterSpacing}px`;
@@ -4520,23 +4590,31 @@ export class DeathScreenEditor {
 			if (elem.type === "effect_overlay") applyDeathOverlay(node, elem.content, canvasAccent);
 			if (elem.ambient) applyDeathAmbient(node, elem.ambient, canvasAccent);
 
-			// Content evaluation
-		let rawContent = elem.content || elem.text || "";
-			if (!rawContent && elem.type === "title") rawContent = this.screen.title || "HAS MUERTO";
-			if (!rawContent && elem.type === "subtitle") rawContent = this.screen.subtitle || "Volviendo al punto de inicio...";
-			if (elem.type === "effect_overlay") rawContent = "";
-			node.textContent = evaluateDynamicTokens(rawContent, {
-				cause: "damage",
-				respawnDelay: 0,
-				remainingRespawns: 0,
-				context: {
+			if (elem.type === "vector") {
+				node.style.height = `${elem.height}%`;
+				const vectorLayer = canvasMotion?.layers?.find((layer) => layer.id === elem.id && layer.type === "vector");
+				if (vectorLayer) {
+					node.appendChild(buildMotionVector(vectorLayer).svg);
+				}
+			} else {
+				// Content evaluation
+				let rawContent = elem.content || elem.text || "";
+				if (!rawContent && elem.type === "title") rawContent = this.screen.title || "HAS MUERTO";
+				if (!rawContent && elem.type === "subtitle") rawContent = this.screen.subtitle || "Volviendo al punto de inicio...";
+				if (elem.type === "effect_overlay") rawContent = "";
+				node.textContent = evaluateDynamicTokens(rawContent, {
 					cause: "damage",
-					killerName: "Fantasma_99",
-					killerWeapon: "Cañón Riel MK-II",
-					killerClan: "APEX",
-					isHeadshot: true,
-				},
-			});
+					respawnDelay: 0,
+					remainingRespawns: 0,
+					context: {
+						cause: "damage",
+						killerName: "Fantasma_99",
+						killerWeapon: "Cañón Riel MK-II",
+						killerClan: "APEX",
+						isHeadshot: true,
+					},
+				});
+			}
 
 			// Direct Element Interaction Events
 			node.onmousedown = (e) => {
@@ -4550,6 +4628,7 @@ export class DeathScreenEditor {
 			node.ondblclick = (e) => {
 				e.stopPropagation();
 				e.preventDefault();
+				if (elem.type === "vector") return;
 				this.openInlineTextEditor(elem, node);
 			};
 
@@ -5259,7 +5338,7 @@ export class DeathScreenEditor {
 
 	private renderSimpleElementInspector(element: DeathScreenElement) {
 		if (!this.propertiesPanelEl) return;
-		this.propertiesPanelEl.appendChild(this.renderSimpleInspectorHeader(element.name || "Elemento", element.type));
+		this.propertiesPanelEl.appendChild(this.renderSimpleInspectorHeader(element.name || "Elemento", element.type === "vector" ? "Gráfico vectorial" : element.type));
 		const body = document.createElement("div");
 		body.style.cssText = "flex:1;min-height:0;overflow-y:auto;padding:11px;display:flex;flex-direction:column;gap:10px;";
 		const update = (mutate: () => void) => {
@@ -5311,6 +5390,11 @@ export class DeathScreenEditor {
 			sizeGrid.appendChild(this.createNumericInput("Ancho (%)", element.width, 8, 100, (width) => update(() => { element.width = width; })));
 			sizeGrid.appendChild(this.createNumericInput("Alto (%)", element.height, 4, 40, (height) => update(() => { element.height = height; })));
 			body.appendChild(sizeGrid);
+		} else if (element.type === "vector") {
+			const note = document.createElement("p");
+			note.textContent = "Capa de gráfico vectorial. Las figuras se editan en JSON (Studio → código).";
+			note.style.cssText = `margin:0;font-size:11px;line-height:1.45;color:${StudioTokens.colors.textSecondary};`;
+			body.appendChild(note);
 		} else {
 			body.appendChild(this.createTextInput("Contenido", element.content || element.text || "", "Contenido", (content) => update(() => { element.content = content; })));
 			body.appendChild(this.createColorPickerInput("Color", element.style?.color || "#ffffff", (color) => update(() => { element.style = { ...element.style, color }; })));
@@ -5894,7 +5978,7 @@ export class DeathScreenEditor {
 		header.innerHTML = `
 			<div style="display:flex; align-items:center; gap:6px;">
 				<strong style="color:${StudioTokens.colors.textPrimary}; font-size:${StudioTokens.typography.sizeMd};">${elem.name}</strong>
-				<span style="font-size:9px; color:${StudioTokens.colors.accent}; background:${StudioTokens.colors.accentMuted}; padding:1px 4px; border-radius:2px;">${elem.type}</span>
+				<span style="font-size:9px; color:${StudioTokens.colors.accent}; background:${StudioTokens.colors.accentMuted}; padding:1px 4px; border-radius:2px;">${elem.type === "vector" ? "Gráfico vectorial" : elem.type}</span>
 			</div>
 		`;
 		this.propertiesPanelEl!.appendChild(header);
@@ -6398,6 +6482,18 @@ export class DeathScreenEditor {
 				this.updateCanvas();
 			}));
 			scroll.appendChild(btnBox);
+			this.renderTransformSection(elem, scroll);
+			this.renderConditionsSection(elem, scroll);
+		}
+
+		// --- CASO C2: GRÁFICO VECTORIAL ---
+		else if (elem.type === "vector") {
+			const box = this.createSectionBox("Gráfico vectorial");
+			const note = document.createElement("p");
+			note.textContent = "Las figuras de esta capa se editan en JSON (Studio → código).";
+			note.style.cssText = `margin:0;font-size:11px;line-height:1.45;color:${StudioTokens.colors.textSecondary};`;
+			box.appendChild(note);
+			scroll.appendChild(box);
 			this.renderTransformSection(elem, scroll);
 			this.renderConditionsSection(elem, scroll);
 		}

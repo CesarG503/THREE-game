@@ -90,6 +90,7 @@ export type DeathScreenElementType =
 	| "progress_bar"
 	| "killfeed"
 	| "effect_overlay"
+	| "vector"
 	/** Ring that fills until respawn, seconds in the middle (content = label template, default "{countdown}"). */
 	| "radial_timer"
 	/** Who killed you: initials avatar, clan, name, weapon, headshot/distance. Hidden without a killer. */
@@ -1454,6 +1455,7 @@ export function normalizeDeathScreenElements(rawElements: any[]): DeathScreenEle
 		"progress_bar",
 		"killfeed",
 		"effect_overlay",
+		"vector",
 		"radial_timer",
 		"killer_card",
 		"placement",

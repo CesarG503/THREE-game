@@ -30,6 +30,9 @@ import reconstruccion from "./studio/presets/reconstruccion.json";
 import edicionEspecial from "./studio/presets/edicion-especial.json";
 import marcadorArcade from "./studio/presets/marcador-arcade.json";
 import cartelSuizo from "./studio/presets/cartel-suizo.json";
+import diana from "./studio/presets/diana.json";
+import bauhaus from "./studio/presets/bauhaus.json";
+import planoTecnico from "./studio/presets/plano-tecnico.json";
 import { savePlatformMapForRoom } from "../platform/mapRuntime";
 import { listScreenPresets, type PlatformScreenPreset } from "../platform/api";
 import {
@@ -73,6 +76,9 @@ const MOTION_DEATH_TEMPLATES: Record<string, unknown> = {
 	"edicion-especial": edicionEspecial,
 	"marcador-arcade": marcadorArcade,
 	"cartel-suizo": cartelSuizo,
+	"diana": diana,
+	"bauhaus": bauhaus,
+	"plano-tecnico": planoTecnico,
 };
 
 type PanelView = "screens" | "rules";

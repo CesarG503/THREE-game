@@ -67,6 +67,14 @@ import {
 } from "./studio/ViperMotion";
 import { createMotionRenderer, type MotionRenderer } from "./studio/MotionCompositionRenderer";
 import { renderMotionCodePanel } from "./studio/MotionCodePanel";
+import {
+	animeEquivalent,
+	animeEquivalentForLayer,
+	buildLayerFragment,
+	highlightJsonInto,
+	isTrackForLayer,
+	mergeLayerFragment,
+} from "./studio/MotionFragment";
 import { StudioGraphEditor, type BezierCurveTuple } from "./studio/StudioGraphEditor";
 import { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } from "./deathScreen/DeathScreenTemplates";
 import { createDefaultCubeEnvironment } from "./deathScreen/DeathCubeEnvironment";
@@ -219,6 +227,28 @@ export class DeathScreenEditor {
 	private addAnimationMenuEl: HTMLElement | null = null;
 	private addAnimationMenuOutsideHandler: ((event: MouseEvent) => void) | null = null;
 	private addAnimationMenuKeyHandler: ((event: KeyboardEvent) => void) | null = null;
+	private layerCodePanelState: {
+		layerId: string;
+		initialText: string;
+		trackRelIndex: number | null;
+		activeTab: "json" | "anime";
+		sessionHistoryRecorded: boolean;
+		debounceTimer: ReturnType<typeof setTimeout> | null;
+		rootEl: HTMLElement;
+		titleEl: HTMLElement;
+		textarea: HTMLTextAreaElement;
+		highlightPre: HTMLPreElement;
+		animePre: HTMLPreElement;
+		jsonWrap: HTMLElement;
+		animeWrap: HTMLElement;
+		statusEl: HTMLElement;
+		jsonTabBtn: HTMLButtonElement;
+		animeTabBtn: HTMLButtonElement;
+		formatBtn: HTMLButtonElement;
+		restoreBtn: HTMLButtonElement;
+		keyHandler: (event: KeyboardEvent) => void;
+	} | null = null;
+	private isApplyingFromCodePanel = false;
 	private statusMessage: string | null = null;
 	private statusMessageTimer: ReturnType<typeof setTimeout> | null = null;
 	private studioCreatedGroupIds: Set<string> = new Set();
@@ -4577,6 +4607,8 @@ export class DeathScreenEditor {
 			animBtn.onclick = () => this.playElementQuickPreview(elem.id);
 			this.contextualActionBarEl.appendChild(animBtn);
 
+			this.contextualActionBarEl.appendChild(this.createCodeTriggerButton(elem.id, null, "bar"));
+
 			const delBtn = document.createElement("button");
 			delBtn.type = "button";
 			delBtn.title = "Eliminar Capa (Del)";
@@ -5704,9 +5736,10 @@ export class DeathScreenEditor {
 			(this.propertiesPanelEl.firstElementChild as HTMLElement).scrollTop = prevScroll;
 		}
 		this.updateContextualActionBar();
+		this.syncLayerCodePanelFromComposition();
 	}
 
-	private renderSimpleInspectorHeader(title: string, kind = ""): HTMLElement {
+	private renderSimpleInspectorHeader(title: string, kind = "", layerId?: string): HTMLElement {
 		const header = document.createElement("div");
 		header.style.cssText = `padding:10px 11px;background:${StudioTokens.colors.surface2};border-bottom:1px solid ${StudioTokens.colors.borderSubtle};display:flex;align-items:center;justify-content:space-between;gap:8px;`;
 		const titleWrap = document.createElement("div");
@@ -5722,6 +5755,11 @@ export class DeathScreenEditor {
 			titleWrap.appendChild(kindEl);
 		}
 		header.appendChild(titleWrap);
+		const actionsWrap = document.createElement("div");
+		actionsWrap.style.cssText = "flex:0 0 auto;display:flex;align-items:center;gap:5px;";
+		if (layerId) {
+			actionsWrap.appendChild(this.createCodeTriggerButton(layerId, null, "header"));
+		}
 		const more = document.createElement("button");
 		more.type = "button";
 		more.title = "Abrir el Inspector completo y las herramientas profesionales";
@@ -5729,13 +5767,14 @@ export class DeathScreenEditor {
 		more.style.cssText = `flex:0 0 auto;background:transparent;border:1px solid ${StudioTokens.colors.borderNormal};border-radius:${StudioTokens.radii.sm};padding:5px 7px;color:${StudioTokens.colors.textSecondary};font-size:10px;cursor:pointer;`;
 		more.textContent = "Más opciones";
 		more.onclick = () => this.setAdvancedMode(true);
-		header.appendChild(more);
+		actionsWrap.appendChild(more);
+		header.appendChild(actionsWrap);
 		return header;
 	}
 
 	private renderSimpleElementInspector(element: DeathScreenElement) {
 		if (!this.propertiesPanelEl) return;
-		this.propertiesPanelEl.appendChild(this.renderSimpleInspectorHeader(element.name || "Elemento", element.type === "vector" ? "Gráfico vectorial" : element.type));
+		this.propertiesPanelEl.appendChild(this.renderSimpleInspectorHeader(element.name || "Elemento", element.type === "vector" ? "Gráfico vectorial" : element.type, element.id));
 		const body = document.createElement("div");
 		body.style.cssText = "flex:1;min-height:0;overflow-y:auto;padding:11px;display:flex;flex-direction:column;gap:10px;";
 		const update = (mutate: () => void) => {
@@ -6268,7 +6307,39 @@ export class DeathScreenEditor {
 					if (preset) this.screen.background = normalizeDeathScreenBackground(preset.config, this.screen.backgroundColor);
 				}
 				if (composition?.layers.length) {
-					this.screen.elements = composition.layers.map((layer) => ({ id: layer.id, name: layer.id, type: layer.type as DeathScreenElementType, x: layer.x ?? 50, y: layer.y ?? 50, width: layer.width ?? 40, height: layer.height ?? 10, visible: true, content: layer.content || "", action: layer.action as DeathActionButtonType | undefined, style: (layer.style || {}) as DeathScreenElement["style"] }));
+					const existingById = new Map((this.screen.elements || []).map((item) => [item.id, item]));
+					this.screen.elements = composition.layers.map((layer) => {
+						const prev = existingById.get(layer.id);
+						if (prev) {
+							return {
+								...prev,
+								type: layer.type as DeathScreenElementType,
+								x: layer.x ?? prev.x,
+								y: layer.y ?? prev.y,
+								width: layer.width ?? prev.width,
+								height: layer.height ?? prev.height,
+								content: layer.content ?? prev.content,
+								action: layer.action !== undefined ? (layer.action as DeathActionButtonType) : prev.action,
+								style: {
+									...(prev.style || {}),
+									...(layer.style || {}),
+								} as DeathScreenElement["style"],
+							};
+						}
+						return {
+							id: layer.id,
+							name: layer.id,
+							type: layer.type as DeathScreenElementType,
+							x: layer.x ?? 50,
+							y: layer.y ?? 50,
+							width: layer.width ?? 40,
+							height: layer.height ?? 10,
+							visible: true,
+							content: layer.content || "",
+							action: layer.action as DeathActionButtonType | undefined,
+							style: (layer.style || {}) as DeathScreenElement["style"],
+						};
+					});
 					for (const track of composition.timeline) {
 						if (!track.target || track.targets || track.group || track.segments || track.shapes || !track.properties || typeof track.properties !== "object") continue;
 						const entries = Object.entries(track.properties).filter(([, value]) => Array.isArray(value) && value.length >= 2);
@@ -6393,6 +6464,7 @@ export class DeathScreenEditor {
 		headerType.textContent = elem.type === "vector" ? "Gráfico vectorial" : elem.type;
 		headerRow.append(headerName, headerType);
 		header.appendChild(headerRow);
+		header.appendChild(this.createCodeTriggerButton(elem.id, null, "header"));
 		this.propertiesPanelEl!.appendChild(header);
 
 		const scroll = document.createElement("div");
@@ -8374,6 +8446,7 @@ export class DeathScreenEditor {
 		} else {
 			this.renderDopeSheetView();
 		}
+		this.syncLayerCodePanelFromComposition();
 	}
 
 	private renderGraphEditorView() {
@@ -9061,7 +9134,7 @@ export class DeathScreenEditor {
 	private applyMotionEdit(
 		mutate: (composition: MotionComposition) => void,
 		errorTarget?: HTMLElement | null,
-		options: { rerenderInspector?: boolean } = {},
+		options: { rerenderInspector?: boolean; skipHistory?: boolean } = {},
 	): boolean {
 		const motion = this.getV2Motion();
 		if (!motion) return false;
@@ -9079,7 +9152,9 @@ export class DeathScreenEditor {
 			errorTarget.textContent = "";
 			errorTarget.style.display = "none";
 		}
-		this.recordHistory();
+		if (!options.skipHistory) {
+			this.recordHistory();
+		}
 		mutate(motion);
 		this.hasUnsavedChanges = true;
 		this.onSync();
@@ -9087,6 +9162,9 @@ export class DeathScreenEditor {
 		this.updateTimelineDock();
 		if (options.rerenderInspector) {
 			this.updatePropertiesPanel();
+		}
+		if (!this.isApplyingFromCodePanel) {
+			this.syncLayerCodePanelFromComposition();
 		}
 		return true;
 	}
@@ -9102,6 +9180,628 @@ export class DeathScreenEditor {
 			this.selectedMotionTrackIndex = null;
 			this.updatePropertiesPanel();
 			this.updateTimelineDock();
+		}
+	}
+
+	private createCodeTriggerButton(
+		layerId: string,
+		trackIndex: number | null,
+		variant: "bar" | "header" | "track",
+	): HTMLButtonElement {
+		const isV2 = Boolean(this.getV2Motion());
+		const btn = document.createElement("button");
+		btn.type = "button";
+		btn.className = "studio-layer-code-btn";
+		btn.textContent = "Código";
+		btn.disabled = !isV2;
+		btn.title = isV2
+			? "Ver y editar el código Motion JSON de esta capa"
+			: "Disponible solo en composiciones Viper Motion v2. Actualiza a v2 en la línea de tiempo para editar el código.";
+		btn.setAttribute("aria-label", isV2 ? "Abrir código de la capa" : "Código disponible solo en Viper Motion v2");
+		const padding = variant === "bar" ? "4px 7px" : variant === "track" ? "2px 6px" : "4px 7px";
+		const fontSize = variant === "bar" ? "11px" : variant === "track" ? "9px" : "10px";
+		btn.style.cssText = `
+			flex: 0 0 auto;
+			background: ${isV2 ? StudioTokens.colors.surface3 : StudioTokens.colors.surface1};
+			border: 1px solid ${isV2 ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderSubtle};
+			color: ${isV2 ? StudioTokens.colors.accent : StudioTokens.colors.textDisabled};
+			padding: ${padding};
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: ${fontSize};
+			font-weight: 600;
+			font-family: ${StudioTokens.typography.fontMono};
+			cursor: ${isV2 ? "pointer" : "not-allowed"};
+			opacity: ${isV2 ? "1" : "0.55"};
+		`;
+		if (isV2) {
+			btn.onclick = () => this.openLayerCodePanel(layerId, trackIndex);
+		}
+		return btn;
+	}
+
+	private findAnimTrackTextRange(jsonText: string, relTrackIndex: number): { start: number; end: number } | null {
+		if (relTrackIndex < 0) return null;
+		const keyIdx = jsonText.indexOf('"animaciones"');
+		if (keyIdx < 0) return null;
+		const arrStart = jsonText.indexOf("[", keyIdx);
+		if (arrStart < 0) return null;
+
+		let inString = false;
+		let escaped = false;
+		let depth = 0;
+		let currentTrack = -1;
+		let trackStart = -1;
+
+		for (let i = arrStart + 1; i < jsonText.length; i++) {
+			const ch = jsonText[i]!;
+			if (inString) {
+				if (escaped) {
+					escaped = false;
+				} else if (ch === "\\") {
+					escaped = true;
+				} else if (ch === '"') {
+					inString = false;
+				}
+				continue;
+			}
+			if (ch === '"') {
+				inString = true;
+				continue;
+			}
+			if (ch === "{") {
+				if (depth === 0) {
+					currentTrack++;
+					trackStart = i;
+				}
+				depth++;
+			} else if (ch === "}") {
+				depth--;
+				if (depth === 0 && currentTrack === relTrackIndex && trackStart >= 0) {
+					return { start: trackStart, end: i + 1 };
+				}
+			} else if (ch === "]" && depth === 0) {
+				break;
+			}
+		}
+		return null;
+	}
+
+	private copyMergedLayerToElement(prevLayer: MotionLayer | undefined, mergedLayer: MotionLayer): void {
+		const elem = (this.screen.elements || []).find((item) => item.id === mergedLayer.id);
+		if (!elem) return;
+		if (typeof mergedLayer.x === "number") elem.x = mergedLayer.x;
+		if (typeof mergedLayer.y === "number") elem.y = mergedLayer.y;
+		if (typeof mergedLayer.width === "number") elem.width = mergedLayer.width;
+		if (typeof mergedLayer.height === "number") elem.height = mergedLayer.height;
+		if (mergedLayer.content !== undefined) elem.content = mergedLayer.content;
+		if (mergedLayer.action !== undefined) {
+			elem.action = mergedLayer.action as DeathActionButtonType;
+		} else if (prevLayer?.action !== undefined) {
+			delete elem.action;
+		}
+		const nextStyle: Record<string, unknown> = { ...(elem.style || {}) };
+		if (prevLayer?.style) {
+			for (const key of Object.keys(prevLayer.style)) {
+				if (!mergedLayer.style || !Object.prototype.hasOwnProperty.call(mergedLayer.style, key)) {
+					delete nextStyle[key];
+				}
+			}
+		}
+		if (mergedLayer.style) {
+			for (const [key, value] of Object.entries(mergedLayer.style)) {
+				nextStyle[key] = value;
+			}
+		}
+		elem.style = nextStyle as DeathScreenElement["style"];
+	}
+
+	private buildAnimeViewText(motion: MotionComposition, layerId: string, trackRelIndex: number | null): string {
+		const layerTracks = (motion.timeline || []).filter((track) => isTrackForLayer(track, layerId));
+		if (trackRelIndex !== null && layerTracks[trackRelIndex]) {
+			return animeEquivalent(motion, layerTracks[trackRelIndex]!);
+		}
+		if (this.selectedMotionTrackIndex !== null) {
+			const selectedTrack = motion.timeline[this.selectedMotionTrackIndex];
+			if (selectedTrack && isTrackForLayer(selectedTrack, layerId)) {
+				return animeEquivalent(motion, selectedTrack);
+			}
+		}
+		return animeEquivalentForLayer(motion, layerId);
+	}
+
+	private setLayerCodePanelStatus(message: string, kind: "ok" | "error" | "info"): void {
+		const state = this.layerCodePanelState;
+		if (!state) return;
+		state.statusEl.textContent = message;
+		state.statusEl.style.color = kind === "error"
+			? StudioTokens.colors.danger
+			: kind === "ok"
+				? StudioTokens.colors.success
+				: StudioTokens.colors.textSecondary;
+	}
+
+	private applyLayerCodePanelText(rawText: string): boolean {
+		const state = this.layerCodePanelState;
+		const motion = this.getV2Motion();
+		if (!state || !motion) return false;
+
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(rawText);
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			this.setLayerCodePanelStatus(`JSON inválido: ${msg}`, "error");
+			return false;
+		}
+
+		const merged = mergeLayerFragment(motion, state.layerId, parsed, { context: "death" });
+		if (!merged.composition || merged.errors.length > 0) {
+			this.setLayerCodePanelStatus(merged.errors.join("\n"), "error");
+			return false;
+		}
+
+		const nextComposition = merged.composition;
+		let nextSelectedTrackIndex: number | null = null;
+		if (this.selectedMotionTrackIndex !== null) {
+			const prevSelected = motion.timeline[this.selectedMotionTrackIndex];
+			if (prevSelected && isTrackForLayer(prevSelected, state.layerId)) {
+				let relIdx = 0;
+				for (let i = 0; i < this.selectedMotionTrackIndex; i++) {
+					if (isTrackForLayer(motion.timeline[i]!, state.layerId)) relIdx++;
+				}
+				const newLayerIndices: number[] = [];
+				nextComposition.timeline.forEach((t, idx) => {
+					if (isTrackForLayer(t, state.layerId)) newLayerIndices.push(idx);
+				});
+				nextSelectedTrackIndex = relIdx < newLayerIndices.length ? newLayerIndices[relIdx]! : null;
+			} else if (prevSelected) {
+				let otherOrder = 0;
+				for (let i = 0; i < this.selectedMotionTrackIndex; i++) {
+					if (!isTrackForLayer(motion.timeline[i]!, state.layerId)) otherOrder++;
+				}
+				let seen = 0;
+				for (let i = 0; i < nextComposition.timeline.length; i++) {
+					if (!isTrackForLayer(nextComposition.timeline[i]!, state.layerId)) {
+						if (seen === otherOrder) {
+							nextSelectedTrackIndex = i;
+							break;
+						}
+						seen++;
+					}
+				}
+			}
+		}
+
+		this.isApplyingFromCodePanel = true;
+		let applied = false;
+		try {
+			applied = this.applyMotionEdit(
+				(comp) => {
+					const prevLayer = comp.layers.find((l) => l.id === state.layerId);
+					const nextLayer = nextComposition.layers.find((l) => l.id === state.layerId);
+					comp.layers = structuredClone(nextComposition.layers);
+					comp.timeline = structuredClone(nextComposition.timeline);
+					if (comp === motion && nextLayer) {
+						this.copyMergedLayerToElement(prevLayer, nextLayer);
+					}
+				},
+				null,
+				{
+					rerenderInspector: false,
+					skipHistory: state.sessionHistoryRecorded,
+				},
+			);
+			if (applied) {
+				state.sessionHistoryRecorded = true;
+				this.selectedMotionTrackIndex = nextSelectedTrackIndex;
+				const updatedMotion = this.getV2Motion();
+				if (updatedMotion) {
+					state.animePre.textContent = this.buildAnimeViewText(updatedMotion, state.layerId, state.trackRelIndex);
+				}
+				this.updateCanvas();
+				this.updateLayersList();
+				this.updatePropertiesPanel();
+				this.updateTimelineDock();
+				this.setLayerCodePanelStatus("Válido · cambios aplicados al lienzo.", "ok");
+			} else {
+				this.setLayerCodePanelStatus("No se pudo aplicar el cambio porque la composición resultante no es válida.", "error");
+			}
+		} finally {
+			this.isApplyingFromCodePanel = false;
+		}
+		return applied;
+	}
+
+	private syncLayerCodePanelFromComposition(): void {
+		const state = this.layerCodePanelState;
+		if (!state || this.isApplyingFromCodePanel) return;
+
+		const motion = this.getV2Motion();
+		if (!motion || !motion.layers.some((l) => l.id === state.layerId)) {
+			this.closeLayerCodePanel();
+			return;
+		}
+
+		const elem = (this.screen.elements || []).find((item) => item.id === state.layerId);
+		state.titleEl.textContent = `Código de «${elem?.name || state.layerId}»`;
+		state.animePre.textContent = this.buildAnimeViewText(motion, state.layerId, state.trackRelIndex);
+
+		if (typeof document !== "undefined" && document.activeElement === state.textarea) {
+			return;
+		}
+
+		const fragment = buildLayerFragment(motion, state.layerId);
+		if (!fragment) {
+			this.closeLayerCodePanel();
+			return;
+		}
+
+		const nextJson = JSON.stringify(fragment, null, 2);
+		if (nextJson !== state.textarea.value) {
+			state.textarea.value = nextJson;
+			highlightJsonInto(state.highlightPre, nextJson);
+			this.setLayerCodePanelStatus("Sincronizado con el lienzo.", "ok");
+		}
+	}
+
+	public closeLayerCodePanel(): void {
+		const state = this.layerCodePanelState;
+		if (!state) return;
+		if (state.debounceTimer !== null) {
+			clearTimeout(state.debounceTimer);
+		}
+		window.removeEventListener("keydown", state.keyHandler, true);
+		state.rootEl.remove();
+		this.layerCodePanelState = null;
+	}
+
+	public openLayerCodePanel(layerId: string, trackIndex: number | null = null): void {
+		const motion = this.getV2Motion();
+		if (!motion) return;
+		const fragment = buildLayerFragment(motion, layerId);
+		if (!fragment) return;
+
+		this.closeLayerCodePanel();
+
+		let trackRelIndex: number | null = null;
+		if (trackIndex !== null && motion.timeline[trackIndex] && isTrackForLayer(motion.timeline[trackIndex]!, layerId)) {
+			let rel = 0;
+			for (let i = 0; i < trackIndex; i++) {
+				if (isTrackForLayer(motion.timeline[i]!, layerId)) rel++;
+			}
+			trackRelIndex = rel;
+		}
+
+		const initialText = JSON.stringify(fragment, null, 2);
+		const elem = (this.screen.elements || []).find((item) => item.id === layerId);
+		const mountHost = this.studioOverlayEl || this.container || document.body;
+		const isOverlayMounted = Boolean(this.studioOverlayEl || this.container);
+
+		const panel = document.createElement("aside");
+		panel.className = "studio-layer-code-panel";
+		panel.setAttribute("role", "dialog");
+		panel.setAttribute("aria-label", `Código de «${elem?.name || layerId}»`);
+		panel.style.cssText = `
+			position: ${isOverlayMounted ? "absolute" : "fixed"};
+			top: 48px;
+			right: 12px;
+			bottom: 12px;
+			width: min(540px, calc(100% - 24px));
+			background: ${StudioTokens.colors.surface1};
+			border: 1px solid ${StudioTokens.colors.accentBorder};
+			border-radius: ${StudioTokens.radii.lg};
+			box-shadow: 0 18px 48px rgba(0, 0, 0, 0.72);
+			display: flex;
+			flex-direction: column;
+			z-index: 1200;
+			overflow: hidden;
+		`;
+
+		// Header
+		const header = document.createElement("div");
+		header.style.cssText = `
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 8px;
+			padding: 10px 12px;
+			background: ${StudioTokens.colors.surface2};
+			border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};
+		`;
+		const titleEl = document.createElement("strong");
+		titleEl.textContent = `Código de «${elem?.name || layerId}»`;
+		titleEl.style.cssText = `
+			color: ${StudioTokens.colors.textPrimary};
+			font-size: ${StudioTokens.typography.sizeMd};
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		`;
+		const closeBtn = document.createElement("button");
+		closeBtn.type = "button";
+		closeBtn.textContent = "Cerrar";
+		closeBtn.setAttribute("aria-label", "Cerrar panel de código");
+		closeBtn.style.cssText = `
+			flex: 0 0 auto;
+			background: ${StudioTokens.colors.surface3};
+			border: 1px solid ${StudioTokens.colors.borderNormal};
+			color: ${StudioTokens.colors.textPrimary};
+			padding: 4px 9px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: 11px;
+			cursor: pointer;
+		`;
+		closeBtn.onclick = () => this.closeLayerCodePanel();
+		header.append(titleEl, closeBtn);
+		panel.appendChild(header);
+
+		// Toolbar (tabs + actions)
+		const toolbar = document.createElement("div");
+		toolbar.style.cssText = `
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			justify-content: space-between;
+			gap: 6px;
+			padding: 8px 12px;
+			background: ${StudioTokens.colors.surface1};
+			border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};
+		`;
+
+		const tabGroup = document.createElement("div");
+		tabGroup.style.cssText = "display: flex; align-items: center; gap: 4px;";
+
+		const makeToolBtn = (label: string): HTMLButtonElement => {
+			const b = document.createElement("button");
+			b.type = "button";
+			b.textContent = label;
+			b.style.cssText = `
+				background: ${StudioTokens.colors.surface2};
+				border: 1px solid ${StudioTokens.colors.borderNormal};
+				color: ${StudioTokens.colors.textPrimary};
+				padding: 4px 8px;
+				border-radius: ${StudioTokens.radii.sm};
+				font-size: 11px;
+				cursor: pointer;
+			`;
+			return b;
+		};
+
+		const jsonTabBtn = makeToolBtn("Motion JSON");
+		const animeTabBtn = makeToolBtn("Anime.js");
+		tabGroup.append(jsonTabBtn, animeTabBtn);
+
+		const actionGroup = document.createElement("div");
+		actionGroup.style.cssText = "display: flex; align-items: center; gap: 5px;";
+		const formatBtn = makeToolBtn("Formatear");
+		const copyBtn = makeToolBtn("Copiar");
+		const restoreBtn = makeToolBtn("Restaurar");
+		actionGroup.append(formatBtn, copyBtn, restoreBtn);
+
+		toolbar.append(tabGroup, actionGroup);
+		panel.appendChild(toolbar);
+
+		// Editor area (JSON overlay)
+		const sharedCodeCss = `
+			position: absolute;
+			inset: 0;
+			width: 100%;
+			height: 100%;
+			margin: 0;
+			padding: 12px;
+			border: 0;
+			box-sizing: border-box;
+			font: 12px/1.55 ${StudioTokens.typography.fontMono};
+			tab-size: 2;
+			white-space: pre;
+			word-wrap: normal;
+			letter-spacing: 0;
+			overflow: auto;
+		`;
+
+		const jsonWrap = document.createElement("div");
+		jsonWrap.style.cssText = `
+			position: relative;
+			flex: 1;
+			min-height: 0;
+			background: ${StudioTokens.colors.surfaceBase};
+			overflow: hidden;
+		`;
+
+		const highlightPre = document.createElement("pre");
+		highlightPre.setAttribute("aria-hidden", "true");
+		highlightPre.style.cssText = `
+			${sharedCodeCss}
+			color: ${StudioTokens.colors.textPrimary};
+			pointer-events: none;
+			overflow: hidden;
+		`;
+
+		const textarea = document.createElement("textarea");
+		textarea.setAttribute("aria-label", `Editor JSON de ${elem?.name || layerId}`);
+		textarea.spellcheck = false;
+		textarea.value = initialText;
+		textarea.style.cssText = `
+			${sharedCodeCss}
+			background: transparent;
+			color: transparent;
+			caret-color: ${StudioTokens.colors.textPrimary};
+			resize: none;
+			outline: none;
+		`;
+
+		highlightJsonInto(highlightPre, initialText);
+		jsonWrap.append(highlightPre, textarea);
+		panel.appendChild(jsonWrap);
+
+		// Read-only Anime.js view
+		const animeWrap = document.createElement("div");
+		animeWrap.style.cssText = `
+			display: none;
+			flex: 1;
+			min-height: 0;
+			background: ${StudioTokens.colors.surfaceBase};
+			overflow: auto;
+			padding: 12px;
+			box-sizing: border-box;
+		`;
+		const animePre = document.createElement("pre");
+		animePre.textContent = this.buildAnimeViewText(motion, layerId, trackRelIndex);
+		animePre.style.cssText = `
+			margin: 0;
+			font: 12px/1.55 ${StudioTokens.typography.fontMono};
+			color: ${StudioTokens.colors.textPrimary};
+			white-space: pre-wrap;
+			word-break: break-word;
+		`;
+		animeWrap.appendChild(animePre);
+		panel.appendChild(animeWrap);
+
+		// Status bar
+		const statusEl = document.createElement("div");
+		statusEl.setAttribute("role", "status");
+		statusEl.textContent = "Válido · edita el fragmento para ver cambios al instante.";
+		statusEl.style.cssText = `
+			padding: 8px 12px;
+			background: ${StudioTokens.colors.surface2};
+			border-top: 1px solid ${StudioTokens.colors.borderSubtle};
+			color: ${StudioTokens.colors.success};
+			font-size: 11px;
+			font-family: ${StudioTokens.typography.fontMono};
+			white-space: pre-wrap;
+			max-height: 110px;
+			overflow-y: auto;
+		`;
+		panel.appendChild(statusEl);
+
+		const syncScroll = () => {
+			highlightPre.scrollTop = textarea.scrollTop;
+			highlightPre.scrollLeft = textarea.scrollLeft;
+		};
+		textarea.addEventListener("scroll", syncScroll);
+
+		const setActiveTab = (tab: "json" | "anime") => {
+			if (!this.layerCodePanelState) return;
+			this.layerCodePanelState.activeTab = tab;
+			const isJson = tab === "json";
+			jsonWrap.style.display = isJson ? "block" : "none";
+			animeWrap.style.display = isJson ? "none" : "block";
+			formatBtn.style.display = isJson ? "" : "none";
+			restoreBtn.style.display = isJson ? "" : "none";
+			jsonTabBtn.style.borderColor = isJson ? StudioTokens.colors.accent : StudioTokens.colors.borderNormal;
+			jsonTabBtn.style.color = isJson ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
+			animeTabBtn.style.borderColor = !isJson ? StudioTokens.colors.accent : StudioTokens.colors.borderNormal;
+			animeTabBtn.style.color = !isJson ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
+			if (!isJson) {
+				const currentMotion = this.getV2Motion();
+				if (currentMotion) {
+					animePre.textContent = this.buildAnimeViewText(currentMotion, layerId, trackRelIndex);
+				}
+			}
+		};
+
+		jsonTabBtn.onclick = () => setActiveTab("json");
+		animeTabBtn.onclick = () => setActiveTab("anime");
+
+		textarea.addEventListener("input", () => {
+			highlightJsonInto(highlightPre, textarea.value);
+			syncScroll();
+			const state = this.layerCodePanelState;
+			if (!state) return;
+			if (state.debounceTimer !== null) {
+				clearTimeout(state.debounceTimer);
+			}
+			state.debounceTimer = setTimeout(() => {
+				if (!this.layerCodePanelState) return;
+				this.layerCodePanelState.debounceTimer = null;
+				this.applyLayerCodePanelText(textarea.value);
+			}, 350);
+		});
+
+		formatBtn.onclick = () => {
+			try {
+				const parsed = JSON.parse(textarea.value);
+				const formatted = JSON.stringify(parsed, null, 2);
+				textarea.value = formatted;
+				highlightJsonInto(highlightPre, formatted);
+				syncScroll();
+				this.applyLayerCodePanelText(formatted);
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : String(err);
+				this.setLayerCodePanelStatus(`JSON inválido: ${msg}`, "error");
+			}
+		};
+
+		copyBtn.onclick = () => {
+			const state = this.layerCodePanelState;
+			if (!state) return;
+			const toCopy = state.activeTab === "anime" ? (animePre.textContent || "") : textarea.value;
+			if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+				navigator.clipboard.writeText(toCopy).then(
+					() => this.setLayerCodePanelStatus("Copiado al portapapeles.", "info"),
+					() => this.setLayerCodePanelStatus("No se pudo copiar al portapapeles.", "error"),
+				);
+			} else {
+				this.setLayerCodePanelStatus("Portapapeles no disponible en este entorno.", "info");
+			}
+		};
+
+		restoreBtn.onclick = () => {
+			const state = this.layerCodePanelState;
+			if (!state) return;
+			if (state.debounceTimer !== null) {
+				clearTimeout(state.debounceTimer);
+				state.debounceTimer = null;
+			}
+			textarea.value = state.initialText;
+			highlightJsonInto(highlightPre, state.initialText);
+			syncScroll();
+			this.applyLayerCodePanelText(state.initialText);
+		};
+
+		const keyHandler = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				event.stopPropagation();
+				this.closeLayerCodePanel();
+			}
+		};
+		window.addEventListener("keydown", keyHandler, true);
+
+		this.layerCodePanelState = {
+			layerId,
+			initialText,
+			trackRelIndex,
+			activeTab: "json",
+			sessionHistoryRecorded: false,
+			debounceTimer: null,
+			rootEl: panel,
+			titleEl,
+			textarea,
+			highlightPre,
+			animePre,
+			jsonWrap,
+			animeWrap,
+			statusEl,
+			jsonTabBtn,
+			animeTabBtn,
+			formatBtn,
+			restoreBtn,
+			keyHandler,
+		};
+
+		setActiveTab("json");
+		mountHost.appendChild(panel);
+
+		if (trackRelIndex !== null) {
+			const range = this.findAnimTrackTextRange(initialText, trackRelIndex);
+			if (range) {
+				textarea.focus();
+				textarea.setSelectionRange(range.start, range.end);
+				const linesBefore = initialText.slice(0, range.start).split("\n").length - 1;
+				textarea.scrollTop = Math.max(0, linesBefore * 18.6 - 48);
+				syncScroll();
+			}
 		}
 	}
 
@@ -9897,10 +10597,17 @@ export class DeathScreenEditor {
 		const heading = document.createElement("strong");
 		heading.textContent = "Animación";
 		heading.style.cssText = `font-size: 12px; color: ${StudioTokens.colors.accent}; letter-spacing: 0.3px;`;
+		const headingRight = document.createElement("div");
+		headingRight.style.cssText = "display: flex; align-items: center; gap: 5px; min-width: 0;";
 		const targetBadge = document.createElement("span");
 		targetBadge.textContent = track.target || this.formatMultiLayerTargetSummary(track);
-		targetBadge.style.cssText = `font-size: 9px; color: ${StudioTokens.colors.textSecondary}; background: ${StudioTokens.colors.surface1}; border: 1px solid ${StudioTokens.colors.borderSubtle}; padding: 1px 6px; border-radius: 3px; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;`;
-		headingRow.append(heading, targetBadge);
+		targetBadge.style.cssText = `font-size: 9px; color: ${StudioTokens.colors.textSecondary}; background: ${StudioTokens.colors.surface1}; border: 1px solid ${StudioTokens.colors.borderSubtle}; padding: 1px 6px; border-radius: 3px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;`;
+		headingRight.appendChild(targetBadge);
+		const codeLayerId = track.target || targetIds[0] || null;
+		if (codeLayerId) {
+			headingRight.appendChild(this.createCodeTriggerButton(codeLayerId, trackIndex, "track"));
+		}
+		headingRow.append(heading, headingRight);
 		section.appendChild(headingRow);
 
 		// 1. Nombre

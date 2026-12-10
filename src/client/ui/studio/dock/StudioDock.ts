@@ -6,30 +6,9 @@
 import { createDockview, type DockviewApi, type IContentRenderer, type SerializedDockview, type AddPanelOptions } from "dockview-core";
 import "./dockview.css";
 import "./studioDockTheme.css";
+import { STUDIO_WINDOWS, STUDIO_WORKSPACES, getStudioWindow, type StudioWindowId, type StudioWorkspaceId } from "./studioWindowCatalog";
 
-export type StudioWindowId = "canvas" | "tools" | "inspector" | "timeline" | "code" | "validation";
-
-export interface StudioWindowDef {
-	id: StudioWindowId;
-	title: string;
-	description: string;
-	minWidth: number;
-	minHeight: number;
-}
-
-/** Every window the Studio offers. Ids are stable: layouts, commands and WebMCP use them. */
-export const STUDIO_WINDOWS: readonly StudioWindowDef[] = [
-	{ id: "canvas", title: "Lienzo", description: "La composición: seleccionar, mover y redimensionar capas.", minWidth: 320, minHeight: 200 },
-	{ id: "tools", title: "Herramientas", description: "Inicio, diseño, fondos, animar, capas y ajustes avanzados.", minWidth: 240, minHeight: 200 },
-	{ id: "inspector", title: "Inspector", description: "Propiedades de la selección y Viper Motion · CSS y Anime.js.", minWidth: 260, minHeight: 200 },
-	{ id: "timeline", title: "Timeline", description: "Pistas, tiempo, Auto-Key, Dope Sheet y Graph Editor.", minWidth: 360, minHeight: 120 },
-	{ id: "code", title: "Código", description: "Código contextual de la capa seleccionada (Motion JSON y equivalente Anime.js).", minWidth: 280, minHeight: 160 },
-	{ id: "validation", title: "Validación", description: "Estado del contrato, presupuesto y errores de la composición.", minWidth: 240, minHeight: 100 },
-];
-
-export function getStudioWindow(id: string): StudioWindowDef | undefined {
-	return STUDIO_WINDOWS.find((w) => w.id === id);
-}
+export * from "./studioWindowCatalog";
 
 export interface StudioDockHost {
 	/** Builds (or rebuilds) the real Studio element for a window. */
@@ -38,28 +17,31 @@ export interface StudioDockHost {
 	onWindowResized?(id: StudioWindowId): void;
 	/** Opened, closed, moved or resized: used to refresh menus and the status bar. */
 	onLayoutChanged?(): void;
+	/** One or more windows were (re)built; the Studio refreshes their live content once per frame. */
+	onWindowsMounted?(ids: StudioWindowId[]): void;
+	/** Preferences could not be written (storage full or blocked). The Studio keeps working. */
+	onPersistFailed?(): void;
 }
-
-export type StudioWorkspaceId = "esencial" | "profesional" | "motion" | "desarrollador" | "direccion" | "enfoque" | "ia";
-
-export interface StudioWorkspaceDef {
-	id: StudioWorkspaceId;
-	name: string;
-	description: string;
-}
-
-export const STUDIO_WORKSPACES: readonly StudioWorkspaceDef[] = [
-	{ id: "esencial", name: "Esencial", description: "Lienzo amplio con las herramientas a mano. Para empezar." },
-	{ id: "profesional", name: "Profesional", description: "Herramientas, lienzo, inspector y timeline." },
-	{ id: "motion", name: "Motion Design", description: "Timeline amplio con el inspector de animación junto al lienzo." },
-	{ id: "desarrollador", name: "Desarrollador", description: "Código contextual, validación e inspector (Motion JSON y CSS) junto al lienzo." },
-	{ id: "direccion", name: "Dirección artística", description: "Herramientas de diseño y fondos con un lienzo grande." },
-	{ id: "enfoque", name: "Enfoque", description: "Solo el lienzo. Las demás ventanas se abren desde Ventanas o Ctrl+K." },
-	{ id: "ia", name: "IA y creación asistida", description: "Lienzo, código, validación y estado de WebMCP para trabajar con un agente." },
-];
 
 const STORAGE_KEY = "viper_studio_dock_v1";
 const STORAGE_VERSION = 1;
+/** Preferences of the fixed layout used before windows existed. Read once, never written. */
+const LEGACY_KEY = "viper_studio_layout_v1";
+
+/** Picks the starting workspace that best matches the old fixed-layout preferences. */
+export function migrateLegacyLayout(raw: string | null): StudioWorkspaceId {
+	if (!raw) return "profesional";
+	try {
+		const old = JSON.parse(raw) as Record<string, unknown>;
+		if (!old || typeof old !== "object") return "profesional";
+		// The fixed layout stored only which side panels were collapsed.
+		if (old.isLeftPanelCollapsed === true && old.isRightPanelCollapsed === true) return "enfoque";
+		if (old.isRightPanelCollapsed === true) return "esencial";
+		return "profesional";
+	} catch {
+		return "profesional";
+	}
+}
 
 interface StoredDockState {
 	version: number;
@@ -150,11 +132,15 @@ export class StudioDock {
 	private saveTimer: ReturnType<typeof setTimeout> | null = null;
 	private resizeRaf = 0;
 	private readonly pendingResize = new Set<StudioWindowId>();
+	private readonly pendingMount = new Set<StudioWindowId>();
+	private mountRaf = 0;
 	private applying = false;
 	private disposed = false;
 
 	constructor(private readonly host: StudioDockHost, private readonly storage: Storage | null = safeLocalStorage()) {
-		this.state = parseStoredDockState(this.readStorage());
+		const raw = this.readStorage();
+		this.state = parseStoredDockState(raw);
+		if (!raw) this.state.active = migrateLegacyLayout(this.readLegacy());
 		this.root = document.createElement("div");
 		this.root.className = "viper-studio-dock dockview-theme-dark dockview-theme-viper";
 		this.api = createDockview(this.root, {
@@ -178,6 +164,14 @@ export class StudioDock {
 	mountWindow(id: StudioWindowId, el: HTMLElement): void {
 		this.hosts.set(id, el);
 		this.fill(id);
+		this.pendingMount.add(id);
+		if (this.mountRaf) return;
+		this.mountRaf = requestAnimationFrame(() => {
+			this.mountRaf = 0;
+			const ids = [...this.pendingMount];
+			this.pendingMount.clear();
+			if (!this.disposed) this.host.onWindowsMounted?.(ids);
+		});
 	}
 
 	/** Called by each window's ResizeObserver; coalesced to one callback per frame. */
@@ -266,9 +260,26 @@ export class StudioDock {
 		this.api.addFloatingGroup(panel, { position: { left: Math.max(16, (this.root.clientWidth - w) / 2), top: 48 }, width: w, height: h });
 	}
 
-	/** Brings floating windows back inside the Studio and re-docks those that ended up unreachable. */
-	recoverWindows(): void {
+	/**
+	 * Brings every window back within reach: leaves maximize, re-docks floating windows whose
+	 * title bar is outside the Studio and reopens the canvas if it was closed. Returns how many moved.
+	 */
+	recoverWindows(): number {
+		if (this.api.hasMaximizedGroup()) this.api.exitMaximizedGroup();
+		if (!this.isOpen("canvas")) this.open("canvas");
+		const bounds = this.root.getBoundingClientRect();
+		const canvasGroup = this.api.getPanel("canvas")?.group;
+		let moved = 0;
+		for (const panel of [...this.api.panels]) {
+			if (panel.group.api.location.type !== "floating") continue;
+			const r = panel.group.element.getBoundingClientRect();
+			const reachable = r.width > 0 && r.top >= bounds.top - 1 && r.top + 24 <= bounds.bottom && r.left + 40 <= bounds.right && r.right - 40 >= bounds.left;
+			if (reachable || !canvasGroup || panel.group === canvasGroup) continue;
+			panel.api.moveTo({ group: canvasGroup, position: sideOf(panel.id as StudioWindowId) === "bottom" ? "bottom" : "right" });
+			moved++;
+		}
 		this.api.layout(this.root.clientWidth, this.root.clientHeight, true);
+		return moved;
 	}
 
 	// --- workspaces --------------------------------------------------------------------------
@@ -436,6 +447,14 @@ export class StudioDock {
 
 	// --- persistence -------------------------------------------------------------------------
 
+	private readLegacy(): string | null {
+		try {
+			return this.storage?.getItem(LEGACY_KEY) ?? null;
+		} catch {
+			return null;
+		}
+	}
+
 	private readStorage(): string | null {
 		try {
 			return this.storage?.getItem(STORAGE_KEY) ?? null;
@@ -462,6 +481,7 @@ export class StudioDock {
 			this.storage?.setItem(STORAGE_KEY, JSON.stringify(this.state));
 			return true;
 		} catch {
+			this.host.onPersistFailed?.();
 			return false;
 		}
 	}
@@ -470,6 +490,7 @@ export class StudioDock {
 		this.saveNow();
 		this.disposed = true;
 		if (this.resizeRaf) cancelAnimationFrame(this.resizeRaf);
+		if (this.mountRaf) cancelAnimationFrame(this.mountRaf);
 		this.api.dispose();
 		this.hosts.clear();
 	}

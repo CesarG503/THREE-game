@@ -1,3 +1,5 @@
+import { STUDIO_WINDOWS, STUDIO_WORKSPACES, type StudioWindowId } from "./dock/studioWindowCatalog";
+
 export type StudioCommandCategory =
 	| "Capas"
 	| "Animación"
@@ -47,7 +49,21 @@ export interface StudioCommandHost {
 	setLeftTab(tab: StudioCommandLeftTab): void;
 	copyCompositionJson(): void;
 	copyAIContext(): Promise<boolean>;
+	/** Window system; absent in the simple Studio and the embedded editor. */
+	dock?: StudioCommandDockHost | null;
 }
+
+export interface StudioCommandDockHost {
+	isWindowOpen(id: StudioWindowId): boolean;
+	toggleWindow(id: StudioWindowId): void;
+	recoverWindows(): number;
+	activeWorkspace(): string;
+	useWorkspace(id: string): boolean;
+	resetWorkspace(): void;
+	openWindowsMenu(): void;
+}
+
+const DOCK_REASON = "Disponible en el Studio avanzado a pantalla completa";
 
 export interface StudioCommand {
 	id: string;
@@ -84,6 +100,73 @@ function requireAdvancedOrV2(host: StudioCommandHost, reason: string): string | 
 }
 
 export function createStudioCommands(): StudioCommand[] {
+	return [...createBaseCommands(), ...createDockCommands()];
+}
+
+/** Window and workspace commands, generated from the window catalog so they never drift. */
+function createDockCommands(): StudioCommand[] {
+	const needDock = (host: StudioCommandHost) => (host.dock ? null : DOCK_REASON);
+	const windows: StudioCommand[] = STUDIO_WINDOWS.map((w) => ({
+		id: `window.show.${w.id}`,
+		title: `Ventana: ${w.title}`,
+		description: `Muestra u oculta la ventana ${w.title}. ${w.description}`,
+		category: "Ventanas" as const,
+		keywords: ["ventana", "panel", "mostrar", "ocultar", w.title.toLowerCase(), w.id],
+		undoable: false,
+		unavailableReason: needDock,
+		run: (host: StudioCommandHost) => host.dock?.toggleWindow(w.id),
+	}));
+	const workspaces: StudioCommand[] = STUDIO_WORKSPACES.map((ws) => ({
+		id: `workspace.use.${ws.id}`,
+		title: `Espacio de trabajo: ${ws.name}`,
+		description: ws.description,
+		category: "Espacio de trabajo" as const,
+		keywords: ["espacio", "workspace", "disposicion", "layout", ws.name.toLowerCase(), ws.id],
+		undoable: false,
+		unavailableReason: (host: StudioCommandHost) => needDock(host) ?? (host.dock?.activeWorkspace() === ws.id ? "Ya es el espacio activo" : null),
+		run: (host: StudioCommandHost) => {
+			host.dock?.useWorkspace(ws.id);
+		},
+	}));
+	return [
+		...windows,
+		{
+			id: "window.recover",
+			title: "Recuperar ventanas",
+			description: "Trae de vuelta ventanas flotantes fuera de la pantalla, sale de maximizar y reabre el lienzo.",
+			category: "Ventanas",
+			keywords: ["recuperar", "perdida", "fuera", "restaurar", "ventanas"],
+			undoable: false,
+			unavailableReason: needDock,
+			run: (host) => {
+				host.dock?.recoverWindows();
+			},
+		},
+		{
+			id: "window.menu",
+			title: "Menú de ventanas y espacios",
+			description: "Abre el menú para mostrar ventanas y guardar, duplicar, renombrar o borrar espacios de trabajo.",
+			category: "Ventanas",
+			keywords: ["menu", "ventanas", "espacios", "guardar disposicion"],
+			undoable: false,
+			unavailableReason: needDock,
+			run: (host) => host.dock?.openWindowsMenu(),
+		},
+		...workspaces,
+		{
+			id: "workspace.resetActive",
+			title: "Restablecer espacio de trabajo actual",
+			description: "Devuelve las ventanas del espacio activo a su disposición original.",
+			category: "Espacio de trabajo",
+			keywords: ["restablecer", "reset", "original", "espacio"],
+			undoable: false,
+			unavailableReason: needDock,
+			run: (host) => host.dock?.resetWorkspace(),
+		},
+	];
+}
+
+function createBaseCommands(): StudioCommand[] {
 	return [
 		// --- Capas ---
 		{

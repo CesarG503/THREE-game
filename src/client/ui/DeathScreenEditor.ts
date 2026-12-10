@@ -1,4 +1,5 @@
 import { StudioDock, type StudioWindowId } from "./studio/dock/StudioDock";
+import { openStudioWindowsMenu } from "./studio/dock/StudioWindowsMenu";
 import type {
 	ExperienceModeProfile,
 	DeathScreenConfig,
@@ -290,6 +291,8 @@ export class DeathScreenEditor {
 	/** Window system of the advanced Studio (null in the simple mode and in the embedded editor). */
 	public studioDock: StudioDock | null = null;
 	private codeWindowEl: HTMLElement | null = null;
+	private canvasPreviewStageEl: HTMLElement | null = null;
+	private closeWindowsMenu: (() => void) | null = null;
 	private validationWindowEl: HTMLElement | null = null;
 	/** Unapplied code per layer, kept when the code window follows another selection. */
 	private layerCodeDrafts = new Map<string, string>();
@@ -719,6 +722,13 @@ export class DeathScreenEditor {
 			}
 			this.timelineCurrentTime = 0;
 			this.exitCanvasAnimationView();
+		}
+		if (this.studioDock && this.useDockLayout()) {
+			// With windows, «Probar» maximizes the canvas and leaving it restores the arrangement.
+			const dock = this.studioDock;
+			if (mode === "test" && !dock.api.hasMaximizedGroup() && dock.isOpen("canvas")) dock.toggleMaximize("canvas");
+			else if (mode !== "test" && prevMode === "test" && dock.api.hasMaximizedGroup()) dock.api.exitMaximizedGroup();
+			if (mode === "animate" && !dock.isOpen("timeline")) dock.open("timeline");
 		}
 		if (this.container) {
 			this.render(this.container);
@@ -1728,6 +1738,13 @@ export class DeathScreenEditor {
 	}
 
 	public setLayoutPreset(preset: "design" | "timeline" | "canvas") {
+		if (this.studioDock && this.useDockLayout()) {
+			this.studioDock.setWorkspace(preset === "timeline" ? "motion" : preset === "canvas" ? "enfoque" : "profesional");
+			if (preset === "timeline") this.activeWorkspaceMode = "animate";
+			else if (preset === "design") this.activeWorkspaceMode = "design";
+			this.updateAll();
+			return;
+		}
 		this.preTestPanelState = null;
 		if (preset === "design") {
 			const compact = typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < 1440;
@@ -2351,6 +2368,36 @@ export class DeathScreenEditor {
 			if (this.onPreviewFullscreen) this.onPreviewFullscreen("respawn");
 		};
 		rightSec.appendChild(prevBtn);
+
+		// Windows and workspaces menu (window system only)
+		if (this.useDockLayout()) {
+			const winBtn = document.createElement("button");
+			winBtn.type = "button";
+			winBtn.className = "studio-topbar-windows-btn";
+			winBtn.title = "Ventanas y espacios de trabajo";
+			winBtn.setAttribute("aria-label", "Ventanas y espacios de trabajo");
+			winBtn.setAttribute("aria-haspopup", "menu");
+			winBtn.setAttribute("aria-expanded", "false");
+			winBtn.style.cssText = `
+				background: ${StudioTokens.colors.surface2};
+				color: ${StudioTokens.colors.textSecondary};
+				border: 1px solid ${StudioTokens.colors.borderNormal};
+				padding: 4px 9px;
+				border-radius: ${StudioTokens.radii.sm};
+				cursor: pointer;
+				display: flex;
+				align-items: center;
+				gap: 6px;
+				font-size: 12px;
+				font-weight: 600;
+			`;
+			const winLbl = document.createElement("span");
+			winLbl.className = "studio-topbar-btn-label";
+			winLbl.textContent = "Ventanas";
+			winBtn.append(makeIconSpan("layout", 13), winLbl);
+			winBtn.onclick = () => this.openWindowsMenu(winBtn);
+			rightSec.appendChild(winBtn);
+		}
 
 		// Command Palette button (Ctrl+K)
 		const paletteBtn = document.createElement("button");
@@ -5337,6 +5384,7 @@ export class DeathScreenEditor {
 		this.updateCanvas();
 
 		this.canvasWrapper.style.transform = `translate(${this.canvasPanX}px, ${this.canvasPanY}px) scale(${this.zoomLevel})`;
+		this.fitCanvasPreviewStage();
 		this.updateStatusBar();
 	}
 
@@ -9877,6 +9925,18 @@ export class DeathScreenEditor {
 		}
 	}
 
+	/** Same scale as the static canvas (see previewScale in the element renderer). */
+	private fitCanvasPreviewStage(): void {
+		const stage = this.canvasPreviewStageEl;
+		if (!stage || !this.canvasEl || typeof window === "undefined") return;
+		const cw = this.canvasEl.clientWidth || window.innerWidth;
+		const ch = this.canvasEl.clientHeight || window.innerHeight;
+		const scale = Math.max(0.05, Math.min(1, cw / Math.max(1, window.innerWidth), ch / Math.max(1, window.innerHeight)));
+		stage.style.width = `${cw / scale}px`;
+		stage.style.height = `${ch / scale}px`;
+		stage.style.transform = `scale(${scale})`;
+	}
+
 	private disposeCanvasMotionPreviewRendererOnly(): void {
 		if (this.canvasPreviewRenderer) {
 			try {
@@ -9886,6 +9946,8 @@ export class DeathScreenEditor {
 			}
 			this.canvasPreviewRenderer = null;
 		}
+		this.canvasPreviewStageEl?.remove();
+		this.canvasPreviewStageEl = null;
 		this.canvasPreviewKey = "";
 	}
 
@@ -9930,11 +9992,19 @@ export class DeathScreenEditor {
 				variables: this.getSampleMotionVariables(),
 				reducedMotion: false,
 			});
+			// The renderer draws at game size (px fonts, borders); a stage scales it like the static canvas does.
+			const stage = document.createElement("div");
+			stage.className = "studio-canvas-animation-stage";
+			stage.style.cssText = "position:absolute; left:0; top:0; transform-origin:0 0; pointer-events:none;";
+			stage.appendChild(renderer.element);
+			this.canvasPreviewStageEl?.remove();
+			this.canvasPreviewStageEl = stage;
 			if (this.canvasPreviewBadgeEl && this.canvasPreviewBadgeEl.parentElement === container) {
-				container.insertBefore(renderer.element, this.canvasPreviewBadgeEl);
+				container.insertBefore(stage, this.canvasPreviewBadgeEl);
 			} else {
-				container.appendChild(renderer.element);
+				container.appendChild(stage);
 			}
+			this.fitCanvasPreviewStage();
 			renderer.start();
 			this.canvasPreviewRenderer = renderer;
 			this.canvasPreviewKey = key;
@@ -14524,7 +14594,22 @@ export class DeathScreenEditor {
 				}
 			},
 			setLayoutPreset: (preset) => this.setLayoutPreset(preset),
+			dock: this.studioDock && this.useDockLayout()
+				? {
+					isWindowOpen: (id) => this.studioDock?.isOpen(id) ?? false,
+					toggleWindow: (id) => this.studioDock?.toggle(id),
+					recoverWindows: () => this.studioDock?.recoverWindows() ?? 0,
+					activeWorkspace: () => this.studioDock?.activeWorkspace ?? "",
+					useWorkspace: (id) => this.studioDock?.setWorkspace(id) ?? false,
+					resetWorkspace: () => this.studioDock?.resetWorkspace(),
+					openWindowsMenu: () => this.openWindowsMenu(),
+				}
+				: null,
 			togglePanel: (which) => {
+				if (this.studioDock && this.useDockLayout()) {
+					this.studioDock.toggle(which === "left" ? "tools" : which === "right" ? "inspector" : "timeline");
+					return;
+				}
 				if (which === "left") {
 					this.isLeftPanelCollapsed = !this.isLeftPanelCollapsed;
 				} else if (which === "right") {
@@ -14652,6 +14737,11 @@ export class DeathScreenEditor {
 					if (id === "canvas") this.recalculateCanvasFit();
 				},
 				onLayoutChanged: () => this.updateStatusBar(),
+				onWindowsMounted: () => {
+					this.updateAll();
+					this.recalculateCanvasFit();
+				},
+				onPersistFailed: () => this.showStatusMessage("No se pudo guardar la disposición de ventanas (almacenamiento lleno o bloqueado). Tu trabajo no se ve afectado."),
 			});
 		}
 		shell.appendChild(this.studioDock.root);
@@ -14666,6 +14756,27 @@ export class DeathScreenEditor {
 			}
 		});
 		this.updateAll();
+	}
+
+	/** Opens the «Ventanas» menu (windows, workspaces, recovery). Toggles if already open. */
+	public openWindowsMenu(anchor?: HTMLElement): void {
+		if (this.closeWindowsMenu) {
+			this.closeWindowsMenu();
+			return;
+		}
+		const dock = this.studioDock;
+		if (!dock || !this.useDockLayout()) return;
+		const target = anchor ?? (this.container?.querySelector(".studio-topbar-windows-btn") as HTMLElement | null);
+		if (!target) return;
+		this.closeWindowsMenu = openStudioWindowsMenu({
+			anchor: target,
+			mountIn: this.studioOverlayEl || document.body,
+			dock,
+			notify: (msg) => this.showStatusMessage(msg),
+			onClose: () => {
+				this.closeWindowsMenu = null;
+			},
+		});
 	}
 
 	/** Builds the real Studio element shown in a window. The same builders as the fixed layout. */

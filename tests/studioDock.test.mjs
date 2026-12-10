@@ -5,7 +5,8 @@ import { createServer } from "vite";
 const server = await createServer({ server: { middlewareMode: true }, appType: "custom", logLevel: "error" });
 after(() => server.close());
 
-const { parseStoredDockState, STUDIO_WINDOWS, STUDIO_WORKSPACES } = await server.ssrLoadModule("/src/client/ui/studio/dock/StudioDock.ts");
+const { createStudioCommands } = await server.ssrLoadModule("/src/client/ui/studio/StudioCommands.ts");
+const { parseStoredDockState, migrateLegacyLayout, STUDIO_WINDOWS, STUDIO_WORKSPACES } = await server.ssrLoadModule("/src/client/ui/studio/dock/StudioDock.ts");
 
 test("ventanas y workspaces tienen ids únicos", () => {
 	assert.equal(new Set(STUDIO_WINDOWS.map((w) => w.id)).size, STUDIO_WINDOWS.length);
@@ -44,4 +45,44 @@ test("filtra workspaces personalizados inválidos y layouts sin forma", () => {
 test("un workspace activo desconocido vuelve a Profesional", () => {
 	assert.equal(parseStoredDockState(JSON.stringify({ version: 1, active: "custom-borrado" })).active, "profesional");
 	assert.equal(parseStoredDockState(JSON.stringify({ version: 1, active: "motion" })).active, "motion");
+});
+
+test("migra las preferencias del layout fijo al espacio más parecido", () => {
+	assert.equal(migrateLegacyLayout(null), "profesional");
+	assert.equal(migrateLegacyLayout("{roto"), "profesional");
+	assert.equal(migrateLegacyLayout(JSON.stringify({ isLeftPanelCollapsed: true, isRightPanelCollapsed: true })), "enfoque");
+	assert.equal(migrateLegacyLayout(JSON.stringify({ isLeftPanelCollapsed: false, isRightPanelCollapsed: true })), "esencial");
+	assert.equal(migrateLegacyLayout(JSON.stringify({ leftPanelWidth: 300 })), "profesional");
+});
+
+test("hay un comando por ventana y por espacio, generados del catálogo", () => {
+	const ids = createStudioCommands().map((c) => c.id);
+	for (const w of STUDIO_WINDOWS) assert.ok(ids.includes(`window.show.${w.id}`), w.id);
+	for (const ws of STUDIO_WORKSPACES) assert.ok(ids.includes(`workspace.use.${ws.id}`), ws.id);
+	assert.ok(ids.includes("window.recover"));
+	assert.equal(new Set(ids).size, ids.length);
+});
+
+test("sin ventanas los comandos explican el motivo; con ventanas actúan sobre el dock", () => {
+	const cmds = createStudioCommands();
+	const get = (id) => cmds.find((c) => c.id === id);
+	const noDock = { dock: null };
+	assert.match(get("window.show.code").unavailableReason(noDock), /Studio avanzado/);
+	const calls = [];
+	const dock = {
+		isWindowOpen: () => false,
+		toggleWindow: (id) => calls.push(["toggle", id]),
+		recoverWindows: () => { calls.push(["recover"]); return 0; },
+		activeWorkspace: () => "profesional",
+		useWorkspace: (id) => { calls.push(["use", id]); return true; },
+		resetWorkspace: () => calls.push(["reset"]),
+		openWindowsMenu: () => calls.push(["menu"]),
+	};
+	const host = { dock };
+	assert.equal(get("window.show.code").unavailableReason(host), null);
+	assert.equal(get("workspace.use.profesional").unavailableReason(host), "Ya es el espacio activo");
+	get("window.show.code").run(host);
+	get("workspace.use.motion").run(host);
+	get("window.recover").run(host);
+	assert.deepEqual(calls, [["toggle", "code"], ["use", "motion"], ["recover"]]);
 });

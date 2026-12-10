@@ -46,6 +46,7 @@ export interface StudioCommandHost {
 	togglePanel(which: StudioCommandPanel): void;
 	setLeftTab(tab: StudioCommandLeftTab): void;
 	copyCompositionJson(): void;
+	copyAIContext(): Promise<boolean>;
 }
 
 export interface StudioCommand {
@@ -259,6 +260,18 @@ export function createStudioCommands(): StudioCommand[] {
 			unavailableReason: (host) =>
 				host.hasV2Motion() ? null : "Requiere una composición Viper Motion v2",
 			run: (host) => host.copyCompositionJson(),
+		},
+		{
+			id: "ai.copyContext",
+			title: "Copiar contexto para IA",
+			description: "Copia al portapapeles un resumen compacto y seguro del Studio para pegarlo en ChatGPT, Claude o Codex.",
+			category: "Código",
+			keywords: ["ia", "ai", "chatgpt", "claude", "codex", "contexto", "copiar"],
+			undoable: false,
+			unavailableReason: () => null,
+			run: (host) => {
+				void host.copyAIContext();
+			},
 		},
 
 		// --- Historial ---

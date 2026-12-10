@@ -90,6 +90,7 @@ import {
 	type StudioCommandHost,
 } from "./studio/StudioCommands";
 import { openStudioCommandPalette, type StudioCommandPaletteHandle } from "./studio/StudioCommandPalette";
+import { buildStudioAIContext } from "./studio/StudioAIContext";
 
 export const STUDIO_PALETTE_SHORTCUT = { key: "k", ctrl: true } as const;
 
@@ -2509,6 +2510,20 @@ export class DeathScreenEditor {
 		menu.appendChild(makeMenuItem("Diseño", () => this.setLayoutPreset("design")));
 		menu.appendChild(makeMenuItem("Timeline amplio", () => this.setLayoutPreset("timeline")));
 		menu.appendChild(makeMenuItem("Solo lienzo", () => this.setLayoutPreset("canvas")));
+
+		const aiSep = document.createElement("div");
+		aiSep.style.cssText = `height: 1px; background: ${StudioTokens.colors.borderSubtle}; margin: 4px 2px;`;
+		menu.appendChild(aiSep);
+		menu.appendChild(
+			makeMenuItem(
+				"Copiar contexto para IA",
+				() => {
+					const cmd = this.getStudioCommands().find((c) => c.id === "ai.copyContext");
+					if (cmd) cmd.run(this.getCommandHost());
+				},
+				"studio-copy-ai-context-btn",
+			),
+		);
 
 		const rect = anchorBtn.getBoundingClientRect();
 		const top = Math.round(rect.bottom + 6);
@@ -14494,7 +14509,55 @@ export class DeathScreenEditor {
 					this.showStatusMessage("Composición Motion JSON copiada al portapapeles.");
 				}
 			},
+			copyAIContext: async (): Promise<boolean> => {
+				try {
+					if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+						throw new Error("Clipboard unavailable");
+					}
+					await navigator.clipboard.writeText(this.getAIContext());
+					this.showStatusMessage("Contexto copiado. Pégalo en tu IA.");
+					return true;
+				} catch {
+					this.showStatusMessage("No se pudo copiar: abre la paleta y vuelve a intentarlo");
+					return false;
+				}
+			},
 		};
+	}
+
+	public getAIContext(): string {
+		const motion = this.getV2Motion();
+		const validationErrors = motion
+			? validateMotionJson(motion, { context: this.motionContext }).errors
+			: [];
+		const commands = this.describeCommands().map((entry) => ({
+			id: String(entry.id ?? ""),
+			title: String(entry.title ?? ""),
+			available: Boolean(entry.available),
+			reason: typeof entry.reason === "string" ? entry.reason : null,
+		}));
+		return buildStudioAIContext({
+			context: this.motionContext,
+			advanced: this.isAdvancedMode,
+			workspace: this.activeWorkspaceMode,
+			panels: {
+				left: !this.isLeftPanelCollapsed,
+				right: !this.isRightPanelCollapsed,
+				timeline: !this.isTimelineCollapsed,
+				leftTab: this.activeLeftTab,
+			},
+			playback: {
+				playing: this.isPlayingSequence,
+				timeMs: this.timelineCurrentTime,
+				durationMs: motion ? motion.durationMs : null,
+			},
+			unsavedChanges: this.hasUnsavedChanges,
+			selection: this.getSelectedElements().map((el) => el.id),
+			selectedTrackIndex: this.selectedMotionTrackIndex,
+			composition: motion,
+			validationErrors,
+			commands,
+		});
 	}
 
 	public getStudioCommands(): StudioCommand[] {

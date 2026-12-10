@@ -106,6 +106,7 @@ export class ExperienceModeEditor {
 	private thumbnailRegistry: ScreenThumbnailRegistry | null = null;
 	private activeDeathGallery: DeathTemplateGalleryHandle | null = null;
 	private activeDeathQuickEditor: MotionQuickEditorHandle | null = null;
+	private deathLevelHandoff: { modeId: string; baseline: DeathScreenConfig; prevUnsaved: boolean } | null = null;
 	private modeMenuCleanup: (() => void) | null = null;
 	private renderGeneration = 0;
 	private slotHydrateSeq = 0;
@@ -952,12 +953,25 @@ export class ExperienceModeEditor {
 
 		const liveInitialMode = resolveLiveMode();
 		const templateMotion = this.resolveDeathTemplateMotion(liveInitialMode.deathScreen, liveInitialMode.id);
+		const activeHandoff = this.deathLevelHandoff?.modeId === liveInitialMode.id ? this.deathLevelHandoff : null;
 		this.activeDeathQuickEditor?.close();
 		this.activeDeathQuickEditor = openMotionQuickEditor({
 			mode: liveInitialMode,
 			variables: this.getDeathVariables(liveInitialMode),
 			templateMotion: templateMotion ?? undefined,
 			returnFocusTo,
+			baseline: activeHandoff ? activeHandoff.baseline : undefined,
+			onDiscard: activeHandoff
+				? () => {
+					const h = activeHandoff;
+					const live = resolveLiveMode();
+					live.deathScreen = structuredClone(h.baseline);
+					this.hasUnsavedChanges = h.prevUnsaved;
+					this.deathLevelHandoff = null;
+					this.sync(false);
+					if (this.container?.isConnected) this.render(this.container);
+				}
+				: undefined,
 			onSaveAndApply: async (updatedDeathScreen) => {
 				const liveMode = resolveLiveMode();
 				const previous = structuredClone(liveMode.deathScreen);
@@ -966,6 +980,7 @@ export class ExperienceModeEditor {
 				this.sync(true);
 				try {
 					const result = await this.persistActiveMap();
+					this.deathLevelHandoff = null;
 					if (this.container && this.container.isConnected) {
 						this.render(this.container);
 					}
@@ -977,9 +992,21 @@ export class ExperienceModeEditor {
 					throw err;
 				}
 			},
-			onOpenAdvancedStudio: () => {
+			onOpenAdvancedStudio: (handoff) => {
+				const live = resolveLiveMode();
+				if (!this.deathLevelHandoff || this.deathLevelHandoff.modeId !== live.id) {
+					this.deathLevelHandoff = {
+						modeId: live.id,
+						baseline: structuredClone(handoff.baseline),
+						prevUnsaved: this.hasUnsavedChanges,
+					};
+				}
+				if (handoff.dirty) {
+					live.deathScreen = structuredClone(handoff.draft);
+					this.sync(true);
+				}
 				this.activeDeathQuickEditor = null;
-				void this.openDeathStudio(resolveLiveMode(), returnFocusTo);
+				void this.openDeathStudio(live, returnFocusTo, { fromQuickEditor: true });
 			},
 			onTestInGame: (draftMode, onDone) => {
 				const ds = this.game?.deathManager?.deathScreen;
@@ -1002,6 +1029,7 @@ export class ExperienceModeEditor {
 			onClose: () => {
 				this.activeDeathQuickEditor = null;
 				requestAnimationFrame(() => {
+					if (this.visualEditor?.isStudioExpanded || this.activeDeathQuickEditor) return;
 					const btn = this.container?.querySelector<HTMLElement>('.map-screen-slot-death button[data-action="customize"]');
 					if (btn?.isConnected) btn.focus();
 					else if (returnFocusTo?.isConnected) returnFocusTo.focus();
@@ -1010,18 +1038,49 @@ export class ExperienceModeEditor {
 		});
 	}
 
-	private async openDeathStudio(mode: ExperienceModeProfile, returnFocusTo?: HTMLElement | null): Promise<void> {
+	private async openDeathStudio(
+		mode: ExperienceModeProfile,
+		returnFocusTo?: HTMLElement | null,
+		opts?: { fromQuickEditor?: boolean },
+	): Promise<void> {
 		if (this.visualEditor) {
 			this.visualEditor.dispose();
 			this.visualEditor = null;
 		}
+		const resolveLive = (): ExperienceModeProfile =>
+			(this.gameConfig?.experienceModes || []).find((m: ExperienceModeProfile) => m.id === mode.id) ?? mode;
+		const serializeNormalized = (screen: DeathScreenConfig): string => {
+			const copy = structuredClone(screen);
+			const motion = copy.motion as MotionComposition | undefined;
+			if (motion?.layers && Array.isArray(copy.elements)) {
+				syncMotionLayersFromElements(motion, copy.elements, copy.customCss);
+			}
+			return JSON.stringify(copy);
+		};
 		try {
 			const { DeathScreenEditor: Editor } = await import("./DeathScreenEditor");
-			const editor = new Editor({
+			let cleanScreenSnapshot: string | null = null;
+			let editor!: DeathScreenEditor;
+			editor = new Editor({
 				mode,
 				initialSavedVersion: this.game?.activePlatformMap?.version ?? null,
 				initiallyModified: this.hasUnsavedChanges,
-				onPersist: () => this.persistActiveMap(),
+				onPersist: async () => {
+					const res = await this.persistActiveMap();
+					if (res.hasPendingChanges === false) {
+						this.deathLevelHandoff = null;
+						cleanScreenSnapshot = serializeNormalized(resolveLive().deathScreen);
+					}
+					return res;
+				},
+				onReturnToQuickEditor: opts?.fromQuickEditor
+					? () => {
+						editor.dispose();
+						if (this.visualEditor === editor) this.visualEditor = null;
+						if (this.container?.isConnected) this.render(this.container);
+						this.openDeathQuickEditor(resolveLive(), returnFocusTo);
+					}
+					: undefined,
 				onSync: () => {
 					const activeMode = this.visualEditor?.mode ?? mode;
 					const titleElem = activeMode.deathScreen.elements?.find((e) => e.type === "title");
@@ -1035,7 +1094,12 @@ export class ExperienceModeEditor {
 							isPrimary: b.isPrimary,
 						}));
 					}
-					this.sync();
+					if (!this.hasUnsavedChanges && cleanScreenSnapshot !== null && serializeNormalized(activeMode.deathScreen) === cleanScreenSnapshot) {
+						this.sync(false);
+					} else {
+						cleanScreenSnapshot = null;
+						this.sync(true);
+					}
 				},
 				onPreviewFullscreen: (previewState) => {
 					const activeMode = this.visualEditor?.mode ?? mode;
@@ -1050,12 +1114,16 @@ export class ExperienceModeEditor {
 					if (this.game?.deathManager?.deathScreen) this.game.deathManager.deathScreen.showPreview(previewMode, this.previewState);
 				},
 			});
+			if (!this.hasUnsavedChanges) {
+				cleanScreenSnapshot = serializeNormalized(editor.mode.deathScreen);
+			}
 
 			const originalCollapse = editor.collapseStudio.bind(editor);
 			editor.collapseStudio = () => {
 				originalCollapse();
 				editor.dispose();
 				if (this.visualEditor === editor) this.visualEditor = null;
+				this.deathLevelHandoff = null;
 				if (this.container && this.container.isConnected) {
 					this.render(this.container);
 					requestAnimationFrame(() => {
@@ -1068,6 +1136,9 @@ export class ExperienceModeEditor {
 
 			this.visualEditor = editor;
 			editor.expandStudio();
+			if (opts?.fromQuickEditor) {
+				editor.setAdvancedMode(true);
+			}
 		} catch (error) {
 			console.error("No se pudo cargar el editor visual de muerte:", error);
 			this.game?.showToast?.("No se pudo abrir el Studio de pantalla de muerte.", "warning");

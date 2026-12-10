@@ -42,16 +42,26 @@ export interface MotionQuickEditorSaveResult {
 	hasPendingChanges?: boolean;
 }
 
+export interface MotionQuickEditorHandoff {
+	draft: DeathScreenConfig;
+	baseline: DeathScreenConfig;
+	dirty: boolean;
+}
+
 export interface MotionQuickEditorOptions {
 	mode: ExperienceModeProfile;
 	variables: Record<string, string>;
 	templateMotion?: MotionComposition | null;
 	returnFocusTo?: HTMLElement | null;
 	onSaveAndApply: (updatedDeathScreen: DeathScreenConfig) => Promise<MotionQuickEditorSaveResult>;
-	onOpenAdvancedStudio: () => void;
+	onOpenAdvancedStudio: (handoff: MotionQuickEditorHandoff) => void;
 	onTestInGame: (draftMode: ExperienceModeProfile, onDone: () => void) => void;
 	onResolveTemplateDefaults?: (current: DeathScreenConfig) => DeathScreenConfig | null;
 	onClose?: () => void;
+	/** Estado al que vuelve «Cancelar» cuando Personalizar se reabre al volver del Studio. */
+	baseline?: DeathScreenConfig;
+	/** Se llama solo cuando el usuario descarta (Cancelar, X, clic fuera, Escape) y existe baseline. */
+	onDiscard?: () => void;
 }
 
 export interface MotionQuickEditorHandle {
@@ -712,9 +722,13 @@ interface TextFieldBinding {
  */
 export function openMotionQuickEditor(options: MotionQuickEditorOptions): MotionQuickEditorHandle {
 	const returnFocus = options.returnFocusTo ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-	const initialSnapshot: DeathScreenConfig = structuredClone(options.mode.deathScreen);
+	let activeBaseline: DeathScreenConfig | undefined = options.baseline ? structuredClone(options.baseline) : undefined;
+	let savedSnapshot: DeathScreenConfig | null = null;
+	const initialSnapshot: DeathScreenConfig = structuredClone(options.baseline ?? options.mode.deathScreen);
 	let draft: DeathScreenConfig = structuredClone(options.mode.deathScreen);
-	let dirty = false;
+	let dirty = options.baseline !== undefined
+		? JSON.stringify(options.mode.deathScreen) !== JSON.stringify(options.baseline)
+		: false;
 	let draftRevision = 0;
 	let closed = false;
 	let isSaving = false;
@@ -1112,6 +1126,23 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	const footerActions = document.createElement("div");
 	footerActions.style.cssText = "display:flex;align-items:center;gap:10px;flex-shrink:0;";
 
+	const openStudioBtn = document.createElement("button");
+	openStudioBtn.type = "button";
+	openStudioBtn.className = "viper-mqe-btn";
+	openStudioBtn.dataset.action = "open-studio";
+	openStudioBtn.title = "Abrir el editor profesional con todos tus cambios. Puedes volver aquí sin perder nada.";
+	openStudioBtn.setAttribute(
+		"aria-label",
+		"Abrir el editor profesional con todos tus cambios. Puedes volver aquí sin perder nada.",
+	);
+	openStudioBtn.innerHTML = `${renderStudioIcon("sliders", 14, StudioTokens.colors.accent)} <span>Studio avanzado</span>`;
+	openStudioBtn.style.cssText = `
+		display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:6px;
+		border:1px solid ${StudioTokens.colors.accentBorder};
+		background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};
+		font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;
+	`;
+
 	const cancelBtn = document.createElement("button");
 	cancelBtn.type = "button";
 	cancelBtn.className = "viper-mqe-btn";
@@ -1134,7 +1165,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 		font-size:12.5px;font-weight:800;cursor:pointer;
 	`;
 
-	footerActions.append(cancelBtn, saveBtn);
+	footerActions.append(openStudioBtn, cancelBtn, saveBtn);
 	footer.append(statusEl, footerActions);
 
 	dialog.append(header, body, footer);
@@ -2341,26 +2372,6 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 			const moreBody = document.createElement("div");
 			moreBody.style.cssText = "display:flex;flex-direction:column;gap:8px;padding:10px 2px 2px;";
 
-			const openStudioBtn = document.createElement("button");
-			openStudioBtn.type = "button";
-			openStudioBtn.className = "viper-mqe-btn";
-			openStudioBtn.dataset.action = "open-studio";
-			openStudioBtn.innerHTML = `${renderStudioIcon("sliders", 13)} <span>Abrir Studio avanzado</span>`;
-			openStudioBtn.style.cssText = `
-				display:flex;align-items:center;justify-content:center;gap:7px;width:100%;
-				padding:7px 10px;border-radius:6px;cursor:pointer;
-				border:1px solid ${StudioTokens.colors.borderStrong};
-				background:${StudioTokens.colors.surface2};color:${StudioTokens.colors.textPrimary};
-				font-size:12px;font-weight:600;
-			`;
-			openStudioBtn.onclick = () => {
-				if (dirty && !confirm("Tienes cambios sin guardar. ¿Descartarlos y abrir el Studio avanzado?")) {
-					return;
-				}
-				closeInternal(false);
-				options.onOpenAdvancedStudio();
-			};
-
 			const resetTplBtn = document.createElement("button");
 			resetTplBtn.type = "button";
 			resetTplBtn.className = "viper-mqe-btn";
@@ -2391,7 +2402,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 				markDirty();
 			};
 
-			moreBody.append(openStudioBtn, resetTplBtn);
+			moreBody.append(resetTplBtn);
 			details.append(summary, moreBody);
 			sidebar.appendChild(details);
 		}
@@ -2421,6 +2432,8 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 		try {
 			const res = await options.onSaveAndApply(commitCopy);
 			if (closed) return;
+			activeBaseline = undefined;
+			savedSnapshot = structuredClone(commitCopy);
 			dirty = Boolean(res.hasPendingChanges) || draftRevision !== savedRevision;
 			cancelBtn.textContent = dirty ? "Cancelar" : "Cerrar";
 			if (dirty) {
@@ -2444,12 +2457,46 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 
 	const requestCancel = (confirmIfDirty: boolean) => {
 		if (isSaving) return;
+		if (activeBaseline !== undefined) {
+			if (dirty) {
+				if (!confirm("¿Descartar todos los cambios, también los que hiciste en el Studio?")) {
+					return;
+				}
+			}
+			closeInternal(true);
+			options.onDiscard?.();
+			return;
+		}
 		if (confirmIfDirty && dirty) {
 			if (!confirm("Tienes cambios sin guardar. ¿Descartarlos y cerrar?")) {
 				return;
 			}
 		}
 		closeInternal(true);
+	};
+
+	openStudioBtn.onclick = () => {
+		if (isSaving || closed) return;
+		const ctrl = activeRenderer?.preview;
+		if (ctrl?.playing) ctrl.pause();
+
+		const copy = structuredClone(draft);
+		if (copy.motion && Array.isArray(copy.elements)) {
+			syncMotionLayersFromElements(
+				copy.motion as MotionComposition,
+				copy.elements,
+				copy.customCss,
+			);
+		}
+		syncButtonsWithElements(copy);
+
+		const handoff: MotionQuickEditorHandoff = {
+			draft: copy,
+			baseline: structuredClone(activeBaseline ?? savedSnapshot ?? initialSnapshot),
+			dirty,
+		};
+		closeInternal(false);
+		options.onOpenAdvancedStudio(handoff);
 	};
 
 	saveBtn.onclick = () => void triggerSave();
@@ -2535,7 +2582,10 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	// ─── Mount & Initialize ──────────────────────────────────────────────────
 
 	renderSidebarControls();
-	setStatus("Personaliza y guarda para aplicar al mapa.", "muted");
+	setStatus(
+		dirty ? "Cambios sin guardar" : "Personaliza y guarda para aplicar al mapa.",
+		dirty ? "warning" : "muted",
+	);
 	document.body.appendChild(overlay);
 	window.addEventListener("keydown", onWindowKeyDown, true);
 

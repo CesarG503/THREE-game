@@ -55,6 +55,8 @@ export interface DeathScreenEditorOptions {
 	onTemplatePreview?: (mode: ExperienceModeProfile) => void;
 	/** Plays the experience in the game world; call `done` when it ends so the studio comes back. */
 	onTestExperience?: (mode: ExperienceModeProfile, done: () => void) => void;
+	/** Returns to Personalizar keeping all in-memory edits. */
+	onReturnToQuickEditor?: () => void;
 }
 
 export type StudioWorkspaceMode = "design" | "animate" | "test";
@@ -68,6 +70,7 @@ export class DeathScreenEditor {
 	private onPreviewFullscreen?: (previewState: "respawn" | "last_life" | "game_over" | "spectator") => void;
 	private onTemplatePreview?: (mode: ExperienceModeProfile) => void;
 	private onTestExperience?: (mode: ExperienceModeProfile, done: () => void) => void;
+	private onReturnToQuickEditor?: () => void;
 	private proPanel: DeathProPanel | null = null;
 
 	// Containers
@@ -263,6 +266,7 @@ export class DeathScreenEditor {
 		this.onPreviewFullscreen = options.onPreviewFullscreen;
 		this.onTemplatePreview = options.onTemplatePreview;
 		this.onTestExperience = options.onTestExperience;
+		this.onReturnToQuickEditor = options.onReturnToQuickEditor;
 
 		this.backgroundManager = new StudioBackgroundManager((bg) => {
 			this.recordHistory();
@@ -1542,6 +1546,37 @@ export class DeathScreenEditor {
 			else this.expandStudio();
 		};
 		leftSec.appendChild(modeToggleBtn);
+
+		if (this.onReturnToQuickEditor) {
+			const returnQuickBtn = document.createElement("button");
+			returnQuickBtn.type = "button";
+			returnQuickBtn.dataset.action = "return-to-quick-editor";
+			returnQuickBtn.title = "Volver a Personalizar con todos tus cambios";
+			returnQuickBtn.setAttribute("aria-label", "Volver a Personalizar con todos tus cambios");
+			returnQuickBtn.style.cssText = `
+				background: ${StudioTokens.colors.surface2};
+				color: ${StudioTokens.colors.textPrimary};
+				border: 1px solid ${StudioTokens.colors.accentBorder};
+				padding: 4px 8px;
+				border-radius: ${StudioTokens.radii.sm};
+				cursor: pointer;
+				display: flex;
+				align-items: center;
+				gap: 6px;
+				font-size: ${StudioTokens.typography.sizeSm};
+				font-weight: 600;
+				transition: ${StudioTokens.transitions.fast};
+			`;
+			returnQuickBtn.innerHTML = `${renderStudioIcon("arrow-left", 13, StudioTokens.colors.accent)} <span>Personalizar</span>`;
+			returnQuickBtn.onclick = () => {
+				if (this.isPlayingSequence) {
+					this.stopTimelineSequence();
+				}
+				this.onSync();
+				this.onReturnToQuickEditor?.();
+			};
+			leftSec.appendChild(returnQuickBtn);
+		}
 
 		const titleBadge = document.createElement("div");
 		titleBadge.style.cssText = "display: flex; align-items: center; gap: 5px;";

@@ -238,6 +238,10 @@ export class DeathScreenEditor {
 	private addAnimationMenuEl: HTMLElement | null = null;
 	private addAnimationMenuOutsideHandler: ((event: MouseEvent) => void) | null = null;
 	private addAnimationMenuKeyHandler: ((event: KeyboardEvent) => void) | null = null;
+	private addAnimationMenuAnchorEl: HTMLElement | null = null;
+	private addAnimationPreviewTimer: ReturnType<typeof setTimeout> | null = null;
+	private addAnimationPreviewActive = false;
+	private addAnimationMenuRestorePreview: (() => void) | null = null;
 	private layerCodePanelState: {
 		layerId: string;
 		initialText: string;
@@ -10176,7 +10180,16 @@ export class DeathScreenEditor {
 		});
 	}
 
-	private closeAddAnimationMenu(): void {
+	private closeAddAnimationMenu(options: { restoreFocus?: boolean } = {}): void {
+		if (this.addAnimationPreviewTimer !== null) {
+			clearTimeout(this.addAnimationPreviewTimer);
+			this.addAnimationPreviewTimer = null;
+		}
+		const restorePreview = this.addAnimationMenuRestorePreview;
+		this.addAnimationMenuRestorePreview = null;
+		if (restorePreview) {
+			restorePreview();
+		}
 		if (this.addAnimationMenuOutsideHandler && typeof document !== "undefined") {
 			document.removeEventListener("mousedown", this.addAnimationMenuOutsideHandler);
 			this.addAnimationMenuOutsideHandler = null;
@@ -10189,9 +10202,18 @@ export class DeathScreenEditor {
 			this.addAnimationMenuEl.remove();
 			this.addAnimationMenuEl = null;
 		}
+		const anchorToRestore = this.addAnimationMenuAnchorEl;
+		this.addAnimationMenuAnchorEl = null;
+		if (options.restoreFocus && anchorToRestore && anchorToRestore.isConnected) {
+			anchorToRestore.focus();
+		}
 	}
 
-	private openAddAnimationMenu(anchorEl: HTMLElement, layerId: string): void {
+	private openAddAnimationMenu(
+		anchorEl: HTMLElement,
+		layerId: string,
+		menuOptions: { initialPhase?: MotionTrackPhase; initialAt?: MotionTrack["at"] } = {},
+	): void {
 		this.closeAddAnimationMenu();
 		const motion = this.getV2Motion();
 		if (!motion || typeof document === "undefined") return;
@@ -10200,59 +10222,75 @@ export class DeathScreenEditor {
 
 		const isTextLayer = DeathScreenEditor.INSPECTOR_TEXT_LAYER_TYPES.has(layer.type);
 		const isVectorLayer = layer.type === "vector";
+		const initialAt: MotionTrack["at"] = menuOptions.initialAt !== undefined ? structuredClone(menuOptions.initialAt) : 0;
+		const wasInAnimationView = this.isCanvasAnimationView;
+		const isReducedMotion = typeof window !== "undefined"
+			&& typeof window.matchMedia === "function"
+			&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+		this.addAnimationMenuAnchorEl = anchorEl;
+		this.addAnimationPreviewActive = false;
+
+		let activePreviewKey: string | null = null;
+		const restorePreviewState = () => {
+			activePreviewKey = null;
+			if (this.addAnimationPreviewTimer !== null) {
+				clearTimeout(this.addAnimationPreviewTimer);
+				this.addAnimationPreviewTimer = null;
+			}
+			if (!this.addAnimationPreviewActive) return;
+			this.addAnimationPreviewActive = false;
+			if (wasInAnimationView) {
+				const current = this.getV2Motion();
+				if (current) {
+					this.enterCanvasAnimationView(current);
+				} else {
+					this.exitCanvasAnimationView();
+				}
+			} else {
+				this.exitCanvasAnimationView();
+			}
+		};
+		this.addAnimationMenuRestorePreview = restorePreviewState;
+
 		const menu = document.createElement("div");
 		menu.className = "studio-add-animation-menu";
-		menu.setAttribute("role", "menu");
-		menu.setAttribute("aria-label", "Añadir animación");
+		menu.setAttribute("role", "dialog");
+		menu.setAttribute("aria-label", "Biblioteca de efectos");
+		menu.tabIndex = -1;
 		menu.style.cssText = `
 			position: fixed;
-			width: 230px;
-			max-height: 360px;
+			width: 360px;
+			max-width: calc(100vw - 16px);
+			max-height: 460px;
 			overflow-y: auto;
 			background: ${StudioTokens.colors.surface1};
 			border: 1px solid ${StudioTokens.colors.borderStrong};
 			border-radius: ${StudioTokens.radii.md};
 			box-shadow: ${StudioTokens.shadows.dropdown};
-			padding: 6px;
+			padding: 10px;
 			z-index: 1000010;
 			display: flex;
 			flex-direction: column;
-			gap: 4px;
+			gap: 8px;
 			font-family: ${StudioTokens.typography.fontFamily};
+			box-sizing: border-box;
 		`;
+
+		const hintEl = document.createElement("div");
+		hintEl.textContent = isReducedMotion
+			? "Vista previa animada desactivada por reducción de movimiento. Clic para aplicarlo."
+			: "Pasa el ratón para verlo en tu capa. Clic para aplicarlo.";
+		hintEl.style.cssText = `
+			font-size: 11px;
+			line-height: 1.35;
+			color: ${StudioTokens.colors.textSecondary};
+		`;
+		menu.appendChild(hintEl);
 
 		const errBox = document.createElement("div");
 		errBox.setAttribute("role", "alert");
-		errBox.style.cssText = `display:none;color:${StudioTokens.colors.danger};font-size:10px;line-height:1.35;padding:4px 6px;background:${StudioTokens.colors.dangerBg};border-radius:4px;`;
-
-		const addSectionTitle = (title: string) => {
-			const h = document.createElement("div");
-			h.textContent = title;
-			h.style.cssText = `font-size: 10px; font-weight: 700; color: ${StudioTokens.colors.accent}; padding: 4px 6px 2px; letter-spacing: 0.4px;`;
-			menu.appendChild(h);
-		};
-
-		const addMenuItem = (label: string, onPick: () => void) => {
-			const btn = document.createElement("button");
-			btn.type = "button";
-			btn.setAttribute("role", "menuitem");
-			btn.textContent = label;
-			btn.style.cssText = `
-				width: 100%;
-				text-align: left;
-				background: transparent;
-				border: 0;
-				border-radius: ${StudioTokens.radii.sm};
-				padding: 5px 8px;
-				font-size: 11px;
-				color: ${StudioTokens.colors.textPrimary};
-				cursor: pointer;
-			`;
-			btn.onmouseenter = () => { btn.style.background = StudioTokens.colors.surface3; };
-			btn.onmouseleave = () => { btn.style.background = "transparent"; };
-			btn.onclick = () => onPick();
-			menu.appendChild(btn);
-		};
+		errBox.style.cssText = `display:none;color:${StudioTokens.colors.danger};font-size:10px;line-height:1.35;padding:5px 7px;background:${StudioTokens.colors.dangerBg};border-radius:4px;`;
 
 		const commitNewTrack = (build: (comp: MotionComposition) => void) => {
 			let createdIndex = -1;
@@ -10266,59 +10304,330 @@ export class DeathScreenEditor {
 			}
 		};
 
-		// Group 1: Effects
-		addSectionTitle("Efectos");
+		type CompatibleEffectEntry = {
+			id: string;
+			spec: (typeof MOTION_EFFECTS)[string];
+			segmentOnly: boolean;
+			shapeOnly: boolean;
+			isMorph: boolean;
+			targetBadge: "Letras" | "Capa" | "Figuras";
+		};
+
+		const compatibleEffects: CompatibleEffectEntry[] = [];
 		for (const [id, spec] of Object.entries(MOTION_EFFECTS)) {
 			const compatible = spec.on.includes("layer")
 				|| (isTextLayer && spec.on.includes("segment"))
 				|| (isVectorLayer && spec.on.includes("shape"));
 			if (!compatible) continue;
-			addMenuItem(spec.label, () => {
-				const segmentOnly = !spec.on.includes("layer") && spec.on.includes("segment");
-				const shapeOnly = !spec.on.includes("layer") && spec.on.includes("shape");
-				const isMorph = id === "morph" || (shapeOnly && Object.prototype.hasOwnProperty.call(spec.options || {}, "to"));
+			const segmentOnly = !spec.on.includes("layer") && spec.on.includes("segment");
+			const shapeOnly = !spec.on.includes("layer") && spec.on.includes("shape");
+			const isMorph = id === "morph" || (shapeOnly && Object.prototype.hasOwnProperty.call(spec.options || {}, "to"));
+			const targetBadge: "Letras" | "Capa" | "Figuras" = segmentOnly ? "Letras" : shapeOnly ? "Figuras" : "Capa";
+			compatibleEffects.push({ id, spec, segmentOnly, shapeOnly, isMorph, targetBadge });
+		}
 
-				let morphSourceId: string | null = null;
-				let morphTargetId: string | null = null;
-				if (isMorph) {
-					const morphableKinds = new Set(["path", "polygon", "polyline"]);
-					const morphableShapes = (layer.shapes || []).filter((s) => morphableKinds.has(s.kind));
-					if (morphableShapes.length < 2) {
-						errBox.textContent = "Transformar necesita dos figuras de tipo trazado, polígono o estrella";
-						errBox.style.display = "block";
-						return;
-					}
-					const preferredSource = morphableShapes.find((s) => s.id === this.selectedVectorShapeId) ?? morphableShapes[0]!;
-					const targetShape = morphableShapes.find((s) => s.id !== preferredSource.id)!;
-					morphSourceId = preferredSource.id;
-					morphTargetId = targetShape.id;
+		const buildEffectMutation = (
+			entry: CompatibleEffectEntry,
+			chosenPhase: MotionTrackPhase,
+		): { ok: true; mutate: (comp: MotionComposition) => void } | { ok: false; reason: string } => {
+			let morphSourceId: string | null = null;
+			let morphTargetId: string | null = null;
+			if (entry.isMorph) {
+				const morphableKinds = new Set(["path", "polygon", "polyline"]);
+				const morphableShapes = (layer.shapes || []).filter((s) => morphableKinds.has(s.kind));
+				if (morphableShapes.length < 2) {
+					return { ok: false, reason: "Transformar necesita dos figuras de tipo trazado, polígono o estrella" };
 				}
+				const preferredSource = morphableShapes.find((s) => s.id === this.selectedVectorShapeId) ?? morphableShapes[0]!;
+				const targetShape = morphableShapes.find((s) => s.id !== preferredSource.id)!;
+				morphSourceId = preferredSource.id;
+				morphTargetId = targetShape.id;
+			}
 
-				commitNewTrack((comp) => {
+			const trackPhase: MotionTrackPhase = entry.spec.phases.includes(chosenPhase)
+				? chosenPhase
+				: entry.spec.phases[0]!;
+
+			return {
+				ok: true,
+				mutate: (comp: MotionComposition) => {
 					const options: Record<string, unknown> = {};
-					if (isMorph && morphTargetId) {
+					if (entry.isMorph && morphTargetId) {
 						options.to = morphTargetId;
 					}
 					const track = {
 						target: layerId,
-						phase: spec.phases[0],
-						at: 0,
+						phase: trackPhase,
+						at: structuredClone(initialAt),
 						duration: 600,
-						effect: id,
+						effect: entry.id,
 						options,
-						...(segmentOnly ? { segments: "chars" as const } : {}),
-						...(shapeOnly ? { shapes: isMorph && morphSourceId ? [morphSourceId] : "*" as const } : {}),
+						...(entry.segmentOnly ? { segments: "chars" as const } : {}),
+						...(entry.shapeOnly ? { shapes: entry.isMorph && morphSourceId ? [morphSourceId] : "*" as const } : {}),
 					} as unknown as MotionTrack;
-					if (segmentOnly) {
+					if (entry.segmentOnly) {
 						this.ensureLayerSplitForSegments(comp, [layerId], "chars");
 					}
 					comp.timeline.push(track);
+				},
+			};
+		};
+
+		const phases: ReadonlyArray<{ id: MotionTrackPhase; label: string }> = [
+			{ id: "enter", label: "Entrada" },
+			{ id: "ambient", label: "En pantalla" },
+			{ id: "exit", label: "Salida" },
+		];
+
+		const firstPhaseWithEffects = phases.find((p) =>
+			compatibleEffects.some((entry) => entry.spec.phases.includes(p.id)),
+		)?.id ?? "enter";
+		let activePhase: MotionTrackPhase = menuOptions.initialPhase && phases.some((p) => p.id === menuOptions.initialPhase)
+			? menuOptions.initialPhase
+			: firstPhaseWithEffects;
+
+		const tabBar = document.createElement("div");
+		tabBar.setAttribute("role", "tablist");
+		tabBar.setAttribute("aria-label", "Momento del efecto");
+		tabBar.style.cssText = "display: flex; gap: 5px;";
+
+		const tabButtons = new Map<MotionTrackPhase, HTMLButtonElement>();
+		const cardsGrid = document.createElement("div");
+		cardsGrid.style.cssText = "display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;";
+
+		let currentCards: HTMLButtonElement[] = [];
+
+		const schedulePreview = (cardKey: string, mutate: (comp: MotionComposition) => void, cardEl: HTMLButtonElement) => {
+			if (isReducedMotion) return;
+			activePreviewKey = cardKey;
+			if (this.addAnimationPreviewTimer !== null) {
+				clearTimeout(this.addAnimationPreviewTimer);
+			}
+			this.addAnimationPreviewTimer = setTimeout(() => {
+				this.addAnimationPreviewTimer = null;
+				if (this.addAnimationMenuEl !== menu || activePreviewKey !== cardKey) return;
+				const currentMotion = this.getV2Motion();
+				if (!currentMotion) return;
+				const candidate = structuredClone(currentMotion);
+				mutate(candidate);
+				const checked = validateMotionJson(candidate, { context: this.motionContext });
+				if (!checked.composition) {
+					cardEl.title = checked.errors[0] || "Este efecto no es válido en esta capa.";
+					cardEl.style.opacity = "0.48";
+					cardEl.setAttribute("aria-disabled", "true");
+					return;
+				}
+				this.addAnimationPreviewActive = true;
+				this.enterCanvasAnimationView(checked.composition);
+			}, 120);
+		};
+
+		const cancelPreview = (cardKey: string) => {
+			if (activePreviewKey !== cardKey) return;
+			restorePreviewState();
+		};
+
+		const renderPhaseCards = () => {
+			restorePreviewState();
+			errBox.textContent = "";
+			errBox.style.display = "none";
+			cardsGrid.replaceChildren();
+			currentCards = [];
+
+			for (const [phaseId, btn] of tabButtons.entries()) {
+				const selected = phaseId === activePhase;
+				btn.setAttribute("aria-selected", String(selected));
+				btn.tabIndex = selected ? 0 : -1;
+				btn.style.background = selected ? StudioTokens.colors.accentMuted : StudioTokens.colors.surface2;
+				btn.style.borderColor = selected ? StudioTokens.colors.accent : StudioTokens.colors.borderNormal;
+				btn.style.color = selected ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
+				btn.style.fontWeight = selected ? "700" : "500";
+			}
+
+			const phaseEntries = compatibleEffects.filter((entry) => entry.spec.phases.includes(activePhase));
+			if (phaseEntries.length === 0) {
+				const empty = document.createElement("div");
+				empty.textContent = "No hay efectos compatibles en esta fase.";
+				empty.style.cssText = `grid-column: 1 / -1; font-size: 11px; color: ${StudioTokens.colors.textMuted}; padding: 10px 4px; text-align: center;`;
+				cardsGrid.appendChild(empty);
+				return;
+			}
+
+			const baseMotion = this.getV2Motion();
+
+			phaseEntries.forEach((entry, cardIdx) => {
+				const built = buildEffectMutation(entry, activePhase);
+				let invalidReason: string | null = built.ok === false ? built.reason : null;
+				if (built.ok && baseMotion) {
+					const candidate = structuredClone(baseMotion);
+					built.mutate(candidate);
+					const checked = validateMotionJson(candidate, { context: this.motionContext });
+					if (!checked.composition) {
+						invalidReason = checked.errors[0] || "Este efecto no cumple el contrato de Viper Motion.";
+					}
+				}
+
+				const card = document.createElement("button");
+				card.type = "button";
+				card.className = "studio-effect-card";
+				card.dataset.effectId = entry.id;
+				const cardKey = `${activePhase}:${entry.id}`;
+				const isInvalid = invalidReason !== null;
+				if (invalidReason !== null) {
+					card.title = invalidReason;
+					card.setAttribute("aria-disabled", "true");
+				}
+				card.style.cssText = `
+					text-align: left;
+					background: ${StudioTokens.colors.surface2};
+					border: 1px solid ${StudioTokens.colors.borderNormal};
+					border-radius: ${StudioTokens.radii.sm};
+					padding: 7px 8px;
+					display: flex;
+					flex-direction: column;
+					gap: 4px;
+					cursor: ${isInvalid ? "not-allowed" : "pointer"};
+					opacity: ${isInvalid ? "0.48" : "1"};
+					min-width: 0;
+					transition: border-color 120ms ease, background 120ms ease;
+				`;
+
+				const topRow = document.createElement("span");
+				topRow.style.cssText = "display: flex; align-items: center; justify-content: space-between; gap: 4px; width: 100%;";
+
+				const nameEl = document.createElement("span");
+				nameEl.textContent = entry.spec.label;
+				nameEl.style.cssText = `font-size: 11px; font-weight: 700; color: ${StudioTokens.colors.textPrimary}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`;
+
+				const badgeEl = document.createElement("span");
+				badgeEl.textContent = entry.targetBadge;
+				badgeEl.style.cssText = `
+					flex-shrink: 0;
+					font-size: 9px;
+					font-weight: 600;
+					padding: 1px 5px;
+					border-radius: 999px;
+					background: ${StudioTokens.colors.surface3};
+					color: ${StudioTokens.colors.textSecondary};
+				`;
+
+				topRow.append(nameEl, badgeEl);
+
+				const descEl = document.createElement("span");
+				descEl.textContent = entry.spec.description;
+				descEl.style.cssText = `
+					font-size: 10px;
+					line-height: 1.35;
+					color: ${StudioTokens.colors.textSecondary};
+					display: -webkit-box;
+					-webkit-line-clamp: 2;
+					-webkit-box-orient: vertical;
+					overflow: hidden;
+				`;
+
+				card.append(topRow, descEl);
+
+				const setHighlight = (active: boolean) => {
+					if (isInvalid) return;
+					card.style.background = active ? StudioTokens.colors.surface3 : StudioTokens.colors.surface2;
+					card.style.borderColor = active ? StudioTokens.colors.accent : StudioTokens.colors.borderNormal;
+				};
+
+				card.addEventListener("mouseenter", () => {
+					setHighlight(true);
+					if (!isInvalid && built.ok) {
+						schedulePreview(cardKey, built.mutate, card);
+					}
 				});
+				card.addEventListener("mouseleave", () => {
+					setHighlight(false);
+					cancelPreview(cardKey);
+				});
+				card.addEventListener("focus", () => {
+					setHighlight(true);
+					if (!isInvalid && built.ok) {
+						schedulePreview(cardKey, built.mutate, card);
+					}
+				});
+				card.addEventListener("blur", () => {
+					setHighlight(false);
+					cancelPreview(cardKey);
+				});
+				card.addEventListener("keydown", (ev: KeyboardEvent) => {
+					let nextIdx = -1;
+					if (ev.key === "ArrowRight") nextIdx = (cardIdx + 1) % currentCards.length;
+					else if (ev.key === "ArrowLeft") nextIdx = (cardIdx - 1 + currentCards.length) % currentCards.length;
+					else if (ev.key === "ArrowDown") nextIdx = cardIdx + 2 < currentCards.length ? cardIdx + 2 : cardIdx % 2;
+					else if (ev.key === "ArrowUp") nextIdx = cardIdx - 2 >= 0 ? cardIdx - 2 : cardIdx;
+					else if (ev.key === "Home") nextIdx = 0;
+					else if (ev.key === "End") nextIdx = currentCards.length - 1;
+					if (nextIdx >= 0 && currentCards[nextIdx]) {
+						ev.preventDefault();
+						currentCards[nextIdx]!.focus();
+					}
+				});
+				card.onclick = () => {
+					if (isInvalid || !built.ok) {
+						errBox.textContent = invalidReason || "Este efecto no se puede aplicar en esta capa.";
+						errBox.style.display = "block";
+						return;
+					}
+					commitNewTrack(built.mutate);
+				};
+
+				currentCards.push(card);
+				cardsGrid.appendChild(card);
 			});
-		}
+		};
+
+		phases.forEach((p, idx) => {
+			const tabBtn = document.createElement("button");
+			tabBtn.type = "button";
+			tabBtn.setAttribute("role", "tab");
+			tabBtn.textContent = p.label;
+			tabBtn.style.cssText = `
+				flex: 1;
+				padding: 5px 8px;
+				font-size: 11px;
+				border-radius: ${StudioTokens.radii.sm};
+				border: 1px solid ${StudioTokens.colors.borderNormal};
+				background: ${StudioTokens.colors.surface2};
+				color: ${StudioTokens.colors.textSecondary};
+				cursor: pointer;
+			`;
+			tabBtn.onclick = () => {
+				if (activePhase === p.id) return;
+				activePhase = p.id;
+				renderPhaseCards();
+			};
+			tabBtn.addEventListener("keydown", (ev: KeyboardEvent) => {
+				if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") {
+					ev.preventDefault();
+					const nextIdx = (idx + (ev.key === "ArrowRight" ? 1 : -1) + phases.length) % phases.length;
+					const nextPhase = phases[nextIdx]!.id;
+					activePhase = nextPhase;
+					renderPhaseCards();
+					tabButtons.get(nextPhase)?.focus();
+				} else if (ev.key === "ArrowDown" && currentCards[0]) {
+					ev.preventDefault();
+					currentCards[0].focus();
+				}
+			});
+			tabButtons.set(p.id, tabBtn);
+			tabBar.appendChild(tabBtn);
+		});
+
+		menu.append(tabBar, cardsGrid);
+		renderPhaseCards();
 
 		// Group 2: Properties
-		addSectionTitle("Propiedades");
+		const propsTitle = document.createElement("div");
+		propsTitle.textContent = "Propiedades";
+		propsTitle.style.cssText = `font-size: 10px; font-weight: 700; color: ${StudioTokens.colors.accent}; padding: 4px 2px 0; letter-spacing: 0.4px; border-top: 1px solid ${StudioTokens.colors.borderSubtle};`;
+		menu.appendChild(propsTitle);
+
+		const propsRow = document.createElement("div");
+		propsRow.style.cssText = "display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px;";
 		const propPresets: Array<{ label: string; properties: MotionTrack["properties"] }> = [
 			{ label: "Aparecer", properties: { opacity: [0, 1] } },
 			{ label: "Deslizar", properties: { translateY: [40, 0], opacity: [0, 1] } },
@@ -10326,19 +10635,37 @@ export class DeathScreenEditor {
 			{ label: "Girar", properties: { rotate: [-10, 0] } },
 		];
 		for (const preset of propPresets) {
-			addMenuItem(preset.label, () => {
+			const btn = document.createElement("button");
+			btn.type = "button";
+			btn.textContent = preset.label;
+			btn.style.cssText = `
+				width: 100%;
+				text-align: left;
+				background: transparent;
+				border: 1px solid ${StudioTokens.colors.borderSubtle};
+				border-radius: ${StudioTokens.radii.sm};
+				padding: 5px 8px;
+				font-size: 11px;
+				color: ${StudioTokens.colors.textPrimary};
+				cursor: pointer;
+			`;
+			btn.onmouseenter = () => { btn.style.background = StudioTokens.colors.surface3; };
+			btn.onmouseleave = () => { btn.style.background = "transparent"; };
+			btn.onclick = () => {
 				commitNewTrack((comp) => {
 					comp.timeline.push({
 						target: layerId,
 						phase: "enter",
-						at: 0,
+						at: structuredClone(initialAt),
 						duration: 600,
 						properties: structuredClone(preset.properties),
 						ease: "outCubic",
 					});
 				});
-			});
+			};
+			propsRow.appendChild(btn);
 		}
+		menu.appendChild(propsRow);
 
 		menu.appendChild(errBox);
 		document.body.appendChild(menu);
@@ -10354,6 +10681,8 @@ export class DeathScreenEditor {
 		menu.style.left = `${left}px`;
 		menu.style.top = `${top}px`;
 
+		tabButtons.get(activePhase)?.focus();
+
 		this.addAnimationMenuOutsideHandler = (ev: MouseEvent) => {
 			if (this.addAnimationMenuEl && !this.addAnimationMenuEl.contains(ev.target as Node) && ev.target !== anchorEl) {
 				this.closeAddAnimationMenu();
@@ -10363,7 +10692,7 @@ export class DeathScreenEditor {
 			if (ev.key === "Escape") {
 				ev.preventDefault();
 				ev.stopPropagation();
-				this.closeAddAnimationMenu();
+				this.closeAddAnimationMenu({ restoreFocus: true });
 			}
 		};
 		document.addEventListener("mousedown", this.addAnimationMenuOutsideHandler);
@@ -11835,6 +12164,34 @@ export class DeathScreenEditor {
 			`;
 			preservedNote.textContent = `Esta pista también tiene: ${preservedItems.join(", ")}. Se conserva tal cual; se edita en Motion JSON.`;
 			section.appendChild(preservedNote);
+		}
+
+		// 10b. Combinar otro efecto en la misma capa y momento
+		const combineLayerId = track.target || targetLayers[0]?.id || null;
+		if (combineLayerId) {
+			const combineBtn = document.createElement("button");
+			combineBtn.type = "button";
+			combineBtn.className = "studio-v2-combine-effect-btn";
+			combineBtn.textContent = "+ Combinar otro efecto";
+			combineBtn.style.cssText = `
+				width: 100%;
+				background: ${StudioTokens.colors.accentMuted};
+				border: 1px solid ${StudioTokens.colors.accentBorder};
+				color: ${StudioTokens.colors.accent};
+				padding: 6px 8px;
+				border-radius: ${StudioTokens.radii.sm};
+				font-size: 11px;
+				font-weight: 600;
+				cursor: pointer;
+			`;
+			combineBtn.onclick = (e) => {
+				e.stopPropagation();
+				this.openAddAnimationMenu(combineBtn, combineLayerId, {
+					initialPhase: phase,
+					initialAt: track.at !== undefined ? structuredClone(track.at) : 0,
+				});
+			};
+			section.appendChild(combineBtn);
 		}
 
 		// 11. Duplicar y Eliminar animación

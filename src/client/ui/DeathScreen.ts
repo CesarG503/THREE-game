@@ -635,6 +635,7 @@ ${reducedMotionCss()}` : checked.css;
 		}
 		if (reducedMotion) {
 			applyMotionFinalStates(id => this.visualContainer.querySelector<HTMLElement>(`[data-element-id="${id}"]`) ?? undefined, splitMotionTimeline(motion.timeline).enter, { appendTransform: true, composition: motion });
+			this.cubeScene?.play(motion.backgroundTimeline || [], false, { labels: motion.labels });
 			this.scheduleActionGuard(150);
 			return;
 		}
@@ -645,8 +646,8 @@ ${reducedMotionCss()}` : checked.css;
 		const phases = splitMotionTimeline(motion.timeline);
 		this.motionSplit = splitMotionLayers(resolveNode, motion);
 		applyMotionInitialStates(resolveNode, phases.enter, { appendTransform: true, composition: motion, segments: this.motionSplit });
-		this.cubeScene?.play(motion.backgroundTimeline || []);
 		const enterSpan = getMotionPhaseSpan(resolveNode, phases.enter, { composition: motion, segments: this.motionSplit });
+		this.cubeScene?.play(motion.backgroundTimeline || [], true, { labels: motion.labels, ambientStart: enterSpan });
 		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.enter, { composition: motion, segments: this.motionSplit }));
 		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true, offset: enterSpan, composition: motion, segments: this.motionSplit }));
 		this.scheduleActionGuard(enterSpan + 150);

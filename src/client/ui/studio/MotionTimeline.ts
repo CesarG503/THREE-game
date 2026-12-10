@@ -128,7 +128,7 @@ export type MotionPlaybackContext = Pick<MotionComposition, "layers" | "labels" 
 const EASE_NAMES = new Set(MOTION_EASE_NAMES);
 
 /** Builds the Anime.js easing from a validated ease. A spring keeps the track's duration (its curve, not its own length). */
-function toAnimeEase(ease: MotionEase | undefined): string | ((t: number) => number) {
+export function toAnimeEase(ease: MotionEase | undefined): string | ((t: number) => number) {
 	if (ease === undefined) return "linear";
 	// Names come from the closed list and resolve to functions here: no creator string reaches the Anime.js parser.
 	if (typeof ease === "string") {

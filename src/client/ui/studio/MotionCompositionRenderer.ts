@@ -300,6 +300,10 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 			background: scene ? { seek: (time, paused) => scene.seek(time, paused) } : undefined,
 			segments: segmentIndex ?? undefined,
 		});
+		scene?.play(composition.backgroundTimeline || [], false, {
+			labels: composition.labels,
+			ambientStart: preview.phases.ambient.start,
+		});
 		preview.seek(Math.min(seekTime, preview.duration));
 		if (shouldPlay) preview.play();
 	};
@@ -361,13 +365,13 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 
 		if (reducedMotion) {
 			applyMotionFinalStates(resolveNode, phases.enter, { composition });
+			cubeScene?.play(composition.backgroundTimeline || [], false, { labels: composition.labels });
 			return;
 		}
 
 		segmentIndex = splitMotionLayers(resolveNode, composition);
 
 		if (mode === "preview") {
-			cubeScene?.play(composition.backgroundTimeline || [], false);
 			buildPreviewTimeline(0, false);
 			return;
 		}
@@ -381,7 +385,7 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 			enterAnimations.push(...playMotionTracks(resolveNode, phases.enter, { composition, segments: segmentIndex }));
 		}
 
-		cubeScene?.play(composition.backgroundTimeline || []);
+		cubeScene?.play(composition.backgroundTimeline || [], true, { labels: composition.labels, ambientStart: enterSpan });
 		ambientAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true, offset: enterSpan, composition, segments: segmentIndex }));
 	};
 

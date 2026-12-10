@@ -1,10 +1,13 @@
+import { animate } from "animejs/animation";
 import { createTimeline } from "animejs/timeline";
-import type { MotionBackgroundScene, MotionBackgroundTrack } from "./ViperMotion";
+import { toAnimeEase } from "./MotionTimeline";
+import { resolveBackgroundTrack, type MotionBackgroundProperty, type MotionBackgroundScene, type MotionBackgroundTrack } from "./ViperMotion";
 
 const COLORS = ["#facc15", "#f43f5e", "#38bdf8", "#a855f7", "#10b981", "#fb923c"];
 export const CUBE_DEFAULTS: MotionBackgroundScene = { layout:"scatter", count:12, colors:COLORS, size:34, spread:1, depth:500, perspective:850, positionX:0, positionY:0, positionZ:0, formation:1, speed:1, intensity:.55, orbit:.5, cameraX:0, cameraY:0, rotation:0, glow:.5 };
 const hash = (n:number) => { const x=Math.sin(n*127.1)*43758.5453; return x-Math.floor(x); };
-export interface DeathCubeScene { element:HTMLElement; play:(tracks:MotionBackgroundTrack[],autoplay?:boolean)=>void; seek:(time:number,paused?:boolean)=>void; dispose:()=>void; }
+export interface DeathCubePlayOptions { labels?: Record<string, number>; ambientStart?: number; }
+export interface DeathCubeScene { element:HTMLElement; play:(tracks:MotionBackgroundTrack[],autoplay?:boolean,options?:DeathCubePlayOptions)=>void; seek:(time:number,paused?:boolean)=>void; dispose:()=>void; }
 
 function installStyle() {
 	if (document.getElementById("viper-death-cubes-style")) return;
@@ -33,7 +36,8 @@ function installStyle() {
 
 export function createDeathCubeScene(config?:MotionBackgroundScene,reducedMotion=false):DeathCubeScene {
 	installStyle();
-	const params={...CUBE_DEFAULTS,...config,colors:config?.colors||COLORS};
+	const baseParams={...CUBE_DEFAULTS,...config,colors:config?.colors||COLORS};
+	const params={...baseParams};
 	const legacy=!config;
 	const element=document.createElement("div"); element.className=legacy?"viper-death-cubes legacy":"viper-death-cubes"; element.setAttribute("aria-hidden","true");
 	const ambient=document.createElement("div");ambient.className="viper-cube-ambient";element.appendChild(ambient);
@@ -77,26 +81,114 @@ export function createDeathCubeScene(config?:MotionBackgroundScene,reducedMotion
 			for(let face=0;face<faces.length;face++)(faces[face] as HTMLElement).style.opacity=String(params.intensity*[1,.55,.8,.68,1,.4][face]);
 		}
 	};
-	let timeline:ReturnType<typeof createTimeline>|null=null;
-	const play=(tracks:MotionBackgroundTrack[],autoplay=true)=>{
-		timeline?.cancel();timeline=null;
-		if(reducedMotion||!tracks.length){render();return;}
-		for(const track of [...tracks].sort((a,b)=>a.at-b.at)){
-			const values=params as unknown as Record<string,number>;
-			if(!tracks.some(other=>other.property===track.property&&other.at<track.at))values[track.property]=track.from;
-		}
-		timeline=createTimeline({autoplay:false,onUpdate:render});
-		for(const track of [...tracks].sort((a,b)=>a.at-b.at))timeline.add(params,{[track.property]:[track.from,track.to],duration:track.duration,ease:track.ease||"linear"},track.at);
-		timeline.seek(0);render();
-		if(autoplay)timeline.play();
+	type AmbientAnimation = { anim: ReturnType<typeof animate>; initialDelay: number };
+	type AmbientSeeker = { property: MotionBackgroundProperty; start: number; duration: number; alternate: boolean; values: number[]; proxy: { v: number }; anim: ReturnType<typeof animate> };
+	const paramValues = params as unknown as Record<string, number>;
+	let timeline: ReturnType<typeof createTimeline> | null = null;
+	let ambientAnimations: AmbientAnimation[] = [];
+	let ambientSeekers: AmbientSeeker[] = [];
+	let currentAmbientStart = 0;
+	let enterInitialParams = { ...baseParams };
+	const cancelAnimations = () => {
+		timeline?.cancel(); timeline = null;
+		for (const item of ambientAnimations) item.anim.cancel();
+		ambientAnimations = [];
+		for (const seeker of ambientSeekers) seeker.anim.cancel();
+		ambientSeekers = [];
 	};
-	const seek=(time:number,paused=true)=>{
-		if(timeline){timeline.seek(Math.max(0,time));if(paused)timeline.pause();else timeline.play();}
-		if(paused){ambient.style.animationDelay=`-${Math.max(0,time)/1000}s`;ambient.style.animationPlayState="paused";}
-		else ambient.style.animationPlayState="running";
+	const play = (tracks: MotionBackgroundTrack[], autoplay = true, options?: DeathCubePlayOptions) => {
+		cancelAnimations();
+		Object.assign(params, baseParams);
+		enterInitialParams = { ...baseParams };
+		currentAmbientStart = 0;
+		const resolved = (tracks || []).map((track) => ({ property: track.property, ...resolveBackgroundTrack(track, options?.labels) }));
+		const enterTracks = resolved.filter((t) => t.phase === "enter").sort((a, b) => a.start - b.start);
+		const ambientTracks = resolved.filter((t) => t.phase === "ambient").sort((a, b) => a.start - b.start);
+		if (reducedMotion) {
+			for (const track of [...enterTracks].sort((a, b) => (a.start + a.duration) - (b.start + b.duration))) {
+				if (track.values.length > 0) paramValues[track.property] = track.values[track.values.length - 1]!;
+			}
+			enterInitialParams = { ...params };
+			render();
+			return;
+		}
+		if (!resolved.length) { render(); return; }
+		const enterEnd = enterTracks.reduce((max, t) => Math.max(max, t.start + t.duration), 0);
+		currentAmbientStart = options?.ambientStart !== undefined ? Math.max(0, options.ambientStart) : enterEnd;
+		const seenEnter = new Set<string>();
+		for (const track of enterTracks) {
+			if (!seenEnter.has(track.property) && track.values.length > 0) {
+				seenEnter.add(track.property);
+				paramValues[track.property] = track.values[0]!;
+			}
+		}
+		enterInitialParams = { ...params };
+		if (enterTracks.length) {
+			timeline = createTimeline({ autoplay: false, onUpdate: render });
+			for (const track of enterTracks) {
+				timeline.add(params, { [track.property]: track.values, duration: track.duration, ease: toAnimeEase(track.ease) }, track.start);
+			}
+			timeline.seek(0);
+		}
+		for (const track of ambientTracks) {
+			if (!track.values.length) continue;
+			const ease = toAnimeEase(track.ease);
+			const seekProxy = { v: track.values[0]! };
+			const seekAnim = animate(seekProxy, { v: track.values, duration: track.duration, ease, autoplay: false });
+			ambientSeekers.push({ property: track.property, start: track.start, duration: track.duration, alternate: track.alternate, values: track.values, proxy: seekProxy, anim: seekAnim });
+			if (track.duration > 0) {
+				const initialDelay = currentAmbientStart + track.start;
+				if (autoplay && initialDelay === 0 && !seenEnter.has(track.property)) paramValues[track.property] = track.values[0]!;
+				const liveProxy = { v: track.values[0]! };
+				const liveAnim = animate(liveProxy, {
+					v: track.values,
+					duration: track.duration,
+					delay: initialDelay,
+					loop: true,
+					alternate: track.alternate,
+					ease,
+					autoplay,
+					onUpdate: () => { paramValues[track.property] = liveProxy.v; render(); },
+				});
+				ambientAnimations.push({ anim: liveAnim, initialDelay });
+			}
+		}
+		render();
+		if (autoplay) timeline?.play();
+	};
+	const seek = (time: number, paused = true) => {
+		if (reducedMotion) { render(); return; }
+		const clampedTime = Math.max(0, time);
+		for (const item of ambientAnimations) item.anim.pause();
+		Object.assign(params, enterInitialParams);
+		if (timeline) {
+			timeline.reset();
+			timeline.seek(clampedTime, true);
+			if (paused) timeline.pause();
+			else if (clampedTime < timeline.duration) timeline.play();
+		}
+		for (const seeker of ambientSeekers) {
+			const t = clampedTime - currentAmbientStart - seeker.start;
+			if (t < 0) continue;
+			if (seeker.duration <= 0) { paramValues[seeker.property] = seeker.values[seeker.values.length - 1]!; continue; }
+			const k = Math.floor(t / seeker.duration);
+			const frac = t - k * seeker.duration;
+			const localTime = seeker.alternate && (k % 2 === 1) ? seeker.duration - frac : frac;
+			seeker.anim.reset();
+			if (localTime > 0) seeker.anim.seek(localTime, true);
+			paramValues[seeker.property] = seeker.proxy.v;
+		}
+		if (!paused) {
+			for (const item of ambientAnimations) {
+				item.anim.seek(clampedTime - item.initialDelay, true);
+				item.anim.play();
+			}
+		}
+		if (paused) { ambient.style.animationDelay = `-${clampedTime / 1000}s`; ambient.style.animationPlayState = "paused"; }
+		else ambient.style.animationPlayState = "running";
 		render();
 	};
-	const dispose=()=>{timeline?.cancel();timeline=null;element.remove();};
+	const dispose = () => { cancelAnimations(); element.remove(); };
 	render();return{element,play,seek,dispose};
 }
 

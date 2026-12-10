@@ -143,7 +143,25 @@ export interface MotionBackgroundScene {
 	size: number; spread: number; depth: number; perspective: number; positionX: number; positionY: number; positionZ?: number; formation?: number;
 	speed: number; intensity: number; orbit: number; cameraX: number; cameraY: number; rotation: number; glow: number;
 }
-export interface MotionBackgroundTrack { property: MotionBackgroundProperty; at: number; duration: number; from: number; to: number; ease?: string; }
+export interface MotionBackgroundTrack {
+	property: MotionBackgroundProperty;
+	at: number | { label: string; offset?: number };
+	duration: number;
+	from?: number;
+	to?: number;
+	values?: number[];
+	ease?: MotionEase;
+	phase?: "enter" | "ambient";
+	alternate?: boolean;
+}
+export interface ResolvedBackgroundTrack {
+	start: number;
+	duration: number;
+	values: number[];
+	phase: "enter" | "ambient";
+	alternate: boolean;
+	ease: MotionEase | undefined;
+}
 export interface MotionParam { type: "color" | "font" | "number"; label: string; value: string | number; min?: number; max?: number; step?: number; }
 export interface MotionComposition {
 	schemaVersion: 1 | 2;
@@ -700,6 +718,8 @@ const V1_LAYER_KEYS = ["id", "type", "content", "assetId", "alt", "fit", "x", "y
 const V2_LAYER_KEYS = [...V1_LAYER_KEYS, "group", "editable", "split", "viewBox", "shapes", "gradients", "patterns"];
 const V1_TRACK_KEYS = ["target", "at", "duration", "properties", "ease", "phase", "alternate"];
 const V2_TRACK_KEYS = [...V1_TRACK_KEYS, "name", "targets", "group", "segments", "shapes", "loop", "stagger", "effect", "options", "editable"];
+const V1_BG_TRACK_KEYS = ["property", "at", "duration", "from", "to", "ease"];
+const V2_BG_TRACK_KEYS = [...V1_BG_TRACK_KEYS, "values", "phase", "alternate"];
 const V1_PROPERTIES = new Set(["opacity", "translateX", "translateY", "scale", "rotate", "color", "backgroundColor"]);
 const V1_EASES = new Set(["linear", "inQuad", "outQuad", "inOutQuad", "inCubic", "outCubic", "inOutCubic", "outExpo", "outBack", "inOutSine"]);
 const STYLE_KEYS = /^(?:fontSize|fontWeight|fontFamily|fontStyle|color|textAlign|textTransform|letterSpacing|lineHeight|backgroundColor|borderColor|borderWidth|borderRadius|opacity|padding|boxShadow|textShadow|rotation|scaleX|scaleY|gradient|filter|clipPath|perspective|mixBlendMode|zIndex)$/;
@@ -764,6 +784,7 @@ function canonicalCopy(raw: any, v2: boolean): MotionComposition {
 	drop(copy, V2_ROOT_KEYS, V1_ROOT_KEYS);
 	for (const layer of copy.layers ?? []) drop(layer, V2_LAYER_KEYS, V1_LAYER_KEYS);
 	for (const track of copy.timeline ?? []) drop(track, V2_TRACK_KEYS, V1_TRACK_KEYS);
+	for (const track of copy.backgroundTimeline ?? []) drop(track, V2_BG_TRACK_KEYS, V1_BG_TRACK_KEYS);
 	return copy;
 }
 
@@ -798,6 +819,7 @@ export function upgradeMotionComposition(input: unknown, options: MotionValidate
 		if (layer.style && typeof layer.style.fontFamily === "string") layer.style.fontFamily = closestMotionFont(layer.style.fontFamily);
 	}
 	for (const track of copy.timeline ?? []) keep(track, V2_TRACK_KEYS);
+	for (const track of copy.backgroundTimeline ?? []) keep(track, V2_BG_TRACK_KEYS);
 	const second = validateMotionComposition(copy, options);
 	return second.composition ? { ...second, notes: [...first.notes, ...second.notes, "Convertida al formato v2 para el editor sencillo."] } : second;
 }
@@ -882,15 +904,54 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 	}
 	if (raw.backgroundTimeline !== undefined) {
 		if (!raw.backgroundScene || !Array.isArray(raw.backgroundTimeline) || raw.backgroundTimeline.length > 16) errors.push("backgroundTimeline: hasta 16 pistas y requiere backgroundScene.");
-		else raw.backgroundTimeline.forEach((t: any, i: number) => {
-			const at = `backgroundTimeline[${i}]`;
-			const range = isObj(t) && typeof t.property === "string" && own(BACKGROUND_RANGES, t.property) ? BACKGROUND_RANGES[t.property as MotionBackgroundProperty] : undefined;
-			if (!isObj(t) || !range || t.property === "count") { errors.push(`${at}.property: usa una propiedad del fondo (no count): ${Object.keys(BACKGROUND_RANGES).filter((k) => k !== "count").join(", ")}.`); return; }
-			if (v2) unknownKeys(t, ["property", "at", "duration", "from", "to", "ease"], at, errors);
-			if (!isNum(t.at, 0) || !isNum(t.duration, 0) || t.at + t.duration > durationMs) errors.push(`${at}: at y duration en ms, terminando antes de durationMs (${durationMs}).`);
-			if (!isNum(t.from, range[0], range[1]) || !isNum(t.to, range[0], range[1])) errors.push(`${at}: from y to entre ${range[0]} y ${range[1]}.`);
-			if (t.ease !== undefined && !(v2 ? EASE_NAME_SET : V1_EASES).has(t.ease)) errors.push(`${at}.ease: usa un nombre de curva como ${[...V1_EASES].slice(0, 6).join(", ")}.`);
-		});
+		else {
+			let bgAmbient = 0;
+			raw.backgroundTimeline.forEach((t: any, i: number) => {
+				const at = `backgroundTimeline[${i}]`;
+				const range = isObj(t) && typeof t.property === "string" && own(BACKGROUND_RANGES, t.property) ? BACKGROUND_RANGES[t.property as MotionBackgroundProperty] : undefined;
+				if (!isObj(t) || !range || t.property === "count") { errors.push(`${at}.property: usa una propiedad del fondo (no count): ${Object.keys(BACKGROUND_RANGES).filter((k) => k !== "count").join(", ")}.`); return; }
+				if (v2) unknownKeys(t, V2_BG_TRACK_KEYS, at, errors);
+				let phase: "enter" | "ambient" = "enter";
+				if (t.phase !== undefined) {
+					if (!v2) errors.push(`${at}.phase: requiere schemaVersion 2.`);
+					else if (t.phase === "exit") errors.push(`${at}.phase: el fondo aún no tiene fase de salida: anima la salida en las capas.`);
+					else if (t.phase === "enter" || t.phase === "ambient") phase = t.phase;
+					else errors.push(`${at}.phase: usa enter o ambient.`);
+				}
+				if (phase === "ambient") bgAmbient++;
+				if (t.alternate !== undefined) {
+					if (!v2) errors.push(`${at}.alternate: requiere schemaVersion 2.`);
+					else if (typeof t.alternate !== "boolean") errors.push(`${at}.alternate: usa true o false.`);
+					else if (phase !== "ambient") errors.push(`${at}.alternate: solo se admite en pistas con phase "ambient".`);
+				}
+				let start: number | null = null;
+				if (isObj(t.at)) {
+					if (!v2) errors.push(`${at}.at: las etiquetas requieren schemaVersion 2.`);
+					else if (!own(labels, t.at.label) || (t.at.offset !== undefined && !isNum(t.at.offset, -30000, 30000)) || Object.keys(t.at).some((k) => k !== "label" && k !== "offset")) errors.push(`${at}.at: usa { "label": "nombre", "offset": ms } con una etiqueta de labels.`);
+					else start = labels[t.at.label]! + (t.at.offset ?? 0);
+				} else if (isNum(t.at, 0)) start = t.at;
+				else errors.push(`${at}.at: milisegundos (0 o más) o { "label": … }.`);
+				if (start !== null && start < 0) errors.push(`${at}.at: la etiqueta con su offset queda antes de 0 ms.`);
+				if (!isNum(t.duration, 0, MOTION_LIMITS.durationMs)) errors.push(`${at}.duration: milisegundos entre 0 y ${MOTION_LIMITS.durationMs}.`);
+				else if (start !== null && start >= 0 && start + t.duration > durationMs) errors.push(`${at}: termina en ${Math.round(start + t.duration)} ms, después de durationMs (${durationMs}). Acorta la pista o alarga la composición.`);
+				const hasFromTo = t.from !== undefined || t.to !== undefined;
+				const hasValues = t.values !== undefined;
+				if (!v2) {
+					if (hasValues) errors.push(`${at}.values: requiere schemaVersion 2.`);
+					if (!isNum(t.from, range[0], range[1]) || !isNum(t.to, range[0], range[1])) errors.push(`${at}: from y to entre ${range[0]} y ${range[1]}.`);
+				} else if ((hasFromTo && hasValues) || (!hasFromTo && !hasValues)) {
+					errors.push(`${at}: usa from y to, o values, no las dos.`);
+				} else if (hasValues) {
+					if (!Array.isArray(t.values) || t.values.length < 2 || t.values.length > MOTION_LIMITS.keyframes || !t.values.every((v: unknown) => isNum(v, range[0], range[1]))) {
+						errors.push(`${at}.values: usa de 2 a ${MOTION_LIMITS.keyframes} números entre ${range[0]} y ${range[1]}.`);
+					}
+				} else if (!isNum(t.from, range[0], range[1]) || !isNum(t.to, range[0], range[1])) {
+					errors.push(`${at}: from y to entre ${range[0]} y ${range[1]}.`);
+				}
+				if (t.ease !== undefined) errors.push(...(v2 ? easeErrors(t.ease, `${at}.ease`) : V1_EASES.has(t.ease) ? [] : [`${at}.ease: usa un nombre de curva como ${[...V1_EASES].slice(0, 6).join(", ")}.`]));
+			});
+			if (bgAmbient > 8) errors.push(`backgroundTimeline: ${bgAmbient} pistas en ambient; el máximo es 8.`);
+		}
 	}
 
 	// Layers.
@@ -1303,6 +1364,22 @@ export function resolveTrackStart(track: MotionTrack, labels?: Record<string, nu
 	return Math.max(0, (labels?.[track.at.label] ?? 0) + (track.at.offset ?? 0));
 }
 
+export function resolveBackgroundTrack(track: MotionBackgroundTrack, labels?: Record<string, number>): ResolvedBackgroundTrack {
+	const start = typeof track.at === "number"
+		? track.at
+		: Math.max(0, (labels?.[track.at.label] ?? 0) + (track.at.offset ?? 0));
+	const values = Array.isArray(track.values) ? [...track.values] : [track.from ?? 0, track.to ?? 0];
+	const phase: "enter" | "ambient" = track.phase === "ambient" ? "ambient" : "enter";
+	return {
+		start,
+		duration: track.duration,
+		values,
+		phase,
+		alternate: phase === "ambient" && track.alternate === true,
+		ease: track.ease,
+	};
+}
+
 export function getMotionPhaseDuration(tracks: MotionTrack[], labels?: Record<string, number>): number {
 	let max = 0;
 	for (const track of tracks) {
@@ -1495,6 +1572,7 @@ export function buildMotionSchema(): Record<string, unknown> {
 		points: { type: "array", minItems: 2, maxItems: L.polygonPoints, items: { type: "array", items: num(-10000, 10000), minItems: 2, maxItems: 2 } },
 		d: { type: "string", maxLength: L.pathChars, pattern: "^[MmLlHhVvCcSsQqTtAaZz0-9eE.,\\s+-]+$" },
 	}, additionalProperties: false };
+	const trackAt = { anyOf: [num(0, L.durationMs), { type: "object", additionalProperties: false, required: ["label"], properties: { label: { type: "string", pattern: LABEL_ID.source }, offset: num(-30000, 30000) } }] };
 	return {
 		$schema: "https://json-schema.org/draft/2020-12/schema",
 		$id: "https://viper.io/schemas/viper-motion-v2.json",
@@ -1509,7 +1587,7 @@ export function buildMotionSchema(): Record<string, unknown> {
 			labels: { type: "object", maxProperties: L.labels, propertyNames: { pattern: LABEL_ID.source }, additionalProperties: num(0, L.durationMs) },
 			backgroundPreset: { enum: [...MOTION_BACKGROUND_PRESETS] },
 			backgroundScene: { type: "object", required: ["layout", "count", "colors"], properties: { layout: { enum: ["orbital", "tunnel", "scatter"] }, colors: { type: "array", minItems: 1, maxItems: 6, items: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" } }, ...Object.fromEntries(Object.entries(BACKGROUND_RANGES).map(([k, [a, b]]) => [k, k === "count" ? { type: "integer", minimum: a, maximum: b } : num(a, b)])) }, additionalProperties: false },
-			backgroundTimeline: { type: "array", maxItems: 16, items: { type: "object", additionalProperties: false, required: ["property", "at", "duration", "from", "to"], properties: { property: { enum: Object.keys(BACKGROUND_RANGES).filter((k) => k !== "count") }, at: num(0), duration: num(0), from: { type: "number" }, to: { type: "number" }, ease: easeNames } } },
+			backgroundTimeline: { type: "array", maxItems: 16, items: { type: "object", additionalProperties: false, required: ["property", "at", "duration"], oneOf: [{ required: ["from", "to"], not: { required: ["values"] } }, { required: ["values"], not: { anyOf: [{ required: ["from"] }, { required: ["to"] }] } }], properties: { property: { enum: Object.keys(BACKGROUND_RANGES).filter((k) => k !== "count") }, at: trackAt, duration: num(0, L.durationMs), from: { type: "number" }, to: { type: "number" }, values: { type: "array", minItems: 2, maxItems: L.keyframes, items: { type: "number" } }, ease, phase: { enum: ["enter", "ambient"] }, alternate: { type: "boolean" } } } },
 			layers: { type: "array", maxItems: L.layers, items: { type: "object", required: ["id", "type"], additionalProperties: false, properties: {
 				id, type: { enum: [...MOTION_LAYER_TYPES] }, content: { type: "string", maxLength: L.contentLength }, assetId: { type: "string", pattern: "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$" }, alt: { type: "string", maxLength: 500 }, fit: { enum: ["contain", "cover"] },
 				x: num(0, 100), y: num(0, 100), width: num(0, 100), height: num(0, 100), action: { enum: [...MOTION_ACTIONS] }, group: id,
@@ -1523,7 +1601,7 @@ export function buildMotionSchema(): Record<string, unknown> {
 			timeline: { type: "array", maxItems: L.tracks, items: { type: "object", additionalProperties: false, required: ["at", "duration"], allOf: effectSchemas, properties: {
 				name: { type: "string", maxLength: 60 }, target: id, targets: { type: "array", minItems: 1, maxItems: L.layers, items: id }, group: id,
 				segments: { enum: ["chars", "words", "lines"] }, shapes: { anyOf: [{ const: "*" }, { type: "array", minItems: 1, items: id }] },
-				at: { anyOf: [num(0, L.durationMs), { type: "object", additionalProperties: false, required: ["label"], properties: { label: { type: "string", pattern: LABEL_ID.source }, offset: num(-30000, 30000) } }] },
+				at: trackAt,
 				duration: num(0, L.durationMs), phase: { enum: [...MOTION_TRACK_PHASES] }, alternate: { type: "boolean" }, loop: { type: "integer", minimum: 0, maximum: L.loops },
 				ease, stagger, effect: { enum: Object.keys(MOTION_EFFECTS) }, options: { type: "object" }, editable: { type: "boolean" },
 				properties: { type: "object", minProperties: 1, maxProperties: L.propertiesPerTrack, additionalProperties: false, properties: propertySchemas },

@@ -9,6 +9,7 @@ import {
   motionGradientVector,
   motionPointsAttr,
   planShapeMorphs,
+  resolveBackgroundTrack,
   resolveMotionPaint,
   splitMotionTimeline,
   validateMotionCss,
@@ -559,5 +560,150 @@ describe('MotionVector: helpers puros y fixture vectorial', () => {
         { from: 'original', to: 'c', endsAtFrom: false },
       ],
     );
+  });
+});
+
+describe('backgroundTimeline v2: contrato y resolveBackgroundTrack', () => {
+  const cubeScene = {
+    layout: 'orbital',
+    count: 10,
+    colors: ['#38bdf8', '#f43f5e'],
+    size: 30,
+    spread: 1,
+    depth: 500,
+    perspective: 850,
+    positionX: 0,
+    positionY: 0,
+    positionZ: 0,
+    formation: 1,
+    speed: 1,
+    intensity: 0.6,
+    orbit: 0.5,
+    cameraX: 0,
+    cameraY: 0,
+    rotation: 0,
+    glow: 0.5,
+  };
+  const makeV2 = (backgroundTimeline, extra = {}) => ({
+    schemaVersion: 2,
+    name: 'Fondo coreografiado',
+    compatibleTypes: ['death'],
+    durationMs: 4000,
+    labels: { impacto: 400 },
+    backgroundPreset: 'bg_voxel_cubes',
+    backgroundScene: cubeScene,
+    backgroundTimeline,
+    layers: [{ id: 'title', type: 'title', content: 'ELIMINADO' }],
+    timeline: [{ target: 'title', at: 0, duration: 500, properties: { opacity: [0, 1] } }],
+    ...extra,
+  });
+
+  test('acepta values de 4 valores, at con etiqueta y ambient con alternate y curva spring', () => {
+    const comp = makeV2([
+      { property: 'formation', at: 0, duration: 800, values: [1, 0.2, 0.8, 1] },
+      { property: 'glow', at: { label: 'impacto', offset: 50 }, duration: 600, values: [0.2, 1, 0.4] },
+      {
+        property: 'orbit',
+        phase: 'ambient',
+        alternate: true,
+        at: 0,
+        duration: 1500,
+        values: [0.3, 1.4],
+        ease: { name: 'spring', bounce: 0.3, duration: 800 },
+      },
+    ]);
+    assert.deepEqual(validateMotionJson(comp).errors, []);
+  });
+
+  test('rechaza combinaciones inválidas de valores, fases, etiquetas, presupuesto y rangos', () => {
+    const bothForms = validateMotionJson(makeV2([
+      { property: 'formation', at: 0, duration: 500, from: 0, to: 1, values: [0, 1] },
+    ]));
+    assert.ok(bothForms.errors.some((e) => e.includes('usa from y to, o values, no las dos')), bothForms.errors.join(' | '));
+
+    const neitherForm = validateMotionJson(makeV2([
+      { property: 'formation', at: 0, duration: 500 },
+    ]));
+    assert.ok(neitherForm.errors.some((e) => e.includes('usa from y to, o values, no las dos')), neitherForm.errors.join(' | '));
+
+    const exitPhase = validateMotionJson(makeV2([
+      { property: 'formation', at: 0, duration: 500, from: 1, to: 0, phase: 'exit' },
+    ]));
+    assert.ok(
+      exitPhase.errors.some((e) => e.includes('el fondo aún no tiene fase de salida: anima la salida en las capas')),
+      exitPhase.errors.join(' | '),
+    );
+
+    const altInEnter = validateMotionJson(makeV2([
+      { property: 'orbit', at: 0, duration: 500, from: 0.2, to: 1, phase: 'enter', alternate: true },
+    ]));
+    assert.ok(altInEnter.errors.length > 0, 'alternate en enter debe rechazarse');
+
+    const missingLabel = validateMotionJson(makeV2([
+      { property: 'formation', at: { label: 'inexistente' }, duration: 500, from: 1, to: 0 },
+    ]));
+    assert.ok(missingLabel.errors.length > 0, 'etiqueta inexistente debe rechazarse');
+
+    const eightAmbient = validateMotionJson(makeV2(
+      Array.from({ length: 8 }, () => ({ property: 'orbit', phase: 'ambient', at: 0, duration: 1000, from: 0.2, to: 1 })),
+    ));
+    assert.deepEqual(eightAmbient.errors, []);
+
+    const nineAmbient = validateMotionJson(makeV2(
+      Array.from({ length: 9 }, () => ({ property: 'orbit', phase: 'ambient', at: 0, duration: 1000, from: 0.2, to: 1 })),
+    ));
+    assert.ok(nineAmbient.errors.length > 0, '9 pistas ambient debe rechazarse');
+
+    const outOfRangeValues = validateMotionJson(makeV2([
+      { property: 'formation', at: 0, duration: 500, values: [1, 1.5, 0] },
+    ]));
+    assert.ok(outOfRangeValues.errors.length > 0, 'valor fuera de rango en values debe rechazarse');
+  });
+
+  test('composición antigua {property, at, duration, from, to} sigue siendo válida y resolveBackgroundTrack resuelve valores y etiquetas', () => {
+    const legacy = {
+      schemaVersion: 1,
+      name: 'Fondo v1',
+      compatibleTypes: ['death'],
+      durationMs: 2500,
+      backgroundPreset: 'bg_voxel_cubes',
+      backgroundScene: cubeScene,
+      backgroundTimeline: [
+        { property: 'formation', at: 100, duration: 600, from: 0, to: 1, ease: 'outCubic' },
+      ],
+      layers: [{ id: 'title', type: 'title', content: 'ELIMINADO' }],
+      timeline: [{ target: 'title', at: 0, duration: 500, properties: { opacity: [0, 1] } }],
+    };
+    const res = validateMotionJson(legacy);
+    assert.deepEqual(res.errors, []);
+    assert.deepEqual(resolveBackgroundTrack(legacy.backgroundTimeline[0]), {
+      start: 100,
+      duration: 600,
+      values: [0, 1],
+      phase: 'enter',
+      alternate: false,
+      ease: 'outCubic',
+    });
+
+    const labeled = resolveBackgroundTrack(
+      {
+        property: 'orbit',
+        at: { label: 'impacto', offset: -50 },
+        duration: 1200,
+        values: [0.3, 1.2, 0.3],
+        phase: 'ambient',
+        alternate: true,
+        ease: { name: 'spring', bounce: 0.25 },
+      },
+      { impacto: 400 },
+    );
+    assert.deepEqual(labeled, {
+      start: 350,
+      duration: 1200,
+      values: [0.3, 1.2, 0.3],
+      phase: 'ambient',
+      alternate: true,
+      ease: { name: 'spring', bounce: 0.25 },
+    });
   });
 });

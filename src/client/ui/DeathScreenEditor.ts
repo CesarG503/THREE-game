@@ -35,7 +35,7 @@ import { StudioTokens } from "./studio/StudioTokens";
 import { renderStudioIcon, type StudioIconName } from "./studio/StudioIcons";
 import { StudioBackgroundManager } from "./studio/StudioBackgroundManager";
 import { createDeathCubeScene, CUBE_DEFAULTS, type DeathCubeScene } from "./studio/DeathCubeBackground";
-import { MOTION_FONTS, buildMotionVector, validateMotionCss, validateMotionJson, resolveTrackStart, BACKGROUND_RANGES, type MotionComposition, type MotionBackgroundProperty, type MotionLayer } from "./studio/ViperMotion";
+import { MOTION_FONTS, buildMotionVector, validateMotionCss, validateMotionJson, resolveTrackStart, resolveBackgroundTrack, splitMotionTimeline, getMotionPhaseDuration, BACKGROUND_RANGES, type MotionComposition, type MotionBackgroundProperty, type MotionLayer } from "./studio/ViperMotion";
 import { renderMotionCodePanel } from "./studio/MotionCodePanel";
 import { StudioGraphEditor, type BezierCurveTuple } from "./studio/StudioGraphEditor";
 import { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } from "./deathScreen/DeathScreenTemplates";
@@ -4431,9 +4431,10 @@ export class DeathScreenEditor {
 		this.canvasEl.appendChild(this.canvasBgLayer);
 		if (this.canvasBackdropMode === "dark" && this.screen.background?.animation?.enabled && this.screen.background.animation.type === "voxel_cubes") {
 			const motion = this.screen.motion as MotionComposition | undefined;
+			const ambientStart = motion ? getMotionPhaseDuration(splitMotionTimeline(motion.timeline || []).enter, motion.labels) : 0;
 			this.canvasCubeScene = createDeathCubeScene(motion?.backgroundScene, Boolean(this.screen.accessibility?.reduceMotion));
 			this.canvasBgLayer.appendChild(this.canvasCubeScene.element);
-			this.canvasCubeScene.play(motion?.backgroundTimeline || [], false);
+			this.canvasCubeScene.play(motion?.backgroundTimeline || [], false, { labels: motion?.labels, ambientStart });
 			this.canvasCubeScene.seek(this.timelineCurrentTime, !this.isPlayingSequence);
 		}
 		const motionCss = this.screen.customCss || (this.screen.motion as MotionComposition | undefined)?.css;
@@ -5526,11 +5527,16 @@ export class DeathScreenEditor {
 			box.appendChild(addTrack);
 			for (const [index,track] of (motion.backgroundTimeline||[]).entries()) {
 				const row=document.createElement("div");row.dataset.backgroundTrackIndex=String(index);row.style.cssText="display:grid;grid-template-columns:1fr 1fr;gap:3px;padding:4px;border-top:1px solid #444";
+				const isAdvanced=Array.isArray(track.values)||typeof track.at!=="number"||track.phase==="ambient"||(track.ease!==undefined&&typeof track.ease!=="string")||typeof track.from!=="number"||typeof track.to!=="number";
+				if(isAdvanced){
+					const note=document.createElement("span");note.textContent=`${track.property} · Pista avanzada: se edita en JSON`;note.style.cssText="grid-column:1/-1;font-size:11px;color:#94a3b8";row.appendChild(note);
+					const remove=document.createElement("button");remove.textContent="Eliminar pista";remove.onclick=()=>{motion.backgroundTimeline?.splice(index,1);refreshScene();this.updatePropertiesPanel();};row.appendChild(remove);box.appendChild(row);continue;
+				}
 				const property=document.createElement("select");
 				for(const key of Object.keys(BACKGROUND_RANGES).filter(key=>key!=="count")){const option=document.createElement("option");option.value=key;option.textContent=key;property.appendChild(option);}property.value=track.property;
 				property.onchange=()=>{track.property=property.value as MotionBackgroundProperty;const value=scene[track.property]??CUBE_DEFAULTS[track.property];track.from=value;track.to=value;refreshScene();this.updatePropertiesPanel();};row.appendChild(property);
-				for(const key of ["at","duration","from","to"] as const){const input=document.createElement("input");input.type="number";input.value=String(track[key]);input.title=key;input.style.cssText="min-width:0;background:#111;color:white;border:1px solid #444";input.onchange=()=>{const value=Number(input.value);const range=key==="from"||key==="to"?BACKGROUND_RANGES[track.property]:key==="at"?[0,motion.durationMs]:[0,motion.durationMs-track.at];if(!Number.isFinite(value)||value<range[0]||value>range[1]){input.value=String(track[key]);return;}track[key]=value;refreshScene();};row.appendChild(input);}
-				const easing=document.createElement("select");easing.title="Curva de movimiento";for(const value of ["linear","inQuad","outQuad","inOutQuad","inCubic","outCubic","inOutCubic","outExpo","outBack"]){const option=document.createElement("option");option.value=value;option.textContent=value;easing.appendChild(option);}easing.value=track.ease||"linear";easing.onchange=()=>{track.ease=easing.value;refreshScene();};row.appendChild(easing);
+				for(const key of ["at","duration","from","to"] as const){const input=document.createElement("input");input.type="number";input.value=String(track[key]);input.title=key;input.style.cssText="min-width:0;background:#111;color:white;border:1px solid #444";input.onchange=()=>{const value=Number(input.value);const currentAt=typeof track.at==="number"?track.at:0;const range=key==="from"||key==="to"?BACKGROUND_RANGES[track.property]:key==="at"?[0,motion.durationMs]:[0,motion.durationMs-currentAt];if(!Number.isFinite(value)||value<range[0]||value>range[1]){input.value=String(track[key]);return;}track[key]=value;refreshScene();};row.appendChild(input);}
+				const easing=document.createElement("select");easing.title="Curva de movimiento";for(const value of ["linear","inQuad","outQuad","inOutQuad","inCubic","outCubic","inOutCubic","outExpo","outBack"]){const option=document.createElement("option");option.value=value;option.textContent=value;easing.appendChild(option);}easing.value=typeof track.ease==="string"?track.ease:"linear";easing.onchange=()=>{track.ease=easing.value;refreshScene();};row.appendChild(easing);
 				const remove=document.createElement("button");remove.textContent="Eliminar pista";remove.onclick=()=>{motion.backgroundTimeline?.splice(index,1);refreshScene();this.updatePropertiesPanel();};row.appendChild(remove);box.appendChild(row);
 			}
 			scroll.appendChild(box);
@@ -7399,8 +7405,12 @@ export class DeathScreenEditor {
 		const trackContainer = document.createElement("div");
 		trackContainer.className = "custom-scrollbar";
 		trackContainer.style.cssText = "flex: 1; overflow-y: auto; overflow-x: hidden; position: relative;";
-		const backgroundTracks = (this.screen.motion as MotionComposition | undefined)?.backgroundTimeline || [];
+		const motionForTimeline = this.screen.motion as MotionComposition | undefined;
+		const backgroundTracks = motionForTimeline?.backgroundTimeline || [];
+		const bgAmbientStart = motionForTimeline ? getMotionPhaseDuration(splitMotionTimeline(motionForTimeline.timeline || []).enter, motionForTimeline.labels) : 0;
 		for (const [index, track] of backgroundTracks.entries()) {
+			const resolved = resolveBackgroundTrack(track, motionForTimeline?.labels);
+			const trackStart = resolved.phase === "ambient" ? bgAmbientStart + resolved.start : resolved.start;
 			const row = document.createElement("div");
 			row.style.cssText = `display:flex;height:28px;border-bottom:1px solid ${StudioTokens.colors.borderSubtle};background:${StudioTokens.colors.surface2};`;
 			const label = document.createElement("button");
@@ -7414,8 +7424,8 @@ export class DeathScreenEditor {
 			const segment = document.createElement("div");
 			segment.className = "studio-background-track";
 			segment.dataset.trackIndex = String(index);
-			segment.title = `${track.property}: ${track.from} → ${track.to} · ${track.at}–${track.at + track.duration} ms`;
-			segment.style.cssText = `position:absolute;left:${track.at / this.timelineTotalDuration * 100}%;width:${Math.max(.5, track.duration / this.timelineTotalDuration * 100)}%;top:8px;height:12px;border-radius:3px;background:${StudioTokens.colors.accent};opacity:.75;`;
+			segment.title = `${track.property}: ${resolved.values.join(" → ")} · ${trackStart}–${trackStart + resolved.duration} ms`;
+			segment.style.cssText = `position:absolute;left:${trackStart / this.timelineTotalDuration * 100}%;width:${Math.max(.5, resolved.duration / this.timelineTotalDuration * 100)}%;top:8px;height:12px;border-radius:3px;background:${StudioTokens.colors.accent};opacity:.75;`;
 			bar.appendChild(segment);row.append(label,bar);trackContainer.appendChild(row);
 		}
 

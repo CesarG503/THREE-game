@@ -54,6 +54,7 @@ export {
 	resolveSpreadValue,
 	resolveTrackValues,
 	resolveTrackStart,
+	resolveBackgroundTrack,
 	parseMotionPath,
 	seededRandom,
 	motionGroups,
@@ -79,6 +80,7 @@ export type {
 	MotionValidation,
 	MotionBackgroundScene,
 	MotionBackgroundTrack,
+	ResolvedBackgroundTrack,
 	MotionBackgroundProperty,
 } from "../../../../server/shared/viperMotionContract.ts";
 

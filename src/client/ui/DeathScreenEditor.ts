@@ -168,6 +168,10 @@ export class DeathScreenEditor {
 	public expandedSectionKeys: Set<string> = new Set(["Ajustes Básicos", "Contenido", "adv_design"]);
 	public inspectorScrollTop = 0;
 	public contextualActionBarEl: HTMLElement | null = null;
+	private v2ConfirmDialogEl: HTMLElement | null = null;
+	private v2ConfirmDialogKeyHandler: ((ev: KeyboardEvent) => void) | null = null;
+	private static readonly VIPER_MOTION_UPGRADE_COPY =
+		"Esta pantalla usa el formato clásico. Actívala con Viper Motion para animar por pistas, usar figuras vectoriales y editar el código de cada capa. Tus textos, posiciones y animaciones se conservan; Ctrl+Z lo deshace.";
 
 	// Marquee Selection & Context Menu
 	private isMarqueeSelecting = false;
@@ -1077,10 +1081,12 @@ export class DeathScreenEditor {
 		return elem;
 	}
 
-	public insertVectorLayer(): DeathScreenElement | null {
+	public insertVectorLayer(options: { skipHistory?: boolean } = {}): DeathScreenElement | null {
 		const motion = this.getV2Motion();
 		if (!motion) {
-			this.setStatusMessage("Las capas vectoriales requieren una composición Viper Motion v2.");
+			this.openViperMotionConfirmDialog("añadir figuras vectoriales", () => {
+				this.insertVectorLayer({ skipHistory: true });
+			});
 			return null;
 		}
 
@@ -1113,7 +1119,9 @@ export class DeathScreenEditor {
 			return null;
 		}
 
-		this.recordHistory();
+		if (!options.skipHistory) {
+			this.recordHistory();
+		}
 		motion.layers.push(newLayer);
 		if (!Array.isArray(this.screen.elements)) {
 			this.screen.elements = [];
@@ -2471,6 +2479,10 @@ export class DeathScreenEditor {
 		heading.innerHTML = `<span style="display:block;color:${StudioTokens.colors.accent};font-size:9px;font-weight:800;letter-spacing:1.4px;">VIPER DEATH STUDIO</span><strong style="display:block;margin-top:4px;color:${StudioTokens.colors.textPrimary};font-size:15px;">Elige una pantalla</strong><span style="display:block;margin-top:4px;color:${StudioTokens.colors.textSecondary};font-size:10px;line-height:1.45;">Parte de un diseño listo para jugar y personalízalo después.</span>`;
 		wrap.appendChild(heading);
 
+		if (!this.getV2Motion()) {
+			wrap.appendChild(this.createV2UpgradeCard());
+		}
+
 		const activeId = this.selectedTemplateId || this.screen.templateId || "viper_overdrive";
 		const active = DEATH_SCREEN_TEMPLATES.find((template) => template.id === activeId) || DEATH_SCREEN_TEMPLATES[0]!;
 		const featured = document.createElement("section");
@@ -2949,6 +2961,10 @@ export class DeathScreenEditor {
 		welcomeDesc.append(welcomeModeName, ".");
 		welcomeCard.append(welcomeHeader, welcomeDesc);
 		wrap.appendChild(welcomeCard);
+
+		if (!this.getV2Motion()) {
+			wrap.appendChild(this.createV2UpgradeCard());
+		}
 
 		const elemCount = this.screen.elements?.length || 0;
 
@@ -5723,6 +5739,13 @@ export class DeathScreenEditor {
 			else this.renderGlobalInspector();
 		}
 		const v2Motion = this.getV2Motion();
+		if (!v2Motion) {
+			const cardWrap = document.createElement("div");
+			cardWrap.className = "studio-inspector-v2-upgrade-wrap";
+			cardWrap.style.cssText = `flex: 0 0 auto; padding: 10px 10px 0 10px;`;
+			cardWrap.appendChild(this.createV2UpgradeCard());
+			this.propertiesPanelEl.prepend(cardWrap);
+		}
 		if (this.isAdvancedMode && v2Motion && this.selectedMotionTrackIndex !== null && v2Motion.timeline[this.selectedMotionTrackIndex]) {
 			const trackSection = this.renderMotionTrackInspector(v2Motion, this.selectedMotionTrackIndex);
 			const scrollEl = this.propertiesPanelEl.lastElementChild as HTMLElement | null;
@@ -9193,29 +9216,35 @@ export class DeathScreenEditor {
 		btn.type = "button";
 		btn.className = "studio-layer-code-btn";
 		btn.textContent = "Código";
-		btn.disabled = !isV2;
+		btn.disabled = false;
 		btn.title = isV2
 			? "Ver y editar el código Motion JSON de esta capa"
-			: "Disponible solo en composiciones Viper Motion v2. Actualiza a v2 en la línea de tiempo para editar el código.";
-		btn.setAttribute("aria-label", isV2 ? "Abrir código de la capa" : "Código disponible solo en Viper Motion v2");
+			: "Activa Viper Motion para ver y editar el código Motion JSON de esta capa";
+		btn.setAttribute("aria-label", "Abrir código de la capa");
 		const padding = variant === "bar" ? "4px 7px" : variant === "track" ? "2px 6px" : "4px 7px";
 		const fontSize = variant === "bar" ? "11px" : variant === "track" ? "9px" : "10px";
 		btn.style.cssText = `
 			flex: 0 0 auto;
-			background: ${isV2 ? StudioTokens.colors.surface3 : StudioTokens.colors.surface1};
-			border: 1px solid ${isV2 ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderSubtle};
-			color: ${isV2 ? StudioTokens.colors.accent : StudioTokens.colors.textDisabled};
+			background: ${StudioTokens.colors.surface3};
+			border: 1px solid ${StudioTokens.colors.accentBorder};
+			color: ${StudioTokens.colors.accent};
 			padding: ${padding};
 			border-radius: ${StudioTokens.radii.sm};
 			font-size: ${fontSize};
 			font-weight: 600;
 			font-family: ${StudioTokens.typography.fontMono};
-			cursor: ${isV2 ? "pointer" : "not-allowed"};
-			opacity: ${isV2 ? "1" : "0.55"};
+			cursor: pointer;
+			opacity: 1;
 		`;
-		if (isV2) {
-			btn.onclick = () => this.openLayerCodePanel(layerId, trackIndex);
-		}
+		btn.onclick = () => {
+			if (this.getV2Motion()) {
+				this.openLayerCodePanel(layerId, trackIndex);
+				return;
+			}
+			this.openViperMotionConfirmDialog("editar el código de esta capa", () => {
+				this.openLayerCodePanel(layerId, trackIndex);
+			});
+		};
 		return btn;
 	}
 
@@ -10361,8 +10390,309 @@ export class DeathScreenEditor {
 			});
 	}
 
+	private translateClassicAnimationProperties(type: string): NonNullable<MotionTrack["properties"]> {
+		switch (type) {
+			case "fade":
+				return { opacity: [0, 1] };
+			case "fade_out":
+				return { opacity: [1, 0] };
+			case "slide_up":
+				return { translateY: [40, 0], opacity: [0, 1] };
+			case "slide_down":
+				return { translateY: [-40, 0], opacity: [0, 1] };
+			case "slide_left":
+				return { translateX: [40, 0], opacity: [0, 1] };
+			case "slide_right":
+				return { translateX: [-40, 0], opacity: [0, 1] };
+			case "scale":
+			case "scale_up":
+			case "scale_down":
+			case "zoom":
+			case "zoom_in":
+			case "pop":
+				return { scale: [0.6, 1], opacity: [0, 1] };
+			case "rotate_in":
+				return { rotate: [-12, 0], opacity: [0, 1] };
+			case "blur_in":
+			default:
+				return { opacity: [0, 1] };
+		}
+	}
+
+	private buildClassicEnterTracks(layers: MotionLayer[]): MotionTrack[] {
+		const layerIds = new Set(layers.map((layer) => layer.id));
+		const defaultDuration = typeof this.screen.animations?.duration === "number" && Number.isFinite(this.screen.animations.duration)
+			? this.screen.animations.duration
+			: 400;
+		const tracks: MotionTrack[] = [];
+		for (const elem of this.screen.elements || []) {
+			if (!layerIds.has(elem.id)) continue;
+			const animType = elem.animation?.type;
+			if (!animType || animType === "none") continue;
+			const rawDelay = typeof elem.animation?.delay === "number" && Number.isFinite(elem.animation.delay)
+				? elem.animation.delay
+				: 0;
+			const rawDuration = typeof elem.animation?.duration === "number" && Number.isFinite(elem.animation.duration)
+				? elem.animation.duration
+				: defaultDuration;
+			tracks.push({
+				target: elem.id,
+				phase: "enter",
+				at: Math.max(0, Math.round(rawDelay)),
+				duration: Math.max(50, Math.round(rawDuration)),
+				properties: this.translateClassicAnimationProperties(animType),
+				ease: "outCubic",
+			});
+		}
+		return tracks;
+	}
+
+	private activateViperMotion(): { ok: boolean; error?: string } {
+		if (this.getV2Motion()) {
+			return { ok: true };
+		}
+		const current = this.screen.motion as MotionComposition | undefined;
+		if (current) {
+			const upgraded = upgradeMotionComposition(current, { context: "death" });
+			if (!upgraded.composition) {
+				return { ok: false, error: upgraded.errors[0] || "No se pudo convertir la composición a Viper Motion v2." };
+			}
+			const checked = validateMotionJson(upgraded.composition, { context: "death" });
+			if (!checked.composition) {
+				return { ok: false, error: checked.errors[0] || "La composición convertida no es válida." };
+			}
+			this.recordHistory();
+			this.screen.motion = upgraded.composition;
+			this.selectedMotionTrackIndex = null;
+			this.hasUnsavedChanges = true;
+			this.onSync();
+			this.scheduleHiddenMotionPreviewRebuild(true);
+			this.updateAll();
+			return { ok: true };
+		}
+
+		const layers = this.buildV2LayersFromCurrentElements();
+		const timeline = this.buildClassicEnterTracks(layers);
+		const maxTrackEnd = timeline.reduce((max, track) => Math.max(max, (typeof track.at === "number" ? track.at : 0) + track.duration), 0);
+		const candidate: MotionComposition = {
+			schemaVersion: 2,
+			name: "Mi composición",
+			compatibleTypes: ["death"],
+			durationMs: Math.max(6000, maxTrackEnd),
+			layers,
+			timeline,
+		};
+		const checked = validateMotionJson(candidate, { context: "death" });
+		if (!checked.composition) {
+			return { ok: false, error: checked.errors[0] || "No se pudo crear una composición Viper Motion válida con las capas actuales." };
+		}
+		this.recordHistory();
+		this.screen.motion = candidate;
+		this.selectedMotionTrackIndex = null;
+		this.hasUnsavedChanges = true;
+		this.onSync();
+		this.scheduleHiddenMotionPreviewRebuild(true);
+		this.updateAll();
+		return { ok: true };
+	}
+
+	private createV2UpgradeCard(): HTMLElement {
+		const card = document.createElement("div");
+		card.className = "studio-v2-upgrade-card";
+		card.style.cssText = `
+			display: flex;
+			flex-direction: column;
+			gap: 8px;
+			padding: 10px 11px;
+			background: ${StudioTokens.colors.accentMuted};
+			border: 1px solid ${StudioTokens.colors.accentBorder};
+			border-radius: ${StudioTokens.radii.md};
+			font-size: 11px;
+			line-height: 1.45;
+			color: ${StudioTokens.colors.textPrimary};
+		`;
+
+		const msg = document.createElement("p");
+		msg.style.cssText = "margin: 0;";
+		msg.textContent = DeathScreenEditor.VIPER_MOTION_UPGRADE_COPY;
+		card.appendChild(msg);
+
+		const errEl = document.createElement("div");
+		errEl.setAttribute("role", "alert");
+		errEl.style.cssText = `display: none; color: ${StudioTokens.colors.danger}; font-size: 10px;`;
+		card.appendChild(errEl);
+
+		const btn = document.createElement("button");
+		btn.type = "button";
+		btn.className = "studio-v2-upgrade-btn";
+		btn.textContent = "Activar Viper Motion";
+		btn.style.cssText = `
+			align-self: flex-start;
+			background: ${StudioTokens.colors.accent};
+			color: #090b0e;
+			border: 0;
+			padding: 6px 11px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: 11px;
+			font-weight: 700;
+			cursor: pointer;
+		`;
+		btn.onclick = () => {
+			errEl.textContent = "";
+			errEl.style.display = "none";
+			const result = this.activateViperMotion();
+			if (!result.ok) {
+				errEl.textContent = result.error || "No se pudo activar Viper Motion.";
+				errEl.style.display = "block";
+			}
+		};
+		card.appendChild(btn);
+		return card;
+	}
+
+	private closeViperMotionConfirmDialog(restoreFocusEl?: HTMLElement | null): void {
+		if (this.v2ConfirmDialogKeyHandler) {
+			window.removeEventListener("keydown", this.v2ConfirmDialogKeyHandler, true);
+			this.v2ConfirmDialogKeyHandler = null;
+		}
+		if (this.v2ConfirmDialogEl) {
+			this.v2ConfirmDialogEl.remove();
+			this.v2ConfirmDialogEl = null;
+		}
+		if (restoreFocusEl && restoreFocusEl.isConnected) {
+			restoreFocusEl.focus();
+		}
+	}
+
+	private openViperMotionConfirmDialog(actionLabel: string, onConfirmed: () => void): void {
+		this.closeViperMotionConfirmDialog();
+		const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+		const backdrop = document.createElement("div");
+		backdrop.className = "studio-v2-confirm-backdrop";
+		backdrop.style.cssText = `
+			position: fixed;
+			inset: 0;
+			z-index: 1000020;
+			background: rgba(4, 7, 12, 0.72);
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			padding: 16px;
+		`;
+
+		const dialog = document.createElement("div");
+		dialog.className = "studio-v2-confirm-dialog";
+		dialog.setAttribute("role", "dialog");
+		dialog.setAttribute("aria-modal", "true");
+		dialog.setAttribute("aria-labelledby", "studio-v2-confirm-title");
+		dialog.setAttribute("aria-describedby", "studio-v2-confirm-desc");
+		dialog.style.cssText = `
+			width: min(420px, 100%);
+			background: ${StudioTokens.colors.surface2};
+			border: 1px solid ${StudioTokens.colors.accentBorder};
+			border-radius: ${StudioTokens.radii.md};
+			padding: 16px;
+			display: flex;
+			flex-direction: column;
+			gap: 10px;
+			color: ${StudioTokens.colors.textPrimary};
+			box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+		`;
+
+		const title = document.createElement("h3");
+		title.id = "studio-v2-confirm-title";
+		title.textContent = "Activar Viper Motion";
+		title.style.cssText = `margin: 0; font-size: 14px; font-weight: 700; color: ${StudioTokens.colors.textPrimary};`;
+
+		const desc = document.createElement("p");
+		desc.id = "studio-v2-confirm-desc";
+		desc.textContent = `${DeathScreenEditor.VIPER_MOTION_UPGRADE_COPY} Se activará para ${actionLabel}.`;
+		desc.style.cssText = `margin: 0; font-size: 12px; line-height: 1.5; color: ${StudioTokens.colors.textSecondary};`;
+
+		const errEl = document.createElement("div");
+		errEl.setAttribute("role", "alert");
+		errEl.style.cssText = `display: none; color: ${StudioTokens.colors.danger}; font-size: 11px;`;
+
+		const actions = document.createElement("div");
+		actions.style.cssText = "display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px;";
+
+		const cancelBtn = document.createElement("button");
+		cancelBtn.type = "button";
+		cancelBtn.textContent = "Cancelar";
+		cancelBtn.style.cssText = `
+			background: ${StudioTokens.colors.surface3};
+			color: ${StudioTokens.colors.textPrimary};
+			border: 1px solid ${StudioTokens.colors.borderNormal};
+			padding: 6px 12px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: 11px;
+			font-weight: 600;
+			cursor: pointer;
+		`;
+		cancelBtn.onclick = () => this.closeViperMotionConfirmDialog(previouslyFocused);
+
+		const confirmBtn = document.createElement("button");
+		confirmBtn.type = "button";
+		confirmBtn.textContent = "Activar y continuar";
+		confirmBtn.style.cssText = `
+			background: ${StudioTokens.colors.accent};
+			color: #090b0e;
+			border: 0;
+			padding: 6px 12px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: 11px;
+			font-weight: 700;
+			cursor: pointer;
+		`;
+		confirmBtn.onclick = () => {
+			errEl.textContent = "";
+			errEl.style.display = "none";
+			const result = this.activateViperMotion();
+			if (!result.ok) {
+				errEl.textContent = result.error || "No se pudo activar Viper Motion.";
+				errEl.style.display = "block";
+				return;
+			}
+			this.closeViperMotionConfirmDialog();
+			onConfirmed();
+		};
+
+		actions.append(cancelBtn, confirmBtn);
+		dialog.append(title, desc, errEl, actions);
+		backdrop.appendChild(dialog);
+
+		backdrop.addEventListener("mousedown", (ev) => {
+			if (ev.target === backdrop) {
+				this.closeViperMotionConfirmDialog(previouslyFocused);
+			}
+		});
+
+		const focusables = [cancelBtn, confirmBtn];
+		this.v2ConfirmDialogKeyHandler = (ev: KeyboardEvent) => {
+			if (ev.key === "Escape") {
+				ev.preventDefault();
+				ev.stopPropagation();
+				this.closeViperMotionConfirmDialog(previouslyFocused);
+				return;
+			}
+			if (ev.key === "Tab") {
+				const currentIdx = focusables.indexOf(document.activeElement as HTMLButtonElement);
+				ev.preventDefault();
+				const nextIdx = ev.shiftKey
+					? (currentIdx <= 0 ? focusables.length - 1 : currentIdx - 1)
+					: (currentIdx < 0 || currentIdx >= focusables.length - 1 ? 0 : currentIdx + 1);
+				focusables[nextIdx]?.focus();
+			}
+		};
+
+		document.body.appendChild(backdrop);
+		this.v2ConfirmDialogEl = backdrop;
+		window.addEventListener("keydown", this.v2ConfirmDialogKeyHandler, true);
+		confirmBtn.focus();
+	}
+
 	private createV2UpgradeBanner(): HTMLElement {
-		const isV1 = (this.screen.motion as MotionComposition | undefined)?.schemaVersion === 1;
 		const banner = document.createElement("div");
 		banner.className = "studio-v2-upgrade-banner";
 		banner.style.cssText = `
@@ -10381,9 +10711,7 @@ export class DeathScreenEditor {
 		leftCol.style.cssText = "display: flex; flex-direction: column; gap: 2px; min-width: 0;";
 
 		const msg = document.createElement("span");
-		msg.textContent = isV1
-			? "Esta pantalla usa animaciones v1. Actualiza a Viper Motion para editar pistas, efectos, escalonado y texto por letras."
-			: "Esta pantalla aún no usa Viper Motion. Actívalo para animar por pistas, efectos y curvas.";
+		msg.textContent = DeathScreenEditor.VIPER_MOTION_UPGRADE_COPY;
 		leftCol.appendChild(msg);
 
 		const errEl = document.createElement("div");
@@ -10393,7 +10721,7 @@ export class DeathScreenEditor {
 
 		const upgradeBtn = document.createElement("button");
 		upgradeBtn.type = "button";
-		upgradeBtn.textContent = "Animar con Viper Motion";
+		upgradeBtn.textContent = "Activar Viper Motion";
 		upgradeBtn.style.cssText = `
 			flex-shrink: 0;
 			background: ${StudioTokens.colors.accent};
@@ -10408,53 +10736,10 @@ export class DeathScreenEditor {
 		upgradeBtn.onclick = () => {
 			errEl.textContent = "";
 			errEl.style.display = "none";
-			const current = this.screen.motion as MotionComposition | undefined;
-			if (current) {
-				const upgraded = upgradeMotionComposition(current, { context: "death" });
-				if (!upgraded.composition) {
-					errEl.textContent = upgraded.errors[0] || "No se pudo convertir la composición a Viper Motion v2.";
-					errEl.style.display = "block";
-					return;
-				}
-				const checked = validateMotionJson(upgraded.composition, { context: "death" });
-				if (!checked.composition) {
-					errEl.textContent = checked.errors[0] || "La composición convertida no es válida.";
-					errEl.style.display = "block";
-					return;
-				}
-				this.recordHistory();
-				this.screen.motion = upgraded.composition;
-				this.selectedMotionTrackIndex = null;
-				this.hasUnsavedChanges = true;
-				this.onSync();
-				this.scheduleHiddenMotionPreviewRebuild(true);
-				this.updateAll();
-			} else {
-				const baseMotion: MotionComposition = {
-					schemaVersion: 2,
-					name: "Mi composición",
-					compatibleTypes: ["death"],
-					durationMs: 6000,
-					layers: [],
-					timeline: [],
-				};
-				const candidate: MotionComposition = {
-					...baseMotion,
-					layers: this.buildV2LayersFromCurrentElements(),
-				};
-				const checked = validateMotionJson(candidate, { context: "death" });
-				if (!checked.composition) {
-					errEl.textContent = checked.errors[0] || "No se pudo crear una composición Viper Motion válida con las capas actuales.";
-					errEl.style.display = "block";
-					return;
-				}
-				this.recordHistory();
-				this.screen.motion = baseMotion;
-				this.selectedMotionTrackIndex = null;
-				this.hasUnsavedChanges = true;
-				this.onSync();
-				this.scheduleHiddenMotionPreviewRebuild(true);
-				this.updateAll();
+			const result = this.activateViperMotion();
+			if (!result.ok) {
+				errEl.textContent = result.error || "No se pudo activar Viper Motion.";
+				errEl.style.display = "block";
 			}
 		};
 

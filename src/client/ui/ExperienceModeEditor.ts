@@ -27,6 +27,9 @@ import eclipseDispersion from "./studio/presets/eclipse-dispersion.json";
 import colapsoOrbital from "./studio/presets/colapso-orbital.json";
 import tunelCinetico from "./studio/presets/tunel-cinetico.json";
 import reconstruccion from "./studio/presets/reconstruccion.json";
+import edicionEspecial from "./studio/presets/edicion-especial.json";
+import marcadorArcade from "./studio/presets/marcador-arcade.json";
+import cartelSuizo from "./studio/presets/cartel-suizo.json";
 import { savePlatformMapForRoom } from "../platform/mapRuntime";
 import { listScreenPresets, type PlatformScreenPreset } from "../platform/api";
 import {
@@ -67,6 +70,9 @@ const MOTION_DEATH_TEMPLATES: Record<string, unknown> = {
 	"colapso-orbital": colapsoOrbital,
 	"tunel-cinetico": tunelCinetico,
 	"reconstruccion": reconstruccion,
+	"edicion-especial": edicionEspecial,
+	"marcador-arcade": marcadorArcade,
+	"cartel-suizo": cartelSuizo,
 };
 
 type PanelView = "screens" | "rules";
@@ -756,6 +762,28 @@ export class ExperienceModeEditor {
 		return { name: `Preset (${presetId.slice(0, 12)})`, badge: "Guardado", tone: "active" };
 	}
 
+	private extractLayerKeyframes(motion: MotionComposition, layerId: string) {
+		return (motion.timeline || [])
+			.filter((track) =>
+				track.target === layerId &&
+				!track.targets &&
+				!track.group &&
+				!track.segments &&
+				!track.shapes &&
+				track.properties &&
+				typeof track.properties === "object",
+			)
+			.flatMap((track) => {
+				const entries = Object.entries(track.properties).filter(([, pair]) => Array.isArray(pair) && pair.length >= 2);
+				if (!entries.length) return [];
+				const start = resolveTrackStart(track, motion.labels);
+				return [
+					{ time: start, ...Object.fromEntries(entries.map(([key, pair]) => [key, (pair as unknown[])[0]])) },
+					{ time: start + track.duration, ...Object.fromEntries(entries.map(([key, pair]) => [key, (pair as unknown[])[(pair as unknown[]).length - 1]])) },
+				];
+			});
+	}
+
 	public applyDeathTemplate(templateId: string, targetMode?: ExperienceModeProfile): boolean {
 		const modesData = this.ensureModesData();
 		// ensureModesData() replaces the stored list with fresh objects: edit the stored one, never a stale reference.
@@ -779,10 +807,7 @@ export class ExperienceModeEditor {
 				id: layer.id, name: layer.id, type: layer.type, x: layer.x ?? 50, y: layer.y ?? 50,
 				width: layer.width ?? 40, height: layer.height ?? 10, visible: true,
 				content: layer.content || "", action: layer.action, style: layer.style || {},
-				keyframes: motion.timeline.filter((track) => track.target === layer.id).flatMap((track) => [
-					{ time: resolveTrackStart(track, motion.labels), ...Object.fromEntries(Object.entries(track.properties).map(([key, pair]) => [key, pair[0]])) },
-					{ time: resolveTrackStart(track, motion.labels) + track.duration, ...Object.fromEntries(Object.entries(track.properties).map(([key, pair]) => [key, pair[1]])) },
-				]),
+				keyframes: this.extractLayerKeyframes(motion, layer.id),
 			})) as DeathScreenElement[];
 			const title = screen.elements.find((element) => element.type === "title");
 			if (title) screen.title = title.content;
@@ -790,6 +815,12 @@ export class ExperienceModeEditor {
 			if (background) {
 				screen.backgroundImage = "";
 				screen.background = normalizeDeathScreenBackground({ ...background.config, imageUrl: "" }, screen.backgroundColor);
+			} else {
+				screen.backgroundImage = "";
+				screen.background = normalizeDeathScreenBackground(
+					{ type: "color", color: "transparent", imageUrl: "", overlayOpacity: 0, backdropBlur: 0, animation: { enabled: false, type: "none" } },
+					"transparent",
+				);
 			}
 		} else {
 			screen.motion = undefined;
@@ -853,10 +884,7 @@ export class ExperienceModeEditor {
 				id: layer.id, name: layer.id, type: layer.type, x: layer.x ?? 50, y: layer.y ?? 50,
 				width: layer.width ?? 40, height: layer.height ?? 10, visible: true,
 				content: layer.content || "", action: layer.action, style: layer.style || {},
-				keyframes: motion.timeline.filter((track) => track.target === layer.id).flatMap((track) => [
-					{ time: resolveTrackStart(track, motion.labels), ...Object.fromEntries(Object.entries(track.properties).map(([key, pair]) => [key, pair[0]])) },
-					{ time: resolveTrackStart(track, motion.labels) + track.duration, ...Object.fromEntries(Object.entries(track.properties).map(([key, pair]) => [key, pair[1]])) },
-				]),
+				keyframes: this.extractLayerKeyframes(motion, layer.id),
 			})) as DeathScreenElement[];
 			const title = screen.elements.find((element) => element.type === "title");
 			if (title) screen.title = title.content || screen.title;
@@ -864,6 +892,12 @@ export class ExperienceModeEditor {
 			if (background) {
 				screen.backgroundImage = "";
 				screen.background = normalizeDeathScreenBackground({ ...background.config, imageUrl: "" }, screen.backgroundColor);
+			} else {
+				screen.backgroundImage = "";
+				screen.background = normalizeDeathScreenBackground(
+					{ type: "color", color: "transparent", imageUrl: "", overlayOpacity: 0, backdropBlur: 0, animation: { enabled: false, type: "none" } },
+					"transparent",
+				);
 			}
 		} else {
 			screen.accentColor = template.accent;

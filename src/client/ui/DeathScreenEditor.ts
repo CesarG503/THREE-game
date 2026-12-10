@@ -5787,13 +5787,16 @@ export class DeathScreenEditor {
 				if (composition?.layers.length) {
 					this.screen.elements = composition.layers.map((layer) => ({ id: layer.id, name: layer.id, type: layer.type as DeathScreenElementType, x: layer.x ?? 50, y: layer.y ?? 50, width: layer.width ?? 40, height: layer.height ?? 10, visible: true, content: layer.content || "", action: layer.action as DeathActionButtonType | undefined, style: (layer.style || {}) as DeathScreenElement["style"] }));
 					for (const track of composition.timeline) {
+						if (!track.target || track.targets || track.group || track.segments || track.shapes || !track.properties || typeof track.properties !== "object") continue;
+						const entries = Object.entries(track.properties).filter(([, value]) => Array.isArray(value) && value.length >= 2);
+						if (!entries.length) continue;
 						const element = this.screen.elements.find((item) => item.id === track.target);
 						if (element) {
 							const frames = element.keyframes || (element.keyframes = []);
-							for (const [time, position] of [[resolveTrackStart(track, composition.labels), 0], [resolveTrackStart(track, composition.labels) + track.duration, 1]] as const) {
+							for (const [time, isEnd] of [[resolveTrackStart(track, composition.labels), false], [resolveTrackStart(track, composition.labels) + track.duration, true]] as const) {
 								let frame = frames.find((item) => item.time === time);
 								if (!frame) { frame = { time }; frames.push(frame); }
-								Object.assign(frame, Object.fromEntries(Object.entries(track.properties).map(([key, value]) => [key, value[position]])));
+								Object.assign(frame, Object.fromEntries(entries.map(([key, value]) => [key, (value as unknown[])[isEnd ? (value as unknown[]).length - 1 : 0]])));
 							}
 							frames.sort((a, b) => a.time - b.time);
 						}

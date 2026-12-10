@@ -1,0 +1,310 @@
+{
+	"schemaVersion": 2,
+	"name": "Marcador arcade",
+	"description": "Fondo amarillo saturado, titular display en cascada con rebote, contador gigante, ola ambiental y salida fragmentada.",
+	"compatibleTypes": ["death"],
+	"durationMs": 5000,
+	"speed": 1,
+	"intensity": 1,
+	"params": {
+		"accent": {
+			"type": "color",
+			"label": "Magenta arcade",
+			"value": "#ff006e"
+		}
+	},
+	"layers": [
+		{
+			"id": "fondo-arcade",
+			"type": "panel",
+			"x": 50,
+			"y": 50,
+			"width": 100,
+			"height": 100,
+			"style": {
+				"backgroundColor": "#ffd60a"
+			}
+		},
+		{
+			"id": "banda-superior",
+			"type": "panel",
+			"x": 50,
+			"y": 7,
+			"width": 100,
+			"height": 14,
+			"style": {
+				"backgroundColor": "#0c0a09"
+			}
+		},
+		{
+			"id": "etiqueta-nivel",
+			"type": "text",
+			"content": "MODO {game_mode}  ·  VIDAS: {remaining_lives}",
+			"editable": { "label": "Cabecera" },
+			"x": 26,
+			"y": 7,
+			"width": 44,
+			"height": 7,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 20,
+				"fontWeight": 700,
+				"color": "#ffd60a",
+				"textAlign": "left",
+				"letterSpacing": 3
+			}
+		},
+		{
+			"id": "etiqueta-rival",
+			"type": "text",
+			"content": "RIVAL: {killer_name}",
+			"editable": { "label": "Rival" },
+			"x": 74,
+			"y": 7,
+			"width": 44,
+			"height": 7,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 20,
+				"fontWeight": 700,
+				"color": "var(--vm-accent)",
+				"textAlign": "right",
+				"letterSpacing": 3
+			}
+		},
+		{
+			"id": "titular-arcade",
+			"type": "title",
+			"content": "FIN DE RONDA",
+			"editable": { "label": "Titular" },
+			"split": { "by": "chars" },
+			"x": 50,
+			"y": 34,
+			"width": 92,
+			"height": 24,
+			"style": {
+				"fontFamily": "display",
+				"fontSize": 132,
+				"fontWeight": 900,
+				"color": "#0c0a09",
+				"textAlign": "center",
+				"letterSpacing": 6,
+				"lineHeight": 0.95,
+				"textShadow": "6px 6px 0px var(--vm-accent)"
+			}
+		},
+		{
+			"id": "tarjeta-contador",
+			"type": "panel",
+			"x": 50,
+			"y": 60,
+			"width": 34,
+			"height": 18,
+			"style": {
+				"backgroundColor": "#0c0a09",
+				"borderRadius": 10,
+				"boxShadow": "10px 10px 0px var(--vm-accent)"
+			}
+		},
+		{
+			"id": "contador-grande",
+			"type": "respawn_countdown",
+			"content": "{countdown}s",
+			"x": 50,
+			"y": 60,
+			"width": 32,
+			"height": 9,
+			"style": {
+				"fontFamily": "display",
+				"fontSize": 82,
+				"fontWeight": 900,
+				"color": "#ffd60a",
+				"textAlign": "center",
+				"letterSpacing": 4
+			}
+		},
+		{
+			"id": "causa-arcade",
+			"type": "subtitle",
+			"content": "CAUSA: {cause}",
+			"editable": { "label": "Causa" },
+			"x": 50,
+			"y": 74,
+			"width": 70,
+			"height": 5,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 20,
+				"fontWeight": 700,
+				"color": "#0c0a09",
+				"textAlign": "center",
+				"letterSpacing": 2
+			}
+		},
+		{
+			"id": "boton-continuar",
+			"type": "action_button",
+			"content": "CONTINUAR",
+			"action": "respawn",
+			"x": 50,
+			"y": 86,
+			"width": 28,
+			"height": 9,
+			"style": {
+				"fontFamily": "display",
+				"fontSize": 28,
+				"fontWeight": 900,
+				"color": "#ffffff",
+				"backgroundColor": "var(--vm-accent)",
+				"borderRadius": 8,
+				"letterSpacing": 4,
+				"textAlign": "center",
+				"boxShadow": "6px 6px 0px #0c0a09"
+			}
+		}
+	],
+	"timeline": [
+		{
+			"name": "Banda superior",
+			"target": "banda-superior",
+			"phase": "enter",
+			"at": 0,
+			"duration": 400,
+			"properties": {
+				"translateY": [-100, 0],
+				"opacity": [0, 1]
+			},
+			"ease": "outExpo"
+		},
+		{
+			"name": "Etiqueta nivel",
+			"target": "etiqueta-nivel",
+			"phase": "enter",
+			"at": 120,
+			"duration": 360,
+			"properties": {
+				"opacity": [0, 1],
+				"translateX": [-24, 0]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Etiqueta rival",
+			"target": "etiqueta-rival",
+			"phase": "enter",
+			"at": 160,
+			"duration": 360,
+			"properties": {
+				"opacity": [0, 1],
+				"translateX": [24, 0]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Cascada titular",
+			"effect": "cascada",
+			"target": "titular-arcade",
+			"segments": "chars",
+			"phase": "enter",
+			"at": 120,
+			"duration": 750,
+			"options": { "height": 150, "each": 45 },
+			"editable": true
+		},
+		{
+			"name": "Tarjeta contador",
+			"target": "tarjeta-contador",
+			"phase": "enter",
+			"at": 480,
+			"duration": 520,
+			"properties": {
+				"scale": [0.4, 1],
+				"opacity": [0, 1]
+			},
+			"ease": { "name": "spring", "bounce": 0.45, "duration": 520 }
+		},
+		{
+			"name": "Contador grande",
+			"target": "contador-grande",
+			"phase": "enter",
+			"at": 540,
+			"duration": 420,
+			"properties": {
+				"scale": [0.6, 1],
+				"opacity": [0, 1]
+			},
+			"ease": "outBack"
+		},
+		{
+			"name": "Causa arcade",
+			"target": "causa-arcade",
+			"phase": "enter",
+			"at": 680,
+			"duration": 380,
+			"properties": {
+				"opacity": [0, 1],
+				"translateY": [16, 0]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Botón continuar",
+			"target": "boton-continuar",
+			"phase": "enter",
+			"at": 780,
+			"duration": 460,
+			"properties": {
+				"opacity": [0, 1],
+				"translateY": [22, 0],
+				"scale": [0.9, 1]
+			},
+			"ease": "outBack"
+		},
+		{
+			"name": "Ola en las letras",
+			"effect": "ola",
+			"target": "titular-arcade",
+			"segments": "chars",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 1600,
+			"options": { "amplitude": 14, "each": 70 },
+			"editable": true
+		},
+		{
+			"name": "Fragmentar titular",
+			"effect": "fragmentar",
+			"target": "titular-arcade",
+			"segments": "chars",
+			"phase": "exit",
+			"at": 0,
+			"duration": 650,
+			"options": { "scatter": 360, "spin": 260, "each": 16, "seed": 5 },
+			"editable": true
+		},
+		{
+			"name": "Salida tarjeta",
+			"target": "tarjeta-contador",
+			"phase": "exit",
+			"at": 80,
+			"duration": 420,
+			"properties": {
+				"scale": [1, 0.7],
+				"opacity": [1, 0]
+			},
+			"ease": "inBack"
+		},
+		{
+			"name": "Salida fondo",
+			"target": "fondo-arcade",
+			"phase": "exit",
+			"at": 180,
+			"duration": 420,
+			"properties": {
+				"opacity": [1, 0]
+			},
+			"ease": "inCubic"
+		}
+	],
+	"css": "[data-element-id=\"fondo-arcade\"] { background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, transparent 45%, rgba(255, 0, 110, 0.12) 100%); }\n[data-element-id=\"boton-continuar\"] { border: 3px solid #0c0a09; }"
+}

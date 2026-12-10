@@ -15,7 +15,7 @@ import {
 } from "../types/experienceMode.types";
 import { DeathAnimationService, loadAnime } from "../managers/DeathAnimationService";
 import { createDeathCubeScene, type DeathCubeScene } from "./studio/DeathCubeBackground";
-import { MOTION_FONTS, getMotionPhaseDuration, reducedMotionCss, splitMotionLayers, splitMotionTimeline, validateMotionCss, validateMotionJson, type MotionComposition, type MotionSegmentIndex } from "./studio/ViperMotion";
+import { MOTION_FONTS, expandMotionTimeline, getMotionPhaseDuration, reducedMotionCss, splitMotionLayers, splitMotionTimeline, validateMotionCss, validateMotionJson, type MotionComposition, type MotionSegmentIndex } from "./studio/ViperMotion";
 import { applyMotionFinalStates, applyMotionInitialStates, playMotionTracks, playMotionExitSnapshot, cancelMotionExitSnapshots } from "./studio/MotionTimeline";
 import { applyDeathAmbient, applyDeathOverlay } from "./deathScreen/DeathAmbientFx";
 import { createDefaultCubeEnvironment, type DeathCubeRenderHost } from "./deathScreen/DeathCubeEnvironment";
@@ -750,6 +750,7 @@ ${reducedMotionCss()}` : checked.css;
 			: (isGameOver ? "game_over" : (isLastLife ? "last_life" : "respawn"));
 
 		const elements = config.elements || [];
+		const anchorAsTranslate = Boolean(config.motion);
 		elements.forEach((elem) => {
 			if (elem.visible === false) return;
 
@@ -820,15 +821,19 @@ ${reducedMotionCss()}` : checked.css;
 			el.style.zIndex = String(elem.zIndex ?? 1);
 
 			const anchorTransform = anchorTranslate(elem.anchor);
+			// Motion compositions animate transforms with Anime.js, which cannot keep a two-value translate() in the
+			// transform it rewrites: the anchor goes to the separate `translate` property, which composes with it.
+			if (anchorAsTranslate) el.style.translate = anchorTransform.replace(/^translate\((.+), (.+)\)$/, "$1 $2");
 
 			const s = elem.style || {};
-			let transformStr = anchorTransform;
+			let transformStr = anchorAsTranslate ? "" : anchorTransform;
 			if (typeof s.rotation === "number" && s.rotation !== 0) {
 				transformStr += ` rotate(${s.rotation}deg)`;
 			}
 			if ((s.scaleX !== undefined && s.scaleX !== 1) || (s.scaleY !== undefined && s.scaleY !== 1)) {
 				transformStr += ` scale(${s.scaleX ?? 1}, ${s.scaleY ?? 1})`;
 			}
+			transformStr = transformStr.trim();
 			el.style.transform = transformStr;
 
 			// Styling
@@ -937,7 +942,7 @@ ${reducedMotionCss()}` : checked.css;
 				btn.style.transition = "transform 0.15s ease, filter 0.15s ease";
 
 				btn.onmouseenter = () => {
-					btn.style.transform = `${transformStr} scale(1.03)`;
+					btn.style.transform = `${transformStr} scale(1.03)`.trim();
 					btn.style.filter = "brightness(1.15)";
 				};
 				btn.onmouseleave = () => {
@@ -1369,8 +1374,8 @@ ${reducedMotionCss()}` : checked.css;
 		for (const b of this.currentButtons) {
 			if (b.action === "respawn") {
 				b.button.disabled = !canRespawn;
-				const animatedOpacity = !reducedMotion && motion?.timeline?.some((track) =>
-					track.target === b.button.dataset.elementId && track.properties.opacity !== undefined
+				const animatedOpacity = !reducedMotion && Boolean(motion?.timeline?.length) && expandMotionTimeline(motion!.timeline).some((track) =>
+					track.target === b.button.dataset.elementId && track.properties?.opacity !== undefined
 				);
 				if (!animatedOpacity) b.button.style.opacity = canRespawn ? "1" : "0.5";
 				b.button.style.cursor = canRespawn ? "pointer" : "not-allowed";

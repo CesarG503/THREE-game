@@ -14,8 +14,10 @@ import {
 } from "../studio/MotionCompositionRenderer";
 import {
 	MOTION_CONTEXT_VARIABLES,
+	MOTION_FONTS,
 	MOTION_LAYER_TYPES,
 	MOTION_LIMITS,
+	closestMotionFont,
 	validateMotionJson,
 	type MotionComposition,
 	type MotionLayer,
@@ -45,6 +47,9 @@ export const DEATH_TEMPLATE_CATALOG: readonly DeathTemplateMeta[] = [
 	{ id: "colapso-orbital", name: "Eclipse · Colapso orbital", accent: "#f5d3a7", description: "Forma, gira, colapsa y estalla" },
 	{ id: "tunel-cinetico", name: "Eclipse · Túnel cinético", accent: "#8be7fb", description: "Viaje repetido por la profundidad" },
 	{ id: "reconstruccion", name: "Eclipse · Reconstrucción", accent: "#a7efe2", description: "Fragmentos que se unen y desintegran" },
+	{ id: "edicion-especial", name: "Edición especial", accent: "#c81e1e", description: "Portada de periódico sobre papel crema" },
+	{ id: "marcador-arcade", name: "Marcador arcade", accent: "#ff006e", description: "Amarillo eléctrico, cascada y ola tipográfica" },
+	{ id: "cartel-suizo", name: "Cartel suizo", accent: "#d90429", description: "Bloque rojo, rejilla modular y líneas con máscara" },
 ] as const;
 
 export type ScreenCardSlotId = "death" | keyof MapScreensConfig;
@@ -88,6 +93,14 @@ const SUPPORTED_V1_STYLE_KEYS = new Set([
 	"borderRadius", "opacity", "padding", "boxShadow", "textShadow", "rotation",
 	"scaleX", "scaleY", "gradient", "filter", "clipPath",
 ]);
+const SUPPORTED_V2_STYLE_KEYS = new Set([
+	...SUPPORTED_V1_STYLE_KEYS,
+	"fontStyle", "perspective", "mixBlendMode", "zIndex",
+]);
+const PRESERVED_V2_LAYER_KEYS: ReadonlyArray<keyof MotionLayer> = [
+	"editable", "group", "split", "assetId", "alt", "fit",
+	"viewBox", "shapes", "gradients", "patterns",
+];
 const VALID_V1_LAYER_TYPES = new Set<string>(MOTION_LAYER_TYPES.filter((t) => t !== "vector"));
 const VALID_MOTION_ACTIONS = new Set<string>(["respawn", "spectate", "restart", "lobby"]);
 const SAFE_LAYER_ID = /^[a-z][a-z0-9_-]{0,63}$/;
@@ -120,27 +133,39 @@ function sanitizeDeathContent(content: unknown): string {
 	return cleaned;
 }
 
-function sanitizeLayerStyle(rawStyle: unknown): Record<string, string | number> {
+function sanitizeLayerStyle(rawStyle: unknown, v2 = false): Record<string, string | number> {
 	if (!rawStyle || typeof rawStyle !== "object") return {};
+	const allowed = v2 ? SUPPORTED_V2_STYLE_KEYS : SUPPORTED_V1_STYLE_KEYS;
 	const out: Record<string, string | number> = {};
 	for (const [key, value] of Object.entries(rawStyle as Record<string, unknown>)) {
-		if (!SUPPORTED_V1_STYLE_KEYS.has(key)) continue;
+		if (!allowed.has(key)) continue;
 		if (typeof value === "number" && Number.isFinite(value)) {
 			out[key] = Math.max(-4000, Math.min(4000, value));
 		} else if (typeof value === "string" && value.length <= 200 && !FORBIDDEN_STYLE_VALUE.test(value)) {
-			out[key] = value;
+			if (key === "fontFamily" && v2 && !Object.prototype.hasOwnProperty.call(MOTION_FONTS, value) && !/^var\(--vm-[a-z][a-z0-9_-]*\)$/.test(value)) {
+				out[key] = closestMotionFont(value);
+			} else {
+				out[key] = value;
+			}
 		}
 	}
 	return out;
 }
 
-function mapElementsToMotionLayers(elements: readonly DeathScreenElement[], preserveSafeIds: boolean): MotionLayer[] {
+function mapElementsToMotionLayers(
+	elements: readonly DeathScreenElement[],
+	preserveSafeIds: boolean,
+	prevLayers?: readonly MotionLayer[],
+	v2 = false,
+): MotionLayer[] {
 	const used = new Set<string>();
+	const prevById = new Map<string, MotionLayer>();
+	for (const prev of prevLayers || []) prevById.set(prev.id, prev);
 	const layers: MotionLayer[] = [];
 	for (let i = 0; i < elements.length && layers.length < MOTION_LIMITS.layers; i++) {
 		const el = elements[i]!;
 		if (el.visible === false) continue;
-		if (!VALID_V1_LAYER_TYPES.has(el.type)) continue;
+		if (!VALID_V1_LAYER_TYPES.has(el.type) && !(v2 && String(el.type) === "vector")) continue;
 		const id = preserveSafeIds && typeof el.id === "string" && SAFE_LAYER_ID.test(el.id) && !used.has(el.id)
 			? (used.add(el.id), el.id)
 			: sanitizeLayerId(el.id, i, used);
@@ -152,10 +177,20 @@ function mapElementsToMotionLayers(elements: readonly DeathScreenElement[], pres
 			y: clampPercent(el.y, 50),
 			width: clampPercent(el.width, 40),
 			height: clampPercent(el.height, 10),
-			style: sanitizeLayerStyle(el.style),
+			style: sanitizeLayerStyle(el.style, v2),
 		};
 		if (el.action && VALID_MOTION_ACTIONS.has(el.action)) {
 			layer.action = el.action;
+		}
+		if (v2) {
+			const prev = prevById.get(id);
+			if (prev) {
+				for (const key of PRESERVED_V2_LAYER_KEYS) {
+					if (prev[key] !== undefined) {
+						(layer as unknown as Record<string, unknown>)[key] = structuredClone(prev[key]);
+					}
+				}
+			}
 		}
 		layers.push(layer);
 	}
@@ -174,7 +209,7 @@ export function buildDeathThumbnailComposition(screen: DeathScreenConfig): Motio
 		if (rawMotion && typeof rawMotion === "object") {
 			const clone = structuredClone(rawMotion);
 			if (Array.isArray(screen.elements) && screen.elements.length > 0 && Array.isArray(clone.layers)) {
-				clone.layers = mapElementsToMotionLayers(screen.elements, true);
+				clone.layers = mapElementsToMotionLayers(screen.elements, true, clone.layers, clone.schemaVersion === 2);
 			}
 			const syncedCheck = validateMotionJson(clone, { context: "death" });
 			if (syncedCheck.composition) return syncedCheck.composition;
@@ -210,7 +245,7 @@ export function buildDeathThumbnailComposition(screen: DeathScreenConfig): Motio
 	}
 }
 
-/** Builds a validated poster/preview composition for any of the 15 built-in death templates. */
+/** Builds a validated poster/preview composition for any of the 18 built-in death templates. */
 export function buildDeathTemplateComposition(
 	template: DeathTemplateMeta,
 	motionTemplates: Record<string, unknown>,
@@ -621,7 +656,7 @@ export interface DeathTemplateGalleryHandle {
 	close(): void;
 }
 
-/** Accessible modal gallery displaying the 15 death templates with 16:9 poster thumbnails. */
+/** Accessible modal gallery displaying the 18 death templates with 16:9 poster thumbnails. */
 export function openDeathTemplateGallery(options: DeathTemplateGalleryOptions): DeathTemplateGalleryHandle {
 	const registry = new ScreenThumbnailRegistry();
 	const returnFocus = options.returnFocusTo ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);

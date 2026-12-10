@@ -19,13 +19,19 @@ import {
 	MOTION_CONTEXT_VARIABLES,
 	MOTION_FONTS,
 	MOTION_LIMITS,
+	VOLATILE_VARIABLES,
 	closestMotionFont,
+	expandMotionTimeline,
+	resolveTrackStart,
+	staggerUpperBound,
 	upgradeMotionComposition,
 	validateMotionJson,
 	type MotionBackgroundScene,
 	type MotionBackgroundTrack,
 	type MotionComposition,
 	type MotionLayer,
+	type MotionTrack,
+	type MotionTrackPhase,
 } from "../studio/ViperMotion";
 import { buildDeathThumbnailComposition } from "./ScreenCards";
 
@@ -50,6 +56,34 @@ export interface MotionQuickEditorHandle {
 }
 
 type BackgroundPresetChoice = "" | "bg_3d_vignette" | "bg_proc_competitivo" | "bg_voxel_cubes";
+type TitleEnterChoice = "template" | "rise" | "revelar" | "descifrar" | "reconstruir" | "cascada" | "barrido";
+type TitleAmbientChoice = "quieto" | "ola" | "pulso" | "flotar";
+type TitleExitChoice = "template" | "fragmentar" | "barrido";
+
+const TITLE_ANIM_NAME_PREFIX = "Animación del título";
+
+const TITLE_ENTER_OPTIONS: ReadonlyArray<{ value: TitleEnterChoice; label: string }> = [
+	{ value: "template", label: "La de la plantilla" },
+	{ value: "rise", label: "Letras que suben" },
+	{ value: "revelar", label: "Palabras que aparecen" },
+	{ value: "descifrar", label: "Descifrar" },
+	{ value: "reconstruir", label: "Reconstruir" },
+	{ value: "cascada", label: "Cascada" },
+	{ value: "barrido", label: "Barrido" },
+];
+
+const TITLE_AMBIENT_OPTIONS: ReadonlyArray<{ value: TitleAmbientChoice; label: string }> = [
+	{ value: "quieto", label: "Quieto" },
+	{ value: "ola", label: "Ola" },
+	{ value: "pulso", label: "Pulso" },
+	{ value: "flotar", label: "Flotar" },
+];
+
+const TITLE_EXIT_OPTIONS: ReadonlyArray<{ value: TitleExitChoice; label: string }> = [
+	{ value: "template", label: "La de la plantilla" },
+	{ value: "fragmentar", label: "Se rompe en pedazos" },
+	{ value: "barrido", label: "Barrido" },
+];
 
 const TEXT_EDITABLE_TYPES = new Set(["title", "subtitle", "text", "badge", "action_button"]);
 const FONT_APPLY_ALL_TYPES = new Set(["title", "subtitle", "text", "badge", "action_button", "respawn_countdown"]);
@@ -425,6 +459,220 @@ function resolveCurrentPhase(controller: MotionPreviewController, time: number):
 	return "exit";
 }
 
+function findVolatileVariables(content: string | undefined): string[] {
+	if (!content) return [];
+	const found: string[] = [];
+	for (const match of content.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) {
+		const token = match[1]!;
+		if (VOLATILE_VARIABLES.has(token) && !found.includes(token)) {
+			found.push(token);
+		}
+	}
+	return found;
+}
+
+function getTrackPhase(track: MotionTrack): MotionTrackPhase {
+	return track.phase === "ambient" || track.phase === "exit" ? track.phase : "enter";
+}
+
+function isSoleTargetTrack(track: MotionTrack, layerId: string): boolean {
+	return track.target === layerId && !track.targets && !track.group;
+}
+
+function isTitleAnimTrack(track: MotionTrack): boolean {
+	return typeof track.name === "string" && track.name.startsWith(TITLE_ANIM_NAME_PREFIX);
+}
+
+function estimateSegmentCount(content: string | undefined, kind: "chars" | "words" | "lines"): number {
+	const text = content ?? "";
+	if (kind === "chars") {
+		const filled = text.replace(/\{[A-Za-z_][A-Za-z0-9_]*\}/g, "x".repeat(MOTION_LIMITS.variableLength));
+		return Array.from(filled.replace(/\s+/g, "")).length;
+	}
+	if (kind === "words") {
+		const vars = text.match(/\{[A-Za-z_][A-Za-z0-9_]*\}/g)?.length ?? 0;
+		return Math.max(1, text.trim().split(/\s+/).filter(Boolean).length + vars * 2);
+	}
+	return 12;
+}
+
+function buildTitleEnterTrack(choice: Exclude<TitleEnterChoice, "template">, titleId: string, at: number): MotionTrack {
+	if (choice === "rise") {
+		return {
+			name: `${TITLE_ANIM_NAME_PREFIX} · Entrada`,
+			target: titleId,
+			segments: "chars",
+			phase: "enter",
+			at,
+			duration: 700,
+			properties: {
+				translateY: ["110%", "0%"],
+				opacity: [0, 1],
+			},
+			ease: "outExpo",
+			stagger: { each: 35, from: "first" },
+		};
+	}
+	const specs: Record<
+		Exclude<TitleEnterChoice, "template" | "rise">,
+		{ effect: string; segments: "chars" | "words"; options: Record<string, unknown> }
+	> = {
+		revelar: { effect: "revelar", segments: "words", options: { direction: "up", distance: 40, each: 60, from: "first" } },
+		descifrar: { effect: "descifrar", segments: "chars", options: { each: 25 } },
+		reconstruir: { effect: "reconstruir", segments: "chars", options: { scatter: 220, spin: 180, each: 18, seed: 7 } },
+		cascada: { effect: "cascada", segments: "chars", options: { height: 120, each: 40 } },
+		barrido: { effect: "barrido", segments: "words", options: { direction: "right", each: 55 } },
+	};
+	const spec = specs[choice];
+	return {
+		name: `${TITLE_ANIM_NAME_PREFIX} · Entrada`,
+		effect: spec.effect,
+		target: titleId,
+		segments: spec.segments,
+		phase: "enter",
+		at,
+		duration: 700,
+		options: spec.options,
+		editable: true,
+	} as unknown as MotionTrack;
+}
+
+function buildTitleAmbientTrack(choice: Exclude<TitleAmbientChoice, "quieto">, titleId: string): MotionTrack {
+	if (choice === "ola") {
+		return {
+			name: `${TITLE_ANIM_NAME_PREFIX} · Ambiente`,
+			effect: "ola",
+			target: titleId,
+			segments: "words",
+			phase: "ambient",
+			at: 0,
+			duration: 1800,
+			options: { amplitude: 10, each: 80 },
+			editable: true,
+		} as unknown as MotionTrack;
+	}
+	if (choice === "pulso") {
+		return {
+			name: `${TITLE_ANIM_NAME_PREFIX} · Ambiente`,
+			effect: "pulso",
+			target: titleId,
+			phase: "ambient",
+			at: 0,
+			duration: 1800,
+			options: { amount: 0.06 },
+			editable: true,
+		} as unknown as MotionTrack;
+	}
+	return {
+		name: `${TITLE_ANIM_NAME_PREFIX} · Ambiente`,
+		effect: "flotar",
+		target: titleId,
+		phase: "ambient",
+		at: 0,
+		duration: 1800,
+		options: { amplitude: 8, tilt: 2 },
+		editable: true,
+	} as unknown as MotionTrack;
+}
+
+function buildTitleExitTrack(choice: Exclude<TitleExitChoice, "template">, titleId: string, at: number): MotionTrack {
+	if (choice === "fragmentar") {
+		return {
+			name: `${TITLE_ANIM_NAME_PREFIX} · Salida`,
+			effect: "fragmentar",
+			target: titleId,
+			segments: "chars",
+			phase: "exit",
+			at,
+			duration: 600,
+			options: { scatter: 320, spin: 240, each: 12, seed: 3 },
+			editable: true,
+		} as unknown as MotionTrack;
+	}
+	return {
+		name: `${TITLE_ANIM_NAME_PREFIX} · Salida`,
+		effect: "barrido",
+		target: titleId,
+		segments: "words",
+		phase: "exit",
+		at,
+		duration: 600,
+		options: { direction: "right", each: 45 },
+		editable: true,
+	} as unknown as MotionTrack;
+}
+
+function ensureMotionDurationCoversTimeline(
+	motion: MotionComposition,
+	liveTitleId: string | null,
+	liveTitleContent: string | undefined,
+	minDuration: number,
+): void {
+	let maxTrackEnd = minDuration;
+	const expandedAll = expandMotionTimeline(motion.timeline || []);
+	for (const track of expandedAll) {
+		const start = resolveTrackStart(track, motion.labels);
+		let count = 1;
+		if (track.segments) {
+			const targetContent = liveTitleId && track.target === liveTitleId
+				? liveTitleContent
+				: motion.layers.find((layer) => layer.id === track.target)?.content;
+			count = estimateSegmentCount(targetContent, track.segments);
+		}
+		const maxDelay = staggerUpperBound(track.stagger, count);
+		const cycles = getTrackPhase(track) === "ambient" ? 1 : (track.loop ?? 0) + 1;
+		const end = start + maxDelay + track.duration * cycles;
+		if (Number.isFinite(end) && end > maxTrackEnd) maxTrackEnd = end;
+	}
+	motion.durationMs = Math.min(MOTION_LIMITS.durationMs, Math.ceil(maxTrackEnd));
+	if (typeof motion.speed === "number" && motion.durationMs / motion.speed > MOTION_LIMITS.durationMs) {
+		motion.speed = Math.min(2, Math.ceil((motion.durationMs / MOTION_LIMITS.durationMs) * 20) / 20);
+	}
+}
+
+function detectTitleAnimChoices(motion: MotionComposition | undefined): {
+	enter: TitleEnterChoice;
+	ambient: TitleAmbientChoice;
+	exit: TitleExitChoice;
+} {
+	const result: { enter: TitleEnterChoice; ambient: TitleAmbientChoice; exit: TitleExitChoice } = {
+		enter: "template",
+		ambient: "quieto",
+		exit: "template",
+	};
+	if (!motion) return result;
+	const titleLayer = (motion.layers || []).find((layer) => layer.type === "title");
+	if (!titleLayer) return result;
+	const titleTracks = (motion.timeline || []).filter((track) => isSoleTargetTrack(track, titleLayer.id));
+
+	const enterTrack = titleTracks.find((track) => getTrackPhase(track) === "enter" && isTitleAnimTrack(track));
+	if (enterTrack) {
+		if (
+			enterTrack.effect === "revelar" ||
+			enterTrack.effect === "descifrar" ||
+			enterTrack.effect === "reconstruir" ||
+			enterTrack.effect === "cascada" ||
+			enterTrack.effect === "barrido"
+		) {
+			result.enter = enterTrack.effect;
+		} else if (enterTrack.segments === "chars" && enterTrack.properties?.translateY) {
+			result.enter = "rise";
+		}
+	}
+
+	const ambientTrack = titleTracks.find((track) => getTrackPhase(track) === "ambient");
+	if (ambientTrack && (ambientTrack.effect === "ola" || ambientTrack.effect === "pulso" || ambientTrack.effect === "flotar")) {
+		result.ambient = ambientTrack.effect;
+	}
+
+	const exitTrack = titleTracks.find((track) => getTrackPhase(track) === "exit" && isTitleAnimTrack(track));
+	if (exitTrack && (exitTrack.effect === "fragmentar" || exitTrack.effect === "barrido")) {
+		result.exit = exitTrack.effect;
+	}
+
+	return result;
+}
+
 interface TextFieldBinding {
 	element: DeathScreenElement;
 	input: HTMLInputElement;
@@ -449,12 +697,26 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	let showAllVariables = false;
 
 	const initialMotion = draft.motion as MotionComposition | undefined;
+	const captureMotionOriginals = (motion: MotionComposition | undefined) => {
+		const base = motion ? (upgradeMotionComposition(motion, { context: "death" }).composition ?? motion) : undefined;
+		return {
+			timeline: structuredClone(base?.timeline ?? []),
+			layers: structuredClone(base?.layers ?? []),
+			durationMs: typeof base?.durationMs === "number" ? base.durationMs : 2500,
+		};
+	};
 	let stashedCubeScene: MotionBackgroundScene | undefined = initialMotion?.backgroundScene
 		? structuredClone(initialMotion.backgroundScene)
 		: undefined;
 	let stashedCubeTimeline: MotionBackgroundTrack[] | undefined = initialMotion?.backgroundTimeline
 		? structuredClone(initialMotion.backgroundTimeline)
 		: undefined;
+	let initialOriginals = captureMotionOriginals(initialMotion);
+	let originalTimelineSnapshot: MotionTrack[] = initialOriginals.timeline;
+	let originalLayersSnapshot: MotionLayer[] = initialOriginals.layers;
+	let originalDurationSnapshot: number = initialOriginals.durationMs;
+	let titleAnimChoices = detectTitleAnimChoices(initialMotion);
+	let refreshTitleAnimAvailability: (() => void) | null = null;
 
 	const reducedMotion = prefersReducedMotion();
 
@@ -1166,6 +1428,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 		textBindings = [];
 		focusedTextInput = null;
 		firstFocusableControl = null;
+		refreshTitleAnimAvailability = null;
 
 		const motion = draft.motion as MotionComposition | undefined;
 		const motionLayersById = new Map<string, MotionLayer>();
@@ -1213,8 +1476,14 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 				};
 				input.oninput = () => {
 					el.content = input.value;
-					if (el.type === "title") draft.title = input.value;
-					else if (el.type === "subtitle") draft.subtitle = input.value;
+					if (el.type === "title") {
+						draft.title = input.value;
+						refreshTitleAnimAvailability?.();
+						const m = draft.motion as MotionComposition | undefined;
+						if (m?.schemaVersion === 2 && m.layers?.some((l) => l.id === el.id && l.split)) {
+							ensureMotionDurationCoversTimeline(m, el.id, input.value, originalDurationSnapshot);
+						}
+					} else if (el.type === "subtitle") draft.subtitle = input.value;
 					else if (el.type === "action_button") syncButtonsWithElements(draft);
 					markDirty();
 				};
@@ -1492,7 +1761,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 			if (!upgradeCheck.motion) {
 				const reason = document.createElement("p");
 				reason.className = "viper-mqe-motion-unavailable";
-				reason.textContent = `Intensidad y velocidad no disponibles: ${upgradeCheck.error}`;
+				reason.textContent = `Intensidad, velocidad y animación del título no disponibles: ${upgradeCheck.error}`;
 				reason.style.cssText = `margin:0;font-size:11.5px;line-height:1.4;color:${StudioTokens.colors.textSecondary};`;
 				bodyEl.appendChild(reason);
 			} else {
@@ -1567,6 +1836,218 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 				spdWrap.append(spdHeader, spdSlider);
 
 				bodyEl.append(intWrap, spdWrap);
+
+				// Sub-section: Animación del título
+				const titleAnimBox = document.createElement("div");
+				titleAnimBox.className = "viper-mqe-title-anim";
+				titleAnimBox.style.cssText = `
+					display:flex;flex-direction:column;gap:8px;margin-top:4px;padding-top:10px;
+					border-top:1px solid ${StudioTokens.colors.borderSubtle};
+				`;
+
+				const titleAnimHeading = document.createElement("div");
+				titleAnimHeading.textContent = "Animación del título";
+				titleAnimHeading.style.cssText = `font-size:11.5px;font-weight:700;color:${StudioTokens.colors.textPrimary};`;
+				titleAnimBox.appendChild(titleAnimHeading);
+
+				const makeAnimSelect = <T extends string>(
+					labelText: string,
+					controlName: string,
+					ariaLabel: string,
+					opts: ReadonlyArray<{ value: T; label: string }>,
+					selected: T,
+				): { wrap: HTMLLabelElement; select: HTMLSelectElement } => {
+					const wrap = document.createElement("label");
+					wrap.style.cssText = "display:flex;flex-direction:column;gap:4px;";
+					const lbl = document.createElement("span");
+					lbl.textContent = labelText;
+					lbl.style.cssText = `font-size:11px;font-weight:600;color:${StudioTokens.colors.textSecondary};`;
+					const sel = document.createElement("select");
+					sel.dataset.control = controlName;
+					sel.setAttribute("aria-label", ariaLabel);
+					sel.style.cssText = `
+						width:100%;padding:6px 8px;border-radius:6px;
+						border:1px solid ${StudioTokens.colors.borderNormal};
+						background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};
+						font-size:12px;cursor:pointer;
+					`;
+					for (const optDef of opts) {
+						const opt = document.createElement("option");
+						opt.value = optDef.value;
+						opt.textContent = optDef.label;
+						if (optDef.value === selected) opt.selected = true;
+						sel.appendChild(opt);
+					}
+					wrap.append(lbl, sel);
+					return { wrap, select: sel };
+				};
+
+				const enterField = makeAnimSelect("Entrada", "title-anim-enter", "Entrada del título", TITLE_ENTER_OPTIONS, titleAnimChoices.enter);
+				const ambientField = makeAnimSelect("Mientras está en pantalla", "title-anim-ambient", "Animación del título mientras está en pantalla", TITLE_AMBIENT_OPTIONS, titleAnimChoices.ambient);
+				const exitField = makeAnimSelect("Salida", "title-anim-exit", "Salida del título", TITLE_EXIT_OPTIONS, titleAnimChoices.exit);
+
+				const titleAnimReason = document.createElement("p");
+				titleAnimReason.className = "viper-mqe-title-anim-unavailable";
+				titleAnimReason.style.cssText = `display:none;margin:0;font-size:11px;line-height:1.35;color:${StudioTokens.colors.warning};`;
+
+				const getLiveTitleLayer = (): { id: string; content: string } | null => {
+					const motionLayers = (draft.motion as MotionComposition | undefined)?.layers || [];
+					const motionTitle = motionLayers.find((layer) => layer.type === "title");
+					const elemTitle = (draft.elements || []).find((el) => el.type === "title");
+					if (!motionTitle && !elemTitle) return null;
+					const id = motionTitle?.id ?? elemTitle!.id;
+					const content = elemTitle?.content ?? motionTitle?.content ?? "";
+					return { id, content };
+				};
+
+				const applyTitleAnimChoices = () => {
+					const titleInfo = getLiveTitleLayer();
+					if (!titleInfo) return;
+					if (findVolatileVariables(titleInfo.content).length > 0) return;
+
+					const v2 = commitUpgradeToV2();
+					if (!v2) return;
+					const titleLayer = v2.layers.find((layer) => layer.type === "title");
+					if (!titleLayer) return;
+					const titleId = titleLayer.id;
+					const origTitleLayer = originalLayersSnapshot.find((layer) => layer.id === titleId);
+					const origSplit = origTitleLayer?.split;
+
+					const earliestStartForPhase = (phase: MotionTrackPhase): number => {
+						const origTracks = originalTimelineSnapshot.filter(
+							(track) => getTrackPhase(track) === phase && isSoleTargetTrack(track, titleId),
+						);
+						if (!origTracks.length) return 0;
+						return Math.min(...origTracks.map((track) => resolveTrackStart(track, v2.labels)));
+					};
+
+					// Keep all tracks that are NOT sole-target tracks on the title.
+					const nextTimeline: MotionTrack[] = v2.timeline.filter((track) => !isSoleTargetTrack(track, titleId));
+
+					// Enter phase
+					if (titleAnimChoices.enter === "template") {
+						const restored = originalTimelineSnapshot
+							.filter((track) => getTrackPhase(track) === "enter" && isSoleTargetTrack(track, titleId))
+							.map((track) => structuredClone(track));
+						nextTimeline.push(...restored);
+					} else {
+						nextTimeline.push(buildTitleEnterTrack(titleAnimChoices.enter, titleId, earliestStartForPhase("enter")));
+					}
+
+					// Ambient phase
+					if (titleAnimChoices.ambient !== "quieto") {
+						nextTimeline.push(buildTitleAmbientTrack(titleAnimChoices.ambient, titleId));
+					}
+
+					// Exit phase
+					if (titleAnimChoices.exit === "template") {
+						const restored = originalTimelineSnapshot
+							.filter((track) => getTrackPhase(track) === "exit" && isSoleTargetTrack(track, titleId))
+							.map((track) => structuredClone(track));
+						nextTimeline.push(...restored);
+					} else {
+						nextTimeline.push(buildTitleExitTrack(titleAnimChoices.exit, titleId, earliestStartForPhase("exit")));
+					}
+
+					// Compute required split for the title layer from active title tracks.
+					const activeTitleTracks = nextTimeline.filter((track) => isSoleTargetTrack(track, titleId));
+					const expandedTitleTracks = expandMotionTimeline(activeTitleTracks);
+					const usesChars = expandedTitleTracks.some((track) => track.segments === "chars");
+					const usesWords = expandedTitleTracks.some((track) => track.segments === "words");
+					const usesLines = expandedTitleTracks.some((track) => track.segments === "lines");
+					const allBackToDefaultNoSplit =
+						titleAnimChoices.enter === "template" &&
+						titleAnimChoices.exit === "template" &&
+						!usesChars &&
+						!usesWords &&
+						!usesLines;
+
+					if (allBackToDefaultNoSplit) {
+						if (origSplit) titleLayer.split = structuredClone(origSplit);
+						else delete titleLayer.split;
+					} else if (usesChars) {
+						const needsMask = titleAnimChoices.enter === "rise" || origSplit?.mask === true;
+						titleLayer.split = needsMask ? { by: "chars", mask: true } : { by: "chars" };
+						// split.by "chars" provides chars & words, not lines: adapt any kept template line track so validation succeeds.
+						for (const track of activeTitleTracks) {
+							if (track.segments === "lines") track.segments = "words";
+						}
+					} else if (usesLines) {
+						titleLayer.split = origSplit ? structuredClone(origSplit) : { by: "lines", mask: true };
+					} else if (usesWords) {
+						if (origSplit) {
+							titleLayer.split = structuredClone(origSplit);
+						} else {
+							titleLayer.split = { by: "words" };
+						}
+					} else if (origSplit) {
+						titleLayer.split = structuredClone(origSplit);
+					} else {
+						delete titleLayer.split;
+					}
+
+					v2.timeline = nextTimeline;
+
+					// Ensure durationMs accommodates all tracks (including stagger upper bounds) within contract limits.
+					ensureMotionDurationCoversTimeline(v2, titleId, titleInfo.content, originalDurationSnapshot);
+
+					markDirty();
+				};
+
+				const updateTitleAnimAvailability = () => {
+					const titleInfo = getLiveTitleLayer();
+					let disableMsg = "";
+					if (!titleInfo) {
+						disableMsg = "No disponible: esta plantilla no tiene capa de título.";
+					} else {
+						const volatiles = findVolatileVariables(titleInfo.content);
+						if (volatiles.length > 0) {
+							const list = volatiles.map((v) => `{${v}}`).join(", ");
+							disableMsg = `Desactivado porque el título usa ${list}, que cambia varias veces por segundo.`;
+							// If a volatile variable was typed into a currently split title, strip split/segment tracks so the preview remains valid.
+							const m = draft.motion as MotionComposition | undefined;
+							const titleLayer = m?.layers?.find((layer) => layer.id === titleInfo.id);
+							if (m && titleLayer?.split) {
+								delete titleLayer.split;
+								m.timeline = (m.timeline || []).filter(
+									(track) => !(isSoleTargetTrack(track, titleInfo.id) && (track.segments || track.effect === "descifrar")),
+								);
+								titleAnimChoices = { enter: "template", ambient: "quieto", exit: "template" };
+								enterField.select.value = "template";
+								ambientField.select.value = "quieto";
+								exitField.select.value = "template";
+							}
+						}
+					}
+
+					const isDisabled = Boolean(disableMsg);
+					for (const sel of [enterField.select, ambientField.select, exitField.select]) {
+						sel.disabled = isDisabled;
+						sel.style.opacity = isDisabled ? "0.48" : "1";
+						sel.style.cursor = isDisabled ? "not-allowed" : "pointer";
+					}
+					titleAnimReason.textContent = disableMsg;
+					titleAnimReason.style.display = isDisabled ? "block" : "none";
+				};
+
+				enterField.select.onchange = () => {
+					titleAnimChoices.enter = enterField.select.value as TitleEnterChoice;
+					applyTitleAnimChoices();
+				};
+				ambientField.select.onchange = () => {
+					titleAnimChoices.ambient = ambientField.select.value as TitleAmbientChoice;
+					applyTitleAnimChoices();
+				};
+				exitField.select.onchange = () => {
+					titleAnimChoices.exit = exitField.select.value as TitleExitChoice;
+					applyTitleAnimChoices();
+				};
+
+				refreshTitleAnimAvailability = updateTitleAnimAvailability;
+				updateTitleAnimAvailability();
+
+				titleAnimBox.append(enterField.wrap, ambientField.wrap, exitField.wrap, titleAnimReason);
+				bodyEl.appendChild(titleAnimBox);
 			}
 			sidebar.appendChild(card);
 		}
@@ -1627,6 +2108,11 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 				const nextMotion = draft.motion as MotionComposition | undefined;
 				stashedCubeScene = nextMotion?.backgroundScene ? structuredClone(nextMotion.backgroundScene) : undefined;
 				stashedCubeTimeline = nextMotion?.backgroundTimeline ? structuredClone(nextMotion.backgroundTimeline) : undefined;
+				initialOriginals = captureMotionOriginals(nextMotion);
+				originalTimelineSnapshot = initialOriginals.timeline;
+				originalLayersSnapshot = initialOriginals.layers;
+				originalDurationSnapshot = initialOriginals.durationMs;
+				titleAnimChoices = detectTitleAnimChoices(nextMotion);
 				renderSidebarControls();
 				markDirty();
 			};

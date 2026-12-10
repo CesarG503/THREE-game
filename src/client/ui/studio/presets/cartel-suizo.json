@@ -1,0 +1,384 @@
+{
+	"schemaVersion": 2,
+	"name": "Cartel suizo",
+	"description": "Cartel tipográfico de bloque rojo, gran titular blanco alineado a la izquierda por líneas con máscara y espacio negativo.",
+	"compatibleTypes": ["death"],
+	"durationMs": 4500,
+	"speed": 1,
+	"intensity": 1,
+	"params": {
+		"accent": {
+			"type": "color",
+			"label": "Rojo suizo",
+			"value": "#d90429"
+		}
+	},
+	"layers": [
+		{
+			"id": "lienzo-suizo",
+			"type": "panel",
+			"x": 50,
+			"y": 50,
+			"width": 100,
+			"height": 100,
+			"style": {
+				"backgroundColor": "#f6f4ef"
+			}
+		},
+		{
+			"id": "bloque-rojo",
+			"type": "panel",
+			"x": 34,
+			"y": 50,
+			"width": 68,
+			"height": 100,
+			"style": {
+				"backgroundColor": "var(--vm-accent)"
+			}
+		},
+		{
+			"id": "rejilla-01",
+			"type": "text",
+			"content": "01",
+			"editable": { "label": "Rejilla 01" },
+			"x": 11,
+			"y": 10,
+			"width": 10,
+			"height": 4,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 16,
+				"fontWeight": 700,
+				"color": "#ffffff",
+				"textAlign": "left",
+				"letterSpacing": 2
+			}
+		},
+		{
+			"id": "rejilla-02",
+			"type": "text",
+			"content": "02 / VIPER",
+			"editable": { "label": "Rejilla 02" },
+			"x": 42,
+			"y": 10,
+			"width": 16,
+			"height": 4,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 16,
+				"fontWeight": 700,
+				"color": "#ffffff",
+				"textAlign": "left",
+				"letterSpacing": 2
+			}
+		},
+		{
+			"id": "rejilla-03",
+			"type": "text",
+			"content": "03 / {game_mode}",
+			"editable": { "label": "Rejilla 03" },
+			"x": 84,
+			"y": 10,
+			"width": 22,
+			"height": 4,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 16,
+				"fontWeight": 700,
+				"color": "#111111",
+				"textAlign": "right",
+				"letterSpacing": 2
+			}
+		},
+		{
+			"id": "titular-suizo",
+			"type": "title",
+			"content": "SECUENCIA INTERRUMPIDA EN COMBATE",
+			"editable": { "label": "Titular" },
+			"split": { "by": "lines", "mask": true },
+			"x": 34,
+			"y": 46,
+			"width": 56,
+			"height": 40,
+			"style": {
+				"fontFamily": "display",
+				"fontSize": 112,
+				"fontWeight": 900,
+				"color": "#ffffff",
+				"textAlign": "left",
+				"lineHeight": 0.96,
+				"letterSpacing": 2,
+				"textShadow": "none"
+			}
+		},
+		{
+			"id": "regla-suiza",
+			"type": "panel",
+			"x": 84,
+			"y": 42,
+			"width": 22,
+			"height": 0.35,
+			"style": {
+				"backgroundColor": "#111111"
+			}
+		},
+		{
+			"id": "ficha-causa",
+			"type": "subtitle",
+			"content": "{cause}  /  {killer_name}",
+			"editable": { "label": "Causa y rival" },
+			"x": 84,
+			"y": 50,
+			"width": 22,
+			"height": 10,
+			"style": {
+				"fontFamily": "inter",
+				"fontSize": 19,
+				"fontWeight": 600,
+				"color": "#111111",
+				"textAlign": "left",
+				"lineHeight": 1.35
+			}
+		},
+		{
+			"id": "ficha-vidas",
+			"type": "text",
+			"content": "VIDAS  ·  {remaining_lives}",
+			"editable": { "label": "Vidas" },
+			"x": 84,
+			"y": 61,
+			"width": 22,
+			"height": 5,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 15,
+				"fontWeight": 700,
+				"color": "#55524d",
+				"textAlign": "left",
+				"letterSpacing": 2
+			}
+		},
+		{
+			"id": "cuenta-suiza",
+			"type": "respawn_countdown",
+			"content": "RETORNO  {countdown}s",
+			"x": 84,
+			"y": 69,
+			"width": 22,
+			"height": 6,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 18,
+				"fontWeight": 700,
+				"color": "var(--vm-accent)",
+				"textAlign": "left",
+				"letterSpacing": 2
+			}
+		},
+		{
+			"id": "boton-suizo",
+			"type": "action_button",
+			"content": "REINICIAR  →",
+			"action": "respawn",
+			"x": 84,
+			"y": 84,
+			"width": 22,
+			"height": 8,
+			"style": {
+				"fontFamily": "inter",
+				"fontSize": 19,
+				"fontWeight": 800,
+				"color": "#f6f4ef",
+				"backgroundColor": "#111111",
+				"borderRadius": 0,
+				"letterSpacing": 3,
+				"textAlign": "center",
+				"boxShadow": "none"
+			}
+		},
+		{
+			"id": "pie-suizo",
+			"type": "text",
+			"content": "REJILLA 04  ·  EDICIÓN GRÁFICA",
+			"editable": { "label": "Pie de cartel" },
+			"x": 22,
+			"y": 90,
+			"width": 34,
+			"height": 4,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 13,
+				"fontWeight": 600,
+				"color": "rgba(255, 255, 255, 0.85)",
+				"textAlign": "left",
+				"letterSpacing": 3
+			}
+		}
+	],
+	"timeline": [
+		{
+			"name": "Bloque rojo",
+			"target": "bloque-rojo",
+			"phase": "enter",
+			"at": 0,
+			"duration": 600,
+			"properties": {
+				"translateX": ["-100%", "0%"]
+			},
+			"ease": "outExpo"
+		},
+		{
+			"name": "Rejilla 01",
+			"target": "rejilla-01",
+			"phase": "enter",
+			"at": 180,
+			"duration": 360,
+			"properties": {
+				"opacity": [0, 1]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Rejilla 02",
+			"target": "rejilla-02",
+			"phase": "enter",
+			"at": 230,
+			"duration": 360,
+			"properties": {
+				"opacity": [0, 1]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Rejilla 03",
+			"target": "rejilla-03",
+			"phase": "enter",
+			"at": 280,
+			"duration": 360,
+			"properties": {
+				"opacity": [0, 1]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Titular por líneas",
+			"target": "titular-suizo",
+			"segments": "lines",
+			"phase": "enter",
+			"at": 220,
+			"duration": 720,
+			"properties": {
+				"translateY": ["110%", "0%"],
+				"opacity": [0, 1]
+			},
+			"ease": "outExpo",
+			"stagger": { "each": 110, "from": "first" }
+		},
+		{
+			"name": "Regla suiza",
+			"target": "regla-suiza",
+			"phase": "enter",
+			"at": 480,
+			"duration": 480,
+			"properties": {
+				"scaleX": [0, 1],
+				"opacity": [0, 1]
+			},
+			"ease": "outExpo"
+		},
+		{
+			"name": "Ficha causa",
+			"target": "ficha-causa",
+			"phase": "enter",
+			"at": 560,
+			"duration": 440,
+			"properties": {
+				"opacity": [0, 1],
+				"translateY": [14, 0]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Ficha vidas",
+			"target": "ficha-vidas",
+			"phase": "enter",
+			"at": 640,
+			"duration": 400,
+			"properties": {
+				"opacity": [0, 1]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Cuenta suiza",
+			"target": "cuenta-suiza",
+			"phase": "enter",
+			"at": 700,
+			"duration": 400,
+			"properties": {
+				"opacity": [0, 1]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Botón suizo",
+			"target": "boton-suizo",
+			"phase": "enter",
+			"at": 780,
+			"duration": 460,
+			"properties": {
+				"opacity": [0, 1],
+				"translateY": [14, 0]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Pie de cartel",
+			"target": "pie-suizo",
+			"phase": "enter",
+			"at": 820,
+			"duration": 400,
+			"properties": {
+				"opacity": [0, 1]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Salida titular",
+			"target": "titular-suizo",
+			"segments": "lines",
+			"phase": "exit",
+			"at": 0,
+			"duration": 550,
+			"properties": {
+				"translateY": ["0%", "-110%"],
+				"opacity": [1, 0]
+			},
+			"ease": "inExpo",
+			"stagger": { "each": 65, "from": "first" }
+		},
+		{
+			"name": "Salida bloque rojo",
+			"target": "bloque-rojo",
+			"phase": "exit",
+			"at": 160,
+			"duration": 480,
+			"properties": {
+				"translateX": ["0%", "-100%"]
+			},
+			"ease": "inExpo"
+		},
+		{
+			"name": "Salida lienzo",
+			"target": "lienzo-suizo",
+			"phase": "exit",
+			"at": 240,
+			"duration": 380,
+			"properties": {
+				"opacity": [1, 0]
+			},
+			"ease": "inCubic"
+		}
+	],
+	"css": "[data-element-id=\"regla-suiza\"] { transform-origin: left center; }\n[data-element-id=\"boton-suizo\"] { border: 2px solid #111111; }"
+}

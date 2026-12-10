@@ -753,6 +753,7 @@ export class ScreenExperienceStore {
 				}
 			}
 			for (const track of motion.timeline) {
+				if (!track.properties || typeof track.properties !== "object") continue;
 				for (const propKey of ["color", "backgroundColor"] as const) {
 					const pair = track.properties[propKey];
 					if (Array.isArray(pair)) {
@@ -819,6 +820,7 @@ export class ScreenExperienceStore {
 			}
 
 			for (const track of candidate.timeline) {
+				if (!track.properties || typeof track.properties !== "object") continue;
 				for (const propKey of ["color", "backgroundColor"] as const) {
 					const pair = track.properties[propKey];
 					if (Array.isArray(pair)) {

@@ -57,6 +57,8 @@ export interface ScreenPresetEditorOptions {
 	initialKind?: ScreenPresetKind;
 	/** Force opening in the gallery view even when `initialPresetId` is set. */
 	startInGallery?: boolean;
+	/** Show a "Ninguna · usar la del juego" card in the gallery to clear the slot assignment. */
+	allowClearSelection?: boolean;
 	/** Preview context tokens (`{map_name}`, `{mode}`, `{room_id}`). */
 	previewContext?: ScreenContext;
 	/** Optional active Game instance (used when testing fullscreen transitions). */
@@ -793,6 +795,58 @@ export class ScreenPresetEditor {
 		const scroll = document.createElement("div");
 		scroll.className = "custom-scrollbar";
 		scroll.style.cssText = "flex:1;min-height:0;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:14px;";
+
+		if (this.options.allowClearSelection && this.options.onSelect) {
+			const isNoneApplied = !this.options.initialPresetId;
+			const noneCard = document.createElement("button");
+			noneCard.type = "button";
+			noneCard.className = "screen-gallery-card screen-gallery-none-card";
+			noneCard.dataset.presetId = "";
+			noneCard.setAttribute("aria-label", "Ninguna · usar la del juego");
+			noneCard.style.cssText = `
+				display:flex;align-items:center;gap:10px;width:100%;text-align:left;
+				padding:10px;border-radius:8px;cursor:pointer;color:${StudioTokens.colors.textPrimary};
+				background:${isNoneApplied ? StudioTokens.colors.surfaceActive : StudioTokens.colors.surface2};
+				border:1px dashed ${isNoneApplied ? StudioTokens.colors.accent : StudioTokens.colors.borderStrong};
+				font-family:inherit;
+			`;
+
+			const thumb = document.createElement("div");
+			thumb.style.cssText = `
+				width:68px;height:42px;border-radius:5px;flex-shrink:0;
+				display:flex;align-items:center;justify-content:center;
+				background:radial-gradient(circle at 50% 35%, rgba(148,163,184,0.12), #090b0e 78%);
+				border:1px solid ${StudioTokens.colors.borderNormal};
+				color:${StudioTokens.colors.textMuted};font-size:10px;font-weight:700;
+			`;
+			thumb.textContent = "Ninguna";
+
+			const meta = document.createElement("div");
+			meta.style.cssText = "display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;";
+			const name = document.createElement("strong");
+			name.textContent = "Ninguna · usar la del juego";
+			name.style.cssText = "font-size:12px;";
+			const desc = document.createElement("span");
+			desc.textContent = "Quita la pantalla asignada y usa el comportamiento por defecto del juego.";
+			desc.style.cssText = `font-size:10.5px;color:${StudioTokens.colors.textSecondary};line-height:1.3;`;
+			meta.append(name, desc);
+
+			const badge = document.createElement("span");
+			badge.textContent = isNoneApplied ? "Actual" : "Por defecto";
+			badge.style.cssText = `
+				font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:999px;flex-shrink:0;
+				background:${isNoneApplied ? StudioTokens.colors.accentMuted : StudioTokens.colors.surface1};
+				color:${isNoneApplied ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
+				border:1px solid ${isNoneApplied ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderNormal};
+			`;
+
+			noneCard.append(thumb, meta, badge);
+			noneCard.onclick = () => {
+				this.options.onSelect?.("");
+				this.close();
+			};
+			scroll.appendChild(noneCard);
+		}
 
 		// Section 1: Built-in templates
 		const tplTitle = document.createElement("div");

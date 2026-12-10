@@ -283,6 +283,7 @@ export function safeBackdrop(value: unknown, fallback = "#0b0e16"): string {
 /** Coordinates mounted 16:9 poster thumbnails and ensures at most one hover/focus preview plays at once. */
 export class ScreenThumbnailRegistry {
 	private disposers = new Set<() => void>();
+	private disposerByHost = new WeakMap<HTMLElement, () => void>();
 	private activePreview: { stop: () => void; owner: HTMLElement } | null = null;
 
 	public mountThumbnail(
@@ -296,6 +297,12 @@ export class ScreenThumbnailRegistry {
 			interactiveTrigger?: HTMLElement;
 		},
 	): () => void {
+		const previousDispose = this.disposerByHost.get(host);
+		if (previousDispose) {
+			this.disposerByHost.delete(host);
+			previousDispose();
+		}
+
 		host.replaceChildren();
 		host.style.background = safeBackdrop(options.fallbackBackdrop);
 
@@ -411,6 +418,9 @@ export class ScreenThumbnailRegistry {
 		const dispose = () => {
 			if (disposed) return;
 			disposed = true;
+			if (this.disposerByHost.get(host) === dispose) {
+				this.disposerByHost.delete(host);
+			}
 			if (rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
 			ro?.disconnect();
 			ro = null;
@@ -425,6 +435,7 @@ export class ScreenThumbnailRegistry {
 		};
 
 		this.disposers.add(dispose);
+		this.disposerByHost.set(host, dispose);
 		return dispose;
 	}
 

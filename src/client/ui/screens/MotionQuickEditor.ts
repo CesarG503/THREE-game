@@ -440,6 +440,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	const initialSnapshot: DeathScreenConfig = structuredClone(options.mode.deathScreen);
 	let draft: DeathScreenConfig = structuredClone(options.mode.deathScreen);
 	let dirty = false;
+	let draftRevision = 0;
 	let closed = false;
 	let isSaving = false;
 	let inGamePreviewActive = false;
@@ -855,6 +856,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	};
 
 	const markDirty = () => {
+		draftRevision += 1;
 		dirty = true;
 		cancelBtn.textContent = "Cancelar";
 		if (!isSaving) {
@@ -1640,6 +1642,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	const triggerSave = async () => {
 		if (isSaving || closed) return;
 		isSaving = true;
+		const savedRevision = draftRevision;
 		saveBtn.disabled = true;
 		saveBtn.style.opacity = "0.65";
 		saveBtn.style.cursor = "wait";
@@ -1658,9 +1661,13 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 		try {
 			const res = await options.onSaveAndApply(commitCopy);
 			if (closed) return;
-			dirty = Boolean(res.hasPendingChanges);
+			dirty = Boolean(res.hasPendingChanges) || draftRevision !== savedRevision;
 			cancelBtn.textContent = dirty ? "Cancelar" : "Cerrar";
-			setStatus(`Guardado en el mapa · v${res.version}`, "success");
+			if (dirty) {
+				setStatus(`Guardado v${res.version} · hay cambios nuevos sin guardar`, "warning");
+			} else {
+				setStatus(`Guardado en el mapa · v${res.version}`, "success");
+			}
 		} catch (err) {
 			if (closed) return;
 			const msg = err instanceof Error ? err.message : "No se pudo guardar en el mapa.";

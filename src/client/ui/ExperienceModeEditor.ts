@@ -96,6 +96,8 @@ export class ExperienceModeEditor {
 	private activeDeathQuickEditor: MotionQuickEditorHandle | null = null;
 	private modeMenuCleanup: (() => void) | null = null;
 	private renderGeneration = 0;
+	private slotHydrateSeq = 0;
+	private slotHydrateRequests = new Map<keyof MapScreensConfig, { token: string; presetId: string }>();
 	private appliedDeathTemplateByMode = new Map<string, string>();
 	private renderedSlotCards = new Map<keyof MapScreensConfig, { card: RenderedScreenCard; slot: ScreenSlotDescriptor }>();
 	private modeSelectEl: HTMLSelectElement | null = null;
@@ -268,6 +270,7 @@ export class ExperienceModeEditor {
 		this.thumbnailRegistry?.dispose();
 		this.thumbnailRegistry = null;
 		this.renderedSlotCards.clear();
+		this.slotHydrateRequests.clear();
 		this.modeSelectEl = null;
 		this.unsavedSaveBtn = null;
 		if (this.activeDeathGallery) {
@@ -321,6 +324,13 @@ export class ExperienceModeEditor {
 		}
 
 		container.appendChild(wrapper);
+
+		if (this.visualEditor && this.visualEditor.isStudioExpanded) {
+			const studioMode = modesData.modes.find((m) => m.id === this.visualEditor!.mode.id) || currentMode;
+			if (studioMode && this.visualEditor.mode !== studioMode) {
+				this.visualEditor.setMode(studioMode);
+			}
+		}
 	}
 
 	private createPanelStyles(): HTMLStyleElement {
@@ -953,11 +963,12 @@ export class ExperienceModeEditor {
 				initiallyModified: this.hasUnsavedChanges,
 				onPersist: () => this.persistActiveMap(),
 				onSync: () => {
-					const titleElem = mode.deathScreen.elements?.find((e) => e.type === "title");
-					if (titleElem && titleElem.content) mode.deathScreen.title = titleElem.content;
-					const btnElems = mode.deathScreen.elements?.filter((e) => e.type === "action_button") || [];
+					const activeMode = this.visualEditor?.mode ?? mode;
+					const titleElem = activeMode.deathScreen.elements?.find((e) => e.type === "title");
+					if (titleElem && titleElem.content) activeMode.deathScreen.title = titleElem.content;
+					const btnElems = activeMode.deathScreen.elements?.filter((e) => e.type === "action_button") || [];
 					if (btnElems.length > 0) {
-						mode.deathScreen.buttons = btnElems.map((b, idx) => ({
+						activeMode.deathScreen.buttons = btnElems.map((b, idx) => ({
 							id: b.id || `btn_${idx}`,
 							label: b.content || "Aceptar",
 							action: b.action || "respawn",
@@ -967,7 +978,8 @@ export class ExperienceModeEditor {
 					this.sync();
 				},
 				onPreviewFullscreen: (previewState) => {
-					if (this.game?.deathManager?.deathScreen) this.game.deathManager.deathScreen.showPreview(mode, previewState);
+					const activeMode = this.visualEditor?.mode ?? mode;
+					if (this.game?.deathManager?.deathScreen) this.game.deathManager.deathScreen.showPreview(activeMode, previewState);
 				},
 				onTestExperience: (testMode, done) => {
 					const dm = this.game?.deathManager;
@@ -1007,6 +1019,7 @@ export class ExperienceModeEditor {
 		const registry = new ScreenThumbnailRegistry();
 		this.thumbnailRegistry = registry;
 		this.renderedSlotCards.clear();
+		this.slotHydrateRequests.clear();
 
 		const grid = document.createElement("div");
 		grid.className = "viper-em-cards-grid";
@@ -1133,11 +1146,26 @@ export class ExperienceModeEditor {
 		variables: Record<string, string>,
 		generation: number,
 	): Promise<void> {
+		const requestToken = `${++this.slotHydrateSeq}:${presetId}`;
+		card.element.dataset.presetRequest = requestToken;
+		this.slotHydrateRequests.set(slot.key, { token: requestToken, presetId });
+
 		try {
 			const { resolveScreenPreset } = await import("../managers/screens/ScreenExperiencePlayer");
 			const mapId = this.game?.activePlatformMap?.id;
 			const experience = await resolveScreenPreset(presetId, { mapId });
-			if (generation !== this.renderGeneration || !this.thumbnailRegistry || !card.thumbHost.isConnected) return;
+			const activeRequest = this.slotHydrateRequests.get(slot.key);
+			const currentPresetId = this.getMapScreensConfig()[slot.key] || "";
+			if (
+				generation !== this.renderGeneration ||
+				!this.thumbnailRegistry ||
+				!card.thumbHost.isConnected ||
+				card.element.dataset.presetRequest !== requestToken ||
+				activeRequest?.token !== requestToken ||
+				currentPresetId !== presetId
+			) {
+				return;
+			}
 
 			const meta = this.resolveSlotAppliedName(presetId);
 			const displayName =
@@ -2234,11 +2262,15 @@ export class ExperienceModeEditor {
 		const meta = this.resolveSlotAppliedName(presetId);
 		entry.card.nameEl.textContent = meta.name;
 		entry.card.nameEl.title = meta.name;
+		entry.card.thumbHost.setAttribute("aria-label", `Miniatura de ${entry.slot.label}: ${meta.name}`);
 		applyBadgeStyle(entry.card.badgeEl, meta.badge, meta.tone);
 		entry.card.playBtn.disabled = !presetId;
+		entry.card.playBtn.title = presetId ? "" : "Elige una pantalla primero";
 		entry.card.playBtn.style.opacity = presetId ? "1" : "0.42";
 		entry.card.playBtn.style.cursor = presetId ? "pointer" : "not-allowed";
 		if (!presetId) {
+			entry.card.element.dataset.presetRequest = `${++this.slotHydrateSeq}:`;
+			this.slotHydrateRequests.delete(key);
 			this.thumbnailRegistry.mountThumbnail(entry.card.thumbHost, {
 				composition: null,
 				context: entry.slot.context,
@@ -2283,6 +2315,7 @@ export class ExperienceModeEditor {
 				initialPresetId: currentId,
 				initialKind: preferredKind,
 				startInGallery: isPickMode || !currentId,
+				allowClearSelection: Boolean(slotKey),
 				previewContext: {
 					mapName: this.game?.activePlatformMap?.name,
 					mode: this.game?.gameMode,

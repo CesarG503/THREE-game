@@ -15,7 +15,7 @@ import {
 } from "../types/experienceMode.types";
 import { DeathAnimationService, loadAnime } from "../managers/DeathAnimationService";
 import { createDeathCubeScene, type DeathCubeScene } from "./studio/DeathCubeBackground";
-import { MOTION_FONTS, expandMotionTimeline, reducedMotionCss, splitMotionLayers, splitMotionTimeline, validateMotionCss, validateMotionJson, type MotionComposition, type MotionSegmentIndex } from "./studio/ViperMotion";
+import { MOTION_FONTS, buildMotionVector, expandMotionTimeline, reducedMotionCss, splitMotionLayers, splitMotionTimeline, validateMotionCss, validateMotionJson, type MotionComposition, type MotionSegmentIndex } from "./studio/ViperMotion";
 import { applyMotionFinalStates, applyMotionInitialStates, getMotionPhaseSpan, playMotionTracks, playMotionExitSnapshot, cancelMotionExitSnapshots } from "./studio/MotionTimeline";
 import { applyDeathAmbient, applyDeathOverlay } from "./deathScreen/DeathAmbientFx";
 import { createDefaultCubeEnvironment, type DeathCubeRenderHost } from "./deathScreen/DeathCubeEnvironment";
@@ -752,6 +752,7 @@ ${reducedMotionCss()}` : checked.css;
 
 		const elements = config.elements || [];
 		const anchorAsTranslate = Boolean(config.motion);
+		const motionLayers = config.motion ? validateMotionJson(config.motion).composition?.layers : undefined;
 		elements.forEach((elem) => {
 			if (elem.visible === false) return;
 
@@ -908,6 +909,13 @@ ${reducedMotionCss()}` : checked.css;
 			const accent = config.accentColor || "#ff3b47";
 			if (elem.type === "progress_bar" || elem.type === "effect_overlay") {
 				// fill / light layer only: the content is a keyword, not text
+			} else if ((elem.type as string) === "vector") {
+				el.style.height = `${elem.height}%`;
+				el.style.pointerEvents = "none";
+				const vectorLayer = motionLayers?.find((layer) => layer.id === elem.id && layer.type === "vector");
+				if (vectorLayer) {
+					el.appendChild(buildMotionVector(vectorLayer).svg);
+				}
 			} else if (elem.type === "radial_timer") {
 				if (!willRespawn) return;
 				this.liveWidgets.push(buildRadialTimer(el, accent, contentTemplate, state));

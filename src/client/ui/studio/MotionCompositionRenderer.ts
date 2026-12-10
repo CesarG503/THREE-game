@@ -5,6 +5,7 @@ import { applyMotionFinalStates, applyMotionInitialStates, createMotionPreviewTi
 import {
 	DEATH_ONLY_LAYER_TYPES,
 	MOTION_FONTS,
+	buildMotionVector,
 	formatMotionText,
 	reducedMotionCss,
 	isMotionStyleKey,
@@ -208,7 +209,9 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 
 		applyLayerStyle(node, layer.style);
 
-		if (layer.type === "image") {
+		if (layer.type === "vector") {
+			node.appendChild(buildMotionVector(layer).svg);
+		} else if (layer.type === "image") {
 			const fallback = layer.alt ?? layer.content ?? "";
 			node.textContent = fallback;
 			if (layer.assetId) {

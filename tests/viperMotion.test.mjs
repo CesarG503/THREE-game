@@ -1,10 +1,13 @@
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import {
   formatMotionText,
   getMotionInitialValues,
   getMotionPhaseDuration,
+  motionGradientVector,
+  motionPointsAttr,
+  resolveMotionPaint,
   splitMotionTimeline,
   validateMotionCss,
   validateMotionJson,
@@ -368,4 +371,39 @@ test('servidor: los errores de Motion JSON dicen dónde están y cómo corregirl
   } finally {
     await vite.close();
   }
+});
+
+describe('MotionVector: helpers puros y fixture vectorial', () => {
+  test('motionGradientVector sigue la convención CSS (90° izquierda→derecha, 0° abajo→arriba)', () => {
+    const right = motionGradientVector(90);
+    assert.ok(Math.abs(right.x1 - 0) < 1e-6);
+    assert.ok(Math.abs(right.y1 - 0.5) < 1e-6);
+    assert.ok(Math.abs(right.x2 - 1) < 1e-6);
+    assert.ok(Math.abs(right.y2 - 0.5) < 1e-6);
+
+    const up = motionGradientVector(0);
+    assert.ok(Math.abs(up.x1 - 0.5) < 1e-6);
+    assert.ok(Math.abs(up.y1 - 1) < 1e-6);
+    assert.ok(Math.abs(up.x2 - 0.5) < 1e-6);
+    assert.ok(Math.abs(up.y2 - 0) < 1e-6);
+  });
+
+  test('motionPointsAttr formatea pares numéricos como atributo SVG points', () => {
+    assert.equal(motionPointsAttr([[0, 0], [10, 5]]), '0,0 10,5');
+  });
+
+  test('resolveMotionPaint reescribe url(#id) local, bloquea desconocidas/externas y conserva var(--vm-*)', () => {
+    const paintIds = new Map([['sol', 'vm1-emblema-sol']]);
+    assert.equal(resolveMotionPaint('url(#sol)', paintIds), 'url(#vm1-emblema-sol)');
+    assert.equal(resolveMotionPaint('url(#otro)', paintIds), 'none');
+    assert.equal(resolveMotionPaint('url(https://x)', paintIds), 'none');
+    assert.equal(resolveMotionPaint('var(--vm-accent)', paintIds), 'var(--vm-accent)');
+  });
+
+  test('fixture motion-vector-test.json valida en el contrato con contexto death', () => {
+    const source = readFileSync(new URL('./fixtures/motion-vector-test.json', import.meta.url), 'utf8');
+    const result = validateMotionJson(source, { context: 'death' });
+    assert.deepEqual(result.errors, []);
+    assert.ok(result.composition);
+  });
 });

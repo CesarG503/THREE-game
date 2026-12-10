@@ -18,6 +18,14 @@ import {
 import type { MotionSegmentIndex } from "./MotionTextSplit.ts";
 
 export { splitMotionLayers, type MotionSegmentIndex, type MotionSegmentKind } from "./MotionTextSplit.ts";
+export {
+	buildMotionVector,
+	motionGradientVector,
+	motionPointsAttr,
+	resolveMotionPaint,
+	type MotionTargetNode,
+	type MotionVectorBuild,
+} from "./MotionVector.ts";
 
 export {
 	MOTION_RUNTIME_CONTEXTS,

@@ -41,6 +41,7 @@ import {
 	MOTION_PROPERTIES,
 	MOTION_EASE_NAMES,
 	MOTION_LIMITS,
+	MOTION_LAYER_TYPES,
 	closestMotionFont,
 	upgradeMotionComposition,
 	motionGroups,
@@ -265,7 +266,10 @@ export class DeathScreenEditor {
 				const allElements = this.screen.elements || [];
 				const studioGroupFrameIds = isV2 ? this.getStudioGroupFrameIds(allElements) : null;
 				const sourceElements = isV2
-					? allElements.filter((element) => !(element.type === "container" && studioGroupFrameIds!.has(element.id)))
+					? allElements.filter((element) =>
+						!(element.type === "container" && studioGroupFrameIds!.has(element.id))
+						&& this.isElementTypeAllowedInMotion(element.type),
+					)
 					: allElements;
 				composition.layers = sourceElements.map((element) => {
 					const styleEntries = Object.entries(element.style || {}).filter(([key, rawValue]) =>
@@ -2271,6 +2275,22 @@ export class DeathScreenEditor {
 				left.appendChild(typeTag);
 			}
 
+			if (!this.isElementTypeAllowedInMotion(elem.type)) {
+				const unsupportedTag = document.createElement("span");
+				unsupportedTag.textContent = "No se juega en Viper Motion";
+				unsupportedTag.style.cssText = `
+					font-size: 9px;
+					color: ${StudioTokens.colors.warning};
+					background: rgba(255, 184, 48, 0.14);
+					border: 1px solid rgba(255, 184, 48, 0.35);
+					padding: 1px 5px;
+					border-radius: 3px;
+					white-space: nowrap;
+					flex-shrink: 0;
+				`;
+				left.appendChild(unsupportedTag);
+			}
+
 			const right = document.createElement("div");
 			right.style.cssText = "display: flex; align-items: center; gap: 4px;";
 
@@ -2403,6 +2423,8 @@ export class DeathScreenEditor {
 		});
 		wrap.appendChild(grid);
 
+		wrap.appendChild(this.createStartBlankCard());
+
 		const footer = document.createElement("div");
 		footer.style.cssText = `padding-top:8px;border-top:1px solid ${StudioTokens.colors.borderSubtle};color:${StudioTokens.colors.textMuted};font-size:9px;line-height:1.4;`;
 		footer.textContent = `${this.screen.elements?.length || 0} elementos actuales · Avanzado conserva el editor completo.`;
@@ -2448,11 +2470,15 @@ export class DeathScreenEditor {
 		const addGrid = document.createElement("div");
 		addGrid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:6px;";
 		[
-			{ label: "Título", icon: "type" as StudioIconName, action: () => this.addElement("title", "Título") },
-			{ label: "Texto", icon: "align-left" as StudioIconName, action: () => this.addElement("text", "Texto") },
-			{ label: "Forma", icon: "square" as StudioIconName, action: () => this.insertShape("rectangle") },
-			{ label: "Botón", icon: "check" as StudioIconName, action: () => this.addElement("action_button", "Reaparecer") },
-		].forEach((item) => addGrid.appendChild(this.createSimpleActionButton(item.label, item.icon, item.action)));
+			{ label: "Título", icon: "type" as StudioIconName, type: "title" as DeathScreenElementType, action: () => this.addElement("title", "Título") },
+			{ label: "Texto", icon: "align-left" as StudioIconName, type: "text" as DeathScreenElementType, action: () => this.addElement("text", "Texto") },
+			{ label: "Forma", icon: "square" as StudioIconName, type: "shape" as DeathScreenElementType, action: () => this.insertShape("rectangle") },
+			{ label: "Botón", icon: "check" as StudioIconName, type: "action_button" as DeathScreenElementType, action: () => this.addElement("action_button", "Reaparecer") },
+		].forEach((item) => {
+			const button = this.createSimpleActionButton(item.label, item.icon, item.action);
+			this.applyMotionElementTypeGuard(button, item.type);
+			addGrid.appendChild(button);
+		});
 		wrap.appendChild(addGrid);
 
 		const hint = document.createElement("div");
@@ -2482,6 +2508,21 @@ export class DeathScreenEditor {
 			row.style.background = this.selectedElementIds.has(element.id) ? StudioTokens.colors.surfaceActive : StudioTokens.colors.surface2;
 			row.style.borderColor = this.selectedElementIds.has(element.id) ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderSubtle;
 			row.setAttribute("aria-pressed", String(this.selectedElementIds.has(element.id)));
+			if (!this.isElementTypeAllowedInMotion(element.type)) {
+				const unsupportedTag = document.createElement("span");
+				unsupportedTag.textContent = "No se juega en Viper Motion";
+				unsupportedTag.style.cssText = `
+					font-size: 9px;
+					color: ${StudioTokens.colors.warning};
+					background: rgba(255, 184, 48, 0.14);
+					border: 1px solid rgba(255, 184, 48, 0.35);
+					padding: 1px 5px;
+					border-radius: 3px;
+					white-space: nowrap;
+					flex-shrink: 0;
+				`;
+				row.appendChild(unsupportedTag);
+			}
 			wrap.appendChild(row);
 		});
 		this.layersListEl.appendChild(wrap);
@@ -2841,7 +2882,7 @@ export class DeathScreenEditor {
 			const actionsGrid = document.createElement("div");
 			actionsGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 8px;";
 
-			const createActionBtn = (label: string, icon: StudioIconName, onClick: () => void) => {
+			const createActionBtn = (label: string, icon: StudioIconName, onClick: () => void, elementType?: DeathScreenElementType) => {
 				const b = document.createElement("button");
 				b.type = "button";
 				b.style.cssText = `
@@ -2860,9 +2901,11 @@ export class DeathScreenEditor {
 					transition: ${StudioTokens.transitions.fast};
 				`;
 				b.innerHTML = `${renderStudioIcon(icon, 13, StudioTokens.colors.accent)} <span>${label}</span>`;
-				b.onmouseenter = () => { b.style.borderColor = StudioTokens.colors.accent; };
-				b.onmouseleave = () => { b.style.borderColor = StudioTokens.colors.borderSubtle; };
-				b.onclick = onClick;
+				if (this.applyMotionElementTypeGuard(b, elementType)) {
+					b.onmouseenter = () => { b.style.borderColor = StudioTokens.colors.accent; };
+					b.onmouseleave = () => { b.style.borderColor = StudioTokens.colors.borderSubtle; };
+					b.onclick = onClick;
+				}
 				return b;
 			};
 
@@ -2870,17 +2913,17 @@ export class DeathScreenEditor {
 				const element = this.addElement("text", "Has Sido Eliminado");
 				this.selectElement(element.id);
 				this.setActiveLeftTab("quick_design");
-			}));
+			}, "text"));
 
 			actionsGrid.appendChild(createActionBtn("+ Elegir Fondo", "palette", () => {
 				this.setActiveLeftTab("backgrounds");
 			}));
 
 			actionsGrid.appendChild(createActionBtn("+ Agregar Elemento", "square", () => {
-			const element = this.addElement("title", "FIN DE LA PARTIDA");
-			this.selectElement(element.id);
+				const element = this.addElement("title", "FIN DE LA PARTIDA");
+				this.selectElement(element.id);
 				this.setActiveLeftTab("quick_design");
-			}));
+			}, "title"));
 
 			actionsGrid.appendChild(createActionBtn("+ Usar Diseño Inicial", "layout", () => {
 				this.applyTemplate("viper_overdrive");
@@ -2958,6 +3001,8 @@ export class DeathScreenEditor {
 
 			wrap.appendChild(summaryCard);
 		}
+
+		wrap.appendChild(this.createStartBlankCard());
 
 		// 3. Preset Templates (Protected when composition active)
 		const tmplSec = document.createElement("div");
@@ -3115,16 +3160,16 @@ export class DeathScreenEditor {
 		const addGrid = document.createElement("div");
 		addGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 6px;";
 
-		const quickItems = [
-			{ n: "Título", icon: "type", act: () => this.addElement("title", "Título Principal") },
-			{ n: "Texto / Info", icon: "type", act: () => this.addElement("text", "Texto Descriptivo") },
-			{ n: "Insignia", icon: "badge", act: () => this.addElement("badge", "Insignia Táctica") },
-			{ n: "Forma Cuadrada", icon: "square", act: () => this.insertShape("rectangle") },
-			{ n: "Forma Círculo", icon: "circle", act: () => this.insertShape("circle") },
-			{ n: "Forma Estrella", icon: "star", act: () => this.insertShape("star") },
-			{ n: "Forma Hexágono", icon: "shield", act: () => this.insertShape("hexagon") },
-			{ n: "Botón Acción", icon: "check", act: () => this.addElement("action_button", "Botón Reaparecer") },
-			{ n: "Línea Divisora", icon: "sliders", act: () => this.insertShape("line") },
+		const quickItems: Array<{ n: string; icon: string; type?: DeathScreenElementType; act: () => void }> = [
+			{ n: "Título", icon: "type", type: "title", act: () => this.addElement("title", "Título Principal") },
+			{ n: "Texto / Info", icon: "type", type: "text", act: () => this.addElement("text", "Texto Descriptivo") },
+			{ n: "Insignia", icon: "badge", type: "badge", act: () => this.addElement("badge", "Insignia Táctica") },
+			{ n: "Forma Cuadrada", icon: "square", type: "shape", act: () => this.insertShape("rectangle") },
+			{ n: "Forma Círculo", icon: "circle", type: "shape", act: () => this.insertShape("circle") },
+			{ n: "Forma Estrella", icon: "star", type: "shape", act: () => this.insertShape("star") },
+			{ n: "Forma Hexágono", icon: "shield", type: "shape", act: () => this.insertShape("hexagon") },
+			{ n: "Botón Acción", icon: "check", type: "action_button", act: () => this.addElement("action_button", "Botón Reaparecer") },
+			{ n: "Línea Divisora", icon: "sliders", type: "shape", act: () => this.insertShape("line") },
 			{ n: "Catálogo Completo", icon: "component", act: () => this.renderElementsCatalog() },
 		];
 
@@ -3145,9 +3190,11 @@ export class DeathScreenEditor {
 				transition: ${StudioTokens.transitions.fast};
 			`;
 			b.innerHTML = `${renderStudioIcon(it.icon as any, 14, StudioTokens.colors.accent)} <span>${it.n}</span>`;
-			b.onmouseenter = () => { b.style.borderColor = StudioTokens.colors.accent; b.style.background = StudioTokens.colors.surface3; };
-			b.onmouseleave = () => { b.style.borderColor = StudioTokens.colors.borderSubtle; b.style.background = StudioTokens.colors.surface2; };
-			b.onclick = it.act;
+			if (this.applyMotionElementTypeGuard(b, it.type)) {
+				b.onmouseenter = () => { b.style.borderColor = StudioTokens.colors.accent; b.style.background = StudioTokens.colors.surface3; };
+				b.onmouseleave = () => { b.style.borderColor = StudioTokens.colors.borderSubtle; b.style.background = StudioTokens.colors.surface2; };
+				b.onclick = it.act;
+			}
 			addGrid.appendChild(b);
 		});
 		addSec.appendChild(addGrid);
@@ -3916,8 +3963,10 @@ export class DeathScreenEditor {
 			grid.style.cssText = "display: grid; grid-template-columns: repeat(2, 1fr); grid-gap: 6px;";
 
 			filtered.forEach((item) => {
-				const card = document.createElement("div");
-				card.draggable = true;
+				const card = document.createElement("button");
+				card.type = "button";
+				const allowed = this.isElementTypeAllowedInMotion(item.t);
+				card.draggable = allowed;
 				card.style.cssText = `
 					background: ${StudioTokens.colors.surface2};
 					border: 1px solid ${StudioTokens.colors.borderSubtle};
@@ -3929,22 +3978,26 @@ export class DeathScreenEditor {
 					text-align: center;
 					gap: 4px;
 					cursor: grab;
+					font: inherit;
+					color: inherit;
 					transition: ${StudioTokens.transitions.fast};
 				`;
-				card.ondragstart = (e) => {
-					e.dataTransfer?.setData("text/plain", JSON.stringify({ type: item.t, shapeType: item.s, name: item.n }));
-				};
-				card.onmouseenter = () => {
-					card.style.borderColor = StudioTokens.colors.accent;
-					card.style.background = StudioTokens.colors.surface3;
-				};
-				card.onmouseleave = () => {
-					card.style.borderColor = StudioTokens.colors.borderSubtle;
-					card.style.background = StudioTokens.colors.surface2;
-				};
-				card.onclick = () => {
-					this.addElement(item.t as any, item.n, item.s as any);
-				};
+				if (this.applyMotionElementTypeGuard(card, item.t)) {
+					card.ondragstart = (e) => {
+						e.dataTransfer?.setData("text/plain", JSON.stringify({ type: item.t, shapeType: item.s, name: item.n }));
+					};
+					card.onmouseenter = () => {
+						card.style.borderColor = StudioTokens.colors.accent;
+						card.style.background = StudioTokens.colors.surface3;
+					};
+					card.onmouseleave = () => {
+						card.style.borderColor = StudioTokens.colors.borderSubtle;
+						card.style.background = StudioTokens.colors.surface2;
+					};
+					card.onclick = () => {
+						this.addElement(item.t as any, item.n, item.s as any);
+					};
+				}
 
 				const iconEl = document.createElement("span");
 				iconEl.innerHTML = renderStudioIcon(item.icon as any, 16, StudioTokens.colors.textSecondary);
@@ -4573,6 +4626,10 @@ export class DeathScreenEditor {
 				return;
 			}
 			if (data.type) {
+				if (!this.isElementTypeAllowedInMotion(data.type)) {
+					this.setStatusMessage("No disponible en composiciones Viper Motion");
+					return;
+				}
 				const elem = this.addElement(data.type, data.name, data.shapeType);
 				elem.x = dropX;
 				elem.y = dropY;
@@ -5010,7 +5067,7 @@ export class DeathScreenEditor {
 			const btnGrid = document.createElement("div");
 			btnGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%;";
 
-			const makeQuickBtn = (label: string, icon: any, onClick: () => void, highlight = false) => {
+			const makeQuickBtn = (label: string, icon: any, onClick: () => void, highlight = false, elementType?: DeathScreenElementType) => {
 				const btn = document.createElement("button");
 				btn.type = "button";
 				btn.style.cssText = `
@@ -5029,9 +5086,11 @@ export class DeathScreenEditor {
 					transition: all 0.15s ease;
 				`;
 				btn.innerHTML = `${renderStudioIcon(icon, 13, highlight ? StudioTokens.colors.accent : StudioTokens.colors.textMuted)} <span>${label}</span>`;
-				btn.onmouseenter = () => { btn.style.borderColor = StudioTokens.colors.accent; };
-				btn.onmouseleave = () => { btn.style.borderColor = highlight ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderNormal; };
-				btn.onclick = onClick;
+				if (this.applyMotionElementTypeGuard(btn, elementType)) {
+					btn.onmouseenter = () => { btn.style.borderColor = StudioTokens.colors.accent; };
+					btn.onmouseleave = () => { btn.style.borderColor = highlight ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderNormal; };
+					btn.onclick = onClick;
+				}
 				return btn;
 			};
 
@@ -5039,13 +5098,13 @@ export class DeathScreenEditor {
 				this.addElement("title");
 				this.updateCanvas();
 				this.updatePropertiesPanel();
-			}, true));
+			}, true, "title"));
 
 			btnGrid.appendChild(makeQuickBtn("+ Añadir Forma", "shapes", () => {
 				this.addElement("shape");
 				this.updateCanvas();
 				this.updatePropertiesPanel();
-			}));
+			}, false, "shape"));
 
 			btnGrid.appendChild(makeQuickBtn("+ Elegir Fondo", "palette", () => {
 				this.switchLeftTab("backgrounds");
@@ -10311,6 +10370,7 @@ export class DeathScreenEditor {
 
 		if (this.statusMessage) {
 			const notice = document.createElement("span");
+			notice.setAttribute("role", "status");
 			notice.style.cssText = `color:${StudioTokens.colors.warning}; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;`;
 			notice.textContent = this.statusMessage;
 			notice.title = this.statusMessage;
@@ -10497,14 +10557,227 @@ export class DeathScreenEditor {
 		this.updateAll();
 	}
 
+	private static readonly MOTION_LAYER_TYPE_SET: ReadonlySet<string> = new Set(MOTION_LAYER_TYPES);
+
+	public isElementTypeAllowedInMotion(type: DeathScreenElementType | string): boolean {
+		if ((this.screen.motion as MotionComposition | undefined)?.schemaVersion !== 2) return true;
+		return DeathScreenEditor.MOTION_LAYER_TYPE_SET.has(type);
+	}
+
+	private applyMotionElementTypeGuard(button: HTMLButtonElement, type?: DeathScreenElementType | string): boolean {
+		if (!type || this.isElementTypeAllowedInMotion(type)) return true;
+		button.disabled = true;
+		button.setAttribute("aria-disabled", "true");
+		button.title = "No disponible en composiciones Viper Motion";
+		button.style.opacity = "0.45";
+		button.style.cursor = "not-allowed";
+		return false;
+	}
+
+	private createStartBlankCard(): HTMLElement {
+		const card = document.createElement("div");
+		card.className = "studio-start-blank-card";
+		card.style.cssText = `
+			background: ${StudioTokens.colors.surface2};
+			border: 1px solid ${StudioTokens.colors.borderSubtle};
+			border-radius: ${StudioTokens.radii.md};
+			padding: 10px;
+			display: flex;
+			flex-direction: column;
+			gap: 6px;
+		`;
+
+		const btn = document.createElement("button");
+		btn.type = "button";
+		btn.className = "studio-start-blank-btn";
+		btn.style.cssText = `
+			width: 100%;
+			background: ${StudioTokens.colors.surface3};
+			border: 1px solid ${StudioTokens.colors.borderNormal};
+			border-radius: ${StudioTokens.radii.sm};
+			padding: 8px 10px;
+			color: ${StudioTokens.colors.textPrimary};
+			font-size: ${StudioTokens.typography.sizeSm};
+			font-weight: 600;
+			cursor: pointer;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			gap: 6px;
+			transition: ${StudioTokens.transitions.fast};
+		`;
+		const iconSpan = document.createElement("span");
+		iconSpan.style.cssText = "display:inline-flex; align-items:center;";
+		iconSpan.innerHTML = renderStudioIcon("spark", 13, StudioTokens.colors.accent);
+		const labelSpan = document.createElement("span");
+		labelSpan.textContent = "Empezar en blanco";
+		btn.append(iconSpan, labelSpan);
+		btn.onmouseenter = () => { btn.style.borderColor = StudioTokens.colors.accent; };
+		btn.onmouseleave = () => { btn.style.borderColor = StudioTokens.colors.borderNormal; };
+		btn.onclick = () => {
+			const layerCount = this.screen.elements?.length || 0;
+			if (layerCount > 1 && typeof window !== "undefined" && typeof window.confirm === "function") {
+				if (!window.confirm("Se vaciará el lienzo actual. Puedes deshacerlo con Ctrl+Z.")) {
+					return;
+				}
+			}
+			this.startBlankComposition();
+		};
+
+		const desc = document.createElement("p");
+		desc.style.cssText = `margin: 0; font-size: 10px; color: ${StudioTokens.colors.textSecondary}; line-height: 1.4;`;
+		desc.textContent = "Vacía el lienzo y crea tu propia composición. Se puede deshacer con Ctrl+Z.";
+
+		card.append(btn, desc);
+		return card;
+	}
+
+	public startBlankComposition(): void {
+		this.recordHistory();
+		const prevMotion = this.screen.motion as MotionComposition | undefined;
+		const accent = this.screen.accentColor || "#00d2ff";
+		const respawn: DeathScreenElement = {
+			id: "btn_respawn",
+			name: "Reaparecer",
+			type: "action_button",
+			x: 50,
+			y: 86,
+			width: 24,
+			height: 7,
+			zIndex: 1,
+			content: "Reaparecer",
+			action: "respawn",
+			style: {
+				fontFamily: "rajdhani",
+				fontSize: 16,
+				fontWeight: "700",
+				color: "#ffffff",
+				textAlign: "center",
+				backgroundColor: accent,
+				borderColor: accent,
+				borderWidth: 1,
+				borderStyle: "solid",
+				borderRadius: 4,
+			},
+		};
+		this.screen.elements = [respawn];
+		this.selectedElementIds.clear();
+		this.studioCreatedGroupIds.clear();
+
+		const nextMotion: MotionComposition = {
+			schemaVersion: 2,
+			name: "Mi composición",
+			compatibleTypes: ["death"],
+			durationMs: 6000,
+			layers: [],
+			timeline: [],
+		};
+		let keptBg = false;
+		if (prevMotion && (prevMotion.backgroundScene !== undefined || prevMotion.backgroundTimeline !== undefined)) {
+			if (prevMotion.backgroundScene !== undefined) {
+				nextMotion.backgroundScene = structuredClone(prevMotion.backgroundScene);
+				keptBg = true;
+			}
+			if (prevMotion.backgroundTimeline !== undefined) {
+				nextMotion.backgroundTimeline = structuredClone(prevMotion.backgroundTimeline);
+				keptBg = true;
+			}
+		}
+
+		this.screen.motion = nextMotion;
+		this.screen.customCss = "";
+		this.hasUnsavedChanges = true;
+		this.onSync();
+
+		const validation = validateMotionJson(this.screen.motion, { context: "death" });
+		if (!validation.composition && keptBg) {
+			delete nextMotion.backgroundScene;
+			delete nextMotion.backgroundTimeline;
+			this.onSync();
+		}
+
+		this.selectedMotionTrackIndex = null;
+		this.scheduleHiddenMotionPreviewRebuild();
+		this.updateAll();
+	}
+
+	private pruneV2TracksForDeletedElements(deletedIds: ReadonlySet<string>): number {
+		if ((this.screen.motion as MotionComposition | undefined)?.schemaVersion !== 2) return 0;
+		const composition = this.screen.motion as MotionComposition;
+		const remainingElementIds = new Set((this.screen.elements || []).map((el) => el.id));
+		const remainingGroups = new Set<string>();
+		for (const layer of composition.layers || []) {
+			if (!deletedIds.has(layer.id) && remainingElementIds.has(layer.id) && layer.group) {
+				remainingGroups.add(layer.group);
+			}
+		}
+
+		const oldTracks = composition.timeline || [];
+		const nextTracks: MotionTrack[] = [];
+		let removedCount = 0;
+		const prevSelectedIndex = this.selectedMotionTrackIndex;
+		let nextSelectedIndex: number | null = null;
+
+		oldTracks.forEach((track, idx) => {
+			if (track.target !== undefined) {
+				if (deletedIds.has(track.target)) {
+					removedCount++;
+					return;
+				}
+				if (prevSelectedIndex === idx) nextSelectedIndex = nextTracks.length;
+				nextTracks.push(track);
+				return;
+			}
+			if (Array.isArray(track.targets)) {
+				const remainingTargets = track.targets.filter((id) => !deletedIds.has(id));
+				if (remainingTargets.length === 0) {
+					removedCount++;
+					return;
+				}
+				if (remainingTargets.length === 1) {
+					const converted: MotionTrack = { ...track, target: remainingTargets[0] };
+					delete converted.targets;
+					if (prevSelectedIndex === idx) nextSelectedIndex = nextTracks.length;
+					nextTracks.push(converted);
+					return;
+				}
+				const updated: MotionTrack = { ...track, targets: remainingTargets };
+				if (prevSelectedIndex === idx) nextSelectedIndex = nextTracks.length;
+				nextTracks.push(updated);
+				return;
+			}
+			if (track.group !== undefined) {
+				if (!remainingGroups.has(track.group)) {
+					removedCount++;
+					return;
+				}
+				if (prevSelectedIndex === idx) nextSelectedIndex = nextTracks.length;
+				nextTracks.push(track);
+				return;
+			}
+			if (prevSelectedIndex === idx) nextSelectedIndex = nextTracks.length;
+			nextTracks.push(track);
+		});
+
+		composition.timeline = nextTracks;
+		if (prevSelectedIndex !== null) {
+			this.selectedMotionTrackIndex = nextSelectedIndex;
+		}
+		return removedCount;
+	}
+
 	public removeElement(elemId: string) {
 		if (!this.screen.elements) return;
 		this.recordHistory();
 		this.screen.elements = this.screen.elements.filter((e) => e.id !== elemId);
 		this.selectedElementIds.delete(elemId);
+		const removedTracks = this.pruneV2TracksForDeletedElements(new Set([elemId]));
 		this.hasUnsavedChanges = true;
 		this.onSync();
 		this.updateAll();
+		if (removedTracks > 0) {
+			this.setStatusMessage(`Se quitaron ${removedTracks} animaciones de las capas borradas. Ctrl+Z las recupera.`);
+		}
 	}
 
 	public deleteSelectedElements() {
@@ -10513,8 +10786,12 @@ export class DeathScreenEditor {
 		this.recordHistory();
 		this.screen.elements = this.screen.elements.filter((element) => !ids.has(element.id));
 		this.selectedElementIds.clear();
+		const removedTracks = this.pruneV2TracksForDeletedElements(ids);
 		this.onSync();
 		this.updateAll();
+		if (removedTracks > 0) {
+			this.setStatusMessage(`Se quitaron ${removedTracks} animaciones de las capas borradas. Ctrl+Z las recupera.`);
+		}
 	}
 
 	public updateAll() {

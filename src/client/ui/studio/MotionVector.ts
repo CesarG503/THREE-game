@@ -1,4 +1,5 @@
 import {
+	MOTION_LIMITS,
 	parseMotionPath,
 	type MotionLayer,
 	type MotionShape,
@@ -85,19 +86,76 @@ export function resolveMotionPaint(value: string, paintIds: ReadonlyMap<string, 
 	return trimmed;
 }
 
-/** Returns the saved original `d` or `points` geometry of a built shape, if available. */
+const POINTS_PAIR_RE = /^(-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?),(-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?)$/;
+const DASH_NUM_RE = /^(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/;
+
+function isValidPointsGeom(raw: string): boolean {
+	const trimmed = raw.trim();
+	if (!trimmed) return false;
+	const pairs = trimmed.split(/\s+/);
+	if (pairs.length < 2 || pairs.length > MOTION_LIMITS.polygonPoints) return false;
+	for (const pair of pairs) {
+		const m = POINTS_PAIR_RE.exec(pair);
+		if (!m) return false;
+		const x = Number(m[1]);
+		const y = Number(m[2]);
+		if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 10000 || Math.abs(y) > 10000) return false;
+	}
+	return true;
+}
+
+function parseValidDashAttr(raw: string | null): string | undefined {
+	if (typeof raw !== "string") return undefined;
+	const trimmed = raw.trim();
+	if (!trimmed) return undefined;
+	const parts = trimmed.split(/\s+/);
+	if (parts.length === 0 || parts.length > 8) return undefined;
+	const normalized: string[] = [];
+	for (const part of parts) {
+		if (!DASH_NUM_RE.test(part)) return undefined;
+		const num = Number(part);
+		if (!Number.isFinite(num) || num < 0) return undefined;
+		normalized.push(String(num));
+	}
+	return normalized.join(" ");
+}
+
+/** Returns the saved original `d` or `points` geometry of a built shape (WeakMap or validated `data-vm-geom`). */
 export function getMotionShapeOriginalGeometry(shape: SVGGeometryElement): OriginalShapeGeometry | undefined {
-	return originalShapeGeometry.get(shape);
+	const cached = originalShapeGeometry.get(shape);
+	if (cached) return cached;
+	const raw = shape.getAttribute("data-vm-geom");
+	if (typeof raw !== "string" || !raw) return undefined;
+	const tag = shape.tagName.toLowerCase();
+	if (tag === "path") {
+		if (!parseMotionPath(raw).ok) return undefined;
+		const entry: OriginalShapeGeometry = { attr: "d", value: raw };
+		originalShapeGeometry.set(shape, entry);
+		return entry;
+	}
+	if (tag === "polygon" || tag === "polyline") {
+		if (!isValidPointsGeom(raw)) return undefined;
+		const entry: OriginalShapeGeometry = { attr: "points", value: raw };
+		originalShapeGeometry.set(shape, entry);
+		return entry;
+	}
+	return undefined;
 }
 
 /** The shape's own `dash` (stroke-dasharray), which a draw animation replaces while it runs. */
 export function getMotionShapeDash(shape: SVGGeometryElement): string | undefined {
-	return originalShapeDash.get(shape);
+	const cached = originalShapeDash.get(shape);
+	if (cached !== undefined) return cached;
+	const fromAttr = parseValidDashAttr(shape.getAttribute("data-vm-dash"));
+	if (fromAttr !== undefined) {
+		originalShapeDash.set(shape, fromAttr);
+	}
+	return fromAttr;
 }
 
 /** Restores the original `d` or `points` attribute of a built shape. Returns true when restored. */
 export function restoreMotionShapeGeometry(shape: SVGGeometryElement): boolean {
-	const original = originalShapeGeometry.get(shape);
+	const original = getMotionShapeOriginalGeometry(shape);
 	if (!original) return false;
 	shape.setAttribute(original.attr, original.value);
 	return true;
@@ -165,6 +223,7 @@ function buildShapeElement(
 			const pointsAttr = motionPointsAttr(rawPoints as ReadonlyArray<readonly [number, number]>);
 			if (!pointsAttr) return null;
 			el.setAttribute("points", pointsAttr);
+			el.setAttribute("data-vm-geom", pointsAttr);
 			originalShapeGeometry.set(el, { attr: "points", value: pointsAttr });
 			break;
 		}
@@ -172,6 +231,7 @@ function buildShapeElement(
 			const d = (shape as Record<string, unknown>).d;
 			if (typeof d !== "string" || !parseMotionPath(d).ok) return null;
 			el.setAttribute("d", d);
+			el.setAttribute("data-vm-geom", d);
 			originalShapeGeometry.set(el, { attr: "d", value: d });
 			break;
 		}
@@ -200,9 +260,11 @@ function buildShapeElement(
 	if (shape.strokeLinejoin === "miter" || shape.strokeLinejoin === "round" || shape.strokeLinejoin === "bevel") {
 		el.style.strokeLinejoin = shape.strokeLinejoin;
 	}
-	if (Array.isArray(shape.dash) && shape.dash.length > 0 && shape.dash.every((n) => isFiniteNum(n) && n >= 0)) {
-		el.setAttribute("stroke-dasharray", shape.dash.join(" "));
-		originalShapeDash.set(el, shape.dash.join(" "));
+	if (Array.isArray(shape.dash) && shape.dash.length > 0 && shape.dash.length <= 8 && shape.dash.every((n) => isFiniteNum(n) && n >= 0)) {
+		const dashStr = shape.dash.join(" ");
+		el.setAttribute("stroke-dasharray", dashStr);
+		el.setAttribute("data-vm-dash", dashStr);
+		originalShapeDash.set(el, dashStr);
 	}
 
 	return el;

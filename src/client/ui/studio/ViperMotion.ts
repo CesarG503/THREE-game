@@ -58,12 +58,15 @@ export {
 	seededRandom,
 	motionGroups,
 	trackLayerIds,
+	contractShapeCount,
+	planShapeMorphs,
 	isMotionStyleKey,
 	reducedMotionCss,
 } from "../../../../server/shared/viperMotionContract.ts";
 export type {
 	MotionRuntimeContext,
 	MotionTrackPhase,
+	MotionMorphTransition,
 	MotionComposition,
 	MotionTrack,
 	MotionLayer,

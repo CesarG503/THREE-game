@@ -2,11 +2,13 @@ import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import {
+  contractShapeCount,
   formatMotionText,
   getMotionInitialValues,
   getMotionPhaseDuration,
   motionGradientVector,
   motionPointsAttr,
+  planShapeMorphs,
   resolveMotionPaint,
   splitMotionTimeline,
   validateMotionCss,
@@ -405,5 +407,157 @@ describe('MotionVector: helpers puros y fixture vectorial', () => {
     const result = validateMotionJson(source, { context: 'death' });
     assert.deepEqual(result.errors, []);
     assert.ok(result.composition);
+  });
+
+  test('contrato cuenta figuras reales por capa, rechaza ids repetidos y exige morph.to/motionPath.shape en cada capa', () => {
+    const tri = (id, size) => ({ id, kind: 'polygon', points: [[0, 0], [size, 0], [size / 2, size]] });
+    const layers32 = Array.from({ length: 32 }, (_, i) => ({
+      id: `v${i}`,
+      type: 'vector',
+      shapes: [tri('a', 10), tri('b', 20), tri('c', 30)],
+    }));
+    const allIds = layers32.map((l) => l.id);
+    assert.equal(contractShapeCount(layers32, ['a', 'b', 'c']), 96);
+
+    // 32 capas × 3 figuras con shapes:["a","b","c"] y targets en todas: 20 pistas = 1920 objetivos (> 1500).
+    const overBudget = {
+      schemaVersion: 2,
+      name: 'Presupuesto multicapa',
+      compatibleTypes: ['death'],
+      durationMs: 4000,
+      layers: layers32,
+      timeline: Array.from({ length: 20 }, () => ({
+        targets: allIds,
+        shapes: ['a', 'b', 'c'],
+        at: 0,
+        duration: 400,
+        properties: { opacity: [0, 1] },
+      })),
+    };
+    const overRes = validateMotionJson(overBudget);
+    assert.ok(overRes.errors.some((e) => /objetivos animados/.test(e)), overRes.errors.join(' | '));
+    assert.equal(overRes.budget.animatedTargets, 1920);
+
+    // Una sola pista morph en 32 capas supera morphTracks (8).
+    const overMorph = {
+      schemaVersion: 2,
+      name: 'Morph multicapa',
+      compatibleTypes: ['death'],
+      durationMs: 4000,
+      layers: layers32,
+      timeline: [
+        { targets: allIds, shapes: ['a'], at: 0, duration: 400, properties: { morph: { to: 'b' } } },
+      ],
+    };
+    const overMorphRes = validateMotionJson(overMorph);
+    assert.ok(overMorphRes.errors.some((e) => /figuras con morph/.test(e)), overMorphRes.errors.join(' | '));
+
+    // Lista shapes con ids repetidos.
+    const dupShapes = {
+      schemaVersion: 2,
+      name: 'Ids repetidos',
+      compatibleTypes: ['death'],
+      durationMs: 2000,
+      layers: [{ id: 'v0', type: 'vector', shapes: [tri('a', 10), tri('b', 20)] }],
+      timeline: [
+        { target: 'v0', shapes: ['a', 'a'], at: 0, duration: 400, properties: { opacity: [0, 1] } },
+      ],
+    };
+    const dupRes = validateMotionJson(dupShapes);
+    assert.ok(dupRes.errors.includes('timeline[0].shapes: ids repetidos.'), dupRes.errors.join(' | '));
+
+    // morph.to existe en una capa vector pero falta en otra de la misma pista.
+    const missingMorphTo = {
+      schemaVersion: 2,
+      name: 'Morph parcial',
+      compatibleTypes: ['death'],
+      durationMs: 2000,
+      layers: [
+        { id: 'v0', type: 'vector', shapes: [tri('a', 10), tri('b', 20)] },
+        { id: 'v1', type: 'vector', shapes: [tri('a', 10)] },
+      ],
+      timeline: [
+        { targets: ['v0', 'v1'], shapes: ['a'], at: 0, duration: 400, properties: { morph: { to: 'b' } } },
+      ],
+    };
+    const missingMorphRes = validateMotionJson(missingMorphTo);
+    assert.ok(
+      missingMorphRes.errors.some((e) => e.includes('timeline[0].properties.morph') && e.includes('v1')),
+      missingMorphRes.errors.join(' | '),
+    );
+
+    // motionPath.shape existe en una capa vector pero falta en otra de la misma pista.
+    const missingPath = {
+      schemaVersion: 2,
+      name: 'MotionPath parcial',
+      compatibleTypes: ['death'],
+      durationMs: 2000,
+      layers: [
+        { id: 'v0', type: 'vector', shapes: [tri('a', 10), { id: 'ruta', kind: 'path', d: 'M0 0 L50 50' }] },
+        { id: 'v1', type: 'vector', shapes: [tri('a', 10)] },
+      ],
+      timeline: [
+        { targets: ['v0', 'v1'], shapes: ['a'], at: 0, duration: 400, properties: { motionPath: { shape: 'ruta' } } },
+      ],
+    };
+    const missingPathRes = validateMotionJson(missingPath);
+    assert.ok(
+      missingPathRes.errors.some((e) => e.includes('timeline[0].properties.motionPath') && e.includes('v1')),
+      missingPathRes.errors.join(' | '),
+    );
+  });
+
+  test('planShapeMorphs planifica la cadena determinista A→B, B→C, C→B con orígenes original, b y c', () => {
+    const tri = (id, size) => ({ id, kind: 'polygon', points: [[0, 0], [size, 0], [size / 2, size]] });
+    const composition = {
+      schemaVersion: 2,
+      name: 'Cadena morph',
+      compatibleTypes: ['death'],
+      durationMs: 3000,
+      layers: [
+        { id: 'art', type: 'vector', shapes: [tri('a', 10), tri('b', 20), tri('c', 30)] },
+      ],
+      timeline: [
+        // Desordenadas adrede para comprobar el orden enter < ambient < exit y por inicio.
+        { target: 'art', shapes: ['a'], phase: 'exit', at: 0, duration: 400, properties: { morph: { to: 'b' } } },
+        { target: 'art', shapes: ['a'], phase: 'enter', at: 600, duration: 400, properties: { morph: { to: 'c' } } },
+        { target: 'art', shapes: ['a'], phase: 'enter', at: 0, duration: 400, properties: { morph: { to: 'b' } } },
+      ],
+    };
+    assert.deepEqual(validateMotionJson(composition).errors, []);
+    const plan = planShapeMorphs(composition, 'art', 'a');
+    assert.equal(plan.length, 3);
+    assert.deepEqual(
+      plan.map((t) => ({ index: t.index, phase: t.phase, from: t.from, to: t.to })),
+      [
+        { index: 0, phase: 'enter', from: 'original', to: 'b' },
+        { index: 1, phase: 'enter', from: 'b', to: 'c' },
+        { index: 2, phase: 'exit', from: 'c', to: 'b' },
+      ],
+    );
+  });
+
+  test('planShapeMorphs: un morph con loop alternado par vuelve a su origen y el siguiente sale de ahí', () => {
+    const tri = (id, size) => ({ id, kind: 'polygon', points: [[0, 0], [size, 0], [size / 2, size]] });
+    const composition = {
+      schemaVersion: 2,
+      name: 'Cadena alternada',
+      compatibleTypes: ['death'],
+      durationMs: 3000,
+      layers: [{ id: 'art', type: 'vector', shapes: [tri('a', 10), tri('b', 20), tri('c', 30)] }],
+      timeline: [
+        { target: 'art', shapes: ['a'], phase: 'enter', at: 0, duration: 200, loop: 1, alternate: true, properties: { morph: { to: 'b' } } },
+        { target: 'art', shapes: ['a'], phase: 'enter', at: 500, duration: 200, properties: { morph: { to: 'c' } } },
+      ],
+    };
+    assert.deepEqual(validateMotionJson(composition).errors, []);
+    const plan = planShapeMorphs(composition, 'art', 'a');
+    assert.deepEqual(
+      plan.map((t) => ({ from: t.from, to: t.to, endsAtFrom: t.endsAtFrom })),
+      [
+        { from: 'original', to: 'b', endsAtFrom: true },
+        { from: 'original', to: 'c', endsAtFrom: false },
+      ],
+    );
   });
 });

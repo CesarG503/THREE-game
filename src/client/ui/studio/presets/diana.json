@@ -169,7 +169,8 @@
 				"color": "var(--vm-tinta)",
 				"textAlign": "center",
 				"letterSpacing": 6,
-				"lineHeight": 1
+				"lineHeight": 1,
+				"textShadow": "none"
 			}
 		},
 		{

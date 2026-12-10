@@ -444,10 +444,14 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		cancelAmbient();
 		for (const anim of enterAnimations.splice(0)) anim.cancel();
 
+		if (disposed || reducedMotion || phases.exit.length === 0) {
+			exitPromise = Promise.resolve();
+			return exitPromise;
+		}
 		// The artistic length is free (within durationMs). Screens never wait for it: the engine has
 		// already moved on when an exit plays (see ScreenExperiencePlayer.detachForMotionExit).
 		const exitDuration = getMotionPhaseSpan(resolveNode, phases.exit, { composition, segments: segmentIndex ?? undefined });
-		if (disposed || reducedMotion || phases.exit.length === 0 || exitDuration <= 0) {
+		if (exitDuration <= 0) {
 			exitPromise = Promise.resolve();
 			return exitPromise;
 		}

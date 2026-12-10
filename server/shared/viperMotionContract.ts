@@ -1100,9 +1100,24 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			if (track.segments !== undefined) { errors.push(`${at}: usa segments o shapes, no los dos.`); return; }
 			const vectors = layerIds.map((id) => infos.get(id)!).filter((i) => i.layer.type === "vector");
 			if (vectors.length !== layerIds.length) { errors.push(`${at}.shapes: solo en capas de tipo vector.`); return; }
-			if (track.shapes === "*") count = vectors.reduce((n, i) => n + i.shapes.size, 0);
-			else if (!Array.isArray(track.shapes) || !track.shapes.length || track.shapes.some((s: unknown) => !vectors.some((i) => i.shapes.has(s as string)))) { errors.push(`${at}.shapes: lista de ids de figuras de la capa, o "*".`); return; }
-			else count = track.shapes.length;
+			if (track.shapes === "*") {
+				count = vectors.reduce((n, i) => n + i.shapes.size, 0);
+			} else if (!Array.isArray(track.shapes) || !track.shapes.length || track.shapes.some((s: unknown) => typeof s !== "string")) {
+				errors.push(`${at}.shapes: lista de ids de figuras de la capa, o "*".`); return;
+			} else {
+				const uniqueShapes = new Set<string>(track.shapes);
+				if (uniqueShapes.size !== track.shapes.length) {
+					errors.push(`${at}.shapes: ids repetidos.`); return;
+				}
+				if (track.shapes.some((s: string) => !vectors.some((i) => i.shapes.has(s)))) {
+					errors.push(`${at}.shapes: lista de ids de figuras de la capa, o "*".`); return;
+				}
+				count = vectors.reduce((n, i) => {
+					let matched = 0;
+					for (const id of uniqueShapes) if (i.shapes.has(id)) matched++;
+					return n + matched;
+				}, 0);
+			}
 			for (const i of vectors) for (const [id, s] of i.shapes) if (track.shapes === "*" || track.shapes.includes(id)) shapeKinds.add(s.kind);
 			kind = "shape";
 		}
@@ -1157,15 +1172,39 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			if (!spec.on.includes(kind)) { errors.push(`${pat}: no se puede animar en ${kind === "shape" ? "figuras" : kind === "segment" ? "segmentos de texto" : "capas"}.`); continue; }
 			if (spec.kind === "morph") {
 				morphs += count;
-				const targetShape = isObj(value) && typeof value.to === "string" ? layerIds.map((id) => infos.get(id)!.shapes.get(value.to)).find(Boolean) : undefined;
-				if (!isObj(value) || Object.keys(value).some((k) => k !== "to") || !targetShape) errors.push(`${pat}: usa { "to": "idDeFigura" } con una figura de la misma capa.`);
-				else if (!MORPHABLE.has(targetShape.kind) || [...shapeKinds].some((k) => !MORPHABLE.has(k))) errors.push(`${pat}: morph funciona entre figuras path, polygon y polyline.`);
+				if (!isObj(value) || typeof value.to !== "string" || Object.keys(value).some((k) => k !== "to")) {
+					errors.push(`${pat}: usa { "to": "idDeFigura" } con una figura de la misma capa.`);
+					continue;
+				}
+				const missingLayer = layerIds.find((id) => !infos.get(id)!.shapes.has(value.to));
+				if (missingLayer) {
+					errors.push(
+						layerIds.length > 1
+							? `${pat}: la figura destino "${value.to}" no existe en la capa vector "${missingLayer}"; debe existir en cada capa vector de la pista.`
+							: `${pat}: usa { "to": "idDeFigura" } con una figura de la misma capa.`,
+					);
+				} else {
+					const targetShapes = layerIds.map((id) => infos.get(id)!.shapes.get(value.to)!);
+					if (targetShapes.some((s) => !MORPHABLE.has(s.kind)) || [...shapeKinds].some((k) => !MORPHABLE.has(k))) {
+						errors.push(`${pat}: morph funciona entre figuras path, polygon y polyline.`);
+					}
+				}
 				continue;
 			}
 			if (spec.kind === "motionPath") {
 				motionPaths += count;
-				const pathShape = isObj(value) && typeof value.shape === "string" ? layerIds.map((id) => infos.get(id)!.shapes.get(value.shape)).find(Boolean) : undefined;
-				if (!isObj(value) || Object.keys(value).some((k) => k !== "shape") || !pathShape) errors.push(`${pat}: usa { "shape": "idDeTrazado" } con una figura de la misma capa.`);
+				if (!isObj(value) || typeof value.shape !== "string" || Object.keys(value).some((k) => k !== "shape")) {
+					errors.push(`${pat}: usa { "shape": "idDeTrazado" } con una figura de la misma capa.`);
+					continue;
+				}
+				const missingLayer = layerIds.find((id) => !infos.get(id)!.shapes.has(value.shape));
+				if (missingLayer) {
+					errors.push(
+						layerIds.length > 1
+							? `${pat}: el trazado "${value.shape}" no existe en la capa vector "${missingLayer}"; debe existir en cada capa vector de la pista.`
+							: `${pat}: usa { "shape": "idDeTrazado" } con una figura de la misma capa.`,
+					);
+				}
 				continue;
 			}
 			if (!Array.isArray(value) || value.length < 2 || value.length > (v2 ? MOTION_LIMITS.keyframes : 2)) { errors.push(`${pat}: usa ${v2 ? `de 2 a ${MOTION_LIMITS.keyframes} valores [v0, v1, …]` : "[desde, hasta]"}.`); continue; }
@@ -1286,6 +1325,89 @@ export function trackLayerIds(track: MotionTrack, groups?: Map<string, string[]>
 	if (Array.isArray(track.targets)) return [...new Set(track.targets)];
 	if (typeof track.group === "string") return groups?.get(track.group) ?? [];
 	return [];
+}
+
+/** Number of shapes matched across `layers` by a shape selection ("*" or unique ids per layer). */
+export function contractShapeCount(layers: ReadonlyArray<Pick<MotionLayer, "type" | "shapes">>, selection: string[] | "*"): number {
+	if (selection === "*") {
+		return layers.reduce((n, l) => n + (l.type === "vector" && Array.isArray(l.shapes) ? l.shapes.length : 0), 0);
+	}
+	if (!Array.isArray(selection) || selection.length === 0) return 0;
+	const wanted = new Set(selection);
+	let total = 0;
+	for (const layer of layers) {
+		if (layer.type !== "vector" || !Array.isArray(layer.shapes)) continue;
+		const seen = new Set<string>();
+		for (const shape of layer.shapes) {
+			if (shape && typeof shape.id === "string" && wanted.has(shape.id) && !seen.has(shape.id)) {
+				seen.add(shape.id);
+				total++;
+			}
+		}
+	}
+	return total;
+}
+
+const MORPH_PHASE_ORDER: Record<MotionTrackPhase, number> = { enter: 0, ambient: 1, exit: 2 };
+
+export interface MotionMorphTransition {
+	index: number;
+	phase: MotionTrackPhase;
+	start: number;
+	from: "original" | string;
+	to: string;
+	/** True when a counted `loop` with `alternate` brings the shape back to `from` (an even number of passes). */
+	endsAtFrom: boolean;
+}
+
+/**
+ * Pure morph planner for a single vector shape across the expanded composition timeline.
+ * Order: phase (enter < ambient < exit), then resolved start time, then timeline order.
+ * The first transition starts from "original"; each subsequent one starts where the previous one really
+ * ended: its `to`, or its `from` when a counted alternate loop brings it back.
+ */
+export function planShapeMorphs(
+	composition: Pick<MotionComposition, "timeline"> & Partial<Pick<MotionComposition, "layers" | "labels">>,
+	layerId: string,
+	shapeId: string,
+): MotionMorphTransition[] {
+	if (!layerId || !shapeId) return [];
+	const groups = composition.layers ? motionGroups({ layers: composition.layers }) : undefined;
+	const expanded = expandMotionTimeline(composition.timeline || []);
+	const matched: Array<{ phase: MotionTrackPhase; start: number; order: number; to: string; endsAtFrom: boolean }> = [];
+	expanded.forEach((track, order) => {
+		if (!track.shapes) return;
+		const morphRaw = track.properties?.morph as { to?: unknown } | undefined;
+		if (!isObj(morphRaw) || typeof morphRaw.to !== "string" || !morphRaw.to) return;
+		const ids = trackLayerIds(track, groups);
+		if (!ids.includes(layerId)) return;
+		const selectsShape = track.shapes === "*" || (Array.isArray(track.shapes) && track.shapes.includes(shapeId));
+		if (!selectsShape) return;
+		const phase: MotionTrackPhase = track.phase === "ambient" || track.phase === "exit" ? track.phase : "enter";
+		const start = resolveTrackStart(track, composition.labels);
+		const endsAtFrom = typeof track.loop === "number" && track.alternate === true && (track.loop + 1) % 2 === 0;
+		matched.push({ phase, start, order, to: morphRaw.to, endsAtFrom });
+	});
+	matched.sort((a, b) =>
+		(MORPH_PHASE_ORDER[a.phase] - MORPH_PHASE_ORDER[b.phase]) ||
+		(a.start - b.start) ||
+		(a.order - b.order),
+	);
+	const transitions: MotionMorphTransition[] = [];
+	let currentFrom: "original" | string = "original";
+	for (let i = 0; i < matched.length; i++) {
+		const item = matched[i]!;
+		transitions.push({
+			index: i,
+			phase: item.phase,
+			start: item.start,
+			from: currentFrom,
+			to: item.to,
+			endsAtFrom: item.endsAtFrom,
+		});
+		if (!item.endsAtFrom) currentFrom = item.to;
+	}
+	return transitions;
 }
 
 const INTENSITY_PROPERTIES = new Set([...TRANSFORM_PROPERTIES, "blur"]);

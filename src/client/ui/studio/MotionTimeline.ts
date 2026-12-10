@@ -14,8 +14,10 @@ import {
 	MOTION_EASE_NAMES,
 	MOTION_LIMITS,
 	computeStaggerDelays,
+	contractShapeCount,
 	getMotionPhaseDuration,
 	motionGroups,
+	planShapeMorphs,
 	resolveTrackStart,
 	resolveTrackValues,
 	splitMotionTimeline,
@@ -24,10 +26,13 @@ import {
 	validateMotionCss,
 	type MotionComposition,
 	type MotionEase,
+	type MotionLayer,
+	type MotionMorphTransition,
 	type MotionSegmentIndex,
 	type MotionSegmentKind,
 	type MotionTargetNode,
 	type MotionTrack,
+	type MotionTrackPhase,
 } from "./ViperMotion";
 
 export type { MotionTargetNode };
@@ -114,9 +119,10 @@ export interface MotionAnimation {
 
 export type MotionNodeResolver = (targetId: string) => HTMLElement | undefined;
 
-/** Composition-wide settings the track runner needs (groups, labels, speed, intensity). */
+/** Composition-wide settings the track runner needs (groups, labels, speed, intensity, timeline). */
 export type MotionPlaybackContext = Pick<MotionComposition, "layers" | "labels" | "speed" | "intensity"> & {
 	durationMs?: number;
+	timeline?: MotionTrack[];
 };
 
 const EASE_NAMES = new Set(MOTION_EASE_NAMES);
@@ -181,10 +187,31 @@ type DrawableTarget = ReturnType<typeof createDrawable>[number];
 type MotionPathFn = ReturnType<typeof createMotionPath>["translateX"];
 type MotionAnimePropValue = Array<number | string> | MotionPathFn;
 
+interface ShapeMorphCacheEntry {
+	signature: string;
+	pairs: Map<number, [string, string] | null>;
+}
+
+interface ShapeLayerRef {
+	layerId: string;
+	layerNode: HTMLElement;
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
 const MORPHABLE_TAGS = new Set(["path", "polygon", "polyline"]);
 const MORPH_SAMPLES = 240;
+const DRAWABLE_PATH_LENGTH = 1000;
 const drawableCache = new WeakMap<SVGGeometryElement, DrawableTarget>();
-const morphCache = new WeakMap<SVGGeometryElement, Map<string, [string, string]>>();
+const morphCache = new WeakMap<SVGGeometryElement, ShapeMorphCacheEntry>();
+
+function endsAtFirst(loop: number | true | undefined, alternate: boolean | undefined): boolean {
+	return typeof loop === "number" && Boolean(alternate) && (loop + 1) % 2 === 0;
+}
+
+function effectiveFinalValue<T>(list: readonly T[], loop: number | true | undefined, alternate: boolean | undefined): T | undefined {
+	if (!list.length) return undefined;
+	return endsAtFirst(loop, alternate) ? list[0] : list[list.length - 1];
+}
 
 function isSvgGeometry(node: MotionTargetNode): node is SVGGeometryElement {
 	return typeof (node as SVGGeometryElement).getTotalLength === "function";
@@ -208,13 +235,36 @@ function parseDrawPair(value?: string): [number, number] {
 	return [Number.isFinite(start) ? start : 0, Number.isFinite(end) ? end : 0];
 }
 
-/** Draw replaces stroke-dasharray while it runs: once a dashed stroke is fully drawn, its own dash comes back. */
+/** Draw replaces stroke-dasharray while it runs: once a dashed stroke is fully drawn, its own dash comes back scaled to pathLength=1000. */
 function settleDrawnDash(el: SVGGeometryElement, value: string | undefined): void {
 	const dash = getMotionShapeDash(el);
 	if (!dash) return;
 	const [start, end] = parseDrawPair(value);
 	if (start !== 0 || end !== 1) return;
-	el.setAttribute("stroke-dasharray", dash);
+	const totalLength = safeTotalLength(el);
+	if (totalLength === null) {
+		el.removeAttribute("stroke-dasharray");
+		el.setAttribute("stroke-dashoffset", "0");
+		return;
+	}
+	const scale = DRAWABLE_PATH_LENGTH / totalLength;
+	const rawNums = dash.trim().split(/\s+/).map(Number);
+	if (!rawNums.length || rawNums.some((n) => !Number.isFinite(n) || n < 0)) {
+		el.removeAttribute("stroke-dasharray");
+		el.setAttribute("stroke-dashoffset", "0");
+		return;
+	}
+	const normalized: string[] = [];
+	for (const n of rawNums) {
+		const scaled = Math.round(n * scale * 1e4) / 1e4;
+		if (!Number.isFinite(scaled) || scaled < 0) {
+			el.removeAttribute("stroke-dasharray");
+			el.setAttribute("stroke-dashoffset", "0");
+			return;
+		}
+		normalized.push(String(scaled));
+	}
+	el.setAttribute("stroke-dasharray", normalized.join(" "));
 	el.setAttribute("stroke-dashoffset", "0");
 }
 
@@ -234,20 +284,42 @@ function getDrawable(el: SVGGeometryElement, initialValue?: string): DrawableTar
 	}
 }
 
-function resolveMorphValues(
+function countMorphPoints(geom: string, attr: "d" | "points"): number {
+	const trimmed = geom.trim();
+	if (!trimmed) return 0;
+	if (attr === "points") {
+		return trimmed.split(/\s+/).length;
+	}
+	const nums = trimmed.match(/-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g);
+	return nums ? Math.ceil(nums.length / 2) : 0;
+}
+
+function findOwnerSvg(el: SVGGeometryElement): Element | null {
+	if (el.ownerSVGElement) return el.ownerSVGElement;
+	if (typeof el.closest === "function") {
+		const found = el.closest("svg");
+		if (found) return found;
+	}
+	let cur: Node | null = el.parentNode;
+	while (cur) {
+		if (cur.nodeType === 1 && (cur as Element).tagName.toLowerCase() === "svg") return cur as Element;
+		cur = cur.parentNode;
+	}
+	return null;
+}
+
+function sampleMorphPair(
 	origin: SVGGeometryElement,
+	originTag: string,
+	attr: "d" | "points",
+	sourceGeom: string,
 	layerNode: HTMLElement | undefined,
 	to: string,
-): { attr: "d" | "points"; values: [string, string] } | null {
-	const originTag = origin.tagName.toLowerCase();
-	if (!MORPHABLE_TAGS.has(originTag)) {
-		console.warn(`[Motion] morph omitido: la figura origen <${originTag}> no admite morph.`);
+): [string, string] | null {
+	if (!sourceGeom) {
+		console.warn(`[Motion] morph omitido hacia "${to}": geometría de origen vacía.`);
 		return null;
 	}
-	const attr: "d" | "points" = originTag === "path" ? "d" : "points";
-	const cached = morphCache.get(origin)?.get(to);
-	if (cached) return { attr, values: cached };
-
 	const target = layerNode ? findMotionShape(layerNode, to) : undefined;
 	if (!target) {
 		console.warn(`[Motion] morph omitido: no se encontró la figura destino "${to}".`);
@@ -258,43 +330,154 @@ function resolveMorphValues(
 		console.warn(`[Motion] morph omitido: la figura destino <${targetTag}> no admite morph.`);
 		return null;
 	}
-	const originLength = safeTotalLength(origin);
-	const targetLength = safeTotalLength(target);
-	if (originLength === null || targetLength === null) {
-		console.warn(`[Motion] morph omitido hacia "${to}": geometría inválida o de longitud cero.`);
+	const doc = origin.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+	if (!doc || typeof doc.createElementNS !== "function") {
+		console.warn(`[Motion] morph omitido hacia "${to}": documento no disponible para crear la sonda.`);
 		return null;
 	}
-	// About 240 samples whatever the viewBox: corners stay sharp and the cost stays bounded.
-	const precision = MORPH_SAMPLES / Math.max(originLength, targetLength);
 
-	const savedOriginal = getMotionShapeOriginalGeometry(origin);
-	const fallbackValue = savedOriginal ? savedOriginal.value : (origin.getAttribute(attr) ?? "");
-	const restoreOrigin = () => {
-		if (!restoreMotionShapeGeometry(origin)) {
-			origin.setAttribute(attr, fallbackValue);
-		}
-	};
+	const svg = findOwnerSvg(origin) ?? findOwnerSvg(target);
+	const probe = doc.createElementNS(SVG_NS, originTag) as SVGGeometryElement;
+	probe.setAttribute(attr, sourceGeom);
+	probe.setAttribute("visibility", "hidden");
 
+	let targetProbe: SVGGeometryElement | null = null;
+	const targetOrig = getMotionShapeOriginalGeometry(target);
+	const targetAttr: "d" | "points" = targetTag === "path" ? "d" : "points";
+	if (targetOrig && (target === origin || target.getAttribute(targetAttr) !== targetOrig.value)) {
+		targetProbe = doc.createElementNS(SVG_NS, targetTag) as SVGGeometryElement;
+		targetProbe.setAttribute(targetAttr, targetOrig.value);
+		targetProbe.setAttribute("visibility", "hidden");
+	}
+	const targetForSample = targetProbe ?? target;
+
+	if (svg) {
+		svg.appendChild(probe);
+		if (targetProbe) svg.appendChild(targetProbe);
+	}
 	try {
-		const computed = morphTo(target, precision)(origin, 0, 1);
-		restoreOrigin();
+		const probeLength = safeTotalLength(probe);
+		const targetLength = safeTotalLength(targetForSample);
+		if (probeLength === null || targetLength === null) {
+			console.warn(`[Motion] morph omitido hacia "${to}": geometría inválida o de longitud cero.`);
+			return null;
+		}
+		// Bounded to ~240 samples whatever the viewBox: corners stay sharp and the cost stays bounded.
+		const precision = MORPH_SAMPLES / Math.max(probeLength, targetLength);
+		if (!Number.isFinite(precision) || precision <= 0) {
+			console.warn(`[Motion] morph omitido hacia "${to}": precisión de muestreo inválida.`);
+			return null;
+		}
+		const computed = morphTo(targetForSample, precision)(probe, 0, 1);
 		if (!Array.isArray(computed) || typeof computed[0] !== "string" || typeof computed[1] !== "string") {
 			console.warn(`[Motion] morph omitido hacia "${to}": morphTo no devolvió un par válido.`);
 			return null;
 		}
-		const pair: [string, string] = [computed[0], computed[1]];
-		let byTarget = morphCache.get(origin);
-		if (!byTarget) {
-			byTarget = new Map();
-			morphCache.set(origin, byTarget);
+		const [v1, v2] = computed;
+		const p1 = countMorphPoints(v1, attr);
+		const p2 = countMorphPoints(v2, attr);
+		if (
+			p1 === 0 || p2 === 0 ||
+			p1 > MORPH_SAMPLES + 2 || p2 > MORPH_SAMPLES + 2 ||
+			/NaN|Infinity/i.test(v1) || /NaN|Infinity/i.test(v2)
+		) {
+			console.warn(`[Motion] morph descartado hacia "${to}": muestras fuera de límite (${p1}, ${p2}; máximo ${MORPH_SAMPLES + 2}).`);
+			return null;
 		}
-		byTarget.set(to, pair);
-		return { attr, values: pair };
+		return [v1, v2];
 	} catch (err) {
-		restoreOrigin();
 		console.warn(`[Motion] morph falló hacia "${to}":`, err);
 		return null;
+	} finally {
+		if (probe.parentNode) probe.parentNode.removeChild(probe);
+		if (targetProbe?.parentNode) targetProbe.parentNode.removeChild(targetProbe);
 	}
+}
+
+function matchMorphTransitionIndex(
+	plan: readonly MotionMorphTransition[],
+	track: MotionTrack,
+	to: string,
+	labels: Record<string, number> | undefined,
+	used: Set<number>,
+): number {
+	const phase: MotionTrackPhase = track.phase === "ambient" || track.phase === "exit" ? track.phase : "enter";
+	const start = resolveTrackStart(track, labels);
+	for (const item of plan) {
+		if (!used.has(item.index) && item.phase === phase && item.start === start && item.to === to) {
+			used.add(item.index);
+			return item.index;
+		}
+	}
+	return -1;
+}
+
+function resolveMorphValues(
+	origin: SVGGeometryElement,
+	layerRef: ShapeLayerRef | undefined,
+	track: MotionTrack,
+	to: string,
+	composition: MotionPlaybackContext | undefined,
+	fallbackTracks: MotionTrack[],
+	usedTransitions: Map<SVGGeometryElement, Set<number>>,
+): { attr: "d" | "points"; values: [string, string] } | null {
+	const originTag = origin.tagName.toLowerCase();
+	if (!MORPHABLE_TAGS.has(originTag)) {
+		console.warn(`[Motion] morph omitido: la figura origen <${originTag}> no admite morph.`);
+		return null;
+	}
+	const attr: "d" | "points" = originTag === "path" ? "d" : "points";
+	const shapeId = origin.getAttribute("data-vm-shape") ?? origin.dataset?.vmShape ?? "";
+	const layerId = layerRef?.layerId ?? "";
+	const planSource = {
+		layers: composition?.layers,
+		labels: composition?.labels,
+		timeline: composition?.timeline ?? fallbackTracks,
+	};
+	let plan = layerId && shapeId ? planShapeMorphs(planSource, layerId, shapeId) : [];
+	let used = usedTransitions.get(origin);
+	if (!used) {
+		used = new Set<number>();
+		usedTransitions.set(origin, used);
+	}
+	let transitionIndex = matchMorphTransitionIndex(plan, track, to, composition?.labels, used);
+	if (transitionIndex < 0) {
+		const phase: MotionTrackPhase = track.phase === "ambient" || track.phase === "exit" ? track.phase : "enter";
+		const start = resolveTrackStart(track, composition?.labels);
+		plan = [{ index: 0, phase, start, from: "original", to, endsAtFrom: false }];
+		transitionIndex = 0;
+	}
+
+	const signature = plan.map((t) => `${t.phase}:${t.start}:${t.to}:${t.endsAtFrom ? 1 : 0}`).join("|");
+	let cacheEntry = morphCache.get(origin);
+	if (!cacheEntry || cacheEntry.signature !== signature) {
+		cacheEntry = { signature, pairs: new Map() };
+		morphCache.set(origin, cacheEntry);
+	}
+
+	if (cacheEntry.pairs.has(transitionIndex)) {
+		const cached = cacheEntry.pairs.get(transitionIndex);
+		return cached ? { attr, values: cached } : null;
+	}
+
+	const savedOriginal = getMotionShapeOriginalGeometry(origin);
+	let currentGeom = savedOriginal ? savedOriginal.value : (origin.getAttribute(attr) ?? "");
+
+	for (let i = 0; i <= transitionIndex; i++) {
+		if (cacheEntry.pairs.has(i)) {
+			const prev = cacheEntry.pairs.get(i);
+			if (prev) currentGeom = plan[i]!.endsAtFrom ? prev[0] : prev[1];
+			continue;
+		}
+		const step = plan[i]!;
+		const pair = sampleMorphPair(origin, originTag, attr, currentGeom, layerRef?.layerNode, step.to);
+		cacheEntry.pairs.set(i, pair);
+		// A counted alternate loop (even passes) brings the shape back: the next morph starts from there.
+		if (pair) currentGeom = step.endsAtFrom ? pair[0] : pair[1];
+	}
+
+	const result = cacheEntry.pairs.get(transitionIndex) ?? null;
+	return result ? { attr, values: result } : null;
 }
 
 function sampleMotionPathPose(
@@ -330,14 +513,14 @@ function resolveShapeLayerMap(
 	resolveNode: MotionNodeResolver,
 	track: MotionTrack,
 	groups: Map<string, string[]> | undefined,
-): Map<SVGGeometryElement, HTMLElement> | undefined {
+): Map<SVGGeometryElement, ShapeLayerRef> | undefined {
 	if (!track.shapes) return undefined;
-	const map = new Map<SVGGeometryElement, HTMLElement>();
-	for (const id of trackLayerIds(track, groups)) {
-		const layerNode = resolveNode(id);
+	const map = new Map<SVGGeometryElement, ShapeLayerRef>();
+	for (const layerId of trackLayerIds(track, groups)) {
+		const layerNode = resolveNode(layerId);
 		if (!layerNode) continue;
 		for (const shape of motionShapeNodes(layerNode, track.shapes)) {
-			map.set(shape, layerNode);
+			map.set(shape, { layerId, layerNode });
 		}
 	}
 	return map;
@@ -455,7 +638,7 @@ export function applyMotionInitialStates(
 			}
 			const mpRaw = track.shapes ? (track.properties?.motionPath as { shape?: unknown } | undefined) : undefined;
 			if (mpRaw && typeof mpRaw === "object" && typeof mpRaw.shape === "string" && isSvgGeometry(node)) {
-				const layerNode = layerByShape?.get(node);
+				const layerNode = layerByShape?.get(node)?.layerNode;
 				const pathEl = layerNode ? findMotionShape(layerNode, mpRaw.shape) : undefined;
 				const pose = pathEl ? sampleMotionPathPose(pathEl, false) : null;
 				if (pose) {
@@ -488,7 +671,7 @@ export function applyMotionInitialStates(
 	}
 }
 
-/** Puts every track target in the last value of its tracks (reduced motion, already-covered screens). */
+/** Puts every track target in the effective final value of its tracks (reduced motion, already-covered screens). */
 export function applyMotionFinalStates(
 	resolveNode: MotionNodeResolver,
 	tracks: MotionTrack[],
@@ -496,11 +679,12 @@ export function applyMotionFinalStates(
 ): void {
 	const composition = options.composition;
 	const groups = composition ? motionGroups(composition) : undefined;
-	const end = (t: MotionTrack) => resolveTrackStart(t, composition?.labels) + t.duration;
+	const end = (t: MotionTrack) => resolveTrackStart(t, composition?.labels) + t.duration * ((t.loop ?? 0) + 1);
 	const finalValues = new Map<MotionTargetNode, Record<string, number | string>>();
 	const finalDraw = new Map<SVGGeometryElement, string>();
 	const finalMorph = new Map<SVGGeometryElement, { attr: "d" | "points"; value: string }>();
 	const scrambleIndices = new Map<HTMLElement, number>();
+	const usedMorphTransitions = new Map<SVGGeometryElement, Set<number>>();
 	for (const track of [...tracks].sort((a, b) => end(a) - end(b))) {
 		const targets = resolveTrackTargets(resolveNode, track, groups, options.segments);
 		if (!targets) continue;
@@ -510,22 +694,24 @@ export function applyMotionFinalStates(
 			const values = finalValues.get(node) || {};
 			for (const [key, list] of Object.entries(resolveTrackValues(track, index, targets.length, composition?.intensity ?? 1))) {
 				if (!list.length) continue;
+				const effective = effectiveFinalValue(list, track.loop, track.alternate);
+				if (effective === undefined) continue;
 				if (key === "draw") {
-					const last = list[list.length - 1];
-					if (track.shapes && isSvgGeometry(node) && typeof last === "string") {
-						finalDraw.set(node, last);
+					if (track.shapes && isSvgGeometry(node) && typeof effective === "string") {
+						finalDraw.set(node, effective);
 					}
 					continue;
 				}
-				values[key] = list[list.length - 1]!;
+				values[key] = effective;
 				if (key === "scramble" && track.segments && node instanceof HTMLElement) scrambleIndices.set(node, index);
 			}
 			if (track.shapes && isSvgGeometry(node)) {
-				const layerNode = layerByShape?.get(node);
+				const layerRef = layerByShape?.get(node);
+				const layerNode = layerRef?.layerNode;
 				const mpRaw = track.properties?.motionPath as { shape?: unknown } | undefined;
 				if (mpRaw && typeof mpRaw === "object" && typeof mpRaw.shape === "string") {
 					const pathEl = layerNode ? findMotionShape(layerNode, mpRaw.shape) : undefined;
-					const pose = pathEl ? sampleMotionPathPose(pathEl, true) : null;
+					const pose = pathEl ? sampleMotionPathPose(pathEl, !endsAtFirst(track.loop, track.alternate)) : null;
 					if (pose) {
 						values.translateX = pose.translateX;
 						values.translateY = pose.translateY;
@@ -536,9 +722,12 @@ export function applyMotionFinalStates(
 				}
 				const morphRaw = track.properties?.morph as { to?: unknown } | undefined;
 				if (morphRaw && typeof morphRaw === "object" && typeof morphRaw.to === "string") {
-					const morphed = resolveMorphValues(node, layerNode, morphRaw.to);
+					const morphed = resolveMorphValues(node, layerRef, track, morphRaw.to, composition, tracks, usedMorphTransitions);
 					if (morphed) {
-						finalMorph.set(node, { attr: morphed.attr, value: morphed.values[1] });
+						const effectiveMorph = effectiveFinalValue(morphed.values, track.loop, track.alternate);
+						if (effectiveMorph !== undefined) {
+							finalMorph.set(node, { attr: morphed.attr, value: effectiveMorph });
+						}
 					}
 				}
 			}
@@ -592,19 +781,21 @@ function contractSegmentCount(content: string | undefined, kind: MotionSegmentKi
 function resolveTrackInstances(
 	resolveNode: MotionNodeResolver,
 	tracks: MotionTrack[],
-	options: { loop?: boolean; composition?: MotionPlaybackContext; segments?: MotionSegmentIndex },
+	options: { loop?: boolean; composition?: MotionPlaybackContext; segments?: MotionSegmentIndex; prepare?: boolean },
 ): MotionTrackInstance[] {
 	const instances: MotionTrackInstance[] = [];
+	const prepare = options.prepare ?? true;
 	const composition = options.composition;
 	const groups = composition ? motionGroups(composition) : undefined;
 	const layerById = composition?.layers ? new Map(composition.layers.map((l) => [l.id, l])) : undefined;
 	const speed = composition?.speed ?? 1;
 	const intensity = composition?.intensity ?? 1;
 	const maxEnd = Math.min(composition?.durationMs ?? MOTION_LIMITS.durationMs, MOTION_LIMITS.durationMs, MOTION_LIMITS.durationMs * speed);
+	const usedMorphTransitions = new Map<SVGGeometryElement, Set<number>>();
 	for (const track of tracks) {
 		const targets = resolveTrackTargets(resolveNode, track, groups, options.segments);
 		if (!targets || !targets.length) continue;
-		const layerByShape = resolveShapeLayerMap(resolveNode, track, groups);
+		const layerByShape = prepare ? resolveShapeLayerMap(resolveNode, track, groups) : undefined;
 		const delays = computeStaggerDelays(track.stagger, targets.length);
 		let boundCount = targets.length;
 		if (track.segments) {
@@ -615,6 +806,15 @@ function resolveTrackInstances(
 				boundCount = Math.min(cap, validatedCount);
 			} else {
 				boundCount = cap;
+			}
+		} else if (track.shapes) {
+			if (layerById) {
+				const layerIds = trackLayerIds(track, groups);
+				const trackLayers = layerIds.map((id) => layerById.get(id)).filter((l): l is MotionLayer => Boolean(l));
+				const validatedCount = contractShapeCount(trackLayers, track.shapes);
+				boundCount = Math.min(targets.length, validatedCount);
+			} else {
+				boundCount = Math.min(targets.length, MOTION_LIMITS.targetsPerTrack);
 			}
 		}
 		const start = resolveTrackStart(track, composition?.labels);
@@ -628,41 +828,55 @@ function resolveTrackInstances(
 			const properties = toAnimeProperties(resolved);
 			let draw: string[] | undefined;
 			let drawTarget: DrawableTarget | undefined;
+			let hasUnpreparedShapeProp = false;
 			if (track.shapes && isSvgGeometry(node)) {
-				const layerNode = layerByShape?.get(node);
+				const layerRef = layerByShape?.get(node);
+				const layerNode = layerRef?.layerNode;
 				const drawValues = Array.isArray(resolved.draw)
 					? resolved.draw.filter((v): v is string => typeof v === "string")
 					: undefined;
 				if (drawValues && drawValues.length >= 2) {
-					const drawable = getDrawable(node, drawValues[0]);
-					if (drawable) {
-						draw = drawValues;
-						drawTarget = drawable;
+					if (prepare) {
+						const drawable = getDrawable(node, drawValues[0]);
+						if (drawable) {
+							draw = drawValues;
+							drawTarget = drawable;
+						}
+					} else {
+						hasUnpreparedShapeProp = true;
 					}
 				}
 				const morphRaw = track.properties?.morph as { to?: unknown } | undefined;
 				if (morphRaw && typeof morphRaw === "object" && typeof morphRaw.to === "string") {
-					const morphed = resolveMorphValues(node, layerNode, morphRaw.to);
-					if (morphed) {
-						properties[morphed.attr] = morphed.values;
+					if (prepare) {
+						const morphed = resolveMorphValues(node, layerRef, track, morphRaw.to, composition, tracks, usedMorphTransitions);
+						if (morphed) {
+							properties[morphed.attr] = morphed.values;
+						}
+					} else {
+						hasUnpreparedShapeProp = true;
 					}
 				}
 				const mpRaw = track.properties?.motionPath as { shape?: unknown } | undefined;
 				if (mpRaw && typeof mpRaw === "object" && typeof mpRaw.shape === "string") {
-					const pathEl = layerNode ? findMotionShape(layerNode, mpRaw.shape) : undefined;
-					if (!pathEl || safeTotalLength(pathEl) === null) {
-						console.warn(`[Motion] motionPath omitido: trazado "${mpRaw.shape}" inválido o de longitud cero.`);
-					} else {
-						try {
-							const mp = createMotionPath(pathEl);
-							if (mp) {
-								properties.translateX = mp.translateX;
-								properties.translateY = mp.translateY;
-								properties.rotate = mp.rotate;
+					if (prepare) {
+						const pathEl = layerNode ? findMotionShape(layerNode, mpRaw.shape) : undefined;
+						if (!pathEl || safeTotalLength(pathEl) === null) {
+							console.warn(`[Motion] motionPath omitido: trazado "${mpRaw.shape}" inválido o de longitud cero.`);
+						} else {
+							try {
+								const mp = createMotionPath(pathEl);
+								if (mp) {
+									properties.translateX = mp.translateX;
+									properties.translateY = mp.translateY;
+									properties.rotate = mp.rotate;
+								}
+							} catch (err) {
+								console.warn(`[Motion] motionPath falló sobre "${mpRaw.shape}":`, err);
 							}
-						} catch (err) {
-							console.warn(`[Motion] motionPath falló sobre "${mpRaw.shape}":`, err);
 						}
+					} else {
+						hasUnpreparedShapeProp = true;
 					}
 				}
 			}
@@ -672,7 +886,7 @@ function resolveTrackInstances(
 			const scramble = scrambleValues && scrambleValues.length >= 2
 				? { values: scrambleValues, segmentIndex: index }
 				: undefined;
-			if (!Object.keys(properties).length && !scramble && !drawTarget) return;
+			if (!Object.keys(properties).length && !scramble && !drawTarget && !hasUnpreparedShapeProp) return;
 			const delay = start + Math.min(delays[index] ?? 0, bound);
 			instances.push({
 				node,
@@ -699,7 +913,7 @@ export function getMotionPhaseSpan(
 ): number {
 	if (!tracks.length) return 0;
 	const speed = options.composition?.speed ?? 1;
-	const items = resolveTrackInstances(resolveNode, tracks, options);
+	const items = resolveTrackInstances(resolveNode, tracks, { ...options, prepare: false });
 	const itemsSpan = Math.max(
 		0,
 		...items.map((i) => i.start + i.duration * (typeof i.loop === "number" ? i.loop + 1 : 1)),
@@ -733,14 +947,14 @@ export function playMotionTracks(
 		}
 		if (item.draw && item.drawTarget) {
 			const shape = item.node as SVGGeometryElement;
-			const last = item.draw[item.draw.length - 1];
+			const finalDraw = effectiveFinalValue(item.draw, item.loop, item.alternate);
 			const anim = animate(item.drawTarget, {
 				draw: item.draw,
 				duration: item.duration,
 				delay: item.start,
 				ease: item.ease,
 				...(item.loop !== undefined ? { loop: item.loop, alternate: item.alternate } : {}),
-				onComplete: () => settleDrawnDash(shape, last),
+				onComplete: () => settleDrawnDash(shape, finalDraw),
 			});
 			started.push({ cancel: () => anim.cancel(), targetNode: item.node });
 		}
@@ -885,8 +1099,8 @@ export function createMotionPreviewTimeline(
 			}
 			if (item.draw && item.drawTarget) {
 				const shape = item.node as SVGGeometryElement;
-				const last = item.draw[item.draw.length - 1];
-				const settle = (self: { progress: number }) => { if (self.progress >= 1) settleDrawnDash(shape, last); };
+				const finalDraw = effectiveFinalValue(item.draw, item.loop, item.alternate);
+				const settle = (self: { progress: number }) => { if (self.progress >= 1) settleDrawnDash(shape, finalDraw); };
 				timeline.add(item.drawTarget, {
 					draw: item.draw,
 					duration: item.duration,

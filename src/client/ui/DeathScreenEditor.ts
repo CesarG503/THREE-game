@@ -270,6 +270,10 @@ export class DeathScreenEditor {
 	private addAnimationPreviewTimer: ReturnType<typeof setTimeout> | null = null;
 	private addAnimationPreviewActive = false;
 	private addAnimationMenuRestorePreview: (() => void) | null = null;
+	private repeatLayerPopoverEl: HTMLElement | null = null;
+	private repeatLayerPopoverOutsideHandler: ((event: MouseEvent) => void) | null = null;
+	private repeatLayerPopoverKeyHandler: ((event: KeyboardEvent) => void) | null = null;
+	private repeatLayerPopoverAnchorEl: HTMLElement | null = null;
 	private layerCodePanelState: {
 		layerId: string;
 		initialText: string;
@@ -5053,6 +5057,27 @@ export class DeathScreenEditor {
 			dupBtn.onclick = () => this.duplicateElement(elem.id);
 			this.contextualActionBarEl.appendChild(dupBtn);
 
+			const repeatBtn = document.createElement("button");
+			repeatBtn.type = "button";
+			repeatBtn.className = "studio-repeat-layer-btn";
+			repeatBtn.title = "Repetir capa en círculo, rejilla o línea";
+			repeatBtn.style.cssText = `background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; color: ${StudioTokens.colors.textPrimary}; padding: 4px 6px; border-radius: 4px; cursor: pointer; display: flex; align-items: center; gap: 4px; font-size: 11px;`;
+			repeatBtn.textContent = "Repetir…";
+			repeatBtn.onclick = (ev) => {
+				ev.stopPropagation();
+				if (this.getV2Motion()) {
+					this.openRepeatLayerPopover(repeatBtn, elem.id);
+					return;
+				}
+				this.openViperMotionConfirmDialog("repetir esta capa", () => {
+					const freshAnchor = this.contextualActionBarEl?.querySelector<HTMLElement>(".studio-repeat-layer-btn")
+						?? this.contextualActionBarEl
+						?? repeatBtn;
+					this.openRepeatLayerPopover(freshAnchor, elem.id);
+				});
+			};
+			this.contextualActionBarEl.appendChild(repeatBtn);
+
 			const animBtn = document.createElement("button");
 			animBtn.type = "button";
 			animBtn.title = "Previsualizar Animación";
@@ -7784,8 +7809,47 @@ export class DeathScreenEditor {
 			this.renderConditionsSection(elem, scroll);
 		}
 
+		const v2MotionForGroup = this.getV2Motion();
+		const v2LayerForGroup = v2MotionForGroup?.layers?.find((l) => l.id === elem.id);
+		if (v2MotionForGroup && v2LayerForGroup?.group) {
+			scroll.appendChild(this.renderLayerGroupChainSection(v2LayerForGroup.group));
+		}
+
 		scroll.appendChild(this.renderLightSection(elem));
 		this.propertiesPanelEl!.appendChild(scroll);
+	}
+
+	private renderLayerGroupChainSection(groupId: string): HTMLElement {
+		const box = this.createSectionBox("Coreografía de grupo");
+		const info = document.createElement("div");
+		info.style.cssText = `font-size: 11px; color: ${StudioTokens.colors.textSecondary};`;
+		info.textContent = `Grupo: ${groupId}`;
+
+		const errEl = document.createElement("div");
+		errEl.setAttribute("role", "alert");
+		errEl.style.cssText = `display: none; color: ${StudioTokens.colors.danger}; font-size: 10px; line-height: 1.35;`;
+
+		const chainBtn = document.createElement("button");
+		chainBtn.type = "button";
+		chainBtn.className = "studio-chain-animate-btn";
+		chainBtn.textContent = "Animar en cadena";
+		chainBtn.style.cssText = `
+			width: 100%;
+			background: ${StudioTokens.colors.accentMuted};
+			border: 1px solid ${StudioTokens.colors.accentBorder};
+			color: ${StudioTokens.colors.accent};
+			padding: 6px 8px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: 11px;
+			font-weight: 600;
+			cursor: pointer;
+		`;
+		chainBtn.onclick = () => {
+			this.createChainAnimationTrack(groupId, false, errEl);
+		};
+
+		box.append(info, chainBtn, errEl);
+		return box;
 	}
 
 	/** "Luz y movimiento": looping viper light effect (and overlay look) for one element. */
@@ -11391,6 +11455,7 @@ export class DeathScreenEditor {
 			{ label: "Deslizar", properties: { translateY: [40, 0], opacity: [0, 1] } },
 			{ label: "Escalar", properties: { scale: [0.6, 1] } },
 			{ label: "Girar", properties: { rotate: [-10, 0] } },
+			{ label: "Voltear 3D", properties: { rotateY: [90, 0], opacity: [0, 1] } },
 		];
 		for (const preset of propPresets) {
 			const btn = document.createElement("button");
@@ -11407,19 +11472,35 @@ export class DeathScreenEditor {
 				color: ${StudioTokens.colors.textPrimary};
 				cursor: pointer;
 			`;
-			btn.onmouseenter = () => { btn.style.background = StudioTokens.colors.surface3; };
-			btn.onmouseleave = () => { btn.style.background = "transparent"; };
-			btn.onclick = () => {
-				commitNewTrack((comp) => {
-					comp.timeline.push({
-						target: layerId,
-						phase: "enter",
-						at: structuredClone(initialAt),
-						duration: 600,
-						properties: structuredClone(preset.properties),
-						ease: "outCubic",
-					});
+			const propKey = `prop:${preset.label}`;
+			const mutatePreset = (comp: MotionComposition) => {
+				comp.timeline.push({
+					target: layerId,
+					phase: "enter",
+					at: structuredClone(initialAt),
+					duration: 600,
+					properties: structuredClone(preset.properties),
+					ease: "outCubic",
 				});
+			};
+			btn.addEventListener("mouseenter", () => {
+				btn.style.background = StudioTokens.colors.surface3;
+				schedulePreview(propKey, mutatePreset, btn);
+			});
+			btn.addEventListener("mouseleave", () => {
+				btn.style.background = "transparent";
+				cancelPreview(propKey);
+			});
+			btn.addEventListener("focus", () => {
+				btn.style.background = StudioTokens.colors.surface3;
+				schedulePreview(propKey, mutatePreset, btn);
+			});
+			btn.addEventListener("blur", () => {
+				btn.style.background = "transparent";
+				cancelPreview(propKey);
+			});
+			btn.onclick = () => {
+				commitNewTrack(mutatePreset);
 			};
 			propsRow.appendChild(btn);
 		}
@@ -11455,6 +11536,441 @@ export class DeathScreenEditor {
 		};
 		document.addEventListener("mousedown", this.addAnimationMenuOutsideHandler);
 		window.addEventListener("keydown", this.addAnimationMenuKeyHandler, true);
+	}
+
+	private closeRepeatLayerPopover(options: { restoreFocus?: boolean } = {}): void {
+		if (this.repeatLayerPopoverOutsideHandler && typeof document !== "undefined") {
+			document.removeEventListener("mousedown", this.repeatLayerPopoverOutsideHandler);
+			this.repeatLayerPopoverOutsideHandler = null;
+		}
+		if (this.repeatLayerPopoverKeyHandler && typeof window !== "undefined") {
+			window.removeEventListener("keydown", this.repeatLayerPopoverKeyHandler, true);
+			this.repeatLayerPopoverKeyHandler = null;
+		}
+		if (this.repeatLayerPopoverEl) {
+			this.repeatLayerPopoverEl.remove();
+			this.repeatLayerPopoverEl = null;
+		}
+		const anchorToRestore = this.repeatLayerPopoverAnchorEl;
+		this.repeatLayerPopoverAnchorEl = null;
+		if (options.restoreFocus && anchorToRestore && anchorToRestore.isConnected) {
+			anchorToRestore.focus();
+		}
+	}
+
+	private createChainAnimationTrack(
+		groupId: string,
+		useAutoGrid: boolean,
+		errorTarget?: HTMLElement | null,
+	): boolean {
+		const stagger: MotionStagger = useAutoGrid
+			? { each: 70, from: "center", grid: "auto" }
+			: { each: 70, from: "center" };
+		let createdIndex = -1;
+		const ok = this.applyMotionEdit((comp) => {
+			comp.timeline.push({
+				group: groupId,
+				phase: "enter",
+				at: 0,
+				duration: 500,
+				properties: {
+					opacity: [0, 1],
+					scale: [0.4, 1],
+				},
+				ease: "outCubic",
+				stagger,
+			});
+			createdIndex = comp.timeline.length - 1;
+		}, errorTarget);
+		if (ok && createdIndex >= 0) {
+			this.selectMotionTrack(createdIndex);
+		}
+		return ok;
+	}
+
+	private openRepeatLayerPopover(anchorEl: HTMLElement, elemId: string): void {
+		this.closeRepeatLayerPopover();
+		const motion = this.getV2Motion();
+		if (!motion || typeof document === "undefined") return;
+		const srcElem = this.screen.elements?.find((e) => e.id === elemId);
+		const srcLayer = motion.layers.find((l) => l.id === elemId);
+		if (!srcElem || !srcLayer) return;
+
+		this.repeatLayerPopoverAnchorEl = anchorEl;
+		const maxTotal = Math.min(24, 1 + Math.max(0, MOTION_LIMITS.layers - motion.layers.length));
+		const defaultCopies = Math.min(8, Math.max(2, maxTotal));
+
+		const popover = document.createElement("div");
+		popover.className = "studio-repeat-layer-popover";
+		popover.setAttribute("role", "dialog");
+		popover.setAttribute("aria-label", "Repetir capa");
+		popover.tabIndex = -1;
+		popover.style.cssText = `
+			position: fixed;
+			width: 260px;
+			max-width: calc(100vw - 16px);
+			background: ${StudioTokens.colors.surface1};
+			border: 1px solid ${StudioTokens.colors.borderStrong};
+			border-radius: ${StudioTokens.radii.md};
+			box-shadow: ${StudioTokens.shadows.dropdown};
+			padding: 10px;
+			z-index: 1000015;
+			display: flex;
+			flex-direction: column;
+			gap: 8px;
+			font-family: ${StudioTokens.typography.fontFamily};
+			color: ${StudioTokens.colors.textPrimary};
+			box-sizing: border-box;
+		`;
+
+		const inputStyle = `
+			width: 100%;
+			box-sizing: border-box;
+			background: ${StudioTokens.colors.surface2};
+			color: ${StudioTokens.colors.textPrimary};
+			border: 1px solid ${StudioTokens.colors.borderNormal};
+			padding: 4px 6px;
+			border-radius: ${StudioTokens.radii.sm};
+			font-size: 11px;
+			outline: none;
+		`;
+
+		const makeField = (labelText: string, control: HTMLElement): { wrap: HTMLElement; labelEl: HTMLElement } => {
+			const wrap = document.createElement("div");
+			wrap.style.cssText = "display: flex; flex-direction: column; gap: 3px;";
+			const labelEl = document.createElement("span");
+			labelEl.textContent = labelText;
+			labelEl.style.cssText = `font-size: 10px; font-weight: 600; color: ${StudioTokens.colors.textSecondary};`;
+			wrap.append(labelEl, control);
+			return { wrap, labelEl };
+		};
+
+		const title = document.createElement("strong");
+		title.textContent = "Repetir capa";
+		title.style.cssText = `font-size: 12px; color: ${StudioTokens.colors.accent};`;
+		popover.appendChild(title);
+
+		const layoutSel = document.createElement("select");
+		layoutSel.setAttribute("aria-label", "Disposición");
+		layoutSel.style.cssText = inputStyle;
+		for (const [val, label] of [
+			["circle", "Círculo"],
+			["grid", "Rejilla"],
+			["line", "Línea"],
+		] as const) {
+			const opt = document.createElement("option");
+			opt.value = val;
+			opt.textContent = label;
+			layoutSel.appendChild(opt);
+		}
+		popover.appendChild(makeField("Disposición", layoutSel).wrap);
+
+		const copiesInput = document.createElement("input");
+		copiesInput.type = "number";
+		copiesInput.min = "2";
+		copiesInput.max = String(Math.max(2, maxTotal));
+		copiesInput.step = "1";
+		copiesInput.value = String(defaultCopies);
+		copiesInput.setAttribute("aria-label", "Copias");
+		copiesInput.style.cssText = inputStyle;
+		popover.appendChild(makeField(`Copias (máx. ${Math.max(2, maxTotal)})`, copiesInput).wrap);
+
+		const spacingInput = document.createElement("input");
+		spacingInput.type = "number";
+		spacingInput.min = "0";
+		spacingInput.max = "50";
+		spacingInput.step = "1";
+		spacingInput.value = "25";
+		spacingInput.setAttribute("aria-label", "Radio (%)");
+		spacingInput.style.cssText = inputStyle;
+		const spacingField = makeField("Radio (%)", spacingInput);
+		popover.appendChild(spacingField.wrap);
+
+		const orientWrap = document.createElement("label");
+		orientWrap.style.cssText = `display: flex; align-items: center; gap: 6px; font-size: 11px; color: ${StudioTokens.colors.textPrimary}; cursor: pointer;`;
+		const orientChk = document.createElement("input");
+		orientChk.type = "checkbox";
+		orientChk.setAttribute("aria-label", "Orientar hacia el centro");
+		const orientText = document.createElement("span");
+		orientText.textContent = "Orientar hacia el centro";
+		orientWrap.append(orientChk, orientText);
+		popover.appendChild(orientWrap);
+
+		layoutSel.onchange = () => {
+			const isCircle = layoutSel.value === "circle";
+			spacingField.labelEl.textContent = isCircle ? "Radio (%)" : "Espaciado (%)";
+			spacingInput.setAttribute("aria-label", isCircle ? "Radio (%)" : "Espaciado (%)");
+			spacingInput.value = isCircle ? "25" : "8";
+			orientWrap.style.display = isCircle ? "flex" : "none";
+		};
+
+		const errBox = document.createElement("div");
+		errBox.setAttribute("role", "alert");
+		errBox.style.cssText = `display: none; color: ${StudioTokens.colors.danger}; font-size: 10px; line-height: 1.35; padding: 4px 6px; background: ${StudioTokens.colors.dangerBg}; border-radius: 4px;`;
+		popover.appendChild(errBox);
+
+		const statusBox = document.createElement("div");
+		statusBox.style.cssText = `display: none; color: ${StudioTokens.colors.success}; font-size: 10px; line-height: 1.35;`;
+		popover.appendChild(statusBox);
+
+		const actionsRow = document.createElement("div");
+		actionsRow.style.cssText = "display: flex; gap: 6px; justify-content: flex-end; margin-top: 2px;";
+
+		const createBtn = document.createElement("button");
+		createBtn.type = "button";
+		createBtn.textContent = "Crear";
+		createBtn.style.cssText = `
+			background: ${StudioTokens.colors.accent};
+			color: #090b0e;
+			border: 0;
+			border-radius: ${StudioTokens.radii.sm};
+			padding: 5px 12px;
+			font-size: 11px;
+			font-weight: 700;
+			cursor: pointer;
+		`;
+
+		const chainBtn = document.createElement("button");
+		chainBtn.type = "button";
+		chainBtn.textContent = "Animar en cadena";
+		chainBtn.style.cssText = `
+			display: none;
+			background: ${StudioTokens.colors.accent};
+			color: #090b0e;
+			border: 0;
+			border-radius: ${StudioTokens.radii.sm};
+			padding: 5px 10px;
+			font-size: 11px;
+			font-weight: 700;
+			cursor: pointer;
+		`;
+
+		let createdGroupId: string | null = null;
+		let createdWasGrid = false;
+
+		if (maxTotal < 2) {
+			createBtn.disabled = true;
+			createBtn.style.opacity = "0.45";
+			createBtn.style.cursor = "not-allowed";
+			errBox.textContent = `Se alcanzó el límite de ${MOTION_LIMITS.layers} capas.`;
+			errBox.style.display = "block";
+		}
+
+		const round2 = (n: number) => Math.round(n * 100) / 100;
+		const clampCoord = (n: number) => Math.max(0, Math.min(100, round2(n)));
+
+		createBtn.onclick = () => {
+			errBox.textContent = "";
+			errBox.style.display = "none";
+			const currentMotion = this.getV2Motion();
+			const liveSrc = this.screen.elements?.find((e) => e.id === elemId);
+			if (!currentMotion || !liveSrc) {
+				errBox.textContent = "La capa seleccionada ya no existe.";
+				errBox.style.display = "block";
+				return;
+			}
+			const layout = layoutSel.value as "circle" | "grid" | "line";
+			const rawCopies = Math.round(Number(copiesInput.value));
+			const availableMax = Math.min(24, 1 + Math.max(0, MOTION_LIMITS.layers - currentMotion.layers.length));
+			if (!Number.isFinite(rawCopies) || rawCopies < 2 || rawCopies > 24) {
+				errBox.textContent = "Indica entre 2 y 24 copias.";
+				errBox.style.display = "block";
+				return;
+			}
+			if (rawCopies > availableMax) {
+				errBox.textContent = `Solo caben ${availableMax} capas en total (máx. ${MOTION_LIMITS.layers}).`;
+				errBox.style.display = "block";
+				return;
+			}
+			const rawDist = Number(spacingInput.value);
+			const distance = Number.isFinite(rawDist) ? Math.max(0, Math.min(50, rawDist)) : (layout === "circle" ? 25 : 8);
+			const orientToCenter = layout === "circle" && orientChk.checked;
+
+			const sanitizedBase = elemId.toLowerCase().replace(/[^a-z0-9_-]/g, "-").replace(/^-+|-+$/g, "") || "capa";
+			const groupId = `rep-${sanitizedBase}`.slice(0, 64);
+
+			const cx = liveSrc.x;
+			const cy = liveSrc.y;
+			const cols = Math.max(1, Math.ceil(Math.sqrt(rawCopies)));
+			const placements: Array<{ x: number; y: number; rotation?: number }> = [];
+			for (let i = 0; i < rawCopies; i++) {
+				if (layout === "circle") {
+					const angle = (2 * Math.PI * i) / rawCopies - Math.PI / 2;
+					const x = clampCoord(cx + distance * Math.cos(angle));
+					const y = clampCoord(cy + distance * Math.sin(angle));
+					const rotation = orientToCenter
+						? Math.round((Math.atan2(cy - y, cx - x) * 180) / Math.PI)
+						: undefined;
+					placements.push({ x, y, rotation });
+				} else if (layout === "grid") {
+					const col = i % cols;
+					const row = Math.floor(i / cols);
+					placements.push({
+						x: clampCoord(cx + col * distance),
+						y: clampCoord(cy + row * distance),
+					});
+				} else {
+					placements.push({
+						x: clampCoord(cx + i * distance),
+						y: clampCoord(cy),
+					});
+				}
+			}
+
+			const usedIds = new Set<string>([
+				...(this.screen.elements || []).map((e) => e.id),
+				...currentMotion.layers.map((l) => l.id),
+			]);
+			const stamp = Date.now();
+			const cloneIds: string[] = [];
+			for (let i = 1; i < rawCopies; i++) {
+				let candidateId = `elem_${stamp}_${i}`;
+				let bump = 1;
+				while (usedIds.has(candidateId)) {
+					candidateId = `elem_${stamp}_${i}_${bump++}`;
+				}
+				usedIds.add(candidateId);
+				cloneIds.push(candidateId);
+			}
+
+			// Validate candidate v2 composition before recording history or mutating
+			const candidate = structuredClone(currentMotion);
+			const candSrcLayer = candidate.layers.find((l) => l.id === elemId);
+			if (!candSrcLayer) {
+				errBox.textContent = "La capa no está en la composición Viper Motion.";
+				errBox.style.display = "block";
+				return;
+			}
+			const firstPos = placements[0]!;
+			candSrcLayer.x = firstPos.x;
+			candSrcLayer.y = firstPos.y;
+			candSrcLayer.group = groupId;
+			if (firstPos.rotation !== undefined) {
+				if (!candSrcLayer.style) candSrcLayer.style = {};
+				candSrcLayer.style.rotation = firstPos.rotation;
+			}
+			for (let i = 1; i < rawCopies; i++) {
+				const pos = placements[i]!;
+				const clonedLayer = structuredClone(candSrcLayer);
+				clonedLayer.id = cloneIds[i - 1]!;
+				clonedLayer.x = pos.x;
+				clonedLayer.y = pos.y;
+				clonedLayer.group = groupId;
+				if (pos.rotation !== undefined) {
+					if (!clonedLayer.style) clonedLayer.style = {};
+					clonedLayer.style.rotation = pos.rotation;
+				}
+				candidate.layers.push(clonedLayer);
+			}
+
+			const checked = validateMotionJson(candidate, { context: this.motionContext });
+			if (!checked.composition) {
+				errBox.textContent = checked.errors[0] || "La repetición no cumple el contrato de Viper Motion.";
+				errBox.style.display = "block";
+				return;
+			}
+
+			// Single history step for the entire repetition
+			this.recordHistory();
+
+			liveSrc.x = firstPos.x;
+			liveSrc.y = firstPos.y;
+			liveSrc.groupId = groupId;
+			if (firstPos.rotation !== undefined) {
+				if (!liveSrc.style) liveSrc.style = {};
+				liveSrc.style.rotation = firstPos.rotation;
+			}
+			const liveSrcLayer = currentMotion.layers.find((l) => l.id === elemId);
+			if (liveSrcLayer) {
+				liveSrcLayer.x = firstPos.x;
+				liveSrcLayer.y = firstPos.y;
+				liveSrcLayer.group = groupId;
+				if (firstPos.rotation !== undefined) {
+					if (!liveSrcLayer.style) liveSrcLayer.style = {};
+					liveSrcLayer.style.rotation = firstPos.rotation;
+				}
+			}
+
+			for (let i = 1; i < rawCopies; i++) {
+				const pos = placements[i]!;
+				const cloneId = cloneIds[i - 1]!;
+				const cloneElem = this.duplicateElement(elemId, { id: cloneId, skipHistory: true, skipSync: true });
+				if (!cloneElem) continue;
+				cloneElem.name = `${liveSrc.name} (${i + 1})`;
+				cloneElem.x = pos.x;
+				cloneElem.y = pos.y;
+				cloneElem.groupId = groupId;
+				if (pos.rotation !== undefined) {
+					if (!cloneElem.style) cloneElem.style = {};
+					cloneElem.style.rotation = pos.rotation;
+				}
+				const cloneLayer = currentMotion.layers.find((l) => l.id === cloneId);
+				if (cloneLayer) {
+					cloneLayer.x = pos.x;
+					cloneLayer.y = pos.y;
+					cloneLayer.group = groupId;
+					if (pos.rotation !== undefined) {
+						if (!cloneLayer.style) cloneLayer.style = {};
+						cloneLayer.style.rotation = pos.rotation;
+					}
+				}
+			}
+
+			this.selectedElementIds.clear();
+			this.selectedElementIds.add(elemId);
+			this.hasUnsavedChanges = true;
+			this.onSync();
+			this.scheduleHiddenMotionPreviewRebuild();
+			this.updateAll();
+
+			createdGroupId = groupId;
+			createdWasGrid = layout === "grid";
+			statusBox.textContent = `Creadas ${rawCopies} capas en el grupo ${groupId}.`;
+			statusBox.style.display = "block";
+			createBtn.style.display = "none";
+			chainBtn.style.display = "inline-flex";
+			chainBtn.focus();
+		};
+
+		chainBtn.onclick = () => {
+			if (!createdGroupId) return;
+			const ok = this.createChainAnimationTrack(createdGroupId, createdWasGrid, errBox);
+			if (ok) {
+				this.closeRepeatLayerPopover();
+			}
+		};
+
+		actionsRow.append(createBtn, chainBtn);
+		popover.appendChild(actionsRow);
+		document.body.appendChild(popover);
+		this.repeatLayerPopoverEl = popover;
+
+		const anchorRect = anchorEl.getBoundingClientRect();
+		const popRect = popover.getBoundingClientRect();
+		const left = Math.max(8, Math.min(window.innerWidth - popRect.width - 8, anchorRect.left));
+		const spaceAbove = anchorRect.top - 8;
+		const top = spaceAbove >= popRect.height
+			? anchorRect.top - popRect.height - 6
+			: Math.min(window.innerHeight - popRect.height - 8, anchorRect.bottom + 6);
+		popover.style.left = `${left}px`;
+		popover.style.top = `${Math.max(8, top)}px`;
+
+		layoutSel.focus();
+
+		this.repeatLayerPopoverOutsideHandler = (ev: MouseEvent) => {
+			if (this.repeatLayerPopoverEl && !this.repeatLayerPopoverEl.contains(ev.target as Node) && ev.target !== anchorEl) {
+				this.closeRepeatLayerPopover();
+			}
+		};
+		this.repeatLayerPopoverKeyHandler = (ev: KeyboardEvent) => {
+			if (ev.key === "Escape") {
+				ev.preventDefault();
+				ev.stopPropagation();
+				this.closeRepeatLayerPopover({ restoreFocus: true });
+			}
+		};
+		document.addEventListener("mousedown", this.repeatLayerPopoverOutsideHandler);
+		window.addEventListener("keydown", this.repeatLayerPopoverKeyHandler, true);
 	}
 
 	private buildV2LayersFromCurrentElements(): MotionLayer[] {
@@ -11916,8 +12432,9 @@ export class DeathScreenEditor {
 			if (hasSpread) preserved.push("valores spread");
 		}
 		if (track.stagger && typeof track.stagger === "object") {
-			const editableStaggerKeys = new Set(["each", "from", "reversed"]);
+			const editableStaggerKeys = new Set(["each", "from", "reversed", "pattern", "axis"]);
 			for (const key of Object.keys(track.stagger)) {
+				if (key === "grid" && track.stagger.grid === "auto") continue;
 				if (!editableStaggerKeys.has(key)) {
 					preserved.push(`stagger.${key}`);
 				}
@@ -12570,22 +13087,54 @@ export class DeathScreenEditor {
 
 			stagRow.append(makeField("Cada (ms)", eachInput), makeField("Desde", fromSel));
 
+			const patternSel = document.createElement("select");
+			patternSel.setAttribute("aria-label", "Patrón de escalonado");
+			patternSel.style.cssText = inputStyle;
+			const currentPattern = track.stagger?.pattern ?? "";
+			for (const [val, text] of [
+				["", "Ninguno"],
+				["alternate", "Alterno"],
+				["wave", "Ola"],
+			] as const) {
+				const opt = document.createElement("option");
+				opt.value = val;
+				opt.textContent = text;
+				if (currentPattern === val) opt.selected = true;
+				patternSel.appendChild(opt);
+			}
+
+			const checksRow = document.createElement("div");
+			checksRow.style.cssText = "display: flex; flex-wrap: wrap; gap: 10px;";
+
+			const gridLbl = document.createElement("label");
+			gridLbl.style.cssText = `display: flex; align-items: center; gap: 5px; font-size: 10px; color: ${StudioTokens.colors.textPrimary}; cursor: pointer;`;
+			const gridChk = document.createElement("input");
+			gridChk.type = "checkbox";
+			gridChk.setAttribute("aria-label", "Rejilla automática");
+			gridChk.checked = track.stagger?.grid === "auto";
+			const gridText = document.createElement("span");
+			gridText.textContent = "Rejilla automática";
+			gridLbl.append(gridChk, gridText);
+
 			const revLbl = document.createElement("label");
 			revLbl.style.cssText = `display: flex; align-items: center; gap: 5px; font-size: 10px; color: ${StudioTokens.colors.textPrimary}; cursor: pointer;`;
 			const revChk = document.createElement("input");
 			revChk.type = "checkbox";
+			revChk.setAttribute("aria-label", "Invertir");
 			revChk.checked = Boolean(track.stagger?.reversed);
 			const revText = document.createElement("span");
-			revText.textContent = "Invertido (reversed)";
+			revText.textContent = "Invertir";
 			revLbl.append(revChk, revText);
 
-			const updateStagger = (patch: (stagger: MotionStagger) => void) => {
+			checksRow.append(gridLbl, revLbl);
+
+			const updateStagger = (patch: (stagger: MotionStagger) => void, rerenderInspector = false) => {
 				this.applyMotionEdit((c) => {
 					const t = c.timeline[trackIndex]!;
 					const next: MotionStagger = t.stagger ? structuredClone(t.stagger) : {};
 					patch(next);
 					t.stagger = next;
-				}, stagErr);
+				}, stagErr, { rerenderInspector });
 			};
 
 			eachInput.onchange = () => {
@@ -12597,6 +13146,23 @@ export class DeathScreenEditor {
 				const val = fromSel.value as Exclude<MotionStagger["from"], number | undefined>;
 				updateStagger((s) => { s.from = val; });
 			};
+			patternSel.onchange = () => {
+				const val = patternSel.value;
+				updateStagger((s) => {
+					if (val === "alternate" || val === "wave") s.pattern = val;
+					else delete s.pattern;
+				});
+			};
+			gridChk.onchange = () => {
+				updateStagger((s) => {
+					if (gridChk.checked) {
+						s.grid = "auto";
+					} else {
+						delete s.grid;
+						delete s.axis;
+					}
+				}, true);
+			};
 			revChk.onchange = () => {
 				updateStagger((s) => {
 					if (revChk.checked) s.reversed = true;
@@ -12604,7 +13170,34 @@ export class DeathScreenEditor {
 				});
 			};
 
-			stagBox.append(stagRow, revLbl);
+			stagBox.append(stagRow, makeField("Patrón", patternSel), checksRow);
+
+			if (track.stagger?.grid !== undefined) {
+				const axisSel = document.createElement("select");
+				axisSel.setAttribute("aria-label", "Eje de escalonado");
+				axisSel.style.cssText = inputStyle;
+				const currentAxis = track.stagger?.axis ?? "";
+				for (const [val, text] of [
+					["", "Ambos"],
+					["x", "X"],
+					["y", "Y"],
+				] as const) {
+					const opt = document.createElement("option");
+					opt.value = val;
+					opt.textContent = text;
+					if (currentAxis === val) opt.selected = true;
+					axisSel.appendChild(opt);
+				}
+				axisSel.onchange = () => {
+					const val = axisSel.value;
+					updateStagger((s) => {
+						if (val === "x" || val === "y") s.axis = val;
+						else delete s.axis;
+					});
+				};
+				stagBox.appendChild(makeField("Eje", axisSel));
+			}
+
 			section.appendChild(makeField("Escalonado", stagBox, stagErr));
 		}
 
@@ -13428,22 +14021,49 @@ export class DeathScreenEditor {
 		return baseElem;
 	}
 
-	public duplicateElement(elemId: string) {
+	public duplicateElement(
+		elemId: string,
+		options?: { id?: string; skipHistory?: boolean; skipSync?: boolean },
+	): DeathScreenElement | null {
 		const src = this.screen.elements?.find((e) => e.id === elemId);
-		if (!src) return;
-		this.recordHistory();
+		if (!src) return null;
+		if (!options?.skipHistory) {
+			this.recordHistory();
+		}
 		const clone: DeathScreenElement = JSON.parse(JSON.stringify(src));
-		clone.id = `elem_${Date.now()}`;
+		const existingIds = new Set((this.screen.elements || []).map((e) => e.id));
+		let nextId = options?.id || `elem_${Date.now()}`;
+		let bump = 1;
+		while (existingIds.has(nextId)) {
+			nextId = `${options?.id || `elem_${Date.now()}`}_${bump++}`;
+		}
+		clone.id = nextId;
 		clone.name = `${src.name} (Copia)`;
 		clone.x = Math.min(95, clone.x + 3);
 		clone.y = Math.min(95, clone.y + 3);
 		clone.zIndex = (this.screen.elements?.length || 0) + 1;
 		this.screen.elements?.push(clone);
-		this.selectedElementIds.clear();
-		this.selectedElementIds.add(clone.id);
-		this.hasUnsavedChanges = true;
-		this.onSync();
-		this.updateAll();
+
+		const motion = this.getV2Motion();
+		if (motion) {
+			const srcLayer = motion.layers.find((l) => l.id === elemId);
+			if (srcLayer) {
+				const clonedLayer = structuredClone(srcLayer);
+				clonedLayer.id = clone.id;
+				clonedLayer.x = clone.x;
+				clonedLayer.y = clone.y;
+				motion.layers.push(clonedLayer);
+			}
+		}
+
+		if (!options?.skipSync) {
+			this.selectedElementIds.clear();
+			this.selectedElementIds.add(clone.id);
+			this.hasUnsavedChanges = true;
+			this.onSync();
+			this.updateAll();
+		}
+		return clone;
 	}
 
 	public moveLayer(elemId: string, direction: number) {

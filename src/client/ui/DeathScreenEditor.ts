@@ -260,6 +260,7 @@ export class DeathScreenEditor {
 	private isCanvasAnimationView = false;
 	private canvasPreviewContainerEl: HTMLElement | null = null;
 	private canvasPreviewBadgeEl: HTMLElement | null = null;
+	private canvasDragBadgeText: string | null = null;
 	private canvasPreviewRenderer: MotionRenderer | null = null;
 	private canvasPreviewKey = "";
 	private addAnimationMenuEl: HTMLElement | null = null;
@@ -4628,6 +4629,37 @@ export class DeathScreenEditor {
 		this.canvasEl.ondragover = (e) => e.preventDefault();
 		this.canvasEl.ondrop = (e) => this.handleCanvasDrop(e);
 
+		// Allow selecting and dragging layers while paused in animation view (t > 0)
+		this.canvasEl.onmousedown = (e) => {
+			if (e.button !== 0 || this.activeCanvasTool === "hand" || this.spacePressed) return;
+			if (this.isPlayingSequence) return;
+			if (!this.isCanvasAnimationView || this.timelineCurrentTime <= 0 || !this.canvasEl) return;
+
+			const nodes = Array.from(this.canvasEl.querySelectorAll<HTMLElement>("[data-element-id]"));
+			let hitElem: DeathScreenElement | null = null;
+			for (let i = nodes.length - 1; i >= 0; i--) {
+				const node = nodes[i]!;
+				const rect = node.getBoundingClientRect();
+				if (rect.width <= 0 || rect.height <= 0) continue;
+				if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
+					const id = node.dataset.elementId;
+					const found = id ? (this.screen.elements || []).find((item) => item.id === id) : undefined;
+					if (found && found.visible !== false) {
+						hitElem = found;
+						break;
+					}
+				}
+			}
+			if (!hitElem) return;
+			e.stopPropagation();
+			if (!this.selectedElementIds.has(hitElem.id)) {
+				this.selectElement(hitElem.id, e.shiftKey || e.ctrlKey);
+			}
+			if (!hitElem.locked) {
+				this.startElementDrag(e, hitElem);
+			}
+		};
+
 		this.canvasWrapper.appendChild(this.canvasEl);
 		this.canvasViewport.appendChild(this.canvasWrapper);
 
@@ -5439,7 +5471,7 @@ export class DeathScreenEditor {
 
 			// Direct Element Interaction Events
 			node.onmousedown = (e) => {
-				if (this.activeCanvasTool === "hand") return;
+				if (this.activeCanvasTool === "hand" || this.isPlayingSequence) return;
 				e.stopPropagation();
 				if (!elem.locked) {
 					this.startElementDrag(e, elem);
@@ -5674,6 +5706,35 @@ export class DeathScreenEditor {
 				this.exitCanvasAnimationView();
 			}
 		}
+
+		if (this.canvasDragBadgeText) {
+			const dragBadge = document.createElement("div");
+			dragBadge.className = "studio-canvas-drag-badge";
+			dragBadge.textContent = this.canvasDragBadgeText;
+			dragBadge.style.cssText = `
+				position: absolute;
+				top: 8px;
+				left: 8px;
+				z-index: 1600;
+				pointer-events: none;
+				user-select: none;
+				padding: 3px 8px;
+				border-radius: ${StudioTokens.radii.sm};
+				background: rgba(12, 16, 22, 0.88);
+				border: 1px solid ${StudioTokens.colors.accentBorder};
+				color: ${StudioTokens.colors.textPrimary};
+				font-family: ${StudioTokens.typography.fontFamily};
+				font-size: 10px;
+				font-weight: 600;
+				line-height: 1.3;
+				letter-spacing: 0.2px;
+				max-width: calc(100% - 16px);
+				white-space: nowrap;
+				overflow: hidden;
+				text-overflow: ellipsis;
+			`;
+			this.canvasEl.appendChild(dragBadge);
+		}
 	}
 
 	private renderElementGizmo(elem: DeathScreenElement) {
@@ -5766,15 +5827,24 @@ export class DeathScreenEditor {
 
 	// --- 5. DRAG, RESIZE, ROTATE HANDLERS ---
 	private startElementDrag(e: MouseEvent, elem: DeathScreenElement) {
-		if (e.button !== 0) return;
+		if (e.button !== 0 || this.isPlayingSequence) return;
 		if (!this.selectedElementIds.has(elem.id)) {
 			this.selectElement(elem.id, e.shiftKey || e.ctrlKey);
 		}
 
-		this.recordHistory();
+		const v2Motion = this.getV2Motion();
+		const dragTimeMs = this.timelineCurrentTime;
+		const startedInAnimationView = Boolean(v2Motion) && (this.isCanvasAnimationView || dragTimeMs > 0);
+		const isV2AutoKeyDrag = Boolean(v2Motion) && this.autoKeyEnabled && dragTimeMs > 0;
+
+		if (!isV2AutoKeyDrag) {
+			this.recordHistory();
+		}
 		this.isDragging = true;
 		this.dragStartX = e.clientX;
 		this.dragStartY = e.clientY;
+		let lastClientX = e.clientX;
+		let lastClientY = e.clientY;
 
 		this.multiDragStartPositions.clear();
 		this.getSelectedElements().forEach((sel) => {
@@ -5788,11 +5858,21 @@ export class DeathScreenEditor {
 			}
 		});
 
+		if (startedInAnimationView) {
+			this.exitCanvasAnimationView();
+			this.canvasDragBadgeText = isV2AutoKeyDrag
+				? `Auto-Key · creando fotograma clave en ${(dragTimeMs / 1000).toFixed(2)} s`
+				: "Moviendo la posición base · la animación se aplica encima";
+			this.updateCanvas();
+		}
+
 		let activeSnapX: number | null = null;
 		let activeSnapY: number | null = null;
 
 		const onMove = (ev: MouseEvent) => {
 			if (!this.isDragging || !this.canvasEl) return;
+			lastClientX = ev.clientX;
+			lastClientY = ev.clientY;
 			const rect = this.canvasEl.getBoundingClientRect();
 			const deltaXPct = ((ev.clientX - this.dragStartX) / rect.width) * 100;
 			const deltaYPct = ((ev.clientY - this.dragStartY) / rect.height) * 100;
@@ -5839,10 +5919,17 @@ export class DeathScreenEditor {
 			}
 
 			this.multiDragStartPositions.forEach((start, id) => {
-				const target = this.screen.elements?.find((e) => e.id === id);
+				const target = this.screen.elements?.find((item) => item.id === id);
 				if (target) {
 					target.x = Math.max(0, Math.min(100, Math.round((start.x + deltaX) * 10) / 10));
 					target.y = Math.max(0, Math.min(100, Math.round((start.y + deltaY) * 10) / 10));
+					if (v2Motion && !isV2AutoKeyDrag) {
+						const layer = v2Motion.layers.find((l) => l.id === id);
+						if (layer) {
+							layer.x = target.x;
+							layer.y = target.y;
+						}
+					}
 				}
 			});
 
@@ -5853,9 +5940,44 @@ export class DeathScreenEditor {
 
 		const onUp = () => {
 			this.isDragging = false;
+			this.canvasDragBadgeText = null;
 			this.clearSnapGuides();
 			window.removeEventListener("mousemove", onMove);
 			window.removeEventListener("mouseup", onUp);
+
+			if (isV2AutoKeyDrag) {
+				this.multiDragStartPositions.forEach((start, id) => {
+					const target = this.screen.elements?.find((item) => item.id === id);
+					if (target) {
+						target.x = start.x;
+						target.y = start.y;
+					}
+				});
+				const zoom = this.zoomLevel || 1;
+				const screenDx = lastClientX - this.dragStartX;
+				const screenDy = lastClientY - this.dragStartY;
+				const dxPx = Math.round(screenDx / zoom);
+				const dyPx = Math.round(screenDy / zoom);
+				// The same drag as a share of the layer's on-screen size: translate % is relative to the layer box.
+				const primaryId = Array.from(this.multiDragStartPositions.keys())[0];
+				const primaryNode = primaryId ? this.canvasEl?.querySelector<HTMLElement>(`[data-element-id="${CSS.escape(primaryId)}"]`) : null;
+				const box = primaryNode?.getBoundingClientRect();
+				const dxPct = box && box.width > 0 ? (screenDx / box.width) * 100 : dxPx;
+				const dyPct = box && box.height > 0 ? (screenDy / box.height) * 100 : dyPx;
+				if (dxPx !== 0 || dyPx !== 0) {
+					this.applyV2AutoKeyTranslation(
+						Array.from(this.multiDragStartPositions.keys()),
+						dragTimeMs,
+						dxPx,
+						dyPx,
+						dxPct,
+						dyPct,
+					);
+				}
+				this.updateAll();
+				this.applyTimelineFrame(dragTimeMs);
+				return;
+			}
 
 			if (this.autoKeyEnabled && !this.getV2Motion()) {
 				this.getSelectedElements().forEach((sel) => {
@@ -5867,10 +5989,200 @@ export class DeathScreenEditor {
 			this.hasUnsavedChanges = true;
 			this.onSync();
 			this.updateAll();
+			if (startedInAnimationView) {
+				this.applyTimelineFrame(dragTimeMs);
+			}
 		};
 
 		window.addEventListener("mousemove", onMove);
 		window.addEventListener("mouseup", onUp);
+	}
+
+	/**
+	 * Auto-Key: dxPx/dyPx are design pixels; dxPct/dyPct are the same drag as a percentage of the layer's own size.
+	 * New tracks use % (resolution independent, like the library's slides); existing tracks keep their unit.
+	 */
+	private applyV2AutoKeyTranslation(layerIds: string[], timeMs: number, dxPx: number, dyPx: number, dxPct = dxPx, dyPct = dyPx): boolean {
+		const motion = this.getV2Motion();
+		if (!motion || layerIds.length === 0) return false;
+
+		const parseValue = (value: MotionValue): { n: number; pct: boolean } | null => {
+			if (typeof value === "number" && Number.isFinite(value)) return { n: value, pct: false };
+			if (typeof value === "string") {
+				const match = /^(-?(?:\d+(?:\.\d+)?|\.\d+))(px|%)$/.exec(value.trim());
+				if (match) return { n: Number(match[1]), pct: match[2] === "%" };
+			}
+			return null;
+		};
+		const round1 = (n: number) => Math.round(n * 10) / 10;
+
+		const applyAxisKeyframe = (
+			props: MotionTrack["properties"],
+			axis: "translateX" | "translateY",
+			deltaPx: number,
+			mode: "end" | "append" | "inside",
+			progress: number,
+			deltaPct: number,
+		): string | null => {
+			if (deltaPx === 0 && deltaPct === 0) return null;
+			const raw = props[axis];
+			if (raw === undefined) {
+				props[axis] = ["0%", `${round1(deltaPct)}%`];
+				return null;
+			}
+			if (!Array.isArray(raw) || raw.length < 2) {
+				return `La pista de ${axis} no tiene una lista editable de valores.`;
+			}
+			const nums: number[] = [];
+			const units = new Set<boolean>();
+			for (const entry of raw) {
+				const parsed = parseValue(entry);
+				if (parsed === null) {
+					return `La pista de ${axis} usa unidades que Auto-Key no sabe editar.`;
+				}
+				nums.push(parsed.n);
+				units.add(parsed.pct);
+			}
+			if (units.size > 1) return `La pista de ${axis} mezcla píxeles y porcentajes; edítala en el inspector.`;
+			const usePct = units.has(true);
+			const delta = usePct ? deltaPct : deltaPx;
+			const out = (list: number[]): MotionValue[] => list.map((n) => (usePct ? `${round1(n)}%` : Math.round(n)));
+
+			if (mode === "end") {
+				nums[nums.length - 1] = nums[nums.length - 1]! + delta;
+				props[axis] = out(nums);
+				return null;
+			}
+			if (mode === "append") {
+				if (nums.length >= MOTION_LIMITS.keyframes) {
+					return `Límite de ${MOTION_LIMITS.keyframes} fotogramas clave por propiedad alcanzado en ${axis}.`;
+				}
+				nums.push(nums[nums.length - 1]! + delta);
+				props[axis] = out(nums);
+				return null;
+			}
+
+			const n = nums.length;
+			const nearestIdx = Math.max(0, Math.min(n - 1, Math.round(progress * (n - 1))));
+			const nearestPos = nearestIdx / (n - 1);
+			if (Math.abs(progress - nearestPos) < 0.08 || n >= MOTION_LIMITS.keyframes) {
+				nums[nearestIdx] = nums[nearestIdx]! + delta;
+				props[axis] = out(nums);
+				return null;
+			}
+			const scaled = progress * (n - 1);
+			const leftIdx = Math.floor(scaled);
+			const rightIdx = Math.min(n - 1, leftIdx + 1);
+			const frac = scaled - leftIdx;
+			const interp = nums[leftIdx]! + (nums[rightIdx]! - nums[leftIdx]!) * frac;
+			const insertIdx = Math.max(1, Math.min(n - 1, Math.round(progress * n)));
+			nums.splice(insertIdx, 0, interp + delta);
+			props[axis] = out(nums);
+			return null;
+		};
+
+		let preconditionError: string | null = null;
+		const errSink = typeof document !== "undefined" ? document.createElement("div") : null;
+		const roundedTime = Math.max(1, Math.round(timeMs));
+
+		const mutate = (comp: MotionComposition) => {
+			if (preconditionError) return;
+			for (const layerId of layerIds) {
+				if (!comp.layers.some((l) => l.id === layerId)) {
+					preconditionError = "Esta capa no forma parte de la composición Viper Motion.";
+					return;
+				}
+				const existingTrack = comp.timeline.find((track) => {
+					if (
+						track.target !== layerId
+						|| track.targets
+						|| track.group
+						|| track.segments
+						|| track.shapes
+						|| track.effect !== undefined
+					) {
+						return false;
+					}
+					if ((track.phase ?? "enter") !== "enter") return false;
+					const props = track.properties;
+					if (!props) return false;
+					return Array.isArray(props.translateX) || Array.isArray(props.translateY);
+				});
+
+				if (!existingTrack) {
+					const properties: MotionTrack["properties"] = {};
+					if (dxPct !== 0) properties.translateX = ["0%", `${round1(dxPct)}%`];
+					if (dyPct !== 0) properties.translateY = ["0%", `${round1(dyPct)}%`];
+					comp.timeline.push({
+						target: layerId,
+						phase: "enter",
+						at: 0,
+						duration: roundedTime,
+						properties,
+						ease: "outCubic",
+					});
+					continue;
+				}
+
+				const trackStart = resolveTrackStart(existingTrack, comp.labels);
+				const trackDuration = Math.max(0, existingTrack.duration || 0);
+				const trackEnd = trackStart + trackDuration;
+
+				if (roundedTime < trackStart) {
+					const properties: MotionTrack["properties"] = {};
+					if (dxPct !== 0) properties.translateX = ["0%", `${round1(dxPct)}%`];
+					if (dyPct !== 0) properties.translateY = ["0%", `${round1(dyPct)}%`];
+					comp.timeline.push({
+						target: layerId,
+						phase: "enter",
+						at: 0,
+						duration: roundedTime,
+						properties,
+						ease: "outCubic",
+					});
+					continue;
+				}
+
+				let mode: "end" | "append" | "inside" = "end";
+				let progress = 1;
+				if (Math.abs(roundedTime - trackEnd) <= 40) {
+					mode = "end";
+				} else if (roundedTime > trackEnd) {
+					mode = "append";
+					existingTrack.duration = Math.max(1, Math.round(roundedTime - trackStart));
+				} else {
+					mode = "inside";
+					progress = trackDuration > 0 ? (roundedTime - trackStart) / trackDuration : 1;
+				}
+
+				const errX = applyAxisKeyframe(existingTrack.properties, "translateX", dxPx, mode, progress, dxPct);
+				if (errX) {
+					preconditionError = errX;
+					return;
+				}
+				const errY = applyAxisKeyframe(existingTrack.properties, "translateY", dyPx, mode, progress, dyPct);
+				if (errY) {
+					preconditionError = errY;
+					return;
+				}
+			}
+		};
+
+		// Dry-run precondition check before applyMotionEdit
+		const preCheck = structuredClone(motion);
+		mutate(preCheck);
+		if (preconditionError) {
+			this.showStatusMessage(preconditionError);
+			return false;
+		}
+
+		const applied = this.applyMotionEdit(mutate, errSink);
+		if (!applied) {
+			const reason = errSink?.textContent?.trim() || "No se pudo expresar el fotograma clave de forma válida.";
+			this.showStatusMessage(reason);
+			return false;
+		}
+		return true;
 	}
 
 	private startElementResize(e: MouseEvent, elem: DeathScreenElement, handle: string) {
@@ -8701,6 +9013,7 @@ export class DeathScreenEditor {
 
 		const autoKeyBtn = document.createElement("button");
 		autoKeyBtn.type = "button";
+		autoKeyBtn.title = "Apagado: arrastrar mueve la posición base; encendido: arrastrar crea o actualiza fotogramas clave en el tiempo actual.";
 		autoKeyBtn.style.cssText = `
 			background: ${this.autoKeyEnabled ? StudioTokens.colors.accentMuted : "transparent"};
 			border: 1px solid ${this.autoKeyEnabled ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
@@ -8717,6 +9030,7 @@ export class DeathScreenEditor {
 		autoKeyBtn.innerHTML = `${renderStudioIcon("keyframe", 12, this.autoKeyEnabled ? StudioTokens.colors.accent : "currentColor")} <span>Auto-Key ${this.autoKeyEnabled ? "ON" : "OFF"}</span>`;
 		autoKeyBtn.onclick = () => {
 			this.autoKeyEnabled = !this.autoKeyEnabled;
+			this.syncCanvasAnimationBadge();
 			this.updateTimelineDock();
 		};
 
@@ -9342,6 +9656,18 @@ export class DeathScreenEditor {
 		return getMotionPhaseDuration(splitMotionTimeline(motion.timeline || []).enter, motion.labels);
 	}
 
+	private getCanvasAnimationBadgeText(): string {
+		return this.autoKeyEnabled
+			? "Auto-Key activo · arrastrar crea fotogramas clave"
+			: "Vista de animación · arrastra para mover la posición base (activa Auto-Key para animar)";
+	}
+
+	private syncCanvasAnimationBadge(): void {
+		if (this.canvasPreviewBadgeEl) {
+			this.canvasPreviewBadgeEl.textContent = this.getCanvasAnimationBadgeText();
+		}
+	}
+
 	private ensureCanvasPreviewContainer(): HTMLElement {
 		if (!this.canvasPreviewContainerEl) {
 			const container = document.createElement("div");
@@ -9350,7 +9676,7 @@ export class DeathScreenEditor {
 
 			const badge = document.createElement("div");
 			badge.className = "studio-canvas-animation-badge";
-			badge.textContent = "Vista de animación · Rebobina a 0 s para mover capas";
+			badge.textContent = this.getCanvasAnimationBadgeText();
 			badge.style.cssText = `
 				position: absolute;
 				top: 8px;
@@ -9376,12 +9702,15 @@ export class DeathScreenEditor {
 			container.appendChild(badge);
 			this.canvasPreviewContainerEl = container;
 			this.canvasPreviewBadgeEl = badge;
+		} else {
+			this.syncCanvasAnimationBadge();
 		}
 		return this.canvasPreviewContainerEl;
 	}
 
 	private attachCanvasAnimationOverlay(): void {
 		if (!this.canvasEl || !this.canvasPreviewContainerEl) return;
+		this.syncCanvasAnimationBadge();
 		if (this.canvasEl.lastElementChild !== this.canvasPreviewContainerEl) {
 			this.canvasEl.appendChild(this.canvasPreviewContainerEl);
 		}

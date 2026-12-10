@@ -100,10 +100,14 @@ function mulberry32(seed: number) {
 }
 
 /**
- * Port of createFullGrassGeometry from verekia/tslfx (src/shaders/grass/grass.ts).
+ * Port of createFullGrassGeometry from verekia/tslfx (src/shaders/grass/grass.ts)
+ * supporting per-point density scaling for natural shoreline/slope/patch thinning.
  */
-export function createFullGrassGeometry(options: {
-  gridGeometry: THREE.BufferGeometry;
+export function createPointGrassGeometry(options: {
+  points: [number, number, number][];
+  normals: [number, number, number][];
+  densities?: number[];
+  seed?: number;
   colorA: string;
   colorB: string;
   bladesPerPoint: number;
@@ -113,29 +117,13 @@ export function createFullGrassGeometry(options: {
   baseDarkness: number;
   colorSamples: number;
 }): THREE.BufferGeometry {
-  const positionAttribute = options.gridGeometry.getAttribute("position");
-  const normalAttribute = options.gridGeometry.getAttribute("normal");
-  const points: [number, number, number][] = [];
-  const normals: [number, number, number][] = [];
-
-  for (let i = 0; i < positionAttribute.count; i++) {
-    points.push([
-      positionAttribute.getX(i),
-      positionAttribute.getY(i),
-      positionAttribute.getZ(i),
-    ]);
-    if (normalAttribute) {
-      normals.push([
-        normalAttribute.getX(i),
-        normalAttribute.getY(i),
-        normalAttribute.getZ(i),
-      ]);
-    } else {
-      normals.push([0, 1, 0]);
-    }
-  }
-
-  const totalBladeCount = points.length * options.bladesPerPoint;
+  const { points, normals, densities } = options;
+  const bladeCounts = points.map((_, idx) => {
+    const d = densities ? Math.max(0, Math.min(1, densities[idx] ?? 1)) : 1;
+    if (d <= 0.02) return 0;
+    return Math.max(1, Math.round(options.bladesPerPoint * d));
+  });
+  const totalBladeCount = bladeCounts.reduce((acc, c) => acc + c, 0);
   const vertexCount = totalBladeCount * 3;
 
   const vertices = new Float32Array(vertexCount * 3);
@@ -169,23 +157,27 @@ export function createFullGrassGeometry(options: {
   const heightRange = maxHeight - minHeight;
   const widthRange = maxWidth - minWidth;
   const twoPi = 2 * Math.PI;
-  const rand = mulberry32(1337);
+  const rand = mulberry32(options.seed ?? 1337);
 
   let bladeIndex = 0;
 
   for (let i = 0; i < points.length; i++) {
+    const countForPoint = bladeCounts[i];
+    if (countForPoint <= 0) continue;
+    const d = densities ? Math.max(0, Math.min(1, densities[i] ?? 1)) : 1;
+    const sizeScale = 0.55 + 0.45 * d;
     const [centerX, centerY, centerZ] = points[i];
     const normal = normals[i];
     tmpTerrainNormal.set(normal[0], normal[1], normal[2]).normalize();
 
-    for (let j = 0; j < options.bladesPerPoint; j++) {
+    for (let j = 0; j < countForPoint; j++) {
       const vertexOffset = bladeIndex * 9;
       const colorOffset = bladeIndex * 9;
       const indexOffset = bladeIndex * 3;
       const heightOffset = bladeIndex * 3;
 
-      const randomHeight = minHeight + rand() * heightRange;
-      const randomWidth = minWidth + rand() * widthRange;
+      const randomHeight = (minHeight + rand() * heightRange) * sizeScale;
+      const randomWidth = (minWidth + rand() * widthRange) * (0.7 + 0.3 * d);
 
       const colorSampleIndex = Math.floor(rand() * sampleCount);
       const bladeColor = colorSamples[colorSampleIndex];
@@ -281,6 +273,29 @@ export function createFullGrassGeometry(options: {
   }
 
   return geometry;
+}
+
+export function createFullGrassGeometry(options: {
+  gridGeometry: THREE.BufferGeometry;
+  colorA: string;
+  colorB: string;
+  bladesPerPoint: number;
+  clusterRadius: number;
+  heightVariation: { min: number; max: number };
+  widthVariation: { min: number; max: number };
+  baseDarkness: number;
+  colorSamples: number;
+}): THREE.BufferGeometry {
+  const positionAttribute = options.gridGeometry.getAttribute("position");
+  const normalAttribute = options.gridGeometry.getAttribute("normal");
+  const points: [number, number, number][] = [];
+  const normals: [number, number, number][] = [];
+
+  for (let i = 0; i < positionAttribute.count; i++) {
+    points.push([positionAttribute.getX(i), positionAttribute.getY(i), positionAttribute.getZ(i)]);
+    normals.push(normalAttribute ? [normalAttribute.getX(i), normalAttribute.getY(i), normalAttribute.getZ(i)] : [0, 1, 0]);
+  }
+  return createPointGrassGeometry({ ...options, points, normals });
 }
 
 const grassVertexShader = `
@@ -385,6 +400,31 @@ const grassVertexShader = `
     csm_Position = position + localOffset;
   }
 `;
+
+export function createGrassShaderMaterial(options: {
+  windSpeed: number;
+  windSize: number;
+  windDisplacement: number;
+  upBias: number;
+  opacity?: number;
+}) {
+  const opacity = options.opacity ?? 1;
+  return new CustomShaderMaterial({
+    baseMaterial: THREE.MeshLambertMaterial,
+    vertexShader: grassVertexShader,
+    uniforms: {
+      uTime: { value: 0 },
+      uWindSpeed: { value: options.windSpeed },
+      uWindSize: { value: options.windSize },
+      uWindDisplacement: { value: options.windDisplacement },
+      uUpBias: { value: options.upBias },
+    },
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    transparent: opacity < 1,
+    opacity,
+  });
+}
 
 export class GrassPatch extends THREE.Group {
   private grassMesh: THREE.Mesh;

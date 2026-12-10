@@ -72,10 +72,36 @@ export class TerrainPanel {
     this.color(biomes, 'grassColor', 'Color de vegetación'); this.color(biomes, 'rockColor', 'Color de roca');
     this.color(biomes, 'sandColor', 'Color de arena'); this.color(biomes, 'snowColor', 'Color de nieve');
     this.text(biomes, 'La pendiente se expresa como subida / distancia horizontal. Los pinceles de bioma permiten corregir la distribución automática.');
+    const grassSec = this.section('Grama procedural (tslfx)');
+    this.boolean(grassSec, 'grassEnabled', 'Activar grama procedural 3D');
+    this.text(grassSec, 'Distribuye grama animada por todo el terreno respetando orillas, pendientes, nieve y claros naturales. Usa los pinceles "Pintar grama" o "Quitar grama" para editar zonas a mano.');
+    this.color(grassSec, 'grassColorA', 'Color A (Puntas)'); this.color(grassSec, 'grassColorB', 'Color B (Variación)');
+    this.number(grassSec, 'grassBaseDarkness', 'Oscuridad en la base', 0, 1, 0.05);
+    this.number(grassSec, 'grassColorSamples', 'Muestras de color', 2, 12, 1);
+    this.number(grassSec, 'grassSpacing', 'Espaciado entre matas (m)', 0.4, 5, 0.1);
+    this.number(grassSec, 'grassBladesPerPoint', 'Hojas por mata', 1, 30, 1);
+    this.number(grassSec, 'grassClusterRadius', 'Radio de mata (m)', 0.05, 3, 0.05);
+    this.number(grassSec, 'grassHeightMin', 'Altura mínima (m)', 0.05, 3, 0.05);
+    this.number(grassSec, 'grassHeightMax', 'Altura máxima (m)', 0.05, 4, 0.05);
+    this.number(grassSec, 'grassWidthMin', 'Ancho mínimo (m)', 0.01, 0.5, 0.01);
+    this.number(grassSec, 'grassWidthMax', 'Ancho máximo (m)', 0.01, 0.8, 0.01);
+    this.number(grassSec, 'grassWindSpeed', 'Velocidad del viento', 0, 5, 0.05);
+    this.number(grassSec, 'grassWindSize', 'Tamaño de olas de viento', 0.2, 15, 0.1);
+    this.number(grassSec, 'grassWindDisplacement', 'Fuerza del viento', 0, 2, 0.05);
+    this.number(grassSec, 'grassUpBias', 'Inclinación vertical', 0, 5, 0.1);
+    this.number(grassSec, 'grassShoreMargin', 'Margen desde la orilla (m)', -5, 50, 0.2);
+    this.number(grassSec, 'grassShoreFade', 'Transición en orillas (m)', 0.1, 50, 0.2);
+    this.number(grassSec, 'grassSlopeMax', 'Pendiente máxima de grama', 0.05, 3, 0.05);
+    this.number(grassSec, 'grassSlopeFade', 'Transición en pendientes', 0.05, 2, 0.05);
+    this.number(grassSec, 'grassSnowFade', 'Transición bajo la nieve (m)', 0.1, 50, 0.5);
+    this.number(grassSec, 'grassPatchScale', 'Tamaño de claros naturales (m)', 2, 200, 1);
+    this.number(grassSec, 'grassPatchContrast', 'Contraste de claros naturales', 0, 1, 0.05);
+    this.number(grassSec, 'grassEdgeFade', 'Transición en bordes del mapa (m)', 0, 50, 0.5);
+    this.number(grassSec, 'grassMaxDistance', 'Distancia máxima visible (m)', 15, 300, 5);
     const editor = this.section('Editar terreno a mano');
     this.text(editor, 'Arrastra sobre el mapa para pintar. Cada trazo se aplica al soltar. Las coordenadas son X horizontal y Z vertical. Puedes deshacer hasta 50 cambios de esta sesión.');
     const tool = document.createElement('select'); tool.style.cssText = controlStyle; tool.setAttribute('aria-label', 'Pincel de terreno');
-    const tools: [TerrainTool, string][] = [['raise','Elevar'],['lower','Excavar'],['flatten','Aplanar a una altura'],['water','Pintar agua'],['dry','Secar'],['snow','Pintar nieve'],['grass','Pintar vegetación'],['rock','Pintar roca'],['natural','Restaurar bioma automático']];
+    const tools: [TerrainTool, string][] = [['raise','Elevar'],['lower','Excavar'],['flatten','Aplanar a una altura'],['water','Pintar agua'],['dry','Secar'],['snow','Pintar nieve'],['grass','Pintar grama / vegetación'],['no_grass','Quitar grama'],['rock','Pintar roca'],['natural','Restaurar bioma automático']];
     tools.forEach(([id,name]) => tool.add(new Option(name,id))); tool.onchange = () => this.tool = tool.value as TerrainTool; this.row(editor, 'Pincel de terreno', tool);
     this.localNumber(editor, 'Radio del pincel', this.radius, 1, 500, n => this.radius = n);
     this.localNumber(editor, 'Fuerza del pincel', this.strength, 0.1, 100, n => this.strength = n);
@@ -206,7 +232,8 @@ export class TerrainPanel {
       const s = this.pending || this.settings, field = new TerrainField(s), bounds = terrainBounds(s,this.game.environmentConfig);
       const ctx = this.canvas.getContext('2d')!; const size = this.canvas.width, pixels = ctx.createImageData(size,size);
       const rgb = (color: string) => [1,3,5].map(start => parseInt(color.slice(start,start+2),16));
-      const grass=rgb(s.grassColor), rock=rgb(s.rockColor), snow=rgb(s.snowColor), water=rgb(s.waterColor), sand=rgb(s.sandColor);
+      const grass=rgb(s.grassColor), grassA=rgb(s.grassColorA), rock=rgb(s.rockColor), snow=rgb(s.snowColor), water=rgb(s.waterColor), sand=rgb(s.sandColor);
+      const step = Math.max(0.25, this.span / size);
       for (let j=0;j<size;j++) for(let i=0;i<size;i++) {
         const x=this.viewX+(i/size-0.5)*this.span,z=this.viewZ+(j/size-0.5)*this.span,k=(j*size+i)*4;
         let color=[23,33,30];
@@ -217,6 +244,11 @@ export class TerrainPanel {
           if(s.snowEnabled) mix(snow,smooth((p.height-s.snowLine)/s.snowBlend));
           mix(grass,p.grass);mix(rock,p.rock);mix(snow,p.snow);
           if(s.waterEnabled&&p.water>0.05&&p.height<s.waterLevel+s.shoreWidth) mix(p.height<s.waterLevel?water:sand,p.water);
+          if (s.grassEnabled && ((i + j) & 1) === 0) {
+            const slope = Math.hypot(field.height(x + step, z) - p.height, field.height(x, z + step) - p.height) / step;
+            const gd = field.grassDensity(x, z, slope, bounds, p);
+            if (gd > 0.05) mix(grassA, gd * 0.55);
+          }
         }
         pixels.data.set([...color,255],k);
       }

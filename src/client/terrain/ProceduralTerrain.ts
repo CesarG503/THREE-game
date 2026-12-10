@@ -3,8 +3,9 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { normalizeTerrain, terrainBounds } from './TerrainSettings';
 import type { TerrainSettings, TerrainBounds } from './TerrainSettings';
 import { TerrainField, smooth } from './TerrainField';
+import { createGrassShaderMaterial, createPointGrassGeometry } from '../fx/GrassPatch';
 
-type Chunk = { mesh: THREE.Mesh; water: THREE.Mesh; collider?: RAPIER.Collider };
+type Chunk = { cx: number; cz: number; mesh: THREE.Mesh; water: THREE.Mesh; grass?: THREE.Mesh; collider?: RAPIER.Collider };
 /** Camera-centred streaming with collidable sectors also pinned around the player. */
 export class ProceduralTerrain {
   readonly group = new THREE.Group();
@@ -15,6 +16,7 @@ export class ProceduralTerrain {
   private fingerprint = '';
   private landMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94 });
   private waterMaterial = new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, roughness: 0.23, metalness: 0.25, side: THREE.DoubleSide });
+  private grassMaterial = createGrassShaderMaterial({ windSpeed: 0.8, windSize: 2.5, windDisplacement: 0.35, upBias: 1.5 });
   private time = { value: 0 };
   private waveSpeed = { value: 1 };
   private waterLevel = { value: 0 };
@@ -48,6 +50,10 @@ export class ProceduralTerrain {
     this.group.visible = settings.enabled;
     this.waterMaterial.color.set(settings.waterColor); this.waterMaterial.opacity = settings.waterOpacity;
     this.waterLevel.value = settings.waterLevel; this.waveSpeed.value = settings.waveSpeed;
+    this.grassMaterial.uniforms.uWindSpeed.value = settings.grassWindSpeed;
+    this.grassMaterial.uniforms.uWindSize.value = settings.grassWindSize;
+    this.grassMaterial.uniforms.uWindDisplacement.value = settings.grassWindDisplacement;
+    this.grassMaterial.uniforms.uUpBias.value = settings.grassUpBias;
     if (!this.hasFocus) {
       this.camera.set(settings.centerX, 0, settings.centerZ);
       if (bounds) this.camera.set((bounds.minX + bounds.maxX) / 2, 0, (bounds.minZ + bounds.maxZ) / 2);
@@ -60,6 +66,7 @@ export class ProceduralTerrain {
     if (!this.settings.enabled) return;
     this.camera.copy(camera as THREE.Vector3); this.player.copy(player as THREE.Vector3); this.hasFocus = true;
     this.time.value += Math.min(dt, 0.1);
+    this.grassMaterial.uniforms.uTime.value = this.time.value;
     const s = this.settings, wanted = new Map<string, { x: number; z: number; priority: number }>();
     const add = (focus: { x: number; z: number }, radius: number, priority: number) => {
       const cx = Math.floor(focus.x / s.chunkSize), cz = Math.floor(focus.z / s.chunkSize);
@@ -85,6 +92,13 @@ export class ProceduralTerrain {
       const playerSector = item.x === Math.floor(player.x / s.chunkSize) && item.z === Math.floor(player.z / s.chunkSize);
       if (budget <= 0 && !playerSector) continue;
       this.chunks.set(key, this.build(item.x, item.z)); budget--;
+    }
+    const maxGrassDist = s.grassMaxDistance + s.chunkSize * 0.75;
+    for (const chunk of this.chunks.values()) {
+      if (!chunk.grass) continue;
+      const centerX = (chunk.cx + 0.5) * s.chunkSize;
+      const centerZ = (chunk.cz + 0.5) * s.chunkSize;
+      chunk.grass.visible = s.grassEnabled && Math.hypot(centerX - this.camera.x, centerZ - this.camera.z) <= maxGrassDist;
     }
   }
   surfaceHeight(x: number, z: number): number | null {
@@ -127,15 +141,79 @@ export class ProceduralTerrain {
     waterGeometry.setIndex(indices); waterGeometry.computeVertexNormals(); waterGeometry.computeBoundingSphere();
     const water = new THREE.Mesh(waterGeometry, this.waterMaterial); water.name = 'Agua del terreno'; water.visible = s.waterEnabled; water.userData.ignorePlacementRaycast = true; water.raycast = () => {};
     this.group.add(mesh, water);
+    let grassMesh: THREE.Mesh | undefined;
+    if (s.grassEnabled) {
+      const grassGeo = this.buildChunkGrass(cx, cz, x0, x1, z0, z1);
+      if (grassGeo) {
+        grassMesh = new THREE.Mesh(grassGeo, this.grassMaterial);
+        grassMesh.name = `Grama ${cx},${cz}`;
+        grassMesh.receiveShadow = true;
+        grassMesh.castShadow = false;
+        grassMesh.userData.ignorePlacementRaycast = true;
+        grassMesh.raycast = () => {};
+        this.group.add(grassMesh);
+      }
+    }
     let collider: RAPIER.Collider | undefined;
     if (s.collision) collider = this.world.createCollider(RAPIER.ColliderDesc.trimesh(pos, new Uint32Array(indices)).setFriction(0.85));
-    return { mesh, water, collider };
+    return { cx, cz, mesh, water, grass: grassMesh, collider };
+  }
+  private buildChunkGrass(cx: number, cz: number, x0: number, x1: number, z0: number, z1: number): THREE.BufferGeometry | null {
+    const s = this.settings, b = this.bounds;
+    const spacing = Math.max(0.4, s.grassSpacing);
+    const points: [number, number, number][] = [];
+    const normals: [number, number, number][] = [];
+    const densities: number[] = [];
+    const e = 0.25;
+    const hash = (ix: number, iz: number, salt: number) => {
+      let h = Math.imul(ix, 374761393) ^ Math.imul(iz, 668265263) ^ Math.imul(s.seed + salt, 1442695041);
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+    };
+    const ixStart = Math.ceil(x0 / spacing);
+    const ixEnd = Math.floor(x1 / spacing);
+    const izStart = Math.ceil(z0 / spacing);
+    const izEnd = Math.floor(z1 / spacing);
+    for (let iz = izStart; iz <= izEnd; iz++) {
+      for (let ix = ixStart; ix <= ixEnd; ix++) {
+        const jx = (hash(ix, iz, 11) - 0.5) * spacing * 0.7;
+        const jz = (hash(ix, iz, 29) - 0.5) * spacing * 0.7;
+        const px = Math.min(x1, Math.max(x0, ix * spacing + jx));
+        const pz = Math.min(z1, Math.max(z0, iz * spacing + jz));
+        const sample = this.field.sample(px, pz);
+        const dx = (this.field.height(px + e, pz) - this.field.height(px - e, pz)) / (2 * e);
+        const dz = (this.field.height(px, pz + e) - this.field.height(px, pz - e)) / (2 * e);
+        const slope = Math.hypot(dx, dz);
+        const density = this.field.grassDensity(px, pz, slope, b, sample);
+        if (density <= 0.03) continue;
+        const nLen = Math.hypot(dx, 1, dz);
+        points.push([px, sample.height, pz]);
+        normals.push([-dx / nLen, 1 / nLen, -dz / nLen]);
+        densities.push(density);
+      }
+    }
+    if (!points.length) return null;
+    return createPointGrassGeometry({
+      points,
+      normals,
+      densities,
+      seed: (s.seed ^ Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) >>> 0,
+      colorA: s.grassColorA,
+      colorB: s.grassColorB,
+      bladesPerPoint: s.grassBladesPerPoint,
+      clusterRadius: s.grassClusterRadius,
+      heightVariation: { min: s.grassHeightMin, max: s.grassHeightMax },
+      widthVariation: { min: s.grassWidthMin, max: s.grassWidthMax },
+      baseDarkness: s.grassBaseDarkness,
+      colorSamples: s.grassColorSamples,
+    });
   }
   private remove(chunk: Chunk) {
     chunk.mesh.removeFromParent(); chunk.water.removeFromParent();
     chunk.mesh.geometry.dispose(); chunk.water.geometry.dispose();
+    if (chunk.grass) { chunk.grass.removeFromParent(); chunk.grass.geometry.dispose(); }
     if (chunk.collider && chunk.collider.isValid()) this.world.removeCollider(chunk.collider, true);
   }
   private clear() { for (const chunk of this.chunks.values()) this.remove(chunk); this.chunks.clear(); }
-  dispose() { this.clear(); this.landMaterial.dispose(); this.waterMaterial.dispose(); this.group.removeFromParent(); }
+  dispose() { this.clear(); this.landMaterial.dispose(); this.waterMaterial.dispose(); this.grassMaterial.dispose(); this.group.removeFromParent(); }
 }

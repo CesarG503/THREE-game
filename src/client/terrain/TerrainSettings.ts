@@ -1,5 +1,5 @@
 export type TerrainMode = 'map' | 'custom' | 'infinite';
-export type TerrainTool = 'raise' | 'lower' | 'flatten' | 'water' | 'dry' | 'snow' | 'grass' | 'rock' | 'natural';
+export type TerrainTool = 'raise' | 'lower' | 'flatten' | 'water' | 'dry' | 'snow' | 'grass' | 'no_grass' | 'rock' | 'natural';
 export interface TerrainStroke {
   tool: TerrainTool; x: number; z: number; radius: number; strength: number; height: number;
 }
@@ -15,6 +15,18 @@ export interface TerrainSettings {
   rockSlope: number; shoreWidth: number;
   grassColor: string; rockColor: string; sandColor: string; snowColor: string;
   spawnPlateau: number; spawnHeight: number; collision: boolean;
+  grassEnabled: boolean;
+  grassColorA: string; grassColorB: string;
+  grassSpacing: number; grassBladesPerPoint: number; grassClusterRadius: number;
+  grassHeightMin: number; grassHeightMax: number;
+  grassWidthMin: number; grassWidthMax: number;
+  grassBaseDarkness: number; grassColorSamples: number;
+  grassWindSpeed: number; grassWindSize: number; grassWindDisplacement: number; grassUpBias: number;
+  grassShoreMargin: number; grassShoreFade: number;
+  grassSlopeMax: number; grassSlopeFade: number;
+  grassSnowFade: number;
+  grassPatchScale: number; grassPatchContrast: number;
+  grassEdgeFade: number; grassMaxDistance: number;
   strokes: TerrainStroke[];
 }
 export const DEFAULT_TERRAIN: TerrainSettings = {
@@ -24,7 +36,20 @@ export const DEFAULT_TERRAIN: TerrainSettings = {
   waterEnabled: true, waterMode: 'sea', waterLevel: 0, waterColor: '#248ca8', waterOpacity: 0.75, waveSpeed: 1,
   snowEnabled: true, snowLine: 20, snowBlend: 5, snowSlope: 0.7, rockSlope: 0.65, shoreWidth: 2,
   grassColor: '#527d3c', rockColor: '#77746d', sandColor: '#b6a479', snowColor: '#edf5ff',
-  spawnPlateau: 8, spawnHeight: 1, collision: true, strokes: [],
+  spawnPlateau: 8, spawnHeight: 1, collision: true,
+  grassEnabled: true,
+  grassColorA: '#44aa00', grassColorB: '#118800',
+  grassSpacing: 1.2, grassBladesPerPoint: 8, grassClusterRadius: 0.65,
+  grassHeightMin: 0.25, grassHeightMax: 0.65,
+  grassWidthMin: 0.07, grassWidthMax: 0.16,
+  grassBaseDarkness: 0.6, grassColorSamples: 4,
+  grassWindSpeed: 0.8, grassWindSize: 2.5, grassWindDisplacement: 0.35, grassUpBias: 1.5,
+  grassShoreMargin: 1.2, grassShoreFade: 3.0,
+  grassSlopeMax: 0.65, grassSlopeFade: 0.3,
+  grassSnowFade: 4.0,
+  grassPatchScale: 28, grassPatchContrast: 0.45,
+  grassEdgeFade: 4.0, grassMaxDistance: 110,
+  strokes: [],
 };
 const limits: Partial<Record<keyof TerrainSettings, [number, number]>> = {
   seed: [0, 2147483647], width: [10, 100000], depth: [10, 100000], centerX: [-1e6, 1e6], centerZ: [-1e6, 1e6],
@@ -32,8 +57,18 @@ const limits: Partial<Record<keyof TerrainSettings, [number, number]>> = {
   lacunarity: [1.2, 3], ridges: [0, 1], erosion: [0, 2], chunkSize: [16, 256], resolution: [8, 64], viewDistance: [1, 4],
   waterLevel: [-2000, 2000], waterOpacity: [0.05, 1], waveSpeed: [0, 5], snowLine: [-2000, 3000], snowBlend: [0.1, 200],
   snowSlope: [0, 2], rockSlope: [0.05, 3], shoreWidth: [0.1, 100], spawnPlateau: [0, 200], spawnHeight: [-2000, 2000],
+  grassSpacing: [0.4, 5], grassBladesPerPoint: [1, 30], grassClusterRadius: [0.05, 3],
+  grassHeightMin: [0.05, 3], grassHeightMax: [0.05, 4],
+  grassWidthMin: [0.01, 0.5], grassWidthMax: [0.01, 0.8],
+  grassBaseDarkness: [0, 1], grassColorSamples: [2, 12],
+  grassWindSpeed: [0, 5], grassWindSize: [0.2, 15], grassWindDisplacement: [0, 2], grassUpBias: [0, 5],
+  grassShoreMargin: [-5, 50], grassShoreFade: [0.1, 50],
+  grassSlopeMax: [0.05, 3], grassSlopeFade: [0.05, 2],
+  grassSnowFade: [0.1, 50],
+  grassPatchScale: [2, 200], grassPatchContrast: [0, 1],
+  grassEdgeFade: [0, 50], grassMaxDistance: [15, 300],
 };
-const integerFields = new Set(['seed', 'octaves', 'resolution', 'viewDistance']);
+const integerFields = new Set(['seed', 'octaves', 'resolution', 'viewDistance', 'grassBladesPerPoint', 'grassColorSamples']);
 export function normalizeTerrain(raw: Partial<TerrainSettings> | null = {}): TerrainSettings {
   const input = raw || {};
   const result = { ...DEFAULT_TERRAIN, strokes: [] } as TerrainSettings;
@@ -44,11 +79,13 @@ export function normalizeTerrain(raw: Partial<TerrainSettings> | null = {}): Ter
     if (integerFields.has(key)) n = Math.round(n);
     (result as any)[key] = n;
   }
-  for (const key of ['enabled', 'waterEnabled', 'snowEnabled', 'collision'] as const) result[key] = typeof input[key] === 'boolean' ? input[key] : DEFAULT_TERRAIN[key];
-  for (const key of ['waterColor', 'grassColor', 'rockColor', 'sandColor', 'snowColor'] as const) result[key] = /^#[\da-f]{6}$/i.test(input[key] || '') ? input[key]! : DEFAULT_TERRAIN[key];
+  for (const key of ['enabled', 'waterEnabled', 'snowEnabled', 'collision', 'grassEnabled'] as const) result[key] = typeof input[key] === 'boolean' ? input[key] : DEFAULT_TERRAIN[key];
+  for (const key of ['waterColor', 'grassColor', 'rockColor', 'sandColor', 'snowColor', 'grassColorA', 'grassColorB'] as const) result[key] = /^#[\da-f]{6}$/i.test(input[key] || '') ? input[key]! : DEFAULT_TERRAIN[key];
+  result.grassHeightMax = Math.max(result.grassHeightMin, result.grassHeightMax);
+  result.grassWidthMax = Math.max(result.grassWidthMin, result.grassWidthMax);
   result.mode = ['map', 'custom', 'infinite'].includes(input.mode!) ? input.mode! : 'map';
   result.waterMode = input.waterMode === 'painted' ? 'painted' : 'sea';
-  const tools = ['raise', 'lower', 'flatten', 'water', 'dry', 'snow', 'grass', 'rock', 'natural'];
+  const tools = ['raise', 'lower', 'flatten', 'water', 'dry', 'snow', 'grass', 'no_grass', 'rock', 'natural'];
   result.strokes = Array.isArray(input.strokes) ? input.strokes.filter(s => s && tools.includes(s.tool) && [s.x, s.z, s.radius, s.strength, s.height].every(Number.isFinite)).map(s => ({
     tool: s.tool, x: Math.max(-1e6, Math.min(1e6, s.x)), z: Math.max(-1e6, Math.min(1e6, s.z)),
     radius: Math.max(1, Math.min(500, s.radius)), strength: Math.max(0, Math.min(100, s.strength)), height: Math.max(-2000, Math.min(2000, s.height)),
@@ -79,5 +116,5 @@ export const TERRAIN_PRESETS: Record<string, Partial<TerrainSettings>> = {
   'Montañas alpinas': { height: 60, scale: 100, ridges: 0.65, erosion: 0.5, baseHeight: -8, snowLine: 28, waterLevel: 0, snowEnabled: true, waterEnabled: true },
   'Colinas y lagos': { height: 22, scale: 60, ridges: 0.1, erosion: 0.3, baseHeight: -7, snowLine: 30, waterLevel: 0, snowEnabled: false, waterEnabled: true },
   'Archipiélago': { height: 35, scale: 55, ridges: 0.2, erosion: 0.1, baseHeight: -20, snowLine: 40, waterLevel: 0, snowEnabled: false, waterEnabled: true },
-  'Desierto': { height: 20, scale: 90, ridges: 0.2, erosion: 0.8, baseHeight: 0, snowEnabled: false, waterEnabled: false, grassColor: '#bc9a59', rockColor: '#90734e' },
+  'Desierto': { height: 20, scale: 90, ridges: 0.2, erosion: 0.8, baseHeight: 0, snowEnabled: false, waterEnabled: false, grassEnabled: false, grassColor: '#bc9a59', rockColor: '#90734e' },
 };

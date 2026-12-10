@@ -1,4 +1,4 @@
-import type { TerrainSettings, TerrainStroke } from './TerrainSettings';
+import type { TerrainBounds, TerrainSettings, TerrainStroke } from './TerrainSettings';
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 export const smooth = (v: number) => { const t = Math.max(0, Math.min(1, v)); return t * t * (3 - 2 * t); };
 
@@ -53,6 +53,7 @@ export class TerrainField {
   sample(x: number, z: number) {
     let height = this.base(x, z), water = this.settings.waterMode === 'sea' ? 1 : 0;
     let grass = 0, rock = 0, snow = 0;
+    let grassMask: number | null = null;
     for (const stroke of this.buckets.get(`${Math.floor(x / 64)},${Math.floor(z / 64)}`) || []) {
       const distance = Math.hypot(x - stroke.x, z - stroke.z) / stroke.radius;
       if (distance >= 1) continue;
@@ -63,13 +64,82 @@ export class TerrainField {
         case 'flatten': height = lerp(height, stroke.height, influence); break;
         case 'water': water = lerp(water, 1, influence); break;
         case 'dry': water = lerp(water, 0, influence); break;
-        default:
-          grass = lerp(grass, stroke.tool === 'grass' ? 1 : 0, influence);
+        case 'no_grass':
+          grassMask = lerp(grassMask ?? 1, 0, influence);
+          break;
+        case 'grass':
+          grass = lerp(grass, 1, influence);
+          rock = lerp(rock, 0, influence);
+          snow = lerp(snow, 0, influence);
+          grassMask = lerp(grassMask ?? 0.5, 1, influence);
+          break;
+        case 'rock':
+        case 'snow':
+          grass = lerp(grass, 0, influence);
           rock = lerp(rock, stroke.tool === 'rock' ? 1 : 0, influence);
           snow = lerp(snow, stroke.tool === 'snow' ? 1 : 0, influence);
+          grassMask = lerp(grassMask ?? 0.5, 0, influence);
+          break;
+        default:
+          grass = lerp(grass, 0, influence);
+          rock = lerp(rock, 0, influence);
+          snow = lerp(snow, 0, influence);
+          if (influence > 0.35) grassMask = null;
       }
     }
-    return { height, water, grass, rock, snow };
+    return { height, water, grass, rock, snow, grassMask };
+  }
+  grassDensity(
+    x: number,
+    z: number,
+    slope: number,
+    bounds: TerrainBounds | null,
+    cachedSample?: ReturnType<TerrainField['sample']>
+  ): number {
+    const s = this.settings;
+    if (!s.grassEnabled) return 0;
+    const p = cachedSample ?? this.sample(x, z);
+
+    // Underwater never grows grass (unless dried)
+    if (s.waterEnabled && p.water > 0.25 && p.height < s.waterLevel + 0.05) return 0;
+
+    // 1. Shoreline fade: sparse near water, gradually denser inland
+    let shoreFactor = 1;
+    if (s.waterEnabled && p.water > 0.05) {
+      const aboveWater = p.height - (s.waterLevel + s.grassShoreMargin);
+      shoreFactor = lerp(1, smooth(aboveWater / Math.max(0.1, s.grassShoreFade)), p.water);
+    }
+
+    // 2. Slope fade: sparse on steep hills, none on cliffs
+    const slopeStart = Math.max(0, s.grassSlopeMax - s.grassSlopeFade);
+    const slopeFactor = 1 - smooth((slope - slopeStart) / Math.max(0.05, s.grassSlopeFade));
+
+    // 3. Snow/altitude fade: sparse near snow line, none in snow
+    let snowFactor = 1;
+    if (s.snowEnabled) {
+      snowFactor = 1 - smooth((p.height - (s.snowLine - s.grassSnowFade)) / Math.max(0.1, s.grassSnowFade));
+    }
+
+    // 4. Map border fade: natural tapering at finite terrain edges
+    let edgeFactor = 1;
+    if (bounds && s.grassEdgeFade > 0) {
+      const edgeDist = Math.min(x - bounds.minX, bounds.maxX - x, z - bounds.minZ, bounds.maxZ - z);
+      edgeFactor = smooth(edgeDist / s.grassEdgeFade);
+    }
+
+    // 5. Procedural Perlin patchiness: natural clearings and lush meadows
+    let patchFactor = 1;
+    if (s.grassPatchContrast > 0.01) {
+      const n = perlin(x / Math.max(1, s.grassPatchScale) + 41.7, z / Math.max(1, s.grassPatchScale) - 13.2, s.seed + 777)[0];
+      const rawPatch = smooth((n + 0.35 - s.grassPatchContrast * 0.35) / Math.max(0.15, 0.75 - s.grassPatchContrast * 0.35));
+      patchFactor = lerp(1, rawPatch, s.grassPatchContrast);
+    }
+
+    let density = shoreFactor * slopeFactor * snowFactor * edgeFactor * patchFactor;
+    if (p.grassMask !== null) {
+      density = p.grassMask > 0.5 ? Math.max(density, p.grassMask) : Math.min(density, p.grassMask);
+    }
+    return Math.max(0, Math.min(1, density));
   }
   height(x: number, z: number) { return this.sample(x, z).height; }
 }

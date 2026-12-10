@@ -449,7 +449,7 @@ export class DeathScreen {
 			return;
 		}
 		if (typeof document.querySelectorAll === "function") {
-			for (const node of document.querySelectorAll<HTMLElement>("#construction-menu, .studio-canvas-viewport")) {
+			for (const node of document.querySelectorAll<HTMLElement>("#construction-menu, .studio-canvas-viewport, #viper-studio-fullscreen-overlay")) {
 				this.hiddenStudioCanvases.push({ element: node, visibility: node.style.visibility });
 				node.style.visibility = "hidden";
 			}

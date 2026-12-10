@@ -216,6 +216,8 @@ export class DeathScreenEditor {
 	private addAnimationMenuEl: HTMLElement | null = null;
 	private addAnimationMenuOutsideHandler: ((event: MouseEvent) => void) | null = null;
 	private addAnimationMenuKeyHandler: ((event: KeyboardEvent) => void) | null = null;
+	private statusMessage: string | null = null;
+	private statusMessageTimer: ReturnType<typeof setTimeout> | null = null;
 	private studioCreatedGroupIds: Set<string> = new Set();
 
 	// Custom Components Library
@@ -260,9 +262,11 @@ export class DeathScreenEditor {
 					"viewBox", "shapes", "gradients", "patterns",
 				];
 				const validV2Actions = new Set(["respawn", "spectate", "restart", "lobby"]);
+				const allElements = this.screen.elements || [];
+				const studioGroupFrameIds = isV2 ? this.getStudioGroupFrameIds(allElements) : null;
 				const sourceElements = isV2
-					? (this.screen.elements || []).filter((element) => !(element.type === "container" && element.id.startsWith("group_")))
-					: (this.screen.elements || []);
+					? allElements.filter((element) => !(element.type === "container" && studioGroupFrameIds!.has(element.id)))
+					: allElements;
 				composition.layers = sourceElements.map((element) => {
 					const styleEntries = Object.entries(element.style || {}).filter(([key, rawValue]) =>
 						supportedStyle.has(key) && (!isV2 || typeof rawValue === "string" || typeof rawValue === "number"),
@@ -304,9 +308,12 @@ export class DeathScreenEditor {
 							}
 						}
 						if (element.groupId) {
-							const normalizedGroup = this.normalizeStudioGroupId(element.groupId);
-							this.studioCreatedGroupIds.add(normalizedGroup);
-							nextLayer.group = normalizedGroup;
+							const hasCompositionGroup = Boolean(nextLayer.group && !this.studioCreatedGroupIds.has(nextLayer.group));
+							if (!hasCompositionGroup) {
+								const normalizedGroup = this.normalizeStudioGroupId(element.groupId);
+								this.studioCreatedGroupIds.add(normalizedGroup);
+								nextLayer.group = normalizedGroup;
+							}
 						} else if (nextLayer.group && this.studioCreatedGroupIds.has(nextLayer.group)) {
 							delete nextLayer.group;
 						}
@@ -836,10 +843,32 @@ export class DeathScreenEditor {
 	}
 
 	// --- FREEFORM VISUAL COMPOSER 4.2 METHODS ---
+	private getStudioGroupFrameIds(elements: readonly DeathScreenElement[]): Set<string> {
+		const frameIds = new Set<string>();
+		for (const element of elements) {
+			if (element.groupId && element.groupId !== element.id) {
+				frameIds.add(element.groupId);
+			}
+		}
+		return frameIds;
+	}
+
 	public groupSelectedElements() {
 		const sel = this.getSelectedElements();
 		if (sel.length < 2) return;
 		this.recordHistory();
+
+		const v2Motion = this.getV2Motion();
+		const compositionGroups: string[] = [];
+		if (v2Motion) {
+			const layerById = new Map((v2Motion.layers || []).map((layer) => [layer.id, layer]));
+			for (const element of sel) {
+				const existingGroup = layerById.get(element.id)?.group;
+				if (existingGroup && !this.studioCreatedGroupIds.has(existingGroup) && !compositionGroups.includes(existingGroup)) {
+					compositionGroups.push(existingGroup);
+				}
+			}
+		}
 
 		const minX = Math.min(...sel.map((e) => e.x - e.width / 2));
 		const maxX = Math.max(...sel.map((e) => e.x + e.width / 2));
@@ -874,13 +903,20 @@ export class DeathScreenEditor {
 			e.groupId = groupElem.id;
 		});
 
-		this.studioCreatedGroupIds.add(this.normalizeStudioGroupId(groupElem.id));
+		if (compositionGroups.length === 0) {
+			this.studioCreatedGroupIds.add(this.normalizeStudioGroupId(groupElem.id));
+		}
 		this.screen.elements!.push(groupElem);
 		this.selectedElementIds.clear();
 		this.selectedElementIds.add(groupElem.id);
 		this.hasUnsavedChanges = true;
 		this.onSync();
 		this.updateAll();
+		if (compositionGroups.length > 0) {
+			this.setStatusMessage(
+				`Estas capas ya pertenecen al grupo «${compositionGroups.join(", ")}» de la composición; su grupo de animación no cambia.`,
+			);
+		}
 	}
 
 	public ungroupSelectedElements() {
@@ -1316,7 +1352,7 @@ export class DeathScreenEditor {
 
 	public undo() {
 		if (this.store.undo()) {
-			this.clampSelectedMotionTrack();
+			this.selectedMotionTrackIndex = null;
 			this.scheduleHiddenMotionPreviewRebuild();
 			this.updateAll();
 		}
@@ -1324,7 +1360,7 @@ export class DeathScreenEditor {
 
 	public redo() {
 		if (this.store.redo()) {
-			this.clampSelectedMotionTrack();
+			this.selectedMotionTrackIndex = null;
 			this.scheduleHiddenMotionPreviewRebuild();
 			this.updateAll();
 		}
@@ -2758,15 +2794,24 @@ export class DeathScreenEditor {
 			flex-direction: column;
 			gap: 6px;
 		`;
-		welcomeCard.innerHTML = `
-			<div style="display:flex; align-items:center; gap:6px;">
-				${renderStudioIcon("home", 15, StudioTokens.colors.accent)}
-				<strong style="color:${StudioTokens.colors.textPrimary}; font-size:${StudioTokens.typography.sizeMd};">VIPER DEATH STUDIO</strong>
-			</div>
-			<p style="margin:0; font-size:11px; color:${StudioTokens.colors.textSecondary}; line-height:1.4;">
-				Diseña experiencias visuales de muerte cinematográficas para el modo <strong style="color:${StudioTokens.colors.accent};">${this.mode.name || "Activo"}</strong>.
-			</p>
-		`;
+		const welcomeHeader = document.createElement("div");
+		welcomeHeader.style.cssText = "display:flex; align-items:center; gap:6px;";
+		const welcomeIcon = document.createElement("span");
+		welcomeIcon.style.cssText = "display:inline-flex; align-items:center;";
+		welcomeIcon.innerHTML = renderStudioIcon("home", 15, StudioTokens.colors.accent);
+		const welcomeTitle = document.createElement("strong");
+		welcomeTitle.style.cssText = `color:${StudioTokens.colors.textPrimary}; font-size:${StudioTokens.typography.sizeMd};`;
+		welcomeTitle.textContent = "VIPER DEATH STUDIO";
+		welcomeHeader.append(welcomeIcon, welcomeTitle);
+
+		const welcomeDesc = document.createElement("p");
+		welcomeDesc.style.cssText = `margin:0; font-size:11px; color:${StudioTokens.colors.textSecondary}; line-height:1.4;`;
+		welcomeDesc.append("Diseña experiencias visuales de muerte cinematográficas para el modo ");
+		const welcomeModeName = document.createElement("strong");
+		welcomeModeName.style.color = StudioTokens.colors.accent;
+		welcomeModeName.textContent = this.mode.name || "Activo";
+		welcomeDesc.append(welcomeModeName, ".");
+		welcomeCard.append(welcomeHeader, welcomeDesc);
 		wrap.appendChild(welcomeCard);
 
 		const elemCount = this.screen.elements?.length || 0;
@@ -3122,7 +3167,16 @@ export class DeathScreenEditor {
 			const elem = sel[0];
 			const infoBadge = document.createElement("div");
 			infoBadge.style.cssText = `font-size: 11px; color: ${StudioTokens.colors.textSecondary}; background: ${StudioTokens.colors.surface2}; padding: 6px 8px; border-radius: 4px; display: flex; justify-content: space-between;`;
-			infoBadge.innerHTML = `<span>Capa: <strong style="color:${StudioTokens.colors.textPrimary};">${elem.name}</strong></span><span style="color:${StudioTokens.colors.accent};">${elem.type === "vector" ? "Gráfico vectorial" : elem.type}</span>`;
+			const infoLeft = document.createElement("span");
+			infoLeft.append("Capa: ");
+			const infoName = document.createElement("strong");
+			infoName.style.color = StudioTokens.colors.textPrimary;
+			infoName.textContent = elem.name || "";
+			infoLeft.appendChild(infoName);
+			const infoType = document.createElement("span");
+			infoType.style.color = StudioTokens.colors.accent;
+			infoType.textContent = elem.type === "vector" ? "Gráfico vectorial" : elem.type;
+			infoBadge.append(infoLeft, infoType);
 			editSec.appendChild(infoBadge);
 
 			// Paleta de Colores Rápidos
@@ -3227,7 +3281,16 @@ export class DeathScreenEditor {
 		// Target indicator
 		const targetCard = document.createElement("div");
 		targetCard.style.cssText = `background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; border-radius: 4px; padding: 8px 10px; display: flex; justify-content: space-between; align-items: center; font-size: 11px;`;
-		targetCard.innerHTML = `<span>Animando: <strong style="color:${StudioTokens.colors.textPrimary};">${targetElem.name}</strong></span><span style="font-size:9px; color:${StudioTokens.colors.accent}; background:${StudioTokens.colors.accentMuted}; padding:1px 4px; border-radius:2px;">${targetElem.type === "vector" ? "Gráfico vectorial" : targetElem.type}</span>`;
+		const targetLeft = document.createElement("span");
+		targetLeft.append("Animando: ");
+		const targetName = document.createElement("strong");
+		targetName.style.color = StudioTokens.colors.textPrimary;
+		targetName.textContent = targetElem.name || "";
+		targetLeft.appendChild(targetName);
+		const targetType = document.createElement("span");
+		targetType.style.cssText = `font-size:9px; color:${StudioTokens.colors.accent}; background:${StudioTokens.colors.accentMuted}; padding:1px 4px; border-radius:2px;`;
+		targetType.textContent = targetElem.type === "vector" ? "Gráfico vectorial" : targetElem.type;
+		targetCard.append(targetLeft, targetType);
 		wrap.appendChild(targetCard);
 
 		// Animation Presets
@@ -3673,7 +3736,15 @@ export class DeathScreenEditor {
 		this.customComponents.forEach((comp) => {
 			const cCard = document.createElement("div");
 			cCard.style.cssText = `background:${StudioTokens.colors.surface3}; border:1px solid ${StudioTokens.colors.borderSubtle}; border-radius:4px; padding:6px 8px; display:flex; justify-content:space-between; align-items:center; font-size:11px;`;
-			cCard.innerHTML = `<span><strong style="color:${StudioTokens.colors.textPrimary};">${comp.name}</strong> <span style="font-size:9px; color:${StudioTokens.colors.textMuted};">(${comp.elements?.length || 0} el.)</span></span>`;
+			const compLabel = document.createElement("span");
+			const compName = document.createElement("strong");
+			compName.style.color = StudioTokens.colors.textPrimary;
+			compName.textContent = comp.name || "";
+			const compCount = document.createElement("span");
+			compCount.style.cssText = `font-size:9px; color:${StudioTokens.colors.textMuted};`;
+			compCount.textContent = ` (${comp.elements?.length || 0} el.)`;
+			compLabel.append(compName, compCount);
+			cCard.appendChild(compLabel);
 			const instBtn = document.createElement("button");
 			instBtn.type = "button";
 			instBtn.textContent = "Insertar";
@@ -4309,10 +4380,13 @@ export class DeathScreenEditor {
 			// Name & Type Badge
 			const badge = document.createElement("div");
 			badge.style.cssText = "display: flex; align-items: center; gap: 6px; padding-right: 6px; border-right: 1px solid rgba(255,255,255,0.12);";
-			badge.innerHTML = `
-				<span style="font-weight: 700; color: #00d2ff; font-size: 11px;">${elem.name}</span>
-				<span style="font-size: 9px; color: #8fa3b8; background: rgba(255,255,255,0.08); padding: 2px 5px; border-radius: 3px;">${elem.type === "vector" ? "Gráfico vectorial" : elem.type}</span>
-			`;
+			const badgeName = document.createElement("span");
+			badgeName.style.cssText = "font-weight: 700; color: #00d2ff; font-size: 11px;";
+			badgeName.textContent = elem.name || "";
+			const badgeType = document.createElement("span");
+			badgeType.style.cssText = "font-size: 9px; color: #8fa3b8; background: rgba(255,255,255,0.08); padding: 2px 5px; border-radius: 3px;";
+			badgeType.textContent = elem.type === "vector" ? "Gráfico vectorial" : elem.type;
+			badge.append(badgeName, badgeType);
 			this.contextualActionBarEl.appendChild(badge);
 
 			// Inline Text Edit Button (if text-based)
@@ -6090,6 +6164,7 @@ export class DeathScreenEditor {
 					}
 				}
 				this.selectedMotionTrackIndex = null;
+				this.studioCreatedGroupIds.clear();
 				this.hasUnsavedChanges = true;
 				this.onSync();
 				if (composition?.schemaVersion === 2) {
@@ -6186,12 +6261,16 @@ export class DeathScreenEditor {
 	private renderElementInspector(elem: DeathScreenElement) {
 		const header = document.createElement("div");
 		header.style.cssText = `padding: 10px 12px; background: ${StudioTokens.colors.surface2}; border-bottom: 1px solid ${StudioTokens.colors.borderSubtle}; display: flex; align-items: center; justify-content: space-between;`;
-		header.innerHTML = `
-			<div style="display:flex; align-items:center; gap:6px;">
-				<strong style="color:${StudioTokens.colors.textPrimary}; font-size:${StudioTokens.typography.sizeMd};">${elem.name}</strong>
-				<span style="font-size:9px; color:${StudioTokens.colors.accent}; background:${StudioTokens.colors.accentMuted}; padding:1px 4px; border-radius:2px;">${elem.type === "vector" ? "Gráfico vectorial" : elem.type}</span>
-			</div>
-		`;
+		const headerRow = document.createElement("div");
+		headerRow.style.cssText = "display:flex; align-items:center; gap:6px;";
+		const headerName = document.createElement("strong");
+		headerName.style.cssText = `color:${StudioTokens.colors.textPrimary}; font-size:${StudioTokens.typography.sizeMd};`;
+		headerName.textContent = elem.name || "";
+		const headerType = document.createElement("span");
+		headerType.style.cssText = `font-size:9px; color:${StudioTokens.colors.accent}; background:${StudioTokens.colors.accentMuted}; padding:1px 4px; border-radius:2px;`;
+		headerType.textContent = elem.type === "vector" ? "Gráfico vectorial" : elem.type;
+		headerRow.append(headerName, headerType);
+		header.appendChild(headerRow);
 		this.propertiesPanelEl!.appendChild(header);
 
 		const scroll = document.createElement("div");
@@ -7759,13 +7838,20 @@ export class DeathScreenEditor {
 				cursor: pointer;
 				background: ${StudioTokens.colors.surface2};
 			`;
-			tLabel.innerHTML = `
-				<div style="display:flex; align-items:center; gap:6px; overflow:hidden;">
-					${renderStudioIcon(isExpanded ? "chevron-down" : "chevron-right", 12, StudioTokens.colors.textSecondary)}
-					<span style="font-size:${StudioTokens.typography.sizeSm}; font-weight:500; color:${StudioTokens.colors.textPrimary}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${elem.name}</span>
-				</div>
-				<div style="background:rgba(0,210,255,0.12); border:1px solid rgba(0,210,255,0.3); color:${StudioTokens.colors.accent}; padding:1px 5px; border-radius:3px; font-size:10px; font-family:${StudioTokens.typography.fontMono};">${elem.animation?.duration || 400}ms</div>
-			`;
+			const labelLeft = document.createElement("div");
+			labelLeft.style.cssText = "display:flex; align-items:center; gap:6px; overflow:hidden;";
+			const chevronWrap = document.createElement("span");
+			chevronWrap.style.cssText = "display:inline-flex; align-items:center; flex-shrink:0;";
+			chevronWrap.innerHTML = renderStudioIcon(isExpanded ? "chevron-down" : "chevron-right", 12, StudioTokens.colors.textSecondary);
+			const labelName = document.createElement("span");
+			labelName.style.cssText = `font-size:${StudioTokens.typography.sizeSm}; font-weight:500; color:${StudioTokens.colors.textPrimary}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;`;
+			labelName.textContent = elem.name || "";
+			labelLeft.append(chevronWrap, labelName);
+
+			const durBadge = document.createElement("div");
+			durBadge.style.cssText = `background:rgba(0,210,255,0.12); border:1px solid rgba(0,210,255,0.3); color:${StudioTokens.colors.accent}; padding:1px 5px; border-radius:3px; font-size:10px; font-family:${StudioTokens.typography.fontMono};`;
+			durBadge.textContent = `${elem.animation?.duration || 400}ms`;
+			tLabel.append(labelLeft, durBadge);
 			tLabel.onclick = () => {
 				if (this.expandedTracks.has(elem.id)) this.expandedTracks.delete(elem.id);
 				else this.expandedTracks.add(elem.id);
@@ -8336,12 +8422,14 @@ export class DeathScreenEditor {
 
 	private renderV2DopeSheetTracks(trackContainer: HTMLElement, motion: MotionComposition): void {
 		const totalDuration = Math.max(1000, this.timelineTotalDuration);
+		const speed = typeof motion.speed === "number" && Number.isFinite(motion.speed) && motion.speed > 0 ? motion.speed : 1;
 		const renderTrackRow = (track: MotionTrack, trackIndex: number, destinationSummary?: string) => {
 			const phase: MotionTrackPhase = track.phase === "ambient" || track.phase === "exit" ? track.phase : "enter";
 			const phaseMeta = this.getPhaseUiMeta(phase);
 			const phaseStart = this.hiddenPreviewPhases[phase]?.start ?? 0;
-			const startMs = phaseStart + resolveTrackStart(track, motion.labels);
-			const durationMs = Math.max(0, track.duration || 0);
+			const startMs = phaseStart + resolveTrackStart(track, motion.labels) / speed;
+			// La barra muestra la duración de un segmento (el escalonado no se suma al ancho).
+			const durationMs = Math.max(0, track.duration || 0) / speed;
 			const labelText = this.formatMotionTrackLabel(track);
 			const isSelected = this.selectedMotionTrackIndex === trackIndex;
 			const ariaDesc = `Pista ${labelText}${destinationSummary ? ` (${destinationSummary})` : ""}, ${phaseMeta.label}, ${Math.round(startMs)} a ${Math.round(startMs + durationMs)} ms`;
@@ -8494,8 +8582,9 @@ export class DeathScreenEditor {
 		// 2. Per-layer rows in this.screen.elements order
 		const validLayerIds = new Set((motion.layers || []).map((l) => l.id));
 		const elems = this.screen.elements || [];
+		const studioGroupFrameIds = this.getStudioGroupFrameIds(elems);
 		elems.forEach((elem) => {
-			if (elem.type === "container" && elem.id.startsWith("group_")) return;
+			if (elem.type === "container" && studioGroupFrameIds.has(elem.id)) return;
 			const isLayerSelected = this.selectedElementIds.has(elem.id);
 			const layerRow = document.createElement("div");
 			layerRow.className = "studio-v2-layer-row";
@@ -8755,8 +8844,10 @@ export class DeathScreenEditor {
 			"fontStyle", "perspective", "mixBlendMode", "zIndex",
 		]);
 		const validActions = new Set(["respawn", "spectate", "restart", "lobby"]);
-		return (this.screen.elements || [])
-			.filter((element) => !(element.type === "container" && element.id.startsWith("group_")))
+		const allElements = this.screen.elements || [];
+		const studioGroupFrameIds = this.getStudioGroupFrameIds(allElements);
+		return allElements
+			.filter((element) => !(element.type === "container" && studioGroupFrameIds.has(element.id)))
 			.map((element) => {
 				const style: Record<string, string | number> = {};
 				for (const [key, rawValue] of Object.entries(element.style || {})) {
@@ -8839,9 +8930,7 @@ export class DeathScreenEditor {
 			errEl.style.display = "none";
 			const current = this.screen.motion as MotionComposition | undefined;
 			if (current) {
-				// v1: sync first so v1 rebuilds tracks from element keyframes, then upgrade
-				this.onSync();
-				const upgraded = upgradeMotionComposition(this.screen.motion, { context: "death" });
+				const upgraded = upgradeMotionComposition(current, { context: "death" });
 				if (!upgraded.composition) {
 					errEl.textContent = upgraded.errors[0] || "No se pudo convertir la composición a Viper Motion v2.";
 					errEl.style.display = "block";
@@ -10178,23 +10267,69 @@ export class DeathScreenEditor {
 		return this.statusBarEl;
 	}
 
+	private setStatusMessage(message: string, durationMs = 6000) {
+		this.statusMessage = message;
+		if (this.statusMessageTimer !== null) {
+			clearTimeout(this.statusMessageTimer);
+		}
+		this.statusMessageTimer = setTimeout(() => {
+			this.statusMessageTimer = null;
+			this.statusMessage = null;
+			if (this.statusBarEl?.isConnected) {
+				this.updateStatusBar();
+			}
+		}, durationMs);
+		this.updateStatusBar();
+	}
+
 	private updateStatusBar() {
 		if (!this.statusBarEl) return;
 		const selCount = this.selectedElementIds.size;
-		const selName = selCount === 1 ? this.getSelectedElements()[0]?.name : `${selCount} elementos`;
+		const selName = selCount === 1 ? (this.getSelectedElements()[0]?.name || "") : `${selCount} elementos`;
 
-		this.statusBarEl.innerHTML = `
-			<div style="display:flex; align-items:center; gap:12px;">
-				<span>MODO: <strong style="color:${StudioTokens.colors.accent};">${this.activeWorkspaceMode.toUpperCase()}</strong></span>
-				<span>HERRAMIENTA: <strong style="color:#fff;">${this.activeCanvasTool === "select" ? "SELECCIÓN (V)" : "MANO / PAN (H)"}</strong></span>
-				<span>SELECCIONADO: <strong style="color:#fff;">${selCount > 0 ? selName : "Ninguno"}</strong></span>
-			</div>
-			<div style="display:flex; align-items:center; gap:12px;">
-				<span>ZOOM: ${Math.round(this.zoomLevel * 100)}%</span>
-				<span>DISPOSITIVO: ${this.previewDevice.toUpperCase()}</span>
-				<span>CAPAS: ${this.screen.elements?.length || 0}</span>
-			</div>
-		`;
+		this.statusBarEl.textContent = "";
+
+		const leftGroup = document.createElement("div");
+		leftGroup.style.cssText = "display:flex; align-items:center; gap:12px; min-width:0; overflow:hidden;";
+
+		const makeItem = (prefix: string, value: string, valueColor: string) => {
+			const span = document.createElement("span");
+			span.style.cssText = "white-space:nowrap;";
+			span.append(prefix);
+			const strong = document.createElement("strong");
+			strong.style.color = valueColor;
+			strong.textContent = value;
+			span.appendChild(strong);
+			return span;
+		};
+
+		leftGroup.append(
+			makeItem("MODO: ", this.activeWorkspaceMode.toUpperCase(), StudioTokens.colors.accent),
+			makeItem("HERRAMIENTA: ", this.activeCanvasTool === "select" ? "SELECCIÓN (V)" : "MANO / PAN (H)", "#fff"),
+			makeItem("SELECCIONADO: ", selCount > 0 ? selName : "Ninguno", "#fff"),
+		);
+
+		if (this.statusMessage) {
+			const notice = document.createElement("span");
+			notice.style.cssText = `color:${StudioTokens.colors.warning}; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;`;
+			notice.textContent = this.statusMessage;
+			notice.title = this.statusMessage;
+			leftGroup.appendChild(notice);
+		}
+
+		const rightGroup = document.createElement("div");
+		rightGroup.style.cssText = "display:flex; align-items:center; gap:12px; flex-shrink:0;";
+		for (const text of [
+			`ZOOM: ${Math.round(this.zoomLevel * 100)}%`,
+			`DISPOSITIVO: ${this.previewDevice.toUpperCase()}`,
+			`CAPAS: ${this.screen.elements?.length || 0}`,
+		]) {
+			const span = document.createElement("span");
+			span.textContent = text;
+			rightGroup.appendChild(span);
+		}
+
+		this.statusBarEl.append(leftGroup, rightGroup);
 	}
 
 	public updateSaveIndicator() {

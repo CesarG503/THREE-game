@@ -978,9 +978,16 @@ export class ExperienceModeEditor {
 				const prevUnsaved = this.hasUnsavedChanges;
 				liveMode.deathScreen = structuredClone(updatedDeathScreen);
 				this.sync(true);
+				const committed = structuredClone(resolveLiveMode().deathScreen);
 				try {
 					const result = await this.persistActiveMap();
-					this.deathLevelHandoff = null;
+					if (this.deathLevelHandoff) {
+						this.deathLevelHandoff = {
+							modeId: liveMode.id,
+							baseline: committed,
+							prevUnsaved: Boolean(result.hasPendingChanges),
+						};
+					}
 					if (this.container && this.container.isConnected) {
 						this.render(this.container);
 					}
@@ -1066,9 +1073,16 @@ export class ExperienceModeEditor {
 				initialSavedVersion: this.game?.activePlatformMap?.version ?? null,
 				initiallyModified: this.hasUnsavedChanges,
 				onPersist: async () => {
+					const committed = structuredClone(resolveLive().deathScreen);
 					const res = await this.persistActiveMap();
+					if (this.deathLevelHandoff) {
+						this.deathLevelHandoff = {
+							modeId: resolveLive().id,
+							baseline: committed,
+							prevUnsaved: Boolean(res.hasPendingChanges),
+						};
+					}
 					if (res.hasPendingChanges === false) {
-						this.deathLevelHandoff = null;
 						cleanScreenSnapshot = serializeNormalized(resolveLive().deathScreen);
 					}
 					return res;

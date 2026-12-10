@@ -361,8 +361,14 @@ export function syncMotionLayersFromElements(
 		prevById.set(layer.id, layer);
 	}
 
+	const studioGroupFrameIds = new Set<string>();
+	for (const element of elements) {
+		if (element.groupId && element.groupId !== element.id) {
+			studioGroupFrameIds.add(element.groupId);
+		}
+	}
 	const sourceElements = v2
-		? elements.filter((element) => !(element.type === "container" && element.id.startsWith("group_")))
+		? elements.filter((element) => !(element.type === "container" && studioGroupFrameIds.has(element.id)))
 		: elements;
 
 	motion.layers = sourceElements.map((element) => {

@@ -754,8 +754,13 @@ ${reducedMotionCss()}` : checked.css;
 		const elements = config.elements || [];
 		const anchorAsTranslate = Boolean(config.motion);
 		const motionLayers = config.motion ? validateMotionJson(config.motion).composition?.layers : undefined;
+		// v2: the Studio's Ctrl+G frame (a container other elements point to with groupId) is an editing aid, not part of the composition.
+		const studioGroupFrames = (config.motion as { schemaVersion?: number } | undefined)?.schemaVersion === 2
+			? new Set(elements.filter((e) => e.groupId && e.groupId !== e.id).map((e) => e.groupId as string))
+			: null;
 		elements.forEach((elem) => {
 			if (elem.visible === false) return;
+			if (studioGroupFrames && elem.type === "container" && studioGroupFrames.has(elem.id)) return;
 
 			// Condition Checks
 			const cond = elem.conditions;

@@ -91,7 +91,7 @@ export function createDeathCubeScene(config?:MotionBackgroundScene,reducedMotion
 		if(autoplay)timeline.play();
 	};
 	const seek=(time:number,paused=true)=>{
-		if(timeline)timeline.seek(Math.max(0,time));
+		if(timeline){timeline.seek(Math.max(0,time));if(paused)timeline.pause();else timeline.play();}
 		if(paused){ambient.style.animationDelay=`-${Math.max(0,time)/1000}s`;ambient.style.animationPlayState="paused";}
 		else ambient.style.animationPlayState="running";
 		render();

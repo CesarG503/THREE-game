@@ -5,6 +5,7 @@ import type {
 import { createDefaultDeathScreenElements } from "../../types/experienceMode.types";
 import type { MapScreensConfig, ScreenPresetKind } from "../../types/screenExperience.types";
 import type { ScreenPlaybackRole } from "../../managers/screens/ScreenExperiencePlayer";
+import { sanitizeColor } from "../../utils/sanitize";
 import { StudioTokens } from "../studio/StudioTokens";
 import { renderStudioIcon } from "../studio/StudioIcons";
 import {
@@ -264,6 +265,21 @@ function compositionHasAnimation(comp: MotionComposition): boolean {
 	return (comp.timeline && comp.timeline.length > 0) || Boolean(comp.backgroundTimeline && comp.backgroundTimeline.length > 0);
 }
 
+/**
+ * Backdrops come from map data (death colors, preset metadata, palettes). `background` accepts url(),
+ * so only plain colors or gradients made of colors reach it; anything else falls back to the default.
+ */
+export function safeBackdrop(value: unknown, fallback = "#0b0e16"): string {
+	if (typeof value !== "string") return fallback;
+	const text = value.trim();
+	if (!text || text.length > 300) return fallback;
+	if (sanitizeColor(text, "") === text) return text;
+	const gradient = /^(?:linear|radial)-gradient\((.*)\)$/i.exec(text);
+	if (!gradient || /url\s*\(|image|var\s*\(|[;{}<>\\"'`]/i.test(gradient[1]!)) return fallback;
+	const functions = gradient[1]!.match(/[a-z-]+\s*\(/gi) ?? [];
+	return functions.every((fn) => /^(?:rgba?|hsla?)\s*\($/i.test(fn)) ? text : fallback;
+}
+
 /** Coordinates mounted 16:9 poster thumbnails and ensures at most one hover/focus preview plays at once. */
 export class ScreenThumbnailRegistry {
 	private disposers = new Set<() => void>();
@@ -281,7 +297,7 @@ export class ScreenThumbnailRegistry {
 		},
 	): () => void {
 		host.replaceChildren();
-		host.style.background = options.fallbackBackdrop || "#0b0e16";
+		host.style.background = safeBackdrop(options.fallbackBackdrop);
 
 		const validComp = options.composition
 			? validateCompositionQuietly(options.composition, options.context)

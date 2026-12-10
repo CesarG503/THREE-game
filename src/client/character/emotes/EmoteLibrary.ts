@@ -93,6 +93,50 @@ const BACHATA_HALF: EmoteKey[] = [
  * back break with the right foot, replace, together, pause. Shoulders turn against the steps
  * and the bent arms swing with them; snappy cartoon timing with a small overshoot.
  */
+/**
+ * Dembow (about 115 bpm, 8 counts): a knee bounce on every beat with alternating shoulder pops,
+ * a pumped arm with a hip pop, then a low bounce with the hands on the knees and a pop back up.
+ * Every half beat is a key so the "ch" between beats reads: down on the beat, up on the "and".
+ */
+const DEMBOW_BEAT = 0.52;
+const DEMBOW_HALF = DEMBOW_BEAT / 2;
+const dembowDown = (side: 1 | -1): EmoteKey["joints"] => ({
+	body: { z: 0.09 * side },
+	torso: { z: -0.2 * side, x: 0.16, y: 0.18 * side },
+	head: { x: 0.16, z: 0.08 * side },
+	armR: side > 0 ? { x: -0.75, z: -0.5 } : { x: -0.25, z: -0.25 },
+	armL: side > 0 ? { x: -0.25, z: 0.25 } : { x: -0.75, z: 0.5 },
+	legR: { z: -0.12 },
+	legL: { z: 0.12 },
+});
+const dembowUp = (side: 1 | -1): EmoteKey["joints"] => ({
+	body: { z: -0.02 * side },
+	torso: { z: 0.05 * side, x: -0.04 },
+	head: { x: -0.06 },
+	armR: { x: -0.4, z: -0.3 },
+	armL: { x: -0.4, z: 0.3 },
+	legR: { z: -0.12 },
+	legL: { z: 0.12 },
+});
+const DEMBOW_KEYS: EmoteKey[] = [
+	// 1-4: bounce on the beat, shoulder pop to alternating sides.
+	...([1, -1, 1, -1] as const).flatMap((side, beat): EmoteKey[] => [
+		{ t: DEMBOW_BEAT * beat, joints: dembowDown(side), elbowR: 1.75, elbowL: 1.75, kneeR: 0.8, kneeL: 0.8, lift: -0.09, style: "cartoon" },
+		{ t: DEMBOW_BEAT * beat + DEMBOW_HALF, joints: dembowUp(side), elbowR: 1.3, elbowL: 1.3, kneeR: 0.1, kneeL: 0.1, lift: 0.03, style: "elastic" },
+	]),
+	// 5-6: right arm pumped up twice, hips pop to the side, left fist on the hip.
+	...[0, 1].flatMap((n): EmoteKey[] => [
+		{ t: DEMBOW_BEAT * (4 + n), joints: { body: { z: -0.1 }, torso: { z: 0.16, x: -0.08, y: -0.15 }, head: { x: -0.18, y: -0.2 }, armR: { z: -2.75 }, armL: HIP_L, legR: { z: -0.18 }, legL: { z: 0.08 } }, elbowR: 0.15, elbowL: 1.9, kneeR: 0.35, kneeL: 0.55, lift: -0.035, style: "cartoon" },
+		{ t: DEMBOW_BEAT * (4 + n) + DEMBOW_HALF, joints: { body: { z: 0.05 }, torso: { z: -0.04, y: -0.08 }, head: { y: -0.12 }, armR: { z: -2.1, x: -0.3 }, armL: HIP_L, legR: { z: -0.18 }, legL: { z: 0.08 } }, elbowR: 1.1, elbowL: 1.9, kneeR: 0.1, kneeL: 0.2, lift: 0.005, style: "elastic" },
+	]),
+	// 7: low, hands on the knees, quick double bounce.
+	{ t: DEMBOW_BEAT * 6, joints: { torso: { x: 0.55 }, head: { x: -0.35 }, armR: { x: -0.65, z: -0.15 }, armL: { x: -0.65, z: 0.15 }, legR: { x: -0.35, z: -0.2 }, legL: { x: -0.35, z: 0.2 } }, elbowR: 0.5, elbowL: 0.5, kneeR: 0.95, kneeL: 0.95, lift: -0.1, style: "heavy" },
+	{ t: DEMBOW_BEAT * 6 + DEMBOW_HALF, joints: { torso: { x: 0.42 }, head: { x: -0.25 }, armR: { x: -0.6, z: -0.15 }, armL: { x: -0.6, z: 0.15 }, legR: { x: -0.25, z: -0.2 }, legL: { x: -0.25, z: 0.2 } }, elbowR: 0.5, elbowL: 0.5, kneeR: 0.6, kneeL: 0.6, lift: -0.065, style: "cartoon" },
+	// 8: pop back up with both arms thrown open.
+	{ t: DEMBOW_BEAT * 7, joints: { body: { x: -0.05 }, torso: { x: -0.15 }, head: { x: -0.2 }, armR: { z: -1.9, x: 0.2 }, armL: { z: 1.9, x: 0.2 }, legR: { z: -0.15 }, legL: { z: 0.15 } }, elbowR: 0.3, elbowL: 0.3, kneeR: 0.1, kneeL: 0.1, lift: 0.04, style: "elastic" },
+	{ t: DEMBOW_BEAT * 7 + DEMBOW_HALF, joints: { torso: { x: 0.05 }, armR: { x: -0.45, z: -0.4 }, armL: { x: -0.45, z: 0.4 }, legR: { z: -0.12 }, legL: { z: 0.12 } }, elbowR: 1.5, elbowL: 1.5, kneeR: 0.4, kneeL: 0.4, lift: -0.03, style: "cartoon" },
+];
+
 const SALSA_BEAT = 0.35;
 const SALSA_ARMS_A = { armR: { x: -0.45, z: -0.18 }, armL: { x: -0.15, z: 0.22 } };
 const SALSA_ARMS_B = { armR: { x: -0.15, z: -0.22 }, armL: { x: -0.45, z: 0.18 } };
@@ -291,6 +335,16 @@ const BUILTIN_CLIPS: EmoteClip[] = [
 		keys: SALSA_KEYS,
 	},
 	{
+		id: "dembow",
+		name: "Dembow",
+		icon: "i:bolt",
+		duration: DEMBOW_BEAT * 8,
+		loop: true,
+		style: "cartoon",
+		styleParams: { overshoot: 0.9, bounces: 2 },
+		keys: DEMBOW_KEYS,
+	},
+	{
 		// Showcase: every joint, jumps, elbows and knees, a different style per segment and tuned style knobs.
 		id: "showcase",
 		name: "Gran final",
@@ -326,7 +380,7 @@ const BUILTIN_CLIPS: EmoteClip[] = [
 export const EMOTE_LIBRARY: EmoteClip[] = BUILTIN_CLIPS.map((clip) => ({ ...clip, builtin: true }));
 
 /** The emotes the wheel shows by default when a map does not configure its own wheel. */
-export const DEFAULT_WHEEL_IDS = ["wave", "clap", "bounce", "robot", "laugh", "point", "bachata", "salsa"];
+export const DEFAULT_WHEEL_IDS = ["wave", "clap", "bounce", "robot", "laugh", "point", "bachata", "salsa", "dembow"];
 
 export function getEmote(id: string | null | undefined): EmoteClip | undefined {
 	if (!id) return undefined;

@@ -208,6 +208,11 @@ export class DeathScreenEditor {
 	};
 	private hiddenPreviewDuration = 3000;
 	private hiddenPreviewKey = "";
+	private isCanvasAnimationView = false;
+	private canvasPreviewContainerEl: HTMLElement | null = null;
+	private canvasPreviewBadgeEl: HTMLElement | null = null;
+	private canvasPreviewRenderer: MotionRenderer | null = null;
+	private canvasPreviewKey = "";
 	private addAnimationMenuEl: HTMLElement | null = null;
 	private addAnimationMenuOutsideHandler: ((event: MouseEvent) => void) | null = null;
 	private addAnimationMenuKeyHandler: ((event: KeyboardEvent) => void) | null = null;
@@ -409,6 +414,7 @@ export class DeathScreenEditor {
 		}
 		this.store.setMode(mode);
 		this.stopTimelineSequence();
+		this.exitCanvasAnimationView();
 		this.disposeHiddenMotionPreview();
 		if (this.container) {
 			this.render(this.container);
@@ -478,6 +484,15 @@ export class DeathScreenEditor {
 			this.isLeftPanelCollapsed = false;
 			this.isRightPanelCollapsed = false;
 			this.isTimelineCollapsed = true;
+		}
+		if (mode !== "animate" && (this.isCanvasAnimationView || this.canvasPreviewRenderer || (this.getV2Motion() && this.isPlayingSequence))) {
+			this.isPlayingSequence = false;
+			if (this.timelineTimerId) {
+				clearInterval(this.timelineTimerId);
+				this.timelineTimerId = null;
+			}
+			this.timelineCurrentTime = 0;
+			this.exitCanvasAnimationView();
 		}
 		if (this.container) {
 			this.render(this.container);
@@ -1281,7 +1296,10 @@ export class DeathScreenEditor {
 		}
 		this.spacePressed = false;
 		this.stopTimelineSequence();
+		this.exitCanvasAnimationView();
 		this.disposeHiddenMotionPreview();
+		this.canvasCubeScene?.dispose();
+		this.canvasCubeScene = null;
 		this.closeAddAnimationMenu();
 		this.inlineEditorEl?.remove();
 		this.contextMenuEl?.remove();
@@ -1340,6 +1358,17 @@ export class DeathScreenEditor {
 
 	public collapseStudio() {
 		this.isStudioExpanded = false;
+		if (this.isPlayingSequence && this.getV2Motion()) {
+			this.isPlayingSequence = false;
+			if (this.timelineTimerId) {
+				clearInterval(this.timelineTimerId);
+				this.timelineTimerId = null;
+			}
+		}
+		if (this.isCanvasAnimationView || this.canvasPreviewRenderer) {
+			this.timelineCurrentTime = 0;
+			this.exitCanvasAnimationView();
+		}
 		if (typeof document === "undefined") return;
 		this.closeAddAnimationMenu();
 		if (this.studioOverlayEl) {
@@ -1671,6 +1700,7 @@ export class DeathScreenEditor {
 				if (this.isPlayingSequence) {
 					this.stopTimelineSequence();
 				}
+				this.exitCanvasAnimationView();
 				this.onSync();
 				this.onReturnToQuickEditor?.();
 			};
@@ -4520,6 +4550,9 @@ export class DeathScreenEditor {
 	// --- 4. UPDATE CANVAS CONTENTS & GIZMOS ---
 	public updateCanvas() {
 		if (!this.canvasEl) return;
+		if (this.canvasPreviewContainerEl && this.canvasPreviewContainerEl.parentElement === this.canvasEl) {
+			this.canvasEl.removeChild(this.canvasPreviewContainerEl);
+		}
 		this.canvasCubeScene?.dispose();
 		this.canvasCubeScene = null;
 		this.canvasEl.innerHTML = "";
@@ -4567,7 +4600,7 @@ export class DeathScreenEditor {
 		this.canvasEl.appendChild(this.canvasBgLayer);
 		if (this.canvasBackdropMode === "dark" && this.screen.background?.animation?.enabled && this.screen.background.animation.type === "voxel_cubes") {
 			const motion = this.screen.motion as MotionComposition | undefined;
-			const ambientStart = motion ? getMotionPhaseDuration(splitMotionTimeline(motion.timeline || []).enter, motion.labels) : 0;
+			const ambientStart = this.getAmbientPhaseStart(motion);
 			this.canvasCubeScene = createDeathCubeScene(motion?.backgroundScene, Boolean(this.screen.accessibility?.reduceMotion));
 			this.canvasBgLayer.appendChild(this.canvasCubeScene.element);
 			this.canvasCubeScene.play(motion?.backgroundTimeline || [], false, { labels: motion?.labels, ambientStart });
@@ -4969,6 +5002,24 @@ export class DeathScreenEditor {
 			emptyGuide.appendChild(dismissBtn);
 
 			this.canvasEl.appendChild(emptyGuide);
+		}
+
+		if (this.isCanvasAnimationView) {
+			const v2Motion = this.getV2Motion();
+			if (v2Motion) {
+				if (!this.canvasPreviewRenderer && !this.canvasPreviewKey) {
+					this.rebuildVisibleMotionPreview(v2Motion);
+				} else {
+					this.attachCanvasAnimationOverlay();
+					this.syncCanvasLayerVisibility();
+				}
+				const preview = this.canvasPreviewRenderer?.preview;
+				if (preview) {
+					preview.seek(Math.min(this.timelineCurrentTime, preview.duration));
+				}
+			} else {
+				this.exitCanvasAnimationView();
+			}
 		}
 	}
 
@@ -6045,6 +6096,7 @@ export class DeathScreenEditor {
 					this.scheduleHiddenMotionPreviewRebuild(true);
 				} else {
 					this.disposeHiddenMotionPreview();
+					this.exitCanvasAnimationView();
 				}
 				this.updateCanvas(); this.updateLayersList(); this.updateTimelineDock(); this.updateStatusBar();
 			},
@@ -7250,6 +7302,10 @@ export class DeathScreenEditor {
 		rewindBtn.style.cssText = stopBtn.style.cssText;
 		rewindBtn.innerHTML = renderStudioIcon("skip-back", 13);
 		rewindBtn.onclick = () => {
+			if (this.getV2Motion() && this.isPlayingSequence) {
+				this.stopTimelineSequence();
+				return;
+			}
 			this.timelineCurrentTime = 0;
 			this.applyTimelineFrame(0);
 			this.updateTimelineDock();
@@ -7648,7 +7704,7 @@ export class DeathScreenEditor {
 		trackContainer.style.cssText = "flex: 1; overflow-y: auto; overflow-x: hidden; position: relative;";
 		const motionForTimeline = this.screen.motion as MotionComposition | undefined;
 		const backgroundTracks = motionForTimeline?.backgroundTimeline || [];
-		const bgAmbientStart = motionForTimeline ? getMotionPhaseDuration(splitMotionTimeline(motionForTimeline.timeline || []).enter, motionForTimeline.labels) : 0;
+		const bgAmbientStart = this.getAmbientPhaseStart(motionForTimeline);
 		for (const [index, track] of backgroundTracks.entries()) {
 			const resolved = resolveBackgroundTrack(track, motionForTimeline?.labels);
 			const trackStart = resolved.phase === "ambient" ? bgAmbientStart + resolved.start : resolved.start;
@@ -7884,6 +7940,139 @@ export class DeathScreenEditor {
 		};
 	}
 
+	private getAmbientPhaseStart(motion?: MotionComposition): number {
+		if (!motion) return 0;
+		if (motion.schemaVersion === 2 && this.hiddenPreviewRenderer?.preview) {
+			return this.hiddenPreviewPhases.ambient.start;
+		}
+		return getMotionPhaseDuration(splitMotionTimeline(motion.timeline || []).enter, motion.labels);
+	}
+
+	private ensureCanvasPreviewContainer(): HTMLElement {
+		if (!this.canvasPreviewContainerEl) {
+			const container = document.createElement("div");
+			container.className = "studio-canvas-animation-overlay";
+			container.style.cssText = "position: absolute; inset: 0; z-index: 1500; pointer-events: none; overflow: hidden;";
+
+			const badge = document.createElement("div");
+			badge.className = "studio-canvas-animation-badge";
+			badge.textContent = "Vista de animación · Rebobina a 0 s para mover capas";
+			badge.style.cssText = `
+				position: absolute;
+				top: 8px;
+				left: 8px;
+				z-index: 2;
+				pointer-events: none;
+				user-select: none;
+				padding: 3px 8px;
+				border-radius: ${StudioTokens.radii.sm};
+				background: rgba(12, 16, 22, 0.84);
+				border: 1px solid ${StudioTokens.colors.accentBorder};
+				color: ${StudioTokens.colors.textSecondary};
+				font-family: ${StudioTokens.typography.fontFamily};
+				font-size: 10px;
+				font-weight: 600;
+				line-height: 1.3;
+				letter-spacing: 0.2px;
+				max-width: calc(100% - 16px);
+				white-space: nowrap;
+				overflow: hidden;
+				text-overflow: ellipsis;
+			`;
+			container.appendChild(badge);
+			this.canvasPreviewContainerEl = container;
+			this.canvasPreviewBadgeEl = badge;
+		}
+		return this.canvasPreviewContainerEl;
+	}
+
+	private attachCanvasAnimationOverlay(): void {
+		if (!this.canvasEl || !this.canvasPreviewContainerEl) return;
+		if (this.canvasEl.lastElementChild !== this.canvasPreviewContainerEl) {
+			this.canvasEl.appendChild(this.canvasPreviewContainerEl);
+		}
+	}
+
+	private syncCanvasLayerVisibility(): void {
+		if (!this.canvasEl) return;
+		const hidden = this.isCanvasAnimationView;
+		for (const child of Array.from(this.canvasEl.children)) {
+			if (child === this.canvasPreviewContainerEl) continue;
+			const el = child as HTMLElement;
+			if (el.hasAttribute?.("data-element-id") || el.classList?.contains("studio-element-gizmo")) {
+				el.style.visibility = hidden ? "hidden" : "";
+			}
+		}
+	}
+
+	private disposeCanvasMotionPreviewRendererOnly(): void {
+		if (this.canvasPreviewRenderer) {
+			try {
+				this.canvasPreviewRenderer.dispose();
+			} catch {
+				/* ignore dispose errors */
+			}
+			this.canvasPreviewRenderer = null;
+		}
+		this.canvasPreviewKey = "";
+	}
+
+	private disposeCanvasMotionPreview(): void {
+		this.disposeCanvasMotionPreviewRendererOnly();
+		if (this.canvasPreviewContainerEl) {
+			this.canvasPreviewContainerEl.remove();
+			this.canvasPreviewContainerEl = null;
+		}
+		this.canvasPreviewBadgeEl = null;
+	}
+
+	private exitCanvasAnimationView(): void {
+		const wasActive = this.isCanvasAnimationView || this.canvasPreviewRenderer !== null || this.canvasPreviewContainerEl !== null;
+		this.isCanvasAnimationView = false;
+		this.disposeCanvasMotionPreview();
+		if (wasActive) {
+			this.syncCanvasLayerVisibility();
+		}
+	}
+
+	private enterCanvasAnimationView(motion: MotionComposition): void {
+		this.isCanvasAnimationView = true;
+		this.rebuildVisibleMotionPreview(motion);
+	}
+
+	private rebuildVisibleMotionPreview(motion: MotionComposition, precomputedKey?: string): void {
+		if (typeof document === "undefined" || !this.canvasEl) return;
+		const key = precomputedKey ?? JSON.stringify(motion);
+		if (key === this.canvasPreviewKey && (this.canvasPreviewRenderer || this.canvasPreviewContainerEl)) {
+			this.attachCanvasAnimationOverlay();
+			this.syncCanvasLayerVisibility();
+			return;
+		}
+		this.disposeCanvasMotionPreviewRendererOnly();
+		const container = this.ensureCanvasPreviewContainer();
+		this.attachCanvasAnimationOverlay();
+		try {
+			const renderer = createMotionRenderer(motion, {
+				context: "death",
+				mode: "preview",
+				variables: this.getSampleMotionVariables(),
+				reducedMotion: false,
+			});
+			if (this.canvasPreviewBadgeEl && this.canvasPreviewBadgeEl.parentElement === container) {
+				container.insertBefore(renderer.element, this.canvasPreviewBadgeEl);
+			} else {
+				container.appendChild(renderer.element);
+			}
+			renderer.start();
+			this.canvasPreviewRenderer = renderer;
+			this.canvasPreviewKey = key;
+		} catch {
+			this.canvasPreviewRenderer = null;
+			this.canvasPreviewKey = key;
+		}
+		this.syncCanvasLayerVisibility();
+	}
+
 	private disposeHiddenMotionPreview(): void {
 		if (this.hiddenPreviewTimer !== null) {
 			clearTimeout(this.hiddenPreviewTimer);
@@ -7909,10 +8098,16 @@ export class DeathScreenEditor {
 		const motion = this.getV2Motion();
 		if (!motion) {
 			this.disposeHiddenMotionPreview();
+			this.exitCanvasAnimationView();
 			return;
 		}
 		const key = JSON.stringify(motion);
-		if (!immediate && key === this.hiddenPreviewKey && this.hiddenPreviewRenderer) return;
+		if (
+			!immediate
+			&& key === this.hiddenPreviewKey
+			&& this.hiddenPreviewRenderer
+			&& (!this.isCanvasAnimationView || (this.canvasPreviewRenderer && key === this.canvasPreviewKey))
+		) return;
 		if (this.hiddenPreviewTimer !== null) {
 			clearTimeout(this.hiddenPreviewTimer);
 			this.hiddenPreviewTimer = null;
@@ -7934,7 +8129,10 @@ export class DeathScreenEditor {
 		}
 		const motion = this.getV2Motion();
 		this.disposeHiddenMotionPreview();
-		if (!motion || typeof document === "undefined" || !document.body) return;
+		if (!motion || typeof document === "undefined" || !document.body) {
+			this.exitCanvasAnimationView();
+			return;
+		}
 
 		const host = document.createElement("div");
 		host.style.cssText = "position:fixed; left:-10000px; width:1280px; height:720px; visibility:hidden; pointer-events:none;";
@@ -7977,6 +8175,22 @@ export class DeathScreenEditor {
 			this.hiddenPreviewDuration = Math.max(1000, motion.durationMs || 3000);
 			this.timelineTotalDuration = this.hiddenPreviewDuration;
 			this.hiddenPreviewKey = JSON.stringify(motion);
+		}
+
+		if (this.canvasCubeScene) {
+			this.canvasCubeScene.play(motion.backgroundTimeline || [], false, {
+				labels: motion.labels,
+				ambientStart: this.getAmbientPhaseStart(motion),
+			});
+			this.canvasCubeScene.seek(this.timelineCurrentTime, !this.isPlayingSequence);
+		}
+
+		if (this.isCanvasAnimationView) {
+			this.rebuildVisibleMotionPreview(motion, this.hiddenPreviewKey);
+			const preview = this.canvasPreviewRenderer?.preview;
+			if (preview) {
+				preview.seek(Math.min(this.timelineCurrentTime, preview.duration));
+			}
 		}
 
 		if (rerenderDock && this.timelineDockEl && this.isAdvancedMode && !this.isTimelineCollapsed) {
@@ -9786,6 +10000,29 @@ export class DeathScreenEditor {
 
 	public applyTimelineFrame(time: number) {
 		this.canvasCubeScene?.seek(time, !this.isPlayingSequence);
+		const v2Motion = this.getV2Motion();
+		if (v2Motion) {
+			if (time > 0 || this.isPlayingSequence) {
+				if (!this.isCanvasAnimationView) {
+					this.enterCanvasAnimationView(v2Motion);
+				} else if (!this.isPlayingSequence && this.hiddenPreviewTimer === null) {
+					const key = JSON.stringify(v2Motion);
+					if (key !== this.canvasPreviewKey) {
+						this.rebuildVisibleMotionPreview(v2Motion, key);
+					}
+				}
+				const preview = this.canvasPreviewRenderer?.preview;
+				if (preview) {
+					preview.seek(Math.min(time, preview.duration));
+				}
+			} else {
+				this.exitCanvasAnimationView();
+			}
+			return;
+		}
+		if (this.isCanvasAnimationView || this.canvasPreviewRenderer) {
+			this.exitCanvasAnimationView();
+		}
 		const elems = this.screen.elements || [];
 		elems.forEach((elem) => {
 			const dom = this.canvasEl?.querySelector(`[data-element-id="${elem.id}"]`) as HTMLElement;
@@ -9880,6 +10117,10 @@ export class DeathScreenEditor {
 			if (this.timelineCurrentTime >= this.timelineTotalDuration) {
 				if (this.isLooping) {
 					this.timelineCurrentTime = 0;
+				} else if (this.getV2Motion()) {
+					this.timelineCurrentTime = this.timelineTotalDuration;
+					this.pauseTimelineSequence();
+					return;
 				} else {
 					this.stopTimelineSequence();
 					return;

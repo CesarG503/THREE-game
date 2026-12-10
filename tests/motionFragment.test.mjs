@@ -229,3 +229,27 @@ test("animeEquivalent renders read-only header, delay/stagger and expanded effec
 	assert.ok(allForLayer.includes("rotate: [-12, 0]"));
 	assert.ok(allForLayer.includes("scale: [1, 1.04]"));
 });
+
+test("layer code cannot reach other layers and keeps shared tracks", async () => {
+	const comp = {
+		schemaVersion: 2, name: "x", compatibleTypes: ["death"], durationMs: 3000,
+		layers: [
+			{ id: "a", type: "title", content: "A", x: 50, y: 40, width: 40, height: 10 },
+			{ id: "b", type: "title", content: "B", x: 50, y: 60, width: 40, height: 10 },
+		],
+		timeline: [
+			{ target: "a", phase: "enter", at: 0, duration: 400, properties: { opacity: [0, 1] } },
+			{ targets: ["a", "b"], phase: "enter", at: 0, duration: 400, properties: { scale: [0.8, 1] } },
+		],
+	};
+	const frag = buildLayerFragment(comp, "a");
+	assert.equal(frag.animaciones.length, 1);
+	const cleared = mergeLayerFragment(comp, "a", { ...frag, animaciones: [] }, { context: "death" });
+	assert.deepEqual(cleared.errors, []);
+	assert.equal(cleared.composition.timeline.length, 1);
+	assert.deepEqual(cleared.composition.timeline[0].targets, ["a", "b"]);
+	const hijack = mergeLayerFragment(comp, "a", { ...frag, animaciones: [{ target: "b", phase: "enter", at: 0, duration: 300, properties: { opacity: [0, 1] } }] }, { context: "death" });
+	assert.ok(hijack.errors.length > 0);
+	const viaGroup = mergeLayerFragment(comp, "a", { ...frag, animaciones: [{ group: "g", phase: "enter", at: 0, duration: 300, properties: { opacity: [0, 1] } }] }, { context: "death" });
+	assert.ok(viaGroup.errors.length > 0);
+});

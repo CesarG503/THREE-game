@@ -27,9 +27,15 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-/** True when a track directly targets `layerId` (single target or targets list). */
+/**
+ * True when a track animates `layerId` and nothing else. Tracks shared with other layers (a `targets`
+ * list with several ids, or a `group`) are not part of a layer's fragment: editing one layer's code
+ * must never change or remove another layer's animation.
+ */
 export function isTrackForLayer(track: MotionTrack, layerId: string): boolean {
-	return track.target === layerId || (Array.isArray(track.targets) && track.targets.includes(layerId));
+	if (track.group !== undefined) return false;
+	if (Array.isArray(track.targets)) return track.target === undefined && track.targets.length === 1 && track.targets[0] === layerId;
+	return track.target === layerId;
 }
 
 /** Extracts only the selected layer (without `id`) and its ordered animations. */
@@ -142,6 +148,11 @@ export function mergeLayerFragment(
 					&& clonedTrack.group === undefined
 				) {
 					clonedTrack.target = layerId;
+				}
+				// The fragment belongs to this layer only: no tracks aimed at other layers or groups.
+				if (!isTrackForLayer(clonedTrack, layerId)) {
+					errors.push(`animaciones[${i}]: en el código de una capa, cada animación solo puede animar esta capa. Las animaciones de grupo o de varias capas se editan desde su pista.`);
+					continue;
 				}
 				normalizedTracks.push(clonedTrack);
 			}

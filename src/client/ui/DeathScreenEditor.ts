@@ -83,6 +83,15 @@ import { applyDeathAmbient, applyDeathOverlay, DEATH_AMBIENT_LABELS, DEATH_OVERL
 import { DeathExperienceStore } from "./deathEditor/DeathExperienceStore";
 import { renderDeathBasicPanel } from "./deathEditor/BasicPanel";
 import { DeathProPanel } from "./deathEditor/ProPanel";
+import {
+	createStudioCommands,
+	describeStudioCommands,
+	type StudioCommand,
+	type StudioCommandHost,
+} from "./studio/StudioCommands";
+import { openStudioCommandPalette, type StudioCommandPaletteHandle } from "./studio/StudioCommandPalette";
+
+export const STUDIO_PALETTE_SHORTCUT = { key: "k", ctrl: true } as const;
 
 export interface DeathScreenEditorOptions {
 	mode: ExperienceModeProfile;
@@ -198,6 +207,8 @@ export class DeathScreenEditor {
 	private topBarMoreMenuOutsideHandler: ((event: MouseEvent) => void) | null = null;
 	private topBarMoreMenuKeyHandler: ((event: KeyboardEvent) => void) | null = null;
 	private topBarMoreBtnEl: HTMLButtonElement | null = null;
+	private studioCommands: StudioCommand[] | null = null;
+	private commandPaletteHandle: StudioCommandPaletteHandle | null = null;
 	public emptyCanvasGuideDismissed = false;
 	public expandedSectionKeys: Set<string> = new Set(["Ajustes Básicos", "Contenido", "adv_design"]);
 	public inspectorScrollTop = 0;
@@ -1463,12 +1474,31 @@ export class DeathScreenEditor {
 		this.keyboardShortcutsHandler = (e: KeyboardEvent) => {
 			if (!this.isExpanded()) return;
 
+			const isCtrl = e.ctrlKey || e.metaKey;
+			if (
+				STUDIO_PALETTE_SHORTCUT.ctrl === isCtrl
+				&& !e.altKey
+				&& !e.shiftKey
+				&& e.key.toLowerCase() === STUDIO_PALETTE_SHORTCUT.key
+			) {
+				e.preventDefault();
+				if (this.commandPaletteHandle) {
+					this.commandPaletteHandle.close();
+				} else {
+					this.openCommandPalette();
+				}
+				return;
+			}
+
+			if (typeof document !== "undefined" && document.querySelector('[aria-label="Paleta de comandos"]')) {
+				return;
+			}
+
 			const target = e.target as HTMLElement;
 			if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
 				return;
 			}
 
-			const isCtrl = e.ctrlKey || e.metaKey;
 			if (e.code === "Space") {
 				this.spacePressed = true;
 				e.preventDefault();
@@ -1606,6 +1636,7 @@ export class DeathScreenEditor {
 		this.canvasCubeScene = null;
 		this.closeAddAnimationMenu();
 		this.closeTopBarMoreMenu();
+		this.commandPaletteHandle?.close();
 		this.inlineEditorEl?.remove();
 		this.contextMenuEl?.remove();
 		this.studioOverlayEl?.remove();
@@ -1676,6 +1707,7 @@ export class DeathScreenEditor {
 		}
 		if (typeof document === "undefined") return;
 		this.closeAddAnimationMenu();
+		this.commandPaletteHandle?.close();
 		if (this.studioOverlayEl) {
 			this.studioOverlayEl.style.display = "none";
 		}
@@ -1837,6 +1869,7 @@ export class DeathScreenEditor {
 		this.contextMenuEl = null;
 		this.closeAddAnimationMenu();
 		this.closeTopBarMoreMenu();
+		this.commandPaletteHandle?.close();
 		this.isPanning = false;
 		this.container.innerHTML = "";
 
@@ -2302,6 +2335,28 @@ export class DeathScreenEditor {
 			if (this.onPreviewFullscreen) this.onPreviewFullscreen("respawn");
 		};
 		rightSec.appendChild(prevBtn);
+
+		// Command Palette button (Ctrl+K)
+		const paletteBtn = document.createElement("button");
+		paletteBtn.type = "button";
+		paletteBtn.className = "studio-topbar-palette-btn";
+		paletteBtn.title = "Paleta de comandos (Ctrl+K)";
+		paletteBtn.setAttribute("aria-label", "Paleta de comandos (Ctrl+K)");
+		paletteBtn.style.cssText = `
+			background: ${StudioTokens.colors.surface2};
+			color: ${StudioTokens.colors.textSecondary};
+			border: 1px solid ${StudioTokens.colors.borderNormal};
+			padding: 4px 7px;
+			border-radius: ${StudioTokens.radii.sm};
+			cursor: pointer;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			transition: ${StudioTokens.transitions.fast};
+		`;
+		paletteBtn.appendChild(makeIconSpan("search", 14));
+		paletteBtn.onclick = () => this.openCommandPalette();
+		rightSec.appendChild(paletteBtn);
 
 		// Overflow menu button ("⋯")
 		const moreBtn = document.createElement("button");
@@ -14354,6 +14409,123 @@ export class DeathScreenEditor {
 
 	public showStatusMessage(message: string): void {
 		this.setStatusMessage(message);
+	}
+
+	private resolveCommandPopoverAnchor(): HTMLElement | null {
+		return (
+			this.container?.querySelector<HTMLElement>(".studio-topbar-palette-btn")
+			?? this.topBarMoreBtnEl
+			?? this.studioOverlayEl
+			?? (typeof document !== "undefined" ? document.getElementById("viper-studio-fullscreen-overlay") : null)
+			?? this.container
+		);
+	}
+
+	public getCommandHost(): StudioCommandHost {
+		return {
+			context: this.motionContext,
+			isAdvanced: () => this.isAdvancedMode,
+			hasV2Motion: () => !!this.getV2Motion(),
+			selectedLayerId: () => this.getSelectedElements()[0]?.id ?? null,
+			addLayer: (type, name, shape) => {
+				if (type === "shape" && shape) {
+					this.insertShape(shape as DeathScreenShapeType);
+					return;
+				}
+				this.addElement(type as DeathScreenElementType, name);
+			},
+			undo: () => this.undo(),
+			redo: () => this.redo(),
+			canUndo: () => (typeof this.store.canUndo === "boolean" ? this.store.canUndo : true),
+			canRedo: () => (typeof this.store.canRedo === "boolean" ? this.store.canRedo : true),
+			duplicateSelected: () => {
+				const id = this.getSelectedElements()[0]?.id;
+				if (id) this.duplicateElement(id);
+			},
+			deleteSelected: () => {
+				const id = this.getSelectedElements()[0]?.id;
+				if (id) this.removeElement(id);
+			},
+			setWorkspace: (mode) => this.setWorkspaceMode(mode),
+			openLayerCode: () => {
+				const id = this.getSelectedElements()[0]?.id;
+				if (id) this.openLayerCodePanel(id);
+			},
+			openEffects: () => {
+				const id = this.getSelectedElements()[0]?.id;
+				if (!id) return;
+				const anchor = this.resolveCommandPopoverAnchor();
+				if (anchor) this.openAddAnimationMenu(anchor, id);
+			},
+			openRepeat: () => {
+				const id = this.getSelectedElements()[0]?.id;
+				if (!id) return;
+				const anchor = this.resolveCommandPopoverAnchor();
+				if (anchor) this.openRepeatLayerPopover(anchor, id);
+			},
+			play: () => this.playTimelineSequence(),
+			pause: () => this.pauseTimelineSequence(),
+			preview: () => {
+				this.onPreviewFullscreen?.("respawn");
+			},
+			save: () => {
+				if (this.motionContext === "death") {
+					void this.saveToMap();
+				}
+			},
+			setLayoutPreset: (preset) => this.setLayoutPreset(preset),
+			togglePanel: (which) => {
+				if (which === "left") {
+					this.isLeftPanelCollapsed = !this.isLeftPanelCollapsed;
+				} else if (which === "right") {
+					this.isRightPanelCollapsed = !this.isRightPanelCollapsed;
+				} else if (which === "timeline") {
+					this.isTimelineCollapsed = !this.isTimelineCollapsed;
+				}
+				this.saveLayoutPreferences();
+				if (this.container) this.render(this.container);
+			},
+			setLeftTab: (tab) => this.setActiveLeftTab(tab),
+			copyCompositionJson: () => {
+				const motion = this.getV2Motion();
+				if (!motion) return;
+				if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+					void navigator.clipboard.writeText(JSON.stringify(motion, null, 2));
+					this.showStatusMessage("Composición Motion JSON copiada al portapapeles.");
+				}
+			},
+		};
+	}
+
+	public getStudioCommands(): StudioCommand[] {
+		if (!this.studioCommands) {
+			this.studioCommands = createStudioCommands();
+		}
+		return this.studioCommands;
+	}
+
+	public describeCommands(): Array<Record<string, unknown>> {
+		return describeStudioCommands(this.getStudioCommands(), this.getCommandHost());
+	}
+
+	public openCommandPalette(): void {
+		if (this.commandPaletteHandle) {
+			this.commandPaletteHandle.close();
+			return;
+		}
+		const root =
+			this.studioOverlayEl
+			?? this.container
+			?? (typeof document !== "undefined" ? document.body : null);
+		if (!root) return;
+		this.commandPaletteHandle = openStudioCommandPalette(
+			root,
+			this.getStudioCommands(),
+			this.getCommandHost(),
+			() => {
+				this.commandPaletteHandle = null;
+			},
+		);
 	}
 
 	public updateAll() {

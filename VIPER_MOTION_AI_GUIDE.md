@@ -44,7 +44,7 @@ Cada fila tiene `role="option"` y `data-command-id`. Si un comando no está disp
 | `layer.addTitle`, `layer.addText` | Añadir título o texto |
 | `layer.addSquare`, `layer.addCircle`, `layer.addStar`, `layer.addHexagon` | Añadir una figura |
 | `layer.addButton` | Añadir un botón (solo en Muerte) |
-| `layer.duplicate`, `layer.delete` | Duplicar o eliminar la capa seleccionada (eliminar pide confirmación) |
+| `layer.duplicate`, `layer.delete` | Duplicar la capa o eliminar la selección (Ctrl+Z recupera lo eliminado; WebMCP conserva su confirmación) |
 | `layer.repeat` | Repetir la capa en círculo, rejilla o línea |
 | `effect.open` | Abrir la biblioteca de efectos de la capa seleccionada |
 | `preview.play`, `preview.pause`, `preview.full` | Reproducir, pausar y previsualizar a pantalla completa |

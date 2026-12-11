@@ -1530,7 +1530,7 @@ export class DeathScreenEditor {
 			}
 
 			const target = e.target as HTMLElement;
-			if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+			if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
 				return;
 			}
 
@@ -14157,6 +14157,7 @@ export class DeathScreenEditor {
 	public updateSaveIndicator() {
 		// The embedded and the expanded studio each have an indicator: update all of them.
 		const indicators = Array.from(this.container?.querySelectorAll?.(".studio-save-indicator") ?? []);
+		const pendingCode = Object.keys(this.collectCodeDrafts()).length > 0;
 		for (const ind of indicators) {
 			const status: { label: string; color: string; icon: StudioIconName; title: string } = this.isSaving
 				? { label: "Guardando…", color: StudioTokens.colors.accent, icon: "save", title: "Guardando…" }
@@ -14164,11 +14165,13 @@ export class DeathScreenEditor {
 					? { label: "Error al guardar", color: StudioTokens.colors.danger, icon: "help", title: this.saveError || "Error al guardar" }
 					: this.hasUnsavedChanges
 						? { label: "Cambios sin guardar", color: StudioTokens.colors.warning, icon: "circle", title: "Cambios sin guardar" }
+						: pendingCode
+							? { label: "Código sin aplicar", color: StudioTokens.colors.warning, icon: "circle", title: "La composición aplicada se conserva; el código pendiente solo está en el borrador local." }
 						: {
-							label: "Guardado",
+							label: this.savedVersion !== null ? "Guardado" : "Sin cambios pendientes",
 							color: StudioTokens.colors.success,
 							icon: "check",
-							title: this.savedVersion !== null ? `Guardado en mapa v${this.savedVersion}` : "Guardado",
+							title: this.savedVersion !== null ? `Guardado en mapa v${this.savedVersion}` : "Sin cambios pendientes en esta sesión",
 						};
 			ind.textContent = "";
 			const iconSpan = document.createElement("span");
@@ -14177,6 +14180,7 @@ export class DeathScreenEditor {
 			const textSpan = document.createElement("span");
 			textSpan.textContent = status.label;
 			ind.append(iconSpan, textSpan);
+			ind.setAttribute("role", "status");
 			(ind as HTMLElement).style.color = status.color;
 			(ind as HTMLElement).title = status.title;
 		}
@@ -14583,7 +14587,7 @@ export class DeathScreenEditor {
 	}
 
 	public removeElement(elemId: string) {
-		if (!this.screen.elements) return;
+		if (!this.screen.elements?.some((element) => element.id === elemId)) return;
 		this.recordHistory();
 		this.screen.elements = this.screen.elements.filter((e) => e.id !== elemId);
 		this.selectedElementIds.delete(elemId);
@@ -14597,12 +14601,15 @@ export class DeathScreenEditor {
 	}
 
 	public deleteSelectedElements() {
-		const ids = new Set(this.selectedElementIds);
-		if (ids.size === 0 || !this.screen.elements) return;
+		const elements = this.screen.elements;
+		if (!elements?.length) return;
+		const ids = new Set(elements.filter((element) => this.selectedElementIds.has(element.id)).map((element) => element.id));
+		if (ids.size === 0) return;
 		this.recordHistory();
 		this.screen.elements = this.screen.elements.filter((element) => !ids.has(element.id));
 		this.selectedElementIds.clear();
 		const removedTracks = this.pruneV2TracksForDeletedElements(ids);
+		this.hasUnsavedChanges = true;
 		this.onSync();
 		this.updateAll();
 		if (removedTracks > 0) {
@@ -14645,10 +14652,7 @@ export class DeathScreenEditor {
 				const id = this.getSelectedElements()[0]?.id;
 				if (id) this.duplicateElement(id);
 			},
-			deleteSelected: () => {
-				const id = this.getSelectedElements()[0]?.id;
-				if (id) this.removeElement(id);
-			},
+			deleteSelected: () => this.deleteSelectedElements(),
 			setWorkspace: (mode) => this.setWorkspaceMode(mode),
 			openLayerCode: () => {
 				const id = this.getSelectedElements()[0]?.id;
@@ -14869,11 +14873,12 @@ export class DeathScreenEditor {
 		const justSaved = state === "saved" && this.lastSaveStateForDraft === "saving";
 		this.lastSaveStateForDraft = state;
 		if (justSaved) {
-			// The map now has these changes: the draft is no longer needed and the base moves forward.
+			// Only applied changes reached the map. Keep any unapplied code recoverable.
 			if (this.draftTimer) clearTimeout(this.draftTimer);
 			this.draftTimer = null;
-			clearDraft(this.currentDraftKey());
 			this.draftBase = { modeId: this.mode.id, signature: screenSignature(this.draftScreen()), version: this.store.savedVersion };
+			if (Object.keys(this.collectCodeDrafts()).length > 0) this.flushDraft();
+			else clearDraft(this.currentDraftKey());
 			return;
 		}
 		if (this.hasUnsavedChanges) this.scheduleDraftSave();
@@ -14906,7 +14911,7 @@ export class DeathScreenEditor {
 			screen: structuredClone(this.draftScreen()),
 			codeDrafts,
 		};
-		if (!writeDraft(this.currentDraftKey(), draft)) this.showStatusMessage("No se pudo guardar el borrador local (almacenamiento lleno).");
+		if (!writeDraft(this.currentDraftKey(), draft)) this.showStatusMessage("No se pudo guardar el borrador completo (demasiado grande o almacenamiento no disponible). Conserva una copia del código antes de salir.");
 	}
 
 	/** On opening the Studio: offers a draft left by an earlier session (reload, crash, closed tab). */

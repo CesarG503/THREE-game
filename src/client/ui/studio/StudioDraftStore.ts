@@ -79,12 +79,11 @@ export function readDraft(key: string): StudioDraft | null {
 	}
 }
 
-/** Writes the draft. Very large code drafts are dropped before giving up. Returns false if it could not be kept. */
+/** Writes the complete draft or leaves the previous recovery copy intact. */
 export function writeDraft(key: string, draft: StudioDraft): boolean {
 	const store = storage();
 	if (!store) return false;
-	let text = JSON.stringify(draft);
-	if (text.length > MAX_DRAFT_CHARS) text = JSON.stringify({ ...draft, codeDrafts: {} });
+	const text = JSON.stringify(draft);
 	if (text.length > MAX_DRAFT_CHARS) return false;
 	try {
 		store.setItem(key, text);
@@ -107,7 +106,7 @@ export type DraftConflict = "none" | "newer-version";
 /** A draft conflicts when the composition it was based on changed since (another save, another device). */
 export function draftConflict(draft: StudioDraft, current: StudioDraftScreen, currentVersion: number | null): DraftConflict {
 	if (draft.baseVersion !== null && currentVersion !== null && currentVersion > draft.baseVersion) return "newer-version";
-	if (screenSignature(current) !== draft.baseSignature && currentVersion !== draft.baseVersion) return "newer-version";
+	if (screenSignature(current) !== draft.baseSignature) return "newer-version";
 	return "none";
 }
 

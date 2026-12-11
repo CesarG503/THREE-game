@@ -474,6 +474,12 @@ export class ScreenPresetEditor {
 		this.renderAll();
 	}
 
+	/** Official templates are read-only: make the personal copy and go straight to the Studio. */
+	private openTemplateCopyInStudio(): void {
+		if (this.store.readOnly) this.duplicateCurrentAsPreset(true);
+		if (!this.store.readOnly) this.openAdvancedStudio();
+	}
+
 	private duplicateCurrentAsPreset(personal = false): void {
 		this.store.duplicateAsPreset(personal ? `${this.store.name || "Pantalla"} (mi versión)` : undefined);
 		this.selectedGalleryId = null;
@@ -616,6 +622,16 @@ export class ScreenPresetEditor {
 			dupBtn.style.cssText = `display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:6px;border:none;background:${StudioTokens.colors.accent};color:#06090f;font-size:11.5px;font-weight:800;cursor:pointer;`;
 			dupBtn.onclick = () => this.duplicateCurrentAsPreset();
 			right.appendChild(dupBtn);
+			// One step: copy the official template and open it in the Studio (no manual copy first).
+			const studioCopyBtn = document.createElement("button");
+			studioCopyBtn.type = "button";
+			studioCopyBtn.className = "screen-editor-advanced-studio-btn";
+			studioCopyBtn.title = "Crea tu copia y ábrela en el Studio avanzado; la plantilla original no cambia.";
+			studioCopyBtn.innerHTML = `${renderStudioIcon("sparkles", 13, StudioTokens.colors.accent)} <span>Abrir en el Studio</span>`;
+			studioCopyBtn.style.cssText = `display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:6px;border:1px solid ${StudioTokens.colors.accentBorder};background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};font-size:11px;font-weight:700;cursor:pointer;`;
+			studioCopyBtn.onclick = () => this.openTemplateCopyInStudio();
+			// Only Viper Motion templates open in the Studio; classic ones are edited in this editor.
+			if (this.store.motion?.schemaVersion === 2) right.appendChild(studioCopyBtn);
 		} else if (this.activeView === "editor") {
 			const statusPill = document.createElement("span");
 			statusPill.className = "screen-editor-save-status";
@@ -946,7 +962,19 @@ export class ScreenPresetEditor {
 				this.duplicateCurrentAsPreset();
 			};
 
+			const studioBtn = document.createElement("button");
+			studioBtn.type = "button";
+			studioBtn.textContent = "Abrir en el Studio";
+			studioBtn.title = "Crea tu copia y ábrela directamente en el Studio avanzado.";
+			studioBtn.setAttribute("aria-label", `Abrir una copia de «${tpl.name}» en el Studio avanzado`);
+			studioBtn.style.cssText = `padding:4px 9px;border-radius:5px;border:1px solid ${StudioTokens.colors.accentBorder};background:transparent;color:${StudioTokens.colors.accent};font-size:10.5px;font-weight:700;cursor:pointer;`;
+			studioBtn.onclick = () => {
+				this.selectTemplateInGallery(tpl, false);
+				this.openTemplateCopyInStudio();
+			};
+
 			actions.append(inspectBtn, dupBtn);
+			if (tpl.id.startsWith("motion_")) actions.appendChild(studioBtn);
 			card.append(topRow, actions);
 			tplGrid.appendChild(card);
 		}

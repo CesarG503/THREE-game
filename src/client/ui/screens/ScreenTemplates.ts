@@ -19,10 +19,25 @@ import {
 import type { MotionComposition } from "../studio/ViperMotion";
 import senalDespliegue from "../studio/presets/screens/senal-despliegue.json";
 import obturadorTactico from "../studio/presets/screens/obturador-tactico.json";
+import telarCoordenadas from "../studio/presets/screens/telar-coordenadas.json";
+import reactor from "../studio/presets/screens/reactor.json";
+import herbarioImpulso from "../studio/presets/screens/herbario-impulso.json";
+import atlasOrbita from "../studio/presets/screens/atlas-orbita.json";
+import cortinaNeon from "../studio/presets/screens/cortina-neon.json";
 
 export const SCREEN_TEMPLATE_PREFIX = "template:" as const;
 
-export type ScreenTemplateId = "fade_to_black" | "loading_progress" | "light_wipe" | "motion_signal" | "motion_shutter";
+export type ScreenTemplateId =
+	| "fade_to_black"
+	| "loading_progress"
+	| "light_wipe"
+	| "motion_signal"
+	| "motion_shutter"
+	| "motion_telar"
+	| "motion_reactor"
+	| "motion_herbario"
+	| "motion_atlas"
+	| "motion_cortina";
 
 export interface ScreenTemplateDefinition {
 	id: ScreenTemplateId;
@@ -36,6 +51,57 @@ export interface ScreenTemplateDefinition {
 }
 
 export const SCREEN_TEMPLATES: readonly ScreenTemplateDefinition[] = [
+	// Destacadas: las mejores composiciones Viper Motion hasta la 1.0, primero en la galería.
+	{
+		id: "motion_telar",
+		presetId: "template:motion_telar",
+		name: "Telar de coordenadas",
+		shortName: "CARGA / VIPER MOTION",
+		description: "Retícula ondulada, nombre del mapa y progreso real sobre azul petróleo.",
+		kind: "LOADING",
+		accent: "#e3ac52",
+		thumbnail: "repeating-linear-gradient(0deg, rgba(227,172,82,.25) 0 1px, transparent 1px 12px), repeating-linear-gradient(90deg, rgba(243,233,212,.18) 0 1px, transparent 1px 12px), linear-gradient(160deg, #142e37, #0d2027)",
+	},
+	{
+		id: "motion_reactor",
+		presetId: "template:motion_reactor",
+		name: "Reactor",
+		shortName: "CARGA / VIPER MOTION",
+		description: "Núcleo de energía, porcentaje real y nombre del mapa.",
+		kind: "LOADING",
+		accent: "#08d9ff",
+		thumbnail: "radial-gradient(circle at 50% 50%, rgba(8,217,255,.55), rgba(8,217,255,.08) 30%, transparent 55%), linear-gradient(160deg, #061019, #03060b)",
+	},
+	{
+		id: "motion_herbario",
+		presetId: "template:motion_herbario",
+		name: "Herbario del impulso",
+		shortName: "TRANSICIÓN / VIPER MOTION",
+		description: "Papel claro, coronas de hojas y origen y destino del viaje.",
+		kind: "TRANSITION",
+		accent: "#b85c38",
+		thumbnail: "radial-gradient(circle at 22% 50%, rgba(184,92,56,.55) 0 9%, transparent 10%), radial-gradient(circle at 78% 50%, rgba(36,61,50,.55) 0 9%, transparent 10%), linear-gradient(160deg, #edeedb, #dfe0c8)",
+	},
+	{
+		id: "motion_atlas",
+		presetId: "template:motion_atlas",
+		name: "Atlas de la última órbita",
+		shortName: "TRANSICIÓN / VIPER MOTION",
+		description: "Atlas nocturno con estelas de líneas y el destino del cambio de mapa.",
+		kind: "TRANSITION",
+		accent: "#d49a7e",
+		thumbnail: "radial-gradient(ellipse at 22% 50%, transparent 0 28%, rgba(212,154,126,.6) 29% 30%, transparent 31%), radial-gradient(ellipse at 78% 50%, transparent 0 28%, rgba(212,154,126,.6) 29% 30%, transparent 31%), linear-gradient(160deg, #17223d, #0e1528)",
+	},
+	{
+		id: "motion_cortina",
+		presetId: "template:motion_cortina",
+		name: "Cortina de neón",
+		shortName: "TRANSICIÓN / VIPER MOTION",
+		description: "Cortinas de neón que cubren y descubren el mapa.",
+		kind: "TRANSITION",
+		accent: "#ff2d55",
+		thumbnail: "repeating-linear-gradient(90deg, rgba(255,45,85,.6) 0 3px, transparent 3px 22px), linear-gradient(160deg, #14060a, #050304)",
+	},
 	{
 		id: "fade_to_black",
 		presetId: "template:fade_to_black",
@@ -103,6 +169,16 @@ const TEMPLATE_ALIASES: Record<string, ScreenTemplateId> = {
 	motion_shutter: "motion_shutter",
 	obturador_tactico: "motion_shutter",
 	obturador: "motion_shutter",
+	motion_telar: "motion_telar",
+	telar_de_coordenadas: "motion_telar",
+	motion_reactor: "motion_reactor",
+	reactor: "motion_reactor",
+	motion_herbario: "motion_herbario",
+	herbario_del_impulso: "motion_herbario",
+	motion_atlas: "motion_atlas",
+	atlas_de_la_ultima_orbita: "motion_atlas",
+	motion_cortina: "motion_cortina",
+	cortina_de_neon: "motion_cortina",
 };
 
 function makeTrack(
@@ -263,6 +339,12 @@ const TEMPLATE_BUILDERS: Record<ScreenTemplateId, () => ScreenExperience> = {
 	motion_signal: () =>
 		motionTemplate("LOADING", senalDespliegue as unknown as MotionComposition, 1800, "Preparando experiencia..."),
 	motion_shutter: () => motionTemplate("TRANSITION", obturadorTactico as unknown as MotionComposition, 900, ""),
+	motion_telar: () =>
+		motionTemplate("LOADING", telarCoordenadas as unknown as MotionComposition, 1800, "Preparando experiencia..."),
+	motion_reactor: () => motionTemplate("LOADING", reactor as unknown as MotionComposition, 1800, "Preparando experiencia..."),
+	motion_herbario: () => motionTemplate("TRANSITION", herbarioImpulso as unknown as MotionComposition, 900, ""),
+	motion_atlas: () => motionTemplate("TRANSITION", atlasOrbita as unknown as MotionComposition, 900, ""),
+	motion_cortina: () => motionTemplate("TRANSITION", cortinaNeon as unknown as MotionComposition, 600, ""),
 };
 
 /** Viper Motion templates: the composition is the presentation; a timed phase keeps the screen lifecycle. */

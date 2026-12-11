@@ -1,0 +1,385 @@
+{
+	"name": "Cortina de neón",
+	"layers": [
+		{
+			"x": 5,
+			"y": 50,
+			"id": "vector-1",
+			"type": "vector",
+			"group": "rep-vector-1",
+			"style": {},
+			"width": 9,
+			"height": 100,
+			"shapes": [
+				{
+					"x": 0,
+					"y": 0,
+					"id": "barra",
+					"fill": "#ff2d55",
+					"kind": "rect",
+					"width": 16,
+					"height": 100
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				16,
+				100
+			]
+		},
+		{
+			"x": 15,
+			"y": 50,
+			"id": "elem_1796928354989_1",
+			"type": "vector",
+			"group": "rep-vector-1",
+			"style": {},
+			"width": 9,
+			"height": 100,
+			"shapes": [
+				{
+					"x": 0,
+					"y": 0,
+					"id": "barra",
+					"fill": "#ff2d55",
+					"kind": "rect",
+					"width": 16,
+					"height": 100
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				16,
+				100
+			]
+		},
+		{
+			"x": 25,
+			"y": 50,
+			"id": "elem_1796928354989_2",
+			"type": "vector",
+			"group": "rep-vector-1",
+			"style": {},
+			"width": 9,
+			"height": 100,
+			"shapes": [
+				{
+					"x": 0,
+					"y": 0,
+					"id": "barra",
+					"fill": "#ff2d55",
+					"kind": "rect",
+					"width": 16,
+					"height": 100
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				16,
+				100
+			]
+		},
+		{
+			"x": 35,
+			"y": 50,
+			"id": "elem_1796928354989_3",
+			"type": "vector",
+			"group": "rep-vector-1",
+			"style": {},
+			"width": 9,
+			"height": 100,
+			"shapes": [
+				{
+					"x": 0,
+					"y": 0,
+					"id": "barra",
+					"fill": "#ff2d55",
+					"kind": "rect",
+					"width": 16,
+					"height": 100
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				16,
+				100
+			]
+		},
+		{
+			"x": 45,
+			"y": 50,
+			"id": "elem_1796928354989_4",
+			"type": "vector",
+			"group": "rep-vector-1",
+			"style": {},
+			"width": 9,
+			"height": 100,
+			"shapes": [
+				{
+					"x": 0,
+					"y": 0,
+					"id": "barra",
+					"fill": "#ff2d55",
+					"kind": "rect",
+					"width": 16,
+					"height": 100
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				16,
+				100
+			]
+		},
+		{
+			"x": 55,
+			"y": 50,
+			"id": "elem_1796928354989_5",
+			"type": "vector",
+			"group": "rep-vector-1",
+			"style": {},
+			"width": 9,
+			"height": 100,
+			"shapes": [
+				{
+					"x": 0,
+					"y": 0,
+					"id": "barra",
+					"fill": "#ff2d55",
+					"kind": "rect",
+					"width": 16,
+					"height": 100
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				16,
+				100
+			]
+		},
+		{
+			"x": 65,
+			"y": 50,
+			"id": "elem_1796928354989_6",
+			"type": "vector",
+			"group": "rep-vector-1",
+			"style": {},
+			"width": 9,
+			"height": 100,
+			"shapes": [
+				{
+					"x": 0,
+					"y": 0,
+					"id": "barra",
+					"fill": "#ff2d55",
+					"kind": "rect",
+					"width": 16,
+					"height": 100
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				16,
+				100
+			]
+		},
+		{
+			"x": 75,
+			"y": 50,
+			"id": "elem_1796928354989_7",
+			"type": "vector",
+			"group": "rep-vector-1",
+			"style": {},
+			"width": 9,
+			"height": 100,
+			"shapes": [
+				{
+					"x": 0,
+					"y": 0,
+					"id": "barra",
+					"fill": "#ff2d55",
+					"kind": "rect",
+					"width": 16,
+					"height": 100
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				16,
+				100
+			]
+		},
+		{
+			"x": 85,
+			"y": 50,
+			"id": "elem_1796928354989_8",
+			"type": "vector",
+			"group": "rep-vector-1",
+			"style": {},
+			"width": 9,
+			"height": 100,
+			"shapes": [
+				{
+					"x": 0,
+					"y": 0,
+					"id": "barra",
+					"fill": "#ff2d55",
+					"kind": "rect",
+					"width": 16,
+					"height": 100
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				16,
+				100
+			]
+		},
+		{
+			"x": 95,
+			"y": 50,
+			"id": "elem_1796928354989_9",
+			"type": "vector",
+			"group": "rep-vector-1",
+			"style": {},
+			"width": 9,
+			"height": 100,
+			"shapes": [
+				{
+					"x": 0,
+					"y": 0,
+					"id": "barra",
+					"fill": "#ff2d55",
+					"kind": "rect",
+					"width": 16,
+					"height": 100
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				16,
+				100
+			]
+		},
+		{
+			"x": 50,
+			"y": 50,
+			"id": "elem_1796928359679_656",
+			"type": "title",
+			"style": {
+				"color": "#ffffff",
+				"fontSize": 32,
+				"textAlign": "center",
+				"fontFamily": "rajdhani",
+				"fontWeight": "700",
+				"borderColor": "rgba(0,210,255,0.45)",
+				"borderWidth": 0,
+				"borderRadius": 4,
+				"backgroundColor": "transparent"
+			},
+			"width": 80,
+			"height": 16,
+			"content": "{map_name}"
+		},
+		{
+			"x": 50,
+			"y": 38,
+			"id": "elem_1796928370916_578",
+			"type": "text",
+			"style": {
+				"color": "#ffffff",
+				"fontSize": 15,
+				"textAlign": "center",
+				"fontFamily": "rajdhani",
+				"fontWeight": "400",
+				"borderColor": "rgba(0,210,255,0.45)",
+				"borderWidth": 0,
+				"borderRadius": 4,
+				"letterSpacing": "0.4em",
+				"backgroundColor": "transparent"
+			},
+			"width": 30,
+			"height": 6,
+			"content": "ENTRANDO EN"
+		}
+	],
+	"timeline": [
+		{
+			"at": 0,
+			"ease": "outCubic",
+			"group": "rep-vector-1",
+			"phase": "enter",
+			"stagger": {
+				"each": 70,
+				"from": "center",
+				"pattern": "alternate"
+			},
+			"duration": 500,
+			"properties": {
+				"scale": [
+					0.4,
+					1
+				],
+				"opacity": [
+					0,
+					1
+				]
+			}
+		},
+		{
+			"at": 0,
+			"phase": "enter",
+			"effect": "cascada",
+			"target": "elem_1796928359679_656",
+			"options": {},
+			"duration": 600
+		},
+		{
+			"at": 300,
+			"ease": "outCubic",
+			"name": "Aparece subtítulo",
+			"phase": "enter",
+			"target": "elem_1796928370916_578",
+			"duration": 500,
+			"properties": {
+				"opacity": [
+					0,
+					1
+				],
+				"translateY": [
+					12,
+					0
+				]
+			}
+		},
+		{
+			"at": 0,
+			"ease": "inCubic",
+			"name": "Sale subtítulo",
+			"phase": "exit",
+			"target": "elem_1796928370916_578",
+			"duration": 300,
+			"properties": {
+				"opacity": [
+					1,
+					0
+				]
+			}
+		}
+	],
+	"durationMs": 6000,
+	"schemaVersion": 2,
+	"compatibleTypes": [
+		"transition"
+	]
+}

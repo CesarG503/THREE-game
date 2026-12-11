@@ -698,7 +698,8 @@ export class StudioWebMCP {
 	async setMode(mode: WebMCPMode): Promise<void> {
 		this._mode = mode;
 		try {
-			this.storage?.setItem(MODE_KEY, mode);
+			// Editing permission lasts only while this Studio stays open: it is never restored on the next opening.
+			this.storage?.setItem(MODE_KEY, mode === "consulta" ? "consulta" : "off");
 		} catch {
 			/* preferences are optional */
 		}
@@ -720,6 +721,15 @@ export class StudioWebMCP {
 		if (!mc || this._mode === "off") return;
 		const controller = new AbortController();
 		this.controller = controller;
+		// Leaving the page's route or loading another map revokes the tools.
+		const startPath = typeof location !== "undefined" ? location.pathname : "";
+		const samePage = () => typeof location === "undefined" || location.pathname === startPath;
+		if (typeof window !== "undefined") {
+			const revoke = () => {
+				if (this.controller === controller) this.stop();
+			};
+			for (const ev of ["popstate", "viper:route-change", "platformMapLoaded"]) window.addEventListener(ev, revoke, { signal: controller.signal });
+		}
 		const names: string[] = [];
 		for (const tool of toolsForMode(this.tools, this._mode)) {
 			const descriptor: WebMCPToolDescriptor = {
@@ -734,7 +744,7 @@ export class StudioWebMCP {
 					// A revoked registration may still deliver a call already in flight: refuse it.
 					if (controller.signal.aborted) return { ok: false, error: "El acceso del agente fue revocado." };
 					const signal = combineSignals(controller.signal, ctx?.signal);
-					return runStudioTool(tool, this.bridge, this._mode, input, signal, () => !controller.signal.aborted && this.controller === controller);
+					return runStudioTool(tool, this.bridge, this._mode, input, signal, () => !controller.signal.aborted && this.controller === controller && samePage());
 				},
 			};
 			try {
@@ -752,7 +762,7 @@ export class StudioWebMCP {
 	private readMode(): WebMCPMode {
 		try {
 			const v = this.storage?.getItem(MODE_KEY);
-			return WEBMCP_MODES.some((m) => m.id === v) ? (v as WebMCPMode) : "off";
+			return v === "consulta" ? "consulta" : "off";
 		} catch {
 			return "off";
 		}

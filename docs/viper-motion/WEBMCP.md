@@ -16,7 +16,7 @@ sesión de la persona, y solo existen mientras el Studio avanzado está abierto 
    - **Consulta**: solo herramientas de lectura.
    - **Edición asistida**: el agente edita; borrar siempre pide tu aprobación.
    - **Confirmación**: todo lo que no sea lectura pide tu aprobación en un diálogo del Studio.
-5. **Revocar acceso ahora** quita todas las herramientas al instante. Cerrar el Studio o cambiar de mapa también las quita.
+5. **Revocar acceso ahora** quita todas las herramientas al instante. Cerrar el Studio, cambiar de ruta o de mapa también las quita. Los modos de edición no se recuerdan: al volver a abrir el Studio el agente empieza desactivado (o en Consulta, si lo elegiste).
 
 Si el navegador no tiene WebMCP, el panel Agente lo indica y el Studio funciona igual.
 

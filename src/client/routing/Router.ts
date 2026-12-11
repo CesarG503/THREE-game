@@ -78,5 +78,7 @@ export class Router {
 
   notify() {
     this.listeners.forEach((cb) => cb(this.currentRoute));
+    // UI that lives outside the game (Studio overlay, agent tools) closes itself on route changes.
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("viper:route-change"));
   }
 }

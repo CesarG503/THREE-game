@@ -157,7 +157,8 @@ test("registro real: abortar el AbortSignal retira las herramientas y revocar re
 	const getCtx = registered.get("viper_get_context");
 	await w.setMode("edicion");
 	assert.ok(registered.has("viper_add_text"));
-	assert.equal(store.get("viper_studio_webmcp_v1"), "edicion");
+	assert.equal(store.get("viper_studio_webmcp_v1"), "off", "el permiso de edición no se recuerda para la próxima apertura");
+	assert.equal(new StudioWebMCP(b, { modelContext: mc, storage: { getItem: () => "edicion", setItem() {} } }).mode, "off", "un modo de edición guardado antes no se restaura");
 	assert.equal((await getCtx.execute({})).ok, false, "una herramienta de un registro revocado no responde");
 	const exec = registered.get("viper_add_text");
 	w.stop();

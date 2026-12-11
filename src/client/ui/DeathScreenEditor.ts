@@ -1640,6 +1640,8 @@ export class DeathScreenEditor {
 		this.flushDraft();
 		if (this.draftFlushHandler && typeof window !== "undefined") window.removeEventListener("pagehide", this.draftFlushHandler);
 		this.draftFlushHandler = null;
+		this.routeWatch?.abort();
+		this.routeWatch = null;
 		this.draftBannerEl?.remove();
 		this.stopAgentTools();
 		this.webmcp = null;
@@ -1735,10 +1737,36 @@ export class DeathScreenEditor {
 		this.render(this.studioOverlayEl);
 		this.startAgentTools();
 		this.offerDraftRecovery();
+		this.watchRouteWhileExpanded();
+	}
+
+	private routeWatch: AbortController | null = null;
+
+	/** The Studio overlay lives outside the game: if the route changes underneath it, close it. */
+	private watchRouteWhileExpanded(): void {
+		if (typeof window === "undefined" || this.routeWatch) return;
+		const path = location.pathname;
+		const watch = new AbortController();
+		this.routeWatch = watch;
+		const onRoute = () => {
+			if (location.pathname === path || !this.isStudioExpanded) return;
+			this.stopAgentTools();
+			this.flushDraft();
+			try {
+				this.collapseStudio();
+			} catch (err) {
+				if (this.studioOverlayEl) this.studioOverlayEl.style.display = "none";
+				console.warn("[Studio] cierre por cambio de ruta:", err);
+			}
+		};
+		window.addEventListener("popstate", onRoute, { signal: watch.signal });
+		window.addEventListener("viper:route-change", onRoute, { signal: watch.signal });
 	}
 
 	public collapseStudio() {
 		this.isStudioExpanded = false;
+		this.routeWatch?.abort();
+		this.routeWatch = null;
 		this.stopAgentTools();
 		if (this.isPlayingSequence && this.getV2Motion()) {
 			this.isPlayingSequence = false;

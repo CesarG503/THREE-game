@@ -60,3 +60,10 @@
 }
 /* Collapse arrows belong to the fixed layout; windows close, float or maximize instead. */
 .viper-dock-host .studio-panel-collapse-btn { display: none !important; }
+/* Target size: essential controls of the Studio are at least 24 px tall (top bar, canvas controls, timeline header). */
+#viper-studio-fullscreen-overlay .studio-top-bar button,
+#viper-studio-fullscreen-overlay .studio-floating-canvas-controls button,
+#viper-studio-fullscreen-overlay .studio-floating-canvas-controls select,
+#viper-studio-fullscreen-overlay .death-screen-editor-timeline-dock > div:first-child button { min-height: 24px; }
+#viper-studio-fullscreen-overlay .studio-top-bar button:has(> svg:only-child),
+#viper-studio-fullscreen-overlay .studio-floating-canvas-controls button:has(> svg:only-child) { min-width: 24px; }

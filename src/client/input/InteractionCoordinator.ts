@@ -260,8 +260,8 @@ export class InteractionCoordinator {
     if (this.screenBlocking) { consume(); return; }
     // The screen dialogs (screen editor, Personalizar, template gallery) own the keyboard: Esc, Tab and Ctrl/Cmd shortcuts reach their own handler,
     // text fields type normally, and other keys keep their default action but never reach game shortcuts.
-    // A dialog or popover open over the Viper Studio (effect library, layer code, confirmations) owns Esc and Tab too.
-    const studioDialogOpen = !!document.getElementById?.('viper-studio-fullscreen-overlay') && Array.from(document.querySelectorAll?.('[role="dialog"]') ?? []).some((el) => (el as HTMLElement).getClientRects().length > 0);
+    // A dialog, menu or popover open over the Viper Studio (effect library, layer code, Windows menu, confirmations) owns Esc and Tab too.
+    const studioDialogOpen = !!document.getElementById?.('viper-studio-fullscreen-overlay') && Array.from(document.querySelectorAll?.('[role="dialog"], [role="alertdialog"], [role="menu"]') ?? []).some((el) => (el as HTMLElement).getClientRects().length > 0);
     if (studioDialogOpen || document.querySelector?.('.viper-screen-preset-editor-modal, .viper-motion-quick-editor-modal, .viper-death-template-gallery-modal')) {
       if (key !== 'escape' && key !== 'tab' && !event.ctrlKey && !event.metaKey && !isTextInput(event.target)) event.stopImmediatePropagation();
       return;

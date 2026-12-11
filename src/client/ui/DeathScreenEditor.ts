@@ -1,3 +1,4 @@
+import { labelUnnamedFields } from "./studio/studioFieldLabels";
 import { StudioDock, type StudioWindowId } from "./studio/dock/StudioDock";
 import { openStudioWindowsMenu } from "./studio/dock/StudioWindowsMenu";
 import { StudioWebMCP, type AgentActivity, type StudioAgentBridge } from "./studio/webmcp/StudioWebMCP";
@@ -4734,6 +4735,9 @@ export class DeathScreenEditor {
 			}
 		};
 
+		// The canvas can be rebuilt (dock windows, workspaces): never stack window listeners.
+		if (this.canvasPanMoveHandler) window.removeEventListener("mousemove", this.canvasPanMoveHandler);
+		if (this.canvasPanUpHandler) window.removeEventListener("mouseup", this.canvasPanUpHandler);
 		this.canvasPanMoveHandler = (e) => {
 			if (this.isPanning && this.canvasWrapper) {
 				this.canvasPanX = e.clientX - this.panStartX;
@@ -4908,10 +4912,12 @@ export class DeathScreenEditor {
 			this.previewDevice = aspectSelect.value as any;
 			this.recalculateCanvasFit();
 		};
+		aspectSelect.setAttribute("aria-label", "Proporción de pantalla de la vista previa");
 		bar.appendChild(aspectSelect);
 
 		// Reference Backdrop Select
 		const bgSelect = document.createElement("select");
+		bgSelect.setAttribute("aria-label", "Fondo de referencia del lienzo");
 		bgSelect.style.cssText = `
 			background: ${StudioTokens.colors.surface2};
 			color: ${StudioTokens.colors.textPrimary};
@@ -9200,6 +9206,8 @@ export class DeathScreenEditor {
 		stopBtn.type = "button";
 		stopBtn.style.cssText = `background: ${StudioTokens.colors.surface3}; border: 1px solid ${StudioTokens.colors.borderNormal}; color: ${StudioTokens.colors.textSecondary}; padding: 4px 8px; border-radius: ${StudioTokens.radii.sm}; cursor: pointer; display: flex; align-items: center;`;
 		stopBtn.innerHTML = renderStudioIcon("stop", 13);
+		stopBtn.setAttribute("aria-label", "Detener y volver al inicio");
+		stopBtn.title = "Detener";
 		stopBtn.onclick = () => this.stopTimelineSequence();
 
 		const rewindBtn = document.createElement("button");
@@ -14738,6 +14746,19 @@ export class DeathScreenEditor {
 		this.updateTopBarCodeButton();
 		this.updateStatusBar();
 		this.updateValidationWindow();
+		this.scheduleFieldLabels();
+	}
+
+	private fieldLabelsFrame = 0;
+
+	/** Screen-reader names for fields that only have a visual label (one pass per frame). */
+	private scheduleFieldLabels(): void {
+		if (this.fieldLabelsFrame || typeof requestAnimationFrame === "undefined") return;
+		this.fieldLabelsFrame = requestAnimationFrame(() => {
+			this.fieldLabelsFrame = 0;
+			const root = this.studioOverlayEl ?? this.container;
+			if (root) labelUnnamedFields(root);
+		});
 	}
 
 	// --- AGENTS (WebMCP) ---

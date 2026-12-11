@@ -174,3 +174,11 @@ test("el catálogo se genera de las definiciones", () => {
 	const md = describeStudioTools();
 	for (const t of createStudioTools()) assert.ok(md.includes(`\`${t.name}\``));
 });
+
+test("el catálogo de docs/viper-motion/WEBMCP.md está generado desde las definiciones", async () => {
+	const fs = await import("node:fs");
+	const doc = fs.readFileSync("docs/viper-motion/WEBMCP.md", "utf8").replace(/\r\n/g, "\n");
+	const m = doc.match(/<!-- catalogo:inicio -->\n([\s\S]*?)\n<!-- catalogo:fin -->/);
+	assert.ok(m, "faltan los marcadores del catálogo");
+	assert.equal(m[1].trim(), describeStudioTools().trim());
+});

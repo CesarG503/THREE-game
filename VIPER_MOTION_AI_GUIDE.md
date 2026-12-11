@@ -25,6 +25,10 @@ Cada pantalla es una **composición** declarativa formada por capas (texto, figu
 | Inspector (derecha) | secciones del elemento seleccionado y «Viper Motion · CSS y Anime.js» | Propiedades de la selección; pegar o editar el Motion JSON y el CSS completos |
 | Línea de tiempo (abajo, en modo avanzado) | «Play», «Auto-Key», «Dope Sheet», «Graph Editor», «+ Animación» | Pistas por capa, tiempo y curvas |
 
+En el Studio avanzado a pantalla completa estas zonas son **ventanas acoplables**: Lienzo, Herramientas, Inspector, Línea de tiempo, Código y Validación. Se pueden mover, cerrar, flotar o maximizar desde el botón «Ventanas», y hay 7 espacios de trabajo (Esencial, Profesional, Motion Design, Desarrollador, Dirección artística, Enfoque, IA y creación asistida) más los que guarde el creador. «Recuperar ventanas» devuelve cualquier ventana perdida. La ventana Código sigue a la capa seleccionada.
+
+**Si tu navegador tiene WebMCP, no automatices clics:** usa las herramientas `viper_*` que el Studio registra cuando el creador activa «Agente». Están descritas en `docs/viper-motion/WEBMCP.md`.
+
 **No te guíes por posiciones en pantalla.** El creador puede reorganizar los paneles. Busca las herramientas por su **nombre accesible** (`aria-label`, rol y texto) o, mejor todavía, por la **paleta de comandos**.
 
 ## 3. La paleta de comandos: la forma más fiable de actuar

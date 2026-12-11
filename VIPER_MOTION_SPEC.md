@@ -98,6 +98,10 @@ El `viewBox` conserva la proporción. Para una barra alta, usa un `viewBox` estr
   - `morph` transforma una figura en otra (`{ "to": "idFigura" }`);
   - `motionPath` mueve una figura por un trazado (`{ "shape": "idTrazado" }`).
 
+> Posiciones y círculos. `x` e `y` son el **centro** de la capa en % del ancho y del alto de una pantalla 16:9.
+> Un mismo radio en % no es un círculo: para repartir capas en un círculo real, el radio vertical en % debe ser
+> 16/9 del horizontal. «Repetir en círculo» del Studio ya lo hace así; «Elipse» conserva el reparto anterior.
+
 ## 4. Equivalencias con Anime.js
 
 | Anime.js | Motion JSON |

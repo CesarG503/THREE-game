@@ -19,6 +19,7 @@ export class TerrainPanel {
   private lastPoint: { x: number; z: number } | null = null;
   private undoButton!: HTMLButtonElement; private redoButton!: HTMLButtonElement;
   private frame = 0;
+  private previewDirty = true;
   constructor(private game: any) {
     this.element.setAttribute('aria-label', 'Terreno procedural'); this.element.setAttribute('role', 'region');
     this.element.style.cssText = 'margin-top:14px;padding:14px;background:#152420;border:1px solid #416456;border-radius:9px;display:grid;gap:10px;';
@@ -72,9 +73,11 @@ export class TerrainPanel {
     this.color(biomes, 'grassColor', 'Color de vegetación'); this.color(biomes, 'rockColor', 'Color de roca');
     this.color(biomes, 'sandColor', 'Color de arena'); this.color(biomes, 'snowColor', 'Color de nieve');
     this.text(biomes, 'La pendiente se expresa como subida / distancia horizontal. Los pinceles de bioma permiten corregir la distribución automática.');
-    const grassSec = this.section('Grama procedural (tslfx)');
+    const grassSec = this.section('Grama procedural');
     this.boolean(grassSec, 'grassEnabled', 'Activar grama procedural 3D');
     this.text(grassSec, 'Distribuye grama animada por todo el terreno respetando orillas, pendientes, nieve y claros naturales. Usa los pinceles "Pintar grama" o "Quitar grama" para editar zonas a mano.');
+    this.text(grassSec, 'La grama crece gradualmente en zonas visibles alrededor del jugador. Al alejar la cámara se amplía la cobertura hasta 72 m y se ajusta el detalle. Los colores y el viento se actualizan sin regenerar el terreno.');
+    this.button(grassSec, 'Aplicar grama densa', () => this.patch({ grassEnabled:true, grassSpacing:0.5, grassBladesPerPoint:25, grassClusterRadius:0.65, grassColorA:'#44aa00', grassColorB:'#118800', grassBaseDarkness:0.6, grassColorSamples:2, grassHeightMin:0.25, grassHeightMax:0.65, grassWidthMin:0.07, grassWidthMax:0.16, grassWindSpeed:0.8, grassWindSize:2.5, grassWindDisplacement:0.35, grassUpBias:1.5, grassShoreMargin:1.2, grassShoreFade:3, grassSlopeMax:0.65, grassSlopeFade:0.3, grassSnowFade:4, grassPatchScale:28, grassPatchContrast:0.4, grassEdgeFade:4, grassMaxDistance:15 }));
     this.color(grassSec, 'grassColorA', 'Color A (Puntas)'); this.color(grassSec, 'grassColorB', 'Color B (Variación)');
     this.number(grassSec, 'grassBaseDarkness', 'Oscuridad en la base', 0, 1, 0.05);
     this.number(grassSec, 'grassColorSamples', 'Muestras de color', 2, 12, 1);
@@ -97,8 +100,9 @@ export class TerrainPanel {
     this.number(grassSec, 'grassPatchScale', 'Tamaño de claros naturales (m)', 2, 200, 1);
     this.number(grassSec, 'grassPatchContrast', 'Contraste de claros naturales', 0, 1, 0.05);
     this.number(grassSec, 'grassEdgeFade', 'Transición en bordes del mapa (m)', 0, 50, 0.5);
-    this.number(grassSec, 'grassMaxDistance', 'Distancia máxima visible (m)', 15, 300, 5);
+    this.number(grassSec, 'grassMaxDistance', 'Radio base alrededor del jugador (m)', 15, 72, 1);
     const editor = this.section('Editar terreno a mano');
+    editor.parentElement!.addEventListener('toggle', () => this.draw());
     this.text(editor, 'Arrastra sobre el mapa para pintar. Cada trazo se aplica al soltar. Las coordenadas son X horizontal y Z vertical. Puedes deshacer hasta 50 cambios de esta sesión.');
     const tool = document.createElement('select'); tool.style.cssText = controlStyle; tool.setAttribute('aria-label', 'Pincel de terreno');
     const tools: [TerrainTool, string][] = [['raise','Elevar'],['lower','Excavar'],['flatten','Aplanar a una altura'],['water','Pintar agua'],['dry','Secar'],['snow','Pintar nieve'],['grass','Pintar grama / vegetación'],['no_grass','Quitar grama'],['rock','Pintar roca'],['natural','Restaurar bioma automático']];
@@ -195,7 +199,7 @@ export class TerrainPanel {
   private travel(from: TerrainSettings[], to: TerrainSettings[]) { const value = from.pop(); if (!value) return; to.push(structuredClone(this.settings)); this.apply(value); }
   refresh(force = false) {
     const settings = normalizeTerrain(this.game.environmentConfig?.proceduralTerrain), fingerprint = JSON.stringify(settings);
-    if (!force && this.fingerprint === fingerprint) return;
+    if (!force && this.fingerprint === fingerprint) { if (this.previewDirty) this.draw(); return; }
     if (this.fingerprint && this.fingerprint !== fingerprint) { this.undo = []; this.redo = []; this.pending = null; }
     this.settings = settings; this.fingerprint = fingerprint;
     for (const [key, input] of this.controls) {
@@ -226,9 +230,12 @@ export class TerrainPanel {
     this.lastPoint = {x,z}; this.draw();
   }
   private draw() {
+    this.previewDirty = true;
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
+      if (!this.canvas.isConnected || !this.canvas.getClientRects().length) return;
+      this.previewDirty = false;
       const s = this.pending || this.settings, field = new TerrainField(s), bounds = terrainBounds(s,this.game.environmentConfig);
       const ctx = this.canvas.getContext('2d')!; const size = this.canvas.width, pixels = ctx.createImageData(size,size);
       const rgb = (color: string) => [1,3,5].map(start => parseInt(color.slice(start,start+2),16));

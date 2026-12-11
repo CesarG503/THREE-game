@@ -355,7 +355,7 @@ export function animate(this: any) {
 	}
 
 	// Stream terrain before stepping physics so the player's sector is collidable.
-	this.proceduralTerrain?.update(this.sceneManager.camera.position, playerPos || this.sceneManager.camera.position, dt);
+	this.proceduralTerrain?.update(this.sceneManager.camera.position, playerPos || this.sceneManager.camera.position, dt, false, this.sceneManager.camera);
 
 	// Step Physics
 	this._isPhysicsStepping = true;

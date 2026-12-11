@@ -50,7 +50,7 @@ export function updateEnvironmentConfig(this: any, config: any) {
 	const previousTerrainEnabled = !!this.environmentConfig?.proceduralTerrain?.enabled;
 	this.environmentConfig = Object.assign(this.environmentConfig || {}, config);
 	this.environmentConfig.proceduralTerrain = normalizeTerrain(this.environmentConfig.proceduralTerrain);
-	this.proceduralTerrain ??= new ProceduralTerrain(this.sceneManager.scene, this.world);
+	this.proceduralTerrain ??= new ProceduralTerrain(this.sceneManager.scene, this.world, this.sceneManager.renderer);
 	const terrainChanged = this.proceduralTerrain.configure(this.environmentConfig.proceduralTerrain, this.environmentConfig);
 	if (this.character) {
 		this.character.getTerrainHeight = (x: number, z: number) => this.proceduralTerrain.surfaceHeight(x, z);

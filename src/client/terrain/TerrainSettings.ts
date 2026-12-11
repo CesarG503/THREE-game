@@ -48,7 +48,7 @@ export const DEFAULT_TERRAIN: TerrainSettings = {
   grassSlopeMax: 0.65, grassSlopeFade: 0.3,
   grassSnowFade: 4.0,
   grassPatchScale: 28, grassPatchContrast: 0.45,
-  grassEdgeFade: 4.0, grassMaxDistance: 110,
+  grassEdgeFade: 4.0, grassMaxDistance: 30,
   strokes: [],
 };
 const limits: Partial<Record<keyof TerrainSettings, [number, number]>> = {
@@ -66,7 +66,7 @@ const limits: Partial<Record<keyof TerrainSettings, [number, number]>> = {
   grassSlopeMax: [0.05, 3], grassSlopeFade: [0.05, 2],
   grassSnowFade: [0.1, 50],
   grassPatchScale: [2, 200], grassPatchContrast: [0, 1],
-  grassEdgeFade: [0, 50], grassMaxDistance: [15, 300],
+  grassEdgeFade: [0, 50], grassMaxDistance: [15, 72],
 };
 const integerFields = new Set(['seed', 'octaves', 'resolution', 'viewDistance', 'grassBladesPerPoint', 'grassColorSamples']);
 export function normalizeTerrain(raw: Partial<TerrainSettings> | null = {}): TerrainSettings {

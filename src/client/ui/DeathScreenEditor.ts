@@ -1,5 +1,7 @@
 import { StudioDock, type StudioWindowId } from "./studio/dock/StudioDock";
 import { openStudioWindowsMenu } from "./studio/dock/StudioWindowsMenu";
+import { StudioWebMCP, type AgentActivity, type StudioAgentBridge } from "./studio/webmcp/StudioWebMCP";
+import { agentModeLabel, askAgentApproval, openAgentPopover } from "./studio/webmcp/StudioAgentPanel";
 import type {
 	ExperienceModeProfile,
 	DeathScreenConfig,
@@ -293,6 +295,11 @@ export class DeathScreenEditor {
 	private codeWindowEl: HTMLElement | null = null;
 	private canvasPreviewStageEl: HTMLElement | null = null;
 	private closeWindowsMenu: (() => void) | null = null;
+	/** Agent tools (WebMCP). Published only while the Studio is open and the person allowed it. */
+	public webmcp: StudioWebMCP | null = null;
+	private agentActivity: AgentActivity[] = [];
+	private agentButtonEl: HTMLElement | null = null;
+	private closeAgentPopover: (() => void) | null = null;
 	private validationWindowEl: HTMLElement | null = null;
 	/** Unapplied code per layer, kept when the code window follows another selection. */
 	private layerCodeDrafts = new Map<string, string>();
@@ -1621,6 +1628,8 @@ export class DeathScreenEditor {
 	}
 
 	public dispose() {
+		this.stopAgentTools();
+		this.webmcp = null;
 		this.studioDock?.dispose();
 		this.studioDock = null;
 		this.proPanel?.dispose();
@@ -1711,10 +1720,12 @@ export class DeathScreenEditor {
 		}
 		this.studioOverlayEl.style.display = "flex";
 		this.render(this.studioOverlayEl);
+		this.startAgentTools();
 	}
 
 	public collapseStudio() {
 		this.isStudioExpanded = false;
+		this.stopAgentTools();
 		if (this.isPlayingSequence && this.getV2Motion()) {
 			this.isPlayingSequence = false;
 			if (this.timelineTimerId) {
@@ -2398,6 +2409,9 @@ export class DeathScreenEditor {
 			winBtn.onclick = () => this.openWindowsMenu(winBtn);
 			rightSec.appendChild(winBtn);
 		}
+
+		// Agents (WebMCP) permissions
+		if (this.isStudioExpanded) rightSec.appendChild(this.createAgentButton());
 
 		// Command Palette button (Ctrl+K)
 		const paletteBtn = document.createElement("button");
@@ -14720,6 +14734,237 @@ export class DeathScreenEditor {
 		this.updateTopBarCodeButton();
 		this.updateStatusBar();
 		this.updateValidationWindow();
+	}
+
+	// --- AGENTS (WebMCP) ---
+
+	/** Short fingerprint of what an agent could overwrite: elements, motion and CSS. */
+	private computeAgentRevision(): string {
+		const text = JSON.stringify([this.screen.elements ?? [], this.screen.motion ?? null, this.screen.customCss ?? ""]);
+		let h = 5381;
+		for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) | 0;
+		return `r${(h >>> 0).toString(36)}-${text.length.toString(36)}`;
+	}
+
+	/** Validated, undoable path shared by agents: the same merge as the Code window. */
+	private applyAgentLayerFragment(layerId: string, fragment: unknown): { ok: boolean; errors: string[] } {
+		const motion = this.getV2Motion();
+		if (!motion) return { ok: false, errors: ["Esta pantalla no usa Viper Motion."] };
+		const merged = mergeLayerFragment(motion, layerId, fragment, { context: this.motionContext });
+		if (!merged.composition || merged.errors.length > 0) return { ok: false, errors: merged.errors.length ? merged.errors : ["El cambio no cumple el contrato."] };
+		const next = merged.composition;
+		const errBox = typeof document !== "undefined" ? document.createElement("div") : null;
+		const applied = this.applyMotionEdit((comp) => {
+			const prevLayer = comp.layers.find((l) => l.id === layerId);
+			const nextLayer = next.layers.find((l) => l.id === layerId);
+			comp.layers = structuredClone(next.layers);
+			comp.timeline = structuredClone(next.timeline);
+			if (comp === motion && nextLayer) this.copyMergedLayerToElement(prevLayer, nextLayer);
+		}, errBox, { rerenderInspector: true });
+		if (!applied) return { ok: false, errors: [errBox?.textContent || "El cambio no cumple el contrato."] };
+		this.updateLayersList();
+		this.updateCanvas();
+		this.updateValidationWindow();
+		return { ok: true, errors: [] };
+	}
+
+	public getAgentBridge(): StudioAgentBridge {
+		return {
+			revision: () => this.computeAgentRevision(),
+			context: () => {
+				const motion = this.getV2Motion();
+				const validation = motion ? validateMotionJson(motion, { context: this.motionContext }) : null;
+				return {
+					screen: this.motionContext,
+					revision: this.computeAgentRevision(),
+					viperMotion: Boolean(motion),
+					layers: (this.screen.elements ?? []).map((e) => ({
+						id: e.id,
+						type: e.type,
+						name: e.name,
+						x: e.x,
+						y: e.y,
+						width: e.width,
+						height: e.height,
+						text: typeof e.content === "string" ? e.content.slice(0, 120) : undefined,
+						animations: motion ? motion.timeline.filter((t) => isTrackForLayer(t, e.id)).length : 0,
+					})),
+					tracks: motion?.timeline.length ?? 0,
+					selection: [...this.selectedElementIds],
+					timeMs: this.timelineCurrentTime,
+					durationMs: this.timelineTotalDuration,
+					valid: validation ? Boolean(validation.composition) : null,
+					errors: validation ? validation.errors.slice(0, 5) : [],
+					workspace: this.studioDock?.activeWorkspace ?? null,
+					windows: this.studioDock?.openWindows() ?? [],
+					unsavedChanges: this.hasUnsavedChanges,
+				};
+			},
+			composition: () => {
+				const motion = this.getV2Motion();
+				return motion ? structuredClone(motion) : null;
+			},
+			validate: () => {
+				const motion = this.getV2Motion();
+				if (!motion) return { valid: false, errors: ["Esta pantalla no usa Viper Motion."], notes: [] };
+				const r = validateMotionJson(motion, { context: this.motionContext }) as unknown as { composition?: unknown; errors?: string[]; notes?: string[]; budget?: Record<string, number> };
+				return { valid: Boolean(r.composition), errors: r.errors ?? [], notes: r.notes ?? [], budget: r.budget };
+			},
+			listEffects: () => Object.entries(MOTION_EFFECTS).map(([id, spec]) => ({
+				id,
+				label: String((spec as { label?: string }).label ?? id),
+				on: [...((spec as unknown as { on?: string[] }).on ?? [])],
+				phases: [...((spec as unknown as { phases?: string[] }).phases ?? [])],
+				options: Object.keys((spec as { options?: Record<string, unknown> }).options ?? {}),
+			})),
+			addLayer: (kind, opts) => {
+				try {
+					const elem = kind === "shape"
+						? this.insertShape((opts.shape ?? "rectangle") as DeathScreenShapeType)
+						: this.addElement(kind as DeathScreenElementType);
+					if (kind !== "shape" && opts.text !== undefined) {
+						if (this.getV2Motion()) {
+							const fragment = buildLayerFragment(this.getV2Motion()!, elem.id) as unknown as Record<string, unknown> | null;
+							const capa = fragment?.capa as Record<string, unknown> | undefined;
+							if (fragment && capa) {
+								capa.content = opts.text;
+								this.applyAgentLayerFragment(elem.id, fragment);
+							}
+						} else {
+							elem.content = opts.text;
+							this.hasUnsavedChanges = true;
+							this.onSync();
+							this.updateAll();
+						}
+					}
+					this.selectElement(elem.id);
+					return { ok: true, layerId: elem.id };
+				} catch (err) {
+					return { ok: false, error: err instanceof Error ? err.message : "No se pudo añadir la capa." };
+				}
+			},
+			getLayerFragment: (layerId) => {
+				const motion = this.getV2Motion();
+				if (!motion) return null;
+				return (buildLayerFragment(motion, layerId) as unknown as Record<string, unknown> | null) ?? null;
+			},
+			applyLayerFragment: (layerId, fragment) => this.applyAgentLayerFragment(layerId, fragment),
+			deleteLayer: (layerId) => {
+				if (!(this.screen.elements ?? []).some((e) => e.id === layerId)) return false;
+				this.removeElement(layerId);
+				return true;
+			},
+			select: (layerId) => {
+				if (layerId !== null && !(this.screen.elements ?? []).some((e) => e.id === layerId)) return false;
+				this.selectElement(layerId);
+				return true;
+			},
+			play: () => this.playTimelineSequence(),
+			pause: () => this.pauseTimelineSequence(),
+			seek: (ms) => {
+				this.timelineCurrentTime = Math.max(0, Math.min(this.timelineTotalDuration || ms, Math.round(ms)));
+				this.applyTimelineFrame(this.timelineCurrentTime);
+				this.updateTimelineDock();
+			},
+			undo: () => this.undo(),
+			redo: () => this.redo(),
+			openWindow: (windowId) => {
+				if (!this.studioDock || !this.useDockLayout()) return false;
+				this.studioDock.open(windowId as StudioWindowId);
+				return true;
+			},
+			useWorkspace: (workspaceId) => (this.studioDock && this.useDockLayout() ? this.studioDock.setWorkspace(workspaceId) : false),
+			exportComposition: () => {
+				const motion = this.getV2Motion();
+				return { composition: motion ? structuredClone(motion) : null, css: this.screen.customCss || motion?.css || "" };
+			},
+			confirm: (request, signal) => {
+				const host = this.studioOverlayEl || this.container || (typeof document !== "undefined" ? document.body : null);
+				if (!host || !this.isStudioExpanded) return Promise.resolve(false);
+				return askAgentApproval(host, request, signal);
+			},
+			onActivity: (entry) => {
+				this.agentActivity.push(entry);
+				if (this.agentActivity.length > 50) this.agentActivity.shift();
+				this.showStatusMessage(`Agente: ${entry.ok ? "" : "✕ "}${entry.summary}`);
+				this.updateAgentButton();
+			},
+		};
+	}
+
+	/** Publishes the Studio tools while the Studio is open (only if the person enabled agents). */
+	private startAgentTools(): void {
+		if (!this.webmcp) {
+			this.webmcp = new StudioWebMCP(this.getAgentBridge());
+			this.webmcp.onChange(() => this.updateAgentButton());
+		}
+		void this.webmcp.start();
+	}
+
+	private stopAgentTools(): void {
+		this.closeAgentPopover?.();
+		this.webmcp?.stop();
+	}
+
+	private createAgentButton(): HTMLElement {
+		const btn = document.createElement("button");
+		btn.type = "button";
+		btn.className = "studio-topbar-agent-btn";
+		btn.setAttribute("aria-haspopup", "dialog");
+		btn.setAttribute("aria-expanded", "false");
+		btn.style.cssText = `
+			background: ${StudioTokens.colors.surface2};
+			color: ${StudioTokens.colors.textSecondary};
+			border: 1px solid ${StudioTokens.colors.borderNormal};
+			padding: 4px 9px;
+			border-radius: ${StudioTokens.radii.sm};
+			cursor: pointer;
+			display: flex;
+			align-items: center;
+			gap: 6px;
+			font-size: 12px;
+			font-weight: 600;
+		`;
+		const dot = document.createElement("span");
+		dot.className = "studio-agent-dot";
+		dot.setAttribute("aria-hidden", "true");
+		dot.style.cssText = "width:8px; height:8px; border-radius:50%; background:#475569;";
+		const lbl = document.createElement("span");
+		lbl.className = "studio-topbar-btn-label studio-agent-label";
+		btn.append(dot, lbl);
+		btn.onclick = () => {
+			if (this.closeAgentPopover) {
+				this.closeAgentPopover();
+				return;
+			}
+			if (!this.webmcp) this.startAgentTools();
+			this.closeAgentPopover = openAgentPopover({
+				anchor: btn,
+				mountIn: this.studioOverlayEl || document.body,
+				webmcp: this.webmcp!,
+				activity: () => this.agentActivity,
+				onClose: () => {
+					this.closeAgentPopover = null;
+				},
+			});
+		};
+		this.agentButtonEl = btn;
+		queueMicrotask(() => this.updateAgentButton());
+		return btn;
+	}
+
+	private updateAgentButton(): void {
+		const btn = this.agentButtonEl;
+		if (!btn) return;
+		const mode = this.webmcp?.mode ?? "off";
+		const live = Boolean(this.webmcp?.registered.length);
+		const label = `Agente: ${agentModeLabel(mode)}`;
+		btn.title = `${label}${live ? ` · ${this.webmcp!.registered.length} herramientas publicadas` : ""}`;
+		btn.setAttribute("aria-label", `${label}. Permisos de agentes (WebMCP)`);
+		const lbl = btn.querySelector(".studio-agent-label");
+		if (lbl) lbl.textContent = mode === "off" ? "Agente" : agentModeLabel(mode);
+		const dot = btn.querySelector(".studio-agent-dot") as HTMLElement | null;
+		if (dot) dot.style.background = mode === "off" ? "#475569" : live ? (mode === "consulta" ? "#22c55e" : "#00d2ff") : "#f59e0b";
 	}
 
 	// --- WINDOWS (Dockview) ---

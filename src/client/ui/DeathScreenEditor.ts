@@ -1,3 +1,5 @@
+import { clearDraft, draftConflict, draftDiffers, draftKey, readDraft, screenSignature, writeDraft, type StudioDraft, type StudioDraftScreen } from "./studio/StudioDraftStore";
+import { getStoredAuth } from "../platform/auth";
 import { labelUnnamedFields } from "./studio/studioFieldLabels";
 import { StudioDock, type StudioWindowId } from "./studio/dock/StudioDock";
 import { openStudioWindowsMenu } from "./studio/dock/StudioWindowsMenu";
@@ -356,6 +358,12 @@ export class DeathScreenEditor {
 			onChange: () => options.onSync(),
 		});
 		this.store.subscribe(() => this.updateSaveIndicator());
+		this.store.subscribe(() => this.onStoreChangedForDraft());
+		this.draftBase = { modeId: options.mode.id, signature: screenSignature(this.draftScreen()), version: options.initialSavedVersion ?? null };
+		if (typeof window !== "undefined") {
+			this.draftFlushHandler = () => this.flushDraft();
+			window.addEventListener("pagehide", this.draftFlushHandler);
+		}
 		// Studio code edits the screen in place and then calls onSync.
 		this.onSync = () => {
 			const composition = this.screen.motion as MotionComposition | undefined;
@@ -1629,6 +1637,10 @@ export class DeathScreenEditor {
 	}
 
 	public dispose() {
+		this.flushDraft();
+		if (this.draftFlushHandler && typeof window !== "undefined") window.removeEventListener("pagehide", this.draftFlushHandler);
+		this.draftFlushHandler = null;
+		this.draftBannerEl?.remove();
 		this.stopAgentTools();
 		this.webmcp = null;
 		this.studioDock?.dispose();
@@ -1722,6 +1734,7 @@ export class DeathScreenEditor {
 		this.studioOverlayEl.style.display = "flex";
 		this.render(this.studioOverlayEl);
 		this.startAgentTools();
+		this.offerDraftRecovery();
 	}
 
 	public collapseStudio() {
@@ -10783,6 +10796,7 @@ export class DeathScreenEditor {
 		animeTabBtn.onclick = () => setActiveTab("anime");
 
 		textarea.addEventListener("input", () => {
+			this.scheduleDraftSave();
 			highlightJsonInto(highlightPre, textarea.value);
 			syncScroll();
 			const state = this.layerCodePanelState;
@@ -14767,6 +14781,8 @@ export class DeathScreenEditor {
 		this.updateStatusBar();
 		this.updateValidationWindow();
 		this.scheduleFieldLabels();
+		// A full Studio re-render replaces its children: keep an unanswered draft offer visible.
+		if (this.draftBannerEl && !this.draftBannerEl.isConnected && this.studioOverlayEl && this.isStudioExpanded) this.studioOverlayEl.appendChild(this.draftBannerEl);
 	}
 
 	private fieldLabelsFrame = 0;
@@ -14779,6 +14795,162 @@ export class DeathScreenEditor {
 			const root = this.studioOverlayEl ?? this.container;
 			if (root) labelUnnamedFields(root);
 		});
+	}
+
+	// --- DRAFTS (local autosave, never published) ---
+
+	private draftBase: { modeId: string; signature: string; version: number | null } | null = null;
+	private draftTimer: ReturnType<typeof setTimeout> | null = null;
+	private draftFlushHandler: (() => void) | null = null;
+	private draftBannerEl: HTMLElement | null = null;
+	private draftOffered = false;
+	private lastSaveStateForDraft: string | null = null;
+
+	private draftScreen(): StudioDraftScreen {
+		const screen = this.screen;
+		return { elements: screen.elements ?? [], motion: screen.motion ?? null, customCss: screen.customCss ?? "" };
+	}
+
+	/** Account + map + composition (screen type and its id). */
+	private currentDraftKey(): string {
+		const account = getStoredAuth()?.user.id ?? "anonimo";
+		const map = typeof location !== "undefined" ? (location.pathname.match(/\/editor\/([^/?#]+)/)?.[1] ?? location.pathname) : "-";
+		return draftKey(account, decodeURIComponent(map), `${this.motionContext}:${this.mode.id}`);
+	}
+
+	private collectCodeDrafts(): Record<string, string> {
+		const out: Record<string, string> = Object.fromEntries(this.layerCodeDrafts);
+		const st = this.layerCodePanelState;
+		const motion = this.getV2Motion();
+		if (st && motion) {
+			const applied = buildLayerFragment(motion, st.layerId);
+			const appliedText = applied ? JSON.stringify(applied, null, 2) : "";
+			if (st.textarea.value !== appliedText) out[st.layerId] = st.textarea.value;
+			else delete out[st.layerId];
+		}
+		return out;
+	}
+
+	private onStoreChangedForDraft(): void {
+		const state = this.store.saveState;
+		const justSaved = state === "saved" && this.lastSaveStateForDraft === "saving";
+		this.lastSaveStateForDraft = state;
+		if (justSaved) {
+			// The map now has these changes: the draft is no longer needed and the base moves forward.
+			if (this.draftTimer) clearTimeout(this.draftTimer);
+			this.draftTimer = null;
+			clearDraft(this.currentDraftKey());
+			this.draftBase = { modeId: this.mode.id, signature: screenSignature(this.draftScreen()), version: this.store.savedVersion };
+			return;
+		}
+		if (this.hasUnsavedChanges) this.scheduleDraftSave();
+	}
+
+	private scheduleDraftSave(): void {
+		if (this.draftTimer) clearTimeout(this.draftTimer);
+		this.draftTimer = setTimeout(() => {
+			this.draftTimer = null;
+			this.flushDraft();
+		}, 800);
+	}
+
+	/** Writes the draft now if there is something pending. Never touches the map. */
+	private flushDraft(): void {
+		if (this.draftTimer) {
+			clearTimeout(this.draftTimer);
+			this.draftTimer = null;
+		}
+		const codeDrafts = this.collectCodeDrafts();
+		if (!this.hasUnsavedChanges && Object.keys(codeDrafts).length === 0) return;
+		if (!this.draftBase || this.draftBase.modeId !== this.mode.id) {
+			this.draftBase = { modeId: this.mode.id, signature: screenSignature(this.draftScreen()), version: this.store.savedVersion };
+		}
+		const draft: StudioDraft = {
+			version: 1,
+			savedAt: Date.now(),
+			baseVersion: this.draftBase.version,
+			baseSignature: this.draftBase.signature,
+			screen: structuredClone(this.draftScreen()),
+			codeDrafts,
+		};
+		if (!writeDraft(this.currentDraftKey(), draft)) this.showStatusMessage("No se pudo guardar el borrador local (almacenamiento lleno).");
+	}
+
+	/** On opening the Studio: offers a draft left by an earlier session (reload, crash, closed tab). */
+	private offerDraftRecovery(): void {
+		if (this.draftOffered || this.hasUnsavedChanges) return;
+		this.draftOffered = true;
+		const key = this.currentDraftKey();
+		const draft = readDraft(key);
+		if (!draft) return;
+		const current = this.draftScreen();
+		if (!draftDiffers(draft, current)) {
+			clearDraft(key);
+			return;
+		}
+		const conflict = draftConflict(draft, current, this.store.savedVersion);
+		this.showDraftBanner(key, draft, conflict === "newer-version");
+	}
+
+	private showDraftBanner(key: string, draft: StudioDraft, newerVersion: boolean): void {
+		const host = this.studioOverlayEl;
+		if (!host) return;
+		this.draftBannerEl?.remove();
+		const bar = document.createElement("div");
+		bar.className = "studio-draft-banner";
+		bar.setAttribute("role", "region");
+		bar.setAttribute("aria-label", "Borrador sin guardar");
+		bar.style.cssText = `position:absolute;left:50%;top:52px;transform:translateX(-50%);z-index:1000;display:flex;gap:10px;align-items:center;flex-wrap:wrap;max-width:min(760px,94vw);padding:10px 14px;border-radius:8px;background:${StudioTokens.colors.surface2};border:1px solid ${newerVersion ? StudioTokens.colors.warning : StudioTokens.colors.accentBorder};color:${StudioTokens.colors.textPrimary};font-size:12px;box-shadow:0 8px 28px rgba(0,0,0,.45);`;
+		const msg = document.createElement("span");
+		const when = new Date(draft.savedAt).toLocaleString();
+		const code = Object.keys(draft.codeDrafts).length;
+		msg.textContent = `Hay un borrador sin guardar del ${when}${code ? ` (con código sin aplicar en ${code} capa${code === 1 ? "" : "s"})` : ""}.`
+			+ (newerVersion ? " Ojo: la pantalla del mapa cambió después (hay una versión más reciente). Recuperar la sustituye en el editor; Ctrl+Z la devuelve." : " Recuperarlo no guarda nada en el mapa.");
+		msg.style.flex = "1 1 320px";
+		const mk = (label: string, primary: boolean, onClick: () => void) => {
+			const b = document.createElement("button");
+			b.type = "button";
+			b.textContent = label;
+			b.style.cssText = `padding:6px 12px;min-height:28px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:700;border:1px solid ${StudioTokens.colors.accentBorder};background:${primary ? StudioTokens.colors.accent : "transparent"};color:${primary ? "#06090f" : StudioTokens.colors.textPrimary};`;
+			b.onclick = onClick;
+			return b;
+		};
+		const close = () => {
+			bar.remove();
+			if (this.draftBannerEl === bar) this.draftBannerEl = null;
+		};
+		bar.append(
+			msg,
+			mk("Recuperar borrador", true, () => {
+				close();
+				this.recoverDraft(draft);
+			}),
+			mk("Descartar", false, () => {
+				close();
+				clearDraft(key);
+				this.showStatusMessage("Borrador descartado.");
+			}),
+		);
+		host.appendChild(bar);
+		this.draftBannerEl = bar;
+		(bar.querySelector("button") as HTMLButtonElement | null)?.focus();
+	}
+
+	/** Puts the draft back in the editor as an undoable change. Saving to the map stays manual. */
+	private recoverDraft(draft: StudioDraft): void {
+		this.recordHistory();
+		const screen = this.screen;
+		screen.elements = structuredClone(draft.screen.elements) as DeathScreenElement[];
+		(screen as { motion?: unknown }).motion = structuredClone(draft.screen.motion) ?? undefined;
+		screen.customCss = draft.screen.customCss || undefined;
+		this.layerCodeDrafts.clear();
+		for (const [layerId, text] of Object.entries(draft.codeDrafts)) this.layerCodeDrafts.set(layerId, text);
+		this.hasUnsavedChanges = true;
+		this.scheduleHiddenMotionPreviewRebuild();
+		this.onSync();
+		this.updateAll();
+		this.syncCodeWindowToSelection?.();
+		this.showStatusMessage("Borrador recuperado. Guarda en el mapa cuando quieras conservarlo.");
 	}
 
 	// --- AGENTS (WebMCP) ---

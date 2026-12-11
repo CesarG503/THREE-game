@@ -14813,7 +14813,12 @@ export class DeathScreenEditor {
 
 	/** Account + map + composition (screen type and its id). */
 	private currentDraftKey(): string {
-		const account = getStoredAuth()?.user.id ?? "anonimo";
+		let account = "anonimo";
+		try {
+			account = getStoredAuth()?.user.id ?? "anonimo";
+		} catch {
+			/* storage unavailable */
+		}
 		const map = typeof location !== "undefined" ? (location.pathname.match(/\/editor\/([^/?#]+)/)?.[1] ?? location.pathname) : "-";
 		return draftKey(account, decodeURIComponent(map), `${this.motionContext}:${this.mode.id}`);
 	}

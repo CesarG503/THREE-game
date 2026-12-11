@@ -72,7 +72,11 @@ function storage(): Storage | null {
 }
 
 export function readDraft(key: string): StudioDraft | null {
-	return parseDraft(storage()?.getItem(key) ?? null);
+	try {
+		return parseDraft(storage()?.getItem(key) ?? null);
+	} catch {
+		return null;
+	}
 }
 
 /** Writes the draft. Very large code drafts are dropped before giving up. Returns false if it could not be kept. */

@@ -60,6 +60,7 @@ export interface StudioCommandDockHost {
 	activeWorkspace(): string;
 	useWorkspace(id: string): boolean;
 	resetWorkspace(): void;
+	recompose?: () => void;
 	openWindowsMenu(): void;
 }
 
@@ -141,6 +142,16 @@ function createDockCommands(): StudioCommand[] {
 			run: (host) => {
 				host.dock?.recoverWindows();
 			},
+		},
+		{
+			id: "window.recompose",
+			title: "Recomponer ventanas",
+			description: "Vuelve a la disposición limpia del espacio actual.",
+			category: "Ventanas",
+			keywords: ["recomponer", "limpiar", "restablecer", "ventanas", "disposicion"],
+			undoable: false,
+			unavailableReason: needDock,
+			run: (host) => host.dock?.recompose?.(),
 		},
 		{
 			id: "window.menu",

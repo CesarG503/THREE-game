@@ -315,6 +315,12 @@ export class StudioDock {
 		this.saveNow();
 	}
 
+	public recompose(): void {
+		if (this.api.hasMaximizedGroup()) this.api.exitMaximizedGroup();
+		this.resetWorkspace();
+		this.api.layout(this.root.clientWidth, this.root.clientHeight, true);
+	}
+
 	/** Saves the current arrangement as a new named workspace and activates it. */
 	saveAsWorkspace(name: string): string | null {
 		const clean = name.trim().slice(0, 40);

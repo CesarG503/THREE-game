@@ -87,6 +87,20 @@ test("sin ventanas los comandos explican el motivo; con ventanas actúan sobre e
 	assert.deepEqual(calls, [["toggle", "code"], ["use", "motion"], ["recover"]]);
 });
 
+test("recomponer ventanas existe y llama al host del dock", () => {
+	const cmds = createStudioCommands();
+	const command = cmds.find((c) => c.id === "window.recompose");
+	assert.ok(command);
+	assert.equal(command.title, "Recomponer ventanas");
+	const noDock = { dock: null };
+	assert.equal(command.unavailableReason(noDock), cmds.find((c) => c.id === "window.recover").unavailableReason(noDock));
+	const calls = [];
+	const host = { dock: { recompose: () => calls.push(["recompose"]) } };
+	assert.equal(command.unavailableReason(host), null);
+	command.run(host);
+	assert.deepEqual(calls, [["recompose"]]);
+});
+
 test("un layout guardado con paneles nulos no rompe el parser", () => {
 	const s = parseStoredDockState(JSON.stringify({ version: 1, active: "profesional", layouts: { profesional: { grid: {}, panels: { canvas: null } } } }));
 	assert.equal(s.active, "profesional");

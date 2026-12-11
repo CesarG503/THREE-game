@@ -2408,7 +2408,22 @@ export class DeathScreenEditor {
 			winLbl.textContent = "Ventanas";
 			winBtn.append(makeIconSpan("layout", 13), winLbl);
 			winBtn.onclick = () => this.openWindowsMenu(winBtn);
-			rightSec.appendChild(winBtn);
+			const recomposeBtn = document.createElement("button");
+			recomposeBtn.type = "button";
+			recomposeBtn.className = "studio-topbar-recompose-btn";
+			recomposeBtn.title = "Recomponer ventanas: vuelve a la disposición limpia del espacio actual";
+			recomposeBtn.setAttribute("aria-label", recomposeBtn.title);
+			recomposeBtn.style.cssText = winBtn.style.cssText;
+			const recomposeLbl = document.createElement("span");
+			recomposeLbl.className = "studio-topbar-btn-label";
+			recomposeLbl.textContent = "Recomponer";
+			recomposeBtn.append(makeIconSpan("rotate-ccw", 13), recomposeLbl);
+			recomposeBtn.onclick = () => {
+				this.studioDock?.recompose();
+				this.recalculateCanvasFit();
+				this.showStatusMessage("Ventanas recompuestas");
+			};
+			rightSec.append(recomposeBtn, winBtn);
 		}
 
 		// Agents (WebMCP) permissions
@@ -14628,6 +14643,11 @@ export class DeathScreenEditor {
 					activeWorkspace: () => this.studioDock?.activeWorkspace ?? "",
 					useWorkspace: (id) => this.studioDock?.setWorkspace(id) ?? false,
 					resetWorkspace: () => this.studioDock?.resetWorkspace(),
+					recompose: () => {
+						this.studioDock?.recompose();
+						this.recalculateCanvasFit();
+						this.showStatusMessage("Ventanas recompuestas");
+					},
 					openWindowsMenu: () => this.openWindowsMenu(),
 				}
 				: null,

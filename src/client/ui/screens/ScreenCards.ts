@@ -33,6 +33,7 @@ export interface DeathTemplateMeta {
 
 export const DEATH_TEMPLATE_CATALOG: readonly DeathTemplateMeta[] = [
 	// Destacadas: las mejores composiciones Viper Motion hasta la 1.0, primero en la galería.
+	{ id: "vibora-segunda-senal", name: "Señal víbora · Segunda señal", accent: "#c8ff4b", description: "Rejilla en ola, dial y trazos al estilo de las demos de Anime.js" },
 	{ id: "acta-caida", name: "Acta de una caída", accent: "#a32328", description: "Papel crema, grabados circulares y titular editorial" },
 	{ id: "senal-perdida", name: "Señal perdida", accent: "#b8ff65", description: "Transmisión cortada, osciloscopio y verde fósforo" },
 	{ id: "classic", name: "Cinemática VIPER", accent: "#00d2ff", description: "Mundo visible y jerarquía amplia" },

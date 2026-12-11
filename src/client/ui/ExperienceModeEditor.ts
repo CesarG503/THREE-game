@@ -35,6 +35,7 @@ import bauhaus from "./studio/presets/bauhaus.json";
 import planoTecnico from "./studio/presets/plano-tecnico.json";
 import actaCaida from "./studio/presets/acta-caida.json";
 import senalPerdida from "./studio/presets/senal-perdida.json";
+import viboraSegundaSenal from "./studio/presets/vibora-segunda-senal.json";
 import { savePlatformMapForRoom } from "../platform/mapRuntime";
 import { listScreenPresets, type PlatformScreenPreset } from "../platform/api";
 import {
@@ -65,6 +66,7 @@ import {
 } from "./screens/MotionQuickEditor";
 
 const MOTION_DEATH_TEMPLATES: Record<string, unknown> = {
+	"vibora-segunda-senal": viboraSegundaSenal,
 	"acta-caida": actaCaida,
 	"senal-perdida": senalPerdida,
 	"ultima-luz": ultimaLuz,

@@ -24,6 +24,8 @@ import reactor from "../studio/presets/screens/reactor.json";
 import herbarioImpulso from "../studio/presets/screens/herbario-impulso.json";
 import atlasOrbita from "../studio/presets/screens/atlas-orbita.json";
 import cortinaNeon from "../studio/presets/screens/cortina-neon.json";
+import viboraConstelacion from "../studio/presets/screens/vibora-constelacion.json";
+import viboraCompuerta from "../studio/presets/screens/vibora-compuerta.json";
 
 export const SCREEN_TEMPLATE_PREFIX = "template:" as const;
 
@@ -37,7 +39,9 @@ export type ScreenTemplateId =
 	| "motion_reactor"
 	| "motion_herbario"
 	| "motion_atlas"
-	| "motion_cortina";
+	| "motion_cortina"
+	| "motion_vibora_carga"
+	| "motion_vibora_compuerta";
 
 export interface ScreenTemplateDefinition {
 	id: ScreenTemplateId;
@@ -52,6 +56,26 @@ export interface ScreenTemplateDefinition {
 
 export const SCREEN_TEMPLATES: readonly ScreenTemplateDefinition[] = [
 	// Destacadas: las mejores composiciones Viper Motion hasta la 1.0, primero en la galería.
+	{
+		id: "motion_vibora_carga",
+		presetId: "template:motion_vibora_carga",
+		name: "Señal víbora · Constelación de salto",
+		shortName: "CARGA / VIPER MOTION",
+		description: "Rejilla de puntos en ola, dial que gira y trazos que se dibujan, con progreso real.",
+		kind: "LOADING",
+		accent: "#c8ff4b",
+		thumbnail: "repeating-radial-gradient(circle at 75% 50%, rgba(200,255,75,.35) 0 2px, transparent 2px 14px), linear-gradient(160deg, #0b0d0c, #070807)",
+	},
+	{
+		id: "motion_vibora_compuerta",
+		presetId: "template:motion_vibora_compuerta",
+		name: "Señal víbora · Compuerta de mapas",
+		shortName: "TRANSICIÓN / VIPER MOTION",
+		description: "Retícula, dial y ruta curva que llevan de un mapa al siguiente.",
+		kind: "TRANSITION",
+		accent: "#c8ff4b",
+		thumbnail: "repeating-radial-gradient(circle at 75% 50%, rgba(200,255,75,.35) 0 2px, transparent 2px 14px), linear-gradient(160deg, #0b0d0c, #070807)",
+	},
 	{
 		id: "motion_telar",
 		presetId: "template:motion_telar",
@@ -179,6 +203,8 @@ const TEMPLATE_ALIASES: Record<string, ScreenTemplateId> = {
 	atlas_de_la_ultima_orbita: "motion_atlas",
 	motion_cortina: "motion_cortina",
 	cortina_de_neon: "motion_cortina",
+	motion_vibora_carga: "motion_vibora_carga",
+	motion_vibora_compuerta: "motion_vibora_compuerta",
 };
 
 function makeTrack(
@@ -345,6 +371,9 @@ const TEMPLATE_BUILDERS: Record<ScreenTemplateId, () => ScreenExperience> = {
 	motion_herbario: () => motionTemplate("TRANSITION", herbarioImpulso as unknown as MotionComposition, 900, ""),
 	motion_atlas: () => motionTemplate("TRANSITION", atlasOrbita as unknown as MotionComposition, 900, ""),
 	motion_cortina: () => motionTemplate("TRANSITION", cortinaNeon as unknown as MotionComposition, 600, ""),
+	motion_vibora_carga: () =>
+		motionTemplate("LOADING", viboraConstelacion as unknown as MotionComposition, 1800, "Preparando experiencia..."),
+	motion_vibora_compuerta: () => motionTemplate("TRANSITION", viboraCompuerta as unknown as MotionComposition, 900, ""),
 };
 
 /** Viper Motion templates: the composition is the presentation; a timed phase keeps the screen lifecycle. */

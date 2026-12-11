@@ -93,8 +93,11 @@ function isWorkspaceKnown(state: StoredDockState, id: string): boolean {
 
 /** Keeps only panels whose window still exists, so a renamed or removed window never breaks a layout. */
 function hasOnlyKnownPanels(layout: SerializedDockview): boolean {
-	return Object.values(layout.panels ?? {}).every((p) => {
-		const comp = (p as { contentComponent?: string }).contentComponent;
+	const panels = layout.panels;
+	if (!panels || typeof panels !== "object") return false;
+	return Object.values(panels).every((p) => {
+		if (!p || typeof p !== "object") return false;
+		const comp = (p as { contentComponent?: unknown }).contentComponent;
 		return typeof comp === "string" && Boolean(getStudioWindow(comp));
 	});
 }
@@ -426,9 +429,9 @@ export class StudioDock {
 	}
 
 	private loadLayout(layout: SerializedDockview): boolean {
-		if (!hasOnlyKnownPanels(layout)) return false;
 		this.applying = true;
 		try {
+			if (!hasOnlyKnownPanels(layout)) return false;
 			this.api.fromJSON(layout);
 			if (!this.api.panels.length) return false;
 			return true;

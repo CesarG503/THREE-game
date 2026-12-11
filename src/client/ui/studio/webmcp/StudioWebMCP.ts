@@ -166,7 +166,7 @@ function plainOptions(v: unknown): Record<string, unknown> | undefined {
 const revisionProp = {
 	expectedRevision: {
 		type: "string",
-		description: "Revisión que leíste con viper_get_context. Si el Studio cambió desde entonces, la operación se rechaza para no pisar cambios.",
+		description: "Obligatoria. Revisión que leíste con viper_get_context (o la que devolvió tu último resultado). Si el Studio cambió desde entonces, la operación se rechaza para no pisar cambios.",
 	},
 };
 
@@ -184,6 +184,21 @@ function applyFragment(bridge: StudioAgentBridge, layerId: string, fragment: unk
 // --- the catalog -----------------------------------------------------------------------------
 
 export function createStudioTools(): StudioToolDef[] {
+	return withRequiredRevision(baseTools());
+}
+
+/** Tools that change the composition declare expectedRevision as required in their schema. */
+function withRequiredRevision(tools: StudioToolDef[]): StudioToolDef[] {
+	for (const t of tools) {
+		if (!t.mutates) continue;
+		const required = new Set((t.inputSchema.required as string[] | undefined) ?? []);
+		required.add("expectedRevision");
+		t.inputSchema = { ...t.inputSchema, required: [...required] };
+	}
+	return tools;
+}
+
+function baseTools(): StudioToolDef[] {
 	return [
 		// contexto
 		{
@@ -589,6 +604,8 @@ export async function runStudioTool(
 	mode: WebMCPMode,
 	rawInput: unknown,
 	signal?: AbortSignal,
+	/** False once access was revoked or the Studio closed: checked again right before running. */
+	isActive: () => boolean = () => true,
 ): Promise<ToolResult> {
 	const input = (rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) ? rawInput : {}) as Record<string, unknown>;
 	const finish = (result: ToolResult): ToolResult => {
@@ -597,19 +614,26 @@ export async function runStudioTool(
 		return out;
 	};
 	if (!toolsForMode([tool], mode).length) return finish({ ok: false, error: "Herramienta no disponible en el modo actual." });
-	if (signal?.aborted) return finish({ ok: false, error: "Cancelado." });
+	if (signal?.aborted || !isActive()) return finish({ ok: false, error: "Cancelado o acceso revocado." });
 	if (tool.mutates) {
+		// Every change must say which state it was planned on, so it never overwrites newer work.
 		const expected = input.expectedRevision;
-		if (expected !== undefined && expected !== bridge.revision()) {
+		if (typeof expected !== "string") {
+			return finish({ ok: false, error: "missing_revision: indica expectedRevision (la revisión de viper_get_context o de tu último resultado).", stale: true });
+		}
+		if (expected !== bridge.revision()) {
 			return finish({ ok: false, error: "stale_revision: el Studio cambió desde tu última lectura. Vuelve a leer con viper_get_context.", stale: true });
 		}
-		const needsApproval = mode === "confirmacion" || Boolean(tool.consequential);
-		if (needsApproval) {
-			const approved = await bridge.confirm({ tool: tool.name, summary: safeSummary(tool, input) }, signal);
-			if (!approved) return finish({ ok: false, error: "La persona no aprobó el cambio.", declined: true });
-			if (expected !== undefined && expected !== bridge.revision()) {
-				return finish({ ok: false, error: "stale_revision: el Studio cambió mientras esperabas la aprobación.", stale: true });
-			}
+	}
+	// Confirmación: anything that is not a pure read asks first (workspace, playback, selection too).
+	const needsApproval = !tool.readOnly && (mode === "confirmacion" || Boolean(tool.consequential));
+	if (needsApproval) {
+		const revisionBefore = bridge.revision();
+		const approved = await bridge.confirm({ tool: tool.name, summary: safeSummary(tool, input) }, signal);
+		if (!approved) return finish({ ok: false, error: "La persona no aprobó el cambio.", declined: true });
+		if (signal?.aborted || !isActive()) return finish({ ok: false, error: "Cancelado o acceso revocado mientras esperaba la aprobación." });
+		if (bridge.revision() !== revisionBefore) {
+			return finish({ ok: false, error: "stale_revision: el Studio cambió mientras esperabas la aprobación.", stale: true });
 		}
 	}
 	try {
@@ -709,7 +733,8 @@ export class StudioWebMCP {
 				execute: async (input, ctx) => {
 					// A revoked registration may still deliver a call already in flight: refuse it.
 					if (controller.signal.aborted) return { ok: false, error: "El acceso del agente fue revocado." };
-					return runStudioTool(tool, this.bridge, this._mode, input, ctx?.signal);
+					const signal = combineSignals(controller.signal, ctx?.signal);
+					return runStudioTool(tool, this.bridge, this._mode, input, signal, () => !controller.signal.aborted && this.controller === controller);
 				},
 			};
 			try {
@@ -736,6 +761,19 @@ export class StudioWebMCP {
 	private emit(): void {
 		for (const fn of this.listeners) fn();
 	}
+}
+
+/** Aborts when either the registration (revoke, Studio closed) or the agent's call is cancelled. */
+function combineSignals(a: AbortSignal, b?: AbortSignal): AbortSignal {
+	if (!b) return a;
+	const any = (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any;
+	if (typeof any === "function") return any([a, b]);
+	const c = new AbortController();
+	const abort = () => c.abort();
+	if (a.aborted || b.aborted) c.abort();
+	a.addEventListener("abort", abort, { once: true });
+	b.addEventListener("abort", abort, { once: true });
+	return c.signal;
 }
 
 function safeStorage(): Storage | null {

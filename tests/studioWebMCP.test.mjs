@@ -33,6 +33,7 @@ function fakeBridge({ approve = true } = {}) {
 	};
 }
 const tool = (name) => createStudioTools().find((t) => t.name === name);
+const R = (b, input) => ({ ...input, expectedRevision: b.revision() });
 
 test("los modos publican lo que prometen", () => {
 	const tools = createStudioTools();
@@ -47,13 +48,18 @@ test("los modos publican lo que prometen", () => {
 
 test("Consulta no puede editar aunque llamen a la herramienta", async () => {
 	const b = fakeBridge();
-	const r = await runStudioTool(tool("viper_add_text"), b, "consulta", { text: "x" });
+	const r = await runStudioTool(tool("viper_add_text"), b, "consulta", R(b, { text: "x" }));
 	assert.equal(r.ok, false);
 	assert.equal(b.calls.length, 0);
 });
 
-test("revisión obsoleta: se rechaza sin tocar nada", async () => {
+test("revisión obsoleta o ausente: se rechaza sin tocar nada", async () => {
 	const b = fakeBridge();
+	const sin = await runStudioTool(tool("viper_update_layer"), b, "edicion", { layerId: "t1", x: 50 });
+	assert.equal(sin.ok, false);
+	assert.match(sin.error, /missing_revision/);
+	assert.ok(tool("viper_update_layer").inputSchema.required.includes("expectedRevision"));
+	assert.ok(!tool("viper_get_context").inputSchema.required);
 	const r = await runStudioTool(tool("viper_update_layer"), b, "edicion", { layerId: "t1", x: 50, expectedRevision: "r0" });
 	assert.equal(r.ok, false);
 	assert.equal(r.stale, true);
@@ -66,19 +72,38 @@ test("revisión obsoleta: se rechaza sin tocar nada", async () => {
 
 test("Confirmación pide aprobación en cada cambio; rechazar no cambia nada", async () => {
 	const b = fakeBridge({ approve: false });
-	const r = await runStudioTool(tool("viper_add_shape"), b, "confirmacion", { shape: "star" });
+	const r = await runStudioTool(tool("viper_add_shape"), b, "confirmacion", R(b, { shape: "star" }));
 	assert.equal(r.ok, false);
 	assert.equal(r.declined, true);
 	assert.deepEqual(b.calls, [["confirm", "viper_add_shape"]]);
 	const read = await runStudioTool(tool("viper_get_context"), b, "confirmacion", {});
 	assert.equal(read.ok, true);
 	assert.equal(b.calls.length, 1, "leer no pide aprobación");
+	await runStudioTool(tool("viper_use_workspace"), b, "confirmacion", { workspace: "motion" });
+	assert.deepEqual(b.calls.at(-1), ["confirm", "viper_use_workspace"], "en Confirmación también se aprueban cambios de espacio y reproducción");
+});
+
+test("aprobar después de revocar no ejecuta nada", async () => {
+	const b = fakeBridge({ approve: true });
+	let active = true;
+	b.confirm = async (req) => { b.calls.push(["confirm", req.tool]); active = false; return true; };
+	const r = await runStudioTool(tool("viper_delete_layer"), b, "edicion", R(b, { layerId: "t1" }), undefined, () => active);
+	assert.equal(r.ok, false);
+	assert.deepEqual(b.calls.map((c) => c[0]), ["confirm"]);
+});
+
+test("si el Studio cambia mientras espera la aprobación, se rechaza", async () => {
+	const b = fakeBridge();
+	b.confirm = async () => { b.bump(); return true; };
+	const r = await runStudioTool(tool("viper_delete_layer"), b, "edicion", R(b, { layerId: "t1" }));
+	assert.equal(r.ok, false);
+	assert.equal(r.stale, true);
 });
 
 test("Edición asistida: borrar siempre pregunta; añadir no", async () => {
 	const b = fakeBridge({ approve: true });
-	await runStudioTool(tool("viper_add_text"), b, "edicion", { text: "Hola" });
-	await runStudioTool(tool("viper_delete_layer"), b, "edicion", { layerId: "t1" });
+	await runStudioTool(tool("viper_add_text"), b, "edicion", R(b, { text: "Hola" }));
+	await runStudioTool(tool("viper_delete_layer"), b, "edicion", R(b, { layerId: "t1" }));
 	assert.deepEqual(b.calls.map((c) => c[0]), ["add", "confirm", "delete"]);
 });
 
@@ -94,7 +119,7 @@ test("las entradas se validan: tipos, rangos, ids y efectos", async () => {
 		["viper_set_layer_code", { layerId: "t1", fragment: "alert(1)" }],
 		["viper_add_text", { text: "x".repeat(301) }],
 	]) {
-		const r = await runStudioTool(tool(name), b, "edicion", input);
+		const r = await runStudioTool(tool(name), b, "edicion", R(b, input));
 		assert.equal(r.ok, false, `${name} ${JSON.stringify(input)}`);
 	}
 	assert.equal(b.calls.length, 0);
@@ -102,7 +127,7 @@ test("las entradas se validan: tipos, rangos, ids y efectos", async () => {
 
 test("aplicar un efecto por letras divide la capa y apunta a los segmentos", async () => {
 	const b = fakeBridge();
-	const r = await runStudioTool(tool("viper_apply_effect"), b, "edicion", { layerId: "t1", effect: "typewriter", at: 100, duration: 800 });
+	const r = await runStudioTool(tool("viper_apply_effect"), b, "edicion", R(b, { layerId: "t1", effect: "typewriter", at: 100, duration: 800 }));
 	assert.equal(r.ok, true);
 	const f = b.calls[0][2];
 	assert.deepEqual(f.capa.split, { by: "chars" });

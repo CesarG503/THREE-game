@@ -11844,6 +11844,7 @@ export class DeathScreenEditor {
 		layoutSel.style.cssText = inputStyle;
 		for (const [val, label] of [
 			["circle", "Círculo"],
+			["ellipse", "Elipse (proporción de pantalla)"],
 			["grid", "Rejilla"],
 			["line", "Línea"],
 		] as const) {
@@ -11886,7 +11887,7 @@ export class DeathScreenEditor {
 		popover.appendChild(orientWrap);
 
 		layoutSel.onchange = () => {
-			const isCircle = layoutSel.value === "circle";
+			const isCircle = layoutSel.value === "circle" || layoutSel.value === "ellipse";
 			spacingField.labelEl.textContent = isCircle ? "Radio (%)" : "Espaciado (%)";
 			spacingInput.setAttribute("aria-label", isCircle ? "Radio (%)" : "Espaciado (%)");
 			spacingInput.value = isCircle ? "25" : "8";
@@ -11958,7 +11959,7 @@ export class DeathScreenEditor {
 				errBox.style.display = "block";
 				return;
 			}
-			const layout = layoutSel.value as "circle" | "grid" | "line";
+			const layout = layoutSel.value as "circle" | "ellipse" | "grid" | "line";
 			const rawCopies = Math.round(Number(copiesInput.value));
 			const availableMax = Math.min(24, 1 + Math.max(0, MOTION_LIMITS.layers - currentMotion.layers.length));
 			if (!Number.isFinite(rawCopies) || rawCopies < 2 || rawCopies > 24) {
@@ -11972,8 +11973,8 @@ export class DeathScreenEditor {
 				return;
 			}
 			const rawDist = Number(spacingInput.value);
-			const distance = Number.isFinite(rawDist) ? Math.max(0, Math.min(50, rawDist)) : (layout === "circle" ? 25 : 8);
-			const orientToCenter = layout === "circle" && orientChk.checked;
+			const distance = Number.isFinite(rawDist) ? Math.max(0, Math.min(50, rawDist)) : (layout === "circle" || layout === "ellipse" ? 25 : 8);
+			const orientToCenter = (layout === "circle" || layout === "ellipse") && orientChk.checked;
 
 			const sanitizedBase = elemId.toLowerCase().replace(/[^a-z0-9_-]/g, "-").replace(/^-+|-+$/g, "") || "capa";
 			const groupId = `rep-${sanitizedBase}`.slice(0, 64);
@@ -11983,12 +11984,15 @@ export class DeathScreenEditor {
 			const cols = Math.max(1, Math.ceil(Math.sqrt(rawCopies)));
 			const placements: Array<{ x: number; y: number; rotation?: number }> = [];
 			for (let i = 0; i < rawCopies; i++) {
-				if (layout === "circle") {
+				if (layout === "circle" || layout === "ellipse") {
+					// x/y are % of a 16:9 screen: a true circle needs a taller radius in % of height.
+					// «Elipse» keeps the old behaviour (same % on both axes) for existing designs.
 					const angle = (2 * Math.PI * i) / rawCopies - Math.PI / 2;
+					const yRadius = layout === "circle" ? distance * (16 / 9) : distance;
 					const x = clampCoord(cx + distance * Math.cos(angle));
-					const y = clampCoord(cy + distance * Math.sin(angle));
+					const y = clampCoord(cy + yRadius * Math.sin(angle));
 					const rotation = orientToCenter
-						? Math.round((Math.atan2(cy - y, cx - x) * 180) / Math.PI)
+						? Math.round((Math.atan2((cy - y) * 9, (cx - x) * 16) * 180) / Math.PI)
 						: undefined;
 					placements.push({ x, y, rotation });
 				} else if (layout === "grid") {
@@ -14747,7 +14751,7 @@ export class DeathScreenEditor {
 	}
 
 	/** Validated, undoable path shared by agents: the same merge as the Code window. */
-	private applyAgentLayerFragment(layerId: string, fragment: unknown): { ok: boolean; errors: string[] } {
+	private applyAgentLayerFragment(layerId: string, fragment: unknown, skipHistory = false): { ok: boolean; errors: string[] } {
 		const motion = this.getV2Motion();
 		if (!motion) return { ok: false, errors: ["Esta pantalla no usa Viper Motion."] };
 		const merged = mergeLayerFragment(motion, layerId, fragment, { context: this.motionContext });
@@ -14760,7 +14764,7 @@ export class DeathScreenEditor {
 			comp.layers = structuredClone(next.layers);
 			comp.timeline = structuredClone(next.timeline);
 			if (comp === motion && nextLayer) this.copyMergedLayerToElement(prevLayer, nextLayer);
-		}, errBox, { rerenderInspector: true });
+		}, errBox, { rerenderInspector: true, skipHistory });
 		if (!applied) return { ok: false, errors: [errBox?.textContent || "El cambio no cumple el contrato."] };
 		this.updateLayersList();
 		this.updateCanvas();
@@ -14818,23 +14822,24 @@ export class DeathScreenEditor {
 				options: Object.keys((spec as { options?: Record<string, unknown> }).options ?? {}),
 			})),
 			addLayer: (kind, opts) => {
+				// Agents only edit Viper Motion screens: every change goes through contract validation.
+				if (!this.getV2Motion()) return { ok: false, error: "Esta pantalla usa el formato clásico. Actívala como Viper Motion para que un agente pueda editarla." };
 				try {
 					const elem = kind === "shape"
 						? this.insertShape((opts.shape ?? "rectangle") as DeathScreenShapeType)
 						: this.addElement(kind as DeathScreenElementType);
 					if (kind !== "shape" && opts.text !== undefined) {
-						if (this.getV2Motion()) {
-							const fragment = buildLayerFragment(this.getV2Motion()!, elem.id) as unknown as Record<string, unknown> | null;
-							const capa = fragment?.capa as Record<string, unknown> | undefined;
-							if (fragment && capa) {
-								capa.content = opts.text;
-								this.applyAgentLayerFragment(elem.id, fragment);
-							}
-						} else {
-							elem.content = opts.text;
-							this.hasUnsavedChanges = true;
-							this.onSync();
-							this.updateAll();
+						const fragment = buildLayerFragment(this.getV2Motion()!, elem.id) as unknown as Record<string, unknown> | null;
+						const capa = fragment?.capa as Record<string, unknown> | undefined;
+						let result: { ok: boolean; errors: string[] } = { ok: false, errors: ["No se pudo preparar la capa."] };
+						if (fragment && capa) {
+							capa.content = opts.text;
+							result = this.applyAgentLayerFragment(elem.id, fragment, true);
+						}
+						if (!result.ok) {
+							// Creation and content are one operation: roll the new layer back.
+							this.undo();
+							return { ok: false, error: result.errors.join(" · ") };
 						}
 					}
 					this.selectElement(elem.id);

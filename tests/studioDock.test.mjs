@@ -86,3 +86,8 @@ test("sin ventanas los comandos explican el motivo; con ventanas actúan sobre e
 	get("window.recover").run(host);
 	assert.deepEqual(calls, [["toggle", "code"], ["use", "motion"], ["recover"]]);
 });
+
+test("un layout guardado con paneles nulos no rompe el parser", () => {
+	const s = parseStoredDockState(JSON.stringify({ version: 1, active: "profesional", layouts: { profesional: { grid: {}, panels: { canvas: null } } } }));
+	assert.equal(s.active, "profesional");
+});

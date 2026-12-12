@@ -54,6 +54,32 @@ test('contrato v2: una composición completa con grupos, etiquetas, efectos y pa
   assert.equal(result.budget.expandedTracks, 4);
 });
 
+test('Spatial Studio: admite parámetros declarativos y pistas animables sobre capas vectoriales', () => {
+  const spatial = {
+    primitive: 'box', dimensions: [0.5, 0.25, 0.3], position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+    instances: { count: 24, radius: 2, distribution: 'helix', staggerMs: 24, seed: 31 }, material: 'titanium', lighting: 'cool',
+  };
+  const composition = v2({
+    layers: [{ id: 'mesh', type: 'vector', viewBox: [0, 0, 100, 100], shapes: [{ id: 'master', kind: 'circle', cx: 50, cy: 50, r: 20, fill: '#00d2ff' }], spatial }],
+    timeline: [{ target: 'mesh', at: 0, duration: 900, properties: { spatialZ: [0, -3], spatialRadius: [2, 4], spatialInstanceRotation: [0, 360] }, stagger: { each: 24, from: 'center', seed: 31 } }],
+  });
+  assert.deepEqual(validateMotionComposition(composition).errors, []);
+  assert.deepEqual(validateMotionJson(composition).errors, []);
+});
+
+test('Spatial Studio: rechaza presupuesto excedido, propiedades inválidas y referencias cruzadas', () => {
+  const spatial = {
+    primitive: 'box', dimensions: [0.5, 0.25, 0.3], position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+    instances: { count: 64, radius: 2, distribution: 'ring', staggerMs: 24, seed: 31 }, material: 'titanium', lighting: 'cool',
+  };
+  const layers = Array.from({ length: 5 }, (_, i) => ({ id: `mesh${i}`, type: 'vector', viewBox: [0, 0, 100, 100], shapes: [{ id: 'master', kind: 'circle', cx: 50, cy: 50, r: 20, fill: '#00d2ff' }], spatial }));
+  rejects(v2({ layers, timeline: [] }), /instancias 3D/);
+  const vectorLayer = { id: 'mesh', type: 'vector', viewBox: [0, 0, 100, 100], shapes: [{ id: 'master', kind: 'circle', cx: 50, cy: 50, r: 20, fill: '#00d2ff' }], spatial };
+  rejects(v2({ layers: [{ ...vectorLayer, spatial: { ...spatial, material: 'url(https://evil.test)' } }], timeline: [] }), /material/);
+  rejects(v2({ layers: [vectorLayer], timeline: [{ target: 'mesh', at: 0, duration: 500, properties: { spatialX: [0, Infinity] } }] }), /spatialX/);
+  rejects(v2({ layers: [vectorLayer], timeline: [{ target: 'missing', at: 0, duration: 500, properties: { spatialX: [0, 2] } }] }), /target|capa|layers/i);
+});
+
 test('CSS: escapes, comentarios, image-set, variables indirectas y !important de visibilidad se rechazan', () => {
   const corpus = [
     String.raw`[data-element-id="x"] { background-image: u\72l("https://a.example/p") }`,

@@ -25,7 +25,7 @@ export const MOTION_LIMITS = {
 	depth: 10, listLength: 256, stringLength: 2000, contentLength: 500,
 	propertiesPerTrack: 8, keyframes: 12, targetsPerTrack: 200, animatedTargets: 1500,
 	segmentsPerLayer: 160, segments: 400, variableLength: 32,
-	shapesPerLayer: 48, shapes: 96, generatedShapeInstances: 256, radialInstancesPerLayer: 64, pathCommands: 300, pathChars: 2000, polygonPoints: 64,
+	shapesPerLayer: 48, shapes: 96, generatedShapeInstances: 256, radialInstancesPerLayer: 64, spatialInstancesPerLayer: 64, spatialInstances: 256, pathCommands: 300, pathChars: 2000, polygonPoints: 64,
 	morphTracks: 8, motionPathTracks: 8, gradientsPerLayer: 8, gradientStops: 8, patternsPerLayer: 4,
 	ambientTracks: 24, loops: 5, params: 16, labels: 16, effects: 24, blurLayers: 6, blurPx: 16,
 	cssDeclarations: 128, cssKeyframes: 16, cssIterations: 5,
@@ -118,6 +118,17 @@ export const MOTION_PROPERTIES: Record<string, PropSpec> = {
 	radialInstanceRotation: { kind: "number", min: -720, max: 720, on: ["layer"], label: "rotación individual de cada instancia (±720°)" },
 	radialInstanceScale: { kind: "number", min: 0, max: 5, on: ["layer"], label: "escala individual de cada instancia (0–5)" },
 	radialInstanceOffset: { kind: "number", min: -500, max: 500, on: ["layer"], label: "desplazamiento radial individual (±500)" },
+	spatialX: { kind: "number", min: -20, max: 20, on: ["layer"], label: "posición espacial X (±20)" },
+	spatialY: { kind: "number", min: -20, max: 20, on: ["layer"], label: "posición espacial Y (±20)" },
+	spatialZ: { kind: "number", min: -20, max: 20, on: ["layer"], label: "profundidad espacial Z (±20)" },
+	spatialRotationX: { kind: "number", min: -720, max: 720, on: ["layer"], label: "rotación espacial X (±720°)" },
+	spatialRotationY: { kind: "number", min: -720, max: 720, on: ["layer"], label: "rotación espacial Y (±720°)" },
+	spatialRotationZ: { kind: "number", min: -720, max: 720, on: ["layer"], label: "rotación espacial Z (±720°)" },
+	spatialScale: { kind: "number", min: 0.01, max: 8, on: ["layer"], label: "escala espacial (0.01–8)" },
+	spatialRadius: { kind: "number", min: 0, max: 20, on: ["layer"], label: "radio de distribución espacial (0–20)" },
+	spatialInstanceRotation: { kind: "number", min: -720, max: 720, on: ["layer"], label: "rotación de instancias (±720°)" },
+	spatialInstanceScale: { kind: "number", min: 0, max: 5, on: ["layer"], label: "escala de instancias (0–5)" },
+	spatialInstanceOffset: { kind: "number", min: -20, max: 20, on: ["layer"], label: "desfase de instancias (±20)" },
 	draw: { kind: "draw", on: ["shape"], label: "\"inicio fin\" entre 0 y 1, p. ej. \"0 1\"" },
 	morph: { kind: "morph", on: ["shape"], label: "{ \"to\": \"idDeFigura\" }" },
 	motionPath: { kind: "motionPath", on: ["shape"], label: "{ \"shape\": \"idDeTrazado\" }" },
@@ -147,6 +158,18 @@ export interface MotionLayer {
 	viewBox?: [number, number, number, number]; shapes?: MotionShape[]; gradients?: any[]; patterns?: any[];
 	/** Non-destructive, bounded radial instances derived from this vector's master shapes. */
 	geometry?: { kind: "radial"; count: number; radius: number; startAngle?: number; angleSpan?: number; orientation?: "fixed" | "radial" | "tangent"; scaleStart?: number; scaleEnd?: number; rotationStart?: number; rotationEnd?: number; phase?: number };
+	/** Finite, declarative 3D preview data; no Three objects, callbacks, URLs, or user shaders. */
+	spatial?: SpatialMotionLayer;
+}
+export interface SpatialMotionLayer {
+	primitive: "box" | "sphere" | "torus" | "cylinder";
+	dimensions: [number, number, number];
+	position: [number, number, number];
+	rotation: [number, number, number];
+	scale: [number, number, number];
+	instances: { count: number; radius: number; distribution: "ring" | "helix" | "line"; staggerMs: number; seed: number };
+	material: "titanium" | "ceramic" | "cyan" | "amber";
+	lighting: "studio" | "cool" | "warm";
 }
 export interface MotionBackgroundScene {
 	layout: "orbital" | "tunnel" | "scatter"; count: number; colors: string[];
@@ -725,7 +748,7 @@ function staggerErrors(stagger: unknown, at: string): string[] {
 
 const V2_ROOT_KEYS = [...V1_ROOT_KEYS, "description", "author", "speed", "intensity", "params", "labels"];
 const V1_LAYER_KEYS = ["id", "type", "content", "assetId", "alt", "fit", "x", "y", "width", "height", "style", "action"];
-const V2_LAYER_KEYS = [...V1_LAYER_KEYS, "group", "editable", "split", "viewBox", "shapes", "gradients", "patterns", "geometry"];
+const V2_LAYER_KEYS = [...V1_LAYER_KEYS, "group", "editable", "split", "viewBox", "shapes", "gradients", "patterns", "geometry", "spatial"];
 const V1_TRACK_KEYS = ["target", "at", "duration", "properties", "ease", "phase", "alternate"];
 const V2_TRACK_KEYS = [...V1_TRACK_KEYS, "name", "targets", "group", "segments", "shapes", "loop", "stagger", "effect", "options", "editable"];
 const V1_BG_TRACK_KEYS = ["property", "at", "duration", "from", "to", "ease"];
@@ -967,7 +990,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 	// Layers.
 	const infos = new Map<string, LayerInfo>();
 	const groups = new Map<string, string[]>();
-	let totalShapes = 0, totalGeneratedShapeInstances = 0, totalSegments = 0, staticBlur = 0;
+	let totalShapes = 0, totalGeneratedShapeInstances = 0, totalSpatialInstances = 0, totalSegments = 0, staticBlur = 0;
 	if (!Array.isArray(raw.layers) || raw.layers.length > MOTION_LIMITS.layers) errors.push(`layers: usa una lista de hasta ${MOTION_LIMITS.layers} capas.`);
 	(Array.isArray(raw.layers) ? raw.layers : []).forEach((layer: any, index: number) => {
 		const okId = isObj(layer) && SAFE_ID.test(layer.id);
@@ -1008,6 +1031,32 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			}
 		}
 		const info: LayerInfo = { layer: layer as MotionLayer, shapes: new Map(), segments: 0 };
+		if (layer.spatial !== undefined) {
+			const sp = layer.spatial;
+			if (layer.type !== "vector") errors.push(`${at}.spatial: solo se permite en una capa vectorial seleccionable desde Geometry Lab.`);
+			if (!isObj(sp)) errors.push(`${at}.spatial: usa una configuración espacial declarativa y acotada.`);
+			else {
+				unknownKeys(sp, ["primitive", "dimensions", "position", "rotation", "scale", "instances", "material", "lighting"], `${at}.spatial`, errors);
+				if (!["box", "sphere", "torus", "cylinder"].includes(sp.primitive)) errors.push(`${at}.spatial.primitive: usa box, sphere, torus o cylinder.`);
+				for (const key of ["dimensions", "position", "rotation", "scale"] as const) {
+					const vector = sp[key];
+					const range: [number, number] = key === "dimensions" ? [0.05, 5] : key === "position" ? [-20, 20] : key === "rotation" ? [-720, 720] : [0.01, 8];
+					if (!Array.isArray(vector) || vector.length !== 3 || vector.some((n: unknown) => !isNum(n, range[0], range[1]))) errors.push(`${at}.spatial.${key}: usa 3 números finitos entre ${range[0]} y ${range[1]}.`);
+				}
+				if (!isObj(sp.instances)) errors.push(`${at}.spatial.instances: define count, radius, distribution, staggerMs y seed.`);
+				else {
+					unknownKeys(sp.instances, ["count", "radius", "distribution", "staggerMs", "seed"], `${at}.spatial.instances`, errors);
+					if (!isInt(sp.instances.count, 1, MOTION_LIMITS.spatialInstancesPerLayer)) errors.push(`${at}.spatial.instances.count: usa 1–${MOTION_LIMITS.spatialInstancesPerLayer}.`);
+					else totalSpatialInstances += sp.instances.count;
+					if (!isNum(sp.instances.radius, 0, 20)) errors.push(`${at}.spatial.instances.radius: usa 0–20 unidades.`);
+					if (!["ring", "helix", "line"].includes(sp.instances.distribution)) errors.push(`${at}.spatial.instances.distribution: usa ring, helix o line.`);
+					if (!isInt(sp.instances.staggerMs, 0, 200)) errors.push(`${at}.spatial.instances.staggerMs: usa 0–200 ms.`);
+					if (!isInt(sp.instances.seed, 0, 2 ** 31 - 1)) errors.push(`${at}.spatial.instances.seed: usa una semilla entera reproducible.`);
+				}
+				if (!["titanium", "ceramic", "cyan", "amber"].includes(sp.material)) errors.push(`${at}.spatial.material: elige un material autorizado de la lista.`);
+				if (!["studio", "cool", "warm"].includes(sp.lighting)) errors.push(`${at}.spatial.lighting: elige una iluminación autorizada de la lista.`);
+			}
+		}
 		if (layer.group !== undefined) {
 			if (typeof layer.group !== "string" || !SAFE_ID.test(layer.group)) errors.push(`${at}.group: usa un nombre en minúsculas.`);
 			else if (okId) groups.set(layer.group, [...(groups.get(layer.group) ?? []), layer.id]);
@@ -1101,12 +1150,13 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 				totalGeneratedShapeInstances += info.shapes.size * layer.geometry.count;
 				if (info.shapes.size === 0) errors.push(`${at}.geometry: añade al menos una figura base antes de generar instancias.`);
 			}
-		} else if (layer.shapes !== undefined || layer.viewBox !== undefined || layer.gradients !== undefined || layer.patterns !== undefined || layer.geometry !== undefined) errors.push(`${at}: shapes, viewBox, gradients, patterns y geometry solo en capas de tipo vector.`);
+		} else if (layer.shapes !== undefined || layer.viewBox !== undefined || layer.gradients !== undefined || layer.patterns !== undefined || layer.geometry !== undefined || layer.spatial !== undefined) errors.push(`${at}: shapes, viewBox, gradients, patterns, geometry y spatial solo en capas de tipo vector.`);
 		if (okId && !infos.has(layer.id)) infos.set(layer.id, info);
 	});
 	for (const g of groups.keys()) if (infos.has(g)) errors.push(`layers: el grupo "${g}" tiene el mismo nombre que una capa; usa nombres distintos.`);
 	if (totalShapes > MOTION_LIMITS.shapes) errors.push(`layers: ${totalShapes} figuras en total; el máximo es ${MOTION_LIMITS.shapes}.`);
 	if (totalGeneratedShapeInstances > MOTION_LIMITS.generatedShapeInstances) errors.push(`layers.geometry: ${totalGeneratedShapeInstances} instancias vectoriales generadas; el máximo es ${MOTION_LIMITS.generatedShapeInstances}. Reduce la cantidad o simplifica las figuras base.`);
+	if (totalSpatialInstances > MOTION_LIMITS.spatialInstances) errors.push(`layers.spatial: ${totalSpatialInstances} instancias 3D; el máximo es ${MOTION_LIMITS.spatialInstances}. Reduce la cantidad antes de reservar recursos WebGL.`);
 	if (totalSegments > MOTION_LIMITS.segments) errors.push(`layers: unos ${totalSegments} segmentos de texto en total; el máximo es ${MOTION_LIMITS.segments}. Divide por palabras o acorta los textos.`);
 
 	// CSS (also needed to detect CSS and tracks animating the same property).
@@ -1268,6 +1318,10 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			if (key.startsWith("radial")) {
 				const nonRadial = layerIds.find((id) => infos.get(id)!.layer.geometry?.kind !== "radial");
 				if (nonRadial) errors.push(`${pat}: requiere una capa vectorial con Geometry Lab radial (capa ${nonRadial}).`);
+			}
+			if (key.startsWith("spatial")) {
+				const nonSpatial = layerIds.find((id) => !infos.get(id)!.layer.spatial);
+				if (nonSpatial) errors.push(`${pat}: requiere una capa vectorial con Spatial Studio habilitado (capa ${nonSpatial}).`);
 			}
 			if (spec.kind === "morph") {
 				morphs += count;

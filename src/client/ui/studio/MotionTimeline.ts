@@ -1113,12 +1113,19 @@ export interface MotionPreviewOptions {
 	/** Split text segments index for tracks targeting chars, words or lines. */
 	segments?: MotionSegmentIndex;
 	/** Adds renderer-owned animation targets to this composition's existing timeline. */
-	extendTimeline?: (timeline: Timeline) => MotionTimelineExtension | void;
+	extendTimeline?: (timeline: Timeline, composition: MotionComposition, phases: MotionPreviewController["phases"]) => MotionTimelineExtension | void;
 	/** Called once the exit reached its end (the preview stays on the last frame). */
 	onComplete?: () => void;
 }
 
-export interface MotionTimelineExtension { onUpdate?: () => void; dispose?: () => void; }
+export interface MotionTimelineExtension {
+	onUpdate?: () => void;
+	dispose?: () => void;
+	/** Optional bounded config update for an already-mounted creative preview. */
+	updateConfig?: (config: MotionLayer["spatial"]) => void;
+	/** Editor camera only; never serialized into the creative composition. */
+	updateCamera?: (azimuth: number, elevation: number) => void;
+}
 
 /**
  * One Anime.js timeline for the three phases, so the editor can play, pause, restart and scrub a composition.
@@ -1219,7 +1226,7 @@ export function createMotionPreviewTimeline(
 	add(enterItems, 0);
 	add(ambientItems, enterEnd, ambientMs);
 	add(exitItems, exitStart);
-	timelineExtension = options.extendTimeline?.(timeline) || undefined;
+	timelineExtension = options.extendTimeline?.(timeline, composition, phaseRanges) || undefined;
 	// Keeps the timeline as long as the three phases even when a phase has no tracks.
 	timeline.add({ duration: 1 }, duration - 1);
 

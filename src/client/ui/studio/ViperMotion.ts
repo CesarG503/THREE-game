@@ -71,6 +71,7 @@ export type {
 	MotionComposition,
 	MotionTrack,
 	MotionLayer,
+	SpatialMotionLayer,
 	MotionShape,
 	MotionEase,
 	MotionStagger,

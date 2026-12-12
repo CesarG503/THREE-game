@@ -6,12 +6,14 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewp
 import { DeathScreenEditor } from '/src/client/ui/DeathScreenEditor.ts';
 import { createDefaultExperienceModes } from '/src/client/types/experienceMode.types.ts';
 import { playMotionTracks } from '/src/client/ui/studio/MotionTimeline.ts';
+import { validateMotionJson } from '/src/client/ui/studio/ViperMotion.ts';
 const mode = createDefaultExperienceModes().modes[0];
 mode.deathScreen.elements = [{ id:'reactor-ring', name:'Reactor Ring', type:'vector', x:50, y:50, width:70, height:70, style:{} }];
 const stored=localStorage.getItem('geometry-lab-mode');
 mode.deathScreen.motion = stored ? JSON.parse(stored).motion : { schemaVersion:2, name:'Geometry Lab QA', compatibleTypes:['death'], durationMs:4000, layers:[{ id:'reactor-ring', type:'vector', x:50, y:50, width:70, height:70, viewBox:[0,0,100,100], shapes:[{ id:'tooth', kind:'rect', x:45, y:3, width:10, height:14, fill:'#38e8ff' }] }], timeline:[] };
 window.editor = new DeathScreenEditor({ mode, onSync:()=>{}, onPersist:async()=>{localStorage.setItem('geometry-lab-mode',JSON.stringify({motion:mode.deathScreen.motion})); return {version:2};} });
 window.playMotionTracks = playMotionTracks;
+window.validateMotionJson = validateMotionJson;
 window.editor.render(document.querySelector('#studio'));
 window.editor.selectElement('reactor-ring');
 window.ready = true;
@@ -20,7 +22,8 @@ window.ready = true;
 test('Geometry Lab en Studio: distribución enlazada persiste, refleja cambios del maestro y admite undo', async ({ page }) => {
   const errors: string[] = [];
   // The editor shell keeps polling the absent game WebSocket in this isolated Studio fixture.
-  page.on('pageerror', e => { if (!e.message.includes("reading 'send'")) errors.push(e.message); });
+  page.on('console', msg => { if (msg.type() === 'error' && !/WebSocket connection|\[vite\] failed to connect to websocket|Failed to send error to Vite server/.test(msg.text())) errors.push(msg.text()); });
+  page.on('pageerror', e => errors.push(e.message));
   await page.route('**/geometry-lab-e2e', route => route.fulfill({ contentType:'text/html', body:html }));
   await page.goto('/geometry-lab-e2e');
   await page.waitForFunction(() => (window as any).ready);
@@ -58,13 +61,34 @@ test('Geometry Lab en Studio: distribución enlazada persiste, refleja cambios d
       { composition:ed.getV2Motion() });
   });
   await expect.poll(() => page.locator('#studio svg[data-vm-vector] use[data-vm-instance]').first().getAttribute('transform')).not.toBe(transformBeforeTimeline);
+
+  await page.evaluate(() => { const ed=(window as any).editor; ed.isAdvancedMode=true; ed.selectElement('reactor-ring'); });
+  await page.getByRole('button', { name:'Crear geometría 3D' }).click();
+  await page.getByLabel('Primitiva').selectOption('sphere');
+  await page.getByRole('spinbutton', { name:'Cantidad' }).fill('18');
+  await page.getByRole('spinbutton', { name:'Cantidad' }).press('Tab');
+  await expect.poll(() => page.evaluate(() => (window as any).editor.getV2Motion().layers[0].spatial?.instances.count)).toBe(18);
+  await expect.poll(() => page.evaluate(() => (window as any).editor.getV2Motion().layers[0].spatial?.primitive)).toBe('sphere');
   await mkdir('work/viper-motion-1.1',{recursive:true});
   await page.screenshot({ path: 'work/viper-motion-1.1/geometry-lab-studio.png', fullPage: true });
+  await page.getByRole('button', { name:'Previsualizar 3D' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'work/viper-motion-1.1/spatial-studio-editor.png', fullPage: true });
+  await page.getByRole('button', { name:'Previsualizar 3D' }).click();
+  const spatialDialog=page.getByRole('dialog', { name:'Vista previa espacial de Viper Motion' });
+  await expect(spatialDialog).toBeVisible();
+  await expect(spatialDialog.locator('canvas')).toHaveCount(1);
+  await page.screenshot({ path: 'work/viper-motion-1.1/spatial-studio-preview.png', fullPage: true });
+  await spatialDialog.getByRole('button', { name:'Reiniciar' }).click();
+  await spatialDialog.getByRole('button', { name:'Cerrar' }).click();
+  await expect(spatialDialog).toHaveCount(0);
   await page.evaluate(() => (window as any).editor.saveToMap());
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('geometry-lab-mode')||'{}').motion?.layers?.[0]?.geometry?.count)).toBe(12);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('geometry-lab-mode')||'{}').motion?.layers?.[0]?.spatial?.instances?.count)).toBe(18);
   await page.reload();
   await page.waitForFunction(() => (window as any).ready);
-  await expect.poll(() => page.evaluate(() => (window as any).editor.getV2Motion().layers[0].geometry?.count)).toBe(12);
+  await expect.poll(() => page.evaluate(() => (window as any).editor.getV2Motion().layers[0].spatial?.instances?.count)).toBe(18);
+
+  await mkdir('work/viper-motion-1.1',{recursive:true});
+  await page.screenshot({ path: 'work/viper-motion-1.1/geometry-lab-studio.png', fullPage: true });
   await page.evaluate(() => (window as any).editor.openRepeatLayerPopover(document.querySelector('#studio')!, 'reactor-ring'));
   await page.getByLabel('Disposición').selectOption('radial-generator');
   await page.getByLabel('Copias').fill('10');
@@ -77,13 +101,6 @@ test('Geometry Lab en Studio: distribución enlazada persiste, refleja cambios d
     motion.timeline=[{target:'reactor-ring',at:0,duration:900,properties:{radialInstanceRotation:[0,120]},stagger:{each:24,from:'center',pattern:'wave',wave:{amplitude:180,frequency:1}}}];
     ed.selectMotionTrack(0);
   });
-  await page.getByRole('button', { name:'Abrir vista espacial 3D de esta composición' }).click();
-  const spatialDialog=page.getByRole('dialog', { name:'Vista espacial de Viper Motion' });
-  await expect(spatialDialog).toBeVisible();
-  await expect(spatialDialog.locator('canvas')).toHaveCount(1);
-  await spatialDialog.getByRole('button', { name:'Reiniciar' }).click();
-  await spatialDialog.getByRole('button', { name:'Cerrar' }).click();
-  await expect(spatialDialog).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -173,14 +190,15 @@ test('Coreografía radial: una sola pista crea una onda de rotación escalonada 
 });
 
 test('Spatial Motion: prototipo Three.js se enlaza al timeline común y libera sus recursos', async ({ page }) => {
-  const composition = JSON.parse(await readFile(new URL('../../examples/viper-motion/kinetic-reactor.json', import.meta.url), 'utf8'));
+  const composition = JSON.parse(await readFile(new URL('../../examples/viper-motion/spatial-studio-study.json', import.meta.url), 'utf8'));
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#050a10}#spatial{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:640px;height:360px;border:1px solid #1a4858}</style></head><body><div id="stage"></div><div id="spatial"></div>
   <script type="module">
     import{createMotionRenderer}from'/src/client/ui/studio/MotionCompositionRenderer.ts';
     import{attachSpatialMotionPrototype}from'/src/client/ui/studio/SpatialMotionPrototype.ts';
     window.counters={renders:0,disposed:false,instanceCount:0};
-    window.make=(composition)=>createMotionRenderer(composition,{context:'death',mode:'preview',scopeId:'spatial-prototype',previewTimelineExtension:timeline=>attachSpatialMotionPrototype(document.querySelector('#spatial'),timeline,{createRenderer:()=>({setSize(){},render(scene){window.counters.renders++;scene.traverse(object=>{if(object.isInstancedMesh)window.counters.instanceCount=object.count})},dispose(){window.counters.disposed=true}})})});
-    window.makeReal=(composition)=>createMotionRenderer(composition,{context:'death',mode:'preview',scopeId:'spatial-webgl',previewTimelineExtension:timeline=>attachSpatialMotionPrototype(document.querySelector('#spatial'),timeline)});
+    const extend=(timeline,composition,phases,createRenderer)=>{const layer=composition.layers.find(item=>item.spatial);return attachSpatialMotionPrototype(document.querySelector('#spatial'),timeline,{createRenderer,config:layer?.spatial,layerId:layer?.id,composition,tracks:composition.timeline.filter(track=>track.target===layer?.id),phases})};
+    window.make=(composition)=>createMotionRenderer(composition,{context:'death',mode:'preview',scopeId:'spatial-prototype',previewTimelineExtension:(timeline,live,phases)=>extend(timeline,live,phases,()=>({setSize(){},render(scene){window.counters.renders++;scene.traverse(object=>{if(object.isInstancedMesh)window.counters.instanceCount=object.count})},dispose(){window.counters.disposed=true}}))});
+    window.makeReal=(composition)=>createMotionRenderer(composition,{context:'death',mode:'preview',scopeId:'spatial-webgl',previewTimelineExtension:(timeline,live,phases)=>extend(timeline,live,phases)});
   </script></body></html>`;
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -207,9 +225,48 @@ test('Spatial Motion: prototipo Three.js se enlaza al timeline común y libera s
     return output;
   },composition);
   expect(real).toMatchObject({canvas:true,width:640,height:360});
-  await page.screenshot({path:'work/viper-motion-1.1/spatial-motion-prototype.png',fullPage:true});
+  await mkdir('work/viper-motion-1.1',{recursive:true});
+  for (const [name,time] of [['0ms',0],['2000ms',2000],['8000ms',8000]] as const) {
+    await page.evaluate(value=>{(window as any).liveSpatial.preview.seek(value)},time);
+    await page.screenshot({path:`work/viper-motion-1.1/spatial-studio-${name}.png`,fullPage:true});
+  }
   const realDisposed=await page.evaluate(() => { (window as any).liveSpatial.dispose(); return document.querySelector('#spatial')!.childElementCount === 0; });
   expect(realDisposed).toBe(true);
+});
+
+test('Spatial Motion: parámetros en vivo conservan los targets del timeline y la cámara del juego aislada', async ({ page }) => {
+  const composition = JSON.parse(await readFile(new URL('../../examples/viper-motion/kinetic-reactor.json', import.meta.url), 'utf8'));
+  const html = `<!doctype html><html><body><div id="spatial" style="width:640px;height:360px"></div><script type="module">
+    import {createMotionRenderer} from '/src/client/ui/studio/MotionCompositionRenderer.ts';
+    import {attachSpatialMotionPrototype,DEFAULT_SPATIAL_MOTION_LAYER} from '/src/client/ui/studio/SpatialMotionPrototype.ts';
+    window.result={};
+    window.make=(source)=>{
+      const comp=structuredClone(source), layer=comp.layers.find(item=>item.id==='reactor-outer');
+      layer.spatial=structuredClone(DEFAULT_SPATIAL_MOTION_LAYER);
+      comp.timeline.push({target:layer.id,at:0,duration:1000,phase:'ambient',properties:{spatialRotationY:[0,180],spatialRadius:[2.45,3.4],spatialInstanceOffset:[0,0.4]},stagger:{each:20,from:'center',seed:11}});
+      return createMotionRenderer(comp,{context:'death',mode:'preview',previewTimelineExtension:(timeline,live,phases)=>{
+        const ext=attachSpatialMotionPrototype(document.querySelector('#spatial'),timeline,{config:live.layers.find(item=>item.id==='reactor-outer').spatial,layerId:'reactor-outer',composition:live,tracks:live.timeline.filter(track=>track.target==='reactor-outer'),phases,
+          createRenderer:()=>({setSize(){},render(scene,camera){const mesh=scene.children.flatMap(x=>x.children||[]).find(x=>x.isInstancedMesh);window.result.count=mesh?.count;window.result.geometry=mesh?.geometry.type;window.result.camera=camera.position.toArray()},dispose(){window.result.disposed=true}})});
+        window.result.updateConfig=ext.updateConfig;window.result.updateCamera=ext.updateCamera;return ext;
+      }});
+    };
+  </script></body></html>`;
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/spatial-update-e2e', route => route.fulfill({ contentType:'text/html', body:html }));
+  await page.goto('/spatial-update-e2e');
+  await page.waitForFunction(() => Boolean((window as any).make));
+  const result = await page.evaluate(comp => {
+    const renderer=(window as any).make(comp);renderer.start();renderer.preview.pause();renderer.preview.seek(300);
+    (window as any).result.updateConfig({primitive:'sphere',dimensions:[0.8,0.8,0.8],position:[1,2,3],rotation:[0,0,0],scale:[1,1,1],instances:{count:64,radius:3,distribution:'helix',staggerMs:42,seed:19},material:'amber',lighting:'warm'});
+    (window as any).result.updateCamera(90,22);renderer.preview.seek(700);renderer.dispose();
+    return {...(window as any).result};
+  }, composition);
+  expect(result.count).toBe(64);
+  expect(result.geometry).toBe('SphereGeometry');
+  expect(result.camera[0]).toBeGreaterThan(0);
+  expect(result.disposed).toBe(true);
+  expect(errors).toEqual([]);
 });
 
 test('Referencias Viper Motion: captura histórica visual y temporal reproducible', async ({ page }) => {

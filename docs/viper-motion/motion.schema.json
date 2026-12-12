@@ -3161,6 +3161,501 @@
                 },
                 "description": "desplazamiento radial individual (±500). Se anima en: layer."
               },
+              "spatialX": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -20,
+                      "maximum": 20
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "posición espacial X (±20). Se anima en: layer."
+              },
+              "spatialY": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -20,
+                      "maximum": 20
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "posición espacial Y (±20). Se anima en: layer."
+              },
+              "spatialZ": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -20,
+                      "maximum": 20
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "profundidad espacial Z (±20). Se anima en: layer."
+              },
+              "spatialRotationX": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -720,
+                      "maximum": 720
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "rotación espacial X (±720°). Se anima en: layer."
+              },
+              "spatialRotationY": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -720,
+                      "maximum": 720
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "rotación espacial Y (±720°). Se anima en: layer."
+              },
+              "spatialRotationZ": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -720,
+                      "maximum": 720
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "rotación espacial Z (±720°). Se anima en: layer."
+              },
+              "spatialScale": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0.01,
+                      "maximum": 8
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "escala espacial (0.01–8). Se anima en: layer."
+              },
+              "spatialRadius": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 20
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "radio de distribución espacial (0–20). Se anima en: layer."
+              },
+              "spatialInstanceRotation": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -720,
+                      "maximum": 720
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "rotación de instancias (±720°). Se anima en: layer."
+              },
+              "spatialInstanceScale": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 5
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "escala de instancias (0–5). Se anima en: layer."
+              },
+              "spatialInstanceOffset": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -20,
+                      "maximum": 20
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "desfase de instancias (±20). Se anima en: layer."
+              },
               "draw": {
                 "type": "array",
                 "minItems": 2,

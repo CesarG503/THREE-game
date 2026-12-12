@@ -41,7 +41,7 @@ export interface MotionRendererOptions {
 	 */
 	mode?: "live" | "preview" | "poster";
 	/** Optional trusted renderer hook; joins the same Anime.js timeline used by 2D/SVG preview. */
-	previewTimelineExtension?: (timeline: Timeline) => MotionTimelineExtension | void;
+	previewTimelineExtension?: (timeline: Timeline, composition: MotionComposition, phases: MotionPreviewController["phases"]) => MotionTimelineExtension | void;
 }
 
 export interface MotionRenderer {

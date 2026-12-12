@@ -40,6 +40,7 @@ export interface StudioCommandHost {
 	openLayerCode(): void;
 	openEffects(): void;
 	openRepeat(): void;
+	openSpatial(): void;
 	play(): void;
 	pause(): void;
 	preview(): void;
@@ -288,6 +289,16 @@ function createBaseCommands(): StudioCommand[] {
 		},
 
 		// --- Animación ---
+		{
+			id: "motion.spatial.open",
+			title: "Crear o editar geometría 3D…",
+			description: "Abre Spatial Studio para una capa vectorial seleccionada, con vista previa aislada y parámetros validados.",
+			category: "Animación",
+			keywords: ["spatial", "3d", "geometría", "instancias", "material", "iluminación", "spatial studio"],
+			undoable: true,
+			unavailableReason: (host) => requireLayer(host) ?? (host.hasV2Motion() ? null : "Activa Viper Motion para crear geometría espacial"),
+			run: (host) => host.openSpatial(),
+		},
 		{
 			id: "effect.open",
 			title: "Explorar efectos…",

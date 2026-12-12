@@ -67,6 +67,7 @@ import {
 	type MotionLayer,
 	type MotionShape,
 	type MotionTrack,
+	type SpatialMotionLayer,
 	type MotionTrackPhase,
 	type MotionEase,
 	type MotionStagger,
@@ -261,6 +262,7 @@ export class DeathScreenEditor {
 	public autoKeyEnabled = false;
 	public timelineViewMode: "dopesheet" | "graph" = "dopesheet";
 	public graphEditor: StudioGraphEditor | null = null;
+	private v2GraphHistoryRecorded = false;
 	public activeCurve: BezierCurveTuple = [0.34, 1.56, 0.64, 1];
 	public expandedTracks: Set<string> = new Set();
 	public selectedKeyframeInfo: { elemId: string; keyframeIdx: number } | null = null;
@@ -284,6 +286,7 @@ export class DeathScreenEditor {
 	private canvasPreviewKey = "";
 	private spatialPreviewDialog: HTMLDialogElement | null = null;
 	private spatialPreviewRenderer: MotionRenderer | null = null;
+	private spatialPreviewUpdateConfig: ((config: SpatialMotionLayer) => void) | null = null;
 	private addAnimationMenuEl: HTMLElement | null = null;
 	private addAnimationMenuOutsideHandler: ((event: MouseEvent) => void) | null = null;
 	private addAnimationMenuKeyHandler: ((event: KeyboardEvent) => void) | null = null;
@@ -381,7 +384,7 @@ export class DeathScreenEditor {
 				const prevById = new Map<string, MotionLayer>(composition.layers.map((layer) => [layer.id, layer]));
 				const preservedKeys: ReadonlyArray<keyof MotionLayer> = [
 					"editable", "group", "split", "assetId", "alt", "fit",
-					"viewBox", "shapes", "gradients", "patterns", "geometry",
+					"viewBox", "shapes", "gradients", "patterns", "geometry", "spatial",
 				];
 				const validV2Actions = new Set(["respawn", "spectate", "restart", "lobby"]);
 				const allElements = this.screen.elements || [];
@@ -493,6 +496,21 @@ export class DeathScreenEditor {
 			curve: this.activeCurve,
 			onChange: (newCurve) => {
 				this.activeCurve = newCurve;
+				const v2 = this.getV2Motion();
+				const selectedTrack = this.selectedMotionTrackIndex;
+				if (v2 && selectedTrack !== null && v2.timeline[selectedTrack]) {
+					const candidate = structuredClone(v2);
+					candidate.timeline[selectedTrack]!.ease = { name: "cubicBezier", points: [...newCurve] };
+					const checked = validateMotionJson(candidate, { context: this.motionContext });
+					if (!checked.composition) return;
+					if (!this.v2GraphHistoryRecorded) { this.recordHistory(); this.v2GraphHistoryRecorded = true; }
+					v2.timeline[selectedTrack]!.ease = { name: "cubicBezier", points: [...newCurve] };
+					this.hasUnsavedChanges = true;
+					this.onSync();
+					this.scheduleHiddenMotionPreviewRebuild();
+					this.syncLayerCodePanelFromComposition();
+					return;
+				}
 				if (this.selectedKeyframeInfo) {
 					const elem = this.screen.elements?.find((e) => e.id === this.selectedKeyframeInfo?.elemId);
 					if (elem && elem.keyframes && elem.keyframes[this.selectedKeyframeInfo.keyframeIdx]) {
@@ -503,6 +521,7 @@ export class DeathScreenEditor {
 					}
 				}
 			},
+			onCommit: () => { this.v2GraphHistoryRecorded = false; },
 		});
 
 		this.ensureConfig();
@@ -6732,6 +6751,11 @@ export class DeathScreenEditor {
 			else this.renderGlobalInspector();
 		}
 		const v2Motion = this.getV2Motion();
+		const selectedV2LayerId = this.getSelectedElements()[0]?.id;
+		const selectedV2Layer = selectedV2LayerId ? v2Motion?.layers.find((layer) => layer.id === selectedV2LayerId) : undefined;
+		if (this.isAdvancedMode && v2Motion && selectedV2Layer?.type === "vector") {
+			this.propertiesPanelEl.appendChild(this.renderSpatialLayerInspector(selectedV2Layer.id));
+		}
 		if (!v2Motion) {
 			const cardWrap = document.createElement("div");
 			cardWrap.className = "studio-inspector-v2-upgrade-wrap";
@@ -9291,7 +9315,10 @@ export class DeathScreenEditor {
 
 		const autoKeyBtn = document.createElement("button");
 		autoKeyBtn.type = "button";
-		autoKeyBtn.title = "Apagado: arrastrar mueve la posición base; encendido: arrastrar crea o actualiza fotogramas clave en el tiempo actual.";
+		autoKeyBtn.disabled = Boolean(v2Motion);
+		autoKeyBtn.title = v2Motion
+			? "Auto-Key por tiempo exacto está disponible en el timeline clásico; Motion v2 usa valores interpolados por pista."
+			: "Apagado: arrastrar mueve la posición base; encendido: arrastrar crea o actualiza fotogramas clave en el tiempo actual.";
 		autoKeyBtn.style.cssText = `
 			background: ${this.autoKeyEnabled ? StudioTokens.colors.accentMuted : "transparent"};
 			border: 1px solid ${this.autoKeyEnabled ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
@@ -9305,6 +9332,7 @@ export class DeathScreenEditor {
 			align-items: center;
 			gap: 5px;
 		`;
+		if (autoKeyBtn.disabled) { autoKeyBtn.style.cursor = "not-allowed"; autoKeyBtn.style.opacity = "0.55"; }
 		autoKeyBtn.innerHTML = `${renderStudioIcon("keyframe", 12, this.autoKeyEnabled ? StudioTokens.colors.accent : "currentColor")} <span>Auto-Key ${this.autoKeyEnabled ? "ON" : "OFF"}</span>`;
 		autoKeyBtn.onclick = () => {
 			this.autoKeyEnabled = !this.autoKeyEnabled;
@@ -9539,20 +9567,30 @@ export class DeathScreenEditor {
 		subhead.style.cssText = "display: flex; align-items: center; justify-content: space-between;";
 
 		const selElem = this.getSelectedElements()[0] || this.screen.elements?.[0];
-		const elemLabel = selElem ? selElem.name : "Elemento Global";
-
-		subhead.innerHTML = `
-			<div style="display:flex; align-items:center; gap:8px;">
-				<span style="font-size:11px; color:${StudioTokens.colors.textMuted};">CURVA ACTIVA:</span>
-				<strong style="font-size:12px; color:${StudioTokens.colors.accent};">${elemLabel}</strong>
-				${this.selectedKeyframeInfo ? `<span style="font-size:10px; background:${StudioTokens.colors.accentMuted}; color:${StudioTokens.colors.accent}; padding:1px 6px; border-radius:3px;">Keyframe a ${selElem?.keyframes?.[this.selectedKeyframeInfo.keyframeIdx]?.time ?? 0}ms</span>` : ""}
-			</div>
-			<span style="font-size:11px; color:${StudioTokens.colors.textSecondary}; font-family:${StudioTokens.typography.fontMono};">cubicBezier(${this.activeCurve.join(", ")})</span>
-		`;
+		const v2Motion = this.getV2Motion();
+		const v2Track = this.selectedMotionTrackIndex === null ? undefined : v2Motion?.timeline[this.selectedMotionTrackIndex];
+		const v2Target = v2Track?.target ? v2Motion?.layers.find((layer) => layer.id === v2Track.target) : undefined;
+		if (v2Track?.ease && typeof v2Track.ease === "object" && v2Track.ease.name === "cubicBezier") {
+			const points = (v2Track.ease as { points: [number, number, number, number] }).points;
+			this.activeCurve = [points[0], points[1], points[2], points[3]];
+		}
+		const leftHead = document.createElement("div");
+		leftHead.style.cssText = "display:flex;align-items:center;gap:8px;";
+		const label = document.createElement("span"); label.textContent = "CURVA ACTIVA:"; label.style.cssText = `font-size:11px;color:${StudioTokens.colors.textMuted};`;
+		const name = document.createElement("strong"); name.textContent = v2Track ? (v2Track.name || v2Target?.id || "Pista Motion") : (selElem?.name || "Elemento Global"); name.style.cssText = `font-size:12px;color:${StudioTokens.colors.accent};`;
+		leftHead.append(label, name);
+		if (this.selectedKeyframeInfo && !v2Track) {
+			const keyframe = document.createElement("span"); keyframe.textContent = `Keyframe a ${selElem?.keyframes?.[this.selectedKeyframeInfo.keyframeIdx]?.time ?? 0}ms`;
+			keyframe.style.cssText = `font-size:10px;background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};padding:1px 6px;border-radius:3px;`;
+			leftHead.appendChild(keyframe);
+		}
+		const curveLabel = document.createElement("span"); curveLabel.textContent = `cubicBezier(${this.activeCurve.join(", ")})`;
+		curveLabel.style.cssText = `font-size:11px;color:${StudioTokens.colors.textSecondary};font-family:${StudioTokens.typography.fontMono};`;
+		subhead.replaceChildren(leftHead, curveLabel);
 		graphWrap.appendChild(subhead);
 
 		// If a keyframe is selected with its own bezierCurve, sync it to graph editor
-		if (this.selectedKeyframeInfo && selElem && selElem.keyframes?.[this.selectedKeyframeInfo.keyframeIdx]?.bezierCurve) {
+		if (!v2Track && this.selectedKeyframeInfo && selElem && selElem.keyframes?.[this.selectedKeyframeInfo.keyframeIdx]?.bezierCurve) {
 			this.activeCurve = [...selElem.keyframes[this.selectedKeyframeInfo.keyframeIdx].bezierCurve!];
 		}
 
@@ -12710,6 +12748,9 @@ export class DeathScreenEditor {
 			radialOrientation: [0, 360],
 			radialScale: [0.5, 1],
 			radialPhase: [0, 360],
+			spatialX: [0, 3], spatialY: [0, 1], spatialZ: [0, -3],
+			spatialRotationX: [0, 360], spatialRotationY: [0, 360], spatialRotationZ: [0, 360],
+			spatialScale: [0.6, 1], spatialRadius: [1, 3], spatialInstanceRotation: [0, 360], spatialInstanceScale: [0.6, 1], spatialInstanceOffset: [0, 1],
 			draw: ["0 0", "0 1"],
 		};
 		if (defaults[propKey]) return structuredClone(defaults[propKey]!);
@@ -13778,8 +13819,9 @@ export class DeathScreenEditor {
 			const addPropErr = makeErr();
 			const existingKeys = new Set(Object.keys(track.properties || {}));
 			const isRadialTrack = Boolean(track.target && this.getV2Motion()?.layers.some((layer) => layer.id === track.target && layer.geometry?.kind === "radial"));
+			const isSpatialTrack = targetLayers.some((layer) => Boolean(layer.spatial));
 			const availableProps = Object.entries(MOTION_PROPERTIES).filter(
-				([key, spec]) => spec.on.includes(targetKind) && (!key.startsWith("radial") || isRadialTrack) && spec.kind !== "morph" && spec.kind !== "motionPath" && !existingKeys.has(key),
+				([key, spec]) => spec.on.includes(targetKind) && (!key.startsWith("radial") || isRadialTrack) && (!key.startsWith("spatial") || isSpatialTrack) && spec.kind !== "morph" && spec.kind !== "motionPath" && !existingKeys.has(key),
 			);
 			if (availableProps.length > 0) {
 				const addPropSel = document.createElement("select");
@@ -13855,13 +13897,13 @@ export class DeathScreenEditor {
 			section.appendChild(combineBtn);
 		}
 
-		if (!track.segments && track.shapes === undefined && targetLayers.some(layer => layer.geometry?.kind === "radial")) {
+		if (!track.segments && track.shapes === undefined && targetLayers.some(layer => layer.type === "vector" && layer.spatial)) {
 			const spatialBtn = document.createElement("button");
 			spatialBtn.type = "button";
-			spatialBtn.textContent = "Vista espacial 3D · prototipo";
-			spatialBtn.setAttribute("aria-label", "Abrir vista espacial 3D de esta composición");
+			spatialBtn.textContent = "Abrir Spatial Studio";
+			spatialBtn.setAttribute("aria-label", "Abrir Spatial Studio para la capa seleccionada");
 			spatialBtn.style.cssText = `width:100%;background:${StudioTokens.colors.surface3};border:1px solid ${StudioTokens.colors.accentBorder};color:${StudioTokens.colors.textPrimary};padding:7px 8px;border-radius:${StudioTokens.radii.sm};font-size:11px;font-weight:600;cursor:pointer;`;
-			spatialBtn.onclick = () => { void this.openSpatialMotionPreview(motion); };
+			spatialBtn.onclick = () => { void this.openSpatialMotionStudio(track.target || targetLayers[0]!.id); };
 			section.appendChild(spatialBtn);
 		}
 
@@ -13924,32 +13966,126 @@ export class DeathScreenEditor {
 		return section;
 	}
 
-	private async openSpatialMotionPreview(motion: MotionComposition): Promise<void> {
+	private defaultSpatialMotionConfig(count = 24): SpatialMotionLayer {
+		return {
+			primitive: "box", dimensions: [0.52, 0.22, 0.34], position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+			instances: { count: Math.min(MOTION_LIMITS.spatialInstancesPerLayer, Math.max(1, count)), radius: 2.45, distribution: "ring", staggerMs: 28, seed: 17 },
+			material: "titanium", lighting: "cool",
+		};
+	}
+
+	private renderSpatialLayerInspector(layerId: string): HTMLElement {
+		const section = document.createElement("section");
+		section.setAttribute("aria-label", "Spatial Motion · parámetros de geometría");
+		section.style.cssText = `margin:10px;padding:9px;background:${StudioTokens.colors.surface2};border:1px solid ${StudioTokens.colors.accentBorder};border-radius:8px;display:flex;flex-direction:column;gap:7px;`;
+		const heading = document.createElement("strong"); heading.textContent = "Spatial Motion"; heading.style.cssText = `font-size:12px;color:${StudioTokens.colors.accent};`;
+		section.appendChild(heading);
+		const composition = this.getV2Motion();
+		const layer = composition?.layers.find((candidate) => candidate.id === layerId);
+		if (!composition || !layer || layer.type !== "vector") return section;
+		if (!layer.spatial) {
+			const explain = document.createElement("p"); explain.textContent = "Convierte esta capa vectorial en una pieza 3D editable y procedural."; explain.style.cssText = `margin:0;font-size:10px;line-height:1.4;color:${StudioTokens.colors.textSecondary};`;
+			const create = document.createElement("button"); create.type = "button"; create.textContent = "Crear geometría 3D";
+			create.onclick = () => {
+				const initial = this.defaultSpatialMotionConfig(layer.geometry?.kind === "radial" ? layer.geometry.count : 24);
+				if (this.applyMotionEdit((draft) => { const selected = draft.layers.find((candidate) => candidate.id === layerId); if (selected) selected.spatial = initial; })) this.updatePropertiesPanel();
+			};
+			section.append(explain, create);
+			return section;
+		}
+		let draft = structuredClone(layer.spatial);
+		const error = document.createElement("div"); error.setAttribute("role", "alert"); error.style.cssText = `color:${StudioTokens.colors.danger};font-size:10px;min-height:12px;`;
+		const fields = document.createElement("div"); fields.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:6px;";
+		const labelStyle = `display:flex;flex-direction:column;gap:3px;color:${StudioTokens.colors.textSecondary};font-size:10px;`;
+		const commit = () => {
+			const applied = this.applyMotionEdit((comp) => { const selected = comp.layers.find((candidate) => candidate.id === layerId); if (selected) selected.spatial = structuredClone(draft); }, error);
+			if (applied) { error.textContent = ""; this.spatialPreviewUpdateConfig?.(draft); }
+		};
+		const select = <T extends string>(label: string, values: readonly T[], get: () => T, set: (value: T) => void) => {
+			const wrap = document.createElement("label"); wrap.textContent = label; wrap.style.cssText = labelStyle;
+			const input = document.createElement("select"); input.setAttribute("aria-label", label); input.style.cssText = `background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};border:1px solid ${StudioTokens.colors.borderNormal};padding:5px;border-radius:4px;`;
+			for (const value of values) { const option = document.createElement("option"); option.value = value; option.textContent = value; input.appendChild(option); }
+			input.value = get(); input.onchange = () => { set(input.value as T); commit(); }; wrap.appendChild(input); fields.appendChild(wrap);
+		};
+		const number = (label: string, min: number, max: number, step: number, get: () => number, set: (value: number) => void) => {
+			const wrap = document.createElement("label"); wrap.textContent = label; wrap.style.cssText = labelStyle;
+			const row = document.createElement("span"); row.style.cssText = "display:grid;grid-template-columns:minmax(0,1fr) 54px;gap:4px;align-items:center;";
+			const range = document.createElement("input"); range.type = "range"; range.min = String(min); range.max = String(max); range.step = String(step); range.value = String(get()); range.setAttribute("aria-label", `${label} slider`);
+			const numeric = document.createElement("input"); numeric.type = "number"; numeric.min = String(min); numeric.max = String(max); numeric.step = String(step); numeric.value = String(get()); numeric.setAttribute("aria-label", label); numeric.style.cssText = `width:54px;box-sizing:border-box;background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};border:1px solid ${StudioTokens.colors.borderNormal};padding:4px;border-radius:4px;font-size:10px;`;
+			const update = (raw: string, save: boolean) => { const value = Number(raw); if (!Number.isFinite(value)) return; const clamped = Math.min(max, Math.max(min, step >= 1 ? Math.round(value) : value)); set(clamped); range.value = numeric.value = String(clamped); this.spatialPreviewUpdateConfig?.(draft); if (save) commit(); };
+			range.oninput = () => update(range.value, false); range.onchange = () => commit(); numeric.oninput = () => update(numeric.value, false); numeric.onchange = () => update(numeric.value, true);
+			row.append(range, numeric); wrap.appendChild(row); fields.appendChild(wrap);
+		};
+		const headingSmall = (title: string) => { const node = document.createElement("span"); node.textContent = title; node.style.cssText = `grid-column:1/-1;color:${StudioTokens.colors.textSecondary};font-size:10px;font-weight:700;margin-top:4px;`; fields.appendChild(node); };
+		select("Primitiva", ["box", "sphere", "torus", "cylinder"], () => draft.primitive, (value) => { draft.primitive = value; });
+		select("Material", ["titanium", "ceramic", "cyan", "amber"], () => draft.material, (value) => { draft.material = value; });
+		select("Iluminación", ["studio", "cool", "warm"], () => draft.lighting, (value) => { draft.lighting = value; });
+		headingSmall("Dimensiones");
+		for (const [i, axis] of ["X", "Y", "Z"].entries()) number(`Tamaño ${axis}`, 0.05, 5, 0.01, () => draft.dimensions[i]!, (value) => { draft.dimensions[i] = value; });
+		headingSmall("Transformación · posición / rotación / escala");
+		for (const [i, axis] of ["X", "Y", "Z"].entries()) number(`Posición ${axis}`, -20, 20, 0.1, () => draft.position[i]!, (value) => { draft.position[i] = value; });
+		for (const [i, axis] of ["X", "Y", "Z"].entries()) number(`Rotación ${axis}°`, -720, 720, 1, () => draft.rotation[i]!, (value) => { draft.rotation[i] = value; });
+		for (const [i, axis] of ["X", "Y", "Z"].entries()) number(`Escala ${axis}`, 0.01, 8, 0.05, () => draft.scale[i]!, (value) => { draft.scale[i] = value; });
+		headingSmall("Instancias · hasta 64 por pieza; 256 en total");
+		select("Distribución", ["ring", "helix", "line"], () => draft.instances.distribution, (value) => { draft.instances.distribution = value; });
+		number("Cantidad", 1, MOTION_LIMITS.spatialInstancesPerLayer, 1, () => draft.instances.count, (value) => { draft.instances.count = value; });
+		number("Radio", 0, 20, 0.1, () => draft.instances.radius, (value) => { draft.instances.radius = value; });
+		number("Desfase · ms", 0, 200, 1, () => draft.instances.staggerMs, (value) => { draft.instances.staggerMs = value; });
+		number("Semilla", 0, 2 ** 31 - 1, 1, () => draft.instances.seed, (value) => { draft.instances.seed = value; });
+		const actions = document.createElement("div"); actions.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:6px;";
+		const preview = document.createElement("button"); preview.type = "button"; preview.textContent = "Previsualizar 3D"; preview.onclick = () => { void this.openSpatialMotionStudio(layerId); };
+		const reset = document.createElement("button"); reset.type = "button"; reset.textContent = "Restablecer"; reset.onclick = () => {
+			draft = this.defaultSpatialMotionConfig();
+			if (this.applyMotionEdit((comp) => { const selected = comp.layers.find((candidate) => candidate.id === layerId); if (selected) selected.spatial = structuredClone(draft); }, error, { rerenderInspector: true })) this.spatialPreviewUpdateConfig?.(draft);
+		};
+		actions.append(preview, reset);
+		section.append(fields, error, actions);
+		return section;
+	}
+
+	private async openSpatialMotionStudio(layerId: string): Promise<void> {
+		let composition = this.getV2Motion();
+		let layer = composition?.layers.find((candidate) => candidate.id === layerId);
+		if (!composition || !layer || layer.type !== "vector" || !layer.spatial) return;
 		this.closeSpatialMotionPreview();
 		const dialog = document.createElement("dialog");
-		dialog.setAttribute("aria-label", "Vista espacial de Viper Motion");
-		dialog.style.cssText = `width:min(760px,92vw);max-height:90vh;padding:16px;background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};border:1px solid ${StudioTokens.colors.accentBorder};border-radius:${StudioTokens.radii.lg};box-shadow:0 24px 80px rgba(0,0,0,.62);`;
+		dialog.setAttribute("aria-label", "Vista previa espacial de Viper Motion");
+		dialog.style.cssText = `width:min(1120px,96vw);max-height:94vh;padding:14px;background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};border:1px solid ${StudioTokens.colors.accentBorder};border-radius:${StudioTokens.radii.lg};box-shadow:0 24px 80px rgba(0,0,0,.62);`;
 		const header = document.createElement("div");
-		header.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;";
-		const title = document.createElement("strong"); title.textContent = "Spatial Motion · prototipo";
+		header.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;";
+		const title = document.createElement("strong"); title.textContent = `Vista previa 3D · ${layerId}`;
 		const close = document.createElement("button"); close.type = "button"; close.textContent = "Cerrar"; close.style.cssText = "padding:6px 10px;cursor:pointer;";
 		header.append(title, close);
+		const body = document.createElement("div"); body.style.cssText = "display:flex;flex-direction:column;gap:10px;min-height:390px;max-height:76vh;";
 		const host = document.createElement("div");
-		host.setAttribute("aria-label", "Vista previa 3D aislada");
-		host.style.cssText = "width:100%;height:min(52vh,420px);min-height:240px;overflow:hidden;border:1px solid rgba(79,217,237,.25);border-radius:10px;background:#050a10;";
-		const controls = document.createElement("div"); controls.style.cssText = "display:grid;grid-template-columns:auto auto 1fr;align-items:center;gap:8px;margin-top:12px;";
+		host.setAttribute("aria-label", "Vista previa espacial aislada");
+		host.style.cssText = "min-height:360px;overflow:hidden;border:1px solid rgba(79,217,237,.25);border-radius:10px;background:#050a10;";
+		const note = document.createElement("p"); note.textContent = "Edita los parámetros en el Inspector. Esta cámara solo afecta a la vista del editor; la escena y los controles del juego quedan aislados."; note.style.cssText = `margin:0;color:${StudioTokens.colors.textSecondary};font-size:10px;line-height:1.4;`;
+		const transport = document.createElement("div"); transport.style.cssText = "display:grid;grid-template-columns:auto auto 1fr;align-items:center;gap:6px;";
 		const playPause = document.createElement("button"); playPause.type = "button"; playPause.textContent = "Pausar";
 		const restart = document.createElement("button"); restart.type = "button"; restart.textContent = "Reiniciar";
 		const scrub = document.createElement("input"); scrub.type = "range"; scrub.min = "0"; scrub.value = "0"; scrub.setAttribute("aria-label", "Tiempo de Spatial Motion");
-		controls.append(playPause, restart, scrub);
-		const note = document.createElement("p"); note.textContent = "Vista experimental en una escena Three.js aislada. Usa el mismo timeline del preview; no modifica la escena de juego."; note.style.cssText = `margin:10px 0 0;color:${StudioTokens.colors.textSecondary};font-size:11px;line-height:1.4;`;
-		dialog.append(header, host, controls, note);
+		transport.append(playPause, restart, scrub);
+		let updatePreviewCamera: (azimuth: number, elevation: number) => void = () => {};
+		let cameraAzimuth = 0, cameraElevation = 28;
+		const viewControls = document.createElement("div"); viewControls.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:12px;max-width:640px;";
+		const cameraControl = (label: string, min: number, max: number, read: () => number, write: (value: number) => void) => {
+			const wrap = document.createElement("label"); wrap.textContent = `${label} · cámara del editor`; wrap.style.cssText = `display:flex;flex-direction:column;gap:3px;color:${StudioTokens.colors.textSecondary};font-size:10px;`;
+			const range = document.createElement("input"); range.type = "range"; range.min = String(min); range.max = String(max); range.step = "1"; range.value = String(read()); range.setAttribute("aria-label", `${label} de vista`);
+			range.oninput = () => { write(Number(range.value)); updatePreviewCamera(cameraAzimuth, cameraElevation); };
+			wrap.appendChild(range); viewControls.appendChild(wrap);
+		};
+		cameraControl("Azimut", -180, 180, () => cameraAzimuth, (value) => { cameraAzimuth = value; });
+		cameraControl("Elevación", -60, 60, () => cameraElevation, (value) => { cameraElevation = value; });
+		body.append(note, transport, viewControls, host);
+		dialog.append(header, body);
 		document.body.appendChild(dialog);
 		this.spatialPreviewDialog = dialog;
 		close.onclick = () => dialog.close();
 		dialog.addEventListener("close", () => {
 			this.spatialPreviewRenderer?.dispose();
 			this.spatialPreviewRenderer = null;
+			this.spatialPreviewUpdateConfig = null;
 			dialog.remove();
 			if (this.spatialPreviewDialog === dialog) this.spatialPreviewDialog = null;
 		}, { once: true });
@@ -13957,12 +14093,19 @@ export class DeathScreenEditor {
 		try {
 			const { attachSpatialMotionPrototype } = await import("./studio/SpatialMotionPrototype");
 			if (dialog !== this.spatialPreviewDialog || !dialog.open) return;
-			const renderer = createMotionRenderer(motion, {
-				context: this.motionContext,
-				mode: "preview",
-				variables: this.getSampleMotionVariables(),
-				reducedMotion: false,
-				previewTimelineExtension: timeline => attachSpatialMotionPrototype(host, timeline),
+			const latestMotion = this.getV2Motion();
+			if (!latestMotion) return;
+			const renderer = createMotionRenderer(latestMotion, {
+				context: this.motionContext, mode: "preview", variables: this.getSampleMotionVariables(), reducedMotion: false,
+				previewTimelineExtension: (timeline, liveComposition, phases) => {
+					const liveLayer = liveComposition.layers.find((candidate) => candidate.id === layerId);
+					const liveConfig = liveLayer?.spatial ?? this.defaultSpatialMotionConfig();
+					const spatialTracks = liveComposition.timeline.filter((track) => track.target === layerId || track.targets?.includes(layerId));
+					const extension = attachSpatialMotionPrototype(host, timeline, { config: liveConfig, layerId, composition: liveComposition, tracks: spatialTracks, phases });
+					this.spatialPreviewUpdateConfig = extension.updateConfig ?? null;
+					updatePreviewCamera = extension.updateCamera ?? (() => {});
+					return extension;
+				},
 			});
 			renderer.element.style.visibility = "hidden";
 			this.spatialPreviewRenderer = renderer;
@@ -13977,7 +14120,7 @@ export class DeathScreenEditor {
 				preview.onUpdate((time, playing) => { scrub.value = String(time); playPause.textContent = playing ? "Pausar" : "Reproducir"; });
 			}
 		} catch (error) {
-			note.textContent = `No se pudo abrir la vista espacial: ${error instanceof Error ? error.message : "error de inicialización"}`;
+			note.textContent = `WebGL no disponible. Puedes seguir editando y guardar la composición: ${error instanceof Error ? error.message : "falló la inicialización"}`;
 		}
 	}
 
@@ -14796,6 +14939,14 @@ export class DeathScreenEditor {
 				if (!id) return;
 				const anchor = this.resolveCommandPopoverAnchor();
 				if (anchor) this.openRepeatLayerPopover(anchor, id);
+			},
+			openSpatial: () => {
+				const id = this.getSelectedElements()[0]?.id;
+				const layer = id ? this.getV2Motion()?.layers.find((candidate) => candidate.id === id) : undefined;
+				if (layer?.type === "vector") {
+					if (!layer.spatial && this.applyMotionEdit((draft) => { const selected = draft.layers.find((candidate) => candidate.id === layer.id); if (selected) selected.spatial = this.defaultSpatialMotionConfig(); })) this.updatePropertiesPanel();
+					void this.openSpatialMotionStudio(layer.id);
+				}
 			},
 			play: () => this.playTimelineSequence(),
 			pause: () => this.pauseTimelineSequence(),

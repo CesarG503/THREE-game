@@ -26,18 +26,18 @@
     "@types/react-dom": "19.2.3",
     "@types/three": "0.182.0",
     "@types/ws": "8.18.1",
-    "concurrently": "9.2.1",
-    "prisma": "^7.8.0",
+    "concurrently": "9.2.5",
+    "prisma": "7.10.1",
     "tailwindcss": "4.1.17",
     "ts-node": "10.9.2",
     "typescript": "5.9.3",
-    "vite": "8.0.10"
+    "vite": "8.4.2"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1067.0",
     "@dimforge/rapier3d-compat": "0.19.3",
-    "@prisma/adapter-pg": "^7.8.0",
-    "@prisma/client": "^7.8.0",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
     "@redis/client": "^6.0.0",
     "animejs": "4.5.0",
     "busboy": "^1.6.0",
@@ -47,15 +47,15 @@
     "dotenv": "^17.4.2",
     "iconify-icon": "^3.0.2",
     "lucide-react": "0.554.0",
-    "next": "16.2.4",
+    "next": "16.5.1",
     "pg": "^8.21.0",
-    "postcss": "^8.5.6",
+    "postcss": "8.5.35",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "tailwind-merge": "3.4.0",
     "tailwindcss-animate": "1.0.7",
     "three": "0.182.0",
     "three.quarks": "0.17.0",
-    "ws": "8.18.3"
+    "ws": "8.23.2"
   }
 }

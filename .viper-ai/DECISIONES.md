@@ -17,3 +17,9 @@
 - Runtime normal de juego/DeathScreen todavía no consume spatial; esta iteración se considera integración de autoría/preview, no release completo de Spatial Motion.
 - Las corridas de persistencia usan localStorage mock de Playwright. Con Docker/PostgreSQL/MinIO levantados pero sin mapa QA autenticado, no se escribe a mapas existentes ni se reporta persistencia real.
 - Dependencias vulnerables: se hicieron updates puntuales; se mantiene Prisma 7.10.1 porque el arreglo sugerido rebaja el major. `fflate` 0.8.4 no se llama versión confirmada como corregida.
+
+## Integración espacial compartida · 12 de diciembre de 2026
+- Se añadió `type: "spatial"` en Motion v2, compatible con `layer.spatial` en vectores antiguos. El validador y el esquema mantienen límites de 64 instancias por capa y 256 por composición.
+- Un `SpatialCompositionScene` monta un renderer y una cámara por composición, no por objeto. El WebGL se dibuja detrás de DOM/SVG; el texto y los vectores no se intercalan entre objetos 3D.
+- Studio, preview y runtime usan la misma escena espacial; MotionTimeline coordina las pistas en preview. La salida espacial del snapshot de muerte sigue limitada y queda documentada.
+- Commit local `e407462` en Walter; sin push. Contrato 16/16, suite 368/368, E2E espacial 3/3, build OK. La autenticación API de la cuenta facilitada falló; pendiente prueba de mapa autenticado.

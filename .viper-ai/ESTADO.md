@@ -36,3 +36,6 @@
 - No hay gizmo 3D reutilizable ni controles numéricos arrastrables.
 - Spatial Motion no se reproduce todavía en la escena normal del juego/DeathScreen; revisar antes de considerar release.
 - La cámara espacial es cámara de preview solamente; no modifica cámara, renderer, scene ni controles de juego.
+
+## Avance 1.2 · 12 dic 2026
+Commit local e407462 (Walter): objeto espacial independiente, escena compartida en Studio/preview/muerte, contrato/esquema/documentación. Tres E2E del renderer/editor/DeathScreen pasan. No se ha verificado aún persistencia de mapa autenticado ni muerte real del juego; la API local rechazó la contraseña facilitada. No afirmar One Runtime completo ni Auto-Key.

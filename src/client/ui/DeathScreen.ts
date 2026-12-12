@@ -15,6 +15,7 @@ import {
 } from "../types/experienceMode.types";
 import { DeathAnimationService, loadAnime } from "../managers/DeathAnimationService";
 import { createDeathCubeScene, type DeathCubeScene } from "./studio/DeathCubeBackground";
+import { createSpatialCompositionScene, type SpatialCompositionScene } from "./studio/SpatialCompositionScene";
 import { MOTION_FONTS, buildMotionVector, expandMotionTimeline, reducedMotionCss, splitMotionLayers, splitMotionTimeline, validateMotionCss, validateMotionJson, type MotionComposition, type MotionSegmentIndex } from "./studio/ViperMotion";
 import { applyMotionFinalStates, applyMotionInitialStates, getMotionPhaseSpan, playMotionTracks, playMotionExitSnapshot, cancelMotionExitSnapshots } from "./studio/MotionTimeline";
 import { applyDeathAmbient, applyDeathOverlay } from "./deathScreen/DeathAmbientFx";
@@ -108,6 +109,7 @@ export class DeathScreen {
 	private motionSplit: MotionSegmentIndex | null = null;
 	private motionParamProps: string[] = [];
 	private cubeScene: DeathCubeScene | null = null;
+	private spatialScene: SpatialCompositionScene | null = null;
 	private hiddenStudioCanvases: Array<{ element: HTMLElement; visibility: string }> = [];
 	private motionRun = 0;
 	private actionGuardTimer: ReturnType<typeof setTimeout> | null = null;
@@ -563,6 +565,9 @@ export class DeathScreen {
 		this.motionParamProps = [];
 		this.cubeScene?.dispose();
 		this.cubeScene = null;
+		this.spatialScene?.dispose();
+		this.spatialScene = null;
+		this.visualContainer?.querySelector?.(".viper-motion-spatial-scene")?.remove();
 		this.motionStyle?.remove();
 		this.motionStyle = null;
 		if (this.actionGuardTimer) clearTimeout(this.actionGuardTimer);
@@ -625,6 +630,14 @@ ${reducedMotionCss()}` : checked.css;
 			}
 		}
 		if (!motion) return;
+		if (motion.layers.some((layer) => layer.spatial)) {
+			const host = document.createElement("div");
+			host.className = "viper-motion-spatial-scene";
+			host.style.cssText = "position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden";
+			this.visualContainer.prepend(host);
+			try { this.spatialScene = createSpatialCompositionScene(host, motion); }
+			catch (error) { host.remove(); console.warn("[Viper Motion] La escena espacial no está disponible; la pantalla funcional continúa:", error); }
+		}
 		// Simple-level parameters as CSS custom properties, like the loading and transition renderer.
 		for (const [id, param] of Object.entries(motion.params ?? {})) {
 			const value = param.type === "font" ? MOTION_FONTS[String(param.value)] : String(param.value);
@@ -648,6 +661,7 @@ ${reducedMotionCss()}` : checked.css;
 		applyMotionInitialStates(resolveNode, phases.enter, { appendTransform: true, composition: motion, segments: this.motionSplit });
 		const enterSpan = getMotionPhaseSpan(resolveNode, phases.enter, { composition: motion, segments: this.motionSplit });
 		this.cubeScene?.play(motion.backgroundTimeline || [], true, { labels: motion.labels, ambientStart: enterSpan });
+		this.spatialScene?.playLive(enterSpan);
 		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.enter, { composition: motion, segments: this.motionSplit }));
 		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true, offset: enterSpan, composition: motion, segments: this.motionSplit }));
 		this.scheduleActionGuard(enterSpan + 150);

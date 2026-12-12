@@ -1,5 +1,6 @@
 import type { Timeline } from "animejs/timeline";
 import { createDeathCubeScene, type DeathCubeScene } from "./DeathCubeBackground";
+import { createSpatialCompositionScene, type SpatialCompositionScene } from "./SpatialCompositionScene";
 import { getAssetFileBlob } from "../../platform/api";
 import { buildProgressBar, type HudLiveWidget } from "../deathScreen/DeathHudRuntime";
 import { applyMotionFinalStates, applyMotionInitialStates, createMotionPreviewTimeline, getMotionPhaseSpan, playMotionTracks, type MotionAnimation, type MotionPreviewController, type MotionTimelineExtension } from "./MotionTimeline";
@@ -166,6 +167,18 @@ export function createMotionRenderer(input: MotionComposition, options: MotionRe
 		backgroundEl = bg;
 		root.appendChild(bg);
 	}
+	const spatialHost = composition.layers.some((layer) => layer.spatial) && !options.previewTimelineExtension ? document.createElement("div") : null;
+	if (spatialHost) {
+		spatialHost.className = "viper-motion-spatial-scene";
+		spatialHost.style.cssText = "position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden";
+		root.appendChild(spatialHost);
+	}
+	let spatialScene: SpatialCompositionScene | null = null;
+	const mountSpatialScene = (): SpatialCompositionScene | null => {
+		if (!spatialHost) return null;
+		try { return createSpatialCompositionScene(spatialHost, composition); }
+		catch (error) { console.warn("[Viper Motion] Escena espacial no disponible:", error); return null; }
+	};
 
 	let styleEl: HTMLStyleElement | null = null;
 	if (composition.css) {
@@ -297,12 +310,14 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 
 	const buildPreviewTimeline = (seekTime: number, shouldPlay: boolean): void => {
 		preview?.dispose();
+		spatialScene?.dispose();
+		spatialScene = mountSpatialScene();
 		const scene = cubeScene;
 		preview = createMotionPreviewTimeline(resolveNode, composition, {
 			cssRoot: root,
 			background: scene ? { seek: (time, paused) => scene.seek(time, paused) } : undefined,
 			segments: segmentIndex ?? undefined,
-			extendTimeline: options.previewTimelineExtension,
+			extendTimeline: options.previewTimelineExtension ?? (spatialScene ? (timeline, _composition, ranges) => { spatialScene?.installTimeline(timeline, ranges); return spatialScene ?? undefined; } : undefined),
 		});
 		scene?.play(composition.backgroundTimeline || [], false, {
 			labels: composition.labels,
@@ -368,6 +383,7 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		started = true;
 
 		if (reducedMotion) {
+			spatialScene = mountSpatialScene();
 			applyMotionFinalStates(resolveNode, phases.enter, { composition });
 			cubeScene?.play(composition.backgroundTimeline || [], false, { labels: composition.labels });
 			return;
@@ -379,6 +395,7 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 			buildPreviewTimeline(0, false);
 			return;
 		}
+		spatialScene = mountSpatialScene();
 
 		let enterSpan = 0;
 		if (startOptions?.covered) {
@@ -390,6 +407,7 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		}
 
 		cubeScene?.play(composition.backgroundTimeline || [], true, { labels: composition.labels, ambientStart: enterSpan });
+		spatialScene?.playLive(enterSpan);
 		ambientAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true, offset: enterSpan, composition, segments: segmentIndex }));
 	};
 
@@ -503,6 +521,8 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		}
 		preview?.dispose();
 		preview = null;
+		spatialScene?.dispose();
+		spatialScene = null;
 		segmentIndex?.revert();
 		segmentIndex = null;
 		cubeScene?.dispose();

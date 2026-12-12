@@ -31,7 +31,7 @@ export const MOTION_LIMITS = {
 	cssDeclarations: 128, cssKeyframes: 16, cssIterations: 5,
 } as const;
 
-export const MOTION_LAYER_TYPES = ["title", "subtitle", "panel", "divider", "image", "respawn_countdown", "remaining_lives", "killer_info", "stats", "action_button", "text", "shape", "badge", "container", "progress_bar", "killfeed", "effect_overlay", "vector"] as const;
+export const MOTION_LAYER_TYPES = ["title", "subtitle", "panel", "divider", "image", "respawn_countdown", "remaining_lives", "killer_info", "stats", "action_button", "text", "shape", "badge", "container", "progress_bar", "killfeed", "effect_overlay", "vector", "spatial"] as const;
 export const DEATH_ONLY_LAYER_TYPES: ReadonlySet<string> = new Set(["respawn_countdown", "remaining_lives", "killer_info", "killfeed", "stats", "action_button"]);
 export const TEXT_LAYER_TYPES: ReadonlySet<string> = new Set(["title", "subtitle", "text", "badge"]);
 export const MOTION_ACTIONS = ["respawn", "spectate", "restart", "lobby"] as const;
@@ -999,7 +999,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 		if (v2) unknownKeys(layer, V2_LAYER_KEYS, at, errors);
 		if (!okId) errors.push(`layers[${index}].id: usa minúsculas, números, - o _, empezando por una letra.`);
 		else if (infos.has(layer.id)) errors.push(`layers[${index}].id: "${layer.id}" está repetido; cada capa necesita un id distinto.`);
-		if (!(MOTION_LAYER_TYPES as readonly unknown[]).includes(layer.type) || (!v2 && layer.type === "vector")) errors.push(`${at}.type: "${String(layer.type).slice(0, 40)}" no existe. Tipos: ${MOTION_LAYER_TYPES.filter((t) => v2 || t !== "vector").join(", ")}.`);
+		if (!(MOTION_LAYER_TYPES as readonly unknown[]).includes(layer.type) || (!v2 && (layer.type === "vector" || layer.type === "spatial"))) errors.push(`${at}.type: "${String(layer.type).slice(0, 40)}" no existe. Tipos: ${MOTION_LAYER_TYPES.filter((t) => v2 || (t !== "vector" && t !== "spatial")).join(", ")}.`);
 		if (nonDeath && (DEATH_ONLY_LAYER_TYPES.has(layer.type) || layer.action !== undefined)) errors.push(`${at}: La capa ${layer.id} solo funciona en pantallas de muerte. Quítala o añade "death" a compatibleTypes.`);
 		if (layer.content !== undefined && (typeof layer.content !== "string" || layer.content.length > MOTION_LIMITS.contentLength)) errors.push(`${at}.content: texto de hasta ${MOTION_LIMITS.contentLength} caracteres.`);
 		if (layer.assetId !== undefined && (layer.type !== "image" || typeof layer.assetId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$/.test(layer.assetId))) errors.push(`${at}.assetId: usa el identificador de una imagen de la biblioteca.`);
@@ -1033,7 +1033,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 		const info: LayerInfo = { layer: layer as MotionLayer, shapes: new Map(), segments: 0 };
 		if (layer.spatial !== undefined) {
 			const sp = layer.spatial;
-			if (layer.type !== "vector") errors.push(`${at}.spatial: solo se permite en una capa vectorial seleccionable desde Geometry Lab.`);
+			if (layer.type !== "vector" && layer.type !== "spatial") errors.push(`${at}.spatial: solo se permite en una capa vectorial o espacial.`);
 			if (!isObj(sp)) errors.push(`${at}.spatial: usa una configuración espacial declarativa y acotada.`);
 			else {
 				unknownKeys(sp, ["primitive", "dimensions", "position", "rotation", "scale", "instances", "material", "lighting"], `${at}.spatial`, errors);
@@ -1077,6 +1077,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 				totalSegments += info.segments;
 			}
 		}
+		if (layer.type === "spatial" && layer.spatial === undefined) errors.push(`${at}.spatial: una capa espacial necesita geometría declarativa.`);
 		if (layer.type === "vector") {
 			if (layer.geometry !== undefined) {
 				const g = layer.geometry;
@@ -1150,7 +1151,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 				totalGeneratedShapeInstances += info.shapes.size * layer.geometry.count;
 				if (info.shapes.size === 0) errors.push(`${at}.geometry: añade al menos una figura base antes de generar instancias.`);
 			}
-		} else if (layer.shapes !== undefined || layer.viewBox !== undefined || layer.gradients !== undefined || layer.patterns !== undefined || layer.geometry !== undefined || layer.spatial !== undefined) errors.push(`${at}: shapes, viewBox, gradients, patterns, geometry y spatial solo en capas de tipo vector.`);
+		} else if (layer.shapes !== undefined || layer.viewBox !== undefined || layer.gradients !== undefined || layer.patterns !== undefined || layer.geometry !== undefined || (layer.spatial !== undefined && layer.type !== "spatial")) errors.push(`${at}: shapes, viewBox, gradients, patterns y geometry solo en capas vectoriales; spatial solo en vector o espacial.`);
 		if (okId && !infos.has(layer.id)) infos.set(layer.id, info);
 	});
 	for (const g of groups.keys()) if (infos.has(g)) errors.push(`layers: el grupo "${g}" tiene el mismo nombre que una capa; usa nombres distintos.`);
@@ -1321,7 +1322,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			}
 			if (key.startsWith("spatial")) {
 				const nonSpatial = layerIds.find((id) => !infos.get(id)!.layer.spatial);
-				if (nonSpatial) errors.push(`${pat}: requiere una capa vectorial con Spatial Studio habilitado (capa ${nonSpatial}).`);
+				if (nonSpatial) errors.push(`${pat}: requiere una capa con Spatial Motion habilitado (capa ${nonSpatial}).`);
 			}
 			if (spec.kind === "morph") {
 				morphs += count;
@@ -1687,6 +1688,17 @@ export function buildMotionSchema(): Record<string, unknown> {
 				editable: { type: "object", additionalProperties: false, required: ["label"], properties: { label: { type: "string", minLength: 1, maxLength: 40 } } },
 				split: { type: "object", additionalProperties: false, required: ["by"], properties: { by: { enum: ["chars", "words", "lines"] }, mask: { type: "boolean" }, clone: { enum: [false, "top", "bottom", "left", "right"] } } },
 				viewBox: { type: "array", items: num(-10000, 10000), minItems: 4, maxItems: 4 }, shapes: { type: "array", minItems: 1, maxItems: L.shapesPerLayer, items: shape },
+				spatial: { type: "object", additionalProperties: false, required: ["primitive", "dimensions", "position", "rotation", "scale", "instances", "material", "lighting"], properties: {
+					primitive: { enum: ["box", "sphere", "torus", "cylinder"] },
+					dimensions: { type: "array", minItems: 3, maxItems: 3, items: num(0.05, 5) },
+					position: { type: "array", minItems: 3, maxItems: 3, items: num(-20, 20) },
+					rotation: { type: "array", minItems: 3, maxItems: 3, items: num(-720, 720) },
+					scale: { type: "array", minItems: 3, maxItems: 3, items: num(0.01, 8) },
+					instances: { type: "object", additionalProperties: false, required: ["count", "radius", "distribution", "staggerMs", "seed"], properties: {
+						count: { type: "integer", minimum: 1, maximum: L.spatialInstancesPerLayer }, radius: num(0, 20), distribution: { enum: ["ring", "helix", "line"] }, staggerMs: { type: "integer", minimum: 0, maximum: 200 }, seed: { type: "integer", minimum: 0, maximum: 2 ** 31 - 1 },
+					} },
+					material: { enum: ["titanium", "ceramic", "cyan", "amber"] }, lighting: { enum: ["studio", "cool", "warm"] },
+				} },
 				gradients: { type: "array", maxItems: L.gradientsPerLayer, items: { type: "object", additionalProperties: false, required: ["id", "kind", "stops"], properties: { id, kind: { enum: ["linear", "radial"] }, angle: num(0, 360), cx: num(0, 1), cy: num(0, 1), r: num(0, 1), stops: { type: "array", minItems: 2, maxItems: L.gradientStops, items: { type: "array", minItems: 2, maxItems: 2, prefixItems: [{ type: "string", maxLength: 64 }, num(0, 1)] } } } } },
 				patterns: { type: "array", maxItems: L.patternsPerLayer, items: { type: "object", additionalProperties: false, required: ["id", "kind", "size", "color"], properties: { id, kind: { enum: ["dots", "lines", "grid"] }, size: num(2, 100), thickness: num(0.5, 20), color: { type: "string", maxLength: 64 }, angle: num(0, 180) } } },
 			} } },

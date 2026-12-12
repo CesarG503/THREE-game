@@ -75,6 +75,7 @@ import {
 	TEXT_LAYER_TYPES,
 } from "./studio/ViperMotion";
 import { createMotionRenderer, type MotionRenderer } from "./studio/MotionCompositionRenderer";
+import { createSpatialCompositionScene, type SpatialCompositionScene } from "./studio/SpatialCompositionScene";
 import { renderMotionCodePanel } from "./studio/MotionCodePanel";
 import {
 	animeEquivalent,
@@ -255,6 +256,7 @@ export class DeathScreenEditor {
 	public timelineTotalDuration = 3000; // ms
 	private timelineTimerId: number | null = null;
 	private canvasCubeScene: DeathCubeScene | null = null;
+	private canvasSpatialScene: SpatialCompositionScene | null = null;
 	private canvasMotionParamProps: string[] = [];
 	public playbackSpeed: 0.5 | 1 | 2 = 1;
 	public isLooping = false;
@@ -1376,6 +1378,33 @@ export class DeathScreenEditor {
 		return elem;
 	}
 
+	public insertSpatialLayer(): DeathScreenElement | null {
+		const motion = this.getV2Motion();
+		if (!motion) {
+			this.openViperMotionConfirmDialog("añadir geometría espacial", () => this.insertSpatialLayer());
+			return null;
+		}
+		const used = new Set([...motion.layers.map((layer) => layer.id), ...(this.screen.elements ?? []).map((element) => element.id)]);
+		let index = 1;
+		while (used.has(`spatial-${index}`)) index++;
+		const id = `spatial-${index}`;
+		const layer: MotionLayer = { id, type: "spatial", x: 50, y: 50, width: 26, height: 26, spatial: this.defaultSpatialMotionConfig(1) };
+		const candidate = structuredClone(motion);
+		candidate.layers.push(layer);
+		const checked = validateMotionJson(candidate, { context: this.motionContext });
+		if (!checked.composition) { this.setStatusMessage(checked.errors[0] || "No se pudo añadir la geometría espacial."); return null; }
+		this.recordHistory();
+		motion.layers.push(layer);
+		const element = { id, type: "spatial", name: "Objeto 3D", x: 50, y: 50, width: 26, height: 26, style: {} } as DeathScreenElement;
+		(this.screen.elements ||= []).push(element);
+		this.selectElement(id);
+		this.hasUnsavedChanges = true;
+		this.onSync();
+		this.scheduleHiddenMotionPreviewRebuild();
+		this.updateAll();
+		return element;
+	}
+
 	private openInlineTextEditor(elem: DeathScreenElement, node: HTMLElement) {
 		if (this.inlineEditorEl) {
 			this.inlineEditorEl.remove();
@@ -1701,6 +1730,8 @@ export class DeathScreenEditor {
 		this.disposeHiddenMotionPreview();
 		this.canvasCubeScene?.dispose();
 		this.canvasCubeScene = null;
+		this.canvasSpatialScene?.dispose();
+		this.canvasSpatialScene = null;
 		this.closeAddAnimationMenu();
 		this.closeTopBarMoreMenu();
 		this.commandPaletteHandle?.close();
@@ -3216,6 +3247,7 @@ export class DeathScreenEditor {
 			{ label: "Texto", icon: "align-left" as StudioIconName, type: "text" as DeathScreenElementType, action: () => this.addElement("text", "Texto") },
 			{ label: "Forma", icon: "square" as StudioIconName, type: "shape" as DeathScreenElementType, action: () => this.insertShape("rectangle") },
 			{ label: "Vector", icon: "layers" as StudioIconName, type: "vector" as DeathScreenElementType, action: () => this.insertVectorLayer() },
+			{ label: "Objeto 3D", icon: "component" as StudioIconName, type: "spatial" as DeathScreenElementType, action: () => this.insertSpatialLayer() },
 			{ label: "Botón", icon: "check" as StudioIconName, type: "action_button" as DeathScreenElementType, action: () => this.addElement("action_button", "Reaparecer") },
 		].forEach((item) => {
 			const button = this.createSimpleActionButton(item.label, item.icon, item.action);
@@ -3918,6 +3950,7 @@ export class DeathScreenEditor {
 			{ n: "Botón Acción", icon: "check", type: "action_button", act: () => this.addElement("action_button", "Botón Reaparecer") },
 			{ n: "Línea Divisora", icon: "sliders", type: "shape", act: () => this.insertShape("line") },
 			{ n: "Vector", icon: "layers", type: "vector", act: () => this.insertVectorLayer() },
+			{ n: "Objeto 3D", icon: "component", type: "spatial", act: () => this.insertSpatialLayer() },
 			{ n: "Catálogo Completo", icon: "component", act: () => this.renderElementsCatalog() },
 		];
 
@@ -5494,6 +5527,8 @@ export class DeathScreenEditor {
 		}
 		this.canvasCubeScene?.dispose();
 		this.canvasCubeScene = null;
+		this.canvasSpatialScene?.dispose();
+		this.canvasSpatialScene = null;
 		this.canvasEl.innerHTML = "";
 		this.canvasEl.id = "viper-motion-preview";
 		for (const prop of this.canvasMotionParamProps) {
@@ -5537,6 +5572,14 @@ export class DeathScreenEditor {
 			}
 		}
 		this.canvasEl.appendChild(this.canvasBgLayer);
+		if (!this.isCanvasAnimationView && canvasMotion?.layers?.some((layer) => layer.spatial)) {
+			const host = document.createElement("div");
+			host.className = "viper-motion-spatial-scene";
+			host.style.cssText = "position:absolute;inset:0;z-index:1;pointer-events:none;overflow:hidden";
+			this.canvasEl.appendChild(host);
+			try { this.canvasSpatialScene = createSpatialCompositionScene(host, canvasMotion); }
+			catch (error) { host.remove(); console.warn("[Viper Motion] Vista espacial no disponible:", error); }
+		}
 		if (this.canvasBackdropMode === "dark" && this.screen.background?.animation?.enabled && this.screen.background.animation.type === "voxel_cubes") {
 			const motion = this.screen.motion as MotionComposition | undefined;
 			const ambientStart = this.getAmbientPhaseStart(motion);
@@ -6753,7 +6796,7 @@ export class DeathScreenEditor {
 		const v2Motion = this.getV2Motion();
 		const selectedV2LayerId = this.getSelectedElements()[0]?.id;
 		const selectedV2Layer = selectedV2LayerId ? v2Motion?.layers.find((layer) => layer.id === selectedV2LayerId) : undefined;
-		if (this.isAdvancedMode && v2Motion && selectedV2Layer?.type === "vector") {
+		if (this.isAdvancedMode && v2Motion && (selectedV2Layer?.type === "vector" || selectedV2Layer?.type === "spatial")) {
 			this.propertiesPanelEl.appendChild(this.renderSpatialLayerInspector(selectedV2Layer.id));
 		}
 		if (!v2Motion) {
@@ -13982,7 +14025,7 @@ export class DeathScreenEditor {
 		section.appendChild(heading);
 		const composition = this.getV2Motion();
 		const layer = composition?.layers.find((candidate) => candidate.id === layerId);
-		if (!composition || !layer || layer.type !== "vector") return section;
+		if (!composition || !layer || (layer.type !== "vector" && layer.type !== "spatial")) return section;
 		if (!layer.spatial) {
 			const explain = document.createElement("p"); explain.textContent = "Convierte esta capa vectorial en una pieza 3D editable y procedural."; explain.style.cssText = `margin:0;font-size:10px;line-height:1.4;color:${StudioTokens.colors.textSecondary};`;
 			const create = document.createElement("button"); create.type = "button"; create.textContent = "Crear geometría 3D";
@@ -14046,7 +14089,7 @@ export class DeathScreenEditor {
 	private async openSpatialMotionStudio(layerId: string): Promise<void> {
 		let composition = this.getV2Motion();
 		let layer = composition?.layers.find((candidate) => candidate.id === layerId);
-		if (!composition || !layer || layer.type !== "vector" || !layer.spatial) return;
+		if (!composition || !layer || (layer.type !== "vector" && layer.type !== "spatial") || !layer.spatial) return;
 		this.closeSpatialMotionPreview();
 		const dialog = document.createElement("dialog");
 		dialog.setAttribute("aria-label", "Vista previa espacial de Viper Motion");

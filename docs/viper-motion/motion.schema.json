@@ -3026,6 +3026,141 @@
                 },
                 "description": "desfase colectivo del generador (0–360°). Se anima en: layer."
               },
+              "radialInstanceRotation": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -720,
+                      "maximum": 720
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "rotación individual de cada instancia (±720°). Se anima en: layer."
+              },
+              "radialInstanceScale": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 5
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "escala individual de cada instancia (0–5). Se anima en: layer."
+              },
+              "radialInstanceOffset": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -500,
+                      "maximum": 500
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "desplazamiento radial individual (±500). Se anima en: layer."
+              },
               "draw": {
                 "type": "array",
                 "minItems": 2,

@@ -1,7 +1,9 @@
-import test, { describe } from 'node:test';
+import test, { after, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import {
+import { createServer } from 'vite';
+const motionVite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
+const {
   contractShapeCount,
   formatMotionText,
   getMotionInitialValues,
@@ -14,8 +16,8 @@ import {
   splitMotionTimeline,
   validateMotionCss,
   validateMotionJson,
-} from '../src/client/ui/studio/ViperMotion.ts';
-import { createServer } from 'vite';
+} = await motionVite.ssrLoadModule('/src/client/ui/studio/ViperMotion.ts');
+after(() => motionVite.close());
 
 test('las tres composiciones se pueden importar y exportar', () => {
   for (const name of ['tactical-override', 'digital-collapse', 'viper-core']) {

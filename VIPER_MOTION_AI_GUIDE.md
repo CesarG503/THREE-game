@@ -77,6 +77,20 @@ La lista viva siempre es la de la paleta. Si algo de esta tabla no aparece allí
 **Coreografía**
 - `layer.repeat` crea copias en círculo, rejilla o línea.
 - «Animar en cadena» las anima con un escalonado (`stagger`).
+- En una capa vectorial radial, `radialInstanceRotation`, `radialInstanceScale` y `radialInstanceOffset` animan cada copia sin separar su figura maestra. Añade un `stagger` a la pista para crear ondas; se guarda una sola pista y el motor limita el generador a 64 copias.
+
+Ejemplo declarativo:
+
+```json
+{
+  "target": "reactor-outer",
+  "at": 0,
+  "duration": 1200,
+  "properties": { "radialInstanceRotation": [0, 180, 0], "radialInstanceOffset": [0, 4, 0] },
+  "ease": "inOutSine",
+  "stagger": { "each": 30, "from": "center", "pattern": "wave", "wave": { "amplitude": 360, "frequency": 1.5 }, "seed": 17 }
+}
+```
 
 **Mover sin perder la animación**
 - Con la reproducción en pausa en un instante t, arrastra la capa:

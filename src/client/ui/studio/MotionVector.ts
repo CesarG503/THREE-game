@@ -17,6 +17,7 @@ export interface MotionVectorBuild {
 export interface MotionRadialInstance { index: number; angle: number; x: number; y: number; scale: number; rotation: number; }
 
 export type MotionRadialAnimatedProperty = "radialRadius" | "radialRotation" | "radialOrientation" | "radialScale" | "radialPhase";
+export type MotionRadialInstanceProperty = "radialInstanceRotation" | "radialInstanceScale" | "radialInstanceOffset";
 
 /** Deterministic layout calculation shared by the editor preview and runtime SVG renderer. */
 export function getRadialInstances(geometry: NonNullable<MotionLayer["geometry"]>, viewBox: [number, number, number, number]): MotionRadialInstance[] {
@@ -51,6 +52,7 @@ interface RadialRuntimeState {
 	viewBox: [number, number, number, number];
 	usesByIndex: SVGUseElement[][];
 	animated: Partial<Record<MotionRadialAnimatedProperty, number>>;
+	instanceAnimated: Array<Partial<Record<MotionRadialInstanceProperty, number>>>;
 }
 
 const radialRuntimeStates = new WeakMap<Element, RadialRuntimeState>();
@@ -72,9 +74,37 @@ function getRadialRuntimeState(layerNode: Element): RadialRuntimeState | undefin
 		const index = Number(use.dataset.vmInstance);
 		if (Number.isInteger(index) && usesByIndex[index]) usesByIndex[index]!.push(use);
 	}
-	const state = { group, base, viewBox, usesByIndex, animated: {} };
+	const state = { group, base, viewBox, usesByIndex, animated: {}, instanceAnimated: usesByIndex.map(() => ({})) };
 	radialRuntimeStates.set(layerNode, state);
 	return state;
+}
+
+function renderRadialIndex(state: RadialRuntimeState, index: number): void {
+	const uses = state.usesByIndex[index];
+	if (!uses?.length) return;
+	const { base, viewBox, animated } = state;
+	const count = state.usesByIndex.length;
+	const start = base.startAngle ?? -90, span = base.angleSpan ?? 360;
+	const angularDivisor = span >= 360 ? count : Math.max(1, count - 1);
+	const phase = animated.radialPhase ?? base.phase ?? 0;
+	const radius = animated.radialRadius ?? base.radius;
+	const scaleStart = base.scaleStart ?? 1, scaleEnd = base.scaleEnd ?? scaleStart;
+	const rotationStart = base.rotationStart ?? 0, rotationEnd = base.rotationEnd ?? rotationStart;
+	const centerX = viewBox[0] + viewBox[2] / 2, centerY = viewBox[1] + viewBox[3] / 2;
+	const mix = animated.radialOrientation === undefined ? 0 : animated.radialOrientation / 360;
+	const rotationOffset = animated.radialRotation ?? 0, scaleMultiplier = animated.radialScale ?? 1;
+	const t = count <= 1 ? 0 : index / (count - 1);
+	const angle = start + phase + span * (index / angularDivisor);
+	const radians = angle * Math.PI / 180;
+	const perInstance = state.instanceAnimated[index]!;
+	const radialPosition = radius + (perInstance.radialInstanceOffset ?? 0);
+	const x = centerX + Math.cos(radians) * radialPosition, y = centerY + Math.sin(radians) * radialPosition;
+	const orientation = animated.radialOrientation === undefined ? base.orientation : "fixed";
+	const layoutRotation = orientation === "radial" ? angle : orientation === "tangent" ? angle + 90 : 0;
+	const rotation = layoutRotation + rotationStart + (rotationEnd - rotationStart) * t + (animated.radialOrientation === undefined ? 0 : angle * mix) + rotationOffset + (perInstance.radialInstanceRotation ?? 0);
+	const scale = (scaleStart + (scaleEnd - scaleStart) * t) * scaleMultiplier * (perInstance.radialInstanceScale ?? 1);
+	const transform = `translate(${x} ${y}) rotate(${rotation}) scale(${scale}) translate(${-centerX} ${-centerY})`;
+	for (const use of uses) use.setAttribute("transform", transform);
 }
 
 /** Updates retained <use> transforms. Geometry, viewBox and instance-node lookups are cached per generated group. */
@@ -86,31 +116,17 @@ export function setMotionRadialValues(layerNode: Element, patch: Partial<Record<
 		if (Number.isFinite(value)) { state.animated[property] = value; changed = true; }
 	}
 	if (!changed) return;
-	const { base, viewBox, animated, usesByIndex } = state;
-	const count = usesByIndex.length;
-	const start = base.startAngle ?? -90, span = base.angleSpan ?? 360;
-	const angularDivisor = span >= 360 ? count : Math.max(1, count - 1);
-	const phase = animated.radialPhase ?? base.phase ?? 0;
-	const radius = animated.radialRadius ?? base.radius;
-	const scaleStart = base.scaleStart ?? 1, scaleEnd = base.scaleEnd ?? scaleStart;
-	const rotationStart = base.rotationStart ?? 0, rotationEnd = base.rotationEnd ?? rotationStart;
-	const centerX = viewBox[0] + viewBox[2] / 2, centerY = viewBox[1] + viewBox[3] / 2;
-	const mix = animated.radialOrientation === undefined ? 0 : animated.radialOrientation / 360;
-	const rotationOffset = animated.radialRotation ?? 0, scaleMultiplier = animated.radialScale ?? 1;
-	for (let index = 0; index < count; index++) {
-		const uses = usesByIndex[index]!;
-		if (!uses.length) continue;
-		const t = count <= 1 ? 0 : index / (count - 1);
-		const angle = start + phase + span * (index / angularDivisor);
-		const radians = angle * Math.PI / 180;
-		const x = centerX + Math.cos(radians) * radius, y = centerY + Math.sin(radians) * radius;
-		const orientation = animated.radialOrientation === undefined ? base.orientation : "fixed";
-		const layoutRotation = orientation === "radial" ? angle : orientation === "tangent" ? angle + 90 : 0;
-		const rotation = layoutRotation + rotationStart + (rotationEnd - rotationStart) * t + (animated.radialOrientation === undefined ? 0 : angle * mix) + rotationOffset;
-		const scale = (scaleStart + (scaleEnd - scaleStart) * t) * scaleMultiplier;
-		const transform = `translate(${x} ${y}) rotate(${rotation}) scale(${scale}) translate(${-centerX} ${-centerY})`;
-		for (const use of uses) use.setAttribute("transform", transform);
+	for (let index = 0; index < state.usesByIndex.length; index++) renderRadialIndex(state, index);
+}
+
+/** Applies individual declarative offsets/rotation/scale while preserving the linked master and collective transform. */
+export function setMotionRadialInstanceValues(layerNode: Element, index: number, patch: Partial<Record<MotionRadialInstanceProperty, number>>): void {
+	const state = getRadialRuntimeState(layerNode);
+	if (!state || !Number.isInteger(index) || !state.usesByIndex[index]) return;
+	for (const [property, value] of Object.entries(patch) as [MotionRadialInstanceProperty, number][]) {
+		if (Number.isFinite(value)) state.instanceAnimated[index]![property] = value;
 	}
+	renderRadialIndex(state, index);
 }
 
 /** Single-property compatibility helper. Animation runners should use the batched setter once per render tick. */

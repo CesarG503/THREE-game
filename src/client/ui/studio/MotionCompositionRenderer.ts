@@ -1,7 +1,8 @@
+import type { Timeline } from "animejs/timeline";
 import { createDeathCubeScene, type DeathCubeScene } from "./DeathCubeBackground";
 import { getAssetFileBlob } from "../../platform/api";
 import { buildProgressBar, type HudLiveWidget } from "../deathScreen/DeathHudRuntime";
-import { applyMotionFinalStates, applyMotionInitialStates, createMotionPreviewTimeline, getMotionPhaseSpan, playMotionTracks, type MotionAnimation, type MotionPreviewController } from "./MotionTimeline";
+import { applyMotionFinalStates, applyMotionInitialStates, createMotionPreviewTimeline, getMotionPhaseSpan, playMotionTracks, type MotionAnimation, type MotionPreviewController, type MotionTimelineExtension } from "./MotionTimeline";
 import {
 	DEATH_ONLY_LAYER_TYPES,
 	MOTION_FONTS,
@@ -39,6 +40,8 @@ export interface MotionRendererOptions {
 	 * phases (renderer.preview). poster: the composed frame after the entrance, nothing moves (thumbnails).
 	 */
 	mode?: "live" | "preview" | "poster";
+	/** Optional trusted renderer hook; joins the same Anime.js timeline used by 2D/SVG preview. */
+	previewTimelineExtension?: (timeline: Timeline) => MotionTimelineExtension | void;
 }
 
 export interface MotionRenderer {
@@ -299,6 +302,7 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 			cssRoot: root,
 			background: scene ? { seek: (time, paused) => scene.seek(time, paused) } : undefined,
 			segments: segmentIndex ?? undefined,
+			extendTimeline: options.previewTimelineExtension,
 		});
 		scene?.play(composition.backgroundTimeline || [], false, {
 			labels: composition.labels,

@@ -1,12 +1,19 @@
 // Viper Motion v2 — the shared contract (server/shared/viperMotionContract.ts).
 // Adversarial cases come from the independent security review (.viper-ai/LOGS/2026-12-09-codex-auditoria-contrato-v2.md):
 // these tests check the validator; the browser-level checks (requests, visibility, cleanup) run in block 8.
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'vite';
-import * as contract from '../server/shared/viperMotionContract.ts';
-import { validateMotionJson, validateMotionCss } from '../src/client/ui/studio/ViperMotion.ts';
+const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
+const [contract, motion, validation] = await Promise.all([
+  vite.ssrLoadModule('/server/shared/viperMotionContract.ts'),
+  vite.ssrLoadModule('/src/client/ui/studio/ViperMotion.ts'),
+  vite.ssrLoadModule('/server/services/ViperMotionValidation.ts'),
+]);
+const { validateMotionJson, validateMotionCss } = motion;
+const { assertValidMotionComposition } = validation;
+after(() => vite.close());
 
 const { validateMotionComposition, computeStaggerDelays, staggerUpperBound, resolveSpreadValue, parseMotionPath, expandMotionTrack, MOTION_EFFECTS, MOTION_PROPERTIES, isMotionStyleKey, buildMotionSchema } = contract;
 
@@ -94,9 +101,6 @@ test('estilos JSON: las mismas reglas que el CSS y solo claves del contrato', ()
 });
 
 test('paridad: cliente y servidor dan el mismo veredicto y no se contaminan prototipos', async () => {
-  const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
-  try {
-    const { assertValidMotionComposition } = await vite.ssrLoadModule('/server/services/ViperMotionValidation.ts');
     const scene = { layout: 'orbital', count: 21, colors: ['#ffffff'], size: 20, spread: 1, depth: 100, perspective: 800, speed: 1, intensity: 0.5, orbit: 1, cameraX: 0, cameraY: 0, rotation: 0, glow: 0 };
     const corpus = [
       { schemaVersion: 1, name: 'Sin id', compatibleTypes: ['death'], durationMs: 1000, layers: [{ type: 'text' }], timeline: [{ at: 0, duration: 1, properties: { opacity: [0, 1] } }] },
@@ -117,9 +121,6 @@ test('paridad: cliente y servidor dan el mismo veredicto y no se contaminan prot
     assert.equal(validateMotionJson(corpus[1]).errors.length, 0, 'las escenas antiguas de 21 cubos se adaptan en ambos lados');
     assert.equal({}.polluted, undefined);
     assert.equal(Object.prototype.polluted, undefined);
-  } finally {
-    await vite.close();
-  }
 });
 
 test('acciones protegidas: no se pueden ocultar, alejar ni animar en ambiente', () => {

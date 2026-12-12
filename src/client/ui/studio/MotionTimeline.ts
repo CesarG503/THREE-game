@@ -10,7 +10,9 @@ import {
 	rescopeMotionVectorIds,
 	restoreMotionShapeGeometry,
 	setMotionRadialValues,
+	setMotionRadialInstanceValues,
 	type MotionRadialAnimatedProperty,
+	type MotionRadialInstanceProperty,
 } from "./MotionVector";
 import {
 	MOTION_EASE_NAMES,
@@ -204,6 +206,7 @@ const MORPHABLE_TAGS = new Set(["path", "polygon", "polyline"]);
 const MORPH_SAMPLES = 240;
 const DRAWABLE_PATH_LENGTH = 1000;
 const RADIAL_PROPERTIES: MotionRadialAnimatedProperty[] = ["radialRadius", "radialRotation", "radialOrientation", "radialScale", "radialPhase"];
+const RADIAL_INSTANCE_PROPERTIES: MotionRadialInstanceProperty[] = ["radialInstanceRotation", "radialInstanceScale", "radialInstanceOffset"];
 const drawableCache = new WeakMap<SVGGeometryElement, DrawableTarget>();
 const morphCache = new WeakMap<SVGGeometryElement, ShapeMorphCacheEntry>();
 
@@ -371,7 +374,7 @@ function sampleMorphPair(
 			console.warn(`[Motion] morph omitido hacia "${to}": precisión de muestreo inválida.`);
 			return null;
 		}
-		const computed = morphTo(targetForSample, precision)(probe, 0, 1);
+		const computed = morphTo(targetForSample, precision)(probe, 0, [probe]);
 		if (!Array.isArray(computed) || typeof computed[0] !== "string" || typeof computed[1] !== "string") {
 			console.warn(`[Motion] morph omitido hacia "${to}": morphTo no devolvió un par válido.`);
 			return null;
@@ -765,12 +768,36 @@ interface MotionTrackInstance {
 	drawTarget?: DrawableTarget;
 	scramble?: { values: number[]; segmentIndex: number };
 	radial?: Partial<Record<MotionRadialAnimatedProperty, number[]>>;
+	radialInstances?: Array<{ delay: number; properties: Partial<Record<MotionRadialInstanceProperty, number[]>> }>;
 	/** Start and length in real milliseconds (already divided by the composition speed). */
 	start: number;
 	duration: number;
 	ease: string | ((t: number) => number);
 	loop?: number | true;
 	alternate?: boolean;
+}
+
+function addRadialInstanceTweens(timeline: Timeline, item: MotionTrackInstance, offset: number, loop?: number): void {
+	for (let index = 0; index < (item.radialInstances?.length ?? 0); index++) {
+		const instance = item.radialInstances![index]!;
+		const proxy: Partial<Record<MotionRadialInstanceProperty, number>> = {};
+		for (const [key, values] of Object.entries(instance.properties)) if (values?.length) proxy[key as MotionRadialInstanceProperty] = values[0]!;
+		const update = () => setMotionRadialInstanceValues(item.node, index, proxy);
+		timeline.add(proxy, {
+			...Object.fromEntries(Object.entries(instance.properties).filter((entry): entry is [string, number[]] => Array.isArray(entry[1]))),
+			duration: item.duration,
+			ease: item.ease,
+			...(loop !== undefined ? { loop, alternate: item.alternate } : {}),
+			onUpdate: update,
+			onRender: update,
+		}, offset + item.start + instance.delay);
+	}
+}
+
+function createRadialInstanceProxy(instance: NonNullable<MotionTrackInstance["radialInstances"]>[number]): Partial<Record<MotionRadialInstanceProperty, number>> {
+	const proxy: Partial<Record<MotionRadialInstanceProperty, number>> = {};
+	for (const [key, values] of Object.entries(instance.properties)) if (values?.length) proxy[key as MotionRadialInstanceProperty] = values[0]!;
+	return proxy;
 }
 
 function contractSegmentCount(content: string | undefined, kind: MotionSegmentKind): number {
@@ -835,6 +862,15 @@ function resolveTrackInstances(
 			const resolved = resolveTrackValues(track, index, targets.length, intensity);
 			const properties = toAnimeProperties(resolved);
 			const radial = Object.fromEntries(RADIAL_PROPERTIES.flatMap((key) => Array.isArray(resolved[key]) ? [[key, resolved[key] as number[]]] : [])) as Partial<Record<MotionRadialAnimatedProperty, number[]>>;
+			const layerId = "dataset" in node ? (node as HTMLElement).dataset.elementId : undefined;
+			const radialGeometry = layerById?.get(layerId ?? "")?.geometry;
+			const radialCount = radialGeometry?.kind === "radial" ? Math.min(MOTION_LIMITS.radialInstancesPerLayer, Math.max(0, Math.floor(radialGeometry.count))) : 0;
+			const radialInstanceDelays = computeStaggerDelays(track.stagger, radialCount).map(delay => Math.min(delay, maxDelayByEnd));
+			const radialInstances = Array.from({ length: radialCount }, (_, instanceIndex) => {
+				const perInstance = resolveTrackValues(track, instanceIndex, Math.max(1, radialCount), intensity);
+				const instanceProperties = Object.fromEntries(RADIAL_INSTANCE_PROPERTIES.flatMap(key => Array.isArray(perInstance[key]) ? [[key, perInstance[key] as number[]]] : [])) as Partial<Record<MotionRadialInstanceProperty, number[]>>;
+				return { delay: (radialInstanceDelays[instanceIndex] ?? 0) / speed, properties: instanceProperties };
+			}).filter(instance => Object.keys(instance.properties).length > 0);
 			let draw: string[] | undefined;
 			let drawTarget: DrawableTarget | undefined;
 			let hasUnpreparedShapeProp = false;
@@ -895,7 +931,8 @@ function resolveTrackInstances(
 			const scramble = scrambleValues && scrambleValues.length >= 2
 				? { values: scrambleValues, segmentIndex: index }
 				: undefined;
-			if (!Object.keys(properties).length && !scramble && !drawTarget && !hasUnpreparedShapeProp && !Object.keys(radial).length) return;
+			for (const key of RADIAL_INSTANCE_PROPERTIES) delete properties[key];
+			if (!Object.keys(properties).length && !scramble && !drawTarget && !hasUnpreparedShapeProp && !Object.keys(radial).length && !radialInstances.length) return;
 			const delay = start + Math.min(delays[index] ?? 0, bound);
 			instances.push({
 				node,
@@ -903,6 +940,7 @@ function resolveTrackInstances(
 				...(draw && drawTarget ? { draw, drawTarget } : {}),
 				...(scramble ? { scramble } : {}),
 				...(Object.keys(radial).length ? { radial } : {}),
+				...(radialInstances.length ? { radialInstances } : {}),
 				start: delay / speed,
 				duration: track.duration / speed,
 				ease,
@@ -926,7 +964,7 @@ export function getMotionPhaseSpan(
 	const items = resolveTrackInstances(resolveNode, tracks, { ...options, prepare: false });
 	const itemsSpan = Math.max(
 		0,
-		...items.map((i) => i.start + i.duration * (typeof i.loop === "number" ? i.loop + 1 : 1)),
+		...items.map((i) => i.start + Math.max(0, ...(i.radialInstances ?? []).map(instance => instance.delay)) + i.duration * (typeof i.loop === "number" ? i.loop + 1 : 1)),
 	);
 	return Math.max(getMotionPhaseDuration(tracks, options.composition?.labels) / speed, itemsSpan);
 }
@@ -962,6 +1000,18 @@ export function playMotionTracks(
 			const anim = animate(proxy, {
 				...Object.fromEntries(Object.entries(item.radial).filter((entry): entry is [string, number[]] => Array.isArray(entry[1]))),
 				duration: item.duration, delay: item.start, ease: item.ease,
+				...(item.loop !== undefined ? { loop: item.loop, alternate: item.alternate } : {}),
+				onUpdate: update, onRender: update, onComplete: update,
+			});
+			started.push({ cancel: () => anim.cancel(), targetNode: item.node });
+		}
+		for (let index = 0; index < (item.radialInstances?.length ?? 0); index++) {
+			const instance = item.radialInstances![index]!;
+			const proxy = createRadialInstanceProxy(instance);
+			const update = () => setMotionRadialInstanceValues(item.node, index, proxy);
+			const anim = animate(proxy, {
+				...Object.fromEntries(Object.entries(instance.properties).filter((entry): entry is [string, number[]] => Array.isArray(entry[1]))),
+				duration: item.duration, delay: item.start + instance.delay, ease: item.ease,
 				...(item.loop !== undefined ? { loop: item.loop, alternate: item.alternate } : {}),
 				onUpdate: update, onRender: update, onComplete: update,
 			});
@@ -1062,9 +1112,13 @@ export interface MotionPreviewOptions {
 	background?: { seek(time: number, paused?: boolean): void };
 	/** Split text segments index for tracks targeting chars, words or lines. */
 	segments?: MotionSegmentIndex;
+	/** Adds renderer-owned animation targets to this composition's existing timeline. */
+	extendTimeline?: (timeline: Timeline) => MotionTimelineExtension | void;
 	/** Called once the exit reached its end (the preview stays on the last frame). */
 	onComplete?: () => void;
 }
+
+export interface MotionTimelineExtension { onUpdate?: () => void; dispose?: () => void; }
 
 /**
  * One Anime.js timeline for the three phases, so the editor can play, pause, restart and scrub a composition.
@@ -1094,7 +1148,8 @@ export function createMotionPreviewTimeline(
 
 	const listeners = new Set<(time: number, playing: boolean) => void>();
 	let disposed = false;
-	const notify = () => { if (!disposed) for (const l of listeners) l(timeline.currentTime, !timeline.paused); };
+	let timelineExtension: MotionTimelineExtension | undefined;
+	const notify = () => { if (!disposed) { timelineExtension?.onUpdate?.(); for (const l of listeners) l(timeline.currentTime, !timeline.paused); } };
 	const timeline: Timeline = createTimeline({
 		autoplay: false,
 		onUpdate: notify,
@@ -1158,11 +1213,13 @@ export function createMotionPreviewTimeline(
 					onUpdate: update, onRender: update,
 				}, offset + item.start);
 			}
+			addRadialInstanceTweens(timeline, item, offset, loop);
 		}
 	};
 	add(enterItems, 0);
 	add(ambientItems, enterEnd, ambientMs);
 	add(exitItems, exitStart);
+	timelineExtension = options.extendTimeline?.(timeline) || undefined;
 	// Keeps the timeline as long as the three phases even when a phase has no tracks.
 	timeline.add({ duration: 1 }, duration - 1);
 
@@ -1196,7 +1253,7 @@ export function createMotionPreviewTimeline(
 		onUpdate(listener) { listeners.add(listener); return () => listeners.delete(listener); },
 		dispose() {
 			if (disposed) return;
-			disposed = true; listeners.clear(); timeline.cancel();
+			disposed = true; listeners.clear(); timelineExtension?.dispose?.(); timeline.cancel();
 		},
 	};
 	return controller;

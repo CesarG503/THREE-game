@@ -25,7 +25,7 @@ export const MOTION_LIMITS = {
 	depth: 10, listLength: 256, stringLength: 2000, contentLength: 500,
 	propertiesPerTrack: 8, keyframes: 12, targetsPerTrack: 200, animatedTargets: 1500,
 	segmentsPerLayer: 160, segments: 400, variableLength: 32,
-	shapesPerLayer: 48, shapes: 96, generatedShapeInstances: 256, pathCommands: 300, pathChars: 2000, polygonPoints: 64,
+	shapesPerLayer: 48, shapes: 96, generatedShapeInstances: 256, radialInstancesPerLayer: 64, pathCommands: 300, pathChars: 2000, polygonPoints: 64,
 	morphTracks: 8, motionPathTracks: 8, gradientsPerLayer: 8, gradientStops: 8, patternsPerLayer: 4,
 	ambientTracks: 24, loops: 5, params: 16, labels: 16, effects: 24, blurLayers: 6, blurPx: 16,
 	cssDeclarations: 128, cssKeyframes: 16, cssIterations: 5,
@@ -115,6 +115,9 @@ export const MOTION_PROPERTIES: Record<string, PropSpec> = {
 	radialOrientation: { kind: "number", min: 0, max: 360, on: ["layer"], label: "orientación fija → radial (0–360°)" },
 	radialScale: { kind: "number", min: 0.01, max: 5, on: ["layer"], label: "escala colectiva del generador (0.01–5)" },
 	radialPhase: { kind: "number", min: 0, max: 360, on: ["layer"], label: "desfase colectivo del generador (0–360°)" },
+	radialInstanceRotation: { kind: "number", min: -720, max: 720, on: ["layer"], label: "rotación individual de cada instancia (±720°)" },
+	radialInstanceScale: { kind: "number", min: 0, max: 5, on: ["layer"], label: "escala individual de cada instancia (0–5)" },
+	radialInstanceOffset: { kind: "number", min: -500, max: 500, on: ["layer"], label: "desplazamiento radial individual (±500)" },
 	draw: { kind: "draw", on: ["shape"], label: "\"inicio fin\" entre 0 y 1, p. ej. \"0 1\"" },
 	morph: { kind: "morph", on: ["shape"], label: "{ \"to\": \"idDeFigura\" }" },
 	motionPath: { kind: "motionPath", on: ["shape"], label: "{ \"shape\": \"idDeTrazado\" }" },
@@ -1252,6 +1255,10 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 		const props = track.properties;
 		if (!isObj(props) || !Object.keys(props).length) { errors.push(`${at}.properties: usa un objeto como { "opacity": [0, 1] }.`); return; }
 		if (Object.keys(props).length > MOTION_LIMITS.propertiesPerTrack) errors.push(`${at}.properties: hasta ${MOTION_LIMITS.propertiesPerTrack} propiedades por pista.`);
+		if (Object.keys(props).some(key => key.startsWith("radialInstance"))) {
+			const radialCount = Math.max(0, ...layerIds.map(id => infos.get(id)!.layer.geometry?.kind === "radial" ? Math.min(MOTION_LIMITS.radialInstancesPerLayer, infos.get(id)!.layer.geometry!.count) : 0));
+			maxDelay = Math.max(maxDelay, staggerUpperBound(track.stagger, radialCount));
+		}
 		const cycleMs = isNum(track.duration) ? (track.alternate || phase === "ambient" && track.alternate !== false ? track.duration * 2 : track.duration) : Infinity;
 		for (const [key, value] of Object.entries<any>(props)) {
 			const pat = `${at}.properties.${key}`;

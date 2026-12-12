@@ -282,6 +282,8 @@ export class DeathScreenEditor {
 	private canvasDragBadgeText: string | null = null;
 	private canvasPreviewRenderer: MotionRenderer | null = null;
 	private canvasPreviewKey = "";
+	private spatialPreviewDialog: HTMLDialogElement | null = null;
+	private spatialPreviewRenderer: MotionRenderer | null = null;
 	private addAnimationMenuEl: HTMLElement | null = null;
 	private addAnimationMenuOutsideHandler: ((event: MouseEvent) => void) | null = null;
 	private addAnimationMenuKeyHandler: ((event: KeyboardEvent) => void) | null = null;
@@ -1638,6 +1640,7 @@ export class DeathScreenEditor {
 
 	public dispose() {
 		this.flushDraft();
+		this.closeSpatialMotionPreview();
 		if (this.draftFlushHandler && typeof window !== "undefined") window.removeEventListener("pagehide", this.draftFlushHandler);
 		this.draftFlushHandler = null;
 		this.routeWatch?.abort();
@@ -13852,6 +13855,16 @@ export class DeathScreenEditor {
 			section.appendChild(combineBtn);
 		}
 
+		if (!track.segments && track.shapes === undefined && targetLayers.some(layer => layer.geometry?.kind === "radial")) {
+			const spatialBtn = document.createElement("button");
+			spatialBtn.type = "button";
+			spatialBtn.textContent = "Vista espacial 3D · prototipo";
+			spatialBtn.setAttribute("aria-label", "Abrir vista espacial 3D de esta composición");
+			spatialBtn.style.cssText = `width:100%;background:${StudioTokens.colors.surface3};border:1px solid ${StudioTokens.colors.accentBorder};color:${StudioTokens.colors.textPrimary};padding:7px 8px;border-radius:${StudioTokens.radii.sm};font-size:11px;font-weight:600;cursor:pointer;`;
+			spatialBtn.onclick = () => { void this.openSpatialMotionPreview(motion); };
+			section.appendChild(spatialBtn);
+		}
+
 		// 11. Duplicar y Eliminar animación
 		const actionErr = makeErr();
 		const actionRow = document.createElement("div");
@@ -13909,6 +13922,73 @@ export class DeathScreenEditor {
 		actionRow.append(dupBtn, delBtn);
 		section.append(actionRow, actionErr);
 		return section;
+	}
+
+	private async openSpatialMotionPreview(motion: MotionComposition): Promise<void> {
+		this.closeSpatialMotionPreview();
+		const dialog = document.createElement("dialog");
+		dialog.setAttribute("aria-label", "Vista espacial de Viper Motion");
+		dialog.style.cssText = `width:min(760px,92vw);max-height:90vh;padding:16px;background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};border:1px solid ${StudioTokens.colors.accentBorder};border-radius:${StudioTokens.radii.lg};box-shadow:0 24px 80px rgba(0,0,0,.62);`;
+		const header = document.createElement("div");
+		header.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;";
+		const title = document.createElement("strong"); title.textContent = "Spatial Motion · prototipo";
+		const close = document.createElement("button"); close.type = "button"; close.textContent = "Cerrar"; close.style.cssText = "padding:6px 10px;cursor:pointer;";
+		header.append(title, close);
+		const host = document.createElement("div");
+		host.setAttribute("aria-label", "Vista previa 3D aislada");
+		host.style.cssText = "width:100%;height:min(52vh,420px);min-height:240px;overflow:hidden;border:1px solid rgba(79,217,237,.25);border-radius:10px;background:#050a10;";
+		const controls = document.createElement("div"); controls.style.cssText = "display:grid;grid-template-columns:auto auto 1fr;align-items:center;gap:8px;margin-top:12px;";
+		const playPause = document.createElement("button"); playPause.type = "button"; playPause.textContent = "Pausar";
+		const restart = document.createElement("button"); restart.type = "button"; restart.textContent = "Reiniciar";
+		const scrub = document.createElement("input"); scrub.type = "range"; scrub.min = "0"; scrub.value = "0"; scrub.setAttribute("aria-label", "Tiempo de Spatial Motion");
+		controls.append(playPause, restart, scrub);
+		const note = document.createElement("p"); note.textContent = "Vista experimental en una escena Three.js aislada. Usa el mismo timeline del preview; no modifica la escena de juego."; note.style.cssText = `margin:10px 0 0;color:${StudioTokens.colors.textSecondary};font-size:11px;line-height:1.4;`;
+		dialog.append(header, host, controls, note);
+		document.body.appendChild(dialog);
+		this.spatialPreviewDialog = dialog;
+		close.onclick = () => dialog.close();
+		dialog.addEventListener("close", () => {
+			this.spatialPreviewRenderer?.dispose();
+			this.spatialPreviewRenderer = null;
+			dialog.remove();
+			if (this.spatialPreviewDialog === dialog) this.spatialPreviewDialog = null;
+		}, { once: true });
+		dialog.showModal();
+		try {
+			const { attachSpatialMotionPrototype } = await import("./studio/SpatialMotionPrototype");
+			if (dialog !== this.spatialPreviewDialog || !dialog.open) return;
+			const renderer = createMotionRenderer(motion, {
+				context: this.motionContext,
+				mode: "preview",
+				variables: this.getSampleMotionVariables(),
+				reducedMotion: false,
+				previewTimelineExtension: timeline => attachSpatialMotionPrototype(host, timeline),
+			});
+			renderer.element.style.visibility = "hidden";
+			this.spatialPreviewRenderer = renderer;
+			dialog.appendChild(renderer.element);
+			renderer.start();
+			const preview = renderer.preview;
+			if (preview) {
+				scrub.max = String(preview.duration);
+				playPause.onclick = () => { if (preview.playing) preview.pause(); else preview.play(); };
+				restart.onclick = () => preview.restart();
+				scrub.oninput = () => preview.seek(Number(scrub.value));
+				preview.onUpdate((time, playing) => { scrub.value = String(time); playPause.textContent = playing ? "Pausar" : "Reproducir"; });
+			}
+		} catch (error) {
+			note.textContent = `No se pudo abrir la vista espacial: ${error instanceof Error ? error.message : "error de inicialización"}`;
+		}
+	}
+
+	private closeSpatialMotionPreview(): void {
+		if (this.spatialPreviewDialog?.open) this.spatialPreviewDialog.close();
+		else {
+			this.spatialPreviewRenderer?.dispose();
+			this.spatialPreviewRenderer = null;
+			this.spatialPreviewDialog?.remove();
+			this.spatialPreviewDialog = null;
+		}
 	}
 
 	public addKeyframe(elemId: string, property: string, value: any) {

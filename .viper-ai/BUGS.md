@@ -1,11 +1,20 @@
-# Viper Motion 1.1 — riesgos abiertos
+# Viper Motion 1.1 — limitaciones y riesgos abiertos
 
-- No existe `.viper-ai/` previo ni logs de sesión previos en este checkout; se inicia este registro.
-- Sin golden visual/temporal histórica, la migración Anime.js no puede declararse compatible.
-- El modelo Motion v2 contiene capas/pistas y helper de repetición, pero no un generador procedural paramétrico enlazado a una pieza maestra.
-- No hay runtime Viper Motion Three.js; el player construye DOM/SVG. Spatial Motion debe esperar a que radial y el Reactor prueben una necesidad que SVG no cubra.
-- La instalación actual 4.3.6 no incluye la API de adaptador Three incorporada a partir de Anime.js 4.5.
-- Pendiente: `stagger` de MotionTimeline distribuye retrasos de objetivos/capas, pero una pista dirigida a una capa radial no distribuye keyframes diferentes entre instancias `<use>`.
-- Pendiente: probar los controles visibles de import/export y Auto-Key/Graph Editor para propiedades radiales. Guardar, recargar y deshacer una edición en Studio ya pasan en Playwright.
-- `npm run typecheck` sigue fallando por errores existentes en CameraController, CharacterController, LogicCameraSystem, `api.ts` y VehicleTronWall; el único error de esta iteración (`orientChk`) se corrigió.
-- El harness aislado de Studio genera errores repetidos del WebSocket global ausente (`reading 'send'`); están filtrados en el test de Studio. El test dedicado del renderer de runtime no los produce.
+## Alto
+
+- **Spatial runtime incompleto:** el renderer normal `MotionCompositionRenderer` para juego/DeathScreen no consume `MotionLayer.spatial`. La preview 3D del Studio funciona, pero juego/DeathScreen no reproducen todavía esa geometría. Repro: abrir `examples/viper-motion/spatial-studio-study.json` en el preview y comparar con reproducción normal.
+- **Persistencia real no verificada:** no hay sesión autenticada ni mapa de pruebas autorizado; no se probó respuesta del servidor ni recarga desde PostgreSQL/MinIO. Las pruebas Playwright usan fixture `localStorage` y no prueban persistencia del servidor.
+- **Tres alertas high en el audit npm:** `prisma`, `@prisma/config` y `effect` 3.20.0. Persisten con Prisma 7.10.1; npm propone Prisma 6.12.0 como downgrade. No se aplicó downgrade ni override. Rutas y mitigaciones en `SECURITY_AUDIT_2026-12-12.md`.
+
+## Medio
+
+- **Auto-Key para Motion v2 ausente:** el modelo de pistas v2 no guarda tiempos de keyframe. El botón está deshabilitado para v2; Graph Editor solo escribe la curva ease Bézier de la pista seleccionada.
+- **Import/export UI sin verificación:** el contrato/schema aceptan Spatial Motion, pero no se hizo roundtrip desde los controles visibles del Studio.
+- **Reverse no expuesto:** preview común permite seek, pause, restart y reproducción; el controlador actual no expone reverse.
+- **Playwright usa persistencia simulada:** el caso E2E verifica UI, edición, reload y undo contra un fixture local, no backend ni mapas reales.
+
+## Bajo
+
+- **Sin gizmo 3D:** transformación usa sliders y campos numéricos con preview inmediata y reset; la precisión manual funciona, falta manipulación directa.
+- **Sin captura GPU real:** se verifican disposal de renderer, malla/material/geometry y `ResizeObserver` con harness WebGL/renderer; no se observó telemetría de memoria GPU de un navegador usuario.
+- `fflate` 0.8.4 no tiene versión corregida confirmada en el advisory. No hay import de ZIP/modelos arbitrarios ni descompresión de bytes de usuario en esta iteración; mantener ese flujo deshabilitado hasta imponer límites medidos.

@@ -1,37 +1,38 @@
-# Viper Motion 1.1 — estado de trabajo
+# Viper Motion 1.1 — estado actual · 12 dic 2026
 
-## Continuación 12 de diciembre
+## Rama y límites de trabajo
 
-- Anime.js 4.5.0 fijado en `20f0bea`; compatibilidad peer declarada con Three.js `>=0.150.0` (proyecto `0.182.0`). Se revisó tarball oficial; Anime.js no figura en `npm audit --omit=dev`.
-- Cache radial y composición de actualizaciones por cuadro en `24062eb`: estado con `WeakMap` por capa, parseo/consulta inicial, referencias agrupadas por índice; transformaciones por instancia vinculada sin recrear SVG. Se dejó de escribir JSON de diagnóstico en cada frame.
-- Coreografía por instancia: propiedades declarativas `radialInstanceRotation`, `radialInstanceScale`, `radialInstanceOffset`, pista única con `stagger` reproducible; Reactor muestra onda. E2E Chromium valida deltas distintos entre instancias.
-- `setMotionRadialValues()` quedó cacheado por capa (WeakMap) y las claves se agrupan en una actualización del timeline. Benchmark comparable en Chromium: 120 cuadros × 48 nodos `<use>`, algoritmo previo 155 ms / actual 25.7 ms; transforms finales iguales (~6× en esta corrida, no garantía universal).
-- Spatial Motion aislado usa `animejs/adapters/three`, un `InstancedMesh` de 24 partes, materiales/luces/cámara propios y el mismo timeline del preview. Botón contextual en Inspector abre el diálogo experimental; seek/pausa/reinicio/cierre y disposal WebGL pasan en Playwright. No modifica escena de juego ni el JSON de composición; sigue siendo un prototipo, no un editor 3D completo.
-- Suite Viper: `scripts/viperMotionAudit.test.mjs` 4/4; Playwright 6/6; `npm test` 365/365 tras cambiar dos pruebas de imports `.ts` directos a Vite SSR.
-- Al actualizar a Anime.js 4.5.0, el chequeo cliente mostró una incompatibilidad de tipos en `morphTo`; se adaptó a `[probe]` como arreglo `targets`. El typecheck cliente aún informa 175 errores en la base y en HEAD; no apuntan a los archivos cambiados en esta continuación.
-- El prototipo Spatial Motion y la medición radial comparativa están implementados. Faltan Auto-Key/Graph Editor explícitos para estas propiedades, import/export UI y validar almacenamiento real del mapa. No afirmar que existe editor 3D completo.
+- Rama `Walter`, sin push y sin modificar `main`.
+- Commits existentes en esta rama: `20f0bea` Anime.js 4.5.0; `24062eb` actualización radial; `e554f8e` lock de `fflate`; `e8426ce` coreografía radial y preview espacial.
+- Archivos personales del usuario intactos: `src/client/editor/explorer/EditorExplorer.ts`, `src/client/ui/screens/ScreenBasicPanel.ts`, `ScreenCards.ts`, `ScreenPresetEditor.ts`.
+- Scripts QA preexistentes intactos: `scripts/e2e/viperMotion.spec.ts`, `scripts/viper-headless-playtest.mjs`, `scripts/viperEngineAudit.test.mjs`.
+- Graphify del proyecto: 5,713 nodos / 14,277 relaciones. Ruta central: `DeathScreenEditor` → `MotionTimeline` → `ViperMotion` / `MotionCompositionRenderer`; el runner común también sirve a ScreenExperiencePlayer.
 
-- Rama de trabajo: `Walter` (HEAD inicial de esta iteración: `5731c68`); sin push.
-- Punto de recuperación local: `backup/viper-motion-1.1-start-20261212`.
-- Respaldo de cambios locales previos: `work/viper-motion-1.1/preexisting-user-work.patch` (solo tracked diff).
-- Graphify reconstruido: 5,713 nodos / 14,277 relaciones. Relaciones dominantes: `DeathScreenEditor` → `MotionTimeline` → `ViperMotion` / `MotionCompositionRenderer`; el mismo runner sirve DeathScreen y ScreenExperiencePlayer.
-- Anime.js en el punto inicial: 4.3.6. En esta continuación se fijó 4.5.0 en un commit separado y reversible; el runtime sigue usando SVG/DOM y el prototipo de Spatial Motion usa el adaptador Three aislado.
-- Estado de pruebas 1.0 de esta sesión: 5 auditorías aisladas pasan y el E2E del flujo Motion Quick Editor pasa. La suite completa reportó 328/330 por imports TS directos en Node 20; editor E2E tiene bloqueos de fixture/Chromium descritos en el cierre QA.
-- `main` no se modificó; no se hizo push.
-- Cambios locales previos en `src/client/editor/explorer/EditorExplorer.ts`, `src/client/ui/screens/ScreenBasicPanel.ts`, `ScreenCards.ts`, `ScreenPresetEditor.ts` permanecen fuera de este checkpoint.
+## Versiones y arquitectura
 
-## Implementación Geometry Lab / Kinetic Reactor
+- Anime.js 4.5.0, Three.js 0.182.0. Anime.js usa su adaptador oficial `animejs/adapters/three`.
+- Motion v2 conserva datos declarativos JSON, validados en cliente/servidor; no serializa instancias de Three.js ni expone objetos de juego.
+- Límites espaciales: box/sphere/torus/cylinder; hasta 64 instancias por capa y 256 en total; transforms y medidas numéricas acotadas; distribuciones ring/helix/line; listas cerradas de material e iluminación.
+- Spatial Studio reutiliza el Inspector, timeline común, comando contextual y command palette. Incluye preview WebGL aislado, cámara creativa, seek/play/pause/restart, sliders y precisión numérica; fallback si WebGL no inicia y cleanup al cerrar.
+- Ejemplo editable: `examples/viper-motion/spatial-studio-study.json`.
+- Studio captura la configuración espacial en Motion v2. El renderer normal de juego/DeathScreen todavía ignora `layer.spatial`: la geometría se ve en el preview aislado, no en reproducción normal.
 
-- `MotionLayer.geometry` añade un generador radial enlazado con límites explícitos. Las figuras maestras viven en `<defs>` y se muestran mediante `<use>`; editar la maestra actualiza todas sus instancias.
-- El popover Repetir capa ofrece Geometry Lab: cantidad, radio, ángulos, orientación fija/radial/tangencial, escala progresiva, rotación progresiva y desfase.
-- `MotionTimeline` acepta las propiedades de pista `radialRadius`, `radialRotation`, `radialOrientation`, `radialScale` y `radialPhase`. Se interpolan con Anime.js; el update solo cambia los transforms de instancias y no reconstruye figuras.
-- `examples/viper-motion/kinetic-reactor.json` demuestra ensamblaje, pulsos ambientales, variación radial y desacople mediante el renderer común.
-- Playwright: 4/4 pruebas pasan, incluyendo creación/edición del generador en Studio, timeline Anime.js, guardado + recarga, undo después de recargar, renderer del Reactor, línea base histórica y E2E existente. Capturas/manifiesto en `work/viper-motion-1.1/`. La prueba de Studio filtra únicamente errores de WebSocket del shell aislado (no presente en la página de runtime).
-- La ejecución de `npm run typecheck` detectó una referencia `orientChk` de esta iteración, ya corregida; el resto del comando falla con errores previos en CameraController, CharacterController, LogicCameraSystem, api.ts y VehicleTronWall.ts. Repetir el typecheck filtrando archivos propios antes del commit.
+## QA ejecutado
 
-## Pendiente
+- `npm test`: 367/367 pasan. Durante la corrida hubo advertencias repetidas de puertos WebSocket de pruebas ocupados; no causaron fallos.
+- Playwright `scripts/e2e/geometryLab.spec.ts`: 6/6 pasan en corrida aislada (Geometry Lab, Reactor SVG, coreografía, preview espacial, cambios de parámetros y capturas históricas). El E2E del Studio guarda/recarga en `localStorage` de fixture; no representa persistencia real de servidor.
+- E2E de Studio prueba creación 3D, edición de esfera/instancias, preview, restart, guardar/recargar fixture y undo. Capturas y salidas bajo `work/viper-motion-1.1/`; `spatial-studio-editor.png` y `spatial-studio-preview.png` muestran el Studio real con fixture QA.
+- Bench Chromium, misma carga: 120 actualizaciones × 48 instancias, radial previo 156.1 ms y cacheado 28.1 ms; resultado de una corrida, no garantía de frame rate universal.
+- Three usa un `InstancedMesh` por capa. Tests cubren seek, pause, restart, updates de parámetros y disposal; no hay método reverse en el controlador actual.
+- `npm run build` termina correctamente: Vite compila y `tsc` de build pasa; Vite avisa que hay chunks >500 kB e import dinámico inefectivo de ScreenExperiencePlayer. `npm run typecheck` falla con 175 errores preexistentes en CameraController, CharacterController, LogicCameraSystem, `api.ts` y VehicleTronWall. Ningún error está en los archivos Spatial/contract/command añadidos. No se corrigieron módulos ajenos.
+- Auditoría npm posterior a actualizaciones puntuales: 3 high, 0 critical/moderate/low tanto completa como `--omit=dev`: Prisma 7.10.1, `@prisma/config` y `effect` 3.20.0. No se bajó Prisma de major ni se aplicaron overrides. El detalle y GHSAs están en `SECURITY_AUDIT_2026-12-12.md`.
+- `fflate` 0.8.4 no se declara corregido oficialmente para GHSA-3xf2-c6c2-98qc; no se añadió importación de archivos o descompresión arbitraria. Ver detalle en auditoría.
 
-- Verificar exportación/importación desde los controles visibles de Studio; JSON runtime y persistencia guardado/recarga ya se probaron.
-- Comprobar Auto-Key y Graph Editor explícitamente sobre propiedades radiales.
-- Mejorar lineamientos de stagger por instancia: hoy Anime.js coreografía capas radiales y escala/rotación progresiva, pero las pistas no distribuyen aún keyframes distintos entre cada `<use>`.
-- No abrir la ruta Three.js hasta que estas pruebas SVG/DOM documenten una limitación concreta.
+## Bloqueos / límites abiertos
+
+- Sin sesión de navegador autenticada ni mapa de prueba autorizado disponible. PostgreSQL/MinIO y guardado/recarga de un mapa real no se probaron; no se tocaron mapas personales.
+- Import/export por UI con composición espacial no se verificó.
+- Motion v2 no cuenta con timestamps de keyframe ni Auto-Key; el control se deshabilita explícitamente. Graph Editor actual permite editar ease Bézier de pista v2, con historial, pero no crea keyframes espaciales.
+- No hay gizmo 3D reutilizable ni controles numéricos arrastrables.
+- Spatial Motion no se reproduce todavía en la escena normal del juego/DeathScreen; revisar antes de considerar release.
+- La cámara espacial es cámara de preview solamente; no modifica cámara, renderer, scene ni controles de juego.

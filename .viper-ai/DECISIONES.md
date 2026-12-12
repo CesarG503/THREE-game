@@ -8,3 +8,12 @@
 - **Reutilizar `MotionTimeline` y el contrato v2.** El Graphify confirma que `MotionTimeline` es el runner común de DeathScreen, QuickEditor y MotionCompositionRenderer. No crear un motor paralelo.
 - **Geometría procedural SVG y Spatial Motion coexisten.** El SVG mantiene el runtime existente; la coreografía de instancias añade rotación, escala y offset radial declarativos mediante la misma MotionTimeline. El prototipo Three.js permanece aislado y experimental.
 - **Conservar cambios del usuario y no hacer push.** Esta iteración permanece local; cada commit contiene solo archivos propios de 1.1.
+
+## Spatial Studio · 12 de diciembre de 2026
+
+- El modelo espacial es configuración declarativa validada; Three.js se queda detrás del preview. Se usan listas cerradas y presupuestos antes de reservar recursos; ninguna composición recibe objetos de escena del juego ni APIs arbitrarias.
+- Inspector existente contiene controles estáticos y preview 3D contextual. La cámara y renderer WebGL son locales al preview; el cierre libera recursos. No se agrega otra ventana persistente ni timeline paralelo.
+- Las pistas espaciales reutilizan MotionTimeline/Anime.js. V2 todavía no tiene keyframe timestamps, así que Auto-Key se deshabilita en vez de crear datos que parezcan animables y se pierdan al reabrir.
+- Runtime normal de juego/DeathScreen todavía no consume spatial; esta iteración se considera integración de autoría/preview, no release completo de Spatial Motion.
+- Las corridas de persistencia usan localStorage mock de Playwright. Con Docker/PostgreSQL/MinIO levantados pero sin mapa QA autenticado, no se escribe a mapas existentes ni se reporta persistencia real.
+- Dependencias vulnerables: se hicieron updates puntuales; se mantiene Prisma 7.10.1 porque el arreglo sugerido rebaja el major. `fflate` 0.8.4 no se llama versión confirmada como corregida.

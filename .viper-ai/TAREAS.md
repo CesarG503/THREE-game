@@ -1,23 +1,22 @@
-# Viper Motion 1.1 — próximos pasos
+# Viper Motion 1.1 — relevo
 
-1. [x] Verificar Walter local/remoto, crear punto de recuperación y actualizar Graphify.
-2. [x] Auditar capacidades Anime.js expuestas y riesgos de actualización.
-3. [x] Crear captura y manifiesto visual/temporal de `viper-core`, `digital-collapse` y `tactical-override`.
-4. [x] Probar Reactor Cinético con Studio y renderer de runtime SVG.
-5. [x] Implementar distribución radial enlazada y presupuesto de instancias.
-6. [x] Animar radio, rotación, orientación, escala y fase por `MotionTimeline`/Anime.js.
-7. [~] Guardado/recarga, undo, validator y renderer probados; quedan import/export visible y Auto-Key/Graph Editor explícitos.
-8. [x] Guardar notas de relevo en `.viper-ai/`. No publicar ni hacer push.
+## Hecho en esta iteración
 
-## Continuación Viper Motion 1.1
+- [x] Confirmar Anime.js 4.5.0, Three.js 0.182.0 y adaptador Three oficial.
+- [x] Integrar Spatial Motion declarativo en el contrato v2 y JSON Schema; límites en cliente/servidor.
+- [x] Crear controles de geometría en el Inspector existente y apertura contextual/command palette.
+- [x] Preview Three.js con cámara aislada, transporte MotionTimeline, materiales/luces/listas cerradas y cleanup.
+- [x] Agregar caso editable `examples/viper-motion/spatial-studio-study.json` y capturas E2E.
+- [x] Corregir pérdida del campo `spatial` al sincronizar las capas desde Studio; E2E cubre la regresión y recarga de fixture.
+- [x] `npm test`: 367/367. Playwright Geometry Lab: 6/6. Typecheck: 175 errores previos en módulos ajenos.
+- [x] Auditoría de dependencias comparada con baseline y revisión específica de `fflate`; quedan 3 high Prisma.
+- [x] Preservar archivos personales del usuario y QA scripts preexistentes; no push/no main.
 
-1. [x] Verificar release/paquete Anime.js 4.5.0, peer deps Three.js y auditoría de Anime.js.
-2. [x] Crear respaldo pre migración y commit de dependencia aislado.
-3. [x] Corregir tipado `morphTo` para la firma 4.5.0.
-4. [x] Reducir búsquedas/JSON/layout por frame en `setMotionRadialValues`; agrupar claves por actualización de timeline.
-5. [x] Añadir keyframes por instancia radial compactos con onda `stagger` seedable y mantener el mismo `MotionTimeline`.
-6. [x] Verificar contrato, Reactor y flujo E2E tras los cambios.
-7. [x] Medir costo antes/después en Chromium con la misma composición (155 ms vs 25.7 ms; transforms iguales).
-8. [x] Crear prototipo Spatial Motion aislado con `animejs/adapters/three`; preview real, seek/restart/cierre, materiales, luces, InstancedMesh y disposal probados.
-9. [~] Botón contextual abre el prototipo desde el Inspector; quedan import/export, Auto-Key y Graph Editor explícitos para propiedades por instancia.
-10. [x] Comparar typecheck/tests de base 82b6e21 y HEAD; tests de HEAD 365/365 y typecheck sigue con 175 errores de base, no originados en los archivos de esta continuación.
+## Próximos pasos prioritarios
+
+1. Integrar `layer.spatial` en renderer normal de DeathScreen/juego con fallback WebGL y resource ownership compartido.
+2. Diseñar Auto-Key v2/keyframe model sin duplicar timeline; completar selección, scrub, key creation, Graph Editor, undo y save.
+3. Verificar import/export JSON espacial desde controles visibles.
+4. Ejecutar creación/guardado/cierre/reload/edición en mapa de prueba autorizado con sesión de usuario y demostrar respuesta real de API/DB; no tocar mapas personales.
+5. Volver a auditar Prisma cuando exista actualización compatible de Prisma 7 que quite `effect` advisories; mantener los tres high identificados mientras tanto.
+6. Evaluar gizmos y reverse solo después de cerrar runtime, persistencia y Auto-Key.

@@ -45,6 +45,7 @@ Todas las capas tienen:
 |---|---|
 | Texto (`title`, `subtitle`, `text`, `badge`) | `content` (máx. 500 caracteres; admite variables) y `style` (`fontSize`, `fontWeight`, `fontFamily`, `color`, `letterSpacing`, `textAlign`, `textTransform`…). `split`: `{ "by": "chars" }`, `"words"` o `"lines"` para animar por letras, palabras o líneas. |
 | `vector` | `viewBox` `[0, 0, ancho, alto]`, `shapes` (figuras), `gradients` y `patterns`. |
+| `spatial` | Objeto 3D declarativo en el mismo lienzo. Requiere `spatial` (configuración de abajo). No lleva `shapes`, `viewBox` ni `geometry`. También se admite `spatial` en un `vector` existente para conservar composiciones anteriores. |
 | `shape`, `panel`, `divider`, `image`, `container`, `progress_bar`… | Elementos clásicos; ver el apéndice. |
 | `action_button` | Solo muerte, con `action` (`respawn`, `spectate`, `restart`, `lobby`). No se pueden crear acciones nuevas. |
 
@@ -59,6 +60,23 @@ Todas las capas tienen:
 Campos comunes de las figuras: `id`, `fill` (color, `"none"` o `"url(#idDegradado)"`), `stroke`, `strokeWidth`, `opacity`, `strokeLinecap`, `strokeLinejoin` y `dash` (lista de números, para arcos y discontinuos).
 
 El `viewBox` conserva la proporción. Para una barra alta, usa un `viewBox` estrecho, como `[0, 0, 16, 100]`.
+
+**Objeto 3D (`spatial`):** todas las capas espaciales comparten una única escena WebGL. `x` e `y` colocan el objeto en la pantalla; `position` ajusta su posición dentro de la escena. No se serializan objetos Three.js.
+
+```json
+{ "id": "orbita", "type": "spatial", "x": 50, "y": 50, "width": 26, "height": 26,
+  "spatial": {
+    "primitive": "torus", "dimensions": [0.6, 0.15, 0.6],
+    "position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1],
+    "instances": { "count": 12, "radius": 2, "distribution": "ring", "staggerMs": 24, "seed": 1 },
+    "material": "cyan", "lighting": "cool"
+  }
+}
+```
+
+`primitive`: `box`, `sphere`, `torus`, `cylinder`. `material`: `titanium`, `ceramic`, `cyan`, `amber`. `lighting`: `studio`, `cool`, `warm`. `distribution`: `ring`, `helix`, `line`. `dimensions`: tres números de 0.05 a 5; `position`: −20 a 20; `rotation`: grados de −720 a 720; `scale`: 0.01 a 8. Cada capa admite 1–64 instancias; la composición, 256 en total. `radius`: 0–20; `staggerMs`: entero 0–200; `seed`: entero 0–2147483647. Las pistas pueden animar `spatialX`, `spatialY`, `spatialZ`, `spatialRotationX`, `spatialRotationY`, `spatialRotationZ`, `spatialScale`, `spatialRadius`, `spatialInstanceRotation`, `spatialInstanceScale` y `spatialInstanceOffset`.
+
+Actualmente la salida espacial no se anima en la captura visual de cierre de la pantalla de muerte; las pistas `exit` de texto/SVG sí se reproducen. En una salida con 3D, evita depender de movimiento espacial durante el cierre.
 
 **Grupos.** Varias capas con el mismo `"group": "nombre"` forman un grupo, y una sola pista puede animarlas todas en cadena (sección 3).
 
@@ -187,7 +205,7 @@ Capas solo de muerte: `respawn_countdown`, `remaining_lives`, `killer_info`, `ki
 
 ### Tipos de capa
 
-`title`, `subtitle`, `panel`, `divider`, `image`, `respawn_countdown`, `remaining_lives`, `killer_info`, `stats`, `action_button`, `text`, `shape`, `badge`, `container`, `progress_bar`, `killfeed`, `effect_overlay`, `vector`
+`title`, `subtitle`, `panel`, `divider`, `image`, `respawn_countdown`, `remaining_lives`, `killer_info`, `stats`, `action_button`, `text`, `shape`, `badge`, `container`, `progress_bar`, `killfeed`, `effect_overlay`, `vector`, `spatial`
 
 Capas de texto (admiten `split` y `segments`): `title`, `subtitle`, `text`, `badge`.
 
@@ -277,6 +295,8 @@ También estructuradas: `{ "name": "spring", "bounce": 0–1, "duration": ms }`,
 | `variableLength` | 32 |
 | `shapesPerLayer` | 48 |
 | `shapes` | 96 |
+| `spatialInstancesPerLayer` | 64 |
+| `spatialInstances` | 256 |
 | `pathCommands` | 300 |
 | `pathChars` | 2000 |
 | `polygonPoints` | 64 |

@@ -1,0 +1,171 @@
+import * as THREE from "three";
+import "animejs/adapters/three";
+import { commitChanges, getInstances } from "animejs/adapters/three";
+import { createTimeline, type Timeline } from "animejs/timeline";
+import { stagger } from "animejs/utils";
+import { resolveTrackStart, type MotionComposition, type MotionLayer, type MotionTrack, type SpatialMotionLayer } from "../../../../server/shared/viperMotionContract";
+import { toAnimeEase, type MotionTimelineExtension, type MotionPreviewController } from "./MotionTimeline";
+
+type PhaseRanges = MotionPreviewController["phases"];
+type SpatialEntry = {
+	layer: MotionLayer;
+	config: SpatialMotionLayer;
+	group: THREE.Group;
+	mesh: THREE.InstancedMesh;
+	targets: NonNullable<ReturnType<typeof getInstances>[number]>[];
+	radius: { value: number };
+	offsets: Array<{ value: number }>;
+	directions: THREE.Vector3[];
+};
+
+const numeric = (value: unknown): number[] | null => Array.isArray(value) && value.length >= 2 && value.every((item) => typeof item === "number" && Number.isFinite(item)) ? value : null;
+
+/** One isolated WebGL scene for every spatial layer in a validated composition. */
+export function createSpatialCompositionScene(host: HTMLElement, composition: MotionComposition): MotionTimelineExtension & { playLive(enterMs: number): void; installTimeline(timeline: Timeline, ranges: PhaseRanges): void } {
+	const layers = composition.layers.filter((layer) => layer.spatial);
+	if (!layers.length) throw new Error("No hay capas espaciales.");
+	const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: "low-power" });
+	renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
+	renderer.domElement.setAttribute("aria-label", "Escena espacial de Viper Motion");
+	renderer.domElement.style.cssText = "display:block;width:100%;height:100%;pointer-events:none";
+	host.appendChild(renderer.domElement);
+	const scene = new THREE.Scene();
+	const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
+	camera.position.set(0, 3.5, 14);
+	camera.lookAt(0, 0, 0);
+	const ambient = new THREE.AmbientLight(0x9eb5c9, 1.15);
+	const key = new THREE.DirectionalLight(0xe0efff, 2.8);
+	key.position.set(4, 7, 5);
+	const fill = new THREE.PointLight(0xffbd8a, 14, 18);
+	fill.position.set(-4, 1, -2);
+	scene.add(ambient, key, fill);
+	const entries: SpatialEntry[] = [];
+	let disposed = false;
+	let liveTimeline: Timeline | null = null;
+	const draw = () => {
+		if (disposed) return;
+		for (const entry of entries) commitChanges(entry.mesh);
+		renderer.render(scene, camera);
+	};
+	const geometryFor = (config: SpatialMotionLayer): THREE.BufferGeometry => {
+		const [a, b, c] = config.dimensions;
+		switch (config.primitive) {
+			case "sphere": return new THREE.SphereGeometry(a / 2, 24, 16);
+			case "torus": return new THREE.TorusGeometry(Math.max(.1, a / 2), Math.max(.025, b / 2), 10, 32);
+			case "cylinder": return new THREE.CylinderGeometry(a / 2, a / 2, b, 24);
+			default: return new THREE.BoxGeometry(a, b, c);
+		}
+	};
+	const materialFor = (config: SpatialMotionLayer): THREE.MeshStandardMaterial => {
+		const palette = {
+			titanium: { color: 0x9cc9d6, emissive: 0x183d4a, metalness: .72, roughness: .28 },
+			ceramic: { color: 0xe6e4dc, emissive: 0x18222a, metalness: .12, roughness: .3 },
+			cyan: { color: 0x36dff2, emissive: 0x0b6178, metalness: .55, roughness: .22 },
+			amber: { color: 0xffa35c, emissive: 0x71350e, metalness: .45, roughness: .26 },
+		}[config.material];
+		return new THREE.MeshStandardMaterial(palette);
+	};
+	for (const layer of layers) {
+		const config = layer.spatial!;
+		const anchor = new THREE.Group();
+		anchor.position.set(((layer.x ?? 50) - 50) / 8, (50 - (layer.y ?? 50)) / 8, 0);
+		const group = new THREE.Group();
+		group.position.set(...config.position);
+		group.rotation.set(...config.rotation.map(THREE.MathUtils.degToRad) as [number, number, number]);
+		group.scale.set(...config.scale);
+		anchor.add(group);
+		scene.add(anchor);
+		const mesh = new THREE.InstancedMesh(geometryFor(config), materialFor(config), config.instances.count);
+		mesh.name = `viper-spatial-${layer.id}`;
+		mesh.frustumCulled = false;
+		const directions: THREE.Vector3[] = [];
+		const dummy = new THREE.Object3D();
+		for (let index = 0; index < config.instances.count; index++) {
+			const t = config.instances.count === 1 ? .5 : index / config.instances.count;
+			const angle = t * Math.PI * 2;
+			const direction = config.instances.distribution === "line"
+				? new THREE.Vector3((t - .5) * 2, 0, 0)
+				: new THREE.Vector3(Math.cos(angle), config.instances.distribution === "helix" ? t - .5 : 0, Math.sin(angle));
+			directions.push(direction);
+			dummy.position.copy(direction).multiplyScalar(config.instances.radius);
+			dummy.rotation.set(0, config.instances.distribution === "ring" ? -angle : 0, 0);
+			dummy.updateMatrix();
+			mesh.setMatrixAt(index, dummy.matrix);
+		}
+		mesh.instanceMatrix.needsUpdate = true;
+		group.add(mesh);
+		entries.push({ layer, config, group, mesh, targets: getInstances(mesh).filter((target): target is NonNullable<typeof target> => target !== null), radius: { value: config.instances.radius }, offsets: Array.from({ length: config.instances.count }, () => ({ value: 0 })), directions });
+	}
+	const lighting = layers[0]!.spatial!.lighting;
+	const lights = { studio: [0x9eb5c9, 0xe0efff, 0xffbd8a], cool: [0x82a6cc, 0x71e9ff, 0x417aff], warm: [0xc9a184, 0xffd4a3, 0xff754c] }[lighting];
+	ambient.color.setHex(lights[0]!); key.color.setHex(lights[1]!); fill.color.setHex(lights[2]!);
+	const resize = () => {
+		if (disposed) return;
+		const width = Math.max(1, host.clientWidth), height = Math.max(1, host.clientHeight);
+		camera.aspect = width / height;
+		camera.updateProjectionMatrix();
+		renderer.setSize(width, height, false);
+		draw();
+	};
+	const observer = new ResizeObserver(resize);
+	observer.observe(host);
+	resize();
+	const updateLayout = (entry: SpatialEntry) => {
+		entry.targets.forEach((target, index) => {
+			const direction = entry.directions[index]!;
+			const offset = entry.offsets[index]!.value;
+			const horizontal = Math.hypot(direction.x, direction.z) || 1;
+			target.x = direction.x * entry.radius.value + direction.x / horizontal * offset;
+			target.y = direction.y * entry.radius.value;
+			target.z = direction.z * entry.radius.value + direction.z / horizontal * offset;
+		});
+	};
+	const addTracks = (timeline: Timeline, ranges: PhaseRanges, includeExit: boolean) => {
+		for (const entry of entries) for (const track of composition.timeline) {
+			if (track.target !== entry.layer.id && !track.targets?.includes(entry.layer.id) && !(track.group && entry.layer.group === track.group)) continue;
+			const phase = track.phase ?? "enter";
+			if (phase === "exit" && !includeExit) continue;
+			const start = ranges[phase].start + resolveTrackStart(track, composition.labels) / (composition.speed ?? 1);
+			const props = track.properties;
+			const common = { duration: track.duration / (composition.speed ?? 1), ease: toAnimeEase(track.ease),
+				...(!includeExit && phase === "ambient" ? { loop: true, alternate: track.alternate ?? true } : track.loop ? { loop: track.loop, alternate: track.alternate ?? false } : {}) };
+			const position = Object.fromEntries([["spatialX", "x"], ["spatialY", "y"], ["spatialZ", "z"]].flatMap(([from, to]) => numeric(props[from]) ? [[to, numeric(props[from])!]] : []));
+			if (Object.keys(position).length) timeline.add(entry.group.position, { ...position, ...common }, start);
+			const rotation = Object.fromEntries([["spatialRotationX", "x"], ["spatialRotationY", "y"], ["spatialRotationZ", "z"]].flatMap(([from, to]) => numeric(props[from]) ? [[to, numeric(props[from])!.map(THREE.MathUtils.degToRad)]] : []));
+			if (Object.keys(rotation).length) timeline.add(entry.group.rotation, { ...rotation, ...common }, start);
+			const scale = numeric(props.spatialScale);
+			if (scale) timeline.add(entry.group.scale, { x: scale, y: scale, z: scale, ...common }, start);
+			const radius = numeric(props.spatialRadius);
+			if (radius) timeline.add(entry.radius, { value: radius, ...common, onUpdate: () => updateLayout(entry) }, start);
+			const from = track.stagger?.from;
+			const delay = stagger(track.stagger?.each ?? entry.config.instances.staggerMs, { from: from === "last" || from === "random" || typeof from === "number" ? from : "center", seed: track.stagger?.seed ?? entry.config.instances.seed });
+			const rotationEach = numeric(props.spatialInstanceRotation), scaleEach = numeric(props.spatialInstanceScale), offsetEach = numeric(props.spatialInstanceOffset);
+			if (rotationEach) timeline.add(entry.targets, { rotateY: rotationEach, delay, ...common }, start);
+			if (scaleEach) timeline.add(entry.targets, { scale: scaleEach, delay, ...common }, start);
+			if (offsetEach) timeline.add(entry.offsets, { value: offsetEach, delay, ...common, onUpdate: () => updateLayout(entry) }, start);
+		}
+	};
+	return {
+		onUpdate: draw,
+		playLive(enterMs) {
+			if (disposed) return;
+			liveTimeline?.cancel();
+			liveTimeline = createTimeline({ autoplay: false, onUpdate: draw });
+			addTracks(liveTimeline, { enter: { start: 0, end: enterMs }, ambient: { start: enterMs, end: enterMs + composition.durationMs }, exit: { start: enterMs + composition.durationMs, end: enterMs + composition.durationMs } }, false);
+			liveTimeline.seek(0);
+			liveTimeline.play();
+		},
+		installTimeline(timeline: Timeline, ranges: PhaseRanges) { addTracks(timeline, ranges, true); draw(); },
+		dispose() {
+			if (disposed) return;
+			disposed = true;
+			liveTimeline?.cancel();
+			observer.disconnect();
+			for (const entry of entries) { entry.mesh.geometry.dispose(); (entry.mesh.material as THREE.Material).dispose(); entry.mesh.dispose(); }
+			renderer.dispose();
+			scene.clear();
+			renderer.domElement.remove();
+		},
+	};
+}
+export type SpatialCompositionScene = ReturnType<typeof createSpatialCompositionScene>;

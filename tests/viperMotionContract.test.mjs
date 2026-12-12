@@ -67,6 +67,22 @@ test('Spatial Studio: admite parámetros declarativos y pistas animables sobre c
   assert.deepEqual(validateMotionJson(composition).errors, []);
 });
 
+test('capas espaciales independientes: comparten contrato y requieren geometría', () => {
+  const spatial = {
+    primitive: 'torus', dimensions: [0.5, 0.25, 0.3], position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+    instances: { count: 12, radius: 1, distribution: 'ring', staggerMs: 20, seed: 1 }, material: 'cyan', lighting: 'studio',
+  };
+  const layers = [
+    { id: 'mesh1', type: 'spatial', spatial },
+    { id: 'mesh2', type: 'spatial', spatial: { ...spatial, material: 'amber' } },
+  ];
+  const composition = v2({ layers, timeline: [{ target: 'mesh2', at: 0, duration: 700, properties: { spatialRotationY: [0, 180] } }] });
+  assert.deepEqual(validateMotionComposition(composition).errors, []);
+  assert.deepEqual(validateMotionJson(composition).errors, []);
+  rejects(v2({ layers: [{ id: 'mesh', type: 'spatial' }], timeline: [] }), /necesita geometría/);
+  rejects(v2({ layers: [{ ...layers[0], shapes: [] }], timeline: [] }), /shapes/);
+});
+
 test('Spatial Studio: rechaza presupuesto excedido, propiedades inválidas y referencias cruzadas', () => {
   const spatial = {
     primitive: 'box', dimensions: [0.5, 0.25, 0.3], position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],

@@ -9,6 +9,8 @@ import {
 	motionShapeNodes,
 	rescopeMotionVectorIds,
 	restoreMotionShapeGeometry,
+	setMotionRadialValue,
+	type MotionRadialAnimatedProperty,
 } from "./MotionVector";
 import {
 	MOTION_EASE_NAMES,
@@ -201,6 +203,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const MORPHABLE_TAGS = new Set(["path", "polygon", "polyline"]);
 const MORPH_SAMPLES = 240;
 const DRAWABLE_PATH_LENGTH = 1000;
+const RADIAL_PROPERTIES: MotionRadialAnimatedProperty[] = ["radialRadius", "radialRotation", "radialOrientation", "radialScale", "radialPhase"];
 const drawableCache = new WeakMap<SVGGeometryElement, DrawableTarget>();
 const morphCache = new WeakMap<SVGGeometryElement, ShapeMorphCacheEntry>();
 
@@ -660,6 +663,7 @@ export function applyMotionInitialStates(
 	}
 	for (const [node, values] of initialValues) {
 		applyMotionValues(node, values, options);
+		for (const key of RADIAL_PROPERTIES) if (typeof values[key] === "number") setMotionRadialValue(node, key, values[key] as number);
 		if (typeof values.scramble === "number" && node instanceof HTMLElement) {
 			applyScrambleValue(node, scrambleIndices.get(node) ?? 0, values.scramble);
 		}
@@ -736,6 +740,7 @@ export function applyMotionFinalStates(
 	}
 	for (const [node, values] of finalValues) {
 		applyMotionValues(node, values, options);
+		for (const key of RADIAL_PROPERTIES) if (typeof values[key] === "number") setMotionRadialValue(node, key, values[key] as number);
 		if (typeof values.scramble === "number" && node instanceof HTMLElement) {
 			applyScrambleValue(node, scrambleIndices.get(node) ?? 0, values.scramble);
 		}
@@ -757,6 +762,7 @@ interface MotionTrackInstance {
 	draw?: string[];
 	drawTarget?: DrawableTarget;
 	scramble?: { values: number[]; segmentIndex: number };
+	radial?: Partial<Record<MotionRadialAnimatedProperty, number[]>>;
 	/** Start and length in real milliseconds (already divided by the composition speed). */
 	start: number;
 	duration: number;
@@ -826,6 +832,7 @@ function resolveTrackInstances(
 			if (!node) return;
 			const resolved = resolveTrackValues(track, index, targets.length, intensity);
 			const properties = toAnimeProperties(resolved);
+			const radial = Object.fromEntries(RADIAL_PROPERTIES.flatMap((key) => Array.isArray(resolved[key]) ? [[key, resolved[key] as number[]]] : [])) as Partial<Record<MotionRadialAnimatedProperty, number[]>>;
 			let draw: string[] | undefined;
 			let drawTarget: DrawableTarget | undefined;
 			let hasUnpreparedShapeProp = false;
@@ -886,13 +893,14 @@ function resolveTrackInstances(
 			const scramble = scrambleValues && scrambleValues.length >= 2
 				? { values: scrambleValues, segmentIndex: index }
 				: undefined;
-			if (!Object.keys(properties).length && !scramble && !drawTarget && !hasUnpreparedShapeProp) return;
+			if (!Object.keys(properties).length && !scramble && !drawTarget && !hasUnpreparedShapeProp && !Object.keys(radial).length) return;
 			const delay = start + Math.min(delays[index] ?? 0, bound);
 			instances.push({
 				node,
 				properties,
 				...(draw && drawTarget ? { draw, drawTarget } : {}),
 				...(scramble ? { scramble } : {}),
+				...(Object.keys(radial).length ? { radial } : {}),
 				start: delay / speed,
 				duration: track.duration / speed,
 				ease,
@@ -942,6 +950,18 @@ export function playMotionTracks(
 				delay: item.start,
 				ease: item.ease,
 				...(item.loop !== undefined ? { loop: item.loop, alternate: item.alternate } : {}),
+			});
+			started.push({ cancel: () => anim.cancel(), targetNode: item.node });
+		}
+		if (item.radial && Object.keys(item.radial).length) {
+			const proxy: Record<string, number> = {};
+			for (const [key, values] of Object.entries(item.radial)) if (values?.length) proxy[key] = values[0]!;
+			const update = () => { for (const key of RADIAL_PROPERTIES) if (typeof proxy[key] === "number") setMotionRadialValue(item.node, key, proxy[key]!); };
+			const anim = animate(proxy, {
+				...Object.fromEntries(Object.entries(item.radial).filter((entry): entry is [string, number[]] => Array.isArray(entry[1]))),
+				duration: item.duration, delay: item.start, ease: item.ease,
+				...(item.loop !== undefined ? { loop: item.loop, alternate: item.alternate } : {}),
+				onUpdate: update, onRender: update, onComplete: update,
 			});
 			started.push({ cancel: () => anim.cancel(), targetNode: item.node });
 		}
@@ -1123,6 +1143,17 @@ export function createMotionPreviewTimeline(
 					...(loop !== undefined ? { loop, alternate: item.alternate } : {}),
 					onUpdate: update,
 					onRender: update,
+				}, offset + item.start);
+			}
+			if (item.radial && Object.keys(item.radial).length) {
+				const proxy: Record<string, number> = {};
+				for (const [key, values] of Object.entries(item.radial)) if (values?.length) proxy[key] = values[0]!;
+				const update = () => { for (const key of RADIAL_PROPERTIES) if (typeof proxy[key] === "number") setMotionRadialValue(item.node, key, proxy[key]!); };
+				timeline.add(proxy, {
+					...Object.fromEntries(Object.entries(item.radial).filter((entry): entry is [string, number[]] => Array.isArray(entry[1]))),
+					duration: item.duration, ease: item.ease,
+					...(loop !== undefined ? { loop, alternate: item.alternate } : {}),
+					onUpdate: update, onRender: update,
 				}, offset + item.start);
 			}
 		}

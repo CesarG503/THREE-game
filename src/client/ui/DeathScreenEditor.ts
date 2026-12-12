@@ -379,7 +379,7 @@ export class DeathScreenEditor {
 				const prevById = new Map<string, MotionLayer>(composition.layers.map((layer) => [layer.id, layer]));
 				const preservedKeys: ReadonlyArray<keyof MotionLayer> = [
 					"editable", "group", "split", "assetId", "alt", "fit",
-					"viewBox", "shapes", "gradients", "patterns",
+					"viewBox", "shapes", "gradients", "patterns", "geometry",
 				];
 				const validV2Actions = new Set(["respawn", "spectate", "restart", "lobby"]);
 				const allElements = this.screen.elements || [];
@@ -11863,6 +11863,9 @@ export class DeathScreenEditor {
 			position: fixed;
 			width: 260px;
 			max-width: calc(100vw - 16px);
+			max-height: calc(100vh - 16px);
+			overflow-y: auto;
+			overscroll-behavior: contain;
 			background: ${StudioTokens.colors.surface1};
 			border: 1px solid ${StudioTokens.colors.borderStrong};
 			border-radius: ${StudioTokens.radii.md};
@@ -11908,7 +11911,8 @@ export class DeathScreenEditor {
 		layoutSel.setAttribute("aria-label", "Disposición");
 		layoutSel.style.cssText = inputStyle;
 		for (const [val, label] of [
-			["circle", "Círculo"],
+			["circle", "Círculo (copias editables)"],
+			["radial-generator", "Geometry Lab · radial enlazado"],
 			["ellipse", "Elipse (proporción de pantalla)"],
 			["grid", "Rejilla"],
 			["line", "Línea"],
@@ -11923,9 +11927,9 @@ export class DeathScreenEditor {
 		const copiesInput = document.createElement("input");
 		copiesInput.type = "number";
 		copiesInput.min = "2";
-		copiesInput.max = String(Math.max(2, maxTotal));
+		copiesInput.max = "64";
 		copiesInput.step = "1";
-		copiesInput.value = String(defaultCopies);
+		copiesInput.value = String(srcLayer.geometry?.count ?? defaultCopies);
 		copiesInput.setAttribute("aria-label", "Copias");
 		copiesInput.style.cssText = inputStyle;
 		popover.appendChild(makeField(`Copias (máx. ${Math.max(2, maxTotal)})`, copiesInput).wrap);
@@ -11933,30 +11937,53 @@ export class DeathScreenEditor {
 		const spacingInput = document.createElement("input");
 		spacingInput.type = "number";
 		spacingInput.min = "0";
-		spacingInput.max = "50";
+		spacingInput.max = "5000";
 		spacingInput.step = "1";
-		spacingInput.value = "25";
+		spacingInput.value = String(srcLayer.geometry?.radius ?? 25);
 		spacingInput.setAttribute("aria-label", "Radio (%)");
 		spacingInput.style.cssText = inputStyle;
 		const spacingField = makeField("Radio (%)", spacingInput);
 		popover.appendChild(spacingField.wrap);
 
-		const orientWrap = document.createElement("label");
-		orientWrap.style.cssText = `display: flex; align-items: center; gap: 6px; font-size: 11px; color: ${StudioTokens.colors.textPrimary}; cursor: pointer;`;
-		const orientChk = document.createElement("input");
-		orientChk.type = "checkbox";
-		orientChk.setAttribute("aria-label", "Orientar hacia el centro");
-		const orientText = document.createElement("span");
-		orientText.textContent = "Orientar hacia el centro";
-		orientWrap.append(orientChk, orientText);
+		const startAngleInput = document.createElement("input");
+		startAngleInput.type = "number"; startAngleInput.min = "-360"; startAngleInput.max = "360"; startAngleInput.value = String(srcLayer.geometry?.startAngle ?? -90); startAngleInput.setAttribute("aria-label", "Ángulo inicial"); startAngleInput.style.cssText = inputStyle;
+		const spanInput = document.createElement("input");
+		spanInput.type = "number"; spanInput.min = "0.1"; spanInput.max = "360"; spanInput.value = String(srcLayer.geometry?.angleSpan ?? 360); spanInput.setAttribute("aria-label", "Extensión angular"); spanInput.style.cssText = inputStyle;
+		const scaleEndInput = document.createElement("input");
+		scaleEndInput.type = "number"; scaleEndInput.min = "0.01"; scaleEndInput.max = "5"; scaleEndInput.step = "0.05"; scaleEndInput.value = String(srcLayer.geometry?.scaleEnd ?? 1); scaleEndInput.setAttribute("aria-label", "Escala progresiva final"); scaleEndInput.style.cssText = inputStyle;
+		const scaleStartInput = document.createElement("input");
+		scaleStartInput.type = "number"; scaleStartInput.min = "0.01"; scaleStartInput.max = "5"; scaleStartInput.step = "0.05"; scaleStartInput.value = String(srcLayer.geometry?.scaleStart ?? 1); scaleStartInput.setAttribute("aria-label", "Escala inicial"); scaleStartInput.style.cssText = inputStyle;
+		const rotationEndInput = document.createElement("input");
+		rotationEndInput.type = "number"; rotationEndInput.min = "-720"; rotationEndInput.max = "720"; rotationEndInput.value = String(srcLayer.geometry?.rotationEnd ?? 0); rotationEndInput.setAttribute("aria-label", "Rotación progresiva final"); rotationEndInput.style.cssText = inputStyle;
+		const phaseInput = document.createElement("input");
+		phaseInput.type = "number"; phaseInput.min = "0"; phaseInput.max = "360"; phaseInput.value = String(srcLayer.geometry?.phase ?? 0); phaseInput.setAttribute("aria-label", "Desfase colectivo (°)"); phaseInput.style.cssText = inputStyle;
+		const radialFields = document.createElement("div"); radialFields.style.cssText = "display:none;flex-direction:column;gap:6px";
+		for (const [label, input] of [["Ángulo inicial (°)", startAngleInput], ["Extensión (°)", spanInput], ["Escala inicial", scaleStartInput], ["Escala progresiva final", scaleEndInput], ["Rotación progresiva (°)", rotationEndInput], ["Desfase colectivo (°)", phaseInput]] as const) radialFields.appendChild(makeField(label, input).wrap);
+		popover.appendChild(radialFields);
+		const orientSelect = document.createElement("select");
+		orientSelect.setAttribute("aria-label", "Orientación de instancias");
+		orientSelect.style.cssText = inputStyle;
+		for (const [value, label] of [["fixed", "Fija"], ["radial", "Radial"], ["tangent", "Tangencial"]] as const) {
+			const option = document.createElement("option"); option.value = value; option.textContent = label; orientSelect.appendChild(option);
+		}
+		orientSelect.value = srcLayer.geometry?.orientation ?? "fixed";
+		const orientWrap = makeField("Orientación", orientSelect).wrap;
 		popover.appendChild(orientWrap);
 
 		layoutSel.onchange = () => {
-			const isCircle = layoutSel.value === "circle" || layoutSel.value === "ellipse";
-			spacingField.labelEl.textContent = isCircle ? "Radio (%)" : "Espaciado (%)";
-			spacingInput.setAttribute("aria-label", isCircle ? "Radio (%)" : "Espaciado (%)");
-			spacingInput.value = isCircle ? "25" : "8";
+			const radial = layoutSel.value === "radial-generator";
+			const isCircle = layoutSel.value === "circle" || layoutSel.value === "ellipse" || radial;
+			spacingField.labelEl.textContent = radial ? "Radio (unidades SVG)" : isCircle ? "Radio (%)" : "Espaciado (%)";
+			spacingInput.setAttribute("aria-label", radial ? "Radio (unidades SVG)" : isCircle ? "Radio (%)" : "Espaciado (%)");
+			spacingInput.max = radial ? "5000" : "50";
+			spacingInput.value = radial ? String(srcLayer.geometry?.radius ?? 25) : isCircle ? "25" : "8";
 			orientWrap.style.display = isCircle ? "flex" : "none";
+			radialFields.style.display = radial ? "flex" : "none";
+			copiesInput.max = radial ? "64" : String(Math.max(2, maxTotal));
+			createBtn.textContent = radial ? (srcLayer.geometry ? "Actualizar estructura" : "Crear estructura") : "Crear";
+			popover.style.height = radial ? "min(650px, calc(100vh - 16px))" : "auto";
+			positionPopover();
+			chainBtn.style.display = "none";
 		};
 
 		const errBox = document.createElement("div");
@@ -12003,7 +12030,7 @@ export class DeathScreenEditor {
 		let createdGroupId: string | null = null;
 		let createdWasGrid = false;
 
-		if (maxTotal < 2) {
+		if (maxTotal < 2 && srcLayer.type !== "vector") {
 			createBtn.disabled = true;
 			createBtn.style.opacity = "0.45";
 			createBtn.style.cursor = "not-allowed";
@@ -12024,8 +12051,20 @@ export class DeathScreenEditor {
 				errBox.style.display = "block";
 				return;
 			}
-			const layout = layoutSel.value as "circle" | "ellipse" | "grid" | "line";
+			const layout = layoutSel.value as "circle" | "ellipse" | "grid" | "line" | "radial-generator";
 			const rawCopies = Math.round(Number(copiesInput.value));
+			if (layout === "radial-generator") {
+				const target = currentMotion.layers.find((layer) => layer.id === elemId);
+				if (!target || target.type !== "vector") { errBox.textContent = "Geometry Lab requiere una capa vectorial con figuras base."; errBox.style.display = "block"; return; }
+				const radius = Number(spacingInput.value), startAngle = Number(startAngleInput.value), angleSpan = Number(spanInput.value), scaleStart = Number(scaleStartInput.value), scaleEnd = Number(scaleEndInput.value), rotationEnd = Number(rotationEndInput.value), phase = Number(phaseInput.value);
+				if (!Number.isInteger(rawCopies) || rawCopies < 2 || rawCopies > 64 || !Number.isFinite(radius) || radius < 0 || radius > 5000 || !Number.isFinite(startAngle) || startAngle < -360 || startAngle > 360 || !Number.isFinite(angleSpan) || angleSpan < 0.1 || angleSpan > 360 || !Number.isFinite(scaleStart) || scaleStart < 0.01 || scaleStart > 5 || !Number.isFinite(scaleEnd) || scaleEnd < 0.01 || scaleEnd > 5 || !Number.isFinite(rotationEnd) || rotationEnd < -720 || rotationEnd > 720 || !Number.isFinite(phase) || phase < 0 || phase > 360) { errBox.textContent = "Revisa cantidad, radio, ángulos, escala, rotación y desfase dentro de sus rangos."; errBox.style.display = "block"; return; }
+				if (!Array.isArray(target.shapes) || target.shapes.length === 0) { errBox.textContent = "Añade al menos una figura vectorial base."; errBox.style.display = "block"; return; }
+				this.recordHistory();
+				target.geometry = { kind: "radial", count: rawCopies, radius, startAngle, angleSpan, orientation: orientSelect.value as "fixed" | "radial" | "tangent", scaleStart, scaleEnd, rotationStart: 0, rotationEnd, phase };
+				this.hasUnsavedChanges = true; this.onSync(); this.scheduleHiddenMotionPreviewRebuild(); this.updateAll();
+				statusBox.textContent = `Estructura radial enlazada: ${rawCopies} instancias de ${target.shapes.length} figura(s) base.`; statusBox.style.display = "block"; createBtn.textContent = "Actualizar estructura";
+				return;
+			}
 			const availableMax = Math.min(24, 1 + Math.max(0, MOTION_LIMITS.layers - currentMotion.layers.length));
 			if (!Number.isFinite(rawCopies) || rawCopies < 2 || rawCopies > 24) {
 				errBox.textContent = "Indica entre 2 y 24 copias.";
@@ -12039,7 +12078,7 @@ export class DeathScreenEditor {
 			}
 			const rawDist = Number(spacingInput.value);
 			const distance = Number.isFinite(rawDist) ? Math.max(0, Math.min(50, rawDist)) : (layout === "circle" || layout === "ellipse" ? 25 : 8);
-			const orientToCenter = (layout === "circle" || layout === "ellipse") && orientChk.checked;
+			const orientToCenter = (layout === "circle" || layout === "ellipse") && orientSelect.value === "radial";
 
 			const sanitizedBase = elemId.toLowerCase().replace(/[^a-z0-9_-]/g, "-").replace(/^-+|-+$/g, "") || "capa";
 			const groupId = `rep-${sanitizedBase}`.slice(0, 64);
@@ -12203,15 +12242,17 @@ export class DeathScreenEditor {
 		document.body.appendChild(popover);
 		this.repeatLayerPopoverEl = popover;
 
-		const anchorRect = anchorEl.getBoundingClientRect();
-		const popRect = popover.getBoundingClientRect();
-		const left = Math.max(8, Math.min(window.innerWidth - popRect.width - 8, anchorRect.left));
-		const spaceAbove = anchorRect.top - 8;
-		const top = spaceAbove >= popRect.height
-			? anchorRect.top - popRect.height - 6
-			: Math.min(window.innerHeight - popRect.height - 8, anchorRect.bottom + 6);
-		popover.style.left = `${left}px`;
-		popover.style.top = `${Math.max(8, top)}px`;
+		function positionPopover(): void {
+			const anchorRect = anchorEl.getBoundingClientRect();
+			const popRect = popover.getBoundingClientRect();
+			const left = Math.max(8, Math.min(window.innerWidth - popRect.width - 8, anchorRect.left));
+			const spaceAbove = anchorRect.top - 8;
+			const preferredTop = spaceAbove >= popRect.height ? anchorRect.top - popRect.height - 6 : anchorRect.bottom + 6;
+			const top = Math.max(8, Math.min(window.innerHeight - popRect.height - 8, preferredTop));
+			popover.style.left = `${left}px`;
+			popover.style.top = `${top}px`;
+		}
+		positionPopover();
 
 		layoutSel.focus();
 
@@ -12661,6 +12702,11 @@ export class DeathScreenEditor {
 			scramble: [1, 0],
 			strokeWidth: [1, 4],
 			strokeDashoffset: [100, 0],
+			radialRadius: [0, 48],
+			radialRotation: [0, 360],
+			radialOrientation: [0, 360],
+			radialScale: [0.5, 1],
+			radialPhase: [0, 360],
 			draw: ["0 0", "0 1"],
 		};
 		if (defaults[propKey]) return structuredClone(defaults[propKey]!);
@@ -13728,8 +13774,9 @@ export class DeathScreenEditor {
 			// Añadir propiedad (closed list of MOTION_PROPERTIES valid for targetKind)
 			const addPropErr = makeErr();
 			const existingKeys = new Set(Object.keys(track.properties || {}));
+			const isRadialTrack = Boolean(track.target && this.getV2Motion()?.layers.some((layer) => layer.id === track.target && layer.geometry?.kind === "radial"));
 			const availableProps = Object.entries(MOTION_PROPERTIES).filter(
-				([key, spec]) => spec.on.includes(targetKind) && spec.kind !== "morph" && spec.kind !== "motionPath" && !existingKeys.has(key),
+				([key, spec]) => spec.on.includes(targetKind) && (!key.startsWith("radial") || isRadialTrack) && spec.kind !== "morph" && spec.kind !== "motionPath" && !existingKeys.has(key),
 			);
 			if (availableProps.length > 0) {
 				const addPropSel = document.createElement("select");

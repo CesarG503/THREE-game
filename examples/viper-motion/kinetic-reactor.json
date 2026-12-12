@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 2,
+  "name": "Kinetic Reactor",
+  "description": "Un núcleo mecánico se ensambla, pulsa y se desacopla mediante generadores radiales enlazados.",
+  "author": "Viper Motion Studio",
+  "compatibleTypes": ["death"],
+  "durationMs": 9000,
+  "backgroundPreset": "bg_3d_vignette",
+  "layers": [
+    {
+      "id": "reactor-orbits",
+      "type": "vector",
+      "x": 50,
+      "y": 50,
+      "width": 42,
+      "height": 84,
+      "viewBox": [0, 0, 100, 100],
+      "shapes": [
+        { "id": "orbit-outer", "kind": "circle", "cx": 50, "cy": 50, "r": 40, "fill": "none", "stroke": "#2d7884", "strokeWidth": 0.45 },
+        { "id": "orbit-middle", "kind": "circle", "cx": 50, "cy": 50, "r": 30, "fill": "none", "stroke": "#526c70", "strokeWidth": 0.35, "dash": [2, 2.8] },
+        { "id": "orbit-inner", "kind": "circle", "cx": 50, "cy": 50, "r": 22, "fill": "none", "stroke": "#45787b", "strokeWidth": 0.3 }
+      ],
+      "style": { "opacity": 0.72 }
+    },
+    {
+      "id": "reactor-outer",
+      "type": "vector",
+      "x": 50,
+      "y": 50,
+      "width": 42,
+      "height": 84,
+      "viewBox": [0, 0, 100, 100],
+      "shapes": [
+        { "id": "tooth", "kind": "path", "d": "M46 2 H54 L56 12 H44 Z", "fill": "#62f3ff" },
+        { "id": "tooth-inset", "kind": "path", "d": "M48 5 H52 L53 11 H47 Z", "fill": "#07141c" }
+      ],
+      "geometry": { "kind": "radial", "count": 24, "radius": 40, "startAngle": -90, "angleSpan": 360, "orientation": "radial", "scaleStart": 0.82, "scaleEnd": 0.82, "rotationStart": 0, "rotationEnd": 0, "phase": 0 },
+      "style": { "opacity": 0.95 }
+    },
+    {
+      "id": "reactor-mid",
+      "type": "vector",
+      "x": 50,
+      "y": 50,
+      "width": 32,
+      "height": 64,
+      "viewBox": [0, 0, 100, 100],
+      "shapes": [
+        { "id": "needle", "kind": "path", "d": "M50 12 L54 47 L50 43 L46 47 Z", "fill": "#ffa64d" },
+        { "id": "needle-core", "kind": "circle", "cx": 50, "cy": 20, "r": 1.2, "fill": "#fff4d6" }
+      ],
+      "geometry": { "kind": "radial", "count": 12, "radius": 30, "startAngle": -90, "angleSpan": 360, "orientation": "tangent", "scaleStart": 0.7, "scaleEnd": 0.7, "rotationStart": -12, "rotationEnd": 12, "phase": 15 },
+      "style": { "opacity": 0.88 }
+    },
+    {
+      "id": "reactor-sparks",
+      "type": "vector",
+      "x": 50,
+      "y": 50,
+      "width": 24,
+      "height": 48,
+      "viewBox": [0, 0, 100, 100],
+      "shapes": [
+        { "id": "spark", "kind": "path", "d": "M50 8 L52 46 L50 40 L48 46 Z", "fill": "#c6ff78" }
+      ],
+      "geometry": { "kind": "radial", "count": 32, "radius": 22, "startAngle": -90, "angleSpan": 360, "orientation": "radial", "scaleStart": 0.25, "scaleEnd": 0.45, "rotationStart": 0, "rotationEnd": 20, "phase": 5 },
+      "style": { "opacity": 0.82 }
+    },
+    {
+      "id": "reactor-core",
+      "type": "vector",
+      "x": 50,
+      "y": 50,
+      "width": 16,
+      "height": 32,
+      "viewBox": [0, 0, 100, 100],
+      "shapes": [
+        { "id": "core-halo", "kind": "circle", "cx": 50, "cy": 50, "r": 15, "fill": "none", "stroke": "#7af7ff", "strokeWidth": 1.2 },
+        { "id": "core-inner", "kind": "circle", "cx": 50, "cy": 50, "r": 9, "fill": "#092533", "stroke": "#d6fdff", "strokeWidth": 0.8 },
+        { "id": "core-light", "kind": "circle", "cx": 50, "cy": 50, "r": 4, "fill": "#efffff" },
+        { "id": "core-cross", "kind": "path", "d": "M50 29 V71 M29 50 H71", "fill": "none", "stroke": "#58d9ee", "strokeWidth": 0.6 }
+      ]
+    },
+    {
+      "id": "reactor-label",
+      "type": "text",
+      "content": "KINETIC REACTOR  /  CORE ONLINE",
+      "x": 50,
+      "y": 92,
+      "width": 48,
+      "height": 6,
+      "style": { "fontSize": 12, "fontWeight": "700", "color": "#9fefff", "textAlign": "center", "letterSpacing": 2 }
+    },
+    {
+      "id": "reactor-status",
+      "type": "text",
+      "content": "STABILITY  98.7%     FIELD  12.4 GV",
+      "x": 50,
+      "y": 97,
+      "width": 36,
+      "height": 4,
+      "style": { "fontSize": 9, "color": "#638393", "textAlign": "center", "letterSpacing": 1 }
+    }
+  ],
+  "timeline": [
+    { "name": "Outer cage assemble", "target": "reactor-outer", "at": 0, "duration": 1300, "properties": { "opacity": [0, 1], "radialRadius": [0, 40], "radialOrientation": [0, 360], "radialRotation": [-35, 0] }, "ease": "outExpo" },
+    { "name": "Rotor engage", "target": "reactor-mid", "at": 250, "duration": 1250, "properties": { "opacity": [0, 0.88], "radialRadius": [8, 30], "radialScale": [0.65, 1], "radialPhase": [0, 15] }, "ease": "outBack" },
+    { "name": "Spark array", "target": "reactor-sparks", "at": 600, "duration": 1500, "properties": { "opacity": [0, 0.82], "radialRadius": [8, 22], "radialRotation": [-90, 0], "radialScale": [0.5, 1] }, "ease": "outCubic" },
+    { "name": "Core ignite", "target": "reactor-core", "at": 900, "duration": 800, "properties": { "opacity": [0, 1], "scale": [0.45, 1], "brightness": [0.6, 1.8] }, "ease": "outElastic" },
+    { "name": "Outer pulse", "target": "reactor-outer", "at": 1900, "duration": 2200, "phase": "ambient", "alternate": true, "properties": { "radialRotation": [0, 28, 0], "radialScale": [0.98, 1.02, 0.98], "radialPhase": [0, 5, 0] }, "ease": "inOutSine" },
+    { "name": "Rotor pulse", "target": "reactor-mid", "at": 2100, "duration": 1700, "phase": "ambient", "alternate": true, "properties": { "radialRotation": [0, -36, 0], "radialRadius": [30, 27, 30] }, "ease": "inOutSine" },
+    { "name": "Core breathe", "target": "reactor-core", "at": 1800, "duration": 1150, "phase": "ambient", "alternate": true, "properties": { "scale": [1, 1.08, 1], "brightness": [1, 1.7, 1] }, "ease": "inOutSine" },
+    { "name": "System label", "target": "reactor-label", "at": 1250, "duration": 650, "properties": { "opacity": [0, 1], "translateY": [8, 0] }, "ease": "outCubic" },
+    { "name": "Status line", "target": "reactor-status", "at": 1600, "duration": 500, "properties": { "opacity": [0, 0.8] }, "ease": "outSine" },
+    { "name": "Core release", "target": "reactor-outer", "at": 0, "duration": 1150, "phase": "exit", "properties": { "opacity": [1, 0], "radialRadius": [40, 75], "radialRotation": [0, 45] }, "ease": "inCubic" },
+    { "name": "Rotor release", "target": "reactor-mid", "at": 0, "duration": 900, "phase": "exit", "properties": { "opacity": [0.88, 0], "radialRadius": [30, 58], "radialRotation": [0, -120] }, "ease": "inExpo" },
+    { "name": "Spark release", "target": "reactor-sparks", "at": 0, "duration": 700, "phase": "exit", "properties": { "opacity": [0.82, 0], "radialScale": [1, 0.1], "radialPhase": [5, 100] }, "ease": "inCubic" }
+  ],
+  "css": "[data-element-id=\"reactor-label\"] { text-shadow: 0 0 10px #35dff0aa !important; } [data-element-id=\"reactor-status\"] { text-shadow: 0 0 8px #164f60 !important; }"
+}

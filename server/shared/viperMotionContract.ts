@@ -25,7 +25,7 @@ export const MOTION_LIMITS = {
 	depth: 10, listLength: 256, stringLength: 2000, contentLength: 500,
 	propertiesPerTrack: 8, keyframes: 12, targetsPerTrack: 200, animatedTargets: 1500,
 	segmentsPerLayer: 160, segments: 400, variableLength: 32,
-	shapesPerLayer: 48, shapes: 96, pathCommands: 300, pathChars: 2000, polygonPoints: 64,
+	shapesPerLayer: 48, shapes: 96, generatedShapeInstances: 256, pathCommands: 300, pathChars: 2000, polygonPoints: 64,
 	morphTracks: 8, motionPathTracks: 8, gradientsPerLayer: 8, gradientStops: 8, patternsPerLayer: 4,
 	ambientTracks: 24, loops: 5, params: 16, labels: 16, effects: 24, blurLayers: 6, blurPx: 16,
 	cssDeclarations: 128, cssKeyframes: 16, cssIterations: 5,
@@ -110,6 +110,11 @@ export const MOTION_PROPERTIES: Record<string, PropSpec> = {
 	stroke: { kind: "color", on: ["shape"], label: "color" },
 	strokeWidth: { kind: "number", min: 0, max: 50, on: ["shape"], label: "0–50" },
 	strokeDashoffset: { kind: "number", min: -10000, max: 10000, on: ["shape"], label: "±10000" },
+	radialRadius: { kind: "number", min: 0, max: 5000, on: ["layer"], label: "radio del generador radial (0–5000)" },
+	radialRotation: { kind: "number", min: -720, max: 720, on: ["layer"], label: "rotación colectiva del generador (±720°)" },
+	radialOrientation: { kind: "number", min: 0, max: 360, on: ["layer"], label: "orientación fija → radial (0–360°)" },
+	radialScale: { kind: "number", min: 0.01, max: 5, on: ["layer"], label: "escala colectiva del generador (0.01–5)" },
+	radialPhase: { kind: "number", min: 0, max: 360, on: ["layer"], label: "desfase colectivo del generador (0–360°)" },
 	draw: { kind: "draw", on: ["shape"], label: "\"inicio fin\" entre 0 y 1, p. ej. \"0 1\"" },
 	morph: { kind: "morph", on: ["shape"], label: "{ \"to\": \"idDeFigura\" }" },
 	motionPath: { kind: "motionPath", on: ["shape"], label: "{ \"shape\": \"idDeTrazado\" }" },
@@ -137,6 +142,8 @@ export interface MotionLayer {
 	x?: number; y?: number; width?: number; height?: number; style?: Record<string, string | number>; action?: string;
 	group?: string; editable?: { label: string }; split?: { by: "chars" | "words" | "lines"; mask?: boolean; clone?: false | "top" | "bottom" | "left" | "right" };
 	viewBox?: [number, number, number, number]; shapes?: MotionShape[]; gradients?: any[]; patterns?: any[];
+	/** Non-destructive, bounded radial instances derived from this vector's master shapes. */
+	geometry?: { kind: "radial"; count: number; radius: number; startAngle?: number; angleSpan?: number; orientation?: "fixed" | "radial" | "tangent"; scaleStart?: number; scaleEnd?: number; rotationStart?: number; rotationEnd?: number; phase?: number };
 }
 export interface MotionBackgroundScene {
 	layout: "orbital" | "tunnel" | "scatter"; count: number; colors: string[];
@@ -715,7 +722,7 @@ function staggerErrors(stagger: unknown, at: string): string[] {
 
 const V2_ROOT_KEYS = [...V1_ROOT_KEYS, "description", "author", "speed", "intensity", "params", "labels"];
 const V1_LAYER_KEYS = ["id", "type", "content", "assetId", "alt", "fit", "x", "y", "width", "height", "style", "action"];
-const V2_LAYER_KEYS = [...V1_LAYER_KEYS, "group", "editable", "split", "viewBox", "shapes", "gradients", "patterns"];
+const V2_LAYER_KEYS = [...V1_LAYER_KEYS, "group", "editable", "split", "viewBox", "shapes", "gradients", "patterns", "geometry"];
 const V1_TRACK_KEYS = ["target", "at", "duration", "properties", "ease", "phase", "alternate"];
 const V2_TRACK_KEYS = [...V1_TRACK_KEYS, "name", "targets", "group", "segments", "shapes", "loop", "stagger", "effect", "options", "editable"];
 const V1_BG_TRACK_KEYS = ["property", "at", "duration", "from", "to", "ease"];
@@ -957,7 +964,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 	// Layers.
 	const infos = new Map<string, LayerInfo>();
 	const groups = new Map<string, string[]>();
-	let totalShapes = 0, totalSegments = 0, staticBlur = 0;
+	let totalShapes = 0, totalGeneratedShapeInstances = 0, totalSegments = 0, staticBlur = 0;
 	if (!Array.isArray(raw.layers) || raw.layers.length > MOTION_LIMITS.layers) errors.push(`layers: usa una lista de hasta ${MOTION_LIMITS.layers} capas.`);
 	(Array.isArray(raw.layers) ? raw.layers : []).forEach((layer: any, index: number) => {
 		const okId = isObj(layer) && SAFE_ID.test(layer.id);
@@ -1019,6 +1026,21 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			}
 		}
 		if (layer.type === "vector") {
+			if (layer.geometry !== undefined) {
+				const g = layer.geometry;
+				if (!isObj(g) || g.kind !== "radial") errors.push(`${at}.geometry: usa { kind: "radial", … }.`);
+				else {
+					unknownKeys(g, ["kind", "count", "radius", "startAngle", "angleSpan", "orientation", "scaleStart", "scaleEnd", "rotationStart", "rotationEnd", "phase"], `${at}.geometry`, errors);
+					if (!isInt(g.count, 2, 64)) errors.push(`${at}.geometry.count: usa 2–64 instancias.`);
+					if (!isNum(g.radius, 0, 5000)) errors.push(`${at}.geometry.radius: usa 0–5000 unidades del viewBox.`);
+					if (g.startAngle !== undefined && !isNum(g.startAngle, -360, 360)) errors.push(`${at}.geometry.startAngle: usa −360–360 grados.`);
+					if (g.angleSpan !== undefined && !isNum(g.angleSpan, 0.1, 360)) errors.push(`${at}.geometry.angleSpan: usa 0.1–360 grados.`);
+					if (g.orientation !== undefined && !["fixed", "radial", "tangent"].includes(g.orientation)) errors.push(`${at}.geometry.orientation: usa fixed, radial o tangent.`);
+					for (const key of ["scaleStart", "scaleEnd"]) if (g[key] !== undefined && !isNum(g[key], 0.01, 5)) errors.push(`${at}.geometry.${key}: usa 0.01–5.`);
+					for (const key of ["rotationStart", "rotationEnd"]) if (g[key] !== undefined && !isNum(g[key], -720, 720)) errors.push(`${at}.geometry.${key}: usa −720–720 grados.`);
+					if (g.phase !== undefined && !isNum(g.phase, 0, 360)) errors.push(`${at}.geometry.phase: usa 0–360 grados.`);
+				}
+			} else if (layer.type !== "vector") errors.push(`${at}.geometry: solo se permite en vector.`);
 			const vb = layer.viewBox;
 			if (vb !== undefined && !(Array.isArray(vb) && vb.length === 4 && vb.every((n: unknown) => isNum(n, -10000, 10000)) && vb[2]! > 0 && vb[3]! > 0 && vb[2]! <= 10000 && vb[3]! <= 10000)) errors.push(`${at}.viewBox: usa [x, y, ancho, alto] con ancho y alto positivos.`);
 			const paints = new Set<string>();
@@ -1072,11 +1094,16 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 				info.shapes.set(shape.id, shape as MotionShape);
 			});
 			totalShapes += info.shapes.size;
-		} else if (layer.shapes !== undefined || layer.viewBox !== undefined || layer.gradients !== undefined || layer.patterns !== undefined) errors.push(`${at}: shapes, viewBox, gradients y patterns solo en capas de tipo vector.`);
+			if (layer.geometry && isObj(layer.geometry) && Number.isInteger(layer.geometry.count)) {
+				totalGeneratedShapeInstances += info.shapes.size * layer.geometry.count;
+				if (info.shapes.size === 0) errors.push(`${at}.geometry: añade al menos una figura base antes de generar instancias.`);
+			}
+		} else if (layer.shapes !== undefined || layer.viewBox !== undefined || layer.gradients !== undefined || layer.patterns !== undefined || layer.geometry !== undefined) errors.push(`${at}: shapes, viewBox, gradients, patterns y geometry solo en capas de tipo vector.`);
 		if (okId && !infos.has(layer.id)) infos.set(layer.id, info);
 	});
 	for (const g of groups.keys()) if (infos.has(g)) errors.push(`layers: el grupo "${g}" tiene el mismo nombre que una capa; usa nombres distintos.`);
 	if (totalShapes > MOTION_LIMITS.shapes) errors.push(`layers: ${totalShapes} figuras en total; el máximo es ${MOTION_LIMITS.shapes}.`);
+	if (totalGeneratedShapeInstances > MOTION_LIMITS.generatedShapeInstances) errors.push(`layers.geometry: ${totalGeneratedShapeInstances} instancias vectoriales generadas; el máximo es ${MOTION_LIMITS.generatedShapeInstances}. Reduce la cantidad o simplifica las figuras base.`);
 	if (totalSegments > MOTION_LIMITS.segments) errors.push(`layers: unos ${totalSegments} segmentos de texto en total; el máximo es ${MOTION_LIMITS.segments}. Divide por palabras o acorta los textos.`);
 
 	// CSS (also needed to detect CSS and tracks animating the same property).
@@ -1231,6 +1258,10 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			const spec = own(MOTION_PROPERTIES, key) ? MOTION_PROPERTIES[key]! : undefined;
 			if (!spec || (!v2 && !V1_PROPERTIES.has(key))) { errors.push(`${pat}: no se puede animar. Propiedades: ${(v2 ? Object.keys(MOTION_PROPERTIES) : [...V1_PROPERTIES]).join(", ")}.`); continue; }
 			if (!spec.on.includes(kind)) { errors.push(`${pat}: no se puede animar en ${kind === "shape" ? "figuras" : kind === "segment" ? "segmentos de texto" : "capas"}.`); continue; }
+			if (key.startsWith("radial")) {
+				const nonRadial = layerIds.find((id) => infos.get(id)!.layer.geometry?.kind !== "radial");
+				if (nonRadial) errors.push(`${pat}: requiere una capa vectorial con Geometry Lab radial (capa ${nonRadial}).`);
+			}
 			if (spec.kind === "morph") {
 				morphs += count;
 				if (!isObj(value) || typeof value.to !== "string" || Object.keys(value).some((k) => k !== "to")) {

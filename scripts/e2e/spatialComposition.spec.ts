@@ -33,7 +33,7 @@ test("la composición híbrida usa un solo canvas para dos geometrías espaciale
 test("Studio añade dos objetos espaciales en el lienzo principal y conserva sus capas", async ({ page }) => {
 	const errors: string[] = [];
 	page.on("pageerror", (error) => errors.push(error.message));
-	await page.route("**/spatial-studio-check", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><body style="margin:0"><div id="studio" style="height:100vh"></div><script type="module">import { DeathScreenEditor } from "/src/client/ui/DeathScreenEditor.ts"; import { createDefaultExperienceModes } from "/src/client/types/experienceMode.types.ts"; const mode = createDefaultExperienceModes().modes[0]; mode.deathScreen.motion = { schemaVersion:2, name:"Spatial Editor QA", compatibleTypes:["death"], durationMs:4000, layers:[], timeline:[] }; mode.deathScreen.elements = []; const editor = new DeathScreenEditor({mode,onSync:()=>{},onPersist:async()=>({version:2})}); editor.render(document.querySelector("#studio")); window.editor=editor;</script></body></html>` }));
+	await page.route("**/spatial-studio-check", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><body style="margin:0"><div id="studio" style="height:100vh"></div><script type="module">import { DeathScreenEditor } from "/src/client/ui/DeathScreenEditor.ts"; import { createDefaultExperienceModes } from "/src/client/types/experienceMode.types.ts"; const mode = createDefaultExperienceModes().modes[0]; const stored = localStorage.getItem("spatial-studio-check"); const saved = stored ? JSON.parse(stored) : null; mode.deathScreen.motion = saved?.motion ?? { schemaVersion:2, name:"Spatial Editor QA", compatibleTypes:["death"], durationMs:4000, layers:[], timeline:[] }; mode.deathScreen.elements = saved?.elements ?? []; const editor = new DeathScreenEditor({mode,onSync:()=>{},onPersist:async()=>{localStorage.setItem("spatial-studio-check",JSON.stringify({motion:mode.deathScreen.motion,elements:mode.deathScreen.elements}));return {version:2}}}); editor.render(document.querySelector("#studio")); window.editor=editor;</script></body></html>` }));
 	await page.goto("/spatial-studio-check");
 	await expect.poll(() => page.evaluate(() => Boolean((window as any).editor))).toBe(true);
 	const result = await page.evaluate(() => {
@@ -44,6 +44,10 @@ test("Studio añade dos objetos espaciales en el lienzo principal y conserva sus
 	});
 	expect(result.ids).toEqual(["spatial-1", "spatial-2"]);
 	expect(result.layers).toEqual(result.ids);
+	await expect(page.locator("#viper-motion-preview > .viper-motion-spatial-scene canvas")).toHaveCount(1);
+	await page.evaluate(() => (window as any).editor.saveToMap());
+	await page.reload();
+	await expect.poll(() => page.evaluate(() => (window as any).editor?.getV2Motion().layers.filter((layer: any) => layer.type === "spatial").map((layer: any) => layer.id))).toEqual(result.ids);
 	await expect(page.locator("#viper-motion-preview > .viper-motion-spatial-scene canvas")).toHaveCount(1);
 	await page.evaluate(() => (window as any).editor.dispose());
 	expect(errors).toEqual([]);

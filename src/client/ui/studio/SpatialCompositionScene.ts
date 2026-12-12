@@ -21,7 +21,7 @@ type SpatialEntry = {
 const numeric = (value: unknown): number[] | null => Array.isArray(value) && value.length >= 2 && value.every((item) => typeof item === "number" && Number.isFinite(item)) ? value : null;
 
 /** One isolated WebGL scene for every spatial layer in a validated composition. */
-export function createSpatialCompositionScene(host: HTMLElement, composition: MotionComposition): MotionTimelineExtension & { playLive(enterMs: number): void; installTimeline(timeline: Timeline, ranges: PhaseRanges): void } {
+export function createSpatialCompositionScene(host: HTMLElement, composition: MotionComposition): MotionTimelineExtension & { playLive(enterMs: number): void; installTimeline(timeline: Timeline, ranges: PhaseRanges): void; captureFrame(): string | null } {
 	const layers = composition.layers.filter((layer) => layer.spatial);
 	if (!layers.length) throw new Error("No hay capas espaciales.");
 	const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: "low-power" });
@@ -147,6 +147,11 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 	};
 	return {
 		onUpdate: draw,
+		captureFrame() {
+			if (disposed) return null;
+			try { draw(); return renderer.domElement.toDataURL("image/png"); }
+			catch { return null; }
+		},
 		playLive(enterMs) {
 			if (disposed) return;
 			liveTimeline?.cancel();

@@ -49,6 +49,7 @@ test('Geometry Lab en Studio: distribución enlazada persiste, refleja cambios d
       instanceCount:layer.geometry.count };
   });
   expect(linked).toMatchObject({ count:12, masterWidth:'24', instanceCount:12 });
+  const transformBeforeTimeline = await page.locator('#studio svg[data-vm-vector] use[data-vm-instance]').first().getAttribute('transform');
   await page.evaluate(() => {
     const ed=(window as any).editor;
     const root=document.querySelector('[data-element-id="reactor-ring"]')!;
@@ -56,7 +57,7 @@ test('Geometry Lab en Studio: distribución enlazada persiste, refleja cambios d
       [{ target:'reactor-ring', at:0, duration:800, properties:{ radialRadius:[30,60] } }],
       { composition:ed.getV2Motion() });
   });
-  await expect.poll(() => page.locator('#studio g[data-vm-radial]').getAttribute('data-vm-radial-values')).toContain('radialRadius');
+  await expect.poll(() => page.locator('#studio svg[data-vm-vector] use[data-vm-instance]').first().getAttribute('transform')).not.toBe(transformBeforeTimeline);
   await mkdir('work/viper-motion-1.1',{recursive:true});
   await page.screenshot({ path: 'work/viper-motion-1.1/geometry-lab-studio.png', fullPage: true });
   await page.evaluate(() => (window as any).editor.saveToMap());
@@ -79,7 +80,7 @@ test('Kinetic Reactor: JSON válido y renderer de runtime con sus anillos enlaza
   const html = `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;background:#02060b"><div id="stage" style="position:relative;width:100vw;height:100vh"></div>
   <script type="module">
   import { createMotionRenderer } from '/src/client/ui/studio/MotionCompositionRenderer.ts';
-  window.startReactor = (composition) => { const renderer=createMotionRenderer(composition,{context:'death',mode:'preview',scopeId:'kinetic-reactor'}); document.querySelector('#stage').appendChild(renderer.element); renderer.start(); renderer.preview.seek(2300); return renderer; };
+  window.startReactor = (composition) => { const renderer=createMotionRenderer(composition,{context:'death',mode:'preview',scopeId:'kinetic-reactor'}); document.querySelector('#stage').appendChild(renderer.element); renderer.start(); renderer.preview.seek(0); window.radialTransformAtZero=document.querySelector('#kinetic-reactor use[data-vm-instance]')?.getAttribute('transform'); renderer.preview.seek(2300); return renderer; };
   window.showReactorLive = (composition) => { const renderer=createMotionRenderer(composition,{context:'death',mode:'live',scopeId:'kinetic-reactor-live'}); document.querySelector('#stage').appendChild(renderer.element); renderer.start(); return renderer; };
   </script></body></html>`;
   const errors: string[] = [];
@@ -92,15 +93,14 @@ test('Kinetic Reactor: JSON válido y renderer de runtime con sus anillos enlaza
     return { radialLayers:document.querySelectorAll('#kinetic-reactor g[data-vm-radial]').length,
       repeatedParts:document.querySelectorAll('#kinetic-reactor use[data-vm-instance]').length,
       mastersInDefs:document.querySelectorAll('#kinetic-reactor defs [data-vm-shape]').length,
-      radialTimelineApplied:Array.from(document.querySelectorAll<SVGGElement>('#kinetic-reactor g[data-vm-radial]')).every(group=>Boolean(group.dataset.vmRadialValues)),
+      radialTimelineApplied:Array.from(document.querySelectorAll<SVGGElement>('#kinetic-reactor g[data-vm-radial]')).every(group=>Boolean(group.querySelector('use[data-vm-instance]')?.getAttribute('transform'))),
       firstRadialTransform:document.querySelector('#kinetic-reactor use[data-vm-instance]')?.getAttribute('transform'),
+      firstRadialTransformAtZero:(window as any).radialTransformAtZero,
       previewTime:(window as any).renderer.preview.time };
   }, composition);
   expect(result).toMatchObject({ radialLayers:3, repeatedParts:104, mastersInDefs:5, radialTimelineApplied:true, previewTime:2300 });
   expect(result.firstRadialTransform).toContain('translate(-50 -50)');
-  await page.waitForTimeout(100);
-  const animatedRadius=await page.locator('#kinetic-reactor g[data-vm-radial]').first().getAttribute('data-vm-radial-values').then(value=>JSON.parse(value||'{}').radialRadius);
-  expect(animatedRadius).toBeGreaterThan(0);
+  expect(result.firstRadialTransform).not.toBe(result.firstRadialTransformAtZero);
   await page.evaluate(comp=>{(window as any).renderer.element.style.visibility='hidden';(window as any).live=(window as any).showReactorLive(comp);},composition);
   await page.waitForTimeout(2300);
   await mkdir('work/viper-motion-1.1',{recursive:true});

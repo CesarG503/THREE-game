@@ -45,35 +45,77 @@ export function getRadialInstances(geometry: NonNullable<MotionLayer["geometry"]
 	});
 }
 
-/** Updates only the generated <use> transforms; master SVG geometry and instance nodes are retained. */
-export function setMotionRadialValue(layerNode: Element, property: MotionRadialAnimatedProperty, value: number): void {
-	if (!Number.isFinite(value)) return;
+interface RadialRuntimeState {
+	group: SVGGElement;
+	base: NonNullable<MotionLayer["geometry"]>;
+	viewBox: [number, number, number, number];
+	usesByIndex: SVGUseElement[][];
+	animated: Partial<Record<MotionRadialAnimatedProperty, number>>;
+}
+
+const radialRuntimeStates = new WeakMap<Element, RadialRuntimeState>();
+
+function getRadialRuntimeState(layerNode: Element): RadialRuntimeState | undefined {
+	const cached = radialRuntimeStates.get(layerNode);
+	if (cached?.group.isConnected && layerNode.contains(cached.group)) return cached;
 	const svg = layerNode.querySelector<SVGSVGElement>("svg[data-vm-vector]");
 	const group = svg?.querySelector<SVGGElement>("g[data-vm-radial]");
 	if (!svg || !group) return;
 	let base: MotionLayer["geometry"] | undefined;
 	try { base = JSON.parse(group.dataset.vmRadialSpec || "null") as MotionLayer["geometry"]; } catch { return; }
 	if (!base || base.kind !== "radial") return;
-	const live = { ...(base as NonNullable<MotionLayer["geometry"]>) };
-	const animated = JSON.parse(group.dataset.vmRadialValues || "{}") as Partial<Record<MotionRadialAnimatedProperty, number>>;
-	animated[property] = value;
-	group.dataset.vmRadialValues = JSON.stringify(animated);
-	if (animated.radialOrientation !== undefined) live.orientation = "fixed";
-	if (animated.radialRadius !== undefined) live.radius = animated.radialRadius;
-	if (animated.radialPhase !== undefined) live.phase = animated.radialPhase;
 	const viewBoxParts = (svg.getAttribute("viewBox") || "0 0 100 100").trim().split(/[ ,]+/).map(Number);
 	const viewBox: [number, number, number, number] = viewBoxParts.length === 4 && viewBoxParts.every(Number.isFinite) ? [viewBoxParts[0]!, viewBoxParts[1]!, viewBoxParts[2]!, viewBoxParts[3]!] : [0, 0, 100, 100];
-	const instances = getRadialInstances(live, viewBox);
-	const mix = animated.radialOrientation === undefined ? 0 : animated.radialOrientation / 360;
-	const centerX = viewBox[0] + viewBox[2] / 2, centerY = viewBox[1] + viewBox[3] / 2;
-	for (const use of Array.from(group.querySelectorAll<SVGUseElement>("use[data-vm-instance]"))) {
-		const index = Number(use.dataset.vmInstance), instance = instances[index];
-		if (!instance) continue;
-		const rotationOffset = animated.radialRotation ?? 0;
-		const orientationRotation = animated.radialOrientation === undefined ? 0 : instance.angle * mix;
-		const scale = instance.scale * (animated.radialScale ?? 1);
-		use.setAttribute("transform", `translate(${instance.x} ${instance.y}) rotate(${instance.rotation + orientationRotation + rotationOffset}) scale(${scale}) translate(${-centerX} ${-centerY})`);
+	const uses = Array.from(group.querySelectorAll<SVGUseElement>("use[data-vm-instance]"));
+	const usesByIndex = Array.from({ length: Math.max(0, Math.min(64, Math.floor(base.count))) }, () => [] as SVGUseElement[]);
+	for (const use of uses) {
+		const index = Number(use.dataset.vmInstance);
+		if (Number.isInteger(index) && usesByIndex[index]) usesByIndex[index]!.push(use);
 	}
+	const state = { group, base, viewBox, usesByIndex, animated: {} };
+	radialRuntimeStates.set(layerNode, state);
+	return state;
+}
+
+/** Updates retained <use> transforms. Geometry, viewBox and instance-node lookups are cached per generated group. */
+export function setMotionRadialValues(layerNode: Element, patch: Partial<Record<MotionRadialAnimatedProperty, number>>): void {
+	const state = getRadialRuntimeState(layerNode);
+	if (!state) return;
+	let changed = false;
+	for (const [property, value] of Object.entries(patch) as [MotionRadialAnimatedProperty, number][]) {
+		if (Number.isFinite(value)) { state.animated[property] = value; changed = true; }
+	}
+	if (!changed) return;
+	const { base, viewBox, animated, usesByIndex } = state;
+	const count = usesByIndex.length;
+	const start = base.startAngle ?? -90, span = base.angleSpan ?? 360;
+	const angularDivisor = span >= 360 ? count : Math.max(1, count - 1);
+	const phase = animated.radialPhase ?? base.phase ?? 0;
+	const radius = animated.radialRadius ?? base.radius;
+	const scaleStart = base.scaleStart ?? 1, scaleEnd = base.scaleEnd ?? scaleStart;
+	const rotationStart = base.rotationStart ?? 0, rotationEnd = base.rotationEnd ?? rotationStart;
+	const centerX = viewBox[0] + viewBox[2] / 2, centerY = viewBox[1] + viewBox[3] / 2;
+	const mix = animated.radialOrientation === undefined ? 0 : animated.radialOrientation / 360;
+	const rotationOffset = animated.radialRotation ?? 0, scaleMultiplier = animated.radialScale ?? 1;
+	for (let index = 0; index < count; index++) {
+		const uses = usesByIndex[index]!;
+		if (!uses.length) continue;
+		const t = count <= 1 ? 0 : index / (count - 1);
+		const angle = start + phase + span * (index / angularDivisor);
+		const radians = angle * Math.PI / 180;
+		const x = centerX + Math.cos(radians) * radius, y = centerY + Math.sin(radians) * radius;
+		const orientation = animated.radialOrientation === undefined ? base.orientation : "fixed";
+		const layoutRotation = orientation === "radial" ? angle : orientation === "tangent" ? angle + 90 : 0;
+		const rotation = layoutRotation + rotationStart + (rotationEnd - rotationStart) * t + (animated.radialOrientation === undefined ? 0 : angle * mix) + rotationOffset;
+		const scale = (scaleStart + (scaleEnd - scaleStart) * t) * scaleMultiplier;
+		const transform = `translate(${x} ${y}) rotate(${rotation}) scale(${scale}) translate(${-centerX} ${-centerY})`;
+		for (const use of uses) use.setAttribute("transform", transform);
+	}
+}
+
+/** Single-property compatibility helper. Animation runners should use the batched setter once per render tick. */
+export function setMotionRadialValue(layerNode: Element, property: MotionRadialAnimatedProperty, value: number): void {
+	setMotionRadialValues(layerNode, { [property]: value });
 }
 
 interface OriginalShapeGeometry {

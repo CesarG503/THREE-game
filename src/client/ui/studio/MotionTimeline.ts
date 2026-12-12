@@ -9,7 +9,7 @@ import {
 	motionShapeNodes,
 	rescopeMotionVectorIds,
 	restoreMotionShapeGeometry,
-	setMotionRadialValue,
+	setMotionRadialValues,
 	type MotionRadialAnimatedProperty,
 } from "./MotionVector";
 import {
@@ -663,7 +663,8 @@ export function applyMotionInitialStates(
 	}
 	for (const [node, values] of initialValues) {
 		applyMotionValues(node, values, options);
-		for (const key of RADIAL_PROPERTIES) if (typeof values[key] === "number") setMotionRadialValue(node, key, values[key] as number);
+		const radialValues = Object.fromEntries(RADIAL_PROPERTIES.filter(key => typeof values[key] === "number").map(key => [key, values[key] as number])) as Partial<Record<MotionRadialAnimatedProperty, number>>;
+		if (Object.keys(radialValues).length) setMotionRadialValues(node, radialValues);
 		if (typeof values.scramble === "number" && node instanceof HTMLElement) {
 			applyScrambleValue(node, scrambleIndices.get(node) ?? 0, values.scramble);
 		}
@@ -740,7 +741,8 @@ export function applyMotionFinalStates(
 	}
 	for (const [node, values] of finalValues) {
 		applyMotionValues(node, values, options);
-		for (const key of RADIAL_PROPERTIES) if (typeof values[key] === "number") setMotionRadialValue(node, key, values[key] as number);
+		const radialValues = Object.fromEntries(RADIAL_PROPERTIES.filter(key => typeof values[key] === "number").map(key => [key, values[key] as number])) as Partial<Record<MotionRadialAnimatedProperty, number>>;
+		if (Object.keys(radialValues).length) setMotionRadialValues(node, radialValues);
 		if (typeof values.scramble === "number" && node instanceof HTMLElement) {
 			applyScrambleValue(node, scrambleIndices.get(node) ?? 0, values.scramble);
 		}
@@ -956,7 +958,7 @@ export function playMotionTracks(
 		if (item.radial && Object.keys(item.radial).length) {
 			const proxy: Record<string, number> = {};
 			for (const [key, values] of Object.entries(item.radial)) if (values?.length) proxy[key] = values[0]!;
-			const update = () => { for (const key of RADIAL_PROPERTIES) if (typeof proxy[key] === "number") setMotionRadialValue(item.node, key, proxy[key]!); };
+			const update = () => setMotionRadialValues(item.node, proxy);
 			const anim = animate(proxy, {
 				...Object.fromEntries(Object.entries(item.radial).filter((entry): entry is [string, number[]] => Array.isArray(entry[1]))),
 				duration: item.duration, delay: item.start, ease: item.ease,
@@ -1148,7 +1150,7 @@ export function createMotionPreviewTimeline(
 			if (item.radial && Object.keys(item.radial).length) {
 				const proxy: Record<string, number> = {};
 				for (const [key, values] of Object.entries(item.radial)) if (values?.length) proxy[key] = values[0]!;
-				const update = () => { for (const key of RADIAL_PROPERTIES) if (typeof proxy[key] === "number") setMotionRadialValue(item.node, key, proxy[key]!); };
+				const update = () => setMotionRadialValues(item.node, proxy);
 				timeline.add(proxy, {
 					...Object.fromEntries(Object.entries(item.radial).filter((entry): entry is [string, number[]] => Array.isArray(entry[1]))),
 					duration: item.duration, ease: item.ease,

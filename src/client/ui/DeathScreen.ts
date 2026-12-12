@@ -1443,6 +1443,15 @@ ${reducedMotionCss()}` : checked.css;
 		const motion = config?.motion ? validateMotionJson(config.motion).composition : undefined;
 		if (!isReduced && motion && splitMotionTimeline(motion.timeline).exit.length && action !== "lobby") {
 			const snapshot = this.element.cloneNode(true) as HTMLElement;
+			const spatialCanvas = snapshot.querySelector<HTMLCanvasElement>(".viper-motion-spatial-scene canvas");
+			const spatialFrame = spatialCanvas ? this.spatialScene?.captureFrame() : null;
+			if (spatialCanvas && spatialFrame) {
+				const still = document.createElement("img");
+				still.alt = "";
+				still.src = spatialFrame;
+				still.style.cssText = "display:block;width:100%;height:100%;pointer-events:none";
+				spatialCanvas.replaceWith(still);
+			}
 			this.hide();
 			this.onActionCallback?.(action); // gameplay authority is never held by the artistic duration
 			if (this.element.isConnected) playMotionExitSnapshot(snapshot, motion, this.element);

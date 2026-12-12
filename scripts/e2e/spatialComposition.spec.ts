@@ -60,12 +60,19 @@ test("la pantalla de muerte real monta y libera la escena espacial", async ({ pa
 	delete second.geometry;
 	second.spatial.material = "amber";
 	composition.layers.push(second);
+	composition.timeline.push({ target: "reactor-label", phase: "exit", at: 0, duration: 700, properties: { opacity: [1, 0] } });
 	await page.route("**/spatial-death-check", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><body style="margin:0;background:#080d16"><script type="module">import { DeathScreen } from "/src/client/ui/DeathScreen.ts"; import { createDefaultExperienceModes } from "/src/client/types/experienceMode.types.ts"; window.showDeath = (composition) => { const mode = createDefaultExperienceModes().modes[0]; mode.deathScreen.motion=composition; mode.deathScreen.version=2; const screen = new DeathScreen(); screen.show({cause:"damage",willRespawn:true,respawnDelay:0,remainingRespawns:-1,activeMode:mode}); window.deathScreen=screen; };</script></body></html>` }));
 	await page.goto("/spatial-death-check");
 	await expect.poll(() => page.evaluate(() => typeof (window as any).showDeath)).toBe("function");
 	await page.evaluate((data) => (window as any).showDeath(data), composition);
 	await expect(page.locator("#viper-death-screen .viper-motion-spatial-scene canvas")).toHaveCount(1);
 	await expect(page.locator("#viper-death-screen")).toBeVisible();
-	await page.evaluate(() => (window as any).deathScreen.hide());
+	const exitFrame = await page.evaluate(() => {
+		(window as any).deathScreen.triggerAction("respawn");
+		const still = document.querySelector<HTMLImageElement>("[data-motion-exit='death'] .viper-motion-spatial-scene img");
+		return { present: Boolean(still), dataUrl: still?.src.startsWith("data:image/png") ?? false };
+	});
+	expect(exitFrame).toEqual({ present: true, dataUrl: true });
+	await page.screenshot({ path: "work/viper-motion-1.2/qa-spatial-exit.png" });
 	await expect(page.locator("#viper-death-screen .viper-motion-spatial-scene canvas")).toHaveCount(0);
 });

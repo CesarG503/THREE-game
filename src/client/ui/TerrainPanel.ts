@@ -81,8 +81,8 @@ export class TerrainPanel {
     this.color(grassSec, 'grassColorA', 'Color A (Puntas)'); this.color(grassSec, 'grassColorB', 'Color B (Variación)');
     this.number(grassSec, 'grassBaseDarkness', 'Oscuridad en la base', 0, 1, 0.05);
     this.number(grassSec, 'grassColorSamples', 'Muestras de color', 2, 12, 1);
-    this.number(grassSec, 'grassSpacing', 'Espaciado entre matas (m)', 0.4, 5, 0.1);
-    this.number(grassSec, 'grassBladesPerPoint', 'Hojas por mata', 1, 30, 1);
+    this.number(grassSec, 'grassSpacing', 'Espaciado entre matas (m)', 0.2, 5, 0.05);
+    this.number(grassSec, 'grassBladesPerPoint', 'Hojas por mata', 1, 60, 1);
     this.number(grassSec, 'grassClusterRadius', 'Radio de mata (m)', 0.05, 3, 0.05);
     this.number(grassSec, 'grassHeightMin', 'Altura mínima (m)', 0.05, 3, 0.05);
     this.number(grassSec, 'grassHeightMax', 'Altura máxima (m)', 0.05, 4, 0.05);

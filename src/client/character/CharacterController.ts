@@ -1142,9 +1142,15 @@ export class CharacterController {
   }
 
   getPosition() {
-    if (this.rigidBody && (typeof this.rigidBody.isValid !== "function" || this.rigidBody.isValid())) {
-      const t = this.rigidBody.translation();
-      return new THREE.Vector3(t.x, t.y, t.z);
+    if (this.rigidBody) {
+      try {
+        if (typeof this.rigidBody.isValid !== "function" || this.rigidBody.isValid()) {
+          const t = this.rigidBody.translation();
+          return new THREE.Vector3(t.x, t.y, t.z);
+        }
+      } catch {
+        // Fallback to visual model position if Rapier WASM world is temporarily busy
+      }
     }
     return this.model?.position?.clone() || new THREE.Vector3();
   }

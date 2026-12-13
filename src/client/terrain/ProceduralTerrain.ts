@@ -149,13 +149,25 @@ export class ProceduralTerrain {
     const water = new THREE.Mesh(waterGeometry, this.waterMaterial); water.name = 'Agua del terreno'; water.visible = s.waterEnabled; water.userData.ignorePlacementRaycast = true; water.raycast = () => {};
     this.group.add(mesh, water);
     let collider: RAPIER.Collider | undefined;
-    if (s.collision) collider = this.world.createCollider(RAPIER.ColliderDesc.trimesh(pos, new Uint32Array(indices)).setFriction(0.85));
+    if (s.collision && indices.length >= 3 && x1 - x0 > 1e-3 && z1 - z0 > 1e-3) {
+      try {
+        collider = this.world.createCollider(RAPIER.ColliderDesc.trimesh(pos, new Uint32Array(indices)).setFriction(0.85));
+      } catch (err) {
+        console.warn('ProceduralTerrain: failed to create chunk collider', cx, cz, err);
+      }
+    }
     return { cx, cz, mesh, water, collider };
   }
   private remove(chunk: Chunk) {
     chunk.mesh.removeFromParent(); chunk.water.removeFromParent();
     chunk.mesh.geometry.dispose(); chunk.water.geometry.dispose();
-    if (chunk.collider && chunk.collider.isValid()) this.world.removeCollider(chunk.collider, true);
+    if (chunk.collider) {
+      try {
+        if (chunk.collider.isValid()) this.world.removeCollider(chunk.collider, true);
+      } catch (err) {
+        console.warn('ProceduralTerrain: failed to remove chunk collider', err);
+      }
+    }
   }
   private clear() { for (const job of this.jobs.values()) job.return(undefined as never); this.jobs.clear(); for (const chunk of this.chunks.values()) this.remove(chunk); this.chunks.clear(); }
   dispose() { this.clear(); this.landMaterial.dispose(); this.waterMaterial.dispose(); this.grass.dispose(); this.group.removeFromParent(); }

@@ -92,6 +92,11 @@ test("Studio Auto-Key v2 crea tiempos exactos y los conserva al guardar", async 
 	await page.getByRole("button", { name: "Graph Editor", exact: true }).click();
 	await page.getByRole("button", { name: "Ease Out" }).click();
 	await expect.poll(() => page.evaluate(() => (window as any).editor.getV2Motion().timeline[0].segmentEases?.translateX?.[1]?.name)).toBe("cubicBezier");
+	const outCurve = await page.evaluate(() => (window as any).editor.getV2Motion().timeline[0].segmentEases.translateX[1].points);
+	await page.getByRole("button", { name: "Ease In", exact: true }).click();
+	expect(await page.evaluate(() => (window as any).editor.getV2Motion().timeline[0].segmentEases.translateX[1].points)).not.toEqual(outCurve);
+	await page.getByRole("button", { name: "Deshacer" }).click();
+	await expect.poll(() => page.evaluate(() => (window as any).editor.getV2Motion().timeline[0].segmentEases.translateX[1].points)).toEqual(outCurve);
 	await page.screenshot({ path: "work/viper-motion-1.2/segment-graph-editor.png", fullPage: true });
 	await page.evaluate(() => (window as any).editor.saveToMap());
 	await page.reload();

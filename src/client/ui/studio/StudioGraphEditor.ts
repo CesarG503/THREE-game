@@ -89,6 +89,7 @@ export class StudioGraphEditor {
 		this.updateInputValues();
 		if (triggerChange && this.onChange) {
 			this.onChange(this.getCurve());
+			this.onCommit?.(this.getCurve());
 		}
 	}
 

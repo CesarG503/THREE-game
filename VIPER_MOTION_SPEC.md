@@ -76,7 +76,7 @@ El `viewBox` conserva la proporción. Para una barra alta, usa un `viewBox` estr
 
 `primitive`: `box`, `sphere`, `torus`, `cylinder`. `material`: `titanium`, `ceramic`, `cyan`, `amber`. `lighting`: `studio`, `cool`, `warm`. `distribution`: `ring`, `helix`, `line`. `dimensions`: tres números de 0.05 a 5; `position`: −20 a 20; `rotation`: grados de −720 a 720; `scale`: 0.01 a 8. Cada capa admite 1–64 instancias; la composición, 256 en total. `radius`: 0–20; `staggerMs`: entero 0–200; `seed`: entero 0–2147483647. Las pistas pueden animar `spatialX`, `spatialY`, `spatialZ`, `spatialRotationX`, `spatialRotationY`, `spatialRotationZ`, `spatialScale`, `spatialRadius`, `spatialInstanceRotation`, `spatialInstanceScale` y `spatialInstanceOffset`.
 
-Actualmente la salida espacial no se anima en la captura visual de cierre de la pantalla de muerte; las pistas `exit` de texto/SVG sí se reproducen. En una salida con 3D, evita depender de movimiento espacial durante el cierre.
+Las pistas espaciales `exit` se reproducen en la misma escena WebGL durante el cierre de muerte, carga o transición. La pantalla de muerte traslada esa escena a la presentación visual de salida y libera sus recursos al terminar, mientras el respawn continúa inmediatamente. Si se interrumpe `enter` antes de completarse, la geometría conserva su pose actual y se desvanece sin saltar al primer valor de `exit`. Las pistas `exit` de texto/SVG siguen su secuencia normal.
 
 **Grupos.** Varias capas con el mismo `"group": "nombre"` forman un grupo, y una sola pista puede animarlas todas en cadena (sección 3).
 

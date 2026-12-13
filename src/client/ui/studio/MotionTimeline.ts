@@ -54,10 +54,10 @@ export function cancelMotionExitSnapshots(): void {
  * that id (the screen's own styles and the composition CSS) keeps applying: no layout jump at the handoff.
  * The original is already hidden, and the snapshot lives for the exit only (< durationMs).
  */
-export function playMotionExitSnapshot(snapshot: HTMLElement, composition: MotionComposition, anchor?: HTMLElement): void {
+export function playMotionExitSnapshot(snapshot: HTMLElement, composition: MotionComposition, anchor?: HTMLElement, hooks?: { onMount?: () => void; onCleanup?: () => void }): void {
 	cancelMotionExitSnapshots();
 	const tracks = splitMotionTimeline(composition.timeline).exit;
-	if (!tracks.length) return;
+	if (!tracks.length) { hooks?.onCleanup?.(); return; }
 	const resolveNode: MotionNodeResolver = id => snapshot.querySelector<HTMLElement>(`[data-element-id="${id}"]`) ?? undefined;
 	const snapshotSegments: MotionSegmentIndex = {
 		segments(layerIds: string[], kind: MotionSegmentKind): HTMLElement[] {
@@ -78,12 +78,15 @@ export function playMotionExitSnapshot(snapshot: HTMLElement, composition: Motio
 		revert() {},
 	};
 	const duration = getMotionPhaseSpan(resolveNode, tracks, { composition, segments: snapshotSegments });
-	if (duration <= 0) return;
+	if (duration <= 0) { hooks?.onCleanup?.(); return; }
 	snapshot.dataset.motionExit = "death";
 	snapshot.inert = true;
 	snapshot.setAttribute("aria-hidden", "true");
 	snapshot.removeAttribute("aria-live");
 	snapshot.style.pointerEvents = "none";
+	const interactionStyle = document.createElement("style");
+	interactionStyle.textContent = '[data-motion-exit="death"], [data-motion-exit="death"] * { pointer-events: none !important; }';
+	snapshot.appendChild(interactionStyle);
 	rescopeMotionVectorIds(snapshot);
 	snapshot.querySelectorAll("[id]:not([data-vm-paint])").forEach(n => n.removeAttribute("id"));
 	if (anchor?.parentNode) {
@@ -97,13 +100,15 @@ export function playMotionExitSnapshot(snapshot: HTMLElement, composition: Motio
 		}
 		document.body.appendChild(snapshot);
 	}
+	try { hooks?.onMount?.(); }
+	catch (error) { console.warn("[Viper Motion] No se pudo iniciar la salida espacial:", error); hooks?.onCleanup?.(); }
 	const animations = playMotionTracks(resolveNode, tracks, { composition, segments: snapshotSegments });
 	// Every composition eventually reveals the live game, even if its own exit leaves a layer opaque.
 	const reveal = snapshot.animate([{ opacity: 1 }, { opacity: 0 }], { duration, fill: "forwards" });
 	let done = false;
 	const cleanup = () => {
 		if (done) return; done = true;
-		clearTimeout(timer); animations.forEach(a => a.cancel()); reveal.cancel(); snapshot.remove(); exitSnapshots.delete(cleanup);
+		clearTimeout(timer); animations.forEach(a => a.cancel()); reveal.cancel(); hooks?.onCleanup?.(); snapshot.remove(); exitSnapshots.delete(cleanup);
 	};
 	const timer = setTimeout(cleanup, duration + 50);
 	exitSnapshots.add(cleanup);

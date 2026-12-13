@@ -344,6 +344,9 @@ export class DeathManager {
 		this.respawnAvailableAt = (willRespawn && delay > 0) ? Date.now() + delay * 1000 : 0;
 
 		// Show custom death screen
+		// A previous gameplay click can leave Pointer Lock active on a later death.
+		// Release it before the visible respawn and exit actions receive pointer input.
+		this.game?.cameraController?.unlock?.();
 		this.deathScreen.show(deathState);
 		this.clearRespawnReadyTimer();
 		if (willRespawn) {

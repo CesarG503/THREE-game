@@ -483,6 +483,7 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		}
 
 		exitAnimations.push(...playMotionTracks(resolveNode, phases.exit, { composition, segments: segmentIndex ?? undefined }));
+		spatialScene?.playExit();
 		// The background preset is not a layer, so it fades with the exit to reveal what is underneath.
 		if (backgroundEl) {
 			backgroundEl.style.transition = `opacity ${exitDuration}ms ease-in-out`;

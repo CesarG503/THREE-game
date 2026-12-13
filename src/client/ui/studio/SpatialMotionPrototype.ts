@@ -4,7 +4,7 @@ import { commitChanges, getInstances } from "animejs/adapters/three";
 import { stagger } from "animejs/utils";
 import type { Timeline } from "animejs/timeline";
 import { resolveTrackStart, type MotionComposition, type MotionTrack, type SpatialMotionLayer } from "../../../../server/shared/viperMotionContract";
-import type { MotionPreviewController, MotionTimelineExtension } from "./MotionTimeline";
+import { timedMotionValues, toAnimeEase, type MotionPreviewController, type MotionTimelineExtension } from "./MotionTimeline";
 
 export const DEFAULT_SPATIAL_MOTION_LAYER: SpatialMotionLayer = {
 	primitive: "box",
@@ -185,8 +185,10 @@ export function attachSpatialMotionPrototype(
 	const installTrackAnimations = () => {
 		if (!options.layerId || !tracks.length) return;
 		for (const track of tracks) {
-			const groupProperties: Record<string, number[]> = {};
-			const instanceProperties: Record<string, number[]> = {};
+			const speed = options.composition?.speed ?? 1;
+			const timed = (key: string, values: number[]) => timedMotionValues(values, track.keyframeTimes?.[key], speed);
+			const groupProperties: Record<string, ReturnType<typeof timedMotionValues>> = {};
+			const instanceProperties: Record<string, ReturnType<typeof timedMotionValues>> = {};
 			const offsetValues: number[] | undefined = numericValues(track.properties.spatialInstanceOffset);
 			const radiusValues: number[] | undefined = numericValues(track.properties.spatialRadius);
 			for (const [name, property] of Object.entries(track.properties)) {
@@ -194,12 +196,12 @@ export function attachSpatialMotionPrototype(
 				if (!values) continue;
 				const groupKey = ({ spatialX: "x", spatialY: "y", spatialZ: "z", spatialRotationX: "rotateX", spatialRotationY: "rotateY", spatialRotationZ: "rotateZ", spatialScale: "scale" } as Record<string, string>)[name];
 				const instanceKey = ({ spatialInstanceRotation: "rotateY", spatialInstanceScale: "scale" } as Record<string, string>)[name];
-				if (groupKey) groupProperties[groupKey] = values;
-				if (instanceKey) instanceProperties[instanceKey] = values;
+				if (groupKey) groupProperties[groupKey] = timed(name, values);
+				if (instanceKey) instanceProperties[instanceKey] = timed(name, values);
 			}
 			const phase = track.phase ?? "enter";
-			const offset = phases[phase].start + resolveTrackStart(track, labels);
-			const common = { duration: track.duration, ease: track.ease as string | undefined, ...(track.loop !== undefined ? { loop: track.loop, alternate: track.alternate } : {}) };
+			const offset = phases[phase].start + resolveTrackStart(track, labels) / speed;
+			const common = { duration: track.duration / speed, ease: toAnimeEase(track.ease), ...(track.loop !== undefined ? { loop: track.loop, alternate: track.alternate } : {}) };
 			if (Object.keys(groupProperties).length) timeline.add(assembly, { ...groupProperties, ...common }, offset);
 			const delay = stagger(track.stagger?.each ?? current.instances.staggerMs, {
 				from: track.stagger?.from === "last" || track.stagger?.from === "random" || typeof track.stagger?.from === "number" ? track.stagger.from : "center",
@@ -210,7 +212,7 @@ export function attachSpatialMotionPrototype(
 			if (radiusValues) {
 				const radiusState = { value: animatedRadius };
 				timeline.add(radiusState, {
-					value: radiusValues, ...common,
+					value: timed("spatialRadius", radiusValues), ...common,
 					onUpdate: () => {
 						animatedRadius = radiusState.value;
 						for (let index = 0; index < 64; index++) applyInstanceLayout(index);
@@ -220,7 +222,7 @@ export function attachSpatialMotionPrototype(
 			if (offsetValues) {
 				const offsets = instanceTargets.map(() => ({ value: 0 }));
 				timeline.add(offsets, {
-					value: offsetValues, delay, ...common,
+					value: timed("spatialInstanceOffset", offsetValues), delay, ...common,
 					onUpdate: () => offsets.forEach((entry, index) => {
 						instanceOffsets[index] = entry.value;
 						applyInstanceLayout(index);

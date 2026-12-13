@@ -3815,6 +3815,72 @@
                 "description": "{ \"shape\": \"idDeTrazado\" }"
               }
             }
+          },
+          "keyframeTimes": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 8,
+            "propertyNames": {
+              "enum": [
+                "opacity",
+                "translateX",
+                "translateY",
+                "translateZ",
+                "scale",
+                "scaleX",
+                "scaleY",
+                "rotate",
+                "rotateX",
+                "rotateY",
+                "rotateZ",
+                "skewX",
+                "skewY",
+                "color",
+                "backgroundColor",
+                "borderColor",
+                "letterSpacing",
+                "blur",
+                "brightness",
+                "clipPath",
+                "scramble",
+                "fill",
+                "stroke",
+                "strokeWidth",
+                "strokeDashoffset",
+                "radialRadius",
+                "radialRotation",
+                "radialOrientation",
+                "radialScale",
+                "radialPhase",
+                "radialInstanceRotation",
+                "radialInstanceScale",
+                "radialInstanceOffset",
+                "spatialX",
+                "spatialY",
+                "spatialZ",
+                "spatialRotationX",
+                "spatialRotationY",
+                "spatialRotationZ",
+                "spatialScale",
+                "spatialRadius",
+                "spatialInstanceRotation",
+                "spatialInstanceScale",
+                "spatialInstanceOffset",
+                "draw",
+                "morph",
+                "motionPath"
+              ]
+            },
+            "additionalProperties": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 12,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30000
+              }
+            }
           }
         }
       }

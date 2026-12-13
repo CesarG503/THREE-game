@@ -95,7 +95,7 @@ Ejemplo declarativo:
 **Mover sin perder la animación**
 - Con la reproducción en pausa en un instante t, arrastra la capa:
   - con **Auto-Key** apagado cambia la posición base;
-  - con **Auto-Key** encendido crea un fotograma clave en t.
+  - con **Auto-Key** encendido en Motion v2 crea un fotograma clave de `translateX`/`translateY` en t. Las demás propiedades pueden recibir tiempos exactos mediante `keyframeTimes` en el código de la pista.
 
 **Código contextual**
 1. Selecciona la capa y ejecuta `code.layer`.

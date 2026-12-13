@@ -45,6 +45,12 @@ test("Studio añade dos objetos espaciales en el lienzo principal y conserva sus
 	expect(result.ids).toEqual(["spatial-1", "spatial-2"]);
 	expect(result.layers).toEqual(result.ids);
 	await expect(page.locator("#viper-motion-preview > .viper-motion-spatial-scene canvas")).toHaveCount(1);
+	const sameCanvasAfterSelection = await page.evaluate(() => {
+		const before = document.querySelector("#viper-motion-preview > .viper-motion-spatial-scene canvas");
+		(window as any).editor.selectElement("spatial-1");
+		return before === document.querySelector("#viper-motion-preview > .viper-motion-spatial-scene canvas");
+	});
+	expect(sameCanvasAfterSelection).toBe(true);
 	await page.evaluate(() => (window as any).editor.saveToMap());
 	await page.reload();
 	await expect.poll(() => page.evaluate(() => (window as any).editor?.getV2Motion().layers.filter((layer: any) => layer.type === "spatial").map((layer: any) => layer.id))).toEqual(result.ids);

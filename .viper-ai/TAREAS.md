@@ -1,22 +1,27 @@
-# Viper Motion 1.1 — relevo
+# Viper Motion — tareas vigentes · 13 dic 2026
 
-## Hecho en esta iteración
+## Implementado y verificado
 
-- [x] Confirmar Anime.js 4.5.0, Three.js 0.182.0 y adaptador Three oficial.
-- [x] Integrar Spatial Motion declarativo en el contrato v2 y JSON Schema; límites en cliente/servidor.
-- [x] Crear controles de geometría en el Inspector existente y apertura contextual/command palette.
-- [x] Preview Three.js con cámara aislada, transporte MotionTimeline, materiales/luces/listas cerradas y cleanup.
-- [x] Agregar caso editable `examples/viper-motion/spatial-studio-study.json` y capturas E2E.
-- [x] Corregir pérdida del campo `spatial` al sincronizar las capas desde Studio; E2E cubre la regresión y recarga de fixture.
-- [x] `npm test`: 367/367. Playwright Geometry Lab: 6/6. Typecheck: 175 errores previos en módulos ajenos.
-- [x] Auditoría de dependencias comparada con baseline y revisión específica de `fflate`; quedan 3 high Prisma.
-- [x] Preservar archivos personales del usuario y QA scripts preexistentes; no push/no main.
+- Motion v2, `keyframeTimes` por propiedad, Anime.js 4.5.0, Three.js 0.182.0, adaptador oficial, MotionTimeline y Spatial Motion en Studio y pantalla de muerte.
+- Persistencia PostgreSQL de composición temporal y espacial en mapa QA privado, y tres muertes consecutivas con respawn en mapa QA. MinIO no aplicaba a esas composiciones sin assets.
+- Salida espacial viva y liberación de Pointer Lock al presentar la pantalla de muerte (commit `ed74401`).
+- Selección y arrastre temporal de keyframes interiores, edición numérica de tiempo y valor, inserción y eliminación desde el Inspector, historial y recarga en fixture del Studio. El timeline representa también las pistas de tiempos uniformes antiguas sin migrarlas al leerlas.
+- El canvas espacial se conserva al seleccionar capas si la configuración espacial está intacta. Prueba E2E verifica identidad del nodo.
 
-## Próximos pasos prioritarios
+## P0 pendiente
 
-1. Integrar `layer.spatial` en renderer normal de DeathScreen/juego con fallback WebGL y resource ownership compartido.
-2. Diseñar Auto-Key v2/keyframe model sin duplicar timeline; completar selección, scrub, key creation, Graph Editor, undo y save.
-3. Verificar import/export JSON espacial desde controles visibles.
-4. Ejecutar creación/guardado/cierre/reload/edición en mapa de prueba autorizado con sesión de usuario y demostrar respuesta real de API/DB; no tocar mapas personales.
-5. Volver a auditar Prisma cuando exista actualización compatible de Prisma 7 que quite `effect` advisories; mantener los tres high identificados mientras tanto.
-6. Evaluar gizmos y reverse solo después de cerrar runtime, persistencia y Auto-Key.
+1. Completar duplicación, edición múltiple y navegación entre keyframes con controles visibles.
+2. Extender Auto-Key desde Inspector y arrastre de posición al resto de controles del lienzo, geometría radial y espacial, manteniendo una operación compartida y validación atómica.
+3. Curvas independientes por propiedad y segmento, con representación temporal y límites de interpolación seguros. El Graph Editor actual sigue editando ease de pista.
+4. Medir reconstrucciones WebGL durante cambios de radio, materiales, parámetros y redimensionamiento; actualizar instancias y recursos sin recrear renderer cuando sea viable.
+5. Recorrido de usuario de importación/exportación y reproducción de cambios temporales en muerte real.
+
+## P1 / P2 pendiente
+
+- Consolidar responsabilidades entre `SpatialMotionPrototype` y `SpatialCompositionScene` sin alterar el runtime existente.
+- Definir cámara creativa persistente separada de edición y gameplay; iluminación de composición que no dependa de la primera capa.
+- Integrar selección y manipulación directa de objetos espaciales con historial y Auto-Key.
+- Crear y evaluar una composición cinematográfica editable cuando la autoría temporal y espacial esté lista.
+- Verificar armas reales y muerte por gameplay en un mapa QA adecuado; el mapa de pruebas anterior solo verificó invocaciones del DeathManager y recuperación tras respawn.
+
+No hay autorización de push ni de cambios en `main`. No sobrescribir mapas personales.

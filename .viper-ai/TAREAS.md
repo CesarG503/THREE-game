@@ -25,3 +25,8 @@
 - Verificar armas reales y muerte por gameplay en un mapa QA adecuado; el mapa de pruebas anterior solo verificó invocaciones del DeathManager y recuperación tras respawn.
 
 No hay autorización de push ni de cambios en `main`. No sobrescribir mapas personales.
+
+## EDD · siguiente ciclo
+
+- Medir Golden Paths A, C y D en condiciones equivalentes y completar «Reconstrucción» desde los controles visibles; contrastar con una segunda composición.
+- Verificar `segmentEases` en guardado autenticado, muerte por gameplay, respawn y rendimiento antes de declarar cerrada la iteración.

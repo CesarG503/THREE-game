@@ -865,6 +865,25 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 			transition: transform 0.14s ease;
 			display: inline-flex;
 		}
+		@media (max-width: 700px) {
+			.viper-motion-quick-editor-modal { padding: 8px !important; }
+			.viper-mqe-dialog { width: 100% !important; height: calc(100dvh - 16px) !important; }
+			.viper-mqe-body { flex-direction: column !important; }
+			.viper-mqe-preview-col {
+				order: 0; flex: 0 0 240px !important; width: 100% !important;
+				padding: 8px !important; gap: 6px !important;
+				border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};
+			}
+			.viper-mqe-stage-wrap { padding: 4px !important; }
+			.viper-mqe-sidebar {
+				order: 1; flex: 1 1 auto !important; width: 100% !important;
+				border-right: 0 !important; padding: 10px 12px !important;
+			}
+			.viper-mqe-footer { flex-wrap: wrap; gap: 8px !important; padding: 8px 12px !important; }
+			.viper-mqe-status { display: none !important; }
+			.viper-mqe-footer-actions { width: 100%; justify-content: space-between; gap: 6px !important; }
+			.viper-mqe-footer-actions > button { white-space: nowrap; padding: 8px !important; }
+		}
 	`;
 	overlay.appendChild(styleEl);
 
@@ -914,6 +933,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	// ─── Main Split Body ─────────────────────────────────────────────────────
 
 	const body = document.createElement("div");
+	body.className = "viper-mqe-body";
 	body.style.cssText = "display:flex;flex:1;min-height:0;overflow:hidden;";
 
 	// Left Sidebar (Controls ~360px)
@@ -1126,6 +1146,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	// ─── Footer ──────────────────────────────────────────────────────────────
 
 	const footer = document.createElement("footer");
+	footer.className = "viper-mqe-footer";
 	footer.style.cssText = `
 		display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
 		padding:12px 18px;background:${StudioTokens.colors.surface2};
@@ -1139,6 +1160,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	statusEl.style.cssText = `font-size:12px;font-weight:600;color:${StudioTokens.colors.textSecondary};min-height:18px;flex:1;min-width:160px;`;
 
 	const footerActions = document.createElement("div");
+	footerActions.className = "viper-mqe-footer-actions";
 	footerActions.style.cssText = "display:flex;align-items:center;gap:10px;flex-shrink:0;";
 
 	const openStudioBtn = document.createElement("button");

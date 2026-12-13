@@ -2,7 +2,7 @@
 
 Rama: `Walter`. Trabajo local; sin push, sin cambios en `main` ni en el mapa personal `swing`.
 
-Commits: `8909c84` (autoría temporal), `d425f87` (operaciones atómicas), `67db471` (curvas por segmento y edición espacial incremental).
+Commits: `8909c84` (autoría temporal), `d425f87` (operaciones atómicas), `67db471` (curvas por segmento y edición espacial incremental), `9decbfe` (presets de curvas con deshacer independiente).
 
 ## Funciona y está probado
 

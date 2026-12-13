@@ -4,7 +4,7 @@ import { commitChanges, getInstances } from "animejs/adapters/three";
 import { createTimeline, type Timeline } from "animejs/timeline";
 import { stagger } from "animejs/utils";
 import { resolveTrackStart, type MotionComposition, type MotionLayer, type MotionTrack, type SpatialMotionLayer } from "../../../../server/shared/viperMotionContract";
-import { toAnimeEase, type MotionTimelineExtension, type MotionPreviewController } from "./MotionTimeline";
+import { timedMotionValues, toAnimeEase, type MotionTimelineExtension, type MotionPreviewController } from "./MotionTimeline";
 
 type PhaseRanges = MotionPreviewController["phases"];
 type SpatialEntry = {
@@ -127,22 +127,24 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 			if (phase === "exit" && !includeExit) continue;
 			const start = ranges[phase].start + resolveTrackStart(track, composition.labels) / (composition.speed ?? 1);
 			const props = track.properties;
+			const speed = composition.speed ?? 1;
+			const timed = (key: string, values: number[]) => timedMotionValues(values, track.keyframeTimes?.[key], speed);
 			const common = { duration: track.duration / (composition.speed ?? 1), ease: toAnimeEase(track.ease),
 				...(!includeExit && phase === "ambient" ? { loop: true, alternate: track.alternate ?? true } : track.loop ? { loop: track.loop, alternate: track.alternate ?? false } : {}) };
-			const position = Object.fromEntries([["spatialX", "x"], ["spatialY", "y"], ["spatialZ", "z"]].flatMap(([from, to]) => numeric(props[from]) ? [[to, numeric(props[from])!]] : []));
+			const position = Object.fromEntries([["spatialX", "x"], ["spatialY", "y"], ["spatialZ", "z"]].flatMap(([from, to]) => numeric(props[from]) ? [[to, timed(from, numeric(props[from])!)]] : []));
 			if (Object.keys(position).length) timeline.add(entry.group.position, { ...position, ...common }, start);
-			const rotation = Object.fromEntries([["spatialRotationX", "x"], ["spatialRotationY", "y"], ["spatialRotationZ", "z"]].flatMap(([from, to]) => numeric(props[from]) ? [[to, numeric(props[from])!.map(THREE.MathUtils.degToRad)]] : []));
+			const rotation = Object.fromEntries([["spatialRotationX", "x"], ["spatialRotationY", "y"], ["spatialRotationZ", "z"]].flatMap(([from, to]) => numeric(props[from]) ? [[to, timed(from, numeric(props[from])!.map(THREE.MathUtils.degToRad))]] : []));
 			if (Object.keys(rotation).length) timeline.add(entry.group.rotation, { ...rotation, ...common }, start);
 			const scale = numeric(props.spatialScale);
-			if (scale) timeline.add(entry.group.scale, { x: scale, y: scale, z: scale, ...common }, start);
+			if (scale) { const values = timed("spatialScale", scale); timeline.add(entry.group.scale, { x: values, y: values, z: values, ...common }, start); }
 			const radius = numeric(props.spatialRadius);
-			if (radius) timeline.add(entry.radius, { value: radius, ...common, onUpdate: () => updateLayout(entry) }, start);
+			if (radius) timeline.add(entry.radius, { value: timed("spatialRadius", radius), ...common, onUpdate: () => updateLayout(entry) }, start);
 			const from = track.stagger?.from;
 			const delay = stagger(track.stagger?.each ?? entry.config.instances.staggerMs, { from: from === "last" || from === "random" || typeof from === "number" ? from : "center", seed: track.stagger?.seed ?? entry.config.instances.seed });
 			const rotationEach = numeric(props.spatialInstanceRotation), scaleEach = numeric(props.spatialInstanceScale), offsetEach = numeric(props.spatialInstanceOffset);
-			if (rotationEach) timeline.add(entry.targets, { rotateY: rotationEach, delay, ...common }, start);
-			if (scaleEach) timeline.add(entry.targets, { scale: scaleEach, delay, ...common }, start);
-			if (offsetEach) timeline.add(entry.offsets, { value: offsetEach, delay, ...common, onUpdate: () => updateLayout(entry) }, start);
+			if (rotationEach) timeline.add(entry.targets, { rotateY: timed("spatialInstanceRotation", rotationEach), delay, ...common }, start);
+			if (scaleEach) timeline.add(entry.targets, { scale: timed("spatialInstanceScale", scaleEach), delay, ...common }, start);
+			if (offsetEach) timeline.add(entry.offsets, { value: timed("spatialInstanceOffset", offsetEach), delay, ...common, onUpdate: () => updateLayout(entry) }, start);
 		}
 	};
 	return {

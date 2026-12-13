@@ -83,6 +83,15 @@ test('capas espaciales independientes: comparten contrato y requieren geometría
   rejects(v2({ layers: [{ ...layers[0], shapes: [] }], timeline: [] }), /shapes/);
 });
 
+test('tiempos exactos por propiedad: acepta offsets crecientes y rechaza desajustes', () => {
+  const track = { target: 'title', phase: 'enter', at: 0, duration: 1600, properties: { opacity: [0, 1, 0.5] }, keyframeTimes: { opacity: [0, 350, 1600] }, ease: 'linear' };
+  assert.deepEqual(validateMotionComposition(v2({ timeline: [track] })).errors, []);
+  assert.deepEqual(validateMotionJson(v2({ timeline: [track] })).errors, []);
+  rejects(v2({ timeline: [{ ...track, keyframeTimes: { opacity: [0, 1600] } }] }), /keyframeTimes/);
+  rejects(v2({ timeline: [{ ...track, keyframeTimes: { opacity: [0, 900, 800] } }] }), /keyframeTimes/);
+  rejects(v2({ timeline: [{ ...track, keyframeTimes: { opacity: [0, 350, 1600], color: [0, 1600] } }] }), /keyframeTimes.color/);
+});
+
 test('Spatial Studio: rechaza presupuesto excedido, propiedades inválidas y referencias cruzadas', () => {
   const spatial = {
     primitive: 'box', dimensions: [0.5, 0.25, 0.3], position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],

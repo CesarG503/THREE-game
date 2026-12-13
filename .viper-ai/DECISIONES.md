@@ -23,3 +23,8 @@
 - Un `SpatialCompositionScene` monta un renderer y una cámara por composición, no por objeto. El WebGL se dibuja detrás de DOM/SVG; el texto y los vectores no se intercalan entre objetos 3D.
 - Studio, preview y runtime usan la misma escena espacial; MotionTimeline coordina las pistas en preview. La salida espacial del snapshot de muerte sigue limitada y queda documentada.
 - Commit local `e407462` en Walter; sin push. Contrato 16/16, suite 368/368, E2E espacial 3/3, build OK. La autenticación API de la cuenta facilitada falló; pendiente prueba de mapa autenticado.
+
+## Tiempos exactos · 12 de diciembre de 2026
+- Ampliar Motion v2 con `keyframeTimes` por propiedad, sin convertir composiciones antiguas ni crear Motion v3. Un solo MotionTimeline/Anime.js sigue coordinando DOM, SVG, radial y spatial.
+- Auto-Key del arrastre se habilita inicialmente solo para translateX/translateY; el editor de código conserva el control de tiempos para el resto. Las limitaciones se documentan explícitamente hasta ampliar Inspector y Graph Editor.
+- Persistencia de QA en mapa privado y cuenta desechable autorizada por el usuario; `swing` intacto. Sin assets nuevos ni escritura a MinIO para esta prueba.

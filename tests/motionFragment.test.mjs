@@ -115,6 +115,19 @@ test("buildLayerFragment + mergeLayerFragment round-trip without changes preserv
 	assert.deepEqual(roundTrip.composition, comp);
 });
 
+test("code fragment preserves explicit per-property keyframe times", () => {
+	const comp = makeSampleComposition();
+	comp.timeline[0].properties.opacity = [0, 0.9, 1];
+	comp.timeline[0].keyframeTimes = { opacity: [0, 125, 400] };
+	const fragment = buildLayerFragment(comp, "fondo_badge");
+	assert.deepEqual(fragment.animaciones[0].keyframeTimes.opacity, [0, 125, 400]);
+	fragment.animaciones[0].keyframeTimes.opacity[1] = 275;
+	const merged = mergeLayerFragment(comp, "fondo_badge", fragment, { context: "death" });
+	assert.deepEqual(merged.errors, []);
+	assert.deepEqual(merged.composition.timeline[0].keyframeTimes.opacity, [0, 275, 400]);
+	assert.deepEqual(comp.timeline[0].keyframeTimes.opacity, [0, 125, 400]);
+});
+
 test("editing duration and properties.rotate updates the cloned composition", () => {
 	const comp = makeSampleComposition();
 	const fragment = buildLayerFragment(comp, "titulo");

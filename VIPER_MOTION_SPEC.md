@@ -100,6 +100,8 @@ Actualmente la salida espacial no se anima en la captura visual de cierre de la 
 ```
 
 - Cada propiedad es una lista de 2 a 12 valores (fotogramas clave repartidos en la duración).
+- En Motion v2, `keyframeTimes` puede dar a cada propiedad sus propios instantes exactos. Ejemplo: una pista con `"duration": 1600`, `"properties": { "opacity": [0, 1, 0.5] }` y `"keyframeTimes": { "opacity": [0, 350, 1600] }` alcanza los valores a 0, 350 y 1600 ms. Los tiempos son enteros, relativos a `at` dentro de la fase, estrictamente crecientes, empiezan en 0 y terminan en `duration`. Cada lista debe tener tantos tiempos como valores. Una propiedad sin `keyframeTimes` conserva el reparto uniforme anterior; las composiciones existentes no se convierten. `speed` afecta a la reproducción de ambos por igual.
+- `keyframeTimes` admite propiedades ordinarias, parámetros radiales y propiedades espaciales numéricas. No se admite en `blur`, `brightness`, `draw`, `scramble`, `morph` ni `motionPath` por sus reglas de renderizado propias. En Studio avanzado, Auto-Key crea tiempos exactos para desplazamientos `translateX` y `translateY` al arrastrar en el playhead.
 - Las unidades permitidas están en el apéndice. `translateX` y `translateY` en `%` se miden respecto al tamaño de la capa, así que se ven igual en el editor y a pantalla completa.
 - **Efectos con nombre:** en lugar de `properties`, usa `"effect": "cascada"` con `"options"`. Por ejemplo, Revelar, Reconstruir, Fragmentar, Ola, Flotar, Barrido, Dibujar, Cascada, Orbitar, Pulso, Descifrar o Transformar. El editor los muestra en la «Biblioteca de efectos».
 - **Fases:**

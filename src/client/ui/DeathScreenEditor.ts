@@ -6303,7 +6303,7 @@ export class DeathScreenEditor {
 	 */
 	private applyV2AutoKeyTranslation(layerIds: string[], timeMs: number, dxPx: number, dyPx: number, dxPct = dxPx, dyPct = dyPx): boolean {
 		const motion = this.getV2Motion();
-		if (!motion || layerIds.length === 0) return false;
+		if (!motion || layerIds.length === 0 || (dxPx === 0 && dyPx === 0 && dxPct === 0 && dyPct === 0)) return false;
 
 		const parseValue = (value: MotionValue): { n: number; pct: boolean } | null => {
 			if (typeof value === "number" && Number.isFinite(value)) return { n: value, pct: false };
@@ -6317,16 +6317,28 @@ export class DeathScreenEditor {
 
 		const applyAxisKeyframe = (
 			props: MotionTrack["properties"],
+			timesMap: Record<string, number[]>,
 			axis: "translateX" | "translateY",
 			deltaPx: number,
-			mode: "end" | "append" | "inside",
-			progress: number,
+			positionMs: number,
+			oldDuration: number,
+			newDuration: number,
 			deltaPct: number,
 		): string | null => {
 			if (deltaPx === 0 && deltaPct === 0) return null;
 			const raw = props[axis];
 			if (raw === undefined) {
-				props[axis] = ["0%", `${round1(deltaPct)}%`];
+				const next = `${round1(deltaPct)}%`;
+				if (positionMs <= 0) {
+					props[axis] = [next, next];
+					timesMap[axis] = [0, newDuration];
+				} else if (positionMs < newDuration) {
+					props[axis] = ["0%", next, next];
+					timesMap[axis] = [0, positionMs, newDuration];
+				} else {
+					props[axis] = ["0%", next];
+					timesMap[axis] = [0, newDuration];
+				}
 				return null;
 			}
 			if (!Array.isArray(raw) || raw.length < 2) {
@@ -6346,36 +6358,28 @@ export class DeathScreenEditor {
 			const usePct = units.has(true);
 			const delta = usePct ? deltaPct : deltaPx;
 			const out = (list: number[]): MotionValue[] => list.map((n) => (usePct ? `${round1(n)}%` : Math.round(n)));
-
-			if (mode === "end") {
-				nums[nums.length - 1] = nums[nums.length - 1]! + delta;
-				props[axis] = out(nums);
-				return null;
+			const times = timesMap[axis]?.length === nums.length
+				? [...timesMap[axis]!]
+				: nums.map((_, index) => Math.round(index * oldDuration / (nums.length - 1)));
+			if (times.some((value, index) => index > 0 && value <= times[index - 1]!)) return `La pista de ${axis} es demasiado corta para insertar tiempos distintos.`;
+			const exactIndex = times.findIndex((time) => time === positionMs);
+			if (exactIndex >= 0) nums[exactIndex] = nums[exactIndex]! + delta;
+			else {
+				if (nums.length >= MOTION_LIMITS.keyframes) return `Límite de ${MOTION_LIMITS.keyframes} fotogramas clave por propiedad alcanzado en ${axis}.`;
+				const right = times.findIndex((time) => time > positionMs);
+				const insertAt = right < 0 ? times.length : right;
+				const base = insertAt === times.length ? nums[nums.length - 1]!
+					: insertAt === 0 ? nums[0]!
+					: nums[insertAt - 1]! + (nums[insertAt]! - nums[insertAt - 1]!) * (positionMs - times[insertAt - 1]!) / (times[insertAt]! - times[insertAt - 1]!);
+				times.splice(insertAt, 0, positionMs);
+				nums.splice(insertAt, 0, base + delta);
 			}
-			if (mode === "append") {
-				if (nums.length >= MOTION_LIMITS.keyframes) {
-					return `Límite de ${MOTION_LIMITS.keyframes} fotogramas clave por propiedad alcanzado en ${axis}.`;
-				}
-				nums.push(nums[nums.length - 1]! + delta);
-				props[axis] = out(nums);
-				return null;
+			if (times[times.length - 1]! < newDuration) {
+				if (nums.length >= MOTION_LIMITS.keyframes) return `Límite de ${MOTION_LIMITS.keyframes} fotogramas clave por propiedad alcanzado en ${axis}.`;
+				times.push(newDuration);
+				nums.push(nums[nums.length - 1]!);
 			}
-
-			const n = nums.length;
-			const nearestIdx = Math.max(0, Math.min(n - 1, Math.round(progress * (n - 1))));
-			const nearestPos = nearestIdx / (n - 1);
-			if (Math.abs(progress - nearestPos) < 0.08 || n >= MOTION_LIMITS.keyframes) {
-				nums[nearestIdx] = nums[nearestIdx]! + delta;
-				props[axis] = out(nums);
-				return null;
-			}
-			const scaled = progress * (n - 1);
-			const leftIdx = Math.floor(scaled);
-			const rightIdx = Math.min(n - 1, leftIdx + 1);
-			const frac = scaled - leftIdx;
-			const interp = nums[leftIdx]! + (nums[rightIdx]! - nums[leftIdx]!) * frac;
-			const insertIdx = Math.max(1, Math.min(n - 1, Math.round(progress * n)));
-			nums.splice(insertIdx, 0, interp + delta);
+			timesMap[axis] = times;
 			props[axis] = out(nums);
 			return null;
 		};
@@ -6418,6 +6422,7 @@ export class DeathScreenEditor {
 						at: 0,
 						duration: roundedTime,
 						properties,
+						keyframeTimes: Object.fromEntries(Object.keys(properties).map((axis) => [axis, [0, roundedTime]])),
 						ease: "outCubic",
 					});
 					continue;
@@ -6425,8 +6430,6 @@ export class DeathScreenEditor {
 
 				const trackStart = resolveTrackStart(existingTrack, comp.labels);
 				const trackDuration = Math.max(0, existingTrack.duration || 0);
-				const trackEnd = trackStart + trackDuration;
-
 				if (roundedTime < trackStart) {
 					const properties: MotionTrack["properties"] = {};
 					if (dxPct !== 0) properties.translateX = ["0%", `${round1(dxPct)}%`];
@@ -6437,33 +6440,37 @@ export class DeathScreenEditor {
 						at: 0,
 						duration: roundedTime,
 						properties,
+						keyframeTimes: Object.fromEntries(Object.keys(properties).map((axis) => [axis, [0, roundedTime]])),
 						ease: "outCubic",
 					});
 					continue;
 				}
 
-				let mode: "end" | "append" | "inside" = "end";
-				let progress = 1;
-				if (Math.abs(roundedTime - trackEnd) <= 40) {
-					mode = "end";
-				} else if (roundedTime > trackEnd) {
-					mode = "append";
-					existingTrack.duration = Math.max(1, Math.round(roundedTime - trackStart));
-				} else {
-					mode = "inside";
-					progress = trackDuration > 0 ? (roundedTime - trackStart) / trackDuration : 1;
-				}
-
-				const errX = applyAxisKeyframe(existingTrack.properties, "translateX", dxPx, mode, progress, dxPct);
+				const positionMs = Math.max(0, roundedTime - trackStart);
+				const newDuration = Math.max(trackDuration, positionMs);
+				const timesMap = existingTrack.keyframeTimes ||= {};
+				const errX = applyAxisKeyframe(existingTrack.properties, timesMap, "translateX", dxPx, positionMs, trackDuration, newDuration, dxPct);
 				if (errX) {
 					preconditionError = errX;
 					return;
 				}
-				const errY = applyAxisKeyframe(existingTrack.properties, "translateY", dyPx, mode, progress, dyPct);
+				const errY = applyAxisKeyframe(existingTrack.properties, timesMap, "translateY", dyPx, positionMs, trackDuration, newDuration, dyPct);
 				if (errY) {
 					preconditionError = errY;
 					return;
 				}
+				if (newDuration > trackDuration) {
+					for (const [property, values] of Object.entries(existingTrack.properties)) {
+						if (!Array.isArray(values) || timesMap[property]?.at(-1) === newDuration) continue;
+						if (["blur", "brightness", "draw", "scramble", "morph", "motionPath"].includes(property)) { preconditionError = `La pista incluye ${property}; edita ese efecto por separado antes de extender Auto-Key.`; return; }
+						if (values.length >= MOTION_LIMITS.keyframes) { preconditionError = `Límite de fotogramas clave en ${property}.`; return; }
+						const times = timesMap[property]?.length === values.length ? [...timesMap[property]!] : values.map((_, index) => Math.round(index * trackDuration / (values.length - 1)));
+						if (times.some((value, index) => index > 0 && value <= times[index - 1]!)) { preconditionError = `La pista de ${property} es demasiado corta para extenderse.`; return; }
+						timesMap[property] = [...times, newDuration];
+						values.push(structuredClone(values[values.length - 1]!));
+					}
+				}
+				existingTrack.duration = newDuration;
 			}
 		};
 
@@ -9358,9 +9365,8 @@ export class DeathScreenEditor {
 
 		const autoKeyBtn = document.createElement("button");
 		autoKeyBtn.type = "button";
-		autoKeyBtn.disabled = Boolean(v2Motion);
 		autoKeyBtn.title = v2Motion
-			? "Auto-Key por tiempo exacto está disponible en el timeline clásico; Motion v2 usa valores interpolados por pista."
+			? "Apagado: arrastrar mueve la posición base; encendido: arrastrar crea un fotograma de posición en el instante exacto del playhead."
 			: "Apagado: arrastrar mueve la posición base; encendido: arrastrar crea o actualiza fotogramas clave en el tiempo actual.";
 		autoKeyBtn.style.cssText = `
 			background: ${this.autoKeyEnabled ? StudioTokens.colors.accentMuted : "transparent"};
@@ -9375,7 +9381,6 @@ export class DeathScreenEditor {
 			align-items: center;
 			gap: 5px;
 		`;
-		if (autoKeyBtn.disabled) { autoKeyBtn.style.cursor = "not-allowed"; autoKeyBtn.style.opacity = "0.55"; }
 		autoKeyBtn.innerHTML = `${renderStudioIcon("keyframe", 12, this.autoKeyEnabled ? StudioTokens.colors.accent : "currentColor")} <span>Auto-Key ${this.autoKeyEnabled ? "ON" : "OFF"}</span>`;
 		autoKeyBtn.onclick = () => {
 			this.autoKeyEnabled = !this.autoKeyEnabled;
@@ -11208,6 +11213,21 @@ export class DeathScreenEditor {
 			barBtn.onclick = () => this.selectMotionTrack(trackIndex);
 
 			lane.appendChild(barBtn);
+			const exactTimes = new Map<number, string[]>();
+			for (const [property, offsets] of Object.entries(track.keyframeTimes ?? {})) {
+				for (const offset of offsets) exactTimes.set(offset, [...(exactTimes.get(offset) ?? []), property]);
+			}
+			for (const [offset, properties] of exactTimes) {
+				const frameMs = startMs + offset / speed;
+				const marker = document.createElement("button");
+				marker.type = "button";
+				marker.className = "studio-v2-keyframe-marker";
+				marker.setAttribute("aria-label", `Fotograma ${Math.round(frameMs)} ms: ${properties.join(", ")}`);
+				marker.title = `${properties.join(", ")} · ${Math.round(frameMs)} ms`;
+				marker.style.cssText = `position:absolute;left:${Math.max(0, Math.min(100, frameMs / totalDuration * 100))}%;top:10px;width:9px;height:9px;padding:0;transform:translate(-50%,-50%) rotate(45deg);border:1px solid #fff;background:${phaseMeta.color};z-index:2;cursor:pointer;`;
+				marker.onclick = () => { this.selectMotionTrack(trackIndex); this.applyTimelineFrame(frameMs); };
+				lane.appendChild(marker);
+			}
 			row.append(leftBtn, lane);
 			trackContainer.appendChild(row);
 		};

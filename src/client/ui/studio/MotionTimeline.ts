@@ -189,7 +189,8 @@ function applyScrambleValue(node: HTMLElement, segmentIndex: number, s: number):
 
 type DrawableTarget = ReturnType<typeof createDrawable>[number];
 type MotionPathFn = ReturnType<typeof createMotionPath>["translateX"];
-type MotionAnimePropValue = Array<number | string> | MotionPathFn;
+type MotionTimedKeyframe = { to: number | string; duration: number };
+type MotionAnimePropValue = Array<number | string | MotionTimedKeyframe> | MotionPathFn;
 
 interface ShapeMorphCacheEntry {
 	signature: string;
@@ -555,12 +556,18 @@ function resolveTrackTargets(
  * Turns validated keyframe values into Anime.js properties. Every key is chosen here: nothing from the
  * composition is spread into the Anime.js options.
  */
-function toAnimeProperties(values: Record<string, Array<number | string>>): Record<string, MotionAnimePropValue> {
+/** Converts exact offsets to Anime.js per-property tweens. Untimed v2/v1 arrays keep their old semantics. */
+export function timedMotionValues(values: Array<number | string>, times: number[] | undefined, speed = 1): MotionAnimePropValue {
+	if (!times || times.length !== values.length) return values;
+	return values.map((value, index) => ({ to: value, duration: index === 0 ? 0 : (times[index]! - times[index - 1]!) / speed }));
+}
+
+function toAnimeProperties(values: Record<string, Array<number | string>>, track: MotionTrack, speed: number): Record<string, MotionAnimePropValue> {
 	const out: Record<string, MotionAnimePropValue> = {};
 	for (const key of ["opacity", "translateX", "translateY", "translateZ", "scale", "scaleX", "scaleY", "rotate", "rotateX", "rotateY", "rotateZ", "skewX", "skewY", "color", "backgroundColor", "borderColor", "clipPath", "fill", "stroke", "strokeWidth", "strokeDashoffset"]) {
-		if (values[key]) out[key] = values[key]!;
+		if (values[key]) out[key] = timedMotionValues(values[key]!, track.keyframeTimes?.[key], speed);
 	}
-	if (values.letterSpacing) out.letterSpacing = values.letterSpacing.map(PX);
+	if (values.letterSpacing) out.letterSpacing = timedMotionValues(values.letterSpacing.map(PX), track.keyframeTimes?.letterSpacing, speed);
 	const blur = values.blur, brightness = values.brightness;
 	if (blur || brightness) {
 		const length = Math.max(blur?.length ?? 0, brightness?.length ?? 0);
@@ -769,6 +776,8 @@ interface MotionTrackInstance {
 	scramble?: { values: number[]; segmentIndex: number };
 	radial?: Partial<Record<MotionRadialAnimatedProperty, number[]>>;
 	radialInstances?: Array<{ delay: number; properties: Partial<Record<MotionRadialInstanceProperty, number[]>> }>;
+	keyframeTimes?: Record<string, number[]>;
+	speed: number;
 	/** Start and length in real milliseconds (already divided by the composition speed). */
 	start: number;
 	duration: number;
@@ -784,7 +793,7 @@ function addRadialInstanceTweens(timeline: Timeline, item: MotionTrackInstance, 
 		for (const [key, values] of Object.entries(instance.properties)) if (values?.length) proxy[key as MotionRadialInstanceProperty] = values[0]!;
 		const update = () => setMotionRadialInstanceValues(item.node, index, proxy);
 		timeline.add(proxy, {
-			...Object.fromEntries(Object.entries(instance.properties).filter((entry): entry is [string, number[]] => Array.isArray(entry[1]))),
+			...Object.fromEntries(Object.entries(instance.properties).filter((entry): entry is [string, number[]] => Array.isArray(entry[1])).map(([key, values]) => [key, timedMotionValues(values, item.keyframeTimes?.[key], item.speed)])),
 			duration: item.duration,
 			ease: item.ease,
 			...(loop !== undefined ? { loop, alternate: item.alternate } : {}),
@@ -860,7 +869,7 @@ function resolveTrackInstances(
 		targets.forEach((node, index) => {
 			if (!node) return;
 			const resolved = resolveTrackValues(track, index, targets.length, intensity);
-			const properties = toAnimeProperties(resolved);
+			const properties = toAnimeProperties(resolved, track, speed);
 			const radial = Object.fromEntries(RADIAL_PROPERTIES.flatMap((key) => Array.isArray(resolved[key]) ? [[key, resolved[key] as number[]]] : [])) as Partial<Record<MotionRadialAnimatedProperty, number[]>>;
 			const layerId = "dataset" in node ? (node as HTMLElement).dataset.elementId : undefined;
 			const radialGeometry = layerById?.get(layerId ?? "")?.geometry;
@@ -937,6 +946,8 @@ function resolveTrackInstances(
 			instances.push({
 				node,
 				properties,
+				keyframeTimes: track.keyframeTimes,
+				speed,
 				...(draw && drawTarget ? { draw, drawTarget } : {}),
 				...(scramble ? { scramble } : {}),
 				...(Object.keys(radial).length ? { radial } : {}),
@@ -998,7 +1009,7 @@ export function playMotionTracks(
 			for (const [key, values] of Object.entries(item.radial)) if (values?.length) proxy[key] = values[0]!;
 			const update = () => setMotionRadialValues(item.node, proxy);
 			const anim = animate(proxy, {
-				...Object.fromEntries(Object.entries(item.radial).filter((entry): entry is [string, number[]] => Array.isArray(entry[1]))),
+				...Object.fromEntries(Object.entries(item.radial).filter((entry): entry is [string, number[]] => Array.isArray(entry[1])).map(([key, values]) => [key, timedMotionValues(values, item.keyframeTimes?.[key], item.speed)])),
 				duration: item.duration, delay: item.start, ease: item.ease,
 				...(item.loop !== undefined ? { loop: item.loop, alternate: item.alternate } : {}),
 				onUpdate: update, onRender: update, onComplete: update,
@@ -1010,7 +1021,7 @@ export function playMotionTracks(
 			const proxy = createRadialInstanceProxy(instance);
 			const update = () => setMotionRadialInstanceValues(item.node, index, proxy);
 			const anim = animate(proxy, {
-				...Object.fromEntries(Object.entries(instance.properties).filter((entry): entry is [string, number[]] => Array.isArray(entry[1]))),
+				...Object.fromEntries(Object.entries(instance.properties).filter((entry): entry is [string, number[]] => Array.isArray(entry[1])).map(([key, values]) => [key, timedMotionValues(values, item.keyframeTimes?.[key], item.speed)])),
 				duration: item.duration, delay: item.start + instance.delay, ease: item.ease,
 				...(item.loop !== undefined ? { loop: item.loop, alternate: item.alternate } : {}),
 				onUpdate: update, onRender: update, onComplete: update,
@@ -1214,7 +1225,7 @@ export function createMotionPreviewTimeline(
 				for (const [key, values] of Object.entries(item.radial)) if (values?.length) proxy[key] = values[0]!;
 				const update = () => setMotionRadialValues(item.node, proxy);
 				timeline.add(proxy, {
-					...Object.fromEntries(Object.entries(item.radial).filter((entry): entry is [string, number[]] => Array.isArray(entry[1]))),
+					...Object.fromEntries(Object.entries(item.radial).filter((entry): entry is [string, number[]] => Array.isArray(entry[1])).map(([key, values]) => [key, timedMotionValues(values, item.keyframeTimes?.[key], item.speed)])),
 					duration: item.duration, ease: item.ease,
 					...(loop !== undefined ? { loop, alternate: item.alternate } : {}),
 					onUpdate: update, onRender: update,

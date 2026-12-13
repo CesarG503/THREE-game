@@ -841,6 +841,8 @@ ${reducedMotionCss()}` : checked.css;
 			el.style.minHeight = `${elem.height}%`;
 			el.style.boxSizing = "border-box";
 			el.style.zIndex = String(elem.zIndex ?? 1);
+			// Decorative and informational layers must never steal clicks from functional actions.
+			el.style.pointerEvents = elem.type === "action_button" ? "auto" : "none";
 
 			const anchorTransform = anchorTranslate(elem.anchor);
 			// Motion compositions animate transforms with Anime.js, which cannot keep a two-value translate() in the
@@ -1443,18 +1445,18 @@ ${reducedMotionCss()}` : checked.css;
 		const motion = config?.motion ? validateMotionJson(config.motion).composition : undefined;
 		if (!isReduced && motion && splitMotionTimeline(motion.timeline).exit.length && action !== "lobby") {
 			const snapshot = this.element.cloneNode(true) as HTMLElement;
-			const spatialCanvas = snapshot.querySelector<HTMLCanvasElement>(".viper-motion-spatial-scene canvas");
-			const spatialFrame = spatialCanvas ? this.spatialScene?.captureFrame() : null;
-			if (spatialCanvas && spatialFrame) {
-				const still = document.createElement("img");
-				still.alt = "";
-				still.src = spatialFrame;
-				still.style.cssText = "display:block;width:100%;height:100%;pointer-events:none";
-				spatialCanvas.replaceWith(still);
-			}
+			const exitSpatialScene = this.spatialScene;
+			this.spatialScene = null;
 			this.hide();
 			this.onActionCallback?.(action); // gameplay authority is never held by the artistic duration
-			if (this.element.isConnected) playMotionExitSnapshot(snapshot, motion, this.element);
+			if (this.element.isConnected) playMotionExitSnapshot(snapshot, motion, this.element, {
+				onMount: () => {
+					const host = snapshot.querySelector<HTMLElement>(".viper-motion-spatial-scene");
+					if (host) exitSpatialScene?.playExit(host);
+				},
+				onCleanup: () => exitSpatialScene?.dispose(),
+			});
+			else exitSpatialScene?.dispose();
 			return;
 		}
 

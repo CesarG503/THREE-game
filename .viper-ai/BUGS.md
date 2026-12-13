@@ -18,3 +18,7 @@
 - **Sin gizmo 3D:** transformación usa sliders y campos numéricos con preview inmediata y reset; la precisión manual funciona, falta manipulación directa.
 - **Sin captura GPU real:** se verifican disposal de renderer, malla/material/geometry y `ResizeObserver` con harness WebGL/renderer; no se observó telemetría de memoria GPU de un navegador usuario.
 - `fflate` 0.8.4 no tiene versión corregida confirmada en el advisory. No hay import de ZIP/modelos arbitrarios ni descompresión de bytes de usuario en esta iteración; mantener ese flujo deshabilitado hasta imponer límites medidos.
+
+## Actualización de Creative Direction · 12 dic 2026
+- Corregida salida espacial estática y liberación de Pointer Lock al morir. Ver evidencia de 3 clics reales en `work/viper-motion-1.2/qa-visible-click-results.json`.
+- Pendiente: composición cinematográfica con jerarquía protegida, validación GPU de hardware, muerte causada por gameplay y ataque con arma real. La reproducción capturada a 25 FPS y la medición por WebGL software no permiten afirmar suavidad en el equipo del usuario.

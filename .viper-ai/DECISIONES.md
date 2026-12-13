@@ -28,3 +28,8 @@
 - Ampliar Motion v2 con `keyframeTimes` por propiedad, sin convertir composiciones antiguas ni crear Motion v3. Un solo MotionTimeline/Anime.js sigue coordinando DOM, SVG, radial y spatial.
 - Auto-Key del arrastre se habilita inicialmente solo para translateX/translateY; el editor de código conserva el control de tiempos para el resto. Las limitaciones se documentan explícitamente hasta ampliar Inspector y Graph Editor.
 - Persistencia de QA en mapa privado y cuenta desechable autorizada por el usuario; `swing` intacto. Sin assets nuevos ni escritura a MinIO para esta prueba.
+
+## Salida espacial y control real · 12 de diciembre de 2026
+- Mantener la escena WebGL viva al salir y transferirla al snapshot visual no interactivo. Respawn conserva autoridad e inmediatez; la escena se dispone al concluir o cancelar. Una interrupción durante enter conserva pose y se desvanece para evitar salto temporal.
+- Liberar Pointer Lock en `DeathManager.presentDeath` antes de mostrar acciones. Es corrección de controles necesaria para muertes consecutivas, confirmada mediante tres clics físicos en mapa QA.
+- El recorrido QA temporal no justifica afirmar rendimiento suave en GPU real: WebGL software y video a 25 FPS. Priorizar calidad artística sin introducir renderers nuevos.

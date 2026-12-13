@@ -21,7 +21,7 @@ type SpatialEntry = {
 const numeric = (value: unknown): number[] | null => Array.isArray(value) && value.length >= 2 && value.every((item) => typeof item === "number" && Number.isFinite(item)) ? value : null;
 
 /** One isolated WebGL scene for every spatial layer in a validated composition. */
-export function createSpatialCompositionScene(host: HTMLElement, composition: MotionComposition): MotionTimelineExtension & { playLive(enterMs: number): void; installTimeline(timeline: Timeline, ranges: PhaseRanges): void; captureFrame(): string | null } {
+export function createSpatialCompositionScene(host: HTMLElement, composition: MotionComposition): MotionTimelineExtension & { playLive(enterMs: number): void; playExit(exitHost?: HTMLElement): void; installTimeline(timeline: Timeline, ranges: PhaseRanges): void; captureFrame(): string | null } {
 	const layers = composition.layers.filter((layer) => layer.spatial);
 	if (!layers.length) throw new Error("No hay capas espaciales.");
 	const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: "low-power" });
@@ -42,6 +42,8 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 	const entries: SpatialEntry[] = [];
 	let disposed = false;
 	let liveTimeline: Timeline | null = null;
+	let liveEnterMs = 0;
+	let currentHost = host;
 	const draw = () => {
 		if (disposed) return;
 		for (const entry of entries) commitChanges(entry.mesh);
@@ -101,7 +103,7 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 	ambient.color.setHex(lights[0]!); key.color.setHex(lights[1]!); fill.color.setHex(lights[2]!);
 	const resize = () => {
 		if (disposed) return;
-		const width = Math.max(1, host.clientWidth), height = Math.max(1, host.clientHeight);
+		const width = Math.max(1, currentHost.clientWidth), height = Math.max(1, currentHost.clientHeight);
 		camera.aspect = width / height;
 		camera.updateProjectionMatrix();
 		renderer.setSize(width, height, false);
@@ -120,11 +122,12 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 			target.z = direction.z * entry.radius.value + direction.z / horizontal * offset;
 		});
 	};
-	const addTracks = (timeline: Timeline, ranges: PhaseRanges, includeExit: boolean) => {
+	const addTracks = (timeline: Timeline, ranges: PhaseRanges, includeExit: boolean, exitOnly = false) => {
 		for (const entry of entries) for (const track of composition.timeline) {
 			if (track.target !== entry.layer.id && !track.targets?.includes(entry.layer.id) && !(track.group && entry.layer.group === track.group)) continue;
 			const phase = track.phase ?? "enter";
 			if (phase === "exit" && !includeExit) continue;
+			if (exitOnly && phase !== "exit") continue;
 			const start = ranges[phase].start + resolveTrackStart(track, composition.labels) / (composition.speed ?? 1);
 			const props = track.properties;
 			const speed = composition.speed ?? 1;
@@ -157,8 +160,29 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 		playLive(enterMs) {
 			if (disposed) return;
 			liveTimeline?.cancel();
+			liveEnterMs = enterMs;
 			liveTimeline = createTimeline({ autoplay: false, onUpdate: draw });
 			addTracks(liveTimeline, { enter: { start: 0, end: enterMs }, ambient: { start: enterMs, end: enterMs + composition.durationMs }, exit: { start: enterMs + composition.durationMs, end: enterMs + composition.durationMs } }, false);
+			liveTimeline.seek(0);
+			liveTimeline.play();
+		},
+		playExit(exitHost) {
+			if (disposed) return;
+			const entranceInterrupted = Boolean(liveTimeline && liveTimeline.currentTime < liveEnterMs);
+			liveTimeline?.cancel();
+			liveTimeline = null;
+			if (exitHost && exitHost !== currentHost) {
+				observer.unobserve(currentHost);
+				currentHost = exitHost;
+				currentHost.replaceChildren(renderer.domElement);
+				observer.observe(currentHost);
+				resize();
+			}
+			liveTimeline = createTimeline({ autoplay: false, onUpdate: draw });
+			const empty = { start: 0, end: 0 };
+			// An early respawn cancels the entrance at its current pose; applying the authored
+			// exit's first value here would snap the geometry to a state it never reached.
+			if (!entranceInterrupted) addTracks(liveTimeline, { enter: empty, ambient: empty, exit: empty }, true, true);
 			liveTimeline.seek(0);
 			liveTimeline.play();
 		},

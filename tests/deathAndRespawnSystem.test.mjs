@@ -428,6 +428,16 @@ test("3. DeathManager unifica la muerte y evita doble procesamiento (guard de co
 	dm.destroy();
 });
 
+test("DeathManager libera Pointer Lock antes de presentar acciones de muerte", () => {
+	const game = createMockGame();
+	let unlocks = 0;
+	game.cameraController.unlock = () => { unlocks++; };
+	const dm = new DeathManager(game);
+	assert.equal(dm.handleDeath({ cause: "damage" }), true);
+	assert.equal(unlocks, 1);
+	dm.destroy();
+});
+
 test("4. DeathManager respeta las causas habilitadas por modo", () => {
 	const game = createMockGame();
 	// Set active mode to racing (damage is disabled)

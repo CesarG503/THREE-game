@@ -2,6 +2,8 @@
 
 Rama: `Walter`. Trabajo local; sin push, sin cambios en `main` ni en el mapa personal `swing`.
 
+Commits: `8909c84` (autoría temporal), `d425f87` (operaciones atómicas), `67db471` (curvas por segmento y edición espacial incremental).
+
 ## Funciona y está probado
 
 - En el Dope Sheet: selección individual y Shift para varios fotogramas de una propiedad, arrastre conjunto atómico, duplicación, navegación, edición exacta, inserción desde timeline, deshacer y recarga del fixture de Studio.
@@ -9,6 +11,7 @@ Rama: `Walter`. Trabajo local; sin push, sin cambios en `main` ni en el mapa per
 - El canvas espacial permanece al cambiar radio y material desde el Inspector. La escena actualiza transformaciones y geometría con los recursos existentes si la estructura de instancias no cambia.
 - Compilación `npm run build` correcta. Suite `npm test`: **374/374**. Playwright temporal+espacial: **6/6** en Brave headless. La prueba temporal mide opacidad a 250/500/750 ms con dos curvas; la espacial comprueba identidad del mismo canvas tras cambios visibles.
 - Frontend: http://127.0.0.1:4178/; API: http://127.0.0.1:8085/api/health. Prisma Client generado. PostgreSQL y MinIO activos.
+- La API se reinició después del build para cargar el contrato nuevo; `/api/health` y el frontend respondieron HTTP 200.
 - Graphify actualizado: 6,884 nodos, 18,543 relaciones, 242 comunidades.
 
 Capturas: `../viper-motion-1.2/segment-graph-editor.png`, `../viper-motion-1.2/spatial-incremental-editor.png`.

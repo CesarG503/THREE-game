@@ -92,6 +92,17 @@ test('tiempos exactos por propiedad: acepta offsets crecientes y rechaza desajus
   rejects(v2({ timeline: [{ ...track, keyframeTimes: { opacity: [0, 350, 1600], color: [0, 1600] } }] }), /keyframeTimes.color/);
 });
 
+test('curvas por segmento validan longitud, propiedad y overshoot seguro', () => {
+  const track = { target: 'title', at: 0, duration: 1000, properties: { opacity: [0, .5, 1] }, keyframeTimes: { opacity: [0, 300, 1000] }, segmentEases: { opacity: [{ name: 'cubicBezier', points: [.4, 0, .6, 1] }, null] } };
+  assert.deepEqual(validateMotionComposition(v2({ timeline: [track] })).errors, []);
+  assert.deepEqual(validateMotionJson(v2({ timeline: [track] })).errors, []);
+  rejects(v2({ timeline: [{ ...track, segmentEases: { opacity: ['linear'] } }] }), /segmentEases.opacity/);
+  rejects(v2({ timeline: [{ ...track, segmentEases: { opacity: ['outBack', null] } }] }), /overshoot/);
+  rejects(v2({ timeline: [{ ...track, keyframeTimes: undefined }] }), /segmentEases.opacity/);
+  const position = { ...track, properties: { translateX: ['0%', '10%', '20%'] }, keyframeTimes: { translateX: [0, 300, 1000] }, segmentEases: { translateX: ['outBack', null] } };
+  assert.deepEqual(validateMotionComposition(v2({ timeline: [position] })).errors, []);
+});
+
 test('Spatial Studio: rechaza presupuesto excedido, propiedades inválidas y referencias cruzadas', () => {
   const spatial = {
     primitive: 'box', dimensions: [0.5, 0.25, 0.3], position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],

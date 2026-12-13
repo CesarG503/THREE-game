@@ -186,7 +186,7 @@ export function attachSpatialMotionPrototype(
 		if (!options.layerId || !tracks.length) return;
 		for (const track of tracks) {
 			const speed = options.composition?.speed ?? 1;
-			const timed = (key: string, values: number[]) => timedMotionValues(values, track.keyframeTimes?.[key], speed);
+			const timed = (key: string, values: number[]) => timedMotionValues(values, track.keyframeTimes?.[key], speed, track.segmentEases?.[key]);
 			const groupProperties: Record<string, ReturnType<typeof timedMotionValues>> = {};
 			const instanceProperties: Record<string, ReturnType<typeof timedMotionValues>> = {};
 			const offsetValues: number[] | undefined = numericValues(track.properties.spatialInstanceOffset);

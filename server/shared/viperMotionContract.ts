@@ -149,6 +149,8 @@ export interface MotionTrack {
 	properties: Record<string, MotionValue[] | { to: string } | { shape: string }>;
 	/** Optional exact millisecond offsets for array-valued properties; absent arrays remain evenly spaced. */
 	keyframeTimes?: Record<string, number[]>;
+	/** Segment eases: one entry for each transition between consecutive values of the same property. */
+	segmentEases?: Record<string, Array<MotionEase | null>>;
 	ease?: MotionEase; phase?: MotionTrackPhase; alternate?: boolean; loop?: number; stagger?: MotionStagger;
 	effect?: string; options?: Record<string, unknown>; editable?: boolean;
 }
@@ -752,7 +754,7 @@ const V2_ROOT_KEYS = [...V1_ROOT_KEYS, "description", "author", "speed", "intens
 const V1_LAYER_KEYS = ["id", "type", "content", "assetId", "alt", "fit", "x", "y", "width", "height", "style", "action"];
 const V2_LAYER_KEYS = [...V1_LAYER_KEYS, "group", "editable", "split", "viewBox", "shapes", "gradients", "patterns", "geometry", "spatial"];
 const V1_TRACK_KEYS = ["target", "at", "duration", "properties", "ease", "phase", "alternate"];
-const V2_TRACK_KEYS = [...V1_TRACK_KEYS, "name", "targets", "group", "segments", "shapes", "loop", "stagger", "effect", "options", "editable", "keyframeTimes"];
+const V2_TRACK_KEYS = [...V1_TRACK_KEYS, "name", "targets", "group", "segments", "shapes", "loop", "stagger", "effect", "options", "editable", "keyframeTimes", "segmentEases"];
 const V1_BG_TRACK_KEYS = ["property", "at", "duration", "from", "to", "ease"];
 const V2_BG_TRACK_KEYS = [...V1_BG_TRACK_KEYS, "values", "phase", "alternate"];
 const V1_PROPERTIES = new Set(["opacity", "translateX", "translateY", "scale", "rotate", "color", "backgroundColor"]);
@@ -1183,6 +1185,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			effects++;
 			if (track.properties !== undefined) errors.push(`${at}: una pista con effect no lleva properties (las genera el efecto).`);
 			if (track.keyframeTimes !== undefined) errors.push(`${at}.keyframeTimes: no se combina con effect; convierte la pista a propiedades explícitas para editar sus tiempos.`);
+			if (track.segmentEases !== undefined) errors.push(`${at}.segmentEases: no se combina con effect; convierte la pista a propiedades explícitas.`);
 		}
 		const expanded = expandMotionTrack(track as MotionTrack);
 		errors.push(...expanded.errors.map((e) => `${at}.${e}`));
@@ -1316,6 +1319,23 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 				const values = props[key];
 				if (!Array.isArray(values) || ["blur", "brightness", "draw", "scramble", "morph", "motionPath"].includes(key)) { errors.push(`${path}: requiere una propiedad animable con una lista de valores compatible.`); continue; }
 				if (!Array.isArray(times) || times.length !== values.length || times.length < 2 || times.length > MOTION_LIMITS.keyframes || !isNum(track.duration, 1, MOTION_LIMITS.durationMs) || times[0] !== 0 || times[times.length - 1] !== track.duration || times.some((time: unknown, index: number) => !isInt(time, 0, track.duration) || index > 0 && time <= times[index - 1])) errors.push(`${path}: usa ${values.length} tiempos enteros crecientes, desde 0 hasta duration (${track.duration} ms).`);
+			}
+		}
+		if (track.segmentEases !== undefined) {
+			if (!v2 || !isObj(track.segmentEases) || !Object.keys(track.segmentEases).length || Object.keys(track.segmentEases).length > MOTION_LIMITS.propertiesPerTrack) errors.push(`${at}.segmentEases: usa un objeto de propiedad a curvas en Motion v2.`);
+			else for (const [key, eases] of Object.entries(track.segmentEases)) {
+				const path = `${at}.segmentEases.${key}`;
+				const values = props[key];
+				if (!Array.isArray(values) || !Array.isArray(track.keyframeTimes?.[key]) || ["blur", "brightness", "draw", "scramble", "morph", "motionPath"].includes(key)) { errors.push(`${path}: requiere valores y keyframeTimes explícitos de la misma propiedad.`); continue; }
+				if (!Array.isArray(eases) || eases.length !== values.length - 1) { errors.push(`${path}: usa exactamente ${values.length - 1} curvas, una por intervalo.`); continue; }
+				for (let segment = 0; segment < eases.length; segment++) {
+					if (eases[segment] === null) continue;
+					errors.push(...easeErrors(eases[segment], `${path}[${segment}]`));
+					const ease = eases[segment];
+					const mayOvershoot = typeof ease === "string" ? /Back$|Elastic$/.test(ease) : isObj(ease) && (ease.name === "spring" || /Back$|Elastic$/.test(String(ease.name)) || ease.name === "cubicBezier" && Array.isArray(ease.points) && (ease.points[1] < 0 || ease.points[1] > 1 || ease.points[3] < 0 || ease.points[3] > 1));
+					const canOvershoot = /^(?:translate[XYZ]|rotate[XYZ]?|skew[XY]|spatial[XYZ]|spatialRotation[XYZ]|radialRotation|radialInstanceRotation)$/.test(key);
+					if (mayOvershoot && !canOvershoot) errors.push(`${path}[${segment}]: la curva puede superar el rango de ${key}; usa una curva sin overshoot.`);
+				}
 			}
 		}
 		if (Object.keys(props).some(key => key.startsWith("radialInstance"))) {
@@ -1722,6 +1742,7 @@ export function buildMotionSchema(): Record<string, unknown> {
 				ease, stagger, effect: { enum: Object.keys(MOTION_EFFECTS) }, options: { type: "object" }, editable: { type: "boolean" },
 				properties: { type: "object", minProperties: 1, maxProperties: L.propertiesPerTrack, additionalProperties: false, properties: propertySchemas },
 				keyframeTimes: { type: "object", minProperties: 1, maxProperties: L.propertiesPerTrack, propertyNames: { enum: Object.keys(MOTION_PROPERTIES) }, additionalProperties: { type: "array", minItems: 2, maxItems: L.keyframes, items: { type: "integer", minimum: 0, maximum: L.durationMs } } },
+				segmentEases: { type: "object", minProperties: 1, maxProperties: L.propertiesPerTrack, propertyNames: { enum: Object.keys(MOTION_PROPERTIES) }, additionalProperties: { type: "array", minItems: 1, maxItems: L.keyframes - 1, items: { anyOf: [ease, { type: "null" }] } } },
 			} } },
 			css: { type: "string", maxLength: L.cssBytes, description: "CSS limitado: ver validateMotionCss." },
 		},

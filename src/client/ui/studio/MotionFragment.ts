@@ -306,7 +306,11 @@ function formatSingleAnimeCall(comp: MotionComposition, track: MotionTrack): str
 	if (isPlainObject(track.properties)) {
 		for (const [prop, rawVal] of Object.entries(track.properties)) {
 			if (Array.isArray(rawVal)) {
-				entries.push(`${prop}: [${rawVal.map((item) => formatAnimeValue(item as MotionValue)).join(", ")}]`);
+				const times = track.keyframeTimes?.[prop];
+				const eases = track.segmentEases?.[prop];
+				if (times?.length === rawVal.length) {
+					entries.push(`${prop}: [${rawVal.map((item, index) => `{ to: ${formatAnimeValue(item as MotionValue)}, duration: ${index === 0 ? 0 : times[index]! - times[index - 1]!}${index > 0 && eases?.[index - 1] ? `, ease: ${formatAnimeEase(eases[index - 1]!)}` : ""} }`).join(", ")}]`);
+				} else entries.push(`${prop}: [${rawVal.map((item) => formatAnimeValue(item as MotionValue)).join(", ")}]`);
 			} else if (isPlainObject(rawVal) && "to" in rawVal && typeof rawVal.to === "string") {
 				entries.push(`${prop}: svg.morphTo(${JSON.stringify(`[data-shape-id="${rawVal.to}"]`)})`);
 			} else if (isPlainObject(rawVal) && "shape" in rawVal && typeof rawVal.shape === "string") {

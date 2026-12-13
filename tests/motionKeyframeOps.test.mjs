@@ -16,11 +16,13 @@ test('el desplazamiento de varios fotogramas es atómico ante una colisión', ()
 });
 
 test('insertar y eliminar conservan tiempos y valores alineados', () => {
-  const track = { duration: 1000, properties: { opacity: [0, 1] } };
+  const track = { duration: 1000, properties: { opacity: [0, 1] }, keyframeTimes: { opacity: [0, 1000] }, segmentEases: { opacity: ['inQuad'] } };
   assert.deepEqual(insertMotionKeyframe(track, 'opacity', 300, .4), { index: 1 });
   assert.deepEqual(track.keyframeTimes.opacity, [0, 300, 1000]);
   assert.deepEqual(track.properties.opacity, [0, .4, 1]);
+  assert.deepEqual(track.segmentEases.opacity, ['inQuad', 'inQuad']);
   assert.deepEqual(deleteMotionKeyframe(track, 'opacity', 1), { index: 1 });
   assert.deepEqual(track.keyframeTimes.opacity, [0, 1000]);
   assert.deepEqual(track.properties.opacity, [0, 1]);
+  assert.deepEqual(track.segmentEases.opacity, ['inQuad']);
 });

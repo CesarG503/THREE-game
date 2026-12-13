@@ -51,6 +51,22 @@ test("Studio añade dos objetos espaciales en el lienzo principal y conserva sus
 		return before === document.querySelector("#viper-motion-preview > .viper-motion-spatial-scene canvas");
 	});
 	expect(sameCanvasAfterSelection).toBe(true);
+	await page.getByRole("button", { name: "Avanzado — Editor completo" }).click();
+	await page.evaluate(() => { (window as any).spatialCanvasBeforeEdit = document.querySelector("#viper-motion-preview > .viper-motion-spatial-scene canvas"); });
+	await page.getByRole("spinbutton", { name: "Radio", exact: true }).fill("3.4");
+	await page.getByRole("spinbutton", { name: "Radio", exact: true }).press("Tab");
+	await page.getByRole("combobox", { name: "Material", exact: true }).selectOption("amber");
+	const incremental = await page.evaluate(() => ({
+		sameCanvas: (window as any).spatialCanvasBeforeEdit === document.querySelector("#viper-motion-preview > .viper-motion-spatial-scene canvas"),
+		radius: (window as any).editor.getV2Motion().layers.find((layer: any) => layer.id === "spatial-1").spatial.instances.radius,
+		material: (window as any).editor.getV2Motion().layers.find((layer: any) => layer.id === "spatial-1").spatial.material,
+	}));
+	expect(incremental).toEqual({ sameCanvas: true, radius: 3.4, material: "amber" });
+	await page.screenshot({ path: "work/viper-motion-1.2/spatial-incremental-editor.png", fullPage: true });
+	await page.getByRole("spinbutton", { name: "Cantidad", exact: true }).fill("2");
+	await page.getByRole("spinbutton", { name: "Cantidad", exact: true }).press("Tab");
+	await expect(page.locator("#viper-motion-preview > .viper-motion-spatial-scene canvas")).toHaveCount(1);
+	expect(await page.evaluate(() => (window as any).spatialCanvasBeforeEdit === document.querySelector("#viper-motion-preview > .viper-motion-spatial-scene canvas"))).toBe(false);
 	await page.evaluate(() => (window as any).editor.saveToMap());
 	await page.reload();
 	await expect.poll(() => page.evaluate(() => (window as any).editor?.getV2Motion().layers.filter((layer: any) => layer.type === "spatial").map((layer: any) => layer.id))).toEqual(result.ids);

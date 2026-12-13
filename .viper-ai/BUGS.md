@@ -29,3 +29,7 @@
 - Quedan sin verificación la persistencia de `segmentEases` en un mapa autenticado, muerte por gameplay natural, armas reales y medición GPU de hardware. La recarga de curvas de esta iteración usa fixture `localStorage`.
 - El cambio de cantidad/distribución espacial reconstruye el renderer; radio, material, dimensiones y transformaciones ya se actualizan en la escena existente. Falta medir recursos y FPS en ediciones prolongadas.
 - El Graph Editor representa easing del segmento seleccionado; todavía no ofrece Value Graph de valores reales ni selección multi propiedad. Auto-Key no abarca todos los controles.
+
+## EDD · 13 dic 2026
+
+- Corregida la compresión del preview del editor rápido a 510 px. Pendiente evaluar la galería extensa y la separación entre «Guardar y aplicar» y «Guardar en Plataforma» con creadores humanos.

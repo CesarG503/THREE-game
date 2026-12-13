@@ -39,3 +39,7 @@
 - `segmentEases` es aditivo a Motion v2; cada propiedad tiene una curva por intervalo, con `null` para heredar `ease`. Se conserva la semántica de pistas existentes y Anime.js aplica easing por tween. El servidor y el cliente usan el mismo validador. No se habilita overshoot en propiedades numéricas acotadas.
 - El arrastre múltiple inicial se limita a fotogramas interiores de una sola propiedad. Una operación que colisiona se rechaza completa; no sobrescribe el valor existente.
 - El canvas del Studio mantiene un renderer WebGL en cambios compatibles. Un cambio de cantidad o distribución de instancias sigue usando reconstrucción hasta tener una actualización de matrices y targets segura.
+
+## EDD · editor rápido adaptable · 13 dic 2026
+
+- Resolver la vista previa ilegible a 510 px mediante disposición vertical del editor rápido existente. Se conservaron composición, campos, transporte y guardado; no se creó otro editor ni otro modelo de datos.

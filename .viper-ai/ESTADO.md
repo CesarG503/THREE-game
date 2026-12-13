@@ -72,3 +72,8 @@ Salida visual: commit 6dea58b captura el último fotograma WebGL antes de oculta
 - QA: `npm test` 374/374, Playwright temporal+espacial 6/6 en Brave headless, build Vite+tsc correcto. Pruebas incluyen valores reales de opacidad a 250/500/750 ms con curvas distintas, edición gráfica y recarga en fixture, arrastre múltiple/deshacer, cambio visible de radio/material y misma identidad del canvas. Capturas: `work/viper-motion-1.2/segment-graph-editor.png` y `spatial-incremental-editor.png`.
 - Graphify regenerado tras los cambios estructurales: 6,884 nodos, 18,543 relaciones y 242 comunidades. Frontend 4178 y API 8085 activos al cerrar el punto de control.
 - Persistencia nueva en mapa autenticado, muerte por gameplay natural, cámara creativa, iluminación de composición, Auto-Key completo, Value Graph y resultados cinematográficos siguen pendientes. No se hizo push ni se tocó `main` o `swing`.
+
+## EDD · primer ciclo UX · 13 dic 2026
+
+- Recorrido visible en mapa autenticado `viper-motion-eclipse-demo`: la personalización rápida a 510 px tenía preview casi ilegible. El layout adaptable ahora muestra preview horizontal y controles desplazables. Detalle comparativo en `EXPERIENCIA_USUARIO.md`.
+- Texto, acento y velocidad se modificaron mediante controles visibles, se guardaron en Plataforma como v4 y permanecieron tras recargar. `npm test` 374/374 y `npm run build` correctos. Faltan los otros recorridos EDD y prueba humana.

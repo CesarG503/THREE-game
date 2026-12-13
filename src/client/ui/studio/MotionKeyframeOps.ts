@@ -50,3 +50,15 @@ export function deleteMotionKeyframe(track: MotionTrack, property: string, index
 	(track.keyframeTimes ||= {})[property] = times;
 	return { index: Math.min(index, values.length - 1) };
 }
+
+/** Moves a selection as one transaction. Occupied times and endpoints never get overwritten. */
+export function shiftMotionKeyframes(track: MotionTrack, property: string, indices: number[], delta: number): KeyframeEditResult {
+	const times = motionKeyframeTimes(track, property);
+	if (!times || !indices.length || !Number.isInteger(delta) || new Set(indices).size !== indices.length || indices.some(index => !Number.isInteger(index) || index <= 0 || index >= times.length - 1)) {
+		return { error: "Selecciona fotogramas interiores de una misma propiedad." };
+	}
+	const next = times.map((time, index) => indices.includes(index) ? time + delta : time);
+	if (next.some((time, index) => index > 0 && time <= next[index - 1]!)) return { error: "El desplazamiento colisiona con otro fotograma." };
+	(track.keyframeTimes ||= {})[property] = next;
+	return { index: indices[0]! };
+}

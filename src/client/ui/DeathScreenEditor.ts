@@ -86,7 +86,7 @@ import {
 	mergeLayerFragment,
 } from "./studio/MotionFragment";
 import { StudioGraphEditor, type BezierCurveTuple } from "./studio/StudioGraphEditor";
-import { motionKeyframeTimes, insertMotionKeyframe, moveMotionKeyframe, deleteMotionKeyframe } from "./studio/MotionKeyframeOps";
+import { motionKeyframeTimes, insertMotionKeyframe, moveMotionKeyframe, deleteMotionKeyframe, shiftMotionKeyframes } from "./studio/MotionKeyframeOps";
 import { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } from "./deathScreen/DeathScreenTemplates";
 import { createDefaultCubeEnvironment } from "./deathScreen/DeathCubeEnvironment";
 import { applyDeathAmbient, applyDeathOverlay, DEATH_AMBIENT_LABELS, DEATH_OVERLAY_LABELS } from "./deathScreen/DeathAmbientFx";
@@ -272,6 +272,7 @@ export class DeathScreenEditor {
 	public selectedKeyframeInfo: { elemId: string; keyframeIdx: number } | null = null;
 	public selectedMotionTrackIndex: number | null = null;
 	private selectedV2Keyframe: { trackIndex: number; property: string; index: number } | null = null;
+	private selectedV2KeyframeIndices = new Set<number>();
 	private selectedVectorShapeId: string | null = null;
 	private hiddenPreviewHostEl: HTMLElement | null = null;
 	private hiddenPreviewRenderer: MotionRenderer | null = null;
@@ -10331,7 +10332,10 @@ export class DeathScreenEditor {
 			return;
 		}
 		this.selectedMotionTrackIndex = index;
-		if (this.selectedV2Keyframe?.trackIndex !== index) this.selectedV2Keyframe = null;
+		if (this.selectedV2Keyframe?.trackIndex !== index) {
+			this.selectedV2Keyframe = null;
+			this.selectedV2KeyframeIndices.clear();
+		}
 		const track = motion.timeline[index]!;
 		if (track.target && this.screen.elements?.some((e) => e.id === track.target)) {
 			this.selectedElementIds.clear();
@@ -10342,6 +10346,23 @@ export class DeathScreenEditor {
 		this.updatePropertiesPanel();
 		this.updateTimelineDock();
 		this.updateStatusBar();
+	}
+
+	private selectV2Keyframe(trackIndex: number, property: string, index: number, additive = false): void {
+		const motion = this.getV2Motion();
+		const track = motion?.timeline[trackIndex];
+		const times = track && motionKeyframeTimes(track, property);
+		if (!motion || !track || !times || index < 0 || index >= times.length) return;
+		this.selectMotionTrack(trackIndex);
+		if (!additive || this.selectedV2Keyframe?.property !== property) this.selectedV2KeyframeIndices.clear();
+		if (additive && this.selectedV2KeyframeIndices.has(index) && this.selectedV2KeyframeIndices.size > 1) this.selectedV2KeyframeIndices.delete(index);
+		else this.selectedV2KeyframeIndices.add(index);
+		this.selectedV2Keyframe = { trackIndex, property, index };
+		const phase = track.phase === "ambient" || track.phase === "exit" ? track.phase : "enter";
+		const speed = motion.speed && motion.speed > 0 ? motion.speed : 1;
+		this.applyTimelineFrame((this.hiddenPreviewPhases[phase]?.start ?? 0) + (resolveTrackStart(track, motion.labels) + times[index]!) / speed);
+		this.updatePropertiesPanel();
+		this.updateTimelineDock();
 	}
 
 	private applyMotionEdit(
@@ -11240,13 +11261,15 @@ export class DeathScreenEditor {
 				marker.className = "studio-v2-keyframe-marker";
 				marker.setAttribute("aria-label", `Fotograma ${property} ${Math.round(offset)} ms de pista`);
 				marker.title = `${property} · pista ${Math.round(offset)} ms · composición ${Math.round(frameMs)} ms`;
-				const selected = this.selectedV2Keyframe?.trackIndex === trackIndex && this.selectedV2Keyframe.property === property && this.selectedV2Keyframe.index === index;
+				const selected = this.selectedV2Keyframe?.trackIndex === trackIndex && this.selectedV2Keyframe.property === property && this.selectedV2KeyframeIndices.has(index);
+				marker.setAttribute("aria-pressed", String(selected));
 				marker.style.cssText = `position:absolute;left:${Math.max(0, Math.min(100, frameMs / totalDuration * 100))}%;top:10px;width:9px;height:9px;padding:0;transform:translate(-50%,-50%) rotate(45deg);border:${selected ? "2px solid #fff" : "1px solid #fff"};background:${selected ? "#fff" : phaseMeta.color};z-index:2;cursor:pointer;`;
-				marker.onclick = () => { this.selectMotionTrack(trackIndex); this.selectedV2Keyframe = { trackIndex, property, index }; this.applyTimelineFrame(frameMs); this.updatePropertiesPanel(); this.updateTimelineDock(); };
+				marker.onclick = (event) => { if (index === 0 || index === times.length - 1) this.selectV2Keyframe(trackIndex, property, index, event.shiftKey); };
 				if (index > 0 && index < times.length - 1) {
 					let dragging = false;
+					let startX = 0;
 					marker.style.cursor = "ew-resize";
-					marker.onpointerdown = (event) => { dragging = true; marker.setPointerCapture(event.pointerId); event.preventDefault(); };
+					marker.onpointerdown = (event) => { dragging = true; startX = event.clientX; marker.setPointerCapture(event.pointerId); event.preventDefault(); };
 					marker.onpointermove = (event) => {
 						if (!dragging) return;
 						const frame = Math.max(0, Math.min(totalDuration, (event.clientX - lane.getBoundingClientRect().left) / lane.getBoundingClientRect().width * totalDuration));
@@ -11255,12 +11278,17 @@ export class DeathScreenEditor {
 					marker.onpointerup = (event) => {
 						if (!dragging) return;
 						dragging = false;
+						if (Math.abs(event.clientX - startX) < 3) { this.selectV2Keyframe(trackIndex, property, index, event.shiftKey); return; }
 						const frame = Math.max(0, Math.min(totalDuration, (event.clientX - lane.getBoundingClientRect().left) / lane.getBoundingClientRect().width * totalDuration));
 						const nextOffset = Math.round((frame - startMs) * speed);
-						const preview = moveMotionKeyframe(structuredClone(track), property, index, nextOffset);
+						const group = this.selectedV2Keyframe?.trackIndex === trackIndex && this.selectedV2Keyframe.property === property && this.selectedV2KeyframeIndices.has(index)
+							? [...this.selectedV2KeyframeIndices].filter(selectedIndex => selectedIndex > 0 && selectedIndex < times.length - 1) : [index];
+						const delta = nextOffset - offset;
+						const preview = shiftMotionKeyframes(structuredClone(track), property, group, delta);
 						this.selectMotionTrack(trackIndex);
 						this.selectedV2Keyframe = { trackIndex, property, index };
-						if (!preview.error && nextOffset !== offset) this.applyMotionEdit((c) => { moveMotionKeyframe(c.timeline[trackIndex]!, property, index, nextOffset); }, null, { rerenderInspector: true });
+						this.selectedV2KeyframeIndices = new Set(group);
+						if (!preview.error && delta !== 0) this.applyMotionEdit((c) => { shiftMotionKeyframes(c.timeline[trackIndex]!, property, group, delta); }, null, { rerenderInspector: true });
 						this.applyTimelineFrame(preview.error ? frameMs : startMs + nextOffset / speed);
 						this.updatePropertiesPanel();
 						this.updateTimelineDock();
@@ -11268,6 +11296,28 @@ export class DeathScreenEditor {
 				}
 				lane.appendChild(marker);
 				}
+			}
+			if (isSelected) {
+				const addKey = document.createElement("button");
+				addKey.type = "button";
+				addKey.textContent = "+";
+				addKey.setAttribute("aria-label", "Añadir fotograma en cursor desde timeline");
+				addKey.title = "Añadir un fotograma de la propiedad seleccionada en el cursor";
+				addKey.style.cssText = `position:absolute;right:3px;top:3px;z-index:3;background:${StudioTokens.colors.surface3};border:1px solid ${phaseMeta.color};border-radius:3px;color:${phaseMeta.color};cursor:pointer;`;
+				addKey.onclick = () => {
+					const property = this.selectedV2Keyframe?.trackIndex === trackIndex ? this.selectedV2Keyframe.property
+						: Object.keys(track.properties).find(key => motionKeyframeTimes(track, key));
+					if (!property) { this.showStatusMessage("Esta pista no tiene una propiedad con fotogramas editables."); return; }
+					const offset = this.motionTrackCursorOffset(track, motion);
+					const preview = insertMotionKeyframe(structuredClone(track), property, offset);
+					if (preview.error) { this.showStatusMessage(preview.error); return; }
+					if (this.applyMotionEdit((c) => { insertMotionKeyframe(c.timeline[trackIndex]!, property, offset); }, null, { rerenderInspector: true })) {
+						this.selectedV2Keyframe = { trackIndex, property, index: preview.index };
+						this.selectedV2KeyframeIndices = new Set([preview.index]);
+						this.updateTimelineDock();
+					}
+				};
+				lane.appendChild(addKey);
 			}
 			row.append(leftBtn, lane);
 			trackContainer.appendChild(row);
@@ -13928,7 +13978,7 @@ export class DeathScreenEditor {
 				propCard.appendChild(valsGrid);
 
 				const valActions = document.createElement("div");
-				valActions.style.cssText = "display: flex; gap: 4px;";
+				valActions.style.cssText = "display: flex; flex-wrap: wrap; gap: 4px;";
 				const addValBtn = document.createElement("button");
 				addValBtn.type = "button";
 				addValBtn.textContent = exactTimes ? "+ fotograma en cursor" : "+ valor";
@@ -13941,6 +13991,7 @@ export class DeathScreenEditor {
 						if (preview.error) { propErr.textContent = preview.error; propErr.style.display = "block"; return; }
 						if (this.applyMotionEdit((c) => { insertMotionKeyframe(c.timeline[trackIndex]!, propKey, offset); }, propErr, { rerenderInspector: true })) {
 							this.selectedV2Keyframe = { trackIndex, property: propKey, index: preview.index };
+							this.selectedV2KeyframeIndices = new Set([preview.index]);
 							this.updateTimelineDock();
 						}
 						return;
@@ -13966,6 +14017,8 @@ export class DeathScreenEditor {
 						if (preview.error) { propErr.textContent = preview.error; propErr.style.display = "block"; return; }
 						if (this.applyMotionEdit((c) => { deleteMotionKeyframe(c.timeline[trackIndex]!, propKey, index); }, propErr, { rerenderInspector: true })) {
 							this.selectedV2Keyframe = null;
+							this.selectedV2KeyframeIndices.clear();
+							this.updateTimelineDock();
 						}
 						return;
 					}
@@ -13978,6 +14031,46 @@ export class DeathScreenEditor {
 				};
 
 				valActions.append(addValBtn, rmValBtn);
+				if (exactTimes) {
+					const navButton = (label: string, direction: -1 | 1) => {
+						const button = document.createElement("button");
+						button.type = "button";
+						button.textContent = label;
+						button.setAttribute("aria-label", `${propKey} ${label}`);
+						button.style.cssText = `background:${StudioTokens.colors.surface3};border:1px solid ${StudioTokens.colors.borderNormal};color:${StudioTokens.colors.textSecondary};font-size:10px;padding:2px 6px;border-radius:3px;cursor:pointer;`;
+						button.onclick = () => {
+							const selected = this.selectedV2Keyframe;
+							const current = selected?.trackIndex === trackIndex && selected.property === propKey ? selected.index : direction > 0 ? -1 : exactTimes.length;
+							this.selectV2Keyframe(trackIndex, propKey, Math.max(0, Math.min(exactTimes.length - 1, current + direction)));
+						};
+						return button;
+					};
+					const duplicate = document.createElement("button");
+					duplicate.type = "button";
+					duplicate.textContent = "Duplicar";
+					duplicate.setAttribute("aria-label", `${propKey} duplicar fotograma`);
+					duplicate.title = "Duplica el valor seleccionado en el cursor; si coincide, lo sitúa entre dos fotogramas";
+					duplicate.style.cssText = `background:${StudioTokens.colors.surface3};border:1px solid ${StudioTokens.colors.borderNormal};color:${StudioTokens.colors.accent};font-size:10px;padding:2px 6px;border-radius:3px;cursor:pointer;`;
+					duplicate.onclick = () => {
+						const selected = this.selectedV2Keyframe;
+						if (selected?.trackIndex !== trackIndex || selected.property !== propKey) { propErr.textContent = "Selecciona un fotograma de esta propiedad."; propErr.style.display = "block"; return; }
+						const sourceIndex = selected.index;
+						let offset = this.motionTrackCursorOffset(track, motion);
+						if (offset === exactTimes[sourceIndex] || offset <= 0 || offset >= track.duration || exactTimes.includes(offset)) {
+							const left = sourceIndex < exactTimes.length - 1 ? exactTimes[sourceIndex]! : exactTimes[sourceIndex - 1]!;
+							const right = sourceIndex < exactTimes.length - 1 ? exactTimes[sourceIndex + 1]! : exactTimes[sourceIndex]!;
+							offset = Math.floor((left + right) / 2);
+						}
+						const preview = insertMotionKeyframe(structuredClone(track), propKey, offset, propVal[sourceIndex]);
+						if (preview.error) { propErr.textContent = preview.error; propErr.style.display = "block"; return; }
+						if (this.applyMotionEdit((c) => { insertMotionKeyframe(c.timeline[trackIndex]!, propKey, offset, propVal[sourceIndex]); }, propErr, { rerenderInspector: true })) {
+							this.selectedV2Keyframe = { trackIndex, property: propKey, index: preview.index };
+							this.selectedV2KeyframeIndices = new Set([preview.index]);
+							this.updateTimelineDock();
+						}
+					};
+					valActions.append(navButton("Anterior", -1), navButton("Siguiente", 1), duplicate);
+				}
 				propCard.append(valActions, propErr);
 				propsSection.appendChild(propCard);
 			}

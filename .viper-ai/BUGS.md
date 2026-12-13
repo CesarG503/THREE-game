@@ -22,3 +22,10 @@
 ## Actualización de Creative Direction · 12 dic 2026
 - Corregida salida espacial estática y liberación de Pointer Lock al morir. Ver evidencia de 3 clics reales en `work/viper-motion-1.2/qa-visible-click-results.json`.
 - Pendiente: composición cinematográfica con jerarquía protegida, validación GPU de hardware, muerte causada por gameplay y ataque con arma real. La reproducción capturada a 25 FPS y la medición por WebGL software no permiten afirmar suavidad en el equipo del usuario.
+
+## Vigente tras Professional Creative Engine · 13 dic 2026
+
+- Las secciones 1.1 anteriores sobre Spatial runtime, persistencia real y Auto-Key ausentes son históricas: Spatial ya se reproduce en muerte, PostgreSQL ya se verificó en un mapa QA, y Auto-Key de traslación/Inspector existe.
+- Quedan sin verificación la persistencia de `segmentEases` en un mapa autenticado, muerte por gameplay natural, armas reales y medición GPU de hardware. La recarga de curvas de esta iteración usa fixture `localStorage`.
+- El cambio de cantidad/distribución espacial reconstruye el renderer; radio, material, dimensiones y transformaciones ya se actualizan en la escena existente. Falta medir recursos y FPS en ediciones prolongadas.
+- El Graph Editor representa easing del segmento seleccionado; todavía no ofrece Value Graph de valores reales ni selección multi propiedad. Auto-Key no abarca todos los controles.

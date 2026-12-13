@@ -10,6 +10,7 @@ type PhaseRanges = MotionPreviewController["phases"];
 type SpatialEntry = {
 	layer: MotionLayer;
 	config: SpatialMotionLayer;
+	anchor: THREE.Group;
 	group: THREE.Group;
 	mesh: THREE.InstancedMesh;
 	targets: NonNullable<ReturnType<typeof getInstances>[number]>[];
@@ -21,7 +22,7 @@ type SpatialEntry = {
 const numeric = (value: unknown): number[] | null => Array.isArray(value) && value.length >= 2 && value.every((item) => typeof item === "number" && Number.isFinite(item)) ? value : null;
 
 /** One isolated WebGL scene for every spatial layer in a validated composition. */
-export function createSpatialCompositionScene(host: HTMLElement, composition: MotionComposition): MotionTimelineExtension & { playLive(enterMs: number): void; playExit(exitHost?: HTMLElement): void; installTimeline(timeline: Timeline, ranges: PhaseRanges): void; captureFrame(): string | null } {
+export function createSpatialCompositionScene(host: HTMLElement, composition: MotionComposition): MotionTimelineExtension & { playLive(enterMs: number): void; playExit(exitHost?: HTMLElement): void; installTimeline(timeline: Timeline, ranges: PhaseRanges): void; captureFrame(): string | null; updateComposition(next: MotionComposition): boolean } {
 	const layers = composition.layers.filter((layer) => layer.spatial);
 	if (!layers.length) throw new Error("No hay capas espaciales.");
 	const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: "low-power" });
@@ -43,6 +44,7 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 	let disposed = false;
 	let liveTimeline: Timeline | null = null;
 	let liveEnterMs = 0;
+	let timelineInstalled = false;
 	let currentHost = host;
 	const draw = () => {
 		if (disposed) return;
@@ -96,7 +98,7 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 		}
 		mesh.instanceMatrix.needsUpdate = true;
 		group.add(mesh);
-		entries.push({ layer, config, group, mesh, targets: getInstances(mesh).filter((target): target is NonNullable<typeof target> => target !== null), radius: { value: config.instances.radius }, offsets: Array.from({ length: config.instances.count }, () => ({ value: 0 })), directions });
+		entries.push({ layer, config, anchor, group, mesh, targets: getInstances(mesh).filter((target): target is NonNullable<typeof target> => target !== null), radius: { value: config.instances.radius }, offsets: Array.from({ length: config.instances.count }, () => ({ value: 0 })), directions });
 	}
 	const lighting = layers[0]!.spatial!.lighting;
 	const lights = { studio: [0x9eb5c9, 0xe0efff, 0xffbd8a], cool: [0x82a6cc, 0x71e9ff, 0x417aff], warm: [0xc9a184, 0xffd4a3, 0xff754c] }[lighting];
@@ -131,7 +133,7 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 			const start = ranges[phase].start + resolveTrackStart(track, composition.labels) / (composition.speed ?? 1);
 			const props = track.properties;
 			const speed = composition.speed ?? 1;
-			const timed = (key: string, values: number[]) => timedMotionValues(values, track.keyframeTimes?.[key], speed);
+			const timed = (key: string, values: number[]) => timedMotionValues(values, track.keyframeTimes?.[key], speed, track.segmentEases?.[key]);
 			const common = { duration: track.duration / (composition.speed ?? 1), ease: toAnimeEase(track.ease),
 				...(!includeExit && phase === "ambient" ? { loop: true, alternate: track.alternate ?? true } : track.loop ? { loop: track.loop, alternate: track.alternate ?? false } : {}) };
 			const position = Object.fromEntries([["spatialX", "x"], ["spatialY", "y"], ["spatialZ", "z"]].flatMap(([from, to]) => numeric(props[from]) ? [[to, timed(from, numeric(props[from])!)]] : []));
@@ -151,6 +153,37 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 		}
 	};
 	return {
+		updateComposition(next) {
+			if (disposed || liveTimeline || timelineInstalled) return false;
+			const nextLayers = next.layers.filter(layer => layer.spatial);
+			if (nextLayers.length !== entries.length || nextLayers.some((layer, index) => layer.id !== entries[index]!.layer.id || layer.spatial!.instances.count !== entries[index]!.config.instances.count || layer.spatial!.instances.distribution !== entries[index]!.config.instances.distribution)) return false;
+			for (const [index, layer] of nextLayers.entries()) {
+				const entry = entries[index]!;
+				const config = layer.spatial!;
+				entry.anchor.position.set(((layer.x ?? 50) - 50) / 8, (50 - (layer.y ?? 50)) / 8, 0);
+				entry.group.position.set(...config.position);
+				entry.group.rotation.set(...config.rotation.map(THREE.MathUtils.degToRad) as [number, number, number]);
+				entry.group.scale.set(...config.scale);
+				if (config.primitive !== entry.config.primitive || config.dimensions.some((value, axis) => value !== entry.config.dimensions[axis])) {
+					const previous = entry.mesh.geometry;
+					entry.mesh.geometry = geometryFor(config);
+					previous.dispose();
+				}
+				if (config.material !== entry.config.material) {
+					const previous = entry.mesh.material as THREE.Material;
+					entry.mesh.material = materialFor(config);
+					previous.dispose();
+				}
+				entry.layer = layer;
+				entry.config = config;
+				entry.radius.value = config.instances.radius;
+				updateLayout(entry);
+			}
+			const palette = { studio: [0x9eb5c9, 0xe0efff, 0xffbd8a], cool: [0x82a6cc, 0x71e9ff, 0x417aff], warm: [0xc9a184, 0xffd4a3, 0xff754c] }[nextLayers[0]!.spatial!.lighting];
+			ambient.color.setHex(palette[0]!); key.color.setHex(palette[1]!); fill.color.setHex(palette[2]!);
+			draw();
+			return true;
+		},
 		onUpdate: draw,
 		captureFrame() {
 			if (disposed) return null;
@@ -186,7 +219,7 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 			liveTimeline.seek(0);
 			liveTimeline.play();
 		},
-		installTimeline(timeline: Timeline, ranges: PhaseRanges) { addTracks(timeline, ranges, true); draw(); },
+		installTimeline(timeline: Timeline, ranges: PhaseRanges) { timelineInstalled = true; addTracks(timeline, ranges, true); draw(); },
 		dispose() {
 			if (disposed) return;
 			disposed = true;

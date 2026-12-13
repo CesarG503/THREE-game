@@ -40,6 +40,7 @@ export class StudioGraphEditor {
 	private inputs: HTMLInputElement[] = [];
 
 	private static clipboardCurve: BezierCurveTuple | null = null;
+	private boundedEasing = false;
 
 	// Curated professional motion presets
 	public static readonly PRESETS: Array<{ name: string; curve: BezierCurveTuple; tooltip: string }> = [
@@ -73,12 +74,16 @@ export class StudioGraphEditor {
 		return [...this.curve];
 	}
 
+	public setBoundedEasing(enabled: boolean): void {
+		this.boundedEasing = enabled;
+	}
+
 	public setCurve(newCurve: BezierCurveTuple, triggerChange = true) {
 		this.curve = [
 			Math.max(0, Math.min(1, newCurve[0])),
-			Math.max(-0.8, Math.min(1.8, newCurve[1])),
+			Math.max(this.boundedEasing ? 0 : -0.8, Math.min(this.boundedEasing ? 1 : 1.8, newCurve[1])),
 			Math.max(0, Math.min(1, newCurve[2])),
-			Math.max(-0.8, Math.min(1.8, newCurve[3])),
+			Math.max(this.boundedEasing ? 0 : -0.8, Math.min(this.boundedEasing ? 1 : 1.8, newCurve[3])),
 		];
 		this.updateSVG();
 		this.updateInputValues();
@@ -196,7 +201,7 @@ export class StudioGraphEditor {
 			padding-bottom: 2px;
 			scrollbar-width: none;
 		`;
-		StudioGraphEditor.PRESETS.forEach((p) => {
+		StudioGraphEditor.PRESETS.filter(p => !this.boundedEasing || p.curve[1] >= 0 && p.curve[1] <= 1 && p.curve[3] >= 0 && p.curve[3] <= 1).forEach((p) => {
 			const pill = document.createElement("button");
 			pill.type = "button";
 			pill.title = p.tooltip;
@@ -474,10 +479,10 @@ export class StudioGraphEditor {
 
 			if (handleIndex === 0) {
 				this.curve[0] = Math.round(newX * 100) / 100;
-				this.curve[1] = Math.round(newY * 100) / 100;
+				this.curve[1] = Math.round(Math.max(this.boundedEasing ? 0 : -0.8, Math.min(this.boundedEasing ? 1 : 1.8, newY)) * 100) / 100;
 			} else {
 				this.curve[2] = Math.round(newX * 100) / 100;
-				this.curve[3] = Math.round(newY * 100) / 100;
+				this.curve[3] = Math.round(Math.max(this.boundedEasing ? 0 : -0.8, Math.min(this.boundedEasing ? 1 : 1.8, newY)) * 100) / 100;
 			}
 
 			this.updateSVG();

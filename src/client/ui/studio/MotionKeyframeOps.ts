@@ -28,6 +28,8 @@ export function insertMotionKeyframe(track: MotionTrack, property: string, offse
 	if (index < 1) return { error: "No hay espacio temporal para insertar el fotograma." };
 	values.splice(index, 0, structuredClone(value ?? values[index - 1]!));
 	times.splice(index, 0, offset);
+	const eases = track.segmentEases?.[property];
+	if (eases) eases.splice(index - 1, 0, structuredClone(eases[index - 1]!));
 	(track.keyframeTimes ||= {})[property] = times;
 	return { index };
 }
@@ -47,6 +49,8 @@ export function deleteMotionKeyframe(track: MotionTrack, property: string, index
 	if (!Array.isArray(values) || !times || index <= 0 || index >= times.length - 1) return { error: "Solo se puede eliminar un fotograma interior; los extremos definen la pista." };
 	values.splice(index, 1);
 	times.splice(index, 1);
+	const eases = track.segmentEases?.[property];
+	if (eases) eases.splice(index, 1);
 	(track.keyframeTimes ||= {})[property] = times;
 	return { index: Math.min(index, values.length - 1) };
 }

@@ -1,4 +1,4 @@
-# Viper Motion 1.1 — estado actual · 12 dic 2026
+# Viper Motion — registro histórico y estado vigente al final · 13 dic 2026
 
 ## Rama y límites de trabajo
 
@@ -63,3 +63,12 @@ Salida visual: commit 6dea58b captura el último fotograma WebGL antes de oculta
 - El Dope Sheet muestra keyframes de cada propiedad con tiempo relativo a la pista y tiempo global en tooltip. Permite seleccionarlos y arrastrar los interiores. El Inspector permite editar valor y tiempo exacto, insertar en el cursor y eliminar el seleccionado. Auto-Key desde el Inspector inserta o actualiza la propiedad editada en el cursor para pistas compatibles. Todas las mutaciones pasan por `applyMotionEdit`, validación compartida e historial. Los tiempos antiguos uniformes se muestran sin migración de lectura.
 - QA en Brave headless: E2E temporal 2/2, incluido clic en marcador, cambio a 475 ms, guardado/recarga de fixture, arrastre y deshacer. E2E espacial 3/3, incluida conservación del nodo canvas al seleccionar. `npm test` 371/371 y build con `vite build && tsc` correctos. Captura `work/viper-motion-1.2/timed-authoring-studio.png`. El guardado/recarga de esta nueva edición fue en fixture `localStorage`, no en mapa autenticado. No se repitió muerte real tras estos cambios de editor.
 - La iteración solicitada no está cerrada: faltan edición múltiple, duplicación, navegación, curvas por segmento, Auto-Key en todos los controles, cámara creativa, iluminación global, consolidación espacial y composición cinematográfica. El Graph Editor sigue con ease por pista. Sin push ni cambios en `main`.
+
+## Professional Creative Engine · punto de control 13 dic 2026
+
+- Rama `Walter`, después de `4ff4213`: `8909c84` incorpora selección múltiple con Shift para keyframes de una propiedad, arrastre atómico, duplicación y navegación desde Inspector, inserción desde timeline. `d425f87` prueba colisiones y alineación tiempo/valor. Los arrastres sobreviven a la reconstrucción visual del timeline durante la interacción.
+- Motion v2 incorpora `segmentEases` opcional por propiedad con una curva por intervalo; `null` hereda `ease` de la pista. Validador compartido y esquema conservan compatibilidad. Se rechaza overshoot en propiedades acotadas y se permite en posiciones/rotaciones autorizadas. MotionTimeline delega curvas de tweens a Anime.js 4.5.0, incluidas pistas radiales y espaciales. Graph Editor edita el segmento anterior al keyframe seleccionado; el editor de código conserva las curvas.
+- La escena espacial del lienzo actualiza radio, material, geometría, transformaciones y luces sin recrear el renderer si capas, cantidad y distribución permanecen iguales. Cambios estructurales aún reconstruyen la escena. Inspector actualiza canvas en tiempo real y al guardar. No se midieron FPS/GPU de hardware.
+- QA: `npm test` 374/374, Playwright temporal+espacial 6/6 en Brave headless, build Vite+tsc correcto. Pruebas incluyen valores reales de opacidad a 250/500/750 ms con curvas distintas, edición gráfica y recarga en fixture, arrastre múltiple/deshacer, cambio visible de radio/material y misma identidad del canvas. Capturas: `work/viper-motion-1.2/segment-graph-editor.png` y `spatial-incremental-editor.png`.
+- Graphify regenerado tras los cambios estructurales: 6,884 nodos, 18,543 relaciones y 242 comunidades. Frontend 4178 y API 8085 activos al cerrar el punto de control.
+- Persistencia nueva en mapa autenticado, muerte por gameplay natural, cámara creativa, iluminación de composición, Auto-Key completo, Value Graph y resultados cinematográficos siguen pendientes. No se hizo push ni se tocó `main` o `swing`.

@@ -33,3 +33,9 @@
 - Mantener la escena WebGL viva al salir y transferirla al snapshot visual no interactivo. Respawn conserva autoridad e inmediatez; la escena se dispone al concluir o cancelar. Una interrupción durante enter conserva pose y se desvanece para evitar salto temporal.
 - Liberar Pointer Lock en `DeathManager.presentDeath` antes de mostrar acciones. Es corrección de controles necesaria para muertes consecutivas, confirmada mediante tres clics físicos en mapa QA.
 - El recorrido QA temporal no justifica afirmar rendimiento suave en GPU real: WebGL software y video a 25 FPS. Priorizar calidad artística sin introducir renderers nuevos.
+
+## Núcleo temporal y escena persistente · 13 dic 2026
+
+- `segmentEases` es aditivo a Motion v2; cada propiedad tiene una curva por intervalo, con `null` para heredar `ease`. Se conserva la semántica de pistas existentes y Anime.js aplica easing por tween. El servidor y el cliente usan el mismo validador. No se habilita overshoot en propiedades numéricas acotadas.
+- El arrastre múltiple inicial se limita a fotogramas interiores de una sola propiedad. Una operación que colisiona se rechaza completa; no sobrescribe el valor existente.
+- El canvas del Studio mantiene un renderer WebGL en cambios compatibles. Un cambio de cantidad o distribución de instancias sigue usando reconstrucción hasta tener una actualización de matrices y targets segura.

@@ -119,13 +119,18 @@ test("code fragment preserves explicit per-property keyframe times", () => {
 	const comp = makeSampleComposition();
 	comp.timeline[0].properties.opacity = [0, 0.9, 1];
 	comp.timeline[0].keyframeTimes = { opacity: [0, 125, 400] };
+	comp.timeline[0].segmentEases = { opacity: ["inQuad", null] };
 	const fragment = buildLayerFragment(comp, "fondo_badge");
 	assert.deepEqual(fragment.animaciones[0].keyframeTimes.opacity, [0, 125, 400]);
+	assert.deepEqual(fragment.animaciones[0].segmentEases.opacity, ["inQuad", null]);
 	fragment.animaciones[0].keyframeTimes.opacity[1] = 275;
+	fragment.animaciones[0].segmentEases.opacity[1] = "outQuad";
 	const merged = mergeLayerFragment(comp, "fondo_badge", fragment, { context: "death" });
 	assert.deepEqual(merged.errors, []);
 	assert.deepEqual(merged.composition.timeline[0].keyframeTimes.opacity, [0, 275, 400]);
+	assert.deepEqual(merged.composition.timeline[0].segmentEases.opacity, ["inQuad", "outQuad"]);
 	assert.deepEqual(comp.timeline[0].keyframeTimes.opacity, [0, 125, 400]);
+	assert.deepEqual(comp.timeline[0].segmentEases.opacity, ["inQuad", null]);
 });
 
 test("editing duration and properties.rotate updates the cloned composition", () => {

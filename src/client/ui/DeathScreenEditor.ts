@@ -505,12 +505,24 @@ export class DeathScreenEditor {
 				const v2 = this.getV2Motion();
 				const selectedTrack = this.selectedMotionTrackIndex;
 				if (v2 && selectedTrack !== null && v2.timeline[selectedTrack]) {
+					const selected = this.selectedV2Keyframe;
+					const useSegment = selected?.trackIndex === selectedTrack && selected.index > 0 && Boolean(motionKeyframeTimes(v2.timeline[selectedTrack]!, selected.property));
+					const setCurve = (track: MotionTrack) => {
+						const bezier: MotionEase = { name: "cubicBezier", points: [...newCurve] };
+						if (useSegment && selected) {
+							const times = motionKeyframeTimes(track, selected.property)!;
+							(track.keyframeTimes ||= {})[selected.property] = times;
+							const count = times.length - 1;
+						const eases = (track.segmentEases ||= {})[selected.property] ||= Array.from({ length: count }, () => null);
+							eases[selected.index - 1] = bezier;
+						} else track.ease = bezier;
+					};
 					const candidate = structuredClone(v2);
-					candidate.timeline[selectedTrack]!.ease = { name: "cubicBezier", points: [...newCurve] };
+					setCurve(candidate.timeline[selectedTrack]!);
 					const checked = validateMotionJson(candidate, { context: this.motionContext });
 					if (!checked.composition) return;
 					if (!this.v2GraphHistoryRecorded) { this.recordHistory(); this.v2GraphHistoryRecorded = true; }
-					v2.timeline[selectedTrack]!.ease = { name: "cubicBezier", points: [...newCurve] };
+					setCurve(v2.timeline[selectedTrack]!);
 					this.hasUnsavedChanges = true;
 					this.onSync();
 					this.scheduleHiddenMotionPreviewRebuild();
@@ -5536,10 +5548,11 @@ export class DeathScreenEditor {
 		const spatialSignature = !this.isCanvasAnimationView && canvasMotion?.layers?.some((layer) => layer.spatial)
 			? JSON.stringify(canvasMotion.layers.filter((layer) => layer.spatial).map((layer) => ({ id: layer.id, x: layer.x, y: layer.y, spatial: layer.spatial })))
 			: "";
-		const retainedSpatialHost = spatialSignature && spatialSignature === this.canvasSpatialSignature && this.canvasSpatialScene
-			? this.canvasEl.querySelector<HTMLElement>(".viper-motion-spatial-scene") : null;
+		const canUpdateSpatial = spatialSignature && this.canvasSpatialScene && canvasMotion && (spatialSignature === this.canvasSpatialSignature || this.canvasSpatialScene.updateComposition(canvasMotion));
+		const retainedSpatialHost = canUpdateSpatial ? this.canvasEl.querySelector<HTMLElement>(".viper-motion-spatial-scene") : null;
 		retainedSpatialHost?.remove();
-		if (!retainedSpatialHost) {
+		if (retainedSpatialHost) this.canvasSpatialSignature = spatialSignature;
+		else {
 			this.canvasSpatialScene?.dispose();
 			this.canvasSpatialScene = null;
 			this.canvasSpatialSignature = "";
@@ -9634,13 +9647,17 @@ export class DeathScreenEditor {
 		const v2Motion = this.getV2Motion();
 		const v2Track = this.selectedMotionTrackIndex === null ? undefined : v2Motion?.timeline[this.selectedMotionTrackIndex];
 		const v2Target = v2Track?.target ? v2Motion?.layers.find((layer) => layer.id === v2Track.target) : undefined;
-		if (v2Track?.ease && typeof v2Track.ease === "object" && v2Track.ease.name === "cubicBezier") {
-			const points = (v2Track.ease as { points: [number, number, number, number] }).points;
+		const selected = this.selectedV2Keyframe;
+		const segment = v2Track && selected?.trackIndex === this.selectedMotionTrackIndex && selected.index > 0 && motionKeyframeTimes(v2Track, selected.property)
+			? { property: selected.property, index: selected.index - 1 } : null;
+		const currentEase = segment ? v2Track?.segmentEases?.[segment.property]?.[segment.index] ?? v2Track?.ease : v2Track?.ease;
+		if (currentEase && typeof currentEase === "object" && currentEase.name === "cubicBezier") {
+			const points = currentEase.points;
 			this.activeCurve = [points[0], points[1], points[2], points[3]];
-		}
+		} else if (segment) this.activeCurve = [0, 0, 1, 1];
 		const leftHead = document.createElement("div");
 		leftHead.style.cssText = "display:flex;align-items:center;gap:8px;";
-		const label = document.createElement("span"); label.textContent = "CURVA ACTIVA:"; label.style.cssText = `font-size:11px;color:${StudioTokens.colors.textMuted};`;
+		const label = document.createElement("span"); label.textContent = segment ? `CURVA ${segment.property} · SEGMENTO ${segment.index + 1}:` : "CURVA DE PISTA:"; label.style.cssText = `font-size:11px;color:${StudioTokens.colors.textMuted};`;
 		const name = document.createElement("strong"); name.textContent = v2Track ? (v2Track.name || v2Target?.id || "Pista Motion") : (selElem?.name || "Elemento Global"); name.style.cssText = `font-size:12px;color:${StudioTokens.colors.accent};`;
 		leftHead.append(label, name);
 		if (this.selectedKeyframeInfo && !v2Track) {
@@ -9648,7 +9665,9 @@ export class DeathScreenEditor {
 			keyframe.style.cssText = `font-size:10px;background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};padding:1px 6px;border-radius:3px;`;
 			leftHead.appendChild(keyframe);
 		}
-		const curveLabel = document.createElement("span"); curveLabel.textContent = `cubicBezier(${this.activeCurve.join(", ")})`;
+		const curveLabel = document.createElement("span"); curveLabel.textContent = currentEase && (typeof currentEase === "string" || currentEase.name !== "cubicBezier")
+			? `${typeof currentEase === "string" ? currentEase : currentEase.name} · mover puntos convierte a Bézier`
+			: `cubicBezier(${this.activeCurve.join(", ")})`;
 		curveLabel.style.cssText = `font-size:11px;color:${StudioTokens.colors.textSecondary};font-family:${StudioTokens.typography.fontMono};`;
 		subhead.replaceChildren(leftHead, curveLabel);
 		graphWrap.appendChild(subhead);
@@ -9659,6 +9678,7 @@ export class DeathScreenEditor {
 		}
 
 		if (this.graphEditor) {
+			this.graphEditor.setBoundedEasing(Boolean(segment && !/^(?:translate[XYZ]|rotate[XYZ]?|skew[XY]|spatial[XYZ]|spatialRotation[XYZ]|radialRotation|radialInstanceRotation)$/.test(segment.property)));
 			this.graphEditor.setCurve(this.activeCurve, false);
 			graphWrap.appendChild(this.graphEditor.render());
 		}
@@ -11266,32 +11286,37 @@ export class DeathScreenEditor {
 				marker.style.cssText = `position:absolute;left:${Math.max(0, Math.min(100, frameMs / totalDuration * 100))}%;top:10px;width:9px;height:9px;padding:0;transform:translate(-50%,-50%) rotate(45deg);border:${selected ? "2px solid #fff" : "1px solid #fff"};background:${selected ? "#fff" : phaseMeta.color};z-index:2;cursor:pointer;`;
 				marker.onclick = (event) => { if (index === 0 || index === times.length - 1) this.selectV2Keyframe(trackIndex, property, index, event.shiftKey); };
 				if (index > 0 && index < times.length - 1) {
-					let dragging = false;
-					let startX = 0;
 					marker.style.cursor = "ew-resize";
-					marker.onpointerdown = (event) => { dragging = true; startX = event.clientX; marker.setPointerCapture(event.pointerId); event.preventDefault(); };
-					marker.onpointermove = (event) => {
-						if (!dragging) return;
-						const frame = Math.max(0, Math.min(totalDuration, (event.clientX - lane.getBoundingClientRect().left) / lane.getBoundingClientRect().width * totalDuration));
-						marker.style.left = `${frame / totalDuration * 100}%`;
-					};
-					marker.onpointerup = (event) => {
-						if (!dragging) return;
-						dragging = false;
-						if (Math.abs(event.clientX - startX) < 3) { this.selectV2Keyframe(trackIndex, property, index, event.shiftKey); return; }
-						const frame = Math.max(0, Math.min(totalDuration, (event.clientX - lane.getBoundingClientRect().left) / lane.getBoundingClientRect().width * totalDuration));
-						const nextOffset = Math.round((frame - startMs) * speed);
-						const group = this.selectedV2Keyframe?.trackIndex === trackIndex && this.selectedV2Keyframe.property === property && this.selectedV2KeyframeIndices.has(index)
-							? [...this.selectedV2KeyframeIndices].filter(selectedIndex => selectedIndex > 0 && selectedIndex < times.length - 1) : [index];
-						const delta = nextOffset - offset;
-						const preview = shiftMotionKeyframes(structuredClone(track), property, group, delta);
-						this.selectMotionTrack(trackIndex);
-						this.selectedV2Keyframe = { trackIndex, property, index };
-						this.selectedV2KeyframeIndices = new Set(group);
-						if (!preview.error && delta !== 0) this.applyMotionEdit((c) => { shiftMotionKeyframes(c.timeline[trackIndex]!, property, group, delta); }, null, { rerenderInspector: true });
-						this.applyTimelineFrame(preview.error ? frameMs : startMs + nextOffset / speed);
-						this.updatePropertiesPanel();
-						this.updateTimelineDock();
+					marker.onpointerdown = (down) => {
+						if (down.button !== 0) return;
+						const startX = down.clientX;
+						const laneRect = lane.getBoundingClientRect();
+						const listeners = new AbortController();
+						const move = (event: PointerEvent) => {
+							const frame = Math.max(0, Math.min(totalDuration, (event.clientX - laneRect.left) / laneRect.width * totalDuration));
+							if (marker.isConnected) marker.style.left = `${frame / totalDuration * 100}%`;
+						};
+						const finish = (event: PointerEvent) => {
+							listeners.abort();
+							if (Math.abs(event.clientX - startX) < 3) { this.selectV2Keyframe(trackIndex, property, index, event.shiftKey); return; }
+							const frame = Math.max(0, Math.min(totalDuration, (event.clientX - laneRect.left) / laneRect.width * totalDuration));
+							const nextOffset = Math.round((frame - startMs) * speed);
+							const group = this.selectedV2Keyframe?.trackIndex === trackIndex && this.selectedV2Keyframe.property === property && this.selectedV2KeyframeIndices.has(index)
+								? [...this.selectedV2KeyframeIndices].filter(selectedIndex => selectedIndex > 0 && selectedIndex < times.length - 1) : [index];
+							const delta = nextOffset - offset;
+							const preview = shiftMotionKeyframes(structuredClone(track), property, group, delta);
+							this.selectMotionTrack(trackIndex);
+							this.selectedV2Keyframe = { trackIndex, property, index };
+							this.selectedV2KeyframeIndices = new Set(group);
+							if (!preview.error && delta !== 0) this.applyMotionEdit((c) => { shiftMotionKeyframes(c.timeline[trackIndex]!, property, group, delta); }, null, { rerenderInspector: true });
+							this.applyTimelineFrame(preview.error ? frameMs : startMs + nextOffset / speed);
+							this.updatePropertiesPanel();
+							this.updateTimelineDock();
+						};
+						window.addEventListener("pointermove", move, { signal: listeners.signal });
+						window.addEventListener("pointerup", finish, { signal: listeners.signal });
+						window.addEventListener("pointercancel", () => listeners.abort(), { signal: listeners.signal });
+						down.preventDefault();
 					};
 				}
 				lane.appendChild(marker);
@@ -13896,6 +13921,10 @@ export class DeathScreenEditor {
 								delete c.timeline[trackIndex]!.keyframeTimes![propKey];
 								if (!Object.keys(c.timeline[trackIndex]!.keyframeTimes!).length) delete c.timeline[trackIndex]!.keyframeTimes;
 							}
+							if (c.timeline[trackIndex]!.segmentEases) {
+								delete c.timeline[trackIndex]!.segmentEases![propKey];
+								if (!Object.keys(c.timeline[trackIndex]!.segmentEases!).length) delete c.timeline[trackIndex]!.segmentEases;
+							}
 						}, propErr, { rerenderInspector: true });
 					};
 					propHead.appendChild(rmPropBtn);
@@ -14257,9 +14286,15 @@ export class DeathScreenEditor {
 		const error = document.createElement("div"); error.setAttribute("role", "alert"); error.style.cssText = `color:${StudioTokens.colors.danger};font-size:10px;min-height:12px;`;
 		const fields = document.createElement("div"); fields.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:6px;";
 		const labelStyle = `display:flex;flex-direction:column;gap:3px;color:${StudioTokens.colors.textSecondary};font-size:10px;`;
+		const previewCanvas = () => {
+			const current = this.getV2Motion();
+			if (!current || !this.canvasSpatialScene) return;
+			const next = { ...current, layers: current.layers.map(candidate => candidate.id === layerId ? { ...candidate, spatial: structuredClone(draft) } : candidate) };
+			this.canvasSpatialScene.updateComposition(next);
+		};
 		const commit = () => {
 			const applied = this.applyMotionEdit((comp) => { const selected = comp.layers.find((candidate) => candidate.id === layerId); if (selected) selected.spatial = structuredClone(draft); }, error);
-			if (applied) { error.textContent = ""; this.spatialPreviewUpdateConfig?.(draft); }
+			if (applied) { error.textContent = ""; this.spatialPreviewUpdateConfig?.(draft); this.updateCanvas(); }
 		};
 		const select = <T extends string>(label: string, values: readonly T[], get: () => T, set: (value: T) => void) => {
 			const wrap = document.createElement("label"); wrap.textContent = label; wrap.style.cssText = labelStyle;
@@ -14272,7 +14307,7 @@ export class DeathScreenEditor {
 			const row = document.createElement("span"); row.style.cssText = "display:grid;grid-template-columns:minmax(0,1fr) 54px;gap:4px;align-items:center;";
 			const range = document.createElement("input"); range.type = "range"; range.min = String(min); range.max = String(max); range.step = String(step); range.value = String(get()); range.setAttribute("aria-label", `${label} slider`);
 			const numeric = document.createElement("input"); numeric.type = "number"; numeric.min = String(min); numeric.max = String(max); numeric.step = String(step); numeric.value = String(get()); numeric.setAttribute("aria-label", label); numeric.style.cssText = `width:54px;box-sizing:border-box;background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};border:1px solid ${StudioTokens.colors.borderNormal};padding:4px;border-radius:4px;font-size:10px;`;
-			const update = (raw: string, save: boolean) => { const value = Number(raw); if (!Number.isFinite(value)) return; const clamped = Math.min(max, Math.max(min, step >= 1 ? Math.round(value) : value)); set(clamped); range.value = numeric.value = String(clamped); this.spatialPreviewUpdateConfig?.(draft); if (save) commit(); };
+			const update = (raw: string, save: boolean) => { const value = Number(raw); if (!Number.isFinite(value)) return; const clamped = Math.min(max, Math.max(min, step >= 1 ? Math.round(value) : value)); set(clamped); range.value = numeric.value = String(clamped); previewCanvas(); this.spatialPreviewUpdateConfig?.(draft); if (save) commit(); };
 			range.oninput = () => update(range.value, false); range.onchange = () => commit(); numeric.oninput = () => update(numeric.value, false); numeric.onchange = () => update(numeric.value, true);
 			row.append(range, numeric); wrap.appendChild(row); fields.appendChild(wrap);
 		};
@@ -14296,7 +14331,7 @@ export class DeathScreenEditor {
 		const preview = document.createElement("button"); preview.type = "button"; preview.textContent = "Previsualizar 3D"; preview.onclick = () => { void this.openSpatialMotionStudio(layerId); };
 		const reset = document.createElement("button"); reset.type = "button"; reset.textContent = "Restablecer"; reset.onclick = () => {
 			draft = this.defaultSpatialMotionConfig();
-			if (this.applyMotionEdit((comp) => { const selected = comp.layers.find((candidate) => candidate.id === layerId); if (selected) selected.spatial = structuredClone(draft); }, error, { rerenderInspector: true })) this.spatialPreviewUpdateConfig?.(draft);
+			if (this.applyMotionEdit((comp) => { const selected = comp.layers.find((candidate) => candidate.id === layerId); if (selected) selected.spatial = structuredClone(draft); }, error, { rerenderInspector: true })) { this.spatialPreviewUpdateConfig?.(draft); this.updateCanvas(); }
 		};
 		actions.append(preview, reset);
 		section.append(fields, error, actions);

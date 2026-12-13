@@ -95,7 +95,8 @@ Ejemplo declarativo:
 **Mover sin perder la animación**
 - Con la reproducción en pausa en un instante t, arrastra la capa:
   - con **Auto-Key** apagado cambia la posición base;
-  - con **Auto-Key** encendido en Motion v2 crea un fotograma clave de `translateX`/`translateY` en t. Las demás propiedades pueden recibir tiempos exactos mediante `keyframeTimes` en el código de la pista.
+  - con **Auto-Key** encendido en Motion v2 crea un fotograma clave de `translateX`/`translateY` en t. En el Inspector de una pista, editar un valor con Auto-Key inserta o actualiza ese valor en el cursor. Las propiedades compatibles pueden recibir tiempos exactos mediante `keyframeTimes` en el código de la pista.
+  - selecciona un fotograma interior y abre Graph Editor para ajustar la curva del segmento anterior. El JSON guarda esas curvas en `segmentEases`: `{ "opacity": ["inQuad", null] }` para tres valores; `null` usa la curva general de la pista. La lista de curvas tiene una entrada menos que la lista de valores.
 
 **Código contextual**
 1. Selecciona la capa y ejecuta `code.layer`.

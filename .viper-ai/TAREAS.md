@@ -10,11 +10,11 @@
 
 ## P0 pendiente
 
-1. Completar duplicación, edición múltiple y navegación entre keyframes con controles visibles.
+1. Extender la selección múltiple más allá de una propiedad: copiar/pegar, área, snapping, zoom temporal y cambios exactos de grupo con semántica clara.
 2. Extender Auto-Key desde Inspector y arrastre de posición al resto de controles del lienzo, geometría radial y espacial, manteniendo una operación compartida y validación atómica.
-3. Curvas independientes por propiedad y segmento, con representación temporal y límites de interpolación seguros. El Graph Editor actual sigue editando ease de pista.
-4. Medir reconstrucciones WebGL durante cambios de radio, materiales, parámetros y redimensionamiento; actualizar instancias y recursos sin recrear renderer cuando sea viable.
-5. Recorrido de usuario de importación/exportación y reproducción de cambios temporales en muerte real.
+3. Completar Value Graph con valores reales, ajuste numérico por segmento y presets de interpolación discretos. Curvas por segmento ya funcionan en Graph Editor y runtime.
+4. Medir FPS, frame time y recursos WebGL en cambios continuos; actualizar cantidad/distribución sin recrear renderer cuando sea seguro. Radio y material ya conservan canvas.
+5. Recorrido de usuario de importación/exportación y reproducción de curvas nuevas en una muerte por gameplay real y mapa autenticado.
 
 ## P1 / P2 pendiente
 

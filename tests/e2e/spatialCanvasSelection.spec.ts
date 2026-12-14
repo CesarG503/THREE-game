@@ -218,6 +218,34 @@ test("Studio selecciona objetos 3D reales y arrastra su posición con historial"
 	await expect.poll(() => page.evaluate(() => (window as any).editor.canvasSpatialScene.projectLayerCenter("right").x)).toBeLessThan(hierarchyAfter.right!.x);
 	await page.getByRole("button", { name: "Rehacer" }).click();
 	await expect.poll(() => page.evaluate(() => (window as any).editor.canvasSpatialScene.projectLayerCenter("right").x)).toBeCloseTo(hierarchyAfter.right!.x, 0);
+	await page.evaluate(() => { (window as any).editor.selectElement("left"); });
+	await spatialInspector.getByRole("spinbutton", { name: "Rotación Y°" }).fill("35");
+	await spatialInspector.getByRole("spinbutton", { name: "Rotación Y°" }).press("Tab");
+	await spatialInspector.getByRole("spinbutton", { name: "Escala X" }).fill("1.5");
+	await spatialInspector.getByRole("spinbutton", { name: "Escala X" }).press("Tab");
+	await page.evaluate(() => { (window as any).editor.selectElement("right"); });
+	await page.getByRole("button", { name: /Auto-Key ON/ }).click();
+	await page.evaluate(() => { const editor = (window as any).editor; editor.exitCanvasAnimationView(); editor.timelineCurrentTime = 0; editor.updateCanvas(); });
+	await page.getByRole("button", { name: "Gizmo 3D Mover XY" }).click();
+	const localDrag = await page.evaluate(() => {
+		const editor = (window as any).editor, rect = editor.canvasEl.getBoundingClientRect(), scene = editor.canvasSpatialScene;
+		const hits: Array<{ x: number; y: number }> = [];
+		for (let y = .2; y < .8; y += .0075) for (let x = .08; x < .92; x += .0075) {
+			const px = rect.left + rect.width * x, py = rect.top + rect.height * y;
+			if (scene.pick(px, py) === "right") hits.push({ x: px, y: py });
+		}
+		if (!hits.length) return null;
+		const start = { x: hits.reduce((sum, point) => sum + point.x, 0) / hits.length, y: hits.reduce((sum, point) => sum + point.y, 0) / hits.length };
+		const begin = scene.pointOnLayerPlane("right", start.x, start.y), end = scene.pointOnLayerPlane("right", start.x + 18, start.y + 8);
+		if (!begin || !end) return null;
+		return { start, begin, delta: { x: end.x - begin.x, y: end.y - begin.y }, initial: editor.getV2Motion().layers.find((layer: any) => layer.id === "right").spatial.position };
+	});
+	expect(localDrag?.begin).not.toBeNull();
+	await page.mouse.move(localDrag!.start.x, localDrag!.start.y); await page.mouse.down();
+	await page.mouse.move(localDrag!.start.x + 18, localDrag!.start.y + 8, { steps: 4 }); await page.mouse.up();
+	const localAfter = await page.evaluate(() => (window as any).editor.getV2Motion().layers.find((layer: any) => layer.id === "right").spatial.position);
+	expect(localAfter[0] - localDrag!.initial[0]).toBeCloseTo(localDrag!.delta.x, 1);
+	expect(localAfter[1] - localDrag!.initial[1]).toBeCloseTo(localDrag!.delta.y, 1);
 	await spatialInspector.getByRole("button", { name: "Previsualizar 3D" }).click();
 	const spatialPreview = page.getByRole("dialog", { name: "Vista previa espacial de Viper Motion" });
 	await expect(spatialPreview).toBeVisible();

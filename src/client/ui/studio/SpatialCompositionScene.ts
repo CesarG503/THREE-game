@@ -250,9 +250,15 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 		pointOnLayerPlane(layerId, clientX, clientY) {
 			const entry = entries.find(candidate => candidate.layer.id === layerId);
 			if (disposed || !entry || !rayAt(clientX, clientY)) return null;
+			const frame = entry.anchor.parent ?? scene;
+			frame.updateWorldMatrix(true, false);
+			entry.group.updateWorldMatrix(true, false);
 			const origin = entry.group.getWorldPosition(new THREE.Vector3());
-			const point = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -origin.z), new THREE.Vector3());
-			return point ? { x: point.x, y: point.y } : null;
+			const normal = new THREE.Vector3(0, 0, 1).applyMatrix3(new THREE.Matrix3().getNormalMatrix(frame.matrixWorld)).normalize();
+			const point = raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(normal, origin), new THREE.Vector3());
+			if (!point) return null;
+			const local = frame.worldToLocal(point);
+			return { x: local.x, y: local.y };
 		},
 		updateComposition(next) {
 			if (disposed || liveTimeline || timelineInstalled) return false;

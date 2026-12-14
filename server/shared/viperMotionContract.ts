@@ -78,7 +78,8 @@ export type MotionEase =
 // ─── Properties ──────────────────────────────────────────────────────────────────────────────────
 
 export const MOTION_CAMERA_TARGET = "scene_camera";
-export type MotionTargetKind = "layer" | "segment" | "shape" | "camera";
+export const MOTION_LIGHTING_TARGET = "scene_lighting";
+export type MotionTargetKind = "layer" | "segment" | "shape" | "camera" | "lighting";
 type PropKind = "number" | "length" | "color" | "draw" | "morph" | "motionPath" | "clip" | "scramble";
 interface PropSpec { kind: PropKind; min?: number; max?: number; on: readonly MotionTargetKind[]; label: string; }
 const ALL: readonly MotionTargetKind[] = ["layer", "segment", "shape"];
@@ -135,6 +136,18 @@ export const MOTION_PROPERTIES: Record<string, PropSpec> = {
 	spatialRoughness: { kind: "number", min: 0, max: 1, on: ["layer"], label: "rugosidad espacial (0–1)" },
 	spatialEmissiveIntensity: { kind: "number", min: 0, max: 3, on: ["layer"], label: "intensidad emisiva espacial (0–3)" },
 	spatialMaterialOpacity: { kind: "number", min: 0, max: 1, on: ["layer"], label: "opacidad del material espacial (0–1)" },
+	sceneAmbientIntensity: { kind: "number", min: 0, max: 4, on: ["lighting"], label: "intensidad de luz ambiente (0–4)" },
+	sceneKeyIntensity: { kind: "number", min: 0, max: 8, on: ["lighting"], label: "intensidad de luz principal (0–8)" },
+	sceneFillIntensity: { kind: "number", min: 0, max: 40, on: ["lighting"], label: "intensidad de luz de relleno (0–40)" },
+	sceneKeyPositionX: { kind: "number", min: -20, max: 20, on: ["lighting"], label: "posición X de luz principal (±20)" },
+	sceneKeyPositionY: { kind: "number", min: -20, max: 20, on: ["lighting"], label: "posición Y de luz principal (±20)" },
+	sceneKeyPositionZ: { kind: "number", min: -20, max: 20, on: ["lighting"], label: "posición Z de luz principal (±20)" },
+	sceneFillPositionX: { kind: "number", min: -20, max: 20, on: ["lighting"], label: "posición X de luz de relleno (±20)" },
+	sceneFillPositionY: { kind: "number", min: -20, max: 20, on: ["lighting"], label: "posición Y de luz de relleno (±20)" },
+	sceneFillPositionZ: { kind: "number", min: -20, max: 20, on: ["lighting"], label: "posición Z de luz de relleno (±20)" },
+	sceneAmbientColor: { kind: "color", on: ["lighting"], label: "color de luz ambiente (#rrggbb)" },
+	sceneKeyColor: { kind: "color", on: ["lighting"], label: "color de luz principal (#rrggbb)" },
+	sceneFillColor: { kind: "color", on: ["lighting"], label: "color de luz de relleno (#rrggbb)" },
 	cameraPositionX: { kind: "number", min: -30, max: 30, on: ["camera"], label: "posición de cámara X (±30)" },
 	cameraPositionY: { kind: "number", min: -30, max: 30, on: ["camera"], label: "posición de cámara Y (±30)" },
 	cameraPositionZ: { kind: "number", min: -30, max: 30, on: ["camera"], label: "posición de cámara Z (±30)" },
@@ -197,6 +210,11 @@ export const MOTION_SPATIAL_MAX_DEPTH = 8;
 export interface SpatialMotionScene {
 	camera?: { position: [number, number, number]; target: [number, number, number]; fov: number };
 	lighting?: "studio" | "cool" | "warm";
+	lightingRig?: {
+		ambientIntensity?: number; keyIntensity?: number; fillIntensity?: number;
+		keyPosition?: [number, number, number]; fillPosition?: [number, number, number];
+		ambientColor?: string; keyColor?: string; fillColor?: string;
+	};
 }
 export interface MotionBackgroundScene {
 	layout: "orbital" | "tunnel" | "scatter"; count: number; colors: string[];
@@ -923,8 +941,18 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 		const spatialScene = raw.spatialScene;
 		if (!isObj(spatialScene)) errors.push("spatialScene: usa un objeto de cámara e iluminación.");
 		else {
-			unknownKeys(spatialScene, ["camera", "lighting"], "spatialScene", errors);
+			unknownKeys(spatialScene, ["camera", "lighting", "lightingRig"], "spatialScene", errors);
 			if (spatialScene.lighting !== undefined && !["studio", "cool", "warm"].includes(spatialScene.lighting)) errors.push("spatialScene.lighting: usa studio, cool o warm.");
+			if (spatialScene.lightingRig !== undefined) {
+				const rig = spatialScene.lightingRig;
+				if (!isObj(rig)) errors.push("spatialScene.lightingRig: usa valores acotados de luz ambiente, principal y relleno.");
+				else {
+					unknownKeys(rig, ["ambientIntensity", "keyIntensity", "fillIntensity", "keyPosition", "fillPosition", "ambientColor", "keyColor", "fillColor"], "spatialScene.lightingRig", errors);
+					for (const [key, max] of [["ambientIntensity", 4], ["keyIntensity", 8], ["fillIntensity", 40]] as const) if (rig[key] !== undefined && !isNum(rig[key], 0, max)) errors.push("spatialScene.lightingRig." + key + ": valor fuera de rango.");
+					for (const key of ["keyPosition", "fillPosition"] as const) if (rig[key] !== undefined && (!Array.isArray(rig[key]) || rig[key].length !== 3 || rig[key].some((n: unknown) => !isNum(n, -20, 20)))) errors.push("spatialScene.lightingRig." + key + ": usa tres números entre -20 y 20.");
+					for (const key of ["ambientColor", "keyColor", "fillColor"] as const) if (rig[key] !== undefined && (typeof rig[key] !== "string" || !/^#[0-9a-fA-F]{6}$/.test(rig[key]))) errors.push("spatialScene.lightingRig." + key + ": usa #rrggbb.");
+				}
+			}
 			if (spatialScene.camera !== undefined) {
 				const camera = spatialScene.camera;
 				if (!isObj(camera)) errors.push("spatialScene.camera: usa position, target y fov.");
@@ -1045,6 +1073,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 		if (v2) unknownKeys(layer, V2_LAYER_KEYS, at, errors);
 		if (!okId) errors.push(`layers[${index}].id: usa minúsculas, números, - o _, empezando por una letra.`);
 		else if (layer.id === MOTION_CAMERA_TARGET && raw.spatialScene?.camera) errors.push(`${at}.id: ${MOTION_CAMERA_TARGET} queda reservado para la cámara creativa de esta composición.`);
+		else if (layer.id === MOTION_LIGHTING_TARGET && layer.spatial) errors.push(`${at}.id: ${MOTION_LIGHTING_TARGET} queda reservado para la iluminación de esta composición.`);
 		else if (infos.has(layer.id)) errors.push(`layers[${index}].id: "${layer.id}" está repetido; cada capa necesita un id distinto.`);
 		if (!(MOTION_LAYER_TYPES as readonly unknown[]).includes(layer.type) || (!v2 && (layer.type === "vector" || layer.type === "spatial"))) errors.push(`${at}.type: "${String(layer.type).slice(0, 40)}" no existe. Tipos: ${MOTION_LAYER_TYPES.filter((t) => v2 || (t !== "vector" && t !== "spatial")).join(", ")}.`);
 		if (nonDeath && (DEATH_ONLY_LAYER_TYPES.has(layer.type) || layer.action !== undefined)) errors.push(`${at}: La capa ${layer.id} solo funciona en pantallas de muerte. Quítala o añade "death" a compatibleTypes.`);
@@ -1292,8 +1321,10 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 		if (!v2 && selectors[0] !== "target") { errors.push(`${at}.${selectors[0]}: requiere schemaVersion 2.`); return; }
 		let layerIds: string[] = [];
 		let cameraTrack = false;
+		let lightingTrack = false;
 		if (track.target !== undefined) {
 			if (track.target === MOTION_CAMERA_TARGET && v2 && raw.spatialScene?.camera && !infos.has(track.target)) cameraTrack = true;
+			else if (track.target === MOTION_LIGHTING_TARGET && v2 && !infos.has(track.target) && [...infos.values()].some(info => info.layer.spatial)) lightingTrack = true;
 			else {
 				if (!infos.has(track.target)) { errors.push(`${at}.target: "${String(track.target).slice(0, 64)}" no es el id de ninguna capa.`); return; }
 				layerIds = [track.target];
@@ -1305,11 +1336,11 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			if (!groups.has(track.group)) { errors.push(`${at}.group: "${String(track.group).slice(0, 64)}" no es un grupo. Grupos: ${[...groups.keys()].join(", ") || "ninguno"}.`); return; }
 			layerIds = groups.get(track.group)!;
 		}
-		let kind: MotionTargetKind = cameraTrack ? "camera" : "layer";
-		let count = cameraTrack ? 1 : layerIds.length;
+		let kind: MotionTargetKind = cameraTrack ? "camera" : lightingTrack ? "lighting" : "layer";
+		let count = cameraTrack || lightingTrack ? 1 : layerIds.length;
 		const shapeKinds = new Set<string>();
 		if (track.segments !== undefined) {
-			if (cameraTrack) { errors.push(`${at}.segments: la cámara no contiene segmentos.`); return; }
+			if (cameraTrack || lightingTrack) { errors.push(`${at}.segments: la cámara y la iluminación no contienen segmentos.`); return; }
 			if (!v2) { errors.push(`${at}.segments: requiere schemaVersion 2.`); return; }
 			if (!["chars", "words", "lines"].includes(track.segments)) { errors.push(`${at}.segments: usa chars, words o lines.`); return; }
 			const available: Record<string, string[]> = { chars: ["chars", "words"], words: ["words"], lines: ["lines", "words"] };
@@ -1319,7 +1350,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			count = layerIds.reduce((n, id) => n + segmentCount(infos.get(id)!, track.segments), 0);
 		}
 		if (track.shapes !== undefined) {
-			if (cameraTrack) { errors.push(`${at}.shapes: la cámara no contiene figuras.`); return; }
+			if (cameraTrack || lightingTrack) { errors.push(`${at}.shapes: la cámara y la iluminación no contienen figuras.`); return; }
 			if (!v2) { errors.push(`${at}.shapes: requiere schemaVersion 2.`); return; }
 			if (track.segments !== undefined) { errors.push(`${at}: usa segments o shapes, no los dos.`); return; }
 			const vectors = layerIds.map((id) => infos.get(id)!).filter((i) => i.layer.type === "vector");
@@ -1423,7 +1454,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			const pat = `${at}.properties.${key}`;
 			const spec = own(MOTION_PROPERTIES, key) ? MOTION_PROPERTIES[key]! : undefined;
 			if (!spec || (!v2 && !V1_PROPERTIES.has(key))) { errors.push(`${pat}: no se puede animar. Propiedades: ${(v2 ? Object.keys(MOTION_PROPERTIES) : [...V1_PROPERTIES]).join(", ")}.`); continue; }
-			if (!spec.on.includes(kind)) { errors.push(`${pat}: no se puede animar en ${kind === "camera" ? "la cámara" : kind === "shape" ? "figuras" : kind === "segment" ? "segmentos de texto" : "capas"}.`); continue; }
+			if (!spec.on.includes(kind)) { errors.push(`${pat}: no se puede animar en ${kind === "camera" ? "la cámara" : kind === "lighting" ? "la iluminación de escena" : kind === "shape" ? "figuras" : kind === "segment" ? "segmentos de texto" : "capas"}.`); continue; }
 			if (key.startsWith("radial")) {
 				const nonRadial = layerIds.find((id) => infos.get(id)!.layer.geometry?.kind !== "radial");
 				if (nonRadial) errors.push(`${pat}: requiere una capa vectorial con Geometry Lab radial (capa ${nonRadial}).`);
@@ -1433,6 +1464,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 				if (nonSpatial) errors.push(`${pat}: requiere una capa con Spatial Motion habilitado (capa ${nonSpatial}).`);
 			}
 			if (key === "spatialMaterialColor" && Array.isArray(value) && value.some((color: unknown) => typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color))) errors.push(`${pat}: usa colores literales #rrggbb para animar materiales 3D.`);
+			if (["sceneAmbientColor", "sceneKeyColor", "sceneFillColor"].includes(key) && Array.isArray(value) && value.some((color: unknown) => typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color))) errors.push(`${pat}: usa colores literales #rrggbb para animar luces 3D.`);
 			if (spec.kind === "morph") {
 				morphs += count;
 				if (!isObj(value) || typeof value.to !== "string" || Object.keys(value).some((k) => k !== "to")) {
@@ -1790,6 +1822,11 @@ export function buildMotionSchema(): Record<string, unknown> {
 			backgroundPreset: { enum: [...MOTION_BACKGROUND_PRESETS] },
 			spatialScene: { type: "object", additionalProperties: false, properties: {
 				lighting: { enum: ["studio", "cool", "warm"] },
+				lightingRig: { type: "object", additionalProperties: false, properties: {
+					ambientIntensity: num(0, 4), keyIntensity: num(0, 8), fillIntensity: num(0, 40),
+					keyPosition: { type: "array", minItems: 3, maxItems: 3, items: num(-20, 20) }, fillPosition: { type: "array", minItems: 3, maxItems: 3, items: num(-20, 20) },
+					ambientColor: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, keyColor: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, fillColor: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },
+				} },
 				camera: { type: "object", additionalProperties: false, required: ["position", "target", "fov"], properties: {
 					position: { type: "array", minItems: 3, maxItems: 3, items: num(-30, 30) }, target: { type: "array", minItems: 3, maxItems: 3, items: num(-30, 30) }, fov: num(20, 90),
 				} },

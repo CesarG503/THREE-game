@@ -184,6 +184,22 @@ test("Studio selecciona objetos 3D reales y arrastra su posición con historial"
 	expect(cameraMotion.base).toBe(1.5);
 	expect(cameraMotion.track?.properties.cameraPositionX).toEqual([1.5, 3]);
 	expect(cameraMotion.track?.keyframeTimes.cameraPositionX).toEqual([0, 1500]);
+	await spatialInspector.getByRole("spinbutton", { name: "Luz principal · intensidad" }).fill("5.5");
+	await spatialInspector.getByRole("spinbutton", { name: "Luz principal · intensidad" }).press("Tab");
+	await spatialInspector.getByRole("spinbutton", { name: "Luz principal · X" }).fill("-3");
+	await spatialInspector.getByRole("spinbutton", { name: "Luz principal · X" }).press("Tab");
+	await spatialInspector.locator('input[type="color"][aria-label="Luz principal · color"]').fill("#ff7040");
+	const lightingMotion = await page.evaluate(() => {
+		const motion = (window as any).editor.getV2Motion(), track = motion.timeline.find((candidate: any) => candidate.target === "scene_lighting");
+		return { rig: motion.spatialScene.lightingRig, track, valid: (window as any).editor.getV2Motion().timeline.every((candidate: any) => Object.keys(candidate.properties).length <= 8) };
+	});
+	expect(lightingMotion.rig).toBeUndefined();
+	expect(lightingMotion.track.properties.sceneKeyIntensity.at(-1)).toBe(5.5);
+	expect(lightingMotion.track.properties.sceneKeyPositionX.at(-1)).toBe(-3);
+	expect(lightingMotion.track.properties.sceneKeyColor.at(-1)).toBe("#ff7040");
+	expect(lightingMotion.track.keyframeTimes.sceneKeyIntensity).toEqual([0, 1500]);
+	expect(lightingMotion.valid).toBe(true);
+	await expect(page.getByRole("button", { name: /Iluminación de escena/ }).first()).toBeVisible();
 	await spatialInspector.getByRole("spinbutton", { name: "Posición Z" }).fill("1.25");
 	await spatialInspector.getByRole("spinbutton", { name: "Posición Z" }).press("Tab");
 	await spatialInspector.getByRole("spinbutton", { name: "Radio" }).fill("3");

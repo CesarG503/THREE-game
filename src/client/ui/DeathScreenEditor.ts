@@ -62,6 +62,7 @@ import {
 	getMotionPhaseDuration,
 	BACKGROUND_RANGES,
 	MOTION_CAMERA_TARGET,
+	MOTION_LIGHTING_TARGET,
 	type MotionComposition,
 	type MotionRuntimeContext,
 	type MotionBackgroundProperty,
@@ -6353,6 +6354,37 @@ export class DeathScreenEditor {
 		return true;
 	}
 
+	private applyV2AutoKeyLighting(property: string, base: MotionValue, value: MotionValue, timeMs: number): boolean {
+		const motion = this.getV2Motion();
+		if (!motion?.layers.some(layer => layer.spatial) || !MOTION_PROPERTIES[property]?.on.includes("lighting")) return false;
+		const time = Math.round(timeMs);
+		let selected: { trackIndex: number; property: string; index: number } | null = null;
+		const mutate = (composition: MotionComposition): string | null => {
+			const compatible = (track: MotionTrack) => track.target === MOTION_LIGHTING_TARGET && (track.phase ?? "enter") === "enter" && resolveTrackStart(track, composition.labels) < time;
+			let index = composition.timeline.findIndex(track => compatible(track) && Array.isArray(track.properties[property]));
+			if (index < 0) index = composition.timeline.findIndex(track => compatible(track) && Object.keys(track.properties).length < MOTION_LIMITS.propertiesPerTrack);
+			if (index < 0) {
+				composition.timeline.push({ target: MOTION_LIGHTING_TARGET, phase: "enter", at: 0, duration: time, properties: { [property]: [base, value] }, keyframeTimes: { [property]: [0, time] }, ease: "outCubic" });
+				selected = { trackIndex: composition.timeline.length - 1, property, index: 1 };
+				return null;
+			}
+			const track = composition.timeline[index]!;
+			const result = setMotionKeyframe(track, property, time - resolveTrackStart(track, composition.labels), base, value);
+			if (result.error) return result.error;
+			selected = { trackIndex: index, property, index: result.index };
+			return null;
+		};
+		const error = mutate(structuredClone(motion));
+		if (error) { this.showStatusMessage(error); return false; }
+		if (!this.applyMotionEdit(composition => { mutate(composition); }, null, { rerenderInspector: true })) return false;
+		if (selected) {
+			this.selectedV2Keyframe = selected;
+			this.selectedV2KeyframeIndices = new Set([selected.index]);
+			this.updateTimelineDock();
+		}
+		return true;
+	}
+
 	private startElementDrag(e: MouseEvent, elem: DeathScreenElement) {
 		if (e.button !== 0 || this.isPlayingSequence) return;
 		if (!this.selectedElementIds.has(elem.id)) {
@@ -11559,6 +11591,7 @@ export class DeathScreenEditor {
 		// Camera tracks use the same timeline and keyframe editor as layer tracks.
 		motion.timeline.forEach((track, index) => {
 			if (track.target === MOTION_CAMERA_TARGET && motion.spatialScene?.camera) renderTrackRow(track, index, "Cámara creativa");
+			if (track.target === MOTION_LIGHTING_TARGET && motion.layers.some(layer => layer.spatial)) renderTrackRow(track, index, "Iluminación de escena");
 		});
 
 		// 1. Multi-layer tracks ("Varias capas")
@@ -13202,7 +13235,7 @@ export class DeathScreenEditor {
 	private renderMotionTrackInspector(motion: MotionComposition, trackIndex: number): HTMLElement {
 		const track = motion.timeline[trackIndex]!;
 		const phase: MotionTrackPhase = track.phase === "ambient" || track.phase === "exit" ? track.phase : "enter";
-		const targetKind: "layer" | "segment" | "shape" | "camera" = track.target === MOTION_CAMERA_TARGET && motion.spatialScene?.camera ? "camera" : track.segments ? "segment" : track.shapes !== undefined ? "shape" : "layer";
+		const targetKind: "layer" | "segment" | "shape" | "camera" | "lighting" = track.target === MOTION_CAMERA_TARGET && motion.spatialScene?.camera ? "camera" : track.target === MOTION_LIGHTING_TARGET ? "lighting" : track.segments ? "segment" : track.shapes !== undefined ? "shape" : "layer";
 		const groups = motionGroups(motion);
 		const targetIds = trackLayerIds(track, groups);
 		const targetLayers = targetIds
@@ -13262,12 +13295,12 @@ export class DeathScreenEditor {
 		headingRight.style.cssText = "display: flex; align-items: center; gap: 5px; min-width: 0;";
 		const targetBadge = document.createElement("span");
 		const targetElem = track.target ? this.screen.elements?.find((e) => e.id === track.target) : undefined;
-		targetBadge.textContent = targetKind === "camera" ? "Cámara creativa" : track.target ? (targetElem?.name || studioElementTypeLabel(targetElem?.type)) : this.formatMultiLayerTargetSummary(track);
+		targetBadge.textContent = targetKind === "camera" ? "Cámara creativa" : targetKind === "lighting" ? "Iluminación de escena" : track.target ? (targetElem?.name || studioElementTypeLabel(targetElem?.type)) : this.formatMultiLayerTargetSummary(track);
 		if (track.target) targetBadge.title = `Capa: ${track.target}`;
 		targetBadge.style.cssText = `font-size: 9px; color: ${StudioTokens.colors.textSecondary}; background: ${StudioTokens.colors.surface1}; border: 1px solid ${StudioTokens.colors.borderSubtle}; padding: 1px 6px; border-radius: 3px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;`;
 		headingRight.appendChild(targetBadge);
 		const codeLayerId = track.target || targetIds[0] || null;
-		if (codeLayerId && targetKind !== "camera") {
+		if (codeLayerId && targetKind !== "camera" && targetKind !== "lighting") {
 			headingRight.appendChild(this.createCodeTriggerButton(codeLayerId, trackIndex, "track"));
 		}
 		headingRow.append(heading, headingRight);
@@ -14645,7 +14678,12 @@ export class DeathScreenEditor {
 		}
 		headingSmall("Escena completa · cámara e iluminación");
 		let sceneDraft = structuredClone(composition.spatialScene ?? { camera: { position: [0, 3.5, 14] as [number, number, number], target: [0, 0, 0] as [number, number, number], fov: 42 }, lighting: layer.spatial.lighting });
+		sceneDraft.camera ??= { position: [0, 3.5, 14], target: [0, 0, 0], fov: 42 };
 		const commitScene = () => { if (this.applyMotionEdit(comp => { comp.spatialScene = structuredClone(sceneDraft); }, error)) this.updateCanvas(); };
+		const rigDefaults = () => {
+			const palette = { studio: ["#9eb5c9", "#e0efff", "#ffbd8a"], cool: ["#82a6cc", "#71e9ff", "#417aff"], warm: ["#c9a184", "#ffd4a3", "#ff754c"] }[sceneDraft.lighting ?? "studio"];
+			return { ambientIntensity: 1.15, keyIntensity: 2.8, fillIntensity: 14, keyPosition: [4, 7, 5] as [number, number, number], fillPosition: [-4, 1, -2] as [number, number, number], ambientColor: palette[0]!, keyColor: palette[1]!, fillColor: palette[2]!, ...sceneDraft.lightingRig };
+		};
 		const lightWrap = document.createElement("label"); lightWrap.textContent = "Iluminación global"; lightWrap.style.cssText = labelStyle;
 		const lightSelect = document.createElement("select"); lightSelect.setAttribute("aria-label", "Iluminación global");
 		for (const value of ["studio", "cool", "warm"] as const) { const option = document.createElement("option"); option.value = value; option.textContent = value; lightSelect.append(option); }
@@ -14659,7 +14697,8 @@ export class DeathScreenEditor {
 				const value = Number(input.value); if (!Number.isFinite(value)) return;
 				const bounded = Math.min(max, Math.max(min, value));
 				if (this.autoKeyEnabled && this.timelineCurrentTime > 0 && bounded !== read()) {
-					if (this.applyV2AutoKeyCamera(property, read(), bounded, this.timelineCurrentTime)) this.applyTimelineFrame(this.timelineCurrentTime);
+					const keyed = property.startsWith("scene") ? this.applyV2AutoKeyLighting(property, read(), bounded, this.timelineCurrentTime) : this.applyV2AutoKeyCamera(property, read(), bounded, this.timelineCurrentTime);
+					if (keyed) this.applyTimelineFrame(this.timelineCurrentTime);
 					else input.value = String(read());
 				} else { write(bounded); input.value = String(read()); commitScene(); }
 			};
@@ -14668,6 +14707,30 @@ export class DeathScreenEditor {
 		for (const [index, axis] of ["X", "Y", "Z"].entries()) sceneNumber(`Cámara ${axis}`, -30, 30, 0.1, `cameraPosition${axis}`, () => sceneDraft.camera!.position[index]!, value => { sceneDraft.camera!.position[index] = value; });
 		for (const [index, axis] of ["X", "Y", "Z"].entries()) sceneNumber(`Objetivo ${axis}`, -30, 30, 0.1, `cameraTarget${axis}`, () => sceneDraft.camera!.target[index]!, value => { sceneDraft.camera!.target[index] = value; });
 		sceneNumber("Campo de visión", 20, 90, 1, "cameraFov", () => sceneDraft.camera!.fov, value => { sceneDraft.camera!.fov = value; });
+		headingSmall("Luces · intensidad, posición y color");
+		for (const [label, prop, min, max, step] of [["Luz ambiente · intensidad", "sceneAmbientIntensity", 0, 4, .05], ["Luz principal · intensidad", "sceneKeyIntensity", 0, 8, .05], ["Luz de relleno · intensidad", "sceneFillIntensity", 0, 40, .1]] as const) {
+			const rigProp = prop === "sceneAmbientIntensity" ? "ambientIntensity" : prop === "sceneKeyIntensity" ? "keyIntensity" : "fillIntensity";
+			sceneNumber(label, min, max, step, prop, () => rigDefaults()[rigProp], value => { const rig = sceneDraft.lightingRig ||= {}; rig[rigProp] = value; });
+		}
+		for (const [kind, label] of [["key", "Luz principal"], ["fill", "Luz de relleno"]] as const) for (const [index, axis] of ["X", "Y", "Z"].entries()) {
+			const field = kind === "key" ? "keyPosition" : "fillPosition";
+			const property = `scene${kind === "key" ? "Key" : "Fill"}Position${axis}`;
+			sceneNumber(`${label} · ${axis}`, -20, 20, .1, property, () => rigDefaults()[field][index]!, value => { (sceneDraft.lightingRig ||= {})[field] = [...rigDefaults()[field]] as [number, number, number]; sceneDraft.lightingRig[field]![index] = value; });
+		}
+		for (const [kind, label] of [["ambient", "Luz ambiente"], ["key", "Luz principal"], ["fill", "Luz de relleno"]] as const) {
+			const field = `${kind}Color` as "ambientColor" | "keyColor" | "fillColor";
+			const property = `scene${kind === "ambient" ? "Ambient" : kind === "key" ? "Key" : "Fill"}Color`;
+			const wrap = document.createElement("label"); wrap.textContent = `${label} · color`; wrap.style.cssText = labelStyle;
+			const input = document.createElement("input"); input.type = "color"; input.value = rigDefaults()[field]; input.setAttribute("aria-label", `${label} · color`); input.style.cssText = "width:100%;height:26px;background:transparent;border:0;padding:0;";
+			input.onchange = () => {
+				const base = rigDefaults()[field];
+				if (this.autoKeyEnabled && this.timelineCurrentTime > 0 && input.value !== base) {
+					if (this.applyV2AutoKeyLighting(property, base, input.value, this.timelineCurrentTime)) this.applyTimelineFrame(this.timelineCurrentTime);
+					else input.value = base;
+				} else { (sceneDraft.lightingRig ||= {})[field] = input.value; commitScene(); }
+			};
+			wrap.append(input); fields.append(wrap);
+		}
 		headingSmall("Dimensiones");
 		for (const [i, axis] of ["X", "Y", "Z"].entries()) number(`Tamaño ${axis}`, 0.05, 5, 0.01, () => draft.dimensions[i]!, (value) => { draft.dimensions[i] = value; });
 		headingSmall("Transformación · posición / rotación / escala");

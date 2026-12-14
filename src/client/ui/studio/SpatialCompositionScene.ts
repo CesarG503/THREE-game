@@ -3,7 +3,7 @@ import "animejs/adapters/three";
 import { commitChanges, getInstances } from "animejs/adapters/three";
 import { createTimeline, type Timeline } from "animejs/timeline";
 import { stagger } from "animejs/utils";
-import { MOTION_CAMERA_TARGET, resolveTrackStart, type MotionComposition, type MotionLayer, type MotionTrack, type SpatialMotionLayer } from "../../../../server/shared/viperMotionContract";
+import { MOTION_CAMERA_TARGET, MOTION_LIGHTING_TARGET, resolveTrackStart, type MotionComposition, type MotionLayer, type MotionTrack, type SpatialMotionLayer } from "../../../../server/shared/viperMotionContract";
 import { timedMotionValues, toAnimeEase, type MotionTimelineExtension, type MotionPreviewController } from "./MotionTimeline";
 
 type PhaseRanges = MotionPreviewController["phases"];
@@ -42,6 +42,8 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 	key.position.set(4, 7, 5);
 	const fill = new THREE.PointLight(0xffbd8a, 14, 18);
 	fill.position.set(-4, 1, -2);
+	const lightingIntensity = { ambient: { value: ambient.intensity }, key: { value: key.intensity }, fill: { value: fill.intensity } };
+	const lightingColor = { ambient: { value: "#9eb5c9" }, key: { value: "#e0efff" }, fill: { value: "#ffbd8a" } };
 	scene.add(ambient, key, fill);
 	const entries: SpatialEntry[] = [];
 	const entriesById = new Map<string, SpatialEntry>();
@@ -64,6 +66,12 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 	let currentHost = host;
 	const draw = () => {
 		if (disposed) return;
+		ambient.intensity = lightingIntensity.ambient.value;
+		key.intensity = lightingIntensity.key.value;
+		fill.intensity = lightingIntensity.fill.value;
+		ambient.color.setStyle(lightingColor.ambient.value);
+		key.color.setStyle(lightingColor.key.value);
+		fill.color.setStyle(lightingColor.fill.value);
 		const viewDirection = camera.position.clone().sub(cameraTarget);
 		if (viewDirection.length() >= 0.1) lastCameraDirection.copy(viewDirection).normalize();
 		else camera.position.copy(cameraTarget).addScaledVector(lastCameraDirection, 0.1);
@@ -155,7 +163,15 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 		projectionFov = camera.fov;
 		const lighting = next.spatialScene?.lighting ?? next.layers.find(layer => layer.spatial)?.spatial?.lighting ?? "studio";
 		const lights = { studio: [0x9eb5c9, 0xe0efff, 0xffbd8a], cool: [0x82a6cc, 0x71e9ff, 0x417aff], warm: [0xc9a184, 0xffd4a3, 0xff754c] }[lighting];
-		ambient.color.setHex(lights[0]!); key.color.setHex(lights[1]!); fill.color.setHex(lights[2]!);
+		const rig = next.spatialScene?.lightingRig;
+		lightingColor.ambient.value = rig?.ambientColor ?? `#${lights[0]!.toString(16).padStart(6, "0")}`;
+		lightingColor.key.value = rig?.keyColor ?? `#${lights[1]!.toString(16).padStart(6, "0")}`;
+		lightingColor.fill.value = rig?.fillColor ?? `#${lights[2]!.toString(16).padStart(6, "0")}`;
+		lightingIntensity.ambient.value = ambient.intensity = rig?.ambientIntensity ?? 1.15;
+		lightingIntensity.key.value = key.intensity = rig?.keyIntensity ?? 2.8;
+		lightingIntensity.fill.value = fill.intensity = rig?.fillIntensity ?? 14;
+		key.position.set(...(rig?.keyPosition ?? [4, 7, 5]));
+		fill.position.set(...(rig?.fillPosition ?? [-4, 1, -2]));
 	};
 	applyScene(composition);
 	const resize = () => {
@@ -241,6 +257,32 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 			if (Object.keys(target).length) timeline.add(cameraTarget, { ...target, ...common }, start);
 			const fov = numeric(props.cameraFov);
 			if (fov) timeline.add(camera, { fov: timed("cameraFov", fov), ...common }, start);
+		}
+		for (const track of composition.timeline) {
+			if (track.target !== MOTION_LIGHTING_TARGET) continue;
+			const phase = track.phase ?? "enter";
+			if (phase === "exit" && !includeExit || exitOnly && phase !== "exit") continue;
+			const speed = composition.speed ?? 1;
+			const start = ranges[phase].start + resolveTrackStart(track, composition.labels) / speed;
+			const props = track.properties;
+			const timed = (property: string, values: number[]) => timedMotionValues(values, track.keyframeTimes?.[property], speed, track.segmentEases?.[property]);
+			const common = { duration: track.duration / speed, ease: toAnimeEase(track.ease), ...(!includeExit && phase === "ambient" ? { loop: true, alternate: track.alternate ?? true } : track.loop ? { loop: track.loop, alternate: track.alternate ?? false } : {}) };
+			for (const [property, target] of [["sceneAmbientIntensity", lightingIntensity.ambient], ["sceneKeyIntensity", lightingIntensity.key], ["sceneFillIntensity", lightingIntensity.fill]] as const) {
+				const values = numeric(props[property]);
+				if (values) timeline.add(target, { value: timed(property, values), ...common }, start);
+			}
+			for (const [property, target] of [["sceneKeyColor", lightingColor.key], ["sceneFillColor", lightingColor.fill], ["sceneAmbientColor", lightingColor.ambient]] as const) {
+				const values = Array.isArray(props[property]) && props[property]!.every(value => typeof value === "string") ? props[property] as string[] : null;
+				if (values) timeline.add(target, { value: timedMotionValues(values, track.keyframeTimes?.[property], speed, track.segmentEases?.[property]), ...common }, start);
+			}
+			for (const [property, light] of [["key", key], ["fill", fill]] as const) {
+				const position = Object.fromEntries((["X", "Y", "Z"] as const).flatMap((axis, index) => {
+					const name = `scene${property === "key" ? "Key" : "Fill"}Position${axis}`;
+					const values = numeric(props[name]);
+					return values ? [[(["x", "y", "z"] as const)[index], timed(name, values)]] : [];
+				}));
+				if (Object.keys(position).length) timeline.add(light.position, { ...position, ...common }, start);
+			}
 		}
 	};
 	return {

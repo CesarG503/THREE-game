@@ -104,12 +104,44 @@ Ejemplo de jerarquía local compatible:
 }
 ```
 
-Cada componente de `position` y `target` acepta −30 a 30; la distancia entre ambos debe ser al menos 0.1. `fov` acepta 20–90 grados. `lighting` acepta `studio`, `cool` o `warm`. La cámara y la iluminación global son persistentes y editables en Studio. Solo la cámara admite pistas: usa el objetivo reservado `"target": "scene_camera"` en el `timeline` general y propiedades `cameraPositionX/Y/Z`, `cameraTargetX/Y/Z` o `cameraFov`. Los valores de la pista son números en los mismos rangos de la cámara estática. Admite fases, tiempos exactos, curvas y Auto-Key como cualquier otra pista numérica. Se requiere `spatialScene.camera`; no crees una capa con id `scene_camera`. La iluminación global aún es estática.
+Cada componente de `position` y `target` acepta −30 a 30; la distancia entre ambos debe ser al menos 0.1. `fov` acepta 20–90 grados. `lighting` acepta `studio`, `cool` o `warm`. La cámara y la iluminación global son persistentes y editables en Studio. La cámara admite pistas usando el objetivo reservado `"target": "scene_camera"` y las propiedades `cameraPositionX/Y/Z`, `cameraTargetX/Y/Z` o `cameraFov`. La iluminación admite pistas con el objetivo reservado `"target": "scene_lighting"`; requiere al menos una capa espacial y no puede usarse como id de capa. Sus luces ambiente, principal y de relleno tienen intensidades de 0–4, 0–8 y 0–40. Las posiciones de las luces principal y de relleno aceptan −20 a 20 por eje; los tres colores usan `#rrggbb`. Los controles del Inspector admiten Auto-Key y escriben en el mismo timeline. Ambas pistas aceptan fases, tiempos exactos y curvas. Sin `lightingRig`, se conservan los valores del preset y los valores de escena predeterminados; las composiciones existentes siguen siendo válidas.
 
 ```json
 { "target": "scene_camera", "phase": "enter", "at": 0, "duration": 1500,
   "properties": { "cameraPositionX": [1.5, 3] },
   "keyframeTimes": { "cameraPositionX": [0, 1500] }, "ease": "outCubic" }
+```
+
+La pista de iluminación anima el equipo de luces aislado de Spatial Motion y no modifica el cielo, la iluminación ni las partículas del mundo del juego:
+
+```json
+{
+  "spatialScene": {
+    "lighting": "cool",
+    "lightingRig": {
+      "ambientIntensity": 1.2,
+      "keyIntensity": 2.8,
+      "fillIntensity": 14,
+      "keyPosition": [4, 7, 5],
+      "fillPosition": [-4, 1, -2],
+      "ambientColor": "#82a6cc",
+      "keyColor": "#71e9ff",
+      "fillColor": "#417aff"
+    }
+  },
+  "timeline": [{
+    "target": "scene_lighting",
+    "phase": "enter",
+    "at": 0,
+    "duration": 1200,
+    "properties": {
+      "sceneKeyIntensity": [2.8, 5.5],
+      "sceneKeyPositionX": [4, -3],
+      "sceneKeyColor": ["#71e9ff", "#ff7040"]
+    },
+    "ease": "inOutSine"
+  }]
+}
 ```
 
 El objeto `spatial` acepta además `materialOptions`, con todos sus campos opcionales: `color` y `emissive` como `#rrggbb`; `metalness`, `roughness` y `opacity` de 0 a 1; `emissiveIntensity` de 0 a 3. Los campos omitidos toman los valores del material prediseñado elegido. Ejemplo: `"materialOptions": { "color": "#f4d5a1", "metalness": 0.8, "roughness": 0.2, "emissive": "#54240d", "emissiveIntensity": 0.6, "opacity": 0.85 }`. No se admiten shaders ni URLs en estos campos.

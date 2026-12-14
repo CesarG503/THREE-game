@@ -117,6 +117,18 @@ test('material 3D: color, acabado, emisión y opacidad animables con rangos acot
   rejects(v2({ layers: [{ id: 'plain', type: 'panel' }], timeline: [{ ...track, target: 'plain' }] }), /Spatial Motion/);
 });
 
+test('iluminación 3D: rig persistente y pistas de color, intensidad y posición con contrato idéntico cliente/servidor', () => {
+  const spatial = { primitive: 'box', dimensions: [1, 1, 1], position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], instances: { count: 1, radius: 0, distribution: 'ring', staggerMs: 0, seed: 1 }, material: 'cyan', lighting: 'cool' };
+  const layers = [{ id: 'core', type: 'spatial', spatial }];
+  const composition = v2({ spatialScene: { lighting: 'cool', lightingRig: { ambientIntensity: 1.3, keyIntensity: 4, fillIntensity: 12, keyPosition: [3, 6, 2], fillPosition: [-2, 1, -3], ambientColor: '#8299bb', keyColor: '#61eaff', fillColor: '#ff7040' } }, layers, timeline: [{ target: 'scene_lighting', at: 0, duration: 800, properties: { sceneKeyIntensity: [2.8, 6], sceneFillPositionY: [1, 4], sceneKeyColor: ['#71e9ff', '#ff7040'] } }] });
+  assert.deepEqual(validateMotionComposition(composition).errors, []);
+  assert.deepEqual(validateMotionJson(composition).errors, []);
+  rejects(v2({ layers, timeline: [{ target: 'scene_lighting', at: 0, duration: 800, properties: { sceneFillIntensity: [0, 41] } }] }), /sceneFillIntensity/);
+  rejects(v2({ layers, timeline: [{ target: 'scene_lighting', at: 0, duration: 800, properties: { sceneAmbientColor: ['#00d2ff', 'var(--vm-accent)'] } }] }), /colores literales/);
+  rejects(v2({ layers: [{ id: 'plain', type: 'panel' }], timeline: [{ target: 'scene_lighting', at: 0, duration: 800, properties: { sceneKeyIntensity: [1, 2] } }] }), /no es el id/);
+  rejects(v2({ spatialScene: { lightingRig: { keyPosition: [0, 21, 0] } }, layers, timeline: [] }), /keyPosition/);
+});
+
 test('Auto-Key de color conserva los tiempos y valores numéricos de las demás propiedades', () => {
   const track = { target: 'metal', at: 0, duration: 600, properties: { spatialMetalness: [0.1, 0.5, 0.8] }, keyframeTimes: { spatialMetalness: [0, 200, 600] } };
   const result = setMotionKeyframe(track, 'spatialMaterialColor', 400, '#00d2ff', '#ff8b4a');

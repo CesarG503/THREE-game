@@ -144,6 +144,59 @@
             "warm"
           ]
         },
+        "lightingRig": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ambientIntensity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 4
+            },
+            "keyIntensity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 8
+            },
+            "fillIntensity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 40
+            },
+            "keyPosition": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": -20,
+                "maximum": 20
+              }
+            },
+            "fillPosition": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": -20,
+                "maximum": 20
+              }
+            },
+            "ambientColor": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "keyColor": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "fillColor": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            }
+          }
+        },
         "camera": {
           "type": "object",
           "additionalProperties": false,
@@ -4065,6 +4118,441 @@
                 },
                 "description": "opacidad del material espacial (0–1). Se anima en: layer."
               },
+              "sceneAmbientIntensity": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 4
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "intensidad de luz ambiente (0–4). Se anima en: lighting."
+              },
+              "sceneKeyIntensity": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 8
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "intensidad de luz principal (0–8). Se anima en: lighting."
+              },
+              "sceneFillIntensity": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 40
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "intensidad de luz de relleno (0–40). Se anima en: lighting."
+              },
+              "sceneKeyPositionX": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -20,
+                      "maximum": 20
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "posición X de luz principal (±20). Se anima en: lighting."
+              },
+              "sceneKeyPositionY": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -20,
+                      "maximum": 20
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "posición Y de luz principal (±20). Se anima en: lighting."
+              },
+              "sceneKeyPositionZ": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -20,
+                      "maximum": 20
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "posición Z de luz principal (±20). Se anima en: lighting."
+              },
+              "sceneFillPositionX": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -20,
+                      "maximum": 20
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "posición X de luz de relleno (±20). Se anima en: lighting."
+              },
+              "sceneFillPositionY": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -20,
+                      "maximum": 20
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "posición Y de luz de relleno (±20). Se anima en: lighting."
+              },
+              "sceneFillPositionZ": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -20,
+                      "maximum": 20
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "posición Z de luz de relleno (±20). Se anima en: lighting."
+              },
+              "sceneAmbientColor": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "description": "color de luz ambiente (#rrggbb). Se anima en: lighting."
+              },
+              "sceneKeyColor": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "description": "color de luz principal (#rrggbb). Se anima en: lighting."
+              },
+              "sceneFillColor": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "description": "color de luz de relleno (#rrggbb). Se anima en: lighting."
+              },
               "cameraPositionX": {
                 "type": "array",
                 "minItems": 2,
@@ -4475,6 +4963,18 @@
                 "spatialRoughness",
                 "spatialEmissiveIntensity",
                 "spatialMaterialOpacity",
+                "sceneAmbientIntensity",
+                "sceneKeyIntensity",
+                "sceneFillIntensity",
+                "sceneKeyPositionX",
+                "sceneKeyPositionY",
+                "sceneKeyPositionZ",
+                "sceneFillPositionX",
+                "sceneFillPositionY",
+                "sceneFillPositionZ",
+                "sceneAmbientColor",
+                "sceneKeyColor",
+                "sceneFillColor",
                 "cameraPositionX",
                 "cameraPositionY",
                 "cameraPositionZ",
@@ -4553,6 +5053,18 @@
                 "spatialRoughness",
                 "spatialEmissiveIntensity",
                 "spatialMaterialOpacity",
+                "sceneAmbientIntensity",
+                "sceneKeyIntensity",
+                "sceneFillIntensity",
+                "sceneKeyPositionX",
+                "sceneKeyPositionY",
+                "sceneKeyPositionZ",
+                "sceneFillPositionX",
+                "sceneFillPositionY",
+                "sceneFillPositionZ",
+                "sceneAmbientColor",
+                "sceneKeyColor",
+                "sceneFillColor",
                 "cameraPositionX",
                 "cameraPositionY",
                 "cameraPositionZ",

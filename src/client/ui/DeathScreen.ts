@@ -192,6 +192,13 @@ export class DeathScreen {
 					letter-spacing: .5px !important;
 					padding: 8px !important;
 				}
+				#viper-death-visual-viewport .viper-death-element.viper-death-text {
+					font-size: clamp(11px, 2.5vw, 14px) !important;
+					letter-spacing: .2px !important;
+					line-height: 1.25 !important;
+					white-space: normal !important;
+					overflow-wrap: anywhere;
+				}
 				#viper-death-visual-viewport .viper-death-action_button {
 					font-size: clamp(10px, 2vw, 14px) !important;
 					letter-spacing: .7px !important;
@@ -586,7 +593,12 @@ export class DeathScreen {
 		const run = this.motionRun;
 		this.actionGuardTimer = setTimeout(() => {
 			this.actionGuardTimer = null;
-			if (run === this.motionRun && !this.isExiting) this.ensureActionReachable();
+			if (run === this.motionRun && !this.isExiting) {
+				// A composition may animate a layer beyond the viewport during its entrance. Clamp the
+				// settled pose only after the phase ends, so responsive fit never changes its keyframes.
+				this.fitElementsInside();
+				this.ensureActionReachable();
+			}
 		}, Math.max(0, afterMs));
 	}
 

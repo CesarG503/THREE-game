@@ -33,3 +33,15 @@
 | Tiempo para aplicar plantilla | No medido | No medido | Pendiente de recorrido cronometrado equivalente |
 
 **Problemas pendientes:** recorrer y medir los Golden Paths A, C y D completos; probar creación cinematográfica «Reconstrucción» y una segunda dirección artística mediante la UI; verificar muerte real, respawn, importación/exportación y curvas por segmento en servidor; medir rendimiento de ambas composiciones. La galería extensa y el guardado separado del mapa requieren evaluación adicional. La mejora de 510 px no sustituye pruebas en laptop y con creadores humanos.
+
+## EDD II · recorrido de descubrimiento · 13 dic 2026
+
+**Condiciones:** mismo mapa QA autenticado y navegador integrado 510 × 540 px. No se modificó ni guardó la composición activa durante la inspección.
+
+**Hallazgo:** la galería contiene 24 tarjetas en una lista desplazable. Las miniaturas ya reproducen movimiento al hover o foco y el registro `ScreenThumbnailRegistry` detiene la vista anterior al comenzar otra. Sin embargo, el encabezado no describía esa interacción y el nombre accesible de la tarjeta decía “Aplicar” aunque enfocar solo previsualiza. La selección sí aplica inmediatamente y cierra la galería; no hay una etapa de inspección amplia que preserve la composición activa.
+
+**Mejora:** se aclaró que hover/foco previsualiza y seleccionar aplica, tanto en la guía visible como en el nombre accesible de cada tarjeta. La selección y el runtime no cambiaron. Verificado manualmente en navegador: el foco de teclado y hover ejecutan previsualización; cerrar deja la selección “Eclipse — Pulso Cero” intacta.
+
+**Pendiente P1:** vista de inspección amplia e independiente antes de aplicar, organización de las 24 opciones por descubrimiento y prueba con personas. No se cronometró el recorrido ni se afirmó una evaluación humana.
+
+**Siguiente desafío:** completar la personalización rápida y el salto al Studio; después crear y probar una composición cinematográfica con la UI. Las limitaciones existentes de autoría de cámara, iluminación global y manipulación espacial deben guiarse por este recorrido, no exponerse como paneles sin una tarea concreta.

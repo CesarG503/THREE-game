@@ -30,3 +30,4 @@ No hay autorización de push ni de cambios en `main`. No sobrescribir mapas pers
 
 - Medir Golden Paths A, C y D en condiciones equivalentes y completar «Reconstrucción» desde los controles visibles; contrastar con una segunda composición.
 - Verificar `segmentEases` en guardado autenticado, muerte por gameplay, respawn y rendimiento antes de declarar cerrada la iteración.
+- Crear una inspección amplia de plantillas que preserve la composición hasta que el creador aplique explícitamente; estudiar autoría profesional y crear dos composiciones diferentes usando la UI.

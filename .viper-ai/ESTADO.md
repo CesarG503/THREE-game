@@ -77,3 +77,10 @@ Salida visual: commit 6dea58b captura el último fotograma WebGL antes de oculta
 
 - Recorrido visible en mapa autenticado `viper-motion-eclipse-demo`: la personalización rápida a 510 px tenía preview casi ilegible. El layout adaptable ahora muestra preview horizontal y controles desplazables. Detalle comparativo en `EXPERIENCIA_USUARIO.md`.
 - Texto, acento y velocidad se modificaron mediante controles visibles, se guardaron en Plataforma como v4 y permanecieron tras recargar. `npm test` 374/374 y `npm run build` correctos. Faltan los otros recorridos EDD y prueba humana.
+
+## Grand Creative Evolution · punto de recuperación
+
+- Retomada en `Walter` desde `e18738a`. Graphify confirmó los nodos centrales DeathScreenEditor y MotionTimeline; frontend 4178 y API 8085 siguen activos.
+- Ciclo de galería: 24 tarjetas; al enfocar/hover se reproduce una vista animada, al seleccionar se aplica. Se aclaró ese comportamiento en el subtítulo y las etiquetas accesibles. La prueba visible confirmó el preview y que cerrar sin seleccionar deja `Eclipse — Pulso Cero` activa.
+- `npm run build` correcto; `npm test` 374/374. Persisten avisos de puertos de WebSocket de prueba ocupados y warnings de chunks Vite grandes. No hay cambio de runtime ni en el mapa QA.
+- Iteración general incompleta. Pendientes: previsualización amplia, completar recorrido profesional y desafío creativo, segunda composición, muerte real, persistencia/import-export en servidor, verificación rendimiento/seguridad integral y pruebas humanas.

@@ -33,3 +33,4 @@
 ## EDD · 13 dic 2026
 
 - Corregida la compresión del preview del editor rápido a 510 px. Pendiente evaluar la galería extensa y la separación entre «Guardar y aplicar» y «Guardar en Plataforma» con creadores humanos.
+- La galería muestra 24 plantillas de forma lineal. Las tarjetas previsualizan con hover/foco y aplican al seleccionar; antes no se explicaba el gesto en el encabezado. Ahora está aclarado, pero sigue faltando preview amplio/selección segura y mejor descubrimiento progresivo.

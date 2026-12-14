@@ -714,7 +714,7 @@ export function openDeathTemplateGallery(options: DeathTemplateGalleryOptions): 
 	heading.textContent = "Plantillas de pantalla de muerte";
 	heading.style.cssText = "margin:0;font-size:15px;font-weight:700;color:#f1f5f9;";
 	const subtitle = document.createElement("span");
-	subtitle.textContent = "Elige una plantilla base para este modo. Podrás personalizar textos, colores y fondo en el Studio.";
+	subtitle.textContent = "Pasa el cursor o enfoca una tarjeta para previsualizarla. Selecciónala para aplicarla; podrás personalizar textos, colores y fondo en el Studio.";
 	subtitle.style.cssText = `font-size:12px;color:${StudioTokens.colors.textSecondary};`;
 	titleGroup.append(heading, subtitle);
 
@@ -790,7 +790,7 @@ export function openDeathTemplateGallery(options: DeathTemplateGalleryOptions): 
 		card.type = "button";
 		card.className = "viper-death-gallery-card";
 		card.dataset.templateId = template.id;
-		card.setAttribute("aria-label", `Aplicar plantilla ${template.name}: ${template.description}`);
+		card.setAttribute("aria-label", `Previsualizar ${template.name}. Seleccionar para aplicar: ${template.description}`);
 		card.style.cssText = `
 			display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:8px;cursor:pointer;
 			text-align:left;color:#f1f5f9;

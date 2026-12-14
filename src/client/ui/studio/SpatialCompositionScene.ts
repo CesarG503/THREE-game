@@ -44,7 +44,7 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 	const resources = { renderersCreated: 1, renderersDisposed: 0, meshesCreated: 0, meshesDisposed: 0, geometriesCreated: 0, geometriesDisposed: 0, materialsCreated: 0, materialsDisposed: 0 };
 	let selectedId: string | null = null;
 	const applySelection = () => {
-		for (const entry of entries) (entry.mesh.material as THREE.MeshStandardMaterial).emissiveIntensity = entry.layer.id === selectedId ? 3 : 1;
+		for (const entry of entries) (entry.mesh.material as THREE.MeshStandardMaterial).emissiveIntensity = (entry.config.materialOptions?.emissiveIntensity ?? 1) + (entry.layer.id === selectedId ? 1 : 0);
 	};
 	const raycaster = new THREE.Raycaster();
 	const rayAt = (clientX: number, clientY: number) => {
@@ -81,7 +81,9 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 			cyan: { color: 0x36dff2, emissive: 0x0b6178, metalness: .55, roughness: .22 },
 			amber: { color: 0xffa35c, emissive: 0x71350e, metalness: .45, roughness: .26 },
 		}[config.material];
-		return new THREE.MeshStandardMaterial(palette);
+		const options = config.materialOptions;
+		const opacity = options?.opacity ?? 1;
+		return new THREE.MeshStandardMaterial({ ...palette, ...(options?.color ? { color: new THREE.Color(options.color) } : {}), ...(options?.emissive ? { emissive: new THREE.Color(options.emissive) } : {}), metalness: options?.metalness ?? palette.metalness, roughness: options?.roughness ?? palette.roughness, emissiveIntensity: options?.emissiveIntensity ?? 1, opacity, transparent: opacity < 1, depthWrite: opacity >= 1 });
 	};
 	const disposeMesh = (mesh: THREE.InstancedMesh) => {
 		mesh.geometry.dispose(); resources.geometriesDisposed++;
@@ -124,9 +126,17 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 		group.add(mesh);
 		entries.push({ layer, config, anchor, group, mesh, targets, radius: { value: config.instances.radius }, offsets, directions });
 	}
-	const lighting = layers[0]!.spatial!.lighting;
-	const lights = { studio: [0x9eb5c9, 0xe0efff, 0xffbd8a], cool: [0x82a6cc, 0x71e9ff, 0x417aff], warm: [0xc9a184, 0xffd4a3, 0xff754c] }[lighting];
-	ambient.color.setHex(lights[0]!); key.color.setHex(lights[1]!); fill.color.setHex(lights[2]!);
+	const applyScene = (next: MotionComposition) => {
+		const view = next.spatialScene?.camera;
+		camera.fov = view?.fov ?? 42;
+		camera.position.set(...(view?.position ?? [0, 3.5, 14]));
+		camera.lookAt(...(view?.target ?? [0, 0, 0]));
+		camera.updateProjectionMatrix();
+		const lighting = next.spatialScene?.lighting ?? next.layers.find(layer => layer.spatial)?.spatial?.lighting ?? "studio";
+		const lights = { studio: [0x9eb5c9, 0xe0efff, 0xffbd8a], cool: [0x82a6cc, 0x71e9ff, 0x417aff], warm: [0xc9a184, 0xffd4a3, 0xff754c] }[lighting];
+		ambient.color.setHex(lights[0]!); key.color.setHex(lights[1]!); fill.color.setHex(lights[2]!);
+	};
+	applyScene(composition);
 	const resize = () => {
 		if (disposed) return;
 		const width = Math.max(1, currentHost.clientWidth), height = Math.max(1, currentHost.clientHeight);
@@ -228,7 +238,7 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 					entry.mesh.geometry = geometryFor(config);
 					previous.dispose(); resources.geometriesDisposed++;
 				}
-				if (!rebuildInstances && config.material !== entry.config.material) {
+				if (!rebuildInstances && (config.material !== entry.config.material || JSON.stringify(config.materialOptions) !== JSON.stringify(entry.config.materialOptions))) {
 					const previous = entry.mesh.material as THREE.Material;
 					entry.mesh.material = materialFor(config);
 					previous.dispose(); resources.materialsDisposed++;
@@ -238,8 +248,7 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 				entry.radius.value = config.instances.radius;
 				updateLayout(entry);
 			}
-			const palette = { studio: [0x9eb5c9, 0xe0efff, 0xffbd8a], cool: [0x82a6cc, 0x71e9ff, 0x417aff], warm: [0xc9a184, 0xffd4a3, 0xff754c] }[nextLayers[0]!.spatial!.lighting];
-			ambient.color.setHex(palette[0]!); key.color.setHex(palette[1]!); fill.color.setHex(palette[2]!);
+			applyScene(next);
 			applySelection();
 			draw();
 			return true;

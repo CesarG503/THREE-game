@@ -174,6 +174,11 @@ export interface SpatialMotionLayer {
 	instances: { count: number; radius: number; distribution: "ring" | "helix" | "line"; staggerMs: number; seed: number };
 	material: "titanium" | "ceramic" | "cyan" | "amber";
 	lighting: "studio" | "cool" | "warm";
+	materialOptions?: { color?: string; metalness?: number; roughness?: number; emissive?: string; emissiveIntensity?: number; opacity?: number };
+}
+export interface SpatialMotionScene {
+	camera?: { position: [number, number, number]; target: [number, number, number]; fov: number };
+	lighting?: "studio" | "cool" | "warm";
 }
 export interface MotionBackgroundScene {
 	layout: "orbital" | "tunnel" | "scatter"; count: number; colors: string[];
@@ -207,6 +212,7 @@ export interface MotionComposition {
 	speed?: number; intensity?: number;
 	params?: Record<string, MotionParam>; labels?: Record<string, number>;
 	backgroundPreset?: typeof MOTION_BACKGROUND_PRESETS[number]; backgroundScene?: MotionBackgroundScene; backgroundTimeline?: MotionBackgroundTrack[];
+	spatialScene?: SpatialMotionScene;
 	layers: MotionLayer[]; timeline: MotionTrack[]; css?: string;
 }
 export interface MotionBudget { layers: number; tracks: number; expandedTracks: number; segments: number; shapes: number; animatedTargets: number; ambientTracks: number; }
@@ -750,7 +756,7 @@ function staggerErrors(stagger: unknown, at: string): string[] {
 
 // ─── Composition validation ──────────────────────────────────────────────────────────────────────
 
-const V2_ROOT_KEYS = [...V1_ROOT_KEYS, "description", "author", "speed", "intensity", "params", "labels"];
+const V2_ROOT_KEYS = [...V1_ROOT_KEYS, "description", "author", "speed", "intensity", "params", "labels", "spatialScene"];
 const V1_LAYER_KEYS = ["id", "type", "content", "assetId", "alt", "fit", "x", "y", "width", "height", "style", "action"];
 const V2_LAYER_KEYS = [...V1_LAYER_KEYS, "group", "editable", "split", "viewBox", "shapes", "gradients", "patterns", "geometry", "spatial"];
 const V1_TRACK_KEYS = ["target", "at", "duration", "properties", "ease", "phase", "alternate"];
@@ -895,6 +901,24 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 	const intensity = isNum(raw.intensity, 0, 1.5) ? raw.intensity : 1;
 	if (durationMs / speed > MOTION_LIMITS.durationMs) errors.push(`speed: a velocidad ${speed} la composición dura ${Math.round(durationMs / speed)} ms; el máximo real es ${MOTION_LIMITS.durationMs} ms. Acorta durationMs o sube la velocidad.`);
 	if (raw.intensity !== undefined && !isNum(raw.intensity, 0, 1.5)) errors.push("intensity: usa entre 0 y 1.5 (1 = como se diseñó).");
+	if (raw.spatialScene !== undefined) {
+		const spatialScene = raw.spatialScene;
+		if (!isObj(spatialScene)) errors.push("spatialScene: usa un objeto de cámara e iluminación.");
+		else {
+			unknownKeys(spatialScene, ["camera", "lighting"], "spatialScene", errors);
+			if (spatialScene.lighting !== undefined && !["studio", "cool", "warm"].includes(spatialScene.lighting)) errors.push("spatialScene.lighting: usa studio, cool o warm.");
+			if (spatialScene.camera !== undefined) {
+				const camera = spatialScene.camera;
+				if (!isObj(camera)) errors.push("spatialScene.camera: usa position, target y fov.");
+				else {
+					unknownKeys(camera, ["position", "target", "fov"], "spatialScene.camera", errors);
+					for (const key of ["position", "target"] as const) if (!Array.isArray(camera[key]) || camera[key].length !== 3 || camera[key].some((n: unknown) => !isNum(n, -30, 30))) errors.push(`spatialScene.camera.${key}: usa tres números entre -30 y 30.`);
+					if (!isNum(camera.fov, 20, 90)) errors.push("spatialScene.camera.fov: usa 20–90 grados.");
+					if (Array.isArray(camera.position) && Array.isArray(camera.target) && camera.position.length === 3 && camera.target.length === 3 && camera.position.every((n: unknown) => isNum(n)) && camera.target.every((n: unknown) => isNum(n)) && Math.hypot(...camera.position.map((n: number, i: number) => n - camera.target[i])) < 0.1) errors.push("spatialScene.camera: posición y objetivo deben estar separados al menos 0.1 unidades.");
+				}
+			}
+		}
+	}
 
 	// Params (simple level): colors, fonts and numbers published as --vm-<id>.
 	const colorParams = new Set<string>();
@@ -1040,7 +1064,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			if (layer.type !== "vector" && layer.type !== "spatial") errors.push(`${at}.spatial: solo se permite en una capa vectorial o espacial.`);
 			if (!isObj(sp)) errors.push(`${at}.spatial: usa una configuración espacial declarativa y acotada.`);
 			else {
-				unknownKeys(sp, ["primitive", "dimensions", "position", "rotation", "scale", "instances", "material", "lighting"], `${at}.spatial`, errors);
+				unknownKeys(sp, ["primitive", "dimensions", "position", "rotation", "scale", "instances", "material", "lighting", "materialOptions"], `${at}.spatial`, errors);
 				if (!["box", "sphere", "torus", "cylinder"].includes(sp.primitive)) errors.push(`${at}.spatial.primitive: usa box, sphere, torus o cylinder.`);
 				for (const key of ["dimensions", "position", "rotation", "scale"] as const) {
 					const vector = sp[key];
@@ -1058,6 +1082,15 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 					if (!isInt(sp.instances.seed, 0, 2 ** 31 - 1)) errors.push(`${at}.spatial.instances.seed: usa una semilla entera reproducible.`);
 				}
 				if (!["titanium", "ceramic", "cyan", "amber"].includes(sp.material)) errors.push(`${at}.spatial.material: elige un material autorizado de la lista.`);
+				if (sp.materialOptions !== undefined) {
+					if (!isObj(sp.materialOptions)) errors.push(`${at}.spatial.materialOptions: usa un objeto de apariencia.`);
+					else {
+						unknownKeys(sp.materialOptions, ["color", "metalness", "roughness", "emissive", "emissiveIntensity", "opacity"], `${at}.spatial.materialOptions`, errors);
+						for (const key of ["color", "emissive"] as const) if (sp.materialOptions[key] !== undefined && (typeof sp.materialOptions[key] !== "string" || !/^#[0-9a-fA-F]{6}$/.test(sp.materialOptions[key]))) errors.push(`${at}.spatial.materialOptions.${key}: usa #rrggbb.`);
+						for (const key of ["metalness", "roughness", "opacity"] as const) if (sp.materialOptions[key] !== undefined && !isNum(sp.materialOptions[key], 0, 1)) errors.push(`${at}.spatial.materialOptions.${key}: usa 0–1.`);
+						if (sp.materialOptions.emissiveIntensity !== undefined && !isNum(sp.materialOptions.emissiveIntensity, 0, 3)) errors.push(`${at}.spatial.materialOptions.emissiveIntensity: usa 0–3.`);
+					}
+				}
 				if (!["studio", "cool", "warm"].includes(sp.lighting)) errors.push(`${at}.spatial.lighting: elige una iluminación autorizada de la lista.`);
 			}
 		}
@@ -1711,6 +1744,12 @@ export function buildMotionSchema(): Record<string, unknown> {
 			params: { type: "object", maxProperties: L.params, propertyNames: { pattern: SAFE_ID.source }, additionalProperties: { type: "object", additionalProperties: false, required: ["type", "label", "value"], properties: { type: { enum: ["color", "font", "number"] }, label: { type: "string", minLength: 1, maxLength: 40 }, value: { anyOf: [{ type: "string" }, { type: "number" }] }, min: { type: "number" }, max: { type: "number" }, step: { type: "number" } } }, description: `Fuentes: ${Object.keys(MOTION_FONTS).join(", ")}.` },
 			labels: { type: "object", maxProperties: L.labels, propertyNames: { pattern: LABEL_ID.source }, additionalProperties: num(0, L.durationMs) },
 			backgroundPreset: { enum: [...MOTION_BACKGROUND_PRESETS] },
+			spatialScene: { type: "object", additionalProperties: false, properties: {
+				lighting: { enum: ["studio", "cool", "warm"] },
+				camera: { type: "object", additionalProperties: false, required: ["position", "target", "fov"], properties: {
+					position: { type: "array", minItems: 3, maxItems: 3, items: num(-30, 30) }, target: { type: "array", minItems: 3, maxItems: 3, items: num(-30, 30) }, fov: num(20, 90),
+				} },
+			} },
 			backgroundScene: { type: "object", required: ["layout", "count", "colors"], properties: { layout: { enum: ["orbital", "tunnel", "scatter"] }, colors: { type: "array", minItems: 1, maxItems: 6, items: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" } }, ...Object.fromEntries(Object.entries(BACKGROUND_RANGES).map(([k, [a, b]]) => [k, k === "count" ? { type: "integer", minimum: a, maximum: b } : num(a, b)])) }, additionalProperties: false },
 			backgroundTimeline: { type: "array", maxItems: 16, items: { type: "object", additionalProperties: false, required: ["property", "at", "duration"], oneOf: [{ required: ["from", "to"], not: { required: ["values"] } }, { required: ["values"], not: { anyOf: [{ required: ["from"] }, { required: ["to"] }] } }], properties: { property: { enum: Object.keys(BACKGROUND_RANGES).filter((k) => k !== "count") }, at: trackAt, duration: num(0, L.durationMs), from: { type: "number" }, to: { type: "number" }, values: { type: "array", minItems: 2, maxItems: L.keyframes, items: { type: "number" } }, ease, phase: { enum: ["enter", "ambient"] }, alternate: { type: "boolean" } } } },
 			layers: { type: "array", maxItems: L.layers, items: { type: "object", required: ["id", "type"], additionalProperties: false, properties: {
@@ -1730,6 +1769,7 @@ export function buildMotionSchema(): Record<string, unknown> {
 						count: { type: "integer", minimum: 1, maximum: L.spatialInstancesPerLayer }, radius: num(0, 20), distribution: { enum: ["ring", "helix", "line"] }, staggerMs: { type: "integer", minimum: 0, maximum: 200 }, seed: { type: "integer", minimum: 0, maximum: 2 ** 31 - 1 },
 					} },
 					material: { enum: ["titanium", "ceramic", "cyan", "amber"] }, lighting: { enum: ["studio", "cool", "warm"] },
+					materialOptions: { type: "object", additionalProperties: false, properties: { color: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, emissive: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, metalness: num(0, 1), roughness: num(0, 1), opacity: num(0, 1), emissiveIntensity: num(0, 3) } },
 				} },
 				gradients: { type: "array", maxItems: L.gradientsPerLayer, items: { type: "object", additionalProperties: false, required: ["id", "kind", "stops"], properties: { id, kind: { enum: ["linear", "radial"] }, angle: num(0, 360), cx: num(0, 1), cy: num(0, 1), r: num(0, 1), stops: { type: "array", minItems: 2, maxItems: L.gradientStops, items: { type: "array", minItems: 2, maxItems: 2, prefixItems: [{ type: "string", maxLength: 64 }, num(0, 1)] } } } } },
 				patterns: { type: "array", maxItems: L.patternsPerLayer, items: { type: "object", additionalProperties: false, required: ["id", "kind", "size", "color"], properties: { id, kind: { enum: ["dots", "lines", "grid"] }, size: num(2, 100), thickness: num(0.5, 20), color: { type: "string", maxLength: 64 }, angle: num(0, 180) } } },

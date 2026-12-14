@@ -1,0 +1,209 @@
+{
+  "ok": true,
+  "mapId": "cmxnfhkt300070kvk0ihjk9ke",
+  "version": 2,
+  "before": [
+    {
+      "id": "left",
+      "position": [
+        -0.35,
+        -0.61,
+        0
+      ],
+      "rotation": [
+        0,
+        56,
+        0
+      ],
+      "scale": [
+        1.33,
+        1.33,
+        1.33
+      ]
+    },
+    {
+      "id": "right",
+      "position": [
+        2,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        20,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ]
+    }
+  ],
+  "after": [
+    {
+      "id": "left",
+      "position": [
+        -0.35,
+        -0.61,
+        0
+      ],
+      "rotation": [
+        0,
+        56,
+        0
+      ],
+      "scale": [
+        1.33,
+        1.33,
+        1.33
+      ]
+    },
+    {
+      "id": "right",
+      "position": [
+        2,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        20,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ]
+    }
+  ],
+  "cinematicBefore": {
+    "spatialScene": {
+      "camera": {
+        "position": [
+          1.5,
+          3.5,
+          14
+        ],
+        "target": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 55
+      },
+      "lighting": "warm"
+    },
+    "materialOptions": {
+      "opacity": 0.72,
+      "metalness": 0.8
+    }
+  },
+  "cinematicAfter": {
+    "spatialScene": {
+      "camera": {
+        "fov": 55,
+        "target": [
+          0,
+          0.5,
+          0
+        ],
+        "position": [
+          1.5,
+          3.5,
+          14
+        ]
+      },
+      "lighting": "warm"
+    },
+    "materialOptions": {
+      "opacity": 0.72,
+      "metalness": 0.8
+    }
+  },
+  "tracksBefore": [
+    {
+      "target": "left",
+      "duration": 1600,
+      "properties": {
+        "spatialRotationY": [
+          0,
+          180
+        ],
+        "spatialX": [
+          -0.35,
+          0.44,
+          0.44
+        ],
+        "spatialY": [
+          -0.61,
+          -1.08,
+          -1.08
+        ]
+      },
+      "times": {
+        "spatialRotationY": [
+          0,
+          1600
+        ],
+        "spatialX": [
+          0,
+          800,
+          1600
+        ],
+        "spatialY": [
+          0,
+          800,
+          1600
+        ]
+      }
+    }
+  ],
+  "tracksAfter": [
+    {
+      "target": "left",
+      "duration": 1600,
+      "properties": {
+        "spatialX": [
+          -0.35,
+          0.44,
+          0.44
+        ],
+        "spatialY": [
+          -0.61,
+          -1.08,
+          -1.08
+        ],
+        "spatialRotationY": [
+          0,
+          180
+        ]
+      },
+      "times": {
+        "spatialX": [
+          0,
+          800,
+          1600
+        ],
+        "spatialY": [
+          0,
+          800,
+          1600
+        ],
+        "spatialRotationY": [
+          0,
+          1600
+        ]
+      }
+    }
+  ],
+  "inspectorX": "-0.35",
+  "spatialCanvases": 1,
+  "runtime": {
+    "alive": true,
+    "hud": "visible",
+    "cameraPaused": false
+  },
+  "errors": []
+}

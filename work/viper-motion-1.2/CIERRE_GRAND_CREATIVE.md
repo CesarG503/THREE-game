@@ -6,7 +6,7 @@ Rama de trabajo: `Walter`. Sin publicación remota. Este tablero distingue códi
 |---|---|---|
 | A · sistema temporal | En curso | Copia/pegado de valor y curva entre propiedades, Value Graph seleccionable y cambio proporcional de duración implementados. En mapa autenticado `cmxmrywgg001resvku5a8mnig`, tiempos `[0,534,1800]`, valores `[0,0.8,0.7]`, curvas, 2 pistas, fases, referencias y duraciones permanecieron idénticos tras guardar y recargar. Muerte, CTA y respawn correctos. Falta ampliar Auto-Key en el lienzo, revisión de operaciones temporales entre propiedades y prueba de carga creativa prolongada. |
 | B · manipulación espacial | Núcleo funcional verificado | Dos mallas seleccionables mediante clic real; desplazamiento X/Y, rotación Y y escala uniforme desde controles visibles en el lienzo; encuadre proyectado, Inspector, historial y Auto-Key en 800/1000/1200 ms. Cantidad y distribución de instancias actualizan solo la malla afectada; el renderer se conserva y los recursos se liberan. Mapa autenticado `cmxnehakq000cw4vkxqo16kxp`: datos espaciales idénticos tras guardar/recargar, muerte con WebGL y respawn. Pendientes: pivotes y movimientos colectivos, integrados con C. |
-| C · cámara, luz y materiales | Pendiente | Diseñar con las capacidades existentes, integrar controles y comprobar runtime. |
+| C · cámara, luz y materiales | En curso | Cámara persistente de la composición (posición, objetivo y FOV), iluminación global independiente del orden de capas y parámetros acotados de material (color, metal, rugosidad, emisión y opacidad) editables en Studio. Mapa autenticado `cmxnfhkt300070kvk0ihjk9ke`: guardado PostgreSQL, recarga idéntica, muerte WebGL, respawn con HUD y cámara de juego restaurados. Pendientes: animación de cámara con timeline/Auto-Key y relaciones de pivote/grupo. |
 | D · composiciones | Pendiente | Dos composiciones originales, JSON, reproducción y evidencias. |
 | E · experiencia y WebMCP | Pendiente | Recorrido de principiante y experto; verificar operaciones de agente. |
 | F · runtime y cierre | Pendiente | Muertes consecutivas, respawn, entorno, rendimiento, seguridad, capturas y videos. |
@@ -27,3 +27,10 @@ Referencias previas: `ESTADO_GRAN_EVOLUCION_2026-12-13.md`, `qa-studio-persisten
 - `qa-spatial-direct-selection.png`: captura del control espacial tras la prueba de interfaz.
 - `tests/e2e/spatialCanvasSelection.spec.ts`: selección de ambas mallas, posición, rotación, escala, Inspector, undo/redo, Auto-Key, encuadre, actualización localizada y liberación de recursos. Edge 1/1.
 - El primer intento de guardado devolvió 400 por pérdida de metadatos espaciales en `syncMotionLayersFromElements`. Tras la corrección, el mismo recorrido pasó. Los mapas QA fallidos se conservaron.
+
+## Evidencia de dirección cinematográfica
+
+- `qa-cinematic-auth-results.json`, `qa-cinematic-auth-studio.png`, `qa-cinematic-auth-death.png`: iluminación global warm, cámara `[1.5, 3.5, 14]` hacia `[0, 0.5, 0]`, FOV 55, metal 0.8 y opacidad 0.72 conservados tras guardar y recargar; muerte real y respawn sin errores de página. No hubo assets para MinIO.
+- La primera repetición devolvió 400 porque el API aún ejecutaba el contrato anterior. Se reinició el servidor con el build actualizado y la prueba completa pasó; el mapa de esa ejecución fallida se conservó.
+- `tests/e2e/spatialCanvasSelection.spec.ts`: edición de escena/material, validación compartida y conservación del mismo renderer. Edge 1/1. `scripts/e2e/spatialComposition.spec.ts`: escena híbrida, editor incremental y ciclo de muerte/salida, 3/3.
+- `VIPER_MOTION_SPEC.md` y `docs/viper-motion/motion.schema.json` describen el formato de cámara, iluminación y material. La cámara aún no tiene pistas ni Auto-Key.

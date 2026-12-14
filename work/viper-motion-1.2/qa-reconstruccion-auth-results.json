@@ -1,0 +1,43 @@
+{
+  "ok": true,
+  "mapId": "cmxnu45pg0002nsvko54toa3w",
+  "savedVersion": 2,
+  "persisted": {
+    "version": 2,
+    "layerId": "eclipse-fragments",
+    "count": 36,
+    "rig": {
+      "keyColor": "#ffd4a3",
+      "fillColor": "#ff754c",
+      "keyPosition": [
+        4,
+        7,
+        5
+      ],
+      "ambientColor": "#c9a184",
+      "fillPosition": [
+        -4,
+        1,
+        -2
+      ],
+      "keyIntensity": 3.2,
+      "fillIntensity": 12,
+      "ambientIntensity": 1.15
+    },
+    "rebuild": "chars",
+    "timeline": 16
+  },
+  "during": {
+    "title": "RECOMPONER.RECOMPONER.",
+    "canvas": true,
+    "alive": false,
+    "sky": "skybox:/assets/skybox/Cubemap/Cubemap_Sky_04-512x512.png"
+  },
+  "after": {
+    "alive": true,
+    "hud": "visible",
+    "cameraPaused": false
+  },
+  "errors": [],
+  "auth": "temporary local QA account (credentials not recorded)"
+}

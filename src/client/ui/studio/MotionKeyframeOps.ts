@@ -1,7 +1,57 @@
-import { MOTION_LIMITS, type MotionTrack, type MotionValue } from "../../../../server/shared/viperMotionContract";
+import { MOTION_LIMITS, type MotionEase, type MotionTrack, type MotionValue } from "../../../../server/shared/viperMotionContract";
 
 export type KeyframeEditResult = { index: number; error?: never } | { index?: never; error: string };
 const unsupported = new Set(["blur", "brightness", "draw", "scramble", "morph", "motionPath"]);
+
+export interface CopiedMotionKeyframe {
+	value: MotionValue;
+	/** The curve leading into this keyframe, when explicitly authored. */
+	incomingEase?: MotionEase | null;
+}
+
+export function copyMotionKeyframe(track: MotionTrack, property: string, index: number): CopiedMotionKeyframe | null {
+	const values = track.properties[property];
+	const times = motionKeyframeTimes(track, property);
+	if (!Array.isArray(values) || !times || !Number.isInteger(index) || index < 0 || index >= times.length) return null;
+	const incomingEase = index > 0 ? track.segmentEases?.[property]?.[index - 1] : undefined;
+	return { value: structuredClone(values[index]!), ...(incomingEase !== undefined ? { incomingEase: structuredClone(incomingEase) } : {}) };
+}
+
+/** Paste is insert-only: an occupied time must never silently replace a creator's value or curve. */
+export function pasteMotionKeyframe(track: MotionTrack, property: string, offset: number, copied: CopiedMotionKeyframe): KeyframeEditResult {
+	const times = motionKeyframeTimes(track, property);
+	if (!times) return { error: `${property}: esta propiedad no admite fotogramas con tiempo exacto.` };
+	if (times.includes(offset)) return { error: `Ya existe un fotograma a ${offset} ms en ${property}.` };
+	const inserted = insertMotionKeyframe(track, property, offset, copied.value);
+	if (inserted.error) return inserted;
+	if (copied.incomingEase !== undefined) {
+		const eases = (track.segmentEases ||= {})[property] ||= Array.from({ length: times.length }, () => null);
+		eases[inserted.index - 1] = structuredClone(copied.incomingEase);
+	}
+	return inserted;
+}
+
+/** Resizes exact keyframe offsets with their track; values and per-segment curves keep their indices. */
+export function resizeMotionTrack(track: MotionTrack, duration: number): { error?: string } {
+	if (!Number.isInteger(duration) || duration < 0 || duration > MOTION_LIMITS.durationMs) return { error: `La duración debe estar entre 0 y ${MOTION_LIMITS.durationMs} ms.` };
+	const priorDuration = track.duration;
+	const retimed: Record<string, number[]> = {};
+	for (const property of Object.keys(track.keyframeTimes || {})) {
+		const times = motionKeyframeTimes(track, property);
+		if (!times) return { error: `${property}: los tiempos de fotogramas no son válidos.` };
+		if (duration < times.length - 1) return { error: `${property}: la duración necesita al menos ${times.length - 1} ms para conservar todos los fotogramas.` };
+		const next = [0];
+		for (let index = 1; index < times.length - 1; index++) {
+			const scaled = Math.round(times[index]! / priorDuration * duration);
+			next.push(Math.max(next[index - 1]! + 1, Math.min(scaled, duration - (times.length - 1 - index))));
+		}
+		next.push(duration);
+		retimed[property] = next;
+	}
+	track.duration = duration;
+	if (track.keyframeTimes) Object.assign(track.keyframeTimes, retimed);
+	return {};
+}
 
 /** Materialize the legacy even spacing only when an edit actually needs explicit times. */
 export function motionKeyframeTimes(track: MotionTrack, property: string): number[] | null {

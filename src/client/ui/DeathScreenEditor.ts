@@ -86,7 +86,8 @@ import {
 	mergeLayerFragment,
 } from "./studio/MotionFragment";
 import { StudioGraphEditor, type BezierCurveTuple } from "./studio/StudioGraphEditor";
-import { motionKeyframeTimes, insertMotionKeyframe, moveMotionKeyframe, deleteMotionKeyframe, shiftMotionKeyframes } from "./studio/MotionKeyframeOps";
+import { renderMotionValueGraph } from "./studio/MotionValueGraph";
+import { motionKeyframeTimes, insertMotionKeyframe, moveMotionKeyframe, deleteMotionKeyframe, shiftMotionKeyframes, copyMotionKeyframe, pasteMotionKeyframe, resizeMotionTrack, type CopiedMotionKeyframe } from "./studio/MotionKeyframeOps";
 import { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } from "./deathScreen/DeathScreenTemplates";
 import { createDefaultCubeEnvironment } from "./deathScreen/DeathCubeEnvironment";
 import { applyDeathAmbient, applyDeathOverlay, DEATH_AMBIENT_LABELS, DEATH_OVERLAY_LABELS } from "./deathScreen/DeathAmbientFx";
@@ -273,6 +274,7 @@ export class DeathScreenEditor {
 	public selectedMotionTrackIndex: number | null = null;
 	private selectedV2Keyframe: { trackIndex: number; property: string; index: number } | null = null;
 	private selectedV2KeyframeIndices = new Set<number>();
+	private copiedV2Keyframe: CopiedMotionKeyframe | null = null;
 	private selectedVectorShapeId: string | null = null;
 	private hiddenPreviewHostEl: HTMLElement | null = null;
 	private hiddenPreviewRenderer: MotionRenderer | null = null;
@@ -9656,7 +9658,7 @@ export class DeathScreenEditor {
 		const segment = v2Track && selected?.trackIndex === this.selectedMotionTrackIndex && selected.index > 0 && motionKeyframeTimes(v2Track, selected.property)
 			? { property: selected.property, index: selected.index - 1 } : null;
 		const currentEase = segment ? v2Track?.segmentEases?.[segment.property]?.[segment.index] ?? v2Track?.ease : v2Track?.ease;
-		if (currentEase && typeof currentEase === "object" && currentEase.name === "cubicBezier") {
+		if (currentEase && typeof currentEase === "object" && currentEase.name === "cubicBezier" && "points" in currentEase) {
 			const points = currentEase.points;
 			this.activeCurve = [points[0], points[1], points[2], points[3]];
 		} else if (segment) this.activeCurve = [0, 0, 1, 1];
@@ -9682,6 +9684,13 @@ export class DeathScreenEditor {
 			this.activeCurve = [...selElem.keyframes[this.selectedKeyframeInfo.keyframeIdx].bezierCurve!];
 		}
 
+		if (v2Track) {
+			const valueProperty = selected?.trackIndex === this.selectedMotionTrackIndex && motionKeyframeTimes(v2Track, selected.property)
+				? selected.property : Object.keys(v2Track.properties).find(property => motionKeyframeTimes(v2Track, property));
+			if (valueProperty) graphWrap.appendChild(renderMotionValueGraph(v2Track, valueProperty,
+				selected?.trackIndex === this.selectedMotionTrackIndex && selected.property === valueProperty ? selected.index : null,
+				index => this.selectV2Keyframe(this.selectedMotionTrackIndex!, valueProperty, index)));
+		}
 		if (this.graphEditor) {
 			this.graphEditor.setBoundedEasing(Boolean(segment && !/^(?:translate[XYZ]|rotate[XYZ]?|skew[XY]|spatial[XYZ]|spatialRotation[XYZ]|radialRotation|radialInstanceRotation)$/.test(segment.property)));
 			this.graphEditor.setCurve(this.activeCurve, false);
@@ -13278,9 +13287,9 @@ export class DeathScreenEditor {
 		durInput.style.cssText = inputStyle;
 		durInput.onchange = () => {
 			const val = Number(durInput.value);
-			this.applyMotionEdit((c) => {
-				c.timeline[trackIndex]!.duration = val;
-			}, durErr);
+			const preview = resizeMotionTrack(structuredClone(track), val);
+			if (preview.error) { durErr.textContent = preview.error; durErr.style.display = "block"; return; }
+			this.applyMotionEdit((c) => { resizeMotionTrack(c.timeline[trackIndex]!, val); }, durErr, { rerenderInspector: true });
 		};
 		section.appendChild(makeField("Duración (ms)", durInput, durErr));
 
@@ -14103,7 +14112,41 @@ export class DeathScreenEditor {
 							this.updateTimelineDock();
 						}
 					};
-					valActions.append(navButton("Anterior", -1), navButton("Siguiente", 1), duplicate);
+					const copy = document.createElement("button");
+					copy.type = "button";
+					copy.textContent = "Copiar";
+					copy.setAttribute("aria-label", `${propKey} copiar fotograma`);
+					copy.title = "Copia el valor y la curva de entrada del fotograma seleccionado";
+					copy.style.cssText = duplicate.style.cssText;
+					copy.onclick = () => {
+						const selected = this.selectedV2Keyframe;
+						if (selected?.trackIndex !== trackIndex || selected.property !== propKey) { propErr.textContent = "Selecciona un fotograma de esta propiedad."; propErr.style.display = "block"; return; }
+						this.copiedV2Keyframe = copyMotionKeyframe(track, propKey, selected.index);
+						if (this.copiedV2Keyframe) {
+							this.showStatusMessage(`Fotograma ${propKey} copiado. Sitúa el cursor y pega en una propiedad compatible.`);
+							this.updatePropertiesPanel();
+						}
+					};
+					const paste = document.createElement("button");
+					paste.type = "button";
+					paste.textContent = "Pegar en cursor";
+					paste.setAttribute("aria-label", `${propKey} pegar fotograma en cursor`);
+					paste.title = "Inserta el valor y su curva en el tiempo actual; no reemplaza fotogramas existentes";
+					paste.disabled = !this.copiedV2Keyframe;
+					paste.style.cssText = `${duplicate.style.cssText}${paste.disabled ? "opacity:.5;cursor:default;" : ""}`;
+					paste.onclick = () => {
+						const copied = this.copiedV2Keyframe;
+						if (!copied) return;
+						const offset = this.motionTrackCursorOffset(track, motion);
+						const preview = pasteMotionKeyframe(structuredClone(track), propKey, offset, copied);
+						if (preview.error) { propErr.textContent = preview.error; propErr.style.display = "block"; return; }
+						if (this.applyMotionEdit((c) => { pasteMotionKeyframe(c.timeline[trackIndex]!, propKey, offset, copied); }, propErr, { rerenderInspector: true })) {
+							this.selectedV2Keyframe = { trackIndex, property: propKey, index: preview.index };
+							this.selectedV2KeyframeIndices = new Set([preview.index]);
+							this.updateTimelineDock();
+						}
+					};
+					valActions.append(navButton("Anterior", -1), navButton("Siguiente", 1), duplicate, copy, paste);
 				}
 				propCard.append(valActions, propErr);
 				propsSection.appendChild(propCard);

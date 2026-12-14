@@ -604,15 +604,26 @@ export class DeathScreen {
 
 	private ensureActionReachable() {
 		const primary = this.currentButtons.find((b) => b.isPrimary) || this.currentButtons[0];
-		if (!primary || this.actionFallback || !this.element.isConnected) return;
+		if (!primary || !this.element.isConnected) return;
+		// Re-evaluate from the composition each time: an existing fallback can itself cover a
+		// now-visible action button after the entrance animation has settled.
+		this.actionFallback?.remove();
+		this.actionFallback = null;
 		const btn = primary.button;
 		const rect = btn.getBoundingClientRect();
 		const inView = rect.width >= 24 && rect.height >= 16 && rect.right > 0 && rect.bottom > 0 && rect.left < window.innerWidth && rect.top < window.innerHeight;
+		const overlapsViewport = rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 && rect.left < window.innerWidth && rect.top < window.innerHeight;
 		let opacity = 1;
 		for (let node: HTMLElement | null = btn; node && node !== document.body; node = node.parentElement) {
 			const style = getComputedStyle(node);
 			if (style.display === "none" || style.visibility === "hidden") { opacity = 0; break; }
 			opacity *= Number(style.opacity) || 0;
+		}
+		if (overlapsViewport) {
+			// The action is engine-owned in the sense that it must remain usable. If an authored
+			// decorative layer covers it, raise the real button before introducing a duplicate.
+			btn.style.zIndex = "2147482000";
+			btn.style.pointerEvents = "auto";
 		}
 		const hit = inView ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) : null;
 		const onTop = !!hit && (hit === btn || btn.contains(hit));
@@ -621,7 +632,20 @@ export class DeathScreen {
 		fallback.type = "button";
 		fallback.className = "viper-btn viper-btn--primary viper-death-action-fallback";
 		fallback.textContent = primary.action === "respawn" ? "Reaparecer (Enter)" : `${btn.textContent?.trim() || "Continuar"} (Enter)`;
-		fallback.style.cssText = "position:fixed;left:50%;bottom:6%;transform:translateX(-50%);z-index:2147483000;pointer-events:auto;opacity:1;min-width:220px;";
+		const fallbackWidth = Math.max(160, Math.min(240, window.innerWidth - 16));
+		let fallbackLeft = Math.round((window.innerWidth - fallbackWidth) / 2);
+		let fallbackTop = Math.round(window.innerHeight * 0.94 - 44);
+		if (overlapsViewport) {
+			fallbackLeft = Math.round(Math.max(8, Math.min(window.innerWidth - fallbackWidth - 8, rect.left + (rect.width - fallbackWidth) / 2)));
+			// Leave a clear visual gutter: authored buttons can extend beyond their CSS box while
+			// transforms settle, so the fallback needs more than its nominal 44px height.
+			const below = Math.round(rect.bottom + 20);
+			const above = Math.round(rect.top - 64);
+			if (below + 44 <= window.innerHeight - 8) fallbackTop = below;
+			else if (above >= 8) fallbackTop = above;
+			else fallbackTop = Math.round(Math.max(8, Math.min(window.innerHeight - 52, below)));
+		}
+		fallback.style.cssText = `position:fixed;left:${fallbackLeft}px;top:${fallbackTop}px;bottom:auto;transform:none;z-index:2147483000;pointer-events:auto;opacity:1;width:${fallbackWidth}px;min-width:${Math.min(220, fallbackWidth)}px;`;
 		fallback.onclick = (e) => { e.stopPropagation(); this.triggerAction(primary.action); };
 		this.element.appendChild(fallback);
 		this.actionFallback = fallback;

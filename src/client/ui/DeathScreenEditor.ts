@@ -2258,7 +2258,6 @@ export class DeathScreenEditor {
 					this.stopTimelineSequence();
 				}
 				this.exitCanvasAnimationView();
-				this.onSync();
 				this.onReturnToQuickEditor?.();
 			};
 			leftSec.appendChild(backBtn);

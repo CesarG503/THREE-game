@@ -34,6 +34,7 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 	const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
 	const cameraTarget = new THREE.Vector3();
 	let projectionFov = camera.fov;
+	const lastCameraDirection = new THREE.Vector3(0, 0, 1);
 	camera.position.set(0, 3.5, 14);
 	camera.lookAt(0, 0, 0);
 	const ambient = new THREE.AmbientLight(0x9eb5c9, 1.15);
@@ -62,6 +63,9 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 	let currentHost = host;
 	const draw = () => {
 		if (disposed) return;
+		const viewDirection = camera.position.clone().sub(cameraTarget);
+		if (viewDirection.length() >= 0.1) lastCameraDirection.copy(viewDirection).normalize();
+		else camera.position.copy(cameraTarget).addScaledVector(lastCameraDirection, 0.1);
 		camera.lookAt(cameraTarget);
 		if (camera.fov !== projectionFov) { camera.updateProjectionMatrix(); projectionFov = camera.fov; }
 		for (const entry of entries) commitChanges(entry.mesh);

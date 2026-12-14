@@ -85,7 +85,13 @@ El `viewBox` conserva la proporción. Para una barra alta, usa un `viewBox` estr
 }
 ```
 
-Cada componente de `position` y `target` acepta −30 a 30; la distancia entre ambos debe ser al menos 0.1. `fov` acepta 20–90 grados. `lighting` acepta `studio`, `cool` o `warm`. La cámara y la iluminación global son persistentes y editables en Studio; en esta versión son estáticas, sin pistas de cámara todavía.
+Cada componente de `position` y `target` acepta −30 a 30; la distancia entre ambos debe ser al menos 0.1. `fov` acepta 20–90 grados. `lighting` acepta `studio`, `cool` o `warm`. La cámara y la iluminación global son persistentes y editables en Studio. Solo la cámara admite pistas: usa el objetivo reservado `"target": "scene_camera"` en el `timeline` general y propiedades `cameraPositionX/Y/Z`, `cameraTargetX/Y/Z` o `cameraFov`. Los valores de la pista son números en los mismos rangos de la cámara estática. Admite fases, tiempos exactos, curvas y Auto-Key como cualquier otra pista numérica. Se requiere `spatialScene.camera`; no crees una capa con id `scene_camera`. La iluminación global aún es estática.
+
+```json
+{ "target": "scene_camera", "phase": "enter", "at": 0, "duration": 1500,
+  "properties": { "cameraPositionX": [1.5, 3] },
+  "keyframeTimes": { "cameraPositionX": [0, 1500] }, "ease": "outCubic" }
+```
 
 El objeto `spatial` acepta además `materialOptions`, con todos sus campos opcionales: `color` y `emissive` como `#rrggbb`; `metalness`, `roughness` y `opacity` de 0 a 1; `emissiveIntensity` de 0 a 3. Los campos omitidos toman los valores del material prediseñado elegido. Ejemplo: `"materialOptions": { "color": "#f4d5a1", "metalness": 0.8, "roughness": 0.2, "emissive": "#54240d", "emissiveIntensity": 0.6, "opacity": 0.85 }`. No se admiten shaders ni URLs en estos campos.
 

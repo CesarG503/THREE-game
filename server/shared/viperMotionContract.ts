@@ -77,7 +77,8 @@ export type MotionEase =
 
 // ─── Properties ──────────────────────────────────────────────────────────────────────────────────
 
-export type MotionTargetKind = "layer" | "segment" | "shape";
+export const MOTION_CAMERA_TARGET = "scene_camera";
+export type MotionTargetKind = "layer" | "segment" | "shape" | "camera";
 type PropKind = "number" | "length" | "color" | "draw" | "morph" | "motionPath" | "clip" | "scramble";
 interface PropSpec { kind: PropKind; min?: number; max?: number; on: readonly MotionTargetKind[]; label: string; }
 const ALL: readonly MotionTargetKind[] = ["layer", "segment", "shape"];
@@ -129,6 +130,13 @@ export const MOTION_PROPERTIES: Record<string, PropSpec> = {
 	spatialInstanceRotation: { kind: "number", min: -720, max: 720, on: ["layer"], label: "rotación de instancias (±720°)" },
 	spatialInstanceScale: { kind: "number", min: 0, max: 5, on: ["layer"], label: "escala de instancias (0–5)" },
 	spatialInstanceOffset: { kind: "number", min: -20, max: 20, on: ["layer"], label: "desfase de instancias (±20)" },
+	cameraPositionX: { kind: "number", min: -30, max: 30, on: ["camera"], label: "posición de cámara X (±30)" },
+	cameraPositionY: { kind: "number", min: -30, max: 30, on: ["camera"], label: "posición de cámara Y (±30)" },
+	cameraPositionZ: { kind: "number", min: -30, max: 30, on: ["camera"], label: "posición de cámara Z (±30)" },
+	cameraTargetX: { kind: "number", min: -30, max: 30, on: ["camera"], label: "objetivo de cámara X (±30)" },
+	cameraTargetY: { kind: "number", min: -30, max: 30, on: ["camera"], label: "objetivo de cámara Y (±30)" },
+	cameraTargetZ: { kind: "number", min: -30, max: 30, on: ["camera"], label: "objetivo de cámara Z (±30)" },
+	cameraFov: { kind: "number", min: 20, max: 90, on: ["camera"], label: "campo de visión de cámara (20–90°)" },
 	draw: { kind: "draw", on: ["shape"], label: "\"inicio fin\" entre 0 y 1, p. ej. \"0 1\"" },
 	morph: { kind: "morph", on: ["shape"], label: "{ \"to\": \"idDeFigura\" }" },
 	motionPath: { kind: "motionPath", on: ["shape"], label: "{ \"shape\": \"idDeTrazado\" }" },
@@ -1026,6 +1034,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 		if (!isObj(layer)) { errors.push(`${at}: cada capa es un objeto { id, type, … }.`); return; }
 		if (v2) unknownKeys(layer, V2_LAYER_KEYS, at, errors);
 		if (!okId) errors.push(`layers[${index}].id: usa minúsculas, números, - o _, empezando por una letra.`);
+		else if (layer.id === MOTION_CAMERA_TARGET && raw.spatialScene?.camera) errors.push(`${at}.id: ${MOTION_CAMERA_TARGET} queda reservado para la cámara creativa de esta composición.`);
 		else if (infos.has(layer.id)) errors.push(`layers[${index}].id: "${layer.id}" está repetido; cada capa necesita un id distinto.`);
 		if (!(MOTION_LAYER_TYPES as readonly unknown[]).includes(layer.type) || (!v2 && (layer.type === "vector" || layer.type === "spatial"))) errors.push(`${at}.type: "${String(layer.type).slice(0, 40)}" no existe. Tipos: ${MOTION_LAYER_TYPES.filter((t) => v2 || (t !== "vector" && t !== "spatial")).join(", ")}.`);
 		if (nonDeath && (DEATH_ONLY_LAYER_TYPES.has(layer.type) || layer.action !== undefined)) errors.push(`${at}: La capa ${layer.id} solo funciona en pantallas de muerte. Quítala o añade "death" a compatibleTypes.`);
@@ -1254,9 +1263,13 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 		if (selectors.length !== 1) { errors.push(`${at}: indica un solo objetivo: target (capa), targets (lista de capas) o group.`); return; }
 		if (!v2 && selectors[0] !== "target") { errors.push(`${at}.${selectors[0]}: requiere schemaVersion 2.`); return; }
 		let layerIds: string[] = [];
+		let cameraTrack = false;
 		if (track.target !== undefined) {
-			if (!infos.has(track.target)) { errors.push(`${at}.target: "${String(track.target).slice(0, 64)}" no es el id de ninguna capa.`); return; }
-			layerIds = [track.target];
+			if (track.target === MOTION_CAMERA_TARGET && v2 && raw.spatialScene?.camera && !infos.has(track.target)) cameraTrack = true;
+			else {
+				if (!infos.has(track.target)) { errors.push(`${at}.target: "${String(track.target).slice(0, 64)}" no es el id de ninguna capa.`); return; }
+				layerIds = [track.target];
+			}
 		} else if (track.targets !== undefined) {
 			if (!Array.isArray(track.targets) || !track.targets.length || track.targets.length > MOTION_LIMITS.layers || track.targets.some((id: unknown) => !infos.has(id as string))) { errors.push(`${at}.targets: lista de ids de capas existentes (hasta ${MOTION_LIMITS.layers}).`); return; }
 			layerIds = [...new Set<string>(track.targets)];
@@ -1264,10 +1277,11 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			if (!groups.has(track.group)) { errors.push(`${at}.group: "${String(track.group).slice(0, 64)}" no es un grupo. Grupos: ${[...groups.keys()].join(", ") || "ninguno"}.`); return; }
 			layerIds = groups.get(track.group)!;
 		}
-		let kind: MotionTargetKind = "layer";
-		let count = layerIds.length;
+		let kind: MotionTargetKind = cameraTrack ? "camera" : "layer";
+		let count = cameraTrack ? 1 : layerIds.length;
 		const shapeKinds = new Set<string>();
 		if (track.segments !== undefined) {
+			if (cameraTrack) { errors.push(`${at}.segments: la cámara no contiene segmentos.`); return; }
 			if (!v2) { errors.push(`${at}.segments: requiere schemaVersion 2.`); return; }
 			if (!["chars", "words", "lines"].includes(track.segments)) { errors.push(`${at}.segments: usa chars, words o lines.`); return; }
 			const available: Record<string, string[]> = { chars: ["chars", "words"], words: ["words"], lines: ["lines", "words"] };
@@ -1277,6 +1291,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			count = layerIds.reduce((n, id) => n + segmentCount(infos.get(id)!, track.segments), 0);
 		}
 		if (track.shapes !== undefined) {
+			if (cameraTrack) { errors.push(`${at}.shapes: la cámara no contiene figuras.`); return; }
 			if (!v2) { errors.push(`${at}.shapes: requiere schemaVersion 2.`); return; }
 			if (track.segments !== undefined) { errors.push(`${at}: usa segments o shapes, no los dos.`); return; }
 			const vectors = layerIds.map((id) => infos.get(id)!).filter((i) => i.layer.type === "vector");
@@ -1380,7 +1395,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			const pat = `${at}.properties.${key}`;
 			const spec = own(MOTION_PROPERTIES, key) ? MOTION_PROPERTIES[key]! : undefined;
 			if (!spec || (!v2 && !V1_PROPERTIES.has(key))) { errors.push(`${pat}: no se puede animar. Propiedades: ${(v2 ? Object.keys(MOTION_PROPERTIES) : [...V1_PROPERTIES]).join(", ")}.`); continue; }
-			if (!spec.on.includes(kind)) { errors.push(`${pat}: no se puede animar en ${kind === "shape" ? "figuras" : kind === "segment" ? "segmentos de texto" : "capas"}.`); continue; }
+			if (!spec.on.includes(kind)) { errors.push(`${pat}: no se puede animar en ${kind === "camera" ? "la cámara" : kind === "shape" ? "figuras" : kind === "segment" ? "segmentos de texto" : "capas"}.`); continue; }
 			if (key.startsWith("radial")) {
 				const nonRadial = layerIds.find((id) => infos.get(id)!.layer.geometry?.kind !== "radial");
 				if (nonRadial) errors.push(`${pat}: requiere una capa vectorial con Geometry Lab radial (capa ${nonRadial}).`);

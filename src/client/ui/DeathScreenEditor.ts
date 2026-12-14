@@ -61,6 +61,7 @@ import {
 	splitMotionTimeline,
 	getMotionPhaseDuration,
 	BACKGROUND_RANGES,
+	MOTION_CAMERA_TARGET,
 	type MotionComposition,
 	type MotionRuntimeContext,
 	type MotionBackgroundProperty,
@@ -6312,6 +6313,36 @@ export class DeathScreenEditor {
 		return true;
 	}
 
+	private applyV2AutoKeyCamera(property: string, base: number, value: number, timeMs: number): boolean {
+		const motion = this.getV2Motion();
+		if (!motion?.spatialScene?.camera || !MOTION_PROPERTIES[property]?.on.includes("camera")) return false;
+		const time = Math.round(timeMs);
+		let selected: { trackIndex: number; property: string; index: number } | null = null;
+		const mutate = (composition: MotionComposition): string | null => {
+			let index = composition.timeline.findIndex(track => track.target === MOTION_CAMERA_TARGET && (track.phase ?? "enter") === "enter" && resolveTrackStart(track, composition.labels) < time && Array.isArray(track.properties[property]));
+			if (index < 0) index = composition.timeline.findIndex(track => track.target === MOTION_CAMERA_TARGET && (track.phase ?? "enter") === "enter" && resolveTrackStart(track, composition.labels) < time);
+			if (index < 0) {
+				composition.timeline.push({ target: MOTION_CAMERA_TARGET, phase: "enter", at: 0, duration: time, properties: { [property]: [base, value] }, keyframeTimes: { [property]: [0, time] }, ease: "outCubic" });
+				selected = { trackIndex: composition.timeline.length - 1, property, index: 1 };
+				return null;
+			}
+			const track = composition.timeline[index]!;
+			const result = setMotionNumericKeyframe(track, property, time - resolveTrackStart(track, composition.labels), base, value);
+			if (result.error) return result.error;
+			selected = { trackIndex: index, property, index: result.index };
+			return null;
+		};
+		const error = mutate(structuredClone(motion));
+		if (error) { this.showStatusMessage(error); return false; }
+		if (!this.applyMotionEdit(composition => { mutate(composition); }, null, { rerenderInspector: true })) return false;
+		if (selected) {
+			this.selectedV2Keyframe = selected;
+			this.selectedV2KeyframeIndices = new Set([selected.index]);
+			this.updateTimelineDock();
+		}
+		return true;
+	}
+
 	private startElementDrag(e: MouseEvent, elem: DeathScreenElement) {
 		if (e.button !== 0 || this.isPlayingSequence) return;
 		if (!this.selectedElementIds.has(elem.id)) {
@@ -11515,6 +11546,11 @@ export class DeathScreenEditor {
 			trackContainer.appendChild(row);
 		};
 
+		// Camera tracks use the same timeline and keyframe editor as layer tracks.
+		motion.timeline.forEach((track, index) => {
+			if (track.target === MOTION_CAMERA_TARGET && motion.spatialScene?.camera) renderTrackRow(track, index, "Cámara creativa");
+		});
+
 		// 1. Multi-layer tracks ("Varias capas")
 		const multiTracks: Array<{ track: MotionTrack; index: number }> = [];
 		motion.timeline.forEach((track, index) => {
@@ -13156,7 +13192,7 @@ export class DeathScreenEditor {
 	private renderMotionTrackInspector(motion: MotionComposition, trackIndex: number): HTMLElement {
 		const track = motion.timeline[trackIndex]!;
 		const phase: MotionTrackPhase = track.phase === "ambient" || track.phase === "exit" ? track.phase : "enter";
-		const targetKind: "layer" | "segment" | "shape" = track.segments ? "segment" : track.shapes !== undefined ? "shape" : "layer";
+		const targetKind: "layer" | "segment" | "shape" | "camera" = track.target === MOTION_CAMERA_TARGET && motion.spatialScene?.camera ? "camera" : track.segments ? "segment" : track.shapes !== undefined ? "shape" : "layer";
 		const groups = motionGroups(motion);
 		const targetIds = trackLayerIds(track, groups);
 		const targetLayers = targetIds
@@ -13216,12 +13252,12 @@ export class DeathScreenEditor {
 		headingRight.style.cssText = "display: flex; align-items: center; gap: 5px; min-width: 0;";
 		const targetBadge = document.createElement("span");
 		const targetElem = track.target ? this.screen.elements?.find((e) => e.id === track.target) : undefined;
-		targetBadge.textContent = track.target ? (targetElem?.name || studioElementTypeLabel(targetElem?.type)) : this.formatMultiLayerTargetSummary(track);
+		targetBadge.textContent = targetKind === "camera" ? "Cámara creativa" : track.target ? (targetElem?.name || studioElementTypeLabel(targetElem?.type)) : this.formatMultiLayerTargetSummary(track);
 		if (track.target) targetBadge.title = `Capa: ${track.target}`;
 		targetBadge.style.cssText = `font-size: 9px; color: ${StudioTokens.colors.textSecondary}; background: ${StudioTokens.colors.surface1}; border: 1px solid ${StudioTokens.colors.borderSubtle}; padding: 1px 6px; border-radius: 3px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;`;
 		headingRight.appendChild(targetBadge);
 		const codeLayerId = track.target || targetIds[0] || null;
-		if (codeLayerId) {
+		if (codeLayerId && targetKind !== "camera") {
 			headingRight.appendChild(this.createCodeTriggerButton(codeLayerId, trackIndex, "track"));
 		}
 		headingRow.append(heading, headingRight);
@@ -13911,7 +13947,7 @@ export class DeathScreenEditor {
 			effSel.setAttribute("aria-label", "Efecto");
 			effSel.style.cssText = inputStyle;
 			const compatibleEffects = Object.entries(MOTION_EFFECTS).filter(
-				([, spec]) => spec.phases.includes(phase) && spec.on.includes(targetKind),
+				([, spec]) => targetKind !== "camera" && spec.phases.includes(phase) && spec.on.includes(targetKind),
 			);
 			const listedIds = new Set(compatibleEffects.map(([id]) => id));
 			if (track.effect && !listedIds.has(track.effect)) {
@@ -14541,16 +14577,23 @@ export class DeathScreenEditor {
 		for (const value of ["studio", "cool", "warm"] as const) { const option = document.createElement("option"); option.value = value; option.textContent = value; lightSelect.append(option); }
 		lightSelect.value = sceneDraft.lighting ?? "studio"; lightSelect.onchange = () => { sceneDraft.lighting = lightSelect.value as "studio" | "cool" | "warm"; commitScene(); };
 		lightWrap.append(lightSelect); fields.append(lightWrap);
-		const sceneNumber = (label: string, min: number, max: number, step: number, read: () => number, write: (value: number) => void) => {
+		const sceneNumber = (label: string, min: number, max: number, step: number, property: string, read: () => number, write: (value: number) => void) => {
 			const wrap = document.createElement("label"); wrap.textContent = label; wrap.style.cssText = labelStyle;
 			const input = document.createElement("input"); input.type = "number"; input.min = String(min); input.max = String(max); input.step = String(step); input.value = String(read()); input.setAttribute("aria-label", label);
 			input.style.cssText = `width:100%;box-sizing:border-box;background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};border:1px solid ${StudioTokens.colors.borderNormal};padding:4px;border-radius:4px;font-size:10px;`;
-			input.onchange = () => { const value = Number(input.value); if (!Number.isFinite(value)) return; write(Math.min(max, Math.max(min, value))); input.value = String(read()); commitScene(); };
+			input.onchange = () => {
+				const value = Number(input.value); if (!Number.isFinite(value)) return;
+				const bounded = Math.min(max, Math.max(min, value));
+				if (this.autoKeyEnabled && this.timelineCurrentTime > 0 && bounded !== read()) {
+					if (this.applyV2AutoKeyCamera(property, read(), bounded, this.timelineCurrentTime)) this.applyTimelineFrame(this.timelineCurrentTime);
+					else input.value = String(read());
+				} else { write(bounded); input.value = String(read()); commitScene(); }
+			};
 			wrap.append(input); fields.append(wrap);
 		};
-		for (const [index, axis] of ["X", "Y", "Z"].entries()) sceneNumber(`Cámara ${axis}`, -30, 30, 0.1, () => sceneDraft.camera!.position[index]!, value => { sceneDraft.camera!.position[index] = value; });
-		for (const [index, axis] of ["X", "Y", "Z"].entries()) sceneNumber(`Objetivo ${axis}`, -30, 30, 0.1, () => sceneDraft.camera!.target[index]!, value => { sceneDraft.camera!.target[index] = value; });
-		sceneNumber("Campo de visión", 20, 90, 1, () => sceneDraft.camera!.fov, value => { sceneDraft.camera!.fov = value; });
+		for (const [index, axis] of ["X", "Y", "Z"].entries()) sceneNumber(`Cámara ${axis}`, -30, 30, 0.1, `cameraPosition${axis}`, () => sceneDraft.camera!.position[index]!, value => { sceneDraft.camera!.position[index] = value; });
+		for (const [index, axis] of ["X", "Y", "Z"].entries()) sceneNumber(`Objetivo ${axis}`, -30, 30, 0.1, `cameraTarget${axis}`, () => sceneDraft.camera!.target[index]!, value => { sceneDraft.camera!.target[index] = value; });
+		sceneNumber("Campo de visión", 20, 90, 1, "cameraFov", () => sceneDraft.camera!.fov, value => { sceneDraft.camera!.fov = value; });
 		headingSmall("Dimensiones");
 		for (const [i, axis] of ["X", "Y", "Z"].entries()) number(`Tamaño ${axis}`, 0.05, 5, 0.01, () => draft.dimensions[i]!, (value) => { draft.dimensions[i] = value; });
 		headingSmall("Transformación · posición / rotación / escala");

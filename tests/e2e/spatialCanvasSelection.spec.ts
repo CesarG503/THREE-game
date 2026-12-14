@@ -144,7 +144,8 @@ test("Studio selecciona objetos 3D reales y arrastra su posición con historial"
 	expect(extended.tracks[0].keyframeTimes.spatialX).toEqual([0, 800, 1000, 1200]);
 	expect(extended.tracks[0].keyframeTimes.spatialRotationY).toEqual([0, 1000, 1200]);
 	expect(extended.tracks[0].keyframeTimes.spatialScale).toEqual([0, 1200]);
-	await page.evaluate(() => { (window as any).editor.exitCanvasAnimationView(); (window as any).editor.updateCanvas(); });
+	await page.evaluate(() => { const editor = (window as any).editor; editor.exitCanvasAnimationView(); editor.timelineCurrentTime = 0; editor.updateCanvas(); });
+	await page.getByRole("button", { name: /Auto-Key ON/ }).click();
 	const spatialInspector = page.locator('section[aria-label="Spatial Motion · parámetros de geometría"]');
 	await spatialInspector.getByRole("combobox", { name: "Iluminación global" }).selectOption("warm");
 	await spatialInspector.getByRole("spinbutton", { name: "Campo de visión" }).fill("55");
@@ -172,6 +173,19 @@ test("Studio selecciona objetos 3D reales y arrastra su posición con historial"
 	expect(cinematic.material.color).toBe("#c7a7ff");
 	expect(cinematic.sameRenderer).toBe(true);
 	expect(cinematic.valid).toEqual([]);
+	await page.getByRole("button", { name: /Auto-Key OFF/ }).click();
+	await page.evaluate(() => { const editor = (window as any).editor; editor.timelineCurrentTime = 1500; editor.updateTimelineDock(); });
+	await spatialInspector.getByRole("spinbutton", { name: "Cámara X" }).fill("3");
+	await spatialInspector.getByRole("spinbutton", { name: "Cámara X" }).press("Tab");
+	const cameraMotion = await page.evaluate(() => {
+		const motion = (window as any).editor.getV2Motion();
+		return { base: motion.spatialScene.camera.position[0], track: motion.timeline.find((track: any) => track.target === "scene_camera") };
+	});
+	expect(cameraMotion.base).toBe(1.5);
+	expect(cameraMotion.track?.properties.cameraPositionX).toEqual([1.5, 3]);
+	expect(cameraMotion.track?.keyframeTimes.cameraPositionX).toEqual([0, 1500]);
+	await expect(page.getByRole("button", { name: /Cámara creativa/ }).first()).toBeVisible();
+	await page.evaluate(() => { const editor = (window as any).editor; editor.exitCanvasAnimationView(); editor.updateCanvas(); });
 	await spatialInspector.getByRole("button", { name: "Previsualizar 3D" }).click();
 	const spatialPreview = page.getByRole("dialog", { name: "Vista previa espacial de Viper Motion" });
 	await expect(spatialPreview).toBeVisible();

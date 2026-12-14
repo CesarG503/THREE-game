@@ -984,6 +984,22 @@
                   "warm"
                 ]
               },
+              "pivot": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "number",
+                  "minimum": -20,
+                  "maximum": 20
+                },
+                "description": "Origen local de rotación y escala."
+              },
+              "parent": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                "description": "Capa espacial padre; profundidad máxima 8, sin ciclos."
+              },
               "materialOptions": {
                 "type": "object",
                 "additionalProperties": false,

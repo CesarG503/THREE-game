@@ -183,7 +183,12 @@ export interface SpatialMotionLayer {
 	material: "titanium" | "ceramic" | "cyan" | "amber";
 	lighting: "studio" | "cool" | "warm";
 	materialOptions?: { color?: string; metalness?: number; roughness?: number; emissive?: string; emissiveIntensity?: number; opacity?: number };
+	/** Local transformation origin, relative to this layer's parent when present. */
+	pivot?: [number, number, number];
+	/** Spatial layer id whose transform drives this layer's anchor. */
+	parent?: string;
 }
+export const MOTION_SPATIAL_MAX_DEPTH = 8;
 export interface SpatialMotionScene {
 	camera?: { position: [number, number, number]; target: [number, number, number]; fov: number };
 	lighting?: "studio" | "cool" | "warm";
@@ -1073,13 +1078,15 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			if (layer.type !== "vector" && layer.type !== "spatial") errors.push(`${at}.spatial: solo se permite en una capa vectorial o espacial.`);
 			if (!isObj(sp)) errors.push(`${at}.spatial: usa una configuración espacial declarativa y acotada.`);
 			else {
-				unknownKeys(sp, ["primitive", "dimensions", "position", "rotation", "scale", "instances", "material", "lighting", "materialOptions"], `${at}.spatial`, errors);
+				unknownKeys(sp, ["primitive", "dimensions", "position", "rotation", "scale", "instances", "material", "lighting", "materialOptions", "pivot", "parent"], `${at}.spatial`, errors);
 				if (!["box", "sphere", "torus", "cylinder"].includes(sp.primitive)) errors.push(`${at}.spatial.primitive: usa box, sphere, torus o cylinder.`);
 				for (const key of ["dimensions", "position", "rotation", "scale"] as const) {
 					const vector = sp[key];
 					const range: [number, number] = key === "dimensions" ? [0.05, 5] : key === "position" ? [-20, 20] : key === "rotation" ? [-720, 720] : [0.01, 8];
 					if (!Array.isArray(vector) || vector.length !== 3 || vector.some((n: unknown) => !isNum(n, range[0], range[1]))) errors.push(`${at}.spatial.${key}: usa 3 números finitos entre ${range[0]} y ${range[1]}.`);
 				}
+				if (sp.pivot !== undefined && (!Array.isArray(sp.pivot) || sp.pivot.length !== 3 || sp.pivot.some((n: unknown) => !isNum(n, -20, 20)))) errors.push(`${at}.spatial.pivot: usa tres números entre -20 y 20 unidades locales.`);
+				if (sp.parent !== undefined && (typeof sp.parent !== "string" || !SAFE_ID.test(sp.parent) || sp.parent === layer.id)) errors.push(`${at}.spatial.parent: usa el id de otra capa espacial; no puede apuntar a sí misma.`);
 				if (!isObj(sp.instances)) errors.push(`${at}.spatial.instances: define count, radius, distribution, staggerMs y seed.`);
 				else {
 					unknownKeys(sp.instances, ["count", "radius", "distribution", "staggerMs", "seed"], `${at}.spatial.instances`, errors);
@@ -1200,6 +1207,22 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 		} else if (layer.shapes !== undefined || layer.viewBox !== undefined || layer.gradients !== undefined || layer.patterns !== undefined || layer.geometry !== undefined || (layer.spatial !== undefined && layer.type !== "spatial")) errors.push(`${at}: shapes, viewBox, gradients, patterns y geometry solo en capas vectoriales; spatial solo en vector o espacial.`);
 		if (okId && !infos.has(layer.id)) infos.set(layer.id, info);
 	});
+	const spatialLayers = new Map<string, MotionLayer>();
+	for (const layer of Array.isArray(raw.layers) ? raw.layers as MotionLayer[] : []) if (layer.spatial) spatialLayers.set(layer.id, layer);
+	for (const layer of spatialLayers.values()) {
+		const parent = layer.spatial!.parent;
+		if (parent && !spatialLayers.has(parent)) errors.push(`layers.${layer.id}.spatial.parent: "${parent}" no identifica una capa espacial de esta composición.`);
+		const seen = new Set<string>([layer.id]);
+		let cursor = parent;
+		let depth = 0;
+		while (cursor && spatialLayers.has(cursor)) {
+			if (seen.has(cursor)) { errors.push(`layers.${layer.id}.spatial.parent: referencia circular en la jerarquía espacial.`); break; }
+			seen.add(cursor);
+			depth++;
+			if (depth > MOTION_SPATIAL_MAX_DEPTH) { errors.push(`layers.${layer.id}.spatial.parent: la jerarquía supera ${MOTION_SPATIAL_MAX_DEPTH} niveles.`); break; }
+			cursor = spatialLayers.get(cursor)!.spatial!.parent;
+		}
+	}
 	for (const g of groups.keys()) if (infos.has(g)) errors.push(`layers: el grupo "${g}" tiene el mismo nombre que una capa; usa nombres distintos.`);
 	if (totalShapes > MOTION_LIMITS.shapes) errors.push(`layers: ${totalShapes} figuras en total; el máximo es ${MOTION_LIMITS.shapes}.`);
 	if (totalGeneratedShapeInstances > MOTION_LIMITS.generatedShapeInstances) errors.push(`layers.geometry: ${totalGeneratedShapeInstances} instancias vectoriales generadas; el máximo es ${MOTION_LIMITS.generatedShapeInstances}. Reduce la cantidad o simplifica las figuras base.`);
@@ -1784,6 +1807,8 @@ export function buildMotionSchema(): Record<string, unknown> {
 						count: { type: "integer", minimum: 1, maximum: L.spatialInstancesPerLayer }, radius: num(0, 20), distribution: { enum: ["ring", "helix", "line"] }, staggerMs: { type: "integer", minimum: 0, maximum: 200 }, seed: { type: "integer", minimum: 0, maximum: 2 ** 31 - 1 },
 					} },
 					material: { enum: ["titanium", "ceramic", "cyan", "amber"] }, lighting: { enum: ["studio", "cool", "warm"] },
+					pivot: { type: "array", minItems: 3, maxItems: 3, items: num(-20, 20), description: "Origen local de rotación y escala." },
+					parent: { type: "string", pattern: SAFE_ID.source, description: `Capa espacial padre; profundidad máxima ${MOTION_SPATIAL_MAX_DEPTH}, sin ciclos.` },
 					materialOptions: { type: "object", additionalProperties: false, properties: { color: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, emissive: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, metalness: num(0, 1), roughness: num(0, 1), opacity: num(0, 1), emissiveIntensity: num(0, 3) } },
 				} },
 				gradients: { type: "array", maxItems: L.gradientsPerLayer, items: { type: "object", additionalProperties: false, required: ["id", "kind", "stops"], properties: { id, kind: { enum: ["linear", "radial"] }, angle: num(0, 360), cx: num(0, 1), cy: num(0, 1), r: num(0, 1), stops: { type: "array", minItems: 2, maxItems: L.gradientStops, items: { type: "array", minItems: 2, maxItems: 2, prefixItems: [{ type: "string", maxLength: 64 }, num(0, 1)] } } } } },

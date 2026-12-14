@@ -77,6 +77,7 @@ import {
 } from "./studio/ViperMotion";
 import { createMotionRenderer, type MotionRenderer } from "./studio/MotionCompositionRenderer";
 import { createSpatialCompositionScene, type SpatialCompositionScene } from "./studio/SpatialCompositionScene";
+import { MOTION_SPATIAL_MAX_DEPTH } from "../../../server/shared/viperMotionContract";
 import { renderMotionCodePanel } from "./studio/MotionCodePanel";
 import {
 	animeEquivalent,
@@ -14537,7 +14538,7 @@ export class DeathScreenEditor {
 			const wrap = document.createElement("label"); wrap.textContent = label; wrap.style.cssText = labelStyle;
 			const input = document.createElement("select"); input.setAttribute("aria-label", label); input.style.cssText = `background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};border:1px solid ${StudioTokens.colors.borderNormal};padding:5px;border-radius:4px;`;
 			for (const value of values) { const option = document.createElement("option"); option.value = value; option.textContent = value; input.appendChild(option); }
-			input.value = get(); input.onchange = () => { set(input.value as T); commit(); if (label === "Material") this.updatePropertiesPanel(); }; wrap.appendChild(input); fields.appendChild(wrap);
+			input.value = get(); input.onchange = () => { set(input.value as T); commit(); if (label === "Material" || label === "Padre espacial") this.updatePropertiesPanel(); }; wrap.appendChild(input); fields.appendChild(wrap);
 		};
 		const number = (label: string, min: number, max: number, step: number, get: () => number, set: (value: number) => void) => {
 			const wrap = document.createElement("label"); wrap.textContent = label; wrap.style.cssText = labelStyle;
@@ -14550,6 +14551,29 @@ export class DeathScreenEditor {
 		};
 		const headingSmall = (title: string) => { const node = document.createElement("span"); node.textContent = title; node.style.cssText = `grid-column:1/-1;color:${StudioTokens.colors.textSecondary};font-size:10px;font-weight:700;margin-top:4px;`; fields.appendChild(node); };
 		select("Primitiva", ["box", "sphere", "torus", "cylinder"], () => draft.primitive, (value) => { draft.primitive = value; });
+		const spatialLayers = composition.layers.filter(candidate => candidate.spatial);
+		const spatialById = new Map(spatialLayers.map(candidate => [candidate.id, candidate]));
+		const descendantDepth = (id: string): number => Math.max(0, ...spatialLayers.filter(candidate => candidate.spatial?.parent === id).map(candidate => 1 + descendantDepth(candidate.id)));
+		const parentDepth = (id: string): number => {
+			let depth = 0, ancestor = spatialById.get(id)?.spatial?.parent;
+			const seen = new Set<string>([id]);
+			while (ancestor && !seen.has(ancestor)) { seen.add(ancestor); depth++; ancestor = spatialById.get(ancestor)?.spatial?.parent; }
+			return depth;
+		};
+		const spatialParentIds = spatialLayers.filter(candidate => {
+			if (!candidate.spatial || candidate.id === layerId) return false;
+			let ancestor: string | undefined = candidate.spatial.parent;
+			const seen = new Set<string>();
+			while (ancestor && !seen.has(ancestor)) {
+				if (ancestor === layerId) return false;
+				seen.add(ancestor);
+				ancestor = composition.layers.find(item => item.id === ancestor)?.spatial?.parent;
+			}
+			return parentDepth(candidate.id) + 1 + descendantDepth(layerId) <= MOTION_SPATIAL_MAX_DEPTH;
+		}).map(candidate => candidate.id);
+		select("Padre espacial", ["ninguno", ...spatialParentIds], () => draft.parent ?? "ninguno", value => { if (value === "ninguno") delete draft.parent; else draft.parent = value; });
+		headingSmall("Pivote local · origen de rotación y escala");
+		for (const [index, axis] of ["X", "Y", "Z"].entries()) number(`Pivote ${axis}`, -20, 20, 0.1, () => draft.pivot?.[index] ?? 0, value => { (draft.pivot ||= [0, 0, 0])[index] = value; });
 		select("Material", ["titanium", "ceramic", "cyan", "amber"], () => draft.material, (value) => { draft.material = value; });
 		headingSmall("Apariencia del material");
 		const presetAppearance = {

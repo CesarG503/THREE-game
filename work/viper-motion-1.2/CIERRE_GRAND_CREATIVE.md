@@ -4,6 +4,10 @@ Rama de trabajo: `Walter`. Sin publicación remota. Este tablero distingue códi
 
 Actualizado 14 dic 2026. Graphify reconstruido sobre el checkout actual: 6,963 nodos, 18,713 relaciones, 240 comunidades. La cámara creativa ya es persistente y animable; ver mapa QA `cmxnfrd5n00022gvk1dshpxba`. ZIP de este corte: `VIPER_MOTION_GRAND_CREATIVE_2026-12-14.zip`.
 
+### Protección de encuadre · verificación adicional
+
+La interpolación puede hacer coincidir cámara y objetivo aunque los dos extremos sean válidos. `SpatialCompositionScene` conserva la última dirección válida y aplica una distancia de 0.1 unidades en el frame degenerado. E2E Edge 1/1 recorre seek al inicio, cruce exacto y final; build Vite+tsc correcto. Esto estabiliza el renderer, sin cambiar la cámara del juego. Graphify se actualizará tras este ajuste.
+
 | Entrega | Estado | Evidencia / siguiente condición de cierre |
 |---|---|---|
 | A · sistema temporal | En curso | Copia/pegado de valor y curva entre propiedades, Value Graph seleccionable y cambio proporcional de duración implementados. En mapa autenticado `cmxmrywgg001resvku5a8mnig`, tiempos `[0,534,1800]`, valores `[0,0.8,0.7]`, curvas, 2 pistas, fases, referencias y duraciones permanecieron idénticos tras guardar y recargar. Muerte, CTA y respawn correctos. Falta ampliar Auto-Key en el lienzo, revisión de operaciones temporales entre propiedades y prueba de carga creativa prolongada. |

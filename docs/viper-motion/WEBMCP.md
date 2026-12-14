@@ -8,7 +8,7 @@ sesión de la persona, y solo existen mientras el Studio avanzado está abierto 
 
 1. Usa Chrome o Edge reciente con WebMCP:
    - Chrome: abre `chrome://flags/#enable-webmcp-testing`, actívalo y reinicia el navegador.
-   - Edge 158 o posterior: ábrelo con `--enable-features=WebMCP`.
+   - Edge con WebMCP: ábrelo con `--enable-features=WebMCP`.
 2. Instala la extensión **Model Context Tool Inspector** para ver y ejecutar las herramientas a mano, o conecta tu agente del navegador.
 3. En VIPER IO abre un mapa, Configurar partida, una pantalla (Muerte, Carga o Transición) y el **Studio avanzado**.
 4. Pulsa **Agente** en la barra superior y elige un modo:
@@ -20,11 +20,11 @@ sesión de la persona, y solo existen mientras el Studio avanzado está abierto 
 
 Si el navegador no tiene WebMCP, el panel Agente lo indica y el Studio funciona igual.
 
-## Estado de la verificación (1.0)
+## Estado de la verificación (14 dic 2026)
 
-Verificado en Edge 158 con `--enable-features=WebMCP`, llamando a la API del navegador (`getTools` y `executeTool`) desde un guion de prueba: descubrimiento, creación, modificación, vista previa, revisiones obsoletas, aprobación, revocación, cierre y cambio de ruta.
+Verificado en Edge 159 con `--enable-features=WebMCP` mediante la API real `document.modelContext`: el Studio publica herramientas de solo lectura en Consulta, acepta `viper_add_text` en Edición asistida con la revisión vigente, rechaza revisiones obsoletas y retira las herramientas al revocar acceso. La prueba reproducible es `npx playwright test tests/e2e/webmcpEdgeIntegration.spec.ts`.
 
-No verificado con un agente de IA real. En diciembre de 2026 no hay en este equipo ningún cliente que consuma herramientas WebMCP: Edge 158 expone la API tras la bandera pero no trae un agente que la use, el navegador integrado de Claude (Chromium 156) no expone `document.modelContext`, y no hay ninguna extensión de inspección ni Chrome conectado. No se construyó un servidor MCP propio para suplirlo. La prueba con agente queda pendiente hasta que exista un cliente compatible.
+No verificado con un agente de IA externo. La prueba ejecuta las herramientas desde la API imperativa del navegador, lo que verifica integración y permisos pero no la selección autónoma de herramientas por un agente. La aprobación interactiva, el cierre de Studio y el cambio de ruta no forman parte de esta prueba automatizada. No se construyó un servidor MCP paralelo.
 
 ## Reglas para el agente
 

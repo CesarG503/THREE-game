@@ -40,14 +40,23 @@ test("Auto-Key del Inspector anima la escala uniforme sin cambiar la escala base
 		const motion = (window as any).editor.getV2Motion();
 		return { base: motion.layers[0].spatial.scale, scale: motion.timeline[0].properties.spatialScale };
 	})).toEqual({ base: [1.5, 1, 1], scale: [1, 2] });
-	const radialKey = await page.evaluate(() => {
+	await page.evaluate(() => {
 		const editor = (window as any).editor;
-		const applied = editor.applyV2AutoKeySpatialValues("radial", [["radialRadius", 12, 25], ["radialPhase", 0, 45]], 1000,
-			{ kind: "radial", count: 12, radius: 12, startAngle: -90, angleSpan: 360, phase: 0 });
-		const motion = editor.getV2Motion(), layer = motion.layers.find((candidate: any) => candidate.id === "radial"), track = motion.timeline.find((candidate: any) => candidate.target === "radial");
-		return { applied, geometry: layer.geometry, properties: track?.properties, times: track?.keyframeTimes };
+		editor.exitCanvasAnimationView(); editor.timelineCurrentTime = 1000; editor.selectElement("radial");
+		editor.updateCanvas(); editor.updateTimelineDock();
 	});
-	expect(radialKey.applied).toBe(true);
+	await page.locator(".studio-repeat-layer-btn").click();
+	const radialPopover = page.getByRole("dialog", { name: "Repetir capa" });
+	await radialPopover.getByRole("combobox", { name: "Disposición" }).selectOption("radial-generator");
+	await radialPopover.getByRole("spinbutton", { name: "Copias" }).fill("12");
+	await radialPopover.getByRole("spinbutton", { name: "Radio (unidades SVG)" }).fill("25");
+	await radialPopover.getByRole("spinbutton", { name: "Desfase colectivo (°)" }).fill("45");
+	await radialPopover.getByRole("button", { name: "Actualizar estructura" }).click();
+	await expect(radialPopover.getByText("Radio y desfase animados con Auto-Key; los demás parámetros se guardaron como base.")).toBeVisible();
+	const radialKey = await page.evaluate(() => {
+		const motion = (window as any).editor.getV2Motion(), layer = motion.layers.find((candidate: any) => candidate.id === "radial"), track = motion.timeline.find((candidate: any) => candidate.target === "radial");
+		return { geometry: layer.geometry, properties: track?.properties, times: track?.keyframeTimes };
+	});
 	expect(radialKey.geometry).toMatchObject({ count: 12, radius: 12, phase: 0 });
 	expect(radialKey.properties).toMatchObject({ radialRadius: [12, 25], radialPhase: [0, 45] });
 	expect(radialKey.times).toMatchObject({ radialRadius: [0, 1000], radialPhase: [0, 1000] });

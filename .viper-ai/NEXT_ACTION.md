@@ -1,10 +1,9 @@
 # Siguiente acción · Grand Creative Evolution
 
 - **Rama:** `Walter`; sin push, sin cambios en `main` ni `swing`.
-- **Último commit:** `471e360` (`Choreograph spatial groups with stagger`).
-- **Entregado:** iluminación 3D animable y Auto-Key; coreografía colectiva con stagger determinista usando `MotionTimeline`, editable desde Studio. Jerarquías padre/pivote y manipulación local continúan compatibles.
-- **Composiciones:** `Eclipse · Reconstrucción` refinada a Motion v2: tipografía por caracteres con efecto reconstruir, 36 fragmentos 3D que se ensamblan, luces/cámara configurables, cúbico de salida coordinado. Segunda dirección validada: `Bauhaus`, editorial/vectorial, morph y órbita, con acento personalizable. Ambas ya estaban conectadas a la galería existente.
-- **Verificación de este avance:** contrato 24/24; Playwright de galería y composición 2/2; pruebas espaciales previas 5/5; Vite build y `tsc --noEmit` código 0. Capturas reales: `work/viper-motion-1.2/qa-reconstruccion-fragmentos.png`, `qa-reconstruccion-ensamblada.png`, `qa-bauhaus-editorial.png`.
-- **Siguiente acción:** recorrer personalización rápida y Studio avanzado para estas composiciones, confirmar guardado/import/export sin pérdida y hacer recorrido EDD con una muerte real en mapa QA nuevo.
-- **Después:** WebMCP, verificar persistencia del JSON v2 de extremo a extremo, probar salida/respawn, rendimiento y seguridad/consolidación. Tablero vigente `.viper-ai/TAREAS.md`.
-- **Preservación:** no incluir cambios personales, mapas QA o evidencias en commits; los PNG permanecen locales.
+- **Último commit:** `d8bb282` (`Verify creative gallery compositions in browser`).
+- **Composiciones:** Reconstrucción (Motion v2, efecto de reconstrucción por caracteres, 36 fragmentos instanciados, cámara/luces y salida espacial) y Bauhaus (dirección editorial/vectorial con morph/orbita) validadas en el contrato, galería y navegador. Capturas visibles en `work/viper-motion-1.2/qa-reconstruccion-fragmentos.png`, `qa-reconstruccion-ensamblada.png`, `qa-bauhaus-editorial.png`.
+- **Verificación:** contrato 24/24; E2E ambas composiciones 2/2; tests espaciales 5/5; build Vite y typecheck correctos.
+- **Siguiente:** probar desde Studio la ruta de presets → edición rápida → código/Studio → importar/exportar → guardar/recargar, comprobando que `spatialScene`, capas instanciadas, efectos y pistas no se pierdan.
+- **Luego:** recorrido EDD en una muerte real dentro de mapa QA nuevo; WebMCP; salida/respawn, rendimiento, seguridad y consolidación. Revisar `.viper-ai/TAREAS.md` sin modificar los archivos de estado personales que están sucios.
+- **Preservación:** los mapas, borradores, reportes y evidencias preexistentes quedan fuera de commits; no push.

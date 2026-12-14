@@ -76,6 +76,19 @@ El `viewBox` conserva la proporción. Para una barra alta, usa un `viewBox` estr
 
 `primitive`: `box`, `sphere`, `torus`, `cylinder`. `material`: `titanium`, `ceramic`, `cyan`, `amber`. `lighting`: `studio`, `cool`, `warm`. `distribution`: `ring`, `helix`, `line`. `dimensions`: tres números de 0.05 a 5; `position`: −20 a 20; `rotation`: grados de −720 a 720; `scale`: 0.01 a 8. Cada capa admite 1–64 instancias; la composición, 256 en total. `radius`: 0–20; `staggerMs`: entero 0–200; `seed`: entero 0–2147483647. Las pistas pueden animar `spatialX`, `spatialY`, `spatialZ`, `spatialRotationX`, `spatialRotationY`, `spatialRotationZ`, `spatialScale`, `spatialRadius`, `spatialInstanceRotation`, `spatialInstanceScale` y `spatialInstanceOffset`.
 
+**Dirección visual de la escena 3D (opcional, Motion v2):** coloca `spatialScene` en la raíz de la composición, no dentro de una capa. La cámara es exclusiva de la escena de Viper Motion; nunca altera la cámara del juego. Si se omite, se usa posición `[0, 3.5, 14]`, objetivo `[0, 0, 0]` y FOV `42`. La iluminación global usa el valor `lighting` de la primera capa espacial solo como compatibilidad con composiciones anteriores. Al definir `spatialScene.lighting`, el resultado deja de depender del orden de las capas.
+
+```json
+"spatialScene": {
+  "camera": { "position": [0, 2.5, 12], "target": [0, 0, 0], "fov": 48 },
+  "lighting": "warm"
+}
+```
+
+Cada componente de `position` y `target` acepta −30 a 30; la distancia entre ambos debe ser al menos 0.1. `fov` acepta 20–90 grados. `lighting` acepta `studio`, `cool` o `warm`. La cámara y la iluminación global son persistentes y editables en Studio; en esta versión son estáticas, sin pistas de cámara todavía.
+
+El objeto `spatial` acepta además `materialOptions`, con todos sus campos opcionales: `color` y `emissive` como `#rrggbb`; `metalness`, `roughness` y `opacity` de 0 a 1; `emissiveIntensity` de 0 a 3. Los campos omitidos toman los valores del material prediseñado elegido. Ejemplo: `"materialOptions": { "color": "#f4d5a1", "metalness": 0.8, "roughness": 0.2, "emissive": "#54240d", "emissiveIntensity": 0.6, "opacity": 0.85 }`. No se admiten shaders ni URLs en estos campos.
+
 Las pistas espaciales `exit` se reproducen en la misma escena WebGL durante el cierre de muerte, carga o transición. La pantalla de muerte traslada esa escena a la presentación visual de salida y libera sus recursos al terminar, mientras el respawn continúa inmediatamente. Si se interrumpe `enter` antes de completarse, la geometría conserva su pose actual y se desvanece sin saltar al primer valor de `exit`. Las pistas `exit` de texto/SVG siguen su secuencia normal.
 
 **Grupos.** Varias capas con el mismo `"group": "nombre"` forman un grupo, y una sola pista puede animarlas todas en cadena (sección 3).

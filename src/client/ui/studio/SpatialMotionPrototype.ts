@@ -82,14 +82,16 @@ export function attachSpatialMotionPrototype(
 			cyan: { color: 0x36dff2, emissive: 0x0b6178, metalness: 0.55, roughness: 0.22 },
 			amber: { color: 0xffa35c, emissive: 0x71350e, metalness: 0.45, roughness: 0.26 },
 		}[value.material];
-		return new THREE.MeshStandardMaterial(palette);
+		const custom = value.materialOptions;
+		const opacity = custom?.opacity ?? 1;
+		return new THREE.MeshStandardMaterial({ ...palette, ...(custom?.color ? { color: new THREE.Color(custom.color) } : {}), ...(custom?.emissive ? { emissive: new THREE.Color(custom.emissive) } : {}), metalness: custom?.metalness ?? palette.metalness, roughness: custom?.roughness ?? palette.roughness, emissiveIntensity: custom?.emissiveIntensity ?? 1, opacity, transparent: opacity < 1, depthWrite: opacity >= 1 });
 	};
 	const setLighting = (value: SpatialMotionLayer) => {
 		const palette = {
 			studio: { ambient: 0x9eb5c9, key: 0xe0efff, fill: 0xffbd8a },
 			cool: { ambient: 0x82a6cc, key: 0x71e9ff, fill: 0x417aff },
 			warm: { ambient: 0xc9a184, key: 0xffd4a3, fill: 0xff754c },
-		}[value.lighting];
+		}[options.composition?.spatialScene?.lighting ?? value.lighting];
 		ambient.color.setHex(palette.ambient);
 		key.color.setHex(palette.key);
 		fill.color.setHex(palette.fill);
@@ -123,16 +125,20 @@ export function attachSpatialMotionPrototype(
 			dummy.updateMatrix();
 			mesh.setMatrixAt(index, dummy.matrix);
 		}
-		const tint = new THREE.Color();
-		for (let index = 0; index < 64; index++) {
-			const hue = current.material === "amber" ? 0.08 + (index % 4) * 0.012 : 0.51 + (index % 4) * 0.02;
-			mesh.setColorAt(index, tint.setHSL(hue, current.material === "ceramic" ? 0.12 : 0.38, 0.68));
-		}
+		setInstanceColors();
 		mesh.instanceMatrix.needsUpdate = true;
 		if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 		assembly.add(mesh);
 		instanceTargets = getInstances(mesh).filter((target): target is NonNullable<typeof target> => target !== null);
 		mesh.count = current.instances.count;
+	};
+	const setInstanceColors = () => {
+		const tint = new THREE.Color();
+		for (let index = 0; index < 64; index++) {
+			const hue = current.material === "amber" ? 0.08 + (index % 4) * 0.012 : 0.51 + (index % 4) * 0.02;
+			mesh.setColorAt(index, current.materialOptions?.color ? tint.setRGB(1, 1, 1) : tint.setHSL(hue, current.material === "ceramic" ? 0.12 : 0.38, 0.68));
+		}
+		if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 	};
 	const draw = () => {
 		if (disposed) return;
@@ -153,12 +159,13 @@ export function attachSpatialMotionPrototype(
 			mesh.geometry = replacement;
 			geometry = replacement;
 		}
-		if (value.material !== previous.material) {
+		if (value.material !== previous.material || JSON.stringify(value.materialOptions) !== JSON.stringify(previous.materialOptions)) {
 			const replacement = makeMaterial(value);
 			if (Array.isArray(mesh.material)) mesh.material.forEach((entry) => entry.dispose());
 			else mesh.material.dispose();
 			mesh.material = replacement;
 			material = replacement;
+			setInstanceColors();
 		}
 		const fullCapacityConfig = { ...current, instances: { ...current.instances, count: 64 } };
 		const unitConfig = { ...fullCapacityConfig, instances: { ...fullCapacityConfig.instances, radius: 1 } };

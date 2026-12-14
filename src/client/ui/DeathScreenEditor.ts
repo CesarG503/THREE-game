@@ -5577,7 +5577,7 @@ export class DeathScreenEditor {
 		this.canvasCubeScene = null;
 		const canvasMotion = this.screen.motion as MotionComposition | undefined;
 		const spatialSignature = !this.isCanvasAnimationView && canvasMotion?.layers?.some((layer) => layer.spatial)
-			? JSON.stringify(canvasMotion.layers.filter((layer) => layer.spatial).map((layer) => ({ id: layer.id, x: layer.x, y: layer.y, spatial: layer.spatial })))
+			? JSON.stringify({ scene: canvasMotion.spatialScene, layers: canvasMotion.layers.filter((layer) => layer.spatial).map((layer) => ({ id: layer.id, x: layer.x, y: layer.y, spatial: layer.spatial })) })
 			: "";
 		const canUpdateSpatial = spatialSignature && this.canvasSpatialScene && canvasMotion && (spatialSignature === this.canvasSpatialSignature || this.canvasSpatialScene.updateComposition(canvasMotion));
 		const retainedSpatialHost = canUpdateSpatial ? this.canvasEl.querySelector<HTMLElement>(".viper-motion-spatial-scene") : null;
@@ -14501,7 +14501,7 @@ export class DeathScreenEditor {
 			const wrap = document.createElement("label"); wrap.textContent = label; wrap.style.cssText = labelStyle;
 			const input = document.createElement("select"); input.setAttribute("aria-label", label); input.style.cssText = `background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};border:1px solid ${StudioTokens.colors.borderNormal};padding:5px;border-radius:4px;`;
 			for (const value of values) { const option = document.createElement("option"); option.value = value; option.textContent = value; input.appendChild(option); }
-			input.value = get(); input.onchange = () => { set(input.value as T); commit(); }; wrap.appendChild(input); fields.appendChild(wrap);
+			input.value = get(); input.onchange = () => { set(input.value as T); commit(); if (label === "Material") this.updatePropertiesPanel(); }; wrap.appendChild(input); fields.appendChild(wrap);
 		};
 		const number = (label: string, min: number, max: number, step: number, get: () => number, set: (value: number) => void) => {
 			const wrap = document.createElement("label"); wrap.textContent = label; wrap.style.cssText = labelStyle;
@@ -14515,7 +14515,42 @@ export class DeathScreenEditor {
 		const headingSmall = (title: string) => { const node = document.createElement("span"); node.textContent = title; node.style.cssText = `grid-column:1/-1;color:${StudioTokens.colors.textSecondary};font-size:10px;font-weight:700;margin-top:4px;`; fields.appendChild(node); };
 		select("Primitiva", ["box", "sphere", "torus", "cylinder"], () => draft.primitive, (value) => { draft.primitive = value; });
 		select("Material", ["titanium", "ceramic", "cyan", "amber"], () => draft.material, (value) => { draft.material = value; });
-		select("Iluminación", ["studio", "cool", "warm"], () => draft.lighting, (value) => { draft.lighting = value; });
+		headingSmall("Apariencia del material");
+		const presetAppearance = {
+			titanium: { color: "#9cc9d6", emissive: "#183d4a", metalness: 0.72, roughness: 0.28 },
+			ceramic: { color: "#e6e4dc", emissive: "#18222a", metalness: 0.12, roughness: 0.3 },
+			cyan: { color: "#36dff2", emissive: "#0b6178", metalness: 0.55, roughness: 0.22 },
+			amber: { color: "#ffa35c", emissive: "#71350e", metalness: 0.45, roughness: 0.26 },
+		}[draft.material];
+		const materialColor = (label: string, key: "color" | "emissive", fallback: string) => {
+			const wrap = document.createElement("label"); wrap.textContent = label; wrap.style.cssText = labelStyle;
+			const input = document.createElement("input"); input.type = "color"; input.value = draft.materialOptions?.[key] ?? fallback; input.setAttribute("aria-label", label);
+			input.onchange = () => { (draft.materialOptions ||= {})[key] = input.value; commit(); };
+			wrap.append(input); fields.append(wrap);
+		};
+		materialColor("Color", "color", presetAppearance.color);
+		materialColor("Emisión", "emissive", presetAppearance.emissive);
+		for (const [label, key, max, step, defaultValue] of [["Metal", "metalness", 1, 0.01, presetAppearance.metalness], ["Rugosidad", "roughness", 1, 0.01, presetAppearance.roughness], ["Brillo emitido", "emissiveIntensity", 3, 0.05, 1], ["Opacidad", "opacity", 1, 0.01, 1]] as const) {
+			number(label, 0, max, step, () => draft.materialOptions?.[key] ?? defaultValue, value => { (draft.materialOptions ||= {})[key] = value; });
+		}
+		headingSmall("Escena completa · cámara e iluminación");
+		let sceneDraft = structuredClone(composition.spatialScene ?? { camera: { position: [0, 3.5, 14] as [number, number, number], target: [0, 0, 0] as [number, number, number], fov: 42 }, lighting: layer.spatial.lighting });
+		const commitScene = () => { if (this.applyMotionEdit(comp => { comp.spatialScene = structuredClone(sceneDraft); }, error)) this.updateCanvas(); };
+		const lightWrap = document.createElement("label"); lightWrap.textContent = "Iluminación global"; lightWrap.style.cssText = labelStyle;
+		const lightSelect = document.createElement("select"); lightSelect.setAttribute("aria-label", "Iluminación global");
+		for (const value of ["studio", "cool", "warm"] as const) { const option = document.createElement("option"); option.value = value; option.textContent = value; lightSelect.append(option); }
+		lightSelect.value = sceneDraft.lighting ?? "studio"; lightSelect.onchange = () => { sceneDraft.lighting = lightSelect.value as "studio" | "cool" | "warm"; commitScene(); };
+		lightWrap.append(lightSelect); fields.append(lightWrap);
+		const sceneNumber = (label: string, min: number, max: number, step: number, read: () => number, write: (value: number) => void) => {
+			const wrap = document.createElement("label"); wrap.textContent = label; wrap.style.cssText = labelStyle;
+			const input = document.createElement("input"); input.type = "number"; input.min = String(min); input.max = String(max); input.step = String(step); input.value = String(read()); input.setAttribute("aria-label", label);
+			input.style.cssText = `width:100%;box-sizing:border-box;background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};border:1px solid ${StudioTokens.colors.borderNormal};padding:4px;border-radius:4px;font-size:10px;`;
+			input.onchange = () => { const value = Number(input.value); if (!Number.isFinite(value)) return; write(Math.min(max, Math.max(min, value))); input.value = String(read()); commitScene(); };
+			wrap.append(input); fields.append(wrap);
+		};
+		for (const [index, axis] of ["X", "Y", "Z"].entries()) sceneNumber(`Cámara ${axis}`, -30, 30, 0.1, () => sceneDraft.camera!.position[index]!, value => { sceneDraft.camera!.position[index] = value; });
+		for (const [index, axis] of ["X", "Y", "Z"].entries()) sceneNumber(`Objetivo ${axis}`, -30, 30, 0.1, () => sceneDraft.camera!.target[index]!, value => { sceneDraft.camera!.target[index] = value; });
+		sceneNumber("Campo de visión", 20, 90, 1, () => sceneDraft.camera!.fov, value => { sceneDraft.camera!.fov = value; });
 		headingSmall("Dimensiones");
 		for (const [i, axis] of ["X", "Y", "Z"].entries()) number(`Tamaño ${axis}`, 0.05, 5, 0.01, () => draft.dimensions[i]!, (value) => { draft.dimensions[i] = value; });
 		headingSmall("Transformación · posición / rotación / escala");

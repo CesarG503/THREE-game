@@ -133,6 +133,55 @@
         "bg_voxel_cubes"
       ]
     },
+    "spatialScene": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lighting": {
+          "enum": [
+            "studio",
+            "cool",
+            "warm"
+          ]
+        },
+        "camera": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "position",
+            "target",
+            "fov"
+          ],
+          "properties": {
+            "position": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": -30,
+                "maximum": 30
+              }
+            },
+            "target": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": -30,
+                "maximum": 30
+              }
+            },
+            "fov": {
+              "type": "number",
+              "minimum": 20,
+              "maximum": 90
+            }
+          }
+        }
+      }
+    },
     "backgroundScene": {
       "type": "object",
       "required": [
@@ -934,6 +983,40 @@
                   "cool",
                   "warm"
                 ]
+              },
+              "materialOptions": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "color": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "emissive": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "metalness": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "roughness": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "opacity": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "emissiveIntensity": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 3
+                  }
+                }
               }
             }
           },

@@ -53,8 +53,8 @@ export const DEFAULT_TERRAIN: TerrainSettings = {
 };
 const limits: Partial<Record<keyof TerrainSettings, [number, number]>> = {
   seed: [0, 2147483647], width: [10, 100000], depth: [10, 100000], centerX: [-1e6, 1e6], centerZ: [-1e6, 1e6],
-  height: [0, 1000], baseHeight: [-2000, 2000], scale: [5, 5000], octaves: [1, 8], persistence: [0.1, 0.9],
-  lacunarity: [1.2, 3], ridges: [0, 1], erosion: [0, 2], chunkSize: [16, 256], resolution: [8, 64], viewDistance: [1, 4],
+  height: [0, 1000], baseHeight: [-2000, 2000], scale: [5, 5000], octaves: [1, 12], persistence: [0.1, 0.9],
+  lacunarity: [1.2, 3], ridges: [0, 1], erosion: [0, 3], chunkSize: [16, 256], resolution: [8, 128], viewDistance: [1, 4],
   waterLevel: [-2000, 2000], waterOpacity: [0.05, 1], waveSpeed: [0, 5], snowLine: [-2000, 3000], snowBlend: [0.1, 200],
   snowSlope: [0, 2], rockSlope: [0.05, 3], shoreWidth: [0.1, 100], spawnPlateau: [0, 200], spawnHeight: [-2000, 2000],
   grassSpacing: [0.2, 5], grassBladesPerPoint: [1, 60], grassClusterRadius: [0.05, 3],
@@ -117,4 +117,13 @@ export const TERRAIN_PRESETS: Record<string, Partial<TerrainSettings>> = {
   'Colinas y lagos': { height: 22, scale: 60, ridges: 0.1, erosion: 0.3, baseHeight: -7, snowLine: 30, waterLevel: 0, snowEnabled: false, waterEnabled: true },
   'Archipiélago': { height: 35, scale: 55, ridges: 0.2, erosion: 0.1, baseHeight: -20, snowLine: 40, waterLevel: 0, snowEnabled: false, waterEnabled: true },
   'Desierto': { height: 20, scale: 90, ridges: 0.2, erosion: 0.8, baseHeight: 0, snowEnabled: false, waterEnabled: false, grassEnabled: false, grassColor: '#bc9a59', rockColor: '#90734e' },
+  'Detallista': {
+    height: 115, baseHeight: -10, scale: 130, octaves: 9, persistence: 0.52, lacunarity: 2.05, ridges: 0.45, erosion: 1.1,
+    resolution: 64, viewDistance: 3, spawnPlateau: 0,
+    waterEnabled: true, waterMode: 'sea', waterLevel: 16, shoreWidth: 2.5, waterColor: '#4c6d89', waterOpacity: 0.88,
+    snowEnabled: true, snowLine: 70, snowBlend: 10, snowSlope: 0.85, rockSlope: 0.38,
+    grassColor: '#5c8a3c', rockColor: '#8d7f6e', sandColor: '#9c927d', snowColor: '#f3f7ff',
+    grassEnabled: true, grassColorA: '#55aa22', grassColorB: '#266611',
+    grassSlopeMax: 0.42, grassSlopeFade: 0.22, grassShoreMargin: 0.8, grassShoreFade: 2.5,
+  },
 };

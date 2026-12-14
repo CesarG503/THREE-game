@@ -982,26 +982,34 @@ export class CharacterController {
       });
     }
 
+    if (!Number.isFinite(desiredTranslation.x) || !Number.isFinite(desiredTranslation.y) || !Number.isFinite(desiredTranslation.z)) {
+      desiredTranslation.set(0, 0, 0);
+    }
+
     const groups = this.collider.collisionGroups();
-    this.characterController.computeColliderMovement(
-      this.collider,
-      desiredTranslation,
-      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
-      groups
-    );
+    try {
+      this.characterController.computeColliderMovement(
+        this.collider,
+        desiredTranslation,
+        RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+        groups
+      );
 
-    const correctedMovement = this.characterController.computedMovement();
-    const newPos = this.rigidBody.translation();
-    newPos.x += correctedMovement.x;
-    newPos.y += correctedMovement.y;
-    newPos.z += correctedMovement.z;
+      const correctedMovement = this.characterController.computedMovement();
+      const newPos = this.rigidBody.translation();
+      newPos.x += correctedMovement.x;
+      newPos.y += correctedMovement.y;
+      newPos.z += correctedMovement.z;
 
-    const anchoredPos = this.constrainPositionToGravityAnchor(new THREE.Vector3(newPos.x, newPos.y, newPos.z));
-    this.rigidBody.setNextKinematicTranslation({
-      x: anchoredPos.x,
-      y: anchoredPos.y,
-      z: anchoredPos.z
-    });
+      const anchoredPos = this.constrainPositionToGravityAnchor(new THREE.Vector3(newPos.x, newPos.y, newPos.z));
+      this.rigidBody.setNextKinematicTranslation({
+        x: anchoredPos.x,
+        y: anchoredPos.y,
+        z: anchoredPos.z
+      });
+    } catch {
+      // Prevent Rapier WASM aliasing errors from freezing the frame loop
+    }
 
     this.isSuperman = isSuperman;
     this.noPitchTilt = noPitchTilt;
@@ -1041,17 +1049,25 @@ export class CharacterController {
       desiredTranslation.normalize().multiplyScalar(speed * dt);
     }
 
-    this.characterController.computeColliderMovement(
-      this.collider,
-      desiredTranslation,
-      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS
-    );
-    const corrected = this.characterController.computedMovement();
-    const newPos = this.rigidBody.translation();
-    newPos.x += corrected.x;
-    newPos.y += corrected.y;
-    newPos.z += corrected.z;
-    this.rigidBody.setNextKinematicTranslation(newPos);
+    if (!Number.isFinite(desiredTranslation.x) || !Number.isFinite(desiredTranslation.y) || !Number.isFinite(desiredTranslation.z)) {
+      desiredTranslation.set(0, 0, 0);
+    }
+
+    try {
+      this.characterController.computeColliderMovement(
+        this.collider,
+        desiredTranslation,
+        RAPIER.QueryFilterFlags.EXCLUDE_SENSORS
+      );
+      const corrected = this.characterController.computedMovement();
+      const newPos = this.rigidBody.translation();
+      newPos.x += corrected.x;
+      newPos.y += corrected.y;
+      newPos.z += corrected.z;
+      this.rigidBody.setNextKinematicTranslation(newPos);
+    } catch {
+      // Prevent Rapier WASM aliasing errors from freezing the frame loop
+    }
 
     this.updateModelVisuals();
   }

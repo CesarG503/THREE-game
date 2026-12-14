@@ -365,6 +365,11 @@ export function animate(this: any) {
 		this.eventQueue.drainCollisionEvents((handle1: any, handle2: any, started: any) => {
 			if (started) collisionPairs.push({ handle1, handle2, started });
 		});
+	} catch (err) {
+		if (!(this as any)._rapierStepWarned) {
+			(this as any)._rapierStepWarned = true;
+			console.warn("Rapier world.step error:", err);
+		}
 	} finally {
 		this._isPhysicsStepping = false;
 	}

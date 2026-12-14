@@ -55,12 +55,16 @@ export function updateEnvironmentConfig(this: any, config: any) {
 	if (this.character) {
 		this.character.getTerrainHeight = (x: number, z: number) => this.proceduralTerrain.surfaceHeight(x, z);
 		if (terrainChanged && this.character.rigidBody) {
-			const position = this.character.getPosition();
-			const height = this.proceduralTerrain.surfaceHeight(position.x, position.z);
-			if (height !== null && position.y < height + 0.5) {
-				position.y = height + 0.5;
-				this.character.rigidBody.setTranslation(position, true);
-				this.character.rigidBody.setNextKinematicTranslation(position);
+			try {
+				const position = this.character.getPosition();
+				const height = this.proceduralTerrain.surfaceHeight(position.x, position.z);
+				if (height !== null && Number.isFinite(height) && position.y < height + 0.5) {
+					position.y = height + 0.5;
+					this.character.rigidBody.setTranslation(position, true);
+					this.character.rigidBody.setNextKinematicTranslation(position);
+				}
+			} catch (err) {
+				console.warn("updateEnvironmentConfig: character ground snap skipped", err);
 			}
 		}
 	}

@@ -39,7 +39,7 @@ export class TerrainPanel {
     this.number(extent, 'centerX', 'Centro del terreno X', -1e6, 1e6, 1);
     this.number(extent, 'centerZ', 'Centro del terreno Z', -1e6, 1e6, 1);
     this.number(extent, 'chunkSize', 'Tamaño de sector', 16, 256, 16);
-    this.select(extent, 'resolution', 'Detalle por sector', [['16','Bajo · 16 × 16'],['32','Medio · 32 × 32'],['64','Alto · 64 × 64']]);
+    this.select(extent, 'resolution', 'Detalle por sector', [['16','Bajo · 16 × 16'],['32','Medio · 32 × 32'],['64','Alto · 64 × 64'],['128','Ultra · 128 × 128']]);
     this.number(extent, 'viewDistance', 'Radio visible en sectores', 1, 4, 1);
     this.boolean(extent, 'collision', 'Colisiones del terreno');
     const relief = this.section('Relieve y semilla');
@@ -48,11 +48,11 @@ export class TerrainPanel {
     this.number(relief, 'height', 'Altura de las montañas', 0, 1000, 1);
     this.number(relief, 'baseHeight', 'Elevación base', -2000, 2000, 1);
     this.number(relief, 'scale', 'Escala del ruido', 5, 5000, 5);
-    this.number(relief, 'octaves', 'Octavas de detalle', 1, 8, 1);
+    this.number(relief, 'octaves', 'Octavas de detalle', 1, 12, 1);
     this.number(relief, 'persistence', 'Persistencia del detalle', 0.1, 0.9, 0.05);
     this.number(relief, 'lacunarity', 'Frecuencia entre octavas', 1.2, 3, 0.1);
     this.number(relief, 'ridges', 'Crestas', 0, 1, 0.05);
-    this.number(relief, 'erosion', 'Suavizado de pendientes', 0, 2, 0.1);
+    this.number(relief, 'erosion', 'Suavizado de pendientes', 0, 3, 0.1);
     this.number(relief, 'spawnPlateau', 'Radio de zona plana en el origen', 0, 200, 1);
     this.number(relief, 'spawnHeight', 'Altura de zona plana', -2000, 2000, 1);
     const water = this.section('Agua y costas');

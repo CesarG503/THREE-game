@@ -152,7 +152,7 @@ const PRIMARY_DEATH_VARIABLES: readonly string[] = [
 
 const PRESERVED_LAYER_KEYS: ReadonlyArray<keyof MotionLayer> = [
 	"editable", "group", "split", "assetId", "alt", "fit",
-	"viewBox", "shapes", "gradients", "patterns",
+	"viewBox", "shapes", "gradients", "patterns", "geometry", "spatial",
 ];
 
 function prefersReducedMotion(): boolean {

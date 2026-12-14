@@ -22,7 +22,7 @@ type SpatialEntry = {
 const numeric = (value: unknown): number[] | null => Array.isArray(value) && value.length >= 2 && value.every((item) => typeof item === "number" && Number.isFinite(item)) ? value : null;
 
 /** One isolated WebGL scene for every spatial layer in a validated composition. */
-export function createSpatialCompositionScene(host: HTMLElement, composition: MotionComposition): MotionTimelineExtension & { playLive(enterMs: number): void; playExit(exitHost?: HTMLElement): void; installTimeline(timeline: Timeline, ranges: PhaseRanges): void; captureFrame(): string | null; updateComposition(next: MotionComposition): boolean } {
+export function createSpatialCompositionScene(host: HTMLElement, composition: MotionComposition): MotionTimelineExtension & { playLive(enterMs: number): void; playExit(exitHost?: HTMLElement): void; installTimeline(timeline: Timeline, ranges: PhaseRanges): void; captureFrame(): string | null; updateComposition(next: MotionComposition): boolean; pick(clientX: number, clientY: number): string | null; pointOnLayerPlane(layerId: string, clientX: number, clientY: number): { x: number; y: number } | null; projectLayerCenter(layerId: string): { x: number; y: number } | null; setSelected(layerId: string | null): void; resourceStats(): { renderersCreated: number; renderersDisposed: number; meshesCreated: number; meshesDisposed: number; geometriesCreated: number; geometriesDisposed: number; materialsCreated: number; materialsDisposed: number } } {
 	const layers = composition.layers.filter((layer) => layer.spatial);
 	if (!layers.length) throw new Error("No hay capas espaciales.");
 	const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: "low-power" });
@@ -41,6 +41,18 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 	fill.position.set(-4, 1, -2);
 	scene.add(ambient, key, fill);
 	const entries: SpatialEntry[] = [];
+	const resources = { renderersCreated: 1, renderersDisposed: 0, meshesCreated: 0, meshesDisposed: 0, geometriesCreated: 0, geometriesDisposed: 0, materialsCreated: 0, materialsDisposed: 0 };
+	let selectedId: string | null = null;
+	const applySelection = () => {
+		for (const entry of entries) (entry.mesh.material as THREE.MeshStandardMaterial).emissiveIntensity = entry.layer.id === selectedId ? 3 : 1;
+	};
+	const raycaster = new THREE.Raycaster();
+	const rayAt = (clientX: number, clientY: number) => {
+		const rect = host.getBoundingClientRect();
+		if (rect.width <= 0 || rect.height <= 0 || clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return false;
+		raycaster.setFromCamera(new THREE.Vector2((clientX - rect.left) / rect.width * 2 - 1, 1 - (clientY - rect.top) / rect.height * 2), camera);
+		return true;
+	};
 	let disposed = false;
 	let liveTimeline: Timeline | null = null;
 	let liveEnterMs = 0;
@@ -52,6 +64,7 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 		renderer.render(scene, camera);
 	};
 	const geometryFor = (config: SpatialMotionLayer): THREE.BufferGeometry => {
+		resources.geometriesCreated++;
 		const [a, b, c] = config.dimensions;
 		switch (config.primitive) {
 			case "sphere": return new THREE.SphereGeometry(a / 2, 24, 16);
@@ -61,6 +74,7 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 		}
 	};
 	const materialFor = (config: SpatialMotionLayer): THREE.MeshStandardMaterial => {
+		resources.materialsCreated++;
 		const palette = {
 			titanium: { color: 0x9cc9d6, emissive: 0x183d4a, metalness: .72, roughness: .28 },
 			ceramic: { color: 0xe6e4dc, emissive: 0x18222a, metalness: .12, roughness: .3 },
@@ -69,18 +83,15 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 		}[config.material];
 		return new THREE.MeshStandardMaterial(palette);
 	};
-	for (const layer of layers) {
-		const config = layer.spatial!;
-		const anchor = new THREE.Group();
-		anchor.position.set(((layer.x ?? 50) - 50) / 8, (50 - (layer.y ?? 50)) / 8, 0);
-		const group = new THREE.Group();
-		group.position.set(...config.position);
-		group.rotation.set(...config.rotation.map(THREE.MathUtils.degToRad) as [number, number, number]);
-		group.scale.set(...config.scale);
-		anchor.add(group);
-		scene.add(anchor);
+	const disposeMesh = (mesh: THREE.InstancedMesh) => {
+		mesh.geometry.dispose(); resources.geometriesDisposed++;
+		(mesh.material as THREE.Material).dispose(); resources.materialsDisposed++;
+		mesh.dispose(); resources.meshesDisposed++;
+	};
+	const buildMesh = (config: SpatialMotionLayer, layerId: string) => {
 		const mesh = new THREE.InstancedMesh(geometryFor(config), materialFor(config), config.instances.count);
-		mesh.name = `viper-spatial-${layer.id}`;
+		resources.meshesCreated++;
+		mesh.name = `viper-spatial-${layerId}`;
 		mesh.frustumCulled = false;
 		const directions: THREE.Vector3[] = [];
 		const dummy = new THREE.Object3D();
@@ -97,8 +108,21 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 			mesh.setMatrixAt(index, dummy.matrix);
 		}
 		mesh.instanceMatrix.needsUpdate = true;
+		return { mesh, directions, targets: getInstances(mesh).filter((target): target is NonNullable<typeof target> => target !== null), offsets: Array.from({ length: config.instances.count }, () => ({ value: 0 })) };
+	};
+	for (const layer of layers) {
+		const config = layer.spatial!;
+		const anchor = new THREE.Group();
+		anchor.position.set(((layer.x ?? 50) - 50) / 8, (50 - (layer.y ?? 50)) / 8, 0);
+		const group = new THREE.Group();
+		group.position.set(...config.position);
+		group.rotation.set(...config.rotation.map(THREE.MathUtils.degToRad) as [number, number, number]);
+		group.scale.set(...config.scale);
+		anchor.add(group);
+		scene.add(anchor);
+		const { mesh, directions, targets, offsets } = buildMesh(config, layer.id);
 		group.add(mesh);
-		entries.push({ layer, config, anchor, group, mesh, targets: getInstances(mesh).filter((target): target is NonNullable<typeof target> => target !== null), radius: { value: config.instances.radius }, offsets: Array.from({ length: config.instances.count }, () => ({ value: 0 })), directions });
+		entries.push({ layer, config, anchor, group, mesh, targets, radius: { value: config.instances.radius }, offsets, directions });
 	}
 	const lighting = layers[0]!.spatial!.lighting;
 	const lights = { studio: [0x9eb5c9, 0xe0efff, 0xffbd8a], cool: [0x82a6cc, 0x71e9ff, 0x417aff], warm: [0xc9a184, 0xffd4a3, 0xff754c] }[lighting];
@@ -153,10 +177,35 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 		}
 	};
 	return {
+		resourceStats() { return { ...resources }; },
+		projectLayerCenter(layerId) {
+			const entry = entries.find(candidate => candidate.layer.id === layerId);
+			if (disposed || !entry) return null;
+			const projected = entry.group.getWorldPosition(new THREE.Vector3()).project(camera);
+			return { x: (projected.x + 1) * 50, y: (1 - projected.y) * 50 };
+		},
+		setSelected(layerId) {
+			if (disposed || selectedId === layerId) return;
+			selectedId = layerId;
+			applySelection();
+			draw();
+		},
+		pick(clientX, clientY) {
+			if (disposed || !rayAt(clientX, clientY)) return null;
+			const hit = raycaster.intersectObjects(entries.map(entry => entry.mesh), false)[0];
+			return entries.find(entry => entry.mesh === hit?.object)?.layer.id ?? null;
+		},
+		pointOnLayerPlane(layerId, clientX, clientY) {
+			const entry = entries.find(candidate => candidate.layer.id === layerId);
+			if (disposed || !entry || !rayAt(clientX, clientY)) return null;
+			const origin = entry.group.getWorldPosition(new THREE.Vector3());
+			const point = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -origin.z), new THREE.Vector3());
+			return point ? { x: point.x, y: point.y } : null;
+		},
 		updateComposition(next) {
 			if (disposed || liveTimeline || timelineInstalled) return false;
 			const nextLayers = next.layers.filter(layer => layer.spatial);
-			if (nextLayers.length !== entries.length || nextLayers.some((layer, index) => layer.id !== entries[index]!.layer.id || layer.spatial!.instances.count !== entries[index]!.config.instances.count || layer.spatial!.instances.distribution !== entries[index]!.config.instances.distribution)) return false;
+			if (nextLayers.length !== entries.length || nextLayers.some((layer, index) => layer.id !== entries[index]!.layer.id)) return false;
 			for (const [index, layer] of nextLayers.entries()) {
 				const entry = entries[index]!;
 				const config = layer.spatial!;
@@ -164,15 +213,25 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 				entry.group.position.set(...config.position);
 				entry.group.rotation.set(...config.rotation.map(THREE.MathUtils.degToRad) as [number, number, number]);
 				entry.group.scale.set(...config.scale);
-				if (config.primitive !== entry.config.primitive || config.dimensions.some((value, axis) => value !== entry.config.dimensions[axis])) {
+				const rebuildInstances = config.instances.count !== entry.config.instances.count || config.instances.distribution !== entry.config.instances.distribution;
+				if (rebuildInstances) {
+					entry.group.remove(entry.mesh);
+					disposeMesh(entry.mesh);
+					const built = buildMesh(config, layer.id);
+					entry.mesh = built.mesh;
+					entry.targets = built.targets;
+					entry.directions = built.directions;
+					entry.offsets = built.offsets;
+					entry.group.add(entry.mesh);
+				} else if (config.primitive !== entry.config.primitive || config.dimensions.some((value, axis) => value !== entry.config.dimensions[axis])) {
 					const previous = entry.mesh.geometry;
 					entry.mesh.geometry = geometryFor(config);
-					previous.dispose();
+					previous.dispose(); resources.geometriesDisposed++;
 				}
-				if (config.material !== entry.config.material) {
+				if (!rebuildInstances && config.material !== entry.config.material) {
 					const previous = entry.mesh.material as THREE.Material;
 					entry.mesh.material = materialFor(config);
-					previous.dispose();
+					previous.dispose(); resources.materialsDisposed++;
 				}
 				entry.layer = layer;
 				entry.config = config;
@@ -181,6 +240,7 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 			}
 			const palette = { studio: [0x9eb5c9, 0xe0efff, 0xffbd8a], cool: [0x82a6cc, 0x71e9ff, 0x417aff], warm: [0xc9a184, 0xffd4a3, 0xff754c] }[nextLayers[0]!.spatial!.lighting];
 			ambient.color.setHex(palette[0]!); key.color.setHex(palette[1]!); fill.color.setHex(palette[2]!);
+			applySelection();
 			draw();
 			return true;
 		},
@@ -225,8 +285,8 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 			disposed = true;
 			liveTimeline?.cancel();
 			observer.disconnect();
-			for (const entry of entries) { entry.mesh.geometry.dispose(); (entry.mesh.material as THREE.Material).dispose(); entry.mesh.dispose(); }
-			renderer.dispose();
+			for (const entry of entries) disposeMesh(entry.mesh);
+			renderer.dispose(); resources.renderersDisposed++;
 			scene.clear();
 			renderer.domElement.remove();
 		},

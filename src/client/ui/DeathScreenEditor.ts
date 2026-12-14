@@ -87,7 +87,7 @@ import {
 } from "./studio/MotionFragment";
 import { StudioGraphEditor, type BezierCurveTuple } from "./studio/StudioGraphEditor";
 import { renderMotionValueGraph } from "./studio/MotionValueGraph";
-import { motionKeyframeTimes, insertMotionKeyframe, moveMotionKeyframe, deleteMotionKeyframe, shiftMotionKeyframes, copyMotionKeyframe, pasteMotionKeyframe, resizeMotionTrack, type CopiedMotionKeyframe } from "./studio/MotionKeyframeOps";
+import { motionKeyframeTimes, insertMotionKeyframe, moveMotionKeyframe, deleteMotionKeyframe, shiftMotionKeyframes, copyMotionKeyframe, pasteMotionKeyframe, resizeMotionTrack, setMotionNumericKeyframe, type CopiedMotionKeyframe } from "./studio/MotionKeyframeOps";
 import { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } from "./deathScreen/DeathScreenTemplates";
 import { createDefaultCubeEnvironment } from "./deathScreen/DeathCubeEnvironment";
 import { applyDeathAmbient, applyDeathOverlay, DEATH_AMBIENT_LABELS, DEATH_OVERLAY_LABELS } from "./deathScreen/DeathAmbientFx";
@@ -260,6 +260,8 @@ export class DeathScreenEditor {
 	private canvasCubeScene: DeathCubeScene | null = null;
 	private canvasSpatialScene: SpatialCompositionScene | null = null;
 	private canvasSpatialSignature = "";
+	private spatialCanvasTool: "move" | "rotate" | "scale" = "move";
+	private spatialCanvasControlsEl: HTMLElement | null = null;
 	private canvasMotionParamProps: string[] = [];
 	public playbackSpeed: 0.5 | 1 | 2 = 1;
 	public isLooping = false;
@@ -839,6 +841,18 @@ export class DeathScreenEditor {
 			this.zoomLevel = 1.0;
 			this.canvasPanX = 0;
 			this.canvasPanY = 0;
+			this.recalculateCanvasFit();
+			return;
+		}
+		const motion = this.getV2Motion();
+		const spatialCenters = this.canvasSpatialScene && sel.every(element => motion?.layers.some(layer => layer.id === element.id && layer.spatial))
+			? sel.map(element => this.canvasSpatialScene!.projectLayerCenter(element.id)) : [];
+		if (spatialCenters.length === sel.length && spatialCenters.every(Boolean)) {
+			const centerX = spatialCenters.reduce((sum, point) => sum + point!.x, 0) / spatialCenters.length;
+			const centerY = spatialCenters.reduce((sum, point) => sum + point!.y, 0) / spatialCenters.length;
+			this.zoomLevel = 1.4;
+			this.canvasPanX = (50 - centerX) * 4;
+			this.canvasPanY = (50 - centerY) * 4;
 			this.recalculateCanvasFit();
 			return;
 		}
@@ -3127,7 +3141,6 @@ export class DeathScreenEditor {
 			row.append(left, right);
 			list.appendChild(row);
 		});
-
 		this.layersListEl!.appendChild(list);
 	}
 
@@ -4922,6 +4935,15 @@ export class DeathScreenEditor {
 		this.canvasEl.onmousedown = (e) => {
 			if (e.button !== 0 || this.activeCanvasTool === "hand" || this.spacePressed) return;
 			if (this.isPlayingSequence) return;
+			if (!this.isCanvasAnimationView && this.canvasSpatialScene) {
+				const layerId = this.canvasSpatialScene.pick(e.clientX, e.clientY);
+				if (layerId) {
+					e.stopPropagation();
+					this.selectElement(layerId, e.shiftKey || e.ctrlKey);
+					if (!this.screen.elements?.find(element => element.id === layerId)?.locked) this.startSpatialCanvasDrag(e, layerId);
+					return;
+				}
+			}
 			if (!this.isCanvasAnimationView || this.timelineCurrentTime <= 0 || !this.canvasEl) return;
 
 			const nodes = Array.from(this.canvasEl.querySelectorAll<HTMLElement>("[data-element-id]"));
@@ -5546,6 +5568,8 @@ export class DeathScreenEditor {
 	// --- 4. UPDATE CANVAS CONTENTS & GIZMOS ---
 	public updateCanvas() {
 		if (!this.canvasEl) return;
+		this.spatialCanvasControlsEl?.remove();
+		this.spatialCanvasControlsEl = null;
 		if (this.canvasPreviewContainerEl && this.canvasPreviewContainerEl.parentElement === this.canvasEl) {
 			this.canvasEl.removeChild(this.canvasPreviewContainerEl);
 		}
@@ -5615,6 +5639,7 @@ export class DeathScreenEditor {
 				try { this.canvasSpatialScene = createSpatialCompositionScene(host, canvasMotion); this.canvasSpatialSignature = spatialSignature; }
 				catch (error) { host.remove(); console.warn("[Viper Motion] Vista espacial no disponible:", error); }
 			}
+			this.canvasSpatialScene?.setSelected(canvasMotion.layers.find(layer => layer.spatial && this.selectedElementIds.has(layer.id))?.id ?? null);
 		}
 		if (this.canvasBackdropMode === "dark" && this.screen.background?.animation?.enabled && this.screen.background.animation.type === "voxel_cubes") {
 			const motion = this.screen.motion as MotionComposition | undefined;
@@ -5739,6 +5764,7 @@ export class DeathScreenEditor {
 				box-sizing: border-box;
 				cursor: ${this.activeCanvasTool === "hand" ? "grab" : (elem.locked ? "default" : "move")};
 			`;
+			if (!this.isCanvasAnimationView && canvasMotion?.layers.some(layer => layer.id === elem.id && layer.spatial)) node.style.pointerEvents = "none";
 
 			if (s.backgroundColor) node.style.backgroundColor = s.backgroundColor;
 			if (s.gradient) node.style.backgroundImage = s.gradient;
@@ -5816,7 +5842,7 @@ export class DeathScreenEditor {
 			node.ondblclick = (e) => {
 				e.stopPropagation();
 				e.preventDefault();
-				if (elem.type === "vector") return;
+				if (elem.type === "vector" || elem.type === "spatial") return;
 				this.openInlineTextEditor(elem, node);
 			};
 
@@ -5829,10 +5855,15 @@ export class DeathScreenEditor {
 			this.canvasEl!.appendChild(node);
 
 			// Render Selection Gizmo if selected
-			if (isSelected && this.activeWorkspaceMode !== "test") {
+			if (isSelected && this.activeWorkspaceMode !== "test" && !canvasMotion?.layers.some(layer => layer.id === elem.id && layer.spatial)) {
 				this.renderElementGizmo(elem);
 			}
 		});
+
+		const selectedSpatialId = canvasMotion?.layers.find(layer => layer.spatial && this.selectedElementIds.has(layer.id))?.id;
+		if (selectedSpatialId && !this.isCanvasAnimationView && this.activeWorkspaceMode !== "test") {
+			this.renderSpatialCanvasControls(selectedSpatialId);
+		}
 
 		// 4b. Rewards Panel 2D Canvas Preview
 		if (this.screen.rewards?.enabled) {
@@ -6161,6 +6192,126 @@ export class DeathScreenEditor {
 	}
 
 	// --- 5. DRAG, RESIZE, ROTATE HANDLERS ---
+	private renderSpatialCanvasControls(layerId: string): void {
+		if (!this.canvasViewport) return;
+		const bar = document.createElement("div");
+		bar.setAttribute("aria-label", `Herramientas 3D de ${layerId}`);
+		bar.style.cssText = "position:absolute;top:44px;right:10px;z-index:1600;display:flex;gap:4px;padding:5px;border:1px solid #3488a5;border-radius:5px;background:rgba(8,15,24,.9);box-shadow:0 4px 16px #0009";
+		for (const [tool, label] of [["move", "Mover XY"], ["rotate", "Rotar Y"], ["scale", "Escalar"]] as const) {
+			const button = document.createElement("button");
+			button.type = "button";
+			button.textContent = label;
+			button.setAttribute("aria-label", `Gizmo 3D ${label}`);
+			button.setAttribute("aria-pressed", String(this.spatialCanvasTool === tool));
+			button.title = `Selecciona ${label.toLowerCase()} y arrastra el objeto 3D`;
+			button.style.cssText = `padding:4px 7px;border-radius:3px;border:1px solid ${this.spatialCanvasTool === tool ? "#56d5ff" : "#425367"};background:${this.spatialCanvasTool === tool ? "#15536b" : "#1c2532"};color:#f1f8ff;font:600 10px system-ui;cursor:pointer`;
+			button.onclick = event => { event.stopPropagation(); this.spatialCanvasTool = tool; this.updateCanvas(); };
+			bar.appendChild(button);
+		}
+		const frame = document.createElement("button");
+		frame.type = "button";
+		frame.textContent = "Encuadrar";
+		frame.setAttribute("aria-label", "Encuadrar objeto 3D seleccionado");
+		frame.style.cssText = "padding:4px 7px;border-radius:3px;border:1px solid #425367;background:#1c2532;color:#f1f8ff;font:600 10px system-ui;cursor:pointer";
+		frame.onclick = event => { event.stopPropagation(); this.zoomToSelection(); };
+		bar.appendChild(frame);
+		this.canvasViewport.appendChild(bar);
+		this.spatialCanvasControlsEl = bar;
+	}
+
+	private startSpatialCanvasDrag(e: MouseEvent, layerId: string): void {
+		const motion = this.getV2Motion();
+		const layer = motion?.layers.find(candidate => candidate.id === layerId);
+		const scene = this.canvasSpatialScene;
+		const start = scene?.pointOnLayerPlane(layerId, e.clientX, e.clientY);
+		if (!motion || !layer?.spatial || !scene || this.spatialCanvasTool === "move" && !start) return;
+		const initial = structuredClone(layer.spatial);
+		let next = structuredClone(initial);
+		let moved = false;
+		const listeners = new AbortController();
+		const preview = (clientX: number, clientY: number) => {
+			const round = (value: number) => Math.round(value * 100) / 100;
+			if (this.spatialCanvasTool === "move") {
+				const point = scene.pointOnLayerPlane(layerId, clientX, clientY);
+				if (!point || !start) return;
+				next.position = [round(Math.max(-20, Math.min(20, initial.position[0] + point.x - start.x))), round(Math.max(-20, Math.min(20, initial.position[1] + point.y - start.y))), initial.position[2]];
+			} else if (this.spatialCanvasTool === "rotate") {
+				next.rotation = [...initial.rotation] as [number, number, number];
+				next.rotation[1] = round(Math.max(-720, Math.min(720, initial.rotation[1] + (clientX - e.clientX) * .8)));
+			} else {
+				const factor = Math.max(.05, 1 + (clientX - e.clientX) / 120);
+				next.scale = initial.scale.map(value => round(Math.max(.01, Math.min(8, value * factor)))) as [number, number, number];
+			}
+			const candidate = structuredClone(motion);
+			candidate.layers.find(item => item.id === layerId)!.spatial = structuredClone(next);
+			scene.updateComposition(candidate);
+		};
+		window.addEventListener("mousemove", event => {
+			if (Math.hypot(event.clientX - e.clientX, event.clientY - e.clientY) < 3 && !moved) return;
+			moved = true;
+			preview(event.clientX, event.clientY);
+		}, { signal: listeners.signal });
+		window.addEventListener("mouseup", () => {
+			listeners.abort();
+			if (!moved || JSON.stringify(next) === JSON.stringify(initial)) return;
+			if (this.autoKeyEnabled && this.timelineCurrentTime > 0) {
+				const time = this.timelineCurrentTime;
+				if (this.applyV2AutoKeySpatialTransform(layerId, initial, next, this.spatialCanvasTool, time)) this.applyTimelineFrame(time);
+				else scene.updateComposition(motion);
+				return;
+			}
+			const applied = this.applyMotionEdit(candidate => { candidate.layers.find(item => item.id === layerId)!.spatial = structuredClone(next); });
+			if (applied) { this.updateCanvas(); this.updatePropertiesPanel(); }
+			else { scene.updateComposition(motion); this.showStatusMessage("No se pudo guardar la posición espacial."); }
+		}, { signal: listeners.signal });
+	}
+
+	private applyV2AutoKeySpatialTransform(layerId: string, initial: SpatialMotionLayer, next: SpatialMotionLayer, tool: "move" | "rotate" | "scale", timeMs: number): boolean {
+		const motion = this.getV2Motion();
+		if (!motion) return false;
+		if (tool === "scale" && initial.scale.some(value => Math.abs(value - initial.scale[0]) > .001)) {
+			this.showStatusMessage("Auto-Key de escala requiere una escala uniforme; ajusta los ejes en el Inspector.");
+			return false;
+		}
+		const values: Array<[string, number, number]> = tool === "move"
+			? [["spatialX", initial.position[0], next.position[0]], ["spatialY", initial.position[1], next.position[1]]]
+			: tool === "rotate" ? [["spatialRotationY", initial.rotation[1], next.rotation[1]]]
+				: [["spatialScale", initial.scale[0], next.scale[0]]];
+		const roundedTime = Math.round(timeMs);
+		let selected: { trackIndex: number; property: string; index: number } | null = null;
+		const mutate = (composition: MotionComposition): string | null => {
+			for (const [property, base, value] of values) {
+				if (base === value) continue;
+				let trackIndex = composition.timeline.findIndex(track => track.target === layerId && !track.targets && !track.group && !track.segments && !track.shapes && track.effect === undefined && (track.phase ?? "enter") === "enter" && Array.isArray(track.properties[property]) && resolveTrackStart(track, composition.labels) < roundedTime);
+				if (trackIndex < 0) trackIndex = composition.timeline.findIndex(track => track.target === layerId && !track.targets && !track.group && !track.segments && !track.shapes && track.effect === undefined && (track.phase ?? "enter") === "enter" && resolveTrackStart(track, composition.labels) < roundedTime);
+				if (trackIndex < 0) {
+					composition.timeline.push({ target: layerId, phase: "enter", at: 0, duration: roundedTime, properties: { [property]: [base, value] }, keyframeTimes: { [property]: [0, roundedTime] }, ease: "outCubic" });
+					selected = { trackIndex: composition.timeline.length - 1, property, index: 1 };
+					continue;
+				}
+				const track = composition.timeline[trackIndex]!;
+				const offset = roundedTime - resolveTrackStart(track, composition.labels);
+				const result = setMotionNumericKeyframe(track, property, offset, base, value);
+				if (result.error) return result.error;
+				selected = { trackIndex, property, index: result.index };
+			}
+			return null;
+		};
+		const preview = structuredClone(motion);
+		const error = mutate(preview);
+		if (error) { this.showStatusMessage(error); return false; }
+		if (!this.applyMotionEdit(candidate => { mutate(candidate); }, null, { rerenderInspector: true })) {
+			this.showStatusMessage("No se pudo crear el fotograma espacial.");
+			return false;
+		}
+		if (selected) {
+			this.selectedV2Keyframe = selected;
+			this.selectedV2KeyframeIndices = new Set([selected.index]);
+			this.updateTimelineDock();
+		}
+		return true;
+	}
+
 	private startElementDrag(e: MouseEvent, elem: DeathScreenElement) {
 		if (e.button !== 0 || this.isPlayingSequence) return;
 		if (!this.selectedElementIds.has(elem.id)) {
@@ -10180,6 +10331,7 @@ export class DeathScreenEditor {
 	private exitCanvasAnimationView(): void {
 		const wasActive = this.isCanvasAnimationView || this.canvasPreviewRenderer !== null || this.canvasPreviewContainerEl !== null;
 		this.isCanvasAnimationView = false;
+		if (this.spatialCanvasControlsEl) this.spatialCanvasControlsEl.style.display = "";
 		this.disposeCanvasMotionPreview();
 		if (wasActive) {
 			this.syncCanvasLayerVisibility();
@@ -10188,6 +10340,7 @@ export class DeathScreenEditor {
 
 	private enterCanvasAnimationView(motion: MotionComposition): void {
 		this.isCanvasAnimationView = true;
+		if (this.spatialCanvasControlsEl) this.spatialCanvasControlsEl.style.display = "none";
 		this.rebuildVisibleMotionPreview(motion);
 	}
 

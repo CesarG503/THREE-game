@@ -1,9 +1,8 @@
 # Siguiente acción · Grand Creative Evolution
 
 - **Rama:** `Walter`; sin push, sin cambios en `main` ni `swing`.
-- **Último commit:** `d8bb282` (`Verify creative gallery compositions in browser`).
-- **Composiciones:** Reconstrucción (Motion v2, efecto de reconstrucción por caracteres, 36 fragmentos instanciados, cámara/luces y salida espacial) y Bauhaus (dirección editorial/vectorial con morph/orbita) validadas en el contrato, galería y navegador. Capturas visibles en `work/viper-motion-1.2/qa-reconstruccion-fragmentos.png`, `qa-reconstruccion-ensamblada.png`, `qa-bauhaus-editorial.png`.
-- **Verificación:** contrato 24/24; E2E ambas composiciones 2/2; tests espaciales 5/5; build Vite y typecheck correctos.
-- **Siguiente:** probar desde Studio la ruta de presets → edición rápida → código/Studio → importar/exportar → guardar/recargar, comprobando que `spatialScene`, capas instanciadas, efectos y pistas no se pierdan.
-- **Luego:** recorrido EDD en una muerte real dentro de mapa QA nuevo; WebMCP; salida/respawn, rendimiento, seguridad y consolidación. Revisar `.viper-ai/TAREAS.md` sin modificar los archivos de estado personales que están sucios.
-- **Preservación:** los mapas, borradores, reportes y evidencias preexistentes quedan fuera de commits; no push.
+- **Checkpoint:** `d8bb282` verificó las dos composiciones en el navegador. Desde ahí se completaron rig de luces (`686b959`), coreografía de grupos (`471e360`), Reconstrucción en la galería (`c219e67`), verificación visual (`d8bb282`) y recorrido importación/edición/exportación/recarga (`reconstructionStudioRoundtrip.spec.ts`).
+- **Jerarquía:** padre/pivote, transformaciones locales, ciclos y límites están implementados en `bbbf60f`; manipulación en coordenadas del padre en `763354d`; controles de Studio e historial en `spatialCanvasSelection.spec.ts`.
+- **Persistencia/runtime autenticados:** API reiniciada desde esta rama para alinear su contrato. Mapa QA privado `cmxnu45pg0002nsvko54toa3w`, guardado v2 y recargado: 36 fragmentos, 16 pistas, rig de iluminación y reconstrucción de caracteres intactos. Muerte real mostró el lienzo espacial; respawn restauró HUD y cámara, sin errores de página. Evidencia: `work/viper-motion-1.2/qa-reconstruccion-auth-results.json` y `qa-reconstruccion-auth-death.png`.
+- **Siguiente:** persistir la prueba autenticada y recorrer presets → personalización rápida → Studio y WebMCP. WebMCP tiene documentación de prueba en Edge 158, pero falta un test reproducible versionado en esta rama. Después: salida temprana/respawn real, medición comparable de rendimiento y revisión de seguridad/consolidación.
+- **Preservación:** no se tocaron los mapas personales, cielo ni entorno. Los archivos de estado/reportes preexistentes con cambios locales quedan fuera de commits; no push.

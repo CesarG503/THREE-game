@@ -3,7 +3,7 @@ import "animejs/adapters/three";
 import { commitChanges, getInstances } from "animejs/adapters/three";
 import { createTimeline, type Timeline } from "animejs/timeline";
 import { stagger } from "animejs/utils";
-import { MOTION_CAMERA_TARGET, MOTION_LIGHTING_TARGET, resolveTrackStart, type MotionComposition, type MotionLayer, type MotionTrack, type SpatialMotionLayer } from "../../../../server/shared/viperMotionContract";
+import { MOTION_CAMERA_TARGET, MOTION_LIGHTING_TARGET, computeStaggerDelays, resolveTrackStart, type MotionComposition, type MotionLayer, type MotionTrack, type SpatialMotionLayer } from "../../../../server/shared/viperMotionContract";
 import { timedMotionValues, toAnimeEase, type MotionTimelineExtension, type MotionPreviewController } from "./MotionTimeline";
 
 type PhaseRanges = MotionPreviewController["phases"];
@@ -201,7 +201,14 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 			const phase = track.phase ?? "enter";
 			if (phase === "exit" && !includeExit) continue;
 			if (exitOnly && phase !== "exit") continue;
-			const start = ranges[phase].start + resolveTrackStart(track, composition.labels) / (composition.speed ?? 1);
+			const orderedTargets = track.targets?.length
+				? track.targets
+				: track.group
+					? composition.layers.filter(layer => layer.group === track.group).map(layer => layer.id)
+					: [track.target!];
+			const targetIndex = Math.max(0, orderedTargets.indexOf(entry.layer.id));
+			const targetDelays = orderedTargets.length > 1 ? computeStaggerDelays(track.stagger, orderedTargets.length) : [track.stagger?.start ?? 0];
+			const start = ranges[phase].start + (resolveTrackStart(track, composition.labels) + targetDelays[targetIndex]!) / (composition.speed ?? 1);
 			const props = track.properties;
 			const speed = composition.speed ?? 1;
 			const timed = (key: string, values: number[]) => timedMotionValues(values, track.keyframeTimes?.[key], speed, track.segmentEases?.[key]);

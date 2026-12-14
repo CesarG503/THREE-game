@@ -169,7 +169,7 @@ La opacidad actualiza la transparencia del material mientras la pista se reprodu
 
 Las pistas espaciales `exit` se reproducen en la misma escena WebGL durante el cierre de muerte, carga o transición. La pantalla de muerte traslada esa escena a la presentación visual de salida y libera sus recursos al terminar, mientras el respawn continúa inmediatamente. Si se interrumpe `enter` antes de completarse, la geometría conserva su pose actual y se desvanece sin saltar al primer valor de `exit`. Las pistas `exit` de texto/SVG siguen su secuencia normal.
 
-**Grupos.** Varias capas con el mismo `"group": "nombre"` forman un grupo, y una sola pista puede animarlas todas en cadena (sección 3).
+**Grupos.** Varias capas con el mismo `"group": "nombre"` forman un grupo, y una sola pista puede animarlas todas en cadena (sección 3). En una pista espacial colectiva, `stagger` retrasa cada capa espacial en el orden de la composición (o según `from`, `pattern`, `seed` y los demás campos de escalonado existentes); en cada capa, el escalonado de sus instancias continúa aplicándose individualmente. El Inspector de Studio permite ajustar el intervalo y el origen del escalonado. Los presupuestos existentes de destinos, duración y propiedades siguen limitando la expansión.
 
 ## 3. Pistas (`timeline`)
 

@@ -59,3 +59,51 @@ test("Spatial Motion coreografía la iluminación aislada dentro de Three.js", a
 	expect(result.resources.renderersDisposed).toBe(result.resources.renderersCreated);
 	expect(result.hostClean).toBe(true);
 });
+
+test("MotionTimeline escalona un grupo espacial en orden determinista", async ({ page }) => {
+	await page.route("**/spatial-group-choreography", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><html><body><div id='host' style='width:900px;height:560px'></div></body></html>" }));
+	await page.goto("/spatial-group-choreography");
+	const result = await page.evaluate(async () => {
+		const { createSpatialCompositionScene } = await import("/src/client/ui/studio/SpatialCompositionScene.ts");
+		const { createTimeline } = await import("/node_modules/animejs/dist/modules/timeline/index.js");
+		const spatial = { primitive: "box", dimensions: [0.8, 0.8, 0.8], position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], instances: { count: 1, radius: 0, distribution: "ring", staggerMs: 0, seed: 8 }, material: "cyan", lighting: "cool" };
+		const composition: any = { schemaVersion: 2, name: "Secuencia grupal", compatibleTypes: ["death"], durationMs: 1000, layers: ["one", "two", "three"].map(id => ({ id, type: "spatial", group: "formation", spatial })), timeline: [{ group: "formation", phase: "enter", at: 0, duration: 600, ease: "linear", stagger: { each: 200, from: "first", seed: 2 }, properties: { spatialX: [0, 3] } }] };
+		const host = document.querySelector("#host") as HTMLElement, scene = createSpatialCompositionScene(host, composition);
+		const timeline = createTimeline({ autoplay: false, onUpdate: () => scene.onUpdate() });
+		scene.installTimeline(timeline, { enter: { start: 0, end: 1000 }, ambient: { start: 1000, end: 1000 }, exit: { start: 1000, end: 1000 } });
+		const centers = (time: number) => { timeline.seek(time); return ["one", "two", "three"].map(id => scene.projectLayerCenter(id)!.x); };
+		const start = centers(0), at250 = centers(250), at500 = centers(500);
+		scene.dispose(); return { start, at250, at500, resources: scene.resourceStats() };
+	});
+	expect(result.at250[0]).toBeGreaterThan(result.at250[1]);
+	expect(result.at250[1]).toBeGreaterThan(result.at250[2]);
+	expect(result.at500[0]).toBeGreaterThan(result.at500[1]);
+	expect(result.at500[1]).toBeGreaterThan(result.at500[2]);
+	expect(result.start[0]).toBeCloseTo(result.start[2], 1);
+	expect(result.resources.renderersDisposed).toBe(result.resources.renderersCreated);
+});
+
+test("Studio permite ajustar el escalonado de una composición espacial colectiva", async ({ page }) => {
+	await page.route("**/spatial-group-studio", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><body><div id="studio" style="height:100vh"></div><script type="module">
+		import { DeathScreenEditor } from "/src/client/ui/DeathScreenEditor.ts";
+		import { createDefaultExperienceModes } from "/src/client/types/experienceMode.types.ts";
+		const mode = createDefaultExperienceModes().modes[0], spatial = { primitive: "box", dimensions: [1, 1, 1], position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], instances: { count: 1, radius: 0, distribution: "ring", staggerMs: 0, seed: 1 }, material: "cyan", lighting: "cool" };
+		mode.deathScreen.motion = { schemaVersion: 2, name: "Grupo", compatibleTypes: ["death"], durationMs: 1200, layers: ["one", "two", "three"].map(id => ({ id, type: "spatial", group: "formation", spatial })), timeline: [{ group: "formation", at: 0, duration: 600, stagger: { each: 150, from: "first" }, properties: { spatialX: [0, 3] } }] };
+		mode.deathScreen.elements = ["one", "two", "three"].map(id => ({ id, type: "spatial", name: id, x: 50, y: 50, width: 20, height: 20, style: {} }));
+		const editor = new DeathScreenEditor({ mode, onSync: () => {} }); editor.render(document.querySelector("#studio")); window.editor = editor;
+	</script></body></html>` }));
+	await page.goto("/spatial-group-studio");
+	await expect.poll(() => page.evaluate(() => Boolean((window as any).editor))).toBe(true);
+	await page.getByRole("button", { name: "Avanzado — Editor completo" }).click();
+	await page.evaluate(() => { const editor = (window as any).editor; editor.selectMotionTrack(0); editor.updatePropertiesPanel(); });
+	const stagger = page.getByRole("spinbutton", { name: "Escalonado cada (ms)" });
+	await expect(stagger).toHaveValue("150");
+	await stagger.fill("240"); await stagger.press("Tab");
+	await page.getByRole("combobox", { name: "Escalonado desde" }).selectOption("center");
+	const authored = await page.evaluate(() => (window as any).editor.getV2Motion().timeline[0]);
+	expect(authored.group).toBe("formation");
+	expect(authored.stagger.each).toBe(240);
+	expect(authored.stagger.from).toBe("center");
+	expect(authored.properties.spatialX).toEqual([0, 3]);
+	await page.evaluate(() => (window as any).editor.dispose());
+});

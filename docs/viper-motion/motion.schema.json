@@ -3875,6 +3875,196 @@
                 },
                 "description": "desfase de instancias (±20). Se anima en: layer."
               },
+              "spatialMaterialColor": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "description": "color del material espacial (#rrggbb). Se anima en: layer."
+              },
+              "spatialMetalness": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "metalness espacial (0–1). Se anima en: layer."
+              },
+              "spatialRoughness": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "rugosidad espacial (0–1). Se anima en: layer."
+              },
+              "spatialEmissiveIntensity": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 3
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "intensidad emisiva espacial (0–3). Se anima en: layer."
+              },
+              "spatialMaterialOpacity": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "opacidad del material espacial (0–1). Se anima en: layer."
+              },
               "cameraPositionX": {
                 "type": "array",
                 "minItems": 2,
@@ -4280,6 +4470,11 @@
                 "spatialInstanceRotation",
                 "spatialInstanceScale",
                 "spatialInstanceOffset",
+                "spatialMaterialColor",
+                "spatialMetalness",
+                "spatialRoughness",
+                "spatialEmissiveIntensity",
+                "spatialMaterialOpacity",
                 "cameraPositionX",
                 "cameraPositionY",
                 "cameraPositionZ",
@@ -4353,6 +4548,11 @@
                 "spatialInstanceRotation",
                 "spatialInstanceScale",
                 "spatialInstanceOffset",
+                "spatialMaterialColor",
+                "spatialMetalness",
+                "spatialRoughness",
+                "spatialEmissiveIntensity",
+                "spatialMaterialOpacity",
                 "cameraPositionX",
                 "cameraPositionY",
                 "cameraPositionZ",

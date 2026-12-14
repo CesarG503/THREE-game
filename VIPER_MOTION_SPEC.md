@@ -114,6 +114,27 @@ Cada componente de `position` y `target` acepta −30 a 30; la distancia entre a
 
 El objeto `spatial` acepta además `materialOptions`, con todos sus campos opcionales: `color` y `emissive` como `#rrggbb`; `metalness`, `roughness` y `opacity` de 0 a 1; `emissiveIntensity` de 0 a 3. Los campos omitidos toman los valores del material prediseñado elegido. Ejemplo: `"materialOptions": { "color": "#f4d5a1", "metalness": 0.8, "roughness": 0.2, "emissive": "#54240d", "emissiveIntensity": 0.6, "opacity": 0.85 }`. No se admiten shaders ni URLs en estos campos.
 
+Una pista dirigida a una capa espacial puede animar el material compartido por sus instancias: `spatialMaterialColor` con colores literales `#rrggbb`, `spatialMetalness` y `spatialRoughness` de 0 a 1, `spatialEmissiveIntensity` de 0 a 3 y `spatialMaterialOpacity` de 0 a 1. Se editan y temporizan como cualquier propiedad de Motion v2 (curvas por segmento, Auto-Key, fases y reproducción en el timeline). Por ejemplo:
+
+```json
+{
+  "target": "satellite",
+  "phase": "enter",
+  "at": 0,
+  "duration": 900,
+  "properties": {
+    "spatialMaterialColor": ["#00d2ff", "#f4d5a1"],
+    "spatialMetalness": [0.35, 0.85],
+    "spatialRoughness": [0.7, 0.2],
+    "spatialEmissiveIntensity": [0.2, 1.4],
+    "spatialMaterialOpacity": [1, 0.82]
+  },
+  "ease": "inOutSine"
+}
+```
+
+La opacidad actualiza la transparencia del material mientras la pista se reproduce. Se limita a valores numéricos y colores locales; no acepta texturas, shaders ni recursos externos.
+
 Las pistas espaciales `exit` se reproducen en la misma escena WebGL durante el cierre de muerte, carga o transición. La pantalla de muerte traslada esa escena a la presentación visual de salida y libera sus recursos al terminar, mientras el respawn continúa inmediatamente. Si se interrumpe `enter` antes de completarse, la geometría conserva su pose actual y se desvanece sin saltar al primer valor de `exit`. Las pistas `exit` de texto/SVG siguen su secuencia normal.
 
 **Grupos.** Varias capas con el mismo `"group": "nombre"` forman un grupo, y una sola pista puede animarlas todas en cadena (sección 3).

@@ -14595,7 +14595,7 @@ export class DeathScreenEditor {
 			for (const value of values) { const option = document.createElement("option"); option.value = value; option.textContent = value; input.appendChild(option); }
 			input.value = get(); input.onchange = () => { set(input.value as T); commit(); if (label === "Material" || label === "Padre espacial") this.updatePropertiesPanel(); }; wrap.appendChild(input); fields.appendChild(wrap);
 		};
-		type SpatialAutoKey = { property: string; read: (config: SpatialMotionLayer) => number; write: (config: SpatialMotionLayer, value: number) => void };
+		type SpatialAutoKey = { property: string; read: (config: SpatialMotionLayer) => number; write: (config: SpatialMotionLayer, value: number) => void; canRead?: (config: SpatialMotionLayer) => boolean };
 		const number = (label: string, min: number, max: number, step: number, get: () => number, set: (value: number) => void, autoKey?: SpatialAutoKey) => {
 			const wrap = document.createElement("label"); wrap.textContent = label; wrap.style.cssText = labelStyle;
 			const row = document.createElement("span"); row.style.cssText = "display:grid;grid-template-columns:minmax(0,1fr) 54px;gap:4px;align-items:center;";
@@ -14608,6 +14608,13 @@ export class DeathScreenEditor {
 				if (!save) return;
 				if (autoKey && this.autoKeyEnabled && this.timelineCurrentTime > 0) {
 					const baseConfig = this.getV2Motion()?.layers.find(candidate => candidate.id === layerId)?.spatial;
+					if (baseConfig && autoKey.canRead && !autoKey.canRead(baseConfig)) {
+						autoKey.write(draft, autoKey.read(baseConfig));
+						this.showStatusMessage("Auto-Key de escala requiere una escala uniforme; ajusta los ejes en el Inspector.");
+						this.spatialPreviewUpdateConfig?.(draft);
+						range.value = numeric.value = String(get());
+						return;
+					}
 					const base = baseConfig ? autoKey.read(baseConfig) : get();
 					if (base !== clamped) {
 						autoKey.write(draft, base);
@@ -14753,7 +14760,12 @@ export class DeathScreenEditor {
 		for (const [i, axis] of ["X", "Y", "Z"].entries()) number(`Rotación ${axis}°`, -720, 720, 1, () => draft.rotation[i]!, (value) => { draft.rotation[i] = value; }, {
 			property: `spatialRotation${axis}`, read: config => config.rotation[i]!, write: (config, value) => { config.rotation[i] = value; },
 		});
-		for (const [i, axis] of ["X", "Y", "Z"].entries()) number(`Escala ${axis}`, 0.01, 8, 0.05, () => draft.scale[i]!, (value) => { draft.scale[i] = value; });
+		for (const [i, axis] of ["X", "Y", "Z"].entries()) number(`Escala ${axis}`, 0.01, 8, 0.05, () => draft.scale[i]!, (value) => { draft.scale[i] = value; }, {
+			property: "spatialScale",
+			read: config => config.scale[0],
+			write: (config, value) => { config.scale = [value, value, value]; },
+			canRead: config => config.scale.every(value => Math.abs(value - config.scale[0]) <= .001),
+		});
 		headingSmall("Instancias · hasta 64 por pieza; 256 en total");
 		select("Distribución", ["ring", "helix", "line"], () => draft.instances.distribution, (value) => { draft.instances.distribution = value; });
 		number("Cantidad", 1, MOTION_LIMITS.spatialInstancesPerLayer, 1, () => draft.instances.count, (value) => { draft.instances.count = value; });

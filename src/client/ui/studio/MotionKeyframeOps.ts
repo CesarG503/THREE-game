@@ -56,8 +56,14 @@ export function resizeMotionTrack(track: MotionTrack, duration: number): { error
 /** Auto-Key a numeric property while keeping every other property's exact timing and curves intact. */
 export function setMotionNumericKeyframe(track: MotionTrack, property: string, offset: number, initial: number, value: number): KeyframeEditResult {
 	if (!Number.isInteger(offset) || offset <= 0 || offset > MOTION_LIMITS.durationMs || !Number.isFinite(initial) || !Number.isFinite(value)) return { error: "El fotograma necesita un tiempo y valores numéricos válidos." };
+	return setMotionKeyframe(track, property, offset, initial, value);
+}
+
+/** Auto-Key a validated number or color without retiming any other property's inner keyframes. */
+export function setMotionKeyframe(track: MotionTrack, property: string, offset: number, initial: MotionValue, value: MotionValue): KeyframeEditResult {
+	if (!Number.isInteger(offset) || offset <= 0 || offset > MOTION_LIMITS.durationMs) return { error: "El fotograma necesita un tiempo y valores válidos." };
 	const values = track.properties[property];
-	if (values !== undefined && !Array.isArray(values)) return { error: `${property}: la propiedad no admite Auto-Key numérico.` };
+	if (values !== undefined && !Array.isArray(values)) return { error: `${property}: la propiedad no admite Auto-Key.` };
 	if (offset > track.duration) {
 		for (const [key, list] of Object.entries(track.properties)) {
 			if (!Array.isArray(list) || !motionKeyframeTimes(track, key) || list.length >= MOTION_LIMITS.keyframes) return { error: `${key}: no se puede ampliar la pista sin alterar sus fotogramas.` };

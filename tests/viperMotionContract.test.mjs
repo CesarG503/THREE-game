@@ -129,6 +129,26 @@ test('iluminación 3D: rig persistente y pistas de color, intensidad y posición
   rejects(v2({ spatialScene: { lightingRig: { keyPosition: [0, 21, 0] } }, layers, timeline: [] }), /keyPosition/);
 });
 
+test('Eclipse · Reconstrucción: preset de galería conserva capas previas y añade motion v2 espacial acotado', () => {
+  const preset = JSON.parse(readFileSync(new URL('../src/client/ui/studio/presets/reconstruccion.json', import.meta.url), 'utf8'));
+  const result = validateMotionComposition(preset, { context: 'death' });
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.composition.schemaVersion, 2);
+  assert.ok(result.composition.layers.some((layer) => layer.id === 'eclipse-fragments' && layer.spatial.instances.count === 36));
+  assert.ok(result.composition.timeline.some((track) => track.effect === 'reconstruir' && track.segments === 'chars'));
+  assert.ok(result.composition.timeline.some((track) => track.target === 'eclipse-fragments' && track.phase === 'exit'));
+});
+
+test('Bauhaus: segunda dirección artística conserva vector, morph, órbita y parámetros editables', () => {
+  const preset = JSON.parse(readFileSync(new URL('../src/client/ui/studio/presets/bauhaus.json', import.meta.url), 'utf8'));
+  const result = validateMotionComposition(preset, { context: 'death' });
+  assert.deepEqual(result.errors, []);
+  assert.ok(result.composition.layers.some((layer) => layer.id === 'composicion-bauhaus' && layer.shapes.length >= 9));
+  assert.ok(result.composition.timeline.some((track) => track.properties?.motionPath));
+  assert.ok(result.composition.timeline.some((track) => track.properties?.morph));
+  assert.ok(result.composition.params.accent);
+});
+
 test('Auto-Key de color conserva los tiempos y valores numéricos de las demás propiedades', () => {
   const track = { target: 'metal', at: 0, duration: 600, properties: { spatialMetalness: [0.1, 0.5, 0.8] }, keyframeTimes: { spatialMetalness: [0, 200, 600] } };
   const result = setMotionKeyframe(track, 'spatialMaterialColor', 400, '#00d2ff', '#ff8b4a');

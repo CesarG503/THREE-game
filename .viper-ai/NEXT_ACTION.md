@@ -1,9 +1,10 @@
 # Siguiente acción · Grand Creative Evolution
 
 - **Rama:** `Walter`; sin push, sin cambios en `main` ni `swing`.
-- **Último commit:** `686b959` (`Animate spatial lighting rig`).
-- **Entregado/verificado:** jerarquía padre/pivote, manipulación en espacio local, Auto-Key espacial/cámara/material/luces, materiales y luces animables. Las pistas espaciales colectivas ya distribuyen el stagger determinista entre capas; Studio edita el intervalo y el origen, sin cambiar el contrato de `group`.
-- **Verificación:** contrato 22/22; Playwright espacial 5/5 (selección, material, iluminación, grupo/runtime y edición de stagger en Studio); Vite build y `tsc --noEmit` correctos. Se actualizó Graphify: 6,982 nodos, 18,765 relaciones, 251 comunidades; Gemini ausente para reetiquetar.
-- **Siguiente acción inmediata:** autoría y evaluación de “Eclipse · Reconstrucción” con las capacidades existentes, seguida por una segunda composición realmente distinta. Mantenerlo ligero y aplicable desde la galería.
-- **Después:** personalización/presets, EDD, WebMCP, persistencia/import-export, runtime de muerte/transiciones y consolidación. El tablero `.viper-ai/TAREAS.md` conserva los pendientes de persistencia autenticada, armas y rendimiento real.
-- **Preservación:** no incluir mapas QA, borradores, evidencias ni cambios personales preexistentes en commits.
+- **Último commit:** `471e360` (`Choreograph spatial groups with stagger`).
+- **Entregado:** iluminación 3D animable y Auto-Key; coreografía colectiva con stagger determinista usando `MotionTimeline`, editable desde Studio. Jerarquías padre/pivote y manipulación local continúan compatibles.
+- **Composiciones:** `Eclipse · Reconstrucción` refinada a Motion v2: tipografía por caracteres con efecto reconstruir, 36 fragmentos 3D que se ensamblan, luces/cámara configurables, cúbico de salida coordinado. Segunda dirección validada: `Bauhaus`, editorial/vectorial, morph y órbita, con acento personalizable. Ambas ya estaban conectadas a la galería existente.
+- **Verificación de este avance:** contrato 24/24; Playwright de galería y composición 2/2; pruebas espaciales previas 5/5; Vite build y `tsc --noEmit` código 0. Capturas reales: `work/viper-motion-1.2/qa-reconstruccion-fragmentos.png`, `qa-reconstruccion-ensamblada.png`, `qa-bauhaus-editorial.png`.
+- **Siguiente acción:** recorrer personalización rápida y Studio avanzado para estas composiciones, confirmar guardado/import/export sin pérdida y hacer recorrido EDD con una muerte real en mapa QA nuevo.
+- **Después:** WebMCP, verificar persistencia del JSON v2 de extremo a extremo, probar salida/respawn, rendimiento y seguridad/consolidación. Tablero vigente `.viper-ai/TAREAS.md`.
+- **Preservación:** no incluir cambios personales, mapas QA o evidencias en commits; los PNG permanecen locales.

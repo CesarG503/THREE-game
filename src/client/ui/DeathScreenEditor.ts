@@ -456,8 +456,14 @@ export class DeathScreenEditor {
 				});
 				if (!isV2) {
 					const previous = composition.timeline;
-					const tracks: MotionComposition["timeline"] = [];
+					// Imported v1 compositions can own tracks without mirroring them in element.keyframes.
+					// Only rebuild targets whose keyframes are explicitly edited in the visual editor.
+					const keyedTargets = new Set((this.screen.elements || [])
+						.filter((element) => Array.isArray(element.keyframes))
+						.map((element) => element.id));
+					const tracks: MotionComposition["timeline"] = previous.filter((track) => !keyedTargets.has(track.target));
 					for (const element of this.screen.elements || []) {
+						if (!keyedTargets.has(element.id)) continue;
 						const frames = [...(element.keyframes || [])].sort((a, b) => a.time - b.time);
 						for (let index = 1; index < frames.length; index++) {
 							const start = frames[index - 1] as unknown as Record<string, unknown>;

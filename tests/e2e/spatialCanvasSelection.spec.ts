@@ -274,7 +274,7 @@ test("Studio selecciona objetos 3D reales y arrastra su posición con historial"
 	await spatialInspector.getByRole("spinbutton", { name: "Escala X" }).fill("1.5");
 	await spatialInspector.getByRole("spinbutton", { name: "Escala X" }).press("Tab");
 	await page.evaluate(() => { (window as any).editor.selectElement("right"); });
-	await page.getByRole("button", { name: /Auto-Key ON/ }).click();
+	await expect(page.getByRole("button", { name: /Auto-Key ON/ })).toBeVisible();
 	await page.evaluate(() => { const editor = (window as any).editor; editor.exitCanvasAnimationView(); editor.timelineCurrentTime = 0; editor.updateCanvas(); });
 	await page.getByRole("button", { name: "Gizmo 3D Mover XY" }).click();
 	const localDrag = await page.evaluate(() => {
@@ -296,6 +296,18 @@ test("Studio selecciona objetos 3D reales y arrastra su posición con historial"
 	const localAfter = await page.evaluate(() => (window as any).editor.getV2Motion().layers.find((layer: any) => layer.id === "right").spatial.position);
 	expect(localAfter[0] - localDrag!.initial[0]).toBeCloseTo(localDrag!.delta.x, 1);
 	expect(localAfter[1] - localDrag!.initial[1]).toBeCloseTo(localDrag!.delta.y, 1);
+	await page.evaluate(() => { const editor = (window as any).editor; editor.timelineCurrentTime = 1700; editor.updateTimelineDock(); });
+	await spatialInspector.getByRole("spinbutton", { name: "Escala X" }).fill("2");
+	await spatialInspector.getByRole("spinbutton", { name: "Escala X" }).press("Tab");
+	const scaleKey = await page.evaluate(() => {
+		const motion = (window as any).editor.getV2Motion(), layer = motion.layers.find((candidate: any) => candidate.id === "right");
+		const track = motion.timeline.find((candidate: any) => candidate.target === "right" && candidate.properties.spatialScale);
+		return { base: layer.spatial.scale, values: track?.properties.spatialScale, times: track?.keyframeTimes.spatialScale };
+	});
+	expect(scaleKey.base).toEqual([1, 1, 1]);
+	expect(scaleKey.values).toEqual([1, 2]);
+	expect(scaleKey.times).toEqual([0, 1700]);
+	await page.evaluate(() => { const editor = (window as any).editor; editor.exitCanvasAnimationView(); editor.timelineCurrentTime = 0; editor.updateCanvas(); });
 	await spatialInspector.getByRole("button", { name: "Previsualizar 3D" }).click();
 	const spatialPreview = page.getByRole("dialog", { name: "Vista previa espacial de Viper Motion" });
 	await expect(spatialPreview).toBeVisible();

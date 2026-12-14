@@ -1,5 +1,57 @@
 import { test, expect } from "@playwright/test";
 
+test("el timeline desplaza una selección de keyframes de varias propiedades como una sola edición", async ({ page }) => {
+	await page.route("**/motion-multi-property-selection", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><body><div id="studio" style="height:100vh"></div><script type="module">
+		import { DeathScreenEditor } from "/src/client/ui/DeathScreenEditor.ts";
+		import { createDefaultExperienceModes } from "/src/client/types/experienceMode.types.ts";
+		const mode = createDefaultExperienceModes().modes[0];
+		mode.deathScreen.motion = { schemaVersion: 2, name: "Multi QA", compatibleTypes: ["death"], durationMs: 1200,
+			layers: [{ id: "title", type: "title", content: "MULTI", x: 50, y: 50, width: 40, height: 10 }],
+			timeline: [{ target: "title", at: 0, duration: 1000, phase: "enter", properties: { opacity: [0, .5, 1], scale: [1, 1.5, 2] }, keyframeTimes: { opacity: [0, 400, 1000], scale: [0, 600, 1000] }, ease: "linear" }] };
+		mode.deathScreen.elements = [{ id: "title", type: "title", name: "Multi", content: "MULTI", x: 50, y: 50, width: 40, height: 10, style: {} }];
+		const editor = new DeathScreenEditor({ mode, onSync: () => {} }); editor.render(document.querySelector("#studio")); window.editor = editor;
+	</script></body></html>` }));
+	await page.goto("/motion-multi-property-selection");
+	await expect.poll(() => page.evaluate(() => Boolean((window as any).editor))).toBe(true);
+	await page.getByRole("button", { name: "Avanzado — Editor completo" }).click();
+	const opacity = page.getByRole("button", { name: "Fotograma opacity 400 ms de pista" });
+	const scale = page.getByRole("button", { name: "Fotograma scale 600 ms de pista" });
+	await opacity.click();
+	await scale.click({ modifiers: ["Shift"] });
+	await expect(opacity).toHaveAttribute("aria-pressed", "true");
+	await expect(scale).toHaveAttribute("aria-pressed", "true");
+	const box = await opacity.boundingBox();
+	expect(box).not.toBeNull();
+	const trackWidth = await opacity.evaluate(element => element.parentElement!.getBoundingClientRect().width);
+	const startX = box!.x + box!.width / 2;
+	const y = box!.y + box!.height / 2;
+	await page.mouse.move(startX, y);
+	await page.mouse.down();
+	await page.mouse.move(startX + trackWidth * (100 / 1200), y, { steps: 4 });
+	await page.mouse.up();
+	await expect.poll(() => page.evaluate(() => {
+		const track = (window as any).editor.getV2Motion().timeline[0];
+		return { opacity: track.keyframeTimes.opacity, scale: track.keyframeTimes.scale };
+	})).toMatchObject({ opacity: [0, expect.any(Number), 1000], scale: [0, expect.any(Number), 1000] });
+	const moved = await page.evaluate(() => {
+		const track = (window as any).editor.getV2Motion().timeline[0];
+		return { opacity: track.keyframeTimes.opacity[1], scale: track.keyframeTimes.scale[1] };
+	});
+	expect(moved.opacity).toBeGreaterThan(400);
+	expect(moved.scale - moved.opacity).toBe(200);
+	await page.getByRole("button", { name: "Deshacer" }).click();
+	await expect.poll(() => page.evaluate(() => (window as any).editor.getV2Motion().timeline[0].keyframeTimes.scale)).toEqual([0, 600, 1000]);
+	const rejected = await page.evaluate(async () => {
+		const { shiftMotionKeyframeSelection } = await import("/src/client/ui/studio/MotionKeyframeOps.ts");
+		const track = structuredClone((window as any).editor.getV2Motion().timeline[0]);
+		const result = shiftMotionKeyframeSelection(track, [{ property: "opacity", indices: [1] }, { property: "scale", indices: [1] }], 500);
+		return { error: result.error, opacity: track.keyframeTimes.opacity, scale: track.keyframeTimes.scale };
+	});
+	expect(rejected.error).toContain("colisiona");
+	expect(rejected.opacity).toEqual([0, 400, 1000]);
+	expect(rejected.scale).toEqual([0, 600, 1000]);
+});
+
 test("Studio copia un fotograma entre propiedades, muestra su valor y lo conserva al recargar", async ({ page }) => {
 	await page.route("**/motion-temporal-authoring", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><body><div id="studio" style="height:100vh"></div><script type="module">
 		import { DeathScreenEditor } from "/src/client/ui/DeathScreenEditor.ts";

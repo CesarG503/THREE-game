@@ -76,6 +76,25 @@ El `viewBox` conserva la proporción. Para una barra alta, usa un `viewBox` estr
 
 `primitive`: `box`, `sphere`, `torus`, `cylinder`. `material`: `titanium`, `ceramic`, `cyan`, `amber`. `lighting`: `studio`, `cool`, `warm`. `distribution`: `ring`, `helix`, `line`. `dimensions`: tres números de 0.05 a 5; `position`: −20 a 20; `rotation`: grados de −720 a 720; `scale`: 0.01 a 8. Cada capa admite 1–64 instancias; la composición, 256 en total. `radius`: 0–20; `staggerMs`: entero 0–200; `seed`: entero 0–2147483647. Las pistas pueden animar `spatialX`, `spatialY`, `spatialZ`, `spatialRotationX`, `spatialRotationY`, `spatialRotationZ`, `spatialScale`, `spatialRadius`, `spatialInstanceRotation`, `spatialInstanceScale` y `spatialInstanceOffset`.
 
+Una capa espacial también puede declarar `"parent": "id-capa"` y `"pivot": [x, y, z]`. Ambos son opcionales; al omitirlos, las composiciones anteriores conservan su resultado. `parent` debe apuntar a otra capa espacial de la misma composición. Las relaciones forman una jerarquía de transformaciones locales con un máximo de 8 enlaces padre/hijo y sin ciclos. El `position`, `rotation` y `scale` de cada capa se aplican en el espacio local de su padre; la posición de lienzo `x/y` aporta un desplazamiento local al ancla. Transformar una capa padre mueve, rota y escala colectivamente a sus descendientes. `pivot` es el origen local de rotación y escala, en unidades de escena; si se omite, es `[0, 0, 0]`. Las pistas espaciales siguen expresando posición local de la capa y el runtime mantiene ese pivote al animarla. El campo `group` existente solo elige varias capas como destinos de una pista; no crea jerarquía ni altera el espacio de coordenadas.
+
+Ejemplo de jerarquía local compatible:
+
+```json
+{
+  "id": "satellite",
+  "type": "spatial",
+  "x": 50, "y": 50, "width": 20, "height": 20,
+  "spatial": {
+    "primitive": "sphere", "dimensions": [0.35, 0.35, 0.35],
+    "position": [2, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1],
+    "pivot": [0.5, 0, 0], "parent": "core",
+    "instances": { "count": 1, "radius": 0, "distribution": "ring", "staggerMs": 0, "seed": 1 },
+    "material": "cyan", "lighting": "cool"
+  }
+}
+```
+
 **Dirección visual de la escena 3D (opcional, Motion v2):** coloca `spatialScene` en la raíz de la composición, no dentro de una capa. La cámara es exclusiva de la escena de Viper Motion; nunca altera la cámara del juego. Si se omite, se usa posición `[0, 3.5, 14]`, objetivo `[0, 0, 0]` y FOV `42`. La iluminación global usa el valor `lighting` de la primera capa espacial solo como compatibilidad con composiciones anteriores. Al definir `spatialScene.lighting`, el resultado deja de depender del orden de las capas.
 
 ```json

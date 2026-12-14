@@ -186,6 +186,38 @@ test("Studio selecciona objetos 3D reales y arrastra su posición con historial"
 	expect(cameraMotion.track?.keyframeTimes.cameraPositionX).toEqual([0, 1500]);
 	await expect(page.getByRole("button", { name: /Cámara creativa/ }).first()).toBeVisible();
 	await page.evaluate(() => { const editor = (window as any).editor; editor.exitCanvasAnimationView(); editor.updateCanvas(); });
+	await page.evaluate(() => { (window as any).editor.selectElement("right"); });
+	await spatialInspector.getByRole("combobox", { name: "Padre espacial" }).selectOption("left");
+	await spatialInspector.getByRole("spinbutton", { name: "Pivote X" }).fill("0.5");
+	await spatialInspector.getByRole("spinbutton", { name: "Pivote X" }).press("Tab");
+	const hierarchyBefore = await page.evaluate(() => {
+		const editor = (window as any).editor, motion = editor.getV2Motion();
+		return { right: editor.canvasSpatialScene.projectLayerCenter("right"), parentX: motion.layers.find((layer: any) => layer.id === "left").spatial.position[0], child: motion.layers.find((layer: any) => layer.id === "right").spatial };
+	});
+	expect(hierarchyBefore.child.parent).toBe("left");
+	expect(hierarchyBefore.child.pivot).toEqual([0.5, 0, 0]);
+	await page.evaluate(() => { (window as any).editor.selectElement("left"); });
+	await spatialInspector.getByRole("spinbutton", { name: "Posición X" }).fill(String(hierarchyBefore.parentX + 1));
+	await spatialInspector.getByRole("spinbutton", { name: "Posición X" }).press("Tab");
+	const hierarchyAfter = await page.evaluate(() => {
+		const editor = (window as any).editor;
+		return { right: editor.canvasSpatialScene.projectLayerCenter("right") };
+	});
+	expect(hierarchyAfter.right!.x).toBeGreaterThan(hierarchyBefore.right!.x);
+	const hierarchyValid = await page.evaluate(async () => {
+		const { validateMotionComposition } = await import("/server/shared/viperMotionContract.ts");
+		const { syncMotionLayersFromElements } = await import("/src/client/ui/screens/MotionQuickEditor.ts");
+		const editor = (window as any).editor, motion = structuredClone(editor.getV2Motion());
+		syncMotionLayersFromElements(motion, editor.screen.elements);
+		return { errors: validateMotionComposition(motion, { context: "death" }).errors, right: motion.layers.find((layer: any) => layer.id === "right").spatial };
+	});
+	expect(hierarchyValid.errors).toEqual([]);
+	expect(hierarchyValid.right.parent).toBe("left");
+	expect(hierarchyValid.right.pivot).toEqual([0.5, 0, 0]);
+	await page.getByRole("button", { name: "Deshacer" }).click();
+	await expect.poll(() => page.evaluate(() => (window as any).editor.canvasSpatialScene.projectLayerCenter("right").x)).toBeLessThan(hierarchyAfter.right!.x);
+	await page.getByRole("button", { name: "Rehacer" }).click();
+	await expect.poll(() => page.evaluate(() => (window as any).editor.canvasSpatialScene.projectLayerCenter("right").x)).toBeCloseTo(hierarchyAfter.right!.x, 0);
 	await spatialInspector.getByRole("button", { name: "Previsualizar 3D" }).click();
 	const spatialPreview = page.getByRole("dialog", { name: "Vista previa espacial de Viper Motion" });
 	await expect(spatialPreview).toBeVisible();

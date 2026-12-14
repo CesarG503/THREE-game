@@ -83,6 +83,21 @@ test('capas espaciales independientes: comparten contrato y requieren geometría
   rejects(v2({ layers: [{ ...layers[0], shapes: [] }], timeline: [] }), /shapes/);
 });
 
+test('jerarquía espacial: permite padres locales acotados y rechaza referencias, ciclos y profundidad excesiva', () => {
+  const spatial = {
+    primitive: 'box', dimensions: [1, 1, 1], position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+    instances: { count: 1, radius: 0, distribution: 'ring', staggerMs: 0, seed: 1 }, material: 'cyan', lighting: 'cool',
+  };
+  const layers = Array.from({ length: 10 }, (_, i) => ({ id: `node${i}`, type: 'spatial', spatial: { ...spatial, ...(i ? { parent: `node${i - 1}` } : {}), ...(i === 1 ? { pivot: [0.5, -0.25, 0] } : {}) } }));
+  assert.deepEqual(validateMotionComposition(v2({ layers: layers.slice(0, 8), timeline: [] })).errors, []);
+  assert.deepEqual(validateMotionJson(v2({ layers: layers.slice(0, 8), timeline: [] })).errors, []);
+  rejects(v2({ layers: [{ ...layers[0], spatial: { ...spatial, parent: 'missing' } }], timeline: [] }), /no identifica una capa espacial/);
+  rejects(v2({ layers: [{ ...layers[0], spatial: { ...spatial, parent: 'plain' } }, { id: 'plain', type: 'panel' }], timeline: [] }), /no identifica una capa espacial/);
+  rejects(v2({ layers: [{ ...layers[0], spatial: { ...spatial, parent: 'node1' } }, { ...layers[1], spatial: { ...spatial, parent: 'node0' } }], timeline: [] }), /referencia circular/);
+  rejects(v2({ layers, timeline: [] }), /supera 8 niveles/);
+  rejects(v2({ layers: [{ ...layers[0], spatial: { ...spatial, pivot: [0, 21, 0] } }], timeline: [] }), /pivot/);
+});
+
 test('tiempos exactos por propiedad: acepta offsets crecientes y rechaza desajustes', () => {
   const track = { target: 'title', phase: 'enter', at: 0, duration: 1600, properties: { opacity: [0, 1, 0.5] }, keyframeTimes: { opacity: [0, 350, 1600] }, ease: 'linear' };
   assert.deepEqual(validateMotionComposition(v2({ timeline: [track] })).errors, []);

@@ -44,6 +44,7 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 	fill.position.set(-4, 1, -2);
 	scene.add(ambient, key, fill);
 	const entries: SpatialEntry[] = [];
+	const entriesById = new Map<string, SpatialEntry>();
 	const resources = { renderersCreated: 1, renderersDisposed: 0, meshesCreated: 0, meshesDisposed: 0, geometriesCreated: 0, geometriesDisposed: 0, materialsCreated: 0, materialsDisposed: 0 };
 	let selectedId: string | null = null;
 	const applySelection = () => {
@@ -125,14 +126,24 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 		const anchor = new THREE.Group();
 		anchor.position.set(((layer.x ?? 50) - 50) / 8, (50 - (layer.y ?? 50)) / 8, 0);
 		const group = new THREE.Group();
-		group.position.set(...config.position);
+		const pivot = config.pivot ?? [0, 0, 0];
+		group.position.set(config.position[0] + pivot[0], config.position[1] + pivot[1], config.position[2] + pivot[2]);
 		group.rotation.set(...config.rotation.map(THREE.MathUtils.degToRad) as [number, number, number]);
 		group.scale.set(...config.scale);
 		anchor.add(group);
 		scene.add(anchor);
 		const { mesh, directions, targets, offsets } = buildMesh(config, layer.id);
 		group.add(mesh);
-		entries.push({ layer, config, anchor, group, mesh, targets, radius: { value: config.instances.radius }, offsets, directions });
+		mesh.position.set(...(config.pivot ?? [0, 0, 0]).map(value => -value) as [number, number, number]);
+		const entry = { layer, config, anchor, group, mesh, targets, radius: { value: config.instances.radius }, offsets, directions };
+		entries.push(entry);
+		entriesById.set(layer.id, entry);
+	}
+	for (const entry of entries) {
+		const parent = entry.config.parent ? entriesById.get(entry.config.parent) : null;
+		if (!parent) continue;
+		scene.remove(entry.anchor);
+		parent.group.add(entry.anchor);
 	}
 	const applyScene = (next: MotionComposition) => {
 		const view = next.spatialScene?.camera;
@@ -180,7 +191,12 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 			const timed = (key: string, values: number[]) => timedMotionValues(values, track.keyframeTimes?.[key], speed, track.segmentEases?.[key]);
 			const common = { duration: track.duration / (composition.speed ?? 1), ease: toAnimeEase(track.ease),
 				...(!includeExit && phase === "ambient" ? { loop: true, alternate: track.alternate ?? true } : track.loop ? { loop: track.loop, alternate: track.alternate ?? false } : {}) };
-			const position = Object.fromEntries([["spatialX", "x"], ["spatialY", "y"], ["spatialZ", "z"]].flatMap(([from, to]) => numeric(props[from]) ? [[to, timed(from, numeric(props[from])!)]] : []));
+			const pivot = entry.config.pivot ?? [0, 0, 0];
+			const positionAxes: Array<[string, "x" | "y" | "z", 0 | 1 | 2]> = [["spatialX", "x", 0], ["spatialY", "y", 1], ["spatialZ", "z", 2]];
+			const position = Object.fromEntries(positionAxes.flatMap(([from, to, axis]) => {
+				const values = numeric(props[from]);
+				return values ? [[to, (timed(from, values) as number[]).map(value => value + pivot[axis])]] : [];
+			}));
 			if (Object.keys(position).length) timeline.add(entry.group.position, { ...position, ...common }, start);
 			const rotation = Object.fromEntries([["spatialRotationX", "x"], ["spatialRotationY", "y"], ["spatialRotationZ", "z"]].flatMap(([from, to]) => numeric(props[from]) ? [[to, timed(from, numeric(props[from])!.map(THREE.MathUtils.degToRad))]] : []));
 			if (Object.keys(rotation).length) timeline.add(entry.group.rotation, { ...rotation, ...common }, start);
@@ -246,7 +262,8 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 				const entry = entries[index]!;
 				const config = layer.spatial!;
 				entry.anchor.position.set(((layer.x ?? 50) - 50) / 8, (50 - (layer.y ?? 50)) / 8, 0);
-				entry.group.position.set(...config.position);
+				const pivot = config.pivot ?? [0, 0, 0];
+				entry.group.position.set(config.position[0] + pivot[0], config.position[1] + pivot[1], config.position[2] + pivot[2]);
 				entry.group.rotation.set(...config.rotation.map(THREE.MathUtils.degToRad) as [number, number, number]);
 				entry.group.scale.set(...config.scale);
 				const rebuildInstances = config.instances.count !== entry.config.instances.count || config.instances.distribution !== entry.config.instances.distribution;
@@ -272,7 +289,13 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 				entry.layer = layer;
 				entry.config = config;
 				entry.radius.value = config.instances.radius;
+				entry.mesh.position.set(...(config.pivot ?? [0, 0, 0]).map(value => -value) as [number, number, number]);
 				updateLayout(entry);
+			}
+			for (const entry of entries) {
+				const parent = entry.config.parent ? entriesById.get(entry.config.parent) : null;
+				if (parent && entry.anchor.parent !== parent.group) parent.group.add(entry.anchor);
+				else if (!parent && entry.anchor.parent !== scene) scene.add(entry.anchor);
 			}
 			applyScene(next);
 			applySelection();

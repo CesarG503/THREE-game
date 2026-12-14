@@ -6269,8 +6269,6 @@ export class DeathScreenEditor {
 	}
 
 	private applyV2AutoKeySpatialTransform(layerId: string, initial: SpatialMotionLayer, next: SpatialMotionLayer, tool: "move" | "rotate" | "scale", timeMs: number): boolean {
-		const motion = this.getV2Motion();
-		if (!motion) return false;
 		if (tool === "scale" && initial.scale.some(value => Math.abs(value - initial.scale[0]) > .001)) {
 			this.showStatusMessage("Auto-Key de escala requiere una escala uniforme; ajusta los ejes en el Inspector.");
 			return false;
@@ -6279,6 +6277,16 @@ export class DeathScreenEditor {
 			? [["spatialX", initial.position[0], next.position[0]], ["spatialY", initial.position[1], next.position[1]]]
 			: tool === "rotate" ? [["spatialRotationY", initial.rotation[1], next.rotation[1]]]
 				: [["spatialScale", initial.scale[0], next.scale[0]]];
+		return this.applyV2AutoKeySpatialValues(layerId, values, timeMs);
+	}
+
+	private applyV2AutoKeySpatialProperty(layerId: string, property: string, base: number, value: number, timeMs: number): boolean {
+		return this.applyV2AutoKeySpatialValues(layerId, [[property, base, value]], timeMs);
+	}
+
+	private applyV2AutoKeySpatialValues(layerId: string, values: Array<[string, number, number]>, timeMs: number): boolean {
+		const motion = this.getV2Motion();
+		if (!motion) return false;
 		const roundedTime = Math.round(timeMs);
 		let selected: { trackIndex: number; property: string; index: number } | null = null;
 		const mutate = (composition: MotionComposition): string | null => {
@@ -14540,12 +14548,34 @@ export class DeathScreenEditor {
 			for (const value of values) { const option = document.createElement("option"); option.value = value; option.textContent = value; input.appendChild(option); }
 			input.value = get(); input.onchange = () => { set(input.value as T); commit(); if (label === "Material" || label === "Padre espacial") this.updatePropertiesPanel(); }; wrap.appendChild(input); fields.appendChild(wrap);
 		};
-		const number = (label: string, min: number, max: number, step: number, get: () => number, set: (value: number) => void) => {
+		type SpatialAutoKey = { property: string; read: (config: SpatialMotionLayer) => number; write: (config: SpatialMotionLayer, value: number) => void };
+		const number = (label: string, min: number, max: number, step: number, get: () => number, set: (value: number) => void, autoKey?: SpatialAutoKey) => {
 			const wrap = document.createElement("label"); wrap.textContent = label; wrap.style.cssText = labelStyle;
 			const row = document.createElement("span"); row.style.cssText = "display:grid;grid-template-columns:minmax(0,1fr) 54px;gap:4px;align-items:center;";
 			const range = document.createElement("input"); range.type = "range"; range.min = String(min); range.max = String(max); range.step = String(step); range.value = String(get()); range.setAttribute("aria-label", `${label} slider`);
 			const numeric = document.createElement("input"); numeric.type = "number"; numeric.min = String(min); numeric.max = String(max); numeric.step = String(step); numeric.value = String(get()); numeric.setAttribute("aria-label", label); numeric.style.cssText = `width:54px;box-sizing:border-box;background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};border:1px solid ${StudioTokens.colors.borderNormal};padding:4px;border-radius:4px;font-size:10px;`;
-			const update = (raw: string, save: boolean) => { const value = Number(raw); if (!Number.isFinite(value)) return; const clamped = Math.min(max, Math.max(min, step >= 1 ? Math.round(value) : value)); set(clamped); range.value = numeric.value = String(clamped); previewCanvas(); this.spatialPreviewUpdateConfig?.(draft); if (save) commit(); };
+			const update = (raw: string, save: boolean) => {
+				const value = Number(raw); if (!Number.isFinite(value)) return;
+				const clamped = Math.min(max, Math.max(min, step >= 1 ? Math.round(value) : value));
+				set(clamped); range.value = numeric.value = String(clamped); previewCanvas(); this.spatialPreviewUpdateConfig?.(draft);
+				if (!save) return;
+				if (autoKey && this.autoKeyEnabled && this.timelineCurrentTime > 0) {
+					const baseConfig = this.getV2Motion()?.layers.find(candidate => candidate.id === layerId)?.spatial;
+					const base = baseConfig ? autoKey.read(baseConfig) : get();
+					if (base !== clamped) {
+						autoKey.write(draft, base);
+						if (this.applyV2AutoKeySpatialProperty(layerId, autoKey.property, base, clamped, this.timelineCurrentTime)) {
+							this.applyTimelineFrame(this.timelineCurrentTime);
+							return;
+						}
+						autoKey.write(draft, base);
+						this.spatialPreviewUpdateConfig?.(draft);
+						range.value = numeric.value = String(base);
+						return;
+					}
+				}
+				commit();
+			};
 			range.oninput = () => update(range.value, false); range.onchange = () => commit(); numeric.oninput = () => update(numeric.value, false); numeric.onchange = () => update(numeric.value, true);
 			row.append(range, numeric); wrap.appendChild(row); fields.appendChild(wrap);
 		};
@@ -14621,13 +14651,19 @@ export class DeathScreenEditor {
 		headingSmall("Dimensiones");
 		for (const [i, axis] of ["X", "Y", "Z"].entries()) number(`Tamaño ${axis}`, 0.05, 5, 0.01, () => draft.dimensions[i]!, (value) => { draft.dimensions[i] = value; });
 		headingSmall("Transformación · posición / rotación / escala");
-		for (const [i, axis] of ["X", "Y", "Z"].entries()) number(`Posición ${axis}`, -20, 20, 0.1, () => draft.position[i]!, (value) => { draft.position[i] = value; });
-		for (const [i, axis] of ["X", "Y", "Z"].entries()) number(`Rotación ${axis}°`, -720, 720, 1, () => draft.rotation[i]!, (value) => { draft.rotation[i] = value; });
+		for (const [i, axis] of ["X", "Y", "Z"].entries()) number(`Posición ${axis}`, -20, 20, 0.1, () => draft.position[i]!, (value) => { draft.position[i] = value; }, {
+			property: `spatial${axis}`, read: config => config.position[i]!, write: (config, value) => { config.position[i] = value; },
+		});
+		for (const [i, axis] of ["X", "Y", "Z"].entries()) number(`Rotación ${axis}°`, -720, 720, 1, () => draft.rotation[i]!, (value) => { draft.rotation[i] = value; }, {
+			property: `spatialRotation${axis}`, read: config => config.rotation[i]!, write: (config, value) => { config.rotation[i] = value; },
+		});
 		for (const [i, axis] of ["X", "Y", "Z"].entries()) number(`Escala ${axis}`, 0.01, 8, 0.05, () => draft.scale[i]!, (value) => { draft.scale[i] = value; });
 		headingSmall("Instancias · hasta 64 por pieza; 256 en total");
 		select("Distribución", ["ring", "helix", "line"], () => draft.instances.distribution, (value) => { draft.instances.distribution = value; });
 		number("Cantidad", 1, MOTION_LIMITS.spatialInstancesPerLayer, 1, () => draft.instances.count, (value) => { draft.instances.count = value; });
-		number("Radio", 0, 20, 0.1, () => draft.instances.radius, (value) => { draft.instances.radius = value; });
+		number("Radio", 0, 20, 0.1, () => draft.instances.radius, (value) => { draft.instances.radius = value; }, {
+			property: "spatialRadius", read: config => config.instances.radius, write: (config, value) => { config.instances.radius = value; },
+		});
 		number("Desfase · ms", 0, 200, 1, () => draft.instances.staggerMs, (value) => { draft.instances.staggerMs = value; });
 		number("Semilla", 0, 2 ** 31 - 1, 1, () => draft.instances.seed, (value) => { draft.instances.seed = value; });
 		const actions = document.createElement("div"); actions.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:6px;";

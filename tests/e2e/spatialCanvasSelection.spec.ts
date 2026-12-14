@@ -184,8 +184,23 @@ test("Studio selecciona objetos 3D reales y arrastra su posición con historial"
 	expect(cameraMotion.base).toBe(1.5);
 	expect(cameraMotion.track?.properties.cameraPositionX).toEqual([1.5, 3]);
 	expect(cameraMotion.track?.keyframeTimes.cameraPositionX).toEqual([0, 1500]);
+	await spatialInspector.getByRole("spinbutton", { name: "Posición Z" }).fill("1.25");
+	await spatialInspector.getByRole("spinbutton", { name: "Posición Z" }).press("Tab");
+	await spatialInspector.getByRole("spinbutton", { name: "Radio" }).fill("3");
+	await spatialInspector.getByRole("spinbutton", { name: "Radio" }).press("Tab");
+	const keyedSpatialFields = await page.evaluate(() => {
+		const motion = (window as any).editor.getV2Motion(), left = motion.layers.find((layer: any) => layer.id === "left");
+		const track = motion.timeline.find((candidate: any) => candidate.target === "left");
+		return { baseZ: left.spatial.position[2], baseRadius: left.spatial.instances.radius, z: track.properties.spatialZ, zTimes: track.keyframeTimes.spatialZ, radius: track.properties.spatialRadius, radiusTimes: track.keyframeTimes.spatialRadius };
+	});
+	expect(keyedSpatialFields.baseZ).toBe(0);
+	expect(keyedSpatialFields.baseRadius).toBe(0);
+	expect(keyedSpatialFields.z.at(-1)).toBe(1.25);
+	expect(keyedSpatialFields.zTimes.at(-1)).toBe(1500);
+	expect(keyedSpatialFields.radius.at(-1)).toBe(3);
+	expect(keyedSpatialFields.radiusTimes.at(-1)).toBe(1500);
 	await expect(page.getByRole("button", { name: /Cámara creativa/ }).first()).toBeVisible();
-	await page.evaluate(() => { const editor = (window as any).editor; editor.exitCanvasAnimationView(); editor.updateCanvas(); });
+	await page.evaluate(() => { const editor = (window as any).editor; editor.exitCanvasAnimationView(); editor.timelineCurrentTime = 0; editor.updateCanvas(); });
 	await page.evaluate(() => { (window as any).editor.selectElement("right"); });
 	await spatialInspector.getByRole("combobox", { name: "Padre espacial" }).selectOption("left");
 	await spatialInspector.getByRole("spinbutton", { name: "Pivote X" }).fill("0.5");
@@ -215,8 +230,10 @@ test("Studio selecciona objetos 3D reales y arrastra su posición con historial"
 	expect(hierarchyValid.right.parent).toBe("left");
 	expect(hierarchyValid.right.pivot).toEqual([0.5, 0, 0]);
 	await page.getByRole("button", { name: "Deshacer" }).click();
+	await expect.poll(() => page.evaluate(() => Boolean((window as any).editor.canvasSpatialScene))).toBe(true);
 	await expect.poll(() => page.evaluate(() => (window as any).editor.canvasSpatialScene.projectLayerCenter("right").x)).toBeLessThan(hierarchyAfter.right!.x);
 	await page.getByRole("button", { name: "Rehacer" }).click();
+	await expect.poll(() => page.evaluate(() => Boolean((window as any).editor.canvasSpatialScene))).toBe(true);
 	await expect.poll(() => page.evaluate(() => (window as any).editor.canvasSpatialScene.projectLayerCenter("right").x)).toBeCloseTo(hierarchyAfter.right!.x, 0);
 	await page.evaluate(() => { (window as any).editor.selectElement("left"); });
 	await spatialInspector.getByRole("spinbutton", { name: "Rotación Y°" }).fill("35");

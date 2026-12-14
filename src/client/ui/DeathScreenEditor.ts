@@ -89,7 +89,7 @@ import {
 } from "./studio/MotionFragment";
 import { StudioGraphEditor, type BezierCurveTuple } from "./studio/StudioGraphEditor";
 import { renderMotionValueGraph } from "./studio/MotionValueGraph";
-import { motionKeyframeTimes, insertMotionKeyframe, moveMotionKeyframe, deleteMotionKeyframe, shiftMotionKeyframes, copyMotionKeyframe, pasteMotionKeyframe, resizeMotionTrack, setMotionNumericKeyframe, type CopiedMotionKeyframe } from "./studio/MotionKeyframeOps";
+import { motionKeyframeTimes, insertMotionKeyframe, moveMotionKeyframe, deleteMotionKeyframe, shiftMotionKeyframes, copyMotionKeyframe, pasteMotionKeyframe, resizeMotionTrack, setMotionKeyframe, setMotionNumericKeyframe, type CopiedMotionKeyframe } from "./studio/MotionKeyframeOps";
 import { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } from "./deathScreen/DeathScreenTemplates";
 import { createDefaultCubeEnvironment } from "./deathScreen/DeathCubeEnvironment";
 import { applyDeathAmbient, applyDeathOverlay, DEATH_AMBIENT_LABELS, DEATH_OVERLAY_LABELS } from "./deathScreen/DeathAmbientFx";
@@ -6280,11 +6280,11 @@ export class DeathScreenEditor {
 		return this.applyV2AutoKeySpatialValues(layerId, values, timeMs);
 	}
 
-	private applyV2AutoKeySpatialProperty(layerId: string, property: string, base: number, value: number, timeMs: number): boolean {
+	private applyV2AutoKeySpatialProperty(layerId: string, property: string, base: MotionValue, value: MotionValue, timeMs: number): boolean {
 		return this.applyV2AutoKeySpatialValues(layerId, [[property, base, value]], timeMs);
 	}
 
-	private applyV2AutoKeySpatialValues(layerId: string, values: Array<[string, number, number]>, timeMs: number): boolean {
+	private applyV2AutoKeySpatialValues(layerId: string, values: Array<[string, MotionValue, MotionValue]>, timeMs: number): boolean {
 		const motion = this.getV2Motion();
 		if (!motion) return false;
 		const roundedTime = Math.round(timeMs);
@@ -6292,8 +6292,9 @@ export class DeathScreenEditor {
 		const mutate = (composition: MotionComposition): string | null => {
 			for (const [property, base, value] of values) {
 				if (base === value) continue;
-				let trackIndex = composition.timeline.findIndex(track => track.target === layerId && !track.targets && !track.group && !track.segments && !track.shapes && track.effect === undefined && (track.phase ?? "enter") === "enter" && Array.isArray(track.properties[property]) && resolveTrackStart(track, composition.labels) < roundedTime);
-				if (trackIndex < 0) trackIndex = composition.timeline.findIndex(track => track.target === layerId && !track.targets && !track.group && !track.segments && !track.shapes && track.effect === undefined && (track.phase ?? "enter") === "enter" && resolveTrackStart(track, composition.labels) < roundedTime);
+				const compatible = (track: MotionTrack) => track.target === layerId && !track.targets && !track.group && !track.segments && !track.shapes && track.effect === undefined && (track.phase ?? "enter") === "enter" && resolveTrackStart(track, composition.labels) < roundedTime;
+				let trackIndex = composition.timeline.findIndex(track => compatible(track) && Array.isArray(track.properties[property]));
+				if (trackIndex < 0) trackIndex = composition.timeline.findIndex(track => compatible(track) && Object.keys(track.properties).length < MOTION_LIMITS.propertiesPerTrack);
 				if (trackIndex < 0) {
 					composition.timeline.push({ target: layerId, phase: "enter", at: 0, duration: roundedTime, properties: { [property]: [base, value] }, keyframeTimes: { [property]: [0, roundedTime] }, ease: "outCubic" });
 					selected = { trackIndex: composition.timeline.length - 1, property, index: 1 };
@@ -6301,7 +6302,7 @@ export class DeathScreenEditor {
 				}
 				const track = composition.timeline[trackIndex]!;
 				const offset = roundedTime - resolveTrackStart(track, composition.labels);
-				const result = setMotionNumericKeyframe(track, property, offset, base, value);
+				const result = setMotionKeyframe(track, property, offset, base, value);
 				if (result.error) return result.error;
 				selected = { trackIndex, property, index: result.index };
 			}
@@ -14615,13 +14616,32 @@ export class DeathScreenEditor {
 		const materialColor = (label: string, key: "color" | "emissive", fallback: string) => {
 			const wrap = document.createElement("label"); wrap.textContent = label; wrap.style.cssText = labelStyle;
 			const input = document.createElement("input"); input.type = "color"; input.value = draft.materialOptions?.[key] ?? fallback; input.setAttribute("aria-label", label);
-			input.onchange = () => { (draft.materialOptions ||= {})[key] = input.value; commit(); };
+			input.onchange = () => {
+				if (key === "color" && this.autoKeyEnabled && this.timelineCurrentTime > 0) {
+					const baseConfig = this.getV2Motion()?.layers.find(candidate => candidate.id === layerId)?.spatial;
+					const base = baseConfig?.materialOptions?.color ?? fallback;
+					(draft.materialOptions ||= {}).color = base;
+					if (this.applyV2AutoKeySpatialProperty(layerId, "spatialMaterialColor", base, input.value, this.timelineCurrentTime)) {
+						this.applyTimelineFrame(this.timelineCurrentTime);
+						return;
+					}
+					input.value = base;
+					return;
+				}
+				(draft.materialOptions ||= {})[key] = input.value;
+				commit();
+			};
 			wrap.append(input); fields.append(wrap);
 		};
 		materialColor("Color", "color", presetAppearance.color);
 		materialColor("Emisión", "emissive", presetAppearance.emissive);
 		for (const [label, key, max, step, defaultValue] of [["Metal", "metalness", 1, 0.01, presetAppearance.metalness], ["Rugosidad", "roughness", 1, 0.01, presetAppearance.roughness], ["Brillo emitido", "emissiveIntensity", 3, 0.05, 1], ["Opacidad", "opacity", 1, 0.01, 1]] as const) {
-			number(label, 0, max, step, () => draft.materialOptions?.[key] ?? defaultValue, value => { (draft.materialOptions ||= {})[key] = value; });
+			const property = { metalness: "spatialMetalness", roughness: "spatialRoughness", emissiveIntensity: "spatialEmissiveIntensity", opacity: "spatialMaterialOpacity" }[key];
+			number(label, 0, max, step, () => draft.materialOptions?.[key] ?? defaultValue, value => { (draft.materialOptions ||= {})[key] = value; }, {
+				property,
+				read: config => config.materialOptions?.[key] ?? defaultValue,
+				write: (config, value) => { (config.materialOptions ||= {})[key] = value; },
+			});
 		}
 		headingSmall("Escena completa · cámara e iluminación");
 		let sceneDraft = structuredClone(composition.spatialScene ?? { camera: { position: [0, 3.5, 14] as [number, number, number], target: [0, 0, 0] as [number, number, number], fov: 42 }, lighting: layer.spatial.lighting });

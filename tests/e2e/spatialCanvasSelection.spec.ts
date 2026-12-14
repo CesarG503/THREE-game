@@ -199,6 +199,23 @@ test("Studio selecciona objetos 3D reales y arrastra su posición con historial"
 	expect(keyedSpatialFields.zTimes.at(-1)).toBe(1500);
 	expect(keyedSpatialFields.radius.at(-1)).toBe(3);
 	expect(keyedSpatialFields.radiusTimes.at(-1)).toBe(1500);
+	await spatialInspector.locator('input[type="color"][aria-label="Color"]').fill("#ff8b4a");
+	await spatialInspector.getByRole("spinbutton", { name: "Metal" }).fill("0.95");
+	await spatialInspector.getByRole("spinbutton", { name: "Metal" }).press("Tab");
+	await spatialInspector.getByRole("spinbutton", { name: "Opacidad" }).fill("0.4");
+	await spatialInspector.getByRole("spinbutton", { name: "Opacidad" }).press("Tab");
+	const keyedMaterialFields = await page.evaluate(() => {
+		const motion = (window as any).editor.getV2Motion(), left = motion.layers.find((layer: any) => layer.id === "left");
+		const tracks = motion.timeline.filter((candidate: any) => candidate.target === "left");
+		return { base: left.spatial.materialOptions, color: tracks.find((track: any) => track.properties.spatialMaterialColor)?.properties.spatialMaterialColor, metalness: tracks.find((track: any) => track.properties.spatialMetalness)?.properties.spatialMetalness, opacity: tracks.find((track: any) => track.properties.spatialMaterialOpacity)?.properties.spatialMaterialOpacity, maxProperties: Math.max(...tracks.map((track: any) => Object.keys(track.properties).length)) };
+	});
+	expect(keyedMaterialFields.base.color).toBe("#c7a7ff");
+	expect(keyedMaterialFields.base.metalness).toBe(0.8);
+	expect(keyedMaterialFields.base.opacity).toBe(0.72);
+	expect(keyedMaterialFields.color.at(-1)).toBe("#ff8b4a");
+	expect(keyedMaterialFields.metalness.at(-1)).toBe(0.95);
+	expect(keyedMaterialFields.opacity.at(-1)).toBe(0.4);
+	expect(keyedMaterialFields.maxProperties).toBeLessThanOrEqual(8);
 	await expect(page.getByRole("button", { name: /Cámara creativa/ }).first()).toBeVisible();
 	await page.evaluate(() => { const editor = (window as any).editor; editor.exitCanvasAnimationView(); editor.timelineCurrentTime = 0; editor.updateCanvas(); });
 	await page.evaluate(() => { (window as any).editor.selectElement("right"); });

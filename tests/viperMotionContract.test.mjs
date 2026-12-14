@@ -11,11 +11,13 @@ const [contract, motion, validation] = await Promise.all([
   vite.ssrLoadModule('/src/client/ui/studio/ViperMotion.ts'),
   vite.ssrLoadModule('/server/services/ViperMotionValidation.ts'),
 ]);
+const keyframeOps = await vite.ssrLoadModule('/src/client/ui/studio/MotionKeyframeOps.ts');
 const { validateMotionJson, validateMotionCss } = motion;
 const { assertValidMotionComposition } = validation;
 after(() => vite.close());
 
 const { validateMotionComposition, computeStaggerDelays, staggerUpperBound, resolveSpreadValue, parseMotionPath, expandMotionTrack, MOTION_EFFECTS, MOTION_PROPERTIES, isMotionStyleKey, buildMotionSchema } = contract;
+const { setMotionKeyframe } = keyframeOps;
 
 const v2 = (extra = {}) => ({
   schemaVersion: 2, name: 'Prueba', compatibleTypes: ['death'], durationMs: 4000,
@@ -113,6 +115,16 @@ test('material 3D: color, acabado, emisión y opacidad animables con rangos acot
   rejects(v2({ layers: [layer], timeline: [{ ...track, properties: { spatialMetalness: [0.2, 1.1] } }] }), /spatialMetalness/);
   rejects(v2({ layers: [layer], timeline: [{ ...track, properties: { spatialMaterialColor: ['#00d2ff', 'var(--vm-accent)'] } }] }), /colores literales/);
   rejects(v2({ layers: [{ id: 'plain', type: 'panel' }], timeline: [{ ...track, target: 'plain' }] }), /Spatial Motion/);
+});
+
+test('Auto-Key de color conserva los tiempos y valores numéricos de las demás propiedades', () => {
+  const track = { target: 'metal', at: 0, duration: 600, properties: { spatialMetalness: [0.1, 0.5, 0.8] }, keyframeTimes: { spatialMetalness: [0, 200, 600] } };
+  const result = setMotionKeyframe(track, 'spatialMaterialColor', 400, '#00d2ff', '#ff8b4a');
+  assert.equal(result.error, undefined);
+  assert.deepEqual(track.properties.spatialMaterialColor, ['#00d2ff', '#ff8b4a', '#ff8b4a']);
+  assert.deepEqual(track.keyframeTimes.spatialMaterialColor, [0, 400, 600]);
+  assert.deepEqual(track.keyframeTimes.spatialMetalness, [0, 200, 600]);
+  assert.deepEqual(track.properties.spatialMetalness, [0.1, 0.5, 0.8]);
 });
 
 test('tiempos exactos por propiedad: acepta offsets crecientes y rechaza desajustes', () => {

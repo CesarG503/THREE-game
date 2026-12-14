@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "name": "Eclipse · Reconstrucción",
   "compatibleTypes": [
     "death"
@@ -100,6 +100,10 @@
         "fontWeight": "800",
         "color": "#f6f0e5",
         "textAlign": "left"
+      },
+      "split": {
+        "by": "chars",
+        "mask": true
       }
     },
     {
@@ -184,6 +188,54 @@
         "fontSize": 12,
         "color": "#c7c1b8",
         "textAlign": "right"
+      }
+    },
+    {
+      "id": "eclipse-fragments",
+      "type": "spatial",
+      "group": "eclipse-reform",
+      "x": 77,
+      "y": 46,
+      "width": 45,
+      "height": 68,
+      "spatial": {
+        "primitive": "box",
+        "dimensions": [
+          0.24,
+          0.075,
+          0.28
+        ],
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "instances": {
+          "count": 36,
+          "radius": 2.4,
+          "distribution": "ring",
+          "staggerMs": 16,
+          "seed": 29
+        },
+        "material": "amber",
+        "materialOptions": {
+          "color": "#e9ab71",
+          "emissive": "#71350e",
+          "metalness": 0.72,
+          "roughness": 0.28,
+          "emissiveIntensity": 0.3
+        },
+        "lighting": "warm"
       }
     }
   ],
@@ -289,22 +341,6 @@
       "ease": "outCubic"
     },
     {
-      "target": "eclipse-title",
-      "at": 320,
-      "duration": 850,
-      "properties": {
-        "opacity": [
-          0,
-          1
-        ],
-        "translateY": [
-          45,
-          0
-        ]
-      },
-      "ease": "outExpo"
-    },
-    {
       "target": "eclipse-rule",
       "at": 430,
       "duration": 800,
@@ -391,6 +427,96 @@
         ]
       },
       "ease": "outCubic"
+    },
+    {
+      "target": "eclipse-title",
+      "segments": "chars",
+      "at": 220,
+      "duration": 1250,
+      "effect": "reconstruir",
+      "options": {
+        "scatter": 135,
+        "spin": 190,
+        "each": 22,
+        "seed": 7
+      }
+    },
+    {
+      "target": "eclipse-fragments",
+      "phase": "enter",
+      "at": 0,
+      "duration": 1900,
+      "ease": "outExpo",
+      "stagger": {
+        "each": 22,
+        "from": "center",
+        "seed": 29
+      },
+      "properties": {
+        "spatialRadius": [
+          4.6,
+          2.4
+        ],
+        "spatialRotationY": [
+          -110,
+          0
+        ],
+        "spatialInstanceRotation": [
+          -180,
+          0
+        ],
+        "spatialInstanceScale": [
+          0.42,
+          1
+        ],
+        "spatialMaterialColor": [
+          "#9b8ee1",
+          "#e9ab71"
+        ],
+        "spatialMetalness": [
+          0.42,
+          0.82
+        ],
+        "spatialEmissiveIntensity": [
+          0.1,
+          0.9
+        ]
+      }
+    },
+    {
+      "target": "eclipse-fragments",
+      "phase": "ambient",
+      "at": 2100,
+      "duration": 3200,
+      "alternate": true,
+      "ease": "inOutSine",
+      "properties": {
+        "spatialRotationY": [
+          0,
+          28
+        ],
+        "spatialEmissiveIntensity": [
+          0.55,
+          0.8
+        ]
+      }
+    },
+    {
+      "target": "eclipse-fragments",
+      "phase": "exit",
+      "at": 0,
+      "duration": 650,
+      "ease": "inCubic",
+      "properties": {
+        "spatialScale": [
+          1,
+          0.35
+        ],
+        "spatialMaterialOpacity": [
+          1,
+          0
+        ]
+      }
     }
   ],
   "css": ".viper-death-bg-overlay {\n  background: linear-gradient(90deg, #100e12f5 0%, #100e12e8 40%, #100e1288 68%, #100e1233 100%) !important;\n}\n[data-element-id=\"eclipse-arc\"] {\n  border: 1px solid #e9ab7188 !important;\n  border-radius: 50% !important;\n}\n[data-element-id=\"eclipse-inner\"] {\n  border: 1px solid #e9ab7144 !important;\n  border-radius: 50% !important;\n}\n[data-element-id=\"eclipse-slash\"] {\n  background: linear-gradient(90deg, transparent, #e9ab71, transparent) !important;\n}\n[data-element-id=\"eclipse-brand\"] {\n  letter-spacing: .19em !important;\n}\n[data-element-id=\"eclipse-kicker\"] {\n  letter-spacing: .18em !important;\n}\n[data-element-id=\"eclipse-title\"] {\n  font-size: clamp(32px, 5.5vw, 86px) !important;\n  letter-spacing: -.045em !important;\n  line-height: 1 !important;\n  text-shadow: 0 4px 22px #0008 !important;\n}\n[data-element-id=\"eclipse-rule\"] {\n  transform-origin: left center !important;\n  background: linear-gradient(90deg, #e9ab71, #e9ab7111) !important;\n}\n[data-element-id=\"eclipse-count\"] {\n  letter-spacing: .08em !important;\n}\n[data-element-id=\"eclipse-action\"] {\n  border: 1px solid #f6d8b7 !important;\n  border-radius: 0 !important;\n  letter-spacing: .035em !important;\n}\n[data-element-id=\"eclipse-footer\"] {\n  letter-spacing: .12em !important;\n}",
@@ -524,5 +650,39 @@
       "to": 0.45,
       "ease": "inOutCubic"
     }
-  ]
+  ],
+  "spatialScene": {
+    "camera": {
+      "position": [
+        0,
+        2.5,
+        14
+      ],
+      "target": [
+        0,
+        0,
+        0
+      ],
+      "fov": 42
+    },
+    "lighting": "warm",
+    "lightingRig": {
+      "ambientIntensity": 1.15,
+      "keyIntensity": 3.2,
+      "fillIntensity": 12,
+      "keyPosition": [
+        4,
+        7,
+        5
+      ],
+      "fillPosition": [
+        -4,
+        1,
+        -2
+      ],
+      "ambientColor": "#c9a184",
+      "keyColor": "#ffd4a3",
+      "fillColor": "#ff754c"
+    }
+  }
 }

@@ -13990,7 +13990,7 @@ export class DeathScreenEditor {
 			effSel.setAttribute("aria-label", "Efecto");
 			effSel.style.cssText = inputStyle;
 			const compatibleEffects = Object.entries(MOTION_EFFECTS).filter(
-				([, spec]) => targetKind !== "camera" && spec.phases.includes(phase) && spec.on.includes(targetKind),
+				([, spec]) => targetKind !== "camera" && targetKind !== "lighting" && spec.phases.includes(phase) && spec.on.includes(targetKind),
 			);
 			const listedIds = new Set(compatibleEffects.map(([id]) => id));
 			if (track.effect && !listedIds.has(track.effect)) {

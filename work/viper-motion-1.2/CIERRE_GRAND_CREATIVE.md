@@ -2,11 +2,13 @@
 
 Rama de trabajo: `Walter`. Sin publicación remota. Este tablero distingue código terminado de pruebas realizadas en el juego.
 
+Actualizado 14 dic 2026. Graphify reconstruido sobre el checkout actual: 6,963 nodos, 18,713 relaciones, 240 comunidades. La cámara creativa ya es persistente y animable; ver mapa QA `cmxnfrd5n00022gvk1dshpxba`. ZIP de este corte: `VIPER_MOTION_GRAND_CREATIVE_2026-12-14.zip`.
+
 | Entrega | Estado | Evidencia / siguiente condición de cierre |
 |---|---|---|
 | A · sistema temporal | En curso | Copia/pegado de valor y curva entre propiedades, Value Graph seleccionable y cambio proporcional de duración implementados. En mapa autenticado `cmxmrywgg001resvku5a8mnig`, tiempos `[0,534,1800]`, valores `[0,0.8,0.7]`, curvas, 2 pistas, fases, referencias y duraciones permanecieron idénticos tras guardar y recargar. Muerte, CTA y respawn correctos. Falta ampliar Auto-Key en el lienzo, revisión de operaciones temporales entre propiedades y prueba de carga creativa prolongada. |
 | B · manipulación espacial | Núcleo funcional verificado | Dos mallas seleccionables mediante clic real; desplazamiento X/Y, rotación Y y escala uniforme desde controles visibles en el lienzo; encuadre proyectado, Inspector, historial y Auto-Key en 800/1000/1200 ms. Cantidad y distribución de instancias actualizan solo la malla afectada; el renderer se conserva y los recursos se liberan. Mapa autenticado `cmxnehakq000cw4vkxqo16kxp`: datos espaciales idénticos tras guardar/recargar, muerte con WebGL y respawn. Pendientes: pivotes y movimientos colectivos, integrados con C. |
-| C · cámara, luz y materiales | En curso | Cámara persistente de la composición (posición, objetivo y FOV), iluminación global independiente del orden de capas y parámetros acotados de material (color, metal, rugosidad, emisión y opacidad) editables en Studio. Mapa autenticado `cmxnfhkt300070kvk0ihjk9ke`: guardado PostgreSQL, recarga idéntica, muerte WebGL, respawn con HUD y cámara de juego restaurados. Pendientes: animación de cámara con timeline/Auto-Key y relaciones de pivote/grupo. |
+| C · cámara, luz y materiales | En curso | Cámara persistente (posición, objetivo y FOV), animada mediante el timeline común y Auto-Key; iluminación global independiente del orden de capas y materiales editables. Mapa autenticado `cmxnfrd5n00022gvk1dshpxba`: pista `scene_camera` y valores estáticos idénticos tras guardar/recargar, muerte WebGL y respawn con HUD/cámara de juego activos. Frames 0/1500 ms confirman cambio de encuadre en runtime. Pendientes: relaciones de pivote/grupo y coreografía creativa D. |
 | D · composiciones | Pendiente | Dos composiciones originales, JSON, reproducción y evidencias. |
 | E · experiencia y WebMCP | Pendiente | Recorrido de principiante y experto; verificar operaciones de agente. |
 | F · runtime y cierre | Pendiente | Muertes consecutivas, respawn, entorno, rendimiento, seguridad, capturas y videos. |
@@ -33,4 +35,6 @@ Referencias previas: `ESTADO_GRAN_EVOLUCION_2026-12-13.md`, `qa-studio-persisten
 - `qa-cinematic-auth-results.json`, `qa-cinematic-auth-studio.png`, `qa-cinematic-auth-death.png`: iluminación global warm, cámara `[1.5, 3.5, 14]` hacia `[0, 0.5, 0]`, FOV 55, metal 0.8 y opacidad 0.72 conservados tras guardar y recargar; muerte real y respawn sin errores de página. No hubo assets para MinIO.
 - La primera repetición devolvió 400 porque el API aún ejecutaba el contrato anterior. Se reinició el servidor con el build actualizado y la prueba completa pasó; el mapa de esa ejecución fallida se conservó.
 - `tests/e2e/spatialCanvasSelection.spec.ts`: edición de escena/material, validación compartida y conservación del mismo renderer. Edge 1/1. `scripts/e2e/spatialComposition.spec.ts`: escena híbrida, editor incremental y ciclo de muerte/salida, 3/3.
-- `VIPER_MOTION_SPEC.md` y `docs/viper-motion/motion.schema.json` describen el formato de cámara, iluminación y material. La cámara aún no tiene pistas ni Auto-Key.
+- `VIPER_MOTION_SPEC.md` y `docs/viper-motion/motion.schema.json` describen el formato de cámara, pista, iluminación y material; iluminación y parámetros de material aún son estáticos.
+- `tests/e2e/cinematicCameraPlayback.spec.ts`, `qa-camera-frame-0.png`, `qa-camera-frame-1500.png`: el runtime mueve posición y FOV de la cámara creativa mediante la pista común y libera el canvas al cerrar. Edge 1/1.
+- `qa-cinematic-auth-results.json` ahora incluye `cameraPositionX: [1.5, 3]` con tiempos `[0, 1500]` después de guardar y recargar. El servidor actualizado aceptó la misma regla que el cliente.

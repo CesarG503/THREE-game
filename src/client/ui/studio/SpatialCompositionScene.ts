@@ -3,7 +3,7 @@ import "animejs/adapters/three";
 import { commitChanges, getInstances } from "animejs/adapters/three";
 import { createTimeline, type Timeline } from "animejs/timeline";
 import { stagger } from "animejs/utils";
-import { resolveTrackStart, type MotionComposition, type MotionLayer, type MotionTrack, type SpatialMotionLayer } from "../../../../server/shared/viperMotionContract";
+import { MOTION_CAMERA_TARGET, resolveTrackStart, type MotionComposition, type MotionLayer, type MotionTrack, type SpatialMotionLayer } from "../../../../server/shared/viperMotionContract";
 import { timedMotionValues, toAnimeEase, type MotionTimelineExtension, type MotionPreviewController } from "./MotionTimeline";
 
 type PhaseRanges = MotionPreviewController["phases"];
@@ -32,6 +32,8 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 	host.appendChild(renderer.domElement);
 	const scene = new THREE.Scene();
 	const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
+	const cameraTarget = new THREE.Vector3();
+	let projectionFov = camera.fov;
 	camera.position.set(0, 3.5, 14);
 	camera.lookAt(0, 0, 0);
 	const ambient = new THREE.AmbientLight(0x9eb5c9, 1.15);
@@ -60,6 +62,8 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 	let currentHost = host;
 	const draw = () => {
 		if (disposed) return;
+		camera.lookAt(cameraTarget);
+		if (camera.fov !== projectionFov) { camera.updateProjectionMatrix(); projectionFov = camera.fov; }
 		for (const entry of entries) commitChanges(entry.mesh);
 		renderer.render(scene, camera);
 	};
@@ -130,8 +134,10 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 		const view = next.spatialScene?.camera;
 		camera.fov = view?.fov ?? 42;
 		camera.position.set(...(view?.position ?? [0, 3.5, 14]));
-		camera.lookAt(...(view?.target ?? [0, 0, 0]));
+		cameraTarget.set(...(view?.target ?? [0, 0, 0]));
+		camera.lookAt(cameraTarget);
 		camera.updateProjectionMatrix();
+		projectionFov = camera.fov;
 		const lighting = next.spatialScene?.lighting ?? next.layers.find(layer => layer.spatial)?.spatial?.lighting ?? "studio";
 		const lights = { studio: [0x9eb5c9, 0xe0efff, 0xffbd8a], cool: [0x82a6cc, 0x71e9ff, 0x417aff], warm: [0xc9a184, 0xffd4a3, 0xff754c] }[lighting];
 		ambient.color.setHex(lights[0]!); key.color.setHex(lights[1]!); fill.color.setHex(lights[2]!);
@@ -184,6 +190,22 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 			if (rotationEach) timeline.add(entry.targets, { rotateY: timed("spatialInstanceRotation", rotationEach), delay, ...common }, start);
 			if (scaleEach) timeline.add(entry.targets, { scale: timed("spatialInstanceScale", scaleEach), delay, ...common }, start);
 			if (offsetEach) timeline.add(entry.offsets, { value: timed("spatialInstanceOffset", offsetEach), delay, ...common, onUpdate: () => updateLayout(entry) }, start);
+		}
+		for (const track of composition.timeline) {
+			if (track.target !== MOTION_CAMERA_TARGET || !composition.spatialScene?.camera) continue;
+			const phase = track.phase ?? "enter";
+			if (phase === "exit" && !includeExit || exitOnly && phase !== "exit") continue;
+			const speed = composition.speed ?? 1;
+			const start = ranges[phase].start + resolveTrackStart(track, composition.labels) / speed;
+			const props = track.properties;
+			const timed = (key: string, values: number[]) => timedMotionValues(values, track.keyframeTimes?.[key], speed, track.segmentEases?.[key]);
+			const common = { duration: track.duration / speed, ease: toAnimeEase(track.ease), ...(!includeExit && phase === "ambient" ? { loop: true, alternate: track.alternate ?? true } : track.loop ? { loop: track.loop, alternate: track.alternate ?? false } : {}) };
+			const position = Object.fromEntries([["cameraPositionX", "x"], ["cameraPositionY", "y"], ["cameraPositionZ", "z"]].flatMap(([from, to]) => numeric(props[from]) ? [[to, timed(from, numeric(props[from])!)]] : []));
+			if (Object.keys(position).length) timeline.add(camera.position, { ...position, ...common }, start);
+			const target = Object.fromEntries([["cameraTargetX", "x"], ["cameraTargetY", "y"], ["cameraTargetZ", "z"]].flatMap(([from, to]) => numeric(props[from]) ? [[to, timed(from, numeric(props[from])!)]] : []));
+			if (Object.keys(target).length) timeline.add(cameraTarget, { ...target, ...common }, start);
+			const fov = numeric(props.cameraFov);
+			if (fov) timeline.add(camera, { fov: timed("cameraFov", fov), ...common }, start);
 		}
 	};
 	return {

@@ -3859,6 +3859,321 @@
                 },
                 "description": "desfase de instancias (±20). Se anima en: layer."
               },
+              "cameraPositionX": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -30,
+                      "maximum": 30
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "posición de cámara X (±30). Se anima en: camera."
+              },
+              "cameraPositionY": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -30,
+                      "maximum": 30
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "posición de cámara Y (±30). Se anima en: camera."
+              },
+              "cameraPositionZ": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -30,
+                      "maximum": 30
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "posición de cámara Z (±30). Se anima en: camera."
+              },
+              "cameraTargetX": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -30,
+                      "maximum": 30
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "objetivo de cámara X (±30). Se anima en: camera."
+              },
+              "cameraTargetY": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -30,
+                      "maximum": 30
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "objetivo de cámara Y (±30). Se anima en: camera."
+              },
+              "cameraTargetZ": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": -30,
+                      "maximum": 30
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "objetivo de cámara Z (±30). Se anima en: camera."
+              },
+              "cameraFov": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 12,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 20,
+                      "maximum": 90
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "spread"
+                      ],
+                      "properties": {
+                        "spread": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "from": {
+                          "enum": [
+                            "first",
+                            "last",
+                            "center",
+                            "edges",
+                            "random"
+                          ]
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  ]
+                },
+                "description": "campo de visión de cámara (20–90°). Se anima en: camera."
+              },
               "draw": {
                 "type": "array",
                 "minItems": 2,
@@ -3949,6 +4264,13 @@
                 "spatialInstanceRotation",
                 "spatialInstanceScale",
                 "spatialInstanceOffset",
+                "cameraPositionX",
+                "cameraPositionY",
+                "cameraPositionZ",
+                "cameraTargetX",
+                "cameraTargetY",
+                "cameraTargetZ",
+                "cameraFov",
                 "draw",
                 "morph",
                 "motionPath"
@@ -4015,6 +4337,13 @@
                 "spatialInstanceRotation",
                 "spatialInstanceScale",
                 "spatialInstanceOffset",
+                "cameraPositionX",
+                "cameraPositionY",
+                "cameraPositionZ",
+                "cameraTargetX",
+                "cameraTargetY",
+                "cameraTargetZ",
+                "cameraFov",
                 "draw",
                 "morph",
                 "motionPath"

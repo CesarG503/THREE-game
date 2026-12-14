@@ -100,9 +100,8 @@ try {
 	if (!keyPoint) throw new Error("No se encontró la malla para Auto-Key espacial.");
 	await page.mouse.move(keyPoint.x, keyPoint.y); await page.mouse.down();
 	await page.mouse.move(keyPoint.x + 28, keyPoint.y + 16, { steps: 5 }); await page.mouse.up();
-	const tracksBefore = await page.evaluate(() => window.__viperGame.gameConfig.experienceModes[0].deathScreen.motion.timeline.map(track => ({ target: track.target, duration: track.duration, properties: track.properties, times: track.keyframeTimes, eases: track.segmentEases })));
-	if (!tracksBefore[0]?.times?.spatialX || !tracksBefore[0]?.times?.spatialY) throw new Error(`Auto-Key espacial no creó tiempos exactos: ${JSON.stringify(tracksBefore)}`);
-	await page.evaluate(() => { const editor = window.__viperGame.constructionMenu.gameConfigPanel.experienceModeEditor.visualEditor; editor.exitCanvasAnimationView(); editor.updateCanvas(); });
+	await page.evaluate(() => { const editor = window.__viperGame.constructionMenu.gameConfigPanel.experienceModeEditor.visualEditor; editor.exitCanvasAnimationView(); editor.timelineCurrentTime = 0; editor.updateCanvas(); });
+	await page.getByRole("button", { name: /Auto-Key ON/ }).click();
 	const inspector = page.locator('section[aria-label="Spatial Motion · parámetros de geometría"]');
 	await inspector.getByRole("combobox", { name: "Iluminación global" }).selectOption("warm");
 	await inspector.getByRole("spinbutton", { name: "Campo de visión" }).fill("55");
@@ -117,6 +116,12 @@ try {
 	await inspector.getByRole("spinbutton", { name: "Metal" }).press("Tab");
 	const cinematicBefore = await page.evaluate(() => { const motion = window.__viperGame.gameConfig.experienceModes[0].deathScreen.motion; return { spatialScene: motion.spatialScene, materialOptions: motion.layers.find(layer => layer.id === "left").spatial.materialOptions }; });
 	if (cinematicBefore.spatialScene?.lighting !== "warm" || cinematicBefore.spatialScene.camera.fov !== 55 || cinematicBefore.spatialScene.camera.position[0] !== 1.5 || cinematicBefore.spatialScene.camera.target[1] !== 0.5 || cinematicBefore.materialOptions?.opacity !== 0.72 || cinematicBefore.materialOptions.metalness !== 0.8) throw new Error(`Controles cinematográficos no aplicados: ${JSON.stringify(cinematicBefore)}`);
+	await page.getByRole("button", { name: /Auto-Key OFF/ }).click();
+	await page.evaluate(() => { const editor = window.__viperGame.constructionMenu.gameConfigPanel.experienceModeEditor.visualEditor; editor.timelineCurrentTime = 1500; editor.updateTimelineDock(); });
+	await inspector.getByRole("spinbutton", { name: "Cámara X" }).fill("3");
+	await inspector.getByRole("spinbutton", { name: "Cámara X" }).press("Tab");
+	const tracksBefore = await page.evaluate(() => window.__viperGame.gameConfig.experienceModes[0].deathScreen.motion.timeline.map(track => ({ target: track.target, duration: track.duration, properties: track.properties, times: track.keyframeTimes, eases: track.segmentEases })));
+	if (!tracksBefore[0]?.times?.spatialX || !tracksBefore[0]?.times?.spatialY || tracksBefore.find(track => track.target === "scene_camera")?.times?.cameraPositionX?.[1] !== 1500) throw new Error(`Auto-Key espacial o de cámara no creó tiempos exactos: ${JSON.stringify(tracksBefore)}`);
 	await page.screenshot({ path: "work/viper-motion-1.2/qa-cinematic-auth-studio.png" });
 	await page.getByRole("button", { name: "Guardar en el mapa" }).click();
 	try { await page.waitForFunction(() => window.__viperGame?.activePlatformMap?.version >= 2, null, { timeout: 12000 }); }

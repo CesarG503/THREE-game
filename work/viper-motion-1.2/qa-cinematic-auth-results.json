@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "mapId": "cmxnfhkt300070kvk0ihjk9ke",
+  "mapId": "cmxnfrd5n00022gvk1dshpxba",
   "version": 2,
   "before": [
     {
@@ -158,6 +158,22 @@
           1600
         ]
       }
+    },
+    {
+      "target": "scene_camera",
+      "duration": 1500,
+      "properties": {
+        "cameraPositionX": [
+          1.5,
+          3
+        ]
+      },
+      "times": {
+        "cameraPositionX": [
+          0,
+          1500
+        ]
+      }
     }
   ],
   "tracksAfter": [
@@ -194,6 +210,22 @@
         "spatialRotationY": [
           0,
           1600
+        ]
+      }
+    },
+    {
+      "target": "scene_camera",
+      "duration": 1500,
+      "properties": {
+        "cameraPositionX": [
+          1.5,
+          3
+        ]
+      },
+      "times": {
+        "cameraPositionX": [
+          0,
+          1500
         ]
       }
     }

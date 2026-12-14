@@ -6286,12 +6286,17 @@ export class DeathScreenEditor {
 		return this.applyV2AutoKeySpatialValues(layerId, [[property, base, value]], timeMs);
 	}
 
-	private applyV2AutoKeySpatialValues(layerId: string, values: Array<[string, MotionValue, MotionValue]>, timeMs: number): boolean {
+	private applyV2AutoKeySpatialValues(layerId: string, values: Array<[string, MotionValue, MotionValue]>, timeMs: number, radialGeometry?: NonNullable<MotionLayer["geometry"]>): boolean {
 		const motion = this.getV2Motion();
 		if (!motion) return false;
 		const roundedTime = Math.round(timeMs);
 		let selected: { trackIndex: number; property: string; index: number } | null = null;
 		const mutate = (composition: MotionComposition): string | null => {
+			if (radialGeometry) {
+				const layer = composition.layers.find(candidate => candidate.id === layerId);
+				if (!layer || layer.type !== "vector") return "Geometry Lab radial requiere una capa vectorial.";
+				layer.geometry = structuredClone(radialGeometry);
+			}
 			for (const [property, base, value] of values) {
 				if (base === value) continue;
 				const compatible = (track: MotionTrack) => track.target === layerId && !track.targets && !track.group && !track.segments && !track.shapes && track.effect === undefined && (track.phase ?? "enter") === "enter" && resolveTrackStart(track, composition.labels) < roundedTime;
@@ -12544,8 +12549,23 @@ export class DeathScreenEditor {
 				const radius = Number(spacingInput.value), startAngle = Number(startAngleInput.value), angleSpan = Number(spanInput.value), scaleStart = Number(scaleStartInput.value), scaleEnd = Number(scaleEndInput.value), rotationEnd = Number(rotationEndInput.value), phase = Number(phaseInput.value);
 				if (!Number.isInteger(rawCopies) || rawCopies < 2 || rawCopies > 64 || !Number.isFinite(radius) || radius < 0 || radius > 5000 || !Number.isFinite(startAngle) || startAngle < -360 || startAngle > 360 || !Number.isFinite(angleSpan) || angleSpan < 0.1 || angleSpan > 360 || !Number.isFinite(scaleStart) || scaleStart < 0.01 || scaleStart > 5 || !Number.isFinite(scaleEnd) || scaleEnd < 0.01 || scaleEnd > 5 || !Number.isFinite(rotationEnd) || rotationEnd < -720 || rotationEnd > 720 || !Number.isFinite(phase) || phase < 0 || phase > 360) { errBox.textContent = "Revisa cantidad, radio, ángulos, escala, rotación y desfase dentro de sus rangos."; errBox.style.display = "block"; return; }
 				if (!Array.isArray(target.shapes) || target.shapes.length === 0) { errBox.textContent = "Añade al menos una figura vectorial base."; errBox.style.display = "block"; return; }
+				const nextGeometry = { kind: "radial" as const, count: rawCopies, radius, startAngle, angleSpan, orientation: orientSelect.value as "fixed" | "radial" | "tangent", scaleStart, scaleEnd, rotationStart: 0, rotationEnd, phase };
+				const baseGeometry = target.geometry;
+				if (baseGeometry && this.autoKeyEnabled && this.timelineCurrentTime > 0) {
+					const values: Array<[string, MotionValue, MotionValue]> = [];
+					if (radius !== baseGeometry.radius) values.push(["radialRadius", baseGeometry.radius, radius]);
+					const basePhase = baseGeometry.phase ?? 0;
+					if (phase !== basePhase) values.push(["radialPhase", basePhase, phase]);
+					if (values.length) {
+						const basePreservingGeometry = { ...nextGeometry, radius: baseGeometry.radius, phase: basePhase };
+						if (!this.applyV2AutoKeySpatialValues(elemId, values, this.timelineCurrentTime, basePreservingGeometry)) {
+							errBox.textContent = "No se pudo crear el fotograma radial. Revisa la pista y el tiempo seleccionado."; errBox.style.display = "block"; return;
+						}
+						statusBox.textContent = "Radio y desfase animados con Auto-Key; los demás parámetros se guardaron como base."; statusBox.style.display = "block"; createBtn.textContent = "Actualizar estructura"; return;
+					}
+				}
 				this.recordHistory();
-				target.geometry = { kind: "radial", count: rawCopies, radius, startAngle, angleSpan, orientation: orientSelect.value as "fixed" | "radial" | "tangent", scaleStart, scaleEnd, rotationStart: 0, rotationEnd, phase };
+				target.geometry = nextGeometry;
 				this.hasUnsavedChanges = true; this.onSync(); this.scheduleHiddenMotionPreviewRebuild(); this.updateAll();
 				statusBox.textContent = `Estructura radial enlazada: ${rawCopies} instancias de ${target.shapes.length} figura(s) base.`; statusBox.style.display = "block"; createBtn.textContent = "Actualizar estructura";
 				return;

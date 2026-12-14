@@ -53,6 +53,44 @@ export function resizeMotionTrack(track: MotionTrack, duration: number): { error
 	return {};
 }
 
+/** Auto-Key a numeric property while keeping every other property's exact timing and curves intact. */
+export function setMotionNumericKeyframe(track: MotionTrack, property: string, offset: number, initial: number, value: number): KeyframeEditResult {
+	if (!Number.isInteger(offset) || offset <= 0 || offset > MOTION_LIMITS.durationMs || !Number.isFinite(initial) || !Number.isFinite(value)) return { error: "El fotograma necesita un tiempo y valores numéricos válidos." };
+	const values = track.properties[property];
+	if (values !== undefined && !Array.isArray(values)) return { error: `${property}: la propiedad no admite Auto-Key numérico.` };
+	if (offset > track.duration) {
+		for (const [key, list] of Object.entries(track.properties)) {
+			if (!Array.isArray(list) || !motionKeyframeTimes(track, key) || list.length >= MOTION_LIMITS.keyframes) return { error: `${key}: no se puede ampliar la pista sin alterar sus fotogramas.` };
+		}
+		for (const [key, list] of Object.entries(track.properties)) {
+			const times = motionKeyframeTimes(track, key)!;
+			const keyframes = list as MotionValue[];
+			keyframes.push(key === property ? value : structuredClone(keyframes[keyframes.length - 1]!));
+			(track.keyframeTimes ||= {})[key] = [...times, offset];
+			track.segmentEases?.[key]?.push(null);
+		}
+		track.duration = offset;
+		if (values === undefined) {
+			track.properties[property] = [initial, value];
+			(track.keyframeTimes ||= {})[property] = [0, offset];
+		}
+		return { index: (track.properties[property] as MotionValue[]).length - 1 };
+	}
+	if (values === undefined) {
+		track.properties[property] = offset === track.duration ? [initial, value] : [initial, value, value];
+		(track.keyframeTimes ||= {})[property] = offset === track.duration ? [0, offset] : [0, offset, track.duration];
+		return { index: 1 };
+	}
+	const times = motionKeyframeTimes(track, property);
+	if (!times) return { error: `${property}: la pista no admite tiempos exactos.` };
+	const existing = times.indexOf(offset);
+	if (existing >= 0) {
+		values[existing] = value;
+		return { index: existing };
+	}
+	return insertMotionKeyframe(track, property, offset, value);
+}
+
 /** Materialize the legacy even spacing only when an edit actually needs explicit times. */
 export function motionKeyframeTimes(track: MotionTrack, property: string): number[] | null {
 	const values = track.properties[property];

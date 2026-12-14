@@ -98,6 +98,23 @@ test('jerarquía espacial: permite padres locales acotados y rechaza referencias
   rejects(v2({ layers: [{ ...layers[0], spatial: { ...spatial, pivot: [0, 21, 0] } }], timeline: [] }), /pivot/);
 });
 
+test('material 3D: color, acabado, emisión y opacidad animables con rangos acotados', () => {
+  const spatial = {
+    primitive: 'box', dimensions: [1, 1, 1], position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+    instances: { count: 1, radius: 0, distribution: 'ring', staggerMs: 0, seed: 1 }, material: 'cyan', lighting: 'cool',
+  };
+  const layer = { id: 'metal', type: 'spatial', spatial };
+  const track = {
+    target: 'metal', at: 0, duration: 1000,
+    properties: { spatialMaterialColor: ['#00d2ff', '#ff8b4a'], spatialMetalness: [0.2, 0.9], spatialRoughness: [0.8, 0.15], spatialEmissiveIntensity: [0, 2.5], spatialMaterialOpacity: [1, 0.4] },
+  };
+  assert.deepEqual(validateMotionComposition(v2({ layers: [layer], timeline: [track] })).errors, []);
+  assert.deepEqual(validateMotionJson(v2({ layers: [layer], timeline: [track] })).errors, []);
+  rejects(v2({ layers: [layer], timeline: [{ ...track, properties: { spatialMetalness: [0.2, 1.1] } }] }), /spatialMetalness/);
+  rejects(v2({ layers: [layer], timeline: [{ ...track, properties: { spatialMaterialColor: ['#00d2ff', 'var(--vm-accent)'] } }] }), /colores literales/);
+  rejects(v2({ layers: [{ id: 'plain', type: 'panel' }], timeline: [{ ...track, target: 'plain' }] }), /Spatial Motion/);
+});
+
 test('tiempos exactos por propiedad: acepta offsets crecientes y rechaza desajustes', () => {
   const track = { target: 'title', phase: 'enter', at: 0, duration: 1600, properties: { opacity: [0, 1, 0.5] }, keyframeTimes: { opacity: [0, 350, 1600] }, ease: 'linear' };
   assert.deepEqual(validateMotionComposition(v2({ timeline: [track] })).errors, []);

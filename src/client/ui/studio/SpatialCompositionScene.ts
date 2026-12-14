@@ -204,6 +204,21 @@ export function createSpatialCompositionScene(host: HTMLElement, composition: Mo
 			if (scale) { const values = timed("spatialScale", scale); timeline.add(entry.group.scale, { x: values, y: values, z: values, ...common }, start); }
 			const radius = numeric(props.spatialRadius);
 			if (radius) timeline.add(entry.radius, { value: timed("spatialRadius", radius), ...common, onUpdate: () => updateLayout(entry) }, start);
+			const color = Array.isArray(props.spatialMaterialColor) && props.spatialMaterialColor.every(value => typeof value === "string") ? props.spatialMaterialColor as string[] : null;
+			if (color) timeline.add(entry.mesh, { color: timedMotionValues(color, track.keyframeTimes?.spatialMaterialColor, speed, track.segmentEases?.spatialMaterialColor), ...common }, start);
+			const material = entry.mesh.material as THREE.MeshStandardMaterial;
+			for (const [property, target] of [["spatialMetalness", "metalness"], ["spatialRoughness", "roughness"], ["spatialEmissiveIntensity", "emissiveIntensity"]] as const) {
+				const values = numeric(props[property]);
+				if (values) timeline.add(material, { [target]: timed(property, values), ...common }, start);
+			}
+			const opacity = numeric(props.spatialMaterialOpacity);
+			if (opacity) timeline.add(material, {
+				opacity: timed("spatialMaterialOpacity", opacity), ...common,
+				onUpdate: () => {
+					const transparent = material.opacity < 0.999;
+					if (material.transparent !== transparent) { material.transparent = transparent; material.depthWrite = !transparent; material.needsUpdate = true; }
+				},
+			}, start);
 			const from = track.stagger?.from;
 			const delay = stagger(track.stagger?.each ?? entry.config.instances.staggerMs, { from: from === "last" || from === "random" || typeof from === "number" ? from : "center", seed: track.stagger?.seed ?? entry.config.instances.seed });
 			const rotationEach = numeric(props.spatialInstanceRotation), scaleEach = numeric(props.spatialInstanceScale), offsetEach = numeric(props.spatialInstanceOffset);

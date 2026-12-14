@@ -130,6 +130,11 @@ export const MOTION_PROPERTIES: Record<string, PropSpec> = {
 	spatialInstanceRotation: { kind: "number", min: -720, max: 720, on: ["layer"], label: "rotación de instancias (±720°)" },
 	spatialInstanceScale: { kind: "number", min: 0, max: 5, on: ["layer"], label: "escala de instancias (0–5)" },
 	spatialInstanceOffset: { kind: "number", min: -20, max: 20, on: ["layer"], label: "desfase de instancias (±20)" },
+	spatialMaterialColor: { kind: "color", on: ["layer"], label: "color del material espacial (#rrggbb)" },
+	spatialMetalness: { kind: "number", min: 0, max: 1, on: ["layer"], label: "metalness espacial (0–1)" },
+	spatialRoughness: { kind: "number", min: 0, max: 1, on: ["layer"], label: "rugosidad espacial (0–1)" },
+	spatialEmissiveIntensity: { kind: "number", min: 0, max: 3, on: ["layer"], label: "intensidad emisiva espacial (0–3)" },
+	spatialMaterialOpacity: { kind: "number", min: 0, max: 1, on: ["layer"], label: "opacidad del material espacial (0–1)" },
 	cameraPositionX: { kind: "number", min: -30, max: 30, on: ["camera"], label: "posición de cámara X (±30)" },
 	cameraPositionY: { kind: "number", min: -30, max: 30, on: ["camera"], label: "posición de cámara Y (±30)" },
 	cameraPositionZ: { kind: "number", min: -30, max: 30, on: ["camera"], label: "posición de cámara Z (±30)" },
@@ -1427,6 +1432,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 				const nonSpatial = layerIds.find((id) => !infos.get(id)!.layer.spatial);
 				if (nonSpatial) errors.push(`${pat}: requiere una capa con Spatial Motion habilitado (capa ${nonSpatial}).`);
 			}
+			if (key === "spatialMaterialColor" && Array.isArray(value) && value.some((color: unknown) => typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color))) errors.push(`${pat}: usa colores literales #rrggbb para animar materiales 3D.`);
 			if (spec.kind === "morph") {
 				morphs += count;
 				if (!isObj(value) || typeof value.to !== "string" || Object.keys(value).some((k) => k !== "to")) {

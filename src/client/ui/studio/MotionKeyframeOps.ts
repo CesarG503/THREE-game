@@ -160,3 +160,19 @@ export function shiftMotionKeyframes(track: MotionTrack, property: string, indic
 	(track.keyframeTimes ||= {})[property] = next;
 	return { index: indices[0]! };
 }
+
+/** Moves keyframes from several properties atomically; every property keeps its own ordering. */
+export function shiftMotionKeyframeSelection(
+	track: MotionTrack,
+	selection: Array<{ property: string; indices: number[] }>,
+	delta: number,
+): KeyframeEditResult {
+	if (!selection.length || !Number.isInteger(delta)) return { error: "Selecciona fotogramas interiores para mover." };
+	const candidate = structuredClone(track);
+	for (const group of selection) {
+		const result = shiftMotionKeyframes(candidate, group.property, group.indices, delta);
+		if (result.error) return result;
+	}
+	track.keyframeTimes = candidate.keyframeTimes;
+	return { index: selection[0]!.indices[0] };
+}

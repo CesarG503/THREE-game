@@ -90,7 +90,7 @@ import {
 } from "./studio/MotionFragment";
 import { StudioGraphEditor, type BezierCurveTuple } from "./studio/StudioGraphEditor";
 import { renderMotionValueGraph } from "./studio/MotionValueGraph";
-import { motionKeyframeTimes, insertMotionKeyframe, moveMotionKeyframe, deleteMotionKeyframe, shiftMotionKeyframes, copyMotionKeyframe, pasteMotionKeyframe, resizeMotionTrack, setMotionKeyframe, setMotionNumericKeyframe, type CopiedMotionKeyframe } from "./studio/MotionKeyframeOps";
+import { motionKeyframeTimes, insertMotionKeyframe, moveMotionKeyframe, deleteMotionKeyframe, shiftMotionKeyframeSelection, copyMotionKeyframe, pasteMotionKeyframe, resizeMotionTrack, setMotionKeyframe, setMotionNumericKeyframe, type CopiedMotionKeyframe } from "./studio/MotionKeyframeOps";
 import { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } from "./deathScreen/DeathScreenTemplates";
 import { createDefaultCubeEnvironment } from "./deathScreen/DeathCubeEnvironment";
 import { applyDeathAmbient, applyDeathOverlay, DEATH_AMBIENT_LABELS, DEATH_OVERLAY_LABELS } from "./deathScreen/DeathAmbientFx";
@@ -279,6 +279,7 @@ export class DeathScreenEditor {
 	public selectedMotionTrackIndex: number | null = null;
 	private selectedV2Keyframe: { trackIndex: number; property: string; index: number } | null = null;
 	private selectedV2KeyframeIndices = new Set<number>();
+	private selectedV2Keyframes = new Map<string, { trackIndex: number; property: string; index: number }>();
 	private copiedV2Keyframe: CopiedMotionKeyframe | null = null;
 	private selectedVectorShapeId: string | null = null;
 	private hiddenPreviewHostEl: HTMLElement | null = null;
@@ -10595,6 +10596,7 @@ export class DeathScreenEditor {
 		if (this.selectedV2Keyframe?.trackIndex !== index) {
 			this.selectedV2Keyframe = null;
 			this.selectedV2KeyframeIndices.clear();
+			this.selectedV2Keyframes.clear();
 		}
 		const track = motion.timeline[index]!;
 		if (track.target && this.screen.elements?.some((e) => e.id === track.target)) {
@@ -10614,9 +10616,14 @@ export class DeathScreenEditor {
 		const times = track && motionKeyframeTimes(track, property);
 		if (!motion || !track || !times || index < 0 || index >= times.length) return;
 		this.selectMotionTrack(trackIndex);
-		if (!additive || this.selectedV2Keyframe?.property !== property) this.selectedV2KeyframeIndices.clear();
-		if (additive && this.selectedV2KeyframeIndices.has(index) && this.selectedV2KeyframeIndices.size > 1) this.selectedV2KeyframeIndices.delete(index);
-		else this.selectedV2KeyframeIndices.add(index);
+		const key = `${trackIndex}:${property}:${index}`;
+		if (!additive) {
+			this.selectedV2KeyframeIndices.clear();
+			this.selectedV2Keyframes.clear();
+		}
+		if (additive && this.selectedV2Keyframes.has(key) && this.selectedV2Keyframes.size > 1) this.selectedV2Keyframes.delete(key);
+		else this.selectedV2Keyframes.set(key, { trackIndex, property, index });
+		this.selectedV2KeyframeIndices = new Set([...this.selectedV2Keyframes.values()].filter(frame => frame.property === property).map(frame => frame.index));
 		this.selectedV2Keyframe = { trackIndex, property, index };
 		const phase = track.phase === "ambient" || track.phase === "exit" ? track.phase : "enter";
 		const speed = motion.speed && motion.speed > 0 ? motion.speed : 1;
@@ -11521,7 +11528,8 @@ export class DeathScreenEditor {
 				marker.className = "studio-v2-keyframe-marker";
 				marker.setAttribute("aria-label", `Fotograma ${property} ${Math.round(offset)} ms de pista`);
 				marker.title = `${property} · pista ${Math.round(offset)} ms · composición ${Math.round(frameMs)} ms`;
-				const selected = this.selectedV2Keyframe?.trackIndex === trackIndex && this.selectedV2Keyframe.property === property && this.selectedV2KeyframeIndices.has(index);
+				const selected = this.selectedV2Keyframes.has(`${trackIndex}:${property}:${index}`)
+					|| (this.selectedV2Keyframes.size === 0 && this.selectedV2Keyframe?.trackIndex === trackIndex && this.selectedV2Keyframe.property === property && this.selectedV2KeyframeIndices.has(index));
 				marker.setAttribute("aria-pressed", String(selected));
 				marker.style.cssText = `position:absolute;left:${Math.max(0, Math.min(100, frameMs / totalDuration * 100))}%;top:10px;width:9px;height:9px;padding:0;transform:translate(-50%,-50%) rotate(45deg);border:${selected ? "2px solid #fff" : "1px solid #fff"};background:${selected ? "#fff" : phaseMeta.color};z-index:2;cursor:pointer;`;
 				marker.onclick = (event) => { if (index === 0 || index === times.length - 1) this.selectV2Keyframe(trackIndex, property, index, event.shiftKey); };
@@ -11541,14 +11549,19 @@ export class DeathScreenEditor {
 							if (Math.abs(event.clientX - startX) < 3) { this.selectV2Keyframe(trackIndex, property, index, event.shiftKey); return; }
 							const frame = Math.max(0, Math.min(totalDuration, (event.clientX - laneRect.left) / laneRect.width * totalDuration));
 							const nextOffset = Math.round((frame - startMs) * speed);
-							const group = this.selectedV2Keyframe?.trackIndex === trackIndex && this.selectedV2Keyframe.property === property && this.selectedV2KeyframeIndices.has(index)
-								? [...this.selectedV2KeyframeIndices].filter(selectedIndex => selectedIndex > 0 && selectedIndex < times.length - 1) : [index];
+							const groupedFrames = this.selectedV2Keyframes.has(`${trackIndex}:${property}:${index}`)
+								? [...this.selectedV2Keyframes.values()].filter(frame => frame.trackIndex === trackIndex && frame.index > 0 && frame.index < (motionKeyframeTimes(track, frame.property)?.length ?? 0) - 1)
+								: this.selectedV2Keyframe?.trackIndex === trackIndex && this.selectedV2Keyframe.property === property && this.selectedV2KeyframeIndices.has(index)
+									? [...this.selectedV2KeyframeIndices].filter(selectedIndex => selectedIndex > 0 && selectedIndex < times.length - 1).map(selectedIndex => ({ trackIndex, property, index: selectedIndex }))
+									: [{ trackIndex, property, index }];
+							const groups = [...new Set(groupedFrames.map(frame => frame.property))].map(groupProperty => ({ property: groupProperty, indices: groupedFrames.filter(frame => frame.property === groupProperty).map(frame => frame.index) }));
 							const delta = nextOffset - offset;
-							const preview = shiftMotionKeyframes(structuredClone(track), property, group, delta);
+							const preview = shiftMotionKeyframeSelection(structuredClone(track), groups, delta);
 							this.selectMotionTrack(trackIndex);
 							this.selectedV2Keyframe = { trackIndex, property, index };
-							this.selectedV2KeyframeIndices = new Set(group);
-							if (!preview.error && delta !== 0) this.applyMotionEdit((c) => { shiftMotionKeyframes(c.timeline[trackIndex]!, property, group, delta); }, null, { rerenderInspector: true });
+							this.selectedV2KeyframeIndices = new Set(groupedFrames.filter(frame => frame.property === property).map(frame => frame.index));
+							this.selectedV2Keyframes = new Map(groupedFrames.map(frame => [`${frame.trackIndex}:${frame.property}:${frame.index}`, frame]));
+							if (!preview.error && delta !== 0) this.applyMotionEdit((c) => { shiftMotionKeyframeSelection(c.timeline[trackIndex]!, groups, delta); }, null, { rerenderInspector: true });
 							this.applyTimelineFrame(preview.error ? frameMs : startMs + nextOffset / speed);
 							this.updatePropertiesPanel();
 							this.updateTimelineDock();

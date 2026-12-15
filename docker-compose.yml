@@ -35,7 +35,6 @@ services:
 
   minio-init:
     image: pgsty/silo:latest
-    container_name: threejs-game-minio-init
     depends_on:
       - minio
     restart: "no"

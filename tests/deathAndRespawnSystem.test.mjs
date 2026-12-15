@@ -33,8 +33,8 @@ const { animate: gameLoopAnimate } = await server.ssrLoadModule("/src/client/cor
 const { useCurrentItem } = await server.ssrLoadModule("/src/client/core/GameEditor.ts");
 await loadAnime();
 
-test("Death Studio templates - nueve plantillas completas conservan accesibilidad y botones reales", () => {
-	assert.equal(DEATH_SCREEN_TEMPLATES.length, 18);
+test("Death Studio templates conservan accesibilidad y botones reales", () => {
+	assert.equal(DEATH_SCREEN_TEMPLATES.length, 20);
 	for (const template of DEATH_SCREEN_TEMPLATES) {
 		const screen = createDeathScreenTemplate(template.id, {
 			enabled: false,

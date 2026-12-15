@@ -315,21 +315,17 @@ export async function apiFetch<T>(
 
 	const payload = await response.json().catch(() => null) as { error?: string } | T | null;
 	if (!response.ok) {
-		throw new Error(payload && "error" in payload && payload.error ? payload.error : "Error de API");
+		const message = payload && typeof payload === "object" && "error" in payload && typeof payload.error === "string" ? payload.error : "Error de API";
+		throw new Error(message);
 	}
 
 	return payload as T;
 }
 
 export function getApiBaseUrl() {
-	if (typeof window === "undefined") {
-		const port = (import.meta as any).env?.VITE_SERVER_PORT || (typeof process !== "undefined" ? process.env?.VITE_SERVER_PORT : null) || "8085";
-		return `http://localhost:${port}/api`;
-	}
-	const protocol = window.location.protocol === "https:" ? "https:" : "http:";
-	const hostname = window.location.hostname || "localhost";
-	const port = (import.meta as any).env?.VITE_SERVER_PORT || "8085";
-	return `${protocol}//${hostname}:${port}/api`;
+	const configured = (import.meta as any).env?.VITE_API_BASE_URL?.trim();
+	if (configured) return configured.replace(/\/+$/, "");
+	return "/api";
 }
 
 function normalizeAssetUrls<T extends { fileUrl: string; publicUrl?: string | null }>(asset: T): T {
@@ -351,7 +347,7 @@ function normalizeAssetUrl(url: string) {
 	if (/^https?:\/\//i.test(url)) return url;
 	if (url.startsWith("/api/")) return `${getApiBaseUrl().replace(/\/api$/, "")}${url}`;
 	if (url.startsWith("/")) {
-		return typeof window !== "undefined" ? `${window.location.origin}${url}` : `http://localhost:8085${url}`;
+		return typeof window !== "undefined" ? `${window.location.origin}${url}` : url;
 	}
 	return url;
 }

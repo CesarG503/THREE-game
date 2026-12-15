@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer } from "vite";
 import * as THREE from "three";
 
-process.env.DATABASE_URL = process.env.DATABASE_URL || "postgresql://game_user:game_password@localhost:5433/threejs_game?schema=public";
+if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required; run tests through npm test.");
 
 const server = await createServer({ server: { middlewareMode: true }, appType: "custom", logLevel: "error" });
 after(() => server.close());

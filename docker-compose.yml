@@ -1,38 +1,35 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: threejs-game-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: game_user
-      POSTGRES_PASSWORD: game_password
-      POSTGRES_DB: threejs_game
+      POSTGRES_USER: ${POSTGRES_USER:?Run npm run setup:local first}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run npm run setup:local first}
+      POSTGRES_DB: ${POSTGRES_DB:?Run npm run setup:local first}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
 
   redis:
     image: redis:7-alpine
-    container_name: threejs-game-redis
     restart: unless-stopped
     command: [ "redis-server", "--appendonly", "yes" ]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
 
   minio:
     image: pgsty/silo:latest
-    container_name: threejs-game-minio
     restart: unless-stopped
     command: [ "server", "/data", "--console-address", ":9001" ]
     environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-minioadmin123}
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:?Run npm run setup:local first}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:?Run npm run setup:local first}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:${MINIO_HOST_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_HOST_PORT:-9001}:9001"
     volumes:
       - minio_data:/data
 
@@ -44,7 +41,7 @@ services:
     restart: "no"
     entrypoint: >
       /bin/sh -c "
-      until mc alias set local http://minio:9000 ${S3_ACCESS_KEY_ID:-minioadmin} ${S3_SECRET_ACCESS_KEY:-minioadmin123}; do sleep 2; done;
+      until mc alias set local http://minio:9000 ${S3_ACCESS_KEY_ID:?Run npm run setup:local first} ${S3_SECRET_ACCESS_KEY:?Run npm run setup:local first}; do sleep 2; done;
       mc mb --ignore-existing local/${S3_BUCKET:-threejs-game-assets};
       "
 

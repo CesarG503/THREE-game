@@ -1,7 +1,6 @@
 import type { StoredAuthSession } from "./auth";
 
-export const DEFAULT_POLYGON_SKIN_URL =
-	"https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.19.3/assets/minecraft/textures/entity/player/wide/steve.png";
+export const DEFAULT_POLYGON_SKIN_URL = (import.meta as any).env?.VITE_DEFAULT_SKIN_URL?.trim() || "";
 
 const SKIN_STORAGE_KEY = "veta.selectedSkin";
 

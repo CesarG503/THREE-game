@@ -1232,7 +1232,7 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 				make("cause", "Causa", "subtitle", 50, 30, 72, 5, "{cause}", quiet({ textAlign: "center", color: "#d9e6f4", letterSpacing: 2 }), { type: "fade", duration: 420, delay: 920 }),
 				make("countdown", "Cuenta atrás", "respawn_countdown", 50, 82, 30, 6, "{countdown}", quiet({ textAlign: "center", color: accent, fontSize: 22 }), { type: "pop", duration: 480, delay: 1250 }, { conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] } }),
 				make("action-respawn", "Reaparecer", "action_button", 50, 91, 24, 7, "VOLVER A LA ARENA", buttonStyle(accent, true, { borderRadius: 999 }), { type: "pop", duration: 480, delay: 1500, easing: "easeOutBack" }, { action: "respawn", isPrimary: true }),
-			], { title: { type: "glow_pulse", speed: 0.7, color: accent }, "action-respawn": { type: "light_sweep", speed: 0.8 } }),
+			], { title: { type: "glow_pulse", speed: 0.7, color: accent }, cause: { type: "breathe", speed: 0.5, color: "#70ddff" }, countdown: { type: "halo", speed: 0.8, color: accent }, "action-respawn": { type: "light_sweep", speed: 0.8 } }),
 			phases: [
 				k.phase("impact", "Impacto estelar", { kind: "time", durationMs: 720 }, [
 					k.track("char_bullet_freeze", "character", "Pausa de impacto", 0, 500, { freezePose: 0.35 }),
@@ -1262,8 +1262,12 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 				make("title", "Cielo en llamas", "title", 50, 16, 84, 10, "CIELO EN LLAMAS", bigTitle(accent, { textAlign: "center", fontSize: 42, letterSpacing: 4 }), { type: "pop", duration: 640, delay: 850, easing: "easeOutBack" }),
 				make("countdown", "Cuenta atrás", "respawn_countdown", 50, 82, 30, 6, "REAPARECES EN {countdown}", quiet({ textAlign: "center", color: "#ffe5bd", letterSpacing: 2 }), { type: "fade", duration: 440, delay: 1200 }, { conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] } }),
 				make("action-respawn", "Reaparecer", "action_button", 50, 91, 24, 7, "VOLVER A LA ARENA", buttonStyle(accent, true, { borderRadius: 999 }), { type: "pop", duration: 480, delay: 1450, easing: "easeOutBack" }, { action: "respawn", isPrimary: true }),
-			], { title: { type: "glow_pulse", speed: 0.9, color: accent }, "action-respawn": { type: "light_sweep", speed: 1.1 } }),
+			], { title: { type: "glow_pulse", speed: 0.9, color: accent }, countdown: { type: "breathe", speed: 0.75, color: "#70e1ff" }, "action-respawn": { type: "light_sweep", speed: 1.1 } }),
 			phases: [
+				k.phase("launch", "Estallido", { kind: "time", durationMs: 900 }, [
+					k.track("char_bullet_freeze", "character", "Pausa de impacto", 0, 500, { freezePose: 0.2 }),
+					k.track("fx_shockwave", "world", "Primera onda", 80, 800, { color: 0xff8c42, maxScale: 10 }),
+				]),
 				k.phase("final", "Gran final", { kind: "time", durationMs: "respawn_delay" }, [
 					k.track("char_bullet_freeze", "character", "Pose de impacto", 0, 420, { freezePose: 0.25 }),
 					k.track("fx_particles_3d", "world", "Lluvia festiva", 0, 30000, { kind: "confetti", count: 160, radius: 8, stopAtEnd: false, color: accent, accent: "#70e1ff" }),

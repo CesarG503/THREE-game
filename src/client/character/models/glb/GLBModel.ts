@@ -29,8 +29,13 @@ export class GLBModel implements ICharacterModel {
   }
 
   loadModel() {
+    const modelUrl = (import.meta as any).env?.VITE_CHARACTER_MODEL_URL?.trim();
+    if (!modelUrl) {
+      console.warn("VITE_CHARACTER_MODEL_URL no está configurado.");
+      return;
+    }
     const loader = new GLTFLoader();
-    loader.load("https://threejs.org/examples/models/gltf/Soldier.glb", (gltf: any) => {
+    loader.load(modelUrl, (gltf: any) => {
       this.model = gltf.scene;
       this.model.userData.isPlayer = true;
       this.model.userData.isLocalPlayer = this.isLocal;

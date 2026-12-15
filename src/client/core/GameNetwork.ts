@@ -3,9 +3,8 @@ import { Projectile } from "../weapons/Projectile";
 
 export function setupMultiplayerUI(this: any) {
 	const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-	const hostname = window.location.hostname || "localhost";
-	const port = (import.meta as any).env?.VITE_SERVER_PORT || "8085";
-	const defaultWsUrl = `${protocol}//${hostname}:${port}`;
+	const configuredUrl = (import.meta as any).env?.VITE_GAME_SERVER_URL?.trim();
+	const defaultWsUrl = configuredUrl || `${protocol}//${window.location.host}/ws`;
 
 	setTimeout(() => {
 		if (!this.networkManager.isConnected) {

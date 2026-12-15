@@ -10,9 +10,16 @@ export default defineConfig(({ mode }) => {
   root: '.',
   publicDir: 'public',
   appType: 'spa',
-  optimizeDeps: {
-    include: ['three/addons/controls/OrbitControls.js']
-  },
+  plugins: [{
+    name: 'viper-vite-services',
+    config(config) {
+      // SSR middleware instances have no HTTP server for Vite's HMR socket.
+      if (config.server?.middlewareMode === true) {
+        return { server: { ws: false }, optimizeDeps: { noDiscovery: true } };
+      }
+      return { optimizeDeps: { include: ['three/addons/controls/OrbitControls.js'] } };
+    }
+  }],
   resolve: {
     alias: {
       '@': clientRoot

@@ -10127,8 +10127,8 @@ export class DeathScreenEditor {
 				this.selectedMotionTrackIndex = anchor?.trackIndex ?? this.selectedMotionTrackIndex;
 				this.selectedV2KeyframeIndices = new Set(anchor ? frames.filter(frame => frame.trackIndex === anchor.trackIndex && frame.property === anchor.property).map(frame => frame.index) : []);
 				if (anchor) {
-					const track = this.getV2Motion()?.timeline[anchor.trackIndex], times = track && motionKeyframeTimes(track, anchor.property);
-					if (track && times) { const phase = track.phase === "ambient" || track.phase === "exit" ? track.phase : "enter", speed = v2Motion?.speed && v2Motion.speed > 0 ? v2Motion.speed : 1; this.applyTimelineFrame((this.hiddenPreviewPhases[phase]?.start ?? 0) + (resolveTrackStart(track, v2Motion?.labels) + times[anchor.index]!) / speed); }
+					const currentMotion = this.getV2Motion(), track = currentMotion?.timeline[anchor.trackIndex], times = track && motionKeyframeTimes(track, anchor.property);
+					if (track && times) { const phase = track.phase === "ambient" || track.phase === "exit" ? track.phase : "enter", speed = currentMotion?.speed && currentMotion.speed > 0 ? currentMotion.speed : 1; this.applyTimelineFrame((this.hiddenPreviewPhases[phase]?.start ?? 0) + (resolveTrackStart(track, currentMotion?.labels) + times[anchor.index]!) / speed); }
 				}
 				this.updatePropertiesPanel(); this.updateTimelineDock();
 			};

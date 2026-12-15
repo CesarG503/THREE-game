@@ -57,6 +57,8 @@ export const DEATH_TEMPLATE_CATALOG: readonly DeathTemplateMeta[] = [
 	{ id: "diana", name: "Diana", accent: "#d62828", description: "Cartel de tiro al blanco sobre papel crema con anillos y mira" },
 	{ id: "bauhaus", name: "Bauhaus", accent: "#e63928", description: "Composición geométrica de primarios con cascada, morph y órbita" },
 	{ id: "plano-tecnico", name: "Plano técnico", accent: "#facc15", description: "Plano azul de ingeniería con cotas, ruta animada y titular descifrado" },
+	{ id: "supernova_lluvia_estelar", name: "Supernova · Lluvia estelar", accent: "#ffcd72", description: "Dos mundos colisionan; una onda de luz expande fragmentos 3D mientras caen estrellas" },
+	{ id: "fuegos_artificiales", name: "Fuegos artificiales", accent: "#ff8c42", description: "Tres estallidos cromáticos escalonados, lluvia estelar y cubos 3D durante el respawn" },
 ] as const;
 
 export type ScreenCardSlotId = "death" | keyof MapScreensConfig;

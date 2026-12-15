@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import type { ICharacterModel } from "../../types";
+import type { ICharacterModel } from "../../../types";
 import type { EmotePlayer } from "../../emotes/EmotePlayer";
 import { GLBEmoteRig } from "../../emotes/GLBEmoteRig";
 

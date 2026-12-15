@@ -1,6 +1,7 @@
 import { WebSocket } from "ws"
 import type { ExtendedWebSocket, GroundItemRecord, OutgoingMessage, PlayerData, Vector3 } from "../types.js"
 import { logger } from "../utils/Logger.js"
+import { CombatTracker } from "../game/CombatTracker.js"
 
 /**
  * RoomManager centralizes all mutable state:
@@ -15,6 +16,8 @@ export class RoomManager {
   private roomSockets = new Map<string, Map<string, ExtendedWebSocket>>()
   private roomGroundItems = new Map<string, Map<string, GroundItemRecord>>()
   private roomGroundItemUids = new Map<string, Set<string>>()
+  /** Server-side shots, hits and alive/dead state used for verified death data. */
+  readonly combat = new CombatTracker()
 
   // ── Getters (lazy-init) ────────────────────────────────────────────────
 
@@ -47,7 +50,10 @@ export class RoomManager {
   }
 
   getRoomPlayers(roomId: string): PlayerData[] {
-    return Array.from(this.rooms.get(roomId)?.values() ?? [])
+    return Array.from(this.rooms.get(roomId)?.values() ?? [], (player) => ({
+      ...player,
+      alive: !this.combat.isDead(roomId, player.id),
+    }))
   }
 
   getRoomSize(roomId: string): number {
@@ -141,12 +147,14 @@ export class RoomManager {
 
     room?.delete(playerId)
     sockets?.delete(playerId)
+    this.combat.removePlayer(roomId, playerId)
 
     if (room?.size === 0) {
       this.rooms.delete(roomId)
       this.roomSockets.delete(roomId)
       this.roomGroundItems.delete(roomId)
       this.roomGroundItemUids.delete(roomId)
+      this.combat.removeRoom(roomId)
       logger.info(`Room:${roomId}`, "Room closed (empty)")
       return true
     }

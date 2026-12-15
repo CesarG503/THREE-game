@@ -1,6 +1,7 @@
 import type { RoomManager } from "../managers/RoomManager.js"
 import type { ExtendedWebSocket, JoinRoomMessage } from "../types.js"
 import { logger } from "../utils/Logger.js"
+import { sanitizeLabel, sanitizePlayerName } from "../game/deathSchema.js"
 
 function generatePlayerId(): string {
   return "player_" + Math.random().toString(36).substring(2, 9)
@@ -19,9 +20,9 @@ export function handleJoinRoom(
   message: JoinRoomMessage,
   room: RoomManager,
 ): void {
-  const roomId    = message.roomId ?? "lobby"
+  const roomId    = sanitizeLabel(message.roomId, 64) ?? "lobby"
   const playerId  = generatePlayerId()
-  const playerName = message.playerName ?? playerId.slice(-4)
+  const playerName = sanitizePlayerName(message.playerName, playerId.slice(-4))
   const position  = randomSpawn()
 
   ws.playerId = playerId

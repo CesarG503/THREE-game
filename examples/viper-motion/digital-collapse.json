@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "name": "Digital Collapse",
+  "compatibleTypes": ["death", "transition"],
+  "durationMs": 3000,
+  "backgroundPreset": "bg_proc_competitivo",
+  "layers": [
+    { "id": "collapse-frame", "type": "panel", "x": 50, "y": 49, "width": 78, "height": 62, "style": { "backgroundColor": "#07131fcc", "borderColor": "#38bdf8", "borderWidth": 1 } },
+    { "id": "collapse-title", "type": "title", "content": "SIGNAL LOST", "x": 50, "y": 35, "width": 70, "height": 13, "style": { "fontSize": 66, "fontWeight": "800", "color": "#ecfeff", "textAlign": "center" } },
+    { "id": "collapse-detail", "type": "text", "content": "OPERADOR / {victim_name}     CAUSA / {cause}", "x": 50, "y": 51, "width": 68, "height": 8, "style": { "fontSize": 16, "color": "#67e8f9", "textAlign": "center" } },
+    { "id": "collapse-counter", "type": "respawn_countdown", "content": "RECONEXIÓN EN {countdown}s", "x": 50, "y": 63, "width": 50, "height": 7, "style": { "fontSize": 16, "color": "#cbd5e1", "textAlign": "center" } },
+    { "id": "collapse-respawn", "type": "action_button", "action": "respawn", "content": "VOLVER AL MAPA", "x": 50, "y": 79, "width": 28, "height": 8, "style": { "fontSize": 15, "fontWeight": "800", "color": "#02131c", "backgroundColor": "#67e8f9" } }
+  ],
+  "timeline": [
+    { "target": "collapse-frame", "at": 0, "duration": 450, "properties": { "opacity": [0, 1], "scale": [1.12, 1] }, "ease": "outExpo" },
+    { "target": "collapse-title", "at": 150, "duration": 800, "properties": { "opacity": [0, 1], "translateY": [-40, 0] }, "ease": "outExpo" },
+    { "target": "collapse-detail", "at": 650, "duration": 500, "properties": { "opacity": [0, 1] }, "ease": "outCubic" },
+    { "target": "collapse-counter", "at": 900, "duration": 500, "properties": { "opacity": [0, 1] }, "ease": "outCubic" },
+    { "target": "collapse-respawn", "at": 1200, "duration": 500, "properties": { "opacity": [0, 1], "scale": [0.82, 1] }, "ease": "outBack" }
+  ],
+  "css": "[data-element-id=\"collapse-frame\"] { border: 1px solid #38bdf8 !important; box-shadow: 0 0 80px #0284c722 !important; } [data-element-id=\"collapse-title\"] { letter-spacing: .18em !important; text-shadow: 0 0 22px #38bdf8 !important; } [data-element-id=\"collapse-detail\"] { border-top: 1px solid #38bdf8 !important; }"
+}

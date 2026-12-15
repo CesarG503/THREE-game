@@ -494,7 +494,8 @@ export class GunItem extends Item {
           this.customImpactVFX,
           this.tracerDestroyOnCollision,
           this.tracerStayForever,
-          this.tracerCollisionVFX
+          this.tracerCollisionVFX,
+          { id: this.id, label: this.name }
         );
       }
 

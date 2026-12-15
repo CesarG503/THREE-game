@@ -1,0 +1,740 @@
+{
+	"name": "Reactor",
+	"layers": [
+		{
+			"x": 50,
+			"y": 46,
+			"id": "vector-1",
+			"type": "vector",
+			"style": {},
+			"width": 34,
+			"height": 60,
+			"shapes": [
+				{
+					"r": 46,
+					"cx": 50,
+					"cy": 50,
+					"id": "aro",
+					"dash": [
+						58,
+						14
+					],
+					"fill": "none",
+					"kind": "circle",
+					"stroke": "#00d2ff",
+					"strokeWidth": 1.4,
+					"strokeLinecap": "round"
+				},
+				{
+					"r": 39,
+					"cx": 50,
+					"cy": 50,
+					"id": "guia",
+					"fill": "none",
+					"kind": "circle",
+					"stroke": "#ffffff",
+					"opacity": 0.3,
+					"strokeWidth": 0.5
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 50,
+			"y": 46,
+			"id": "vector-2",
+			"type": "vector",
+			"style": {},
+			"width": 34,
+			"height": 60,
+			"shapes": [
+				{
+					"r": 30,
+					"cx": 50,
+					"cy": 50,
+					"id": "pista",
+					"dash": [
+						16,
+						9
+					],
+					"fill": "none",
+					"kind": "circle",
+					"stroke": "#7a5cff",
+					"strokeWidth": 1.6
+				},
+				{
+					"r": 23,
+					"cx": 50,
+					"cy": 50,
+					"id": "arco",
+					"dash": [
+						36,
+						108
+					],
+					"fill": "none",
+					"kind": "circle",
+					"stroke": "#00d2ff",
+					"strokeWidth": 4,
+					"strokeLinecap": "round"
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 50,
+			"y": 46,
+			"id": "vector-3",
+			"type": "vector",
+			"style": {},
+			"width": 7,
+			"height": 12,
+			"shapes": [
+				{
+					"r": 44,
+					"cx": 50,
+					"cy": 50,
+					"id": "nucleo",
+					"fill": "#00d2ff",
+					"kind": "circle"
+				},
+				{
+					"r": 48,
+					"cx": 50,
+					"cy": 50,
+					"id": "halo",
+					"fill": "none",
+					"kind": "circle",
+					"stroke": "#ffffff",
+					"opacity": 0.6,
+					"strokeWidth": 2
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 50,
+			"y": 24,
+			"id": "vector-4",
+			"type": "vector",
+			"group": "rep-vector-4",
+			"style": {},
+			"width": 1.4,
+			"height": 2.5,
+			"shapes": [
+				{
+					"r": 45,
+					"cx": 50,
+					"cy": 50,
+					"id": "chispa",
+					"fill": "#ffffff",
+					"kind": "circle"
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 58.42,
+			"y": 25.67,
+			"id": "elem_1796927928541_1",
+			"type": "vector",
+			"group": "rep-vector-4",
+			"style": {},
+			"width": 1.4,
+			"height": 2.5,
+			"shapes": [
+				{
+					"r": 45,
+					"cx": 50,
+					"cy": 50,
+					"id": "chispa",
+					"fill": "#ffffff",
+					"kind": "circle"
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 65.56,
+			"y": 30.44,
+			"id": "elem_1796927928541_2",
+			"type": "vector",
+			"group": "rep-vector-4",
+			"style": {},
+			"width": 1.4,
+			"height": 2.5,
+			"shapes": [
+				{
+					"r": 45,
+					"cx": 50,
+					"cy": 50,
+					"id": "chispa",
+					"fill": "#ffffff",
+					"kind": "circle"
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 70.33,
+			"y": 37.58,
+			"id": "elem_1796927928541_3",
+			"type": "vector",
+			"group": "rep-vector-4",
+			"style": {},
+			"width": 1.4,
+			"height": 2.5,
+			"shapes": [
+				{
+					"r": 45,
+					"cx": 50,
+					"cy": 50,
+					"id": "chispa",
+					"fill": "#ffffff",
+					"kind": "circle"
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 72,
+			"y": 46,
+			"id": "elem_1796927928541_4",
+			"type": "vector",
+			"group": "rep-vector-4",
+			"style": {},
+			"width": 1.4,
+			"height": 2.5,
+			"shapes": [
+				{
+					"r": 45,
+					"cx": 50,
+					"cy": 50,
+					"id": "chispa",
+					"fill": "#ffffff",
+					"kind": "circle"
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 70.33,
+			"y": 54.42,
+			"id": "elem_1796927928541_5",
+			"type": "vector",
+			"group": "rep-vector-4",
+			"style": {},
+			"width": 1.4,
+			"height": 2.5,
+			"shapes": [
+				{
+					"r": 45,
+					"cx": 50,
+					"cy": 50,
+					"id": "chispa",
+					"fill": "#ffffff",
+					"kind": "circle"
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 65.56,
+			"y": 61.56,
+			"id": "elem_1796927928541_6",
+			"type": "vector",
+			"group": "rep-vector-4",
+			"style": {},
+			"width": 1.4,
+			"height": 2.5,
+			"shapes": [
+				{
+					"r": 45,
+					"cx": 50,
+					"cy": 50,
+					"id": "chispa",
+					"fill": "#ffffff",
+					"kind": "circle"
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 58.42,
+			"y": 66.33,
+			"id": "elem_1796927928541_7",
+			"type": "vector",
+			"group": "rep-vector-4",
+			"style": {},
+			"width": 1.4,
+			"height": 2.5,
+			"shapes": [
+				{
+					"r": 45,
+					"cx": 50,
+					"cy": 50,
+					"id": "chispa",
+					"fill": "#ffffff",
+					"kind": "circle"
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 50,
+			"y": 68,
+			"id": "elem_1796927928541_8",
+			"type": "vector",
+			"group": "rep-vector-4",
+			"style": {},
+			"width": 1.4,
+			"height": 2.5,
+			"shapes": [
+				{
+					"r": 45,
+					"cx": 50,
+					"cy": 50,
+					"id": "chispa",
+					"fill": "#ffffff",
+					"kind": "circle"
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 41.58,
+			"y": 66.33,
+			"id": "elem_1796927928541_9",
+			"type": "vector",
+			"group": "rep-vector-4",
+			"style": {},
+			"width": 1.4,
+			"height": 2.5,
+			"shapes": [
+				{
+					"r": 45,
+					"cx": 50,
+					"cy": 50,
+					"id": "chispa",
+					"fill": "#ffffff",
+					"kind": "circle"
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 34.44,
+			"y": 61.56,
+			"id": "elem_1796927928541_10",
+			"type": "vector",
+			"group": "rep-vector-4",
+			"style": {},
+			"width": 1.4,
+			"height": 2.5,
+			"shapes": [
+				{
+					"r": 45,
+					"cx": 50,
+					"cy": 50,
+					"id": "chispa",
+					"fill": "#ffffff",
+					"kind": "circle"
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 29.67,
+			"y": 54.42,
+			"id": "elem_1796927928541_11",
+			"type": "vector",
+			"group": "rep-vector-4",
+			"style": {},
+			"width": 1.4,
+			"height": 2.5,
+			"shapes": [
+				{
+					"r": 45,
+					"cx": 50,
+					"cy": 50,
+					"id": "chispa",
+					"fill": "#ffffff",
+					"kind": "circle"
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 28,
+			"y": 46,
+			"id": "elem_1796927928541_12",
+			"type": "vector",
+			"group": "rep-vector-4",
+			"style": {},
+			"width": 1.4,
+			"height": 2.5,
+			"shapes": [
+				{
+					"r": 45,
+					"cx": 50,
+					"cy": 50,
+					"id": "chispa",
+					"fill": "#ffffff",
+					"kind": "circle"
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 29.67,
+			"y": 37.58,
+			"id": "elem_1796927928541_13",
+			"type": "vector",
+			"group": "rep-vector-4",
+			"style": {},
+			"width": 1.4,
+			"height": 2.5,
+			"shapes": [
+				{
+					"r": 45,
+					"cx": 50,
+					"cy": 50,
+					"id": "chispa",
+					"fill": "#ffffff",
+					"kind": "circle"
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 34.44,
+			"y": 30.44,
+			"id": "elem_1796927928541_14",
+			"type": "vector",
+			"group": "rep-vector-4",
+			"style": {},
+			"width": 1.4,
+			"height": 2.5,
+			"shapes": [
+				{
+					"r": 45,
+					"cx": 50,
+					"cy": 50,
+					"id": "chispa",
+					"fill": "#ffffff",
+					"kind": "circle"
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 41.58,
+			"y": 25.67,
+			"id": "elem_1796927928541_15",
+			"type": "vector",
+			"group": "rep-vector-4",
+			"style": {},
+			"width": 1.4,
+			"height": 2.5,
+			"shapes": [
+				{
+					"r": 45,
+					"cx": 50,
+					"cy": 50,
+					"id": "chispa",
+					"fill": "#ffffff",
+					"kind": "circle"
+				}
+			],
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			]
+		},
+		{
+			"x": 50,
+			"y": 46,
+			"id": "elem_1796927932605_380",
+			"type": "text",
+			"style": {
+				"color": "#ffffff",
+				"fontSize": 15,
+				"textAlign": "center",
+				"fontFamily": "rajdhani",
+				"fontWeight": "400",
+				"borderColor": "rgba(0,210,255,0.45)",
+				"borderWidth": 0,
+				"borderRadius": 4,
+				"letterSpacing": "0.08em",
+				"backgroundColor": "transparent"
+			},
+			"width": 14,
+			"height": 8,
+			"content": "{percent}%"
+		},
+		{
+			"x": 50,
+			"y": 86,
+			"id": "elem_1796927938126_389",
+			"type": "title",
+			"style": {
+				"color": "#ffffff",
+				"fontSize": 32,
+				"textAlign": "center",
+				"fontFamily": "rajdhani",
+				"fontWeight": "700",
+				"borderColor": "rgba(0,210,255,0.45)",
+				"borderWidth": 0,
+				"borderRadius": 4,
+				"letterSpacing": "0.3em",
+				"backgroundColor": "transparent"
+			},
+			"width": 60,
+			"height": 8,
+			"content": "REACTOR · {map_name}"
+		}
+	],
+	"timeline": [
+		{
+			"at": 0,
+			"ease": "inOutSine",
+			"name": "Encender aros",
+			"phase": "enter",
+			"shapes": "*",
+			"target": "vector-1",
+			"duration": 1100,
+			"properties": {
+				"draw": [
+					"0 0",
+					"0 1"
+				]
+			}
+		},
+		{
+			"at": 0,
+			"ease": "linear",
+			"name": "Giro exterior",
+			"phase": "ambient",
+			"target": "vector-1",
+			"duration": 6000,
+			"properties": {
+				"rotate": [
+					0,
+					360
+				]
+			}
+		},
+		{
+			"at": 250,
+			"ease": "inOutSine",
+			"name": "Encender interior",
+			"phase": "enter",
+			"shapes": "*",
+			"target": "vector-2",
+			"duration": 900,
+			"properties": {
+				"draw": [
+					"0 0",
+					"0 1"
+				]
+			}
+		},
+		{
+			"at": 0,
+			"ease": "linear",
+			"name": "Giro interior",
+			"phase": "ambient",
+			"target": "vector-2",
+			"duration": 4200,
+			"properties": {
+				"rotate": [
+					360,
+					0
+				]
+			}
+		},
+		{
+			"at": 500,
+			"ease": "outBack",
+			"name": "Aparece núcleo",
+			"phase": "enter",
+			"target": "vector-3",
+			"duration": 600,
+			"properties": {
+				"scale": [
+					0,
+					1
+				],
+				"opacity": [
+					0,
+					1
+				]
+			}
+		},
+		{
+			"at": 0,
+			"ease": "inOutSine",
+			"name": "Latido",
+			"phase": "ambient",
+			"target": "vector-3",
+			"duration": 1100,
+			"alternate": true,
+			"properties": {
+				"scale": [
+					0.82,
+					1.08
+				]
+			}
+		},
+		{
+			"at": 0,
+			"ease": "outCubic",
+			"group": "rep-vector-4",
+			"phase": "enter",
+			"stagger": {
+				"each": 70,
+				"from": "center",
+				"pattern": "wave"
+			},
+			"duration": 500,
+			"properties": {
+				"scale": [
+					0.4,
+					1
+				],
+				"opacity": [
+					0,
+					1
+				]
+			}
+		},
+		{
+			"at": 700,
+			"ease": "outCubic",
+			"name": "Aparece porcentaje",
+			"phase": "enter",
+			"target": "elem_1796927932605_380",
+			"duration": 500,
+			"properties": {
+				"opacity": [
+					0,
+					1
+				]
+			}
+		},
+		{
+			"at": 400,
+			"ease": "outExpo",
+			"name": "Título entra",
+			"phase": "enter",
+			"target": "elem_1796927938126_389",
+			"duration": 900,
+			"properties": {
+				"opacity": [
+					0,
+					1
+				],
+				"letterSpacing": [
+					40,
+					12
+				]
+			}
+		}
+	],
+	"durationMs": 6000,
+	"schemaVersion": 2,
+	"compatibleTypes": [
+		"loading"
+	]
+}

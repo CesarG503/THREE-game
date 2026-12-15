@@ -12,8 +12,33 @@ import type {
   GameConfigUpdateMessage,
   PlayerConfigUpdateMessage,
   SimulationControlMessage,
+  PlayerHitMessage,
+  PlayerDiedMessage,
+  PlayerRespawnMessage,
+  Vector3,
 } from "../types.js"
 import { logger } from "../utils/Logger.js"
+import { DEATH_LIMITS, clampNumber, sanitizeCatalogId, sanitizeLabel } from "../game/deathSchema.js"
+
+const VFX_NONE = "Ninguno"
+
+function safeVector(value: unknown, limit = 1e6): Vector3 {
+  const v = (value ?? {}) as Partial<Vector3>
+  return {
+    x: clampNumber(v.x, -limit, limit, 0),
+    y: clampNumber(v.y, -limit, limit, 0),
+    z: clampNumber(v.z, -limit, limit, 0),
+  }
+}
+
+/** VFX names are catalog references; anything that is not a safe id falls back to "none". */
+const VFX_NAME_RE = /^[\p{L}\p{N} _.-]+$/u
+
+function safeVfx(value: unknown): string {
+  if (value === VFX_NONE) return VFX_NONE
+  const label = sanitizeLabel(value, DEATH_LIMITS.catalogIdMax)
+  return label && VFX_NAME_RE.test(label) ? label : VFX_NONE
+}
 
 /**
  * Registers all message handlers on the router.
@@ -75,25 +100,62 @@ export function registerHandlers(router: MessageRouter): void {
   // ── Shooting ───────────────────────────────────────────────────────────
 
   router.register<PlayerShootMessage>("playerShoot", ({ roomId, playerId, room }, msg) => {
+    const startPos = safeVector(msg.startPos)
+    const weaponId = sanitizeCatalogId(msg.weaponId)
+    const weaponLabel = sanitizeLabel(msg.weaponLabel, DEATH_LIMITS.weaponLabelMax)
+    const shot = room.combat.registerShot(roomId, playerId, { damage: msg.damage, origin: startPos, weaponId, weaponLabel })
+    if (!shot) return // rate limited or shooter is dead
+
     room.broadcast(roomId, {
       type:                    "playerShoot",
       playerId,
-      startPos:                msg.startPos,
-      direction:               msg.direction,
-      projectileType:          msg.projectileType,
-      speed:                   msg.speed,
-      damage:                  msg.damage,
-      drop:                    msg.drop,
-      rebote:                  msg.rebote,
-      hasImpactEffect:         msg.hasImpactEffect,
-      hasTracer:               msg.hasTracer,
-      hasTrajectoryLine:       msg.hasTrajectoryLine,
-      customTracerVFX:         msg.customTracerVFX,
-      customImpactVFX:         msg.customImpactVFX,
-      tracerDestroyOnCollision: msg.tracerDestroyOnCollision,
-      tracerStayForever:       msg.tracerStayForever,
-      tracerCollisionVFX:      msg.tracerCollisionVFX,
+      projectileId:            shot.projectileId,
+      startPos,
+      direction:               safeVector(msg.direction, 1),
+      projectileType:          sanitizeCatalogId(msg.projectileType) ?? "bullet",
+      speed:                   clampNumber(msg.speed, 0, DEATH_LIMITS.maxProjectileSpeed, 50),
+      damage:                  shot.damage,
+      drop:                    clampNumber(msg.drop, -100, 100, 1),
+      rebote:                  typeof msg.rebote === "number" ? clampNumber(msg.rebote, 0, 100, 0) : ((msg.rebote as unknown) === true ? 1 : 0),
+      hasImpactEffect:         msg.hasImpactEffect === true,
+      hasTracer:               msg.hasTracer === true,
+      hasTrajectoryLine:       msg.hasTrajectoryLine === true,
+      customTracerVFX:         safeVfx(msg.customTracerVFX),
+      customImpactVFX:         safeVfx(msg.customImpactVFX),
+      tracerDestroyOnCollision: msg.tracerDestroyOnCollision === true,
+      tracerStayForever:       msg.tracerStayForever === true,
+      tracerCollisionVFX:      safeVfx(msg.tracerCollisionVFX),
+      ...(weaponId ? { weaponId } : {}),
+      ...(weaponLabel ? { weaponLabel } : {}),
     }, playerId)
+  })
+
+  // ── Combat facts (verified death data) ─────────────────────────────────
+
+  router.register<PlayerHitMessage>("playerHit", ({ roomId, playerId, room }, msg) => {
+    const result = room.combat.recordHit(roomId, playerId, {
+      projectileId: msg.projectileId,
+      damage: msg.damage,
+      headshot: msg.headshot,
+    })
+    if (!result.ok) logger.warn(`Room:${roomId}`, `Hit from ${playerId} rejected: ${result.reason}`)
+  })
+
+  router.register<PlayerDiedMessage>("playerDied", ({ roomId, playerId, room }, msg) => {
+    const event = room.combat.recordDeath(
+      roomId,
+      playerId,
+      { cause: msg.cause, projectileId: msg.projectileId },
+      { victim: room.getPlayer(roomId, playerId)?.position },
+      (id) => Boolean(room.getPlayer(roomId, id)),
+    )
+    if (!event) return
+    room.broadcast(roomId, event, null) // include the victim
+  })
+
+  router.register<PlayerRespawnMessage>("playerRespawn", ({ roomId, playerId, room }) => {
+    if (!room.combat.recordRespawn(roomId, playerId)) return
+    room.broadcast(roomId, { type: "playerRespawned", playerId }, null)
   })
 
   router.register<PlayerActionMessage>("playerAction", ({ roomId, playerId, room }, msg) => {

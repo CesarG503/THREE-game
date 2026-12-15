@@ -2,6 +2,7 @@ import { AssetKind, type Prisma } from "@prisma/client"
 import { prisma } from "../db/prisma.js"
 import { assertAssetUsable } from "./AssetService.js"
 import { AuthError } from "./AuthService.js"
+import { validateMapMotion } from "./ViperMotionValidation.js"
 
 export interface MapWriteInput {
   name?: unknown
@@ -340,6 +341,8 @@ function normalizeMapData(value: unknown): Prisma.InputJsonValue {
   if (typeof data !== "object" || data === null || Array.isArray(data)) {
     throw new AuthError(400, "Datos de mapa invalidos")
   }
+
+  validateMapMotion(data as Record<string, unknown>)
 
   try {
     const json = JSON.stringify(data)

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="es">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<title>viper.io · Laboratorio procedural</title>
+		<style>
+			html, body { margin: 0; height: 100%; background: #05070c; color: #e6f1ff; font: 12px/1.4 system-ui, sans-serif; overflow: hidden; }
+			#lab-canvas { position: fixed; inset: 0; }
+			#lab-panel { position: fixed; top: 12px; left: 12px; width: 230px; padding: 12px; background: rgba(8, 12, 22, 0.86); border: 1px solid #08d9ff44; border-radius: 8px; display: flex; flex-direction: column; gap: 8px; }
+			#lab-panel label { display: flex; flex-direction: column; gap: 3px; font-size: 10px; letter-spacing: 1px; color: #8fb3cc; text-transform: uppercase; }
+			#lab-panel select, #lab-panel input, #lab-panel button { background: #0b1220; color: #e6f1ff; border: 1px solid #08d9ff55; border-radius: 4px; padding: 5px; font: inherit; }
+			#lab-panel button { cursor: pointer; background: #08d9ff; color: #05070c; font-weight: 700; border: none; }
+			#lab-stats { font-size: 10px; color: #8fb3cc; white-space: pre-line; }
+			h1 { margin: 0; font-size: 11px; letter-spacing: 2px; color: #08d9ff; }
+		</style>
+	</head>
+	<body>
+		<canvas id="lab-canvas"></canvas>
+		<div id="lab-panel"></div>
+		<script type="module" src="./ProceduralLab.ts"></script>
+	</body>
+</html>

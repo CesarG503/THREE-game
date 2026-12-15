@@ -1,0 +1,417 @@
+{
+  "schemaVersion": 1,
+  "name": "Órbita de impacto",
+  "compatibleTypes": [
+    "death"
+  ],
+  "durationMs": 2800,
+  "backgroundPreset": "bg_3d_vignette",
+  "layers": [
+    {
+      "id": "orbit-outer",
+      "type": "panel",
+      "x": 36,
+      "y": 49,
+      "width": 47,
+      "height": 80,
+      "style": {
+        "backgroundColor": "transparent",
+        "borderColor": "#8ddaffaa",
+        "borderWidth": 2,
+        "borderRadius": 500,
+        "boxShadow": "0 0 42px rgba(91, 187, 255, .23)"
+      }
+    },
+    {
+      "id": "orbit-inner",
+      "type": "panel",
+      "x": 36,
+      "y": 49,
+      "width": 33,
+      "height": 56,
+      "style": {
+        "backgroundColor": "transparent",
+        "borderColor": "#8ddaff66",
+        "borderWidth": 1,
+        "borderRadius": 500
+      }
+    },
+    {
+      "id": "orbit-axis",
+      "type": "panel",
+      "x": 36,
+      "y": 49,
+      "width": 50,
+      "height": 0.4,
+      "style": {
+        "backgroundColor": "#8ddaff88"
+      }
+    },
+    {
+      "id": "orbit-beacon",
+      "type": "panel",
+      "x": 36,
+      "y": 14,
+      "width": 4,
+      "height": 4,
+      "style": {
+        "backgroundColor": "#e6f8ff",
+        "borderRadius": 500,
+        "boxShadow": "0 0 25px #8ddaff"
+      }
+    },
+    {
+      "id": "orbit-tick-left",
+      "type": "panel",
+      "x": 12,
+      "y": 49,
+      "width": 7,
+      "height": 1,
+      "style": {
+        "backgroundColor": "#8ddaff"
+      }
+    },
+    {
+      "id": "orbit-tick-right",
+      "type": "panel",
+      "x": 60,
+      "y": 49,
+      "width": 7,
+      "height": 1,
+      "style": {
+        "backgroundColor": "#8ddaff"
+      }
+    },
+    {
+      "id": "orbit-brand",
+      "type": "text",
+      "content": "VIPER.IO  /  ORBITAL LOG",
+      "x": 76,
+      "y": 14,
+      "width": 38,
+      "height": 4,
+      "style": {
+        "fontFamily": "Consolas, monospace",
+        "fontSize": 16,
+        "color": "#8ddaff",
+        "letterSpacing": 2
+      }
+    },
+    {
+      "id": "orbit-kicker",
+      "type": "text",
+      "content": "SEÑAL PERDIDA",
+      "x": 76,
+      "y": 30,
+      "width": 38,
+      "height": 5,
+      "style": {
+        "fontFamily": "Consolas, monospace",
+        "fontSize": 22,
+        "color": "#8ddaff",
+        "letterSpacing": 3
+      }
+    },
+    {
+      "id": "orbit-title",
+      "type": "title",
+      "content": "FUERA DE ÓRBITA",
+      "x": 76,
+      "y": 42,
+      "width": 42,
+      "height": 15,
+      "style": {
+        "fontFamily": "Arial, sans-serif",
+        "fontSize": 76,
+        "fontWeight": "800",
+        "color": "#f3fbff",
+        "lineHeight": 1,
+        "textShadow": "0 0 24px rgba(95, 198, 255, .4)"
+      }
+    },
+    {
+      "id": "orbit-rule",
+      "type": "panel",
+      "x": 76,
+      "y": 54,
+      "width": 38,
+      "height": 0.5,
+      "style": {
+        "backgroundColor": "#8ddaff"
+      }
+    },
+    {
+      "id": "orbit-cause",
+      "type": "text",
+      "content": "CAUSA / {cause}",
+      "x": 76,
+      "y": 62,
+      "width": 38,
+      "height": 5,
+      "style": {
+        "fontFamily": "Consolas, monospace",
+        "fontSize": 20,
+        "color": "#f3fbff"
+      }
+    },
+    {
+      "id": "orbit-count",
+      "type": "respawn_countdown",
+      "content": "REENTRADA EN {countdown}s",
+      "x": 76,
+      "y": 72,
+      "width": 38,
+      "height": 5,
+      "style": {
+        "fontFamily": "Consolas, monospace",
+        "fontSize": 18,
+        "color": "#8ddaff"
+      }
+    },
+    {
+      "id": "orbit-action",
+      "type": "action_button",
+      "content": "REENTRAR",
+      "x": 74,
+      "y": 84,
+      "width": 22,
+      "height": 8,
+      "style": {
+        "fontFamily": "Consolas, monospace",
+        "fontSize": 19,
+        "fontWeight": "700",
+        "color": "#071725",
+        "backgroundColor": "#8ddaff",
+        "borderRadius": 2
+      },
+      "action": "respawn"
+    }
+  ],
+  "timeline": [
+    {
+      "target": "orbit-outer",
+      "at": 0,
+      "duration": 2400,
+      "properties": {
+        "opacity": [
+          0,
+          0.8
+        ],
+        "scale": [
+          0.15,
+          1
+        ],
+        "rotate": [
+          -140,
+          220
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "orbit-inner",
+      "at": 100,
+      "duration": 2100,
+      "properties": {
+        "opacity": [
+          0,
+          0.65
+        ],
+        "scale": [
+          1.65,
+          1
+        ],
+        "rotate": [
+          100,
+          -100
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "orbit-axis",
+      "at": 250,
+      "duration": 950,
+      "properties": {
+        "opacity": [
+          0,
+          0.75
+        ],
+        "scale": [
+          0,
+          1
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "orbit-beacon",
+      "at": 50,
+      "duration": 1700,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          -180,
+          0
+        ],
+        "scale": [
+          0.2,
+          1
+        ]
+      },
+      "ease": "outBack"
+    },
+    {
+      "target": "orbit-tick-left",
+      "at": 400,
+      "duration": 700,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          -90,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "orbit-tick-right",
+      "at": 450,
+      "duration": 700,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          90,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "orbit-brand",
+      "at": 100,
+      "duration": 400,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          -12,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "orbit-kicker",
+      "at": 550,
+      "duration": 500,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          55,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "orbit-title",
+      "at": 700,
+      "duration": 950,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          120,
+          0
+        ],
+        "scale": [
+          0.76,
+          1
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "orbit-rule",
+      "at": 1050,
+      "duration": 700,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "scale": [
+          0,
+          1
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "orbit-cause",
+      "at": 1300,
+      "duration": 450,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          18,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "orbit-count",
+      "at": 1600,
+      "duration": 420,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          18,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "orbit-action",
+      "at": 1800,
+      "duration": 520,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          22,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    }
+  ],
+  "css": "[data-element-id=\"orbit-outer\"] { border: 2px dashed #8ddaff; }\n[data-element-id=\"orbit-inner\"] { border: 1px solid #8ddaff; }\n[data-element-id=\"orbit-beacon\"] { filter: drop-shadow(0 0 16px #8ddaff); }"
+}

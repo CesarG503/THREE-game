@@ -15,11 +15,13 @@ import { isTextInput } from "../../input/InteractionCoordinator";
 import { EditorHierarchyModel, type HierarchyNode } from "../hierarchy/EditorHierarchyModel";
 import { EditorGroupManager } from "../hierarchy/EditorGroupManager";
 import { EditorClipboard } from "../clipboard/EditorClipboard";
-import { EditorCommandHistory, ReparentCommand, DuplicateCommand } from "../history/EditorCommandHistory";
+import { EditorCommandHistory, ReparentCommand, DuplicateCommand, GroupNodesCommand, CompositeCommand } from "../history/EditorCommandHistory";
 import { PrefabManager } from "../prefabs/PrefabManager";
 import { PrefabSerializer } from "../prefabs/PrefabSerializer";
 import { PrefabService } from "../prefabs/PrefabService";
 import type { PlatformPrefabDto } from "../prefabs/PrefabTypes";
+import { PROP_KINDS, propCatalogEntry } from "../../procedural/props/Props";
+import { EDITOR_DESKTOP_TOOL_ACTIONS } from "./EditorActionCatalog";
 
 export interface EditorExplorerOptions {
 	shortcutKey?: string; // Por defecto 'h'
@@ -56,6 +58,8 @@ export class EditorExplorer {
 
 	private librarySearchInput!: HTMLInputElement;
 	private libraryCategorySelect!: HTMLSelectElement;
+	/** Seed per generated prop kind ("🎲 Variar" rerolls one). */
+	private proceduralSeeds = new Map<string, number>();
 	private libraryListContainer!: HTMLElement;
 	private cachedPrefabsList: PlatformPrefabDto[] = [];
 	private isLoadingLibrary: boolean = false;
@@ -63,7 +67,85 @@ export class EditorExplorer {
 	public isVisible: boolean = false;
 	private isCollapsed: boolean = false;
 	private collapsedGroups: Set<string> = new Set();
-	private selectedNodeId: string | null = null;
+	private _selectedNodeId: string | null = null;
+	get selectedNodeId(): string | null {
+		return this.game?.editorSelection?.getActiveId() ?? this._selectedNodeId;
+	}
+	set selectedNodeId(v: string | null) {
+		this._selectedNodeId = v;
+	}
+
+	isNodeSelected(nodeId: string): boolean {
+		if (this.game?.editorSelection) {
+			return this.game.editorSelection.isSelected(nodeId);
+		}
+		return this.selectedNodeId === nodeId;
+	}
+
+	getVisibleNodeIds(): string[] {
+		const visible: string[] = [];
+		const traverse = (parentId: string | null) => {
+			const children = this.hierarchy.getChildren(parentId);
+			for (const child of children) {
+				if (this.searchQuery) {
+					const matchSelf = (child.customName || child.name).toLowerCase().includes(this.searchQuery);
+					const matchDescendant = this.hierarchy.getDescendants(child.id).some((d) =>
+						(d.customName || d.name).toLowerCase().includes(this.searchQuery)
+					);
+					if (!matchSelf && !matchDescendant) continue;
+				}
+				visible.push(child.id);
+				if (child.isGroup && !this.collapsedGroups.has(child.id)) {
+					traverse(child.id);
+				}
+			}
+		};
+		traverse(null);
+		return visible;
+	}
+
+	updateSelectionVisuals() {
+		const rows = this.treeContainer.querySelectorAll<HTMLElement>("[data-node-id]");
+		const selection = this.game?.editorSelection;
+		const activeId = selection ? selection.getActiveId() : this.selectedNodeId;
+
+		rows.forEach((row) => {
+			const nodeId = row.getAttribute("data-node-id");
+			if (!nodeId) return;
+			const isSelected = selection ? selection.isSelected(nodeId) : (this.selectedNodeId === nodeId);
+			const isActive = (activeId === nodeId);
+			const node = this.hierarchy.getNode(nodeId);
+			const isPrefabRoot = !!node?.metadata?.isPrefabRoot;
+			const isPrefabMember = !!node?.metadata?.prefabInstanceId;
+
+			row.classList.toggle("selected", isSelected);
+			row.classList.toggle("active-selection", isActive);
+
+			if (isActive) {
+				row.style.background = "rgba(255, 255, 255, 0.22)";
+				row.style.color = "#ffffff";
+				row.style.fontWeight = "bold";
+				row.style.borderColor = "#888";
+				row.style.borderLeft = isPrefabRoot ? "3px solid #ffc107" : isPrefabMember ? "2px solid #ca8a04" : "3px solid #fff";
+			} else if (isSelected) {
+				row.style.background = "rgba(255, 255, 255, 0.12)";
+				row.style.color = "#eeeeee";
+				row.style.fontWeight = "bold";
+				row.style.borderColor = "#555";
+				row.style.borderLeft = isPrefabRoot ? "3px solid #ffc107" : isPrefabMember ? "2px solid #ca8a04" : "3px solid #60a5fa";
+			} else {
+				row.style.background = "transparent";
+				row.style.color = "#cccccc";
+				row.style.fontWeight = "normal";
+				row.style.borderColor = "transparent";
+				row.style.borderLeft = isPrefabRoot ? "3px solid #ffc107" : isPrefabMember ? "2px solid #ca8a04" : "transparent";
+			}
+		});
+
+		if (this.currentTab === "properties") {
+			this.updatePropertiesView(false);
+		}
+	}
 	private searchQuery: string = "";
 	private shortcutKey: string = "h";
 
@@ -75,8 +157,14 @@ export class EditorExplorer {
 	private resizerElement!: HTMLElement;
 	private hideTimeoutId: any = null;
 
-	// Estado de arrastre en el árbol
-	private draggedNodeId: string | null = null;
+	// Estado de arrastre en el árbol (soporta arrastre múltiple)
+	private draggedNodeIds: string[] = [];
+	get draggedNodeId(): string | null {
+		return this.draggedNodeIds.length > 0 ? this.draggedNodeIds[0] : null;
+	}
+	set draggedNodeId(id: string | null) {
+		this.draggedNodeIds = id ? [id] : [];
+	}
 	private isSyncingSelection: boolean = false;
 
 	constructor(
@@ -358,30 +446,35 @@ export class EditorExplorer {
 			return btn;
 		};
 
-		// Botón Crear Grupo en Raíz (Corrección 1: Nunca anida automáticamente)
-		const btnNewGroup = createBtn("+ Grupo", "Crea un nuevo grupo en la raíz de la escena", () => {
+		// Botón Grupo (Agrupa elementos seleccionados o crea grupo en raíz)
+		const btnNewGroup = createBtn("Grupo", "Agrupa los elementos seleccionados en un nuevo grupo (Ctrl+G), o crea un grupo vacío si no hay selección", () => {
 			this.handleCreateGroup();
 		});
+		btnNewGroup.dataset.editorAction = "create-group";
 
-		// Botón Crear Subgrupo Explícito (Corrección 1: Acción diferenciada)
+		// Botón Crear Subgrupo Explícito (Acción diferenciada)
 		const btnNewSubgroup = createBtn("+ Subgrupo", "Crea un subgrupo explícito dentro del grupo seleccionado", () => {
 			this.handleCreateSubgroup();
 		});
+		btnNewSubgroup.dataset.editorAction = "create-subgroup";
 
-		// Botón Agrupar Selección (Agrupa el elemento seleccionado bajo un nuevo grupo)
-		const btnGroupSelection = createBtn("Agrupar", "Agrupa el elemento seleccionado dentro de un nuevo grupo", () => {
+		// Botón Agrupar Selección (Agrupa el elemento seleccionado dentro de un nuevo grupo)
+		const btnGroupSelection = createBtn("Agrupar", "Agrupa los elementos seleccionados dentro de un nuevo grupo (Ctrl+G)", () => {
 			this.handleGroupSelection();
 		});
+		btnGroupSelection.dataset.editorAction = "group";
 
 		// Botón Desagrupar
-		const btnUngroup = createBtn("Desagrupar", "Desagrupa el grupo seleccionado devolviendo sus hijos al nivel superior", () => {
+		const btnUngroup = createBtn("Desagrupar", "Desagrupa el grupo seleccionado devolviendo sus hijos al nivel superior (Ctrl+Shift+G)", () => {
 			this.handleUngroup();
 		});
+		btnUngroup.dataset.editorAction = "ungroup";
 
 		// Botón Desacoplar
 		const btnDecouple = createBtn("Desacoplar", "Desacopla el elemento seleccionado de su grupo actual (sube a la raíz)", () => {
 			this.handleDecouple();
 		});
+		btnDecouple.dataset.editorAction = "decouple";
 
 		// Botón Modo Acoples (Visualizar líneas y recuadros conectores 3D)
 		this.btnToggleCoupling = createBtn(
@@ -391,21 +484,31 @@ export class EditorExplorer {
 				this.toggleCouplingMode();
 			}
 		);
+		this.btnToggleCoupling.dataset.editorAction = "coupling";
 
 		// Botón Modo Editar Pivote (Reubicar pivote sin mover objetos)
 		this.btnTogglePivotEdit = createBtn("Pivote: OFF", "Modo para reubicar el pivote de un grupo sin mover sus objetos", () => {
 			this.togglePivotEditMode();
 		});
+		this.btnTogglePivotEdit.dataset.editorAction = "pivot";
 
-		// Botones Portapapeles
-		const btnCopy = createBtn("Copiar", "Copia el nodo seleccionado", () => this.handleCopy());
-		const btnPaste = createBtn("Pegar", "Pega el contenido del portapapeles", () => this.handlePaste());
-		const btnDuplicate = createBtn("Duplicar", "Duplica el elemento o grupo actual con nuevos UUIDs", () => this.handleDuplicate());
+		// Botón Duplicar (Portapapeles gestionado por atajos universales Ctrl+C / Ctrl+V)
+		const btnDuplicate = createBtn("Duplicar", "Duplica el elemento o grupo actual con nuevos UUIDs (Ctrl+D)", () => this.handleDuplicate());
+		btnDuplicate.dataset.editorAction = "duplicate";
 
 		// Botones Prefab
 		const btnSavePrefab = createBtn("⭐ Prefab", "Guarda el grupo seleccionado como un prefab persistente", () => this.handleSavePrefab());
 		const btnExport = createBtn("📤 Exp", "Exporta el grupo seleccionado como JSON descargable", () => this.handleExportJson());
 		const btnImport = createBtn("📥 Imp", "Importa un archivo JSON de prefab", () => this.handleImportJson());
+		btnSavePrefab.dataset.editorAction = "save-prefab";
+		btnExport.dataset.editorAction = "export";
+		btnImport.dataset.editorAction = "import";
+		const desktopActionIds = new Set(EDITOR_DESKTOP_TOOL_ACTIONS.map(({ id }) => id));
+		const desktopButtons = [btnNewGroup, btnNewSubgroup, btnGroupSelection, btnUngroup, btnDecouple, this.btnToggleCoupling, this.btnTogglePivotEdit, btnDuplicate, btnSavePrefab, btnExport, btnImport];
+		const renderedDesktopActionIds = new Set(desktopButtons.map((button) => button.dataset.editorAction));
+		if (renderedDesktopActionIds.size !== desktopActionIds.size || [...desktopActionIds].some((id) => !renderedDesktopActionIds.has(id))) {
+			throw new Error("Las herramientas del editor de escritorio no coinciden con el catálogo de acciones");
+		}
 
 		toolbar.appendChild(btnNewGroup);
 		toolbar.appendChild(btnNewSubgroup);
@@ -414,8 +517,6 @@ export class EditorExplorer {
 		toolbar.appendChild(btnDecouple);
 		toolbar.appendChild(this.btnToggleCoupling);
 		toolbar.appendChild(this.btnTogglePivotEdit);
-		toolbar.appendChild(btnCopy);
-		toolbar.appendChild(btnPaste);
 		toolbar.appendChild(btnDuplicate);
 		toolbar.appendChild(btnSavePrefab);
 		toolbar.appendChild(btnExport);
@@ -552,6 +653,7 @@ export class EditorExplorer {
 			<option value="edificios">Edificios</option>
 			<option value="vehiculos">Vehículos</option>
 			<option value="decoracion">Decoración</option>
+			<option value="procedural">🎲 Generados por código</option>
 		`;
 		this.libraryCategorySelect.onchange = () => this.renderLibrary();
 
@@ -756,16 +858,39 @@ export class EditorExplorer {
 				}
 			}
 
+			// Copiar con Ctrl+C
+			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && !e.shiftKey && !e.altKey) {
+				e.preventDefault();
+				this.handleCopy();
+				return;
+			}
+
+			// Pegar con Ctrl+V
+			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v" && !e.shiftKey && !e.altKey) {
+				e.preventDefault();
+				this.handlePaste();
+				return;
+			}
+
+			// Duplicar con Ctrl+D
+			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && !e.shiftKey && !e.altKey) {
+				e.preventDefault();
+				this.handleDuplicate();
+				return;
+			}
+
 			// Agrupar con Ctrl+G
 			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g" && !e.shiftKey) {
 				e.preventDefault();
 				this.handleGroupSelection();
+				return;
 			}
 
 			// Desagrupar con Ctrl+Shift+G
 			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g" && e.shiftKey) {
 				e.preventDefault();
 				this.handleUngroup();
+				return;
 			}
 		}, { signal: this.events.signal });
 	}
@@ -811,11 +936,6 @@ export class EditorExplorer {
 	hide(immediate: boolean = false) {
 		this.cancelDrag();
 		this.isVisible = false;
-
-		if (this.game?.objectInspector && this.game.objectInspector.isVisible) {
-			this.game.objectInspector.hide();
-		}
-		this.selectNode(null, false);
 
 		if (this.hideTimeoutId) {
 			clearTimeout(this.hideTimeoutId);
@@ -979,13 +1099,40 @@ export class EditorExplorer {
 		}
 	}
 
-	private toggleCouplingMode() {
+	public toggleCouplingMode() {
 		const active = !this.groupManager.isCouplingMode();
 		this.groupManager.setCouplingMode(active, (id) => this.resolveObject3D(id));
-		this.btnToggleCoupling.textContent = `Acoples: ${active ? "ON" : "OFF"}`;
-		this.btnToggleCoupling.style.background = active ? "#0088cc" : "#444";
-		this.btnToggleCoupling.style.borderColor = active ? "#38bdf8" : "#555";
+		if (this.btnToggleCoupling) {
+			this.btnToggleCoupling.textContent = `Acoples: ${active ? "ON" : "OFF"}`;
+			this.btnToggleCoupling.style.background = active ? "#0088cc" : "#444";
+			this.btnToggleCoupling.style.borderColor = active ? "#38bdf8" : "#555";
+		}
 		this.game.updateEditorInteractionMode?.();
+	}
+
+	/** Runs editor operations from the compact touch toolbar without hiding desktop tools. */
+	public performMobileAction(action: string) {
+		switch (action) {
+			case "undo":
+				if (this.history.undo()) this.renderTree();
+				break;
+			case "redo":
+				if (this.history.redo()) this.renderTree();
+				break;
+			case "duplicate": this.handleDuplicate(); break;
+			case "group": this.handleGroupSelection(); break;
+			case "create-group": this.handleCreateGroup(); break;
+			case "create-subgroup": this.handleCreateSubgroup(); break;
+			case "ungroup": this.handleUngroup(); break;
+			case "decouple": this.handleDecouple(); break;
+			case "coupling": this.toggleCouplingMode(); break;
+			case "pivot": this.togglePivotEditMode(); break;
+			case "copy": this.handleCopy(); break;
+			case "paste": this.handlePaste(); break;
+			case "save-prefab": void this.handleSavePrefab(); break;
+			case "export": this.handleExportJson(); break;
+			case "import": this.handleImportJson(); break;
+		}
 	}
 
 	private togglePivotEditMode() {
@@ -1002,18 +1149,27 @@ export class EditorExplorer {
 
 		this.isSyncingSelection = true;
 		try {
-			this.selectedNodeId = nodeId;
-			this.renderTree();
+			this._selectedNodeId = nodeId;
 
-			if (this.currentTab === "properties") {
-				this.updatePropertiesView(false);
+			if (this.game?.editorSelection) {
+				if (nodeId) {
+					if (!this.game.editorSelection.isSelected(nodeId)) {
+						this.game.editorSelection.selectSingle(nodeId, "explorer");
+					}
+				} else {
+					if (this.game.editorSelection.getCount() > 0) {
+						this.game.editorSelection.clear("explorer");
+					}
+				}
 			}
+
+			this.updateSelectionVisuals();
 
 			if (!syncInspector) return;
 
 			if (!nodeId) {
 				if (this.game?.objectInspector && this.game.objectInspector.isVisible) {
-					this.game.objectInspector.hide();
+					this.game.objectInspector.detachAndClear?.();
 				}
 				return;
 			}
@@ -1073,8 +1229,7 @@ export class EditorExplorer {
 		decoupleZone.textContent = "📥 Soltar aquí para desacoplar a la raíz";
 
 		decoupleZone.ondragover = (e) => {
-			const draggedId = this.draggedNodeId || (e.dataTransfer?.types.includes("text/plain") ? this.draggedNodeId : null);
-			if (!draggedId) return;
+			if (this.draggedNodeIds.length === 0 && !e.dataTransfer?.types.includes("text/plain")) return;
 			e.preventDefault();
 			if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
 			decoupleZone.style.borderColor = "#fff";
@@ -1090,24 +1245,64 @@ export class EditorExplorer {
 
 		decoupleZone.ondrop = (e) => {
 			e.preventDefault();
-			const draggedId = this.draggedNodeId || e.dataTransfer?.getData("text/plain");
-			if (!draggedId) return;
-			const node = this.hierarchy.getNode(draggedId);
-			if (!node || !node.parentId) return;
+			let draggedIds = [...this.draggedNodeIds];
+			if (draggedIds.length === 0) {
+				const json = e.dataTransfer?.getData("application/json");
+				if (json) {
+					try { draggedIds = JSON.parse(json); } catch (_) {}
+				}
+				if (draggedIds.length === 0) {
+					const plain = e.dataTransfer?.getData("text/plain");
+					if (plain) draggedIds = [plain];
+				}
+			}
 
-			const oldParentId = node.parentId;
-			const oldOrder = node.order;
+			if (draggedIds.length === 0) return;
 
-			this.hierarchy.reparent(draggedId, null);
-			if (oldParentId) {
-				this.groupManager.recenterGroupPivot(oldParentId, (id) => this.resolveObject3D(id));
+			const affectedOldParents = new Set<string>();
+			const commands: ReparentCommand[] = [];
+			const validIds: string[] = [];
+
+			for (const id of draggedIds) {
+				const n = this.hierarchy.getNode(id);
+				if (!n || !n.parentId) continue;
+
+				const oldParentId = n.parentId;
+				const oldOrder = n.order;
+				affectedOldParents.add(oldParentId);
+				validIds.push(id);
+
+				this.hierarchy.reparent(id, null);
+
+				commands.push(
+					new ReparentCommand(this.hierarchy, id, oldParentId, oldOrder, null, undefined, () => this.renderTree())
+				);
+			}
+
+			if (validIds.length === 0) return;
+
+			for (const oldPId of affectedOldParents) {
+				this.groupManager.recenterGroupPivot(oldPId, (id) => this.resolveObject3D(id));
 			}
 			this.groupManager.updateCouplingVisuals((id) => this.resolveObject3D(id));
-			this.history.execute(
-				new ReparentCommand(this.hierarchy, draggedId, oldParentId, oldOrder, null, undefined, () => this.renderTree())
-			);
+
+			if (commands.length === 1) {
+				this.history.execute(commands[0]);
+			} else if (commands.length > 1) {
+				const composite = new CompositeCommand("Decouple Multiple Nodes", commands);
+				this.history.execute(composite);
+			}
+
 			this.renderTree();
-			this.selectNode(draggedId);
+
+			if (this.game?.editorSelection) {
+				this.game.editorSelection.clear("explorer");
+				for (const id of validIds) {
+					this.game.editorSelection.toggle(id, "explorer");
+				}
+			} else {
+				this.selectNode(validIds[0]);
+			}
 		};
 
 		this.treeContainer.appendChild(decoupleZone);
@@ -1127,7 +1322,9 @@ export class EditorExplorer {
 		const isPrefabRoot = !!node.metadata?.isPrefabRoot;
 
 		const itemRow = document.createElement("div");
-		const isSelected = this.selectedNodeId === node.id;
+		itemRow.setAttribute("data-node-id", node.id);
+		const isSelected = this.isNodeSelected(node.id);
+		const isActive = this.selectedNodeId === node.id;
 		itemRow.style.cssText = `
 			display: flex;
 			align-items: center;
@@ -1137,16 +1334,16 @@ export class EditorExplorer {
 			border-radius: 4px;
 			cursor: grab;
 			margin-bottom: 2px;
-			background: ${isSelected ? "rgba(255, 255, 255, 0.15)" : "transparent"};
+			background: ${isActive ? "rgba(255, 255, 255, 0.22)" : isSelected ? "rgba(255, 255, 255, 0.12)" : "transparent"};
 			color: ${isSelected ? "#ffffff" : "#cccccc"};
 			font-weight: ${isSelected ? "bold" : "normal"};
 			transition: background 0.1s ease, border 0.1s ease;
-			border: 1px solid ${isSelected ? "#666" : "transparent"};
+			border: 1px solid ${isActive ? "#888" : isSelected ? "#555" : "transparent"};
 			box-sizing: border-box;
 			width: 100%;
 			min-width: 0;
 			flex-shrink: 0;
-			${isPrefabRoot ? "border-left: 3px solid #ffc107;" : isPrefabMember ? "border-left: 2px solid #ca8a04;" : (isSelected ? "border-left: 3px solid #fff;" : "")}
+			${isPrefabRoot ? "border-left: 3px solid #ffc107;" : isPrefabMember ? "border-left: 2px solid #ca8a04;" : isActive ? "border-left: 3px solid #fff;" : isSelected ? "border-left: 3px solid #60a5fa;" : ""}
 		`;
 
 		// ── Drag & Drop de Explorer (Corrección 3) ───────────────────────────────
@@ -1159,22 +1356,52 @@ export class EditorExplorer {
 			if (this.game.interaction) {
 				this.game.interaction.begin("tree-drag", () => this.cancelDrag());
 			}
-			e.dataTransfer?.setData("text/plain", node.id);
+
+			// Si el nodo arrastrado está dentro de la multiselección, arrastramos todos los nodos seleccionados
+			const selection = this.game?.editorSelection;
+			if (selection && selection.isSelected(node.id)) {
+				this.draggedNodeIds = selection.getEffectiveTransformNodeIds();
+			} else {
+				this.draggedNodeIds = [node.id];
+				if (selection) {
+					selection.selectSingle(node.id, "explorer");
+				} else {
+					this.selectNode(node.id, false);
+				}
+			}
+
+			e.dataTransfer?.setData("application/json", JSON.stringify(this.draggedNodeIds));
+			e.dataTransfer?.setData("text/plain", this.draggedNodeIds[0] || node.id);
 			if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-			this.draggedNodeId = node.id;
-			itemRow.style.opacity = "0.45";
+
+			// Atenuar visualmente todas las filas que se arrastran
+			for (const draggedId of this.draggedNodeIds) {
+				const row = this.treeContainer.querySelector<HTMLElement>(`[data-node-id="${draggedId}"]`);
+				if (row) row.style.opacity = "0.45";
+			}
 		};
 
 		itemRow.ondragend = () => {
 			this.game.interaction?.end("tree-drag");
-			this.draggedNodeId = null;
-			itemRow.style.opacity = "1";
-			this.resetRowDropStyles(itemRow, isSelected, isPrefabRoot, isPrefabMember);
+			for (const draggedId of this.draggedNodeIds) {
+				const row = this.treeContainer.querySelector<HTMLElement>(`[data-node-id="${draggedId}"]`);
+				if (row) {
+					row.style.opacity = "1";
+					const isSel = this.isNodeSelected(draggedId);
+					const n = this.hierarchy.getNode(draggedId);
+					this.resetRowDropStyles(row, isSel, !!n?.metadata?.isPrefabRoot, !!n?.metadata?.prefabInstanceId, this.selectedNodeId === draggedId);
+				}
+			}
+			this.draggedNodeIds = [];
+			this.updateSelectionVisuals();
 		};
 
 		itemRow.ondragover = (e) => {
-			const draggedId = this.draggedNodeId || (e.dataTransfer?.types.includes("text/plain") ? this.draggedNodeId : null);
-			if (!draggedId || draggedId === node.id) return;
+			let draggedIds = this.draggedNodeIds;
+			if (draggedIds.length === 0 && e.dataTransfer?.types.includes("text/plain")) {
+				draggedIds = this.draggedNodeId ? [this.draggedNodeId] : [];
+			}
+			if (draggedIds.length === 0 || draggedIds.includes(node.id)) return;
 			e.preventDefault();
 
 			const rect = itemRow.getBoundingClientRect();
@@ -1190,17 +1417,17 @@ export class EditorExplorer {
 				dropPosition = node.isGroup ? "inside" : (relY < height * 0.5 ? "before" : "after");
 			}
 
-			// Validar contra ciclos y restricciones jerárquicas
+			// Validar que todos los nodos arrastrados puedan reparentarse hacia targetParentId
 			const targetParentId = dropPosition === "inside" ? node.id : node.parentId;
-			const check = this.hierarchy.canReparent(draggedId, targetParentId);
+			const allAllowed = draggedIds.every((id) => this.hierarchy.canReparent(id, targetParentId).allowed);
 
-			if (!check.allowed) {
+			if (!allAllowed) {
 				if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
 				itemRow.style.borderColor = "#cc3333";
 				itemRow.style.background = "rgba(204, 51, 51, 0.2)";
 			} else {
 				if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-				this.resetRowDropStyles(itemRow, isSelected, isPrefabRoot, isPrefabMember);
+				this.resetRowDropStyles(itemRow, isSelected, isPrefabRoot, isPrefabMember, this.selectedNodeId === node.id);
 
 				if (dropPosition === "before") {
 					itemRow.style.borderTop = "2px solid #fff";
@@ -1214,18 +1441,30 @@ export class EditorExplorer {
 		};
 
 		itemRow.ondragleave = () => {
-			this.resetRowDropStyles(itemRow, isSelected, isPrefabRoot, isPrefabMember);
+			this.resetRowDropStyles(itemRow, isSelected, isPrefabRoot, isPrefabMember, this.selectedNodeId === node.id);
 		};
 
 		itemRow.ondrop = (e) => {
 			e.preventDefault();
 			e.stopPropagation();
-			this.resetRowDropStyles(itemRow, isSelected, isPrefabRoot, isPrefabMember);
+			this.resetRowDropStyles(itemRow, isSelected, isPrefabRoot, isPrefabMember, this.selectedNodeId === node.id);
 
-			const draggedId = this.draggedNodeId || e.dataTransfer?.getData("text/plain");
-			if (!draggedId || draggedId === node.id) return;
-			const draggedNode = this.hierarchy.getNode(draggedId);
-			if (!draggedNode) return;
+			let draggedIds = [...this.draggedNodeIds];
+			if (draggedIds.length === 0) {
+				const json = e.dataTransfer?.getData("application/json");
+				if (json) {
+					try { draggedIds = JSON.parse(json); } catch (_) {}
+				}
+				if (draggedIds.length === 0) {
+					const plain = e.dataTransfer?.getData("text/plain");
+					if (plain) draggedIds = [plain];
+				}
+			}
+
+			if (draggedIds.length === 0) return;
+
+			draggedIds = draggedIds.filter((id) => id !== node.id);
+			if (draggedIds.length === 0) return;
 
 			const rect = itemRow.getBoundingClientRect();
 			const relY = e.clientY - rect.top;
@@ -1241,35 +1480,67 @@ export class EditorExplorer {
 			}
 
 			let targetParentId: string | null = null;
-			let targetOrder: number | undefined = undefined;
+			let baseTargetOrder: number | undefined = undefined;
 
 			if (dropPosition === "inside") {
 				targetParentId = node.id;
-				targetOrder = undefined;
+				baseTargetOrder = undefined;
 			} else if (dropPosition === "before") {
 				targetParentId = node.parentId;
-				targetOrder = node.order;
+				baseTargetOrder = node.order;
 			} else {
 				targetParentId = node.parentId;
-				targetOrder = node.order + 1;
+				baseTargetOrder = node.order + 1;
 			}
 
-			const validation = this.hierarchy.canReparent(draggedId, targetParentId);
-			if (!validation.allowed) {
-				console.warn(`[Explorer DragDrop] Operación no permitida: ${validation.reason}`);
-				return;
+			// Validar cada nodo arrastrado
+			const validIds: string[] = [];
+			for (const id of draggedIds) {
+				const validation = this.hierarchy.canReparent(id, targetParentId);
+				if (validation.allowed) {
+					validIds.push(id);
+				} else {
+					console.warn(`[Explorer DragDrop] Operación no permitida para ${id}: ${validation.reason}`);
+				}
 			}
 
-			const oldParentId = draggedNode.parentId;
-			const oldOrder = draggedNode.order;
+			if (validIds.length === 0) return;
 
-			// Ejecutar reparenting conservando transformaciones mundiales
-			this.hierarchy.reparent(draggedId, targetParentId, targetOrder);
+			const affectedOldParents = new Set<string>();
+			const commands: ReparentCommand[] = [];
 
-			// Recalcular pivotes de grupos afectados
-			if (oldParentId) {
-				this.groupManager.recenterGroupPivot(oldParentId, (id) => this.resolveObject3D(id));
+			// Ejecutar reparenting para cada nodo
+			validIds.forEach((id, index) => {
+				const n = this.hierarchy.getNode(id);
+				if (!n) return;
+				const oldParentId = n.parentId;
+				const oldOrder = n.order;
+				if (oldParentId) affectedOldParents.add(oldParentId);
+
+				const targetOrder = baseTargetOrder !== undefined ? baseTargetOrder + index : undefined;
+
+				this.hierarchy.reparent(id, targetParentId, targetOrder);
+
+				commands.push(
+					new ReparentCommand(this.hierarchy, id, oldParentId, oldOrder, targetParentId, targetOrder, () => {
+						this.renderTree();
+					})
+				);
+
+				const movedObj = this.resolveObject3D(id);
+				if (movedObj && this.game.broadcastObjectUpdate) {
+					this.game.broadcastObjectUpdate(movedObj);
+				}
+			});
+
+			// Recalcular pivotes de grupos de origen afectados
+			for (const oldPId of affectedOldParents) {
+				if (oldPId !== targetParentId) {
+					this.groupManager.recenterGroupPivot(oldPId, (id) => this.resolveObject3D(id));
+				}
 			}
+
+			// Recalcular pivote de grupo de destino si aplica
 			if (targetParentId) {
 				this.groupManager.recenterGroupPivot(targetParentId, (id) => this.resolveObject3D(id));
 			}
@@ -1277,21 +1548,25 @@ export class EditorExplorer {
 			// Actualizar visuales de acople 3D
 			this.groupManager.updateCouplingVisuals((id) => this.resolveObject3D(id));
 
-			// Registrar comando en historial Undo/Redo
-			this.history.execute(
-				new ReparentCommand(this.hierarchy, draggedId, oldParentId, oldOrder, targetParentId, targetOrder, () => {
-					this.renderTree();
-				})
-			);
-
-			// Actualizar colaborativo si corresponde
-			const movedObj = this.resolveObject3D(draggedId);
-			if (movedObj && this.game.broadcastObjectUpdate) {
-				this.game.broadcastObjectUpdate(movedObj);
+			// Registrar en historial Undo/Redo
+			if (commands.length === 1) {
+				this.history.execute(commands[0]);
+			} else if (commands.length > 1) {
+				const composite = new CompositeCommand("Reparent Multiple Nodes", commands);
+				this.history.execute(composite);
 			}
 
 			this.renderTree();
-			this.selectNode(draggedId);
+
+			// Conservar seleccionados todos los nodos arrastrados
+			if (this.game?.editorSelection) {
+				this.game.editorSelection.clear("explorer");
+				for (const id of validIds) {
+					this.game.editorSelection.toggle(id, "explorer");
+				}
+			} else {
+				this.selectNode(validIds[0]);
+			}
 		};
 
 		itemRow.onmouseenter = () => {
@@ -1400,8 +1675,18 @@ export class EditorExplorer {
 		itemRow.appendChild(leftBox);
 		itemRow.appendChild(actionBox);
 
-		itemRow.onclick = () => {
-			this.selectNode(node.id);
+		itemRow.onclick = (e: MouseEvent) => {
+			if (this.game?.editorSelection) {
+				if (e.shiftKey) {
+					this.game.editorSelection.selectRange(node.id, this.getVisibleNodeIds(), "explorer");
+				} else if (e.ctrlKey || e.metaKey) {
+					this.game.editorSelection.toggle(node.id, "explorer");
+				} else {
+					this.game.editorSelection.selectSingle(node.id, "explorer");
+				}
+			} else {
+				this.selectNode(node.id);
+			}
 		};
 
 		parentElement.appendChild(itemRow);
@@ -1446,10 +1731,17 @@ export class EditorExplorer {
 	// ── Acciones de toolbar y operaciones ──────────────────────────────────────
 
 	/**
-	 * Corrección 1: Crear grupo nuevo SIEMPRE en la raíz por defecto,
-	 * sin convertir automáticamente el grupo seleccionado en su hijo.
+	 * Agrupa la selección activa en un nuevo grupo contenedor,
+	 * o crea un grupo nuevo vacío en la raíz si no hay nada seleccionado.
 	 */
-	private handleCreateGroup() {
+	public handleCreateGroup() {
+		const selection = this.game?.editorSelection;
+		const count = selection ? selection.getCount() : (this.selectedNodeId ? 1 : 0);
+		if (count > 0) {
+			this.handleGroupSelection();
+			return;
+		}
+
 		const name = prompt("Nombre del nuevo grupo:", "Nuevo Grupo");
 		if (!name || !name.trim()) return;
 
@@ -1457,12 +1749,13 @@ export class EditorExplorer {
 		this.groupManager.getOrCreatePivotProxy(newGroup.id);
 		this.renderTree();
 		this.selectNode(newGroup.id);
+		this.showToast(`📁 Grupo '${name.trim()}' creado`);
 	}
 
 	/**
 	 * Corrección 1: Crear subgrupo explícito dentro del grupo seleccionado.
 	 */
-	private handleCreateSubgroup() {
+	public handleCreateSubgroup() {
 		if (!this.selectedNodeId) {
 			alert("Selecciona un grupo padre para crear un subgrupo dentro de él.");
 			return;
@@ -1482,28 +1775,61 @@ export class EditorExplorer {
 		this.groupManager.getOrCreatePivotProxy(subGroup.id);
 		this.renderTree();
 		this.selectNode(subGroup.id);
+		this.showToast(`📁 Subgrupo '${name.trim()}' creado`);
 	}
 
 	/**
-	 * Agrupa el elemento seleccionado o varios elementos bajo un nuevo grupo.
+	 * Agrupa todos los elementos seleccionados bajo un nuevo grupo de una sola vez.
 	 */
-	private handleGroupSelection() {
-		if (!this.selectedNodeId) {
-			alert("Selecciona un objeto o grupo para agrupar.");
+	public handleGroupSelection() {
+		const selection = this.game?.editorSelection;
+		let targetNodes = selection && selection.getCount() > 0
+			? selection.getEffectiveTransformNodeIds()
+			: (this.selectedNodeId ? [this.selectedNodeId] : []);
+
+		if (targetNodes.length === 0 && selection && selection.getCount() > 0) {
+			targetNodes = selection.getSelectedIds();
+		}
+
+		if (targetNodes.length === 0) {
+			alert("Selecciona al menos un objeto o grupo para agrupar.");
 			return;
 		}
 
-		const selectedNode = this.hierarchy.getNode(this.selectedNodeId);
-		if (!selectedNode) return;
-
-		const name = prompt("Nombre del grupo contenedor:", "Nuevo Grupo");
+		const name = prompt(`Nombre del grupo para los ${targetNodes.length} elementos seleccionados:`, "Nuevo Grupo");
 		if (!name || !name.trim()) return;
 
-		const group = this.hierarchy.createGroup(name.trim(), selectedNode.parentId);
-		this.hierarchy.reparent(selectedNode.id, group.id);
-		this.groupManager.recenterGroupPivot(group.id, (id) => this.resolveObject3D(id));
-		this.renderTree();
-		this.selectNode(group.id);
+		const firstNode = this.hierarchy.getNode(targetNodes[0]);
+		const commonParent = firstNode?.parentId ?? null;
+		const allSameParent = targetNodes.every((id) => this.hierarchy.getNode(id)?.parentId === commonParent);
+		const parentId = allSameParent ? commonParent : null;
+
+		const cmd = new GroupNodesCommand(
+			this.hierarchy,
+			this.groupManager,
+			targetNodes,
+			name.trim(),
+			parentId,
+			(createdGroupId) => {
+				this.renderTree();
+				if (createdGroupId) {
+					if (selection) {
+						selection.selectSingle(createdGroupId, "explorer");
+					} else {
+						this.selectNode(createdGroupId);
+					}
+				}
+			},
+			(uuid: string) => this.resolveObject3D(uuid)
+		);
+
+		if (this.history) {
+			this.history.execute(cmd);
+		} else {
+			cmd.execute();
+		}
+
+		this.showToast(`📁 ${targetNodes.length} ${targetNodes.length === 1 ? "elemento agrupado" : "elementos agrupados"} en '${name.trim()}'`);
 	}
 
 	private handleUngroup() {
@@ -1546,15 +1872,29 @@ export class EditorExplorer {
 		this.renderTree();
 	}
 
-	private handleCopy() {
-		if (!this.selectedNodeId) return;
+	public handleCopy() {
+		const selection = this.game?.editorSelection;
+		let targetNodes: string[] = [];
+		if (selection && selection.getCount() > 0) {
+			targetNodes = selection.getEffectiveTransformNodeIds();
+			if (targetNodes.length === 0) targetNodes = selection.getSelectedIds();
+		} else if (this.selectedNodeId) {
+			targetNodes = [this.selectedNodeId];
+		} else if (this.game?.objectInspector?.selectedObject) {
+			const obj = this.game.objectInspector.selectedObject;
+			const id = obj.userData?.groupId || obj.userData?.uuid;
+			if (id) targetNodes = [id];
+		}
+		if (targetNodes.length === 0) return;
+
 		const copied = this.clipboard.copy(
-			[this.selectedNodeId],
+			targetNodes,
 			this.hierarchy,
 			(id) => this.fetchObjectData(id)
 		);
 		if (copied) {
-			console.log(`[Explorer] Nodo ${this.selectedNodeId} copiado al portapapeles.`);
+			console.log(`[Explorer] ${targetNodes.length} nodos copiados al portapapeles.`);
+			this.showToast(`📋 ${targetNodes.length} ${targetNodes.length === 1 ? "elemento copiado" : "elementos copiados"} (Ctrl+V para pegar)`);
 		}
 	}
 
@@ -1573,7 +1913,7 @@ export class EditorExplorer {
 			charPos = new THREE.Vector3(t.x, t.y, t.z);
 		}
 
-		const camera = this.game.sceneManager?.camera;
+		const camera = this.game.sceneManager?.camera || this.game.cameraController?.camera || this.game.camera;
 		const lookDir = new THREE.Vector3(0, 0, 1);
 
 		if (camera && typeof camera.getWorldDirection === "function") {
@@ -1592,23 +1932,39 @@ export class EditorExplorer {
 			let targetY = charPos.y;
 
 			if (this.game.sceneManager?.scene) {
-				const rayOrigin = new THREE.Vector3(targetX, charPos.y + 10, targetZ);
-				const rayDir = new THREE.Vector3(0, -1, 0);
-				const raycaster = new THREE.Raycaster(rayOrigin, rayDir, 0.1, 40);
-				const hits = raycaster.intersectObjects(this.game.sceneManager.scene.children, true);
-				const groundHit = hits.find((h: any) => {
-					let obj = h.object;
-					while (obj) {
-						if (obj.userData?.isEditableMapObject || obj.userData?.isTerrain || obj.userData?.mapObjectType === "wall" || obj.userData?.mapObjectType === "floor") {
-							return true;
-						}
-						obj = obj.parent;
+				try {
+					const rayOrigin = new THREE.Vector3(targetX, charPos.y + 10, targetZ);
+					const rayDir = new THREE.Vector3(0, -1, 0);
+					const raycaster = new THREE.Raycaster(rayOrigin, rayDir, 0.1, 40);
+					if (camera) {
+						raycaster.camera = camera;
+					} else {
+						raycaster.camera = new THREE.PerspectiveCamera(75, 1, 0.1, 1000);
 					}
-					return false;
-				});
 
-				if (groundHit) {
-					targetY = groundHit.point.y + 0.05;
+					const rawTargets = this.game.editableMapObjects && this.game.editableMapObjects.length > 0
+						? this.game.editableMapObjects
+						: this.game.sceneManager.scene.children;
+
+					const collidables = rawTargets.filter((c: any) => !c.isSprite && c.type !== "Sprite");
+
+					const hits = raycaster.intersectObjects(collidables, true);
+					const groundHit = hits.find((h: any) => {
+						let obj = h.object;
+						while (obj) {
+							if (obj.userData?.isEditableMapObject || obj.userData?.isTerrain || obj.userData?.mapObjectType === "wall" || obj.userData?.mapObjectType === "floor") {
+								return true;
+							}
+							obj = obj.parent;
+						}
+						return false;
+					});
+
+					if (groundHit) {
+						targetY = groundHit.point.y + 0.05;
+					}
+				} catch (rayErr) {
+					console.warn("[Explorer] Raycast en calculateSpawnPlacement no pudo completarse (usando altura estimada):", rayErr);
 				}
 			}
 
@@ -1618,12 +1974,21 @@ export class EditorExplorer {
 		return { x: 5, y: 0, z: 5 };
 	}
 
-	private handlePaste() {
+	public handlePaste() {
 		if (!this.clipboard.hasContent()) return;
 
-		const targetParent = this.selectedNodeId && this.hierarchy.getNode(this.selectedNodeId)?.isGroup
-			? this.selectedNodeId
-			: null;
+		let targetParent: string | null = null;
+		if (this.selectedNodeId && this.hierarchy.getNode(this.selectedNodeId)?.isGroup) {
+			targetParent = this.selectedNodeId;
+		} else if (this.game?.editorSelection?.getActiveId()) {
+			const activeId = this.game.editorSelection.getActiveId()!;
+			const node = this.hierarchy.getNode(activeId);
+			if (node?.isGroup) {
+				targetParent = activeId;
+			} else if (node?.parentId) {
+				targetParent = node.parentId;
+			}
+		}
 
 		const spawnPos = this.calculateSpawnPlacement(4.5);
 		const prepared = this.clipboard.preparePaste(spawnPos, targetParent);
@@ -1641,29 +2006,47 @@ export class EditorExplorer {
 			(newSelectedId) => {
 				this.renderTree();
 				if (newSelectedId) {
-					this.selectNode(newSelectedId);
+					if (this.game?.editorSelection) {
+						this.game.editorSelection.selectSingle(newSelectedId, "explorer");
+					} else {
+						this.selectNode(newSelectedId);
+					}
 				}
 			}
 		);
 
 		this.history.execute(cmd);
+		this.showToast(`📋 ${prepared.rootNodeIds.length} ${prepared.rootNodeIds.length === 1 ? "elemento pegado" : "elementos pegados"}`);
 	}
 
-	private handleDuplicate() {
-		if (!this.selectedNodeId) return;
-		const node = this.hierarchy.getNode(this.selectedNodeId);
-		if (!node) return;
+	public handleDuplicate() {
+		const selection = this.game?.editorSelection;
+		let targetNodes: string[] = [];
+		if (selection && selection.getCount() > 0) {
+			targetNodes = selection.getEffectiveTransformNodeIds();
+			if (targetNodes.length === 0) targetNodes = selection.getSelectedIds();
+		} else if (this.selectedNodeId) {
+			targetNodes = [this.selectedNodeId];
+		} else if (this.game?.objectInspector?.selectedObject) {
+			const obj = this.game.objectInspector.selectedObject;
+			const id = obj.userData?.groupId || obj.userData?.uuid;
+			if (id) targetNodes = [id];
+		}
+		if (targetNodes.length === 0) return;
+
+		const firstNode = this.hierarchy.getNode(targetNodes[0]);
+		if (!firstNode) return;
 
 		// Copiar la selección actual
 		const copied = this.clipboard.copy(
-			[this.selectedNodeId],
+			targetNodes,
 			this.hierarchy,
 			(id) => this.fetchObjectData(id)
 		);
 		if (!copied) return;
 
-		// El duplicado debe crearse como hermano del original (targetParent = node.parentId)
-		const targetParent = node.parentId;
+		// El duplicado debe crearse como hermano del original (targetParent = firstNode.parentId)
+		const targetParent = firstNode.parentId;
 		const spawnPos = this.calculateSpawnPlacement(3.0);
 		const prepared = this.clipboard.preparePaste(spawnPos, targetParent);
 		if (!prepared) return;
@@ -1680,12 +2063,17 @@ export class EditorExplorer {
 			(newSelectedId) => {
 				this.renderTree();
 				if (newSelectedId) {
-					this.selectNode(newSelectedId);
+					if (this.game?.editorSelection) {
+						this.game.editorSelection.selectSingle(newSelectedId, "explorer");
+					} else {
+						this.selectNode(newSelectedId);
+					}
 				}
 			}
 		);
 
 		this.history.execute(cmd);
+		this.showToast(`📋 ${prepared.rootNodeIds.length} ${prepared.rootNodeIds.length === 1 ? "elemento duplicado" : "elementos duplicados"}`);
 	}
 
 	private async handleSavePrefab() {
@@ -1724,45 +2112,117 @@ export class EditorExplorer {
 		}
 	}
 
-	private handleInsertPrefab(prefab: PlatformPrefabDto) {
-		const spawnPos = this.calculateSpawnPlacement(5.0);
-
-		const targetParent = this.selectedNodeId && this.hierarchy.getNode(this.selectedNodeId)?.isGroup
-			? this.selectedNodeId
-			: null;
-
-		const result = this.prefabManager.instantiatePrefab(
-			prefab.data,
-			prefab.id,
-			prefab.version,
-			spawnPos,
-			targetParent,
-			(data) => {
-				this.game._loadSingleMapObject(data);
-			},
-			(groupId, pos) => {
-				const proxy = this.groupManager.getOrCreatePivotProxy(groupId);
-				if (pos) {
-					proxy.position.set(pos.x, pos.y, pos.z);
+	private async handleInsertPrefab(prefab: PlatformPrefabDto) {
+		try {
+			let fullPrefab = prefab;
+			if (!fullPrefab.data || !fullPrefab.data.hierarchy || !fullPrefab.data.objects) {
+				try {
+					fullPrefab = await PrefabService.getPrefab(prefab.id, prefab.version);
+				} catch (err: any) {
+					console.error("[Explorer] Error cargando datos completos del prefab:", err);
+					alert(`No se pudo cargar los datos del prefab '${prefab.name}': ${err.message}`);
+					return;
 				}
 			}
-		);
 
-		this.switchTab("scene");
-		if (result && result.rootNodeId) {
-			this.selectNode(result.rootNodeId);
+			let prefabData = fullPrefab.data || fullPrefab.currentVersion?.data || (fullPrefab as any).versions?.[0]?.data;
+			if (typeof prefabData === "string") {
+				try { prefabData = JSON.parse(prefabData); } catch (_) {}
+			}
+			if (prefabData?.format === "viper-prefab-package" && prefabData.prefab) {
+				prefabData = prefabData.prefab;
+			}
+
+			if (!prefabData || !Array.isArray(prefabData.hierarchy) || !Array.isArray(prefabData.objects)) {
+				console.error("[Explorer] El prefab no contiene datos válidos de jerarquía u objetos:", fullPrefab);
+				alert(`El prefab '${prefab.name}' no tiene datos válidos o está dañado.`);
+				return;
+			}
+
+			const spawnPos = this.calculateSpawnPlacement(5.0);
+
+			const targetParent = this.selectedNodeId && this.hierarchy.getNode(this.selectedNodeId)?.isGroup
+				? this.selectedNodeId
+				: null;
+
+			const result = this.prefabManager.instantiatePrefab(
+				prefabData,
+				fullPrefab.id,
+				fullPrefab.version,
+				spawnPos,
+				targetParent,
+				(data) => {
+					this.game._loadSingleMapObject(data);
+					if (this.game.networkManager && typeof this.game.networkManager.sendEditorPlace === "function") {
+						this.game.networkManager.sendEditorPlace(data);
+					}
+				},
+				(groupId, pos) => {
+					const proxy = this.groupManager.getOrCreatePivotProxy(groupId);
+					if (pos) {
+						proxy.position.set(pos.x, pos.y, pos.z);
+					}
+				}
+			);
+
+			if (this.groupManager.isCouplingMode()) {
+				this.groupManager.updateCouplingVisuals((id) => this.resolveObject3D(id));
+			}
+
+			this.renderTree();
+			this.switchTab("scene");
+
+			if (result && result.rootNodeId) {
+				if (this.game?.editorSelection) {
+					this.game.editorSelection.selectSingle(result.rootNodeId, "explorer");
+				} else {
+					this.selectNode(result.rootNodeId);
+				}
+			}
+		} catch (err: any) {
+			console.error("[Explorer] Error instanciando prefab:", err);
+			alert(`Error al instanciar el prefab: ${err.message}`);
 		}
 	}
 
-	private handleExportPrefabDtoJson(prefab: PlatformPrefabDto) {
-		const json = PrefabSerializer.exportToPackageJson(prefab.data, prefab.ownerId || "VIPER IO User");
-		const blob = new Blob([json], { type: "application/json" });
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement("a");
-		a.href = url;
-		a.download = `${prefab.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.prefab.json`;
-		a.click();
-		URL.revokeObjectURL(url);
+	private async handleExportPrefabDtoJson(prefab: PlatformPrefabDto) {
+		try {
+			let fullPrefab = prefab;
+			if (!fullPrefab.data || !fullPrefab.data.hierarchy || !fullPrefab.data.objects) {
+				try {
+					fullPrefab = await PrefabService.getPrefab(prefab.id, prefab.version);
+				} catch (err: any) {
+					console.error("[Explorer] Error cargando datos completos del prefab para exportar:", err);
+					alert(`No se pudo cargar el prefab '${prefab.name}': ${err.message}`);
+					return;
+				}
+			}
+
+			let prefabData = fullPrefab.data || fullPrefab.currentVersion?.data || (fullPrefab as any).versions?.[0]?.data;
+			if (typeof prefabData === "string") {
+				try { prefabData = JSON.parse(prefabData); } catch (_) {}
+			}
+			if (prefabData?.format === "viper-prefab-package" && prefabData.prefab) {
+				prefabData = prefabData.prefab;
+			}
+
+			if (!prefabData) {
+				alert(`No hay datos disponibles para exportar el prefab '${prefab.name}'.`);
+				return;
+			}
+
+			const json = PrefabSerializer.exportToPackageJson(prefabData, fullPrefab.ownerId || "VIPER IO User");
+			const blob = new Blob([json], { type: "application/json" });
+			const url = URL.createObjectURL(blob);
+			const a = document.createElement("a");
+			a.href = url;
+			a.download = `${fullPrefab.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.prefab.json`;
+			a.click();
+			URL.revokeObjectURL(url);
+		} catch (err: any) {
+			console.error("[Explorer] Error exportando prefab:", err);
+			alert(`Error al exportar prefab: ${err.message}`);
+		}
 	}
 
 	private async handleDeletePrefab(prefab: PlatformPrefabDto) {
@@ -1791,14 +2251,27 @@ export class EditorExplorer {
 		this.isLoadingLibrary = true;
 		this.renderLibrary();
 		try {
-			this.cachedPrefabsList = await PrefabService.listPrefabs();
+			this.cachedPrefabsList = [...(await PrefabService.listPrefabs()), ...this.proceduralPrefabs()];
 		} catch (err) {
 			console.error("[Explorer] Error cargando biblioteca de prefabs:", err);
-			this.cachedPrefabsList = [];
+			this.cachedPrefabsList = this.proceduralPrefabs();
 		} finally {
 			this.isLoadingLibrary = false;
 			this.renderLibrary();
 		}
+	}
+
+	/** Map props generated by code: always available, even offline; never stored on the server. */
+	private proceduralPrefabs(): PlatformPrefabDto[] {
+		return PROP_KINDS.map(({ id }) => propCatalogEntry(id, this.proceduralSeeds.get(id) ?? 1));
+	}
+
+	private rerollProceduralPrefab(prefab: PlatformPrefabDto) {
+		const kind = prefab.id.slice("procedural:".length);
+		this.proceduralSeeds.set(kind, Math.floor(Math.random() * 99999) + 1);
+		const next = propCatalogEntry(kind, this.proceduralSeeds.get(kind));
+		this.cachedPrefabsList = this.cachedPrefabsList.map((p) => (p.id === prefab.id ? next : p));
+		this.renderLibrary();
 	}
 
 	private renderLibrary() {
@@ -1914,15 +2387,19 @@ export class EditorExplorer {
 			const metaInfo = document.createElement("div");
 			metaInfo.style.cssText = `display: flex; align-items: center; justify-content: space-between; margin-top: 2px;`;
 
-			const objectCount = prefab.data?.objects?.length ?? 0;
+			const objectCount = prefab.data?.objects?.length ?? (prefab as any).objectCount ?? 0;
 			const groupCount = prefab.data?.hierarchy?.filter((n: any) => n.isGroup).length ?? 0;
 			const objCountSpan = document.createElement("span");
 			objCountSpan.textContent = `🧱 ${objectCount} objeto${objectCount === 1 ? "" : "s"}${groupCount > 0 ? ` (${groupCount} grupo${groupCount === 1 ? "" : "s"})` : ""}`;
 			metaInfo.appendChild(objCountSpan);
 
 			const storageBadge = document.createElement("span");
+			const isProcedural = prefab.id.startsWith("procedural:");
 			const status = prefab.storageStatus || "server";
-			if (status === "server") {
+			if (isProcedural) {
+				storageBadge.textContent = `🎲 Semilla ${this.proceduralSeeds.get(prefab.id.slice("procedural:".length)) ?? 1}`;
+				storageBadge.style.cssText = `background: rgba(139, 92, 246, 0.15); color: #c4b5fd; border: 1px solid #7c3aed; border-radius: 3px; padding: 1px 4px; font-size: 10px;`;
+			} else if (status === "server") {
 				storageBadge.innerHTML = `☁️ Servidor`;
 				storageBadge.style.cssText = `background: rgba(34, 197, 94, 0.15); color: #4ade80; border: 1px solid #22c55e; border-radius: 3px; padding: 1px 4px; font-size: 10px;`;
 			} else if (status === "local") {
@@ -1978,14 +2455,20 @@ export class EditorExplorer {
 			actionsRow.appendChild(btnInsert);
 			actionsRow.appendChild(btnExport);
 
-			if (status !== "server") {
-				const btnSync = createActionBtn("🔄 Sync", "Sincronizar este prefab al servidor", () => this.handleSyncPrefab(prefab), "#ca8a04");
-				actionsRow.appendChild(btnSync);
-			}
+			if (isProcedural) {
+				// Generated on the fly: reroll instead of sync/delete. Inserted copies are normal objects.
+				const btnReroll = createActionBtn("🎲 Variar", "Generar otra variante con una semilla nueva", () => this.rerollProceduralPrefab(prefab), "#6d28d9");
+				actionsRow.appendChild(btnReroll);
+			} else {
+				if (status !== "server") {
+					const btnSync = createActionBtn("🔄 Sync", "Sincronizar este prefab al servidor", () => this.handleSyncPrefab(prefab), "#ca8a04");
+					actionsRow.appendChild(btnSync);
+				}
 
-			const btnDelete = createActionBtn("🗑️", "Eliminar este prefab", () => this.handleDeletePrefab(prefab), "#cc3333");
-			btnDelete.style.flex = "0 0 28px";
-			actionsRow.appendChild(btnDelete);
+				const btnDelete = createActionBtn("🗑️", "Eliminar este prefab", () => this.handleDeletePrefab(prefab), "#cc3333");
+				btnDelete.style.flex = "0 0 28px";
+				actionsRow.appendChild(btnDelete);
+			}
 
 			card.appendChild(actionsRow);
 			this.libraryListContainer.appendChild(card);
@@ -2045,7 +2528,7 @@ export class EditorExplorer {
 					? this.selectedNodeId
 					: null;
 
-				this.prefabManager.instantiatePrefab(
+				const result = this.prefabManager.instantiatePrefab(
 					validation.data,
 					`imported_${Date.now()}`,
 					1,
@@ -2053,6 +2536,9 @@ export class EditorExplorer {
 					targetParent,
 					(data) => {
 						this.game._loadSingleMapObject(data);
+						if (this.game.networkManager && typeof this.game.networkManager.sendEditorPlace === "function") {
+							this.game.networkManager.sendEditorPlace(data);
+						}
 					},
 					(groupId, pos) => {
 						const proxy = this.groupManager.getOrCreatePivotProxy(groupId);
@@ -2062,7 +2548,21 @@ export class EditorExplorer {
 					}
 				);
 
+				if (this.groupManager.isCouplingMode()) {
+					this.groupManager.updateCouplingVisuals((id) => this.resolveObject3D(id));
+				}
+
 				this.renderTree();
+				this.switchTab("scene");
+
+				if (result && result.rootNodeId) {
+					if (this.game?.editorSelection) {
+						this.game.editorSelection.selectSingle(result.rootNodeId, "explorer");
+					} else {
+						this.selectNode(result.rootNodeId);
+					}
+				}
+
 				alert(`Prefab '${validation.data.name}' importado con éxito.`);
 			} catch (err: any) {
 				console.error("[Explorer] Error leyendo archivo de prefab:", err);
@@ -2072,9 +2572,51 @@ export class EditorExplorer {
 		input.click();
 	}
 
-	// ── Ayudantes de resolución de objetos ──────────────────────────────────────
+	// ── Feedback y Ayudantes de resolución de objetos ───────────────────────────
+
+	private showToast(message: string, durationMs: number = 2200) {
+		if (typeof document === "undefined" || !document.body) return;
+		let toast = document.getElementById("viper-editor-toast");
+		if (!toast) {
+			toast = document.createElement("div");
+			toast.id = "viper-editor-toast";
+			toast.style.cssText = `
+				position: fixed;
+				bottom: 60px;
+				left: 50%;
+				transform: translateX(-50%);
+				background: rgba(15, 23, 42, 0.92);
+				backdrop-filter: blur(8px);
+				border: 1px solid rgba(56, 189, 248, 0.6);
+				border-radius: 9999px;
+				padding: 7px 18px;
+				color: #e0f2fe;
+				font-size: 13px;
+				font-weight: 600;
+				font-family: system-ui, -apple-system, sans-serif;
+				pointer-events: none;
+				z-index: 10000;
+				box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+				transition: opacity 0.3s ease;
+			`;
+			document.body.appendChild(toast);
+		}
+		toast.textContent = message;
+		toast.style.opacity = "1";
+		if ((this as any)._toastTimeout) clearTimeout((this as any)._toastTimeout);
+		(this as any)._toastTimeout = setTimeout(() => {
+			if (toast) toast.style.opacity = "0";
+		}, durationMs);
+	}
 
 	private resolveObject3D(uuid: string): any {
+		if (this.game?.resolveObject3D) {
+			return this.game.resolveObject3D(uuid);
+		}
+		const node = this.hierarchy.getNode(uuid);
+		if (node?.isGroup && this.groupManager) {
+			return this.groupManager.getOrCreatePivotProxy(uuid);
+		}
 		if (this.game?.editableMapObjects) {
 			const found = this.game.editableMapObjects.find(
 				(obj: any) => obj.userData && obj.userData.uuid === uuid
@@ -2126,7 +2668,7 @@ export class EditorExplorer {
 	}
 
 	public cancelDrag() {
-		this.draggedNodeId = null;
+		this.draggedNodeIds = [];
 		this.game.interaction?.end("tree-drag");
 	}
 

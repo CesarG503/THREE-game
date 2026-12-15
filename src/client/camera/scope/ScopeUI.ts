@@ -14,6 +14,7 @@ export class ScopeUI {
 
   createUI() {
     this.overlay = document.createElement("div");
+    this.overlay.id = "scope-ui-overlay";
     this.overlay.style.cssText = `
       position: fixed;
       inset: 0;

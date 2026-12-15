@@ -2,7 +2,7 @@
  * Clean facade around pixy.module.min.js exports.
  * Import from here instead of pixy directly.
  */
-import * as PIXY from "../pixy.module.min.js";
+const PIXY = typeof window !== "undefined" ? await import("../pixy.module.min.js") : {};
 
 export const FxgenShader = PIXY.FxgenShader;
 export const FxgenShaderUtils = PIXY.FxgenShaderUtils;

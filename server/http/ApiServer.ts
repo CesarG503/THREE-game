@@ -4,7 +4,18 @@ import Busboy from "busboy"
 import { AuthError, getUserBySessionToken, loginUser, registerUser, requireUserBySessionToken, type AuthInput } from "../services/AuthService.js"
 import { createAsset, getAsset, getAssetObject, listAssets, type UploadedAssetFile } from "../services/AssetService.js"
 import { createMap, deleteMap, getMap, listMaps, updateMap, type MapWriteInput } from "../services/MapService.js"
+import { deleteEmoteFromLibrary, listEmoteLibrary, saveEmoteToLibrary, type EmoteLibraryWriteInput } from "../services/EmoteLibraryService.js"
 import { createPrefab, deletePrefab, getPrefab, listPrefabs, updatePrefab, type PrefabWriteInput } from "../services/PrefabService.js"
+import {
+  createScreenPreset,
+  createScreenPresetVersion,
+  deleteScreenPreset,
+  getScreenPreset,
+  listScreenPresets,
+  updateScreenPreset,
+  type ScreenPresetVersionInput,
+  type ScreenPresetWriteInput,
+} from "../services/ScreenPresetService.js"
 import { logger } from "../utils/Logger.js"
 
 const MAX_BODY_BYTES = 1024 * 1024 * 2
@@ -21,7 +32,7 @@ export async function handleHttpRequest(
     return
   }
 
-  const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`)
+  const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "viper.invalid"}`)
 
   if (req.method === "GET" && url.pathname === "/api/health") {
     sendJson(res, 200, { ok: true })
@@ -133,10 +144,12 @@ export async function handleHttpRequest(
   if (req.method === "GET" && url.pathname === "/api/prefabs") {
     return withApiError(res, async () => {
       const user = await getOptionalRequestUser(req)
+      const includeData = url.searchParams.get("includeData") === "true"
       const result = await listPrefabs(
         url.searchParams.get("scope"),
         user?.id ?? null,
         url.searchParams.get("category"),
+        includeData,
       )
       sendJson(res, 200, { prefabs: result })
     })
@@ -176,6 +189,94 @@ export async function handleHttpRequest(
       return withApiError(res, async () => {
         const user = await getRequiredRequestUser(req)
         const result = await deletePrefab(identifier, user.id)
+        sendJson(res, 200, result)
+      })
+    }
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/emote-library") {
+    return withApiError(res, async () => {
+      const user = await getRequiredRequestUser(req)
+      sendJson(res, 200, { emotes: await listEmoteLibrary(user.id) })
+    })
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/emote-library") {
+    return withJsonBody(req, res, async (body) => {
+      const user = await getRequiredRequestUser(req)
+      sendJson(res, 200, await saveEmoteToLibrary(body as EmoteLibraryWriteInput, user.id))
+    })
+  }
+
+  const emoteLibraryMatch = /^\/api\/emote-library\/([^/]+)$/.exec(url.pathname)
+  if (emoteLibraryMatch && req.method === "DELETE") {
+    const id = decodeURIComponent(emoteLibraryMatch[1] ?? "")
+    return withApiError(res, async () => {
+      const user = await getRequiredRequestUser(req)
+      sendJson(res, 200, await deleteEmoteFromLibrary(id, user.id))
+    })
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/screen-presets") {
+    return withApiError(res, async () => {
+      const user = await getOptionalRequestUser(req)
+      const includeData = url.searchParams.get("includeData") === "true"
+      const result = await listScreenPresets(
+        url.searchParams.get("scope"),
+        user?.id ?? null,
+        url.searchParams.get("kind"),
+        includeData,
+      )
+      sendJson(res, 200, { screenPresets: result })
+    })
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/screen-presets") {
+    return withJsonBody(req, res, async (body) => {
+      const user = await getRequiredRequestUser(req)
+      const result = await createScreenPreset(body as ScreenPresetWriteInput, user.id)
+      sendJson(res, 201, result)
+    })
+  }
+
+  const screenPresetVersionMatch = /^\/api\/screen-presets\/([^/]+)\/versions$/.exec(url.pathname)
+  if (screenPresetVersionMatch && req.method === "POST") {
+    const identifier = decodeURIComponent(screenPresetVersionMatch[1] ?? "")
+    return withJsonBody(req, res, async (body) => {
+      const user = await getRequiredRequestUser(req)
+      const result = await createScreenPresetVersion(identifier, body as ScreenPresetVersionInput, user.id)
+      sendJson(res, 201, result)
+    })
+  }
+
+  const screenPresetMatch = /^\/api\/screen-presets\/([^/]+)$/.exec(url.pathname)
+  if (screenPresetMatch) {
+    const identifier = decodeURIComponent(screenPresetMatch[1] ?? "")
+    const versionParam = url.searchParams.get("version")
+    const parsedVersion = versionParam ? parseInt(versionParam, 10) : undefined
+    const versionNumber = parsedVersion !== undefined && Number.isInteger(parsedVersion) && parsedVersion > 0 ? parsedVersion : undefined
+    const mapId = url.searchParams.get("mapId")?.trim() || null
+
+    if (req.method === "GET") {
+      return withApiError(res, async () => {
+        const user = await getOptionalRequestUser(req)
+        const result = await getScreenPreset(identifier, user?.id ?? null, versionNumber, mapId)
+        sendJson(res, 200, result)
+      })
+    }
+
+    if (req.method === "PUT") {
+      return withJsonBody(req, res, async (body) => {
+        const user = await getRequiredRequestUser(req)
+        const result = await updateScreenPreset(identifier, body as ScreenPresetWriteInput, user.id)
+        sendJson(res, 200, result)
+      })
+    }
+
+    if (req.method === "DELETE") {
+      return withApiError(res, async () => {
+        const user = await getRequiredRequestUser(req)
+        const result = await deleteScreenPreset(identifier, user.id)
         sendJson(res, 200, result)
       })
     }
@@ -260,10 +361,22 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.end(JSON.stringify(payload))
 }
 
+export function isAllowedBrowserOrigin(origin: string): boolean {
+  const allowedOrigins = new Set(
+    (process.env.CORS_ALLOWED_ORIGINS ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean),
+  )
+  return allowedOrigins.has(origin)
+}
+
 function setCorsHeaders(req: HttpIncomingMessage, res: ServerResponse): void {
   const origin = req.headers.origin
-  res.setHeader("Access-Control-Allow-Origin", typeof origin === "string" ? origin : "*")
   res.setHeader("Vary", "Origin")
+  if (typeof origin !== "string" || !isAllowedBrowserOrigin(origin)) return
+
+  res.setHeader("Access-Control-Allow-Origin", origin)
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization")
 }

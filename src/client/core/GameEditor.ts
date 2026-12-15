@@ -4,6 +4,8 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { animate } from "animejs";
 import { MapObjectItem } from "../items/MapObjectItem";
 import { normalizeSolarVisualTimeline } from "../platform/solarVisualTimeline";
+import { normalizeExperienceModesConfig } from "../types/experienceMode.types";
+import { normalizeMapScreensConfig } from "../types/screenExperience.types";
 import {
 	applyAnimatedObjectScale,
 	getWaypointPosition,
@@ -66,17 +68,30 @@ export function saveMap(this: any) {
 		hierarchy: this.editorHierarchy ? this.editorHierarchy.serialize() : [],
 		gameConfig: (this.constructionMenu && this.constructionMenu.logicSystem)
 			? this.constructionMenu.logicSystem.gameConfig
-			: null,
+			: (this.gameConfig || null),
 		environmentConfig: this.environmentConfig,
 		playerConfig: this.playerConfigManager ? this.playerConfigManager.saveData() : null
 	};
 }
 
-export function loadMap(this: any, jsonData: any) {
+export type MapLoadProgressCallback = (progress: number | null, stage?: string) => void;
+
+export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCallback) {
 	if (!jsonData || !jsonData.objects) {
 		console.error("Invalid map format");
 		return;
 	}
+	const reportProgress = (progress: number | null, stage?: string) => {
+		if (!onProgress) return;
+		try {
+			onProgress(progress, stage);
+		} catch (err) {
+			console.warn("[loadMap] onProgress callback failed:", err);
+		}
+	};
+	const totalObjects = Array.isArray(jsonData.objects) ? jsonData.objects.length : 0;
+	const measurable = totalObjects > 0;
+	reportProgress(measurable ? 0.05 : null, "Configuración del mapa");
 	this.editableMapObjects = [];
 
 	if (jsonData.hasOwnProperty("playerConfig") && this.playerConfigManager) {
@@ -88,11 +103,31 @@ export function loadMap(this: any, jsonData: any) {
 		}
 	}
 
-	if (jsonData.hasOwnProperty("gameConfig") && this.constructionMenu && this.constructionMenu.logicSystem) {
-		this.constructionMenu.logicSystem.gameConfig = jsonData.gameConfig || { sequences: [] };
-		console.log("Global Game Config Loaded", this.constructionMenu.logicSystem.gameConfig);
+	if (jsonData.hasOwnProperty("gameConfig")) {
+		const rawConfig = jsonData.gameConfig || { sequences: [] };
+		const normalized = normalizeExperienceModesConfig(rawConfig);
+		rawConfig.experienceModes = normalized.modes;
+		rawConfig.activeExperienceModeId = normalized.activeModeId;
+		if (rawConfig && typeof rawConfig === "object" && "screens" in rawConfig) {
+			const normalizedScreens = normalizeMapScreensConfig(rawConfig.screens);
+			if (Object.keys(normalizedScreens).length > 0) {
+				rawConfig.screens = normalizedScreens;
+			} else {
+				delete rawConfig.screens;
+			}
+		}
+		this.gameConfig = rawConfig;
 
-		if (this.constructionMenu.gameConfigPanel) {
+		if (this.constructionMenu && this.constructionMenu.logicSystem) {
+			this.constructionMenu.logicSystem.gameConfig = rawConfig;
+		}
+		console.log("Global Game Config Loaded", this.gameConfig);
+
+		if (this.deathManager) {
+			this.deathManager.reset();
+		}
+
+		if (this.constructionMenu && this.constructionMenu.gameConfigPanel) {
 			this.constructionMenu.gameConfigPanel.render();
 		}
 	}
@@ -114,6 +149,8 @@ export function loadMap(this: any, jsonData: any) {
 			...jsonData.environmentConfig,
 			cameraLayers: jsonData.environmentConfig?.cameraLayers,
 			proceduralTerrain: jsonData.environmentConfig?.proceduralTerrain,
+			// The config is merged, so a map without a 3D landscape must clear the previous one.
+			landscape3d: jsonData.environmentConfig?.landscape3d ?? null,
 			solarVisualTimeline: normalizeSolarVisualTimeline(jsonData.environmentConfig || {})
 		});
 		if (this.constructionMenu && typeof this.constructionMenu.refreshSettings === "function") {
@@ -123,6 +160,7 @@ export function loadMap(this: any, jsonData: any) {
 		this.updateEnvironmentConfig({ cameraLayers: [], proceduralTerrain: null });
 		this.constructionMenu?.refreshSettings?.();
 	}
+	reportProgress(measurable ? 0.15 : null, "Entorno del mapa");
 
 	if (this.editorGroupManager) {
 		this.editorGroupManager.clearProxies();
@@ -136,11 +174,13 @@ export function loadMap(this: any, jsonData: any) {
 			this.editorHierarchy.deserialize(null, objectUuids);
 		}
 	}
+	reportProgress(measurable ? 0.2 : null, "Jerarquía del mapa");
 
 	const loader = new MapObjectItem("loader", "Loading...", "wall", "", 0, { x: 1, y: 1, z: 1 });
 	void loader;
 
-	jsonData.objects.forEach((data: any) => {
+	const progressStep = totalObjects <= 20 ? 1 : Math.max(1, Math.floor(totalObjects / 25));
+	jsonData.objects.forEach((data: any, index: number) => {
 		const tempItem = new MapObjectItem(
 			"loaded_" + Math.random(),
 			data.customName || data.type || "Loaded Obj",
@@ -220,6 +260,10 @@ export function loadMap(this: any, jsonData: any) {
 				}
 			}
 		}
+
+		if (onProgress && measurable && ((index + 1) % progressStep === 0 || index + 1 === totalObjects)) {
+			reportProgress(0.2 + 0.75 * ((index + 1) / totalObjects), `Cargando objetos (${index + 1}/${totalObjects})`);
+		}
 	});
 	this.editableMapObjects = this.sceneManager.scene.children.filter((obj: any) => obj.userData?.isEditableMapObject);
 
@@ -243,6 +287,7 @@ export function loadMap(this: any, jsonData: any) {
 		this.editorExplorer.renderTree();
 	}
 
+	reportProgress(measurable ? 1 : null, "Mapa listo");
 	console.log("Map Loaded:", jsonData.objects.length, "objects");
 }
 
@@ -268,7 +313,7 @@ export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
 
 	if (item.type === "movement_controller" && this.placementManager) {
 		const raycaster = new THREE.Raycaster();
-		raycaster.setFromCamera(new THREE.Vector2(0, 0), this.sceneManager.camera);
+		raycaster.setFromCamera(this.placementManager.getPointerNDC ? this.placementManager.getPointerNDC() : new THREE.Vector2(0, 0), this.sceneManager.camera);
 		const intersects = raycaster.intersectObjects(this.sceneManager.scene.children, true);
 
 		const findEditableTarget = (intersects: any[]) => {
@@ -321,7 +366,7 @@ export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
 
 	if (item.type === "damage_controller" && this.placementManager) {
 		const raycaster = new THREE.Raycaster();
-		raycaster.setFromCamera(new THREE.Vector2(0, 0), this.sceneManager.camera);
+		raycaster.setFromCamera(this.placementManager.getPointerNDC ? this.placementManager.getPointerNDC() : new THREE.Vector2(0, 0), this.sceneManager.camera);
 		const intersects = raycaster.intersectObjects(this.sceneManager.scene.children, true);
 
 		const findEditableTarget = (intersects: any[]) => {
@@ -395,7 +440,24 @@ export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
 		isRightClick: isRightClick
 	};
 
+	let projectileRegistered = false;
+	context.registerProjectile = (proj) => {
+		projectileRegistered = true;
+		this.projectiles.push(proj);
+	};
+
 	const consumed = item.use(context);
+
+	const isOffensiveItem = item.type === "weapon" ||
+		(this.GunItemClass && item instanceof this.GunItemClass) ||
+		(this.PelotaItemClass && item instanceof this.PelotaItemClass) ||
+		item.projectileType !== undefined;
+
+	if (isOffensiveItem && (consumed || projectileRegistered)) {
+		if (this.character && typeof this.character.cancelProtectionOnAttack === "function") {
+			this.character.cancelProtectionOnAttack();
+		}
+	}
 
 	if (consumed) {
 		const newObject = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
@@ -765,6 +827,19 @@ export function updateButtonInteraction(this: any, dt: number) {
 export function emitSignal(this: any, signalId: string) {
 	console.log("Emitting Signal:", signalId);
 
+	if (signalId === "kill_player" || signalId === "trap_kill") {
+		if (this.deathManager && this.character && !this.character.isDead) {
+			this.deathManager.handleDeath({ cause: "logic", details: "Eliminado por señal lógica" });
+		}
+	} else if (signalId === "checkpoint" || signalId === "set_checkpoint") {
+		if (this.deathManager && this.character) {
+			this.deathManager.setCheckpoint(this.character.getPosition());
+		}
+	}
+
+	// Death experience phases can wait for map signals.
+	this.deathManager?.onLogicSignal?.(signalId);
+
 	if (this.sceneManager && this.sceneManager.scene) {
 		this.sceneManager.scene.traverse((obj: any) => {
 			if (obj.userData.logicProperties && obj.userData.logicProperties.sequences) {
@@ -890,12 +965,41 @@ export function updateCollisionLogic(this: any, dt: number) {
 
 			if (intersects && !props._isInside) {
 				props._isInside = true;
+
+				// Checkpoint registration
+				if (props.isCheckpoint || props.action === "checkpoint") {
+					if (this.deathManager) {
+						const cpPos = obj.position.clone();
+						cpPos.y += 0.5;
+						this.deathManager.setCheckpoint(cpPos);
+					}
+				}
+
+				// Trap / logic death
+				if (props.killPlayer || props.isTrap || props.action === "kill_player") {
+					if (this.deathManager && this.character && !this.character.isDead) {
+						this.deathManager.handleDeath({
+							cause: "logic",
+							details: props.trapMessage || "Eliminado por trampa",
+						});
+					}
+				}
+
 				if (props.triggerOnEnter || props.triggerOnTouch) {
 					console.log("Interactive Collision Triggered:", obj.userData.uuid);
 					this.emitSignal(obj.userData.uuid);
 				}
 			} else if (!intersects && props._isInside) {
 				props._isInside = false;
+			}
+
+			if (intersects && (props.killPlayer || props.isTrap || props.action === "kill_player")) {
+				if (this.deathManager && this.character && !this.character.isDead) {
+					this.deathManager.handleDeath({
+						cause: "logic",
+						details: props.trapMessage || "Eliminado por trampa",
+					});
+				}
 			}
 		}
 

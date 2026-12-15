@@ -25,14 +25,26 @@ export class PrefabService {
 			const qs = params.toString() ? `?${params.toString()}` : "";
 
 			const response = await apiFetch<{ prefabs: PlatformPrefabDto[] }>(`/prefabs${qs}`);
-			const serverPrefabs = response.prefabs.map((p) => ({
-				...p,
-				data: p.data || p.currentVersion?.data,
-				storageStatus: "server" as const,
-			}));
+			const serverPrefabs = response.prefabs.map((p) => {
+				const local = this.getLocalPrefab(p.id) || this.getLocalPrefab(p.slug);
+				return {
+					...p,
+					data: p.data || p.currentVersion?.data || local?.data,
+					storageStatus: "server" as const,
+				};
+			});
 
-			// Actualizar caché local de los prefabs remotos
-			serverPrefabs.forEach((sp) => this.saveLocalPrefab(sp));
+			// Actualizar caché local de los prefabs remotos preservando data si existía
+			serverPrefabs.forEach((sp) => {
+				if (sp.data) {
+					this.saveLocalPrefab(sp);
+				} else {
+					const existing = this.getLocalPrefab(sp.id) || this.getLocalPrefab(sp.slug);
+					if (existing?.data) {
+						sp.data = existing.data;
+					}
+				}
+			});
 
 			// Combinar con los prefabs locales que no están en el servidor
 			const serverIds = new Set(serverPrefabs.map((p) => p.id));
@@ -56,7 +68,9 @@ export class PrefabService {
 		try {
 			const qs = version ? `?version=${version}` : "";
 			const prefab = await apiFetch<PlatformPrefabDto>(`/prefabs/${encodeURIComponent(identifier)}${qs}`);
+			prefab.data = prefab.data || prefab.currentVersion?.data;
 			prefab.storageStatus = "server";
+			this.saveLocalPrefab(prefab);
 			return prefab;
 		} catch (err) {
 			console.warn(`[PrefabService] Buscando prefab '${identifier}' en almacenamiento local:`, err);
@@ -231,10 +245,19 @@ export class PrefabService {
 
 	private static getLocalPrefabs(scope: string, category?: string): PlatformPrefabDto[] {
 		const store = this.getRawLocalStore();
-		let list = Object.values(store).map((p) => ({
-			...p,
-			data: p.data || p.currentVersion?.data,
-		}));
+		let list = Object.values(store).map((p) => {
+			let data = p.data || p.currentVersion?.data || (p as any).versions?.[0]?.data;
+			if (typeof data === "string") {
+				try { data = JSON.parse(data); } catch (_) {}
+			}
+			if (data?.format === "viper-prefab-package" && data.prefab) {
+				data = data.prefab;
+			}
+			return {
+				...p,
+				data,
+			};
+		});
 		if (category) {
 			list = list.filter((p) => p.category === category);
 		}
@@ -245,12 +268,19 @@ export class PrefabService {
 		const store = this.getRawLocalStore();
 		let prefab = store[identifier];
 		if (!prefab) {
-			prefab = Object.values(store).find((p) => p.slug === identifier) || null as any;
+			prefab = Object.values(store).find((p) => p.slug === identifier) || (null as any);
 		}
 		if (prefab) {
+			let data = prefab.data || prefab.currentVersion?.data || (prefab as any).versions?.[0]?.data;
+			if (typeof data === "string") {
+				try { data = JSON.parse(data); } catch (_) {}
+			}
+			if (data?.format === "viper-prefab-package" && data.prefab) {
+				data = data.prefab;
+			}
 			return {
 				...prefab,
-				data: prefab.data || prefab.currentVersion?.data,
+				data,
 			};
 		}
 		return null;
@@ -258,7 +288,12 @@ export class PrefabService {
 
 	private static saveLocalPrefab(prefab: PlatformPrefabDto) {
 		const store = this.getRawLocalStore();
-		store[prefab.id] = prefab;
+		const existing = store[prefab.id] || (prefab.slug ? Object.values(store).find((p) => p.slug === prefab.slug) : null);
+		const toSave: PlatformPrefabDto = {
+			...prefab,
+			data: prefab.data || prefab.currentVersion?.data || existing?.data,
+		};
+		store[prefab.id] = toSave;
 		this.setRawLocalStore(store);
 	}
 

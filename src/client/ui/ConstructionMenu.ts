@@ -28,6 +28,7 @@ import { listAssets, uploadAsset } from "../platform/api";
 import { getDefaultTextureSettings, normalizeTextureSettings } from "../utils/TextureMapping";
 import { GRAVITY_ORIENTATION_OPTIONS } from "../utils/GravityOrientation";
 import { getSkyboxPresetDefaults } from "../platform/skyboxPresets";
+import { createMapLandscapePanel } from "./MapLandscapePanel";
 import { SolarVisualTimelineEditor } from "./SolarVisualTimelineEditor";
 import { sampleSolarVisualPoints, formatSolarPointTime } from "../platform/solarVisualTimeline";
 import {
@@ -610,6 +611,20 @@ export class ConstructionMenu {
         header.appendChild(this.tabLogic);
         header.appendChild(this.tabGameConfig);
         header.appendChild(this.tabPlayerConfig);
+
+        // Emote studio in plain sight: opens the full-screen editor for this map's emotes and dances.
+        const tabEmotes = document.createElement("div");
+        tabEmotes.textContent = "Emotes ✨";
+        tabEmotes.title = "Crea bailes y emotes para este mapa";
+        tabEmotes.style.cursor = "pointer";
+        tabEmotes.style.color = "#888";
+        tabEmotes.style.whiteSpace = "nowrap";
+        tabEmotes.onclick = () => {
+            import("./emotes/EmoteStudio")
+                .then(({ openEmoteStudio }) => openEmoteStudio(this.game))
+                .catch((err) => console.error("[EmoteStudio] Error al abrir el estudio de emotes:", err));
+        };
+        header.appendChild(tabEmotes);
         header.appendChild(this.tabSettings);
         header.appendChild(this.tabSaveLoad);
         this.container.appendChild(header);
@@ -2402,6 +2417,11 @@ export class ConstructionMenu {
 
         container.appendChild(rowLighting);
 
+        // Generated 3D landscape around the map (preview → Aplicar)
+        this.landscapePanel?.dispose();
+        this.landscapePanel = createMapLandscapePanel(this.game);
+        container.appendChild(this.landscapePanel.element);
+
         // Map Boundaries and Rules Config
         const rowMap = document.createElement("div");
         rowMap.style.cssText = "display: flex; flex-direction: column; gap: 15px; margin-top: 15px; border-top: 1px solid #444; padding-top: 15px;";
@@ -3608,6 +3628,7 @@ export class ConstructionMenu {
 
     refreshSettings() {
         if (!this.game || !this.game.environmentConfig) return;
+        this.landscapePanel?.refresh();
         const config = this.game.environmentConfig;
         this.cameraShaderPanel?.refresh(config.cameraLayers);
         this.terrainPanel?.refresh();
@@ -4140,6 +4161,7 @@ export class ConstructionMenu {
             });
         };
 
+        let lastJsonSnapshot = "";
         const updateJson = () => {
             if (!this.game || !this.game.saveMap || isEditing) return;
             try {
@@ -4158,6 +4180,11 @@ export class ConstructionMenu {
                     }
                 }
 
+                // saveMap() regenerates the timestamp on every call. Avoid rebuilding
+                // thousands of highlighted DOM nodes when the map itself did not change.
+                const snapshot = JSON.stringify({ ...filteredData, timestamp: undefined });
+                if (snapshot === lastJsonSnapshot) return;
+                lastJsonSnapshot = snapshot;
                 const rawJson = JSON.stringify(filteredData, null, 2);
                 jsonPre.innerHTML = syntaxHighlight(rawJson);
                 jsonTextArea.value = rawJson;
@@ -6996,6 +7023,8 @@ export class ConstructionMenu {
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Travesable (Sin colisión):", "isTraversable", "boolean", false);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Disparar al Tocar:", "triggerOnTouch", "boolean", false);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Disparar al Entrar:", "triggerOnEnter", "boolean", false);
+            this.createLogicDraftInput(this.editorLogicControlsContainer, "Actuar como Checkpoint:", "isCheckpoint", "boolean", false);
+            this.createLogicDraftInput(this.editorLogicControlsContainer, "Trampa Mortal (Kill Player):", "killPlayer", "boolean", false);
         } else if (type === "target") {
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Anillos:", "rings", "number", 3);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Daño Base:", "baseDamage", "number", 10);
@@ -7499,6 +7528,7 @@ export class ConstructionMenu {
     toggle() {
         this.isVisible = !this.isVisible;
         this.container.style.display = this.isVisible ? "flex" : "none";
+        if (!this.isVisible) this.landscapePanel?.dispose(); // an unsaved landscape preview does not outlive the menu
 
         if (this.isVisible) {
             // Auto-refresh if Logic Tab is active

@@ -1,4 +1,5 @@
 import { getStoredAuth, type StoredAuthSession } from "./auth";
+import type { ScreenExperience, ScreenPresetKind } from "../types/screenExperience.types";
 
 export interface MapOwner {
 	id: string;
@@ -41,7 +42,7 @@ export interface MapWritePayload {
 	notes?: string;
 }
 
-export type AssetKind = "MAP_IMAGE" | "TEXTURE" | "CHARACTER_SKIN" | "SOUND" | "MODEL" | "VFX" | "OTHER";
+export type AssetKind = "MAP_IMAGE" | "TEXTURE" | "CHARACTER_SKIN" | "SOUND" | "MODEL" | "VFX" | "VIDEO" | "OTHER";
 export type AssetVisibility = "PRIVATE" | "UNLISTED" | "PUBLIC";
 
 export interface PlatformAssetPreview {
@@ -74,6 +75,47 @@ export interface AssetUploadOptions {
 	name?: string;
 	description?: string;
 	metadata?: unknown;
+}
+
+export interface ScreenPresetVersionDto {
+	id: string;
+	version: number;
+	notes?: string | null;
+	createdAt: string;
+	data?: ScreenExperience;
+}
+
+export interface PlatformScreenPreset {
+	id: string;
+	slug: string;
+	name: string;
+	description?: string | null;
+	kind: ScreenPresetKind;
+	isPublished: boolean;
+	ownerId?: string | null;
+	owner?: MapOwner | null;
+	createdAt: string;
+	updatedAt: string;
+	currentVersionId?: string | null;
+	version: number;
+	versionCount: number;
+	phaseCount: number;
+	data?: ScreenExperience;
+	currentVersion?: ScreenPresetVersionDto | null;
+}
+
+export interface ScreenPresetWritePayload {
+	name?: string;
+	description?: string | null;
+	kind?: ScreenPresetKind;
+	isPublished?: boolean;
+	data?: ScreenExperience;
+	notes?: string;
+}
+
+export interface ScreenPresetVersionPayload {
+	data: ScreenExperience;
+	notes?: string;
 }
 
 export async function submitAuth(
@@ -117,6 +159,101 @@ export function deleteMap(identifier: string) {
 	});
 }
 
+/** A clip stored in the account's personal emote library (normalize `clip` before using it). */
+export interface LibraryEmote {
+	id: string;
+	name: string;
+	icon: string;
+	clip: unknown;
+	updatedAt: string;
+}
+
+export async function listEmoteLibrary() {
+	const payload = await apiFetch<{ emotes: LibraryEmote[] }>("/emote-library");
+	return payload.emotes;
+}
+
+export function saveEmoteToLibrary(clip: unknown) {
+	return apiFetch<LibraryEmote & { updated: boolean }>("/emote-library", {
+		method: "POST",
+		body: JSON.stringify({ clip }),
+	});
+}
+
+export function deleteEmoteFromLibrary(id: string) {
+	return apiFetch<{ ok: boolean }>(`/emote-library/${encodeURIComponent(id)}`, {
+		method: "DELETE",
+	});
+}
+
+export async function listScreenPresets(
+	scope: "public" | "mine" | "all" = "public",
+	kind?: ScreenPresetKind,
+	includeData = false,
+) {
+	const params = new URLSearchParams();
+	if (scope !== "public") params.set("scope", scope);
+	if (kind) params.set("kind", kind);
+	if (includeData) params.set("includeData", "true");
+	const query = params.toString() ? `?${params}` : "";
+	const payload = await apiFetch<{ screenPresets: PlatformScreenPreset[] }>(`/screen-presets${query}`);
+	return payload.screenPresets;
+}
+
+export interface GetScreenPresetOptions {
+	version?: number;
+	mapId?: string | null;
+}
+
+export function getScreenPreset(
+	identifier: string,
+	versionOrOptions?: number | GetScreenPresetOptions,
+	mapIdArg?: string | null,
+) {
+	const version = typeof versionOrOptions === "number" ? versionOrOptions : versionOrOptions?.version;
+	const rawMapId = typeof versionOrOptions === "object" && versionOrOptions !== null ? versionOrOptions.mapId : mapIdArg;
+	const mapId = typeof rawMapId === "string" ? rawMapId.trim() : "";
+
+	const params = new URLSearchParams();
+	if (typeof version === "number" && Number.isInteger(version) && version > 0) {
+		params.set("version", String(version));
+	}
+	if (mapId) {
+		params.set("mapId", mapId);
+	}
+	const query = params.toString() ? `?${params}` : "";
+	return apiFetch<PlatformScreenPreset>(`/screen-presets/${encodeURIComponent(identifier)}${query}`);
+}
+
+export function createScreenPreset(
+	payload: Required<Pick<ScreenPresetWritePayload, "name" | "kind" | "data">> & ScreenPresetWritePayload,
+) {
+	return apiFetch<PlatformScreenPreset>("/screen-presets", {
+		method: "POST",
+		body: JSON.stringify(payload),
+	});
+}
+
+export function updateScreenPreset(identifier: string, payload: ScreenPresetWritePayload) {
+	return apiFetch<PlatformScreenPreset>(`/screen-presets/${encodeURIComponent(identifier)}`, {
+		method: "PUT",
+		body: JSON.stringify(payload),
+	});
+}
+
+export function createScreenPresetVersion(identifier: string, payload: ScreenPresetVersionPayload) {
+	return apiFetch<PlatformScreenPreset>(`/screen-presets/${encodeURIComponent(identifier)}/versions`, {
+		method: "POST",
+		body: JSON.stringify(payload),
+	});
+}
+
+export function deleteScreenPreset(identifier: string) {
+	return apiFetch<{ ok: boolean; id: string }>(`/screen-presets/${encodeURIComponent(identifier)}`, {
+		method: "DELETE",
+	});
+}
+
 export async function listAssets(scope: "public" | "mine" | "all" = "public", kind?: AssetKind) {
 	const params = new URLSearchParams();
 	if (scope !== "public") params.set("scope", scope);
@@ -146,6 +283,16 @@ export function getAssetFileUrl(assetId: string) {
 	return `${getApiBaseUrl()}/assets/${encodeURIComponent(assetId)}/file`;
 }
 
+/** Reads an existing MinIO resource with the same authorization as the asset API. */
+export async function getAssetFileBlob(assetId: string, signal?: AbortSignal): Promise<Blob> {
+	const headers = new Headers();
+	const token = getStoredAuth()?.session.token;
+	if (token) headers.set("Authorization", `Bearer ${token}`);
+	const response = await fetch(getAssetFileUrl(assetId), { headers, signal });
+	if (!response.ok) throw new Error(`Recurso no disponible (${response.status}).`);
+	return response.blob();
+}
+
 export async function apiFetch<T>(
 	path: string,
 	options: RequestInit & { auth?: boolean } = {},
@@ -168,21 +315,17 @@ export async function apiFetch<T>(
 
 	const payload = await response.json().catch(() => null) as { error?: string } | T | null;
 	if (!response.ok) {
-		throw new Error(payload && "error" in payload && payload.error ? payload.error : "Error de API");
+		const message = payload && typeof payload === "object" && "error" in payload && typeof payload.error === "string" ? payload.error : "Error de API";
+		throw new Error(message);
 	}
 
 	return payload as T;
 }
 
 export function getApiBaseUrl() {
-	if (typeof window === "undefined") {
-		const port = (import.meta as any).env?.VITE_SERVER_PORT || (typeof process !== "undefined" ? process.env?.VITE_SERVER_PORT : null) || "8085";
-		return `http://localhost:${port}/api`;
-	}
-	const protocol = window.location.protocol === "https:" ? "https:" : "http:";
-	const hostname = window.location.hostname || "localhost";
-	const port = (import.meta as any).env?.VITE_SERVER_PORT || "8085";
-	return `${protocol}//${hostname}:${port}/api`;
+	const configured = (import.meta as any).env?.VITE_API_BASE_URL?.trim();
+	if (configured) return configured.replace(/\/+$/, "");
+	return "/api";
 }
 
 function normalizeAssetUrls<T extends { fileUrl: string; publicUrl?: string | null }>(asset: T): T {
@@ -204,7 +347,7 @@ function normalizeAssetUrl(url: string) {
 	if (/^https?:\/\//i.test(url)) return url;
 	if (url.startsWith("/api/")) return `${getApiBaseUrl().replace(/\/api$/, "")}${url}`;
 	if (url.startsWith("/")) {
-		return typeof window !== "undefined" ? `${window.location.origin}${url}` : `http://localhost:8085${url}`;
+		return typeof window !== "undefined" ? `${window.location.origin}${url}` : url;
 	}
 	return url;
 }

@@ -1,5 +1,6 @@
 import type { ItemLike } from "../types";
 import { ensureItemUid, getItemUid } from "./ItemInstance";
+import { isTextInput } from "../input/InteractionCoordinator";
 
 export class InventoryManager {
   uiSlots: NodeListOf<Element>;
@@ -22,6 +23,18 @@ export class InventoryManager {
     this.onItemChange = null;
     this.game = null;
 
+    this.uiSlots.forEach((slot: Element, index: number) => {
+      const element = slot as HTMLElement;
+      element.setAttribute("role", "button");
+      element.tabIndex = 0;
+      element.addEventListener("click", () => this.selectSlot(index));
+      element.addEventListener("keydown", (event: KeyboardEvent) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        this.selectSlot(index);
+      });
+    });
+
     this.setupEventListeners();
     this.updateUI();
   }
@@ -30,6 +43,7 @@ export class InventoryManager {
     document.addEventListener("keydown", (e: KeyboardEvent) => {
       const profile = this.game?.playerConfigManager?.getCurrentProfile?.();
       if (profile?.disableInteraction) return;
+      if (isTextInput(e.target) || isTextInput(document.activeElement)) return;
 
       const key = parseInt(e.key, 10);
       if (!isNaN(key) && key >= 1 && key <= this.capacity) {
@@ -40,6 +54,7 @@ export class InventoryManager {
     document.addEventListener("wheel", (e: WheelEvent) => {
       const profile = this.game?.playerConfigManager?.getCurrentProfile?.();
       if (profile?.disableInteraction) return;
+      if (isTextInput(e.target) || isTextInput(document.activeElement)) return;
 
       if (!e.shiftKey) {
         if (e.deltaY > 0) {
@@ -160,6 +175,8 @@ export class InventoryManager {
       }
 
       const item = this.slots[index];
+      const slot = slotEl as HTMLElement;
+      slot.setAttribute("aria-label", item ? `Ranura ${index + 1}: ${item.name}` : `Ranura ${index + 1}: vacía`);
       const numberEl = slotEl.querySelector(".slot-number");
       slotEl.innerHTML = "";
       if (numberEl) slotEl.appendChild(numberEl);

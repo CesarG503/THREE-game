@@ -261,6 +261,8 @@ function normalizeMimeType(mimeType: string, filename: string): string {
   if (lower.endsWith(".glb")) return "model/gltf-binary"
   if (lower.endsWith(".gltf")) return "model/gltf+json"
   if (lower.endsWith(".json")) return "application/json"
+  if (lower.endsWith(".mp4")) return "video/mp4"
+  if (lower.endsWith(".webm")) return "video/webm"
   return clean || "application/octet-stream"
 }
 
@@ -272,6 +274,7 @@ function assertMimeAllowed(kind: AssetKind, mimeType: string): void {
     [AssetKind.SOUND]: ["audio/mpeg", "audio/wav", "audio/wave", "audio/x-wav", "audio/ogg", "application/ogg"],
     [AssetKind.MODEL]: ["model/gltf-binary", "model/gltf+json", "application/octet-stream"],
     [AssetKind.VFX]: ["application/json"],
+    [AssetKind.VIDEO]: ["video/mp4", "video/webm"],
     [AssetKind.OTHER]: [],
   }
 
@@ -291,6 +294,7 @@ function getMaxBytesForKind(kind: AssetKind): number {
     [AssetKind.SOUND]: 30 * 1024 * 1024,
     [AssetKind.MODEL]: 50 * 1024 * 1024,
     [AssetKind.VFX]: 5 * 1024 * 1024,
+    [AssetKind.VIDEO]: 50 * 1024 * 1024,
     [AssetKind.OTHER]: 50 * 1024 * 1024,
   }
   return Math.min(globalMax, perKind[kind])
@@ -316,6 +320,8 @@ function getExtension(filename: string, mimeType: string): string {
     "model/gltf-binary": ".glb",
     "model/gltf+json": ".gltf",
     "application/json": ".json",
+    "video/mp4": ".mp4",
+    "video/webm": ".webm",
   }
   return byMime[mimeType] || ".bin"
 }

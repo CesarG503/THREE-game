@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { FuegoItem } from "../items/FuegoItem";
+import { EmoteSender } from "../character/emotes/emoteNet";
 import { normalizeGravityOrientation } from "../utils/GravityOrientation";
 import { vehicleUp } from "../vehicles/VehicleGravity";
 
@@ -38,6 +39,8 @@ export function setupOrientationGizmo(this: any) {
 
 export function renderOrientationGizmo(this: any) {
 	if (!this.gizmoScene || !this.gizmoCamera || !this.sceneManager) return;
+	if (this.sceneManager.hasDeathScreenScene?.()) return;
+	if (this.gameMode !== "editor") return;
 
 	const renderer = this.sceneManager.renderer;
 	const width = window.innerWidth;
@@ -295,6 +298,7 @@ function updateMapFarmingZones(game: any, dt: number) {
 				(Math.random() - 0.5) * dims.z * 0.8
 			);
 			localOffset.applyQuaternion(zone.quaternion);
+			const spawnPos = zone.position.clone().add(localOffset);
 
 			const zoneUp = new THREE.Vector3(0, 1, 0).applyQuaternion(zone.quaternion).normalize();
 			game.itemDropManager.dropItem(item, spawnPos, zoneUp);
@@ -310,7 +314,11 @@ export function animate(this: any) {
 	if (this.isDisposed) return;
 	this.animationFrameId = requestAnimationFrame(this.animate);
 
-	const dt = this.clock.getDelta();
+	// Death experiences can slow or freeze the LOCAL simulation. Network
+	// interpolation and the camera always use real time (rawDt).
+	const rawDt = this.clock.getDelta();
+	const timeScale = typeof this.deathManager?.worldTimeScale === "number" ? Math.max(0, Math.min(1, this.deathManager.worldTimeScale)) : 1;
+	const dt = rawDt * timeScale;
 
 	// 1. Progress day/night cycle and update lights
 	const isSimulatingCycle = this.environmentConfig && (this.environmentConfig.enableDayNightCycle || this.environmentConfig.isCycleSimulating);
@@ -357,14 +365,24 @@ export function animate(this: any) {
 	// Stream terrain before stepping physics so the player's sector is collidable.
 	this.proceduralTerrain?.update(this.sceneManager.camera.position, playerPos || this.sceneManager.camera.position, dt, false, this.sceneManager.camera);
 
-	// Step Physics
+	// Step Physics (skipped while frozen; shorter step in slow motion)
 	this._isPhysicsStepping = true;
 	const collisionPairs: Array<{ handle1: any; handle2: any; started: any }> = [];
 	try {
-		this.world.step(this.eventQueue);
-		this.eventQueue.drainCollisionEvents((handle1: any, handle2: any, started: any) => {
-			if (started) collisionPairs.push({ handle1, handle2, started });
-		});
+		if (timeScale >= 1) {
+			this.world.step(this.eventQueue);
+			this.eventQueue.drainCollisionEvents((handle1: any, handle2: any, started: any) => {
+				if (started) collisionPairs.push({ handle1, handle2, started });
+			});
+		} else if (timeScale > 0) {
+			const baseTimestep = this.world.timestep;
+			this.world.timestep = baseTimestep * timeScale;
+			this.world.step(this.eventQueue);
+			this.world.timestep = baseTimestep;
+			this.eventQueue.drainCollisionEvents((handle1: any, handle2: any, started: any) => {
+				if (started) collisionPairs.push({ handle1, handle2, started });
+			});
+		}
 	} catch (err) {
 		if (!(this as any)._rapierStepWarned) {
 			(this as any)._rapierStepWarned = true;
@@ -410,7 +428,18 @@ export function animate(this: any) {
 							}
 
 							const finalDamage = Math.round(proj.damage * damageMult);
-							this.character.takeDamage(finalDamage);
+							const headshot = damageMult >= 1.0;
+							// Report the hit before applying it, so the server has it before any death report.
+							if (proj.networkProjectileId && this.networkManager?.sendPlayerHit) {
+								this.networkManager.sendPlayerHit(proj.networkProjectileId, finalDamage, headshot);
+							}
+							this.character.takeDamage(finalDamage, {
+								shooterPlayerId: proj.shooterPlayerId ?? null,
+								projectileId: proj.networkProjectileId ?? null,
+								weaponId: proj.weaponId ?? null,
+								weaponLabel: proj.weaponLabel ?? null,
+								headshot,
+							});
 
 							const hitPosVec = new THREE.Vector3(hitPos.x, hitPos.y, hitPos.z);
 
@@ -478,6 +507,7 @@ export function animate(this: any) {
 	if (!this.vehicleSystem?.update(dt)) {
 		this.character.update(dt, this.inputManager, remotePlayers);
 	}
+	this.deathManager?.holdDeathPose?.();
 
 	// Update 3D Gravity Helper Group
 	if (this.gravityQteActive && this.gravityHelperGroup && this.character) {
@@ -559,18 +589,60 @@ export function animate(this: any) {
 
 	// Finish vehicle interpolation and anchor both riders before sampling the camera target.
 	// Otherwise a passenger sees the new bike/driver from the previous frame's seat position.
-	this.networkManager?.update(dt);
-	this.vehicleSystem?.syncRemote(dt);
+	const isSpectator = Boolean(this.deathManager?.isSpectator);
+	const spectatorTarget = isSpectator ? this.deathManager.getSpectatorTarget?.() : null;
+	const spectatorCameraPosition = this.sceneManager?.camera?.position
+		|| spectatorTarget?.currentPosition
+		|| this.character?.getPosition?.();
+	const spectatorQuality = isSpectator
+		? (this.deathManager.getSpectatorQuality?.() || "balanced")
+		: undefined;
+	this.networkManager?.update(rawDt, isSpectator
+		? {
+			cameraPosition: spectatorCameraPosition,
+			quality: spectatorQuality,
+			targetPlayerId: this.deathManager?.spectatorTargetId || null,
+		}
+		: undefined);
+	this.vehicleSystem?.syncRemote(rawDt);
 
 		// Camera Update
 		if (this.logicCameraSystem?.isViewingLogicCamera) {
-			this.logicCameraSystem.update(dt);
+			this.logicCameraSystem.update(rawDt);
+		} else if (this.deathManager?.isDeathCameraActive) {
+			// The death experience timeline drives the camera at the death point.
 		} else {
+			const isFirstPersonSpec = isSpectator && this.deathManager.currentSpectatorPerspective === "first_person";
+
+			const trackedPosition = isSpectator && spectatorTarget
+				? spectatorTarget.currentPosition
+				: this.character.getPosition();
+
+			const trackedRotation = isSpectator && spectatorTarget
+				? spectatorTarget.currentRotation
+				: this.character.getRotation();
+
+			const trackedGravity = isSpectator && spectatorTarget
+				? spectatorTarget.currentGravityQuaternion
+				: (this.character.getGravityQuaternion ? this.character.getGravityQuaternion() : (this.character.getGravityUpVector ? this.character.getGravityUpVector() : null));
+
+			if (isSpectator && spectatorTarget && this.cameraController) {
+				if (isFirstPersonSpec) {
+					this.cameraController.isFirstPerson = true;
+					this.cameraController.fpYaw = spectatorTarget.currentRotation;
+					if (spectatorTarget.state?.headPitch !== undefined) {
+						this.cameraController.fpPitch = spectatorTarget.state.headPitch;
+					}
+				} else if (this.cameraController.mode !== "free-fly") {
+					this.cameraController.isFirstPerson = false;
+				}
+			}
+
 			this.cameraController.update(
-				this.character.getPosition(),
-				this.character.getRotation(),
-				dt,
-				this.character.getGravityQuaternion ? this.character.getGravityQuaternion() : (this.character.getGravityUpVector ? this.character.getGravityUpVector() : null),
+				trackedPosition,
+				trackedRotation,
+				rawDt,
+				trackedGravity,
 				this.sceneManager.scene,
 				this.inputManager
 			);
@@ -579,10 +651,36 @@ export function animate(this: any) {
 	// Fall Death Logic
 	if (this.environmentConfig && this.environmentConfig.fallDeath && this.character.getPosition().y < this.environmentConfig.fallDeathY) {
 		if (!this.character.isDead) {
-			console.log("Player fell off the map! Instant respawn.");
-			this.character.currentHealth = 0;
-			this.character.emit("healthChanged", { current: 0, max: this.character.maxHealth });
-			this.character.respawn();
+			if (this.deathManager) {
+				const handled = this.deathManager.handleDeath({ cause: "fall", position: this.character.getPosition() });
+				if (!handled) {
+					// Fall death rejected by active mode or environment
+					// Teleport player back to a guaranteed safe position above the fall death threshold
+					const fallDeathThreshold = (typeof this.environmentConfig.fallDeathY === "number" && !isNaN(this.environmentConfig.fallDeathY))
+						? this.environmentConfig.fallDeathY
+						: -20;
+					const safeY = Math.max(fallDeathThreshold + 15, 5);
+					let spawnPos = this.character.currentCheckpoint || this.character.startPosition;
+					if (spawnPos && typeof spawnPos.clone === "function") {
+						spawnPos = spawnPos.clone();
+					} else if (spawnPos && typeof spawnPos.x === "number") {
+						spawnPos = { x: spawnPos.x, y: spawnPos.y, z: spawnPos.z };
+					} else {
+						spawnPos = new THREE.Vector3(0, safeY, 0);
+					}
+					if (typeof spawnPos.y !== "number" || isNaN(spawnPos.y) || spawnPos.y <= fallDeathThreshold) {
+						spawnPos.y = safeY;
+					}
+					if (typeof this.character.respawnAt === "function") {
+						this.character.respawnAt(spawnPos);
+					}
+				}
+			} else {
+				console.log("Player fell off the map! Instant respawn.");
+				this.character.currentHealth = 0;
+				this.character.emit("healthChanged", { current: 0, max: this.character.maxHealth });
+				this.character.respawn();
+			}
 		}
 	}
 
@@ -631,7 +729,8 @@ export function animate(this: any) {
 				noPitchTilt: this.character.noPitchTilt !== undefined ? this.character.noPitchTilt : false,
 				isUsingJetpack: this.character.isUsingJetpack !== undefined ? this.character.isUsingJetpack : false,
 				gravityOrientation: this.character.getGravityOrientation ? this.character.getGravityOrientation() : "down",
-				gravityTransitionDuration: this.character.gravityTransitionDuration ?? 0.65
+				gravityTransitionDuration: this.character.gravityTransitionDuration ?? 0.65,
+				emote: (this._emoteSender ??= new EmoteSender()).state(this.character.polygonModelSkin?.emotePlayer)
 			};
 
 			this.networkManager.localRoleId = playerState.roleId;

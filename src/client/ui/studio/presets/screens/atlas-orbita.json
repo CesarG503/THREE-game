@@ -1,0 +1,2413 @@
+{
+	"schemaVersion": 2,
+	"name": "Atlas de la última órbita",
+	"compatibleTypes": [
+		"transition"
+	],
+	"durationMs": 12000,
+	"speed": 1,
+	"intensity": 0.85,
+	"params": {
+		"accent": {
+			"type": "color",
+			"label": "Tinta de acento",
+			"value": "#d49b80"
+		},
+		"font": {
+			"type": "font",
+			"label": "Familia tipográfica",
+			"value": "display"
+		}
+	},
+	"labels": {
+		"despliegue": 600
+	},
+	"layers": [
+		{
+			"id": "fond",
+			"type": "vector",
+			"x": 50,
+			"y": 50,
+			"width": 100,
+			"height": 100,
+			"viewBox": [
+				0,
+				0,
+				160,
+				90
+			],
+			"shapes": [
+				{
+					"id": "fond-plano",
+					"kind": "rect",
+					"x": 0,
+					"y": 0,
+					"width": 160,
+					"height": 90,
+					"fill": "#17223d"
+				}
+			]
+		},
+		{
+			"id": "gravure-0",
+			"type": "vector",
+			"x": 17,
+			"y": 50,
+			"width": 24,
+			"height": 43,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "trait-0",
+					"kind": "path",
+					"d": "M 12 15 Q 85 50 12 85",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-1",
+					"kind": "path",
+					"d": "M 13.1 15 Q 84 50 13.1 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-2",
+					"kind": "path",
+					"d": "M 14.2 15 Q 83 50 14.2 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-3",
+					"kind": "path",
+					"d": "M 15.3 15 Q 82 50 15.3 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-4",
+					"kind": "path",
+					"d": "M 16.4 15 Q 81 50 16.4 85",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-5",
+					"kind": "path",
+					"d": "M 17.5 15 Q 80 50 17.5 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-6",
+					"kind": "path",
+					"d": "M 18.6 15 Q 79 50 18.6 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-7",
+					"kind": "path",
+					"d": "M 19.700000000000003 15 Q 78 50 19.700000000000003 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-8",
+					"kind": "path",
+					"d": "M 20.8 15 Q 77 50 20.8 85",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-9",
+					"kind": "path",
+					"d": "M 21.9 15 Q 76 50 21.9 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-10",
+					"kind": "path",
+					"d": "M 23 15 Q 75 50 23 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-11",
+					"kind": "path",
+					"d": "M 24.1 15 Q 74 50 24.1 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-12",
+					"kind": "path",
+					"d": "M 25.200000000000003 15 Q 73 50 25.200000000000003 85",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-13",
+					"kind": "path",
+					"d": "M 26.3 15 Q 72 50 26.3 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-14",
+					"kind": "path",
+					"d": "M 27.400000000000002 15 Q 71 50 27.400000000000002 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-15",
+					"kind": "path",
+					"d": "M 28.5 15 Q 70 50 28.5 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-16",
+					"kind": "path",
+					"d": "M 29.6 15 Q 69 50 29.6 85",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-17",
+					"kind": "path",
+					"d": "M 30.700000000000003 15 Q 68 50 30.700000000000003 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-18",
+					"kind": "path",
+					"d": "M 31.8 15 Q 67 50 31.8 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-19",
+					"kind": "path",
+					"d": "M 32.900000000000006 15 Q 66 50 32.900000000000006 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-20",
+					"kind": "path",
+					"d": "M 34 15 Q 65 50 34 85",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-21",
+					"kind": "path",
+					"d": "M 35.1 15 Q 64 50 35.1 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-22",
+					"kind": "path",
+					"d": "M 36.2 15 Q 63 50 36.2 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-23",
+					"kind": "path",
+					"d": "M 37.3 15 Q 62 50 37.3 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-24",
+					"kind": "path",
+					"d": "M 38.400000000000006 15 Q 61 50 38.400000000000006 85",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-25",
+					"kind": "path",
+					"d": "M 39.5 15 Q 60 50 39.5 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-26",
+					"kind": "path",
+					"d": "M 40.6 15 Q 59 50 40.6 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-27",
+					"kind": "path",
+					"d": "M 41.7 15 Q 58 50 41.7 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-28",
+					"kind": "path",
+					"d": "M 42.800000000000004 15 Q 57 50 42.800000000000004 85",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-29",
+					"kind": "path",
+					"d": "M 43.900000000000006 15 Q 56 50 43.900000000000006 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-30",
+					"kind": "path",
+					"d": "M 45 15 Q 55 50 45 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-31",
+					"kind": "path",
+					"d": "M 46.1 15 Q 54 50 46.1 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "route",
+					"kind": "path",
+					"d": "M 15 50 C 15 10 85 10 85 50 C 85 90 15 90 15 50",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.6
+				},
+				{
+					"id": "voyageur",
+					"kind": "circle",
+					"cx": 15,
+					"cy": 50,
+					"r": 1.8,
+					"fill": "#d49b80"
+				},
+				{
+					"id": "germe",
+					"kind": "path",
+					"d": "M 40 40 L 60 40 L 60 60 L 40 60 Z",
+					"fill": "#d49b80"
+				},
+				{
+					"id": "destination",
+					"kind": "path",
+					"d": "M 50 35 L 65 50 L 50 65 L 35 50 Z",
+					"fill": "none",
+					"stroke": "none"
+				}
+			]
+		},
+		{
+			"id": "gravure-1",
+			"type": "vector",
+			"x": 83,
+			"y": 50,
+			"width": 24,
+			"height": 43,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "trait-0",
+					"kind": "path",
+					"d": "M 12 15 Q 85 50 12 85",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-1",
+					"kind": "path",
+					"d": "M 13.1 15 Q 84 50 13.1 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-2",
+					"kind": "path",
+					"d": "M 14.2 15 Q 83 50 14.2 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-3",
+					"kind": "path",
+					"d": "M 15.3 15 Q 82 50 15.3 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-4",
+					"kind": "path",
+					"d": "M 16.4 15 Q 81 50 16.4 85",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-5",
+					"kind": "path",
+					"d": "M 17.5 15 Q 80 50 17.5 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-6",
+					"kind": "path",
+					"d": "M 18.6 15 Q 79 50 18.6 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-7",
+					"kind": "path",
+					"d": "M 19.700000000000003 15 Q 78 50 19.700000000000003 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-8",
+					"kind": "path",
+					"d": "M 20.8 15 Q 77 50 20.8 85",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-9",
+					"kind": "path",
+					"d": "M 21.9 15 Q 76 50 21.9 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-10",
+					"kind": "path",
+					"d": "M 23 15 Q 75 50 23 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-11",
+					"kind": "path",
+					"d": "M 24.1 15 Q 74 50 24.1 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-12",
+					"kind": "path",
+					"d": "M 25.200000000000003 15 Q 73 50 25.200000000000003 85",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-13",
+					"kind": "path",
+					"d": "M 26.3 15 Q 72 50 26.3 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-14",
+					"kind": "path",
+					"d": "M 27.400000000000002 15 Q 71 50 27.400000000000002 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-15",
+					"kind": "path",
+					"d": "M 28.5 15 Q 70 50 28.5 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-16",
+					"kind": "path",
+					"d": "M 29.6 15 Q 69 50 29.6 85",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-17",
+					"kind": "path",
+					"d": "M 30.700000000000003 15 Q 68 50 30.700000000000003 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-18",
+					"kind": "path",
+					"d": "M 31.8 15 Q 67 50 31.8 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-19",
+					"kind": "path",
+					"d": "M 32.900000000000006 15 Q 66 50 32.900000000000006 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-20",
+					"kind": "path",
+					"d": "M 34 15 Q 65 50 34 85",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-21",
+					"kind": "path",
+					"d": "M 35.1 15 Q 64 50 35.1 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-22",
+					"kind": "path",
+					"d": "M 36.2 15 Q 63 50 36.2 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-23",
+					"kind": "path",
+					"d": "M 37.3 15 Q 62 50 37.3 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-24",
+					"kind": "path",
+					"d": "M 38.400000000000006 15 Q 61 50 38.400000000000006 85",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-25",
+					"kind": "path",
+					"d": "M 39.5 15 Q 60 50 39.5 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-26",
+					"kind": "path",
+					"d": "M 40.6 15 Q 59 50 40.6 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-27",
+					"kind": "path",
+					"d": "M 41.7 15 Q 58 50 41.7 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-28",
+					"kind": "path",
+					"d": "M 42.800000000000004 15 Q 57 50 42.800000000000004 85",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-29",
+					"kind": "path",
+					"d": "M 43.900000000000006 15 Q 56 50 43.900000000000006 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-30",
+					"kind": "path",
+					"d": "M 45 15 Q 55 50 45 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "trait-31",
+					"kind": "path",
+					"d": "M 46.1 15 Q 54 50 46.1 85",
+					"fill": "none",
+					"stroke": "#ece1cc",
+					"strokeWidth": 0.45,
+					"opacity": 0.6
+				},
+				{
+					"id": "route",
+					"kind": "path",
+					"d": "M 15 50 C 15 10 85 10 85 50 C 85 90 15 90 15 50",
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.6
+				},
+				{
+					"id": "voyageur",
+					"kind": "circle",
+					"cx": 15,
+					"cy": 50,
+					"r": 1.8,
+					"fill": "#d49b80"
+				},
+				{
+					"id": "germe",
+					"kind": "path",
+					"d": "M 40 40 L 60 40 L 60 60 L 40 60 Z",
+					"fill": "#d49b80"
+				},
+				{
+					"id": "destination",
+					"kind": "path",
+					"d": "M 50 35 L 65 50 L 50 65 L 35 50 Z",
+					"fill": "none",
+					"stroke": "none"
+				}
+			]
+		},
+		{
+			"id": "titre",
+			"type": "title",
+			"x": 50,
+			"y": 29,
+			"width": 88,
+			"height": 12,
+			"content": "QUEDA LA ESTELA",
+			"split": {
+				"by": "chars"
+			},
+			"style": {
+				"fontFamily": "display",
+				"fontSize": 58,
+				"fontWeight": 700,
+				"color": "#ece1cc",
+				"letterSpacing": 3,
+				"textAlign": "center"
+			}
+		},
+		{
+			"id": "sous-titre",
+			"type": "text",
+			"x": 50,
+			"y": 40,
+			"width": 48,
+			"height": 6,
+			"content": "{from_map} → {to_map}",
+			"style": {
+				"fontFamily": "display",
+				"fontSize": 20,
+				"color": "#ece1cc",
+				"textAlign": "center"
+			},
+			"split": {
+				"by": "chars"
+			}
+		},
+		{
+			"id": "notice-0",
+			"type": "text",
+			"x": 50,
+			"y": 57,
+			"width": 40,
+			"height": 5,
+			"content": "MERIDIANO / El recorrido se repliega en un atlas nocturno. La última curva conserva la memoria del mapa.",
+			"style": {
+				"fontFamily": "display",
+				"fontSize": 12,
+				"color": "#ece1cc",
+				"textAlign": "center"
+			},
+			"split": {
+				"by": "chars"
+			}
+		},
+		{
+			"id": "notice-1",
+			"type": "text",
+			"x": 50,
+			"y": 64,
+			"width": 40,
+			"height": 5,
+			"content": "HORIZONTE / Las marcas abandonan el borde una a una. El centro permanece sereno mientras cambia el rumbo.",
+			"style": {
+				"fontFamily": "display",
+				"fontSize": 12,
+				"color": "#ece1cc",
+				"textAlign": "center"
+			},
+			"split": {
+				"by": "chars"
+			}
+		},
+		{
+			"id": "notice-2",
+			"type": "text",
+			"x": 50,
+			"y": 71,
+			"width": 40,
+			"height": 5,
+			"content": "DESTINO / Un eclipse cierra esta página y prepara la siguiente. La estela une el lugar de partida y llegada.",
+			"style": {
+				"fontFamily": "display",
+				"fontSize": 12,
+				"color": "#ece1cc",
+				"textAlign": "center"
+			},
+			"split": {
+				"by": "chars"
+			}
+		},
+		{
+			"id": "repere-0",
+			"type": "vector",
+			"x": 7,
+			"y": 12,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "repere-1",
+			"type": "vector",
+			"x": 12.058823529411764,
+			"y": 87,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "repere-2",
+			"type": "vector",
+			"x": 17.11764705882353,
+			"y": 12,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "repere-3",
+			"type": "vector",
+			"x": 22.176470588235293,
+			"y": 87,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "repere-4",
+			"type": "vector",
+			"x": 27.235294117647058,
+			"y": 12,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "repere-5",
+			"type": "vector",
+			"x": 32.294117647058826,
+			"y": 87,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "repere-6",
+			"type": "vector",
+			"x": 37.35294117647059,
+			"y": 12,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "repere-7",
+			"type": "vector",
+			"x": 42.411764705882355,
+			"y": 87,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "repere-8",
+			"type": "vector",
+			"x": 47.470588235294116,
+			"y": 12,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "repere-9",
+			"type": "vector",
+			"x": 52.529411764705884,
+			"y": 87,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "repere-10",
+			"type": "vector",
+			"x": 57.588235294117645,
+			"y": 12,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "repere-11",
+			"type": "vector",
+			"x": 62.64705882352941,
+			"y": 87,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "repere-12",
+			"type": "vector",
+			"x": 67.70588235294117,
+			"y": 12,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "repere-13",
+			"type": "vector",
+			"x": 72.76470588235294,
+			"y": 87,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "repere-14",
+			"type": "vector",
+			"x": 77.82352941176471,
+			"y": 12,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "repere-15",
+			"type": "vector",
+			"x": 82.88235294117646,
+			"y": 87,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "repere-16",
+			"type": "vector",
+			"x": 87.94117647058823,
+			"y": 12,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "repere-17",
+			"type": "vector",
+			"x": 93,
+			"y": 87,
+			"width": 1.7,
+			"height": 3,
+			"group": "reperes",
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "marque",
+					"kind": "circle",
+					"cx": 50,
+					"cy": 50,
+					"r": 25,
+					"fill": "none",
+					"stroke": "#d49b80",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "etat",
+			"type": "text",
+			"x": 50,
+			"y": 48,
+			"width": 42,
+			"height": 5,
+			"content": "{mode}",
+			"style": {
+				"fontFamily": "display",
+				"fontSize": 16,
+				"color": "#ece1cc",
+				"textAlign": "center"
+			}
+		},
+		{
+			"id": "retour",
+			"type": "text",
+			"x": 50,
+			"y": 82,
+			"width": 60,
+			"height": 5,
+			"content": "HACIA {to_map}",
+			"style": {
+				"fontFamily": "display",
+				"fontSize": 18,
+				"color": "#ece1cc",
+				"textAlign": "center"
+			}
+		},
+		{
+			"id": "compte",
+			"type": "text",
+			"x": 50,
+			"y": 93,
+			"width": 70,
+			"height": 5,
+			"content": "ATLAS / {map_name}",
+			"style": {
+				"fontFamily": "display",
+				"fontSize": 18,
+				"color": "#ece1cc",
+				"textAlign": "center"
+			}
+		},
+		{
+			"id": "indice",
+			"type": "text",
+			"x": 50,
+			"y": 18,
+			"width": 60,
+			"height": 4,
+			"content": "03 / DESPEDIDA",
+			"style": {
+				"fontFamily": "display",
+				"fontSize": 13,
+				"color": "#ece1cc",
+				"textAlign": "center"
+			}
+		},
+		{
+			"id": "filet-haut",
+			"type": "divider",
+			"x": 50,
+			"y": 22,
+			"width": 86,
+			"height": 0.15,
+			"style": {
+				"backgroundColor": "#d49b80"
+			}
+		},
+		{
+			"id": "filet-bas",
+			"type": "divider",
+			"x": 50,
+			"y": 76,
+			"width": 86,
+			"height": 0.15,
+			"style": {
+				"backgroundColor": "#d49b80"
+			}
+		}
+	],
+	"timeline": [
+		{
+			"group": "reperes",
+			"phase": "enter",
+			"at": 100,
+			"duration": 1200,
+			"properties": {
+				"opacity": [
+					0,
+					1
+				],
+				"scale": [
+					0.65,
+					1
+				],
+				"rotateY": [
+					0,
+					0
+				]
+			},
+			"ease": "outCubic",
+			"stagger": {
+				"each": 60,
+				"from": "center",
+				"pattern": "wave",
+				"grid": "auto",
+				"reversed": true
+			}
+		},
+		{
+			"target": "repere-0",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 4200,
+			"properties": {
+				"translateX": [
+					0,
+					-4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-0",
+			"phase": "exit",
+			"at": 0,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-1",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 4270,
+			"properties": {
+				"translateX": [
+					0,
+					4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-1",
+			"phase": "exit",
+			"at": 45,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-2",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 4340,
+			"properties": {
+				"translateX": [
+					0,
+					-4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-2",
+			"phase": "exit",
+			"at": 90,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-3",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 4410,
+			"properties": {
+				"translateX": [
+					0,
+					4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-3",
+			"phase": "exit",
+			"at": 135,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-4",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 4480,
+			"properties": {
+				"translateX": [
+					0,
+					-4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-4",
+			"phase": "exit",
+			"at": 180,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-5",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 4550,
+			"properties": {
+				"translateX": [
+					0,
+					4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-5",
+			"phase": "exit",
+			"at": 225,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-6",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 4620,
+			"properties": {
+				"translateX": [
+					0,
+					-4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-6",
+			"phase": "exit",
+			"at": 270,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-7",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 4690,
+			"properties": {
+				"translateX": [
+					0,
+					4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-7",
+			"phase": "exit",
+			"at": 315,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-8",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 4760,
+			"properties": {
+				"translateX": [
+					0,
+					-4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-8",
+			"phase": "exit",
+			"at": 360,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-9",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 4830,
+			"properties": {
+				"translateX": [
+					0,
+					4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-9",
+			"phase": "exit",
+			"at": 405,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-10",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 4900,
+			"properties": {
+				"translateX": [
+					0,
+					-4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-10",
+			"phase": "exit",
+			"at": 450,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-11",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 4970,
+			"properties": {
+				"translateX": [
+					0,
+					4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-11",
+			"phase": "exit",
+			"at": 495,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-12",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 5040,
+			"properties": {
+				"translateX": [
+					0,
+					-4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-12",
+			"phase": "exit",
+			"at": 540,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-13",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 5110,
+			"properties": {
+				"translateX": [
+					0,
+					4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-13",
+			"phase": "exit",
+			"at": 585,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-14",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 5180,
+			"properties": {
+				"translateX": [
+					0,
+					-4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-14",
+			"phase": "exit",
+			"at": 630,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-15",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 5250,
+			"properties": {
+				"translateX": [
+					0,
+					4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-15",
+			"phase": "exit",
+			"at": 675,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-16",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 5320,
+			"properties": {
+				"translateX": [
+					0,
+					-4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-16",
+			"phase": "exit",
+			"at": 720,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-17",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 5390,
+			"properties": {
+				"translateX": [
+					0,
+					4,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "repere-17",
+			"phase": "exit",
+			"at": 765,
+			"duration": 1000,
+			"properties": {
+				"translateY": [
+					0,
+					"-140%"
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "gravure-0",
+			"phase": "enter",
+			"at": 0,
+			"duration": 1800,
+			"effect": "dibujar",
+			"shapes": [
+				"trait-0",
+				"trait-1",
+				"trait-2",
+				"trait-3",
+				"trait-4",
+				"trait-5",
+				"trait-6",
+				"trait-7",
+				"trait-8",
+				"trait-9",
+				"trait-10",
+				"trait-11",
+				"trait-12",
+				"trait-13",
+				"trait-14",
+				"trait-15",
+				"trait-16",
+				"trait-17",
+				"trait-18",
+				"trait-19",
+				"trait-20",
+				"trait-21",
+				"trait-22",
+				"trait-23",
+				"trait-24",
+				"trait-25",
+				"trait-26",
+				"trait-27",
+				"trait-28",
+				"trait-29",
+				"trait-30",
+				"trait-31"
+			],
+			"options": {
+				"each": 22,
+				"reverse": false
+			}
+		},
+		{
+			"target": "gravure-0",
+			"phase": "enter",
+			"at": {
+				"label": "despliegue",
+				"offset": 0
+			},
+			"duration": 1600,
+			"properties": {
+				"morph": {
+					"to": "destination"
+				}
+			},
+			"ease": "inOutSine",
+			"shapes": [
+				"germe"
+			]
+		},
+		{
+			"target": "gravure-0",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 6500,
+			"properties": {
+				"motionPath": {
+					"shape": "route"
+				}
+			},
+			"ease": "linear",
+			"shapes": [
+				"voyageur"
+			]
+		},
+		{
+			"target": "gravure-0",
+			"phase": "exit",
+			"at": 0,
+			"duration": 1800,
+			"properties": {
+				"scale": [
+					1,
+					0.88
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "gravure-1",
+			"phase": "enter",
+			"at": 0,
+			"duration": 1800,
+			"effect": "dibujar",
+			"shapes": [
+				"trait-0",
+				"trait-1",
+				"trait-2",
+				"trait-3",
+				"trait-4",
+				"trait-5",
+				"trait-6",
+				"trait-7",
+				"trait-8",
+				"trait-9",
+				"trait-10",
+				"trait-11",
+				"trait-12",
+				"trait-13",
+				"trait-14",
+				"trait-15",
+				"trait-16",
+				"trait-17",
+				"trait-18",
+				"trait-19",
+				"trait-20",
+				"trait-21",
+				"trait-22",
+				"trait-23",
+				"trait-24",
+				"trait-25",
+				"trait-26",
+				"trait-27",
+				"trait-28",
+				"trait-29",
+				"trait-30",
+				"trait-31"
+			],
+			"options": {
+				"each": 22,
+				"reverse": true
+			}
+		},
+		{
+			"target": "gravure-1",
+			"phase": "enter",
+			"at": {
+				"label": "despliegue",
+				"offset": 160
+			},
+			"duration": 1600,
+			"properties": {
+				"morph": {
+					"to": "destination"
+				}
+			},
+			"ease": "inOutSine",
+			"shapes": [
+				"germe"
+			]
+		},
+		{
+			"target": "gravure-1",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 6500,
+			"properties": {
+				"motionPath": {
+					"shape": "route"
+				}
+			},
+			"ease": "linear",
+			"shapes": [
+				"voyageur"
+			]
+		},
+		{
+			"target": "gravure-1",
+			"phase": "exit",
+			"at": 120,
+			"duration": 1800,
+			"properties": {
+				"scale": [
+					1,
+					0.88
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "titre",
+			"phase": "enter",
+			"at": 0,
+			"duration": 1300,
+			"effect": "revelar",
+			"segments": "chars",
+			"options": {
+				"direction": "up",
+				"distance": 25,
+				"each": 40
+			}
+		},
+		{
+			"target": "titre",
+			"phase": "exit",
+			"at": 0,
+			"duration": 1500,
+			"properties": {
+				"letterSpacing": [
+					3,
+					12
+				],
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "sous-titre",
+			"phase": "enter",
+			"at": 700,
+			"duration": 1000,
+			"effect": "revelar",
+			"segments": "chars",
+			"options": {
+				"distance": 12,
+				"each": 12
+			}
+		},
+		{
+			"target": "notice-0",
+			"phase": "enter",
+			"at": 900,
+			"duration": 900,
+			"properties": {
+				"opacity": [
+					0,
+					1
+				]
+			},
+			"ease": "inOutSine",
+			"segments": "chars",
+			"stagger": {
+				"each": 4,
+				"from": "first"
+			}
+		},
+		{
+			"target": "notice-0",
+			"phase": "exit",
+			"at": 0,
+			"duration": 1000,
+			"properties": {
+				"opacity": [
+					1,
+					0
+				],
+				"translateY": [
+					0,
+					"12%"
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "notice-1",
+			"phase": "enter",
+			"at": 1100,
+			"duration": 900,
+			"properties": {
+				"opacity": [
+					0,
+					1
+				]
+			},
+			"ease": "inOutSine",
+			"segments": "chars",
+			"stagger": {
+				"each": 4,
+				"from": "first"
+			}
+		},
+		{
+			"target": "notice-1",
+			"phase": "exit",
+			"at": 120,
+			"duration": 1000,
+			"properties": {
+				"opacity": [
+					1,
+					0
+				],
+				"translateY": [
+					0,
+					"12%"
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "notice-2",
+			"phase": "enter",
+			"at": 1300,
+			"duration": 900,
+			"properties": {
+				"opacity": [
+					0,
+					1
+				]
+			},
+			"ease": "inOutSine",
+			"segments": "chars",
+			"stagger": {
+				"each": 4,
+				"from": "first"
+			}
+		},
+		{
+			"target": "notice-2",
+			"phase": "exit",
+			"at": 240,
+			"duration": 1000,
+			"properties": {
+				"opacity": [
+					1,
+					0
+				],
+				"translateY": [
+					0,
+					"12%"
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "etat",
+			"phase": "enter",
+			"at": 300,
+			"duration": 900,
+			"properties": {
+				"opacity": [
+					0,
+					1
+				],
+				"translateY": [
+					"10%",
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "retour",
+			"phase": "enter",
+			"at": 300,
+			"duration": 900,
+			"properties": {
+				"opacity": [
+					0,
+					1
+				],
+				"translateY": [
+					"10%",
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "compte",
+			"phase": "enter",
+			"at": 300,
+			"duration": 900,
+			"properties": {
+				"opacity": [
+					0,
+					1
+				],
+				"translateY": [
+					"10%",
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "indice",
+			"phase": "enter",
+			"at": 300,
+			"duration": 900,
+			"properties": {
+				"opacity": [
+					0,
+					1
+				],
+				"translateY": [
+					"10%",
+					0
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "filet-haut",
+			"phase": "enter",
+			"at": 0,
+			"duration": 1000,
+			"properties": {
+				"scaleX": [
+					0,
+					1
+				]
+			},
+			"ease": "inOutSine",
+			"loop": 2,
+			"alternate": true
+		},
+		{
+			"target": "filet-bas",
+			"phase": "enter",
+			"at": 0,
+			"duration": 1600,
+			"properties": {
+				"scaleX": [
+					0,
+					1
+				]
+			},
+			"ease": "inOutSine"
+		},
+		{
+			"target": "filet-haut",
+			"phase": "exit",
+			"at": 0,
+			"duration": 1200,
+			"properties": {
+				"scaleX": [
+					1,
+					0
+				]
+			},
+			"ease": "inOutSine"
+		}
+	],
+	"css": "[data-element-id=\"fond\"] { background-color: #17223d; } [data-element-id=\"titre\"] { color: #ece1cc; text-shadow: 0 2px 0 #17223d; } [data-element-id=\"retour\"] { border-radius: 6px; } [data-element-id=\"repere-0\"] { perspective: 600px; } [data-element-id=\"filet-haut\"] { transform-origin: center; }"
+}

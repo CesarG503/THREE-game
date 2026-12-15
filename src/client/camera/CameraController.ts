@@ -141,9 +141,32 @@ export class CameraController {
     this.lastCacheTime = 0;
   }
 
+  handleTouchLook(deltaX: number, deltaY: number) {
+    if (this.isPaused || this.isUIOpen || this.uiCheckCallback?.() || (!deltaX && !deltaY)) return;
+    if (this.isFirstPerson) {
+      const oldPitch = this.fpPitch;
+      this.fpYaw -= deltaX * this.rotationSpeed * (this.fpInvertAxisX ? -1 : 1);
+      this.fpPitch -= deltaY * this.rotationSpeed * (this.fpInvertAxisY ? -1 : 1);
+      this.fpPitch = Math.max(-this.maxPitch, Math.min(this.maxPitch, this.fpPitch));
+      this.manualPitchDelta += this.fpPitch - oldPitch;
+    } else {
+      const oldPhi = this.phi;
+      this.theta -= deltaX * this.rotationSpeed * (this.tpInvertAxisX ? -1 : 1);
+      this.phi += deltaY * this.rotationSpeed * (this.tpInvertAxisY ? -1 : 1);
+      const minP = this.mode === "free-fly" ? (-Math.PI / 2 + 0.01) : this.minPhi;
+      const maxP = this.mode === "free-fly" ? (Math.PI / 2 - 0.01) : this.maxPhi;
+      this.phi = Math.max(minP, Math.min(maxP, this.phi));
+      this.manualPitchDelta -= this.phi - oldPhi;
+    }
+    this.enforceYawConstraint();
+  }
+
   setupEventListeners() {
     window.addEventListener("blur", () => {
       this.isRightMouseDown = false;
+      this.isRightNavigating = false;
+      this.rightClickStartX = null;
+      this.rightClickStartY = null;
       this.lastMouseX = null;
       this.lastMouseY = null;
       this.unlock();
@@ -163,22 +186,25 @@ export class CameraController {
     this.domElement.addEventListener("mousedown", (e: MouseEvent) => {
       if (e.button === 2 && !this.isPaused) {
         this.isRightMouseDown = true;
+        this.isRightNavigating = false;
+        this.rightClickStartX = e.clientX;
+        this.rightClickStartY = e.clientY;
         this.lastMouseX = e.clientX;
         this.lastMouseY = e.clientY;
-        const isUIActive = this.isUIOpen || !!this.uiCheckCallback?.();
-        if (!this.alwaysRotateThirdPerson && !isUIActive) {
-          this.safeRequestPointerLock();
-        }
       }
     }, { signal: this.events.signal });
 
     document.addEventListener("mouseup", (e: MouseEvent) => {
       if (e.button === 2) {
+        const wasNavigating = this.isRightNavigating;
         this.isRightMouseDown = false;
+        this.isRightNavigating = false;
+        this.rightClickStartX = null;
+        this.rightClickStartY = null;
         this.lastMouseX = null;
         this.lastMouseY = null;
         const isUIActive = this.isUIOpen || !!this.uiCheckCallback?.();
-        if (!this.isFirstPerson && !this.alwaysRotateThirdPerson && !isUIActive) {
+        if (wasNavigating && !this.isFirstPerson && !this.alwaysRotateThirdPerson && !isUIActive) {
           this.unlock();
         }
       }
@@ -191,8 +217,20 @@ export class CameraController {
       if (isUIActive && !this.isRightMouseDown) return;
       if (isTextInput(document.activeElement)) return;
 
+      if (this.isRightMouseDown && !this.isRightNavigating) {
+        if (this.rightClickStartX !== null && this.rightClickStartY !== null && e.clientX !== undefined && e.clientY !== undefined) {
+          const dist = Math.hypot(e.clientX - this.rightClickStartX, e.clientY - this.rightClickStartY);
+          if (dist > (this.rightDragThreshold ?? 6)) {
+            this.isRightNavigating = true;
+            if (!this.alwaysRotateThirdPerson && !isUIActive) {
+              this.safeRequestPointerLock();
+            }
+          }
+        }
+      }
+
       const isLocked = document.pointerLockElement === this.domElement;
-      const canRotate = this.isRightMouseDown || (!isUIActive && isLocked && (
+      const canRotate = this.isRightNavigating || (!isUIActive && isLocked && (
         this.isFirstPerson ||
         this.alwaysRotateThirdPerson ||
         this.mode === 'free-fly'
@@ -760,7 +798,11 @@ export class CameraController {
     const farLookAtHeight = 1.2;
 
     const currentHeight = closeHeight + (farHeight - closeHeight) * zoomFactor;
-    const currentOffset = closeOffset + (farOffset - closeOffset) * zoomFactor + this.dynamicOffset * (1 - zoomFactor);
+    // Third-person shoulder framing can push the character out of a narrow
+    // portrait view. Fade the lateral offset by aspect ratio while preserving
+    // the configured desktop framing on landscape screens.
+    const lateralFraming = THREE.MathUtils.smoothstep(this.camera.aspect || 1, 0.55, 0.9);
+    const currentOffset = (closeOffset + (farOffset - closeOffset) * zoomFactor + this.dynamicOffset * (1 - zoomFactor)) * lateralFraming;
     const currentLookAtY = closeLookAtHeight + (farLookAtHeight - closeLookAtHeight) * zoomFactor;
 
     const horizontalDist = this.thirdPersonDistance * Math.cos(this.phi);

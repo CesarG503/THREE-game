@@ -823,6 +823,8 @@ export class VehicleSystem {
       if (model) model.rotateZ(character.currentType === 'glb' && model === character.glbModel?.model ? effectiveLean : -effectiveLean);
     }
     const isAttacking = Boolean(this.isPassenger && !this.paused && this.game.inputManager?.keys?.attack);
+    // Riding owns the whole body pose; drop any dance at once.
+    character.polygonModelSkin?.emotePlayer?.cancel();
     this.pose.apply(character, dt, this.speed, this.steering, props.riderLean, this.isPassenger, bikeHeading, aimDiff, isAttacking);
     if (animate) {
       character.particleSystem?.update?.(dt);
@@ -1098,9 +1100,13 @@ Durabilidad ${Math.ceil(props.durability)} / ${props.maxDurability}${isMotorbike
     if (this.mounted === bike) {
       this.dismount(true);
       if (!this.game.character.isDead) {
-        this.game.character.currentHealth = 0;
-        this.game.character.emit("healthChanged", { current: 0, max: this.game.character.maxHealth });
-        this.game.character.respawn();
+        if (this.game.deathManager) {
+          this.game.deathManager.handleDeath({ cause: "fall", details: "Caída de vehículo" });
+        } else {
+          this.game.character.currentHealth = 0;
+          this.game.character.emit("healthChanged", { current: 0, max: this.game.character.maxHealth });
+          this.game.character.respawn();
+        }
       }
     }
 

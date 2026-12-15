@@ -1,0 +1,380 @@
+{
+  "schemaVersion": 1,
+  "name": "Última luz",
+  "compatibleTypes": [
+    "death"
+  ],
+  "durationMs": 3200,
+  "backgroundPreset": "bg_3d_vignette",
+  "layers": [
+    {
+      "id": "eclipse-arc",
+      "type": "panel",
+      "content": "",
+      "x": 50,
+      "y": 44,
+      "width": 66,
+      "height": 90,
+      "style": {
+        "backgroundColor": "transparent",
+        "borderRadius": 500,
+        "borderColor": "#d9ad7666",
+        "borderWidth": 1
+      }
+    },
+    {
+      "id": "eclipse-inner",
+      "type": "panel",
+      "content": "",
+      "x": 50,
+      "y": 44,
+      "width": 56,
+      "height": 76,
+      "style": {
+        "backgroundColor": "transparent",
+        "borderRadius": 500,
+        "borderColor": "#d9ad7666",
+        "borderWidth": 1
+      }
+    },
+    {
+      "id": "eclipse-tick",
+      "type": "panel",
+      "content": "",
+      "x": 55,
+      "y": 18,
+      "width": 5,
+      "height": 1,
+      "style": {
+        "backgroundColor": "#d9ad76"
+      }
+    },
+    {
+      "id": "eclipse-brand",
+      "type": "text",
+      "content": "VIPER.IO  /  ESTADO DEL OPERADOR",
+      "x": 50,
+      "y": 13,
+      "width": 44,
+      "height": 5,
+      "style": {
+        "fontSize": 16,
+        "fontWeight": "700",
+        "color": "#d9ad76",
+        "textAlign": "center",
+        "fontFamily": "Georgia, serif"
+      }
+    },
+    {
+      "id": "eclipse-kicker",
+      "type": "text",
+      "content": "EL SOL SE APAGA",
+      "x": 50,
+      "y": 27,
+      "width": 44,
+      "height": 5,
+      "style": {
+        "fontSize": 19,
+        "fontWeight": "700",
+        "color": "#d9ad76",
+        "textAlign": "center",
+        "fontFamily": "Georgia, serif"
+      }
+    },
+    {
+      "id": "eclipse-title",
+      "type": "title",
+      "content": "ÚLTIMA LUZ",
+      "x": 50,
+      "y": 40,
+      "width": 74,
+      "height": 17,
+      "style": {
+        "fontSize": 88,
+        "fontWeight": "400",
+        "color": "#fff1dc",
+        "textAlign": "center",
+        "fontFamily": "Georgia, serif",
+        "letterSpacing": 3
+      }
+    },
+    {
+      "id": "eclipse-rule",
+      "type": "panel",
+      "content": "",
+      "x": 50,
+      "y": 57,
+      "width": 36,
+      "height": 0.5,
+      "style": {
+        "backgroundColor": "#d9ad76",
+        "textAlign": "center"
+      }
+    },
+    {
+      "id": "eclipse-cause",
+      "type": "text",
+      "content": "CAUSA  /  {cause}",
+      "x": 50,
+      "y": 65,
+      "width": 44,
+      "height": 6,
+      "style": {
+        "fontSize": 23,
+        "color": "#f6f0e5",
+        "textAlign": "center",
+        "fontFamily": "Georgia, serif"
+      }
+    },
+    {
+      "id": "eclipse-killer",
+      "type": "text",
+      "content": "ORIGEN  /  {killer_name}",
+      "x": 50,
+      "y": 71,
+      "width": 44,
+      "height": 6,
+      "style": {
+        "fontSize": 19,
+        "color": "#c7c1b8",
+        "textAlign": "center",
+        "fontFamily": "Georgia, serif"
+      }
+    },
+    {
+      "id": "eclipse-count",
+      "type": "respawn_countdown",
+      "content": "REACTIVACIÓN EN {countdown}s",
+      "x": 50,
+      "y": 78,
+      "width": 44,
+      "height": 6,
+      "style": {
+        "fontSize": 18,
+        "color": "#d9ad76",
+        "textAlign": "center",
+        "fontFamily": "Georgia, serif"
+      }
+    },
+    {
+      "id": "eclipse-action",
+      "type": "action_button",
+      "content": "VOLVER A LA LUZ",
+      "x": 50,
+      "y": 87,
+      "width": 24,
+      "height": 7,
+      "style": {
+        "fontSize": 18,
+        "fontWeight": "700",
+        "color": "#201711",
+        "backgroundColor": "#d9ad76",
+        "borderRadius": 0,
+        "fontFamily": "Georgia, serif"
+      },
+      "action": "respawn"
+    },
+    {
+      "id": "eclipse-footer",
+      "type": "text",
+      "content": "VIPER.IO  /  ÚLTIMA LUZ",
+      "x": 50,
+      "y": 94,
+      "width": 40,
+      "height": 5,
+      "style": {
+        "fontSize": 12,
+        "color": "#c7c1b8",
+        "textAlign": "center",
+        "fontFamily": "Georgia, serif"
+      }
+    }
+  ],
+  "timeline": [
+    {
+      "target": "eclipse-arc",
+      "at": 0,
+      "duration": 2030,
+      "properties": {
+        "opacity": [
+          0,
+          0.8
+        ],
+        "scale": [
+          1.4,
+          1
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "eclipse-inner",
+      "at": 140,
+      "duration": 1813,
+      "properties": {
+        "opacity": [
+          0,
+          0.75
+        ],
+        "scale": [
+          0.7,
+          1
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "eclipse-tick",
+      "at": 560,
+      "duration": 798,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          30,
+          0
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "eclipse-brand",
+      "at": 112,
+      "duration": 653,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          -7,
+          0
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "eclipse-kicker",
+      "at": 280,
+      "duration": 754,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          -18,
+          0
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "eclipse-title",
+      "at": 448,
+      "duration": 1233,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          27,
+          0
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "eclipse-rule",
+      "at": 602,
+      "duration": 1160,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "scale": [
+          0,
+          1
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "eclipse-cause",
+      "at": 1120,
+      "duration": 696,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          7,
+          0
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "eclipse-killer",
+      "at": 1372,
+      "duration": 696,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          7,
+          0
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "eclipse-count",
+      "at": 1540,
+      "duration": 653,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "eclipse-action",
+      "at": 1680,
+      "duration": 798,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          11,
+          0
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "eclipse-footer",
+      "at": 1330,
+      "duration": 798,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outCubic"
+    }
+  ],
+  "css": "[data-element-id=\"eclipse-title\"] { text-shadow: 0 2px 38px rgba(255, 185, 100, .38); }\n[data-element-id=\"eclipse-action\"] { box-shadow: 0 0 32px rgba(217, 173, 118, .3); letter-spacing: .12em; }\n[data-element-id=\"eclipse-rule\"] { box-shadow: 0 0 18px rgba(217, 173, 118, .45); }\n[data-element-id=\"eclipse-arc\"], [data-element-id=\"eclipse-inner\"] { opacity: .25; }"
+}

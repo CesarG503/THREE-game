@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "name": "Tactical Override",
+  "compatibleTypes": ["death"],
+  "durationMs": 2200,
+  "backgroundPreset": "bg_3d_vignette",
+  "layers": [
+    { "id": "tactical-title", "type": "title", "content": "OPERADOR ELIMINADO", "x": 26, "y": 31, "width": 44, "height": 12, "style": { "fontSize": 48, "fontWeight": "800", "color": "#f9fafb", "textAlign": "left" } },
+    { "id": "tactical-killer", "type": "killer_info", "content": "ELIMINADO POR / {killer_name}", "x": 26, "y": 49, "width": 44, "height": 8, "style": { "fontSize": 18, "color": "#f87171", "textAlign": "left" } },
+    { "id": "tactical-weapon", "type": "stats", "content": "ARMA / {killer_weapon}", "x": 26, "y": 58, "width": 44, "height": 7, "style": { "fontSize": 15, "color": "#b9c4d5", "textAlign": "left" } },
+    { "id": "tactical-respawn", "type": "action_button", "action": "respawn", "content": "REAPARECER", "x": 17, "y": 82, "width": 26, "height": 8, "style": { "fontSize": 17, "fontWeight": "800", "color": "#090b12", "backgroundColor": "#f43f5e" } }
+  ],
+  "timeline": [
+    { "target": "tactical-title", "at": 0, "duration": 650, "properties": { "opacity": [0, 1], "translateY": [28, 0] }, "ease": "outExpo" },
+    { "target": "tactical-killer", "at": 300, "duration": 550, "properties": { "opacity": [0, 1], "translateX": [-20, 0] }, "ease": "outCubic" },
+    { "target": "tactical-weapon", "at": 470, "duration": 550, "properties": { "opacity": [0, 1] }, "ease": "outCubic" },
+    { "target": "tactical-respawn", "at": 750, "duration": 450, "properties": { "opacity": [0, 1], "scale": [0.9, 1] }, "ease": "outBack" }
+  ],
+  "css": "[data-element-id=\"tactical-title\"] { letter-spacing: .12em !important; text-shadow: 0 4px 24px #000 !important; } [data-element-id=\"tactical-killer\"] { border-left: 3px solid #f43f5e !important; background: linear-gradient(90deg, #4c1528, transparent) !important; } [data-element-id=\"tactical-respawn\"] { box-shadow: 0 0 30px #f43f5e66 !important; }"
+}

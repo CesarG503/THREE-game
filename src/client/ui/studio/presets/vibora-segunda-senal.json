@@ -1,0 +1,2721 @@
+{
+	"schemaVersion": 2,
+	"name": "Señal víbora · segunda señal",
+	"compatibleTypes": [
+		"death"
+	],
+	"durationMs": 14000,
+	"speed": 1,
+	"intensity": 1,
+	"params": {
+		"accent": {
+			"type": "color",
+			"label": "Señal lima",
+			"value": "#c5ff48"
+		}
+	},
+	"labels": {
+		"impacto": 360
+	},
+	"layers": [
+		{
+			"id": "fondo",
+			"type": "vector",
+			"x": 50,
+			"y": 50,
+			"width": 100,
+			"height": 100,
+			"viewBox": [
+				0,
+				0,
+				1600,
+				900
+			],
+			"shapes": [
+				{
+					"id": "negro",
+					"kind": "rect",
+					"x": 0,
+					"y": 0,
+					"width": 1600,
+					"height": 900,
+					"fill": "#080b0a"
+				}
+			]
+		},
+		{
+			"id": "modulo-01",
+			"type": "vector",
+			"x": 62,
+			"y": 23,
+			"width": 6,
+			"height": 10.6667,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "p-0",
+					"kind": "path",
+					"d": "M 17 15 L 29 15 L 29 31",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-1",
+					"kind": "path",
+					"d": "M 71 15 L 83 15 L 83 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-2",
+					"kind": "path",
+					"d": "M 17 69 L 29 69 L 29 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-3",
+					"kind": "path",
+					"d": "M 71 69 L 83 69 L 83 85",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				}
+			],
+			"group": "matriz"
+		},
+		{
+			"id": "modulo-02",
+			"type": "vector",
+			"x": 70.1,
+			"y": 23,
+			"width": 6,
+			"height": 10.6667,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "p-0",
+					"kind": "path",
+					"d": "M 17 15 L 29 15 L 29 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-1",
+					"kind": "path",
+					"d": "M 71 15 L 83 15 L 83 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-2",
+					"kind": "path",
+					"d": "M 17 69 L 29 69 L 29 85",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-3",
+					"kind": "path",
+					"d": "M 71 69 L 83 69 L 83 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				}
+			],
+			"group": "matriz"
+		},
+		{
+			"id": "modulo-03",
+			"type": "vector",
+			"x": 78.2,
+			"y": 23,
+			"width": 6,
+			"height": 10.6667,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "p-0",
+					"kind": "path",
+					"d": "M 17 15 L 29 15 L 29 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-1",
+					"kind": "path",
+					"d": "M 71 15 L 83 15 L 83 31",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-2",
+					"kind": "path",
+					"d": "M 17 69 L 29 69 L 29 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-3",
+					"kind": "path",
+					"d": "M 71 69 L 83 69 L 83 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				}
+			],
+			"group": "matriz"
+		},
+		{
+			"id": "modulo-04",
+			"type": "vector",
+			"x": 86.3,
+			"y": 23,
+			"width": 6,
+			"height": 10.6667,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "p-0",
+					"kind": "path",
+					"d": "M 17 15 L 29 15 L 29 31",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-1",
+					"kind": "path",
+					"d": "M 71 15 L 83 15 L 83 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-2",
+					"kind": "path",
+					"d": "M 17 69 L 29 69 L 29 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-3",
+					"kind": "path",
+					"d": "M 71 69 L 83 69 L 83 85",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				}
+			],
+			"group": "matriz"
+		},
+		{
+			"id": "modulo-05",
+			"type": "vector",
+			"x": 62,
+			"y": 34,
+			"width": 6,
+			"height": 10.6667,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "p-0",
+					"kind": "path",
+					"d": "M 17 15 L 29 15 L 29 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-1",
+					"kind": "path",
+					"d": "M 71 15 L 83 15 L 83 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-2",
+					"kind": "path",
+					"d": "M 17 69 L 29 69 L 29 85",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-3",
+					"kind": "path",
+					"d": "M 71 69 L 83 69 L 83 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				}
+			],
+			"group": "matriz"
+		},
+		{
+			"id": "modulo-06",
+			"type": "vector",
+			"x": 70.1,
+			"y": 34,
+			"width": 6,
+			"height": 10.6667,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "p-0",
+					"kind": "path",
+					"d": "M 17 15 L 29 15 L 29 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-1",
+					"kind": "path",
+					"d": "M 71 15 L 83 15 L 83 31",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-2",
+					"kind": "path",
+					"d": "M 17 69 L 29 69 L 29 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-3",
+					"kind": "path",
+					"d": "M 71 69 L 83 69 L 83 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				}
+			],
+			"group": "matriz"
+		},
+		{
+			"id": "modulo-07",
+			"type": "vector",
+			"x": 78.2,
+			"y": 34,
+			"width": 6,
+			"height": 10.6667,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "p-0",
+					"kind": "path",
+					"d": "M 17 15 L 29 15 L 29 31",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-1",
+					"kind": "path",
+					"d": "M 71 15 L 83 15 L 83 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-2",
+					"kind": "path",
+					"d": "M 17 69 L 29 69 L 29 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-3",
+					"kind": "path",
+					"d": "M 71 69 L 83 69 L 83 85",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				}
+			],
+			"group": "matriz"
+		},
+		{
+			"id": "modulo-08",
+			"type": "vector",
+			"x": 86.3,
+			"y": 34,
+			"width": 6,
+			"height": 10.6667,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "p-0",
+					"kind": "path",
+					"d": "M 17 15 L 29 15 L 29 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-1",
+					"kind": "path",
+					"d": "M 71 15 L 83 15 L 83 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-2",
+					"kind": "path",
+					"d": "M 17 69 L 29 69 L 29 85",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-3",
+					"kind": "path",
+					"d": "M 71 69 L 83 69 L 83 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				}
+			],
+			"group": "matriz"
+		},
+		{
+			"id": "modulo-09",
+			"type": "vector",
+			"x": 62,
+			"y": 45,
+			"width": 6,
+			"height": 10.6667,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "p-0",
+					"kind": "path",
+					"d": "M 17 15 L 29 15 L 29 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-1",
+					"kind": "path",
+					"d": "M 71 15 L 83 15 L 83 31",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-2",
+					"kind": "path",
+					"d": "M 17 69 L 29 69 L 29 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-3",
+					"kind": "path",
+					"d": "M 71 69 L 83 69 L 83 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				}
+			],
+			"group": "matriz"
+		},
+		{
+			"id": "modulo-10",
+			"type": "vector",
+			"x": 70.1,
+			"y": 45,
+			"width": 6,
+			"height": 10.6667,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "p-0",
+					"kind": "path",
+					"d": "M 17 15 L 29 15 L 29 31",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-1",
+					"kind": "path",
+					"d": "M 71 15 L 83 15 L 83 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-2",
+					"kind": "path",
+					"d": "M 17 69 L 29 69 L 29 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-3",
+					"kind": "path",
+					"d": "M 71 69 L 83 69 L 83 85",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				}
+			],
+			"group": "matriz"
+		},
+		{
+			"id": "modulo-11",
+			"type": "vector",
+			"x": 78.2,
+			"y": 45,
+			"width": 6,
+			"height": 10.6667,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "p-0",
+					"kind": "path",
+					"d": "M 17 15 L 29 15 L 29 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-1",
+					"kind": "path",
+					"d": "M 71 15 L 83 15 L 83 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-2",
+					"kind": "path",
+					"d": "M 17 69 L 29 69 L 29 85",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-3",
+					"kind": "path",
+					"d": "M 71 69 L 83 69 L 83 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				}
+			],
+			"group": "matriz"
+		},
+		{
+			"id": "modulo-12",
+			"type": "vector",
+			"x": 86.3,
+			"y": 45,
+			"width": 6,
+			"height": 10.6667,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "p-0",
+					"kind": "path",
+					"d": "M 17 15 L 29 15 L 29 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-1",
+					"kind": "path",
+					"d": "M 71 15 L 83 15 L 83 31",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-2",
+					"kind": "path",
+					"d": "M 17 69 L 29 69 L 29 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-3",
+					"kind": "path",
+					"d": "M 71 69 L 83 69 L 83 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				}
+			],
+			"group": "matriz"
+		},
+		{
+			"id": "modulo-13",
+			"type": "vector",
+			"x": 62,
+			"y": 56,
+			"width": 6,
+			"height": 10.6667,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "p-0",
+					"kind": "path",
+					"d": "M 17 15 L 29 15 L 29 31",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-1",
+					"kind": "path",
+					"d": "M 71 15 L 83 15 L 83 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-2",
+					"kind": "path",
+					"d": "M 17 69 L 29 69 L 29 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-3",
+					"kind": "path",
+					"d": "M 71 69 L 83 69 L 83 85",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				}
+			],
+			"group": "matriz"
+		},
+		{
+			"id": "modulo-14",
+			"type": "vector",
+			"x": 70.1,
+			"y": 56,
+			"width": 6,
+			"height": 10.6667,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "p-0",
+					"kind": "path",
+					"d": "M 17 15 L 29 15 L 29 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-1",
+					"kind": "path",
+					"d": "M 71 15 L 83 15 L 83 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-2",
+					"kind": "path",
+					"d": "M 17 69 L 29 69 L 29 85",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-3",
+					"kind": "path",
+					"d": "M 71 69 L 83 69 L 83 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				}
+			],
+			"group": "matriz"
+		},
+		{
+			"id": "modulo-15",
+			"type": "vector",
+			"x": 78.2,
+			"y": 56,
+			"width": 6,
+			"height": 10.6667,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "p-0",
+					"kind": "path",
+					"d": "M 17 15 L 29 15 L 29 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-1",
+					"kind": "path",
+					"d": "M 71 15 L 83 15 L 83 31",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-2",
+					"kind": "path",
+					"d": "M 17 69 L 29 69 L 29 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-3",
+					"kind": "path",
+					"d": "M 71 69 L 83 69 L 83 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				}
+			],
+			"group": "matriz"
+		},
+		{
+			"id": "modulo-16",
+			"type": "vector",
+			"x": 86.3,
+			"y": 56,
+			"width": 6,
+			"height": 10.6667,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "p-0",
+					"kind": "path",
+					"d": "M 17 15 L 29 15 L 29 31",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-1",
+					"kind": "path",
+					"d": "M 71 15 L 83 15 L 83 31",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-2",
+					"kind": "path",
+					"d": "M 17 69 L 29 69 L 29 85",
+					"fill": "none",
+					"stroke": "#496044",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "p-3",
+					"kind": "path",
+					"d": "M 71 69 L 83 69 L 83 85",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				}
+			],
+			"group": "matriz"
+		},
+		{
+			"id": "dial",
+			"type": "vector",
+			"x": 75,
+			"y": 40,
+			"width": 28,
+			"height": 49.7778,
+			"viewBox": [
+				0,
+				0,
+				200,
+				200
+			],
+			"shapes": [
+				{
+					"id": "aro",
+					"kind": "circle",
+					"cx": 100,
+					"cy": 100,
+					"r": 94,
+					"fill": "none",
+					"stroke": "#394536",
+					"strokeWidth": 0.7,
+					"dash": [
+						58,
+						10
+					]
+				},
+				{
+					"id": "marca-00",
+					"kind": "line",
+					"x1": 40.249,
+					"y1": 49.863,
+					"x2": 30.29,
+					"y2": 41.506,
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 1.5
+				},
+				{
+					"id": "marca-01",
+					"kind": "line",
+					"x1": 69.282,
+					"y1": 23.971,
+					"x2": 65.911,
+					"y2": 15.626,
+					"stroke": "#66705f",
+					"strokeWidth": 1.5
+				},
+				{
+					"id": "marca-02",
+					"kind": "line",
+					"x1": 108.153,
+					"y1": 22.427,
+					"x2": 109.512,
+					"y2": 9.499,
+					"stroke": "#66705f",
+					"strokeWidth": 1.5
+				},
+				{
+					"id": "marca-03",
+					"kind": "line",
+					"x1": 145.854,
+					"y1": 32.019,
+					"x2": 150.887,
+					"y2": 24.558,
+					"stroke": "#66705f",
+					"strokeWidth": 1.5
+				},
+				{
+					"id": "marca-04",
+					"kind": "line",
+					"x1": 168.87,
+					"y1": 63.381,
+					"x2": 180.348,
+					"y2": 57.278,
+					"stroke": "#66705f",
+					"strokeWidth": 1.5
+				},
+				{
+					"id": "marca-05",
+					"kind": "line",
+					"x1": 182,
+					"y1": 100,
+					"x2": 191,
+					"y2": 100,
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 1.5
+				},
+				{
+					"id": "marca-06",
+					"kind": "line",
+					"x1": 168.87,
+					"y1": 136.619,
+					"x2": 180.348,
+					"y2": 142.722,
+					"stroke": "#66705f",
+					"strokeWidth": 1.5
+				},
+				{
+					"id": "marca-07",
+					"kind": "line",
+					"x1": 145.854,
+					"y1": 167.981,
+					"x2": 150.887,
+					"y2": 175.442,
+					"stroke": "#66705f",
+					"strokeWidth": 1.5
+				},
+				{
+					"id": "marca-08",
+					"kind": "line",
+					"x1": 108.153,
+					"y1": 177.573,
+					"x2": 109.512,
+					"y2": 190.501,
+					"stroke": "#66705f",
+					"strokeWidth": 1.5
+				},
+				{
+					"id": "marca-09",
+					"kind": "line",
+					"x1": 69.282,
+					"y1": 176.029,
+					"x2": 65.911,
+					"y2": 184.374,
+					"stroke": "#66705f",
+					"strokeWidth": 1.5
+				},
+				{
+					"id": "marca-10",
+					"kind": "line",
+					"x1": 40.249,
+					"y1": 150.137,
+					"x2": 30.29,
+					"y2": 158.494,
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 1.5
+				}
+			]
+		},
+		{
+			"id": "trayectoria",
+			"type": "vector",
+			"x": 76,
+			"y": 39,
+			"width": 37,
+			"height": 54.8148,
+			"viewBox": [
+				0,
+				0,
+				600,
+				500
+			],
+			"shapes": [
+				{
+					"id": "ruta",
+					"kind": "path",
+					"d": "M 42 90 C 120 100 94 300 204 330 S 300 100 390 170 S 480 375 558 250",
+					"fill": "none",
+					"stroke": "#5e7746",
+					"strokeWidth": 1.8,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "sonda",
+					"kind": "circle",
+					"cx": 0,
+					"cy": 0,
+					"r": 6,
+					"fill": "var(--vm-accent)"
+				},
+				{
+					"id": "eco",
+					"kind": "circle",
+					"cx": 0,
+					"cy": 0,
+					"r": 12,
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 1,
+					"opacity": 0.4
+				}
+			]
+		},
+		{
+			"id": "emblema",
+			"type": "vector",
+			"x": 75,
+			"y": 40,
+			"width": 12,
+			"height": 21.3333,
+			"viewBox": [
+				0,
+				0,
+				100,
+				100
+			],
+			"shapes": [
+				{
+					"id": "senal",
+					"kind": "path",
+					"d": "M 15 15 L 50 37 L 85 15 L 70 80 L 30 80 Z",
+					"fill": "#080b0a",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 1.6,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "senal-destino",
+					"kind": "path",
+					"d": "M 15 70 L 50 18 L 85 70 L 60 58 L 40 58 Z",
+					"fill": "#080b0a",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 1.6,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round",
+					"opacity": 0
+				}
+			]
+		},
+		{
+			"id": "marco",
+			"type": "vector",
+			"x": 50,
+			"y": 50,
+			"width": 100,
+			"height": 100,
+			"viewBox": [
+				0,
+				0,
+				1600,
+				900
+			],
+			"shapes": [
+				{
+					"id": "superior",
+					"kind": "line",
+					"x1": 96,
+					"y1": 130,
+					"x2": 1504,
+					"y2": 130,
+					"stroke": "#29312b",
+					"strokeWidth": 1
+				},
+				{
+					"id": "inferior",
+					"kind": "line",
+					"x1": 96,
+					"y1": 790,
+					"x2": 1504,
+					"y2": 790,
+					"stroke": "#29312b",
+					"strokeWidth": 1
+				},
+				{
+					"id": "esquina-a",
+					"kind": "line",
+					"x1": 96,
+					"y1": 161,
+					"x2": 96,
+					"y2": 185,
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2
+				},
+				{
+					"id": "esquina-b",
+					"kind": "line",
+					"x1": 96,
+					"y1": 161,
+					"x2": 120,
+					"y2": 161,
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2
+				},
+				{
+					"id": "esquina-c",
+					"kind": "line",
+					"x1": 1504,
+					"y1": 161,
+					"x2": 1480,
+					"y2": 161,
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2
+				},
+				{
+					"id": "esquina-d",
+					"kind": "line",
+					"x1": 1504,
+					"y1": 161,
+					"x2": 1504,
+					"y2": 185,
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2
+				},
+				{
+					"id": "pie-a",
+					"kind": "line",
+					"x1": 96,
+					"y1": 760,
+					"x2": 120,
+					"y2": 760,
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2
+				},
+				{
+					"id": "pie-b",
+					"kind": "line",
+					"x1": 1480,
+					"y1": 760,
+					"x2": 1504,
+					"y2": 760,
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 2
+				}
+			]
+		},
+		{
+			"id": "plataformas",
+			"type": "vector",
+			"x": 76,
+			"y": 63,
+			"width": 30,
+			"height": 10,
+			"viewBox": [
+				0,
+				0,
+				600,
+				112.5
+			],
+			"shapes": [
+				{
+					"id": "peldano-a",
+					"kind": "path",
+					"d": "M 15 90 H 165 V 68 H 230",
+					"fill": "none",
+					"stroke": "#47553e",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "peldano-b",
+					"kind": "path",
+					"d": "M 275 68 H 390 V 38 H 455",
+					"fill": "none",
+					"stroke": "#47553e",
+					"strokeWidth": 2,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "peldano-c",
+					"kind": "path",
+					"d": "M 480 38 H 585",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 3,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				}
+			]
+		},
+		{
+			"id": "marca",
+			"type": "text",
+			"content": "viper io",
+			"x": 17,
+			"y": 8.5,
+			"width": 22,
+			"height": 5,
+			"style": {
+				"fontSize": 22,
+				"fontWeight": 800,
+				"fontFamily": "inter",
+				"color": "#f2f1e9",
+				"textAlign": "left",
+				"letterSpacing": 0
+			}
+		},
+		{
+			"id": "capitulo",
+			"type": "text",
+			"content": "03 / retorno",
+			"x": 82,
+			"y": 8.5,
+			"width": 24,
+			"height": 5,
+			"style": {
+				"fontSize": 16,
+				"fontWeight": 500,
+				"fontFamily": "inter",
+				"color": "#a3aaa4",
+				"textAlign": "right",
+				"letterSpacing": 0
+			}
+		},
+		{
+			"id": "titular",
+			"type": "title",
+			"content": "has caído.",
+			"x": 32,
+			"y": 35,
+			"width": 52,
+			"height": 22,
+			"style": {
+				"fontSize": 88,
+				"fontWeight": 800,
+				"fontFamily": "inter",
+				"color": "#f2f1e9",
+				"textAlign": "left",
+				"letterSpacing": -1
+			},
+			"split": {
+				"by": "chars"
+			}
+		},
+		{
+			"id": "subtitulo",
+			"type": "subtitle",
+			"content": "todavía queda partida",
+			"x": 31,
+			"y": 51,
+			"width": 50,
+			"height": 7,
+			"style": {
+				"fontSize": 27,
+				"fontWeight": 500,
+				"fontFamily": "inter",
+				"color": "#a3aaa4",
+				"textAlign": "left",
+				"letterSpacing": 0
+			},
+			"split": {
+				"by": "words"
+			}
+		},
+		{
+			"id": "contexto-a",
+			"type": "text",
+			"content": "te eliminó / {killer_name}",
+			"x": 31,
+			"y": 62,
+			"width": 50,
+			"height": 7,
+			"style": {
+				"fontSize": 25,
+				"fontWeight": 500,
+				"fontFamily": "inter",
+				"color": "#f2f1e9",
+				"textAlign": "left",
+				"letterSpacing": 0
+			}
+		},
+		{
+			"id": "contexto-b",
+			"type": "text",
+			"content": "vuelve a intentarlo",
+			"x": 31,
+			"y": 69,
+			"width": 50,
+			"height": 5,
+			"style": {
+				"fontSize": 17,
+				"fontWeight": 500,
+				"fontFamily": "inter",
+				"color": "#a3aaa4",
+				"textAlign": "left",
+				"letterSpacing": 0
+			}
+		},
+		{
+			"id": "metrica",
+			"type": "text",
+			"content": "{countdown}",
+			"x": 76,
+			"y": 76,
+			"width": 34,
+			"height": 14,
+			"style": {
+				"fontSize": 80,
+				"fontWeight": 800,
+				"fontFamily": "mono",
+				"color": "var(--vm-accent)",
+				"textAlign": "center",
+				"letterSpacing": -1
+			}
+		},
+		{
+			"id": "etiqueta",
+			"type": "text",
+			"content": "cuenta atrás",
+			"x": 76,
+			"y": 84,
+			"width": 36,
+			"height": 5,
+			"style": {
+				"fontSize": 17,
+				"fontWeight": 500,
+				"fontFamily": "inter",
+				"color": "#a3aaa4",
+				"textAlign": "center",
+				"letterSpacing": 0
+			}
+		},
+		{
+			"id": "pie",
+			"type": "text",
+			"content": "un tropiezo no es el final.",
+			"x": 31,
+			"y": 94,
+			"width": 50,
+			"height": 5,
+			"style": {
+				"fontSize": 15,
+				"fontWeight": 500,
+				"fontFamily": "inter",
+				"color": "#a3aaa4",
+				"textAlign": "left",
+				"letterSpacing": 0
+			}
+		},
+		{
+			"id": "reaparecer",
+			"type": "action_button",
+			"content": "reaparecer",
+			"x": 21,
+			"y": 80,
+			"width": 30,
+			"height": 9,
+			"style": {
+				"fontSize": 25,
+				"fontWeight": 800,
+				"fontFamily": "inter",
+				"color": "#080b0a",
+				"textAlign": "center",
+				"letterSpacing": 0
+			},
+			"action": "respawn"
+		}
+	],
+	"timeline": [
+		{
+			"name": "La oscuridad abre la escena",
+			"phase": "enter",
+			"at": 0,
+			"duration": 420,
+			"ease": "inOutQuart",
+			"target": "fondo",
+			"properties": {
+				"opacity": [
+					0,
+					1
+				]
+			}
+		},
+		{
+			"name": "Ola central de módulos",
+			"phase": "enter",
+			"at": 0,
+			"duration": 820,
+			"ease": "outCubic",
+			"properties": {
+				"scale": [
+					0.08,
+					1.12,
+					1
+				],
+				"opacity": [
+					0,
+					1,
+					1
+				]
+			},
+			"group": "matriz",
+			"stagger": {
+				"each": 32,
+				"from": "center",
+				"pattern": "wave",
+				"grid": "auto"
+			}
+		},
+		{
+			"name": "Se inscribe el marco",
+			"phase": "enter",
+			"at": 80,
+			"duration": 900,
+			"ease": "outCubic",
+			"target": "marco",
+			"properties": {
+				"draw": [
+					"0 0",
+					"0 1"
+				]
+			},
+			"shapes": "*",
+			"stagger": {
+				"each": 35,
+				"from": "center"
+			}
+		},
+		{
+			"name": "El instrumento se despliega",
+			"phase": "enter",
+			"at": 120,
+			"duration": 1060,
+			"ease": "outQuart",
+			"target": "dial",
+			"properties": {
+				"opacity": [
+					0,
+					1
+				],
+				"scale": [
+					0.65,
+					1
+				],
+				"rotate": [
+					-42,
+					0
+				]
+			}
+		},
+		{
+			"name": "Se traza el perímetro",
+			"phase": "enter",
+			"at": 180,
+			"duration": 1040,
+			"ease": "inOutSine",
+			"target": "dial",
+			"properties": {
+				"draw": [
+					"0 0",
+					"0 1"
+				]
+			},
+			"shapes": [
+				"aro"
+			]
+		},
+		{
+			"name": "Marcas en cadena",
+			"phase": "enter",
+			"at": 240,
+			"duration": 650,
+			"ease": "outCubic",
+			"target": "dial",
+			"properties": {
+				"translateY": [
+					"16%",
+					"0%"
+				],
+				"opacity": [
+					0,
+					1
+				]
+			},
+			"shapes": [
+				"marca-00",
+				"marca-01",
+				"marca-02",
+				"marca-03",
+				"marca-04",
+				"marca-05",
+				"marca-06",
+				"marca-07",
+				"marca-08",
+				"marca-09",
+				"marca-10"
+			],
+			"stagger": {
+				"each": 36,
+				"from": "center"
+			}
+		},
+		{
+			"name": "Ruta de plataformas",
+			"phase": "enter",
+			"at": 220,
+			"duration": 1380,
+			"ease": "inOutSine",
+			"target": "trayectoria",
+			"properties": {
+				"draw": [
+					"0 0",
+					"0 1"
+				]
+			},
+			"shapes": [
+				"ruta"
+			]
+		},
+		{
+			"name": "Primera sonda",
+			"phase": "enter",
+			"at": 340,
+			"duration": 1560,
+			"ease": "inOutSine",
+			"target": "trayectoria",
+			"properties": {
+				"motionPath": {
+					"shape": "ruta"
+				}
+			},
+			"shapes": [
+				"sonda"
+			]
+		},
+		{
+			"name": "Estela de la sonda",
+			"phase": "enter",
+			"at": 450,
+			"duration": 1560,
+			"ease": "inOutSine",
+			"target": "trayectoria",
+			"properties": {
+				"motionPath": {
+					"shape": "ruta"
+				}
+			},
+			"shapes": [
+				"eco"
+			]
+		},
+		{
+			"name": "Aparece el signo",
+			"phase": "enter",
+			"at": {
+				"label": "impacto",
+				"offset": -80
+			},
+			"duration": 680,
+			"ease": "outQuart",
+			"target": "emblema",
+			"properties": {
+				"opacity": [
+					0,
+					1
+				],
+				"scale": [
+					0.45,
+					1
+				],
+				"rotate": [
+					-16,
+					0
+				]
+			}
+		},
+		{
+			"name": "El signo cambia de estado",
+			"phase": "enter",
+			"at": {
+				"label": "impacto",
+				"offset": 320
+			},
+			"duration": 1000,
+			"ease": "inOutQuart",
+			"target": "emblema",
+			"properties": {
+				"morph": {
+					"to": "senal-destino"
+				}
+			},
+			"shapes": [
+				"senal"
+			]
+		},
+		{
+			"name": "Se construyen los apoyos",
+			"phase": "enter",
+			"at": {
+				"label": "impacto",
+				"offset": 100
+			},
+			"duration": 760,
+			"ease": "outCubic",
+			"target": "plataformas",
+			"properties": {
+				"draw": [
+					"0 0",
+					"0 1"
+				]
+			},
+			"shapes": "*",
+			"stagger": {
+				"each": 90,
+				"from": "first"
+			}
+		},
+		{
+			"name": "Firma y capítulo",
+			"phase": "enter",
+			"at": 90,
+			"duration": 580,
+			"ease": "outCubic",
+			"properties": {
+				"opacity": [
+					0,
+					1
+				],
+				"translateY": [
+					"20%",
+					"0%"
+				]
+			},
+			"targets": [
+				"marca",
+				"capitulo"
+			],
+			"stagger": {
+				"each": 80,
+				"from": "first"
+			}
+		},
+		{
+			"name": "El titular se descifra",
+			"phase": "enter",
+			"at": {
+				"label": "impacto",
+				"offset": 0
+			},
+			"duration": 760,
+			"ease": "outCubic",
+			"target": "titular",
+			"segments": "chars",
+			"effect": "descifrar",
+			"options": {
+				"each": 20
+			}
+		},
+		{
+			"name": "Ascenso de letras",
+			"phase": "enter",
+			"at": {
+				"label": "impacto",
+				"offset": 0
+			},
+			"duration": 720,
+			"ease": "outCubic",
+			"target": "titular",
+			"properties": {
+				"translateY": [
+					"50%",
+					"0%"
+				],
+				"opacity": [
+					0,
+					1
+				]
+			},
+			"segments": "chars",
+			"stagger": {
+				"each": 20,
+				"from": "first"
+			}
+		},
+		{
+			"name": "Palabras al vuelo",
+			"phase": "enter",
+			"at": {
+				"label": "impacto",
+				"offset": 260
+			},
+			"duration": 650,
+			"ease": "outCubic",
+			"target": "subtitulo",
+			"segments": "words",
+			"effect": "cascada",
+			"options": {
+				"height": 36,
+				"each": 55
+			}
+		},
+		{
+			"name": "Identificación de la arena",
+			"phase": "enter",
+			"at": {
+				"label": "impacto",
+				"offset": 410
+			},
+			"duration": 650,
+			"ease": "outCubic",
+			"properties": {
+				"opacity": [
+					0,
+					1
+				],
+				"translateY": [
+					"30%",
+					"0%"
+				]
+			},
+			"targets": [
+				"contexto-a",
+				"contexto-b"
+			],
+			"stagger": {
+				"each": 110,
+				"from": "first"
+			}
+		},
+		{
+			"name": "El dato cobra peso",
+			"phase": "enter",
+			"at": {
+				"label": "impacto",
+				"offset": 500
+			},
+			"duration": 720,
+			"ease": "outQuart",
+			"target": "metrica",
+			"properties": {
+				"opacity": [
+					0,
+					1
+				],
+				"translateY": [
+					"22%",
+					"0%"
+				],
+				"scale": [
+					0.92,
+					1
+				]
+			}
+		},
+		{
+			"name": "Información de cierre",
+			"phase": "enter",
+			"at": {
+				"label": "impacto",
+				"offset": 660
+			},
+			"duration": 540,
+			"ease": "outCubic",
+			"properties": {
+				"opacity": [
+					0,
+					1
+				]
+			},
+			"targets": [
+				"etiqueta",
+				"pie"
+			],
+			"stagger": {
+				"each": 60,
+				"from": "first"
+			}
+		},
+		{
+			"name": "Reaparecer queda disponible",
+			"phase": "enter",
+			"at": 620,
+			"duration": 600,
+			"ease": "outCubic",
+			"target": "reaparecer",
+			"properties": {
+				"opacity": [
+					0,
+					1
+				],
+				"translateY": [
+					"18%",
+					"0%"
+				]
+			}
+		},
+		{
+			"name": "Fragmentos · columna 1",
+			"targets": [
+				"modulo-01",
+				"modulo-05",
+				"modulo-09",
+				"modulo-13"
+			],
+			"phase": "enter",
+			"at": 0,
+			"duration": 1500,
+			"properties": {
+				"translateX": [
+					"-135%",
+					"0%"
+				]
+			},
+			"stagger": {
+				"each": 35,
+				"from": "center"
+			},
+			"ease": "outQuart"
+		},
+		{
+			"name": "Fragmentos · columna 2",
+			"targets": [
+				"modulo-02",
+				"modulo-06",
+				"modulo-10",
+				"modulo-14"
+			],
+			"phase": "enter",
+			"at": 0,
+			"duration": 1500,
+			"properties": {
+				"translateX": [
+					"-45%",
+					"0%"
+				]
+			},
+			"stagger": {
+				"each": 35,
+				"from": "center"
+			},
+			"ease": "outQuart"
+		},
+		{
+			"name": "Fragmentos · columna 3",
+			"targets": [
+				"modulo-03",
+				"modulo-07",
+				"modulo-11",
+				"modulo-15"
+			],
+			"phase": "enter",
+			"at": 0,
+			"duration": 1500,
+			"properties": {
+				"translateX": [
+					"45%",
+					"0%"
+				]
+			},
+			"stagger": {
+				"each": 35,
+				"from": "center"
+			},
+			"ease": "outQuart"
+		},
+		{
+			"name": "Fragmentos · columna 4",
+			"targets": [
+				"modulo-04",
+				"modulo-08",
+				"modulo-12",
+				"modulo-16"
+			],
+			"phase": "enter",
+			"at": 0,
+			"duration": 1500,
+			"properties": {
+				"translateX": [
+					"135%",
+					"0%"
+				]
+			},
+			"stagger": {
+				"each": 35,
+				"from": "center"
+			},
+			"ease": "outQuart"
+		},
+		{
+			"name": "Fragmentos · fila 1",
+			"targets": [
+				"modulo-01",
+				"modulo-02",
+				"modulo-03",
+				"modulo-04"
+			],
+			"phase": "enter",
+			"at": 0,
+			"duration": 1500,
+			"properties": {
+				"translateY": [
+					"-127.5%",
+					"0%"
+				]
+			},
+			"stagger": {
+				"each": 35,
+				"from": "center"
+			},
+			"ease": "outQuart"
+		},
+		{
+			"name": "Fragmentos · fila 2",
+			"targets": [
+				"modulo-05",
+				"modulo-06",
+				"modulo-07",
+				"modulo-08"
+			],
+			"phase": "enter",
+			"at": 0,
+			"duration": 1500,
+			"properties": {
+				"translateY": [
+					"-42.5%",
+					"0%"
+				]
+			},
+			"stagger": {
+				"each": 35,
+				"from": "center"
+			},
+			"ease": "outQuart"
+		},
+		{
+			"name": "Fragmentos · fila 3",
+			"targets": [
+				"modulo-09",
+				"modulo-10",
+				"modulo-11",
+				"modulo-12"
+			],
+			"phase": "enter",
+			"at": 0,
+			"duration": 1500,
+			"properties": {
+				"translateY": [
+					"42.5%",
+					"0%"
+				]
+			},
+			"stagger": {
+				"each": 35,
+				"from": "center"
+			},
+			"ease": "outQuart"
+		},
+		{
+			"name": "Fragmentos · fila 4",
+			"targets": [
+				"modulo-13",
+				"modulo-14",
+				"modulo-15",
+				"modulo-16"
+			],
+			"phase": "enter",
+			"at": 0,
+			"duration": 1500,
+			"properties": {
+				"translateY": [
+					"127.5%",
+					"0%"
+				]
+			},
+			"stagger": {
+				"each": 35,
+				"from": "center"
+			},
+			"ease": "outQuart"
+		},
+		{
+			"name": "Suspensión 01",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 3400,
+			"ease": "inOutSine",
+			"target": "modulo-01",
+			"properties": {
+				"translateY": [
+					"0%",
+					"-5%",
+					"0%"
+				],
+				"scale": [
+					1,
+					0.9,
+					1
+				]
+			}
+		},
+		{
+			"name": "Suspensión 02",
+			"phase": "ambient",
+			"at": 430,
+			"duration": 3660,
+			"ease": "inOutSine",
+			"target": "modulo-02",
+			"properties": {
+				"translateY": [
+					"0%",
+					"-5%",
+					"0%"
+				],
+				"scale": [
+					1,
+					1.1,
+					1
+				]
+			}
+		},
+		{
+			"name": "Suspensión 03",
+			"phase": "ambient",
+			"at": 170,
+			"duration": 3920,
+			"ease": "inOutSine",
+			"target": "modulo-03",
+			"properties": {
+				"translateY": [
+					"0%",
+					"-5%",
+					"0%"
+				],
+				"scale": [
+					1,
+					0.9,
+					1
+				]
+			}
+		},
+		{
+			"name": "Suspensión 04",
+			"phase": "ambient",
+			"at": 610,
+			"duration": 4180,
+			"ease": "inOutSine",
+			"target": "modulo-04",
+			"properties": {
+				"translateY": [
+					"0%",
+					"-5%",
+					"0%"
+				],
+				"scale": [
+					1,
+					1.1,
+					1
+				]
+			}
+		},
+		{
+			"name": "Suspensión 05",
+			"phase": "ambient",
+			"at": 290,
+			"duration": 3400,
+			"ease": "inOutSine",
+			"target": "modulo-05",
+			"properties": {
+				"translateY": [
+					"0%",
+					"-5%",
+					"0%"
+				],
+				"scale": [
+					1,
+					0.9,
+					1
+				]
+			}
+		},
+		{
+			"name": "Suspensión 06",
+			"phase": "ambient",
+			"at": 90,
+			"duration": 3660,
+			"ease": "inOutSine",
+			"target": "modulo-06",
+			"properties": {
+				"translateY": [
+					"0%",
+					"-5%",
+					"0%"
+				],
+				"scale": [
+					1,
+					1.1,
+					1
+				]
+			}
+		},
+		{
+			"name": "Suspensión 07",
+			"phase": "ambient",
+			"at": 750,
+			"duration": 3920,
+			"ease": "inOutSine",
+			"target": "modulo-07",
+			"properties": {
+				"translateY": [
+					"0%",
+					"-5%",
+					"0%"
+				],
+				"scale": [
+					1,
+					0.9,
+					1
+				]
+			}
+		},
+		{
+			"name": "Suspensión 08",
+			"phase": "ambient",
+			"at": 360,
+			"duration": 4180,
+			"ease": "inOutSine",
+			"target": "modulo-08",
+			"properties": {
+				"translateY": [
+					"0%",
+					"-5%",
+					"0%"
+				],
+				"scale": [
+					1,
+					1.1,
+					1
+				]
+			}
+		},
+		{
+			"name": "Suspensión 09",
+			"phase": "ambient",
+			"at": 540,
+			"duration": 3400,
+			"ease": "inOutSine",
+			"target": "modulo-09",
+			"properties": {
+				"translateY": [
+					"0%",
+					"-5%",
+					"0%"
+				],
+				"scale": [
+					1,
+					0.9,
+					1
+				]
+			}
+		},
+		{
+			"name": "Suspensión 10",
+			"phase": "ambient",
+			"at": 220,
+			"duration": 3660,
+			"ease": "inOutSine",
+			"target": "modulo-10",
+			"properties": {
+				"translateY": [
+					"0%",
+					"-5%",
+					"0%"
+				],
+				"scale": [
+					1,
+					1.1,
+					1
+				]
+			}
+		},
+		{
+			"name": "Suspensión 11",
+			"phase": "ambient",
+			"at": 680,
+			"duration": 3920,
+			"ease": "inOutSine",
+			"target": "modulo-11",
+			"properties": {
+				"translateY": [
+					"0%",
+					"-5%",
+					"0%"
+				],
+				"scale": [
+					1,
+					0.9,
+					1
+				]
+			}
+		},
+		{
+			"name": "Suspensión 12",
+			"phase": "ambient",
+			"at": 120,
+			"duration": 4180,
+			"ease": "inOutSine",
+			"target": "modulo-12",
+			"properties": {
+				"translateY": [
+					"0%",
+					"-5%",
+					"0%"
+				],
+				"scale": [
+					1,
+					1.1,
+					1
+				]
+			}
+		},
+		{
+			"name": "Suspensión 13",
+			"phase": "ambient",
+			"at": 470,
+			"duration": 3400,
+			"ease": "inOutSine",
+			"target": "modulo-13",
+			"properties": {
+				"translateY": [
+					"0%",
+					"-5%",
+					"0%"
+				],
+				"scale": [
+					1,
+					0.9,
+					1
+				]
+			}
+		},
+		{
+			"name": "Suspensión 14",
+			"phase": "ambient",
+			"at": 810,
+			"duration": 3660,
+			"ease": "inOutSine",
+			"target": "modulo-14",
+			"properties": {
+				"translateY": [
+					"0%",
+					"-5%",
+					"0%"
+				],
+				"scale": [
+					1,
+					1.1,
+					1
+				]
+			}
+		},
+		{
+			"name": "Suspensión 15",
+			"phase": "ambient",
+			"at": 330,
+			"duration": 3920,
+			"ease": "inOutSine",
+			"target": "modulo-15",
+			"properties": {
+				"translateY": [
+					"0%",
+					"-5%",
+					"0%"
+				],
+				"scale": [
+					1,
+					0.9,
+					1
+				]
+			}
+		},
+		{
+			"name": "Suspensión 16",
+			"phase": "ambient",
+			"at": 590,
+			"duration": 4180,
+			"ease": "inOutSine",
+			"target": "modulo-16",
+			"properties": {
+				"translateY": [
+					"0%",
+					"-5%",
+					"0%"
+				],
+				"scale": [
+					1,
+					1.1,
+					1
+				]
+			}
+		},
+		{
+			"name": "Rotación lenta del dial",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 12000,
+			"ease": "linear",
+			"target": "dial",
+			"properties": {
+				"rotate": [
+					0,
+					360
+				]
+			}
+		},
+		{
+			"name": "Sonda en circuito",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 5400,
+			"ease": "inOutSine",
+			"target": "trayectoria",
+			"properties": {
+				"motionPath": {
+					"shape": "ruta"
+				}
+			},
+			"shapes": [
+				"sonda"
+			],
+			"alternate": true
+		},
+		{
+			"name": "Eco en circuito",
+			"phase": "ambient",
+			"at": 180,
+			"duration": 5400,
+			"ease": "inOutSine",
+			"target": "trayectoria",
+			"properties": {
+				"motionPath": {
+					"shape": "ruta"
+				}
+			},
+			"shapes": [
+				"eco"
+			],
+			"alternate": true
+		},
+		{
+			"name": "Respiración del signo",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 3800,
+			"ease": "inOutSine",
+			"target": "emblema",
+			"properties": {
+				"scale": [
+					1,
+					1.035,
+					1
+				]
+			}
+		},
+		{
+			"name": "Pulso de la ruta",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 4200,
+			"ease": "inOutSine",
+			"target": "trayectoria",
+			"properties": {
+				"strokeWidth": [
+					1.8,
+					2.5,
+					1.8
+				]
+			},
+			"shapes": [
+				"ruta"
+			]
+		},
+		{
+			"name": "Tensión de las plataformas",
+			"phase": "ambient",
+			"at": 400,
+			"duration": 4600,
+			"ease": "inOutSine",
+			"target": "plataformas",
+			"properties": {
+				"translateY": [
+					"0%",
+					"-3%",
+					"0%"
+				]
+			}
+		},
+		{
+			"name": "Halo de seguimiento",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 3200,
+			"ease": "inOutSine",
+			"target": "trayectoria",
+			"properties": {
+				"opacity": [
+					0.28,
+					0.55,
+					0.28
+				]
+			},
+			"shapes": [
+				"eco"
+			]
+		},
+		{
+			"name": "La tipografía cede el paso",
+			"phase": "exit",
+			"at": 0,
+			"duration": 360,
+			"ease": "inCubic",
+			"properties": {
+				"opacity": [
+					1,
+					0
+				],
+				"translateY": [
+					"0%",
+					"-12%"
+				]
+			},
+			"targets": [
+				"marca",
+				"capitulo",
+				"titular",
+				"subtitulo",
+				"contexto-a",
+				"contexto-b",
+				"metrica",
+				"etiqueta",
+				"pie"
+			],
+			"stagger": {
+				"each": 16,
+				"from": "first"
+			}
+		},
+		{
+			"name": "Retirar la acción",
+			"phase": "exit",
+			"at": 0,
+			"duration": 360,
+			"ease": "inCubic",
+			"target": "reaparecer",
+			"properties": {
+				"opacity": [
+					1,
+					0
+				]
+			}
+		},
+		{
+			"name": "Retirada de la matriz",
+			"phase": "exit",
+			"at": 40,
+			"duration": 460,
+			"ease": "inCubic",
+			"properties": {
+				"opacity": [
+					1,
+					0
+				],
+				"scale": [
+					1,
+					0.82
+				]
+			},
+			"group": "matriz",
+			"stagger": {
+				"each": 12,
+				"from": "center",
+				"pattern": "wave",
+				"grid": "auto",
+				"reversed": true
+			}
+		},
+		{
+			"name": "Se borra el recorrido",
+			"phase": "exit",
+			"at": 0,
+			"duration": 420,
+			"ease": "inOutSine",
+			"target": "trayectoria",
+			"properties": {
+				"draw": [
+					"0 1",
+					"1 1"
+				]
+			},
+			"shapes": [
+				"ruta"
+			]
+		},
+		{
+			"name": "Las sondas se apagan",
+			"phase": "exit",
+			"at": 0,
+			"duration": 360,
+			"ease": "outCubic",
+			"target": "trayectoria",
+			"properties": {
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"shapes": [
+				"sonda",
+				"eco"
+			]
+		},
+		{
+			"name": "El dial se aleja",
+			"phase": "exit",
+			"at": 60,
+			"duration": 440,
+			"ease": "inCubic",
+			"target": "dial",
+			"properties": {
+				"opacity": [
+					1,
+					0
+				],
+				"scale": [
+					1,
+					0.92
+				]
+			}
+		},
+		{
+			"name": "Último signo",
+			"phase": "exit",
+			"at": 40,
+			"duration": 420,
+			"ease": "inCubic",
+			"target": "emblema",
+			"properties": {
+				"opacity": [
+					1,
+					0
+				],
+				"scale": [
+					1,
+					0.88
+				]
+			}
+		},
+		{
+			"name": "Apoyos y marco se retiran",
+			"phase": "exit",
+			"at": 40,
+			"duration": 440,
+			"ease": "outCubic",
+			"properties": {
+				"opacity": [
+					1,
+					0
+				]
+			},
+			"targets": [
+				"plataformas",
+				"marco"
+			]
+		},
+		{
+			"name": "Se abre el juego",
+			"phase": "exit",
+			"at": 720,
+			"duration": 480,
+			"ease": "inOutQuart",
+			"target": "fondo",
+			"properties": {
+				"opacity": [
+					1,
+					0
+				]
+			}
+		}
+	],
+	"css": "[data-element-id=\"titular\"] { line-height: 0.98; letter-spacing: -4px; } [data-element-id=\"metrica\"] { line-height: 1; } [data-element-id=\"marca\"] { letter-spacing: -1px; } [data-element-id=\"reaparecer\"] { background-color: var(--vm-accent); color: #080b0a; border-radius: 6px; font-weight: 800; }"
+}

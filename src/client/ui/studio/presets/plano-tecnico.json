@@ -1,0 +1,450 @@
+{
+	"schemaVersion": 2,
+	"name": "Plano técnico",
+	"description": "Plano azul de ingeniería con cuadrícula vectorial, cotas y trazos en secuencia, marcador sobre ruta discontinua y titular descifrado.",
+	"compatibleTypes": ["death"],
+	"durationMs": 6000,
+	"speed": 1,
+	"intensity": 1,
+	"params": {
+		"accent": {
+			"type": "color",
+			"label": "Amarillo señal",
+			"value": "#facc15"
+		},
+		"azul": {
+			"type": "color",
+			"label": "Azul plano",
+			"value": "#12468a"
+		},
+		"linea": {
+			"type": "color",
+			"label": "Trazo técnico",
+			"value": "#dceeff"
+		}
+	},
+	"layers": [
+		{
+			"id": "fondo-plano",
+			"type": "panel",
+			"x": 50,
+			"y": 50,
+			"width": 100,
+			"height": 100,
+			"style": {
+				"backgroundColor": "var(--vm-azul)"
+			}
+		},
+		{
+			"id": "plano-vector",
+			"type": "vector",
+			"x": 50,
+			"y": 50,
+			"width": 100,
+			"height": 100,
+			"viewBox": [0, 0, 160, 90],
+			"patterns": [
+				{
+					"id": "cuadricula",
+					"kind": "grid",
+					"size": 8,
+					"thickness": 0.5,
+					"color": "var(--vm-linea)"
+				}
+			],
+			"shapes": [
+				{
+					"id": "trama-fondo",
+					"kind": "rect",
+					"x": 0,
+					"y": 0,
+					"width": 160,
+					"height": 90,
+					"fill": "url(#cuadricula)",
+					"opacity": 0.22
+				},
+				{
+					"id": "marco-plano",
+					"kind": "rect",
+					"x": 4,
+					"y": 4,
+					"width": 152,
+					"height": 82,
+					"fill": "none",
+					"stroke": "var(--vm-linea)",
+					"strokeWidth": 0.45,
+					"opacity": 0.75
+				},
+				{
+					"id": "circulo-externo",
+					"kind": "circle",
+					"cx": 118,
+					"cy": 40,
+					"r": 24,
+					"fill": "none",
+					"stroke": "var(--vm-linea)",
+					"strokeWidth": 0.6,
+					"dash": [3.14, 3.14],
+					"opacity": 0.85
+				},
+				{
+					"id": "circulo-interno",
+					"kind": "circle",
+					"cx": 118,
+					"cy": 40,
+					"r": 15,
+					"fill": "none",
+					"stroke": "var(--vm-linea)",
+					"strokeWidth": 0.45,
+					"opacity": 0.7
+				},
+				{
+					"id": "mira-plano",
+					"kind": "path",
+					"d": "M 88 40 L 148 40 M 118 10 L 118 70 M 98 38.5 L 98 41.5 M 138 38.5 L 138 41.5 M 116.5 20 L 119.5 20 M 116.5 60 L 119.5 60",
+					"fill": "none",
+					"stroke": "var(--vm-linea)",
+					"strokeWidth": 0.45,
+					"opacity": 0.8
+				},
+				{
+					"id": "cota-horizontal",
+					"kind": "path",
+					"d": "M 10 14 L 78 14 M 10 12.2 L 10 15.8 M 78 12.2 L 78 15.8 M 13 12.8 L 10 14 L 13 15.2 M 75 12.8 L 78 14 L 75 15.2",
+					"fill": "none",
+					"stroke": "var(--vm-linea)",
+					"strokeWidth": 0.45,
+					"opacity": 0.85
+				},
+				{
+					"id": "cota-vertical",
+					"kind": "path",
+					"d": "M 150 16 L 150 64 M 148.2 16 L 151.8 16 M 148.2 64 L 151.8 64 M 148.8 19 L 150 16 L 151.2 19 M 148.8 61 L 150 64 L 151.2 61",
+					"fill": "none",
+					"stroke": "var(--vm-linea)",
+					"strokeWidth": 0.45,
+					"opacity": 0.85
+				},
+				{
+					"id": "cota-inferior",
+					"kind": "path",
+					"d": "M 10 74 L 88 74 M 10 72.2 L 10 75.8 M 88 72.2 L 88 75.8 M 13 72.8 L 10 74 L 13 75.2 M 85 72.8 L 88 74 L 85 75.2",
+					"fill": "none",
+					"stroke": "var(--vm-linea)",
+					"strokeWidth": 0.4,
+					"opacity": 0.75
+				},
+				{
+					"id": "ruta-trayectoria",
+					"kind": "path",
+					"d": "M 4 64 L 46 64 L 68 50 L 96 50 L 118 40",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 0.7,
+					"dash": [2.5, 2],
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"id": "marca-x",
+					"kind": "path",
+					"d": "M 113 35 L 123 45 M 123 35 L 113 45",
+					"fill": "none",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 1.5,
+					"strokeLinecap": "round"
+				},
+				{
+					"id": "marcador-triangulo",
+					"kind": "polygon",
+					"points": [[2.4, 0], [-1.8, -1.4], [-1.8, 1.4]],
+					"fill": "var(--vm-linea)",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 0.5
+				}
+			]
+		},
+		{
+			"id": "cota-sup-texto",
+			"type": "text",
+			"content": "PLANO B5  ·  {game_mode}  ·  VIDAS {remaining_lives}",
+			"editable": { "label": "Cota superior" },
+			"x": 31,
+			"y": 11,
+			"width": 48,
+			"height": 4,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 14,
+				"fontWeight": 700,
+				"color": "var(--vm-linea)",
+				"textAlign": "left",
+				"letterSpacing": 2
+			}
+		},
+		{
+			"id": "titulo-plano",
+			"type": "title",
+			"content": "OBJETIVO NEUTRALIZADO",
+			"editable": { "label": "Titular" },
+			"split": { "by": "chars" },
+			"x": 32,
+			"y": 31,
+			"width": 50,
+			"height": 22,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 76,
+				"fontWeight": 800,
+				"color": "var(--vm-linea)",
+				"textAlign": "left",
+				"lineHeight": 1.02,
+				"letterSpacing": 2
+			}
+		},
+		{
+			"id": "cota-causa",
+			"type": "subtitle",
+			"content": "CAUSA: {cause}  //  ORIGEN: {killer_name}",
+			"editable": { "label": "Cota de causa" },
+			"x": 32,
+			"y": 49,
+			"width": 50,
+			"height": 6,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 18,
+				"fontWeight": 700,
+				"color": "var(--vm-accent)",
+				"textAlign": "left",
+				"letterSpacing": 1.5
+			}
+		},
+		{
+			"id": "cota-derecha-texto",
+			"type": "text",
+			"content": "SEC-04  ·  Ø48.0",
+			"editable": { "label": "Cota lateral" },
+			"x": 74,
+			"y": 78,
+			"width": 28,
+			"height": 4,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 13,
+				"fontWeight": 700,
+				"color": "var(--vm-linea)",
+				"textAlign": "right",
+				"letterSpacing": 2
+			}
+		},
+		{
+			"id": "cuenta-plano",
+			"type": "respawn_countdown",
+			"content": "RECONEXIÓN EN {countdown}s",
+			"x": 24,
+			"y": 79,
+			"width": 34,
+			"height": 4.5,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 16,
+				"fontWeight": 700,
+				"color": "var(--vm-linea)",
+				"textAlign": "left",
+				"letterSpacing": 2
+			}
+		},
+		{
+			"id": "boton-plano",
+			"type": "action_button",
+			"content": "REANUDAR OPERACIÓN",
+			"action": "respawn",
+			"x": 24,
+			"y": 88,
+			"width": 32,
+			"height": 7.5,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 18,
+				"fontWeight": 800,
+				"color": "var(--vm-azul)",
+				"backgroundColor": "var(--vm-accent)",
+				"borderRadius": 2,
+				"letterSpacing": 2.5,
+				"textAlign": "center"
+			}
+		}
+	],
+	"timeline": [
+		{
+			"name": "Cuadrícula aparece",
+			"target": "plano-vector",
+			"shapes": ["trama-fondo"],
+			"phase": "enter",
+			"at": 0,
+			"duration": 420,
+			"properties": {
+				"opacity": [0, 0.22]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Líneas técnicas se dibujan",
+			"effect": "dibujar",
+			"target": "plano-vector",
+			"shapes": ["marco-plano", "circulo-externo", "circulo-interno", "mira-plano", "cota-horizontal", "cota-vertical", "cota-inferior", "ruta-trayectoria"],
+			"phase": "enter",
+			"at": 160,
+			"duration": 540,
+			"options": { "each": 75, "reverse": false },
+			"editable": true
+		},
+		{
+			"name": "Cota superior entra",
+			"target": "cota-sup-texto",
+			"phase": "enter",
+			"at": 300,
+			"duration": 380,
+			"properties": {
+				"opacity": [0, 1],
+				"translateX": [-14, 0]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Descifrar titular",
+			"effect": "descifrar",
+			"target": "titulo-plano",
+			"segments": "chars",
+			"phase": "enter",
+			"at": 380,
+			"duration": 600,
+			"options": { "each": 30 },
+			"editable": true
+		},
+		{
+			"name": "Marcador recorre la ruta",
+			"target": "plano-vector",
+			"shapes": ["marcador-triangulo"],
+			"phase": "enter",
+			"at": 760,
+			"duration": 920,
+			"properties": {
+				"motionPath": { "shape": "ruta-trayectoria" },
+				"opacity": [0, 1, 1]
+			},
+			"ease": "inOutCubic"
+		},
+		{
+			"name": "Cota causa entra",
+			"target": "cota-causa",
+			"phase": "enter",
+			"at": 860,
+			"duration": 420,
+			"properties": {
+				"opacity": [0, 1],
+				"translateX": [-16, 0]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Cota lateral entra",
+			"target": "cota-derecha-texto",
+			"phase": "enter",
+			"at": 960,
+			"duration": 380,
+			"properties": {
+				"opacity": [0, 1]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Cuenta regresiva entra",
+			"target": "cuenta-plano",
+			"phase": "enter",
+			"at": 1120,
+			"duration": 400,
+			"properties": {
+				"opacity": [0, 1]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Botón entra",
+			"target": "boton-plano",
+			"phase": "enter",
+			"at": 1240,
+			"duration": 440,
+			"properties": {
+				"opacity": [0, 1],
+				"translateY": [16, 0]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "La X se dibuja al final",
+			"effect": "dibujar",
+			"target": "plano-vector",
+			"shapes": ["marca-x"],
+			"phase": "enter",
+			"at": 1580,
+			"duration": 420,
+			"options": { "each": 0, "reverse": false },
+			"editable": true
+		},
+		{
+			"name": "La X late",
+			"effect": "pulso",
+			"target": "plano-vector",
+			"shapes": ["marca-x"],
+			"phase": "ambient",
+			"at": 0,
+			"duration": 1400,
+			"options": { "amount": 0.14 },
+			"editable": true
+		},
+		{
+			"name": "Circunferencia gira despacio",
+			"effect": "orbitar",
+			"target": "plano-vector",
+			"shapes": ["circulo-externo"],
+			"phase": "ambient",
+			"at": 0,
+			"duration": 6000,
+			"alternate": false,
+			"options": { "turns": 0.25, "direction": "cw" },
+			"editable": true
+		},
+		{
+			"name": "Barrido titular",
+			"effect": "barrido",
+			"target": "titulo-plano",
+			"phase": "exit",
+			"at": 0,
+			"duration": 420,
+			"options": { "direction": "right", "each": 0 },
+			"editable": true
+		},
+		{
+			"name": "Barrido plano y cotas",
+			"effect": "barrido",
+			"targets": ["plano-vector", "cota-sup-texto", "cota-causa", "cota-derecha-texto", "cuenta-plano", "boton-plano"],
+			"phase": "exit",
+			"at": 60,
+			"duration": 440,
+			"options": { "direction": "right", "each": 25 },
+			"editable": true
+		},
+		{
+			"name": "Barrido fondo",
+			"effect": "barrido",
+			"target": "fondo-plano",
+			"phase": "exit",
+			"at": 180,
+			"duration": 440,
+			"options": { "direction": "right", "each": 0 }
+		}
+	],
+	"css": "[data-element-id=\"boton-plano\"] { border: 2px solid var(--vm-linea); }"
+}

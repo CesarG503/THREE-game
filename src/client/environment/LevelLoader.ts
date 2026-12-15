@@ -2,6 +2,7 @@ import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
+import dracoDecoderUrl from "three/examples/jsm/libs/draco/draco_decoder.js?url";
 
 export class LevelLoader {
     scene: any;
@@ -16,8 +17,9 @@ export class LevelLoader {
 
         this.loader = new GLTFLoader();
 
-        const dracoLoader = new DRACOLoader();
-        dracoLoader.setDecoderPath("https://www.gstatic.com/draco/versioned/decoders/1.5.7/");
+        const decoderManager = new THREE.LoadingManager();
+        decoderManager.setURLModifier((url) => url === "draco_decoder.js" ? dracoDecoderUrl : url);
+        const dracoLoader = new DRACOLoader(decoderManager);
         dracoLoader.setDecoderConfig({ type: "js" });
         this.loader.setDRACOLoader(dracoLoader);
 

@@ -1,7 +1,11 @@
+import * as THREE from 'three';
+
 /** One owner per gesture. Panels never restore pointer lock; only canvas gestures do. */
 export function isTextInput(target: any): boolean {
   return !!target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable);
 }
+
+export type EditorTool = 'build' | 'edit';
 
 export class InteractionCoordinator {
   private abort = new AbortController();
@@ -9,6 +13,7 @@ export class InteractionCoordinator {
   private handledEvents = new WeakSet<Event>();
   private suspended = false;
   private suppressClick = false;
+  public rightClickDragThreshold = 6;
 
   constructor(private game: any) {
     const options = { capture: true, signal: this.abort.signal };
@@ -24,7 +29,7 @@ export class InteractionCoordinator {
       if (!this.abort.signal.aborted) this.sync();
     }), options);
     window.addEventListener('click', (event) => {
-      if (this.suppressClick && event.target === this.game.sceneManager.renderer.domElement) {
+      if (this.suppressClick && event.target === this.game?.sceneManager?.renderer?.domElement) {
         this.suppressClick = false;
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -35,13 +40,49 @@ export class InteractionCoordinator {
       if (this.suspended) { this.suspended = false; this.sync(); }
     }, options);
     window.addEventListener('mousedown', () => {
+      this.suppressClick = false;
       if (this.suspended) { this.suspended = false; this.sync(); }
     }, options);
   }
 
+  get activeTool(): EditorTool {
+    return this.game.inventoryManager?.getCurrentItem?.() ? 'build' : 'edit';
+  }
+
+  isGizmoInteracting(event?: MouseEvent | PointerEvent): boolean {
+    const gizmo = this.game.objectInspector?.transformGizmo;
+    if (!gizmo) return false;
+    if (typeof gizmo.isInteracting === 'function' && gizmo.isInteracting()) return true;
+    if (event && typeof gizmo.isPointerOverGizmo === 'function') {
+      const domElement = this.game.sceneManager?.renderer?.domElement;
+      if (domElement) {
+        const rect = domElement.getBoundingClientRect();
+        const mouse = new THREE.Vector2(
+          ((event.clientX - rect.left) / rect.width) * 2 - 1,
+          -((event.clientY - rect.top) / rect.height) * 2 + 1
+        );
+        return gizmo.isPointerOverGizmo(mouse);
+      }
+    }
+    return false;
+  }
+
+  isConnectorInteracting(event?: MouseEvent | PointerEvent): boolean {
+    const groupManager = this.game.editorGroupManager;
+    if (!groupManager) return false;
+    if (typeof groupManager.isConnectorDragging === 'function' && groupManager.isConnectorDragging()) return true;
+    if (event && typeof groupManager.isPointerOverConnector === 'function') {
+      return groupManager.isPointerOverConnector(event);
+    }
+    return false;
+  }
+
   private get overlay() {
     const panel = this.game.constructionMenu?.advancedWeaponConfigPanel;
-    return panel?.container?.style.display === 'flex' ? panel : null;
+    if (panel?.container?.style.display === 'flex') return panel;
+    // Emote wheel / emote studio: full-screen overlays with isOpen + hide().
+    const emoteOverlay = this.game.activeEmoteOverlay;
+    return emoteOverlay?.isOpen ? emoteOverlay : null;
   }
 
   private get menuOpen() {
@@ -49,7 +90,13 @@ export class InteractionCoordinator {
     return menu?.isVisible && menu.container?.style.display !== 'none';
   }
 
+  private get screenBlocking(): boolean {
+    return document.documentElement?.dataset?.routeLoading === 'true' ||
+      !!document.querySelector?.('.viper-screen-overlay[data-blocks-input="true"]');
+  }
+
   get state(): string {
+    if (this.screenBlocking) return 'overlay';
     if (this.suspended) return 'suspended';
     if (this.gesture) return this.gesture.owner;
     if (isTextInput(document.activeElement)) return 'text';
@@ -75,7 +122,39 @@ export class InteractionCoordinator {
     return this.blocksGameplayActions;
   }
 
-  get blocksScene(): boolean { return !['gameplay', 'editor'].includes(this.state) || !!this.game.constructionMenu?.terrainPanel?.worldEditor?.active; }
+  get blocksScene(): boolean {
+    return ['text', 'menu', 'overlay', 'paused', 'suspended'].includes(this.state) || !!this.game.constructionMenu?.terrainPanel?.worldEditor?.active;
+  }
+
+  /**
+   * Permite colocar objetos en la escena si hay un objeto equipado en la ranura activa,
+   * no hay un gesto exclusivo activo, no se está interactuando con gizmo o conector,
+   * ni escribiendo en inputs de texto o interactuando con modales.
+   * El Inspector y el Explorer pueden permanecer abiertos sin impedir la construcción.
+   */
+  get canBuild(): boolean {
+    if (this.screenBlocking) return false;
+    if (this.game.gameMode !== 'editor') return false;
+    if (this.gesture) return false;
+    if (isTextInput(document.activeElement)) return false;
+    if (this.overlay || this.menuOpen || this.game.cameraController?.isPaused || this.suspended) return false;
+    if (this.isGizmoInteracting() || this.isConnectorInteracting()) return false;
+    const currentItem = this.game.inventoryManager?.getCurrentItem?.();
+    if (!currentItem) return false;
+    return true;
+  }
+
+  /**
+   * Permite interactuar con herramientas de edición (gizmos, conectores, inspector)
+   * fuera de campos de texto, modales o gestos bloqueantes.
+   */
+  get canEdit(): boolean {
+    if (this.screenBlocking) return false;
+    if (this.game.gameMode !== 'editor') return false;
+    if (isTextInput(document.activeElement)) return false;
+    if (this.overlay || this.menuOpen || this.game.cameraController?.isPaused || this.suspended) return false;
+    return true;
+  }
 
   begin(owner: string, cancel: () => void): boolean {
     if (this.gesture) return false;
@@ -104,6 +183,31 @@ export class InteractionCoordinator {
     this.sync();
   }
 
+  public handleEscapeKey(event?: any): void {
+    if (this.game.constructionMenu?.terrainPanel?.worldEditor?.active) this.game.constructionMenu.terrainPanel.worldEditor.stop();
+    else if (this.gesture) this.cancelGesture();
+    else if (this.overlay) {
+      // An overlay with its own Esc handling (the emote studio asks before losing unsaved work).
+      const overlay = this.overlay as { hide(): void; onEscape?(): void };
+      if (overlay.onEscape) {
+        overlay.onEscape();
+        event?.stopImmediatePropagation?.();
+      } else overlay.hide();
+    }
+    else if (this.menuOpen) this.game.constructionMenu.toggle();
+    else if (this.game.constructionMenu?.logicSystem?.isEditingMap) this.game.constructionMenu.logicSystem.endMapEdit();
+    else if (this.game.editorSelection?.getCount() > 0) this.game.editorSelection.clear();
+    else if (this.game.objectInspector?.isVisible) this.game.objectInspector.hide();
+    else if (this.game.editorExplorer?.isVisible) this.game.editorExplorer.hide();
+    else if (this.game.editorGroupManager?.isCouplingMode()) this.game.editorGroupManager.setCouplingMode(false);
+    else this.game.cameraController?.togglePause();
+    if (event) {
+      event.preventDefault?.();
+      event.stopImmediatePropagation?.();
+    }
+    this.sync();
+  }
+
   sync() {
     if (this.blocksMovement) {
       if (typeof this.game.inputManager?.resetMovement === 'function') {
@@ -124,13 +228,23 @@ export class InteractionCoordinator {
     }
     this.game.cameraController?.setUIOpen(this.state !== 'gameplay');
     // Menus suppress tools without detaching the selected object.
+    const isEditingMap = !!this.game.constructionMenu?.logicSystem?.isEditingMap;
+    const canUseGizmo = !this.blocksScene && !isEditingMap;
     const controls = this.game.objectInspector?.transformGizmo?.controls;
-    if (controls && !this.gesture) controls.enabled = !this.blocksScene && !this.game.constructionMenu?.logicSystem?.isEditingMap;
+    if (controls && !this.gesture) controls.enabled = canUseGizmo;
+    const helper = this.game.objectInspector?.transformGizmo?.helper;
+    if (helper && this.game.gameMode === 'editor') {
+      helper.visible = canUseGizmo && !!this.game.objectInspector?.transformGizmo?.target;
+    }
     const waypointControls = this.game.constructionMenu?.logicSystem?.waypointGizmo?.controls;
     if (waypointControls && !this.gesture) waypointControls.enabled = !this.blocksScene;
   }
 
-  private onBlur = () => {
+  private onBlur = (event?: Event) => {
+    // The listener captures on window, so element blurs arrive here too (a death screen button that
+    // closes, a field that loses focus). Only the window itself losing focus suspends gameplay; otherwise
+    // a keyboard-only player stays frozen after respawning until they click.
+    if (event && event.target !== window) return;
     if (this.gesture?.owner === 'tree-drag') return;
     this.suspended = true;
     this.cancelGesture();
@@ -144,6 +258,15 @@ export class InteractionCoordinator {
   private onKeyDown = (event: KeyboardEvent) => {
     const key = event.key.toLowerCase();
     const consume = () => { event.preventDefault(); event.stopImmediatePropagation(); };
+    if (this.screenBlocking) { consume(); return; }
+    // The screen dialogs (screen editor, Personalizar, template gallery) own the keyboard: Esc, Tab and Ctrl/Cmd shortcuts reach their own handler,
+    // text fields type normally, and other keys keep their default action but never reach game shortcuts.
+    // A dialog, menu or popover open over the Viper Studio (effect library, layer code, Windows menu, confirmations) owns Esc and Tab too.
+    const studioDialogOpen = !!document.getElementById?.('viper-studio-fullscreen-overlay') && Array.from(document.querySelectorAll?.('[role="dialog"], [role="alertdialog"], [role="menu"]') ?? []).some((el) => (el as HTMLElement).getClientRects().length > 0);
+    if (studioDialogOpen || document.querySelector?.('.viper-screen-preset-editor-modal, .viper-motion-quick-editor-modal, .viper-death-template-gallery-modal')) {
+      if (key !== 'escape' && key !== 'tab' && !event.ctrlKey && !event.metaKey && !isTextInput(event.target)) event.stopImmediatePropagation();
+      return;
+    }
     if (isTextInput(event.target) || isTextInput(document.activeElement)) {
       if (key === 'escape') { (document.activeElement as HTMLElement)?.blur(); consume(); }
       return;
@@ -161,17 +284,18 @@ export class InteractionCoordinator {
     }
     if (key === 'escape') {
       if (event.repeat) { consume(); return; }
-      if (this.game.constructionMenu?.terrainPanel?.worldEditor?.active) this.game.constructionMenu.terrainPanel.worldEditor.stop();
-      else if (this.gesture) this.cancelGesture();
-      else if (this.overlay) this.overlay.hide();
-      else if (this.menuOpen) this.game.constructionMenu.toggle();
-      else if (this.game.constructionMenu?.logicSystem?.isEditingMap) this.game.constructionMenu.logicSystem.endMapEdit();
-      else if (this.game.objectInspector?.isVisible) this.game.objectInspector.hide();
-      else if (this.game.editorExplorer?.isVisible) this.game.editorExplorer.hide();
-      else if (this.game.editorGroupManager?.isCouplingMode()) this.game.editorGroupManager.setCouplingMode(false);
-      else this.game.cameraController?.togglePause();
+      this.handleEscapeKey(event);
+      return;
+    }
+    if (this.game.gameMode === 'editor' && key === 'c' && !event.ctrlKey && !event.metaKey && !event.altKey) {
       consume();
-      this.sync();
+      if (event.repeat || this.overlay || this.game.cameraController?.isPaused) return;
+      if (this.game.editorExplorer?.toggleCouplingMode) {
+        this.game.editorExplorer.toggleCouplingMode();
+      } else if (this.game.editorGroupManager) {
+        const next = !this.game.editorGroupManager.isCouplingMode();
+        this.game.editorGroupManager.setCouplingMode(next);
+      }
       return;
     }
     if (this.game.gameMode === 'editor' && (key === 'h' || key === 'e') && !event.ctrlKey && !event.metaKey && !event.altKey) {

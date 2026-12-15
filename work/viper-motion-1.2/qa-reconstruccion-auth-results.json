@@ -1,0 +1,111 @@
+{
+  "ok": true,
+  "mapId": "cmxnv5hgd000rnsvkski6kk35",
+  "savedVersion": 2,
+  "persisted": {
+    "version": 2,
+    "layerId": "eclipse-fragments",
+    "count": 36,
+    "rig": {
+      "keyColor": "#ffd4a3",
+      "fillColor": "#ff754c",
+      "keyPosition": [
+        4,
+        7,
+        5
+      ],
+      "ambientColor": "#c9a184",
+      "fillPosition": [
+        -4,
+        1,
+        -2
+      ],
+      "keyIntensity": 3.2,
+      "fillIntensity": 12,
+      "ambientIntensity": 1.15
+    },
+    "rebuild": "chars",
+    "timeline": 16
+  },
+  "performance": {
+    "before": {
+      "frames": 73,
+      "fps": 61,
+      "meanFrameMs": 16.89,
+      "p95FrameMs": 17.3,
+      "jsHeapBytes": 97053930
+    },
+    "during": {
+      "frames": 47,
+      "fps": 39,
+      "meanFrameMs": 26.23,
+      "p95FrameMs": 33.9,
+      "jsHeapBytes": 87685771
+    },
+    "after": {
+      "frames": 18,
+      "fps": 15,
+      "meanFrameMs": 67.52,
+      "p95FrameMs": 83.4,
+      "jsHeapBytes": 89949221
+    },
+    "environment": "Brave headless + SwiftShader, 1440×900; 1.2 s RAF samples. Compare phase values directionally; software GPU is not representative of physical hardware."
+  },
+  "exit": {
+    "elapsedMs": 1013,
+    "frameSamples": 2,
+    "distinctCanvasFrames": 2,
+    "opacitySamples": [
+      {
+        "ms": 51,
+        "opacity": 1,
+        "alive": true
+      },
+      {
+        "ms": 120,
+        "opacity": 1,
+        "alive": true
+      },
+      {
+        "ms": 1013,
+        "opacity": 0.0770754,
+        "alive": true
+      }
+    ],
+    "aliveAtStart": true,
+    "snapshotVisibleAtEnd": true,
+    "visibleAt120ms": true
+  },
+  "duringDeath": {
+    "title": "RECOMPONER.RECOMPONER.",
+    "canvas": true,
+    "alive": false,
+    "sky": "skybox:/assets/skybox/Cubemap/Cubemap_Sky_04-512x512.png"
+  },
+  "after": {
+    "alive": true,
+    "hud": "visible",
+    "cameraPaused": false,
+    "sky": "skybox:/assets/skybox/Cubemap/Cubemap_Sky_04-512x512.png"
+  },
+  "skyIntact": true,
+  "consecutiveDeaths": [
+    {
+      "deathIndex": 2,
+      "canvasPresent": true,
+      "alive": true,
+      "hud": "visible",
+      "errors": 0
+    },
+    {
+      "deathIndex": 3,
+      "canvasPresent": true,
+      "alive": true,
+      "hud": "visible",
+      "errors": 0
+    }
+  ],
+  "video": "work/viper-motion-1.2/videos/reconstruccion-muerte-respawn-3x.webm",
+  "errors": [],
+  "auth": "temporary local QA account (credentials not recorded)"
+}

@@ -1,0 +1,351 @@
+{
+	"schemaVersion": 2,
+	"name": "Edición especial",
+	"description": "Portada de periódico en papel crema con titular serif en máscara, sello rojo en pulso y salida por barrido.",
+	"compatibleTypes": ["death"],
+	"durationMs": 4500,
+	"speed": 1,
+	"intensity": 1,
+	"params": {
+		"accent": {
+			"type": "color",
+			"label": "Rojo editorial",
+			"value": "#c81e1e"
+		}
+	},
+	"layers": [
+		{
+			"id": "papel-fondo",
+			"type": "panel",
+			"x": 50,
+			"y": 50,
+			"width": 100,
+			"height": 100,
+			"style": {
+				"backgroundColor": "#f4efe2"
+			}
+		},
+		{
+			"id": "cabecera-regla-sup",
+			"type": "panel",
+			"x": 50,
+			"y": 11,
+			"width": 88,
+			"height": 0.45,
+			"style": {
+				"backgroundColor": "#141210"
+			}
+		},
+		{
+			"id": "cabecera-diario",
+			"type": "text",
+			"content": "LA GACETA DE VIPER  ·  EDICIÓN EXTRAORDINARIA",
+			"editable": { "label": "Cabecera" },
+			"x": 50,
+			"y": 15,
+			"width": 88,
+			"height": 5,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 16,
+				"fontWeight": 700,
+				"color": "#2c2620",
+				"textAlign": "center",
+				"letterSpacing": 4
+			}
+		},
+		{
+			"id": "linea-roja",
+			"type": "panel",
+			"x": 50,
+			"y": 20,
+			"width": 88,
+			"height": 0.65,
+			"style": {
+				"backgroundColor": "var(--vm-accent)"
+			}
+		},
+		{
+			"id": "sello-urgente",
+			"type": "badge",
+			"content": "ÚLTIMA HORA",
+			"editable": { "label": "Sello" },
+			"x": 15,
+			"y": 27,
+			"width": 18,
+			"height": 5,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 14,
+				"fontWeight": 700,
+				"color": "#fffaf0",
+				"backgroundColor": "var(--vm-accent)",
+				"borderRadius": 2,
+				"letterSpacing": 3,
+				"textAlign": "center",
+				"padding": "4px 10px"
+			}
+		},
+		{
+			"id": "fecha-edicion",
+			"type": "text",
+			"content": "VIDAS: {remaining_lives}  ·  {game_mode}",
+			"editable": { "label": "Edición" },
+			"x": 72,
+			"y": 27,
+			"width": 44,
+			"height": 5,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 15,
+				"fontWeight": 600,
+				"color": "#4a433b",
+				"textAlign": "right",
+				"letterSpacing": 2
+			}
+		},
+		{
+			"id": "titular",
+			"type": "title",
+			"content": "CAÍDA EN PORTADA",
+			"editable": { "label": "Titular" },
+			"split": { "by": "words", "mask": true },
+			"x": 50,
+			"y": 46,
+			"width": 88,
+			"height": 24,
+			"style": {
+				"fontFamily": "serif",
+				"fontSize": 108,
+				"fontWeight": 900,
+				"color": "#141210",
+				"textAlign": "center",
+				"lineHeight": 0.98,
+				"letterSpacing": -1,
+				"textShadow": "none"
+			}
+		},
+		{
+			"id": "regla-inf",
+			"type": "panel",
+			"x": 50,
+			"y": 63,
+			"width": 88,
+			"height": 0.35,
+			"style": {
+				"backgroundColor": "#141210"
+			}
+		},
+		{
+			"id": "subtitulo-causa",
+			"type": "subtitle",
+			"content": "CRÓNICA: {cause}  ·  POR {killer_name}",
+			"editable": { "label": "Crónica" },
+			"x": 34,
+			"y": 71,
+			"width": 56,
+			"height": 8,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 18,
+				"fontWeight": 600,
+				"color": "#2b251f",
+				"textAlign": "left",
+				"letterSpacing": 1
+			}
+		},
+		{
+			"id": "cuenta-regresiva",
+			"type": "respawn_countdown",
+			"content": "PRÓXIMA EDICIÓN EN {countdown}s",
+			"x": 78,
+			"y": 71,
+			"width": 32,
+			"height": 7,
+			"style": {
+				"fontFamily": "mono",
+				"fontSize": 16,
+				"fontWeight": 700,
+				"color": "var(--vm-accent)",
+				"textAlign": "right",
+				"letterSpacing": 1
+			}
+		},
+		{
+			"id": "boton-reaparecer",
+			"type": "action_button",
+			"content": "VOLVER A SALIR",
+			"action": "respawn",
+			"x": 50,
+			"y": 85,
+			"width": 26,
+			"height": 8,
+			"style": {
+				"fontFamily": "serif",
+				"fontSize": 22,
+				"fontWeight": 700,
+				"color": "#f4efe2",
+				"backgroundColor": "#141210",
+				"borderRadius": 0,
+				"letterSpacing": 3,
+				"textAlign": "center",
+				"boxShadow": "none"
+			}
+		}
+	],
+	"timeline": [
+		{
+			"name": "Regla superior",
+			"target": "cabecera-regla-sup",
+			"phase": "enter",
+			"at": 0,
+			"duration": 500,
+			"properties": {
+				"scaleX": [0, 1],
+				"opacity": [0, 1]
+			},
+			"ease": "outExpo"
+		},
+		{
+			"name": "Línea roja",
+			"target": "linea-roja",
+			"phase": "enter",
+			"at": 80,
+			"duration": 580,
+			"properties": {
+				"scaleX": [0, 1],
+				"opacity": [0, 1]
+			},
+			"ease": "outExpo"
+		},
+		{
+			"name": "Cabecera diario",
+			"target": "cabecera-diario",
+			"phase": "enter",
+			"at": 100,
+			"duration": 420,
+			"properties": {
+				"opacity": [0, 1],
+				"translateY": [-10, 0]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Sello urgente",
+			"target": "sello-urgente",
+			"phase": "enter",
+			"at": 160,
+			"duration": 400,
+			"properties": {
+				"opacity": [0, 1],
+				"scale": [0.85, 1]
+			},
+			"ease": "outBack"
+		},
+		{
+			"name": "Fecha edición",
+			"target": "fecha-edicion",
+			"phase": "enter",
+			"at": 180,
+			"duration": 420,
+			"properties": {
+				"opacity": [0, 1]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Titular por palabras",
+			"target": "titular",
+			"segments": "words",
+			"phase": "enter",
+			"at": 160,
+			"duration": 750,
+			"properties": {
+				"translateY": ["115%", "0%"],
+				"opacity": [0, 1]
+			},
+			"ease": "outExpo",
+			"stagger": { "each": 95, "from": "first" }
+		},
+		{
+			"name": "Regla inferior",
+			"target": "regla-inf",
+			"phase": "enter",
+			"at": 520,
+			"duration": 500,
+			"properties": {
+				"scaleX": [0, 1],
+				"opacity": [0, 1]
+			},
+			"ease": "outExpo"
+		},
+		{
+			"name": "Subtítulo causa",
+			"target": "subtitulo-causa",
+			"phase": "enter",
+			"at": 620,
+			"duration": 480,
+			"properties": {
+				"opacity": [0, 1],
+				"translateY": [14, 0]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Cuenta regresiva",
+			"target": "cuenta-regresiva",
+			"phase": "enter",
+			"at": 700,
+			"duration": 440,
+			"properties": {
+				"opacity": [0, 1]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Botón reaparecer",
+			"target": "boton-reaparecer",
+			"phase": "enter",
+			"at": 780,
+			"duration": 480,
+			"properties": {
+				"opacity": [0, 1],
+				"translateY": [16, 0]
+			},
+			"ease": "outCubic"
+		},
+		{
+			"name": "Pulso sello rojo",
+			"effect": "pulso",
+			"target": "sello-urgente",
+			"phase": "ambient",
+			"at": 0,
+			"duration": 1800,
+			"options": { "amount": 0.05 },
+			"editable": true
+		},
+		{
+			"name": "Barrido titular",
+			"effect": "barrido",
+			"target": "titular",
+			"segments": "words",
+			"phase": "exit",
+			"at": 0,
+			"duration": 600,
+			"options": { "direction": "right", "each": 50 },
+			"editable": true
+		},
+		{
+			"name": "Salida papel",
+			"target": "papel-fondo",
+			"phase": "exit",
+			"at": 200,
+			"duration": 450,
+			"properties": {
+				"opacity": [1, 0]
+			},
+			"ease": "inCubic"
+		}
+	],
+	"css": "[data-element-id=\"papel-fondo\"] { background-image: repeating-linear-gradient(0deg, rgba(20, 18, 16, 0.025) 0px, rgba(20, 18, 16, 0.025) 1px, transparent 1px, transparent 28px); }\n[data-element-id=\"cabecera-regla-sup\"], [data-element-id=\"linea-roja\"], [data-element-id=\"regla-inf\"] { transform-origin: left center; }\n[data-element-id=\"boton-reaparecer\"] { border: 2px solid #141210; }"
+}

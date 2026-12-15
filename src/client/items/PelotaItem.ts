@@ -55,7 +55,15 @@ export class PelotaItem extends Item {
         this.damage,
         this.bulletDrop,
         this.rebote,
-        false
+        false,
+        false,
+        false,
+        "Ninguno",
+        "Ninguno",
+        false,
+        false,
+        "Ninguno",
+        { id: this.id, label: this.name }
       );
     }
   }

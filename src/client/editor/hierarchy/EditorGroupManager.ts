@@ -66,11 +66,99 @@ export class EditorGroupManager {
 	// Estado de arrastre de conectores 3D
 	private connectorDrag: ConnectorDragState | null = null;
 	interaction: any = null;
+	public selectionManager?: any;
 	private pointerId: number | null = null;
 	private rubberBandLine: THREE.Line | null = null;
+	private pendingConnectorPress: {
+		pointerId: number;
+		startX: number;
+		startY: number;
+		hitConnector: any;
+		sourceNodeId: string;
+		isGroupNode: boolean;
+		isReparent: boolean;
+		targetObject: THREE.Object3D | null;
+		dragPlane: THREE.Plane;
+		startIntersection: THREE.Vector3;
+		hitPoint: THREE.Vector3;
+	} | null = null;
+	private matConnectorSelected = new THREE.MeshBasicMaterial({
+		color: 0x3b82f6,
+		depthTest: false,
+		depthWrite: false,
+	});
 
 	// Callback emitido ante cambios en la jerarquía
 	public onHierarchyChanged?: () => void;
+
+	// Geometrías y materiales compartidos para rendimiento zero-allocation en modo acoples
+	private sharedBoxGeom = new THREE.BoxGeometry(0.35, 0.25, 0.35);
+	private sharedSphereGeom = new THREE.SphereGeometry(0.55, 16, 16);
+
+	private matPivotTargetNormal = new THREE.MeshStandardMaterial({
+		color: 0x38bdf8,
+		emissive: 0x0284c7,
+		emissiveIntensity: 0.6,
+		transparent: true,
+		opacity: 0.85,
+		depthTest: false,
+	});
+	private matPivotTargetValid = new THREE.MeshStandardMaterial({
+		color: 0x22c55e,
+		emissive: 0x15803d,
+		emissiveIntensity: 1.0,
+		transparent: true,
+		opacity: 0.95,
+		depthTest: false,
+	});
+	private matPivotTargetInvalid = new THREE.MeshStandardMaterial({
+		color: 0xef4444,
+		emissive: 0xb91c1c,
+		emissiveIntensity: 1.0,
+		transparent: true,
+		opacity: 0.95,
+		depthTest: false,
+	});
+	private matConnectorConnected = new THREE.MeshStandardMaterial({
+		color: 0x10b981,
+		emissive: 0x059669,
+		emissiveIntensity: 0.8,
+		depthTest: false,
+	});
+	private matConnectorDisconnected = new THREE.MeshStandardMaterial({
+		color: 0x94a3b8,
+		emissive: 0x475569,
+		emissiveIntensity: 0.8,
+		depthTest: false,
+	});
+	private matConnectorMove = new THREE.MeshStandardMaterial({
+		color: 0x06b6d4,
+		emissive: 0x0891b2,
+		emissiveIntensity: 1.0,
+		depthTest: false,
+	});
+	private matConnectorReparent = new THREE.MeshStandardMaterial({
+		color: 0xf59e0b,
+		emissive: 0xd97706,
+		emissiveIntensity: 1.0,
+		depthTest: false,
+	});
+	private matLine = new THREE.LineBasicMaterial({
+		color: 0x00ffcc,
+		transparent: true,
+		opacity: 0.8,
+		depthTest: false,
+	});
+	private matRubberBand = new THREE.LineBasicMaterial({
+		color: 0xf59e0b,
+		linewidth: 2,
+		depthTest: false,
+	});
+
+	private connectorMeshes = new Map<string, THREE.Mesh>();
+	private pivotTargetMeshes = new Map<string, THREE.Mesh>();
+	private couplingLines = new Map<string, THREE.Line>();
+	private lastHoveredTargetMesh: THREE.Mesh | null = null;
 
 	constructor(hierarchy: EditorHierarchyModel, scene: THREE.Scene, history?: EditorCommandHistory) {
 		this.hierarchy = hierarchy;
@@ -177,6 +265,21 @@ export class EditorGroupManager {
 	/**
 	 * Obtiene o crea el proxy de pivote para un grupo en la escena.
 	 */
+	removeGroupProxy(groupId: string) {
+		const proxy = this.pivotProxies.get(groupId);
+		if (proxy) {
+			this.scene.remove(proxy);
+			proxy.traverse((child: any) => {
+				child.geometry?.dispose?.();
+				if (child.material) {
+					if (Array.isArray(child.material)) child.material.forEach((m: any) => m.dispose?.());
+					else child.material.dispose?.();
+				}
+			});
+			this.pivotProxies.delete(groupId);
+		}
+	}
+
 	getOrCreatePivotProxy(groupId: string): THREE.Object3D {
 		let proxy = this.pivotProxies.get(groupId);
 		if (!proxy) {
@@ -240,14 +343,15 @@ export class EditorGroupManager {
 	/**
 	 * Calcula el centro geométrico de todos los objetos directos o indirectos del grupo.
 	 */
-	calculateGroupCenter(groupId: string, objectResolver: (uuid: string) => THREE.Object3D | null): THREE.Vector3 {
+	calculateGroupCenter(groupId: string, objectResolver?: (uuid: string) => THREE.Object3D | null): THREE.Vector3 {
+		const resolver = objectResolver || this.lastResolver || ((id: string) => this.selectionManager?.resolveObject(id) || null);
 		const descendants = this.hierarchy.getDescendants(groupId);
 		const center = new THREE.Vector3();
 		let count = 0;
 
 		descendants.forEach((node) => {
 			if (!node.isGroup) {
-				const obj = objectResolver(node.id);
+				const obj = resolver(node.id);
 				if (obj) {
 					center.add(obj.position);
 					count++;
@@ -264,8 +368,9 @@ export class EditorGroupManager {
 	/**
 	 * Inicializa o recalcula el pivote central de un grupo a partir de sus objetos.
 	 */
-	recenterGroupPivot(groupId: string, objectResolver: (uuid: string) => THREE.Object3D | null): THREE.Vector3 {
-		const center = this.calculateGroupCenter(groupId, objectResolver);
+	recenterGroupPivot(groupId: string, objectResolver?: (uuid: string) => THREE.Object3D | null): THREE.Vector3 {
+		const resolver = objectResolver || this.lastResolver || ((id: string) => this.selectionManager?.resolveObject(id) || null);
+		const center = this.calculateGroupCenter(groupId, resolver);
 		const proxy = this.getOrCreatePivotProxy(groupId);
 		proxy.position.copy(center);
 		proxy.quaternion.identity();
@@ -304,7 +409,7 @@ export class EditorGroupManager {
 					});
 				}
 			} else {
-				const subProxy = this.pivotProxies.get(node.id);
+				const subProxy = this.getOrCreatePivotProxy(node.id);
 				if (subProxy) {
 					subProxy.updateMatrixWorld(true);
 					initialTransforms.set(node.id, {
@@ -392,10 +497,10 @@ export class EditorGroupManager {
 					// Sincronizar cuerpo físico Rapier si existe
 					if (obj.userData?.rigidBody) {
 						if (typeof obj.userData.rigidBody.setTranslation === "function") {
-							obj.userData.rigidBody.setTranslation({ x: nextPos.x, y: nextPos.y, z: nextPos.z });
+							obj.userData.rigidBody.setTranslation({ x: nextPos.x, y: nextPos.y, z: nextPos.z }, true);
 						}
 						if (typeof obj.userData.rigidBody.setRotation === "function") {
-							obj.userData.rigidBody.setRotation({ x: nextQuat.x, y: nextQuat.y, z: nextQuat.z, w: nextQuat.w });
+							obj.userData.rigidBody.setRotation({ x: nextQuat.x, y: nextQuat.y, z: nextQuat.z, w: nextQuat.w }, true);
 						}
 					}
 
@@ -404,7 +509,7 @@ export class EditorGroupManager {
 					}
 				}
 			} else {
-				const subProxy = this.pivotProxies.get(node.id);
+				const subProxy = this.getOrCreatePivotProxy(node.id);
 				if (subProxy) {
 					const nextSubMat = deltaMatrix.clone().multiply(initial.matrix);
 					const nextPos = new THREE.Vector3();
@@ -420,6 +525,11 @@ export class EditorGroupManager {
 						x: nextPos.x,
 						y: nextPos.y,
 						z: nextPos.z,
+					}, {
+						x: nextQuat.x,
+						y: nextQuat.y,
+						z: nextQuat.z,
+						w: nextQuat.w,
 					});
 				}
 			}
@@ -466,25 +576,28 @@ export class EditorGroupManager {
 	// ── Conectores 3D Interactivos y Líneas de Acople ───────────────────────────
 
 	private clearCouplingVisuals() {
-		while (this.couplingLinesGroup.children.length > 0) {
-			const child = this.couplingLinesGroup.children.pop();
-			if (child && (child as THREE.Line).geometry) {
-				(child as THREE.Line).geometry.dispose();
-				((child as THREE.Line).material as THREE.Material).dispose();
-			}
+		for (const line of this.couplingLines.values()) {
+			this.couplingLinesGroup.remove(line);
+			line.geometry.dispose();
 		}
+		this.couplingLines.clear();
 
-		while (this.couplingConnectorsGroup.children.length > 0) {
-			const child = this.couplingConnectorsGroup.children.pop();
-			if (child && (child as THREE.Mesh).geometry) {
-				(child as THREE.Mesh).geometry.dispose();
-				((child as THREE.Mesh).material as THREE.Material).dispose();
-			}
+		for (const mesh of this.pivotTargetMeshes.values()) {
+			this.couplingConnectorsGroup.remove(mesh);
 		}
+		this.pivotTargetMeshes.clear();
+
+		for (const mesh of this.connectorMeshes.values()) {
+			this.couplingConnectorsGroup.remove(mesh);
+		}
+		this.connectorMeshes.clear();
+
+		this.lastHoveredTargetMesh = null;
 	}
 
 	/**
-	 * Actualiza las líneas y los marcadores interactivos en la escena 3D.
+	 * Actualiza de forma incremental las líneas y los marcadores interactivos en la escena 3D.
+	 * Reutiliza geometrías, materiales y mallas sin destrucciones masivas por fotograma.
 	 */
 	updateCouplingVisuals(objectResolver?: (uuid: string) => THREE.Object3D | null) {
 		if (!this.isCouplingModeActive) return;
@@ -492,25 +605,34 @@ export class EditorGroupManager {
 		const resolver = this.lastResolver;
 		if (!resolver) return;
 
-		this.clearCouplingVisuals();
-
 		const allNodes = this.hierarchy.getAllNodes();
 		const groups = allNodes.filter((n) => n.isGroup);
 
-		// 1. Líneas de conexión entre pivotes y miembros
-		const lineMaterial = new THREE.LineBasicMaterial({
-			color: 0x00ffcc,
-			transparent: true,
-			opacity: 0.8,
-			depthTest: false,
-		});
+		const activeLineKeys = new Set<string>();
+		const activePivotTargetKeys = new Set<string>();
+		const activeConnectorKeys = new Set<string>();
 
-		groups.forEach((groupNode) => {
+		// 1. Líneas de conexión entre pivotes y miembros, y marcadores de pivote
+		for (let g = 0; g < groups.length; g++) {
+			const groupNode = groups[g];
 			const proxy = this.pivotProxies.get(groupNode.id);
-			if (!proxy) return;
+			if (!proxy) continue;
+
+			// Marcador de pivote del grupo (destino de acople)
+			activePivotTargetKeys.add(groupNode.id);
+			let pivotTargetMesh = this.pivotTargetMeshes.get(groupNode.id);
+			if (!pivotTargetMesh) {
+				pivotTargetMesh = new THREE.Mesh(this.sharedSphereGeom, this.matPivotTargetNormal);
+				pivotTargetMesh.userData.isCouplingPivotTarget = true;
+				pivotTargetMesh.userData.groupId = groupNode.id;
+				this.couplingConnectorsGroup.add(pivotTargetMesh);
+				this.pivotTargetMeshes.set(groupNode.id, pivotTargetMesh);
+			}
+			pivotTargetMesh.position.copy(proxy.position);
 
 			const children = this.hierarchy.getChildren(groupNode.id);
-			children.forEach((childNode) => {
+			for (let c = 0; c < children.length; c++) {
+				const childNode = children[c];
 				let targetPosition: THREE.Vector3 | null = null;
 
 				if (childNode.isGroup) {
@@ -522,44 +644,43 @@ export class EditorGroupManager {
 				}
 
 				if (targetPosition) {
-					const points = [proxy.position.clone(), targetPosition.clone()];
-					const geom = new THREE.BufferGeometry().setFromPoints(points);
-					const line = new THREE.Line(geom, lineMaterial.clone());
-					line.renderOrder = 1000;
-					this.couplingLinesGroup.add(line);
+					const lineKey = `${groupNode.id}->${childNode.id}`;
+					activeLineKeys.add(lineKey);
+					let line = this.couplingLines.get(lineKey);
+					if (!line) {
+						const positions = new Float32Array([
+							proxy.position.x, proxy.position.y, proxy.position.z,
+							targetPosition.x, targetPosition.y, targetPosition.z,
+						]);
+						const geom = new THREE.BufferGeometry();
+						geom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+						line = new THREE.Line(geom, this.matLine);
+						line.renderOrder = 1000;
+						this.couplingLinesGroup.add(line);
+						this.couplingLines.set(lineKey, line);
+					} else {
+						const posAttr = line.geometry.attributes.position as THREE.BufferAttribute;
+						posAttr.setXYZ(0, proxy.position.x, proxy.position.y, proxy.position.z);
+						posAttr.setXYZ(1, targetPosition.x, targetPosition.y, targetPosition.z);
+						posAttr.needsUpdate = true;
+					}
 				}
-			});
+			}
+		}
 
-			// 2. Marcador 3D interactivo en el pivote del grupo (Destino válido / inválido de acople)
-			const pivotTargetMesh = new THREE.Mesh(
-				new THREE.SphereGeometry(0.55, 16, 16),
-				new THREE.MeshStandardMaterial({
-					color: 0x38bdf8,
-					emissive: 0x0284c7,
-					emissiveIntensity: 0.6,
-					transparent: true,
-					opacity: 0.85,
-					depthTest: false,
-				})
-			);
-			pivotTargetMesh.position.copy(proxy.position);
-			pivotTargetMesh.userData.isCouplingPivotTarget = true;
-			pivotTargetMesh.userData.groupId = groupNode.id;
-			this.couplingConnectorsGroup.add(pivotTargetMesh);
-		});
-
-		// 3. Marcadores 3D interactivos en cada objeto y subgrupo (Origen de acople)
-		allNodes.forEach((node) => {
+		// 2. Marcadores 3D interactivos en cada objeto y subgrupo (Origen de acople)
+		for (let n = 0; n < allNodes.length; n++) {
+			const node = allNodes[n];
 			let worldPos: THREE.Vector3 | null = null;
 			let boxHeight = 1.0;
 
 			if (node.isGroup) {
 				const proxy = this.pivotProxies.get(node.id);
-				if (proxy) worldPos = proxy.position.clone();
+				if (proxy) worldPos = proxy.position;
 			} else {
 				const obj = resolver(node.id);
 				if (obj) {
-					worldPos = obj.position.clone();
+					worldPos = obj.position;
 					if (obj.userData?.originalScale?.y) {
 						boxHeight = obj.userData.originalScale.y;
 					}
@@ -567,37 +688,78 @@ export class EditorGroupManager {
 			}
 
 			if (worldPos) {
+				activeConnectorKeys.add(node.id);
 				const isConnected = !!node.parentId;
-				// Recuadro superior de acople colocado encima del objeto
-				const connectorPos = worldPos.clone().add(new THREE.Vector3(0, Math.max(0.6, boxHeight / 2 + 0.35), 0));
+				const offsetY = Math.max(0.6, boxHeight / 2 + 0.35);
 
-				const connectorColor = isConnected ? 0x10b981 : 0x94a3b8;
-				const emissiveColor = isConnected ? 0x059669 : 0x475569;
+				let connectorMesh = this.connectorMeshes.get(node.id);
+				const isSelected = this.selectionManager ? this.selectionManager.isSelected(node.id) : false;
+				const targetMat = isSelected ? this.matConnectorSelected : (isConnected ? this.matConnectorConnected : this.matConnectorDisconnected);
 
-				const connectorMesh = new THREE.Mesh(
-					new THREE.BoxGeometry(0.35, 0.25, 0.35),
-					new THREE.MeshStandardMaterial({
-						color: connectorColor,
-						emissive: emissiveColor,
-						emissiveIntensity: 0.8,
-						depthTest: false,
-					})
-				);
-				connectorMesh.position.copy(connectorPos);
-				connectorMesh.userData.isCouplingConnectorSource = true;
-				connectorMesh.userData.nodeId = node.id;
+				if (!connectorMesh) {
+					connectorMesh = new THREE.Mesh(this.sharedBoxGeom, targetMat);
+					connectorMesh.userData.isCouplingConnectorSource = true;
+					connectorMesh.userData.nodeId = node.id;
+					this.couplingConnectorsGroup.add(connectorMesh);
+					this.connectorMeshes.set(node.id, connectorMesh);
+				} else if (
+					!this.connectorDrag ||
+					this.connectorDrag.sourceNodeId !== node.id
+				) {
+					if (connectorMesh.material !== targetMat) {
+						connectorMesh.material = targetMat;
+					}
+				}
+
+				connectorMesh.position.set(worldPos.x, worldPos.y + offsetY, worldPos.z);
 				connectorMesh.userData.isConnected = isConnected;
 				connectorMesh.userData.parentId = node.parentId;
 				connectorMesh.userData.isGroup = node.isGroup;
 				connectorMesh.userData.helpText = isConnected
 					? "Recuadro de Acople (Arrastra para mover en 3D | Shift+Arrastra para acoplar | Clic derecho para desacoplar)"
 					: "Recuadro de Acople (Arrastra para mover en 3D | Shift+Arrastra para vincular a grupo)";
-				this.couplingConnectorsGroup.add(connectorMesh);
 			}
-		});
+		}
+
+		// 3. Limpiar elementos eliminados
+		for (const [key, line] of this.couplingLines.entries()) {
+			if (!activeLineKeys.has(key)) {
+				this.couplingLinesGroup.remove(line);
+				line.geometry.dispose();
+				this.couplingLines.delete(key);
+			}
+		}
+
+		for (const [key, mesh] of this.pivotTargetMeshes.entries()) {
+			if (!activePivotTargetKeys.has(key)) {
+				this.couplingConnectorsGroup.remove(mesh);
+				this.pivotTargetMeshes.delete(key);
+			}
+		}
+
+		for (const [key, mesh] of this.connectorMeshes.entries()) {
+			if (!activeConnectorKeys.has(key)) {
+				this.couplingConnectorsGroup.remove(mesh);
+				this.connectorMeshes.delete(key);
+			}
+		}
 	}
 
 	// ── Manejadores de eventos de puntero para arrastre 3D de conectores ─────────
+
+	public isPointerOverConnector(event: MouseEvent | PointerEvent): boolean {
+		if (!this.isCouplingModeActive || !this.camera || !this.domElement) return false;
+		if (this.connectorDrag) return true;
+		const rect = this.domElement.getBoundingClientRect();
+		const mouse = new THREE.Vector2(
+			((event.clientX - rect.left) / rect.width) * 2 - 1,
+			-((event.clientY - rect.top) / rect.height) * 2 + 1
+		);
+		const raycaster = new THREE.Raycaster();
+		raycaster.setFromCamera(mouse, this.camera);
+		const hits = raycaster.intersectObjects(this.couplingConnectorsGroup.children, true);
+		return hits.some((h) => h.object.userData?.isCouplingConnectorSource || h.object.userData?.isCouplingPivotTarget);
+	}
 
 	private getRaycaster(event: PointerEvent): THREE.Raycaster | null {
 		if (!this.camera || !this.domElement) return null;
@@ -649,7 +811,6 @@ export class EditorGroupManager {
 
 			// Clic izquierdo:
 			if (event.button === 0) {
-				if (this.interaction && !this.interaction.begin("connector-drag", this.cancelConnectorDrag)) return;
 				this.pointerId = event.pointerId;
 				this.domElement?.setPointerCapture?.(event.pointerId);
 				event.preventDefault();
@@ -667,57 +828,72 @@ export class EditorGroupManager {
 				const intersectPoint = new THREE.Vector3();
 				raycaster.ray.intersectPlane(dragPlane, intersectPoint);
 
-				this.connectorDrag = {
-					mode: isReparent ? "reparent" : "move",
+				this.pendingConnectorPress = {
+					pointerId: event.pointerId,
+					startX: event.clientX,
+					startY: event.clientY,
+					hitConnector,
 					sourceNodeId,
-					sourceMarker: hitConnector.object,
-					initialMarkerPos: hitConnector.object.position.clone(),
+					isGroupNode,
+					isReparent,
 					targetObject,
-					initialObjectPos: targetObject ? targetObject.position.clone() : (hitConnector.point ? hitConnector.point.clone() : new THREE.Vector3()),
-					startIntersection: intersectPoint.clone(),
 					dragPlane,
-					currentPointerPos: intersectPoint.clone(),
-					hoveredTargetGroupId: null,
-					isValidTarget: false,
+					startIntersection: intersectPoint.clone(),
+					hitPoint: (hitConnector.point ? hitConnector.point.clone() : hitConnector.object.position.clone()),
 				};
-
-				if (isReparent) {
-					// Resaltar conector en amarillo brillante para reparenting
-					(hitConnector.object as THREE.Mesh).material = new THREE.MeshStandardMaterial({
-						color: 0xf59e0b,
-						emissive: 0xd97706,
-						emissiveIntensity: 1.0,
-						depthTest: false,
-					});
-
-					// Línea elástica rubberband
-					const geom = new THREE.BufferGeometry().setFromPoints([
-						hitConnector.object.position.clone(),
-						intersectPoint.clone(),
-					]);
-					const mat = new THREE.LineBasicMaterial({
-						color: 0xf59e0b,
-						linewidth: 2,
-						depthTest: false,
-					});
-					this.rubberBandLine = new THREE.Line(geom, mat);
-					this.rubberBandLine.renderOrder = 2000;
-					this.scene.add(this.rubberBandLine);
-				} else {
-					// Modo traslación espacial 3D: Resaltar en cian brillante
-					(hitConnector.object as THREE.Mesh).material = new THREE.MeshStandardMaterial({
-						color: 0x06b6d4,
-						emissive: 0x0891b2,
-						emissiveIntensity: 1.0,
-						depthTest: false,
-					});
-				}
 			}
 		}
 	}
 
 	private handlePointerMove(event: PointerEvent) {
-		if (!this.connectorDrag || !this.camera || (this.pointerId != null && event.pointerId !== this.pointerId)) return;
+		if (!this.camera || (this.pointerId != null && event.pointerId !== this.pointerId)) return;
+
+		// Diferenciar tap corto vs arrastre si hay un clic pendiente en el conector
+		if (this.pendingConnectorPress && !this.connectorDrag) {
+			const dist = Math.hypot(
+				event.clientX - this.pendingConnectorPress.startX,
+				event.clientY - this.pendingConnectorPress.startY
+			);
+			if (dist > (this.interaction?.rightClickDragThreshold ?? 6)) {
+				if (this.interaction && !this.interaction.begin("connector-drag", this.cancelConnectorDrag)) {
+					this.pendingConnectorPress = null;
+					return;
+				}
+				const p = this.pendingConnectorPress;
+				this.connectorDrag = {
+					mode: p.isReparent ? "reparent" : "move",
+					sourceNodeId: p.sourceNodeId,
+					sourceMarker: p.hitConnector.object,
+					initialMarkerPos: p.hitConnector.object.position.clone(),
+					targetObject: p.targetObject,
+					initialObjectPos: p.targetObject ? p.targetObject.position.clone() : p.hitPoint.clone(),
+					startIntersection: p.startIntersection.clone(),
+					dragPlane: p.dragPlane,
+					currentPointerPos: p.startIntersection.clone(),
+					hoveredTargetGroupId: null,
+					isValidTarget: false,
+				};
+
+				if (p.isReparent) {
+					(p.hitConnector.object as THREE.Mesh).material = this.matConnectorReparent;
+					const positions = new Float32Array([
+						p.hitConnector.object.position.x, p.hitConnector.object.position.y, p.hitConnector.object.position.z,
+						p.startIntersection.x, p.startIntersection.y, p.startIntersection.z,
+					]);
+					const geom = new THREE.BufferGeometry();
+					geom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+					this.rubberBandLine = new THREE.Line(geom, this.matRubberBand.clone());
+					this.rubberBandLine.renderOrder = 2000;
+					this.scene.add(this.rubberBandLine);
+				} else {
+					(p.hitConnector.object as THREE.Mesh).material = this.matConnectorMove;
+				}
+			} else {
+				return;
+			}
+		}
+
+		if (!this.connectorDrag) return;
 
 		const raycaster = this.getRaycaster(event);
 		if (!raycaster) return;
@@ -740,7 +916,7 @@ export class EditorGroupManager {
 							x: nextPos.x,
 							y: nextPos.y,
 							z: nextPos.z,
-						});
+						}, true);
 					}
 				}
 
@@ -755,41 +931,34 @@ export class EditorGroupManager {
 
 		// Modo Reparenting: actualizar rubberband y detección de objetivos válidos
 		if (this.rubberBandLine) {
-			this.rubberBandLine.geometry.setFromPoints([
-				this.connectorDrag.sourceMarker.position.clone(),
-				intersectPoint.clone(),
-			]);
+			const posAttr = this.rubberBandLine.geometry.attributes.position as THREE.BufferAttribute;
+			posAttr.setXYZ(0, this.connectorDrag.sourceMarker.position.x, this.connectorDrag.sourceMarker.position.y, this.connectorDrag.sourceMarker.position.z);
+			posAttr.setXYZ(1, intersectPoint.x, intersectPoint.y, intersectPoint.z);
+			posAttr.needsUpdate = true;
 		}
 
 		const intersects = raycaster.intersectObjects(this.couplingConnectorsGroup.children, true);
 		const hitTarget = intersects.find((h) => h.object.userData?.isCouplingPivotTarget);
 
-		this.couplingConnectorsGroup.children.forEach((c) => {
-			if (c.userData?.isCouplingPivotTarget) {
-				const mesh = c as THREE.Mesh;
-				(mesh.material as THREE.MeshStandardMaterial).color.setHex(0x38bdf8);
-				(mesh.material as THREE.MeshStandardMaterial).emissive.setHex(0x0284c7);
-			}
-		});
-
 		if (hitTarget) {
-			const targetGroupId = hitTarget.object.userData.groupId;
+			const targetMesh = hitTarget.object as THREE.Mesh;
+			const targetGroupId = targetMesh.userData.groupId;
 			const validation = this.hierarchy.canReparent(this.connectorDrag.sourceNodeId, targetGroupId);
 
-			const targetMesh = hitTarget.object as THREE.Mesh;
-			const targetMat = targetMesh.material as THREE.MeshStandardMaterial;
+			if (this.lastHoveredTargetMesh && this.lastHoveredTargetMesh !== targetMesh) {
+				this.lastHoveredTargetMesh.material = this.matPivotTargetNormal;
+			}
+			this.lastHoveredTargetMesh = targetMesh;
 
 			if (validation.allowed) {
-				targetMat.color.setHex(0x22c55e);
-				targetMat.emissive.setHex(0x15803d);
+				targetMesh.material = this.matPivotTargetValid;
 				if (this.rubberBandLine) {
 					(this.rubberBandLine.material as THREE.LineBasicMaterial).color.setHex(0x22c55e);
 				}
 				this.connectorDrag.hoveredTargetGroupId = targetGroupId;
 				this.connectorDrag.isValidTarget = true;
 			} else {
-				targetMat.color.setHex(0xef4444);
-				targetMat.emissive.setHex(0xb91c1c);
+				targetMesh.material = this.matPivotTargetInvalid;
 				if (this.rubberBandLine) {
 					(this.rubberBandLine.material as THREE.LineBasicMaterial).color.setHex(0xef4444);
 				}
@@ -797,6 +966,10 @@ export class EditorGroupManager {
 				this.connectorDrag.isValidTarget = false;
 			}
 		} else {
+			if (this.lastHoveredTargetMesh) {
+				this.lastHoveredTargetMesh.material = this.matPivotTargetNormal;
+				this.lastHoveredTargetMesh = null;
+			}
 			if (this.rubberBandLine) {
 				(this.rubberBandLine.material as THREE.LineBasicMaterial).color.setHex(0xf59e0b);
 			}
@@ -806,9 +979,33 @@ export class EditorGroupManager {
 	}
 
 	private handlePointerUp(event: PointerEvent) {
-		if (!this.connectorDrag || (this.pointerId != null && event.pointerId !== this.pointerId)) return;
+		if (this.pointerId != null && event.pointerId !== this.pointerId) return;
+
+		// Tap corto (<= 6px): Seleccionar el nodo correspondiente sin moverlo ni alterar acoples
+		if (this.pendingConnectorPress && !this.connectorDrag) {
+			const p = this.pendingConnectorPress;
+			this.pendingConnectorPress = null;
+			this.releaseConnectorPointer();
+
+			if (this.selectionManager) {
+				if (event.shiftKey) {
+					this.selectionManager.toggle(p.sourceNodeId, "coupling-connector");
+				} else {
+					this.selectionManager.selectSingle(p.sourceNodeId, "coupling-connector");
+				}
+			}
+			this.updateCouplingVisuals(this.lastResolver || undefined);
+			return;
+		}
+
+		if (!this.connectorDrag) return;
 
 		const drag = this.connectorDrag;
+
+		if (this.lastHoveredTargetMesh) {
+			this.lastHoveredTargetMesh.material = this.matPivotTargetNormal;
+			this.lastHoveredTargetMesh = null;
+		}
 
 		if (this.rubberBandLine) {
 			this.scene.remove(this.rubberBandLine);
@@ -901,9 +1098,15 @@ export class EditorGroupManager {
 	}
 
 	cancelConnectorDrag = () => {
+		this.pendingConnectorPress = null;
 		if (!this.connectorDrag) return;
 		const drag = this.connectorDrag;
 		this.connectorDrag = null;
+
+		if (this.lastHoveredTargetMesh) {
+			this.lastHoveredTargetMesh.material = this.matPivotTargetNormal;
+			this.lastHoveredTargetMesh = null;
+		}
 
 		if (drag.mode === "move" && drag.targetObject) {
 			drag.targetObject.position.copy(drag.initialObjectPos);
@@ -913,7 +1116,7 @@ export class EditorGroupManager {
 					x: drag.initialObjectPos.x,
 					y: drag.initialObjectPos.y,
 					z: drag.initialObjectPos.z,
-				});
+				}, true);
 			}
 		}
 
@@ -932,6 +1135,20 @@ export class EditorGroupManager {
 	 */
 	dispose() {
 		this.cancelConnectorDrag();
+		this.clearCouplingVisuals();
+		this.sharedBoxGeom.dispose();
+		this.sharedSphereGeom.dispose();
+		this.matPivotTargetNormal.dispose();
+		this.matPivotTargetValid.dispose();
+		this.matPivotTargetInvalid.dispose();
+		this.matConnectorConnected.dispose();
+		this.matConnectorSelected.dispose();
+		this.matConnectorDisconnected.dispose();
+		this.matConnectorMove.dispose();
+		this.matConnectorReparent.dispose();
+		this.matLine.dispose();
+		this.matRubberBand.dispose();
+
 		if (this.domElement) {
 			this.domElement.removeEventListener("pointerdown", this.handlePointerDown);
 			window.removeEventListener("pointermove", this.handlePointerMove);

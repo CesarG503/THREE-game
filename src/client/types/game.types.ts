@@ -1,4 +1,4 @@
-export type GameMode = "lobby" | "play" | "editor";
+export type GameMode = "lobby" | "play" | "editor" | "death-lab";
 
 export interface Route {
 	mode: GameMode;
@@ -23,6 +23,8 @@ export interface EnvironmentConfig {
 	fallDeath?: boolean;
 	fallDeathY?: number;
 	skyType?: string;
+	/** Generated 3D landscape around the map (null = none). */
+	landscape3d?: import("../procedural/landscapes/MapLandscape").MapLandscapeConfig | null;
 	groundTexturePath?: string | null;
 	groundTextureAssetId?: string | null;
 	groundTextureSettings?: any;

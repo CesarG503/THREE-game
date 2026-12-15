@@ -1,0 +1,350 @@
+{
+  "schemaVersion": 1,
+  "name": "Punto final",
+  "compatibleTypes": [
+    "death"
+  ],
+  "durationMs": 2300,
+  "backgroundPreset": "bg_3d_vignette",
+  "layers": [
+    {
+      "id": "editorial-spine",
+      "type": "panel",
+      "x": 16,
+      "y": 50,
+      "width": 0.35,
+      "height": 76,
+      "style": {
+        "backgroundColor": "#f4e8ce"
+      }
+    },
+    {
+      "id": "editorial-rule-top",
+      "type": "panel",
+      "x": 50,
+      "y": 14,
+      "width": 66,
+      "height": 0.25,
+      "style": {
+        "backgroundColor": "#f4e8ceaa"
+      }
+    },
+    {
+      "id": "editorial-brand",
+      "type": "text",
+      "content": "VIPER / ARCHIVO DE PARTIDA",
+      "x": 21,
+      "y": 18,
+      "width": 30,
+      "height": 4,
+      "style": {
+        "fontFamily": "Arial, sans-serif",
+        "fontSize": 16,
+        "fontWeight": "700",
+        "color": "#f4e8ce",
+        "letterSpacing": 2
+      }
+    },
+    {
+      "id": "editorial-index",
+      "type": "text",
+      "content": "00",
+      "x": 30,
+      "y": 45,
+      "width": 30,
+      "height": 35,
+      "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 240,
+        "color": "#f4e8ce33",
+        "lineHeight": 1
+      }
+    },
+    {
+      "id": "editorial-kicker",
+      "type": "text",
+      "content": "CAPÍTULO CERRADO",
+      "x": 69,
+      "y": 30,
+      "width": 43,
+      "height": 5,
+      "style": {
+        "fontFamily": "Arial, sans-serif",
+        "fontSize": 20,
+        "color": "#f4e8ce",
+        "letterSpacing": 4
+      }
+    },
+    {
+      "id": "editorial-title",
+      "type": "title",
+      "content": "PUNTO FINAL.",
+      "x": 69,
+      "y": 47,
+      "width": 45,
+      "height": 25,
+      "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 105,
+        "fontWeight": "400",
+        "color": "#fffaf0",
+        "lineHeight": 1
+      }
+    },
+    {
+      "id": "editorial-rule-mid",
+      "type": "panel",
+      "x": 69,
+      "y": 63,
+      "width": 43,
+      "height": 0.35,
+      "style": {
+        "backgroundColor": "#f4e8ce"
+      }
+    },
+    {
+      "id": "editorial-cause",
+      "type": "text",
+      "content": "CAUSA DE MUERTE / {cause}",
+      "x": 69,
+      "y": 70,
+      "width": 43,
+      "height": 5,
+      "style": {
+        "fontFamily": "Arial, sans-serif",
+        "fontSize": 20,
+        "color": "#fffaf0"
+      }
+    },
+    {
+      "id": "editorial-count",
+      "type": "respawn_countdown",
+      "content": "SIGUIENTE CAPÍTULO EN {countdown}s",
+      "x": 69,
+      "y": 78,
+      "width": 43,
+      "height": 5,
+      "style": {
+        "fontFamily": "Arial, sans-serif",
+        "fontSize": 17,
+        "color": "#f4e8ce"
+      }
+    },
+    {
+      "id": "editorial-action",
+      "type": "action_button",
+      "content": "CONTINUAR  →",
+      "x": 64,
+      "y": 88,
+      "width": 25,
+      "height": 7,
+      "style": {
+        "fontFamily": "Arial, sans-serif",
+        "fontSize": 19,
+        "fontWeight": "700",
+        "color": "#171610",
+        "backgroundColor": "#f4e8ce",
+        "borderRadius": 0
+      },
+      "action": "respawn"
+    },
+    {
+      "id": "editorial-footer",
+      "type": "text",
+      "content": "VOL. 01 / VIPER.IO",
+      "x": 89,
+      "y": 88,
+      "width": 20,
+      "height": 4,
+      "style": {
+        "fontFamily": "Arial, sans-serif",
+        "fontSize": 14,
+        "color": "#f4e8ce",
+        "textAlign": "right"
+      }
+    }
+  ],
+  "timeline": [
+    {
+      "target": "editorial-spine",
+      "at": 0,
+      "duration": 1050,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "scale": [
+          0,
+          1
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "editorial-rule-top",
+      "at": 100,
+      "duration": 900,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "scale": [
+          0,
+          1
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "editorial-brand",
+      "at": 150,
+      "duration": 450,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          -35,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "editorial-index",
+      "at": 200,
+      "duration": 1150,
+      "properties": {
+        "opacity": [
+          0,
+          0.7
+        ],
+        "scale": [
+          1.5,
+          1
+        ],
+        "rotate": [
+          -12,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "editorial-kicker",
+      "at": 520,
+      "duration": 420,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          -18,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "editorial-title",
+      "at": 680,
+      "duration": 900,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          75,
+          0
+        ],
+        "scale": [
+          0.8,
+          1
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "editorial-rule-mid",
+      "at": 1050,
+      "duration": 580,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "scale": [
+          0,
+          1
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "editorial-cause",
+      "at": 1250,
+      "duration": 450,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          35,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "editorial-count",
+      "at": 1450,
+      "duration": 420,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          35,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "editorial-action",
+      "at": 1700,
+      "duration": 500,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          18,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "editorial-footer",
+      "at": 1800,
+      "duration": 450,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outExpo"
+    }
+  ],
+  "css": "[data-element-id=\"editorial-title\"] { text-shadow: 0 4px 24px rgba(255, 239, 209, .22); }\n[data-element-id=\"editorial-index\"] { filter: blur(1px); }"
+}

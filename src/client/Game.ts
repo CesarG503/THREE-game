@@ -28,12 +28,20 @@ import { MapObjectItem } from "./items/MapObjectItem";
 import { PlayerConfigManager } from "./managers/PlayerConfigManager";
 import { LogicCameraSystem } from "./managers/LogicCameraSystem";
 import { FloatingTextManager } from "./ui/FloatingTextManager";
+import { DeathManager } from "./managers/DeathManager";
+import { createDefaultExperienceModes, normalizeExperienceModesConfig } from "./types/experienceMode.types";
+import { normalizeMapScreensConfig, type MapScreensConfig } from "./types/screenExperience.types";
+import type { ScreenExperiencePlayer } from "./managers/screens/ScreenExperiencePlayer";
+import { endRouteLoading, failRouteLoading, setRouteLoadingStage } from "./managers/screens/RouteLoadingPresentation";
 import { Projectile } from "./weapons/Projectile";
 import { BlasterSystem } from "./fx/BlasterSystem";
 import { Router } from "./routing/Router";
 import { GunItem } from "./items/GunItem";
 import { JetpackItem } from "./items/JetpackItem";
 import { setupGameInput } from "./core/GameInput";
+import { EmoteWheel } from "./ui/EmoteWheel";
+import { setEmoteResolver } from "./character/emotes/emoteNet";
+import { findEmote } from "./character/emotes/emoteConfig";
 import { animate, setupDebugRender, setupOrientationGizmo, updateDebugRender, renderOrientationGizmo } from "./core/GameLoop";
 import { setupMultiplayerUI, updateConnectionStatus, handleRemoteShoot } from "./core/GameNetwork";
 import { buildEnvironment, loadLevelFromFile, updateEnvironmentConfig, updateEnvironmentLighting } from "./core/GameEnvironment";
@@ -50,6 +58,7 @@ import { EditorExplorer } from "./editor/explorer/EditorExplorer";
 import { EditorClipboard } from "./editor/clipboard/EditorClipboard";
 import { EditorCommandHistory } from "./editor/history/EditorCommandHistory";
 import { PrefabManager } from "./editor/prefabs/PrefabManager";
+import { EditorSelectionManager } from "./editor/selection/EditorSelectionManager";
 
 export class Game {
 	sceneManager: any;
@@ -61,11 +70,16 @@ export class Game {
 	gameMode: any;
 	roomId: any;
 	character: any;
+	deathManager: DeathManager | null;
+	gameConfig: any;
 	vehicleSystem: VehicleSystem;
 	fuelZoneSystem: FuelZoneSystem;
 	playerConfigManager: any;
 	hud: any;
 	floatingTextManager: any;
+	emoteWheel: EmoteWheel | null = null;
+	/** The emote wheel or emote studio while one is open (InteractionCoordinator treats it as an overlay). */
+	activeEmoteOverlay: { isOpen: boolean; hide(): void; onEscape?(): void } | null = null;
 		cameraController: any;
 		logicCameraSystem: any;
 	scopeController: any;
@@ -107,6 +121,7 @@ export class Game {
 	GunItemClass: any;
 	PelotaItemClass: any;
 	activePlatformMap: PlatformMap | null;
+	activeScreenPlayer: ScreenExperiencePlayer | null;
 	_routeMapLoadStarted: boolean;
 	isDisposed: boolean;
 	animationFrameId: number | null;
@@ -119,6 +134,7 @@ export class Game {
 	editorClipboard!: EditorClipboard;
 	editorHistory!: EditorCommandHistory;
 	prefabManager!: PrefabManager;
+	editorSelection!: EditorSelectionManager;
 
 	animate: any;
 	setupDebugRender: any;
@@ -154,6 +170,7 @@ export class Game {
 		this.router = router || new Router();
 		this.isDisposed = false;
 		this.animationFrameId = null;
+		this.activeScreenPlayer = null;
 		this.bindModuleMethods();
 
 		RAPIER.init().then(() => {
@@ -202,6 +219,8 @@ export class Game {
 		this.editorHierarchy = new EditorHierarchyModel();
 		this.editorHistory = new EditorCommandHistory();
 		this.editorGroupManager = new EditorGroupManager(this.editorHierarchy, this.sceneManager.scene, this.editorHistory);
+		this.editorSelection = new EditorSelectionManager(this.editorHierarchy, (id: string) => this.resolveObject3D(id));
+		this.editorGroupManager.selectionManager = this.editorSelection;
 		this.editorClipboard = new EditorClipboard();
 		this.prefabManager = new PrefabManager(this.editorHierarchy);
 		this.inputManager = new InputManager();
@@ -222,6 +241,10 @@ export class Game {
 			this.sceneManager.camera,
 			null
 		);
+		this.character.game = this;
+		const defaultModes = createDefaultExperienceModes();
+		this.gameConfig = { sequences: [], experienceModes: defaultModes.modes, activeExperienceModeId: defaultModes.activeModeId };
+		this.deathManager = new DeathManager(this);
 		if (this.gameMode === "editor") {
 			this.character.canFly = true;
 			console.log("Editor Mode Enabled: Flight Active");
@@ -232,6 +255,9 @@ export class Game {
 		this.hud.game = this;
 
 		this.floatingTextManager = new FloatingTextManager(this.sceneManager);
+		this.emoteWheel = new EmoteWheel(this);
+		// Remote players' custom emotes: look them up in this map's emotes until the clip itself arrives.
+		setEmoteResolver((id) => findEmote(this, id));
 
 			this.cameraController = new CameraController(
 				this.sceneManager.camera,
@@ -265,7 +291,7 @@ export class Game {
 
 		this.chatManager = new ChatManager(this.networkManager);
 
-		this.placementManager = new PlacementManager(this.sceneManager.scene, this.sceneManager.camera);
+		this.placementManager = new PlacementManager(this.sceneManager.scene, this.sceneManager.camera, this.sceneManager.renderer.domElement);
 
 		if (this.gameMode !== "editor") {
 			// NPC removido temporalmente para manejarlo en lógica de partida
@@ -284,6 +310,10 @@ export class Game {
 		this.npc = null;
 		this.activePlatformMap = null;
 		this._routeMapLoadStarted = false;
+
+		this.networkManager.onPlayerKilled = (event) => {
+			this.deathManager?.handleVerifiedKill?.(event);
+		};
 
 		this.networkManager.onChatMessage = (playerId: any, playerName: any, msg: any) => {
 			this.chatManager.addChatMessage(playerId, playerName, msg);
@@ -315,21 +345,33 @@ export class Game {
 		};
 
 		this.networkManager.onMapSyncData = (mapData: any) => {
-			if (this.gameMode !== "editor") return;
-			console.log("[Collab] Recibiendo estado de mapa completo (Late Joiner/Broadcast Sync)...");
+			console.log("[Network] Recibiendo estado de mapa completo...");
 			try {
 				const mapJson = typeof mapData === "string" ? JSON.parse(mapData) : mapData;
 				this._isApplyingRemoteEdit = true;
 				this.loadMap(mapJson);
 				this._isApplyingRemoteEdit = false;
-				console.log("[Collab] Mapa sincronizado exitosamente.");
+				console.log("[Network] Mapa sincronizado exitosamente.");
 			} catch (e) {
-				console.error("[Collab] Error parseando mapa recibido:", e);
+				console.error("[Network] Error parseando mapa recibido:", e);
 			}
 		};
 
 		this.networkManager.onGameConfigUpdate = (configData: any) => {
-			console.log("[Collab] Actualización de configuración global recibida", configData);
+			console.log("[Network] Actualización de configuración global recibida", configData);
+			const normalized = normalizeExperienceModesConfig(configData);
+			configData.experienceModes = normalized.modes;
+			configData.activeExperienceModeId = normalized.activeModeId;
+			if (configData && typeof configData === "object" && "screens" in configData) {
+				const normalizedScreens = normalizeMapScreensConfig(configData.screens);
+				if (Object.keys(normalizedScreens).length > 0) {
+					configData.screens = normalizedScreens;
+				} else {
+					delete configData.screens;
+				}
+			}
+			this.gameConfig = configData;
+
 			if (this.constructionMenu && this.constructionMenu.logicSystem) {
 				this.constructionMenu.logicSystem.gameConfig = configData;
 
@@ -338,7 +380,14 @@ export class Game {
 					if (this.constructionMenu.gameConfigPanel.contentServerSettings.style.display !== "none") {
 						this.constructionMenu.gameConfigPanel.renderServerSettings();
 					}
+					if (this.constructionMenu.gameConfigPanel.contentModes && this.constructionMenu.gameConfigPanel.contentModes.style.display !== "none") {
+						this.constructionMenu.gameConfigPanel.renderExperienceModes();
+					}
 				}
+			}
+
+			if (this.deathManager) {
+				this.deathManager.reset();
 			}
 		};
 
@@ -362,9 +411,9 @@ export class Game {
 			}
 		};
 
-		this.networkManager.onPlayerShoot = (playerId: any, startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any, hasTrajectoryLine: any, customTracerVFX = "Ninguno", customImpactVFX = "Ninguno", tracerDestroyOnCollision = false, tracerStayForever = false, tracerCollisionVFX = "Ninguno") => {
+		this.networkManager.onPlayerShoot = (playerId: any, startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any, hasTrajectoryLine: any, customTracerVFX = "Ninguno", customImpactVFX = "Ninguno", tracerDestroyOnCollision = false, tracerStayForever = false, tracerCollisionVFX = "Ninguno", meta: any = null) => {
 			console.log(`[Collab] Player ${playerId} disparó un ${type}!`);
-			this.handleRemoteShoot(startPos, direction, type, speed, damage, drop, rebote, hasImpactEffect, hasTracer, hasTrajectoryLine, customTracerVFX, customImpactVFX, tracerDestroyOnCollision, tracerStayForever, tracerCollisionVFX, playerId);
+			this.handleRemoteShoot(startPos, direction, type, speed, damage, drop, rebote, hasImpactEffect, hasTracer, hasTrajectoryLine, customTracerVFX, customImpactVFX, tracerDestroyOnCollision, tracerStayForever, tracerCollisionVFX, playerId, meta);
 		};
 
 		this.networkManager.onGroundItemsSync = (items: any[]) => {
@@ -591,6 +640,25 @@ export class Game {
 					this.editorExplorer.renderTree();
 				}
 			};
+
+			this.editorSelection.addListener((selectedIds, activeId, source) => {
+				if (this.editorExplorer) {
+					this.editorExplorer.updateSelectionVisuals();
+				}
+				if (activeId) {
+					const obj = this.resolveObject3D(activeId);
+					if (obj && this.objectInspector) {
+						this.objectInspector.show(obj);
+					}
+				} else {
+					if (this.objectInspector) {
+						this.objectInspector.detachAndClear();
+					}
+				}
+				if (this.editorGroupManager?.isCouplingMode?.()) {
+					this.editorGroupManager.updateCouplingVisuals((id: string) => this.resolveObject3D(id));
+				}
+			});
 		}
 
 		if (this.inventoryManager && this.character) {
@@ -676,6 +744,43 @@ export class Game {
 		this.animate = this.animate.bind(this);
 		this.animationFrameId = requestAnimationFrame(this.animate);
 
+		let rightMouseDownPos: { x: number; y: number } | null = null;
+		let isRightDragActive = false;
+
+		const selectEditableObjectFromPointer = (e: MouseEvent) => {
+			const mouse = new THREE.Vector2();
+			if (document.pointerLockElement) {
+				mouse.x = 0;
+				mouse.y = 0;
+			} else {
+				const rect = this.sceneManager.renderer.domElement.getBoundingClientRect();
+				mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+				mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+			}
+
+			const raycaster = new THREE.Raycaster();
+			raycaster.setFromCamera(mouse, this.sceneManager.camera);
+
+			const intersects = raycaster.intersectObjects(this.sceneManager.scene.children, true);
+
+			const hit = intersects.find((h: any) => {
+				let obj = h.object;
+				while (obj) {
+					if (obj.userData && obj.userData.isEditableMapObject) return true;
+					obj = obj.parent;
+				}
+				return false;
+			});
+
+			if (!hit) return null;
+
+			let target = hit.object;
+			while (target && (!target.userData || !target.userData.isEditableMapObject)) {
+				target = target.parent;
+			}
+			return target ? { target, hitPart: hit.object } : null;
+		};
+
 		document.addEventListener("mousedown", (e) => {
 			if (e.target !== this.sceneManager.renderer.domElement) return;
 			if (this.interaction?.blocksScene || this.interaction?.isHandled(e)) return;
@@ -738,112 +843,106 @@ export class Game {
 					return;
 				}
 
-				const selectEditableObjectFromPointer = () => {
-					const mouse = new THREE.Vector2();
-					if (document.pointerLockElement) {
-						mouse.x = 0;
-						mouse.y = 0;
-					} else {
-						const rect = this.sceneManager.renderer.domElement.getBoundingClientRect();
-						mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-						mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+				// Clic derecho: iniciar seguimiento de desplazamiento para diferenciar arrastre vs tap corto
+				if (e.button === 2) {
+					rightMouseDownPos = { x: e.clientX, y: e.clientY };
+					isRightDragActive = false;
+					return;
+				}
+
+				// Clic izquierdo (e.button === 0):
+				if (e.button === 0) {
+					// Si el cursor está sobre el gizmo o el conector, su respectivo controlador maneja la interacción
+					if (this.interaction?.isGizmoInteracting(e) || this.interaction?.isConnectorInteracting(e)) {
+						return;
 					}
 
-					const raycaster = new THREE.Raycaster();
-					raycaster.setFromCamera(mouse, this.sceneManager.camera);
-
-					const intersects = raycaster.intersectObjects(this.sceneManager.scene.children, true);
-
-					const hit = intersects.find((h: any) => {
-						let obj = h.object;
-						while (obj) {
-							if (obj.userData && obj.userData.isEditableMapObject) return true;
-							obj = obj.parent;
-						}
-						return false;
-					});
-
-					if (!hit) return null;
-
-					let target = hit.object;
-					while (target && (!target.userData || !target.userData.isEditableMapObject)) {
-						target = target.parent;
+					// Si hay un objeto equipado, la colocación se delega a GameInput sin cerrar el Inspector ni deseleccionar
+					if (this.inventoryManager?.getCurrentItem?.()) {
+						return;
 					}
-					return target ? { target, hitPart: hit.object } : null;
-				};
 
-				if (this.objectInspector && (e.button === 0 || e.button === 2)) {
-					const isGizmoInteracting = !!(
-						this.objectInspector?.transformGizmo?.dragState ||
-						this.objectInspector?.transformGizmo?.controls?.axis
-					);
-					const isConnectorInteracting = !!(this.editorGroupManager?.isConnectorDragging());
-
-					if (!isGizmoInteracting && !isConnectorInteracting) {
-						const isPanelOpen = !!(this.editorExplorer && this.editorExplorer.isVisible);
-
-						if (e.button === 0) {
-							// Click izquierdo
-							if (!isPanelOpen) {
-								// Si el panel está cerrado, cualquier clic izquierdo (en cualquier parte, objeto o al construir)
-								// deselecciona el objeto y devuelve al modo normal sin nada seleccionado.
-								if (this.objectInspector.selectedObject || this.objectInspector.isVisible) {
-									this.objectInspector.hide();
-								}
-								if (this.editorExplorer?.selectedNodeId) {
-									this.editorExplorer.selectNode(null, false);
-								}
-								this.updateEditorInteractionMode();
+					// Sin objeto equipado: Selección contextual de objeto o deselección en el vacío
+					const selectResult = selectEditableObjectFromPointer(e);
+					if (selectResult) {
+						const target = selectResult.target;
+						const nodeId = target.userData?.groupId || target.userData?.uuid;
+						if (this.editorSelection && nodeId) {
+							if (e.shiftKey) {
+								this.editorSelection.toggle(nodeId, "scene");
 							} else {
-								// Si el panel está abierto:
-								const selectResult = selectEditableObjectFromPointer();
-								if (selectResult) {
-									const target = selectResult.target;
-									if (this.objectInspector.isVisible && this.objectInspector.selectedObject && this.objectInspector.selectedObject !== target) {
-										if (!this.objectInspector.allowDynamicSwitch) {
-											return;
-										}
-									}
-									const nodeId = target.userData?.groupId || target.userData?.uuid;
-									if (this.editorExplorer && nodeId) {
-										this.editorExplorer.selectNode(nodeId, false);
-									}
-									this.objectInspector.show(target, selectResult.hitPart);
-								} else {
-									// Clic en el vacío con panel abierto: deseleccionar objeto actual
-									this.objectInspector.hide();
-									this.editorExplorer?.selectNode(null, false);
-								}
-								this.updateEditorInteractionMode();
+								this.editorSelection.selectSingle(nodeId, "scene");
 							}
-						} else if (e.button === 2) {
-							// Click derecho: abre panel H si está cerrado, va a 'properties', selecciona y muestra gizmo
-							const selectResult = selectEditableObjectFromPointer();
+						} else if (this.objectInspector) {
+							this.objectInspector.show(target, selectResult.hitPart);
+						}
+					} else {
+						// Clic en el vacío sin objeto equipado: deseleccionar objeto actual si no es Shift
+						if (!e.shiftKey) {
+							if (this.editorSelection) {
+								this.editorSelection.clear("scene");
+							} else if (this.objectInspector) {
+								this.objectInspector.detachAndClear();
+							}
+						}
+					}
+					this.updateEditorInteractionMode();
+				}
+			}
+		}, { signal: this.inputEvents.signal });
+
+		document.addEventListener("mousemove", (e) => {
+			if (rightMouseDownPos && !isRightDragActive) {
+				const dist = Math.hypot(e.clientX - rightMouseDownPos.x, e.clientY - rightMouseDownPos.y);
+				if (dist > (this.interaction?.rightClickDragThreshold ?? 6)) {
+					isRightDragActive = true;
+					this.interaction?.begin("camera-orbit", () => {
+						isRightDragActive = false;
+						rightMouseDownPos = null;
+					});
+				}
+			}
+		}, { signal: this.inputEvents.signal });
+
+		document.addEventListener("mouseup", (e) => {
+			if (e.button === 2) {
+				if (rightMouseDownPos) {
+					if (isRightDragActive) {
+						// Arrastre terminado (> 6px): finalizar gesto de navegación y suprimir selección
+						this.interaction?.end("camera-orbit");
+						isRightDragActive = false;
+						rightMouseDownPos = null;
+					} else {
+						// Tap corto (<= 6px): inspeccionar y seleccionar objeto bajo el cursor
+						rightMouseDownPos = null;
+						if (this.gameMode === "editor") {
+							const selectResult = selectEditableObjectFromPointer(e);
 							if (selectResult) {
 								const target = selectResult.target;
-								if (this.objectInspector.isVisible && this.objectInspector.selectedObject && this.objectInspector.selectedObject !== target) {
-									if (!this.objectInspector.allowDynamicSwitch) {
-										return;
-									}
-								}
 								const nodeId = target.userData?.groupId || target.userData?.uuid;
 								if (this.editorExplorer) {
 									if (!this.editorExplorer.isVisible) {
 										this.editorExplorer.show();
 									}
 									this.editorExplorer.switchTab("properties");
-									if (nodeId) {
-										this.editorExplorer.selectNode(nodeId, false);
-									}
 								}
-								this.objectInspector.show(target, selectResult.hitPart);
+								if (this.editorSelection && nodeId) {
+									this.editorSelection.selectSingle(nodeId, "scene-right-click");
+								} else if (this.objectInspector) {
+									this.objectInspector.show(target, selectResult.hitPart);
+								}
 								this.updateEditorInteractionMode();
 							}
 						}
 					}
 				}
-				}
-			}, { signal: this.inputEvents.signal });
+			}
+		}, { signal: this.inputEvents.signal });
+
+		window.addEventListener("blur", () => {
+			rightMouseDownPos = null;
+			isRightDragActive = false;
+		}, { signal: this.inputEvents.signal });
 
 		document.addEventListener("contextmenu", (e) => e.preventDefault(), { signal: this.inputEvents.signal });
 
@@ -888,6 +987,28 @@ export class Game {
 		}
 	}
 
+	resolveObject3D(id: string): THREE.Object3D | null {
+		if (!id) return null;
+		const node = this.editorHierarchy?.getNode(id);
+		if (node && node.isGroup && this.editorGroupManager) {
+			return this.editorGroupManager.getOrCreatePivotProxy(id);
+		}
+		if (this.editableMapObjects) {
+			const found = this.editableMapObjects.find((o: any) => o.userData?.uuid === id);
+			if (found) return found;
+		}
+		if (this.sceneManager?.scene) {
+			let found: THREE.Object3D | null = null;
+			this.sceneManager.scene.traverse((child: any) => {
+				if (!found && child.userData?.uuid === id) {
+					found = child;
+				}
+			});
+			if (found) return found;
+		}
+		return null;
+	}
+
 	isAnyEditorUIOpen(): boolean {
 		if (this.gameMode !== "editor") {
 			return !!(this.constructionMenu?.isVisible || this.cameraController?.isPaused);
@@ -918,6 +1039,61 @@ export class Game {
 
 		this.showInventoryContainer();
 		this.inventoryManager?.updateUI?.();
+	}
+
+	showToast(message: string, type: "info" | "warning" | "success" = "info") {
+		let toast = document.getElementById("viper-editor-toast") as HTMLDivElement | null;
+		if (!toast) {
+			toast = document.createElement("div");
+			toast.id = "viper-editor-toast";
+			toast.style.cssText = `
+				position: fixed;
+				bottom: 80px;
+				left: 50%;
+				transform: translateX(-50%) translateY(0);
+				padding: 8px 16px;
+				border-radius: 8px;
+				backdrop-filter: blur(8px);
+				-webkit-backdrop-filter: blur(8px);
+				font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+				font-size: 13px;
+				font-weight: 600;
+				z-index: 10000;
+				pointer-events: none;
+				transition: opacity 0.25s ease, transform 0.25s ease;
+				opacity: 0;
+			`;
+			document.body.appendChild(toast);
+		}
+		if (type === "warning") {
+			toast.style.background = "rgba(245, 158, 11, 0.9)";
+			toast.style.color = "#ffffff";
+			toast.style.border = "1px solid #fbbf24";
+			toast.style.boxShadow = "0 4px 16px rgba(245, 158, 11, 0.4)";
+		} else if (type === "success") {
+			toast.style.background = "rgba(16, 185, 129, 0.9)";
+			toast.style.color = "#ffffff";
+			toast.style.border = "1px solid #34d399";
+			toast.style.boxShadow = "0 4px 16px rgba(16, 185, 129, 0.4)";
+		} else {
+			toast.style.background = "rgba(15, 23, 42, 0.9)";
+			toast.style.color = "#e2e8f0";
+			toast.style.border = "1px solid rgba(255, 255, 255, 0.15)";
+			toast.style.boxShadow = "0 4px 16px rgba(0, 0, 0, 0.4)";
+		}
+		toast.textContent = message;
+		toast.style.opacity = "1";
+		toast.style.transform = "translateX(-50%) translateY(0)";
+
+		if ((this as any)._toastTimeout) {
+			clearTimeout((this as any)._toastTimeout);
+		}
+		(this as any)._toastTimeout = setTimeout(() => {
+			if (toast) {
+				toast.style.opacity = "0";
+				toast.style.transform = "translateX(-50%) translateY(8px)";
+			}
+		}, 2600);
 	}
 
 	dispose() {
@@ -951,7 +1127,15 @@ export class Game {
 		this.constructionMenu?.terrainPanel?.dispose();
 		this.vehicleSystem?.dispose();
 		this.fuelZoneSystem?.dispose();
+		this.emoteWheel?.dispose();
+		this.emoteWheel = null;
 		this.character?.dispose?.();
+		this.deathManager?.destroy?.();
+		this.deathManager = null;
+		if (this.activeScreenPlayer) {
+			this.activeScreenPlayer.dispose();
+			this.activeScreenPlayer = null;
+		}
 			this.hud?.destroy?.();
 			this.objectInspector?.destroy?.();
 			this.editorExplorer?.dispose?.();
@@ -975,6 +1159,8 @@ export class Game {
 			"aerial-grid-status",
 			"placement-logic-toolbar",
 			"game-timer-display",
+			"viper-editor-tool-selector",
+			"viper-editor-toast",
 		].forEach((id) => document.getElementById(id)?.remove());
 
 		document.querySelectorAll("[id^='fz-counter-']").forEach((element) => element.remove());
@@ -994,24 +1180,99 @@ export class Game {
 		console.log(`[Game] Experiencia cerrada: ${this.gameMode} / ${this.roomId}`);
 	}
 
+	getScreensConfig(): MapScreensConfig {
+		const raw = this.constructionMenu?.logicSystem?.gameConfig?.screens ?? this.gameConfig?.screens;
+		return normalizeMapScreensConfig(raw);
+	}
+
 	async loadInitialPlatformMap() {
-		if (this.isDisposed) return;
-		if (!this.roomId || this._routeMapLoadStarted) return;
+		if (this.isDisposed || !this.roomId || this._routeMapLoadStarted) return;
 		this._routeMapLoadStarted = true;
-
-		const map = await loadPlatformMapForRoom(this.roomId);
-		if (this.isDisposed) return;
-		const data = getMapData(map);
-		if (!map || !data) return;
-
-		this.activePlatformMap = map;
-		this.loadMap(data);
-		if (this.constructionMenu?.refreshLogicList) {
-			this.constructionMenu.refreshLogicList();
+		const platformRoute = !/^[A-Z0-9]{5}$/.test(this.roomId);
+		if (!platformRoute) { endRouteLoading(); return; }
+		let loadingPlayer: ScreenExperiencePlayer | null = null;
+		let transitionPlayer: ScreenExperiencePlayer | null = null;
+		try {
+			setRouteLoadingStage("Descargando mapa…");
+			const map = await loadPlatformMapForRoom(this.roomId);
+			if (this.isDisposed) return;
+			const data = getMapData(map);
+			if (!map || !data) { failRouteLoading(); return; }
+			this.activePlatformMap = map;
+			const screens = normalizeMapScreensConfig((data as any)?.gameConfig?.screens);
+			const { ScreenExperiencePlayer: PlayerClass, resolveScreenPreset } = await import("./managers/screens/ScreenExperiencePlayer");
+			if (this.isDisposed) return;
+			setRouteLoadingStage("Preparando presentación…");
+			// A deleted or private preset degrades to "no screen"; it never stops the map from loading.
+			const resolveOptional = (presetId: string | null | undefined) =>
+				presetId
+					? resolveScreenPreset(presetId, { mapId: map.id }).catch((err: unknown) => {
+							console.warn(`[Screens] Preset ${presetId} unavailable, continuing without it:`, err);
+							return null;
+						})
+					: Promise.resolve(null);
+			const [loadingPreset, transitionPreset] = await Promise.all([
+				resolveOptional(screens.loadingPresetId),
+				resolveOptional(screens.transitionInPresetId),
+			]);
+			if (this.isDisposed) return;
+			const context = { mapId: map.id, mapName: map.name, toMapName: map.name, mode: this.gameMode, roomId: this.roomId };
+			if (loadingPreset) {
+				loadingPlayer = new PlayerClass(loadingPreset, { role: "loading", context });
+				this.activeScreenPlayer = loadingPlayer;
+				loadingPlayer.start();
+				document.documentElement.dataset.routeCovered = "true";
+			}
+			// Let the existing presentation paint before synchronous map construction. No invented progress.
+			await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+			if (this.isDisposed) return;
+			setRouteLoadingStage("Construyendo mapa…");
+			this.loadMap(data, loadingPlayer ? (progress: number | null, stage?: string) => loadingPlayer?.setProgress({ progress, stage }) : undefined);
+			this.constructionMenu?.refreshLogicList?.();
+			// Keep the cover until the world has painted as it will be played: the skybox atlas loads
+			// asynchronously and the camera takes a few frames to reach the player. Read-only, bounded wait.
+			await this.waitForWorldSettled(1500);
+			if (this.isDisposed) return;
+			if (loadingPlayer) await loadingPlayer.finish({ autoDispose: false });
+			if (this.isDisposed) return;
+			if (transitionPreset) {
+				transitionPlayer = new PlayerClass(transitionPreset, { role: "transition_in", context, game: this });
+				transitionPlayer.start({ previous: loadingPlayer ?? undefined });
+				this.activeScreenPlayer = transitionPlayer;
+				loadingPlayer = null; // ownership transferred to the incoming screen until its crossfade ends
+			}
+			endRouteLoading();
+			window.dispatchEvent(new CustomEvent("platformMapLoaded", { detail: map }));
+			console.log(`[Maps] Loaded saved map: ${map.name} (${map.slug})`);
+			if (transitionPlayer) await transitionPlayer.play();
+			else if (loadingPlayer) { void loadingPlayer.detachForMotionExit(); loadingPlayer.dispose(); }
+		} catch (err) {
+			console.warn("[Screens] Map presentation failed:", err);
+			if (!this.isDisposed) failRouteLoading();
+		} finally {
+			loadingPlayer?.dispose();
+			transitionPlayer?.dispose();
+			if (this.activeScreenPlayer === loadingPlayer || this.activeScreenPlayer === transitionPlayer) this.activeScreenPlayer = null;
+			this.interaction?.sync();
 		}
+	}
 
-		window.dispatchEvent(new CustomEvent("platformMapLoaded", { detail: map }));
-		console.log(`[Maps] Loaded saved map: ${map.name} (${map.slug})`);
+	/** Resolves once the map's sky is in place and a few frames have rendered, or after `maxMs`. */
+	private waitForWorldSettled(maxMs: number): Promise<void> {
+		const started = performance.now();
+		let frames = 0;
+		return new Promise<void>((resolve) => {
+			const tick = () => {
+				if (this.isDisposed) return resolve();
+				frames++;
+				const sm: any = this.sceneManager;
+				const sky = String(sm?.activeVisualSkyType ?? "");
+				const skyReady = !sky.startsWith("skybox:") || Boolean(sm?.scene?.background?.isCubeTexture);
+				if ((skyReady && frames >= 4) || performance.now() - started > maxMs) return resolve();
+				requestAnimationFrame(tick);
+			};
+			requestAnimationFrame(tick);
+		});
 	}
 
 	setupSettingsPanel() {

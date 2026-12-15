@@ -26,6 +26,8 @@ import atlasOrbita from "../studio/presets/screens/atlas-orbita.json";
 import cortinaNeon from "../studio/presets/screens/cortina-neon.json";
 import viboraConstelacion from "../studio/presets/screens/vibora-constelacion.json";
 import viboraCompuerta from "../studio/presets/screens/vibora-compuerta.json";
+import lanzamientoEstelar from "../studio/presets/screens/lanzamiento-estelar.json";
+import colisionPlanetaria from "../studio/presets/screens/colision-planetaria.json";
 
 export const SCREEN_TEMPLATE_PREFIX = "template:" as const;
 
@@ -41,7 +43,9 @@ export type ScreenTemplateId =
 	| "motion_atlas"
 	| "motion_cortina"
 	| "motion_vibora_carga"
-	| "motion_vibora_compuerta";
+	| "motion_vibora_compuerta"
+	| "motion_rocket_launch"
+	| "motion_planet_collision";
 
 export interface ScreenTemplateDefinition {
 	id: ScreenTemplateId;
@@ -55,6 +59,26 @@ export interface ScreenTemplateDefinition {
 }
 
 export const SCREEN_TEMPLATES: readonly ScreenTemplateDefinition[] = [
+	{
+		id: "motion_rocket_launch",
+		presetId: "template:motion_rocket_launch",
+		name: "Lanzamiento estelar",
+		shortName: "CARGA / COHETE",
+		description: "Cohete animado, estela de plasma y campo de estrellas; el indicador sigue el progreso real del mapa.",
+		kind: "LOADING",
+		accent: "#c8ff4b",
+		thumbnail: "radial-gradient(ellipse at 50% 58%,rgba(255,157,69,.52),transparent 23%),repeating-radial-gradient(circle at 50% 50%,rgba(200,255,75,.28) 0 1px,transparent 1px 28px),linear-gradient(160deg,#09182b,#030711)",
+	},
+	{
+		id: "motion_planet_collision",
+		presetId: "template:motion_planet_collision",
+		name: "Colisión planetaria",
+		shortName: "TRANSICIÓN / COLISIÓN",
+		description: "Dos mundos 3D convergen, chocan y dispersan fragmentos bajo una lluvia de estrellas.",
+		kind: "TRANSITION",
+		accent: "#70ddff",
+		thumbnail: "radial-gradient(circle at 38% 50%,#3cb8ed 0 12%,transparent 13%),radial-gradient(circle at 62% 50%,#ffad57 0 10%,transparent 11%),linear-gradient(120deg,#050914,#162239 55%,#040813)",
+	},
 	// Destacadas: las mejores composiciones Viper Motion hasta la 1.0, primero en la galería.
 	{
 		id: "motion_vibora_carga",
@@ -205,6 +229,10 @@ const TEMPLATE_ALIASES: Record<string, ScreenTemplateId> = {
 	cortina_de_neon: "motion_cortina",
 	motion_vibora_carga: "motion_vibora_carga",
 	motion_vibora_compuerta: "motion_vibora_compuerta",
+	motion_rocket_launch: "motion_rocket_launch",
+	lanzamiento_estelar: "motion_rocket_launch",
+	motion_planet_collision: "motion_planet_collision",
+	colision_planetaria: "motion_planet_collision",
 };
 
 function makeTrack(
@@ -374,6 +402,8 @@ const TEMPLATE_BUILDERS: Record<ScreenTemplateId, () => ScreenExperience> = {
 	motion_vibora_carga: () =>
 		motionTemplate("LOADING", viboraConstelacion as unknown as MotionComposition, 1800, "Preparando experiencia..."),
 	motion_vibora_compuerta: () => motionTemplate("TRANSITION", viboraCompuerta as unknown as MotionComposition, 900, ""),
+	motion_rocket_launch: () => motionTemplate("LOADING", lanzamientoEstelar as unknown as MotionComposition, 1800, "Preparando el despegue..."),
+	motion_planet_collision: () => motionTemplate("TRANSITION", colisionPlanetaria as unknown as MotionComposition, 1500, ""),
 };
 
 /** Viper Motion templates: the composition is the presentation; a timed phase keeps the screen lifecycle. */

@@ -214,6 +214,24 @@ export const DEATH_SCREEN_TEMPLATES: DeathScreenTemplateDefinition[] = [
 		accent: "#08d9ff",
 		backgroundLabel: "Tu mapa real",
 	},
+	{
+		id: "supernova_lluvia_estelar",
+		name: "Supernova · Lluvia estelar",
+		shortName: "SUPERNOVA / ESTELAR",
+		description: "Colisión de mundos, expansión de fragmentos 3D, anillos de luz y caída de estrellas durante el respawn.",
+		thumbnail: "radial-gradient(circle at 50% 52%,rgba(255,205,114,.62),transparent 25%),radial-gradient(ellipse at 50% 50%,#17233d,#060914 66%,#03050b)",
+		accent: "#ffcd72",
+		backgroundLabel: "Supernova · fragmentos orbitales",
+	},
+	{
+		id: "fuegos_artificiales",
+		name: "Fuegos artificiales",
+		shortName: "CIELO / EN LLAMAS",
+		description: "Tres estallidos cromáticos escalonados, lluvia de estrellas y cubos 3D que se dispersan sobre el cielo nocturno.",
+		thumbnail: "radial-gradient(circle at 25% 32%,#ff4d6d88,transparent 23%),radial-gradient(circle at 72% 24%,#70e1ff88,transparent 23%),linear-gradient(180deg,#080d20,#03050b)",
+		accent: "#ff8c42",
+		backgroundLabel: "Cielo nocturno · pirotecnia 3D",
+	},
 ];
 
 // ---------------------------------------------------------------------------
@@ -1195,6 +1213,65 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 			],
 			animations: { enabled: true, preset: "tactical", stagger: 40, duration: 400, easing: "easeOutCubic", exitAnimation: "fade" },
 			transitionSeconds: 0.25,
+		};
+	},
+
+	supernova_lluvia_estelar: (k) => {
+		const { make, accent } = k;
+		return {
+			title: "FUERA DE ÓRBITA",
+			message: "El impacto sacude la arena. La señal de regreso ya está en camino.",
+			tone: "dramatic",
+			background: worldBackdrop("rgba(4,8,20,.7)", 0.2),
+			world: { timeScale: 0.55, desaturate: 0.16, freezeMs: 260, sky: "map" },
+			stats: ["damageTaken", "placement"],
+			elements: withLight([
+				k.overlay("flash", 0.45),
+				k.overlay("vignette", 0.62),
+				make("title", "Fuera de órbita", "title", 50, 20, 80, 9, "FUERA DE ÓRBITA", bigTitle(accent, { textAlign: "center", fontSize: 42, letterSpacing: 4 }), { type: "blur_in", duration: 760, delay: 620 }),
+				make("cause", "Causa", "subtitle", 50, 30, 72, 5, "{cause}", quiet({ textAlign: "center", color: "#d9e6f4", letterSpacing: 2 }), { type: "fade", duration: 420, delay: 920 }),
+				make("countdown", "Cuenta atrás", "respawn_countdown", 50, 82, 30, 6, "{countdown}", quiet({ textAlign: "center", color: accent, fontSize: 22 }), { type: "pop", duration: 480, delay: 1250 }, { conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] } }),
+				make("action-respawn", "Reaparecer", "action_button", 50, 91, 24, 7, "VOLVER A LA ARENA", buttonStyle(accent, true, { borderRadius: 999 }), { type: "pop", duration: 480, delay: 1500, easing: "easeOutBack" }, { action: "respawn", isPrimary: true }),
+			], { title: { type: "glow_pulse", speed: 0.7, color: accent }, "action-respawn": { type: "light_sweep", speed: 0.8 } }),
+			phases: [
+				k.phase("impact", "Impacto estelar", { kind: "time", durationMs: 720 }, [
+					k.track("char_bullet_freeze", "character", "Pausa de impacto", 0, 500, { freezePose: 0.35 }),
+					k.track("fx_shockwave", "world", "Onda de choque", 80, 900, { color: 0xffcd72, maxScale: 12 }),
+				]),
+				k.phase("orbit", "Lluvia estelar", { kind: "time", durationMs: "respawn_delay" }, [
+					k.track("fx_particles_3d", "world", "Lluvia de estrellas", 0, 30000, { kind: "sparks", count: 80, radius: 7, offset: [0, 3, 0], stopAtEnd: false, color: accent, accent: "#70ddff" }),
+					k.track("cam_orbit_360", "camera", "Deriva orbital", 0, 30000, { sweepAngle: 55, radius: 3.8, camHeight: 1.8 }),
+				]),
+			],
+			animations: { enabled: true, preset: "cinematic", stagger: 65, duration: 720, easing: "easeOutCubic", exitAnimation: "fade" },
+			transitionSeconds: 0.38,
+		};
+	},
+
+	fuegos_artificiales: (k) => {
+		const { make, accent } = k;
+		return {
+			title: "CIELO EN LLAMAS",
+			message: "La última ronda merece un gran final.",
+			tone: "playful",
+			background: worldBackdrop("rgba(4,7,18,.68)", 0.18),
+			world: { timeScale: 0.65, desaturate: 0.05, freezeMs: 180, sky: "map" },
+			stats: ["killCount", "placement"],
+			elements: withLight([
+				k.overlay("vignette", 0.48),
+				make("title", "Cielo en llamas", "title", 50, 16, 84, 10, "CIELO EN LLAMAS", bigTitle(accent, { textAlign: "center", fontSize: 42, letterSpacing: 4 }), { type: "pop", duration: 640, delay: 850, easing: "easeOutBack" }),
+				make("countdown", "Cuenta atrás", "respawn_countdown", 50, 82, 30, 6, "REAPARECES EN {countdown}", quiet({ textAlign: "center", color: "#ffe5bd", letterSpacing: 2 }), { type: "fade", duration: 440, delay: 1200 }, { conditions: { states: ["respawn", "last_life"], requireData: ["countdown"] } }),
+				make("action-respawn", "Reaparecer", "action_button", 50, 91, 24, 7, "VOLVER A LA ARENA", buttonStyle(accent, true, { borderRadius: 999 }), { type: "pop", duration: 480, delay: 1450, easing: "easeOutBack" }, { action: "respawn", isPrimary: true }),
+			], { title: { type: "glow_pulse", speed: 0.9, color: accent }, "action-respawn": { type: "light_sweep", speed: 1.1 } }),
+			phases: [
+				k.phase("final", "Gran final", { kind: "time", durationMs: "respawn_delay" }, [
+					k.track("char_bullet_freeze", "character", "Pose de impacto", 0, 420, { freezePose: 0.25 }),
+					k.track("fx_particles_3d", "world", "Lluvia festiva", 0, 30000, { kind: "confetti", count: 160, radius: 8, stopAtEnd: false, color: accent, accent: "#70e1ff" }),
+					k.track("cam_orbit_360", "camera", "Órbita lenta", 0, 30000, { sweepAngle: 85, radius: 4.2, camHeight: 2 }),
+				]),
+			],
+			animations: { enabled: true, preset: "arcade", stagger: 55, duration: 580, easing: "easeOutCubic", exitAnimation: "fade" },
+			transitionSeconds: 0.32,
 		};
 	},
 };

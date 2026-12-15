@@ -320,7 +320,9 @@ export type DeathScreenTemplateId =
 	| "killcam_elite"
 	| "confetti_ko"
 	| "last_breath"
-	| "killer_trace";
+	| "killer_trace"
+	| "supernova_lluvia_estelar"
+	| "fuegos_artificiales";
 
 export type DeathScreenBgAnimationType = "none" | "ken_burns" | "pulse_glow" | "scanlines" | "pan" | "voxel_cubes";
 
@@ -1783,7 +1785,7 @@ export function migrateDeathScreenConfig(rawScreen: any, mode?: Partial<Experien
 		"cinematic_defeat", "viper_neon", "minimal_competitive", "glitch_terminal", "dark_soul", "holographic",
 		"viper_overdrive", "blackout_protocol", "holo_reconstruction",
 		"street_down", "fallen_champion", "last_stand",
-		"redline_wreck", "freefall_flow", "killcam_elite", "confetti_ko", "last_breath", "killer_trace",
+		"redline_wreck", "freefall_flow", "killcam_elite", "confetti_ko", "last_breath", "killer_trace", "supernova_lluvia_estelar", "fuegos_artificiales",
 	];
 	const templateId = allowedTemplates.includes(rawScreen?.templateId) ? rawScreen.templateId as DeathScreenTemplateId : undefined;
 

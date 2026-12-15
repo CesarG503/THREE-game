@@ -31,6 +31,8 @@ import edicionEspecial from "./studio/presets/edicion-especial.json";
 import marcadorArcade from "./studio/presets/marcador-arcade.json";
 import cartelSuizo from "./studio/presets/cartel-suizo.json";
 import diana from "./studio/presets/diana.json";
+import supernovaLluviaEstelar from "./studio/presets/supernova-lluvia-estelar.json";
+import fuegosArtificiales from "./studio/presets/fuegos-artificiales.json";
 import bauhaus from "./studio/presets/bauhaus.json";
 import planoTecnico from "./studio/presets/plano-tecnico.json";
 import actaCaida from "./studio/presets/acta-caida.json";
@@ -85,6 +87,8 @@ const MOTION_DEATH_TEMPLATES: Record<string, unknown> = {
 	"diana": diana,
 	"bauhaus": bauhaus,
 	"plano-tecnico": planoTecnico,
+	"supernova_lluvia_estelar": supernovaLluviaEstelar,
+	"fuegos_artificiales": fuegosArtificiales,
 };
 
 type PanelView = "screens" | "rules";

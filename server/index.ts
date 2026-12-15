@@ -14,11 +14,12 @@ import { buildContext }   from "./middleware/Session.js"
 import { logger }         from "./utils/Logger.js"
 import { connectRedis, disconnectRedis } from "./cache/redis.js"
 import { prisma } from "./db/prisma.js"
-import { handleHttpRequest } from "./http/ApiServer.js"
+import { handleHttpRequest, isAllowedBrowserOrigin } from "./http/ApiServer.js"
 
 // ── Bootstrap ──────────────────────────────────────────────────────────────
 
 const PORT = Number(process.env.PORT) || 8085
+const HOST = process.env.API_HOST?.trim() || "127.0.0.1"
 
 const roomManager = new RoomManager()
 
@@ -34,11 +35,24 @@ const httpServer = createServer((req, res) => {
   void handleHttpRequest(req, res)
 })
 
-const wss = new WebSocketServer({ server: httpServer })
+const wss = new WebSocketServer({ noServer: true })
+
+// The existing root WebSocket URL remains supported. `/ws` is the same-origin
+// route used by the Vite proxy and by deployments with a reverse proxy.
+httpServer.on("upgrade", (req, socket, head) => {
+	const pathname = (req.url ?? "/").split("?", 1)[0]
+	const origin = req.headers.origin
+	if ((pathname !== "/" && pathname !== "/ws") || (origin && !isAllowedBrowserOrigin(origin))) {
+		socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+		socket.destroy()
+		return
+	}
+	wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req))
+})
 
 httpServer.on("listening", () => {
-  logger.info("Server", `WebSocket server running on ws://localhost:${PORT}`)
-  logger.info("Server", `HTTP API running on http://localhost:${PORT}/api`)
+	logger.info("Server", `WebSocket server running on ws://${HOST}:${PORT}`)
+	logger.info("Server", `HTTP API running on http://${HOST}:${PORT}/api`)
 })
 
 wss.on("connection", (ws: ExtendedWebSocket) => {
@@ -92,7 +106,7 @@ if (process.env.LOG_STATS === "true") {
   }, 30_000)
 }
 
-httpServer.listen(PORT)
+httpServer.listen(PORT, HOST)
 
 async function shutdown(signal: string): Promise<void> {
   logger.info("Server", `Received ${signal}; shutting down`)

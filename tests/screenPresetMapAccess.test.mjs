@@ -422,7 +422,7 @@ test("client sends mapId query param when resolving/playing presets and falls ba
 		});
 		globalThis.fetch = async (url) => {
 			requestedUrls.push(String(url));
-			const parsed = new URL(String(url));
+			const parsed = new URL(String(url), "http://viper.test");
 			if (parsed.pathname.endsWith("/p_priv") && parsed.searchParams.get("mapId") === "map_pub") {
 				return new Response(
 					JSON.stringify({

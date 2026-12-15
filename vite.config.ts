@@ -1,9 +1,12 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import { fileURLToPath } from 'node:url';
 
 const clientRoot = fileURLToPath(new URL('./src/client', import.meta.url));
 
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  const apiTarget = env.API_PROXY_TARGET || `http://127.0.0.1:${env.PORT || '8085'}`;
+  return {
   root: '.',
   publicDir: 'public',
   appType: 'spa',
@@ -27,8 +30,16 @@ export default defineConfig({
     }
   },
   server: {
+    host: '127.0.0.1',
+    port: Number(env.VITE_DEV_PORT) || 5173,
+    strictPort: true,
+    proxy: {
+      '/api': { target: apiTarget, changeOrigin: true },
+      '/ws': { target: apiTarget, changeOrigin: true, ws: true },
+    },
     watch: {
       ignored: ['**/playwright-report/**', '**/test-results/**', '**/graphify-out/**', '**/.git/**']
     }
   }
+  };
 });

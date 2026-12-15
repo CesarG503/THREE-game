@@ -20,8 +20,8 @@ const WIDGETS = ["radial_timer", "killer_card", "placement", "killfeed", "progre
 const recipes = DEATH_SCREEN_TEMPLATES.map((t) => ({ def: t, screen: createDeathScreenTemplate(t.id) }));
 const modules = new Map(ALL_BUILTIN_MODULES.map((m) => [m.id, m]));
 
-test("eighteen recipes, including the genre, 3D showcase and real-map recipes", () => {
-	assert.equal(recipes.length, 18);
+test("twenty recipes, including the genre, 3D showcase and real-map recipes", () => {
+	assert.equal(recipes.length, 20);
 	for (const id of ["street_down", "fallen_champion", "last_stand"]) assert.ok(recipes.some((r) => r.def.id === id), id);
 });
 

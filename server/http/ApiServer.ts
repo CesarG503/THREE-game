@@ -32,7 +32,7 @@ export async function handleHttpRequest(
     return
   }
 
-  const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`)
+  const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "viper.invalid"}`)
 
   if (req.method === "GET" && url.pathname === "/api/health") {
     sendJson(res, 200, { ok: true })
@@ -361,10 +361,22 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.end(JSON.stringify(payload))
 }
 
+export function isAllowedBrowserOrigin(origin: string): boolean {
+  const allowedOrigins = new Set(
+    (process.env.CORS_ALLOWED_ORIGINS ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean),
+  )
+  return allowedOrigins.has(origin)
+}
+
 function setCorsHeaders(req: HttpIncomingMessage, res: ServerResponse): void {
   const origin = req.headers.origin
-  res.setHeader("Access-Control-Allow-Origin", typeof origin === "string" ? origin : "*")
   res.setHeader("Vary", "Origin")
+  if (typeof origin !== "string" || !isAllowedBrowserOrigin(origin)) return
+
+  res.setHeader("Access-Control-Allow-Origin", origin)
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization")
 }

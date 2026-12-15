@@ -6,6 +6,7 @@ import { LimbBender } from "../bending/LimbBender";
 import { EmotePlayer } from "../../emotes/EmotePlayer";
 import "../animations/ClassicAnimationSystem";
 import "../animations/StylizedAnimationSystem";
+import { DEFAULT_POLYGON_SKIN_URL } from "../../../platform/skinPreferences";
 
 export class PolygonModelSkin implements ICharacterModel {
   scene: THREE.Scene;
@@ -84,9 +85,7 @@ export class PolygonModelSkin implements ICharacterModel {
     this.rightLegGroup = null;
     this.leftLegGroup = null;
 
-    // Default Skin URL (Steve)
-    this.skinUrl =
-      "https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.19.3/assets/minecraft/textures/entity/player/wide/steve.png";
+    this.skinUrl = DEFAULT_POLYGON_SKIN_URL;
 
     this.attackWeight = 0;
     this.targetHeadPitch = 0;
@@ -145,10 +144,12 @@ export class PolygonModelSkin implements ICharacterModel {
     this.upperBodyGroup = new THREE.Group();
     this.contentGroup.add(this.upperBodyGroup);
 
-    const texture = this.textureLoader.load(this.skinUrl);
-    texture.magFilter = THREE.NearestFilter;
-    texture.minFilter = THREE.NearestFilter;
-    texture.colorSpace = THREE.SRGBColorSpace;
+    const texture = this.skinUrl ? this.textureLoader.load(this.skinUrl) : null;
+    if (texture) {
+      texture.magFilter = THREE.NearestFilter;
+      texture.minFilter = THREE.NearestFilter;
+      texture.colorSpace = THREE.SRGBColorSpace;
+    }
 
     const material = new THREE.MeshStandardMaterial({
       map: texture,

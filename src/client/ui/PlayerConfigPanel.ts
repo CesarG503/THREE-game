@@ -4,8 +4,7 @@ import { HUDConfigPanel } from './HUDConfigPanel'
 import { uploadAsset } from '../platform/api'
 import { GRAVITY_ORIENTATION_OPTIONS } from '../utils/GravityOrientation'
 import { AnimationRegistry } from '../character/models/animations/AnimationSystem'
-
-const DEFAULT_POLYGON_SKIN_URL = "https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.19.3/assets/minecraft/textures/entity/player/wide/steve.png"
+import { DEFAULT_POLYGON_SKIN_URL } from '../platform/skinPreferences'
 
 export class PlayerConfigPanel {
     constructor(game, manager) {

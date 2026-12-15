@@ -1,9 +1,11 @@
+import {LightShaft,shaftControls} from "./LightShaft";
 import * as THREE from "three";
 import CustomShaderMaterial from "three-custom-shader-material/vanilla";
 import { receiverFragment, receiverVertex, waterSurfaceFragment, waterSurfaceVertex } from "./WaterCaustics";
 
 type Size = { x: number; y: number; z: number };
 export const shaderProps = {
+  shader_light_shaft: {name:"Haz de luz · Light shafts",color:0xffe2a1,size:{x:12,y:18,z:12},icon:"☄"},
   shader_beacon: { name: "Baliza de luz", color: 0xffc369, size: { x: 1, y: 2, z: 1 }, icon: "☀" },
   shader_hologram: { name: "Proyector holográfico", color: 0x40eadf, size: { x: 2, y: 2.4, z: 2 }, icon: "◇" },
   shader_shield: { name: "Escudo de energía", color: 0x729bff, size: { x: 3, y: 3, z: 3 }, icon: "⬡" },
@@ -23,7 +25,7 @@ const poolControls = [...basicControls,
   { key: "waveScale", label: "Frecuencia de las olas", min: 0.4, max: 3, initial: 1.35 },
   { key: "dispersion", label: "Dispersión cromática", min: 0, max: 1, initial: 0 }
 ];
-export function shaderControls(type: string) { return type === "shader_pool" ? poolControls : basicControls; }
+export function shaderControls(type: string) { return type === "shader_light_shaft" ? shaftControls : type === "shader_pool" ? poolControls : basicControls; }
 
 const flameDisplacement = `
     float height = smoothstep(-1.1, 1.1, position.y);
@@ -73,6 +75,7 @@ export class ShaderProp extends THREE.Group {
   private model = new THREE.Group();
   private materials = new Set<CustomShaderMaterial<typeof THREE.MeshStandardMaterial>>();
   private light?: THREE.PointLight;
+  private shaft?: LightShaft;
   private baseSize: Size;
   private speed = 1;
   private phase = 0;
@@ -99,7 +102,8 @@ export class ShaderProp extends THREE.Group {
       return mat;
     };
 
-    if (kind === "shader_pool") {
+    if(kind === "shader_light_shaft"){this.shaft=new LightShaft(color);this.shaft.position.y=this.baseSize.y/2;this.model.add(this.shaft);}
+    else if (kind === "shader_pool") {
       const tile = material(receiverVertex, receiverFragment);
       const box = (w: number, h: number, d: number, x: number, y: number, z: number) => {
         this.model.add(new THREE.Mesh(new THREE.BoxGeometry(w, h, d).translate(x, y, z), tile));
@@ -166,11 +170,12 @@ export class ShaderProp extends THREE.Group {
         }
       });
       materials.forEach(mat => mat.dispose());
-      this.light?.dispose();
+      this.light?.dispose();this.shaft?.dispose();
     });
   }
 
-  setAnimation(props: { shaderSpeed?: number; shaderStrength?: number; waveScale?: number; dispersion?: number } = {}) {
+  setAnimation(props: any = {}) {
+    this.shaft?.configure(props);
     const speed = THREE.MathUtils.clamp(props?.shaderSpeed ?? 1, 0, 8);
     const strength = THREE.MathUtils.clamp(props?.shaderStrength ?? 1, 0, 8);
     this.phase = this.animationTime();
@@ -190,11 +195,13 @@ export class ShaderProp extends THREE.Group {
   }
 
   setTint(color: number) {
+    this.shaft?.setTint(color);
     this.materials.forEach(mat => (mat as unknown as THREE.MeshStandardMaterial).color.set(color));
     this.light?.color.set(color);
   }
 
   setOpacity(value: number) {
+    if(this.shaft){this.shaft.setOpacity(value);return;}
     this.model.traverse(obj => {
       if (!(obj instanceof THREE.Mesh)) return;
       const mat = obj.material;

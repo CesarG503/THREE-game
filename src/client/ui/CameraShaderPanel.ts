@@ -1,3 +1,4 @@
+import {normalizeChromatic} from "../fx/ChromaticEffect";
 import {normalizeToon} from "../fx/ToonEffect";
 import { cameraEffects, cameraPresets, layer, normalizeCameraLayers, type CameraEffectId, type CameraLayer } from "../fx/CameraShaderSettings";
 import "./CameraShaderPanel.css";
@@ -154,6 +155,13 @@ export class CameraShaderPanel {
           const label=document.createElement('label'),input=document.createElement('input');label.textContent=title;input.type='number';input.min=String(min);input.max=String(max);input.step=String(step);input.value=String(row.toon[key]);input.setAttribute('aria-label',title);input.onchange=()=>{row.toon=normalizeToon({...row.toon,[key]:Number(input.value)});this.source=this.apply(this.layers);};label.append(input);line.append(label);
         }
         const color=document.createElement('input');color.type='color';color.value=row.toon.outlineColor;color.setAttribute('aria-label','Outline color');color.oninput=()=>{row.toon!.outlineColor=color.value;this.source=this.apply(this.layers);};line.append(color);
+      }
+      if(row.effect==='chromatic'){
+        row.chromatic=normalizeChromatic(row.chromatic);
+        for(const [key,title,min,max,step] of [['strength','Strength',0,3,0.05],['centerX','Center X',-1,1,0.01],['centerY','Center Y',-1,1,0.01],['scale','Scale',0.5,2,0.01],['speed','Velocidad cromática',0,5,0.1]] as const){
+          const label=document.createElement('label'),input=document.createElement('input');label.textContent=title;input.type='number';input.min=String(min);input.max=String(max);input.step=String(step);input.value=String(row.chromatic[key]);input.setAttribute('aria-label',title);input.onchange=()=>{row.chromatic=normalizeChromatic({...row.chromatic,[key]:Number(input.value)});input.value=String(row.chromatic[key]);this.source=this.apply(this.layers);};label.append(input);line.append(label);
+        }
+        const label=document.createElement('label'),input=document.createElement('input');label.textContent='Animated';input.type='checkbox';input.checked=row.chromatic.animated;input.onchange=()=>{row.chromatic!.animated=input.checked;this.source=this.apply(this.layers);};label.append(input);line.append(label);
       }
       this.list.append(line);
     });

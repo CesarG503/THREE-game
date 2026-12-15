@@ -1178,3 +1178,24 @@ test('toon and subsurface compile together and keep material settings',async({pa
  await page.getByLabel('Espesor',{exact:true}).fill('0.8');await page.getByLabel('Espesor',{exact:true}).press('Tab');
  await page.evaluate(()=>(window as any).game.sceneManager.update());expect(errors).toEqual([]);
 });
+
+test('chromatic aberration and light shafts render with translucent materials and survive reload',async({page})=>{
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))errors.push(m.text());});
+ await page.evaluate(()=>document.getElementById('viper-route-loading')?.remove());
+ await page.evaluate(()=>{
+  const g=(window as any).game;
+  g._loadSingleMapObject({uuid:'shaft-test',type:'shader_light_shaft',color:0xffcc88,originalScale:{x:12,y:18,z:12},pos:{x:0,y:8,z:0},rot:{x:0,y:0,z:0},logicProperties:{lightIntensity:250,shaftLength:25,shaftAngle:22,shaftPitch:30,shaftYaw:45,shaftDensity:.3}});
+  g._loadSingleMapObject({uuid:'translucent-test',type:'sphere',color:0x55ccaa,originalScale:{x:2,y:2,z:2},pos:{x:0,y:3,z:0},rot:{x:0,y:0,z:0},textureSettings:{subsurface:{enabled:true,strength:1,thickness:.3,power:3,absorption:2,distortion:.2,color:'#ff8844'}}});
+  g._loadSingleMapObject({uuid:'point-test',type:'shader_beacon',color:0xffffff,originalScale:{x:1,y:2,z:1},pos:{x:2,y:4,z:0},rot:{x:0,y:0,z:0}});
+  g.updateEnvironmentConfig({cameraLayers:[{effect:'chromatic',enabled:true,strength:1,chromatic:{strength:1.81,centerX:.48,centerY:.67,scale:1.19,animated:true,speed:.7}}]});
+  g.sceneManager.update();g.editorExplorer.show();g.editorExplorer.selectNode('shaft-test');g.editorExplorer.switchTab('properties');
+ });
+ const inspector=page.locator('#object-inspector');await expect(inspector.getByLabel('Alcance del haz (m)',{exact:true})).toHaveValue('25');
+ await inspector.getByLabel('Alcance del haz (m)',{exact:true}).fill('30');await inspector.getByLabel('Alcance del haz (m)',{exact:true}).press('Tab');
+ const result=await page.evaluate(()=>{
+  const g=(window as any).game,saved=JSON.parse(JSON.stringify(g.saveMap()));g.loadMap(saved);g.sceneManager.update();
+  const shaft=g.sceneManager.scene.children.find(o=>o.userData.uuid==='shaft-test');let light:any;shaft.traverse(o=>{if(o.isSpotLight)light=o;});
+  return{ca:g.environmentConfig.cameraLayers[0],distance:light.distance,intensity:light.intensity,props:shaft.userData.logicProperties,sss:saved.objects.find(o=>o.uuid==='translucent-test').textureSettings.subsurface};
+ });
+ expect(result.distance).toBe(30);expect(result.intensity).toBe(250);expect(result.props.shaftYaw).toBe(45);expect(result.ca.chromatic.centerX).toBe(.48);expect(result.ca.chromatic.animated).toBe(true);expect(result.sss.absorption).toBe(2);expect(errors).toEqual([]);
+});

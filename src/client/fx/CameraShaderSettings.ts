@@ -1,5 +1,7 @@
+import {normalizeChromatic,chromaticDefaults} from "./ChromaticEffect";
 import { normalizeToon, toonDefaults } from "./ToonEffect";
 export const cameraEffects = {
+  chromatic: "Aberración cromática",
   toon: "Cartoon · Toon / Cel",
   bloom: "Resplandor (Bloom)",
   vignette: "Viñeta",
@@ -13,6 +15,7 @@ export interface CameraLayer {
   effect: CameraEffectId;
   enabled: boolean;
   strength: number;
+  chromatic?: typeof chromaticDefaults;
   toon?: typeof toonDefaults;
 }
 
@@ -33,6 +36,7 @@ export function normalizeCameraLayers(input: unknown): CameraLayer[] {
     if (typeof entry?.effect !== "string" || !Object.hasOwn(cameraEffects, entry.effect) || result.some(row => row.effect === entry.effect)) continue;
     result.push({
       effect: entry.effect,
+      ...(entry.effect === "chromatic" ? {chromatic:normalizeChromatic(entry.chromatic)} : {}),
       ...(entry.effect === "toon" ? {toon:normalizeToon(entry.toon)} : {}),
       enabled: entry.enabled !== false,
       strength: Number.isFinite(entry.strength) ? Math.min(1, Math.max(0, entry.strength)) : 0.5

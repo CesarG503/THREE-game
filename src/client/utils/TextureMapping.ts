@@ -5,6 +5,7 @@ import * as THREE from "three";
 export type MapTextureFitMode = "auto" | "stretch";
 
 export type MapTextureSettings = {
+  subsurface?: {enabled:boolean;strength:number;thickness:number;power:number;color:string};
   fitMode?: MapTextureFitMode;
   tileSize?: number;
   repeatX?: number;
@@ -17,6 +18,7 @@ export type MapTextureSettings = {
 };
 
 export const DEFAULT_TEXTURE_SETTINGS: Required<MapTextureSettings> = {
+  subsurface: {enabled:false,strength:0.7,thickness:0.5,power:3,color:"#ffb080"},
   fitMode: "auto",
   tileSize: 2,
   repeatX: 1,

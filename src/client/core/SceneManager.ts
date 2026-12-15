@@ -1,3 +1,4 @@
+import {updateSubsurface} from "../fx/SubsurfaceMaterial";
 import { AnimatedTextureRuntime } from "../fx/AnimatedTextureRuntime";
 import * as THREE from "three";
 import { CameraShaderPipeline } from "../fx/CameraShaderPipeline";
@@ -766,6 +767,7 @@ export class SceneManager {
     }
     this.sunMoonVisual.updateCameraPosition();
     this.animatedTextures.update(this.scene);
+    updateSubsurface(this.scene);
     this.mapLandscape?.update(this.camera, this.deathSkyOverride !== null);
     if (this.deathScene?.config.composition === "standalone") {
       this.renderer.clear(true, true, true);

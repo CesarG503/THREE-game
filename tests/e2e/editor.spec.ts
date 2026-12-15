@@ -1158,3 +1158,23 @@ test('terrain rectangle levels the interior and the world sculpt tool edits load
   await page.screenshot({path:'test-results/terrain-world-tools.png'});
   await page.keyboard.press('Escape');await expect(bar).toHaveCount(0);expect(errors).toEqual([]);
 });
+
+test('toon and subsurface compile together and keep material settings',async({page})=>{
+ // The fixture replaces the route bootstrap, which normally removes this overlay.
+ await page.evaluate(()=>document.getElementById('viper-route-loading')?.remove());
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))errors.push(m.text());});
+ const result=await page.evaluate(async()=>{
+  const {normalizeCameraLayers}=await import('/src/client/fx/CameraShaderSettings.ts');
+  const g=(window as any).game;
+  g._loadSingleMapObject({uuid:'sss-sphere',type:'sphere',color:0x55ccaa,originalScale:{x:2,y:2,z:2},pos:{x:0,y:3,z:0},rot:{x:0,y:0,z:0},textureSettings:{subsurface:{enabled:true,strength:1,thickness:0.3,power:3,color:'#ff8844'}}});
+  const object=g.sceneManager.scene.children.find(o=>o.userData.uuid==='sss-sphere');
+  const layers=normalizeCameraLayers([{effect:'toon',enabled:true,strength:1,toon:{toneSteps:3,outlineWidth:2,outlineColor:'#111111',rimLight:0.3,hatching:0.2}}]);g.updateEnvironmentConfig({cameraLayers:layers});g.sceneManager.update();
+  g.editorExplorer.show();g.editorExplorer.selectNode("sss-sphere");g.editorExplorer.switchTab("properties");
+  return {layers,config:JSON.parse(JSON.stringify(object.userData.textureSettings))};
+ });
+ expect(result.layers[0].toon.outlineWidth).toBe(2);expect(result.config.subsurface.enabled).toBe(true);
+ await page.getByText('Material translúcido · Subsurface',{exact:true}).click();
+ await expect(page.getByLabel('Espesor',{exact:true})).toHaveValue('0.3');
+ await page.getByLabel('Espesor',{exact:true}).fill('0.8');await page.getByLabel('Espesor',{exact:true}).press('Tab');
+ await page.evaluate(()=>(window as any).game.sceneManager.update());expect(errors).toEqual([]);
+});

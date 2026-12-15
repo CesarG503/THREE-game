@@ -1,3 +1,4 @@
+import {createToon} from "./ToonEffect";
 import * as THREE from "three";
 import {
   BloomEffect, Effect, EffectAttribute, EffectComposer, EffectPass, GlitchEffect,
@@ -19,6 +20,7 @@ const blurShader = `
 export class CameraShaderPipeline {
   private composer?: EffectComposer;
   private order = "";
+  private toon?: ReturnType<typeof createToon>;
   private adjust = new Map<CameraEffectId, (strength: number) => void>();
 
   constructor(private renderer: THREE.WebGLRenderer, private scene: THREE.Scene, private camera: THREE.PerspectiveCamera) {}
@@ -38,12 +40,13 @@ export class CameraShaderPipeline {
         for (const { effect } of active) this.addEffect(composer, effect);
       }
     }
-    for (const row of active) this.adjust.get(row.effect)?.(row.strength);
+    for (const row of active) {this.adjust.get(row.effect)?.(row.strength);if(row.effect==="toon")this.toon?.set(row.toon,row.strength);}
   }
 
   private addEffect(composer: EffectComposer, id: CameraEffectId) {
     let effect: Effect;
     switch (id) {
+      case "toon": {const normals=new NormalPass(this.scene,this.camera);composer.addPass(normals);this.toon=createToon(normals.texture);effect=this.toon.effect;break;}
       case "bloom": {
         const bloom = new BloomEffect({ mipmapBlur: true, luminanceThreshold: 0.8, luminanceSmoothing: 0.15 });
         this.adjust.set(id, v => { bloom.intensity = 3 * v; });
@@ -91,6 +94,6 @@ export class CameraShaderPipeline {
     this.composer?.dispose();
     this.composer = undefined;
     this.order = "";
-    this.adjust.clear();
+    this.adjust.clear();this.toon=undefined;
   }
 }

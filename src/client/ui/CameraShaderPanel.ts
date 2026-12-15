@@ -1,3 +1,4 @@
+import {normalizeToon} from "../fx/ToonEffect";
 import { cameraEffects, cameraPresets, layer, normalizeCameraLayers, type CameraEffectId, type CameraLayer } from "../fx/CameraShaderSettings";
 import "./CameraShaderPanel.css";
 
@@ -147,6 +148,13 @@ export class CameraShaderPanel {
       up.disabled = index === 0;
       down.disabled = index === this.layers.length - 1;
       line.append(label, range, value, up, down, button("×", () => this.commit(this.layers.filter(entry => entry !== row)), "Quitar " + name));
+      if(row.effect==='toon'){
+        row.toon=normalizeToon(row.toon);
+        for(const [key,title,min,max,step] of [['toneSteps','Tone steps',2,12,1],['outlineWidth','Outline width (px)',0,6,0.25],['rimLight','Rim light',0,1,0.05],['hatching','Hatching',0,1,0.05]] as const){
+          const label=document.createElement('label'),input=document.createElement('input');label.textContent=title;input.type='number';input.min=String(min);input.max=String(max);input.step=String(step);input.value=String(row.toon[key]);input.setAttribute('aria-label',title);input.onchange=()=>{row.toon=normalizeToon({...row.toon,[key]:Number(input.value)});this.source=this.apply(this.layers);};label.append(input);line.append(label);
+        }
+        const color=document.createElement('input');color.type='color';color.value=row.toon.outlineColor;color.setAttribute('aria-label','Outline color');color.oninput=()=>{row.toon!.outlineColor=color.value;this.source=this.apply(this.layers);};line.append(color);
+      }
       this.list.append(line);
     });
   }

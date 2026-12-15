@@ -1,3 +1,4 @@
+import {normalizeSubsurface} from "../fx/SubsurfaceMaterial";
 // @ts-nocheck
 
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
@@ -20,6 +21,7 @@ import { TransformGizmo } from "../editor/TransformGizmo"
 import { updateImpulsePadVisuals } from "../fx/NeonImpulseVisual"
 
 export class ObjectInspector {
+    refreshSubsurface?: () => void;
     constructor(gameInstance) {
         this.game = gameInstance
         this.isVisible = false
@@ -1110,6 +1112,14 @@ export class ObjectInspector {
     }
 
     renderTextures(container) {
+        const sss=document.createElement('details');sss.style.gridColumn='1 / -1';const title=document.createElement('summary');title.textContent='Material translúcido · Subsurface';sss.append(title);
+        const update=(key,value)=>{const obj=this.selectedObject;if(!obj)return;obj.userData.textureSettings={...obj.userData.textureSettings,subsurface:normalizeSubsurface({...obj.userData.textureSettings?.subsurface,[key]:value})};this.game.broadcastObjectUpdate?.(obj);};
+        const refreshers=[];
+        for(const [key,label,type,min,max,step] of [['enabled','Activar translucidez','checkbox',0,1,1],['strength','Intensidad de dispersión','number',0,3,0.05],['thickness','Espesor','number',0,1,0.05],['power','Concentración de luz','number',1,16,0.5],['color','Color transmitido','color',0,1,1]]){
+          const wrap=document.createElement('label'),input=document.createElement('input');wrap.textContent=label+' ';wrap.style.display='block';input.type=type;input.min=String(min);input.max=String(max);input.step=String(step);input.setAttribute('aria-label',label);input.onchange=()=>update(key,type==='checkbox'?input.checked:type==='color'?input.value:Number(input.value));wrap.append(input);sss.append(wrap);refreshers.push(()=>{const c=normalizeSubsurface(this.selectedObject?.userData.textureSettings?.subsurface);if(type==='checkbox')input.checked=c[key];else input.value=String(c[key]);});
+        }
+        this.refreshSubsurface=()=>refreshers.forEach(fn=>fn());sss.addEventListener('toggle',()=>this.refreshSubsurface());container.append(sss);
+
         this.animatedTexturePicker = new AnimatedTexturePicker(path => this.updateTexture(path));
         this.animatedTexturePicker.element.style.gridColumn = "1 / -1";
         container.append(this.animatedTexturePicker.element);
@@ -1327,6 +1337,7 @@ export class ObjectInspector {
             op = (object.userData.opacity !== undefined) ? object.userData.opacity : 1.0;
         }
 
+        this.refreshSubsurface?.();
         this.animatedTexturePicker?.refresh(isEnv ? this.getEnvironmentGroup(object.userData.mapObjectType, object.userData.groupId)?.texturePath : object.userData.texturePath);
         this.fuelBorderControls.replaceChildren()
         this.fuelBorderControls.style.display = 'none'

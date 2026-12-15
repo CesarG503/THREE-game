@@ -16,6 +16,7 @@ export class ProceduralTerrain {
   bounds: TerrainBounds | null = null;
   readonly chunks = new Map<string, Chunk>();
   private fingerprint = '';
+  private rebuildingColliders = new Map<string, RAPIER.Collider>();
   private landMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94 });
   private waterMaterial = new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, roughness: 0.23, metalness: 0.25, side: THREE.DoubleSide });
   readonly grass: GrassStreaming;
@@ -53,7 +54,15 @@ export class ProceduralTerrain {
     if (fingerprint === this.fingerprint) { this.settings = settings; this.field.settings = settings; return false; }
     this.fingerprint = fingerprint;
     this.settings = settings; this.bounds = bounds; this.field = new TerrainField(settings);
-    this.clear();
+    // Keep existing collision surfaces until each edited sector is ready. This avoids
+    // a gap under the player and reusing removed Rapier handles during sculpting.
+    if (settings.enabled && settings.collision) {
+      for (const [key, chunk] of this.chunks) if (chunk.collider) {
+        this.rebuildingColliders.set(key, chunk.collider);
+        chunk.collider = undefined;
+      }
+      this.clear(false);
+    } else this.clear();
     this.group.visible = settings.enabled;
     this.waterMaterial.color.set(settings.waterColor); this.waterMaterial.opacity = settings.waterOpacity;
     this.waterLevel.value = settings.waterLevel; this.waveSpeed.value = settings.waveSpeed;
@@ -86,6 +95,10 @@ export class ProceduralTerrain {
       if (nx * nz <= (2 * s.viewDistance + 1) ** 2) for (let z = Math.floor(b.minZ / s.chunkSize); z < Math.ceil(b.maxZ / s.chunkSize); z++) for (let x = Math.floor(b.minX / s.chunkSize); x < Math.ceil(b.maxX / s.chunkSize); x++) {
         const key = `${x},${z}`; if (!wanted.has(key)) wanted.set(key, { x, z, priority: 20 });
       }
+    }
+    for (const [key, collider] of this.rebuildingColliders) if (!wanted.has(key)) {
+      if (collider.isValid()) this.world.removeCollider(collider, true);
+      this.rebuildingColliders.delete(key);
     }
     for (const [key, chunk] of this.chunks) if (!wanted.has(key)) { this.remove(chunk); this.chunks.delete(key); }
     for (const [key,job] of this.jobs) if (!wanted.has(key)) { job.return(undefined as never); this.jobs.delete(key); }
@@ -164,7 +177,13 @@ export class ProceduralTerrain {
     let collider: RAPIER.Collider | undefined;
     if (s.collision && indices.length >= 3 && x1 - x0 > 1e-3 && z1 - z0 > 1e-3) {
       try {
-        collider = this.world.createCollider(RAPIER.ColliderDesc.trimesh(pos, new Uint32Array(indices)).setFriction(0.85));
+        const key = `${cx},${cz}`;
+        const previous = this.rebuildingColliders.get(key);
+        if (previous?.isValid()) {
+          previous.setShape(new RAPIER.TriMesh(pos, new Uint32Array(indices)));
+          collider = previous;
+        } else collider = this.world.createCollider(RAPIER.ColliderDesc.trimesh(pos, new Uint32Array(indices)).setFriction(0.85));
+        this.rebuildingColliders.delete(key);
       } catch (err) {
         console.warn('ProceduralTerrain: failed to create chunk collider', cx, cz, err);
       }
@@ -182,6 +201,11 @@ export class ProceduralTerrain {
       }
     }
   }
-  private clear() { for (const job of this.jobs.values()) job.return(undefined as never); this.jobs.clear(); for (const chunk of this.chunks.values()) this.remove(chunk); this.chunks.clear(); }
+  private clear(clearColliders = true) {
+    if (clearColliders) {
+      for (const collider of this.rebuildingColliders.values()) if (collider.isValid()) this.world.removeCollider(collider, true);
+      this.rebuildingColliders.clear();
+    }
+    for (const job of this.jobs.values()) job.return(undefined as never); this.jobs.clear(); for (const chunk of this.chunks.values()) this.remove(chunk); this.chunks.clear(); }
   dispose() { this.clear(); this.landMaterial.dispose(); this.waterMaterial.dispose(); this.grass.dispose(); this.group.removeFromParent(); }
 }

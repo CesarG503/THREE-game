@@ -1,6 +1,7 @@
 export type TerrainMode = 'map' | 'custom' | 'infinite';
-export type TerrainTool = 'raise' | 'lower' | 'flatten' | 'water' | 'dry' | 'snow' | 'grass' | 'no_grass' | 'rock' | 'natural';
+export type TerrainTool = 'mountain' | 'lake' | 'rect_flatten' | 'ramp' | 'raise' | 'lower' | 'flatten' | 'water' | 'dry' | 'snow' | 'grass' | 'no_grass' | 'rock' | 'natural';
 export interface TerrainStroke {
+  x2?: number; z2?: number; blend?: number; endHeight?: number;
   tool: TerrainTool; x: number; z: number; radius: number; strength: number; height: number;
 }
 export interface TerrainSettings {
@@ -85,9 +86,17 @@ export function normalizeTerrain(raw: Partial<TerrainSettings> | null = {}): Ter
   result.grassWidthMax = Math.max(result.grassWidthMin, result.grassWidthMax);
   result.mode = ['map', 'custom', 'infinite'].includes(input.mode!) ? input.mode! : 'map';
   result.waterMode = input.waterMode === 'painted' ? 'painted' : 'sea';
-  const tools = ['raise', 'lower', 'flatten', 'water', 'dry', 'snow', 'grass', 'no_grass', 'rock', 'natural'];
+  const coordinate = (value: number) => Math.max(-1e6, Math.min(1e6, value));
+  const endpoint = (value: number | undefined, origin: number) => coordinate(Number.isFinite(value) ? Math.max(coordinate(origin)-2000, Math.min(coordinate(origin)+2000,value!)) : origin);
+  const tools = ['mountain', 'lake', 'rect_flatten', 'ramp', 'raise', 'lower', 'flatten', 'water', 'dry', 'snow', 'grass', 'no_grass', 'rock', 'natural'];
   result.strokes = Array.isArray(input.strokes) ? input.strokes.filter(s => s && tools.includes(s.tool) && [s.x, s.z, s.radius, s.strength, s.height].every(Number.isFinite)).map(s => ({
-    tool: s.tool, x: Math.max(-1e6, Math.min(1e6, s.x)), z: Math.max(-1e6, Math.min(1e6, s.z)),
+    tool: s.tool, x: coordinate(s.x), z: coordinate(s.z),
+    ...((s.tool === 'rect_flatten' || s.tool === 'ramp') ? {
+      x2: endpoint(s.x2, s.x),
+      z2: endpoint(s.z2, s.z),
+      blend: Number.isFinite(s.blend) ? Math.max(0.1,Math.min(200,s.blend!)) : 8,
+      endHeight: Math.max(-2000,Math.min(2000,Number.isFinite(s.endHeight) ? s.endHeight! : s.height)),
+    } : {}),
     radius: Math.max(1, Math.min(500, s.radius)), strength: Math.max(0, Math.min(100, s.strength)), height: Math.max(-2000, Math.min(2000, s.height)),
   })) : [];
   return result;

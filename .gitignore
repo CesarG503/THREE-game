@@ -16,3 +16,7 @@ tests/
 # Browser regression artifacts
 /test-results/
 /playwright-report/
+
+# Terrain sculpt regression test
+!/tests/
+!/tests/terrain-sculpt.test.mjs

@@ -25,8 +25,11 @@ export class TerrainField {
   private buckets = new Map<string, TerrainStroke[]>();
   constructor(public settings: TerrainSettings) {
     for (const stroke of settings.strokes) {
-      for (let x = Math.floor((stroke.x - stroke.radius) / 64); x <= Math.floor((stroke.x + stroke.radius) / 64); x++) {
-        for (let z = Math.floor((stroke.z - stroke.radius) / 64); z <= Math.floor((stroke.z + stroke.radius) / 64); z++) {
+      const rectangular = stroke.tool === 'rect_flatten' || stroke.tool === 'ramp';
+      const extent = rectangular ? stroke.blend ?? 8 : stroke.radius;
+      const x2 = rectangular ? stroke.x2 ?? stroke.x : stroke.x, z2 = rectangular ? stroke.z2 ?? stroke.z : stroke.z;
+      for (let x = Math.floor((Math.min(stroke.x,x2) - extent) / 64); x <= Math.floor((Math.max(stroke.x,x2) + extent) / 64); x++) {
+        for (let z = Math.floor((Math.min(stroke.z,z2) - extent) / 64); z <= Math.floor((Math.max(stroke.z,z2) + extent) / 64); z++) {
           const key = `${x},${z}`;
           if (!this.buckets.has(key)) this.buckets.set(key, []);
           this.buckets.get(key)!.push(stroke);
@@ -55,10 +58,28 @@ export class TerrainField {
     let grass = 0, rock = 0, snow = 0;
     let grassMask: number | null = null;
     for (const stroke of this.buckets.get(`${Math.floor(x / 64)},${Math.floor(z / 64)}`) || []) {
+      if (stroke.tool === 'rect_flatten' || stroke.tool === 'ramp') {
+        const x2=stroke.x2??stroke.x,z2=stroke.z2??stroke.z;
+        const dx=Math.max(Math.min(stroke.x,x2)-x,0,x-Math.max(stroke.x,x2));
+        const dz=Math.max(Math.min(stroke.z,z2)-z,0,z-Math.max(stroke.z,z2));
+        const weight=1-smooth(Math.hypot(dx,dz)/(stroke.blend??8));
+        let target=stroke.height;
+        if(stroke.tool==='ramp') {
+          const vx=x2-stroke.x,vz=z2-stroke.z;
+          const t=Math.max(0,Math.min(1,((x-stroke.x)*vx+(z-stroke.z)*vz)/Math.max(0.0001,vx*vx+vz*vz)));
+          target=lerp(target,stroke.endHeight??target,t);
+        }
+        height=lerp(height,target,weight);
+        continue;
+      }
       const distance = Math.hypot(x - stroke.x, z - stroke.z) / stroke.radius;
       if (distance >= 1) continue;
       const falloff = smooth(1 - distance), influence = falloff * Math.min(1, stroke.strength / 10);
       switch (stroke.tool) {
+        case 'mountain': height += stroke.strength * falloff * falloff; break;
+        case 'lake':
+          height=lerp(height,Math.min(height,stroke.height-Math.max(0.1,stroke.strength)),1-smooth((distance-0.55)/0.45));
+          water=Math.max(water,falloff); grassMask=lerp(grassMask??1,0,falloff); break;
         case 'raise': height += falloff * stroke.strength; break;
         case 'lower': height -= falloff * stroke.strength; break;
         case 'flatten': height = lerp(height, stroke.height, influence); break;

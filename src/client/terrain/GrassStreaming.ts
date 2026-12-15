@@ -56,7 +56,7 @@ export class GrassStreaming {
     u.uHeight.value.set(settings.grassHeightMin,settings.grassHeightMax);u.uWidth.value.set(settings.grassWidthMin,settings.grassWidthMax);u.uClusterRadius.value=settings.grassClusterRadius;u.uBlades.value=settings.grassBladesPerPoint;
     if(signature===this.signature) { for(const tile of this.tiles.values()) this.expandBounds(tile); return; }
     this.minY=Math.min(settings.baseHeight-settings.height,settings.spawnHeight);this.maxY=Math.max(settings.baseHeight+settings.height*2,settings.spawnHeight);
-    for(const stroke of settings.strokes){if(stroke.tool==='raise')this.maxY+=stroke.strength;if(stroke.tool==='lower')this.minY-=stroke.strength;if(stroke.tool==='flatten'){this.minY=Math.min(this.minY,stroke.height);this.maxY=Math.max(this.maxY,stroke.height);}}
+    for(const stroke of settings.strokes){if((stroke.tool==='raise'||stroke.tool==='mountain'))this.maxY+=stroke.strength;if(stroke.tool==='lower')this.minY-=stroke.strength;if((stroke.tool==='flatten'||stroke.tool==='rect_flatten'||stroke.tool==='ramp'||stroke.tool==='lake')){this.minY=Math.min(this.minY,stroke.height-(stroke.tool==='lake'?stroke.strength:0),stroke.endHeight??stroke.height);this.maxY=Math.max(this.maxY,stroke.height,stroke.endHeight??stroke.height);}}
     this.signature=signature;this.revision++;this.clear();this.busy=null;this.result=null;this.fallback=null;this.fallbackField=undefined;
     if(!settings.enabled||!settings.grassEnabled) { this.worker?.terminate();this.worker=undefined;return; }
     if(!this.worker && !this.workerFailed) {

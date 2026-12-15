@@ -1128,3 +1128,33 @@ test('dense terrain grass streams visible instances, grows in, adapts to zoom an
   await expect.poll(()=>page.evaluate(()=>(window as any).game.proceduralTerrain.grass.tiles.size)).toBe(0);
   expect(errors).toEqual([]);
 });
+
+test('terrain rectangle levels the interior and the world sculpt tool edits loaded ground',async({page})=>{
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.evaluate(()=>{const g=(window as any).game;g.updateEnvironmentConfig({proceduralTerrain:{enabled:true,height:0,baseHeight:2,spawnPlateau:0,grassEnabled:false,waterEnabled:false}});});
+  await page.keyboard.press('e');const menu=page.locator('#construction-menu');await menu.getByText('Config Entorno',{exact:true}).click();
+  const panel=page.getByRole('region',{name:'Terreno procedural'});await panel.getByText('Editar terreno a mano',{exact:true}).click();
+  await panel.getByLabel('Pincel de terreno',{exact:true}).selectOption('rect_flatten');await panel.getByLabel('Altura para aplanar',{exact:true}).fill('8');await panel.getByLabel('Altura para aplanar',{exact:true}).press('Tab');
+  const canvas=panel.locator('canvas');await canvas.scrollIntoViewIfNeeded();const box=(await canvas.boundingBox())!;
+  await page.mouse.move(box.x+box.width*.35,box.y+box.height*.35);await page.mouse.down();await page.mouse.move(box.x+box.width*.65,box.y+box.height*.65,{steps:4});await page.mouse.up();
+  const saved=await page.evaluate(()=>{const g=(window as any).game;const saved=JSON.parse(JSON.stringify(g.saveMap()));g.loadMap(saved);return{height:g.proceduralTerrain.field.height(0,0),stroke:g.environmentConfig.proceduralTerrain.strokes.at(-1)};});
+  expect(saved.height).toBe(8);expect(saved.stroke.tool).toBe('rect_flatten');expect(saved.stroke.blend).toBe(8);
+  await panel.getByRole('button',{name:'Editar mapa físico en 3D',exact:true}).click();
+  const bar=page.locator('#terrain-world-tools');await expect(bar).toBeVisible();await expect(menu).toBeHidden();
+  await bar.getByLabel('Herramienta 3D').selectOption('mountain');
+  await page.evaluate(()=>{const g=(window as any).game;g.cameraController.isPaused=false;g.cameraController.isFirstPerson=false;g.cameraController.thirdPersonDistance=35;g.cameraController.phi=0.8;g.cameraController.theta=0;});
+  await page.mouse.move(640,400);
+  await expect(bar.getByText(/^X .* · Z /)).toBeVisible();
+  await page.mouse.click(640,400);
+  await expect.poll(()=>page.evaluate(()=>(window as any).game.environmentConfig.proceduralTerrain.strokes.length)).toBe(2);
+  await bar.getByRole('button',{name:'Deshacer',exact:true}).click();expect(await page.evaluate(()=>(window as any).game.environmentConfig.proceduralTerrain.strokes.length)).toBe(1);
+  await bar.getByRole('button',{name:'Rehacer',exact:true}).click();
+  expect(await page.evaluate(()=>(window as any).game.environmentConfig.proceduralTerrain.strokes.length)).toBe(2);
+  await page.evaluate(()=>{const g=(window as any).game;g.cameraController.isPaused=false;g.interaction.sync();});
+  const before=await page.evaluate(()=>{const p=(window as any).game.character.getPosition();return{x:p.x,z:p.z};});
+  await page.keyboard.down('w');
+  await expect.poll(()=>page.evaluate(b=>{const p=(window as any).game.character.getPosition();return Math.hypot(p.x-b.x,p.z-b.z);},before)).toBeGreaterThan(0.2);
+  await page.keyboard.up('w');
+  await page.screenshot({path:'test-results/terrain-world-tools.png'});
+  await page.keyboard.press('Escape');await expect(bar).toHaveCount(0);expect(errors).toEqual([]);
+});

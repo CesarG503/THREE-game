@@ -68,14 +68,14 @@ export class InteractionCoordinator {
   }
 
   get blocksGameplayActions(): boolean {
-    return this.state !== 'gameplay';
+    return this.state !== 'gameplay' || !!this.game.constructionMenu?.terrainPanel?.worldEditor?.active;
   }
 
   get blocksGameplay(): boolean {
     return this.blocksGameplayActions;
   }
 
-  get blocksScene(): boolean { return !['gameplay', 'editor'].includes(this.state); }
+  get blocksScene(): boolean { return !['gameplay', 'editor'].includes(this.state) || !!this.game.constructionMenu?.terrainPanel?.worldEditor?.active; }
 
   begin(owner: string, cancel: () => void): boolean {
     if (this.gesture) return false;
@@ -122,7 +122,7 @@ export class InteractionCoordinator {
       this.game.fKeyHeldTime = 0;
       this.game.fuelZoneSystem?.interaction.release();
     }
-    this.game.cameraController?.setUIOpen(this.blocksGameplayActions);
+    this.game.cameraController?.setUIOpen(this.state !== 'gameplay');
     // Menus suppress tools without detaching the selected object.
     const controls = this.game.objectInspector?.transformGizmo?.controls;
     if (controls && !this.gesture) controls.enabled = !this.blocksScene && !this.game.constructionMenu?.logicSystem?.isEditingMap;
@@ -161,7 +161,8 @@ export class InteractionCoordinator {
     }
     if (key === 'escape') {
       if (event.repeat) { consume(); return; }
-      if (this.gesture) this.cancelGesture();
+      if (this.game.constructionMenu?.terrainPanel?.worldEditor?.active) this.game.constructionMenu.terrainPanel.worldEditor.stop();
+      else if (this.gesture) this.cancelGesture();
       else if (this.overlay) this.overlay.hide();
       else if (this.menuOpen) this.game.constructionMenu.toggle();
       else if (this.game.constructionMenu?.logicSystem?.isEditingMap) this.game.constructionMenu.logicSystem.endMapEdit();

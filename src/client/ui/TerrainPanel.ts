@@ -1,3 +1,4 @@
+import { TerrainWorldEditor } from '../terrain/TerrainWorldEditor';
 import { DEFAULT_TERRAIN, TERRAIN_PRESETS, normalizeTerrain, terrainBounds } from '../terrain/TerrainSettings';
 import type { TerrainSettings, TerrainTool } from '../terrain/TerrainSettings';
 import { TerrainField, smooth } from '../terrain/TerrainField';
@@ -20,6 +21,12 @@ export class TerrainPanel {
   private undoButton!: HTMLButtonElement; private redoButton!: HTMLButtonElement;
   private frame = 0;
   private previewDirty = true;
+  private previewImage:ImageData|null=null;
+  private blend = 8; private endHeight = 10; private rectangleStart: {x:number;z:number}|null = null;
+  private hover: {x:number;z:number}|null = null;
+  private mapMode = 'relief'; private contours = true;
+  private readout = document.createElement('p');
+  readonly worldEditor: TerrainWorldEditor;
   constructor(private game: any) {
     this.element.setAttribute('aria-label', 'Terreno procedural'); this.element.setAttribute('role', 'region');
     this.element.style.cssText = 'margin-top:14px;padding:14px;background:#152420;border:1px solid #416456;border-radius:9px;display:grid;gap:10px;';
@@ -105,11 +112,32 @@ export class TerrainPanel {
     editor.parentElement!.addEventListener('toggle', () => this.draw());
     this.text(editor, 'Arrastra sobre el mapa para pintar. Cada trazo se aplica al soltar. Las coordenadas son X horizontal y Z vertical. Puedes deshacer hasta 50 cambios de esta sesión.');
     const tool = document.createElement('select'); tool.style.cssText = controlStyle; tool.setAttribute('aria-label', 'Pincel de terreno');
-    const tools: [TerrainTool, string][] = [['raise','Elevar'],['lower','Excavar'],['flatten','Aplanar a una altura'],['water','Pintar agua'],['dry','Secar'],['snow','Pintar nieve'],['grass','Pintar grama / vegetación'],['no_grass','Quitar grama'],['rock','Pintar roca'],['natural','Restaurar bioma automático']];
-    tools.forEach(([id,name]) => tool.add(new Option(name,id))); tool.onchange = () => this.tool = tool.value as TerrainTool; this.row(editor, 'Pincel de terreno', tool);
-    this.localNumber(editor, 'Radio del pincel', this.radius, 1, 500, n => this.radius = n);
-    this.localNumber(editor, 'Fuerza del pincel', this.strength, 0.1, 100, n => this.strength = n);
-    this.localNumber(editor, 'Altura para aplanar', this.target, -2000, 2000, n => this.target = n);
+    const tools: [TerrainTool, string][] = [['mountain','Crear montaña'],['lake','Crear lago'],['rect_flatten','Aplanar rectángulo'],['ramp','Rampa rectangular'],['raise','Elevar'],['lower','Excavar'],['flatten','Aplanar a una altura'],['water','Pintar agua'],['dry','Secar'],['snow','Pintar nieve'],['grass','Pintar grama / vegetación'],['no_grass','Quitar grama'],['rock','Pintar roca'],['natural','Restaurar bioma automático']];
+    tools.forEach(([id,name]) => tool.add(new Option(name,id))); tool.value=this.tool; tool.onchange = () => this.tool = tool.value as TerrainTool; this.row(editor, 'Pincel de terreno', tool);
+    const radiusInput=this.localNumber(editor, 'Radio del pincel', this.radius, 1, 500, n => this.radius = n);
+    const strengthInput=this.localNumber(editor, 'Fuerza del pincel', this.strength, 0.1, 100, n => this.strength = n);
+    const targetInput=this.localNumber(editor, 'Altura para aplanar', this.target, -2000, 2000, n => this.target = n);
+    const blendInput=this.localNumber(editor, 'Transición exterior del rectángulo (m)', this.blend, 0.1, 200, n=>this.blend=n,0.5);
+    const endInput=this.localNumber(editor, 'Altura final de la rampa', this.endHeight, -2000, 2000, n=>this.endHeight=n);
+    this.button(editor,'Tomar altura del centro de vista',()=>{this.target=new TerrainField(this.settings).height(this.viewX,this.viewZ);targetInput.value=this.target.toFixed(2);});
+    this.text(editor,'Montaña usa la fuerza como altura añadida. Lago excava esa profundidad bajo el nivel de agua. Rectángulo aplana todo el interior a la altura elegida y suaviza una franja exterior. Rampa conecta la altura inicial y final siguiendo el arrastre. La selección admite hasta 2.000 m por eje.');
+    const mode=document.createElement('select');mode.style.cssText=controlStyle;
+    for(const [value,label] of [['relief','Relieve sombreado'],['height','Colores por altura'],['biome','Biomas']])mode.add(new Option(label,value));
+    mode.onchange=()=>{this.mapMode=mode.value;this.draw();};this.row(editor,'Vista del mapa',mode);
+    const contours=document.createElement('input');contours.type='checkbox';contours.checked=true;contours.onchange=()=>{this.contours=contours.checked;this.draw();};this.row(editor,'Curvas de nivel cada 5 m',contours);
+    this.button(editor,'Acercar mapa',()=>{this.span=Math.max(10,this.span/1.5);this.syncView();this.draw();});
+    this.button(editor,'Alejar mapa',()=>{this.span=Math.min(100000,this.span*1.5);this.syncView();this.draw();});
+    this.worldEditor=new TerrainWorldEditor(this.game,{
+      tools, get:()=>({tool:this.tool,radius:this.radius,strength:this.strength,height:this.target,blend:this.blend,endHeight:this.endHeight}),
+      set:(values)=>{
+        if(values.height!==undefined){this.target=values.height;targetInput.value=String(values.height);}
+        if(values.tool){this.tool=values.tool;tool.value=values.tool;}
+        for(const [key,input] of [['radius',radiusInput],['strength',strengthInput],['blend',blendInput],['endHeight',endInput]] as const){if(values[key]!==undefined){this[key]=values[key];input.value=String(values[key]);}}
+      },
+      begin:()=>this.beginStroke(), point:(x,z)=>this.paintPoint(x,z), end:()=>this.endStroke(), cancel:()=>{this.pending=null;this.rectangleStart=null;this.draw();},
+      undo:()=>this.travel(this.undo,this.redo), redo:()=>this.travel(this.redo,this.undo)
+    });
+    this.button(editor,'Editar mapa físico en 3D',()=>{if(!this.settings.enabled){this.status.textContent='Activa el terreno procedural para editarlo en 3D.';return;}this.worldEditor.start();});
     this.viewInputs = [
       this.localNumber(editor, 'Centro de vista X', 0, -1e6, 1e6, n => { this.viewX = n; this.draw(); }),
       this.localNumber(editor, 'Centro de vista Z', 0, -1e6, 1e6, n => { this.viewZ = n; this.draw(); }),
@@ -126,16 +154,17 @@ export class TerrainPanel {
     this.canvas.onpointerdown = event => {
       if (event.button !== 0 || !this.settings.enabled) return;
       event.preventDefault(); this.canvas.setPointerCapture(event.pointerId);
-      this.pending = structuredClone(this.settings); this.lastPoint = null; this.paint(event);
+      this.beginStroke(); this.paint(event);
     };
-    this.canvas.onpointermove = event => { if (this.pending) this.paint(event); };
+    this.canvas.onpointermove = event => { this.paint(event); };
     this.canvas.onpointerup = event => {
       if (!this.pending) return;
-      const result = this.pending; this.pending = null;
+      this.paint(event);
       if (this.canvas.hasPointerCapture(event.pointerId)) this.canvas.releasePointerCapture(event.pointerId);
-      if (result.strokes.length > this.settings.strokes.length) this.commit(result); else this.draw();
+      this.endStroke();
     };
-    this.canvas.onpointercancel = () => { this.pending = null; this.draw(); };
+    this.canvas.onpointercancel = () => { this.pending = null; this.rectangleStart=null; this.draw(); };
+    this.readout.style.cssText='font-size:12px;color:#cce5d8;margin:0';editor.append(this.readout);
     const history = document.createElement('div'); history.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;'; editor.append(history);
     this.undoButton = this.button(history, 'Deshacer terreno', () => this.travel(this.undo, this.redo));
     this.redoButton = this.button(history, 'Rehacer terreno', () => this.travel(this.redo, this.undo));
@@ -145,7 +174,7 @@ export class TerrainPanel {
     const brushControls = document.createElement('div'); brushControls.style.cssText = 'display:grid;gap:8px;';
     const preview = document.createElement('div'); preview.style.cssText = 'display:grid;gap:10px;justify-items:center;';
     for (const child of Array.from(editor.children)) {
-      if (child === this.canvas || child === history) preview.append(child); else brushControls.append(child);
+      if (child === this.canvas || child === history || child === this.readout) preview.append(child); else brushControls.append(child);
     }
     workspace.append(brushControls,preview); editor.append(workspace);
     this.element.append(this.status); this.status.style.cssText = 'font-size:12px;color:#b4cfc1;margin:0;'; this.status.setAttribute('role','status');
@@ -221,26 +250,46 @@ export class TerrainPanel {
   private paint(event: PointerEvent) {
     const rect = this.canvas.getBoundingClientRect();
     const x = this.viewX + ((event.clientX-rect.left)/rect.width-0.5)*this.span, z = this.viewZ + ((event.clientY-rect.top)/rect.height-0.5)*this.span;
+    this.hover={x,z};
+    this.readout.textContent = `X ${x.toFixed(1)} · Z ${z.toFixed(1)} · altura ${new TerrainField(this.settings).height(x,z).toFixed(2)} m`;
+    if(this.pending)this.paintPoint(x,z);else this.draw(true);
+  }
+  private beginStroke(){this.refresh();this.pending=structuredClone(this.settings);this.lastPoint=null;this.rectangleStart=null;}
+  private endStroke(){const result=this.pending;this.pending=null;this.rectangleStart=null;if(result&&result.strokes.length>this.settings.strokes.length)this.commit(result);else this.draw();}
+  private paintPoint(x:number,z:number){
+    if(!this.pending)return;
     const bounds = terrainBounds(this.settings,this.game.environmentConfig);
     if (bounds && (x<bounds.minX || x>bounds.maxX || z<bounds.minZ || z>bounds.maxZ)) return;
+    this.hover={x,z};
+    if(this.tool==='rect_flatten'||this.tool==='ramp'){
+      this.rectangleStart??={x,z};
+      x=Math.max(this.rectangleStart.x-2000,Math.min(this.rectangleStart.x+2000,x));
+      z=Math.max(this.rectangleStart.z-2000,Math.min(this.rectangleStart.z+2000,z));
+      this.hover={x,z};
+      this.pending.strokes=this.settings.strokes.concat([{tool:this.tool,...this.rectangleStart,x2:x,z2:z,radius:1,strength:10,height:this.target,blend:this.blend,endHeight:this.endHeight}]);this.draw();return;
+    }
+    if(this.tool==='lake'){this.pending.waterEnabled=true;if(!this.settings.waterEnabled)this.pending.waterMode='painted';}
     const distance = this.lastPoint ? Math.hypot(x-this.lastPoint.x,z-this.lastPoint.z) : 0;
     if (this.lastPoint && distance < this.radius*0.25) return;
     const origin = this.lastPoint || {x,z}, steps = Math.max(1,Math.ceil(distance/(this.radius*0.3)));
-    for(let i=1;i<=steps;i++) this.pending!.strokes.push({tool:this.tool,x:origin.x+(x-origin.x)*i/steps,z:origin.z+(z-origin.z)*i/steps,radius:this.radius,strength:this.strength,height:this.target});
+    for(let i=1;i<=steps;i++) this.pending!.strokes.push({tool:this.tool,x:origin.x+(x-origin.x)*i/steps,z:origin.z+(z-origin.z)*i/steps,radius:this.radius,strength:this.strength,height:this.tool==='lake'?this.settings.waterLevel:this.target});
     this.lastPoint = {x,z}; this.draw();
   }
-  private draw() {
-    this.previewDirty = true;
+  private draw(overlayOnly=false) {
+    if(!overlayOnly)this.previewDirty = true;
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       if (!this.canvas.isConnected || !this.canvas.getClientRects().length) return;
+      if(overlayOnly&&!this.previewDirty&&this.previewImage){const ctx=this.canvas.getContext('2d')!;ctx.putImageData(this.previewImage,0,0);this.drawOverlay(ctx,this.canvas.width);return;}
       this.previewDirty = false;
       const s = this.pending || this.settings, field = new TerrainField(s), bounds = terrainBounds(s,this.game.environmentConfig);
       const ctx = this.canvas.getContext('2d')!; const size = this.canvas.width, pixels = ctx.createImageData(size,size);
       const rgb = (color: string) => [1,3,5].map(start => parseInt(color.slice(start,start+2),16));
       const grass=rgb(s.grassColor), grassA=rgb(s.grassColorA), rock=rgb(s.rockColor), snow=rgb(s.snowColor), water=rgb(s.waterColor), sand=rgb(s.sandColor);
       const step = Math.max(0.25, this.span / size);
+      const heights=new Float32Array(size*size);let low=Infinity,high=-Infinity;
+      for(let j=0;j<size;j++)for(let i=0;i<size;i++){const h=field.height(this.viewX+(i/size-0.5)*this.span,this.viewZ+(j/size-0.5)*this.span);heights[j*size+i]=h;low=Math.min(low,h);high=Math.max(high,h);}
       for (let j=0;j<size;j++) for(let i=0;i<size;i++) {
         const x=this.viewX+(i/size-0.5)*this.span,z=this.viewZ+(j/size-0.5)*this.span,k=(j*size+i)*4;
         let color=[23,33,30];
@@ -257,11 +306,30 @@ export class TerrainPanel {
             if (gd > 0.05) mix(grassA, gd * 0.55);
           }
         }
+        if(!bounds||(x>=bounds.minX&&x<=bounds.maxX&&z>=bounds.minZ&&z<=bounds.maxZ)){
+          const h=heights[j*size+i]!;
+          const dx=(heights[j*size+Math.min(size-1,i+1)]!-heights[j*size+Math.max(0,i-1)]!)/(2*step);
+          const dz=(heights[Math.min(size-1,j+1)*size+i]!-heights[Math.max(0,j-1)*size+i]!)/(2*step);
+          if(this.mapMode==='height'){const t=(h-low)/Math.max(1,high-low);color=[40+200*t,130+70*Math.sin(t*Math.PI),130-80*t];}
+          if(this.mapMode!=='biome'){const shade=0.45+0.7*Math.max(0,(1+dx*0.6+dz*0.7)/Math.hypot(dx,1,dz)/1.35);color=color.map(v=>v*shade);}
+          if(this.contours&&Math.abs(h/5-Math.round(h/5))*5<Math.max(0.06,Math.hypot(dx,dz)*step*0.4))color=color.map(v=>v*0.55);
+        }
         pixels.data.set([...color,255],k);
       }
       ctx.putImageData(pixels,0,0);
-      ctx.strokeStyle='#ffffff66'; ctx.beginPath(); ctx.moveTo(size/2-5,size/2);ctx.lineTo(size/2+5,size/2);ctx.moveTo(size/2,size/2-5);ctx.lineTo(size/2,size/2+5);ctx.stroke();
+      this.previewImage=pixels;
+      this.drawOverlay(ctx,size);
     });
   }
-  dispose() { cancelAnimationFrame(this.frame); this.element.remove(); }
+  private drawOverlay(ctx:CanvasRenderingContext2D,size:number){
+      const pixel=(x:number,z:number)=>[(x-this.viewX)/this.span*size+size/2,(z-this.viewZ)/this.span*size+size/2];
+      ctx.strokeStyle='#ffdf77';ctx.lineWidth=2;
+      if(this.hover){const [x,z]=pixel(this.hover.x,this.hover.z);ctx.beginPath();
+        if(this.rectangleStart){const [sx,sz]=pixel(this.rectangleStart.x,this.rectangleStart.z);ctx.rect(sx,sz,x-sx,z-sz);ctx.stroke();ctx.setLineDash([4,4]);const b=this.blend/this.span*size;ctx.strokeRect(Math.min(sx,x)-b,Math.min(sz,z)-b,Math.abs(x-sx)+2*b,Math.abs(z-sz)+2*b);ctx.setLineDash([]);}
+        else{ctx.arc(x,z,this.radius/this.span*size,0,Math.PI*2);ctx.stroke();}
+      }
+      const player=this.game.character?.getPosition();if(player){const [x,z]=pixel(player.x,player.z);ctx.fillStyle='#ffb34d';ctx.beginPath();ctx.arc(x,z,4,0,Math.PI*2);ctx.fill();}
+      ctx.strokeStyle='#ffffff66'; ctx.beginPath(); ctx.moveTo(size/2-5,size/2);ctx.lineTo(size/2+5,size/2);ctx.moveTo(size/2,size/2-5);ctx.lineTo(size/2,size/2+5);ctx.stroke();
+  }
+  dispose() { this.worldEditor?.dispose(); cancelAnimationFrame(this.frame); this.element.remove(); }
 }

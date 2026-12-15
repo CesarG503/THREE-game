@@ -9953,9 +9953,17 @@ export class DeathScreenEditor {
 		if (v2Track) {
 			const valueProperty = selected?.trackIndex === this.selectedMotionTrackIndex && motionKeyframeTimes(v2Track, selected.property)
 				? selected.property : Object.keys(v2Track.properties).find(property => motionKeyframeTimes(v2Track, property));
-			if (valueProperty) graphWrap.appendChild(renderMotionValueGraph(v2Track, valueProperty,
-				selected?.trackIndex === this.selectedMotionTrackIndex && selected.property === valueProperty ? selected.index : null,
-				index => this.selectV2Keyframe(this.selectedMotionTrackIndex!, valueProperty, index)));
+			if (valueProperty) {
+				const phase = v2Track.phase === "ambient" || v2Track.phase === "exit" ? v2Track.phase : "enter";
+				const phaseStart = this.hiddenPreviewPhases[phase]?.start ?? 0;
+				const speed = v2Motion?.speed && v2Motion.speed > 0 ? v2Motion.speed : 1;
+				const trackStart = resolveTrackStart(v2Track, v2Motion?.labels);
+				const window = this.getTimelineWindow();
+				const valueRange = { start: (window.start - phaseStart) * speed - trackStart, end: (window.start + window.duration - phaseStart) * speed - trackStart };
+				graphWrap.appendChild(renderMotionValueGraph(v2Track, valueProperty,
+					selected?.trackIndex === this.selectedMotionTrackIndex && selected.property === valueProperty ? selected.index : null,
+					index => this.selectV2Keyframe(this.selectedMotionTrackIndex!, valueProperty, index), valueRange));
+			}
 		}
 		if (this.graphEditor) {
 			this.graphEditor.setBoundedEasing(Boolean(segment && !/^(?:translate[XYZ]|rotate[XYZ]?|skew[XY]|spatial[XYZ]|spatialRotation[XYZ]|radialRotation|radialInstanceRotation)$/.test(segment.property)));

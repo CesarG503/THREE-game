@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv } from 'vite';
 import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 
 const clientRoot = fileURLToPath(new URL('./src/client', import.meta.url));
 
@@ -15,7 +16,11 @@ export default defineConfig(({ mode }) => {
     config(config) {
       // SSR middleware instances have no HTTP server for Vite's HMR socket.
       if (config.server?.middlewareMode === true) {
-        return { server: { ws: false }, optimizeDeps: { noDiscovery: true } };
+        return {
+          cacheDir: resolve(process.cwd(), 'node_modules', `.vite-ssr-${process.pid}`),
+          server: { ws: false },
+          optimizeDeps: { noDiscovery: true }
+        };
       }
       return { optimizeDeps: { include: ['three/addons/controls/OrbitControls.js'] } };
     }

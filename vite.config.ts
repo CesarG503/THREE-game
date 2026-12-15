@@ -10,6 +10,9 @@ export default defineConfig(({ mode }) => {
   root: '.',
   publicDir: 'public',
   appType: 'spa',
+  optimizeDeps: {
+    include: ['three/addons/controls/OrbitControls.js']
+  },
   resolve: {
     alias: {
       '@': clientRoot

@@ -601,7 +601,9 @@ export class ConstructionMenu {
         tabEmotes.style.color = "#888";
         tabEmotes.style.whiteSpace = "nowrap";
         tabEmotes.onclick = () => {
-            import("./emotes/EmoteStudio").then(({ openEmoteStudio }) => openEmoteStudio(this.game));
+            import("./emotes/EmoteStudio")
+                .then(({ openEmoteStudio }) => openEmoteStudio(this.game))
+                .catch((err) => console.error("[EmoteStudio] Error al abrir el estudio de emotes:", err));
         };
         header.appendChild(tabEmotes);
         header.appendChild(this.tabSettings);

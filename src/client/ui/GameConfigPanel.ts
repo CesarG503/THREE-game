@@ -137,7 +137,9 @@ export class GameConfigPanel {
         tabEmotes.title = "Crea bailes y emotes para este mapa"
         tabEmotes.style.cssText = "background: none; border: none; color: #888; font-size: 16px; cursor: pointer; padding: 5px;"
         tabEmotes.onclick = () => {
-            import('./emotes/EmoteStudio').then(({ openEmoteStudio }) => openEmoteStudio(this.game))
+            import('./emotes/EmoteStudio')
+                .then(({ openEmoteStudio }) => openEmoteStudio(this.game))
+                .catch((err) => console.error('[EmoteStudio] Error al abrir el estudio de emotes:', err))
         }
         tabContainer.appendChild(tabEmotes)
         this.container.appendChild(tabContainer)

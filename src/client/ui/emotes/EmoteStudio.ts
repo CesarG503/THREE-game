@@ -12,7 +12,7 @@
  * like the rest of the game config. Nothing here touches the existing editors.
  */
 import * as THREE from "three";
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { PolygonModelSkin } from "../../character/models/polygon/PolygonModelSkin";
 import type { EmoteBend, EmoteClip, EmoteJoint, EmoteKey, EmoteStyle, EmoteStyleParams } from "../../character/emotes/emote.types";
 import { EMOTE_BENDS, EMOTE_JOINTS, EMOTE_JOINT_LABELS, EMOTE_STYLES } from "../../character/emotes/emote.types";

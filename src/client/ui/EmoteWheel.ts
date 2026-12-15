@@ -122,7 +122,9 @@ export class EmoteWheel {
 		this.studioBtn.textContent = "✏️ Crear o editar emotes";
 		this.studioBtn.addEventListener("click", () => {
 			this.close();
-			import("./emotes/EmoteStudio").then(({ openEmoteStudio }) => openEmoteStudio(this.game));
+			import("./emotes/EmoteStudio")
+				.then(({ openEmoteStudio }) => openEmoteStudio(this.game))
+				.catch((err) => console.error("[EmoteStudio] Error al abrir el estudio de emotes:", err));
 		});
 		this.root.appendChild(this.studioBtn);
 

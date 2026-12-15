@@ -298,6 +298,7 @@ function updateMapFarmingZones(game: any, dt: number) {
 				(Math.random() - 0.5) * dims.z * 0.8
 			);
 			localOffset.applyQuaternion(zone.quaternion);
+			const spawnPos = zone.position.clone().add(localOffset);
 
 			const zoneUp = new THREE.Vector3(0, 1, 0).applyQuaternion(zone.quaternion).normalize();
 			game.itemDropManager.dropItem(item, spawnPos, zoneUp);

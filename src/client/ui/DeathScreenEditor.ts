@@ -90,7 +90,7 @@ import {
 } from "./studio/MotionFragment";
 import { StudioGraphEditor, type BezierCurveTuple } from "./studio/StudioGraphEditor";
 import { renderMotionValueGraph } from "./studio/MotionValueGraph";
-import { motionKeyframeTimes, insertMotionKeyframe, moveMotionKeyframe, deleteMotionKeyframe, shiftMotionKeyframeSelection, copyMotionKeyframe, pasteMotionKeyframe, resizeMotionTrack, setMotionKeyframe, setMotionNumericKeyframe, type CopiedMotionKeyframe } from "./studio/MotionKeyframeOps";
+import { motionKeyframeTimes, insertMotionKeyframe, moveMotionKeyframe, deleteMotionKeyframe, shiftMotionKeyframesAcrossTracks, copyMotionKeyframe, pasteMotionKeyframe, resizeMotionTrack, setMotionKeyframe, setMotionNumericKeyframe, type CopiedMotionKeyframe } from "./studio/MotionKeyframeOps";
 import { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } from "./deathScreen/DeathScreenTemplates";
 import { createDefaultCubeEnvironment } from "./deathScreen/DeathCubeEnvironment";
 import { applyDeathAmbient, applyDeathOverlay, DEATH_AMBIENT_LABELS, DEATH_OVERLAY_LABELS } from "./deathScreen/DeathAmbientFx";
@@ -270,6 +270,9 @@ export class DeathScreenEditor {
 	public isLooping = false;
 	/** Off by default: dragging an element should not silently create keyframes. */
 	public autoKeyEnabled = false;
+	public timelineSnapEnabled = false;
+	private timelineZoom = 1;
+	private timelinePanMs = 0;
 	public timelineViewMode: "dopesheet" | "graph" = "dopesheet";
 	public graphEditor: StudioGraphEditor | null = null;
 	private v2GraphHistoryRecorded = false;
@@ -9653,8 +9656,16 @@ export class DeathScreenEditor {
 			this.syncCanvasAnimationBadge();
 			this.updateTimelineDock();
 		};
+		const snapBtn = document.createElement("button");
+		snapBtn.type = "button";
+		snapBtn.setAttribute("aria-pressed", String(this.timelineSnapEnabled));
+		snapBtn.title = "Ajustar keyframes a intervalos de 10 ms; mantén Alt mientras arrastras para omitir el ajuste.";
+		snapBtn.style.cssText = `background:${this.timelineSnapEnabled ? StudioTokens.colors.accentMuted : "transparent"};border:1px solid ${this.timelineSnapEnabled ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};color:${this.timelineSnapEnabled ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};padding:3px 8px;border-radius:${StudioTokens.radii.sm};font-size:11px;cursor:pointer;`;
+		snapBtn.textContent = `Snap 10 ms ${this.timelineSnapEnabled ? "ON" : "OFF"}`;
+		snapBtn.onclick = () => { this.timelineSnapEnabled = !this.timelineSnapEnabled; this.updateTimelineDock(); };
 
 		left.append(playBtn, stopBtn, rewindBtn, timeDisplay, autoKeyBtn);
+		if (v2Motion) left.appendChild(snapBtn);
 		header.appendChild(left);
 
 		// Center: Dope Sheet vs Graph Editor View Mode Toggle
@@ -9700,6 +9711,31 @@ export class DeathScreenEditor {
 		graphBtn.onclick = () => this.setTimelineViewMode("graph");
 
 		center.append(dopesheetBtn, graphBtn);
+		if (v2Motion) {
+			const windowInfo = this.getTimelineWindow();
+			const zoomReadout = document.createElement("span"); zoomReadout.textContent = `${Math.round(this.timelineZoom * 100)}%`; zoomReadout.setAttribute("aria-label", "Zoom temporal");
+			zoomReadout.style.cssText = `min-width:36px;text-align:center;font:10px ${StudioTokens.typography.fontMono};color:${StudioTokens.colors.textSecondary};`;
+			const control = (label: string, title: string, action: () => void) => {
+				const button = document.createElement("button"); button.type = "button"; button.setAttribute("aria-label", label); button.title = title; button.textContent = label.includes("Acercar") ? "+" : label.includes("Alejar") ? "−" : label.includes("anterior") ? "‹" : label.includes("siguiente") ? "›" : label.includes("selección") ? "Sel" : "Fit";
+				button.style.cssText = `padding:3px 5px;background:transparent;border:1px solid ${StudioTokens.colors.borderSubtle};border-radius:3px;color:${StudioTokens.colors.textSecondary};font-size:10px;cursor:pointer;`;
+				button.onclick = action; return button;
+			};
+			const pan = (direction: number) => { this.timelinePanMs = windowInfo.start + direction * windowInfo.duration * .25; this.updateTimelineDock(); };
+			const setZoom = (zoom: number) => { this.timelineZoom = Math.max(1, Math.min(8, zoom)); const visible = this.timelineTotalDuration / this.timelineZoom; this.timelinePanMs = this.timelineCurrentTime - visible / 2; this.updateTimelineDock(); };
+			const selectedFrames = [...this.selectedV2Keyframes.values()].filter(frame => frame.index > 0 && frame.index < (motionKeyframeTimes(v2Motion.timeline[frame.trackIndex]!, frame.property)?.length ?? 0) - 1);
+			const frameSelection = () => {
+				if (!selectedFrames.length) return;
+				const times = selectedFrames.flatMap(frame => { const track = v2Motion.timeline[frame.trackIndex]!, values = motionKeyframeTimes(track, frame.property)!; return [(this.hiddenPreviewPhases[track.phase === "ambient" || track.phase === "exit" ? track.phase : "enter"]?.start ?? 0) + (resolveTrackStart(track, v2Motion.labels) + values[frame.index]!) / (v2Motion.speed && v2Motion.speed > 0 ? v2Motion.speed : 1)]; });
+				const span = Math.max(100, Math.max(...times) - Math.min(...times)); setZoom(Math.min(8, Math.max(1, this.timelineTotalDuration / (span * 1.5))));
+				this.timelinePanMs = (Math.min(...times) + Math.max(...times)) / 2 - this.timelineTotalDuration / this.timelineZoom / 2; this.updateTimelineDock();
+			};
+			center.append(control("Alejar timeline", "Alejar la escala temporal", () => setZoom(this.timelineZoom / 1.5)), zoomReadout,
+				control("Acercar timeline", "Acercar la escala temporal alrededor del playhead", () => setZoom(this.timelineZoom * 1.5)),
+				control("Desplazar timeline anterior", "Desplazar la ventana temporal hacia atrás", () => pan(-1)),
+				control("Desplazar timeline siguiente", "Desplazar la ventana temporal hacia adelante", () => pan(1)),
+				control("Encuadrar selección temporal", "Ajustar la vista a los keyframes seleccionados", frameSelection),
+				control("Ajustar timeline completo", "Mostrar la composición completa", () => { this.timelineZoom = 1; this.timelinePanMs = 0; this.updateTimelineDock(); }));
+		}
 		header.appendChild(center);
 
 		// Right: Keyframe (v1) or Motion Track (v2) Operations (Add, Delete, Loop)
@@ -9930,6 +9966,19 @@ export class DeathScreenEditor {
 		this.timelineDockEl.appendChild(graphWrap);
 	}
 
+	private getTimelineWindow(): { start: number; duration: number } {
+		const total = Math.max(1000, this.timelineTotalDuration);
+		const duration = total / Math.max(1, this.timelineZoom);
+		const start = Math.max(0, Math.min(total - duration, this.timelinePanMs));
+		this.timelinePanMs = start;
+		return { start, duration };
+	}
+
+	private timelineTimePercent(timeMs: number): number {
+		const windowInfo = this.getTimelineWindow();
+		return (timeMs - windowInfo.start) / windowInfo.duration * 100;
+	}
+
 	private renderDopeSheetView() {
 		if (!this.timelineDockEl) return;
 
@@ -9964,10 +10013,12 @@ export class DeathScreenEditor {
 		const rulerTrack = document.createElement("div");
 		rulerTrack.style.cssText = "flex: 1; height: 100%; position: relative; cursor: crosshair;";
 
-		const tickStep = this.timelineTotalDuration > 10000 ? 3000 : this.timelineTotalDuration > 5000 ? 1000 : 500;
-		const intervals = Array.from({length: Math.floor(this.timelineTotalDuration / tickStep) + 1}, (_, index) => index * tickStep);
+		const rulerWindow = this.getTimelineWindow();
+		const tickStep = rulerWindow.duration > 10000 ? 3000 : rulerWindow.duration > 5000 ? 1000 : rulerWindow.duration > 2500 ? 500 : 100;
+		const intervals: number[] = [];
+		for (let tick = Math.floor(rulerWindow.start / tickStep) * tickStep; tick <= rulerWindow.start + rulerWindow.duration; tick += tickStep) if (tick >= rulerWindow.start) intervals.push(tick);
 		intervals.forEach((t) => {
-			const pct = (t / this.timelineTotalDuration) * 100;
+			const pct = this.timelineTimePercent(t);
 			const tick = document.createElement("div");
 			tick.style.cssText = `
 				position: absolute;
@@ -9988,7 +10039,7 @@ export class DeathScreenEditor {
 		// Red Scrubbing Playhead Line
 		const playhead = document.createElement("div");
 		playhead.className = "timeline-playhead-line";
-		const playheadPct = (this.timelineCurrentTime / this.timelineTotalDuration) * 100;
+		const playheadPct = this.timelineTimePercent(this.timelineCurrentTime);
 		playhead.style.cssText = `
 			position: absolute;
 			left: ${playheadPct}%;
@@ -10017,9 +10068,9 @@ export class DeathScreenEditor {
 		const updateScrub = (ev: MouseEvent) => {
 			const rect = rulerTrack.getBoundingClientRect();
 			const pct = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-			this.timelineCurrentTime = Math.round((pct * this.timelineTotalDuration) / 25) * 25; // 25ms snap
+			this.timelineCurrentTime = Math.round((rulerWindow.start + pct * rulerWindow.duration) / 25) * 25; // 25ms scrub resolution
 			this.applyTimelineFrame(this.timelineCurrentTime);
-			playhead.style.left = `${(this.timelineCurrentTime / this.timelineTotalDuration) * 100}%`;
+			playhead.style.left = `${this.timelineTimePercent(this.timelineCurrentTime)}%`;
 			const disp = this.timelineDockEl?.querySelector(".timeline-time-display");
 			if (disp) disp.textContent = `${(this.timelineCurrentTime / 1000).toFixed(2)}s / ${(this.timelineTotalDuration / 1000).toFixed(2)}s`;
 		};
@@ -10044,6 +10095,48 @@ export class DeathScreenEditor {
 		const trackContainer = document.createElement("div");
 		trackContainer.className = "custom-scrollbar";
 		trackContainer.style.cssText = "flex: 1; overflow-y: auto; overflow-x: hidden; position: relative;";
+		trackContainer.addEventListener("pointerdown", (down) => {
+			if (down.button !== 0 || !down.shiftKey) return;
+			const target = down.target as HTMLElement;
+			if (!target.closest(".studio-v2-track-row") || target.closest(".studio-v2-keyframe-marker, .studio-v2-track-bar, button")) return;
+			const startX = down.clientX, startY = down.clientY;
+			const box = document.createElement("div");
+			box.setAttribute("aria-hidden", "true");
+			box.style.cssText = "position:fixed;z-index:10000;pointer-events:none;border:1px solid #32d6ff;background:rgba(50,214,255,.12);";
+			document.body.appendChild(box);
+			const listeners = new AbortController();
+			const update = (event: PointerEvent) => {
+				const left = Math.min(startX, event.clientX), top = Math.min(startY, event.clientY);
+				box.style.left = `${left}px`; box.style.top = `${top}px`;
+				box.style.width = `${Math.abs(event.clientX - startX)}px`; box.style.height = `${Math.abs(event.clientY - startY)}px`;
+			};
+			const finish = (event: PointerEvent) => {
+				listeners.abort(); box.remove();
+				if (Math.hypot(event.clientX - startX, event.clientY - startY) < 5) return;
+				const rect = { left: Math.min(startX, event.clientX), right: Math.max(startX, event.clientX), top: Math.min(startY, event.clientY), bottom: Math.max(startY, event.clientY) };
+				const frames = [...trackContainer.querySelectorAll<HTMLElement>(".studio-v2-keyframe-marker")].flatMap(marker => {
+					const markerRect = marker.getBoundingClientRect(), x = (markerRect.left + markerRect.right) / 2, y = (markerRect.top + markerRect.bottom) / 2;
+					if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return [];
+					const { trackIndex, property, keyframeIndex } = marker.dataset;
+					return trackIndex !== undefined && property && keyframeIndex !== undefined ? [{ trackIndex: Number(trackIndex), property, index: Number(keyframeIndex) }] : [];
+				});
+				this.selectedV2Keyframes.clear();
+				for (const frame of frames) this.selectedV2Keyframes.set(`${frame.trackIndex}:${frame.property}:${frame.index}`, frame);
+				const anchor = frames.at(-1);
+				this.selectedV2Keyframe = anchor ? { trackIndex: anchor.trackIndex, property: anchor.property, index: anchor.index } : null;
+				this.selectedMotionTrackIndex = anchor?.trackIndex ?? this.selectedMotionTrackIndex;
+				this.selectedV2KeyframeIndices = new Set(anchor ? frames.filter(frame => frame.trackIndex === anchor.trackIndex && frame.property === anchor.property).map(frame => frame.index) : []);
+				if (anchor) {
+					const track = this.getV2Motion()?.timeline[anchor.trackIndex], times = track && motionKeyframeTimes(track, anchor.property);
+					if (track && times) { const phase = track.phase === "ambient" || track.phase === "exit" ? track.phase : "enter", speed = v2Motion?.speed && v2Motion.speed > 0 ? v2Motion.speed : 1; this.applyTimelineFrame((this.hiddenPreviewPhases[phase]?.start ?? 0) + (resolveTrackStart(track, v2Motion?.labels) + times[anchor.index]!) / speed); }
+				}
+				this.updatePropertiesPanel(); this.updateTimelineDock();
+			};
+			window.addEventListener("pointermove", update, { signal: listeners.signal });
+			window.addEventListener("pointerup", finish, { signal: listeners.signal });
+			window.addEventListener("pointercancel", () => { listeners.abort(); box.remove(); }, { signal: listeners.signal });
+			down.preventDefault(); down.stopPropagation();
+		});
 		const motionForTimeline = this.screen.motion as MotionComposition | undefined;
 		const backgroundTracks = motionForTimeline?.backgroundTimeline || [];
 		const bgAmbientStart = this.getAmbientPhaseStart(motionForTimeline);
@@ -10064,7 +10157,8 @@ export class DeathScreenEditor {
 			segment.className = "studio-background-track";
 			segment.dataset.trackIndex = String(index);
 			segment.title = `${track.property}: ${resolved.values.join(" → ")} · ${trackStart}–${trackStart + resolved.duration} ms`;
-			segment.style.cssText = `position:absolute;left:${trackStart / this.timelineTotalDuration * 100}%;width:${Math.max(.5, resolved.duration / this.timelineTotalDuration * 100)}%;top:8px;height:12px;border-radius:3px;background:${StudioTokens.colors.accent};opacity:.75;`;
+			const segmentStart = this.timelineTimePercent(trackStart), segmentEnd = this.timelineTimePercent(trackStart + resolved.duration);
+			segment.style.cssText = `position:absolute;left:${Math.max(0, segmentStart)}%;width:${Math.max(0, Math.min(100, segmentEnd) - Math.max(0, segmentStart))}%;top:8px;height:12px;border-radius:3px;background:${StudioTokens.colors.accent};opacity:.75;`;
 			bar.appendChild(segment);row.append(label,bar);trackContainer.appendChild(row);
 		}
 
@@ -10128,7 +10222,7 @@ export class DeathScreenEditor {
 			// Render Keyframe Diamonds ◆
 			const kfs = elem.keyframes || [];
 			kfs.forEach((kf, idx) => {
-				const pct = (kf.time / this.timelineTotalDuration) * 100;
+				const pct = this.timelineTimePercent(kf.time);
 				const isSelectedKf = this.selectedKeyframeInfo?.elemId === elem.id && this.selectedKeyframeInfo?.keyframeIdx === idx;
 
 				const diamond = document.createElement("div");
@@ -10211,7 +10305,7 @@ export class DeathScreenEditor {
 					// Check if any keyframe defines this property
 					kfs.forEach((kf, idx) => {
 						if ((kf as any)[p.k] !== undefined) {
-							const pct = (kf.time / this.timelineTotalDuration) * 100;
+							const pct = this.timelineTimePercent(kf.time);
 							const isSelectedKf = this.selectedKeyframeInfo?.elemId === elem.id && this.selectedKeyframeInfo?.keyframeIdx === idx;
 
 							const subDiamond = document.createElement("div");
@@ -10620,7 +10714,8 @@ export class DeathScreenEditor {
 		const track = motion?.timeline[trackIndex];
 		const times = track && motionKeyframeTimes(track, property);
 		if (!motion || !track || !times || index < 0 || index >= times.length) return;
-		this.selectMotionTrack(trackIndex);
+		if (additive && this.selectedV2Keyframes.size > 0) this.selectedMotionTrackIndex = trackIndex;
+		else this.selectMotionTrack(trackIndex);
 		const key = `${trackIndex}:${property}:${index}`;
 		if (!additive) {
 			this.selectedV2KeyframeIndices.clear();
@@ -11408,6 +11503,9 @@ export class DeathScreenEditor {
 
 	private renderV2DopeSheetTracks(trackContainer: HTMLElement, motion: MotionComposition): void {
 		const totalDuration = Math.max(1000, this.timelineTotalDuration);
+		const timelineWindow = this.getTimelineWindow();
+		const timeToPercent = (time: number) => (time - timelineWindow.start) / timelineWindow.duration * 100;
+		const percentToTime = (percent: number) => timelineWindow.start + percent / 100 * timelineWindow.duration;
 		const speed = typeof motion.speed === "number" && Number.isFinite(motion.speed) && motion.speed > 0 ? motion.speed : 1;
 		const renderTrackRow = (track: MotionTrack, trackIndex: number, destinationSummary?: string) => {
 			const phase: MotionTrackPhase = track.phase === "ambient" || track.phase === "exit" ? track.phase : "enter";
@@ -11489,8 +11587,9 @@ export class DeathScreenEditor {
 			const lane = document.createElement("div");
 			lane.style.cssText = "flex: 1; position: relative; background: rgba(0, 0, 0, 0.22); min-height: 28px;";
 
-			const leftPct = Math.max(0, Math.min(99, (startMs / totalDuration) * 100));
-			const widthPct = Math.max(1, Math.min(100 - leftPct, (durationMs / totalDuration) * 100));
+			const leftPct = Math.max(0, Math.min(100, timeToPercent(startMs)));
+			const rightPct = Math.max(0, Math.min(100, timeToPercent(startMs + durationMs)));
+			const widthPct = Math.max(0, rightPct - leftPct);
 
 			const barBtn = document.createElement("button");
 			barBtn.type = "button";
@@ -11528,15 +11627,17 @@ export class DeathScreenEditor {
 				if (!times) continue;
 				for (const [index, offset] of times.entries()) {
 				const frameMs = startMs + offset / speed;
+				const framePct = timeToPercent(frameMs);
 				const marker = document.createElement("button");
 				marker.type = "button";
 				marker.className = "studio-v2-keyframe-marker";
+				marker.dataset.trackIndex = String(trackIndex); marker.dataset.property = property; marker.dataset.keyframeIndex = String(index);
 				marker.setAttribute("aria-label", `Fotograma ${property} ${Math.round(offset)} ms de pista`);
 				marker.title = `${property} · pista ${Math.round(offset)} ms · composición ${Math.round(frameMs)} ms`;
 				const selected = this.selectedV2Keyframes.has(`${trackIndex}:${property}:${index}`)
 					|| (this.selectedV2Keyframes.size === 0 && this.selectedV2Keyframe?.trackIndex === trackIndex && this.selectedV2Keyframe.property === property && this.selectedV2KeyframeIndices.has(index));
 				marker.setAttribute("aria-pressed", String(selected));
-				marker.style.cssText = `position:absolute;left:${Math.max(0, Math.min(100, frameMs / totalDuration * 100))}%;top:10px;width:9px;height:9px;padding:0;transform:translate(-50%,-50%) rotate(45deg);border:${selected ? "2px solid #fff" : "1px solid #fff"};background:${selected ? "#fff" : phaseMeta.color};z-index:2;cursor:pointer;`;
+				marker.style.cssText = `position:absolute;left:${Math.max(0, Math.min(100, framePct))}%;top:10px;width:9px;height:9px;padding:0;transform:translate(-50%,-50%) rotate(45deg);border:${selected ? "2px solid #fff" : "1px solid #fff"};background:${selected ? "#fff" : phaseMeta.color};z-index:2;cursor:pointer;display:${framePct < 0 || framePct > 100 ? "none" : "block"};`;
 				marker.onclick = (event) => { if (index === 0 || index === times.length - 1) this.selectV2Keyframe(trackIndex, property, index, event.shiftKey); };
 				if (index > 0 && index < times.length - 1) {
 					marker.style.cursor = "ew-resize";
@@ -11546,28 +11647,34 @@ export class DeathScreenEditor {
 						const laneRect = lane.getBoundingClientRect();
 						const listeners = new AbortController();
 						const move = (event: PointerEvent) => {
-							const frame = Math.max(0, Math.min(totalDuration, (event.clientX - laneRect.left) / laneRect.width * totalDuration));
-							if (marker.isConnected) marker.style.left = `${frame / totalDuration * 100}%`;
+							const frame = Math.max(0, Math.min(totalDuration, percentToTime((event.clientX - laneRect.left) / laneRect.width * 100)));
+							if (marker.isConnected) marker.style.left = `${timeToPercent(frame)}%`;
 						};
 						const finish = (event: PointerEvent) => {
 							listeners.abort();
 							if (Math.abs(event.clientX - startX) < 3) { this.selectV2Keyframe(trackIndex, property, index, event.shiftKey); return; }
-							const frame = Math.max(0, Math.min(totalDuration, (event.clientX - laneRect.left) / laneRect.width * totalDuration));
+							const frame = Math.max(0, Math.min(totalDuration, percentToTime((event.clientX - laneRect.left) / laneRect.width * 100)));
 							const nextOffset = Math.round((frame - startMs) * speed);
 							const groupedFrames = this.selectedV2Keyframes.has(`${trackIndex}:${property}:${index}`)
-								? [...this.selectedV2Keyframes.values()].filter(frame => frame.trackIndex === trackIndex && frame.index > 0 && frame.index < (motionKeyframeTimes(track, frame.property)?.length ?? 0) - 1)
+								? [...this.selectedV2Keyframes.values()].filter(frame => { const frameTrack = motion.timeline[frame.trackIndex]; const frameTimes = frameTrack && motionKeyframeTimes(frameTrack, frame.property); return Boolean(frameTimes && frame.index > 0 && frame.index < frameTimes.length - 1); })
 								: this.selectedV2Keyframe?.trackIndex === trackIndex && this.selectedV2Keyframe.property === property && this.selectedV2KeyframeIndices.has(index)
 									? [...this.selectedV2KeyframeIndices].filter(selectedIndex => selectedIndex > 0 && selectedIndex < times.length - 1).map(selectedIndex => ({ trackIndex, property, index: selectedIndex }))
 									: [{ trackIndex, property, index }];
-							const groups = [...new Set(groupedFrames.map(frame => frame.property))].map(groupProperty => ({ property: groupProperty, indices: groupedFrames.filter(frame => frame.property === groupProperty).map(frame => frame.index) }));
+							const groups = [...new Set(groupedFrames.map(frame => `${frame.trackIndex}:${frame.property}`))].map(groupKey => {
+								const [groupTrack, ...propertyParts] = groupKey.split(":"); const groupProperty = propertyParts.join(":");
+								return { trackIndex: Number(groupTrack), property: groupProperty, indices: groupedFrames.filter(frame => frame.trackIndex === Number(groupTrack) && frame.property === groupProperty).map(frame => frame.index) };
+							});
 							const delta = nextOffset - offset;
-							const preview = shiftMotionKeyframeSelection(structuredClone(track), groups, delta);
-							this.selectMotionTrack(trackIndex);
+							const preview = shiftMotionKeyframesAcrossTracks(structuredClone(motion), groups, delta);
+							this.selectedMotionTrackIndex = trackIndex;
 							this.selectedV2Keyframe = { trackIndex, property, index };
 							this.selectedV2KeyframeIndices = new Set(groupedFrames.filter(frame => frame.property === property).map(frame => frame.index));
 							this.selectedV2Keyframes = new Map(groupedFrames.map(frame => [`${frame.trackIndex}:${frame.property}:${frame.index}`, frame]));
-							if (!preview.error && delta !== 0) this.applyMotionEdit((c) => { shiftMotionKeyframeSelection(c.timeline[trackIndex]!, groups, delta); }, null, { rerenderInspector: true });
-							this.applyTimelineFrame(preview.error ? frameMs : startMs + nextOffset / speed);
+							const snappedOffset = this.timelineSnapEnabled && !event.altKey ? Math.round(nextOffset / 10) * 10 : nextOffset;
+							const snappedDelta = snappedOffset - offset;
+							const snappedPreview = shiftMotionKeyframesAcrossTracks(structuredClone(motion), groups, snappedDelta);
+							if (!preview.error && !snappedPreview.error && snappedDelta !== 0) this.applyMotionEdit((c) => { shiftMotionKeyframesAcrossTracks(c, groups, snappedDelta); }, null, { rerenderInspector: true });
+							this.applyTimelineFrame(preview.error || snappedPreview.error ? frameMs : startMs + snappedOffset / speed);
 							this.updatePropertiesPanel();
 							this.updateTimelineDock();
 						};
@@ -15076,7 +15183,10 @@ export class DeathScreenEditor {
 			}
 			const playhead = this.timelineDockEl?.querySelector(".timeline-playhead-line") as HTMLElement;
 			if (playhead) {
-				playhead.style.left = `${(this.timelineCurrentTime / this.timelineTotalDuration) * 100}%`;
+				const visible = this.getTimelineWindow();
+				if (this.timelineCurrentTime > visible.start + visible.duration) this.timelinePanMs = this.timelineCurrentTime - visible.duration * .85;
+				else if (this.timelineCurrentTime < visible.start) this.timelinePanMs = this.timelineCurrentTime - visible.duration * .15;
+				playhead.style.left = `${this.timelineTimePercent(this.timelineCurrentTime)}%`;
 			}
 		}, step);
 	}

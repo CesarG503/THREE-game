@@ -58,6 +58,16 @@ test("Dope Sheet selecciona por área entre pistas y desplaza en grupo con snap 
 	await page.getByRole("button", { name: "Encuadrar selección temporal" }).click();
 	await expect(page.getByLabel("Zoom temporal")).toHaveText("800%");
 	await expect.poll(() => page.evaluate(() => (window as any).editor.getV2Motion().timeline.map((track: any) => Object.values(track.keyframeTimes)[0]))).toEqual(timesBeforeZoom);
+	await page.evaluate(() => { const editor = (window as any).editor; editor.selectMotionTrack(1); editor.updateTimelineDock(); });
+	await page.getByRole("button", { name: "Graph Editor", exact: true }).click();
+	const valueGraph = page.locator('section[aria-label^="Value Graph"] svg');
+	await expect(valueGraph).toBeVisible();
+	const graphTimes = await valueGraph.locator("text").allTextContents();
+	const graphRange = graphTimes.filter(text => /^\d+ ms$/.test(text));
+	expect(graphRange).toHaveLength(2);
+	expect(graphRange).not.toEqual(["0 ms", "1000 ms"]);
+	await page.getByRole("button", { name: "Dope Sheet" }).click();
+	await expect.poll(() => page.evaluate(() => (window as any).editor.getV2Motion().timeline.map((track: any) => Object.values(track.keyframeTimes)[0]))).toEqual(timesBeforeZoom);
 	await page.getByRole("button", { name: "Ajustar timeline completo" }).click();
 	await expect(page.getByLabel("Zoom temporal")).toHaveText("100%");
 });

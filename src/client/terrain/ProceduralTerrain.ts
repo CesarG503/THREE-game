@@ -8,7 +8,9 @@ import { GrassStreaming } from './GrassStreaming';
 type Chunk = { cx: number; cz: number; mesh: THREE.Mesh; water: THREE.Mesh; collider?: RAPIER.Collider };
 /** Camera-centred streaming with collidable sectors also pinned around the player. */
 export class ProceduralTerrain {
-  readonly group = new THREE.Group();
+  readonly group = Object.assign(new THREE.Group(), {
+    surfaceHeight: (x: number, z: number) => this.surfaceHeight(x, z)
+  });
   settings: TerrainSettings = normalizeTerrain();
   field = new TerrainField(this.settings);
   bounds: TerrainBounds | null = null;
@@ -109,7 +111,18 @@ export class ProceduralTerrain {
     if (!this.settings.enabled) return null;
     const b = this.bounds;
     if (b && (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ)) return null;
-    return this.field.height(x, z);
+    // Match the two triangles per cell even before the sector is streamed in.
+    const step = this.settings.chunkSize / this.settings.resolution;
+    const cellX = Math.floor(x / step), cellZ = Math.floor(z / step);
+    const x0 = Math.max(cellX * step, b?.minX ?? -Infinity);
+    const z0 = Math.max(cellZ * step, b?.minZ ?? -Infinity);
+    const x1 = Math.min((cellX + 1) * step, b?.maxX ?? Infinity);
+    const z1 = Math.min((cellZ + 1) * step, b?.maxZ ?? Infinity);
+    const u = x1 > x0 ? (x - x0) / (x1 - x0) : 0;
+    const v = z1 > z0 ? (z - z0) / (z1 - z0) : 0;
+    const h10 = this.field.height(x1, z0), h01 = this.field.height(x0, z1);
+    if (u + v <= 1) return (1 - u - v) * this.field.height(x0, z0) + u * h10 + v * h01;
+    return (u + v - 1) * this.field.height(x1, z1) + (1 - v) * h10 + (1 - u) * h01;
   }
   private *build(cx: number, cz: number): Generator<void,Chunk> {
     const s = this.settings, b = this.bounds;

@@ -68,7 +68,14 @@ export function updateEnvironmentConfig(this: any, config: any) {
 			}
 		}
 	}
-	if (Object.keys(config).length === 1 && Object.hasOwn(config, "proceduralTerrain") && previousTerrainEnabled === this.environmentConfig.proceduralTerrain.enabled) return;
+	const terrainOnly = Object.keys(config).length === 1 && Object.hasOwn(config, "proceduralTerrain")
+        && previousTerrainEnabled === this.environmentConfig.proceduralTerrain.enabled;
+    if (terrainOnly && terrainChanged && this.sceneManager?.scene) {
+		for (const road of this.sceneManager.scene.children) {
+			if (road.userData?.isRoadTrack && road.userData.roadSettings?.structures) road.rebuildRoadPhysics?.();
+		}
+	}
+	if (terrainOnly) return;
 	if (Object.hasOwn(config, "cameraLayers")) {
 		this.environmentConfig.cameraLayers = normalizeCameraLayers(config.cameraLayers);
 		this.sceneManager?.cameraShaders?.configure(this.environmentConfig.cameraLayers);

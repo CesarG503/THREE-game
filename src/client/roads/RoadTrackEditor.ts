@@ -893,6 +893,38 @@ export class RoadTrackEditor {
             this.updateSidebarContent();
         };
         panel.appendChild(automatic);
+        if (this.game?.proceduralTerrain?.settings.enabled) {
+            const lift = document.createElement("button");
+            lift.type = "button";
+            lift.style.cssText = automatic.style.cssText;
+            lift.textContent = "Elevar pista a 1 m sobre el relieve";
+            lift.title = "Sube toda la pista conservando sus pendientes. Mide el centro y los bordes.";
+            lift.onclick = () => {
+                const road = this.currentRoad;
+                if (!road || !this.syncToRoadObject()) return;
+                road.updateWorldMatrix(true, false);
+                const vertices = road.geometry.getAttribute("position");
+                const left = new THREE.Vector3(), right = new THREE.Vector3();
+                let delta = -Infinity;
+                for (let i = 2; i + 1 < vertices.count; i += 4) {
+                    left.fromBufferAttribute(vertices, i).applyMatrix4(road.matrixWorld);
+                    right.fromBufferAttribute(vertices, i + 1).applyMatrix4(road.matrixWorld);
+                    for (const t of [0, 0.18, 0.5, 0.82, 1]) {
+                        const p = left.clone().lerp(right, t);
+                        const y = this.game.proceduralTerrain.surfaceHeight(p.x, p.z);
+                        if (y != null) delta = Math.max(delta, y + 1 - p.y);
+                    }
+                }
+                if (!Number.isFinite(delta)) {
+                    measurement.textContent = "La pista está fuera de los límites del terreno.";
+                    return;
+                }
+                if (delta > 0.001) this.updatePositionFromUI("y", road.position.y + delta);
+                showMeasurements();
+                this.draw2D();
+            };
+            panel.appendChild(lift);
+        }
 
         const styles = [
             ["none", "Sin soporte"], ["fill", "Terraplén inclinado"], ["wall", "Muro de contención"],

@@ -224,7 +224,10 @@ export class RoadTrackObject extends THREE.Mesh {
     public rebuildRoadPhysics() {
         const scene = this.game?.sceneManager?.scene || this.game?.scene;
         const terrain = this.game?.groundGroup || scene?.getObjectByName("map-terrain") || null;
-        if (!this.roadSettings.city) buildRoadStructures(this, this.roadSettings, terrain, this.userData.trackCenter);
+        // MapObjectItem constructs roads with just scene/world, including on reload.
+        const procedural = this.game?.proceduralTerrain ?? scene?.getObjectByName("procedural-terrain");
+        const surfaceHeight = procedural?.surfaceHeight?.bind(procedural);
+        if (!this.roadSettings.city) buildRoadStructures(this, this.roadSettings, terrain, this.userData.trackCenter, surfaceHeight);
         if (this.world) buildRoadCollider(this, this.world);
     }
 

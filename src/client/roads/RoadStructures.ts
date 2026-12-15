@@ -153,7 +153,13 @@ export function clearRoadStructures(road: THREE.Mesh) {
     }
 }
 
-export function buildRoadStructures(road: THREE.Mesh, settings: RoadTrackSettings, terrain: THREE.Object3D | null, center: { x: number; y: number; z: number }) {
+export function buildRoadStructures(
+    road: THREE.Mesh,
+    settings: RoadTrackSettings,
+    terrain: THREE.Object3D | null,
+    center: { x: number; y: number; z: number },
+    surfaceHeight?: ((x: number, z: number) => number | null) | null
+) {
     clearRoadStructures(road);
     delete road.userData.roadGroundProfile;
     const config = { ...defaultRoadStructures, ...settings.structures };
@@ -178,7 +184,15 @@ export function buildRoadStructures(road: THREE.Mesh, settings: RoadTrackSetting
         const world = p.clone().applyMatrix4(road.matrixWorld);
         ray.set(world.clone().add(new THREE.Vector3(0, 0.02, 0)), down);
         const hit = terrain ? ray.intersectObject(terrain, true)[0] : undefined;
-        return hit ? hit.point.addScaledVector(down, 0.07).applyMatrix4(inverse) : null;
+        let bestY = hit ? hit.point.y : -Infinity;
+        if (surfaceHeight) {
+            const procY = surfaceHeight(world.x, world.z);
+            if (procY !== null && Number.isFinite(procY) && procY > bestY) {
+                // A buried shoulder closes the exposed wall at the road underside.
+                bestY = Math.min(world.y, procY);
+            }
+        }
+        return bestY > -Infinity ? new THREE.Vector3(world.x, bestY - 0.07, world.z).applyMatrix4(inverse) : null;
     };
     const parts: Record<Part, THREE.BufferGeometry[]> = { support: [], tunnel: [], barrier: [] };
     const frame = (s: number) => {
@@ -256,7 +270,10 @@ export function buildRoadStructures(road: THREE.Mesh, settings: RoadTrackSetting
         if ((style === "fill" || style === "wall") && rise > 0.12 && !hitsLower(s, mid, half + slope + 2)) {
             const toeL = slope ? ground(left.clone().addScaledVector(side, -slope)) : leftGround;
             const toeR = slope ? ground(right.clone().addScaledVector(side, slope)) : rightGround;
-            if (toeL && toeR) fill = [left, toeL, toeR, right];
+            const footL = toeL ?? leftGround, footR = toeR ?? rightGround;
+            if (footL && footR && (left.distanceTo(footL) > 0.08 || right.distanceTo(footR) > 0.08)) {
+                fill = [left, footL, footR, right];
+            }
         }
         if (fill && previous?.fill && previous.style === style) {
             if (s > previous.s + 1e-6) strip(parts.support, previous.fill, fill, s - previous.s);
@@ -266,14 +283,14 @@ export function buildRoadStructures(road: THREE.Mesh, settings: RoadTrackSetting
         }
         const pierStyle = style === "round" || style === "square" || style === "bent";
         const radius = THREE.MathUtils.clamp(settings.width * 0.07, 0.35, 1.4);
-        if (pierStyle && rise > 0.35 && s - lastPier >= THREE.MathUtils.clamp(config.spacing || 12, 3, 60)
+        if (pierStyle && s - lastPier >= THREE.MathUtils.clamp(config.spacing || 12, 3, 60)
             && (!settings.closed || u < 1)) {
             const offsets = style === "bent" ? [-0.64, 0.64] : [0];
             let placed = false;
             for (const offset of offsets) {
                 const top = left.clone().lerp(right, (offset + 1) / 2);
                 const base = ground(top);
-                if (base && !hitsLower(s, top, radius * 1.8 + 1)) {
+                if (base && top.distanceTo(base) >= 0.22 && !hitsLower(s, top, radius * 1.8 + 1)) {
                     boxOrPier(top, base, radius, style === "round");
                     placed = true;
                 }

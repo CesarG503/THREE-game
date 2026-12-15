@@ -1,4 +1,4 @@
-import { MOTION_LIMITS, type MotionEase, type MotionTrack, type MotionValue } from "../../../../server/shared/viperMotionContract";
+import { MOTION_LIMITS, type MotionComposition, type MotionEase, type MotionTrack, type MotionValue } from "../../../../server/shared/viperMotionContract";
 
 export type KeyframeEditResult = { index: number; error?: never } | { index?: never; error: string };
 const unsupported = new Set(["blur", "brightness", "draw", "scramble", "morph", "motionPath"]);
@@ -174,5 +174,25 @@ export function shiftMotionKeyframeSelection(
 		if (result.error) return result;
 	}
 	track.keyframeTimes = candidate.keyframeTimes;
+	return { index: selection[0]!.indices[0] };
+}
+
+/** Multi-track counterpart: either every selected property moves or the composition is unchanged. */
+export function shiftMotionKeyframesAcrossTracks(
+	composition: MotionComposition,
+	selection: Array<{ trackIndex: number; property: string; indices: number[] }>,
+	delta: number,
+): KeyframeEditResult {
+	if (!selection.length) return { error: "Selecciona fotogramas interiores para mover." };
+	const candidate = structuredClone(composition);
+	for (const group of selection) {
+		const track = candidate.timeline[group.trackIndex];
+		if (!track) return { error: "Una de las pistas seleccionadas ya no existe." };
+		const result = shiftMotionKeyframes(track, group.property, group.indices, delta);
+		if (result.error) return result;
+	}
+	for (const index of new Set(selection.map(group => group.trackIndex))) {
+		composition.timeline[index]!.keyframeTimes = candidate.timeline[index]!.keyframeTimes;
+	}
 	return { index: selection[0]!.indices[0] };
 }

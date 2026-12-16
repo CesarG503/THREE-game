@@ -17,7 +17,7 @@ export class TargetLogic extends LogicItem {
         if (props.type === 'target') {
             validTypes = ['movement_controller']
         } else if (props.type === 'trigger_target') {
-            validTypes = ['interaction_button', 'interactive_collision']
+            validTypes = ['interaction_button', 'interactive_collision', 'checkpoint_collision']
         }
 
         const objects = this.logicSystem.scanScene(this.game.sceneManager.scene)

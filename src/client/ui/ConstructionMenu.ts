@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
 import { TerrainPanel } from "./TerrainPanel";
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
 import { shaderProps, isShaderProp, shaderControls } from "../fx/ShaderProps";
@@ -422,6 +423,10 @@ export class ConstructionMenu {
             triggerOnEnter: false
         };
         this.logicItems.push(collision);
+
+        const checkpoint = new MapObjectItem(CHECKPOINT, "Colisión de puntos de control", CHECKPOINT, "", 0x10b981, { x: 2, y: 2, z: 2 });
+        checkpoint.logicProperties = { circuitName: "Circuito 1", detection: "touch" };
+        this.logicItems.push(checkpoint);
 
         // Target (Diana)
         const target = new MapObjectItem(
@@ -4575,7 +4580,7 @@ export class ConstructionMenu {
         const groups = [
             {
                 title: "Bases y Señales",
-                types: ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", "target", "gravity_sphere", "damage_controller"]
+                types: ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", CHECKPOINT, "target", "gravity_sphere", "damage_controller"]
             },
             {
                 title: "Camaras",
@@ -6918,7 +6923,7 @@ export class ConstructionMenu {
     updateLogicControls(baseItem) {
         this.editorLogicControlsContainer.innerHTML = "";
 
-        const logicTypes = ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", "target", "impulse_jump", "impulse_lateral", "impulse_neon", "gravity_pad", "fuel_zone", "farming_zone", "gravity_sphere", "logic_camera", "camera_panel", "damage_controller", "logic_light"];
+        const logicTypes = ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", CHECKPOINT, "target", "impulse_jump", "impulse_lateral", "impulse_neon", "gravity_pad", "fuel_zone", "farming_zone", "gravity_sphere", "logic_camera", "camera_panel", "damage_controller", "logic_light"];
         if (!logicTypes.includes(baseItem.type) && !baseItem.logicProperties && baseItem.type !== "motorbike") {
             this.editorLogicControlsContainer.style.display = "none";
             this.restoreDefaultEditorControls();
@@ -7019,6 +7024,14 @@ export class ConstructionMenu {
                 { value: "2", label: "Cada 2s" },
                 { value: "5", label: "Cada 5s" }
             ], "0");
+        } else if (type === CHECKPOINT) {
+            this.createLogicDraftInput(this.editorLogicControlsContainer, "Circuito", "circuitName", "text", "Circuito 1");
+            this.createLogicDraftSelect(this.editorLogicControlsContainer, "Detección", "detection", [
+                { value: "touch", label: "Al tocar" }, { value: "center", label: "Al entrar el centro" }
+            ], "touch");
+            const hint = document.createElement("small");
+            hint.textContent = "Coloca los puntos en orden. Abre la lógica de cualquier punto para editar todo el circuito.";
+            this.editorLogicControlsContainer.appendChild(hint);
         } else if (type === "interactive_collision") {
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Travesable (Sin colisión):", "isTraversable", "boolean", false);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Disparar al Tocar:", "triggerOnTouch", "boolean", false);
@@ -7619,7 +7632,7 @@ export class ConstructionMenu {
                     displayName = `${baseName} #${index + 1}`;
                 }
 
-                itemRow.textContent = displayName;
+                itemRow.textContent = type === CHECKPOINT ? `${obj.userData.logicProperties.circuitName} · ${displayName}` : displayName;
                 itemRow.style.cssText = "padding: 6px; background: #2a2a2a; cursor: pointer; border-radius: 4px; font-size: 14px; user-select: none;";
 
                 // Pre-highlight if selected
@@ -7691,8 +7704,11 @@ export class ConstructionMenu {
                         if (!obj.userData.logicProperties) obj.userData.logicProperties = {};
 
                         // Set requested properties
-                        obj.userData.logicProperties.signalName = newName;
+                        if (obj.userData.mapObjectType === CHECKPOINT) {
+                            obj.userData.customName = newName;
+                        } else obj.userData.logicProperties.signalName = newName;
                         obj.userData.logicProperties.name = newName;
+                        if (obj.userData.mapObjectType === CHECKPOINT) this.game.broadcastObjectUpdate(obj);
 
                         // Refresh to show new name and restore UI
                         this.refreshLogicList();

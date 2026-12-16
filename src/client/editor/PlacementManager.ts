@@ -1,3 +1,4 @@
+import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
 import { getGravityQuaternion } from '../utils/GravityOrientation';
 import { createMotorbikeModel } from "../vehicles/MotorbikeModel";
 import * as THREE from "three";
@@ -793,7 +794,7 @@ export class PlacementManager {
             // Check against other MapObjects logic
             if (obj.userData && obj.userData.isMapObject && (obj as any).geometry) {
                 // Ignore roads/tracks: they are drivable surfaces to build ON, not obstacle blocks!
-                if (this.isRoadSurface(obj)) continue;
+                if (this.isRoadSurface(obj) || obj.userData.mapObjectType === CHECKPOINT) continue;
 
                 // If it's a mesh, get its bounding box
                 const objBox = new THREE.Box3().setFromObject(obj);
@@ -814,7 +815,7 @@ export class PlacementManager {
      */
     getRealSize(item, rotationIndex) {
         let size = new THREE.Vector3(1, 1, 1); // Default
-        if (item.type === "interactive_collision") {
+        if (item.type === "interactive_collision" || item.type === CHECKPOINT) {
             if (this.currentCollisionSize.shapeType === "sphere") {
                 const r = this.currentCollisionSize.radius;
                 size.set(r * 2, r * 2, r * 2);
@@ -1093,7 +1094,7 @@ export class PlacementManager {
         this.rotationIndex = rotationIndex;
 
         // Toolbar Visibility Logic
-        if (item && (item.type === "interactive_collision" || item.type === "spawn_point" || item.type === "target")) {
+        if (item && (item.type === "interactive_collision" || item.type === CHECKPOINT || item.type === "spawn_point" || item.type === "target")) {
             this.logicToolbar.style.display = "flex";
             this.updateToolbarVisibility(); // Ensure correct sub-menu is shown
         } else {
@@ -1764,7 +1765,7 @@ export class PlacementManager {
                             this.ghostBoxMesh.position.y = 0;
                         }
                        // --- INTERACTIVE COLLISION GHOST UPDATE ---
-                    if (item.type === "interactive_collision") {
+                    if (item.type === "interactive_collision" || item.type === CHECKPOINT) {
                         // Ensure Spawn Ghost is Hidden
                         this.ghostCylinderMesh.visible = false;
 
@@ -1926,7 +1927,7 @@ export class PlacementManager {
                 ghostBox.getSize(collisionSize);
             }
 
-            if (this.checkCollision(collisionPosition, collisionSize)) {
+            if (item.type !== CHECKPOINT && this.checkCollision(collisionPosition, collisionSize)) {
                 isValid = false;
             }
 

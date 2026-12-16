@@ -1,3 +1,4 @@
+import { CHECKPOINT, checkpointSettings } from "../checkpoints/CheckpointCircuit";
 import { normalizeFuelZone } from '../fuel/FuelZoneSettings';
 import { FuelZoneVisual } from '../fuel/FuelZoneVisual';
 import { motorbikeCollider } from "../vehicles/MotorbikePhysics";
@@ -273,7 +274,7 @@ export class MapObjectItem extends Item {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText("F", 32, 46);
-    } else if (this.type === "interactive_collision") {
+    } else if (this.type === "interactive_collision" || this.type === CHECKPOINT) {
       ctx.fillStyle = "rgba(0, 136, 255, 0.5)";
       ctx.strokeStyle = "#00FFFF";
       ctx.lineWidth = 2;
@@ -285,7 +286,7 @@ export class MapObjectItem extends Item {
       ctx.font = "bold 20px Arial";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText("⚡", 32, 32);
+      ctx.fillText(this.type === CHECKPOINT ? "⚑" : "⚡", 32, 32);
     } else if (this.type === "gravity_pad") {
       ctx.fillStyle = "#233b68";
       ctx.fillRect(10, 36, 44, 12);
@@ -515,8 +516,8 @@ export class MapObjectItem extends Item {
       return null;
     };
 
-    if (this.type === "interactive_collision") {
-      if (context.isRightClick) {
+    if (this.type === "interactive_collision" || this.type === CHECKPOINT) {
+      if (context.isRightClick && this.type !== CHECKPOINT) {
         const raycaster = new THREE.Raycaster();
         raycaster.set(context.origin, context.direction);
         if (context.camera) raycaster.camera = context.camera;
@@ -1140,7 +1141,8 @@ export class MapObjectItem extends Item {
       if (this.logicProperties.name === undefined) this.logicProperties.name = "Panel de Camaras";
       if (!Array.isArray(this.logicProperties.cameraIds)) this.logicProperties.cameraIds = [];
       if (this.logicProperties.holdTime === undefined) this.logicProperties.holdTime = 0;
-    } else if (this.type === "interactive_collision") {
+    } else if (this.type === "interactive_collision" || this.type === CHECKPOINT) {
+      const isPoint = this.type === CHECKPOINT;
       const shapeType = this.scale.shapeType || "box";
       const radius = this.scale.radius || 1.0;
 
@@ -1156,24 +1158,30 @@ export class MapObjectItem extends Item {
       }
 
       const material = new THREE.MeshStandardMaterial({
-        color: 0x0088ff,
+        color: isPoint ? this.color : 0x0088ff,
         transparent: true,
-        opacity: 0.3,
+        opacity: isPoint ? this.opacity ?? 0.22 : 0.3,
+        depthWrite: !isPoint,
         wireframe: false
       });
       object3D = new THREE.Mesh(geometry, material);
 
       const wiregeo = new THREE.EdgesGeometry(geometry);
-      const wiremat = new THREE.LineBasicMaterial({ color: 0x00ffff });
+      const wiremat = new THREE.LineBasicMaterial({ color: isPoint ? 0x63ffba : 0x00ffff });
       const wire = new THREE.LineSegments(wiregeo, wiremat);
       object3D.add(wire);
 
+      if (isPoint) {
+        col.setSensor(true);
+        this.opacity ??= 0.22;
+      } else {
+        if (!this.logicProperties) this.logicProperties = {};
+        if (this.logicProperties.isTraversable === undefined) this.logicProperties.isTraversable = false;
+        if (this.logicProperties.triggerOnTouch === undefined) this.logicProperties.triggerOnTouch = false;
+        if (this.logicProperties.triggerOnEnter === undefined) this.logicProperties.triggerOnEnter = false;
+      }
       collidersDesc.push(col);
-
-      if (!this.logicProperties) this.logicProperties = {};
-      if (this.logicProperties.isTraversable === undefined) this.logicProperties.isTraversable = false;
-      if (this.logicProperties.triggerOnTouch === undefined) this.logicProperties.triggerOnTouch = false;
-      if (this.logicProperties.triggerOnEnter === undefined) this.logicProperties.triggerOnEnter = false;
+      this.logicProperties ??= {};
 
       this.logicProperties.shapeType = shapeType;
       this.logicProperties.radius = radius;
@@ -1760,7 +1768,11 @@ export class MapObjectItem extends Item {
     object3D.userData.textureAssetId = this.textureAssetId;
     object3D.userData.textureSettings = { ...this.textureSettings };
 
-    if (this.logicProperties) {
+    if (this.type === CHECKPOINT) {
+      const props = checkpointSettings(scene, this.logicProperties);
+      object3D.userData.logicProperties = props;
+      object3D.userData.customName = props.name;
+    } else if (this.logicProperties) {
       object3D.userData.logicProperties = { ...this.logicProperties };
       if (this.type === 'motorbike') object3D.userData.logicProperties.gravityOrientation = orientationFromRotation(object3D.quaternion);
     }

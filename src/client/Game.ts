@@ -1,5 +1,6 @@
 import { ProceduralTerrain } from "./terrain/ProceduralTerrain";
 import { InteractionCoordinator } from "./input/InteractionCoordinator";
+import { CheckpointSystem } from "./checkpoints/CheckpointSystem";
 import { FuelZoneSystem } from './fuel/FuelZoneSystem';
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
@@ -74,6 +75,7 @@ export class Game {
 	gameConfig: any;
 	vehicleSystem: VehicleSystem;
 	fuelZoneSystem: FuelZoneSystem;
+	checkpointSystem: CheckpointSystem;
 	playerConfigManager: any;
 	hud: any;
 	floatingTextManager: any;
@@ -278,12 +280,15 @@ export class Game {
 		this.character.cameraController = this.cameraController;
 		this.vehicleSystem = new VehicleSystem(this);
 		this.fuelZoneSystem = new FuelZoneSystem(this);
+		this.checkpointSystem = new CheckpointSystem(this);
 
 		this.networkManager = new NetworkManager(this.sceneManager.scene, this.world, this.roomId, (id: any) => {
 			console.log("Player joined", id);
 			this.updateConnectionStatus(true, id);
+			this.checkpointSystem.sync();
 		});
 		this.networkManager.particleSystem = this.character.particleSystem;
+		this.networkManager.onPlayerLeft = id => this.checkpointSystem.leave(id);
 
 		if (this.gameMode === "editor") {
 			this.networkManager.collaborativeMode = true;
@@ -423,6 +428,10 @@ export class Game {
 		};
 
 		this.networkManager.onPlayerAction = (playerId: any, actionType: any, data: any) => {
+            if (actionType === "checkpointProgress") {
+                this.checkpointSystem.receive(playerId, data);
+                return;
+            }
             if (actionType === 'fuelZoneRequest' || actionType === 'fuelZoneSupply' || actionType === 'fuelZoneActivate') {
                 this.fuelZoneSystem?.receiveAction(playerId, actionType, data);
                 return;
@@ -1127,6 +1136,8 @@ export class Game {
 		this.constructionMenu?.terrainPanel?.dispose();
 		this.vehicleSystem?.dispose();
 		this.fuelZoneSystem?.dispose();
+		this.constructionMenu?.logicSystem?.checkpointEditor?.clear();
+		this.checkpointSystem?.clear();
 		this.emoteWheel?.dispose();
 		this.emoteWheel = null;
 		this.character?.dispose?.();

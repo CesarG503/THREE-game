@@ -1,3 +1,5 @@
+import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
+import { CheckpointEditor } from "../checkpoints/CheckpointEditor";
 import { FuelZoneLogic } from '../ui/logic_items/FuelZoneLogic';
 import { normalizeFuelZone } from '../fuel/FuelZoneSettings';
 import * as THREE from "three";
@@ -43,6 +45,7 @@ export class LogicSystem {
 	configRuntime: any;
 	configPanel: any;
 	interactiveCollisionLogic: any;
+	checkpointEditor: CheckpointEditor;
 	targetLogic: any;
 	dianaLogic: any;
 	damageLogic: any;
@@ -60,6 +63,7 @@ export class LogicSystem {
 		this.toolbar = new LogicToolbar(game);
 		this.sequenceEditor = new LogicSequenceEditor(game, this);
 		this.interactiveCollisionLogic = new InteractiveCollisionLogic(game, this);
+		this.checkpointEditor = new CheckpointEditor(game);
 		this.targetLogic = new TargetLogic(game, this);
 		this.dianaLogic = new DianaLogic();
 		this.damageLogic = new DamageLogic();
@@ -762,7 +766,7 @@ export class LogicSystem {
 				if (child.userData && child.userData.isEditableMapObject) {
 					const isSpawn = child.userData.mapObjectType === "spawn_point";
 					const isButton = child.userData.mapObjectType === "interaction_button";
-					const isCollision = child.userData.mapObjectType === "interactive_collision";
+					const isCollision = child.userData.mapObjectType === "interactive_collision" || child.userData.mapObjectType === CHECKPOINT;
 					const isTarget = child.userData.mapObjectType === "target";
 					const isLogicCamera = child.userData.mapObjectType === "logic_camera";
 					const isCameraPanel = child.userData.mapObjectType === "camera_panel";
@@ -829,6 +833,10 @@ export class LogicSystem {
 				{ value: "static", label: "Círculo y Teclas fijos" }
 			];
 			this.createSelectInput(container, object, "selectorMode", props.selectorMode, SELECTOR_MODE_OPTIONS, "Modo Selección 3D");
+		}
+
+		if (object.userData.mapObjectType === CHECKPOINT) {
+			this.checkpointEditor.render(container, object);
 		}
 
 		// 4. Interactive Collision Logic
@@ -1898,6 +1906,7 @@ export class LogicSystem {
 	}
 
 	update(dt: number) {
+		this.checkpointEditor.update();
 		// Run Game Config Logic:
 		if ((!this.isEditingMap && this.game.gameMode !== "editor") || this.configRuntime.isPlaying) {
 			this.updateGameLogic(dt);
@@ -2224,6 +2233,7 @@ export class LogicSystem {
 			case "movement_controller": return "Animador";
 			case "damage_controller": return "Controlador de Daño";
 			case "interactive_collision": return "Colisión Interactiva";
+			case CHECKPOINT: return "Puntos de control";
 			case "logic_camera": return "Camara";
 			case "camera_panel": return "Panel de Camaras";
 			case "logic_light": return "Fuente de Luz";

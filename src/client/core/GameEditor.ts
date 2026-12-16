@@ -93,6 +93,8 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	const measurable = totalObjects > 0;
 	reportProgress(measurable ? 0.05 : null, "Configuración del mapa");
 	this.editableMapObjects = [];
+	this.checkpointSystem?.clear();
+	this.constructionMenu?.logicSystem?.checkpointEditor?.reset();
 
 	if (jsonData.hasOwnProperty("playerConfig") && this.playerConfigManager) {
 		this.playerConfigManager.loadData(jsonData.playerConfig || { roles: [], assignments: {} });
@@ -287,6 +289,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 		this.editorExplorer.renderTree();
 	}
 
+	this.checkpointSystem?.sync();
 	reportProgress(measurable ? 1 : null, "Mapa listo");
 	console.log("Map Loaded:", jsonData.objects.length, "objects");
 }
@@ -926,7 +929,7 @@ export function triggerButton(this: any, buttonObj: any) {
 }
 
 export function updateCollisionLogic(this: any, dt: number) {
-	void dt;
+	this.checkpointSystem?.update(dt);
 	if (!this.character) return;
 	const charPos = this.character.getPosition();
 	const charBox = new THREE.Box3().setFromCenterAndSize(

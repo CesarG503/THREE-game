@@ -13,6 +13,7 @@ import { normalizeFuelZone } from "../fuel/FuelZoneSettings"
 import * as THREE from "three"
 import { StairsUtils } from "../utils/StairsUtils"
 import { RampUtils } from "../utils/RampUtils"
+import { CHECKPOINT, resizeCheckpoint } from "../checkpoints/CheckpointCircuit"
 import { LogicItemsManager } from "./logic_items/LogicItemsManager"
 import { listAssets, uploadAsset } from "../platform/api"
 import { applyMapObjectTexture, normalizeTextureSettings } from "../utils/TextureMapping"
@@ -21,6 +22,9 @@ import { TransformGizmo } from "../editor/TransformGizmo"
 import { updateImpulsePadVisuals } from "../fx/NeonImpulseVisual"
 
 export class ObjectInspector {
+    game: any;
+    selectedObject: any;
+    logicContainer: HTMLDivElement;
     refreshSubsurface?: () => void;
     constructor(gameInstance) {
         this.game = gameInstance
@@ -343,7 +347,7 @@ export class ObjectInspector {
                 if (!isNaN(val) && val > 0 && this.selectedObject) {
                     this.selectedObject.userData.originalScale.radius = val;
                     const type = this.selectedObject.userData.mapObjectType;
-                    if (type === "sphere") {
+                    if (type === "sphere" || (type === CHECKPOINT && this.selectedObject.userData.shapeType === "sphere")) {
                         this.selectedObject.userData.originalScale.x = val * 2;
                         this.selectedObject.userData.originalScale.y = val * 2;
                         this.selectedObject.userData.originalScale.z = val * 2;
@@ -1392,6 +1396,7 @@ export class ObjectInspector {
         const hasLogicParams = !isEnv && object.userData.logicProperties && (
             object.userData.logicProperties.waypoints ||
             (Array.isArray(object.userData.logicProperties.sequences) && object.userData.logicProperties.sequences.length > 0) ||
+            object.userData.mapObjectType === CHECKPOINT ||
             object.userData.mapObjectType === 'movement_controller' ||
             object.userData.mapObjectType === 'spawn_point' ||
             object.userData.mapObjectType === 'interaction_button' ||
@@ -1625,6 +1630,11 @@ export class ObjectInspector {
         this.inputScaleZ.input.value = Number(dims.z).toFixed(2)
 
         const type = this.selectedObject.userData.mapObjectType;
+        if (type === CHECKPOINT) {
+            this.logicContainer.querySelectorAll<HTMLInputElement>("[data-checkpoint-size]").forEach(input => {
+                if (input !== document.activeElement) input.value = String(dims[input.dataset.checkpointSize!]);
+            });
+        }
         const dimRow = this.dimensionsSection.querySelector("div");
 
         // Hide spike rows by default
@@ -1659,7 +1669,7 @@ export class ObjectInspector {
             }
         }
 
-        if (type === "sphere") {
+        if (type === "sphere" || (type === CHECKPOINT && dims.shapeType === "sphere")) {
             if (dimRow) dimRow.style.display = "none";
             if (this.rowRadius) this.rowRadius.style.display = "flex";
             if (this.rowLength1) this.rowLength1.style.display = "none";
@@ -2230,7 +2240,9 @@ export class ObjectInspector {
 
         let newGeo
         // Detect type (Naively)
-        if (this.selectedObject instanceof ShaderProp) {
+        if (this.selectedObject.userData.mapObjectType === CHECKPOINT) {
+            resizeCheckpoint(this.selectedObject, axis);
+        } else if (this.selectedObject instanceof ShaderProp) {
             this.selectedObject.resize(dims);
         } else if (this.selectedObject instanceof GrassPatch) {
             this.selectedObject.resize(dims);
@@ -2957,6 +2969,11 @@ export class ObjectInspector {
     }
 
     renderLogicProperties(props) {
+        if (this.selectedObject.userData.mapObjectType === CHECKPOINT) {
+            this.logicContainer.replaceChildren();
+            this.game.constructionMenu.logicSystem.checkpointEditor.render(this.logicContainer, this.selectedObject, true);
+            return;
+        }
         if (!this.logicItemsManager) {
             this.logicItemsManager = new LogicItemsManager(this.game, this.game?.constructionMenu?.logicSystem)
         }

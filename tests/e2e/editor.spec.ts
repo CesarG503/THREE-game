@@ -1199,3 +1199,87 @@ test('chromatic aberration and light shafts render with translucent materials an
  });
  expect(result.distance).toBe(30);expect(result.intensity).toBe(250);expect(result.props.shaftYaw).toBe(45);expect(result.ca.chromatic.centerX).toBe(.48);expect(result.ca.chromatic.animated).toBe(true);expect(result.sss.absorption).toBe(2);expect(errors).toEqual([]);
 });
+
+test('checkpoint circuits link placements, edit in 3D and expose lap signals', async ({ page }) => {
+  await page.evaluate(() => document.getElementById("viper-route-loading")?.remove());
+  const errors: string[] = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const menu = g.constructionMenu;
+    menu.toggle();
+    menu.switchTab('logic');
+  });
+  await expect(page.getByText('Colisión de puntos de control', { exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const item = g.constructionMenu.logicItems.find((i: any) => i.type === 'checkpoint_collision');
+    const current = g.inventoryManager.getCurrentItem;
+    g.inventoryManager.getCurrentItem = () => item;
+    for (const z of [-6, -12]) {
+      g.placementManager.lastValidPosition = g.character.getPosition().set(0, 0, z);
+      g.useCurrentItem(false);
+    }
+    g.inventoryManager.getCurrentItem = current;
+  });
+  await page.getByText('Circuito 1 · Punto 1', { exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Puntos de control', exact: true });
+  await expect(panel.getByText('Circuito 1 · 2 activos')).toBeVisible();
+  await panel.getByRole('button', { name: '↓' }).click();
+  await expect(panel.getByRole('button', { name: '2 · Punto 1' })).toBeVisible();
+  await panel.getByLabel('Forma').selectOption('sphere');
+  await panel.getByLabel('Radio (m)').fill('2.5');
+  await panel.getByLabel('Radio (m)').press('Tab');
+  await panel.getByRole('button', { name: 'Circuito', exact: true }).click();
+  await panel.getByLabel('Mostrar vueltas de todos en partida').check();
+  await panel.getByLabel('Señal adicional al completar la vuelta').fill('premio');
+  await panel.getByLabel('Señal adicional al completar la vuelta').press('Tab');
+  await panel.getByRole('button', { name: '+ Punto', exact: true }).click();
+  await expect(panel.getByText('Circuito 1 · 3 activos')).toBeVisible();
+  await panel.getByRole('button', { name: 'Jugadores' }).click();
+  await panel.getByRole('button', { name: 'Probar circuito' }).click();
+  await expect(panel.getByRole('button', { name: 'Detener prueba' })).toBeVisible();
+  const events = await page.evaluate(() => {
+    const g = (window as any).game;
+    const ids: string[] = [];
+    g.checkpointSystem.addEventListener('checkpoint', (event: any) => ids.push(event.detail.pointId));
+    g.checkpointSystem.addEventListener('lap', () => ids.push('lap'));
+    for (const z of [-12, -6, -13]) {
+      g.character.rigidBody.setTranslation({ x: 0, y: 0, z }, true);
+      g.world.propagateModifiedBodyPositionsToColliders();
+      g.updateCollisionLogic(1 / 60);
+    }
+    return ids;
+  });
+  expect(events).toHaveLength(4);
+  expect(events.at(-1)).toEqual('lap');
+  await expect(panel.getByText(/Tú · 1 vuelta/)).toBeVisible();
+  const result = await page.evaluate(() => {
+    const g = (window as any).game;
+    const logic = g.constructionMenu.logicSystem;
+    const selected = g.objectInspector.selectedObject;
+    const result = { attached: g.objectInspector.transformGizmo.target === selected,
+      labels: logic.checkpointEditor.overlay.children.length, sensors: false, order: [] as string[] };
+    const saved = JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(saved);
+    const points = g.sceneManager.scene.children.filter((p: any) => p.userData.mapObjectType === 'checkpoint_collision');
+    points.sort((a: any, b: any) => a.userData.logicProperties.checkpointOrder - b.userData.logicProperties.checkpointOrder);
+    result.order = points.map((p: any) => p.userData.logicProperties.name);
+    result.sensors = points.every((p: any) => p.userData.rigidBody.collider(0).isSensor() && p.userData.logicProperties.lapSignal === 'premio') &&
+      points[1].userData.rigidBody.collider(0).radius() === 2.5;
+    logic.sequenceEditor.showSignalSelector(() => {});
+    return result;
+  });
+  expect(result).toEqual({ attached: true, labels: 4, sensors: true, order: ['Punto 2', 'Punto 1', 'Punto 3'] });
+  await page.getByText('Colisiones Interactivas', { exact: true }).click();
+  await expect(page.getByText(/Circuito 1 · Vuelta completa/)).toBeVisible();
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.gameMode = 'play';
+    g.checkpointSystem.clear();
+    g.checkpointSystem.sync();
+  });
+  const standings = page.getByRole('complementary', { name: 'Vueltas por jugador' });
+  await expect(standings).toContainText('Tú · 0 vueltas');
+  expect(errors).toEqual([]);
+});

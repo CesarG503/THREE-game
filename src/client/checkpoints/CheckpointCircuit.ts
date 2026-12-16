@@ -1,0 +1,104 @@
+import * as THREE from "three";
+
+export const CHECKPOINT = "checkpoint_collision";
+
+export interface CircuitSettings {
+    circuitId: string;
+    circuitName: string;
+    ordered: boolean;
+    lapSignal: string;
+    showProgress: boolean;
+    showStandings: boolean;
+}
+
+export interface CheckpointSettings extends CircuitSettings {
+    name: string;
+    radius?: number;
+    shapeType?: string;
+    checkpointOrder: number;
+    checkpointEnabled: boolean;
+    detection: "touch" | "center";
+    pointSignal: string;
+    isCheckpoint: boolean;
+    isTraversable: true;
+}
+
+export type Point = THREE.Mesh & {
+    userData: { uuid: string; logicProperties: CheckpointSettings };
+};
+
+export function circuits(scene: THREE.Scene): Map<string, Point[]> {
+    const groups = new Map<string, Point[]>();
+    for (const obj of scene.children) {
+        if (obj.userData.mapObjectType !== CHECKPOINT) continue;
+        const id = obj.userData.logicProperties?.circuitId;
+        if (!id) continue;
+        if (!groups.has(id)) groups.set(id, []);
+        groups.get(id)!.push(obj as Point);
+    }
+    for (const points of groups.values()) {
+        points.sort((a, b) => a.userData.logicProperties.checkpointOrder - b.userData.logicProperties.checkpointOrder
+            || a.userData.uuid.localeCompare(b.userData.uuid));
+    }
+    return groups;
+}
+
+export function circuitSettings(p: Partial<CircuitSettings>): CircuitSettings {
+    return {
+        circuitId: p.circuitId || THREE.MathUtils.generateUUID(),
+        circuitName: p.circuitName?.trim() || "Circuito 1",
+        ordered: p.ordered !== false,
+        lapSignal: p.lapSignal || "",
+        showProgress: p.showProgress !== false,
+        showStandings: p.showStandings === true
+    };
+}
+
+// New inventory placements join the named circuit. Restores keep their saved IDs and order.
+export function checkpointSettings(scene: THREE.Scene, draft: Partial<CheckpointSettings> = {}): CheckpointSettings {
+    const settings = circuitSettings(draft);
+    const groups = circuits(scene);
+    const existing = draft.circuitId ? groups.get(draft.circuitId)
+        : [...groups.values()].find(points => points[0]!.userData.logicProperties.circuitName === settings.circuitName);
+    const order = draft.checkpointOrder || (existing?.at(-1)?.userData.logicProperties.checkpointOrder || 0) + 1;
+    return {
+        checkpointEnabled: true, detection: "touch", pointSignal: "", isCheckpoint: false,
+        ...draft,
+        ...(!draft.circuitId && existing ? circuitSettings(existing[0]!.userData.logicProperties) : settings),
+        checkpointOrder: order,
+        name: draft.name?.trim() || `Punto ${order}`,
+        isTraversable: true
+    };
+}
+
+export const lapId = (circuitId: string) => `lap:${circuitId}`;
+
+export function checkpointSignals(scene: THREE.Scene) {
+    const signals: { id: string; name: string }[] = [];
+    for (const [id, points] of circuits(scene)) {
+        const { circuitName } = points[0]!.userData.logicProperties;
+        for (const point of points) {
+            signals.push({ id: point.userData.uuid, name: `${circuitName} · ${point.userData.logicProperties.name}` });
+        }
+        signals.push({ id: lapId(id), name: `${circuitName} · Vuelta completa` });
+    }
+    return signals;
+}
+
+export function resizeCheckpoint(point: Point, axis: string) {
+    const data = point.userData;
+    const dims = data.originalScale;
+    if (dims.shapeType === "sphere") {
+        dims.radius = dims[axis] / 2;
+        dims.x = dims.y = dims.z = dims.radius * 2;
+        data.radius = data.logicProperties.radius = dims.radius;
+    }
+    point.geometry.dispose();
+    point.geometry = dims.shapeType === "sphere" ? new THREE.SphereGeometry(dims.radius, 24, 16)
+        : new THREE.BoxGeometry(dims.x, dims.y, dims.z);
+    const border = point.children.find(child => child instanceof THREE.LineSegments);
+    if (border instanceof THREE.LineSegments) {
+        border.geometry.dispose();
+        border.geometry = new THREE.EdgesGeometry(point.geometry);
+    }
+}

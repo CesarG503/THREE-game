@@ -1,3 +1,4 @@
+import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
 import * as THREE from "three";
 
 export class RoomSystem {
@@ -262,6 +263,7 @@ export class RoomSystem {
 				 objB.userData.mapObjectType === "damage_controller" ||
 				 objB.userData.mapObjectType === "interaction_button" ||
 				 objB.userData.mapObjectType === "interactive_collision" ||
+				 objB.userData.mapObjectType === CHECKPOINT ||
 				 objB.userData.mapObjectType === "target")
 			) {
 				continue;
@@ -306,6 +308,7 @@ export class RoomSystem {
 				 objB.userData.mapObjectType === "damage_controller" ||
 				 objB.userData.mapObjectType === "interaction_button" ||
 				 objB.userData.mapObjectType === "interactive_collision" ||
+				 objB.userData.mapObjectType === CHECKPOINT ||
 				 objB.userData.mapObjectType === "target")
 			) {
 				continue;

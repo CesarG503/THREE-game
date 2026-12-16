@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 
 import { createCurveDeformer, curveDimensions, normalizeCurvature, supportsCurvature, type CurveAxis } from "../utils/CurvatureUtils";
@@ -637,6 +638,11 @@ export class TransformGizmo {
 			next[axis] = clampDimension(dimensions[axis] * (scaleNow[axis] / start));
 		});
 
+		if (this.target?.userData.mapObjectType === CHECKPOINT && this.target.userData.shapeType === "sphere") {
+			const diameter = [next.x, next.y, next.z].reduce((a, b) =>
+				Math.abs(a - dimensions.x) > Math.abs(b - dimensions.x) ? a : b);
+			return { x: diameter, y: diameter, z: diameter };
+		}
 		return next;
 	}
 

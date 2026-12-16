@@ -35,6 +35,7 @@ export class NetworkManager {
     localRoleId: any;
     /** Server-verified kill events (already validated by parsePlayerKilledEvent). */
     onPlayerKilled: ((event: PlayerKilledEvent) => void) | null = null;
+    onPlayerLeft?: (playerId: string) => void;
     onPlayerRespawned: ((playerId: string) => void) | null = null;
     /** Server-tracked dead players. Never derived from client-reported state. */
     readonly deadPlayerIds = new Set<string>();
@@ -152,6 +153,7 @@ export class NetworkManager {
             case "playerLeft":
                 this.deadPlayerIds.delete(message.playerId);
                 this.removeRemotePlayer(message.playerId);
+                this.onPlayerLeft?.(message.playerId);
                 console.log(`[Network] Player ${message.playerId} left`);
                 break;
 

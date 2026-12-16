@@ -1,0 +1,349 @@
+import * as THREE from "three";
+import { CHECKPOINT, circuits, circuitSettings, resizeCheckpoint, type Point, type CircuitSettings } from "./CheckpointCircuit";
+import type { CheckpointSystem } from "./CheckpointSystem";
+
+const control = "min-width:0;background:#222a30;color:#e8f3f1;border:1px solid #455458;border-radius:5px;padding:6px;font:inherit;";
+function row(parent: HTMLElement) {
+    const el = document.createElement("div");
+    el.style.cssText = "display:flex;align-items:center;gap:5px;min-width:0";
+    parent.append(el);
+    return el;
+}
+
+function button(parent: HTMLElement, title: string, action: () => void, active = false) {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.style.cssText = control + "cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" +
+        (active ? "background:#105c50;border-color:#49d6b1;color:white;" : "");
+    el.textContent = el.title = title;
+    el.onclick = action;
+    parent.append(el);
+    return el;
+}
+
+function field(parent: HTMLElement, label: string, value: string, change: (v: string) => void, choices?: string[][]) {
+    const wrapper = document.createElement("label");
+    wrapper.style.cssText = "display:flex;flex-direction:column;gap:4px;flex:1;min-width:0;color:#bad0cc";
+    wrapper.append(label);
+    const el = choices ? document.createElement("select") : document.createElement("input");
+    if (el instanceof HTMLSelectElement) {
+        for (const [id, title] of choices!) el.add(new Option(title, id));
+    } else el.maxLength = 64;
+    el.style.cssText = control;
+    el.value = value;
+    el.onchange = () => change(el.value.trim());
+    wrapper.append(el);
+    parent.append(wrapper);
+    return el;
+}
+
+function check(parent: HTMLElement, label: string, checked: boolean, change: (v: boolean) => void) {
+    const wrap = document.createElement("label");
+    wrap.style.cssText = "display:flex;align-items:center;gap:5px;cursor:pointer";
+    const el = document.createElement("input");
+    el.type = "checkbox";
+    el.checked = checked;
+    el.style.accentColor = "#47dcb0";
+    el.onchange = () => change(el.checked);
+    wrap.append(el, label);
+    parent.append(wrap);
+}
+
+export class CheckpointEditor {
+    private overlay = new THREE.Group();
+    private signature = "";
+    private stats?: () => void;
+
+    constructor(private game: any) {
+        game.checkpointSystem?.addEventListener("change", () => this.stats?.());
+    }
+
+    render(container: HTMLElement, point: Point, inspector = false): HTMLElement | undefined {
+        const game = this.game;
+        const menu = game.constructionMenu;
+        const system: CheckpointSystem = game.checkpointSystem;
+        const scene = game.sceneManager.scene;
+        const groups = circuits(scene);
+        const props = point.userData.logicProperties;
+        const id = props.circuitId;
+        const points = groups.get(id);
+        if (!points?.includes(point)) return;
+        const index = points.indexOf(point);
+        const active = points.filter(p => p.userData.logicProperties.checkpointEnabled);
+        const box = document.createElement("section");
+        box.setAttribute("aria-label", "Puntos de control");
+        box.style.cssText = "display:flex;flex:none;flex-direction:column;gap:8px;color:#ebf6f3;font:12px/1.35 system-ui;text-align:left";
+        container.append(box);
+
+        const select = (p: Point, in3D = inspector) => {
+            if (!in3D) return menu.selectLogicObject(p);
+            if (menu.isVisible) menu.toggle();
+            if (!game.editorExplorer.isVisible) game.editorExplorer.show();
+            game.editorExplorer.switchTab("properties");
+            game.editorSelection.selectSingle(p.userData.uuid, "checkpoint");
+            if (!game.objectInspector.isVisible || game.objectInspector.selectedObject !== p) game.objectInspector.show(p);
+            game.objectInspector.logicContainer.scrollIntoView({ block: "nearest" });
+        };
+        const redraw = () => {
+            const next = this.render(container, point, inspector);
+            if (next) box.replaceWith(next);
+        };
+        const commit = (list = [point]) => {
+            list.forEach(p => game.broadcastObjectUpdate(p));
+            menu.refreshLogicList();
+        };
+        const shared = (patch: Partial<CircuitSettings>) => {
+            for (const p of points) Object.assign(p.userData.logicProperties, patch);
+            commit(points);
+        };
+        const move = (offset: number) => {
+            points.splice(index, 1);
+            points.splice(index + offset, 0, point);
+            points.forEach((p, i) => p.userData.logicProperties.checkpointOrder = i + 1);
+            commit(points);
+            redraw();
+        };
+        const header = row(box);
+        const title = document.createElement("strong");
+        title.style.cssText = "flex:1;overflow-wrap:anywhere;color:#61e7c3";
+        title.textContent = `${props.circuitName} · ${active.length} ${active.length === 1 ? "activo" : "activos"}`;
+        header.append(title);
+        button(header, "+ Punto", () => {
+            const next = this.add(point, points);
+            if (next) select(next, true);
+        }, true);
+        if (!inspector) button(header, "Editar en 3D", () => select(point, true));
+        const list = document.createElement("div");
+        list.style.cssText = "display:grid;gap:4px;max-height:154px;overflow:auto";
+        box.append(list);
+        points.forEach((p, i) => {
+            const line = row(list);
+            const settings = p.userData.logicProperties;
+            const name = button(line, `${i + 1} · ${settings.name}${settings.checkpointEnabled ? "" : " (inactivo)"}`, () => select(p), p === point);
+            name.style.cssText += "flex:1;text-align:left;";
+            if (p !== point) return;
+            for (const [offset, label] of [[-1, "↑"], [1, "↓"]] as const) {
+                const b = button(line, label, () => move(offset));
+                b.disabled = !points[index + offset];
+                b.title = offset < 0 ? "Adelantar punto" : "Atrasar punto";
+                if (b.disabled) b.style.opacity = "0.35";
+            }
+        });
+        requestAnimationFrame(() => { list.scrollTop = Math.max(0, index - 2) * 35; });
+        const tabs = row(box);
+        const content = document.createElement("div");
+        content.style.cssText = "display:flex;flex-direction:column;gap:8px";
+        box.append(content);
+        const drawPoint = () => {
+            const fields = row(content);
+            field(fields, "Nombre del punto", props.name, value => {
+                props.name = point.userData.customName = value || props.name;
+                const label = list.children[index]?.querySelector("button");
+                if (label) label.textContent = label.title = `${index + 1} · ${props.name}${props.checkpointEnabled ? "" : " (inactivo)"}`;
+                commit();
+            });
+            field(fields, "Detección", props.detection, value => {
+                props.detection = value === "center" ? "center" : "touch";
+                commit();
+            }, [["touch", "Al tocar"], ["center", "Al entrar el centro"]]);
+            const checks = row(content);
+            check(checks, "Activo", props.checkpointEnabled, v => { props.checkpointEnabled = v; commit(); redraw(); });
+            check(checks, "Usar para reaparecer", props.isCheckpoint, v => { props.isCheckpoint = v; commit(); });
+            field(content, "Señal adicional al pasar", props.pointSignal, v => { props.pointSignal = v; commit(); });
+            const dims = point.userData.originalScale;
+            const sizes = row(content);
+            const sync = (axis: string) => {
+                resizeCheckpoint(point, axis);
+                game.regenerateObjectPhysics(point);
+                if (game.objectInspector.selectedObject === point) {
+                    game.objectInspector.syncTransformInputs();
+                    game.objectInspector.updateGizmo();
+                }
+                commit();
+            };
+            field(sizes, "Forma", dims.shapeType || "box", v => {
+                dims.shapeType = point.userData.shapeType = point.userData.logicProperties.shapeType = v;
+                sync("x");
+                redraw();
+            }, [["box", "Caja"], ["sphere", "Esfera"]]);
+            const sphere = dims.shapeType === "sphere";
+            for (const axis of sphere ? ["x"] : ["x", "y", "z"]) {
+                const input = field(sizes, sphere ? "Radio (m)" : axis.toUpperCase() + " (m)", String(sphere ? dims.radius : dims[axis]), v => {
+                    const size = Math.max(0.1, Math.min(10000, Number(v) || 0.1));
+                    dims[axis] = sphere ? size * 2 : size;
+                    input.value = String(size);
+                    sync(axis);
+                });
+                input.dataset.checkpointSize = sphere ? "radius" : axis;
+                if (input instanceof HTMLInputElement) { input.type = "number"; input.step = "0.1"; input.min = "0.1"; }
+            }
+            const options = [...groups].map(([key, group]) => [key, group[0]!.userData.logicProperties.circuitName]);
+            options.push(["new", "+ Crear otro circuito"]);
+            field(content, "Mover este punto a", id, key => {
+                const target = groups.get(key);
+                let n = 1;
+                while (options.some(option => option[1] === `Circuito ${n}`)) n++;
+                Object.assign(props, circuitSettings(target?.[0]?.userData.logicProperties || { circuitName: `Circuito ${n}` }));
+                props.checkpointOrder = (target?.at(-1)?.userData.logicProperties.checkpointOrder || 0) + 1;
+                commit();
+                redraw();
+            }, options);
+            button(content, "Eliminar este punto", () => {
+                if (!confirm(`¿Eliminar ${props.name} del mapa?`)) return;
+                game.deleteObjectByUuid(point.userData.uuid);
+                game.networkManager?.sendEditorRemove(point.userData.uuid);
+                const next = points[index + 1] || points[index - 1];
+                if (next) select(next);
+                else {
+                    game.editorSelection.clear("checkpoint");
+                    menu.selectedLogicObject = null;
+                    menu.logicPropertiesPanel.replaceChildren();
+                    menu.refreshLogicList();
+                }
+            }).style.color = "#ff9f95";
+        };
+        const drawCircuit = () => {
+            const circuitInput = field(content, "Nombre del circuito", props.circuitName, v => {
+                if ([...groups].some(([key, group]) => key !== id && group[0]!.userData.logicProperties.circuitName === v)) {
+                    game.showToast("Ese nombre ya está en uso", "warning");
+                } else if (v) {
+                    shared({ circuitName: v });
+                    title.textContent = `${props.circuitName} · ${active.length} ${active.length === 1 ? "activo" : "activos"}`;
+                }
+                circuitInput.value = props.circuitName;
+            });
+            check(content, "Exigir el orden de la lista", props.ordered, v => shared({ ordered: v }));
+            check(content, "Mostrar avisos al jugador", props.showProgress, v => shared({ showProgress: v }));
+            check(content, "Mostrar vueltas de todos en partida", props.showStandings, v => shared({ showStandings: v }));
+            field(content, "Señal adicional al completar la vuelta", props.lapSignal, v => shared({ lapSignal: v }));
+            content.append("Una vuelta termina al pasar por todos los puntos activos. En Movimiento → Colisiones puedes elegir cada punto o la vuelta completa.");
+        };
+        const drawPlayers = () => {
+            if (!active.length) return content.append("Activa al menos un punto.");
+            const results = document.createElement("div");
+            results.style.cssText = "display:grid;gap:6px;overflow-wrap:anywhere";
+            content.append(results);
+            const refresh = () => {
+                results.replaceChildren();
+                for (const player of system.standings(active)) {
+                    const line = document.createElement("div");
+                    line.textContent = `${player.name} · ${player.laps} ${player.laps === 1 ? "vuelta" : "vueltas"} · ${player.visited.length}/${active.length} puntos`;
+                    const detail = document.createElement("small");
+                    detail.style.cssText = "display:block;color:#9ddacc";
+                    detail.textContent = active.map(p => `${p.userData.logicProperties.name} × ${player.passes[p.userData.uuid]}`).join(" · ");
+                    line.append(detail);
+                    results.append(line);
+                }
+            };
+            this.stats = () => { if (results.isConnected && point.parent === scene) refresh(); };
+            refresh();
+            const actions = row(content);
+            const toggle = button(actions, system.testing.has(id) ? "Detener prueba" : "Probar circuito", () => {
+                if (system.testing.has(id)) system.testing.delete(id);
+                else system.testing.add(id);
+                toggle.textContent = system.testing.has(id) ? "Detener prueba" : "Probar circuito";
+            }, true);
+            button(actions, "Reiniciar mi progreso", () => {
+                if (confirm("¿Borrar tus vueltas y pasos de prueba de este circuito?")) system.reset(active);
+            });
+            content.append("Los registros del editor se guardan por separado en este navegador. En partida el conteo es automático.");
+        };
+        const pages = [drawPoint, drawCircuit, drawPlayers];
+        const buttons = ["Punto", "Circuito", "Jugadores"].map((name, i) => {
+            const b = button(tabs, name, () => {
+                buttons.forEach(item => item.style.background = item === b ? "#105c50" : "#222a30");
+                content.replaceChildren();
+                pages[i]!();
+            }, i === 0);
+            b.style.flex = "1";
+            return b;
+        });
+        drawPoint();
+        return box;
+    }
+
+    private add(point: Point, points: Point[]) {
+        const game = this.game;
+        const data = point.userData;
+        const order = points.at(-1)!.userData.logicProperties.checkpointOrder + 1;
+        const name = `Punto ${order}`;
+        const uuid = THREE.MathUtils.generateUUID();
+        const step = new THREE.Vector3(0, 0, -Math.max(5, data.originalScale.z + 2)).applyQuaternion(point.quaternion);
+        const pos = point.position.clone().add(step);
+        while (points.some(p => p.position.distanceTo(pos) < 1)) pos.add(step);
+        const { x, y, z } = point.rotation;
+        game._loadSingleMapObject({
+            type: CHECKPOINT, uuid, customName: name, pos, rot: { x, y, z },
+            originalScale: { ...data.originalScale }, color: data.color, opacity: data.opacity,
+            logicProperties: { ...circuitSettings(data.logicProperties), name, checkpointOrder: order, detection: data.logicProperties.detection }
+        });
+        const next = game.resolveObject3D(uuid);
+        if (next) game.broadcastObjectUpdate(next);
+        game.constructionMenu.refreshLogicList();
+        return next;
+    }
+
+    reset() {
+        this.stats = undefined;
+        this.clear();
+        const { objectInspector, constructionMenu, editorSelection } = this.game;
+        if (objectInspector?.selectedObject?.userData.mapObjectType === CHECKPOINT) {
+            editorSelection?.clear("checkpoint");
+            objectInspector.detachAndClear();
+        }
+        if (constructionMenu?.selectedLogicObject?.userData.mapObjectType === CHECKPOINT) {
+            constructionMenu.selectedLogicObject = null;
+            constructionMenu.logicPropertiesPanel.replaceChildren();
+        }
+    }
+
+    clear() {
+        this.overlay.removeFromParent();
+        for (const child of this.overlay.children) {
+            if (child instanceof THREE.Line) child.geometry.dispose();
+            if (child instanceof THREE.Sprite) child.material.map?.dispose();
+            if (child instanceof THREE.Line || child instanceof THREE.Sprite) child.material.dispose();
+        }
+        this.overlay.clear();
+        this.signature = "";
+    }
+
+    update() {
+        const inspector = this.game.objectInspector;
+        const selected = inspector?.isVisible && inspector.selectedObject;
+        if (!selected?.parent || selected.userData.mapObjectType !== CHECKPOINT) {
+            if (this.signature) this.clear();
+            return;
+        }
+        const scene = this.game.sceneManager.scene;
+        const points = circuits(scene).get(selected.userData.logicProperties.circuitId);
+        if (!points?.length) return this.clear();
+        const key = JSON.stringify(points.map(p => [p.uuid, p === selected, p.userData.logicProperties.name, p.userData.logicProperties.checkpointEnabled]));
+        if (key !== this.signature) {
+            this.clear();
+            this.signature = key;
+            const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(points.map(p => p.position)),
+                new THREE.LineBasicMaterial({ color: 0x51e3b7, depthTest: false, transparent: true, opacity: 0.75 }));
+            line.raycast = () => {};
+            this.overlay.add(line);
+            points.forEach((p, i) => {
+                const cfg = p.userData.logicProperties;
+                const label = this.game.constructionMenu.logicSystem.createTextSprite(`${i + 1}\n${cfg.name.slice(0, 18)}`,
+                    !cfg.checkpointEnabled ? "#aaaaaa" : p === selected ? "#ffce45" : "#65ffcc");
+                label.raycast = () => {};
+                this.overlay.add(label);
+            });
+            scene.add(this.overlay);
+        }
+        const path = this.overlay.children[0] as THREE.Line;
+        const positions = path.geometry.getAttribute("position");
+        points.forEach((p, i) => {
+            positions.setXYZ(i, p.position.x, p.position.y, p.position.z);
+            const label = this.overlay.children[i + 1]!;
+            label.position.copy(p.position);
+            label.position.y += p.userData.originalScale.y / 2 + 0.65;
+        });
+        positions.needsUpdate = true;
+        path.geometry.computeBoundingSphere();
+    }
+}

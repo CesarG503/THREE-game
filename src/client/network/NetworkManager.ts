@@ -84,9 +84,11 @@ export class NetworkManager {
         this.reconnectEnabled = true;
 
         try {
-            this.socket = new WebSocket(serverUrl);
+            const socket = new WebSocket(serverUrl);
+            this.socket = socket;
 
-            this.socket.onopen = () => {
+            socket.onopen = () => {
+                if (this.socket !== socket) { socket.close(); return; }
                 console.log(`[Network] Connected to server. Joining room: ${this.roomId}`);
                 this.isConnected = true;
                 if (this.roomId) {
@@ -100,12 +102,14 @@ export class NetworkManager {
                 }
             };
 
-            this.socket.onmessage = (event: MessageEvent) => {
+            socket.onmessage = (event: MessageEvent) => {
+                if (this.socket !== socket) return;
                 const message = JSON.parse(event.data);
                 this.handleMessage(message);
             };
 
-            this.socket.onclose = () => {
+            socket.onclose = () => {
+                if (this.socket !== socket) return;
                 console.log("[Network] Disconnected from server");
                 this.isConnected = false;
                 this.playerId = null;
@@ -118,7 +122,7 @@ export class NetworkManager {
                 this.recentKills.length = 0;
 
                 setTimeout(() => {
-                    if (this.reconnectEnabled && this.serverUrl) {
+                    if (this.socket === socket && this.reconnectEnabled && this.serverUrl) {
                         console.log("[Network] Attempting to reconnect...");
                         this.connect(this.serverUrl);
                     }
@@ -172,9 +176,8 @@ export class NetworkManager {
                     if (playerData.id !== this.playerId) {
                         if (!this.remotePlayers.has(playerData.id)) {
                             this.addRemotePlayer(playerData.id, playerData.name, playerData.position, playerData.rotation);
-                        } else {
-                            this.updateRemotePlayer(playerData.id, playerData.position, playerData.rotation, playerData.state);
                         }
+                        this.updateRemotePlayer(playerData.id, playerData.position, playerData.rotation, playerData.state);
                     }
                 });
                 break;

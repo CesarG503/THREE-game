@@ -1,3 +1,4 @@
+import { loopLayout } from "./RoadLoops";
 import * as THREE from "three";
 import { CHECKPOINT, CHECKPOINT_WALL, circuitSettings, resizeCheckpoint, type Point } from "../checkpoints/CheckpointCircuit";
 import type { MapBorder } from "../utils/MapObjectBorder";
@@ -32,7 +33,8 @@ export function roadGates(settings: RoadTrackSettings, length: number): Gate[] {
     const cfg = settings.checkpoints;
     if (!cfg?.enabled || settings.city || !Number.isFinite(length) || length < 1) return [];
     const closed = settings.closed && settings.points.length >= 3;
-    const finish = closed && settings.hasFinishLine ? wrap(settings.finishLineDistanceNorm || 0) : 0;
+    const baseLength = length - (settings.loops ?? []).reduce((s, loop) => s + 2 * Math.PI * loop.radius, 0);
+    const finish = closed && settings.hasFinishLine ? loopLayout(settings, baseLength).travelU(wrap(settings.finishLineDistanceNorm || 0)) : 0;
     const count = Math.min(maxRoadGates, Math.floor(length / 1.5) + (closed ? 0 : 1), Math.floor(cfg.count));
     const gates: Gate[] = [];
     const add = (slot: string, u: number, manual: boolean) => {

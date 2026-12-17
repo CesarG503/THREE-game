@@ -30,6 +30,7 @@ export class VehicleSystem {
   seat: VehicleSeat | null = null;
   get isDriver() { return this.mounted !== null && this.seat === 'driver'; }
   get isPassenger() { return this.mounted !== null && this.seat === 'passenger'; }
+  get passengerRecovery() { return this.isPassenger && this.recoverySensors.has(this.mounted!); }
   private get playerId(): string { return this.game.networkManager?.playerId || 'local'; }
   speed = 0;
   private verticalSpeed = 0;
@@ -50,6 +51,7 @@ export class VehicleSystem {
   private fall = new VehicleFall();
   private coasting = new Map<MotorbikeVisual, { speed: number; verticalSpeed: number; local: boolean }>();
   private wasSensor = false;
+  private recoverySensors = new WeakMap<MotorbikeVisual, boolean>();
   private hud: HTMLDivElement | null = null;
   private fuelBar: HTMLProgressElement | null = null;
   private readout: HTMLDivElement | null = null;
@@ -105,6 +107,7 @@ export class VehicleSystem {
     let distance = 9;
     for (const bike of this.bikes) {
       const bikeSettings = normalizeMotorbikeSettings(bike.userData?.logicProperties);
+      if (this.recoverySensors.has(bike)) continue;
       if (!bikeSettings.twoSeatsEnabled && (bike.userData.vehicleDriver || bike.userData.vehiclePassenger)) continue;
       if (!bike.visible || bike.userData.invisible || (bike.userData.vehicleDriver && bike.userData.vehiclePassenger)) continue;
       const candidate = position.distanceToSquared(bike.position);
@@ -375,13 +378,17 @@ export class VehicleSystem {
         bike.userData.spawnQuaternion = bike.quaternion.clone();
       }
 
-      if (bike.position.y < fallLimitY && !(recovering && bike === this.mounted)) {
+      // A peer can be below the kill plane while their driver is being lifted.
+      // Only the driver can reset a driven bike or broadcast its parking position.
+      const remoteDriver = bike.userData.vehicleDriver && bike.userData.vehicleDriver !== this.playerId;
+      if (bike.position.y < fallLimitY && !remoteDriver && !this.recoverySensors.has(bike) && !(recovering && bike === this.mounted)) {
         this.handleBikeFallDeath(bike);
       }
     }
 
     this.tireTracks.update(dt);
-    this.durability.update(this.bikes, dt);
+    const exposed = this.bikes.filter(bike => !(recovering && bike === this.mounted) && !this.recoverySensors.has(bike));
+    this.durability.update(exposed, dt);
     this.damageEffects.update(this.bikes, dt);
     this.speedTrails.update(this.bikes, dt, this.game.cameraController?.camera);
     this.tronWalls.update(this.bikes, dt, fallLimitY);
@@ -479,6 +486,7 @@ export class VehicleSystem {
       ? this.steering * THREE.MathUtils.degToRad(props.stationaryTurnSpeed) * (1 - THREE.MathUtils.clamp(speedAbs / 0.35, 0, 1))
       : 0;
     const motion = this.moveBike(bike, this.speed, this.verticalSpeed, dt, true, {
+      accelerating: powered && driveThrottle > 0,
       yawRate: movingTurn + pivotTurn,
       jump: jumpImpulse,
       pitch: this.paused || broken ? 0 : -throttle,
@@ -1043,6 +1051,18 @@ export class VehicleSystem {
       // Only the driver controls motion and fuel. A lone passenger owns unpowered coasting.
       const authority = bike.userData.vehicleDriver || bike.userData.vehiclePassenger;
       const owner = remote.find(([id]) => id === authority)?.[1];
+      const body = bike.userData.rigidBody;
+      const collider = body?.isValid() && body.numColliders() ? body.collider(0) : null;
+      if (owner?.recovery?.active && collider) {
+        owner.recoveryBike = bike;
+        if (!this.recoverySensors.has(bike)) {
+          this.recoverySensors.set(bike, collider.isSensor());
+          collider.setSensor(true);
+        }
+      } else if (this.recoverySensors.has(bike)) {
+        collider?.setSensor(this.recoverySensors.get(bike)!);
+        this.recoverySensors.delete(bike);
+      }
       if (owner) {
         const state = owner.state.motorbike;
         this.durability.receive(bike, state);

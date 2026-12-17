@@ -67,3 +67,52 @@ export class RecoveryVisual {
         this.line.material.dispose();
     }
 }
+
+export type RecoverySnapshot = {
+    id: string;
+    elapsed: number;
+    duration: number;
+    scale: number;
+    rotation: number[];
+};
+
+/** Visual replica only. Never run the local checkpoint, HUD, input or bike logic for a peer. */
+export class RemoteRecovery {
+    private snapshot?: RecoverySnapshot;
+    private visual?: RecoveryVisual;
+    private age = 0;
+    get active() { return !!this.snapshot; }
+
+    receive(scene: THREE.Scene, data?: RecoverySnapshot | null) {
+        if (!data || typeof data.id !== "string" || !data.id || data.id.length > 64 ||
+            !Number.isFinite(data.duration) || data.duration < 1 || data.duration > 15 ||
+            !Number.isFinite(data.elapsed) || data.elapsed < 0 || data.elapsed >= data.duration ||
+            !Number.isFinite(data.scale) || data.scale < 0 || data.scale > 4 ||
+            !Array.isArray(data.rotation) || data.rotation.length !== 4 || !data.rotation.every(Number.isFinite) ||
+            Math.abs(Math.hypot(...data.rotation) - 1) > 0.01) {
+            this.clear();
+            return;
+        }
+        if (this.snapshot?.id !== data.id) {
+            this.clear();
+            if (data.scale) this.visual = new RecoveryVisual(scene, data.scale);
+        } else if (data.elapsed <= this.snapshot.elapsed) return;
+        this.snapshot = data;
+        this.age = 0;
+    }
+
+    update(dt: number, anchor: THREE.Vector3, riding: boolean) {
+        const data = this.snapshot;
+        if (!data) return;
+        this.age += dt;
+        const elapsed = data.elapsed + this.age;
+        if (this.age > 1.5 || elapsed > data.duration + 0.25) return this.clear();
+        this.visual?.update(Math.min(1, elapsed / data.duration), dt,
+            anchor.clone().add(new THREE.Vector3(0, riding ? 1.4 : 1.8, 0)), new THREE.Quaternion().fromArray(data.rotation));
+    }
+
+    clear() {
+        this.visual?.dispose();
+        this.visual = this.snapshot = undefined;
+    }
+}

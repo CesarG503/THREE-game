@@ -45,6 +45,7 @@ export function trackDistance(road: RoadTrackObject, position: THREE.Vector3) {
 }
 
 type Rescue = {
+    id: string;
     point: Point; cfg: RecoverySettings; elapsed: number; from: THREE.Vector3; to: THREE.Vector3;
     rotation: THREE.Quaternion; initial: THREE.Quaternion; sensor: boolean;
     bikeSensor?: boolean; carried?: MotorbikeVisual; beside?: MotorbikeVisual; visual?: RecoveryVisual;
@@ -62,6 +63,11 @@ export class CircuitRecovery {
     private zones = new Set<string>();
     private justLanded = false;
     get active() { return !!this.flight; }
+    networkState() {
+        const f = this.flight;
+        return f ? { id: f.id, elapsed: f.elapsed, duration: f.cfg.duration,
+            scale: f.cfg.helper ? f.cfg.scale : 0, rotation: f.rotation.toArray() } : null;
+    }
     get suppressHits() { return this.active || this.justLanded; }
 
     constructor(private game: any) {}
@@ -222,16 +228,33 @@ export class CircuitRecovery {
         const beside = !carried && cfg.vehicle !== "player" && (cfg.repair || (bike && !broken)) ? previous : undefined;
         vehicles?.prepareRecovery?.(!!carried);
         const from = carried ? carried.position.clone() : ch.getPosition();
-        const normal = up.clone().applyQuaternion(point.quaternion);
+        let landingRotation = point.quaternion.clone();
+        const normal = up.clone().applyQuaternion(landingRotation);
         const to = point.position.clone().addScaledVector(normal, -point.userData.originalScale.y / 2);
-        const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(point.quaternion);
+        // A checkpoint on the vertical or inverted deck still counts. Restart at
+        // its approach so the rider has room to accelerate and cannot skip a gate.
+        const roadId = point.userData.logicProperties.roadId;
+        const road = roadId && game.resolveObject3D(roadId);
+        if (road?.geometry?.userData.loopSpans?.length) {
+            const distance = trackDistance(road, to);
+            const length = road.geometry.userData.roadLength;
+            const span = distance && road.geometry.userData.loopSpans.find((s: import("../roads/RoadLoops").LoopSpan) =>
+                distance.u * length >= s.start - 1 && distance.u * length <= s.end + 1);
+            if (span) {
+                const frame = roadGateFrame(road, (span.start - span.loop.entry) / length);
+                to.copy(road.localToWorld(frame.center));
+                landingRotation = road.quaternion.clone().multiply(frame.rotation);
+                normal.copy(up).applyQuaternion(landingRotation);
+            }
+        }
+        const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(landingRotation);
         // Arrive before the stripe when the player has not yet started a lap.
         if (point.userData.logicProperties.startFinish && !this.last.has(point.userData.logicProperties.circuitId))
             to.addScaledVector(forward, -2);
-        const rotation = point.userData.logicProperties.roadId ? point.quaternion.clone()
+        const rotation = roadId ? landingRotation
             : new THREE.Quaternion().setFromAxisAngle(up, Math.atan2(-forward.x, -forward.z));
         to.addScaledVector(normal, carried ? carried.userData.originalScale.y / 2 + 0.18 : 0.22);
-        this.flight = { point, cfg, elapsed: 0, from, to, rotation, carried, beside,
+        this.flight = { id: THREE.MathUtils.generateUUID(), point, cfg, elapsed: 0, from, to, rotation, carried, beside,
             initial: carried?.quaternion.clone() ?? rotation, sensor: ch.collider.isSensor(),
             visual: cfg.helper && typeof document !== "undefined" ? new RecoveryVisual(game.sceneManager.scene, cfg.scale) : undefined };
         if (carried) {

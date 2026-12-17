@@ -1,3 +1,5 @@
+import { registerLoopAssist } from "./LoopAssist";
+import { loopPath } from "./RoadLoops";
 import { buildCityGeometry } from "./CityStreetGeometry";
 import { distance } from "./CityStreetNetwork";
 import { createRoadCurve, evaluateRoadHeight } from "./RoadPathPlanner";
@@ -187,19 +189,21 @@ export function buildRoadGeometry(
     const length2D = curve2D.getLength();
 
     const resolution = Math.max(0.25, Math.min(settings.pathVersion === 1 ? Math.min(1, settings.width / 6) : 5.0, settings.resolution || 1.5));
-    const segmentCount = Math.max(24, Math.round(length2D / resolution));
+    const path = settings.loops?.length ? loopPath(settings, centerOffset) : undefined;
+    const travel = path?.length ?? length2D;
+    const segmentCount = Math.max(24, Math.round(travel / (path ? Math.min(resolution, 0.4) : resolution)));
 
     const halfWidth = (settings.width || 12) / 2;
     const curbHeight = settings.curbHeight ?? 0.22;
     const texSettings = normalizeTextureSettings(settings.textureSettings);
     const fitMode = texSettings.fitMode;
     const tileSize = Math.max(0.2, Number(texSettings.tileSize) || 2.0);
-    const textureRepeatDistance = fitMode === "stretch" ? length2D : tileSize * 3.5;
+    const textureRepeatDistance = fitMode === "stretch" ? travel : tileSize * 3.5;
 
     // Integer repeat count for closed loops guarantees 100% seamless white lines and center dashes
     const numRepeats = isClosed
-        ? Math.max(1, Math.round(length2D / textureRepeatDistance))
-        : Math.max(1, length2D / textureRepeatDistance);
+        ? Math.max(1, Math.round(travel / textureRepeatDistance))
+        : Math.max(1, travel / textureRepeatDistance);
 
     const positions: number[] = [];
     const uvs: number[] = [];
@@ -214,51 +218,57 @@ export function buildRoadGeometry(
         const u = i / segmentCount;
         const uSample = isClosed ? (u % 1.0) : Math.min(1.0, u);
 
-        const center2D = curve2D.getPointAt(uSample);
-        const tangent2D = curve2D.getTangentAt(uSample).normalize();
+        let center3D: THREE.Vector3, B: THREE.Vector3, N: THREE.Vector3;
+        let leftW = halfWidth, rightW = halfWidth;
+        if (path) {
+            ({ center3D, B, N } = path.frame(uSample));
+        } else {
+            const center2D = curve2D.getPointAt(uSample);
+            const tangent2D = curve2D.getTangentAt(uSample).normalize();
 
-        // 1. Evaluate elevation profile and continuous slope
-        const { height, slope } = evaluateRoadHeight(uSample, settings, length2D);
-        const center3D = new THREE.Vector3(
-            center2D.x,
-            height - centerOffset.y,
-            center2D.z
-        );
+            // 1. Evaluate elevation profile and continuous slope
+            const { height, slope } = evaluateRoadHeight(uSample, settings, length2D);
+            center3D = new THREE.Vector3(
+                center2D.x,
+                height - centerOffset.y,
+                center2D.z
+            );
 
-        // 2. True 3D Tangent Vector incorporating slope
-        const dy_ds = slope / Math.max(1.0, length2D);
-        const T = new THREE.Vector3(tangent2D.x, dy_ds, tangent2D.z).normalize();
+            // 2. True 3D Tangent Vector incorporating slope
+            const dy_ds = slope / Math.max(1.0, length2D);
+            const T = new THREE.Vector3(tangent2D.x, dy_ds, tangent2D.z).normalize();
 
-        // 3. Level transverse binormal (perpendicular to T in horizontal plane)
-        const B0 = new THREE.Vector3(-tangent2D.z, 0, tangent2D.x).normalize();
+            // 3. Level transverse binormal (perpendicular to T in horizontal plane)
+            const B0 = new THREE.Vector3(-tangent2D.z, 0, tangent2D.x).normalize();
 
-        // 4. True surface normal perpendicular to B0 and T
-        const N0 = new THREE.Vector3().crossVectors(B0, T).normalize();
+            // 4. True surface normal perpendicular to B0 and T
+            const N0 = new THREE.Vector3().crossVectors(B0, T).normalize();
 
-        // 5. Apply Banking Angle (Peralte)
-        const bankRad = (settings.banking || 0) * (Math.PI / 180);
-        let B = B0;
-        let N = N0;
-        if (Math.abs(bankRad) > 0.001) {
-            const cosB = Math.cos(bankRad);
-            const sinB = Math.sin(bankRad);
-            B = B0.clone().multiplyScalar(cosB).add(N0.clone().multiplyScalar(sinB)).normalize();
-            N = B0.clone().multiplyScalar(-sinB).add(N0.clone().multiplyScalar(cosB)).normalize();
+            // 5. Apply Banking Angle (Peralte)
+            const bankRad = (settings.banking || 0) * (Math.PI / 180);
+            B = B0;
+            N = N0;
+            if (Math.abs(bankRad) > 0.001) {
+                const cosB = Math.cos(bankRad);
+                const sinB = Math.sin(bankRad);
+                B = B0.clone().multiplyScalar(cosB).add(N0.clone().multiplyScalar(sinB)).normalize();
+                N = B0.clone().multiplyScalar(-sinB).add(N0.clone().multiplyScalar(cosB)).normalize();
+            }
+
+            // 6. Curvature-adaptive inner curb clamping to prevent bowtie overlap
+            const lookAheadU = isClosed ? ((uSample + 0.015) % 1.0) : Math.min(1.0, uSample + 0.015);
+            const aheadT = curve2D.getTangentAt(lookAheadU).normalize();
+            const crossTurnY = tangent2D.x * aheadT.z - tangent2D.z * aheadT.x;
+            const sampleDist = 0.015 * length2D;
+            const turnRate = Math.abs(crossTurnY) / Math.max(0.1, sampleDist);
+
+            // If turn is sharp, clamp the inner side so consecutive inner vertices never cross backwards
+            const safeInnerWidth = settings.pathVersion !== 1 && turnRate > 0.005
+                ? Math.min(halfWidth, Math.max(halfWidth * 0.65, 0.85 / turnRate))
+                : halfWidth;
+            leftW = crossTurnY > 0 ? safeInnerWidth : halfWidth;
+            rightW = crossTurnY < 0 ? safeInnerWidth : halfWidth;
         }
-
-        // 6. Curvature-adaptive inner curb clamping to prevent bowtie overlap
-        const lookAheadU = isClosed ? ((uSample + 0.015) % 1.0) : Math.min(1.0, uSample + 0.015);
-        const aheadT = curve2D.getTangentAt(lookAheadU).normalize();
-        const crossTurnY = tangent2D.x * aheadT.z - tangent2D.z * aheadT.x;
-        const sampleDist = 0.015 * length2D;
-        const turnRate = Math.abs(crossTurnY) / Math.max(0.1, sampleDist);
-
-        // If turn is sharp, clamp the inner side so consecutive inner vertices never cross backwards
-        const safeInnerWidth = settings.pathVersion !== 1 && turnRate > 0.005
-            ? Math.min(halfWidth, Math.max(halfWidth * 0.65, 0.85 / turnRate))
-            : halfWidth;
-        const leftW = crossTurnY > 0 ? safeInnerWidth : halfWidth;
-        const rightW = crossTurnY < 0 ? safeInnerWidth : halfWidth;
 
         // 7. Calculate 4 cross-section vertices:
         // Top Left, Top Right, Bottom Left, Bottom Right
@@ -329,7 +339,8 @@ export function buildRoadGeometry(
     geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
     geometry.setIndex(indices);
 
-    geometry.userData.roadLength = length2D;
+    geometry.userData.roadLength = travel;
+    if (path) geometry.userData.loopSpans = path.spans;
     geometry.computeVertexNormals();
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
@@ -430,7 +441,7 @@ export function buildRoadCollider(mesh: THREE.Mesh, world: any): any {
     colliderDesc.setFriction(1.3);
     colliderDesc.setRestitution(0.05);
 
-    world.createCollider(colliderDesc, rigidBody);
+    registerLoopAssist(world.createCollider(colliderDesc, rigidBody), mesh);
     mesh.userData.rigidBody = rigidBody;
     for (const part of mesh.children) {
         if (!(part instanceof THREE.Mesh) || !part.userData.roadStructure) continue;
@@ -517,6 +528,7 @@ export function buildFinishLineMesh(
     let numCols = Math.max(4, Math.round(totalPhysicalWidth / cellH));
     if (numCols % 2 !== 0) numCols++; // Even columns for clean alternating borders
 
+    const path = settings.loops?.length ? loopPath(settings, centerOffset) : undefined;
     // Evaluates the exact road surface frame (position, tangent, binormal, normal with banking)
     const getRoadSurfaceFrame = (uVal: number) => {
         let uSample = uVal;
@@ -526,6 +538,7 @@ export function buildFinishLineMesh(
             uSample = Math.max(0, Math.min(1.0, uVal));
         }
 
+        if (path) return path.frame(path.travelU(uSample));
         const center2D = curve2D.getPointAt(uSample);
         const tangent2D = curve2D.getTangentAt(uSample).normalize();
 

@@ -15,7 +15,7 @@ Game.prototype.initGame = function() {
 window.game = new Game(router);
 </script>`);
 
-test.beforeEach(async ({ page }) => {
+async function openEditor(page: import('@playwright/test').Page) {
   // The editor fixture does not need Vite hot reload.
   await page.routeWebSocket(/:4178\/\?token=/, socket => socket.send(JSON.stringify({ type: 'connected' })));
   page.on('console', msg => console.log('BROWSER:', msg.text()));
@@ -24,7 +24,9 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/editor/E2E', route => route.fulfill({ contentType: 'text/html', body: html }));
   await page.goto('/editor/E2E', { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => !!(window as any).game?.interaction && !!(window as any).game?.constructionMenu);
-});
+}
+
+test.beforeEach(({ page }) => openEditor(page));
 
 const state = (page: any) => page.evaluate(() => {
   const g = (window as any).game;
@@ -1561,5 +1563,159 @@ test('circuit rescue zones work on foot, animate the provided model and restore 
   });
   expect(result).toEqual({ fishing: 'Fishing', hello: 'Hello', foot: true, mounted: true, carry: true,
     riding: true, unseated: true, repaired: 100, beside: true, occupied: true, justPlayer: true, lost: true, released: true });
+  expect(errors).toEqual([]);
+});
+
+test('multiplayer recovery follows each rider over WebSocket without controlling the observer', async ({ page, context }) => {
+  await context.routeWebSocket(/:4178\/ws$/, socket => socket.close());
+  await context.grantPermissions(['local-network-access'], { origin: 'http://127.0.0.1:4178' });
+  const { WebSocketServer } = await import('ws');
+  const { createServer } = await import('vite');
+  const vite = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false },
+    optimizeDeps: { noDiscovery: true, include: [] }, appType: 'custom', logLevel: 'error' });
+  const { RoomManager } = await vite.ssrLoadModule('/server/managers/RoomManager.ts');
+  const { MessageRouter } = await vite.ssrLoadModule('/server/handlers/MessageRouter.ts');
+  const { registerHandlers } = await vite.ssrLoadModule('/server/handlers/Handlers.ts');
+  const room = new RoomManager(), router = new MessageRouter();
+  registerHandlers(router);
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  let serial = 0, parks = 0;
+  wss.on('connection', ws => {
+    const playerId = 'rider' + ++serial, roomId = 'E2E';
+    ws.on('message', bytes => {
+      const msg = JSON.parse(bytes.toString());
+      if (msg.actionType === 'motorbikePark') parks++;
+      if (msg.type === 'joinRoom') {
+        room.addPlayer(roomId, playerId, playerId, { x: 0, y: 1, z: 0 }, ws);
+        ws.send(JSON.stringify({ type: 'welcome', playerId, playerName: playerId, raceSession: room.getRaceSession(roomId) }));
+      } else router.dispatch({ ws, roomId, playerId, room }, msg);
+    });
+  });
+  const peer = await context.newPage();
+  const errors: string[] = [];
+  try {
+    await openEditor(peer);
+    const port = (wss.address() as any).port;
+    for (const client of [page, peer]) {
+      client.on('pageerror', err => errors.push(err.message));
+      await client.evaluate(port => {
+        const g = (window as any).game;
+        g.networkManager.disconnect();
+        const add = (type: string, uuid: string, x: number, logicProperties: any) => g._loadSingleMapObject({
+          type, uuid, pos: { x, y: 1.5, z: 0 }, rot: { x: 0, y: 0, z: 0 },
+          originalScale: type === 'motorbike' ? { x: 0.85, y: 1.25, z: 2.4 } : { x: 5, y: 3, z: 4 }, logicProperties });
+        add('checkpoint_collision','cp', -14, { circuitId: 'race', recovery: { enabled: true, duration: 12 } });
+        add('interactive_collision','zone', 14, { recoveryCircuitId: 'race', isTraversable: true });
+        const zone = g.resolveObject3D('zone');
+        zone.position.y = -26;
+        zone.userData.rigidBody.setTranslation(zone.position, true);
+        g.environmentConfig.fallDeath = true;
+        g.environmentConfig.fallDeathY = -20;
+        add('motorbike','bike', 6, {});
+        g.checkpointSystem.toggleTest('race');
+        g.networkManager.connect('ws://127.0.0.1:' + port);
+      }, port);
+      await client.waitForFunction(() => (window as any).game.networkManager.playerId, null, { timeout: 6000 });
+    }
+    const trigger = (client: typeof page, ride: boolean) => client.evaluate(ride => {
+      const g = (window as any).game, v = g.vehicleSystem, zone = g.resolveObject3D('zone');
+      const bike = g.resolveObject3D('bike');
+      if (ride) {
+        const nearest = v.nearest;
+        v.nearest = () => bike;
+        if (!v.interact()) throw Error('mount');
+        v.nearest = nearest;
+        bike.position.copy(zone.position);
+      }
+      const body = ride ? bike.userData.rigidBody : g.character.rigidBody;
+      body.setTranslation(zone.position, true);
+      body.setNextKinematicTranslation(zone.position);
+      g.world.propagateModifiedBodyPositionsToColliders();
+    }, ride);
+    await trigger(page, true);
+    const visible = (client: typeof page) => client.waitForFunction(() =>
+      !![...(window as any).game.networkManager.remotePlayers.values()][0]?.recovery.visual?.mixer, null, { timeout: 7000 });
+    await visible(peer);
+    expect(await peer.evaluate(() => {
+      const g = (window as any).game, b = g.resolveObject3D('bike');
+      const remote = [...g.networkManager.remotePlayers.values()][0];
+      return !g.checkpointSystem.recovery.active && !g.vehicleSystem.mounted && g.cameraController.recoveryFraming === 0 &&
+        b.userData.vehicleDriver === remote.playerId && b.userData.rigidBody.collider(0).isSensor() && remote.currentPosition.distanceTo(b.position) < 2;
+    })).toBe(true);
+    await trigger(peer, false);
+    await visible(page);
+    for (const client of [page, peer]) expect(await client.evaluate(() => {
+      const g = (window as any).game, local = g.checkpointSystem.recovery.flight;
+      const remote = [...g.networkManager.remotePlayers.values()][0].recovery;
+      return !!local && local.id !== remote.snapshot.id && local.visual.root !== remote.visual.root;
+    })).toBe(true);
+    await page.evaluate(() => {
+      const s = (window as any).game.checkpointSystem;
+      s.recovery.update(14, s.testing);
+      s.update(14);
+    });
+    await peer.waitForFunction(() => {
+      const g = (window as any).game;
+      return ![...g.networkManager.remotePlayers.values()][0].recovery.visual &&
+        !g.resolveObject3D('bike').userData.rigidBody.collider(0).isSensor();
+    });
+    expect(await peer.evaluate(() => (window as any).game.checkpointSystem.recovery.active)).toBe(true);
+    expect(serial).toBe(2);
+    expect(parks).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await peer.close();
+    for (const ws of wss.clients) ws.terminate();
+    wss.close();
+    await vite.close();
+  }
+});
+
+test('road loop brush edits two independent vertical loops, undo and map roundtrip', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.evaluate(() => {
+    document.getElementById('viper-route-loading')?.remove();
+    const g = (window as any).game;
+    g.constructionMenu.createNewRoadTrack({ closed: false, width: 10,
+      points: [{ x: -100, y: 0, z: 0 }, { x: 100, y: 0, z: 0 }] });
+    const e = g.constructionMenu.roadTrackEditor;
+    e.zoom = 3; e.draw2D();
+  });
+  const editor = page.locator('#road-track-editor');
+  await editor.getByText('Loops 360°', { exact: true }).click();
+  const draw = async (x: number) => {
+    const pos = await page.evaluate(x => {
+      const e = (window as any).game.constructionMenu.roadTrackEditor;
+      const p = e.worldToCanvas(x, 0), box = e.canvas.getBoundingClientRect();
+      return { x: p.x + box.left, y: p.y + box.top };
+    }, x);
+    await page.mouse.click(pos.x, pos.y);
+  };
+  await draw(-40);
+  const set = async (name: string, value: string) => {
+    const input = editor.getByRole('spinbutton', { name, exact: true });
+    await input.fill(value); await input.press('Tab');
+  };
+  await set('Radio (m)', '15');
+  await set('Desnivel de salida (m)', '4');
+  await set('Transición de salida (m)', '30');
+  await draw(40);
+  await set('Radio (m)', '19');
+  await editor.getByRole('button', { name: /^Loop 1 / }).click();
+  await expect(editor.getByRole('spinbutton', { name: 'Radio (m)' })).toHaveValue('15.0');
+  await editor.getByRole('button', { name: 'Eliminar este loop' }).click();
+  await expect(editor.getByRole('button', { name: /^Loop 2 / })).toHaveCount(0);
+  await page.evaluate(() => (window as any).game.constructionMenu.roadTrackEditor.undo());
+  await expect(editor.getByRole('button', { name: /^Loop 2 / })).toBeVisible();
+  await editor.getByRole('button', { name: 'Listo / Guardar' }).click();
+  const loops = await page.evaluate(() => {
+    const g = (window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    const road = g.sceneManager.scene.children.find((o: any) => o.userData.isRoadTrack);
+    return [road.roadSettings.loops.map((l: any) => [l.radius, l.rise, l.exit]), Math.round(road.geometry.boundingBox.max.y),
+      road.userData.rigidBody.collider(0).vertices().length === road.geometry.attributes.position.array.length];
+  });
+  expect(loops).toEqual([[[15,4,30],[19,0,21]],38,true]);
   expect(errors).toEqual([]);
 });

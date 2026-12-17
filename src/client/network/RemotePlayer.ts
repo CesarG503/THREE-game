@@ -1,3 +1,4 @@
+import { RemoteRecovery } from "../checkpoints/RecoveryVisual";
 import { RiderPose } from "../vehicles/RiderPose";
 import type { VehicleSeat } from "../vehicles/VehicleSeats";
 import { MAX_PASSENGER_YAW } from "../vehicles/MotorbikeSettings";
@@ -15,6 +16,7 @@ import { getGravityQuaternion, normalizeGravityOrientation, type GravityOrientat
 import { EmoteReceiver } from "../character/emotes/emoteNet";
 
 export class RemotePlayer {
+    readonly recovery = new RemoteRecovery();
     private riderPose = new RiderPose();
     private wasRiding = false;
     private ridingSeat: VehicleSeat | null = null;
@@ -136,7 +138,7 @@ export class RemotePlayer {
         let membership = 0x0002;
         let filter = 0xfffd;
 
-        let isSensor = false;
+        const isSensor = this.recovery.active || this.wasRiding;
 
         let groups = (membership << 16) | filter;
         this.collider.setCollisionGroups(groups);
@@ -214,6 +216,12 @@ export class RemotePlayer {
 
         if (state.isAttacking) {
             this.attackEndTime = Date.now() + 300;
+        }
+
+        if (typeof state === "object" && "recovery" in state) {
+            const before = this.recovery.active;
+            this.recovery.receive(this.scene, state.recovery);
+            if (before !== this.recovery.active) this.applyCollisionProfile();
         }
 
         let oldPlayerCollision = this.state.playerCollision;
@@ -513,7 +521,17 @@ export class RemotePlayer {
         if (this.label) this.label.position.copy(position).addScaledVector(this.getGravityUpVector(), 2.2);
     }
 
+    updateRecovery(dt: number) {
+        if (!this.recovery.active) return;
+        const bike = this.recoveryBike;
+        this.recovery.update(dt, bike?.position ?? this.currentPosition, !!bike);
+        this.recoveryBike = undefined;
+        if (!this.recovery.active) this.applyCollisionProfile();
+    }
+    recoveryBike?: THREE.Object3D;
+
     dispose() {
+        this.recovery.clear();
         this.riderPose.reset(this);
         const removeMesh = (modelObj: any) => {
             if (modelObj && modelObj.model) {

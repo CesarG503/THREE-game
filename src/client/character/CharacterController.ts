@@ -979,7 +979,7 @@ export class CharacterController {
 
       remotePlayers.forEach((rp: any) => {
         const rpCollision = (rp.state && rp.state.playerCollision) || "push";
-        if (rpCollision === "none") return;
+        if (rpCollision === "none" || rp.recovery?.active) return;
 
         const delta = myPos.clone().sub(rp.currentPosition);
         const verticalGap = Math.abs(delta.dot(up));

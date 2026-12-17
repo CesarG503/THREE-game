@@ -606,6 +606,7 @@ export function animate(this: any) {
 		}
 		: undefined);
 	this.vehicleSystem?.syncRemote(rawDt);
+	remotePlayers?.forEach(player => player.updateRecovery?.(rawDt));
 
 		// Camera Update
 		if (this.logicCameraSystem?.isViewingLogicCamera) {
@@ -650,7 +651,7 @@ export function animate(this: any) {
 		}
 
 	// Fall Death Logic
-	if (!recovering && this.environmentConfig && this.environmentConfig.fallDeath && this.character.getPosition().y < this.environmentConfig.fallDeathY) {
+	if (!recovering && !this.vehicleSystem?.passengerRecovery && this.environmentConfig && this.environmentConfig.fallDeath && this.character.getPosition().y < this.environmentConfig.fallDeathY) {
 		if (!this.character.isDead) {
 			if (this.deathManager) {
 				const handled = this.deathManager.handleDeath({ cause: "fall", position: this.character.getPosition() });
@@ -706,15 +707,16 @@ export function animate(this: any) {
 
 			const playerState = {
 				motorbike: this.vehicleSystem?.getNetworkState() || null,
+				recovery: this.checkpointSystem?.recovery?.networkState() ?? null,
 				modelType: this.character.currentType || "skin",
 				skinUrl: this.character.polygonModelSkin ? this.character.polygonModelSkin.skinUrl : null,
 				skinAssetId: this.character.activeSkinAssetId || null,
 				roleId: this.character.activeRoleId || null,
 				roleVisual: this.character.roleVisual || null,
-				isMoving: isMoving,
+				isMoving: !recovering && isMoving,
 				isCrouching: isCrouching,
 				isRunning: isRunning,
-				isAttacking: sendAttacking,
+				isAttacking: !recovering && sendAttacking,
 				isGrounded: isGrounded,
 				verticalVelocity: this.character.verticalVelocity || 0,
 				action: this.character.currentAction ? this.character.currentAction.getClip().name : "Idle",

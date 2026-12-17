@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
+import { loopHeading } from "../roads/LoopAssist";
 import { vehicleUp, vehicleGravity } from './VehicleGravity';
 
 const Y = new THREE.Vector3(0, 1, 0);
@@ -30,7 +31,7 @@ interface Motion {
   restingSide: number;
   restingTarget?: THREE.Quaternion;
 }
-export interface BikeControls { yawRate?: number; pitch?: number; yaw?: number; roll?: number; jump?: number; boost?: number; stabilize?: boolean; }
+export interface BikeControls { accelerating?: boolean; yawRate?: number; pitch?: number; yaw?: number; roll?: number; jump?: number; boost?: number; stabilize?: boolean; }
 
 /** Swept, wheel-supported vehicle motion. Airborne translation is independent of
  * the bike's attitude, so rotating a trick cannot redirect its flight velocity. */
@@ -205,6 +206,7 @@ export class MotorbikePhysics {
       const forward = FORWARD.clone().applyQuaternion(bike.quaternion);
       const normal = new THREE.Vector3();
       const contacts: THREE.Vector3[] = [];
+      let surface: RAPIER.Collider | undefined;
       // A small tire footprint averages neighboring triangles and bridges stair
       // edges. Only surfaces within suspension travel may support the wheels.
       for (const wheel of [-1, 1]) {
@@ -216,6 +218,7 @@ export class MotorbikePhysics {
           if (!hit) continue;
           const n = new THREE.Vector3().copy(hit.normal as THREE.Vector3);
           if (n.dot(up) < 0.35) continue;
+          surface = hit.collider;
           const point = origin.clone().addScaledVector(up, -hit.timeOfImpact);
           if (!closest || hit.timeOfImpact < closest.distance) closest = { point, normal: n, distance: hit.timeOfImpact };
         }
@@ -270,6 +273,9 @@ export class MotorbikePhysics {
         state.recoveryTarget = undefined;
         let tangent = forward.clone().projectOnPlane(normal).normalize();
         if (tangent.lengthSq() < 0.5) tangent.copy(forward);
+        const guide = surface && controls.accelerating && driveSpeed > 2
+          ? loopHeading(surface, bike.position, normal, tangent) : undefined;
+        if (guide) tangent.lerp(guide, 1 - Math.exp(-16 * h)).normalize();
         const right = new THREE.Vector3().crossVectors(tangent, normal).normalize();
         const rotation = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, normal, tangent.clone().negate()));
         const aligned = bike.quaternion.clone().rotateTowards(rotation, h * 7);
@@ -290,7 +296,7 @@ export class MotorbikePhysics {
         tangent.copy(FORWARD).applyQuaternion(bike.quaternion).projectOnPlane(normal).normalize();
         // Gravity costs speed uphill and adds speed downhill, including near-vertical transitions.
         if (!state.grounded) driveSpeed = state.velocity.dot(tangent);
-        driveSpeed -= 22 * gravityUp.dot(tangent) * h;
+        if (!guide) driveSpeed -= 22 * gravityUp.dot(tangent) * h;
         state.velocity.copy(tangent).multiplyScalar(driveSpeed);
         state.angular.multiplyScalar(Math.exp(-10 * h));
         this.controller.enableAutostep(Math.min(0.32, dims.y * 0.25), Math.min(0.2, dims.z * 0.08), false);

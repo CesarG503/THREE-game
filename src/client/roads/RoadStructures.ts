@@ -1,3 +1,4 @@
+import { loopLayout } from "./RoadLoops";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { createRoadCurve, evaluateRoadHeight, type RoadBridge } from "./RoadPathPlanner";
@@ -177,7 +178,20 @@ export function buildRoadStructures(
     const distance = (a: number, b: number) => settings.closed ? Math.min(Math.abs(a - b), length - Math.abs(a - b)) : Math.abs(a - b);
     const half = settings.width / 2;
     const bridges = settings.autoBridges || [];
-    const spans = resolveRoadStructureSpans(settings, length);
+    const layout = loopLayout(settings, length);
+    // Keep piers, retaining walls and tunnel roofs out of the loop's driving envelope.
+    const spans = resolveRoadStructureSpans(settings, length).flatMap(span => {
+        let parts = [span];
+        for (const { base, loop } of layout.spans) {
+            const a = (base - loop.entry) / length, b = (base + loop.exit) / length;
+            parts = parts.flatMap(p => p.end <= a || p.start >= b ? [p] : [
+                ...(p.start < a ? [{ ...p, end: a }] : []),
+                { ...p, start: Math.max(a, p.start), end: Math.min(b, p.end), barriers: false, support: "none" as const, tunnel: "none" as const },
+                ...(p.end > b ? [{ ...p, start: b }] : [])
+            ]);
+        }
+        return parts;
+    });
     const ray = new THREE.Raycaster();
     const down = new THREE.Vector3(0, -1, 0);
     const ground = (p: THREE.Vector3) => {
@@ -246,7 +260,7 @@ export function buildRoadStructures(
         return Array.from({ length: count + 1 }, (_, i) => ({ span, u: THREE.MathUtils.lerp(span.start, span.end, i / count) }));
     });
     const shoulder = (u: number, offset: number) => {
-        const ring = u * intervals;
+        const ring = layout.travelU(u) * intervals;
         const first = Math.floor(ring);
         return new THREE.Vector3().fromBufferAttribute(positions, first * 4 + offset)
             .lerp(new THREE.Vector3().fromBufferAttribute(positions, Math.min(first + 1, intervals) * 4 + offset), ring - first);

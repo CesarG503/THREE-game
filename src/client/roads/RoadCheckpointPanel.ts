@@ -1,3 +1,4 @@
+import { loopLayout } from "./RoadLoops";
 import { addRecoveryZone, recoveryZones, renderRecoveryPanel } from "../checkpoints/RecoveryPanel";
 import { MathUtils, Vector3, type Scene } from "three";
 import { linkedPoints, maxRoadGates, roadGateFrame, roadGates, type RoadCheckpointSettings } from "./RoadCheckpoints";
@@ -72,7 +73,11 @@ export class RoadCheckpointPanel {
         if (!this.length) panel.append("Dibuja primero el trazado de la pista.");
         else if (gates.length < cfg.count + cfg.manual.length) panel.append("Si coinciden controles, se conserva el manual salvo en la salida automática.");
         panel.append("Haz clic sobre la calzada para añadir un punto. Arrastra los naranjas para moverlos. Usa 0 automáticos para colocarlos todos a mano.");
-        const add = button("Añadir en el cursor del perfil", () => this.place(playhead()));
+        const add = button("Añadir en el cursor del perfil", () => {
+            const settings = this.road.roadSettings;
+            const extra = (settings.loops || []).reduce((s, l) => s + 2 * Math.PI * l.radius, 0);
+            this.place(loopLayout(settings, this.length - extra).travelU(playhead()));
+        });
         add.disabled = !this.length;
         panel.append(add);
         for (const item of [...cfg.manual].sort((a, b) => a.u - b.u)) {

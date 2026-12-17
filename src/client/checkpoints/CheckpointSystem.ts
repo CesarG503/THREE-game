@@ -375,7 +375,7 @@ export class CheckpointSystem extends EventTarget {
             return;
         }
         const groups = circuits(game.sceneManager.scene);
-        if (this.recovery.suppressHits) {
+        if (this.recovery.suppressHits || game.vehicleSystem?.passengerRecovery) {
             this.clearContacts();
             for (const [id, group] of groups) {
                 if (editing && !this.testing.has(id)) continue;

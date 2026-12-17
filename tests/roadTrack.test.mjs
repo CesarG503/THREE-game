@@ -871,3 +871,93 @@ test('one automatic road gate starts at zero and a closed course follows a reloc
   const cfg = { ...settings, hasFinishLine: true, finishLineDistanceNorm: 0.8, checkpoints: { ...settings.checkpoints, count: 4 } };
   near(roadGates(cfg, 100)[0].u, 0.8);
 });
+
+test('vertical loop separates the feet, preserves road width and collider and joins the exit slope', async t => {
+  const { checkLoops, newRoadLoop, loopPath } = await server.ssrLoadModule('/src/client/roads/RoadLoops.ts');
+  const { roadGateFrame } = await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
+  const { trackDistance } = await server.ssrLoadModule('/src/client/checkpoints/CircuitRecovery.ts');
+  const { world, road } = fixture();
+  t.after(() => world.free());
+  const loop = { ...newRoadLoop(10, 0.5), radius: 15, rise: 4, exit: 30 };
+  const settings = { ...getDefaultRoadSettings(), closed: false, width: 10,
+    points: [{ x: -80, y: 0, z: 0 }, { x: 80, y: 0, z: 0 }], loops: [loop] };
+  assert.equal(checkLoops(settings), '');
+  for (const change of [{radius: 3}, { u: 0.01 }, {rise: 20}, {exit: 1}])
+    assert.ok(checkLoops({ ...settings, loops: [{ ...loop, ...change }] }));
+  assert.ok(checkLoops({ ...settings, loops: [loop, { ...loop, u: 0.6 }] }));
+  road.updateRoad(settings);
+  world.step();
+  const path = loopPath(settings), span = path.spans[0];
+  const at = t => roadGateFrame(road, (span.start + (span.end - span.start) * t) / path.length);
+  near(at(1).center.y - at(0).center.y, 4, 0.01);
+  near(at(1).center.z - at(0).center.z, 11.5, 0.01);
+  assert.ok(at(0.5).up.y < -0.99);
+  for (let i = 0; i <= 100; i++) {
+    const frame = at(i / 100);
+    near(frame.width, 10, 0.01);
+    const up = frame.up.clone().applyQuaternion(road.quaternion);
+    const above = road.localToWorld(frame.center.clone()).addScaledVector(up, 0.7);
+    const d = trackDistance(road, above);
+    near(d.altitude, 0.7, 0.03); near(d.outside, 0, 0.04);
+    const hit = world.castRay(new RAPIER.Ray(above, up.negate()), 1, true);
+    assert.ok(hit); near(hit.timeOfImpact, 0.7, 0.03);
+  }
+  near(roadGateFrame(road, (span.end + loop.exit) / path.length).center.y, 0, 0.001);
+});
+
+test('motorcycle drives through the vertical loop under throttle with real wheel contacts', async t => {
+  const { newRoadLoop } = await server.ssrLoadModule('/src/client/roads/RoadLoops.ts');
+  const { MotorbikePhysics, motorbikeCollider } = await server.ssrLoadModule('/src/client/vehicles/MotorbikePhysics.ts');
+  const { world, road } = fixture();
+  const physics = new MotorbikePhysics(world);
+  t.after(() => { physics.dispose(); world.free(); });
+  const loop = { ...newRoadLoop(10, 0.5), rise: 3, exit: 30 };
+  road.updateRoad({ ...getDefaultRoadSettings(), closed: false, width: 10, loops: [loop],
+    points: [{ x: 0, y: 0, z: 80 }, { x: 0, y: 0, z: -80 }], worldPosition: {x:0,y:0,z:0} });
+  road.setWorldPosition(20, 0, 0);
+  const bike = new THREE.Object3D(), size = {x:0.85,y:1.25,z:2.4};
+  bike.position.set(20, 0.66, 35);
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(...bike.position.toArray()));
+  world.createCollider(motorbikeCollider(size), body);
+  bike.userData = { rigidBody: body, originalScale: size, logicProperties: {} };
+  world.step();
+  let inverted = false, top = 0, speed = 22, vy = 0;
+  for (let i = 0; i < 540 && bike.position.z > -39; i++) {
+    const result = physics.step(bike, Math.min(22, speed + 9/60), vy, 1/60, undefined, { accelerating: true });
+    speed = result.speed; vy = result.verticalSpeed;
+    world.step();
+    if (result.grounded && new THREE.Vector3(0,1,0).applyQuaternion(bike.quaternion).y < -0.98) inverted = true;
+    top = Math.max(top, bike.position.y);
+  }
+  assert.ok(inverted && top > 21);
+  assert.ok(bike.position.z < -38 && Math.abs(bike.position.x - 20) < 2 && bike.position.y > 0);
+});
+
+test('rescue from an inverted loop gate lands upright on the approach', async t => {
+  const { game, world, road } = fixture();
+  t.after(() => world.free());
+  const { CircuitRecovery } = await server.ssrLoadModule('/src/client/checkpoints/CircuitRecovery.ts');
+  const { newRoadLoop } = await server.ssrLoadModule('/src/client/roads/RoadLoops.ts');
+  const { linkedPoints } = await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
+  game._loadSingleMapObject = _loadSingleMapObject.bind(game);
+  game.resolveObject3D = id => game.sceneManager.scene.children.find(o => o.userData.uuid === id);
+  game.gameMode = 'play';
+  const loop = newRoadLoop(10, 0.5);
+  road.updateRoad({ closed: false, width: 10, loops: [loop], worldPosition: { x: 15, y: 1, z: 0 },
+    points: [{ x: -80, y: 0, z: 0 }, { x: 80, y: 0, z: 0 }],
+    checkpoints: { enabled: true, count: 3, margin: 0.5, manual: [] } });
+  const points = linkedPoints(game.sceneManager.scene, road.userData.uuid);
+  const gate = points.find(p => p.userData.logicProperties.checkpointOrder === 2);
+  assert.ok(new THREE.Vector3(0,1,0).applyQuaternion(gate.quaternion).y < -0.99);
+  for (const p of points) p.userData.logicProperties.recovery = { enabled: true, helper: false, duration: 1 };
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(15,-10,0));
+  const collider = world.createCollider(RAPIER.ColliderDesc.ball(0.35), body);
+  game.character = { rigidBody: body, collider, getPosition: () => new THREE.Vector3().copy(body.translation()) };
+  const rescue = new CircuitRecovery(game);
+  rescue.passed(gate);
+  assert.ok(rescue.update(1, new Set()));
+  near(body.translation().x, 15 - loop.entry, 0.05);
+  near(body.translation().y, 1.22, 0.05);
+  near(body.translation().z, 0, 0.05);
+  assert.equal(collider.isSensor(), false);
+});

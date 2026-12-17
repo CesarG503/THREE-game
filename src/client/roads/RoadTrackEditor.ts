@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { RoadLoopPanel } from "./RoadLoopPanel";
+import { checkLoops, loopPath } from "./RoadLoops";
 import { RoadCheckpointPanel } from "./RoadCheckpointPanel";
 import { RoadEditorContext, roadEditorFrame } from "./RoadEditorContext";
 import { CityStreetEditor, cityMarkingDragType } from "./CityStreetEditor";
@@ -54,8 +56,10 @@ export class RoadTrackEditor {
         worldPosition: THREE.Vector3; position: THREE.Vector3; quaternion: THREE.Quaternion;
     } | null = null;
     private get cityView() { return this.activeTab === "city" || !!this.settings.city; }
+    private loopPanel?: RoadLoopPanel;
+    private selectedLoop?: string;
     private checkpointPanel?: RoadCheckpointPanel;
-    private activeTab: "checkpoints" | "city" | "draw" | "size" | "curves" | "heights" | "transform" = "draw";
+    private activeTab: "loops" | "checkpoints" | "city" | "draw" | "size" | "curves" | "heights" | "transform" = "draw";
     private selectedPointIndex: number = -1;
     private hoveredPointIndex: number = -1;
     private draggedPointIndex: number = -1;
@@ -423,7 +427,8 @@ export class RoadTrackEditor {
             { id: "heights", num: "4", title: "Elevación", subtitle: "Alturas y Peralte" },
             { id: "transform", num: "5", title: "Posición y rotación", subtitle: "Ejes X, Y, Z · H o clic derecho" },
             { id: "city", num: "6", title: "Crear calles de ciudad", subtitle: "Cuadrículas, diagonales y rotondas" },
-            { id: "checkpoints", num: "7", title: "Puntos de control", subtitle: "Distribución automática y manual" }
+            { id: "checkpoints", num: "7", title: "Puntos de control", subtitle: "Distribución automática y manual" },
+            { id: "loops", num: "8", title: "Loops 360°", subtitle: "Pincel y transiciones verticales" }
         ];
 
         this.tabButtons = new Map();
@@ -477,6 +482,7 @@ export class RoadTrackEditor {
                 this.updateSidebarContent();
                 this.draw2D();
                 this.drawProfile();
+                if (def.id === "loops") this.tabContentArea.scrollIntoView({ block: "nearest" });
             };
 
             this.tabButtons.set(def.id, { btn, badge, title: def.title });
@@ -525,6 +531,7 @@ export class RoadTrackEditor {
         this.tabContentArea.setAttribute("aria-label", this.tabButtons.get(this.activeTab)?.title ?? "");
         this.tabContentArea.innerHTML = "";
         this.checkpointPanel = undefined;
+        this.loopPanel = undefined;
         this.updateRoadSelect();
         this.inputPosX = this.inputPosY = this.inputPosZ = null;
         this.inputRotX = this.inputRotY = this.inputRotZ = null;
@@ -542,6 +549,25 @@ export class RoadTrackEditor {
             this.renderHeightsTab(this.tabContentArea);
         } else if (this.activeTab === "transform") {
             this.renderTransformTab(this.tabContentArea);
+        } else if (this.activeTab === "loops" && this.currentRoad) {
+            const refresh = id => {
+                this.selectedLoop = id;
+                this.showPathMessage("");
+                this.updateSidebarContent();
+                this.draw2D();
+                this.drawProfile();
+            };
+            this.loopPanel = new RoadLoopPanel(this.settings, this.selectedLoop, (x, z) => this.worldToCanvas(x, z),
+                (loops, id) => {
+                    this.pushHistory();
+                    this.settings.loops = loops;
+                    if (!this.syncToRoadObject()) return;
+                    this.pushHistory();
+                    this.game.broadcastObjectUpdate?.(this.currentRoad);
+                    refresh(id);
+                    if (id) this.tabContentArea.querySelector("canvas")?.scrollIntoView({ block: "nearest" });
+                }, msg => this.showPathMessage(msg), refresh);
+            this.loopPanel.render(this.tabContentArea);
         } else if (this.activeTab === "checkpoints" && this.currentRoad) {
             this.checkpointPanel = new RoadCheckpointPanel(this.currentRoad, (x, z) => this.worldToCanvas(x, z), config => {
                 this.pushHistory();
@@ -656,6 +682,7 @@ export class RoadTrackEditor {
             btn.onclick = () => {
                 this.pushHistory();
                 this.settings.points = createPresetShape(p.id);
+                this.settings.loops = [];
                 this.settings.crossingOrderReversed = false;
                 this.settings.bridgeCustomHeights = [];
                 this.settings.closed = (p.id !== "s_curve" && p.id !== "straight");
@@ -2708,6 +2735,11 @@ export class RoadTrackEditor {
             return;
         }
         this.drawTrackRibbon();
+        if (this.activeTab === "loops") {
+            this.loopPanel?.draw(this.ctx);
+            this.updateZoomReadout();
+            return;
+        }
 
         // 3. Draw Active Freehand Trail if dragging
         if (this.isDrawing && this.drawPoints.length > 0) {
@@ -3214,11 +3246,17 @@ export class RoadTrackEditor {
         const length = curve.getLength();
         if (!Number.isFinite(length) || length <= 0.01) return null;
 
-        const sampleCount = Math.min(540, Math.max(48, Math.ceil(length / 4)));
-        const samplePts = curve.getSpacedPoints(sampleCount);
+        const path = this.settings.loops?.length ? loopPath(this.settings) : null;
+        const sampleCount = path ? Math.min(5000, Math.ceil(path.length / 0.8)) : Math.min(540, Math.max(48, Math.ceil(length / 4)));
+        const frames = path && Array.from({ length: sampleCount + 1 }, (_, i) => path.frame(i / sampleCount));
+        const samplePts = frames ? frames.map(f => f.center3D) : curve.getSpacedPoints(sampleCount);
         const normals: { nx: number; nz: number }[] = new Array(samplePts.length);
         for (let i = 0; i < samplePts.length; i++) {
             const u = i / (samplePts.length - 1);
+            if (frames) {
+                normals[i] = { nx: frames[i].B.x, nz: frames[i].B.z };
+                continue;
+            }
             const tan = curve.getTangentAt(isClosed ? (u % 1.0) : Math.min(1.0, u)).normalize();
             normals[i] = { nx: -tan.z, nz: tan.x };
         }
@@ -3235,7 +3273,7 @@ export class RoadTrackEditor {
         }
 
         this.cachedCurveKey = key;
-        this.cachedCurveData = { curve, length, samplePts, normals, bridgeDecks };
+        this.cachedCurveData = { curve, length, samplePts, normals, bridgeDecks, path };
         return this.cachedCurveData;
     }
 
@@ -3355,9 +3393,10 @@ export class RoadTrackEditor {
         // 4. Optional Checkered Finish Line (Start / Finish)
         if (this.settings.hasFinishLine && curvePoints.length >= 2) {
             const uNorm = Math.max(0, Math.min(1.0, this.settings.finishLineDistanceNorm ?? 0.0));
-            const pt3D = curve.getPointAt(uNorm);
+            const loopFrame = cached.path?.frame(cached.path.travelU(uNorm));
+            const pt3D = loopFrame?.center3D ?? curve.getPointAt(uNorm);
             const centerPt = this.worldToCanvas(pt3D.x, pt3D.z);
-            const tan = curve.getTangentAt(uNorm).normalize();
+            const tan = loopFrame?.T ?? curve.getTangentAt(uNorm).normalize();
             const spanPx = stripeOffsetPx * 2;
             const finishLenPx = Math.max(8, (Number(this.settings.finishLineWidth) || 1.4) * this.zoom);
             const rows = 2;
@@ -3796,7 +3835,7 @@ export class RoadTrackEditor {
     public drawProfile() {
         if (this.cityView || !this.profileCtx || !this.profileCanvas) return;
         const ctx = this.profileCtx;
-        const { w, h, padLeft, padRight, padTop, padBottom, minH, maxH, xForNorm, yForHeight } = this.getProfileMetrics();
+        const { w, h, padLeft, padRight, padTop, padBottom, plotW, plotH, minH, maxH, xForNorm, yForHeight } = this.getProfileMetrics();
 
         ctx.clearRect(0, 0, w, h);
 
@@ -4000,6 +4039,15 @@ export class RoadTrackEditor {
         ctx.fillStyle = "#93c5fd";
         ctx.textAlign = "left";
         ctx.fillText(hudStr, hudX, 15);
+        for (const [i, span] of (cached?.path?.spans || []).entries()) {
+            const x = xForNorm(span.loop.u);
+            ctx.fillStyle = "#ffa84544";
+            ctx.fillRect(xForNorm(span.loop.u - span.loop.entry / profileLength), padTop,
+                (span.loop.entry + span.loop.exit) * plotW / profileLength, plotH);
+            ctx.fillStyle = "#ffc278";
+            ctx.textAlign = "center";
+            ctx.fillText("↻ " + (i + 1) + " · R " + span.loop.radius + " m", x, padTop + 12);
+        }
         ctx.restore();
 
         ctx.textAlign = "start";
@@ -4304,6 +4352,11 @@ export class RoadTrackEditor {
             return;
         }
 
+        if (this.activeTab === "loops") {
+            const pos = this.canvasToWorld(mx, my);
+            if (e.button === 0) this.loopPanel?.pointer(pos.x, pos.z, this.zoom, true);
+            return;
+        }
         if (this.activeTab === "checkpoints") {
             this.checkpointPanel?.down(e, { x: mx, y: my }, this.canvasToWorld(mx, my), this.zoom);
             return;
@@ -4358,6 +4411,14 @@ export class RoadTrackEditor {
             return;
         }
 
+        if (this.activeTab === "loops") {
+            if (e.target === this.canvas) {
+                const pos = this.canvasToWorld(mx, my);
+                this.loopPanel?.pointer(pos.x, pos.z, this.zoom, false);
+                this.schedule2DRedraw();
+            }
+            return;
+        }
         if (this.activeTab === "checkpoints") {
             if (this.checkpointPanel?.move(e.pointerId, this.canvasToWorld(mx, my))) this.schedule2DRedraw();
             return;
@@ -4432,7 +4493,7 @@ export class RoadTrackEditor {
         if (this.isDrawing) {
             this.isDrawing = false;
             this.currentDrawMousePos = null;
-            const plan = planFreehandRoad(this.drawPoints, this.settings);
+            const plan = planFreehandRoad(this.drawPoints, { ...this.settings, loops: [] });
             this.drawPoints = [];
             if (plan.ok) {
                 this.settings = plan.settings;
@@ -4523,7 +4584,7 @@ export class RoadTrackEditor {
             }
             this.selectedHeightPointIndex = -1;
             this.syncToRoadObject(true);
-            if (this.activeTab === "checkpoints") this.updateSidebarContent();
+            if (this.activeTab === "checkpoints" || this.activeTab === "loops") this.updateSidebarContent();
             this.draw2D();
             this.drawProfile();
         }
@@ -4540,7 +4601,7 @@ export class RoadTrackEditor {
             }
             this.selectedHeightPointIndex = -1;
             this.syncToRoadObject(true);
-            if (this.activeTab === "checkpoints") this.updateSidebarContent();
+            if (this.activeTab === "checkpoints" || this.activeTab === "loops") this.updateSidebarContent();
             this.draw2D();
             this.drawProfile();
         }
@@ -4558,6 +4619,11 @@ export class RoadTrackEditor {
                 ...section, start: 1 - section.end, end: 1 - section.start
             }));
         }
+        for (const loop of this.settings.loops || []) {
+            loop.u = 1 - loop.u;
+            [loop.entry, loop.exit] = [loop.exit, loop.entry];
+            loop.rise = -loop.rise;
+        }
         for (const point of this.settings.checkpoints?.manual ?? []) point.u = 1 - point.u;
         this.settings.crossingOrderReversed = !this.settings.crossingOrderReversed;
         this.syncToRoadObject();
@@ -4568,6 +4634,7 @@ export class RoadTrackEditor {
         if (confirm("¿Estás seguro de que deseas borrar el trazado de la pista?")) {
             this.pushHistory();
             this.settings.points = [];
+            this.settings.loops = [];
             this.settings.autoBridges = [];
             if (this.settings.structures) this.settings.structures.sections = [];
             this.settings.bridgeCustomHeights = [];
@@ -4734,6 +4801,16 @@ export class RoadTrackEditor {
                 return false;
             }
             this.settings = plan.settings;
+        }
+        const loopError = checkLoops(this.settings);
+        if (loopError) {
+            this.showPathMessage(loopError);
+            this.settings = structuredClone(previous);
+            this.currentRoad?.updateRoad(structuredClone(previous));
+            this.pointPreviewApplied = false;
+            this.updateSidebarContent();
+            this.drawProfile();
+            return false;
         }
         if (!restorePose) this.settings = this.keepDrawnRoadPosition(this.settings);
         this.currentRoad?.updateRoad(structuredClone(this.settings));

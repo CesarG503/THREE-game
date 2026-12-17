@@ -564,7 +564,7 @@ export class RoadTrackEditor {
                 this.game.editorExplorer.switchTab("properties");
                 this.game.editorSelection.setSelection(ids, ids[0], "road-checkpoints");
                 this.game.objectInspector.colorSection.scrollIntoView({ block: "nearest" });
-            });
+            }, () => this.close(), () => this.draw2D());
         }
     }
 

@@ -1,3 +1,4 @@
+import { renderRecoveryPanel } from "./RecoveryPanel";
 import * as THREE from "three";
 import { CHECKPOINT, CHECKPOINT_WALL, lapTime, normalizeLapGoal, selectedCheckpoints, circuits, circuitSettings, resizeCheckpoint, type Point, type CircuitSettings } from "./CheckpointCircuit";
 import type { CheckpointSystem } from "./CheckpointSystem";
@@ -238,7 +239,8 @@ export class CheckpointEditor {
             check(content, "Mostrar avisos al jugador", props.showProgress, v => shared({ showProgress: v }));
             check(content, "Mostrar vueltas de todos en partida", props.showStandings, v => shared({ showStandings: v }));
             field(content, "Señal adicional al completar la vuelta", props.lapSignal, v => shared({ lapSignal: v }));
-            content.append("El reloj empieza al iniciar la partida o la prueba. Cada vuelta termina al cruzar todos los puntos activos. Cambiar la meta inicia un registro nuevo. Ajusta los avisos en el HUD de cada rol.");
+            renderRecoveryPanel(content, game, [point, ...points.filter(p => p !== point)]);
+            content.append("En un circuito cerrado con salida automática, cruza primero la salida, pasa por los controles y vuelve a cruzar la meta. En los demás circuitos, pasa por todos los puntos activos. Cambiar la meta inicia un registro nuevo. Ajusta los avisos en el HUD de cada rol.");
         };
         const drawPlayers = () => {
             if (!active.length) return content.append("Activa al menos un punto.");

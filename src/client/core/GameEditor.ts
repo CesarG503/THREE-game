@@ -303,6 +303,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 }
 
 export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
+	if (this.checkpointSystem?.recovery?.active) return;
 	if (this.vehicleSystem?.isDriver) return;
 	const profile = this.playerConfigManager?.getCurrentProfile?.();
 	if (profile?.disableInteraction) return;
@@ -944,7 +945,7 @@ export function triggerButton(this: any, buttonObj: any) {
 
 export function updateCollisionLogic(this: any, dt: number) {
 	this.checkpointSystem?.update(dt);
-	if (!this.character) return;
+	if (!this.character || this.checkpointSystem?.recovery?.suppressHits) return;
 	const charPos = this.character.getPosition();
 	const charBox = new THREE.Box3().setFromCenterAndSize(
 		charPos.clone().add(new THREE.Vector3(0, 0.82, 0)),

@@ -1,4 +1,5 @@
-import { MathUtils, type Scene } from "three";
+import { addRecoveryZone, recoveryZones, renderRecoveryPanel } from "../checkpoints/RecoveryPanel";
+import { MathUtils, Vector3, type Scene } from "three";
 import { linkedPoints, maxRoadGates, roadGateFrame, roadGates, type RoadCheckpointSettings } from "./RoadCheckpoints";
 import type { RoadTrackObject } from "./RoadTrackObject";
 
@@ -6,6 +7,7 @@ type XY = { x: number; y: number };
 const inputStyle = "border:1px solid #47515b;background:#20262b;color:#f1f5f9;border-radius:5px;padding:6px;font:inherit";
 
 export class RoadCheckpointPanel {
+    private placingZone = false;
     private drag?: { pointer: number; id: string; u: number };
     private markers: { id: string; pos: XY }[] = [];
     private get length(): number { return this.road.geometry.userData.roadLength || 0; }
@@ -14,7 +16,7 @@ export class RoadCheckpointPanel {
     constructor(private road: RoadTrackObject, private project: (x: number, z: number) => XY,
         private commit: (config: RoadCheckpointSettings) => void, private message: (text: string) => void) {}
 
-    render(container: HTMLElement, playhead: () => number, select: (ids: string[]) => void) {
+    render(container: HTMLElement, playhead: () => number, select: (ids: string[]) => void, close: () => void, redraw: () => void) {
         const cfg = this.config ?? { enabled: false, count: Math.max(2, Math.min(64, Math.ceil(this.length / 50))), margin: 0.5, manual: [] };
         const panel = document.createElement("div");
         panel.style.cssText = "display:grid;gap:10px;color:#cbd5e1;font:12px/1.45 system-ui";
@@ -68,7 +70,7 @@ export class RoadCheckpointPanel {
         legend.innerHTML = '<span style="color:#62f0cd">● Automático</span> &nbsp; <span style="color:#ffc16b">● Manual</span>';
         panel.append(legend);
         if (!this.length) panel.append("Dibuja primero el trazado de la pista.");
-        else if (gates.length < cfg.count + cfg.manual.length) panel.append("Se omiten controles superpuestos. Los manuales tienen prioridad.");
+        else if (gates.length < cfg.count + cfg.manual.length) panel.append("Si coinciden controles, se conserva el manual salvo en la salida automática.");
         panel.append("Haz clic sobre la calzada para añadir un punto. Arrastra los naranjas para moverlos. Usa 0 automáticos para colocarlos todos a mano.");
         const add = button("Añadir en el cursor del perfil", () => this.place(playhead()));
         add.disabled = !this.length;
@@ -83,6 +85,11 @@ export class RoadCheckpointPanel {
         inspect.style.background = "#15554c";
         inspect.disabled = !gates.length;
         panel.append(inspect);
+        const points = linkedPoints(this.road.parent as Scene, this.road.userData.uuid)
+            .sort((a, b) => a.userData.logicProperties.checkpointOrder - b.userData.logicProperties.checkpointOrder);
+        renderRecoveryPanel(panel, this.road.game, points, {
+            close, redraw, place: active => { this.placingZone = active; this.message(active ? "Haz clic donde quieras la zona. Ajusta su altura y tamaño en H." : ""); }
+        });
     }
 
     private place(u: number, id: string = MathUtils.generateUUID()) {
@@ -108,6 +115,19 @@ export class RoadCheckpointPanel {
         const manual = cfg.manual.map(m => m.id === this.drag?.id ? { ...m, u: this.drag.u } : m);
         const gates = roadGates({ ...settings, checkpoints: { ...cfg, manual } }, this.length);
         ctx.save();
+        const zones = recoveryZones(this.road.game, "road:" + this.road.userData.uuid);
+        for (const zone of zones) {
+            const size = zone.userData.originalScale;
+            ctx.beginPath();
+            for (const [x, z] of [[-1,-1],[1,-1],[1,1],[-1,1]] as const) {
+                const local = this.road.worldToLocal(zone.localToWorld(new Vector3(x * size.x / 2, 0, z * size.z / 2)));
+                const p = this.project(local.x + center.x, local.z + center.z);
+                ctx.lineTo(p.x, p.y);
+            }
+            ctx.closePath();
+            ctx.fillStyle = "#ff88444d"; ctx.fill();
+            ctx.strokeStyle = "#ff8844"; ctx.stroke();
+        }
         ctx.font = "bold 11px system-ui";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
@@ -152,6 +172,17 @@ export class RoadCheckpointPanel {
 
     down(e: PointerEvent, pos: XY, world: { x: number; z: number }, zoom: number) {
         if (!this.config?.enabled || !this.length || e.button !== 0) return;
+        if (this.placingZone) {
+            const center = this.road.userData.trackCenter;
+            const { u } = this.nearest(world.x, world.z);
+            const frame = roadGateFrame(this.road, u);
+            const pos = this.road.localToWorld(new Vector3(world.x - center.x, frame.center.y + 1, world.z - center.z));
+            const point = linkedPoints(this.road.parent as Scene, this.road.userData.uuid)[0];
+            if (point) addRecoveryZone(this.road.game, point, pos, this.road.quaternion.clone().multiply(frame.rotation));
+            this.placingZone = false;
+            this.commit(this.config);
+            return;
+        }
         const marker = this.markers.find(m => Math.hypot(m.pos.x - pos.x, m.pos.y - pos.y) <= 12);
         if (marker) {
             const item = this.config.manual.find(m => m.id === marker.id)!;

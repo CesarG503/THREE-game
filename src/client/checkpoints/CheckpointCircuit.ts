@@ -5,6 +5,7 @@ export const CHECKPOINT = "checkpoint_collision";
 export const CHECKPOINT_WALL = { x: 5, y: 3, z: 0.5, shapeType: "wall" } as const;
 
 export interface CircuitSettings {
+    recovery?: import("./RecoverySettings").RecoverySettings;
     circuitId: string;
     circuitName: string;
     ordered: boolean;
@@ -20,6 +21,7 @@ export interface CheckpointSettings extends CircuitSettings {
     shapeType?: string;
     roadId?: string;
     roadSlot?: string;
+    startFinish?: boolean;
     checkpointOrder: number;
     checkpointEnabled: boolean;
     detection: "touch" | "center";
@@ -56,6 +58,7 @@ export function selectedCheckpoints(game: any, point: Point) {
 
 export function circuitSettings(p: Partial<CircuitSettings>): CircuitSettings {
     return {
+        recovery: p.recovery ? { ...p.recovery } : undefined,
         circuitId: p.circuitId || THREE.MathUtils.generateUUID(),
         circuitName: p.circuitName?.trim() || "Circuito 1",
         ordered: p.ordered !== false,

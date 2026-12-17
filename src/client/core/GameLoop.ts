@@ -504,7 +504,8 @@ export function animate(this: any) {
 		}
 	}
 
-	if (!this.vehicleSystem?.update(dt)) {
+	const recovering = this.checkpointSystem?.recovery?.update(rawDt, this.checkpointSystem.testing);
+	if (!this.vehicleSystem?.update(dt, recovering) && !recovering) {
 		this.character.update(dt, this.inputManager, remotePlayers);
 	}
 	this.deathManager?.holdDeathPose?.();
@@ -649,7 +650,7 @@ export function animate(this: any) {
 		}
 
 	// Fall Death Logic
-	if (this.environmentConfig && this.environmentConfig.fallDeath && this.character.getPosition().y < this.environmentConfig.fallDeathY) {
+	if (!recovering && this.environmentConfig && this.environmentConfig.fallDeath && this.character.getPosition().y < this.environmentConfig.fallDeathY) {
 		if (!this.character.isDead) {
 			if (this.deathManager) {
 				const handled = this.deathManager.handleDeath({ cause: "fall", position: this.character.getPosition() });
@@ -758,8 +759,10 @@ export function animate(this: any) {
 		this.farmingZones.forEach((zone: any) => zone.update(dt));
 	}
 
-	updateMapImpulsePads(this);
-	updateMapGravityPads(this);
+	if (!recovering) {
+		updateMapImpulsePads(this);
+		updateMapGravityPads(this);
+	}
 	this.fuelZoneSystem?.update(dt);
 	updateMapFarmingZones(this, dt);
 
@@ -837,9 +840,9 @@ export function animate(this: any) {
 
 	this.updateMovementLogic(dt);
 	this.updateCollisionLogic(rawDt);
-	this.updateButtonInteraction(dt);
+	if (!recovering) this.updateButtonInteraction(dt);
 
-	if (this.inputManager && this.inputManager.keys.attack && this.inventoryManager) {
+	if (!recovering && this.inputManager && this.inputManager.keys.attack && this.inventoryManager) {
 		const currentItem = this.inventoryManager.getCurrentItem();
 		if (currentItem instanceof this.PelotaItemClass) {
 			this.useCurrentItem(false);

@@ -11,6 +11,7 @@ export class CameraController {
   mode: CameraMode;
   lastThirdPersonMode: CameraMode;
   currentCollisionDistance: number;
+  recoveryFraming = 0;
   _character: any;
   collidableCache: THREE.Object3D[];
   lastCacheTime: number;
@@ -788,7 +789,10 @@ export class CameraController {
 
     const targetCameraPos = new THREE.Vector3();
 
-    const zoomFactor = Math.max(0, Math.min(1, (this.thirdPersonDistance - 1.5) / (8.0 - 1.5)));
+    // Pull back to fit the rider, tether and helper while preserving the user's zoom.
+    const rescue = this.recoveryFraming || 0;
+    const distance = Math.max(this.thirdPersonDistance, rescue * 6.5);
+    const zoomFactor = Math.max(0, Math.min(1, (distance - 1.5) / (8.0 - 1.5)));
 
     const closeHeight = 1.6;
     const closeOffset = 0.7;
@@ -803,11 +807,11 @@ export class CameraController {
     // portrait view. Fade the lateral offset by aspect ratio while preserving
     // the configured desktop framing on landscape screens.
     const lateralFraming = THREE.MathUtils.smoothstep(this.camera.aspect || 1, 0.55, 0.9);
-    const currentOffset = (closeOffset + (farOffset - closeOffset) * zoomFactor + this.dynamicOffset * (1 - zoomFactor)) * lateralFraming;
-    const currentLookAtY = closeLookAtHeight + (farLookAtHeight - closeLookAtHeight) * zoomFactor;
+    const currentOffset = (closeOffset + (farOffset - closeOffset) * zoomFactor + this.dynamicOffset * (1 - zoomFactor)) * lateralFraming * (1 - Math.min(1, rescue));
+    const currentLookAtY = closeLookAtHeight + (farLookAtHeight - closeLookAtHeight) * zoomFactor + rescue * 0.85;
 
-    const horizontalDist = this.thirdPersonDistance * Math.cos(this.phi);
-    const verticalDist = this.thirdPersonDistance * Math.sin(this.phi);
+    const horizontalDist = distance * Math.cos(this.phi);
+    const verticalDist = distance * Math.sin(this.phi) + rescue * 1.35;
     const lateralOffset = right.clone().multiplyScalar(currentOffset);
 
     targetCameraPos
@@ -881,7 +885,7 @@ export class CameraController {
 
     this.camera.position.copy(this.currentPosition);
 
-    this.currentLookAt.lerp(targetLookAt, this.smoothing);
+    this.currentLookAt.lerp(targetLookAt, THREE.MathUtils.lerp(this.smoothing, 1, Math.min(1, rescue)));
     this.camera.lookAt(this.currentLookAt);
   }
 

@@ -1417,7 +1417,6 @@ test('road checkpoints follow the mesh, support manual placement and share H app
   await expect(editor.getByLabel('Manual · distancia (m)')).toBeVisible();
   const initial = await points();
   expect(initial).toHaveLength(4);
-  await page.screenshot({ path: '/tmp/veta-road-gate-preview.png' });
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
   await page.mouse.move(end.x, end.y, { steps: 6 });
@@ -1461,5 +1460,106 @@ test('road checkpoints follow the mesh, support manual placement and share H app
     g.deleteObjectByUuid(g.editableMapObjects.find((o: any) => o.userData.isRoadTrack).userData.uuid);
   });
   expect(await points()).toHaveLength(0);
+  expect(errors).toEqual([]);
+});
+
+test('circuit rescue zones work on foot, animate the provided model and restore the last motorcycle', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.evaluate(() => {
+    document.getElementById('viper-route-loading')?.remove();
+    const g = (window as any).game;
+    g.constructionMenu.createNewRoadTrack({ name: 'Rescate', closed: false, width: 10,
+      points: [{ x: -40, y: 0, z: 0 }, { x: 40, y: 0, z: 0 }] });
+    const e = g.constructionMenu.roadTrackEditor;
+    e.zoom = 4;
+    e.draw2D();
+  });
+  const editor = page.locator('#road-track-editor');
+  await editor.getByText('Puntos de control', { exact: true }).click();
+  await editor.getByLabel('Activar puntos de control').check();
+  await editor.getByLabel('Activar recuperación').check();
+  await editor.getByLabel('Duración del rescate (s)').fill('5');
+  await editor.getByRole('button', { name: 'Colocar zona en el plano' }).click();
+  const xy = await page.evaluate(() => {
+    const e = (window as any).game.constructionMenu.roadTrackEditor;
+    const p = e.worldToCanvas(12, 15), box = e.canvas.getBoundingClientRect();
+    return { x: p.x + box.left, y: p.y + box.top };
+  });
+  await page.mouse.click(xy.x, xy.y);
+  await expect(editor.getByLabel('Al tocar', { exact: true })).toBeVisible();
+  await editor.getByRole('button', { name: 'Listo / Guardar' }).click();
+  const zone = await page.evaluate(() => {
+    const g = (window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    const z = g.sceneManager.scene.children.find((o: any) => o.userData.logicProperties?.recoveryCircuitId);
+    const id = z.userData.logicProperties.recoveryCircuitId;
+    g.checkpointSystem.toggleTest(id);
+    g.character.rigidBody.setTranslation(z.position, true);
+    g.character.rigidBody.setNextKinematicTranslation(z.position);
+    g.world.propagateModifiedBodyPositionsToColliders();
+    return z.userData.rigidBody.collider(0).isSensor();
+  });
+  expect(zone).toBe(true);
+  await page.waitForFunction(() => !!(window as any).game.checkpointSystem.recovery.flight?.visual?.mixer, null, { timeout: 5000 });
+  await page.waitForFunction(() => (window as any).game.cameraController.recoveryFraming > 0.9);
+  const result = await page.evaluate(() => {
+    const g = (window as any).game;
+    const s = g.checkpointSystem, recovery = s.recovery, visual = recovery.flight.visual;
+    const advance = (dt: number) => { recovery.update(dt, s.testing); s.update(dt); };
+    advance(0.1);
+    const fishing = visual.action.getClip().name;
+    advance(Math.max(0, 4.5 - recovery.flight.elapsed));
+    const hello = visual.action.getClip().name;
+    advance(1);
+    const start = g.sceneManager.scene.children.find((o: any) => o.userData.logicProperties?.checkpointOrder === 1);
+    const foot = g.character.getPosition().distanceTo(start.position) < 1.6 && !g.character.collider.isSensor();
+    const zone = g.sceneManager.scene.children.find((o: any) => o.userData.logicProperties?.recoveryCircuitId);
+    g._loadSingleMapObject({ type: 'motorbike', uuid: 'rescue-test', originalScale: { x: 0.85, y: 1.25, z: 2.4 },
+      pos: { x: -39, y: 1, z: 0 }, rot: { x: 0, y: 0, z: 0 }, logicProperties: { durabilityEnabled: true, durability: 100 } });
+    const v = g.vehicleSystem, bike = g.resolveObject3D('rescue-test');
+    const nearest = v.nearest;
+    v.nearest = () => bike;
+    const mounted = v.interact();
+    v.nearest = nearest;
+    const trigger = () => {
+      advance(4);
+      bike.position.copy(zone.position);
+      bike.userData.rigidBody.setTranslation(zone.position, true);
+      g.world.propagateModifiedBodyPositionsToColliders();
+      advance(0.016);
+    };
+    trigger();
+    const carry = recovery.active && recovery.flight.carried === bike;
+    advance(6);
+    const riding = v.mounted === bike && bike.position.distanceTo(start.position) < 1.6;
+    bike.userData.logicProperties.durability = 0;
+    trigger();
+    const unseated = recovery.active && !v.mounted;
+    advance(6);
+    const beside = Math.abs(bike.position.distanceTo(g.character.getPosition()) - 2) < 0.25;
+    const rescueOnFoot = () => {
+      advance(4);
+      g.character.rigidBody.setTranslation(zone.position, true);
+      g.world.propagateModifiedBodyPositionsToColliders();
+      advance(0.016);
+      advance(6);
+    };
+    bike.position.set(35, 1, -14);
+    bike.userData.vehicleDriver = 'another-player';
+    rescueOnFoot();
+    const occupied = bike.position.x === 35;
+    delete bike.userData.vehicleDriver;
+    zone.userData.logicProperties.recoveryVehicle = 'player';
+    rescueOnFoot();
+    const justPlayer = bike.position.x === 35;
+    zone.userData.logicProperties.recoveryVehicle = 'beside';
+    rescueOnFoot();
+    const lost = bike.position.distanceTo(g.character.getPosition()) < 2.3;
+    return { fishing, hello, foot, mounted, carry, riding, unseated, repaired: bike.userData.logicProperties.durability,
+      beside, occupied, justPlayer, lost, released: !recovery.active && !g.character.collider.isSensor() && g.cameraController.recoveryFraming === 0 };
+  });
+  expect(result).toEqual({ fishing: 'Fishing', hello: 'Hello', foot: true, mounted: true, carry: true,
+    riding: true, unseated: true, repaired: 100, beside: true, occupied: true, justPlayer: true, lost: true, released: true });
   expect(errors).toEqual([]);
 });

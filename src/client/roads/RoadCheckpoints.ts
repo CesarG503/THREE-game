@@ -27,7 +27,7 @@ export const maxRoadGates = 128;
 type Gate = { slot: string; u: number; manual: boolean };
 const wrap = (u: number) => ((u % 1) + 1) % 1;
 
-// Keep the finish as the last control of a closed lap, even when the stripe moves.
+// Preserve the existing finish UUID and number the shared start/finish gate first.
 export function roadGates(settings: RoadTrackSettings, length: number): Gate[] {
     const cfg = settings.checkpoints;
     if (!cfg?.enabled || settings.city || !Number.isFinite(length) || length < 1) return [];
@@ -43,13 +43,14 @@ export function roadGates(settings: RoadTrackSettings, length: number): Gate[] {
         })) return;
         gates.push({ slot, u, manual });
     };
-    // A hand-placed control takes priority over a coincident automatic one.
+    if (count > 0) add(closed || count === 1 ? "finish" : "auto-1", finish, false);
+    // Manual controls have priority everywhere except the starting stripe.
     for (const item of cfg.manual || []) add("manual-" + item.id, item.u, true);
-    for (let i = 1; i <= count; i++) {
-        const u = closed ? (i === count ? finish : wrap(finish + i / count)) : count === 1 ? 1 : (i - 1) / (count - 1);
+    for (let i = closed ? 1 : 2; i <= (closed ? count - 1 : count); i++) {
+        const u = closed ? wrap(finish + i / count) : (i - 1) / (count - 1);
         add(i === count ? "finish" : "auto-" + i, u, false);
     }
-    const distance = (g: Gate) => closed ? wrap(g.u - finish) || 1 : g.u;
+    const distance = (g: Gate) => closed ? wrap(g.u - finish) : g.u;
     return gates.sort((a, b) => distance(a) - distance(b));
 }
 
@@ -116,6 +117,7 @@ export function syncRoadCheckpoints(road: RoadTrackObject) {
         const pos = frame.center.addScaledVector(frame.up, size.y / 2).applyMatrix4(road.matrixWorld);
         const rotation = road.quaternion.clone().multiply(frame.rotation);
         const order = index + 1;
+        const startFinish = !!(gate.slot === "finish" && settings.closed && settings.points.length >= 3);
         if (!point) {
             const rot = new THREE.Euler().setFromQuaternion(rotation);
             const name = saved && saved.logic.name !== "Punto " + saved.logic.checkpointOrder ? saved.logic.name : "Punto " + order;
@@ -127,13 +129,14 @@ export function syncRoadCheckpoints(road: RoadTrackObject) {
                 opacity: saved?.opacity ?? template?.opacity ?? previous?.opacity ?? 0.22,
                 textureSettings: { border: structuredClone(saved?.border ?? template?.textureSettings?.border ?? previous?.border) },
                 logicProperties: { detection: template?.logicProperties.detection || "touch", ...saved?.logic,
-                    ...circuit, name, checkpointOrder: order, roadId: id, roadSlot: gate.slot }
+                    ...circuit, name, startFinish, checkpointOrder: order, roadId: id, roadSlot: gate.slot }
             });
             changed = true;
             continue;
         }
         const data = point.userData;
         const props = data.logicProperties;
+        props.startFinish = startFinish;
         if (props.checkpointOrder !== order) {
             if (props.name === "Punto " + props.checkpointOrder) {
                 props.name = data.customName = "Punto " + order;

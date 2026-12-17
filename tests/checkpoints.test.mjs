@@ -285,3 +285,18 @@ test('two near-simultaneous finishes follow server order and award a single vict
   a.game.networkManager.raceSession = room.getRaceSession('city');
   assert.equal(a.system.standings(points)[0].laps, 0);
 });
+
+test('first crossing starts a closed race and only a return after every gate completes a timed lap', t => {
+  const a = fixture(t);
+  const points = [a.place(0, { startFinish: true, lapsToWin: 2 }), a.place(10), a.place(20)];
+  const row = () => a.system.standings(points)[0];
+  a.at(30, 0, 12); a.at(0, 0, 0); a.at(30, 0, 0); a.at(0, 0, 0);
+  assert.equal(row().laps, 0);
+  a.at(10, 0, 0); a.at(20, 0, 0);
+  assert.equal(row().laps, 0);
+  a.at(20, 0, 3); a.at(0, 0, 0);
+  assert.deepEqual(row().lapTimesMs, [3000]);
+  a.at(10, 0, 0); a.at(20, 0, 0); a.at(20, 0, 2); a.at(0, 0, 0);
+  assert.deepEqual(row().lapTimesMs, [3000, 2000]);
+  assert.equal(row().finished, true);
+});

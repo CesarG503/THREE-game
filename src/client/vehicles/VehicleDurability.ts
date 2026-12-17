@@ -54,6 +54,13 @@ export class VehicleDurability {
     if (bike && playerId === this.authority(bike)) this.receive(bike, state);
   }
 
+  repairForRecovery(bike: MotorbikeVisual) {
+    const props = normalizeMotorbikeSettings(bike.userData.logicProperties);
+    if (!props.durabilityEnabled || props.durability >= props.maxDurability) return;
+    bike.userData.logicProperties.durability = props.maxDurability;
+    this.revisions.set(bike, (this.revisions.get(bike) ?? 0) + 1);
+  }
+
   damage(bike: MotorbikeVisual, amount: number): boolean {
     if (!Number.isFinite(amount) || amount <= 0 || !bike.userData.logicProperties?.durabilityEnabled ||
         this.authority(bike) !== (this.game.networkManager?.playerId || 'local')) return false;

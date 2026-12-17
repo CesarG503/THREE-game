@@ -29,6 +29,7 @@ export function setupGameInput(this: Game) {
 		}
 
 		const key = e.key.toLowerCase();
+		if (this.checkpointSystem?.recovery?.active && key !== "escape") return;
 		if (this.interaction?.blocksScene) return;
 
 		if (key === "r" && !e.shiftKey && this.vehicleSystem?.mounted && this.inputManager?.enabled && !this.cameraController?.isUIOpen && !this.cameraController?.isPaused) {

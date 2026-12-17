@@ -787,7 +787,7 @@ test('road gates sit on the banked deck, follow transforms and retain a manual s
   assert.equal(points().length, 0);
 });
 
-test('closed track gates use the finish stripe last and leave other circuits alone', async t => {
+test('closed track gates use the finish stripe first and leave other circuits alone', async t => {
   const { linkedPoints, roadGates } = await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
   const { game, road, world } = fixture();
   t.after(() => world.free());
@@ -796,7 +796,7 @@ test('closed track gates use the finish stripe last and leave other circuits alo
   const config = { enabled: true, count: 4, margin: 0.5, manual: [{ id: 'extra', u: 0.625 }] };
   road.updateRoad({ ...getDefaultRoadSettings(), closed: true, checkpoints: config, hasFinishLine: true, finishLineDistanceNorm: 0.25 });
   const slots = roadGates(road.roadSettings, road.geometry.userData.roadLength);
-  assert.deepEqual(slots.map(s => s.u), [0.5, 0.625, 0.75, 0, 0.25]);
+  assert.deepEqual(slots.map(s => s.u), [0.25, 0.5, 0.625, 0.75, 0]);
   const second = new RoadTrackObject({ ...road.roadSettings }, game);
   game.sceneManager.scene.add(second);
   second.syncTransformFromMesh();
@@ -807,4 +807,67 @@ test('closed track gates use the finish stripe last and leave other circuits alo
   game.deleteObjectByUuid(road.userData.uuid);
   assert.equal(points(road).length, 0);
   assert.equal(points(second).length, 5);
+});
+
+test('recovery warns only beyond the track, cancels on return, and catches falls without replaying checkpoint signals', async t => {
+  const { CheckpointSystem } = await server.ssrLoadModule('/src/client/checkpoints/CheckpointSystem.ts');
+  const { recoverySettings } = await server.ssrLoadModule('/src/client/checkpoints/RecoverySettings.ts');
+  const { linkedPoints } = await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
+  const { game, road, world } = fixture();
+  t.after(() => world.free());
+  game._loadSingleMapObject = _loadSingleMapObject.bind(game);
+  game.regenerateObjectPhysics = regenerateObjectPhysics.bind(game);
+  game.resolveObject3D = id => game.sceneManager.scene.children.find(o => o.userData.uuid === id);
+  const log = [], signals = [];
+  game.hud = { showRaceNotice(card) { log.push(card?.title); } };
+  game.emitSignal = id => signals.push(id);
+  game.gameMode = 'play';
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
+  const collider = world.createCollider(RAPIER.ColliderDesc.capsule(0.5, 0.35).setTranslation(0, 0.85, 0), body);
+  game.character = { rigidBody: body, collider, getPosition: () => new THREE.Vector3().copy(body.translation()) };
+  const system = game.checkpointSystem = new CheckpointSystem(game);
+  road.updateRoad({ checkpoints: { enabled: true, count: 3, margin: 0.5, manual: [] } });
+  const points = linkedPoints(game.sceneManager.scene, road.userData.uuid);
+  const config = recoverySettings({ enabled: true, duration: 2, helper: false, warning: 1, distance: 10, delay: 3, drop: 4 });
+  points.forEach(point => point.userData.logicProperties.recovery = config);
+  const tick = (dt, pos) => {
+    if (pos) body.setTranslation(pos, true);
+    world.propagateModifiedBodyPositionsToColliders();
+    const active = system.recovery.update(dt, system.testing);
+    system.update(dt);
+    return active;
+  };
+  assert.equal(tick(0.1, { x: 90, y: 0, z: 0 }), false, 'unrelated spawns are not rescued');
+  tick(0.01, { x: 10, y: 0.5, z: 20 });
+  tick(0.01, { x: 10, y: 0.5, z: 40 });
+  assert.equal(signals.length, 2);
+  assert.equal(tick(0.1, { x: 18, y: 0.5, z: 40 }), false);
+  assert.equal(log.at(-1), 'Regresa a la pista');
+  assert.equal(tick(1, { x: 10, y: 0.5, z: 46 }), false);
+  assert.equal(log.at(-1), undefined);
+  assert.equal(tick(0.1, { x: 10, y: -8, z: 46 }), true);
+  assert.ok(collider.isSensor());
+  tick(1);
+  assert.ok(body.translation().y > 3);
+  tick(1);
+  assert.equal(system.recovery.active, false);
+  assert.equal(collider.isSensor(), false);
+  near(body.translation().z, 40);
+  tick(0.05);
+  assert.equal(signals.length, 2);
+  assert.equal(system.standings(points)[0].laps, 0);
+  tick(4);
+  assert.equal(tick(0.05, { x: 32, y: 1, z: 40 }), true);
+  system.clear();
+  assert.equal(collider.isSensor(), false);
+  assert.equal(system.recovery.active, false);
+});
+
+test('one automatic road gate starts at zero and a closed course follows a relocated start stripe', async () => {
+  const { roadGates } = await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
+  const settings = { ...getDefaultRoadSettings(), checkpoints: { enabled: true, count: 1, manual: [], margin: 0.5 } };
+  assert.equal(roadGates({ ...settings, closed: false }, 100)[0].u, 0);
+  assert.equal(roadGates(settings, 100)[0].u, 0);
+  const cfg = { ...settings, hasFinishLine: true, finishLineDistanceNorm: 0.8, checkpoints: { ...settings.checkpoints, count: 4 } };
+  near(roadGates(cfg, 100)[0].u, 0.8);
 });

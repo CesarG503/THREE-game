@@ -1227,10 +1227,15 @@ test('checkpoint circuits link placements, edit in 3D and expose lap signals', a
   await expect(panel.getByText('Circuito 1 · 2 activos')).toBeVisible();
   await panel.getByRole('button', { name: '↓' }).click();
   await expect(panel.getByRole('button', { name: '2 · Punto 1' })).toBeVisible();
+  await expect(panel.getByLabel('Forma')).toHaveValue('wall');
+  await expect(panel.getByLabel('X (m)', { exact: true })).toHaveValue('5');
+  await expect(panel.getByLabel('Y (m)', { exact: true })).toHaveValue('3');
+  await expect(panel.getByLabel('Z (m)', { exact: true })).toHaveValue('0.5');
   await panel.getByLabel('Forma').selectOption('sphere');
   await panel.getByLabel('Radio (m)').fill('2.5');
   await panel.getByLabel('Radio (m)').press('Tab');
   await panel.getByRole('button', { name: 'Circuito', exact: true }).click();
+  await panel.getByLabel(/Vueltas para ganar/).fill('1');
   await panel.getByLabel('Mostrar vueltas de todos en partida').check();
   await panel.getByLabel('Señal adicional al completar la vuelta').fill('premio');
   await panel.getByLabel('Señal adicional al completar la vuelta').press('Tab');
@@ -1254,6 +1259,9 @@ test('checkpoint circuits link placements, edit in 3D and expose lap signals', a
   expect(events).toHaveLength(4);
   expect(events.at(-1)).toEqual('lap');
   await expect(panel.getByText(/Tú · 1 vuelta/)).toBeVisible();
+  await expect(page.locator('#game-hud-layer [data-hud-id=raceNotice]')).toContainText('¡Victoria!');
+  await panel.getByText(/Ver tiempos/).click();
+  await expect(panel.getByText(/Vuelta 1 · [0-9]+:/)).toBeVisible();
   const result = await page.evaluate(() => {
     const g = (window as any).game;
     const logic = g.constructionMenu.logicSystem;
@@ -1265,7 +1273,7 @@ test('checkpoint circuits link placements, edit in 3D and expose lap signals', a
     const points = g.sceneManager.scene.children.filter((p: any) => p.userData.mapObjectType === 'checkpoint_collision');
     points.sort((a: any, b: any) => a.userData.logicProperties.checkpointOrder - b.userData.logicProperties.checkpointOrder);
     result.order = points.map((p: any) => p.userData.logicProperties.name);
-    result.sensors = points.every((p: any) => p.userData.rigidBody.collider(0).isSensor() && p.userData.logicProperties.lapSignal === 'premio') &&
+    result.sensors = points.every((p: any) => p.userData.rigidBody.collider(0).isSensor() && p.userData.logicProperties.lapSignal === 'premio' && p.userData.logicProperties.lapsToWin === 1) &&
       points[1].userData.rigidBody.collider(0).radius() === 2.5;
     logic.sequenceEditor.showSignalSelector(() => {});
     return result;
@@ -1273,6 +1281,7 @@ test('checkpoint circuits link placements, edit in 3D and expose lap signals', a
   expect(result).toEqual({ attached: true, labels: 4, sensors: true, order: ['Punto 2', 'Punto 1', 'Punto 3'] });
   await page.getByText('Colisiones Interactivas', { exact: true }).click();
   await expect(page.getByText(/Circuito 1 · Vuelta completa/)).toBeVisible();
+  await expect(page.getByText(/Circuito 1 · Victoria/)).toBeVisible();
   await page.evaluate(() => {
     const g = (window as any).game;
     g.gameMode = 'play';
@@ -1281,5 +1290,90 @@ test('checkpoint circuits link placements, edit in 3D and expose lap signals', a
   });
   const standings = page.getByRole('complementary', { name: 'Vueltas por jugador' });
   await expect(standings).toContainText('Tú · 0 vueltas');
+  expect(errors).toEqual([]);
+});
+
+test('checkpoint walls share H border controls with construction materials', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', err => errors.push(err.message));
+  page.on('console', msg => { if (/Shader Error|VALIDATE_STATUS/.test(msg.text())) errors.push(msg.text()); });
+  await page.evaluate(() => {
+    document.getElementById('viper-route-loading')?.remove();
+    const g = (window as any).game;
+    g._loadSingleMapObject({ uuid: 'wall-border', type: 'wall', color: 0x1899ff,
+      originalScale: { x: 5, y: 3, z: 0.5 }, pos: { x: 0, y: 2, z: -6 }, rot: { x: 0, y: 0, z: 0 } });
+    g.editorExplorer.show();
+    g.editorExplorer.selectNode('wall-border');
+    g.editorExplorer.switchTab('properties');
+  });
+  const toggle = page.getByLabel('Mostrar borde', { exact: true });
+  await toggle.check();
+  await page.getByLabel('Grosor del borde').fill('5');
+  await page.getByLabel('Color del borde', { exact: true }).fill('#fe6622');
+  await page.getByLabel('Opacidad del borde').fill('0.5');
+  const border = () => page.evaluate(() => {
+    const g = (window as any).game;
+    g.sceneManager.update();
+    const wall = g.resolveObject3D('wall-border');
+    const line = wall.children.find((c: any) => c.userData.isMapBorder);
+    return line && [line.material.linewidth, line.material.opacity, line.material.color.getHexString()];
+  });
+  expect(await border()).toEqual([5, 0.5, 'fe6622']);
+  await page.getByRole('button', { name: 'Quitar borde', exact: true }).click();
+  expect(await border()).toBeUndefined();
+  await toggle.check();
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+  });
+  expect(await border()).toEqual([5, 0.5, 'fe6622']);
+  expect(errors).toEqual([]);
+});
+
+test('race HUD notices and standings can be dragged and saved for a role', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.evaluate(() => {
+    document.getElementById('viper-route-loading')?.remove();
+    const g = (window as any).game;
+    g.constructionMenu.playerConfigPanel.hudPanel.open(g.playerConfigManager.getCurrentProfile());
+  });
+  for (const id of ['raceNotice', 'raceStandings']) {
+    const widget = page.locator('[data-hud-id="' + id + '"]:visible');
+    await expect(widget).toBeVisible();
+    const pos = () => page.evaluate(id => (window as any).game.constructionMenu.playerConfigPanel.hudPanel.tempSettings[id + 'Pos'], id);
+    const initial = await pos();
+    const rect = (await widget.boundingBox())!;
+    const x = rect.x + rect.width / 2, y = rect.y + 20;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 60, y + 70, { steps: 5 });
+    await page.mouse.up();
+    expect(await pos()).not.toEqual(initial);
+  }
+  const saved = await page.evaluate(() => {
+    const g = (window as any).game;
+    const panel = g.constructionMenu.playerConfigPanel.hudPanel;
+    panel.save();
+    const s = g.playerConfigManager.getCurrentProfile().hudSettings;
+    g.hud.createHUD(s);
+    g.hud.showRaceNotice({ title: 'Vuelta 2', lines: ['Puesto 1'] });
+    return ['raceNoticePos', 'raceStandingsPos'].every(k => JSON.stringify(s[k]) === JSON.stringify(panel.tempSettings[k]));
+  });
+  expect(saved).toBe(true);
+  await expect(page.locator('#game-hud-layer [data-hud-id=raceNotice]')).toBeVisible();
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.hud.createHUD({ ...g.playerConfigManager.getCurrentProfile().hudSettings, showRaceNotice: false });
+  });
+  await expect(page.locator('#game-hud-layer [data-hud-id=raceNotice]')).toHaveCount(0);
+  const visible = await page.evaluate(() => {
+    const g = (window as any).game;
+    const lines = Array.from({ length: 10 }, (_, i) => [String(i + 1) + '.º Jugador', 'Mejor 00:22.180']).flat();
+    g.hud.updateRaceStandings([{ title: 'Clasificación', lines, localIndex: 9 }]);
+    const list = g.hud.getHudElement('raceStandings').firstElementChild;
+    return list.scrollTop > 0 && list.lastElementChild.lastElementChild.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom;
+  });
+  expect(visible).toBe(true);
   expect(errors).toEqual([]);
 });

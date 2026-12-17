@@ -10,6 +10,7 @@ export class NetworkManager {
     socket: any;
     playerId: any;
     playerName: any;
+    raceSession?: string;
     remotePlayers: Map<any, any>;
     onConnected: any;
     isConnected: boolean;
@@ -137,6 +138,7 @@ export class NetworkManager {
             case "welcome":
                 this.playerId = message.playerId;
                 this.playerName = message.playerName;
+                this.raceSession = message.raceSession;
                 console.log(`[Network] Assigned player ID: ${this.playerId}, Name: ${this.playerName}`);
                 if (this.onConnected) {
                     this.onConnected(this.playerId);
@@ -289,7 +291,8 @@ export class NetworkManager {
             case "playerAction":
                 if (
                     this.onPlayerAction &&
-                    (message.playerId !== this.playerId || message.actionType === "pickupItem" || message.actionType === "pickupDenied")
+                    (message.playerId !== this.playerId || message.actionType === "pickupItem" || message.actionType === "pickupDenied" ||
+                        (message.actionType === "checkpointProgress" && message.data?.receipt === true))
                 ) {
                     this.onPlayerAction(message.playerId, message.actionType, message.data);
                 }

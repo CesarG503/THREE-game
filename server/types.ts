@@ -211,6 +211,7 @@ export type IncomingMessage =
 // ── Outgoing Messages ─────────────────────────────
 export interface WelcomeMessage extends BaseMessage {
   type: "welcome"
+  raceSession?: string
   playerId: string
   playerName: string
 }

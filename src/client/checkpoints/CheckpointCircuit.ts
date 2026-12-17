@@ -1,11 +1,14 @@
 import * as THREE from "three";
+import { updateMapBorder } from "../utils/MapObjectBorder";
 
 export const CHECKPOINT = "checkpoint_collision";
+export const CHECKPOINT_WALL = { x: 5, y: 3, z: 0.5, shapeType: "wall" } as const;
 
 export interface CircuitSettings {
     circuitId: string;
     circuitName: string;
     ordered: boolean;
+    lapsToWin: number;
     lapSignal: string;
     showProgress: boolean;
     showStandings: boolean;
@@ -48,6 +51,7 @@ export function circuitSettings(p: Partial<CircuitSettings>): CircuitSettings {
         circuitId: p.circuitId || THREE.MathUtils.generateUUID(),
         circuitName: p.circuitName?.trim() || "Circuito 1",
         ordered: p.ordered !== false,
+        lapsToWin: normalizeLapGoal(p.lapsToWin),
         lapSignal: p.lapSignal || "",
         showProgress: p.showProgress !== false,
         showStandings: p.showStandings === true
@@ -71,6 +75,18 @@ export function checkpointSettings(scene: THREE.Scene, draft: Partial<Checkpoint
     };
 }
 
+export function normalizeLapGoal(value: unknown) {
+    return Math.min(9999, Math.max(0, Math.trunc(Number(value) || 0)));
+}
+
+export function lapTime(ms?: number) {
+    if (!ms) return "—";
+    return Math.floor(ms / 60000).toString().padStart(2, "0") + ":" +
+        Math.floor(ms % 60000 / 1000).toString().padStart(2, "0") + "." + (ms % 1000).toString().padStart(3, "0");
+}
+
+export const finishId = (id: string) => `finish:${id}`;
+export const winId = (id: string) => `win:${id}`;
 export const lapId = (circuitId: string) => `lap:${circuitId}`;
 
 export function checkpointSignals(scene: THREE.Scene) {
@@ -81,6 +97,10 @@ export function checkpointSignals(scene: THREE.Scene) {
             signals.push({ id: point.userData.uuid, name: `${circuitName} · ${point.userData.logicProperties.name}` });
         }
         signals.push({ id: lapId(id), name: `${circuitName} · Vuelta completa` });
+        if (points[0]!.userData.logicProperties.lapsToWin) {
+            signals.push({ id: finishId(id), name: `${circuitName} · Llegada a meta` });
+            signals.push({ id: winId(id), name: `${circuitName} · Victoria` });
+        }
     }
     return signals;
 }
@@ -96,9 +116,5 @@ export function resizeCheckpoint(point: Point, axis: string) {
     point.geometry.dispose();
     point.geometry = dims.shapeType === "sphere" ? new THREE.SphereGeometry(dims.radius, 24, 16)
         : new THREE.BoxGeometry(dims.x, dims.y, dims.z);
-    const border = point.children.find(child => child instanceof THREE.LineSegments);
-    if (border instanceof THREE.LineSegments) {
-        border.geometry.dispose();
-        border.geometry = new THREE.EdgesGeometry(point.geometry);
-    }
+    updateMapBorder(point);
 }

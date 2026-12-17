@@ -836,7 +836,7 @@ export function animate(this: any) {
 	}
 
 	this.updateMovementLogic(dt);
-	this.updateCollisionLogic(dt);
+	this.updateCollisionLogic(rawDt);
 	this.updateButtonInteraction(dt);
 
 	if (this.inputManager && this.inputManager.keys.attack && this.inventoryManager) {

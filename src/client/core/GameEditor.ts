@@ -1,3 +1,4 @@
+import { clearMapBorder } from "../utils/MapObjectBorder";
 import { getControllerDamage } from '../utils/DamageController';
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
@@ -137,6 +138,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	for (let i = this.sceneManager.scene.children.length - 1; i >= 0; i--) {
 		const obj = this.sceneManager.scene.children[i];
 		if (obj.userData.isEditableMapObject) {
+			clearMapBorder(obj);
 			if (obj.userData.isRoadTrack && typeof obj.dispose === "function") {
 				obj.dispose();
 			} else if (obj.userData.rigidBody) {
@@ -642,6 +644,7 @@ export function deleteObjectByUuid(this: any, uuid: string) {
 	if (!uuid) return;
 	const obj = this.sceneManager.scene.children.find((c: any) => c.userData && c.userData.uuid === uuid);
 	if (!obj) return;
+	clearMapBorder(obj);
 	if (obj.userData.isRoadTrack && typeof obj.dispose === "function") {
 		obj.dispose();
 	} else if (obj.userData.rigidBody) {
@@ -940,14 +943,6 @@ export function updateCollisionLogic(this: any, dt: number) {
 	this.sceneManager.scene.children.forEach((obj: any) => {
 		if (obj.userData.mapObjectType === "interactive_collision") {
 			const props = obj.userData.logicProperties;
-
-			if (props.borderColor || props.borderVisible !== undefined) {
-				const wire = obj.children.find((c: any) => c.isLineSegments);
-				if (wire) {
-					if (props.borderColor && wire.material) wire.material.color.set(props.borderColor);
-					if (props.borderVisible !== undefined) wire.visible = props.borderVisible;
-				}
-			}
 
 			if (obj.userData.rigidBody) {
 				const isSensor = (props.isTraversable === true);

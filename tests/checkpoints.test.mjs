@@ -173,3 +173,115 @@ test('late players receive standings without replaying signals, and disconnect c
   a.system.leave('other');
   assert.equal(a.system.standings(points).length, 1);
 });
+
+test('wall and interactive sensors exclude the camera and preserve configurable borders without extra colliders', async t => {
+  const { CHECKPOINT_WALL } = await server.ssrLoadModule('/src/client/checkpoints/CheckpointCircuit.ts');
+  const { CameraController } = await server.ssrLoadModule('/src/client/camera/CameraController.ts');
+  const { updateMapBorder } = await server.ssrLoadModule('/src/client/utils/MapObjectBorder.ts');
+  const { game, scene } = fixture(t);
+  const excluded = obj => CameraController.prototype.isCollisionExcluded.call({}, obj);
+  const spawn = (type, isTraversable) => {
+    const item = new MapObjectItem(type, 'Pared', type, '', 0x10b981, { ...CHECKPOINT_WALL });
+    item.logicProperties = { isTraversable };
+    item.spawnObject(scene, game.world, new THREE.Vector3());
+    return scene.children.at(-1);
+  };
+  const wall = spawn(CHECKPOINT, false);
+  const { x, y, z } = wall.userData.rigidBody.collider(0).halfExtents();
+  assert.deepEqual([x, y, z], [2.5, 1.5, 0.25]);
+  assert.ok(wall.userData.rigidBody.collider(0).isSensor() && excluded(wall));
+  for (const traversable of [true, false]) {
+    const obj = spawn('interactive_collision', traversable);
+    assert.equal(obj.userData.rigidBody.collider(0).isSensor(), traversable);
+    assert.equal(excluded(obj), traversable);
+    assert.ok(excluded(obj.children.find(c => c.userData.isMapBorder)));
+  }
+  wall.userData.textureSettings.border = { visible: true, color: '#ff0044', width: 4, opacity: 0.5 };
+  updateMapBorder(wall);
+  loadMap.call(game, JSON.parse(JSON.stringify(saveMap.call(game))));
+  const restored = [...circuits(scene).values()][0][0];
+  const line = restored.children.find(c => c.userData.isMapBorder);
+  assert.equal(line.material.linewidth, 4);
+  assert.equal(line.material.color.getHexString(), 'ff0044');
+  assert.equal(line.material.opacity, 0.5);
+  assert.equal(restored.userData.rigidBody.numColliders(), 1);
+  restored.userData.textureSettings.border.visible = false;
+  updateMapBorder(restored);
+  assert.equal(restored.children.some(c => c.userData.isMapBorder), false);
+});
+
+test('timed goal records each lap, stops at the finish and resets cleanly', async t => {
+  const { finishId, winId } = await server.ssrLoadModule('/src/client/checkpoints/CheckpointCircuit.ts');
+  const { game, place, at, system, signals, events, scene } = fixture(t);
+  const point = place(0, { lapsToWin: 2, showStandings: true });
+  const id = point.userData.logicProperties.circuitId;
+  const notices = [];
+  game.hud = { showRaceNotice(card) { if (card) notices.push(card); } };
+  at(10, 0, 3); at(0, 0, 0);
+  assert.equal(events.at(-1).finished, false);
+  at(10, 0, 0); at(10, 0, 2); at(0, 0, 0);
+  at(10); at(0);
+  const row = system.standings([point])[0];
+  assert.deepEqual(row.lapTimesMs, [3000, 2000]);
+  assert.equal(row.bestLapMs, 2000);
+  assert.equal(row.finished, true);
+  assert.deepEqual(signals.slice(-2), [finishId(id), winId(id)]);
+  assert.equal(signals.filter(s => s === winId(id)).length, 1);
+  assert.match(notices.at(-1).title, /Victoria/);
+  assert.match(notices.at(-1).lines[0], /00:02.000/);
+  loadMap.call(game, JSON.parse(JSON.stringify(saveMap.call(game))));
+  const points = circuits(scene).get(id);
+  assert.deepEqual(system.standings(points)[0].lapTimesMs, [3000, 2000]);
+  system.reset(points);
+  assert.equal(system.standings(points)[0].finished, false);
+  assert.deepEqual(system.standings(points)[0].lapTimesMs, []);
+});
+
+test('two near-simultaneous finishes follow server order and award a single victory', async t => {
+  const { registerHandlers } = await server.ssrLoadModule('/server/handlers/Handlers.ts');
+  let send;
+  registerHandlers({ register(type, cb) { if (type === 'playerAction') send = cb; } });
+  const a = fixture(t, 'a'), b = fixture(t, 'b');
+  const points = [a.place(0, { lapsToWin: 1 })];
+  loadMap.call(b.game, JSON.parse(JSON.stringify(saveMap.call(a.game))));
+  const { RoomManager } = await server.ssrLoadModule('/server/managers/RoomManager.ts');
+  const room = new RoomManager();
+  room.broadcast = (id, packet) => {
+    for (const player of [a, b]) player.system.receive(packet.playerId, structuredClone(packet.data));
+  };
+  for (const player of [a, b]) {
+    const network = player.game.networkManager;
+    room.addPlayer('city', network.playerId, network.playerId, { x: 0, y: 0, z: 0 }, {});
+    network.raceSession = room.getRaceSession('city');
+    network.isConnected = true;
+    player.at(10, 0, 1);
+    player.at(0, 0, 0);
+    assert.deepEqual(player.signals, []);
+  }
+  const reports = [b.messages.at(-1), a.messages.at(-1)];
+  for (const [i, playerId] of ['b', 'a'].entries()) {
+    send({ roomId: 'city', room, playerId }, { actionType: 'checkpointProgress', data: reports[i] });
+  }
+  for (const player of [a, b]) {
+    const rows = player.system.standings(points).sort((x, y) => x.position - y.position);
+    assert.deepEqual(rows.map(row => row.playerId), ['b', 'a']);
+    assert.deepEqual(player.events.filter(e => e.type === 'lap' && e.won).map(e => e.playerId), ['b']);
+    assert.equal(player.signals.filter(s => s.startsWith('finish:')).length, 1);
+    assert.equal(player.signals.filter(s => s.startsWith('win:')).length, player === b ? 1 : 0);
+  }
+  a.system.leave('b');
+  assert.equal(a.system.standings(points)[0].position, 2);
+  a.system.clear();
+  // The map may load before the socket receives its welcome.
+  a.game.networkManager.raceSession = undefined;
+  a.system.sync();
+  a.game.networkManager.raceSession = room.getRaceSession('city');
+  a.system.sync();
+  assert.equal(a.system.standings(points)[0].position, 2);
+  assert.equal(room.recordFinish('city', points[0].userData.logicProperties.circuitId, 'a'), 2);
+  room.removePlayer('city', 'a');
+  room.removePlayer('city', 'b');
+  room.addPlayer('city', 'a', 'a', { x: 0, y: 0, z: 0 }, {});
+  a.game.networkManager.raceSession = room.getRaceSession('city');
+  assert.equal(a.system.standings(points)[0].laps, 0);
+});

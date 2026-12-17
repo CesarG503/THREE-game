@@ -1,3 +1,4 @@
+import { updateMapBorder } from "../utils/MapObjectBorder";
 import { CHECKPOINT, checkpointSettings } from "../checkpoints/CheckpointCircuit";
 import { normalizeFuelZone } from '../fuel/FuelZoneSettings';
 import { FuelZoneVisual } from '../fuel/FuelZoneVisual';
@@ -540,7 +541,8 @@ export class MapObjectItem extends Item {
         return false;
       }
 
-      if (context.placementManager && context.placementManager.currentCollisionSize) {
+      if (context.placementManager?.currentCollisionSize &&
+          (this.type !== CHECKPOINT || context.placementManager.currentItem?.type === CHECKPOINT)) {
         this.scale = { ...context.placementManager.currentCollisionSize };
 
         if (this.scale.shapeType === "sphere") {
@@ -1166,17 +1168,13 @@ export class MapObjectItem extends Item {
       });
       object3D = new THREE.Mesh(geometry, material);
 
-      const wiregeo = new THREE.EdgesGeometry(geometry);
-      const wiremat = new THREE.LineBasicMaterial({ color: isPoint ? 0x63ffba : 0x00ffff });
-      const wire = new THREE.LineSegments(wiregeo, wiremat);
-      object3D.add(wire);
-
       if (isPoint) {
         col.setSensor(true);
         this.opacity ??= 0.22;
       } else {
         if (!this.logicProperties) this.logicProperties = {};
         if (this.logicProperties.isTraversable === undefined) this.logicProperties.isTraversable = false;
+        col.setSensor(this.logicProperties.isTraversable === true);
         if (this.logicProperties.triggerOnTouch === undefined) this.logicProperties.triggerOnTouch = false;
         if (this.logicProperties.triggerOnEnter === undefined) this.logicProperties.triggerOnEnter = false;
       }
@@ -1349,11 +1347,6 @@ export class MapObjectItem extends Item {
 
       object3D = new THREE.Mesh(geometry, material);
       object3D.receiveShadow = true;
-
-      const wiregeo = new THREE.EdgesGeometry(geometry);
-      const wiremat = new THREE.LineBasicMaterial({ color: 0xffaa00 });
-      const wire = new THREE.LineSegments(wiregeo, wiremat);
-      object3D.add(wire);
 
       const col = RAPIER.ColliderDesc.cuboid(this.scale.x / 2, this.scale.y / 2, this.scale.z / 2).setSensor(true);
       collidersDesc.push(col);
@@ -1787,6 +1780,7 @@ export class MapObjectItem extends Item {
 
     if (this.type === "fuel_zone") object3D.fuelZoneVisual = new FuelZoneVisual(object3D, this.scale);
 
+    updateMapBorder(object3D);
     scene.add(object3D);
 
     // Roads create their own body in the constructor. Apply the final saved pose

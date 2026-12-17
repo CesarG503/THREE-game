@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CHECKPOINT, circuits, circuitSettings, resizeCheckpoint, type Point, type CircuitSettings } from "./CheckpointCircuit";
+import { CHECKPOINT, CHECKPOINT_WALL, lapTime, normalizeLapGoal, circuits, circuitSettings, resizeCheckpoint, type Point, type CircuitSettings } from "./CheckpointCircuit";
 import type { CheckpointSystem } from "./CheckpointSystem";
 
 const control = "min-width:0;background:#222a30;color:#e8f3f1;border:1px solid #455458;border-radius:5px;padding:6px;font:inherit;";
@@ -91,6 +91,7 @@ export class CheckpointEditor {
         const commit = (list = [point]) => {
             list.forEach(p => game.broadcastObjectUpdate(p));
             menu.refreshLogicList();
+            if (system.testing.size) system.refresh();
         };
         const shared = (patch: Partial<CircuitSettings>) => {
             for (const p of points) Object.assign(p.userData.logicProperties, patch);
@@ -163,9 +164,10 @@ export class CheckpointEditor {
             };
             field(sizes, "Forma", dims.shapeType || "box", v => {
                 dims.shapeType = point.userData.shapeType = point.userData.logicProperties.shapeType = v;
+                if (v === "wall") Object.assign(dims, CHECKPOINT_WALL);
                 sync("x");
                 redraw();
-            }, [["box", "Caja"], ["sphere", "Esfera"]]);
+            }, [["wall", "Pared"], ["box", "Caja"], ["sphere", "Esfera"]]);
             const sphere = dims.shapeType === "sphere";
             for (const axis of sphere ? ["x"] : ["x", "y", "z"]) {
                 const input = field(sizes, sphere ? "Radio (m)" : axis.toUpperCase() + " (m)", String(sphere ? dims.radius : dims[axis]), v => {
@@ -199,6 +201,7 @@ export class CheckpointEditor {
                     menu.selectedLogicObject = null;
                     menu.logicPropertiesPanel.replaceChildren();
                     menu.refreshLogicList();
+            if (system.testing.size) system.refresh();
                 }
             }).style.color = "#ff9f95";
         };
@@ -212,26 +215,54 @@ export class CheckpointEditor {
                 }
                 circuitInput.value = props.circuitName;
             });
+            const goal = field(content, "Vueltas para ganar (0 = sin límite)", String(props.lapsToWin), value => {
+                const lapsToWin = normalizeLapGoal(value);
+                goal.value = String(lapsToWin);
+                if (lapsToWin !== props.lapsToWin) shared({ lapsToWin });
+            }) as HTMLInputElement;
+            goal.type = "number";
+            goal.min = "0";
+            goal.max = "9999";
+            goal.step = "1";
             check(content, "Exigir el orden de la lista", props.ordered, v => shared({ ordered: v }));
             check(content, "Mostrar avisos al jugador", props.showProgress, v => shared({ showProgress: v }));
             check(content, "Mostrar vueltas de todos en partida", props.showStandings, v => shared({ showStandings: v }));
             field(content, "Señal adicional al completar la vuelta", props.lapSignal, v => shared({ lapSignal: v }));
-            content.append("Una vuelta termina al pasar por todos los puntos activos. En Movimiento → Colisiones puedes elegir cada punto o la vuelta completa.");
+            content.append("El reloj empieza al iniciar la partida o la prueba. Cada vuelta termina al cruzar todos los puntos activos. Cambiar la meta inicia un registro nuevo. Ajusta los avisos en el HUD de cada rol.");
         };
         const drawPlayers = () => {
             if (!active.length) return content.append("Activa al menos un punto.");
             const results = document.createElement("div");
             results.style.cssText = "display:grid;gap:6px;overflow-wrap:anywhere";
             content.append(results);
+            const expanded = new Set<string>();
             const refresh = () => {
                 results.replaceChildren();
-                for (const player of system.standings(active)) {
+                for (const player of system.standings(active).sort((a, b) => a.position - b.position)) {
                     const line = document.createElement("div");
-                    line.textContent = `${player.name} · ${player.laps} ${player.laps === 1 ? "vuelta" : "vueltas"} · ${player.visited.length}/${active.length} puntos`;
+                    line.textContent = `${player.position}.º · ${player.name} · ${player.laps} ${player.laps === 1 ? "vuelta" : "vueltas"} · ${player.finished ? (player.position === 1 ? "Victoria" : "Meta") : player.visited.length + "/" + active.length + " puntos"}`;
                     const detail = document.createElement("small");
                     detail.style.cssText = "display:block;color:#9ddacc";
                     detail.textContent = active.map(p => `${p.userData.logicProperties.name} × ${player.passes[p.userData.uuid]}`).join(" · ");
                     line.append(detail);
+                    if (player.lapTimesMs.length) {
+                        const history = document.createElement("details");
+                        const summary = document.createElement("summary");
+                        summary.textContent = `Mejor ${lapTime(player.bestLapMs)} · Ver tiempos`;
+                        history.open = expanded.has(player.playerId);
+                        history.ontoggle = () => {
+                            if (history.open) expanded.add(player.playerId);
+                            else expanded.delete(player.playerId);
+                        };
+                        history.append(summary);
+                        const start = player.laps - player.lapTimesMs.length + 1;
+                        player.lapTimesMs.forEach((ms, i) => {
+                            const time = document.createElement("div");
+                            time.textContent = `Vuelta ${i + start} · ${lapTime(ms)}`;
+                            history.append(time);
+                        });
+                        line.append(history);
+                    }
                     results.append(line);
                 }
             };
@@ -239,8 +270,7 @@ export class CheckpointEditor {
             refresh();
             const actions = row(content);
             const toggle = button(actions, system.testing.has(id) ? "Detener prueba" : "Probar circuito", () => {
-                if (system.testing.has(id)) system.testing.delete(id);
-                else system.testing.add(id);
+                system.toggleTest(id);
                 toggle.textContent = system.testing.has(id) ? "Detener prueba" : "Probar circuito";
             }, true);
             button(actions, "Reiniciar mi progreso", () => {
@@ -274,7 +304,7 @@ export class CheckpointEditor {
         const { x, y, z } = point.rotation;
         game._loadSingleMapObject({
             type: CHECKPOINT, uuid, customName: name, pos, rot: { x, y, z },
-            originalScale: { ...data.originalScale }, color: data.color, opacity: data.opacity,
+            originalScale: { ...data.originalScale }, color: data.color, opacity: data.opacity, textureSettings: data.textureSettings,
             logicProperties: { ...circuitSettings(data.logicProperties), name, checkpointOrder: order, detection: data.logicProperties.detection }
         });
         const next = game.resolveObject3D(uuid);

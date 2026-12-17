@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
+import { CHECKPOINT, CHECKPOINT_WALL } from "../checkpoints/CheckpointCircuit";
 import { TerrainPanel } from "./TerrainPanel";
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
 import { shaderProps, isShaderProp, shaderControls } from "../fx/ShaderProps";
@@ -424,7 +424,7 @@ export class ConstructionMenu {
         };
         this.logicItems.push(collision);
 
-        const checkpoint = new MapObjectItem(CHECKPOINT, "Colisión de puntos de control", CHECKPOINT, "", 0x10b981, { x: 2, y: 2, z: 2 });
+        const checkpoint = new MapObjectItem(CHECKPOINT, "Colisión de puntos de control", CHECKPOINT, "", 0x10b981, { ...CHECKPOINT_WALL });
         checkpoint.logicProperties = { circuitName: "Circuito 1", detection: "touch" };
         this.logicItems.push(checkpoint);
 

@@ -1,4 +1,4 @@
-import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
+import { CHECKPOINT, CHECKPOINT_WALL } from "../checkpoints/CheckpointCircuit";
 import { getGravityQuaternion } from '../utils/GravityOrientation';
 import { createMotorbikeModel } from "../vehicles/MotorbikeModel";
 import * as THREE from "three";
@@ -68,6 +68,10 @@ export class PlacementManager {
     spawnRadInp: HTMLInputElement | null;
     targetInputsContainer: HTMLDivElement | null;
     currentCollisionSize: any;
+    private interactiveSize: any;
+    private checkpointSize: any;
+    private wallOption: HTMLOptionElement;
+    private shapeSelect: HTMLSelectElement;
     currentSpawnProperties: any;
     currentTargetProperties: any;
     currentItem: any;
@@ -238,6 +242,7 @@ export class PlacementManager {
         // Logic Toolbar (Interactive Collision)
         // Defaults: shape=box, size=2x2x2, radius=1
         this.currentCollisionSize = { x: 2, y: 2, z: 2, radius: 1.0, shapeType: "box" };
+        this.interactiveSize = this.currentCollisionSize;
         this.initLogicToolbar();
 
         // Ocultar por defecto
@@ -321,12 +326,22 @@ export class PlacementManager {
         const optBox = document.createElement("option"); optBox.value = "box"; optBox.textContent = "Cubo";
         const optSphere = document.createElement("option"); optSphere.value = "sphere"; optSphere.textContent = "Esfera";
 
+        this.shapeSelect = shapeSelect;
+        this.wallOption = document.createElement("option");
+        this.wallOption.value = "wall";
+        this.wallOption.textContent = "Pared · 5 × 3 × 0,50 m";
+        shapeSelect.appendChild(this.wallOption);
         shapeSelect.appendChild(optBox);
         shapeSelect.appendChild(optSphere);
         shapeSelect.value = "box";
 
         shapeSelect.onchange = (e) => {
             this.currentCollisionSize.shapeType = (e.target as HTMLSelectElement).value;
+            if (shapeSelect.value === "wall") Object.assign(this.currentCollisionSize, CHECKPOINT_WALL);
+            else if (shapeSelect.value === "box" && this.currentItem?.type === CHECKPOINT) {
+                Object.assign(this.currentCollisionSize, { x: 2, y: 2, z: 2 });
+            }
+            this.syncCollisionInputs();
             this.updateToolbarVisibility();
         };
         // Prevent Key Propagation
@@ -373,6 +388,7 @@ export class PlacementManager {
         const radInp = document.createElement("input"); radInp.type = "number"; radInp.step = "0.5"; radInp.value = "1.0";
         radInp.style.width = "60px"; radInp.style.background = "#222"; radInp.style.color = "white"; radInp.style.border = "1px solid #555"; radInp.style.padding = "4px";
 
+        this.toolbarInputs.radius = radInp;
         radInp.oninput = (e) => {
             let val = parseFloat((e.target as HTMLInputElement).value);
             if (isNaN(val) || val < 0.1) val = 0.1;
@@ -634,6 +650,12 @@ export class PlacementManager {
         this.logicToolbar.appendChild(hint);
 
         document.body.appendChild(this.logicToolbar);
+    }
+
+    private syncCollisionInputs() {
+        this.wallOption.hidden = this.currentItem?.type !== CHECKPOINT;
+        this.shapeSelect.value = this.currentCollisionSize.shapeType;
+        for (const [axis, input] of Object.entries(this.toolbarInputs)) input.value = String(this.currentCollisionSize[axis]);
     }
 
     updateToolbarVisibility() {
@@ -1090,7 +1112,13 @@ export class PlacementManager {
      */
     update(item, rotationIndex, playerPosition, playerGravity = new THREE.Quaternion()) {
         if (this.ghostMotorbike) this.ghostMotorbike.visible = false;
+        const changed = this.currentItem !== item;
         this.currentItem = item;
+        if (changed && (item?.type === CHECKPOINT || item?.type === "interactive_collision")) {
+            if (item.type === CHECKPOINT) this.checkpointSize ??= { ...CHECKPOINT_WALL, radius: 1, ...item.scale };
+            this.currentCollisionSize = item.type === CHECKPOINT ? this.checkpointSize : this.interactiveSize;
+            this.syncCollisionInputs();
+        }
         this.rotationIndex = rotationIndex;
 
         // Toolbar Visibility Logic

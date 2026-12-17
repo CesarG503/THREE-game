@@ -1,11 +1,17 @@
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { getStoredAuth } from "../platform/auth";
-import { circuits, lapId, type Point } from "./CheckpointCircuit";
+import { circuits, lapId, finishId, winId, lapTime, type Point } from "./CheckpointCircuit";
 
 type Progress = {
     route: string;
+    goal: number;
+    session?: string;
+    finishPlace?: number;
     laps: number;
+    lapElapsedMs: number;
+    lapTimesMs: number[];
+    passedAt: number;
     visited: string[];
     passes: Record<string, number>;
 };
@@ -17,29 +23,40 @@ const validCount = (n: unknown) => Number.isSafeInteger(n) && Number(n) >= 0;
 function readProgress(value: any, points: Point[], route: string): Progress {
     const ids = points.map(p => p.userData.uuid);
     const visited = value?.route === route && Array.isArray(value.visited) ? value.visited : [];
-    const ordered = points[0]!.userData.logicProperties.ordered;
+    const { ordered, lapsToWin: goal } = points[0]!.userData.logicProperties;
     const valid = visited.length < ids.length && new Set(visited).size === visited.length &&
         visited.every((id: string, index: number) => ordered ? ids[index] === id : ids.includes(id));
+    const laps = validCount(value?.laps) ? value.laps : 0;
+    const times = Array.isArray(value?.lapTimesMs) ? value.lapTimesMs : [];
     return {
-        route, laps: validCount(value?.laps) ? value.laps : 0,
+        route, laps, goal,
+        session: value?.session,
+        finishPlace: goal && laps === goal && validCount(value?.finishPlace) && value.finishPlace > 0 ? value.finishPlace : undefined,
+        lapElapsedMs: valid && Number.isFinite(value?.lapElapsedMs) && value.lapElapsedMs >= 0 ? value.lapElapsedMs : 0,
+        lapTimesMs: times.length <= laps && times.every((t: number) => validCount(t) && t > 0) ? [...times] : [],
+        passedAt: validCount(value?.passedAt) ? value.passedAt : 0,
         visited: valid ? [...visited] : [],
         passes: Object.fromEntries(ids.map(id => [id, validCount(value?.passes?.[id]) ? value.passes[id] : 0]))
     };
 }
 
 function routeKey(points: Point[]) {
-    return JSON.stringify([points[0]!.userData.logicProperties.ordered, ...points.map(p => p.userData.uuid)]);
+    const { ordered, lapsToWin } = points[0]!.userData.logicProperties;
+    const key = JSON.stringify([ordered, ...points.map(p => p.userData.uuid)]);
+    return lapsToWin ? `race:${lapsToWin}:${key}` : key;
 }
 
 /** Each client detects its own contacts. Remote reports never activate local player effects. */
 export class CheckpointSystem extends EventTarget {
     private local = new Map<string, Progress>();
-    private remote = new Map<string, Map<string, Progress>>();
-    private scoreboard?: HTMLElement;
+    private remote = new Map<string, Map<string, Progress & { name?: string }>>();
+    private pendingFinishes = new Map<string, ReturnType<typeof setTimeout>>();
     private inside = new Set<string>();
     private previous?: THREE.Vector3;
     private previousCollider?: RAPIER.Collider;
     private owner = "guest";
+    private wasSimulating = false;
+    private offlineSession = THREE.MathUtils.generateUUID();
     testing = new Set<string>();
 
     constructor(private game: any) {
@@ -50,11 +67,14 @@ export class CheckpointSystem extends EventTarget {
     }
 
     clear() {
-        this.scoreboard?.remove();
-        this.scoreboard = undefined;
+        for (const timer of this.pendingFinishes.values()) clearTimeout(timer);
+        this.pendingFinishes.clear();
+        this.game.hud?.showRaceNotice?.();
+        this.game.hud?.updateRaceStandings?.([]);
         this.local.clear();
         this.remote.clear();
         this.testing.clear();
+        this.wasSimulating = false;
         this.clearContacts();
     }
 
@@ -68,21 +88,36 @@ export class CheckpointSystem extends EventTarget {
         return "veta.checkpoints." + JSON.stringify([this.owner, map, this.game.gameMode === "editor", id]);
     }
 
+    private session(points: Point[]) {
+        if (this.game.gameMode === "editor" || !points[0]!.userData.logicProperties.lapsToWin) return;
+        return this.game.networkManager?.raceSession || this.offlineSession;
+    }
+
     private progress(points: Point[]) {
         const id = points[0]!.userData.logicProperties.circuitId;
         const route = routeKey(points);
         let state = this.local.get(id);
-        if (state?.route === route) return state;
-        if (!state) {
+        const session = this.session(points);
+        if (state?.route === route && state.session === session) return state;
+        if (!state || state.session !== session) {
             try { state = JSON.parse(localStorage.getItem(this.key(id)) || "null"); } catch { /* Use memory. */ }
         }
+        const finite = points[0]!.userData.logicProperties.lapsToWin > 0;
+        if (state && (state.session !== session || (state.route !== route && (finite || state.goal)))) state = undefined;
+        clearTimeout(this.pendingFinishes.get(id));
+        this.pendingFinishes.delete(id);
         const result = readProgress(state, points, route);
+        result.session = session;
         this.local.set(id, result);
         return result;
     }
 
-    private save(id: string, state: Progress, pointId?: string, completed = false) {
+    private persist(id: string, state: Progress) {
         try { localStorage.setItem(this.key(id), JSON.stringify(state)); } catch { /* Use memory. */ }
+    }
+
+    private save(id: string, state: Progress, pointId?: string, completed = false) {
+        this.persist(id, state);
         this.broadcast(id, state, { pointId, completed });
         this.refresh();
     }
@@ -95,7 +130,10 @@ export class CheckpointSystem extends EventTarget {
 
     reset(points: Point[]) {
         const id = points[0]!.userData.logicProperties.circuitId;
+        clearTimeout(this.pendingFinishes.get(id));
+        this.pendingFinishes.delete(id);
         const state = readProgress(null, points, routeKey(points));
+        state.session = this.session(points);
         this.local.set(id, state);
         this.save(id, state);
     }
@@ -104,14 +142,31 @@ export class CheckpointSystem extends EventTarget {
         const id = points[0]!.userData.logicProperties.circuitId;
         const network = this.game.networkManager;
         const state = this.progress(points);
-        const rows = [{ playerId: network?.playerId || "local", name: "Tú", ...state }];
+        const localId = network?.playerId || "local";
+        const rows = [{ playerId: localId, name: "Tú", ...state }];
         for (const [playerId, reports] of this.remote) {
             const report = reports.get(id);
             if (report?.route === state.route) {
-                rows.push({ playerId, name: network?.remotePlayers?.get(playerId)?.playerName || playerId, ...report });
+                rows.push({ ...report, playerId, name: network?.remotePlayers?.get(playerId)?.playerName || report.name || playerId });
             }
         }
-        return rows;
+        const goal = points[0]!.userData.logicProperties.lapsToWin;
+        // Keep the local player first for consumers, independent of their race position.
+        const pending = (row: typeof rows[number]) => row.playerId === localId && this.pendingFinishes.has(id);
+        const sorted = [...rows].sort((a, b) => b.laps - a.laps || b.visited.length - a.visited.length ||
+            (a.finishPlace ?? Infinity) - (b.finishPlace ?? Infinity) ||
+            Number(pending(a)) - Number(pending(b)) ||
+            a.passedAt - b.passedAt || a.playerId.localeCompare(b.playerId));
+        // An earlier finisher may already have left when we joined the room.
+        let lastPlace = 0;
+        const places = new Map(sorted.map(row => {
+            lastPlace = row.finishPlace || lastPlace + 1;
+            return [row.playerId, lastPlace];
+        }));
+        return rows.map(row => ({
+            ...row, position: places.get(row.playerId)!, finished: goal > 0 && row.laps >= goal && !pending(row),
+            bestLapMs: row.lapTimesMs.reduce((best, time) => best ? Math.min(best, time) : time, 0)
+        }));
     }
 
     // Exchange a snapshot when the map or socket becomes ready. No replay of triggers.
@@ -125,99 +180,178 @@ export class CheckpointSystem extends EventTarget {
     }
 
     leave(playerId: string) {
-        if (this.remote.delete(playerId)) this.refresh();
+        const reports = this.remote.get(playerId);
+        if (!reports) return;
+        // A finished racer's place must not be awarded again on disconnect.
+        const groups = circuits(this.game.sceneManager.scene);
+        for (const [id, report] of reports) {
+            const goal = groups.get(id)?.[0]?.userData.logicProperties.lapsToWin;
+            if (!goal || report.laps !== goal) reports.delete(id);
+        }
+        if (!reports.size) this.remote.delete(playerId);
+        this.refresh();
     }
 
-    private refresh() {
+    refresh() {
         this.dispatchEvent(new Event("change"));
-        if (this.game.gameMode === "editor" || typeof document === "undefined") return;
-        const visible = [...circuits(this.game.sceneManager.scene).values()]
-            .filter(group => group[0]!.userData.logicProperties.showStandings)
-            .map(group => group.filter(p => p.userData.logicProperties.checkpointEnabled))
-            .filter(group => group.length);
-        if (!visible.length) return;
-        if (!this.scoreboard) {
-            this.scoreboard = document.createElement("aside");
-            this.scoreboard.setAttribute("aria-label", "Vueltas por jugador");
-            this.scoreboard.style.cssText = "position:fixed;right:16px;top:15%;z-index:90;background:#0c191ee6;padding:12px;border:1px solid #36585e;border-radius:10px;color:white;font:13px/1.6 system-ui;pointer-events:none;max-width:40vw;overflow-wrap:anywhere";
-            document.body.append(this.scoreboard);
-        }
-        this.scoreboard.replaceChildren();
-        for (const points of visible) {
-            const title = document.createElement("strong");
-            title.style.color = "#6effc5";
-            title.textContent = points[0]!.userData.logicProperties.circuitName;
-            this.scoreboard.append(title);
-            const rows = this.standings(points).sort((a, b) => b.laps - a.laps || b.visited.length - a.visited.length);
-            for (const row of rows) {
-                const line = document.createElement("div");
-                line.textContent = `${row.name} · ${row.laps} ${row.laps === 1 ? "vuelta" : "vueltas"} · ${row.visited.length}/${points.length}`;
-                this.scoreboard.append(line);
+        if (!this.game.hud?.updateRaceStandings) return;
+        const cards = [];
+        for (const [id, group] of circuits(this.game.sceneManager.scene)) {
+            const { circuitName, lapsToWin, showStandings } = group[0]!.userData.logicProperties;
+            const editing = this.game.gameMode === "editor" && !this.game.constructionMenu?.logicSystem?.configRuntime?.isPlaying;
+            if (!showStandings || (editing && !this.testing.has(id))) continue;
+            const points = group.filter(p => p.userData.logicProperties.checkpointEnabled);
+            if (!points.length) continue;
+            const lines: string[] = [];
+            const rows = this.standings(points);
+            const local = rows[0]!;
+            for (const row of rows.sort((a, b) => a.position - b.position)) {
+                const status = row.finished ? (row.position === 1 ? "Victoria" : "Meta") : `${row.visited.length}/${points.length} puntos`;
+                lines.push(`${row.position}.º  ${row.name} · ${row.laps} ${row.laps === 1 ? "vuelta" : "vueltas"} · ${status}`,
+                    `Última ${lapTime(row.lapTimesMs.at(-1))} · Mejor ${lapTime(row.bestLapMs)}`);
             }
+            cards.push({ title: lapsToWin ? `${circuitName} · Meta de ${lapsToWin} ${lapsToWin === 1 ? "vuelta" : "vueltas"}` : circuitName, lines, localIndex: rows.indexOf(local) });
         }
+        this.game.hud.updateRaceStandings(cards);
+    }
+
+    toggleTest(id: string) {
+        if (this.testing.has(id)) {
+            this.testing.delete(id);
+            this.game.hud?.showRaceNotice?.();
+        } else this.testing.add(id);
+        this.refresh();
     }
 
     receive(playerId: string, data: any) {
-        if (!playerId || playerId === this.game.networkManager?.playerId || !data?.state) return;
+        if (!playerId || !data?.state) return;
         if (data.editor !== (this.game.gameMode === "editor")) return;
         const points = circuits(this.game.sceneManager.scene).get(data.id)?.filter(p => p.userData.logicProperties.checkpointEnabled);
         if (!points?.length || data.state.route !== routeKey(points) || !validCount(data.state.laps)) return;
-        const state = readProgress(data.state, points, data.state.route);
-        if (!this.remote.has(playerId)) this.remote.set(playerId, new Map());
-        this.remote.get(playerId)!.set(data.id, state);
-        this.refresh();
-        if (data.request === true) {
-            this.broadcast(data.id, this.progress(points));
+        const goal = points[0]!.userData.logicProperties.lapsToWin;
+        if (goal && data.state.laps > goal) return;
+        const session = this.game.networkManager?.raceSession;
+        if (goal && !data.editor && session && data.state.session !== session) return;
+        const point = points.find(p => p.userData.uuid === data.pointId);
+        if (playerId === this.game.networkManager?.playerId) {
+            // The ordered socket echo provides the same arrival order to every participant.
+            const local = this.local.get(data.id);
+            if (!point || !local || !data.receipt || !validCount(data.state.passedAt) ||
+                local.laps !== data.state.laps || local.visited.length !== data.state.visited?.length) return;
+            local.passedAt = data.state.passedAt;
+            if (goal && local.laps === goal && validCount(data.state.finishPlace) && data.state.finishPlace > 0) {
+                local.finishPlace = data.state.finishPlace;
+            }
+            this.persist(data.id, local);
+            if (this.pendingFinishes.has(data.id)) this.confirmFinish(points, point, local);
+            else this.refresh();
             return;
         }
-        const point = points.find(p => p.userData.uuid === data.pointId);
-        if (point) this.notify(playerId, point, state, data.completed === true, false);
+        const state = readProgress(data.state, points, data.state.route);
+        if (state.finishPlace) {
+            // Reconnection reuses the finishing place, but the socket has a new player ID.
+            for (const [id, reports] of this.remote) {
+                const prior = reports.get(data.id);
+                if (id !== playerId && prior?.route === state.route && prior.finishPlace === state.finishPlace) reports.delete(data.id);
+            }
+        }
+        if (!this.remote.has(playerId)) this.remote.set(playerId, new Map());
+        this.remote.get(playerId)!.set(data.id, { ...state, name: this.game.networkManager?.remotePlayers?.get(playerId)?.playerName });
+        this.refresh();
+        if (data.request === true) {
+            if (!this.pendingFinishes.has(data.id)) this.broadcast(data.id, this.progress(points));
+            return;
+        }
+        if (point) this.notify(playerId, points, point, state, data.completed === true, false);
     }
 
-    private notify(playerId: string, point: Point, state: Progress, completed: boolean, local: boolean) {
-        const { circuitId, pointSignal, lapSignal } = point.userData.logicProperties;
+    private confirmFinish(points: Point[], point: Point, state: Progress) {
+        const id = point.userData.logicProperties.circuitId;
+        clearTimeout(this.pendingFinishes.get(id));
+        this.pendingFinishes.delete(id);
+        if (state !== this.local.get(id)) return;
+        this.refresh();
+        this.notify(this.game.networkManager?.playerId || "local", points, point, state, true, true);
+    }
+
+    private notify(playerId: string, points: Point[], point: Point, state: Progress, completed: boolean, local: boolean) {
+        const { circuitId, circuitName, pointSignal, lapSignal, lapsToWin, showProgress, name } = point.userData.logicProperties;
         const pointId = point.userData.uuid;
-        const detail = { playerId, circuitId, pointId, local, laps: state.laps, passes: state.passes[pointId], completed };
+        const rows = this.standings(points);
+        const player = rows.find(row => row.playerId === playerId);
+        if (!player) return;
+        const { position, finished, bestLapMs } = player;
+        const won = finished && position === 1;
+        const lastLapMs = state.lapTimesMs.at(-1);
+        const detail = { playerId, circuitId, pointId, local, laps: state.laps, passes: state.passes[pointId], completed,
+            position, finished, won, lastLapMs, bestLapMs };
         this.dispatchEvent(new CustomEvent("checkpoint", { detail }));
         if (completed) this.dispatchEvent(new CustomEvent("lap", { detail }));
+        if (finished) this.dispatchEvent(new CustomEvent("finish", { detail }));
+        if (won) this.dispatchEvent(new CustomEvent("win", { detail }));
+        if (showProgress && !local && won && !rows[0]!.finished) {
+            this.game.hud?.showRaceNotice?.({ title: `${player.name} ganó · ${circuitName}`, lines: [`Mejor vuelta ${lapTime(bestLapMs)}`] });
+        }
         if (!local) return;
+        if (showProgress) {
+            const lap = `Vuelta ${state.laps + (completed ? 0 : 1)}${lapsToWin ? " de " + lapsToWin : ""}`;
+            const title = finished ? (won ? "¡Victoria!" : "¡Meta!") + " · " + lap
+                : completed ? lap + (lastLapMs === bestLapMs ? " · Mejor vuelta" : " completada")
+                : `${name} · ${state.visited.length}/${points.length} puntos`;
+            const time = completed ? `${lapTime(lastLapMs)} · Mejor ${lapTime(bestLapMs)}` : lap;
+            this.game.hud?.showRaceNotice?.({
+                title, lines: [`${time} · Puesto ${position} de ${Math.max(...rows.map(row => row.position))}`], accent: won ? "#ffdc72" : undefined
+            }, finished ? 8000 : 3200);
+        }
         const signals = new Set([pointId, pointSignal]);
         if (completed) {
             signals.add(lapId(circuitId));
             signals.add(lapSignal);
         }
+        if (finished) signals.add(finishId(circuitId));
+        if (won) signals.add(winId(circuitId));
         for (const signal of signals) if (signal) this.game.emitSignal(signal);
     }
 
-    private enter(points: Point[], point: Point) {
+    private enter(points: Point[], point: Point, remainingMs: number) {
         const props = point.userData.logicProperties;
         const id = point.userData.uuid;
         const state = this.progress(points);
-        if (state.visited.includes(id)) return;
+        if ((props.lapsToWin && state.laps >= props.lapsToWin) || state.visited.includes(id)) return;
         const next = points[state.visited.length]!;
         if (props.ordered && next !== point) {
-            if (props.showProgress) this.game.showToast?.(`Siguiente control · ${next.userData.logicProperties.name}`, "warning");
+            if (props.showProgress) this.game.hud?.showRaceNotice?.({ title: "Siguiente control", lines: [next.userData.logicProperties.name], accent: "#ffbf68" });
             return;
         }
+        state.passedAt = Date.now();
         state.visited.push(id);
         state.passes[id] = (state.passes[id] || 0) + 1;
         const completed = state.visited.length === points.length;
         if (completed) {
             state.laps++;
+            state.lapTimesMs.push(Math.max(1, Math.round(state.lapElapsedMs - remainingMs)));
+            state.lapElapsedMs = remainingMs;
             state.visited = [];
+        }
+        const waitForServer = completed && state.laps === props.lapsToWin && this.game.networkManager?.isConnected && this.game.networkManager.playerId;
+        if (waitForServer) {
+            // An interrupted connection must not swallow a local finish.
+            this.pendingFinishes.set(props.circuitId, setTimeout(() => this.confirmFinish(points, point, state), 2000));
         }
         this.save(props.circuitId, state, id, completed);
         if (props.isCheckpoint) this.game.deathManager?.setCheckpoint(point.position.clone().add(new THREE.Vector3(0, 0.5, 0)));
-        if (props.showProgress) {
-            this.game.showToast?.(completed ? `${props.circuitName} · Vuelta ${state.laps} completada`
-                : `${props.name} · ${state.visited.length}/${points.length} · Vuelta ${state.laps + 1}`, completed ? "success" : "info");
-        }
-        this.notify(this.game.networkManager?.playerId || "local", point, state, completed, true);
+        if (!waitForServer) this.notify(this.game.networkManager?.playerId || "local", points, point, state, completed, true);
     }
 
     update(dt: number) {
         const game = this.game;
-        const editing = game.gameMode === "editor" && !game.constructionMenu?.logicSystem?.configRuntime.isPlaying;
+        const simulating = game.gameMode === "editor" && !!game.constructionMenu?.logicSystem?.configRuntime?.isPlaying;
+        if (simulating !== this.wasSimulating) {
+            this.wasSimulating = simulating;
+            if (!simulating) game.hud?.showRaceNotice?.();
+            this.refresh();
+        }
+        const editing = game.gameMode === "editor" && !simulating;
         if (game.character?.isDead || (editing && !this.testing.size)) {
             this.clearContacts();
             return;
@@ -238,6 +372,11 @@ export class CheckpointSystem extends EventTarget {
         for (const [id, group] of groups) {
             if (editing && !this.testing.has(id)) continue;
             const points = group.filter(p => p.userData.logicProperties.checkpointEnabled);
+            if (!points.length) continue;
+            const progress = this.progress(points);
+            const goal = points[0]!.userData.logicProperties.lapsToWin;
+            if (goal && progress.laps >= goal) continue;
+            progress.lapElapsedMs += Math.max(0, dt * 1000);
             for (const point of points) {
                 const { uuid, originalScale: dims, rigidBody, logicProperties } = point.userData;
                 const radius = Math.hypot(dims.x, dims.y, dims.z) / 2 + 4 + (sweep ? delta.length() : 0);
@@ -254,6 +393,6 @@ export class CheckpointSystem extends EventTarget {
         this.previous = pos;
         this.previousCollider = player;
         this.inside = contacts;
-        for (const hit of hits.sort((a, b) => a.time - b.time)) this.enter(hit.points, hit.point);
+        for (const hit of hits.sort((a, b) => a.time - b.time)) this.enter(hit.points, hit.point, Math.max(0, (1 - hit.time) * dt * 1000));
     }
 }

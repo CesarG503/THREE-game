@@ -13,6 +13,7 @@ import { normalizeFuelZone } from "../fuel/FuelZoneSettings"
 import * as THREE from "three"
 import { StairsUtils } from "../utils/StairsUtils"
 import { RampUtils } from "../utils/RampUtils"
+import { renderMapBorder, updateMapBorder, clearMapBorder } from "../utils/MapObjectBorder"
 import { CHECKPOINT, resizeCheckpoint } from "../checkpoints/CheckpointCircuit"
 import { LogicItemsManager } from "./logic_items/LogicItemsManager"
 import { listAssets, uploadAsset } from "../platform/api"
@@ -25,6 +26,7 @@ export class ObjectInspector {
     game: any;
     selectedObject: any;
     logicContainer: HTMLDivElement;
+    borderControls: HTMLDivElement;
     refreshSubsurface?: () => void;
     constructor(gameInstance) {
         this.game = gameInstance
@@ -804,8 +806,8 @@ export class ObjectInspector {
                 palette.appendChild(s)
             })
             section.appendChild(palette)
-            this.fuelBorderControls = document.createElement('div')
-            section.appendChild(this.fuelBorderControls)
+            this.borderControls = document.createElement('div')
+            section.appendChild(this.borderControls)
         })
 
         // 4. Texture Controls
@@ -1343,8 +1345,11 @@ export class ObjectInspector {
 
         this.refreshSubsurface?.();
         this.animatedTexturePicker?.refresh(isEnv ? this.getEnvironmentGroup(object.userData.mapObjectType, object.userData.groupId)?.texturePath : object.userData.texturePath);
-        this.fuelBorderControls.replaceChildren()
-        this.fuelBorderControls.style.display = 'none'
+        this.borderControls.replaceChildren()
+        this.borderControls.style.display = 'none'
+        if (!isEnv && !isGroupPivot && object.userData.mapObjectType !== 'fuel_zone') {
+            renderMapBorder(this.borderControls, object, () => this.game.broadcastObjectUpdate?.(object))
+        }
 
         if (object.userData.mapObjectType === 'fuel_zone') {
             if (this.fuelZoneSection) {
@@ -2235,12 +2240,16 @@ export class ObjectInspector {
         // For a simple resize without full rebuild:
         // We can't resize BoxGeometry easily. We replace it.
 
+        if (this.selectedObject.isGroup && this.selectedObject.userData.textureSettings?.border?.visible) {
+            clearMapBorder(this.selectedObject);
+        }
         const oldGeo = this.selectedObject.geometry
         const dims = this.selectedObject.userData.originalScale
 
         let newGeo
         // Detect type (Naively)
-        if (this.selectedObject.userData.mapObjectType === CHECKPOINT) {
+        if (this.selectedObject.userData.mapObjectType === CHECKPOINT ||
+            (this.selectedObject.userData.mapObjectType === 'interactive_collision' && dims.shapeType === 'sphere')) {
             resizeCheckpoint(this.selectedObject, axis);
         } else if (this.selectedObject instanceof ShaderProp) {
             this.selectedObject.resize(dims);
@@ -2517,6 +2526,7 @@ export class ObjectInspector {
             this.selectedObject.geometry = newGeo
         }
 
+        if (this.selectedObject.userData.mapObjectType !== CHECKPOINT) updateMapBorder(this.selectedObject);
         if (this.selectedObject.userData.texturePath && !curvedGeometry) {
             this.reapplySelectedTexture()
         }
@@ -2675,6 +2685,7 @@ export class ObjectInspector {
         } else {
             // Remove
             const remove = (mesh) => {
+                if (mesh.userData.isMapBorder) return;
                 if (mesh.material) {
                     clearAnimatedPBR(mesh.material);
                     installGalleryMaterial(mesh.material, null);

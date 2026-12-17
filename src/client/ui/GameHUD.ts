@@ -1,3 +1,4 @@
+import { createRaceWidget, ensureRaceHUDDefaults, isRaceHUDId, paintRaceWidget, type RaceCard, type RaceHUDId } from "./modules/RaceHUD";
 import { VehicleHUDWidget, ensureVehicleHUDDefaults, isVehicleHUDId, vehicleShowKey, type VehicleHUDData, type VehicleHUDId } from './modules/VehicleHUD';
 import { animate } from 'animejs'
 import type { HUDConfig, UIPosition, UIPositionObject } from '../types'
@@ -133,6 +134,10 @@ export function isMobileTouchDevice(): boolean {
     return false;
 }
 export class GameHUD {
+    private raceWidgets = new Map<RaceHUDId, HTMLElement>();
+    private standings: RaceCard[] = [];
+    private notice?: RaceCard;
+    private noticeTimer?: number;
     private vehicleWidgets = new Map<VehicleHUDId, VehicleHUDWidget>();
     private lastVehicle: VehicleHUDData | null = null;
     container: HTMLElement;
@@ -198,6 +203,9 @@ export class GameHUD {
         this.updateMobileControls();
         ensureStaminaHUDDefaults(this.settings);
         ensureVehicleHUDDefaults(this.settings);
+        ensureRaceHUDDefaults(this.settings);
+        for (const widget of this.raceWidgets.values()) widget.remove();
+        this.raceWidgets.clear();
         for (const widget of this.vehicleWidgets.values()) widget.destroy();
         this.vehicleWidgets.clear();
         const sharedInventory = document.getElementById('inventory-container')
@@ -248,7 +256,14 @@ export class GameHUD {
 
         for (let i = layerOrder.length - 1; i >= 0; i--) {
             const id = layerOrder[i];
-            if (isVehicleHUDId(id) && (this.settings as any)[vehicleShowKey(id)]) {
+            if (isRaceHUDId(id) && this.settings[vehicleShowKey(id)]) {
+                const widget = createRaceWidget(id, this.settings, this.container);
+                this.applyPosition(widget, this.settings[id + "Pos"]);
+                this.container.append(widget);
+                this.raceWidgets.set(id, widget);
+                paintRaceWidget(widget, id === "raceStandings" ? this.standings : this.notice ? [this.notice] : []);
+            }
+            else if (isVehicleHUDId(id) && (this.settings as any)[vehicleShowKey(id)]) {
                 if (id === 'vehicleStunts') {
                     // Stunt HUD is dynamically controlled by VehicleStuntTracker during jumps and landings
                     continue;
@@ -276,6 +291,20 @@ export class GameHUD {
         this.applyLayerOrder()
         this.updateVehicle(this.lastVehicle)
         this.scheduleLayoutStabilization()
+    }
+
+    updateRaceStandings(cards: RaceCard[]) {
+        this.standings = cards;
+        const widget = this.raceWidgets.get("raceStandings");
+        if (widget) paintRaceWidget(widget, cards);
+    }
+
+    showRaceNotice(card?: RaceCard, duration = 3200) {
+        window.clearTimeout(this.noticeTimer);
+        this.notice = card;
+        const widget = this.raceWidgets.get("raceNotice");
+        if (widget) paintRaceWidget(widget, card ? [card] : []);
+        if (card) this.noticeTimer = window.setTimeout(() => this.showRaceNotice(), duration);
     }
 
     updateVehicle(data: VehicleHUDData | null) {
@@ -770,6 +799,7 @@ export class GameHUD {
     }
 
     getHudElement(id: string) {
+        if (isRaceHUDId(id)) return this.raceWidgets.get(id) ?? null;
         if (isVehicleHUDId(id)) return this.vehicleWidgets.get(id)?.element ?? null;
         if (id === 'health') return this.healthElement;
         if (id === 'jump') return this.jumpElement;
@@ -780,7 +810,7 @@ export class GameHUD {
     }
 
     getRenderedHudIds() {
-        const ids: string[] = [...this.vehicleWidgets.keys()];
+        const ids: string[] = [...this.raceWidgets.keys(), ...this.vehicleWidgets.keys()];
         if (this.healthElement) ids.push('health');
         if (this.jumpElement) ids.push('jump');
         if (this.staminaElement) ids.push('stamina');
@@ -884,6 +914,7 @@ export class GameHUD {
             ['inventory', this.inventoryElement]
         ]);
 
+        for (const [id, widget] of this.raceWidgets) elementById.set(id, widget);
         for (const [id, widget] of this.vehicleWidgets) elementById.set(id, widget.element);
         Array.from(this.container.querySelectorAll<HTMLElement>('[id^="fz-counter-"]')).forEach(el => {
             elementById.set(`fz_${el.id.substring('fz-counter-'.length)}`, el);
@@ -986,6 +1017,8 @@ export class GameHUD {
         this.jumpElement?.remove()
         this.staminaElement?.remove()
         this.timerElement?.remove()
+        window.clearTimeout(this.noticeTimer);
+        this.raceWidgets.clear();
         this.container.remove()
 
         this.healthElement = null

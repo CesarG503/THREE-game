@@ -1,3 +1,4 @@
+import { ensureRaceHUDDefaults } from "../ui/modules/RaceHUD";
 import { ensureVehicleHUDDefaults } from '../ui/modules/VehicleHUD';
 import { DEFAULT_POLYGON_SKIN_URL, getSelectedSkin } from "../platform/skinPreferences";
 import { getStoredAuth } from "../platform/auth";
@@ -12,6 +13,7 @@ const DEFAULT_VISUAL_RULE = {
 export function ensureStaminaHUDDefaults(hudSettings: any) {
     if (!hudSettings) return;
     ensureVehicleHUDDefaults(hudSettings);
+    ensureRaceHUDDefaults(hudSettings);
 
     if (hudSettings.showStamina === undefined) {
         hudSettings.showStamina = true;

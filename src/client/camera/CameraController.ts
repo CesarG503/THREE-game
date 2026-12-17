@@ -646,6 +646,7 @@ export class CameraController {
         }
 
         const type = parent.userData.mapObjectType;
+        if (type === "checkpoint_collision" || parent.userData.logicProperties?.isTraversable === true) return true;
         if (type && [
           "spawn_point",
           "interaction_button",
@@ -847,8 +848,9 @@ export class CameraController {
         const raycaster = new THREE.Raycaster(targetLookAt, armDir, 0.05, idealDist);
         const intersects = raycaster.intersectObjects(this.collidableCache, false);
 
-        if (intersects.length > 0) {
-          const hit = intersects[0];
+        // An inspector edit can turn a cached solid into a sensor between cache rebuilds.
+        const hit = intersects.find(hit => !this.isCollisionExcluded(hit.object));
+        if (hit) {
           desiredDistance = Math.max(0.1, hit.distance - 0.25);
         }
       }

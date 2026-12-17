@@ -4,6 +4,7 @@ import { installGalleryMaterial } from "../fx/ProceduralGallery";
 import { buildCityPaint } from "./CityStreetGeometry";
 import { buildRoadStructures, clearRoadStructures } from "./RoadStructures";
 import * as THREE from "three";
+import { updateMapBorder, clearMapBorder } from "../utils/MapObjectBorder";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { type RoadTrackSettings, type RoadPoint, getDefaultRoadSettings, calculatePointsCenter } from "./RoadTrackData";
 import { buildRoadGeometry, createAsphaltRoadTexture, buildRoadCollider, buildFinishLineMesh, createCheckeredFinishLineTexture } from "./RoadMeshBuilder";
@@ -165,6 +166,7 @@ export class RoadTrackObject extends THREE.Mesh {
         // 2. Rebuild Geometry
         const oldGeom = this.geometry;
         this.geometry = geometry;
+        updateMapBorder(this);
         this.updateCityPaint();
         if (oldGeom) oldGeom.dispose();
 
@@ -286,6 +288,7 @@ export class RoadTrackObject extends THREE.Mesh {
         const { geometry } = buildRoadGeometry(this.roadSettings, center);
         const oldGeom = this.geometry;
         this.geometry = geometry;
+        updateMapBorder(this);
         if (oldGeom) oldGeom.dispose();
 
         this.refreshTexture();
@@ -360,6 +363,7 @@ export class RoadTrackObject extends THREE.Mesh {
     }
 
     public dispose() {
+        clearMapBorder(this);
         this.clearCityPaint();
         clearRoadStructures(this);
         if (this.world && this.userData.rigidBody) {

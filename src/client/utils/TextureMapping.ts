@@ -5,6 +5,7 @@ import * as THREE from "three";
 export type MapTextureFitMode = "auto" | "stretch";
 
 export type MapTextureSettings = {
+  border?: import("./MapObjectBorder").MapBorder | null;
   subsurface?: {enabled:boolean;strength:number;thickness:number;power:number;absorption?:number;distortion?:number;color:string};
   fitMode?: MapTextureFitMode;
   tileSize?: number;
@@ -18,6 +19,7 @@ export type MapTextureSettings = {
 };
 
 export const DEFAULT_TEXTURE_SETTINGS: Required<MapTextureSettings> = {
+  border: null,
   subsurface: {enabled:false,strength:0.7,thickness:0.5,power:3,color:"#ffb080"},
   fitMode: "auto",
   tileSize: 2,
@@ -274,7 +276,7 @@ export function applyMapObjectTexture(object3D: any, texture: THREE.Texture, fal
   const normalized = normalizeTextureSettings(settings);
 
   const applyToMesh = (mesh: any) => {
-    if (!mesh?.isMesh || !mesh.material) return;
+    if (!mesh?.isMesh || !mesh.material || mesh.userData.isMapBorder) return;
     if (mesh.userData && mesh.userData.isSpike) return;
     if (texture.userData.animatedPath) {
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];

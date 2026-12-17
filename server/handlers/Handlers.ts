@@ -158,8 +158,25 @@ export function registerHandlers(router: MessageRouter): void {
     room.broadcast(roomId, { type: "playerRespawned", playerId }, null)
   })
 
+  let lastCheckpointStamp = 0
   router.register<PlayerActionMessage>("playerAction", ({ roomId, playerId, room }, msg) => {
     const data = msg.data as any
+
+    // Sequence gate reports on one clock, including crossings within the same millisecond.
+    // The sender receives the same timestamp as the other racers.
+    if (msg.actionType === "checkpointProgress" && typeof data?.pointId === "string" && data?.state) {
+      lastCheckpointStamp = Math.max(Date.now(), lastCheckpointStamp + 1)
+      const finishPlace = data.editor === false && data.completed === true &&
+        typeof data.id === "string" && data.id.length <= 128 &&
+        data.state.session === room.getRaceSession(roomId) &&
+        Number.isInteger(data.state.goal) && data.state.goal > 0 && data.state.goal <= 9999 && data.state.goal === data.state.laps
+        ? room.recordFinish(roomId, data.id, playerId) : undefined
+      room.broadcast(roomId, {
+        type: "playerAction", playerId, actionType: msg.actionType,
+        data: { ...data, receipt: true, state: { ...data.state, passedAt: lastCheckpointStamp, finishPlace } },
+      })
+      return
+    }
 
     if (msg.actionType === "dropItem" && data?.dropId && data?.itemData && data?.position && data?.direction) {
       const stored = room.addGroundItem(roomId, {

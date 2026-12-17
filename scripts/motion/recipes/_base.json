@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "name": "Toolkit recipe base",
+  "compatibleTypes": ["death"],
+  "durationMs": 5000,
+  "layers": [],
+  "timeline": []
+}

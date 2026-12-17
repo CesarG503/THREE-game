@@ -1,4 +1,5 @@
 import { isTextInput } from "../input/InteractionCoordinator";
+import { canToggleCameraWithTab } from "../input/keyboardGuards";
 import * as THREE from "three";
 import type { CameraMode, CameraModeEventDetail, CameraPauseEventDetail } from "../types";
 
@@ -173,7 +174,15 @@ export class CameraController {
     }, { signal: this.events.signal });
     document.addEventListener("keydown", (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTextInput(e.target) || e.repeat) return;
-      if (e.code === "Tab" && !this.isPaused && !this.isUIOpen) {
+      if (
+        e.code === "Tab" &&
+        canToggleCameraWithTab({
+          isPaused: this.isPaused,
+          isUIOpen: this.isUIOpen,
+          isDead: this._character?.isDead,
+          deathScreenVisible: document.getElementById("viper-death-screen")?.style.display === "flex",
+        })
+      ) {
         e.preventDefault();
         this.toggleCameraMode();
       }

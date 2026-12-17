@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { AnimationRegistry } from "./AnimationSystem";
+import { AnimationRegistry, easeFactor } from "./AnimationSystem";
 import type { IAnimationSystem, LimbParts, AnimationState, AnimationInfo } from "./AnimationSystem";
 
 function lerpAngle(current: number, target: number, alpha: number): number {
@@ -84,7 +84,7 @@ export class StylizedAnimationSystem implements IAnimationSystem {
     );
     const isJumpingOrFalling = !isGrounded && !isSuperman && !isFlipping;
 
-    const attackLerpSpeed = 15 * dt;
+    const attackLerpSpeed = easeFactor(15, dt);
     const targetWeight = isAttacking && !state.isHoldingWeapon ? 1.0 : 0.0;
     model.attackWeight = THREE.MathUtils.lerp(model.attackWeight, targetWeight, attackLerpSpeed);
 
@@ -182,7 +182,7 @@ export class StylizedAnimationSystem implements IAnimationSystem {
     let targetRLegZ = 0;
     let targetLLegZ = 0;
 
-    const lerpSpeed = 10 * dt;
+    const lerpSpeed = easeFactor(10, dt);
 
     parts.headGroup.position.y = THREE.MathUtils.lerp(parts.headGroup.position.y, targetHeadY, lerpSpeed);
     parts.body.position.y = THREE.MathUtils.lerp(parts.body.position.y, targetBodyY, lerpSpeed);
@@ -232,29 +232,29 @@ export class StylizedAnimationSystem implements IAnimationSystem {
     if (isSuperman) {
       const currentPitch = state.targetHeadPitch || 0;
       const targetPivotRotX = noPitchTilt ? Math.PI / 2.2 : (Math.PI / 2.2 - currentPitch);
-      parts.pivotGroup.rotation.x = THREE.MathUtils.lerp(parts.pivotGroup.rotation.x, targetPivotRotX, 10 * dt);
+      parts.pivotGroup.rotation.x = THREE.MathUtils.lerp(parts.pivotGroup.rotation.x, targetPivotRotX, easeFactor(10, dt));
 
       const targetHeadRotX = -Math.PI / 2;
-      parts.headGroup.rotation.x = THREE.MathUtils.lerp(parts.headGroup.rotation.x, targetHeadRotX, 10 * dt);
+      parts.headGroup.rotation.x = THREE.MathUtils.lerp(parts.headGroup.rotation.x, targetHeadRotX, easeFactor(10, dt));
 
       const armFlyRotX = -Math.PI + 0.2;
-      parts.leftArmGroup.rotation.x = THREE.MathUtils.lerp(parts.leftArmGroup.rotation.x, armFlyRotX, 10 * dt);
-      parts.rightArmGroup.rotation.x = THREE.MathUtils.lerp(parts.rightArmGroup.rotation.x, armFlyRotX, 10 * dt);
+      parts.leftArmGroup.rotation.x = THREE.MathUtils.lerp(parts.leftArmGroup.rotation.x, armFlyRotX, easeFactor(10, dt));
+      parts.rightArmGroup.rotation.x = THREE.MathUtils.lerp(parts.rightArmGroup.rotation.x, armFlyRotX, easeFactor(10, dt));
 
-      parts.leftArmGroup.rotation.z = THREE.MathUtils.lerp(parts.leftArmGroup.rotation.z, -0.15, 10 * dt);
-      parts.rightArmGroup.rotation.z = THREE.MathUtils.lerp(parts.rightArmGroup.rotation.z, 0.15, 10 * dt);
+      parts.leftArmGroup.rotation.z = THREE.MathUtils.lerp(parts.leftArmGroup.rotation.z, -0.15, easeFactor(10, dt));
+      parts.rightArmGroup.rotation.z = THREE.MathUtils.lerp(parts.rightArmGroup.rotation.z, 0.15, easeFactor(10, dt));
 
-      parts.leftArmGroup.rotation.y = THREE.MathUtils.lerp(parts.leftArmGroup.rotation.y, 0, 10 * dt);
-      parts.rightArmGroup.rotation.y = THREE.MathUtils.lerp(parts.rightArmGroup.rotation.y, 0, 10 * dt);
+      parts.leftArmGroup.rotation.y = THREE.MathUtils.lerp(parts.leftArmGroup.rotation.y, 0, easeFactor(10, dt));
+      parts.rightArmGroup.rotation.y = THREE.MathUtils.lerp(parts.rightArmGroup.rotation.y, 0, easeFactor(10, dt));
 
-      parts.leftLegGroup.rotation.x = lerpAngle(parts.leftLegGroup.rotation.x, 0.05, 10 * dt);
-      parts.rightLegGroup.rotation.x = lerpAngle(parts.rightLegGroup.rotation.x, -0.05, 10 * dt);
-      parts.leftLegGroup.rotation.z = THREE.MathUtils.lerp(parts.leftLegGroup.rotation.z, 0, 10 * dt);
-      parts.rightLegGroup.rotation.z = THREE.MathUtils.lerp(parts.rightLegGroup.rotation.z, 0, 10 * dt);
+      parts.leftLegGroup.rotation.x = lerpAngle(parts.leftLegGroup.rotation.x, 0.05, easeFactor(10, dt));
+      parts.rightLegGroup.rotation.x = lerpAngle(parts.rightLegGroup.rotation.x, -0.05, easeFactor(10, dt));
+      parts.leftLegGroup.rotation.z = THREE.MathUtils.lerp(parts.leftLegGroup.rotation.z, 0, easeFactor(10, dt));
+      parts.rightLegGroup.rotation.z = THREE.MathUtils.lerp(parts.rightLegGroup.rotation.z, 0, easeFactor(10, dt));
 
-      parts.body.rotation.y = THREE.MathUtils.lerp(parts.body.rotation.y, 0, 10 * dt);
-      parts.upperBodyGroup.rotation.y = THREE.MathUtils.lerp(parts.upperBodyGroup.rotation.y, 0, 10 * dt);
-      parts.headGroup.rotation.y = THREE.MathUtils.lerp(parts.headGroup.rotation.y, state.targetHeadYaw || 0, 10 * dt);
+      parts.body.rotation.y = THREE.MathUtils.lerp(parts.body.rotation.y, 0, easeFactor(10, dt));
+      parts.upperBodyGroup.rotation.y = THREE.MathUtils.lerp(parts.upperBodyGroup.rotation.y, 0, easeFactor(10, dt));
+      parts.headGroup.rotation.y = THREE.MathUtils.lerp(parts.headGroup.rotation.y, state.targetHeadYaw || 0, easeFactor(10, dt));
     } else {
       let baseRArmX = 0;
       let baseLArmX = 0;
@@ -515,7 +515,7 @@ export class StylizedAnimationSystem implements IAnimationSystem {
         if (Math.abs(currentRot) > 0.001) {
           const twoPI = Math.PI * 2;
           const targetRot = Math.round(currentRot / twoPI) * twoPI;
-          parts.pivotGroup.rotation.x = THREE.MathUtils.lerp(currentRot, targetRot, 15 * dt);
+          parts.pivotGroup.rotation.x = THREE.MathUtils.lerp(currentRot, targetRot, easeFactor(15, dt));
 
           if (Math.abs(parts.pivotGroup.rotation.x - targetRot) < 0.01) {
             parts.pivotGroup.rotation.x = 0;

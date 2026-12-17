@@ -1,4 +1,5 @@
 import { FuelZoneLogic } from '../ui/logic_items/FuelZoneLogic';
+import { worldMotionFeed } from "../fx/WorldMotionTexture";
 import { normalizeFuelZone } from '../fuel/FuelZoneSettings';
 import * as THREE from "three";
 import { LogicToolbar } from "../ui/LogicToolbar";
@@ -544,6 +545,8 @@ export class LogicSystem {
 			this.configRuntime.timer = 0;
 			this.configRuntime.totalTime = 0;
 			console.log("Simulation Started");
+			// In the editor the Motion HUD is shown while the round simulation runs, so creators test it in place.
+			this.game?.refreshMotionHud?.();
 		}
 		this.configRuntime.isPlaying = true;
 		this.configRuntime.isPaused = false;
@@ -589,6 +592,7 @@ export class LogicSystem {
 			this.configPanel.updatePlayState(false, false);
 		}
 		console.log("Simulation Stopped");
+		this.game?.refreshMotionHud?.();
 
 		if (!isFromNetwork && this.game.networkManager) {
 			this.game.networkManager.sendSimulationControl("stop", null);
@@ -700,6 +704,8 @@ export class LogicSystem {
 			}
 
 			const remaining = Math.max(0, block.duration - currTime);
+			this.game?.motionHud?.onSequenceTimer(remaining, this.configRuntime.currentIndex);
+			worldMotionFeed.onSequenceTimer(remaining, this.configRuntime.currentIndex);
 
 			if (block.showTimer) {
 				this.hud.updateTimer(remaining, block.timerStyle, block.timerPosition);

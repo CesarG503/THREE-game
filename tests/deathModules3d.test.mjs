@@ -11,7 +11,7 @@ const { ALL_BUILTIN_MODULES } = await server.ssrLoadModule("/src/client/dev/deat
 const { DeathOverlayPass } = await server.ssrLoadModule("/src/client/dev/death-lab/studio/DeathOverlayPass.ts");
 const { LANDSCAPE_KINDS } = await server.ssrLoadModule("/src/client/procedural/landscapes/Landscape.ts");
 
-const IDS = ["fx_landscape_3d", "fx_prop_scatter", "fx_particles_3d", "hud_3d_emblem", "cam_handheld", "cam_flyby", "tr_light_wipe"];
+const IDS = ["fx_landscape_3d", "fx_prop_scatter", "fx_particles_3d", "hud_3d_emblem", "cam_handheld", "cam_flyby", "cam_frame_character", "fx_character_light", "tr_light_wipe"];
 
 function fakeTimeline() {
 	const adds = [];
@@ -49,7 +49,7 @@ function drive(add, t) {
 }
 const proxies = (ctx) => ctx.timeline.adds.filter((a) => a.params.t === 1 && "t" in a.target);
 
-test("the seven 3D modules are registered with the right categories", () => {
+test("the 3D modules are registered with the right categories", () => {
 	const byId = new Map(ALL_BUILTIN_MODULES.map((m) => [m.id, m]));
 	for (const id of IDS) assert.ok(byId.has(id), id);
 	assert.equal(byId.get("tr_light_wipe").category, "transition");
@@ -210,4 +210,58 @@ test("fly-by rushes in from behind and brakes into the final shot", () => {
 	drive(win, 1);
 	assert.ok(stage.camera.position.distanceTo(new THREE.Vector3(10 + 2.6, 2 + 1.4, -5 + 3.2)) < 1e-6, "ends on the hero shot");
 	assert.equal(stage.camera.fov, params.fovEnd);
+});
+
+test("character framing: bigger characters stand further, close shots aim higher, the shot orbits", () => {
+	const run = (height, shot) => {
+		const stage = fakeStage();
+		const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, height, 0.4));
+		body.position.set(0, height / 2, 0);
+		stage.victimRig.root.position.copy(stage.anchor); // the rig's root is the character at the anchor, as in the game
+		stage.victimRig.root.add(body);
+		stage.victimRig.root.updateMatrixWorld(true);
+		const ctx = ctxFor(stage);
+		m3d.CamFrameCharacterModule.apply(ctx, { ...m3d.CamFrameCharacterModule.defaultParams, shot }, [], 0, 3000);
+		const [win] = proxies(ctx);
+		drive(win, 0);
+		const start = stage.camera.position.clone();
+		const startTarget = stage.cameraTarget.clone();
+		drive(win, 1);
+		return { start, startTarget, end: stage.camera.position.clone(), stage };
+	};
+	const small = run(1, "full");
+	const big = run(4, "full");
+	const anchor = new THREE.Vector3(10, 2, -5);
+	assert.ok(big.start.distanceTo(anchor) > small.start.distanceTo(anchor) * 2, "a four times taller character is framed from further away");
+	const close = run(1.8, "close");
+	const full = run(1.8, "full");
+	assert.ok(close.startTarget.y > full.startTarget.y, "a close shot aims at the head");
+	assert.ok(close.start.distanceTo(anchor) < full.start.distanceTo(anchor), "a close shot stands closer");
+	assert.ok(full.start.distanceTo(full.end) > 0.2, "the shot moves (orbit and push-in)");
+	assert.equal(full.stage.camera.fov, 40);
+});
+
+test("presentation light: three lights follow the camera around the character, fade in and leave nothing behind", async () => {
+	const { FxCharacterLightModule } = await server.ssrLoadModule("/src/client/dev/death-lab/studio/Modules3D.ts");
+	const scene = new THREE.Scene();
+	const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.1, 100);
+	camera.position.set(0, 1.5, 5);
+	const anchor = new THREE.Vector3(2, 0, 0);
+	const spawned = [];
+	const windows = [];
+	const stage = { root: scene, camera, cameraTarget: new THREE.Vector3(), anchor, victimRig: { root: new THREE.Group() }, fx: {}, spawnTemp: (o) => { scene.add(o); spawned.push(o); return () => scene.remove(o); } };
+	const ctx = { scene: stage, timeline: { add: (target, opts, at) => windows.push({ target, opts, at }) } };
+	FxCharacterLightModule.apply(ctx, { look: "neon", intensity: 1 }, [], 0, 2000);
+	assert.ok(windows.length > 0, "the light runs inside a track window");
+	const w = windows[0].opts;
+	w.onBegin();
+	const lights = () => { const l = []; scene.traverse((o) => o.isLight && l.push(o)); return l; };
+	assert.equal(lights().length, 4, "key, fill, rim and a soft ambient");
+	windows[0].target.t = 0.5;
+	w.onUpdate();
+	const keyLight = lights().find((l) => l.isDirectionalLight);
+	assert.ok(keyLight.intensity > 0, "lit in the middle of the track");
+	assert.ok(keyLight.position.z > anchor.z, "the key light stands on the camera's side");
+	w.onComplete();
+	assert.equal(lights().length, 0, "removed at the end");
 });

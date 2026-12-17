@@ -200,6 +200,38 @@ export async function listScreenPresets(
 	return payload.screenPresets;
 }
 
+export interface DeathLibraryPreset {
+	id: string;
+	name: string;
+	description?: string | null;
+	isPublished: boolean;
+	motion: unknown;
+	mine: boolean;
+}
+
+/** Death compositions saved as presets (kind DEATH): the public ones, plus the creator's own when signed in. */
+export async function listDeathPresets(): Promise<DeathLibraryPreset[]> {
+	const payload = await apiFetch<{ screenPresets: Array<{ id: string; name: string; description?: string | null; isPublished: boolean; data?: { motion?: unknown } }> }>(
+		"/screen-presets?scope=all&kind=DEATH&includeData=true",
+	);
+	let mine = new Set<string>();
+	try {
+		const owned = await apiFetch<{ screenPresets: Array<{ id: string }> }>("/screen-presets?scope=mine&kind=DEATH");
+		mine = new Set(owned.screenPresets.map((preset) => preset.id));
+	} catch { /* Signed out or unavailable: presets remain read-only. */ }
+	return payload.screenPresets
+		.filter((preset) => preset.data?.motion)
+		.map((preset) => ({ id: preset.id, name: preset.name, description: preset.description, isPublished: preset.isPublished, motion: preset.data!.motion, mine: mine.has(preset.id) }));
+}
+
+/** Saves a death composition to the preset library, private to its owner. Publishing stays an explicit, separate step. */
+export function saveDeathPreset(name: string, motion: unknown, description?: string) {
+	return apiFetch<{ id: string; slug: string; name: string; isPublished: boolean }>("/screen-presets", {
+		method: "POST",
+		body: JSON.stringify({ name, description, kind: "DEATH", isPublished: false, data: { version: 1, kind: "DEATH", motion } }),
+	});
+}
+
 export interface GetScreenPresetOptions {
 	version?: number;
 	mapId?: string | null;

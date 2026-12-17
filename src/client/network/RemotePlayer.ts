@@ -373,7 +373,9 @@ export class RemotePlayer {
         }
 
         this.updateGravityTransition(dt);
-        this.currentPosition.lerp(this.targetPosition, this.interpolationSpeed * dt);
+        // Frame-rate independent and never past the target: with `speed * dt` a slow frame (dt > 0.1 s) gave a factor
+        // over 1, and the position overshot further every frame until it ran off to huge values.
+        this.currentPosition.lerp(this.targetPosition, 1 - Math.exp(-this.interpolationSpeed * Math.max(0, dt)));
         const up = this.getGravityUpVector();
 
         if (this.label) {

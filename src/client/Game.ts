@@ -1,5 +1,7 @@
 import { ProceduralTerrain } from "./terrain/ProceduralTerrain";
+import { configureWorldMotion } from "./fx/WorldMotionTexture";
 import { InteractionCoordinator } from "./input/InteractionCoordinator";
+import { canOpenChat } from "./input/keyboardGuards";
 import { FuelZoneSystem } from './fuel/FuelZoneSystem';
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
@@ -26,12 +28,14 @@ import { TurretPad } from "./entities/TurretPad";
 import { PelotaItem } from "./items/PelotaItem";
 import { MapObjectItem } from "./items/MapObjectItem";
 import { PlayerConfigManager } from "./managers/PlayerConfigManager";
+import { EmoteCameraDirector } from "./camera/EmoteCameraDirector";
 import { LogicCameraSystem } from "./managers/LogicCameraSystem";
 import { FloatingTextManager } from "./ui/FloatingTextManager";
 import { DeathManager } from "./managers/DeathManager";
 import { createDefaultExperienceModes, normalizeExperienceModesConfig } from "./types/experienceMode.types";
 import { normalizeMapScreensConfig, type MapScreensConfig } from "./types/screenExperience.types";
 import type { ScreenExperiencePlayer } from "./managers/screens/ScreenExperiencePlayer";
+import { MotionHudLayer } from "./managers/screens/MotionHudLayer";
 import { endRouteLoading, failRouteLoading, setRouteLoadingStage } from "./managers/screens/RouteLoadingPresentation";
 import { Projectile } from "./weapons/Projectile";
 import { BlasterSystem } from "./fx/BlasterSystem";
@@ -82,6 +86,7 @@ export class Game {
 	activeEmoteOverlay: { isOpen: boolean; hide(): void; onEscape?(): void } | null = null;
 		cameraController: any;
 		logicCameraSystem: any;
+		emoteCameraDirector: EmoteCameraDirector | null = null;
 	scopeController: any;
 	networkManager: any;
 	chatManager: any;
@@ -122,6 +127,7 @@ export class Game {
 	PelotaItemClass: any;
 	activePlatformMap: PlatformMap | null;
 	activeScreenPlayer: ScreenExperiencePlayer | null;
+	motionHud: MotionHudLayer | null = null;
 	_routeMapLoadStarted: boolean;
 	isDisposed: boolean;
 	animationFrameId: number | null;
@@ -271,6 +277,7 @@ export class Game {
 				this.inputManager.uiCheckCallback = () => (this.interaction ? this.interaction.blocksGameplayActions : this.isAnyEditorUIOpen());
 			}
 			this.logicCameraSystem = new LogicCameraSystem(this);
+			this.emoteCameraDirector = new EmoteCameraDirector(this);
 			this.scopeController = new ScopeController(this.sceneManager.camera, this);
 		this.sceneManager.renderer.autoClear = false;
 		this.setupOrientationGizmo();
@@ -289,7 +296,15 @@ export class Game {
 			this.networkManager.collaborativeMode = true;
 		}
 
-		this.chatManager = new ChatManager(this.networkManager);
+		this.chatManager = new ChatManager(this.networkManager, () =>
+			canOpenChat({
+				isPaused: this.cameraController?.isPaused,
+				isDead: this.character?.isDead,
+				isEmoteWheelOpen: this.emoteWheel?.isOpen,
+				isActiveEmoteOverlayOpen: this.activeEmoteOverlay?.isOpen,
+				deathScreenVisible: document.getElementById("viper-death-screen")?.style.display === "flex",
+			}),
+		);
 
 		this.placementManager = new PlacementManager(this.sceneManager.scene, this.sceneManager.camera, this.sceneManager.renderer.domElement);
 
@@ -309,6 +324,10 @@ export class Game {
 		this.moveGhost = null;
 		this.npc = null;
 		this.activePlatformMap = null;
+		configureWorldMotion(
+			() => this.activePlatformMap?.id,
+			() => normalizeMapScreensConfig(this.constructionMenu?.logicSystem?.gameConfig?.screens ?? this.gameConfig?.screens).hudMotion,
+		);
 		this._routeMapLoadStarted = false;
 
 		this.networkManager.onPlayerKilled = (event) => {
@@ -370,6 +389,7 @@ export class Game {
 					delete configData.screens;
 				}
 			}
+			const hudChanged = JSON.stringify(this.gameConfig?.screens?.hudMotion ?? null) !== JSON.stringify(configData?.screens?.hudMotion ?? null);
 			this.gameConfig = configData;
 
 			if (this.constructionMenu && this.constructionMenu.logicSystem) {
@@ -389,6 +409,7 @@ export class Game {
 			if (this.deathManager) {
 				this.deathManager.reset();
 			}
+			if (hudChanged) this.refreshMotionHud();
 		};
 
 		this.networkManager.onPlayerConfigUpdate = (configData: any) => {
@@ -547,6 +568,7 @@ export class Game {
 
 		this.character.on("healthChanged", (data: any) => {
 			this.hud.updateHealth(data.current, data.max);
+			this.motionHud?.onHealthChanged(data.current, data.max);
 		});
 		this.character.on("staminaChanged", (data: any) => {
 			this.hud.updateStamina(data.current, data.max);
@@ -1136,6 +1158,8 @@ export class Game {
 			this.activeScreenPlayer.dispose();
 			this.activeScreenPlayer = null;
 		}
+		this.motionHud?.dispose();
+		this.motionHud = null;
 			this.hud?.destroy?.();
 			this.objectInspector?.destroy?.();
 			this.editorExplorer?.dispose?.();
@@ -1242,6 +1266,7 @@ export class Game {
 				loadingPlayer = null; // ownership transferred to the incoming screen until its crossfade ends
 			}
 			endRouteLoading();
+			this.refreshMotionHud();
 			window.dispatchEvent(new CustomEvent("platformMapLoaded", { detail: map }));
 			console.log(`[Maps] Loaded saved map: ${map.name} (${map.slug})`);
 			if (transitionPlayer) await transitionPlayer.play();
@@ -1254,6 +1279,34 @@ export class Game {
 			transitionPlayer?.dispose();
 			if (this.activeScreenPlayer === loadingPlayer || this.activeScreenPlayer === transitionPlayer) this.activeScreenPlayer = null;
 			this.interaction?.sync();
+		}
+	}
+
+	/**
+	 * (Re)mounts the map's Viper Motion HUD (`gameConfig.screens.hudMotion`) while playing, or in the editor while
+	 * the round simulation runs. The classic HUD
+	 * stays as the fallback: an invalid or missing composition only means no Motion layer.
+	 */
+	refreshMotionHud() {
+		this.motionHud?.dispose();
+		this.motionHud = null;
+		if (this.isDisposed) return;
+		// Editor: only while the round simulation runs (▶), so building the map is never covered by the HUD.
+		if (this.gameMode === "editor" && !this.constructionMenu?.logicSystem?.configRuntime?.hasStarted) return;
+		const raw = this.constructionMenu?.logicSystem?.gameConfig?.screens ?? this.gameConfig?.screens;
+		const composition = normalizeMapScreensConfig(raw).hudMotion;
+		if (!composition) return;
+		try {
+			const reducedMotion = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+			this.motionHud = new MotionHudLayer(composition, {
+				mapName: this.activePlatformMap?.name ?? "",
+				mode: String(this.gameMode ?? ""),
+				playerName: localStorage.getItem("playerName") ?? "",
+			}, { reducedMotion });
+			if (this.character) this.motionHud.onHealthChanged(this.character.currentHealth, this.character.maxHealth);
+		} catch (error) {
+			console.warn("[MotionHud] Composition not shown, keeping the classic HUD:", error);
+			this.motionHud = null;
 		}
 	}
 

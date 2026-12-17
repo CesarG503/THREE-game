@@ -16,6 +16,7 @@ import type { DeathModule, ModuleContext } from "./ModuleRegistry";
 import { vec3Param } from "./DeathStage";
 import { applyTrackKeyframes, el, numParam, resolveDuration, spawnOwned } from "./ModuleHelpers";
 import { cameraKeyframes, placeCamera } from "./CameraHelpers";
+import { CAMERA_SHOTS, frameSubjects, type CameraShot } from "../../../camera/CameraFraming";
 import { sanitizeColor } from "../../../utils/sanitize";
 import { buildLandscape, LANDSCAPE_KINDS } from "../../../procedural/landscapes/Landscape";
 import { buildPropPrefab, PROP_KINDS } from "../../../procedural/props/Props";
@@ -23,6 +24,7 @@ import { prefabObject3D } from "../../../procedural/props/PrimitiveObject3D";
 import { createParticleEffect, PARTICLE_PRESETS } from "../../../procedural/particles/ParticlePresets";
 import { buildEmblem, EMBLEM_KINDS } from "../../../procedural/hud3d/Emblems";
 import { createRng, seededNoise } from "../../../procedural/SeededRandom";
+import { CHARACTER_LIGHT_LOOKS as LIGHT_LOOKS, CHARACTER_LIGHT_LOOK_IDS as LIGHT_LOOK_IDS, type CharacterLightLook as LightLook } from "../../../fx/characterLightLooks";
 
 const DEG = Math.PI / 180;
 
@@ -587,6 +589,140 @@ export const CamHandheldModule: DeathModule = {
 };
 
 // ---------------------------------------------------------------------------
+// cam_frame_character (Camera Director)
+// ---------------------------------------------------------------------------
+
+/**
+ * Automatic framing of the character with a named shot, whatever its size: the same math as the map cameras'
+ * "frame" mode (camera/CameraFraming). Angle and an optional slow orbit/push give the presentation its movement.
+ */
+export const CamFrameCharacterModule: DeathModule = {
+	id: "cam_frame_character",
+	name: "Encuadre del personaje",
+	category: "camera",
+	description: "Encuadra solo al personaje (cuerpo entero, medio cuerpo o primer plano) sin escribir coordenadas, con órbita y acercamiento suaves.",
+	defaultParams: { shot: "full", angle: 30, height: 0.15, orbit: 20, pushIn: 0.12, fov: 40 },
+	paramSchema: [
+		{ name: "shot", label: "Plano", type: "select", options: [...CAMERA_SHOTS], default: "full", group: "Encuadre" },
+		{ name: "angle", label: "Ángulo alrededor (°, 0 = de frente)", type: "number", min: -180, max: 180, step: 5, default: 30, group: "Encuadre" },
+		{ name: "height", label: "Altura de la mirada", type: "number", min: -0.6, max: 0.6, step: 0.05, default: 0.15, group: "Encuadre" },
+		{ name: "fov", label: "Campo de visión (°)", type: "number", min: 20, max: 80, step: 1, default: 40, group: "Encuadre" },
+		{ name: "orbit", label: "Órbita durante la toma (°)", type: "number", min: -180, max: 180, step: 5, default: 20, group: "Movimiento" },
+		{ name: "pushIn", label: "Acercamiento (fracción)", type: "number", min: 0, max: 0.5, step: 0.01, default: 0.12, group: "Movimiento" },
+	],
+	apply(ctx, params, keyframes, offset, duration) {
+		const stage = ctx.scene;
+		const dur = resolveDuration(params, duration, 3000);
+		const shot = choice<CameraShot>(params.shot, CAMERA_SHOTS, "full");
+		const angle = num(params, "angle", 30, -180, 180) * DEG;
+		const height = num(params, "height", 0.15, -0.6, 0.6);
+		const orbit = num(params, "orbit", 20, -180, 180) * DEG;
+		const pushIn = num(params, "pushIn", 0.12, 0, 0.5);
+		const fov = num(params, "fov", 40, 20, 80);
+		// The character's size is measured once at the start of the shot (poses must not make the camera breathe).
+		let size: THREE.Box3 | null = null;
+		// "Around" is measured from the character's own front (0° = facing the camera), wherever it faces in the world.
+		let facing = 0;
+		const direction = new THREE.Vector3();
+		trackWindow(ctx, offset, dur, {
+			begin: () => {
+				const root = stage.victimRig.root;
+				const front = root.getWorldDirection(new THREE.Vector3());
+				if (stage.victimRig.faceAxis === "-z") front.negate();
+				facing = front.x * front.x + front.z * front.z > 1e-6 ? Math.atan2(front.x, front.z) : 0;
+				const at = root.getWorldPosition(new THREE.Vector3());
+				size = new THREE.Box3().setFromObject(root);
+				const dims = size.getSize(new THREE.Vector3());
+				if (size.isEmpty() || dims.y > 12) size = new THREE.Box3(new THREE.Vector3(-0.4, 0, -0.3), new THREE.Vector3(0.4, 1.9, 0.3));
+				else size.translate(at.negate());
+			},
+			update: (t) => {
+				if (!size) return;
+				const a = stage.anchor;
+				const yaw = facing + angle + orbit * t;
+				direction.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+				if (stage.camera.fov !== fov) { stage.camera.fov = fov; stage.camera.updateProjectionMatrix(); }
+				const framing = frameSubjects([size.clone().translate(a)], { shot, fov, aspect: stage.camera.aspect || 16 / 9, direction, minDistance: 0.8 });
+				if (!framing) return;
+				const distance = framing.distance * (1 - pushIn * easeOutCubic(t));
+				stage.cameraTarget.copy(framing.target);
+				placeCamera(stage, framing.target.x - direction.x * distance, framing.target.y + height * distance * 0.5, framing.target.z - direction.z * distance);
+				stage.camera.lookAt(stage.cameraTarget);
+			},
+		});
+		cameraKeyframes(ctx, keyframes, offset);
+	},
+};
+
+// ---------------------------------------------------------------------------
+// fx_character_light
+// ---------------------------------------------------------------------------
+
+export const FxCharacterLightModule: DeathModule = {
+	id: "fx_character_light",
+	name: "Luz de presentación",
+	category: "effect",
+	description: "Ilumina al personaje como en un plató (luz principal, de relleno y de contorno) y sigue a la cámara, para que nunca quede oscuro.",
+	defaultParams: { look: "studio", intensity: 1, side: 40 },
+	paramSchema: [
+		{ name: "look", label: "Estilo", type: "select", options: LIGHT_LOOK_IDS, default: "studio", group: "Luz" },
+		{ name: "intensity", label: "Intensidad", type: "number", min: 0, max: 3, step: 0.05, default: 1, group: "Luz" },
+		{ name: "side", label: "Lado de la luz principal (°)", type: "number", min: -90, max: 90, step: 5, default: 40, group: "Luz" },
+	],
+	apply(ctx, params, _keyframes, offset, duration) {
+		const stage = ctx.scene;
+		const dur = resolveDuration(params, duration, 3000);
+		const look = LIGHT_LOOKS[choice<LightLook>(params.look, LIGHT_LOOK_IDS, "studio")];
+		const intensity = num(params, "intensity", 1, 0, 3);
+		const side = num(params, "side", 40, -90, 90) * DEG;
+		const rig = new THREE.Group();
+		rig.name = "fx_character_light";
+		const key = new THREE.DirectionalLight(look.key, 0);
+		const fill = new THREE.DirectionalLight(look.fill, 0);
+		const rim = new THREE.DirectionalLight(look.rim, 0);
+		const ambient = new THREE.AmbientLight(look.fill, 0);
+		const target = new THREE.Object3D();
+		for (const light of [key, fill, rim]) light.target = target;
+		rig.add(key, fill, rim, ambient, target);
+		let remove: (() => void) | null = null;
+		const toCamera = new THREE.Vector3();
+		const aim = (light: THREE.DirectionalLight, yaw: number, up: number, distance: number) => {
+			const dir = toCamera.clone().applyAxisAngle(THREE.Object3D.DEFAULT_UP, yaw);
+			light.position.copy(target.position).addScaledVector(dir, distance).add(new THREE.Vector3(0, up, 0));
+		};
+		trackWindow(ctx, offset, dur, {
+			begin: () => {
+				remove = spawnOwned(ctx, rig);
+			},
+			update: (t) => {
+				target.position.copy(stage.anchor).add(new THREE.Vector3(0, 1, 0));
+				toCamera.copy(stage.camera.position).sub(target.position).setY(0);
+				if (toCamera.lengthSq() < 1e-6) toCamera.set(0, 0, 1);
+				toCamera.normalize();
+				// Quick fade in and out, so cuts in and out of the presentation do not pop.
+				const fade = Math.min(1, t * 8, (1 - t) * 8);
+				key.intensity = look.k * intensity * fade;
+				fill.intensity = look.f * intensity * fade;
+				rim.intensity = look.r * intensity * fade;
+				ambient.intensity = look.ambient * intensity * fade;
+				aim(key, side, 2.5, 4);
+				aim(fill, -side - 0.5, 0.8, 4);
+				aim(rim, Math.PI + side * 0.5, 2.2, 4);
+			},
+			complete: () => {
+				remove?.();
+				remove = null;
+			},
+		});
+		// Seeking or stopping the experience before the window ends must not leave the lights in the scene.
+		return () => {
+			remove?.();
+			remove = null;
+		};
+	},
+};
+
+// ---------------------------------------------------------------------------
 // cam_flyby
 // ---------------------------------------------------------------------------
 
@@ -749,5 +885,7 @@ export const MODULES_3D: readonly DeathModule[] = [
 	Hud3DEmblemModule,
 	CamHandheldModule,
 	CamFlybyModule,
+	CamFrameCharacterModule,
+	FxCharacterLightModule,
 	TrLightWipeModule,
 ];

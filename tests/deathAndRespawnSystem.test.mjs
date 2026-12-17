@@ -1090,7 +1090,7 @@ test("24. Normalización defensiva de elementos, anclajes y sanitización de URL
 	// Test malicious URLs and safe URLs
 	assert.equal(sanitizeImageUrl("javascript:alert(1)"), undefined, "Bloquea javascript: URI");
 	assert.equal(sanitizeImageUrl("vbscript:test"), undefined, "Bloquea vbscript: URI");
-	assert.equal(sanitizeImageUrl("https://example.com/death.png"), "https://example.com/death.png", "Permite HTTPS");
+	assert.equal(sanitizeImageUrl("https://example.com/death.png"), undefined, "Rechaza imágenes externas: solo recursos de la plataforma");
 	assert.equal(sanitizeImageUrl("/assets/icons/skull.svg"), "/assets/icons/skull.svg", "Permite ruta relativa local");
 	assert.equal(sanitizeImageUrl("data:image/png;base64,iVBORw0KGgoAAA"), "data:image/png;base64,iVBORw0KGgoAAA", "Permite data:image/png base64");
 

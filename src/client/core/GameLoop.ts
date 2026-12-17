@@ -608,9 +608,13 @@ export function animate(this: any) {
 
 		// Camera Update
 		if (this.logicCameraSystem?.isViewingLogicCamera) {
+			this.emoteCameraDirector?.release();
 			this.logicCameraSystem.update(rawDt);
 		} else if (this.deathManager?.isDeathCameraActive) {
 			// The death experience timeline drives the camera at the death point.
+			this.emoteCameraDirector?.release();
+		} else if (!isSpectator && this.emoteCameraDirector?.update()) {
+			// The local player's cinematic emote frames the shot (see EmoteCameraDirector).
 		} else {
 			const isFirstPersonSpec = isSpectator && this.deathManager.currentSpectatorPerspective === "first_person";
 

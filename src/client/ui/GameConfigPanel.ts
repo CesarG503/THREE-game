@@ -124,7 +124,8 @@ export class GameConfigPanel {
         tabServer.style.cssText = "background: none; border: none; color: #888; font-size: 16px; cursor: pointer; padding: 5px;"
 
         const tabModes = document.createElement('button')
-        tabModes.textContent = "Modos y Muerte"
+        tabModes.textContent = "Modos y Pantallas"
+        tabModes.title = "Pantallas de carga, transición, muerte y HUD; reglas de cada modo"
         tabModes.style.cssText = "background: none; border: none; color: #888; font-size: 16px; cursor: pointer; padding: 5px;"
         
         tabContainer.appendChild(tabSeq)

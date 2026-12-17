@@ -1,6 +1,11 @@
 import * as THREE from "three";
+import { CAMERA_SHOTS, dampTowards, frameSubjects, type CameraShot } from "../camera/CameraFraming";
+import { isTextInput } from "../input/InteractionCoordinator";
 
-type LogicCameraMode = "fixed" | "free_rotation";
+/** Measured size of each framed character model (see subjectBox). */
+const subjectSizes = new WeakMap<THREE.Object3D, THREE.Box3>();
+
+type LogicCameraMode = "fixed" | "free_rotation" | "frame";
 
 function safeRequestPointerLock(element: any) {
 	if (!element || typeof element.requestPointerLock !== "function") return;
@@ -34,6 +39,10 @@ export class LogicCameraSystem {
 	previousCameraMode: any;
 	previousInputEnabled: boolean | null;
 	isViewingLogicCamera: boolean;
+	/** Smoothed framing state of a "frame" camera; null until its first frame. */
+	private framePosition: THREE.Vector3 | null = null;
+	private frameTarget: THREE.Vector3 | null = null;
+
 	panelElement: HTMLDivElement | null;
 	previewElement: HTMLDivElement | null;
 	previewRenderer: THREE.WebGLRenderer | null;
@@ -433,6 +442,8 @@ export class LogicCameraSystem {
 		}
 
 		this.activeCameraObject = cameraObject;
+		this.framePosition = null;
+		this.frameTarget = null;
 		this.isViewingLogicCamera = true;
 		this.game?.cameraController?.setUIOpen?.(true);
 
@@ -508,17 +519,86 @@ export class LogicCameraSystem {
 		}
 	}
 
-	update() {
+	update(dt = 1 / 60) {
 		if (!this.isViewingLogicCamera || !this.activeCameraObject) return;
-		this.applyCameraTransform();
+		this.applyCameraTransform(dt);
 	}
 
-	applyCameraTransform() {
+	/** Character models a framing camera follows: the local player, or every player in the match. */
+	private frameSubjectModels(scope: string): THREE.Object3D[] {
+		const models: THREE.Object3D[] = [];
+		const local = this.game?.character?.getActiveModelGroup?.();
+		if (local) models.push(local);
+		if (scope === "players") {
+			this.game?.networkManager?.remotePlayers?.forEach?.((player: any) => {
+				const type = player?.currentType;
+				const model = type === "glb" ? player.glbModel?.model : type === "polygon" ? player.polygonModel?.model : player.polygonModelSkin?.model;
+				if (model?.visible !== false && model) models.push(model);
+			});
+		}
+		return models;
+	}
+
+	/**
+	 * Camera Director "frame" mode: the placed camera keeps its angle (from where it stands toward the subjects)
+	 * and moves along it to frame them with the chosen shot. Smoothing avoids jumps; the first frame snaps.
+	 */
+	/**
+	 * A subject's box at its current place. Its size is measured the first time the model is framed and kept:
+	 * re-measuring live geometry while the camera moves gave runaway sizes on some character models, which the
+	 * framing then fed back into the camera. An implausible measure falls back to a standing human's size.
+	 */
+	subjectBox(model: THREE.Object3D): THREE.Box3 {
+		const at = model.getWorldPosition(new THREE.Vector3());
+		let local = subjectSizes.get(model);
+		if (!local) {
+			local = new THREE.Box3().setFromObject(model);
+			const size = local.getSize(new THREE.Vector3());
+			if (local.isEmpty() || size.y > 12 || size.x > 12 || size.z > 12) local = new THREE.Box3(new THREE.Vector3(-0.4, 0, -0.3), new THREE.Vector3(0.4, 1.9, 0.3));
+			else local.translate(at.clone().negate());
+			subjectSizes.set(model, local);
+		}
+		return local.clone().translate(at);
+	}
+
+	/** Where a "frame" camera should stand now (no smoothing); null without subjects. */
+	computeFraming(source: LogicCameraObject, fov: number, aspect: number) {
+		const props = source.userData.logicProperties || {};
+		const boxes = this.frameSubjectModels(props.frameScope === "players" ? "players" : "self").map((model) => this.subjectBox(model));
+		const origin = source.getWorldPosition(new THREE.Vector3());
+		const center = boxes.reduce((acc, box) => box.isEmpty() ? acc : acc.union(box), new THREE.Box3()).getCenter(new THREE.Vector3());
+		const shot: CameraShot = CAMERA_SHOTS.includes(props.shot) ? props.shot : "full";
+		return frameSubjects(boxes, { shot, fov, aspect, direction: center.sub(origin), margin: Number(props.frameMargin ?? 0.12), minDistance: 1 });
+	}
+
+	private applyFraming(sceneCamera: THREE.PerspectiveCamera, source: LogicCameraObject, props: any, dt: number) {
+		const framing = this.computeFraming(source, sceneCamera.fov, sceneCamera.aspect || 16 / 9);
+		if (!framing) { sceneCamera.position.copy(source.getWorldPosition(new THREE.Vector3())); return; }
+		const sharpness = Math.max(0, Math.min(20, Number(props.smoothing ?? 6)));
+		if (!this.framePosition || !this.frameTarget) {
+			this.framePosition = framing.position.clone();
+			this.frameTarget = framing.target.clone();
+		} else {
+			dampTowards(this.framePosition, framing.position, sharpness, dt);
+			dampTowards(this.frameTarget, framing.target, sharpness, dt);
+		}
+		sceneCamera.position.copy(this.framePosition);
+		sceneCamera.lookAt(this.frameTarget);
+	}
+
+	applyCameraTransform(dt = 1 / 60) {
 		const sceneCamera = this.game?.sceneManager?.camera;
 		const source = this.activeCameraObject;
 		if (!sceneCamera || !source) return;
 
 		const props = source.userData.logicProperties || {};
+		if (props.mode === "frame") {
+			sceneCamera.fov = Number(props.fov ?? 60);
+			sceneCamera.far = 1000;
+			sceneCamera.updateProjectionMatrix();
+			this.applyFraming(sceneCamera, source, props, dt);
+			return;
+		}
 		const offset = Number(props.eyeHeightOffset ?? 0);
 		const position = source.getWorldPosition(new THREE.Vector3());
 		if (offset) position.y += offset;
@@ -551,6 +631,7 @@ export class LogicCameraSystem {
 	}
 
 	handleKeyDown(event: KeyboardEvent) {
+		if (isTextInput(event.target) || isTextInput(document.activeElement)) return;
 		const key = event.key.toLowerCase();
 
 		if (key === "escape") {
@@ -625,9 +706,15 @@ export class LogicCameraSystem {
 			}
 			this.previewSharedRenderer.setSize(260, 148);
 
-			previewCamera.position.copy(cameraObject.getWorldPosition(new THREE.Vector3()));
-			previewCamera.quaternion.copy(cameraObject.getWorldQuaternion(new THREE.Quaternion()));
 			previewCamera.fov = Number(cameraObject.userData.logicProperties?.fov ?? 60);
+			const framing = cameraObject.userData.logicProperties?.mode === "frame" ? this.computeFraming(cameraObject, previewCamera.fov, 260 / 148) : null;
+			if (framing) {
+				previewCamera.position.copy(framing.position);
+				previewCamera.lookAt(framing.target);
+			} else {
+				previewCamera.position.copy(cameraObject.getWorldPosition(new THREE.Vector3()));
+				previewCamera.quaternion.copy(cameraObject.getWorldQuaternion(new THREE.Quaternion()));
+			}
 			previewCamera.far = Number(cameraObject.userData.logicProperties?.far ?? 80);
 			previewCamera.updateProjectionMatrix();
 

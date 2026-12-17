@@ -85,6 +85,9 @@ export interface ScreenPresetDb {
   gameMap?: {
     findFirst(args: Record<string, unknown>): Promise<any>
   }
+  asset?: {
+    findMany(args: { where: { id: { in: string[] } }; select: { id: true; name: true; visibility: true } }): Promise<Array<{ id: string; name: string | null; visibility: string }>>
+  }
   gameMapVersion?: {
     findUnique(args: { where: { id: string }; select: Record<string, unknown> }): Promise<any>
   }
@@ -93,7 +96,9 @@ export interface ScreenPresetDb {
 
 const MAX_SCREEN_PRESET_BYTES = 2 * 1024 * 1024
 const MAX_PHASE_MS = 60_000
-const VALID_KINDS: readonly ScreenPresetKindValue[] = ["LOADING", "TRANSITION"]
+const VALID_KINDS: readonly ScreenPresetKindValue[] = ["LOADING", "TRANSITION", "DEATH"]
+/** Kinds listed when a request names none: the screen slots' kinds. DEATH presets are listed only when asked by name, so clients that predate them never offer a death composition for a loading or transition slot. */
+const DEFAULT_LIST_KINDS: readonly ScreenPresetKindValue[] = ["LOADING", "TRANSITION"]
 const VALID_PROGRESS_MODES = ["none", "bar", "radial", "text", "timeline"] as const
 const ASSET_REF_KEYS = [
   "backgroundImageAssetId",
@@ -145,9 +150,7 @@ export function createScreenPresetService(
   ) {
     const where: Record<string, unknown> = {}
 
-    if (kindInput) {
-      where.kind = normalizeScreenPresetKind(kindInput, ErrorClass)
-    }
+    where.kind = kindInput ? normalizeScreenPresetKind(kindInput, ErrorClass) : { in: [...DEFAULT_LIST_KINDS] }
 
     if (scope === "mine") {
       where.ownerId = userId ?? "__no_authenticated_user__"
@@ -242,6 +245,21 @@ export function createScreenPresetService(
     return toScreenPresetDto(preset, true, canReadDirectly ? versionNumber : undefined)
   }
 
+  /**
+   * A published preset is read by anyone: every asset it references must be readable by others too.
+   * Private assets are never made public here; the creator swaps them or keeps the preset private.
+   */
+  async function assertPublishableAssets(data: unknown) {
+    const ids = collectAssetIds(data)
+    if (!ids.length || !db.asset) return
+    const found = await db.asset.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, visibility: true } })
+    const blocked = found.filter((asset) => asset.visibility === "PRIVATE")
+    if (blocked.length) {
+      const names = blocked.slice(0, 3).map((asset) => `«${asset.name || asset.id}»`).join(", ")
+      throw new ErrorClass(400, `No se puede publicar: usa recursos privados que otros no pueden cargar (${names}${blocked.length > 3 ? "…" : ""}). Cámbialos por recursos públicos o no listados, o deja el preset privado.`)
+    }
+  }
+
   async function createScreenPreset(input: ScreenPresetWriteInput, ownerId: string) {
     const name = normalizeName(input.name, ErrorClass)
     const description = normalizeOptionalText(input.description, 500, "Descripción inválida", ErrorClass)
@@ -250,6 +268,7 @@ export function createScreenPresetService(
     const isPublished = normalizeBoolean(input.isPublished, false, ErrorClass)
     const data = normalizeScreenPresetData(input.data, kind, ErrorClass)
     const notes = normalizeOptionalText(input.notes, 300, "Notas de versión inválidas", ErrorClass) ?? "Versión inicial del screen preset"
+    if (isPublished) await assertPublishableAssets(data)
     const slug = await createUniqueSlug(db, name)
 
     const created = (await db.$transaction(async (tx) => {
@@ -287,15 +306,16 @@ export function createScreenPresetService(
         versions: {
           orderBy: { version: "desc" },
           take: 1,
-          select: { version: true },
+          select: { version: true, data: true },
         },
       },
     })) as {
       id: string
       ownerId: string | null
       kind: ScreenPresetKindValue
+      isPublished?: boolean
       currentVersionId: string | null
-      versions: Array<{ version: number }>
+      versions: Array<{ version: number; data?: unknown }>
     } | null
 
     if (!existing) throw new ErrorClass(404, "Screen preset no encontrado")
@@ -308,6 +328,12 @@ export function createScreenPresetService(
     const shouldCreateVersion = input.data !== undefined
     const data = shouldCreateVersion ? normalizeScreenPresetData(input.data, kind ?? existing.kind, ErrorClass) : null
     const notes = normalizeOptionalText(input.notes, 300, "Notas de versión inválidas", ErrorClass)
+    if (isPublished ?? existing.isPublished === true) {
+      if (data) await assertPublishableAssets(data)
+      else if (isPublished === true) {
+        await assertPublishableAssets(existing.versions[0]?.data)
+      }
+    }
 
     const updated = (await db.$transaction(async (tx) => {
       let currentVersionId = existing.currentVersionId
@@ -536,7 +562,7 @@ export function normalizeScreenPresetKind(
   ErrorClass: HttpErrorCtor = ScreenPresetValidationError,
 ): ScreenPresetKindValue {
   if (typeof value !== "string" || !value.trim()) {
-    throw new ErrorClass(400, "Tipo de screen preset requerido (LOADING o TRANSITION)")
+    throw new ErrorClass(400, "Tipo de screen preset requerido (LOADING, TRANSITION o DEATH)")
   }
   const upper = value.trim().toUpperCase()
   if (!VALID_KINDS.includes(upper as ScreenPresetKindValue)) {
@@ -576,10 +602,14 @@ export function normalizeScreenPresetData(
   }
   const kind = dataKind ?? expectedKind
   if (!kind) {
-    throw new ErrorClass(400, "Tipo de screen preset requerido (LOADING o TRANSITION)")
+    throw new ErrorClass(400, "Tipo de screen preset requerido (LOADING, TRANSITION o DEATH)")
   }
 
   const isLoading = kind === "LOADING"
+  const isDeath = kind === "DEATH"
+  if (isDeath && value.motion === undefined) {
+    throw new ErrorClass(400, "Un preset de muerte guarda una composición Viper Motion (motion)")
+  }
   if (value.minDurationMs !== undefined && (typeof value.minDurationMs !== "number" || !Number.isFinite(value.minDurationMs))) {
     throw new ErrorClass(400, "minDurationMs inválido")
   }
@@ -594,7 +624,7 @@ export function normalizeScreenPresetData(
   let motion: Record<string, unknown> | undefined
   if (value.motion !== undefined) {
     try {
-      assertValidMotionComposition(value.motion, isLoading ? "loading" : "transition")
+      assertValidMotionComposition(value.motion, isDeath ? "death" : isLoading ? "loading" : "transition")
     } catch (err) {
       const message = err instanceof Error ? err.message : "Viper Motion: composicion invalida"
       throw new ErrorClass(400, message)
@@ -734,6 +764,22 @@ function normalizePhases(raw: unknown, isLoading: boolean, ErrorClass: HttpError
       tracks: Array.isArray(item.tracks) ? item.tracks.slice(0, 32) : [],
     }
   })
+}
+
+/** Asset ids a preset references: any `assetId` / `…AssetId` string and `…AssetIds` lists, at any depth (bounded). */
+export function collectAssetIds(value: unknown): string[] {
+  const ids = new Set<string>()
+  const walk = (node: unknown, depth: number) => {
+    if (depth > 12 || ids.size > 200 || node === null || typeof node !== "object") return
+    if (Array.isArray(node)) { for (const item of node) walk(item, depth + 1); return }
+    for (const [key, child] of Object.entries(node as Record<string, unknown>)) {
+      if (/assetId$/i.test(key) && typeof child === "string" && child) ids.add(child)
+      else if (/assetIds$/i.test(key) && Array.isArray(child)) for (const id of child) { if (typeof id === "string" && id) ids.add(id) }
+      else walk(child, depth + 1)
+    }
+  }
+  walk(value, 0)
+  return [...ids]
 }
 
 function hasUnsafeKeys(value: unknown, depth: number): boolean {

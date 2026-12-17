@@ -1,6 +1,7 @@
 import type { ItemLike } from "../types";
 import { ensureItemUid, getItemUid } from "./ItemInstance";
 import { isTextInput } from "../input/InteractionCoordinator";
+import { isHotbarBlocked as checkHotbarBlocked } from "../input/keyboardGuards";
 
 export class InventoryManager {
   uiSlots: NodeListOf<Element>;
@@ -39,11 +40,22 @@ export class InventoryManager {
     this.updateUI();
   }
 
+  private isHotbarBlocked(): boolean {
+    return checkHotbarBlocked({
+      isPaused: this.game?.cameraController?.isPaused,
+      isChatOpen: this.game?.chatManager?.isChatOpen,
+      isEmoteWheelOpen: this.game?.emoteWheel?.isOpen,
+      isActiveEmoteOverlayOpen: this.game?.activeEmoteOverlay?.isOpen,
+      blocksMovement: this.game?.interaction?.blocksMovement,
+    });
+  }
+
   setupEventListeners() {
     document.addEventListener("keydown", (e: KeyboardEvent) => {
       const profile = this.game?.playerConfigManager?.getCurrentProfile?.();
       if (profile?.disableInteraction) return;
       if (isTextInput(e.target) || isTextInput(document.activeElement)) return;
+      if (this.isHotbarBlocked()) return;
 
       const key = parseInt(e.key, 10);
       if (!isNaN(key) && key >= 1 && key <= this.capacity) {
@@ -55,6 +67,7 @@ export class InventoryManager {
       const profile = this.game?.playerConfigManager?.getCurrentProfile?.();
       if (profile?.disableInteraction) return;
       if (isTextInput(e.target) || isTextInput(document.activeElement)) return;
+      if (this.isHotbarBlocked()) return;
 
       if (!e.shiftKey) {
         if (e.deltaY > 0) {

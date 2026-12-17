@@ -57,6 +57,7 @@ import {
 	type ScreenTemplateDefinition,
 } from "./ScreenTemplates";
 import { buildScreenTrackCatalog } from "./ScreenTrackCatalog";
+import { ScreenThumbnailRegistry } from "./ScreenCards";
 
 export interface ScreenPresetEditorOptions {
 	/** Optional preset id (`template:<name>` or saved preset id) to open directly. */
@@ -139,6 +140,8 @@ export class ScreenPresetEditor {
 	private selectedTrackId: string | null = null;
 
 	private savedPresets: PlatformScreenPreset[] = [];
+	/** Real thumbnails of the gallery (the same poster + hover preview as the map's screen cards). */
+	private galleryThumbs: ScreenThumbnailRegistry | null = null;
 	private presetsLoading = false;
 	private presetsError = "";
 	private selectedGalleryId: string | null = null;
@@ -316,6 +319,8 @@ export class ScreenPresetEditor {
 		}
 		this.stopLivePreview();
 		this.stopFullscreenPreview();
+		this.galleryThumbs?.dispose();
+		this.galleryThumbs = null;
 		if (this.studioEditor) {
 			this.studioEditor.dispose();
 			this.studioEditor = null;
@@ -695,7 +700,8 @@ export class ScreenPresetEditor {
 			}
 		}
 
-		if (this.options.onSelect && this.store.presetId && !this.options.onSaveAndApply) {
+		// A template chosen as-is (read-only) is used with one click; edited screens use "Guardar y aplicar".
+		if (this.options.onSelect && this.store.presetId && (!this.options.onSaveAndApply || this.store.readOnly)) {
 			const useBtn = document.createElement("button");
 			useBtn.type = "button";
 			useBtn.className = "screen-editor-use-btn";
@@ -756,6 +762,8 @@ export class ScreenPresetEditor {
 	private renderBody(): void {
 		if (!this.bodyEl) return;
 		this.disposeGraphEditor();
+		this.galleryThumbs?.dispose();
+		this.galleryThumbs = null;
 		this.bodyEl.replaceChildren();
 
 		const leftPane = document.createElement("div");
@@ -894,7 +902,7 @@ export class ScreenPresetEditor {
 		scroll.appendChild(tplTitle);
 
 		const tplGrid = document.createElement("div");
-		tplGrid.style.cssText = "display:flex;flex-direction:column;gap:8px;";
+		tplGrid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;";
 		const matchingTpls = SCREEN_TEMPLATES.filter((t) => this.galleryFilter === "ALL" || t.kind === this.galleryFilter);
 
 		for (const tpl of matchingTpls) {
@@ -913,10 +921,10 @@ export class ScreenPresetEditor {
 			};
 
 			const topRow = document.createElement("div");
-			topRow.style.cssText = "display:flex;gap:10px;align-items:center;";
+			topRow.style.cssText = "display:flex;flex-direction:column;gap:8px;";
 
-			const thumb = document.createElement("div");
-			thumb.style.cssText = `width:68px;height:42px;border-radius:5px;flex-shrink:0;background:${tpl.thumbnail};border:1px solid ${StudioTokens.colors.borderNormal};`;
+			// The real composition as its poster, playing while the card is hovered or focused.
+			const thumb = this.galleryThumbnail(createScreenTemplate(tpl.presetId)?.motion ?? null, tpl.kind, tpl.name, tpl.thumbnail, card);
 
 			const meta = document.createElement("div");
 			meta.style.cssText = "display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;";
@@ -925,11 +933,12 @@ export class ScreenPresetEditor {
 			name.style.cssText = "font-size:12px;";
 			const desc = document.createElement("span");
 			desc.textContent = tpl.description;
-			desc.style.cssText = `font-size:10.5px;color:${StudioTokens.colors.textSecondary};line-height:1.3;`;
+			desc.title = tpl.description;
+			desc.style.cssText = `font-size:10.5px;color:${StudioTokens.colors.textSecondary};line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;`;
 			meta.append(name, desc);
 
 			const badges = document.createElement("div");
-			badges.style.cssText = "display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end;flex-shrink:0;";
+			badges.style.cssText = "display:flex;align-items:center;gap:4px;flex-wrap:wrap;";
 			const badge = document.createElement("span");
 			badge.textContent = tpl.kind === "LOADING" ? "Carga" : "Transición";
 			badge.style.cssText = `font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:999px;background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textSecondary};border:1px solid ${StudioTokens.colors.borderNormal};`;
@@ -942,15 +951,18 @@ export class ScreenPresetEditor {
 			}
 
 			topRow.append(thumb, meta, badges);
+			card.tabIndex = 0;
+			card.setAttribute("role", "button");
+			card.setAttribute("aria-label", `${tpl.name}: ver en grande`);
+			card.onkeydown = (e) => {
+				if (e.target === card && (e.key === "Enter" || e.key === " ")) {
+					e.preventDefault();
+					this.selectTemplateInGallery(tpl, false);
+				}
+			};
 
 			const actions = document.createElement("div");
 			actions.style.cssText = "display:flex;gap:6px;justify-content:flex-end;";
-
-			const inspectBtn = document.createElement("button");
-			inspectBtn.type = "button";
-			inspectBtn.textContent = "Ver ajustes";
-			inspectBtn.style.cssText = `padding:4px 9px;border-radius:5px;border:1px solid ${StudioTokens.colors.borderNormal};background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textSecondary};font-size:10.5px;cursor:pointer;`;
-			inspectBtn.onclick = () => this.selectTemplateInGallery(tpl, true);
 
 			const dupBtn = document.createElement("button");
 			dupBtn.type = "button";
@@ -962,19 +974,9 @@ export class ScreenPresetEditor {
 				this.duplicateCurrentAsPreset();
 			};
 
-			const studioBtn = document.createElement("button");
-			studioBtn.type = "button";
-			studioBtn.textContent = "Abrir en el Studio";
-			studioBtn.title = "Crea tu copia y ábrela directamente en el Studio avanzado.";
-			studioBtn.setAttribute("aria-label", `Abrir una copia de «${tpl.name}» en el Studio avanzado`);
-			studioBtn.style.cssText = `padding:4px 9px;border-radius:5px;border:1px solid ${StudioTokens.colors.accentBorder};background:transparent;color:${StudioTokens.colors.accent};font-size:10.5px;font-weight:700;cursor:pointer;`;
-			studioBtn.onclick = () => {
-				this.selectTemplateInGallery(tpl, false);
-				this.openTemplateCopyInStudio();
-			};
-
-			actions.append(inspectBtn, dupBtn);
-			if (tpl.id.startsWith("motion_")) actions.appendChild(studioBtn);
+			// Clicking the card selects it and the top bar offers Usar / Personalizar / Studio for the selection:
+			// only "Personalizar" is repeated per card (fewer identical buttons in the first screen).
+			actions.append(dupBtn);
 			card.append(topRow, actions);
 			tplGrid.appendChild(card);
 		}
@@ -1019,7 +1021,7 @@ export class ScreenPresetEditor {
 				scroll.appendChild(empty);
 			} else {
 				const list = document.createElement("div");
-				list.style.cssText = "display:flex;flex-direction:column;gap:8px;";
+				list.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;";
 				const currentUserId = getStoredAuth()?.user?.id ?? null;
 
 				for (const preset of matchingSaved) {
@@ -1072,7 +1074,8 @@ export class ScreenPresetEditor {
 					};
 					actions.appendChild(editBtn);
 
-					card.append(row, info, actions);
+					const savedThumb = this.galleryThumbnail(extractPresetData(preset)?.motion ?? null, preset.kind, preset.name, undefined, card);
+					card.append(savedThumb, row, info, actions);
 					list.appendChild(card);
 				}
 				scroll.appendChild(list);
@@ -1080,6 +1083,23 @@ export class ScreenPresetEditor {
 		}
 
 		container.appendChild(scroll);
+	}
+
+	/** A 16:9 gallery thumbnail: the composition's real poster, animated while `trigger` is hovered or focused. */
+	private galleryThumbnail(motion: MotionComposition | null, kind: ScreenPresetKind, label: string, backdrop: string | undefined, trigger: HTMLElement): HTMLElement {
+		const host = document.createElement("div");
+		host.style.cssText = `position:relative;width:100%;aspect-ratio:16/9;border-radius:6px;overflow:hidden;background:${backdrop ?? "#0b0e16"};border:1px solid ${StudioTokens.colors.borderNormal};`;
+		this.galleryThumbs ??= new ScreenThumbnailRegistry();
+		const mapName = this.options.previewContext?.mapName || "Arena VIPER";
+		const variables: Record<string, string> = kind === "LOADING"
+			? { map_name: mapName, mode: "Partida", percent: "68", stage: "Cargando objetos", progress_label: "Cargando... 68%" }
+			: { map_name: mapName, from_map: mapName, to_map: "Arena VIPER", mode: "Partida" };
+		// Mounted once the card is in the document, so the registry can size it.
+		queueMicrotask(() => {
+			if (this.disposed || !host.isConnected || !this.galleryThumbs) return;
+			this.galleryThumbs.mountThumbnail(host, { composition: motion, context: kind === "LOADING" ? "loading" : "transition", variables, fallbackLabel: label, fallbackBackdrop: backdrop, interactiveTrigger: trigger });
+		});
+		return host;
 	}
 
 	// ─── Editor Pane (Basic & Advanced Modes) ─────────────────────────────

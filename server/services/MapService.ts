@@ -89,7 +89,7 @@ export async function createMap(input: MapWriteInput, ownerId: string) {
       data: { currentVersionId: version.id },
       include: mapInclude,
     })
-  })
+  }, MAP_WRITE_TRANSACTION)
 
   return toMapDto(created, true)
 }
@@ -153,7 +153,7 @@ export async function updateMap(identifier: string, input: MapWriteInput, ownerI
       },
       include: mapInclude,
     })
-  })
+  }, MAP_WRITE_TRANSACTION)
 
   return toMapDto(updated, true)
 }
@@ -178,6 +178,12 @@ export async function deleteMap(identifier: string, ownerId: string) {
   await prisma.gameMap.delete({ where: { id: map.id } })
   return { ok: true }
 }
+
+/**
+ * Map versions carry the whole map JSON (hundreds of KB with emotes and screens). Prisma's default 5 s
+ * interactive-transaction timeout failed real saves with HTTP 500 while the database was busy.
+ */
+const MAP_WRITE_TRANSACTION = { maxWait: 5_000, timeout: 15_000 } as const
 
 const mapInclude = {
   owner: {

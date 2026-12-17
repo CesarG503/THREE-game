@@ -1,4 +1,6 @@
 import { getControllerDamage } from '../utils/DamageController';
+import { isTextInput } from "../input/InteractionCoordinator";
+import { worldMotionFeed } from "../fx/WorldMotionTexture";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { animate } from "animejs";
@@ -839,6 +841,9 @@ export function emitSignal(this: any, signalId: string) {
 
 	// Death experience phases can wait for map signals.
 	this.deathManager?.onLogicSignal?.(signalId);
+	// The Viper Motion HUD presents signals; it never acts on them.
+	this.motionHud?.onLogicSignal(signalId);
+	worldMotionFeed.onLogicSignal(signalId);
 
 	if (this.sceneManager && this.sceneManager.scene) {
 		this.sceneManager.scene.traverse((obj: any) => {
@@ -1575,6 +1580,7 @@ export function triggerGravitySphere(this: any, sphereObj: any) {
 	};
 
 	const keydownHandler = (e: KeyboardEvent) => {
+		if (isTextInput(e.target) || isTextInput(document.activeElement)) return;
 		const k = e.key.toLowerCase();
 		if (k === "escape") {
 			e.preventDefault();

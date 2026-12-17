@@ -4742,6 +4742,8 @@ export class ConstructionMenu {
         }
         this.refreshLogicList();
 
+        if (road.roadSettings.checkpoints) road.syncTransformFromMesh();
+
         // Select the new road in inspector & open panel
         if (this.game.objectInspector) {
             this.game.objectInspector.show(road);

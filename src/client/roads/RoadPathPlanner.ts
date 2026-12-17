@@ -17,7 +17,11 @@ const MAX_MANUAL_GRADE = 1.25;
 
 /** Same curve and arc-length parameterization for preview, mesh and finish line. */
 export function createRoadCurve(settings: RoadTrackSettings, offset = { x: 0, z: 0 }) {
-    const curve = new THREE.CatmullRomCurve3(settings.points.map(p => new THREE.Vector3(p.x - offset.x, 0, p.z - offset.z)),
+    const points = settings.points.map(p => new THREE.Vector3(p.x - offset.x, 0, p.z - offset.z));
+    // With only two knots CatmullRomCurve3 reuses the same extrapolation
+    // vector at both ends, turning back before the start and shifting every gate.
+    if (points.length === 2) points.splice(1, 0, points[0]!.clone().lerp(points[1]!, 0.5));
+    const curve = new THREE.CatmullRomCurve3(points,
         settings.closed && settings.points.length >= 3, settings.pathVersion === 1 ? 'centripetal' : 'catmullrom', settings.tension ?? 0.5);
     curve.arcLengthDivisions = Math.min(16384, Math.max(512, settings.points.length * 32));
     return curve;

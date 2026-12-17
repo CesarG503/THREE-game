@@ -1,3 +1,4 @@
+import { removeRoadPoints, syncRoadCheckpoints } from "../roads/RoadCheckpoints";
 import { clearMapBorder } from "../utils/MapObjectBorder";
 import { getControllerDamage } from '../utils/DamageController';
 import * as THREE from "three";
@@ -270,6 +271,11 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 		}
 	});
 	this.editableMapObjects = this.sceneManager.scene.children.filter((obj: any) => obj.userData?.isEditableMapObject);
+	// Wait until every saved sensor has its final UUID, regardless of object order.
+	for (const road of this.editableMapObjects.filter((obj: any) => obj.userData.isRoadTrack)) {
+		road.game = this;
+		syncRoadCheckpoints(road);
+	}
 
 	if (this.editorGroupManager) {
 		const groups = this.editorHierarchy?.getAllNodes().filter((n: any) => n.isGroup) || [];
@@ -553,7 +559,7 @@ export function _loadSingleMapObject(this: any, data: any) {
 	if (!data || !data.type || data.type === "group_pivot") return;
 
 	if (data.uuid) {
-		this.deleteObjectByUuid(data.uuid);
+		this.deleteObjectByUuid(data.uuid, true);
 	}
 
 	const tempItem = new MapObjectItem(
@@ -634,18 +640,23 @@ export function _loadSingleMapObject(this: any, data: any) {
 				}
 			}
 		}
+		if (lastObj.userData.isRoadTrack) {
+			lastObj.game = this;
+			syncRoadCheckpoints(lastObj);
+		}
 		if (this.editorExplorer) {
 			this.editorExplorer.renderTree();
 		}
 	}
 }
 
-export function deleteObjectByUuid(this: any, uuid: string) {
+export function deleteObjectByUuid(this: any, uuid: string, replacing = false) {
 	if (!uuid) return;
 	const obj = this.sceneManager.scene.children.find((c: any) => c.userData && c.userData.uuid === uuid);
 	if (!obj) return;
 	clearMapBorder(obj);
 	if (obj.userData.isRoadTrack && typeof obj.dispose === "function") {
+		if (!replacing) removeRoadPoints(this, uuid);
 		obj.dispose();
 	} else if (obj.userData.rigidBody) {
 		try { this.world.removeRigidBody(obj.userData.rigidBody); } catch (e) { }

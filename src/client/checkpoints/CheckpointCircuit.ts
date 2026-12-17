@@ -18,6 +18,8 @@ export interface CheckpointSettings extends CircuitSettings {
     name: string;
     radius?: number;
     shapeType?: string;
+    roadId?: string;
+    roadSlot?: string;
     checkpointOrder: number;
     checkpointEnabled: boolean;
     detection: "touch" | "center";
@@ -44,6 +46,12 @@ export function circuits(scene: THREE.Scene): Map<string, Point[]> {
             || a.userData.uuid.localeCompare(b.userData.uuid));
     }
     return groups;
+}
+
+export function selectedCheckpoints(game: any, point: Point) {
+    const selected: Point[] = game.editorSelection?.getSelectedObjects?.() ?? [];
+    return selected.includes(point) && selected.every(p => p.userData.mapObjectType === CHECKPOINT &&
+        p.userData.logicProperties.circuitId === point.userData.logicProperties.circuitId) ? selected : [point];
 }
 
 export function circuitSettings(p: Partial<CircuitSettings>): CircuitSettings {

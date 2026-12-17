@@ -1,3 +1,4 @@
+import { syncRoadCheckpoints } from "./RoadCheckpoints";
 import { readAnimatedTexture } from "../fx/AnimatedTextureSettings";
 import { prepareAnimatedMaterial } from "../fx/AnimatedTextureRuntime";
 import { installGalleryMaterial } from "../fx/ProceduralGallery";
@@ -158,7 +159,7 @@ export class RoadTrackObject extends THREE.Mesh {
             );
         }
 
-        this.syncTransformFromMesh();
+        this.syncTransformFromMesh(false);
 
         // Center is used purely as horizontal offset to center BufferGeometry around (0,0,0)
         this.userData.trackCenter = center;
@@ -211,6 +212,7 @@ export class RoadTrackObject extends THREE.Mesh {
         }
 
         this.updateMatrixWorld(true);
+        if (!options.skipPhysics) syncRoadCheckpoints(this);
     }
 
     private updateCityPaint() {
@@ -234,7 +236,7 @@ export class RoadTrackObject extends THREE.Mesh {
     }
 
     /** Keep saved settings and the collider aligned with the authoritative mesh pose. */
-    public syncTransformFromMesh() {
+    public syncTransformFromMesh(syncPoints = true) {
         const position = { x: this.position.x, y: this.position.y, z: this.position.z };
         const rotation = { x: this.rotation.x, y: this.rotation.y, z: this.rotation.z };
         this.roadSettings.worldPosition = position;
@@ -256,6 +258,7 @@ export class RoadTrackObject extends THREE.Mesh {
             body.setRotation(this.quaternion, true);
         }
         this.updateMatrixWorld(true);
+        if (syncPoints) syncRoadCheckpoints(this);
     }
 
     public setWorldPosition(x: number, y: number, z: number) {

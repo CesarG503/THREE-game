@@ -19,6 +19,7 @@ export interface HeightKeypoint {
 
 export interface RoadTrackSettings {
     city?: CityStreetNetwork;
+    checkpoints?: import("./RoadCheckpoints").RoadCheckpointSettings | null;
     structures?: RoadStructureSettings;
     crossingOrderReversed?: boolean; // preserve stroke chronology when reversing travel direction
     pathVersion?: 1; // validated centripetal path; absent on legacy maps
@@ -57,6 +58,7 @@ export interface RoadTrackSettings {
 export function getDefaultRoadSettings(): RoadTrackSettings {
     return {
         name: "Pista 1",
+        checkpoints: null,
         width: 12,
         closed: true,
         autoCloseLoop: false,

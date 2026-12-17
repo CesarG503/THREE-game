@@ -75,7 +75,7 @@ export function updateMapBorder(obj: THREE.Object3D) {
     }
 }
 
-export function renderMapBorder(panel: HTMLElement, obj: THREE.Object3D, commit: () => void) {
+export function renderMapBorder(panel: HTMLElement, obj: THREE.Object3D, commit: () => void, targets: THREE.Object3D[] = [obj]) {
     const style = settings(obj);
     panel.style.cssText = "margin-top:10px;padding-top:8px;border-top:1px solid #444;display:grid;gap:8px;font-size:12px;color:#ccc";
     const visible = document.createElement("input");
@@ -86,14 +86,16 @@ export function renderMapBorder(panel: HTMLElement, obj: THREE.Object3D, commit:
     label.append(visible, "Mostrar borde");
     const controls = document.createElement("div");
     panel.append(label, controls);
-    const apply = () => {
-        const texture = obj.userData.textureSettings ??= {};
-        texture.border = { ...style };
-        if (obj.userData.isRoadTrack) obj.userData.roadSettings.textureSettings = texture;
-        updateMapBorder(obj);
+    const apply = (key: keyof MapBorder) => {
+        for (const target of targets) {
+            const texture = target.userData.textureSettings ??= {};
+            texture.border = { ...settings(target), [key]: style[key] };
+            if (target.userData.isRoadTrack) target.userData.roadSettings.textureSettings = texture;
+            updateMapBorder(target);
+        }
     };
     const toggle = () => { controls.style.display = style.visible ? "grid" : "none"; };
-    visible.onchange = () => { style.visible = visible.checked; toggle(); apply(); commit(); };
+    visible.onchange = () => { style.visible = visible.checked; toggle(); apply("visible"); commit(); };
     controls.style.gap = "6px";
     toggle();
     for (const [key, name] of [["color", "Color del borde"], ["width", "Grosor del borde"], ["opacity", "Opacidad del borde"]] as const) {
@@ -116,7 +118,7 @@ export function renderMapBorder(panel: HTMLElement, obj: THREE.Object3D, commit:
         input.oninput = () => {
             if (key === "color") style.color = input.value;
             else { style[key] = input.valueAsNumber; show(); }
-            apply();
+            apply(key);
         };
         input.onchange = commit;
         row.append(input);

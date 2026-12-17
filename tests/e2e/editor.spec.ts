@@ -1377,3 +1377,89 @@ test('race HUD notices and standings can be dragged and saved for a role', async
   expect(visible).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test('road checkpoints follow the mesh, support manual placement and share H appearance by circuit', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.evaluate(() => {
+    document.getElementById('viper-route-loading')?.remove();
+    const g = (window as any).game;
+    g.constructionMenu.createNewRoadTrack({ name: 'Autopista', closed: false, width: 10,
+      points: [{ x: -50, y: 0, z: 0 }, { x: 50, y: 0, z: 0 }] });
+    const e = g.constructionMenu.roadTrackEditor;
+    e.zoom = 4;
+    e.draw2D();
+  });
+  const editor = page.locator('#road-track-editor');
+  await editor.getByText('Puntos de control', { exact: true }).click();
+  await editor.getByLabel('Activar puntos de control').check();
+  const count = editor.getByLabel('Cantidad automática');
+  await count.fill('3');
+  await count.press('Tab');
+  const points = () => page.evaluate(() => (window as any).game.sceneManager.scene.children
+    .filter((p: any) => p.userData.logicProperties?.roadId)
+    .sort((a: any,b: any) => a.userData.logicProperties.checkpointOrder - b.userData.logicProperties.checkpointOrder)
+    .map((p: any) => {
+      const c = p.userData.rigidBody.collider(0);
+      return { id: p.userData.uuid, x: p.position.x, y: p.position.y, z: p.position.z, color: p.material.color.getHexString(), opacity: p.material.opacity,
+        width: 2 * c.halfExtents().x, sensor: c.isSensor(), error: p.position.distanceTo(c.translation()),
+        line: p.children.find((o: any) => o.userData.isMapBorder)?.material.linewidth };
+    }));
+  expect((await points()).map(p => Math.round(p.x))).toEqual([-50, 0, 50]);
+  expect((await points()).every(p => p.sensor && p.width === 11)).toBe(true);
+  const pixel = (x: number) => page.evaluate(x => {
+    const e = (window as any).game.constructionMenu.roadTrackEditor;
+    const p = e.worldToCanvas(x, 0), box = e.canvas.getBoundingClientRect();
+    return { x: p.x + box.left, y: p.y + box.top };
+  }, x);
+  const start = await pixel(22), end = await pixel(33);
+  await page.mouse.click(start.x, start.y);
+  await expect(editor.getByLabel('Manual · distancia (m)')).toBeVisible();
+  const initial = await points();
+  expect(initial).toHaveLength(4);
+  await page.screenshot({ path: '/tmp/veta-road-gate-preview.png' });
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 6 });
+  await page.mouse.up();
+  expect((await points())[2].x).toBeCloseTo(33, 0);
+  await count.fill('0');
+  await count.press('Tab');
+  expect(await points()).toHaveLength(1);
+  await editor.getByLabel('Activar puntos de control').uncheck();
+  expect(await points()).toHaveLength(0);
+  await editor.getByLabel('Activar puntos de control').check();
+  expect((await points())[0].id).toEqual(initial[2].id);
+  await count.fill('3');
+  await count.press('Tab');
+  await editor.getByRole('button', { name: 'Editar todos en H' }).click();
+  await page.getByRole('button', { name: 'Editar solo este punto', exact: true }).click();
+  await page.getByRole('button', { name: 'Seleccionar todos los puntos (4)' }).click();
+  await page.getByLabel('Color del objeto', { exact: true }).fill('#fb4671');
+  await page.getByLabel('Opacidad del objeto', { exact: true }).fill('0.4');
+  await page.getByLabel('Mostrar borde', { exact: true }).uncheck();
+  expect((await points()).every(p => p.line === undefined)).toBe(true);
+  await page.getByLabel('Mostrar borde', { exact: true }).check();
+  await page.getByLabel('Grosor del borde').fill('4');
+  expect((await points()).every(p => p.line === 4 && p.color === 'fb4671' && p.opacity === 0.4)).toBe(true);
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const road = g.constructionMenu.roadTrackEditor.currentRoad;
+    road.updateRoad({ width: 16 });
+    road.setWorldPosition(15, 4, -10);
+    road.setWorldRotation(0, Math.PI / 2, 0);
+    const saved = JSON.parse(JSON.stringify(g.saveMap()));
+    saved.objects.reverse();
+    g.loadMap(saved);
+  });
+  const loaded = await points();
+  expect(loaded.map(p => p.id)).toEqual(initial.map(p => p.id));
+  expect(loaded.every(p => p.width === 17 && p.error < 0.001 && p.line === 4 && p.color === 'fb4671' && p.opacity === 0.4)).toBe(true);
+  expect(loaded[2].z).toBeCloseTo(-43, 0);
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.deleteObjectByUuid(g.editableMapObjects.find((o: any) => o.userData.isRoadTrack).userData.uuid);
+  });
+  expect(await points()).toHaveLength(0);
+  expect(errors).toEqual([]);
+});

@@ -329,6 +329,7 @@ export function buildRoadGeometry(
     geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
     geometry.setIndex(indices);
 
+    geometry.userData.roadLength = length2D;
     geometry.computeVertexNormals();
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();

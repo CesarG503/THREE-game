@@ -736,3 +736,75 @@ test('the painted arrow has a filled head joined to its shaft and follows the ed
   geometry.dispose();
   material.dispose();
 });
+
+test('road gates sit on the banked deck, follow transforms and retain a manual signal across count changes', async t => {
+  const { linkedPoints, roadGates, roadGateFrame } = await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
+  const { game, road, world } = fixture();
+  t.after(() => world.free());
+  game._loadSingleMapObject = _loadSingleMapObject.bind(game);
+  game.regenerateObjectPhysics = regenerateObjectPhysics.bind(game);
+  const config = { enabled: true, count: 3, margin: 0.7, manual: [{ id: 'custom', u: 0.25 }] };
+  road.updateRoad({ checkpoints: config, width: 14, banking: 18,
+    heightPoints: [{ distanceNorm: 0, height: 2 }, { distanceNorm: 1, height: 8 }] });
+  const id = road.userData.uuid;
+  const points = () => linkedPoints(game.sceneManager.scene, id).sort((a, b) =>
+    a.userData.logicProperties.checkpointOrder - b.userData.logicProperties.checkpointOrder);
+  const manual = points()[1];
+  assert.equal(manual.userData.logicProperties.roadSlot, 'manual-custom');
+  manual.userData.logicProperties.pointSignal = 'bono';
+  manual.userData.logicProperties.name = 'Puente';
+  road.setWorldRotation(0.4, 1.2, -0.2);
+  road.setWorldPosition(91, 24, -53);
+  const gates = roadGates(road.roadSettings, road.geometry.userData.roadLength);
+  assert.deepEqual(gates.map(g => g.u), [0, 0.25, 0.5, 1]);
+  points().forEach((p, index) => {
+    const frame = roadGateFrame(road, gates[index].u);
+    const bottom = new THREE.Vector3(0, -1.5, 0).applyQuaternion(p.quaternion).add(p.position);
+    near(bottom.distanceTo(road.localToWorld(frame.center)), 0);
+    const collider = p.userData.rigidBody.collider(0);
+    assert.ok(collider.isSensor());
+    near(collider.halfExtents().x, 7.7);
+    near(p.position.distanceTo(collider.translation()), 0);
+    const q = collider.rotation();
+    near(Math.abs(p.quaternion.dot(new THREE.Quaternion(q.x, q.y, q.z, q.w))), 1);
+  });
+  road.updateRoad({ checkpoints: { ...config, count: 5 }, width: 18 });
+  assert.equal(points().length, 5, 'coincident manual control replaces the automatic one');
+  assert.equal(points()[1], manual);
+  near(manual.userData.rigidBody.collider(0).halfExtents().x, 9.7);
+  for (const p of points()) p.userData.logicProperties.lapsToWin = 4;
+  road.updateRoad({ checkpoints: { ...config, enabled: false } });
+  assert.equal(points().length, 0);
+  loadMap.call(game, snapshot(game));
+  const restored = roadIn(game);
+  restored.updateRoad({ checkpoints: { ...restored.roadSettings.checkpoints, enabled: true } });
+  assert.equal(points().length, 4);
+  assert.equal(points()[1].userData.uuid, manual.userData.uuid);
+  assert.equal(points()[1].userData.logicProperties.name, 'Puente');
+  assert.equal(points()[1].userData.logicProperties.pointSignal, 'bono');
+  assert.ok(points().every(p => p.userData.logicProperties.lapsToWin === 4));
+  restored.updateRoad({ checkpoints: null });
+  assert.equal(points().length, 0);
+});
+
+test('closed track gates use the finish stripe last and leave other circuits alone', async t => {
+  const { linkedPoints, roadGates } = await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
+  const { game, road, world } = fixture();
+  t.after(() => world.free());
+  game._loadSingleMapObject = _loadSingleMapObject.bind(game);
+  game.regenerateObjectPhysics = regenerateObjectPhysics.bind(game);
+  const config = { enabled: true, count: 4, margin: 0.5, manual: [{ id: 'extra', u: 0.625 }] };
+  road.updateRoad({ ...getDefaultRoadSettings(), closed: true, checkpoints: config, hasFinishLine: true, finishLineDistanceNorm: 0.25 });
+  const slots = roadGates(road.roadSettings, road.geometry.userData.roadLength);
+  assert.deepEqual(slots.map(s => s.u), [0.5, 0.625, 0.75, 0, 0.25]);
+  const second = new RoadTrackObject({ ...road.roadSettings }, game);
+  game.sceneManager.scene.add(second);
+  second.syncTransformFromMesh();
+  const points = r => linkedPoints(game.sceneManager.scene, r.userData.uuid);
+  assert.equal(points(road).length, 5);
+  assert.equal(points(second).length, 5);
+  assert.notEqual(points(road)[0].userData.logicProperties.circuitId, points(second)[0].userData.logicProperties.circuitId);
+  game.deleteObjectByUuid(road.userData.uuid);
+  assert.equal(points(road).length, 0);
+  assert.equal(points(second).length, 5);
+});

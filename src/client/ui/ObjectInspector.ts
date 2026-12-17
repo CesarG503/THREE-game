@@ -14,7 +14,7 @@ import * as THREE from "three"
 import { StairsUtils } from "../utils/StairsUtils"
 import { RampUtils } from "../utils/RampUtils"
 import { renderMapBorder, updateMapBorder, clearMapBorder } from "../utils/MapObjectBorder"
-import { CHECKPOINT, resizeCheckpoint } from "../checkpoints/CheckpointCircuit"
+import { CHECKPOINT, circuits, resizeCheckpoint, selectedCheckpoints } from "../checkpoints/CheckpointCircuit"
 import { LogicItemsManager } from "./logic_items/LogicItemsManager"
 import { listAssets, uploadAsset } from "../platform/api"
 import { applyMapObjectTexture, normalizeTextureSettings } from "../utils/TextureMapping"
@@ -27,6 +27,10 @@ export class ObjectInspector {
     selectedObject: any;
     logicContainer: HTMLDivElement;
     borderControls: HTMLDivElement;
+    checkpointSelection: HTMLDivElement;
+    colorSection: HTMLElement;
+    colorPicker: HTMLInputElement;
+    opacitySlider: HTMLInputElement;
     refreshSubsurface?: () => void;
     constructor(gameInstance) {
         this.game = gameInstance
@@ -724,6 +728,8 @@ export class ObjectInspector {
 
         // 3. Color Controls
         this.colorSection = this.createSection("Color", (section) => {
+            this.checkpointSelection = document.createElement("div")
+            section.appendChild(this.checkpointSelection)
             const row = document.createElement('div')
             row.style.display = "flex"
             row.style.alignItems = "center"
@@ -731,11 +737,12 @@ export class ObjectInspector {
 
             this.colorPicker = document.createElement('input')
             this.colorPicker.type = "color"
+            this.colorPicker.setAttribute("aria-label", "Color del objeto")
             this.colorPicker.style.border = "none"
             this.colorPicker.style.width = "40px"
             this.colorPicker.style.height = "40px"
             this.colorPicker.style.cursor = "pointer"
-            this.colorPicker.addEventListener('input', (e) => this.updateColor(e.target.value))
+            this.colorPicker.addEventListener('input', () => this.updateColor(this.colorPicker.value))
 
             row.appendChild(this.colorPicker)
 
@@ -750,12 +757,13 @@ export class ObjectInspector {
 
             this.opacitySlider = document.createElement('input')
             this.opacitySlider.type = "range"
+            this.opacitySlider.setAttribute("aria-label", "Opacidad del objeto")
             this.opacitySlider.min = "0"
             this.opacitySlider.max = "1"
             this.opacitySlider.step = "0.1"
             this.opacitySlider.style.width = "60px"
-            this.opacitySlider.addEventListener('input', (e) => {
-                const val = parseFloat(e.target.value)
+            this.opacitySlider.addEventListener('input', () => {
+                const val = this.opacitySlider.valueAsNumber
                 this.updateTransparency(val)
                 this.opacityNumber.value = Math.round(val * 100)
             })
@@ -784,7 +792,7 @@ export class ObjectInspector {
 
                 const normalized = val / 100.0
                 this.updateTransparency(normalized)
-                this.opacitySlider.value = normalized
+                this.opacitySlider.valueAsNumber = normalized
             })
 
             opacityContainer.appendChild(this.opacityNumber)
@@ -1345,10 +1353,35 @@ export class ObjectInspector {
 
         this.refreshSubsurface?.();
         this.animatedTexturePicker?.refresh(isEnv ? this.getEnvironmentGroup(object.userData.mapObjectType, object.userData.groupId)?.texturePath : object.userData.texturePath);
+        this.checkpointSelection.replaceChildren()
+        const isPoint = object.userData.mapObjectType === CHECKPOINT
+        const targets = isPoint ? selectedCheckpoints(this.game, object) : [object]
+        if (isPoint || isRoadTrack) {
+            const all = circuits(this.game.sceneManager.scene).get(isPoint ? object.userData.logicProperties.circuitId : "road:" + object.userData.uuid)
+            if (all?.length && this.game.editorSelection) {
+                const grouped = isPoint && targets.length > 1 && targets.length === all.length
+                const choose = document.createElement("button")
+                choose.style.cssText = "width:100%;margin-bottom:8px;background:#165447;color:#afffe6;border:1px solid #2d8878;border-radius:5px;padding:7px;cursor:pointer"
+                choose.textContent = grouped ? "Editar solo este punto" : "Seleccionar todos los puntos (" + all.length + ")"
+                choose.onclick = () => {
+                    const active = isPoint ? object.userData.uuid : all[0]!.userData.uuid
+                    if (grouped) this.game.editorSelection.selectSingle(active, "checkpoint")
+                    else this.game.editorSelection.setSelection(all.map(p => p.userData.uuid), active, "checkpoint")
+                    this.colorSection.scrollIntoView({ block: "nearest" })
+                }
+                this.checkpointSelection.append(choose)
+                if (targets.length > 1) {
+                    const note = document.createElement("div")
+                    note.style.cssText = "color:#99e8d2;font-size:11px;margin-bottom:8px"
+                    note.textContent = targets.length + " puntos · Color, opacidad, borde, detección y activación en conjunto"
+                    this.checkpointSelection.append(note)
+                }
+            }
+        }
         this.borderControls.replaceChildren()
         this.borderControls.style.display = 'none'
         if (!isEnv && !isGroupPivot && object.userData.mapObjectType !== 'fuel_zone') {
-            renderMapBorder(this.borderControls, object, () => this.game.broadcastObjectUpdate?.(object))
+            renderMapBorder(this.borderControls, object, () => targets.forEach(target => this.game.broadcastObjectUpdate?.(target)), targets)
         }
 
         if (object.userData.mapObjectType === 'fuel_zone') {
@@ -1373,7 +1406,7 @@ export class ObjectInspector {
 
         // Opacity
         if (this.opacitySlider) {
-            this.opacitySlider.value = op
+            this.opacitySlider.value = String(op)
             if (this.opacityNumber) this.opacityNumber.value = Math.round(op * 100)
         }
 
@@ -1813,7 +1846,7 @@ export class ObjectInspector {
                 this.colorPicker.value = "#" + new THREE.Color(segColor).getHexString();
             }
             if (this.opacitySlider) {
-                this.opacitySlider.value = segOpacity;
+                this.opacitySlider.value = String(segOpacity);
             }
             if (this.opacityNumber) {
                 this.opacityNumber.value = Math.round(segOpacity * 100);
@@ -2559,6 +2592,14 @@ export class ObjectInspector {
         }
 
         const colorNum = parseInt(hex.replace('#', '0x'));
+        if (this.selectedObject.userData.mapObjectType === CHECKPOINT) {
+            for (const point of selectedCheckpoints(this.game, this.selectedObject)) {
+                point.userData.color = colorNum;
+                (point.material as THREE.MeshStandardMaterial).color.setHex(colorNum);
+                this.game.broadcastObjectUpdate?.(point);
+            }
+            return;
+        }
 
         if (this.selectedObject.userData.mapObjectType === "tube") {
             const scale = this.selectedObject.userData.originalScale;
@@ -2843,6 +2884,19 @@ export class ObjectInspector {
 
     updateTransparency(opacity) {
         if (!this.selectedObject) return
+        if (this.selectedObject.userData.mapObjectType === CHECKPOINT) {
+            for (const point of selectedCheckpoints(this.game, this.selectedObject)) {
+                point.userData.opacity = opacity;
+                if (!point.userData.invisible) {
+                    const material = point.material as THREE.MeshStandardMaterial;
+                    material.transparent = opacity < 1;
+                    material.opacity = opacity;
+                    material.needsUpdate = true;
+                }
+                this.game.broadcastObjectUpdate?.(point);
+            }
+            return;
+        }
 
         const isEnv = this.selectedObject.userData.mapObjectType?.startsWith("environment_");
         if (isEnv) {

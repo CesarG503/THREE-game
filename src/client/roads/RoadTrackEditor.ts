@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { RoadCheckpointPanel } from "./RoadCheckpointPanel";
 import { RoadEditorContext, roadEditorFrame } from "./RoadEditorContext";
 import { CityStreetEditor, cityMarkingDragType } from "./CityStreetEditor";
 import { type CityStreetNetwork } from "./CityStreetNetwork";
@@ -53,7 +54,8 @@ export class RoadTrackEditor {
         worldPosition: THREE.Vector3; position: THREE.Vector3; quaternion: THREE.Quaternion;
     } | null = null;
     private get cityView() { return this.activeTab === "city" || !!this.settings.city; }
-    private activeTab: "city" | "draw" | "size" | "curves" | "heights" | "transform" = "draw";
+    private checkpointPanel?: RoadCheckpointPanel;
+    private activeTab: "checkpoints" | "city" | "draw" | "size" | "curves" | "heights" | "transform" = "draw";
     private selectedPointIndex: number = -1;
     private hoveredPointIndex: number = -1;
     private draggedPointIndex: number = -1;
@@ -420,7 +422,8 @@ export class RoadTrackEditor {
             { id: "curves", num: "3", title: "Textura y Bordes", subtitle: "Textura, Líneas y Asfalto" },
             { id: "heights", num: "4", title: "Elevación", subtitle: "Alturas y Peralte" },
             { id: "transform", num: "5", title: "Posición y rotación", subtitle: "Ejes X, Y, Z · H o clic derecho" },
-            { id: "city", num: "6", title: "Crear calles de ciudad", subtitle: "Cuadrículas, diagonales y rotondas" }
+            { id: "city", num: "6", title: "Crear calles de ciudad", subtitle: "Cuadrículas, diagonales y rotondas" },
+            { id: "checkpoints", num: "7", title: "Puntos de control", subtitle: "Distribución automática y manual" }
         ];
 
         this.tabButtons = new Map();
@@ -521,6 +524,7 @@ export class RoadTrackEditor {
         }
         this.tabContentArea.setAttribute("aria-label", this.tabButtons.get(this.activeTab)?.title ?? "");
         this.tabContentArea.innerHTML = "";
+        this.checkpointPanel = undefined;
         this.updateRoadSelect();
         this.inputPosX = this.inputPosY = this.inputPosZ = null;
         this.inputRotX = this.inputRotY = this.inputRotZ = null;
@@ -538,6 +542,29 @@ export class RoadTrackEditor {
             this.renderHeightsTab(this.tabContentArea);
         } else if (this.activeTab === "transform") {
             this.renderTransformTab(this.tabContentArea);
+        } else if (this.activeTab === "checkpoints" && this.currentRoad) {
+            this.checkpointPanel = new RoadCheckpointPanel(this.currentRoad, (x, z) => this.worldToCanvas(x, z), config => {
+                this.pushHistory();
+                this.settings.checkpoints = config;
+                this.currentRoad.roadSettings.checkpoints = structuredClone(config);
+                this.currentRoad.syncTransformFromMesh();
+                this.settings.checkpoints = structuredClone(this.currentRoad.roadSettings.checkpoints);
+                this.lastValidSettings = structuredClone(this.settings);
+                this.game.broadcastObjectUpdate?.(this.currentRoad);
+                this.pushHistory();
+                this.showPathMessage("");
+                this.updateSidebarContent();
+                this.draw2D();
+            }, message => this.showPathMessage(message));
+            this.checkpointPanel.render(this.tabContentArea, () => this.playheadNorm, ids => {
+                if (!ids.length) return;
+                this.close();
+                if (this.constructionMenu.isVisible) this.constructionMenu.toggle();
+                this.game.editorExplorer.show();
+                this.game.editorExplorer.switchTab("properties");
+                this.game.editorSelection.setSelection(ids, ids[0], "road-checkpoints");
+                this.game.objectInspector.colorSection.scrollIntoView({ block: "nearest" });
+            });
         }
     }
 
@@ -2688,6 +2715,11 @@ export class RoadTrackEditor {
         }
 
         // 4. Draw Turn Numbers & Control Points
+        if (this.activeTab === "checkpoints") {
+            this.checkpointPanel?.draw(this.ctx);
+            this.updateZoomReadout();
+            return;
+        }
         if (this.activeMode === "points") this.drawCornerMarkersAndPoints();
 
         // 4b. Draw Movable Blue Elevation Cursor on the Track
@@ -4000,6 +4032,10 @@ export class RoadTrackEditor {
         window.addEventListener("pointerup", (e) => this.handleCanvasPointerUp(e));
         this.canvas.addEventListener("lostpointercapture", event => {
             if (this.transformGesture?.pointer === event.pointerId) this.finishTransformGesture(false);
+            if (this.checkpointPanel) {
+                this.checkpointPanel.end(event.pointerId, false);
+                this.schedule2DRedraw();
+            }
             if (this.cityPointer === null) return;
             this.cityPointer = null;
             this.cityEditor.cancel();
@@ -4268,6 +4304,10 @@ export class RoadTrackEditor {
             return;
         }
 
+        if (this.activeTab === "checkpoints") {
+            this.checkpointPanel?.down(e, { x: mx, y: my }, this.canvasToWorld(mx, my), this.zoom);
+            return;
+        }
         if (this.activeMode === "draw") {
             this.isDrawing = true;
             const worldPt = this.canvasToWorld(mx, my);
@@ -4318,6 +4358,10 @@ export class RoadTrackEditor {
             return;
         }
 
+        if (this.activeTab === "checkpoints") {
+            if (this.checkpointPanel?.move(e.pointerId, this.canvasToWorld(mx, my))) this.schedule2DRedraw();
+            return;
+        }
         if (this.isDrawing) {
             const worldPt = this.canvasToWorld(mx, my);
             this.currentDrawMousePos = worldPt;
@@ -4368,6 +4412,7 @@ export class RoadTrackEditor {
     }
 
     private handleCanvasPointerUp(e: PointerEvent) {
+        this.checkpointPanel?.end(e.pointerId, this.isVisible);
         if (this.transformGesture?.pointer === e.pointerId) {
             this.finishTransformGesture(true);
             return;
@@ -4478,6 +4523,7 @@ export class RoadTrackEditor {
             }
             this.selectedHeightPointIndex = -1;
             this.syncToRoadObject(true);
+            if (this.activeTab === "checkpoints") this.updateSidebarContent();
             this.draw2D();
             this.drawProfile();
         }
@@ -4494,6 +4540,7 @@ export class RoadTrackEditor {
             }
             this.selectedHeightPointIndex = -1;
             this.syncToRoadObject(true);
+            if (this.activeTab === "checkpoints") this.updateSidebarContent();
             this.draw2D();
             this.drawProfile();
         }
@@ -4511,6 +4558,7 @@ export class RoadTrackEditor {
                 ...section, start: 1 - section.end, end: 1 - section.start
             }));
         }
+        for (const point of this.settings.checkpoints?.manual ?? []) point.u = 1 - point.u;
         this.settings.crossingOrderReversed = !this.settings.crossingOrderReversed;
         this.syncToRoadObject();
         this.draw2D();
@@ -4593,6 +4641,11 @@ export class RoadTrackEditor {
     }
 
     // ── Synchronization with 3D Scene ────────────────────────────────────────
+
+    public openCheckpoints(road: RoadTrackObject) {
+        this.activeTab = "checkpoints";
+        this.open(road);
+    }
 
     public showTransformControls() {
         this.finishTransformGesture(false);

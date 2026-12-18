@@ -1,3 +1,5 @@
+import { mapSurface } from "../map/MapZoneTexture";
+import { partitionRoad } from "../roads/RoadSpatial";
 import * as THREE from "three";
 import { ProceduralTerrain } from "../terrain/ProceduralTerrain";
 import { normalizeTerrain } from "../terrain/TerrainSettings";
@@ -5,7 +7,7 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { normalizeCameraLayers } from "../fx/CameraShaderSettings";
 import { LevelBuilder } from "../environment/LevelBuilder";
 import { LevelLoader } from "../environment/LevelLoader";
-import { applyMapObjectTexture, normalizeTextureSettings, applyWorldSpaceUVs } from "../utils/TextureMapping";
+import { normalizeTextureSettings, applyWorldSpaceUVs } from "../utils/TextureMapping";
 import { MapAssetManager } from "../map/MapAssetManager";
 import { MapMaterialCache } from "../map/MapMaterialCache";
 import { MapGeometryBuilder, createPrismGeometryForShape } from "../map/MapGeometryBuilder";
@@ -16,7 +18,10 @@ import { normalizeMapLandscape } from "../procedural/landscapes/MapLandscape";
 
 export function buildEnvironment(this: any) {
 	this.levelBuilder = new LevelBuilder(this.sceneManager.scene, this.world);
+	const scene = this.sceneManager.scene;
+	const first = scene.children.length;
 	this.levelBuilder.build();
+	for (const part of scene.children.slice(first)) part.userData.isMapLevel = true;
 
 	if (this.character) {
 		this.character.ladders = this.levelBuilder.ladders;
@@ -33,7 +38,8 @@ export function updateEnvironmentLighting(this: any) {
 export async function loadLevelFromFile(this: any, url: string, position: any, scale: any) {
 	this.levelLoader = new LevelLoader(this.sceneManager.scene, this.world);
 	try {
-		await this.levelLoader.load(url, position, scale);
+		const level = await this.levelLoader.load(url, position, scale);
+		level.userData.isMapLevel = true;
 		console.log("Map loaded successfully");
 
 		if (this.character) {
@@ -197,9 +203,7 @@ export function updateEnvironmentConfig(this: any, config: any) {
 	const groundTexturePath = this.environmentConfig.groundTexturePath || null;
 	const applyGroundTexture = (mesh: any, dimensions: any) => {
 		if (!groundTexturePath) return;
-		MapAssetManager.loadTexture(groundTexturePath).then((texture) => {
-			applyMapObjectTexture(mesh, texture, dimensions, groundTextureSettings);
-		}).catch(err => console.error("Failed to load ground texture:", groundTexturePath, err));
+		mapSurface(this.sceneManager.scene, mesh, groundTexturePath, dimensions, groundTextureSettings);
 	};
 	const createGroundMaterial = () => {
 		const matKey = `ground_rect_${groundTexturePath || ""}`;
@@ -287,10 +291,9 @@ export function updateEnvironmentConfig(this: any, config: any) {
 			if (texPath) {
 				const texSettings = normalizeTextureSettings(group ? (group.textureSettings || { tileSize: 5 }) : groundTextureSettings);
 				applyWorldSpaceUVs(mesh.geometry, texSettings);
-				MapAssetManager.loadTexture(texPath).then((texture) => {
-					applyMapObjectTexture(mesh, texture, { x: cellSize, y: 1, z: cellSize }, texSettings);
-				}).catch(err => console.error("Failed to load ground texture:", texPath, err));
+				mapSurface(this.sceneManager.scene, mesh, texPath, { x: cellSize, y: 1, z: cellSize }, texSettings);
 			}
+			partitionRoad(mesh);
 		});
 
 		// 2. Build Ground Colliders
@@ -376,10 +379,9 @@ export function updateEnvironmentConfig(this: any, config: any) {
 				if (texPath) {
 					const texSettings = normalizeTextureSettings(group ? (group.textureSettings || { tileSize: 5 }) : { tileSize: 5 });
 					applyWorldSpaceUVs(mesh.geometry, texSettings);
-					MapAssetManager.loadTexture(texPath).then((texture) => {
-						applyMapObjectTexture(mesh, texture, { x: cellSize, y: 1, z: cellSize }, texSettings);
-					}).catch(err => console.error("Failed to load ceiling texture:", texPath, err));
+					mapSurface(this.sceneManager.scene, mesh, texPath, { x: cellSize, y: 1, z: cellSize }, texSettings);
 				}
+				partitionRoad(mesh);
 			});
 
 			// 4. Build Ceiling Colliders
@@ -750,10 +752,9 @@ export function updateEnvironmentConfig(this: any, config: any) {
 			if (meta.opacity > 0 && meta.texturePath) {
 				const settings = normalizeTextureSettings(meta.textureSettings || { tileSize: 5 });
 				applyWorldSpaceUVs(mesh.geometry, settings);
-				MapAssetManager.loadTexture(meta.texturePath).then((texture) => {
-					applyMapObjectTexture(mesh, texture, null, settings);
-				}).catch(err => console.error("Failed to load wall texture:", meta.texturePath, err));
+				mapSurface(this.sceneManager.scene, mesh, meta.texturePath, null, settings);
 			}
+			partitionRoad(mesh);
 		});
 
 		// Build physics colliders for each merged wall segment

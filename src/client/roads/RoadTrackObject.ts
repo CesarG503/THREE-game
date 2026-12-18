@@ -1,3 +1,5 @@
+import { zoneResource, hasMapZones } from "../map/MapVisualZones";
+import { zoneTexture } from "../map/MapZoneTexture";
 import { partitionRoad } from "./RoadSpatial";
 import { syncRoadCheckpoints } from "./RoadCheckpoints";
 import { readAnimatedTexture } from "../fx/AnimatedTextureSettings";
@@ -29,7 +31,8 @@ export class RoadTrackObject extends THREE.Mesh {
 
         // 2. Build local geometry centered around (0,0,0)
         const { geometry } = buildRoadGeometry(fullSettings, center);
-        const texture = fullSettings.city ? null : createAsphaltRoadTexture(fullSettings);
+        const managed = hasMapZones(game?.sceneManager?.scene ?? game?.scene);
+        const texture = fullSettings.city || managed ? null : createAsphaltRoadTexture(fullSettings);
 
         const material = new THREE.MeshStandardMaterial({
             map: texture,
@@ -90,12 +93,13 @@ export class RoadTrackObject extends THREE.Mesh {
         };
 
         partitionRoad(this);
+        if (managed) this.refreshTexture();
         this.updateCityPaint();
         this.rebuildRoadPhysics();
 
         // Create finish line mesh if enabled
         if (fullSettings.hasFinishLine) {
-            this.finishLineMesh = buildFinishLineMesh(fullSettings, center);
+            this.finishLineMesh = buildFinishLineMesh(fullSettings, center, game?.sceneManager?.scene ?? game?.scene);
             if (this.finishLineMesh) {
                 this.add(this.finishLineMesh);
             }
@@ -193,7 +197,7 @@ export class RoadTrackObject extends THREE.Mesh {
             }
 
             if (this.roadSettings.hasFinishLine) {
-                this.finishLineMesh = buildFinishLineMesh(this.roadSettings, center);
+                this.finishLineMesh = buildFinishLineMesh(this.roadSettings, center, this.game?.sceneManager?.scene ?? this.game?.scene);
                 if (this.finishLineMesh) {
                     this.add(this.finishLineMesh);
                 }
@@ -235,7 +239,7 @@ export class RoadTrackObject extends THREE.Mesh {
         // MapObjectItem constructs roads with just scene/world, including on reload.
         const procedural = this.game?.proceduralTerrain ?? scene?.getObjectByName("procedural-terrain");
         const surfaceHeight = procedural?.surfaceHeight?.bind(procedural);
-        if (!this.roadSettings.city) buildRoadStructures(this, this.roadSettings, terrain, this.userData.trackCenter, surfaceHeight);
+        if (!this.roadSettings.city) buildRoadStructures(this, this.roadSettings, terrain, this.userData.trackCenter, surfaceHeight, scene);
         if (this.world) buildRoadCollider(this, this.world);
     }
 
@@ -311,6 +315,8 @@ export class RoadTrackObject extends THREE.Mesh {
         const mat = this.material as THREE.MeshStandardMaterial;
         if (!mat) return;
 
+        const scene = this.game?.sceneManager?.scene ?? this.game?.scene;
+        zoneResource(scene, this, "asphalt");
         mat.color.set(0xffffff);
         mat.vertexColors = !!this.roadSettings.city;
         if (this.roadSettings.city) {
@@ -325,23 +331,22 @@ export class RoadTrackObject extends THREE.Mesh {
             return;
         }
         installGalleryMaterial(mat, null);
-        if (path) {
-            const img = new Image();
-            img.crossOrigin = "anonymous";
-            img.onload = () => {
-                if (this.roadSettings.city) return;
-                const oldMap = mat.map;
-                mat.map = createAsphaltRoadTexture(this.roadSettings, img);
-                mat.needsUpdate = true;
-                if (oldMap) oldMap.dispose();
+        const install = (image?: CanvasImageSource) => {
+            const current = this.material as THREE.MeshStandardMaterial;
+            current.map?.dispose();
+            const map = createAsphaltRoadTexture(this.roadSettings, image);
+            current.map = map;
+            current.needsUpdate = true;
+            return () => {
+                const target = this.material as THREE.MeshStandardMaterial;
+                if (target.map === map) { target.map = null; target.needsUpdate = true; }
+                map.dispose();
             };
-            img.src = path;
-        } else {
-            const oldMap = mat.map;
-            mat.map = createAsphaltRoadTexture(this.roadSettings, null);
-            mat.needsUpdate = true;
-            if (oldMap) oldMap.dispose();
-        }
+        };
+        if (path) zoneTexture(scene, this, "asphalt", path, texture => install(texture.image as CanvasImageSource));
+        else zoneResource(scene, this, "asphalt", signal => {
+            signal.addEventListener("abort", install(), { once: true });
+        });
 
         if (this.finishLineMesh && (this.finishLineMesh.material as any)?.map) {
             const oldMap = (this.finishLineMesh.material as any).map;

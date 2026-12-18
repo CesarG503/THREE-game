@@ -1,3 +1,4 @@
+import { zoneResource } from "../map/MapVisualZones";
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
@@ -8,7 +9,7 @@ export interface MotorbikeVisual extends THREE.Group {
   animateMotorbike: (distance: number, steering: number, lean: number) => void;
 }
 
-export function createMotorbikeModel(size: { x: number; y: number; z: number }): MotorbikeVisual {
+export function createMotorbikeModel(size: { x: number; y: number; z: number }, scene?: THREE.Scene): MotorbikeVisual {
   const root = new THREE.Group() as MotorbikeVisual;
   const suspension = new THREE.Group();
   const fitted = new THREE.Group();
@@ -39,39 +40,55 @@ export function createMotorbikeModel(size: { x: number; y: number; z: number }):
       .premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), steering * 0.35))
       .multiply(spin);
   };
-  if (!template) {
-    template = new GLTFLoader().loadAsync('/assets/vehiculos/Motorbike.glb').then(gltf => gltf.scene).catch(error => {
-      template = null;
-      throw error;
+  zoneResource(scene, root, "model", signal => {
+    if (!template) {
+      template = new GLTFLoader().loadAsync('/assets/vehiculos/Motorbike.glb').then(gltf => gltf.scene).catch(error => {
+        template = null;
+        throw error;
+      });
+    }
+    void template.then(source => {
+      if (signal.aborted) return;
+      const model = clone(source);
+      // Instance-owned resources allow map deletion without disposing another motorcycle.
+      model.traverse((child: any) => {
+        if (!child.isMesh) return;
+        child.geometry = child.geometry.clone();
+        child.material = Array.isArray(child.material) ? child.material.map((m: THREE.Material) => m.clone()) : child.material.clone();
+        child.castShadow = child.receiveShadow = true;
+      });
+      const box = new THREE.Box3().setFromObject(model);
+      boundsSize = box.getSize(new THREE.Vector3()).max(new THREE.Vector3(0.001, 0.001, 0.001));
+      model.position.sub(box.getCenter(new THREE.Vector3()));
+      fitted.add(model);
+      model.traverse(node => {
+        if (/^FrontWheel/i.test(node.name)) front = node;
+        if (/^RearWheel/i.test(node.name)) rear = node;
+      });
+      if (front) frontRest.copy(front.quaternion);
+      if (rear) rearRest.copy(rear.quaternion);
+      root.resizeMotorbike(dimensions);
+      root.remove(placeholder);
+      placeholder.geometry.dispose();
+      placeholder.material.dispose();
+      signal.addEventListener("abort", () => {
+        fitted.remove(model);
+        model.traverse((child: any) => {
+          if (!child.isMesh) return;
+          child.geometry.dispose();
+          for (const mat of Array.isArray(child.material) ? child.material : [child.material]) mat.dispose();
+        });
+        boundsSize = null;
+        front = rear = undefined;
+        root.userData.motorbikeLoaded = false;
+        root.add(placeholder);
+      }, { once: true });
+      root.userData.motorbikeLoaded = true;
+    }).catch(error => {
+      if (signal.aborted) return;
+      placeholder.material.color.setHex(0xef4444);
+      console.error('No se pudo cargar Motorbike.glb', error);
     });
-  }
-  void template.then(source => {
-    const model = clone(source);
-    // Instance-owned resources allow map deletion without disposing another motorcycle.
-    model.traverse((child: any) => {
-      if (!child.isMesh) return;
-      child.geometry = child.geometry.clone();
-      child.material = Array.isArray(child.material) ? child.material.map((m: THREE.Material) => m.clone()) : child.material.clone();
-      child.castShadow = child.receiveShadow = true;
-    });
-    const box = new THREE.Box3().setFromObject(model);
-    boundsSize = box.getSize(new THREE.Vector3()).max(new THREE.Vector3(0.001, 0.001, 0.001));
-    model.position.sub(box.getCenter(new THREE.Vector3()));
-    fitted.add(model);
-    model.traverse(node => {
-      if (/^FrontWheel/i.test(node.name)) front = node;
-      if (/^RearWheel/i.test(node.name)) rear = node;
-    });
-    if (front) frontRest.copy(front.quaternion);
-    if (rear) rearRest.copy(rear.quaternion);
-    root.resizeMotorbike(dimensions);
-    root.remove(placeholder);
-    placeholder.geometry.dispose();
-    placeholder.material.dispose();
-    root.userData.motorbikeLoaded = true;
-  }).catch(error => {
-    placeholder.material.color.setHex(0xef4444);
-    console.error('No se pudo cargar Motorbike.glb', error);
   });
   return root;
 }

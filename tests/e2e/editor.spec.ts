@@ -12,6 +12,8 @@ Game.prototype.initGame = function() {
   this.sceneManager.renderer.setPixelRatio(0.25);
   this.sceneManager.renderer.shadowMap.enabled = false;
 };
+// This fixture bypasses main.ts, which normally dismisses the route cover.
+document.getElementById('viper-route-loading')?.remove();
 window.game = new Game(router);
 </script>`);
 
@@ -894,7 +896,7 @@ test('camera shader layers and animated library objects survive map reload', asy
   });
   expect(result.layers.map((row: any) => row.effect)).toEqual(['bloom', 'ssao', 'vignette', 'blur', 'glitch']);
   expect(result.layers[2]).toEqual({ effect: 'vignette', enabled: false, strength: 0.37 });
-  expect(result.count).toBe(6);
+  expect(result.count).toBe(7); // Includes the light shaft in the shader library.
   expect(result.dispersion).toBe(0.8);
   expect(result.lights).toBe(2);
   expect(result.strength).toBe(2.5);
@@ -1828,4 +1830,48 @@ test('large banked road renders only visible sectors with the same pixels as the
     expect(frame.visible).toBeLessThan(frame.full / 4);
     expect(frame.changed).toBe(0);
   }
+});
+
+test('map zones stream only local textures and keep distant colliders and saved flags intact', async ({ page }) => {
+  const requests: string[] = [];
+  await page.route('**/zone-test-*.png', route => {
+    requests.push(route.request().url().split('/').pop()!);
+    return route.fulfill({ contentType: 'image/png', body: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=', 'base64') });
+  });
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    cancelAnimationFrame(g.animationFrameId);
+    const mgr = g.sceneManager;
+    mgr.setRenderDistance(100);
+    for (const [id,x] of [['west',-220],['east',220]] as const) {
+      g._loadSingleMapObject({uuid:id,type:'wall',originalScale:{x:5,y:4,z:5},pos:{x,y:2,z:0},
+        rot:{x:0,y:0,z:0},texturePath:'/zone-test-'+id+'.png',color:0xffffff});
+    }
+    g.world.step();
+    mgr.camera.position.set(-220,3,12);
+    mgr.camera.lookAt(-220,2,0);
+    mgr.update();
+  });
+  const loaded = (id: string) => page.evaluate(id => !!(window as any).game.resolveObject3D(id).material.map?.image, id);
+  await expect.poll(() => loaded('west')).toBeTruthy();
+  expect(requests).toEqual(['zone-test-west.png']);
+  const state = await page.evaluate(() => {
+    const g = (window as any).game, mgr = g.sceneManager;
+    const east = g.resolveObject3D('east'), west = g.resolveObject3D('west');
+    const hit = g.world.castRay({origin:{x:220,y:10,z:0},dir:{x:0,y:-1,z:0}}, 8, true);
+    const visible: boolean[][] = [];
+    const check = () => visible.push([west.visible,east.visible]);
+    mgr.mapZones.render(mgr.camera,100,check);
+    mgr.camera.position.set(220,3,12);
+    mgr.camera.lookAt(220,2,0);
+    mgr.mapZones.render(mgr.camera,100,check,performance.now()+4000);
+    check();
+    return { hit:hit?.collider === east.userData.rigidBody.collider(0), visible,
+      saved:g.saveMap().objects.filter((o:any)=>['west','east'].includes(o.uuid) && !o.invisible).length };
+  });
+  expect(state).toEqual({hit:true,visible:[[true,false],[false,true],[true,true]],saved:2});
+  await expect.poll(() => loaded('east')).toBeTruthy();
+  expect(await loaded('west')).toBeFalsy();
+  expect(requests).toEqual(['zone-test-west.png','zone-test-east.png']);
 });

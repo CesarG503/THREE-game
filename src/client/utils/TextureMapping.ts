@@ -235,6 +235,13 @@ function createDeterministicPatternTexture(
   patternTexture.generateMipmaps = true;
   patternTexture.minFilter = THREE.LinearMipmapLinearFilter;
   patternTexture.magFilter = sourceTexture.magFilter || THREE.LinearFilter;
+  // A pattern atlas can occupy 64 MiB. Keep a short reuse window instead
+  // of retaining every canvas ever encountered while crossing the map.
+  if (patternTextureCache.size >= 2) {
+    const oldest = patternTextureCache.keys().next().value!;
+    patternTextureCache.get(oldest)?.dispose();
+    patternTextureCache.delete(oldest);
+  }
   patternTextureCache.set(cacheKey, patternTexture);
   return patternTexture.clone();
 }
@@ -275,10 +282,13 @@ function configureTexture(texture: THREE.Texture, settings: Required<MapTextureS
 export function applyMapObjectTexture(object3D: any, texture: THREE.Texture, fallbackDimensions: any, settings?: MapTextureSettings | null) {
   const normalized = normalizeTextureSettings(settings);
 
+  const assigned = new Map<THREE.Mesh, THREE.Texture>();
+  const animated: THREE.Mesh[] = [];
   const applyToMesh = (mesh: any) => {
-    if (!mesh?.isMesh || !mesh.material || mesh.userData.isMapBorder || mesh.userData.isRoadSector) return;
+    if (!mesh?.isMesh || !mesh.material || mesh.userData.isMapBorder || mesh.userData.isPadArrow || mesh.userData.isRoadSector) return;
     if (mesh.userData && mesh.userData.isSpike) return;
     if (texture.userData.animatedPath) {
+      animated.push(mesh);
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       const owned = materials.map(mat => {
         if (animatedMaterialOwners.has(mat)) return mat;
@@ -302,6 +312,7 @@ export function applyMapObjectTexture(object3D: any, texture: THREE.Texture, fal
     const meshTexture = patternTexture || texture.clone();
     configureTexture(meshTexture, normalized, getStableTextureVariant(mesh, object3D));
 
+    assigned.set(mesh, meshTexture);
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     materials.forEach((material: any) => {
       clearAnimatedPBR(material);
@@ -316,6 +327,29 @@ export function applyMapObjectTexture(object3D: any, texture: THREE.Texture, fal
   } else {
     applyToMesh(object3D);
   }
+  return () => {
+    for (const mesh of animated) {
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        const mat = material as THREE.MeshStandardMaterial;
+        if (mat.map && mat.map.userData.animatedPath !== texture.userData.animatedPath) continue;
+        clearAnimatedPBR(mat);
+        installGalleryMaterial(mat, null);
+        // The runtime owns the render target shared by users of this recipe.
+        mat.map = null;
+        mat.needsUpdate = true;
+      }
+    }
+    for (const [mesh, texture] of assigned) {
+      // Subsurface or room lighting may have cloned the original material.
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        if ((material as THREE.MeshStandardMaterial).map === texture) {
+          (material as THREE.MeshStandardMaterial).map = null;
+          material.needsUpdate = true;
+        }
+      }
+      texture.dispose();
+    }
+  };
 }
 
 export function applyWorldSpaceUVs(geometry: THREE.BufferGeometry, settings: Required<MapTextureSettings>) {

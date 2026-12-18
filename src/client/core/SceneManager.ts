@@ -1,3 +1,4 @@
+import { DEFAULT_MAP_DISTANCE, MapVisualZones } from "../map/MapVisualZones";
 import {updateSubsurface} from "../fx/SubsurfaceMaterial";
 import { AnimatedTextureRuntime } from "../fx/AnimatedTextureRuntime";
 import * as THREE from "three";
@@ -24,6 +25,8 @@ const SKYBOX_FACE_LAYOUT = {
 export class SceneManager {
   container: HTMLElement | null;
   scene: THREE.Scene;
+  mapZones: MapVisualZones;
+  get mapDistance() { return this.currentRenderDistance ?? DEFAULT_MAP_DISTANCE; }
   camera: THREE.PerspectiveCamera;
   renderer: THREE.WebGLRenderer;
   animatedTextures: AnimatedTextureRuntime;
@@ -66,6 +69,7 @@ export class SceneManager {
   constructor(containerId: any) {
     this.container = document.getElementById(containerId);
     this.scene = new THREE.Scene();
+    this.mapZones = new MapVisualZones(this.scene);
     this.scene.background = new THREE.Color(0x87ceeb);
     this.scene.fog = new THREE.Fog(0x87ceeb, 10, 50);
     this.scene.environment = null;
@@ -766,6 +770,11 @@ export class SceneManager {
       });
     }
     this.sunMoonVisual.updateCameraPosition();
+    this.mapZones.render(this.camera, this.mapDistance, () => this.renderWorld());
+    this.overlayPasses.forEach((pass) => pass.render(this.renderer, this.camera.aspect));
+  }
+
+  private renderWorld() {
     this.animatedTextures.update(this.scene);
     updateSubsurface(this.scene);
     this.mapLandscape?.update(this.camera, this.deathSkyOverride !== null);
@@ -780,7 +789,6 @@ export class SceneManager {
         this.renderer.render(this.deathScene.scene, this.deathScene.camera);
       }
     }
-    this.overlayPasses.forEach((pass) => pass.render(this.renderer, this.camera.aspect));
   }
 
   /**
@@ -916,6 +924,7 @@ export class SceneManager {
     this.mapLandscape = null;
     window.removeEventListener("resize", this.boundResize);
     window.visualViewport?.removeEventListener("resize", this.boundResize);
+    this.mapZones.dispose();
     this.animatedTextures.dispose();
     this.cameraShaders.dispose();
     this.sunMoonVisual.dispose();

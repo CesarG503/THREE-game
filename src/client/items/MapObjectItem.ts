@@ -12,10 +12,10 @@ import { normalizeMotorbikeSettings } from "../vehicles/MotorbikeSettings";
 import { Item } from "./Item";
 import { StairsUtils } from "../utils/StairsUtils";
 import { RampUtils } from "../utils/RampUtils";
-import { applyMapObjectTexture, normalizeTextureSettings, type MapTextureSettings } from "../utils/TextureMapping";
+import { normalizeTextureSettings, type MapTextureSettings } from "../utils/TextureMapping";
 import type { ItemContext } from "../types";
 import { normalizeGravityOrientation } from "../utils/GravityOrientation";
-import { MapAssetManager } from "../map/MapAssetManager";
+import { mapDecal, mapSurface } from "../map/MapZoneTexture";
 import { NeonImpulseVisual, updateImpulsePadVisuals } from "../fx/NeonImpulseVisual";
 import { isShaderProp, shaderProps, ShaderProp } from "../fx/ShaderProps";
 import { GrassPatch, normalizeGrassSettings } from "../fx/GrassPatch";
@@ -720,10 +720,10 @@ export class MapObjectItem extends Item {
       object3D = new ShaderProp(this.type, this.color, this.scale, this.logicProperties, this.opacity);
     } else if (this.type === "grass") {
       this.logicProperties = normalizeGrassSettings(this.logicProperties);
-      object3D = new GrassPatch(this.scale, this.logicProperties, this.opacity);
+      object3D = new GrassPatch(this.scale, this.logicProperties, this.opacity, scene);
     } else if (this.type === "motorbike") {
       this.logicProperties = normalizeMotorbikeSettings(this.logicProperties);
-      object3D = createMotorbikeModel(this.scale);
+      object3D = createMotorbikeModel(this.scale, scene);
       collidersDesc.push(motorbikeCollider(this.scale));
     } else if (this.type === "stairs") {
       const steps = StairsUtils.calculateSteps(this.scale);
@@ -762,7 +762,7 @@ export class MapObjectItem extends Item {
       collidersDesc.push(RampUtils.createColliderDesc(this.scale, RAPIER));
     } else if (this.type === "road_track") {
       const roadSettings = this.logicProperties?.roadSettings || this.logicProperties || {};
-      object3D = new RoadTrackObject(roadSettings, { world, RAPIER, scene }, this.uuid);
+      object3D = new RoadTrackObject({ ...roadSettings, texturePath: this.texturePath || roadSettings.texturePath }, { world, RAPIER, scene }, this.uuid);
     } else if (this.type === "spawn_point") {
       const shapeType = this.scale.shapeType || "circle";
 
@@ -1271,12 +1271,6 @@ export class MapObjectItem extends Item {
         opacity: 0.85,
         side: THREE.DoubleSide
       });
-      MapAssetManager.loadTexture(texturePath).then((texture) => {
-        arrowMaterial.map = texture;
-        arrowMaterial.needsUpdate = true;
-      }).catch((err) => {
-        console.error("Failed to load pad texture:", texturePath, err);
-      });
       const arrowMesh = new THREE.Mesh(arrowGeometry, arrowMaterial);
       arrowMesh.name = "padArrowMesh";
       arrowMesh.userData.isPadArrow = true;
@@ -1288,6 +1282,7 @@ export class MapObjectItem extends Item {
         arrowMesh.visible = false;
       }
       object3D.add(arrowMesh);
+      mapDecal(scene, arrowMesh, texturePath);
 
       const col = RAPIER.ColliderDesc.cuboid(this.scale.x / 2, this.scale.y / 2, this.scale.z / 2).setSensor(true);
       collidersDesc.push(col);
@@ -1568,24 +1563,7 @@ export class MapObjectItem extends Item {
         }
       }
 
-      // Load texture for spikes
-      if (spikeTexturePath) {
-        MapAssetManager.loadTexture(spikeTexturePath)
-          .then((texture) => {
-            group.children.forEach(c => {
-              if (c.userData && c.userData.isSpike) {
-                c.material.map = texture.clone();
-                c.material.map.wrapS = THREE.RepeatWrapping;
-                c.material.map.wrapT = THREE.RepeatWrapping;
-                c.material.map.repeat.set(1, 1);
-                c.material.needsUpdate = true;
-              }
-            });
-          })
-          .catch((err) => {
-            console.error("Failed to load spike texture:", spikeTexturePath, err);
-          });
-      }
+      if (spikeTexturePath) mapDecal(scene, group, spikeTexturePath, true);
 
       object3D = group;
 
@@ -1631,13 +1609,7 @@ export class MapObjectItem extends Item {
 
         // Load segment texture asynchronously
         const segTexPath = seg.texturePath || this.texturePath;
-        if (segTexPath) {
-          MapAssetManager.loadTexture(segTexPath)
-            .then((texture) => {
-              applyMapObjectTexture(mesh, texture, this.scale, segTexSettings);
-            })
-            .catch(err => console.error("Failed to load segment texture:", err));
-        }
+        if (segTexPath) mapSurface(scene, mesh, segTexPath, this.scale, segTexSettings);
 
         let elbowMesh: THREE.Mesh | null = null;
         if (i < segments.length - 1) {
@@ -1650,15 +1622,8 @@ export class MapObjectItem extends Item {
           elbowMesh.position.set(0, segLength, 0);
           parentGroup.add(elbowMesh);
 
-          if (segTexPath) {
-            MapAssetManager.loadTexture(segTexPath)
-              .then((texture) => {
-                if (elbowMesh) applyMapObjectTexture(elbowMesh, texture, this.scale, segTexSettings);
-              })
-              .catch(err => { });
-          }
+          if (segTexPath) mapSurface(scene, elbowMesh, segTexPath, this.scale, segTexSettings);
 
-          // Next group
           const nextSeg = segments[i + 1];
           const childGroup = new THREE.Group();
           childGroup.position.set(0, segLength, 0);
@@ -1737,14 +1702,10 @@ export class MapObjectItem extends Item {
     object3D.rotation.copy(rotation);
     object3D.scale.set(1, 1, 1);
 
-    if (this.texturePath) {
-      MapAssetManager.loadTexture(this.texturePath)
-        .then((texture) => {
-          applyMapObjectTexture(object3D, texture, this.scale, this.textureSettings);
-        })
-        .catch((err) => {
-          console.error("Failed to load map object texture:", this.texturePath, err);
-        });
+    // Tubes have one binding per segment. Applying a second texture to the
+    // whole group would overwrite local choices as requests finish.
+    if (this.texturePath && this.type !== "tube" && this.type !== "road_track") {
+      mapSurface(scene, object3D, this.texturePath, this.scale, this.textureSettings);
     }
 
     object3D.userData.isEditableMapObject = true;

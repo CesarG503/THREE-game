@@ -4,7 +4,7 @@ import {normalizeSubsurface} from "../fx/SubsurfaceMaterial";
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
 import { clearAnimatedPBR } from "../fx/AnimatedTextureRuntime";
 import { installGalleryMaterial } from "../fx/ProceduralGallery";
-import { MapAssetManager } from "../map/MapAssetManager";
+import { mapDecal, mapSurface } from "../map/MapZoneTexture";
 import { ShaderProp, shaderControls } from "../fx/ShaderProps";
 import { GrassPatch, GRASS_CONTROLS, normalizeGrassSettings } from "../fx/GrassPatch";
 import { renderFuelZoneBorder } from "./logic_items/FuelZoneLogic"
@@ -17,7 +17,7 @@ import { renderMapBorder, updateMapBorder, clearMapBorder } from "../utils/MapOb
 import { CHECKPOINT, circuits, resizeCheckpoint, selectedCheckpoints } from "../checkpoints/CheckpointCircuit"
 import { LogicItemsManager } from "./logic_items/LogicItemsManager"
 import { listAssets, uploadAsset } from "../platform/api"
-import { applyMapObjectTexture, normalizeTextureSettings } from "../utils/TextureMapping"
+import { normalizeTextureSettings } from "../utils/TextureMapping"
 import { createCurvedGeometry, normalizeCurvature, patchCurvature, resolveCurvature, supportsCurvature, curveAngleRange } from "../utils/CurvatureUtils"
 import { TransformGizmo } from "../editor/TransformGizmo"
 import { updateImpulsePadVisuals } from "../fx/NeonImpulseVisual"
@@ -2394,13 +2394,8 @@ export class ObjectInspector {
             baseMesh.receiveShadow = true;
             this.selectedObject.add(baseMesh);
 
-            // Reapply texture if present
-            if (this.selectedObject.userData.texturePath) {
-                const loader = new THREE.TextureLoader();
-                MapAssetManager.loadTexture(this.selectedObject.userData.texturePath).then((texture) => {
-                    applyMapObjectTexture(baseMesh, texture, dims, this.selectedObject.userData.textureSettings);
-                });
-            }
+            mapSurface(this.game.sceneManager.scene, this.selectedObject, this.selectedObject.userData.texturePath,
+                dims, this.selectedObject.userData.textureSettings);
 
             // Spikes (cones)
             const spikeRadius = dims.spikeRadius !== undefined ? dims.spikeRadius : 0.15;
@@ -2447,21 +2442,7 @@ export class ObjectInspector {
                 }
             }
 
-            // Apply texture to spikes if present
-            if (spikeTexturePath) {
-                const loader = new THREE.TextureLoader();
-                MapAssetManager.loadTexture(spikeTexturePath).then((texture) => {
-                    this.selectedObject.children.forEach(c => {
-                        if (c.userData && c.userData.isSpike) {
-                            c.material.map = texture.clone();
-                            c.material.map.wrapS = THREE.RepeatWrapping;
-                            c.material.map.wrapT = THREE.RepeatWrapping;
-                            c.material.map.repeat.set(1, 1);
-                            c.material.needsUpdate = true;
-                        }
-                    });
-                });
-            }
+            mapDecal(this.game.sceneManager.scene, this.selectedObject, spikeTexturePath, true);
         } else if (this.selectedObject.userData.mapObjectType === 'circle') {
             const radius = dims.radius !== undefined ? dims.radius : (dims.x / 2 || 1.0);
             const height = dims.y || 0.05;
@@ -2503,12 +2484,7 @@ export class ObjectInspector {
                 parentGroup.add(mesh);
 
                 const segTexPath = seg.texturePath || this.selectedObject.userData.texturePath;
-                if (segTexPath) {
-                    const loader = new THREE.TextureLoader();
-                    MapAssetManager.loadTexture(segTexPath).then((texture) => {
-                        applyMapObjectTexture(mesh, texture, dims, segTexSettings);
-                    });
-                }
+                if (segTexPath) mapSurface(this.game.sceneManager.scene, mesh, segTexPath, dims, segTexSettings);
 
                 let elbowMesh: THREE.Mesh | null = null;
                 if (i < segments.length - 1) {
@@ -2521,12 +2497,7 @@ export class ObjectInspector {
                     elbowMesh.position.set(0, segLength, 0);
                     parentGroup.add(elbowMesh);
 
-                    if (segTexPath) {
-                        const loader = new THREE.TextureLoader();
-                        MapAssetManager.loadTexture(segTexPath).then((texture) => {
-                            if (elbowMesh) applyMapObjectTexture(elbowMesh, texture, dims, segTexSettings);
-                        });
-                    }
+                    if (segTexPath) mapSurface(this.game.sceneManager.scene, elbowMesh, segTexPath, dims, segTexSettings);
 
                     const nextSeg = segments[i + 1];
                     const childGroup = new THREE.Group();
@@ -2721,10 +2692,11 @@ export class ObjectInspector {
             return;
         }
 
-        if (pathOrDataUrl) {
+        if (pathOrDataUrl || this.selectedObject.userData.mapObjectType === "tube") {
             this.reapplySelectedTexture()
         } else {
             // Remove
+            mapSurface(this.game.sceneManager.scene, this.selectedObject, null, null, null);
             const remove = (mesh) => {
                 if (mesh.userData.isMapBorder) return;
                 if (mesh.material) {
@@ -2870,16 +2842,8 @@ export class ObjectInspector {
 
         if (!this.selectedObject.userData.texturePath) return
         const target = this.selectedObject
-        const requestedPath = target.userData.texturePath;
-        MapAssetManager.loadTexture(requestedPath).then((tex) => {
-            if (target.userData.texturePath !== requestedPath) return;
-            applyMapObjectTexture(
-                target,
-                tex,
-                target.userData.originalScale || { x: 1, y: 1, z: 1 },
-                target.userData.textureSettings
-            )
-        })
+        mapSurface(this.game.sceneManager.scene, target, target.userData.texturePath,
+            target.userData.originalScale || { x: 1, y: 1, z: 1 }, target.userData.textureSettings);
     }
 
     updateTransparency(opacity) {

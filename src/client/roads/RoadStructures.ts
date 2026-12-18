@@ -1,3 +1,5 @@
+import { zoneResource } from "../map/MapVisualZones";
+import { zoneTexture } from "../map/MapZoneTexture";
 import { partitionRoad } from "./RoadSpatial";
 import { bankAt } from "./RoadBanking";
 import { loopLayout } from "./RoadLoops";
@@ -103,8 +105,7 @@ const palette: Record<StructureSurface, [number, number, number]> = {
     concrete: [156, 153, 145], stone: [116, 109, 101], earth: [132, 99, 70], steel: [112, 129, 139]
 };
 
-function finish(surface: StructureSurface, url?: string) {
-    const material = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.92 });
+function finish(material: THREE.MeshStandardMaterial, surface: StructureSurface) {
     const [r, g, b] = palette[surface] || palette.concrete;
     material.color.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
     const canvas = document.createElement("canvas");
@@ -125,21 +126,7 @@ function finish(surface: StructureSurface, url?: string) {
         material.map.colorSpace = THREE.SRGBColorSpace;
         material.color.set(0xffffff);
     }
-    if (url && typeof Image !== "undefined") {
-        const loader = new THREE.TextureLoader();
-        let disposed = false;
-        material.addEventListener("dispose", () => { disposed = true; });
-        loader.load(url, texture => {
-            if (disposed) { texture.dispose(); return; }
-            texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-            texture.colorSpace = THREE.SRGBColorSpace;
-            material.map?.dispose();
-            material.map = texture;
-            material.color.set(0xffffff);
-            material.needsUpdate = true;
-        }, undefined, () => { /* Keep the built-in texture if the asset is unavailable. */ });
-    }
-    return material;
+    material.needsUpdate = true;
 }
 
 function strip(geometry: THREE.BufferGeometry[], a: THREE.Vector3[], b: THREE.Vector3[], distance: number) {
@@ -171,7 +158,8 @@ export function buildRoadStructures(
     settings: RoadTrackSettings,
     terrain: THREE.Object3D | null,
     center: { x: number; y: number; z: number },
-    surfaceHeight?: ((x: number, z: number) => number | null) | null
+    surfaceHeight?: ((x: number, z: number) => number | null) | null,
+    scene?: THREE.Scene
 ) {
     clearRoadStructures(road);
     delete road.userData.roadGroundProfile;
@@ -399,7 +387,31 @@ export function buildRoadStructures(
         const merged = mergeGeometries(geometries);
         geometries.forEach(geometry => geometry.dispose());
         if (!merged) continue;
-        const mesh = new THREE.Mesh(merged, finish(config[`${part}Surface`], config[`${part}Texture`]));
+        const mesh = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.92 }));
+        const surface = config[`${part}Surface`];
+        zoneResource(scene, mesh, "base", signal => {
+            finish(mesh.material, surface);
+            const map = mesh.material.map;
+            signal.addEventListener("abort", () => {
+                if (mesh.material.map === map) {
+                    mesh.material.map = null;
+                    mesh.material.needsUpdate = true;
+                    map?.dispose();
+                }
+            }, { once: true });
+        });
+        const url = config[`${part}Texture`];
+        if (url) zoneTexture(scene, mesh, "structure", url, texture => {
+            const map = texture.clone();
+            mesh.material.map?.dispose();
+            mesh.material.map = map;
+            mesh.material.color.set(0xffffff);
+            mesh.material.needsUpdate = true;
+            return () => {
+                if (mesh.material.map === map) { mesh.material.map = null; mesh.material.needsUpdate = true; }
+                map.dispose();
+            };
+        });
         mesh.name = `Road ${part}`;
         mesh.userData.roadStructure = part;
         mesh.castShadow = mesh.receiveShadow = true;

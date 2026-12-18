@@ -1,3 +1,4 @@
+import { zoneResource } from "../map/MapVisualZones";
 import * as THREE from "three";
 import CustomShaderMaterial from "three-custom-shader-material/vanilla";
 
@@ -434,11 +435,13 @@ export class GrassPatch extends THREE.Group {
   private size: { x: number; y: number; z: number };
   private startedAt = performance.now();
   private lastGeoKey = "";
+  private resident = false;
 
   constructor(
     size: { x: number; y: number; z: number },
     props?: Partial<GrassSettings> | null,
-    opacity = 1
+    opacity = 1,
+    scene?: THREE.Scene
   ) {
     super();
     this.size = {
@@ -485,7 +488,16 @@ export class GrassPatch extends THREE.Group {
     this.hitMesh.position.y = this.size.y * 0.5;
     this.add(this.hitMesh);
 
-    this.rebuildGeometry();
+    zoneResource(scene, this, "grass", signal => {
+      this.resident = true;
+      this.rebuildGeometry();
+      signal.addEventListener("abort", () => {
+        this.resident = false;
+        this.lastGeoKey = "";
+        this.grassMesh.geometry.dispose();
+        this.grassMesh.geometry = new THREE.BufferGeometry();
+      }, { once: true });
+    });
     this.setOpacity(opacity);
 
     this.addEventListener("removed", () => {
@@ -513,6 +525,7 @@ export class GrassPatch extends THREE.Group {
   }
 
   private rebuildGeometry() {
+    if (!this.resident) return;
     const key = this.getGeometryKey();
     if (key === this.lastGeoKey) return;
     this.lastGeoKey = key;

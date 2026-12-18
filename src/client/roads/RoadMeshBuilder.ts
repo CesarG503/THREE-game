@@ -1,3 +1,4 @@
+import { zoneResource } from "../map/MapVisualZones";
 import { registerRoadDebug } from "./RoadColliderDebug";
 import { edgeAssistEnabled } from "./RoadBanking";
 import { registerLoopAssist } from "./LoopAssist";
@@ -524,7 +525,8 @@ export function createCheckeredFinishLineTexture(asphaltColor: string | null = n
  */
 export function buildFinishLineMesh(
     settings: RoadTrackSettings,
-    centerOffset: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 }
+    centerOffset: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 },
+    scene?: THREE.Scene
 ): THREE.Mesh | null {
     if (!settings.hasFinishLine || !settings.points || settings.points.length < 2) {
         return null;
@@ -651,9 +653,7 @@ export function buildFinishLineMesh(
     geom.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
     geom.setIndex(indices);
 
-    const texture = createCheckeredFinishLineTexture(settings.asphaltColor || null, numCols);
     const mat = new THREE.MeshStandardMaterial({
-        map: texture,
         roughness: 0.6,
         metalness: 0.1,
         side: THREE.DoubleSide,
@@ -663,6 +663,15 @@ export function buildFinishLineMesh(
     });
 
     const mesh = new THREE.Mesh(geom, mat);
+    zoneResource(scene, mesh, "finish", signal => {
+        mesh.material.map = createCheckeredFinishLineTexture(settings.asphaltColor || null, numCols);
+        mesh.material.needsUpdate = true;
+        signal.addEventListener("abort", () => {
+            mesh.material.map?.dispose();
+            mesh.material.map = null;
+            mesh.material.needsUpdate = true;
+        }, { once: true });
+    });
     mesh.name = "FinishLine";
     mesh.receiveShadow = true;
     mesh.userData = {

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MapAssetManager } from '../map/MapAssetManager';
+import { mapDecal } from '../map/MapZoneTexture';
 
 const NEON_VERTEX_SHADER = /* glsl */`
   varying vec2 vUv;
@@ -228,14 +228,9 @@ export function updateImpulsePadVisuals(object: THREE.Object3D, dims?: { x: numb
 
     if (arrowMesh.userData.currentLoadedTex !== targetTex) {
       arrowMesh.userData.currentLoadedTex = targetTex;
-      MapAssetManager.loadTexture(targetTex)
-        .then((tex) => {
-          (arrowMesh.material as THREE.MeshBasicMaterial).map = tex;
-          (arrowMesh.material as THREE.MeshBasicMaterial).needsUpdate = true;
-        })
-        .catch((err) => {
-          console.error("Failed to load pad texture:", targetTex, err);
-        });
+      let scene = object;
+      while (scene.parent) scene = scene.parent;
+      mapDecal(scene as THREE.Scene, arrowMesh, targetTex);
     }
   }
 

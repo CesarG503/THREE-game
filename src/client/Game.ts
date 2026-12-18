@@ -1370,13 +1370,8 @@ export class Game {
 		const renderDistance = document.getElementById("graphics-render-distance") as HTMLInputElement | null;
 		const renderDistanceVal = document.getElementById("graphics-render-distance-val") as HTMLElement | null;
 		if (renderDistance && renderDistanceVal) {
-			if (this.sceneManager.scene.fog && this.sceneManager.scene.fog.isFog) {
-				renderDistance.value = this.sceneManager.scene.fog.far;
-				renderDistanceVal.textContent = String(this.sceneManager.scene.fog.far);
-			} else {
-				renderDistance.value = this.sceneManager.camera.far;
-				renderDistanceVal.textContent = String(this.sceneManager.camera.far);
-			}
+			renderDistance.value = String(this.sceneManager.mapDistance);
+			renderDistanceVal.textContent = renderDistance.value;
 
 			renderDistance.addEventListener("input", (e: any) => {
 				const val = parseInt(e.target.value);

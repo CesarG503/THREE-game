@@ -1,8 +1,12 @@
+import { RaceCourse } from "./RaceCourse";
+import type { RaceCard } from "../ui/modules/RaceHUD";
 import { CircuitRecovery } from "./CircuitRecovery";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { getStoredAuth } from "../platform/auth";
 import { circuits, lapId, finishId, winId, lapTime, type Point } from "./CheckpointCircuit";
+
+type EditorTest = { roadId: string; testId?: string; remove?: () => void };
 
 type Progress = {
     route: string;
@@ -52,6 +56,7 @@ function routeKey(points: Point[]) {
 
 /** Each client detects its own contacts. Remote reports never activate local player effects. */
 export class CheckpointSystem extends EventTarget {
+    private nextHud = 0;
     private local = new Map<string, Progress>();
     private remote = new Map<string, Map<string, Progress & { name?: string }>>();
     private pendingFinishes = new Map<string, ReturnType<typeof setTimeout>>();
@@ -62,7 +67,7 @@ export class CheckpointSystem extends EventTarget {
     private wasSimulating = false;
     private offlineSession = THREE.MathUtils.generateUUID();
     testing = new Set<string>();
-    private testSupports = new Map<string, () => void>();
+    private roadTests = new Map<string, EditorTest>();
 
     readonly recovery: CircuitRecovery;
 
@@ -82,8 +87,8 @@ export class CheckpointSystem extends EventTarget {
         this.game.hud?.updateRaceStandings?.([]);
         this.local.clear();
         this.remote.clear();
-        for (const remove of this.testSupports.values()) remove();
-        this.testSupports.clear();
+        for (const test of this.roadTests.values()) test.remove?.();
+        this.roadTests.clear();
         this.testing.clear();
         this.wasSimulating = false;
         this.clearContacts();
@@ -134,7 +139,10 @@ export class CheckpointSystem extends EventTarget {
     }
 
     private broadcast(id: string, state: Progress, extra: { pointId?: string; completed?: boolean; request?: boolean } = {}) {
+        const test = this.roadTests.get(id);
+        if (test && !test.testId) return;
         this.game.networkManager?.sendPlayerAction?.("checkpointProgress", {
+            testId: test?.testId,
             id, state, editor: this.game.gameMode === "editor", ...extra
         });
     }
@@ -162,20 +170,38 @@ export class CheckpointSystem extends EventTarget {
                 rows.push({ ...report, playerId, name: network?.remotePlayers?.get(playerId)?.playerName || report.name || playerId });
             }
         }
-        const goal = points[0]!.userData.logicProperties.lapsToWin;
+        const { lapsToWin: goal, roadId, ordered } = points[0]!.userData.logicProperties;
+        const road = roadId && this.game.resolveObject3D?.(roadId);
+        const course = road?.geometry?.userData.roadRings > 1 ? RaceCourse.for(road) : undefined;
+        const racers = rows.map(row => {
+            const local = row.playerId === localId;
+            const actor = local ? this.game.character : network?.remotePlayers?.get(row.playerId);
+            const position = local ? this.game.vehicleSystem?.mounted?.position ?? actor?.getPosition?.() : actor?.currentPosition;
+            const marker = course && position ? course.project(position) : undefined;
+            const skin = actor?.polygonModelSkin?.head?.material?.map?.image;
+            // Checkpoint count and official finish order have priority. Compare
+            // remaining road distance only between racers on the same leg.
+            let remaining = 0;
+            if (marker && ordered && row.visited.length && (!goal || row.laps < goal)) {
+                const next = points[row.visited.length] ?? points[0]!;
+                remaining = course!.project(next.position).u - marker.u;
+                if (road.roadSettings.closed && remaining < -0.001) remaining += 1;
+            }
+            return { ...row, local, skin, marker, remaining, course: course?.map };
+        });
         // Keep the local player first for consumers, independent of their race position.
-        const pending = (row: typeof rows[number]) => row.playerId === localId && this.pendingFinishes.has(id);
-        const sorted = [...rows].sort((a, b) => b.laps - a.laps || b.visited.length - a.visited.length ||
+        const pending = (row: typeof racers[number]) => row.playerId === localId && this.pendingFinishes.has(id);
+        const sorted = [...racers].sort((a, b) => b.laps - a.laps || b.visited.length - a.visited.length ||
             (a.finishPlace ?? Infinity) - (b.finishPlace ?? Infinity) ||
             Number(pending(a)) - Number(pending(b)) ||
-            a.passedAt - b.passedAt || a.playerId.localeCompare(b.playerId));
+            a.remaining - b.remaining || a.passedAt - b.passedAt || a.playerId.localeCompare(b.playerId));
         // An earlier finisher may already have left when we joined the room.
         let lastPlace = 0;
         const places = new Map(sorted.map(row => {
             lastPlace = row.finishPlace || lastPlace + 1;
             return [row.playerId, lastPlace];
         }));
-        return rows.map(row => ({
+        return racers.map(row => ({
             ...row, position: places.get(row.playerId)!, finished: goal > 0 && row.laps >= goal && !pending(row),
             bestLapMs: row.lapTimesMs.reduce((best, time) => best ? Math.min(best, time) : time, 0)
         }));
@@ -210,23 +236,26 @@ export class CheckpointSystem extends EventTarget {
 
     refresh() {
         this.dispatchEvent(new Event("change"));
-        if (!this.game.hud?.updateRaceStandings) return;
-        const cards = [];
-        for (const [id, group] of circuits(this.game.sceneManager.scene)) {
+        if (this.game.hud?.updateRaceStandings) this.paintHud(circuits(this.game.sceneManager.scene));
+    }
+
+    private paintHud(groups: Map<string, Point[]>) {
+        this.nextHud = performance.now() + 80;
+        const cards: RaceCard[] = [];
+        const editing = this.game.gameMode === "editor" && !this.game.constructionMenu?.logicSystem?.configRuntime?.isPlaying;
+        for (const [id, group] of groups) {
             const { circuitName, lapsToWin, showStandings } = group[0]!.userData.logicProperties;
-            const editing = this.game.gameMode === "editor" && !this.game.constructionMenu?.logicSystem?.configRuntime?.isPlaying;
-            if (!showStandings || (editing && !this.testing.has(id))) continue;
+            if (editing ? !this.testing.has(id) : !showStandings) continue;
             const points = group.filter(p => p.userData.logicProperties.checkpointEnabled);
             if (!points.length) continue;
-            const lines: string[] = [];
             const rows = this.standings(points);
             const local = rows[0]!;
-            for (const row of rows.sort((a, b) => a.position - b.position)) {
-                const status = row.finished ? (row.position === 1 ? "Victoria" : "Meta") : `${row.visited.length}/${points.length} puntos`;
-                lines.push(`${row.position}.º  ${row.name} · ${row.laps} ${row.laps === 1 ? "vuelta" : "vueltas"} · ${status}`,
-                    `Última ${lapTime(row.lapTimesMs.at(-1))} · Mejor ${lapTime(row.bestLapMs)}`);
-            }
-            cards.push({ title: lapsToWin ? `${circuitName} · Meta de ${lapsToWin} ${lapsToWin === 1 ? "vuelta" : "vueltas"}` : circuitName, lines, localIndex: rows.indexOf(local) });
+            const lap = Math.min(local.laps + 1, lapsToWin || Infinity);
+            rows.sort((a,b) => a.position - b.position);
+            const card: RaceCard = { id, title: circuitName, lines: [], lap, goal: lapsToWin,
+                course: local.course, position: local.position, racers: rows, fieldSize: rows.at(-1)!.position };
+            if (this.roadTests.has(id)) cards.unshift(card);
+            else cards.push(card);
         }
         this.game.hud.updateRaceStandings(cards);
     }
@@ -234,19 +263,43 @@ export class CheckpointSystem extends EventTarget {
     prepareTestTeleport(id: string) {
         this.recovery.clear();
         this.clearContacts();
-        this.testSupports.get(id)?.();
-        this.testSupports.delete(id);
+        for (const previous of this.roadTests.keys()) this.toggleTest(previous, false);
+        for (const reports of this.remote.values()) reports.delete(id);
     }
 
-    // H and the road editor share one test state and one saved progress record.
-    toggleTest(id: string, enabled = !this.testing.has(id), removeSupport?: () => void) {
+    stopSharedTest(roadId: string, testId: string) {
+        for (const [id, test] of this.roadTests) {
+            if (testId && test.testId === testId && test.roadId === roadId) {
+                this.toggleTest(id, false, undefined, true);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Both H and the header control the same circuit, including its saved record.
+    toggleTest(id: string, enabled = !this.testing.has(id), test?: EditorTest, remote = false) {
         if (enabled) {
             this.testing.add(id);
-            if (removeSupport) this.testSupports.set(id, removeSupport);
+            if (test) {
+                this.roadTests.set(id, test);
+                const points = circuits(this.game.sceneManager.scene).get(id)?.filter(p => p.userData.logicProperties.checkpointEnabled);
+                if (points?.length) this.broadcast(id, this.progress(points), { request: true });
+            }
         } else {
             this.testing.delete(id);
-            this.testSupports.get(id)?.();
-            this.testSupports.delete(id);
+            const active = this.roadTests.get(id);
+            this.roadTests.delete(id);
+            active?.remove?.();
+            if (active?.testId && !remote) {
+                this.game.networkManager?.sendPlayerAction?.("editorCircuitTest", {
+                    roadId: active.roadId, testId: active.testId, stop: true
+                });
+            }
+            if (!this.testing.size) {
+                this.clearContacts();
+                this.recovery.clear();
+            }
             this.game.hud?.showRaceNotice?.();
         }
         this.refresh();
@@ -255,6 +308,8 @@ export class CheckpointSystem extends EventTarget {
     receive(playerId: string, data: any) {
         if (!playerId || !data?.state) return;
         if (data.editor !== (this.game.gameMode === "editor")) return;
+        const test = this.roadTests.get(data.id);
+        if ((test && !test.testId) || test?.testId !== data.testId) return;
         const points = circuits(this.game.sceneManager.scene).get(data.id)?.filter(p => p.userData.logicProperties.checkpointEnabled);
         if (!points?.length || data.state.route !== routeKey(points) || !validCount(data.state.laps)) return;
         const goal = points[0]!.userData.logicProperties.lapsToWin;
@@ -329,7 +384,8 @@ export class CheckpointSystem extends EventTarget {
                 : `${name} · ${state.visited.length}/${points.length} puntos`;
             const time = completed ? `${lapTime(lastLapMs)} · Mejor ${lapTime(bestLapMs)}` : lap;
             this.game.hud?.showRaceNotice?.({
-                title, lines: [`${time} · Puesto ${position} de ${Math.max(...rows.map(row => row.position))}`], accent: won ? "#ffdc72" : undefined
+                id: circuitId, title, lines: [time], position, fieldSize: Math.max(...rows.map(row => row.position)),
+                accent: won ? "#ffdc72" : undefined
             }, finished ? 8000 : 3200);
         }
         const signals = new Set([pointId, pointSignal]);
@@ -367,7 +423,7 @@ export class CheckpointSystem extends EventTarget {
             state.lapElapsedMs = remainingMs;
             state.visited = loop && state.laps !== props.lapsToWin ? [id] : [];
         }
-        const waitForServer = completed && state.laps === props.lapsToWin && this.game.networkManager?.isConnected && this.game.networkManager.playerId;
+        const waitForServer = (!this.roadTests.has(props.circuitId) || this.roadTests.get(props.circuitId)?.testId) && completed && state.laps === props.lapsToWin && this.game.networkManager?.isConnected && this.game.networkManager.playerId;
         if (waitForServer) {
             // An interrupted connection must not swallow a local finish.
             this.pendingFinishes.set(props.circuitId, setTimeout(() => this.confirmFinish(points, point, state), 2000));
@@ -391,6 +447,8 @@ export class CheckpointSystem extends EventTarget {
             return;
         }
         const groups = circuits(game.sceneManager.scene);
+        if (game.hud?.updateRaceStandings && performance.now() >= this.nextHud &&
+            (this.testing.size || this.game.gameMode !== "editor" || simulating)) this.paintHud(groups);
         if (this.recovery.suppressHits || game.vehicleSystem?.passengerRecovery) {
             this.clearContacts();
             for (const [id, group] of groups) {

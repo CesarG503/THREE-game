@@ -261,7 +261,7 @@ export class GameHUD {
                 this.applyPosition(widget, this.settings[id + "Pos"]);
                 this.container.append(widget);
                 this.raceWidgets.set(id, widget);
-                paintRaceWidget(widget, id === "raceStandings" ? this.standings : this.notice ? [this.notice] : []);
+                paintRaceWidget(widget, id === "raceNotice" ? (this.notice ? [this.notice] : []) : this.standings);
             }
             else if (isVehicleHUDId(id) && (this.settings as any)[vehicleShowKey(id)]) {
                 if (id === 'vehicleStunts') {
@@ -294,9 +294,22 @@ export class GameHUD {
     }
 
     updateRaceStandings(cards: RaceCard[]) {
+        if (!cards.length && !this.standings.length) return;
         this.standings = cards;
-        const widget = this.raceWidgets.get("raceStandings");
-        if (widget) paintRaceWidget(widget, cards);
+        // An overtake can happen while the last checkpoint notice is still visible.
+        const notice = this.notice;
+        if (notice?.id && notice.position) {
+            const race = cards.find(card => card.id === notice.id);
+            if (race && (notice.position !== race.position || notice.fieldSize !== race.fieldSize)) {
+                notice.position = race.position;
+                notice.fieldSize = race.fieldSize;
+                const widget = this.raceWidgets.get("raceNotice");
+                if (widget) paintRaceWidget(widget, [notice]);
+            }
+        }
+        for (const [id, widget] of this.raceWidgets) {
+            if (id !== "raceNotice") paintRaceWidget(widget, cards);
+        }
     }
 
     showRaceNotice(card?: RaceCard, duration = 3200) {

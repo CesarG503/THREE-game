@@ -36,7 +36,7 @@ export function handleJoinRoom(
   room.addPlayer(roomId, playerId, playerName, position, ws)
 
   // 1. Welcome the newcomer
-  room.send(ws, { type: "welcome", playerId, playerName, raceSession: room.getRaceSession(roomId) })
+  room.send(ws, { type: "welcome", playerId, playerName, raceSession: room.getRaceSession(roomId), circuitTestSessions: true })
 
   // 2. Send them the current game state
   if (existingPlayers.length > 0) {

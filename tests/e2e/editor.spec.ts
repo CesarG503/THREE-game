@@ -1292,8 +1292,9 @@ test('checkpoint circuits link placements, edit in 3D and expose lap signals', a
     g.checkpointSystem.clear();
     g.checkpointSystem.sync();
   });
-  const standings = page.getByRole('complementary', { name: 'Vueltas por jugador' });
-  await expect(standings).toContainText('Tú · 0 vueltas');
+  const standings = page.getByRole('complementary', { name: 'Carrera · Clasificación' });
+  await expect(standings).toContainText('Tú');
+  await expect(page.locator('#game-hud-layer [data-hud-id=raceLaps]')).toContainText('1 / 1');
   expect(errors).toEqual([]);
 });
 
@@ -1342,13 +1343,14 @@ test('race HUD notices and standings can be dragged and saved for a role', async
     const g = (window as any).game;
     g.constructionMenu.playerConfigPanel.hudPanel.open(g.playerConfigManager.getCurrentProfile());
   });
-  for (const id of ['raceNotice', 'raceStandings']) {
+  await page.locator('.drag-handle').getByRole('button',{name:'−',exact:true}).click();
+  for (const id of ['raceNotice', 'raceStandings', 'raceMinimap', 'racePosition', 'raceLaps']) {
     const widget = page.locator('[data-hud-id="' + id + '"]:visible');
     await expect(widget).toBeVisible();
     const pos = () => page.evaluate(id => (window as any).game.constructionMenu.playerConfigPanel.hudPanel.tempSettings[id + 'Pos'], id);
     const initial = await pos();
     const rect = (await widget.boundingBox())!;
-    const x = rect.x + rect.width / 2, y = rect.y + 20;
+    const x = rect.x + rect.width / 2, y = rect.y + Math.min(44,rect.height-6);
     await page.mouse.move(x, y);
     await page.mouse.down();
     await page.mouse.move(x - 60, y + 70, { steps: 5 });
@@ -1362,7 +1364,7 @@ test('race HUD notices and standings can be dragged and saved for a role', async
     const s = g.playerConfigManager.getCurrentProfile().hudSettings;
     g.hud.createHUD(s);
     g.hud.showRaceNotice({ title: 'Vuelta 2', lines: ['Puesto 1'] });
-    return ['raceNoticePos', 'raceStandingsPos'].every(k => JSON.stringify(s[k]) === JSON.stringify(panel.tempSettings[k]));
+    return ['raceNoticePos', 'raceStandingsPos','raceMinimapPos','raceLapsPos','racePositionPos'].every(k => JSON.stringify(s[k]) === JSON.stringify(panel.tempSettings[k]));
   });
   expect(saved).toBe(true);
   await expect(page.locator('#game-hud-layer [data-hud-id=raceNotice]')).toBeVisible();
@@ -1876,7 +1878,7 @@ test('map zones stream only local textures and keep distant colliders and saved 
   expect(requests).toEqual(['zone-test-west.png','zone-test-east.png']);
 });
 
-test('circuit play starts both editors on separate slots at the transformed stripe of an unsaved track', async ({ page, context }) => {
+for (const protocol of ['current','grid-only']) test('circuit play starts both editors and synchronizes overtakes · ' + protocol, async ({ page, context }) => {
   await context.grantPermissions(['local-network-access'], { origin: 'http://127.0.0.1:4178' });
   await context.routeWebSocket(/:4178\/ws$/, socket => socket.close());
   const { WebSocketServer } = await import('ws');
@@ -1889,6 +1891,19 @@ test('circuit play starts both editors on separate slots at the transformed stri
   const { handleJoinRoom } = await vite.ssrLoadModule('/server/handlers/Joinroom.ts');
   const room = new RoomManager(), router = new MessageRouter();
   registerHandlers(router);
+  if (protocol === 'grid-only') {
+    // Deployed servers predating session IDs reserialize the start with just
+    // the grid fields. Other player actions are forwarded unchanged.
+    const send = room.send.bind(room);
+    room.send = (socket:any, message:any)=>{
+      if (message.type === 'welcome') delete message.circuitTestSessions;
+      if (message.actionType === 'editorCircuitTest') {
+        const {roadId,slot,count} = message.data;
+        message.data = {roadId,slot,count};
+      }
+      send(socket,message);
+    };
+  }
   const wss = new WebSocketServer({ host:'127.0.0.1', port:0 });
   wss.on('connection', (ws:any) => ws.on('message', (bytes:any) => {
     const msg = JSON.parse(bytes.toString());
@@ -1914,10 +1929,15 @@ test('circuit play starts both editors on separate slots at the transformed stri
       const road = g.constructionMenu.createNewRoadTrack({closed:true,hasFinishLine:true,finishLineDistanceNorm:0.35,
         worldPosition:{x:110,y:8,z:-70}, worldRotation:{x:0,y:1,z:0},
         checkpoints:{enabled:true,count:4,manual:[],margin:0.5}});
+      for (const child of g.sceneManager.scene.children) {
+        const p = child.userData.logicProperties;
+        if (p?.roadId === road.userData.uuid) p.lapsToWin = 3;
+      }
       return road.userData.uuid;
     });
     const panel = page.locator('#road-track-editor');
     await panel.getByRole('button',{name:'Probar circuito'}).click();
+    await panel.getByRole('button',{name:'Probar con jugadores en el editor'}).click();
     await expect(panel).toBeHidden();
     const positions = [];
     for (const client of [page,peer]) {
@@ -1938,6 +1958,83 @@ test('circuit play starts both editors on separate slots at the transformed stri
       positions.push(state.pos);
     }
     expect(Math.hypot(...positions[0].map((x:number,i:number)=>x-positions[1][i]))).toBeGreaterThan(1.8);
+    for (const client of [page,peer]) {
+      await expect(client.locator('#game-hud-layer [data-hud-id=raceMinimap] canvas')).toHaveCount(2);
+      await expect(client.locator('#game-hud-layer [data-hud-id=raceStandings] canvas')).toHaveCount(2);
+      await expect(client.locator('#game-hud-layer [data-hud-id=raceLaps]')).toHaveText('1 / 3');
+    }
+    await page.screenshot({path:'test-results/race-live.png'});
+    // Exercise both directions of the animation and a changed skin in a
+    // single frame, independent of the next network position update.
+    const swap = await page.evaluate(()=>{
+      const hud = (window as any).game.hud, card = hud.standings[0];
+      const me = card.racers.find((r:any)=>r.local), other = card.racers.find((r:any)=>!r.local);
+      const skin = document.createElement('canvas');
+      skin.width = skin.height = 64;
+      const paint = skin.getContext('2d')!;
+      paint.fillStyle = '#2480ac';
+      paint.fillRect(8,8,8,8);
+      const show = (position:number)=>{
+        const racers = [{...me,position,skin},{...other,position:3-position}].sort((a,b)=>a.position-b.position);
+        hud.updateRaceStandings([{...card,position,racers}]);
+        const row = hud.getHudElement('raceStandings').querySelector('[data-player="'+me.playerId+'"]');
+        const icon = hud.getHudElement('raceMinimap').querySelector('[data-player="'+me.playerId+'"] canvas');
+        return [row.querySelector('b').textContent, hud.getHudElement('racePosition').textContent,
+          row.getAnimations().length > 0, ...icon.getContext('2d').getImageData(16,16,1,1).data];
+      };
+      show(2);
+      return [show(1),show(2)];
+    });
+    expect(swap).toEqual([['1','1º',true,36,128,172,255],['2','2º',true,36,128,172,255]]);
+    // Move the physical players, leaving progress, network and HUD untouched.
+    const advance = (client:typeof page, distance:number) => client.evaluate(async ({id,distance})=>{
+      const g = (window as any).game, road = g.resolveObject3D(id);
+      const modulePath = '/src/client/roads/RoadCheckpoints.ts';
+      const {roadGateFrame,roadStartU} = await import(modulePath);
+      const length = road.geometry.userData.roadLength;
+      const frame = roadGateFrame(road,roadStartU(road.roadSettings,length)+distance/length);
+      const pos = road.localToWorld(frame.center.addScaledVector(frame.up,0.25));
+      const body = g.character.rigidBody;
+      body.setTranslation(pos,true);
+      body.setNextKinematicTranslation(pos);
+      g.world.propagateModifiedBodyPositionsToColliders();
+      g.checkpointSystem.update(0.016);
+      // Keep the real checkpoint notice visible through both network round trips
+      // even when the browser is throttled on CI.
+      if (distance === 0) clearTimeout(g.hud.noticeTimer);
+    }, {id,distance});
+    const rank = (client:typeof page)=>client.locator('#game-hud-layer [data-hud-id=racePosition]');
+    const remoteId = await peer.evaluate(()=>(window as any).game.networkManager.playerId);
+    const marker = page.locator('#game-hud-layer [data-hud-id=raceMinimap] [data-player="'+remoteId+'"]');
+    const markerAt = ()=>marker.evaluate((el:HTMLElement)=>[el.style.left,el.style.top]);
+    await advance(page,0);
+    await advance(page,12);
+    await advance(peer,0);
+    await expect(rank(page)).toHaveText('1º');
+    await expect(rank(peer)).toHaveText('2º');
+    const beforeMove = await markerAt();
+    await advance(peer,33);
+    await expect(rank(peer)).toHaveText('1º');
+    await expect(rank(page)).toHaveText('2º');
+    await expect(page.locator('#game-hud-layer [data-hud-id=raceNotice]')).toContainText('Puesto 2 de 2');
+    await expect(peer.locator('#game-hud-layer [data-hud-id=raceNotice]')).toContainText('Puesto 1 de 2');
+    await expect.poll(markerAt).not.toEqual(beforeMove);
+    await advance(page,51);
+    await expect(rank(page)).toHaveText('1º');
+    await expect(rank(peer)).toHaveText('2º');
+    await page.evaluate(id=>{
+      const g=(window as any).game;
+      g.roadTrackEditor.open(g.resolveObject3D(id));
+    },id);
+    await panel.getByRole('button',{name:'Detener prueba'}).click();
+    for (const client of [page,peer]) {
+      await client.waitForFunction(()=>!(window as any).game.checkpointSystem.testing.size);
+      await expect(client.locator('#game-hud-layer [data-hud-id=raceMinimap]')).toBeHidden();
+    }
+    await panel.getByRole('button',{name:'Probar circuito'}).hover();
+    await panel.getByRole('button',{name:'Probar solo'}).click();
+    await expect(page.locator('#game-hud-layer [data-hud-id=raceMinimap] canvas')).toHaveCount(1);
+    expect(await peer.evaluate(()=>(window as any).game.checkpointSystem.testing.size)).toBe(0);
     expect(errors).toEqual([]);
   } finally {
     await peer.close();
@@ -1964,7 +2061,9 @@ test('circuit play works offline with a mounted rider and an open road', async (
   });
   const panel = page.locator('#road-track-editor');
   await panel.getByRole('button',{name:'Probar circuito'}).click();
+  await panel.getByRole('button',{name:'Probar solo'}).click();
   await expect(panel).toBeHidden();
+  await expect(page.locator('#game-hud-layer [data-hud-id=raceMinimap] canvas')).toHaveCount(1);
   const state = await page.evaluate(()=>{
     const g = (window as any).game, bike = g.vehicleSystem.mounted;
     const id = [...g.checkpointSystem.testing][0];
@@ -1973,9 +2072,22 @@ test('circuit play works offline with a mounted rider and an open road', async (
       paused:g.vehicleSystem.paused, history:g.checkpointSystem.local.get(id).visited };
   });
   expect(state.bike).toBe('test-bike');
-  expect(state.pos[0]).toBeCloseTo(41.4,0);
+  expect(state.pos[0]).toBeCloseTo(37.75,0);
   expect(state.pos[2]).toBeCloseTo(30,0);
   expect(state.dir).toBeGreaterThan(0.98);
   expect(state.paused).toBeFalsy();
-  expect(state.history).toHaveLength(1);
+  expect(state.history).toHaveLength(0);
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    const road=g.roadTrackEditor.currentRoad;
+    g.editorExplorer.show();
+    g.editorExplorer.selectNode(road.userData.uuid+':auto-1');
+    g.editorExplorer.switchTab('properties');
+  });
+  const controls=page.getByRole('region',{name:'Puntos de control',exact:true});
+  await controls.getByRole('button',{name:'Jugadores'}).click();
+  await controls.getByRole('button',{name:'Detener prueba'}).click();
+  await expect(controls.getByRole('button',{name:'Probar circuito'})).toBeVisible();
+  await expect(page.locator('#game-hud-layer [data-hud-id=raceMinimap]')).toBeHidden();
+  expect(await page.evaluate(()=>!!(window as any).game.sceneManager.scene.getObjectByName('Salida de prueba'))).toBeFalsy();
 });

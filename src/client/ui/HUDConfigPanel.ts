@@ -517,7 +517,7 @@ export class HUDConfigPanel {
         parent.appendChild(title);
         const description = document.createElement('p');
         description.textContent = isRaceHUDId(id)
-            ? 'Arrastra y redimensiona este panel para el rol seleccionado. En el circuito activa los avisos o la clasificación para verlos en partida.'
+            ? 'Arrastra y ajusta el tamaño para este rol. La vista previa usa un circuito de ejemplo. En la prueba verás el recorrido y los jugadores reales.'
             : id === 'vehicleStunts'
             ? 'Aparece al saltar y realizar piruetas en la moto. Arrastra y posiciona este medidor donde prefieras que aparezca en pantalla. El diseño y ubicación se guardan para este rol.'
             : 'Visible solo al conducir una moto. Arrastra y redimensiona esta pieza; el diseño se guarda para este rol. La vista previa usa valores de ejemplo.';

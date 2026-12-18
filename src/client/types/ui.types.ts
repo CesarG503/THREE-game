@@ -36,6 +36,18 @@ export interface HUDConfig {
     raceStandingsPos?: UIPosition;
     raceStandingsWidth?: number;
     raceStandingsHeight?: number;
+    showRacePosition?: boolean;
+    racePositionPos?: UIPosition;
+    racePositionWidth?: number;
+    racePositionHeight?: number;
+    showRaceMinimap?: boolean;
+    raceMinimapPos?: UIPosition;
+    raceMinimapWidth?: number;
+    raceMinimapHeight?: number;
+    showRaceLaps?: boolean;
+    raceLapsPos?: UIPosition;
+    raceLapsWidth?: number;
+    raceLapsHeight?: number;
     showVehicleSpeed?: boolean;
     vehicleSpeedPos?: UIPosition;
     vehicleSpeedWidth?: number;

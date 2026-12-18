@@ -11,6 +11,8 @@ export class NetworkManager {
     playerId: any;
     playerName: any;
     raceSession?: string;
+    private circuitTestSessions = false;
+    private pendingCircuitStarts = new Map<string, { roadId: string; testId: string }>();
     remotePlayers: Map<any, any>;
     onConnected: any;
     isConnected: boolean;
@@ -141,6 +143,8 @@ export class NetworkManager {
     handleMessage(message: any) {
         switch (message.type) {
             case "welcome":
+                this.pendingCircuitStarts.clear();
+                this.circuitTestSessions = message.circuitTestSessions === true;
                 this.playerId = message.playerId;
                 this.playerName = message.playerName;
                 this.raceSession = message.raceSession;
@@ -158,6 +162,7 @@ export class NetworkManager {
                 break;
 
             case "playerLeft":
+                this.pendingCircuitStarts.delete(message.playerId);
                 this.deadPlayerIds.delete(message.playerId);
                 this.removeRemotePlayer(message.playerId);
                 this.onPlayerLeft?.(message.playerId);
@@ -293,6 +298,25 @@ export class NetworkManager {
                 break;
 
             case "playerAction":
+                if (!this.circuitTestSessions && this.editorSession && message.playerId !== this.playerId) {
+                    const { playerId, actionType, data } = message;
+                    if (actionType === "editorCircuitSession") {
+                        if (typeof data?.roadId !== "string" || !data.roadId || data.roadId.length > 128 ||
+                            typeof data.testId !== "string" || !data.testId || data.testId.length > 64) return;
+                        if (data.stop === true) {
+                            this.pendingCircuitStarts.delete(playerId);
+                            this.onPlayerAction?.(playerId, "editorCircuitTest", data);
+                        } else {
+                            this.pendingCircuitStarts.set(playerId, { roadId: data.roadId, testId: data.testId });
+                        }
+                        return;
+                    }
+                    if (actionType === "editorCircuitTest") {
+                        const pending = this.pendingCircuitStarts.get(playerId);
+                        this.pendingCircuitStarts.delete(playerId);
+                        if (!data?.testId && pending && pending.roadId === data?.roadId) data.testId = pending.testId;
+                    }
+                }
                 if (
                     this.onPlayerAction &&
                     (message.playerId !== this.playerId || message.actionType === "pickupItem" || message.actionType === "pickupDenied" ||
@@ -534,6 +558,13 @@ export class NetworkManager {
 
     sendPlayerAction(actionType: any, data: any) {
         if (!this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+        // Older room servers forward only roadId/slot/count for editorCircuitTest
+        // and interpret stop as another start. Send the session first on the
+        // same ordered socket. Only the server's grid command can teleport.
+        if (actionType === "editorCircuitTest" && !this.circuitTestSessions) {
+            this.socket.send(JSON.stringify({ type: "playerAction", actionType: "editorCircuitSession", data }));
+            if (data.stop) return;
+        }
         this.socket.send(JSON.stringify({
             type: "playerAction",
             actionType: actionType,

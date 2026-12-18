@@ -1264,10 +1264,14 @@ test('start grid respects loop distance, rotated roads and open track beginnings
   const { roadTestPose, enterRoadTest } = await server.ssrLoadModule('/src/client/roads/RoadCircuitTest.ts');
   const { newRoadLoop } = await server.ssrLoadModule('/src/client/roads/RoadLoops.ts');
   const { roadGateFrame } = await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
-  const { road, world } = fixture();
+  const { game, road, world } = fixture();
+  game._loadSingleMapObject = _loadSingleMapObject.bind(game);
+  game.regenerateObjectPhysics = regenerateObjectPhysics.bind(game);
+  assert.equal(roadTestPose(road,0,1),undefined);
+  road.updateRoad({checkpoints:{enabled:true,count:3,margin:0.5,manual:[]}});
   t.after(()=>world.free());
   const open = roadTestPose(road,0,1);
-  near(open.position.z,20.15,0.01);
+  near(open.position.z,17.75,0.01);
   near(open.position.x,10,0.01);
   enterRoadTest({ gameMode:'play', resolveObject3D(){assert.fail('play mode must ignore test messages');} },
     {roadId:road.userData.uuid,slot:0,count:1});
@@ -1276,8 +1280,59 @@ test('start grid respects loop distance, rotated roads and open track beginnings
     finishLineDistanceNorm:0.75,worldRotation:{x:0,y:0.9,z:0},worldPosition:{x:-30,y:20,z:80}});
   const length = road.geometry.userData.roadLength;
   const extra = Math.PI*2*loop.radius;
-  const frame = roadGateFrame(road,((length-extra)*0.75+extra-2)/length);
+  const frame = roadGateFrame(road,((length-extra)*0.75+extra-2.25)/length);
   assert.ok(roadTestPose(road,0,1).position.distanceTo(road.localToWorld(frame.center))<0.01);
   const slots = Array.from({length:8},(_,i)=>roadTestPose(road,i,8).position);
   for(const [i,pos] of slots.entries()) assert.ok(slots.slice(i+1).every(other=>pos.distanceTo(other)>1.6));
+});
+
+test('race positions follow overtakes between two gates and ignore outside reports in a solo test', async t => {
+  const { CheckpointSystem } = await server.ssrLoadModule('/src/client/checkpoints/CheckpointSystem.ts');
+  const { linkedPoints } = await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
+  const { game, road, world } = fixture();
+  game._loadSingleMapObject = _loadSingleMapObject.bind(game);
+  game.regenerateObjectPhysics = regenerateObjectPhysics.bind(game);
+  road.updateRoad({checkpoints:{enabled:true,count:3,manual:[],margin:0.5}});
+  const points = linkedPoints(game.sceneManager.scene,road.userData.uuid);
+  const start = points[0], id = start.userData.logicProperties.circuitId;
+  const me = new THREE.Vector3(10,1,26), peer = new THREE.Vector3(10,1,30);
+  const sent = [];
+  game.resolveObject3D = id => game.sceneManager.scene.children.find(obj => obj.userData.uuid === id);
+  game.character = {getPosition:()=>me};
+  game.networkManager = {playerId:'a',remotePlayers:new Map([['b',{playerName:'Ben',currentPosition:peer}]]),
+    sendPlayerAction:(kind,data)=>sent.push([kind,data])};
+  const system = game.checkpointSystem = new CheckpointSystem(game);
+  t.after(()=>{system.clear();world.free();});
+  system.toggleTest(id,true,{roadId:road.userData.uuid,testId:'test'});
+  const state = sent.at(-1)[1].state;
+  state.visited = [start.userData.uuid];
+  system.receive('b',{id,testId:'test',editor:true,state:structuredClone(state)});
+  const mine = () => system.standings(points)[0];
+  assert.equal(mine().position,2);
+  const y = mine().marker.y;
+  me.z = 35;
+  assert.equal(mine().position,1);
+  assert.ok(mine().marker.y > y);
+  peer.z = 38;
+  assert.equal(mine().position,2);
+  system.prepareTestTeleport(id);
+  const before = sent.length;
+  system.toggleTest(id,true,{roadId:road.userData.uuid});
+  system.receive('b',{id,testId:'test',editor:true,state});
+  assert.equal(system.standings(points).length,1);
+  assert.equal(sent.length,before);
+});
+
+test('grid uses the first enabled manual control and allows stopping without a phantom crossing', async t=>{
+  const { roadTestPose } = await server.ssrLoadModule('/src/client/roads/RoadCircuitTest.ts');
+  const { linkedPoints } = await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
+  const {game,road,world} = fixture();
+  t.after(()=>world.free());
+  game._loadSingleMapObject = _loadSingleMapObject.bind(game);
+  road.updateRoad({checkpoints:{enabled:true,count:0,margin:0.5,manual:[{id:'a',u:0.1},{id:'b',u:0.6}]}});
+  const points = linkedPoints(game.sceneManager.scene,road.userData.uuid);
+  points[0].userData.logicProperties.checkpointEnabled = false;
+  const pose = roadTestPose(road,0,1);
+  near(points[1].worldToLocal(pose.position).z,2.25,0.01);
+  assert.equal(pose.overhang,0);
 });

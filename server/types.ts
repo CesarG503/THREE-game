@@ -214,6 +214,7 @@ export type IncomingMessage =
 export interface WelcomeMessage extends BaseMessage {
   type: "welcome"
   raceSession?: string
+  circuitTestSessions?: boolean
   playerId: string
   playerName: string
 }

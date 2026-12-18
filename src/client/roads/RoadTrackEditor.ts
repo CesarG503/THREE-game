@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { requestRoadTest } from "./RoadCircuitTest";
+import { firstActiveGate, requestRoadTest } from "./RoadCircuitTest";
 import { RoadBankPanel } from "./RoadBankPanel";
 import { bankAt, checkBanks } from "./RoadBanking";
 import { RoadLoopPanel } from "./RoadLoopPanel";
@@ -259,6 +259,8 @@ export class RoadTrackEditor {
         ro.observe(this.profileCanvas);
     }
 
+    private updateTestButton?: () => void;
+
     private buildHeader(): HTMLElement {
         const header = document.createElement("div");
         header.style.cssText = `
@@ -349,25 +351,78 @@ export class RoadTrackEditor {
         };
         this.updateRoadViewButton();
 
+        const testControl = document.createElement("div");
+        testControl.style.cssText = "position:relative;z-index:10";
         const play = document.createElement("button");
         play.type = "button";
-        play.title = "Probar circuito · Llevar a todos los jugadores del editor a la salida";
-        play.setAttribute("aria-label", "Probar circuito");
-        play.style.cssText = "display:grid;place-items:center;width:34px;height:32px;border:1px solid #63deae;border-radius:5px;background:#194b3e;color:#89ffd0;cursor:pointer;";
-        play.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 3 21 12 6 21Z"/></svg>';
-        play.onclick = () => {
-            if (!this.currentRoad || this.settings.city || this.settings.points.length < 2) {
-                this.showPathMessage("Selecciona o dibuja una pista con una salida para probar el circuito.");
-                return;
-            }
-            if ((this.pointPreviewApplied || JSON.stringify(this.settings) !== JSON.stringify(this.lastValidSettings)) &&
-                !this.syncToRoadObject()) return;
-            if (!requestRoadTest(this.game, this.currentRoad)) {
-                this.activeTab = "checkpoints";
-                this.updateSidebarContent();
-                this.showPathMessage("Activa al menos un punto de control para probar este circuito.");
-            }
+        play.style.cssText = "display:grid;place-items:center;width:36px;height:32px;border:1px solid;border-radius:6px;cursor:pointer";
+        const choices = document.createElement("div");
+        choices.style.cssText = "position:absolute;top:100%;right:0;padding-top:6px;width:246px;display:none";
+        const list = document.createElement("div");
+        list.style.cssText = "display:grid;gap:4px;padding:6px;background:#1b222a;border:1px solid #42505d;border-radius:9px;box-shadow:0 10px 28px #0008";
+        choices.append(list);
+        testControl.append(play, choices);
+        const system = this.game.checkpointSystem;
+        const activeId = () => {
+            if (!this.currentRoad) return;
+            const id = firstActiveGate(this.currentRoad)?.userData.logicProperties.circuitId ?? "road:" + this.currentRoad.userData.uuid;
+            return system?.testing.has(id) ? id : undefined;
         };
+        const showChoices = (open: boolean) => {
+            choices.style.display = open ? "block" : "none";
+            play.setAttribute("aria-expanded", String(open));
+        };
+        this.updateTestButton = () => {
+            const stop = !!activeId();
+            testControl.hidden = !!this.settings.city;
+            play.title = stop ? "Detener prueba" : "Probar circuito";
+            play.setAttribute("aria-label", play.title);
+            play.style.color = stop ? "#ffd5d5" : "#89ffd0";
+            play.style.background = stop ? "#b42337" : "#194b3e";
+            play.style.borderColor = stop ? "#ff7480" : "#63deae";
+            play.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">' +
+                (stop ? '<rect x="5" y="5" width="14" height="14" rx="2"/>' : '<path d="M6 3 21 12 6 21Z"/>') + '</svg>';
+            showChoices(false);
+        };
+        system?.addEventListener("change", () => {
+            if (this.isVisible && !!activeId() !== (play.title === "Detener prueba")) this.updateTestButton();
+        });
+        play.onclick = () => {
+            const id = activeId();
+            if (id) system.toggleTest(id);
+            else showChoices(true);
+        };
+        play.onpointermove = play.onpointerenter = e => {
+            if (e.pointerType === "mouse" && play.title === "Probar circuito") showChoices(true);
+        };
+        testControl.onpointerleave = () => showChoices(false);
+        testControl.onfocusout = e => { if (!testControl.contains(e.relatedTarget)) showChoices(false); };
+        testControl.onkeydown = e => {
+            if (e.key === "Escape") { showChoices(false); play.focus(); e.stopPropagation(); }
+        };
+        for (const shared of [false,true]) {
+            const option = document.createElement("button");
+            option.type = "button";
+            option.textContent = shared ? "Probar con jugadores en el editor" : "Probar solo";
+            option.style.cssText = "text-align:left;background:#26313c;color:#f5fafc;border:0;border-radius:5px;font:600 12px system-ui;padding:10px;cursor:pointer";
+            option.onmouseenter = () => option.style.background = "#236451";
+            option.onmouseleave = () => option.style.background = "#26313c";
+            option.onclick = () => {
+                showChoices(false);
+                if (!this.currentRoad || this.settings.city || this.settings.points.length < 2) {
+                    this.showPathMessage("Selecciona o dibuja una pista para probar el circuito.");
+                    return;
+                }
+                if ((this.pointPreviewApplied || JSON.stringify(this.settings) !== JSON.stringify(this.lastValidSettings)) &&
+                    !this.syncToRoadObject()) return;
+                if (!requestRoadTest(this.game, this.currentRoad, shared)) {
+                    this.activeTab = "checkpoints";
+                    this.updateSidebarContent();
+                    this.showPathMessage("Activa al menos un punto de control para probar este circuito.");
+                }
+            };
+            list.append(option);
+        }
 
         const btnSave = document.createElement("button");
         btnSave.innerHTML = "Listo / Guardar";
@@ -417,7 +472,7 @@ export class RoadTrackEditor {
         };
         btnClose.onclick = () => this.close();
 
-        if (this.game.gameMode === "editor") rightBox.appendChild(play);
+        if (this.game.gameMode === "editor") rightBox.appendChild(testControl);
         rightBox.appendChild(viewButton);
         rightBox.appendChild(btnSave);
         rightBox.appendChild(btnClose);
@@ -537,6 +592,7 @@ export class RoadTrackEditor {
     }
 
     private updateSidebarContent() {
+        this.updateTestButton?.();
         this.tabButtons.forEach((val, id) => {
             val.btn.style.display = this.settings.city && id !== "city" && id !== "transform" ? "none" : "flex";
             const isActive = this.activeTab === id;

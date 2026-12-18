@@ -4,9 +4,9 @@ import { circuits } from "../checkpoints/CheckpointCircuit";
 import { linkedPoints, roadGateFrame, roadGates } from "./RoadCheckpoints";
 import type { RoadTrackObject } from "./RoadTrackObject";
 
-type GridSlot = { roadId: string; slot: number; count: number };
+type GridSlot = { roadId: string; slot: number; count: number; testId?: string; stop?: boolean };
 
-function firstActiveGate(road: RoadTrackObject) {
+export function firstActiveGate(road: RoadTrackObject) {
     const scene = road.parent as THREE.Scene;
     if (!scene) return;
     // Use the same order and enabled points as H → Jugadores, including
@@ -78,25 +78,28 @@ function startDeck(game: any, road: RoadTrackObject, overhang: number) {
     return remove;
 }
 
-export function requestRoadTest(game: any, road: RoadTrackObject) {
+export function requestRoadTest(game: any, road: RoadTrackObject, shared: boolean) {
     if (game.gameMode !== "editor" || !firstActiveGate(road)) return false;
     const roadId = road.userData.uuid;
     const net = game.networkManager;
-    const count = 1 + (net?.isConnected ? net.remotePlayers.size : 0);
-    if (!enterRoadTest(game, { roadId, slot: 0, count })) return false;
-    if (net?.isConnected) {
+    const together = shared && net?.isConnected;
+    const count = together ? net.remotePlayers.size + 1 : 1;
+    const testId = together ? THREE.MathUtils.generateUUID() : undefined;
+    if (!enterRoadTest(game, { roadId, slot: 0, count, testId })) return false;
+    if (together) {
         // The ordered updates deliver an unsaved road and individual gate edits
         // before the play command. The sender has already closed the panel.
         game.broadcastObjectUpdate(road);
         for (const point of linkedPoints(game.sceneManager.scene, roadId)) game.broadcastObjectUpdate(point);
-        net.sendPlayerAction("editorCircuitTest", { roadId });
+        net.sendPlayerAction("editorCircuitTest", { roadId, testId });
     }
     return true;
 }
 
 export function enterRoadTest(game: any, data: GridSlot) {
-    if (game.gameMode !== "editor" || typeof data?.roadId !== "string" || !Number.isSafeInteger(data.slot) ||
-        !Number.isSafeInteger(data.count) || data.slot < 0 || data.slot >= data.count) return false;
+    if (game.gameMode !== "editor" || typeof data?.roadId !== "string") return false;
+    if (data.stop) return game.checkpointSystem.stopSharedTest(data.roadId, data.testId);
+    if (!Number.isSafeInteger(data.slot) || !Number.isSafeInteger(data.count) || data.slot < 0 || data.slot >= data.count) return false;
     const road = game.resolveObject3D(data.roadId);
     const ch = game.character;
     if (!road?.roadSettings || !ch?.rigidBody?.isValid()) return false;
@@ -117,6 +120,7 @@ export function enterRoadTest(game: any, data: GridSlot) {
     const vehicles = game.vehicleSystem;
     const camera = game.cameraController;
     const bike = vehicles?.mounted;
+    const wasFlying = ch.isFlying;
     // A passenger follows the driver's replicated vehicle without taking ownership.
     if (!vehicles?.isPassenger) {
         vehicles?.prepareRecovery(!!vehicles.isDriver);
@@ -139,8 +143,15 @@ export function enterRoadTest(game: any, data: GridSlot) {
             ch.updateModelVisuals?.();
         }
     }
-    const remove = startDeck(game, road, pose.overhang);
+    const removeDeck = startDeck(game, road, pose.overhang);
+    const remove = () => {
+        removeDeck?.();
+        if (wasFlying && !vehicles?.mounted && !ch.isDead) {
+            ch.isFlying = true;
+            ch.verticalVelocity = 0;
+        }
+    };
     game.world.propagateModifiedBodyPositionsToColliders();
-    system.toggleTest(pose.id, true, remove);
+    system.toggleTest(pose.id, true, { roadId: data.roadId, testId: data.testId, remove });
     return true;
 }

@@ -1,3 +1,4 @@
+import { checkJumps, jumpProfile } from "./RoadJumps";
 import { bankAt, checkBanks } from './RoadBanking';
 import * as THREE from 'three';
 import { evaluateHeightProfile, type RoadPoint, type RoadTrackSettings } from './RoadTrackData';
@@ -43,6 +44,11 @@ function bridgeWeight(s: number, bridge: RoadBridge, length: number, closed: boo
     return { value: 1 - (6 * t ** 5 - 15 * t ** 4 + 10 * t ** 3), derivative: -30 * t * t * (t - 1) ** 2 * sign / bridge.ramp };
 }
 export function evaluateRoadHeight(u: number, settings: RoadTrackSettings, length: number) {
+    if (settings.jumps?.length) return jumpProfile(u,length,settings.jumps,v=>originalRoadHeight(v,settings,length));
+    return originalRoadHeight(u,settings,length);
+}
+
+export function originalRoadHeight(u: number, settings: RoadTrackSettings, length: number) {
     const base = evaluateHeightProfile(u, settings.heightPoints, settings.closed);
     const local = bankAt(u, settings);
     base.height += local.height;
@@ -470,8 +476,8 @@ export function planRoad(input: RoadTrackSettings): RoadPlan {
     const curve = createRoadCurve(settings), length = curve.getLength();
     const count = Math.max(32, Math.ceil(length / Math.min(1, settings.width / 6)));
     if (!Number.isFinite(length) || length < settings.width * 2 || count > MAX_SAMPLES) return fail('el recorrido es demasiado corto para su ancho o supera el tamaño admitido.');
-    const bankError = checkBanks(settings, length);
-    if (bankError) return fail(bankError);
+    const sectionError = checkBanks(settings, length) || checkJumps(settings, length);
+    if (sectionError) return fail(sectionError);
     const ds = length / count, points = curve.getSpacedPoints(count);
     const tangents = points.map((_, i) => curve.getTangentAt(i / count));
     for (let i = 0; i < count; i++) {
@@ -548,11 +554,29 @@ export function planRoad(input: RoadTrackSettings): RoadPlan {
             }
         }
     }
+    for (const j of settings.jumps ?? []) {
+        if (bridges.some(b => [b.upper,b.lower].some(u=>u >= j.start-b.plateau/length && u <= j.end+b.plateau/length)))
+            return fail("mueve el corte fuera del cruce a desnivel.");
+        for (const [edge,run] of [[j.start,-j.launch.run],[j.end,j.landing.run]]) {
+            for (let k=0;k<=32;k++) {
+                const h = evaluateRoadHeight(edge+run*k/(32*length),settings,length);
+                if (!Number.isFinite(h.height) || Math.abs(h.slope/length)>MAX_MANUAL_GRADE)
+                    return fail("la rampa es demasiado pronunciada. Alárgala o reduce la altura de la punta.");
+            }
+        }
+    }
+    const gapAt = (u: number) => settings.jumps?.some(j => u>j.start && u<j.end);
     const heights = points.map((_, i) => evaluateRoadHeight(i / count, settings, length));
     const hasManualHeights = Boolean(settings.heightPoints?.some(hp => Math.abs(hp.height || 0) > 1e-4));
     const hasCustomBridges = Boolean(settings.bridgeCustomHeights?.some(h => typeof h === 'number' && Number.isFinite(h) && h > clearance));
     const gradeLimit = (hasManualHeights || hasCustomBridges || settings.banks?.some(b => b.lift)) ? MAX_MANUAL_GRADE : MAX_GRADE;
-    if (heights.some(h => !Number.isFinite(h.height) || Math.abs(h.slope / length) > gradeLimit)) return fail('las pendientes serían demasiado fuertes. Separa los puntos de altura o alarga las rampas.');
+    const tooSteep = heights.some((h, i) => {
+        const u = i / count;
+        if (gapAt(u)) return false;
+        const ramp = settings.jumps?.some(j => u >= j.start - j.launch.run / length && u <= j.end + j.landing.run / length);
+        return !Number.isFinite(h.height) || Math.abs(h.slope / length) > (ramp ? MAX_MANUAL_GRADE : gradeLimit);
+    });
+    if (tooSteep) return fail('las pendientes serían demasiado fuertes. Separa los puntos de altura o alarga las rampas.');
     for (const bridge of bridges) {
         if (evaluateRoadHeight(bridge.upper, settings, length).height - evaluateRoadHeight(bridge.lower, settings, length).height < clearance - 0.01) return fail('no se puede mantener el orden de los pasos superiores. Separa los cruces.');
     }
@@ -570,6 +594,7 @@ export function planRoad(input: RoadTrackSettings): RoadPlan {
         return [center.clone().sub(offset), center.clone().add(offset), offset.clone().cross(tangent).normalize()];
     });
     for (let i = 0; i < count; i++) {
+        if (gapAt(i/count) || gapAt((i+1)/count)) continue;
         const [a, b, n] = edges[i], [c, d, next] = edges[i + 1];
         // A vertical or inverted surface is valid if the triangles face its local normal.
         const up = settings.banks?.length ? n.clone().add(next).normalize() : new THREE.Vector3(0, 1, 0);

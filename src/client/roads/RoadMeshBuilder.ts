@@ -1,6 +1,7 @@
 import { zoneResource } from "../map/MapVisualZones";
 import { registerRoadDebug } from "./RoadColliderDebug";
 import { registerLoopAssist } from "./LoopAssist";
+import { jumpRings } from "./RoadJumps";
 import { loopPath } from "./RoadLoops";
 import { buildCityGeometry } from "./CityStreetGeometry";
 import { distance } from "./CityStreetNetwork";
@@ -193,7 +194,8 @@ export function buildRoadGeometry(
     const resolution = Math.max(0.25, Math.min(settings.pathVersion === 1 ? Math.min(1, settings.width / 6) : 5.0, settings.resolution || 1.5));
     const path = settings.loops?.length || settings.banks?.length ? loopPath(settings, centerOffset) : undefined;
     const travel = path?.length ?? length2D;
-    const segmentCount = Math.max(24, Math.round(travel / (path ? Math.min(resolution, 0.4) : resolution)));
+    const segmentCount = Math.max(24, Math.round(travel / (path || settings.jumps?.length ? Math.min(resolution, 0.4) : resolution)));
+    const { gaps, stations } = jumpRings(settings.jumps, segmentCount, path?.travelU ?? (u=>u));
 
     const halfWidth = (settings.width || 12) / 2;
     const curbHeight = settings.curbHeight ?? 0.22;
@@ -216,7 +218,7 @@ export function buildRoadGeometry(
     const loopCount = segmentCount + 1;
 
     for (let i = 0; i < loopCount; i++) {
-        const u = i / segmentCount;
+        const u = stations.get(i) ?? i / segmentCount;
         const uSample = isClosed ? (u % 1.0) : Math.min(1.0, u);
 
         let center3D: THREE.Vector3, B: THREE.Vector3, N: THREE.Vector3;
@@ -310,12 +312,13 @@ export function buildRoadGeometry(
                 const k = i * 12 + axis;
                 positions.push(THREE.MathUtils.lerp(positions[k]!, positions[k + 3]!, fraction));
             }
-            uvs.push(fraction, i / segmentCount * numRepeats);
+            uvs.push(fraction, (stations.get(i) ?? i / segmentCount) * numRepeats);
         }
     }
 
     // Connect rings with quads (two triangles per quad)
     for (let i = 0; i < segmentCount; i++) {
+        if (gaps.some(g => i>=g.first && i<g.last)) continue;
         const curRing = i * 4;
         const nextRing = (i + 1) * 4;
 
@@ -338,6 +341,11 @@ export function buildRoadGeometry(
         indices.push(curRing + 3, nextRing + 3, nextRing + 1);
     }
 
+    // The collision mesh and the visible road share this index buffer.
+    for (const { first, last } of gaps) {
+        const a = first*4, b = last*4;
+        indices.push(a,a+1,a+2, a+1,a+3,a+2, b,b+2,b+1, b+1,b+2,b+3);
+    }
     // End caps for open roads
     if (!isClosed && loopCount >= 2) {
         // Start cap (ring 0)
@@ -357,6 +365,10 @@ export function buildRoadGeometry(
 
     geometry.userData.roadLength = travel;
     geometry.userData.roadRings = loopCount;
+    if (gaps.length) {
+        geometry.userData.jumpGaps = gaps;
+        geometry.userData.jumpStations = stations;
+    }
     if (path) {
         geometry.userData.loopSpans = path.spans;
         geometry.userData.bankSpans = settings.banks?.map(b => ({

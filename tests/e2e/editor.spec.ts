@@ -2091,3 +2091,78 @@ test('circuit play works offline with a mounted rider and an open road', async (
   await expect(page.locator('#game-hud-layer [data-hud-id=raceMinimap]')).toBeHidden();
   expect(await page.evaluate(()=>!!(window as any).game.sceneManager.scene.getObjectByName('Salida de prueba'))).toBeFalsy();
 });
+
+test('jump brush cuts two gaps, drags both tips on the profile and restores pavement independently', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.createNewRoadTrack({closed:false,width:10,
+      points:[{x:-100,y:0,z:0},{x:100,y:0,z:0}]});
+    const e=g.roadTrackEditor;
+    e.zoom=2.5; e.panX=e.panZ=0; e.draw2D();
+  });
+  const editor=page.locator('#road-track-editor');
+  await editor.getByText('Cortes y saltos',{exact:true}).click();
+  const drag=async (x:number,y:number,dx:number,dy=0)=>{
+    await page.mouse.move(x,y); await page.mouse.down();
+    await page.mouse.move(x+dx,y+dy,{steps:6}); await page.mouse.up();
+  };
+  const p=await page.evaluate(()=>{
+    const e=(window as any).game.roadTrackEditor;
+    const pt=e.worldToCanvas(-60,0), box=e.canvas.getBoundingClientRect();
+    return {x:pt.x+box.left,y:pt.y+box.top};
+  });
+  const jumps=()=>page.evaluate(()=>(window as any).game.roadTrackEditor.currentRoad.roadSettings.jumps);
+  await drag(p.x,p.y,50);
+  await expect.poll(async ()=>(await jumps()).length).toBe(1);
+  const bar=editor.locator('canvas[aria-label="Cortes por tramo"]');
+  const box=(await bar.boundingBox())!;
+  const resize=(u:number,v:number)=>drag(box.x+box.width*u,box.y+18,box.width*(v-u));
+  await resize(0.30,0.26);
+  await expect.poll(async ()=>(await jumps())[0].end).toBeCloseTo(0.26,2);
+  await resize(0.65,0.72);
+  await expect.poll(async ()=>(await jumps()).length).toBe(2);
+  const second=(await jumps())[1];
+  await editor.getByRole('button',{name:/^Corte 1 /}).click();
+  const change=async(name:string,n:number)=>{
+    const input=editor.getByRole('spinbutton',{name});
+    await input.fill(String(n)); await input.press('Tab');
+  };
+  await change('Ángulo de salida',27);
+  await change('Ángulo de recepción',-13);
+  const before=(await jumps())[0];
+  expect([before.launch.angle,before.landing.angle]).toEqual([27,-13]);
+  for (const side of ['launch','landing']){
+    const pos=await page.evaluate(side=>{
+      const e=(window as any).game.roadTrackEditor, m=e.getProfileMetrics(false);
+      const b=e.profileCanvas.getBoundingClientRect(), j=e.settings.jumps[0];
+      return {x:b.left+m.xForNorm(side==='launch'?j.start:j.end),y:b.top+m.yForHeight(j[side].rise)};
+    },side);
+    await drag(pos.x,pos.y,0,side==='launch'?-5:4);
+  }
+  const dragged=(await jumps())[0];
+  expect(dragged.landing.rise).toBeLessThan(before.landing.rise);
+  await editor.getByRole('button',{name:'Salida',exact:true}).click();
+  await editor.getByRole('button',{name:'+1m',exact:true}).click();
+  const changed=(await jumps())[0];
+  expect(changed.launch.rise).toBeCloseTo(dragged.launch.rise+1,1);
+  expect(changed.landing.rise).toBe(dragged.landing.rise);
+  expect(changed.launch.rise).toBeGreaterThan(before.launch.rise);
+  expect(changed.landing.rise).toBeLessThan(before.landing.rise);
+  expect((await jumps())[1]).toEqual(second);
+  await editor.scrollIntoViewIfNeeded();
+  await page.screenshot({path:'test-results/jumps.png'});
+  await editor.getByRole('button',{name:'Eliminar corte y restaurar pista'}).click();
+  expect(await jumps()).toEqual([second]);
+  await page.evaluate(()=>(window as any).game.roadTrackEditor.undo());
+  expect(await jumps()).toEqual([changed,second]);
+  await editor.getByRole('button',{name:'Listo / Guardar'}).click();
+  const restored=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    return g.sceneManager.scene.children.find((o:any)=>o.userData.isRoadTrack).roadSettings.jumps;
+  });
+  expect(restored).toEqual([changed,second]);
+  expect(errors).toEqual([]);
+});

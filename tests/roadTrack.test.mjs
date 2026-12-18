@@ -1336,3 +1336,117 @@ test('grid uses the first enabled manual control and allows stopping without a p
   near(points[1].worldToLocal(pose.position).z,2.25,0.01);
   assert.equal(pose.overhang,0);
 });
+
+test('jump lips preserve their authored stations, grade, mesh and real collision across save and removal', async t=>{
+  const {game,road,world}=fixture();
+  t.after(()=>world.free());
+  const {roadGates,roadGateFrame}=await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
+  const j={id:'jump',start:0.407,end:0.623,launch:{rise:2.3,run:12,angle:26},landing:{rise:-0.4,run:11,angle:-8}};
+  const settings={...road.roadSettings,jumps:[j]};
+  assert.ok(planRoad(settings).ok);
+  assert.ok(!planRoad({...settings,jumps:[j,{...j,id:'second'}]}).ok);
+  assert.ok(!planRoad({...settings,hasFinishLine:true,finishLineDistanceNorm:0.5}).ok);
+  assert.ok(!planRoad({...settings,jumps:[{...j,launch:{...j.launch,rise:18}}]}).ok);
+  const gates=roadGates({...settings,checkpoints:{enabled:true,count:3,manual:[],margin:0.5}},40);
+  assert.equal(gates.length,3);
+  assert.ok(gates.every(g=>g.u<j.start || g.u>j.end));
+  road.updateRoad(settings);
+  const check=track=>{
+    world.step();
+    const {roadLength:length}=track.geometry.userData;
+    const cast=u=>world.castRay(new RAPIER.Ray({x:10,y:12,z:20+40*u},{x:0,y:-1,z:0}),30,true);
+    assert.equal(cast(0.52),null);
+    assert.ok(cast(j.start-0.01) && cast(j.end+0.01));
+    assert.equal(new THREE.Raycaster(new THREE.Vector3(10,15,40),new THREE.Vector3(0,-1,0)).intersectObject(track,true).length,0);
+    for (const [u,tip] of [[j.start,j.launch],[j.end,j.landing]]) {
+      const h=evaluateRoadHeight(u,track.roadSettings,length);
+      near(h.height,tip.rise);
+      near(Math.atan(h.slope/length)*180/Math.PI,tip.angle);
+      const frame=roadGateFrame(track,u);
+      near(track.localToWorld(frame.center.clone()).z,20+40*u,0.002);
+      near(frame.center.y,tip.rise);
+    }
+  };
+  check(road);
+  loadMap.call(game,snapshot(game));
+  const loaded=roadIn(game);
+  assert.deepEqual(loaded.roadSettings.jumps,[j]);
+  check(loaded);
+  loaded.updateRoad({jumps:[]});
+  world.step();
+  assert.ok(world.castRay(new RAPIER.Ray({x:10,y:10,z:40},{x:0,y:-1,z:0}),20,true));
+});
+
+test('motorcycle leaves the launch ramp, flies over empty space and lands on the receiving road',async t=>{
+  const { MotorbikePhysics, motorbikeCollider } = await server.ssrLoadModule('/src/client/vehicles/MotorbikePhysics.ts');
+  const {newJump}=await server.ssrLoadModule('/src/client/roads/RoadJumps.ts');
+  const {world,road}=fixture();
+  const physics=new MotorbikePhysics(world);
+  t.after(()=>{physics.dispose();world.free();});
+  const jump=newJump(0.45,0.55,road.roadSettings,100);
+  road.updateRoad({closed:false,width:10,jumps:[jump],worldPosition:{x:0,y:0,z:0},
+    points:[{x:0,y:0,z:50},{x:0,y:0,z:-50}]});
+  const bike=new THREE.Object3D(), size={x:0.85,y:1.25,z:2.4};
+  bike.position.set(0,0.66,36);
+  const body=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(...bike.position.toArray()));
+  world.createCollider(motorbikeCollider(size),body);
+  bike.userData={rigidBody:body,originalScale:size,logicProperties:{}};
+  world.step();
+  let air=false,landed=false,speed=22,vy=0;
+  for(let i=0;i<240 && bike.position.z>-28;i++){
+    const result=physics.step(bike,Math.min(22,speed+9/60),vy,1/60,undefined,{accelerating:true});
+    speed=result.speed; vy=result.verticalSpeed;
+    world.step();
+    if(Math.abs(bike.position.z)<2 && !result.grounded && bike.position.y>jump.launch.rise+0.6) air=true;
+    if(air && bike.position.z<-5 && result.grounded) landed=true;
+  }
+  assert.ok(air && landed && bike.position.z<-25 && bike.position.y>0,JSON.stringify({air,landed,pos:bike.position}));
+});
+
+test('a jump after a loop breaks the minimap, tunnel, retaining walls and rails at the same stations',async t=>{
+  const {newRoadLoop,loopLayout}=await server.ssrLoadModule('/src/client/roads/RoadLoops.ts');
+  const {newJump}=await server.ssrLoadModule('/src/client/roads/RoadJumps.ts');
+  const {RaceCourse}=await server.ssrLoadModule('/src/client/checkpoints/RaceCourse.ts');
+  const {roadGateFrame}=await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
+  const {game,world,road}=fixture();
+  t.after(()=>world.free());
+  game.proceduralTerrain={surfaceHeight:()=>-10};
+  const settings={...getDefaultRoadSettings(),width:10,closed:false,worldPosition:{x:0,y:0,z:0},
+    points:[{x:-125,y:0,z:0},{x:125,y:0,z:0}],loops:[newRoadLoop(10,0.25)],
+    structures:{support:'wall',barriers:true,sections:[{id:'cover',start:0.5,end:1,tunnel:'box',barriers:true}]}};
+  const jump=newJump(0.7,0.756,settings,250);
+  settings.jumps=[jump];
+  road.updateRoad(settings);
+  world.step();
+  const layout=loopLayout(settings,250);
+  const lip=roadGateFrame(road,layout.travelU(jump.start));
+  near(lip.center.x,50,0.005);
+  near(lip.center.y,jump.launch.rise);
+  near(Math.acos(lip.up.y)*180/Math.PI,jump.launch.angle,0.2);
+  const ray=new RAPIER.Ray({x:57,y:30,z:0},{x:0,y:-1,z:0});
+  assert.equal(world.castRay(ray,60,true),null);
+  for (const z of [0,4.95,-4.95,5.7]) {
+    const r=new THREE.Raycaster(new THREE.Vector3(57,30,z),new THREE.Vector3(0,-1,0));
+    assert.equal(r.intersectObject(road,true).length,0);
+  }
+  assert.deepEqual(new Set(road.children.map(c=>c.userData.roadStructure).filter(Boolean)),new Set(['support','barrier','tunnel']));
+  assert.equal(RaceCourse.for(road).map.path.match(/M/g).length,2);
+});
+
+test('pier caps follow inclined jump decks without entering the driving surface or the gap',t=>{
+  const {game,road,world}=fixture();
+  t.after(()=>world.free());
+  game.proceduralTerrain={surfaceHeight:()=>-5};
+  const jump={id:'pier',start:0.44,end:0.56,launch:{rise:3.9,angle:27,run:14},landing:{rise:0.9,angle:-13,run:14}};
+  road.updateRoad({width:9,points:[{x:-48,y:0,z:0},{x:48,y:0,z:0}],worldPosition:{x:0,y:0,z:0},
+    jumps:[jump],structures:{support:'bent',spacing:6}});
+  const pos=road.children.find(c=>c.userData.roadStructure==='support').geometry.getAttribute('position');
+  let inclined=0;
+  for(let i=0;i<pos.count;i++){
+    const u=(pos.getX(i)+48)/96;
+    assert.ok(u<=jump.start || u>=jump.end);
+    if (u>0.3 && u<jump.start && pos.getY(i)>0) inclined++;
+    assert.ok(pos.getY(i)<evaluateRoadHeight(u,road.roadSettings,96).height);
+  }
+  assert.ok(inclined>0);
+});

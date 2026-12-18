@@ -1,3 +1,4 @@
+import { roadRingAt } from "./RoadJumps";
 import { zoneResource } from "../map/MapVisualZones";
 import { zoneTexture } from "../map/MapZoneTexture";
 import { partitionRoad } from "./RoadSpatial";
@@ -69,6 +70,10 @@ export function resolveRoadStructureSpans(settings: RoadTrackSettings, length: n
         boundaries.add(section.start);
         boundaries.add(section.end);
     }
+    for (const j of settings.jumps ?? []) {
+        boundaries.add(j.start);
+        boundaries.add(j.end);
+    }
     const twists = (settings.banks ?? []).filter(b => Math.abs(b.angle) > 30);
     for (const b of twists) {
         boundaries.add(b.start);
@@ -96,7 +101,8 @@ export function resolveRoadStructureSpans(settings: RoadTrackSettings, length: n
             support = "none";
             tunnel = "none";
         }
-        return { start, end, support, tunnel, barriers, deck, lower, overrides };
+        const gap = settings.jumps?.some(j => middle > j.start && middle < j.end);
+        return { start, end, support, tunnel, barriers, deck, lower, overrides, gap };
     });
 }
 
@@ -181,6 +187,7 @@ export function buildRoadStructures(
     const layout = loopLayout(settings, length);
     // Keep piers, retaining walls and tunnel roofs out of the loop's driving envelope.
     const spans = resolveRoadStructureSpans(settings, length).flatMap(span => {
+        if (span.gap) return [];
         let parts = [span];
         for (const { base, loop } of layout.spans) {
             const a = (base - loop.entry) / length, b = (base + loop.exit) / length;
@@ -233,7 +240,7 @@ export function buildRoadStructures(
         distance(s, bridge.upper * length) < bridge.plateau + settings.width * 2 &&
         lowerCorridors[i].some(p => Math.hypot(p.x - point.x, p.z - point.z) < half + margin));
 
-    const boxOrPier = (top: THREE.Vector3, base: THREE.Vector3, radius: number, round: boolean) => {
+    const boxOrPier = (top: THREE.Vector3, base: THREE.Vector3, radius: number, round: boolean, normal?: THREE.Vector3) => {
         const direction = top.clone().sub(base);
         const height = direction.length();
         if (height < 0.22) return;
@@ -241,6 +248,20 @@ export function buildRoadStructures(
             : new THREE.BoxGeometry(radius * 2, height, radius * 2);
         primitive.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize()));
         primitive.translate(...base.clone().lerp(top, 0.5).toArray());
+        // A horizontal pier cap can protrude through a steep launch ramp.
+        // Project only the upper vertices onto the underside of the deck.
+        if (normal && normal.dot(direction) > 0.25) {
+            const pos = primitive.getAttribute("position");
+            const vertex = new THREE.Vector3(), delta = new THREE.Vector3();
+            for (let i = 0; i < pos.count; i++) {
+                vertex.fromBufferAttribute(pos, i);
+                if (delta.subVectors(vertex, base).dot(direction) < height / 2) continue;
+                const shift = delta.subVectors(top, vertex).dot(normal) / normal.dot(direction);
+                vertex.addScaledVector(direction, Math.max(-height + 0.01, shift));
+                pos.setXYZ(i, vertex.x, vertex.y, vertex.z);
+            }
+            primitive.computeVertexNormals();
+        }
         parts.support.push(primitive.toNonIndexed());
         primitive.dispose();
     };
@@ -260,13 +281,18 @@ export function buildRoadStructures(
         return Array.from({ length: count + 1 }, (_, i) => ({ span, u: THREE.MathUtils.lerp(span.start, span.end, i / count) }));
     });
     const shoulder = (u: number, offset: number) => {
-        const ring = layout.travelU(u) * intervals;
+        const ring = roadRingAt(layout.travelU(u),intervals,road.geometry.userData.jumpStations);
         const first = Math.floor(ring);
         return new THREE.Vector3().fromBufferAttribute(positions, first * 4 + offset)
             .lerp(new THREE.Vector3().fromBufferAttribute(positions, Math.min(first + 1, intervals) * 4 + offset), ring - first);
     };
     for (const { u, span } of samples) {
         const s = u * length;
+        if (previous && settings.jumps?.some(j => Math.abs(u-j.end)<1e-8)) {
+            if (previous.fill) capFill(previous.fill);
+            previous = null;
+            lastPier = -Infinity;
+        }
         const left = shoulder(u, 2);
         const right = shoulder(u, 3);
         const mid = left.clone().lerp(right, 0.5);
@@ -298,14 +324,17 @@ export function buildRoadStructures(
         const pierStyle = style === "round" || style === "square" || style === "bent";
         const radius = THREE.MathUtils.clamp(settings.width * 0.07, 0.35, 1.4);
         if (pierStyle && s - lastPier >= THREE.MathUtils.clamp(config.spacing || 12, 3, 60)
+            && !settings.jumps?.some(j => Math.min(Math.abs(u-j.start), Math.abs(u-j.end))*length < radius*1.5 + settings.curbHeight)
             && (!settings.closed || u < 1)) {
+            const onRamp = settings.jumps?.some(j => u >= j.start - j.launch.run/length && u <= j.end + j.landing.run/length);
+            const normal = onRamp ? shoulder(u, 0).sub(left).normalize() : undefined;
             const offsets = style === "bent" ? [-0.64, 0.64] : [0];
             let placed = false;
             for (const offset of offsets) {
                 const top = left.clone().lerp(right, (offset + 1) / 2);
                 const base = ground(top);
                 if (base && top.distanceTo(base) >= 0.22 && !hitsLower(s, top, radius * 1.8 + 1)) {
-                    boxOrPier(top, base, radius, style === "round");
+                    boxOrPier(top, base, radius, style === "round", normal);
                     placed = true;
                 }
             }

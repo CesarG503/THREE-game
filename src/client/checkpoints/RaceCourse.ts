@@ -31,12 +31,22 @@ export class RaceCourse {
         const last = geometry.userData.roadRings - 1;
         const count = Math.min(last, 2048);
         const bounds = new THREE.Box3();
+        const gaps: {first:number; last:number}[] = geometry.userData.jumpGaps ?? [];
+        const outline: {point:THREE.Vector3; move:boolean}[] = [];
+        let move = true;
         for (let i = 0; i <= count; i++) {
             const index = Math.round(i * last / count) * 4;
             const point = new THREE.Vector3().fromBufferAttribute(pos, index)
                 .lerp(new THREE.Vector3().fromBufferAttribute(pos, index + 1), 0.5).applyMatrix4(this.transform);
             bounds.expandByPoint(point);
             this.samples.push(point);
+            // Keep the virtual centreline for airborne players, but interrupt
+            // the minimap stroke wherever the physical deck is missing.
+            if (gaps.some(g=>index/4>g.first && index/4<g.last)) move = true;
+            else {
+                outline.push({point,move});
+                move = false;
+            }
             if (i % 32 === 0 && i < count) this.blocks.push(new THREE.Box3().expandByPoint(point));
             if (i) this.blocks[Math.floor((i - 1) / 32)]!.expandByPoint(point);
         }
@@ -45,7 +55,7 @@ export class RaceCourse {
         this.scale = 84 / Math.max(1, size.x, size.z);
         this.map = {
             width: size.x * this.scale + 16, height: size.z * this.scale + 16,
-            path: this.samples.map(({x,z},i) => (i ? "L" : "M") +
+            path: outline.map(({point:{x,z},move}) => (move ? "M" : "L") +
                 ((x - bounds.min.x) * this.scale + 8).toFixed(2) + " " +
                 ((z - bounds.min.z) * this.scale + 8).toFixed(2)).join("")
         };

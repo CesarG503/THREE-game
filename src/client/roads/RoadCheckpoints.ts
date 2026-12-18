@@ -1,3 +1,4 @@
+import { roadRingAt } from "./RoadJumps";
 import { loopLayout } from "./RoadLoops";
 import * as THREE from "three";
 import { CHECKPOINT, CHECKPOINT_WALL, circuitSettings, resizeCheckpoint, type Point } from "../checkpoints/CheckpointCircuit";
@@ -42,8 +43,15 @@ export function roadGates(settings: RoadTrackSettings, length: number): Gate[] {
     const finish = roadStartU(settings, length);
     const count = Math.min(maxRoadGates, Math.floor(length / 1.5) + (closed ? 0 : 1), Math.floor(cfg.count));
     const gates: Gate[] = [];
+    const base = length - (settings.loops ?? []).reduce((n, l) => n + 2 * Math.PI * l.radius, 0);
+    const { travelU } = loopLayout(settings, base);
+    // A gate over a void can be missed entirely during flight. Keep its slot
+    // and original saved location, only moving the live gate to the approach.
+    const gaps = settings.jumps?.map(j => ({ a: travelU(j.start), b: travelU(j.end) })) ?? [];
     const add = (slot: string, u: number, manual: boolean) => {
         if (!Number.isFinite(u) || u < 0 || u > 1 || gates.length >= maxRoadGates) return;
+        const gap = gaps.find(g => u >= g.a - 0.25 / length && u <= g.b + 0.25 / length);
+        if (gap) u = gap.a - 1 / length;
         if (gates.some(other => {
             const d = Math.abs(other.u - u);
             return other.slot === slot || (closed ? Math.min(d, 1 - d) : d) * length < 1;
@@ -66,7 +74,7 @@ export function roadGates(settings: RoadTrackSettings, length: number): Gate[] {
 export function roadGateFrame(road: RoadTrackObject, u: number) {
     const positions = road.geometry.getAttribute("position");
     const last = (road.geometry.userData.roadRings ?? positions.count / 4) - 1;
-    const t = u * last;
+    const t = roadRingAt(u,last,road.geometry.userData.jumpStations);
     const i = Math.min(last - 1, Math.floor(t));
     const vertex = (ring: number, side: number) => new THREE.Vector3().fromBufferAttribute(positions, ring * 4 + side);
     const sample = (side: number) => vertex(i, side).lerp(vertex(i + 1, side), t - i);

@@ -1,126 +1,36 @@
 import { MathUtils } from "three";
 import { bankAt, bankProfile, checkBanks, type BankSection } from "./RoadBanking";
-import { createRoadCurve } from "./RoadPathPlanner";
+import { RoadSectionBrush } from "./RoadSectionBrush";
 import type { RoadTrackSettings } from "./RoadTrackData";
 
 type Point = { x: number; z: number };
-type Drag = { pointer: number; anchor: number; section: BankSection; edge?: "start" | "end"; fresh: boolean };
 const style = "border-radius:6px;border:1px solid #465562;background:#24303b;color:#e3eef6;padding:6px;min-width:0;font:12px system-ui";
 const color = (angle: number) => Math.abs(angle) >= 360 ? "#fbbf67" : angle < 0 ? "#c4a0ff" : "#5eead4";
 const degrees = (a: number) => (Math.round(a * 10) / 10) + "°";
 const sorted = (banks: BankSection[]) => [...banks].sort((a, b) => a.start - b.start);
 
-export class RoadBankPanel {
-    brush = false;
-    private drag?: Drag;
-    private preview?: BankSection;
-    private curve;
-    private samples;
-    private length;
-    private bar: HTMLCanvasElement;
-
-    constructor(private settings: RoadTrackSettings, private selected: string | undefined, timeline: HTMLElement,
-        private commit: (banks: BankSection[], selected?: string) => void,
-        private select: (id?: string) => void, private redraw: () => void, private message: (s: string) => void) {
-        this.curve = createRoadCurve(settings);
-        this.length = this.curve.getLength();
-        this.samples = this.curve.getSpacedPoints(Math.min(6000, Math.max(50, Math.ceil(this.length / 0.5))));
-        this.bar = document.createElement("canvas");
-        this.bar.style.cssText = "display:block;width:100%;height:38px;cursor:crosshair;touch-action:none";
-        this.bar.setAttribute("aria-label", "Peraltes por tramo");
-        this.bar.title = "Arrastra en la banda para crear un peralte o mueve sus extremos";
-        timeline.replaceChildren(this.bar);
-        const uAt = (e: PointerEvent) => {
-            const box = this.bar.getBoundingClientRect();
-            return MathUtils.clamp((e.clientX - box.left) / box.width, 0, 1);
-        };
-        this.bar.onpointerdown = e => {
-            if (e.button !== 0) return;
-            e.preventDefault();
-            this.bar.setPointerCapture(e.pointerId);
-            this.begin(e.pointerId, uAt(e), 8 / this.bar.clientWidth);
-        };
-        this.bar.onpointermove = e => {
-            const u = uAt(e);
-            const item = this.hit(u, 8 / this.bar.clientWidth);
-            this.bar.style.cursor = item.edge ? "ew-resize" : item.section ? "grab" : "crosshair";
-            this.move(e.pointerId, u);
-        };
-        this.bar.onpointerup = e => this.end(e.pointerId);
-        this.bar.onlostpointercapture = e => this.cancel(e.pointerId);
+export class RoadBankPanel extends RoadSectionBrush<BankSection> {
+    constructor(settings: RoadTrackSettings, selected: string | undefined, timeline: HTMLElement,
+        commit: (banks: BankSection[], selected?: string) => void, select: (id?: string) => void,
+        redraw: () => void, message: (s: string) => void) {
+        super(settings,selected,timeline,commit,select,redraw,message,"Peraltes por tramo",
+            "Arrastra en la banda para crear un peralte o mueve sus extremos");
     }
-
-    sync(settings: RoadTrackSettings) {
-        this.settings = settings;
+    protected create(u: number) {
+        return { id: MathUtils.generateUUID(), start:u, end:u, angle:30, hold:0.3, assist:true, lift:true };
     }
-
-    private get banks() { return this.settings.banks ?? []; }
+    protected get sections() { return this.settings.banks ?? []; }
     private get visible() {
-        return this.preview ? sorted([...this.banks.filter(b => b.id !== this.preview!.id), this.preview]) : sorted(this.banks);
+        return this.preview ? sorted([...this.sections.filter(b => b.id !== this.preview!.id), this.preview]) : sorted(this.sections);
     }
-    private save(item: BankSection) {
-        const banks = sorted([...this.banks.filter(b => b.id !== item.id), item]);
+    protected save(item: BankSection) {
+        const banks = sorted([...this.sections.filter(b => b.id !== item.id), item]);
         const error = checkBanks({ ...this.settings, banks }, this.length);
         if (error) {
             this.preview = undefined;
             this.select(this.selected);
             this.message(error);
         } else this.commit(banks, item.id);
-    }
-
-    private hit(u: number, tolerance: number): { section?: BankSection; edge?: "start" | "end" } {
-        for (const section of this.banks) {
-            const edge = Math.abs(u - section.start) < Math.abs(u - section.end) ? "start" : "end";
-            if (Math.abs(u - section[edge]) <= Math.min(tolerance, (section.end - section.start) * 0.3)) return { section, edge };
-        }
-        return { section: this.banks.find(b => u >= b.start && u <= b.end) };
-    }
-    private begin(pointer: number, u: number, tolerance: number) {
-        this.message("");
-        const { section, edge } = this.hit(u, tolerance);
-        const item = section ?? { id: MathUtils.generateUUID(), start: u, end: u, angle: 30, hold: 0.3, assist: true, lift: true };
-        this.drag = { pointer, anchor: u, section: item, edge, fresh: !section };
-        this.preview = item;
-        this.redraw();
-    }
-    private move(pointer: number, u: number) {
-        const drag = this.drag;
-        if (!drag || drag.pointer !== pointer) return;
-        const { section, anchor, edge, fresh } = drag;
-        const start = MathUtils.clamp(section.start + u - anchor, 0, 1 - (section.end - section.start));
-        this.preview = fresh ? { ...section, start: Math.min(anchor, u), end: Math.max(anchor, u) }
-            : edge ? { ...section, [edge]: edge === "start" ? Math.min(u, section.end) : Math.max(u, section.start) }
-            : { ...section, start, end: Math.min(1, start + section.end - section.start) };
-        this.redraw();
-    }
-    end(pointer: number) {
-        const drag = this.drag, item = this.preview;
-        if (!drag || drag.pointer !== pointer || !item) return;
-        this.drag = undefined;
-        if (!drag.fresh && Math.abs(item.start - drag.section.start) + Math.abs(item.end - drag.section.end) < 0.001)
-            this.select(item.id);
-        else this.save(item);
-    }
-    cancel(pointer: number) {
-        if (this.drag?.pointer !== pointer) return;
-        this.drag = this.preview = undefined;
-        this.redraw();
-    }
-
-    onPlan(pointer: number, point: Point, zoom: number, down: boolean) {
-        if (!this.brush || (!down && this.drag?.pointer !== pointer)) return false;
-        let best = Infinity, u = 0;
-        this.samples.forEach((p, i) => {
-            const d = (p.x - point.x) ** 2 + (p.z - point.z) ** 2;
-            if (d < best) { best = d; u = i / (this.samples.length - 1); }
-        });
-        if (down && Math.sqrt(best) > this.settings.width / 2 + 10 / zoom) {
-            this.message("Empieza a arrastrar sobre la calzada.");
-            return true;
-        }
-        if (down) this.begin(pointer, u, 9 / (zoom * this.length));
-        else this.move(pointer, u);
-        return true;
     }
 
     drawPlan(ctx: CanvasRenderingContext2D, project: (x: number, z: number) => { x: number; y: number }) {
@@ -211,7 +121,7 @@ export class RoadBankPanel {
         };
         paintBrush();
         box.append("Arrastra sobre la pista con el pincel o dibuja en la banda bajo el perfil. Mueve un tramo por el centro o ajusta sus extremos.");
-        const items = sorted(this.banks);
+        const items = sorted(this.sections);
         const item = items.find(b => b.id === this.selected) ?? items[0];
         if (!item) return;
         this.selected = item.id;

@@ -24,6 +24,8 @@ export interface CheckpointSettings extends CircuitSettings {
     startFinish?: boolean;
     checkpointOrder: number;
     checkpointEnabled: boolean;
+    requiredForLap: boolean;
+    recoveryPoint: boolean;
     detection: "touch" | "center";
     pointSignal: string;
     isCheckpoint: boolean;
@@ -33,6 +35,17 @@ export interface CheckpointSettings extends CircuitSettings {
 export type Point = THREE.Mesh & {
     userData: { uuid: string; logicProperties: CheckpointSettings };
 };
+
+// Missing flags on existing maps retain the original dual-purpose behavior.
+export function requiredForLap(point: Point) {
+    const props = point.userData.logicProperties;
+    return props.checkpointEnabled && props.requiredForLap !== false;
+}
+
+export function recoveryPoint(point: Point) {
+    const props = point.userData.logicProperties;
+    return props.checkpointEnabled && props.recoveryPoint !== false;
+}
 
 export function circuits(scene: THREE.Scene): Map<string, Point[]> {
     const groups = new Map<string, Point[]>();
@@ -79,6 +92,8 @@ export function checkpointSettings(scene: THREE.Scene, draft: Partial<Checkpoint
     return {
         checkpointEnabled: true, detection: "touch", pointSignal: "", isCheckpoint: false,
         ...draft,
+        requiredForLap: draft.requiredForLap !== false,
+        recoveryPoint: draft.recoveryPoint !== false,
         ...(!draft.circuitId && existing ? circuitSettings(existing[0]!.userData.logicProperties) : settings),
         checkpointOrder: order,
         name: draft.name?.trim() || `Punto ${order}`,

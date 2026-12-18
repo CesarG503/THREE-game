@@ -1,6 +1,7 @@
+import { pointLabel, renderCheckpointRoles } from "./CheckpointRoles";
 import { renderRecoveryPanel } from "./RecoveryPanel";
 import * as THREE from "three";
-import { CHECKPOINT, CHECKPOINT_WALL, lapTime, normalizeLapGoal, selectedCheckpoints, circuits, circuitSettings, resizeCheckpoint, type Point, type CircuitSettings } from "./CheckpointCircuit";
+import { CHECKPOINT, CHECKPOINT_WALL, lapTime, normalizeLapGoal, selectedCheckpoints, requiredForLap, circuits, circuitSettings, resizeCheckpoint, type Point, type CircuitSettings } from "./CheckpointCircuit";
 import type { CheckpointSystem } from "./CheckpointSystem";
 
 const control = "min-width:0;background:#222a30;color:#e8f3f1;border:1px solid #455458;border-radius:5px;padding:6px;font:inherit;";
@@ -122,8 +123,7 @@ export class CheckpointEditor {
         box.append(list);
         points.forEach((p, i) => {
             const line = row(list);
-            const settings = p.userData.logicProperties;
-            const name = button(line, `${i + 1} · ${settings.name}${settings.checkpointEnabled ? "" : " (inactivo)"}`, () => select(p), p === point);
+            const name = button(line, pointLabel(p, i), () => select(p), p === point);
             name.style.cssText += "flex:1;text-align:left;";
             if (p !== point || linkedRoad) return;
             for (const [offset, label] of [[-1, "↑"], [1, "↓"]] as const) {
@@ -148,7 +148,7 @@ export class CheckpointEditor {
             field(fields, "Nombre del punto", props.name, value => {
                 props.name = point.userData.customName = value || props.name;
                 const label = list.children[index]?.querySelector("button");
-                if (label) label.textContent = label.title = `${index + 1} · ${props.name}${props.checkpointEnabled ? "" : " (inactivo)"}`;
+                if (label) label.textContent = label.title = pointLabel(point, index);
                 commit();
             });
             field(fields, "Detección", props.detection, value => {
@@ -157,6 +157,7 @@ export class CheckpointEditor {
             const checks = row(content);
             check(checks, "Activo", props.checkpointEnabled, v => { apply({ checkpointEnabled: v }); redraw(); });
             check(checks, "Usar para reaparecer", props.isCheckpoint, v => { apply({ isCheckpoint: v }); });
+            renderCheckpointRoles(content, targets, () => { commit(targets); redraw(); });
             field(content, "Señal adicional al pasar", props.pointSignal, v => { props.pointSignal = v; commit(); });
             const dims = point.userData.originalScale;
             const sizes = row(content);
@@ -240,7 +241,7 @@ export class CheckpointEditor {
             check(content, "Mostrar vueltas de todos en partida", props.showStandings, v => shared({ showStandings: v }));
             field(content, "Señal adicional al completar la vuelta", props.lapSignal, v => shared({ lapSignal: v }));
             renderRecoveryPanel(content, game, [point, ...points.filter(p => p !== point)]);
-            content.append("En un circuito cerrado con salida automática, cruza primero la salida, pasa por los controles y vuelve a cruzar la meta. En los demás circuitos, pasa por todos los puntos activos. Cambiar la meta inicia un registro nuevo. Ajusta los avisos en el HUD de cada rol.");
+            content.append("Solo cuentan los controles obligatorios. Si la salida automática es obligatoria, vuelve a cruzarla después de pasar por los demás controles obligatorios. Cambiar la meta inicia un registro nuevo. Ajusta los avisos en el HUD de cada rol.");
         };
         const drawPlayers = () => {
             if (!active.length) return content.append("Activa al menos un punto.");
@@ -253,12 +254,17 @@ export class CheckpointEditor {
             const refresh = () => {
                 toggle.textContent = system.testing.has(id) ? "Detener prueba" : "Probar circuito";
                 results.replaceChildren();
+                const required = active.filter(requiredForLap);
+                if (!required.length) {
+                    results.textContent = "Sin puntos obligatorios no se cuentan vueltas. Puedes probar la recuperación.";
+                    return;
+                }
                 for (const player of system.standings(active).sort((a, b) => a.position - b.position)) {
                     const line = document.createElement("div");
-                    line.textContent = `${player.position}.º · ${player.name} · ${player.laps} ${player.laps === 1 ? "vuelta" : "vueltas"} · ${player.finished ? (player.position === 1 ? "Victoria" : "Meta") : player.visited.length + "/" + active.length + " puntos"}`;
+                    line.textContent = `${player.position}.º · ${player.name} · ${player.laps} ${player.laps === 1 ? "vuelta" : "vueltas"} · ${player.finished ? (player.position === 1 ? "Victoria" : "Meta") : player.visited.length + "/" + required.length + " puntos"}`;
                     const detail = document.createElement("small");
                     detail.style.cssText = "display:block;color:#9ddacc";
-                    detail.textContent = active.map(p => `${p.userData.logicProperties.name} × ${player.passes[p.userData.uuid]}`).join(" · ");
+                    detail.textContent = required.map(p => `${p.userData.logicProperties.name} × ${player.passes[p.userData.uuid]}`).join(" · ");
                     line.append(detail);
                     if (player.lapTimesMs.length) {
                         const history = document.createElement("details");

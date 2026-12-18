@@ -1,3 +1,4 @@
+import { pointLabel, renderCheckpointRoles } from "../checkpoints/CheckpointRoles";
 import { loopLayout } from "./RoadLoops";
 import { addRecoveryZone, recoveryZones, renderRecoveryPanel } from "../checkpoints/RecoveryPanel";
 import { MathUtils, Vector3, type Scene } from "three";
@@ -92,6 +93,26 @@ export class RoadCheckpointPanel {
         panel.append(inspect);
         const points = linkedPoints(this.road.parent as Scene, this.road.userData.uuid)
             .sort((a, b) => a.userData.logicProperties.checkpointOrder - b.userData.logicProperties.checkpointOrder);
+        if (points.length) {
+            const picker = document.createElement("select");
+            picker.setAttribute("aria-label", "Editar punto de control");
+            picker.style.cssText = inputStyle + ";width:100%";
+            points.forEach((point, i) => picker.add(new Option(pointLabel(point, i), point.userData.uuid)));
+            const roles = document.createElement("div");
+            const showRoles = () => {
+                const i = picker.selectedIndex;
+                const point = points[i]!;
+                roles.replaceChildren();
+                renderCheckpointRoles(roles, [point], () => {
+                    picker.options[i]!.text = pointLabel(point, i);
+                    this.road.game.broadcastObjectUpdate(point);
+                    this.road.game.checkpointSystem?.refresh();
+                });
+            };
+            picker.onchange = showRoles;
+            panel.append(picker, roles);
+            showRoles();
+        }
         renderRecoveryPanel(panel, this.road.game, points, {
             close, redraw, place: active => { this.placingZone = active; this.message(active ? "Haz clic donde quieras la zona. Ajusta su altura y tamaño en H." : ""); }
         });

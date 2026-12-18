@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { circuits } from "../checkpoints/CheckpointCircuit";
+import { circuits, requiredForLap, recoveryPoint } from "../checkpoints/CheckpointCircuit";
 import { linkedPoints, roadGateFrame, roadGates } from "./RoadCheckpoints";
 import type { RoadTrackObject } from "./RoadTrackObject";
 
@@ -13,7 +13,7 @@ export function firstActiveGate(road: RoadTrackObject) {
     // manually placed starts and circuits with the original first gate disabled.
     for (const group of circuits(scene).values()) {
         if (group.some(p => p.userData.logicProperties.roadId === road.userData.uuid)) {
-            return group.find(p => p.userData.logicProperties.checkpointEnabled);
+            return group.find(requiredForLap) ?? group.find(recoveryPoint);
         }
     }
 }

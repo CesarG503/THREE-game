@@ -4,7 +4,7 @@ import { CircuitRecovery } from "./CircuitRecovery";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { getStoredAuth } from "../platform/auth";
-import { circuits, lapId, finishId, winId, lapTime, type Point } from "./CheckpointCircuit";
+import { circuits, requiredForLap, recoveryPoint, lapId, finishId, winId, lapTime, type Point } from "./CheckpointCircuit";
 
 type EditorTest = { roadId: string; testId?: string; remove?: () => void };
 
@@ -27,10 +27,11 @@ const centerProbe = new RAPIER.Ball(0.001);
 const validCount = (n: unknown) => Number.isSafeInteger(n) && Number(n) >= 0;
 
 function readProgress(value: any, points: Point[], route: string): Progress {
-    const ids = points.map(p => p.userData.uuid);
+    const routePoints = points.filter(requiredForLap);
+    const ids = routePoints.map(p => p.userData.uuid);
     const visited = value?.route === route && Array.isArray(value.visited) ? value.visited : [];
     const { ordered, lapsToWin: goal } = points[0]!.userData.logicProperties;
-    const loop = points[0]!.userData.logicProperties.startFinish;
+    const loop = routePoints[0]?.userData.logicProperties.startFinish;
     const valid = (visited.length < ids.length || (loop && visited.length === ids.length)) && new Set(visited).size === visited.length &&
         visited.every((id: string, index: number) => ordered ? ids[index] === id : ids.includes(id));
     const laps = validCount(value?.laps) ? value.laps : 0;
@@ -41,7 +42,8 @@ function readProgress(value: any, points: Point[], route: string): Progress {
         finishPlace: goal && laps === goal && validCount(value?.finishPlace) && value.finishPlace > 0 ? value.finishPlace : undefined,
         lapElapsedMs: valid && Number.isFinite(value?.lapElapsedMs) && value.lapElapsedMs >= 0 ? value.lapElapsedMs : 0,
         lapTimesMs: times.length <= laps && times.every((t: number) => validCount(t) && t > 0) ? [...times] : [],
-        lastPointId: value?.route === route && ids.includes(value?.lastPointId) ? value.lastPointId : undefined,
+        lastPointId: value?.route === route && points.some(p => recoveryPoint(p) && p.userData.uuid === value?.lastPointId)
+            ? value.lastPointId : undefined,
         passedAt: validCount(value?.passedAt) ? value.passedAt : 0,
         visited: valid ? [...visited] : [],
         passes: Object.fromEntries(ids.map(id => [id, validCount(value?.passes?.[id]) ? value.passes[id] : 0]))
@@ -50,7 +52,8 @@ function readProgress(value: any, points: Point[], route: string): Progress {
 
 function routeKey(points: Point[]) {
     const { ordered, lapsToWin } = points[0]!.userData.logicProperties;
-    const key = JSON.stringify([ordered, ...points.map(p => p.userData.uuid), ...(points[0]!.userData.logicProperties.startFinish ? ["return"] : [])]);
+    const route = points.filter(requiredForLap);
+    const key = JSON.stringify([ordered, ...route.map(p => p.userData.uuid), ...(route[0]?.userData.logicProperties.startFinish ? ["return"] : [])]);
     return lapsToWin ? `race:${lapsToWin}:${key}` : key;
 }
 
@@ -173,6 +176,7 @@ export class CheckpointSystem extends EventTarget {
         const { lapsToWin: goal, roadId, ordered } = points[0]!.userData.logicProperties;
         const road = roadId && this.game.resolveObject3D?.(roadId);
         const course = road?.geometry?.userData.roadRings > 1 ? RaceCourse.for(road) : undefined;
+        const route = points.filter(requiredForLap);
         const racers = rows.map(row => {
             const local = row.playerId === localId;
             const actor = local ? this.game.character : network?.remotePlayers?.get(row.playerId);
@@ -183,7 +187,7 @@ export class CheckpointSystem extends EventTarget {
             // remaining road distance only between racers on the same leg.
             let remaining = 0;
             if (marker && ordered && row.visited.length && (!goal || row.laps < goal)) {
-                const next = points[row.visited.length] ?? points[0]!;
+                const next = route[row.visited.length] ?? route[0]!;
                 remaining = course!.project(next.position).u - marker.u;
                 if (road.roadSettings.closed && remaining < -0.001) remaining += 1;
             }
@@ -216,7 +220,7 @@ export class CheckpointSystem extends EventTarget {
             const progress = this.progress(points);
             const previous = points.find(p => p.userData.uuid === progress.lastPointId);
             if (previous) this.recovery.remember(previous);
-            this.broadcast(id, progress, { request: true });
+            if (points.some(requiredForLap)) this.broadcast(id, progress, { request: true });
         }
         this.refresh();
     }
@@ -247,7 +251,7 @@ export class CheckpointSystem extends EventTarget {
             const { circuitName, lapsToWin, showStandings } = group[0]!.userData.logicProperties;
             if (editing ? !this.testing.has(id) : !showStandings) continue;
             const points = group.filter(p => p.userData.logicProperties.checkpointEnabled);
-            if (!points.length) continue;
+            if (!points.some(requiredForLap)) continue;
             const rows = this.standings(points);
             const local = rows[0]!;
             const lap = Math.min(local.laps + 1, lapsToWin || Infinity);
@@ -284,7 +288,7 @@ export class CheckpointSystem extends EventTarget {
             if (test) {
                 this.roadTests.set(id, test);
                 const points = circuits(this.game.sceneManager.scene).get(id)?.filter(p => p.userData.logicProperties.checkpointEnabled);
-                if (points?.length) this.broadcast(id, this.progress(points), { request: true });
+                if (points?.some(requiredForLap)) this.broadcast(id, this.progress(points), { request: true });
             }
         } else {
             this.testing.delete(id);
@@ -311,12 +315,13 @@ export class CheckpointSystem extends EventTarget {
         const test = this.roadTests.get(data.id);
         if ((test && !test.testId) || test?.testId !== data.testId) return;
         const points = circuits(this.game.sceneManager.scene).get(data.id)?.filter(p => p.userData.logicProperties.checkpointEnabled);
-        if (!points?.length || data.state.route !== routeKey(points) || !validCount(data.state.laps)) return;
+        if (!points?.some(requiredForLap) || data.state.route !== routeKey(points) || !validCount(data.state.laps)) return;
         const goal = points[0]!.userData.logicProperties.lapsToWin;
         if (goal && data.state.laps > goal) return;
         const session = this.game.networkManager?.raceSession;
         if (goal && !data.editor && session && data.state.session !== session) return;
-        const point = points.find(p => p.userData.uuid === data.pointId);
+        const point = points.find(p => p.userData.uuid === data.pointId && requiredForLap(p));
+        if (data.pointId && !point) return;
         if (playerId === this.game.networkManager?.playerId) {
             // The ordered socket echo provides the same arrival order to every participant.
             const local = this.local.get(data.id);
@@ -381,7 +386,7 @@ export class CheckpointSystem extends EventTarget {
             const lap = `Vuelta ${state.laps + (completed ? 0 : 1)}${lapsToWin ? " de " + lapsToWin : ""}`;
             const title = finished ? (won ? "¡Victoria!" : "¡Meta!") + " · " + lap
                 : completed ? lap + (lastLapMs === bestLapMs ? " · Mejor vuelta" : " completada")
-                : `${name} · ${state.visited.length}/${points.length} puntos`;
+                : `${name} · ${state.visited.length}/${points.filter(requiredForLap).length} puntos`;
             const time = completed ? `${lapTime(lastLapMs)} · Mejor ${lapTime(bestLapMs)}` : lap;
             this.game.hud?.showRaceNotice?.({
                 id: circuitId, title, lines: [time], position, fieldSize: Math.max(...rows.map(row => row.position)),
@@ -402,21 +407,35 @@ export class CheckpointSystem extends EventTarget {
         const props = point.userData.logicProperties;
         const id = point.userData.uuid;
         const state = this.progress(points);
-        const loop = points[0]!.userData.logicProperties.startFinish;
-        const returning = loop && state.visited.length === points.length && point === points[0];
+        // A recovery-only contact is local, even when it comes before the
+        // start or out of order. It never changes race times, ranking or signals.
+        if (!requiredForLap(point)) {
+            if (recoveryPoint(point)) {
+                this.recovery.passed(point);
+                state.lastPointId = id;
+                this.persist(props.circuitId, state);
+            }
+            if (props.isCheckpoint) this.game.deathManager?.setCheckpoint(point.position.clone().add(new THREE.Vector3(0, 0.5, 0)));
+            return;
+        }
+        const route = points.filter(requiredForLap);
+        const loop = route[0]!.userData.logicProperties.startFinish;
+        const returning = loop && state.visited.length === route.length && point === route[0];
         if ((props.lapsToWin && state.laps >= props.lapsToWin) || (!returning && state.visited.includes(id))) return;
-        const next = points[state.visited.length] ?? points[0]!;
+        const next = route[state.visited.length] ?? route[0]!;
         if ((props.ordered || (loop && !state.visited.length)) && next !== point) {
             if (props.showProgress) this.game.hud?.showRaceNotice?.({ title: "Siguiente control", lines: [next.userData.logicProperties.name], accent: "#ffbf68" });
             return;
         }
-        this.recovery.passed(point);
-        state.lastPointId = id;
+        if (recoveryPoint(point)) {
+            this.recovery.passed(point);
+            state.lastPointId = id;
+        }
         state.passedAt = Date.now();
         if (loop && !state.visited.length) state.lapElapsedMs = remainingMs;
         if (!returning) state.visited.push(id);
         state.passes[id] = (state.passes[id] || 0) + 1;
-        const completed = loop ? !!returning : state.visited.length === points.length;
+        const completed = loop ? !!returning : state.visited.length === route.length;
         if (completed) {
             state.laps++;
             state.lapTimesMs.push(Math.max(1, Math.round(state.lapElapsedMs - remainingMs)));
@@ -456,7 +475,7 @@ export class CheckpointSystem extends EventTarget {
                 const active = group.filter(p => p.userData.logicProperties.checkpointEnabled);
                 if (!active.length) continue;
                 const state = this.progress(active);
-                if (!state.goal || state.laps < state.goal) state.lapElapsedMs += Math.max(0, dt * 1000);
+                if (active.some(requiredForLap) && (!state.goal || state.laps < state.goal)) state.lapElapsedMs += Math.max(0, dt * 1000);
                 const body = game.vehicleSystem?.mounted?.userData.rigidBody;
                 const collider = body?.numColliders() ? body.collider(0) : game.character.collider;
                 if (!this.recovery.active && collider?.isValid()) {
@@ -488,7 +507,7 @@ export class CheckpointSystem extends EventTarget {
             const progress = this.progress(points);
             const goal = points[0]!.userData.logicProperties.lapsToWin;
             if (goal && progress.laps >= goal) continue;
-            progress.lapElapsedMs += Math.max(0, dt * 1000);
+            if (points.some(requiredForLap)) progress.lapElapsedMs += Math.max(0, dt * 1000);
             for (const point of points) {
                 const { uuid, originalScale: dims, rigidBody, logicProperties } = point.userData;
                 const radius = Math.hypot(dims.x, dims.y, dims.z) / 2 + 4 + (sweep ? delta.length() : 0);

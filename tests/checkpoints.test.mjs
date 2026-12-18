@@ -300,3 +300,88 @@ test('first crossing starts a closed race and only a return after every gate com
   assert.deepEqual(row().lapTimesMs, [3000, 2000]);
   assert.equal(row().finished, true);
 });
+
+test('only required gates count, recovery-only contacts persist locally and do not affect ranking', t => {
+  const a = fixture(t);
+  const start = a.place(0, {startFinish:true, lapsToWin:2});
+  const rescue = a.place(10, {requiredForLap:false});
+  const mandatory = a.place(20, {recoveryPoint:false});
+  const id = start.userData.logicProperties.circuitId;
+  const points = [start,rescue,mandatory];
+  const saved = JSON.parse(JSON.stringify(saveMap.call(a.game)));
+  const row = () => a.system.standings(points)[0];
+  assert.equal(start.userData.logicProperties.requiredForLap,true);
+  assert.equal(start.userData.logicProperties.recoveryPoint,true);
+  a.at(0);
+  const sent = a.messages.length;
+  const stamp = row().passedAt;
+  a.at(10);
+  assert.equal(a.messages.length,sent);
+  assert.equal(row().passedAt,stamp);
+  assert.deepEqual(a.signals,[start.userData.uuid]);
+  assert.deepEqual(row().visited,[start.userData.uuid]);
+  assert.equal(a.system.recovery.last.get(id),rescue.userData.uuid);
+  a.at(0);
+  assert.equal(row().laps,0);
+  a.at(20);
+  assert.equal(a.system.recovery.last.get(id),rescue.userData.uuid);
+  assert.equal(row().visited.length,2);
+  loadMap.call(a.game,structuredClone(saved));
+  const restored = circuits(a.scene).get(id);
+  assert.equal(restored[1].userData.logicProperties.requiredForLap,false);
+  assert.equal(restored[2].userData.logicProperties.recoveryPoint,false);
+  assert.equal(a.system.recovery.last.get(id),rescue.userData.uuid);
+  a.at(0);
+  assert.equal(row().laps,1);
+  const b = fixture(t,'p2');
+  loadMap.call(b.game,saved);
+  b.system.receive('p1',a.messages.at(-1));
+  assert.equal(b.system.standings(points)[1].laps,1);
+  assert.equal(b.system.recovery.last.has(id),false);
+  // Second lap skips the optional point altogether.
+  a.at(20); a.at(0);
+  assert.equal(row().laps,2);
+  assert.equal(a.events.filter(e=>e.type==='lap').length,2);
+});
+
+test('recovery-only circuits never award laps, inactive points and disabled roles are ignored', t => {
+  const {system,place,at,events,signals,messages} = fixture(t);
+  const a=place(0,{requiredForLap:false}), b=place(10,{requiredForLap:false,recoveryPoint:false});
+  const id=a.userData.logicProperties.circuitId;
+  place(20,{checkpointEnabled:false});
+  at(0); at(10); at(20); at(10);
+  assert.equal(system.recovery.last.get(id),a.userData.uuid);
+  assert.equal(system.standings([a,b])[0].laps,0);
+  assert.deepEqual([events,signals,messages],[[],[],[]]);
+});
+
+test('changing the rescue checkbox leaves the ordered route and elapsed lap intact', t=>{
+  const {system,place,at} = fixture(t);
+  const a=place(0,{lapsToWin:2}), b=place(10);
+  at(0,0,1);
+  a.userData.logicProperties.recoveryPoint=false;
+  b.userData.logicProperties.recoveryPoint=false;
+  at(5,0,2); at(10,0,0);
+  const row=system.standings([a,b])[0];
+  assert.equal(row.laps,1);
+  assert.deepEqual(row.lapTimesMs,[3000]);
+});
+
+test('legacy maps default to both roles and unordered laps may skip recovery-only points', t => {
+  const {game,scene,place,at,system} = fixture(t);
+  place(0,{ordered:false});
+  place(10);
+  place(20);
+  const legacy = JSON.parse(JSON.stringify(saveMap.call(game), (key,value) =>
+    ['requiredForLap','recoveryPoint'].includes(key) ? undefined : value));
+  loadMap.call(game,legacy);
+  const points = [...circuits(scene).values()][0];
+  assert.equal(points.length,3);
+  for (const {userData} of points) {
+    assert.equal(userData.logicProperties.requiredForLap,true);
+    assert.equal(userData.logicProperties.recoveryPoint,true);
+  }
+  points[1].userData.logicProperties.requiredForLap=false;
+  at(20); at(0);
+  assert.equal(system.standings(points)[0].laps,1);
+});

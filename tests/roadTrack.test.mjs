@@ -1450,3 +1450,39 @@ test('pier caps follow inclined jump decks without entering the driving surface 
   }
   assert.ok(inclined>0);
 });
+
+test('fall returns to the last recovery gate even after a later required-only gate', async t => {
+  const {CheckpointSystem}=await server.ssrLoadModule('/src/client/checkpoints/CheckpointSystem.ts');
+  const {linkedPoints}=await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
+  const {game,road,world}=fixture();
+  t.after(()=>world.free());
+  game._loadSingleMapObject=_loadSingleMapObject.bind(game);
+  game.resolveObject3D=id=>game.sceneManager.scene.children.find(o=>o.userData.uuid===id);
+  game.emitSignal=()=>{};
+  game.gameMode='play';
+  const body=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
+  const collider=world.createCollider(RAPIER.ColliderDesc.capsule(0.5,0.35).setTranslation(0,0.85,0),body);
+  game.character={rigidBody:body,collider,getPosition:()=>new THREE.Vector3().copy(body.translation())};
+  const system=game.checkpointSystem=new CheckpointSystem(game);
+  road.updateRoad({checkpoints:{enabled:true,count:4,margin:0.5,manual:[]}});
+  const points=linkedPoints(game.sceneManager.scene,road.userData.uuid);
+  for (const p of points) p.userData.logicProperties.recovery={enabled:true,helper:false,drop:4,duration:1};
+  points[1].userData.logicProperties.requiredForLap=false;
+  points[2].userData.logicProperties.recoveryPoint=false;
+  const tick=(y,z,dt=0.01)=>{
+    body.setTranslation({x:10,y,z},true);
+    world.propagateModifiedBodyPositionsToColliders();
+    const result=system.recovery.update(dt,system.testing);
+    system.update(dt);
+    return result;
+  };
+  for (const p of points.slice(0,3)) tick(0.5,p.position.z);
+  assert.equal(system.standings(points)[0].visited.length,2);
+  assert.ok(tick(-9,49));
+  system.recovery.update(1.1,system.testing);
+  near(body.translation().z,points[1].position.z);
+  system.clear();
+  for (const p of points) p.userData.logicProperties.recoveryPoint=false;
+  tick(0.5,20);
+  assert.equal(tick(-9,25),false);
+});

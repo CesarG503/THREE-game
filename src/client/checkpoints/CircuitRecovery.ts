@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type RAPIER from "@dimforge/rapier3d-compat";
-import { circuits, type Point } from "./CheckpointCircuit";
+import { circuits, recoveryPoint, type Point } from "./CheckpointCircuit";
 import { recoverySettings, type RecoverySettings } from "./RecoverySettings";
 import { RecoveryVisual } from "./RecoveryVisual";
 import { isMotorbikeBroken } from "../vehicles/VehicleDurability";
@@ -73,10 +73,11 @@ export class CircuitRecovery {
     constructor(private game: any) {}
 
     remember(point: Point) {
-        this.last.set(point.userData.logicProperties.circuitId, point.userData.uuid);
+        if (recoveryPoint(point)) this.last.set(point.userData.logicProperties.circuitId, point.userData.uuid);
     }
 
     passed(point: Point) {
+        if (!recoveryPoint(point)) return;
         const props = point.userData.logicProperties;
         this.remember(point);
         if (props.recovery?.enabled) {
@@ -135,7 +136,7 @@ export class CircuitRecovery {
         const scene: THREE.Scene = game.sceneManager.scene;
         if (this.flight) {
             const props = this.flight.point.userData.logicProperties;
-            if (this.flight.point.parent !== scene || !props.recovery?.enabled || (editing && !testing.has(props.circuitId))) {
+            if (this.flight.point.parent !== scene || !recoveryPoint(this.flight.point) || !props.recovery?.enabled || (editing && !testing.has(props.circuitId))) {
                 this.clear();
                 return false;
             }
@@ -148,7 +149,7 @@ export class CircuitRecovery {
         }
         const groups = circuits(scene);
         for (const [id, group] of groups) {
-            const active = group.filter(p => p.userData.logicProperties.checkpointEnabled && p.userData.logicProperties.recovery?.enabled);
+            const active = group.filter(p => recoveryPoint(p) && p.userData.logicProperties.recovery?.enabled);
             if (!active.length || (editing && !testing.has(id))) groups.delete(id);
             else groups.set(id, active);
         }
@@ -191,7 +192,9 @@ export class CircuitRecovery {
         }
         if (!this.current) return false;
         const points = groups.get(this.current)!;
-        const point = points.find(p => p.userData.uuid === this.last.get(this.current!)) ?? points[0]!;
+        const previous = points.find(p => p.userData.uuid === this.last.get(this.current!));
+        if (!previous) this.last.delete(this.current);
+        const point = previous ?? points[0]!;
         const props = point.userData.logicProperties;
         const cfg = recoverySettings(props.recovery);
         const road = props.roadId && game.resolveObject3D(props.roadId);

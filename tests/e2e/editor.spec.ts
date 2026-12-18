@@ -2166,3 +2166,47 @@ test('jump brush cuts two gaps, drags both tips on the profile and restores pave
   expect(restored).toEqual([changed,second]);
   expect(errors).toEqual([]);
 });
+
+test('checkpoint roles are independent in the road editor, H and saved map', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.createNewRoadTrack({closed:false,width:10,
+      points:[{x:-50,y:0,z:0},{x:50,y:0,z:0}],checkpoints:{enabled:true,count:3,margin:0.5,manual:[]}});
+  });
+  const editor=page.locator('#road-track-editor');
+  await editor.getByText('Puntos de control',{exact:true}).click();
+  const picker=editor.getByLabel('Editar punto de control');
+  const lap='Obligatorio para la vuelta', recovery='Usar para recuperación';
+  await expect(editor.getByLabel(lap)).toBeChecked();
+  await expect(editor.getByLabel(recovery)).toBeChecked();
+  await picker.selectOption({index:1});
+  await editor.getByLabel(lap).uncheck();
+  await picker.selectOption({index:2});
+  await expect(editor.getByLabel(lap)).toBeChecked();
+  await editor.getByLabel(recovery).uncheck();
+  await picker.selectOption({index:1});
+  await expect(editor.getByLabel(lap)).not.toBeChecked();
+  await expect(editor.getByLabel(recovery)).toBeChecked();
+  await editor.getByRole('button',{name:'Editar todos en H'}).click();
+  const panel=page.getByRole('region',{name:'Puntos de control',exact:true});
+  await expect(panel.getByLabel(lap)).toBeChecked({indeterminate:true});
+  await expect(panel.getByLabel(recovery)).toBeChecked({indeterminate:true});
+  await page.getByRole('button',{name:'Editar solo este punto',exact:true}).click();
+  await panel.getByRole('button',{name:/solo recuperación/}).click();
+  await expect(panel.getByLabel(lap)).not.toBeChecked();
+  await panel.getByLabel(lap).check();
+  await panel.getByLabel(lap).uncheck();
+  await panel.getByRole('button',{name:'Jugadores',exact:true}).click();
+  await expect(panel.getByText(/Tú · 0 vueltas · 0\/2 puntos/)).toBeVisible();
+  const saved=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    return g.sceneManager.scene.children.filter((o:any)=>o.userData.logicProperties?.roadId)
+      .map((o:any)=>o.userData.logicProperties).sort((a:any,b:any)=>a.checkpointOrder-b.checkpointOrder)
+      .map((p:any)=>[p.requiredForLap,p.recoveryPoint]);
+  });
+  expect(saved).toEqual([[true,true],[false,true],[true,false]]);
+  expect(errors).toEqual([]);
+});

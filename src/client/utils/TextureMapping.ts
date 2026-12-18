@@ -276,7 +276,7 @@ export function applyMapObjectTexture(object3D: any, texture: THREE.Texture, fal
   const normalized = normalizeTextureSettings(settings);
 
   const applyToMesh = (mesh: any) => {
-    if (!mesh?.isMesh || !mesh.material || mesh.userData.isMapBorder) return;
+    if (!mesh?.isMesh || !mesh.material || mesh.userData.isMapBorder || mesh.userData.isRoadSector) return;
     if (mesh.userData && mesh.userData.isSpike) return;
     if (texture.userData.animatedPath) {
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];

@@ -1,3 +1,4 @@
+import { partitionRoad } from "./RoadSpatial";
 import { syncRoadCheckpoints } from "./RoadCheckpoints";
 import { readAnimatedTexture } from "../fx/AnimatedTextureSettings";
 import { prepareAnimatedMaterial } from "../fx/AnimatedTextureRuntime";
@@ -88,6 +89,7 @@ export class RoadTrackObject extends THREE.Mesh {
             trackCenter: center
         };
 
+        partitionRoad(this);
         this.updateCityPaint();
         this.rebuildRoadPhysics();
 
@@ -170,6 +172,7 @@ export class RoadTrackObject extends THREE.Mesh {
         updateMapBorder(this);
         this.updateCityPaint();
         if (oldGeom) oldGeom.dispose();
+        partitionRoad(this);
 
         // 3. Rebuild texture (skip during live height/drag preview when asphalt look didn't change)
         if (!options.skipTexture) {
@@ -221,6 +224,7 @@ export class RoadTrackObject extends THREE.Mesh {
             this.cityPaint = new THREE.Mesh(buildCityPaint(this.roadSettings.city),
                 new THREE.MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1 }));
             this.cityPaint.name = "Marcas viales";
+            partitionRoad(this.cityPaint);
             this.add(this.cityPaint);
         }
     }
@@ -293,6 +297,7 @@ export class RoadTrackObject extends THREE.Mesh {
         this.geometry = geometry;
         updateMapBorder(this);
         if (oldGeom) oldGeom.dispose();
+        partitionRoad(this);
 
         this.refreshTexture();
 

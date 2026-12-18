@@ -1,3 +1,4 @@
+import { partitionRoad } from "./RoadSpatial";
 import { bankAt } from "./RoadBanking";
 import { loopLayout } from "./RoadLoops";
 import * as THREE from "three";
@@ -402,6 +403,7 @@ export function buildRoadStructures(
         mesh.name = `Road ${part}`;
         mesh.userData.roadStructure = part;
         mesh.castShadow = mesh.receiveShadow = true;
+        partitionRoad(mesh);
         road.add(mesh);
     }
 }

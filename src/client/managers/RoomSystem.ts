@@ -152,7 +152,7 @@ export class RoomSystem {
 					this.indoorObjects.push(obj);
 					// Clone materials for indoor objects so we don't accidentally share state with exterior objects
 					obj.traverse((child: any) => {
-						if (child.isMesh && child.material) {
+						if (child.isMesh && child.material && !child.userData.isRoadSector) {
 							if (Array.isArray(child.material)) {
 								child.material = child.material.map(m => m.clone());
 							} else {

@@ -1771,3 +1771,61 @@ test('bank brush and profile band independently edit, resize and save signed roa
   })).toEqual(before);
   expect(errors).toEqual([]);
 });
+
+test('large banked road renders only visible sectors with the same pixels as the full mesh', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const THREE = await import('/node_modules/.vite/deps/three.js' as string);
+    const { RoadTrackObject } = await import('/src/client/roads/RoadTrackObject.ts' as string);
+    const g = (window as any).game, renderer = g.sceneManager.renderer;
+    const points = Array.from({length: 48}, (_, i) => {
+      const a = 2 * Math.PI * i / 48;
+      return { x: 240 * Math.cos(a), y: 0, z: 240 * Math.sin(a) };
+    });
+    const road = new RoadTrackObject({ points, width: 12, pathVersion: 1,
+      banks: [{id:'spin', start:0.01, end:0.11, angle:360, hold:0.3, lift:true, assist:true}] });
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000);
+    const full = new THREE.Mesh(road.geometry.clone(), road.material);
+    full.geometry.setDrawRange(0, Infinity);
+    full.position.copy(road.position);
+    scene.add(road, full, new THREE.AmbientLight(0xffffff, 2));
+    const target = new THREE.WebGLRenderTarget(320, 200);
+    const previous = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    const camera = new THREE.PerspectiveCamera(65, 1.6, 0.1, 125);
+    const render = (partitioned: boolean) => {
+      road.visible = partitioned;
+      full.visible = !partitioned;
+      renderer.clear();
+      renderer.info.reset();
+      renderer.render(scene, camera);
+      const pixels = new Uint8Array(320 * 200 * 4);
+      renderer.readRenderTargetPixels(target, 0, 0, 320, 200, pixels);
+      return { pixels, count: renderer.info.render.triangles };
+    };
+    const frames = [];
+    for (const direction of [1, -1]) {
+      camera.position.set(240 * direction, 4, 0);
+      camera.lookAt(240 * direction, 2, 20 * direction);
+      const expected = render(false), actual = render(true);
+      let changed = 0, lit = 0;
+      for (let i = 0; i < actual.pixels.length; i++) {
+        if (actual.pixels[i] !== expected.pixels[i]) changed++;
+        if (i % 4 === 0 && actual.pixels[i]! > 0) lit++;
+      }
+      frames.push({ full: expected.count, visible: actual.count, changed, lit });
+    }
+    renderer.setRenderTarget(previous);
+    target.dispose();
+    full.geometry.dispose();
+    road.dispose();
+    return frames;
+  });
+  console.log('Road WebGL comparison', result);
+  for (const frame of result) {
+    expect(frame.lit).toBeGreaterThan(500);
+    expect(frame.full).toBeGreaterThan(100000);
+    expect(frame.visible).toBeLessThan(frame.full / 4);
+    expect(frame.changed).toBe(0);
+  }
+});

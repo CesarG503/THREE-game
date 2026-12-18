@@ -5,6 +5,8 @@ const states=new WeakMap<THREE.Material,any>();
 const owned=new WeakMap<THREE.Object3D,any>();
 export function updateSubsurface(scene:THREE.Scene){
  scene.traverseVisible((object:any)=>{
+  // The parent may have just acquired a private material. Share it across its render sectors.
+  if(object.userData?.isRoadSector){object.material=object.parent.material;return;}
   if(!object.isMesh)return;let owner=object;while(owner&&!owner.userData?.textureSettings?.subsurface)owner=owner.parent;
   const config=normalizeSubsurface(owner?.userData.textureSettings.subsurface);
   if(!config.enabled&&!([object.material].flat().some((m:any)=>states.has(m))))return;

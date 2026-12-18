@@ -119,8 +119,9 @@ export class VehicleDurability {
     if (body?.isValid()) {
       for (let i = 0; i < body.numColliders(); i++) {
         const other = body.collider(i);
-        // Include the kinematic controller's separation margin when touching solid walls.
-        if (collider.shape.contactShape(bike.position, bike.quaternion, other.shape, other.translation(), other.rotation(), 0.06)) return true;
+        // Keep the road's trimesh and acceleration structure in Rapier. Passing
+        // other.shape to Shape.contactShape would rebuild both for every bike.
+        if (other.contactShape(collider.shape, bike.position, bike.quaternion, 0.06)) return true;
       }
       return false;
     }

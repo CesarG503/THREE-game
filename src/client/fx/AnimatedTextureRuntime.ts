@@ -41,6 +41,7 @@ export class AnimatedTextureRuntime {
   update(scene: THREE.Scene) {
     const needed = new Map<string, THREE.Material[]>();
     scene.traverseVisible((obj: any) => {
+      if (obj.userData?.isRoadSector) return;
       for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
         const path = mat?.map?.userData?.animatedPath;
         if (path) { if (!needed.has(path)) needed.set(path, []); needed.get(path).push(mat); }

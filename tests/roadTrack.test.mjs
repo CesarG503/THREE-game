@@ -1070,3 +1070,162 @@ test('inverted checkpoint, barriers and Rapier deck use the same local surface f
   const hit = world.castRay(new RAPIER.Ray(center.clone().addScaledVector(frame.up,1),frame.up.clone().negate()), 2, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
   near(hit.timeOfImpact,1,0.01);
 });
+
+const largeCircuit = () => ({
+  pathVersion: 1, closed: true, width: 12, worldPosition: { x: 0, y: 0.25, z: 0 },
+  points: Array.from({ length: 48 }, (_, i) => {
+    const a = i * Math.PI / 24;
+    return { x: 240 * Math.cos(a), y: 0, z: 240 * Math.sin(a) };
+  }),
+  banks: [{ id: 'spin', start: 0.01, end: 0.11, angle: 360, hold: 0.3, lift: true, assist: true }]
+});
+
+test('road sectors share the full surface and preserve transformed picks, seams and remote physics', async t => {
+  const { world, road, game } = fixture();
+  t.after(() => world.free());
+  const { roadGateFrame } = await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
+  const { updateSubsurface } = await server.ssrLoadModule('/src/client/fx/SubsurfaceMaterial.ts');
+  road.updateRoad(largeCircuit());
+  road.setWorldPosition(39, 20, -23);
+  road.setWorldRotation(0.14, 1.34, -0.1);
+  world.step();
+  const views = road.children.filter(o => o.userData.isRoadSector);
+  assert.ok(views.length > 10);
+  const geometry = road.geometry;
+  assert.equal(views.reduce((sum,v) => sum + v.geometry.index.count, 0), geometry.index.count);
+  road.userData.textureSettings.subsurface = { enabled: true };
+  updateSubsurface(game.sceneManager.scene);
+  for (const view of views) {
+    assert.equal(view.material, road.material);
+    for (const key of ['position','normal','uv']) assert.equal(view.geometry.attributes[key], geometry.attributes[key]);
+    const p = new THREE.Vector3();
+    for (const index of view.geometry.index.array) {
+      p.fromBufferAttribute(geometry.attributes.position, index);
+      assert.ok(view.geometry.boundingBox.containsPoint(p));
+    }
+  }
+  const full = new THREE.Mesh(geometry.clone(), road.material);
+  full.geometry.setDrawRange(0, Infinity);
+  full.matrixWorld.copy(road.matrixWorld);
+  for (const u of [0, 0.035, 0.06, 0.11, 0.326, 0.51, 0.75, 0.993]) {
+    const f = roadGateFrame(road, u);
+    const origin = f.center.addScaledVector(f.up, 1).addScaledVector(f.across, 0.37).applyMatrix4(road.matrixWorld);
+    const dir = f.up.negate().applyQuaternion(road.quaternion);
+    const ray = new THREE.Raycaster(origin, dir, 0.05, 2);
+    const expected = ray.intersectObject(full, false);
+    assert.ok(expected.length);
+    for (const recursive of [false,true]) {
+      const hits = ray.intersectObject(road, recursive);
+      assert.deepEqual(hits.map(h => [h.faceIndex,h.distance,h.uv]), expected.map(h => [h.faceIndex,h.distance,h.uv]));
+      assert.ok(hits.every(h => h.object === road));
+    }
+    near(world.castRay(new RAPIER.Ray(origin, dir), 2, true).timeOfImpact, expected[0].distance, 0.001);
+    ray.far = 0.5;
+    assert.equal(ray.intersectObject(road).length, 0);
+    assert.equal(geometry.drawRange.count, 0);
+  }
+  let disposed = 0;
+  for (const view of views) view.geometry.addEventListener('dispose', () => disposed++);
+  road.updateRoad({ points: [{ x:0,y:0,z:0 }, { x:0,y:0,z:12 }], banks:[], closed:false });
+  assert.equal(disposed,views.length);
+  assert.ok(views.every(v => !v.parent));
+  assert.equal(road.raycast, THREE.Mesh.prototype.raycast);
+  assertAligned(road,world);
+  full.geometry.dispose();
+  road.dispose();
+});
+
+test('collision overlay caches actual road faces, follows a moved body and releases replaced sectors', async t => {
+  const { setupDebugRender, updateDebugRender } = await server.ssrLoadModule('/src/client/core/GameLoop.ts');
+  const { game, world, road } = fixture();
+  t.after(() => world.free());
+  road.updateRoad(largeCircuit());
+  world.createCollider(RAPIER.ColliderDesc.ball(0.3));
+  world.step();
+  setupDebugRender.call(game);
+  game.debugEnabled = true;
+  updateDebugRender.call(game);
+  const debug = game.debugMesh;
+  const overlay = debug.children[0];
+  const collider = road.userData.rigidBody.collider(0);
+  assert.ok(overlay.children.length > 10);
+  assert.equal(overlay.children.reduce((sum,line) => sum + line.geometry.index.count,0),collider.indices().length * 2);
+  assert.ok(debug.geometry.drawRange.count > 0 && debug.geometry.drawRange.count < 1000);
+  const dynamic = debug.geometry.attributes.position;
+  road.setWorldPosition(18,3,16);
+  road.setWorldRotation(0,0.51,0);
+  world.step();
+  updateDebugRender.call(game);
+  assert.equal(debug.children[0],overlay);
+  assert.equal(debug.geometry.attributes.position,dynamic);
+  near(overlay.position.distanceTo(road.position),0);
+  near(overlay.quaternion.dot(road.quaternion),1);
+  let released = false;
+  overlay.children[0].geometry.addEventListener('dispose', () => released = true);
+  road.updateRoad({ banks: [] });
+  updateDebugRender.call(game);
+  assert.ok(released);
+  assert.equal(debug.children.length,1);
+  game.debugEnabled = false;
+  updateDebugRender.call(game);
+  assert.equal(debug.children.length,0);
+  road.dispose();
+});
+
+test('motorbike damage queries the existing road collider with the controller margin', async t => {
+  const { VehicleDurability } = await server.ssrLoadModule('/src/client/vehicles/VehicleDurability.ts');
+  const { game, world, road } = fixture();
+  t.after(() => world.free());
+  road.updateRoad(largeCircuit());
+  Object.assign(road.userData.logicProperties, { enableDamage:true, damage:7, damageCooldown:1 });
+  const bike = new THREE.Object3D();
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
+  world.createCollider(RAPIER.ColliderDesc.cuboid(0.45,0.5,1),body);
+  bike.userData = { rigidBody:body, logicProperties:{ durabilityEnabled:true, durability:100, maxDurability:100 } };
+  world.step();
+  const damage = new VehicleDurability(game);
+  const col = road.userData.rigidBody.collider(0);
+  Object.defineProperty(col,'shape',{ get: () => assert.fail('must not recreate a trimesh to check contact') });
+  bike.position.set(-240, 0.85, 0);
+  damage.update([bike],1);
+  assert.equal(bike.userData.logicProperties.durability,100);
+  bike.position.y = 0.79;
+  damage.update([bike],1);
+  assert.equal(bike.userData.logicProperties.durability,93);
+  damage.update([bike],0.1);
+  assert.equal(bike.userData.logicProperties.durability,93);
+  road.dispose();
+});
+
+test('a 500 m city keeps road and unindexed paint picks on their original objects', t => {
+  const { road, world } = fixture();
+  t.after(() => world.free());
+  const city = addCityStreets(emptyCity(), cityGrid({x:-250,z:-250}, 50, 10, 10));
+  road.updateRoad({city, closed:false, points:[], worldPosition:{x:0,y:1,z:0}});
+  const paint = road.children.find(o => o.name === 'Marcas viales');
+  assert.ok(!paint.geometry.index);
+  for (const mesh of [road,paint]) {
+    const views = mesh.children.filter(o => o.userData.isRoadSector);
+    assert.ok(views.length > 5);
+    assert.equal(views.reduce((n,v) => n + v.geometry.index.count,0),
+      mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count);
+    for (const view of views) assert.equal(view.geometry.attributes.color,mesh.geometry.attributes.color);
+    const full = new THREE.Mesh(mesh.geometry.clone(),mesh.material);
+    full.geometry.setDrawRange(0,Infinity);
+    full.matrixWorld.copy(mesh.matrixWorld);
+    const target = new THREE.Vector3();
+    for (let i = 0; i < 3; i++) {
+      const p = new THREE.Vector3().fromBufferAttribute(mesh.geometry.attributes.position,views[0].geometry.index.getX(i));
+      target.addScaledVector(p,1/3);
+    }
+    target.applyMatrix4(mesh.matrixWorld);
+    const ray = new THREE.Raycaster(target.add(new THREE.Vector3(0,1,0)),new THREE.Vector3(0,-1,0));
+    const expected = ray.intersectObject(full);
+    assert.ok(expected.length);
+    const hits = ray.intersectObject(mesh,false);
+    assert.equal(hits[0].object,mesh);
+    assert.deepEqual(hits.map(h=>h.faceIndex),expected.map(h=>h.faceIndex));
+    full.geometry.dispose();
+  }
+  road.dispose();
+});

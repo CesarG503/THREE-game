@@ -1162,6 +1162,7 @@ export class PlacementManager {
         }
 
         raycaster.setFromCamera(this.getPointerNDC(), this.camera);
+        raycaster.far = 60;
         const intersects = raycaster.intersectObjects(this.scene.children, true);
 
         // Filter out ghost and characters
@@ -2062,6 +2063,7 @@ export class PlacementManager {
         }
 
         raycaster.setFromCamera(this.getPointerNDC(), this.camera);
+        raycaster.far = 100;
         const intersects = raycaster.intersectObjects(this.scene.children, true);
 
         const hit = intersects.find(h => {

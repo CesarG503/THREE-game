@@ -1,3 +1,4 @@
+import { registerRoadDebug } from "./RoadColliderDebug";
 import { edgeAssistEnabled } from "./RoadBanking";
 import { registerLoopAssist } from "./LoopAssist";
 import { loopPath } from "./RoadLoops";
@@ -209,7 +210,6 @@ export function buildRoadGeometry(
     const positions: number[] = [];
     const uvs: number[] = [];
     const indices: number[] = [];
-    const normals: number[] = [];
 
     // loopCount = segmentCount + 1: Ring N duplicates Ring 0 in 3D position and normal,
     // but carries UV v = numRepeats so the final quad interpolates smoothly without reverse seam
@@ -283,22 +283,18 @@ export function buildRoadGeometry(
         // Vertex 0: Top Left (Road surface)
         positions.push(leftTop.x, leftTop.y, leftTop.z);
         uvs.push(0.0, vCoord);
-        normals.push(N.x, N.y, N.z);
 
         // Vertex 1: Top Right (Road surface)
         positions.push(rightTop.x, rightTop.y, rightTop.z);
         uvs.push(1.0, vCoord);
-        normals.push(N.x, N.y, N.z);
 
         // Vertex 2: Bottom Left (Curb skirt)
         positions.push(leftBottom.x, leftBottom.y, leftBottom.z);
         uvs.push(0.0, vCoord);
-        normals.push(-B.x, -B.y, -B.z);
 
         // Vertex 3: Bottom Right (Curb skirt)
         positions.push(rightBottom.x, rightBottom.y, rightBottom.z);
         uvs.push(1.0, vCoord);
-        normals.push(B.x, B.y, B.z);
     }
 
     // A single diagonal across a twisting deck makes the tire hit alternating
@@ -357,7 +353,6 @@ export function buildRoadGeometry(
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-    if (lanes === 1) geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
     geometry.setIndex(indices);
 
     geometry.userData.roadLength = travel;
@@ -421,11 +416,9 @@ export function buildRoadCollider(mesh: THREE.Mesh, world: any): any {
     const vertices = new Float32Array(positions.count * 3);
     for (let i = 0; i < positions.count; i++) {
         const vx = positions.getX(i), vy = positions.getY(i), vz = positions.getZ(i);
-        vertices.set([
-            Number.isFinite(vx) ? vx : 0,
-            Number.isFinite(vy) ? vy : 0,
-            Number.isFinite(vz) ? vz : 0
-        ], i * 3);
+        vertices[i * 3] = Number.isFinite(vx) ? vx : 0;
+        vertices[i * 3 + 1] = Number.isFinite(vy) ? vy : 0;
+        vertices[i * 3 + 2] = Number.isFinite(vz) ? vz : 0;
     }
 
     const rawIndices = mesh.geometry.index
@@ -433,7 +426,8 @@ export function buildRoadCollider(mesh: THREE.Mesh, world: any): any {
         : Uint32Array.from({ length: positions.count }, (_, i) => i);
 
     // Filter out degenerate / zero-area triangles so Rapier FIX_INTERNAL_EDGES never panics in Rust WASM
-    const validIndicesList: number[] = [];
+    const filtered = new Uint32Array(rawIndices.length);
+    let count = 0;
     for (let i = 0; i + 2 < rawIndices.length; i += 3) {
         const a = rawIndices[i], b = rawIndices[i + 1], c = rawIndices[i + 2];
         if (a === b || b === c || a === c) continue;
@@ -446,11 +440,13 @@ export function buildRoadCollider(mesh: THREE.Mesh, world: any): any {
         const ny = abz * acx - abx * acz;
         const nz = abx * acy - aby * acx;
         if (nx * nx + ny * ny + nz * nz > 1e-10) {
-            validIndicesList.push(a, b, c);
+            filtered[count++] = a;
+            filtered[count++] = b;
+            filtered[count++] = c;
         }
     }
-    if (validIndicesList.length < 3) return null;
-    const indices = new Uint32Array(validIndicesList);
+    if (count < 3) return null;
+    const indices = filtered.subarray(0, count);
 
     mesh.updateMatrixWorld(true);
 
@@ -469,15 +465,18 @@ export function buildRoadCollider(mesh: THREE.Mesh, world: any): any {
     colliderDesc.setFriction(1.3);
     colliderDesc.setRestitution(0.05);
 
-    registerLoopAssist(world.createCollider(colliderDesc, rigidBody), mesh);
+    const collider = world.createCollider(colliderDesc, rigidBody);
+    registerRoadDebug(collider, indices.length / 3);
+    registerLoopAssist(collider, mesh);
     mesh.userData.rigidBody = rigidBody;
     for (const part of mesh.children) {
         if (!(part instanceof THREE.Mesh) || !part.userData.roadStructure) continue;
         const position = part.geometry.getAttribute("position");
         if (position.count < 3) continue;
         const triangles = Uint32Array.from({ length: position.count }, (_, i) => i);
-        world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(position.array), triangles)
+        const structure = world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(position.array), triangles)
             .setFriction(0.9), rigidBody);
+        registerRoadDebug(structure, triangles.length / 3);
     }
 
     return rigidBody;

@@ -1,3 +1,4 @@
+import { roadDebugBuffers } from "../roads/RoadColliderDebug";
 import * as THREE from "three";
 import { FuegoItem } from "../items/FuegoItem";
 import { EmoteSender } from "../character/emotes/emoteNet";
@@ -11,19 +12,33 @@ export function setupDebugRender(this: any) {
 	);
 	this.debugMesh.frustumCulled = false;
 	this.debugMesh.userData.ignoreRaycast = true;
+	this.debugMesh.raycast = () => {};
 	this.debugMesh.visible = false;
 	this.sceneManager.scene.add(this.debugMesh);
 }
 
 export function updateDebugRender(this: any) {
-	if (!this.debugEnabled) return;
-
-	const buffers = this.world.debugRender();
-	const vertices = buffers.vertices;
-	const colors = buffers.colors;
-
-	this.debugMesh.geometry.setAttribute("position", new THREE.BufferAttribute(vertices, 3));
-	this.debugMesh.geometry.setAttribute("color", new THREE.BufferAttribute(colors, 4));
+	const buffers = roadDebugBuffers(this.world, this.debugMesh, this.debugEnabled);
+	if (!buffers) return;
+	// Reuse GPU buffers for the remaining moving objects. Only grow capacity
+	// when a new collider no longer fits, and never draw the unused tail.
+	const { vertices, colors } = buffers;
+	const count = vertices.length / 3;
+	let geometry: THREE.BufferGeometry = this.debugMesh.geometry;
+	if (!geometry.attributes.position || geometry.attributes.position.count < count) {
+		geometry.dispose();
+		geometry = this.debugMesh.geometry = new THREE.BufferGeometry();
+		const capacity = THREE.MathUtils.ceilPowerOfTwo(Math.max(count, 16));
+		geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(THREE.DynamicDrawUsage));
+		geometry.setAttribute("color", new THREE.BufferAttribute(new Float32Array(capacity * 4), 4).setUsage(THREE.DynamicDrawUsage));
+	}
+	geometry.setDrawRange(0, count);
+	if (count) {
+		const { position, color } = geometry.attributes;
+		position.array.set(vertices);
+		color.array.set(colors);
+		position.needsUpdate = color.needsUpdate = true;
+	}
 }
 
 export function setupOrientationGizmo(this: any) {

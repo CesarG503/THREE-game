@@ -1,3 +1,4 @@
+import { bankAt, checkBanks } from './RoadBanking';
 import * as THREE from 'three';
 import { evaluateHeightProfile, type RoadPoint, type RoadTrackSettings } from './RoadTrackData';
 
@@ -43,6 +44,9 @@ function bridgeWeight(s: number, bridge: RoadBridge, length: number, closed: boo
 }
 export function evaluateRoadHeight(u: number, settings: RoadTrackSettings, length: number) {
     const base = evaluateHeightProfile(u, settings.heightPoints, settings.closed);
+    const local = bankAt(u, settings);
+    base.height += local.height;
+    base.slope += local.slope;
     for (const bridge of settings.autoBridges || []) {
         const w = bridgeWeight(u * length, bridge, length, settings.closed);
         base.height += bridge.height * w.value;
@@ -466,6 +470,8 @@ export function planRoad(input: RoadTrackSettings): RoadPlan {
     const curve = createRoadCurve(settings), length = curve.getLength();
     const count = Math.max(32, Math.ceil(length / Math.min(1, settings.width / 6)));
     if (!Number.isFinite(length) || length < settings.width * 2 || count > MAX_SAMPLES) return fail('el recorrido es demasiado corto para su ancho o supera el tamaño admitido.');
+    const bankError = checkBanks(settings, length);
+    if (bankError) return fail(bankError);
     const ds = length / count, points = curve.getSpacedPoints(count);
     const tangents = points.map((_, i) => curve.getTangentAt(i / count));
     for (let i = 0; i < count; i++) {
@@ -545,15 +551,15 @@ export function planRoad(input: RoadTrackSettings): RoadPlan {
     const heights = points.map((_, i) => evaluateRoadHeight(i / count, settings, length));
     const hasManualHeights = Boolean(settings.heightPoints?.some(hp => Math.abs(hp.height || 0) > 1e-4));
     const hasCustomBridges = Boolean(settings.bridgeCustomHeights?.some(h => typeof h === 'number' && Number.isFinite(h) && h > clearance));
-    const gradeLimit = (hasManualHeights || hasCustomBridges) ? MAX_MANUAL_GRADE : MAX_GRADE;
+    const gradeLimit = (hasManualHeights || hasCustomBridges || settings.banks?.some(b => b.lift)) ? MAX_MANUAL_GRADE : MAX_GRADE;
     if (heights.some(h => !Number.isFinite(h.height) || Math.abs(h.slope / length) > gradeLimit)) return fail('las pendientes serían demasiado fuertes. Separa los puntos de altura o alarga las rampas.');
     for (const bridge of bridges) {
         if (evaluateRoadHeight(bridge.upper, settings, length).height - evaluateRoadHeight(bridge.lower, settings, length).height < clearance - 0.01) return fail('no se puede mantener el orden de los pasos superiores. Separa los cruces.');
     }
     // Check both surface triangles at the same (or finer) spacing as the mesh.
     // This also catches folds caused by combined banking and height changes.
-    const bank = settings.banking * Math.PI / 180;
     const edges = points.map((p, i) => {
+        const bank = THREE.MathUtils.degToRad(bankAt(i / count, settings).degrees);
         const tangent = tangents[i].clone();
         tangent.y = heights[i].slope / length;
         tangent.normalize();
@@ -561,14 +567,18 @@ export function planRoad(input: RoadTrackSettings): RoadPlan {
         const normal = lateral.clone().cross(tangent).normalize();
         const offset = lateral.multiplyScalar(Math.cos(bank)).addScaledVector(normal, Math.sin(bank)).multiplyScalar(settings.width / 2);
         const center = new THREE.Vector3(p.x, heights[i].height, p.z);
-        return [center.clone().sub(offset), center.clone().add(offset)];
+        return [center.clone().sub(offset), center.clone().add(offset), offset.clone().cross(tangent).normalize()];
     });
     for (let i = 0; i < count; i++) {
-        const [a, b] = edges[i], [c, d] = edges[i + 1];
-        if (b.clone().sub(a).cross(c.clone().sub(a)).y <= 1e-6 || d.clone().sub(b).cross(c.clone().sub(b)).y <= 1e-6) return fail('el ancho y la inclinación doblarían los bordes. Reduce el peralte o amplía la curva.');
+        const [a, b, n] = edges[i], [c, d, next] = edges[i + 1];
+        // A vertical or inverted surface is valid if the triangles face its local normal.
+        const up = settings.banks?.length ? n.clone().add(next).normalize() : new THREE.Vector3(0, 1, 0);
+        if (b.clone().sub(a).cross(c.clone().sub(a)).dot(up) <= 1e-6 || d.clone().sub(b).cross(c.clone().sub(b)).dot(up) <= 1e-6) return fail('el ancho y la inclinación doblarían los bordes. Reduce el peralte o amplía la curva.');
     }
     for (const [i, j] of overlaps) {
-        if (Math.abs(heights[j].height - heights[i].height) < clearance - 0.1) return fail('hay tramos que se solapan sin espacio para un paso inferior. Separa las líneas o amplía el recorrido.');
+        const needed = settings.banks?.length ? 5.5 + settings.curbHeight +
+            Math.abs(edges[i][0].y - heights[i].height) + Math.abs(edges[j][0].y - heights[j].height) : clearance;
+        if (Math.abs(heights[j].height - heights[i].height) < needed - 0.1) return fail('hay tramos que se solapan sin espacio para un paso inferior. Separa las líneas o amplía el recorrido.');
     }
     return { ok: true, settings };
 }

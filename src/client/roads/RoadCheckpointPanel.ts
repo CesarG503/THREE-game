@@ -159,7 +159,7 @@ export class RoadCheckpointPanel {
     private nearest(x: number, z: number) {
         const center = this.road.userData.trackCenter;
         const positions = this.road.geometry.getAttribute("position");
-        const last = positions.count / 4 - 1;
+        const last = (this.road.geometry.userData.roadRings ?? positions.count / 4) - 1;
         let best = Infinity, u = 0, ax = 0, az = 0;
         for (let i = 0; i <= last; i++) {
             const bx = center.x + (positions.getX(i * 4) + positions.getX(i * 4 + 1)) / 2;

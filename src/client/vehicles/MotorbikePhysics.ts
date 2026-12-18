@@ -31,7 +31,7 @@ interface Motion {
   restingSide: number;
   restingTarget?: THREE.Quaternion;
 }
-export interface BikeControls { accelerating?: boolean; yawRate?: number; pitch?: number; yaw?: number; roll?: number; jump?: number; boost?: number; stabilize?: boolean; }
+export interface BikeControls { accelerating?: boolean; steering?: number; yawRate?: number; pitch?: number; yaw?: number; roll?: number; jump?: number; boost?: number; stabilize?: boolean; }
 
 /** Swept, wheel-supported vehicle motion. Airborne translation is independent of
  * the bike's attitude, so rotating a trick cannot redirect its flight velocity. */
@@ -274,8 +274,8 @@ export class MotorbikePhysics {
         let tangent = forward.clone().projectOnPlane(normal).normalize();
         if (tangent.lengthSq() < 0.5) tangent.copy(forward);
         const guide = surface && controls.accelerating && driveSpeed > 2
-          ? loopHeading(surface, bike.position, normal, tangent) : undefined;
-        if (guide) tangent.lerp(guide, 1 - Math.exp(-16 * h)).normalize();
+          ? loopHeading(surface, bike.position, normal, tangent, driveSpeed, controls.steering ?? controls.yawRate ?? 0, dims.x) : undefined;
+        if (guide) tangent.lerp(guide.heading, 1 - Math.exp(-16 * h)).normalize();
         const right = new THREE.Vector3().crossVectors(tangent, normal).normalize();
         const rotation = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, normal, tangent.clone().negate()));
         const aligned = bike.quaternion.clone().rotateTowards(rotation, h * 7);
@@ -292,11 +292,11 @@ export class MotorbikePhysics {
             bike.position.copy(position); bike.quaternion.copy(aligned);
           }
         } else bike.quaternion.copy(aligned);
-        if (controls.yawRate) bike.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(normal, controls.yawRate * h));
+        if (!guide && controls.yawRate) bike.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(normal, controls.yawRate * h));
         tangent.copy(FORWARD).applyQuaternion(bike.quaternion).projectOnPlane(normal).normalize();
         // Gravity costs speed uphill and adds speed downhill, including near-vertical transitions.
         if (!state.grounded) driveSpeed = state.velocity.dot(tangent);
-        if (!guide) driveSpeed -= 22 * gravityUp.dot(tangent) * h;
+        if (!guide?.assisted) driveSpeed -= 22 * gravityUp.dot(tangent) * h;
         state.velocity.copy(tangent).multiplyScalar(driveSpeed);
         state.angular.multiplyScalar(Math.exp(-10 * h));
         this.controller.enableAutostep(Math.min(0.32, dims.y * 0.25), Math.min(0.2, dims.z * 0.08), false);

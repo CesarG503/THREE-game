@@ -60,7 +60,7 @@ export function roadGates(settings: RoadTrackSettings, length: number): Gate[] {
 // vertices followed by the corresponding lower vertices of the road deck.
 export function roadGateFrame(road: RoadTrackObject, u: number) {
     const positions = road.geometry.getAttribute("position");
-    const last = positions.count / 4 - 1;
+    const last = (road.geometry.userData.roadRings ?? positions.count / 4) - 1;
     const t = u * last;
     const i = Math.min(last - 1, Math.floor(t));
     const vertex = (ring: number, side: number) => new THREE.Vector3().fromBufferAttribute(positions, ring * 4 + side);

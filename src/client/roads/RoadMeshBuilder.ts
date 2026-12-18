@@ -1,3 +1,4 @@
+import { edgeAssistEnabled } from "./RoadBanking";
 import { registerLoopAssist } from "./LoopAssist";
 import { loopPath } from "./RoadLoops";
 import { buildCityGeometry } from "./CityStreetGeometry";
@@ -189,7 +190,7 @@ export function buildRoadGeometry(
     const length2D = curve2D.getLength();
 
     const resolution = Math.max(0.25, Math.min(settings.pathVersion === 1 ? Math.min(1, settings.width / 6) : 5.0, settings.resolution || 1.5));
-    const path = settings.loops?.length ? loopPath(settings, centerOffset) : undefined;
+    const path = settings.loops?.length || settings.banks?.length ? loopPath(settings, centerOffset) : undefined;
     const travel = path?.length ?? length2D;
     const segmentCount = Math.max(24, Math.round(travel / (path ? Math.min(resolution, 0.4) : resolution)));
 
@@ -300,14 +301,34 @@ export function buildRoadGeometry(
         normals.push(B.x, B.y, B.z);
     }
 
+    // A single diagonal across a twisting deck makes the tire hit alternating
+    // ramps. Subdivide across the width as well, keeping the four edge samples
+    // at the front of the buffer for checkpoints, terrain and recovery.
+    const lanes = settings.banks?.length ? Math.min(16, Math.max(2, Math.ceil(settings.width))) : 1;
+    const deckIndex = (ring: number, lane: number) => lane === 0 ? ring * 4 :
+        lane === lanes ? ring * 4 + 1 : loopCount * 4 + ring * (lanes - 1) + lane - 1;
+    if (lanes > 1) for (let i = 0; i < loopCount; i++) {
+        for (let lane = 1; lane < lanes; lane++) {
+            const fraction = lane / lanes;
+            for (let axis = 0; axis < 3; axis++) {
+                const k = i * 12 + axis;
+                positions.push(THREE.MathUtils.lerp(positions[k]!, positions[k + 3]!, fraction));
+            }
+            uvs.push(fraction, i / segmentCount * numRepeats);
+        }
+    }
+
     // Connect rings with quads (two triangles per quad)
     for (let i = 0; i < segmentCount; i++) {
         const curRing = i * 4;
         const nextRing = (i + 1) * 4;
 
         // Top road surface: Counter-clockwise winding ensures normal points UP (+Y/surface)
-        indices.push(curRing + 0, curRing + 1, nextRing + 0);
-        indices.push(curRing + 1, nextRing + 1, nextRing + 0);
+        for (let lane = 0; lane < lanes; lane++) {
+            const a = deckIndex(i, lane), b = deckIndex(i, lane + 1);
+            const c = deckIndex(i + 1, lane), d = deckIndex(i + 1, lane + 1);
+            indices.push(a, b, c, b, d, c);
+        }
 
         indices.push(curRing + 2, nextRing + 2, curRing + 3);
         indices.push(curRing + 3, nextRing + 2, nextRing + 3);
@@ -336,11 +357,18 @@ export function buildRoadGeometry(
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-    geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+    if (lanes === 1) geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
     geometry.setIndex(indices);
 
     geometry.userData.roadLength = travel;
-    if (path) geometry.userData.loopSpans = path.spans;
+    geometry.userData.roadRings = loopCount;
+    geometry.userData.edgeAssist = edgeAssistEnabled(settings);
+    if (path) {
+        geometry.userData.loopSpans = path.spans;
+        geometry.userData.bankSpans = settings.banks?.map(b => ({
+            start: path.travelU(b.start) * travel, end: path.travelU(b.end) * travel, assist: b.assist
+        }));
+    }
     geometry.computeVertexNormals();
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
@@ -528,7 +556,7 @@ export function buildFinishLineMesh(
     let numCols = Math.max(4, Math.round(totalPhysicalWidth / cellH));
     if (numCols % 2 !== 0) numCols++; // Even columns for clean alternating borders
 
-    const path = settings.loops?.length ? loopPath(settings, centerOffset) : undefined;
+    const path = settings.loops?.length || settings.banks?.length ? loopPath(settings, centerOffset) : undefined;
     // Evaluates the exact road surface frame (position, tangent, binormal, normal with banking)
     const getRoadSurfaceFrame = (uVal: number) => {
         let uSample = uVal;

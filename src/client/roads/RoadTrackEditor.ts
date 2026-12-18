@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { RoadBankPanel } from "./RoadBankPanel";
+import { bankAt, checkBanks, edgeAssistEnabled } from "./RoadBanking";
 import { RoadLoopPanel } from "./RoadLoopPanel";
 import { checkLoops, loopPath } from "./RoadLoops";
 import { RoadCheckpointPanel } from "./RoadCheckpointPanel";
@@ -56,6 +58,9 @@ export class RoadTrackEditor {
         worldPosition: THREE.Vector3; position: THREE.Vector3; quaternion: THREE.Quaternion;
     } | null = null;
     private get cityView() { return this.activeTab === "city" || !!this.settings.city; }
+    private bankPanel?: RoadBankPanel;
+    private bankTimeline!: HTMLElement;
+    private selectedBank?: string;
     private loopPanel?: RoadLoopPanel;
     private selectedLoop?: string;
     private checkpointPanel?: RoadCheckpointPanel;
@@ -532,6 +537,12 @@ export class RoadTrackEditor {
         this.tabContentArea.innerHTML = "";
         this.checkpointPanel = undefined;
         this.loopPanel = undefined;
+        const brushing = this.bankPanel?.brush;
+        this.bankPanel = undefined;
+        if (this.bankTimeline) {
+            this.bankTimeline.replaceChildren();
+            this.bankTimeline.hidden = this.activeTab !== "heights" || this.settings.points.length < 2;
+        }
         this.updateRoadSelect();
         this.inputPosX = this.inputPosY = this.inputPosZ = null;
         this.inputRotX = this.inputRotY = this.inputRotZ = null;
@@ -546,7 +557,7 @@ export class RoadTrackEditor {
         } else if (this.activeTab === "curves") {
             this.renderCurvesTab(this.tabContentArea);
         } else if (this.activeTab === "heights") {
-            this.renderHeightsTab(this.tabContentArea);
+            this.renderHeightsTab(this.tabContentArea, brushing);
         } else if (this.activeTab === "transform") {
             this.renderTransformTab(this.tabContentArea);
         } else if (this.activeTab === "loops" && this.currentRoad) {
@@ -683,6 +694,7 @@ export class RoadTrackEditor {
                 this.pushHistory();
                 this.settings.points = createPresetShape(p.id);
                 this.settings.loops = [];
+                this.settings.banks = [];
                 this.settings.crossingOrderReversed = false;
                 this.settings.bridgeCustomHeights = [];
                 this.settings.closed = (p.id !== "s_curve" && p.id !== "straight");
@@ -960,7 +972,7 @@ export class RoadTrackEditor {
                 const vertices = road.geometry.getAttribute("position");
                 const left = new THREE.Vector3(), right = new THREE.Vector3();
                 let delta = -Infinity;
-                for (let i = 2; i + 1 < vertices.count; i += 4) {
+                for (let i = 2; i + 1 < (road.geometry.userData.roadRings ?? vertices.count / 4) * 4; i += 4) {
                     left.fromBufferAttribute(vertices, i).applyMatrix4(road.matrixWorld);
                     right.fromBufferAttribute(vertices, i + 1).applyMatrix4(road.matrixWorld);
                     for (const t of [0, 0.18, 0.5, 0.82, 1]) {
@@ -1799,7 +1811,7 @@ export class RoadTrackEditor {
         this.syncTransformInputs();
     }
 
-    private renderHeightsTab(container: HTMLElement) {
+    private renderHeightsTab(container: HTMLElement, brushing = false) {
         // ── 3. Base Elevation & Global Banking Sliders ─────────────────────────
         const titleElev = document.createElement("div");
         titleElev.textContent = "ELEVACIÓN Y PERALTE";
@@ -1831,10 +1843,47 @@ export class RoadTrackEditor {
             (val) => {
                 this.settings.banking = val;
                 this.syncToRoadObject();
+                this.drawProfile();
+                this.draw2D();
             },
             "°"
         );
         container.appendChild(bankRow);
+        container.appendChild(this.createCheckbox("Proteger bordes con W en el resto de la pista", edgeAssistEnabled(this.settings), enabled => {
+            this.pushHistory();
+            this.settings.edgeAssist = enabled;
+            if (this.syncToRoadObject()) {
+                this.pushHistory();
+                this.game.broadcastObjectUpdate?.(this.currentRoad);
+            }
+        }));
+        if (this.bankTimeline && this.settings.points.length >= 2) {
+            const select = (id?: string) => {
+                this.selectedBank = id;
+                const item = this.settings.banks?.find(b => b.id === id);
+                if (item) {
+                    this.playheadNorm = (item.start + item.end) / 2;
+                    this.selectedHeightPointIndex = this.selectedBridgeIndex = -1;
+                }
+                this.showPathMessage("");
+                this.updateSidebarContent();
+                this.drawProfile();
+                this.draw2D();
+            };
+            this.bankPanel = new RoadBankPanel(this.settings, this.selectedBank, this.bankTimeline,
+                (banks, id) => {
+                    const created = id && !this.settings.banks?.some(b => b.id === id);
+                    this.pushHistory();
+                    this.settings.banks = banks;
+                    if (!this.syncToRoadObject()) return;
+                    this.pushHistory();
+                    this.game.broadcastObjectUpdate?.(this.currentRoad);
+                    select(id);
+                    if (created) container.querySelector("canvas")?.scrollIntoView({ block: "center" });
+                }, select, () => this.scheduleProfileScrubRedraw(), msg => this.showPathMessage(msg));
+            this.bankPanel.brush = brushing;
+            this.bankPanel.render(container);
+        }
 
         // ── 4. Profile Hint ──────────────────────────────────────────────────
         const hint = document.createElement("div");
@@ -2311,7 +2360,7 @@ export class RoadTrackEditor {
         `;
 
         this.profileStatsSpan = document.createElement("span");
-        this.profileStatsSpan.style.cssText = "font-size: 10.5px; color: #8b95a5; white-space: nowrap;";
+        this.profileStatsSpan.style.cssText = "font-size: 10.5px; color: #8b95a5; white-space: nowrap; overflow:hidden; text-overflow:ellipsis;";
         this.profileStatsSpan.textContent = "Doble clic en la curva o usa el punto móvil azul";
 
         tabBox.appendChild(tabAlturas);
@@ -2438,6 +2487,10 @@ export class RoadTrackEditor {
             border-radius: 4px;
         `;
         drawer.appendChild(this.profileCanvas);
+        this.bankTimeline = document.createElement("div");
+        this.bankTimeline.hidden = true;
+        this.bankTimeline.style.cssText = "margin:0 22px 0 38px;flex:none;min-width:0";
+        drawer.append(this.bankTimeline);
         this.profileCtx = this.profileCanvas.getContext("2d")!;
         const timeline = this.buildStructureTimeline();
         const profileDivider = this.resizeGrip("Cambiar altura del perfil", this.profileCanvas, 50, 320);
@@ -2735,6 +2788,12 @@ export class RoadTrackEditor {
             return;
         }
         this.drawTrackRibbon();
+        this.bankPanel?.drawPlan(this.ctx, (x,z) => this.worldToCanvas(x,z));
+        if (this.bankPanel?.brush) {
+            this.drawPlayheadOnTrack();
+            this.updateZoomReadout();
+            return;
+        }
         if (this.activeTab === "loops") {
             this.loopPanel?.draw(this.ctx);
             this.updateZoomReadout();
@@ -3235,7 +3294,8 @@ export class RoadTrackEditor {
         const points = this.settings.points;
         if (!points || points.length < 2) return null;
         const isClosed = Boolean(this.settings.closed && points.length >= 3);
-        const key = `${points.length}:${isClosed}:${this.settings.tension ?? 0.5}:${this.settings.pathVersion ?? 0}:${JSON.stringify(points)}:${JSON.stringify(this.settings.autoBridges || [])}`;
+        const key = JSON.stringify([points, isClosed, this.settings.tension, this.settings.pathVersion,
+            this.settings.autoBridges, this.settings.loops, this.settings.banks, this.settings.banking, this.settings.width, this.settings.heightPoints]);
         if (this.cachedCurveKey === key && this.cachedCurveData) {
             return this.cachedCurveData;
         }
@@ -3246,7 +3306,7 @@ export class RoadTrackEditor {
         const length = curve.getLength();
         if (!Number.isFinite(length) || length <= 0.01) return null;
 
-        const path = this.settings.loops?.length ? loopPath(this.settings) : null;
+        const path = this.settings.loops?.length || this.settings.banks?.length ? loopPath(this.settings) : null;
         const sampleCount = path ? Math.min(5000, Math.ceil(path.length / 0.8)) : Math.min(540, Math.max(48, Math.ceil(length / 4)));
         const frames = path && Array.from({ length: sampleCount + 1 }, (_, i) => path.frame(i / sampleCount));
         const samplePts = frames ? frames.map(f => f.center3D) : curve.getSpacedPoints(sampleCount);
@@ -3613,7 +3673,7 @@ export class RoadTrackEditor {
         const profileLength = this.getCachedCurveData()?.length || 1;
         const curHeight = evaluateRoadHeight(this.playheadNorm, this.settings, profileLength).height;
         const nearIdx = this.findHeightPointNear(this.playheadNorm);
-        const baseVal = nearIdx >= 0 ? this.settings.heightPoints[nearIdx].height : curHeight;
+        const baseVal = nearIdx >= 0 ? this.settings.heightPoints[nearIdx].height + bankAt(this.playheadNorm, this.settings).height : curHeight;
         const nextVal = Math.max(-80, Math.min(120, Math.round((baseVal + delta) * 10) / 10));
         this.setOrCreateHeightAtPlayhead(nextVal);
     }
@@ -3642,6 +3702,7 @@ export class RoadTrackEditor {
             this.draw2D();
             return;
         }
+        heightMeters -= bankAt(this.playheadNorm, this.settings).height;
         if (!this.settings.heightPoints || this.settings.heightPoints.length < 2) {
             this.settings.heightPoints = [
                 { distanceNorm: 0.0, height: 0 },
@@ -3723,7 +3784,7 @@ export class RoadTrackEditor {
         const b = bridges[bridgeIdx];
         if (!b) return;
         const profileLength = this.getCachedCurveData()?.length || 1;
-        const baseH = evaluateHeightProfile(b.upper, this.settings.heightPoints, this.settings.closed).height;
+        const baseH = evaluateHeightProfile(b.upper, this.settings.heightPoints, this.settings.closed).height + bankAt(b.upper, this.settings).height;
         const lowH = evaluateRoadHeight(b.lower, this.settings, profileLength).height;
         const clearance = 5 + this.settings.curbHeight + this.settings.width * Math.abs(Math.sin(this.settings.banking * Math.PI / 180)) + 0.5;
         const minTotal = Math.max(baseH + clearance, lowH + clearance);
@@ -3835,6 +3896,7 @@ export class RoadTrackEditor {
     public drawProfile() {
         if (this.cityView || !this.profileCtx || !this.profileCanvas) return;
         const ctx = this.profileCtx;
+        this.bankPanel?.drawBar(this.playheadNorm);
         const { w, h, padLeft, padRight, padTop, padBottom, plotW, plotH, minH, maxH, xForNorm, yForHeight } = this.getProfileMetrics();
 
         ctx.clearRect(0, 0, w, h);
@@ -3974,7 +4036,7 @@ export class RoadTrackEditor {
         const totalLen = calculateTrackLength(this.settings.points, this.settings.closed);
         keypoints.forEach((kp, idx) => {
             const x = xForNorm(kp.distanceNorm);
-            const y = yForHeight(kp.height);
+            const y = yForHeight(kp.height + bankAt(kp.distanceNorm, this.settings).height);
             const isSelected = idx === this.draggedHeightPointIndex || idx === this.selectedHeightPointIndex;
 
             ctx.beginPath();
@@ -4029,7 +4091,8 @@ export class RoadTrackEditor {
         // Live floating readout next to the vertical scrubber line
         const pDistM = Math.round(this.playheadNorm * totalLen);
         const pDistStr = pDistM >= 1000 ? `${(pDistM / 1000).toFixed(2)} km` : `${pDistM} m`;
-        const hudStr = `${pDistStr} · ${pEval.height >= 0 ? "+" : ""}${pEval.height.toFixed(1)} m · ${pGrade >= 0 ? "+" : ""}${pGrade.toFixed(1)}%`;
+        const bankLabel = this.settings.banks?.length ? " · " + bankAt(this.playheadNorm, this.settings).degrees.toFixed(1) + "°" : "";
+        const hudStr = `${pDistStr} · ${pEval.height >= 0 ? "+" : ""}${pEval.height.toFixed(1)} m · ${pGrade >= 0 ? "+" : ""}${pGrade.toFixed(1)}%${bankLabel}`;
         ctx.font = "bold 10px sans-serif";
         const hudW = ctx.measureText(hudStr).width;
         const flipLeft = px + hudW + 14 > w - padRight;
@@ -4079,6 +4142,7 @@ export class RoadTrackEditor {
         window.addEventListener("pointermove", (e) => this.handleCanvasPointerMove(e));
         window.addEventListener("pointerup", (e) => this.handleCanvasPointerUp(e));
         this.canvas.addEventListener("lostpointercapture", event => {
+            this.bankPanel?.cancel(event.pointerId);
             if (this.transformGesture?.pointer === event.pointerId) this.finishTransformGesture(false);
             if (this.checkpointPanel) {
                 this.checkpointPanel.end(event.pointerId, false);
@@ -4110,7 +4174,7 @@ export class RoadTrackEditor {
                 for (let idx = 1; idx < this.settings.heightPoints.length - 1; idx++) {
                     const kp = this.settings.heightPoints[idx];
                     const x = metrics.xForNorm(kp.distanceNorm);
-                    const y = metrics.yForHeight(kp.height);
+                    const y = metrics.yForHeight(kp.height + bankAt(kp.distanceNorm, this.settings).height);
                     if (Math.hypot(mouseX - x, mouseY - y) < 12) {
                         this.selectedHeightPointIndex = idx;
                         this.deleteSelectedHeightPoint();
@@ -4125,7 +4189,7 @@ export class RoadTrackEditor {
             let bestHitDist = 13;
             this.settings.heightPoints.forEach((kp, idx) => {
                 const x = metrics.xForNorm(kp.distanceNorm);
-                const y = metrics.yForHeight(kp.height);
+                const y = metrics.yForHeight(kp.height + bankAt(kp.distanceNorm, this.settings).height);
                 const d = Math.hypot(mouseX - x, mouseY - y);
                 if (d < bestHitDist) {
                     bestHitDist = d;
@@ -4233,7 +4297,7 @@ export class RoadTrackEditor {
                 const keypoints = this.settings.heightPoints;
                 const idx = this.draggedHeightPointIndex;
                 if (!keypoints[idx]) return;
-                keypoints[idx].height = roundedHeight;
+                keypoints[idx].height = roundedHeight - bankAt(keypoints[idx].distanceNorm, this.settings).height;
 
                 // Allow moving interior keypoints horizontally along the track between adjacent nodes
                 if (idx > 0 && idx < keypoints.length - 1) {
@@ -4352,6 +4416,11 @@ export class RoadTrackEditor {
             return;
         }
 
+        if (this.bankPanel?.brush && e.button === 0) {
+            this.canvas.setPointerCapture(e.pointerId);
+            this.bankPanel.onPlan(e.pointerId, this.canvasToWorld(mx,my), this.zoom, true);
+            return;
+        }
         if (this.activeTab === "loops") {
             const pos = this.canvasToWorld(mx, my);
             if (e.button === 0) this.loopPanel?.pointer(pos.x, pos.z, this.zoom, true);
@@ -4411,6 +4480,10 @@ export class RoadTrackEditor {
             return;
         }
 
+        if (this.bankPanel?.brush && e.target === this.canvas) {
+            this.bankPanel.onPlan(e.pointerId, this.canvasToWorld(mx,my), this.zoom, false);
+            return;
+        }
         if (this.activeTab === "loops") {
             if (e.target === this.canvas) {
                 const pos = this.canvasToWorld(mx, my);
@@ -4473,6 +4546,7 @@ export class RoadTrackEditor {
     }
 
     private handleCanvasPointerUp(e: PointerEvent) {
+        this.bankPanel?.end(e.pointerId);
         this.checkpointPanel?.end(e.pointerId, this.isVisible);
         if (this.transformGesture?.pointer === e.pointerId) {
             this.finishTransformGesture(true);
@@ -4493,7 +4567,7 @@ export class RoadTrackEditor {
         if (this.isDrawing) {
             this.isDrawing = false;
             this.currentDrawMousePos = null;
-            const plan = planFreehandRoad(this.drawPoints, { ...this.settings, loops: [] });
+            const plan = planFreehandRoad(this.drawPoints, { ...this.settings, loops: [], banks: [] });
             this.drawPoints = [];
             if (plan.ok) {
                 this.settings = plan.settings;
@@ -4584,7 +4658,7 @@ export class RoadTrackEditor {
             }
             this.selectedHeightPointIndex = -1;
             this.syncToRoadObject(true);
-            if (this.activeTab === "checkpoints" || this.activeTab === "loops") this.updateSidebarContent();
+            if (this.activeTab === "checkpoints" || this.activeTab === "loops" || this.activeTab === "heights") this.updateSidebarContent();
             this.draw2D();
             this.drawProfile();
         }
@@ -4601,7 +4675,7 @@ export class RoadTrackEditor {
             }
             this.selectedHeightPointIndex = -1;
             this.syncToRoadObject(true);
-            if (this.activeTab === "checkpoints" || this.activeTab === "loops") this.updateSidebarContent();
+            if (this.activeTab === "checkpoints" || this.activeTab === "loops" || this.activeTab === "heights") this.updateSidebarContent();
             this.draw2D();
             this.drawProfile();
         }
@@ -4619,6 +4693,10 @@ export class RoadTrackEditor {
                 ...section, start: 1 - section.end, end: 1 - section.start
             }));
         }
+        for (const bank of this.settings.banks || []) {
+            [bank.start, bank.end] = [1 - bank.end, 1 - bank.start];
+            if (Math.abs(bank.angle) < 360) bank.angle *= -1;
+        }
         for (const loop of this.settings.loops || []) {
             loop.u = 1 - loop.u;
             [loop.entry, loop.exit] = [loop.exit, loop.entry];
@@ -4626,8 +4704,10 @@ export class RoadTrackEditor {
         }
         for (const point of this.settings.checkpoints?.manual ?? []) point.u = 1 - point.u;
         this.settings.crossingOrderReversed = !this.settings.crossingOrderReversed;
-        this.syncToRoadObject();
+        if (this.syncToRoadObject()) this.pushHistory();
+        if (this.activeTab === "heights") this.updateSidebarContent();
         this.draw2D();
+        this.drawProfile();
     }
 
     public clearTrack() {
@@ -4635,6 +4715,7 @@ export class RoadTrackEditor {
             this.pushHistory();
             this.settings.points = [];
             this.settings.loops = [];
+            this.settings.banks = [];
             this.settings.autoBridges = [];
             if (this.settings.structures) this.settings.structures.sections = [];
             this.settings.bridgeCustomHeights = [];
@@ -4787,7 +4868,7 @@ export class RoadTrackEditor {
         }
         // The preview edits a detached draft: rejected changes never mutate the
         // committed mesh, its collider or the serialized settings.
-        const geometryKey = (v) => JSON.stringify([v.points, v.width, v.closed, v.banking, v.curbHeight, v.heightPoints, v.bridgeCustomHeights, v.pathVersion, v.crossingOrderReversed]);
+        const geometryKey = (v) => JSON.stringify([v.points, v.width, v.closed, v.banking, v.curbHeight, v.heightPoints, v.bridgeCustomHeights, v.banks, v.pathVersion, v.crossingOrderReversed]);
         const previous = this.lastValidSettings || this.currentRoad?.roadSettings;
         if (this.settings.points.length && (!previous || geometryKey(previous) !== geometryKey(this.settings))) {
             const plan = planRoad(this.settings);
@@ -4802,7 +4883,8 @@ export class RoadTrackEditor {
             }
             this.settings = plan.settings;
         }
-        const loopError = checkLoops(this.settings);
+        const loopError = checkLoops(this.settings) ||
+            (this.settings.banks?.length && checkBanks(this.settings, createRoadCurve(this.settings).getLength()));
         if (loopError) {
             this.showPathMessage(loopError);
             this.settings = structuredClone(previous);
@@ -4819,6 +4901,7 @@ export class RoadTrackEditor {
         this.renderStructureTimeline(this.getCachedCurveData()?.length || 0);
         this.lastValidSettings = structuredClone(this.settings);
         this.syncTransformInputs();
+        this.bankPanel?.sync(this.settings);
         const count = this.settings.autoBridges?.length || 0;
         this.showPathMessage(count ? `${count} cruce(s) a distinto nivel: el tramo más reciente pasa por arriba; ${this.settings.structures?.tunnel !== "none" && this.settings.structures?.tunnel ? "cubierta configurada en el tramo inferior." : "paso libre mínimo de 5 m."}` : "");
         return true;

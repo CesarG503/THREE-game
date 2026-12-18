@@ -19,6 +19,8 @@ export interface HeightKeypoint {
 
 export interface RoadTrackSettings {
     city?: CityStreetNetwork;
+    edgeAssist?: boolean;
+    banks?: import("./RoadBanking").BankSection[];
     loops?: import("./RoadLoops").RoadLoop[];
     checkpoints?: import("./RoadCheckpoints").RoadCheckpointSettings | null;
     structures?: RoadStructureSettings;
@@ -60,6 +62,7 @@ export function getDefaultRoadSettings(): RoadTrackSettings {
     return {
         name: "Pista 1",
         checkpoints: null,
+        banks: [],
         loops: [],
         width: 12,
         closed: true,

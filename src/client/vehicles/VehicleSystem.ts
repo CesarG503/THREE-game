@@ -486,7 +486,8 @@ export class VehicleSystem {
       ? this.steering * THREE.MathUtils.degToRad(props.stationaryTurnSpeed) * (1 - THREE.MathUtils.clamp(speedAbs / 0.35, 0, 1))
       : 0;
     const motion = this.moveBike(bike, this.speed, this.verticalSpeed, dt, true, {
-      accelerating: powered && driveThrottle > 0,
+      accelerating: powered && !!keys.forward && !keys.backward && this.speed > 0,
+      steering: this.steering,
       yawRate: movingTurn + pivotTurn,
       jump: jumpImpulse,
       pitch: this.paused || broken ? 0 : -throttle,

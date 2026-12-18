@@ -1,3 +1,4 @@
+import { bankAt } from "./RoadBanking";
 import { loopLayout } from "./RoadLoops";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -65,6 +66,11 @@ export function resolveRoadStructureSpans(settings: RoadTrackSettings, length: n
         boundaries.add(section.start);
         boundaries.add(section.end);
     }
+    const twists = (settings.banks ?? []).filter(b => Math.abs(b.angle) > 30);
+    for (const b of twists) {
+        boundaries.add(b.start);
+        boundaries.add(b.end);
+    }
     const cuts = [...boundaries].sort((a, b) => a - b);
     return cuts.slice(0, -1).map((start, index) => {
         const end = cuts[index + 1];
@@ -81,6 +87,11 @@ export function resolveRoadStructureSpans(settings: RoadTrackSettings, length: n
             if (section.support !== undefined) { support = section.support; overrides.support = section.id; }
             if (section.tunnel !== undefined) { tunnel = section.tunnel; overrides.tunnel = section.id; }
             if (section.barriers !== undefined) { barriers = section.barriers; overrides.barriers = section.id; }
+        }
+        // Upright piers and roofs would cut through the riding surface on a roll.
+        if (twists.some(b => middle > b.start && middle < b.end)) {
+            support = "none";
+            tunnel = "none";
         }
         return { start, end, support, tunnel, barriers, deck, lower, overrides };
     });
@@ -219,7 +230,7 @@ export function buildRoadStructures(
         t.y = profile.slope / length;
         t.normalize();
         const normal = side.clone().cross(t).normalize();
-        const bank = THREE.MathUtils.degToRad(settings.banking || 0);
+        const bank = THREE.MathUtils.degToRad(bankAt(u, settings).degrees);
         const across = side.clone().multiplyScalar(Math.cos(bank)).addScaledVector(normal, Math.sin(bank));
         return { p, side, across };
     };
@@ -247,7 +258,7 @@ export function buildRoadStructures(
 
     // Use the actual tessellated road shoulders, including banking and grade.
     const positions = road.geometry.getAttribute("position");
-    const intervals = Math.max(1, positions.count / 4 - 1);
+    const intervals = Math.max(1, (road.geometry.userData.roadRings ?? positions.count / 4) - 1);
     let previous: { s: number; style: SupportStyle; fill: THREE.Vector3[] | null; rails: THREE.Vector3[][] | null } | null = null;
     const capFill = (section: THREE.Vector3[]) => {
         const [left, toeL, toeR, right] = section;
@@ -311,10 +322,15 @@ export function buildRoadStructures(
             }
             if (placed) lastPier = s;
         }
-        const rails = span.barriers && (rise > 0.45 || deck || span.overrides.barriers !== undefined) ? [left, right].map((shoulder, index) => {
-            const edge = shoulder.clone().lerp(mid, 0.025).add(new THREE.Vector3(0, settings.curbHeight, 0));
-            const outer = edge.clone().addScaledVector(side, index ? 0.18 : -0.18);
-            return [edge, edge.clone().add(new THREE.Vector3(0, 0.85, 0)), outer.clone().add(new THREE.Vector3(0, 0.85, 0)), outer];
+        const rails = span.barriers && (rise > 0.45 || deck || span.overrides.barriers !== undefined ||
+            settings.banks?.some(b => u >= b.start && u <= b.end)) ? [left, right].map((base, index) => {
+            const top = shoulder(u, index);
+            const across = right.clone().sub(left).normalize();
+            const normal = top.clone().sub(base).normalize();
+            if (!normal.lengthSq()) normal.crossVectors(across, curve.getTangentAt(u)).normalize();
+            const edge = top.addScaledVector(across, (index ? -1 : 1) * half * 0.025);
+            const outer = edge.clone().addScaledVector(across, index ? 0.18 : -0.18);
+            return [edge, edge.clone().addScaledVector(normal, 0.85), outer.clone().addScaledVector(normal, 0.85), outer];
         }) : null;
         if (rails && previous?.rails && s > previous.s + 1e-6) rails.forEach((rail, index) => strip(parts.barrier, previous!.rails![index], rail, s - previous!.s));
         previous = { s, style, fill, rails };

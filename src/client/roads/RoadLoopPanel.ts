@@ -125,7 +125,7 @@ export class RoadLoopPanel {
         const enabled = document.createElement("input");
         enabled.type = "checkbox"; enabled.checked = l.assist !== false;
         enabled.onchange = () => this.save(replace({ ...l, assist: enabled.checked }), l.id);
-        assist.append(enabled, " Asistir dirección y subida al acelerar");
+        assist.append(enabled, " Asistir con W · A/D para cambiar de carril");
         panel.append(assist);
         field("radius", "Radio (m)", 6, 80);
         field("rise", "Desnivel de salida (m)", -40, 40);

@@ -961,3 +961,112 @@ test('rescue from an inverted loop gate lands upright on the approach', async t 
   near(body.translation().z, 0, 0.05);
   assert.equal(collider.isSensor(), false);
 });
+
+async function driveSection(t, angle, steer = () => 0, startX = 0, useLoop = false, releaseAt = Infinity) {
+  const { newRoadLoop } = await server.ssrLoadModule('/src/client/roads/RoadLoops.ts');
+  const { MotorbikePhysics, motorbikeCollider } = await server.ssrLoadModule('/src/client/vehicles/MotorbikePhysics.ts');
+  const { world, road } = fixture();
+  const physics = new MotorbikePhysics(world);
+  t.after(() => { physics.dispose(); world.free(); });
+  const settings = { ...getDefaultRoadSettings(), closed: false, width: 10,
+    points: [{ x: 0, y: 0, z: 120 }, { x: 0, y: 0, z: -120 }], worldPosition: {x:0,y:0,z:0},
+    banks: useLoop ? [] : [{ id: 'A', start: 0.1, end: 0.9, angle, hold: 0.3, assist: true, lift: true }],
+    loops: useLoop ? [newRoadLoop(10,0.5)] : [] };
+  const plan = planRoad(settings);
+  assert.ok(plan.ok, plan.message);
+  road.updateRoad(plan.settings);
+  const bike = new THREE.Object3D(), size = {x:0.85,y:1.25,z:2.4};
+  bike.position.set(startX, 0.66, useLoop ? 32 : 104);
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(...bike.position.toArray()));
+  world.createCollider(motorbikeCollider(size), body);
+  bike.userData = { rigidBody: body, originalScale: size, logicProperties: {} };
+  world.step();
+  let speed = 22, vy = 0;
+  const samples = [];
+  for (let i = 0; i < 780 && bike.position.z > (useLoop ? -30 : -102); i++) {
+    const input = steer(i);
+    const result = physics.step(bike, Math.min(22,speed+9/60), vy, 1/60, undefined,
+      { accelerating: i < releaseAt, steering: input, yawRate: input * 2 });
+    speed = result.speed; vy = result.verticalSpeed;
+    world.step();
+    const up = new THREE.Vector3(0,1,0).applyQuaternion(bike.quaternion);
+    samples.push({ ...xyz(bike.position), up: up.y, speed, grounded: result.grounded });
+    if (bike.position.y < -2) break;
+  }
+  return samples;
+}
+
+test('assisted motorcycle follows a wall, inverted section and axial roll and returns upright', async t => {
+  for (const angle of [90,180,360,720,-360]) {
+    const samples = await driveSection(t, angle);
+    const minimum = Math.min(...samples.map(p => p.up));
+    assert.ok(angle === 90 ? Math.abs(minimum) < 0.02 : minimum < -0.98);
+    assert.ok(samples.every(p => p.grounded));
+    assert.ok(samples.at(-1).z < -101 && samples.at(-1).up > 0.99);
+    near(samples.at(-1).x, 0, 0.4);
+  }
+});
+
+test('steering can change lanes, keep an offset and ride the outer edges with throttle', async t => {
+  for (const sign of [1,-1]) {
+    const samples = await driveSection(t, 0, i => i < 75 ? sign : i < 160 ? 0 : -sign);
+    assert.ok(samples[74].x * sign < -3.5);
+    near(samples[159].x, samples[74].x, 0.1);
+    assert.ok(samples[400].x * sign > 3.5);
+    assert.ok(samples.every(p => Math.abs(p.x) < 4.6 && p.grounded));
+    const loop = await driveSection(t, 0, i => i > 55 && i < 90 ? sign : 0, 0, true);
+    const edge = await driveSection(t, 0, i => i > 50 && i < 300 ? sign : 0, 0, true);
+    const roll = await driveSection(t, 360, i => i > 40 && i < 450 ? sign : 0);
+    for (const path of [loop, edge, roll]) {
+      assert.ok(path.every(p => p.grounded));
+      assert.ok(path.some(p => p.up < -0.95));
+      assert.ok(path.at(-1).x * sign < -2 && Math.abs(path.at(-1).x) < 4.6);
+    }
+  }
+  const released = await driveSection(t, 0, () => 1, 0, false, 90);
+  assert.ok(released.some(p => !p.grounded && p.x < -5), 'lifting throttle releases the edge assistance');
+});
+
+test('local banking preserves full turns, flat transitions and global tilt outside the selection', async () => {
+  const { bankAt, checkBanks } = await server.ssrLoadModule('/src/client/roads/RoadBanking.ts');
+  const a = { id: 'wall', start: 0.1, end: 0.45, angle: -90, hold: 0.3, lift: true, assist: true };
+  const b = { ...a, id: 'twist', start: 0.5, end: 0.95, angle: 365 };
+  const settings = { ...getDefaultRoadSettings(), banking: 10, banks: [a,b] };
+  assert.equal(checkBanks(settings,400), '');
+  near(bankAt(0.05,settings).degrees,10);
+  near(bankAt(0.25,settings).degrees,-90);
+  near(bankAt(0.85,settings).degrees,365);
+  near(bankAt(0.95,settings).degrees,370);
+  near(bankAt(0.96,settings).degrees,10);
+  assert.ok(checkBanks({ ...settings, banks: [a,{...b,start:0.4}] },400));
+  assert.ok(checkBanks(settings,30));
+  assert.ok(checkBanks({ ...settings, loops:[{ u:0.48,entry:25,exit:25 }] },400));
+  for (const u of [a.start,a.end,b.start,b.end]) {
+    near(bankAt(u,settings).height,0);
+    near(bankAt(u,settings).slope,0);
+  }
+});
+
+test('inverted checkpoint, barriers and Rapier deck use the same local surface frame', async t => {
+  const { roadGateFrame, linkedPoints } = await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
+  const { game, road, world } = fixture();
+  t.after(() => world.free());
+  game._loadSingleMapObject = _loadSingleMapObject.bind(game);
+  const settings = { ...getDefaultRoadSettings(), width: 10, closed: false,
+    points: [{ x: -100, y: 0, z: 0 }, { x: 100, y: 0, z: 0 }],
+    banks: [{ id:'roll', start:0.1, end:0.9, angle:180, hold:0.3, lift:true, assist:true }],
+    structures: { support:'wall', barriers:true },
+    checkpoints: {enabled:true, count:3, manual:[], margin:0.5} };
+  road.updateRoad(settings);
+  world.step();
+  const gate = linkedPoints(game.sceneManager.scene,road.userData.uuid).find(p=>p.userData.logicProperties.checkpointOrder===2);
+  assert.ok(new THREE.Vector3(0,1,0).applyQuaternion(gate.quaternion).y < -0.999);
+  const frame = roadGateFrame(road,0.5);
+  near(frame.width,10);
+  assert.ok(frame.up.y < -0.999);
+  const center = road.localToWorld(frame.center.clone());
+  near(center.y-gate.position.y, gate.userData.originalScale.y / 2);
+  assert.ok(road.children.some(c => c.userData.roadStructure === 'barrier'));
+  const hit = world.castRay(new RAPIER.Ray(center.clone().addScaledVector(frame.up,1),frame.up.clone().negate()), 2, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
+  near(hit.timeOfImpact,1,0.01);
+});

@@ -20,7 +20,7 @@ export function trackDistance(road: RoadTrackObject, position: THREE.Vector3) {
     if (!samples) {
         const pos = geometry.getAttribute("position");
         samples = [];
-        for (let i = 0; i < pos.count; i += 4) {
+        for (let i = 0; i < (geometry.userData.roadRings ?? pos.count / 4) * 4; i += 4) {
             samples.push(new THREE.Vector3().fromBufferAttribute(pos, i).lerp(new THREE.Vector3().fromBufferAttribute(pos, i + 1), 0.5));
         }
         lanes.set(geometry, samples);
@@ -235,13 +235,16 @@ export class CircuitRecovery {
         // its approach so the rider has room to accelerate and cannot skip a gate.
         const roadId = point.userData.logicProperties.roadId;
         const road = roadId && game.resolveObject3D(roadId);
-        if (road?.geometry?.userData.loopSpans?.length) {
+        if (road?.geometry?.userData.loopSpans?.length || road?.geometry?.userData.bankSpans?.length) {
             const distance = trackDistance(road, to);
             const length = road.geometry.userData.roadLength;
-            const span = distance && road.geometry.userData.loopSpans.find((s: import("../roads/RoadLoops").LoopSpan) =>
+            const span = distance && road.geometry.userData.loopSpans?.find((s: import("../roads/RoadLoops").LoopSpan) =>
                 distance.u * length >= s.start - 1 && distance.u * length <= s.end + 1);
-            if (span) {
-                const frame = roadGateFrame(road, (span.start - span.loop.entry) / length);
+            const bank = distance && normal.y < 0.8 && road.geometry.userData.bankSpans?.find(
+                (s: { start: number; end: number }) => distance.u * length >= s.start && distance.u * length <= s.end);
+            if (span || bank) {
+                const restart = span ? span.start - span.loop.entry : bank.start;
+                const frame = roadGateFrame(road, restart / length);
                 to.copy(road.localToWorld(frame.center));
                 landingRotation = road.quaternion.clone().multiply(frame.rotation);
                 normal.copy(up).applyQuaternion(landingRotation);

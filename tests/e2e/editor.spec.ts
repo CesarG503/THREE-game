@@ -1719,3 +1719,55 @@ test('road loop brush edits two independent vertical loops, undo and map roundtr
   expect(loops).toEqual([[[15,4,30],[19,0,21]],38,true]);
   expect(errors).toEqual([]);
 });
+
+test('bank brush and profile band independently edit, resize and save signed road rolls', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.evaluate(() => {
+    document.getElementById('viper-route-loading')?.remove();
+    const g = (window as any).game;
+    g.constructionMenu.createNewRoadTrack({ closed: false, width: 10,
+      points: [{ x: -150, y: 0, z: 0 }, { x: 150, y: 0, z: 0 }] });
+    const e = g.constructionMenu.roadTrackEditor;
+    e.zoom = 2; e.panX = e.panZ = 0; e.draw2D();
+  });
+  const editor = page.locator('#road-track-editor');
+  await editor.getByText('Elevación', { exact: true }).click();
+  await editor.getByRole('button', { name: 'Pincel de peralte' }).click();
+  const p = await page.evaluate(() => {
+    const e = (window as any).game.constructionMenu.roadTrackEditor;
+    const pt = e.worldToCanvas(-135, 0), box = e.canvas.getBoundingClientRect();
+    return { x: pt.x + box.left, y: pt.y + box.top };
+  });
+  const drag = async (x: number, y: number, end: number) => {
+    await page.mouse.move(x,y); await page.mouse.down();
+    await page.mouse.move(end,y,{ steps: 8 }); await page.mouse.up();
+  };
+  await drag(p.x,p.y,p.x+240);
+  await editor.getByRole('button', { name: 'Techo 180°' }).click();
+  const bar = editor.locator('canvas[aria-label="Peraltes por tramo"]');
+  const r = (await bar.boundingBox())!;
+  const slide = (a: number,b: number) => drag(r.x+a*r.width, r.y+r.height/2, r.x+b*r.width);
+  await slide(0.55,0.9);
+  const angle = editor.getByRole('spinbutton',{ name: 'Ángulo del tramo (°)' });
+  await angle.fill('-720'); await angle.press('Tab');
+  const banks = () => page.evaluate(() => (window as any).game.constructionMenu.roadTrackEditor.currentRoad.roadSettings.banks);
+  await expect.poll(async () => (await banks()).map((b: any) => b.angle)).toEqual([180,-720]);
+  await slide(0.9,0.96);
+  expect((await banks())[1].end).toBeCloseTo(0.96,2);
+  await editor.getByRole('button',{ name: /^Tramo 1 / }).click();
+  await expect(angle).toHaveValue('180');
+  await editor.getByRole('button',{ name: 'Eliminar peralte' }).click();
+  expect((await banks()).length).toBe(1);
+  await page.evaluate(() => (window as any).game.constructionMenu.roadTrackEditor.undo());
+  await expect(angle).toHaveValue('180');
+  const before = await banks();
+  await editor.getByRole('button', { name: 'Listo / Guardar' }).click();
+  expect(await page.evaluate(() => {
+    const g = (window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    const road = g.sceneManager.scene.children.find((o: any) => o.userData.isRoadTrack);
+    return road.roadSettings.banks;
+  })).toEqual(before);
+  expect(errors).toEqual([]);
+});

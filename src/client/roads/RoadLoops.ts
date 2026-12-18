@@ -1,3 +1,4 @@
+import { bankAt } from "./RoadBanking";
 import * as THREE from "three";
 import { createRoadCurve, evaluateRoadHeight } from "./RoadPathPlanner";
 import type { RoadTrackSettings } from "./RoadTrackData";
@@ -125,7 +126,7 @@ export function loopPath(settings: RoadTrackSettings, offset = { x: 0, y: 0, z: 
         center.x -= forward.z * shift;
         center.z += forward.x * shift;
         center.y = THREE.MathUtils.lerp(evaluateRoadHeight(u, settings, baseLength).height - offset.y, y, blend);
-        return { center, normal: vertical, bank: (1 - blend) * THREE.MathUtils.degToRad(settings.banking || 0) };
+        return { center, normal: vertical, bank: (1 - blend) * THREE.MathUtils.degToRad(bankAt(u, settings).degrees) };
     };
     const frame = (u: number) => {
         const s = u * layout.length;

@@ -159,8 +159,20 @@ export function registerHandlers(router: MessageRouter): void {
   })
 
   let lastCheckpointStamp = 0
-  router.register<PlayerActionMessage>("playerAction", ({ roomId, playerId, room }, msg) => {
+  router.register<PlayerActionMessage>("playerAction", ({ ws, roomId, playerId, room }, msg) => {
     const data = msg.data as any
+
+    // The initiator starts locally in slot zero without waiting for a socket echo.
+    // Clients resolve the start from their track, never from a supplied position.
+    if (msg.actionType === "editorCircuitTest") {
+      if (!ws.editor || typeof data?.roadId !== "string" || !data.roadId || data.roadId.length > 128) return
+      const editors = room.getRoomPlayers(roomId).filter(p => p.id !== playerId && room.getSocket(roomId, p.id)?.editor)
+      editors.forEach(({ id }, slot) => room.sendToPlayer(roomId, id, {
+        type: "playerAction", playerId, actionType: "editorCircuitTest",
+        data: { roadId: data.roadId, slot: slot + 1, count: editors.length + 1 },
+      }))
+      return
+    }
 
     // Sequence gate reports on one clock, including crossings within the same millisecond.
     // The sender receives the same timestamp as the other racers.

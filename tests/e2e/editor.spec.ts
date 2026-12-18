@@ -1875,3 +1875,107 @@ test('map zones stream only local textures and keep distant colliders and saved 
   expect(await loaded('west')).toBeFalsy();
   expect(requests).toEqual(['zone-test-west.png','zone-test-east.png']);
 });
+
+test('circuit play starts both editors on separate slots at the transformed stripe of an unsaved track', async ({ page, context }) => {
+  await context.grantPermissions(['local-network-access'], { origin: 'http://127.0.0.1:4178' });
+  await context.routeWebSocket(/:4178\/ws$/, socket => socket.close());
+  const { WebSocketServer } = await import('ws');
+  const { createServer } = await import('vite');
+  const vite = await createServer({ configFile:false, server:{middlewareMode:true,hmr:false},
+    optimizeDeps:{noDiscovery:true,include:[]}, appType:'custom', logLevel:'error' });
+  const { RoomManager } = await vite.ssrLoadModule('/server/managers/RoomManager.ts');
+  const { MessageRouter } = await vite.ssrLoadModule('/server/handlers/MessageRouter.ts');
+  const { registerHandlers } = await vite.ssrLoadModule('/server/handlers/Handlers.ts');
+  const { handleJoinRoom } = await vite.ssrLoadModule('/server/handlers/Joinroom.ts');
+  const room = new RoomManager(), router = new MessageRouter();
+  registerHandlers(router);
+  const wss = new WebSocketServer({ host:'127.0.0.1', port:0 });
+  wss.on('connection', (ws:any) => ws.on('message', (bytes:any) => {
+    const msg = JSON.parse(bytes.toString());
+    if (msg.type === 'joinRoom') handleJoinRoom(ws,msg,room);
+    else router.dispatch({ws,room,playerId:ws.playerId,roomId:ws.roomId},msg);
+  }));
+  const peer = await context.newPage();
+  const errors:string[] = [];
+  try {
+    await openEditor(peer);
+    for (const client of [page,peer]) {
+      client.on('pageerror', err=>errors.push(err.message));
+      await client.evaluate(port=>{
+        const g = (window as any).game;
+        g.networkManager.disconnect();
+        g.networkManager.connect('ws://127.0.0.1:'+port);
+      },(wss.address() as any).port);
+      await client.waitForFunction(()=>!!(window as any).game.networkManager.playerId);
+    }
+    await page.waitForFunction(()=> (window as any).game.networkManager.remotePlayers.size === 1);
+    const id = await page.evaluate(()=>{
+      const g = (window as any).game;
+      const road = g.constructionMenu.createNewRoadTrack({closed:true,hasFinishLine:true,finishLineDistanceNorm:0.35,
+        worldPosition:{x:110,y:8,z:-70}, worldRotation:{x:0,y:1,z:0},
+        checkpoints:{enabled:true,count:4,manual:[],margin:0.5}});
+      return road.userData.uuid;
+    });
+    const panel = page.locator('#road-track-editor');
+    await panel.getByRole('button',{name:'Probar circuito'}).click();
+    await expect(panel).toBeHidden();
+    const positions = [];
+    for (const client of [page,peer]) {
+      await client.waitForFunction(id=>(window as any).game.checkpointSystem.testing.has('road:'+id),id,{ timeout:10000 });
+      const state = await client.evaluate(id=>{
+        const g = (window as any).game;
+        const gate = g.resolveObject3D(id+':finish');
+        const pos = g.character.getPosition();
+        const local = gate.worldToLocal(pos.clone());
+        const forward = g.cameraController.getForwardDirection().applyQuaternion(gate.quaternion.clone().invert());
+        return { pos:pos.toArray(),z:local.z,dir:forward.z,flight:g.character.isFlying,
+          menu:g.constructionMenu.isVisible,blocked:g.interaction.blocksMovement };
+      },id);
+      expect(state.flight || state.menu || state.blocked).toBeFalsy();
+      expect(state.z).toBeGreaterThan(1);
+      expect(state.z).toBeLessThan(3);
+      expect(state.dir).toBeLessThan(-0.95);
+      positions.push(state.pos);
+    }
+    expect(Math.hypot(...positions[0].map((x:number,i:number)=>x-positions[1][i]))).toBeGreaterThan(1.8);
+    expect(errors).toEqual([]);
+  } finally {
+    await peer.close();
+    for (const ws of wss.clients) ws.terminate();
+    wss.close();
+    await vite.close();
+  }
+});
+
+test('circuit play works offline with a mounted rider and an open road', async ({page})=>{
+  await page.evaluate(()=>{
+    const g = (window as any).game;
+    g.networkManager.disconnect();
+    const pos = g.character.getPosition();
+    g._loadSingleMapObject({type:'motorbike',uuid:'test-bike',pos,rot:{x:0,y:0,z:0},
+      originalScale:{x:0.85,y:1.25,z:2.4},logicProperties:{}});
+    const vehicles = g.vehicleSystem, nearest = vehicles.nearest;
+    vehicles.nearest = ()=>g.resolveObject3D('test-bike');
+    if (!vehicles.interact()) throw Error('Could not mount');
+    vehicles.nearest = nearest;
+    g.constructionMenu.createNewRoadTrack({closed:false,width:10,
+      points:[{x:40,y:0,z:30},{x:130,y:0,z:30}],worldPosition:{x:85,y:5,z:30},
+      checkpoints:{enabled:true,count:3,margin:0.5,manual:[]}});
+  });
+  const panel = page.locator('#road-track-editor');
+  await panel.getByRole('button',{name:'Probar circuito'}).click();
+  await expect(panel).toBeHidden();
+  const state = await page.evaluate(()=>{
+    const g = (window as any).game, bike = g.vehicleSystem.mounted;
+    const id = [...g.checkpointSystem.testing][0];
+    return { bike:bike.userData.uuid, pos:bike.position.toArray(),
+      dir:bike.position.clone().set(0,0,-1).applyQuaternion(bike.quaternion).x,
+      paused:g.vehicleSystem.paused, history:g.checkpointSystem.local.get(id).visited };
+  });
+  expect(state.bike).toBe('test-bike');
+  expect(state.pos[0]).toBeCloseTo(41.4,0);
+  expect(state.pos[2]).toBeCloseTo(30,0);
+  expect(state.dir).toBeGreaterThan(0.98);
+  expect(state.paused).toBeFalsy();
+  expect(state.history).toHaveLength(1);
+});

@@ -28,13 +28,18 @@ export const maxRoadGates = 128;
 type Gate = { slot: string; u: number; manual: boolean };
 const wrap = (u: number) => ((u % 1) + 1) % 1;
 
+export function roadStartU(settings: RoadTrackSettings, length: number) {
+    if (!settings.closed || settings.points.length < 3 || !settings.hasFinishLine) return 0;
+    const baseLength = length - (settings.loops ?? []).reduce((s, loop) => s + 2 * Math.PI * loop.radius, 0);
+    return loopLayout(settings, baseLength).travelU(wrap(settings.finishLineDistanceNorm || 0));
+}
+
 // Preserve the existing finish UUID and number the shared start/finish gate first.
 export function roadGates(settings: RoadTrackSettings, length: number): Gate[] {
     const cfg = settings.checkpoints;
     if (!cfg?.enabled || settings.city || !Number.isFinite(length) || length < 1) return [];
     const closed = settings.closed && settings.points.length >= 3;
-    const baseLength = length - (settings.loops ?? []).reduce((s, loop) => s + 2 * Math.PI * loop.radius, 0);
-    const finish = closed && settings.hasFinishLine ? loopLayout(settings, baseLength).travelU(wrap(settings.finishLineDistanceNorm || 0)) : 0;
+    const finish = roadStartU(settings, length);
     const count = Math.min(maxRoadGates, Math.floor(length / 1.5) + (closed ? 0 : 1), Math.floor(cfg.count));
     const gates: Gate[] = [];
     const add = (slot: string, u: number, manual: boolean) => {

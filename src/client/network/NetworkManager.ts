@@ -23,6 +23,7 @@ export class NetworkManager {
     onEditorRemove: any;
     onEditorUpdate: any;
     collaborativeMode: boolean;
+    editorSession = false;
     onGameConfigUpdate: any;
     onPlayerConfigUpdate: any;
     onSimulationControl: any;
@@ -98,7 +99,7 @@ export class NetworkManager {
                         playerName = randomPlayerNames[randomIndex];
                         sessionStorage.setItem("tempPlayerName", playerName);
                     }
-                    this.socket.send(JSON.stringify({ type: "joinRoom", roomId: this.roomId, playerName: playerName }));
+                    this.socket.send(JSON.stringify({ type: "joinRoom", roomId: this.roomId, playerName: playerName, editor: this.editorSession }));
                 }
             };
 

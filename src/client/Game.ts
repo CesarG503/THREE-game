@@ -1,5 +1,6 @@
 import { ProceduralTerrain } from "./terrain/ProceduralTerrain";
 import { InteractionCoordinator } from "./input/InteractionCoordinator";
+import { enterRoadTest } from "./roads/RoadCircuitTest";
 import { CheckpointSystem } from "./checkpoints/CheckpointSystem";
 import { FuelZoneSystem } from './fuel/FuelZoneSystem';
 import * as THREE from "three";
@@ -291,6 +292,7 @@ export class Game {
 		this.networkManager.onPlayerLeft = id => this.checkpointSystem.leave(id);
 
 		if (this.gameMode === "editor") {
+			this.networkManager.editorSession = true;
 			this.networkManager.collaborativeMode = true;
 		}
 
@@ -428,6 +430,10 @@ export class Game {
 		};
 
 		this.networkManager.onPlayerAction = (playerId: any, actionType: any, data: any) => {
+            if (actionType === "editorCircuitTest") {
+                enterRoadTest(this, data);
+                return;
+            }
             if (actionType === "checkpointProgress") {
                 this.checkpointSystem.receive(playerId, data);
                 return;

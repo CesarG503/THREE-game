@@ -25,6 +25,7 @@ export function handleJoinRoom(
   const playerName = sanitizePlayerName(message.playerName, playerId.slice(-4))
   const position  = randomSpawn()
 
+  ws.editor = message.editor === true
   ws.playerId = playerId
   ws.roomId   = roomId
 

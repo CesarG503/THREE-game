@@ -62,6 +62,7 @@ export class CheckpointSystem extends EventTarget {
     private wasSimulating = false;
     private offlineSession = THREE.MathUtils.generateUUID();
     testing = new Set<string>();
+    private testSupports = new Map<string, () => void>();
 
     readonly recovery: CircuitRecovery;
 
@@ -81,6 +82,8 @@ export class CheckpointSystem extends EventTarget {
         this.game.hud?.updateRaceStandings?.([]);
         this.local.clear();
         this.remote.clear();
+        for (const remove of this.testSupports.values()) remove();
+        this.testSupports.clear();
         this.testing.clear();
         this.wasSimulating = false;
         this.clearContacts();
@@ -228,11 +231,24 @@ export class CheckpointSystem extends EventTarget {
         this.game.hud.updateRaceStandings(cards);
     }
 
-    toggleTest(id: string) {
-        if (this.testing.has(id)) {
+    prepareTestTeleport(id: string) {
+        this.recovery.clear();
+        this.clearContacts();
+        this.testSupports.get(id)?.();
+        this.testSupports.delete(id);
+    }
+
+    // H and the road editor share one test state and one saved progress record.
+    toggleTest(id: string, enabled = !this.testing.has(id), removeSupport?: () => void) {
+        if (enabled) {
+            this.testing.add(id);
+            if (removeSupport) this.testSupports.set(id, removeSupport);
+        } else {
             this.testing.delete(id);
+            this.testSupports.get(id)?.();
+            this.testSupports.delete(id);
             this.game.hud?.showRaceNotice?.();
-        } else this.testing.add(id);
+        }
         this.refresh();
     }
 

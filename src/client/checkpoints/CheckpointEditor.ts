@@ -247,8 +247,11 @@ export class CheckpointEditor {
             const results = document.createElement("div");
             results.style.cssText = "display:grid;gap:6px;overflow-wrap:anywhere";
             content.append(results);
+            const actions = row(content);
+            const toggle = button(actions, "", () => system.toggleTest(id), true);
             const expanded = new Set<string>();
             const refresh = () => {
+                toggle.textContent = system.testing.has(id) ? "Detener prueba" : "Probar circuito";
                 results.replaceChildren();
                 for (const player of system.standings(active).sort((a, b) => a.position - b.position)) {
                     const line = document.createElement("div");
@@ -280,11 +283,6 @@ export class CheckpointEditor {
             };
             this.stats = () => { if (results.isConnected && point.parent === scene) refresh(); };
             refresh();
-            const actions = row(content);
-            const toggle = button(actions, system.testing.has(id) ? "Detener prueba" : "Probar circuito", () => {
-                system.toggleTest(id);
-                toggle.textContent = system.testing.has(id) ? "Detener prueba" : "Probar circuito";
-            }, true);
             button(actions, "Reiniciar mi progreso", () => {
                 if (confirm("¿Borrar tus vueltas y pasos de prueba de este circuito?")) system.reset(active);
             });

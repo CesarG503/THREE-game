@@ -8,26 +8,23 @@ interface Strip {
     up: THREE.Vector3[];
     half: number;
     step: number;
-    modes: Uint8Array;
+    spans: { start: number; end: number }[];
 }
 const guides = new WeakMap<RAPIER.Collider, Strip>();
 
 /** Use the rendered strip in collider space. The map gizmo can move it after creation. */
 export function registerLoopAssist(collider: RAPIER.Collider, mesh: THREE.Mesh) {
     const { loopSpans, bankSpans, roadLength, roadRings } = mesh.geometry.userData;
-    const spans = ((loopSpans ?? []) as LoopSpan[]).map(({ start, end, loop }) =>
-        ({ start: start - loop.entry, end: end + loop.exit, assist: loop.assist }));
-    spans.push(...(bankSpans ?? []));
-    const edgeAssist = mesh.geometry.userData.edgeAssist;
-    if (!edgeAssist && !spans.some(s => s.assist !== false)) return;
+    guides.delete(collider);
+    const spans = [
+        ...((loopSpans ?? []) as LoopSpan[]).map(({ start, end, loop }) =>
+            ({ start: start - loop.entry, end: end + loop.exit, assist: loop.assist })),
+        ...(bankSpans ?? [])
+    ].filter(span => span.assist === true);
+    if (!spans.length) return;
     const pos = mesh.geometry.getAttribute("position");
     const last = (roadRings ?? pos.count / 4) - 1, step = roadLength / last;
     const centers: THREE.Vector3[] = [], across: THREE.Vector3[] = [], up: THREE.Vector3[] = [];
-    // 0 manual, 1 edge protection only, 2 assisted steering and climbing.
-    const modes = new Uint8Array(last + 1).fill(edgeAssist ? 1 : 0);
-    for (const span of spans) {
-        modes.fill(span.assist === false ? 0 : 2, Math.max(0, Math.floor(span.start / step)), Math.ceil(span.end / step) + 1);
-    }
     for (let i = 0; i <= last; i++) {
         const a = new THREE.Vector3().fromBufferAttribute(pos, 4 * i);
         const b = new THREE.Vector3().fromBufferAttribute(pos, 4 * i + 1);
@@ -37,7 +34,7 @@ export function registerLoopAssist(collider: RAPIER.Collider, mesh: THREE.Mesh) 
         centers.push(a.lerp(b, 0.5));
     }
     const half = new THREE.Vector3().fromBufferAttribute(pos, 0).distanceTo(centers[0]!);
-    guides.set(collider, { centers, across, up, half, step, modes });
+    guides.set(collider, { centers, across, up, half, step, spans });
 }
 
 /** Follow the rider's current lane, including its twist. Only attenuate steering
@@ -46,7 +43,7 @@ export function loopHeading(collider: RAPIER.Collider, position: THREE.Vector3, 
     forward: THREE.Vector3, speed: number, steering: number, bikeWidth: number) {
     const path = guides.get(collider);
     if (!path) return;
-    const { centers, across, up, half, step, modes } = path;
+    const { centers, across, up, half, step, spans } = path;
     const rotation = new THREE.Quaternion().copy(collider.rotation());
     const local = position.clone().sub(collider.translation()).applyQuaternion(rotation.clone().invert());
     let best = half * half + 3, index = -1;
@@ -54,8 +51,23 @@ export function loopHeading(collider: RAPIER.Collider, position: THREE.Vector3, 
         const d = centers[i]!.distanceToSquared(local);
         if (d < best) { best = d; index = i; }
     }
-    if (index < 0 || !modes[index]) return;
-    const assisted = modes[index] === 2;
+    if (index < 0) return;
+    // Project onto the nearest segment before testing the exact authored limits.
+    // Rounding out to adjacent rings would steer the bike on the adjoining straight.
+    let station = index * step;
+    const delta = new THREE.Vector3(), offset = local.clone().sub(centers[index]!);
+    for (const side of [-1, 1]) {
+        const neighbor = centers[index + side];
+        if (!neighbor) continue;
+        delta.subVectors(neighbor, centers[index]!);
+        const t = THREE.MathUtils.clamp(offset.dot(delta) / (delta.lengthSq() || 1), 0, 1);
+        const distance = delta.multiplyScalar(t).distanceToSquared(offset);
+        if (distance < best) {
+            best = distance;
+            station = (index + side * t) * step;
+        }
+    }
+    if (!spans.some(s => station >= s.start && station <= s.end)) return;
     index = THREE.MathUtils.clamp(index, 1, centers.length - 2);
     const dir = centers[index + 1]!.clone().sub(centers[index - 1]!).normalize().applyQuaternion(rotation);
     const dot = dir.dot(forward);
@@ -67,11 +79,6 @@ export function loopHeading(collider: RAPIER.Collider, position: THREE.Vector3, 
     const margin = Math.min(limit * 0.5, Math.max(0.9, speed * 0.085));
     const distance = limit - Math.abs(lateral);
     const input = -sign * THREE.MathUtils.clamp(steering, -1, 1);
-    if (!assisted) {
-        const outward = Math.sign(lateral) * forward.dot(right);
-        // Leave normal steering alone until the bike approaches a shoulder.
-        if (distance > margin + Math.max(0, outward) * speed * 0.12 || outward < -0.1) return;
-    }
     const attenuation = input * lateral > 0 ? THREE.MathUtils.smoothstep(distance, 0, margin) : 1;
     const correction = Math.sign(lateral) * THREE.MathUtils.clamp(-distance / Math.max(1, speed * 0.1), 0, 0.55);
     const shift = input * attenuation * Math.min(0.4, 6 / speed) - correction;
@@ -84,5 +91,5 @@ export function loopHeading(collider: RAPIER.Collider, position: THREE.Vector3, 
         .addScaledVector(up[look]!, height).addScaledVector(up[index]!, -height)
         .addScaledVector(across[look]!, lateral).addScaledVector(across[index]!, -lateral)
         .applyQuaternion(rotation).normalize();
-    return { heading: heading.addScaledVector(right, shift).projectOnPlane(normal).normalize(), assisted };
+    return { heading: heading.addScaledVector(right, shift).projectOnPlane(normal).normalize(), assisted: true };
 }

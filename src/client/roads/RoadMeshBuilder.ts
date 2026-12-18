@@ -1,6 +1,5 @@
 import { zoneResource } from "../map/MapVisualZones";
 import { registerRoadDebug } from "./RoadColliderDebug";
-import { edgeAssistEnabled } from "./RoadBanking";
 import { registerLoopAssist } from "./LoopAssist";
 import { loopPath } from "./RoadLoops";
 import { buildCityGeometry } from "./CityStreetGeometry";
@@ -358,7 +357,6 @@ export function buildRoadGeometry(
 
     geometry.userData.roadLength = travel;
     geometry.userData.roadRings = loopCount;
-    geometry.userData.edgeAssist = edgeAssistEnabled(settings);
     if (path) {
         geometry.userData.loopSpans = path.spans;
         geometry.userData.bankSpans = settings.banks?.map(b => ({

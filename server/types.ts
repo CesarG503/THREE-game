@@ -48,6 +48,7 @@ export interface PlayerData {
 
 // ── Extended WebSocket ────────────────────────────
 export interface ExtendedWebSocket extends WebSocket {
+  editor?: boolean
   playerId?: string
   roomId?: string
 }
@@ -59,6 +60,7 @@ export interface BaseMessage {
 
 export interface JoinRoomMessage extends BaseMessage {
   type: "joinRoom"
+  editor?: boolean
   roomId?: string
   playerName?: string
 }

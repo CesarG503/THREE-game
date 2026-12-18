@@ -123,7 +123,7 @@ export class RoadLoopPanel {
         const assist = document.createElement("label");
         assist.style.cssText = "font:12px system-ui;color:#d3dee8";
         const enabled = document.createElement("input");
-        enabled.type = "checkbox"; enabled.checked = l.assist !== false;
+        enabled.type = "checkbox"; enabled.checked = l.assist === true;
         enabled.onchange = () => this.save(replace({ ...l, assist: enabled.checked }), l.id);
         assist.append(enabled, " Asistir con W · A/D para cambiar de carril");
         panel.append(assist);

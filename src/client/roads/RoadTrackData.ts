@@ -19,7 +19,6 @@ export interface HeightKeypoint {
 
 export interface RoadTrackSettings {
     city?: CityStreetNetwork;
-    edgeAssist?: boolean;
     banks?: import("./RoadBanking").BankSection[];
     loops?: import("./RoadLoops").RoadLoop[];
     checkpoints?: import("./RoadCheckpoints").RoadCheckpointSettings | null;

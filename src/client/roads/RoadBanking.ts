@@ -12,11 +12,6 @@ export interface BankSection {
     assist: boolean;
 }
 
-export function edgeAssistEnabled(settings: RoadTrackSettings) {
-    return settings.edgeAssist ?? Boolean(settings.loops?.some(l => l.assist !== false) ||
-        settings.banks?.some(b => b.assist !== false));
-}
-
 export function bankProfile(section: BankSection, settings: RoadTrackSettings) {
     const base = settings.banking || 0;
     const turns = Math.trunc(section.angle / 360);

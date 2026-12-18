@@ -1009,9 +1009,9 @@ test('assisted motorcycle follows a wall, inverted section and axial roll and re
 
 test('steering can change lanes, keep an offset and ride the outer edges with throttle', async t => {
   for (const sign of [1,-1]) {
-    const samples = await driveSection(t, 0, i => i < 75 ? sign : i < 160 ? 0 : -sign);
-    assert.ok(samples[74].x * sign < -3.5);
-    near(samples[159].x, samples[74].x, 0.1);
+    const samples = await driveSection(t, 0, i => i < 30 || i > 490 ? 0 : i < 90 ? sign : i < 160 ? 0 : -sign);
+    assert.ok(samples[89].x * sign < -3.5);
+    near(samples[159].x, samples[89].x, 0.1);
     assert.ok(samples[400].x * sign > 3.5);
     assert.ok(samples.every(p => Math.abs(p.x) < 4.6 && p.grounded));
     const loop = await driveSection(t, 0, i => i > 55 && i < 90 ? sign : 0, 0, true);
@@ -1023,7 +1023,7 @@ test('steering can change lanes, keep an offset and ride the outer edges with th
       assert.ok(path.at(-1).x * sign < -2 && Math.abs(path.at(-1).x) < 4.6);
     }
   }
-  const released = await driveSection(t, 0, () => 1, 0, false, 90);
+  const released = await driveSection(t, 0, i => i > 30 ? 1 : 0, 0, false, 110);
   assert.ok(released.some(p => !p.grounded && p.x < -5), 'lifting throttle releases the edge assistance');
 });
 
@@ -1228,4 +1228,56 @@ test('a 500 m city keeps road and unindexed paint picks on their original object
     full.geometry.dispose();
   }
   road.dispose();
+});
+
+test('W assistance is local to enabled banks and loop approaches even in legacy edge-protected maps', async t => {
+  const { loopHeading } = await server.ssrLoadModule('/src/client/roads/LoopAssist.ts');
+  const { roadGateFrame } = await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
+  const { newRoadLoop } = await server.ssrLoadModule('/src/client/roads/RoadLoops.ts');
+  const { road, world } = fixture();
+  t.after(()=>world.free());
+  const bank = {id:'on', start:0.1, end:0.25, angle:30, hold:0.3, lift:true, assist:true};
+  const loop = newRoadLoop(10,0.5);
+  road.updateRoad({closed:false,width:10,edgeAssist:true,worldPosition:{x:20,y:2,z:-30},worldRotation:{x:0,y:0.7,z:0},
+    points:[{x:0,y:0,z:200},{x:0,y:0,z:-200}],loops:[loop],
+    banks:[bank,{...bank,id:'off',start:0.7,end:0.85,assist:false}]});
+  const guide = distance => {
+    const frame = roadGateFrame(road, distance/road.geometry.userData.roadLength);
+    const at = road.localToWorld(frame.center.addScaledVector(frame.across,4.15).addScaledVector(frame.up,0.65));
+    const q = road.quaternion.clone().multiply(frame.rotation);
+    return loopHeading(road.userData.rigidBody.collider(0),at,new THREE.Vector3(0,1,0).applyQuaternion(q),
+      new THREE.Vector3(0,0,-1).applyQuaternion(q),22,-1,0.85);
+  };
+  const span = road.geometry.userData.loopSpans[0];
+  for (const d of [12,39.95,100.05,span.start-loop.entry-0.05,span.end+loop.exit+0.05,span.end+110]) {
+    assert.equal(guide(d),undefined,'manual at '+d);
+  }
+  for (const d of [50,82,span.start-5,(span.start+span.end)/2,span.end+5]) {
+    assert.ok(guide(d)?.assisted,'assisted at '+d);
+  }
+  road.updateRoad({loops:[{...loop,assist:false}],banks:[{...bank,assist:false}]});
+  assert.equal(guide(60),undefined);
+  assert.equal(guide(span.start+10),undefined);
+});
+
+test('start grid respects loop distance, rotated roads and open track beginnings', async t => {
+  const { roadTestPose, enterRoadTest } = await server.ssrLoadModule('/src/client/roads/RoadCircuitTest.ts');
+  const { newRoadLoop } = await server.ssrLoadModule('/src/client/roads/RoadLoops.ts');
+  const { roadGateFrame } = await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
+  const { road, world } = fixture();
+  t.after(()=>world.free());
+  const open = roadTestPose(road,0,1);
+  near(open.position.z,20.15,0.01);
+  near(open.position.x,10,0.01);
+  enterRoadTest({ gameMode:'play', resolveObject3D(){assert.fail('play mode must ignore test messages');} },
+    {roadId:road.userData.uuid,slot:0,count:1});
+  const loop = newRoadLoop(10,0.15);
+  road.updateRoad({closed:true, points:getDefaultRoadSettings().points,loops:[loop],width:10,hasFinishLine:true,
+    finishLineDistanceNorm:0.75,worldRotation:{x:0,y:0.9,z:0},worldPosition:{x:-30,y:20,z:80}});
+  const length = road.geometry.userData.roadLength;
+  const extra = Math.PI*2*loop.radius;
+  const frame = roadGateFrame(road,((length-extra)*0.75+extra-2)/length);
+  assert.ok(roadTestPose(road,0,1).position.distanceTo(road.localToWorld(frame.center))<0.01);
+  const slots = Array.from({length:8},(_,i)=>roadTestPose(road,i,8).position);
+  for(const [i,pos] of slots.entries()) assert.ok(slots.slice(i+1).every(other=>pos.distanceTo(other)>1.6));
 });

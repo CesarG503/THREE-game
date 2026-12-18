@@ -1,6 +1,7 @@
 // @ts-nocheck
+import { requestRoadTest } from "./RoadCircuitTest";
 import { RoadBankPanel } from "./RoadBankPanel";
-import { bankAt, checkBanks, edgeAssistEnabled } from "./RoadBanking";
+import { bankAt, checkBanks } from "./RoadBanking";
 import { RoadLoopPanel } from "./RoadLoopPanel";
 import { checkLoops, loopPath } from "./RoadLoops";
 import { RoadCheckpointPanel } from "./RoadCheckpointPanel";
@@ -348,6 +349,26 @@ export class RoadTrackEditor {
         };
         this.updateRoadViewButton();
 
+        const play = document.createElement("button");
+        play.type = "button";
+        play.title = "Probar circuito · Llevar a todos los jugadores del editor a la salida";
+        play.setAttribute("aria-label", "Probar circuito");
+        play.style.cssText = "display:grid;place-items:center;width:34px;height:32px;border:1px solid #63deae;border-radius:5px;background:#194b3e;color:#89ffd0;cursor:pointer;";
+        play.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 3 21 12 6 21Z"/></svg>';
+        play.onclick = () => {
+            if (!this.currentRoad || this.settings.city || this.settings.points.length < 2) {
+                this.showPathMessage("Selecciona o dibuja una pista con una salida para probar el circuito.");
+                return;
+            }
+            if ((this.pointPreviewApplied || JSON.stringify(this.settings) !== JSON.stringify(this.lastValidSettings)) &&
+                !this.syncToRoadObject()) return;
+            if (!requestRoadTest(this.game, this.currentRoad)) {
+                this.activeTab = "checkpoints";
+                this.updateSidebarContent();
+                this.showPathMessage("Activa al menos un punto de control para probar este circuito.");
+            }
+        };
+
         const btnSave = document.createElement("button");
         btnSave.innerHTML = "Listo / Guardar";
         btnSave.style.cssText = `
@@ -396,6 +417,7 @@ export class RoadTrackEditor {
         };
         btnClose.onclick = () => this.close();
 
+        if (this.game.gameMode === "editor") rightBox.appendChild(play);
         rightBox.appendChild(viewButton);
         rightBox.appendChild(btnSave);
         rightBox.appendChild(btnClose);
@@ -1849,14 +1871,6 @@ export class RoadTrackEditor {
             "°"
         );
         container.appendChild(bankRow);
-        container.appendChild(this.createCheckbox("Proteger bordes con W en el resto de la pista", edgeAssistEnabled(this.settings), enabled => {
-            this.pushHistory();
-            this.settings.edgeAssist = enabled;
-            if (this.syncToRoadObject()) {
-                this.pushHistory();
-                this.game.broadcastObjectUpdate?.(this.currentRoad);
-            }
-        }));
         if (this.bankTimeline && this.settings.points.length >= 2) {
             const select = (id?: string) => {
                 this.selectedBank = id;

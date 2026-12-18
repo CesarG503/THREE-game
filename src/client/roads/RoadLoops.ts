@@ -20,7 +20,7 @@ export type LoopSpan = { base: number; start: number; end: number; loop: RoadLoo
 export function newRoadLoop(width: number, u: number): RoadLoop {
     const run = Math.ceil(Math.max(10, width * 2.05));
     return { id: THREE.MathUtils.generateUUID(), u, radius: Math.ceil(Math.max(9, width * 1.1)),
-        entry: run, exit: run, rise: 0, side: 1, gap: 1.5 };
+        entry: run, exit: run, rise: 0, side: 1, gap: 1.5, assist: true };
 }
 
 // Road tools remain in plan distance. The mesh and checkpoint system use distance

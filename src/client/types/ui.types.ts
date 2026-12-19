@@ -28,6 +28,11 @@ export type UIPresetPosition =
 export type UIPosition = UIPresetPosition | UIPositionObject;
 
 export interface HUDConfig {
+    showRaceDirection?: boolean;
+    raceDirectionMissing?: boolean;
+    raceDirectionPos?: UIPosition;
+    raceDirectionWidth?: number;
+    raceDirectionHeight?: number;
     showRaceNotice?: boolean;
     raceNoticePos?: UIPosition;
     raceNoticeWidth?: number;

@@ -1343,10 +1343,19 @@ test('race HUD notices and standings can be dragged and saved for a role', async
     const g = (window as any).game;
     g.constructionMenu.playerConfigPanel.hudPanel.open(g.playerConfigManager.getCurrentProfile());
   });
+  await page.getByText('Carrera · Dirección',{exact:true}).locator('..').click();
+  const missing = page.getByLabel('Guiar a controles obligatorios omitidos');
+  await expect(missing).toBeChecked();
+  await missing.uncheck();
   await page.locator('.drag-handle').getByRole('button',{name:'−',exact:true}).click();
-  for (const id of ['raceNotice', 'raceStandings', 'raceMinimap', 'racePosition', 'raceLaps']) {
+  for (const id of ['raceDirection', 'raceNotice', 'raceStandings', 'raceMinimap', 'racePosition', 'raceLaps']) {
     const widget = page.locator('[data-hud-id="' + id + '"]:visible');
     await expect(widget).toBeVisible();
+    if (id === 'raceDirection') {
+      await expect(widget).toHaveCSS('opacity','1');
+      await expect(widget).toContainText('Dirección equivocada');
+      await widget.screenshot({path:'test-results/race-direction.png'});
+    }
     const pos = () => page.evaluate(id => (window as any).game.constructionMenu.playerConfigPanel.hudPanel.tempSettings[id + 'Pos'], id);
     const initial = await pos();
     const rect = (await widget.boundingBox())!;
@@ -1364,7 +1373,7 @@ test('race HUD notices and standings can be dragged and saved for a role', async
     const s = g.playerConfigManager.getCurrentProfile().hudSettings;
     g.hud.createHUD(s);
     g.hud.showRaceNotice({ title: 'Vuelta 2', lines: ['Puesto 1'] });
-    return ['raceNoticePos', 'raceStandingsPos','raceMinimapPos','raceLapsPos','racePositionPos'].every(k => JSON.stringify(s[k]) === JSON.stringify(panel.tempSettings[k]));
+    return s.raceDirectionMissing === false && ['raceDirectionPos','raceNoticePos', 'raceStandingsPos','raceMinimapPos','raceLapsPos','racePositionPos'].every(k => JSON.stringify(s[k]) === JSON.stringify(panel.tempSettings[k]));
   });
   expect(saved).toBe(true);
   await expect(page.locator('#game-hud-layer [data-hud-id=raceNotice]')).toBeVisible();
@@ -2253,4 +2262,74 @@ test('H reverses linked gates without moving the stripe and restores the origina
   await expect(editor.getByLabel('Invertir sentido de carrera')).toBeChecked();
   await editor.getByLabel('Invertir sentido de carrera').uncheck();
   expect(await order()).toEqual(before);
+});
+
+test('direction HUD points back to the missing gate, follows the camera and clears on contact', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',err=>errors.push(err.message));
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.createNewRoadTrack({closed:false,width:10,worldPosition:{x:0,y:5,z:0},
+      points:[{x:0,y:0,z:0},{x:0,y:0,z:120}],checkpoints:{enabled:true,count:4,margin:0.5,manual:[]}});
+  });
+  const panel = page.locator('#road-track-editor');
+  await panel.getByRole('button',{name:'Probar circuito'}).click();
+  await panel.getByRole('button',{name:'Probar solo'}).click();
+  const widget = page.locator('#game-hud-layer [data-hud-id=raceDirection]');
+  await expect(widget).toBeHidden();
+  const reach = (slot:string)=>page.evaluate(slot=>{
+    const g=(window as any).game;
+    const gate=g.resolveObject3D(g.roadTrackEditor.currentRoad.userData.uuid+':'+slot);
+    const pos=gate.position.clone();
+    const body=g.character.rigidBody;
+    body.setTranslation(pos,true);
+    body.setNextKinematicTranslation(pos);
+    g.world.propagateModifiedBodyPositionsToColliders();
+    g.checkpointSystem.update(0.01);
+  },slot);
+  await reach('auto-1');
+  const warning = await page.evaluate(()=>{
+    const g=(window as any).game;
+    const start=g.resolveObject3D(g.roadTrackEditor.currentRoad.userData.uuid+':auto-1');
+    const body=g.character.rigidBody;
+    for (let i=15;i>=8;i--) {
+      const pos=start.position.clone();
+      pos.z+=i;
+      body.setTranslation(pos,true);
+      body.setNextKinematicTranslation(pos);
+      g.world.propagateModifiedBodyPositionsToColliders();
+      g.checkpointSystem.update(0.1);
+    }
+    const el=g.hud.getHudElement('raceDirection');
+    return el.style.visibility==='visible' && el.textContent;
+  });
+  expect(warning).toContain('Dirección equivocada');
+  await expect(widget).toBeHidden();
+  await reach('auto-3');
+  await expect(widget).toContainText('Falta un control');
+  await expect(widget).toContainText('Punto 2 · 40 m');
+  const arrow=widget.locator('[data-pointer]');
+  const rotation=()=>arrow.evaluate((el:SVGElement)=>el.style.transform);
+  const before=await rotation();
+  await page.evaluate(()=>{(window as any).game.cameraController.theta+=Math.PI/2;});
+  await expect.poll(rotation).not.toBe(before);
+  await widget.screenshot({path:'test-results/race-guide.png'});
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.hud.createHUD({...g.hud.settings,raceDirectionMissing:false});
+  });
+  await expect(widget).toBeHidden();
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.hud.createHUD({...g.hud.settings,raceDirectionMissing:true});
+  });
+  await expect(widget).toBeVisible();
+  await reach('auto-2');
+  await expect(widget).toBeHidden();
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.hud.createHUD({...g.hud.settings,showRaceDirection:false});
+  });
+  await expect(widget).toHaveCount(0);
+  expect(errors).toEqual([]);
 });

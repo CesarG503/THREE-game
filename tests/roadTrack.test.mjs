@@ -1585,3 +1585,48 @@ test('reverse lap rejects the old second gate and requires returning to the same
   const forward = new THREE.Vector3(0,0,-1).applyQuaternion(system.recovery.flight.rotation);
   assert.ok(forward.applyQuaternion(start.quaternion.clone().invert()).z > 0.999);
 });
+
+for (const reversed of [false,true]) test('direction HUD measures travel on the deck, not yaw, with reversed='+reversed, async t=>{
+  const { CheckpointSystem } = await server.ssrLoadModule('/src/client/checkpoints/CheckpointSystem.ts');
+  const { roadGateFrame } = await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
+  const {game,road,world} = fixture();
+  game._loadSingleMapObject = _loadSingleMapObject.bind(game);
+  game.resolveObject3D = id => game.sceneManager.scene.children.find(o=>o.userData.uuid===id);
+  game.gameMode = 'play';
+  game.emitSignal = ()=>{};
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
+  const collider = world.createCollider(RAPIER.ColliderDesc.ball(0.35),body);
+  game.character = {rigidBody:body,collider,getPosition:()=>new THREE.Vector3().copy(body.translation())};
+  let indicator, forward;
+  game.hud = { settings:{}, updateRaceDirection: value=>indicator=value };
+  game.cameraController = {getForwardDirection:()=>forward,
+    getRightDirection:()=>forward.clone().cross(new THREE.Vector3(0,1,0)).normalize()};
+  const system = game.checkpointSystem = new CheckpointSystem(game);
+  t.after(()=>{system.clear();world.free();});
+  road.updateRoad({...getDefaultRoadSettings(),worldRotation:{x:0,y:-1.1,z:0},hasFinishLine:true,
+    finishLineDistanceNorm:0.995,checkpoints:{enabled:true,count:4,margin:0.5,manual:[],reversed}});
+  function tick(distance,look=1) {
+    const u = THREE.MathUtils.euclideanModulo(0.995+(reversed?-1:1)*distance/road.geometry.userData.roadLength,1);
+    const frame = roadGateFrame(road,u);
+    forward = new THREE.Vector3(0,0,(reversed?1:-1)*look).applyQuaternion(frame.rotation).applyQuaternion(road.quaternion);
+    body.setTranslation(road.localToWorld(frame.center.addScaledVector(frame.up,0.8)),true);
+    world.propagateModifiedBodyPositionsToColliders();
+    system.update(0.1);
+  }
+  for (let i=0;i<=12;i++) tick(i,-1);
+  assert.equal(indicator,undefined);
+  for (let i=11;i>=7;i--) tick(i,-1);
+  assert.ok(indicator && !indicator.missing);
+  near(Math.abs(indicator.angle),Math.PI,0.12);
+  tick(6,1);
+  near(indicator.angle,0,0.12);
+  tick(7);
+  assert.equal(indicator,undefined);
+  for(let i=6;i>=-2;i--) tick(i,-1);
+  assert.ok(indicator && !indicator.missing,'going backwards across the stripe is not a missed gate');
+  for(let i=0;i<5;i++) tick(-2,-1);
+  assert.equal(indicator,undefined);
+  game.hud.settings.showRaceDirection=false;
+  for(let i=-3;i>=-9;i--) tick(i,-1);
+  assert.equal(indicator,undefined);
+});

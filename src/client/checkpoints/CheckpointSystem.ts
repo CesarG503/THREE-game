@@ -1,4 +1,5 @@
 import { RaceCourse } from "./RaceCourse";
+import { RaceGuidance } from "./RaceGuidance";
 import type { RaceCard } from "../ui/modules/RaceHUD";
 import { CircuitRecovery } from "./CircuitRecovery";
 import * as THREE from "three";
@@ -74,16 +75,19 @@ export class CheckpointSystem extends EventTarget {
     private roadTests = new Map<string, EditorTest>();
 
     readonly recovery: CircuitRecovery;
+    private guidance: RaceGuidance;
 
     constructor(private game: any) {
         super();
         this.recovery = new CircuitRecovery(game);
+        this.guidance = new RaceGuidance(game);
         try {
             this.owner = getStoredAuth()?.user.id || "guest:" + (localStorage.getItem("playerName") || "local");
         } catch { /* Private browsing can disable storage. */ }
     }
 
     clear() {
+        this.guidance.clear();
         this.recovery.clear();
         for (const timer of this.pendingFinishes.values()) clearTimeout(timer);
         this.pendingFinishes.clear();
@@ -99,6 +103,7 @@ export class CheckpointSystem extends EventTarget {
     }
 
     private clearContacts() {
+        this.guidance.pause();
         this.previous = this.previousCollider = undefined;
         this.inside.clear();
     }
@@ -152,6 +157,7 @@ export class CheckpointSystem extends EventTarget {
     }
 
     reset(points: Point[]) {
+        this.guidance.clear();
         this.recovery.clear();
         const id = points[0]!.userData.logicProperties.circuitId;
         clearTimeout(this.pendingFinishes.get(id));
@@ -267,6 +273,7 @@ export class CheckpointSystem extends EventTarget {
     }
 
     prepareTestTeleport(id: string) {
+        this.guidance.clear();
         this.recovery.clear();
         this.clearContacts();
         for (const previous of this.roadTests.keys()) this.toggleTest(previous, false);
@@ -294,6 +301,7 @@ export class CheckpointSystem extends EventTarget {
             }
         } else {
             this.testing.delete(id);
+            this.guidance.clear();
             const active = this.roadTests.get(id);
             this.roadTests.delete(id);
             active?.remove?.();
@@ -405,7 +413,7 @@ export class CheckpointSystem extends EventTarget {
         for (const signal of signals) if (signal) this.game.emitSignal(signal);
     }
 
-    private enter(points: Point[], point: Point, remainingMs: number) {
+    private enter(points: Point[], point: Point, remainingMs: number, movement?: THREE.Vector3) {
         const props = point.userData.logicProperties;
         const id = point.userData.uuid;
         const state = this.progress(points);
@@ -423,9 +431,21 @@ export class CheckpointSystem extends EventTarget {
         const route = points.filter(requiredForLap);
         const loop = route[0]!.userData.logicProperties.startFinish;
         const returning = loop && state.visited.length === route.length && point === route[0];
-        if ((props.lapsToWin && state.laps >= props.lapsToWin) || (!returning && state.visited.includes(id))) return;
+        if (props.lapsToWin && state.laps >= props.lapsToWin) return;
+        // Crossing back over the start while driving the wrong way is not
+        // a failed lap attempt. Keep the travel warning in that case.
+        const backwards = props.roadId && movement &&
+            movement.dot(new THREE.Vector3(0, 0, props.reversed ? 1 : -1).applyQuaternion(point.quaternion)) < -0.001;
+        if (!returning && state.visited.includes(id)) {
+            // Re-crossing the stripe with an incomplete lap used to be silent.
+            if (!backwards && loop && point === route[0]) {
+                this.guidance.contact(point, state, route.find(p => !state.visited.includes(p.userData.uuid)));
+            }
+            return;
+        }
         const next = route[state.visited.length] ?? route[0]!;
         if ((props.ordered || (loop && !state.visited.length)) && next !== point) {
+            if (!backwards) this.guidance.contact(point, state, next);
             if (props.showProgress) this.game.hud?.showRaceNotice?.({ title: "Siguiente control", lines: [next.userData.logicProperties.name], accent: "#ffbf68" });
             return;
         }
@@ -444,6 +464,7 @@ export class CheckpointSystem extends EventTarget {
             state.lapElapsedMs = remainingMs;
             state.visited = loop && state.laps !== props.lapsToWin ? [id] : [];
         }
+        this.guidance.contact(point, state);
         const waitForServer = (!this.roadTests.has(props.circuitId) || this.roadTests.get(props.circuitId)?.testId) && completed && state.laps === props.lapsToWin && this.game.networkManager?.isConnected && this.game.networkManager.playerId;
         if (waitForServer) {
             // An interrupted connection must not swallow a local finish.
@@ -458,6 +479,7 @@ export class CheckpointSystem extends EventTarget {
         const game = this.game;
         const simulating = game.gameMode === "editor" && !!game.constructionMenu?.logicSystem?.configRuntime?.isPlaying;
         if (simulating !== this.wasSimulating) {
+            this.guidance.clear();
             this.wasSimulating = simulating;
             if (!simulating) game.hud?.showRaceNotice?.();
             this.refresh();
@@ -526,6 +548,9 @@ export class CheckpointSystem extends EventTarget {
         this.previous = pos;
         this.previousCollider = player;
         this.inside = contacts;
-        for (const hit of hits.sort((a, b) => a.time - b.time)) this.enter(hit.points, hit.point, Math.max(0, (1 - hit.time) * dt * 1000));
+        for (const hit of hits.sort((a, b) => a.time - b.time)) {
+            this.enter(hit.points, hit.point, Math.max(0, (1 - hit.time) * dt * 1000), sweep ? delta : undefined);
+        }
+        this.guidance.update(dt, pos, groups, this.local, editing ? this.testing : undefined);
     }
 }

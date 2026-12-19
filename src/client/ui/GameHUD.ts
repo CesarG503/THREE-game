@@ -1,3 +1,5 @@
+import { paintDirection } from "./modules/RaceDirectionHUD";
+import type { RaceDirection } from "../checkpoints/RaceGuidance";
 import { createRaceWidget, ensureRaceHUDDefaults, isRaceHUDId, paintRaceWidget, type RaceCard, type RaceHUDId } from "./modules/RaceHUD";
 import { VehicleHUDWidget, ensureVehicleHUDDefaults, isVehicleHUDId, vehicleShowKey, type VehicleHUDData, type VehicleHUDId } from './modules/VehicleHUD';
 import { animate } from 'animejs'
@@ -136,6 +138,7 @@ export function isMobileTouchDevice(): boolean {
 export class GameHUD {
     private raceWidgets = new Map<RaceHUDId, HTMLElement>();
     private standings: RaceCard[] = [];
+    private direction?: RaceDirection;
     private notice?: RaceCard;
     private noticeTimer?: number;
     private vehicleWidgets = new Map<VehicleHUDId, VehicleHUDWidget>();
@@ -261,7 +264,8 @@ export class GameHUD {
                 this.applyPosition(widget, this.settings[id + "Pos"]);
                 this.container.append(widget);
                 this.raceWidgets.set(id, widget);
-                paintRaceWidget(widget, id === "raceNotice" ? (this.notice ? [this.notice] : []) : this.standings);
+                if (id === "raceDirection") this.updateRaceDirection(this.direction);
+                else paintRaceWidget(widget, id === "raceNotice" ? (this.notice ? [this.notice] : []) : this.standings);
             }
             else if (isVehicleHUDId(id) && (this.settings as any)[vehicleShowKey(id)]) {
                 if (id === 'vehicleStunts') {
@@ -308,8 +312,14 @@ export class GameHUD {
             }
         }
         for (const [id, widget] of this.raceWidgets) {
-            if (id !== "raceNotice") paintRaceWidget(widget, cards);
+            if (id !== "raceNotice" && id !== "raceDirection") paintRaceWidget(widget, cards);
         }
+    }
+
+    updateRaceDirection(direction?: RaceDirection) {
+        this.direction = direction?.missing && this.settings.raceDirectionMissing === false ? undefined : direction;
+        const widget = this.raceWidgets.get("raceDirection");
+        if (widget) paintDirection(widget, this.direction);
     }
 
     showRaceNotice(card?: RaceCard, duration = 3200) {

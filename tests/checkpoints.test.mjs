@@ -385,3 +385,25 @@ test('legacy maps default to both roles and unordered laps may skip recovery-onl
   at(20); at(0);
   assert.equal(system.standings(points)[0].laps,1);
 });
+
+for (const ordered of [true,false]) test('early finish guides only to required controls and clears on contact, ordered='+ordered,t=>{
+  const {game,place,at,system} = fixture(t);
+  let guide;
+  game.hud = {settings:{},updateRaceDirection:data=>guide=data};
+  game.cameraController = {getForwardDirection:()=>new THREE.Vector3(1,0,0),getRightDirection:()=>new THREE.Vector3(0,0,1)};
+  const points = [place(0,{ordered,startFinish:true}),place(10,{requiredForLap:false}),place(20,{name:'Puente'}),place(30)];
+  at(0); at(10);
+  assert.equal(guide,undefined);
+  at(30); at(0);
+  assert.equal(guide.missing,'Puente');
+  assert.equal(guide.distance,20);
+  assert.equal(guide.angle,0);
+  assert.equal(system.standings(points)[0].laps,0);
+  at(20);
+  assert.equal(guide,undefined);
+  at(30); at(0);
+  assert.equal(system.standings(points)[0].laps,1);
+  game.hud.settings.raceDirectionMissing=false;
+  at(30); at(0);
+  assert.equal(guide,undefined);
+});

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { RoadTrackObject } from "../roads/RoadTrackObject";
 
 export type CourseMap = { path: string; width: number; height: number };
-type Projection = { x: number; y: number; u: number };
+type Projection = { x: number; y: number; u: number; distance: number };
 
 // One polyline per road revision. Search in 3D to distinguish bridges from
 // underpasses, then project onto the same top-down path used by the HUD.
@@ -61,6 +61,11 @@ export class RaceCourse {
         };
     }
 
+    tangentAt(u: number) {
+        const i = Math.min(this.samples.length - 2, Math.floor(u * (this.samples.length - 1)));
+        return this.samples[i + 1]!.clone().sub(this.samples[i]!).normalize();
+    }
+
     project(position: THREE.Vector3): Projection {
         const delta = new THREE.Vector3(), offset = new THREE.Vector3(), nearest = new THREE.Vector3();
         let best = Infinity, u = 0;
@@ -79,6 +84,6 @@ export class RaceCourse {
             }
         }
         nearest.sub(this.origin).multiplyScalar(this.scale);
-        return { u, x: nearest.x + 8, y: nearest.z + 8 };
+        return { u, x: nearest.x + 8, y: nearest.z + 8, distance: Math.sqrt(best) };
     }
 }

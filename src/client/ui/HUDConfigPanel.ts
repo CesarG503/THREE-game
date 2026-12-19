@@ -516,7 +516,9 @@ export class HUDConfigPanel {
         title.style.cssText = 'color:#baf5ff;font-size:15px';
         parent.appendChild(title);
         const description = document.createElement('p');
-        description.textContent = isRaceHUDId(id)
+        description.textContent = id === 'raceDirection'
+            ? 'La flecha roja indica el sentido correcto. La amarilla te guía al control obligatorio que falta. Arrastra el indicador y ajusta su tamaño para este rol.'
+            : isRaceHUDId(id)
             ? 'Arrastra y ajusta el tamaño para este rol. La vista previa usa un circuito de ejemplo. En la prueba verás el recorrido y los jugadores reales.'
             : id === 'vehicleStunts'
             ? 'Aparece al saltar y realizar piruetas en la moto. Arrastra y posiciona este medidor donde prefieras que aparezca en pantalla. El diseño y ubicación se guardan para este rol.'
@@ -535,6 +537,7 @@ export class HUDConfigPanel {
                 [vehicleShowKey(id), 'Mostrar al conducir'],
                 [id + 'ShowText', 'Mostrar valor numérico']
             ];
+        if (id === 'raceDirection') checkboxes.push(['raceDirectionMissing', 'Guiar a controles obligatorios omitidos']);
         for (const [key, label] of checkboxes) {
             const row = document.createElement('label');
             row.style.cssText = 'display:flex;gap:8px;margin:12px 0;color:#ddd;font-size:12px;cursor:pointer;align-items:center;';

@@ -1,9 +1,12 @@
+import type { RaceDirection } from "../../checkpoints/RaceGuidance";
+import { paintDirection } from "./RaceDirectionHUD";
 import type { CourseMap } from "../../checkpoints/RaceCourse";
 import type { HUDConfig } from "../../types";
 import { fitLength } from "./HUDResponsiveUtils";
 
 export const RACE_HUD_ITEMS = [
     { id: "raceNotice", label: "Carrera · Avisos", width: 360, height: 76, pos: { left: "50%", top: "4%", transform: "translateX(-50%)" } },
+    { id: "raceDirection", label: "Carrera · Dirección", width: 316, height: 84, pos: { left: "50%", top: "34%", transform: "translateX(-50%)" } },
     { id: "raceStandings", label: "Carrera · Clasificación", width: 196, height: 248, pos: { left: "2%", top: "17%" } },
     { id: "racePosition", label: "Carrera · Mi puesto", width: 146, height: 94, pos: { left: "2%", top: "56%" } },
     { id: "raceMinimap", label: "Carrera · Minimapa", width: 220, height: 220, pos: { right: "2%", top: "12%" } },
@@ -16,6 +19,7 @@ type Racer = {
     marker?: { x: number; y: number }; skin?: HTMLImageElement;
 };
 export type RaceCard = {
+    direction?: RaceDirection;
     title: string; lines: string[]; accent?: string; localIndex?: number;
     id?: string; course?: CourseMap; racers?: Racer[]; lap?: number; goal?: number; position?: number; fieldSize?: number;
 };
@@ -27,6 +31,7 @@ const sample: RaceCard = {
 };
 export const racePreview: Record<RaceHUDId, RaceCard> = {
     raceNotice: { title: "Vuelta 2 de 3 · Mejor vuelta", lines: ["01:12.360  ·  Puesto 1 de 3"] },
+    raceDirection: { title: "", lines: [], direction: { angle: 2.35 } },
     raceStandings: sample, racePosition: sample, raceMinimap: sample, raceLaps: sample
 };
 
@@ -36,6 +41,7 @@ export function isRaceHUDId(id: string): id is RaceHUDId {
 
 export function ensureRaceHUDDefaults(settings: HUDConfig) {
     const s = settings as any;
+    s.raceDirectionMissing ??= true;
     s.layerOrder ??= ["health", "jump", "stamina", "inventory"];
     for (const item of RACE_HUD_ITEMS) {
         s["show" + item.id.charAt(0).toUpperCase() + item.id.slice(1)] ??= true;
@@ -50,7 +56,7 @@ export function createRaceWidget(id: RaceHUDId, settings: HUDConfig, container: 
     const el = document.createElement(id === "raceNotice" ? "div" : "aside");
     el.dataset.hudId = id;
     el.style.cssText = "position:absolute;pointer-events:none;visibility:hidden";
-    if (id === "raceNotice") el.setAttribute("role", "status");
+    if (id === "raceNotice" || id === "raceDirection") el.setAttribute("role", "status");
     else el.setAttribute("aria-label", RACE_HUD_ITEMS.find(item => item.id === id)!.label);
     const inner = document.createElement("div");
     const width = fitLength(settings[id + "Width"], container, "x", 100);
@@ -63,6 +69,7 @@ export function createRaceWidget(id: RaceHUDId, settings: HUDConfig, container: 
 export function paintRaceWidget(el: HTMLElement, data?: RaceCard[]) {
     const inner = el.firstElementChild as HTMLElement;
     const id = el.dataset.hudId as RaceHUDId;
+    if (id === "raceDirection") return paintDirection(el, data?.[0]?.direction);
     if (id !== "raceNotice" && data?.[0]?.racers) {
         const card = data[0];
         el.style.visibility = id !== "raceMinimap" || card.course ? "visible" : "hidden";

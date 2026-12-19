@@ -42,6 +42,7 @@ export function isRaceHUDId(id: string): id is RaceHUDId {
 export function ensureRaceHUDDefaults(settings: HUDConfig) {
     const s = settings as any;
     s.raceDirectionMissing ??= true;
+    s.raceDirectionArrowOnly ??= false;
     s.layerOrder ??= ["health", "jump", "stamina", "inventory"];
     for (const item of RACE_HUD_ITEMS) {
         s["show" + item.id.charAt(0).toUpperCase() + item.id.slice(1)] ??= true;
@@ -55,6 +56,7 @@ export function ensureRaceHUDDefaults(settings: HUDConfig) {
 export function createRaceWidget(id: RaceHUDId, settings: HUDConfig, container: HTMLElement) {
     const el = document.createElement(id === "raceNotice" ? "div" : "aside");
     el.dataset.hudId = id;
+    if (id === "raceDirection" && settings.raceDirectionArrowOnly) el.dataset.arrowOnly = "true";
     el.style.cssText = "position:absolute;pointer-events:none;visibility:hidden";
     if (id === "raceNotice" || id === "raceDirection") el.setAttribute("role", "status");
     else el.setAttribute("aria-label", RACE_HUD_ITEMS.find(item => item.id === id)!.label);

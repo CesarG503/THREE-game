@@ -2264,6 +2264,43 @@ test('H reverses linked gates without moving the stripe and restores the origina
   expect(await order()).toEqual(before);
 });
 
+test('arrow-only direction HUD saves per role and keeps both warning colors', async ({page})=>{
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.playerConfigPanel.hudPanel.open(g.playerConfigManager.getCurrentProfile());
+  });
+  await page.getByText('Carrera · Dirección',{exact:true}).locator('..').click();
+  const option=page.getByLabel('Solo mostrar la flecha');
+  const preview=page.locator('#hud-preview-area [data-hud-id=raceDirection]');
+  await expect(option).not.toBeChecked();
+  await option.check();
+  await expect(preview.locator('[data-pointer]')).toBeVisible();
+  await expect(preview.locator('ellipse')).toHaveCount(0);
+  await expect(preview).toHaveText('');
+  await option.uncheck();
+  await expect(preview).toContainText('Dirección equivocada');
+  await option.check();
+  const saved=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.playerConfigPanel.hudPanel.save();
+    const settings=g.playerConfigManager.getCurrentProfile().hudSettings;
+    g.hud.createHUD(settings);
+    g.hud.updateRaceDirection({angle:2.4});
+    return settings.raceDirectionArrowOnly;
+  });
+  expect(saved).toBe(true);
+  const widget=page.locator('#game-hud-layer [data-hud-id=raceDirection]');
+  const pointer=widget.locator('[data-pointer]');
+  await expect(widget).toHaveText('');
+  await expect(pointer.locator('path').first()).toHaveCSS('fill','rgb(255, 121, 104)');
+  await page.evaluate(()=>(window as any).game.hud.updateRaceDirection({angle:0.5,missing:'Puente',distance:25}));
+  await expect(pointer.locator('path').first()).toHaveCSS('fill','rgb(255, 204, 85)');
+  await expect(widget).toHaveText('');
+  await expect(widget).toHaveAccessibleName(/Puente/);
+  await expect.poll(()=>pointer.evaluate((el:SVGElement)=>el.style.transform)).toBe('rotate(0.5rad)');
+  await widget.screenshot({path:'test-results/race-arrow-only.png'});
+});
+
 test('direction HUD points back to the missing gate, follows the camera and clears on contact', async ({page})=>{
   const errors:string[]=[];
   page.on('pageerror',err=>errors.push(err.message));

@@ -1,17 +1,19 @@
 import type { RaceDirection } from "../../checkpoints/RaceGuidance";
 
-function build(inner: HTMLElement) {
+function build(inner: HTMLElement, arrowOnly: boolean) {
     inner.style.overflow = "hidden";
     const panel = document.createElement("div");
-    panel.style.cssText = "box-sizing:border-box;height:100%;display:flex;align-items:center;gap:3cqw;padding:3cqh 4cqw 3cqh 1cqw;border-radius:18cqh;background:linear-gradient(105deg,#101824fa,#182133ec);border:1px solid #ffffff36;border-bottom:3px solid var(--tone);font-family:system-ui;color:white;text-align:left";
+    panel.style.cssText = arrowOnly ? "height:100%;display:grid;place-items:center"
+        : "box-sizing:border-box;height:100%;display:flex;align-items:center;gap:3cqw;padding:3cqh 4cqw 3cqh 1cqw;border-radius:18cqh;background:linear-gradient(105deg,#101824fa,#182133ec);border:1px solid #ffffff36;border-bottom:3px solid var(--tone);font-family:system-ui;color:white;text-align:left";
     const dial = document.createElement("div");
-    dial.style.cssText = "width:min(94cqh,29cqw);aspect-ratio:1;flex:none;position:relative";
+    dial.style.cssText = "aspect-ratio:1;flex:none;position:relative";
+    dial.style.width = arrowOnly ? "min(100cqh,100cqw)" : "min(94cqh,29cqw)";
     // The arrow is a flat, foreshortened SVG with a fixed shadow and beveled
     // faces. Only the arrow turns, so the labels always remain readable.
     dial.innerHTML = `<svg viewBox="0 0 100 100" aria-hidden="true" style="display:block;width:100%;height:100%">
-        <ellipse cx="50" cy="54" rx="47" ry="37" fill="#080e19" stroke="#445065" stroke-width="1.5"/>
+        ${arrowOnly ? "" : `<ellipse cx="50" cy="54" rx="47" ry="37" fill="#080e19" stroke="#445065" stroke-width="1.5"/>
         <ellipse cx="50" cy="54" rx="42" ry="32" fill="none" stroke="#8190a7" stroke-width="3" stroke-dasharray="1.6 6.2"/>
-        <path d="M45 10L50 15L55 10Z" fill="#fff"/>
+        <path d="M45 10L50 15L55 10Z" fill="#fff"/>`}
         <g transform="translate(50 50) scale(1 .77)">
             <g style="filter:drop-shadow(0 5px 0 var(--depth)) drop-shadow(0 4px 3px #0009)">
                 <g data-pointer="">
@@ -32,7 +34,8 @@ function build(inner: HTMLElement) {
     const detail = document.createElement("div");
     detail.style.cssText = "margin-top:5cqh;font-size:min(4.5cqw,20cqh);font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
     label.append(title, detail);
-    panel.append(dial, label);
+    panel.append(dial);
+    if (!arrowOnly) panel.append(label);
     inner.append(panel);
     return { panel, arrow, title, detail, angle: 0 };
 }
@@ -45,7 +48,7 @@ export function paintDirection(el: HTMLElement, data?: RaceDirection) {
     if (!data) return;
     let widget = widgets.get(el);
     if (!widget) {
-        widget = build(el.firstElementChild as HTMLElement);
+        widget = build(el.firstElementChild as HTMLElement, el.dataset.arrowOnly === "true");
         widgets.set(el, widget);
     }
     const { panel, arrow, title, detail } = widget;
@@ -57,7 +60,10 @@ export function paintDirection(el: HTMLElement, data?: RaceDirection) {
         panel.style.setProperty("--depth", missing ? "#ac5806" : "#a72024");
         title.textContent = heading;
     }
-    if (detail.textContent !== text) detail.textContent = text;
+    if (detail.textContent !== text) {
+        detail.textContent = text;
+        if (el.dataset.arrowOnly) el.setAttribute("aria-label", heading + ". " + text);
+    }
     // Use the short arc across the -π/π seam.
     const delta = data.angle - widget.angle;
     widget.angle = shown ? widget.angle + Math.atan2(Math.sin(delta), Math.cos(delta)) : data.angle;

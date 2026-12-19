@@ -29,6 +29,7 @@ export type UIPosition = UIPresetPosition | UIPositionObject;
 
 export interface HUDConfig {
     showRaceDirection?: boolean;
+    raceDirectionArrowOnly?: boolean;
     raceDirectionMissing?: boolean;
     raceDirectionPos?: UIPosition;
     raceDirectionWidth?: number;

@@ -537,7 +537,10 @@ export class HUDConfigPanel {
                 [vehicleShowKey(id), 'Mostrar al conducir'],
                 [id + 'ShowText', 'Mostrar valor numérico']
             ];
-        if (id === 'raceDirection') checkboxes.push(['raceDirectionMissing', 'Guiar a controles obligatorios omitidos']);
+        if (id === 'raceDirection') checkboxes.push(
+            ['raceDirectionArrowOnly', 'Solo mostrar la flecha'],
+            ['raceDirectionMissing', 'Guiar a controles obligatorios omitidos']
+        );
         for (const [key, label] of checkboxes) {
             const row = document.createElement('label');
             row.style.cssText = 'display:flex;gap:8px;margin:12px 0;color:#ddd;font-size:12px;cursor:pointer;align-items:center;';

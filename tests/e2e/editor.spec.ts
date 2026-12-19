@@ -1347,6 +1347,8 @@ test('race HUD notices and standings can be dragged and saved for a role', async
   const missing = page.getByLabel('Guiar a controles obligatorios omitidos');
   await expect(missing).toBeChecked();
   await missing.uncheck();
+  await page.getByLabel('Solo mostrar la flecha').uncheck();
+  await page.getByRole('button',{name:'Vista previa de Dirección equivocada'}).click();
   await page.locator('.drag-handle').getByRole('button',{name:'−',exact:true}).click();
   for (const id of ['raceDirection', 'raceNotice', 'raceStandings', 'raceMinimap', 'racePosition', 'raceLaps']) {
     const widget = page.locator('[data-hud-id="' + id + '"]:visible');
@@ -2264,7 +2266,7 @@ test('H reverses linked gates without moving the stripe and restores the origina
   expect(await order()).toEqual(before);
 });
 
-test('arrow-only direction HUD saves per role and keeps both warning colors', async ({page})=>{
+test('arrow-only direction HUD saves per role and previews all three colors and sizes', async ({page})=>{
   await page.evaluate(()=>{
     const g=(window as any).game;
     g.constructionMenu.playerConfigPanel.hudPanel.open(g.playerConfigManager.getCurrentProfile());
@@ -2272,9 +2274,19 @@ test('arrow-only direction HUD saves per role and keeps both warning colors', as
   await page.getByText('Carrera · Dirección',{exact:true}).locator('..').click();
   const option=page.getByLabel('Solo mostrar la flecha');
   const preview=page.locator('#hud-preview-area [data-hud-id=raceDirection]');
-  await expect(option).not.toBeChecked();
-  await option.check();
+  await expect(option).toBeChecked();
+  const always=page.getByLabel('Mantener la flecha siempre visible');
+  await expect(always).not.toBeChecked();
+  await always.check();
   await expect(preview.locator('[data-pointer]')).toBeVisible();
+  await expect(preview.locator('[data-pointer] path').first()).toHaveCSS('fill','rgb(66, 229, 139)');
+  await page.locator('.hud-config-window').screenshot({path:'test-results/race-guide-styles.png'});
+  await page.getByLabel('Color de Siguiente control').fill('#3366ff');
+  await page.getByLabel('Tamaño de Siguiente control').fill('100');
+  await expect(preview.locator('[data-pointer] path').first()).toHaveCSS('fill','rgb(51, 102, 255)');
+  await page.getByRole('button',{name:'Vista previa de Falta un control'}).click();
+  await expect(preview.locator('[data-pointer] path').first()).toHaveCSS('fill','rgb(255, 204, 85)');
+  await page.getByRole('button',{name:'Vista previa de Dirección equivocada'}).click();
   await expect(preview.locator('ellipse')).toHaveCount(0);
   await expect(preview).toHaveText('');
   await option.uncheck();
@@ -2286,7 +2298,7 @@ test('arrow-only direction HUD saves per role and keeps both warning colors', as
     const settings=g.playerConfigManager.getCurrentProfile().hudSettings;
     g.hud.createHUD(settings);
     g.hud.updateRaceDirection({angle:2.4});
-    return settings.raceDirectionArrowOnly;
+    return settings.raceDirectionArrowOnly && settings.raceDirectionAlways;
   });
   expect(saved).toBe(true);
   const widget=page.locator('#game-hud-layer [data-hud-id=raceDirection]');
@@ -2299,6 +2311,11 @@ test('arrow-only direction HUD saves per role and keeps both warning colors', as
   await expect(widget).toHaveAccessibleName(/Puente/);
   await expect.poll(()=>pointer.evaluate((el:SVGElement)=>el.style.transform)).toBe('rotate(0.5rad)');
   await widget.screenshot({path:'test-results/race-arrow-only.png'});
+  const original=await pointer.evaluate(el=>el.closest('svg')!.getBoundingClientRect().width);
+  await page.evaluate(()=>(window as any).game.hud.updateRaceDirection({angle:0,next:'Meta',distance:30}));
+  await expect(pointer.locator('path').first()).toHaveCSS('fill','rgb(51, 102, 255)');
+  const enlarged=await pointer.evaluate(el=>el.closest('svg')!.getBoundingClientRect().width);
+  expect(enlarged/original).toBeCloseTo(1.25,2);
 });
 
 test('direction HUD points back to the missing gate, follows the camera and clears on contact', async ({page})=>{
@@ -2306,6 +2323,7 @@ test('direction HUD points back to the missing gate, follows the camera and clea
   page.on('pageerror',err=>errors.push(err.message));
   await page.evaluate(()=>{
     const g=(window as any).game;
+    g.hud.createHUD({...g.hud.settings,raceDirectionArrowOnly:false});
     g.constructionMenu.createNewRoadTrack({closed:false,width:10,worldPosition:{x:0,y:5,z:0},
       points:[{x:0,y:0,z:0},{x:0,y:0,z:120}],checkpoints:{enabled:true,count:4,margin:0.5,manual:[]}});
   });
@@ -2324,7 +2342,14 @@ test('direction HUD points back to the missing gate, follows the camera and clea
     g.world.propagateModifiedBodyPositionsToColliders();
     g.checkpointSystem.update(0.01);
   },slot);
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.hud.createHUD({...g.hud.settings,raceDirectionAlways:true});
+  });
+  await expect(widget).toHaveAttribute('data-direction','next');
+  await expect(widget).toContainText('Punto 1');
   await reach('auto-1');
+  await expect(widget).toContainText('Punto 2');
   const warning = await page.evaluate(()=>{
     const g=(window as any).game;
     const start=g.resolveObject3D(g.roadTrackEditor.currentRoad.userData.uuid+':auto-1');
@@ -2341,8 +2366,10 @@ test('direction HUD points back to the missing gate, follows the camera and clea
     return el.style.visibility==='visible' && el.textContent;
   });
   expect(warning).toContain('Dirección equivocada');
-  await expect(widget).toBeHidden();
+  await expect(widget).toHaveAttribute('data-direction','next');
+  await expect(widget).toContainText('Punto 2');
   await reach('auto-3');
+  await expect(widget).toHaveAttribute('data-direction','missing');
   await expect(widget).toContainText('Falta un control');
   await expect(widget).toContainText('Punto 2 · 40 m');
   const arrow=widget.locator('[data-pointer]');
@@ -2353,7 +2380,7 @@ test('direction HUD points back to the missing gate, follows the camera and clea
   await widget.screenshot({path:'test-results/race-guide.png'});
   await page.evaluate(()=>{
     const g=(window as any).game;
-    g.hud.createHUD({...g.hud.settings,raceDirectionMissing:false});
+    g.hud.createHUD({...g.hud.settings,raceDirectionMissing:false,raceDirectionAlways:false});
   });
   await expect(widget).toBeHidden();
   await page.evaluate(()=>{

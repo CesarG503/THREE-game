@@ -1,6 +1,7 @@
 // @ts-nocheck
 
 import { RACE_HUD_ITEMS, racePreview, createRaceWidget, ensureRaceHUDDefaults, isRaceHUDId, paintRaceWidget } from "./modules/RaceHUD";
+import { arrowStates, configureDirection, paintDirection } from "./modules/RaceDirectionHUD";
 import { VehicleHUDWidget, VEHICLE_HUD_ITEMS, VEHICLE_HUD_PREVIEW, ensureVehicleHUDDefaults, isVehicleHUDId, vehicleShowKey } from './modules/VehicleHUD';
 import { animate, stagger } from 'animejs'
 import { HUDLayoutSystem } from './modules/HUDLayoutSystem'
@@ -97,6 +98,7 @@ export class HUDConfigPanel {
         ensureStaminaHUDDefaults(this.tempSettings);
         ensureVehicleHUDDefaults(this.tempSettings);
         ensureRaceHUDDefaults(this.tempSettings);
+        this.arrowPreview = arrowStates[0];
         this.selectedId = 'health'; // Default selection
         this.selectedPropertyTab = 'style';
         this.previewBackdropEnabled = false;
@@ -517,7 +519,7 @@ export class HUDConfigPanel {
         parent.appendChild(title);
         const description = document.createElement('p');
         description.textContent = id === 'raceDirection'
-            ? 'La flecha roja indica el sentido correcto. La amarilla te guía al control obligatorio que falta. Arrastra el indicador y ajusta su tamaño para este rol.'
+            ? 'La guía apunta al siguiente control obligatorio. Elige un estado para ver la flecha en el HUD.'
             : isRaceHUDId(id)
             ? 'Arrastra y ajusta el tamaño para este rol. La vista previa usa un circuito de ejemplo. En la prueba verás el recorrido y los jugadores reales.'
             : id === 'vehicleStunts'
@@ -538,6 +540,7 @@ export class HUDConfigPanel {
                 [id + 'ShowText', 'Mostrar valor numérico']
             ];
         if (id === 'raceDirection') checkboxes.push(
+            ['raceDirectionAlways', 'Mantener la flecha siempre visible'],
             ['raceDirectionArrowOnly', 'Solo mostrar la flecha'],
             ['raceDirectionMissing', 'Guiar a controles obligatorios omitidos']
         );
@@ -546,6 +549,7 @@ export class HUDConfigPanel {
             row.style.cssText = 'display:flex;gap:8px;margin:12px 0;color:#ddd;font-size:12px;cursor:pointer;align-items:center;';
             const input = document.createElement('input');
             input.type = 'checkbox';
+            if (id === 'raceDirection') row.style.margin = '7px 0';
             input.checked = this.tempSettings[key] ?? (key === 'vehicleStuntsShowTotal' ? false : true);
             input.onchange = () => {
                 this.tempSettings[key] = input.checked;
@@ -555,6 +559,7 @@ export class HUDConfigPanel {
             row.append(input, label);
             parent.appendChild(row);
         }
+        if (id === 'raceDirection') this.renderArrowStyles(parent);
         for (const [suffix, label] of [['Width', 'Ancho (px)'], ['Height', 'Alto (px)']]) {
             const row = document.createElement('label');
             row.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin:12px 0;color:#ccc;font-size:12px';
@@ -569,6 +574,68 @@ export class HUDConfigPanel {
             };
             this.uiInputs[id + suffix] = input;
             row.appendChild(input); parent.appendChild(row);
+        }
+    }
+
+    renderArrowStyles(parent) {
+        const refreshRows = [];
+        for (const state of arrowStates) {
+            const style = this.tempSettings.raceDirectionStyles[state.id];
+            const row = document.createElement('div');
+            row.style.cssText = 'display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center;margin:7px 0;padding:6px 9px;background:#181d23;border:1px solid #434a52;border-radius:7px';
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.style.cssText = 'display:flex;align-items:center;gap:6px;background:none;border:0;padding:0;font:600 12px system-ui;color:white;text-align:left;cursor:pointer';
+            button.setAttribute('aria-label', 'Vista previa de ' + state.label);
+            const icon = document.createElement('span');
+            icon.style.cssText = 'display:block;flex:none;width:32px;height:32px';
+            icon.setAttribute('aria-hidden','true');
+            const inner = document.createElement('span');
+            inner.style.cssText = 'display:block;width:100%;height:100%;container-type:size';
+            icon.append(inner);
+            configureDirection(icon, { ...this.tempSettings, raceDirectionArrowOnly: true });
+            paintDirection(icon, state.preview);
+            button.append(icon, state.label);
+            const color = document.createElement('input');
+            color.type = 'color';
+            color.value = style.color;
+            color.setAttribute('aria-label', 'Color de ' + state.label);
+            color.style.cssText = 'width:38px;height:26px;background:none;padding:0;border:0;cursor:pointer';
+            const size = document.createElement('input');
+            size.type = 'range';
+            size.min = '30';
+            size.max = '100';
+            size.value = String(style.size);
+            size.setAttribute('aria-label', 'Tamaño de ' + state.label);
+            size.style.cssText = 'width:100%;margin:0;cursor:pointer';
+            const value = document.createElement('span');
+            value.style.cssText = 'font:12px system-ui;color:#ddd;text-align:right';
+            const update = () => {
+                size.style.accentColor = style.color;
+                value.textContent = style.size + '%';
+                button.setAttribute('aria-pressed', String(state === this.arrowPreview));
+                row.style.borderColor = state === this.arrowPreview ? style.color : '#434a52';
+            };
+            const preview = () => {
+                this.arrowPreview = state;
+                refreshRows.forEach(refresh => refresh());
+                const widget = this.contentWrapper.querySelector('[data-hud-id="raceDirection"]');
+                if (widget) {
+                    configureDirection(widget, this.tempSettings);
+                    paintDirection(widget, state.preview);
+                }
+            };
+            button.onclick = preview;
+            color.oninput = size.oninput = () => {
+                style.color = color.value;
+                style.size = size.valueAsNumber;
+                configureDirection(icon, { ...this.tempSettings, raceDirectionArrowOnly: true });
+                preview();
+            };
+            refreshRows.push(update);
+            update();
+            row.append(button, color, size, value);
+            parent.append(row);
         }
     }
 
@@ -1514,7 +1581,8 @@ export class HUDConfigPanel {
             const id = layerOrder[i];
             if (isRaceHUDId(id) && this.tempSettings[vehicleShowKey(id)]) {
                 const widget = createRaceWidget(id, this.tempSettings, this.previewContainer);
-                paintRaceWidget(widget, [racePreview[id]]);
+                if (id === 'raceDirection') paintDirection(widget, this.arrowPreview.preview);
+                else paintRaceWidget(widget, [racePreview[id]]);
                 this.contentWrapper.append(widget);
                 this.makeResizable(widget, id);
                 this.layoutSystem.registerElement(widget, id, this.tempSettings[id + 'Pos'], pos => { this.tempSettings[id + 'Pos'] = pos; });

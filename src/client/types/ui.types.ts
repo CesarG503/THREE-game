@@ -27,9 +27,13 @@ export type UIPresetPosition =
 
 export type UIPosition = UIPresetPosition | UIPositionObject;
 
+export type RaceArrowState = "next" | "wrong" | "missing";
+
 export interface HUDConfig {
     showRaceDirection?: boolean;
     raceDirectionArrowOnly?: boolean;
+    raceDirectionAlways?: boolean;
+    raceDirectionStyles?: Partial<Record<RaceArrowState, { color: string; size: number }>>;
     raceDirectionMissing?: boolean;
     raceDirectionPos?: UIPosition;
     raceDirectionWidth?: number;

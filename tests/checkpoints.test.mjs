@@ -407,3 +407,37 @@ for (const ordered of [true,false]) test('early finish guides only to required c
   at(30); at(0);
   assert.equal(guide,undefined);
 });
+
+for (const ordered of [true,false]) test('continuous green guidance skips optional gates and leads back to the stripe, ordered='+ordered,t=>{
+  const {game,place,at} = fixture(t);
+  let guide;
+  game.hud = {settings:{raceDirectionAlways:true},updateRaceDirection:data=>guide=data};
+  game.cameraController = {getForwardDirection:()=>new THREE.Vector3(1,0,0),getRightDirection:()=>new THREE.Vector3(0,0,1)};
+  place(0,{ordered,startFinish:true,name:'Meta',lapsToWin:1});
+  place(10,{requiredForLap:false});
+  place(15,{checkpointEnabled:false});
+  place(20,{name:'Puente'});
+  place(30,{name:'Túnel'});
+  at(-5);
+  assert.equal(guide.next,'Meta');
+  assert.equal(guide.distance,5);
+  at(0); at(10);
+  assert.equal(guide.next,'Puente');
+  at(10,0,0.1);
+  assert.equal(guide.next,'Puente');
+  assert.equal(guide.distance,10);
+  at(30);
+  if (ordered) {
+    assert.equal(guide.missing,'Puente');
+    assert.equal(guide.next,undefined);
+  } else assert.equal(guide.next,'Puente');
+  assert.equal(Math.abs(guide.angle),Math.PI);
+  at(20);
+  if (ordered) {
+    assert.equal(guide.next,'Túnel');
+    at(30);
+  }
+  assert.equal(guide.next,'Meta');
+  at(0);
+  assert.equal(guide,undefined);
+});

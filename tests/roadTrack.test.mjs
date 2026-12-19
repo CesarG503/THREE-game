@@ -1626,7 +1626,17 @@ for (const reversed of [false,true]) test('direction HUD measures travel on the 
   assert.ok(indicator && !indicator.missing,'going backwards across the stripe is not a missed gate');
   for(let i=0;i<5;i++) tick(-2,-1);
   assert.equal(indicator,undefined);
-  game.hud.settings.showRaceDirection=false;
+  game.hud.settings.raceDirectionAlways=true;
+  tick(-2,1);
+  const expected = game.resolveObject3D(road.userData.uuid + (reversed ? ':auto-3' : ':auto-1'));
+  const vector = expected.position.clone().sub(game.character.getPosition());
+  assert.equal(indicator.next,expected.userData.logicProperties.name);
+  near(indicator.angle,Math.atan2(vector.dot(game.cameraController.getRightDirection()),vector.dot(forward)));
   for(let i=-3;i>=-9;i--) tick(i,-1);
+  assert.ok(indicator && !indicator.next && !indicator.missing);
+  tick(-8);
+  assert.equal(indicator.next,expected.userData.logicProperties.name);
+  game.hud.settings.showRaceDirection=false;
+  for(let i=-9;i>=-15;i--) tick(i,-1);
   assert.equal(indicator,undefined);
 });

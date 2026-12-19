@@ -1,5 +1,5 @@
 import type { RaceDirection } from "../../checkpoints/RaceGuidance";
-import { paintDirection } from "./RaceDirectionHUD";
+import { arrowStates, configureDirection, paintDirection } from "./RaceDirectionHUD";
 import type { CourseMap } from "../../checkpoints/RaceCourse";
 import type { HUDConfig } from "../../types";
 import { fitLength } from "./HUDResponsiveUtils";
@@ -31,7 +31,7 @@ const sample: RaceCard = {
 };
 export const racePreview: Record<RaceHUDId, RaceCard> = {
     raceNotice: { title: "Vuelta 2 de 3 · Mejor vuelta", lines: ["01:12.360  ·  Puesto 1 de 3"] },
-    raceDirection: { title: "", lines: [], direction: { angle: 2.35 } },
+    raceDirection: { title: "", lines: [], direction: arrowStates[0].preview },
     raceStandings: sample, racePosition: sample, raceMinimap: sample, raceLaps: sample
 };
 
@@ -42,7 +42,12 @@ export function isRaceHUDId(id: string): id is RaceHUDId {
 export function ensureRaceHUDDefaults(settings: HUDConfig) {
     const s = settings as any;
     s.raceDirectionMissing ??= true;
-    s.raceDirectionArrowOnly ??= false;
+    s.raceDirectionArrowOnly ??= true;
+    s.raceDirectionAlways ??= false;
+    s.raceDirectionStyles ??= {};
+    for (const { id, color } of arrowStates) {
+        s.raceDirectionStyles[id] ??= { color, size: 80 };
+    }
     s.layerOrder ??= ["health", "jump", "stamina", "inventory"];
     for (const item of RACE_HUD_ITEMS) {
         s["show" + item.id.charAt(0).toUpperCase() + item.id.slice(1)] ??= true;
@@ -56,8 +61,8 @@ export function ensureRaceHUDDefaults(settings: HUDConfig) {
 export function createRaceWidget(id: RaceHUDId, settings: HUDConfig, container: HTMLElement) {
     const el = document.createElement(id === "raceNotice" ? "div" : "aside");
     el.dataset.hudId = id;
-    if (id === "raceDirection" && settings.raceDirectionArrowOnly) el.dataset.arrowOnly = "true";
     el.style.cssText = "position:absolute;pointer-events:none;visibility:hidden";
+    if (id === "raceDirection") configureDirection(el, settings);
     if (id === "raceNotice" || id === "raceDirection") el.setAttribute("role", "status");
     else el.setAttribute("aria-label", RACE_HUD_ITEMS.find(item => item.id === id)!.label);
     const inner = document.createElement("div");

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { requiredForLap, type Point } from "./CheckpointCircuit";
 import { RaceCourse } from "./RaceCourse";
 
-export type RaceDirection = { angle: number; missing?: string; distance?: number };
+export type RaceDirection = { angle: number; next?: string; missing?: string; distance?: number };
 type Progress = { route: string; visited: string[]; passedAt: number; laps: number; goal: number };
 
 /** Local navigation only. Never infer movement from the camera or another player's report. */
@@ -44,7 +44,6 @@ export class RaceGuidance {
         this.elapsed = 0;
         this.previous = undefined;
         this.backwards = 0;
-        if (!this.missed) this.display();
     }
 
     update(dt: number, pos: THREE.Vector3, groups: Map<string, Point[]>, states: Map<string, Progress>,
@@ -54,13 +53,22 @@ export class RaceGuidance {
             if (this.visible || this.previous) this.pause();
             return;
         }
+        const always = hud.settings?.raceDirectionAlways === true;
         let id = this.focus ?? tests?.values().next().value;
         // Rejoin the most recently touched, unfinished lap on map reload.
         if (!id && !tests) {
             let latest = -1;
+            let nearest = Infinity;
             for (const [key, race] of states) {
-                if (race.visited.length && race.passedAt > latest && groups.has(key) && (!race.goal || race.laps < race.goal)) {
+                if (race.goal && race.laps >= race.goal) continue;
+                const start = groups.get(key)?.find(requiredForLap);
+                if (!start) continue;
+                if (race.visited.length && race.passedAt > latest) {
                     latest = race.passedAt;
+                    id = key;
+                } else if (always && latest < 0 && start.position.distanceToSquared(pos) < nearest) {
+                    // Before any local contacts, guide the player to the nearest start.
+                    nearest = start.position.distanceToSquared(pos);
                     id = key;
                 }
             }
@@ -90,7 +98,8 @@ export class RaceGuidance {
 
         // A bypass just outside the sensor also counts as a miss. The normal
         // contact sweep has already run, so a real hit advances the target first.
-        const next = route[state.visited.length];
+        const next = props.ordered ? route[state.visited.length]
+            : route.find(p => !state.visited.includes(p.userData.uuid));
         if (!this.missed && continuous && road && next && props.ordered && state.visited.length) {
             const inverse = next.quaternion.clone().invert();
             const local = pos.clone().sub(next.position).applyQuaternion(inverse);
@@ -103,15 +112,21 @@ export class RaceGuidance {
         const missing = this.missed && route.find(p => p.userData.uuid === this.missed && !state.visited.includes(p.userData.uuid));
         if (missing) {
             this.backwards = 0;
-            if (hud.settings?.raceDirectionMissing === false) return this.display();
-            const target = missing.position.clone().sub(pos);
-            return this.show(target, missing.userData.logicProperties.name, Math.round(target.length()));
+            if (hud.settings?.raceDirectionMissing !== false) return this.pointTo(missing, pos, true);
+            return always ? this.pointTo(missing, pos) : this.display();
         }
         this.missed = undefined;
-        if (!continuous || !motion) return this.pauseMotion();
+        // After the last mandatory gate a closed lap must return to its stripe.
+        const target = next ?? route[0]!;
+        const guide = () => always ? this.pointTo(target, pos) : this.display();
+        if (!continuous || !motion) {
+            this.backwards = 0;
+            return guide();
+        }
         if (moved < seconds * 0.6) {
             this.idle += seconds;
-            if (this.idle > 0.35) this.pauseMotion();
+            if (this.idle > 0.35) this.backwards = 0;
+            if (this.backwards < 0.4) guide();
             return;
         }
         this.idle = 0;
@@ -119,30 +134,38 @@ export class RaceGuidance {
         if (road?.geometry?.userData.roadRings > 1) {
             const course = RaceCourse.for(road);
             const marker = course.project(pos);
-            if (marker.distance > road.roadSettings.width / 2 + 4) return this.pauseMotion();
+            if (marker.distance > road.roadSettings.width / 2 + 4) {
+                this.backwards = 0;
+                return guide();
+            }
             heading = course.tangentAt(marker.u).multiplyScalar(sign);
         } else {
             // Independent gates have no mesh. The list already includes reversal.
-            if (!props.ordered || !state.visited.length) return this.pauseMotion();
-            heading = (next ?? route[0]!).position.clone().sub(pos).normalize();
+            if (!props.ordered || !state.visited.length) {
+                this.backwards = 0;
+                return guide();
+            }
+            heading = target.position.clone().sub(pos).normalize();
         }
         const alignment = motion.dot(heading) / moved;
         if (alignment < -0.55) this.backwards += seconds;
         else if (alignment > -0.15) this.backwards = 0;
         if (this.backwards >= 0.4) this.show(heading);
-        else this.display();
+        else guide();
     }
 
-    private pauseMotion() {
-        this.backwards = 0;
-        this.display();
+    private pointTo(point: Point, pos: THREE.Vector3, missed = false) {
+        const target = point.position.clone().sub(pos);
+        const name = point.userData.logicProperties.name;
+        this.show(target, missed ? { missing: name } : { next: name });
     }
 
-    private show(target: THREE.Vector3, missing?: string, distance?: number) {
+    private show(target: THREE.Vector3, gate?: Pick<RaceDirection, "missing" | "next">) {
         const camera = this.game.cameraController;
         const forward = camera?.getForwardDirection?.();
         const right = camera?.getRightDirection?.();
         if (!forward || !right) return this.display();
-        this.display({ angle: Math.atan2(target.dot(right), target.dot(forward)), missing, distance });
+        this.display({ angle: Math.atan2(target.dot(right), target.dot(forward)),
+            ...gate, distance: gate ? Math.round(target.length()) : undefined });
     }
 }

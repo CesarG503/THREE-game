@@ -1,4 +1,20 @@
 import type { RaceDirection } from "../../checkpoints/RaceGuidance";
+import type { HUDConfig, RaceArrowState } from "../../types";
+
+export const arrowStates = [
+    { id: "next", label: "Siguiente control", color: "#42e58b", preview: { angle: 0.35, next: "Punto 3", distance: 68 } },
+    { id: "wrong", label: "Dirección equivocada", color: "#ff7968", preview: { angle: 2.35 } },
+    { id: "missing", label: "Falta un control", color: "#ffcc55", preview: { angle: -1.9, missing: "Punto 2", distance: 40 } }
+] as const;
+
+export function configureDirection(el: HTMLElement, settings: HUDConfig) {
+    if (settings.raceDirectionArrowOnly !== false) el.dataset.arrowOnly = "true";
+    for (const { id, color } of arrowStates) {
+        const style = settings.raceDirectionStyles?.[id];
+        el.style.setProperty(`--${id}-color`, style?.color && /^#[0-9a-f]{6}$/i.test(style.color) ? style.color : color);
+        el.style.setProperty(`--${id}-scale`, String(Math.max(30, Math.min(100, Number(style?.size) || 80)) / 100));
+    }
+}
 
 function build(inner: HTMLElement, arrowOnly: boolean) {
     inner.style.overflow = "hidden";
@@ -8,6 +24,7 @@ function build(inner: HTMLElement, arrowOnly: boolean) {
     const dial = document.createElement("div");
     dial.style.cssText = "aspect-ratio:1;flex:none;position:relative";
     dial.style.width = arrowOnly ? "min(100cqh,100cqw)" : "min(94cqh,29cqw)";
+    dial.style.transform = "scale(var(--arrow-scale))";
     // The arrow is a flat, foreshortened SVG with a fixed shadow and beveled
     // faces. Only the arrow turns, so the labels always remain readable.
     dial.innerHTML = `<svg viewBox="0 0 100 100" aria-hidden="true" style="display:block;width:100%;height:100%">
@@ -52,15 +69,18 @@ export function paintDirection(el: HTMLElement, data?: RaceDirection) {
         widgets.set(el, widget);
     }
     const { panel, arrow, title, detail } = widget;
-    const missing = data.missing !== undefined;
-    const heading = missing ? "Falta un control" : "Dirección equivocada";
-    const text = missing ? `${data.missing} · ${data.distance} m` : "Sigue la flecha";
-    if (title.textContent !== heading) {
-        panel.style.setProperty("--tone", missing ? "#ffcc55" : "#ff7968");
-        panel.style.setProperty("--depth", missing ? "#ac5806" : "#a72024");
+    const state: RaceArrowState = data.missing !== undefined ? "missing" : data.next !== undefined ? "next" : "wrong";
+    const heading = arrowStates.find(s => s.id === state)!.label;
+    const text = state === "wrong" ? "Sigue la flecha" : `${data.missing ?? data.next} · ${data.distance} m`;
+    const changed = el.dataset.direction !== state;
+    if (changed) {
+        el.dataset.direction = state;
+        panel.style.setProperty("--tone", `var(--${state}-color)`);
+        panel.style.setProperty("--depth", "color-mix(in srgb, var(--tone) 55%, black)");
+        panel.style.setProperty("--arrow-scale", `var(--${state}-scale)`);
         title.textContent = heading;
     }
-    if (detail.textContent !== text) {
+    if (changed || detail.textContent !== text) {
         detail.textContent = text;
         if (el.dataset.arrowOnly) el.setAttribute("aria-label", heading + ". " + text);
     }

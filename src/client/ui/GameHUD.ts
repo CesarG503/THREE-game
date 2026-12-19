@@ -317,7 +317,9 @@ export class GameHUD {
     }
 
     updateRaceDirection(direction?: RaceDirection) {
-        this.direction = direction?.missing && this.settings.raceDirectionMissing === false ? undefined : direction;
+        const hidden = (direction?.missing !== undefined && this.settings.raceDirectionMissing === false)
+            || (direction?.next !== undefined && !this.settings.raceDirectionAlways);
+        this.direction = hidden ? undefined : direction;
         const widget = this.raceWidgets.get("raceDirection");
         if (widget) paintDirection(widget, this.direction);
     }

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { circuits, requiredForLap, recoveryPoint } from "../checkpoints/CheckpointCircuit";
-import { linkedPoints, roadGateFrame, roadGates } from "./RoadCheckpoints";
+import { linkedPoints, reversedCircuit, roadGateFrame, roadGates } from "./RoadCheckpoints";
 import type { RoadTrackObject } from "./RoadTrackObject";
 
 type GridSlot = { roadId: string; slot: number; count: number; testId?: string; stop?: boolean };
@@ -27,6 +27,7 @@ export function roadTestPose(road: RoadTrackObject, slot: number, count: number)
     const { logicProperties, originalScale } = point.userData;
     const gate = roadGates(settings, length).find(g => g.slot === logicProperties.roadSlot);
     const closed = settings.closed && settings.points.length >= 3;
+    const direction = reversedCircuit(settings) ? -1 : 1;
     const start = (gate?.u ?? 0) * length;
     const width = Math.min(settings.width, originalScale.x);
     const columns = Math.max(1, Math.floor(width / 2.1));
@@ -35,7 +36,7 @@ export function roadTestPose(road: RoadTrackObject, slot: number, count: number)
     const spacing = Math.min(2.4, width / inRow);
     const offset = ((slot % columns) - (inRow - 1) / 2) * spacing;
     const setback = originalScale.z / 2 + 2;
-    const distance = start - setback - 3.5 * row;
+    const distance = start - direction * (setback + 3.5 * row);
     const overhang = closed ? 0 : Math.max(0, setback + 3.5 * Math.floor((count - 1) / columns) - start);
 
     // Follow the actual deck around bends. Before the first ring of an open
@@ -43,7 +44,10 @@ export function roadTestPose(road: RoadTrackObject, slot: number, count: number)
     const u = closed ? THREE.MathUtils.euclideanModulo(distance / length, 1) : Math.max(0, distance / length);
     const frame = roadGateFrame(road, u);
     const rotation = road.getWorldQuaternion(new THREE.Quaternion()).multiply(frame.rotation);
-    const position = road.localToWorld(frame.center.addScaledVector(frame.across, offset));
+    // Turn about the deck normal, keeping the rider upright on banks and
+    // mirroring the grid so left and right stay relative to travel.
+    if (direction < 0) rotation.multiply(new THREE.Quaternion(0, 1, 0, 0));
+    const position = road.localToWorld(frame.center.addScaledVector(frame.across, direction * offset));
     const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(rotation);
     if (!closed && distance < 0) position.addScaledVector(forward, distance);
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(rotation);

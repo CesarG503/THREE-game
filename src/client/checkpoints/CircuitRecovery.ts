@@ -236,7 +236,7 @@ export class CircuitRecovery {
         const to = point.position.clone().addScaledVector(normal, -point.userData.originalScale.y / 2);
         // A checkpoint on the vertical or inverted deck still counts. Restart at
         // its approach so the rider has room to accelerate and cannot skip a gate.
-        const roadId = point.userData.logicProperties.roadId;
+        const { roadId, reversed } = point.userData.logicProperties;
         const road = roadId && game.resolveObject3D(roadId);
         if (road?.geometry?.userData.loopSpans?.length || road?.geometry?.userData.bankSpans?.length) {
             const distance = trackDistance(road, to);
@@ -246,13 +246,16 @@ export class CircuitRecovery {
             const bank = distance && normal.y < 0.8 && road.geometry.userData.bankSpans?.find(
                 (s: { start: number; end: number }) => distance.u * length >= s.start && distance.u * length <= s.end);
             if (span || bank) {
-                const restart = span ? span.start - span.loop.entry : bank.start;
-                const frame = roadGateFrame(road, restart / length);
+                const restart = reversed
+                    ? (span ? span.end + span.loop.exit : bank.end)
+                    : (span ? span.start - span.loop.entry : bank.start);
+                const frame = roadGateFrame(road, THREE.MathUtils.clamp(restart / length, 0, 1));
                 to.copy(road.localToWorld(frame.center));
                 landingRotation = road.quaternion.clone().multiply(frame.rotation);
                 normal.copy(up).applyQuaternion(landingRotation);
             }
         }
+        if (reversed) landingRotation.multiply(new THREE.Quaternion(0, 1, 0, 0));
         const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(landingRotation);
         // Arrive before the stripe when the player has not yet started a lap.
         if (point.userData.logicProperties.startFinish && !this.last.has(point.userData.logicProperties.circuitId))

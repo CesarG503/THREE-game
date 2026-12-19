@@ -1486,3 +1486,102 @@ test('fall returns to the last recovery gate even after a later required-only ga
   tick(0.5,20);
   assert.equal(tick(-9,25),false);
 });
+
+test('reverse race keeps the finish and manual slots fixed across edits, reload and a second reversal', async t => {
+  const {roadGates,linkedPoints,roadGateFrame} = await server.ssrLoadModule('/src/client/roads/RoadCheckpoints.ts');
+  const {roadTestPose} = await server.ssrLoadModule('/src/client/roads/RoadCircuitTest.ts');
+  const {game,road,world} = fixture();
+  t.after(()=>world.free());
+  game._loadSingleMapObject = _loadSingleMapObject.bind(game);
+  game.regenerateObjectPhysics = regenerateObjectPhysics.bind(game);
+  const checkpoints = {enabled:true,count:4,margin:0.5,manual:[{id:'extra',u:0.8}]};
+  road.updateRoad({...getDefaultRoadSettings(),checkpoints,hasFinishLine:true,finishLineDistanceNorm:0.999,
+    banking:12,worldPosition:{x:-24,y:6,z:90},worldRotation:{x:0,y:1.2,z:0}});
+  const points = () => linkedPoints(game.sceneManager.scene,road.userData.uuid)
+    .sort((a,b)=>a.userData.logicProperties.checkpointOrder-b.userData.logicProperties.checkpointOrder);
+  const original = points();
+  const saved = original.map(p=>p.position.clone());
+  const controls = original.map(p=>p.userData.uuid);
+  const manual = original.at(-1);
+  assert.equal(manual.userData.logicProperties.roadSlot,'manual-extra');
+  Object.assign(manual.userData.logicProperties,{name:'Curva',requiredForLap:false,pointSignal:'bonus'});
+  const geometry = road.geometry;
+  road.roadSettings.checkpoints.reversed = true;
+  road.syncTransformFromMesh();
+  const reversed = [controls[0], ...controls.slice(1).reverse()];
+  assert.deepEqual(points().map(p=>p.userData.uuid),reversed);
+  assert.equal(road.geometry,geometry);
+  original.forEach((p,i)=>near(p.position.distanceTo(saved[i]),0));
+  const length = geometry.userData.roadLength;
+  const gate = original[0];
+  for (const [index,count] of [[0,1],[0,8],[4,8],[6,8]]) {
+    const pose = roadTestPose(road,index,count);
+    const forward = new THREE.Vector3(0,0,-1).applyQuaternion(pose.rotation);
+    const local = gate.worldToLocal(pose.position.clone());
+    assert.ok(local.z < -1.5);
+    assert.ok(forward.dot(gate.position.clone().sub(pose.position)) > 1);
+    assert.ok(forward.dot(new THREE.Vector3(Math.sin(pose.yaw),0,Math.cos(pose.yaw))) > 0.95);
+    if (count===1) {
+      const frame = roadGateFrame(road,(0.999+2.25/length)%1);
+      near(road.localToWorld(frame.center).distanceTo(pose.position),0,0.001);
+      near(pose.up.dot(frame.up.applyQuaternion(road.quaternion)),1);
+    }
+  }
+  loadMap.call(game,snapshot(game));
+  const restored = roadIn(game);
+  assert.equal(restored.roadSettings.checkpoints.reversed,true);
+  assert.deepEqual(points().map(p=>p.userData.uuid),reversed);
+  assert.equal(points()[1].userData.logicProperties.name,'Curva');
+  assert.equal(points()[1].userData.logicProperties.requiredForLap,false);
+  assert.equal(points()[1].userData.logicProperties.pointSignal,'bonus');
+  assert.ok(points().every(p=>p.userData.logicProperties.reversed));
+  restored.updateRoad({width:16});
+  assert.deepEqual(points().map(p=>p.userData.uuid),reversed);
+  restored.updateRoad({checkpoints:{...checkpoints,reversed:false}});
+  assert.deepEqual(points().map(p=>p.userData.uuid),controls);
+  const manualOnly = {...checkpoints,count:0,manual:[{id:'a',u:0.1},{id:'b',u:0.4},{id:'c',u:0.6}]};
+  const gates = roadGates({...restored.roadSettings,checkpoints:{...manualOnly,reversed:true}},length);
+  assert.deepEqual(gates.map(g=>g.u),[0.1,0.6,0.4]);
+});
+
+test('reverse lap rejects the old second gate and requires returning to the same stripe', async t=>{
+  const {CheckpointSystem} = await server.ssrLoadModule('/src/client/checkpoints/CheckpointSystem.ts');
+  const {circuits} = await server.ssrLoadModule('/src/client/checkpoints/CheckpointCircuit.ts');
+  const {roadTestPose} = await server.ssrLoadModule('/src/client/roads/RoadCircuitTest.ts');
+  const {game,road,world} = fixture();
+  game._loadSingleMapObject = _loadSingleMapObject.bind(game);
+  game.resolveObject3D = id => game.sceneManager.scene.children.find(o=>o.userData.uuid===id);
+  game.gameMode = 'play';
+  game.emitSignal = ()=>{};
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
+  const collider = world.createCollider(RAPIER.ColliderDesc.ball(0.35),body);
+  game.character = {rigidBody:body,collider,getPosition:()=>new THREE.Vector3().copy(body.translation())};
+  const system = game.checkpointSystem = new CheckpointSystem(game);
+  t.after(()=>{system.clear();world.free();});
+  road.updateRoad({...getDefaultRoadSettings(),hasFinishLine:true,finishLineDistanceNorm:0.4,
+    checkpoints:{enabled:true,count:4,margin:0.5,manual:[],reversed:true}});
+  const points = [...circuits(game.sceneManager.scene).values()][0];
+  const [start,second,third,last] = points;
+  const visit = p => {
+    body.setTranslation(p.position,true);
+    world.propagateModifiedBodyPositionsToColliders();
+    system.update(0.01);
+  };
+  const state = ()=>system.standings(points)[0];
+  visit(roadTestPose(road,0,1));
+  assert.deepEqual(state().visited,[]);
+  visit(start); visit(last); visit(start);
+  assert.deepEqual(state().visited,[start.userData.uuid]);
+  visit(second); visit(third); visit(last);
+  assert.equal(state().laps,0);
+  visit(start);
+  assert.equal(state().laps,1);
+  assert.deepEqual(state().visited,[start.userData.uuid]);
+
+  start.userData.logicProperties.recovery = {enabled:true,helper:false,drop:4,duration:1};
+  body.setTranslation(start.position.clone().add(new THREE.Vector3(0,-15,0)),true);
+  system.recovery.passed(start);
+  assert.ok(system.recovery.update(0.1,system.testing));
+  const forward = new THREE.Vector3(0,0,-1).applyQuaternion(system.recovery.flight.rotation);
+  assert.ok(forward.applyQuaternion(start.quaternion.clone().invert()).z > 0.999);
+});

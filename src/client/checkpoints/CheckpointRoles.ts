@@ -1,5 +1,23 @@
 import type { Point } from "./CheckpointCircuit";
 
+export function renderCircuitDirection(parent: HTMLElement, reversed: boolean, closed: boolean, change: (reverse: boolean) => void) {
+    const label = document.createElement("label");
+    label.style.cssText = "display:grid;grid-template-columns:auto 1fr;gap:3px 7px;align-items:center;padding:8px;background:#182329;border-radius:6px";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = closed && reversed;
+    input.disabled = !closed;
+    input.style.accentColor = "#47dcb0";
+    input.setAttribute("aria-label", "Invertir sentido de carrera");
+    input.onchange = () => change(input.checked);
+    const hint = document.createElement("small");
+    hint.style.cssText = "grid-column:2;color:#a9c6ca";
+    hint.textContent = closed ? "El punto 1 se mantiene. El último pasa a ser el 2 y el 2 pasa al final."
+        : "Cierra la pista para invertir el sentido sin mover la salida.";
+    label.append(input, "Invertir sentido de carrera", hint);
+    parent.append(label);
+}
+
 export function pointLabel(point: Point, index: number) {
     const props = point.userData.logicProperties;
     const role = !props.checkpointEnabled ? "inactivo"

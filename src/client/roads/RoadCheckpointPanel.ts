@@ -1,4 +1,4 @@
-import { pointLabel, renderCheckpointRoles } from "../checkpoints/CheckpointRoles";
+import { pointLabel, renderCheckpointRoles, renderCircuitDirection } from "../checkpoints/CheckpointRoles";
 import { loopLayout } from "./RoadLoops";
 import { addRecoveryZone, recoveryZones, renderRecoveryPanel } from "../checkpoints/RecoveryPanel";
 import { MathUtils, Vector3, type Scene } from "three";
@@ -62,10 +62,13 @@ export class RoadCheckpointPanel {
             el.onclick = click;
             return el;
         };
-        const gates = roadGates(this.road.roadSettings, this.length);
+        const settings = this.road.roadSettings;
+        const gates = roadGates(settings, this.length);
         const summary = document.createElement("strong");
         summary.textContent = gates.length + " controles · " + this.length.toFixed(0) + " m de pista";
         panel.append(summary);
+        renderCircuitDirection(panel, !!cfg.reversed, settings.closed && settings.points.length >= 3,
+            reversed => this.commit({ ...cfg, reversed }));
         number("Cantidad automática", cfg.count, maxRoadGates, 1, n => this.commit({ ...cfg, count: Math.round(n) }));
         number("Margen por lado (m)", cfg.margin, 10, 0.1, n => this.commit({ ...cfg, margin: n }));
         const legend = document.createElement("div");
@@ -173,6 +176,19 @@ export class RoadCheckpointPanel {
             ctx.stroke();
             ctx.fillStyle = ctx.strokeStyle;
             ctx.fillText(String(i + 1), pos.x, pos.y);
+            if (i === 0 && settings.closed && settings.points.length >= 3) {
+                const dir = new Vector3(0, 0, cfg.reversed ? 1 : -1).applyQuaternion(frame.rotation);
+                const ahead = this.project(center.x + frame.center.x + dir.x, center.z + frame.center.z + dir.z);
+                ctx.save();
+                ctx.translate(pos.x, pos.y);
+                ctx.rotate(Math.atan2(ahead.y - pos.y, ahead.x - pos.x));
+                ctx.beginPath();
+                ctx.moveTo(32, 0); ctx.lineTo(15, -8); ctx.lineTo(18, 0); ctx.lineTo(15, 8);
+                ctx.closePath();
+                ctx.strokeStyle = "#101b22"; ctx.lineWidth = 3; ctx.stroke();
+                ctx.fillStyle = "#fff"; ctx.fill();
+                ctx.restore();
+            }
         }
         ctx.restore();
     }

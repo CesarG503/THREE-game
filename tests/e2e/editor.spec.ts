@@ -1878,7 +1878,7 @@ test('map zones stream only local textures and keep distant colliders and saved 
   expect(requests).toEqual(['zone-test-west.png','zone-test-east.png']);
 });
 
-for (const protocol of ['current','grid-only']) test('circuit play starts both editors and synchronizes overtakes · ' + protocol, async ({ page, context }) => {
+for (const protocol of ['current','grid-only','reverse']) test('circuit play starts both editors and synchronizes overtakes · ' + protocol, async ({ page, context }) => {
   await context.grantPermissions(['local-network-access'], { origin: 'http://127.0.0.1:4178' });
   await context.routeWebSocket(/:4178\/ws$/, socket => socket.close());
   const { WebSocketServer } = await import('ws');
@@ -1936,6 +1936,14 @@ for (const protocol of ['current','grid-only']) test('circuit play starts both e
       return road.userData.uuid;
     });
     const panel = page.locator('#road-track-editor');
+    const direction = protocol === 'reverse' ? -1 : 1;
+    if (direction < 0) {
+      await panel.getByText('Puntos de control',{exact:true}).click();
+      await panel.getByLabel('Invertir sentido de carrera').check();
+      const slots = await panel.getByLabel('Editar punto de control').locator('option')
+        .evaluateAll(options=>options.map(o=>(o as HTMLOptionElement).value.split(':').at(-1)));
+      expect(slots).toEqual(['finish','auto-3','auto-2','auto-1']);
+    }
     await panel.getByRole('button',{name:'Probar circuito'}).click();
     await panel.getByRole('button',{name:'Probar con jugadores en el editor'}).click();
     await expect(panel).toBeHidden();
@@ -1952,9 +1960,9 @@ for (const protocol of ['current','grid-only']) test('circuit play starts both e
           menu:g.constructionMenu.isVisible,blocked:g.interaction.blocksMovement };
       },id);
       expect(state.flight || state.menu || state.blocked).toBeFalsy();
-      expect(state.z).toBeGreaterThan(1);
-      expect(state.z).toBeLessThan(3);
-      expect(state.dir).toBeLessThan(-0.95);
+      expect(direction * state.z).toBeGreaterThan(1);
+      expect(direction * state.z).toBeLessThan(3);
+      expect(direction * state.dir).toBeLessThan(-0.95);
       positions.push(state.pos);
     }
     expect(Math.hypot(...positions[0].map((x:number,i:number)=>x-positions[1][i]))).toBeGreaterThan(1.8);
@@ -2002,7 +2010,7 @@ for (const protocol of ['current','grid-only']) test('circuit play starts both e
       // Keep the real checkpoint notice visible through both network round trips
       // even when the browser is throttled on CI.
       if (distance === 0) clearTimeout(g.hud.noticeTimer);
-    }, {id,distance});
+    }, {id,distance:direction*distance});
     const rank = (client:typeof page)=>client.locator('#game-hud-layer [data-hud-id=racePosition]');
     const remoteId = await peer.evaluate(()=>(window as any).game.networkManager.playerId);
     const marker = page.locator('#game-hud-layer [data-hud-id=raceMinimap] [data-player="'+remoteId+'"]');
@@ -2044,8 +2052,9 @@ for (const protocol of ['current','grid-only']) test('circuit play starts both e
   }
 });
 
-test('circuit play works offline with a mounted rider and an open road', async ({page})=>{
-  await page.evaluate(()=>{
+for (const reverse of [false,true]) test('circuit play works offline with a mounted rider and ' +
+  (reverse ? 'a reversed circuit' : 'an open road'), async ({page})=>{
+  await page.evaluate(reverse=>{
     const g = (window as any).game;
     g.networkManager.disconnect();
     const pos = g.character.getPosition();
@@ -2055,10 +2064,12 @@ test('circuit play works offline with a mounted rider and an open road', async (
     vehicles.nearest = ()=>g.resolveObject3D('test-bike');
     if (!vehicles.interact()) throw Error('Could not mount');
     vehicles.nearest = nearest;
-    g.constructionMenu.createNewRoadTrack({closed:false,width:10,
-      points:[{x:40,y:0,z:30},{x:130,y:0,z:30}],worldPosition:{x:85,y:5,z:30},
-      checkpoints:{enabled:true,count:3,margin:0.5,manual:[]}});
-  });
+    g.constructionMenu.createNewRoadTrack({closed:reverse,width:10,
+      ...(reverse ? {hasFinishLine:true,finishLineDistanceNorm:0.26,worldRotation:{x:0,y:1,z:0}}
+        : {points:[{x:40,y:0,z:30},{x:130,y:0,z:30}]}),
+      worldPosition:{x:85,y:5,z:30},
+      checkpoints:{enabled:true,count:3,margin:0.5,manual:[],reversed:reverse}});
+  },reverse);
   const panel = page.locator('#road-track-editor');
   await panel.getByRole('button',{name:'Probar circuito'}).click();
   await panel.getByRole('button',{name:'Probar solo'}).click();
@@ -2067,14 +2078,21 @@ test('circuit play works offline with a mounted rider and an open road', async (
   const state = await page.evaluate(()=>{
     const g = (window as any).game, bike = g.vehicleSystem.mounted;
     const id = [...g.checkpointSystem.testing][0];
-    return { bike:bike.userData.uuid, pos:bike.position.toArray(),
-      dir:bike.position.clone().set(0,0,-1).applyQuaternion(bike.quaternion).x,
+    const gate = g.resolveObject3D(g.roadTrackEditor.currentRoad.userData.uuid+':finish');
+    const heading = bike.position.clone().set(0,0,-1).applyQuaternion(bike.quaternion);
+    return { bike:bike.userData.uuid, pos:bike.position.toArray(), dir:heading.x,
+      localZ:gate.worldToLocal(bike.position.clone()).z, localDir:heading.applyQuaternion(gate.quaternion.clone().invert()).z,
       paused:g.vehicleSystem.paused, history:g.checkpointSystem.local.get(id).visited };
   });
   expect(state.bike).toBe('test-bike');
-  expect(state.pos[0]).toBeCloseTo(37.75,0);
-  expect(state.pos[2]).toBeCloseTo(30,0);
-  expect(state.dir).toBeGreaterThan(0.98);
+  if (reverse) {
+    expect(state.localZ).toBeCloseTo(-2.25,0);
+    expect(state.localDir).toBeGreaterThan(0.97);
+  } else {
+    expect(state.pos[0]).toBeCloseTo(37.75,0);
+    expect(state.pos[2]).toBeCloseTo(30,0);
+    expect(state.dir).toBeGreaterThan(0.98);
+  }
   expect(state.paused).toBeFalsy();
   expect(state.history).toHaveLength(0);
   await page.evaluate(()=>{
@@ -2209,4 +2227,30 @@ test('checkpoint roles are independent in the road editor, H and saved map', asy
   });
   expect(saved).toEqual([[true,true],[false,true],[true,false]]);
   expect(errors).toEqual([]);
+});
+
+test('H reverses linked gates without moving the stripe and restores the original order', async ({page})=>{
+  const id = await page.evaluate(()=>{
+    const g=(window as any).game;
+    const road = g.constructionMenu.createNewRoadTrack({closed:true,hasFinishLine:true,finishLineDistanceNorm:0.75,
+      checkpoints:{enabled:true,count:5,margin:0.5,manual:[]}});
+    return road.userData.uuid;
+  });
+  const editor = page.locator('#road-track-editor');
+  await editor.getByText('Puntos de control',{exact:true}).click();
+  await editor.getByRole('button',{name:'Editar todos en H'}).click();
+  const panel = page.getByRole('region',{name:'Puntos de control',exact:true});
+  const reverse = panel.getByLabel('Invertir sentido de carrera');
+  const order = ()=>page.evaluate(id=>{
+    const g=(window as any).game;
+    return g.sceneManager.scene.children.map((o:any)=>o.userData.logicProperties).filter((p:any)=>p?.roadId===id)
+      .sort((a:any,b:any)=>a.checkpointOrder-b.checkpointOrder).map((p:any)=>p.roadSlot);
+  },id);
+  const before = await order();
+  await reverse.check();
+  expect(await order()).toEqual([before[0], ...before.slice(1).reverse()]);
+  await panel.getByRole('button',{name:'Editar pista',exact:true}).click();
+  await expect(editor.getByLabel('Invertir sentido de carrera')).toBeChecked();
+  await editor.getByLabel('Invertir sentido de carrera').uncheck();
+  expect(await order()).toEqual(before);
 });

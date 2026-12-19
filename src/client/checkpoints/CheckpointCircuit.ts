@@ -9,6 +9,7 @@ export interface CircuitSettings {
     circuitId: string;
     circuitName: string;
     ordered: boolean;
+    reversed?: boolean;
     lapsToWin: number;
     lapSignal: string;
     showProgress: boolean;
@@ -47,6 +48,23 @@ export function recoveryPoint(point: Point) {
     return props.checkpointEnabled && props.recoveryPoint !== false;
 }
 
+/** Reverse the traversal around the start without moving any sensors. */
+export function reverseAfterStart<T>(points: T[]): T[] {
+    return points.length ? [points[0]!, ...points.slice(1).reverse()] : [];
+}
+
+export function setCheckpointOrder(game: any, point: Point, order: number) {
+    const data = point.userData;
+    const props = data.logicProperties;
+    if (props.checkpointOrder === order) return;
+    if (props.name === "Punto " + props.checkpointOrder) {
+        props.name = data.customName = "Punto " + order;
+        const node = game.editorHierarchy?.getNode(data.uuid);
+        if (node) node.name = node.customName = props.name;
+    }
+    props.checkpointOrder = order;
+}
+
 export function circuits(scene: THREE.Scene): Map<string, Point[]> {
     const groups = new Map<string, Point[]>();
     for (const obj of scene.children) {
@@ -75,6 +93,7 @@ export function circuitSettings(p: Partial<CircuitSettings>): CircuitSettings {
         circuitId: p.circuitId || THREE.MathUtils.generateUUID(),
         circuitName: p.circuitName?.trim() || "Circuito 1",
         ordered: p.ordered !== false,
+        reversed: p.reversed === true,
         lapsToWin: normalizeLapGoal(p.lapsToWin),
         lapSignal: p.lapSignal || "",
         showProgress: p.showProgress !== false,

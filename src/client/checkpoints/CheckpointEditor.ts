@@ -1,7 +1,10 @@
-import { pointLabel, renderCheckpointRoles } from "./CheckpointRoles";
+import { pointLabel, renderCheckpointRoles, renderCircuitDirection } from "./CheckpointRoles";
 import { renderRecoveryPanel } from "./RecoveryPanel";
 import * as THREE from "three";
-import { CHECKPOINT, CHECKPOINT_WALL, lapTime, normalizeLapGoal, selectedCheckpoints, requiredForLap, circuits, circuitSettings, resizeCheckpoint, type Point, type CircuitSettings } from "./CheckpointCircuit";
+import {
+    CHECKPOINT, CHECKPOINT_WALL, lapTime, normalizeLapGoal, selectedCheckpoints, requiredForLap, circuits,
+    circuitSettings, resizeCheckpoint, reverseAfterStart, setCheckpointOrder, type Point, type CircuitSettings
+} from "./CheckpointCircuit";
 import type { CheckpointSystem } from "./CheckpointSystem";
 
 const control = "min-width:0;background:#222a30;color:#e8f3f1;border:1px solid #455458;border-radius:5px;padding:6px;font:inherit;";
@@ -134,6 +137,22 @@ export class CheckpointEditor {
             }
         });
         requestAnimationFrame(() => { list.scrollTop = Math.max(0, index - 2) * 35; });
+        const settings = linkedRoad?.roadSettings;
+        renderCircuitDirection(box, !!props.reversed, !settings || (settings.closed && settings.points.length >= 3), reversed => {
+            if (settings?.checkpoints) {
+                // The road owns the order and must also reproduce it after a rebuild.
+                settings.checkpoints.reversed = reversed;
+                linkedRoad.syncTransformFromMesh();
+                game.broadcastObjectUpdate(linkedRoad);
+            } else {
+                reverseAfterStart(points).forEach((p, i) => {
+                    setCheckpointOrder(game, p, i + 1);
+                    p.userData.logicProperties.reversed = reversed;
+                });
+            }
+            commit(points);
+            redraw();
+        });
         const tabs = row(box);
         const content = document.createElement("div");
         content.style.cssText = "display:flex;flex-direction:column;gap:8px";

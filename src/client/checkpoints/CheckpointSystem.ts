@@ -51,10 +51,11 @@ function readProgress(value: any, points: Point[], route: string): Progress {
 }
 
 function routeKey(points: Point[]) {
-    const { ordered, lapsToWin } = points[0]!.userData.logicProperties;
+    const { ordered, lapsToWin, reversed } = points[0]!.userData.logicProperties;
     const route = points.filter(requiredForLap);
     const key = JSON.stringify([ordered, ...route.map(p => p.userData.uuid), ...(route[0]?.userData.logicProperties.startFinish ? ["return"] : [])]);
-    return lapsToWin ? `race:${lapsToWin}:${key}` : key;
+    // Even one or two mandatory gates have the same IDs in both directions.
+    return (reversed ? "reverse:" : "") + (lapsToWin ? `race:${lapsToWin}:${key}` : key);
 }
 
 /** Each client detects its own contacts. Remote reports never activate local player effects. */
@@ -173,7 +174,7 @@ export class CheckpointSystem extends EventTarget {
                 rows.push({ ...report, playerId, name: network?.remotePlayers?.get(playerId)?.playerName || report.name || playerId });
             }
         }
-        const { lapsToWin: goal, roadId, ordered } = points[0]!.userData.logicProperties;
+        const { lapsToWin: goal, roadId, ordered, reversed } = points[0]!.userData.logicProperties;
         const road = roadId && this.game.resolveObject3D?.(roadId);
         const course = road?.geometry?.userData.roadRings > 1 ? RaceCourse.for(road) : undefined;
         const route = points.filter(requiredForLap);
@@ -189,6 +190,7 @@ export class CheckpointSystem extends EventTarget {
             if (marker && ordered && row.visited.length && (!goal || row.laps < goal)) {
                 const next = route[row.visited.length] ?? route[0]!;
                 remaining = course!.project(next.position).u - marker.u;
+                if (reversed) remaining = -remaining;
                 if (road.roadSettings.closed && remaining < -0.001) remaining += 1;
             }
             return { ...row, local, skin, marker, remaining, course: course?.map };

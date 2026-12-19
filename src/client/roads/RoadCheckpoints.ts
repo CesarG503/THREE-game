@@ -1,7 +1,7 @@
 import { roadRingAt } from "./RoadJumps";
 import { loopLayout } from "./RoadLoops";
 import * as THREE from "three";
-import { CHECKPOINT, CHECKPOINT_WALL, circuitSettings, resizeCheckpoint, type Point } from "../checkpoints/CheckpointCircuit";
+import { CHECKPOINT, CHECKPOINT_WALL, circuitSettings, resizeCheckpoint, reverseAfterStart, setCheckpointOrder, type Point } from "../checkpoints/CheckpointCircuit";
 import type { MapBorder } from "../utils/MapObjectBorder";
 import type { RoadTrackObject } from "./RoadTrackObject";
 import type { RoadTrackSettings } from "./RoadTrackData";
@@ -17,6 +17,7 @@ type SavedGate = {
 
 export interface RoadCheckpointSettings {
     enabled: boolean;
+    reversed?: boolean;
     count: number;
     margin: number;
     manual: { id: string; u: number }[];
@@ -28,6 +29,10 @@ const retired = new WeakMap<RoadTrackObject, Record<string, SavedGate>>();
 export const maxRoadGates = 128;
 type Gate = { slot: string; u: number; manual: boolean };
 const wrap = (u: number) => ((u % 1) + 1) % 1;
+
+export function reversedCircuit(settings: RoadTrackSettings) {
+    return settings.closed && settings.points.length >= 3 && settings.checkpoints?.reversed === true;
+}
 
 export function roadStartU(settings: RoadTrackSettings, length: number) {
     if (!settings.closed || settings.points.length < 3 || !settings.hasFinishLine) return 0;
@@ -66,7 +71,9 @@ export function roadGates(settings: RoadTrackSettings, length: number): Gate[] {
         add(i === count ? "finish" : "auto-" + i, u, false);
     }
     const distance = (g: Gate) => closed ? wrap(g.u - finish) : g.u;
-    return gates.sort((a, b) => distance(a) - distance(b));
+    gates.sort((a, b) => distance(a) - distance(b));
+    // Keep slots, manual locations and the first gate fixed, even across u=0.
+    return reversedCircuit(settings) ? reverseAfterStart(gates) : gates;
 }
 
 // RoadMeshBuilder samples the curve by arc length. Each ring has two surface
@@ -117,7 +124,8 @@ export function syncRoadCheckpoints(road: RoadTrackObject) {
     retired.set(road, cache);
     const template = existing[0]?.userData;
     const previous = Object.values(cache)[0];
-    const circuit = circuitSettings({ ...(template?.logicProperties || previous?.logic || { circuitName: settings.name }), circuitId: "road:" + id });
+    const circuit = circuitSettings({ ...(template?.logicProperties || previous?.logic || { circuitName: settings.name }),
+        circuitId: "road:" + id, reversed: reversedCircuit(settings) });
     const margin = THREE.MathUtils.clamp(Number(cfg?.margin) || 0, 0, 10);
     let changed = false;
     road.updateMatrixWorld(true);
@@ -152,13 +160,9 @@ export function syncRoadCheckpoints(road: RoadTrackObject) {
         const data = point.userData;
         const props = data.logicProperties;
         props.startFinish = startFinish;
-        if (props.checkpointOrder !== order) {
-            if (props.name === "Punto " + props.checkpointOrder) {
-                props.name = data.customName = "Punto " + order;
-                const node = game.editorHierarchy?.getNode(data.uuid);
-                if (node) node.name = node.customName = props.name;
-            }
-            props.checkpointOrder = order;
+        if (props.checkpointOrder !== order || props.reversed !== circuit.reversed) {
+            setCheckpointOrder(game, point, order);
+            props.reversed = circuit.reversed;
             changed = true;
         }
         point.position.copy(pos);

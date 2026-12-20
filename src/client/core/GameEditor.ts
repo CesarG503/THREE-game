@@ -1,4 +1,6 @@
 import { getControllerDamage } from '../utils/DamageController';
+import { isTextInput } from "../input/InteractionCoordinator";
+import { worldMotionFeed } from "../fx/WorldMotionTexture";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { animate } from "animejs";
@@ -17,6 +19,16 @@ import {
 } from "../utils/MovementWaypointUtils";
 
 export function setupEditorUI(this: any) {
+	const observerButton = document.createElement("button");
+	observerButton.id = "viper-observer-open";
+	observerButton.type = "button";
+	observerButton.textContent = "Observer";
+	observerButton.setAttribute("aria-label", "Abrir VIPER Observer");
+	observerButton.style.cssText = "position:fixed;right:18px;top:18px;z-index:2100;border:1px solid #5ce1e6;border-radius:8px;background:#102631;color:#eff;padding:8px 12px;cursor:pointer;font:600 13px system-ui";
+	observerButton.onclick = () => {
+		if (!this.observerCamera?.openView()) this.showToast?.("VIPER Observer requiere editor y permiso para editar el mapa o permiso de espectador del rol.", "info");
+	};
+	document.body.appendChild(observerButton);
 	const aerialStatus = document.createElement("div");
 	aerialStatus.id = "aerial-grid-status";
 	aerialStatus.style.cssText = `
@@ -77,10 +89,14 @@ export function saveMap(this: any) {
 export type MapLoadProgressCallback = (progress: number | null, stage?: string) => void;
 
 export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCallback) {
+	this.raceRuntime?.reset();
 	if (!jsonData || !jsonData.objects) {
 		console.error("Invalid map format");
 		return;
 	}
+	// Map reloads reuse the Three.js scene; refresh editor-aid visibility once
+	// after the new authored objects have replaced the previous map.
+	this.editorVisualAidsDirty = true;
 	const reportProgress = (progress: number | null, stage?: string) => {
 		if (!onProgress) return;
 		try {
@@ -180,36 +196,55 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	void loader;
 
 	const progressStep = totalObjects <= 20 ? 1 : Math.max(1, Math.floor(totalObjects / 25));
+	const usedObjectUuids = new Set<string>(this.sceneManager.scene.children
+		.map((obj: any) => obj.userData?.uuid)
+		.filter((uuid: any) => typeof uuid === "string" && uuid.length > 0));
 	jsonData.objects.forEach((data: any, index: number) => {
-		const tempItem = new MapObjectItem(
-			"loaded_" + Math.random(),
-			data.customName || data.type || "Loaded Obj",
-			data.type,
-			"",
-			data.color,
-			data.originalScale,
-			data.texturePath || null,
-			data.textureAssetId || null,
-			data.textureSettings || null
-		);
+		let lastObj: any;
+		const childCountBeforeSpawn = this.sceneManager.scene.children.length;
+		try {
+			const tempItem = new MapObjectItem(
+				"loaded_" + Math.random(),
+				data.customName || data.type || "Loaded Obj",
+				data.type,
+				"",
+				data.color,
+				data.originalScale,
+				data.texturePath || null,
+				data.textureAssetId || null,
+				data.textureSettings || null
+			);
 
-		if (data.logicProperties) {
-			const cleanProps = { ...data.logicProperties };
-			delete cleanProps._lastDamageTime;
-			delete cleanProps._isInside;
-			if (cleanProps.accumulatedDamage !== undefined) {
-				cleanProps.accumulatedDamage = 0;
+			if (data.logicProperties) {
+				const cleanProps = { ...data.logicProperties };
+				delete cleanProps._lastDamageTime;
+				delete cleanProps._isInside;
+				if (cleanProps.accumulatedDamage !== undefined) {
+					cleanProps.accumulatedDamage = 0;
+				}
+				tempItem.logicProperties = cleanProps;
 			}
-			tempItem.logicProperties = cleanProps;
+
+			if (data.opacity !== undefined) {
+				tempItem.opacity = data.opacity;
+			}
+
+			tempItem.spawnObjectFromData(this.sceneManager.scene, this.world, data.pos, data.rot);
+			lastObj = this.sceneManager.scene.children[childCountBeforeSpawn];
+			if (!lastObj) throw new Error("Object creation did not add an object to the scene");
+		} catch (error) {
+			for (const partialObject of this.sceneManager.scene.children.slice(childCountBeforeSpawn)) {
+				if (partialObject.userData?.rigidBody) {
+					try { this.world.removeRigidBody(partialObject.userData.rigidBody); } catch (_) {}
+				}
+				this.sceneManager.scene.remove(partialObject);
+			}
+			console.warn(`[loadMap] Failed to create map object type=${data?.type || "unknown"} uuid=${data?.uuid || "missing"}; skipping object`, error);
+			if (onProgress && measurable && ((index + 1) % progressStep === 0 || index + 1 === totalObjects)) {
+				reportProgress(0.2 + 0.75 * ((index + 1) / totalObjects), `Cargando objetos (${index + 1}/${totalObjects})`);
+			}
+			return;
 		}
-
-		if (data.opacity !== undefined) {
-			tempItem.opacity = data.opacity;
-		}
-
-		tempItem.spawnObjectFromData(this.sceneManager.scene, this.world, data.pos, data.rot);
-
-		const lastObj = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
 
 		if (lastObj) {
 			if (data.authorId) {
@@ -240,13 +275,20 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 			else applyOp(lastObj);
 		}
 
-		if (data.uuid && lastObj) {
-			lastObj.userData.uuid = data.uuid;
+		const savedUuid = typeof data.uuid === "string" && data.uuid.trim().length > 0 ? data.uuid : null;
+		if (savedUuid && !usedObjectUuids.has(savedUuid)) {
+			lastObj.userData.uuid = savedUuid;
+		}
+		if (!savedUuid || usedObjectUuids.has(savedUuid)) {
+			if (savedUuid) console.warn(`[loadMap] Duplicate object uuid=${savedUuid} type=${data.type || "unknown"}; generated a new uuid`);
+			lastObj.userData.uuid = THREE.MathUtils.generateUUID();
+		}
+		lastObj.userData.originalUUID = lastObj.userData.uuid;
+		usedObjectUuids.add(lastObj.userData.uuid);
 
-			if (data.invisible) {
-				lastObj.userData.invisible = true;
-				lastObj.visible = false;
-			}
+		if (data.invisible) {
+			lastObj.userData.invisible = true;
+			lastObj.visible = false;
 		}
 
 		if (lastObj && lastObj.userData.isLadder && this.character) {
@@ -286,6 +328,10 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	if (this.editorExplorer) {
 		this.editorExplorer.renderTree();
 	}
+
+	// Roles load before gameConfig and map objects: resolve the role camera once everything exists
+	// (camera profiles and, for fixed profiles, the placed logic camera).
+	this.playerConfigManager?.refreshRoleCamera?.();
 
 	reportProgress(measurable ? 1 : null, "Mapa listo");
 	console.log("Map Loaded:", jsonData.objects.length, "objects");
@@ -574,6 +620,7 @@ export function _loadSingleMapObject(this: any, data: any) {
 	if (data.opacity !== undefined) tempItem.opacity = data.opacity;
 
 	tempItem.spawnObjectFromData(this.sceneManager.scene, this.world, data.pos, data.rot);
+	this.editorVisualAidsDirty = true;
 
 	const lastObj = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
 
@@ -637,14 +684,21 @@ export function _loadSingleMapObject(this: any, data: any) {
 
 export function deleteObjectByUuid(this: any, uuid: string) {
 	if (!uuid) return;
-	const obj = this.sceneManager.scene.children.find((c: any) => c.userData && c.userData.uuid === uuid);
+	const scene = this.sceneManager?.scene;
+	if (!scene) return;
+	let obj = scene.children.find((c: any) => c.userData?.uuid === uuid);
+	if (!obj) {
+		scene.traverse((child: any) => {
+			if (!obj && child.userData?.uuid === uuid) obj = child;
+		});
+	}
 	if (!obj) return;
 	if (obj.userData.isRoadTrack && typeof obj.dispose === "function") {
 		obj.dispose();
 	} else if (obj.userData.rigidBody) {
 		try { this.world.removeRigidBody(obj.userData.rigidBody); } catch (e) { }
 	}
-	this.sceneManager.scene.remove(obj);
+	obj.parent?.remove(obj);
 	if (this.editableMapObjects) {
 		this.editableMapObjects = this.editableMapObjects.filter((o: any) => o.userData?.uuid !== uuid);
 	}
@@ -826,6 +880,11 @@ export function updateButtonInteraction(this: any, dt: number) {
 
 export function emitSignal(this: any, signalId: string) {
 	console.log("Emitting Signal:", signalId);
+	let isRaceSignal = false;
+	this.sceneManager?.scene?.traverse?.((object: any) => {
+		if (object.userData?.uuid === signalId && object.userData?.logicProperties?.race) isRaceSignal = true;
+	});
+	if (!isRaceSignal) this.observerCamera?.onRaceEvent?.("trigger");
 
 	if (signalId === "kill_player" || signalId === "trap_kill") {
 		if (this.deathManager && this.character && !this.character.isDead) {
@@ -839,6 +898,9 @@ export function emitSignal(this: any, signalId: string) {
 
 	// Death experience phases can wait for map signals.
 	this.deathManager?.onLogicSignal?.(signalId);
+	// The Viper Motion HUD presents signals; it never acts on them.
+	this.motionHud?.onLogicSignal(signalId);
+	worldMotionFeed.onLogicSignal(signalId);
 
 	if (this.sceneManager && this.sceneManager.scene) {
 		this.sceneManager.scene.traverse((obj: any) => {
@@ -905,6 +967,25 @@ export function emitSignal(this: any, signalId: string) {
 	}
 }
 
+const completedSessions = new WeakSet<object>();
+
+function completeFromLocalTrigger(game: any, object: THREE.Object3D) {
+	if (completedSessions.has(game) || game.gameMode !== "play" ||
+		!game.character?.rigidBody || game.character.isDead ||
+		document.documentElement?.dataset.routeLoading === "true") return;
+
+	const data = game.activePlatformMap?.currentVersion?.data;
+	const { uuid, mapObjectType } = object.userData;
+	if (typeof uuid !== "string" || !uuid.trim() ||
+		(mapObjectType !== "interaction_button" && mapObjectType !== "interactive_collision")) return;
+	if (!Array.isArray(data?.objects) || !data.objects.some((entry: any) => entry?.uuid === uuid && entry.type === mapObjectType)) return;
+	if (!Array.isArray(data.gameConfig?.sequences) ||
+		!data.gameConfig.sequences.some((block: any) => block?.type === "end_game" && block.triggerObjectId === uuid)) return;
+
+	completedSessions.add(game);
+	game.showToast?.("¡Experiencia completada!", "success");
+}
+
 export function triggerButton(this: any, buttonObj: any) {
 	console.log("Button Triggered!", buttonObj.userData.uuid);
 
@@ -923,6 +1004,7 @@ export function triggerButton(this: any, buttonObj: any) {
 	if (props.oneShot) props.triggered = true;
 
 	this.emitSignal(buttonObj.userData.uuid);
+	completeFromLocalTrigger(this, buttonObj);
 }
 
 export function updateCollisionLogic(this: any, dt: number) {
@@ -986,11 +1068,25 @@ export function updateCollisionLogic(this: any, dt: number) {
 				}
 
 				if (props.triggerOnEnter || props.triggerOnTouch) {
+					this.raceRuntime?.enterZone(obj);
 					console.log("Interactive Collision Triggered:", obj.userData.uuid);
 					this.emitSignal(obj.userData.uuid);
+					completeFromLocalTrigger(this, obj);
 				}
 			} else if (!intersects && props._isInside) {
 				props._isInside = false;
+			}
+
+			// Camera zones track the local player's overlap independently of signal/checkpoint state.
+			// This also handles changing from editor to gameplay while already standing inside a zone.
+			if (props.cameraZone) {
+				if (intersects && this.gameMode !== "editor" && !obj.userData._cameraZoneInside) {
+					obj.userData._cameraZoneInside = true;
+					this.logicCameraSystem?.enterCameraZone?.(obj);
+				} else if ((!intersects || this.gameMode === "editor") && obj.userData._cameraZoneInside) {
+					obj.userData._cameraZoneInside = false;
+					this.logicCameraSystem?.exitCameraZone?.(obj);
+				}
 			}
 
 			if (intersects && (props.killPlayer || props.isTrap || props.action === "kill_player")) {
@@ -1575,6 +1671,7 @@ export function triggerGravitySphere(this: any, sphereObj: any) {
 	};
 
 	const keydownHandler = (e: KeyboardEvent) => {
+		if (isTextInput(e.target) || isTextInput(document.activeElement)) return;
 		const k = e.key.toLowerCase();
 		if (k === "escape") {
 			e.preventDefault();

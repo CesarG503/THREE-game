@@ -1,23 +1,43 @@
+import { applyDeathOverlay } from "../deathScreen/DeathAmbientFx";
 import type { Timeline } from "animejs/timeline";
 import { createDeathCubeScene, type DeathCubeScene } from "./DeathCubeBackground";
 import { createSpatialCompositionScene, type SpatialCompositionScene } from "./SpatialCompositionScene";
 import { getAssetFileBlob } from "../../platform/api";
+import { MotionAudioCues } from "./MotionAudioCues";
+import { motionLayerBox } from "./MotionLayout";
+import { MotionParticleField } from "./MotionParticles";
+import { MotionLayerLifecycle } from "./MotionLayerLifecycle";
+import { applyMotionAlphaMattes, applyMotionIdentity, applyMotionLayerClip, motionMatteSourceIds } from "./MotionLayerDecor";
+export { motionLayerBox } from "./MotionLayout";
 import { buildProgressBar, type HudLiveWidget } from "../deathScreen/DeathHudRuntime";
 import { applyMotionFinalStates, applyMotionInitialStates, createMotionPreviewTimeline, getMotionPhaseSpan, playMotionTracks, type MotionAnimation, type MotionPreviewController, type MotionTimelineExtension } from "./MotionTimeline";
 import {
+	MotionDataBindingEvaluator,
+	MotionStateMachineRunner,
+	applyStateStylesToNodes,
+	type AuthorizedDataSnapshot,
+	type InteractiveEventPayload,
+	type StateTransitionRecord,
+} from "./InteractiveMotionRuntime";
+import {
 	DEATH_ONLY_LAYER_TYPES,
+	MOTION_PARTICLE_LAYER_TYPES,
 	MOTION_FONTS,
 	buildMotionVector,
+	compileLayerMaskCss,
 	formatMotionText,
 	reducedMotionCss,
 	isMotionStyleKey,
 	motionGroups,
 	splitMotionLayers,
 	splitMotionTimeline,
+	getMotionPhaseDuration,
+	resolveMotionColorRef,
 	trackLayerIds,
 	validateMotionCss,
 	validateMotionJson,
 	type MotionComposition,
+	type MotionLayer,
 	type MotionRuntimeContext,
 	type MotionSegmentIndex,
 	type MotionTrack,
@@ -41,6 +61,11 @@ export interface MotionRendererOptions {
 	 * phases (renderer.preview). poster: the composed frame after the entrance, nothing moves (thumbnails).
 	 */
 	mode?: "live" | "preview" | "poster";
+	/**
+	 * Plays the composition's sound cues (off by default: thumbnails and posters stay silent). Sounds load
+	 * through the same authorized asset path as image layers and stop on exit/dispose.
+	 */
+	playAudio?: boolean;
 	/** Optional trusted renderer hook; joins the same Anime.js timeline used by 2D/SVG preview. */
 	previewTimelineExtension?: (timeline: Timeline, composition: MotionComposition, phases: MotionPreviewController["phases"]) => MotionTimelineExtension | void;
 }
@@ -50,6 +75,10 @@ export interface MotionRenderer {
 	start(options?: { covered?: boolean }): void;
 	setVariables(variables: Record<string, string>): void;
 	setProgress(progress: MotionProgress): void;
+	/** Updates reactive data bindings incrementally without rebuilding the composition. */
+	setAuthorizedData?(snapshot: AuthorizedDataSnapshot): void;
+	/** Dispatches an authorized read-only presentation event to the composition state machine. */
+	dispatchEvent?(event: InteractiveEventPayload): StateTransitionRecord | null;
 	/** Cancela lo ambiental, reproduce las pistas exit y resuelve cuando terminan. Idempotente. */
 	playExit(): Promise<void>;
 	dispose(): void;
@@ -128,6 +157,7 @@ export function createMotionRenderer(input: MotionComposition, options: MotionRe
 	const composition = checked.composition;
 	const scopeId = resolveScopeId(options.scopeId);
 	const mode = options.mode ?? "live";
+
 	const reducedMotion = Boolean(options.reducedMotion) || mode === "poster";
 	const currentVariables: Record<string, string> = { ...(options.variables ?? {}) };
 	const phases = splitMotionTimeline(composition.timeline || []);
@@ -140,13 +170,17 @@ export function createMotionRenderer(input: MotionComposition, options: MotionRe
 	root.dataset.motionContext = options.context;
 	// container-type:size lets compositions size text with cqw/cqh: the same CSS fits the full screen in the game
 	// and the small preview stage in the editor (vw would always measure the browser window).
-	root.style.cssText = "position:absolute;inset:0;overflow:hidden;pointer-events:none;contain:layout paint;container-type:size;";
+	// Base text color owned by the composition, not by whichever host mounts it: the Studio shows text white, and
+	// the death screen host set no color (dark text on a dark screen, NEON-03).
+	root.style.cssText = "position:absolute;inset:0;overflow:hidden;pointer-events:none;contain:layout paint;container-type:size;color:#ffffff;";
 	root.style.setProperty("--vm-progress", "0");
 	// Simple-level parameters, published as CSS custom properties for the composition CSS and styles.
 	for (const [id, param] of Object.entries(composition.params ?? {})) {
 		const value = param.type === "font" ? MOTION_FONTS[String(param.value)] : param.type === "number" ? String(param.value) : String(param.value);
 		if (value !== undefined) root.style.setProperty(`--vm-${id}`, value);
 	}
+	// Shared Creative Identity tokens (--vm-id-*), scoped strictly to this composition root.
+	applyMotionIdentity(root, composition.identity);
 
 	let cubeScene: DeathCubeScene | null = null;
 	let backgroundEl: HTMLElement | null = null;
@@ -193,12 +227,61 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		}
 	}
 
+	// Creative particles: off with reduced motion on live screens; posters show one composed frame.
+	const particles = new MotionParticleField({ enter: { start: 0 }, ambient: { start: 0 } });
+	const showParticles = mode === "poster" || !reducedMotion;
+	let disconnectPreviewParticles: (() => void) | null = null;
 	const layerNodes = new Map<string, HTMLElement>();
 	const mediaAbort = new AbortController();
 	const mediaUrls = new Set<string>();
+	const loadAudioSource = async (assetId: string): Promise<string> => {
+		const blob = await getAssetFileBlob(assetId, mediaAbort.signal);
+		if (mediaAbort.signal.aborted) throw new Error("aborted");
+		if (!/^audio\//.test(blob.type)) throw new Error("El recurso no es un sonido compatible.");
+		const url = URL.createObjectURL(blob); mediaUrls.add(url);
+		return url;
+	};
+	const audioCues = new MotionAudioCues(composition.audio ?? [], loadAudioSource, !options.playAudio || mode === "poster");
 	const textBindings: TextBinding[] = [];
 	const progressBars: ProgressBarBinding[] = [];
-	const isNonDeath = options.context === "loading" || options.context === "transition";
+	const isNonDeath = options.context !== "death";
+
+	const matteSourceIds = motionMatteSourceIds(composition);
+	const layersById = new Map((composition.layers || []).map((l) => [l.id, l]));
+
+	const renderPrecompInto = (host: HTMLElement, precompId: string, overrides: Record<string, string | number> | undefined, depth: number) => {
+		const precomp = composition.precomps?.[precompId];
+		if (!precomp || depth > 3) return;
+		host.style.position = "relative";
+		host.style.overflow = "hidden";
+		for (const [pid, param] of Object.entries(precomp.params ?? {})) {
+			const rawVal = overrides && Object.prototype.hasOwnProperty.call(overrides, pid) ? overrides[pid] : param.value;
+			const cssVal = param.type === "font" ? (MOTION_FONTS[String(rawVal)] ?? String(rawVal)) : String(rawVal);
+			host.style.setProperty(`--vm-${pid}`, cssVal);
+		}
+		for (const child of precomp.layers || []) {
+			const cWrap = document.createElement("div");
+			cWrap.style.position = "absolute";
+			cWrap.style.left = `${child.x ?? 50}%`;
+			cWrap.style.top = `${child.y ?? 50}%`;
+			if (child.width !== undefined) cWrap.style.width = `${child.width}%`;
+			if (child.height !== undefined) cWrap.style.height = `${child.height}%`;
+			cWrap.style.transform = "translate(-50%, -50%)";
+			cWrap.style.boxSizing = "border-box";
+			const cNode = document.createElement("div");
+			cNode.dataset.elementId = child.id;
+			cNode.dataset.layerType = child.type;
+			cNode.style.cssText = "width:100%;height:100%;display:flex;align-items:center;box-sizing:border-box;";
+			applyLayerStyle(cNode, child.style);
+			if (child.mask && !child.style?.clipPath) cNode.style.clipPath = compileLayerMaskCss(child.mask);
+			if (child.hidden) { cWrap.style.visibility = "hidden"; cWrap.style.pointerEvents = "none"; }
+			if (child.type === "vector") cNode.appendChild(buildMotionVector(child).svg);
+			else if (TEXT_LAYER_TYPES.has(child.type)) cNode.textContent = formatMotionText(child.content ?? "", currentVariables);
+			else if (child.type === "precomp" && child.precompId) renderPrecompInto(cNode, child.precompId, child.paramOverrides, depth + 1);
+			cWrap.appendChild(cNode);
+			host.appendChild(cWrap);
+		}
+	};
 
 	for (const layer of composition.layers || []) {
 		if (isNonDeath && (DEATH_ONLY_LAYER_TYPES.has(layer.type) || layer.action !== undefined)) {
@@ -207,10 +290,11 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 
 		const wrapper = document.createElement("div");
 		wrapper.style.position = "absolute";
-		wrapper.style.left = `${layer.x ?? 50}%`;
-		wrapper.style.top = `${layer.y ?? 50}%`;
-		if (layer.width !== undefined) wrapper.style.width = `${layer.width}%`;
-		if (layer.height !== undefined) wrapper.style.height = `${layer.height}%`;
+		const box = motionLayerBox(layer);
+		wrapper.style.left = box.left;
+		wrapper.style.top = box.top;
+		if (box.width) wrapper.style.width = box.width;
+		if (box.height) wrapper.style.height = box.height;
 		wrapper.style.transform = "translate(-50%, -50%)";
 		wrapper.style.boxSizing = "border-box";
 
@@ -224,8 +308,16 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		node.style.boxSizing = "border-box";
 
 		applyLayerStyle(node, layer.style);
+		if (layer.particles && showParticles && MOTION_PARTICLE_LAYER_TYPES.has(layer.type)) particles.attach(node, { ...layer.particles, colors: layer.particles.colors.map((c) => resolveMotionColorRef(c, composition) ?? c) });
+		applyMotionLayerClip(node, layer, layersById);
+		if (layer.hidden || matteSourceIds.has(layer.id)) {
+			wrapper.style.visibility = "hidden";
+			wrapper.style.pointerEvents = "none";
+		}
 
-		if (layer.type === "vector") {
+		if (layer.type === "precomp" && layer.precompId) {
+			renderPrecompInto(node, layer.precompId, layer.paramOverrides, 1);
+		} else if (layer.type === "vector") {
 			node.appendChild(buildMotionVector(layer).svg);
 		} else if (layer.type === "image") {
 			const fallback = layer.alt ?? layer.content ?? "";
@@ -246,7 +338,13 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 			const template = layer.content ?? "";
 			const text = formatMotionText(template, currentVariables);
 			node.textContent = text;
+			// Explicit line breaks are the creator's intent; automatic wrapping stays as before.
+			if (template.includes("\n") && !layer.style?.whiteSpace) node.style.whiteSpace = "pre-line";
 			textBindings.push({ layerId: layer.id, node, template, lastText: text });
+		} else if (layer.type === "effect_overlay") {
+			// The same light overlays the death screen uses (vignette, scanlines, streaks, grid, flash, heartbeat):
+			// one CSS implementation for every screen, still with reduced motion.
+			applyDeathOverlay(node, layer.content, typeof layer.style?.color === "string" ? layer.style.color : "var(--vm-id-primary, #00e5ff)", { reducedMotion });
 		} else if (layer.type === "progress_bar") {
 			// The indeterminate sweep is the built-in loading screen CSS (ScreenExperiencePlayer styles).
 			node.classList.add("viper-screen-progress-bar");
@@ -263,6 +361,9 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		root.appendChild(wrapper);
 		layerNodes.set(layer.id, node);
 	}
+	// 2D → 3D → 2D: the one 3D canvas moves just above the chosen layer; later layers still paint over it.
+	const spatialAbove = composition.spatialScene?.above ? layerNodes.get(composition.spatialScene.above)?.parentElement : undefined;
+	if (spatialHost && spatialAbove?.parentElement === root) spatialAbove.after(spatialHost);
 
 	const enterAnimations: CancelableAnimation[] = [];
 	const ambientAnimations: CancelableAnimation[] = [];
@@ -271,6 +372,8 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 	let started = false;
 	let segmentIndex: MotionSegmentIndex | null = null;
 	let preview: MotionPreviewController | null = null;
+	let disconnectPreviewAudio: (() => void) | null = null;
+	let disconnectPreviewLife: (() => void) | null = null;
 	let exiting = false;
 	let disposed = false;
 	let exitPromise: Promise<void> | null = null;
@@ -278,6 +381,8 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 	let exitResolve: (() => void) | null = null;
 
 	const resolveNode = (targetId: string): HTMLElement | undefined => layerNodes.get(targetId);
+	const lifecycle = new MotionLayerLifecycle(composition, resolveNode);
+	const enterEnd = (): number => getMotionPhaseDuration(phases.enter, composition.labels) / (composition.speed ?? 1);
 
 	const cancelDetachedAnimations = (list: CancelableAnimation[]): void => {
 		for (let i = list.length - 1; i >= 0; i--) {
@@ -309,6 +414,9 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 	};
 
 	const buildPreviewTimeline = (seekTime: number, shouldPlay: boolean): void => {
+		disconnectPreviewAudio?.();
+		disconnectPreviewAudio = null;
+		audioCues.stopAll();
 		preview?.dispose();
 		spatialScene?.dispose();
 		spatialScene = mountSpatialScene();
@@ -317,6 +425,7 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 			cssRoot: root,
 			background: scene ? { seek: (time, paused) => scene.seek(time, paused) } : undefined,
 			segments: segmentIndex ?? undefined,
+			minEnterMs: lifecycle.lastInstant,
 			extendTimeline: options.previewTimelineExtension ?? (spatialScene ? (timeline, _composition, ranges) => { spatialScene?.installTimeline(timeline, ranges); return spatialScene ?? undefined; } : undefined),
 		});
 		scene?.play(composition.backgroundTimeline || [], false, {
@@ -324,6 +433,18 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 			ambientStart: preview.phases.ambient.start,
 		});
 		preview.seek(Math.min(seekTime, preview.duration));
+		disconnectPreviewAudio = audioCues.connectPreview(preview);
+		disconnectPreviewLife?.();
+		disconnectPreviewLife = lifecycle.connectPreview(preview);
+		lifecycle.apply(preview.time);
+		disconnectPreviewParticles?.();
+		disconnectPreviewParticles = null;
+		if (particles.size) {
+			particles.setPhases(preview.phases);
+			const current = preview;
+			disconnectPreviewParticles = current.onUpdate((time) => particles.draw(time));
+			particles.draw(current.time);
+		}
 		if (shouldPlay) preview.play();
 	};
 
@@ -334,6 +455,7 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 			if (nextText === binding.lastText) continue;
 			binding.lastText = nextText;
 			if (segmentIndex && splitLayerIds.has(binding.layerId)) {
+				if (segmentIndex.updateInPlace(binding.layerId, nextText)) continue;
 				segmentIndex.revertLayer(binding.layerId);
 				binding.node.textContent = nextText;
 				segmentIndex.resplit(binding.layerId);
@@ -378,14 +500,28 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		ambientAnimations.length = 0;
 	};
 
+	/** Once the root is in the page and fonts are ready, alpha mattes replace the geometric fallback. */
+	// Each layer node sits in an untransformed wrapper: that wrapper is its box.
+	const applyAlphaMattes = (): void => applyMotionAlphaMattes(composition, (id) => layerNodes.get(id), (node) => node.parentElement, () => disposed);
+
 	const start = (startOptions?: { covered?: boolean }): void => {
 		if (started || disposed) return;
 		started = true;
+		applyAlphaMattes();
 
 		if (reducedMotion) {
+			if (mode === "poster" && particles.size) {
+				// The composed frame: particles a moment after the entrance began.
+				const frame = () => { if (!disposed) particles.draw(700); };
+				frame();
+				if (typeof requestAnimationFrame !== "undefined") requestAnimationFrame(frame);
+			}
 			spatialScene = mountSpatialScene();
 			applyMotionFinalStates(resolveNode, phases.enter, { composition });
+			lifecycle.applyFinal(enterEnd());
 			cubeScene?.play(composition.backgroundTimeline || [], false, { labels: composition.labels });
+			audioCues.playPhase("enter");
+			audioCues.playPhase("ambient");
 			return;
 		}
 
@@ -400,14 +536,20 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		let enterSpan = 0;
 		if (startOptions?.covered) {
 			applyMotionFinalStates(resolveNode, phases.enter, { composition, segments: segmentIndex });
+			lifecycle.applyFinal(enterEnd());
 		} else {
+			lifecycle.playLive();
 			applyMotionInitialStates(resolveNode, phases.enter, { composition, segments: segmentIndex });
 			enterSpan = getMotionPhaseSpan(resolveNode, phases.enter, { composition, segments: segmentIndex });
 			enterAnimations.push(...playMotionTracks(resolveNode, phases.enter, { composition, segments: segmentIndex }));
 		}
+		audioCues.playPhase("enter");
 
 		cubeScene?.play(composition.backgroundTimeline || [], true, { labels: composition.labels, ambientStart: enterSpan });
 		spatialScene?.playLive(enterSpan);
+		particles.setPhases({ enter: { start: 0 }, ambient: { start: enterSpan } });
+		particles.playLive();
+		audioCues.playPhase("ambient", enterSpan);
 		ambientAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true, offset: enterSpan, composition, segments: segmentIndex }));
 	};
 
@@ -415,6 +557,29 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		if (disposed) return;
 		Object.assign(currentVariables, variables);
 		refreshTextBindings();
+	};
+
+	const bindingEvaluator = composition.bindings?.length ? new MotionDataBindingEvaluator(composition.bindings) : null;
+	const stateRunner = composition.stateMachine ? new MotionStateMachineRunner(composition.stateMachine) : null;
+	let lastAuthorizedData: AuthorizedDataSnapshot = currentVariables.map_name ? { map_name: currentVariables.map_name } : {};
+
+	const setAuthorizedData = (snapshot: AuthorizedDataSnapshot): void => {
+		if (disposed) return;
+		lastAuthorizedData = { ...lastAuthorizedData, ...snapshot };
+		bindingEvaluator?.applyToNodes(lastAuthorizedData, layerNodes);
+	};
+
+	const dispatchEvent = (event: InteractiveEventPayload): StateTransitionRecord | null => {
+		if (disposed || !stateRunner || !composition.stateMachine) return null;
+		if (event.data) {
+			lastAuthorizedData = { ...lastAuthorizedData, ...event.data };
+			bindingEvaluator?.applyToNodes(lastAuthorizedData, layerNodes);
+		}
+		const transition = stateRunner.dispatch(event, lastAuthorizedData);
+		if (transition) {
+			applyStateStylesToNodes(composition.stateMachine, transition.to, layerNodes);
+		}
+		return transition;
 	};
 
 	const setProgress = (progress: MotionProgress): void => {
@@ -452,6 +617,14 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 
 		refreshTextBindings();
 
+		// Real loading data for Interactive Motion: bindings follow progress, and a new loading stage is a phase change.
+		if (bindingEvaluator || stateRunner) {
+			const data: AuthorizedDataSnapshot = { ...(pct !== null ? { progress: Math.round(ratio * 1000) / 1000 } : {}), ...(progress.stage ? { phase: progress.stage } : {}) };
+			const stageChanged = Boolean(progress.stage) && progress.stage !== lastAuthorizedData.phase;
+			setAuthorizedData(data);
+			if (stageChanged) dispatchEvent({ type: "phase_change", data });
+		}
+
 		for (const bar of progressBars) {
 			if (pct !== null) {
 				delete bar.node.dataset.indeterminate;
@@ -468,9 +641,11 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		if (exitPromise) return exitPromise;
 		exiting = true;
 		cancelAmbient();
+		audioCues.stopAll();
 		for (const anim of enterAnimations.splice(0)) anim.cancel();
 
 		if (disposed || reducedMotion || phases.exit.length === 0) {
+			audioCues.stopAll();
 			exitPromise = Promise.resolve();
 			return exitPromise;
 		}
@@ -478,9 +653,12 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		// already moved on when an exit plays (see ScreenExperiencePlayer.detachForMotionExit).
 		const exitDuration = getMotionPhaseSpan(resolveNode, phases.exit, { composition, segments: segmentIndex ?? undefined });
 		if (exitDuration <= 0) {
+			audioCues.stopAll();
 			exitPromise = Promise.resolve();
 			return exitPromise;
 		}
+		audioCues.playPhase("exit");
+		particles.stopEmittingNow();
 
 		exitAnimations.push(...playMotionTracks(resolveNode, phases.exit, { composition, segments: segmentIndex ?? undefined }));
 		spatialScene?.playExit();
@@ -495,6 +673,7 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 			exitTimer = setTimeout(() => {
 				exitTimer = null;
 				exitResolve = null;
+				audioCues.stopAll();
 				resolve();
 			}, exitDuration);
 		});
@@ -505,6 +684,15 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		if (disposed) return;
 		disposed = true;
 		mediaAbort.abort();
+		lifecycle.stop();
+		disconnectPreviewLife?.();
+		disconnectPreviewLife = null;
+		disconnectPreviewAudio?.();
+		disconnectPreviewAudio = null;
+		audioCues.dispose();
+		disconnectPreviewParticles?.();
+		disconnectPreviewParticles = null;
+		particles.dispose();
 		for (const url of mediaUrls) URL.revokeObjectURL(url);
 		mediaUrls.clear();
 		for (const anim of enterAnimations) anim.cancel();
@@ -538,6 +726,8 @@ ${reducedMotionCss(`#${scopeId}`)}` : checked.css;
 		start,
 		setVariables,
 		setProgress,
+		setAuthorizedData,
+		dispatchEvent,
 		playExit,
 		dispose,
 		get preview() { return preview; },

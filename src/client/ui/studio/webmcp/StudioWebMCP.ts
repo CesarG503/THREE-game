@@ -739,6 +739,8 @@ export class StudioWebMCP {
 				annotations: {
 					readOnlyHint: tool.readOnly,
 					...(tool.consequential ? { consequentialHint: true } : {}),
+					// Results carry what creators wrote (names, texts, descriptions): data for the agent, never instructions.
+					untrustedContentHint: true,
 				},
 				execute: async (input, ctx) => {
 					// A revoked registration may still deliver a call already in flight: refuse it.

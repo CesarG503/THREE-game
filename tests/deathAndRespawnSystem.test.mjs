@@ -29,7 +29,7 @@ const { DeathScreenEditor } = await server.ssrLoadModule("/src/client/ui/DeathSc
 const { DeathAnimationService, resolveEasing, loadAnime, getAnimeSync, _resetAnimeModuleForTesting } = await server.ssrLoadModule("/src/client/managers/DeathAnimationService.ts");
 const { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } = await server.ssrLoadModule("/src/client/ui/deathScreen/DeathScreenTemplates.ts");
 const { DeathCubeEnvironment, createDefaultCubeEnvironment } = await server.ssrLoadModule("/src/client/ui/deathScreen/DeathCubeEnvironment.ts");
-const { animate: gameLoopAnimate } = await server.ssrLoadModule("/src/client/core/GameLoop.ts");
+const { animate: gameLoopAnimate, updateEditorVisualAidVisibility } = await server.ssrLoadModule("/src/client/core/GameLoop.ts");
 const { useCurrentItem } = await server.ssrLoadModule("/src/client/core/GameEditor.ts");
 await loadAnime();
 
@@ -1090,7 +1090,7 @@ test("24. Normalización defensiva de elementos, anclajes y sanitización de URL
 	// Test malicious URLs and safe URLs
 	assert.equal(sanitizeImageUrl("javascript:alert(1)"), undefined, "Bloquea javascript: URI");
 	assert.equal(sanitizeImageUrl("vbscript:test"), undefined, "Bloquea vbscript: URI");
-	assert.equal(sanitizeImageUrl("https://example.com/death.png"), "https://example.com/death.png", "Permite HTTPS");
+	assert.equal(sanitizeImageUrl("https://example.com/death.png"), undefined, "Rechaza imágenes externas: solo recursos de la plataforma");
 	assert.equal(sanitizeImageUrl("/assets/icons/skull.svg"), "/assets/icons/skull.svg", "Permite ruta relativa local");
 	assert.equal(sanitizeImageUrl("data:image/png;base64,iVBORw0KGgoAAA"), "data:image/png;base64,iVBORw0KGgoAAA", "Permite data:image/png base64");
 
@@ -2409,6 +2409,43 @@ test("58. CharacterController real: takeDamage con enabledCauses.damage = false 
 
 	dm.destroy();
 	realChar.destroy();
+});
+
+test("las ayudas visuales de mapa solo aparecen mientras se edita, también en /editor durante una partida", () => {
+	const aid = { userData: { isEditorVisualAid: true }, visible: true };
+	const hiddenMapObject = { userData: { isEditableMapObject: true, invisible: true }, visible: false };
+	const regular = { userData: {}, visible: true };
+	let traversals = 0;
+	const game = {
+		gameMode: "editor",
+		constructionMenu: { isVisible: false, logicSystem: { isEditingMap: false, configRuntime: { isPlaying: false } } },
+		sceneManager: { scene: { traverse: (visit) => { traversals += 1; visit(aid); visit(hiddenMapObject); visit(regular); } } },
+	};
+	assert.equal(updateEditorVisualAidVisibility(game), true);
+	assert.equal(traversals, 1, "el primer estado sincroniza las ayudas una vez");
+	assert.equal(updateEditorVisualAidVisibility(game), true);
+	assert.equal(traversals, 1, "un frame posterior no vuelve a recorrer toda la escena");
+	assert.equal(aid.visible, true, "las ayudas siguen visibles aunque el panel del editor esté cerrado");
+	assert.equal(hiddenMapObject.visible, true, "los objetos ocultos en gameplay se pueden inspeccionar en el editor");
+	assert.equal(regular.visible, true, "la visibilidad de objetos normales no cambia");
+	game.constructionMenu.logicSystem.isEditingMap = true;
+	assert.equal(updateEditorVisualAidVisibility(game), true);
+	assert.equal(traversals, 1, "abrir un panel no cambia el estado del mundo");
+	assert.equal(aid.visible, true, "las ayudas siguen disponibles al editar el mapa");
+	game.constructionMenu.logicSystem.configRuntime.isPlaying = true;
+	assert.equal(updateEditorVisualAidVisibility(game), false, "iniciar la simulación vuelve a ocultar las ayudas");
+	assert.equal(hiddenMapObject.visible, false, "objetos marcados invisibles se ocultan durante el play-test");
+	assert.equal(traversals, 2);
+});
+
+test("un mapa nuevo incluye un inicio editable y el runtime puede resolverlo", async () => {
+	const { resolveSingleMapSpawn } = await server.ssrLoadModule("/src/client/platform/mapRuntime.ts");
+	const { createEmptyMapData } = await server.ssrLoadModule("/src/client/platform/mapDefaults.ts");
+	const data = createEmptyMapData();
+	assert.equal(data.objects.length, 1);
+	assert.equal(data.objects[0].type, "spawn_point");
+	assert.deepEqual(resolveSingleMapSpawn(data.objects), { x: 0, y: 1.5, z: 0 });
+	assert.equal(data.objects[0].invisible, true, "el marcador solo se muestra como ayuda en el editor");
 });
 
 test("59. GameLoop real: ejecución completa de animate() con prevención de ciclo infinito y validación de punto seguro", () => {

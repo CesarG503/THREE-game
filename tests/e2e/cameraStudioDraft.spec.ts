@@ -169,7 +169,7 @@ test("Camera Studio explores templates as drafts, previews edits, applies, assig
 	});
 	expect(current.count).toBe(baseline.count);
 	expect(current.profileCountInPreview).toBe(true);
-	expect(current.actionLabels).toEqual(["Probar en mi mapa", "Aplicar a mi rol", "Aplicar y crear perfil"]);
+	expect(current.actionLabels).toEqual(["Probar en mi mapa", "Crear perfil sin asignar", "Usar como cámara inicial"]);
 	await expect.poll(() => page.evaluate(() => (window as any).game.cameraPreviewStage.frames)).toBeGreaterThan(2);
 	await page.screenshot({ path: test.info().outputPath("camera-studio-desktop.png") });
 	await panel.getByRole("button", { name: "Probar en mi mapa" }).click();
@@ -193,12 +193,9 @@ test("Camera Studio explores templates as drafts, previews edits, applies, assig
 	await panel.locator(".camera-control").filter({ hasText: "Campo de visión" }).locator('input[type="number"]').fill("84");
 	await panel.locator(".camera-control").filter({ hasText: "Campo de visión" }).locator('input[type="number"]').press("Tab");
 	await panel.getByRole("button", { name: "Probar en mi mapa" }).click();
-	await page.locator("[data-camera-test-bar]").getByRole("button", { name: "Aplicar a mi rol" }).click();
+	await page.locator("[data-camera-test-bar]").getByRole("button", { name: /^Usar en mi rol:/ }).click();
 	await expect(page.locator("[data-camera-test-bar]")).toHaveCount(0);
-	await expect(page.locator(".camera-detail")).toBeVisible();
-	const selectedId = await page.evaluate(() => (window as any).game.constructionMenu.logicSystem.gameConfig.cameraProfiles.at(-1).id);
-	await page.locator(".camera-inspector .camera-depth button").filter({ hasText: "Profesional" }).click();
-	await page.locator('.camera-inspector details[data-depth="professional"] summary').click();
+	await expect(panel.getByRole("button", { name: "Ya es la cámara inicial" })).toBeDisabled();
 	await expect(page.locator(".camera-status")).toContainText("Asignado a:");
 	await page.locator('.camera-status [data-camera-save-action="save"]').click();
 	await expect(page.locator(".camera-status")).toContainText("Guardado en el servidor");
@@ -319,4 +316,74 @@ test("Camera Studio explores templates as drafts, previews edits, applies, assig
 	expect(mobile.essentialBottom).toBeLessThanOrEqual(844);
 	await page.screenshot({ path: test.info().outputPath("camera-studio-mobile.png"), fullPage: true });
 	expect(browserErrors).toEqual([]);
+});
+
+test("assigning a draft to another player role keeps the editor role and vehicle camera unchanged", async ({ page }) => {
+	test.setTimeout(120_000);
+	let savedMap: any;
+	await page.routeWebSocket("**/ws", socket => socket.send(JSON.stringify({ type: "connected" })));
+	await page.route("**/api/**", route => route.fulfill({ json: { assets: [], prefabs: [], maps: [] } }));
+	await page.route("**/api/maps/TEST1", route => {
+		if (route.request().method() === "PUT") savedMap = route.request().postDataJSON().data;
+		return route.fulfill({ json: { id: "TEST1", version: 2 } });
+	});
+	await page.route("**/editor/TEST1", route => route.fulfill({ contentType: "text/html", body: html }));
+	await page.goto("/editor/TEST1", { waitUntil: "domcontentloaded" });
+	await page.waitForFunction(() => !!(window as any).game?.constructionMenu?.gameConfigPanel);
+	const setup = await page.evaluate(async () => {
+		const game = (window as any).game;
+		const menu = game.constructionMenu;
+		const manager = game.playerConfigManager;
+		const current = manager.getCurrentProfile();
+		const other = manager.profiles.find((role: any) => role.id !== current.id);
+		const { cameraConfigSnapshot } = await import("/src/client/camera/cameraState.ts");
+		const { createProfileFromPreset } = await import("/src/client/camera/cameraPresets.ts");
+		const preset = (await import("/src/client/camera/cameraPresets.ts")).CAMERA_PRESETS.find(item => item.demo === "drive")!;
+		const config = menu.logicSystem.gameConfig;
+		const vehicle = createProfileFromPreset(preset.id, config.cameraProfiles, { name: "Vista al montar" }, "qa-vehicle")!;
+		config.cameraProfiles = [...(config.cameraProfiles ?? []), vehicle];
+		manager.updateProfile(other.id, { allowedCameraProfileIds: [], vehicleCameraProfileId: vehicle.id });
+		game.cameraSavedSnapshot = cameraConfigSnapshot(config, manager.profiles);
+		document.querySelector("#viper-route-loading")?.remove();
+		if (!menu.isVisible) menu.toggle();
+		return { currentId: current.id, currentCameraId: current.cameraProfileId, otherId: other.id, vehicleId: vehicle.id };
+	});
+	await page.getByText("Config Partida", { exact: true }).click();
+	await page.getByRole("button", { name: "Cámaras", exact: true }).click();
+	await page.getByRole("button", { name: "Ver plantilla Persecución dinámica" }).click();
+	const panel = page.locator(".camera-detail");
+	const target = panel.getByRole("combobox", { name: "Rol del jugador" });
+	await expect(target).toHaveValue(setup.currentId);
+	await target.selectOption(setup.otherId);
+	const summary = panel.locator("[data-camera-target-summary]");
+	await expect(summary).toContainText("En vehículo: Vista al montar");
+	await panel.getByRole("textbox", { name: "Nombre del perfil de cámara" }).fill("Inicio del corredor");
+	await panel.getByRole("button", { name: "Usar como cámara inicial" }).click();
+	await expect(summary).toHaveText("Al empezar: Inicio del corredor · En vehículo: Vista al montar");
+	await expect(panel.getByRole("button", { name: "Ya es la cámara inicial" })).toBeDisabled();
+	await expect(panel.locator("[data-camera-save-state]")).toHaveText("Cambios sin guardar");
+	for (const [width, height] of [[1920, 1080], [1366, 768], [390, 844]]) {
+		await page.setViewportSize({ width, height });
+		await target.scrollIntoViewIfNeeded();
+		const transport = await panel.locator(".camera-transport").boundingBox();
+		const status = await panel.locator(".camera-status").boundingBox();
+		expect(transport!.y + transport!.height).toBeLessThanOrEqual(status!.y);
+		await page.screenshot({ path: test.info().outputPath(`assignment-${width}.png`) });
+	}
+	await panel.getByRole("button", { name: "Guardar mapa" }).click();
+	await expect(panel.locator("[data-camera-save-state]")).toHaveText("Guardado en servidor");
+	const camera = savedMap.gameConfig.cameraProfiles.find((item: any) => item.name === "Inicio del corredor");
+	const otherRole = savedMap.playerConfig.profiles.find((item: any) => item.id === setup.otherId);
+	expect(otherRole).toMatchObject({
+		cameraProfileId: camera.id,
+		allowedCameraProfileIds: [camera.id],
+		vehicleCameraProfileId: setup.vehicleId,
+	});
+	expect(savedMap.playerConfig.profiles.find((item: any) => item.id === setup.currentId).cameraProfileId).toBe(setup.currentCameraId);
+	await page.evaluate(map => (window as any).game.loadMap(map), savedMap);
+	await panel.getByRole("button", { name: "‹ Todas las cámaras" }).click();
+	await page.getByRole("button", { name: "Mis perfiles", exact: true }).click();
+	await page.getByRole("button", { name: "Editar perfil Inicio del corredor" }).click();
+	await expect(target).toHaveValue(setup.otherId);
+	await expect(summary).toHaveText("Al empezar: Inicio del corredor · En vehículo: Vista al montar");
 });

@@ -113,6 +113,30 @@ export class GameConfigPanel {
         const save = host.querySelector("[data-camera-save-state]") as HTMLElement | null
         const unsaved = this.cameraUnsaved()
         if (save) { save.textContent = typeof this.game.cameraSavedSnapshot !== "string" ? "Sin conexión de mapa" : unsaved ? "Cambios sin guardar" : "Guardado en servidor"; save.dataset.state = unsaved ? "unsaved" : "saved"; save.style.color = unsaved ? "#fbbf24" : "#86efac" }
+        const target = host.querySelector<HTMLSelectElement>("[data-camera-target-role]")
+        const assign = host.querySelector<HTMLButtonElement>("[data-camera-assign]")
+        const targetSummary = host.querySelector<HTMLElement>("[data-camera-target-summary]")
+        if (target && assign && targetSummary) {
+            const currentRole = manager?.getCurrentProfile()
+            const roles = manager?.profiles ?? []
+            const role = roles.find(item => item.id === this.cameraTargetRoleId) ?? currentRole ?? roles[0]
+            const choices = roles.map(item => new Option(item.id === currentRole?.id ? `${item.name} (tu rol)` : item.name, item.id))
+            if (!choices.length) choices.push(new Option("Sin roles disponibles", ""))
+            if (choices.length !== target.options.length ||
+                choices.some((option, index) => option.value !== target.options[index]?.value || option.text !== target.options[index]?.text)) {
+                target.replaceChildren(...choices)
+            }
+            target.value = role?.id ?? ""
+            target.disabled = !roles.length
+            const initial = role && resolveRoleCamera({ profiles, roleProfile: role }).profile
+            const vehicle = profiles.find(profile => profile.id === role?.vehicleCameraProfileId)
+            targetSummary.textContent = role
+                ? `Al empezar: ${initial?.name ?? "Cámara del motor"}${vehicle ? ` · En vehículo: ${vehicle.name}` : ""}`
+                : "Crea un rol en Config Partida para asignarle una cámara."
+            const alreadyAssigned = Boolean(host.dataset.cameraProfile) && initial?.id === host.dataset.cameraProfile
+            assign.disabled = !role || alreadyAssigned
+            assign.textContent = alreadyAssigned ? "Ya es la cámara inicial" : "Usar como cámara inicial"
+        }
         const assigned = host.querySelector("[data-camera-assignment]")
         if (assigned) { const profile = profiles.find(p => p.id === host.dataset.cameraProfile); const uses = profile ? cameraProfileUsage(profile.id, manager?.profiles) : []; assigned.textContent = uses.length ? `Asignado a: ${[...new Set(uses.map(u => u.role))].join(", ")}` : "Sin asignar" }
         host.querySelectorAll("[data-camera-save-action]").forEach((el: any) => { el.disabled = !unsaved || !this.game.roomId })
@@ -165,29 +189,33 @@ export class GameConfigPanel {
         this.renderCameraProfiles()
     }
 
-    /** "Aplicar a mi rol": the new profile becomes the initial camera of the player's current role and takes control now. */
-    applyPresetToMyRole(preset, draft, profiles) {
+    assignInitialCamera(profile, roleId) {
+        const manager = this.game.playerConfigManager
+        const role = manager?.getProfile(roleId)
+        if (!role) return false
+        if (manager.getCurrentProfile()?.id === roleId) manager.selectedCameraProfileId = null
+        manager.updateProfile(roleId, roleInitialCameraPatch(role, profile.id))
+        this.cameraNotice = `«${profile.name}» es la cámara inicial de ${role.name}. Guarda el mapa para conservarla.`
+        this.updateCameraStatus()
+        return true
+    }
+
+    applyPresetToRole(preset, draft, profiles, roleId) {
         const profile = createProfileFromPreset(preset.id, profiles, draft)
         if (!profile) return
+        this.createStudioProfile(profile, profiles)
+        this.stopCameraTest()
+        this.assignInitialCamera(profile, roleId)
+        this.renderCameraProfiles()
+    }
+
+    createStudioProfile(profile, profiles) {
         profiles.push(profile)
         this.logicSystem.gameConfig.cameraProfiles = profiles
         this.cameraPresetDraftId = null
         this.cameraPresetDraft = null
         this.selectedCameraProfileId = profile.id
         this.syncConfig()
-        this.stopCameraTest()
-        const manager = this.game.playerConfigManager
-        const role = manager?.getCurrentProfile?.()
-        if (role) {
-            manager.selectedCameraProfileId = null
-            manager.updateProfile(role.id, roleInitialCameraPatch(role, profile.id)) // applies and broadcasts the role
-            manager.refreshRoleCamera()
-            this.cameraNotice = `«${profile.name}» es ahora la cámara inicial de ${role.name}. Falta guardar en el mapa.`
-        } else {
-            this.cameraNotice = `«${profile.name}» se añadió a Mis cámaras. No tienes rol: asígnala a un rol para usarla en partida.`
-        }
-        this.onCameraPreviewClose?.()
-        this.renderCameraProfiles()
     }
 
     /** A live edit reaches the view when that profile is the one in control (or under test). */
@@ -329,43 +357,55 @@ export class GameConfigPanel {
             }
             this.showCameraTestBar(preset, candidate, profiles)
         }))
-        actions.append(action(selected ? "Asignar a mi rol" : "Aplicar a mi rol", () => {
-            if (!selected) {
-                this.applyPresetToMyRole(preset, preview, profiles)
-                return
-            }
-            const manager = this.game.playerConfigManager
-            const role = manager?.getCurrentProfile?.()
-            if (!role || !hasAnchor(selected)) {
-                this.cameraNotice = role ? "Elige una cámara del mapa antes de asignarla." : "No hay un rol activo para aplicar esta cámara."
+        const assignment = document.createElement("div")
+        assignment.className = "camera-assignment-controls"
+        const roleLabel = document.createElement("label")
+        roleLabel.append("Rol del jugador")
+        const roleSelect = document.createElement("select")
+        roleSelect.dataset.cameraTargetRole = ""
+        roleLabel.append(roleSelect)
+        const initialCamera = document.createElement("small")
+        initialCamera.dataset.cameraTargetSummary = ""
+        initialCamera.setAttribute("aria-live", "polite")
+        const assign = action("Usar como cámara inicial", () => {
+            if (!hasAnchor(preview)) {
+                this.cameraNotice = "Elige una cámara del mapa antes de asignarla."
                 this.updateCameraStatus()
                 return
             }
-            manager.updateProfile(role.id, roleInitialCameraPatch(role, selected.id))
-            manager.refreshRoleCamera()
-            this.cameraNotice = `«${selected.name}» se aplicó al rol ${role.name}. Guarda el mapa para conservarlo.`
+            this.cameraTargetRoleId = roleSelect.value
+            if (selected) {
+                this.assignInitialCamera(selected, roleSelect.value)
+                this.renderCameraRoleSection(roleHost, profiles)
+            } else {
+                this.applyPresetToRole(preset, preview, profiles, roleSelect.value)
+            }
+        })
+        assign.dataset.cameraAssign = ""
+        roleSelect.onchange = () => {
+            this.cameraTargetRoleId = roleSelect.value
             this.updateCameraStatus()
-        }))
-        if (!selected) actions.append(action("Aplicar y crear perfil", () => {
+        }
+        const assignmentHint = document.createElement("small")
+        assignmentHint.className = "camera-assignment-hint"
+        assignmentHint.textContent = "Afecta a todos los jugadores del rol. Un vehículo o una secuencia puede cambiar su cámara en partida."
+        assignment.append(roleLabel, assign, initialCamera, assignmentHint)
+        if (!selected) actions.append(action("Crear perfil sin asignar", () => {
             const profile = createProfileFromPreset(preset.id, profiles, preview)
             if (!profile) return
-            profiles.push(profile)
-            this.logicSystem.gameConfig.cameraProfiles = profiles
-            this.cameraPresetDraftId = null
-            this.cameraPresetDraft = null
-            this.selectedCameraProfileId = profile.id
-            this.syncConfig()
+            this.createStudioProfile(profile, profiles)
             this.renderCameraStudio()
         }))
+        actions.append(assignment)
         const inspector=document.createElement("aside");inspector.className="camera-inspector";const ih=document.createElement("strong");ih.textContent="Inspector";inspector.appendChild(ih);const profileName=document.createElement("input");profileName.type="text";profileName.maxLength=64;profileName.value=selected?.name??preview.name??preset.name;profileName.placeholder="Nombre del perfil";profileName.setAttribute("aria-label","Nombre del perfil de cámara");profileName.style.cssText="width:100%;padding:8px;background:#080e14;color:#edf5fb;border:1px solid #34495c;border-radius:6px";profileName.onchange=()=>{if(selected){this.logicSystem.gameConfig.cameraProfiles=renameCameraProfile(profiles,selected.id,profileName.value);this.syncConfig();this.renderCameraStudio()}else{preview.name=profileName.value.trim().slice(0,64)||preset.name;this.cameraPresetDraft=preview;title.textContent=preview.name}};inspector.appendChild(profileName)
         if(preset.needs==="map-camera"){const cameraLabel=document.createElement("label");cameraLabel.className="camera-help";cameraLabel.append(document.createTextNode("Cámara del mapa para el encuadre"));const cameraSelect=document.createElement("select");cameraSelect.setAttribute("aria-label","Cámara del mapa para el encuadre");const empty=document.createElement("option");empty.value="";empty.textContent="Elige una cámara del mapa";cameraSelect.appendChild(empty);for(const anchor of this.game.logicCameraSystem?.getLogicCameras?.()??[]){const id=anchor.userData?.uuid;if(!id)continue;const option=document.createElement("option");option.value=id;option.textContent=anchor.name??id;cameraSelect.appendChild(option)}cameraSelect.value=preview.anchorCameraId??"";cameraSelect.onchange=()=>{preview.anchorCameraId=cameraSelect.value;if(selected)this.syncConfig();this.onCameraPreviewDraft?.(preview);this.updateCameraStatus()};cameraLabel.appendChild(cameraSelect);inspector.appendChild(cameraLabel)}
         let depth="essential";const depthBar=document.createElement("div");depthBar.className="camera-depth";([["essential","Esencial"],["creative","Creativo"],["professional","Profesional"]] as const).forEach(([key,text])=>{const b=document.createElement("button");b.textContent=text;b.setAttribute("aria-pressed",String(key===depth));b.onclick=()=>{depth=key;depthBar.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",String(x===b)));inspector.querySelectorAll<HTMLElement>("[data-depth]").forEach(x=>x.hidden=(x.dataset.depth==="creative"&&depth==="essential")||(x.dataset.depth==="professional"&&depth!=="professional"))};depthBar.appendChild(b)});inspector.appendChild(depthBar)
         const groups:any=[["Encuadre",[["distance","Distancia","m",1.5,20,.1,"essential"],["height","Altura","m",.5,10,.1,"essential"],["shoulder","Desplazamiento lateral","m",-10,10,.1,"creative"],["fov","Campo de visión","°",30,120,1,"essential"]]],["Movimiento y seguimiento",[["smoothing","Suavizado","",0,1,.01,"essential"],["anticipationSeconds","Anticipación","s",0,1,.02,"essential"],["transitionSeconds","Transición","s",0,5,.1,"creative"],["recenterDelaySeconds","Retraso","s",0,10,.1,"creative"],["recenterSpeed","Velocidad","rad/s",.2,12,.1,"creative"]]],["Orientación",[["yawLock","Ángulo fijo","°",-180,180,1,"creative"],["pitchMin","Inclinación mínima","°",-90,90,1,"creative"],["pitchMax","Inclinación máxima","°",-90,90,1,"creative"],["recenterDeadZoneDeg","Zona muerta","°",0,30,1,"creative"]]],["Obstáculos",[["collisionMinDistance","Distancia mínima","m",.3,6,.1,"creative"],["collisionMaxRise","Elevación máxima","m",0,8,.1,"creative"],["collisionRecoverSpeed","Recuperación","m/s",.5,20,.5,"creative"]]],["Efectos",[["speedFov","Apertura con velocidad","°",0,30,1,"creative"]]]]
         for(const [name,fields] of groups){const d=document.createElement("details");d.open=name==="Encuadre";const sum=document.createElement("summary");sum.textContent=name;d.appendChild(sum);const controls=document.createElement("div");controls.className="camera-controls";const unsupported=preview?.style==="fixed"||((preview?.style==="first-person"||preview?.style==="top-down")&&(name==="Orientación"||name==="Obstáculos"));for(const [key,label,unit,min,max,step,level] of fields){if(key==="anticipationSeconds"&&preview?.style!=="third-person")continue;const row=document.createElement("label");row.className="camera-control";row.dataset.depth=level;const caption=document.createElement("span");caption.textContent=label;caption.title=key==="anticipationSeconds"?"Inclina el punto de mira hacia la dirección de avance para dejar espacio a la ruta.":`Ajusta ${label.toLowerCase()} de la cámara.`;const range=document.createElement("input");range.type="range";range.min=min;range.max=max;range.step=step;range.disabled=!!unsupported;const num=document.createElement("input");num.type="number";num.min=min;num.max=max;num.step=step;num.disabled=!!unsupported;const val=()=>key.startsWith("pitch")?Number(preview[key]??0)*180/Math.PI:Number(preview[key]??({recenterDelaySeconds:1.5,recenterSpeed:3,recenterDeadZoneDeg:4,collisionMinDistance:1.5,collisionMaxRise:3,collisionRecoverSpeed:6}[key]??0));range.value=String(val());num.value=range.value;const update=()=>{let n=Math.min(max,Math.max(min,Number(num.value)||0));num.value=range.value=String(n);preview[key]=key.startsWith("pitch")?n*Math.PI/180:n;this.onCameraPreviewDraft?.(preview);if(selected)this.applyEditedProfile(preview)};range.oninput=()=>{num.value=range.value;update()};range.onchange=()=>{update();if(selected)this.syncConfig();this.updateCameraStatus()};num.onchange=()=>{update();if(selected)this.syncConfig();this.updateCameraStatus()};row.append(caption,range,num);if(unit){const u=document.createElement("small");u.textContent=unit;u.style.cssText="grid-column:3;text-align:right;color:#8fa2b7;margin-top:-7px";row.appendChild(u)}controls.appendChild(row)}if(unsupported){const note=document.createElement("p");note.className="camera-help";note.textContent=`Este estilo (${preview?.style}) no usa los controles de ${name.toLowerCase()}.`;controls.appendChild(note)}d.appendChild(controls);inspector.appendChild(d)}
-        const roles=document.createElement("details");roles.dataset.depth="professional";const rs=document.createElement("summary");rs.textContent="Asignar a rol · avanzado";roles.appendChild(rs);const roleHost=document.createElement("div");roleHost.className="camera-controls";roles.appendChild(roleHost);this.renderCameraRoleSection(roleHost,profiles);inspector.appendChild(roles)
+        const roles=document.createElement("details");roles.dataset.depth="professional";const rs=document.createElement("summary");rs.textContent="Cámaras por rol · Tab y vehículo";roles.appendChild(rs);const roleHost=document.createElement("div");roleHost.className="camera-controls";roles.appendChild(roleHost);this.renderCameraRoleSection(roleHost,profiles);inspector.appendChild(roles)
         inspector.querySelectorAll<HTMLElement>("[data-depth]").forEach(el=>el.hidden=el.dataset.depth!=="essential")
         const profileActions=document.createElement("div");profileActions.style.cssText="display:flex;gap:6px";if(selected){const duplicate=action("Duplicar",()=>{this.logicSystem.gameConfig.cameraProfiles=duplicateCameraProfile(profiles,selected!.id);this.syncConfig();this.renderCameraStudio()});const remove=action("Eliminar",()=>{const result=deleteCameraProfile(profiles,selected!.id,this.game.playerConfigManager?.profiles);this.logicSystem.gameConfig.cameraProfiles=result.profiles;const manager=this.game.playerConfigManager;for(const role of manager?.profiles??[]){const patch=roleCameraCleanup(role,selected!.id);if(Object.keys(patch).length)manager.updateProfile(role.id,patch)}this.selectedCameraProfileId=null;this.syncConfig();this.renderCameraStudio()});profileActions.append(duplicate,remove)}inspector.appendChild(profileActions);studio.appendChild(inspector)
-        const status=document.createElement("div");status.className="camera-status";status.dataset.cameraStatus="";status.dataset.cameraProfile=selected?.id??"";const active=document.createElement("span");active.className="camera-chip";active.dataset.cameraActive="";const assigned=document.createElement("span");assigned.className="camera-chip";assigned.dataset.cameraAssignment="";const saved=document.createElement("span");saved.className="camera-chip";saved.dataset.cameraSaveState="";const save=action("Guardar",async()=>{try{await savePlatformMapForRoom(this.game.roomId,this.game.saveMap())}catch(err){this.cameraNotice=`No se pudo guardar: ${err instanceof Error?err.message:"error"}`;this.updateCameraStatus()}});save.dataset.cameraSaveAction="save";const discard=action("Recargar guardado",()=>this.discardCameraChanges());discard.title="Restaura perfiles y asignaciones de cámara desde el último guardado del mapa.";discard.dataset.cameraSaveAction="discard";const reset=action("Restablecer",()=>{if(selected){Object.assign(selected,preset.profile);this.syncConfig()}else this.cameraPresetDraft=createProfileFromPreset(preset.id,profiles);this.renderCameraStudio()});const notice=document.createElement("small");notice.dataset.cameraNotice="";const spacer=document.createElement("span");spacer.className="camera-spacer";status.append(active,assigned,saved,notice,spacer,reset,discard,save,actions);studio.appendChild(status);overlay.appendChild(studio);document.body.appendChild(overlay);this.cameraStudioRoot=overlay;this.cameraStatusHost=status;requestAnimationFrame(()=>{if(overlay.isConnected){this.onCameraPreviewSelect?.(preset,host,preview);const controls=host.querySelector("[data-camera-preview-overlay]");if(controls)transport.append(controls)}});this.updateCameraStatus()
+        const status=document.createElement("div");status.className="camera-status";status.dataset.cameraStatus="";status.dataset.cameraProfile=selected?.id??"";const active=document.createElement("span");active.className="camera-chip";active.dataset.cameraActive="";const assigned=document.createElement("span");assigned.className="camera-chip";assigned.dataset.cameraAssignment="";const saved=document.createElement("span");saved.className="camera-chip";saved.dataset.cameraSaveState="";const save=action("Guardar mapa",async()=>{try{await savePlatformMapForRoom(this.game.roomId,this.game.saveMap())}catch(err){this.cameraNotice=`No se pudo guardar: ${err instanceof Error?err.message:"error"}`;this.updateCameraStatus()}});save.dataset.cameraSaveAction="save";const discard=action("Recargar guardado",()=>this.discardCameraChanges());discard.title="Restaura perfiles y asignaciones de cámara desde el último guardado del mapa.";discard.dataset.cameraSaveAction="discard";const reset=action("Restablecer",()=>{if(selected){Object.assign(selected,preset.profile);this.syncConfig()}else this.cameraPresetDraft=createProfileFromPreset(preset.id,profiles);this.renderCameraStudio()});const notice=document.createElement("small");notice.dataset.cameraNotice="";notice.setAttribute("role","status");const mapActions=document.createElement("div");mapActions.className="camera-map-actions";mapActions.append(reset,discard,save);status.append(actions,active,assigned,saved,notice,mapActions);studio.appendChild(status);overlay.appendChild(studio);document.body.appendChild(overlay);this.cameraStudioRoot=overlay;this.cameraStatusHost=status;requestAnimationFrame(()=>{if(overlay.isConnected){this.onCameraPreviewSelect?.(preset,host,preview);const controls=host.querySelector("[data-camera-preview-overlay]");if(controls)transport.append(controls)}});this.updateCameraStatus()
     }
 
     closeCameraStudioPreview() {
@@ -580,7 +620,7 @@ export class GameConfigPanel {
     renderCameraRoleSection(container, profiles = normalizeCameraProfiles(this.logicSystem.gameConfig.cameraProfiles)) {
         const manager = this.game.playerConfigManager
         renderCameraRoles(container, { profiles, roles: manager?.profiles ?? [], getMapCameras: () => this.game.logicCameraSystem?.getLogicCameras?.() ?? [], simulatingRoleId: this.simulatingRoleId ?? null,
-            onUpdate: (roleId, patch) => { manager?.updateProfile(roleId, patch); this.renderCameraRoleSection(container, normalizeCameraProfiles(this.logicSystem.gameConfig.cameraProfiles)) },
+            onUpdate: (roleId, patch) => { manager?.updateProfile(roleId, patch); this.updateCameraStatus(); this.renderCameraRoleSection(container, normalizeCameraProfiles(this.logicSystem.gameConfig.cameraProfiles)) },
             onStop: () => { this.stopCameraTest(); this.renderCameraRoleSection(container, normalizeCameraProfiles(this.logicSystem.gameConfig.cameraProfiles)) },
             onSimulate: (role) => { this.stopCameraTest(); this.simulatingRoleId = role.id; const result = resolveRoleCamera({ profiles, roleProfile: role }); if (!result.profile) this.game.cameraController?.applyProfile(null); else if (result.profile.style === "fixed") { const anchor = findAnchorCamera(this.game.logicCameraSystem?.getLogicCameras?.() ?? [], result.profile.anchorCameraId); if (anchor) this.game.logicCameraSystem.activateCamera(anchor, { gameplay: true }); else this.game.cameraController?.applyProfile(null) } else this.game.cameraController?.applyProfile(result.profile); this.renderCameraRoleSection(container, profiles) }
         })
@@ -632,7 +672,8 @@ export class GameConfigPanel {
         }
         bar.append(back)
         const apply = document.createElement("button")
-        apply.textContent = "Aplicar a mi rol"
+        const currentRole = this.game.playerConfigManager?.getCurrentProfile()
+        apply.textContent = currentRole ? `Usar en mi rol: ${currentRole.name}` : "Crear perfil"
         apply.onclick = () => {
             const selected = profiles.find(profile => profile.id === this.selectedCameraProfileId)
             if (selected) {
@@ -640,10 +681,15 @@ export class GameConfigPanel {
                 this.syncConfig()
                 const manager = this.game.playerConfigManager
                 const role = manager?.getCurrentProfile?.()
-                if (role) manager.updateProfile(role.id, roleInitialCameraPatch(role, selected.id))
                 back.click()
+                if (role) this.assignInitialCamera(selected, role.id)
             } else {
-                this.applyPresetToMyRole(preset, draft, profiles)
+                if (currentRole) this.applyPresetToRole(preset, draft, profiles, currentRole.id)
+                else {
+                    const profile = createProfileFromPreset(preset.id, profiles, draft)
+                    if (profile) this.createStudioProfile(profile, profiles)
+                    back.click()
+                }
                 if (!menu?.isVisible) menu?.toggle()
             }
         }

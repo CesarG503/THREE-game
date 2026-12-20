@@ -2,6 +2,7 @@ import { WebSocket } from "ws"
 import type { ExtendedWebSocket, GroundItemRecord, OutgoingMessage, PlayerData, Vector3 } from "../types.js"
 import { logger } from "../utils/Logger.js"
 import { CombatTracker } from "../game/CombatTracker.js"
+import { MatchTracker, type MatchConfig, type MatchSnapshot } from "../game/MatchTracker.js"
 
 /**
  * RoomManager centralizes all mutable state:
@@ -18,6 +19,7 @@ export class RoomManager {
   private roomGroundItemUids = new Map<string, Set<string>>()
   /** Server-side shots, hits and alive/dead state used for verified death data. */
   readonly combat = new CombatTracker()
+  private matches = new Map<string, MatchTracker>()
 
   // ── Getters (lazy-init) ────────────────────────────────────────────────
 
@@ -62,6 +64,32 @@ export class RoomManager {
 
   getGroundItems(roomId: string): GroundItemRecord[] {
     return Array.from(this.roomGroundItems.get(roomId)?.values() ?? [])
+  }
+
+  private match(roomId: string): MatchTracker {
+    let match = this.matches.get(roomId)
+    if (!match) { match = new MatchTracker(); this.matches.set(roomId, match) }
+    return match
+  }
+
+  configureMatch(roomId: string, config: MatchConfig | null): MatchSnapshot | null {
+    return this.match(roomId).configure(config)
+  }
+
+  getMatchSnapshot(roomId: string): MatchSnapshot | null {
+    const match = this.matches.get(roomId)
+    return match?.isActive ? match.snapshot() : null
+  }
+
+  recordMatchKill(roomId: string, killerId: string | null, victimId: string): MatchSnapshot | null {
+    return this.matches.get(roomId)?.recordKill(killerId, victimId) ?? null
+  }
+
+  tickMatches(): void {
+    for (const [roomId, match] of this.matches) {
+      const update = match.tick()
+      if (update) this.broadcast(roomId, update, null)
+    }
   }
 
   getGroundItem(roomId: string, dropId: string): GroundItemRecord | undefined {
@@ -155,6 +183,7 @@ export class RoomManager {
       this.roomGroundItems.delete(roomId)
       this.roomGroundItemUids.delete(roomId)
       this.combat.removeRoom(roomId)
+      this.matches.delete(roomId)
       logger.info(`Room:${roomId}`, "Room closed (empty)")
       return true
     }

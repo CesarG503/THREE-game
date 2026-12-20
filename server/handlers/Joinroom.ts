@@ -2,6 +2,8 @@ import type { RoomManager } from "../managers/RoomManager.js"
 import type { ExtendedWebSocket, JoinRoomMessage } from "../types.js"
 import { logger } from "../utils/Logger.js"
 import { sanitizeLabel, sanitizePlayerName } from "../game/deathSchema.js"
+import { validateMatchConfig } from "../game/MatchTracker.js"
+import { getSavedMapMatchConfig } from "../services/MapService.js"
 
 function generatePlayerId(): string {
   return "player_" + Math.random().toString(36).substring(2, 9)
@@ -15,11 +17,12 @@ function randomSpawn() {
   }
 }
 
-export function handleJoinRoom(
+export async function handleJoinRoom(
   ws: ExtendedWebSocket,
   message: JoinRoomMessage,
   room: RoomManager,
-): void {
+  loadSavedMatchConfig: (mapIdentifier: string) => Promise<unknown> = getSavedMapMatchConfig,
+): Promise<void> {
   const roomId    = sanitizeLabel(message.roomId, 64) ?? "lobby"
   const playerId  = generatePlayerId()
   const playerName = sanitizePlayerName(message.playerName, playerId.slice(-4))
@@ -33,6 +36,16 @@ export function handleJoinRoom(
   const groundItems = room.getGroundItems(roomId)
 
   room.addPlayer(roomId, playerId, playerName, position, ws)
+
+  if (existingPlayers.length === 0) {
+    try {
+      const matchConfig = validateMatchConfig(await loadSavedMatchConfig(roomId))
+      const matchUpdate = room.configureMatch(roomId, matchConfig)
+      if (matchUpdate) room.broadcast(roomId, matchUpdate, playerId)
+    } catch (error) {
+      logger.warn(`Room:${roomId}`, "Saved map match configuration ignored (invalid or unavailable)")
+    }
+  }
 
   // 1. Welcome the newcomer
   room.send(ws, { type: "welcome", playerId, playerName })
@@ -54,6 +67,9 @@ export function handleJoinRoom(
     room.send(ws, { type: "groundItemsSync", items: groundItems })
     logger.info(`Room:${roomId}`, `Ground item sync sent to ${playerId} (${groundItems.length})`)
   }
+
+  const match = room.getMatchSnapshot(roomId)
+  if (match) room.send(ws, match)
 
   // 4. Notify everyone else
   room.broadcast(roomId, {

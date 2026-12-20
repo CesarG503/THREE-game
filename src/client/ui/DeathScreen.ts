@@ -14,10 +14,17 @@ import {
 	anchorTranslate,
 } from "../types/experienceMode.types";
 import { DeathAnimationService, loadAnime } from "../managers/DeathAnimationService";
+import { isTextInput } from "../input/InteractionCoordinator";
 import { createDeathCubeScene, type DeathCubeScene } from "./studio/DeathCubeBackground";
 import { createSpatialCompositionScene, type SpatialCompositionScene } from "./studio/SpatialCompositionScene";
-import { MOTION_FONTS, buildMotionVector, expandMotionTimeline, reducedMotionCss, splitMotionLayers, splitMotionTimeline, validateMotionCss, validateMotionJson, type MotionComposition, type MotionSegmentIndex } from "./studio/ViperMotion";
+import { MOTION_FONTS, MOTION_PARTICLE_LAYER_TYPES, buildMotionVector, isSafeMotionStyleValue, expandMotionTimeline, reducedMotionCss, splitMotionLayers, splitMotionTimeline, getMotionPhaseDuration, resolveMotionColorRef, validateMotionCss, validateMotionJson, type MotionComposition, type MotionSegmentIndex } from "./studio/ViperMotion";
+import { motionLayerBox } from "./studio/MotionLayout";
+import { MotionParticleField } from "./studio/MotionParticles";
 import { applyMotionFinalStates, applyMotionInitialStates, getMotionPhaseSpan, playMotionTracks, playMotionExitSnapshot, cancelMotionExitSnapshots } from "./studio/MotionTimeline";
+import { MotionLayerLifecycle } from "./studio/MotionLayerLifecycle";
+import { applyMotionAlphaMattes, applyMotionIdentity, applyMotionLayerClip, motionMatteSourceIds } from "./studio/MotionLayerDecor";
+import { MotionAudioCues } from "./studio/MotionAudioCues";
+import { getAssetFileBlob } from "../platform/api";
 import { applyDeathAmbient, applyDeathOverlay } from "./deathScreen/DeathAmbientFx";
 import { createDefaultCubeEnvironment, type DeathCubeRenderHost } from "./deathScreen/DeathCubeEnvironment";
 import {
@@ -95,7 +102,7 @@ export class DeathScreen {
 	private onActionCallback: DeathScreenActionCallback | null = null;
 	private isPreviewing = false;
 	private currentButtons: Array<{ button: HTMLButtonElement; action: DeathActionButtonType; isPrimary?: boolean }> = [];
-	private countdownElements: Array<{ el: HTMLElement; template: string; fallback?: string }> = [];
+	private countdownElements: Array<{ el: HTMLElement; template: string; fallback?: string; layerId?: string }> = [];
 	/** Progress bars and radial timers that follow the respawn countdown. */
 	private liveWidgets: HudLiveWidget[] = [];
 	private respawnTotalSeconds = 0;
@@ -106,14 +113,22 @@ export class DeathScreen {
 	private hiddenHudElements: Array<{ element: HTMLElement; visibility: string }> = [];
 	private motionStyle: HTMLStyleElement | null = null;
 	private motionAnimations: Array<{ cancel: () => void }> = [];
+	private motionLifecycle: MotionLayerLifecycle | null = null;
 	private motionSplit: MotionSegmentIndex | null = null;
 	private motionParamProps: string[] = [];
+	/** The composition's sound cues (enter, ambient, exit), the same player as the Motion renderer. */
+	private motionAudio: MotionAudioCues | null = null;
+	private motionAudioAbort: AbortController | null = null;
+	private motionAudioUrls: string[] = [];
 	private cubeScene: DeathCubeScene | null = null;
 	private spatialScene: SpatialCompositionScene | null = null;
 	private hiddenStudioCanvases: Array<{ element: HTMLElement; visibility: string }> = [];
 	private motionRun = 0;
+	/** Creative particles of the composition (same emitter as the other Motion screens). */
+	private particleField: MotionParticleField | null = null;
 	private actionGuardTimer: ReturnType<typeof setTimeout> | null = null;
 	private actionFallback: HTMLElement | null = null;
+	private essentialAction: HTMLElement | null = null;
 	private isExiting = false;
 	private renderHost?: DeathCubeRenderHost;
 	private previewHiddenElements: Array<{ element: HTMLElement; display: string }> = [];
@@ -273,7 +288,11 @@ export class DeathScreen {
 			overflow: hidden;
 			display: none;
 			pointer-events: auto;
+			container-type: size;
+			color: #ffffff;
 		`;
+		// container-type: anchored / proportional Motion layers measure against this box (motionLayerBox).
+		// color: text without its own color is white, as in the Studio (dark on dark before, NEON-03).
 		this.element.appendChild(this.visualContainer);
 
 		// Central Card (for legacy v1 fallback)
@@ -379,55 +398,37 @@ export class DeathScreen {
 
 		this.applyVisualStyles(config);
 
-		// Check if v2 visual elements layout is present
-		if (Array.isArray(config.elements) && (config.version === 2 || config.elements.length > 0)) {
-			this.card.style.display = "none";
-			this.visualContainer.style.display = "block";
-			this.renderVisualElements(config, state);
-		} else {
-			// Legacy fallback
-			this.visualContainer.style.display = "none";
-			this.card.style.display = "flex";
-
-			// Set text content
-			this.titleEl.textContent = config.title || "HAS MUERTO";
-
-			if (state.cause === "fall") {
-				this.messageEl.textContent = state.context?.details || config.message || "Has caído al vacío.";
+		// A composition that fails to render never leaves the player without the engine's own death card.
+		try {
+			if (Array.isArray(config.elements) && (config.version === 2 || config.elements.length > 0)) {
+				this.card.style.display = "none";
+				this.visualContainer.style.display = "block";
+				this.renderVisualElements(config, state);
 			} else {
-				this.messageEl.textContent = config.message || "Has sido eliminado de la partida.";
+				this.renderLegacyCard(config, state);
 			}
-
-			if (state.remainingRespawns === -1) {
-				this.statusEl.textContent = "Vidas: Infinitas";
-			} else if (state.remainingRespawns > 0) {
-				this.statusEl.textContent = `Vidas restantes: ${state.remainingRespawns}`;
-			} else {
-				this.statusEl.textContent = "No te quedan más vidas.";
-			}
-
-			this.renderButtons(config, state.willRespawn);
-
-			if (state.willRespawn && state.respawnDelay > 0) {
-				this.respawnAt = Date.now() + state.respawnDelay * 1000;
-				this.updateCountdown();
-				this.intervalId = setInterval(() => this.updateCountdown(), 100) as any;
-			} else if (state.willRespawn && state.respawnDelay === 0) {
-				this.countdownEl.textContent = state.respawnDelayBehavior === "button"
-					? "¡Listo para reaparecer!"
-					: "Reaparición inmediata disponible";
-			} else {
-				this.countdownEl.textContent = "";
-			}
+		} catch (error) {
+			console.warn("[Viper Motion] La pantalla de muerte personalizada falló; se muestra la de respaldo:", error);
+			this.clearCountdown();
+			this.visualContainer.replaceChildren();
+			this.renderLegacyCard(config, state);
 		}
+		this.ensureEssentialAction(state);
 
 		this.updateRespawnButtonState();
 
 		const isReducedMotion = config.accessibility?.reduceMotion || this.animationService.isReducedMotion();
 		const hasMotion = Boolean(config.motion && validateMotionJson(config.motion).composition?.compatibleTypes.includes("death"));
-		this.applyCustomMotion(config, isReducedMotion);
+		let motionApplied = hasMotion;
+		try {
+			this.applyCustomMotion(config, isReducedMotion);
+		} catch (error) {
+			console.warn("[Viper Motion] La animación de la pantalla de muerte falló; continúa sin ella:", error);
+			this.clearCustomMotion();
+			motionApplied = false;
+		}
 		this.element.style.display = "flex";
-		if (!hasMotion) {
+		if (!motionApplied) {
 			this.startEntrance(config);
 		}
 
@@ -549,7 +550,7 @@ export class DeathScreen {
 
 	private hideGameplayHud() {
 		if (typeof document === "undefined" || typeof document.getElementById !== "function" || this.hiddenHudElements.length > 0) return;
-		for (const id of ["game-hud-layer", "crosshair", "chat-container", "inventory-container"]) {
+		for (const id of ["game-hud-layer", "motion-hud-layer", "crosshair", "chat-container", "inventory-container"]) {
 			const element = document.getElementById(id);
 			if (!element) continue;
 			this.hiddenHudElements.push({ element, visibility: element.style.visibility });
@@ -562,18 +563,50 @@ export class DeathScreen {
 		this.hiddenHudElements = [];
 	}
 
+	private releaseMotionAudio(): void {
+		this.motionAudio?.dispose();
+		this.motionAudio = null;
+		this.motionAudioAbort?.abort();
+		this.motionAudioAbort = null;
+		const urls = this.motionAudioUrls;
+		this.motionAudioUrls = [];
+		// Revoked after the cues stop, so a fading exit sound is not cut by a dead URL.
+		if (urls.length) setTimeout(() => { for (const url of urls) URL.revokeObjectURL(url); }, 4000);
+	}
+
+	/** Sound cues through the same authorized asset path as the Motion renderer. */
+	private createMotionAudio(motion: MotionComposition): MotionAudioCues | null {
+		if (!motion.audio?.length) return null;
+		const abort = new AbortController();
+		this.motionAudioAbort = abort;
+		const urls = this.motionAudioUrls;
+		return new MotionAudioCues(motion.audio, async (assetId) => {
+			const blob = await getAssetFileBlob(assetId, abort.signal);
+			if (abort.signal.aborted) throw new Error("aborted");
+			if (!/^audio\//.test(blob.type)) throw new Error("El recurso no es un sonido compatible.");
+			const url = URL.createObjectURL(blob);
+			urls.push(url);
+			return url;
+		});
+	}
+
 	private clearCustomMotion() {
 		this.motionRun++;
 		for (const animation of this.motionAnimations) animation.cancel();
 		this.motionAnimations = [];
+		this.motionLifecycle?.stop();
+		this.motionLifecycle = null;
 		this.motionSplit?.revert();
 		this.motionSplit = null;
 		for (const prop of this.motionParamProps) this.element?.style?.removeProperty(prop);
 		this.motionParamProps = [];
+		this.releaseMotionAudio();
 		this.cubeScene?.dispose();
 		this.cubeScene = null;
 		this.spatialScene?.dispose();
 		this.spatialScene = null;
+		this.particleField?.dispose();
+		this.particleField = null;
 		this.visualContainer?.querySelector?.(".viper-motion-spatial-scene")?.remove();
 		this.motionStyle?.remove();
 		this.motionStyle = null;
@@ -671,9 +704,27 @@ ${reducedMotionCss()}` : checked.css;
 			host.className = "viper-motion-spatial-scene";
 			host.style.cssText = "position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden";
 			this.visualContainer.prepend(host);
+			const above = motion.spatialScene?.above ? Array.from(this.visualContainer.children).find((child) => (child as HTMLElement).dataset.elementId === motion.spatialScene!.above) : undefined;
+			above?.after(host);
 			try { this.spatialScene = createSpatialCompositionScene(host, motion); }
 			catch (error) { host.remove(); console.warn("[Viper Motion] La escena espacial no está disponible; la pantalla funcional continúa:", error); }
 		}
+		this.motionParamProps.push(...applyMotionIdentity(this.element, motion.identity));
+		// Alpha track mattes, measured on each node's untransformed box (entrances may already scale the node).
+		const nodeOf = (id: string) => this.visualContainer.querySelector<HTMLElement>(`[data-element-id="${CSS.escape(id)}"]`) ?? undefined;
+		const run = this.motionRun;
+		applyMotionAlphaMattes(motion, nodeOf, (node) => {
+			if (!node.isConnected) return null;
+			const box = document.createElement("div");
+			box.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;left:${node.style.left};top:${node.style.top};width:${node.style.width};height:${node.offsetHeight}px;translate:${node.style.translate || "none"};margin:${getComputedStyle(node).margin};`;
+			node.parentElement?.appendChild(box);
+			return box;
+		}, () => run !== this.motionRun, (box) => box.remove(), (target, source) => {
+			// Death elements grow with their text (min-height): the filled layer must cover the letters it shows.
+			if (source.offsetHeight > target.offsetHeight) target.style.height = `${source.offsetHeight}px`;
+			if (source.offsetWidth > target.offsetWidth) target.style.width = `${source.offsetWidth}px`;
+		});
+		this.motionAudio = this.createMotionAudio(motion);
 		// Simple-level parameters as CSS custom properties, like the loading and transition renderer.
 		for (const [id, param] of Object.entries(motion.params ?? {})) {
 			const value = param.type === "font" ? MOTION_FONTS[String(param.value)] : String(param.value);
@@ -683,8 +734,13 @@ ${reducedMotionCss()}` : checked.css;
 			}
 		}
 		if (reducedMotion) {
-			applyMotionFinalStates(id => this.visualContainer.querySelector<HTMLElement>(`[data-element-id="${id}"]`) ?? undefined, splitMotionTimeline(motion.timeline).enter, { appendTransform: true, composition: motion });
+			const resolveFinal = (id: string) => this.visualContainer.querySelector<HTMLElement>(`[data-element-id="${id}"]`) ?? undefined;
+			applyMotionFinalStates(resolveFinal, splitMotionTimeline(motion.timeline).enter, { appendTransform: true, composition: motion });
+			this.motionLifecycle = new MotionLayerLifecycle(motion, resolveFinal);
+			this.motionLifecycle.applyFinal(getMotionPhaseDuration(splitMotionTimeline(motion.timeline).enter, motion.labels) / (motion.speed ?? 1));
 			this.cubeScene?.play(motion.backgroundTimeline || [], false, { labels: motion.labels });
+			this.motionAudio?.playPhase("enter");
+			this.motionAudio?.playPhase("ambient");
 			this.scheduleActionGuard(150);
 			return;
 		}
@@ -698,12 +754,83 @@ ${reducedMotionCss()}` : checked.css;
 		const enterSpan = getMotionPhaseSpan(resolveNode, phases.enter, { composition: motion, segments: this.motionSplit });
 		this.cubeScene?.play(motion.backgroundTimeline || [], true, { labels: motion.labels, ambientStart: enterSpan });
 		this.spatialScene?.playLive(enterSpan);
+		for (const layer of motion.layers) {
+			const node = layer.particles && MOTION_PARTICLE_LAYER_TYPES.has(layer.type) ? resolveNode(layer.id) : undefined;
+			if (!node) continue;
+			this.particleField ??= new MotionParticleField({ enter: { start: 0 }, ambient: { start: enterSpan } });
+			this.particleField.attach(node, { ...layer.particles!, colors: layer.particles!.colors.map((c) => resolveMotionColorRef(c, motion) ?? c) });
+		}
+		this.particleField?.playLive();
 		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.enter, { composition: motion, segments: this.motionSplit }));
+		this.motionLifecycle = new MotionLayerLifecycle(motion, resolveNode);
+		this.motionLifecycle.playLive();
 		this.motionAnimations.push(...playMotionTracks(resolveNode, phases.ambient, { loop: true, offset: enterSpan, composition: motion, segments: this.motionSplit }));
+		this.motionAudio?.playPhase("enter");
+		this.motionAudio?.playPhase("ambient", enterSpan);
 		this.scheduleActionGuard(enterSpan + 150);
 	}
 
+	/** The engine's death card: title, message, lives, buttons and countdown, with no composition involved. */
+	private renderLegacyCard(config: DeathScreenConfig, state: DeathState) {
+		// Legacy fallback
+		this.visualContainer.style.display = "none";
+		this.card.style.display = "flex";
+
+		// Set text content
+		this.titleEl.textContent = config.title || "HAS MUERTO";
+
+		if (state.cause === "fall") {
+			this.messageEl.textContent = state.context?.details || config.message || "Has caído al vacío.";
+		} else {
+			this.messageEl.textContent = config.message || "Has sido eliminado de la partida.";
+		}
+
+		if (state.remainingRespawns === -1) {
+			this.statusEl.textContent = "Vidas: Infinitas";
+		} else if (state.remainingRespawns > 0) {
+			this.statusEl.textContent = `Vidas restantes: ${state.remainingRespawns}`;
+		} else {
+			this.statusEl.textContent = "No te quedan más vidas.";
+		}
+
+		this.renderButtons(config, state.willRespawn);
+
+		if (state.willRespawn && state.respawnDelay > 0) {
+			this.respawnAt = Date.now() + state.respawnDelay * 1000;
+			this.updateCountdown();
+			this.intervalId = setInterval(() => this.updateCountdown(), 100) as any;
+		} else if (state.willRespawn && state.respawnDelay === 0) {
+			this.countdownEl.textContent = state.respawnDelayBehavior === "button"
+				? "¡Listo para reaparecer!"
+				: "Reaparición inmediata disponible";
+		} else {
+			this.countdownEl.textContent = "";
+		}
+	}
+
+	/**
+	 * Engine guarantee: a player who will respawn on a button press always has that button, even when a custom
+	 * design left it out. The engine's own button stays reachable through ensureActionReachable and Enter.
+	 */
+	private ensureEssentialAction(state: DeathState) {
+		this.essentialAction?.remove?.();
+		this.essentialAction = null;
+		if (!state.willRespawn || this.currentButtons.some((entry) => entry.action === "respawn")) return;
+		const button = document.createElement("button");
+		button.type = "button";
+		button.className = "viper-btn viper-btn--primary viper-death-action-fallback";
+		button.dataset.action = "respawn";
+		button.textContent = "Reaparecer (Enter)";
+		button.style.cssText = "position:fixed;left:50%;bottom:6vh;transform:translateX(-50%);z-index:2147483000;pointer-events:auto;min-width:200px;";
+		button.onclick = (event) => { event.stopPropagation(); if (this.canRespawnNow()) this.triggerAction("respawn"); };
+		this.element.appendChild(button);
+		this.essentialAction = button;
+		this.currentButtons.push({ button, action: "respawn", isPrimary: !this.currentButtons.some((entry) => entry.isPrimary) });
+	}
+
 	hide() {
+		this.essentialAction?.remove?.();
+		this.essentialAction = null;
 		this.isExiting = false;
 		for (const { element, visibility } of this.hiddenStudioCanvases) element.style.visibility = visibility;
 		this.hiddenStudioCanvases = [];
@@ -803,7 +930,10 @@ ${reducedMotionCss()}` : checked.css;
 
 		const elements = config.elements || [];
 		const anchorAsTranslate = Boolean(config.motion);
-		const motionLayers = config.motion ? validateMotionJson(config.motion).composition?.layers : undefined;
+		const checkedComposition = config.motion ? validateMotionJson(config.motion).composition : undefined;
+		const motionLayers = checkedComposition?.layers;
+		const motionLayersById = motionLayers ? new Map(motionLayers.map((layer) => [layer.id, layer])) : null;
+		const matteSources = checkedComposition ? motionMatteSourceIds(checkedComposition) : null;
 		// v2: the Studio's Ctrl+G frame (a container other elements point to with groupId) is an editing aid, not part of the composition.
 		const studioGroupFrames = (config.motion as { schemaVersion?: number } | undefined)?.schemaVersion === 2
 			? new Set(elements.filter((e) => e.groupId && e.groupId !== e.id).map((e) => e.groupId as string))
@@ -880,6 +1010,19 @@ ${reducedMotionCss()}` : checked.css;
 			// Decorative and informational layers must never steal clicks from functional actions.
 			el.style.pointerEvents = elem.type === "action_button" ? "auto" : "none";
 
+			// Screens that are not 16:9: the composition layer's anchor / kept proportions (same rule as the renderer).
+			const motionLayer = motionLayers?.find((layer) => layer.id === elem.id);
+			if (motionLayer && (motionLayer.anchor || motionLayer.keepAspect)) {
+				const box = motionLayerBox({ ...motionLayer, x: elem.x, y: elem.y, width: elem.width, height: elem.height });
+				el.style.left = box.left;
+				el.style.top = box.top;
+				if (box.width) el.style.width = box.width;
+				if (box.height) {
+					el.style.minHeight = box.height;
+					if (motionLayer.keepAspect) el.style.height = box.height;
+				}
+			}
+
 			const anchorTransform = anchorTranslate(elem.anchor);
 			// Motion compositions animate transforms with Anime.js, which cannot keep a two-value translate() in the
 			// transform it rewrites: the anchor goes to the separate `translate` property, which composes with it.
@@ -894,7 +1037,8 @@ ${reducedMotionCss()}` : checked.css;
 				}
 			}
 
-			const s = elem.style || {};
+			// Maps saved before the server checked element styles may hold unsafe values: they are skipped, never applied.
+			const s: Record<string, any> = Object.fromEntries(Object.entries(elem.style || {}).filter(([, value]) => isSafeMotionStyleValue(value)));
 			let transformStr = anchorAsTranslate ? "" : anchorTransform;
 			if (typeof s.rotation === "number" && s.rotation !== 0) {
 				transformStr += ` rotate(${s.rotation}deg)`;
@@ -1045,6 +1189,7 @@ ${reducedMotionCss()}` : checked.css;
 					el,
 					template: contentTemplate,
 					fallback: elem.fallbackContent,
+					layerId: elem.id,
 				});
 			}
 
@@ -1052,6 +1197,12 @@ ${reducedMotionCss()}` : checked.css;
 			if (elem.ambient) {
 				const entranceEnd = (elem.animation?.delay ?? 0) + (elem.animation?.duration ?? config.animations?.duration ?? 400);
 				applyDeathAmbient(el, elem.ambient, config.accentColor || "#ff3b47", { reducedMotion: this.isLoopReduced(config), delayMs: entranceEnd });
+			}
+
+			// Masks and track mattes of the composition layer (the alpha matte follows in applyCustomMotion).
+			if (motionLayer && motionLayersById) {
+				applyMotionLayerClip(el, motionLayer, motionLayersById);
+				if (matteSources!.has(elem.id)) el.style.visibility = "hidden";
 			}
 
 			this.visualContainer.appendChild(el);
@@ -1483,6 +1634,13 @@ ${reducedMotionCss()}` : checked.css;
 			const snapshot = this.element.cloneNode(true) as HTMLElement;
 			const exitSpatialScene = this.spatialScene;
 			this.spatialScene = null;
+			// The exit sound outlives the screen like the spatial scene: it is released with the exit snapshot.
+			const exitAudio = this.motionAudio;
+			const exitAudioAbort = this.motionAudioAbort;
+			const exitAudioUrls = this.motionAudioUrls;
+			this.motionAudio = null; this.motionAudioAbort = null; this.motionAudioUrls = [];
+			exitAudio?.stopAll();
+			exitAudio?.playPhase("exit");
 			this.hide();
 			this.onActionCallback?.(action); // gameplay authority is never held by the artistic duration
 			if (this.element.isConnected) playMotionExitSnapshot(snapshot, motion, this.element, {
@@ -1490,9 +1648,13 @@ ${reducedMotionCss()}` : checked.css;
 					const host = snapshot.querySelector<HTMLElement>(".viper-motion-spatial-scene");
 					if (host) exitSpatialScene?.playExit(host);
 				},
-				onCleanup: () => exitSpatialScene?.dispose(),
+				onCleanup: () => {
+					exitSpatialScene?.dispose();
+					// Let the exit cue finish its fade before stopping it.
+					setTimeout(() => { exitAudio?.dispose(); exitAudioAbort?.abort(); for (const url of exitAudioUrls) URL.revokeObjectURL(url); }, 1500);
+				},
 			});
-			else exitSpatialScene?.dispose();
+			else { exitSpatialScene?.dispose(); exitAudio?.dispose(); exitAudioAbort?.abort(); for (const url of exitAudioUrls) URL.revokeObjectURL(url); }
 			return;
 		}
 
@@ -1524,6 +1686,7 @@ ${reducedMotionCss()}` : checked.css;
 	}
 
 	private handleKeyDown = (e: KeyboardEvent) => {
+		if (isTextInput(e.target) || isTextInput(document.activeElement)) return;
 		if (this.element.style.display !== "flex") return;
 
 		if (e.key === "Escape" && this.isPreviewing) {
@@ -1583,21 +1746,25 @@ ${reducedMotionCss()}` : checked.css;
 				: `Reapareciendo en ${seconds.toFixed(1)} s…`;
 			if (this.countdownElements.length > 0 && this.lastDeathState) {
 				const tempState = { ...this.lastDeathState, respawnDelay: seconds };
-				this.countdownElements.forEach((item) => {
-					item.el.textContent = evaluateDynamicTokens(item.template, tempState, item.fallback || "");
-				});
+				this.countdownElements.forEach((item) => this.setCountdownText(item, evaluateDynamicTokens(item.template, tempState, item.fallback || "")));
 			}
 			this.updateRespawnButtonState();
 		} else {
 			this.countdownEl.textContent = behavior === "button"
 				? "¡Listo para reaparecer!"
 				: "Reapareciendo…";
-			this.countdownElements.forEach((item) => {
-				item.el.textContent = item.fallback || "¡Listo para reaparecer!";
-			});
+			this.countdownElements.forEach((item) => this.setCountdownText(item, item.fallback || "¡Listo para reaparecer!"));
 			this.updateRespawnButtonState();
 			this.clearCountdown();
 		}
+	}
+
+	/** A countdown split into letters keeps its spans (and their animation) when only the digits change. */
+	private setCountdownText(item: { el: HTMLElement; layerId?: string }, text: string): void {
+		const split = this.motionSplit;
+		if (item.layerId && split?.updateInPlace(item.layerId, text)) return;
+		if (item.layerId && split) { split.revertLayer(item.layerId); item.el.textContent = text; split.resplit(item.layerId); return; }
+		item.el.textContent = text;
 	}
 
 	private clearCountdown() {

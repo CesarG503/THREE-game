@@ -1,0 +1,13 @@
+{
+  "description": "Estado Alerta al recibir una señal de la lógica del mapa (p. ej. abrir_pared): el rótulo cambia de texto visual y color.",
+  "layers": [{"id":"recipe-state-label","type":"text","content":"EN ESPERA","x":50,"y":50,"width":30,"height":10}],
+  "timeline": [],
+  "stateMachine": {
+    "initial": "idle",
+    "states": {
+      "idle": {"label": "En espera"},
+      "alerta": {"label": "Alerta", "layerStyles": {"recipe-state-label": {"color": "#ff3b3b", "letterSpacing": "0.2em"}}}
+    },
+    "transitions": [{"from": "idle", "to": "alerta", "onEvent": "logic_signal", "signalName": "abrir_pared"}]
+  }
+}

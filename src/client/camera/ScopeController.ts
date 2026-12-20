@@ -128,12 +128,12 @@ export class ScopeController {
 
       if (isAimingCommand && currentWeapon && currentWeapon.type === "weapon" && maxScope <= 1) {
         const camera = this.camera as THREE.PerspectiveCamera;
-        camera.fov += (ScopeSettings.defaultFov / 1.2 - camera.fov) * 15.0 * dt;
+        camera.fov += (ScopeSettings.defaultFov / 1.2 - camera.fov) * Math.min(1, 15.0 * dt);
         camera.updateProjectionMatrix();
       } else if (!isAimingCommand) {
         const camera = this.camera as THREE.PerspectiveCamera;
         if (Math.abs(camera.fov - ScopeSettings.defaultFov) > 0.1) {
-          camera.fov += (ScopeSettings.defaultFov - camera.fov) * 15.0 * dt;
+          camera.fov += (ScopeSettings.defaultFov - camera.fov) * Math.min(1, 15.0 * dt);
           camera.updateProjectionMatrix();
         }
       }

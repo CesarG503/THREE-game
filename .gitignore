@@ -21,8 +21,32 @@ tests/
 # Terrain sculpt regression test
 !/tests/
 !/tests/terrain-sculpt.test.mjs
+!/tests/cameraCollision.test.mjs
+!/tests/cameraZone.test.mjs
+!/tests/mapLoad.test.mjs
+!/tests/mapList.test.mjs
 scratch/
 
 # Videos pesados de evidencias: nunca en Git
 videos-viper-motion-finales/
 *.webm
+
+# Herramientas internas de contexto para agentes (no versionar)
+/docs/VIPER_CONTEXT.md
+/docs/viper-context.json
+/scripts/viper-context.mjs
+/tests/viperContext.test.mjs
+!/tests/e2e/
+!/tests/e2e/cameraStudioDraft.spec.ts
+!/tests/e2e/mapRuntimeVisibility.spec.ts
+!/tests/e2e/raceZoneAuthoring.spec.ts
+
+# Local camera QA and creator artifacts
+/.viper-ai/
+/out/
+/work/creator-experience-revolution/
+/work/hotwheels/
+/work/viper-motion-1.2/qa-bauhaus-editorial.png
+/playwright.camera-fidelity.local.config.ts
+/tests/e2e/cameraPreviewFidelity.spec.ts
+/tests/e2e/cameraStudioRealMap.spec.ts

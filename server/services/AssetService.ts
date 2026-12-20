@@ -279,6 +279,10 @@ function assertMimeAllowed(kind: AssetKind, mimeType: string): void {
   }
 
   const accepted = allowed[kind]
+  // Document types can carry script: never stored, whatever the kind or the name the client sends.
+  if (/html|svg|xml|javascript|ecmascript|x-sh|x-msdownload/.test(mimeType)) {
+    throw new AuthError(400, `Formato no permitido: ${mimeType}`)
+  }
   if (accepted.length > 0 && !accepted.includes(mimeType)) {
     throw new AuthError(400, `Formato no permitido para ${kind}: ${mimeType}`)
   }

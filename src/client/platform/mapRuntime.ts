@@ -43,12 +43,36 @@ export async function savePlatformMapForRoom(roomId: string | null | undefined, 
 		throw new Error("No hay mapa activo para guardar");
 	}
 
-	return updateMap(roomId, {
+	const savedMetadata = await updateMap(roomId, {
 		data,
 		notes: "Guardado desde Editor Studio",
 	});
+	// The API now returns compact version metadata. Keep the submitted snapshot locally
+	// so existing editor callers can replace their active map without downloading it again.
+	const saved = {
+		...savedMetadata,
+		currentVersion: savedMetadata.currentVersion
+			? { ...savedMetadata.currentVersion, data }
+			: savedMetadata.currentVersion,
+	};
+	// Only a server-confirmed save counts as "Guardado" in the editor panels.
+	if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("viper:map-saved", { detail: { roomId, data, version: (saved as any)?.version ?? null } }));
+	return saved;
 }
 
 export function getMapData(map: PlatformMap | null) {
 	return map?.currentVersion?.data ?? null;
+}
+
+export function resolveSingleMapSpawn(objects: unknown): { x: number; y: number; z: number } | null {
+	if (!Array.isArray(objects)) return null;
+	// Multiple markers require a separate spawn assignment policy.
+	const markers = objects.filter(object => object?.type === "spawn_point");
+	if (markers.length !== 1) return null;
+
+	const position = markers[0].pos;
+	if (!position || typeof position !== "object") return null;
+	const { x, y, z } = position;
+	if (![x, y, z].every(Number.isFinite)) return null;
+	return { x, y, z };
 }

@@ -147,10 +147,20 @@ export function createMap(payload: Required<Pick<MapWritePayload, "name" | "data
 }
 
 export function updateMap(identifier: string, payload: MapWritePayload) {
+	const encodeStartedAt = performance.now();
+	const body = JSON.stringify(payload);
+	const encodeMs = performance.now() - encodeStartedAt;
+	const requestStartedAt = performance.now();
 	return apiFetch<PlatformMap>(`/maps/${encodeURIComponent(identifier)}`, {
 		method: "PUT",
-		body: JSON.stringify(payload),
-	}).then(normalizeMapUrls);
+		body,
+	}).then((saved) => {
+		console.info(`[MapSave] client encode=${encodeMs.toFixed(1)}ms request+response=${(performance.now() - requestStartedAt).toFixed(1)}ms chars=${body.length}`);
+		return normalizeMapUrls(saved);
+	}).catch((error) => {
+		console.info(`[MapSave] client encode=${encodeMs.toFixed(1)}ms request failed after ${(performance.now() - requestStartedAt).toFixed(1)}ms chars=${body.length}`);
+		throw error;
+	});
 }
 
 export function deleteMap(identifier: string) {
@@ -198,6 +208,38 @@ export async function listScreenPresets(
 	const query = params.toString() ? `?${params}` : "";
 	const payload = await apiFetch<{ screenPresets: PlatformScreenPreset[] }>(`/screen-presets${query}`);
 	return payload.screenPresets;
+}
+
+export interface DeathLibraryPreset {
+	id: string;
+	name: string;
+	description?: string | null;
+	isPublished: boolean;
+	motion: unknown;
+	mine: boolean;
+}
+
+/** Death compositions saved as presets (kind DEATH): the public ones, plus the creator's own when signed in. */
+export async function listDeathPresets(): Promise<DeathLibraryPreset[]> {
+	const payload = await apiFetch<{ screenPresets: Array<{ id: string; name: string; description?: string | null; isPublished: boolean; data?: { motion?: unknown } }> }>(
+		"/screen-presets?scope=all&kind=DEATH&includeData=true",
+	);
+	let mine = new Set<string>();
+	try {
+		const owned = await apiFetch<{ screenPresets: Array<{ id: string }> }>("/screen-presets?scope=mine&kind=DEATH");
+		mine = new Set(owned.screenPresets.map((preset) => preset.id));
+	} catch { /* Signed out or unavailable: presets remain read-only. */ }
+	return payload.screenPresets
+		.filter((preset) => preset.data?.motion)
+		.map((preset) => ({ id: preset.id, name: preset.name, description: preset.description, isPublished: preset.isPublished, motion: preset.data!.motion, mine: mine.has(preset.id) }));
+}
+
+/** Saves a death composition to the preset library, private to its owner. Publishing stays an explicit, separate step. */
+export function saveDeathPreset(name: string, motion: unknown, description?: string) {
+	return apiFetch<{ id: string; slug: string; name: string; isPublished: boolean }>("/screen-presets", {
+		method: "POST",
+		body: JSON.stringify({ name, description, kind: "DEATH", isPublished: false, data: { version: 1, kind: "DEATH", motion } }),
+	});
 }
 
 export interface GetScreenPresetOptions {

@@ -1,11 +1,13 @@
 import { animatedTexturePlaceholder } from "../fx/AnimatedTextureRuntime";
 import { readAnimatedTexture } from "../fx/AnimatedTextureSettings";
+import { loadWorldMotionTexture, readWorldMotionTexture, stopWorldMotionAnimations } from "../fx/WorldMotionTexture";
 import * as THREE from "three";
 
 export class MapAssetManager {
   private static textureLoader = new THREE.TextureLoader();
   private static textureCache = new Map<string, THREE.Texture>();
   private static loadingPromises = new Map<string, Promise<THREE.Texture>>();
+  private static generation = 0;
 
   /**
    * Loads a texture from the given URL, reusing cached instances.
@@ -25,6 +27,19 @@ export class MapAssetManager {
     const pending = this.loadingPromises.get(url);
     if (pending) {
       return pending;
+    }
+
+    if (readWorldMotionTexture(url)) {
+      const generation = this.generation;
+      const motion = loadWorldMotionTexture(url).then((texture) => {
+        // The map changed while the screen was rendering: do not keep it in the new map's cache.
+        if (generation !== this.generation) return texture;
+        this.textureCache.set(url, texture);
+        this.loadingPromises.delete(url);
+        return texture;
+      }, (error) => { this.loadingPromises.delete(url); throw error; });
+      this.loadingPromises.set(url, motion);
+      return motion;
     }
 
     const promise = new Promise<THREE.Texture>((resolve, reject) => {
@@ -59,5 +74,7 @@ export class MapAssetManager {
     });
     this.textureCache.clear();
     this.loadingPromises.clear();
+    this.generation++;
+    stopWorldMotionAnimations();
   }
 }

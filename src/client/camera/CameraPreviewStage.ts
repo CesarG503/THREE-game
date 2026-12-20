@@ -158,7 +158,10 @@ export class CameraPreviewStage {
 
   private seedOrientation() {
     const { heading } = this.animate(0);
-    this.controller.theta = heading;
+    // The chase controller expects the view yaw opposite the subject heading,
+    // just as it does when the preview uses the live map's subject.
+    this.controller.theta = this.profile?.orientationMode !== "free" && typeof this.profile?.yawLock !== "number"
+      ? heading + Math.PI : heading;
     this.controller.fpYaw = heading;
     this.controller.fpPitch = -0.05;
   }
@@ -618,8 +621,9 @@ export class CameraPreviewStage {
       this.drivingSet.add(arch);
     }
 
-    const concrete = track(new THREE.TextureLoader().load("/assets/textures/obj/concrete.png"));
-    concrete.colorSpace = THREE.SRGBColorSpace;
+    const hasImageDom = typeof document !== "undefined" && typeof document.createElementNS === "function";
+    const concrete = hasImageDom ? track(new THREE.TextureLoader().load("/assets/textures/obj/concrete.png")) : null;
+    if (concrete) concrete.colorSpace = THREE.SRGBColorSpace;
     const wallMaterial = track(new THREE.MeshStandardMaterial({ color: 0xa0b7bd, map: concrete, roughness: 0.9 }));
     const partition = track(new THREE.BoxGeometry(4.8, 3.4, 0.25));
     for (const x of [-8, 0, 8]) {

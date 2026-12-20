@@ -115,6 +115,7 @@ export class GameConfigPanel {
         if (save) { save.textContent = typeof this.game.cameraSavedSnapshot !== "string" ? "Sin conexión de mapa" : unsaved ? "Cambios sin guardar" : "Guardado en servidor"; save.dataset.state = unsaved ? "unsaved" : "saved"; save.style.color = unsaved ? "#fbbf24" : "#86efac" }
         const target = host.querySelector<HTMLSelectElement>("[data-camera-target-role]")
         const assign = host.querySelector<HTMLButtonElement>("[data-camera-assign]")
+        const vehicleAssign = host.querySelector<HTMLButtonElement>("[data-camera-assign-vehicle]")
         const targetSummary = host.querySelector<HTMLElement>("[data-camera-target-summary]")
         if (target && assign && targetSummary) {
             const currentRole = manager?.getCurrentProfile()
@@ -136,6 +137,14 @@ export class GameConfigPanel {
             const alreadyAssigned = Boolean(host.dataset.cameraProfile) && initial?.id === host.dataset.cameraProfile
             assign.disabled = !role || alreadyAssigned
             assign.textContent = alreadyAssigned ? "Ya es la cámara inicial" : "Usar como cámara inicial"
+            if (vehicleAssign) {
+                const style = host.dataset.cameraStyle
+                const compatible = style === "third-person" || style === "first-person"
+                const assignedVehicle = Boolean(host.dataset.cameraProfile) && role?.vehicleCameraProfileId === host.dataset.cameraProfile
+                vehicleAssign.disabled = !role || !compatible || assignedVehicle
+                vehicleAssign.textContent = assignedVehicle ? "Ya es la cámara de vehículo" : "Usar al conducir"
+                vehicleAssign.title = compatible ? "Asignar esta cámara para cuando el rol monte un vehículo" : "Vehículos requieren primera o tercera persona"
+            }
         }
         const assigned = host.querySelector("[data-camera-assignment]")
         if (assigned) { const profile = profiles.find(p => p.id === host.dataset.cameraProfile); const uses = profile ? cameraProfileUsage(profile.id, manager?.profiles) : []; assigned.textContent = uses.length ? `Asignado a: ${[...new Set(uses.map(u => u.role))].join(", ")}` : "Sin asignar" }
@@ -200,13 +209,24 @@ export class GameConfigPanel {
         return true
     }
 
-    applyPresetToRole(preset, draft, profiles, roleId) {
+    applyPresetToRole(preset, draft, profiles, roleId, vehicle = false) {
         const profile = createProfileFromPreset(preset.id, profiles, draft)
         if (!profile) return
         this.createStudioProfile(profile, profiles)
         this.stopCameraTest()
-        this.assignInitialCamera(profile, roleId)
+        if (vehicle) this.assignVehicleCamera(profile, roleId)
+        else this.assignInitialCamera(profile, roleId)
         this.renderCameraProfiles()
+    }
+
+    assignVehicleCamera(profile, roleId) {
+        const manager = this.game.playerConfigManager
+        const role = manager?.getProfile(roleId)
+        if (!role || !["third-person", "first-person"].includes(profile.style)) return false
+        manager.updateProfile(roleId, { vehicleCameraProfileId: profile.id })
+        this.cameraNotice = `«${profile.name}» se usará al conducir con ${role.name}. Guarda el mapa para conservarla.`
+        this.updateCameraStatus()
+        return true
     }
 
     createStudioProfile(profile, profiles) {
@@ -357,6 +377,12 @@ export class GameConfigPanel {
             }
             this.showCameraTestBar(preset, candidate, profiles)
         }))
+        actions.append(action("Configurar secuencia de carrera", () => {
+            this.closeCameraStudioPreview()
+            this.cameraStudioView = "gallery"
+            this.renderCameraStudio()
+            this.cameraStudioRoot?.querySelector(".camera-time-sequence")?.scrollIntoView({ block: "start", behavior: "smooth" })
+        }))
         const assignment = document.createElement("div")
         assignment.className = "camera-assignment-controls"
         const roleLabel = document.createElement("label")
@@ -382,6 +408,12 @@ export class GameConfigPanel {
             }
         })
         assign.dataset.cameraAssign = ""
+        const assignVehicle = action("Usar al conducir", () => {
+            this.cameraTargetRoleId = roleSelect.value
+            if (selected) { this.assignVehicleCamera(selected, roleSelect.value); this.renderCameraRoleSection(roleHost, profiles) }
+            else this.applyPresetToRole(preset, preview, profiles, roleSelect.value, true)
+        })
+        assignVehicle.dataset.cameraAssignVehicle = ""
         roleSelect.onchange = () => {
             this.cameraTargetRoleId = roleSelect.value
             this.updateCameraStatus()
@@ -389,7 +421,7 @@ export class GameConfigPanel {
         const assignmentHint = document.createElement("small")
         assignmentHint.className = "camera-assignment-hint"
         assignmentHint.textContent = "Afecta a todos los jugadores del rol. Un vehículo o una secuencia puede cambiar su cámara en partida."
-        assignment.append(roleLabel, assign, initialCamera, assignmentHint)
+        assignment.append(roleLabel, assign, assignVehicle, initialCamera, assignmentHint)
         if (!selected) actions.append(action("Crear perfil sin asignar", () => {
             const profile = createProfileFromPreset(preset.id, profiles, preview)
             if (!profile) return
@@ -405,7 +437,7 @@ export class GameConfigPanel {
         const roles=document.createElement("details");roles.dataset.depth="professional";const rs=document.createElement("summary");rs.textContent="Cámaras por rol · Tab y vehículo";roles.appendChild(rs);const roleHost=document.createElement("div");roleHost.className="camera-controls";roles.appendChild(roleHost);this.renderCameraRoleSection(roleHost,profiles);inspector.appendChild(roles)
         inspector.querySelectorAll<HTMLElement>("[data-depth]").forEach(el=>el.hidden=el.dataset.depth!=="essential")
         const profileActions=document.createElement("div");profileActions.style.cssText="display:flex;gap:6px";if(selected){const duplicate=action("Duplicar",()=>{this.logicSystem.gameConfig.cameraProfiles=duplicateCameraProfile(profiles,selected!.id);this.syncConfig();this.renderCameraStudio()});const remove=action("Eliminar",()=>{const result=deleteCameraProfile(profiles,selected!.id,this.game.playerConfigManager?.profiles);this.logicSystem.gameConfig.cameraProfiles=result.profiles;const manager=this.game.playerConfigManager;for(const role of manager?.profiles??[]){const patch=roleCameraCleanup(role,selected!.id);if(Object.keys(patch).length)manager.updateProfile(role.id,patch)}this.selectedCameraProfileId=null;this.syncConfig();this.renderCameraStudio()});profileActions.append(duplicate,remove)}inspector.appendChild(profileActions);studio.appendChild(inspector)
-        const status=document.createElement("div");status.className="camera-status";status.dataset.cameraStatus="";status.dataset.cameraProfile=selected?.id??"";const active=document.createElement("span");active.className="camera-chip";active.dataset.cameraActive="";const assigned=document.createElement("span");assigned.className="camera-chip";assigned.dataset.cameraAssignment="";const saved=document.createElement("span");saved.className="camera-chip";saved.dataset.cameraSaveState="";const save=action("Guardar mapa",async()=>{try{await savePlatformMapForRoom(this.game.roomId,this.game.saveMap())}catch(err){this.cameraNotice=`No se pudo guardar: ${err instanceof Error?err.message:"error"}`;this.updateCameraStatus()}});save.dataset.cameraSaveAction="save";const discard=action("Recargar guardado",()=>this.discardCameraChanges());discard.title="Restaura perfiles y asignaciones de cámara desde el último guardado del mapa.";discard.dataset.cameraSaveAction="discard";const reset=action("Restablecer",()=>{if(selected){Object.assign(selected,preset.profile);this.syncConfig()}else this.cameraPresetDraft=createProfileFromPreset(preset.id,profiles);this.renderCameraStudio()});const notice=document.createElement("small");notice.dataset.cameraNotice="";notice.setAttribute("role","status");const mapActions=document.createElement("div");mapActions.className="camera-map-actions";mapActions.append(reset,discard,save);status.append(actions,active,assigned,saved,notice,mapActions);studio.appendChild(status);overlay.appendChild(studio);document.body.appendChild(overlay);this.cameraStudioRoot=overlay;this.cameraStatusHost=status;requestAnimationFrame(()=>{if(overlay.isConnected){this.onCameraPreviewSelect?.(preset,host,preview);const controls=host.querySelector("[data-camera-preview-overlay]");if(controls)transport.append(controls)}});this.updateCameraStatus()
+        const status=document.createElement("div");status.className="camera-status";status.dataset.cameraStatus="";status.dataset.cameraProfile=selected?.id??"";status.dataset.cameraStyle=preview?.style??"";const active=document.createElement("span");active.className="camera-chip";active.dataset.cameraActive="";const assigned=document.createElement("span");assigned.className="camera-chip";assigned.dataset.cameraAssignment="";const saved=document.createElement("span");saved.className="camera-chip";saved.dataset.cameraSaveState="";const save=action("Guardar mapa",async()=>{try{await savePlatformMapForRoom(this.game.roomId,this.game.saveMap())}catch(err){this.cameraNotice=`No se pudo guardar: ${err instanceof Error?err.message:"error"}`;this.updateCameraStatus()}});save.dataset.cameraSaveAction="save";const discard=action("Recargar guardado",()=>this.discardCameraChanges());discard.title="Restaura perfiles y asignaciones de cámara desde el último guardado del mapa.";discard.dataset.cameraSaveAction="discard";const reset=action("Restablecer",()=>{if(selected){Object.assign(selected,preset.profile);this.syncConfig()}else this.cameraPresetDraft=createProfileFromPreset(preset.id,profiles);this.renderCameraStudio()});const notice=document.createElement("small");notice.dataset.cameraNotice="";notice.setAttribute("role","status");const mapActions=document.createElement("div");mapActions.className="camera-map-actions";mapActions.append(reset,discard,save);status.append(actions,active,assigned,saved,notice,mapActions);studio.appendChild(status);overlay.appendChild(studio);document.body.appendChild(overlay);this.cameraStudioRoot=overlay;this.cameraStatusHost=status;requestAnimationFrame(()=>{if(overlay.isConnected){this.onCameraPreviewSelect?.(preset,host,preview);const controls=host.querySelector("[data-camera-preview-overlay]");if(controls)transport.append(controls)}});this.updateCameraStatus()
     }
 
     closeCameraStudioPreview() {

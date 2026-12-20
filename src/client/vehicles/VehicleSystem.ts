@@ -318,7 +318,16 @@ export class VehicleSystem {
 
   /** Returns true while the vehicle owns movement and avatar animation. */
   update(delta: number): boolean {
-    const dt = Number.isFinite(delta) ? Math.min(0.05, Math.max(0, delta)) : 0;
+    // Preserve low-FPS time without feeding a large step to acceleration,
+    // steering, fuel or jump logic. Cap tab-resume stalls to limit catch-up.
+    const elapsed = Number.isFinite(delta) ? Math.min(0.25, Math.max(0, delta)) : 0;
+    const steps = Math.max(1, Math.ceil(elapsed / 0.05));
+    let controlsMovement = false;
+    for (let i = 0; i < steps; i++) controlsMovement = this.updateStep(elapsed / steps) || controlsMovement;
+    return controlsMovement;
+  }
+
+  private updateStep(dt: number): boolean {
 
     const envConfig = this.game.environmentConfig;
     const fallDeathEnabled = envConfig ? envConfig.fallDeath !== false : true;

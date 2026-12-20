@@ -26,16 +26,19 @@ test('camera preview controls, bounded animation, shared scene and cleanup', asy
     const renderer = {
       domElement: { height: 600 },
       getSize(v) { return v.set(800, 600); }, getScissorTest() { return false; },
+      getScissor(v) { return v.set(0, 0, 800, 600); }, getViewport(v) { return v.set(0, 0, 800, 600); },
+      shadowMap: { enabled: false, autoUpdate: false },
       getClearColor() { return new THREE.Color(0); }, getClearAlpha() { return 1; }, getPixelRatio() { return 1; },
       setScissorTest() {}, setScissor() {}, setViewport() {}, setClearColor() {}, clear() {}, render() {},
     };
     const stage = new CameraPreviewStage(renderer);
     const expectedDemos = {
+      'open-world-explore': 'roam', 'open-world-drive': 'drive',
       'classic-third': 'turn', 'over-shoulder': 'strafe', 'first-person': 'first-look', chase: 'drive', 'fixed-chase': 'drive',
       isometric: 'roam', strategy: 'roam', 'side-platformer': 'jump-run', 'fight-side': 'duel', fixed: 'fixed-cross', cinematic: 'cinematic',
     };
     for (const preset of CAMERA_PRESETS) assert.equal(preset.demo, expectedDemos[preset.id], `${preset.id} selects its preview demo`);
-    assert.equal(new Set(CAMERA_PRESETS.map((preset) => preset.demo)).size, CAMERA_PRESETS.length - 2, 'only isometric/strategy share roam and both chase styles share drive');
+    assert.equal(new Set(CAMERA_PRESETS.map((preset) => preset.demo)).size, CAMERA_PRESETS.length - 4, 'only roam (open-world-explore, isometric, strategy) and drive (open-world-drive, chase, fixed-chase) share demos');
     const host = new Element(); host.isConnected = true;
     const profile = createProfileFromPreset('classic-third', [], {}, 'test-camera');
     stage.start(host, profile, 'walk');

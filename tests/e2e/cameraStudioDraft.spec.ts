@@ -169,7 +169,7 @@ test("Camera Studio explores templates as drafts, previews edits, applies, assig
 	});
 	expect(current.count).toBe(baseline.count);
 	expect(current.profileCountInPreview).toBe(true);
-	expect(current.actionLabels).toEqual(["Probar en mi mapa", "Crear perfil sin asignar", "Usar como cámara inicial"]);
+	expect(current.actionLabels).toEqual(["Probar en mi mapa", "Configurar secuencia de carrera", "Crear perfil sin asignar", "Usar como cámara inicial", "Usar al conducir"]);
 	await expect.poll(() => page.evaluate(() => (window as any).game.cameraPreviewStage.frames)).toBeGreaterThan(2);
 	await page.screenshot({ path: test.info().outputPath("camera-studio-desktop.png") });
 	await panel.getByRole("button", { name: "Probar en mi mapa" }).click();
@@ -386,4 +386,13 @@ test("assigning a draft to another player role keeps the editor role and vehicle
 	await page.getByRole("button", { name: "Editar perfil Inicio del corredor" }).click();
 	await expect(target).toHaveValue(setup.otherId);
 	await expect(summary).toHaveText("Al empezar: Inicio del corredor · En vehículo: Vista al montar");
+	await panel.getByRole("button", { name: "Usar al conducir" }).click();
+	await expect(panel.getByRole("button", { name: "Ya es la cámara de vehículo" })).toBeDisabled();
+	await expect(panel.locator("[data-camera-save-state]")).toHaveText("Cambios sin guardar");
+	await panel.getByRole("button", { name: "Guardar mapa" }).click();
+	await expect(panel.locator("[data-camera-save-state]")).toHaveText("Guardado en servidor");
+	expect(savedMap.playerConfig.profiles.find((item: any) => item.id === setup.otherId).vehicleCameraProfileId).toBe(camera.id);
+	await panel.getByRole("button", { name: "Configurar secuencia de carrera" }).click();
+	await expect(page.getByRole("heading", { name: "Cámaras por tiempo de carrera" })).toBeVisible();
+	await expect(page.getByRole("checkbox", { name: "Activar secuencia en carreras" })).toBeVisible();
 });

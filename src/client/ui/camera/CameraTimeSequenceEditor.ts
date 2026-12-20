@@ -16,12 +16,12 @@ export function createCameraTimeSequenceEditor({ config, profiles, onChange, onL
 	const header = document.createElement("div");
 	header.className = "camera-time-sequence-header";
 	const heading = document.createElement("div");
-	const title = document.createElement("h3"); title.textContent = "Secuencia durante la partida";
-	const help = document.createElement("p"); help.textContent = "En las carreras, cambia de cámara según el tiempo desde la salida. Al terminar, vuelve a la cámara asignada al rol.";
+	const title = document.createElement("h3"); title.textContent = "Cámaras por tiempo de carrera";
+	const help = document.createElement("p"); help.textContent = "Elige una cámara y el segundo en que empieza cada fase. El tiempo se cuenta desde la salida; al terminar la carrera vuelve la cámara correspondiente al rol o vehículo.";
 	heading.append(title, help);
 	const enabledLabel = document.createElement("label"); enabledLabel.className = "camera-time-sequence-toggle";
 	const enabled = document.createElement("input"); enabled.type = "checkbox"; enabled.checked = sequence.enabled;
-	const enabledText = document.createElement("span"); enabledText.textContent = "Activar";
+	const enabledText = document.createElement("span"); enabledText.textContent = "Activar secuencia en carreras";
 	enabledLabel.append(enabled, enabledText);
 	header.append(heading, enabledLabel);
 	section.appendChild(header);
@@ -30,7 +30,7 @@ export function createCameraTimeSequenceEditor({ config, profiles, onChange, onL
 	const footer = document.createElement("div"); footer.className = "camera-time-sequence-footer";
 	const note = document.createElement("small"); note.className = "camera-time-sequence-note";
 	const add = document.createElement("button"); add.type = "button"; add.textContent = "＋ Añadir fase"; add.disabled = profiles.length === 0;
-	const cinematic = document.createElement("button"); cinematic.type = "button"; cinematic.className = "camera-sequence-cinematic"; cinematic.textContent = "Cargar secuencia cinematográfica";
+	const cinematic = document.createElement("button"); cinematic.type = "button"; cinematic.className = "camera-sequence-cinematic"; cinematic.textContent = "Crear secuencia recomendada"; cinematic.title = "Carga fases y perfiles de cámara recomendados para una carrera";
 	const save = document.createElement("button"); save.type = "button"; save.textContent = "Guardar mapa";
 	footer.append(note, add, cinematic, save); section.appendChild(footer);
 
@@ -55,7 +55,7 @@ export function createCameraTimeSequenceEditor({ config, profiles, onChange, onL
 		rows.replaceChildren();
 		sequence.phases.forEach((phase, index) => {
 			const row = document.createElement("div"); row.className = "camera-time-sequence-row";
-			const atLabel = document.createElement("label"); atLabel.textContent = index === 0 ? "Desde" : "A partir de";
+			const atLabel = document.createElement("label"); atLabel.textContent = `Fase ${index + 1} · desde`;
 			const seconds = document.createElement("input"); seconds.type = "number"; seconds.min = "0"; seconds.max = "3600"; seconds.step = "0.5"; seconds.value = String(phase.startSeconds); seconds.setAttribute("aria-label", `Inicio de fase ${index + 1}, en segundos`);
 			const unit = document.createElement("span"); unit.textContent = "s";
 			const select = makeSelect(phase.profileId, id => { sequence.phases[index].profileId = id; commit(); });

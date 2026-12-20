@@ -116,6 +116,7 @@ export class CameraController {
   private collisionRecoverSpeed = 6;
   private currentCollisionRise = 0;
   private manualInputAge = 0;
+  private manualLookActive = false;
   private previousOrientationPosition: THREE.Vector3 | null = null;
 
   /** Seeds a newly attached preview from its real subject instead of easing from the sample scene. */
@@ -267,6 +268,7 @@ export class CameraController {
     this.collisionMaxRise = profile?.collisionMaxRise ?? 3;
     this.collisionRecoverSpeed = profile?.collisionRecoverSpeed ?? 6;
     this.manualInputAge = 0;
+    this.manualLookActive = false;
     const topDown = profile?.style === "top-down";
     this.minPhi = profile?.pitchMin ?? (topDown ? 1.2 : this.defaultProfile.minPhi);
     this.maxPhi = profile?.pitchMax ?? (topDown ? 1.2 : this.defaultProfile.maxPhi);
@@ -369,7 +371,7 @@ export class CameraController {
       this.phi = Math.max(minP, Math.min(maxP, this.phi));
       this.manualPitchDelta -= this.phi - oldPhi;
     }
-    if (deltaX || deltaY) this.manualInputAge = 0;
+    if (deltaX || deltaY) { this.manualInputAge = 0; this.manualLookActive = true; }
     this.enforceYawConstraint();
   }
 
@@ -496,7 +498,7 @@ export class CameraController {
           this.manualPitchDelta -= this.phi - oldPhi;
           this.enforceYawConstraint();
         }
-        if (movementX || movementY) this.manualInputAge = 0;
+        if (movementX || movementY) { this.manualInputAge = 0; this.manualLookActive = true; }
       }
     }, { signal: this.events.signal });
 
@@ -969,7 +971,8 @@ export class CameraController {
         if (this.previousOrientationPosition && step > 0) {
           const dx = characterPosition.x - this.previousOrientationPosition.x;
           const dz = characterPosition.z - this.previousOrientationPosition.z;
-          if (dx * dx + dz * dz > 1e-6) reference = Math.atan2(-dx, -dz);
+          // Ignore sub-centimeter physics jitter so movement-reference chase doesn't flicker.
+          if (dx * dx + dz * dz > 1e-4) reference = Math.atan2(-dx, -dz);
         }
         (this.previousOrientationPosition ??= new THREE.Vector3()).copy(characterPosition);
       }
@@ -994,7 +997,12 @@ export class CameraController {
           const d = Math.atan2(Math.sin(reference - this.theta), Math.cos(reference - this.theta));
           if (Math.abs(d) > this.recenterDeadZone) this.theta += Math.sign(d) * Math.min(Math.abs(d) - this.recenterDeadZone, this.recenterSpeed * step);
           const headingLag = Math.atan2(Math.sin(reference - this.theta), Math.cos(reference - this.theta));
-          if (Math.abs(headingLag) > this.maxAngularLag) this.theta = reference - Math.sign(headingLag) * this.maxAngularLag;
+          if (this.manualLookActive) {
+            // Ease smoothly back after a manual look instead of snapping in a single frame.
+            if (Math.abs(headingLag) <= this.maxAngularLag) this.manualLookActive = false;
+          } else if (Math.abs(headingLag) > this.maxAngularLag) {
+            this.theta = reference - Math.sign(headingLag) * this.maxAngularLag;
+          }
         }
       }
       if (this.recenterPitch && (this.orientationMode === "locked" || this.manualInputAge >= this.recenterDelay)) {

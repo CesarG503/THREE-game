@@ -38,7 +38,7 @@ test('camera presets use the profile contract and pass client and server validat
     assert.deepEqual([get('over-shoulder').distance, get('over-shoulder').shoulder], [2.8, 0.65]);
     assert.equal(get('first-person').fov, 90);
     assert.equal(get('chase').speedFov, 8);
-    assert.deepEqual([get('chase').distance, get('chase').fov, get('chase').anticipationSeconds], [3.9, 68, 0.18]);
+    assert.deepEqual([get('chase').distance, get('chase').fov, get('chase').anticipationSeconds], [4.8, 68, 0.18]);
     assert.equal(get('fixed-chase').anticipationSeconds, 0.22);
     assert.equal(get('fixed-chase').maxAngularLagDeg, 14);
     assert.equal(get('fight-side').framing, 'pair');

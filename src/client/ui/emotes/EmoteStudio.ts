@@ -35,6 +35,9 @@ import { savePlatformMapForRoom } from "../../platform/mapRuntime";
 import { ensureViperTheme } from "../viperTheme";
 import { renderStudioIcon, type StudioIconName } from "../studio/StudioIcons";
 import { EMOTE_ICON_IDS, EMOTE_ICON_LABELS, emoteIconId, emoteIconNode } from "../../character/emotes/emoteIcons";
+import { EMOTE_CAMERA_EASES, EMOTE_CAMERA_LIMITS, sampleEmoteCamera, type EmoteCameraKey } from "../../character/emotes/EmoteCamera";
+import { frameSubjects, type CameraShot } from "../../camera/CameraFraming";
+import { CHARACTER_LIGHT_LOOKS, CHARACTER_LIGHT_LOOK_IDS, type CharacterLightLook } from "../../fx/characterLightLooks";
 
 const STYLE_ID = "emote-studio-style";
 const DEG = 180 / Math.PI;
@@ -291,6 +294,12 @@ const CSS = `
 #emote-studio .es-gridline { position: absolute; top: 6px; bottom: 6px; width: 1px; background: rgba(148, 163, 184, .07); pointer-events: none; }
 #emote-studio .es-seg-bar { position: absolute; top: 50%; height: 6px; margin-top: -3px; border-radius: 6px; background: var(--c); opacity: .55; pointer-events: none; }
 #emote-studio .es-seg-bar.loop { background: repeating-linear-gradient(90deg, var(--c) 0 6px, transparent 6px 11px); opacity: .5; }
+#emote-studio .es-camkey { position: absolute; bottom: 2px; width: 20px; height: 16px; margin-left: -10px; display: grid; place-items: center; border-radius: 5px; border: 1px solid #f59e0b; background: #2a1f0a; color: #fbbf24; padding: 0; z-index: 3; }
+#emote-studio .es-camkey.sel { background: #f59e0b; color: #111; }
+#emote-studio .es-camrow { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 9px; border: 1px solid var(--es-line-2); background: #0c121b; margin-top: 6px; font-size: 12px; }
+#emote-studio .es-camrow.sel { border-color: #f59e0b; }
+#emote-studio .es-camrow > b { min-width: 64px; }
+#emote-studio .es-camrow select { padding: 3px 6px; }
 #emote-studio .es-key { position: absolute; top: 50%; width: 16px; height: 16px; margin: -11px 0 0 -8px; transform: rotate(45deg); border-radius: 3px; background: #24324a; border: 2px solid #8796ad; cursor: ew-resize; transition: background .15s, box-shadow .15s, border-color .15s; }
 #emote-studio .es-key:hover { border-color: #fff; }
 #emote-studio .es-key.sel { background: var(--es-accent); border-color: #fff; box-shadow: 0 0 14px color-mix(in srgb, var(--es-accent) 70%, transparent); }
@@ -424,9 +433,17 @@ export class EmoteStudio {
 	private scrubKey: EmoteKey | null | undefined = undefined;
 	private undoBtn!: HTMLButtonElement;
 	private redoBtn!: HTMLButtonElement;
+	/** Cinematic camera: look through the emote's camera (on) or move freely to set up a shot (off). */
+	private cameraView = false;
+	private selectedCamKey: EmoteCameraKey | null = null;
+	/** Height of the studio character, the unit of the emote camera's character space. */
+	private studioHeight = 1.9;
 
 	private renderer: THREE.WebGLRenderer | null = null;
 	private scene = new THREE.Scene();
+	private defaultStudioLights: THREE.Light[] = [];
+	private presentationLights: THREE.Light[] = [];
+	private presentationTexture: THREE.CanvasTexture | null = null;
 	private camera = new THREE.PerspectiveCamera(38, 1, 0.05, 50);
 	private controls: OrbitControls | null = null;
 	private skin: any = null;
@@ -559,6 +576,7 @@ export class EmoteStudio {
 			(handle.material as THREE.Material).dispose();
 		}
 		this.renderer?.dispose();
+		this.presentationTexture?.dispose();
 		this.renderer?.forceContextLoss();
 		this.renderer = null;
 		this.root.remove();
@@ -778,13 +796,15 @@ export class EmoteStudio {
 		this.viewEl.prepend(renderer.domElement);
 
 		this.scene.background = null;
-		this.scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x141a24, 1.25));
+		const hemi = new THREE.HemisphereLight(0xdfe8ff, 0x141a24, 1.25);
+		this.scene.add(hemi);
 		const sun = new THREE.DirectionalLight(0xffffff, 1.7);
 		sun.position.set(2, 4, 3);
 		this.scene.add(sun);
 		const rim = new THREE.DirectionalLight(0x5fe0ff, 1.1);
 		rim.position.set(-2.5, 2.2, -3);
 		this.scene.add(rim);
+		this.defaultStudioLights = [hemi, sun, rim];
 
 		// Stage: a round floor that fades out, a soft grid, an accent ring and a contact shadow.
 		const floor = new THREE.Mesh(new THREE.CircleGeometry(2.6, 64), new THREE.MeshBasicMaterial({ map: radialTexture(["rgba(56,74,104,0.55)", "rgba(28,38,56,0.35)", "rgba(10,14,20,0)"]), transparent: true, depthWrite: false }));
@@ -817,6 +837,10 @@ export class EmoteStudio {
 		// Orbiting by hand leaves the preset views.
 		controls.addEventListener("start", () => {
 			this.camTween = null;
+			if (this.cameraView) {
+				this.cameraView = false;
+				this.renderInspector();
+			}
 			if (this.view) {
 				this.view = null;
 				this.renderViewSeg();
@@ -831,6 +855,10 @@ export class EmoteStudio {
 		skin.applySkinTexture(url);
 		if (skin.model) skin.model.rotation.y = 0;
 		this.skin = skin;
+		if (skin.model) {
+			const size = new THREE.Box3().setFromObject(skin.model).getSize(new THREE.Vector3());
+			if (size.y > 0.5 && size.y < 5) this.studioHeight = size.y;
+		}
 
 		for (const h of HANDLES) {
 			const mesh = new THREE.Mesh(
@@ -896,6 +924,7 @@ export class EmoteStudio {
 	}
 
 	private restore(entry: UndoEntry) {
+		this.selectedCamKey = null;
 		this.config = JSON.parse(entry.config);
 		this.clipId = entry.clipId;
 		const clip = this.clip;
@@ -1418,6 +1447,22 @@ export class EmoteStudio {
 
 	/** Preset view tween (Frente, 3/4, Lado), then the orbit controls' damping. */
 	private updateCamera(dt: number) {
+		const shot = this.cameraView && this.clip?.camera ? sampleEmoteCamera(this.clip.camera, this.playhead) : null;
+		if (shot && this.controls) {
+			// Studio character: feet at the origin, facing +Z, so character space is world space times its height.
+			const h = this.studioHeight;
+			this.camTween = null;
+			this.camera.position.set(shot.pos[0] * h, shot.pos[1] * h, shot.pos[2] * h);
+			this.controls.target.set(shot.target[0] * h, shot.target[1] * h, shot.target[2] * h);
+			this.camera.lookAt(this.controls.target);
+			if (Math.abs(this.camera.fov - shot.fov) > 1e-3) {
+				this.camera.fov = shot.fov;
+				this.camera.updateProjectionMatrix();
+			}
+		} else if (this.camera.fov !== 38) {
+			this.camera.fov = 38;
+			this.camera.updateProjectionMatrix();
+		}
 		const tween = this.camTween;
 		if (tween && this.controls) {
 			tween.t = Math.min(1, tween.t + dt / 0.35);
@@ -1426,7 +1471,7 @@ export class EmoteStudio {
 			this.controls.target.lerpVectors(tween.fromTarget, STUDIO_TARGET, k);
 			if (tween.t >= 1) this.camTween = null;
 		}
-		this.controls?.update();
+		if (!shot) this.controls?.update();
 		// The contact shadow shrinks and fades as the body goes up.
 		const skin = this.skin;
 		if (this.shadow && skin?.pivotGroup) {
@@ -1907,6 +1952,7 @@ export class EmoteStudio {
 	private renderInspector() {
 		const box = this.inspectorEl;
 		box.replaceChildren();
+		this.applyPresentation(this.clip?.presentation);
 		this.renderLegend();
 		this.updateBadge();
 		const clip = this.clip;
@@ -1973,7 +2019,7 @@ export class EmoteStudio {
 		keep.style.width = "100%";
 		keep.style.marginTop = "10px";
 		emoteBody.append(keep);
-		box.append(emote);
+		box.append(emote, this.renderCameraCard(clip), this.renderPresentationCard(clip));
 
 		// --- Motion style, with its curve, and the knobs of the styles in use
 		const motion = el("div", "es-card");
@@ -2106,6 +2152,205 @@ export class EmoteStudio {
 		if (!open) body.style.display = "none";
 		card.append(head, body);
 		return body;
+	}
+
+	// ---------------------------------------------------------------------
+	// Cinematic camera (optional): shots captured from the free camera, replayed by whoever plays the emote
+	// ---------------------------------------------------------------------
+
+	/** The free camera's view as a shot, in character space (character heights). */
+	private currentShot(t: number): EmoteCameraKey {
+		const h = this.studioHeight;
+		const p = this.camera.position;
+		const target = this.controls?.target ?? STUDIO_TARGET;
+		const r = (v: number) => round(v / h, 3);
+		return { t: round(t, 3), pos: [r(p.x), r(p.y), r(p.z)], target: [r(target.x), r(target.y), r(target.z)], fov: round(this.camera.fov, 1) };
+	}
+
+	/** Captures the free camera at the playhead: a new shot, or the one already at this moment. */
+	private captureShot() {
+		const clip = this.clip;
+		if (!clip) return;
+		const t = this.playhead;
+		const keys = clip.camera?.keys ?? [];
+		const existing = keys.find((k) => Math.abs(k.t - t) < 0.03);
+		if (!existing && keys.length >= EMOTE_CAMERA_LIMITS.maxKeys) {
+			this.setStatus(`Máximo ${EMOTE_CAMERA_LIMITS.maxKeys} tomas por emote`);
+			return;
+		}
+		const shot = this.currentShot(existing?.t ?? t);
+		this.lastEditTarget = null;
+		this.editClip((c) => {
+			c.camera ??= { keys: [] };
+			const same = c.camera.keys.find((k) => Math.abs(k.t - shot.t) < 0.03);
+			if (same) Object.assign(same, { pos: shot.pos, target: shot.target, fov: shot.fov });
+			else c.camera.keys.push(shot);
+			c.camera.keys.sort((a, b) => a.t - b.t);
+			this.selectedCamKey = same ?? shot;
+		}, true);
+		this.setStatus(existing ? `Toma de ${shot.t.toFixed(2)} s actualizada` : `Toma capturada en ${shot.t.toFixed(2)} s`);
+	}
+
+	/** Moves the free camera to frame the character with a shot, keeping the angle it looks from. */
+	private frameShot(shot: CameraShot) {
+		if (!this.skin?.model || !this.controls) return;
+		this.cameraView = false;
+		const box = new THREE.Box3().setFromObject(this.skin.model);
+		const direction = this.controls.target.clone().sub(this.camera.position);
+		const framing = frameSubjects([box], { shot, fov: this.camera.fov, aspect: this.camera.aspect, direction, margin: 0.1, minDistance: 0.6 });
+		if (!framing) return;
+		this.camTween = null;
+		this.camera.position.copy(framing.position);
+		this.controls.target.copy(framing.target);
+		this.controls.update();
+		this.renderInspector();
+	}
+
+	/** Buttons and lists are one undo step each; sliders (rerender = false) group a drag into one step. */
+	private editCamera(change: (camera: NonNullable<EmoteClip["camera"]>) => void, rerender = true) {
+		if (rerender) this.lastEditTarget = null;
+		this.editClip((c) => {
+			if (!c.camera) return;
+			change(c.camera);
+			if (!c.camera.keys.length) delete c.camera;
+		}, rerender);
+		if (!this.clip?.camera) {
+			this.cameraView = false;
+			this.selectedCamKey = null;
+		}
+	}
+
+	private renderCameraCard(clip: EmoteClip): HTMLElement {
+		const card = el("div", "es-card");
+		const cam = clip.camera;
+		const chip = el("span", `es-chip${cam ? " on" : ""}`, cam ? `${cam.keys.length} toma${cam.keys.length === 1 ? "" : "s"}` : "Sin cámara");
+		const body = this.foldable(card, "camera", "Cámara cinematográfica", chip);
+		if (!cam) {
+			body.append(el("div", "es-note", "Opcional. Mueve la vista con el ratón, colócala donde quieras y captura la toma. Solo la ve quien hace el emote."));
+		}
+		const frame = el("div", "es-chips");
+		frame.append(el("span", "es-label", "Encuadrar:"));
+		for (const [id, label] of [["full", "Cuerpo"], ["torso", "Medio"], ["close", "Primer plano"]] as [CameraShot, string][]) {
+			const b = plain(label, () => this.frameShot(id), "es-chip");
+			b.title = `Mover la cámara libre para un plano de ${label.toLowerCase()}`;
+			frame.append(b);
+		}
+		body.append(frame);
+		const capture = ibutton("crosshair", cam ? "Capturar toma aquí" : "Añadir cámara: capturar esta toma", () => this.captureShot(), "primary");
+		capture.style.width = "100%";
+		capture.style.marginTop = "8px";
+		capture.title = "Guarda la vista actual en el momento del cabezal";
+		body.append(capture);
+		if (!cam) return card;
+
+		body.append(switchRow("Ver por la cámara", "Apágalo (o arrastra la vista) para mover la cámara libre", this.cameraView, (v) => {
+			this.cameraView = v;
+			this.renderInspector();
+		}));
+		cam.keys.forEach((key, i) => {
+			const row = el("div", `es-camrow${key === this.selectedCamKey ? " sel" : ""}`);
+			const go = plain(`Toma ${i + 1}`, () => {
+				this.selectedCamKey = key;
+				this.cameraView = true;
+				this.setPlayhead(key.t, true);
+				this.renderInspector();
+				this.renderTimeline();
+			}, "es-chip");
+			go.title = "Ir a esta toma";
+			const label = el("b", "", `${key.t.toFixed(2)} s`);
+			const ease = document.createElement("select");
+			ease.title = i === 0 ? "La primera toma se ve desde el principio" : "Cómo llega la cámara a esta toma";
+			ease.disabled = i === 0;
+			for (const e of EMOTE_CAMERA_EASES) ease.append(new Option(e.label, e.id, false, (key.ease ?? "smooth") === e.id));
+			ease.addEventListener("change", () => this.editCamera(() => {
+				const v = ease.value as NonNullable<EmoteCameraKey["ease"]>;
+				if (v === "smooth") delete key.ease;
+				else key.ease = v;
+				if (v === "custom") key.curve ??= [0.2, 0, 0.1, 1];
+				else delete key.curve;
+			}));
+			const del = plain("", () => this.editCamera((c) => {
+				c.keys = c.keys.filter((k) => k !== key);
+				if (this.selectedCamKey === key) this.selectedCamKey = null;
+			}), "es-chip");
+			del.title = "Borrar esta toma";
+			del.append(icon18("trash", 13));
+			row.append(go, label, ease, del);
+			body.append(row);
+			if (key === this.selectedCamKey) {
+				body.append(rangeField("Zoom (FOV)", key.fov, EMOTE_CAMERA_LIMITS.minFov, EMOTE_CAMERA_LIMITS.maxFov, 1, (v) => `${v}°`, (v) => this.editCamera(() => (key.fov = v), false)));
+				if (key.ease === "custom" && key.curve) {
+					const curve = key.curve;
+					const names = ["Salida (tiempo)", "Salida (avance)", "Llegada (tiempo)", "Llegada (avance)"];
+					curve.forEach((value, n) => body.append(rangeField(names[n], value, n % 2 ? -1 : 0, n % 2 ? 2 : 1, 0.01, (v) => v.toFixed(2), (v) => this.editCamera(() => (curve[n] = v), false))));
+				}
+			}
+		});
+		const anchor = el("div", "es-chips");
+		anchor.style.marginTop = "8px";
+		for (const [id, label, title] of [["follow", "Sigue al personaje", "La cámara se mueve con el personaje"], ["start", "Fija", "La cámara se queda donde empezó el emote"]] as const) {
+			const b = plain(label, () => this.editCamera((c) => (id === "start" ? (c.anchor = "start") : delete c.anchor)), `es-chip${(cam.anchor ?? "follow") === id ? " on" : ""}`);
+			b.title = title;
+			anchor.append(b);
+		}
+		body.append(anchor);
+		body.append(rangeField("Órbita", cam.orbit ?? 0, -EMOTE_CAMERA_LIMITS.maxOrbit, EMOTE_CAMERA_LIMITS.maxOrbit, 1, (v) => (v ? `${v}°/s` : "No"), (v) => this.editCamera((c) => (v ? (c.orbit = v) : delete c.orbit), false)));
+		const remove = ibutton("trash", "Quitar la cámara", () => this.editCamera((c) => (c.keys = [])), "ghost");
+		remove.style.width = "100%";
+		remove.style.marginTop = "8px";
+		body.append(remove);
+		return card;
+	}
+
+	private applyPresentation(presentation: EmoteClip["presentation"]) {
+		for (const light of this.presentationLights) this.scene.remove(light);
+		this.presentationLights = [];
+		if (presentation?.light) {
+			for (const light of this.defaultStudioLights) this.scene.remove(light);
+			const look = CHARACTER_LIGHT_LOOKS[presentation.light];
+			const scale = presentation.intensity ?? 1;
+			const key = new THREE.DirectionalLight(look.key, look.k * scale); key.position.set(2, 4, 3);
+			const fill = new THREE.DirectionalLight(look.fill, look.f * scale); fill.position.set(-2, 1.5, 2);
+			const rim = new THREE.DirectionalLight(look.rim, look.r * scale); rim.position.set(-2.5, 2.2, -3);
+			const ambient = new THREE.AmbientLight(look.fill, look.ambient * scale);
+			this.presentationLights = [key, fill, rim, ambient];
+			this.scene.add(...this.presentationLights);
+		} else {
+			for (const light of this.defaultStudioLights) if (light.parent !== this.scene) this.scene.add(light);
+		}
+		this.presentationTexture?.dispose();
+		this.presentationTexture = null;
+		const bg = presentation?.background;
+		if (!bg || bg.kind === "none") { this.scene.background = null; return; }
+		if (bg.kind === "color" && bg.colors?.[0]) { this.scene.background = new THREE.Color(bg.colors[0]); return; }
+		if (bg.kind === "gradient" && bg.colors?.length) {
+			const canvas = document.createElement("canvas"); canvas.width = 2; canvas.height = 256;
+			const ctx = canvas.getContext("2d");
+			if (ctx) { const g = ctx.createLinearGradient(0, 0, 0, 256); g.addColorStop(0, bg.colors[0]); g.addColorStop(1, bg.colors[1] ?? bg.colors[0]); ctx.fillStyle = g; ctx.fillRect(0, 0, 2, 256); this.presentationTexture = new THREE.CanvasTexture(canvas); this.presentationTexture.colorSpace = THREE.SRGBColorSpace; this.scene.background = this.presentationTexture; }
+		}
+	}
+
+	private renderPresentationCard(clip: EmoteClip): HTMLElement {
+		const card = el("div", "es-card");
+		const p = clip.presentation;
+		const summary = el("span", `es-chip${p ? " on" : ""}`, p?.light ?? p?.background?.kind ?? "Sin cambios");
+		const body = this.foldable(card, "presentation", "Presentación", summary);
+		body.append(el("div", "es-note", "Solo afecta esta vista del Studio y sus capturas o vídeos."));
+		const light = document.createElement("select"); light.append(new Option("Sin cambio", ""));
+		const lightNames: Record<CharacterLightLook, string> = { studio: "Estudio", neon: "Neón", sunset: "Atardecer", drama: "Drama", hero: "Héroe" };
+		for (const id of CHARACTER_LIGHT_LOOK_IDS) light.append(new Option(lightNames[id], id, false, p?.light === id));
+		light.value = p?.light ?? "";
+		light.addEventListener("change", () => this.editClip((c) => { c.presentation ??= {}; if (light.value) c.presentation.light = light.value as CharacterLightLook; else delete c.presentation.light; if (!Object.keys(c.presentation).length) delete c.presentation; }, true, "light"));
+		body.append(fieldRow("Luz", light));
+		body.append(rangeField("Intensidad", p?.intensity ?? 1, 0, 2, 0.05, (v) => v.toFixed(2), (v) => this.editClip((c) => { c.presentation ??= {}; c.presentation.intensity = v; }, false, "intensity")));
+		const kind = document.createElement("select");
+		for (const [id, label] of [["none", "Ninguno"], ["color", "Color"], ["gradient", "Degradado"]]) kind.append(new Option(label, id, false, (p?.background?.kind ?? "none") === id));
+		kind.value = p?.background?.kind ?? "none";
+		kind.addEventListener("change", () => this.editClip((c) => { c.presentation ??= {}; if (kind.value === "none") delete c.presentation.background; else c.presentation.background = { kind: kind.value as "color" | "gradient", colors: p?.background?.colors?.length ? p.background.colors : ["#18243a", "#080b12"] }; if (!Object.keys(c.presentation).length) delete c.presentation; }, true, "background"));
+		body.append(fieldRow("Fondo", kind));
+		const colorCount = p?.background?.kind === "gradient" ? 2 : 1;
+		for (let i = 0; i < colorCount; i++) { const input = document.createElement("input"); input.type = "color"; input.value = p?.background?.colors?.[i] ?? (i ? "#080b12" : "#18243a"); input.title = `Color ${i + 1}`; input.addEventListener("input", () => this.editClip((c) => { c.presentation ??= {}; c.presentation.background ??= { kind: kind.value as "color" | "gradient", colors: [] }; c.presentation.background.colors ??= []; c.presentation.background.colors[i] = input.value; }, false, `backgroundColor${i}`)); body.append(fieldRow(`Color ${i + 1}`, input)); }
+		return card;
 	}
 
 	private renderShortcuts(): HTMLElement {
@@ -2412,6 +2657,21 @@ export class EmoteStudio {
 			n.style.left = pct(key.t);
 			track.append(diamond, n);
 		});
+		for (const [i, key] of (clip.camera?.keys ?? []).entries()) {
+			const mark = plain("", () => {
+				this.selectedCamKey = key;
+				this.cameraView = true;
+				this.setPlayhead(key.t, true);
+				this.renderInspector();
+				this.renderTimeline();
+			}, `es-camkey${key === this.selectedCamKey ? " sel" : ""}`);
+			mark.addEventListener("pointerdown", (e) => e.stopPropagation());
+			mark.style.left = pct(key.t);
+			mark.title = `Toma ${i + 1} · ${key.t.toFixed(2)} s`;
+			mark.setAttribute("aria-label", mark.title);
+			mark.append(icon18("eye", 11));
+			track.append(mark);
+		}
 		const head = el("div", "es-head");
 		head.dataset.role = "playhead";
 		track.append(head);
@@ -2434,15 +2694,21 @@ export class EmoteStudio {
 	/** Every inspector edit goes through here: undo point (once per gesture), then commit. */
 	private lastEditTarget: string | null = null;
 
-	private editClip(change: (clip: EmoteClip) => void, rerender = false) {
+	/**
+	 * `field` keeps separate controls in separate undo steps: a native dropdown may not deliver the pointerup that
+	 * ends a coalesced edit, so changing the light and then the background would otherwise undo together.
+	 */
+	private editClip(change: (clip: EmoteClip) => void, rerender = false, field?: string) {
 		const clip = this.clip;
 		if (!clip) return;
-		this.undoOnce(`clip:${clip.id}`);
+		this.undoOnce(field ? `clip:${clip.id}:${field}` : `clip:${clip.id}`);
 		change(clip);
 		const normalized = normalizeEmoteClip(clip);
 		if (normalized) {
 			clip.duration = normalized.duration;
+			clip.presentation = normalized.presentation;
 		}
+		this.applyPresentation(clip.presentation);
 		this.commit();
 		this.renderTimeline();
 		if (rerender) {
@@ -2739,6 +3005,12 @@ function rangeField(label: string, value: number, min: number, max: number, step
 		onInput(v);
 	});
 	row.append(el("label", "", label), input, out);
+	return row;
+}
+
+function fieldRow(label: string, control: HTMLElement): HTMLDivElement {
+	const row = el("div", "es-field two");
+	row.append(el("label", "", label), control);
 	return row;
 }
 

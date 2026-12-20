@@ -2,6 +2,8 @@ import { ensureVehicleHUDDefaults } from '../ui/modules/VehicleHUD';
 import { DEFAULT_POLYGON_SKIN_URL, getSelectedSkin } from "../platform/skinPreferences";
 import { getStoredAuth } from "../platform/auth";
 import { normalizeGravityOrientation } from "../utils/GravityOrientation";
+import { cycleAllowedCamera, findAnchorCamera, normalizeCameraProfiles, resolveRoleCamera, resolveVehicleCamera } from "../camera/cameraProfiles";
+import type { CameraResolution } from "../camera/cameraState";
 
 const DEFAULT_VISUAL_RULE = {
     type: "none",
@@ -62,6 +64,14 @@ export function ensureStaminaHUDDefaults(hudSettings: any) {
 }
 
 export class PlayerConfigManager {
+    selectedCameraProfileId: string | null = null;
+    /** Last resolution of the player's camera (what controls the view and why); read by the camera panel. */
+    lastCameraResolution: CameraResolution | null = null;
+    sequenceCameraProfileId: string | null = null;
+    /** Temporary match-clock override; it never changes the saved role assignment. */
+    timedCameraProfileId: string | null = null;
+    private lastAppliedRoleId: string | null = null;
+    private warnedMissingAnchors?: Set<string>;
     game: any;
     profiles: any[];
     currentProfileId: string;
@@ -472,12 +482,14 @@ export class PlayerConfigManager {
     setTeamProfile(teamId: string, profileId: string) {
         this.assignments.teamProfiles[teamId] = profileId;
         console.log(`Team ${teamId} assigned to profile ${profileId}`);
+        this.applyConfiguration(); // the local player's role (and camera) may have changed too
         this.broadcastUpdate();
     }
 
     setDefaultProfile(profileId: string) {
         this.assignments.defaultProfileId = profileId;
         console.log(`Default profile assigned to ${profileId}`);
+        this.applyConfiguration();
         this.broadcastUpdate();
     }
 
@@ -485,6 +497,8 @@ export class PlayerConfigManager {
         if (!this.assignments.playerProfiles) this.assignments.playerProfiles = {};
         this.assignments.playerProfiles[playerId] = profileId;
         console.log(`Player ${playerId} assigned to profile ${profileId}`);
+        // Other clients re-apply when the update arrives; the local player has to re-apply here.
+        if (playerId === this.game?.networkManager?.playerId) this.applyConfiguration();
         this.broadcastUpdate();
     }
 
@@ -536,6 +550,8 @@ export class PlayerConfigManager {
 
     applyToCharacter(character: any, profile: any) {
         if (!character) return;
+        if (this.lastAppliedRoleId !== profile?.id) this.selectedCameraProfileId = null;
+        this.lastAppliedRoleId = profile?.id ?? null;
 
         console.log("Applying Profile:", profile.name);
 
@@ -610,6 +626,108 @@ export class PlayerConfigManager {
         if (this.game.cameraController && profile.cameraMode) {
             this.game.cameraController.setCameraMode(profile.cameraMode, false);
         }
+        this.refreshRoleCamera(profile);
+    }
+
+    /** Re-resolves the camera profile of the CURRENT role (also after gameConfig loads). */
+    refreshRoleCamera(profile: any = this.getCurrentProfile()) {
+        if (!this.game.cameraController) return;
+        this.resolveRoleCamera(profile);
+        // The camera panel listens to keep "Activa" and the test bar in step with what really controls the view.
+        if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("viper:camera-resolved", { detail: this.lastCameraResolution }));
+    }
+
+    private resolveRoleCamera(profile: any) {
+        const done = (source: CameraResolution["source"], profileId: string | null, reason: string | null = null, cameraName?: string) => { this.lastCameraResolution = { source, profileId, reason, cameraName }; this.game.cameraController.orientationSuppressed = source === "sequence" || source === "map-camera"; };
+        this.game.cameraController.cycleCameraCallback ??= () => this.cycleCamera();
+        const gameConfig = this.game.constructionMenu?.logicSystem?.gameConfig ?? this.game.logicSystem?.gameConfig ?? this.game.gameConfig ?? {};
+        const profiles = normalizeCameraProfiles(gameConfig.cameraProfiles);
+        const timedCamera = profiles.find((candidate) => candidate.id === this.timedCameraProfileId);
+        const sequenceCamera = profiles.find((candidate) => candidate.id === this.sequenceCameraProfileId);
+        const vehicleCamera = this.game.vehicleSystem?.mounted ? resolveVehicleCamera(profiles, profile) : null;
+        if (timedCamera) {
+            if (timedCamera.style === "fixed") {
+                const anchor = findAnchorCamera(this.game.logicCameraSystem?.getLogicCameras?.() ?? [], timedCamera.anchorCameraId);
+                if (anchor) { this.game.logicCameraSystem?.activateCamera(anchor, { gameplay: true }); done("sequence", timedCamera.id); return; }
+                if (this.game.logicCameraSystem?.isViewingLogicCamera && this.game.logicCameraSystem?.activeGameplayCamera) this.game.logicCameraSystem.deactivateCamera();
+                this.game.cameraController.applyProfile(null);
+                done("engine", null, "la cámara fija de la fase temporal no existe");
+                return;
+            }
+            if (this.game.logicCameraSystem?.isViewingLogicCamera && this.game.logicCameraSystem?.activeGameplayCamera) this.game.logicCameraSystem.deactivateCamera();
+            this.game.cameraController.applyProfile(timedCamera);
+            done("sequence", timedCamera.id);
+            return;
+        }
+        if (vehicleCamera) {
+            if (this.game.logicCameraSystem?.isViewingLogicCamera && this.game.logicCameraSystem?.activeGameplayCamera) this.game.logicCameraSystem.deactivateCamera();
+            this.game.cameraController.applyProfile(vehicleCamera);
+            done("vehicle", vehicleCamera.id);
+            return;
+        }
+        if (sequenceCamera) {
+            const camera = resolveRoleCamera({ profiles, roleProfile: { cameraProfileId: sequenceCamera.id } });
+            if (camera.profile?.style === "fixed") {
+                const anchor = findAnchorCamera(this.game.logicCameraSystem?.getLogicCameras?.() ?? [], camera.profile.anchorCameraId);
+                if (anchor) { this.game.logicCameraSystem?.activateCamera(anchor, { gameplay: true }); done("sequence", sequenceCamera.id); return; }
+                if (this.game.logicCameraSystem?.isViewingLogicCamera && this.game.logicCameraSystem?.activeGameplayCamera) this.game.logicCameraSystem.deactivateCamera();
+                this.game.cameraController.applyProfile(null);
+                done("engine", null, "la cámara del mapa de la secuencia no existe");
+                return;
+            }
+            if (this.game.logicCameraSystem?.isViewingLogicCamera && this.game.logicCameraSystem?.activeGameplayCamera) this.game.logicCameraSystem.deactivateCamera();
+            this.game.cameraController.applyProfile(sequenceCamera);
+            done("sequence", sequenceCamera.id);
+            return;
+        }
+        const zone = this.game.logicCameraSystem?.resolveCameraZone?.(false);
+        if (zone?.camera) {
+            this.game.logicCameraSystem.activateCamera(zone.camera, { gameplay: true });
+            const zoneName = zone.zone?.name || zone.zone?.cameraId || "zona";
+            done("map-camera", zone.camera.userData?.uuid ?? zone.zone.cameraId, `zona: ${zoneName}`, zoneName);
+            return;
+        }
+        const camera = resolveRoleCamera({ profiles, roleProfile: profile, selectedId: this.selectedCameraProfileId });
+        const source = camera.profile && camera.profile.id !== profile?.cameraProfileId ? "selected" : "role";
+        if (camera.profile?.style === "fixed") {
+            const objects = this.game.logicCameraSystem?.getLogicCameras?.() ?? [];
+            const anchor = findAnchorCamera(objects, camera.profile.anchorCameraId);
+            if (anchor) {
+                this.game.logicCameraSystem?.activateCamera(anchor, { gameplay: true });
+                done("map-camera", camera.profile.id, zone?.reason || null);
+                return;
+            }
+            // Missing map camera: warn once and fall back to the engine camera, never to stale third-person values.
+            this.warnedMissingAnchors ??= new Set<string>();
+            if (!this.warnedMissingAnchors.has(camera.profile.id)) { this.warnedMissingAnchors.add(camera.profile.id); console.warn(`[camera] La cámara del mapa del perfil "${camera.profile.name}" no existe; se usa la del motor.`); }
+            if (this.game.logicCameraSystem?.isViewingLogicCamera && this.game.logicCameraSystem?.activeGameplayCamera) this.game.logicCameraSystem.deactivateCamera();
+            this.game.cameraController.applyProfile(null);
+            done("engine", null, "la cámara del mapa de este perfil no existe");
+            return;
+        }
+        if (this.game.logicCameraSystem?.isViewingLogicCamera && this.game.logicCameraSystem?.activeGameplayCamera) this.game.logicCameraSystem.deactivateCamera();
+        this.game.cameraController.applyProfile(camera.profile);
+        done(camera.profile ? source : "engine", camera.profile?.id ?? null, camera.reason || zone?.reason || null);
+    }
+
+    setSequenceCamera(id: string | null) {
+        this.sequenceCameraProfileId = id;
+        this.refreshRoleCamera();
+    }
+
+    setTimedCameraProfile(id: string | null) {
+        this.timedCameraProfileId = id;
+        this.refreshRoleCamera();
+    }
+
+    cycleCamera() {
+        const gameConfig = this.game.constructionMenu?.logicSystem?.gameConfig ?? this.game.logicSystem?.gameConfig ?? this.game.gameConfig ?? {};
+        const profile = this.getCurrentProfile();
+        const next = cycleAllowedCamera(gameConfig.cameraProfiles, profile, this.selectedCameraProfileId ?? profile?.cameraProfileId);
+        if (!next) return false;
+        this.selectedCameraProfileId = next;
+        this.refreshRoleCamera(profile);
+        return true;
     }
 
     saveData() {

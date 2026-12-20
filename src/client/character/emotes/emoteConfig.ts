@@ -2,6 +2,7 @@ import type { EmoteClip, EmoteJoint, EmoteKey, EmoteRot, EmoteStyle, EmoteStyleP
 import { EMOTE_BENDS, EMOTE_JOINTS, EMOTE_STYLES } from "./emote.types";
 import { DEFAULT_WHEEL_IDS, EMOTE_LIBRARY } from "./EmoteLibrary";
 import { STYLE_PARAM_RANGES } from "./EmoteStyles";
+import { normalizeEmoteCamera } from "./EmoteCamera";
 
 /**
  * Map-level emotes, stored in `gameConfig.emotes` next to `gameConfig.screens`.
@@ -102,6 +103,22 @@ function cleanStyleParams(raw: unknown): EmoteStyleParams | undefined {
 	return Object.keys(out).length ? out : undefined;
 }
 
+function normalizePresentation(raw: unknown): EmoteClip["presentation"] {
+	if (!isRecord(raw)) return undefined;
+	const out: NonNullable<EmoteClip["presentation"]> = {};
+	const lights = ["studio", "neon", "sunset", "drama", "hero"] as const;
+	if (typeof raw.light === "string" && (lights as readonly string[]).includes(raw.light)) out.light = raw.light as (typeof lights)[number];
+	const intensity = optNum(raw.intensity, 0, 2);
+	if (intensity !== undefined) out.intensity = intensity;
+	if (isRecord(raw.background) && ["none", "color", "gradient"].includes(raw.background.kind)) {
+		const kind = raw.background.kind as "none" | "color" | "gradient";
+		const colors = Array.isArray(raw.background.colors) ? raw.background.colors.filter((c: unknown): c is string => typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c)).slice(0, 2).map((c: string) => c.toLowerCase()) : [];
+		if (kind === "none") out.background = { kind };
+		else if (colors.length) out.background = { kind, colors };
+	}
+	return Object.keys(out).length ? out : undefined;
+}
+
 /** Validates and clamps one clip that came from a map, the network or the studio. Returns null if unusable. */
 export function normalizeEmoteClip(raw: unknown): EmoteClip | null {
 	if (!isRecord(raw)) return null;
@@ -127,6 +144,10 @@ export function normalizeEmoteClip(raw: unknown): EmoteClip | null {
 	if (params) clip.styleParams = params;
 	const speed = optNum(raw.speed, 0.25, 3);
 	if (speed !== undefined && speed !== 1) clip.speed = speed;
+	const camera = normalizeEmoteCamera(raw.camera, duration);
+	if (camera) clip.camera = camera;
+	const presentation = normalizePresentation(raw.presentation);
+	if (presentation) clip.presentation = presentation;
 	return clip;
 }
 

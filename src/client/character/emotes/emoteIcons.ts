@@ -35,6 +35,8 @@ const PATHS = {
 	moon: `<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>`,
 	game: `<path d="M6 12h4"/><path d="M8 10v4"/><path d="M15 13h.01"/><path d="M18 11h.01"/><rect width="20" height="12" x="2" y="6" rx="2"/>`,
 	swords: `<polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"/><path d="m13 19 6-6"/><path d="m16 16 4 4"/><path d="m19 21 2-2"/><polyline points="14.5 6.5 18 3 21 3 21 6 17.5 9.5"/><path d="m5 14 4 4"/><path d="m7 17-3 3"/><path d="m3 19 2 2"/>`,
+	cool: `<path d="M3 10h18"/><path d="M4 10v3a3 3 0 0 0 6 0v-3"/><path d="M14 10v3a3 3 0 0 0 6 0v-3"/><path d="M10 11.5h4"/>`,
+	tpose: `<circle cx="12" cy="5" r="2.5"/><path d="M3 10h18"/><path d="M12 10v6"/><path d="m9 22 3-6 3 6"/>`,
 } as const;
 
 export type EmoteIconId = keyof typeof PATHS;
@@ -45,7 +47,7 @@ export const EMOTE_ICON_LABELS: Record<EmoteIconId, string> = {
 	sad: "Triste", angry: "Enojo", point: "Señalar", medal: "Medalla", party: "Fiesta", think: "Idea", strong: "Fuerza",
 	trophy: "Trofeo", star: "Estrella", heart: "Corazón", fire: "Fuego", bolt: "Rayo", crown: "Corona", skull: "Calavera",
 	ghost: "Fantasma", like: "Me gusta", rocket: "Cohete", mic: "Micrófono", target: "Diana", flag: "Bandera", sun: "Sol",
-	moon: "Luna", game: "Control", swords: "Espadas",
+	moon: "Luna", game: "Control", swords: "Espadas", cool: "Gafas", tpose: "Pose T",
 };
 
 export const EMOTE_ICON_IDS = Object.keys(PATHS) as EmoteIconId[];

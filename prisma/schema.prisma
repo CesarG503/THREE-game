@@ -27,6 +27,7 @@ enum AssetKind {
 enum ScreenPresetKind {
   LOADING
   TRANSITION
+  DEATH
 }
 
 enum AssetVisibility {

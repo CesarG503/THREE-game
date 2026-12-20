@@ -46,10 +46,30 @@ test('camera behaviours: yaw lock, top-down, first person restore, speed FOV, pa
 
     // Chase: the scope's base FOV opens with speed and stays within limits.
     c.applyProfile(preset('chase'), { immediate: true });
+    // High jumps at racing speed: the real subject stays visible on ascent and descent.
+    c.smoothing = 1;
+    for (const fps of [30, 60, 144]) {
+      const jumpCamera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 500);
+      const jumpController = new CameraController(jumpCamera, target());
+      jumpController.applyProfile(preset('chase'), { immediate: true });
+      jumpController.smoothing = 1;
+      for (let i = 0; i <= fps * 2; i++) {
+        const t = i / fps;
+        const subject = new THREE.Vector3(0, 32 * t - 16 * t * t, t * 50); // 180 km/h, 16 m apex
+        jumpController.update(subject, 0, 1 / fps, null, null);
+        jumpCamera.updateMatrixWorld(true);
+        const projected = subject.clone().add(new THREE.Vector3(0, 1, 0)).project(jumpCamera);
+        assert.ok(Math.abs(projected.y) < 0.95 && projected.z < 1, `subject visible at ${fps} fps, t=${t}, y=${projected.y}`);
+      }
+    }
+    c.applyProfile(preset('chase'), { immediate: true });
     const chaseBaseFov = preset('chase').fov;
     run(120, (i) => new THREE.Vector3(0, 0, i * 0.5)); // 30 m/s
-    assert.ok(ScopeSettings.defaultFov > chaseBaseFov + 6 && ScopeSettings.defaultFov <= chaseBaseFov + 8 + 1e-6, `fov ${ScopeSettings.defaultFov}`);
-    run(240, new THREE.Vector3(0, 0, 60));
+    const fovAt108 = ScopeSettings.defaultFov;
+    assert.ok(fovAt108 > chaseBaseFov + 3 && fovAt108 < chaseBaseFov + 5, `fov ${fovAt108}`);
+    run(120, (i) => new THREE.Vector3(0, 0, 60 + i * (50 / 60))); // 180 km/h
+    assert.ok(ScopeSettings.defaultFov > fovAt108 + 1.5 && ScopeSettings.defaultFov <= chaseBaseFov + 8 + 1e-6, 'FOV continues to respond above 150 km/h');
+    run(240, new THREE.Vector3(0, 0, 60 + 119 * (50 / 60)));
     assert.ok(Math.abs(ScopeSettings.defaultFov - preset('chase').fov) < 1e-5, 'returns to the updated preset base FOV when stopped');
 
     // Chases direct attention into the road from smoothed planar velocity, but do not aim above the player during jumps.
@@ -58,7 +78,7 @@ test('camera behaviours: yaw lock, top-down, first person restore, speed FOV, pa
     run(1, new THREE.Vector3(0, 0, 0));
     run(30, (i) => new THREE.Vector3(0, 0, i * 0.4));
     const movingTarget = new THREE.Vector3(0, 0, 11.6);
-    assert.ok(c.currentLookAt.z > movingTarget.z + 4, `aim leads into travel (${c.currentLookAt.z.toFixed(1)} vs ${movingTarget.z})`);
+    assert.ok(c.anticipationOffset.z > 0.5 && c.anticipationOffset.z < 2, 'look-ahead remains bounded at speed');
     run(90, movingTarget);
     assert.ok(Math.abs(c.currentLookAt.z - movingTarget.z) < 0.15, 'anticipation settles when the target stops');
     const jumpTargetY = (anticipationSeconds) => {

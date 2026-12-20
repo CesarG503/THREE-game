@@ -333,10 +333,12 @@ export class CameraController {
   /** Speed-driven FOV for chase profiles; feeds the scope's base FOV so aiming still returns to it. */
   private updateSpeedFov(characterPosition: THREE.Vector3, dt: number) {
     if (!this.profileSpeedFov || this.profileBaseFov === null || !(dt > 0)) { this.lastSpeedPos = null; this.smoothedSpeed = 0; return; }
-    const speed = this.lastSpeedPos ? characterPosition.distanceTo(this.lastSpeedPos) / Math.min(dt, 0.1) : 0;
+    const speed = this.lastSpeedPos ? characterPosition.distanceTo(this.lastSpeedPos) / dt : 0;
     (this.lastSpeedPos ??= new THREE.Vector3()).copy(characterPosition);
     this.smoothedSpeed += ((Number.isFinite(speed) ? Math.min(speed, 60) : 0) - this.smoothedSpeed) * Math.min(1, 4 * dt);
-    ScopeSettings.defaultFov = Math.min(120, this.profileBaseFov + this.profileSpeedFov * Math.min(1, this.smoothedSpeed / 30));
+    // Keep the speed cue progressing above 150 km/h (41.7 m/s), rather
+    // than reaching its maximum already at 108 km/h.
+    ScopeSettings.defaultFov = Math.min(120, this.profileBaseFov + this.profileSpeedFov * Math.min(1, this.smoothedSpeed / 60));
   }
 
   private applyCameraSettings(settings: CameraSettings) {
@@ -1026,6 +1028,13 @@ export class CameraController {
     const gap = this.followPoint.distanceTo(subject);
     if (gap > 8) { this.followPoint.copy(subject); return this.followPoint; } // teleport / respawn: cut
     this.followPoint.lerp(subject, 1 - Math.exp(-Math.max(0, Math.min(dt, 0.1)) / lag));
+    // Fast jumps must not leave the subject above or below the viewport while
+    // horizontal smoothing still gives the chase camera its usual weight.
+    const verticalLag = this.followPoint.clone().sub(subject).dot(this.gravityUp);
+    const maxVerticalLag = 0.35;
+    if (Math.abs(verticalLag) > maxVerticalLag) {
+      this.followPoint.addScaledVector(this.gravityUp, THREE.MathUtils.clamp(verticalLag, -maxVerticalLag, maxVerticalLag) - verticalLag);
+    }
     const maxLag = 0.8 + 0.15 * this.thirdPersonDistance;
     const off = this.followPoint.distanceTo(subject);
     if (off > maxLag) this.followPoint.sub(subject).multiplyScalar(maxLag / off).add(subject);
@@ -1189,7 +1198,10 @@ export class CameraController {
     this.anticipationVelocity.lerp(deltaPos, velocityAlpha);
     const targetSpeed = this.anticipationVelocity.length();
     if (targetSpeed > 0.05 && this.anticipationSeconds > 0) {
-      this.anticipationOffset.copy(this.anticipationVelocity).multiplyScalar(Math.min(6, targetSpeed * this.anticipationSeconds) / targetSpeed);
+      // A long look-ahead rotates the camera away from the rider at racing
+      // speeds, especially over abrupt jumps. Bound it relative to the arm.
+      const maxLookAhead = Math.min(2, this.thirdPersonDistance * 0.35);
+      this.anticipationOffset.copy(this.anticipationVelocity).multiplyScalar(Math.min(maxLookAhead, targetSpeed * this.anticipationSeconds) / targetSpeed);
     } else {
       this.anticipationOffset.set(0, 0, 0);
     }

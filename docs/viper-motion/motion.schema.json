@@ -41,6 +41,7 @@
           "death",
           "loading",
           "transition",
+          "hud",
           "victory",
           "defeat",
           "spectator",
@@ -126,6 +127,422 @@
         "maximum": 30000
       }
     },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "primary": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "secondary": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "background": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "warning": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "success": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "fontDisplay": {
+          "enum": [
+            "rajdhani",
+            "inter",
+            "mono",
+            "serif",
+            "display",
+            "rounded"
+          ]
+        },
+        "fontBody": {
+          "enum": [
+            "rajdhani",
+            "inter",
+            "mono",
+            "serif",
+            "display",
+            "rounded"
+          ]
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "motionTempo": {
+          "enum": [
+            "snappy",
+            "mechanical",
+            "cinematic",
+            "calm"
+          ]
+        },
+        "motionIntensity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1.5
+        }
+      }
+    },
+    "precomps": {
+      "type": "object",
+      "maxProperties": 8,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "layers"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999
+          },
+          "params": {
+            "type": "object",
+            "maxProperties": 16
+          },
+          "layers": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "type": "object"
+            }
+          },
+          "timeline": {
+            "type": "array",
+            "maxItems": 24,
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    },
+    "bindings": {
+      "type": "array",
+      "maxItems": 24,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "source",
+          "targetLayerId",
+          "property"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "source": {
+            "enum": [
+              "health",
+              "max_health",
+              "health_ratio",
+              "shield",
+              "resources",
+              "team",
+              "time_remaining",
+              "score",
+              "phase",
+              "map_name",
+              "progress",
+              "player_name"
+            ]
+          },
+          "targetLayerId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "property": {
+            "enum": [
+              "text",
+              "opacity",
+              "scaleX",
+              "scaleY",
+              "widthPct",
+              "color",
+              "backgroundColor"
+            ]
+          },
+          "inMin": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "inMax": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "outMin": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "outMax": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "smoothing": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.95
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "number"
+              }
+            ]
+          },
+          "format": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "lowColor": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "highColor": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "threshold": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          }
+        }
+      }
+    },
+    "audio": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "assetId",
+          "phase"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "assetId": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$"
+          },
+          "phase": {
+            "enum": [
+              "enter",
+              "ambient",
+              "exit"
+            ]
+          },
+          "at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30000
+          },
+          "volume": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "fadeInMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5000
+          },
+          "fadeOutMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5000
+          },
+          "trimStartMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30000
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 30000
+          },
+          "loop": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "stateMachine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "initial",
+        "states",
+        "transitions"
+      ],
+      "properties": {
+        "initial": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "states": {
+          "type": "object",
+          "maxProperties": 12,
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "type": "string",
+                "maxLength": 40
+              },
+              "trackLabel": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,31}$"
+              },
+              "layerStyles": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "to",
+              "onEvent"
+            ],
+            "properties": {
+              "from": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "to": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+              },
+              "onEvent": {
+                "enum": [
+                  "logic_signal",
+                  "phase_change",
+                  "countdown_tick",
+                  "damage_taken",
+                  "health_critical",
+                  "resource_gained",
+                  "objective_complete",
+                  "victory",
+                  "defeat",
+                  "zone_enter"
+                ]
+              },
+              "signalName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48
+              },
+              "priority": {
+                "type": "integer",
+                "minimum": -100,
+                "maximum": 100
+              },
+              "condition": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "dataKey",
+                  "op",
+                  "value"
+                ],
+                "properties": {
+                  "dataKey": {
+                    "enum": [
+                      "health",
+                      "max_health",
+                      "health_ratio",
+                      "shield",
+                      "resources",
+                      "team",
+                      "time_remaining",
+                      "score",
+                      "phase",
+                      "map_name",
+                      "progress",
+                      "player_name"
+                    ]
+                  },
+                  "op": {
+                    "enum": [
+                      "<",
+                      "<=",
+                      ">",
+                      ">=",
+                      "==",
+                      "!="
+                    ]
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "maxLength": 64
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "backgroundPreset": {
       "enum": [
         "bg_3d_vignette",
@@ -137,6 +554,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "above": {
+          "type": "string",
+          "description": "Id de una capa 2D: la escena 3D se dibuja justo encima de ella (por defecto, detrás de todo)."
+        },
         "lighting": {
           "enum": [
             "studio",
@@ -609,7 +1030,7 @@
     },
     "layers": {
       "type": "array",
-      "maxItems": 32,
+      "maxItems": 48,
       "items": {
         "type": "object",
         "required": [
@@ -642,7 +1063,8 @@
               "killfeed",
               "effect_overlay",
               "vector",
-              "spatial"
+              "spatial",
+              "precomp"
             ]
           },
           "content": {
@@ -662,6 +1084,150 @@
               "contain",
               "cover"
             ]
+          },
+          "anchor": {
+            "enum": [
+              "top-left",
+              "top",
+              "top-right",
+              "left",
+              "center",
+              "right",
+              "bottom-left",
+              "bottom",
+              "bottom-right"
+            ]
+          },
+          "keepAspect": {
+            "type": "boolean"
+          },
+          "particles": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "seed",
+              "lifeMs",
+              "speed",
+              "size",
+              "colors"
+            ],
+            "properties": {
+              "seed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 999999
+              },
+              "phase": {
+                "enum": [
+                  "enter",
+                  "ambient"
+                ]
+              },
+              "burst": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 200
+              },
+              "rate": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 80
+              },
+              "startMs": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 30000
+              },
+              "durationMs": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 30000
+              },
+              "lifeMs": {
+                "type": "number",
+                "minimum": 200,
+                "maximum": 6000
+              },
+              "speed": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 400
+                }
+              },
+              "angle": {
+                "type": "number",
+                "minimum": -360,
+                "maximum": 360
+              },
+              "spread": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 360
+              },
+              "gravity": {
+                "type": "number",
+                "minimum": -400,
+                "maximum": 400
+              },
+              "size": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 64
+                }
+              },
+              "colors": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "shape": {
+                "enum": [
+                  "dot",
+                  "square",
+                  "spark"
+                ]
+              },
+              "origin": {
+                "enum": [
+                  "center",
+                  "top",
+                  "bottom",
+                  "area"
+                ]
+              },
+              "fade": {
+                "type": "boolean"
+              }
+            },
+            "description": "Partículas creativas deterministas (semilla) dentro de la capa. Máximo 300 a la vez por capa y 600 en total."
+          },
+          "life": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "start": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 60000
+              },
+              "end": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 60000
+              }
+            },
+            "description": "Cuándo existe la capa en el reloj de la composición (ms): oculta antes de start y después de end."
           },
           "x": {
             "type": "number",
@@ -698,7 +1264,7 @@
           "style": {
             "type": "object",
             "propertyNames": {
-              "pattern": "^(?:fontSize|fontWeight|fontFamily|fontStyle|color|textAlign|textTransform|letterSpacing|lineHeight|backgroundColor|borderColor|borderWidth|borderRadius|opacity|padding|boxShadow|textShadow|rotation|scaleX|scaleY|gradient|filter|clipPath|perspective|mixBlendMode|zIndex)$"
+              "pattern": "^(?:fontSize|fontWeight|fontFamily|fontStyle|color|textAlign|textTransform|letterSpacing|lineHeight|backgroundColor|borderColor|borderWidth|borderRadius|opacity|padding|boxShadow|textShadow|rotation|scaleX|scaleY|gradient|filter|clipPath|perspective|mixBlendMode|zIndex|transformOrigin)$"
             },
             "additionalProperties": {
               "anyOf": [
@@ -752,6 +1318,129 @@
                   "right"
                 ]
               }
+            }
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "colorTag": {
+            "enum": [
+              "cyan",
+              "amber",
+              "rose",
+              "emerald",
+              "violet",
+              "slate"
+            ]
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "mask": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "shape"
+            ],
+            "properties": {
+              "shape": {
+                "enum": [
+                  "rect",
+                  "circle",
+                  "ellipse",
+                  "polygon"
+                ]
+              },
+              "invert": {
+                "type": "boolean"
+              },
+              "offsetX": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100
+              },
+              "offsetY": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100
+              },
+              "expand": {
+                "type": "number",
+                "minimum": -50,
+                "maximum": 50
+              },
+              "radius": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "radiusY": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "points": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 16,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "number",
+                    "minimum": -50,
+                    "maximum": 150
+                  }
+                }
+              }
+            }
+          },
+          "trackMatte": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sourceLayerId",
+              "mode"
+            ],
+            "properties": {
+              "sourceLayerId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+              },
+              "mode": {
+                "enum": [
+                  "alpha",
+                  "alphaInverted"
+                ]
+              }
+            }
+          },
+          "precompId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "paramOverrides": {
+            "type": "object",
+            "maxProperties": 16,
+            "propertyNames": {
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+            },
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "number"
+                }
+              ]
             }
           },
           "viewBox": {
@@ -939,7 +1628,15 @@
                   "box",
                   "sphere",
                   "torus",
-                  "cylinder"
+                  "cylinder",
+                  "cone",
+                  "icosahedron",
+                  "octahedron",
+                  "dodecahedron",
+                  "capsule",
+                  "plane",
+                  "ring",
+                  "torusKnot"
                 ]
               },
               "dimensions": {
@@ -1007,8 +1704,55 @@
                     "enum": [
                       "ring",
                       "helix",
-                      "line"
+                      "line",
+                      "grid",
+                      "spiral",
+                      "sphere",
+                      "scatter",
+                      "path"
                     ]
+                  },
+                  "path": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 16,
+                    "items": {
+                      "type": "array",
+                      "minItems": 3,
+                      "maxItems": 3,
+                      "items": {
+                        "type": "number",
+                        "minimum": -50,
+                        "maximum": 50
+                      }
+                    }
+                  },
+                  "palette": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "colors",
+                      "mode"
+                    ],
+                    "properties": {
+                      "colors": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 6,
+                        "items": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        }
+                      },
+                      "mode": {
+                        "enum": [
+                          "cycle",
+                          "gradient",
+                          "random"
+                        ]
+                      }
+                    },
+                    "description": "El color por instancia multiplica el material; funciona mejor con un color de material claro."
                   },
                   "staggerMs": {
                     "type": "integer",
@@ -1019,6 +1763,37 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 2147483647
+                  },
+                  "columns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 32
+                  },
+                  "spacing": {
+                    "type": "number",
+                    "minimum": 0.05,
+                    "maximum": 20
+                  },
+                  "variation": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "scale": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "rotation": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 180
+                      },
+                      "offset": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 5
+                      }
+                    }
                   }
                 }
               },
@@ -1052,6 +1827,60 @@
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9_-]{0,63}$",
                 "description": "Capa espacial padre; profundidad máxima 8, sin ciclos."
+              },
+              "model": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "assetId"
+                ],
+                "properties": {
+                  "assetId": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$"
+                  },
+                  "height": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 10
+                  },
+                  "animation": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "description": "Modelo GLB (recurso MODEL) en lugar de la primitiva; animación muestreada con el reloj. Máximo 4 por composición, instances.count 1."
+              },
+              "extrude": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "vectorLayerId",
+                  "depth"
+                ],
+                "properties": {
+                  "vectorLayerId": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                  },
+                  "depth": {
+                    "type": "number",
+                    "minimum": 0.02,
+                    "maximum": 4
+                  },
+                  "bevel": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 0.3
+                  },
+                  "size": {
+                    "type": "number",
+                    "minimum": 0.5,
+                    "maximum": 20
+                  }
+                },
+                "description": "Extruye una capa vectorial de esta composición."
               },
               "materialOptions": {
                 "type": "object",
@@ -1206,7 +2035,7 @@
     },
     "timeline": {
       "type": "array",
-      "maxItems": 64,
+      "maxItems": 96,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -1799,6 +2628,172 @@
                 ]
               }
             }
+          },
+          {
+            "if": {
+              "required": [
+                "effect"
+              ],
+              "properties": {
+                "effect": {
+                  "const": "brillo"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "ambient"
+                  ]
+                },
+                "options": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "intensidad": {
+                      "type": "number",
+                      "minimum": 0.01,
+                      "maximum": 0.5,
+                      "default": 0.15,
+                      "description": "Intensidad"
+                    }
+                  }
+                }
+              },
+              "not": {
+                "required": [
+                  "properties"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "effect"
+              ],
+              "properties": {
+                "effect": {
+                  "const": "interferencia"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "enter",
+                    "exit"
+                  ]
+                },
+                "options": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "desplazamiento": {
+                      "type": "number",
+                      "minimum": 1,
+                      "maximum": 40,
+                      "default": 8,
+                      "description": "Desplazamiento (px)"
+                    },
+                    "semilla": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 9999,
+                      "default": 17,
+                      "description": "Semilla"
+                    }
+                  }
+                }
+              },
+              "not": {
+                "required": [
+                  "properties"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "effect"
+              ],
+              "properties": {
+                "effect": {
+                  "const": "disolver"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "exit"
+                  ]
+                },
+                "options": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "desenfoque": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 16,
+                      "default": 8,
+                      "description": "Desenfoque (px)"
+                    }
+                  }
+                }
+              },
+              "not": {
+                "required": [
+                  "properties"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "effect"
+              ],
+              "properties": {
+                "effect": {
+                  "const": "correccion_color"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "phase": {
+                  "enum": [
+                    "enter",
+                    "ambient",
+                    "exit"
+                  ]
+                },
+                "options": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "brillo": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 2.5,
+                      "default": 1.2,
+                      "description": "Brillo final"
+                    }
+                  }
+                }
+              },
+              "not": {
+                "required": [
+                  "properties"
+                ]
+              }
+            }
           }
         ],
         "properties": {
@@ -1813,7 +2808,7 @@
           "targets": {
             "type": "array",
             "minItems": 1,
-            "maxItems": 32,
+            "maxItems": 48,
             "items": {
               "type": "string",
               "pattern": "^[a-z][a-z0-9_-]{0,63}$"
@@ -2043,7 +3038,7 @@
               "each": {
                 "type": "number",
                 "minimum": 0,
-                "maximum": 1000
+                "maximum": 6000
               },
               "start": {
                 "type": "number",
@@ -2165,7 +3160,11 @@
               "orbitar",
               "pulso",
               "descifrar",
-              "transformar"
+              "transformar",
+              "brillo",
+              "interferencia",
+              "disolver",
+              "correccion_color"
             ]
           },
           "options": {

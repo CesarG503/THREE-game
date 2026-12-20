@@ -29,3 +29,36 @@
 .camera-shaders input:not([type]) {
   color: #f5faf9; background: #1c2226; border: 1px solid #58666c; border-radius: 4px; padding: 6px;
 }
+
+.camera-shaders .art-settings {
+  flex: 1 0 100%; min-width: 0; padding: 10px; box-sizing: border-box;
+  background: #182024; border-radius: 6px; container-type: inline-size;
+}
+.camera-shaders .art-settings summary { color: #83e3d4; font-weight: 600; }
+.camera-shaders .art-settings button { font-size: 12px; }
+.camera-shaders .art-settings button:last-child { margin-left: auto; color: #b8cfce; }
+.camera-shaders .art-grid {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px 14px;
+  margin-top: 12px;
+}
+.camera-shaders .art-control:not([hidden]) {
+  display: flex; align-items: center; gap: 8px;
+}
+.camera-shaders .art-control span { flex: 1; color: #d3e1e5; font-size: 12px; }
+.camera-shaders .art-control input[type="number"] {
+  box-sizing: border-box; width: 65px; background: #101619; color: #eefffb;
+  border: 1px solid #435559; border-radius: 4px; padding: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.camera-shaders .art-control input[type="color"] {
+  width: 54px; height: 28px; background: none; border: none; padding: 0; cursor: pointer;
+}
+.camera-shaders .art-control select { max-width: 62%; }
+@container (max-width: 630px) {
+  .camera-shaders .art-range, .camera-shaders .art-select { grid-column: 1/-1; }
+}
+@container (max-width: 315px) {
+  .camera-shaders .art-range, .camera-shaders .art-select { flex-wrap: wrap; }
+  .camera-shaders .art-control:not(.art-color) span { flex-basis: 100%; }
+  .camera-shaders .art-control select { max-width: 100%; }
+}

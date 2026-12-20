@@ -1,3 +1,5 @@
+import { artShaderControls } from "./ArtShaderControls";
+import { isArtEffect } from "../fx/ArtSettings";
 import {normalizeChromatic} from "../fx/ChromaticEffect";
 import {normalizeToon} from "../fx/ToonEffect";
 import { cameraEffects, cameraPresets, layer, normalizeCameraLayers, type CameraEffectId, type CameraLayer } from "../fx/CameraShaderSettings";
@@ -17,6 +19,7 @@ export class CameraShaderPanel {
   readonly element = document.createElement("section");
   private layers: CameraLayer[] = [];
   private source: unknown;
+  private collapsed = new Set<CameraEffectId>();
   private list = document.createElement("div");
   private picker = document.createElement("select");
   private add: HTMLButtonElement;
@@ -149,6 +152,17 @@ export class CameraShaderPanel {
       up.disabled = index === 0;
       down.disabled = index === this.layers.length - 1;
       line.append(label, range, value, up, down, button("×", () => this.commit(this.layers.filter(entry => entry !== row)), "Quitar " + name));
+      if (isArtEffect(row.effect)) {
+        const controls = artShaderControls(row.effect, row[row.effect]!, () => {
+          this.source = this.apply(this.layers);
+        });
+        controls.open = !this.collapsed.has(row.effect);
+        controls.ontoggle = () => {
+          if (controls.open) this.collapsed.delete(row.effect);
+          else this.collapsed.add(row.effect);
+        };
+        line.append(controls);
+      }
       if(row.effect==='toon'){
         row.toon=normalizeToon(row.toon);
         for(const [key,title,min,max,step] of [['toneSteps','Tone steps',2,12,1],['outlineWidth','Outline width (px)',0,6,0.25],['rimLight','Rim light',0,1,0.05],['hatching','Hatching',0,1,0.05]] as const){

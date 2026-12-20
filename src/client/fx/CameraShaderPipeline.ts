@@ -1,3 +1,5 @@
+import { createArtEffect } from "./ArtEffect";
+import { isArtEffect } from "./ArtSettings";
 import {createChromatic} from "./ChromaticEffect";
 import {createToon} from "./ToonEffect";
 import * as THREE from "three";
@@ -21,9 +23,7 @@ const blurShader = `
 export class CameraShaderPipeline {
   private composer?: EffectComposer;
   private order = "";
-  private chromatic?: ReturnType<typeof createChromatic>;
-  private toon?: ReturnType<typeof createToon>;
-  private adjust = new Map<CameraEffectId, (strength: number) => void>();
+  private controls = new Map<CameraEffectId, (row: CameraLayer) => void>();
 
   constructor(private renderer: THREE.WebGLRenderer, private scene: THREE.Scene, private camera: THREE.PerspectiveCamera) {}
 
@@ -42,17 +42,29 @@ export class CameraShaderPipeline {
         for (const { effect } of active) this.addEffect(composer, effect);
       }
     }
-    for (const row of active) {if(row.effect==="chromatic")this.chromatic?.set(row.chromatic,row.strength);this.adjust.get(row.effect)?.(row.strength);if(row.effect==="toon")this.toon?.set(row.toon,row.strength);}
+    for (const row of active) this.controls.get(row.effect)?.(row);
   }
 
   private addEffect(composer: EffectComposer, id: CameraEffectId) {
     let effect: Effect;
     switch (id) {
-      case "chromatic": {this.chromatic=createChromatic();effect=this.chromatic.effect;break;}
-      case "toon": {const normals=new NormalPass(this.scene,this.camera);composer.addPass(normals);this.toon=createToon(normals.texture);effect=this.toon.effect;break;}
+      case "chromatic": {
+        const chromatic = createChromatic();
+        this.controls.set(id, row => chromatic.set(row.chromatic, row.strength));
+        effect = chromatic.effect;
+        break;
+      }
+      case "toon": {
+        const normals = new NormalPass(this.scene, this.camera);
+        composer.addPass(normals);
+        const toon = createToon(normals.texture);
+        this.controls.set(id, row => toon.set(row.toon, row.strength));
+        effect = toon.effect;
+        break;
+      }
       case "bloom": {
         const bloom = new BloomEffect({ mipmapBlur: true, luminanceThreshold: 0.8, luminanceSmoothing: 0.15 });
-        this.adjust.set(id, v => { bloom.intensity = 3 * v; });
+        this.controls.set(id, ({ strength: v }) => { bloom.intensity = 3 * v; });
         effect = bloom;
         break;
       }
@@ -60,26 +72,33 @@ export class CameraShaderPipeline {
         const normals = new NormalPass(this.scene, this.camera);
         composer.addPass(normals);
         const ao = new SSAOEffect(this.camera, normals.texture, { radius: 0.09, samples: 12 });
-        this.adjust.set(id, v => { ao.intensity = 3 * v; });
+        this.controls.set(id, ({ strength: v }) => { ao.intensity = 3 * v; });
         effect = ao;
         break;
       }
       case "glitch": {
         const glitch = new GlitchEffect();
-        this.adjust.set(id, v => { glitch.minStrength = 0.15 * v; glitch.maxStrength = v; });
+        this.controls.set(id, ({ strength: v }) => { glitch.minStrength = 0.15 * v; glitch.maxStrength = v; });
         effect = glitch;
         break;
       }
       case "blur": {
         const radius = new THREE.Uniform(0);
         effect = new Effect("CameraBlur", blurShader, { attributes: EffectAttribute.CONVOLUTION, uniforms: new Map([["radius", radius]]) });
-        this.adjust.set(id, v => { radius.value = 5 * v; });
+        this.controls.set(id, ({ strength: v }) => { radius.value = 5 * v; });
         break;
       }
       case "vignette": {
         const vignette = new VignetteEffect({ offset: 0.35 });
-        this.adjust.set(id, v => { vignette.darkness = v; });
+        this.controls.set(id, ({ strength: v }) => { vignette.darkness = v; });
         effect = vignette;
+        break;
+      }
+      default: {
+        if (!isArtEffect(id)) return;
+        const art = createArtEffect(id);
+        this.controls.set(id, row => art.set(row[id], row.strength));
+        effect = art.effect;
         break;
       }
     }
@@ -97,6 +116,6 @@ export class CameraShaderPipeline {
     this.composer?.dispose();
     this.composer = undefined;
     this.order = "";
-    this.adjust.clear();this.toon=undefined;this.chromatic=undefined;
+    this.controls.clear();
   }
 }

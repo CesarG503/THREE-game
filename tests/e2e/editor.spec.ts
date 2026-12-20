@@ -2397,3 +2397,134 @@ test('direction HUD points back to the missing gate, follows the camera and clea
   await expect(widget).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('art camera layers compile, render distinct images and reuse passes on edits', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/shader error|VALIDATE_STATUS|INVALID_FRAMEBUFFER|GL_INVALID_OPERATION|WebGLProgram:/i.test(m.text()))errors.push(m.text());});
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game, sm=g.sceneManager, r=sm.renderer, pipeline=sm.cameraShaders;
+    const colors=[0xe06b37,0x1d8db1,0xf1b932,0x976bba,0x60a335];
+    colors.forEach((color,i)=>{
+      g._loadSingleMapObject({type:'sphere',uuid:'paint-'+i,color,
+        originalScale:{x:3,y:3,z:3},pos:{x:(i-2)*3,y:1.7+Math.sin(i)*1.2,z:-4-i%2*2},rot:{x:0,y:0,z:0}});
+    });
+    r.setPixelRatio(1);
+    r.setSize(640,360,false);
+    sm.camera.aspect=640/360;
+    sm.camera.updateProjectionMatrix();
+    sm.camera.position.set(0,4.2,5);
+    sm.camera.lookAt(0,2,-4);
+    sm.update();
+    const canvas=document.createElement('canvas');
+    canvas.width=640; canvas.height=360;
+    const ctx=canvas.getContext('2d',{willReadFrequently:true})!;
+    const capture=()=>{
+      pipeline.render();
+      ctx.drawImage(r.domElement,0,0);
+      return ctx.getImageData(0,0,640,360).data;
+    };
+    const diff=(a:Uint8ClampedArray,b:Uint8ClampedArray)=>a.reduce((sum,v,i)=>sum+Math.abs(v-b[i]),0)/a.length;
+    const original=capture();
+    const images:Record<string,string>={original:canvas.toDataURL()};
+    const checks=[];
+    let depthChange=0, paletteColors=0;
+    for (const [effect,patch] of Object.entries({
+      vanGogh:{strokeSize:21,pigment:1,impasto:1},kuwahara:{radiusPx:13,kernelMode:0},
+      halftone:{patternMode:1,depthTurn:25},dither:{colorMode:2,matrixIndex:2}
+    })) {
+      const layer={effect,enabled:true,strength:1};
+      g.updateEnvironmentConfig({cameraLayers:[layer]});
+      const first=capture(), composer=pipeline.composer;
+      images[effect]=canvas.toDataURL();
+      const repeat=capture();
+      g.updateEnvironmentConfig({cameraLayers:[{...layer,[effect]:patch}]});
+      const adjusted=capture();
+      if (effect==='halftone') {
+        g.updateEnvironmentConfig({cameraLayers:[{...layer,halftone:{depthRange:8}}]});
+        depthChange=diff(first,capture());
+      }
+      if (effect==='dither') {
+        g.updateEnvironmentConfig({cameraLayers:[{...layer,dither:{colorMode:2,colorCount:2,ink0:'#000000',ink1:'#ffffff'}}]});
+        const pixels=capture();
+        const colors=new Set<number>();
+        for(let i=0;i<pixels.length;i+=4) colors.add((pixels[i]<<16)+(pixels[i+1]<<8)+pixels[i+2]);
+        paletteColors=colors.size;
+      }
+      checks.push({effect,impact:diff(original,first),edited:diff(first,adjusted),stable:diff(first,repeat),reused:composer===pipeline.composer});
+    }
+    g.updateEnvironmentConfig({cameraLayers:checks.map(({effect})=>({effect,enabled:true,strength:0.5}))});
+    capture();
+    g.updateEnvironmentConfig({cameraLayers:[]});
+    return {images,checks,depthChange,paletteColors,restored:diff(original,capture())};
+  });
+  const {writeFileSync,mkdirSync}=await import('node:fs');
+  mkdirSync('test-results',{recursive:true});
+  for(const [name,url] of Object.entries(result.images)) writeFileSync('test-results/paint-'+name+'.png',Buffer.from(url.split(',')[1]!, 'base64'));
+  expect(errors).toEqual([]);
+  expect(result.depthChange).toBeGreaterThan(0.5);
+  expect(result.paletteColors).toBe(2);
+  for(const row of result.checks){
+    expect(row.impact,row.effect).toBeGreaterThan(0.05);
+    expect(row.edited,row.effect).toBeGreaterThan(0.05);
+    expect(row.stable,row.effect).toBeLessThan(0.1);
+    expect(row.reused).toBe(true);
+  }
+  expect(result.restored).toBeLessThan(0.1);
+});
+
+test('art camera panel edits and restores presets, custom palettes and ordered layers', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/shader error|VALIDATE_STATUS|INVALID_FRAMEBUFFER|GL_INVALID_OPERATION/i.test(m.text()))errors.push(m.text());});
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Entorno',{exact:true}).click();
+  const panel=menu.getByRole('region',{name:'Shaders de cámara'});
+  const add=async(id:string)=>{
+    await panel.getByLabel('Efecto de cámara',{exact:true}).selectOption(id);
+    await panel.getByRole('button',{name:'Añadir efecto'}).click();
+  };
+  const slider=(name:string)=>panel.getByRole('slider',{name,exact:true});
+  await add('vanGogh');
+  await panel.getByRole('button',{name:'Noche azul'}).click();
+  await expect(slider('Remolinos')).toHaveValue('1.25');
+  await slider('Tamaño de pincel (px)').fill('15');
+  await panel.getByLabel('Sombras',{exact:true}).fill('#263377');
+  await panel.scrollIntoViewIfNeeded();
+  await panel.screenshot({path:'test-results/paint-panel.png'});
+  await panel.getByText('Ajustes de Van Gogh',{exact:true}).click();
+  await add('kuwahara');
+  await expect(slider('Remolinos')).toBeHidden();
+  await panel.getByLabel('Variante',{exact:true}).selectOption('0');
+  await expect(slider('Elongación')).toBeHidden();
+  await panel.getByLabel('Muestreo',{exact:true}).selectOption('1');
+  await add('halftone');
+  await panel.getByLabel('Trama',{exact:true}).selectOption('1');
+  await slider('Giro a distancia (°)').fill('-12');
+  await add('dither');
+  await panel.getByRole('button',{name:'Consola',exact:true}).click();
+  await expect(panel.getByLabel('Color 5',{exact:true})).toBeHidden();
+  await panel.getByLabel('Color 1',{exact:true}).fill('#172654');
+  await slider('Colores de la paleta').fill('6');
+  await panel.getByLabel('Color 6',{exact:true}).fill('#cc5511');
+  await panel.getByRole('button',{name:/Subir Dithering/}).click();
+  await panel.getByText('Mis mezclas',{exact:true}).click();
+  await panel.getByLabel('Nombre de la mezcla').fill('Ilustración');
+  await panel.getByRole('button',{name:'Guardar mezcla'}).click();
+  await panel.getByRole('button',{name:'Sin efectos'}).click();
+  await panel.getByRole('button',{name:'Aplicar',exact:true}).click();
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game;
+    const map=JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(map);
+    g.sceneManager.update();
+    return g.environmentConfig.cameraLayers;
+  });
+  expect(result.map((r:any)=>r.effect)).toEqual(['vanGogh','kuwahara','dither','halftone']);
+  expect(result[0].vanGogh).toMatchObject({strokeSize:15,shadowTint:'#263377',swirl:1.25});
+  expect(result[1].kuwahara).toMatchObject({kernelMode:0,sampleQuality:1});
+  expect(result[2].dither).toMatchObject({colorMode:2,colorCount:6,ink0:'#172654',ink5:'#cc5511'});
+  expect(result[3].halftone).toMatchObject({patternMode:1,depthTurn:-12});
+  expect(errors).toEqual([]);
+});

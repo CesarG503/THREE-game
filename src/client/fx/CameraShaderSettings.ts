@@ -1,8 +1,10 @@
-import {normalizeChromatic,chromaticDefaults} from "./ChromaticEffect";
+import { artNames, isArtEffect, normalizeArt, type ArtId, type ArtValues } from "./ArtSettings";
+import { normalizeChromatic, chromaticDefaults } from "./ChromaticEffect";
 import { normalizeToon, toonDefaults } from "./ToonEffect";
 export const cameraEffects = {
   chromatic: "Aberración cromática",
   toon: "Cartoon · Toon / Cel",
+  ...artNames,
   bloom: "Resplandor (Bloom)",
   vignette: "Viñeta",
   blur: "Desenfoque",
@@ -11,7 +13,7 @@ export const cameraEffects = {
 };
 
 export type CameraEffectId = keyof typeof cameraEffects;
-export interface CameraLayer {
+export interface CameraLayer extends Partial<Record<ArtId, ArtValues>> {
   effect: CameraEffectId;
   enabled: boolean;
   strength: number;
@@ -19,8 +21,12 @@ export interface CameraLayer {
   toon?: typeof toonDefaults;
 }
 
-export function layer(effect: CameraEffectId, strength = 0.5): CameraLayer {
-  return { effect, enabled: true, strength };
+function defaultStrength(effect: CameraEffectId) {
+  return isArtEffect(effect) ? 1 : 0.5;
+}
+
+export function layer(effect: CameraEffectId, strength = defaultStrength(effect)): CameraLayer {
+  return { effect, enabled: true, strength, ...(isArtEffect(effect) ? { [effect]: normalizeArt(effect) } : {}) };
 }
 
 export const cameraPresets = [
@@ -36,10 +42,11 @@ export function normalizeCameraLayers(input: unknown): CameraLayer[] {
     if (typeof entry?.effect !== "string" || !Object.hasOwn(cameraEffects, entry.effect) || result.some(row => row.effect === entry.effect)) continue;
     result.push({
       effect: entry.effect,
+      ...(isArtEffect(entry.effect) ? { [entry.effect]: normalizeArt(entry.effect, entry[entry.effect]) } : {}),
       ...(entry.effect === "chromatic" ? {chromatic:normalizeChromatic(entry.chromatic)} : {}),
       ...(entry.effect === "toon" ? {toon:normalizeToon(entry.toon)} : {}),
       enabled: entry.enabled !== false,
-      strength: Number.isFinite(entry.strength) ? Math.min(1, Math.max(0, entry.strength)) : 0.5
+      strength: Number.isFinite(entry.strength) ? Math.min(1, Math.max(0, entry.strength)) : defaultStrength(entry.effect)
     });
   }
   return result;

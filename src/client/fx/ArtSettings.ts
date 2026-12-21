@@ -2,6 +2,7 @@
 // are stored as indices so translating a label never changes a saved look.
 export type ArtValues = Record<string, number | string>;
 export type ArtControl =
+  | { type: "toggle"; label: string; value: number }
   | { type: "range"; label: string; value: number; min: number; max: number; step: number }
   | { type: "select"; label: string; value: number; options: string[] }
   | { type: "color"; label: string; value: string };
@@ -21,6 +22,8 @@ export type ArtId = keyof typeof artNames;
 
 export const artControls: Record<ArtId, Record<string, ArtControl>> = {
   vanGogh: {
+    worldAnchor: { type: "toggle", label: "Fijar pinceladas al mundo", value: 0 },
+    worldSize: range("Tamaño de pincel (m)", 0.22, 0.03, 2),
     strokeSize: range("Tamaño de pincel (px)", 10, 3, 32, 0.5),
     brushWidth: range("Grosor del trazo", 0.38, 0.15, 0.8),
     brushAngle: range("Dirección base (°)", 15, -180, 180, 1),
@@ -87,6 +90,8 @@ export function normalizeArt(id: ArtId, input?: ArtValues): ArtValues {
       values[key] = typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v : control.value;
     } else if (typeof v !== "number" || !Number.isFinite(v)) {
       values[key] = control.value;
+    } else if (control.type === "toggle") {
+      values[key] = v === 1 ? 1 : 0;
     } else if (control.type === "select") {
       values[key] = Number.isInteger(v) && control.options[v] ? v : control.value;
     } else {

@@ -22,6 +22,8 @@ const looks: Record<ArtId, Record<string, ArtValues>> = {
 };
 
 function visible(id: ArtId, key: string, values: ArtValues) {
+  if (key === "worldSize") return values.worldAnchor === 1;
+  if (key === "strokeSize" || key === "animationSpeed") return values.worldAnchor !== 1;
   if (key === "anisotropy") return values.kernelMode === 1;
   if (id !== "dither") return true;
   if (key === "levels") return values.colorMode !== 2;
@@ -52,7 +54,9 @@ export function artShaderControls(id: ArtId, values: ArtValues, apply: () => voi
     button.type = "button";
     button.textContent = name;
     button.onclick = () => {
-      Object.assign(values, normalizeArt(id, preset));
+      const placement = id === "vanGogh" && name !== "Restablecer"
+        ? { worldAnchor: values.worldAnchor, worldSize: values.worldSize } : {};
+      Object.assign(values, normalizeArt(id, preset), placement);
       update();
     };
     presets.append(button);
@@ -67,7 +71,18 @@ export function artShaderControls(id: ArtId, values: ArtValues, apply: () => voi
     grid.append(row);
     sync.push(() => { row.hidden = !visible(id, key, values); });
 
-    if (field.type === "select") {
+    if (field.type === "toggle") {
+      const toggle = document.createElement("input");
+      toggle.type = "checkbox";
+      toggle.setAttribute("aria-label", field.label);
+      toggle.onchange = () => { values[key] = Number(toggle.checked); update(); };
+      const wrapper = document.createElement("label");
+      wrapper.append(toggle, label);
+      const hint = document.createElement("small");
+      hint.textContent = "Usa la escala del mundo y pausa la animación del flujo.";
+      row.append(wrapper, hint);
+      sync.push(() => { toggle.checked = values[key] === 1; });
+    } else if (field.type === "select") {
       const select = document.createElement("select");
       select.setAttribute("aria-label", field.label);
       field.options.forEach((text, i) => select.add(new Option(text, String(i))));
@@ -92,6 +107,11 @@ export function artShaderControls(id: ArtId, values: ArtValues, apply: () => voi
         input.step = String(field.step);
         input.setAttribute("aria-label", field.label);
       }
+      if (key === "flowScale") sync.push(() => {
+        const title = values.worldAnchor === 1 ? "Escala del flujo (cm)" : field.label;
+        label.textContent = title;
+        for (const input of [slider, number]) input.setAttribute("aria-label", title);
+      });
       slider.oninput = () => {
         values[key] = slider.valueAsNumber;
         number.value = slider.value;

@@ -1,4 +1,5 @@
 import { createArtEffect } from "./ArtEffect";
+import { CharacterMaskPass } from "./CharacterMaskPass";
 import { isArtEffect } from "./ArtSettings";
 import {createChromatic} from "./ChromaticEffect";
 import {createToon} from "./ToonEffect";
@@ -21,6 +22,7 @@ const blurShader = `
 `;
 
 export class CameraShaderPipeline {
+  getCharacter: () => THREE.Object3D | null = () => null;
   private composer?: EffectComposer;
   private order = "";
   private controls = new Map<CameraEffectId, (row: CameraLayer) => void>();
@@ -29,7 +31,8 @@ export class CameraShaderPipeline {
 
   configure(layers: CameraLayer[]) {
     const active = layers.filter(row => row.enabled && row.strength > 0);
-    const order = active.map(row => row.effect).join(",");
+    const order = active.map(row => row.effect + (row.applyToCharacter === false ? ":masked" : "")
+      + (row.vanGogh?.worldAnchor === 1 ? ":world" : "")).join(",");
     if (this.order !== order) {
       this.dispose();
       this.order = order;
@@ -39,13 +42,17 @@ export class CameraShaderPipeline {
         });
         this.composer = composer;
         composer.addPass(new RenderPass(this.scene, this.camera));
-        for (const { effect } of active) this.addEffect(composer, effect);
+        const mask = active.some(row => row.applyToCharacter === false)
+          ? new CharacterMaskPass(this.camera, () => this.getCharacter()) : undefined;
+        if (mask) composer.addPass(mask);
+        for (const row of active) this.addEffect(composer, row, row.applyToCharacter === false ? mask : undefined);
       }
     }
     for (const row of active) this.controls.get(row.effect)?.(row);
   }
 
-  private addEffect(composer: EffectComposer, id: CameraEffectId) {
+  private addEffect(composer: EffectComposer, layer: CameraLayer, mask?: CharacterMaskPass) {
+    const id = layer.effect;
     let effect: Effect;
     switch (id) {
       case "chromatic": {
@@ -96,13 +103,13 @@ export class CameraShaderPipeline {
       }
       default: {
         if (!isArtEffect(id)) return;
-        const art = createArtEffect(id);
+        const art = createArtEffect(id, layer.vanGogh?.worldAnchor === 1 ? this.camera : undefined);
         this.controls.set(id, row => art.set(row[id], row.strength));
         effect = art.effect;
         break;
       }
     }
-    composer.addPass(new EffectPass(this.camera, effect));
+    composer.addPass(mask ? new EffectPass(this.camera, effect, mask.preserveCharacter()) : new EffectPass(this.camera, effect));
   }
 
   render() {

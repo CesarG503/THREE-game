@@ -245,6 +245,7 @@ export class Game {
 			null
 		);
 		this.character.game = this;
+		this.sceneManager.cameraShaders.getCharacter = () => this.character?.getActiveModelGroup() ?? null;
 		const defaultModes = createDefaultExperienceModes();
 		this.gameConfig = { sequences: [], experienceModes: defaultModes.modes, activeExperienceModeId: defaultModes.activeModeId };
 		this.deathManager = new DeathManager(this);

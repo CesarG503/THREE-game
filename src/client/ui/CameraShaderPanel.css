@@ -15,6 +15,10 @@
 .camera-shaders .shader-layer { border-top: 1px solid #42494d; padding: 7px 0; }
 .camera-shaders label { flex: 1 1 145px; display: flex; gap: 6px; align-items: center; }
 .camera-shaders input { accent-color: #69ddcd; }
+.camera-shaders .shader-character { flex-basis: 100%; color: #b5cdca; font-size: 12px; }
+.camera-shaders .art-toggle { grid-column: 1/-1; flex-wrap: wrap; }
+.camera-shaders .art-toggle label { flex: 0 0 auto; cursor: pointer; }
+.camera-shaders .art-toggle small { color: #9cb2b5; }
 .camera-shaders input[type="range"] { flex: 1 1 85px; min-width: 65px; }
 .camera-shaders output { min-width: 4ch; font-variant-numeric: tabular-nums; }
 .camera-shaders button, .camera-shaders select {

@@ -1,5 +1,4 @@
-// Screen-space brush stamps. Each seed owns its colour, orientation and bristle
-// pattern, so the brush doesn't regenerate between frames on a still camera.
+// Both projections share the same seeded brush and pigment model.
 export const vanGoghShader = /* glsl */ `
 vec3 brushSeed(vec2 p) {
     vec3 q = fract(p.xyx * vec3(0.1031, 0.1030, 0.0973));
@@ -8,21 +7,57 @@ vec3 brushSeed(vec2 p) {
 }
 
 vec3 paint(vec2 uv, vec3 source) {
+    #ifdef WORLD_BRUSH
+    // Reconstruct camera-relative coordinates before adding the origin to
+    // retain precision in derivatives on large maps. Sky follows direction only.
+    float z = readDepth(uv);
+    vec4 view = brushProjectionInverse * vec4(vec3(uv,z)*2.0-1.0,1.0);
+    bool sky = z >= 1.0;
+    vec3 rel = mat3(brushCamera) * view.xyz;
+    rel = sky ? normalize(rel)*10.0 : rel/view.w;
+    vec3 dx = dFdx(rel), dy = dFdy(rel);
+    vec3 axis = abs(cross(dx,dy));
+    vec3 point = rel + (sky ? vec3(0.0) : brushCamera[3].xyz);
+    // Pick the least foreshortened world plane, including walls and ceilings.
+    // Invert the local Jacobian once to look up the colour at each fixed stamp.
+    vec2 plane;
+    mat2 footprint;
+    if (axis.y >= max(axis.x,axis.z)) {
+        plane = point.xz;
+        footprint = mat2(dx.xz,dy.xz);
+    } else if (axis.x >= axis.z) {
+        plane = point.zy;
+        footprint = mat2(dx.zy,dy.zy);
+    } else {
+        plane = point.xy;
+        footprint = mat2(dx.xy,dy.xy);
+    }
+    float coverage = max(length(dx),length(dy))/worldSize;
+    float detail = 1.0-smoothstep(0.10,0.52,coverage);
+    if (abs(determinant(footprint)) < 1e-14) detail = 0.0;
+    mat2 toUV = detail > 0.0 ? mat2(texelSize.x,0.0,0.0,texelSize.y)*inverse(footprint)*worldSize : mat2(0.0);
+    vec2 px = plane * 100.0;
+    float size = worldSize * 100.0;
+    float t = 0.0;
+    #else
     vec2 px = uv * resolution;
-    vec2 tile = floor(px / strokeSize);
+    float size = strokeSize;
+    float detail = 1.0;
+    mat2 toUV = mat2(texelSize.x,0.0,0.0,texelSize.y)*size;
     float t = time * animationSpeed;
+    #endif
+    vec2 tile = floor(px / size);
     vec3 sum = vec3(0.0);
     float weight = 0.0;
     float relief = 0.0;
-    vec2 stepUV = strokeSize * 0.36 * texelSize;
-    for (int j = -1; j <= 1; ++j) {
+    for (int j = -1; j <= 1 && detail > 0.0; ++j) {
         for (int i = -1; i <= 1; ++i) {
             vec2 cell = tile + vec2(float(i), float(j));
             vec3 seed = brushSeed(cell);
-            vec2 anchor = (cell + 0.5 + (seed.xy - 0.5) * 0.63) * strokeSize;
-            vec2 delta = (px - anchor) / strokeSize;
+            vec2 anchor = (cell + 0.5 + (seed.xy - 0.5) * 0.63) * size;
+            vec2 delta = (px - anchor) / size;
             if (dot(delta, delta) > 1.55) continue;
-            vec2 a = anchor * texelSize;
+            vec2 a = uv - toUV*delta;
             vec2 p = anchor / flowScale;
             float wave = sin(p.x * 2.3 + sin(2.7 * p.y + t)) + cos(p.y * 3.1 - p.x + t);
             float angle = radians(brushAngle) + swirl * wave + 0.48 * (seed.z - 0.5);
@@ -31,8 +66,8 @@ vec3 paint(vec2 uv, vec3 source) {
             // same hemisphere as the flow to avoid cancellations.
             if (contour > 0.0) {
                 vec2 grad = vec2(
-                    lumaAt(a + vec2(stepUV.x,0.0)) - lumaAt(a - vec2(stepUV.x,0.0)),
-                    lumaAt(a + vec2(0.0,stepUV.y)) - lumaAt(a - vec2(0.0,stepUV.y)));
+                    lumaAt(a + toUV[0]*0.36) - lumaAt(a - toUV[0]*0.36),
+                    lumaAt(a + toUV[1]*0.36) - lumaAt(a - toUV[1]*0.36));
                 float edge = length(grad);
                 vec2 tangent = vec2(-grad.y, grad.x) / max(0.0001, edge);
                 if (dot(tangent, dir) < 0.0) tangent = -tangent;
@@ -55,12 +90,17 @@ vec3 paint(vec2 uv, vec3 source) {
             weight += w;
         }
     }
-    vec3 c = (sum + 0.12*source) / (weight + 0.12);
+    vec3 c = mix(source,(sum + 0.12*source) / (weight + 0.12),detail);
     float lum = dot(c,vec3(0.2126,0.7152,0.0722));
     c = mix(vec3(lum), c, saturation);
     vec3 tint = mix(shadowTint, lightTint, smoothstep(0.01,0.68,lum));
     c = mix(c, tint * (lum + 0.18), toning);
     float weave = 0.25*(sin(px.x*2.6)+sin(px.y*2.1)) + brushSeed(floor(px)).x - 0.5;
+    #ifdef WORLD_BRUSH
+    // Suppress subpixel fibres and weave rather than shimmering at distance.
+    weave *= 1.0-smoothstep(0.008,0.025,max(length(dx),length(dy)));
+    relief *= 1.0-smoothstep(0.04,0.18,coverage);
+    #endif
     return max(vec3(0.0), c * (1.0 + canvasGrain*weave + impasto*relief/(weight+0.12)));
 }
 `;

@@ -16,6 +16,8 @@ export type CameraEffectId = keyof typeof cameraEffects;
 export interface CameraLayer extends Partial<Record<ArtId, ArtValues>> {
   effect: CameraEffectId;
   enabled: boolean;
+  /** Omitted in older maps and when the layer affects the entire scene. */
+  applyToCharacter?: boolean;
   strength: number;
   chromatic?: typeof chromaticDefaults;
   toon?: typeof toonDefaults;
@@ -42,6 +44,7 @@ export function normalizeCameraLayers(input: unknown): CameraLayer[] {
     if (typeof entry?.effect !== "string" || !Object.hasOwn(cameraEffects, entry.effect) || result.some(row => row.effect === entry.effect)) continue;
     result.push({
       effect: entry.effect,
+      ...(entry.applyToCharacter === false ? { applyToCharacter: false } : {}),
       ...(isArtEffect(entry.effect) ? { [entry.effect]: normalizeArt(entry.effect, entry[entry.effect]) } : {}),
       ...(entry.effect === "chromatic" ? {chromatic:normalizeChromatic(entry.chromatic)} : {}),
       ...(entry.effect === "toon" ? {toon:normalizeToon(entry.toon)} : {}),

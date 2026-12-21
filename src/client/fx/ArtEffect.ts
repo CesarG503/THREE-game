@@ -1,4 +1,4 @@
-import { Color, Uniform } from "three";
+import { Color, Uniform, type Matrix4, type PerspectiveCamera } from "three";
 import { Effect, EffectAttribute, BlendFunction } from "postprocessing";
 import { artControls, normalizeArt, type ArtId, type ArtValues } from "./ArtSettings";
 import { vanGoghShader, kuwaharaShader } from "./PaintShaders";
@@ -6,9 +6,14 @@ import { bayerShader, halftoneShader } from "./PrintShaders";
 
 const fragments = { vanGogh: vanGoghShader, kuwahara: kuwaharaShader, halftone: halftoneShader, dither: bayerShader };
 
-export function createArtEffect(id: ArtId) {
-  const uniforms = new Map<string, Uniform<number | Color>>();
+export function createArtEffect(id: ArtId, anchorCamera?: PerspectiveCamera) {
+  const uniforms = new Map<string, Uniform<number | Color | Matrix4>>();
   const declarations: string[] = [];
+  if (anchorCamera) {
+    declarations.push("#define WORLD_BRUSH", "uniform mat4 brushCamera, brushProjectionInverse;");
+    uniforms.set("brushCamera", new Uniform(anchorCamera.matrixWorld));
+    uniforms.set("brushProjectionInverse", new Uniform(anchorCamera.projectionMatrixInverse));
+  }
   for (const [name, control] of Object.entries(artControls[id])) {
     const isColor = control.type === "color";
     declarations.push(`uniform ${isColor ? "vec3" : "float"} ${name};`);
@@ -29,7 +34,7 @@ export function createArtEffect(id: ArtId) {
     }
   `, {
     blendFunction: BlendFunction.SRC,
-    attributes: EffectAttribute.CONVOLUTION | (id === "halftone" ? EffectAttribute.DEPTH : 0),
+    attributes: EffectAttribute.CONVOLUTION | (id === "halftone" || anchorCamera ? EffectAttribute.DEPTH : 0),
     uniforms
   });
   function set(raw: ArtValues | undefined, strength: number) {

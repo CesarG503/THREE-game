@@ -2456,12 +2456,26 @@ test('art camera layers compile, render distinct images and reuse passes on edit
     g.updateEnvironmentConfig({cameraLayers:checks.map(({effect})=>({effect,enabled:true,strength:0.5}))});
     capture();
     g.updateEnvironmentConfig({cameraLayers:[]});
-    return {images,checks,depthChange,paletteColors,restored:diff(original,capture())};
+    const restored=diff(original,capture());
+    const avatar=g.character.getActiveModelGroup();
+    avatar.visible=true;
+    avatar.position.set(0,0,0);
+    sm.camera.position.set(0,1.6,3.2);
+    sm.camera.lookAt(0,1.05,0);
+    const anchored={effect:'vanGogh',enabled:true,strength:1,vanGogh:{worldAnchor:1,worldSize:0.28}};
+    pipeline.configure([anchored]);
+    const painted=capture();
+    images.world=canvas.toDataURL();
+    pipeline.configure([{...anchored,applyToCharacter:false}]);
+    const excluded=capture();
+    images.mask=canvas.toDataURL();
+    return {images,checks,depthChange,paletteColors,restored,avatarChange:diff(painted,excluded)};
   });
   const {writeFileSync,mkdirSync}=await import('node:fs');
   mkdirSync('test-results',{recursive:true});
   for(const [name,url] of Object.entries(result.images)) writeFileSync('test-results/paint-'+name+'.png',Buffer.from(url.split(',')[1]!, 'base64'));
   expect(errors).toEqual([]);
+  expect(result.avatarChange).toBeGreaterThan(0.01);
   expect(result.depthChange).toBeGreaterThan(0.5);
   expect(result.paletteColors).toBe(2);
   for(const row of result.checks){
@@ -2490,6 +2504,14 @@ test('art camera panel edits and restores presets, custom palettes and ordered l
   await panel.getByRole('button',{name:'Noche azul'}).click();
   await expect(slider('Remolinos')).toHaveValue('1.25');
   await slider('Tamaño de pincel (px)').fill('15');
+  const anchor=panel.getByLabel('Fijar pinceladas al mundo');
+  const character=panel.getByLabel('Aplicar al personaje').first();
+  await expect(anchor).not.toBeChecked();
+  await expect(character).toBeChecked();
+  await character.uncheck();
+  await anchor.check();
+  await expect(slider('Velocidad del flujo')).toBeHidden();
+  await slider('Tamaño de pincel (m)').fill('0.35');
   await panel.getByLabel('Sombras',{exact:true}).fill('#263377');
   await panel.scrollIntoViewIfNeeded();
   await panel.screenshot({path:'test-results/paint-panel.png'});
@@ -2522,9 +2544,109 @@ test('art camera panel edits and restores presets, custom palettes and ordered l
     return g.environmentConfig.cameraLayers;
   });
   expect(result.map((r:any)=>r.effect)).toEqual(['vanGogh','kuwahara','dither','halftone']);
-  expect(result[0].vanGogh).toMatchObject({strokeSize:15,shadowTint:'#263377',swirl:1.25});
+  expect(result[0].applyToCharacter).toBe(false);
+  expect(result[0].vanGogh).toMatchObject({worldAnchor:1,worldSize:0.35,strokeSize:15,shadowTint:'#263377',swirl:1.25});
   expect(result[1].kuwahara).toMatchObject({kernelMode:0,sampleQuality:1});
   expect(result[2].dither).toMatchObject({colorMode:2,colorCount:6,ink0:'#172654',ink5:'#cc5511'});
   expect(result[3].halftone).toMatchObject({patternMode:1,depthTurn:-12});
   expect(errors).toEqual([]);
+});
+
+test('world brushes stay aligned on walls and floors and camera layers share a depth-tested character mask', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror', e=>errors.push(e.message));
+  page.on('console', m=>{if(/shader error|VALIDATE_STATUS|INVALID_FRAMEBUFFER|GL_INVALID_OPERATION|WebGLProgram:/i.test(m.text()))errors.push(m.text());});
+  const result=await page.evaluate(async()=>{
+    const THREE=await import('/node_modules/.vite/deps/three.js' as string);
+    const g=(window as any).game, sm=g.sceneManager, camera=sm.camera, pipeline=sm.cameraShaders;
+    const {cameraEffects}=await import('/src/client/fx/CameraShaderSettings.ts' as string);
+    const n=256;
+    sm.renderer.setPixelRatio(1);
+    sm.renderer.setSize(n,n,false);
+    camera.aspect=1;
+    camera.updateProjectionMatrix();
+    const canvas=document.createElement('canvas');
+    canvas.width=n; canvas.height=n;
+    const ctx=canvas.getContext('2d',{willReadFrequently:true})!;
+    const capture=()=>{
+      pipeline.render();
+      ctx.drawImage(sm.renderer.domElement,0,0);
+      return ctx.getImageData(0,0,n,n).data;
+    };
+    const layer=(effect:string,applyToCharacter=true)=>({effect,applyToCharacter,enabled:true,strength:1});
+    const surface=new THREE.Mesh(new THREE.PlaneGeometry(30,30),new THREE.MeshBasicMaterial({color:0xe17236,fog:false}));
+    surface.position.set(0,50,0);
+    sm.scene.add(surface);
+    const turn=(floor:boolean, anchored:boolean)=>{
+      surface.rotation.x=floor ? -Math.PI/2 : 0;
+      camera.position.set(0,floor ? 55 : 50,floor ? 0 : 5);
+      camera.rotation.set(surface.rotation.x,0,0);
+      pipeline.configure([{...layer('vanGogh'),vanGogh:{worldAnchor:Number(anchored),worldSize:0.45}}]);
+      const before=capture();
+      camera.rotateZ(Math.PI/2);
+      const after=capture();
+      let error=0;
+      for(let y=0;y<n;y++) for(let x=0;x<n;x++) {
+        error+=Math.abs(before[4*((n-1-x)*n+y)]-after[4*(y*n+x)]);
+      }
+      return error/(n*n);
+    };
+    const rotation={wall:turn(false,true),floor:turn(true,true),screen:turn(false,false)};
+    surface.rotation.x=0;
+    camera.position.set(0,50,5);
+    camera.rotation.set(0,0,0);
+    const oblique=(anchored:boolean)=>{
+      pipeline.configure([{...layer('vanGogh'),vanGogh:{worldAnchor:Number(anchored),worldSize:0.6}}]);
+      const samples=(x:number)=>{
+        camera.position.set(x,50,5);
+        camera.lookAt(surface.position);
+        const pixels=capture(), reds=[];
+        for(let i=-20;i<=20;i++) for(let j=-20;j<=20;j++){
+          const p=new THREE.Vector3(i*0.1,50+j*0.1,0).project(camera);
+          reds.push(pixels[4*(Math.floor((1-p.y)*n/2)*n+Math.floor((1+p.x)*n/2))]);
+        }
+        return reds;
+      };
+      const left=samples(-2), right=samples(2);
+      return left.reduce((sum,red,i)=>sum+Math.abs(red-right[i]),0)/left.length;
+    };
+    const angles={world:oblique(true),screen:oblique(false)};
+    camera.position.set(0,50,5);
+    camera.rotation.set(0,0,0);
+    const rig=g.character.getActiveModelGroup();
+    rig.visible=true;
+    rig.position.set(0,50,2);
+    rig.quaternion.identity();
+    const marker=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial({color:0x26c881,fog:false}));
+    rig.add(marker);
+    const sample=(layers:any[])=>{
+      pipeline.configure(layers);
+      const pixels=capture();
+      const pixel=(x:number)=>Array.from(pixels.slice(4*(n*128+x),4*(n*128+x)+3));
+      return {player:pixel(128),world:pixel(42)};
+    };
+    const plain=sample([]), full=sample([layer('dither')]);
+    const masked=sample([layer('dither',false)]);
+    const first=sample([layer('dither'),layer('vanGogh',false)]);
+    const all=sample(Object.keys(cameraEffects).map(id=>layer(id,false)));
+    const passes=pipeline.composer.passes.map((p:any)=>p.name);
+    surface.position.z=3;
+    const blocked=sample([layer('dither',false)]),reference=sample([layer('dither')]);
+    const unmaskedPasses=pipeline.composer.passes.map((p:any)=>p.name);
+    return {angles,rotation,plain,full,masked,first,all,passes,blocked,reference,unmaskedPasses};
+  });
+  expect(errors).toEqual([]);
+  expect(result.angles.world).toBeLessThan(result.angles.screen*0.6);
+  expect(result.rotation.screen).toBeGreaterThan(3);
+  expect(result.rotation.wall).toBeLessThan(1);
+  expect(result.rotation.floor).toBeLessThan(1);
+  expect(result.full.player).not.toEqual(result.plain.player);
+  expect(result.masked.player).toEqual(result.plain.player);
+  expect(result.masked.world).toEqual(result.full.world);
+  // An intermediate half-float buffer can change rounding by one 8-bit level.
+  result.first.player.forEach((v,i)=>expect(Math.abs(v-result.full.player[i])).toBeLessThanOrEqual(1));
+  expect(result.all.player).toEqual(result.plain.player);
+  expect(result.passes.filter((name:string)=>name==='CharacterMask')).toHaveLength(1);
+  expect(result.blocked).toEqual(result.reference);
+  expect(result.unmaskedPasses).not.toContain('CharacterMask');
 });

@@ -152,6 +152,18 @@ export class CameraShaderPanel {
       up.disabled = index === 0;
       down.disabled = index === this.layers.length - 1;
       line.append(label, range, value, up, down, button("×", () => this.commit(this.layers.filter(entry => entry !== row)), "Quitar " + name));
+      const character = document.createElement("input");
+      character.type = "checkbox";
+      character.checked = row.applyToCharacter !== false;
+      character.onchange = () => {
+        row.applyToCharacter = character.checked;
+        this.source = this.apply(this.layers);
+      };
+      const characterLabel = document.createElement("label");
+      characterLabel.className = "shader-character";
+      characterLabel.title = "Desmarca para conservar el aspecto de tu personaje antes de esta capa.";
+      characterLabel.append(character, "Aplicar al personaje");
+      line.append(characterLabel);
       if (isArtEffect(row.effect)) {
         const controls = artShaderControls(row.effect, row[row.effect]!, () => {
           this.source = this.apply(this.layers);

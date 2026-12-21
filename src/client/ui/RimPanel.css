@@ -1,0 +1,22 @@
+.rim-panel { margin-top: 12px; container-type: inline-size; }
+.rim-panel summary { color: #83e3d4; font-weight: 600; }
+.rim-panel small, .rim-inspector small { color: #9cb2b5; font-size: 12px; line-height: 1.45; }
+.rim-panel .rim-body,.rim-panel .rim-list,.rim-inspector { display: grid; gap: 10px; }
+.rim-inspector { margin-top: 10px; font-size: 12px; color: #b9f1ee; }
+.rim-inspector select { min-width: 0; max-width: 100%; background: #253338; color: white; padding: 5px; }
+.rim-panel .rim-check,.rim-inspector .rim-check { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; cursor: pointer; }
+.rim-panel .rim-tabs { padding-top: 10px; border-top: 1px solid #42494d; }
+.rim-panel .rim-tabs [aria-pressed] { border-left: 4px solid var(--rim-color); overflow-wrap: anywhere; }
+.rim-panel .rim-tabs [aria-pressed=true] { background: #24484e; border-color: var(--rim-color); }
+.rim-panel .rim-tabs .rim-off::after { content: ' · Inactivo'; color: #a8b6be; font-size: 11px; }
+.rim-panel .rim-rules { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 10px; background: #182024; padding: 10px; border-radius: 6px; }
+.rim-panel .rim-roles { grid-column: 1/-1; display: flex; flex-wrap: wrap; gap: 12px; min-width: 0; border: 1px solid #435559; }
+.rim-panel .rim-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 16px; }
+.rim-panel .rim-range { display: flex; gap: 7px; align-items: center; font-size: 12px; }
+.rim-panel .rim-range span { flex: 1 0 110px; }
+.rim-panel .rim-range input[type=number] { width: 58px; background: #101619; color: white; border: 1px solid #435559; padding: 4px; border-radius: 4px; }
+.rim-panel .rim-list { padding: 10px; background: #182024; max-height: 260px; overflow: auto; }
+.rim-panel .rim-list span { flex: 1; overflow-wrap: anywhere; }
+.rim-panel select,.rim-panel input { max-width: 100%; min-width: 0; }
+@container (max-width: 640px) { .rim-panel .rim-grid { grid-template-columns: 1fr; } }
+@container (max-width: 360px) { .rim-panel .rim-rules { grid-template-columns: 1fr; } .rim-panel .rim-range { flex-wrap: wrap; } }

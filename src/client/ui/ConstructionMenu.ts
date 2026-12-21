@@ -4,6 +4,7 @@ import { TerrainPanel } from "./TerrainPanel";
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
 import { shaderProps, isShaderProp, shaderControls } from "../fx/ShaderProps";
 import { DEFAULT_GRASS_SETTINGS, GRASS_CONTROLS } from "../fx/GrassPatch";
+import { RimPanel } from "./RimPanel";
 import { CameraShaderPanel } from "./CameraShaderPanel";
 import { FuelZoneLogic } from './logic_items/FuelZoneLogic';
 import { normalizeFuelZone } from '../fuel/FuelZoneSettings';
@@ -1105,6 +1106,8 @@ export class ConstructionMenu {
             return this.game.environmentConfig.cameraLayers;
         });
         container.appendChild(this.cameraShaderPanel.element);
+        this.rimPanel = new RimPanel(this.game);
+        container.appendChild(this.rimPanel.element);
 
         // Environment / Sky Config
         const rowSky = document.createElement("div");
@@ -3636,6 +3639,7 @@ export class ConstructionMenu {
         this.landscapePanel?.refresh();
         const config = this.game.environmentConfig;
         this.cameraShaderPanel?.refresh(config.cameraLayers);
+        this.rimPanel?.refresh();
         this.terrainPanel?.refresh();
         const timelineContext = this.getTimelineStateContext();
         const selectedState = timelineContext.selected;
@@ -7546,6 +7550,7 @@ export class ConstructionMenu {
         if (!this.isVisible) this.landscapePanel?.dispose(); // an unsaved landscape preview does not outlive the menu
 
         if (this.isVisible) {
+            if (this.contentSettings.style.display === "flex") this.rimPanel?.refresh();
             // Auto-refresh if Logic Tab is active
             if (this.contentLogic.style.display === "flex") {
                 this.refreshLogicList();

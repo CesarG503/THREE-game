@@ -54,6 +54,7 @@ export function saveMap(this: any) {
 				logicProperties: obj.userData.logicProperties,
 				uuid: obj.userData.uuid,
 				invisible: obj.userData.invisible,
+				rimGroupId: obj.userData.rimGroupId,
 				opacity: obj.userData.opacity,
 				authorId: obj.userData.authorId,
 				customName: obj.userData.customName || "",
@@ -153,6 +154,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 		this.updateEnvironmentConfig({
 			...jsonData.environmentConfig,
 			cameraLayers: jsonData.environmentConfig?.cameraLayers,
+			rim: jsonData.environmentConfig?.rim,
 			proceduralTerrain: jsonData.environmentConfig?.proceduralTerrain,
 			// The config is merged, so a map without a 3D landscape must clear the previous one.
 			landscape3d: jsonData.environmentConfig?.landscape3d ?? null,
@@ -162,7 +164,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 			this.constructionMenu.refreshSettings();
 		}
 	} else {
-		this.updateEnvironmentConfig({ cameraLayers: [], proceduralTerrain: null });
+		this.updateEnvironmentConfig({ cameraLayers: [], rim: null, proceduralTerrain: null });
 		this.constructionMenu?.refreshSettings?.();
 	}
 	reportProgress(measurable ? 0.15 : null, "Entorno del mapa");
@@ -217,6 +219,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 		const lastObj = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
 
 		if (lastObj) {
+			if (typeof data.rimGroupId === "string") lastObj.userData.rimGroupId = data.rimGroupId;
 			if (data.authorId) {
 				lastObj.userData.authorId = data.authorId;
 			}
@@ -545,6 +548,7 @@ export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
 					logicProperties: obj.userData.logicProperties,
 					uuid: obj.userData.uuid,
 					invisible: obj.userData.invisible,
+					rimGroupId: obj.userData.rimGroupId,
 					opacity: obj.userData.opacity,
 					authorId: this.networkManager.playerId || "local"
 				};
@@ -594,6 +598,7 @@ export function _loadSingleMapObject(this: any, data: any) {
 		if (!this.editableMapObjects.includes(lastObj)) {
 			this.editableMapObjects.push(lastObj);
 		}
+		if (typeof data.rimGroupId === "string") lastObj.userData.rimGroupId = data.rimGroupId;
 		if (data.authorId) {
 			lastObj.userData.authorId = data.authorId;
 		}
@@ -702,6 +707,7 @@ export function broadcastObjectUpdate(this: any, obj: any) {
 		logicProperties: obj.userData.logicProperties,
 		uuid: obj.userData.uuid,
 		invisible: obj.userData.invisible,
+		rimGroupId: obj.userData.rimGroupId,
 		opacity: obj.userData.opacity,
 		authorId: obj.userData.authorId || this.networkManager.playerId || "local",
 		customName: obj.userData.customName || "",

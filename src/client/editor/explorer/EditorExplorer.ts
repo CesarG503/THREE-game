@@ -2658,6 +2658,7 @@ export class EditorExplorer {
 			logicProperties: obj.userData.logicProperties ? JSON.parse(JSON.stringify(obj.userData.logicProperties)) : undefined,
 			customName: obj.userData.customName || node?.customName || node?.name,
 			invisible: obj.userData.invisible,
+			rimGroupId: obj.userData.rimGroupId,
 			opacity: obj.userData.opacity,
 			bodyType: obj.userData.bodyType,
 			collisionType: obj.userData.collisionType,

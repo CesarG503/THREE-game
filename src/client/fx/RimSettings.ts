@@ -1,0 +1,105 @@
+export const targetModes = {
+  objects: "Solo objetos marcados", same: "Mi mismo rol", other: "Otros roles",
+  selected: "Roles seleccionados", all: "Todos los roles"
+};
+export const rimStyles = {
+  outline: "Silueta sin relleno", grid: "Silueta y rejilla", fill: "Silueta con relleno suave"
+};
+export interface RimGroup {
+  id: string;
+  name: string;
+  enabled: boolean;
+  players: keyof typeof targetModes;
+  roles: string[];
+  viewers: string[] | null;
+  style: keyof typeof rimStyles;
+  color: string;
+  radius: number;
+  opacity: number;
+  fresnel: number;
+  frequency: number;
+  amplitude: number;
+  spacing: number;
+  thickness: number;
+  fill: number;
+  priority: number;
+}
+export interface RimSettings {
+  enabled: boolean;
+  auto: boolean;
+  duration: number;
+  cooldown: number;
+  groups: RimGroup[];
+}
+
+export const rimLimits = {
+  radius: ["Radio máximo (m)", 1, 100, 1],
+  opacity: ["Opacidad", 0.15, 0.45, 0.01],
+  fresnel: ["Exponente Fresnel", 2, 3.5, 0.05],
+  frequency: ["Pulso (Hz)", 0.1, 2, 0.05],
+  amplitude: ["Amplitud", 0, 0.45, 0.01],
+  spacing: ["Separación de rejilla (m)", 0.04, 1, 0.01],
+  thickness: ["Grosor de línea (%)", 2, 6, 0.5],
+  fill: ["Intensidad del relleno", 0.05, 0.5, 0.01],
+  priority: ["Prioridad", 0, 100, 1]
+} as const;
+
+export function rimGroup(id: string, name: string, patch: Partial<RimGroup> = {}): RimGroup {
+  return { id, name, enabled: true, players: "objects", roles: [], viewers: null,
+    style: "outline", color: "#44eaff", radius: 30, opacity: 0.33, fresnel: 2.6,
+    frequency: 0.65, amplitude: 0.2, spacing: 0.18, thickness: 4, fill: 0.22, priority: 10, ...patch };
+}
+
+function defaults() {
+  return [
+    rimGroup("goals", "Objetivos", { style: "grid", priority: 40 }),
+    rimGroup("items", "Ítems", { color: "#71ffc6", radius: 16, style: "fill", priority: 20 }),
+    rimGroup("team", "Mi equipo", { enabled: false, players: "same", color: "#64bdff", priority: 30 }),
+    rimGroup("rivals", "Rivales", { enabled: false, players: "other", color: "#ae93ff", style: "grid", radius: 20 })
+  ];
+}
+
+function clamp(value: unknown, fallback: number, min: number, max: number) {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+}
+function ids(value: unknown): string[] {
+  return Array.isArray(value) ? [...new Set(value.filter(id => typeof id === "string" && id.length))] : [];
+}
+
+export function normalizeRim(raw?: Partial<RimSettings> | null): RimSettings {
+  const groups: RimGroup[] = [];
+  if (Array.isArray(raw?.groups)) for (const row of raw.groups) {
+    if (typeof row?.id !== "string" || !row.id || groups.some(g => g.id === row.id)) continue;
+    const g = rimGroup(row.id, typeof row.name === "string" && row.name.trim() ? row.name.trim().slice(0,60) : "Grupo");
+    g.enabled = row.enabled === true;
+    if (Object.hasOwn(targetModes,row.players)) g.players = row.players;
+    g.roles = ids(row.roles);
+    g.viewers = row.viewers === null ? null : ids(row.viewers);
+    if (Object.hasOwn(rimStyles,row.style)) g.style = row.style;
+    if (typeof row.color === "string" && /^#[0-9a-f]{6}$/i.test(row.color)) g.color = row.color;
+    for (const key of Object.keys(rimLimits) as (keyof typeof rimLimits)[]) {
+      const [,min,max] = rimLimits[key];
+      g[key] = clamp(row[key],g[key],min,max);
+    }
+    groups.push(g);
+  }
+  return { enabled: raw?.enabled === true, auto: raw?.auto === true,
+    duration: clamp(raw?.duration, 3, 0.5, 8), cooldown: clamp(raw?.cooldown, 6, 2, 60),
+    groups: groups.length ? groups : defaults() };
+}
+
+export function viewerAllowed(group: RimGroup, role: string | null) {
+  return group.enabled && (group.viewers === null || (!!role && group.viewers.includes(role)));
+}
+
+// Missing roles never match a broader rule by accident. Equal priorities use panel order.
+export function playerRim(groups: RimGroup[], viewer: string | null, target: string | null) {
+  if (!target) return;
+  let best: RimGroup | undefined;
+  for (const g of groups) {
+    if (!viewerAllowed(g, viewer) || (best && best.priority >= g.priority)) continue;
+    if (g.players === "all" || (g.players === "selected" && g.roles.includes(target))
+      || (viewer && (g.players === "same" ? viewer === target : g.players === "other" && viewer !== target))) best = g;
+  }
+  return best;
+}

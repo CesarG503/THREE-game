@@ -1,3 +1,4 @@
+import { rimInspector } from "./RimPanel";
 import {normalizeSubsurface} from "../fx/SubsurfaceMaterial";
 // @ts-nocheck
 
@@ -32,6 +33,7 @@ export class ObjectInspector {
     colorPicker: HTMLInputElement;
     opacitySlider: HTMLInputElement;
     refreshSubsurface?: () => void;
+    refreshRim?: () => void;
     constructor(gameInstance) {
         this.game = gameInstance
         this.isVisible = false
@@ -963,6 +965,7 @@ export class ObjectInspector {
             row.appendChild(this.chkInvisible)
             row.appendChild(label)
             section.appendChild(row)
+            this.refreshRim = rimInspector(this.game,section,()=>this.selectedObject);
         })
 
         // 5. Logic Properties (Dynamic)
@@ -1411,6 +1414,7 @@ export class ObjectInspector {
         }
 
         // Invisible
+        this.refreshRim?.();
         if (object.userData.invisible) {
             this.chkInvisible.checked = true
         } else {

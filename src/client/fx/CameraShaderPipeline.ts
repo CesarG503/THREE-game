@@ -21,7 +21,19 @@ const blurShader = `
   }
 `;
 
+// Render onto the same depth buffer as the world, before any screen-space layers.
+class WorldRenderPass extends RenderPass {
+  constructor(scene: THREE.Scene, camera: THREE.Camera, private draw: () => void) {
+    super(scene, camera);
+  }
+  render(...args: Parameters<RenderPass["render"]>) {
+    super.render(...args);
+    this.draw();
+  }
+}
+
 export class CameraShaderPipeline {
+  drawGameplay?: () => void;
   getCharacter: () => THREE.Object3D | null = () => null;
   private composer?: EffectComposer;
   private order = "";
@@ -41,7 +53,7 @@ export class CameraShaderPipeline {
           frameBufferType: this.renderer.extensions.has("EXT_color_buffer_float") ? THREE.HalfFloatType : THREE.UnsignedByteType
         });
         this.composer = composer;
-        composer.addPass(new RenderPass(this.scene, this.camera));
+        composer.addPass(new WorldRenderPass(this.scene, this.camera, () => this.drawGameplay?.()));
         const mask = active.some(row => row.applyToCharacter === false)
           ? new CharacterMaskPass(this.camera, () => this.getCharacter()) : undefined;
         if (mask) composer.addPass(mask);
@@ -114,7 +126,10 @@ export class CameraShaderPipeline {
 
   render() {
     if (this.composer) this.composer.render();
-    else this.renderer.render(this.scene, this.camera);
+    else {
+      this.renderer.render(this.scene, this.camera);
+      this.drawGameplay?.();
+    }
   }
 
   resize(width: number, height: number) { this.composer?.setSize(width, height); }

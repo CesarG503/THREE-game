@@ -32,6 +32,13 @@ export function setupGameInput(this: Game) {
 		if (this.checkpointSystem?.recovery?.active && key !== "escape") return;
 		if (this.interaction?.blocksScene) return;
 
+		if (key === "x" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
+			this.inputManager?.enabled && !this.cameraController?.isPaused && !this.cameraController?.isUIOpen &&
+			!this.cameraController?.uiCheckCallback?.() && this.rimSystem?.trigger()) {
+			e.preventDefault();
+			return;
+		}
+
 		if (key === "r" && !e.shiftKey && this.vehicleSystem?.mounted && this.inputManager?.enabled && !this.cameraController?.isUIOpen && !this.cameraController?.isPaused) {
 			e.preventDefault();
 			if (!e.repeat) this.vehicleSystem.switchSeat();

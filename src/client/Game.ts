@@ -1,3 +1,4 @@
+import { RimSystem } from "./fx/RimSystem";
 import { ProceduralTerrain } from "./terrain/ProceduralTerrain";
 import { InteractionCoordinator } from "./input/InteractionCoordinator";
 import { enterRoadTest } from "./roads/RoadCircuitTest";
@@ -64,6 +65,7 @@ import { EditorSelectionManager } from "./editor/selection/EditorSelectionManage
 
 export class Game {
 	sceneManager: any;
+	rimSystem: RimSystem;
 	inputManager: any;
 	clock: any;
 	world: any;
@@ -245,6 +247,8 @@ export class Game {
 			null
 		);
 		this.character.game = this;
+		this.rimSystem = new RimSystem(this);
+		this.sceneManager.cameraShaders.drawGameplay = () => this.rimSystem.render(this.sceneManager.renderer, this.sceneManager.camera);
 		this.sceneManager.cameraShaders.getCharacter = () => this.character?.getActiveModelGroup() ?? null;
 		const defaultModes = createDefaultExperienceModes();
 		this.gameConfig = { sequences: [], experienceModes: defaultModes.modes, activeExperienceModeId: defaultModes.activeModeId };
@@ -1115,6 +1119,7 @@ export class Game {
 	dispose() {
 		if (this.isDisposed) return;
 		this.isDisposed = true;
+		this.rimSystem?.dispose();
 		this.interaction?.dispose();
 		this.inputEvents.abort();
 		this.inputManager?.dispose();

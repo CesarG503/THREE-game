@@ -27,6 +27,7 @@ export interface SerializedMapObjectData {
 	logicProperties?: any;
 	uuid: string;
 	invisible?: boolean;
+	rimGroupId?: string;
 	opacity?: number;
 	authorId?: string;
 	customName?: string;

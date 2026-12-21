@@ -1,3 +1,4 @@
+import { normalizeRim } from "../fx/RimSettings";
 import { mapSurface } from "../map/MapZoneTexture";
 import { partitionRoad } from "../roads/RoadSpatial";
 import * as THREE from "three";
@@ -83,6 +84,11 @@ export function updateEnvironmentConfig(this: any, config: any) {
 		}
 	}
 	if (terrainOnly) return;
+	if (Object.hasOwn(config, "rim")) {
+		this.environmentConfig.rim = normalizeRim(config.rim);
+		this.rimSystem?.configure(this.environmentConfig.rim);
+		if (Object.keys(config).length === 1) return;
+	}
 	if (Object.hasOwn(config, "cameraLayers")) {
 		this.environmentConfig.cameraLayers = normalizeCameraLayers(config.cameraLayers);
 		this.sceneManager?.cameraShaders?.configure(this.environmentConfig.cameraLayers);

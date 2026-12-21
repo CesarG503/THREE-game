@@ -2650,3 +2650,147 @@ test('world brushes stay aligned on walls and floors and camera layers share a d
   expect(result.blocked).toEqual(result.reference);
   expect(result.unmaskedPasses).not.toContain('CharacterMask');
 });
+
+test('rim pulse draws only the occluded part of eligible targets and works with camera effects',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/shader error|VALIDATE_STATUS|INVALID_FRAMEBUFFER|GL_INVALID_OPERATION|WebGLProgram:/i.test(m.text()))errors.push(m.text());});
+  const stats=await page.evaluate(async()=>{
+    const T=await import('/node_modules/.vite/deps/three.js' as string);
+    const {normalizeRim}=await import('/src/client/fx/RimSettings.ts' as string);
+    const g=(window as any).game,sm=g.sceneManager, r=sm.renderer, camera=sm.camera, pipeline=sm.cameraShaders;
+    const rim=g.rimSystem;
+    const config=normalizeRim({enabled:true});
+    const target=new T.Mesh(new T.SphereGeometry(1.5,64,32),new T.MeshBasicMaterial({color:0x764335,fog:false}));
+    target.position.set(0,5,0);
+    target.userData={isEditableMapObject:true,rimGroupId:'goals'};
+    const wall=new T.Mesh(new T.BoxGeometry(5,6,0.2),new T.MeshBasicMaterial({color:0x232932,fog:false}));
+    wall.position.set(-2.5,5,2);
+    sm.scene.add(wall,target);
+    g.character.getPosition=()=>new T.Vector3(0,5,6);
+    g.character.activeRoleId='pilot';
+    camera.position.set(0,5,6);camera.lookAt(0,5,0);
+    camera.aspect=1.5;camera.updateProjectionMatrix();
+    r.setPixelRatio(1);r.setSize(480,320,false);
+    const canvas=document.createElement('canvas');
+    canvas.width=480;canvas.height=320;
+    const ctx=canvas.getContext('2d',{willReadFrequently:true})!;
+    let now=10;
+    pipeline.drawGameplay=()=>rim.render(r,camera,now);
+    function capture(){
+      r.clear();
+      pipeline.render();
+      ctx.drawImage(r.domElement,0,0);
+      return ctx.getImageData(0,0,480,320).data;
+    }
+    function diff(a:Uint8ClampedArray,b:Uint8ClampedArray,start=0,end=480){
+      let changed=0;
+      for(let x=start;x<end;x++)for(let y=0;y<320;y++){
+        const k=(y*480+x)*4;
+        if (Math.abs(a[k+1]-b[k+1])>2) changed++;
+      }
+      return changed;
+    }
+    function pulse(){
+      rim.configure(normalizeRim(config));
+      rim.trigger(now-1);
+      return capture();
+    }
+    const base=capture(),active=pulse(),image=canvas.toDataURL();
+    now+=4;
+    const expired=diff(base,capture());
+    delete target.userData.rimGroupId;
+    const unmarked=diff(base,pulse());
+    const net=g.networkManager;
+    const sendRole=(roleId:string)=>net.updateRemotePlayer('other',{x:-2.6,y:4,z:0.4},0,{roleId,modelType:'polygon'});
+    sendRole('pilot');
+    const player=net.remotePlayers.get('other');
+    player.setLabelVisibility(false);
+    player.update(0.016);
+    const team=config.groups.find((g:any)=>g.id==='team');
+    team.enabled=true;
+    const ally=diff(base,pulse()), remote=canvas.toDataURL();
+    sendRole('other');
+    const rival=diff(base,capture());
+    sendRole('pilot');
+    net.deadPlayerIds.add('other');
+    const dead=diff(base,capture());
+    net.deadPlayerIds.delete('other');
+    team.viewers=['medic'];
+    const restricted=diff(base,pulse());
+    net.removeRemotePlayer('other');
+    target.userData.rimGroupId='goals';
+    config.groups[0].radius=2;
+    const distant=diff(base,pulse());
+    config.groups[0].radius=30;
+    wall.visible=false;
+    rim.configure(normalizeRim(config));
+    const visible=diff(capture(),pulse());
+    wall.visible=true;
+    pipeline.configure([{effect:'vanGogh',enabled:true,strength:0.5,vanGogh:{worldAnchor:1}}]);
+    rim.configure(normalizeRim(config));
+    const first=capture();
+    const combined=diff(first,pulse()), painted=canvas.toDataURL();
+    return {expired,unmarked,ally,rival,restricted,distant,visible,combined,hidden:diff(base,active,0,239),lit:diff(base,active,241,480),image,painted,remote,dead};
+  });
+  const {image,painted,remote,...result}=stats;
+  const {writeFileSync}=await import('node:fs');
+  for(const [name,url] of Object.entries({image,painted,remote}))writeFileSync('test-results/rim-'+name+'.png',Buffer.from(url.split(',')[1]!,'base64'));
+  expect(errors).toEqual([]);
+  expect(result).toMatchObject({expired:0,unmarked:0,rival:0,restricted:0,distant:0,visible:0,lit:0,dead:0});
+  for(const n of [result.hidden,result.ally,result.combined]) expect(n).toBeGreaterThan(50);
+});
+
+test('rim editor assigns objects in H, changes groups and restores rules on map load',async({page})=>{
+  page.setDefaultTimeout(4500);
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.evaluate(()=>(window as any).game.updateEnvironmentConfig({rim:{enabled:true}}));
+  await page.keyboard.press('x');
+  expect(await page.evaluate(()=>Number.isFinite((window as any).game.rimSystem.pulse.start))).toBe(true);
+  await page.keyboard.press('h');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.updateEnvironmentConfig({rim:null});
+    g._loadSingleMapObject({type:'sphere',uuid:'marked-ball',color:0xff2288,originalScale:{x:1,y:1,z:1},pos:{x:2,y:1,z:4},rot:{x:0,y:0,z:0}});
+    g.objectInspector.show(g.sceneManager.scene.children.find((o:any)=>o.userData.uuid==='marked-ball'));
+  });
+  await page.getByTitle('Propiedades (Inspector del objeto)').click();
+  const check=page.getByLabel('Ver con rim',{exact:true});
+  await expect(check).not.toBeChecked();
+  await check.check({timeout:3500});
+  await page.getByLabel('Grupo de Rayos X',{exact:true}).selectOption('items');
+  await check.blur();
+  await page.getByLabel('Grupo de Rayos X',{exact:true}).blur();
+  await page.keyboard.press('h');
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Entorno',{exact:true}).click();
+  const panel=menu.getByRole('region',{name:'Shaders de jugabilidad'});
+  await panel.locator('summary').click();
+  await panel.getByLabel('Activar Rayos X').check();
+  await panel.getByRole('button',{name:'Ítems',exact:true}).click();
+  await expect(panel.getByText('Objetos marcados · 1')).toBeVisible();
+  await panel.getByRole('button',{name:'+ Grupo',exact:true}).click();
+  await panel.getByLabel('Nombre del grupo').fill('Balizas');
+  await panel.getByLabel('Nombre del grupo').press('Tab');
+  await panel.getByLabel('Jugadores a resaltar').selectOption('selected');
+  await panel.getByRole('group',{name:'Roles a resaltar'}).getByRole('checkbox').first().check();
+  await panel.getByLabel('Estilo del rim').selectOption('grid');
+  await panel.getByRole('slider',{name:'Radio máximo (m)'}).fill('45');
+  await panel.getByRole('button',{name:'Ítems',exact:true}).click();
+  await panel.locator('.rim-list select').selectOption({label:'Balizas'});
+  await panel.getByRole('button',{name:'Balizas',exact:true}).click();
+  await expect(panel.getByText('Objetos marcados · 1')).toBeVisible();
+  await panel.screenshot({path:'test-results/rim-panel.png'});
+  const saved=await page.evaluate(()=>{
+    const g=(window as any).game,map=JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(map);
+    const obj=g.sceneManager.scene.children.find((o:any)=>o.userData.uuid==='marked-ball');
+    const rim=g.environmentConfig.rim;
+    return {enabled:rim.enabled,group:rim.groups.find((group:any)=>group.id===obj.userData.rimGroupId)};
+  });
+  expect(saved).toMatchObject({enabled:true,group:{name:'Balizas',radius:45,style:'grid',players:'selected'}});
+  expect(saved.group.roles).toHaveLength(1);
+  expect(errors).toEqual([]);
+});

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { shotControls } from "./ShotControls";
 import { CHECKPOINT, CHECKPOINT_WALL } from "../checkpoints/CheckpointCircuit";
 import { TerrainPanel } from "./TerrainPanel";
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
@@ -5823,7 +5824,7 @@ export class ConstructionMenu {
         trajectoryRow.style.justifyContent = "space-between";
 
         const trajectoryLabel = document.createElement("span");
-        trajectoryLabel.textContent = "Línea de Trayectoria (Roja):";
+        trajectoryLabel.textContent = "Línea de trayectoria:";
 
         this.trajectoryInput = document.createElement("input");
         this.trajectoryInput.type = "checkbox";
@@ -6125,6 +6126,8 @@ export class ConstructionMenu {
         weaponControlsContainer.appendChild(projectileTypeRow);
         weaponControlsContainer.appendChild(tracerRow);
         weaponControlsContainer.appendChild(trajectoryRow);
+        this.shotSettings = document.createElement("div");
+        weaponControlsContainer.appendChild(this.shotSettings);
         weaponControlsContainer.appendChild(reboteRow);
         weaponControlsContainer.appendChild(impactRow);
         weaponControlsContainer.appendChild(customTracerRow);
@@ -6493,6 +6496,15 @@ export class ConstructionMenu {
         container.appendChild(this.panelEditor);
     }
 
+    refreshShotControls() {
+        if (!this.shotSettings) return;
+        const expanded = this.shotSettings.firstElementChild?.open ?? false;
+        this.shotSettings.replaceChildren();
+        if (this.currentDraftItem instanceof GunItem) {
+            this.shotSettings.append(shotControls(this.currentDraftItem, expanded));
+        }
+    }
+
     selectItem(baseItem) {
         this.selectedItem = baseItem;
 
@@ -6529,6 +6541,7 @@ export class ConstructionMenu {
             this.dropInput.value = baseItem.bulletDrop !== undefined ? baseItem.bulletDrop : 1.0;
             this.tracerInput.checked = baseItem.hasTracer !== undefined ? baseItem.hasTracer : false;
             this.trajectoryInput.checked = baseItem.hasTrajectoryLine !== undefined ? baseItem.hasTrajectoryLine : false;
+            this.refreshShotControls();
 
             // Set rebote from item, defaulting to true if it's a "ball", otherwise false
             let defaultRebote = baseItem.projectileType === "ball" ? true : false;

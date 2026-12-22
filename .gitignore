@@ -23,6 +23,7 @@ tests/
 !/tests/terrain-sculpt.test.mjs
 !/tests/mapVisualZones.test.mjs
 !/tests/rim.test.mjs
+!/tests/ballistics.test.mjs
 scratch/
 
 # Videos pesados de evidencias: nunca en Git

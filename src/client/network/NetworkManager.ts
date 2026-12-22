@@ -1,3 +1,4 @@
+import type { ShotStyle } from "../../../server/shared/shotStyle";
 import * as THREE from "three";
 import { RemotePlayer } from "./RemotePlayer";
 import { randomPlayerNames } from "../data/playerNames";
@@ -32,6 +33,8 @@ export class NetworkManager {
     onRequestMapSync: any;
     onMapSyncData: any;
     onPlayerShoot: any;
+    private lastClockProbe = 0;
+    private serverOffset: number | null = null;
     onPlayerAction: any;
     onGroundItemsSync: any;
     particleSystem: any;
@@ -142,7 +145,18 @@ export class NetworkManager {
 
     handleMessage(message: any) {
         switch (message.type) {
+            case "shotClock": {
+                const now = Date.now();
+                const rtt = now - this.lastClockProbe;
+                if (message.clockProbe === this.lastClockProbe && Number.isFinite(message.serverTime) && rtt >= 0 && rtt < 1000) {
+                    const sample = message.serverTime - now + rtt * 0.5;
+                    this.serverOffset = this.serverOffset == null ? sample : this.serverOffset * 0.8 + sample * 0.2;
+                }
+                break;
+            }
             case "welcome":
+                this.lastClockProbe = 0;
+                this.serverOffset = null;
                 this.pendingCircuitStarts.clear();
                 this.circuitTestSessions = message.circuitTestSessions === true;
                 this.playerId = message.playerId;
@@ -269,6 +283,9 @@ export class NetworkManager {
                         message.tracerStayForever,
                         message.tracerCollisionVFX,
                         {
+                            shotStyle: message.shotStyle,
+                            latency: this.serverOffset != null && Number.isFinite(message.firedAt)
+                                ? Math.max(0, Math.min(120, Date.now() + this.serverOffset - message.firedAt)) / 1000 : 0,
                             projectileId: typeof message.projectileId === "string" ? message.projectileId : null,
                             weaponId: typeof message.weaponId === "string" ? message.weaponId : null,
                             weaponLabel: typeof message.weaponLabel === "string" ? message.weaponLabel : null,
@@ -387,9 +404,12 @@ export class NetworkManager {
         const now = Date.now();
         if (now - this.lastUpdateTime < this.updateRate) return false;
         this.lastUpdateTime = now;
+        const probe = now - this.lastClockProbe >= 5000;
+        if (probe) this.lastClockProbe = now;
 
         const message = {
             type: "playerUpdate",
+            ...(probe ? { clockProbe: now } : {}),
             position: {
                 x: position.x,
                 y: position.y,
@@ -509,10 +529,12 @@ export class NetworkManager {
         }));
     }
 
-    sendPlayerShoot(startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any = false, hasTrajectoryLine: any = false, customTracerVFX: any = "Ninguno", customImpactVFX: any = "Ninguno", tracerDestroyOnCollision: any = false, tracerStayForever: any = false, tracerCollisionVFX: any = "Ninguno", weapon: { id?: string | null; label?: string | null } | null = null) {
+    sendPlayerShoot(startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any = false, hasTrajectoryLine: any = false, customTracerVFX: any = "Ninguno", customImpactVFX: any = "Ninguno", tracerDestroyOnCollision: any = false, tracerStayForever: any = false, tracerCollisionVFX: any = "Ninguno", weapon: { id?: string | null; label?: string | null; shotStyle?: ShotStyle } | null = null) {
         if (!this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
         this.socket.send(JSON.stringify({
             type: "playerShoot",
+            ...(this.serverOffset != null ? { firedAt: Math.round(Date.now() + this.serverOffset) } : {}),
+            ...(weapon?.shotStyle ? { shotStyle: weapon.shotStyle } : {}),
             startPos: { x: startPos.x, y: startPos.y, z: startPos.z },
             direction: { x: direction.x, y: direction.y, z: direction.z },
             projectileType: type,

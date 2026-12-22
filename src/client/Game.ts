@@ -1,3 +1,4 @@
+import { BallisticRibbon } from "./weapons/BallisticRibbon";
 import { RimSystem } from "./fx/RimSystem";
 import { ProceduralTerrain } from "./terrain/ProceduralTerrain";
 import { InteractionCoordinator } from "./input/InteractionCoordinator";
@@ -424,7 +425,6 @@ export class Game {
 		};
 
 		this.networkManager.onPlayerShoot = (playerId: any, startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any, hasTrajectoryLine: any, customTracerVFX = "Ninguno", customImpactVFX = "Ninguno", tracerDestroyOnCollision = false, tracerStayForever = false, tracerCollisionVFX = "Ninguno", meta: any = null) => {
-			console.log(`[Collab] Player ${playerId} disparó un ${type}!`);
 			this.handleRemoteShoot(startPos, direction, type, speed, damage, drop, rebote, hasImpactEffect, hasTracer, hasTrajectoryLine, customTracerVFX, customImpactVFX, tracerDestroyOnCollision, tracerStayForever, tracerCollisionVFX, playerId, meta);
 		};
 
@@ -1143,6 +1143,7 @@ export class Game {
 
 		this.projectiles?.forEach((projectile: any) => projectile.destroy?.());
 		this.itemDropManager?.droppedItems?.forEach((item: any) => item.dispose?.());
+		if (this.sceneManager?.scene) BallisticRibbon.dispose(this.sceneManager.scene);
 		this.fxBlasterSystem?.Destroy?.();
 		this.proceduralTerrain?.dispose();
 		this.constructionMenu?.terrainPanel?.dispose();

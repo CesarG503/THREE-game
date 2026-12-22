@@ -67,6 +67,7 @@ export interface JoinRoomMessage extends BaseMessage {
 
 export interface PlayerUpdateMessage extends BaseMessage {
   type: "playerUpdate"
+  clockProbe?: number
   playerId?: string
   position: Vector3
   rotation: number
@@ -105,6 +106,8 @@ export interface PlayerShootMessage extends BaseMessage {
   hasImpactEffect: boolean
   hasTracer: boolean
   hasTrajectoryLine: boolean
+  shotStyle?: Partial<import("./shared/shotStyle.js").ShotStyle>
+  firedAt?: number
   customTracerVFX?: string
   customImpactVFX?: string
   tracerDestroyOnCollision: boolean

@@ -1,3 +1,5 @@
+import { BallisticRibbon } from "../weapons/BallisticRibbon";
+import { ProjectileStep, targetBodies, scoreTarget } from "../weapons/ProjectileStep";
 import { roadDebugBuffers } from "../roads/RoadColliderDebug";
 import * as THREE from "three";
 import { FuegoItem } from "../items/FuegoItem";
@@ -382,20 +384,18 @@ export function animate(this: any) {
 
 	// Step Physics (skipped while frozen; shorter step in slow motion)
 	this._isPhysicsStepping = true;
-	const collisionPairs: Array<{ handle1: any; handle2: any; started: any }> = [];
+	const collisionPairs: Array<{ handle1: number; handle2: number }> = [];
+	const ribbons = BallisticRibbon.forScene(this.sceneManager.scene);
+	ribbons.beginFrame(dt);
+	const baseTimestep = this.world.timestep;
+	const projectiles: ProjectileStep = this.projectileStep ??= new ProjectileStep();
 	try {
-		if (timeScale >= 1) {
-			this.world.step(this.eventQueue);
+		projectiles.prepare(this.projectiles ?? [], dt, baseTimestep * timeScale);
+		if (timeScale > 0) {
+			if (timeScale < 1) this.world.timestep = baseTimestep * timeScale;
+			this.world.step(this.eventQueue, projectiles.shots.size ? projectiles : undefined);
 			this.eventQueue.drainCollisionEvents((handle1: any, handle2: any, started: any) => {
-				if (started) collisionPairs.push({ handle1, handle2, started });
-			});
-		} else if (timeScale > 0) {
-			const baseTimestep = this.world.timestep;
-			this.world.timestep = baseTimestep * timeScale;
-			this.world.step(this.eventQueue);
-			this.world.timestep = baseTimestep;
-			this.eventQueue.drainCollisionEvents((handle1: any, handle2: any, started: any) => {
-				if (started) collisionPairs.push({ handle1, handle2, started });
+				if (started) collisionPairs.push({ handle1, handle2 });
 			});
 		}
 	} catch (err) {
@@ -405,98 +405,99 @@ export function animate(this: any) {
 		}
 	} finally {
 		this._isPhysicsStepping = false;
+		if (timeScale < 1) this.world.timestep = baseTimestep;
+		projectiles.finish(collisionPairs);
 	}
 
 	// Handle Projectile Collisions AFTER drainCollisionEvents so Rapier WASM never suffers recursive borrow aliasing
 	for (const { handle1, handle2 } of collisionPairs) {
-		this.vehicleSystem?.handleProjectileCollision?.(handle1, handle2, this.projectiles);
-		if (this.projectiles) {
-			for (let i = 0; i < this.projectiles.length; i++) {
-				const proj = this.projectiles[i];
-				if (!proj.isDead && !proj.rebote) {
-					if (proj.colliderHandle === handle1 || proj.colliderHandle === handle2) {
-						if (!proj.rigidBody || (typeof proj.rigidBody.isValid === "function" && !proj.rigidBody.isValid())) {
-							continue;
-						}
-						const hitPos = proj.rigidBody.translation();
-						const otherHandle = proj.colliderHandle === handle1 ? handle2 : handle1;
-						if (proj.ownerColliderHandle !== null && proj.ownerColliderHandle === otherHandle) {
-							continue;
-						}
+		const proj = projectiles.shots.get(handle1) ?? projectiles.shots.get(handle2);
+		if (!proj || proj.isDead || !proj.rigidBody?.isValid()) continue;
+		const otherHandle = proj.colliderHandle === handle1 ? handle2 : handle1;
+		if (proj.ownerColliderHandle === otherHandle) continue;
+		const other = this.world.getCollider(otherHandle);
+		if (!other || other.isSensor()) continue;
+		this.vehicleSystem?.handleProjectileCollision?.(handle1, handle2, [proj]);
+		const hitPos = proj.contactHandle === otherHandle ? proj.contactPoint : proj.rigidBody.translation();
+		const target = targetBodies.get(other.parent());
+		if (target) {
+			const point = new THREE.Vector3().copy(hitPos);
+			const score = scoreTarget(target, point, proj.damage);
+			this.floatingTextManager?.spawnText(`-${score.damage}`, point, score.color, 1.5);
+			proj.destroy(hitPos);
+			continue;
+		}
+		if (proj.rebote) continue;
 
-						let hitPlayer = false;
+		let hitPlayer = false;
 
-						// 1. Check if hit local player
-						if (this.character && this.character.collider && this.character.collider.handle === otherHandle) {
-							hitPlayer = true;
-							const playerPos = this.character.getPosition();
-							const hitY = hitPos.y - playerPos.y;
+		// 1. Check if hit local player
+		if (this.character && this.character.collider && this.character.collider.handle === otherHandle) {
+			hitPlayer = true;
+			const playerPos = this.character.getPosition();
+			const hitY = hitPos.y - playerPos.y;
 
-							let damageMult = 1.0;
-							let color = "#FF2222";
-							if (hitY < 0.7) {
-								damageMult = 0.2;
-								color = "#FFCC00";
-							} else if (hitY < 1.4) {
-								damageMult = 0.8;
-								color = "#FF8800";
-							}
+			let damageMult = 1.0;
+			let color = "#FF2222";
+			if (hitY < 0.7) {
+				damageMult = 0.2;
+				color = "#FFCC00";
+			} else if (hitY < 1.4) {
+				damageMult = 0.8;
+				color = "#FF8800";
+			}
 
-							const finalDamage = Math.round(proj.damage * damageMult);
-							const headshot = damageMult >= 1.0;
-							// Report the hit before applying it, so the server has it before any death report.
-							if (proj.networkProjectileId && this.networkManager?.sendPlayerHit) {
-								this.networkManager.sendPlayerHit(proj.networkProjectileId, finalDamage, headshot);
-							}
-							this.character.takeDamage(finalDamage, {
-								shooterPlayerId: proj.shooterPlayerId ?? null,
-								projectileId: proj.networkProjectileId ?? null,
-								weaponId: proj.weaponId ?? null,
-								weaponLabel: proj.weaponLabel ?? null,
-								headshot,
-							});
+			const finalDamage = Math.round(proj.damage * damageMult);
+			const headshot = damageMult >= 1.0;
+			// Report the hit before applying it, so the server has it before any death report.
+			if (proj.networkProjectileId && this.networkManager?.sendPlayerHit) {
+				this.networkManager.sendPlayerHit(proj.networkProjectileId, finalDamage, headshot);
+			}
+			this.character.takeDamage(finalDamage, {
+				shooterPlayerId: proj.shooterPlayerId ?? null,
+				projectileId: proj.networkProjectileId ?? null,
+				weaponId: proj.weaponId ?? null,
+				weaponLabel: proj.weaponLabel ?? null,
+				headshot,
+			});
 
-							const hitPosVec = new THREE.Vector3(hitPos.x, hitPos.y, hitPos.z);
+			const hitPosVec = new THREE.Vector3(hitPos.x, hitPos.y, hitPos.z);
 
-							if (this.floatingTextManager) {
-								this.floatingTextManager.spawnText(`-${finalDamage}`, hitPosVec, color, 1.5);
-							}
-						}
-
-						// 2. Check if hit remote player
-						if (!hitPlayer && this.networkManager && this.networkManager.remotePlayers) {
-							this.networkManager.remotePlayers.forEach((rp: any) => {
-								if (rp.collider && rp.collider.handle === otherHandle) {
-									hitPlayer = true;
-									const playerPos = rp.currentPosition;
-									const hitY = hitPos.y - playerPos.y;
-
-									let damageMult = 1.0;
-									let color = "#FF2222";
-									if (hitY < 0.7) {
-										damageMult = 0.2;
-										color = "#FFCC00";
-									} else if (hitY < 1.4) {
-										damageMult = 0.8;
-										color = "#FF8800";
-									}
-
-									const finalDamage = Math.round(proj.damage * damageMult);
-
-									const hitPosVec = new THREE.Vector3(hitPos.x, hitPos.y, hitPos.z);
-
-									if (this.floatingTextManager) {
-										this.floatingTextManager.spawnText(`-${finalDamage}`, hitPosVec, color, 1.5);
-									}
-								}
-							});
-						}
-
-						proj.destroy(hitPos);
-					}
-				}
+			if (this.floatingTextManager) {
+				this.floatingTextManager.spawnText(`-${finalDamage}`, hitPosVec, color, 1.5);
 			}
 		}
+
+		// 2. Check if hit remote player
+		if (!hitPlayer && this.networkManager && this.networkManager.remotePlayers) {
+			this.networkManager.remotePlayers.forEach((rp: any) => {
+				if (rp.collider && rp.collider.handle === otherHandle) {
+					hitPlayer = true;
+					const playerPos = rp.currentPosition;
+					const hitY = hitPos.y - playerPos.y;
+
+					let damageMult = 1.0;
+					let color = "#FF2222";
+					if (hitY < 0.7) {
+						damageMult = 0.2;
+						color = "#FFCC00";
+					} else if (hitY < 1.4) {
+						damageMult = 0.8;
+						color = "#FF8800";
+					}
+
+					const finalDamage = Math.round(proj.damage * damageMult);
+
+					const hitPosVec = new THREE.Vector3(hitPos.x, hitPos.y, hitPos.z);
+
+					if (this.floatingTextManager) {
+						this.floatingTextManager.spawnText(`-${finalDamage}`, hitPosVec, color, 1.5);
+					}
+				}
+			});
+		}
+
+		proj.destroy(hitPos);
 	}
 
 	// Character Update
@@ -788,64 +789,10 @@ export function animate(this: any) {
 			const proj = this.projectiles[i];
 			proj.update(dt);
 
-			if (proj.isDead) {
-				this.projectiles.splice(i, 1);
-				continue;
-			}
-
-			let hitTarget = false;
-
-			this.sceneManager.scene.children.forEach((obj: any) => {
-				if (hitTarget) return;
-				if (obj.userData.mapObjectType === "target") {
-					const rbPos = proj.rigidBody.translation();
-					const worldPos = new THREE.Vector3(rbPos.x, rbPos.y, rbPos.z);
-					const localPos = obj.worldToLocal(worldPos.clone());
-
-					const props = obj.userData.logicProperties || {};
-					const radius = props.radius !== undefined ? props.radius : (obj.userData.radius || 1.0);
-					const thickness = obj.scale.y || 0.2;
-
-					if (Math.abs(localPos.y) < thickness && Math.sqrt(localPos.x * localPos.x + localPos.z * localPos.z) <= radius) {
-						if (!proj.hasHitTarget) {
-							proj.hasHitTarget = true;
-							hitTarget = true;
-
-							const dist = Math.sqrt(localPos.x * localPos.x + localPos.z * localPos.z);
-							const rings = props.rings || 3;
-							const ringWidth = radius / rings;
-
-							let ringIdxHit = Math.floor(dist / ringWidth);
-							if (ringIdxHit >= rings) ringIdxHit = rings - 1;
-
-							const mappedIdx = rings - 1 - ringIdxHit;
-
-							const mults = props.ringMultipliers || [0.25, 0.5, 1.0];
-							const mult = mults[mappedIdx] !== undefined ? mults[mappedIdx] : 1;
-
-							const useProj = props.useProjectileDamage !== undefined ? props.useProjectileDamage : false;
-							const baseDmg = useProj ? proj.damage : (props.baseDamage !== undefined ? props.baseDamage : 10);
-							const finalDamage = Math.round(baseDmg * mult);
-
-							let color = "#FFFFFF";
-							if (mappedIdx === rings - 1) color = "#FF2222";
-							else if (mult >= 0.5) color = "#FFCC00";
-
-							if (this.floatingTextManager) {
-								this.floatingTextManager.spawnText(`-${finalDamage}`, worldPos, color, 1.5);
-							}
-
-							proj.destroy(worldPos);
-						}
-					}
-				}
-			});
-
-			if (proj.isDead) {
-				this.projectiles.splice(i, 1);
-			}
+			if (proj.isDead) this.projectiles.splice(i, 1);
 		}
 	}
+	ribbons.finishFrame(this);
 
 	if (this.floatingTextManager) {
 		this.floatingTextManager.update(dt);

@@ -1,0 +1,256 @@
+import assert from 'node:assert/strict';
+import { test, after } from 'node:test';
+import { createServer } from 'vite';
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+
+const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error', optimizeDeps: { noDiscovery: true, include: [] } });
+after(() => server.close());
+const load = name => server.ssrLoadModule('/src/client/weapons/' + name + '.ts');
+const { aimShot, predictShot, displacement, launchDirection } = await load('Ballistics');
+const { BallisticRibbon } = await load('BallisticRibbon');
+const { Projectile } = await load('Projectile');
+const { ProjectileStep, scoreTarget } = await load('ProjectileStep');
+const { shotStyle } = await server.ssrLoadModule('/server/shared/shotStyle.ts');
+const { handleRemoteShoot } = await server.ssrLoadModule('/src/client/core/GameNetwork.ts');
+const { registerHandlers } = await server.ssrLoadModule('/server/handlers/Handlers.ts');
+await RAPIER.init();
+const V = THREE.Vector3;
+const near = (a,b,eps=0.001) => assert.ok(Math.abs(a-b)<eps, a+' vs '+b);
+
+function setup(t) {
+  const scene = new THREE.Scene(), world = new RAPIER.World({ x:0,y:-20,z:0 });
+  const queue = new RAPIER.EventQueue(true), step = new ProjectileStep();
+  const ribbons = BallisticRibbon.forScene(scene);
+  t.after(() => { BallisticRibbon.dispose(scene); queue.free(); world.free(); });
+  function frame(p,dt) {
+    ribbons.beginFrame(dt);
+    step.prepare([p],dt,world.timestep);
+    world.step(queue,step);
+    const pairs = [];
+    step.finish(pairs);
+    const hits = pairs.map(pair=>pair.handle2);
+    queue.drainCollisionEvents((a,b,started) => {
+      if (started) hits.push(a===p.colliderHandle ? b : a);
+    });
+    p.update(dt);
+    ribbons.finishFrame();
+    return hits;
+  }
+  return {scene,world,frame,ribbons};
+}
+
+test('flight matches the same analytic arc at 30, 60, 144 fps and uneven frame times', t => {
+  for (const dtList of [[1/30],[1/60],[1/144],[0.006,0.044,0.01,0.04]]) {
+    const {scene,world,frame} = setup(t);
+    const p = new Projectile(scene,world,new V(),new V(0,0,-1),50,10,1.5,'bullet');
+    let time = 0, i = 0;
+    while(time < 1-1e-6) {
+      const dt = dtList[i++%dtList.length];
+      frame(p,dt); time+=dt;
+    }
+    near(p.lastPosition.y,-15,0.003);
+    near(p.lastPosition.z,-150,0.003);
+    near(p.rigidBody.linvel().y,-30);
+  }
+});
+
+test('camera parallax, sensor, compensated arc, first contact and muzzle cover', t => {
+  const {scene,world,frame} = setup(t);
+  const block = (x,y,z,w,h,d) => world.createCollider(RAPIER.ColliderDesc.cuboid(w,h,d).setTranslation(x,y,z));
+  const wall = block(0,0,-40,5,5,0.05);
+  block(0,0,-10,4,4,1).setSensor(true);
+  const owner = block(0,0,0,0.4,1,0.4);
+  world.step();
+  const camera = new THREE.PerspectiveCamera(70,1,0.1,1000);
+  camera.position.z = 4;
+  const context = { camera, character:{ collider:owner }, scene,world,origin:new V() };
+  const weapon = {shotSpeed:20,bulletDrop:1,projectileType:'bullet',compensateDrop:true};
+  const shot = aimShot(context,weapon);
+  let predicted;
+  predictShot(shot, (a,b,hit) => { if (hit) predicted = b.clone(); });
+  near(predicted.y,0,0.04); near(predicted.x,0,0.01); near(predicted.z,-39.90,0.01);
+  const p = new Projectile(scene,world,shot.muzzle,shot.direction,20,10,1,'bullet');
+  p.ownerColliderHandle = owner.handle;
+  p.catchUp = 0.12;
+  let contact = false;
+  for(let i=0;i<50;i++) if (frame(p,1/30).includes(wall.handle)) { contact = true; break; }
+  assert.ok(contact);
+  assert.ok(p.lastPosition.distanceTo(predicted)<0.08,JSON.stringify({actual:p.lastPosition,predicted}));
+  near(p.catchUp,0);
+  block(0,0,-0.75,2,2,0.02);
+  world.step();
+  const close = aimShot(context,weapon);
+  assert.ok(close.muzzle.z > -0.7 && close.direction.z < 0);
+});
+
+test('gravity zero and unreachable aim do not change direction', () => {
+  const offset = new V(0,0,-500);
+  for (const gravity of [new V(),new V(0,-20,0)]) {
+    const dir = launchDirection(offset.clone(),gravity,5,true);
+    assert.deepEqual(dir.toArray(),[0,0,-1]);
+    assert.ok(Number.isFinite(displacement(new V(),dir,gravity,1).y));
+  }
+});
+
+test('rebound reverses the rendered path, and a direct impact keeps the last short segment', t => {
+  const {scene,world,frame,ribbons} = setup(t);
+  world.createCollider(RAPIER.ColliderDesc.cuboid(2,2,0.03).setTranslation(0,0,-2));
+  const p = new Projectile(scene,world,new V(),new V(0,0,-1),12,5,0,'ball',true);
+  p.hasTrajectoryLine = true;
+  for (let i=0;i<16;i++) frame(p,1/60);
+  assert.ok(p.rigidBody.linvel().z>0);
+  const mesh = scene.getObjectByName('Projectile trails');
+  const index = mesh.geometry.instanceCount-1;
+  assert.ok(mesh.geometry.getAttribute('iEnd').getZ(index)>mesh.geometry.getAttribute('iStart').getZ(index));
+  const next = new Projectile(scene,world,new V(),new V(1,0,0),50,5,0,'bullet');
+  next.hasTracer = next.hasTrajectoryLine = true;
+  next.destroy({x:0.31,y:0,z:0});
+  ribbons.finishFrame();
+  assert.equal(mesh.geometry.instanceCount,index+4);
+  near(mesh.geometry.getAttribute('iEnd').getX(index+3),0.31);
+});
+
+test('trails have fixed capacity, expire, and dispose cleanly', t => {
+  const {scene,ribbons} = setup(t);
+  const style = shotStyle({lineWidth:1e6,lineColor:'bad',smokeLife:-1,fresnel:NaN});
+  assert.deepEqual([style.lineWidth,style.lineColor,style.smokeLife,style.fresnel],[0.6,'#ff3038',0.1,1.6]);
+  for (let i=0;i<2500;i++) ribbons.trace(new V(),new V(1,0,0),0,0.01,style,true,true,true);
+  ribbons.finishFrame();
+  assert.equal(scene.children.length,1);
+  assert.equal(scene.children[0].geometry.instanceCount,4096);
+  ribbons.beginFrame(4); ribbons.finishFrame();
+  assert.equal(scene.children[0].visible,false);
+  BallisticRibbon.dispose(scene);
+  assert.equal(scene.children.length,0);
+});
+
+test('server forwards bounded visuals and remote launch retains attribution and speed', t => {
+  const {scene,world,frame} = setup(t);
+  let broadcast, shoot;
+  registerHandlers({register(key,fn){ if(key==='playerShoot') shoot=fn; }});
+  const room = { combat:{registerShot:()=>({damage:17,projectileId:'projectile'})},
+    broadcast:(id,msg)=>{broadcast=msg;} };
+  shoot({roomId:'r',playerId:'a',room},{startPos:new V(),direction:new V(1,0,0),speed:10,drop:0,
+    hasTrajectoryLine:true,hasTracer:true,shotStyle:{lineColor:'#456789',smokeLife:20,extra:'junk'},firedAt:1});
+  assert.equal(broadcast.shotStyle.extra,undefined);
+  assert.equal(broadcast.shotStyle.smokeLife,3);
+  assert.ok(Date.now()-broadcast.firedAt<150);
+  const game = {sceneManager:{scene},world,projectiles:[]};
+  const m = broadcast;
+  handleRemoteShoot.call(game,m.startPos,m.direction,m.projectileType,m.speed,m.damage,m.drop,m.rebote,false,
+    m.hasTracer,m.hasTrajectoryLine,undefined,undefined,false,false,undefined,m.playerId,{...m,latency:1});
+  const p = game.projectiles[0];
+  assert.equal(p.networkProjectileId,'projectile');
+  assert.equal(p.shotStyle.lineColor,'#456789');
+  assert.equal(p.catchUp,0.12);
+  frame(p,1/60);
+  near(p.lastPosition.x,0.75);
+  near(p.lastPosition.y,0);
+  assert.equal(scene.children[0].geometry.instanceCount,3);
+});
+
+test('rotated target ring scores use the contact point in local space',()=>{
+  const target = new THREE.Object3D();
+  target.rotation.x = Math.PI/2;
+  target.position.z = -10;
+  target.userData.logicProperties={radius:2,useProjectileDamage:true};
+  assert.equal(scoreTarget(target,new V(0,0,-9.9),40).damage,40);
+  assert.equal(scoreTarget(target,new V(0,1.8,-9.9),40).damage,10);
+});
+
+test('nearby shooter is excluded from contact and smoke follows the shot past the owner',t=>{
+  const {scene,world,frame}=setup(t);
+  const owner=world.createCollider(RAPIER.ColliderDesc.ball(0.5));
+  world.step();
+  const p=new Projectile(scene,world,new V(0,0,0),new V(1,0,0),4,5,0,'bullet');
+  p.ownerColliderHandle=owner.handle;
+  p.hasTracer=true;
+  for(let i=0;i<8;i++) assert.equal(frame(p,1/60).length,0);
+  near(p.lastPosition.x,1.6);
+});
+
+test('the selected tracer effects attach once, rotate with the shot and detach at impact',t=>{
+  const {scene,world,frame}=setup(t);
+  const p=new Projectile(scene,world,new V(),new V(1,0,0),10,5,0,'bullet',false,false,'Cartoon Bang,Ninguno,Bubble Explosion');
+  const names=[], wrappers=[];
+  p.particleSystem={spawnLoadedEffect(name,position,parent,rotation){
+    names.push(name);
+    const wrapper=new THREE.Group();
+    if(rotation) wrapper.quaternion.copy(rotation);
+    parent.add(wrapper);
+    wrappers.push(wrapper);
+    return wrapper;
+  }};
+  p.tracerStayForever=true;
+  frame(p,1/60);frame(p,1/60);
+  p.destroy({x:1.2,y:0,z:0});
+  assert.deepEqual(names,['Cartoon Bang','Bubble Explosion']);
+  for(const wrapper of wrappers){
+    assert.equal(wrapper.parent,scene);
+    near(wrapper.position.x,1.2);
+    near(new V(0,0,1).applyQuaternion(wrapper.quaternion).x,1);
+  }
+});
+
+test('two WebSocket clients sync clocks and relay an attributed shot with independent visuals', {timeout:5000}, async t => {
+  const { WebSocket, WebSocketServer } = await import('ws');
+  const { once } = await import('node:events');
+  const { NetworkManager } = await server.ssrLoadModule('/src/client/network/NetworkManager.ts');
+  const { RoomManager } = await server.ssrLoadModule('/server/managers/RoomManager.ts');
+  const { MessageRouter } = await server.ssrLoadModule('/server/handlers/MessageRouter.ts');
+  const router = new MessageRouter(), room = new RoomManager();
+  registerHandlers(router);
+  const wss = new WebSocketServer({ port:0, host:'127.0.0.1' });
+  const clients = [];
+  t.after(() => {
+    for(const c of clients) c.socket.terminate();
+    for(const socket of wss.clients) socket.terminate();
+    wss.close();
+  });
+  await once(wss,'listening');
+  wss.on('connection',(ws,request)=>{
+    const playerId = request.url.slice(1);
+    room.addPlayer('test',playerId,playerId,new V(),ws);
+    ws.on('message',data=>router.dispatch({ws,roomId:'test',room,playerId},JSON.parse(data)));
+  });
+  for(const id of ['alice','bob']) {
+    const c = new NetworkManager(null,null,'test');
+    c.socket = new WebSocket('ws://127.0.0.1:'+wss.address().port+'/'+id);
+    clients.push(c);
+    await once(c.socket,'open');
+    c.playerId=id;
+    c.isConnected=true;
+    c.socket.on('message',data=>{
+      const message=JSON.parse(data);
+      if(message.type!=='playerUpdate') c.handleMessage(message);
+    });
+    const response = once(c.socket,'message');
+    c.sendPlayerUpdate(new V(),0,{});
+    await response;
+    assert.ok(Number.isFinite(c.serverOffset));
+  }
+  const [alice,bob] = clients;
+  const {scene,world}=setup(t);
+  const game={sceneManager:{scene},world,projectiles:[],networkManager:bob};
+  const received = new Promise(resolve=>{
+    bob.onPlayerShoot=(playerId,...params)=>{
+      const meta=params.pop();
+      handleRemoteShoot.call(game,...params,playerId,meta);
+      resolve(meta);
+    };
+  });
+  const style=shotStyle({smokeColor:'#bbaa11',lineColor:'#1155ee',phaseSpeed:-3});
+  alice.serverOffset-=80;
+  alice.sendPlayerShoot(new V(),new V(0,0,-1),'bullet',50,12,0.3,false,false,true,true,
+    'Cartoon Bang,Bubble Explosion','Ninguno',false,false,'Ninguno',{id:'gun_pistol',shotStyle:style});
+  const meta=await received;
+  assert.ok(meta.latency>=0.05 && meta.latency<=0.12);
+  assert.equal(game.projectiles.length,1);
+  const shot=game.projectiles[0];
+  assert.equal(shot.shooterPlayerId,'alice');
+  assert.ok(shot.networkProjectileId);
+  assert.equal(shot.weaponId,'gun_pistol');
+  assert.equal(shot.customTracerVFX,'Cartoon Bang,Bubble Explosion');
+  assert.deepEqual(shot.shotStyle,style);
+});

@@ -1,8 +1,11 @@
 // @ts-nocheck
+import { ShotPreview } from "./ShotPreview";
+import { shotControls } from "./ShotControls";
+import { displacement, dropScale, flightLife, flightSpeed, recoilKick } from "../weapons/Ballistics";
+import { shotStyle } from "../../../server/shared/shotStyle";
 
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import { serializeItemForNetwork } from "../items/ItemNetworkSerializer";
 
@@ -182,7 +185,8 @@ export class AdvancedWeaponConfigPanel {
                 border-bottom: 1px solid #444;
             }
             .awc-preview-tab {
-                padding: 10px 20px;
+                border:0; background:none;
+                padding: 10px 12px;
                 font-size: 13px;
                 font-weight: 600;
                 color: #8b949e;
@@ -238,34 +242,6 @@ export class AdvancedWeaponConfigPanel {
                 margin-right: 8px;
                 accent-color: #58a6ff;
             }
-            .awc-effect-previews {
-                margin-top: 15px;
-                display: flex;
-                gap: 15px;
-                height: 120px;
-            }
-            .awc-effect-card {
-                flex: 1;
-                background: rgba(0, 0, 0, 0.4);
-                border: 1px solid #444;
-                border-radius: 8px;
-                position: relative;
-                overflow: hidden;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-            }
-            .awc-effect-tag {
-                position: absolute;
-                top: 8px;
-                left: 8px;
-                background: rgba(0,0,0,0.6);
-                padding: 2px 6px;
-                font-size: 10px;
-                border-radius: 4px;
-                color: #fff;
-            }
-
             /* GRAPHS COLUMN */
             .awc-graphs {
                 width: 350px;
@@ -323,34 +299,6 @@ export class AdvancedWeaponConfigPanel {
                 font-size: 13px;
                 font-weight: 600;
                 margin-top: 2px;
-            }
-
-            /* RECOIL PATTERN */
-            .awc-recoil-area {
-                height: 150px;
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-            }
-            .awc-recoil-grid {
-                width: 120px;
-                height: 120px;
-                border: 1px solid #444;
-                position: relative;
-                background: linear-gradient(#444 1px, transparent 1px), linear-gradient(90deg, #444 1px, transparent 1px);
-                background-size: 20px 20px;
-            }
-            .awc-recoil-dot {
-                position: absolute;
-                width: 4px;
-                height: 4px;
-                background: #3fb950;
-                border-radius: 50%;
-            }
-            .awc-recoil-figure {
-                width: 100px;
-                height: 120px;
-                background: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 120"><path fill="%23444" d="M50 10 A10 10 0 1 0 50 30 A10 10 0 1 0 50 10 Z M30 40 L70 40 L80 80 L60 80 L60 120 L40 120 L40 80 L20 80 Z"/></svg>') no-repeat center;
             }
 
             /* ADDITIONAL INFO */
@@ -423,7 +371,7 @@ export class AdvancedWeaponConfigPanel {
                         </div>
                         <div class="awc-tab" data-tab="PROYECTIL">
                             <div class="awc-tab-title">PROYECTIL</div>
-                            <div class="awc-tab-subtitle">Configuración de la bala</div>
+                            <div class="awc-tab-subtitle">Caída, guía y estelas</div>
                         </div>
                         <div class="awc-tab" data-tab="RETROCESO">
                             <div class="awc-tab-title">RETROCESO</div>
@@ -447,9 +395,8 @@ export class AdvancedWeaponConfigPanel {
                     <!-- PREVIEW -->
                     <div class="awc-preview-col">
                         <div class="awc-preview-tabs">
-                            <div class="awc-preview-tab active">VISTA PREVIA</div>
-                            <div class="awc-preview-tab">EFECTOS ACTIVOS</div>
-                            <div class="awc-preview-tab">PRUEBAS</div>
+                            <button type="button" class="awc-preview-tab active" id="awc-model-tab">ARMA 3D</button>
+                            <button type="button" class="awc-preview-tab" id="awc-shot-tab">PROBAR ESTELAS</button>
                         </div>
 
                         <div class="awc-3d-view" id="awc-3d-container">
@@ -457,26 +404,12 @@ export class AdvancedWeaponConfigPanel {
                         </div>
 
                         <div class="awc-effect-toggles">
-                            <div class="awc-effect-toggles-title">VISTA PREVIA DE EFECTOS</div>
+                            <div class="awc-effect-toggles-title">Estelas del arma</div>
                             <div class="awc-toggles-container">
-                                <label class="awc-toggle"><input type="checkbox" checked> Estela de Humo</label>
-                                <label class="awc-toggle"><input type="checkbox" checked> Trayectoria (Roja)</label>
-                                <label class="awc-toggle"><input type="checkbox" checked> Impacto (Humo)</label>
-                                <label class="awc-toggle"><input type="checkbox" checked> Estela VFX</label>
-                                <label class="awc-toggle"><input type="checkbox" checked> Efecto de Impacto</label>
+                                <label class="awc-toggle"><input type="checkbox" data-trail="hasTracer"> Humo</label>
+                                <label class="awc-toggle"><input type="checkbox" data-trail="hasTrajectoryLine"> Trayectoria</label>
                             </div>
-                        </div>
-
-                        <div class="awc-effect-toggles-title" style="margin-top: 15px;">EFECTOS EN VISTA PREVIA</div>
-                        <div class="awc-effect-previews">
-                            <div class="awc-effect-card">
-                                <div class="awc-effect-tag">DISPARO</div>
-                                <span style="color:#444;">[Animación de Disparo]</span>
-                            </div>
-                            <div class="awc-effect-card">
-                                <div class="awc-effect-tag">IMPACTO</div>
-                                <span style="color:#444;">[Animación de Impacto]</span>
-                            </div>
+                            <div id="awc-sample-hint" style="font-size:12px;color:#a5b3c5;margin-top:10px;line-height:1.4"></div>
                         </div>
                     </div>
 
@@ -490,42 +423,22 @@ export class AdvancedWeaponConfigPanel {
                             </div>
                             <div class="awc-graph-area">
                                 <div class="awc-curve" id="awc-curve-container"></div>
-                                <div style="position:absolute; bottom:-15px; left:0; width:100%; display:flex; justify-content:space-between; font-size:9px; color:#8b949e;">
-                                    <span>0</span><span>50</span><span>100</span><span>150</span><span>200</span>
-                                </div>
-                                <div style="position:absolute; top:0; left:-15px; height:100%; display:flex; flex-direction:column; justify-content:space-between; font-size:9px; color:#8b949e;">
-                                    <span>10</span><span>5</span><span>0</span><span>-5</span><span>-10</span>
-                                </div>
                             </div>
-                            <div class="awc-graph-stats">
-                                <div>Alcance Máximo<br><span>200 m</span></div>
-                                <div>Tiempo de Vuelo<br><span>2.45 s</span></div>
-                                <div>Caída en 100m<br><span>-2.35 m</span></div>
-                            </div>
+                            <div class="awc-graph-stats" id="awc-ballistic-stats"></div>
+                            <div style="font-size:11px;color:#a5b3c5;margin-top:10px">Tiro horizontal sin compensación ni obstáculos.</div>
                         </div>
 
-                        <!-- RETROCESO -->
                         <div class="awc-graph-card">
-                            <div class="awc-graph-header">
-                                <span class="awc-graph-title">PATRÓN DE RETROCESO</span>
-                            </div>
-                            <div class="awc-recoil-area">
-                                <div class="awc-recoil-grid" id="awc-recoil-grid">
-                                    <!-- Dots generated by JS -->
-                                </div>
-                                <div class="awc-recoil-figure"></div>
-                            </div>
+                            <div class="awc-graph-title" style="margin-bottom:12px">Distancia · tiempo · altura</div>
+                            <ul class="awc-info-list" id="awc-drop-table"></ul>
                         </div>
-
-                        <!-- INFO -->
-                        <div class="awc-graph-card" style="border:none; padding:0; background:transparent;">
-                            <div class="awc-graph-title" style="margin-bottom:10px;">INFORMACIÓN ADICIONAL</div>
+                        <div class="awc-graph-card">
+                            <div class="awc-graph-title" style="margin-bottom:12px" id="awc-info-type"></div>
                             <ul class="awc-info-list">
-                                <li><span>Tipo de Arma</span><span id="awc-info-type">Pistola</span></li>
-                                <li><span>Calibre</span><span>9mm</span></li>
-                                <li><span>Peso</span><span>1.2 kg</span></li>
-                                <li><span>Longitud</span><span>220 mm</span></li>
-                                <li><span>Estado</span><span>Personalizado</span></li>
+                                <li><span>Retroceso vertical</span><span id="awc-kick"></span></li>
+                                <li><span>Desvío lateral por disparo</span><span id="awc-yaw"></span></li>
+                                <li><span>Intervalo de disparo</span><span id="awc-interval"></span></li>
+                                <li><span>Daño base</span><span id="awc-damage"></span></li>
                             </ul>
                         </div>
                     </div>
@@ -569,18 +482,14 @@ export class AdvancedWeaponConfigPanel {
 
         this.container.querySelector('#awc-equip-btn').onclick = () => {
             if (this.game && this.game.inventoryManager) {
-                const draftConfig = Object.assign({}, this.weapon.originalConfig, this.weapon);
-                delete draftConfig.model; delete draftConfig.equipGroup; delete draftConfig.transformGroup; delete draftConfig.mixer; delete draftConfig.actionShoot; delete draftConfig.actionReload; delete draftConfig.blasterSystem;
-                const newWeapon = new this.weapon.constructor(draftConfig);
+                const newWeapon = this.weapon.clone();
                 this.game.inventoryManager.addItem(newWeapon);
             }
         };
 
         this.container.querySelector('#awc-drop-btn').onclick = () => {
             if (this.game && this.game.itemDropManager && this.game.character) {
-                const draftConfig = Object.assign({}, this.weapon.originalConfig, this.weapon);
-                delete draftConfig.model; delete draftConfig.equipGroup; delete draftConfig.transformGroup; delete draftConfig.mixer; delete draftConfig.actionShoot; delete draftConfig.actionReload; delete draftConfig.blasterSystem;
-                const newWeapon = new this.weapon.constructor(draftConfig);
+                const newWeapon = this.weapon.clone();
 
                 const pos = this.game.character.getPosition().clone();
                 const dir = new THREE.Vector3();
@@ -607,6 +516,20 @@ export class AdvancedWeaponConfigPanel {
             }
         };
 
+        this.container.querySelector('#awc-model-tab').onclick = () => this.setShotPreview(false);
+        this.container.querySelector('#awc-shot-tab').onclick = () => this.setShotPreview(true);
+        this.container.querySelectorAll('[data-trail]').forEach(input => {
+            input.onchange = () => {
+                const key = input.dataset.trail;
+                this.weapon[key] = input.checked;
+                const control = this.container.querySelector('[data-key="' + key + '"]');
+                if (control) control.checked = input.checked;
+                this.syncToOriginalMenu(key, input.checked);
+                this.setShotPreview(true);
+                this.drawTrajectory();
+            };
+        });
+
         const tabs = this.container.querySelectorAll('.awc-tab');
         tabs.forEach(tab => {
             tab.onclick = (e) => {
@@ -618,10 +541,6 @@ export class AdvancedWeaponConfigPanel {
         });
 
         this.currentTab = 'ALL';
-        this.generateRecoilPattern();
-
-        // Wait a small moment to ensure container is rendered and sized before init3D
-        setTimeout(() => this.init3DPreview(), 50);
     }
 
     init3DPreview() {
@@ -655,7 +574,7 @@ export class AdvancedWeaponConfigPanel {
 
         this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
         this.renderer.setSize(container.clientWidth, container.clientHeight);
-        this.renderer.setPixelRatio(window.devicePixelRatio);
+        this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
         container.appendChild(this.renderer.domElement);
 
         this.previewGroup = new THREE.Group();
@@ -698,7 +617,11 @@ export class AdvancedWeaponConfigPanel {
                     this.previewGroup.rotation.y = this.currentRotation.y;
                 }
 
-                this.renderer.render(this.scene, this.camera);
+                if (this.previewingShot) {
+                    this.shotPreview.render(this.renderer, this.weapon, this.camera.aspect, this.game?.world?.gravity?.y ?? -20);
+                } else {
+                    this.renderer.render(this.scene, this.camera);
+                }
             }
             this.animationFrameId = requestAnimationFrame(animate);
         };
@@ -774,6 +697,7 @@ export class AdvancedWeaponConfigPanel {
             this.camera.lookAt(0, 0, 0);
         }, { passive: false });
 
+        this.animatePreview = animate;
         animate();
 
         if (this.weapon) {
@@ -840,19 +764,14 @@ export class AdvancedWeaponConfigPanel {
         }
     }
 
-    generateRecoilPattern() {
-        const grid = this.container.querySelector('#awc-recoil-grid');
-        grid.innerHTML = '';
-        // Mock pattern
-        for (let i = 0; i < 15; i++) {
-            const dot = document.createElement('div');
-            dot.className = 'awc-recoil-dot';
-            const x = 50 + (Math.random() * 20 - 10);
-            const y = 80 - (i * 4); // goes up
-            dot.style.left = x + '%';
-            dot.style.top = y + '%';
-            grid.appendChild(dot);
-        }
+    updateShotStats() {
+        const kick = recoilKick(this.weapon.recoil ?? 5);
+        const set = (id, text) => { this.container.querySelector('#awc-' + id).textContent = text; };
+        set('info-type', this.weapon.name);
+        set('kick', THREE.MathUtils.radToDeg(kick.pitch).toFixed(2) + '°');
+        set('yaw', '±' + THREE.MathUtils.radToDeg(kick.yawLimit).toFixed(2) + '°');
+        set('interval', (this.weapon.cooldown ?? 0.5) + ' s');
+        set('damage', this.weapon.damage ?? 10);
     }
 
     populateProperties() {
@@ -905,6 +824,7 @@ export class AdvancedWeaponConfigPanel {
                 input = document.createElement('input');
                 input.type = type;
                 input.className = 'awc-prop-value';
+                if (type === 'number') input.step = 'any';
                 if (type === 'checkbox') input.checked = value;
                 else input.value = value;
             }
@@ -914,9 +834,11 @@ export class AdvancedWeaponConfigPanel {
             const syncInputValue = (e) => {
                 let newVal = e.target.type === 'checkbox' ? e.target.checked :
                     e.target.type === 'number' ? parseFloat(e.target.value) : e.target.value;
+                if (e.target.type === 'number' && !Number.isFinite(newVal)) return;
                 this.weapon[key] = newVal;
                 this.syncToOriginalMenu(key, newVal);
-                if (key === 'bulletDrop' || key === 'shotSpeed') this.drawTrajectory();
+                if (['recoil', 'damage', 'cooldown'].includes(key)) this.updateShotStats();
+                if (['bulletDrop', 'shotSpeed', 'projectileType', 'hasTracer', 'hasTrajectoryLine'].includes(key)) this.drawTrajectory();
             };
 
             // Instantly sync value while typing and after select/checkbox changes.
@@ -966,7 +888,8 @@ export class AdvancedWeaponConfigPanel {
             ], this.weapon.projectileType || 'bullet', 'projectileType');
             createInput('Gravedad (Caída)', 'number', this.weapon.bulletDrop !== undefined ? this.weapon.bulletDrop : 1, 'bulletDrop');
             createInput('Estela de Humo', 'checkbox', this.weapon.hasTracer !== undefined ? this.weapon.hasTracer : false, 'hasTracer');
-            createInput('Línea de Trayectoria (Roja)', 'checkbox', this.weapon.hasTrajectoryLine !== undefined ? this.weapon.hasTrajectoryLine : false, 'hasTrajectoryLine');
+            createInput('Línea de trayectoria', 'checkbox', this.weapon.hasTrajectoryLine !== undefined ? this.weapon.hasTrajectoryLine : false, 'hasTrajectoryLine');
+            if (this.weapon.shotStyle) propContainer.append(shotControls(this.weapon, true, () => this.drawTrajectory()));
             createInput('Rebote al chocar', 'checkbox', this.weapon.rebote !== undefined ? this.weapon.rebote : false, 'rebote');
         }
 
@@ -1012,6 +935,7 @@ export class AdvancedWeaponConfigPanel {
                 container.style.width = '100%';
                 row.appendChild(container);
 
+                const selectedEffects = () => currentVals.filter(v => v && v !== 'Ninguno').join(',') || 'Ninguno';
                 const renderSelects = () => {
                     container.innerHTML = '';
                     addBtn.style.display = currentVals.length < 3 ? 'block' : 'none';
@@ -1042,7 +966,7 @@ export class AdvancedWeaponConfigPanel {
 
                         input.addEventListener('change', () => {
                             currentVals[idx] = input.value;
-                            const newVal = currentVals.join(',');
+                            const newVal = selectedEffects();
                             this.weapon[key] = newVal;
                             this.syncToOriginalMenu(key, newVal);
                         });
@@ -1057,7 +981,7 @@ export class AdvancedWeaponConfigPanel {
                             removeBtn.style.border = '1px solid #da3633';
                             removeBtn.onclick = () => {
                                 currentVals.splice(idx, 1);
-                                const newVal = currentVals.join(',');
+                                const newVal = selectedEffects();
                                 this.weapon[key] = newVal;
                                 this.syncToOriginalMenu(key, newVal);
                                 renderSelects();
@@ -1072,7 +996,7 @@ export class AdvancedWeaponConfigPanel {
                 addBtn.onclick = () => {
                     if (currentVals.length < 3) {
                         currentVals.push("Ninguno");
-                        const newVal = currentVals.join(',');
+                        const newVal = selectedEffects();
                         this.weapon[key] = newVal;
                         this.syncToOriginalMenu(key, newVal);
                         renderSelects();
@@ -1146,66 +1070,94 @@ export class AdvancedWeaponConfigPanel {
         else Object.keys(map).forEach(syncOne);
     }
 
+    setShotPreview(active) {
+        this.previewingShot = active && !!this.weapon?.shotStyle;
+        if (this.previewingShot) {
+            this.shotPreview ??= new ShotPreview();
+            this.shotPreview.reset();
+        }
+        this.container.querySelector('#awc-shot-tab').classList.toggle('active', this.previewingShot);
+        this.container.querySelector('#awc-model-tab').classList.toggle('active', !this.previewingShot);
+        this.syncTrailPreview();
+    }
+
+    syncTrailPreview() {
+        this.container.querySelectorAll('[data-trail]').forEach(input => input.checked = !!this.weapon[input.dataset.trail]);
+        const enabled = this.weapon.hasTracer || this.weapon.hasTrajectoryLine ||
+            (this.weapon.projectileType === 'bullet' && this.weapon.shotStyle?.flash);
+        this.container.querySelector('#awc-sample-hint').textContent = !this.previewingShot
+            ? 'Selecciona Probar estelas para ver el disparo sin gastar munición.'
+            : enabled ? 'Vista lateral a escala ilustrativa. Ajusta el color y el movimiento en Proyectil.'
+                      : 'Activa la trayectoria o el humo para ver la muestra.';
+    }
+
     drawTrajectory() {
+        this.syncTrailPreview();
+        this.updateShotStats();
+        this.shotPreview?.reset();
         const dropInput = this.container.querySelector('#awc-graph-drop');
         const curveContainer = this.container.querySelector('#awc-curve-container');
         if (!curveContainer) return;
 
-        let drop = this.weapon.bulletDrop !== undefined ? this.weapon.bulletDrop : 1;
+        const drop = dropScale(this.weapon.bulletDrop ?? 1);
         if (dropInput) dropInput.value = drop;
-
-        let speed = this.weapon.shotSpeed !== undefined ? this.weapon.shotSpeed : 50;
-        if (speed <= 0) speed = 1;
-
-        // y = -0.5 * (drop * 9.8) * (x/speed)^2
-        // We will map x from 0 to 200m
-        // Container SVG is 100% x 100%. Height goes from 0 (top) to 150px approx.
-        // We want origin (0,0) at left-middle (top: 20px). Let's use relative coordinates.
-        // Let's create an SVG
-        let pathData = "M 0 20 "; // Start at x=0, y=20px (offset)
-        const g = drop * 9.8;
-
-        for (let x = 0; x <= 200; x += 10) {
-            let t = x / speed;
-            let y_m = -0.5 * g * t * t; // negative means down in world, but SVG y goes DOWN, so it's positive
-            let svgX = (x / 200) * 100; // 0 to 100
-            // y_m drops up to e.g. -20m. We map 20m drop to 130px.
-            // Let's say 20m drop is full height.
-            let pixelY = 20 + (-y_m * 10); // scale 1m = 10px down
-            pathData += `L ${svgX} ${pixelY} `;
+        const speed = flightSpeed(this.weapon.projectileType || 'bullet', this.weapon.shotSpeed ?? 50);
+        const gravity = new THREE.Vector3().copy(this.game?.world?.gravity ?? { x: 0, y: -20, z: 0 }).multiplyScalar(drop);
+        const velocity = new THREE.Vector3(speed, 0, 0);
+        const out = new THREE.Vector3();
+        const duration = speed > 0 ? Math.min(flightLife, 200 / speed) : flightLife;
+        const distance = speed * duration;
+        const height = displacement(out, velocity, gravity, duration).y;
+        const style = shotStyle(this.weapon.shotStyle);
+        this.container.querySelector('#awc-drop-table').innerHTML = [10, 25, 50, 100, 200].map(m => {
+            const t = m / speed;
+            const time = t <= flightLife ? t.toFixed(2) + ' s' : '—';
+            const y = t <= flightLife ? displacement(out, velocity, gravity, t).y.toFixed(2) + ' m' : '—';
+            return `<li><span>${m} m</span><span>${time}</span><span>${y}</span></li>`;
+        }).join('');
+        const points = [];
+        for (let i = 0; i <= 40; i++) {
+            const t = duration * i / 40;
+            const y = displacement(out, velocity, gravity, t).y;
+            points.push(`${8 + (speed ? 244 * i / 40 : 0)},${(height > 0 ? 117 : 15) - y * 102 / Math.max(1, Math.abs(height))}`);
         }
-
         curveContainer.innerHTML = `
-            <svg width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 100 150">
-                <path d="${pathData}" fill="none" stroke="#f85149" stroke-width="2" />
-            </svg>
-        `;
+            <svg viewBox="0 0 260 150" preserveAspectRatio="none">
+                <path d="M8 15H252 M8 66H252 M8 117H252 M130 15V117" stroke="#ffffff25" stroke-dasharray="3 3"/>
+                ${this.weapon.hasTracer ? `<polyline points="${points.join(' ')}" fill="none" stroke="${style.smokeColor}" stroke-width="${4 + 16 * style.smokeWidth}" opacity="${style.smokeOpacity}"/>` : ''}
+                <polyline points="${points.join(' ')}" fill="none" stroke="${style.lineColor}" stroke-width="${1.5 + style.lineWidth*6}" />
+                <g fill="#a5b3c5" font-size="10"><text x="8" y="142">0 m</text><text x="252" y="142" text-anchor="end">${distance.toFixed(1)} m</text></g>
+            </svg>`;
+        this.container.querySelector('#awc-ballistic-stats').innerHTML = `
+            <div>Velocidad<br><span>${speed.toFixed(1)} m/s</span></div>
+            <div>Tiempo<br><span>${duration.toFixed(2)} s</span></div>
+            <div>Altura final<br><span>${height.toFixed(2)} m</span></div>`;
     }
 
     // Removed saveProperties since we instantly sync
 
     show(weaponDraft) {
         this.weapon = weaponDraft;
+        this.setShotPreview(false);
         this.container.style.display = 'flex';
         this.game?.updateEditorInteractionMode?.();
 
         this.populateProperties();
         this.drawTrajectory();
 
-        // Update info panel
-        if (this.weapon && this.weapon.name) {
-            this.container.querySelector('#awc-info-type').textContent = this.weapon.name;
-        }
-
         if (!this.scene) {
             this.init3DPreview();
         } else {
             this.loadModelPreview();
             this.resizePreview();
+            if (!this.animationFrameId) this.animatePreview();
         }
     }
 
     hide() {
+        cancelAnimationFrame(this.animationFrameId);
+        this.animationFrameId = null;
+        this.getConstructionMenu()?.refreshShotControls?.();
         this.container.style.display = 'none';
         this.game?.updateEditorInteractionMode?.();
     }

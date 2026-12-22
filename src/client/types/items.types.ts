@@ -85,6 +85,9 @@ export interface WeaponConfig {
 	tracerCollisionVFX?: string;
 	customImpactVFX?: string;
 	hasTrajectoryLine?: boolean;
+	shotStyle?: Partial<import("../../../server/shared/shotStyle").ShotStyle>;
+	aimGuide?: boolean;
+	compensateDrop?: boolean;
 	maxScope?: number;
 	hasPlayerImpulseUp?: boolean;
 	playerImpulseUpForce?: number;

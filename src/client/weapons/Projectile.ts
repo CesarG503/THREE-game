@@ -1,5 +1,11 @@
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
+import { dropScale, flightLife, flightSpeed, projectileColliders, radiusFor, sweepShot } from "./Ballistics";
+import { BallisticRibbon } from "./BallisticRibbon";
+import { shotStyle } from "../../../server/shared/shotStyle";
+
+const forward = new THREE.Vector3(0, 0, 1);
+const effects = (list: string) => list.split(",", 3).map(name => name.trim()).filter(name => name && name !== "Ninguno");
 
 export class Projectile {
   scene: THREE.Scene;
@@ -14,22 +20,30 @@ export class Projectile {
   customImpactVFX: string;
   tracerCollisionVFX: string;
   customTracerAttached: boolean;
-  customTracerWrapper: any;
+  private customTracers: THREE.Object3D[] = [];
   direction: THREE.Vector3;
   speed: number;
   hasTracer: boolean;
   hasTrajectoryLine: boolean;
   blasterSystem: any;
   lastPosition: THREE.Vector3;
-  trajectoryPoints: THREE.Vector3[];
-  trajectoryLine: THREE.Line | null;
+  shotStyle = shotStyle();
+  catchUp = 0;
+  contactHandle: number | null = null;
+  readonly contactPoint = new THREE.Vector3();
+  private readonly sweep = new THREE.Vector3();
+  private readonly shape: RAPIER.Ball;
+  private pathDistance = 0;
+  private stepSeconds = 0;
+  private timeRatio = 1;
+  private readonly acceleration: THREE.Vector3;
+  private readonly currentPos = new THREE.Vector3();
+  private readonly velocity = new THREE.Vector3();
   mesh: THREE.Object3D | null;
   rigidBody: any;
   collider: any;
   colliderHandle: number;
   particleSystem: any;
-  initialTracer: any;
-  isRemoteBlaster: boolean;
   tracerDestroyOnCollision: boolean;
   tracerStayForever: boolean;
   ownerColliderHandle: number | null;
@@ -58,7 +72,7 @@ export class Projectile {
     this.world = world;
     this.damage = damage;
     this.isDead = false;
-    this.lifetime = 5.0;
+    this.lifetime = flightLife;
     this.type = type;
     this.rebote = rebote;
     this.hasImpactEffect = hasImpactEffect;
@@ -66,7 +80,6 @@ export class Projectile {
     this.customImpactVFX = customImpactVFX;
     this.tracerCollisionVFX = tracerCollisionVFX;
     this.customTracerAttached = false;
-    this.customTracerWrapper = null;
 
     this.direction = direction ? direction.clone() : new THREE.Vector3(0, 0, 1);
     this.speed = speed;
@@ -75,14 +88,10 @@ export class Projectile {
     this.hasTrajectoryLine = false;
     this.blasterSystem = null;
     this.particleSystem = null;
-    this.initialTracer = null;
-    this.isRemoteBlaster = false;
     this.tracerDestroyOnCollision = false;
     this.tracerStayForever = false;
     this.ownerColliderHandle = null;
     this.lastPosition = origin.clone();
-    this.trajectoryPoints = [origin.clone()];
-    this.trajectoryLine = null;
 
     if (this.type === "ball") {
       const geo = new THREE.SphereGeometry(0.1, 8, 8);
@@ -93,43 +102,89 @@ export class Projectile {
       this.scene.add(this.mesh);
     }
 
-    const gravityEffect = this.type === "bullet" ? 0.0 : bulletDrop;
+    this.acceleration = new THREE.Vector3().copy(world.gravity).multiplyScalar(dropScale(bulletDrop));
 
     const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(origin.x, origin.y, origin.z)
       .setCcdEnabled(true)
-      .setGravityScale(gravityEffect);
+      .setGravityScale(0);
 
     this.rigidBody = this.world.createRigidBody(bodyDesc);
 
-    const actualSpeed = this.type === "bullet" ? speed * 3.0 : speed;
+    const actualSpeed = flightSpeed(type, speed);
     const velocity = direction.clone().normalize().multiplyScalar(actualSpeed);
     this.rigidBody.setLinvel({ x: velocity.x, y: velocity.y, z: velocity.z }, true);
 
-    const radius = this.type === "bullet" ? 0.05 : 0.1;
+    const radius = radiusFor(type);
+    this.shape = new RAPIER.Ball(radius);
     const bounciness = this.rebote ? 0.5 : 0.0;
 
     const colliderDesc = RAPIER.ColliderDesc.ball(radius)
       .setRestitution(bounciness)
       .setDensity(5.0)
+      .setActiveHooks(RAPIER.ActiveHooks.FILTER_CONTACT_PAIRS)
       .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
 
     this.collider = this.world.createCollider(colliderDesc, this.rigidBody);
     this.colliderHandle = this.collider.handle;
+    projectileColliders.add(this.collider);
+  }
+
+  // Rapier steps once per render frame. Feed its CCD solver the average
+  // velocity for the elapsed interval, then restore units and any rebound.
+  // Never skip the initial stretch of a late remote shot through a wall.
+  prepareStep(dt: number, physicsDt: number) {
+    if (this.isDead || dt <= 0 || physicsDt <= 0) return;
+    const elapsed = Math.min(0.08, dt);
+    const extra = Math.min(this.catchUp, elapsed * 0.5);
+    this.catchUp -= extra;
+    this.stepSeconds = Math.min(elapsed + extra, this.lifetime);
+    this.timeRatio = this.stepSeconds / physicsDt;
+    this.velocity.copy(this.rigidBody.linvel()).addScaledVector(this.acceleration, this.stepSeconds * 0.5);
+    // Contacts may be delivered one solver step after CCD has clamped the
+    // body. Capture the first touch before friction slides it along the wall.
+    this.contactHandle = null;
+    if (!this.rebote) {
+      const owner = this.ownerColliderHandle == null ? undefined : this.world.getCollider(this.ownerColliderHandle);
+      this.sweep.copy(this.velocity).multiplyScalar(this.stepSeconds);
+      const hit = sweepShot(this.world, this.lastPosition, this.sweep, this.shape, owner);
+      if (hit) {
+        this.contactHandle = hit.collider.handle;
+        this.contactPoint.copy(this.lastPosition).addScaledVector(this.sweep, hit.time_of_impact);
+        this.velocity.multiplyScalar(hit.time_of_impact);
+      }
+    }
+    this.rigidBody.setLinvel(this.velocity.multiplyScalar(this.timeRatio), true);
+  }
+
+  finishStep() {
+    if (this.isDead || !this.stepSeconds) return;
+    this.velocity.copy(this.rigidBody.linvel()).divideScalar(this.timeRatio)
+      .addScaledVector(this.acceleration, this.stepSeconds * 0.5);
+    this.rigidBody.setLinvel(this.velocity, true);
+  }
+
+  private traceTo(end: THREE.Vector3) {
+    const distance = this.lastPosition.distanceTo(end);
+    if (distance <= 0.0001) return;
+    BallisticRibbon.forScene(this.scene).trace(this.lastPosition, end, this.pathDistance, this.stepSeconds,
+      this.shotStyle, this.type === "bullet", this.hasTrajectoryLine, this.hasTracer);
+    this.pathDistance += distance;
+    this.lastPosition.copy(end);
   }
 
   update(dt: number) {
-    if (this.isDead) return;
-
-    this.lifetime -= dt;
-    if (this.lifetime <= 0) {
-      this.destroy();
-      return;
-    }
+    if (this.isDead || dt <= 0) return;
 
     if (this.rigidBody) {
-      const pos = this.rigidBody.translation();
-      const currentPos = new THREE.Vector3(pos.x, pos.y, pos.z);
+      const currentPos = this.currentPos.copy(this.rigidBody.translation());
+      this.traceTo(currentPos);
+      this.lifetime -= this.stepSeconds || dt;
+      this.stepSeconds = 0;
+      if (this.lifetime <= 0) {
+        this.destroy();
+        return;
+      }
 
       if (this.particleSystem && this.customTracerVFX !== "Ninguno" && !this.customTracerAttached) {
         this.customTracerAttached = true;
@@ -138,67 +193,29 @@ export class Projectile {
           this.mesh.userData.ignoreRaycast = true;
           this.scene.add(this.mesh);
         }
-        const vel = this.rigidBody.linvel();
-        const dirVec = new THREE.Vector3(vel.x, vel.y, vel.z).normalize();
-        const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dirVec);
-
-        this.customTracerWrapper = this.particleSystem.spawnLoadedEffect(
-          this.customTracerVFX,
-          new THREE.Vector3(0, 0, 0),
-          this.mesh,
-          quat,
-          false
-        );
+        for (const name of effects(this.customTracerVFX)) {
+          const wrapper = this.particleSystem.spawnLoadedEffect(name, null, this.mesh, null, false);
+          if (wrapper) this.customTracers.push(wrapper);
+        }
       }
 
       if (this.mesh) {
         this.mesh.position.copy(currentPos);
-
         if (this.customTracerAttached) {
-          const vel = this.rigidBody.linvel();
-          if (vel.x !== 0 || vel.y !== 0 || vel.z !== 0) {
-            const dirVec = new THREE.Vector3(vel.x, vel.y, vel.z).normalize();
-            this.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dirVec);
-          }
+          this.velocity.copy(this.rigidBody.linvel());
+          if (this.velocity.lengthSq() > 0) this.mesh.quaternion.setFromUnitVectors(forward, this.velocity.normalize());
         }
       }
+    }
+  }
 
-      if (this.hasTrajectoryLine) {
-        if (!this.trajectoryLine) {
-          const material = new THREE.LineBasicMaterial({ color: 0xff0000 });
-          const geometry = new THREE.BufferGeometry().setFromPoints(this.trajectoryPoints);
-          this.trajectoryLine = new THREE.Line(geometry, material);
-          this.trajectoryLine.userData.ignoreRaycast = true;
-          this.scene.add(this.trajectoryLine);
-        }
-
-        if (currentPos.distanceToSquared(this.lastPosition) > 0.001) {
-          this.trajectoryPoints.push(currentPos.clone());
-          this.trajectoryLine.geometry.setFromPoints(this.trajectoryPoints);
-        }
-      }
-
-      if (this.hasTracer && this.blasterSystem) {
-        const dist = currentPos.distanceTo(this.lastPosition);
-        if (dist > 0.01) {
-          const tracer = this.blasterSystem.CreateParticle();
-          tracer.Start.copy(this.lastPosition);
-          tracer.End.copy(currentPos);
-          tracer.Velocity = new THREE.Vector3(0, 0, 0);
-
-          tracer.Colours = [new THREE.Color(0x888888), new THREE.Color(0x222222)];
-          tracer.Length = dist;
-          tracer.Life = 0.5;
-          tracer.TotalLife = 0.5;
-          tracer.Width = 0.05;
-        }
-      }
-
-      if (this.isRemoteBlaster && this.blasterSystem) {
-        this.blasterSystem.Update(dt);
-      }
-
-      this.lastPosition.copy(currentPos);
+  private impactEffects(list: string, point: THREE.Vector3) {
+    const system = this.particleSystem;
+    for (const name of effects(list)) {
+      const wrapper = system.spawnLoadedEffect(name, point, null, null, false);
+      if (!wrapper) continue;
+      setTimeout(() => system.stopLoadedEffectEmission(wrapper), 500);
+      setTimeout(() => system.destroyLoadedEffect(wrapper), 3000);
     }
   }
 
@@ -206,27 +223,16 @@ export class Projectile {
     if (this.isDead) return;
     this.isDead = true;
 
-    if (this.initialTracer && this.initialTracer.Alive) {
-      this.initialTracer.Life = 0;
+    if (hitPos) {
+      this.traceTo(this.currentPos.copy(hitPos));
+      this.mesh?.position.copy(this.currentPos);
     }
 
     if (hitPos && (this.hasImpactEffect || this.customImpactVFX !== "Ninguno")) {
       const vPos = new THREE.Vector3(hitPos.x, hitPos.y, hitPos.z);
       if (this.particleSystem) {
         if (this.customImpactVFX !== "Ninguno") {
-          const impactWrapper = this.particleSystem.spawnLoadedEffect(this.customImpactVFX, vPos, null, null, false);
-
-          setTimeout(() => {
-            if (this.particleSystem) {
-              this.particleSystem.stopLoadedEffectEmission(impactWrapper);
-            }
-          }, 500);
-
-          setTimeout(() => {
-            if (this.particleSystem) {
-              this.particleSystem.destroyLoadedEffect(impactWrapper);
-            }
-          }, 3000);
+          this.impactEffects(this.customImpactVFX, vPos);
         } else if (this.hasImpactEffect) {
           this.particleSystem.spawnImpactEffect(vPos, new THREE.Vector3(0, 1, 0));
           if (this.type === "explosive") {
@@ -250,96 +256,17 @@ export class Projectile {
     }
 
     if (hitPos && this.particleSystem && this.tracerCollisionVFX && this.tracerCollisionVFX !== "Ninguno") {
-      const tracerHitPos = new THREE.Vector3(hitPos.x, hitPos.y, hitPos.z);
-      const tracerImpactWrapper = this.particleSystem.spawnLoadedEffect(this.tracerCollisionVFX, tracerHitPos, null, null, false);
-
-      setTimeout(() => {
-        if (this.particleSystem) {
-          this.particleSystem.stopLoadedEffectEmission(tracerImpactWrapper);
-        }
-      }, 500);
-
-      setTimeout(() => {
-        if (this.particleSystem) {
-          this.particleSystem.destroyLoadedEffect(tracerImpactWrapper);
-        }
-      }, 3000);
+      this.impactEffects(this.tracerCollisionVFX, this.currentPos);
     }
 
-    if (this.customTracerWrapper && this.particleSystem) {
-      if (this.tracerStayForever) {
-        if (this.customTracerWrapper.parent) {
-          const worldPos = new THREE.Vector3();
-          this.customTracerWrapper.getWorldPosition(worldPos);
-          const worldQuat = new THREE.Quaternion();
-          this.customTracerWrapper.getWorldQuaternion(worldQuat);
-
-          this.customTracerWrapper.parent.remove(this.customTracerWrapper);
-          this.scene.add(this.customTracerWrapper);
-
-          this.customTracerWrapper.position.copy(worldPos);
-          this.customTracerWrapper.quaternion.copy(worldQuat);
-        }
-      } else if (this.tracerDestroyOnCollision && hitPos) {
-        if (this.customTracerWrapper.parent) {
-          const worldPos = new THREE.Vector3();
-          this.customTracerWrapper.getWorldPosition(worldPos);
-          const worldQuat = new THREE.Quaternion();
-          this.customTracerWrapper.getWorldQuaternion(worldQuat);
-
-          this.customTracerWrapper.parent.remove(this.customTracerWrapper);
-          this.scene.add(this.customTracerWrapper);
-
-          this.customTracerWrapper.position.copy(worldPos);
-          this.customTracerWrapper.quaternion.copy(worldQuat);
-        }
-
-        this.particleSystem.stopLoadedEffectEmission(this.customTracerWrapper);
-
-        const wrapperToDestroy = this.customTracerWrapper;
-        const startTime = Date.now();
-        const duration = 500;
-        const pSys = this.particleSystem;
-
-        const fadeAnim = () => {
-          if (!pSys) return;
-
-          const elapsed = Date.now() - startTime;
-          const t = Math.min(elapsed / duration, 1.0);
-
-          if (t < 1.0) {
-            requestAnimationFrame(fadeAnim);
-          } else {
-            pSys.destroyLoadedEffect(wrapperToDestroy);
-          }
-        };
-        fadeAnim();
-      } else {
-        if (this.customTracerWrapper.parent) {
-          const worldPos = new THREE.Vector3();
-          this.customTracerWrapper.getWorldPosition(worldPos);
-          const worldQuat = new THREE.Quaternion();
-          this.customTracerWrapper.getWorldQuaternion(worldQuat);
-
-          this.customTracerWrapper.parent.remove(this.customTracerWrapper);
-          this.scene.add(this.customTracerWrapper);
-
-          this.customTracerWrapper.position.copy(worldPos);
-          this.customTracerWrapper.quaternion.copy(worldQuat);
-        }
-
-        this.particleSystem.stopLoadedEffectEmission(this.customTracerWrapper);
-
-        const wrapperToDestroy = this.customTracerWrapper;
-        setTimeout(() => {
-          if (this.particleSystem) {
-            this.particleSystem.destroyLoadedEffect(wrapperToDestroy);
-          }
-        }, 2000);
-      }
-
-      this.customTracerWrapper = null;
+    const system = this.particleSystem;
+    for (const wrapper of this.customTracers) {
+      this.scene.attach(wrapper);
+      if (this.tracerStayForever) continue;
+      system.stopLoadedEffectEmission(wrapper);
+      setTimeout(() => system.destroyLoadedEffect(wrapper), this.tracerDestroyOnCollision && hitPos ? 500 : 2000);
     }
+    this.customTracers.length = 0;
 
     if (this.mesh) {
       this.scene.remove(this.mesh);
@@ -353,22 +280,8 @@ export class Projectile {
       }
     }
 
-    if (this.rigidBody) {
+    if (this.rigidBody?.isValid()) {
       this.world.removeRigidBody(this.rigidBody);
-    }
-
-    if (this.trajectoryLine) {
-      const line = this.trajectoryLine;
-      setTimeout(() => {
-        this.scene.remove(line);
-        line.geometry.dispose();
-        if (Array.isArray(line.material)) {
-          line.material.forEach((material) => material.dispose());
-        } else {
-          line.material.dispose();
-        }
-      }, 500);
-      this.trajectoryLine = null;
     }
   }
 }

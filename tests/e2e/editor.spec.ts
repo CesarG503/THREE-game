@@ -2889,3 +2889,113 @@ test('rim editor assigns objects in H, changes groups and restores rules on map 
   expect(saved.group.roles).toHaveLength(1);
   expect(errors).toEqual([]);
 });
+
+test('ballistic ribbon renders, weapon settings persist and remote shots match', async ({page})=>{
+  const errors:string[]=[];
+  page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|WebGL: INVALID|Rapier world.step error/.test(m.text()))errors.push(m.text());});
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.evaluate(()=>{
+    const g=(window as any).game, cm=g.constructionMenu;
+    cm.selectItem(cm.libraryItems.find((i:any)=>i.id==='gun_pistol'));
+    cm.advancedConfigBtn.click();
+  });
+  const panel=page.locator('#advanced-weapon-config-panel');
+  await panel.locator('[data-tab="PROYECTIL"]').click();
+  for (const key of ['hasTrajectoryLine','hasTracer','aimGuide','compensateDrop']) await panel.locator('[data-key="'+key+'"]').check();
+  await panel.locator('[data-key="lineColor"]').fill('#ff2244');
+  await panel.locator('[data-key="bulletDrop"]').fill('0.5');
+  await expect(panel.locator('#awc-ballistic-stats')).toContainText('180.0 m/s');
+  await expect(panel.locator('#awc-ballistic-stats')).toContainText('-6.17 m');
+  await panel.locator('#awc-shot-tab').click();
+  await expect(panel.locator('[data-trail="hasTracer"]')).toBeChecked();
+  await panel.locator('[data-trail="hasTracer"]').uncheck();
+  await expect(panel.locator('[data-key="hasTracer"]')).not.toBeChecked();
+  await panel.locator('[data-trail="hasTracer"]').check();
+  await page.waitForFunction(()=>(window as any).game.constructionMenu.advancedWeaponConfigPanel.shotPreview.progress>0.65);
+  await panel.screenshot({path:'test-results/ballistics.png'});
+  await panel.locator('#awc-save-btn').click();
+  const result=await page.evaluate(async()=>{
+    const g=(window as any).game,cm=g.constructionMenu,sm=g.sceneManager;
+    const THREE=await import('/node_modules/.vite/deps/three.js' as string);
+    const {BallisticRibbon}=await import('/src/client/weapons/BallisticRibbon.ts' as string);
+    const {serializeItemForNetwork,createItemFromNetworkData}=await import('/src/client/items/ItemNetworkSerializer.ts' as string);
+    const draft=cm.currentDraftItem.clone();
+    const item=createItemFromNetworkData(serializeItemForNetwork(draft));
+    const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(70,2,0.1,100);
+    scene.background=new THREE.Color(0x000000);
+    const renderer=sm.renderer, oldTarget=renderer.getRenderTarget();
+    const target=new THREE.WebGLRenderTarget(512,256);
+    renderer.setRenderTarget(target);
+    const batch=BallisticRibbon.forScene(scene);
+    const a=new THREE.Vector3(-3,-0.5,-4), b=new THREE.Vector3(3,0.5,-4);
+    batch.trace(a,b,0,0.016,item.shotStyle,false,true,true);
+    batch.finishFrame();
+    renderer.render(scene,camera);
+    const bytes=new Uint8Array(512*256*4);
+    renderer.readRenderTargetPixels(target,0,0,512,256,bytes);
+    const count=(red:boolean)=>{
+      let n=0;
+      for(let i=0;i<bytes.length;i+=4) if(red ? bytes[i]>60 && bytes[i]>bytes[i+1]*2 : bytes[i+1]>10 && bytes[i]<bytes[i+1]*1.2)n++;
+      return n;
+    };
+    const red=count(true);
+    batch.beginFrame(0.36); batch.finishFrame(); renderer.render(scene,camera);
+    renderer.readRenderTargetPixels(target,0,0,512,256,bytes);
+    const smoke=count(false);
+    const calls=renderer.info.render.calls;
+    renderer.setRenderTarget(oldTarget);
+    target.dispose();
+    BallisticRibbon.dispose(scene);
+    const origin=g.character.getPosition().clone(); origin.y+=1.5;
+    const shots:any[]=[];
+    const context={game:g,scene:sm.scene,world:g.world,character:g.character,origin,camera:sm.camera,
+      direction:sm.camera.getWorldDirection(new THREE.Vector3()),registerProjectile:(p:any)=>shots.push(p),
+      networkManager:{sendPlayerShoot:(...args:any[])=>{
+        const details=args.pop();
+        g.handleRemoteShoot(...args,'remote',{shotStyle:details.shotStyle,projectileId:'abc'});
+      }}};
+    item.use(context);
+    const remote=g.projectiles.pop(), local=shots[0];
+    const matched=remote.networkProjectileId==='abc' && remote.shotStyle.lineColor===local.shotStyle.lineColor &&
+      new THREE.Vector3().copy(remote.rigidBody.linvel()).distanceTo(local.rigidBody.linvel())<0.001;
+    remote.destroy(); local.destroy();
+    const live=BallisticRibbon.forScene(sm.scene);
+    const mock={character:g.character,world:g.world,sceneManager:sm,inputManager:{keys:{aim:true}},inventoryManager:{getCurrentItem:()=>item}};
+    live.finishFrame(mock);
+    const preview=sm.scene.getObjectByName('Projectile preview');
+    const guide=preview?.visible && preview.geometry.instanceCount>0;
+    mock.inputManager.keys.aim=false;live.finishFrame(mock);
+    return {red,smoke,calls,matched,guide,hidden:!preview?.visible,color:item.shotStyle.lineColor,
+      basic:cm.shotSettings.querySelector('[data-key="lineColor"]').value,compensate:item.compensateDrop};
+  });
+  expect(result).toMatchObject({calls:1,matched:true,guide:true,hidden:true,color:'#ff2244',basic:'#ff2244',compensate:true});
+  expect(result.red).toBeGreaterThan(80);
+  expect(result.smoke).toBeGreaterThan(80);
+  expect(errors).toEqual([]);
+});
+
+test('a fast remote shot scores the actual target once in the editor physics loop', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/Rapier world.step error/.test(m.text()))errors.push(m.text());});
+  await page.evaluate(async()=>{
+    const g=(window as any).game;
+    const item=g.constructionMenu.logicItems.find((i:any)=>i.type==='target');
+    item.spawnObjectFromData(g.sceneManager.scene,g.world,{x:0,y:100,z:-12},{x:Math.PI/2,y:0,z:0});
+    const target=g.sceneManager.scene.children.find((o:any)=>o.userData.mapObjectType==='target' && o.position.y===100);
+    target.userData.logicProperties.radius=2;
+    target.updateTargetVisuals();
+    if(target.userData.rigidBody.collider(0).radius()!==2) throw new Error('Target collider did not resize');
+    await new Promise(requestAnimationFrame);
+    g.__scores=[];
+    g.floatingTextManager.spawnText=(label:string,p:any)=>g.__scores.push([label,p.z]);
+    g.handleRemoteShoot({x:0,y:100,z:0},{x:0,y:0,z:-1},'bullet',150,12,0,false,false,true,true,
+      'Ninguno','Ninguno',false,false,'Ninguno','remote',{projectileId:'shot',latency:0.1});
+  });
+  await page.waitForFunction(()=>(window as any).game.projectiles.length===0);
+  const hits=await page.evaluate(()=>(window as any).game.__scores);
+  expect(errors).toEqual([]);
+  expect(hits).toHaveLength(1);
+  expect(hits[0][0]).toBe('-30');
+  expect(hits[0][1]).toBeCloseTo(-11.85,2);
+});

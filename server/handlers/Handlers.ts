@@ -1,3 +1,4 @@
+import { shotStyle } from "../shared/shotStyle.js"
 import type { MessageRouter } from "./MessageRouter.js"
 import type {
   PlayerUpdateMessage,
@@ -35,9 +36,11 @@ function safeVector(value: unknown, limit = 1e6): Vector3 {
 const VFX_NAME_RE = /^[\p{L}\p{N} _.-]+$/u
 
 function safeVfx(value: unknown): string {
-  if (value === VFX_NONE) return VFX_NONE
-  const label = sanitizeLabel(value, DEATH_LIMITS.catalogIdMax)
-  return label && VFX_NAME_RE.test(label) ? label : VFX_NONE
+  if (typeof value !== "string" || value === VFX_NONE) return VFX_NONE
+  return value.split(",", 3)
+    .map(part => sanitizeLabel(part, DEATH_LIMITS.catalogIdMax))
+    .filter(label => label && label !== VFX_NONE && VFX_NAME_RE.test(label))
+    .join(",") || VFX_NONE
 }
 
 /**
@@ -50,6 +53,9 @@ export function registerHandlers(router: MessageRouter): void {
   // ── Player ─────────────────────────────────────────────────────────────
 
   router.register<PlayerUpdateMessage>("playerUpdate", ({ ws, roomId, playerId, room }, msg) => {
+    if (Number.isSafeInteger(msg.clockProbe)) {
+      ws.send(JSON.stringify({ type: "shotClock", clockProbe: msg.clockProbe, serverTime: Date.now() }))
+    }
     room.updatePlayer(roomId, playerId, {
       position: msg.position,
       rotation: msg.rotation,
@@ -105,6 +111,7 @@ export function registerHandlers(router: MessageRouter): void {
     const weaponLabel = sanitizeLabel(msg.weaponLabel, DEATH_LIMITS.weaponLabelMax)
     const shot = room.combat.registerShot(roomId, playerId, { damage: msg.damage, origin: startPos, weaponId, weaponLabel })
     if (!shot) return // rate limited or shooter is dead
+    const now = Date.now()
 
     room.broadcast(roomId, {
       type:                    "playerShoot",
@@ -120,6 +127,8 @@ export function registerHandlers(router: MessageRouter): void {
       hasImpactEffect:         msg.hasImpactEffect === true,
       hasTracer:               msg.hasTracer === true,
       hasTrajectoryLine:       msg.hasTrajectoryLine === true,
+      ...(msg.shotStyle ? { shotStyle: shotStyle(msg.shotStyle) } : {}),
+      firedAt:                 clampNumber(msg.firedAt, now - 120, now, now),
       customTracerVFX:         safeVfx(msg.customTracerVFX),
       customImpactVFX:         safeVfx(msg.customImpactVFX),
       tracerDestroyOnCollision: msg.tracerDestroyOnCollision === true,

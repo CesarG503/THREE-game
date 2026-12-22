@@ -5,6 +5,7 @@ import { FuelZoneVisual } from '../fuel/FuelZoneVisual';
 import { motorbikeCollider } from "../vehicles/MotorbikePhysics";
 import { createCurvedGeometry, curvatureCollider, resolveCurvature, type CurvatureSettings } from "../utils/CurvatureUtils";
 import { orientationFromRotation } from '../vehicles/VehicleGravity';
+import { targetBodies } from "../weapons/ProjectileStep";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { createMotorbikeModel } from "../vehicles/MotorbikeModel";
@@ -1205,6 +1206,12 @@ export class MapObjectItem extends Item {
         const dynamicRadius =
           group.userData.logicProperties && group.userData.logicProperties.radius ? group.userData.logicProperties.radius : radius;
 
+        const body = group.userData.rigidBody;
+        if (body?.isValid() && body.numColliders() && dynamicRadius !== group.userData.radius) {
+          body.collider(0).setRadius(dynamicRadius);
+        }
+        group.userData.radius = dynamicRadius;
+
         for (let i = 0; i < currentRings; i++) {
           const ringRadius = dynamicRadius * (1.0 - i / currentRings);
 
@@ -1759,6 +1766,7 @@ export class MapObjectItem extends Item {
       const rigidBody = world.createRigidBody(bodyDesc);
 
       object3D.userData.rigidBody = rigidBody;
+      if (this.type === "target") targetBodies.set(rigidBody, object3D);
 
       collidersDesc.forEach((col: any) => {
         world.createCollider(col, rigidBody);

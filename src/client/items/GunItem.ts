@@ -3,7 +3,8 @@ import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { Item } from "./Item";
 import { Projectile } from "../weapons/Projectile";
-import { BlasterSystem } from "../fx/BlasterSystem";
+import { aimShot, dropScale, recoilKick, shotSpeed } from "../weapons/Ballistics";
+import { shotStyle, type ShotStyle } from "../../../server/shared/shotStyle";
 import { WEAPON_SETTINGS } from "./WeaponSettings";
 import type { GunConfig, ItemContext } from "../types";
 
@@ -93,7 +94,9 @@ export class GunItem extends Item {
   actionShoot: THREE.AnimationAction | null;
   actionReload: THREE.AnimationAction | null;
   onLoadCallback: (() => void) | null;
-  blasterSystem: BlasterSystem | null;
+  shotStyle: ShotStyle;
+  aimGuide: boolean;
+  compensateDrop: boolean;
   _baseId: any;
 
   constructor(config: GunConfig = {} as GunConfig) {
@@ -179,7 +182,9 @@ export class GunItem extends Item {
     this.actionShoot = null;
     this.actionReload = null;
     this.onLoadCallback = null;
-    this.blasterSystem = null;
+    this.shotStyle = shotStyle(config.shotStyle);
+    this.aimGuide = config.aimGuide === true;
+    this.compensateDrop = config.compensateDrop === true;
 
     this.loadModel();
   }
@@ -306,38 +311,6 @@ export class GunItem extends Item {
     if (this.model) callback();
   }
 
-  shouldIgnoreAimHit(object: any, context: any) {
-    let obj = object;
-    const character = context?.character;
-    const localModelRoots = [
-      character?.glbModel?.model,
-      character?.polygonModel?.model,
-      character?.polygonModelSkin?.model,
-      (context as any)?.game?.fxBlasterSystem?.meshGroup,
-      this.equipGroup,
-      this.transformGroup,
-      this.model
-    ].filter(Boolean);
-
-    while (obj) {
-      if (
-        localModelRoots.includes(obj) ||
-        obj.userData?.ignoreRaycast ||
-        (obj.userData?.isPlayer && obj.userData?.isLocalPlayer) ||
-        (obj as any).isLine ||
-        obj.type === "AxesHelper" ||
-        obj.userData?.isGizmo ||
-        obj.visible === false
-      ) {
-        return true;
-      }
-
-      obj = obj.parent;
-    }
-
-    return false;
-  }
-
   use(context: ItemContext) {
     if (context && context.isRightClick) return false;
     if (this.isReloading) return false;
@@ -346,8 +319,6 @@ export class GunItem extends Item {
     if (now - this.lastShotTime < this.cooldown) return false;
 
     this.lastShotTime = now;
-
-    console.log("Bang!");
 
     if (this.actionShoot && (!this.actionReload || !this.actionReload.isRunning())) {
       this.actionShoot.enabled = true;
@@ -361,96 +332,15 @@ export class GunItem extends Item {
 
     this.gunImpulse = 0.05;
 
-    const recoilVal = this.recoil !== undefined ? this.recoil : 5.0;
-    const kickPitch = recoilVal * 0.005;
-    const kickYaw = (Math.random() - 0.5) * kickPitch * 0.8;
-
-    this.cameraRecoilTarget += kickPitch;
-    this.cameraRecoilYawTarget += kickYaw;
+    const { pitch, yawLimit } = recoilKick(this.recoil);
+    this.cameraRecoilTarget += pitch;
+    this.cameraRecoilYawTarget += (Math.random() * 2 - 1) * yawLimit;
 
     if (context.registerProjectile) {
-      const startPos = new THREE.Vector3();
-
-      if (this.model) {
-        this.model.getWorldPosition(startPos);
-
-        const forward = new THREE.Vector3();
-        if (context.camera) {
-          context.camera.getWorldDirection(forward);
-        } else {
-          forward.copy(context.direction).normalize();
-        }
-
-        startPos.add(forward.multiplyScalar(0.8));
-      } else {
-        const offset = new THREE.Vector3(0.3, -0.3, -1.0);
-        if (this.equippedHand === "left") offset.x = -0.3;
-        startPos.copy(offset);
-
-        if (context.camera) {
-          startPos.applyQuaternion(context.camera.quaternion);
-          startPos.add(context.camera.position);
-        } else {
-          startPos.add(context.origin);
-        }
-      }
-
-      const targetPoint = new THREE.Vector3();
-      let hitTarget = false;
-
-      if (context.camera && context.scene) {
-        const raycaster = new THREE.Raycaster();
-        raycaster.setFromCamera(new THREE.Vector2(0, 0), context.camera);
-
-        const intersects = raycaster.intersectObjects(context.scene.children, true);
-
-        for (const hit of intersects) {
-          if (this.shouldIgnoreAimHit(hit.object, context)) continue;
-
-          targetPoint.copy(hit.point);
-          hitTarget = true;
-          break;
-        }
-
-        if (!hitTarget) {
-          targetPoint.copy(context.camera.position).add(raycaster.ray.direction.multiplyScalar(100));
-        }
-      } else {
-        targetPoint.copy(context.origin).add(context.direction.clone().multiplyScalar(100));
-      }
-
-      const trajectoryDir = targetPoint.clone().sub(startPos).normalize();
-
-      const projType = this.projectileType || "bullet";
-      const speed = this.shotSpeed !== undefined ? this.shotSpeed : 50;
-      const drop = this.bulletDrop !== undefined ? this.bulletDrop : 1.0;
-      const tracerSpeed = projType === "bullet" ? speed * 3.0 : speed;
-      const tracerLength = THREE.MathUtils.clamp(Math.max(tracerSpeed, 0) * 0.05, 0.5, 10.0);
-
-      const shotBlasterSystem = (context as any).game?.fxBlasterSystem || this.blasterSystem;
-
-      if ((projType === "bullet" || this.hasTracer) && context.scene) {
-        if (!shotBlasterSystem && !(context as any).game?.fxBlasterSystem) {
-          this.blasterSystem = new BlasterSystem(context.scene);
-        }
-      }
-
-      let tempTracer = null;
-      if (projType === "bullet" && context.scene) {
-        const activeBlasterSystem = (context as any).game?.fxBlasterSystem || this.blasterSystem;
-        const tracer = activeBlasterSystem.CreateParticle();
-        tracer.Start.copy(startPos);
-
-        tracer.End = trajectoryDir.clone().multiplyScalar(tracerLength).add(startPos);
-        tracer.Velocity = trajectoryDir.clone().multiplyScalar(tracerSpeed);
-
-        tracer.Colours = [new THREE.Color(0xffff88), new THREE.Color(0xffaa00)];
-        tracer.Length = tracerLength;
-        tracer.Life = 0.5;
-        tracer.TotalLife = 0.5;
-        tracer.Width = 0.05;
-        tempTracer = tracer;
-      }
+      const { muzzle: startPos, direction: trajectoryDir } = aimShot(context, this);
+      const projType = this.projectileType;
+      const speed = shotSpeed(this.shotSpeed);
+      const drop = dropScale(this.bulletDrop);
 
       const proj = new Projectile(
         context.scene,
@@ -472,9 +362,9 @@ export class GunItem extends Item {
       proj.tracerDestroyOnCollision = this.tracerDestroyOnCollision;
       proj.tracerStayForever = this.tracerStayForever;
       proj.tracerCollisionVFX = this.tracerCollisionVFX;
-      proj.blasterSystem = (context as any).game?.fxBlasterSystem || this.blasterSystem;
+      proj.blasterSystem = context.game?.fxBlasterSystem;
       proj.particleSystem = context.particleSystem;
-      proj.initialTracer = tempTracer;
+      proj.shotStyle = shotStyle(this.shotStyle);
       proj.ownerColliderHandle = (context as any).character?.collider?.handle ?? null;
       context.registerProjectile(proj);
 
@@ -495,7 +385,7 @@ export class GunItem extends Item {
           this.tracerDestroyOnCollision,
           this.tracerStayForever,
           this.tracerCollisionVFX,
-          { id: this.id, label: this.name }
+          { id: this.id, label: this.name, shotStyle: proj.shotStyle }
         );
       }
 
@@ -622,9 +512,6 @@ export class GunItem extends Item {
       this.mixer.update(dt);
     }
 
-    if (this.blasterSystem) {
-      this.blasterSystem.Update(dt);
-    }
 
     const handOffsetAdjusted = this.handOffset.clone();
     this.transformGroup.scale.set(1, 1, 1);
@@ -733,6 +620,9 @@ export class GunItem extends Item {
       bulletDrop: this.bulletDrop,
       hasTracer: this.hasTracer,
       hasTrajectoryLine: this.hasTrajectoryLine,
+      shotStyle: shotStyle(this.shotStyle),
+      aimGuide: this.aimGuide,
+      compensateDrop: this.compensateDrop,
       rebote: this.rebote,
       hasImpactEffect: this.hasImpactEffect,
       customTracerVFX: this.customTracerVFX,

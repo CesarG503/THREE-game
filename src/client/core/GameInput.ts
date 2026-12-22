@@ -34,7 +34,7 @@ export function setupGameInput(this: Game) {
 
 		if (key === "x" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
 			this.inputManager?.enabled && !this.cameraController?.isPaused && !this.cameraController?.isUIOpen &&
-			!this.cameraController?.uiCheckCallback?.() && this.rimSystem?.trigger()) {
+			!this.cameraController?.uiCheckCallback?.() && this.rimSystem?.toggleFocus()) {
 			e.preventDefault();
 			return;
 		}

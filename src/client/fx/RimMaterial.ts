@@ -40,6 +40,7 @@ const fragmentShader = /* glsl */ `
   uniform highp sampler2D nearestTarget;
   uniform vec3 tint, viewer;
   uniform float uOpacity, radius, exponent, spacing, thickness, fill, grid;
+  uniform int edgeWidth;
   float line(vec2 p) {
     vec2 w = max(fwidth(p),vec2(0.0001));
     vec2 d = abs(fract(p+0.5)-0.5);
@@ -58,15 +59,16 @@ const fragmentShader = /* glsl */ `
     if (attenuation <= 0.0) discard;
     float rim = pow(1.0-clamp(dot(normalize(vNormal),normalize(vView)),0.0,1.0),exponent);
     // Screen-space outline also works on a flat, front-facing box.
-    float edge = max(max(texelFetchOffset(nearestTarget,p,0,ivec2(1,0)).r,texelFetchOffset(nearestTarget,p,0,ivec2(-1,0)).r),
-      max(texelFetchOffset(nearestTarget,p,0,ivec2(0,1)).r,texelFetchOffset(nearestTarget,p,0,ivec2(0,-1)).r));
+    ivec2 dx = ivec2(edgeWidth,0), dy = dx.yx;
+    float edge = max(max(texelFetch(nearestTarget,p+dx,0).r,texelFetch(nearestTarget,p-dx,0).r),
+      max(texelFetch(nearestTarget,p+dy,0).r,texelFetch(nearestTarget,p-dy,0).r));
     rim = max(rim, step(1.0,edge));
     float interior = fill;
     if (grid > 0.5) {
       vec3 q = vLocal / spacing;
       vec3 n = abs(cross(dFdx(q),dFdy(q)));
       n /= max(0.000001,n.x+n.y+n.z);
-      interior = 0.68 * dot(n,vec3(line(q.yz),line(q.xz),line(q.xy)));
+      interior = dot(n,vec3(line(q.yz),line(q.xz),line(q.xy)));
     }
     gl_FragColor = vec4(tint, uOpacity * attenuation * mix(interior,1.0,rim));
     #include <colorspace_fragment>
@@ -80,22 +82,28 @@ export function rimMaterial(depth?: THREE.DepthTexture) {
       maskMap: new THREE.Uniform(null), maskTransform: new THREE.Uniform(new THREE.Matrix3()), cutoff: new THREE.Uniform(0),
       nearestTarget: new THREE.Uniform(depth), viewer: new THREE.Uniform(new THREE.Vector3()),
       tint: new THREE.Uniform(new THREE.Color()), uOpacity: new THREE.Uniform(0),
-      radius: new THREE.Uniform(0), exponent: new THREE.Uniform(0), spacing: new THREE.Uniform(0),
+      edgeWidth: new THREE.Uniform(2), radius: new THREE.Uniform(0), exponent: new THREE.Uniform(0), spacing: new THREE.Uniform(0),
       thickness: new THREE.Uniform(0), fill: new THREE.Uniform(0), grid: new THREE.Uniform(0)
     },
     side: THREE.FrontSide, depthTest: true, depthWrite: !depth, colorWrite: !!depth,
     transparent: !!depth, depthFunc: depth ? THREE.GreaterDepth : THREE.LessEqualDepth,
-    blending: depth ? THREE.AdditiveBlending : THREE.NoBlending,
+    // A fully opaque contour retains its colour even against a white wall.
+    blending: depth ? THREE.NormalBlending : THREE.NoBlending,
     polygonOffset: !!depth, polygonOffsetUnits: -1
   });
   return material;
 }
 
-export function styleRim(material: THREE.ShaderMaterial, g: RimGroup, viewer: THREE.Vector3, time: number, envelope: number) {
+export function styleRim(material: THREE.ShaderMaterial, g: RimGroup, viewer: THREE.Vector3, time: number) {
   const u = material.uniforms;
   u.viewer.value.copy(viewer);
-  u.tint.value.set(g.color);
-  u.uOpacity.value = g.opacity * envelope * (1 - g.amplitude * (0.5 + 0.5*Math.cos(2*Math.PI*g.frequency*time)));
+  material.depthFunc = g.occludedOnly ? THREE.GreaterDepth : THREE.AlwaysDepth;
+  u.edgeWidth.value = Math.round(g.width);
+  // Keep alpha independent of the pulse. HDR emission reaches Bloom in the
+  // camera pipeline before the final colour conversion.
+  const pulse = g.pulse ? 1 - g.amplitude * (0.5 + 0.5*Math.cos(2*Math.PI*g.frequency*time)) : 1;
+  u.tint.value.set(g.color).multiplyScalar(pulse * (g.neon ? g.emission : 1));
+  u.uOpacity.value = g.opacity;
   u.radius.value = g.radius;
   u.exponent.value = g.fresnel;
   u.spacing.value = g.spacing;

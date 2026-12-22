@@ -60,6 +60,7 @@ function range([title,min,max,step]: readonly [string,number,number,number], val
 function mark(game: Game, obj: Object3D, id?: string) {
   if (id) obj.userData.rimGroupId = id;
   else delete obj.userData.rimGroupId;
+  game.rimSystem?.track(obj);
   game.broadcastObjectUpdate?.(obj);
 }
 
@@ -101,10 +102,9 @@ export class RimPanel {
   private selected = "";
   private open = false;
   private body = element("div","","rim-body");
-  private status = element("small");
+  private bloomHint = element("small");
   constructor(private game: Game) {
     this.element.setAttribute("aria-label","Shaders de jugabilidad");
-    this.status.setAttribute("role","status");
     this.refresh();
   }
 
@@ -113,15 +113,22 @@ export class RimPanel {
     const details = element("details");
     details.open = this.open || this.config.enabled;
     details.ontoggle = () => { if (details.isConnected) this.open = details.open; };
-    details.append(element("summary","Rayos X por oclusión · Rim y Fresnel"),this.body);
+    details.append(element("summary","Rayos X · Rim y Fresnel"),this.body);
     this.element.replaceChildren(element("h3","Shaders de jugabilidad"),details);
     this.draw();
   }
 
   private save(redraw = false) {
     this.game.updateEnvironmentConfig({rim:this.config});
-    this.status.textContent = "";
     if (redraw) this.draw();
+  }
+
+  refreshBloom() {
+    const bloom = this.game.environmentConfig?.cameraLayers?.some((layer: {effect:string;enabled:boolean;strength:number}) =>
+      layer.effect==="bloom" && layer.enabled && layer.strength>0);
+    this.bloomHint.textContent = bloom
+      ? "Bloom activo. Ajusta el brillo con la intensidad del neón."
+      : "Activa Resplandor (Bloom) en Shaders de cámara para ver el halo.";
   }
 
   private roleList(title: string, ids: string[]) {
@@ -144,15 +151,20 @@ export class RimPanel {
     const marked = (this.game.sceneManager.scene.children as Object3D[]).filter(o => o.userData.isEditableMapObject &&
       !o.userData.isEditorGroupPivot && o.userData.rimGroupId);
     const top = element("div","","shader-actions");
-    const test = button("Probar pulso",()=>{
-      this.status.textContent = this.game.rimSystem.trigger() ? "Pulso iniciado" : "Espera a que termine la recarga.";
-    });
-    test.disabled = !c.enabled;
     top.append(check("Activar Rayos X",c.enabled,v=>{ c.enabled=v; this.save(true); }),
-      check("Pulsos automáticos",c.auto,v=>{ c.auto=v; this.save(); }),test,this.status);
-    const timing = element("div","","rim-grid");
-    timing.append(range(["Duración (s)",0.5,8,0.5],c.duration,v=>{c.duration=v;this.save();}),
-      range(["Recarga (s)",2,60,1],c.cooldown,v=>{c.cooldown=v;this.save();}));
+      check("Enfoque con X",c.focusEnabled,v=>{ c.focusEnabled=v; this.save(true); }));
+    const focus = element("div","","rim-grid");
+    if (c.focusEnabled) {
+      const preview = button(this.game.rimSystem.focused ? "Salir del enfoque" : "Probar enfoque",()=>{
+        if (this.game.rimSystem.toggleFocus()) this.draw();
+      });
+      preview.disabled = !c.enabled;
+      top.append(preview);
+      focus.append(range(["Oscurecer entorno (%)",0,100,1],c.dim,v=>{c.dim=v;this.save();}),
+        range(["Desaturar entorno (%)",0,100,1],c.desaturate,v=>{c.desaturate=v;this.save();}));
+    }
+    const hint = "Los grupos activos se resaltan siempre dentro de su radio." +
+      (c.focusEnabled ? " Pulsa X para atenuar el entorno y vuelve a pulsar X para restaurarlo." : "");
     const tabs = element("div","","shader-actions rim-tabs");
     for (const g of c.groups) {
       const tab = button(g.name,()=>{this.selected=g.id;this.draw();});
@@ -204,10 +216,22 @@ export class RimPanel {
     const look = element("div","","shader-actions");
     look.append(color,select("Estilo del rim",rimStyles,group.style,v=>{group.style=v as RimGroup["style"];this.save(true);}));
     rules.append(element("span","Aspecto"),look);
+    const effects = element("div","","shader-actions");
+    effects.append(check("Solo detrás de obstáculos",group.occludedOnly,v=>{group.occludedOnly=v;this.save();}),
+      check("Pulso",group.pulse,v=>{group.pulse=v;this.save(true);}),
+      check("Neón",group.neon,v=>{group.neon=v;this.save(true);}));
+    rules.append(element("span","Efectos del grupo"),effects);
+    if (group.neon) {
+      this.refreshBloom();
+      rules.append(element("span","Resplandor"),this.bloomHint);
+    }
     const controls = element("div","","rim-grid");
     for (const key of Object.keys(rimLimits) as (keyof typeof rimLimits)[]) {
       if ((key==="thickness" || key==="spacing") && group.style!=="grid" || key==="fill" && group.style!=="fill") continue;
-      controls.append(range(rimLimits[key],group[key],v=>{group[key]=v;this.save();}));
+      if ((key==="frequency" || key==="amplitude") && !group.pulse || key==="emission" && !group.neon) continue;
+      if (key==="opacity") controls.append(range([rimLimits.opacity[0],0,100,1],Math.round(group.opacity*100),
+        v=>{group.opacity=v/100;this.save();}));
+      else controls.append(range(rimLimits[key],group[key],v=>{group[key]=v;this.save();}));
     }
     const list = element("div","","rim-list");
     list.append(element("strong","Objetos marcados · "+members.length),
@@ -223,7 +247,6 @@ export class RimPanel {
       row.append(element("span",label),select("Mover "+label,options(c.groups),group.id,assign),button("Quitar",()=>assign()));
       list.append(row);
     }
-    this.body.replaceChildren(top,element("small","Pulsa X durante la partida. Solo se resalta la parte oculta y el alcance disminuye con la distancia."),
-      timing,tabs,head,rules,controls,element("small","Si un jugador coincide con varios grupos, gana la prioridad más alta. En empate se usa el primero."),list);
+    this.body.replaceChildren(top,element("small",hint),focus,tabs,head,rules,controls,element("small","Si un jugador coincide con varios grupos, gana la prioridad más alta. En empate se usa el primero."),list);
   }
 }

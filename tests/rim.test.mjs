@@ -5,7 +5,8 @@ import { createServer } from 'vite';
 const server = await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',logLevel:'error', optimizeDeps:{noDiscovery:true,include:[]}});
 after(()=>server.close());
 const {normalizeRim,playerRim,rimGroup,viewerAllowed} = await server.ssrLoadModule('/src/client/fx/RimSettings.ts');
-const {RimPulse} = await server.ssrLoadModule('/src/client/fx/RimSystem.ts');
+const {rimMaterial,styleRim} = await server.ssrLoadModule('/src/client/fx/RimMaterial.ts');
+import * as THREE from 'three';
 
 test('Rim defaults do not reveal players and map data is bounded',()=>{
   const cfg=normalizeRim();
@@ -15,7 +16,15 @@ test('Rim defaults do not reveal players and map data is bounded',()=>{
   const g=rimGroup('target','Targets',{radius:999,opacity:2,thickness:0,fresnel:-1});
   const next=normalizeRim({duration:100,cooldown:-1,groups:[g,g,null]});
   assert.equal(next.groups.length,1);
-  assert.deepEqual([next.duration,next.cooldown,next.groups[0].radius,next.groups[0].opacity,next.groups[0].thickness,next.groups[0].fresnel],[8,2,100,0.45,2,2]);
+  assert.equal("duration" in next || "cooldown" in next || "auto" in next,false);
+  assert.deepEqual([next.groups[0].radius,next.groups[0].opacity,next.groups[0].thickness,next.groups[0].fresnel],[100,1,2,2]);
+  assert.ok(cfg.groups.every(g=>g.opacity===1 && !g.pulse && !g.neon && !g.occludedOnly));
+  for(const opacity of [0.33,0.45,0.22]){
+    const legacy={...g,opacity};
+    delete legacy.pulse;
+    assert.equal(normalizeRim({groups:[legacy]}).groups[0].opacity,opacity===0.22?0.22:1);
+    assert.equal(normalizeRim({groups:[{...g,opacity}]}).groups[0].opacity,opacity);
+  }
 });
 
 test('Rim role rules separate viewers from targets and resolve priorities',()=>{
@@ -36,19 +45,23 @@ test('Rim role rules separate viewers from targets and resolve priorities',()=>{
   assert.equal(playerRim(groups,'a','a').id,'any');
 });
 
-test('Rim pulses fade, expire and respect cooldown in manual and automatic modes',()=>{
-  const pulse=new RimPulse(), c=normalizeRim({enabled:true,duration:2,cooldown:3});
-  assert.equal(pulse.value(c,10),0);
-  assert.equal(pulse.trigger(c,10),true);
-  assert.ok(pulse.value(c,10.1)>0 && pulse.value(c,10.1)<1);
-  assert.equal(pulse.value(c,11),1);
-  assert.equal(pulse.value(c,12),0);
-  assert.equal(pulse.trigger(c,13),false);
-  c.auto=true;
-  assert.equal(pulse.value(c,14),0);
-  assert.equal(pulse.value(c,15),0);
-  assert.equal(pulse.value(c,16),1);
-  assert.equal(pulse.value(c,17),0);
-  c.enabled=false;
-  assert.equal(pulse.trigger(c,25),false);
+test('Rim pulse changes only group brightness and neon feeds HDR colour into Bloom',()=>{
+  const mat=rimMaterial(new THREE.DepthTexture(1,1));
+  const group=rimGroup('a','A',{color:'#00ffff',frequency:1,amplitude:0.4});
+  function sample(time) {
+    styleRim(mat,group,new THREE.Vector3(),time);
+    assert.equal(mat.uniforms.uOpacity.value,1);
+    assert.equal(mat.depthWrite,false);
+    return mat.uniforms.tint.value.g;
+  }
+  assert.equal(sample(0),1);
+  assert.equal(sample(100.5),1);
+  assert.equal(mat.depthFunc,THREE.AlwaysDepth);
+  group.pulse=true;
+  assert.equal(sample(0),0.6);
+  assert.equal(sample(0.5),1);
+  group.neon=group.occludedOnly=true;
+  assert.equal(sample(0.5),group.emission);
+  assert.equal(mat.depthFunc,THREE.GreaterDepth);
+  mat.dispose();
 });

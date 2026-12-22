@@ -2,27 +2,7 @@ import * as THREE from "three";
 import { normalizeRim, playerRim, viewerAllowed, type RimSettings, type RimGroup } from "./RimSettings";
 import { rimMaterial, styleRim } from "./RimMaterial";
 import type { Game } from "../Game";
-
-export class RimPulse {
-  start = -Infinity;
-  next = 0;
-
-  trigger(config: RimSettings, now: number) {
-    if (!config.enabled || now < this.next) return false;
-    this.start = now;
-    this.next = now + config.duration + config.cooldown;
-    return true;
-  }
-
-  value(config: RimSettings, now: number) {
-    if (!config.enabled) return 0;
-    if (config.auto && now >= this.next) this.trigger(config,now);
-    const elapsed = now - this.start;
-    if (elapsed < 0 || elapsed >= config.duration) return 0;
-    const fade = Math.min(0.35,config.duration*0.3);
-    return THREE.MathUtils.smoothstep(Math.min(elapsed,config.duration-elapsed),0,fade);
-  }
-}
+import { RimFocus } from "./RimFocus";
 
 // Share source geometry, skinning and morphs without adding anything to the map,
 // changing its materials, collider hierarchy, animation or serialized state.
@@ -58,43 +38,70 @@ function makeProxy(mesh: THREE.Mesh, material: THREE.Material) {
 
 export class RimSystem {
   private config = normalizeRim();
-  private pulse = new RimPulse();
+  private focus?: RimFocus;
+  private focusAmount = 0;
+  private lastFrame = 0;
+  private focusing = false;
+  get focused() { return this.focusing; }
   private targets = new THREE.Scene();
   private depthPass = rimMaterial();
   private buffer?: THREE.WebGLRenderTarget;
   private materials = new Map<string,THREE.ShaderMaterial>();
+  private styled = new Set<string>();
   private proxies = new WeakMap<THREE.Mesh,THREE.Mesh>();
   private eye = new THREE.Vector3();
   private view = new THREE.Vector3();
   private size = new THREE.Vector2();
   private groups = new Map<string,RimGroup>();
-  private marked: THREE.Object3D[] = [];
-  private scannedAt = -Infinity;
+  private marked = new Set<THREE.Object3D>();
+  private onAdd = ({child}: {child: THREE.Object3D}) => this.track(child);
+  private onRemove = ({child}: {child: THREE.Object3D}) => this.marked.delete(child);
 
   constructor(private game: Game) {
     this.targets.matrixWorldAutoUpdate = false;
+    const scene = game.sceneManager.scene;
+    scene.addEventListener("childadded", this.onAdd);
+    scene.addEventListener("childremoved", this.onRemove);
+  }
+
+  // A map object may be marked after scene.add (loading, collaboration or H).
+  // Keep just those roots instead of scanning the entire scene every frame.
+  track(obj: THREE.Object3D) {
+    if (obj.parent === this.game.sceneManager.scene && obj.userData.rimGroupId &&
+        obj.userData.isEditableMapObject && !obj.userData.isEditorGroupPivot) this.marked.add(obj);
+    else this.marked.delete(obj);
   }
 
   configure(config: RimSettings) {
+    if (config.enabled && !this.config.enabled) {
+      for (const obj of this.game.sceneManager.scene.children) this.track(obj);
+    }
     this.config = config;
-    this.pulse = new RimPulse();
+    if (!config.enabled || !config.focusEnabled) this.clearFocus();
     this.groups = new Map(config.groups.map(g => [g.id,g]));
-    this.marked = [];
-    this.scannedAt = -Infinity;
     for (const [id,mat] of this.materials) if (!this.groups.has(id)) {
       mat.dispose();
       this.materials.delete(id);
     }
-    if (!config.enabled) this.dispose();
+    if (!config.enabled) this.freeBuffers();
   }
 
-  trigger(now = performance.now()/1000) {
-    if (this.game.character?.isDead || this.game.checkpointSystem?.recovery?.active) return false;
-    return this.pulse.trigger(this.config,now);
+  toggleFocus() {
+    if (!this.config.enabled || !this.config.focusEnabled ||
+        this.game.character?.isDead || this.game.checkpointSystem?.recovery?.active) return false;
+    this.focusing = !this.focusing;
+    return true;
   }
 
-  private collect(root: THREE.Object3D | undefined, group: RimGroup, time: number, envelope: number) {
-    if (!root?.visible || !root.parent || root.userData.invisible || root.userData.opacity === 0) return;
+  clearFocus() {
+    this.focusing = false;
+    this.focusAmount = 0;
+    this.focus?.dispose();
+    this.focus = undefined;
+  }
+
+  private collect(root: THREE.Object3D | undefined, group: RimGroup, time: number) {
+    if (group.opacity <= 0 || !root?.visible || !root.parent || root.userData.invisible || root.userData.opacity === 0) return;
     if (root.position.distanceToSquared(this.eye) > group.radius ** 2) return;
     if (!this.buffer) {
       this.buffer = new THREE.WebGLRenderTarget(1,1,{
@@ -106,7 +113,10 @@ export class RimSystem {
       material = rimMaterial(this.buffer.depthTexture!);
       this.materials.set(group.id, material);
     }
-    styleRim(material,group,this.view,time,envelope);
+    if (!this.styled.has(group.id)) {
+      styleRim(material,group,this.view,time);
+      this.styled.add(group.id);
+    }
     root.traverseVisible(node => {
       if (!(node instanceof THREE.Mesh) || !node.geometry.attributes.position ||
           node.userData.isRoleVisual || node.userData.isRoleOutline || node.userData.isEditorHelper || node.userData.isMapBorder) return;
@@ -126,24 +136,26 @@ export class RimSystem {
 
   // Called with the world framebuffer still bound, before camera effects and HUD.
   render(renderer: THREE.WebGLRenderer, camera: THREE.Camera, now = performance.now()/1000) {
-    if (!this.config.enabled || this.game.character?.isDead || this.game.checkpointSystem?.recovery?.active) return;
-    const envelope = this.pulse.value(this.config,now);
-    if (!envelope) return;
+    if (!this.config.enabled) return;
+    if (this.game.character?.isDead || this.game.checkpointSystem?.recovery?.active) {
+      this.clearFocus();
+      return;
+    }
+    const step = Math.max(0, now - this.lastFrame) * 5;
+    this.lastFrame = now;
+    this.focusAmount = THREE.MathUtils.clamp(this.focusAmount + (this.focusing ? step : -step),0,1);
+    if (this.focusAmount > 0) {
+      this.focus ??= new RimFocus();
+      this.focus.draw(renderer,this.config,THREE.MathUtils.smoothstep(this.focusAmount,0,1));
+    }
     const viewer = this.game.character.activeRoleId || null;
+    this.styled.clear();
     this.eye.copy(this.game.character.getPosition());
     this.view.copy(this.eye).applyMatrix4(camera.matrixWorldInverse);
     const scene = this.game.sceneManager.scene;
-    // Only scan map roots at the beginning of a pulse. Revocations, removals
-    // and role changes below take effect even during an active pulse.
-    if (this.scannedAt !== this.pulse.start) {
-      this.scannedAt = this.pulse.start;
-      this.marked = scene.children.filter((o: THREE.Object3D) => o.userData.isEditableMapObject &&
-        !o.userData.isEditorGroupPivot && this.groups.has(o.userData.rimGroupId));
-    }
-    const time = now - this.pulse.start;
     for (const obj of this.marked) {
       const group = this.groups.get(obj.userData.rimGroupId);
-      if (obj.parent === scene && group && viewerAllowed(group,viewer)) this.collect(obj,group,time,envelope);
+      if (obj.parent === scene && group && viewerAllowed(group,viewer)) this.collect(obj,group,now);
     }
     const network = this.game.networkManager;
     network?.remotePlayers?.forEach((player: any, id: string) => {
@@ -152,7 +164,7 @@ export class RimSystem {
       if (!group) return;
       const controller = player.currentType === "glb" ? player.glbModel :
         player.currentType === "polygon" ? player.polygonModel : player.polygonModelSkin;
-      this.collect(controller?.model, group, time, envelope);
+      this.collect(controller?.model, group, now);
     });
     if (!this.targets.children.length || !this.buffer) return;
     const output = renderer.getRenderTarget();
@@ -177,7 +189,15 @@ export class RimSystem {
   }
 
   dispose() {
-    this.marked = [];
+    const scene = this.game.sceneManager.scene;
+    scene.removeEventListener("childadded", this.onAdd);
+    scene.removeEventListener("childremoved", this.onRemove);
+    this.marked.clear();
+    this.clearFocus();
+    this.freeBuffers();
+  }
+
+  private freeBuffers() {
     this.depthPass.dispose();
     this.buffer?.dispose();
     this.buffer = undefined;

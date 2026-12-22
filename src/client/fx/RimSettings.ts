@@ -16,6 +16,11 @@ export interface RimGroup {
   color: string;
   radius: number;
   opacity: number;
+  width: number;
+  occludedOnly: boolean;
+  pulse: boolean;
+  neon: boolean;
+  emission: number;
   fresnel: number;
   frequency: number;
   amplitude: number;
@@ -26,28 +31,31 @@ export interface RimGroup {
 }
 export interface RimSettings {
   enabled: boolean;
-  auto: boolean;
-  duration: number;
-  cooldown: number;
+  focusEnabled: boolean;
+  dim: number;
+  desaturate: number;
   groups: RimGroup[];
 }
 
 export const rimLimits = {
   radius: ["Radio máximo (m)", 1, 100, 1],
-  opacity: ["Opacidad", 0.15, 0.45, 0.01],
+  opacity: ["Opacidad (%)", 0, 1, 0.01],
+  width: ["Grosor del borde (px)", 1, 5, 1],
+  emission: ["Intensidad del neón", 1, 16, 0.25],
   fresnel: ["Exponente Fresnel", 2, 3.5, 0.05],
   frequency: ["Pulso (Hz)", 0.1, 2, 0.05],
   amplitude: ["Amplitud", 0, 0.45, 0.01],
   spacing: ["Separación de rejilla (m)", 0.04, 1, 0.01],
   thickness: ["Grosor de línea (%)", 2, 6, 0.5],
-  fill: ["Intensidad del relleno", 0.05, 0.5, 0.01],
+  fill: ["Intensidad del relleno", 0.05, 1, 0.01],
   priority: ["Prioridad", 0, 100, 1]
 } as const;
 
 export function rimGroup(id: string, name: string, patch: Partial<RimGroup> = {}): RimGroup {
   return { id, name, enabled: true, players: "objects", roles: [], viewers: null,
-    style: "outline", color: "#44eaff", radius: 30, opacity: 0.33, fresnel: 2.6,
-    frequency: 0.65, amplitude: 0.2, spacing: 0.18, thickness: 4, fill: 0.22, priority: 10, ...patch };
+    style: "outline", color: "#44eaff", radius: 30, opacity: 1, width: 2, fresnel: 2.6,
+    occludedOnly: false, pulse: false, neon: false, emission: 5,
+    frequency: 0.65, amplitude: 0.2, spacing: 0.18, thickness: 4, fill: 1, priority: 10, ...patch };
 }
 
 function defaults() {
@@ -72,6 +80,9 @@ export function normalizeRim(raw?: Partial<RimSettings> | null): RimSettings {
     if (typeof row?.id !== "string" || !row.id || groups.some(g => g.id === row.id)) continue;
     const g = rimGroup(row.id, typeof row.name === "string" && row.name.trim() ? row.name.trim().slice(0,60) : "Grupo");
     g.enabled = row.enabled === true;
+    g.occludedOnly = row.occludedOnly === true;
+    g.pulse = row.pulse === true;
+    g.neon = row.neon === true;
     if (Object.hasOwn(targetModes,row.players)) g.players = row.players;
     g.roles = ids(row.roles);
     g.viewers = row.viewers === null ? null : ids(row.viewers);
@@ -81,10 +92,15 @@ export function normalizeRim(raw?: Partial<RimSettings> | null): RimSettings {
       const [,min,max] = rimLimits[key];
       g[key] = clamp(row[key],g[key],min,max);
     }
+    // Upgrade the old preset and old maximum. Keep customized values in new maps.
+    if (!Object.hasOwn(row,"pulse")) {
+      if (row.opacity === 0.33 || row.opacity === 0.45) g.opacity = 1;
+      if (row.fill === 0.22) g.fill = 1;
+    }
     groups.push(g);
   }
-  return { enabled: raw?.enabled === true, auto: raw?.auto === true,
-    duration: clamp(raw?.duration, 3, 0.5, 8), cooldown: clamp(raw?.cooldown, 6, 2, 60),
+  return { enabled: raw?.enabled === true, focusEnabled: raw?.focusEnabled !== false,
+    dim: clamp(raw?.dim, 77, 0, 100), desaturate: clamp(raw?.desaturate, 100, 0, 100),
     groups: groups.length ? groups : defaults() };
 }
 

@@ -1103,6 +1103,7 @@ export class ConstructionMenu {
 
         this.cameraShaderPanel = new CameraShaderPanel(cameraLayers => {
             this.game.updateEnvironmentConfig({ cameraLayers });
+            this.rimPanel?.refreshBloom();
             return this.game.environmentConfig.cameraLayers;
         });
         container.appendChild(this.cameraShaderPanel.element);

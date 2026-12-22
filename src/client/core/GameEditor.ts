@@ -96,6 +96,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	const measurable = totalObjects > 0;
 	reportProgress(measurable ? 0.05 : null, "Configuración del mapa");
 	this.editableMapObjects = [];
+	this.rimSystem?.clearFocus();
 	this.checkpointSystem?.clear();
 	this.constructionMenu?.logicSystem?.checkpointEditor?.reset();
 
@@ -219,7 +220,10 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 		const lastObj = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
 
 		if (lastObj) {
-			if (typeof data.rimGroupId === "string") lastObj.userData.rimGroupId = data.rimGroupId;
+			if (typeof data.rimGroupId === "string") {
+				lastObj.userData.rimGroupId = data.rimGroupId;
+				this.rimSystem?.track(lastObj);
+			}
 			if (data.authorId) {
 				lastObj.userData.authorId = data.authorId;
 			}
@@ -598,7 +602,10 @@ export function _loadSingleMapObject(this: any, data: any) {
 		if (!this.editableMapObjects.includes(lastObj)) {
 			this.editableMapObjects.push(lastObj);
 		}
-		if (typeof data.rimGroupId === "string") lastObj.userData.rimGroupId = data.rimGroupId;
+		if (typeof data.rimGroupId === "string") {
+			lastObj.userData.rimGroupId = data.rimGroupId;
+			this.rimSystem?.track(lastObj);
+		}
 		if (data.authorId) {
 			lastObj.userData.authorId = data.authorId;
 		}

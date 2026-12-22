@@ -2651,7 +2651,7 @@ test('world brushes stay aligned on walls and floors and camera layers share a d
   expect(result.unmaskedPasses).not.toContain('CharacterMask');
 });
 
-test('rim pulse draws only the occluded part of eligible targets and works with camera effects',async({page})=>{
+test('rim stays visible, respects role and occlusion settings, focuses the scene and feeds Bloom',async({page})=>{
   const errors:string[]=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',m=>{if(/shader error|VALIDATE_STATUS|INVALID_FRAMEBUFFER|GL_INVALID_OPERATION|WebGLProgram:/i.test(m.text()))errors.push(m.text());});
@@ -2691,16 +2691,28 @@ test('rim pulse draws only the occluded part of eligible targets and works with 
       }
       return changed;
     }
-    function pulse(){
+    function apply(){
       rim.configure(normalizeRim(config));
-      rim.trigger(now-1);
       return capture();
     }
-    const base=capture(),active=pulse(),image=canvas.toDataURL();
-    now+=4;
-    const expired=diff(base,capture());
+    const base=capture(),active=apply(),image=canvas.toDataURL();
+    now+=120;
+    const stable=diff(active,capture());
+    rim.toggleFocus();
+    now+=1;
+    const dimmed=capture(), focus=canvas.toDataURL();
+    const brightness=(a:Uint8ClampedArray)=>a[(40*480+385)*4+1];
+    const focusRatio=brightness(dimmed)/brightness(active);
+    rim.toggleFocus();
+    now+=1;
+    const restored=diff(active,capture());
+    config.groups[0].occludedOnly=true;
+    const behind=apply();
+    const onlyBehind=diff(base,behind,241,480);
+    const obstacle=diff(base,behind,0,239);
+    config.groups[0].occludedOnly=false;
     delete target.userData.rimGroupId;
-    const unmarked=diff(base,pulse());
+    const unmarked=diff(base,capture());
     const net=g.networkManager;
     const sendRole=(roleId:string)=>net.updateRemotePlayer('other',{x:-2.6,y:4,z:0.4},0,{roleId,modelType:'polygon'});
     sendRole('pilot');
@@ -2709,7 +2721,7 @@ test('rim pulse draws only the occluded part of eligible targets and works with 
     player.update(0.016);
     const team=config.groups.find((g:any)=>g.id==='team');
     team.enabled=true;
-    const ally=diff(base,pulse()), remote=canvas.toDataURL();
+    const ally=diff(base,apply()), remote=canvas.toDataURL();
     sendRole('other');
     const rival=diff(base,capture());
     sendRole('pilot');
@@ -2717,28 +2729,43 @@ test('rim pulse draws only the occluded part of eligible targets and works with 
     const dead=diff(base,capture());
     net.deadPlayerIds.delete('other');
     team.viewers=['medic'];
-    const restricted=diff(base,pulse());
+    const restricted=diff(base,apply());
     net.removeRemotePlayer('other');
     target.userData.rimGroupId='goals';
     config.groups[0].radius=2;
-    const distant=diff(base,pulse());
+    const distant=diff(base,apply());
     config.groups[0].radius=30;
     wall.visible=false;
-    rim.configure(normalizeRim(config));
-    const visible=diff(capture(),pulse());
+    config.groups[0].occludedOnly=true;
+    rim.configure(normalizeRim());
+    const visible=diff(capture(),apply());
     wall.visible=true;
+    config.groups[0].occludedOnly=false;
     pipeline.configure([{effect:'vanGogh',enabled:true,strength:0.5,vanGogh:{worldAnchor:1}}]);
-    rim.configure(normalizeRim(config));
+    rim.configure(normalizeRim());
     const first=capture();
-    const combined=diff(first,pulse()), painted=canvas.toDataURL();
-    return {expired,unmarked,ally,rival,restricted,distant,visible,combined,hidden:diff(base,active,0,239),lit:diff(base,active,241,480),image,painted,remote,dead};
+    const combined=diff(first,apply()), painted=canvas.toDataURL();
+    pipeline.configure([{effect:'bloom',enabled:true,strength:0.55}]);
+    rim.toggleFocus();
+    now+=1;
+    const plain=capture();
+    config.groups[0].neon=true;
+    const bright=apply(),neon=canvas.toDataURL();
+    const halo=diff(plain,bright,158,182);
+    config.focusEnabled=false;
+    apply();
+    const focusDisabled=!rim.focused && !rim.toggleFocus();
+    return {stable,restored,focusRatio,focusDisabled,onlyBehind,obstacle,halo,unmarked,ally,rival,restricted,distant,visible,
+      combined,hidden:diff(base,active,0,239),lit:diff(base,active,241,480),image,painted,remote,dead,focus,neon};
   });
-  const {image,painted,remote,...result}=stats;
+  const {image,painted,remote,focus,neon,...result}=stats;
   const {writeFileSync}=await import('node:fs');
-  for(const [name,url] of Object.entries({image,painted,remote}))writeFileSync('test-results/rim-'+name+'.png',Buffer.from(url.split(',')[1]!,'base64'));
+  for(const [name,url] of Object.entries({image,painted,remote,focus,neon}))writeFileSync('test-results/rim-'+name+'.png',Buffer.from(url.split(',')[1]!,'base64'));
   expect(errors).toEqual([]);
-  expect(result).toMatchObject({expired:0,unmarked:0,rival:0,restricted:0,distant:0,visible:0,lit:0,dead:0});
-  for(const n of [result.hidden,result.ally,result.combined]) expect(n).toBeGreaterThan(50);
+  expect(result).toMatchObject({stable:0,restored:0,focusDisabled:true,onlyBehind:0,unmarked:0,rival:0,restricted:0,distant:0,visible:0,dead:0});
+  expect(result.focusRatio).toBeLessThan(0.5);
+  expect(result.halo).toBeGreaterThan(20);
+  for(const n of [result.hidden,result.lit,result.obstacle,result.ally,result.combined]) expect(n).toBeGreaterThan(50);
 });
 
 test('rim editor assigns objects in H, changes groups and restores rules on map load',async({page})=>{
@@ -2747,7 +2774,9 @@ test('rim editor assigns objects in H, changes groups and restores rules on map 
   page.on('pageerror',e=>errors.push(e.message));
   await page.evaluate(()=>(window as any).game.updateEnvironmentConfig({rim:{enabled:true}}));
   await page.keyboard.press('x');
-  expect(await page.evaluate(()=>Number.isFinite((window as any).game.rimSystem.pulse.start))).toBe(true);
+  expect(await page.evaluate(()=>(window as any).game.rimSystem.focused)).toBe(true);
+  await page.keyboard.press('x');
+  expect(await page.evaluate(()=>(window as any).game.rimSystem.focused)).toBe(false);
   await page.keyboard.press('h');
   await page.evaluate(()=>{
     const g=(window as any).game;
@@ -2778,6 +2807,17 @@ test('rim editor assigns objects in H, changes groups and restores rules on map 
   await panel.getByRole('group',{name:'Roles a resaltar'}).getByRole('checkbox').first().check();
   await panel.getByLabel('Estilo del rim').selectOption('grid');
   await panel.getByRole('slider',{name:'Radio máximo (m)'}).fill('45');
+  await expect(panel.getByRole('slider',{name:'Opacidad (%)'})).toHaveValue('100');
+  await panel.getByLabel('Pulso',{exact:true}).check();
+  await panel.getByRole('slider',{name:'Pulso (Hz)'}).fill('1.25');
+  await panel.getByLabel('Neón',{exact:true}).check();
+  await panel.getByRole('slider',{name:'Intensidad del neón'}).fill('6');
+  await expect(panel.getByText(/Activa Resplandor/)).toBeVisible();
+  const cameraPanel=menu.getByRole('region',{name:'Shaders de cámara'});
+  await cameraPanel.getByLabel('Efecto de cámara',{exact:true}).selectOption('bloom');
+  await cameraPanel.getByRole('button',{name:'Añadir efecto'}).click();
+  await expect(panel.getByText(/Bloom activo/)).toBeVisible();
+  await panel.getByRole('slider',{name:'Oscurecer entorno (%)'}).fill('82');
   await panel.getByRole('button',{name:'Ítems',exact:true}).click();
   await panel.locator('.rim-list select').selectOption({label:'Balizas'});
   await panel.getByRole('button',{name:'Balizas',exact:true}).click();
@@ -2788,9 +2828,9 @@ test('rim editor assigns objects in H, changes groups and restores rules on map 
     g.loadMap(map);
     const obj=g.sceneManager.scene.children.find((o:any)=>o.userData.uuid==='marked-ball');
     const rim=g.environmentConfig.rim;
-    return {enabled:rim.enabled,group:rim.groups.find((group:any)=>group.id===obj.userData.rimGroupId)};
+    return {tracked:g.rimSystem.marked.has(obj),enabled:rim.enabled,dim:rim.dim,group:rim.groups.find((group:any)=>group.id===obj.userData.rimGroupId)};
   });
-  expect(saved).toMatchObject({enabled:true,group:{name:'Balizas',radius:45,style:'grid',players:'selected'}});
+  expect(saved).toMatchObject({tracked:true,enabled:true,dim:82,group:{name:'Balizas',radius:45,style:'grid',players:'selected',pulse:true,frequency:1.25,neon:true,emission:6}});
   expect(saved.group.roles).toHaveLength(1);
   expect(errors).toEqual([]);
 });

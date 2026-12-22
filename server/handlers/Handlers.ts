@@ -1,3 +1,4 @@
+import { bounceLimit, shotLiquid } from "../shared/shotLiquid.js"
 import { shotBlast } from "../shared/shotBlast.js"
 import { shotStyle } from "../shared/shotStyle.js"
 import type { MessageRouter } from "./MessageRouter.js"
@@ -112,7 +113,9 @@ export function registerHandlers(router: MessageRouter): void {
     const weaponLabel = sanitizeLabel(msg.weaponLabel, DEATH_LIMITS.weaponLabelMax)
     const blast = shotBlast(msg.blast)
     const rebote = typeof msg.rebote === "number" ? clampNumber(msg.rebote, 0, 100, 0) : ((msg.rebote as unknown) === true ? 1 : 0)
+    const maxBounces = rebote ? bounceLimit(msg.maxBounces) : 0
     if (!rebote) blast.impacts = 1
+    else if (maxBounces) blast.impacts = Math.min(blast.impacts, maxBounces + 1)
     const shot = room.combat.registerShot(roomId, playerId, { damage: msg.damage, origin: startPos, weaponId, weaponLabel, blast })
     if (!shot) return // rate limited or shooter is dead
     const now = Date.now()
@@ -128,6 +131,8 @@ export function registerHandlers(router: MessageRouter): void {
       damage:                  shot.damage,
       drop:                    clampNumber(msg.drop, -100, 100, 1),
       rebote,
+      ...(maxBounces ? { maxBounces } : {}),
+      ...(msg.projectileType === "liquid" ? { liquid: shotLiquid(msg.liquid) } : {}),
       ...(blast.enabled ? { blast } : {}),
       hasImpactEffect:         msg.hasImpactEffect === true,
       hasTracer:               msg.hasTracer === true,

@@ -2,6 +2,7 @@
 import { MuzzleEditor } from "./MuzzleEditor";
 import { ShotPreview } from "./ShotPreview";
 import { impactResources } from "../weapons/ShotVfx";
+import { liquidControls } from "./LiquidControls";
 import { blastControls, effectScale } from "./BlastControls";
 import { shotControls } from "./ShotControls";
 import { displacement, dropScale, flightLife, flightSpeed, recoilKick } from "../weapons/Ballistics";
@@ -813,7 +814,7 @@ export class AdvancedWeaponConfigPanel {
         set('info-type', this.weapon.name);
         set('kick', THREE.MathUtils.radToDeg(kick.pitch).toFixed(2) + '°');
         set('yaw', '±' + THREE.MathUtils.radToDeg(kick.yawLimit).toFixed(2) + '°');
-        set('interval', (this.weapon.cooldown ?? 0.5) + ' s');
+        set('interval', Number((this.weapon.fireInterval ?? this.weapon.cooldown ?? 0.5).toFixed(3)) + ' s');
         set('damage', this.weapon.damage ?? 10);
     }
 
@@ -927,7 +928,8 @@ export class AdvancedWeaponConfigPanel {
         if (createSection('PROYECTIL')) {
             createInput('Tipo de Proyectil', [
                 { value: 'bullet', text: 'Bala' },
-                { value: 'ball', text: 'Pelota' }
+                { value: 'ball', text: 'Pelota' },
+                { value: 'liquid', text: 'Líquido' }
             ], this.weapon.projectileType || 'bullet', 'projectileType');
             createInput('Gravedad (Caída)', 'number', this.weapon.bulletDrop !== undefined ? this.weapon.bulletDrop : 1, 'bulletDrop');
             createInput('Estela de Humo', 'checkbox', this.weapon.hasTracer !== undefined ? this.weapon.hasTracer : false, 'hasTracer');
@@ -935,7 +937,11 @@ export class AdvancedWeaponConfigPanel {
             createInput('Rebote al chocar', 'checkbox', !!this.weapon.rebote, 'rebote');
             if (this.weapon.shotStyle) {
                 const blast = blastControls(this.weapon);
-                propContainer.append(blast.card);
+                const liquid = liquidControls(this.weapon, () => this.drawTrajectory());
+                propContainer.append(liquid.card, blast.card);
+                liquid.card.addEventListener("bouncechange", blast.refresh);
+                propContainer.querySelector('[data-key="projectileType"]').addEventListener('change', liquid.refresh);
+                propContainer.querySelector('[data-key="rebote"]').addEventListener('change', liquid.refresh);
                 propContainer.querySelector('[data-key="rebote"]').addEventListener('change', blast.refresh);
             }
             if (this.weapon.shotStyle) propContainer.append(shotControls(this.weapon, true, key => {
@@ -1164,7 +1170,7 @@ export class AdvancedWeaponConfigPanel {
 
     syncTrailPreview() {
         this.container.querySelectorAll('[data-trail]').forEach(input => input.checked = !!this.weapon[input.dataset.trail]);
-        const enabled = this.weapon.hasTracer || this.weapon.hasTrajectoryLine ||
+        const enabled = this.weapon.projectileType === 'liquid' || this.weapon.hasTracer || this.weapon.hasTrajectoryLine ||
             (this.weapon.projectileType === 'bullet' && (this.weapon.shotStyle?.flashVfx !== 'none' || this.weapon.shotStyle?.flightVfx !== 'none'));
         this.container.querySelector('#awc-sample-hint').textContent = this.editingMuzzle
             ? 'Arrastra los ejes para mover la salida. Gira el modelo desde el fondo y usa la rueda para acercarte. Prueba en cámara lenta sin gastar munición.'
@@ -1191,6 +1197,7 @@ export class AdvancedWeaponConfigPanel {
         const distance = speed * duration;
         const height = displacement(out, velocity, gravity, duration).y;
         const style = shotStyle(this.weapon.shotStyle);
+        if (this.weapon.projectileType === 'liquid') style.lineColor = this.weapon.liquid.color;
         this.container.querySelector('#awc-drop-table').innerHTML = [10, 25, 50, 100, 200].map(m => {
             const t = m / speed;
             const time = t <= flightLife ? t.toFixed(2) + ' s' : '—';

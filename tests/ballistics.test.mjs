@@ -261,6 +261,18 @@ test('two WebSocket clients sync clocks and relay an attributed shot with indepe
   assert.equal(shot.customTracerVFX,'Cartoon Bang,Bubble Explosion');
   assert.deepEqual(shot.shotStyle,style);
   assert.deepEqual(shot.blast,blast);
+  const inkReceived=new Promise(resolve=>{
+    bob.onPlayerShoot=(playerId,...params)=>{
+      handleRemoteShoot.call(game,...params.slice(0,-1),playerId,params.at(-1));
+      resolve(game.projectiles.at(-1));
+    };
+  });
+  const ink=shotLiquid({flow:12,width:.18,color:'#2088cc'});
+  alice.sendPlayerShoot(new V(),new V(0,0,-1),'liquid',30,7,1,true,false,false,false,
+    'Ninguno','Ninguno',false,false,'Ninguno',{maxBounces:2,liquid:ink});
+  const remoteInk=await inkReceived;
+  assert.equal(remoteInk.maxBounces,2);
+  assert.deepEqual(remoteInk.liquid,ink);
   const killed=new Promise(resolve=>{alice.onPlayerKilled=resolve;});
   bob.sendPlayerHit(shot.networkProjectileId,30,false,1);
   bob.sendPlayerHit(shot.networkProjectileId,30,false,2);
@@ -504,4 +516,92 @@ test('a small blast at head height counts the touched player once and ignores a 
   p.destroy(new V(0,1.6,0));
   assert.deepEqual(hits,[36]);
   assert.deepEqual(texts,['-36']);
+});
+
+const {shotLiquid,bounceLimit}=await server.ssrLoadModule('/server/shared/shotLiquid.ts');
+const {paintPatch,surfaceContact}=await load('PaintSurface');
+test('liquid settings and physical bounce count are sanitized on relay and remote launch', t=>{
+  const {scene,world}=setup(t);
+  assert.equal(bounceLimit(-1),0);
+  assert.equal(bounceLimit(123),100);
+  assert.equal(bounceLimit(NaN),0);
+  assert.equal(shotLiquid({color:'invalid'}).color,'#13d6ad');
+  let message,shoot;
+  registerHandlers({register(key,fn){if(key==='playerShoot')shoot=fn;}});
+  const room={combat:new CombatTracker(),broadcast:(id,m)=>message=m};
+  shoot({roomId:'r',playerId:'a',room},{startPos:new V(),direction:new V(1,0,0),speed:12,drop:0,
+    projectileType:'liquid',rebote:true,maxBounces:2.5,blast:{enabled:true,impacts:15},
+    liquid:{flow:90,radius:-3,width:1,continuous:false,color:'#ff44cc',junk:true}});
+  const m=message;
+  assert.equal(m.blast.impacts,3);
+  assert.equal(m.maxBounces,2);
+  assert.deepEqual(m.liquid,{...shotLiquid(),flow:18,radius:.15,width:.4,continuous:false,color:'#ff44cc'});
+  const game={sceneManager:{scene},world,projectiles:[]};
+  handleRemoteShoot.call(game,m.startPos,m.direction,m.projectileType,m.speed,m.damage,m.drop,m.rebote,
+    false,false,false,undefined,undefined,false,false,undefined,m.playerId,m);
+  assert.deepEqual(game.projectiles[0].liquid,m.liquid);
+  assert.equal(game.projectiles[0].maxBounces,2);
+});
+
+test('two physical rebounds survive the first burst and stop on the third wall contact', t=>{
+  const {scene,world,frame}=setup(t);
+  for(const x of [-2,2]) world.createCollider(RAPIER.ColliderDesc.cuboid(.05,5,5).setTranslation(x,0,0));
+  const p=new Projectile(scene,world,new V(),new V(1,0,0),25,12,0,'bullet',true);
+  p.maxBounces=2;
+  p.blast=shotBlast({enabled:true,impacts:1});
+  let effects=0;
+  p.particleSystem={spawnExplosionEffect(){effects++;}};
+  const contacts=[];
+  for(let i=0;i<170 && !p.isDead;i++){
+    frame(p,1/60,other=>{
+      const result=p.contact(other,{});
+      assert.equal(p.contact(other,{}),null);
+      contacts.push(result.bounce);
+      if (!result.bounce) p.destroy(result.point);
+    });
+  }
+  assert.deepEqual(contacts,[true,true,false]);
+  assert.equal(p.bounceCount,2);
+  assert.equal(p.isDead,true);
+  assert.equal(effects,1);
+  assert.equal(p.rigidBody.isValid(),false);
+});
+
+test('paint hugs the front face and clips against edges of rotated walls and curved colliders', t=>{
+  const {world}=setup(t);
+  const q=new THREE.Quaternion().setFromAxisAngle(new V(0,1,0),.38);
+  const box=world.createCollider(RAPIER.ColliderDesc.cuboid(1,2,.05).setRotation(q));
+  const ball=world.createCollider(RAPIER.ColliderDesc.ball(2).setTranslation(3,0,0));
+  const style=shotLiquid({radius:1});
+  const hit=surfaceContact(box,new V(.9,1.9,-.15).applyQuaternion(q),new V(0,0,1).applyQuaternion(q));
+  const patch=paintPatch(box,hit.point,hit.normal,style);
+  const pos=patch.getAttribute('position');
+  for(let i=0;i<pos.count;i++) {
+    assert.ok(Math.abs(pos.getX(i))<=1 && Math.abs(pos.getY(i))<=2);
+    near(pos.getZ(i),-.05);
+    near(patch.getAttribute('normal').getZ(i),-1);
+  }
+  const curved=paintPatch(ball,new V(3,2,0),new V(0,1,0),style);
+  const vertices=curved.getAttribute('position');
+  assert.ok(vertices.count>20);
+  for(let i=0;i<vertices.count;i++) near(new V().fromBufferAttribute(vertices,i).length(),2,.01);
+});
+
+test('local liquid pulses use the selected flow and keep a snapshot of the weapon colour',async t=>{
+  const {GunItem}=await server.ssrLoadModule('/src/client/items/GunItem.ts');
+  const {world,scene}=setup(t);
+  const gun=new GunItem({projectileType:'liquid',rebote:true,maxBounces:3,liquid:{color:'#26ab19',flow:12}});
+  const shots=[];
+  const context={world,scene,origin:new V(),direction:new V(0,0,-1),registerProjectile:p=>shots.push(p)};
+  assert.equal(gun.repeatsWhileHeld,true);
+  assert.equal(gun.fireInterval,1/12);
+  gun.use(context);
+  gun.use(context);
+  assert.equal(shots.length,1);
+  assert.equal(shots[0].maxBounces,3);
+  gun.liquid.color='#12adef';
+  gun.liquid.continuous=false;
+  assert.equal(shots[0].liquid.color,'#26ab19');
+  assert.equal(gun.repeatsWhileHeld,false);
+  assert.equal(gun.fireInterval,gun.cooldown);
 });

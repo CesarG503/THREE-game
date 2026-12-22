@@ -1,3 +1,4 @@
+import { LiquidFX } from "../weapons/LiquidFX";
 import { BallisticRibbon } from "../weapons/BallisticRibbon";
 import { ProjectileStep, targetBodies, scoreTarget } from "../weapons/ProjectileStep";
 import { roadDebugBuffers } from "../roads/RoadColliderDebug";
@@ -419,21 +420,19 @@ export function animate(this: any) {
 		if (!other || other.isSensor()) continue;
 		const body = other.parent();
 		const target = targetBodies.get(body);
-		// After the last burst only target scoring needs a precise contact.
-		// Rapier and the flight trail continue independently of this budget.
-		const active = proj.hasImpactRemaining;
-		const hitPos = active || target || !proj.rebote ? proj.positionAtContact(other) : null;
-		if (active && !proj.impact(hitPos, this, otherHandle)) continue;
+		const contact = proj.contact(other, this, !!target);
+		if (!contact || proj.isDead) continue;
 		this.vehicleSystem?.handleProjectileCollision?.(body, proj);
+		const hitPos = contact.point;
 		if (!hitPos || proj.isDead) continue;
 		if (target) {
 			const point = new THREE.Vector3().copy(hitPos);
 			const score = scoreTarget(target, point, proj.damage);
 			this.floatingTextManager?.spawnText(`-${score.damage}`, point, score.color, 1.5);
-			if (!proj.rebote) proj.destroy(hitPos);
+			if (!contact.bounce) proj.destroy(hitPos);
 			continue;
 		}
-		if (proj.rebote) continue;
+		if (contact.bounce) continue;
 		// Blast damage replaces direct player damage on an explosive round.
 		if (proj.blast.enabled) {
 			proj.destroy(hitPos);
@@ -803,6 +802,7 @@ export function animate(this: any) {
 			if (proj.isDead) this.projectiles.splice(i, 1);
 		}
 	}
+	LiquidFX.update(this.sceneManager.scene,dt);
 	ribbons.finishFrame(this);
 
 	if (this.floatingTextManager) {
@@ -821,7 +821,7 @@ export function animate(this: any) {
 		const currentItem = this.inventoryManager.getCurrentItem();
 		if (currentItem instanceof this.PelotaItemClass) {
 			this.useCurrentItem(false);
-		} else if (currentItem instanceof this.GunItemClass && currentItem.isAuto) {
+		} else if (currentItem instanceof this.GunItemClass && currentItem.repeatsWhileHeld) {
 			this.useCurrentItem(false);
 		}
 	}

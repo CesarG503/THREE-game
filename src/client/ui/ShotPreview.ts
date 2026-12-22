@@ -1,3 +1,4 @@
+import { LiquidFX } from "../weapons/LiquidFX";
 import * as THREE from "three";
 import type { GunItem } from "../items/GunItem";
 import { BallisticRibbon } from "../weapons/BallisticRibbon";
@@ -16,7 +17,14 @@ export class ShotPreview {
   private distance = 0;
   private lastFrame = 0;
 
+  constructor() {
+    const key = new THREE.DirectionalLight(0xffffff,2.4);
+    key.position.set(-1,3,2);
+    this.scene.add(new THREE.HemisphereLight(0xffffff,0xcad6ff,1.8),key);
+  }
+
   reset() {
+    LiquidFX.dispose(this.scene);
     this.progress = this.distance = this.lastFrame = 0;
     const batch = BallisticRibbon.forScene(this.scene);
     batch.beginFrame(4);
@@ -47,6 +55,7 @@ export class ShotPreview {
       displacement(this.b, this.velocity, this.gravity, end).multiplyScalar(scale);
       this.a.x += x; this.a.y += y;
       this.b.x += x; this.b.y += y;
+      if (weapon.projectileType === "liquid") LiquidFX.forScene(this.scene).trace(this.a,this.b,weapon.liquid,dt,2);
       batch.trace(this.a, this.b, this.distance, dt, weapon.shotStyle, weapon.projectileType === "bullet",
         weapon.hasTrajectoryLine, weapon.hasTracer);
       this.distance += this.a.distanceTo(this.b);
@@ -54,6 +63,7 @@ export class ShotPreview {
     this.progress += dt;
     if (this.progress > 1.45) this.progress = this.distance = 0;
     batch.finishFrame();
+    LiquidFX.update(this.scene,dt);
     renderer.render(this.scene, this.camera);
   }
 }

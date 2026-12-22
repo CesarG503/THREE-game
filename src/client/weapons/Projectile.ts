@@ -1,3 +1,5 @@
+import { LiquidFX } from "./LiquidFX";
+import { shotLiquid, type ShotLiquid } from "../../../server/shared/shotLiquid";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { dropScale, flightLife, flightSpeed, projectileColliders, radiusFor, sweepShot } from "./Ballistics";
@@ -24,6 +26,10 @@ export class Projectile {
   lifetime: number;
   type: string;
   rebote: boolean;
+  maxBounces = 0;
+  bounceCount = 0;
+  liquid?: ShotLiquid;
+  private contactedThisStep = false;
   hasImpactEffect: boolean;
   customTracerVFX: string;
   customTracerAttached: boolean;
@@ -88,6 +94,7 @@ export class Projectile {
     this.isDead = false;
     this.lifetime = flightLife;
     this.type = type;
+    if (type === "liquid") this.liquid = shotLiquid();
     this.rebote = rebote;
     this.hasImpactEffect = hasImpactEffect;
     this.customTracerVFX = customTracerVFX;
@@ -162,6 +169,7 @@ export class Projectile {
     this.stepSeconds = Math.min(elapsed + extra, this.lifetime);
     this.timeRatio = this.stepSeconds / physicsDt;
     this.impactedThisStep = false;
+    this.contactedThisStep = false;
     this.incoming.copy(this.rigidBody.linvel());
     this.velocity.copy(this.incoming).addScaledVector(this.acceleration, this.stepSeconds * 0.5);
     // Contacts may be delivered one solver step after CCD has clamped the
@@ -178,6 +186,27 @@ export class Projectile {
       }
     }
     this.rigidBody.setLinvel(this.velocity.multiplyScalar(this.timeRatio), true);
+  }
+
+  // N rebounds allow N changes of direction. The next contact is terminal.
+  // Count physical contacts separately from the optional damage / VFX budget.
+  contact(other: RAPIER.Collider, game: any, scoring = false) {
+    if (this.isDead || this.contactedThisStep) return null;
+    this.contactedThisStep = true;
+    const bounce = this.rebote && (!this.maxBounces || this.bounceCount < this.maxBounces);
+    if (bounce) this.bounceCount++;
+    const active = this.hasImpactRemaining;
+    if (!active && bounce && !scoring && !this.liquid) return { bounce, point: null };
+    const point = this.positionAtContact(other);
+    if (this.liquid) {
+      const center = this.contactPoint.copy(point);
+      const fx = LiquidFX.forScene(this.scene);
+      fx.splash(other, center, this.incoming, this.liquid, active);
+      // Split at the wall so the incoming jet never cuts across a corner.
+      if (bounce) this.traceTo(center);
+    }
+    if (active) this.impact(point, game, other.handle);
+    return { bounce, point };
   }
 
   positionAtContact(other: RAPIER.Collider) {
@@ -200,6 +229,7 @@ export class Projectile {
   private traceTo(end: THREE.Vector3, terminal = false) {
     const distance = this.lastPosition.distanceTo(end);
     if (distance <= 0.0001) return;
+    if (this.liquid) LiquidFX.forScene(this.scene).trace(this.lastPosition,end,this.liquid,this.stepSeconds);
     BallisticRibbon.forScene(this.scene).trace(this.lastPosition, end, this.pathDistance, this.stepSeconds,
       this.shotStyle, this.type === "bullet", this.hasTrajectoryLine, this.hasTracer, terminal, this.flashAnchor);
     this.flashAnchor = undefined;

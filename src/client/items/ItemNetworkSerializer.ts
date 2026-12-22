@@ -1,3 +1,4 @@
+import { bounceLimit, shotLiquid } from "../../../server/shared/shotLiquid";
 import * as THREE from "three";
 import { Item } from "./Item";
 import { FuegoItem } from "./FuegoItem";
@@ -167,6 +168,8 @@ export function createItemFromNetworkData(data: any): ItemLike {
   // Generic property restoration can overwrite constructor defaults with
   // legacy flags, unrecognized VFX ids or invalid coordinates.
   if (item instanceof GunItem) {
+    item.maxBounces = bounceLimit(itemData.maxBounces);
+    item.liquid = shotLiquid(itemData.liquid);
     item.blast = shotBlast(itemData.blast);
     item.shotStyle = shotStyle(itemData.shotStyle);
     item.muzzleOffset = muzzleOffset(item.modelPath, itemData.muzzleOffset);

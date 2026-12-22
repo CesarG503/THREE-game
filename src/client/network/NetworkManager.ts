@@ -1,3 +1,4 @@
+import type { ShotLiquid } from "../../../server/shared/shotLiquid";
 import type { ShotBlast } from "../../../server/shared/shotBlast";
 import type { ShotStyle } from "../../../server/shared/shotStyle";
 import * as THREE from "three";
@@ -284,6 +285,8 @@ export class NetworkManager {
                         message.tracerStayForever,
                         message.tracerCollisionVFX,
                         {
+                            maxBounces: message.maxBounces,
+                            liquid: message.liquid,
                             blast: message.blast,
                             shotStyle: message.shotStyle,
                             latency: this.serverOffset != null && Number.isFinite(message.firedAt)
@@ -531,11 +534,13 @@ export class NetworkManager {
         }));
     }
 
-    sendPlayerShoot(startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any = false, hasTrajectoryLine: any = false, customTracerVFX: any = "Ninguno", customImpactVFX: any = "Ninguno", tracerDestroyOnCollision: any = false, tracerStayForever: any = false, tracerCollisionVFX: any = "Ninguno", weapon: { id?: string | null; label?: string | null; shotStyle?: ShotStyle; blast?: ShotBlast } | null = null) {
+    sendPlayerShoot(startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any = false, hasTrajectoryLine: any = false, customTracerVFX: any = "Ninguno", customImpactVFX: any = "Ninguno", tracerDestroyOnCollision: any = false, tracerStayForever: any = false, tracerCollisionVFX: any = "Ninguno", weapon: { id?: string | null; label?: string | null; shotStyle?: ShotStyle; maxBounces?: number; liquid?: ShotLiquid; blast?: ShotBlast } | null = null) {
         if (!this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
         this.socket.send(JSON.stringify({
             type: "playerShoot",
             ...(this.serverOffset != null ? { firedAt: Math.round(Date.now() + this.serverOffset) } : {}),
+            ...(rebote && weapon?.maxBounces ? { maxBounces: weapon.maxBounces } : {}),
+            ...(type === "liquid" ? { liquid: weapon?.liquid } : {}),
             ...(weapon?.blast?.enabled ? { blast: weapon.blast } : {}),
             ...(weapon?.shotStyle ? { shotStyle: weapon.shotStyle } : {}),
             startPos: { x: startPos.x, y: startPos.y, z: startPos.z },

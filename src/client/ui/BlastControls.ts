@@ -56,8 +56,9 @@ export function blastControls(weapon: GunItem) {
     ring.style.background = settings.falloff ? "radial-gradient(#fa8d42a1, #fa8d4200 70%)" : "#fa8d4240";
     ring.textContent = "Ø " + Number((2 * settings.radius).toFixed(2)) + " m";
     const damage = settings.falloff ? settings.damage + " → 0" : String(settings.damage);
+    const limit = weapon.maxBounces ? Math.min(settings.impacts, weapon.maxBounces + 1) : settings.impacts;
     info.textContent = damage + " de daño por impacto. " +
-      (!weapon.rebote || settings.impacts === 1 ? "Solo el primer impacto." : "Primeros " + settings.impacts + " impactos.");
+      (!weapon.rebote || limit === 1 ? "Solo el primer impacto." : "Primeros " + limit + " impactos.");
   };
   for (const [key, title] of [["radius","Radio (m)"],["damage","Daño de área"],["impacts","Impactos con daño"]] as const) {
     const input = field(controls, title, "blast" + key[0].toUpperCase() + key.slice(1));

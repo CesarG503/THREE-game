@@ -3338,3 +3338,131 @@ test('the same projectile cannot damage a motorcycle twice, even if its collider
   });
   expect(durability).toEqual([90,90,80]);
 });
+
+test('liquid controls persist, the jet paints through two rebounds and stops on the third contact',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/Rapier world.step error|Shader Error|VALIDATE_STATUS|WebGL: INVALID/.test(m.text())) errors.push(m.text());});
+  await page.evaluate(()=>{
+    const cm=(window as any).game.constructionMenu;
+    cm.selectItem(cm.libraryItems.find((item:any)=>item.id==='gun_pistol'));
+    cm.advancedConfigBtn.click();
+  });
+  const panel=page.locator('#advanced-weapon-config-panel');
+  const control=(name:string)=>panel.locator('[data-key="'+name+'"]');
+  await panel.locator('[data-tab="PROYECTIL"]').click();
+  await expect(control('liquidFlow')).toBeHidden();
+  await control('projectileType').selectOption('liquid');
+  await control('rebote').check();
+  await control('maxBounces').fill('2');
+  await control('liquidColor').fill('#ff287a');
+  await control('liquidFlow').press('ArrowRight');
+  await control('liquidRadius').press('ArrowRight');
+  await panel.locator('#awc-shot-tab').click();
+  await page.waitForFunction(()=>(window as any).game.constructionMenu.advancedWeaponConfigPanel.shotPreview.scene
+    .getObjectByName('Liquid jet')?.count>6);
+  await panel.screenshot({path:'test-results/liquid.png'});
+  await panel.locator('#awc-save-btn').click();
+  const saved=await page.evaluate(async()=>{
+    const {serializeItemForNetwork,createItemFromNetworkData}=await import('/src/client/items/ItemNetworkSerializer.ts' as string);
+    const g=(window as any).game;
+    const item=createItemFromNetworkData(serializeItemForNetwork(g.constructionMenu.currentDraftItem.clone()));
+    for(const x of [-2,2]) g._loadSingleMapObject({uuid:'ink-'+x,type:'wall',color:0x999999,
+      originalScale:{x:.1,y:10,z:10},pos:{x,y:100,z:0},rot:{x:0,y:0,z:0}});
+    await new Promise(requestAnimationFrame);
+    g.handleRemoteShoot({x:0,y:100,z:0},{x:1,y:0,z:0},item.projectileType,40,12,0,item.rebote,false,false,false,
+      'Ninguno','Ninguno',false,false,'Ninguno','remote',item);
+    g.__inkShot=g.projectiles.at(-1);
+    return {limit:item.maxBounces,type:item.projectileType,paint:item.liquid,held:item.repeatsWhileHeld};
+  });
+  expect(saved).toMatchObject({limit:2,type:'liquid',held:true,paint:{color:'#ff287a',flow:11,radius:.9}});
+  await page.waitForFunction(()=>(window as any).game.__inkShot.isDead,null,{timeout:6500});
+  const info=await page.evaluate(()=>{
+    const g=(window as any).game, p=g.__inkShot, batch=p.scene.getObjectByName('Liquid paint');
+    const mat=p.scene.matrix.clone();
+    batch.getMatrixAt(0,mat);
+    return [p.bounceCount,p.impactCount,batch.instanceCount,mat.elements[12]];
+  });
+  expect(info).toEqual([2,1,3,2]);
+  await page.evaluate(()=>{
+    const g=(window as any).game,wall=g.resolveObject3D('ink-2');
+    wall.userData.rigidBody.setTranslation({x:4,y:100,z:0},true);
+  });
+  await page.waitForFunction(()=>{
+    const scene=(window as any).game.sceneManager.scene, batch=scene.getObjectByName('Liquid paint');
+    const mat=scene.matrix.clone();
+    batch.getMatrixAt(0,mat);
+    return mat.elements[12]===4 && !scene.getObjectByName('Liquid jet').visible;
+  });
+  expect(errors).toEqual([]);
+});
+
+test('liquid paint renders on walls, floor and curves, recycles and clears on disposal',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|WebGL: INVALID/.test(m.text()))errors.push(m.text());});
+  const result=await page.evaluate(async()=>{
+    const THREE=await import('/node_modules/.vite/deps/three.js' as string);
+    const R=(await import('/node_modules/.vite/deps/@dimforge_rapier3d-compat.js' as string)).default;
+    await R.init();
+    const {LiquidFX}=await import('/src/client/weapons/LiquidFX.ts' as string);
+    const {shotLiquid}=await import('/server/shared/shotLiquid.ts' as string);
+    const V=THREE.Vector3,scene=new THREE.Scene(),world=new R.World({x:0,y:-10,z:0});
+    const camera=new THREE.PerspectiveCamera(50,1.6,.02,80);
+    camera.position.set(0,2.6,6);
+    camera.lookAt(0,1.2,0);
+    const light=new THREE.DirectionalLight(0xffffff,2.4);
+    light.position.set(2,4,3);
+    scene.background=new THREE.Color(0x1b2334);
+    scene.add(light,new THREE.HemisphereLight(0xffffff,0xbcc7ec,1.5));
+    function surface(shape:any,geo:any,x:number,y:number,z:number){
+      const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:0x626f88}));
+      m.position.set(x,y,z);
+      scene.add(m);
+      return world.createCollider(shape.setTranslation(x,y,z));
+    }
+    const wall=surface(R.ColliderDesc.cuboid(4,2,.1),new THREE.BoxGeometry(8,4,.2),0,2,-1);
+    const floor=surface(R.ColliderDesc.cuboid(5,.1,4),new THREE.BoxGeometry(10,.2,8),0,-.1,1);
+    const ball=surface(R.ColliderDesc.ball(1.1),new THREE.SphereGeometry(1.1,40,32),1.65,1.1,.6);
+    const fx=LiquidFX.forScene(scene);
+    const pink=shotLiquid({color:'#ff375f',radius:1.15}),green=shotLiquid({color:'#04ebbe',radius:.85});
+    fx.splash(wall,new V(-1.8,2.3,-.8),new V(0,0,-1),green,false);
+    fx.splash(wall,new V(-.95,2.55,-.8),new V(0,0,-1),pink,false);
+    fx.splash(floor,new V(-1,.1,1.75),new V(0,-1,0),pink,false);
+    fx.splash(ball,new V(1.65,1.1,1.8),new V(0,0,-1),green,false);
+    for(let i=0;i<15;i++){
+      const pos=(k:number)=>new V(.5-k*.1,1.3+k*.08,3-k*.26);
+      fx.trace(pos(i),pos(i+1),pink,.016);
+    }
+    LiquidFX.update(scene,.016);
+    const renderer=new THREE.WebGLRenderer({antialias:true});
+    renderer.setSize(800,500);
+    renderer.render(scene,camera);
+    const canvas=renderer.domElement;
+    canvas.id='liquid-render';
+    canvas.style.cssText='position:fixed;left:0;top:0;z-index:2147483647;display:block';
+    document.body.append(canvas);
+    const ctx=renderer.getContext(),pixels=new Uint8Array(800*500*4);
+    ctx.readPixels(0,0,800,500,ctx.RGBA,ctx.UNSIGNED_BYTE,pixels);
+    let red=0,teal=0;
+    for(let i=0;i<pixels.length;i+=4) {
+      if(pixels[i]>pixels[i+1]*1.6) red++;
+      if(pixels[i+1]>pixels[i]*1.6) teal++;
+    }
+    for(let i=0;i<120;i++) fx.splash(ball,new V(1.65,1.1,1.8),new V(0,0,-1),green,false);
+    const merged=scene.getObjectByName('Liquid paint').instanceCount;
+    for(let i=0;i<550;i++) fx.splash(wall,new V((i%40)*.18-3,2,-.8),new V(0,0,-1),{...green,duration:1},false);
+    const batch=scene.getObjectByName('Liquid paint');
+    LiquidFX.update(scene,1.2);
+    const count=batch.instanceCount,expired=!batch.getVisibleAt(0);
+    LiquidFX.dispose(scene);
+    world.free();
+    renderer.dispose();
+    return {count,expired,red,teal,merged,cleared:!scene.getObjectByName('Liquid paint')&&!scene.getObjectByName('Liquid jet')};
+  });
+  await page.locator('#liquid-render').screenshot({path:'test-results/liquid-render.png'});
+  expect(result).toMatchObject({count:512,expired:true,merged:4,cleared:true});
+  expect(result.red).toBeGreaterThan(4000);
+  expect(result.teal).toBeGreaterThan(4000);
+  expect(errors).toEqual([]);
+});

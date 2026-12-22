@@ -1,3 +1,4 @@
+import { bounceLimit, shotLiquid, type ShotLiquid } from "../../../server/shared/shotLiquid";
 import * as THREE from "three";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -59,6 +60,8 @@ export class GunItem extends Item {
   hasTracer: boolean;
   hasTrajectoryLine: boolean;
   rebote: boolean;
+  maxBounces: number;
+  liquid: ShotLiquid;
   hasImpactEffect: boolean;
   customTracerVFX: string;
   tracerDestroyOnCollision: boolean;
@@ -129,6 +132,8 @@ export class GunItem extends Item {
     this.lastShotTime = 0;
     this.hasTracer = config.hasTracer !== undefined ? config.hasTracer : false;
     this.hasTrajectoryLine = config.hasTrajectoryLine !== undefined ? config.hasTrajectoryLine : false;
+    this.maxBounces = bounceLimit(config.maxBounces);
+    this.liquid = shotLiquid(config.liquid);
     this.rebote = config.rebote !== undefined ? config.rebote : false;
     this.hasImpactEffect = config.hasImpactEffect !== undefined ? config.hasImpactEffect : false;
     this.customTracerVFX = config.customTracerVFX || "Ninguno";
@@ -320,12 +325,20 @@ export class GunItem extends Item {
     if (this.model) callback();
   }
 
+  get fireInterval() {
+    return this.projectileType === "liquid" && this.liquid.continuous ? 1 / this.liquid.flow : this.cooldown;
+  }
+
+  get repeatsWhileHeld() {
+    return this.projectileType === "liquid" ? this.liquid.continuous : this.isAuto;
+  }
+
   use(context: ItemContext) {
     if (context && context.isRightClick) return false;
     if (this.isReloading) return false;
 
     const now = Date.now() / 1000;
-    if (now - this.lastShotTime < this.cooldown) return false;
+    if (now - this.lastShotTime < this.fireInterval) return false;
 
     this.lastShotTime = now;
 
@@ -372,6 +385,8 @@ export class GunItem extends Item {
       proj.tracerStayForever = this.tracerStayForever;
       proj.blasterSystem = context.game?.fxBlasterSystem;
       proj.particleSystem = context.particleSystem;
+      proj.maxBounces = this.maxBounces;
+      if (projType === "liquid") proj.liquid = shotLiquid(this.liquid);
       proj.blast = shotBlast(this.blast);
       proj.shotStyle = shotStyle(this.shotStyle);
       if (this.model && this.equipGroup.parent && this.muzzleOffset && proj.shotStyle.flashVfx !== "none") {
@@ -397,7 +412,7 @@ export class GunItem extends Item {
           this.tracerDestroyOnCollision,
           this.tracerStayForever,
           this.tracerCollisionVFX,
-          { id: this.id, label: this.name, shotStyle: proj.shotStyle, blast: proj.blast }
+          { id: this.id, label: this.name, shotStyle: proj.shotStyle, blast: proj.blast, maxBounces: proj.maxBounces, liquid: proj.liquid }
         );
       }
 
@@ -637,6 +652,8 @@ export class GunItem extends Item {
       aimGuide: this.aimGuide,
       compensateDrop: this.compensateDrop,
       rebote: this.rebote,
+      maxBounces: this.maxBounces,
+      liquid: shotLiquid(this.liquid),
       hasImpactEffect: this.hasImpactEffect,
       customTracerVFX: this.customTracerVFX,
       tracerDestroyOnCollision: this.tracerDestroyOnCollision,

@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { impactResources } from "../weapons/ShotVfx";
+import { liquidControls } from "./LiquidControls";
 import { blastControls, effectScale } from "./BlastControls";
 import { shotControls } from "./ShotControls";
 import { CHECKPOINT, CHECKPOINT_WALL } from "../checkpoints/CheckpointCircuit";
@@ -5788,10 +5789,12 @@ export class ConstructionMenu {
 
         this.projectileTypeSelect.appendChild(optionBullet);
         this.projectileTypeSelect.appendChild(optionBall);
+        this.projectileTypeSelect.add(new Option("Líquido", "liquid"));
 
         this.projectileTypeSelect.addEventListener("change", (e) => {
             if (this.currentDraftItem && this.currentDraftItem.type === "weapon") {
                 this.currentDraftItem.projectileType = e.target.value;
+                this.refreshBlast?.();
             }
         });
 
@@ -6514,8 +6517,10 @@ export class ConstructionMenu {
             const weapon = this.currentDraftItem;
             this.shotSettings.append(shotControls(weapon, expanded));
             const blast = blastControls(weapon);
-            this.blastSettings.append(blast.card);
-            this.refreshBlast = blast.refresh;
+            const liquid = liquidControls(weapon);
+            this.blastSettings.append(liquid.card, blast.card);
+            liquid.card.addEventListener("bouncechange", blast.refresh);
+            this.refreshBlast = () => { liquid.refresh(); blast.refresh(); };
             this.effectScales.append(effectScale(weapon, "impactScale", "Escala de impacto"),
                 effectScale(weapon, "tracerScale", "Escala de estela"), effectScale(weapon, "collisionScale", "Escala de colisión"));
         }

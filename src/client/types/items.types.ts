@@ -78,6 +78,8 @@ export interface WeaponConfig {
 	recoilMode?: string;
 	equippedHand?: "left" | "right";
 	rebote?: boolean;
+	maxBounces?: number;
+	liquid?: Partial<import("../../../server/shared/shotLiquid").ShotLiquid>;
 	hasImpactEffect?: boolean;
 	customTracerVFX?: string;
 	tracerDestroyOnCollision?: boolean;

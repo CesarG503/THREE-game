@@ -103,6 +103,8 @@ export interface PlayerShootMessage extends BaseMessage {
   damage: number
   drop: number
   rebote: number
+  maxBounces?: number
+  liquid?: Partial<import("./shared/shotLiquid.js").ShotLiquid>
   hasImpactEffect: boolean
   hasTracer: boolean
   hasTrajectoryLine: boolean

@@ -1,3 +1,4 @@
+import { LiquidFX } from "../weapons/LiquidFX";
 import { removeRoadPoints, syncRoadCheckpoints } from "../roads/RoadCheckpoints";
 import { clearMapBorder } from "../utils/MapObjectBorder";
 import { getControllerDamage } from '../utils/DamageController';
@@ -95,6 +96,9 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	const totalObjects = Array.isArray(jsonData.objects) ? jsonData.objects.length : 0;
 	const measurable = totalObjects > 0;
 	reportProgress(measurable ? 0.05 : null, "Configuración del mapa");
+	for (const p of this.projectiles ?? []) p.destroy();
+	if (this.projectiles) this.projectiles.length = 0;
+	LiquidFX.dispose(this.sceneManager.scene);
 	this.editableMapObjects = [];
 	this.rimSystem?.clearFocus();
 	this.checkpointSystem?.clear();

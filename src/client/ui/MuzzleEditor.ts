@@ -1,3 +1,4 @@
+import { LiquidFX } from "../weapons/LiquidFX";
 import * as THREE from "three";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -111,6 +112,7 @@ export class MuzzleEditor {
     this.request++;
     if (this.elapsed < 0) return;
     this.elapsed = -1;
+    LiquidFX.dispose(this.scene);
     this.gizmo.enabled = this.gizmo.getHelper().visible = true;
     const batch = BallisticRibbon.forScene(this.scene);
     batch.beginFrame(4);
@@ -132,9 +134,11 @@ export class MuzzleEditor {
     if (this.elapsed < .38) {
       this.a.copy(this.start).addScaledVector(this.direction, at);
       this.b.copy(this.a).addScaledVector(this.direction, dt * speed);
+      if (w.projectileType === "liquid") LiquidFX.forScene(this.scene).trace(this.a,this.b,w.liquid,dt);
       batch.trace(this.a, this.b, at, dt, w.shotStyle, w.projectileType === "bullet", w.hasTrajectoryLine, w.hasTracer);
     }
     batch.finishFrame();
+    LiquidFX.update(this.scene,dt);
     this.elapsed += dt;
     if (this.elapsed > .52) this.stop();
   }
@@ -148,6 +152,7 @@ export class MuzzleEditor {
     this.marker.removeFromParent();
     this.gizmo.dispose();
     this.orbit.dispose();
+    LiquidFX.dispose(this.scene);
     BallisticRibbon.dispose(this.scene);
   }
 }

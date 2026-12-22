@@ -1,3 +1,4 @@
+import { LiquidFX } from "./weapons/LiquidFX";
 import { BallisticRibbon } from "./weapons/BallisticRibbon";
 import { RimSystem } from "./fx/RimSystem";
 import { ProceduralTerrain } from "./terrain/ProceduralTerrain";
@@ -1152,7 +1153,10 @@ export class Game {
 
 		this.projectiles?.forEach((projectile: any) => projectile.destroy?.());
 		this.itemDropManager?.droppedItems?.forEach((item: any) => item.dispose?.());
-		if (this.sceneManager?.scene) BallisticRibbon.dispose(this.sceneManager.scene);
+		if (this.sceneManager?.scene) {
+			LiquidFX.dispose(this.sceneManager.scene);
+			BallisticRibbon.dispose(this.sceneManager.scene);
+		}
 		this.fxBlasterSystem?.Destroy?.();
 		this.proceduralTerrain?.dispose();
 		this.constructionMenu?.terrainPanel?.dispose();

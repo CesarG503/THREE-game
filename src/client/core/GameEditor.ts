@@ -99,6 +99,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	for (const p of this.projectiles ?? []) p.destroy();
 	if (this.projectiles) this.projectiles.length = 0;
 	LiquidFX.dispose(this.sceneManager.scene);
+	this.paintSystem?.reset(this.networkManager?.isConnected);
 	this.editableMapObjects = [];
 	this.rimSystem?.clearFocus();
 	this.checkpointSystem?.clear();
@@ -482,6 +483,8 @@ export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
 		}
 	}
 
+	// Shooting must never rebroadcast the last placed object as a new edit.
+	if (isOffensiveItem) return;
 	if (consumed) {
 		const newObject = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
 		if (newObject && newObject.userData?.isEditableMapObject) {

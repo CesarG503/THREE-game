@@ -1,0 +1,197 @@
+.territory {
+  container-type: size;
+  position: relative;
+  color: #fff;
+  font:
+    900 14px/1 system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  filter: drop-shadow(0 2px 3px #00102550);
+}
+.territory-board {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4%;
+  position: relative;
+}
+.territory-caption {
+  position: absolute;
+  left: 50%;
+  top: 5%;
+  transform: translateX(-50%);
+  font-size: min(2.2cqw, 12cqh);
+  letter-spacing: 0.11em;
+  text-shadow:
+    0 1px 3px #000,
+    0 0 4px #000;
+}
+.territory-line {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  container-type: size;
+}
+.territory-glass {
+  position: absolute;
+  inset: 28% 0 0;
+  overflow: hidden;
+  border-radius: 100cqh;
+  background: linear-gradient(#101625ef, #253143dc 54%, #171e2bed);
+  border: 2px solid #10182bf0;
+}
+.territory-glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(#08052233, #ffffff25 17%, #ffffff12 29%, transparent 32%, transparent 72%, #0002);
+  box-shadow:
+    inset 0 2px 3px #0004,
+    inset 0 -2px 3px #fff3;
+}
+.territory-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--ink);
+  transition: width 0.26s ease-out;
+  overflow: hidden;
+}
+.territory-fill.right {
+  left: auto;
+  right: 0;
+  transform: scaleX(-1);
+}
+.territory-fill::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 45% 46%, #ffffff54 0 2%, transparent 3%),
+    radial-gradient(ellipse at 18% 53%, #ffffff45 0 3%, transparent 4%),
+    radial-gradient(ellipse at 75% 68%, #ffffff2c 0 1.8%, transparent 3%);
+  background-size:
+    110px 60px,
+    80px 51px,
+    94px 62px;
+  animation: ink-drift 7s linear infinite;
+}
+.territory-wave {
+  position: absolute;
+  top: 24%;
+  left: -110px;
+  right: -110px;
+  height: 115%;
+  background:
+    radial-gradient(ellipse at 50% 100%, #ffffff14 68%, #ffffff52 70%, transparent 73%) 0 0/112px 15px repeat-x,
+    linear-gradient(#ffffff14, transparent 72%) 0 15px/100% 100% no-repeat;
+  animation: ink-swell 3.7s ease-in-out infinite alternate;
+}
+.territory-fill.right .territory-wave {
+  animation-delay: -1.8s;
+}
+.territory-fill::after {
+  content: "";
+  position: absolute;
+  right: -5px;
+  width: 9px;
+  height: 130%;
+  top: -12%;
+  background: #111f3099;
+  box-shadow: -2px 0 #fff5;
+  border-radius: 50%;
+  animation: ink-front 2.1s ease-in-out infinite alternate;
+}
+.territory-team {
+  position: absolute;
+  left: 5%;
+  top: 0;
+  width: 38%;
+  height: 100%;
+  display: grid;
+  grid-template-rows: 28% 43% 29%;
+  align-items: center;
+  text-shadow:
+    0 1px 1px #000c,
+    0 2px 3px #001325a0;
+}
+.territory-team.right {
+  left: auto;
+  right: 5%;
+  text-align: right;
+}
+.territory-team span {
+  color: var(--ink);
+  font-size: min(3.7cqw, 21cqh);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 2.5px #131827;
+  line-height: 1.3;
+}
+.territory-team strong {
+  font-size: min(6.5cqw, 36cqh);
+  letter-spacing: -0.045em;
+  font-weight: 1000;
+  white-space: nowrap;
+}
+.territory-team small {
+  font-size: min(3.4cqw, 19cqh);
+  align-self: start;
+  white-space: nowrap;
+}
+.territory-line.solo .territory-team {
+  width: 75%;
+}
+.territory-line.solo .territory-team span {
+  max-width: 48%;
+}
+.territory-line.compact .territory-glass {
+  top: 0;
+}
+.territory-line.compact .territory-team {
+  width: 90%;
+  display: flex;
+  gap: 2cqw;
+}
+.territory-line.compact span {
+  font-size: min(4cqw, 48cqh);
+  flex: 1;
+  color: white;
+}
+.territory-line.compact strong {
+  font-size: min(5cqw, 58cqh);
+  order: 1;
+}
+.territory-line.compact small {
+  align-self: center;
+  font-size: min(3cqw, 42cqh);
+}
+@keyframes ink-drift {
+  to {
+    background-position:
+      110px -60px,
+      80px -51px,
+      94px -62px;
+  }
+}
+@keyframes ink-swell {
+  to {
+    transform: translate(110px, -8%);
+  }
+}
+@keyframes ink-front {
+  to {
+    transform: translate(-2px, 4%) skew(-6deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .territory-fill,
+  .territory-wave,
+  .territory-fill::after,
+  .territory-fill::before {
+    animation: none !important;
+    transition: none !important;
+  }
+}

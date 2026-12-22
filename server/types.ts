@@ -98,6 +98,8 @@ export interface PlayerShootMessage extends BaseMessage {
   playerId?: string
   startPos: Vector3
   direction: Vector3
+  paintShot?:number
+  paintRole?:string
   projectileType: string
   speed: number
   damage: number
@@ -199,7 +201,13 @@ export interface SimulationControlMessage extends BaseMessage {
   state: unknown
 }
 
+export type PaintContact = {
+  type:"paintContact"; paintShot:number; ordinal:number; x:number; y:number; z:number;
+  nx:number; ny:number; nz:number; floor:boolean; objectId?:string
+}
+
 export type IncomingMessage =
+  | PaintContact
   | JoinRoomMessage
   | PlayerUpdateMessage
   | ChatMessage
@@ -250,6 +258,7 @@ export interface RequestMapSyncMessage extends BaseMessage {
 }
 
 export type OutgoingMessage =
+  | import("./shared/PaintGrid.js").PaintMessage
   | WelcomeMessage
   | GameStateMessage
   | GroundItemsSyncMessage

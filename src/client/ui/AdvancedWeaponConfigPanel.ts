@@ -2,6 +2,7 @@
 import { MuzzleEditor } from "./MuzzleEditor";
 import { ShotPreview } from "./ShotPreview";
 import { impactResources } from "../weapons/ShotVfx";
+import { teamColor } from "../../../server/shared/PaintGrid";
 import { liquidControls } from "./LiquidControls";
 import { blastControls, effectScale } from "./BlastControls";
 import { shotControls } from "./ShotControls";
@@ -654,7 +655,7 @@ export class AdvancedWeaponConfigPanel {
                 }
 
                 if (this.previewingShot) {
-                    this.shotPreview.render(this.renderer, this.weapon, this.camera.aspect, this.game?.world?.gravity?.y ?? -20);
+                    this.shotPreview.render(this.renderer, this.weapon, this.camera.aspect, this.game?.world?.gravity?.y ?? -20, this.game?.playerConfigManager?.getCurrentProfile());
                 } else {
                     this.renderer.render(this.scene, this.camera);
                 }
@@ -937,7 +938,7 @@ export class AdvancedWeaponConfigPanel {
             createInput('Rebote al chocar', 'checkbox', !!this.weapon.rebote, 'rebote');
             if (this.weapon.shotStyle) {
                 const blast = blastControls(this.weapon);
-                const liquid = liquidControls(this.weapon, () => this.drawTrajectory());
+                const liquid = liquidControls(this.weapon, () => this.drawTrajectory(), this.game?.playerConfigManager?.getCurrentProfile());
                 propContainer.append(liquid.card, blast.card);
                 liquid.card.addEventListener("bouncechange", blast.refresh);
                 propContainer.querySelector('[data-key="projectileType"]').addEventListener('change', liquid.refresh);
@@ -1197,7 +1198,7 @@ export class AdvancedWeaponConfigPanel {
         const distance = speed * duration;
         const height = displacement(out, velocity, gravity, duration).y;
         const style = shotStyle(this.weapon.shotStyle);
-        if (this.weapon.projectileType === 'liquid') style.lineColor = this.weapon.liquid.color;
+        if (this.weapon.projectileType === 'liquid') style.lineColor = this.weapon.liquid.useRoleColor ? teamColor(this.game?.playerConfigManager?.getCurrentProfile()) : this.weapon.liquid.color;
         this.container.querySelector('#awc-drop-table').innerHTML = [10, 25, 50, 100, 200].map(m => {
             const t = m / speed;
             const time = t <= flightLife ? t.toFixed(2) + ' s' : '—';

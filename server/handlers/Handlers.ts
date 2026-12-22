@@ -7,7 +7,7 @@ import type {
   ChatMessage,
   MapSyncDataMessage,
   BroadcastMapSyncMessage,
-  PlayerShootMessage,
+  PlayerShootMessage, PaintContact,
   PlayerActionMessage,
   EditorPlaceMessage,
   EditorRemoveMessage,
@@ -120,6 +120,7 @@ export function registerHandlers(router: MessageRouter): void {
     if (!shot) return // rate limited or shooter is dead
     const now = Date.now()
 
+    room.paint?.get(roomId)?.register(playerId,room.getPlayer(roomId,playerId)?.state?.roleId,msg,rebote?(maxBounces||100)+1:1,now)
     room.broadcast(roomId, {
       type:                    "playerShoot",
       playerId,
@@ -147,6 +148,11 @@ export function registerHandlers(router: MessageRouter): void {
       ...(weaponId ? { weaponId } : {}),
       ...(weaponLabel ? { weaponLabel } : {}),
     }, playerId)
+  })
+
+  router.register<PaintContact>("paintContact",({roomId,room,playerId}, msg)=>{
+    const spot=room.paint.get(roomId)?.contact(playerId,msg)
+    if(spot)room.broadcast(roomId,{type:"paintSpot",spot},null)
   })
 
   // ── Combat facts (verified death data) ─────────────────────────────────

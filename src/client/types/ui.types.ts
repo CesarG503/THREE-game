@@ -30,6 +30,13 @@ export type UIPosition = UIPresetPosition | UIPositionObject;
 export type RaceArrowState = "next" | "wrong" | "missing";
 
 export interface HUDConfig {
+    showPaintScore?: boolean;
+    paintScoreOwn?: boolean;
+    paintScoreHidden?: string[];
+    paintScoreMeters?: boolean;
+    paintScoreWidth?: number;
+    paintScoreHeight?: number;
+    paintScorePos?: UIPosition;
     showRaceDirection?: boolean;
     raceDirectionArrowOnly?: boolean;
     raceDirectionAlways?: boolean;

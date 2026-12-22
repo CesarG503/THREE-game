@@ -1,3 +1,4 @@
+import { RoomPaint } from "../game/RoomPaint.js"
 import { randomUUID } from "node:crypto"
 import { WebSocket } from "ws"
 import type { ExtendedWebSocket, GroundItemRecord, OutgoingMessage, PlayerData, Vector3 } from "../types.js"
@@ -14,6 +15,7 @@ import { CombatTracker } from "../game/CombatTracker.js"
  */
 export class RoomManager {
   // A room name may be reused. Finite races belong to one lifetime of the room.
+  readonly paint = new Map<string,RoomPaint>()
   private races = new Map<string, { session: string; finishers: Map<string, Map<string, number>> }>()
   private rooms       = new Map<string, Map<string, PlayerData>>()
   private roomSockets = new Map<string, Map<string, ExtendedWebSocket>>()
@@ -137,6 +139,7 @@ export class RoomManager {
     const room    = this.getOrCreateRoom(roomId)
     const sockets = this.getOrCreateSockets(roomId)
 
+    if (!room.size) this.paint.set(roomId,new RoomPaint())
     if (!room.size) this.races.set(roomId, { session: randomUUID(), finishers: new Map() })
     room.set(playerId, {
       id: playerId,
@@ -171,6 +174,7 @@ export class RoomManager {
 
     if (room?.size === 0) {
       this.rooms.delete(roomId)
+      this.paint.delete(roomId)
       this.races.delete(roomId)
       this.roomSockets.delete(roomId)
       this.roomGroundItems.delete(roomId)

@@ -1,5 +1,6 @@
 // @ts-nocheck
 
+import {makePaintWidget,paintDefaults,paintItem} from "../paint/PaintHUD";
 import { RACE_HUD_ITEMS, racePreview, createRaceWidget, ensureRaceHUDDefaults, isRaceHUDId, paintRaceWidget } from "./modules/RaceHUD";
 import { arrowStates, configureDirection, paintDirection } from "./modules/RaceDirectionHUD";
 import { VehicleHUDWidget, VEHICLE_HUD_ITEMS, VEHICLE_HUD_PREVIEW, ensureVehicleHUDDefaults, isVehicleHUDId, vehicleShowKey } from './modules/VehicleHUD';
@@ -98,6 +99,7 @@ export class HUDConfigPanel {
         ensureStaminaHUDDefaults(this.tempSettings);
         ensureVehicleHUDDefaults(this.tempSettings);
         ensureRaceHUDDefaults(this.tempSettings);
+        paintDefaults(this.tempSettings);
         this.arrowPreview = arrowStates[0];
         this.selectedId = 'health'; // Default selection
         this.selectedPropertyTab = 'style';
@@ -343,7 +345,7 @@ export class HUDConfigPanel {
         // Ensure layerOrder is initialized if missing
         if (!this.tempSettings.layerOrder) this.tempSettings.layerOrder = order;
 
-        const labels = { ...Object.fromEntries([...VEHICLE_HUD_ITEMS, ...RACE_HUD_ITEMS].map(item => [item.id, item.label])), 'health': 'Salud', 'jump': 'Salto', 'stamina': 'Estamina', 'inventory': 'Inventario' };
+        const labels = { ...Object.fromEntries([...VEHICLE_HUD_ITEMS, ...RACE_HUD_ITEMS,paintItem].map(item => [item.id, item.label])), 'health': 'Salud', 'jump': 'Salto', 'stamina': 'Estamina', 'inventory': 'Inventario' };
         const items = order.map(id => {
             if (id.startsWith("fz_")) {
                 const gId = id.substring(3);
@@ -430,7 +432,7 @@ export class HUDConfigPanel {
             // Vis Checkbox (Stop propagation so we don't select row when checking)
             const check = document.createElement('input');
             check.type = "checkbox";
-            const vKey = isVehicleHUDId(item.id) || isRaceHUDId(item.id) ? vehicleShowKey(item.id) : item.id.startsWith("fz_") ? "show_" + item.id : (item.id === 'health' ? 'showHealth' : (item.id === 'jump' ? 'showJump' : (item.id === 'stamina' ? 'showStamina' : 'showInventory')));
+            const vKey = isVehicleHUDId(item.id) || isRaceHUDId(item.id) || item.id==="paintScore" ? vehicleShowKey(item.id) : item.id.startsWith("fz_") ? "show_" + item.id : (item.id === 'health' ? 'showHealth' : (item.id === 'jump' ? 'showJump' : (item.id === 'stamina' ? 'showStamina' : 'showInventory')));
             if (this.tempSettings[vKey] === undefined) {
                 this.tempSettings[vKey] = true;
             }
@@ -501,7 +503,7 @@ export class HUDConfigPanel {
             return;
         }
 
-        if (isVehicleHUDId(type) || isRaceHUDId(type)) {
+        if (isVehicleHUDId(type) || isRaceHUDId(type) || type==="paintScore") {
             this.renderWidgetProperties(body, type);
             return;
         }
@@ -512,13 +514,15 @@ export class HUDConfigPanel {
     }
 
     renderWidgetProperties(parent, id) {
-        const item = [...VEHICLE_HUD_ITEMS, ...RACE_HUD_ITEMS].find(item => item.id === id);
+        const item = [...VEHICLE_HUD_ITEMS, ...RACE_HUD_ITEMS,paintItem].find(item => item.id === id);
         const title = document.createElement('h3');
         title.textContent = item.label;
         title.style.cssText = 'color:#baf5ff;font-size:15px';
         parent.appendChild(title);
         const description = document.createElement('p');
-        description.textContent = id === 'raceDirection'
+        description.textContent = id === "paintScore"
+            ? "Se cuentan el suelo y las caras expuestas dentro del área. Con dos roles visibles, cada color avanza desde su extremo. Ocultar roles conserva los porcentajes reales."
+            : id === 'raceDirection'
             ? 'La guía apunta al siguiente control obligatorio. Elige un estado para ver la flecha en el HUD.'
             : isRaceHUDId(id)
             ? 'Arrastra y ajusta el tamaño para este rol. La vista previa usa un circuito de ejemplo. En la prueba verás el recorrido y los jugadores reales.'
@@ -527,7 +531,9 @@ export class HUDConfigPanel {
             : 'Visible solo al conducir una moto. Arrastra y redimensiona esta pieza; el diseño se guarda para este rol. La vista previa usa valores de ejemplo.';
         description.style.cssText = 'color:#aaa;font-size:12px;line-height:1.5';
         parent.appendChild(description);
-        const checkboxes: [string, string][] = isRaceHUDId(id)
+        const checkboxes: [string, string][] = id==="paintScore"
+            ? [["showPaintScore","Mostrar para este rol"],["paintScoreOwn","Solo mi rol"],["paintScoreMeters","Mostrar superficie en m²"]]
+            : isRaceHUDId(id)
             ? [[vehicleShowKey(id), 'Mostrar para este rol']]
             : id === 'vehicleStunts'
             ? [
@@ -558,6 +564,32 @@ export class HUDConfigPanel {
             };
             row.append(input, label);
             parent.appendChild(row);
+        }
+        if(id==="paintScore" && !this.tempSettings.paintScoreOwn){
+            const list=document.createElement("fieldset");
+            list.style.cssText="border:1px solid #38556b;border-radius:8px;color:#baf5ff;font-size:12px";
+            const title=document.createElement("legend");
+            title.textContent="Roles visibles en la barra";
+            list.append(title);
+            for(const role of this.manager.getProfiles()){
+                const label=document.createElement("label");
+                label.style.cssText="display:flex;gap:8px;align-items:center;margin:6px 0";
+                const input=document.createElement("input");
+                input.type="checkbox";
+                input.checked=!this.tempSettings.paintScoreHidden?.includes(role.id);
+                input.onchange=()=>{
+                    const hidden=new Set(this.tempSettings.paintScoreHidden||[]);
+                    if(input.checked)hidden.delete(role.id);else hidden.add(role.id);
+                    this.tempSettings.paintScoreHidden=[...hidden];
+                    this.updatePreview();
+                };
+                const dot=document.createElement("span");
+                dot.style.cssText="width:12px;height:12px;border-radius:50%";
+                dot.style.backgroundColor=role.teamColor||role.color;
+                label.append(input,dot,role.name);
+                list.append(label);
+            }
+            parent.append(list);
         }
         if (id === 'raceDirection') this.renderArrowStyles(parent);
         for (const [suffix, label] of [['Width', 'Ancho (px)'], ['Height', 'Alto (px)']]) {
@@ -1579,7 +1611,13 @@ export class HUDConfigPanel {
         // List: [Top, Middle, Bottom] -> Append: Bottom, Middle, Top
         for (let i = layerOrder.length - 1; i >= 0; i--) {
             const id = layerOrder[i];
-            if (isRaceHUDId(id) && this.tempSettings[vehicleShowKey(id)]) {
+            if(id==="paintScore" && this.tempSettings.showPaintScore){
+                const widget=makePaintWidget(this.tempSettings,this.previewContainer,{profiles:this.manager.getProfiles(),own:this.profile.id});
+                this.contentWrapper.append(widget);
+                this.makeResizable(widget,id);
+                this.layoutSystem.registerElement(widget,id,this.tempSettings.paintScorePos,pos=>{this.tempSettings.paintScorePos=pos;});
+            }
+            else if (isRaceHUDId(id) && this.tempSettings[vehicleShowKey(id)]) {
                 const widget = createRaceWidget(id, this.tempSettings, this.previewContainer);
                 if (id === 'raceDirection') paintDirection(widget, this.arrowPreview.preview);
                 else paintRaceWidget(widget, [racePreview[id]]);
@@ -2347,7 +2385,7 @@ export class HUDConfigPanel {
                         const visualH = fitLength(newH, this.previewContainer, 'y', 1);
                         inner.style.width = visualW + 'px';
                         inner.style.height = visualH + 'px';
-                        if (!isVehicleHUDId(prefix) && !isRaceHUDId(prefix)) inner.style.borderRadius = (Math.min(visualW, visualH) / 2) + 'px';
+                        if (!isVehicleHUDId(prefix) && !isRaceHUDId(prefix) && prefix!=="paintScore") inner.style.borderRadius = (Math.min(visualW, visualH) / 2) + 'px';
                     }
 
                     this.keepPreviewElementInsideViewport(prefix);

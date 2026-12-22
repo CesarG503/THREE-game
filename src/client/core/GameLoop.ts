@@ -802,6 +802,7 @@ export function animate(this: any) {
 			if (proj.isDead) this.projectiles.splice(i, 1);
 		}
 	}
+	this.paintSystem?.update(dt);
 	LiquidFX.update(this.sceneManager.scene,dt);
 	ribbons.finishFrame(this);
 

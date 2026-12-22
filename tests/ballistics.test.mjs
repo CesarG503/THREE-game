@@ -232,7 +232,7 @@ test('two WebSocket clients sync clocks and relay an attributed shot with indepe
       if(message.type!=='playerUpdate') c.handleMessage(message);
     });
     const response = once(c.socket,'message');
-    c.sendPlayerUpdate(new V(),0,{});
+    c.sendPlayerUpdate(new V(),0,{roleId:id==='alice'?'blue':'red'});
     await response;
     assert.ok(Number.isFinite(c.serverOffset));
   }
@@ -268,11 +268,39 @@ test('two WebSocket clients sync clocks and relay an attributed shot with indepe
     };
   });
   const ink=shotLiquid({flow:12,width:.18,color:'#2088cc'});
-  alice.sendPlayerShoot(new V(),new V(0,0,-1),'liquid',30,7,1,true,false,false,false,
+  const paintShot=alice.sendPlayerShoot(new V(),new V(0,0,-1),'liquid',30,7,1,true,false,false,false,
     'Ninguno','Ninguno',false,false,'Ninguno',{maxBounces:2,liquid:ink});
   const remoteInk=await inkReceived;
   assert.equal(remoteInk.maxBounces,2);
   assert.deepEqual(remoteInk.liquid,ink);
+  const delivered=clients.map(client=>new Promise(resolve=>{
+    client.onPaint=m=>{if(m.type==='paintSpot')resolve(m.spot);};
+  }));
+  const contact={type:'paintContact',paintShot,ordinal:1,x:-1,y:0,z:0,nx:0,ny:1,nz:0,floor:true};
+  alice.sendPaintContact(contact);
+  const [one,two]=await Promise.all(delivered);
+  assert.deepEqual(one,two);
+  assert.equal(one.color,ink.color);
+  assert.equal(one.role,'blue');
+  const state=room.paint.get('test');
+  assert.equal(state.contact('alice',contact),null);
+  assert.equal(state.contact('bob',{...contact,ordinal:2}),null);
+  const {PaintGrid}=await server.ssrLoadModule('/server/shared/PaintGrid.ts');
+  const repainted=clients.map(client=>new Promise(resolve=>{
+    client.onPaint=m=>{if(m.type==='paintSpot')resolve(m.spot);};
+  }));
+  const red=bob.sendPlayerShoot(new V(),new V(0,0,-1),'liquid',30,7,1,false,false,false,false,
+    'Ninguno','Ninguno',false,false,'Ninguno',{liquid:{...ink,color:'#ff3355'}});
+  bob.sendPaintContact({...contact,paintShot:red});
+  const [a,b]=await Promise.all(repainted);
+  assert.deepEqual(a,b);
+  assert.equal(a.role,'red');
+  assert.equal(a.color,'#ff3355');
+  assert.ok(!state.grid.totals.has('blue'));
+  const late=new PaintGrid();
+  state.snapshot(m=>{if(m.type==='paintTile')late.restore(m.tile);});
+  assert.equal(late.totals.size,1);
+  assert.deepEqual(late.totals,state.grid.totals);
   const killed=new Promise(resolve=>{alice.onPlayerKilled=resolve;});
   bob.sendPlayerHit(shot.networkProjectileId,30,false,1);
   bob.sendPlayerHit(shot.networkProjectileId,30,false,2);
@@ -604,4 +632,155 @@ test('local liquid pulses use the selected flow and keep a snapshot of the weapo
   assert.equal(shots[0].liquid.color,'#26ab19');
   assert.equal(gun.repeatsWhileHeld,false);
   assert.equal(gun.fireInterval,gun.cooldown);
+});
+
+test('paint territory counts overlapping rotated areas once, transfers ownership, and never reveals old ink',async()=>{
+  const {PaintGrid,density}=await server.ssrLoadModule('/server/shared/PaintGrid.ts');
+  const {paintBounds}=await server.ssrLoadModule('/src/client/paint/PaintBounds.ts');
+  const rect={x:0,z:0,w:2,d:2,yaw:0};
+  const mask=paintBounds([rect,{...rect,x:1,yaw:Math.PI/2}]);
+  assert.equal(mask.total,6*density**2);
+  assert.equal(paintBounds([{...rect,x:2}],0,mask.rows).total,2*density**2);
+  const grid=new PaintGrid();
+  const s={role:'a',color:'#112233',x:0,y:0,z:0,nx:0,ny:1,nz:0,radius:4,splatter:.7,floor:true,expires:0};
+  grid.setBounds(mask.contains);
+  grid.apply(s);
+  assert.equal(grid.totals.get('a'),mask.total);
+  const rev=grid.revision;
+  for(let i=0;i<50;i++)grid.apply(s);
+  assert.equal(grid.revision,rev);
+  grid.apply({...s,role:'b',color:'#11ff22',expires:1000});
+  assert.deepEqual([...grid.totals],[['b',mask.total]]);
+  grid.apply({...s,ny:0,nx:1,floor:false});
+  assert.deepEqual([...grid.totals],[['b',mask.total]]);
+  grid.setBounds(paintBounds([rect]).contains);
+  assert.equal(grid.totals.get('b'),4*density**2);
+  grid.expire(1000);
+  assert.equal(grid.totals.size,0);
+  assert.equal(grid.tiles.size,0);
+});
+
+test('paint territory join snapshot belongs only to the current room lifetime',async()=>{
+  const {RoomManager}=await server.ssrLoadModule('/server/managers/RoomManager.ts');
+  const {handleJoinRoom}=await server.ssrLoadModule('/server/handlers/Joinroom.ts');
+  const {PaintGrid}=await server.ssrLoadModule('/server/shared/PaintGrid.ts');
+  const room=new RoomManager();
+  const join=roomId=>{
+    const grid=new PaintGrid();
+    const messages=[];
+    const ws={readyState:1,send:data=>{
+      const m=JSON.parse(data);
+      messages.push(m.type);
+      if(m.type==='paintTile')grid.restore(m.tile);
+    }};
+    handleJoinRoom(ws,{roomId,playerName:'guest'},room);
+    assert.deepEqual(messages.slice(0,2),['welcome','paintStart']);
+    return {id:ws.playerId,grid};
+  };
+  const first=join('match');
+  const active=room.paint.get('match').grid;
+  active.apply({role:'coral',color:'#ed4567',x:-8,y:0,z:8,nx:0,ny:1,nz:0,radius:2,splatter:.5,floor:true,expires:0});
+  const late=join('match');
+  assert.deepEqual(late.grid.totals,active.totals);
+  assert.equal(late.grid.tiles.size,4);
+  assert.equal(join('other').grid.tiles.size,0);
+  room.removePlayer('match',first.id);
+  assert.equal(room.paint.get('match').grid,active);
+  room.removePlayer('match',late.id);
+  assert.equal(join('match').grid.tiles.size,0);
+});
+
+test('paint volume excludes touching faces and covered floor, retains independent floors, ceilings and walls',async t=>{
+  const {ExposedSurfaces,constructionObjects}=await server.ssrLoadModule('/src/client/paint/ExposedSurfaces.ts');
+  const {paintBounds}=await server.ssrLoadModule('/src/client/paint/PaintBounds.ts');
+  const {scene,world}=setup(t);
+  const box=(uuid,x,y,z,w,h,d)=>{
+    const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshBasicMaterial());
+    o.position.set(x,y,z);
+    const body=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x,y,z));
+    world.createCollider(RAPIER.ColliderDesc.cuboid(w/2,h/2,d/2),body);
+    o.userData={uuid,mapObjectType:'wall',rigidBody:body};
+    scene.add(o);
+    return o;
+  };
+  const block=box('block',0,1,0,2,2,2),wall=box('back',0,1,-1.25,2,2,.5);
+  const zone=paintBounds([{x:0,z:0,w:10,d:10,yaw:0}]);
+  function scan(){
+    const exposed=new ExposedSurfaces();
+    const survey=exposed.build(constructionObjects(scene.children),zone,()=>0);
+    while(!survey.next().done){}
+    return exposed;
+  }
+  const exposed=scan();
+  near(exposed.areaByObject.get('block'),4*4);
+  near(exposed.hidden/64,5);
+  near(exposed.total,16+7);
+  const face={objectId:'block',role:'blue',color:'#1122ef',x:0,y:1,z:1,nx:0,ny:0,nz:1,radius:2,splatter:0,expires:0,floor:false};
+  const hidden={...face,z:-1,nz:-1};
+  const top={...face,role:'red',y:2,z:0,ny:1,nz:0};
+  exposed.update([face,hidden,top],1,1);
+  near(exposed.scores.get('blue'),4);
+  near(exposed.scores.get('red'),4);
+  const red={...face,role:'red',expires:10};
+  exposed.update([face,hidden,top,red],2,2);
+  near(exposed.scores.get('red'),8);
+  assert.equal(exposed.scores.has('blue'),false);
+  exposed.update([face,hidden,top,red],2,12);
+  near(exposed.scores.get('red'),4);
+  assert.equal(exposed.scores.has('blue'),false);
+  wall.position.z-=.035;
+  near(scan().areaByObject.get('block'),16);
+  wall.position.x+=1;
+  near(scan().areaByObject.get('block'),18);
+  wall.position.z-=.2;
+  near(scan().areaByObject.get('block'),20);
+  const bridge=box('bridge',0,5,0,2,2,2);
+  bridge.rotation.y=.45;
+  const open=scan();
+  near(open.areaByObject.get('bridge'),24);
+  near(open.hidden/64,5);
+  open.update([top,{...top,objectId:'bridge',role:'blue',y:4,ny:-1}],4,14);
+  near(open.scores.get('blue'),4);
+  near(open.scores.get('red'),4);
+  assert.ok(block);
+});
+
+test('liquid drops are bounded and the shared edge is deterministic',async()=>{
+  const ink=shotLiquid({dropSize:100,splashPower:0,droplets:999});
+  assert.deepEqual([ink.dropSize,ink.splashPower,ink.droplets],[2.5,.25,48]);
+  const {paintShape}=await server.ssrLoadModule('/server/shared/PaintShape.ts');
+  const a=paintShape(.8),b=paintShape(.8);
+  assert.deepEqual(a.drops,b.drops);
+  assert.ok(a.drops.length>10);
+  for(const d of a.drops)assert.ok(a.contains(d.x,d.y));
+  assert.ok(a.contains(.5,.1)&&!a.contains(1.01,0));
+});
+
+test('paint volume clips a sloping ramp and excludes a cylinder base on the ground',async t=>{
+  const {ExposedSurfaces,constructionObjects}=await server.ssrLoadModule('/src/client/paint/ExposedSurfaces.ts');
+  const {paintBounds}=await server.ssrLoadModule('/src/client/paint/PaintBounds.ts');
+  const {RampUtils}=await server.ssrLoadModule('/src/client/utils/RampUtils.ts');
+  const {scene,world}=setup(t);
+  function shape(id,geometry,collider,x){
+    const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial());
+    mesh.position.set(x,1,0);
+    const body=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x,1,0));
+    world.createCollider(collider,body);
+    mesh.userData={uuid:id,mapObjectType:id,rigidBody:body};
+    scene.add(mesh);
+  }
+  shape('cylinder',new THREE.CylinderGeometry(1,1,2,32),RAPIER.ColliderDesc.cylinder(1,1),-2);
+  const size={x:2,y:2,z:2};
+  shape('ramp',RampUtils.createGeometry(size),RampUtils.createColliderDesc(size,RAPIER),2);
+  const scan=w=>{
+    const zone=paintBounds([{x:0,z:0,w,d:10,yaw:0}]);
+    const index=new ExposedSurfaces();
+    for(const _ of index.build(constructionObjects(scene.children),zone,()=>0)){}
+    return index;
+  };
+  const full=scan(10),half=scan(4);
+  near(full.areaByObject.get('cylinder'),5*Math.PI,.06);
+  near(full.areaByObject.get('ramp'),8+4*Math.SQRT2,.08);
+  near(half.areaByObject.get('cylinder'),full.areaByObject.get('cylinder')/2,.1);
+  assert.ok(half.areaByObject.get('ramp')>0&&half.areaByObject.get('ramp')<full.areaByObject.get('ramp'));
 });

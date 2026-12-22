@@ -15,6 +15,7 @@ import * as THREE from "three"
 import { StairsUtils } from "../utils/StairsUtils"
 import { RampUtils } from "../utils/RampUtils"
 import { renderMapBorder, updateMapBorder, clearMapBorder } from "../utils/MapObjectBorder"
+import {PAINT_AREA,areaControls,updateAreaVisual} from "../paint/PaintArea";
 import { CHECKPOINT, circuits, resizeCheckpoint, selectedCheckpoints } from "../checkpoints/CheckpointCircuit"
 import { LogicItemsManager } from "./logic_items/LogicItemsManager"
 import { listAssets, uploadAsset } from "../platform/api"
@@ -2250,6 +2251,12 @@ export class ObjectInspector {
 
         const oldVal = this.selectedObject.userData.originalScale[axis]
         this.selectedObject.userData.originalScale[axis] = value
+        if(this.selectedObject.userData.mapObjectType===PAINT_AREA){
+            updateAreaVisual(this.selectedObject,this.game);
+            (this as any).transformGizmo?.update();
+            if(shouldRefresh)this.game.broadcastObjectUpdate(this.selectedObject);
+            return;
+        }
 
         // Anchor Logic: If resizing Height (Y) of a Ladder, keep bottom fixed.
         // Ladder grows from center by default.
@@ -3002,6 +3009,11 @@ export class ObjectInspector {
     }
 
     renderLogicProperties(props) {
+        if(this.selectedObject.userData.mapObjectType===PAINT_AREA){
+            this.logicContainer.replaceChildren();
+            areaControls(this.game,this.logicContainer,props,this.selectedObject);
+            return;
+        }
         if (this.selectedObject.userData.mapObjectType === CHECKPOINT) {
             this.logicContainer.replaceChildren();
             this.game.constructionMenu.logicSystem.checkpointEditor.render(this.logicContainer, this.selectedObject, true);

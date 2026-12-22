@@ -29,6 +29,9 @@ export class Projectile {
   maxBounces = 0;
   bounceCount = 0;
   liquid?: ShotLiquid;
+  paintRole?:string;
+  paintShot?:number;
+  paintOrdinal=0;
   private contactedThisStep = false;
   hasImpactEffect: boolean;
   customTracerVFX: string;
@@ -201,7 +204,7 @@ export class Projectile {
     if (this.liquid) {
       const center = this.contactPoint.copy(point);
       const fx = LiquidFX.forScene(this.scene);
-      fx.splash(other, center, this.incoming, this.liquid, active);
+      fx.splash(other, center, this.incoming, this.liquid, active, game?.paintSystem, this);
       // Split at the wall so the incoming jet never cuts across a corner.
       if (bounce) this.traceTo(center);
     }

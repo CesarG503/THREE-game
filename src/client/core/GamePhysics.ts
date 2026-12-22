@@ -23,7 +23,7 @@ export const getTubeSegments = (scale: any) => {
 };
 
 export function regenerateObjectPhysics(this: Game, objectMesh: THREE.Object3D) {
-	if (!objectMesh || !this.world) return;
+	if (!objectMesh || !this.world || objectMesh.userData.mapObjectType==="paint_area") return;
 	if (objectMesh.userData.isRoadTrack && (objectMesh as any).rebuildRoadPhysics) {
         (objectMesh as any).syncTransformFromMesh();
         (objectMesh as any).rebuildRoadPhysics();

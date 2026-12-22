@@ -1,3 +1,4 @@
+import { paintMask } from "../../../server/shared/PaintShape";
 import * as THREE from "three";
 
 // A shared atlas keeps the number of textures independent of map size and
@@ -16,24 +17,16 @@ export function drawPaintMask(ctx: CanvasRenderingContext2D, amount: number, wal
     ctx.arc(x, y, r, 0, tau);
     ctx.fill();
   };
-  const base = 103 - amount * 35;
-  const spikes = Array.from({ length: 14 }, () => [next() * tau, next() ** 2 * 44, 0.001 + next() * 0.009]);
+  const base=120-amount*27;
+  const {radius,drops}=paintMask(amount);
   ctx.beginPath();
-  for (let i = 0; i <= 360; i++) {
-    const a = (tau * i) / 360;
-    let r = base + (1 + amount * 4) * (Math.sin(5 * a) + Math.sin(8 * a + 2) + 0.6 * Math.cos(17 * a));
-    for (const [angle, height, falloff] of spikes)
-      r += amount * height * Math.exp((Math.cos(angle - a) - 1) / falloff);
-    r = Math.min(119, r);
-    ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-  }
+  radius.forEach((r,i)=>{
+    const angle=tau*i/radius.length;
+    ctx.lineTo(127*r*Math.cos(angle),127*r*Math.sin(angle));
+  });
   ctx.closePath();
   ctx.fill();
-  for (let i = 0; i < amount * 72; i++) {
-    const a = next() * tau,
-      d = base + next() * (118 - base);
-    drop(Math.cos(a) * d, Math.sin(a) * d, 1 + next() ** 3 * 6);
-  }
+  for(const d of drops)drop(127*d.x,127*d.y,127*d.r);
   if (wall) {
     for (let i = 0; i < 6; i++) {
       const x = (next() - 0.5) * base * 1.65,

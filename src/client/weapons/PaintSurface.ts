@@ -1,3 +1,4 @@
+import {wetPaint} from "../paint/WetPaint";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import type { ShotLiquid } from "../../../server/shared/shotLiquid";
@@ -216,6 +217,7 @@ export class PaintSurface {
   private sequence = 0;
 
   constructor(scene: THREE.Scene) {
+    wetPaint(this.material);
     this.mesh.name = "Liquid paint";
     this.mesh.frustumCulled = false; // BatchedMesh culls individual patches.
     this.mesh.raycast = () => {};
@@ -242,13 +244,14 @@ export class PaintSurface {
     // A stationary stream renews the wet spot instead of adding overdraw.
     if (
       last?.anchor.collider === collider &&
-      style?.color === paint.color &&
-      style.radius === paint.radius &&
+      style?.radius === paint.radius &&
       style.splatter === paint.splatter &&
       this.lastPoint.distanceToSquared(point) < (paint.radius * 0.1) ** 2 &&
       this.lastNormal.dot(normal) > 0.99 &&
       last.anchor.matrix.equals(this.transform(collider))
     ) {
+      if(style.color!==paint.color)this.mesh.setColorAt(this.lastId,this.color.set(paint.color));
+      this.lastPaint=paint;
       last.expires = expires;
       last.order = ++this.sequence;
       return;

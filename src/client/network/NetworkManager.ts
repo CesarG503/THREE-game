@@ -42,6 +42,8 @@ export class NetworkManager {
     particleSystem: any;
     reconnectEnabled: boolean;
     localRoleId: any;
+    onPaint?: (message:import("../../../server/shared/PaintGrid").PaintMessage)=>void;
+    private paintSequence=0;
     /** Server-verified kill events (already validated by parsePlayerKilledEvent). */
     onPlayerKilled: ((event: PlayerKilledEvent) => void) | null = null;
     onPlayerLeft?: (playerId: string) => void;
@@ -147,6 +149,9 @@ export class NetworkManager {
 
     handleMessage(message: any) {
         switch (message.type) {
+            case "paintStart": case "paintTile": case "paintObjects": case "paintSpot":
+                this.onPaint?.(message);
+                break;
             case "shotClock": {
                 const now = Date.now();
                 const rtt = now - this.lastClockProbe;
@@ -534,10 +539,11 @@ export class NetworkManager {
         }));
     }
 
-    sendPlayerShoot(startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any = false, hasTrajectoryLine: any = false, customTracerVFX: any = "Ninguno", customImpactVFX: any = "Ninguno", tracerDestroyOnCollision: any = false, tracerStayForever: any = false, tracerCollisionVFX: any = "Ninguno", weapon: { id?: string | null; label?: string | null; shotStyle?: ShotStyle; maxBounces?: number; liquid?: ShotLiquid; blast?: ShotBlast } | null = null) {
+    sendPlayerShoot(startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any = false, hasTrajectoryLine: any = false, customTracerVFX: any = "Ninguno", customImpactVFX: any = "Ninguno", tracerDestroyOnCollision: any = false, tracerStayForever: any = false, tracerCollisionVFX: any = "Ninguno", weapon: { id?: string | null; label?: string | null; shotStyle?: ShotStyle; maxBounces?: number; paintRole?:string; liquid?: ShotLiquid; blast?: ShotBlast } | null = null) {
         if (!this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+        const paintShot= type==="liquid" ? ++this.paintSequence : undefined;
         this.socket.send(JSON.stringify({
-            type: "playerShoot",
+            type: "playerShoot",paintShot,paintRole:weapon?.paintRole,
             ...(this.serverOffset != null ? { firedAt: Math.round(Date.now() + this.serverOffset) } : {}),
             ...(rebote && weapon?.maxBounces ? { maxBounces: weapon.maxBounces } : {}),
             ...(type === "liquid" ? { liquid: weapon?.liquid } : {}),
@@ -561,6 +567,11 @@ export class NetworkManager {
             ...(weapon?.id ? { weaponId: String(weapon.id) } : {}),
             ...(weapon?.label ? { weaponLabel: String(weapon.label) } : {})
         }));
+        return paintShot;
+    }
+
+    sendPaintContact(data: import("../../../server/types").PaintContact) {
+        if(this.isConnected && this.socket?.readyState===WebSocket.OPEN) this.socket.send(JSON.stringify(data));
     }
 
     /** Reports that a remote, server-issued projectile hit the local character. */

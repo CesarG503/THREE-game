@@ -3358,6 +3358,9 @@ test('liquid controls persist, the jet paints through two rebounds and stops on 
   await control('liquidColor').fill('#ff287a');
   await control('liquidFlow').press('ArrowRight');
   await control('liquidRadius').press('ArrowRight');
+  await control('liquidDroplets').press('ArrowRight');
+  await control('liquidDropSize').press('ArrowRight');
+  await control('liquidSplashPower').press('ArrowLeft');
   await panel.locator('#awc-shot-tab').click();
   await page.waitForFunction(()=>(window as any).game.constructionMenu.advancedWeaponConfigPanel.shotPreview.scene
     .getObjectByName('Liquid jet')?.count>6);
@@ -3375,7 +3378,7 @@ test('liquid controls persist, the jet paints through two rebounds and stops on 
     g.__inkShot=g.projectiles.at(-1);
     return {limit:item.maxBounces,type:item.projectileType,paint:item.liquid,held:item.repeatsWhileHeld};
   });
-  expect(saved).toMatchObject({limit:2,type:'liquid',held:true,paint:{color:'#ff287a',flow:11,radius:.9}});
+  expect(saved).toMatchObject({limit:2,type:'liquid',held:true,paint:{color:'#ff287a',flow:11,radius:.9,droplets:23,dropSize:1.1,splashPower:.95}});
   await page.waitForFunction(()=>(window as any).game.__inkShot.isDead,null,{timeout:6500});
   const info=await page.evaluate(()=>{
     const g=(window as any).game, p=g.__inkShot, batch=p.scene.getObjectByName('Liquid paint');
@@ -3449,6 +3452,17 @@ test('liquid paint renders on walls, floor and curves, recycles and clears on di
       if(pixels[i]>pixels[i+1]*1.6) red++;
       if(pixels[i+1]>pixels[i]*1.6) teal++;
     }
+    const lamp=new THREE.PointLight(0xffffff,5,6);
+    lamp.position.set(-1,1,1.45);
+    scene.add(lamp);
+    renderer.render(scene,camera);
+    const lit=new Uint8Array(pixels.length);
+    ctx.readPixels(0,0,800,500,ctx.RGBA,ctx.UNSIGNED_BYTE,lit);
+    let changed=0;
+    for(let i=0;i<lit.length;i+=4)if(pixels[i]>pixels[i+1]*1.6 && lit[i+1]>pixels[i+1]+3)changed++;
+    fx.burst(new V(-1,.1,1.75),new V(0,1,0),pink);
+    for(let i=0;i<7;i++) LiquidFX.update(scene,.016);
+    renderer.render(scene,camera);
     for(let i=0;i<120;i++) fx.splash(ball,new V(1.65,1.1,1.8),new V(0,0,-1),green,false);
     const merged=scene.getObjectByName('Liquid paint').instanceCount;
     for(let i=0;i<550;i++) fx.splash(wall,new V((i%40)*.18-3,2,-.8),new V(0,0,-1),{...green,duration:1},false);
@@ -3458,11 +3472,194 @@ test('liquid paint renders on walls, floor and curves, recycles and clears on di
     LiquidFX.dispose(scene);
     world.free();
     renderer.dispose();
-    return {count,expired,red,teal,merged,cleared:!scene.getObjectByName('Liquid paint')&&!scene.getObjectByName('Liquid jet')};
+    return {count,expired,red,teal,merged,changed,cleared:!scene.getObjectByName('Liquid paint')&&!scene.getObjectByName('Liquid jet')};
   });
   await page.locator('#liquid-render').screenshot({path:'test-results/liquid-render.png'});
   expect(result).toMatchObject({count:512,expired:true,merged:4,cleared:true});
   expect(result.red).toBeGreaterThan(4000);
   expect(result.teal).toBeGreaterThan(4000);
+  expect(result.changed).toBeGreaterThan(150);
+  expect(errors).toEqual([]);
+});
+
+test('paint territory draws a rectangle on the ground, edits its boundary, saves and reloads',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.keyboard.press('e');
+  await page.evaluate(()=>{
+    const g=(window as any).game,cm=g.constructionMenu;
+    cm.selectItem(cm.logicItems.find((i:any)=>i.type==='paint_area'));
+    cm.editorLogicControlsContainer.querySelector('button').click();
+    Object.assign(g.cameraController,{isPaused:false,isFirstPerson:false,thirdPersonDistance:30,phi:.95,theta:0});
+  });
+  const bar=page.locator('#terrain-world-tools');
+  await expect(bar).toContainText('Área de pintura');
+  await page.mouse.move(490,340);
+  await expect(bar.getByText(/^X .* · Z /)).toBeVisible();
+  await page.mouse.down();
+  await page.mouse.move(790,520,{steps:8});
+  await page.mouse.up();
+  await expect(bar).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Redibujar área en 3D'})).toBeVisible();
+  await page.getByLabel('Visualizar límite').filter({visible:true}).uncheck();
+  const check=await page.evaluate(()=>{
+    const g=(window as any).game,o=g.objectInspector.selectedObject;
+    g.objectInspector.updateDimensions('x',12);
+    const saved=JSON.parse(JSON.stringify(g.saveMap()));
+    g.objectInspector.hide();
+    g.loadMap(saved);
+    const a=g.resolveObject3D(o.userData.uuid);
+    return [a.userData.mapObjectType,a.userData.originalScale.x,a.userData.originalScale.z>0,a.userData.logicProperties.showBoundary,!!a.userData.rigidBody];
+  });
+  expect(check).toEqual(['paint_area',12,true,false,false]);
+  await expect(page.locator('#game-hud-layer [data-hud-id=paintScore]')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('paint territory recolours a picked up weapon by role and shows only my score on demand',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.keyboard.press('e');
+  await page.evaluate(()=>{
+    const g=(window as any).game,cm=g.constructionMenu;
+    cm.playerConfigPanel.selectedProfileId=g.character.activeRoleId;
+    cm.tabPlayerConfig.click();
+  });
+  await page.getByLabel('Color base del equipo',{exact:true}).fill('#2099ff');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.toggle();
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+  });
+  await page.evaluate(()=>{
+    const g=(window as any).game,cm=g.constructionMenu;
+    cm.selectItem(cm.libraryItems.find((i:any)=>i.id==='gun_pistol'));
+    cm.advancedConfigBtn.click();
+  });
+  const panel=page.locator('#advanced-weapon-config-panel');
+  await panel.locator('[data-tab="PROYECTIL"]').click();
+  await panel.locator('[data-key="projectileType"]').selectOption('liquid');
+  await panel.getByLabel('Color del rol',{exact:true}).check();
+  await expect(panel.getByLabel('Color de pintura')).toBeDisabled();
+  await panel.locator('#awc-save-btn').click();
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game,cm=g.constructionMenu,manager=g.playerConfigManager;
+    const gun=cm.currentDraftItem.clone();
+    const own=g.character.activeRoleId;
+    if(manager.getProfile(own).teamColor!=='#2099ff')throw new Error('Role colour lost on save');
+    gun.use({game:g,scene:g.sceneManager.scene,world:g.world,origin:g.character.getPosition().clone().set(0,80,0),
+      direction:g.character.getPosition().clone().set(1,0,0),character:g.character,registerProjectile:(p:any)=>g.__paint=p});
+    const p=g.__paint;
+    p.destroy();
+    g._loadSingleMapObject({type:'paint_area',uuid:'arena',pos:{x:0,y:0,z:0},rot:{x:0,y:0,z:0},originalScale:{x:10,y:.05,z:10}});
+    const spot={x:.2,y:0,z:.2,nx:0,ny:1,nz:0,color:p.liquid.color,role:p.paintRole,expires:0,radius:2.5,splatter:.6,floor:true};
+    g.paintSystem.receive({type:'paintSpot',spot});
+    g.paintSystem.receive({type:'paintSpot',spot:{...spot,x:2,role:'default',color:'#ff4062'}});
+    g.paintSystem.update(.3);
+    return [own,p.paintRole,p.liquid.color,g.paintSystem.grid.totals.size];
+  });
+  expect(result).toEqual(['admin_tester','admin_tester','#2099ff',2]);
+  const hud=page.locator('#game-hud-layer [data-hud-id=paintScore]');
+  await expect(hud).toContainText('m²');
+  await expect(hud).toContainText('TERRITORIO');
+  await page.evaluate(()=>{const g=(window as any).game;g.constructionMenu.playerConfigPanel.hudPanel.open(g.playerConfigManager.getCurrentProfile());});
+  await page.getByText('Pintura · Territorio',{exact:true}).locator('..').click();
+  await page.getByLabel('Solo mi rol',{exact:true}).check();
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.playerConfigPanel.hudPanel.save();
+    g.hud.createHUD(g.playerConfigManager.getCurrentProfile().hudSettings);
+  });
+  await expect(hud).toContainText('MI EQUIPO');
+  await expect(hud.locator('strong')).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test('paint territory uses the real contact on flat and streamed ground, with one layer per cell',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',err=>errors.push(err.message));
+  page.on('console',msg=>{if(msg.text().includes('Shader Error'))errors.push(msg.text());});
+  for(const terrain of [false,true]){
+    await page.evaluate(async terrain=>{
+      const g=(window as any).game;
+      if(terrain){
+        g.loadMap({objects:[],environmentConfig:{proceduralTerrain:{enabled:true,mode:'map',grassEnabled:false,height:2}}});
+        for(let n=0;n<80;n++)g.proceduralTerrain.update(g.sceneManager.camera.position,g.character.getPosition(),0);
+      }
+      await new Promise(requestAnimationFrame);
+      const y=terrain?g.proceduralTerrain.surfaceHeight(-4,4):0;
+      const grid=g.paintSystem.grid, apply=grid.apply.bind(grid);
+      grid.apply=(s:any)=>{g.__lastSpot=s;apply(s);};
+      g.handleRemoteShoot({x:-4,y:y+6,z:4},{x:0,y:-1,z:0},'liquid',35,1,0,false,false,false,false,
+        'Ninguno','Ninguno',false,false,'Ninguno','offline',{liquid:{color:'#ff1177',radius:1}});
+      g.__paint=g.projectiles.at(-1);
+    },terrain);
+    await page.waitForFunction(()=>(window as any).game.__paint.isDead,null,{timeout:5000});
+    await page.waitForFunction(()=>(window as any).game.sceneManager.scene.getObjectByName('Territorio pintado'),null,{timeout:5000});
+    const stats=await page.evaluate(()=>{
+      const g=(window as any).game,scene=g.sceneManager.scene,grid=g.paintSystem.grid;
+      const layer=scene.getObjectByName('Territorio pintado');
+      const count=grid.totals.get('default');
+      const spot={...g.__lastSpot,role:'rival',color:'#20cc22'};
+      if(!spot.floor)throw new Error("Territory contact was not recorded as ground");
+      for(let i=0;i<20;i++)g.paintSystem.receive({type:'paintSpot',spot});
+      g.paintSystem.update(.3);
+      const offset=(31*64+32)*4;
+      return {before:count,after:grid.totals.get('rival'),roles:grid.totals.size,
+        same:layer===scene.getObjectByName('Territorio pintado'),
+        rgba:[...layer.material.map.image.data.slice(offset,offset+4)]};
+    });
+    expect(stats.before).toBeGreaterThan(80);
+    expect(stats).toMatchObject({roles:1,after:stats.before,same:true,rgba:[32,204,34,255]});
+  }
+  expect(errors).toEqual([]);
+});
+
+test('paint volume shows opposite liquid fills, filters roles and counts only exposed faces in the editor',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|WebGL: INVALID/.test(m.text()))errors.push(m.text());});
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    const add=(type:string,uuid:string,x:number,y:number,z:number,w:number,h:number,d:number)=>
+      g._loadSingleMapObject({type,uuid,pos:{x,y,z},rot:{x:0,y:0,z:0},color:0x838892,originalScale:{x:w,y:h,z:d}});
+    add('paint_area','contest',0,0,0,10,.05,10);
+    add('wall','cube',0,1,0,2,2,2);
+    add('wall','panel',0,1,-1.25,2,2,.5);
+    const [a,b]=g.playerConfigManager.getProfiles();
+    Object.assign(a,{name:'Lima',teamColor:'#ace700'});
+    Object.assign(b,{name:'Fucsia',teamColor:'#ef14d6'});
+    const stamp=(x:number,z:number,role:any,radius=3.9,extra={})=>g.paintSystem.receive({type:'paintSpot',spot:{
+      role:role.id,color:role.teamColor,x,y:0,z,nx:0,ny:1,nz:0,radius,splatter:.4,expires:0,floor:true,...extra}});
+    for(const z of [-3,0,3]){
+      stamp(-3,z,a,3.25);
+      stamp(3,z,b,3.4);
+    }
+    stamp(0,1,a,2,{y:1,ny:0,nz:1,floor:false,objectId:'cube'});
+    Object.assign(g.cameraController,{isPaused:false,isFirstPerson:false,thirdPersonDistance:12,phi:.84,theta:0});
+  });
+  await page.waitForFunction(()=>Math.abs((window as any).game.paintSystem.paintableArea-118)<.001,null,{timeout:5000});
+  const hud=page.locator('#game-hud-layer [data-hud-id=paintScore]');
+  await expect(hud.locator('.territory-fill.right')).toHaveAttribute('data-role','default');
+  await expect(hud.locator('strong')).toHaveCount(2);
+  await expect(hud).toContainText('Fucsia');
+  await page.waitForFunction(()=>document.querySelectorAll('.territory-team strong')[0]?.textContent?.includes(','));
+  await page.screenshot({path:'test-results/territory-volume.png'});
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game,p=g.paintSystem;
+    return [p.roleArea('admin_tester')-p.grid.totals.get('admin_tester')/64,p.roleArea('default')+p.roleArea('admin_tester')];
+  });
+  expect(result[0]).toBeCloseTo(4,4);
+  expect(result[1]).toBeLessThanOrEqual(118);
+  await page.evaluate(()=>{const g=(window as any).game;g.constructionMenu.playerConfigPanel.hudPanel.open(g.playerConfigManager.getCurrentProfile());});
+  await page.getByText('Pintura · Territorio',{exact:true}).locator('..').click();
+  await page.getByRole('group',{name:'Roles visibles en la barra'}).getByLabel('Fucsia').uncheck();
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.playerConfigPanel.hudPanel.save();
+    g.hud.createHUD(g.playerConfigManager.getCurrentProfile().hudSettings);
+  });
+  await expect(hud.locator('strong')).toHaveCount(1);
+  await expect(hud).not.toContainText('Fucsia');
   expect(errors).toEqual([]);
 });

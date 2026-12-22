@@ -1,3 +1,4 @@
+import { teamColor } from "../../../server/shared/PaintGrid";
 import { LiquidFX } from "../weapons/LiquidFX";
 import * as THREE from "three";
 import type { GunItem } from "../items/GunItem";
@@ -31,7 +32,7 @@ export class ShotPreview {
     batch.finishFrame();
   }
 
-  render(renderer: THREE.WebGLRenderer, weapon: GunItem, aspect: number, gravityY: number) {
+  render(renderer: THREE.WebGLRenderer, weapon: GunItem, aspect: number, gravityY: number, profile?: unknown) {
     const now = performance.now() / 1000;
     const dt = this.lastFrame ? Math.min(now - this.lastFrame, 0.08) : 1 / 60;
     this.lastFrame = now;
@@ -55,7 +56,13 @@ export class ShotPreview {
       displacement(this.b, this.velocity, this.gravity, end).multiplyScalar(scale);
       this.a.x += x; this.a.y += y;
       this.b.x += x; this.b.y += y;
-      if (weapon.projectileType === "liquid") LiquidFX.forScene(this.scene).trace(this.a,this.b,weapon.liquid,dt,2);
+      if (weapon.projectileType === "liquid") {
+        const ink = weapon.liquid;
+        const paint=ink.useRoleColor ? {...ink,color:teamColor(profile)} : ink;
+        const fx=LiquidFX.forScene(this.scene);
+        fx.trace(this.a,this.b,paint,dt,2);
+        if(this.progress+dt>=1)fx.burst(this.b,new THREE.Vector3(-1,0,0),paint);
+      }
       batch.trace(this.a, this.b, this.distance, dt, weapon.shotStyle, weapon.projectileType === "bullet",
         weapon.hasTrajectoryLine, weapon.hasTracer);
       this.distance += this.a.distanceTo(this.b);

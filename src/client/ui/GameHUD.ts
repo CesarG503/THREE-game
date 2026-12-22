@@ -1,3 +1,4 @@
+import {makePaintWidget,paintDefaults} from "../paint/PaintHUD";
 import { paintDirection } from "./modules/RaceDirectionHUD";
 import type { RaceDirection } from "../checkpoints/RaceGuidance";
 import { createRaceWidget, ensureRaceHUDDefaults, isRaceHUDId, paintRaceWidget, type RaceCard, type RaceHUDId } from "./modules/RaceHUD";
@@ -136,6 +137,7 @@ export function isMobileTouchDevice(): boolean {
     return false;
 }
 export class GameHUD {
+    private paintWidget?:HTMLElement;
     private raceWidgets = new Map<RaceHUDId, HTMLElement>();
     private standings: RaceCard[] = [];
     private direction?: RaceDirection;
@@ -207,6 +209,9 @@ export class GameHUD {
         ensureStaminaHUDDefaults(this.settings);
         ensureVehicleHUDDefaults(this.settings);
         ensureRaceHUDDefaults(this.settings);
+        paintDefaults(this.settings);
+        this.paintWidget?.remove();
+        this.paintWidget=undefined;
         for (const widget of this.raceWidgets.values()) widget.remove();
         this.raceWidgets.clear();
         for (const widget of this.vehicleWidgets.values()) widget.destroy();
@@ -259,7 +264,12 @@ export class GameHUD {
 
         for (let i = layerOrder.length - 1; i >= 0; i--) {
             const id = layerOrder[i];
-            if (isRaceHUDId(id) && this.settings[vehicleShowKey(id)]) {
+            if (id==="paintScore" && this.settings.showPaintScore){
+                this.paintWidget=makePaintWidget(this.settings,this.container);
+                this.applyPosition(this.paintWidget,this.settings.paintScorePos);
+                this.container.append(this.paintWidget);
+            }
+            else if (isRaceHUDId(id) && this.settings[vehicleShowKey(id)]) {
                 const widget = createRaceWidget(id, this.settings, this.container);
                 this.applyPosition(widget, this.settings[id + "Pos"]);
                 this.container.append(widget);
@@ -824,6 +834,7 @@ export class GameHUD {
     }
 
     getHudElement(id: string) {
+        if(id==="paintScore")return this.paintWidget??null;
         if (isRaceHUDId(id)) return this.raceWidgets.get(id) ?? null;
         if (isVehicleHUDId(id)) return this.vehicleWidgets.get(id)?.element ?? null;
         if (id === 'health') return this.healthElement;
@@ -836,6 +847,7 @@ export class GameHUD {
 
     getRenderedHudIds() {
         const ids: string[] = [...this.raceWidgets.keys(), ...this.vehicleWidgets.keys()];
+        if(this.paintWidget)ids.push("paintScore");
         if (this.healthElement) ids.push('health');
         if (this.jumpElement) ids.push('jump');
         if (this.staminaElement) ids.push('stamina');

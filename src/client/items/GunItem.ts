@@ -1,3 +1,4 @@
+import { teamColor } from "../../../server/shared/PaintGrid";
 import { bounceLimit, shotLiquid, type ShotLiquid } from "../../../server/shared/shotLiquid";
 import * as THREE from "three";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
@@ -386,7 +387,13 @@ export class GunItem extends Item {
       proj.blasterSystem = context.game?.fxBlasterSystem;
       proj.particleSystem = context.particleSystem;
       proj.maxBounces = this.maxBounces;
-      if (projType === "liquid") proj.liquid = shotLiquid(this.liquid);
+      if (projType === "liquid") {
+        const manager=context.game?.playerConfigManager;
+        const profile=manager?.getProfile(context.character?.activeRoleId) ?? manager?.getCurrentProfile();
+        proj.paintRole=profile?.id ?? context.character?.activeRoleId ?? "default";
+        proj.liquid = shotLiquid(this.liquid);
+        if (profile && this.liquid.useRoleColor) proj.liquid.color=teamColor(profile);
+      }
       proj.blast = shotBlast(this.blast);
       proj.shotStyle = shotStyle(this.shotStyle);
       if (this.model && this.equipGroup.parent && this.muzzleOffset && proj.shotStyle.flashVfx !== "none") {
@@ -396,7 +403,7 @@ export class GunItem extends Item {
       context.registerProjectile(proj);
 
       if (context.networkManager) {
-        context.networkManager.sendPlayerShoot(
+        proj.paintShot = context.networkManager.sendPlayerShoot(
           startPos,
           trajectoryDir,
           projType,
@@ -412,7 +419,7 @@ export class GunItem extends Item {
           this.tracerDestroyOnCollision,
           this.tracerStayForever,
           this.tracerCollisionVFX,
-          { id: this.id, label: this.name, shotStyle: proj.shotStyle, blast: proj.blast, maxBounces: proj.maxBounces, liquid: proj.liquid }
+          { id: this.id, label: this.name, shotStyle: proj.shotStyle, blast: proj.blast, maxBounces: proj.maxBounces, paintRole:proj.paintRole, liquid: proj.liquid }
         );
       }
 

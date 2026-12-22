@@ -1,3 +1,4 @@
+import { PaintSystem } from "./paint/PaintSystem";
 import { LiquidFX } from "./weapons/LiquidFX";
 import { BallisticRibbon } from "./weapons/BallisticRibbon";
 import { RimSystem } from "./fx/RimSystem";
@@ -66,6 +67,7 @@ import { PrefabManager } from "./editor/prefabs/PrefabManager";
 import { EditorSelectionManager } from "./editor/selection/EditorSelectionManager";
 
 export class Game {
+	paintSystem: PaintSystem;
 	sceneManager: any;
 	rimSystem: RimSystem;
 	inputManager: any;
@@ -295,6 +297,8 @@ export class Game {
 			this.updateConnectionStatus(true, id);
 			this.checkpointSystem.sync();
 		});
+		this.paintSystem = new PaintSystem(this);
+		this.networkManager.onPaint = message => this.paintSystem.receive(message);
 		this.networkManager.particleSystem = this.character.particleSystem;
 		this.networkManager.onPlayerLeft = id => this.checkpointSystem.leave(id);
 
@@ -1154,6 +1158,7 @@ export class Game {
 		this.projectiles?.forEach((projectile: any) => projectile.destroy?.());
 		this.itemDropManager?.droppedItems?.forEach((item: any) => item.dispose?.());
 		if (this.sceneManager?.scene) {
+			this.paintSystem?.dispose();
 			LiquidFX.dispose(this.sceneManager.scene);
 			BallisticRibbon.dispose(this.sceneManager.scene);
 		}

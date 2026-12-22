@@ -3,6 +3,7 @@ import { impactResources } from "../weapons/ShotVfx";
 import { liquidControls } from "./LiquidControls";
 import { blastControls, effectScale } from "./BlastControls";
 import { shotControls } from "./ShotControls";
+import {PAINT_AREA,defaultArea,areaControls} from "../paint/PaintArea";
 import { CHECKPOINT, CHECKPOINT_WALL } from "../checkpoints/CheckpointCircuit";
 import { TerrainPanel } from "./TerrainPanel";
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
@@ -432,6 +433,9 @@ export class ConstructionMenu {
         const checkpoint = new MapObjectItem(CHECKPOINT, "Colisión de puntos de control", CHECKPOINT, "", 0x10b981, { ...CHECKPOINT_WALL });
         checkpoint.logicProperties = { circuitName: "Circuito 1", detection: "touch" };
         this.logicItems.push(checkpoint);
+        const paintZone=new MapObjectItem(PAINT_AREA,"Área de pintura",PAINT_AREA,"",0x30e7bc,{x:10,y:.05,z:10});
+        paintZone.logicProperties={...defaultArea};
+        this.logicItems.push(paintZone);
 
         // Target (Diana)
         const target = new MapObjectItem(
@@ -4589,7 +4593,7 @@ export class ConstructionMenu {
         const groups = [
             {
                 title: "Bases y Señales",
-                types: ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", CHECKPOINT, "target", "gravity_sphere", "damage_controller"]
+                types: ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", CHECKPOINT, PAINT_AREA, "target", "gravity_sphere", "damage_controller"]
             },
             {
                 title: "Camaras",
@@ -6517,7 +6521,7 @@ export class ConstructionMenu {
             const weapon = this.currentDraftItem;
             this.shotSettings.append(shotControls(weapon, expanded));
             const blast = blastControls(weapon);
-            const liquid = liquidControls(weapon);
+            const liquid = liquidControls(weapon, undefined, this.game?.playerConfigManager?.getCurrentProfile());
             this.blastSettings.append(liquid.card, blast.card);
             liquid.card.addEventListener("bouncechange", blast.refresh);
             this.refreshBlast = () => { liquid.refresh(); blast.refresh(); };
@@ -6964,7 +6968,7 @@ export class ConstructionMenu {
     updateLogicControls(baseItem) {
         this.editorLogicControlsContainer.innerHTML = "";
 
-        const logicTypes = ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", CHECKPOINT, "target", "impulse_jump", "impulse_lateral", "impulse_neon", "gravity_pad", "fuel_zone", "farming_zone", "gravity_sphere", "logic_camera", "camera_panel", "damage_controller", "logic_light"];
+        const logicTypes = ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", CHECKPOINT, PAINT_AREA, "target", "impulse_jump", "impulse_lateral", "impulse_neon", "gravity_pad", "fuel_zone", "farming_zone", "gravity_sphere", "logic_camera", "camera_panel", "damage_controller", "logic_light"];
         if (!logicTypes.includes(baseItem.type) && !baseItem.logicProperties && baseItem.type !== "motorbike") {
             this.editorLogicControlsContainer.style.display = "none";
             this.restoreDefaultEditorControls();
@@ -7065,6 +7069,8 @@ export class ConstructionMenu {
                 { value: "2", label: "Cada 2s" },
                 { value: "5", label: "Cada 5s" }
             ], "0");
+        } else if(type===PAINT_AREA){
+            areaControls(this.game,this.editorLogicControlsContainer,this.currentDraftItem.logicProperties);
         } else if (type === CHECKPOINT) {
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Circuito", "circuitName", "text", "Circuito 1");
             this.createLogicDraftSelect(this.editorLogicControlsContainer, "Detección", "detection", [

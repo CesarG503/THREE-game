@@ -1,8 +1,9 @@
+import { teamColor } from "../../../server/shared/PaintGrid";
 import type { GunItem } from "../items/GunItem";
 import { bounceLimit, liquidRanges } from "../../../server/shared/shotLiquid";
 import { drawPaintMask } from "../weapons/PaintMask";
 
-export function liquidControls(weapon: GunItem, changed: () => void = () => {}) {
+export function liquidControls(weapon: GunItem, changed: () => void = () => {}, profile?:unknown) {
   const card = document.createElement("div");
   card.style.cssText = "font-size:12px;color:#dae8ef";
   const panel = () => {
@@ -45,6 +46,9 @@ export function liquidControls(weapon: GunItem, changed: () => void = () => {}) 
   top.append(sample, summary);
   paint.append(top);
   const settings = weapon.liquid;
+  const roleColor=field(paint,"Color del rol","liquidRoleColor","checkbox");
+  roleColor.checked=settings.useRoleColor;
+  roleColor.onchange=()=>{settings.useRoleColor=roleColor.checked;refresh();changed();};
   const color = field(paint, "Color de pintura", "liquidColor", "color");
   color.value = settings.color;
   const continuous = field(paint, "Chorro continuo", "liquidContinuous", "checkbox");
@@ -57,11 +61,14 @@ export function liquidControls(weapon: GunItem, changed: () => void = () => {}) 
       ? "Desaparece en el contacto " + (n + 1) + " o al terminar el vuelo."
       : "0 mantiene los rebotes hasta el fin del vuelo.";
     if (paint.hidden) return;
+    color.disabled=settings.useRoleColor;
+    color.value=settings.useRoleColor?teamColor(profile):settings.color;
+    color.parentElement!.style.opacity=settings.useRoleColor?".5":"1";
     const ctx = sample.getContext("2d")!;
     ctx.clearRect(0, 0, 256, 256);
-    drawPaintMask(ctx, Math.round(settings.splatter * 3) / 3, true, settings.color);
+    drawPaintMask(ctx, Math.round(settings.splatter * 3) / 3, true, color.value);
     summary.textContent =
-      (settings.continuous
+      (settings.useRoleColor?"Usa el color base de quien dispara. ":"") + (settings.continuous
         ? "Mantén el disparo para pintar. El caudal controla la frecuencia."
         : "Un pulso por disparo.") +
       " Mancha de hasta " +
@@ -91,7 +98,10 @@ export function liquidControls(weapon: GunItem, changed: () => void = () => {}) 
     ["width", "Grosor", " m"],
     ["spread", "Dispersión", "%"],
     ["radius", "Radio de mancha", " m"],
-    ["splatter", "Salpicaduras", "%"],
+    ["splatter", "Salpicaduras del borde", "%"],
+    ["droplets", "Gotas por impacto", ""],
+    ["dropSize", "Tamaño de gotas", "×"],
+    ["splashPower", "Fuerza de salida", "×"],
     ["duration", "Duración", " s"],
   ] as const) {
     const input = field(paint, label, "liquid" + key[0].toUpperCase() + key.slice(1), "range");
@@ -116,7 +126,7 @@ export function liquidControls(weapon: GunItem, changed: () => void = () => {}) 
   }
   const note = document.createElement("small");
   note.style.cssText = "display:block;color:#a5b8cb;line-height:1.5";
-  note.textContent = "Se conservan hasta 512 manchas. Al cambiar de mapa se limpia la pintura.";
+  note.textContent = "La pintura del suelo se conserva por sala. Cada celda cuenta para un solo rol.";
   paint.append(note);
   refresh();
   return { card, refresh };

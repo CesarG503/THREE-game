@@ -1,3 +1,4 @@
+import {PAINT_AREA, areaMesh, defaultArea, drawArea, updateAreaVisual} from "../paint/PaintArea";
 import { updateMapBorder } from "../utils/MapObjectBorder";
 import { CHECKPOINT, checkpointSettings } from "../checkpoints/CheckpointCircuit";
 import { normalizeFuelZone } from '../fuel/FuelZoneSettings';
@@ -505,6 +506,10 @@ export class MapObjectItem extends Item {
   }
 
   use(context: ItemContext) {
+    if (this.type===PAINT_AREA){
+      if(!context.isRightClick && context.game?.gameMode==="editor")drawArea(context.game,this.logicProperties);
+      return false;
+    }
     const findEditableTarget = (intersects: any[]) => {
       for (const hit of intersects) {
         let curr = hit.object;
@@ -716,7 +721,10 @@ export class MapObjectItem extends Item {
     let object3D: any;
     const collidersDesc: any[] = [];
 
-    if (isShaderProp(this.type)) {
+    if(this.type===PAINT_AREA){
+      this.logicProperties={...defaultArea,...this.logicProperties};
+      object3D=areaMesh(this.scale);
+    } else if (isShaderProp(this.type)) {
       this.logicProperties ??= { shaderStrength: 1, shaderSpeed: 1 };
       object3D = new ShaderProp(this.type, this.color, this.scale, this.logicProperties, this.opacity);
     } else if (this.type === "grass") {
@@ -1746,6 +1754,12 @@ export class MapObjectItem extends Item {
       object3D.updateLightVisuals();
     }
 
+    if (this.type===PAINT_AREA){
+      object3D.userData.customName=this.logicProperties.name||"Área de pintura";
+      updateAreaVisual(object3D);
+      scene.add(object3D);
+      return;
+    }
     if (this.type === "fuel_zone") object3D.fuelZoneVisual = new FuelZoneVisual(object3D, this.scale);
 
     updateMapBorder(object3D);

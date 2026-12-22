@@ -1,4 +1,6 @@
 import "./PaintHUD.css";
+import { FluidMeter } from "./FluidMeter";
+const meters = new WeakMap<HTMLElement, FluidMeter>();
 import { fitLength } from "../ui/modules/HUDResponsiveUtils";
 import { teamColor } from "../../../server/shared/PaintGrid";
 
@@ -47,13 +49,16 @@ const percentFormat = new Intl.NumberFormat("es", { minimumFractionDigits: 1, ma
 const areaFormat = new Intl.NumberFormat("es", { maximumFractionDigits: 2 });
 export function drawPaintWidget(box: HTMLElement, s: any, rows: PaintRow[], area: number, own: string) {
   const teams = visibleTeams(rows, s, own);
-  box.style.visibility = area > 0 && teams.length ? "visible" : "hidden";
+  const visible = area > 0 && teams.length > 0;
+  box.style.visibility = visible ? "visible" : "hidden";
+  box.setAttribute("aria-hidden", String(!visible));
   if (!area || !teams.length) return;
   const inner = box.firstElementChild as HTMLElement;
   const key = JSON.stringify([teams.map((t) => t.id), s.paintScoreOwn, s.paintScoreMeters]);
   // Keep the same DOM and wave phase when the lead changes.
   if (inner.dataset.teams !== key) {
     inner.dataset.teams = key;
+    inner.querySelectorAll<HTMLElement>(".territory-glass").forEach((glass) => meters.get(glass)?.dispose());
     inner.replaceChildren();
     const board = element(inner, "div", "territory-board");
     const compact = teams.length > 2;
@@ -65,27 +70,27 @@ export function drawPaintWidget(box: HTMLElement, s: any, rows: PaintRow[], area
       if (!i || compact) {
         line = element(board, "div", "territory-line" + (compact ? " compact" : teams.length === 1 ? " solo" : ""));
         glass = element(line, "div", "territory-glass");
+        const canvas = element(glass, "canvas", "territory-fluid") as HTMLCanvasElement;
+        canvas.setAttribute("aria-hidden", "true");
+        meters.set(glass, new FluidMeter(canvas));
       }
       const side = i === 1 && !compact ? " right" : "";
-      const fill = element(glass, "div", "territory-fill" + side);
-      fill.dataset.role = team.id;
-      element(fill, "div", "territory-wave");
-      const label = element(line, "div", "territory-team" + side);
+      const label = element(line, "div", "territory-team territory-fill" + side);
+      label.dataset.role = team.id;
       element(label, "span", "");
       element(label, "strong", "");
       if (s.paintScoreMeters) element(label, "small", "");
-      else label.style.gridTemplateRows = "28% 72%";
+      else label.classList.add("percent-only");
     });
   }
   const labels = inner.querySelectorAll<HTMLElement>(".territory-team");
-  const fills = inner.querySelectorAll<HTMLElement>(".territory-fill");
+  const glasses = inner.querySelectorAll<HTMLElement>(".territory-glass");
   teams.forEach((r, i) => {
     const pct = Math.min(100, Math.max(0, (100 * r.area) / area));
-    const label = labels[i],
-      fill = fills[i];
+    const label = labels[i];
+    const stacked = teams.length > 2;
+    meters.get(glasses[stacked ? i : 0])!.set(stacked ? 0 : i, r.color, pct / 100);
     label.style.setProperty("--ink", r.color);
-    fill.style.setProperty("--ink", r.color);
-    fill.style.width = pct + "%";
     label.children[0].textContent = r.name;
     label.children[1].textContent = pct > 0 && pct < 0.1 ? "<0,1 %" : percentFormat.format(pct) + " %";
     if (s.paintScoreMeters) label.children[2].textContent = areaFormat.format(r.area) + " m²";

@@ -57,7 +57,7 @@ export class PaintGrid {
   readonly totals = new Map<string, number>();
   readonly objects: Spot[] = [];
   objectRevision = 0;
-  onDirty?: (tile: Tile) => void;
+  onDirty?: (tile: Tile, spot?: Spot) => void;
   private inside = (x: number, z: number) => true;
   private nextExpiry = Infinity;
   revision = 0;
@@ -152,7 +152,7 @@ export class PaintGrid {
         this.write(t, k, ink);
         touched.add(t);
       }
-    for (const t of touched) this.onDirty?.(t);
+    for (const t of touched) this.onDirty?.(t, s);
     if (touched.size) this.revision++;
   }
 

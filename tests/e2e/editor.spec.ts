@@ -3604,7 +3604,8 @@ test('paint territory uses the real contact on flat and streamed ground, with on
       if(!spot.floor)throw new Error("Territory contact was not recorded as ground");
       for(let i=0;i<20;i++)g.paintSystem.receive({type:'paintSpot',spot});
       g.paintSystem.update(.3);
-      const offset=(31*64+32)*4;
+      const width=layer.material.map.image.width;
+      const offset=((width/2-1)*width+width/2)*4;
       return {before:count,after:grid.totals.get('rival'),roles:grid.totals.size,
         same:layer===scene.getObjectByName('Territorio pintado'),
         rgba:[...layer.material.map.image.data.slice(offset,offset+4)]};
@@ -3661,5 +3662,79 @@ test('paint volume shows opposite liquid fills, filters roles and counts only ex
   });
   await expect(hud.locator('strong')).toHaveCount(1);
   await expect(hud).not.toContainText('Fucsia');
+  expect(errors).toEqual([]);
+});
+
+test('paint overlap keeps a crisp red-white boundary across tile seams and animates the glass meter',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|WebGL: INVALID/.test(m.text()))errors.push(m.text());});
+  const result=await page.evaluate(async()=>{
+    const THREE=await import('/node_modules/.vite/deps/three.js' as string);
+    const {PaintGrid}=await import('/server/shared/PaintGrid.ts' as string);
+    const {PaintTiles}=await import('/src/client/paint/PaintTiles.ts' as string);
+    const {drawPaintWidget,makePaintWidget}=await import('/src/client/paint/PaintHUD.ts' as string);
+    const scene=new THREE.Scene(),grid=new PaintGrid(),tiles=new PaintTiles(scene,grid);
+    grid.onDirty=tiles.mark;
+    const ink={x:0,y:0,z:0,nx:0,ny:1,nz:0,radius:4,color:'#ff0010',role:'a',splatter:.6,floor:true,expires:0};
+    grid.apply(ink);
+    tiles.flush(()=>true);
+    const stamp={...ink,radius:1.25,color:'#ffffff',role:'b',splatter:.9};
+    grid.apply(stamp);
+    const counts=JSON.stringify([...grid.totals]);
+    for(let k=0;k<30;k++)grid.apply(stamp);
+    tiles.flush(()=>true);
+    const stable=counts===JSON.stringify([...grid.totals]);
+    const meshes=scene.children.length;
+    const camera=new THREE.OrthographicCamera(-1.8,1.8,1.35,-1.35,.1,20);
+    camera.position.set(0,5,0);camera.up.set(0,0,-1);camera.lookAt(0,0,0);
+    scene.add(new THREE.HemisphereLight(0xffffff,0xffffff,1.85));
+    const renderer=new THREE.WebGLRenderer({antialias:true});
+    renderer.setSize(960,720);
+    renderer.render(scene,camera);
+    const canvas=renderer.domElement;
+    canvas.style.cssText='position:fixed;left:0;top:0;z-index:2147483644;display:block';
+    canvas.id='ink-overlap';
+    document.body.append(canvas);
+    const gl=renderer.getContext(),pixels=new Uint8Array(960*720*4);
+    gl.readPixels(0,0,960,720,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    let blended=0,white=0,cracks=0;
+    for(let j=0;j<pixels.length;j+=4){
+      if(pixels[j]<145)cracks++;
+      if(pixels[j+1]>190)white++;
+      if(pixels[j+1]>55&&pixels[j+1]<190)blended++;
+    }
+    const panel=document.createElement('div');
+    panel.id='ink-glass';
+    panel.style.cssText='position:fixed;left:0;top:0;width:960px;height:180px;background:linear-gradient(110deg,#0b101b,#1a2233);z-index:2147483645';
+    document.body.append(panel);
+    const settings={paintScoreWidth:1570,paintScoreHeight:218,paintScoreMeters:false};
+    const widget=makePaintWidget(settings,panel);
+    widget.style.cssText+=';left:50%;top:50%;transform:translate(-50%,-50%)';
+    panel.append(widget);
+    const rows=[{name:'ADMIN tester',id:'a',color:'#ff0010',area:24},{name:'Jugador Estándar',id:'b',color:'#ffffff',area:73.7}];
+    const draw=()=>drawPaintWidget(widget,settings,rows,100,'a');
+    draw();
+    (window as any).changeMeter=()=>{rows[0].area=64;rows[1].area=36;draw();};
+    tiles.dispose();renderer.dispose();
+    return {stable,meshes,blended,white,cracks};
+  });
+  const hud=page.locator('#ink-glass');
+  await expect(hud).toContainText('73,7 %');
+  await page.waitForFunction(()=>document.querySelector<HTMLCanvasElement>('#ink-glass canvas')!.width>400);
+  const first=await hud.screenshot({path:'test-results/territory-glass.png'});
+  await page.evaluate(()=>(window as any).changeMeter());
+  await expect(hud).toContainText('64,0 %');
+  await page.waitForFunction(()=>{
+    const c=document.querySelector<HTMLCanvasElement>('#ink-glass canvas')!;
+    return c.getContext('2d')!.getImageData(c.width*.57,c.height*.57,1,1).data[1]<55;
+  },null,{timeout:3000});
+  const second=await hud.screenshot();
+  expect(second.equals(first)).toBe(false);
+  await hud.evaluate(n=>n.remove());
+  await page.locator('#ink-overlap').screenshot({path:'test-results/ink-overlap.png'});
+  expect(result).toMatchObject({stable:true,meshes:4,cracks:0});
+  expect(result.white).toBeGreaterThan(120000);
+  expect(result.blended).toBeLessThan(5500);
   expect(errors).toEqual([]);
 });

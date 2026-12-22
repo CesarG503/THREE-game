@@ -1,3 +1,4 @@
+import { contourFunctions } from "./PaintContour";
 import type { MeshStandardMaterial } from "three";
 
 // Use the lights already collected by Three. Keep the pigment readable even in
@@ -8,14 +9,27 @@ export function wetPaint(material: MeshStandardMaterial, ground = false, clip = 
   material.toneMapped = false;
   material.customProgramCacheKey = () => "wet-paint-" + ground + "-" + clip;
   material.onBeforeCompile = (shader) => {
-    const source = shader.fragmentShader;
+    const source = ground
+      ? shader.fragmentShader.replace("void main() {", contourFunctions + "\nvoid main() {")
+      : shader.fragmentShader;
     const map = source.replace(
       "#include <map_fragment>",
       [
         clip ? "if(any(lessThan(vMapUv,vec2(0.0))) || any(greaterThan(vMapUv,vec2(1.0)))) discard;" : "",
-        "#include <map_fragment>",
-        // Empty texels contain black. Unpremultiply the filtered edge.
-        ground ? "diffuseColor.rgb /= max(diffuseColor.a,0.01);" : "",
+        ground
+          ? `
+          float wetCoverage;
+          diffuseColor *= inkContour(vMapUv,wetCoverage);
+          vec2 slope = vec2(dFdx(wetCoverage),dFdy(wetCoverage));
+          float wetLip = clamp(dot(slope,vec2(1.35)),-1.,1.) *
+            (1.-smoothstep(0.,max(.001,length(slope)*1.6),abs(wetCoverage-.5)));
+        `
+          : `
+          // The atlas is a mask. Its transparent RGB must never tint the pigment.
+          diffuseColor.a *= texture2D(map,vMapUv).a;
+          vec2 paintStep = (dFdx(vMapUv)+dFdy(vMapUv))*1.1;
+          float wetLip = texture2D(map,vMapUv+paintStep).a - texture2D(map,vMapUv-paintStep).a;
+        `,
       ].join("\n"),
     );
     shader.fragmentShader = map
@@ -23,10 +37,6 @@ export function wetPaint(material: MeshStandardMaterial, ground = false, clip = 
         "#include <normal_fragment_maps>",
         `
       #include <normal_fragment_maps>
-      // A thin raised meniscus catches light at the edge. Offset in screen
-      // pixels so that tiny beads and large puddles retain a fine highlight.
-      vec2 paintStep = (dFdx(vMapUv) + dFdy(vMapUv)) * 1.35;
-      float wetLip = texture2D(map,vMapUv+paintStep).a - texture2D(map,vMapUv-paintStep).a;
       vec3 pigmentPos = cameraPosition - inverseTransformDirection(normalize(vViewPosition),viewMatrix)*length(vViewPosition);
       vec2 flow = vec2(pigmentPos.x+pigmentPos.y, pigmentPos.z-pigmentPos.y);
       vec2 ripple = sin(flow*4.0+sin(flow.yx*2.7))*.022;

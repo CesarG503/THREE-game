@@ -46,7 +46,7 @@ export class PaintSystem {
   }
 
   constructor(private game: any) {
-    this.tiles = new PaintTiles(game.sceneManager.scene);
+    this.tiles = new PaintTiles(game.sceneManager.scene, this.grid);
     this.grid.onDirty = this.tiles.mark;
   }
   private now() {
@@ -54,8 +54,8 @@ export class PaintSystem {
   }
   reset(preserve = false) {
     this.tiles.dispose();
-    this.tiles = new PaintTiles(this.game.sceneManager.scene);
     if (!preserve) this.grid = new PaintGrid();
+    this.tiles = new PaintTiles(this.game.sceneManager.scene, this.grid);
     this.grid.onDirty = this.tiles.mark;
     this.pending = this.grid.objects.slice();
     this.check = 0;

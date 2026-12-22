@@ -2705,6 +2705,8 @@ test('rim stays visible, respects role and occlusion settings, focuses the scene
     group.when='focus';
     const normalOff=diff(base,apply());
     group.when='always';
+    group.normalVisibility='hidden';
+    const hiddenNormal=diff(base,apply());
     group.normalVisibility='both';
     group.focusVisibility='direct';
     const active=apply(),image=canvas.toDataURL();
@@ -2721,6 +2723,8 @@ test('rim stays visible, respects role and occlusion settings, focuses the scene
     group.focusBoost=true;
     const boosted=diff(directInFocus,apply());
     group.when='always';
+    group.focusVisibility='hidden';
+    const hiddenFocus=diff(noRim,apply());
     group.focusVisibility='both';
     const dimmed=apply(), focus=canvas.toDataURL();
     const brightness=(a:Uint8ClampedArray)=>a[(40*480+385)*4+1];
@@ -2772,7 +2776,7 @@ test('rim stays visible, respects role and occlusion settings, focuses the scene
     config.focusEnabled=false;
     apply();
     const focusDisabled=!rim.focused && !rim.pressFocus();
-    return {occluded,direct,normalOff,directLeak,directSeen,focusedSeen,focusedLeak,boosted,stable,restored,focusRatio,focusDisabled,onlyBehind,obstacle,halo,unmarked,ally,rival,restricted,distant,visible,
+    return {hiddenNormal,hiddenFocus,occluded,direct,normalOff,directLeak,directSeen,focusedSeen,focusedLeak,boosted,stable,restored,focusRatio,focusDisabled,onlyBehind,obstacle,halo,unmarked,ally,rival,restricted,distant,visible,
       combined,hidden:diff(base,active,0,239),lit:diff(base,active,241,480),image,painted,remote,dead,focus,neon};
   });
   const {image,painted,remote,focus,neon,occluded,direct,...result}=stats;
@@ -2781,6 +2785,7 @@ test('rim stays visible, respects role and occlusion settings, focuses the scene
   expect(errors).toEqual([]);
   expect(result).toMatchObject({normalOff:0,directLeak:0,focusedLeak:0,stable:0,restored:0,focusDisabled:true,onlyBehind:0,unmarked:0,rival:0,restricted:0,distant:0,visible:0,dead:0});
   expect(result.focusRatio).toBeLessThan(0.5);
+  expect(result).toMatchObject({hiddenNormal:0,hiddenFocus:0});
   expect(result.halo).toBeGreaterThan(20);
   for(const n of [result.directSeen,result.focusedSeen,result.boosted,result.hidden,result.lit,result.obstacle,result.ally,result.combined]) expect(n).toBeGreaterThan(50);
 });
@@ -2843,11 +2848,16 @@ test('rim editor assigns objects in H, changes groups and restores rules on map 
   const focus=panel.getByRole('group',{name:/Con X · Enfoque/});
   await expect(normal.getByLabel('Solo detrás de obstáculos')).toBeChecked();
   await expect(focus.getByLabel('Solo detrás de obstáculos')).toBeChecked();
-  await normal.getByLabel('Solo en visión directa').check();
+  await normal.getByLabel('No mostrar').check();
   await focus.getByLabel('Resaltar automáticamente con X').check();
+  await focus.getByLabel('No mostrar').check();
+  await expect(focus.getByLabel('Resaltar automáticamente con X')).toBeDisabled();
+  await focus.getByLabel('Solo detrás de obstáculos').check();
+  await expect(focus.getByLabel('Resaltar automáticamente con X')).toBeChecked();
+  await expect(normal.getByLabel('No mostrar')).toBeChecked();
   await panel.locator('.rim-modes').screenshot({path:'test-results/rim-modes.png'});
   await panel.getByLabel('Cuándo resaltar').selectOption('focus');
-  await expect(normal.getByLabel('Solo en visión directa')).toBeDisabled();
+  await expect(normal.getByLabel('No mostrar')).toBeDisabled();
   await panel.getByLabel('Jugadores a resaltar').selectOption('selected');
   await panel.getByRole('group',{name:'Roles a resaltar'}).getByRole('checkbox').first().check();
   await panel.getByLabel('Estilo del rim').selectOption('grid');
@@ -2875,7 +2885,7 @@ test('rim editor assigns objects in H, changes groups and restores rules on map 
     const rim=g.environmentConfig.rim;
     return {tracked:g.rimSystem.marked.has(obj),enabled:rim.enabled,focusKey:rim.focusKey,dim:rim.dim,group:rim.groups.find((group:any)=>group.id===obj.userData.rimGroupId)};
   });
-  expect(saved).toMatchObject({tracked:true,enabled:true,focusKey:'hold',dim:82,group:{when:'focus',normalVisibility:'direct',focusVisibility:'occluded',focusBoost:true,name:'Balizas',radius:45,style:'grid',players:'selected',pulse:true,frequency:1.25,neon:true,emission:6}});
+  expect(saved).toMatchObject({tracked:true,enabled:true,focusKey:'hold',dim:82,group:{when:'focus',normalVisibility:'hidden',focusVisibility:'occluded',focusBoost:true,name:'Balizas',radius:45,style:'grid',players:'selected',pulse:true,frequency:1.25,neon:true,emission:6}});
   expect(saved.group.roles).toHaveLength(1);
   expect(errors).toEqual([]);
 });

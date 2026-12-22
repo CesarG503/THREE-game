@@ -89,6 +89,20 @@ test('Rim upgrades previous visibility flags and keeps the X input mode',()=>{
   assert.equal(cfg.focusKey,'hold');
 });
 
+test('Rim hidden is independent per mode and excludes hidden groups before role priority',()=>{
+  const fallback=rimGroup('fallback','Fallback',{players:'all'});
+  for (const normalVisibility of ['hidden','both']) for (const focusVisibility of ['hidden','direct']) {
+    const g=rimGroup('a','A',{players:'all',priority:90,normalVisibility,focusVisibility,focusBoost:true});
+    const {groups}=normalizeRim({groups:[g,fallback]});
+    assert.deepEqual(groups[0],g);
+    for (const focused of [false,true]) {
+      const visible=(focused ? focusVisibility : normalVisibility)!=='hidden';
+      assert.equal(viewerAllowed(groups[0],'pilot',focused),visible);
+      assert.equal(playerRim(groups,'pilot','other',focused).id,visible?'a':'fallback');
+    }
+  }
+});
+
 test('Rim applies timing before role priority and keeps viewer restrictions in focus',()=>{
   const normal=rimGroup('default','Default',{players:'all',when:'normal'});
   const focus=rimGroup('x','Special',{players:'all',when:'focus',priority:90,viewers:['pilot']});

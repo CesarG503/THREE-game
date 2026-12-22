@@ -9,7 +9,8 @@ export const rimTiming = {
   always: "Siempre", focus: "Solo con X", normal: "Solo sin X"
 };
 export const rimVisibility = {
-  occluded: "Solo detrás de obstáculos", direct: "Solo en visión directa", both: "Con y sin obstáculos"
+  occluded: "Solo detrás de obstáculos", direct: "Solo en visión directa", both: "Con y sin obstáculos",
+  hidden: "No mostrar"
 };
 export interface RimGroup {
   id: string;
@@ -123,6 +124,7 @@ export function normalizeRim(raw?: Partial<RimSettings> | null): RimSettings {
 
 export function viewerAllowed(group: RimGroup, role: string | null, focused = false) {
   return group.enabled && (group.when === "always" || group.when === (focused ? "focus" : "normal"))
+    && (focused ? group.focusVisibility : group.normalVisibility) !== "hidden"
     && (group.viewers === null || (!!role && group.viewers.includes(role)));
 }
 

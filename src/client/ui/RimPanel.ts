@@ -167,10 +167,14 @@ export class RimPanel {
         field.append(option);
       }
       if (focused) {
-        field.append(check("Resaltar automáticamente con X",group.focusBoost,v=>{
+        const boost = check("Resaltar automáticamente con X",group.focusBoost,v=>{
           group.focusBoost = v;
           this.save();
-        }), element("small","Aumenta el brillo y el grosor del borde durante el enfoque."));
+        });
+        const syncBoost = () => { boost.querySelector("input")!.disabled = group.focusVisibility === "hidden"; };
+        field.addEventListener("change",syncBoost);
+        syncBoost();
+        field.append(boost, element("small","Aumenta el brillo y el grosor del borde durante el enfoque."));
       }
       row.append(field);
     }

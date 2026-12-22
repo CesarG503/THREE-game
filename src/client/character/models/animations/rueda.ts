@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { AnimationRegistry } from "./AnimationSystem";
+import { AnimationRegistry, poseWeaponArms } from "./AnimationSystem";
 import type { IAnimationSystem, LimbParts, AnimationState, AnimationInfo } from "./AnimationSystem";
 
 function lerpAngle(current: number, target: number, alpha: number): number {
@@ -186,7 +186,7 @@ export class StylizedAnimationSystem implements IAnimationSystem {
             targetLegY += bounceAmount * 0.45;
         }
 
-        const lerpSpeed = 10 * dt;
+        const lerpSpeed = state.isHoldingWeapon ? Math.min(0.5, 1 - Math.exp(-11 * dt)) : 10 * dt;
 
         parts.headGroup.position.y = THREE.MathUtils.lerp(parts.headGroup.position.y, targetHeadY, lerpSpeed);
         parts.body.position.y = THREE.MathUtils.lerp(parts.body.position.y, targetBodyY, lerpSpeed);
@@ -427,31 +427,7 @@ export class StylizedAnimationSystem implements IAnimationSystem {
                     state.heldItem._reloadStartTime = null;
                 }
 
-                const headYaw = state.targetHeadYaw || 0;
-                parts.upperBodyGroup.rotation.y = THREE.MathUtils.lerp(parts.upperBodyGroup.rotation.y, headYaw, animLerp * 2.0);
-
-                let weaponSwayZ = 0;
-                let weaponSwayY = 0;
-                weaponSwayZ = headYaw * -0.4;
-                weaponSwayY = headYaw * 0.3;
-
-                if (state.currentWeaponHand === "left") {
-                    parts.leftArmGroup.rotation.x = THREE.MathUtils.lerp(parts.leftArmGroup.rotation.x, pointAimAngle + aimBob, 0.2);
-                    parts.leftArmGroup.rotation.z = THREE.MathUtils.lerp(parts.leftArmGroup.rotation.z, weaponArmRotZ + weaponSwayZ, 0.2);
-                    parts.leftArmGroup.rotation.y = THREE.MathUtils.lerp(parts.leftArmGroup.rotation.y, weaponArmRotY + weaponSwayY, 0.4);
-
-                    parts.rightArmGroup.rotation.x = THREE.MathUtils.lerp(parts.rightArmGroup.rotation.x, freeArmTargetRotX, animLerp);
-                    parts.rightArmGroup.rotation.z = THREE.MathUtils.lerp(parts.rightArmGroup.rotation.z, freeArmTargetRotZ, animLerp);
-                    parts.rightArmGroup.rotation.y = THREE.MathUtils.lerp(parts.rightArmGroup.rotation.y, 0, animLerp);
-                } else {
-                    parts.rightArmGroup.rotation.x = THREE.MathUtils.lerp(parts.rightArmGroup.rotation.x, pointAimAngle + aimBob, 0.2);
-                    parts.rightArmGroup.rotation.z = THREE.MathUtils.lerp(parts.rightArmGroup.rotation.z, weaponArmRotZ + weaponSwayZ, 0.2);
-                    parts.rightArmGroup.rotation.y = THREE.MathUtils.lerp(parts.rightArmGroup.rotation.y, weaponArmRotY + weaponSwayY, 0.4);
-
-                    parts.leftArmGroup.rotation.x = THREE.MathUtils.lerp(parts.leftArmGroup.rotation.x, freeArmTargetRotX, animLerp);
-                    parts.leftArmGroup.rotation.z = THREE.MathUtils.lerp(parts.leftArmGroup.rotation.z, freeArmTargetRotZ, animLerp);
-                    parts.leftArmGroup.rotation.y = THREE.MathUtils.lerp(parts.leftArmGroup.rotation.y, 0, animLerp);
-                }
+                poseWeaponArms(parts, state, pointAimAngle, weaponArmRotY, weaponArmRotZ, aimBob, freeArmTargetRotX, freeArmTargetRotZ);
 
                 if (parts.heldItemMesh && state.heldItem && state.heldItem.type === "weapon") {
                     const recoil = state.heldItem.gunImpulse ? state.heldItem.gunImpulse * 2 : 0;

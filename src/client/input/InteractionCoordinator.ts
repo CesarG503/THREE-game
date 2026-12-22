@@ -35,7 +35,12 @@ export class InteractionCoordinator {
         event.stopImmediatePropagation();
       }
     }, options);
-    window.addEventListener('pointerdown', () => {
+    window.addEventListener('pointerdown', (event) => {
+      // Keep editor gizmos and connectors out of weapon gestures. Don't
+      // preventDefault here: the corresponding mouse events drive aim/fire.
+      if (event.target === this.game.sceneManager?.renderer?.domElement && this.weaponEquipped) {
+        event.stopPropagation();
+      }
       this.suppressClick = false;
       if (this.suspended) { this.suspended = false; this.sync(); }
     }, options);
@@ -43,6 +48,10 @@ export class InteractionCoordinator {
       this.suppressClick = false;
       if (this.suspended) { this.suspended = false; this.sync(); }
     }, options);
+  }
+
+  get weaponEquipped(): boolean {
+    return this.game.inventoryManager?.getCurrentItem?.()?.type === 'weapon';
   }
 
   get activeTool(): EditorTool {
@@ -229,7 +238,7 @@ export class InteractionCoordinator {
     this.game.cameraController?.setUIOpen(this.state !== 'gameplay');
     // Menus suppress tools without detaching the selected object.
     const isEditingMap = !!this.game.constructionMenu?.logicSystem?.isEditingMap;
-    const canUseGizmo = !this.blocksScene && !isEditingMap;
+    const canUseGizmo = !this.blocksScene && !isEditingMap && !this.weaponEquipped;
     const controls = this.game.objectInspector?.transformGizmo?.controls;
     if (controls && !this.gesture) controls.enabled = canUseGizmo;
     const helper = this.game.objectInspector?.transformGizmo?.helper;
@@ -237,7 +246,7 @@ export class InteractionCoordinator {
       helper.visible = canUseGizmo && !!this.game.objectInspector?.transformGizmo?.target;
     }
     const waypointControls = this.game.constructionMenu?.logicSystem?.waypointGizmo?.controls;
-    if (waypointControls && !this.gesture) waypointControls.enabled = !this.blocksScene;
+    if (waypointControls && !this.gesture) waypointControls.enabled = !this.blocksScene && !this.weaponEquipped;
   }
 
   private onBlur = (event?: Event) => {
@@ -301,6 +310,7 @@ export class InteractionCoordinator {
     if (this.game.gameMode === 'editor' && (key === 'h' || key === 'e') && !event.ctrlKey && !event.metaKey && !event.altKey) {
       consume();
       if (event.repeat || this.overlay || this.game.cameraController?.isPaused) return;
+      if (key === 'h' && this.weaponEquipped && !this.game.editorExplorer?.isVisible) return;
       this.suspended = false;
       this.cancelGesture();
       if (key === 'h') this.game.editorExplorer?.toggleVisibility();

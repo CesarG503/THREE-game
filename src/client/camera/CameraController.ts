@@ -31,6 +31,10 @@ export class CameraController {
   minPhi: number;
   maxPhi: number;
   isRightMouseDown: boolean;
+  isRightNavigating = false;
+  rightClickStartX: number | null = null;
+  rightClickStartY: number | null = null;
+  rightDragThreshold = 6;
   lastMouseX: number | null = null;
   lastMouseY: number | null = null;
   rotationSpeed: number;
@@ -186,8 +190,11 @@ export class CameraController {
 
     this.domElement.addEventListener("mousedown", (e: MouseEvent) => {
       if (e.button === 2 && !this.isPaused) {
+        const aiming = !!this.character?.isHoldingAimWeapon?.();
+        if (aiming && (this.isUIOpen || this.uiCheckCallback?.())) return;
         this.isRightMouseDown = true;
-        this.isRightNavigating = false;
+        this.isRightNavigating = aiming;
+        if (aiming) this.safeRequestPointerLock();
         this.rightClickStartX = e.clientX;
         this.rightClickStartY = e.clientY;
         this.lastMouseX = e.clientX;

@@ -684,7 +684,16 @@ export class Game {
 		if (this.inventoryManager && this.character) {
 			this.inventoryManager.onItemChange = (item: any) => {
 				console.log("Item Changed:", item ? item.name : "None");
+				const wasArmed = this.character.isHoldingAimWeapon();
 				this.character.setHeldItem(item);
+				if (wasArmed !== this.character.isHoldingAimWeapon()) {
+					this.inputManager.keys.attack = this.inputManager.keys.aim = false;
+					if (this.gameMode === "editor" && !wasArmed) {
+						if (this.editorExplorer?.isVisible) this.editorExplorer.hide();
+						if (this.objectInspector?.isVisible) this.objectInspector.hide();
+					}
+					this.interaction?.sync();
+				}
 			};
 		}
 
@@ -803,7 +812,7 @@ export class Game {
 
 		document.addEventListener("mousedown", (e) => {
 			if (e.target !== this.sceneManager.renderer.domElement) return;
-			if (this.interaction?.blocksScene || this.interaction?.isHandled(e)) return;
+			if (this.interaction?.weaponEquipped || this.interaction?.blocksScene || this.interaction?.isHandled(e)) return;
 
 			if (this.gameMode === "editor") {
 				if (this.constructionMenu && this.constructionMenu.logicSystem && this.constructionMenu.logicSystem.isEditingMap) {
@@ -935,7 +944,7 @@ export class Game {
 					} else {
 						// Tap corto (<= 6px): inspeccionar y seleccionar objeto bajo el cursor
 						rightMouseDownPos = null;
-						if (this.gameMode === "editor") {
+						if (this.gameMode === "editor" && !this.interaction?.weaponEquipped) {
 							const selectResult = selectEditableObjectFromPointer(e);
 							if (selectResult) {
 								const target = selectResult.target;

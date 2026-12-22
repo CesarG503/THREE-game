@@ -4,6 +4,8 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { Item } from "./Item";
 import { Projectile } from "../weapons/Projectile";
 import { aimShot, dropScale, recoilKick, shotSpeed } from "../weapons/Ballistics";
+import { preloadShotResource } from "../weapons/ShotVfx";
+import { muzzleOffset, type MuzzleOffset } from "../weapons/Muzzle";
 import { shotStyle, type ShotStyle } from "../../../server/shared/shotStyle";
 import { WEAPON_SETTINGS } from "./WeaponSettings";
 import type { GunConfig, ItemContext } from "../types";
@@ -68,6 +70,7 @@ export class GunItem extends Item {
   playerImpulseUpAirReduction: number;
   hasPlayerImpulseBack: boolean;
   playerImpulseBackForce: number;
+  muzzleOffset?: MuzzleOffset;
   modelScale: number;
   modelOffset: THREE.Vector3;
   modelRotation: THREE.Vector3;
@@ -141,6 +144,7 @@ export class GunItem extends Item {
     this.hasPlayerImpulseBack = config.hasPlayerImpulseBack !== undefined ? config.hasPlayerImpulseBack : false;
     this.playerImpulseBackForce = config.playerImpulseBackForce !== undefined ? config.playerImpulseBackForce : 5.0;
 
+    this.muzzleOffset = muzzleOffset(this.modelPath, config.muzzleOffset);
     this.modelScale = config.modelScale !== undefined ? config.modelScale : 1.0;
     this.modelOffset = config.modelOffset || new THREE.Vector3(0, 0, 0);
     this.modelRotation = config.modelRotation || new THREE.Vector3(0, Math.PI / 2, 0);
@@ -183,6 +187,8 @@ export class GunItem extends Item {
     this.actionReload = null;
     this.onLoadCallback = null;
     this.shotStyle = shotStyle(config.shotStyle);
+    preloadShotResource(this.shotStyle.flashVfx);
+    preloadShotResource(this.shotStyle.flightVfx);
     this.aimGuide = config.aimGuide === true;
     this.compensateDrop = config.compensateDrop === true;
 
@@ -365,6 +371,9 @@ export class GunItem extends Item {
       proj.blasterSystem = context.game?.fxBlasterSystem;
       proj.particleSystem = context.particleSystem;
       proj.shotStyle = shotStyle(this.shotStyle);
+      if (this.model && this.equipGroup.parent && this.muzzleOffset && proj.shotStyle.flashVfx !== "none") {
+        proj.flashAnchor = { model: this.model, offset: this.muzzleOffset, mount: this.equipGroup };
+      }
       proj.ownerColliderHandle = (context as any).character?.collider?.handle ?? null;
       context.registerProjectile(proj);
 
@@ -636,6 +645,7 @@ export class GunItem extends Item {
       playerImpulseUpAirReduction: this.playerImpulseUpAirReduction,
       hasPlayerImpulseBack: this.hasPlayerImpulseBack,
       playerImpulseBackForce: this.playerImpulseBackForce,
+      muzzleOffset: this.muzzleOffset,
       modelScale: this.modelScale,
       equippedHand: this.equippedHand
     });

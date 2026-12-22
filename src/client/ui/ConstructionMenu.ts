@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { impactResources } from "../weapons/ShotVfx";
 import { shotControls } from "./ShotControls";
 import { CHECKPOINT, CHECKPOINT_WALL } from "../checkpoints/CheckpointCircuit";
 import { TerrainPanel } from "./TerrainPanel";
@@ -5960,7 +5961,7 @@ export class ConstructionMenu {
         this.tracerCollisionSelect = document.createElement("select");
         this.tracerCollisionSelect.style.cssText = this.projectileTypeSelect.style.cssText;
 
-        ["Ninguno", "Bubble Explosion", "Cartoon Bang", "Dollar Bill Shower", "Cartoon Blood Splash", "Cartoon Fireball Explosion", "Cartoon Purple Lightning", "Explosión de Gas Azul"].forEach(opt => {
+        ["Ninguno", "Bubble Explosion", "Cartoon Bang", "Dollar Bill Shower", "Cartoon Blood Splash", "Cartoon Fireball Explosion", "Cartoon Purple Lightning", "Explosión de Gas Azul", ...impactResources.keys()].forEach(opt => {
             const el = document.createElement("option");
             el.value = opt;
             el.textContent = opt;
@@ -5988,7 +5989,7 @@ export class ConstructionMenu {
         this.customImpactSelect = document.createElement("select");
         this.customImpactSelect.style.cssText = this.projectileTypeSelect.style.cssText;
 
-        ["Ninguno", "Bubble Explosion", "Cartoon Bang", "Dollar Bill Shower", "Cartoon Blood Splash", "Cartoon Fireball Explosion", "Cartoon Purple Lightning", "Explosión de Gas Azul"].forEach(opt => {
+        ["Ninguno", "Bubble Explosion", "Cartoon Bang", "Dollar Bill Shower", "Cartoon Blood Splash", "Cartoon Fireball Explosion", "Cartoon Purple Lightning", "Explosión de Gas Azul", ...impactResources.keys()].forEach(opt => {
             const el = document.createElement("option");
             el.value = opt;
             el.textContent = opt;

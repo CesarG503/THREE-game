@@ -107,8 +107,11 @@ test('rebound reverses the rendered path, and a direct impact keeps the last sho
   next.hasTracer = next.hasTrajectoryLine = true;
   next.destroy({x:0.31,y:0,z:0});
   ribbons.finishFrame();
-  assert.equal(mesh.geometry.instanceCount,index+4);
-  near(mesh.geometry.getAttribute('iEnd').getX(index+3),0.31);
+  assert.equal(mesh.geometry.instanceCount,index+17);
+  // Smoke and line reach the contact, while the burst stays at the muzzle.
+  near(mesh.geometry.getAttribute('iEnd').getX(index+1),0.31);
+  near(mesh.geometry.getAttribute('iEnd').getX(index+2),0.31);
+  for(let i=index+3;i<mesh.geometry.instanceCount;i++) near(mesh.geometry.getAttribute('iStart').getX(i),0);
 });
 
 test('trails have fixed capacity, expire, and dispose cleanly', t => {
@@ -132,7 +135,7 @@ test('server forwards bounded visuals and remote launch retains attribution and 
   const room = { combat:{registerShot:()=>({damage:17,projectileId:'projectile'})},
     broadcast:(id,msg)=>{broadcast=msg;} };
   shoot({roomId:'r',playerId:'a',room},{startPos:new V(),direction:new V(1,0,0),speed:10,drop:0,
-    hasTrajectoryLine:true,hasTracer:true,shotStyle:{lineColor:'#456789',smokeLife:20,extra:'junk'},firedAt:1});
+    hasTrajectoryLine:true,hasTracer:true,shotStyle:{lineColor:'#456789',smokeLife:20,flightVfx:'arcane',flashScale:80,extra:'junk'},firedAt:1});
   assert.equal(broadcast.shotStyle.extra,undefined);
   assert.equal(broadcast.shotStyle.smokeLife,3);
   assert.ok(Date.now()-broadcast.firedAt<150);
@@ -147,7 +150,9 @@ test('server forwards bounded visuals and remote launch retains attribution and 
   frame(p,1/60);
   near(p.lastPosition.x,0.75);
   near(p.lastPosition.y,0);
-  assert.equal(scene.children[0].geometry.instanceCount,3);
+  assert.equal(p.shotStyle.flightVfx,'arcane');
+  assert.equal(p.shotStyle.flashScale,3);
+  assert.equal(scene.children[0].geometry.instanceCount,21);
 });
 
 test('rotated target ring scores use the contact point in local space',()=>{
@@ -253,4 +258,105 @@ test('two WebSocket clients sync clocks and relay an attributed shot with indepe
   assert.equal(shot.weaponId,'gun_pistol');
   assert.equal(shot.customTracerVFX,'Cartoon Bang,Bubble Explosion');
   assert.deepEqual(shot.shotStyle,style);
+});
+
+test('per-model muzzle follows the scaled and rotated equipment hierarchy and respects cover',async t=>{
+  const {muzzleOffset}=await load('Muzzle');
+  const {scene,world}=setup(t);
+  const equipGroup=new THREE.Group(),model=new THREE.Group();
+  scene.add(equipGroup);
+  equipGroup.add(model);
+  equipGroup.position.set(.1,0,-.3);
+  equipGroup.rotation.y=Math.PI/2;
+  model.scale.setScalar(.002);
+  const offset=muzzleOffset('/assets/Pistol.glb');
+  const weapon={model,equipGroup,muzzleOffset:offset,projectileType:'bullet',shotSpeed:50,bulletDrop:1};
+  const context={origin:new V(),direction:new V(0,0,-1),world,scene};
+  const {muzzle}=aimShot(context,weapon);
+  near(muzzle.x,.1+offset.z*.002);
+  near(muzzle.y,offset.y*.002);
+  near(muzzle.z,-.3-offset.x*.002);
+  offset.x+=100;
+  near(aimShot(context,weapon).muzzle.z,muzzle.z-.2);
+  assert.notEqual(offset.x,muzzleOffset('/assets/Pistol.glb').x);
+  world.createCollider(RAPIER.ColliderDesc.cuboid(2,2,.01).setTranslation(0,0,-.6));
+  world.step();
+  assert.ok(aimShot(context,weapon).muzzle.z>-.6);
+});
+
+test('flash, flying head and short tail toggle independently without ghost heads',t=>{
+  const {scene,ribbons}=setup(t);
+  const a=new V(), b=new V(2,0,0), c=new V(4,0,0);
+  const kinds=()=>{
+    ribbons.finishFrame();
+    const geo=scene.children[0].geometry;
+    return Array.from({length:geo.instanceCount},(_,i)=>geo.getAttribute('iStyle').getX(i)).sort();
+  };
+  ribbons.beginFrame(.02);
+  ribbons.trace(a,b,0,.02,shotStyle({flash:false,bulletVisible:false}),true,false,false);
+  assert.equal(scene.children.length,0);
+  ribbons.trace(a,b,0,.02,shotStyle({flashVfx:"pulse"}),true,false,false);
+  assert.deepEqual(kinds(),[0,0,0,0,5,5,5,5,6]);
+  ribbons.beginFrame(.03);
+  ribbons.trace(b,c,2,.03,shotStyle({flashVfx:"none"}),true,false,false);
+  const next=kinds();
+  assert.equal(next.filter(k=>k===5).length,4);
+  const geo=scene.children[0].geometry;
+  for(let i=0;i<geo.instanceCount;i++) if(geo.getAttribute('iStyle').getX(i)===5) near(geo.getAttribute('iStart').getX(i),4);
+  ribbons.beginFrame(.2);
+  ribbons.trace(c,b,4,.12,shotStyle(),true,false,false,true);
+  assert.deepEqual(kinds(),[]);
+  ribbons.trace(a,b,0,.02,shotStyle({flightVfx:"none"}),true,false,false);
+  assert.deepEqual(kinds(),Array(14).fill(0));
+  assert.equal(shotStyle({flashVfx:"constructor"}).flashVfx,"quarks");
+  assert.equal(shotStyle({flightVfx:"https://invalid.example"}).flightVfx,"quarks");
+});
+
+test('local flash follows the mount while smoke and debris keep the original launch point', t=>{
+  const {scene,ribbons}=setup(t);
+  const model=new THREE.Group(), mount=new THREE.Group();
+  scene.add(mount); mount.add(model);
+  const offset={x:1,y:0,z:0};
+  ribbons.beginFrame(.01);
+  ribbons.trace(new V(1,0,0),new V(2,0,0),0,.01,shotStyle(),true,false,true,false,{mount,model,offset});
+  ribbons.finishFrame();
+  mount.position.x=2;
+  ribbons.beginFrame(.03);
+  ribbons.finishFrame();
+  const geo=scene.getObjectByName('Projectile trails').geometry;
+  const x=i=>geo.getAttribute('iStart').getX(i);
+  near(x(0),1); near(x(1),1);
+  for(let i=11;i<=14;i++) near(x(i),3);
+  ribbons.beginFrame(1); ribbons.finishFrame();
+  assert.equal(geo.instanceCount,0);
+});
+
+test('shared VFX resources also play on impact alongside existing particle presets', t=>{
+  const {scene,world,ribbons}=setup(t);
+  const p=new Projectile(scene,world,new V(),new V(1,0,0),10,2,0,'bullet',false,false,'Ninguno','Supernova,Cartoon Bang','Plasma azul');
+  p.shotStyle=shotStyle({flashVfx:'none',flightVfx:'none'});
+  const legacy=[];
+  p.particleSystem={spawnLoadedEffect(name){legacy.push(name);}};
+  ribbons.beginFrame(.016);
+  p.destroy(new V(.4,0,0));
+  ribbons.finishFrame();
+  assert.deepEqual(legacy,['Cartoon Bang']);
+  const geo=scene.getObjectByName('Projectile trails').geometry;
+  assert.ok(geo.instanceCount>0);
+  for(let i=0;i<geo.instanceCount;i++) near(geo.getAttribute('iStart').getX(i),.4);
+  ribbons.beginFrame(1);
+  ribbons.finishFrame();
+  assert.equal(geo.instanceCount,0);
+});
+
+test('deferred GPU uploads include the initial burst across several simulation steps',t=>{
+  const {scene,ribbons}=setup(t);
+  const style=shotStyle();
+  for(let i=0;i<4;i++){
+    ribbons.beginFrame(.01);
+    ribbons.trace(new V(i,0,0),new V(i+1,0,0),i,.01,style,true,false,false);
+    ribbons.finishFrame();
+  }
+  const data=scene.getObjectByName('Projectile trails').geometry.getAttribute('iStart').data;
+  assert.equal(data.updateRanges[0].start,0);
 });

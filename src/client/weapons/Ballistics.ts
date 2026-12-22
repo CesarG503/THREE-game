@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
+import { worldMuzzle, type MuzzleOffset } from "./Muzzle";
 import type { ItemContext } from "../types";
 
 export const flightLife = 5;
@@ -39,6 +40,7 @@ export function launchDirection(offset: THREE.Vector3, gravity: THREE.Vector3, s
 }
 
 type Weapon = {
+  muzzleOffset?: MuzzleOffset;
   model: THREE.Object3D | null; equipGroup: THREE.Group; equippedHand: string; projectileType: string;
   shotSpeed: number; bulletDrop: number; compensateDrop: boolean;
 };
@@ -54,7 +56,8 @@ export function aimShot(context: ItemContext, weapon: Weapon) {
   const owner = character?.collider;
   const muzzle = new THREE.Vector3();
   if (weapon.model && weapon.equipGroup?.parent) {
-    weapon.model.getWorldPosition(muzzle).addScaledVector(forward, 0.8);
+    if (weapon.muzzleOffset) worldMuzzle(weapon.model, weapon.muzzleOffset, muzzle);
+    else weapon.model.getWorldPosition(muzzle).addScaledVector(forward, 0.8);
   } else {
     const right = new THREE.Vector3(weapon.equippedHand === "left" ? -0.3 : 0.3, -0.15, 0);
     if (camera) right.applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()));

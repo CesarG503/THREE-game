@@ -253,6 +253,15 @@ export class CharacterController {
     this.headPitch = this.getAimPitch();
 
     const targetBodyRot = this.getAimYaw() + Math.PI;
+    // An equipped weapon shares the camera's continuous yaw. Delaying the
+    // torso until the neck hits its limit makes it jump during fast turns.
+    if (this.isHoldingAimWeapon()) {
+      this.currentRotation = targetBodyRot;
+      this.headYaw = 0;
+      this.polygonModelSkin.setHeadRotation(this.headPitch, 0);
+      this.polygonModelSkin.setFirstPerson(this.cameraController.isFirstPerson);
+      return;
+    }
     let angleDiff = this.normalizeAngle(targetBodyRot - this.currentRotation);
 
     if (Math.abs(angleDiff) > AIM_BODY_DEADZONE) {
@@ -584,6 +593,11 @@ export class CharacterController {
       }
     }
 
+    // The editor flight and noclip paths return before ground movement.
+    // Set the pose before animating the hand, including on the first scope frame.
+    const armed = this.cameraController && this.isHoldingAimWeapon();
+    if (armed) this.updateAimAlignment(dt, true);
+
     if (this.noClip) {
       const speed = this.speed * 2;
       const moveDir = new THREE.Vector3();
@@ -611,6 +625,7 @@ export class CharacterController {
       newPos.z += moveDir.z;
 
       this.rigidBody.setNextKinematicTranslation(newPos);
+      if (armed) this.polygonModelSkin.update(dt, false, false, input.keys.attack, true, 0);
       this.updateModelVisuals();
       return;
     }
@@ -708,7 +723,7 @@ export class CharacterController {
       currentSpeed = this.crouchSpeed !== undefined ? this.crouchSpeed : this.speed / 2;
     }
 
-    const shouldAimAlign = this.cameraController && (this.cameraController.isFirstPerson || this.isHoldingAimWeapon());
+    const shouldAimAlign = armed || this.cameraController?.isFirstPerson;
 
     if (hasInput && this.cameraController) {
       const forward = this.cameraController.getForwardDirection();
@@ -724,7 +739,7 @@ export class CharacterController {
       }
 
       if (shouldAimAlign) {
-        this.updateAimAlignment(dt, true);
+        if (!armed) this.updateAimAlignment(dt, true);
       } else {
         this.headPitch = 0;
         this.headYaw = 0;
@@ -741,7 +756,7 @@ export class CharacterController {
       }
     } else {
       if (shouldAimAlign) {
-        this.updateAimAlignment(dt, false);
+        if (!armed) this.updateAimAlignment(dt, false);
       } else {
         this.headPitch = 0;
         this.headYaw = 0;

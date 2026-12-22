@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { dropScale, flightLife, flightSpeed, projectileColliders, radiusFor, sweepShot } from "./Ballistics";
-import { BallisticRibbon } from "./BallisticRibbon";
+import { BallisticRibbon, type FlashAnchor } from "./BallisticRibbon";
+import { impactResources, preloadShotResource } from "./ShotVfx";
 import { shotStyle } from "../../../server/shared/shotStyle";
 
 const forward = new THREE.Vector3(0, 0, 1);
@@ -27,6 +28,7 @@ export class Projectile {
   hasTrajectoryLine: boolean;
   blasterSystem: any;
   lastPosition: THREE.Vector3;
+  flashAnchor?: FlashAnchor;
   shotStyle = shotStyle();
   catchUp = 0;
   contactHandle: number | null = null;
@@ -80,6 +82,10 @@ export class Projectile {
     this.customImpactVFX = customImpactVFX;
     this.tracerCollisionVFX = tracerCollisionVFX;
     this.customTracerAttached = false;
+    for (const name of effects([customImpactVFX, tracerCollisionVFX].join(","))) {
+      const resource = impactResources.get(name);
+      if (resource) preloadShotResource(resource);
+    }
 
     this.direction = direction ? direction.clone() : new THREE.Vector3(0, 0, 1);
     this.speed = speed;
@@ -164,11 +170,12 @@ export class Projectile {
     this.rigidBody.setLinvel(this.velocity, true);
   }
 
-  private traceTo(end: THREE.Vector3) {
+  private traceTo(end: THREE.Vector3, terminal = false) {
     const distance = this.lastPosition.distanceTo(end);
     if (distance <= 0.0001) return;
     BallisticRibbon.forScene(this.scene).trace(this.lastPosition, end, this.pathDistance, this.stepSeconds,
-      this.shotStyle, this.type === "bullet", this.hasTrajectoryLine, this.hasTracer);
+      this.shotStyle, this.type === "bullet", this.hasTrajectoryLine, this.hasTracer, terminal, this.flashAnchor);
+    this.flashAnchor = undefined;
     this.pathDistance += distance;
     this.lastPosition.copy(end);
   }
@@ -212,7 +219,12 @@ export class Projectile {
   private impactEffects(list: string, point: THREE.Vector3) {
     const system = this.particleSystem;
     for (const name of effects(list)) {
-      const wrapper = system.spawnLoadedEffect(name, point, null, null, false);
+      const resource = impactResources.get(name);
+      if (resource) {
+        BallisticRibbon.forScene(this.scene).impact(resource, point, this.velocity);
+        continue;
+      }
+      const wrapper = system?.spawnLoadedEffect(name, point, null, null, false);
       if (!wrapper) continue;
       setTimeout(() => system.stopLoadedEffectEmission(wrapper), 500);
       setTimeout(() => system.destroyLoadedEffect(wrapper), 3000);
@@ -224,20 +236,18 @@ export class Projectile {
     this.isDead = true;
 
     if (hitPos) {
-      this.traceTo(this.currentPos.copy(hitPos));
+      this.traceTo(this.currentPos.copy(hitPos), true);
       this.mesh?.position.copy(this.currentPos);
     }
 
     if (hitPos && (this.hasImpactEffect || this.customImpactVFX !== "Ninguno")) {
       const vPos = new THREE.Vector3(hitPos.x, hitPos.y, hitPos.z);
-      if (this.particleSystem) {
-        if (this.customImpactVFX !== "Ninguno") {
-          this.impactEffects(this.customImpactVFX, vPos);
-        } else if (this.hasImpactEffect) {
-          this.particleSystem.spawnImpactEffect(vPos, new THREE.Vector3(0, 1, 0));
-          if (this.type === "explosive") {
-            this.particleSystem.spawnExplosionEffect(vPos);
-          }
+      if (this.customImpactVFX !== "Ninguno") {
+        this.impactEffects(this.customImpactVFX, vPos);
+      } else if (this.particleSystem) {
+        this.particleSystem.spawnImpactEffect(vPos, new THREE.Vector3(0, 1, 0));
+        if (this.type === "explosive") {
+          this.particleSystem.spawnExplosionEffect(vPos);
         }
       } else if (this.blasterSystem) {
         for (let i = 0; i < 5; i++) {
@@ -255,7 +265,7 @@ export class Projectile {
       }
     }
 
-    if (hitPos && this.particleSystem && this.tracerCollisionVFX && this.tracerCollisionVFX !== "Ninguno") {
+    if (hitPos && this.tracerCollisionVFX && this.tracerCollisionVFX !== "Ninguno") {
       this.impactEffects(this.tracerCollisionVFX, this.currentPos);
     }
 

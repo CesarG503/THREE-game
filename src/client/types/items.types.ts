@@ -94,6 +94,7 @@ export interface WeaponConfig {
 	playerImpulseUpAirReduction?: number;
 	hasPlayerImpulseBack?: boolean;
 	playerImpulseBackForce?: number;
+	muzzleOffset?: import("../weapons/Muzzle").MuzzleOffset;
 	modelOffset?: Vector3;
 	modelRotation?: Vector3;
 }

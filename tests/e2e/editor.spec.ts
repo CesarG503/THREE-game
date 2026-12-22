@@ -142,6 +142,8 @@ test('selection opens Inspector without placing; closing stacked panels preserve
     const THREE = await import('/node_modules/three/build/three.module.js' as string);
     const pos = g.sceneManager.camera.position.clone().add(g.sceneManager.camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(4));
     g._loadSingleMapObject({ uuid: 'e2e-wall', type: 'wall', color: 0x44aaff, originalScale: { x: 2, y: 2, z: 1 }, pos, rot: { x: 0, y: 0, z: 0 } });
+    // Slot 1 contains a wall. Choose an empty hand to test selection, not building.
+    g.inventoryManager.selectSlot(8);
     g.__uses = 0; g.useCurrentItem = () => g.__uses++;
   });
   await page.keyboard.press('h');
@@ -2998,4 +3000,218 @@ test('a fast remote shot scores the actual target once in the editor physics loo
   expect(hits).toHaveLength(1);
   expect(hits[0][0]).toBe('-30');
   expect(hits[0][1]).toBeCloseTo(-11.85,2);
+});
+
+test('equipped gun reserves canvas clicks and tracks scoped turns without the editor dead zone', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',err=>errors.push(err.message));
+  await page.evaluate(()=>{
+    const g=(window as any).game, cam=g.sceneManager.camera;
+    const item=g.constructionMenu.libraryItems.find((entry:any)=>entry.id==='gun_pistol').clone();
+    item.maxScope=4;
+    item.hasTracer=true;
+    g.inventoryManager.setItem(g.inventoryManager.currentSlotIndex,item);
+    const pos=cam.position.clone().addScaledVector(cam.getWorldDirection(cam.position.clone()),5);
+    g._loadSingleMapObject({uuid:'weapon-test',type:'wall',color:0x55aaff,originalScale:{x:5,y:5,z:2},pos,rot:{x:0,y:0,z:0}});
+    g.__trigger=[];
+    const use=g.useCurrentItem.bind(g);
+    g.useCurrentItem=(right:boolean)=>{g.__trigger.push(right);return use(right);};
+    g.__toolClicks=0;
+    g.sceneManager.renderer.domElement.addEventListener('pointerdown',()=>g.__toolClicks++);
+  });
+  await page.keyboard.press('h');
+  expect((await state(page)).h).toBe(false);
+  await page.mouse.move(640,400);
+  await page.mouse.down({button:'right'});
+  await page.waitForFunction(()=>(window as any).game.scopeController.isAiming);
+  const turns=await page.evaluate(()=>{
+    const g=(window as any).game, c=g.character, cc=g.cameraController, cam=g.sceneManager.camera;
+    const skin=c.polygonModelSkin;
+    const mesh=skin.heldItemMesh;
+    const pose=()=>{
+      cam.updateMatrixWorld();
+      mesh.updateWorldMatrix(true,false);
+      return cam.matrixWorldInverse.clone().multiply(mesh.matrixWorld);
+    };
+    let maxDelta=0, maxError=0;
+    cc.fpPitch=0;
+    for(const flight of [true,false]){
+      c.isFlying=flight;
+      for(const style of ['classic','stylized']){
+        skin.animationStyle=style;
+        let previous;
+        for(let i=0;i<72;i++){
+          const dt=[1/144,1/30,1/60,1/20][i%4];
+          cc.fpYaw=i<32 ? 0 : (i-32)*Math.PI/8;
+          c.update(dt,g.inputManager,[]);
+          cc.update(c.getPosition(),c.currentRotation,dt,c.getGravityQuaternion(),g.sceneManager.scene,g.inputManager);
+          const current=pose();
+          if(i>=32){
+            maxError=Math.max(maxError,Math.abs(Math.sin(c.currentRotation-cc.fpYaw-Math.PI)));
+            maxDelta=Math.max(maxDelta,...current.elements.map((n:number,j:number)=>Math.abs(n-previous.elements[j])));
+          }
+          previous=current;
+        }
+      }
+    }
+    return {maxError,maxDelta};
+  });
+  expect(turns.maxError).toBeLessThan(0.00001);
+  expect(turns.maxDelta).toBeLessThan(0.01);
+  await page.mouse.up({button:'right'});
+  await page.waitForFunction(()=>!(window as any).game.scopeController.isAiming);
+  await page.mouse.click(640,400,{button:'right'});
+  await page.mouse.click(640,400);
+  expect(await state(page)).toMatchObject({h:false,inspector:false});
+  expect(await page.evaluate(()=>[(window as any).game.__trigger,(window as any).game.__toolClicks])).toEqual([[false],0]);
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.inventoryManager.setItem(g.inventoryManager.currentSlotIndex,null);
+  });
+  await page.keyboard.press('h');
+  expect((await state(page)).h).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('smoke fades in across segments and the muzzle flash stays local and short', async ({page})=>{
+  const pixels=await page.evaluate(async()=>{
+    const g=(window as any).game;
+    const THREE=await import('/node_modules/.vite/deps/three.js' as string);
+    const {BallisticRibbon}=await import('/src/client/weapons/BallisticRibbon.ts' as string);
+    const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(70,2,0.1,100);
+    scene.background=new THREE.Color(0);
+    const renderer=g.sceneManager.renderer, previous=renderer.getRenderTarget();
+    const target=new THREE.WebGLRenderTarget(512,256);
+    renderer.setRenderTarget(target);
+    const style={...g.constructionMenu.libraryItems.find((item:any)=>item.id==='gun_pistol').shotStyle,
+      flashVfx:'pulse',flightVfx:'none',smokeRise:0,smokeWidth:0.32,smokeOpacity:0.9,smokeColor:'#ffffff'};
+    const batch=BallisticRibbon.forScene(scene);
+    const v=(x:number)=>new THREE.Vector3(x,0,-4);
+    function frame(){
+      batch.finishFrame();
+      renderer.render(scene,camera);
+      const data=new Uint8Array(512*4);
+      renderer.readRenderTargetPixels(target,0,128,512,1,data);
+      return Array.from(data.filter((_,i)=>i%4===0));
+    }
+    batch.beginFrame(0.016);
+    batch.trace(v(-2.5),v(0),0,0.016,style,true,false,false);
+    const flash=frame();
+    batch.beginFrame(0.17);
+    batch.trace(v(0),v(2.5),2.5,0.016,style,true,false,false);
+    const expired=frame();
+    for(let i=0;i<5;i++){
+      batch.beginFrame(0.016);
+      batch.trace(v(i-2.5),v(i-1.5),i,0.016,style,false,false,true,i===4);
+    }
+    const smoke=frame();
+    renderer.setRenderTarget(previous);
+    target.dispose();
+    BallisticRibbon.dispose(scene);
+    return {flash:Math.max(...flash),outside:Math.max(...flash.slice(165)),expired:Math.max(...expired),
+      start:smoke[143],middle:smoke[170],join:smoke[188],body:smoke[226],end:smoke[369]};
+  });
+  expect(pixels.flash).toBeGreaterThan(150);
+  expect(pixels.outside).toBe(0);
+  expect(pixels.expired).toBe(0);
+  expect(pixels.start).toBeLessThan(10);
+  expect(pixels.middle).toBeGreaterThan(20);
+  expect(pixels.join).toBeGreaterThan(pixels.middle!);
+  expect(pixels.body).toBeGreaterThan(100);
+  expect(pixels.end).toBeLessThan(10);
+});
+
+test('muzzle gizmo edits one weapon and previews its shot at the saved socket', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|WebGL: INVALID/.test(m.text()))errors.push(m.text());});
+  const panel=page.locator('#advanced-weapon-config-panel');
+  const open=async (id:string)=>{
+    await page.evaluate(id=>{
+      const cm=(window as any).game.constructionMenu;
+      cm.selectItem(cm.libraryItems.find((item:any)=>item.id===id));
+      cm.advancedConfigBtn.click();
+    },id);
+    await panel.locator('#awc-muzzle-tab').click();
+  };
+  await open('gun_pistol');
+  await panel.locator('[data-tab="PROYECTIL"]').click();
+  await expect(panel.locator('[data-key="flashVfx"]')).toHaveValue('quarks');
+  await expect(panel.locator('[data-key="flightVfx"]')).toHaveValue('quarks');
+  await panel.locator('[data-trail="hasTracer"]').check();
+  await panel.screenshot({path:'test-results/muzzle.png'});
+  const y=panel.locator('[data-muzzle-axis="y"]');
+  const before=await y.inputValue();
+  const pointer=await page.evaluate(()=>{
+    const p=(window as any).game.constructionMenu.advancedWeaponConfigPanel;
+    const m=p.muzzleEditor.marker;
+    const pos=m.getWorldPosition(m.position.clone()).project(p.camera);
+    const {left,top,width,height}=p.renderer.domElement.getBoundingClientRect();
+    return {x:left+(1+pos.x)*width/2,y:top+(.5-pos.y/2-.094)*height};
+  });
+  await page.mouse.move(pointer.x,pointer.y);
+  await page.mouse.down();
+  await page.mouse.move(pointer.x,pointer.y-17,{steps:4});
+  await page.mouse.up();
+  expect(Number(await y.inputValue())).toBeGreaterThan(Number(before));
+  await panel.locator('#awc-muzzle-reset').click();
+  await expect(y).toHaveValue(before);
+  await y.fill('0.1500');
+  await y.press('Tab');
+  const samples=await page.evaluate(async()=>{
+    const p=(window as any).game.constructionMenu.advancedWeaponConfigPanel;
+    const editor=p.muzzleEditor, style=p.weapon.shotStyle;
+    const shots:Record<string,string>={};
+    for(const id of ['quarks','burst','plasma','solar','arcane','comet','pulse']){
+      style.flashVfx=style.flightVfx=id;
+      await editor.fire();
+      for(let i=0;i<9;i++){editor.lastTime=performance.now()-22;editor.update();}
+      p.renderer.render(p.scene,p.camera);
+      const geo=p.scene.getObjectByName('Projectile trails').geometry;
+      for(let i=0;i<geo.instanceCount;i++){
+        if([0,5].includes(geo.getAttribute('iStyle').getX(i)) && geo.getAttribute('iMotion').getX(i)<0)
+          throw new Error('Missing texture for '+id);
+      }
+      shots[id]=p.renderer.domElement.toDataURL();
+    }
+    style.flashVfx=style.flightVfx='quarks';
+    return shots;
+  });
+  for(const [name,data] of Object.entries(samples)){
+    (await import('node:fs')).writeFileSync('test-results/vfx-'+name+'.png',Buffer.from(data.split(',')[1],'base64'));
+  }
+  await panel.locator('#awc-muzzle-test').click();
+  await page.waitForFunction(()=> (window as any).game.constructionMenu.advancedWeaponConfigPanel.scene.getObjectByName('Projectile trails')?.visible);
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game, p=g.constructionMenu.advancedWeaponConfigPanel;
+    const model=p.currentPreviewModel, socket=p.weapon.muzzleOffset;
+    const expected=model.localToWorld(model.position.clone().copy(socket));
+    const geo=p.scene.getObjectByName('Projectile trails').geometry;
+    const types=geo.getAttribute('iStyle'), start=geo.getAttribute('iStart');
+    const kinds=Array.from({length:geo.instanceCount},(_,i)=>types.getX(i));
+    const first=kinds.indexOf(2);
+    return {error:expected.distanceTo(expected.clone().fromBufferAttribute(start,first)),
+      bullet:kinds.includes(5), count:g.projectiles.length};
+  });
+  expect(result.error).toBeLessThan(.0001);
+  expect(result.bullet).toBe(true);
+  expect(result.count).toBe(0);
+  await panel.getByRole('button',{name:'VFX · Salida del cañón anterior'}).click();
+  await expect(panel.locator('[data-key="flashScale"]')).toBeDisabled();
+  await panel.getByRole('button',{name:'VFX · Salida del cañón siguiente'}).click();
+  await expect(panel.locator('[data-key="flashVfx"]')).toHaveValue('quarks');
+  await panel.locator('[data-key="flightVfx"]').selectOption('arcane');
+  await panel.locator('#awc-save-btn').click();
+  const saved=await page.evaluate(async()=>{
+    const {serializeItemForNetwork,createItemFromNetworkData}=await import('/src/client/items/ItemNetworkSerializer.ts' as string);
+    const cm=(window as any).game.constructionMenu;
+    const item=createItemFromNetworkData(serializeItemForNetwork(cm.currentDraftItem.clone()));
+    return [item.muzzleOffset.y*item.modelScale,item.shotStyle.flightVfx];
+  });
+  expect(saved).toEqual([.15,'arcane']);
+  await open('gun_rifle');
+  expect(Number(await panel.locator('[data-muzzle-axis="z"]').inputValue())).toBeLessThan(-.94);
+  await expect(panel.locator('[data-key="flightVfx"]')).toHaveValue('quarks');
+  await panel.locator('#awc-save-btn').click();
+  expect(errors).toEqual([]);
 });

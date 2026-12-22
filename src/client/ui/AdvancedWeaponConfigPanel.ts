@@ -1,5 +1,7 @@
 // @ts-nocheck
+import { MuzzleEditor } from "./MuzzleEditor";
 import { ShotPreview } from "./ShotPreview";
+import { impactResources } from "../weapons/ShotVfx";
 import { shotControls } from "./ShotControls";
 import { displacement, dropScale, flightLife, flightSpeed, recoilKick } from "../weapons/Ballistics";
 import { shotStyle } from "../../../server/shared/shotStyle";
@@ -173,6 +175,9 @@ export class AdvancedWeaponConfigPanel {
 
             /* MAIN PREVIEW COLUMN */
             .awc-preview-col {
+                min-width: 260px;
+                box-sizing: border-box;
+                overflow-y: auto;
                 flex: 1;
                 display: flex;
                 flex-direction: column;
@@ -186,8 +191,8 @@ export class AdvancedWeaponConfigPanel {
             }
             .awc-preview-tab {
                 border:0; background:none;
-                padding: 10px 12px;
-                font-size: 13px;
+                padding: 10px 5px;
+                flex:1; font-size: 11px;
                 font-weight: 600;
                 color: #8b949e;
                 cursor: pointer;
@@ -197,6 +202,19 @@ export class AdvancedWeaponConfigPanel {
                 color: #58a6ff;
                 border-bottom-color: #58a6ff;
             }
+            .awc-calibrating .awc-graphs { display:none; }
+            #awc-muzzle-tools { margin-top:10px; font-size:12px; }
+            #awc-muzzle-tools > div { display:flex; gap:6px; margin:7px 0; }
+            #awc-muzzle-tools label { flex:1; min-width:0; font-weight:600; }
+            #awc-muzzle-tools input, #awc-muzzle-tools button {
+                border:1px solid #ffffff29; border-radius:5px; color:#edf6ff;
+                padding:6px 4px; background:#1a2430; font-size:12px;
+            }
+            #awc-muzzle-tools input { width:100%; box-sizing:border-box; margin-top:4px; }
+            #awc-muzzle-tools button { flex:1; cursor:pointer; }
+            #awc-muzzle-tools #awc-muzzle-test { background:#1261a8; flex:1.6; font-weight:600; }
+            #awc-muzzle-tools button:hover { border-color:#58a6ff; }
+            .awc-3d-view canvas { position:absolute; inset:0; }
             .awc-3d-view {
                 flex: 1;
                 background: rgba(0, 0, 0, 0.4);
@@ -207,7 +225,7 @@ export class AdvancedWeaponConfigPanel {
                 justify-content: center;
                 position: relative;
                 overflow: hidden;
-                min-height: 300px;
+                min-height: 205px;
             }
             .awc-3d-placeholder {
                 color: #8b949e;
@@ -371,7 +389,7 @@ export class AdvancedWeaponConfigPanel {
                         </div>
                         <div class="awc-tab" data-tab="PROYECTIL">
                             <div class="awc-tab-title">PROYECTIL</div>
-                            <div class="awc-tab-subtitle">Caída, guía y estelas</div>
+                            <div class="awc-tab-subtitle">VFX, caída, guía y estelas</div>
                         </div>
                         <div class="awc-tab" data-tab="RETROCESO">
                             <div class="awc-tab-title">RETROCESO</div>
@@ -396,13 +414,27 @@ export class AdvancedWeaponConfigPanel {
                     <div class="awc-preview-col">
                         <div class="awc-preview-tabs">
                             <button type="button" class="awc-preview-tab active" id="awc-model-tab">ARMA 3D</button>
-                            <button type="button" class="awc-preview-tab" id="awc-shot-tab">PROBAR ESTELAS</button>
+                            <button type="button" class="awc-preview-tab" id="awc-muzzle-tab">CAÑÓN</button>
+                            <button type="button" class="awc-preview-tab" id="awc-shot-tab">ESTELAS</button>
                         </div>
 
                         <div class="awc-3d-view" id="awc-3d-container">
                             <div class="awc-3d-placeholder">Canvas 3D de Previsualización</div>
                         </div>
 
+                        <div id="awc-muzzle-tools" hidden>
+                            Salida de bala, humo y destello (m)
+                            <div>
+                                <label style="color:#ff7777">X<input type="number" step="0.001" data-muzzle-axis="x"></label>
+                                <label style="color:#8bd860">Y<input type="number" step="0.001" data-muzzle-axis="y"></label>
+                                <label style="color:#70afff">Z<input type="number" step="0.001" data-muzzle-axis="z"></label>
+                            </div>
+                            <div>
+                                <button type="button" id="awc-muzzle-test">Probar disparo</button>
+                                <button type="button" id="awc-muzzle-focus">Acercar</button>
+                                <button type="button" id="awc-muzzle-reset">Restablecer</button>
+                            </div>
+                        </div>
                         <div class="awc-effect-toggles">
                             <div class="awc-effect-toggles-title">Estelas del arma</div>
                             <div class="awc-toggles-container">
@@ -517,6 +549,7 @@ export class AdvancedWeaponConfigPanel {
         };
 
         this.container.querySelector('#awc-model-tab').onclick = () => this.setShotPreview(false);
+        this.container.querySelector('#awc-muzzle-tab').onclick = () => this.setShotPreview(false, true);
         this.container.querySelector('#awc-shot-tab').onclick = () => this.setShotPreview(true);
         this.container.querySelectorAll('[data-trail]').forEach(input => {
             input.onchange = () => {
@@ -525,7 +558,7 @@ export class AdvancedWeaponConfigPanel {
                 const control = this.container.querySelector('[data-key="' + key + '"]');
                 if (control) control.checked = input.checked;
                 this.syncToOriginalMenu(key, input.checked);
-                this.setShotPreview(true);
+                if (!this.editingMuzzle) this.setShotPreview(true);
                 this.drawTrajectory();
             };
         });
@@ -605,7 +638,8 @@ export class AdvancedWeaponConfigPanel {
         const animate = () => {
             if (this.container.style.display !== 'none') {
                 // Rotación suave del modelo si no lo están agarrando
-                if (this.currentPreviewModel) {
+                this.muzzleEditor?.update();
+                if (this.currentPreviewModel && !this.editingMuzzle) {
                     if (!this.isDragging) {
                         this.targetRotation.y -= 0.005;
                     }
@@ -628,6 +662,7 @@ export class AdvancedWeaponConfigPanel {
 
         // Controles manuales para rotar o mover (pan) el arma
         this.renderer.domElement.addEventListener('mousedown', (e) => {
+            if (this.editingMuzzle) return;
             this.isDragging = true;
             this.previousMousePosition = { x: e.clientX, y: e.clientY };
         });
@@ -666,7 +701,7 @@ export class AdvancedWeaponConfigPanel {
 
         // Zoom con Shift + rueda del ratón
         this.renderer.domElement.addEventListener('wheel', (e) => {
-            if (!e.shiftKey) return; // Requerir shift para no interferir con el scroll de la página/menú
+            if (this.editingMuzzle || !e.shiftKey) return; // Requerir shift para no interferir con el scroll de la página/menú
             e.preventDefault();
             if (!this.baseZoomDist) return;
 
@@ -708,6 +743,10 @@ export class AdvancedWeaponConfigPanel {
     loadModelPreview() {
         if (!this.weapon || !this.scene) return;
 
+        this.closeMuzzle();
+        const requested = this.weapon;
+        const loadId = this.loadId = (this.loadId ?? 0) + 1;
+        this.container.querySelector('#awc-muzzle-tab').disabled = true;
         // Remover modelo anterior si existe
         if (this.currentPreviewModel) {
             this.previewGroup.remove(this.currentPreviewModel);
@@ -715,6 +754,8 @@ export class AdvancedWeaponConfigPanel {
         }
 
         const setupModel = (modelNode) => {
+            if (requested !== this.weapon || this.loadId !== loadId) return;
+            this.container.querySelector('#awc-muzzle-tab').disabled = !this.weapon.shotStyle;
             this.currentPreviewModel = SkeletonUtils.clone(modelNode);
 
             // La escala ya viene ajustada si tomamos el modelo procesado de GunItem
@@ -748,6 +789,7 @@ export class AdvancedWeaponConfigPanel {
 
             // Guardar esta distancia inicial como el límite de alejamiento (maxZ)
             this.baseZoomDist = this.camera.position.length();
+            if (this.editingMuzzle) this.setShotPreview(false, true);
         };
 
         // En lugar de cargar el raw GLTF (que no tiene los materiales custom de colores),
@@ -889,7 +931,10 @@ export class AdvancedWeaponConfigPanel {
             createInput('Gravedad (Caída)', 'number', this.weapon.bulletDrop !== undefined ? this.weapon.bulletDrop : 1, 'bulletDrop');
             createInput('Estela de Humo', 'checkbox', this.weapon.hasTracer !== undefined ? this.weapon.hasTracer : false, 'hasTracer');
             createInput('Línea de trayectoria', 'checkbox', this.weapon.hasTrajectoryLine !== undefined ? this.weapon.hasTrajectoryLine : false, 'hasTrajectoryLine');
-            if (this.weapon.shotStyle) propContainer.append(shotControls(this.weapon, true, () => this.drawTrajectory()));
+            if (this.weapon.shotStyle) propContainer.append(shotControls(this.weapon, true, key => {
+                this.drawTrajectory();
+                if (['flashVfx', 'flightVfx', 'flashScale', 'flightScale'].includes(key)) this.muzzleEditor?.fire();
+            }));
             createInput('Rebote al chocar', 'checkbox', this.weapon.rebote !== undefined ? this.weapon.rebote : false, 'rebote');
         }
 
@@ -1010,10 +1055,11 @@ export class AdvancedWeaponConfigPanel {
             createInput('Impacto (Humo)', 'checkbox', this.weapon.hasImpactEffect !== undefined ? this.weapon.hasImpactEffect : false, 'hasImpactEffect');
             const vfxOptions = ['Ninguno', 'Bubble Explosion', 'Cartoon Bang', 'Cartoon Blue Flamethrower', 'Dollar Bill Shower', 'Cartoon Lightning Ball', 'Cartoon Blood Splash', 'Cartoon Fireball Explosion', 'Cartoon Purple Lightning', 'Explosión de Gas Azul'];
             createVFXSelects('Estela Especial VFX', vfxOptions, 'customTracerVFX');
-            createVFXSelects('Efecto de Impacto VFX', vfxOptions, 'customImpactVFX');
+            const impactOptions = [...vfxOptions, ...impactResources.keys()];
+            createVFXSelects('Efecto de Impacto VFX', impactOptions, 'customImpactVFX');
             createInput('Permanecer para siempre', 'checkbox', this.weapon.tracerStayForever !== undefined ? this.weapon.tracerStayForever : false, 'tracerStayForever');
             createInput('Eliminar al Colisionar', 'checkbox', this.weapon.tracerDestroyOnCollision !== undefined ? this.weapon.tracerDestroyOnCollision : false, 'tracerDestroyOnCollision');
-            createInput('Efecto VFX al Colisionar', vfxOptions, this.weapon.tracerCollisionVFX || 'Ninguno', 'tracerCollisionVFX');
+            createInput('Efecto VFX al Colisionar', impactOptions, this.weapon.tracerCollisionVFX || 'Ninguno', 'tracerCollisionVFX');
         }
 
         // RETROCESO
@@ -1070,25 +1116,52 @@ export class AdvancedWeaponConfigPanel {
         else Object.keys(map).forEach(syncOne);
     }
 
-    setShotPreview(active) {
+    closeMuzzle() {
+        if (!this.muzzleEditor) return;
+        this.muzzleEditor.dispose();
+        this.muzzleEditor = null;
+        this.camera.position.copy(this.savedView.position);
+        this.camera.quaternion.copy(this.savedView.rotation);
+        this.previewGroup.position.copy(this.savedView.pan);
+    }
+
+    setShotPreview(active, editMuzzle = false) {
+        this.closeMuzzle();
+        this.isDragging = false;
+        this.editingMuzzle = editMuzzle && !!this.currentPreviewModel;
+        this.container.classList.toggle('awc-calibrating', this.editingMuzzle);
+        this.container.querySelector('#awc-muzzle-tools').hidden = !this.editingMuzzle;
+        this.container.querySelector('#awc-muzzle-tab').classList.toggle('active', this.editingMuzzle);
+        if (this.editingMuzzle) {
+            this.savedView = { position: this.camera.position.clone(), rotation: this.camera.quaternion.clone(),
+                pan: this.previewGroup.position.clone() };
+            this.previewGroup.position.set(0, 0, 0);
+            this.previewGroup.rotation.set(0, 0, 0);
+            this.previewGroup.updateMatrixWorld(true);
+            this.syncTrailPreview();
+            this.resizePreview();
+            this.muzzleEditor = new MuzzleEditor(this.scene, this.camera, this.renderer.domElement,
+                this.currentPreviewModel, this.weapon, this.container.querySelector('#awc-muzzle-tools'));
+        }
         this.previewingShot = active && !!this.weapon?.shotStyle;
         if (this.previewingShot) {
             this.shotPreview ??= new ShotPreview();
             this.shotPreview.reset();
         }
         this.container.querySelector('#awc-shot-tab').classList.toggle('active', this.previewingShot);
-        this.container.querySelector('#awc-model-tab').classList.toggle('active', !this.previewingShot);
+        this.container.querySelector('#awc-model-tab').classList.toggle('active', !this.previewingShot && !this.editingMuzzle);
         this.syncTrailPreview();
     }
 
     syncTrailPreview() {
         this.container.querySelectorAll('[data-trail]').forEach(input => input.checked = !!this.weapon[input.dataset.trail]);
         const enabled = this.weapon.hasTracer || this.weapon.hasTrajectoryLine ||
-            (this.weapon.projectileType === 'bullet' && this.weapon.shotStyle?.flash);
-        this.container.querySelector('#awc-sample-hint').textContent = !this.previewingShot
-            ? 'Selecciona Probar estelas para ver el disparo sin gastar munición.'
+            (this.weapon.projectileType === 'bullet' && (this.weapon.shotStyle?.flashVfx !== 'none' || this.weapon.shotStyle?.flightVfx !== 'none'));
+        this.container.querySelector('#awc-sample-hint').textContent = this.editingMuzzle
+            ? 'Arrastra los ejes para mover la salida. Gira el modelo desde el fondo y usa la rueda para acercarte. Prueba en cámara lenta sin gastar munición.'
+            : !this.previewingShot ? 'Ajusta la salida en Cañón o prueba la trayectoria en Estelas.'
             : enabled ? 'Vista lateral a escala ilustrativa. Ajusta el color y el movimiento en Proyectil.'
-                      : 'Activa la trayectoria o el humo para ver la muestra.';
+                      : 'Elige un VFX para la bala o activa la trayectoria o el humo.';
     }
 
     drawTrajectory() {
@@ -1155,6 +1228,8 @@ export class AdvancedWeaponConfigPanel {
     }
 
     hide() {
+        this.closeMuzzle();
+        this.editingMuzzle = false;
         cancelAnimationFrame(this.animationFrameId);
         this.animationFrameId = null;
         this.getConstructionMenu()?.refreshShotControls?.();

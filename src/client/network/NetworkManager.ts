@@ -1,3 +1,4 @@
+import type { ShotBlast } from "../../../server/shared/shotBlast";
 import type { ShotStyle } from "../../../server/shared/shotStyle";
 import * as THREE from "three";
 import { RemotePlayer } from "./RemotePlayer";
@@ -283,6 +284,7 @@ export class NetworkManager {
                         message.tracerStayForever,
                         message.tracerCollisionVFX,
                         {
+                            blast: message.blast,
                             shotStyle: message.shotStyle,
                             latency: this.serverOffset != null && Number.isFinite(message.firedAt)
                                 ? Math.max(0, Math.min(120, Date.now() + this.serverOffset - message.firedAt)) / 1000 : 0,
@@ -529,11 +531,12 @@ export class NetworkManager {
         }));
     }
 
-    sendPlayerShoot(startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any = false, hasTrajectoryLine: any = false, customTracerVFX: any = "Ninguno", customImpactVFX: any = "Ninguno", tracerDestroyOnCollision: any = false, tracerStayForever: any = false, tracerCollisionVFX: any = "Ninguno", weapon: { id?: string | null; label?: string | null; shotStyle?: ShotStyle } | null = null) {
+    sendPlayerShoot(startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any = false, hasTrajectoryLine: any = false, customTracerVFX: any = "Ninguno", customImpactVFX: any = "Ninguno", tracerDestroyOnCollision: any = false, tracerStayForever: any = false, tracerCollisionVFX: any = "Ninguno", weapon: { id?: string | null; label?: string | null; shotStyle?: ShotStyle; blast?: ShotBlast } | null = null) {
         if (!this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
         this.socket.send(JSON.stringify({
             type: "playerShoot",
             ...(this.serverOffset != null ? { firedAt: Math.round(Date.now() + this.serverOffset) } : {}),
+            ...(weapon?.blast?.enabled ? { blast: weapon.blast } : {}),
             ...(weapon?.shotStyle ? { shotStyle: weapon.shotStyle } : {}),
             startPos: { x: startPos.x, y: startPos.y, z: startPos.z },
             direction: { x: direction.x, y: direction.y, z: direction.z },
@@ -556,9 +559,9 @@ export class NetworkManager {
     }
 
     /** Reports that a remote, server-issued projectile hit the local character. */
-    sendPlayerHit(projectileId: string, damage: number, headshot: boolean) {
+    sendPlayerHit(projectileId: string, damage: number, headshot: boolean, blastImpact?: number) {
         if (!projectileId || !this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
-        this.socket.send(JSON.stringify({ type: "playerHit", projectileId, damage, headshot }));
+        this.socket.send(JSON.stringify({ type: "playerHit", projectileId, damage, headshot, blastImpact }));
     }
 
     /** Reports the local death. The server answers with a verified playerKilled event. Returns false when offline. */

@@ -3,10 +3,18 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { dropScale, flightLife, flightSpeed, projectileColliders, radiusFor, sweepShot } from "./Ballistics";
 import { BallisticRibbon, type FlashAnchor } from "./BallisticRibbon";
 import { impactResources, preloadShotResource } from "./ShotVfx";
+import { shotBlast } from "../../../server/shared/shotBlast";
+import { applyBlast } from "./ProjectileBlast";
 import { shotStyle } from "../../../server/shared/shotStyle";
 
+const stationary = new THREE.Vector3();
+const identity = new THREE.Quaternion();
 const forward = new THREE.Vector3(0, 0, 1);
-const effects = (list: string) => list.split(",", 3).map(name => name.trim()).filter(name => name && name !== "Ninguno");
+const noEffects: readonly string[] = [];
+function effects(list: string): readonly string[] {
+  if (!list || list === "Ninguno") return noEffects;
+  return [...new Set(list.split(",", 3).map(name => name.trim()).filter(name => name && name !== "Ninguno"))];
+}
 
 export class Projectile {
   scene: THREE.Scene;
@@ -18,10 +26,10 @@ export class Projectile {
   rebote: boolean;
   hasImpactEffect: boolean;
   customTracerVFX: string;
-  customImpactVFX: string;
-  tracerCollisionVFX: string;
   customTracerAttached: boolean;
   private customTracers: THREE.Object3D[] = [];
+  private readonly impactNames: readonly string[];
+  private readonly collisionNames: readonly string[];
   direction: THREE.Vector3;
   speed: number;
   hasTracer: boolean;
@@ -30,6 +38,10 @@ export class Projectile {
   lastPosition: THREE.Vector3;
   flashAnchor?: FlashAnchor;
   shotStyle = shotStyle();
+  blast = shotBlast();
+  impactCount = 0;
+  private impactedThisStep = false;
+  private readonly incoming = new THREE.Vector3();
   catchUp = 0;
   contactHandle: number | null = null;
   readonly contactPoint = new THREE.Vector3();
@@ -79,10 +91,13 @@ export class Projectile {
     this.rebote = rebote;
     this.hasImpactEffect = hasImpactEffect;
     this.customTracerVFX = customTracerVFX;
-    this.customImpactVFX = customImpactVFX;
-    this.tracerCollisionVFX = tracerCollisionVFX;
     this.customTracerAttached = false;
-    for (const name of effects([customImpactVFX, tracerCollisionVFX].join(","))) {
+    this.impactNames = effects(customImpactVFX);
+    const collisions = effects(tracerCollisionVFX);
+    this.collisionNames = this.impactNames.length && collisions.length
+      ? collisions.filter(name => !this.impactNames.includes(name)) : collisions;
+    const resources = this.collisionNames.length ? this.impactNames.concat(this.collisionNames) : this.impactNames;
+    for (const name of resources) {
       const resource = impactResources.get(name);
       if (resource) preloadShotResource(resource);
     }
@@ -146,13 +161,15 @@ export class Projectile {
     this.catchUp -= extra;
     this.stepSeconds = Math.min(elapsed + extra, this.lifetime);
     this.timeRatio = this.stepSeconds / physicsDt;
-    this.velocity.copy(this.rigidBody.linvel()).addScaledVector(this.acceleration, this.stepSeconds * 0.5);
+    this.impactedThisStep = false;
+    this.incoming.copy(this.rigidBody.linvel());
+    this.velocity.copy(this.incoming).addScaledVector(this.acceleration, this.stepSeconds * 0.5);
     // Contacts may be delivered one solver step after CCD has clamped the
     // body. Capture the first touch before friction slides it along the wall.
     this.contactHandle = null;
+    this.sweep.copy(this.velocity).multiplyScalar(this.stepSeconds);
     if (!this.rebote) {
       const owner = this.ownerColliderHandle == null ? undefined : this.world.getCollider(this.ownerColliderHandle);
-      this.sweep.copy(this.velocity).multiplyScalar(this.stepSeconds);
       const hit = sweepShot(this.world, this.lastPosition, this.sweep, this.shape, owner);
       if (hit) {
         this.contactHandle = hit.collider.handle;
@@ -161,6 +178,16 @@ export class Projectile {
       }
     }
     this.rigidBody.setLinvel(this.velocity.multiplyScalar(this.timeRatio), true);
+  }
+
+  positionAtContact(other: RAPIER.Collider) {
+    if (this.contactHandle === other.handle) return this.contactPoint;
+    if (!this.rebote) return this.rigidBody.translation();
+    // By the time Rapier reports a bounce the body may already be several
+    // metres away. Reconstruct that contact on the struck collider only.
+    const hit = other.castShape(stationary, this.shape, this.lastPosition, identity, this.sweep, 0, 1, true);
+    if (hit) return this.contactPoint.copy(this.lastPosition).addScaledVector(this.sweep, hit.time_of_impact);
+    return other.projectPoint(this.lastPosition, false)?.point ?? this.rigidBody.translation();
   }
 
   finishStep() {
@@ -202,7 +229,10 @@ export class Projectile {
         }
         for (const name of effects(this.customTracerVFX)) {
           const wrapper = this.particleSystem.spawnLoadedEffect(name, null, this.mesh, null, false);
-          if (wrapper) this.customTracers.push(wrapper);
+          if (wrapper) {
+            wrapper.scale.setScalar(this.shotStyle.tracerScale);
+            this.customTracers.push(wrapper);
+          }
         }
       }
 
@@ -216,38 +246,48 @@ export class Projectile {
     }
   }
 
-  private impactEffects(list: string, point: THREE.Vector3) {
+  private impactEffects(names: readonly string[], point: THREE.Vector3, scale: number) {
     const system = this.particleSystem;
-    for (const name of effects(list)) {
+    for (const name of names) {
       const resource = impactResources.get(name);
       if (resource) {
-        BallisticRibbon.forScene(this.scene).impact(resource, point, this.velocity);
+        BallisticRibbon.forScene(this.scene).impact(resource, point, this.incoming, scale);
         continue;
       }
-      const wrapper = system?.spawnLoadedEffect(name, point, null, null, false);
-      if (!wrapper) continue;
-      setTimeout(() => system.stopLoadedEffectEmission(wrapper), 500);
-      setTimeout(() => system.destroyLoadedEffect(wrapper), 3000);
+      const wrapper = system?.spawnLoadedEffect(name, point, null, null, true, 3000, true);
+      wrapper?.scale.setScalar(scale);
     }
   }
 
-  destroy(hitPos: { x: number; y: number; z: number } | null = null) {
-    if (this.isDead) return;
-    this.isDead = true;
+  get hasImpactRemaining() {
+    const limit = this.rebote && this.blast.enabled ? this.blast.impacts : 1;
+    return this.impactCount < limit;
+  }
 
-    if (hitPos) {
-      this.traceTo(this.currentPos.copy(hitPos), true);
-      this.mesh?.position.copy(this.currentPos);
-    }
+  // Consume the impact before notifying damage listeners. A callback may
+  // synchronously destroy the projectile or report this same collision again.
+  impact(hitPos: { x: number; y: number; z: number }, game?: any, contact?: number) {
+    if (this.isDead || this.impactedThisStep || !this.hasImpactRemaining) return false;
+    this.impactedThisStep = true;
+    this.impactCount++;
+    const point = new THREE.Vector3().copy(hitPos);
+    this.playImpact(point);
+    if (game && this.blast.enabled) applyBlast(game, this, point, this.impactCount, contact);
+    return true;
+  }
 
-    if (hitPos && (this.hasImpactEffect || this.customImpactVFX !== "Ninguno")) {
-      const vPos = new THREE.Vector3(hitPos.x, hitPos.y, hitPos.z);
-      if (this.customImpactVFX !== "Ninguno") {
-        this.impactEffects(this.customImpactVFX, vPos);
-      } else if (this.particleSystem) {
-        this.particleSystem.spawnImpactEffect(vPos, new THREE.Vector3(0, 1, 0));
+  private playImpact(vPos: THREE.Vector3) {
+    const scale = this.shotStyle.impactScale;
+    if (this.blast.enabled && !this.impactNames.length) {
+      if (this.particleSystem?.spawnExplosionEffect) this.particleSystem.spawnExplosionEffect(vPos, scale);
+      else BallisticRibbon.forScene(this.scene).impact("burst", vPos, this.incoming, scale);
+    } else if (this.impactNames.length) {
+      this.impactEffects(this.impactNames, vPos, scale);
+    } else if (this.hasImpactEffect) {
+      if (this.particleSystem) {
+        this.particleSystem.spawnImpactEffect(vPos, new THREE.Vector3(0, 1, 0), scale);
         if (this.type === "explosive") {
-          this.particleSystem.spawnExplosionEffect(vPos);
+          this.particleSystem.spawnExplosionEffect(vPos, scale);
         }
       } else if (this.blasterSystem) {
         for (let i = 0; i < 5; i++) {
@@ -258,15 +298,29 @@ export class Projectile {
           );
           spark.Velocity = new THREE.Vector3((Math.random() - 0.5) * 5, Math.random() * 5, (Math.random() - 0.5) * 5);
           spark.Colours = [new THREE.Color(0xffaa00), new THREE.Color(0x555555)];
-          spark.Length = 0.1;
+          spark.Length = 0.1 * scale;
           spark.Life = 0.2 + Math.random() * 0.2;
           spark.TotalLife = spark.Life;
         }
       }
     }
 
-    if (hitPos && this.tracerCollisionVFX && this.tracerCollisionVFX !== "Ninguno") {
-      this.impactEffects(this.tracerCollisionVFX, this.currentPos);
+    if (this.collisionNames.length) this.impactEffects(this.collisionNames, vPos, this.shotStyle.collisionScale);
+  }
+
+  destroy(hitPos: { x: number; y: number; z: number } | null = null) {
+    if (this.isDead) return;
+    this.isDead = true;
+
+    if (hitPos) {
+      this.currentPos.copy(hitPos);
+      // Direct destruction with a contact is also supported outside GameLoop.
+      if (!this.impactedThisStep && this.hasImpactRemaining) {
+        this.impactCount++;
+        this.playImpact(this.currentPos);
+      }
+      this.traceTo(this.currentPos, true);
+      this.mesh?.position.copy(this.currentPos);
     }
 
     const system = this.particleSystem;

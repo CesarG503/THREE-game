@@ -3215,3 +3215,126 @@ test('muzzle gizmo edits one weapon and previews its shot at the saved socket', 
   await panel.locator('#awc-save-btn').click();
   expect(errors).toEqual([]);
 });
+
+test('bomb settings survive equip and both impact VFX and damage stop while the trail keeps bouncing',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/Rapier world.step error|Shader Error|VALIDATE_STATUS/.test(m.text())) errors.push(m.text());});
+  await page.evaluate(()=>{
+    const cm=(window as any).game.constructionMenu;
+    cm.selectItem(cm.libraryItems.find((item:any)=>item.id==='gun_pistol'));
+    cm.advancedConfigBtn.click();
+  });
+  const panel=page.locator('#advanced-weapon-config-panel');
+  const control=(name:string)=>panel.locator('[data-key="'+name+'"]');
+  await panel.locator('[data-tab="PROYECTIL"]').click();
+  await expect(control('blastEnabled')).not.toBeChecked();
+  await control('blastEnabled').check();
+  await expect(control('blastImpacts')).toHaveValue('1');
+  await control('rebote').check();
+  await control('blastRadius').fill('6');
+  await control('blastDamage').fill('35');
+  await control('blastImpacts').fill('2');
+  await control('blastSelfDamage').uncheck();
+  await expect(panel.getByText('Ø 12 m')).toBeVisible();
+  await expect(panel.getByText(/Primeros 2 impactos/)).toBeVisible();
+  await panel.screenshot({path:'test-results/bomb.png'});
+  await panel.locator('[data-tab="EFECTOS"]').click();
+  await control('impactScale').focus();
+  await control('impactScale').press('ArrowRight');
+  await panel.locator('#awc-save-btn').click();
+  const saved=await page.evaluate(async()=>{
+    const {serializeItemForNetwork,createItemFromNetworkData}=await import('/src/client/items/ItemNetworkSerializer.ts' as string);
+    const g=(window as any).game;
+    const gun=createItemFromNetworkData(serializeItemForNetwork(g.constructionMenu.currentDraftItem.clone()));
+    g.inventoryManager.setItem(g.inventoryManager.currentSlotIndex,gun);
+    const item=g.inventoryManager.getCurrentItem();
+    return {settings:item.blast,scale:item.shotStyle.impactScale,rebote:item.rebote};
+  });
+  await page.waitForFunction(() => !!(window as any).game.character.particleSystem.vfxCache['Cartoon Lightning Ball']);
+  expect(saved).toMatchObject({settings:{enabled:true,impacts:2,radius:6,damage:35,selfDamage:false},scale:1.1,rebote:true});
+  await page.evaluate(async()=>{
+    const g=(window as any).game, item=g.inventoryManager.getCurrentItem();
+    for (const x of [-2,2]) g._loadSingleMapObject({uuid:'blast-wall-'+x,type:'wall',color:0x55aaff,
+      originalScale:{x:.1,y:10,z:10},pos:{x,y:100,z:0},rot:{x:0,y:0,z:0}});
+    await new Promise(requestAnimationFrame);
+    g.__bomb={damage:[],effects:[],bounces:[0,0],trail:[],impact:[]};
+    const trackBounces=(shot:any,index:number)=>{
+      const finish=shot.finishStep.bind(shot);
+      let sign=1;
+      shot.finishStep=()=>{
+        finish();
+        const velocity=shot.rigidBody.linvel().x;
+        if (velocity*sign<0) {
+          g.__bomb.bounces[index]++;
+          sign*=-1;
+        }
+      };
+    };
+    g.character.noClip=false;
+    g.character.takeDamage=(amount:number)=>g.__bomb.damage.push(amount);
+    const pos=g.character.getPosition().clone().set(0,100,0);
+    g.character.getPosition=()=>pos.clone();
+    g.handleRemoteShoot({x:0,y:100,z:0},{x:1,y:0,z:0},'bullet',25,12,0,true,false,false,false,
+      'Ninguno','Ninguno',false,false,'Ninguno','remote',{projectileId:'test-shot',blast:item.blast,shotStyle:item.shotStyle});
+    const p=g.projectiles.at(-1);
+    p.particleSystem={spawnExplosionEffect:(v:any,scale:number)=>g.__bomb.effects.push({x:v.x,scale})};
+    trackBounces(p,0);
+    const name='Cartoon Lightning Ball';
+    g.handleRemoteShoot({x:0,y:100,z:1},{x:1,y:0,z:0},'bullet',25,12,0,true,false,false,false,
+      name,name,false,false,name,'remote',{blast:{enabled:false,impacts:5}});
+    const other=g.projectiles.at(-1);
+    trackBounces(other,1);
+    const system=other.particleSystem;
+    const spawn=system.spawnLoadedEffect.bind(system);
+    system.spawnLoadedEffect=(...args:any[])=>{
+      const wrapper=spawn(...args);
+      if (args[0]===name) (args[2]?g.__bomb.trail:g.__bomb.impact).push(wrapper);
+      return wrapper;
+    };
+  });
+  await page.waitForFunction(()=>{
+    const b=(window as any).game.__bomb;
+    return b.bounces.every((n:number)=>n>=3) && b.impact[0]?.userData.effectRoot && !!b.trail[0]?.userData.effectRoot;
+  },null,{timeout:7000});
+  const hits=await page.evaluate(()=>{
+    const {damage,effects,trail,impact}=(window as any).game.__bomb;
+    const looping=(wrapper:any)=>{
+      const flags:boolean[]=[];
+      wrapper.userData.effectRoot.traverse((node:any)=>{if(node.system) flags.push(node.system.looping);});
+      return flags;
+    };
+    return {damage,effects,trails:trail.length,impacts:impact.length,trailLoops:looping(trail[0]),
+      impactLoops:looping(impact[0]),attached:!!trail[0].parent?.parent && !trail[0].userData.stopEmission};
+  });
+  expect(hits.damage).toEqual([35,35]);
+  expect(hits.effects).toHaveLength(2);
+  expect(hits).toMatchObject({trails:1,impacts:1,attached:true});
+  expect(hits.trailLoops.length).toBeGreaterThan(0);
+  expect(hits.trailLoops.every(Boolean)).toBe(true);
+  expect(hits.impactLoops).toEqual(hits.trailLoops.map(()=>false));
+  for(const effect of hits.effects){
+    expect(effect.scale).toBe(1.1);
+    expect(Math.abs(effect.x)).toBeCloseTo(1.9,0);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('the same projectile cannot damage a motorcycle twice, even if its collider is rebuilt',async({page})=>{
+  const durability=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g._loadSingleMapObject({type:'motorbike',uuid:'impact-bike',pos:{x:15,y:5,z:0},rot:{x:0,y:0,z:0},
+      originalScale:{x:0.85,y:1.25,z:2.4},logicProperties:{durabilityEnabled:true,maxDurability:100,durability:100}});
+    const bike=g.resolveObject3D('impact-bike');
+    const shot={isDead:false,damage:10};
+    const touch=(p:any)=>{
+      const body=bike.userData.rigidBody;
+      g.vehicleSystem.handleProjectileCollision(body.collider(0).parent(),p);
+      return bike.userData.logicProperties.durability;
+    };
+    const first=touch(shot);
+    g.regenerateObjectPhysics(bike);
+    return [first,touch(shot),touch({...shot})];
+  });
+  expect(durability).toEqual([90,90,80]);
+});

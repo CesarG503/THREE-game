@@ -23,7 +23,7 @@ function setup(t) {
   const queue = new RAPIER.EventQueue(true), step = new ProjectileStep();
   const ribbons = BallisticRibbon.forScene(scene);
   t.after(() => { BallisticRibbon.dispose(scene); queue.free(); world.free(); });
-  function frame(p,dt) {
+  function frame(p,dt,onContact) {
     ribbons.beginFrame(dt);
     step.prepare([p],dt,world.timestep);
     world.step(queue,step);
@@ -33,6 +33,7 @@ function setup(t) {
     queue.drainCollisionEvents((a,b,started) => {
       if (started) hits.push(a===p.colliderHandle ? b : a);
     });
+    if(onContact) for(const handle of hits) onContact(world.getCollider(handle));
     p.update(dt);
     ribbons.finishFrame();
     return hits;
@@ -245,10 +246,11 @@ test('two WebSocket clients sync clocks and relay an attributed shot with indepe
       resolve(meta);
     };
   });
-  const style=shotStyle({smokeColor:'#bbaa11',lineColor:'#1155ee',phaseSpeed:-3});
+  const style=shotStyle({smokeColor:'#bbaa11',lineColor:'#1155ee',phaseSpeed:-3,impactScale:2.4});
+  const blast=shotBlast({enabled:true,impacts:3,radius:6,damage:30});
   alice.serverOffset-=80;
-  alice.sendPlayerShoot(new V(),new V(0,0,-1),'bullet',50,12,0.3,false,false,true,true,
-    'Cartoon Bang,Bubble Explosion','Ninguno',false,false,'Ninguno',{id:'gun_pistol',shotStyle:style});
+  alice.sendPlayerShoot(new V(),new V(0,0,-1),'bullet',50,12,0.3,true,false,true,true,
+    'Cartoon Bang,Bubble Explosion','Ninguno',false,false,'Ninguno',{id:'gun_pistol',shotStyle:style,blast});
   const meta=await received;
   assert.ok(meta.latency>=0.05 && meta.latency<=0.12);
   assert.equal(game.projectiles.length,1);
@@ -258,6 +260,13 @@ test('two WebSocket clients sync clocks and relay an attributed shot with indepe
   assert.equal(shot.weaponId,'gun_pistol');
   assert.equal(shot.customTracerVFX,'Cartoon Bang,Bubble Explosion');
   assert.deepEqual(shot.shotStyle,style);
+  assert.deepEqual(shot.blast,blast);
+  const killed=new Promise(resolve=>{alice.onPlayerKilled=resolve;});
+  bob.sendPlayerHit(shot.networkProjectileId,30,false,1);
+  bob.sendPlayerHit(shot.networkProjectileId,30,false,2);
+  bob.sendPlayerDied('projectile',shot.networkProjectileId);
+  const event=await killed;
+  assert.equal(event.killerDamage,60);
 });
 
 test('per-model muzzle follows the scaled and rotated equipment hierarchy and respects cover',async t=>{
@@ -359,4 +368,140 @@ test('deferred GPU uploads include the initial burst across several simulation s
   }
   const data=scene.getObjectByName('Projectile trails').geometry.getAttribute('iStart').data;
   assert.equal(data.updateRanges[0].start,0);
+});
+
+const { shotBlast } = await server.ssrLoadModule('/server/shared/shotBlast.ts');
+const { areaDamage } = await load('ProjectileBlast');
+const { CombatTracker } = await server.ssrLoadModule('/server/game/CombatTracker.ts');
+
+test('blast defaults, radius, selectable falloff and limits',()=>{
+  assert.equal(shotBlast().enabled,false);
+  const settings=shotBlast({enabled:true,radius:4,damage:60});
+  assert.equal(settings.impacts,1);
+  assert.equal(areaDamage(settings,16),60);
+  assert.equal(areaDamage(settings,16.001),0);
+  assert.equal(areaDamage({...settings,falloff:true},4),30);
+  assert.deepEqual(shotBlast({enabled:1,radius:NaN,impacts:3000,damage:1e9}),{
+    enabled:false,radius:5,impacts:20,damage:500,falloff:false,selfDamage:true,
+  });
+});
+
+test('blast applies only once per impact to local health and never to remote replicas',t=>{
+  const {scene,world}=setup(t);
+  const p=new Projectile(scene,world,new V(),new V(1,0,0),10,5,0,'bullet',true);
+  const health=[],effects=[],reports=[];
+  const game={character:{getPosition:()=>new V(3,0,0),takeDamage:(amount,source)=>health.push([amount,source])},
+    networkManager:{playerId:'bob',remotePlayers:new Map([['alice',{currentPosition:new V(),takeDamage(){throw Error('replica');}}]]),
+      sendPlayerHit:(...args)=>reports.push(args)},floatingTextManager:{spawnText(){}}};
+  p.shotStyle=shotStyle({impactScale:2.5});
+  p.particleSystem={spawnExplosionEffect:(pos,scale)=>effects.push([pos.x,scale])};
+  p.blast=shotBlast({enabled:true,radius:3,damage:46,selfDamage:false});
+  p.impact(new V(),game);
+  assert.equal(health.length,0);
+  p.blast=shotBlast({...p.blast, impacts:3});
+  p.shooterPlayerId='alice';p.networkProjectileId='a#1';
+  for(const x of [0,1,2]){
+    p.prepareStep(.01,.01);
+    assert.equal(p.impact(new V(x,0,0),game),x<2);
+    assert.equal(p.impact(new V(x,0,0),game),false);
+  }
+  p.destroy(new V(2,0,0));
+  assert.deepEqual(effects,[[0,2.5],[0,2.5],[1,2.5]]);
+  assert.deepEqual(reports,[['a#1',46,false,2],['a#1',46,false,3]]);
+  assert.deepEqual(health.map(([n,source])=>[n,source.shooterPlayerId]),[[46,'alice'],[46,'alice']]);
+});
+
+test('server bounds blast reports by victim, impact ordinal and area damage',()=>{
+  const tracker=new CombatTracker();
+  const shot=tracker.registerShot('r','a',{origin:new V(),damage:8,blast:{enabled:true,impacts:2,damage:40}});
+  const report=(victim,blastImpact)=>tracker.recordHit('r',victim,{projectileId:shot.projectileId,damage:48,headshot:true,blastImpact});
+  assert.equal(report('b',0).ok,false);
+  assert.equal(report('b',1).ok,true);
+  assert.equal(report('b',1).ok,false);
+  assert.equal(report('c',1).ok,true);
+  assert.equal(report('b',2).ok,true);
+  assert.equal(report('b',3).ok,false);
+  const event=tracker.recordDeath('r','b',{cause:'projectile',projectileId:shot.projectileId},{},()=>true);
+  assert.equal(event.killerDamage,80);
+  assert.equal(event.headshot,false);
+});
+
+for (const [enabled, impacts, expected] of [[true,1,1],[true,2,2],[false,5,1]]) {
+  test(`Rapier keeps the trail across three ricochets, blast=${enabled}, limit=${impacts}`, t=>{
+    const {scene,world,frame}=setup(t);
+    for (const x of [-2,2]) world.createCollider(RAPIER.ColliderDesc.cuboid(.05,5,5).setTranslation(x,0,0));
+    const p=new Projectile(scene,world,new V(),new V(1,0,0),25,12,0,'bullet',true,false,
+      'Cartoon Lightning Ball','Cartoon Bang,Cartoon Bang','Cartoon Bang,Bubble Explosion');
+    p.blast=shotBlast({enabled,radius:3,damage:10,impacts});
+    const hits=[],health=[],trails=[],stopped=[];
+    let contacts=0;
+    p.particleSystem={
+      spawnLoadedEffect(name,pos,parent,rotation,cleanup,delay,oneShot){
+        if (parent) {
+          const trail=new THREE.Group();
+          parent.add(trail);
+          trails.push(trail);
+          return trail;
+        }
+        assert.equal(oneShot,true);
+        hits.push([name,pos.x]);
+      },
+      stopLoadedEffectEmission:trail=>stopped.push(trail),
+      destroyLoadedEffect:trail=>trail.removeFromParent(),
+    };
+    const game={character:{getPosition:()=>new V(),takeDamage:n=>health.push(n)}};
+    for(let i=0;i<120 && contacts<3;i++){
+      frame(p,1/60,other=>{
+        contacts++;
+        const point=p.positionAtContact(other);
+        assert.equal(p.impact(point,game),contacts<=expected);
+        assert.equal(p.impact(point,game),false);
+      });
+      assert.equal(trails.length,1);
+      near(trails[0].getWorldPosition(new V()).x,p.rigidBody.translation().x);
+      assert.equal(stopped.length,0);
+    }
+    assert.equal(contacts,3);
+    assert.equal(p.impactCount,expected);
+    assert.deepEqual(health,Array(enabled?expected:0).fill(10));
+    assert.deepEqual(hits.map(([name])=>name),Array(expected).fill(['Cartoon Bang','Bubble Explosion']).flat());
+    for(const [,x] of hits) assert.ok(Math.abs(Math.abs(x)-1.90)<.12, JSON.stringify(hits));
+    p.lifetime=.001;
+    frame(p,1/60);
+    assert.equal(p.isDead,true);
+    assert.deepEqual(stopped,trails);
+  });
+}
+
+test('reentrant damage callbacks, repeated destruction and late contacts cannot repeat the burst',t=>{
+  const {scene,world}=setup(t);
+  const p=new Projectile(scene,world,new V(),new V(1,0,0),10,5,0,'bullet',true);
+  p.blast=shotBlast({enabled:true,impacts:3});
+  const pos=new V();
+  let effects=0,damage=0;
+  p.particleSystem={spawnExplosionEffect(){effects++;}};
+  const game={character:{getPosition:()=>pos,takeDamage(){
+    damage++;
+    assert.equal(p.impact(pos,game),false);
+    p.destroy(pos);
+  }}};
+  assert.equal(p.impact(pos,game),true);
+  p.destroy(pos);
+  assert.equal(p.impact(pos,game),false);
+  assert.deepEqual([effects,damage,p.impactCount],[1,1,1]);
+});
+
+test('a small blast at head height counts the touched player once and ignores a distant player', t=>{
+  const {scene,world}=setup(t);
+  const p=new Projectile(scene,world,new V(),new V(1,0,0),15,10,0,'bullet');
+  p.blast=shotBlast({enabled:true,radius:.2,damage:36,falloff:true});
+  p.shooterPlayerId='alice';
+  const hits=[],texts=[];
+  const game={character:{collider:{handle:0},getPosition:()=>new V(),takeDamage:n=>hits.push(n)},
+    networkManager:{remotePlayers:new Map([['other',{currentPosition:new V(0,10,0)}]])},
+    floatingTextManager:{spawnText:text=>texts.push(text)}};
+  p.impact(new V(0,1.6,0),game,0);
+  p.destroy(new V(0,1.6,0));
+  assert.deepEqual(hits,[36]);
+  assert.deepEqual(texts,['-36']);
 });

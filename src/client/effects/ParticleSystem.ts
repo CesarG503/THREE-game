@@ -15,7 +15,6 @@ import {
   Vector4,
   ConeEmitter,
   QuarksLoader,
-  QuarksUtil,
   Bezier
 } from "three.quarks";
 
@@ -26,8 +25,9 @@ export class ParticleSystem {
   impactMaterial: THREE.MeshBasicMaterial;
   explosionMaterial: THREE.MeshBasicMaterial;
   loader: QuarksLoader;
-  vfxCache: Record<string, any>;
+  vfxCache: Record<string, string>;
   activeSystems: any[];
+  private readonly loadedSystems = new WeakMap<THREE.Object3D, QParticleSystem[]>();
 
   constructor(scene: any) {
     this.scene = scene;
@@ -60,7 +60,7 @@ export class ParticleSystem {
 
     // Custom VFX Cache and Loader
     this.loader = new QuarksLoader();
-    this.vfxCache = {};
+    this.vfxCache = Object.create(null);
 
     // Preload custom VFX
     this.preloadVFX("/assets/VFX/Bubble Explosion VFX.json", "Bubble Explosion");
@@ -82,104 +82,92 @@ export class ParticleSystem {
     fetch(path)
       .then((res) => res.json())
       .then((json) => {
-        this.vfxCache[name] = json;
-        console.log(`Preloaded VFX: ${name}`);
+        // Quarks needs an independent JSON tree per instance. Serialize once,
+        // not on every hit (the resources include large embedded textures).
+        if (json.object) {
+          delete json.object.backgroundRotation;
+          delete json.object.environmentRotation;
+        }
+        this.vfxCache[name] = JSON.stringify(json);
       })
       .catch((err) => console.error(`Failed to preload VFX ${name}:`, err));
   }
 
-  spawnLoadedEffect(effectName: any, position: any, parent: any = null, rotation: any = null, autoCleanup = true, cleanupTime = 2000) {
+  spawnLoadedEffect(effectName: any, position: any, parent: any = null, rotation: any = null, autoCleanup = true, cleanupTime = 2000, oneShot = false) {
     const rawJson = this.vfxCache[effectName];
     if (!rawJson) {
       console.error(`[VFX] Effect not found in cache: ${effectName}`);
       return null;
     }
 
-    console.log(`[VFX] Spawning effect: ${effectName}`);
-
-    const json = JSON.parse(JSON.stringify(rawJson));
-
-    if (json.object) {
-      delete json.object.backgroundRotation;
-      delete json.object.environmentRotation;
-    }
+    const json = JSON.parse(rawJson);
 
     const wrapper = new THREE.Group();
-    if (position && !parent) wrapper.position.copy(position);
+    if (position) wrapper.position.copy(position);
     if (rotation) wrapper.quaternion.copy(rotation);
 
-    if (parent) {
-      parent.add(wrapper);
-      if (position) wrapper.position.copy(position);
-    } else {
-      this.scene.add(wrapper);
-    }
+    (parent ?? this.scene).add(wrapper);
 
     try {
       this.loader.parse(json, (effect: any) => {
-        if (wrapper.userData.isDestroyed) return;
-        console.log(`[VFX] Successfully parsed ${effectName}`);
-        QuarksUtil.addToBatchRenderer(effect, this.batchRenderer);
-        QuarksUtil.play(effect);
+        if (wrapper.userData.isDestroyed || this.loadedSystems.has(wrapper)) return;
+        // Traverse once, including a root emitter exactly once. Only change
+        // this instance, since the same resource may also be a looping trail.
+        const systems: QParticleSystem[] = [];
+        this.loadedSystems.set(wrapper, systems);
         wrapper.add(effect);
         wrapper.userData.effectRoot = effect;
+        effect.traverse((node: any) => {
+          if (node.type !== "ParticleEmitter" || !node.system) return;
+          const system: QParticleSystem = node.system;
+          if (oneShot) {
+            system.looping = false;
+            system.prewarm = false;
+          }
+          systems.push(system);
+          this.batchRenderer.addSystem(system);
+          system.play();
+        });
 
         if (wrapper.userData.stopEmission) {
           this.stopLoadedEffectEmission(wrapper);
+        } else if (oneShot && systems.some(system => system.duration > 0.5)) {
+          setTimeout(() => this.stopLoadedEffectEmission(wrapper), 500);
         }
-
         if (autoCleanup && !parent) {
-          setTimeout(() => {
-            this.destroyLoadedEffect(wrapper);
-          }, cleanupTime);
+          setTimeout(() => this.destroyLoadedEffect(wrapper), cleanupTime);
         }
       });
     } catch (e) {
+      this.destroyLoadedEffect(wrapper);
       console.error(`[VFX] Error parsing effect ${effectName}:`, e);
+      return null;
     }
 
     return wrapper;
   }
 
-  stopLoadedEffectEmission(wrapper: any) {
-    if (!wrapper) return;
-    wrapper.userData.stopEmission = true;
-    if (!wrapper.userData.effectRoot) return;
-
-    QuarksUtil.runOnAllParticleEmitters(wrapper.userData.effectRoot, (ps: any) => {
-      if (ps.system) {
-        if (typeof ps.system.endEmit === "function") {
-          ps.system.endEmit();
-        } else {
-          ps.system.emissionOverTime = new ConstantValue(0);
-          if (ps.system.emissionBursts) {
-            ps.system.emissionBursts = [];
-          }
-        }
-      }
-    });
+  stopLoadedEffectEmission(wrapper: THREE.Object3D) {
+    if (!wrapper || wrapper.userData.isDestroyed || wrapper.userData.emissionStopped) return;
+    const systems = this.loadedSystems.get(wrapper);
+    if (!systems) {
+      // The shot may expire while Quarks is still loading its textures.
+      wrapper.userData.stopEmission = true;
+      return;
+    }
+    wrapper.userData.emissionStopped = true;
+    for (const system of systems) system.endEmit();
   }
 
-  destroyLoadedEffect(wrapper: any) {
-    if (!wrapper) return;
-
+  destroyLoadedEffect(wrapper: THREE.Object3D) {
+    if (!wrapper || wrapper.userData.isDestroyed) return;
     wrapper.userData.isDestroyed = true;
-
-    if (wrapper.parent) wrapper.parent.remove(wrapper);
     wrapper.removeFromParent();
-
-    if (wrapper.userData.effectRoot) {
-      QuarksUtil.runOnAllParticleEmitters(wrapper.userData.effectRoot, (ps: any) => {
-        if (ps.system) {
-          try {
-            this.batchRenderer.deleteSystem(ps.system);
-          } catch (e) {
-            console.warn("Could not delete particle system", e);
-          }
-        }
-      });
-      wrapper.userData.effectRoot.visible = false;
-    }
+    const systems = this.loadedSystems.get(wrapper);
+    if (!systems) return;
+    this.loadedSystems.delete(wrapper);
+    for (const system of systems) this.batchRenderer.deleteSystem(system);
+    wrapper.userData.effectRoot.visible = false;
   }
 
   _addSystem(system: any) {
@@ -225,7 +213,7 @@ export class ParticleSystem {
     this._addSystem(system);
   }
 
-  spawnImpactEffect(position: any, normal: any = new THREE.Vector3(0, 1, 0)) {
+  spawnImpactEffect(position: any, normal: any = new THREE.Vector3(0, 1, 0), scale = 1) {
     const system = new QParticleSystem({
       duration: 0.5,
       looping: false,
@@ -261,11 +249,12 @@ export class ParticleSystem {
     system.addBehavior(new SizeOverLife(new PiecewiseBezier([[new Bezier(1, 0.66, 0.33, 0), 0]])));
 
     system.emitter.position.copy(position);
+    system.emitter.scale.setScalar(scale);
 
     this._addSystem(system);
   }
 
-  spawnExplosionEffect(position: any) {
+  spawnExplosionEffect(position: any, scale = 1) {
     const system = new QParticleSystem({
       duration: 1.5,
       looping: false,
@@ -295,6 +284,7 @@ export class ParticleSystem {
     system.addBehavior(new SizeOverLife(new PiecewiseBezier([[new Bezier(1, 0.66, 0.33, 0), 0]])));
 
     system.emitter.position.copy(position);
+    system.emitter.scale.setScalar(scale);
 
     this._addSystem(system);
   }

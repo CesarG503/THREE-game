@@ -6,6 +6,7 @@ import { Projectile } from "../weapons/Projectile";
 import { aimShot, dropScale, recoilKick, shotSpeed } from "../weapons/Ballistics";
 import { preloadShotResource } from "../weapons/ShotVfx";
 import { muzzleOffset, type MuzzleOffset } from "../weapons/Muzzle";
+import { shotBlast, type ShotBlast } from "../../../server/shared/shotBlast";
 import { shotStyle, type ShotStyle } from "../../../server/shared/shotStyle";
 import { WEAPON_SETTINGS } from "./WeaponSettings";
 import type { GunConfig, ItemContext } from "../types";
@@ -97,6 +98,7 @@ export class GunItem extends Item {
   actionShoot: THREE.AnimationAction | null;
   actionReload: THREE.AnimationAction | null;
   onLoadCallback: (() => void) | null;
+  blast: ShotBlast;
   shotStyle: ShotStyle;
   aimGuide: boolean;
   compensateDrop: boolean;
@@ -186,6 +188,7 @@ export class GunItem extends Item {
     this.actionShoot = null;
     this.actionReload = null;
     this.onLoadCallback = null;
+    this.blast = shotBlast(config.blast);
     this.shotStyle = shotStyle(config.shotStyle);
     preloadShotResource(this.shotStyle.flashVfx);
     preloadShotResource(this.shotStyle.flightVfx);
@@ -367,9 +370,9 @@ export class GunItem extends Item {
       proj.hasTrajectoryLine = this.hasTrajectoryLine;
       proj.tracerDestroyOnCollision = this.tracerDestroyOnCollision;
       proj.tracerStayForever = this.tracerStayForever;
-      proj.tracerCollisionVFX = this.tracerCollisionVFX;
       proj.blasterSystem = context.game?.fxBlasterSystem;
       proj.particleSystem = context.particleSystem;
+      proj.blast = shotBlast(this.blast);
       proj.shotStyle = shotStyle(this.shotStyle);
       if (this.model && this.equipGroup.parent && this.muzzleOffset && proj.shotStyle.flashVfx !== "none") {
         proj.flashAnchor = { model: this.model, offset: this.muzzleOffset, mount: this.equipGroup };
@@ -394,7 +397,7 @@ export class GunItem extends Item {
           this.tracerDestroyOnCollision,
           this.tracerStayForever,
           this.tracerCollisionVFX,
-          { id: this.id, label: this.name, shotStyle: proj.shotStyle }
+          { id: this.id, label: this.name, shotStyle: proj.shotStyle, blast: proj.blast }
         );
       }
 
@@ -629,6 +632,7 @@ export class GunItem extends Item {
       bulletDrop: this.bulletDrop,
       hasTracer: this.hasTracer,
       hasTrajectoryLine: this.hasTrajectoryLine,
+      blast: shotBlast(this.blast),
       shotStyle: shotStyle(this.shotStyle),
       aimGuide: this.aimGuide,
       compensateDrop: this.compensateDrop,

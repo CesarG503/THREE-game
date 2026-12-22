@@ -275,11 +275,11 @@ export class BallisticRibbon {
     }
   }
 
-  impact(id: ShotResource, point: THREE.Vector3, incoming: THREE.Vector3) {
+  impact(id: ShotResource, point: THREE.Vector3, incoming: THREE.Vector3, scale = 1) {
     const batch = this.trails ??= new StripBatch(this.scene, 4096, "Projectile trails");
     this.axis.copy(incoming).normalize().negate();
     if (!this.axis.lengthSq()) this.axis.set(0, 1, 0);
-    this.effect(batch, id, point, 1.45, false);
+    this.effect(batch, id, point, 1.45 * scale, false);
   }
 
   private effect(batch: StripBatch, id: ShotResource, pos: THREE.Vector3, scale: number, moving: boolean, anchor?: FlashAnchor) {

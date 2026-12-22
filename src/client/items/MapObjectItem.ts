@@ -2,7 +2,7 @@ import { updateMapBorder } from "../utils/MapObjectBorder";
 import { CHECKPOINT, checkpointSettings } from "../checkpoints/CheckpointCircuit";
 import { normalizeFuelZone } from '../fuel/FuelZoneSettings';
 import { FuelZoneVisual } from '../fuel/FuelZoneVisual';
-import { motorbikeCollider } from "../vehicles/MotorbikePhysics";
+import { motorbikeBodies, motorbikeCollider } from "../vehicles/MotorbikePhysics";
 import { createCurvedGeometry, curvatureCollider, resolveCurvature, type CurvatureSettings } from "../utils/CurvatureUtils";
 import { orientationFromRotation } from '../vehicles/VehicleGravity';
 import { targetBodies } from "../weapons/ProjectileStep";
@@ -1773,6 +1773,7 @@ export class MapObjectItem extends Item {
       });
 
       if (this.type === "motorbike") {
+        motorbikeBodies.set(rigidBody, object3D);
         object3D.userData.spawnPosition = object3D.position.clone();
         object3D.userData.spawnQuaternion = object3D.quaternion.clone();
       }

@@ -85,6 +85,7 @@ export interface WeaponConfig {
 	tracerCollisionVFX?: string;
 	customImpactVFX?: string;
 	hasTrajectoryLine?: boolean;
+	blast?: Partial<import("../../../server/shared/shotBlast").ShotBlast>;
 	shotStyle?: Partial<import("../../../server/shared/shotStyle").ShotStyle>;
 	aimGuide?: boolean;
 	compensateDrop?: boolean;

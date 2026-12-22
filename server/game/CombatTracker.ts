@@ -1,3 +1,4 @@
+import { shotBlast, type ShotBlast } from "../shared/shotBlast.js"
 import type { Vector3 } from "../types.js"
 import {
   DEATH_LIMITS,
@@ -24,6 +25,7 @@ export interface TrackedShot {
   weaponId: string | null
   weaponLabel: string | null
   damage: number
+  blast: ShotBlast
   origin: Vector3
   createdAt: number
 }
@@ -39,7 +41,7 @@ interface DamageRecord {
 interface RoomCombatState {
   shots: Map<string, TrackedShot>
   damage: Map<string, DamageRecord[]> // victimId → records
-  hitKeys: Set<string> // `${projectileId}>${victimId}` — each shot hits a victim once
+  hitKeys: Map<string, Set<string>> // Shot → impact and victim pairs
   dead: Set<string>
   shotWindows: Map<string, number[]> // shooterId → recent shot timestamps
   seq: number
@@ -55,7 +57,7 @@ export class CombatTracker {
   private room(roomId: string): RoomCombatState {
     let state = this.rooms.get(roomId)
     if (!state) {
-      state = { shots: new Map(), damage: new Map(), hitKeys: new Set(), dead: new Set(), shotWindows: new Map(), seq: 0 }
+      state = { shots: new Map(), damage: new Map(), hitKeys: new Map(), dead: new Set(), shotWindows: new Map(), seq: 0 }
       this.rooms.set(roomId, state)
     }
     return state
@@ -65,7 +67,7 @@ export class CombatTracker {
   registerShot(
     roomId: string,
     shooterId: string,
-    input: { damage: unknown; origin: Vector3; weaponId: string | null; weaponLabel: string | null },
+    input: { damage: unknown; blast?: Partial<ShotBlast>; origin: Vector3; weaponId: string | null; weaponLabel: string | null },
   ): TrackedShot | null {
     const state = this.room(roomId)
     const t = this.now()
@@ -86,6 +88,7 @@ export class CombatTracker {
       shooterId,
       weaponId: input.weaponId,
       weaponLabel: input.weaponLabel,
+      blast: shotBlast(input.blast),
       damage: clampNumber(input.damage, 0, DEATH_LIMITS.maxDamagePerHit, 0),
       origin: { x: clampNumber(input.origin?.x, -1e6, 1e6, 0), y: clampNumber(input.origin?.y, -1e6, 1e6, 0), z: clampNumber(input.origin?.z, -1e6, 1e6, 0) },
       createdAt: t,
@@ -95,7 +98,7 @@ export class CombatTracker {
   }
 
   /** Records that `victimId` was hit by a server-issued projectile. */
-  recordHit(roomId: string, victimId: string, input: { projectileId: unknown; damage: unknown; headshot: unknown }): HitResult {
+  recordHit(roomId: string, victimId: string, input: { projectileId: unknown; damage: unknown; headshot: unknown; blastImpact?: unknown }): HitResult {
     const state = this.room(roomId)
     const t = this.now()
     if (typeof input.projectileId !== "string") return { ok: false, reason: "bad_projectile" }
@@ -103,14 +106,22 @@ export class CombatTracker {
     if (!shot || t - shot.createdAt > DEATH_LIMITS.shotTtlMs) return { ok: false, reason: "unknown_projectile" }
     if (shot.shooterId === victimId) return { ok: false, reason: "self_hit" }
     if (state.dead.has(victimId)) return { ok: false, reason: "victim_dead" }
-    const key = `${shot.projectileId}>${victimId}`
-    if (state.hitKeys.has(key)) return { ok: false, reason: "duplicate_hit" }
-    state.hitKeys.add(key)
+    const impact = input.blastImpact
+    if (shot.blast.enabled) {
+      if (typeof impact !== "number" || !Number.isInteger(impact) || impact < 1 || impact > shot.blast.impacts)
+        return { ok: false, reason: "invalid_impact" }
+    } else if (impact !== undefined) return { ok: false, reason: "unexpected_impact" }
+    const key = `${impact ?? 0}>${victimId}`
+    const hits = state.hitKeys.get(shot.projectileId) ?? new Set<string>()
+    if (hits.has(key)) return { ok: false, reason: "duplicate_hit" }
+    hits.add(key)
+    state.hitKeys.set(shot.projectileId, hits)
 
     // The victim may report less damage than the shot carried (armor, body part), never more.
-    const amount = clampNumber(input.damage, 0, shot.damage, shot.damage)
+    const limit = shot.blast.enabled ? shot.blast.damage : shot.damage
+    const amount = clampNumber(input.damage, 0, limit, limit)
     const records = (state.damage.get(victimId) ?? []).filter((r) => t - r.at <= DEATH_LIMITS.creditWindowMs)
-    records.push({ attackerId: shot.shooterId, amount, at: t, projectileId: shot.projectileId, headshot: input.headshot === true })
+    records.push({ attackerId: shot.shooterId, amount, at: t, projectileId: shot.projectileId, headshot: !shot.blast.enabled && input.headshot === true })
     state.damage.set(victimId, records.slice(-64))
     return { ok: true }
   }
@@ -207,13 +218,14 @@ export class CombatTracker {
     for (const [id, shot] of state.shots) {
       if (t - shot.createdAt > DEATH_LIMITS.shotTtlMs) {
         state.shots.delete(id)
-        for (const key of state.hitKeys) if (key.startsWith(`${id}>`)) state.hitKeys.delete(key)
+        state.hitKeys.delete(id)
       }
     }
     while (state.shots.size >= DEATH_LIMITS.maxTrackedShots) {
       const oldest = state.shots.keys().next().value
       if (oldest === undefined) break
       state.shots.delete(oldest)
+      state.hitKeys.delete(oldest)
     }
   }
 }

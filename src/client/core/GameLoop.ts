@@ -417,17 +417,28 @@ export function animate(this: any) {
 		if (proj.ownerColliderHandle === otherHandle) continue;
 		const other = this.world.getCollider(otherHandle);
 		if (!other || other.isSensor()) continue;
-		this.vehicleSystem?.handleProjectileCollision?.(handle1, handle2, [proj]);
-		const hitPos = proj.contactHandle === otherHandle ? proj.contactPoint : proj.rigidBody.translation();
-		const target = targetBodies.get(other.parent());
+		const body = other.parent();
+		const target = targetBodies.get(body);
+		// After the last burst only target scoring needs a precise contact.
+		// Rapier and the flight trail continue independently of this budget.
+		const active = proj.hasImpactRemaining;
+		const hitPos = active || target || !proj.rebote ? proj.positionAtContact(other) : null;
+		if (active && !proj.impact(hitPos, this, otherHandle)) continue;
+		this.vehicleSystem?.handleProjectileCollision?.(body, proj);
+		if (!hitPos || proj.isDead) continue;
 		if (target) {
 			const point = new THREE.Vector3().copy(hitPos);
 			const score = scoreTarget(target, point, proj.damage);
 			this.floatingTextManager?.spawnText(`-${score.damage}`, point, score.color, 1.5);
-			proj.destroy(hitPos);
+			if (!proj.rebote) proj.destroy(hitPos);
 			continue;
 		}
 		if (proj.rebote) continue;
+		// Blast damage replaces direct player damage on an explosive round.
+		if (proj.blast.enabled) {
+			proj.destroy(hitPos);
+			continue;
+		}
 
 		let hitPlayer = false;
 

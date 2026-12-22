@@ -2,6 +2,7 @@
 import { MuzzleEditor } from "./MuzzleEditor";
 import { ShotPreview } from "./ShotPreview";
 import { impactResources } from "../weapons/ShotVfx";
+import { blastControls, effectScale } from "./BlastControls";
 import { shotControls } from "./ShotControls";
 import { displacement, dropScale, flightLife, flightSpeed, recoilKick } from "../weapons/Ballistics";
 import { shotStyle } from "../../../server/shared/shotStyle";
@@ -931,11 +932,16 @@ export class AdvancedWeaponConfigPanel {
             createInput('Gravedad (Caída)', 'number', this.weapon.bulletDrop !== undefined ? this.weapon.bulletDrop : 1, 'bulletDrop');
             createInput('Estela de Humo', 'checkbox', this.weapon.hasTracer !== undefined ? this.weapon.hasTracer : false, 'hasTracer');
             createInput('Línea de trayectoria', 'checkbox', this.weapon.hasTrajectoryLine !== undefined ? this.weapon.hasTrajectoryLine : false, 'hasTrajectoryLine');
+            createInput('Rebote al chocar', 'checkbox', !!this.weapon.rebote, 'rebote');
+            if (this.weapon.shotStyle) {
+                const blast = blastControls(this.weapon);
+                propContainer.append(blast.card);
+                propContainer.querySelector('[data-key="rebote"]').addEventListener('change', blast.refresh);
+            }
             if (this.weapon.shotStyle) propContainer.append(shotControls(this.weapon, true, key => {
                 this.drawTrajectory();
                 if (['flashVfx', 'flightVfx', 'flashScale', 'flightScale'].includes(key)) this.muzzleEditor?.fire();
             }));
-            createInput('Rebote al chocar', 'checkbox', this.weapon.rebote !== undefined ? this.weapon.rebote : false, 'rebote');
         }
 
         // EFECTOS
@@ -1055,11 +1061,14 @@ export class AdvancedWeaponConfigPanel {
             createInput('Impacto (Humo)', 'checkbox', this.weapon.hasImpactEffect !== undefined ? this.weapon.hasImpactEffect : false, 'hasImpactEffect');
             const vfxOptions = ['Ninguno', 'Bubble Explosion', 'Cartoon Bang', 'Cartoon Blue Flamethrower', 'Dollar Bill Shower', 'Cartoon Lightning Ball', 'Cartoon Blood Splash', 'Cartoon Fireball Explosion', 'Cartoon Purple Lightning', 'Explosión de Gas Azul'];
             createVFXSelects('Estela Especial VFX', vfxOptions, 'customTracerVFX');
+            if (this.weapon.shotStyle) propContainer.append(effectScale(this.weapon, 'tracerScale', 'Escala de estela'));
             const impactOptions = [...vfxOptions, ...impactResources.keys()];
             createVFXSelects('Efecto de Impacto VFX', impactOptions, 'customImpactVFX');
+            if (this.weapon.shotStyle) propContainer.append(effectScale(this.weapon, 'impactScale', 'Escala de impacto'));
             createInput('Permanecer para siempre', 'checkbox', this.weapon.tracerStayForever !== undefined ? this.weapon.tracerStayForever : false, 'tracerStayForever');
             createInput('Eliminar al Colisionar', 'checkbox', this.weapon.tracerDestroyOnCollision !== undefined ? this.weapon.tracerDestroyOnCollision : false, 'tracerDestroyOnCollision');
             createInput('Efecto VFX al Colisionar', impactOptions, this.weapon.tracerCollisionVFX || 'Ninguno', 'tracerCollisionVFX');
+            if (this.weapon.shotStyle) propContainer.append(effectScale(this.weapon, 'collisionScale', 'Escala de colisión'));
         }
 
         // RETROCESO

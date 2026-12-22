@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { impactResources } from "../weapons/ShotVfx";
+import { blastControls, effectScale } from "./BlastControls";
 import { shotControls } from "./ShotControls";
 import { CHECKPOINT, CHECKPOINT_WALL } from "../checkpoints/CheckpointCircuit";
 import { TerrainPanel } from "./TerrainPanel";
@@ -5854,6 +5855,7 @@ export class ConstructionMenu {
         this.reboteInput.addEventListener("change", (e) => {
             if (this.currentDraftItem && this.currentDraftItem.type === "weapon") {
                 this.currentDraftItem.rebote = e.target.checked;
+                this.refreshBlast?.();
             }
         });
 
@@ -6130,12 +6132,16 @@ export class ConstructionMenu {
         this.shotSettings = document.createElement("div");
         weaponControlsContainer.appendChild(this.shotSettings);
         weaponControlsContainer.appendChild(reboteRow);
+        this.blastSettings = document.createElement("div");
+        weaponControlsContainer.appendChild(this.blastSettings);
         weaponControlsContainer.appendChild(impactRow);
         weaponControlsContainer.appendChild(customTracerRow);
         weaponControlsContainer.appendChild(tracerStayForeverRow);
         weaponControlsContainer.appendChild(tracerDestroyRow);
         weaponControlsContainer.appendChild(tracerCollisionRow);
         weaponControlsContainer.appendChild(customImpactRow);
+        this.effectScales = document.createElement("div");
+        weaponControlsContainer.appendChild(this.effectScales);
         weaponControlsContainer.appendChild(playerImpulseUpRow);
         weaponControlsContainer.appendChild(playerImpulseUpForceRow);
         weaponControlsContainer.appendChild(playerImpulseUpAirRedRow);
@@ -6501,8 +6507,17 @@ export class ConstructionMenu {
         if (!this.shotSettings) return;
         const expanded = this.shotSettings.firstElementChild?.open ?? false;
         this.shotSettings.replaceChildren();
+        this.blastSettings.replaceChildren();
+        this.effectScales.replaceChildren();
+        this.refreshBlast = null;
         if (this.currentDraftItem instanceof GunItem) {
-            this.shotSettings.append(shotControls(this.currentDraftItem, expanded));
+            const weapon = this.currentDraftItem;
+            this.shotSettings.append(shotControls(weapon, expanded));
+            const blast = blastControls(weapon);
+            this.blastSettings.append(blast.card);
+            this.refreshBlast = blast.refresh;
+            this.effectScales.append(effectScale(weapon, "impactScale", "Escala de impacto"),
+                effectScale(weapon, "tracerScale", "Escala de estela"), effectScale(weapon, "collisionScale", "Escala de colisión"));
         }
     }
 

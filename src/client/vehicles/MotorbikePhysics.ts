@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
+import type { MotorbikeVisual } from './MotorbikeModel';
 import { loopHeading } from "../roads/LoopAssist";
 import { vehicleUp, vehicleGravity } from './VehicleGravity';
+
+// Resolve a projectile contact without scanning every scene object on each bounce.
+export const motorbikeBodies = new WeakMap<RAPIER.RigidBody, MotorbikeVisual>();
 
 const Y = new THREE.Vector3(0, 1, 0);
 const FORWARD = new THREE.Vector3(0, 0, -1);

@@ -17,6 +17,9 @@ function resource(value: unknown, hidden: boolean) {
 }
 
 export const styleRanges = {
+  impactScale: [0.1, 10, 0.1, 1],
+  collisionScale: [0.1, 10, 0.1, 1],
+  tracerScale: [0.1, 10, 0.1, 1],
   flashScale: [0.2, 3, 0.05, 1],
   flightScale: [0.2, 3, 0.05, 1],
   lineWidth: [0.01, 0.6, 0.01, 0.07],

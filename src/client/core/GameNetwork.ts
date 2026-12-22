@@ -1,3 +1,4 @@
+import { shotBlast, type ShotBlast } from "../../../server/shared/shotBlast";
 import { shotStyle, type ShotStyle } from "../../../server/shared/shotStyle";
 import * as THREE from "three";
 import { Projectile } from "../weapons/Projectile";
@@ -21,7 +22,7 @@ export function updateConnectionStatus(this: any, connected: boolean, playerId: 
 	void playerId;
 }
 
-export function handleRemoteShoot(this: any, startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer = false, hasTrajectoryLine = false, customTracerVFX = "Ninguno", customImpactVFX = "Ninguno", tracerDestroyOnCollision = false, tracerStayForever = false, tracerCollisionVFX = "Ninguno", shooterPlayerId: any = null, meta: { shotStyle?: ShotStyle; latency?: number; projectileId?: string | null; weaponId?: string | null; weaponLabel?: string | null } | null = null) {
+export function handleRemoteShoot(this: any, startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer = false, hasTrajectoryLine = false, customTracerVFX = "Ninguno", customImpactVFX = "Ninguno", tracerDestroyOnCollision = false, tracerStayForever = false, tracerCollisionVFX = "Ninguno", shooterPlayerId: any = null, meta: { blast?: ShotBlast; shotStyle?: ShotStyle; latency?: number; projectileId?: string | null; weaponId?: string | null; weaponLabel?: string | null } | null = null) {
 	if (!this.sceneManager || !this.world) return;
 
 	const projectileType = type || "bullet";
@@ -46,11 +47,11 @@ export function handleRemoteShoot(this: any, startPos: any, direction: any, type
 	proj.hasTrajectoryLine = hasTrajectoryLine;
 	proj.blasterSystem = this.fxBlasterSystem;
 	proj.particleSystem = this.character ? this.character.particleSystem : null;
+	proj.blast = shotBlast(meta?.blast);
 	proj.shotStyle = shotStyle(meta?.shotStyle);
 	proj.catchUp = Math.max(0, Math.min(0.12, meta?.latency || 0));
 	proj.tracerDestroyOnCollision = tracerDestroyOnCollision;
 	proj.tracerStayForever = tracerStayForever;
-	proj.tracerCollisionVFX = tracerCollisionVFX;
 	// Kill attribution: the server-issued id lets the server verify who fired this shot.
 	proj.shooterPlayerId = shooterPlayerId || null;
 	proj.networkProjectileId = meta?.projectileId || null;

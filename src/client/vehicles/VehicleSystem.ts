@@ -1,4 +1,4 @@
-import { MotorbikePhysics, type BikeControls } from './MotorbikePhysics';
+import { motorbikeBodies, MotorbikePhysics, type BikeControls } from './MotorbikePhysics';
 import { VehicleDamageEffects } from './VehicleDamageEffects';
 import { VehicleDurability, isMotorbikeBroken } from './VehicleDurability';
 import * as THREE from 'three';
@@ -977,23 +977,15 @@ export class VehicleSystem {
     if (bike === this.mounted) this.syncRider(0);
   }
 
-  handleProjectileCollision(handle1: number, handle2: number, projectiles: any[] = []) {
-    for (const projectile of projectiles) {
-      if (projectile.isDead || (projectile.colliderHandle !== handle1 && projectile.colliderHandle !== handle2)) continue;
-      const otherHandle = projectile.colliderHandle === handle1 ? handle2 : handle1;
-      if (otherHandle === projectile.ownerColliderHandle) continue;
-      const bike = this.bikes.find(candidate => {
-        const body = candidate.userData.rigidBody;
-        if (!body?.isValid()) return false;
-        for (let i = 0; i < body.numColliders(); i++) if (body.collider(i).handle === otherHandle) return true;
-        return false;
-      });
-      if (!bike) continue;
-      let hits = this.projectileHits.get(projectile);
-      if (!hits) { hits = new Set(); this.projectileHits.set(projectile, hits); }
-      if (hits.has(bike)) continue;
-      if (this.durability.damage(bike, projectile.damage)) hits.add(bike);
-    }
+  handleProjectileCollision(body: RAPIER.RigidBody | null, projectile: { isDead: boolean; damage: number }) {
+    if (!body || projectile.isDead) return;
+    const bike = motorbikeBodies.get(body);
+    if (!bike || bike.userData.rigidBody !== body || !bike.parent) return;
+    let hits = this.projectileHits.get(projectile);
+    if (!hits) { hits = new Set(); this.projectileHits.set(projectile, hits); }
+    if (hits.has(bike)) return;
+    hits.add(bike);
+    if (!this.durability.damage(bike, projectile.damage)) hits.delete(bike);
   }
 
   receiveExplosion(playerId: string, state: any) {

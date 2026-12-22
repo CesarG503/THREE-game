@@ -106,6 +106,7 @@ export interface PlayerShootMessage extends BaseMessage {
   hasImpactEffect: boolean
   hasTracer: boolean
   hasTrajectoryLine: boolean
+  blast?: Partial<import("./shared/shotBlast.js").ShotBlast>
   shotStyle?: Partial<import("./shared/shotStyle.js").ShotStyle>
   firedAt?: number
   customTracerVFX?: string
@@ -127,6 +128,7 @@ export interface PlayerHitMessage extends BaseMessage {
   projectileId: string
   damage: number
   headshot?: boolean
+  blastImpact?: number
 }
 
 /** The sender's character died locally. The server builds the kill event. */

@@ -1,3 +1,4 @@
+import { shotBlast } from "../shared/shotBlast.js"
 import { shotStyle } from "../shared/shotStyle.js"
 import type { MessageRouter } from "./MessageRouter.js"
 import type {
@@ -109,7 +110,10 @@ export function registerHandlers(router: MessageRouter): void {
     const startPos = safeVector(msg.startPos)
     const weaponId = sanitizeCatalogId(msg.weaponId)
     const weaponLabel = sanitizeLabel(msg.weaponLabel, DEATH_LIMITS.weaponLabelMax)
-    const shot = room.combat.registerShot(roomId, playerId, { damage: msg.damage, origin: startPos, weaponId, weaponLabel })
+    const blast = shotBlast(msg.blast)
+    const rebote = typeof msg.rebote === "number" ? clampNumber(msg.rebote, 0, 100, 0) : ((msg.rebote as unknown) === true ? 1 : 0)
+    if (!rebote) blast.impacts = 1
+    const shot = room.combat.registerShot(roomId, playerId, { damage: msg.damage, origin: startPos, weaponId, weaponLabel, blast })
     if (!shot) return // rate limited or shooter is dead
     const now = Date.now()
 
@@ -123,7 +127,8 @@ export function registerHandlers(router: MessageRouter): void {
       speed:                   clampNumber(msg.speed, 0, DEATH_LIMITS.maxProjectileSpeed, 50),
       damage:                  shot.damage,
       drop:                    clampNumber(msg.drop, -100, 100, 1),
-      rebote:                  typeof msg.rebote === "number" ? clampNumber(msg.rebote, 0, 100, 0) : ((msg.rebote as unknown) === true ? 1 : 0),
+      rebote,
+      ...(blast.enabled ? { blast } : {}),
       hasImpactEffect:         msg.hasImpactEffect === true,
       hasTracer:               msg.hasTracer === true,
       hasTrajectoryLine:       msg.hasTrajectoryLine === true,
@@ -146,6 +151,7 @@ export function registerHandlers(router: MessageRouter): void {
       projectileId: msg.projectileId,
       damage: msg.damage,
       headshot: msg.headshot,
+      blastImpact: msg.blastImpact,
     })
     if (!result.ok) logger.warn(`Room:${roomId}`, `Hit from ${playerId} rejected: ${result.reason}`)
   })

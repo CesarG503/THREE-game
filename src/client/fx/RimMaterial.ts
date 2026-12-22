@@ -94,15 +94,18 @@ export function rimMaterial(depth?: THREE.DepthTexture) {
   return material;
 }
 
-export function styleRim(material: THREE.ShaderMaterial, g: RimGroup, viewer: THREE.Vector3, time: number) {
+export function styleRim(material: THREE.ShaderMaterial, g: RimGroup, viewer: THREE.Vector3, time: number, focused = false) {
   const u = material.uniforms;
   u.viewer.value.copy(viewer);
-  material.depthFunc = g.occludedOnly ? THREE.GreaterDepth : THREE.AlwaysDepth;
-  u.edgeWidth.value = Math.round(g.width);
+  const visibility = focused ? g.focusVisibility : g.normalVisibility;
+  material.depthFunc = visibility === "direct" ? THREE.LessEqualDepth :
+    visibility === "occluded" ? THREE.GreaterDepth : THREE.AlwaysDepth;
+  const boost = focused && g.focusBoost;
+  u.edgeWidth.value = Math.round(g.width) + (boost ? 1 : 0);
   // Keep alpha independent of the pulse. HDR emission reaches Bloom in the
   // camera pipeline before the final colour conversion.
   const pulse = g.pulse ? 1 - g.amplitude * (0.5 + 0.5*Math.cos(2*Math.PI*g.frequency*time)) : 1;
-  u.tint.value.set(g.color).multiplyScalar(pulse * (g.neon ? g.emission : 1));
+  u.tint.value.set(g.color).multiplyScalar(pulse * (g.neon ? g.emission : 1) * (boost ? 1.6 : 1));
   u.uOpacity.value = g.opacity;
   u.radius.value = g.radius;
   u.exponent.value = g.fresnel;

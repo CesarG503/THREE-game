@@ -18,7 +18,7 @@ test('Rim defaults do not reveal players and map data is bounded',()=>{
   assert.equal(next.groups.length,1);
   assert.equal("duration" in next || "cooldown" in next || "auto" in next,false);
   assert.deepEqual([next.groups[0].radius,next.groups[0].opacity,next.groups[0].thickness,next.groups[0].fresnel],[100,1,2,2]);
-  assert.ok(cfg.groups.every(g=>g.opacity===1 && !g.pulse && !g.neon && !g.occludedOnly));
+  assert.ok(cfg.groups.every(g=>g.opacity===1 && !g.pulse && !g.neon && g.normalVisibility==="occluded" && g.focusVisibility==="occluded" && g.when==="always"));
   for(const opacity of [0.33,0.45,0.22]){
     const legacy={...g,opacity};
     delete legacy.pulse;
@@ -56,12 +56,47 @@ test('Rim pulse changes only group brightness and neon feeds HDR colour into Blo
   }
   assert.equal(sample(0),1);
   assert.equal(sample(100.5),1);
-  assert.equal(mat.depthFunc,THREE.AlwaysDepth);
+  assert.equal(mat.depthFunc,THREE.GreaterDepth);
   group.pulse=true;
   assert.equal(sample(0),0.6);
   assert.equal(sample(0.5),1);
-  group.neon=group.occludedOnly=true;
+  group.neon=true;
+  group.normalVisibility='both';
   assert.equal(sample(0.5),group.emission);
-  assert.equal(mat.depthFunc,THREE.GreaterDepth);
+  assert.equal(mat.depthFunc,THREE.AlwaysDepth);
+  group.focusVisibility='direct';
+  group.focusBoost=true;
+  styleRim(mat,group,new THREE.Vector3(),0.5,true);
+  assert.equal(mat.depthFunc,THREE.LessEqualDepth);
+  assert.equal(mat.uniforms.edgeWidth.value,group.width+1);
+  assert.ok(mat.uniforms.tint.value.g > group.emission);
+  sample(0.5);
+  assert.equal(mat.uniforms.edgeWidth.value,group.width);
   mat.dispose();
+});
+
+test('Rim upgrades previous visibility flags and keeps the X input mode',()=>{
+  const old = flag => normalizeRim({groups:[{id:'g',enabled:true,occludedOnly:flag}]}).groups[0];
+  for (const flag of [true,false]) {
+    const group=old(flag);
+    assert.equal(group.normalVisibility,flag?'occluded':'both');
+    assert.equal(group.focusVisibility,group.normalVisibility);
+  }
+  assert.equal(normalizeRim().focusKey,'toggle');
+  const g=rimGroup('a','A',{when:'focus',normalVisibility:'direct',focusVisibility:'both',focusBoost:true});
+  const cfg=normalizeRim({focusKey:'hold',groups:[g]});
+  assert.deepEqual(cfg.groups[0],g);
+  assert.equal(cfg.focusKey,'hold');
+});
+
+test('Rim applies timing before role priority and keeps viewer restrictions in focus',()=>{
+  const normal=rimGroup('default','Default',{players:'all',when:'normal'});
+  const focus=rimGroup('x','Special',{players:'all',when:'focus',priority:90,viewers:['pilot']});
+  const groups=[focus,normal];
+  assert.equal(playerRim(groups,'pilot','other',false),normal);
+  assert.equal(playerRim(groups,'pilot','other',true),focus);
+  assert.equal(playerRim(groups,'guest','other',true),undefined);
+  assert.equal(viewerAllowed(focus,'pilot',false),false);
+  assert.equal(viewerAllowed(focus,'pilot',true),true);
+  assert.equal(viewerAllowed(normal,'pilot',true),false);
 });

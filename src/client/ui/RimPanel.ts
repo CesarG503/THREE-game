@@ -1,6 +1,6 @@
 import { MathUtils, type Object3D } from "three";
 import type { Game } from "../Game";
-import { normalizeRim, rimGroup, rimLimits, rimStyles, targetModes, type RimGroup } from "../fx/RimSettings";
+import { normalizeRim, rimGroup, rimLimits, rimStyles, rimTiming, rimVisibility, targetModes, type RimGroup } from "../fx/RimSettings";
 import "./RimPanel.css";
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", cls = "") {
@@ -144,6 +144,61 @@ export class RimPanel {
     return field;
   }
 
+  private visibilityRules(group: RimGroup) {
+    const row = element("div","","rim-grid rim-modes");
+    for (const key of ["normalVisibility","focusVisibility"] as const) {
+      const focused = key === "focusVisibility";
+      const field = element("fieldset");
+      field.disabled = group.when === (focused ? "normal" : "focus");
+      const title = focused ? "Con X · Enfoque" : "Sin X · Normal";
+      field.append(element("legend",title + (field.disabled ? " · Inactivo" : "")));
+      for (const [value,label] of Object.entries(rimVisibility)) {
+        const option = element("label","","rim-check");
+        const input = element("input");
+        input.type = "radio";
+        input.name = "rim-" + key;
+        input.value = value;
+        input.checked = group[key] === value;
+        input.onchange = () => {
+          group[key] = value as keyof typeof rimVisibility;
+          this.save();
+        };
+        option.append(input,label);
+        field.append(option);
+      }
+      if (focused) {
+        field.append(check("Resaltar automáticamente con X",group.focusBoost,v=>{
+          group.focusBoost = v;
+          this.save();
+        }), element("small","Aumenta el brillo y el grosor del borde durante el enfoque."));
+      }
+      row.append(field);
+    }
+    return row;
+  }
+
+  private previewButton(hold: boolean) {
+    const system = this.game.rimSystem;
+    const preview = button(hold ? "Mantén para probar" : system.focused ? "Salir del enfoque" : "Probar enfoque",()=>{
+      if (!hold && system.pressFocus()) this.draw();
+    });
+    preview.disabled = !this.config.enabled;
+    if (hold) {
+      preview.onpointerdown = e => {
+        if (e.button !== 0 || !system.pressFocus()) return;
+        preview.setPointerCapture(e.pointerId);
+      };
+      preview.onlostpointercapture = preview.onblur = () => system.releaseFocus();
+      preview.onkeydown = e => {
+        if (!e.repeat && (e.key === " " || e.key === "Enter")) system.pressFocus();
+      };
+      preview.onkeyup = e => {
+        if (e.key === " " || e.key === "Enter") system.releaseFocus();
+      };
+    }
+    return preview;
+  }
+
   private draw() {
     const c = this.config;
     const group = c.groups.find(g=>g.id===this.selected) ?? c.groups[0];
@@ -154,17 +209,16 @@ export class RimPanel {
     top.append(check("Activar Rayos X",c.enabled,v=>{ c.enabled=v; this.save(true); }),
       check("Enfoque con X",c.focusEnabled,v=>{ c.focusEnabled=v; this.save(true); }));
     const focus = element("div","","rim-grid");
+    const hold = c.focusKey === "hold";
     if (c.focusEnabled) {
-      const preview = button(this.game.rimSystem.focused ? "Salir del enfoque" : "Probar enfoque",()=>{
-        if (this.game.rimSystem.toggleFocus()) this.draw();
-      });
-      preview.disabled = !c.enabled;
-      top.append(preview);
+      top.append(select("Control del enfoque",{toggle:"Tocar X para alternar",hold:"Mantener X presionada"},c.focusKey,
+        v=>{c.focusKey=v==="hold"?"hold":"toggle";this.save(true);}), this.previewButton(hold));
       focus.append(range(["Oscurecer entorno (%)",0,100,1],c.dim,v=>{c.dim=v;this.save();}),
         range(["Desaturar entorno (%)",0,100,1],c.desaturate,v=>{c.desaturate=v;this.save();}));
     }
-    const hint = "Los grupos activos se resaltan siempre dentro de su radio." +
-      (c.focusEnabled ? " Pulsa X para atenuar el entorno y vuelve a pulsar X para restaurarlo." : "");
+    const hint = !c.focusEnabled ? "El enfoque está desactivado. Solo se aplican las reglas sin X." :
+      hold ? "Mantén X para enfocar y suéltala para volver al modo normal." :
+      "Pulsa X para enfocar y vuelve a pulsarla para regresar al modo normal.";
     const tabs = element("div","","shader-actions rim-tabs");
     for (const g of c.groups) {
       const tab = button(g.name,()=>{this.selected=g.id;this.draw();});
@@ -202,6 +256,11 @@ export class RimPanel {
     head.append(check("Grupo activo",group.enabled,v=>{group.enabled=v;this.save(true);}), name, remove);
 
     const rules = element("div","","rim-rules");
+    rules.append(element("span","Cuándo resaltar"),select("Cuándo resaltar",rimTiming,group.when,
+      v=>{group.when=v as RimGroup["when"];this.save(true);}),this.visibilityRules(group));
+    if (!c.focusEnabled && group.when==="focus") {
+      rules.append(element("small","Activa «Enfoque con X» para ver este grupo.","rim-warning"));
+    }
     rules.append(element("span","Quién puede ver"),select("Quién puede ver",{all:"Cualquier rol",selected:"Solo roles elegidos"},
       group.viewers === null ? "all":"selected",v=>{group.viewers=v==="all"?null:[];this.save(true);}));
     if (group.viewers !== null) rules.append(this.roleList("Roles que pueden ver este grupo",group.viewers));
@@ -217,8 +276,7 @@ export class RimPanel {
     look.append(color,select("Estilo del rim",rimStyles,group.style,v=>{group.style=v as RimGroup["style"];this.save(true);}));
     rules.append(element("span","Aspecto"),look);
     const effects = element("div","","shader-actions");
-    effects.append(check("Solo detrás de obstáculos",group.occludedOnly,v=>{group.occludedOnly=v;this.save();}),
-      check("Pulso",group.pulse,v=>{group.pulse=v;this.save(true);}),
+    effects.append(check("Pulso",group.pulse,v=>{group.pulse=v;this.save(true);}),
       check("Neón",group.neon,v=>{group.neon=v;this.save(true);}));
     rules.append(element("span","Efectos del grupo"),effects);
     if (group.neon) {

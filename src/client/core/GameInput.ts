@@ -6,7 +6,18 @@ import type { Game } from "../Game";
 
 export function setupGameInput(this: Game) {
 	this.placementRotationIndex = 0;
-    window.addEventListener('blur', () => this.fuelZoneSystem?.interaction.release(), { signal: this.inputEvents.signal });
+	const { signal } = this.inputEvents;
+	window.addEventListener("blur", () => {
+		this.fuelZoneSystem?.interaction.release();
+		this.rimSystem?.releaseFocus();
+	}, { signal });
+	document.addEventListener("visibilitychange", () => {
+		if (document.hidden) this.rimSystem?.releaseFocus();
+	}, { signal });
+	// A menu or text field can take keyboard focus while X is held.
+	window.addEventListener("keyup", e => {
+		if (e.key.toLowerCase() === "x" || e.code === "KeyX") this.rimSystem?.releaseFocus();
+	}, { capture: true, signal });
 
 	document.addEventListener("keydown", (e: KeyboardEvent) => {
 		const activeElement = document.activeElement as HTMLElement | null;
@@ -34,7 +45,7 @@ export function setupGameInput(this: Game) {
 
 		if (key === "x" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
 			this.inputManager?.enabled && !this.cameraController?.isPaused && !this.cameraController?.isUIOpen &&
-			!this.cameraController?.uiCheckCallback?.() && this.rimSystem?.toggleFocus()) {
+			!this.cameraController?.uiCheckCallback?.() && this.rimSystem?.pressFocus()) {
 			e.preventDefault();
 			return;
 		}

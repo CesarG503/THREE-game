@@ -76,8 +76,8 @@ export class RimSystem {
     if (config.enabled && !this.config.enabled) {
       for (const obj of this.game.sceneManager.scene.children) this.track(obj);
     }
+    if (!config.enabled || !config.focusEnabled || config.focusKey !== this.config.focusKey) this.clearFocus();
     this.config = config;
-    if (!config.enabled || !config.focusEnabled) this.clearFocus();
     this.groups = new Map(config.groups.map(g => [g.id,g]));
     for (const [id,mat] of this.materials) if (!this.groups.has(id)) {
       mat.dispose();
@@ -86,11 +86,15 @@ export class RimSystem {
     if (!config.enabled) this.freeBuffers();
   }
 
-  toggleFocus() {
+  pressFocus() {
     if (!this.config.enabled || !this.config.focusEnabled ||
         this.game.character?.isDead || this.game.checkpointSystem?.recovery?.active) return false;
-    this.focusing = !this.focusing;
+    this.focusing = this.config.focusKey === "hold" || !this.focusing;
     return true;
+  }
+
+  releaseFocus() {
+    if (this.config.focusKey === "hold") this.focusing = false;
   }
 
   clearFocus() {
@@ -114,7 +118,7 @@ export class RimSystem {
       this.materials.set(group.id, material);
     }
     if (!this.styled.has(group.id)) {
-      styleRim(material,group,this.view,time);
+      styleRim(material,group,this.view,time,this.focusing);
       this.styled.add(group.id);
     }
     root.traverseVisible(node => {
@@ -155,12 +159,12 @@ export class RimSystem {
     const scene = this.game.sceneManager.scene;
     for (const obj of this.marked) {
       const group = this.groups.get(obj.userData.rimGroupId);
-      if (obj.parent === scene && group && viewerAllowed(group,viewer)) this.collect(obj,group,now);
+      if (obj.parent === scene && group && viewerAllowed(group,viewer,this.focusing)) this.collect(obj,group,now);
     }
     const network = this.game.networkManager;
     network?.remotePlayers?.forEach((player: any, id: string) => {
       if (id === network.playerId || network.isPlayerDead?.(id) || player.state?.isDead || player.state?.alive === false) return;
-      const group = playerRim(this.config.groups,viewer,player.state?.roleId);
+      const group = playerRim(this.config.groups,viewer,player.state?.roleId,this.focusing);
       if (!group) return;
       const controller = player.currentType === "glb" ? player.glbModel :
         player.currentType === "polygon" ? player.polygonModel : player.polygonModelSkin;

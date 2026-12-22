@@ -5,6 +5,12 @@ export const targetModes = {
 export const rimStyles = {
   outline: "Silueta sin relleno", grid: "Silueta y rejilla", fill: "Silueta con relleno suave"
 };
+export const rimTiming = {
+  always: "Siempre", focus: "Solo con X", normal: "Solo sin X"
+};
+export const rimVisibility = {
+  occluded: "Solo detrás de obstáculos", direct: "Solo en visión directa", both: "Con y sin obstáculos"
+};
 export interface RimGroup {
   id: string;
   name: string;
@@ -17,7 +23,10 @@ export interface RimGroup {
   radius: number;
   opacity: number;
   width: number;
-  occludedOnly: boolean;
+  when: keyof typeof rimTiming;
+  normalVisibility: keyof typeof rimVisibility;
+  focusVisibility: keyof typeof rimVisibility;
+  focusBoost: boolean;
   pulse: boolean;
   neon: boolean;
   emission: number;
@@ -32,6 +41,7 @@ export interface RimGroup {
 export interface RimSettings {
   enabled: boolean;
   focusEnabled: boolean;
+  focusKey: "toggle" | "hold";
   dim: number;
   desaturate: number;
   groups: RimGroup[];
@@ -54,7 +64,8 @@ export const rimLimits = {
 export function rimGroup(id: string, name: string, patch: Partial<RimGroup> = {}): RimGroup {
   return { id, name, enabled: true, players: "objects", roles: [], viewers: null,
     style: "outline", color: "#44eaff", radius: 30, opacity: 1, width: 2, fresnel: 2.6,
-    occludedOnly: false, pulse: false, neon: false, emission: 5,
+    when: "always", normalVisibility: "occluded", focusVisibility: "occluded", focusBoost: false,
+    pulse: false, neon: false, emission: 5,
     frequency: 0.65, amplitude: 0.2, spacing: 0.18, thickness: 4, fill: 1, priority: 10, ...patch };
 }
 
@@ -80,7 +91,12 @@ export function normalizeRim(raw?: Partial<RimSettings> | null): RimSettings {
     if (typeof row?.id !== "string" || !row.id || groups.some(g => g.id === row.id)) continue;
     const g = rimGroup(row.id, typeof row.name === "string" && row.name.trim() ? row.name.trim().slice(0,60) : "Grupo");
     g.enabled = row.enabled === true;
-    g.occludedOnly = row.occludedOnly === true;
+    // Old maps had one visibility flag for both modes.
+    const legacy = "occludedOnly" in row && row.occludedOnly === false ? "both" : "occluded";
+    if (Object.hasOwn(rimTiming,row.when)) g.when = row.when;
+    g.normalVisibility = Object.hasOwn(rimVisibility,row.normalVisibility) ? row.normalVisibility : legacy;
+    g.focusVisibility = Object.hasOwn(rimVisibility,row.focusVisibility) ? row.focusVisibility : legacy;
+    g.focusBoost = row.focusBoost === true;
     g.pulse = row.pulse === true;
     g.neon = row.neon === true;
     if (Object.hasOwn(targetModes,row.players)) g.players = row.players;
@@ -100,20 +116,22 @@ export function normalizeRim(raw?: Partial<RimSettings> | null): RimSettings {
     groups.push(g);
   }
   return { enabled: raw?.enabled === true, focusEnabled: raw?.focusEnabled !== false,
+    focusKey: raw?.focusKey === "hold" ? "hold" : "toggle",
     dim: clamp(raw?.dim, 77, 0, 100), desaturate: clamp(raw?.desaturate, 100, 0, 100),
     groups: groups.length ? groups : defaults() };
 }
 
-export function viewerAllowed(group: RimGroup, role: string | null) {
-  return group.enabled && (group.viewers === null || (!!role && group.viewers.includes(role)));
+export function viewerAllowed(group: RimGroup, role: string | null, focused = false) {
+  return group.enabled && (group.when === "always" || group.when === (focused ? "focus" : "normal"))
+    && (group.viewers === null || (!!role && group.viewers.includes(role)));
 }
 
 // Missing roles never match a broader rule by accident. Equal priorities use panel order.
-export function playerRim(groups: RimGroup[], viewer: string | null, target: string | null) {
+export function playerRim(groups: RimGroup[], viewer: string | null, target: string | null, focused = false) {
   if (!target) return;
   let best: RimGroup | undefined;
   for (const g of groups) {
-    if (!viewerAllowed(g, viewer) || (best && best.priority >= g.priority)) continue;
+    if (!viewerAllowed(g, viewer, focused) || (best && best.priority >= g.priority)) continue;
     if (g.players === "all" || (g.players === "selected" && g.roles.includes(target))
       || (viewer && (g.players === "same" ? viewer === target : g.players === "other" && viewer !== target))) best = g;
   }

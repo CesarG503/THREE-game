@@ -159,11 +159,7 @@ export class ActorWorldOverlay {
 		const ray = this.rayAt(event), mode = this.pickMode;
 		let reason = "";
 		if (mode.onObject) {
-			const hit = this.raycaster.intersectObjects(this.game.sceneManager.scene.children, true).map((item) => {
-				let object: THREE.Object3D | null = item.object;
-				while (object && !object.userData.isEditableMapObject) object = object.parent;
-				return object;
-			}).find(Boolean);
+			const hit = this.objectUnder();
 			if (hit) mode.onObject(hit); else reason = "Hacé clic sobre un objeto que hayas construido";
 		} else {
 			const floor = pickFloor(this.game.world, ray);
@@ -171,6 +167,17 @@ export class ActorWorldOverlay {
 		}
 		this.hint.classList.toggle("warn", !!reason);
 		if (this.pickMode === mode) this.hintText.textContent = reason || mode.hint;
+	}
+
+	/** The map object under the pointer. Guide lines and the reach of a light are drawn, but they are not there to be clicked. */
+	private objectUnder(): THREE.Object3D | null {
+		for (const { object: hit } of this.raycaster.intersectObjects(this.game.sceneManager.scene.children, true)) {
+			if (hit.userData.ignoreRaycast || !(hit as THREE.Mesh).isMesh) continue;
+			let object: THREE.Object3D | null = hit;
+			while (object && !object.userData.isEditableMapObject) object = object.parent;
+			if (object) return object;
+		}
+		return null;
 	}
 
 	/** With a block in hand a click builds. Clicking a character always means the character, so it wins. */
@@ -181,11 +188,7 @@ export class ActorWorldOverlay {
 			const { game } = this;
 			if (game.gameMode !== "editor" || !game.inventoryManager?.getCurrentItem?.() || game.interaction?.blocksScene || game.interaction?.isGizmoInteracting?.(event)) return;
 			this.rayAt(event);
-			const hit = this.raycaster.intersectObjects(game.sceneManager.scene.children, true).map((item) => {
-				let object: THREE.Object3D | null = item.object;
-				while (object && !object.userData.isEditableMapObject) object = object.parent;
-				return object;
-			}).find(Boolean);
+			const hit = this.objectUnder();
 			if (hit?.userData.mapObjectType !== ACTOR_OBJECT_TYPE) return;
 			this.selectedByPointer = true;
 			game.editorSelection?.selectSingle(hit.userData.groupId || hit.userData.uuid, "scene");

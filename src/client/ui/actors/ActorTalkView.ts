@@ -6,7 +6,7 @@ export interface ScreenPoint { x: number; y: number; visible: boolean }
 const STYLE_ID = 'viper-actor-talk-style';
 const CSS = `
 .vat-bubble,.vat-prompt,.vat-dialog { position:fixed; z-index:9000; box-sizing:border-box; color:var(--viper-text); background:var(--viper-surface); border:1px solid var(--viper-accent); border-radius:var(--viper-radius-md); font-family:var(--viper-font-ui); box-shadow:0 8px 24px rgba(0,0,0,.4); }
-.vat-bubble { top:0; left:0; max-width:calc(100vw - 24px); padding:8px 12px; overflow-wrap:anywhere; transition:opacity 180ms; pointer-events:none; }
+.vat-bubble { z-index:8900; top:0; left:0; max-width:calc(100vw - 24px); padding:8px 12px; overflow-wrap:anywhere; transition:opacity 180ms; pointer-events:none; }
 .vat-name { font-family:var(--viper-font-display); font-weight:700; color:var(--viper-accent); }
 .vat-prompt { bottom:calc(112px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); min-height:44px; padding:8px 16px; cursor:pointer; }
 .vat-dialog { bottom:calc(12px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); width:min(680px, calc(100vw - 24px)); max-height:60vh; display:flex; flex-direction:column; padding:16px; gap:10px; }

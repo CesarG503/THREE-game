@@ -5,6 +5,7 @@ import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { animate } from "animejs";
 import { MapObjectItem } from "../items/MapObjectItem";
+import { recordCreated } from "../editor/history/objectHistory";
 import { normalizeSolarVisualTimeline } from "../platform/solarVisualTimeline";
 import { normalizeExperienceModesConfig } from "../types/experienceMode.types";
 import { normalizeMapScreensConfig } from "../types/screenExperience.types";
@@ -540,6 +541,11 @@ export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
 
 	if (consumed && this.constructionMenu) {
 		this.constructionMenu.refreshLogicList();
+	}
+
+	if (consumed && this.gameMode === "editor" && !this._isApplyingRemoteEdit) {
+		const placed = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
+		if (placed?.userData?.isEditableMapObject && placed.userData.mapObjectType === item.type) recordCreated(this, placed);
 	}
 
 	if (consumed && this.character) {

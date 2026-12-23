@@ -16,6 +16,7 @@ import { EditorHierarchyModel, type HierarchyNode } from "../hierarchy/EditorHie
 import { EditorGroupManager } from "../hierarchy/EditorGroupManager";
 import { EditorClipboard } from "../clipboard/EditorClipboard";
 import { EditorCommandHistory, ReparentCommand, DuplicateCommand, GroupNodesCommand, CompositeCommand } from "../history/EditorCommandHistory";
+import { isRecoverable, removeRecoverable } from "../history/objectHistory";
 import { PrefabManager } from "../prefabs/PrefabManager";
 import { PrefabSerializer } from "../prefabs/PrefabSerializer";
 import { PrefabService } from "../prefabs/PrefabService";
@@ -1766,8 +1767,12 @@ export class EditorExplorer {
 			return;
 		}
 
-		let removed = 0;
+		// Characters and objects with places go as one step that can be undone.
+		const recoverable = deletable.map((id) => this.resolveObject3D(id)).filter(isRecoverable);
+		if (recoverable.length) removeRecoverable(this.game, recoverable);
+		let removed = recoverable.length;
 		for (const id of deletable) {
+			if (recoverable.some((object: any) => object.userData.uuid === id)) continue;
 			if (this.handleDeleteNode(id, false)) removed++;
 		}
 		selection?.clear?.("explorer");
@@ -1780,10 +1785,13 @@ export class EditorExplorer {
 		if (node?.isGroup) return false;
 		const object = this.resolveObject3D(id);
 		if (object && !object.userData?.isEditorGroupPivot) {
-			if (this.game.networkManager && this.game.gameMode === "editor") {
-				this.game.networkManager.sendEditorRemove?.(id);
+			if (isRecoverable(object)) removeRecoverable(this.game, [object]);
+			else {
+				if (this.game.networkManager && this.game.gameMode === "editor") {
+					this.game.networkManager.sendEditorRemove?.(id);
+				}
+				this.game.deleteObjectByUuid?.(id);
 			}
-			this.game.deleteObjectByUuid?.(id);
 		} else if (node) {
 			this.hierarchy.removeNode(id, false);
 		} else {

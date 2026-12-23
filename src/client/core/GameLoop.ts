@@ -1,3 +1,4 @@
+import { DayCycle } from "../platform/dayCycle";
 import { LiquidFX } from "../weapons/LiquidFX";
 import { BallisticRibbon } from "../weapons/BallisticRibbon";
 import { ProjectileStep, targetBodies, scoreTarget } from "../weapons/ProjectileStep";
@@ -338,27 +339,20 @@ export function animate(this: any) {
 	const timeScale = typeof this.deathManager?.worldTimeScale === "number" ? Math.max(0, Math.min(1, this.deathManager.worldTimeScale)) : 1;
 	const dt = rawDt * timeScale;
 
-	// 1. Progress day/night cycle and update lights
-	const isSimulatingCycle = this.environmentConfig && (this.environmentConfig.enableDayNightCycle || this.environmentConfig.isCycleSimulating);
-	if (isSimulatingCycle) {
-		const rawSpeed = this.environmentConfig.cycleSpeed !== undefined ? Number(this.environmentConfig.cycleSpeed) : 0.05;
-		const speedMultiplier = rawSpeed > 0 ? Math.max(0.1, rawSpeed * 4.0) : 0.2;
-		let t = (this.environmentConfig.timeOfDay !== undefined ? Number(this.environmentConfig.timeOfDay) : 12) + dt * speedMultiplier;
-		if (t >= 24) t -= 24;
-		if (t < 0) t += 24;
-		this.environmentConfig.timeOfDay = t;
-		
-		if (typeof this.updateEnvironmentLighting === "function") {
-			this.updateEnvironmentLighting();
+	// Linked playback advances on the same tick as the match's sequence timer.
+	const env = this.environmentConfig;
+	if (!this.dayCycle?.linked && (env?.enableDayNightCycle || env?.isCycleSimulating)) {
+		const emit = (signal: string) => this.emitSignal?.(signal);
+		if (!this.dayCycle) {
+			this.dayCycle = new DayCycle(env, env.timeOfDay ?? 12, false);
+			this.dayCycle.start(emit);
 		}
-
-		if (this.constructionMenu && this.constructionMenu.isVisible && typeof this.constructionMenu.refreshSettings === "function") {
-			this.constructionMenu.refreshSettings();
-		}
-	} else {
-		if (typeof this.updateEnvironmentLighting === "function") {
-			this.updateEnvironmentLighting();
-		}
+		this.dayCycle.advance(dt, emit);
+	}
+	if (!this.dayCycle?.linked) this.updateEnvironmentLighting?.();
+	const menu = this.constructionMenu;
+	if (this.dayCycle && menu?.isVisible && menu.contentSettings?.style.display === "flex") {
+		menu.refreshDayClock?.();
 	}
 
 	// 2. Follow player with shadow frustum
@@ -1028,6 +1022,7 @@ export function animate(this: any) {
 	this.objectInspector?.updateGizmo?.();
 	this.constructionMenu?.terrainPanel?.worldEditor?.update();
 	this.sceneManager.renderer.clear();
+	if (this.dayCycle?.linked) this.updateEnvironmentLighting?.();
 	this.sceneManager.update();
 	this.renderOrientationGizmo();
 }

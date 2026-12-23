@@ -3738,3 +3738,98 @@ test('paint overlap keeps a crisp red-white boundary across tile seams and anima
   expect(result.blended).toBeLessThan(5500);
   expect(errors).toEqual([]);
 });
+
+test('day profiles, state camera overrides and signals follow match simulation', async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', err => errors.push(err.message));
+  page.on('console', msg => { if (/shader error|VALIDATE_STATUS|INVALID_FRAMEBUFFER|GL_INVALID_OPERATION/i.test(msg.text())) errors.push(msg.text()); });
+  await page.keyboard.press('e');
+  const menu = page.locator('#construction-menu');
+  await menu.getByText('Config Entorno', { exact: true }).click();
+  const panel = menu.getByRole('region', { name: 'Shaders de cámara' });
+  await panel.getByText('Neón nocturno').click();
+  await menu.getByRole('button', { name: 'Editar shader de Noche' }).click();
+  await panel.getByText('Sin efectos', { exact: true }).click();
+  await expect(menu.getByRole('button', { name: 'Editar shader de Noche' })).toContainText('Propio');
+  await menu.getByRole('button', { name: 'Señales de Noche' }).click();
+  await page.getByPlaceholder('Nombre señal inicio...').fill('noche');
+  await page.getByText('+ Agregar Señal Intermedia').click();
+  await page.getByPlaceholder('Nombre señal...', { exact: true }).fill('tres');
+  await page.getByPlaceholder('Nombre señal final...').fill('fin-noche');
+  await page.getByText('Guardar y Cerrar', { exact: true }).click();
+  await menu.getByRole('button', { name: 'Duplicar ciclo · Estándar' }).hover();
+  await menu.getByRole('button', { name: 'Duplicar ciclo · Estándar' }).click();
+  await menu.getByRole('button', { name: 'Editar shader de Noche' }).click();
+  await panel.getByText('Volver a global').click();
+  await menu.getByRole('button', { name: 'Ver todos los ciclos' }).click();
+  const planner = page.getByRole('dialog', { name: 'Todos los ciclos' });
+  await planner.getByLabel('Reproducción de días').selectOption('weighted');
+  await planner.getByLabel('Incluir Personalizado').uncheck();
+  await planner.getByLabel('Porcentaje de Estándar').fill('3');
+  await expect(planner.locator('output').first()).toHaveText('75 %');
+  await planner.getByLabel('Reproducción de días').selectOption('ordered');
+  await planner.getByLabel('Señal al iniciar Estándar').fill('dia-1');
+  await planner.getByLabel('Señal al finalizar Estándar').fill('fin-dia');
+  await planner.getByLabel('Señal al iniciar Ciclo de Día 1').fill('dia-2');
+  await page.screenshot({ path: info.outputPath('day-planner.png') });
+  await planner.getByText('Guardar cambios').click();
+  await menu.getByRole('button', { name: 'Estándar', exact: true }).click();
+  await menu.locator('.day-editor').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('day-editor.png') });
+  await page.evaluate(() => {
+    const game = (window as any).game;
+    game.constructionMenu.logicSystem.sequenceEditor.showSignalSelector((selected: any) => {
+      (window as any).chosenSignal = selected.userData.uuid;
+    });
+  });
+  await page.getByText('Señales Globales', { exact: true }).click();
+  await page.getByRole('button', { name: /^tres / }).click();
+  expect(await page.evaluate(() => (window as any).chosenSignal)).toBe('tres');
+  await menu.getByText('Config Partida', { exact: true }).click();
+  await menu.getByLabel('Sincronizar ciclo del entorno').check();
+  await menu.getByLabel('Hora inicial').fill('02:30');
+  await menu.getByLabel('Hora inicial').blur();
+  await page.screenshot({ path: info.outputPath('day-link.png') });
+  const result = await page.evaluate(() => {
+    const game = (window as any).game;
+    const logic = game.constructionMenu.logicSystem;
+    const serialized = JSON.parse(JSON.stringify(game.saveMap()));
+    game.loadMap(serialized);
+    const env = game.environmentConfig;
+    const emitted: string[] = [];
+    const original = game.emitSignal;
+    game.emitSignal = (id: string) => { emitted.push(id); original(id); };
+    env.cycleSpeed = 0.25;
+    const strengths = [0, 3, 6].map(timeOfDay => {
+      game.updateEnvironmentConfig({ timeOfDay });
+      game.sceneManager.update();
+      return game.sceneManager.activeCameraLayers.find((l: any) => l.effect === "bloom")?.strength ?? 0;
+    });
+    logic.gameConfig.sequences = [{ type: 'time_wait', duration: 100, signalStart: 'partida' }];
+    logic.playConfig();
+    const start = env.timeOfDay;
+    logic.updateGameLogic(1);
+    logic.pauseConfig();
+    logic.updateGameLogic(50);
+    const paused = env.timeOfDay;
+    logic.playConfig();
+    logic.updateGameLogic(21);
+    const next = [env.activeTimelineProfileId, env.timeOfDay, game.dayCycle.day];
+    const signals = emitted.slice();
+    const savedHour = game.saveMap().environmentConfig.timeOfDay;
+    logic.stopConfig();
+    const stopped = [env.timeOfDay, env.activeTimelineProfileId, logic.configRuntime.totalTime, env.enableDayNightCycle];
+    logic.playConfig();
+    const restarted = env.timeOfDay;
+    logic.stopConfig();
+    return { start, paused, next, signals, savedHour, stopped, restarted, strengths, global: env.cameraLayers.length,
+      first: env.dayNightProfiles[0].timeline[0].cameraLayers, copy: env.dayNightProfiles[2].timeline[0].cameraLayers,
+      secondId: env.dayNightProfiles[2].id };
+  });
+  expect(result).toMatchObject({ start: 2.5, paused: 3.5, next: [result.secondId, 0.5, 1],
+    signals: ['dia-1', 'noche', 'partida', 'tres', 'fin-noche', 'fin-dia', 'dia-2', 'noche'],
+    strengths: [0, 0.375, 0.75],
+    stopped: [2.5, 'estandar', 0, false], savedHour: 2.5, restarted: 2.5, global: 2, first: [] });
+  expect(result.copy).toBeUndefined();
+  expect(errors).toEqual([]);
+});

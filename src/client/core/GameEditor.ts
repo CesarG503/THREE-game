@@ -73,7 +73,9 @@ export function saveMap(this: any) {
 		gameConfig: (this.constructionMenu && this.constructionMenu.logicSystem)
 			? this.constructionMenu.logicSystem.gameConfig
 			: (this.gameConfig || null),
-		environmentConfig: this.environmentConfig,
+		environmentConfig: this.dayCycle?.linked
+			? { ...this.environmentConfig, ...this.dayCycle.initialView() }
+			: this.environmentConfig,
 		playerConfig: this.playerConfigManager ? this.playerConfigManager.saveData() : null
 	};
 }
@@ -114,6 +116,9 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 		}
 	}
 
+	const logic = this.constructionMenu?.logicSystem;
+	if (logic?.configRuntime?.hasStarted) logic.stopConfig(true);
+	this.dayCycle = undefined;
 	if (jsonData.hasOwnProperty("gameConfig")) {
 		const rawConfig = jsonData.gameConfig || { sequences: [] };
 		const normalized = normalizeExperienceModesConfig(rawConfig);
@@ -156,8 +161,14 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 		}
 	}
 
+	const dayDefaults = {
+		dayNightProfiles: undefined, dayNightTimeline: undefined, activeTimelineProfileId: undefined,
+		selectedEnvironmentStateId: undefined, dayCycleMode: "single", timeOfDay: undefined,
+		isCycleSimulating: false, enableDayNightCycle: false, cycleSpeed: 0.05
+	};
 	if (jsonData.hasOwnProperty("environmentConfig")) {
 		this.updateEnvironmentConfig({
+			...dayDefaults,
 			...jsonData.environmentConfig,
 			cameraLayers: jsonData.environmentConfig?.cameraLayers,
 			rim: jsonData.environmentConfig?.rim,
@@ -170,7 +181,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 			this.constructionMenu.refreshSettings();
 		}
 	} else {
-		this.updateEnvironmentConfig({ cameraLayers: [], rim: null, proceduralTerrain: null });
+		this.updateEnvironmentConfig({ ...dayDefaults, cameraLayers: [], rim: null, proceduralTerrain: null });
 		this.constructionMenu?.refreshSettings?.();
 	}
 	reportProgress(measurable ? 0.15 : null, "Entorno del mapa");

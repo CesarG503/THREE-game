@@ -107,6 +107,7 @@ export class Game {
 	fuegoCount: number;
 	farmingZoneCounts: { [groupId: string]: number };
 	environmentConfig: any;
+	dayCycle?: import("./platform/dayCycle").DayCycle;
 	proceduralTerrain: ProceduralTerrain;
 	invisibleWallMeshes: any;
 	invisibleWallBodies: any;

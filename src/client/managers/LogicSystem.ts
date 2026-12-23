@@ -1,3 +1,4 @@
+import { DayCycle } from "../platform/dayCycle";
 import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
 import { CheckpointEditor } from "../checkpoints/CheckpointEditor";
 import { FuelZoneLogic } from '../ui/logic_items/FuelZoneLogic';
@@ -539,8 +540,27 @@ export class LogicSystem {
 
 	// --- SIMULATION CONTROLS ---
 
-	playConfig(isFromNetwork = false) {
-		if (this.gameConfig.sequences.length === 0) return;
+	private cycleSnapshot() {
+		const cycle = this.game.dayCycle;
+		return cycle?.linked ? { cycle: { day: cycle.day, seed: cycle.seed, hour: this.game.environmentConfig.timeOfDay } } : {};
+	}
+
+	playConfig(isFromNetwork = false, snapshot?: { day: number; seed: number; hour: number }) {
+		const link = this.gameConfig.environmentCycle;
+		if (!this.gameConfig.sequences.length && !link?.enabled) return;
+		if (link?.enabled && this.game.environmentConfig) {
+			const env = this.game.environmentConfig;
+			const fresh = !this.game.dayCycle?.linked || (snapshot && this.game.dayCycle.seed !== snapshot.seed);
+			if (fresh) {
+				const cycle = new DayCycle(env, link.startHour ?? 0, true, snapshot?.seed);
+				this.game.dayCycle = cycle;
+				cycle.start(signal => this.broadcastSignal(signal));
+			}
+			if (snapshot) this.game.dayCycle.seek(snapshot.day, snapshot.hour);
+			env.enableDayNightCycle = env.isCycleSimulating = true;
+			this.game.updateEnvironmentLighting?.();
+			this.game.constructionMenu?.refreshSettings?.();
+		}
 		if (!this.configRuntime.hasStarted) {
 			// First Start
 			this.configRuntime.hasStarted = true;
@@ -555,6 +575,7 @@ export class LogicSystem {
 
 		if (!isFromNetwork && this.game.networkManager) {
 			this.game.networkManager.sendSimulationControl("play", {
+				...this.cycleSnapshot(),
 				hasStarted: this.configRuntime.hasStarted,
 				currentIndex: this.configRuntime.currentIndex,
 				timer: this.configRuntime.timer,
@@ -567,11 +588,16 @@ export class LogicSystem {
 		if (this.configRuntime.isPlaying || isFromNetwork) {
 			this.configRuntime.isPlaying = false; // Stop update loop logic
 			this.configRuntime.isPaused = true; // Mark as paused (not stopped)
+			if (this.game.dayCycle?.linked) {
+				this.game.environmentConfig.enableDayNightCycle = this.game.environmentConfig.isCycleSimulating = false;
+				this.game.constructionMenu?.refreshSettings?.();
+			}
 			console.log("Simulation Paused");
 			if (this.configPanel) this.configPanel.updatePlayState(true, true); // Playing but Paused
 
 			if (!isFromNetwork && this.game.networkManager) {
 				this.game.networkManager.sendSimulationControl("pause", {
+					...this.cycleSnapshot(),
 					currentIndex: this.configRuntime.currentIndex,
 					timer: this.configRuntime.timer,
 					totalTime: this.configRuntime.totalTime
@@ -581,6 +607,14 @@ export class LogicSystem {
 	}
 
 	stopConfig(isFromNetwork = false) {
+		if (this.game.dayCycle?.linked) {
+			this.game.dayCycle.reset();
+			this.game.dayCycle = undefined;
+			this.game.environmentConfig.enableDayNightCycle = this.game.environmentConfig.isCycleSimulating = false;
+			this.game.updateEnvironmentLighting?.();
+			this.game.constructionMenu?.refreshSettings?.();
+		}
+		this.configRuntime.isPaused = false;
 		this.configRuntime.isPlaying = false;
 		this.configRuntime.hasStarted = false;
 		this.configRuntime.currentIndex = 0;
@@ -633,9 +667,10 @@ export class LogicSystem {
 
 		switch (action) {
 			case "play":
-				this.playConfig(true);
+				this.playConfig(true, state?.cycle);
 				break;
 			case "pause":
+				if (state?.cycle && this.game.dayCycle?.linked) this.game.dayCycle.seek(state.cycle.day, state.cycle.hour);
 				this.pauseConfig(true);
 				break;
 			case "stop":
@@ -658,22 +693,24 @@ export class LogicSystem {
 
 		if (!this.configRuntime.isPlaying) return;
 
-		// Update Total Time
-		this.configRuntime.totalTime += dt;
-		if (this.configPanel) {
-			this.configPanel.updateTotalTime(this.configRuntime.totalTime);
-		}
-
+		const cycle = this.game.dayCycle;
 		const seq = this.gameConfig.sequences;
-		if (this.configRuntime.currentIndex >= seq.length) {
-			this.configRuntime.isPlaying = false; // Done
-			this.configRuntime.hasStarted = false; // Reset start flag so Play restarts
-			console.log("Game Sequence Finished");
-			this.stopConfig(); // Auto-stop to reset UI
+		const block = seq[this.configRuntime.currentIndex];
+		if (!block && (seq.length || !cycle?.linked)) {
+			this.stopConfig();
 			return;
 		}
 
-		const block = seq[this.configRuntime.currentIndex];
+		const advance = (seconds: number) => {
+			if (cycle?.linked) cycle.advance(seconds, (signal: string) => this.broadcastSignal(signal));
+			this.configRuntime.totalTime += seconds;
+			this.configPanel?.updateTotalTime(this.configRuntime.totalTime);
+		};
+		if (!block) {
+			advance(dt);
+			return;
+		}
+		if (block.type !== "time_wait") advance(dt);
 
 		// --- EXECUTE BLOCK ---
 		if (block.type === "start_signal" || block.type === "emit_signal") {
@@ -684,24 +721,24 @@ export class LogicSystem {
 			this.configRuntime.timer = 0;
 		} else if (block.type === "time_wait") {
 			const prevTime = this.configRuntime.timer;
-			this.configRuntime.timer += dt;
-			const currTime = this.configRuntime.timer;
+			const currTime = prevTime + dt;
+			this.configRuntime.timer = currTime;
 
 			// --- 1. Start Signal ---
-			if (prevTime === 0 && block.signalStart) {
+			if (prevTime === 0 && dt > 0 && block.signalStart) {
 				console.log("Broadcasting Start Signal:", block.signalStart);
 				this.broadcastSignal(block.signalStart);
 			}
 
-			// --- 2. Interval Signals ---
-			if (block.intervalSignals) {
-				block.intervalSignals.forEach((sig: any) => {
-					if (prevTime < sig.time && currTime >= sig.time) {
-						console.log("Broadcasting Interval Signal:", sig.signal);
-						this.broadcastSignal(sig.signal);
-					}
-				});
+			// Cross each sequence signal on the shared clock, even after a slow frame.
+			let cursor = prevTime;
+			const crossed = block.intervalSignals?.filter((sig: any) => prevTime < sig.time && currTime >= sig.time) ?? [];
+			for (const sig of crossed.sort((a: any, b: any) => a.time - b.time)) {
+				advance(sig.time - cursor);
+				cursor = sig.time;
+				this.broadcastSignal(sig.signal);
 			}
+			advance(currTime - cursor);
 
 			const remaining = Math.max(0, block.duration - currTime);
 

@@ -124,7 +124,8 @@ export class RimPanel {
   }
 
   refreshBloom() {
-    const bloom = this.game.environmentConfig?.cameraLayers?.some((layer: {effect:string;enabled:boolean;strength:number}) =>
+    const layers = this.game.sceneManager?.activeCameraLayers ?? this.game.environmentConfig?.cameraLayers;
+    const bloom = layers?.some((layer: {effect:string;enabled:boolean;strength:number}) =>
       layer.effect==="bloom" && layer.enabled && layer.strength>0);
     this.bloomHint.textContent = bloom
       ? "Bloom activo. Ajusta el brillo con la intensidad del neón."

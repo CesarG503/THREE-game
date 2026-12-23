@@ -1,5 +1,6 @@
 // @ts-nocheck
 
+import { environmentSignals } from "../platform/dayCycle";
 import { checkpointSignals } from "../checkpoints/CheckpointCircuit";
 import { InspectorUtils } from "./logic_items/InspectorUtils"
 import {
@@ -599,7 +600,19 @@ export class LogicSequenceEditor {
                 // Fetch from Game Config
                 const seqs = this.logicSystem.gameConfig.sequences || []
 
-                if (seqs.length === 0) {
+                const signals = environmentSignals(this.game.environmentConfig)
+                signals.forEach((source, signal) => {
+                    const row = document.createElement("button")
+                    row.type = "button"
+                    row.style.cssText = "background:#183435;color:#bffdf1;border:1px solid #347376;border-radius:5px;padding:9px;text-align:left;cursor:pointer"
+                    row.textContent = signal + "  ·  " + source
+                    row.onclick = () => {
+                        onSelectCallback({ userData: { uuid: signal, logicProperties: { name: signal } } }, "global")
+                        overlay.remove()
+                    }
+                    listContainer.append(row)
+                })
+                if (!seqs.length && !signals.size) {
                     listContainer.innerHTML = "<div style='color:#666; text-align:center;'>No hay bloques de lógica globales configurados.</div>"
                     return
                 }

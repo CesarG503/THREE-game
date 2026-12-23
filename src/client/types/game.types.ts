@@ -5,7 +5,13 @@ export interface Route {
 	roomId: string | null;
 }
 
+export type DayCycleMode = "single" | "ordered" | "random" | "weighted";
+
 export interface DayNightProfile {
+	enabled?: boolean;
+	weight?: number;
+	signalStart?: string;
+	signalEnd?: string;
 	id: string;
 	name: string;
 	isDefault?: boolean;
@@ -93,6 +99,7 @@ export interface EnvironmentConfig {
 	skyMieCoefficient?: number;
 	skyMieDirectionalG?: number;
 	dayNightTimeline?: import("../platform/timelineDefaults").TimelineKeyframe[];
+	dayCycleMode?: DayCycleMode;
 	dayNightProfiles?: DayNightProfile[];
 	activeTimelineProfileId?: string;
 	selectedEnvironmentStateId?: string | null;

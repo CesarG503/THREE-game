@@ -13,7 +13,8 @@ import { MapAssetManager } from "../map/MapAssetManager";
 import { MapMaterialCache } from "../map/MapMaterialCache";
 import { MapGeometryBuilder, createPrismGeometryForShape } from "../map/MapGeometryBuilder";
 import { MapPhysicsBuilder } from "../map/MapPhysicsBuilder";
-import { DEFAULT_DAY_NIGHT_PROFILES, DEFAULT_SOLAR_CYCLE_SETTINGS, DEFAULT_SOLAR_VISUAL_SETTINGS, normalizeTimeline } from "../platform/timelineDefaults";
+import { normalizeDayProfiles } from "../platform/dayCycle";
+import { DEFAULT_SOLAR_CYCLE_SETTINGS, DEFAULT_SOLAR_VISUAL_SETTINGS, normalizeTimeline } from "../platform/timelineDefaults";
 import { normalizeSolarVisualTimeline } from "../platform/solarVisualTimeline";
 import { normalizeMapLandscape } from "../procedural/landscapes/MapLandscape";
 
@@ -32,7 +33,7 @@ export function buildEnvironment(this: any) {
 export function updateEnvironmentLighting(this: any) {
 	if (!this.environmentConfig) return;
 	if (this.sceneManager && this.sceneManager.updateLightingAndSky) {
-		this.sceneManager.updateLightingAndSky(this.environmentConfig);
+		this.sceneManager.updateLightingAndSky(this.environmentConfig, this.dayCycle?.nextMidnight);
 	}
 }
 
@@ -54,9 +55,37 @@ export async function loadLevelFromFile(this: any, url: string, position: any, s
 	}
 }
 
+const dayFields = new Set(["timeOfDay", "activeTimelineProfileId", "dayNightProfiles", "dayNightTimeline",
+  "selectedEnvironmentStateId", "dayCycleMode", "cycleSpeed", "enableDayNightCycle", "isCycleSimulating", "cameraLayers"]);
+
 export function updateEnvironmentConfig(this: any, config: any) {
 	const previousTerrainEnabled = !!this.environmentConfig?.proceduralTerrain?.enabled;
+	const changed = Object.keys(config);
+	const editingDay = changed.some(key => dayFields.has(key) && !["cycleSpeed", "cameraLayers", "enableDayNightCycle", "isCycleSimulating"].includes(key));
+	if (editingDay && this.dayCycle && !this.dayCycle.linked) {
+		this.dayCycle = undefined;
+		this.environmentConfig.enableDayNightCycle = this.environmentConfig.isCycleSimulating = false;
+	}
 	this.environmentConfig = Object.assign(this.environmentConfig || {}, config);
+	if (Object.hasOwn(config, "cameraLayers")) this.environmentConfig.cameraLayers = normalizeCameraLayers(config.cameraLayers);
+	if (!this.environmentConfig.cameraLayers) this.environmentConfig.cameraLayers = [];
+	const env = this.environmentConfig;
+	if (!env.dayNightProfiles?.length || changed.some(key => ["dayNightProfiles", "activeTimelineProfileId", "dayCycleMode"].includes(key))) {
+		if (!Object.hasOwn(config, "dayNightTimeline") && (config.dayNightProfiles || config.activeTimelineProfileId)) {
+			this.environmentConfig.dayNightTimeline = undefined;
+		}
+		normalizeDayProfiles(env);
+	} else if (Object.hasOwn(config, "dayNightTimeline")) {
+		// Slider edits replace only the active timeline, even with many days in the plan.
+		const active = env.dayNightProfiles.find(profile => profile.id === env.activeTimelineProfileId);
+		env.dayNightTimeline = active.timeline = normalizeTimeline(config.dayNightTimeline);
+		if (!active.timeline.some(k => k.id === env.selectedEnvironmentStateId)) env.selectedEnvironmentStateId = active.timeline[0].id;
+	}
+	// Scrubbing and changing camera mixes must not recreate the map's colliders.
+	if (changed.length && changed.every(key => dayFields.has(key))) {
+		this.updateEnvironmentLighting();
+		return;
+	}
 	this.environmentConfig.proceduralTerrain = normalizeTerrain(this.environmentConfig.proceduralTerrain);
 	this.proceduralTerrain ??= new ProceduralTerrain(this.sceneManager.scene, this.world, this.sceneManager.renderer);
 	const terrainChanged = this.proceduralTerrain.configure(this.environmentConfig.proceduralTerrain, this.environmentConfig);
@@ -89,11 +118,7 @@ export function updateEnvironmentConfig(this: any, config: any) {
 		this.rimSystem?.configure(this.environmentConfig.rim);
 		if (Object.keys(config).length === 1) return;
 	}
-	if (Object.hasOwn(config, "cameraLayers")) {
-		this.environmentConfig.cameraLayers = normalizeCameraLayers(config.cameraLayers);
-		this.sceneManager?.cameraShaders?.configure(this.environmentConfig.cameraLayers);
-		if (Object.keys(config).length === 1) return;
-	}
+
 	this.environmentConfig.invisibleWallsAdvanced = !!this.environmentConfig.invisibleWalls;
 	this.environmentConfig.ceilingsAdvanced = !!this.environmentConfig.ceilingsEnabled;
 
@@ -109,30 +134,6 @@ export function updateEnvironmentConfig(this: any, config: any) {
 	});
 	this.environmentConfig.solarVisualTimeline = normalizeSolarVisualTimeline(this.environmentConfig);
 	this.environmentConfig.landscape3d = normalizeMapLandscape(this.environmentConfig.landscape3d);
-
-	const normalizedProfiles = (this.environmentConfig.dayNightProfiles && this.environmentConfig.dayNightProfiles.length > 0
-		? this.environmentConfig.dayNightProfiles
-		: DEFAULT_DAY_NIGHT_PROFILES
-	).map((profile: any) => ({
-		id: profile.id,
-		name: profile.name,
-		isDefault: !!profile.isDefault,
-		timeline: normalizeTimeline(profile.timeline).map(k => ({ ...k }))
-	}));
-	const activeProfileId = this.environmentConfig.activeTimelineProfileId || normalizedProfiles[0].id;
-	const activeProfile = normalizedProfiles.find((profile: any) => profile.id === activeProfileId) || normalizedProfiles[0];
-	const normalizedTimeline = normalizeTimeline(
-		this.environmentConfig.dayNightTimeline && this.environmentConfig.dayNightTimeline.length > 0
-			? this.environmentConfig.dayNightTimeline
-			: activeProfile.timeline
-	).map(k => ({ ...k }));
-	activeProfile.timeline = normalizedTimeline.map(k => ({ ...k }));
-	this.environmentConfig.dayNightProfiles = normalizedProfiles;
-	this.environmentConfig.activeTimelineProfileId = activeProfile.id;
-	this.environmentConfig.dayNightTimeline = normalizedTimeline;
-	if (!this.environmentConfig.selectedEnvironmentStateId || !normalizedTimeline.some(k => k.id === this.environmentConfig.selectedEnvironmentStateId)) {
-		this.environmentConfig.selectedEnvironmentStateId = normalizedTimeline[0]?.id || null;
-	}
 
 	// Ensure default groups are always populated if missing or empty
 	if (!this.environmentConfig.groundGroups || this.environmentConfig.groundGroups.length === 0) {

@@ -1,7 +1,20 @@
 import * as THREE from "three";
 import { getSkyboxPresetDefaults } from "./skyboxPresets";
+import { normalizeCameraLayers, type CameraLayer } from "../fx/CameraShaderSettings";
+
+export interface StateSignal {
+  time: number; // seconds on the simulated clock
+  signal: string;
+  mode?: string;
+}
 
 export interface TimelineKeyframe {
+  /** Absent inherits the map mix. An empty array explicitly disables it. */
+  cameraLayers?: CameraLayer[];
+  cameraFadeMinutes?: number;
+  signalStart?: string;
+  signalEnd?: string;
+  intervalSignals?: StateSignal[];
   id: string;
   time: number; // 0.0 a 24.0 (ej. 0 = 00:00, 6 = 06:00, 12 = 12:00, 18 = 18:00)
   label: string;
@@ -26,6 +39,7 @@ export interface TimelineKeyframe {
   fogNear: number;
   fogFar: number;
   enableStars: boolean;
+  showSunMoon?: boolean;
   enableVisibleSun?: boolean;
   visibleSunSize?: number;
   visibleSunIntensity?: number;
@@ -295,6 +309,22 @@ export const DEFAULT_DAY_NIGHT_TIMELINE: TimelineKeyframe[] = [
   }
 ];
 
+function minuteHour(time: number) {
+  return Number.isFinite(time) ? Math.round(normalizeHour(time) * 60) % 1440 / 60 : 0;
+}
+
+export function normalizeStateSignals(state: Partial<TimelineKeyframe>) {
+  const intervals = Array.isArray(state.intervalSignals) ? state.intervalSignals
+    .filter(item => Number.isFinite(item?.time) && item.time >= 0 && typeof item.signal === "string" && item.signal.trim())
+    .map(item => ({ time: Math.round(item.time), signal: item.signal.trim(), mode: item.mode }))
+    .sort((a, b) => a.time - b.time) : [];
+  return {
+    ...(typeof state.signalStart === "string" && state.signalStart.trim() ? { signalStart: state.signalStart.trim() } : {}),
+    ...(typeof state.signalEnd === "string" && state.signalEnd.trim() ? { signalEnd: state.signalEnd.trim() } : {}),
+    ...(intervals.length ? { intervalSignals: intervals } : {})
+  };
+}
+
 export function normalizeTimelineKeyframe(
   keyframe: Partial<TimelineKeyframe>,
   index = 0
@@ -303,7 +333,11 @@ export function normalizeTimelineKeyframe(
   const defaults = getSkyboxPresetDefaults(skyType);
   return {
     id: keyframe.id || `kf_${index}`,
-    time: Math.round((((keyframe.time ?? 12) % 24) + 24) % 24 * 10) / 10,
+    time: minuteHour(keyframe.time ?? 12),
+    ...(Array.isArray(keyframe.cameraLayers) ? { cameraLayers: normalizeCameraLayers(keyframe.cameraLayers) } : {}),
+    ...(Number.isFinite(keyframe.cameraFadeMinutes) && keyframe.cameraFadeMinutes > 0
+      ? { cameraFadeMinutes: Math.min(1440, keyframe.cameraFadeMinutes) } : {}),
+    ...normalizeStateSignals(keyframe),
     label: keyframe.label || "Estado",
     icon: keyframe.icon || "",
     skyType,
@@ -326,6 +360,7 @@ export function normalizeTimelineKeyframe(
     fogNear: keyframe.fogNear ?? defaults.fogNear,
     fogFar: keyframe.fogFar ?? defaults.fogFar,
     enableStars: keyframe.enableStars ?? false,
+    showSunMoon: keyframe.showSunMoon !== false,
     enableVisibleSun: keyframe.enableVisibleSun ?? false,
     visibleSunSize: keyframe.visibleSunSize ?? 6,
     visibleSunIntensity: keyframe.visibleSunIntensity ?? 0,
@@ -338,52 +373,47 @@ export function normalizeTimelineKeyframe(
 }
 
 export function normalizeTimeline(timeline: TimelineKeyframe[] | undefined): TimelineKeyframe[] {
-  const list = timeline && timeline.length > 0 ? timeline : DEFAULT_DAY_NIGHT_TIMELINE;
-  return list
-    .map((keyframe, index) => normalizeTimelineKeyframe(keyframe, index))
-    .sort((a, b) => a.time - b.time);
+  const list = Array.isArray(timeline) && timeline.length ? timeline : DEFAULT_DAY_NIGHT_TIMELINE;
+  const states = list.slice(0, 1440).map((keyframe, index) => normalizeTimelineKeyframe(keyframe ?? {}, index));
+  // Older presets could create two states at the same hour. Keep both reachable.
+  const reserved = new Set(states.map(k => Math.round(k.time * 60)));
+  const seen = new Set<number>();
+  for (const state of states) {
+    let minute = Math.round(state.time * 60);
+    if (seen.has(minute)) {
+      while (reserved.has(minute)) minute = (minute + 1) % 1440;
+      reserved.add(minute);
+      state.time = minute / 60;
+    }
+    seen.add(minute);
+  }
+  return states.sort((a, b) => a.time - b.time);
 }
 
 export function formatTimeOfDayHHMM(timeOfDay: number): string {
-  const norm = ((timeOfDay % 24) + 24) % 24;
-  const hours = Math.floor(norm);
-  const minutes = Math.floor((norm - hours) * 60);
+  const total = Math.floor(normalizeHour(timeOfDay) * 60 + 1e-7) % 1440;
+  const hours = Math.floor(total / 60);
+  const minutes = total % 60;
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+}
+
+export function currentStateIndex(sorted: TimelineKeyframe[], hour: number) {
+  const next = sorted.findIndex(k => k.time > hour + 1e-9);
+  return next <= 0 ? sorted.length - 1 : next - 1;
 }
 
 export function interpolateTimelineState(
   timeline: TimelineKeyframe[] | undefined,
-  timeOfDay: number
+  timeOfDay: number,
+  nextMidnight?: TimelineKeyframe,
+  normalized = false
 ) {
-  const sorted = normalizeTimeline(timeline);
-
-  const normTime = ((timeOfDay % 24) + 24) % 24;
-
-  let k1 = sorted[sorted.length - 1];
-  let k2 = sorted[0];
-  const boundaryEpsilon = 0.0001;
-  const exactIndex = sorted.findIndex((keyframe) => {
-    const diff = Math.min(
-      Math.abs(keyframe.time - normTime),
-      Math.abs(keyframe.time - (normTime - 24)),
-      Math.abs(keyframe.time - (normTime + 24))
-    );
-    return diff <= boundaryEpsilon;
-  });
-
-  if (exactIndex !== -1 && sorted.length > 1) {
-    k1 = sorted[(exactIndex - 1 + sorted.length) % sorted.length];
-    k2 = sorted[exactIndex];
-  } else {
-    for (let i = 0; i < sorted.length; i++) {
-      if (sorted[i].time <= normTime) {
-        k1 = sorted[i];
-        k2 = sorted[(i + 1) % sorted.length];
-      }
-    }
-  }
-
-  let t1 = k1.time;
+  const sorted = normalized && timeline?.length ? timeline : normalizeTimeline(timeline);
+  const normTime = normalizeHour(timeOfDay);
+  const index = currentStateIndex(sorted, normTime);
+  const k1 = sorted[index];
+  const k2 = sorted[index + 1] ?? (normTime >= k1.time && nextMidnight ? nextMidnight : sorted[0]);
+  const t1 = k1.time;
   let t2 = k2.time;
   let currentT = normTime;
 
@@ -426,8 +456,8 @@ export function interpolateTimelineState(
   const lerpVisibleSunSize = THREE.MathUtils.lerp(k1.visibleSunSize ?? 6, k2.visibleSunSize ?? 6, blendFactor);
   const lerpVisibleSunIntensity = THREE.MathUtils.lerp(k1.visibleSunIntensity ?? 0, k2.visibleSunIntensity ?? 0, blendFactor);
 
-  const enableStars = lerpSunElev < 0 || (blendFactor < 0.5 ? k1.enableStars : k2.enableStars);
-  const enableSkyboxFog = blendFactor < 0.5 ? k1.enableSkyboxFog : k2.enableSkyboxFog;
+  const enableStars = k1.enableStars;
+  const enableSkyboxFog = k1.enableSkyboxFog;
   const pickFromNearest = <K extends keyof TimelineKeyframe>(key: K): TimelineKeyframe[K] => {
     return blendFactor < 0.5 ? k1[key] : k2[key];
   };
@@ -435,13 +465,13 @@ export function interpolateTimelineState(
   return {
     skyType: transitionMode === "instant" ? pickFromNearest("skyType") : k1.skyType,
     lightMode: pickFromNearest("lightMode"),
-    shadowQuality: pickFromNearest("shadowQuality"),
+    shadowQuality: k1.shadowQuality,
     sunColor: "#" + lerpSunCol.getHexString(),
     sunIntensity: lerpSunInt,
     ambientColor: "#" + lerpAmbCol.getHexString(),
     ambientIntensity: lerpAmbInt,
-    enableSunLight: pickFromNearest("enableSunLight"),
-    enableAmbientLight: pickFromNearest("enableAmbientLight"),
+    enableSunLight: k1.enableSunLight,
+    enableAmbientLight: k1.enableAmbientLight,
     sunElevation: lerpSunElev,
     sunAzimuth: lerpSunAzim,
     environmentIntensity: lerpEnvInt,
@@ -453,6 +483,7 @@ export function interpolateTimelineState(
     fogNear: lerpFogNear,
     fogFar: lerpFogFar,
     enableStars,
+    showSunMoon: k1.showSunMoon,
     enableVisibleSun: pickFromNearest("enableVisibleSun"),
     visibleSunSize: lerpVisibleSunSize,
     visibleSunIntensity: lerpVisibleSunIntensity,
@@ -466,6 +497,7 @@ export function interpolateTimelineState(
     k1,
     k2,
     factor,
+    durationHours: dt,
     transitionFactor: blendFactor
   };
 }
@@ -526,6 +558,10 @@ export function getKeyframeTimeAndDuration(timeline: TimelineKeyframe[] | undefi
   const index = sorted.findIndex(k => k.id === keyframeId);
   if (index === -1) return { startTime: 0, endTime: 24, duration: 24, rangeStr: "00:00 - 24:00" };
 
+  return keyframeRange(sorted, index);
+}
+
+export function keyframeRange(sorted: TimelineKeyframe[], index: number) {
   const currentKey = sorted[index];
   const nextKey = sorted[(index + 1) % sorted.length];
 
@@ -536,9 +572,9 @@ export function getKeyframeTimeAndDuration(timeline: TimelineKeyframe[] | undefi
   const endTimeStr = formatTimeOfDayHHMM(nextKey.time);
 
   return {
-    startTime: Math.round(currentKey.time * 10) / 10,
-    endTime: Math.round(nextKey.time * 10) / 10,
-    duration: Math.round(duration * 10) / 10,
+    startTime: currentKey.time,
+    endTime: nextKey.time,
+    duration: Math.round(duration * 60) / 60,
     rangeStr: `${startTimeStr} - ${endTimeStr}`
   };
 }
@@ -546,43 +582,30 @@ export function getKeyframeTimeAndDuration(timeline: TimelineKeyframe[] | undefi
 export function setKeyframeStartTime(timeline: TimelineKeyframe[] | undefined, keyframeId: string, newStartTime: number): TimelineKeyframe[] {
   const list = normalizeTimeline(timeline).map(k => ({ ...k }));
   const kf = list.find(k => k.id === keyframeId);
-  if (kf) {
-    kf.time = Math.round((((newStartTime % 24) + 24) % 24) * 10) / 10;
-  }
+  const target = minuteHour(newStartTime);
+  if (kf && !list.some(k => k !== kf && k.time === target)) kf.time = target;
   list.sort((a, b) => a.time - b.time);
   return list;
 }
 
 export function setKeyframeEndTime(timeline: TimelineKeyframe[] | undefined, keyframeId: string, newEndTime: number): TimelineKeyframe[] {
   const list = normalizeTimeline(timeline).map(k => ({ ...k }));
-  const sorted = [...list].sort((a, b) => a.time - b.time);
-  const index = sorted.findIndex(k => k.id === keyframeId);
-  if (index !== -1) {
-    const nextKey = sorted[(index + 1) % sorted.length];
-    const targetKf = list.find(k => k.id === nextKey.id);
-    if (targetKf) {
-      targetKf.time = Math.round((((newEndTime % 24) + 24) % 24) * 10) / 10;
-    }
-  }
-  list.sort((a, b) => a.time - b.time);
-  return list;
+  const index = list.findIndex(k => k.id === keyframeId);
+  if (index === -1 || list.length < 2) return list;
+  const current = list[index];
+  const next = list[(index + 1) % list.length];
+  const after = list[(index + 2) % list.length];
+  const duration = elapsedHours(current.time, minuteHour(newEndTime));
+  const limit = elapsedHours(current.time, after.time) || 24;
+  if (duration > 0 && duration < limit) next.time = minuteHour(newEndTime);
+  return list.sort((a, b) => a.time - b.time);
 }
 
 export function setKeyframeDuration(timeline: TimelineKeyframe[] | undefined, keyframeId: string, newDuration: number): TimelineKeyframe[] {
-  const list = normalizeTimeline(timeline).map(k => ({ ...k }));
-  const sorted = [...list].sort((a, b) => a.time - b.time);
-  const index = sorted.findIndex(k => k.id === keyframeId);
-  if (index !== -1) {
-    const currentKf = sorted[index];
-    const nextKey = sorted[(index + 1) % sorted.length];
-    const targetKf = list.find(k => k.id === nextKey.id);
-    if (targetKf) {
-      const calcEnd = (currentKf.time + Math.max(0.1, newDuration)) % 24;
-      targetKf.time = Math.round(calcEnd * 10) / 10;
-    }
-  }
-  list.sort((a, b) => a.time - b.time);
-  return list;
+  const list = normalizeTimeline(timeline);
+  const current = list.find(k => k.id === keyframeId);
+  if (!current || !(newDuration > 0 && newDuration < 24)) return list;
+  return setKeyframeEndTime(list, keyframeId, current.time + newDuration);
 }
 
 export function updateKeyframeLabel(timeline: TimelineKeyframe[] | undefined, keyframeId: string, newLabel: string): TimelineKeyframe[] {
@@ -732,7 +755,18 @@ export function addPresetKeyframeToTimeline(
     }
   }
 
-  const finalTime = customTime !== undefined ? ((customTime % 24) + 24) % 24 : defaultTime;
+  let finalTime = minuteHour(customTime ?? defaultTime);
+  // Place a preset halfway to the next state when its preferred time is taken.
+  if (list.some(k => k.time === finalTime)) {
+    const next = list.find(k => k.time > finalTime)?.time ?? list[0].time + 24;
+    finalTime = minuteHour((finalTime + next) / 2);
+    if (list.some(k => k.time === finalTime)) {
+      const taken = new Set(list.map(k => k.time));
+      const free = Array.from({ length: 1440 }, (_, i) => i / 60).find(t => !taken.has(t));
+      if (free === undefined) return list;
+      finalTime = free;
+    }
+  }
   const finalLabel = customLabel || defaultLabel;
 
   if (!baseTemplate.sunColor) {
@@ -758,6 +792,7 @@ export function addPresetKeyframeToTimeline(
       fogNear: interpolated.fogNear,
       fogFar: interpolated.fogFar,
       enableStars: interpolated.enableStars,
+      showSunMoon: interpolated.showSunMoon,
       enableVisibleSun: interpolated.enableVisibleSun,
       visibleSunSize: interpolated.visibleSunSize,
       visibleSunIntensity: interpolated.visibleSunIntensity,
@@ -773,7 +808,7 @@ export function addPresetKeyframeToTimeline(
   const newKf: TimelineKeyframe = normalizeTimelineKeyframe({
     ...baseTemplate,
     id: newId,
-    time: Math.round(finalTime * 10) / 10,
+    time: finalTime,
     label: finalLabel,
     icon: baseTemplate.icon || ""
   }, list.length);
@@ -795,6 +830,6 @@ export function removeKeyframeFromTimeline(
   keyframeId: string
 ): TimelineKeyframe[] {
   const list = normalizeTimeline(timeline).map(k => ({ ...k }));
-  if (list.length <= 2) return list; // Cannot remove if 2 or fewer keyframes
+  if (list.length <= 1) return list;
   return list.filter(k => k.id !== keyframeId);
 }

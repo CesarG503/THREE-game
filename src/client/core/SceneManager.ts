@@ -7,7 +7,8 @@ import { Sky } from "three/addons/objects/Sky.js";
 import { SunMoonVisual } from "./SunMoonVisual";
 import { normalizeSolarVisualTimeline, sampleSolarVisualPoints } from "../platform/solarVisualTimeline";
 import { getSkyboxPresetDefaults } from "../platform/skyboxPresets";
-import { calculateSolarCyclePosition, interpolateTimelineState } from "../platform/timelineDefaults";
+import { sampleCameraLayers } from "../fx/DayCameraLayers";
+import { calculateSolarCyclePosition, interpolateTimelineState, type TimelineKeyframe } from "../platform/timelineDefaults";
 import type { DeathCubeEnvironmentConfig } from "../types/experienceMode.types";
 import { DeathCubeEnvironment } from "../ui/deathScreen/DeathCubeEnvironment";
 import { MapLandscapeLayer } from "../procedural/landscapes/MapLandscape";
@@ -31,6 +32,8 @@ export class SceneManager {
   renderer: THREE.WebGLRenderer;
   animatedTextures: AnimatedTextureRuntime;
   cameraShaders: CameraShaderPipeline;
+  private lastCameraLayers?: ReturnType<typeof sampleCameraLayers>;
+  get activeCameraLayers() { return this.lastCameraLayers; }
   ambientLight: THREE.AmbientLight;
   dirLight: THREE.DirectionalLight;
   stars: THREE.Points | null;
@@ -434,13 +437,23 @@ export class SceneManager {
     }
   }
 
-  updateLightingAndSky(config: any) {
+  updateLightingAndSky(config: any, nextMidnight?: TimelineKeyframe) {
     if (!config) return;
     this.savedLandscape = config.landscape3d ?? null;
     this.refreshLandscape();
 
+    const isDynamicCycle = config.timeOfDay !== undefined || !!config.enableDayNightCycle || !!config.isCycleSimulating;
+    const interpolated = isDynamicCycle
+      ? interpolateTimelineState(config.dayNightTimeline, config.timeOfDay ?? 12, nextMidnight, true) : null;
+    const visualConfig = interpolated ? { ...config, ...interpolated } : config;
+    const layers = sampleCameraLayers(config.cameraLayers ?? [], interpolated);
+    if (layers !== this.lastCameraLayers) {
+      this.cameraShaders.configure(layers);
+      this.lastCameraLayers = layers;
+    }
+
     // 1. Shadow Quality configuration (High Performance default)
-    const shadowQuality = config.shadowQuality || "medium";
+    const shadowQuality = visualConfig.shadowQuality || "medium";
     const renderDistance = this.currentRenderDistance || 100;
     
     if (shadowQuality !== this.lastShadowQuality || renderDistance !== this.lastFrustumRenderDistance) {
@@ -493,15 +506,6 @@ export class SceneManager {
     }
 
     // 2. Light Mode & Preset Setup
-    const isDynamicCycle = config.timeOfDay !== undefined || !!config.enableDayNightCycle || !!config.isCycleSimulating;
-    let interpolated: any = null;
-
-    if (isDynamicCycle) {
-      const timeOfDay = config.timeOfDay !== undefined ? config.timeOfDay : 12;
-      interpolated = interpolateTimelineState(config.dayNightTimeline, timeOfDay);
-    }
-
-    const visualConfig = isDynamicCycle && interpolated ? { ...config, ...interpolated } : config;
     const lightMode = visualConfig.lightMode || config.lightMode || "day";
     const skyOverride = this.deathSkyOverride;
     const skyType = skyOverride ? `${SKYBOX_PREFIX}${skyOverride}` : (visualConfig.skyType || config.skyType || "day");
@@ -711,7 +715,7 @@ export class SceneManager {
     const sunVisual = sampleSolarVisualPoints(visualTimeline.sun, solarTime);
     const moonVisual = sampleSolarVisualPoints(visualTimeline.moon, solarTime);
     this.sunMoonVisual.setState(this.sunVec, {
-      enabled: config.enableSolarVisual !== false,
+      enabled: config.enableSolarVisual !== false && visualConfig.showSunMoon !== false,
       useShaderSky: isShaderSky && !isSkyboxTransitionManaged,
       skyTurbidity: visualConfig.skyTurbidity ?? 10,
       skyRayleigh: visualConfig.skyRayleigh ?? 2,

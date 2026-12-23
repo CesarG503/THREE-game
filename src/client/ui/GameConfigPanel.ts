@@ -1,5 +1,7 @@
 // @ts-nocheck
 
+import { formatTimeOfDayHHMM } from "../platform/timelineDefaults"
+import { intervalOffset } from "../platform/dayCycle"
 import { UIPositionSelector } from "./UIPositionSelector"
 import { ExperienceModeEditor } from "./ExperienceModeEditor"
 import { normalizeExperienceModesConfig } from "../types/experienceMode.types"
@@ -103,7 +105,9 @@ export class GameConfigPanel {
         clearBtn.style.cssText = "background: #622; color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer;"
         clearBtn.onclick = () => {
             if (confirm("¿Borrar toda la configuración de la partida?")) {
+                if (this.logicSystem.configRuntime.hasStarted) this.logicSystem.stopConfig()
                 this.logicSystem.gameConfig.sequences = []
+                delete this.logicSystem.gameConfig.environmentCycle
                 this.syncConfig()
                 this.render()
             }
@@ -626,9 +630,51 @@ export class GameConfigPanel {
         simCtn.appendChild(timeContainer)
 
         container.appendChild(simCtn)
+        const link = document.createElement("div")
+        link.className = "day-link"
+        const check = this.cycleCheck = document.createElement("input")
+        check.type = "checkbox"
+        const cycleLabel = document.createElement("label")
+        cycleLabel.append(check, "Sincronizar ciclo del entorno")
+        const hour = this.cycleHour = document.createElement("input")
+        hour.type = "time"
+        hour.required = true
+        const hourLabel = document.createElement("label")
+        hourLabel.append("Hora inicial", hour)
+        const live = this.cycleLive = document.createElement("output")
+        link.append(cycleLabel, hourLabel, live)
+        container.append(link)
+        check.onchange = hour.onchange = () => {
+            const [h, m] = (hour.value || "00:00").split(":").map(Number)
+            this.logicSystem.gameConfig.environmentCycle = { enabled: check.checked, startHour: h + m / 60 }
+            this.refreshCycleLink()
+            if (!this.logicSystem.gameConfig.sequences.length) this.render()
+            this.syncConfig()
+        }
+    }
+
+    refreshCycleLink() {
+        if (!this.cycleCheck) return
+        const link = this.logicSystem.gameConfig.environmentCycle
+        const running = this.logicSystem.configRuntime.hasStarted
+        this.cycleCheck.checked = !!link?.enabled
+        this.cycleCheck.disabled = running
+        this.cycleHour.disabled = running || !link?.enabled
+        this.cycleHour.value = formatTimeOfDayHHMM(link?.startHour ?? 0)
+        this.updateCycleClock()
+    }
+
+    updateCycleClock() {
+        if (!this.cycleLive) return
+        const env = this.game.environmentConfig
+        const cycle = this.game.dayCycle
+        const profile = env?.dayNightProfiles?.find(p => p.id === env.activeTimelineProfileId)
+        const status = cycle?.linked ? `Día ${cycle.day + 1} · ${profile?.name} · ${formatTimeOfDayHHMM(env.timeOfDay)}` : ""
+        if (this.cycleLive.textContent !== status) this.cycleLive.textContent = status
     }
 
     updatePlayState(isPlaying, isPaused) {
+        this.refreshCycleLink()
         if (!this.playBtn || !this.pauseBtn) return
 
         if (isPlaying && !isPaused) {
@@ -651,6 +697,7 @@ export class GameConfigPanel {
     }
 
     updateTotalTime(seconds) {
+        this.updateCycleClock()
         if (!this.timeDisplay) return
         const m = Math.floor(seconds / 60)
         const s = Math.floor(seconds % 60)
@@ -659,7 +706,7 @@ export class GameConfigPanel {
 
     highlightBlock(index) {
         if (!this.sequenceList) return
-        const children = Array.from(this.sequenceList.children)
+        const children = Array.from(this.sequenceList.querySelectorAll(".game-config-block"))
         const shouldScroll = this.lastHighlightedIndex !== index && this.container && this.container.offsetParent !== null
         let activeChild = null
 
@@ -722,6 +769,7 @@ export class GameConfigPanel {
     }
 
     render() {
+        this.refreshCycleLink()
         if (this.contentModes && this.contentModes.style.display !== "none") {
             this.renderExperienceModes();
         }
@@ -733,7 +781,12 @@ export class GameConfigPanel {
         const seq = this.logicSystem.gameConfig.sequences
 
         if (seq.length === 0) {
-            this.sequenceList.innerHTML = "<div style='color:#666; text-align:center; padding:20px;'>No hay bloques de lógica. Agrega uno arriba.</div>"
+            const empty = document.createElement("div")
+            empty.style.cssText = "color:#9eabb3;text-align:center;padding:20px;font-size:13px;"
+            empty.textContent = this.logicSystem.gameConfig.environmentCycle?.enabled
+                ? "Pulsa ▶ para simular el entorno y sus señales. Puedes añadir bloques de lógica en cualquier momento."
+                : "No hay bloques de lógica. Agrega uno arriba."
+            this.sequenceList.append(empty)
             return
         }
 
@@ -989,12 +1042,12 @@ export class GameConfigPanel {
         `
     }
 
-    createTextInput(val, onChange) {
+    createTextInput(val, onChange, sync = true) {
         const input = document.createElement('input')
         input.type = 'text'
         input.value = val
         input.style.cssText = "background: #222; border: 1px solid #555; color: white; padding: 2px 5px; width: 120px;"
-        input.onchange = (e) => { onChange(e.target.value); this.syncConfig(); }
+        input.onchange = (e) => { onChange(e.target.value); if (sync) this.syncConfig(); }
         return input
     }
 
@@ -1009,7 +1062,7 @@ export class GameConfigPanel {
         return input
     }
 
-    createTimeInputGroup(initialTime, onChange) {
+    createTimeInputGroup(initialTime, onChange, sync = true) {
         const container = document.createElement('div')
         container.style.cssText = "display: flex; align-items: center; gap: 2px;"
 
@@ -1031,9 +1084,9 @@ export class GameConfigPanel {
             inp.placeholder = placeholder
             inp.style.cssText = "background: #222; border: 1px solid #555; color: white; width: 40px; text-align: center; padding: 2px;"
             inp.onchange = (e) => {
-                setVal(parseFloat(e.target.value) || 0)
+                setVal(Math.max(0, Math.floor(Number(e.target.value) || 0)))
                 updateTime()
-                this.syncConfig()
+                if (sync) this.syncConfig()
             }
             return inp
         }
@@ -1047,20 +1100,21 @@ export class GameConfigPanel {
         return container
     }
 
-    openSignalConfig(block, onSelectCallback = null) {
+    openSignalConfig(block, onSelectCallback = null, onSaveState = null) {
+        const sync = () => { if (!onSaveState) this.syncConfig() }
         const isSelectionMode = !!onSelectCallback
         // UI Overlay
         const overlay = document.createElement('div')
         overlay.style.cssText = `
             position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(0, 0, 0, 0.85); z-index: 6000;
+            background: rgba(0, 0, 0, 0.85); z-index: 100005;
             display: flex; align-items: center; justify-content: center;
         `
 
         const panel = document.createElement('div')
         panel.style.cssText = `
             background: #222; border: 1px solid #444; border-radius: 12px;
-            width: 700px; max-height: 80vh; padding: 25px; display: flex; flex-direction: column; gap: 15px;
+            width: min(700px, 90vw); box-sizing: border-box; max-height: 80vh; padding: 25px; display: flex; flex-direction: column; gap: 15px;
             box-shadow: 0 0 40px rgba(0,0,0,0.6); font-family: sans-serif;
         `
         overlay.appendChild(panel)
@@ -1082,9 +1136,19 @@ export class GameConfigPanel {
         const durationInfo = document.createElement('div')
         durationInfo.innerHTML = `<span style="color:#aaa;">Duración del Bloque:</span> <span style="color:#0ff; font-family:monospace; font-size:14px;">${h}h ${m}m ${s}s</span>`
 
+        if (onSaveState) {
+            durationInfo.textContent = `${block.label} · ${formatTimeOfDayHHMM(block.time)} · ${h}h ${m}m`
+            durationInfo.style.cssText = "font-size:13px;color:#79e0da"
+        }
         header.appendChild(title)
         header.appendChild(durationInfo)
         panel.appendChild(header)
+        if (onSaveState) {
+            const note = document.createElement("small")
+            note.style.color = "#b6cbd4"
+            note.textContent = "Usa horas, minutos y segundos del entorno. Elige el tiempo desde el inicio del estado o una hora del día. Las señales fuera del intervalo se omiten."
+            panel.append(note)
+        }
 
 
         // --- Signal Timeline Container ---
@@ -1116,10 +1180,10 @@ export class GameConfigPanel {
 
         rowStart.innerHTML = `<strong style="color:#0f0; width: 60px;">T: 0s</strong>`
         const lblStart = document.createElement('span')
-        lblStart.textContent = "INICIO DEL BLOQUE"
+        lblStart.textContent = onSaveState ? "INICIO DEL ESTADO" : "INICIO DEL BLOQUE"
         lblStart.style.cssText = "flex:1; color: #888; font-size: 12px; font-style: italic;"
 
-        const inputStart = this.createTextInput(block.signalStart || "", (val) => block.signalStart = val)
+        const inputStart = this.createTextInput(block.signalStart || "", (val) => block.signalStart = val, !onSaveState)
         inputStart.placeholder = "Nombre señal inicio..."
         inputStart.style.width = "200px"
 
@@ -1137,7 +1201,8 @@ export class GameConfigPanel {
         const renderIntervals = () => {
             // Sort intervals by time
             if (!block.intervalSignals) block.intervalSignals = []
-            block.intervalSignals.sort((a, b) => a.time - b.time)
+            const offset = item => onSaveState ? intervalOffset(item, block.time) : item.time
+            block.intervalSignals.sort((a, b) => offset(a) - offset(b))
 
             // Remove old interval rows (keep start/end fixed, complicated loop, better to rebuild timeline middle)
             // Strategy: Clear timeline content EXCEPT start/end is tricky? 
@@ -1151,7 +1216,7 @@ export class GameConfigPanel {
                 const row = document.createElement('div')
 
                 // Validation
-                const isOutOfRange = intSig.time > (block.duration || 0)
+                const isOutOfRange = offset(intSig) > (block.duration || 0)
                 const borderColor = isOutOfRange ? "#cc0" : "#aaa"
                 const bgColor = isOutOfRange ? "#332" : "#2a2a2a"
 
@@ -1162,7 +1227,7 @@ export class GameConfigPanel {
                     if (isSelectionMode) return; // No edit
                     intSig.time = newTime
                     renderIntervals()
-                })
+                }, !onSaveState)
                 // Disable inputs manually if selection mode
                 if (isSelectionMode) {
                     Array.from(timeGroup.querySelectorAll('input')).forEach(i => i.disabled = true)
@@ -1179,11 +1244,11 @@ export class GameConfigPanel {
                     if (intSig.mode === m) opt.selected = true
                     modeSel.appendChild(opt)
                 })
-                modeSel.onchange = (e) => { intSig.mode = e.target.value; this.syncConfig(); }
+                modeSel.onchange = (e) => { intSig.mode = e.target.value; sync(); if (onSaveState) renderIntervals(); }
                 if (isSelectionMode) modeSel.disabled = true;
 
                 // Signal Name
-                const sIn = this.createTextInput(intSig.signal, (v) => intSig.signal = v)
+                const sIn = this.createTextInput(intSig.signal, (v) => intSig.signal = v, !onSaveState)
                 sIn.placeholder = "Nombre señal..."
                 sIn.style.flex = "1"
                 if (isOutOfRange) sIn.style.color = "#cc0"
@@ -1195,7 +1260,7 @@ export class GameConfigPanel {
                 del.style.cssText = "background: #422; color: #fcc; border: none; padding: 5px; border-radius: 4px; cursor: pointer;"
                 del.onclick = () => {
                     block.intervalSignals.splice(idx, 1)
-                    this.syncConfig()
+                    sync()
                     renderIntervals()
                 }
                 if (isSelectionMode) del.style.display = "none"
@@ -1239,7 +1304,7 @@ export class GameConfigPanel {
             btn.onmouseleave = () => btn.style.background = "#333"
             btn.onclick = () => {
                 block.intervalSignals.push({ time: Math.floor((block.duration || 0) / 2), signal: "signal_event", mode: "Activar al transcurrir" })
-                this.syncConfig()
+                sync()
                 renderIntervals()
             }
             row.appendChild(btn)
@@ -1252,10 +1317,10 @@ export class GameConfigPanel {
 
         rowEnd.innerHTML = `<strong style="color:#f44; width: 60px;">T: FIN</strong>`
         const lblEnd = document.createElement('span')
-        lblEnd.textContent = "FINAL DEL BLOQUE"
+        lblEnd.textContent = onSaveState ? "FINAL DEL ESTADO" : "FINAL DEL BLOQUE"
         lblEnd.style.cssText = "flex:1; color: #888; font-size: 12px; font-style: italic;"
 
-        const inputEnd = this.createTextInput(block.signalEnd || "", (val) => block.signalEnd = val)
+        const inputEnd = this.createTextInput(block.signalEnd || "", (val) => block.signalEnd = val, !onSaveState)
         inputEnd.placeholder = "Nombre señal final..."
         inputEnd.style.width = "200px"
         if (isSelectionMode) inputEnd.disabled = true;
@@ -1281,7 +1346,15 @@ export class GameConfigPanel {
         closeBtn.style.cssText = "background: #44f; color: white; border: none; padding: 10px 20px; font-size: 14px; border-radius: 4px; cursor: pointer;"
         closeBtn.onclick = () => {
             document.body.removeChild(overlay)
-            if (!isSelectionMode) this.render()
+            if (onSaveState) onSaveState(block)
+            else if (!isSelectionMode) this.render()
+        }
+        if (onSaveState) {
+            const cancel = document.createElement("button")
+            cancel.textContent = "Cancelar"
+            cancel.style.cssText = "padding:10px 16px;margin-right:10px;color:white;background:#444;border:0;border-radius:4px;cursor:pointer"
+            cancel.onclick = () => overlay.remove()
+            footer.append(cancel)
         }
         footer.appendChild(closeBtn)
         panel.appendChild(footer)

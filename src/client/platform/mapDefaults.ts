@@ -8,6 +8,7 @@ export interface SavedMapData {
 	objects: unknown[];
 	gameConfig: {
 		sequences: unknown[];
+		environmentCycle?: { enabled: boolean; startHour: number };
 		experienceModes?: unknown[];
 		activeExperienceModeId?: string;
 		screens?: MapScreensConfig;
@@ -49,8 +50,10 @@ export interface SavedMapData {
 		ceilingGroups?: any[];
 		customGridCeilingGroups?: Record<string, string>;
 		customGridCeilingShapes?: Record<string, string>;
-		dayNightTimeline?: any[];
-		dayNightProfiles?: any[];
+		cameraLayers?: import("../fx/CameraShaderSettings").CameraLayer[];
+		dayCycleMode?: import("../types/game.types").DayCycleMode;
+		dayNightTimeline?: import("./timelineDefaults").TimelineKeyframe[];
+		dayNightProfiles?: import("../types/game.types").DayNightProfile[];
 		activeTimelineProfileId?: string;
 		selectedEnvironmentStateId?: string | null;
 		solarPathEnabled?: boolean;

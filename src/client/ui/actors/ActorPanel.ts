@@ -3,6 +3,7 @@ import { createActorEditor } from "./actorEditing";
 import { ActorPortrait } from "./ActorPortrait";
 import { ActorCharacterTab } from "./ActorCharacterTab";
 import { ActorRoutineTab } from "./ActorRoutineTab";
+import { ActorTalkTab } from "./ActorTalkTab";
 import { placeFields, placeHandles } from "./ActorPlacePanel";
 import { ActorWorldOverlay } from "./ActorWorldOverlay";
 import { objectPlaces, toWorld, worldYaw } from "./actorPlaces";
@@ -63,7 +64,7 @@ export class ActorPanel implements ActorPanelContext {
 		ensureActorStyles();
 		this.editor = createActorEditor(game);
 		this.overlay = new ActorWorldOverlay(game);
-		this.tabs = [new ActorCharacterTab(this), new ActorRoutineTab(this)];
+		this.tabs = [new ActorCharacterTab(this), new ActorRoutineTab(this), new ActorTalkTab(this)];
 		this.head.append(this.status, this.nameSlot, button("Cerrar", () => game.editorSelection?.clear("scene"), { icon: "x", iconOnly: true, class: "va-close ghost" }));
 		this.root.append(this.head, this.tabBar, this.body, this.warnings, this.foot);
 		// Editor shortcuts (Delete, C, H…) act on the scene: they must not fire from a focused panel button.

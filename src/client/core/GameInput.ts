@@ -144,6 +144,8 @@ export function setupGameInput(this: Game) {
 			return;
 		}
 
+		// With the character panel open the game keys rest, but the creator still tries F on the actor.
+		if (key === "f" && !e.repeat && this.gameMode === "editor" && this.actorPanel?.isOpen && this.actorDialogue?.press()) { e.preventDefault(); return; }
 		if (this.interaction?.blocksGameplay || (this.inputManager && !this.inputManager.enabled)) return;
 
 		if (key === "r") {
@@ -187,6 +189,7 @@ export function setupGameInput(this: Game) {
 				this.isFKeyDown = true;
 				return;
 			}
+			if (this.actorDialogue?.press()) { e.preventDefault(); return; }
 			const charPos = this.character.getPosition();
 
 			let openedCameraPanel = false;

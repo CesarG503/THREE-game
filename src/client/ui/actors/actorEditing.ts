@@ -30,6 +30,8 @@ function createEditor<T>(game: EditorGame, key: "actor" | "places", normalize: (
   const record = (uuid: string, label: string, before: T, after: T) => {
     if (JSON.stringify(before) === JSON.stringify(after)) return;
     game.editorHistory.execute({ name: label, execute: () => write(uuid, after), undo: () => write(uuid, before) });
+    // Once more now that the history has it, so "Deshacer" lights up.
+    game.actorPanel?.actorChanged(uuid);
   };
   return {
     apply(object: EditedObject, label: string, next: T) { record(object.userData.uuid, label, read(object), normalize(next)); },

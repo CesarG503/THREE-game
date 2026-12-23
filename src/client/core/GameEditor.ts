@@ -898,6 +898,7 @@ export function emitSignal(this: any, signalId: string) {
 
 	// Death experience phases can wait for map signals.
 	this.deathManager?.onLogicSignal?.(signalId);
+	this.actorSystem?.onSignal(signalId);
 	// The Viper Motion HUD presents signals; it never acts on them.
 	this.motionHud?.onLogicSignal(signalId);
 	worldMotionFeed.onLogicSignal(signalId);

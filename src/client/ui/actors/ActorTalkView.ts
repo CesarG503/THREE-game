@@ -8,16 +8,17 @@ const CSS = `
 .vat-bubble,.vat-prompt,.vat-dialog { position:fixed; z-index:9000; box-sizing:border-box; color:var(--viper-text); background:var(--viper-surface); border:1px solid var(--viper-accent); border-radius:var(--viper-radius-md); font-family:var(--viper-font-ui); box-shadow:0 8px 24px rgba(0,0,0,.4); }
 .vat-bubble { top:0; left:0; max-width:calc(100vw - 24px); padding:8px 12px; overflow-wrap:anywhere; transition:opacity 180ms; pointer-events:none; }
 .vat-name { font-family:var(--viper-font-display); font-weight:700; color:var(--viper-accent); }
-.vat-prompt { bottom:calc(12px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); min-height:44px; padding:8px 16px; cursor:pointer; }
+.vat-prompt { bottom:calc(112px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); min-height:44px; padding:8px 16px; cursor:pointer; }
 .vat-dialog { bottom:calc(12px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); width:min(680px, calc(100vw - 24px)); max-height:60vh; display:flex; flex-direction:column; padding:16px; gap:10px; }
 .vat-dialog.vat-menu { width:min(340px, calc(100vw - 24px)); left:calc(50% + 24px); top:50%; bottom:auto; transform:translateY(-50%); }
 .vat-header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .vat-content { overflow-y:auto; min-height:0; }
 .vat-message { font-size:16px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; margin-bottom:12px; }
 .vat-choices { display:flex; flex-direction:column; gap:8px; }
-.vat-button { min-height:44px; border:1px solid var(--viper-muted); border-radius:var(--viper-radius-sm); color:var(--viper-text); background:var(--viper-bg); font:15px var(--viper-font-ui); text-align:left; padding:8px 12px; cursor:pointer; }
+.vat-button { min-height:44px; border:1px solid rgba(148,163,184,.35); border-radius:var(--viper-radius-sm); color:var(--viper-text); background:var(--viper-bg); font:15px var(--viper-font-ui); text-align:left; padding:8px 12px; cursor:pointer; }
 .vat-button:hover { border-color:var(--viper-accent); }
 .vat-button:focus-visible,.vat-prompt:focus-visible { outline:2px solid var(--viper-accent); outline-offset:2px; }
+@media(min-width:1000px) { body.viper-actor-open .vat-dialog:not(.vat-menu),body.viper-actor-open .vat-prompt { left:calc(50% - 196px); max-width:calc(100vw - 420px); } body.viper-actor-open .vat-dialog.vat-menu { left:calc(50% - 170px); } }
 @media(max-width:699px) { .vat-dialog.vat-menu { left:50%; top:auto; bottom:calc(12px + env(safe-area-inset-bottom)); transform:translateX(-50%); } }
 @media(prefers-reduced-motion:reduce) { .vat-bubble { transition:none; } }
 `;

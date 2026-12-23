@@ -870,6 +870,7 @@ export function animate(this: any) {
 	this.raceRuntime?.update(dt);
 	this.actorSystem?.update(dt);
 	this.actorPanel?.update(dt);
+	this.actorDialogue?.update(dt);
 	this.updateCollisionLogic(dt);
 	this.updateButtonInteraction(dt);
 

@@ -115,6 +115,8 @@ export class PrefabSerializer {
 			if (obj.textureAssetId && typeof obj.textureAssetId === "string") {
 				assets.add(obj.textureAssetId);
 			}
+			const look = obj.logicProperties?.actor?.appearance?.assetId;
+			if (look && typeof look === "string") assets.add(look);
 		});
 
 		return {

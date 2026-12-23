@@ -116,3 +116,46 @@ test('an actor climbs steps and ramps, comes down, and refuses a cliff face', ()
   assert.ok(at('ramp').x > 2.9 && at('ramp').y > 1.2, `ramp ${at('ramp').x} ${at('ramp').y}`); assert.ok(at('cliff').x < 2 && at('cliff').y < 0.02);
   s.system.dispose();
 });
+
+const talkActor = (reactions = [], extraRoutines = []) => ({
+  conversations: [{ id: 'c1', name: 'Hola', style: 'dialogue', startNodeId: 'n1', nodes: [{ id: 'n1', text: 'Hola', choices: [] }] }],
+  reactions, routines: [createDefaultActor().routines[0], ...extraRoutines],
+});
+const near = (id, effect, more = {}) => ({ id, trigger: 'near', radius: 4, cooldown: 1, effect, ...more });
+
+test('a conversation holds the actor for one person, faces them and then the route goes on', () => {
+  const s = stage(); const player = new THREE.Vector3(2, 0, 2); s.game.character = { getPosition: () => player };
+  s.add('a', [0, 0, 0], [point('p', 6, 0)], talkActor([{ id: 'r', trigger: 'interact', radius: 3, cooldown: 1, effect: { type: 'talk', conversationId: 'c1' } }]));
+  s.game.gameMode = 'play'; s.run(1);
+  assert.equal(s.system.talkTarget(player).conversationId, 'c1');
+  assert.equal(s.system.beginTalk('a', 'c1'), true); assert.equal(s.system.beginTalk('a', 'c1'), false);
+  const x = s.system.getBody('a').position.x; s.run(1);
+  assert.ok(Math.abs(s.system.getBody('a').position.x - x) < 0.05); assert.equal(s.system.talkTarget(player).busy, true);
+  s.system.endTalk('a'); s.run(4); assert.ok(s.system.getBody('a').position.x > 5.9);
+  s.system.dispose();
+});
+
+test('a wall between them hides the actor from F and from near reactions', () => {
+  const s = stage(); const player = new THREE.Vector3(0, 0, 2); s.game.character = { getPosition: () => player };
+  const wall = s.world.createCollider(RAPIER.ColliderDesc.cuboid(3, 2, 0.1).setTranslation(0, 2, 1));
+  const said = []; s.system.onSay((_, text) => said.push(text));
+  s.add('a', [0, 0, 0], [], talkActor([near('r1', { type: 'say', text: 'hola' }), { id: 'r2', trigger: 'interact', radius: 3, cooldown: 1, effect: { type: 'talk', conversationId: 'c1' } }]));
+  s.game.gameMode = 'play'; s.run(2); assert.deepEqual(said, []); assert.equal(s.system.talkTarget(player), null);
+  s.world.removeCollider(wall, false); s.run(5); assert.deepEqual(said, ['hola']); assert.ok(s.system.talkTarget(player));
+  s.system.dispose();
+});
+
+test('an answer can send the actor on another route and it comes back to its own', () => {
+  const s = stage(); s.add('a', [0, 0, 0], [point('p', 6, 0)], talkActor([], [{ id: 'guia', name: 'Guía', mode: 'once', busy: 'wait', busyWaitSeconds: 5, points: [point('g', 0, 3)] }]));
+  s.game.gameMode = 'play'; s.run(1); s.system.beginTalk('a', 'c1'); s.system.endTalk('a');
+  s.system.applyChoice('a', { type: 'routine', routineId: 'guia' }); let far = 0;
+  s.run(8, () => { far = Math.max(far, s.system.getBody('a').position.z); }); assert.ok(far > 2.8, `z=${far}`);
+  const at = s.system.getBody('a').position; assert.ok(at.x > 5.9 && Math.abs(at.z) < 0.1); s.system.dispose();
+});
+
+test('signals start reactions once and an actor answering its own signal cannot loop', () => {
+  const s = stage(); s.game.emitSignal = (id) => { s.signals.push(id); s.system.onSignal(id); };
+  s.add('a', [0, 0, 0], [], talkActor([{ id: 'r', trigger: 'signal', signal: 'eco', radius: 3, cooldown: 1, effect: { type: 'signal', signal: 'eco' } }]));
+  s.game.gameMode = 'play'; s.run(0.5); s.game.emitSignal('eco');
+  assert.deepEqual(s.signals, ['eco', 'eco']); s.run(1); s.system.dispose();
+});

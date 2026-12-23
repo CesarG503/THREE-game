@@ -1,7 +1,9 @@
 import * as THREE from "three";
+import RAPIER from "@dimforge/rapier3d-compat";
 import { ActorBody } from "./ActorBody";
+import { ActorReactions } from "./ActorReactions";
 import { ActorRunner, type ActorWorld } from "./ActorRunner";
-import { ACTOR_OBJECT_TYPE, normalizeActor, normalizePlaces, type ActorAction, type ActorDefinition } from "../../../server/shared/actorContract";
+import { ACTOR_OBJECT_TYPE, MAIN_ROUTINE_ID, normalizeActor, normalizePlaces, type ActorAction, type ActorChoiceResult, type ActorDefinition, type ActorReactionEffect } from "../../../server/shared/actorContract";
 import { findEmote } from "../character/emotes/emoteConfig";
 
 interface Entry {
@@ -16,7 +18,13 @@ interface Entry {
 	idle: boolean;
 	loadWait: number;
 	floorWait: number;
+	reactions: ActorReactions;
+	/** Someone is talking to it: the routine waits and it faces them. */
+	talking: string | null;
+	/** A short look or emote that a reaction plays over the routine. */
+	gesture: { remaining: number; look: boolean } | null;
 }
+export interface ActorTalkTarget { uuid: string; name: string; conversationId: string; busy: boolean }
 export interface ActorLogLine { text: string; level: "info" | "warn" | "signal" }
 export interface ActorPreviewState { uuid: string | null; status: "stopped" | "playing" | "paused"; label: string; log: ActorLogLine[] }
 
@@ -24,6 +32,14 @@ const SCAN_SECONDS = 0.25;
 const LOAD_WAIT_SECONDS = 5;
 const FLOOR_WARNING_SECONDS = 3;
 const LOG_LINES = 30;
+const LOOK_SECONDS = 2.5;
+const SAY_SECONDS = 4;
+/** Reach of the F key, the same as every other interaction in the game. */
+export const TALK_REACH = 3;
+const CHEST = 1.2;
+/** Same as a character: sees walls and floors, not players or actors. */
+const SIGHT_GROUPS = (0x0002 << 16) | 0xfffd;
+const RIVALS = new Set(["interaction_button", "gravity_sphere", "camera_panel", "motorbike"]);
 
 function listen<T>(set: Set<T>, callback: T): () => void {
 	set.add(callback);
@@ -38,6 +54,7 @@ export class ActorSystem {
 	private previewListeners = new Set<() => void>();
 	private sayListeners = new Set<(uuid: string, text: string, seconds: number) => void>();
 	private talkListeners = new Set<(uuid: string, conversationId: string, seconds: number) => void>();
+	private inviteListeners = new Set<(uuid: string, conversationId: string) => void>();
 	private sinceScan = SCAN_SECONDS;
 	private simulating = false;
 	readonly previewState: ActorPreviewState = { uuid: null, status: "stopped", label: "Detenido", log: [] };
@@ -47,6 +64,9 @@ export class ActorSystem {
 	onPreviewChange(cb: () => void) { return listen(this.previewListeners, cb); }
 	onSay(cb: (uuid: string, text: string, seconds: number) => void) { return listen(this.sayListeners, cb); }
 	onTalk(cb: (uuid: string, conversationId: string, seconds: number) => void) { return listen(this.talkListeners, cb); }
+	/** A reaction opens a conversation by itself. */
+	onInvite(cb: (uuid: string, conversationId: string) => void) { return listen(this.inviteListeners, cb); }
+	getDefinition(uuid: string): ActorDefinition | null { return this.actors.get(uuid)?.definition ?? null; }
 	getBody(uuid: string): ActorBody | null { return this.actors.get(uuid)?.body ?? null; }
 
 	/** Which card of the routine the previewed actor is on. */
@@ -55,6 +75,106 @@ export class ActorSystem {
 		if (!entry) return null;
 		const { routineId, pointIndex, actionId } = entry.runner.state;
 		return { routineId, actionId, pointId: entry.definition.routines.find((r) => r.id === routineId)?.points[pointIndex]?.id ?? null };
+	}
+	private isActive(uuid: string) { return this.simulating || (this.previewState.uuid === uuid && this.previewState.status === "playing"); }
+	/** The conversation F would open: the one offered at this point of the routine, or the one for "al hablarle". */
+	private offeredTalk(entry: Entry): string | null {
+		const { phase, routineId, pointIndex, actionId } = entry.runner.state;
+		const action = phase === "actions" ? entry.definition.routines.find((r) => r.id === routineId)?.points[pointIndex]?.actions.find((a) => a.id === actionId) : undefined;
+		const interact = entry.definition.reactions.find((r) => r.trigger === "interact");
+		const id = action?.type === "talk" ? action.conversationId : interact?.effect.type === "talk" ? interact.effect.conversationId : null;
+		return entry.definition.conversations.some((c) => c.id === id) ? id : null;
+	}
+	/** The actor in front of the player that answers to F, unless a button or a vehicle is closer. */
+	talkTarget(from: THREE.Vector3): ActorTalkTarget | null {
+		let best: Entry | null = null, reach = TALK_REACH;
+		for (const [uuid, entry] of this.actors) {
+			const distance = entry.body.position.distanceTo(from);
+			if (distance < reach && this.isActive(uuid) && (this.offeredTalk(entry) || entry.reactions.hasInteract) && this.canSee(entry, from)) { best = entry; reach = distance; }
+		}
+		if (!best) return null;
+		for (const object of this.objects.values()) if (RIVALS.has(object.userData.mapObjectType) && object.position.distanceTo(from) < reach) return null;
+		return { uuid: best.object.userData.uuid, name: best.definition.name, conversationId: this.offeredTalk(best) ?? "", busy: !!best.talking };
+	}
+	/** F on an actor that reacts without a conversation. */
+	interact(uuid: string): boolean { return this.actors.get(uuid)?.reactions.interact() ?? false; }
+	/** One person at a time. The routine waits exactly where it is. */
+	beginTalk(uuid: string, conversationId: string): boolean {
+		const entry = this.actors.get(uuid);
+		if (!entry || entry.talking || !this.isActive(uuid) || !entry.definition.conversations.some((c) => c.id === conversationId)) return false;
+		this.endGesture(entry);
+		entry.talking = conversationId;
+		entry.runner.interrupt("talk");
+		return true;
+	}
+	isTalking(uuid: string) { return !!this.actors.get(uuid)?.talking; }
+	endTalk(uuid: string) {
+		const entry = this.actors.get(uuid);
+		if (!entry?.talking) return;
+		entry.talking = null;
+		entry.runner.talkFinished();
+		entry.runner.resume();
+	}
+	/** What an answer does to the world, once the conversation accepted it. */
+	applyChoice(uuid: string, result: ActorChoiceResult) {
+		const entry = this.actors.get(uuid);
+		if (entry && result.type !== "goto" && result.type !== "close") this.applyEffect(entry, result);
+	}
+	/** A signal of the map reached the actors. */
+	onSignal(name: string) { if (this.simulating) for (const entry of [...this.actors.values()]) entry.reactions.signal(name); }
+
+	private canSee(entry: Entry, player: THREE.Vector3): boolean {
+		const from = entry.body.position.clone(), to = player.clone();
+		from.y += CHEST * entry.definition.scale; to.y += CHEST;
+		const direction = to.sub(from), distance = direction.length();
+		if (distance < 0.01) return true;
+		return !this.game.world.castRay(new RAPIER.Ray(from, direction.divideScalar(distance)), distance, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, SIGHT_GROUPS);
+	}
+	/** False = not now, the reaction stays ready. */
+	private applyEffect(entry: Entry, effect: ActorReactionEffect): boolean {
+		const uuid = entry.object.userData.uuid as string;
+		if (entry.talking) return false;
+		switch (effect.type) {
+			case "look": case "emote": {
+				if (entry.gesture) return false;
+				let remaining = LOOK_SECONDS;
+				if (effect.type === "emote") {
+					const clip = findEmote(this.game, effect.emoteId);
+					if (!clip || !entry.body.capabilities.emotes) { this.log(uuid, clip ? "Este modelo no puede hacer emotes." : "Ese emote ya no existe.", "warn"); return true; }
+					entry.body.stopEmote(); entry.idle = false;
+					entry.body.playEmote(clip, false);
+					remaining = clip.duration / (clip.speed || 1);
+				}
+				entry.runner.interrupt("reaction");
+				entry.gesture = { remaining, look: effect.type === "look" };
+				return true;
+			}
+			case "say": for (const cb of [...this.sayListeners]) cb(uuid, effect.text, SAY_SECONDS); return true;
+			case "talk": for (const cb of [...this.inviteListeners]) cb(uuid, effect.conversationId); return !!entry.talking;
+			case "routine": {
+				const { routineId, phase } = entry.runner.state;
+				if (routineId === effect.routineId && phase !== "finished") return false;
+				this.endGesture(entry);
+				entry.runner.startRoutine(effect.routineId);
+				return true;
+			}
+			case "signal": this.sendSignal(uuid, effect.signal); return true;
+		}
+	}
+	private endGesture(entry: Entry) {
+		if (!entry.gesture) return;
+		if (!entry.gesture.look) entry.body.stopEmote();
+		entry.gesture = null;
+		entry.runner.resume();
+	}
+	private sendSignal(uuid: string, signal: string) {
+		if (!signal) return;
+		if (this.simulating) this.game.emitSignal?.(signal);
+		else this.log(uuid, `Señal «${signal}» (en prueba no se envía)`, "signal");
+	}
+	private face(entry: Entry, dt: number) {
+		const player = this.nearestPlayer(entry.body.position);
+		if (player) entry.body.turnTowards(Math.atan2(player.x - entry.body.position.x, player.z - entry.body.position.z), dt);
 	}
 	/** Runs one actor for real, alone: its signals are listed, never sent, and the map data is not touched. */
 	startPreview(uuid: string): boolean {
@@ -99,9 +219,16 @@ export class ActorSystem {
 		entry.runner.dispose();
 		entry.body.stopEmote();
 		entry.body.placeAt(entry.object.position, entry.object.rotation.y);
-		entry.runner = new ActorRunner(entry.definition, this.makeWorld(entry));
+		entry.talking = null;
+		entry.gesture = null;
+		this.createBrain(entry);
 		entry.idle = false;
 		entry.floorWait = 0;
+	}
+	private createBrain(entry: Entry) {
+		entry.runner = new ActorRunner(entry.definition, this.makeWorld(entry));
+		entry.reactions = new ActorReactions(entry.definition.reactions, (reaction) => this.applyEffect(entry, reaction.effect));
+		entry.runner.onRoutineEnd = () => entry.reactions.routineEnded();
 	}
 	private configure(entry: Entry) {
 		entry.raw = entry.object.userData.logicProperties?.actor;
@@ -168,10 +295,7 @@ export class ActorSystem {
 			},
 			say: (text, seconds) => { for (const cb of [...this.sayListeners]) cb(uuid, text, seconds); },
 			openTalk: (id, seconds) => { for (const cb of [...this.talkListeners]) cb(uuid, id, seconds); },
-			emitSignal: (signal) => {
-				if (this.simulating) this.game.emitSignal?.(signal);
-				else this.log(uuid, `Señal «${signal}» (en prueba no se envía)`, "signal");
-			},
+			emitSignal: (signal) => this.sendSignal(uuid, signal),
 			status: (text, level) => this.log(uuid, text, level),
 		};
 	}
@@ -200,11 +324,18 @@ export class ActorSystem {
 			if (entry.floorWait >= FLOOR_WARNING_SECONDS) this.log(uuid, "No hay suelo debajo del personaje. Movelo sobre una superficie.", "warn");
 		}
 		const running = standing && !loading;
-		if (running) entry.runner.update(dt);
+		if (running) {
+			const player = this.nearestPlayer(entry.body.position);
+			if (entry.talking || entry.gesture?.look) this.face(entry, dt);
+			if (entry.gesture && (entry.gesture.remaining -= dt) <= 0) this.endGesture(entry);
+			entry.reactions.update(dt, player ? entry.body.position.distanceTo(player) : null, () => !!player && this.canSee(entry, player));
+			entry.runner.update(dt);
+		}
 		this.updateIdle(entry, running);
 		entry.body.update(dt, standing);
 		if (previewed) {
-			const label = active && !standing && entry.floorWait >= FLOOR_WARNING_SECONDS ? "Sin suelo debajo" : entry.runner.state.label;
+			const doing = entry.talking ? "Conversando" : entry.gesture ? "Reaccionando" : entry.runner.state.label;
+			const label = active && !standing && entry.floorWait >= FLOOR_WARNING_SECONDS ? "Sin suelo debajo" : doing;
 			if (label !== this.previewState.label) { this.previewState.label = label; this.notifyPreview(); }
 		}
 	}
@@ -212,7 +343,7 @@ export class ActorSystem {
 	private updateIdle(entry: Entry, running: boolean) {
 		const { phase, routineId, pointIndex, actionId } = entry.runner.state;
 		const action = entry.definition.routines.find((r) => r.id === routineId)?.points[pointIndex]?.actions.find((a) => a.id === actionId);
-		const busy = running && (phase === "walking" || phase === "using" || phase === "returning" || action?.type === "emote");
+		const busy = running && (phase === "walking" || phase === "using" || phase === "returning" || action?.type === "emote" || (!!entry.gesture && !entry.gesture.look));
 		const free = !busy && !entry.body.loading;
 		if (free && !entry.idle) {
 			const clip = findEmote(this.game, entry.definition.idleEmoteId);
@@ -237,9 +368,9 @@ export class ActorSystem {
 	}
 	private add(uuid: string, object: THREE.Object3D, scene: THREE.Scene) {
 		const definition = normalizeActor(object.userData.logicProperties?.actor);
-		const entry = { object, body: new ActorBody(scene, this.game.world), definition, raw: null, emotes: null, home: new THREE.Vector3(), homeRotation: new THREE.Quaternion(), idle: false, loadWait: 0, floorWait: 0 } as unknown as Entry;
+		const entry = { object, body: new ActorBody(scene, this.game.world), definition, raw: null, emotes: null, home: new THREE.Vector3(), homeRotation: new THREE.Quaternion(), idle: false, loadWait: 0, floorWait: 0, talking: null, gesture: null } as unknown as Entry;
 		entry.body.onLoadError = () => this.log(uuid, "No se pudo cargar el modelo; se usa la apariencia básica.", "warn");
-		entry.runner = new ActorRunner(definition, this.makeWorld(entry));
+		this.createBrain(entry);
 		this.actors.set(uuid, entry);
 		this.configure(entry);
 	}
@@ -256,5 +387,6 @@ export class ActorSystem {
 		this.previewListeners.clear();
 		this.sayListeners.clear();
 		this.talkListeners.clear();
+		this.inviteListeners.clear();
 	}
 }

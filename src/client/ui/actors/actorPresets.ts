@@ -22,8 +22,8 @@ export const ACTOR_PRESETS: { id: string; label: string; hint: string; apply(act
   let result = addReaction(base(actor, 'still', 'loop'), 'near'); result = updateReaction(result, result.reactions[0]!.id, { effect: { type: 'emote', emoteId: 'wave' } });
   result = addReaction(result, 'near'); return updateReaction(result, result.reactions[1]!.id, { effect: { type: 'say', text: '¡Hola! Qué bueno verte por acá.' } });
  } },
- { id: 'walk', label: 'Recorre un camino', hint: 'Caminá un recorrido de ida y vuelta.', apply: actor => base(actor, 'walk', 'pingpong') },
- { id: 'worker', label: 'Trabaja y conversa', hint: 'Recorre una rutina y conversa al interactuar.', apply(actor) {
+ { id: 'walk', label: 'Recorre un camino', hint: 'Va y vuelve por la ruta que dibujes.', apply: actor => base(actor, 'walk', 'pingpong') },
+ { id: 'worker', label: 'Trabaja y conversa', hint: 'Usa un objeto de tu mapa y contesta cuando le hablan.', apply(actor) {
   let result = technicianConversation(base(actor, 'walk', 'loop')); result = addReaction(result, 'interact'); return result;
  } },
 ];

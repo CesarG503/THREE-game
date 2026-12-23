@@ -54,6 +54,7 @@ import { buildEnvironment, loadLevelFromFile, updateEnvironmentConfig, updateEnv
 import { setupEditorUI, saveMap, loadMap, useCurrentItem, _loadSingleMapObject, deleteObjectByUuid, broadcastObjectUpdate, setObjectBodyType, updateButtonInteraction, emitSignal, triggerButton, updateCollisionLogic, updateMovementLogic, triggerGravitySphere } from "./core/GameEditor";
 import { regenerateObjectPhysics, updateObjectPhysics } from "./core/GamePhysics";
 import { ActorSystem } from "./actors/ActorSystem";
+import { ActorDialogue } from "./actors/ActorDialogue";
 import { RaceRuntime } from "./managers/RaceRuntime";
 import { GameHUD } from "./ui/GameHUD";
 import { ObjectInspector } from "./ui/ObjectInspector";
@@ -88,6 +89,7 @@ export class Game {
 	readonly raceRuntime = new RaceRuntime(this);
 	readonly actorSystem = new ActorSystem(this);
 	actorPanel: ActorPanel | null = null;
+	actorDialogue: ActorDialogue | null = null;
 	floatingTextManager: any;
 	emoteWheel: EmoteWheel | null = null;
 	/** The emote wheel or emote studio while one is open (InteractionCoordinator treats it as an overlay). */
@@ -671,6 +673,7 @@ export class Game {
 				void this.loadInitialPlatformMap();
 			});
 
+			this.actorDialogue = new ActorDialogue(this);
 			this.objectInspector = new ObjectInspector(this);
 			this.actorPanel = new ActorPanel(this);
 			this.editorExplorer = new EditorExplorer(
@@ -1152,6 +1155,7 @@ export class Game {
 	dispose() {
 		this.raceRuntime.reset();
 		this.actorPanel?.dispose();
+		this.actorDialogue?.dispose();
 		this.actorSystem.dispose();
 		if (this.isDisposed) return;
 		this.isDisposed = true;

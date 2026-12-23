@@ -1,3 +1,4 @@
+import { ACTOR_PRESETS } from "./actorPresets";
 import { ACTOR_LIMITS, type ActorAppearance } from "../../../../server/shared/actorContract";
 import { getAssetFileUrl, listAssets, uploadAsset, type PlatformAsset } from "../../platform/api";
 import { getStoredAuth } from "../../platform/auth";
@@ -50,9 +51,20 @@ export class ActorCharacterTab implements ActorPanelTab {
 		this.ctx.refresh();
 	}
 
-	render(): HTMLElement[] {
+	render(): (HTMLElement | null)[] {
 		if (this.loadState === "none") void this.load();
-		return [this.appearance(), this.size(), this.movement(), this.idle()];
+		return [this.presets(), this.appearance(), this.size(), this.movement(), this.idle()];
+	}
+
+	/** Only for a character that has no life yet, so a preset never replaces work. */
+	private presets() {
+		const { definition } = this.ctx;
+		if (definition.routines.some((routine) => routine.points.length) || definition.conversations.length || definition.reactions.length) return null;
+		return el("section", { class: "va-section" }, el("h3", { class: "va-h" }, "Empezá con una idea"),
+			el("div", { class: "va-menu" }, ...ACTOR_PRESETS.map((preset) => el("button", { key: `preset:${preset.id}`, on: { click: () => {
+				this.ctx.edit(`Preset: ${preset.label}`, preset.apply(definition));
+				if (preset.id !== "greet") this.ctx.openTab("routine");
+			} } }, el("b", {}, preset.label), el("small", {}, preset.hint)))));
 	}
 
 	private appearance() {

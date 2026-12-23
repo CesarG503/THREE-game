@@ -51,3 +51,21 @@ test('map load creates logic lights, skips broken objects, and preserves unique 
     await server.close();
   }
 });
+test('actor definitions survive load and save without sharing the input', async () => {
+  const server = await createServer({ configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  try {
+    const THREE = await server.ssrLoadModule('three');
+    const RAPIER = (await server.ssrLoadModule('@dimforge/rapier3d-compat')).default;
+    await RAPIER.init();
+    const { createDefaultActor } = await server.ssrLoadModule('/server/shared/actorContract.ts');
+    const { loadMap, saveMap } = await server.ssrLoadModule('/src/client/core/GameEditor.ts');
+    const context = { sceneManager: { scene: new THREE.Scene() }, world: new RAPIER.World({ x: 0, y: -9.81, z: 0 }), editableMapObjects: [], updateEnvironmentConfig() {}, refreshSettings() {} };
+    const actor = createDefaultActor(); actor.scale = 2; actor.name = 'Test';
+    const object = { type: 'viper_actor', uuid: 'actor-1', pos: { x: 1, y: 0, z: 3 }, rot: { x: 0, y: 0, z: 0 }, originalScale: { x: 0.8, y: 1.8, z: 0.8 }, logicProperties: { actor } };
+    loadMap.call(context, { objects: [object] });
+    const loaded = context.sceneManager.scene.children.find((item) => item.userData.mapObjectType === 'viper_actor');
+    assert.ok(loaded);
+    assert.notEqual(loaded.userData.logicProperties.actor, actor);
+    assert.deepEqual(saveMap.call(context).objects[0].logicProperties.actor, actor);
+  } finally { await server.close(); }
+});

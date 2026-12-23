@@ -50,6 +50,8 @@ export class NetworkManager {
     onPlayerLeft?: (playerId: string) => void;
     onPlayerRespawned: ((playerId: string) => void) | null = null;
     onMatchUpdate: ((update: MatchUpdate) => void) | null = null;
+    /** Characters of the map (see ActorNet). */
+    onActorMessage: ((message: any) => void) | null = null;
     /** Server-tracked dead players. Never derived from client-reported state. */
     readonly deadPlayerIds = new Set<string>();
     /** Recent verified kills in this room, newest last (for kill feeds). */
@@ -325,6 +327,10 @@ export class NetworkManager {
                 this.onMatchUpdate?.(update);
                 break;
             }
+
+            case "actor":
+                this.onActorMessage?.(message);
+                break;
 
             case "playerRespawned":
                 if (typeof message.playerId === "string") {
@@ -604,6 +610,11 @@ export class NetworkManager {
     /** Server-tracked life state of a player in this room. */
     isPlayerDead(playerId: string): boolean {
         return this.deadPlayerIds.has(playerId);
+    }
+
+    sendActor(op: Record<string, unknown>) {
+        if (!this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+        this.socket.send(JSON.stringify({ type: "actor", ...op }));
     }
 
     sendPlayerAction(actionType: any, data: any) {

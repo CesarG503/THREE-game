@@ -8,6 +8,7 @@ import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { animate } from "animejs";
 import { MapObjectItem } from "../items/MapObjectItem";
+import { recordCreated } from "../editor/history/objectHistory";
 import { normalizeSolarVisualTimeline } from "../platform/solarVisualTimeline";
 import { normalizeExperienceModesConfig } from "../types/experienceMode.types";
 import { normalizeMapScreensConfig } from "../types/screenExperience.types";
@@ -229,7 +230,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 			);
 
 			if (data.logicProperties) {
-				const cleanProps = { ...data.logicProperties };
+				const cleanProps = data.type === "viper_actor" ? structuredClone(data.logicProperties) : { ...data.logicProperties };
 				delete cleanProps._lastDamageTime;
 				delete cleanProps._isInside;
 				if (cleanProps.accumulatedDamage !== undefined) {
@@ -569,6 +570,11 @@ export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
 		this.constructionMenu.refreshLogicList();
 	}
 
+	if (consumed && this.gameMode === "editor" && !this._isApplyingRemoteEdit) {
+		const placed = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
+		if (placed?.userData?.isEditableMapObject && placed.userData.mapObjectType === item.type) recordCreated(this, placed);
+	}
+
 	if (consumed && this.character) {
 		if (item.type === "ladder") {
 			const newObject = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
@@ -637,7 +643,7 @@ export function _loadSingleMapObject(this: any, data: any) {
 		data.textureSettings || null
 	);
 	if (data.logicProperties) {
-		const cleanProps = { ...data.logicProperties };
+		const cleanProps = data.type === "viper_actor" ? structuredClone(data.logicProperties) : { ...data.logicProperties };
 		delete cleanProps._lastDamageTime;
 		delete cleanProps._isInside;
 		if (cleanProps.accumulatedDamage !== undefined) {
@@ -937,6 +943,7 @@ export function emitSignal(this: any, signalId: string) {
 
 	// Death experience phases can wait for map signals.
 	this.deathManager?.onLogicSignal?.(signalId);
+	this.actorSystem?.onSignal(signalId);
 	// The Viper Motion HUD presents signals; it never acts on them.
 	this.motionHud?.onLogicSignal(signalId);
 	worldMotionFeed.onLogicSignal(signalId);

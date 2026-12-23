@@ -65,8 +65,8 @@ export async function getMap(identifier: string, userId: string | null) {
   return toMapDto(map, true)
 }
 
-/** Read the saved match rules for a room's map identifier on the server. */
-export async function getSavedMapMatchConfig(identifier: string): Promise<unknown> {
+/** Latest saved data of a room's map, or null when the room has no saved map. */
+async function getSavedMapData(identifier: string): Promise<Record<string, unknown> | null> {
   const map = await prisma.gameMap.findFirst({
     where: { OR: [{ id: identifier }, { slug: identifier }] },
     include: {
@@ -78,8 +78,18 @@ export async function getSavedMapMatchConfig(identifier: string): Promise<unknow
     },
   })
   const data = map?.versions[0]?.data
-  if (!data || typeof data !== "object" || Array.isArray(data)) return null
-  const gameConfig = (data as Record<string, unknown>).gameConfig
+  return data && typeof data === "object" && !Array.isArray(data) ? data as Record<string, unknown> : null
+}
+
+/** The objects of a room's saved map, to know its characters. Null when the room has no saved map. */
+export async function getSavedMapObjects(identifier: string): Promise<unknown[] | null> {
+  const data = await getSavedMapData(identifier)
+  return data ? (Array.isArray(data.objects) ? data.objects : []) : null
+}
+
+/** Read the saved match rules for a room's map identifier on the server. */
+export async function getSavedMapMatchConfig(identifier: string): Promise<unknown> {
+  const gameConfig = (await getSavedMapData(identifier))?.gameConfig
   if (!gameConfig || typeof gameConfig !== "object" || Array.isArray(gameConfig)) return null
   return (gameConfig as Record<string, unknown>).match ?? null
 }

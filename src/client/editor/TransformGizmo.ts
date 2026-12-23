@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 
+import { poseOf, recordMoved } from "./history/objectHistory";
 import { createCurveDeformer, curveDimensions, normalizeCurvature, supportsCurvature, type CurveAxis } from "../utils/CurvatureUtils";
 
 export type TransformMode = "translate" | "scale" | "rotate" | "curvature";
@@ -398,6 +399,7 @@ export class TransformGizmo {
 			proxyScaleStart: this.proxy.scale.clone(),
 			targetWorldPositionStart: this.target.getWorldPosition(new THREE.Vector3()),
 			targetQuaternionStart: this.target.quaternion.clone(),
+			poseStart: poseOf(this.target),
 		};
 
 		if (this.target.userData.isEditorGroupPivot && this.game.editorGroupManager) {
@@ -453,12 +455,15 @@ export class TransformGizmo {
 			this.game.editorGroupManager.updateCouplingVisuals((id: string) => this.resolveObject3D(id));
 		}
 
+		const poseStart = this.dragState.mode === "translate" || this.dragState.mode === "rotate" ? this.dragState.poseStart : null;
 		this.dragState = null;
 		this.proxy.scale.set(1, 1, 1);
 		this.syncProxyFromTarget(true);
 		this.restoreInput();
 		this.game.interaction?.end("gizmo-drag");
 		this.game.updateEditorInteractionMode?.();
+		// Only once the drag is closed: recording places the object, which attaches the gizmo again.
+		if (poseStart) recordMoved(this.game, this.target, poseStart);
 	};
 
 	// Finalize the current transform on interrupted drags; never lose physics/history synchronization.

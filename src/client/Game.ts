@@ -53,11 +53,14 @@ import { setupGameInput } from "./core/GameInput";
 import { EmoteWheel } from "./ui/EmoteWheel";
 import { setEmoteResolver } from "./character/emotes/emoteNet";
 import { findEmote } from "./character/emotes/emoteConfig";
+import { ActorPanel } from "./ui/actors/ActorPanel";
 import { animate, setupDebugRender, setupOrientationGizmo, updateDebugRender, renderOrientationGizmo } from "./core/GameLoop";
 import { setupMultiplayerUI, updateConnectionStatus, handleRemoteShoot } from "./core/GameNetwork";
 import { buildEnvironment, loadLevelFromFile, updateEnvironmentConfig, updateEnvironmentLighting } from "./core/GameEnvironment";
 import { setupEditorUI, saveMap, loadMap, useCurrentItem, _loadSingleMapObject, deleteObjectByUuid, broadcastObjectUpdate, setObjectBodyType, updateButtonInteraction, emitSignal, triggerButton, updateCollisionLogic, updateMovementLogic, triggerGravitySphere } from "./core/GameEditor";
 import { regenerateObjectPhysics, updateObjectPhysics } from "./core/GamePhysics";
+import { ActorSystem } from "./actors/ActorSystem";
+import { ActorDialogue } from "./actors/ActorDialogue";
 import { RaceRuntime } from "./managers/RaceRuntime";
 import { GameHUD } from "./ui/GameHUD";
 import { ObjectInspector } from "./ui/ObjectInspector";
@@ -93,6 +96,9 @@ export class Game {
 	playerConfigManager: any;
 	hud: any;
 	readonly raceRuntime = new RaceRuntime(this);
+	readonly actorSystem = new ActorSystem(this);
+	actorPanel: ActorPanel | null = null;
+	actorDialogue: ActorDialogue | null = null;
 	floatingTextManager: any;
 	emoteWheel: EmoteWheel | null = null;
 	/** The emote wheel or emote studio while one is open (InteractionCoordinator treats it as an overlay). */
@@ -305,6 +311,8 @@ export class Game {
 		this.fuelZoneSystem = new FuelZoneSystem(this);
 		this.checkpointSystem = new CheckpointSystem(this);
 
+		// In every mode: players talk to the characters too, not only the creator.
+		this.actorDialogue = new ActorDialogue(this);
 		this.networkManager = new NetworkManager(this.sceneManager.scene, this.world, this.roomId, (id: any) => {
 			console.log("Player joined", id);
 			this.updateConnectionStatus(true, id);
@@ -693,6 +701,7 @@ export class Game {
 			});
 
 			this.objectInspector = new ObjectInspector(this);
+			this.actorPanel = new ActorPanel(this);
 			this.editorExplorer = new EditorExplorer(
 				this,
 				this.editorHierarchy,
@@ -726,6 +735,7 @@ export class Game {
 						this.objectInspector.detachAndClear();
 					}
 				}
+				this.actorPanel?.select(activeId ? this.resolveObject3D(activeId) : null);
 				if (this.editorGroupManager?.isCouplingMode?.()) {
 					this.editorGroupManager.updateCouplingVisuals((id: string) => this.resolveObject3D(id));
 				}
@@ -1179,6 +1189,9 @@ export class Game {
 
 	dispose() {
 		this.raceRuntime.reset();
+		this.actorPanel?.dispose();
+		this.actorDialogue?.dispose();
+		this.actorSystem.dispose();
 		if (this.isDisposed) return;
 		this.isDisposed = true;
 		this.rimSystem?.dispose();

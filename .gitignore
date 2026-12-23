@@ -54,3 +54,10 @@ videos-viper-motion-finales/
 /playwright.camera-fidelity.local.config.ts
 /tests/e2e/cameraPreviewFidelity.spec.ts
 /tests/e2e/cameraStudioRealMap.spec.ts
+!/tests/actorContract.test.mjs
+!/tests/actorBody.test.mjs
+!/tests/actorRunner.test.mjs
+!/tests/actorSystem.test.mjs
+!/tests/actorEditing.test.mjs
+!/tests/actorDialogue.test.mjs
+!/tests/actorNet.test.mjs

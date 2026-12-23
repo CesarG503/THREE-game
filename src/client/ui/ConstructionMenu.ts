@@ -5,6 +5,7 @@ import { blastControls, effectScale } from "./BlastControls";
 import { shotControls } from "./ShotControls";
 import {PAINT_AREA,defaultArea,areaControls} from "../paint/PaintArea";
 import { CHECKPOINT, CHECKPOINT_WALL } from "../checkpoints/CheckpointCircuit";
+import { createDefaultActor } from "../../../server/shared/actorContract";
 import { TerrainPanel } from "./TerrainPanel";
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
 import { shaderProps, isShaderProp, shaderControls } from "../fx/ShaderProps";
@@ -256,6 +257,10 @@ export class ConstructionMenu {
     generateLogicLibrary() {
         // Logic Objects
         this.logicItems = [];
+
+        const actor = new MapObjectItem("viper_actor", "Personaje", "viper_actor", "", 0x88aaff, { x: 0.8, y: 1.8, z: 0.8 });
+        actor.logicProperties = { actor: createDefaultActor() };
+        this.logicItems.push(actor);
 
         // Player Spawn
         const spawn = new MapObjectItem(
@@ -560,7 +565,7 @@ export class ConstructionMenu {
             left: 50%;
             transform: translateX(-50%);
             width: 80%; 
-            height: 96vh; max-height: 98vh; min-height: 600px;
+            height: calc(98vh - 118px); min-height: 360px;
             background: rgba(0,0,0,0.9);
             border: 2px solid #444; 
             border-radius: 12px;
@@ -907,7 +912,7 @@ export class ConstructionMenu {
 
         // Instructions
         const footer = document.createElement("div");
-        footer.textContent = "Arrastra objetos a tu barra de inventario inferior para equiparlos. Pulsa 'E' para cerrar.";
+        footer.textContent = "Haz doble clic en un objeto o arrástralo a tu barra de inventario inferior para equiparlo. Pulsa 'E' para cerrar.";
         footer.style.marginTop = "20px";
         footer.style.color = "#aaa";
         this.container.appendChild(footer);
@@ -4555,6 +4560,16 @@ export class ConstructionMenu {
                 this.selectItem(item);
             };
 
+            card.title = "Doble clic para equiparlo";
+            card.ondblclick = () => {
+                const draft = this.currentDraftItem && this.currentDraftItem._baseId === item.id ? this.currentDraftItem : item;
+                const slots = this.inventoryManager.slots;
+                const free = slots.findIndex((slot) => !slot);
+                const index = free >= 0 ? free : this.inventoryManager.currentSlotIndex;
+                this.inventoryManager.setItem(index, draft.clone ? draft.clone() : draft);
+                this.inventoryManager.selectSlot(index);
+            };
+
             const img = document.createElement("img");
             img.src = item.iconPath;
             img.style.width = "64px";
@@ -4591,6 +4606,7 @@ export class ConstructionMenu {
         container.innerHTML = "";
 
         const groups = [
+            { title: "Personajes", types: ["viper_actor"] },
             {
                 title: "Bases y Señales",
                 types: ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", CHECKPOINT, PAINT_AREA, "target", "gravity_sphere", "damage_controller"]
@@ -7669,7 +7685,8 @@ export class ConstructionMenu {
                 // Determine Name: Use signalName if available, otherwise name, otherwise customName, otherwise type-based default
                 let displayName = "";
                 if (obj.userData.logicProperties) {
-                    if (obj.userData.logicProperties.signalName) displayName = obj.userData.logicProperties.signalName;
+                    if (obj.userData.mapObjectType === "viper_actor") displayName = obj.userData.logicProperties.actor?.name || "Personaje";
+                    else if (obj.userData.logicProperties.signalName) displayName = obj.userData.logicProperties.signalName;
                     else if (obj.userData.logicProperties.name) displayName = obj.userData.logicProperties.name;
                 }
                 if (!displayName && obj.userData.customName) {

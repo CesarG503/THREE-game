@@ -88,13 +88,15 @@ export function updateEditorVisualAidVisibility(game: any) {
 	// These helpers disappear only while the authored game is being simulated.
 	const visible = game.gameMode === "editor" && logicSystem?.configRuntime?.isPlaying !== true;
 	const scene = game.sceneManager?.scene;
+	// The reach of a light is drawn only for the selected one: several together cover the whole scene.
+	const selected = game.editorSelection?.getActiveObject?.() ?? null;
 	const cached = game.editorVisualAidVisibilityCache;
-	if (cached?.scene === scene && cached.visible === visible && !game.editorVisualAidsDirty) return visible;
+	if (cached?.scene === scene && cached.visible === visible && cached.selected === selected && !game.editorVisualAidsDirty) return visible;
 	scene?.traverse?.((object: any) => {
-		if (object.userData?.isEditorVisualAid) object.visible = visible;
+		if (object.userData?.isEditorVisualAid) object.visible = visible && (!object.userData.showWhenSelected || object.parent === selected);
 		if (object.userData?.isEditableMapObject && object.userData?.invisible === true) object.visible = visible;
 	});
-	game.editorVisualAidVisibilityCache = { scene, visible };
+	game.editorVisualAidVisibilityCache = { scene, visible, selected };
 	game.editorVisualAidsDirty = false;
 	return visible;
 }
@@ -847,6 +849,9 @@ export function animate(this: any) {
 
 	this.updateMovementLogic(dt);
 	this.raceRuntime?.update(dt);
+	this.actorSystem?.update(dt);
+	this.actorPanel?.update(dt);
+	this.actorDialogue?.update(dt);
 	this.updateCollisionLogic(rawDt);
 	if (!recovering) this.updateButtonInteraction(dt);
 

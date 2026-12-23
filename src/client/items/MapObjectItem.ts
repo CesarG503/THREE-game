@@ -8,6 +8,7 @@ import { createCurvedGeometry, curvatureCollider, resolveCurvature, type Curvatu
 import { orientationFromRotation } from '../vehicles/VehicleGravity';
 import { targetBodies } from "../weapons/ProjectileStep";
 import * as THREE from "three";
+import { createDefaultActor } from "../../../server/shared/actorContract";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { createMotorbikeModel } from "../vehicles/MotorbikeModel";
 import { normalizeMotorbikeSettings } from "../vehicles/MotorbikeSettings";
@@ -131,6 +132,16 @@ export class MapObjectItem extends Item {
     const ctx = canvas.getContext("2d");
 
     ctx.clearRect(0, 0, 64, 64);
+
+    if (this.type === "viper_actor") {
+      const part = (color: string, x: number, y: number, w: number, h: number) => { ctx.fillStyle = color; ctx.fillRect(x, y, w, h); };
+      part("#39404d", 22, 4, 20, 7); part("#d9a886", 22, 11, 20, 11);
+      part("#1f2937", 26, 14, 3, 3); part("#1f2937", 35, 14, 3, 3);
+      part("#2f8f9d", 20, 23, 24, 20); part("#267682", 11, 23, 8, 14); part("#267682", 45, 23, 8, 14);
+      part("#d9a886", 11, 37, 8, 6); part("#d9a886", 45, 37, 8, 6);
+      part("#343b52", 21, 44, 10, 17); part("#343b52", 33, 44, 10, 17);
+      return canvas.toDataURL();
+    }
 
     ctx.fillStyle = "#" + new THREE.Color(this.color).getHexString();
     ctx.strokeStyle = "white";
@@ -913,6 +924,14 @@ export class MapObjectItem extends Item {
 
       const col = RAPIER.ColliderDesc.cuboid(0.28, 0.45, 0.28);
       collidersDesc.push(col);
+    } else if (this.type === "viper_actor") {
+      const group = new THREE.Group();
+      const selection = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.8, 0.8), new THREE.MeshBasicMaterial({ visible: false }));
+      selection.position.y = 0.9;
+      group.add(selection);
+      (group as any).dispose = () => { selection.geometry.dispose(); selection.material.dispose(); };
+      object3D = group;
+      this.logicProperties ??= { actor: createDefaultActor() };
     } else if (this.type === "logic_camera") {
       const group: any = new THREE.Group();
       const isEditor = window.location.pathname.includes("/editor");
@@ -1058,6 +1077,8 @@ export class MapObjectItem extends Item {
             rangeWireframe = new THREE.Mesh(rangeGeo, rangeWireframeMat);
             rangeWireframe.userData.ignoreRaycast = true;
             rangeWireframe.userData.isEditorVisualAid = true;
+            rangeWireframe.userData.showWhenSelected = true;
+            rangeWireframe.visible = false;
             group.add(rangeWireframe);
           }
         } else if (currentType === "spot") {
@@ -1074,6 +1095,8 @@ export class MapObjectItem extends Item {
             coneWireframe = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: lightColor, transparent: true, opacity: 0.25 }));
             coneWireframe.userData.ignoreRaycast = true;
             coneWireframe.userData.isEditorVisualAid = true;
+            coneWireframe.userData.showWhenSelected = true;
+            coneWireframe.visible = false;
             group.add(coneWireframe);
           }
         } else if (currentType === "directional") {
@@ -1724,7 +1747,7 @@ export class MapObjectItem extends Item {
     }
 
     object3D.position.copy(position);
-    const surfaceAlignedTypes = ["interaction_button", "target", "gravity_pad", "impulse_jump", "impulse_lateral", "impulse_neon", "farming_zone", "fuel_zone", "logic_camera", "camera_panel", "camera_prop", "cone", "spiked_floor", "grass"];
+    const surfaceAlignedTypes = ["interaction_button", "target", "gravity_pad", "impulse_jump", "impulse_lateral", "impulse_neon", "farming_zone", "fuel_zone", "logic_camera", "camera_panel", "camera_prop", "viper_actor", "cone", "spiked_floor", "grass"];
     const isSurfaceAligned = surfaceAlignedTypes.includes(this.type);
     if (!isSurfaceAligned && this.type !== "motorbike" && this.type !== "spawn_point" && this.type !== "tube" && !isCenterPosition) {
       object3D.position.y += this.scale.y / 2;
@@ -1758,7 +1781,7 @@ export class MapObjectItem extends Item {
       object3D.userData.logicProperties = props;
       object3D.userData.customName = props.name;
     } else if (this.logicProperties) {
-      object3D.userData.logicProperties = { ...this.logicProperties };
+      object3D.userData.logicProperties = this.type === "viper_actor" ? structuredClone(this.logicProperties) : { ...this.logicProperties };
       if (this.type === 'motorbike') object3D.userData.logicProperties.gravityOrientation = orientationFromRotation(object3D.quaternion);
     }
 
@@ -1788,7 +1811,7 @@ export class MapObjectItem extends Item {
       if (object3D.roadSettings.structures) object3D.rebuildRoadPhysics();
     }
 
-    if (this.type !== "road_track" && world && RAPIER) {
+    if (this.type !== "road_track" && this.type !== "viper_actor" && world && RAPIER) {
       const bodyDesc = RAPIER.RigidBodyDesc.fixed()
         .setTranslation(object3D.position.x, object3D.position.y, object3D.position.z)
         .setRotation(object3D.quaternion);

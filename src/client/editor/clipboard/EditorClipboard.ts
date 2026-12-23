@@ -12,6 +12,7 @@
  * - Manejo atómico para evitar duplicaciones parciales.
  */
 
+import { normalizeActor, offsetActorRoutes } from "../../../../server/shared/actorContract";
 import * as THREE from "three";
 import { EditorHierarchyModel, type SerializedHierarchyNode } from "../hierarchy/EditorHierarchyModel";
 
@@ -258,7 +259,7 @@ export class EditorClipboard {
 
 			// Remapeo profundo de lógica
 			if (objCopy.logicProperties) {
-				objCopy.logicProperties = remapLogicReferences(objCopy.logicProperties, uuidMap);
+				objCopy.logicProperties = moveActorRoutes(remapLogicReferences(objCopy.logicProperties, uuidMap), offset);
 			}
 
 			return objCopy;
@@ -273,6 +274,11 @@ export class EditorClipboard {
 			rootNodeIds,
 		};
 	}
+}
+
+/** Los puntos de ruta de un personaje están en coordenadas del mapa: la copia se lleva su recorrido. */
+export function moveActorRoutes(properties: any, offset: { x: number; y: number; z: number }): any {
+	return properties?.actor ? { ...properties, actor: offsetActorRoutes(normalizeActor(properties.actor), offset) } : properties;
 }
 
 /**

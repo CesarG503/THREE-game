@@ -69,8 +69,28 @@ export class ActorPanel implements ActorPanelContext {
 		this.root.append(this.head, this.tabBar, this.body, this.warnings, this.foot);
 		// Editor shortcuts (Delete, C, H…) act on the scene: they must not fire from a focused panel button.
 		this.root.addEventListener("keydown", (event) => this.onKeyDown(event));
+		this.root.addEventListener("pointerdown", (event) => this.keepClick(event), true);
 		document.body.append(this.root);
 		this.stopListening = game.actorSystem.onPreviewChange(() => this.refreshPreview());
+	}
+	/**
+	 * Leaving a text field saves it and redraws the controls between the press and the release of the pointer, so
+	 * the browser never sees a click on the button that was there. Press its replacement, which has the new data.
+	 */
+	private keepClick(event: PointerEvent) {
+		const pressed = (event.target as HTMLElement).closest<HTMLButtonElement>("button");
+		if (!pressed || event.button !== 0) return;
+		const { key } = pressed.dataset, label = pressed.getAttribute("aria-label") ?? pressed.textContent;
+		const release = (up: PointerEvent) => {
+			window.removeEventListener("pointercancel", cancel, true);
+			if (pressed.isConnected) return;
+			const under = document.elementFromPoint(up.clientX, up.clientY)?.closest<HTMLButtonElement>("button");
+			const next = key ? this.root.querySelector<HTMLButtonElement>(`button[data-key="${CSS.escape(key)}"]`) : under && this.root.contains(under) && (under.getAttribute("aria-label") ?? under.textContent) === label ? under : null;
+			if (next && !next.disabled) setTimeout(() => next.isConnected && next.click());
+		};
+		const cancel = () => window.removeEventListener("pointerup", release, true);
+		window.addEventListener("pointerup", release, { capture: true, once: true });
+		window.addEventListener("pointercancel", cancel, { capture: true, once: true });
 	}
 	get isOpen() { return !!this.object; }
 	get activeTab() { return this.active; }
@@ -115,6 +135,9 @@ export class ActorPanel implements ActorPanelContext {
 		if (!this.object) return;
 		if (this.isActor && this.game.actorSystem.previewState.status === "stopped") for (const tab of this.tabs) tab.update?.(dt);
 		this.overlay.project();
+		// A clean stage while trying: the gizmo comes back with "Detener".
+		const helper = this.game.objectInspector?.transformGizmo?.helper;
+		if (helper && this.isActor && this.game.actorSystem.previewState.status !== "stopped") helper.visible = false;
 	}
 	holdPanel(hold: boolean) { this.dragging = hold; }
 	scrollTo(key: string) { this.body.querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "nearest" }); }
@@ -178,6 +201,12 @@ export class ActorPanel implements ActorPanelContext {
 	}
 	private refreshPreview() {
 		if (!this.object || !this.isActor) return;
+		const { status } = this.game.actorSystem.previewState;
+		if (status !== this.shownStatus) {
+			this.shownStatus = status;
+			for (const tab of this.tabs) tab.syncWorld?.();
+			if (status === "stopped") this.game.interaction?.sync();
+		}
 		const { actorSystem } = this.game;
 		const state = actorSystem.previewState, running = state.status !== "stopped";
 		const idle = this.definition.gait === "still" ? "Quieto en su lugar" : "Listo para probar";
@@ -198,6 +227,7 @@ export class ActorPanel implements ActorPanelContext {
 		const at = actorSystem.previewAt(), key = at && `${at.pointId}:${at.actionId}`;
 		if (key !== this.shownStep) { this.shownStep = key; if (this.active === "routine" && !this.dragging) rerender(this.body, () => this.tabs.find((tab) => tab.id === "routine")!.render()); }
 	}
+	private shownStatus = "stopped";
 	private shownStep: string | null = null;
 	private step(direction: "undo" | "redo") { this.game.editorHistory[direction](); this.game.editorExplorer?.renderTree?.(); this.refresh(); }
 	private onKeyDown(event: KeyboardEvent) {

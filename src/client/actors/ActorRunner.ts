@@ -55,6 +55,19 @@ export class ActorRunner {
 		this.ctx = { routine, index: 0, direction: 1, phase: 'walking', actionIndex: 0, remaining: 0, actionStarted: false, failures: 0, moved: false, pause: 0, claimTime: 0 };
 		this.sync();
 	}
+	/** Where another client can carry on from. */
+	get progress() {
+		const c = this.ctx;
+		return { routineId: c?.routine.id ?? null, point: c?.index ?? 0, action: c ? c.actionIndex + (c.actionStarted ? 1 : 0) : 0, direction: c?.direction ?? 1, done: c?.phase === 'finished' };
+	}
+	/** Carries on from someone else's progress: walks to the pending point and goes on with its next card. */
+	restore(at: { routineId: string | null; point: number; action: number; direction: number; done: boolean }): void {
+		if (at.routineId && at.routineId !== 'main') this.startRoutine(at.routineId);
+		const c = this.ctx; if (!c || c.routine.id !== at.routineId) return;
+		c.index = Math.max(0, Math.min(at.point, c.routine.points.length - 1)); c.actionIndex = at.action; c.direction = at.direction === -1 ? -1 : 1;
+		if (at.done) c.phase = 'finished';
+		this.sync();
+	}
 	interrupt(_reason: string): void {
 		if (!this.ctx || this.interruptedPhase || this.ctx.phase === 'finished') return;
 		this.interruptedPhase = this.ctx.phase;

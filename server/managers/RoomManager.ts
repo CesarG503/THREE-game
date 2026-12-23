@@ -2,6 +2,7 @@ import { WebSocket } from "ws"
 import type { ExtendedWebSocket, GroundItemRecord, OutgoingMessage, PlayerData, Vector3 } from "../types.js"
 import { logger } from "../utils/Logger.js"
 import { CombatTracker } from "../game/CombatTracker.js"
+import { ActorRoom } from "../game/ActorRoom.js"
 import { MatchTracker, type MatchConfig, type MatchSnapshot } from "../game/MatchTracker.js"
 
 /**
@@ -20,6 +21,7 @@ export class RoomManager {
   /** Server-side shots, hits and alive/dead state used for verified death data. */
   readonly combat = new CombatTracker()
   private matches = new Map<string, MatchTracker>()
+  private actorRooms = new Map<string, ActorRoom>()
 
   // ── Getters (lazy-init) ────────────────────────────────────────────────
 
@@ -72,6 +74,20 @@ export class RoomManager {
     return match
   }
 
+  /** The room's characters. Exists while someone is playing with them. */
+  actors(roomId: string): ActorRoom {
+    let actors = this.actorRooms.get(roomId)
+    if (!actors) {
+      actors = new ActorRoom({
+        send: (playerId, op) => { this.sendToPlayer(roomId, playerId, { type: "actor", ...op }) },
+        playing: (playerId) => !!this.getPlayer(roomId, playerId) && !this.combat.isDead(roomId, playerId),
+        position: (playerId) => this.getPlayer(roomId, playerId)?.position ?? null,
+      })
+      this.actorRooms.set(roomId, actors)
+    }
+    return actors
+  }
+
   configureMatch(roomId: string, config: MatchConfig | null): MatchSnapshot | null {
     return this.match(roomId).configure(config)
   }
@@ -86,6 +102,7 @@ export class RoomManager {
   }
 
   tickMatches(): void {
+    for (const actors of this.actorRooms.values()) actors.sweep()
     for (const [roomId, match] of this.matches) {
       const update = match.tick()
       if (update) this.broadcast(roomId, update, null)
@@ -176,6 +193,9 @@ export class RoomManager {
     room?.delete(playerId)
     sockets?.delete(playerId)
     this.combat.removePlayer(roomId, playerId)
+    const actors = this.actorRooms.get(roomId)
+    actors?.leave(playerId)
+    if (actors?.size === 0) this.actorRooms.delete(roomId)
 
     if (room?.size === 0) {
       this.rooms.delete(roomId)

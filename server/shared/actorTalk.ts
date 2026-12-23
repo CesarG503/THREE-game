@@ -1,4 +1,4 @@
-import type { ActorConversation, ActorDialogueNode } from '../../../server/shared/actorContract';
+import type { ActorConversation, ActorDialogueNode } from './actorContract.js';
 
 export interface TalkView {
   actorName: string;

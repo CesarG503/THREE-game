@@ -1,5 +1,6 @@
 import type { WebSocket } from "ws"
 import type { PlayerKilledEvent } from "./game/deathSchema.js"
+import type { ActorClientOp, ActorServerOp } from "./shared/actorNet.js"
 
 // ── Vector Types ──────────────────────────────────
 export interface Vector3 {
@@ -198,6 +199,10 @@ export interface SimulationControlMessage extends BaseMessage {
   state: unknown
 }
 
+/** Characters of the map. See ActorRoom. */
+export type ActorClientMessage = BaseMessage & { type: "actor" } & ActorClientOp
+export type ActorServerMessage = BaseMessage & { type: "actor" } & ActorServerOp
+
 export type IncomingMessage =
   | JoinRoomMessage
   | PlayerUpdateMessage
@@ -215,6 +220,7 @@ export type IncomingMessage =
   | PlayerHitMessage
   | PlayerDiedMessage
   | PlayerRespawnMessage
+  | ActorClientMessage
 
 // ── Outgoing Messages ─────────────────────────────
 export interface WelcomeMessage extends BaseMessage {
@@ -268,3 +274,4 @@ export type OutgoingMessage =
   | PlayerKilledEvent
   | PlayerRespawnedMessage
   | MatchUpdateMessage
+  | ActorServerMessage

@@ -298,6 +298,8 @@ export class Game {
 		this.vehicleSystem = new VehicleSystem(this);
 		this.fuelZoneSystem = new FuelZoneSystem(this);
 
+		// In every mode: players talk to the characters too, not only the creator.
+		this.actorDialogue = new ActorDialogue(this);
 		this.networkManager = new NetworkManager(this.sceneManager.scene, this.world, this.roomId, (id: any) => {
 			console.log("Player joined", id);
 			this.updateConnectionStatus(true, id);
@@ -673,7 +675,6 @@ export class Game {
 				void this.loadInitialPlatformMap();
 			});
 
-			this.actorDialogue = new ActorDialogue(this);
 			this.objectInspector = new ObjectInspector(this);
 			this.actorPanel = new ActorPanel(this);
 			this.editorExplorer = new EditorExplorer(

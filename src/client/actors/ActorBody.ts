@@ -131,6 +131,16 @@ export class ActorBody {
     this.rigidBody.setNextKinematicTranslation(this.position);
     this.resolved = true;
   }
+  /** Shows a position decided by someone else: glides to it, and jumps only when it is far. */
+  follow(target: { x: number; y: number; z: number; yaw: number }, dt: number) {
+    const dx = target.x - this.position.x, dz = target.z - this.position.z, distance = Math.hypot(dx, dz);
+    const blend = distance > 4 || Math.abs(target.y - this.position.y) > 4 ? 1 : 1 - Math.exp(-10 * dt);
+    this.position.set(this.position.x + dx * blend, this.position.y + (target.y - this.position.y) * blend, this.position.z + dz * blend);
+    this.yaw += Math.atan2(Math.sin(target.yaw - this.yaw), Math.cos(target.yaw - this.yaw)) * blend;
+    this.moving = distance > 0.06;
+    this.rigidBody.setNextKinematicTranslation(this.position);
+    this.grounded = true; this.resolved = true;
+  }
   /** Turns at a steady rate; true once it faces `yaw`. */
   turnTowards(yaw: number, dt: number): boolean {
     const d = Math.atan2(Math.sin(yaw - this.yaw), Math.cos(yaw - this.yaw));

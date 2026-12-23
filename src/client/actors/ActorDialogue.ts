@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { ActorTalk } from "./ActorTalk";
+import { ActorTalk, type TalkView } from "../../../server/shared/actorTalk";
 import type { ActorTalkTarget } from "./ActorSystem";
 import { ActorTalkView } from "../ui/actors/ActorTalkView";
 
@@ -12,7 +12,10 @@ const TARGET_SECONDS = 0.1;
 export class ActorDialogue {
 	private view = new ActorTalkView();
 	private bubbles = new Map<string, number>();
-	private talk: { uuid: string; machine: ActorTalk } | null = null;
+	/** machine: this client runs the conversation. null: the server does, and this only shows it. */
+	private talk: { uuid: string; machine: ActorTalk | null } | null = null;
+	/** Closed here, waiting for the server to agree: its last messages must not open the window again. */
+	private left: string | null = null;
 	private target: ActorTalkTarget | null = null;
 	private promptText: string | null = null;
 	private sinceTarget = 0;
@@ -31,6 +34,25 @@ export class ActorDialogue {
 			}),
 			actorSystem.onInvite((uuid: string, conversationId: string) => { if (this.canStart()) this.open(uuid, conversationId); }),
 		];
+		actorSystem.net.onView = (uuid: string, view: TalkView, step: number) => this.shared(uuid, view, step);
+		actorSystem.net.onEnd = (uuid: string) => { if (this.left === uuid) this.left = null; if (this.talk?.uuid === uuid) this.finish(uuid); };
+	}
+	private shared(uuid: string, view: TalkView, step: number) {
+		if (this.left === uuid) return;
+		if (this.talk?.uuid !== uuid) {
+			if (!this.canStart()) { this.left = uuid; this.game.actorSystem.net.send({ op: "leave", actorId: uuid }); return; }
+			this.start({ uuid, machine: null });
+		}
+		this.view.openTalk(view, step, {
+			choose: (choiceId, at) => this.game.actorSystem.net.send({ op: "choose", actorId: uuid, choiceId, step: at }),
+			exit: () => this.leave("exit"),
+		});
+	}
+	private start(talk: { uuid: string; machine: ActorTalk | null }) {
+		this.talk = talk;
+		this.setPrompt(null);
+		this.game.activeEmoteOverlay = this.overlay;
+		this.game.interaction?.sync();
 	}
 	get isOpen() { return !!this.talk; }
 
@@ -46,6 +68,7 @@ export class ActorDialogue {
 	/** "Probar conversación": the real one, without walking up to the actor. */
 	open(uuid: string, conversationId: string): boolean {
 		const { actorSystem } = this.game, definition = actorSystem.getDefinition(uuid);
+		if (this.game.gameMode !== "editor" && actorSystem.net.online) { actorSystem.net.send({ op: "talk", actorId: uuid, conversationId }); return true; }
 		const conversation = definition?.conversations.find((item: any) => item.id === conversationId);
 		if (this.talk || !conversation || !actorSystem.beginTalk(uuid, conversationId)) return false;
 		const machine = new ActorTalk(definition.name, conversation, {
@@ -53,22 +76,26 @@ export class ActorDialogue {
 			emote: (emoteId) => this.after(uuid, { type: "emote", emoteId }),
 			routine: (routineId) => this.after(uuid, { type: "routine", routineId }),
 		}, () => this.show(), () => this.finish(uuid));
-		this.talk = { uuid, machine };
-		this.setPrompt(null);
-		this.game.activeEmoteOverlay = this.overlay;
+		this.start({ uuid, machine });
 		this.show();
-		this.game.interaction?.sync();
 		return true;
 	}
-	leave(reason: "exit" | "away" | "lost") { this.talk?.machine.close(reason); }
+	leave(reason: "exit" | "away" | "lost") {
+		if (!this.talk) return;
+		const { uuid, machine } = this.talk;
+		if (machine) { machine.close(reason); return; }
+		this.left = uuid;
+		this.game.actorSystem.net.send({ op: "leave", actorId: uuid });
+		this.close();
+	}
 
 	private canStart() {
 		const { game } = this;
 		return !this.talk && !game.character?.isDead && !game.vehicleSystem?.mounted && !game.activeEmoteOverlay?.isOpen && !["text", "menu", "overlay", "paused"].includes(game.interaction?.state);
 	}
 	private show() {
-		const { machine } = this.talk!;
-		if (machine.view) this.view.openTalk(machine.view, machine.step, { choose: (id, step) => { machine.choose(id, step); }, exit: () => this.leave("exit") });
+		const machine = this.talk?.machine;
+		if (machine?.view) this.view.openTalk(machine.view, machine.step, { choose: (id, step) => { machine.choose(id, step); }, exit: () => this.leave("exit") });
 	}
 	/** Signals fire before the conversation closes; the rest after it, when the actor is free again. */
 	private after(uuid: string, result: { type: "signal"; signal: string } | { type: "emote"; emoteId: string } | { type: "routine"; routineId: string }) {
@@ -76,10 +103,13 @@ export class ActorDialogue {
 		else this.game.actorSystem.applyChoice(uuid, result);
 	}
 	private finish(uuid: string) {
+		this.game.actorSystem.endTalk(uuid);
+		this.close();
+	}
+	private close() {
 		this.talk = null;
 		this.view.closeTalk();
 		if (this.game.activeEmoteOverlay === this.overlay) this.game.activeEmoteOverlay = null;
-		this.game.actorSystem.endTalk(uuid);
 		// Reads the controls as they are now; nothing is restored from before the conversation.
 		this.game.interaction?.sync();
 	}

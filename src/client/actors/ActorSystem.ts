@@ -1,10 +1,13 @@
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { ActorBody } from "./ActorBody";
+import { ActorNet, type ActorRole } from "./ActorNet";
 import { ActorReactions } from "./ActorReactions";
 import { ActorRunner, type ActorWorld } from "./ActorRunner";
 import { ACTOR_OBJECT_TYPE, MAIN_ROUTINE_ID, normalizeActor, normalizePlaces, type ActorAction, type ActorChoiceResult, type ActorDefinition, type ActorReactionEffect } from "../../../server/shared/actorContract";
+import type { ActorNetState } from "../../../server/shared/actorNet";
 import { findEmote } from "../character/emotes/emoteConfig";
+import type { EmoteClip } from "../character/emotes/emote.types";
 
 interface Entry {
 	object: THREE.Object3D;
@@ -23,6 +26,13 @@ interface Entry {
 	talking: string | null;
 	/** A short look or emote that a reaction plays over the routine. */
 	gesture: { remaining: number; look: boolean } | null;
+	/** Who it is talking to in a shared room. */
+	talker: string | null;
+	/** Emote on the body, whoever asked for it. */
+	emote: { id: string; loop: boolean } | null;
+	/** What the host last said about it, and what this host last told the others. */
+	remote: ActorNetState | null;
+	sent: string;
 }
 export interface ActorTalkTarget { uuid: string; name: string; conversationId: string; busy: boolean }
 export interface ActorLogLine { text: string; level: "info" | "warn" | "signal" }
@@ -33,6 +43,9 @@ const LOAD_WAIT_SECONDS = 5;
 const FLOOR_WARNING_SECONDS = 3;
 const LOG_LINES = 30;
 const LOOK_SECONDS = 2.5;
+const SEND_SECONDS = 0.1;
+/** Everything again, so a dropped or refused state heals by itself. */
+const FULL_SEND_SECONDS = 2;
 const SAY_SECONDS = 4;
 /** Reach of the F key, the same as every other interaction in the game. */
 export const TALK_REACH = 3;
@@ -40,6 +53,8 @@ const CHEST = 1.2;
 /** Same as a character: sees walls and floors, not players or actors. */
 const SIGHT_GROUPS = (0x0002 << 16) | 0xfffd;
 const RIVALS = new Set(["interaction_button", "gravity_sphere", "camera_panel", "motorbike"]);
+
+const remotePosition = (player: any): THREE.Vector3 | null => player?.position ?? player?.model?.position ?? player?.targetPosition ?? null;
 
 function listen<T>(set: Set<T>, callback: T): () => void {
 	set.add(callback);
@@ -59,7 +74,81 @@ export class ActorSystem {
 	private simulating = false;
 	readonly previewState: ActorPreviewState = { uuid: null, status: "stopped", label: "Detenido", log: [] };
 
-	constructor(private game: any) {}
+	private sinceSend = 0;
+	private sinceFullSend = 0;
+	private fromServer = false;
+	readonly net: ActorNet;
+
+	constructor(private game: any) {
+		this.net = new ActorNet(game, {
+			roleChanged: (role, states) => this.changeRole(role, states),
+			states: (states) => { for (const state of states) { const entry = this.actors.get(state.id); if (entry) entry.remote = state; } },
+			talks: (talks) => { for (const { actorId, playerId } of talks) this.holdForTalk(actorId, playerId); },
+			talk: (actorId, playerId) => this.holdForTalk(actorId, playerId),
+			end: ({ actorId, effect }) => {
+				this.endTalk(actorId);
+				if (effect && this.net.role === "host") this.applyChoice(actorId, effect);
+			},
+			signal: (signal) => { this.fromServer = true; try { this.game.emitSignal?.(signal); } finally { this.fromServer = false; } },
+			say: (actorId, text, seconds) => { for (const cb of [...this.sayListeners]) cb(actorId, text, seconds); },
+			interact: (actorId) => { this.actors.get(actorId)?.reactions.interact(); },
+			heard: (signal) => { for (const entry of [...this.actors.values()]) entry.reactions.signal(signal); },
+			mapObjects: () => [...this.actors].map(([uuid, { object }]) => ({ type: ACTOR_OBJECT_TYPE, uuid, logicProperties: { actor: object.userData.logicProperties?.actor } })),
+		});
+	}
+	/** Only one client decides; the rest show it. */
+	private get deciding() { return this.net.role === "solo" || this.net.role === "host"; }
+	private changeRole(role: ActorRole, states: ActorNetState[]) {
+		for (const state of states) { const entry = this.actors.get(state.id); if (entry) entry.remote = state; }
+		if (role !== "solo" && role !== "host") return;
+		// Taking over from someone else: from where the characters are, not from the start.
+		for (const entry of this.actors.values()) {
+			const { remote } = entry;
+			entry.remote = null;
+			entry.sent = "";
+			entry.talking = entry.talker = null;
+			if (!remote) continue;
+			this.goHome(entry);
+			entry.body.placeAt(new THREE.Vector3(remote.x, remote.y, remote.z), remote.yaw);
+			entry.runner.restore(remote);
+		}
+	}
+	private holdForTalk(actorId: string, playerId: string) {
+		const entry = this.actors.get(actorId);
+		if (!entry) return;
+		this.endGesture(entry);
+		entry.talking = "shared";
+		entry.talker = playerId;
+		if (this.net.role === "host") entry.runner.interrupt("talk");
+	}
+	private sendStates(dt: number) {
+		this.sinceFullSend += dt;
+		if ((this.sinceSend += dt) < SEND_SECONDS) return;
+		this.sinceSend = 0;
+		const full = this.sinceFullSend >= FULL_SEND_SECONDS, states: ActorNetState[] = [];
+		if (full) this.sinceFullSend = 0;
+		const round = (n: number) => Math.round(n * 1000) / 1000;
+		for (const [id, entry] of this.actors) {
+			const { position, yaw } = entry.body, emote = entry.body.emoteActive ? entry.emote : null;
+			const state = { id, x: round(position.x), y: round(position.y), z: round(position.z), yaw: round(Math.atan2(Math.sin(yaw), Math.cos(yaw))), emoteId: emote?.id ?? null, loop: !!emote?.loop, ...entry.runner.progress };
+			const key = JSON.stringify(state);
+			if (full || key !== entry.sent) { entry.sent = key; states.push(state); }
+		}
+		if (states.length) this.net.send({ op: "states", states });
+	}
+	private showRemote(entry: Entry, dt: number) {
+		const { remote, body } = entry;
+		if (remote) {
+			body.follow(remote, dt);
+			if (remote.emoteId !== (entry.emote?.id ?? null)) {
+				const clip = findEmote(this.game, remote.emoteId);
+				if (clip && body.capabilities.emotes) this.playEmote(entry, clip, remote.loop); else this.stopEmote(entry);
+			}
+		} else this.updateIdle(entry, false);
+		body.update(dt, false);
+	}
+	private playEmote(entry: Entry, clip: EmoteClip, loop: boolean) { entry.body.playEmote(clip, loop); entry.emote = { id: clip.id, loop }; }
+	private stopEmote(entry: Entry) { entry.body.stopEmote(); entry.emote = null; }
 
 	onPreviewChange(cb: () => void) { return listen(this.previewListeners, cb); }
 	onSay(cb: (uuid: string, text: string, seconds: number) => void) { return listen(this.sayListeners, cb); }
@@ -97,7 +186,10 @@ export class ActorSystem {
 		return { uuid: best.object.userData.uuid, name: best.definition.name, conversationId: this.offeredTalk(best) ?? "", busy: !!best.talking };
 	}
 	/** F on an actor that reacts without a conversation. */
-	interact(uuid: string): boolean { return this.actors.get(uuid)?.reactions.interact() ?? false; }
+	interact(uuid: string): boolean {
+		if (this.simulating && this.net.online) { this.net.send({ op: "interact", actorId: uuid }); return true; }
+		return this.actors.get(uuid)?.reactions.interact() ?? false;
+	}
 	/** One person at a time. The routine waits exactly where it is. */
 	beginTalk(uuid: string, conversationId: string): boolean {
 		const entry = this.actors.get(uuid);
@@ -111,7 +203,7 @@ export class ActorSystem {
 	endTalk(uuid: string) {
 		const entry = this.actors.get(uuid);
 		if (!entry?.talking) return;
-		entry.talking = null;
+		entry.talking = entry.talker = null;
 		entry.runner.talkFinished();
 		entry.runner.resume();
 	}
@@ -121,7 +213,12 @@ export class ActorSystem {
 		if (entry && result.type !== "goto" && result.type !== "close") this.applyEffect(entry, result);
 	}
 	/** A signal of the map reached the actors. */
-	onSignal(name: string) { if (this.simulating) for (const entry of [...this.actors.values()]) entry.reactions.signal(name); }
+	onSignal(name: string) {
+		if (!this.simulating) return;
+		// A button pressed on a guest's screen: the host is the one that reacts.
+		if (this.net.role === "guest") { if (!this.fromServer) this.net.send({ op: "heard", signal: name }); return; }
+		for (const entry of [...this.actors.values()]) entry.reactions.signal(name);
+	}
 
 	private canSee(entry: Entry, player: THREE.Vector3): boolean {
 		const from = entry.body.position.clone(), to = player.clone();
@@ -141,16 +238,22 @@ export class ActorSystem {
 				if (effect.type === "emote") {
 					const clip = findEmote(this.game, effect.emoteId);
 					if (!clip || !entry.body.capabilities.emotes) { this.log(uuid, clip ? "Este modelo no puede hacer emotes." : "Ese emote ya no existe.", "warn"); return true; }
-					entry.body.stopEmote(); entry.idle = false;
-					entry.body.playEmote(clip, false);
+					this.stopEmote(entry); entry.idle = false;
+					this.playEmote(entry, clip, false);
 					remaining = clip.duration / (clip.speed || 1);
 				}
 				entry.runner.interrupt("reaction");
 				entry.gesture = { remaining, look: effect.type === "look" };
 				return true;
 			}
-			case "say": for (const cb of [...this.sayListeners]) cb(uuid, effect.text, SAY_SECONDS); return true;
-			case "talk": for (const cb of [...this.inviteListeners]) cb(uuid, effect.conversationId); return !!entry.talking;
+			case "say": this.speak(uuid, effect.text, SAY_SECONDS); return true;
+			case "talk":
+				if (this.simulating && this.net.role === "host") {
+					const playerId = this.nearestPlayerId(entry.body.position);
+					if (playerId) this.net.send({ op: "invite", actorId: uuid, conversationId: effect.conversationId, playerId });
+					return !!playerId;
+				}
+				for (const cb of [...this.inviteListeners]) cb(uuid, effect.conversationId); return !!entry.talking;
 			case "routine": {
 				const { routineId, phase } = entry.runner.state;
 				if (routineId === effect.routineId && phase !== "finished") return false;
@@ -163,17 +266,31 @@ export class ActorSystem {
 	}
 	private endGesture(entry: Entry) {
 		if (!entry.gesture) return;
-		if (!entry.gesture.look) entry.body.stopEmote();
+		if (!entry.gesture.look) this.stopEmote(entry);
 		entry.gesture = null;
 		entry.runner.resume();
 	}
 	private sendSignal(uuid: string, signal: string) {
 		if (!signal) return;
-		if (this.simulating) this.game.emitSignal?.(signal);
+		if (this.simulating && this.net.online) this.net.send({ op: "signal", actorId: uuid, signal });
+		else if (this.simulating) this.game.emitSignal?.(signal);
 		else this.log(uuid, `Señal «${signal}» (en prueba no se envía)`, "signal");
 	}
+	private speak(uuid: string, text: string, seconds: number) {
+		for (const cb of [...this.sayListeners]) cb(uuid, text, seconds);
+		if (this.simulating && this.net.role === "host") this.net.send({ op: "say", actorId: uuid, text, seconds });
+	}
+	private nearestPlayerId(from: THREE.Vector3): string | null {
+		let best = this.net.playerId, reach = this.game.character?.getPosition?.()?.distanceTo(from) ?? Infinity;
+		for (const [id, player] of this.game.networkManager?.remotePlayers ?? []) {
+			const distance = remotePosition(player)?.distanceTo(from) ?? Infinity;
+			if (distance < reach) { best = id; reach = distance; }
+		}
+		return best;
+	}
 	private face(entry: Entry, dt: number) {
-		const player = this.nearestPlayer(entry.body.position);
+		const talker = entry.talker && entry.talker !== this.net.playerId ? remotePosition(this.game.networkManager?.remotePlayers?.get(entry.talker)) : entry.talker ? this.game.character?.getPosition?.() : null;
+		const player = talker ?? this.nearestPlayer(entry.body.position);
 		if (player) entry.body.turnTowards(Math.atan2(player.x - entry.body.position.x, player.z - entry.body.position.z), dt);
 	}
 	/** Runs one actor for real, alone: its signals are listed, never sent, and the map data is not touched. */
@@ -217,9 +334,9 @@ export class ActorSystem {
 
 	private goHome(entry: Entry) {
 		entry.runner.dispose();
-		entry.body.stopEmote();
+		this.stopEmote(entry);
 		entry.body.placeAt(entry.object.position, entry.object.rotation.y);
-		entry.talking = null;
+		entry.talking = entry.talker = null;
 		entry.gesture = null;
 		this.createBrain(entry);
 		entry.idle = false;
@@ -243,7 +360,7 @@ export class ActorSystem {
 	}
 
 	private nearestPlayer(from: THREE.Vector3): THREE.Vector3 | null {
-		const remote = Array.from(this.game.networkManager?.remotePlayers?.values?.() ?? [], (p: any) => p.position ?? p.model?.position ?? p.targetPosition);
+		const remote = Array.from(this.game.networkManager?.remotePlayers?.values?.() ?? [], remotePosition);
 		let best: THREE.Vector3 | null = null;
 		for (const at of [this.game.character?.getPosition?.(), ...remote]) {
 			if (at && (!best || from.distanceToSquared(at) < from.distanceToSquared(best))) best = at;
@@ -277,11 +394,11 @@ export class ActorSystem {
 			playEmote: (id, loop) => {
 				const clip = findEmote(this.game, id);
 				if (!clip || !entry.body.capabilities.emotes) return null;
-				entry.body.playEmote(clip, loop);
+				this.playEmote(entry, clip, loop);
 				entry.idle = false;
 				return clip.duration / (clip.speed || 1);
 			},
-			stopEmote: () => { entry.body.stopEmote(); entry.idle = false; },
+			stopEmote: () => { this.stopEmote(entry); entry.idle = false; },
 			resolvePlace: (objectId, placeId) => this.resolvePlace(objectId, placeId),
 			claimPlace: (objectId, placeId) => {
 				const key = `${objectId}:${placeId}`, owner = this.reservations.get(key);
@@ -293,7 +410,7 @@ export class ActorSystem {
 				const key = `${objectId}:${placeId}`;
 				if (this.reservations.get(key) === uuid) this.reservations.delete(key);
 			},
-			say: (text, seconds) => { for (const cb of [...this.sayListeners]) cb(uuid, text, seconds); },
+			say: (text, seconds) => this.speak(uuid, text, seconds),
 			openTalk: (id, seconds) => { for (const cb of [...this.talkListeners]) cb(uuid, id, seconds); },
 			emitSignal: (signal) => this.sendSignal(uuid, signal),
 			status: (text, level) => this.log(uuid, text, level),
@@ -304,12 +421,18 @@ export class ActorSystem {
 		this.sinceScan += dt;
 		if (this.sinceScan >= SCAN_SECONDS) { this.sinceScan = 0; this.scan(); }
 		const simulating = this.game.gameMode !== "editor" || !!this.game.constructionMenu?.logicSystem?.configRuntime?.isPlaying;
+		if (!simulating) this.net.stop();
 		if (simulating !== this.simulating) {
 			if (simulating) this.stopPreview();
 			this.simulating = simulating;
 			for (const entry of this.actors.values()) this.goHome(entry);
 		}
-		for (const [uuid, entry] of this.actors) this.updateActor(uuid, entry, dt);
+		// Editing is not a shared match: "Probar" and a run from the editor stay on this screen.
+		if (simulating && this.game.gameMode !== "editor" && this.actors.size) this.net.update(dt);
+		for (const [uuid, entry] of this.actors) {
+			if (simulating && !this.deciding) this.showRemote(entry, dt); else this.updateActor(uuid, entry, dt);
+		}
+		if (this.net.role === "host") this.sendStates(dt);
 	}
 	private updateActor(uuid: string, entry: Entry, dt: number) {
 		const previewed = this.previewState.uuid === uuid;
@@ -347,8 +470,8 @@ export class ActorSystem {
 		const free = !busy && !entry.body.loading;
 		if (free && !entry.idle) {
 			const clip = findEmote(this.game, entry.definition.idleEmoteId);
-			if (clip && entry.body.capabilities.emotes) { entry.body.playEmote(clip, true); entry.idle = true; }
-		} else if (!free && entry.idle) { entry.body.stopEmote(); entry.idle = false; }
+			if (clip && entry.body.capabilities.emotes) { this.playEmote(entry, clip, true); entry.idle = true; }
+		} else if (!free && entry.idle) { this.stopEmote(entry); entry.idle = false; }
 	}
 
 	private scan() {
@@ -368,7 +491,7 @@ export class ActorSystem {
 	}
 	private add(uuid: string, object: THREE.Object3D, scene: THREE.Scene) {
 		const definition = normalizeActor(object.userData.logicProperties?.actor);
-		const entry = { object, body: new ActorBody(scene, this.game.world), definition, raw: null, emotes: null, home: new THREE.Vector3(), homeRotation: new THREE.Quaternion(), idle: false, loadWait: 0, floorWait: 0, talking: null, gesture: null } as unknown as Entry;
+		const entry = { object, body: new ActorBody(scene, this.game.world), definition, raw: null, emotes: null, home: new THREE.Vector3(), homeRotation: new THREE.Quaternion(), idle: false, loadWait: 0, floorWait: 0, talking: null, gesture: null, talker: null, emote: null, remote: null, sent: "" } as unknown as Entry;
 		entry.body.onLoadError = () => this.log(uuid, "No se pudo cargar el modelo; se usa la apariencia básica.", "warn");
 		this.createBrain(entry);
 		this.actors.set(uuid, entry);

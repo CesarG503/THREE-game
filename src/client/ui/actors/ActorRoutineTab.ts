@@ -84,9 +84,11 @@ export class ActorRoutineTab implements ActorPanelTab {
 				facing = { at: toWorld(spot.object, spot.place.use), yaw: worldYaw(spot.object, spot.place.yaw) };
 			}
 		});
+		if (this.ctx.game.actorSystem.previewState.status !== "stopped") { overlay.setLines(lines); overlay.setHandles([]); overlay.setFacing(null); return; }
 		if (!dragging && !overlay.picking) for (const leg of this.legs) {
 			if (leg.insertAt === null || leg.from.distanceTo(leg.to) < 1.5 || (leg.insertAt === 0 && !routine.points.length)) continue;
-			const middle = leg.from.clone().lerp(leg.to, 0.5);
+			// Halfway along what can be walked, so a new point lands on the floor and never on top of the wall.
+			const { path } = this.checker.get(leg, definition), middle = path[Math.floor(path.length / 2)]!.clone();
 			handles.push({ id: `insert:${leg.id}`, text: "+", title: `Agregar un punto entre ${leg.label.replace(" → ", " y ")}`, kind: "insert", at: middle, onPick: () => this.insertPoint(leg.insertAt!, middle) });
 		}
 		if (overlay.picking) this.addPlaceTargets(handles, routine);
@@ -114,8 +116,8 @@ export class ActorRoutineTab implements ActorPanelTab {
 		if (done) { this.routeSession = null; this.pointId = id; this.ctx.holdPanel(false); session.commit(); }
 	}
 	private insertPoint(index: number, middle: THREE.Vector3) {
-		const from = middle.clone(); from.y += 3;
-		const floor = pickFloor(this.ctx.game.world, new THREE.Ray(from, new THREE.Vector3(0, -1, 0)), 12).point ?? middle;
+		const from = middle.clone(); from.y += 0.4;
+		const floor = pickFloor(this.ctx.game.world, new THREE.Ray(from, new THREE.Vector3(0, -1, 0)), 3).point ?? middle;
 		const before = new Set(this.routine.points.map((point) => point.id));
 		this.edit("Insertar punto", addPoint(this.ctx.definition, this.routine.id, { pos: { x: floor.x, y: floor.y, z: floor.z } }, index));
 		this.selectPoint(this.routine.points.find((point) => !before.has(point.id))?.id ?? null);
@@ -138,7 +140,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 	/** Turns any built object into somewhere to do something, and sends the actor there. */
 	private addPlacePoint() {
 		this.ctx.overlay.pick({
-			hint: "Hacé clic en el objeto que va a usar: una terminal, un banco, un mostrador…",
+			hint: "Hacé clic en el objeto que va a usar",
 			onObject: (object) => {
 				if (object === this.ctx.object || object.userData.mapObjectType === "viper_actor") return;
 				this.ctx.overlay.endPick();
@@ -198,7 +200,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 		const broken = issues.find((issue) => issue.path === path);
 		const active = now?.routineId === routine.id && now.pointId === point.id;
 		const name = point.kind === "place" ? spot?.place?.name ?? "Lugar que ya no existe" : `Punto ${index + 1}`;
-		const doing = point.actions.length ? point.actions.map((action) => ACTION_INFO[action.type].label).join(", ") : point.stop ? "Llega y sigue" : "Pasa sin detenerse";
+		const doing = `${point.stop ? "Al llegar" : "Al pasar"}: ${point.actions.length ? point.actions.map((action) => ACTION_INFO[action.type].label.toLowerCase()).join(", ") : "nada todavía"}`;
 		const head = el("button", { key: `point:${point.id}`, class: "va-point-head", attrs: { "aria-expanded": String(open) }, on: { click: () => this.selectPoint(open ? null : point.id) } },
 			el("span", { class: `va-num ${broken || blocked ? "bad" : point.kind === "place" ? "place" : point.stop ? "" : "pass"}` }, String(index + 1)),
 			el("div", {}, el("b", {}, name), el("small", {}, doing)), icon(open ? "chevron-up" : "chevron-down"));
@@ -206,7 +208,8 @@ export class ActorRoutineTab implements ActorPanelTab {
 		const move = (to: number) => this.edit("Reordenar puntos", reorderPoint(definition, routine.id, point.id, to));
 		return el("div", { class: `va-card sel${active ? " now" : ""}` }, head, el("div", { class: "va-point-body" },
 			broken && el("div", { class: "va-note warn" }, broken.message),
-			segmented(`Punto ${index + 1}`, point.stop ? "stop" : "pass", [{ id: "stop", label: "Al llegar, se detiene" }, { id: "pass", label: "Al pasar, sigue" }], (value) => {
+			el("span", { class: "va-hint" }, point.stop ? "Se detiene, hace estas acciones en orden y sigue." : "Hace esto sin dejar de caminar."),
+			segmented(`Punto ${index + 1}`, point.stop ? "stop" : "pass", [{ id: "stop", label: "Al llegar" }, { id: "pass", label: "Al pasar" }], (value) => {
 				const { actor, removed } = setPointStop(definition, routine.id, point.id, value === "stop");
 				this.notice = removed ? `Al pasar solo puede decir frases o enviar señales: se ${removed === 1 ? "quitó 1 acción" : `quitaron ${removed} acciones`}. Podés deshacer.` : "";
 				this.edit("Cambiar al llegar o al pasar", actor);

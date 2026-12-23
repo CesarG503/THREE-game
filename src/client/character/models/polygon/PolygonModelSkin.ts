@@ -6,6 +6,7 @@ import { LimbBender } from "../bending/LimbBender";
 import { EmotePlayer } from "../../emotes/EmotePlayer";
 import "../animations/ClassicAnimationSystem";
 import "../animations/StylizedAnimationSystem";
+import { fallbackSkin } from "./fallbackSkin";
 import { DEFAULT_POLYGON_SKIN_URL } from "../../../platform/skinPreferences";
 
 export class PolygonModelSkin implements ICharacterModel {
@@ -146,7 +147,7 @@ export class PolygonModelSkin implements ICharacterModel {
     this.upperBodyGroup = new THREE.Group();
     this.contentGroup.add(this.upperBodyGroup);
 
-    const texture = this.skinUrl ? this.textureLoader.load(this.skinUrl) : null;
+    const texture = this.skinUrl ? this.textureLoader.load(this.skinUrl, undefined, undefined, () => this.showFallbackSkin()) : new THREE.CanvasTexture(fallbackSkin());
     if (texture) {
       texture.magFilter = THREE.NearestFilter;
       texture.minFilter = THREE.NearestFilter;
@@ -276,6 +277,25 @@ export class PolygonModelSkin implements ICharacterModel {
     if (!url || url === this.skinUrl) return;
     this.skinUrl = url;
     this.applySkinTexture(url);
+  }
+
+  /** A skin that cannot be loaded leaves an empty texture, which is an invisible character. */
+  private showFallbackSkin() {
+    if (this.disposed || !this.model) return;
+    const texture = new THREE.CanvasTexture(fallbackSkin());
+    texture.magFilter = texture.minFilter = THREE.NearestFilter;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const failed = new Set<THREE.Texture>();
+    this.model.traverse((child: any) => {
+      if (!child.isMesh || child.userData?.isRoleOutline || child.userData?.isRoleVisual) return;
+      for (const material of Array.isArray(child.material) ? child.material : [child.material]) {
+        if (!material?.map || material.map.image) continue;
+        failed.add(material.map);
+        material.map = texture;
+        material.needsUpdate = true;
+      }
+    });
+    if (failed.size) failed.forEach((old) => old.dispose()); else texture.dispose();
   }
 
   applySkinTexture(url: string) {

@@ -5,7 +5,7 @@ import { createServer } from 'vite';
 let server, ActorTalk;
 before(async () => {
   server = await createServer({ configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
-  ({ ActorTalk } = await server.ssrLoadModule('/src/client/actors/ActorTalk.ts'));
+  ({ ActorTalk } = await server.ssrLoadModule('/server/shared/actorTalk.ts'));
 });
 after(async () => { await server?.close(); });
 

@@ -1,4 +1,4 @@
-import type { TalkView } from '../../actors/ActorTalk';
+import type { TalkView } from '../../../../server/shared/actorTalk';
 import { ensureViperTheme } from '../viperTheme';
 
 export interface ScreenPoint { x: number; y: number; visible: boolean }

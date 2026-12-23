@@ -29,6 +29,9 @@ const LINE_WIDTH = 0.13;
 const LIFT = 0.07;
 const GESTURE = "actor-route";
 const DRAG_PIXELS = 4;
+const MARK_HEIGHT = 34;
+/** Who keeps its exact spot when two markers meet. */
+const RANK = { stop: 0, pass: 0, place: 1, use: 2, insert: 3 };
 
 function ribbon(path: THREE.Vector3[], dashed: boolean): THREE.BufferGeometry {
 	const positions: number[] = [];
@@ -62,7 +65,7 @@ export class ActorWorldOverlay {
 	private root = el("div", { attrs: { id: "viper-actor-overlay" } });
 	private hintText = el("span");
 	private hint = el("div", { class: "va-hintbar", attrs: { role: "status" } }, this.hintText, button("Listo", () => this.endPick(), { class: "primary" }));
-	private nodes = new Map<string, { node: HTMLButtonElement; handle: WorldHandle }>();
+	private nodes = new Map<string, { node: HTMLButtonElement; handle: WorldHandle; width: number }>();
 	private lines = new Map<string, { mesh: THREE.Mesh; key: string }>();
 	private group = new THREE.Group();
 	private okMaterial = new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide, transparent: true, opacity: 0.92, depthTest: false });
@@ -95,12 +98,13 @@ export class ActorWorldOverlay {
 		for (const [id, { node }] of this.nodes) if (!wanted.has(id) && this.dragging?.id !== id) { node.remove(); this.nodes.delete(id); }
 		for (const handle of handles) {
 			let entry = this.nodes.get(handle.id);
-			if (!entry) { entry = { node: this.createNode(handle.id), handle }; this.nodes.set(handle.id, entry); this.root.append(entry.node); }
+			if (!entry) { entry = { node: this.createNode(handle.id), handle, width: 36 }; this.nodes.set(handle.id, entry); this.root.append(entry.node); }
 			entry.handle = handle;
 			entry.node.className = `va-mark ${handle.kind}${handle.selected ? " sel" : ""}`;
 			entry.node.textContent = handle.text;
 			entry.node.title = handle.title;
 			entry.node.setAttribute("aria-label", handle.title);
+			entry.width = entry.node.offsetWidth || entry.width;
 		}
 		this.project();
 	}
@@ -135,10 +139,11 @@ export class ActorWorldOverlay {
 		this.hintText.textContent = mode.hint;
 		this.hint.classList.remove("warn");
 		this.hint.hidden = false;
+		document.body.classList.add("viper-actor-picking");
 		return true;
 	}
 	endPick() { if (this.pickMode) { this.game.interaction?.end(GESTURE); this.finishPick(); } }
-	private finishPick() { const mode = this.pickMode; this.pickMode = null; this.hint.hidden = true; mode?.onEnd?.(); }
+	private finishPick() { const mode = this.pickMode; this.pickMode = null; this.hint.hidden = true; document.body.classList.remove("viper-actor-picking"); mode?.onEnd?.(); }
 
 	private rayAt(event: MouseEvent): THREE.Ray {
 		const rect = this.game.sceneManager.renderer.domElement.getBoundingClientRect();
@@ -233,11 +238,23 @@ export class ActorWorldOverlay {
 	/** Every frame, after the camera moved. */
 	project() {
 		const camera = this.game.sceneManager.camera, rect = this.game.sceneManager.renderer.domElement.getBoundingClientRect();
-		for (const { node, handle } of this.nodes.values()) {
+		const placed: { x: number; y: number; w: number }[] = [];
+		const order = [...this.nodes.values()].sort((a, b) => RANK[a.handle.kind] - RANK[b.handle.kind]);
+		for (const { node, handle, width } of order) {
 			this.projected.copy(handle.at).project(camera);
-			const visible = this.projected.z < 1 && Math.abs(this.projected.x) < 1.1 && Math.abs(this.projected.y) < 1.1;
+			let visible = this.projected.z < 1 && Math.abs(this.projected.x) < 1.1 && Math.abs(this.projected.y) < 1.1;
+			const x = rect.left + ((this.projected.x + 1) / 2) * rect.width;
+			let y = rect.top + ((1 - this.projected.y) / 2) * rect.height;
+			const covered = () => placed.some((other) => Math.abs(other.x - x) < (other.w + width) / 2 && Math.abs(other.y - y) < MARK_HEIGHT);
+			// Labels step aside so every number stays readable; a "+" without room waits until there is some.
+			if (visible && this.dragging?.id !== handle.id) {
+				if (handle.kind === "insert") visible = !covered();
+				else for (let i = 0; i < 4 && covered(); i++) y -= MARK_HEIGHT;
+			}
 			node.style.display = visible ? "" : "none";
-			if (visible) node.style.transform = `translate(-50%, -50%) translate(${(rect.left + ((this.projected.x + 1) / 2) * rect.width).toFixed(1)}px, ${(rect.top + ((1 - this.projected.y) / 2) * rect.height).toFixed(1)}px)`;
+			if (!visible) continue;
+			placed.push({ x, y, w: width });
+			node.style.transform = `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
 		}
 	}
 	clear() { this.endPick(); this.dragging = null; this.setHandles([]); this.setLines([]); this.setFacing(null); }

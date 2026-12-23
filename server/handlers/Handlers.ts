@@ -1,5 +1,6 @@
 import type { MessageRouter } from "./MessageRouter.js"
 import type {
+  ActorClientMessage,
   PlayerUpdateMessage,
   ChatMessage,
   MapSyncDataMessage,
@@ -21,6 +22,7 @@ import { logger } from "../utils/Logger.js"
 import { DEATH_LIMITS, clampNumber, sanitizeCatalogId, sanitizeLabel } from "../game/deathSchema.js"
 import { validateCameraProfiles } from "../services/ViperMotionValidation.js"
 import { validateMatchConfig } from "../game/MatchTracker.js"
+import { getSavedMapObjects } from "../services/MapService.js"
 
 const VFX_NONE = "Ninguno"
 
@@ -47,7 +49,35 @@ function safeVfx(value: unknown): string {
  * To add a new message type, add its handler here and
  * declare its interface in types.ts.
  */
-export function registerHandlers(router: MessageRouter): void {
+export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId: string) => Promise<unknown[] | null> = getSavedMapObjects): void {
+
+  // ── Characters of the map ──────────────────────────────────────────────
+
+  router.register<ActorClientMessage>("actor", async ({ ws, roomId, playerId, room }, msg) => {
+    const actors = room.actors(roomId)
+    switch (msg.op) {
+      case "ready": {
+        if (actors.has(playerId)) return
+        // The saved map rules. A room without one (a temporary code) uses the map of whoever opened it.
+        const saved = await loadMapObjects(roomId).catch(() => null)
+        if (ws.playerId !== playerId || !room.getPlayer(roomId, playerId)) return
+        const current = room.actors(roomId)
+        if (saved) current.load(saved)
+        else if (!current.host) current.load(msg.objects)
+        current.join(playerId)
+        break
+      }
+      case "states":   actors.update(playerId, msg.states); break
+      case "talk":     actors.talk(playerId, msg.actorId, msg.conversationId); break
+      case "choose":   actors.choose(playerId, msg.actorId, msg.choiceId, msg.step); break
+      case "leave":    actors.endTalk(playerId, msg.actorId); break
+      case "interact": actors.interact(playerId, msg.actorId); break
+      case "heard":    actors.heard(playerId, msg.signal); break
+      case "invite":   actors.invite(playerId, msg.actorId, msg.conversationId, msg.playerId); break
+      case "signal":   actors.signal(playerId, msg.actorId, msg.signal); break
+      case "say":      actors.say(playerId, msg.actorId, msg.text, msg.seconds); break
+    }
+  })
 
   // ── Player ─────────────────────────────────────────────────────────────
 

@@ -120,7 +120,7 @@ export class ActorPanel implements ActorPanelContext {
 		if (this.root.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
 		this.object = null;
 		this.root.classList.remove("open");
-		document.body.classList.remove("viper-actor-open");
+		document.body.classList.remove("viper-actor-open", "viper-actor-behind");
 		this.overlay.clear();
 		this.placeSessions.clear();
 		this.dragging = false;
@@ -134,6 +134,8 @@ export class ActorPanel implements ActorPanelContext {
 	update(dt: number) {
 		if (!this.object) return;
 		if (this.isActor && this.game.actorSystem.previewState.status === "stopped") for (const tab of this.tabs) tab.update?.(dt);
+		// The construction menu takes the whole screen: this panel waits behind it.
+		document.body.classList.toggle("viper-actor-behind", !!this.game.constructionMenu?.isVisible);
 		this.overlay.project();
 		// A clean stage while trying: the gizmo comes back with "Detener".
 		const helper = this.game.objectInspector?.transformGizmo?.helper;
@@ -186,7 +188,8 @@ export class ActorPanel implements ActorPanelContext {
 		this.tabBar.style.display = "none";
 		this.warnings.replaceChildren();
 		rerender(this.body, () => [
-			el("h3", { class: "va-h" }, places.length > 1 ? "Lugares de actividad" : "Lugar de actividad"),
+			el("div", { class: "va-row" }, el("h3", { class: "va-h", attrs: { style: "flex:1" } }, places.length > 1 ? "Lugares de actividad" : "Lugar de actividad"),
+				button("Cerrar", () => this.game.editorSelection?.clear("scene"), { icon: "x", iconOnly: true, class: "ghost", key: "place-close" })),
 			...places.map((place) => el("div", { class: "va-card" }, el("div", { class: "va-fields" }, ...placeFields(editor, object, place),
 				button("Quitar este lugar", () => editor.applyPlaceEdit(object, "Quitar lugar", places.filter((item) => item.id !== place.id)), { icon: "trash", class: "danger", key: `place-del:${place.id}` })))),
 		]);
@@ -243,7 +246,7 @@ export class ActorPanel implements ActorPanelContext {
 		for (const tab of this.tabs) tab.dispose?.();
 		this.portraitView?.dispose();
 		this.overlay.dispose();
-		document.body.classList.remove("viper-actor-open");
+		document.body.classList.remove("viper-actor-open", "viper-actor-behind");
 		this.root.remove();
 		this.object = null;
 	}

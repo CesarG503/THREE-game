@@ -5,6 +5,8 @@ import { EmotePlayer } from "../character/emotes/EmotePlayer";
 import type { ActorAppearance, ActorGait } from "../../../server/shared/actorContract";
 import { getAssetFileUrl } from "../platform/api";
 
+/** Served by VIPER itself, so a character never depends on another site. */
+const DEFAULT_ACTOR_MODEL = "/assets/Xbot.glb";
 const NATURAL_SPEED = { walk: 1.8, run: 4 };
 
 /** How an actor looks: skin or GLB, size, emote and walk cycle. Shared by the game and the editor portrait. */
@@ -17,6 +19,8 @@ export class ActorVisual {
 	private speed = NATURAL_SPEED.walk;
 	private disposed = false;
 	loading = false;
+	/** The model could not be loaded and the basic skin is standing in for it. */
+	failed = false;
 	onLoadError?: () => void;
 	readonly emotePlayer = new EmotePlayer();
 
@@ -33,7 +37,8 @@ export class ActorVisual {
 		if (key === this.appearanceKey) return;
 		this.appearanceKey = key;
 		this.visual?.dispose();
-		const url = appearance.assetId ? getAssetFileUrl(appearance.assetId) : undefined;
+		this.failed = false;
+		const url = appearance.assetId ? getAssetFileUrl(appearance.assetId) : appearance.kind === "glb" ? DEFAULT_ACTOR_MODEL : undefined;
 		this.loading = appearance.kind === "glb";
 		if (appearance.kind === "glb") {
 			const model: GLBModel = new GLBModel(this.scene, false, {
@@ -45,6 +50,7 @@ export class ActorVisual {
 					if (this.disposed || this.visual !== model) return;
 					this.setAppearance({ kind: "skin", assetId: null });
 					this.appearanceKey = key;
+					this.failed = true;
 					this.onLoadError?.();
 				}),
 			});

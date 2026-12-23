@@ -72,9 +72,11 @@ export class ActorTalkTab implements ActorPanelTab {
 				segmented("Presentación", conversation.style, [{ id: "dialogue", label: "Conversación" }, { id: "menu", label: "Menú de opciones" }], (style) => this.edit("Cambiar presentación", updateConversation(definition, conversation.id, { style }))),
 				button("Probar conversación", () => {
 					const { uuid } = object.userData;
-					if (game.actorSystem.previewState.uuid !== uuid) game.actorSystem.startPreview(uuid);
+					const wasStopped = game.actorSystem.previewState.uuid !== uuid || game.actorSystem.previewState.status === "stopped";
+					if (wasStopped) game.actorSystem.startPreview(uuid);
 					game.actorSystem.resumePreview();
-					game.actorDialogue?.open(uuid, conversation.id);
+					// Leaving a conversation that was opened alone ends the test; an answer that sends the actor somewhere does not.
+					game.actorDialogue?.open(uuid, conversation.id, wasStopped ? () => game.actorSystem.stopPreview() : undefined);
 				}, { icon: "play", class: "wide", key: "talk-try" })),
 			...tree.map((item) => this.nodeCard(conversation, item, tree, issues)),
 		];

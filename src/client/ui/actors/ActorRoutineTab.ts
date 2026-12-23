@@ -198,13 +198,14 @@ export class ActorRoutineTab implements ActorPanelTab {
 		const { definition } = this.ctx, { routine } = this, open = point.id === this.pointId;
 		const spot = pointSpot(point, this.findObject), path = `routines.${routine.id}.points.${point.id}`;
 		const broken = issues.find((issue) => issue.path === path);
+		const pending = issues.find((issue) => issue.path.startsWith(`${path}.actions.`));
 		const active = now?.routineId === routine.id && now.pointId === point.id;
 		const name = point.kind === "place" ? spot?.place?.name ?? "Lugar que ya no existe" : `Punto ${index + 1}`;
 		const doing = `${point.stop ? "Al llegar" : "Al pasar"}: ${point.actions.length ? point.actions.map((action) => ACTION_INFO[action.type].label.toLowerCase()).join(", ") : "nada todavía"}`;
 		const head = el("button", { key: `point:${point.id}`, class: "va-point-head", attrs: { "aria-expanded": String(open) }, on: { click: () => this.selectPoint(open ? null : point.id) } },
-			el("span", { class: `va-num ${broken || blocked ? "bad" : point.kind === "place" ? "place" : point.stop ? "" : "pass"}` }, String(index + 1)),
+			el("span", { class: `va-num ${broken || blocked || pending ? "bad" : point.kind === "place" ? "place" : point.stop ? "" : "pass"}` }, String(index + 1)),
 			el("div", {}, el("b", {}, name), el("small", {}, doing)), icon(open ? "chevron-up" : "chevron-down"));
-		if (!open) return el("div", { class: `va-card${active ? " now" : ""}` }, head, broken && el("div", { class: "va-point-body" }, el("div", { class: "va-note warn" }, broken.message)));
+		if (!open) return el("div", { class: `va-card${active ? " now" : ""}` }, head, (broken ?? pending) && el("div", { class: "va-point-body" }, el("div", { class: "va-note warn" }, (broken ?? pending)!.message)));
 		const move = (to: number) => this.edit("Reordenar puntos", reorderPoint(definition, routine.id, point.id, to));
 		return el("div", { class: `va-card sel${active ? " now" : ""}` }, head, el("div", { class: "va-point-body" },
 			broken && el("div", { class: "va-note warn" }, broken.message),

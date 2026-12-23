@@ -50,6 +50,8 @@ export class ActorDialogue {
 	}
 	private start(talk: { uuid: string; machine: ActorTalk | null }) {
 		this.talk = talk;
+		this.bubbles.delete(talk.uuid);
+		this.view.removeBubble(talk.uuid);
 		this.setPrompt(null);
 		this.game.activeEmoteOverlay = this.overlay;
 		this.game.interaction?.sync();
@@ -66,7 +68,7 @@ export class ActorDialogue {
 		return target.conversationId ? this.open(target.uuid, target.conversationId) : this.game.actorSystem.interact(target.uuid);
 	}
 	/** "Probar conversación": the real one, without walking up to the actor. */
-	open(uuid: string, conversationId: string): boolean {
+	open(uuid: string, conversationId: string, onExit?: () => void): boolean {
 		const { actorSystem } = this.game, definition = actorSystem.getDefinition(uuid);
 		if (this.game.gameMode !== "editor" && actorSystem.net.online) { actorSystem.net.send({ op: "talk", actorId: uuid, conversationId }); return true; }
 		const conversation = definition?.conversations.find((item: any) => item.id === conversationId);
@@ -75,7 +77,7 @@ export class ActorDialogue {
 			signal: (signal) => this.after(uuid, { type: "signal", signal }),
 			emote: (emoteId) => this.after(uuid, { type: "emote", emoteId }),
 			routine: (routineId) => this.after(uuid, { type: "routine", routineId }),
-		}, () => this.show(), () => this.finish(uuid));
+		}, () => this.show(), (reason) => { this.finish(uuid); if (reason === "exit") onExit?.(); });
 		this.start({ uuid, machine });
 		this.show();
 		return true;

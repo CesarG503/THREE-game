@@ -6,7 +6,7 @@ import { addReaction, updateReaction } from './actorTalkEdit';
 export function technicianConversation(actor: ActorDefinition): ActorDefinition {
  if (actor.conversations.length >= ACTOR_LIMITS.conversations) return actor;
  const result = structuredClone(actor); const cid = newId(result, 'c'); const first = newId(result, 'n');
- result.conversations.push({ id: cid, name: 'Técnico', style: 'dialogue', startNodeId: first, nodes: [{ id: first, text: 'Estoy revisando esta terminal. ¿Necesitás algo?', choices: [] }] });
+ result.conversations.push({ id: cid, name: 'Charla', style: 'dialogue', startNodeId: first, nodes: [{ id: first, text: 'Estoy revisando esta terminal. ¿Necesitás algo?', choices: [] }] });
  const c = result.conversations[result.conversations.length - 1]!; const second = newId(result, 'n');
  c.nodes.push({ id: second, text: 'Reviso que la energía llegue a toda la plaza. Ya casi termino.', choices: [] });
  const add = (nodeIndex: number, label: string, answer: typeof c.nodes[number]['choices'][number]['result']) => { c.nodes[nodeIndex]!.choices.push({ id: newId(result, 'r'), label, result: answer }); };

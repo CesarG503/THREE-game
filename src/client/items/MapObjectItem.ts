@@ -129,6 +129,16 @@ export class MapObjectItem extends Item {
 
     ctx.clearRect(0, 0, 64, 64);
 
+    if (this.type === "viper_actor") {
+      const part = (color: string, x: number, y: number, w: number, h: number) => { ctx.fillStyle = color; ctx.fillRect(x, y, w, h); };
+      part("#39404d", 22, 4, 20, 7); part("#d9a886", 22, 11, 20, 11);
+      part("#1f2937", 26, 14, 3, 3); part("#1f2937", 35, 14, 3, 3);
+      part("#2f8f9d", 20, 23, 24, 20); part("#267682", 11, 23, 8, 14); part("#267682", 45, 23, 8, 14);
+      part("#d9a886", 11, 37, 8, 6); part("#d9a886", 45, 37, 8, 6);
+      part("#343b52", 21, 44, 10, 17); part("#343b52", 33, 44, 10, 17);
+      return canvas.toDataURL();
+    }
+
     ctx.fillStyle = "#" + new THREE.Color(this.color).getHexString();
     ctx.strokeStyle = "white";
     ctx.lineWidth = 2;
@@ -1055,6 +1065,8 @@ export class MapObjectItem extends Item {
             rangeWireframe = new THREE.Mesh(rangeGeo, rangeWireframeMat);
             rangeWireframe.userData.ignoreRaycast = true;
             rangeWireframe.userData.isEditorVisualAid = true;
+            rangeWireframe.userData.showWhenSelected = true;
+            rangeWireframe.visible = false;
             group.add(rangeWireframe);
           }
         } else if (currentType === "spot") {
@@ -1071,6 +1083,8 @@ export class MapObjectItem extends Item {
             coneWireframe = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: lightColor, transparent: true, opacity: 0.25 }));
             coneWireframe.userData.ignoreRaycast = true;
             coneWireframe.userData.isEditorVisualAid = true;
+            coneWireframe.userData.showWhenSelected = true;
+            coneWireframe.visible = false;
             group.add(coneWireframe);
           }
         } else if (currentType === "directional") {

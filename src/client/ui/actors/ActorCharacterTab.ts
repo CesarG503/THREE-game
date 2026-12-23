@@ -103,8 +103,9 @@ export class ActorCharacterTab implements ActorPanelTab {
 	}
 	private modelNote() {
 		if (this.ctx.definition.appearance.kind !== "glb") return null;
-		const { loading, capabilities } = this.ctx.portrait;
+		const { loading, failed, capabilities } = this.ctx.portrait;
 		if (loading) return el("span", { class: "va-hint" }, "Cargando el modelo…");
+		if (failed) return el("div", { class: "va-note warn" }, "No se pudo cargar este modelo. Mientras tanto se ve la skin base; elegí otro o volvé a subirlo.");
 		const can = capabilities.emotes ? "Este modelo puede hacer emotes" : "Este modelo no puede hacer emotes";
 		return el("div", { class: `va-note${capabilities.emotes ? "" : " warn"}` }, `${can}${capabilities.move ? " y camina con sus propias animaciones." : ". Se desplaza sin mover las piernas."}${this.assets.some((asset) => asset.kind === "MODEL") ? "" : " Es el personaje 3D de VIPER; con «Subir un modelo» podés usar el tuyo."}`);
 	}

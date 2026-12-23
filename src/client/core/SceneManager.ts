@@ -793,11 +793,11 @@ export class SceneManager {
       });
     }
     this.sunMoonVisual.updateCameraPosition();
-    this.mapZones.render(this.camera, this.mapDistance, () => this.renderWorld());
+    this.mapZones.render(this.camera, this.mapDistance, () => this.renderWorld(skipWorldRender));
     this.overlayPasses.forEach((pass) => pass.render(this.renderer, this.camera.aspect));
   }
 
-  private renderWorld() {
+  private renderWorld(skipWorldRender = false) {
     this.animatedTextures.update(this.scene);
     updateSubsurface(this.scene);
     this.mapLandscape?.update(this.camera, this.deathSkyOverride !== null);

@@ -1,12 +1,9 @@
+import { currentStateIndex, type StateSignal } from "../../../server/shared/daySchedule";
 import * as THREE from "three";
 import { getSkyboxPresetDefaults } from "./skyboxPresets";
 import { normalizeCameraLayers, type CameraLayer } from "../fx/CameraShaderSettings";
 
-export interface StateSignal {
-  time: number; // seconds on the simulated clock
-  signal: string;
-  mode?: string;
-}
+export { currentStateIndex, type StateSignal };
 
 export interface TimelineKeyframe {
   /** Absent inherits the map mix. An empty array explicitly disables it. */
@@ -395,11 +392,6 @@ export function formatTimeOfDayHHMM(timeOfDay: number): string {
   const hours = Math.floor(total / 60);
   const minutes = total % 60;
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
-}
-
-export function currentStateIndex(sorted: TimelineKeyframe[], hour: number) {
-  const next = sorted.findIndex(k => k.time > hour + 1e-9);
-  return next <= 0 ? sorted.length - 1 : next - 1;
 }
 
 export function interpolateTimelineState(

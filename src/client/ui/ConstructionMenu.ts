@@ -2157,18 +2157,21 @@ export class ConstructionMenu {
 
         this.simPlayBtn = createCtrlBtn("▶", "Iniciar Simulación del Día", "#0f0", () => {
             if (this.game.dayCycle?.linked) return this.logicSystem.playConfig();
+            if (this.game.roomDay?.control("play", false)) return;
             this.game.updateEnvironmentConfig({ enableDayNightCycle: true, isCycleSimulating: true });
             this.refreshSettings();
         });
 
         this.simPauseBtn = createCtrlBtn("⏸", "Pausar Simulación", "#fa0", () => {
             if (this.game.dayCycle?.linked) return this.logicSystem.pauseConfig();
+            if (this.game.roomDay?.control("pause", false)) return;
             this.game.updateEnvironmentConfig({ enableDayNightCycle: false, isCycleSimulating: false });
             this.refreshSettings();
         });
 
         this.simStopBtn = createCtrlBtn("⏹", "Detener y Reiniciar (12:00 Mediodía)", "#f44", () => {
             if (this.game.dayCycle?.linked) return this.logicSystem.stopConfig();
+            if (this.game.roomDay?.control("stop", false)) return;
             this.game.dayCycle?.reset();
             const states = this.game.environmentConfig.dayNightTimeline;
             this.game.updateEnvironmentConfig({ enableDayNightCycle: false, isCycleSimulating: false, timeOfDay: 12,
@@ -3607,7 +3610,7 @@ export class ConstructionMenu {
             try {
                 const newJson = JSON.parse(jsonTextArea.value);
                 if (this.game.loadMap) {
-                    this.game.loadMap(newJson);
+                    this.game.loadMap(newJson, undefined, true);
 
                     // Sincronizar en modo colaborativo
                     if (this.game.networkManager && this.game.networkManager.collaborativeMode) {
@@ -3683,7 +3686,7 @@ export class ConstructionMenu {
                         currentMap.playerConfig = null;
                     }
 
-                    this.game.loadMap(currentMap);
+                    this.game.loadMap(currentMap, undefined, true);
 
                     if (this.game.networkManager && this.game.networkManager.collaborativeMode) {
                         this.game.networkManager.broadcastMapSync(currentMap);
@@ -3916,7 +3919,7 @@ export class ConstructionMenu {
                     try {
                         const json = JSON.parse(e.target.result);
                         if (this.game.loadMap) {
-                            this.game.loadMap(json);
+                            this.game.loadMap(json, undefined, true);
                             // Interval updates preview normally
                             setTimeout(updateJson, 100);
                             alert("Mapa cargado correctamente!");

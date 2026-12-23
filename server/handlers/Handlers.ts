@@ -1,3 +1,4 @@
+import type { DayControl } from "../shared/daySync.js"
 import { bounceLimit, shotLiquid } from "../shared/shotLiquid.js"
 import { shotBlast } from "../shared/shotBlast.js"
 import { shotStyle } from "../shared/shotStyle.js"
@@ -338,6 +339,10 @@ export function registerHandlers(router: MessageRouter): void {
   })
 
   // ── Simulation ─────────────────────────────────────────────────────────
+
+  router.register<DayControl>("dayControl", ({ ws, roomId, room }, msg) => {
+    room.days.get(roomId)?.control(msg, ws.editor === true)
+  })
 
   router.register<SimulationControlMessage>("simulationControl", ({ roomId, playerId, room }, msg) => {
     room.broadcast(roomId, {

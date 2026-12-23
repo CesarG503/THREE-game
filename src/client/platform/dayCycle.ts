@@ -1,9 +1,10 @@
-import type { DayCycleMode, DayNightProfile, EnvironmentConfig } from "../types/game.types";
-import { currentStateIndex, DEFAULT_DAY_NIGHT_PROFILES, interpolateTimelineState, normalizeTimeline, type StateSignal, type TimelineKeyframe } from "./timelineDefaults";
+import { DaySchedule } from "../../../server/shared/daySchedule";
+import type { DayNightProfile, EnvironmentConfig } from "../types/game.types";
+import { currentStateIndex, DEFAULT_DAY_NIGHT_PROFILES, interpolateTimelineState, normalizeTimeline, type TimelineKeyframe } from "./timelineDefaults";
 import { sampleCameraLayers } from "../fx/DayCameraLayers";
 
-const DAY = 86400;
-const wrap = (s: number) => ((s % DAY) + DAY) % DAY;
+export { chances, cycleRate, intervalOffset } from "../../../server/shared/daySchedule";
+
 const name = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
 export const dayModes = {
@@ -36,23 +37,6 @@ export function normalizeDayProfiles(config: EnvironmentConfig) {
   }
 }
 
-export function chances(profiles: DayNightProfile[], mode: DayCycleMode, activeId: string) {
-  if (mode === "single") return profiles.map(p => p.id === activeId ? 1 : 0);
-  let weights = profiles.map(p => p.enabled === false ? 0 : mode === "weighted" ? (p.weight ?? 1) : 1);
-  if (!weights.some(Boolean)) weights = profiles.map(p => p.enabled === false ? 0 : 1);
-  if (!weights.some(Boolean)) return chances(profiles, "single", activeId);
-  const sum = weights.reduce((a, b) => a + b, 0);
-  return weights.map(w => w / sum);
-}
-
-export function cycleRate(speed = 0.05) {
-  return Number.isFinite(speed) ? Math.max(0, Math.min(1, speed)) * 4 : 0.2;
-}
-
-export function intervalOffset(item: StateSignal, startHour: number) {
-  return item.mode === "Activar en el momento" ? wrap(item.time - Math.round(startHour * 3600)) : item.time;
-}
-
 export function environmentSignals(config: EnvironmentConfig) {
   const result = new Map<string, string>();
   for (const p of config?.dayNightProfiles ?? []) {
@@ -66,71 +50,26 @@ export function environmentSignals(config: EnvironmentConfig) {
   return result;
 }
 
-// At a shared boundary finish the old interval and state before entering the next.
-const END_INTERVAL = 0, EXIT = 1, ENTER = 2, INTERVAL = 3;
-type DayEvent = { at: number; signal: string; order: number };
-function dayEvents(timeline: TimelineKeyframe[]) {
-  const events: DayEvent[] = [];
-  const add = (at: number, signal: string | undefined, order: number) => {
-    if (signal) events.push({ at, signal, order });
-  };
-  timeline.forEach((state, index) => {
-    const next = timeline[(index + 1) % timeline.length];
-    const start = Math.round(state.time * 3600);
-    const end = Math.round(next.time * 3600);
-    const duration = wrap(end - start) || DAY;
-    add(start, state.signalStart, ENTER);
-    for (const item of state.intervalSignals ?? []) {
-      const offset = intervalOffset(item, state.time);
-      if (offset > duration) continue;
-      add(wrap(start + offset), item.signal, offset === duration ? END_INTERVAL : INTERVAL);
-    }
-    add(end, state.signalEnd, EXIT);
-  });
-  return events.sort((a, b) => a.at - b.at || a.order - b.order);
-}
-
-// A seeded draw per calendar day lets clients preview tomorrow's blend and resume
-// on the same profile without drawing again on pause or on every rendered frame.
 export class DayCycle {
-  day = 0;
-  private seconds: number;
-  private first: number;
-  private profiles: DayNightProfile[];
-  private probabilities: number[];
-  private events: DayEvent[];
-  private mode: DayCycleMode;
+  private clock: DaySchedule<DayNightProfile>;
+  private displayedDay = -1;
   nextMidnight?: TimelineKeyframe;
 
-  constructor(private config: EnvironmentConfig, hour: number, readonly linked: boolean,
-    readonly seed = Math.floor(Math.random() * 0x100000000)) {
+  constructor(private config: EnvironmentConfig, hour: number, readonly linked: boolean, seed?: number) {
     if (!config.dayNightProfiles?.length) normalizeDayProfiles(config);
-    this.profiles = config.dayNightProfiles;
-    this.mode = config.dayCycleMode ?? "single";
-    this.probabilities = chances(this.profiles, this.mode, config.activeTimelineProfileId);
-    this.first = this.seconds = Number.isFinite(hour) ? wrap(hour * 3600) : 0;
-    this.selectDay();
+    this.clock = new DaySchedule(config.dayNightProfiles, config.dayCycleMode ?? "single", config.activeTimelineProfileId, hour, seed);
+    this.sync();
   }
 
-  private pick(day: number) {
-    if (this.mode === "ordered") {
-      const enabled = this.profiles.filter((_, i) => this.probabilities[i] > 0);
-      return enabled[day % enabled.length];
-    }
-    let value = (this.seed + Math.imul(day + 1, 0x6D2B79F5)) | 0;
-    value = Math.imul(value ^ (value >>> 15), value | 1);
-    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
-    let random = ((value ^ (value >>> 14)) >>> 0) / 0x100000000;
-    const index = this.probabilities.findIndex(p => (random -= p) < 0);
-    return this.profiles[index] ?? this.profiles[0];
-  }
+  get day() { return this.clock.day; }
+  get seed() { return this.clock.seed; }
 
   private selectDay() {
-    const current = this.pick(this.day);
-    const next = this.pick(this.day + 1);
+    const current = this.clock.pick(this.day);
+    const next = this.clock.pick(this.day + 1);
     this.config.activeTimelineProfileId = current.id;
     this.config.dayNightTimeline = current.timeline;
-    this.events = dayEvents(current.timeline);
+    this.displayedDay = this.day;
     this.nextMidnight = undefined;
     if (next !== current) {
       const first = next.timeline[0];
@@ -141,28 +80,23 @@ export class DayCycle {
         this.nextMidnight = { ...first, ...sample, time: 0, cameraLayers: sampleCameraLayers(this.config.cameraLayers ?? [], sample) };
       }
     }
-    this.sync();
   }
 
   private sync() {
+    if (this.day !== this.displayedDay) this.selectDay();
     const timeline = this.config.dayNightTimeline;
-    this.config.timeOfDay = this.seconds / 3600;
+    this.config.timeOfDay = this.clock.hour;
     const active = timeline[currentStateIndex(timeline, this.config.timeOfDay)];
     this.config.selectedEnvironmentStateId = active.id;
-    return active;
   }
 
   start(emit: (signal: string) => void) {
-    const profile = this.pick(this.day);
-    const state = this.sync();
-    if (profile.signalStart) emit(profile.signalStart);
-    if (state.signalStart) emit(state.signalStart);
-    for (const e of this.events) if (e.at === this.seconds && e.order === INTERVAL) emit(e.signal);
+    this.clock.start(emit);
   }
 
   initialView() {
-    const profile = this.pick(0);
-    const hour = this.first / 3600;
+    const profile = this.clock.pick(0);
+    const hour = this.clock.first / 3600;
     return {
       enableDayNightCycle: false, isCycleSimulating: false,
       timeOfDay: hour, activeTimelineProfileId: profile.id, dayNightTimeline: profile.timeline,
@@ -171,52 +105,19 @@ export class DayCycle {
   }
 
   seek(day: number, hour: number) {
-    if (!Number.isSafeInteger(day) || day < 0 || !Number.isFinite(hour)) return;
-    this.day = day;
-    this.seconds = wrap(hour * 3600);
-    this.selectDay();
+    this.clock.seek(day, hour);
+    this.sync();
   }
 
   reset() {
-    this.day = 0;
-    this.seconds = this.first;
-    this.selectDay();
+    this.seek(0, this.clock.first / 3600);
   }
 
   advance(dt: number, emit: (signal: string) => void) {
-    if (!Number.isFinite(dt) || dt <= 0) return;
-    let remaining = dt * cycleRate(this.config.cycleSpeed) * 3600;
-    while (remaining > 0) {
-      const span = Math.min(DAY - this.seconds, remaining);
-      const from = this.seconds;
-      const to = from + span;
-      for (const event of this.events) {
-        if (event.at <= from || event.at > to) continue;
-        this.seconds = event.at;
-        this.sync();
-        emit(event.signal);
-      }
-      remaining -= span;
-      this.seconds = to;
-      if (to < DAY) break;
-
-      const old = this.pick(this.day);
-      const changed = old !== this.pick(this.day + 1);
-      for (const event of this.events) if (event.at === 0 && event.order < ENTER) emit(event.signal);
-      if (changed && old.timeline[0].time !== 0) {
-        const last = old.timeline[old.timeline.length - 1];
-        if (last.signalEnd) emit(last.signalEnd);
-      }
-      if (old.signalEnd) emit(old.signalEnd);
-      this.day++;
-      this.seconds = 0;
-      this.selectDay();
-      const profile = this.pick(this.day);
-      if (profile.signalStart) emit(profile.signalStart);
-      const state = this.sync();
-      if ((changed || state.time === 0) && state.signalStart) emit(state.signalStart);
-      for (const e of this.events) if (e.at === 0 && e.order === INTERVAL) emit(e.signal);
-    }
+    this.clock.advance(dt, this.config.cycleSpeed, signal => {
+      this.sync();
+      emit(signal);
+    });
     this.sync();
   }
 }

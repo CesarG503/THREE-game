@@ -1,3 +1,4 @@
+import { RoomDayCycle } from "../game/RoomDayCycle.js"
 import { RoomPaint } from "../game/RoomPaint.js"
 import { randomUUID } from "node:crypto"
 import { WebSocket } from "ws"
@@ -15,6 +16,7 @@ import { CombatTracker } from "../game/CombatTracker.js"
  */
 export class RoomManager {
   // A room name may be reused. Finite races belong to one lifetime of the room.
+  readonly days = new Map<string, RoomDayCycle>()
   readonly paint = new Map<string,RoomPaint>()
   private races = new Map<string, { session: string; finishers: Map<string, Map<string, number>> }>()
   private rooms       = new Map<string, Map<string, PlayerData>>()
@@ -139,6 +141,7 @@ export class RoomManager {
     const room    = this.getOrCreateRoom(roomId)
     const sockets = this.getOrCreateSockets(roomId)
 
+    if (!room.size) this.days.set(roomId, new RoomDayCycle(msg => this.broadcast(roomId, msg)))
     if (!room.size) this.paint.set(roomId,new RoomPaint())
     if (!room.size) this.races.set(roomId, { session: randomUUID(), finishers: new Map() })
     room.set(playerId, {
@@ -174,6 +177,8 @@ export class RoomManager {
 
     if (room?.size === 0) {
       this.rooms.delete(roomId)
+      this.days.get(roomId)?.dispose()
+      this.days.delete(roomId)
       this.paint.delete(roomId)
       this.races.delete(roomId)
       this.roomSockets.delete(roomId)

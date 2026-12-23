@@ -5,7 +5,7 @@ import {createChromatic} from "./ChromaticEffect";
 import {createToon} from "./ToonEffect";
 import * as THREE from "three";
 import {
-  BloomEffect, Effect, EffectAttribute, EffectComposer, EffectPass, GlitchEffect,
+  BloomEffect, Effect, type EffectMaterial, EffectAttribute, EffectComposer, EffectPass, GlitchEffect,
   NormalPass, RenderPass, SSAOEffect, VignetteEffect
 } from "postprocessing";
 import type { CameraEffectId, CameraLayer } from "./CameraShaderSettings";
@@ -32,7 +32,39 @@ class WorldRenderPass extends RenderPass {
   }
 }
 
+// GlitchEffect normally accumulates a local delay and draws fresh random values
+// per frame. Sample a shared noise texture and phase instead when a room owns time.
+class DayGlitchEffect extends GlitchEffect {
+  constructor(private now: () => number | undefined) {
+    super();
+    const pixels = (this.perturbationMap as THREE.DataTexture).image.data;
+    let x = 3571;
+    for (let i = 0; i < pixels.length; i++) {
+      x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+      pixels[i] = x >>> 24;
+    }
+    this.perturbationMap.needsUpdate = true;
+  }
+
+  update(...args: Parameters<GlitchEffect["update"]>) {
+    const time = this.now();
+    if (time === undefined) return super.update(...args);
+    const frame = Math.floor(time * 30);
+    const noise = (n: number) => {
+      const v = Math.sin((frame + n) * 12.9898) * 43758.5453;
+      return v - Math.floor(v);
+    };
+    const r = noise(1);
+    const strength = r > this.ratio ? this.maxStrength : this.minStrength;
+    this.uniforms.get("active").value = time % 3.2 >= 2.4;
+    this.uniforms.get("random").value = r;
+    this.uniforms.get("seeds").value.set((noise(2) * 2 - 1) * strength, (noise(3) * 2 - 1) * strength);
+    this.uniforms.get("distortion").value.set(noise(4), noise(5));
+  }
+}
+
 export class CameraShaderPipeline {
+  roomTime?: number;
   drawGameplay?: () => void;
   getCharacter: () => THREE.Object3D | null = () => null;
   private composer?: EffectComposer;
@@ -96,7 +128,7 @@ export class CameraShaderPipeline {
         break;
       }
       case "glitch": {
-        const glitch = new GlitchEffect();
+        const glitch = new DayGlitchEffect(() => this.roomTime);
         this.controls.set(id, ({ strength: v }) => { glitch.minStrength = 0.15 * v; glitch.maxStrength = v; });
         effect = glitch;
         break;
@@ -125,8 +157,14 @@ export class CameraShaderPipeline {
   }
 
   render() {
-    if (this.composer) this.composer.render();
-    else {
+    if (this.composer) {
+      if (this.roomTime !== undefined) {
+        for (const pass of this.composer.passes) {
+          if (pass instanceof EffectPass) (pass.fullscreenMaterial as EffectMaterial).time = this.roomTime;
+        }
+      }
+      this.composer.render(this.roomTime === undefined ? undefined : 0);
+    } else {
       this.renderer.render(this.scene, this.camera);
       this.drawGameplay?.();
     }

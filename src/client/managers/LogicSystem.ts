@@ -547,6 +547,7 @@ export class LogicSystem {
 
 	playConfig(isFromNetwork = false, snapshot?: { day: number; seed: number; hour: number }) {
 		const link = this.gameConfig.environmentCycle;
+		if (!isFromNetwork && (link?.enabled || this.game.roomDay?.linked) && this.game.roomDay?.control("play", true)) return;
 		if (!this.gameConfig.sequences.length && !link?.enabled) return;
 		if (link?.enabled && this.game.environmentConfig) {
 			const env = this.game.environmentConfig;
@@ -585,6 +586,7 @@ export class LogicSystem {
 	}
 
 	pauseConfig(isFromNetwork = false) {
+		if (!isFromNetwork && this.game.roomDay?.linked && this.game.roomDay.control("pause", true)) return;
 		if (this.configRuntime.isPlaying || isFromNetwork) {
 			this.configRuntime.isPlaying = false; // Stop update loop logic
 			this.configRuntime.isPaused = true; // Mark as paused (not stopped)
@@ -607,6 +609,7 @@ export class LogicSystem {
 	}
 
 	stopConfig(isFromNetwork = false) {
+		if (!isFromNetwork && this.game.roomDay?.linked && this.game.roomDay.control("stop", true)) return;
 		if (this.game.dayCycle?.linked) {
 			this.game.dayCycle.reset();
 			this.game.dayCycle = undefined;
@@ -634,6 +637,7 @@ export class LogicSystem {
 	}
 
 	stepConfig(dir: number, isFromNetwork = false) {
+		if (!isFromNetwork && this.game.roomDay?.linked && this.game.roomDay.control("step", true, dir)) return;
 		if (this.gameConfig.sequences.length === 0) return;
 
 		// If HUD was showing, hide it when stepping away from the block?
@@ -655,6 +659,7 @@ export class LogicSystem {
 	}
 
 	handleSimulationControlMessage(action: any, state: any) {
+		if (this.game.roomDay?.linked || (this.game.networkManager?.supportsRoomDay && (state?.cycle || this.gameConfig.environmentCycle?.enabled))) return;
 		if (state) {
 			if (state.hasStarted !== undefined) this.configRuntime.hasStarted = state.hasStarted;
 			if (state.currentIndex !== undefined) this.configRuntime.currentIndex = state.currentIndex;
@@ -684,7 +689,7 @@ export class LogicSystem {
 	}
 
 	updateGameLogic(dt: number) {
-		// Start logic auto-check removed in favor of explicit Play
+		if (this.game.roomDay?.linked) return;
 
 		// Highlight UI even if paused/stopped if index exists (Visualization)
 		if (this.configPanel) {

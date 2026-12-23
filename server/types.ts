@@ -1,3 +1,4 @@
+import type { DayControl, DaySignal, DayState } from "./shared/daySync.js"
 import type { WebSocket } from "ws"
 import type { PlayerKilledEvent } from "./game/deathSchema.js"
 
@@ -207,6 +208,7 @@ export type PaintContact = {
 }
 
 export type IncomingMessage =
+  | DayControl
   | PaintContact
   | JoinRoomMessage
   | PlayerUpdateMessage
@@ -228,6 +230,9 @@ export type IncomingMessage =
 // ── Outgoing Messages ─────────────────────────────
 export interface WelcomeMessage extends BaseMessage {
   type: "welcome"
+  daySync?: boolean
+  dayState?: DayState
+  serverTime?: number
   raceSession?: string
   circuitTestSessions?: boolean
   playerId: string
@@ -258,6 +263,8 @@ export interface RequestMapSyncMessage extends BaseMessage {
 }
 
 export type OutgoingMessage =
+  | DayState
+  | DaySignal
   | import("./shared/PaintGrid.js").PaintMessage
   | WelcomeMessage
   | GameStateMessage

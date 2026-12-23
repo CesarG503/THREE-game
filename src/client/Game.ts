@@ -1,3 +1,4 @@
+import { RoomDaySync } from "./network/RoomDaySync";
 import { PaintSystem } from "./paint/PaintSystem";
 import { LiquidFX } from "./weapons/LiquidFX";
 import { BallisticRibbon } from "./weapons/BallisticRibbon";
@@ -107,6 +108,7 @@ export class Game {
 	fuegoCount: number;
 	farmingZoneCounts: { [groupId: string]: number };
 	environmentConfig: any;
+	roomDay: RoomDaySync;
 	dayCycle?: import("./platform/dayCycle").DayCycle;
 	proceduralTerrain: ProceduralTerrain;
 	invisibleWallMeshes: any;
@@ -308,6 +310,7 @@ export class Game {
 			this.networkManager.collaborativeMode = true;
 		}
 
+		this.roomDay = new RoomDaySync(this);
 		this.chatManager = new ChatManager(this.networkManager);
 
 		this.placementManager = new PlacementManager(this.sceneManager.scene, this.sceneManager.camera, this.sceneManager.renderer.domElement);
@@ -643,6 +646,7 @@ export class Game {
 			import("./ui/ConstructionMenu").then((module: any) => {
 				if (this.isDisposed) return;
 				this.constructionMenu = new module.ConstructionMenu(this.inventoryManager, this);
+				this.roomDay.mapLoaded();
 				this.ensureEditorInventoryVisible();
 				void this.loadInitialPlatformMap();
 			});

@@ -1,11 +1,12 @@
+import type { DayCycleMode } from "../../../server/shared/daySchedule";
+export type { DayCycleMode };
+
 export type GameMode = "lobby" | "play" | "editor" | "death-lab";
 
 export interface Route {
 	mode: GameMode;
 	roomId: string | null;
 }
-
-export type DayCycleMode = "single" | "ordered" | "random" | "weighted";
 
 export interface DayNightProfile {
 	enabled?: boolean;

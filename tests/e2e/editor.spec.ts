@@ -3833,3 +3833,110 @@ test('day profiles, state camera overrides and signals follow match simulation',
   expect(result.copy).toBeUndefined();
   expect(errors).toEqual([]);
 });
+
+test('a late multiplayer player renders the shared day and shaders without repeating signals', async ({ page, context }) => {
+  const { WebSocket, WebSocketServer } = await import('ws');
+  const { once } = await import('node:events');
+  const { RoomManager } = await import('../../server/managers/RoomManager');
+  const { registerHandlers } = await import('../../server/handlers/Handlers');
+  const { MessageRouter } = await import('../../server/handlers/MessageRouter');
+  const { handleJoinRoom } = await import('../../server/handlers/Joinroom');
+  const room = new RoomManager();
+  const router = new MessageRouter();
+  registerHandlers(router);
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(server, 'listening');
+  server.on('connection', (ws: any) => {
+    ws.on('message', (data: any) => {
+      const msg = JSON.parse(data.toString());
+      if (msg.type === 'joinRoom') handleJoinRoom(ws, msg, room);
+      else void router.dispatch({ ws, room, playerId: ws.playerId, roomId: ws.roomId }, msg);
+    });
+    ws.on('close', () => room.removePlayer(ws.roomId, ws.playerId));
+  });
+  const url = 'ws://127.0.0.1:' + (server.address() as any).port;
+  const errors: string[] = [];
+  const connect = async (tab: typeof page) => {
+    tab.on('pageerror', err => errors.push(err.message));
+    // The browser fixture intercepts network requests, so bridge its socket to the real WS server.
+    await tab.routeWebSocket('**/test-day', socket => {
+      const peer = new WebSocket(url);
+      socket.onMessage(data => {
+        if (peer.readyState === WebSocket.OPEN) peer.send(data);
+        else peer.once('open', () => peer.send(data));
+      });
+      peer.on('message', data => socket.send(data.toString()));
+      socket.onClose(() => peer.close());
+    });
+    await tab.evaluate(url => {
+      const g = (window as any).game;
+      g.networkManager.disconnect();
+      g.signals = [];
+      const emit = g.emitSignal;
+      g.emitSignal = (id: string) => { g.signals.push(id); emit(id); };
+      g.networkManager.connect(url);
+    }, 'ws://127.0.0.1:4178/test-day');
+    await tab.waitForFunction(() => (window as any).game.networkManager.supportsRoomDay);
+  };
+  try {
+    await connect(page);
+    const viewer = await context.newPage();
+    await viewer.routeWebSocket(/:4178\/\?token=/, socket => socket.send(JSON.stringify({ type: 'connected' })));
+    await viewer.route('**/api/**', route => route.fulfill({ json: {} }));
+    await viewer.route('**/play/E2E', route => route.fulfill({ contentType: 'text/html', body: html.replace("mode: 'editor'", "mode: 'play'") }));
+    await viewer.goto('/play/E2E', { waitUntil: 'domcontentloaded' });
+    await viewer.waitForFunction(() => !!(window as any).game?.environmentConfig);
+    await page.evaluate(() => {
+      const g = (window as any).game;
+      g.loadMap({ objects: [], gameConfig: { sequences: [], environmentCycle: { enabled: true, startHour: 23 + 59/60 } },
+        environmentConfig: {
+          cycleSpeed: 0.025, dayCycleMode: 'ordered', activeTimelineProfileId: 'a',
+          cameraLayers: [{ effect: 'bloom', enabled: true, strength: 0.7 }],
+          dayNightProfiles: [
+            { id: 'a', name: 'Uno', signalStart: 'uno', timeline: [{ id: 'a0', time: 0, signalEnd: 'fin' }] },
+            { id: 'b', name: 'Dos', signalStart: 'dos', timeline: [
+              { id: 'b0', time: 0, signalStart: 'noche', cameraLayers: [
+                { effect: 'chromatic', enabled: true, strength: 0.75, chromatic: { animated: true } },
+                { effect: 'glitch', enabled: true, strength: 0.1 }
+              ] }, { id: 'b1', time: 12 }
+            ] }
+          ]
+        }
+      });
+      g.constructionMenu.logicSystem.playConfig();
+    });
+    await expect.poll(() => page.evaluate(() => (window as any).game.signals)).toEqual(['uno', 'fin', 'dos', 'noche']);
+    await connect(viewer);
+    await viewer.waitForFunction(() => (window as any).game.dayCycle?.day === 1 && (window as any).game.gameConfig?.environmentCycle);
+    await page.evaluate(() => (window as any).game.constructionMenu.logicSystem.pauseConfig());
+    const read = async (tab: typeof page) => {
+      await tab.waitForFunction(() => !(window as any).game.environmentConfig.enableDayNightCycle);
+      return tab.evaluate(() => {
+        const g = (window as any).game;
+        g.sceneManager.update();
+        const shader = g.sceneManager.cameraShaders;
+        const glitch = shader.composer.passes.flatMap((p: any) => p.effects || []).find((e: any) => e.name === 'GlitchEffect');
+        return {
+          glitch: [glitch.uniforms.get('random').value, ...glitch.uniforms.get('seeds').value.toArray()],
+          hour: g.environmentConfig.timeOfDay, profile: g.environmentConfig.activeTimelineProfileId, day: g.dayCycle.day,
+          mix: g.sceneManager.activeCameraLayers, elapsed: shader.roomTime, materialTime: shader.composer.passes.at(-1).fullscreenMaterial.time
+        };
+      });
+    };
+    const host = await read(page);
+    expect(host.profile).toBe('b');
+    expect(host.day).toBe(1);
+    expect(host.mix.some((l: any) => l.effect === 'chromatic' && l.strength > 0)).toBe(true);
+    expect(host.materialTime).toBeCloseTo(host.elapsed);
+    expect(await read(viewer)).toEqual(host);
+    expect(await viewer.evaluate(() => (window as any).game.signals)).toEqual([]);
+    await page.evaluate(() => (window as any).game.constructionMenu.logicSystem.stopConfig());
+    await viewer.waitForFunction(() => !(window as any).game.dayCycle);
+    expect(await viewer.evaluate(() => (window as any).game.environmentConfig.timeOfDay)).toBeCloseTo(23 + 59/60);
+    expect(errors).toEqual([]);
+  } finally {
+    for (const socket of server.clients) socket.terminate();
+    for (const d of room.days.values()) d.dispose();
+    server.close();
+  }
+});

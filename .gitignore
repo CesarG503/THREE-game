@@ -24,6 +24,7 @@ tests/
 !/tests/mapVisualZones.test.mjs
 !/tests/rim.test.mjs
 !/tests/ballistics.test.mjs
+!/tests/roomDay.test.mjs
 scratch/
 
 # Videos pesados de evidencias: nunca en Git

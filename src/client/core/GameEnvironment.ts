@@ -58,7 +58,7 @@ export async function loadLevelFromFile(this: any, url: string, position: any, s
 const dayFields = new Set(["timeOfDay", "activeTimelineProfileId", "dayNightProfiles", "dayNightTimeline",
   "selectedEnvironmentStateId", "dayCycleMode", "cycleSpeed", "enableDayNightCycle", "isCycleSimulating", "cameraLayers"]);
 
-export function updateEnvironmentConfig(this: any, config: any) {
+export function updateEnvironmentConfig(this: any, config: any, fromMap = false) {
 	const previousTerrainEnabled = !!this.environmentConfig?.proceduralTerrain?.enabled;
 	const changed = Object.keys(config);
 	const editingDay = changed.some(key => dayFields.has(key) && !["cycleSpeed", "cameraLayers", "enableDayNightCycle", "isCycleSimulating"].includes(key));
@@ -81,6 +81,7 @@ export function updateEnvironmentConfig(this: any, config: any) {
 		env.dayNightTimeline = active.timeline = normalizeTimeline(config.dayNightTimeline);
 		if (!active.timeline.some(k => k.id === env.selectedEnvironmentStateId)) env.selectedEnvironmentStateId = active.timeline[0].id;
 	}
+	if (!fromMap) this.roomDay?.environmentEdited(changed, editingDay);
 	// Scrubbing and changing camera mixes must not recreate the map's colliders.
 	if (changed.length && changed.every(key => dayFields.has(key))) {
 		this.updateEnvironmentLighting();

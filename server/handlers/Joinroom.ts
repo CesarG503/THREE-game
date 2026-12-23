@@ -33,10 +33,14 @@ export function handleJoinRoom(
   const existingPlayers = room.getRoomPlayers(roomId)
   const groundItems = room.getGroundItems(roomId)
 
+  const dayState = room.days?.get(roomId)?.snapshot()
   room.addPlayer(roomId, playerId, playerName, position, ws)
 
   // 1. Welcome the newcomer
-  room.send(ws, { type: "welcome", playerId, playerName, raceSession: room.getRaceSession(roomId), circuitTestSessions: true })
+  room.send(ws, {
+    type: "welcome", playerId, playerName, raceSession: room.getRaceSession(roomId), circuitTestSessions: true,
+    daySync: true, serverTime: Date.now(), dayState,
+  })
 
   room.paint?.get(roomId)?.snapshot(m=>room.send(ws,m))
 
@@ -44,8 +48,8 @@ export function handleJoinRoom(
   if (existingPlayers.length > 0) {
     room.send(ws, { type: "gameState", players: existingPlayers })
 
-    // 3. Ask first peer to sync the map to the newcomer
-    const firstPeerId = existingPlayers[0]!.id
+    // 3. Prefer an editor to sync the map to the newcomer
+    const firstPeerId = existingPlayers.find(p => room.getSocket?.(roomId, p.id)?.editor)?.id ?? existingPlayers[0]!.id
     const sent = room.sendToPlayer(roomId, firstPeerId, {
       type:     "requestMapSync",
       targetId: playerId,

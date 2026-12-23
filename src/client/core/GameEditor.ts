@@ -82,7 +82,7 @@ export function saveMap(this: any) {
 
 export type MapLoadProgressCallback = (progress: number | null, stage?: string) => void;
 
-export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCallback) {
+export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCallback, replaceDay = false) {
 	if (!jsonData || !jsonData.objects) {
 		console.error("Invalid map format");
 		return;
@@ -176,12 +176,12 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 			// The config is merged, so a map without a 3D landscape must clear the previous one.
 			landscape3d: jsonData.environmentConfig?.landscape3d ?? null,
 			solarVisualTimeline: normalizeSolarVisualTimeline(jsonData.environmentConfig || {})
-		});
+		}, true);
 		if (this.constructionMenu && typeof this.constructionMenu.refreshSettings === "function") {
 			this.constructionMenu.refreshSettings();
 		}
 	} else {
-		this.updateEnvironmentConfig({ ...dayDefaults, cameraLayers: [], rim: null, proceduralTerrain: null });
+		this.updateEnvironmentConfig({ ...dayDefaults, cameraLayers: [], rim: null, proceduralTerrain: null }, true);
 		this.constructionMenu?.refreshSettings?.();
 	}
 	reportProgress(measurable ? 0.15 : null, "Entorno del mapa");
@@ -320,6 +320,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 		this.editorExplorer.renderTree();
 	}
 
+	this.roomDay?.mapLoaded(replaceDay);
 	this.checkpointSystem?.sync();
 	reportProgress(measurable ? 1 : null, "Mapa listo");
 	console.log("Map Loaded:", jsonData.objects.length, "objects");

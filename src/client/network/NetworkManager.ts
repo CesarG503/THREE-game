@@ -1,3 +1,4 @@
+import type { DayControl, DaySignal, DayState } from "../../../server/shared/daySync";
 import type { ShotLiquid } from "../../../server/shared/shotLiquid";
 import type { ShotBlast } from "../../../server/shared/shotBlast";
 import type { ShotStyle } from "../../../server/shared/shotStyle";
@@ -32,6 +33,12 @@ export class NetworkManager {
     onGameConfigUpdate: any;
     onPlayerConfigUpdate: any;
     onSimulationControl: any;
+    onDayWelcome?: (snapshot?: DayState) => void;
+    onDayState?: (state: DayState) => void;
+    onDaySignal?: (event: DaySignal) => void;
+    onDayUnavailable?: () => void;
+    supportsRoomDay = false;
+    private joinSent = 0;
     onRequestMapSync: any;
     onMapSyncData: any;
     onPlayerShoot: any;
@@ -108,6 +115,7 @@ export class NetworkManager {
                         playerName = randomPlayerNames[randomIndex];
                         sessionStorage.setItem("tempPlayerName", playerName);
                     }
+                    this.joinSent = Date.now();
                     this.socket.send(JSON.stringify({ type: "joinRoom", roomId: this.roomId, playerName: playerName, editor: this.editorSession }));
                 }
             };
@@ -122,6 +130,8 @@ export class NetworkManager {
                 if (this.socket !== socket) return;
                 console.log("[Network] Disconnected from server");
                 this.isConnected = false;
+                this.supportsRoomDay = false;
+                this.onDayUnavailable?.();
                 this.playerId = null;
 
                 this.remotePlayers.forEach((player) => {
@@ -143,6 +153,7 @@ export class NetworkManager {
                 console.error("[Network] WebSocket error:", error);
             };
         } catch (error) {
+            this.onDayUnavailable?.();
             console.error("[Network] Failed to connect:", error);
         }
     }
@@ -161,19 +172,27 @@ export class NetworkManager {
                 }
                 break;
             }
-            case "welcome":
+            case "welcome": {
+                const now = Date.now();
+                const rtt = now - this.joinSent;
                 this.lastClockProbe = 0;
-                this.serverOffset = null;
+                this.serverOffset = Number.isFinite(message.serverTime)
+                    ? message.serverTime - now + (rtt >= 0 && rtt < 1000 ? rtt / 2 : 0)
+                    : null;
                 this.pendingCircuitStarts.clear();
                 this.circuitTestSessions = message.circuitTestSessions === true;
                 this.playerId = message.playerId;
                 this.playerName = message.playerName;
                 this.raceSession = message.raceSession;
+                this.supportsRoomDay = message.daySync === true;
+                if (this.supportsRoomDay) this.onDayWelcome?.(message.dayState);
+                else this.onDayUnavailable?.();
                 console.log(`[Network] Assigned player ID: ${this.playerId}, Name: ${this.playerName}`);
                 if (this.onConnected) {
                     this.onConnected(this.playerId);
                 }
                 break;
+            }
 
             case "playerJoined":
                 if (message.playerId !== this.playerId) {
@@ -243,6 +262,13 @@ export class NetworkManager {
                 if (this.onPlayerConfigUpdate && message.configData) {
                     this.onPlayerConfigUpdate(message.configData);
                 }
+                break;
+
+            case "dayState":
+                if (this.supportsRoomDay) this.onDayState?.(message);
+                break;
+            case "daySignal":
+                if (this.supportsRoomDay) this.onDaySignal?.(message);
                 break;
 
             case "simulationControl":
@@ -454,6 +480,7 @@ export class NetworkManager {
     }
 
     disconnect() {
+        this.supportsRoomDay = false;
         this.reconnectEnabled = false;
         if (this.socket) {
             this.socket.close();
@@ -510,6 +537,16 @@ export class NetworkManager {
             type: "playerConfigUpdate",
             configData: configData
         }));
+    }
+
+    serverNow() {
+        return Date.now() + (this.serverOffset ?? 0);
+    }
+
+    sendDayControl(message: DayControl) {
+        if (!this.supportsRoomDay || !this.isConnected || this.socket?.readyState !== WebSocket.OPEN) return false;
+        this.socket.send(JSON.stringify(message));
+        return true;
     }
 
     sendSimulationControl(action: any, state: any = null) {

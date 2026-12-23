@@ -341,7 +341,7 @@ export function animate(this: any) {
 
 	// Linked playback advances on the same tick as the match's sequence timer.
 	const env = this.environmentConfig;
-	if (!this.dayCycle?.linked && (env?.enableDayNightCycle || env?.isCycleSimulating)) {
+	if (!this.roomDay?.update() && !this.dayCycle?.linked && (env?.enableDayNightCycle || env?.isCycleSimulating)) {
 		const emit = (signal: string) => this.emitSignal?.(signal);
 		if (!this.dayCycle) {
 			this.dayCycle = new DayCycle(env, env.timeOfDay ?? 12, false);

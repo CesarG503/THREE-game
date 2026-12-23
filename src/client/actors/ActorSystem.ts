@@ -457,7 +457,7 @@ export class ActorSystem {
 		this.updateIdle(entry, running);
 		entry.body.update(dt, standing);
 		if (previewed) {
-			const doing = entry.talking ? "Conversando" : entry.gesture ? "Reaccionando" : entry.runner.state.label;
+			const doing = entry.talking ? "Conversando" : entry.gesture ? "Reaccionando; enseguida sigue" : entry.runner.state.label;
 			const label = active && !standing && entry.floorWait >= FLOOR_WARNING_SECONDS ? "Sin suelo debajo" : doing;
 			if (label !== this.previewState.label) { this.previewState.label = label; this.notifyPreview(); }
 		}

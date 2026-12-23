@@ -47,6 +47,7 @@ import { setupGameInput } from "./core/GameInput";
 import { EmoteWheel } from "./ui/EmoteWheel";
 import { setEmoteResolver } from "./character/emotes/emoteNet";
 import { findEmote } from "./character/emotes/emoteConfig";
+import { ActorPanel } from "./ui/actors/ActorPanel";
 import { animate, setupDebugRender, setupOrientationGizmo, updateDebugRender, renderOrientationGizmo } from "./core/GameLoop";
 import { setupMultiplayerUI, updateConnectionStatus, handleRemoteShoot } from "./core/GameNetwork";
 import { buildEnvironment, loadLevelFromFile, updateEnvironmentConfig, updateEnvironmentLighting } from "./core/GameEnvironment";
@@ -86,6 +87,7 @@ export class Game {
 	hud: any;
 	readonly raceRuntime = new RaceRuntime(this);
 	readonly actorSystem = new ActorSystem(this);
+	actorPanel: ActorPanel | null = null;
 	floatingTextManager: any;
 	emoteWheel: EmoteWheel | null = null;
 	/** The emote wheel or emote studio while one is open (InteractionCoordinator treats it as an overlay). */
@@ -670,6 +672,7 @@ export class Game {
 			});
 
 			this.objectInspector = new ObjectInspector(this);
+			this.actorPanel = new ActorPanel(this);
 			this.editorExplorer = new EditorExplorer(
 				this,
 				this.editorHierarchy,
@@ -703,6 +706,7 @@ export class Game {
 						this.objectInspector.detachAndClear();
 					}
 				}
+				this.actorPanel?.select(activeId ? this.resolveObject3D(activeId) : null);
 				if (this.editorGroupManager?.isCouplingMode?.()) {
 					this.editorGroupManager.updateCouplingVisuals((id: string) => this.resolveObject3D(id));
 				}
@@ -1147,6 +1151,7 @@ export class Game {
 
 	dispose() {
 		this.raceRuntime.reset();
+		this.actorPanel?.dispose();
 		this.actorSystem.dispose();
 		if (this.isDisposed) return;
 		this.isDisposed = true;

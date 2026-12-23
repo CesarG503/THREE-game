@@ -1,59 +1,54 @@
-import { normalizeActor, type ActorDefinition } from "../../../../server/shared/actorContract";
+import { normalizeActor, normalizePlaces, type ActorDefinition, type ActorPlace } from "../../../../server/shared/actorContract";
 
-type ActorObject = { userData: { uuid: string; logicProperties?: Record<string, any> } };
-type ActorEditorGame = {
-  sceneManager: { scene: { traverse(callback: (object: ActorObject) => void): void } };
+type EditedObject = { userData: Record<string, any> };
+type EditorGame = {
+  sceneManager: { scene: { traverse(callback: (object: any) => void): void } };
   actorSystem: { notifyEdited(uuid: string): void };
-  broadcastObjectUpdate(object: ActorObject): void;
+  actorPanel?: { actorChanged(uuid: string): void } | null;
+  broadcastObjectUpdate(object: any): void;
   editorHistory: { execute(command: { name: string; execute(): void; undo(): void }): void };
 };
+export interface EditSession<T> { preview(next: T): void; commit(): void; cancel(): void }
 
-const copy = (definition: unknown): ActorDefinition => normalizeActor(definition);
-
-export function createActorEditor(game: ActorEditorGame) {
-  const find = (uuid: string): ActorObject | null => {
-    let result: ActorObject | null = null;
+/** Undoable edits of one `logicProperties` entry. Undo finds the object by uuid, because it may have been recreated. */
+function createEditor<T>(game: EditorGame, key: "actor" | "places", normalize: (raw: unknown) => T) {
+  const find = (uuid: string): EditedObject | null => {
+    let result: EditedObject | null = null;
     game.sceneManager.scene.traverse((object) => { if (object.userData?.uuid === uuid) result = object; });
     return result;
   };
-  const write = (uuid: string, value: ActorDefinition) => {
+  const read = (object: EditedObject): T => normalize(object.userData.logicProperties?.[key]);
+  const write = (uuid: string, value: T) => {
     const object = find(uuid);
     if (!object) return;
     object.userData.logicProperties ??= {};
-    object.userData.logicProperties.actor = copy(value);
+    object.userData.logicProperties[key] = normalize(value);
     game.actorSystem.notifyEdited(uuid);
     game.broadcastObjectUpdate(object);
+    game.actorPanel?.actorChanged(uuid);
   };
-  const commit = (uuid: string, label: string, before: ActorDefinition, after: ActorDefinition) => {
+  const record = (uuid: string, label: string, before: T, after: T) => {
     if (JSON.stringify(before) === JSON.stringify(after)) return;
     game.editorHistory.execute({ name: label, execute: () => write(uuid, after), undo: () => write(uuid, before) });
   };
-  function applyActorEdit(object: ActorObject, label: string, nextDefinition: ActorDefinition) {
-    const before = copy(object.userData.logicProperties?.actor);
-    commit(object.userData.uuid, label, before, copy(nextDefinition));
-  }
-  function beginActorEdit(object: ActorObject, label: string) {
-    const uuid = object.userData.uuid;
-    const before = copy(object.userData.logicProperties?.actor);
-    let after = before;
-    let closed = false;
-    return {
-      preview(nextDefinition: ActorDefinition) {
-        if (closed) return;
-        after = copy(nextDefinition);
-        write(uuid, after);
-      },
-      commit() {
-        if (closed) return;
-        closed = true;
-        commit(uuid, label, before, after);
-      },
-      cancel() {
-        if (closed) return;
-        closed = true;
-        write(uuid, before);
-      },
-    };
-  }
-  return { applyActorEdit, beginActorEdit };
+  return {
+    apply(object: EditedObject, label: string, next: T) { record(object.userData.uuid, label, read(object), normalize(next)); },
+    /** A drag: every step shows live and only the end is recorded. */
+    begin(object: EditedObject, label: string): EditSession<T> {
+      const { uuid } = object.userData, before = read(object);
+      let after = before, closed = false;
+      const close = (how: () => void) => { if (closed) return; closed = true; how(); };
+      return {
+        preview(next) { if (closed) return; after = normalize(next); write(uuid, after); },
+        commit() { close(() => record(uuid, label, before, after)); },
+        cancel() { close(() => write(uuid, before)); },
+      };
+    },
+  };
+}
+
+export function createActorEditor(game: EditorGame) {
+  const actor = createEditor<ActorDefinition>(game, "actor", normalizeActor);
+  const places = createEditor<ActorPlace[]>(game, "places", normalizePlaces);
+  return { applyActorEdit: actor.apply, beginActorEdit: actor.begin, applyPlaceEdit: places.apply, beginPlaceEdit: places.begin };
 }

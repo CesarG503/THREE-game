@@ -1,11 +1,8 @@
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { PolygonModelSkin } from "../character/models/polygon/PolygonModelSkin";
-import { GLBModel } from "../character/models/glb/GLBModel";
-import { EmotePlayer } from "../character/emotes/EmotePlayer";
+import { ActorVisual } from "./ActorVisual";
 import type { EmoteClip } from "../character/emotes/emote.types";
-import type { ActorAppearance } from "../../../server/shared/actorContract";
-import { getAssetFileUrl } from "../platform/api";
+import type { ActorAppearance, ActorGait } from "../../../server/shared/actorContract";
 
 const TURN_SPEED = 7;
 /** Actors are characters: they collide with the map, not with players or each other, so nobody gets shoved or trapped. */
@@ -20,17 +17,10 @@ export class ActorBody {
   readonly position = new THREE.Vector3();
   yaw = 0;
   private scale = 1;
-  private visual: PolygonModelSkin | GLBModel | null = null;
-  private appearanceKey = "";
-  private visible = true;
   private moving = false;
-  private gait: "walk" | "run" = "walk";
-  private speed = 1.8;
-  loading = false;
   /** False until solid ground was found under the feet: a map may still be building its floor. */
   grounded = false;
-  onLoadError?: () => void;
-  readonly emotePlayer = new EmotePlayer();
+  private visual: ActorVisual | null;
   readonly rigidBody: RAPIER.RigidBody;
   private collider: RAPIER.Collider;
   private controller: RAPIER.KinematicCharacterController;
@@ -39,7 +29,9 @@ export class ActorBody {
   private fallSpeed = 1;
   private scratch = new THREE.Vector3();
 
-  constructor(private scene: THREE.Scene, private world: RAPIER.World) {
+  /** Without a scene it is only a body, for checking routes. */
+  constructor(scene: THREE.Scene | null, private world: RAPIER.World) {
+    this.visual = scene && new ActorVisual(scene);
     this.rigidBody = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
     this.collider = this.makeCollider();
     this.controller = world.createCharacterController(0.02);
@@ -65,45 +57,18 @@ export class ActorBody {
     return { y: from.y - hit.time_of_impact - radius, steep: !!ray && ray.normal.y < MAX_SLOPE_Y };
   }
   get height() { return 1.8 * this.scale; }
-  get capabilities() { return this.visual instanceof GLBModel ? this.visual.capabilities : { emotes: !!this.visual, idle: !!this.visual, move: !!this.visual }; }
-  get emoteActive() { return this.emotePlayer.active; }
-  setAppearance(appearance: ActorAppearance) {
-    const key = JSON.stringify(appearance);
-    if (key === this.appearanceKey) return;
-    this.appearanceKey = key;
-    this.visual?.dispose();
-    const url = appearance.assetId ? getAssetFileUrl(appearance.assetId) : undefined;
-    if (appearance.kind === "glb") {
-      this.loading = true;
-      const model: GLBModel = new GLBModel(this.scene, false, {
-        url,
-        markPlayer: false,
-        onReady: () => { this.loading = false; this.syncVisual(); },
-        // onError can fire inside the constructor, so the fallback waits until `visual` is set.
-        onError: () => queueMicrotask(() => {
-          if (this.disposed || this.visual !== model) return;
-          this.setAppearance({ kind: "skin", assetId: null });
-          this.appearanceKey = key;
-          this.onLoadError?.();
-        }),
-      });
-      model.emotePlayer = this.emotePlayer;
-      this.visual = model;
-    } else {
-      this.loading = false;
-      const model = new PolygonModelSkin(this.scene, false);
-      if (model.model) { delete model.model.userData.isPlayer; delete model.model.userData.isLocalPlayer; model.model.userData.isActor = true; }
-      model.emotePlayer = this.emotePlayer;
-      if (url) model.setSkinUrl(url);
-      this.visual = model;
-    }
-    this.syncVisual();
-  }
+  get capabilities() { return this.visual?.capabilities ?? { emotes: false, idle: false, move: false }; }
+  get loading() { return !!this.visual?.loading; }
+  get emotePlayer() { return this.visual?.emotePlayer; }
+  get emoteActive() { return !!this.emotePlayer?.active; }
+  set onLoadError(callback: () => void) { if (this.visual) this.visual.onLoadError = callback; }
+  setAppearance(appearance: ActorAppearance) { this.visual?.setAppearance(appearance); this.syncVisual(); }
   setScale(scale: number) {
     if (scale === this.scale || !Number.isFinite(scale) || scale <= 0) return;
     this.scale = scale;
     this.world.removeCollider(this.collider, true);
     this.collider = this.makeCollider();
+    this.visual?.setScale(scale);
     this.syncVisual();
   }
   placeAt(pos: THREE.Vector3, yaw: number) {
@@ -124,7 +89,7 @@ export class ActorBody {
     this.grounded = true;
     return true;
   }
-  get ready() { return !!this.visual?.model && !this.loading; }
+  get ready() { return !!this.visual?.ready; }
   /**
    * Walks one step. Several steps in the same frame are resolved together from the last physics position,
    * so a slow frame can never skip through a wall.
@@ -174,34 +139,23 @@ export class ActorBody {
     this.yaw += Math.sign(d) * step;
     return false;
   }
-  playEmote(clip: EmoteClip, loop: boolean) { this.emotePlayer.play({ ...clip, loop }); }
-  stopEmote() { this.emotePlayer.stop(); }
-  setVisible(visible: boolean) { this.visible = visible; this.visual?.setVisible(visible); }
-  private syncVisual() {
-    if (!this.visual) return;
-    const root = this.visual.model;
-    if (root) { root.scale.setScalar(this.scale); root.userData.isActor = true; }
-    this.visual.setPosition(this.position); 
-    // The block character is modelled facing -Z, GLB models face +Z.
-    this.visual.setRotation(this.visual instanceof GLBModel ? this.yaw : this.yaw + Math.PI); this.visual.setVisible(this.visible);
-  }
-  setGait(gait: "still" | "walk" | "run", speed: number) { this.gait = gait === "run" ? "run" : "walk"; this.speed = speed; }
+  playEmote(clip: EmoteClip, loop: boolean) { this.emotePlayer?.play({ ...clip, loop }); }
+  stopEmote() { this.emotePlayer?.stop(); }
+  setVisible(visible: boolean) { this.visual?.setVisible(visible); this.syncVisual(); }
+  setGait(gait: ActorGait, speed: number) { this.visual?.setGait(gait, speed); }
+  private syncVisual() { this.visual?.place(this.position, this.yaw); }
   /** `physics` false = standing still at home (editing) or waiting for the floor to exist. */
   update(dt: number, physics = true) {
     if (physics && !this.resolved) this.resolve(this.scratch.set(0, 0, 0), dt);
     this.resolved = false;
     this.syncVisual();
-    if (this.visual instanceof GLBModel) {
-      this.visual.actorGait = this.gait;
-      this.visual.actorSpeedScale = this.speed / this.scale / (this.gait === "run" ? 4 : 1.8);
-      this.visual.update(dt, this.moving);
-    } else this.visual?.update(dt, this.moving, false, false, true, 0, false, false, this.gait === "run");
+    this.visual?.animate(dt, this.moving);
     this.moving = false;
   }
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
-    this.visual?.dispose(); this.visual = null;
+    this.visual?.dispose();
     this.world.removeCharacterController(this.controller);
     this.world.removeRigidBody(this.rigidBody);
   }

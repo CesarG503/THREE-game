@@ -1,0 +1,252 @@
+import * as THREE from "three";
+import { ACTOR_OBJECT_TYPE } from "../../../../server/shared/actorContract";
+import { pickFloor } from "../../actors/actorPath";
+import { button, el } from "./actorUi";
+
+export interface WorldHandle {
+	id: string;
+	/** Text inside the marker. */
+	text: string;
+	title: string;
+	kind: "stop" | "pass" | "place" | "use" | "insert";
+	at: THREE.Vector3;
+	selected?: boolean;
+	onPick?(): void;
+	/** Follows the floor under the pointer. `done` closes the drag as one undo step. */
+	onDrag?(point: THREE.Vector3, done: boolean): void;
+	onDelete?(): void;
+}
+export interface WorldLine { id: string; path: THREE.Vector3[]; ok: boolean; dashed?: boolean }
+export interface WorldPick {
+	hint: string;
+	onFloor?(point: THREE.Vector3): void;
+	onObject?(object: THREE.Object3D): void;
+	/** Finished by "Listo", Esc or because something else took over. */
+	onEnd?(): void;
+}
+
+const LINE_WIDTH = 0.13;
+const LIFT = 0.07;
+const GESTURE = "actor-route";
+const DRAG_PIXELS = 4;
+
+function ribbon(path: THREE.Vector3[], dashed: boolean): THREE.BufferGeometry {
+	const positions: number[] = [];
+	const side = new THREE.Vector3();
+	for (let i = 0; i + 1 < path.length; i++) {
+		if (dashed && i % 4 > 1) continue;
+		const a = path[i]!, b = path[i + 1]!;
+		side.set(b.z - a.z, 0, a.x - b.x);
+		if (side.lengthSq() < 1e-8) continue;
+		side.setLength(LINE_WIDTH / 2);
+		const quad = [[a, 1], [b, 1], [b, -1], [a, 1], [b, -1], [a, -1]] as const;
+		for (const [point, sign] of quad) positions.push(point.x + side.x * sign, point.y + LIFT, point.z + side.z * sign);
+	}
+	// Arrow in the middle: which way the actor walks.
+	const mid = path[Math.floor(path.length / 2)], before = path[Math.floor(path.length / 2) - 1];
+	if (mid && before) {
+		const forward = new THREE.Vector3().subVectors(mid, before).setY(0);
+		if (forward.lengthSq() > 1e-8) {
+			forward.setLength(0.34);
+			side.set(forward.z, 0, -forward.x).multiplyScalar(0.62);
+			for (const p of [[mid.x + forward.x, mid.z + forward.z], [mid.x + side.x, mid.z + side.z], [mid.x - side.x, mid.z - side.z]]) positions.push(p[0]!, mid.y + LIFT + 0.01, p[1]!);
+		}
+	}
+	const geometry = new THREE.BufferGeometry();
+	geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+	return geometry;
+}
+
+/** Markers, lines and clicks on the map while a creator edits an actor or a place. Only exists while editing. */
+export class ActorWorldOverlay {
+	private root = el("div", { attrs: { id: "viper-actor-overlay" } });
+	private hintText = el("span");
+	private hint = el("div", { class: "va-hintbar", attrs: { role: "status" } }, this.hintText, button("Listo", () => this.endPick(), { class: "primary" }));
+	private nodes = new Map<string, { node: HTMLButtonElement; handle: WorldHandle }>();
+	private lines = new Map<string, { mesh: THREE.Mesh; key: string }>();
+	private group = new THREE.Group();
+	private okMaterial = new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide, transparent: true, opacity: 0.92, depthTest: false });
+	private badMaterial = new THREE.MeshBasicMaterial({ color: 0xff4d5a, side: THREE.DoubleSide, transparent: true, opacity: 0.95, depthTest: false });
+	private arrow: THREE.ArrowHelper;
+	private pickMode: WorldPick | null = null;
+	private dragging: { id: string; x: number; y: number; moved: boolean; last: THREE.Vector3 | null } | null = null;
+	private events = new AbortController();
+	private projected = new THREE.Vector3();
+	private raycaster = new THREE.Raycaster();
+
+	constructor(private game: any) {
+		this.group.renderOrder = 900;
+		this.group.userData.isEditorVisualAid = true;
+		this.group.userData.ignoreRaycast = true;
+		this.arrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(), 1, 0xffd166, 0.32, 0.24);
+		this.arrow.visible = false;
+		for (const part of [this.arrow.line, this.arrow.cone]) { (part.material as THREE.Material).depthTest = false; part.raycast = () => {}; }
+		this.group.add(this.arrow);
+		game.sceneManager.scene.add(this.group);
+		this.hint.hidden = true;
+		document.body.append(this.root, this.hint);
+		const options = { capture: true, signal: this.events.signal };
+		for (const type of ["pointerdown", "mousedown", "click"] as const) window.addEventListener(type, (event) => this.onCanvas(event as MouseEvent), options);
+	}
+	get picking() { return !!this.pickMode; }
+
+	setHandles(handles: WorldHandle[]) {
+		const wanted = new Set(handles.map((handle) => handle.id));
+		for (const [id, { node }] of this.nodes) if (!wanted.has(id) && this.dragging?.id !== id) { node.remove(); this.nodes.delete(id); }
+		for (const handle of handles) {
+			let entry = this.nodes.get(handle.id);
+			if (!entry) { entry = { node: this.createNode(handle.id), handle }; this.nodes.set(handle.id, entry); this.root.append(entry.node); }
+			entry.handle = handle;
+			entry.node.className = `va-mark ${handle.kind}${handle.selected ? " sel" : ""}`;
+			entry.node.textContent = handle.text;
+			entry.node.title = handle.title;
+			entry.node.setAttribute("aria-label", handle.title);
+		}
+		this.project();
+	}
+	setLines(lines: WorldLine[]) {
+		const wanted = new Set(lines.map((line) => line.id));
+		for (const [id, { mesh }] of this.lines) if (!wanted.has(id)) { mesh.geometry.dispose(); this.group.remove(mesh); this.lines.delete(id); }
+		for (const line of lines) {
+			const key = `${line.dashed}${line.path.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)}`).join()}`;
+			let entry = this.lines.get(line.id);
+			if (!entry) {
+				const mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.okMaterial);
+				mesh.frustumCulled = false; mesh.renderOrder = 900; mesh.raycast = () => {};
+				this.group.add(mesh);
+				entry = { mesh, key: "" };
+				this.lines.set(line.id, entry);
+			}
+			entry.mesh.material = line.ok ? this.okMaterial : this.badMaterial;
+			if (entry.key !== key) { entry.key = key; entry.mesh.geometry.dispose(); entry.mesh.geometry = ribbon(line.path, !!line.dashed); }
+		}
+	}
+	/** Which way the actor will face while using a place. */
+	setFacing(at: THREE.Vector3 | null, yaw = 0) {
+		this.arrow.visible = !!at;
+		if (at) { this.arrow.position.copy(at).y += 1; this.arrow.setDirection(new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw))); }
+	}
+
+	/** The next clicks on the map go to `mode` instead of selecting or building. */
+	pick(mode: WorldPick): boolean {
+		this.endPick();
+		if (!this.game.interaction?.begin(GESTURE, () => this.finishPick())) return false;
+		this.pickMode = mode;
+		this.hintText.textContent = mode.hint;
+		this.hint.classList.remove("warn");
+		this.hint.hidden = false;
+		return true;
+	}
+	endPick() { if (this.pickMode) { this.game.interaction?.end(GESTURE); this.finishPick(); } }
+	private finishPick() { const mode = this.pickMode; this.pickMode = null; this.hint.hidden = true; mode?.onEnd?.(); }
+
+	private rayAt(event: MouseEvent): THREE.Ray {
+		const rect = this.game.sceneManager.renderer.domElement.getBoundingClientRect();
+		this.raycaster.setFromCamera(new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1), this.game.sceneManager.camera);
+		return this.raycaster.ray;
+	}
+	private onCanvas(event: MouseEvent) {
+		if (event.button !== 0 || event.target !== this.game.sceneManager.renderer.domElement) return;
+		if (!this.pickMode) { this.selectActorUnder(event); return; }
+		event.preventDefault();
+		event.stopImmediatePropagation();
+		if (event.type !== "pointerdown") return;
+		const ray = this.rayAt(event), mode = this.pickMode;
+		let reason = "";
+		if (mode.onObject) {
+			const hit = this.raycaster.intersectObjects(this.game.sceneManager.scene.children, true).map((item) => {
+				let object: THREE.Object3D | null = item.object;
+				while (object && !object.userData.isEditableMapObject) object = object.parent;
+				return object;
+			}).find(Boolean);
+			if (hit) mode.onObject(hit); else reason = "Hacé clic sobre un objeto que hayas construido";
+		} else {
+			const floor = pickFloor(this.game.world, ray);
+			if (floor.point) mode.onFloor?.(floor.point); else reason = floor.reason;
+		}
+		this.hint.classList.toggle("warn", !!reason);
+		if (this.pickMode === mode) this.hintText.textContent = reason || mode.hint;
+	}
+
+	/** With a block in hand a click builds. Clicking a character always means the character, so it wins. */
+	private selectActorUnder(event: MouseEvent) {
+		if (event.type === "click" ? !this.selectedByPointer : event.type !== "pointerdown" && !this.selectedByPointer) return;
+		if (event.type === "pointerdown") {
+			this.selectedByPointer = false;
+			const { game } = this;
+			if (game.gameMode !== "editor" || !game.inventoryManager?.getCurrentItem?.() || game.interaction?.blocksScene || game.interaction?.isGizmoInteracting?.(event)) return;
+			this.rayAt(event);
+			const hit = this.raycaster.intersectObjects(game.sceneManager.scene.children, true).map((item) => {
+				let object: THREE.Object3D | null = item.object;
+				while (object && !object.userData.isEditableMapObject) object = object.parent;
+				return object;
+			}).find(Boolean);
+			if (hit?.userData.mapObjectType !== ACTOR_OBJECT_TYPE) return;
+			this.selectedByPointer = true;
+			game.editorSelection?.selectSingle(hit.userData.groupId || hit.userData.uuid, "scene");
+		}
+		event.preventDefault();
+		event.stopImmediatePropagation();
+		if (event.type === "click") this.selectedByPointer = false;
+	}
+	private selectedByPointer = false;
+
+	private createNode(id: string): HTMLButtonElement {
+		const node = el("button", { class: "va-mark" });
+		const handle = () => this.nodes.get(id)?.handle;
+		node.addEventListener("pointerdown", (event) => {
+			if (event.button !== 0) return;
+			event.stopPropagation();
+			this.dragging = { id, x: event.clientX, y: event.clientY, moved: false, last: null };
+			node.setPointerCapture(event.pointerId);
+		});
+		node.addEventListener("pointermove", (event) => {
+			const drag = this.dragging, current = handle();
+			if (drag?.id !== id || !current?.onDrag || this.pickMode) return;
+			if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < DRAG_PIXELS) return;
+			drag.moved = true;
+			const floor = pickFloor(this.game.world, this.rayAt(event));
+			node.classList.toggle("bad", !floor.point);
+			if (floor.point) { drag.last = floor.point; current.onDrag(floor.point, false); }
+		});
+		const finish = () => {
+			const drag = this.dragging;
+			if (drag?.id !== id) return;
+			this.dragging = null;
+			node.classList.remove("bad");
+			if (drag.last) handle()?.onDrag?.(drag.last, true);
+		};
+		node.addEventListener("pointerup", finish);
+		node.addEventListener("pointercancel", finish);
+		let dragged = false;
+		node.addEventListener("pointerdown", () => { dragged = false; });
+		node.addEventListener("pointermove", () => { if (this.dragging?.id === id && this.dragging.moved) dragged = true; });
+		node.addEventListener("click", (event) => { event.stopPropagation(); if (!dragged) handle()?.onPick?.(); });
+		node.addEventListener("keydown", (event) => {
+			if (event.key === "Escape") return;
+			event.stopPropagation();
+			if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); handle()?.onDelete?.(); }
+		});
+		return node;
+	}
+
+	/** Every frame, after the camera moved. */
+	project() {
+		const camera = this.game.sceneManager.camera, rect = this.game.sceneManager.renderer.domElement.getBoundingClientRect();
+		for (const { node, handle } of this.nodes.values()) {
+			this.projected.copy(handle.at).project(camera);
+			const visible = this.projected.z < 1 && Math.abs(this.projected.x) < 1.1 && Math.abs(this.projected.y) < 1.1;
+			node.style.display = visible ? "" : "none";
+			if (visible) node.style.transform = `translate(-50%, -50%) translate(${(rect.left + ((this.projected.x + 1) / 2) * rect.width).toFixed(1)}px, ${(rect.top + ((1 - this.projected.y) / 2) * rect.height).toFixed(1)}px)`;
+		}
+	}
+	clear() { this.endPick(); this.dragging = null; this.setHandles([]); this.setLines([]); this.setFacing(null); }
+	dispose() {
+		this.clear();
+		this.events.abort();
+		this.group.removeFromParent();
+		this.arrow.dispose();
+		this.okMaterial.dispose(); this.badMaterial.dispose();
+		this.root.remove(); this.hint.remove();
+	}
+}

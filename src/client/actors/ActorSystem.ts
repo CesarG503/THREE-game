@@ -49,6 +49,13 @@ export class ActorSystem {
 	onTalk(cb: (uuid: string, conversationId: string, seconds: number) => void) { return listen(this.talkListeners, cb); }
 	getBody(uuid: string): ActorBody | null { return this.actors.get(uuid)?.body ?? null; }
 
+	/** Which card of the routine the previewed actor is on. */
+	previewAt(): { routineId: string | null; pointId: string | null; actionId: string | null } | null {
+		const entry = this.actors.get(this.previewState.uuid ?? "");
+		if (!entry) return null;
+		const { routineId, pointIndex, actionId } = entry.runner.state;
+		return { routineId, actionId, pointId: entry.definition.routines.find((r) => r.id === routineId)?.points[pointIndex]?.id ?? null };
+	}
 	/** Runs one actor for real, alone: its signals are listed, never sent, and the map data is not touched. */
 	startPreview(uuid: string): boolean {
 		this.scan();

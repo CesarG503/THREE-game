@@ -852,8 +852,8 @@ export class EditorExplorer {
 			}
 
 			// Deshacer / Rehacer
-			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
-				if (e.shiftKey) {
+			if ((e.ctrlKey || e.metaKey) && /^[zy]$/.test(e.key.toLowerCase())) {
+				if (e.shiftKey || e.key.toLowerCase() === "y") {
 					if (this.history.canRedo()) {
 						e.preventDefault();
 						this.history.redo();

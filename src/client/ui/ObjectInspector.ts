@@ -2580,7 +2580,8 @@ export class ObjectInspector {
         }
 
         if (this.selectedObject.userData.mapObjectType !== CHECKPOINT) updateMapBorder(this.selectedObject);
-        if (this.selectedObject.userData.texturePath && !curvedGeometry) {
+        // A tube textures its own segments above, and its reapply comes back here.
+        if (this.selectedObject.userData.texturePath && !curvedGeometry && this.selectedObject.userData.mapObjectType !== "tube") {
             this.reapplySelectedTexture()
         }
         if (this.selectedObject.userData.mapObjectType === "impulse_neon") {

@@ -1,3 +1,4 @@
+import { applySavedOpacity } from "../map/savedOpacity";
 import { LiquidFX } from "../weapons/LiquidFX";
 import { removeRoadPoints, syncRoadCheckpoints } from "../roads/RoadCheckpoints";
 import { clearMapBorder } from "../utils/MapObjectBorder";
@@ -281,16 +282,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 
 		if (data.opacity !== undefined && lastObj) {
 			lastObj.userData.opacity = data.opacity;
-			const op = data.opacity;
-			const applyOp = (mesh: any) => {
-				if (mesh.material) {
-					mesh.material.transparent = op < 1.0;
-					mesh.material.opacity = op;
-					mesh.material.needsUpdate = true;
-				}
-			};
-			if (lastObj.isGroup) lastObj.children.forEach(applyOp);
-			else applyOp(lastObj);
+			applySavedOpacity(lastObj, data.opacity);
 		}
 
 		const savedUuid = typeof data.uuid === "string" && data.uuid.trim().length > 0 ? data.uuid : null;
@@ -674,16 +666,7 @@ export function _loadSingleMapObject(this: any, data: any) {
 
 	if (data.opacity !== undefined && lastObj) {
 		lastObj.userData.opacity = data.opacity;
-		const op = data.opacity;
-		const applyOp = (mesh: any) => {
-			if (mesh.material) {
-				mesh.material.transparent = op < 1.0;
-				mesh.material.opacity = op;
-				mesh.material.needsUpdate = true;
-			}
-		};
-		if (lastObj.isGroup) lastObj.children.forEach(applyOp);
-		else applyOp(lastObj);
+		applySavedOpacity(lastObj, data.opacity);
 	}
 	if (data.uuid && lastObj) {
 		lastObj.userData.uuid = data.uuid;

@@ -37,6 +37,7 @@ export class GLBModel implements ICharacterModel {
     const modelUrl = this.options.url || (import.meta as any).env?.VITE_CHARACTER_MODEL_URL?.trim();
     if (!modelUrl) {
       console.warn("VITE_CHARACTER_MODEL_URL no está configurado.");
+      this.options.onError?.(new Error("Missing GLB model URL"));
       return;
     }
     const loader = new GLTFLoader();
@@ -134,15 +135,18 @@ export class GLBModel implements ICharacterModel {
     this.currentAction = action;
   }
 
+  actorGait: "walk" | "run" = "run";
+  actorSpeedScale = 1;
   update(dt: number, isMoving: boolean) {
     if (!this.model || !this.isVisible) return;
 
     if (isMoving) {
-      this.switchAnimation(this.animations.Run ? "Run" : "Walk");
+      this.switchAnimation(this.actorGait === "walk" ? (this.animations.Walk ? "Walk" : "Run") : (this.animations.Run ? "Run" : "Walk"));
     } else {
       this.switchAnimation("Idle");
     }
 
+    if (this.currentAction) this.currentAction.timeScale = isMoving ? this.actorSpeedScale : 1;
     this.emoteRig?.restore();
     if (this.mixer) this.mixer.update(dt);
 

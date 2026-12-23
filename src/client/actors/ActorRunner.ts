@@ -30,6 +30,8 @@ export class ActorRunner {
 	private interruptedPhase: Phase | null = null;
 	private retries = 0;
 	private stuckTime = 0;
+	/** Seconds in a row pushing against something; a one-frame bump on the floor is not an obstacle. */
+	private pushTime = 0;
 	private stuckOrigin: ActorVec3 | null = null;
 	private retryDelay = 0;
 	private blockedPhase: Phase = 'walking';
@@ -71,7 +73,7 @@ export class ActorRunner {
 	}
 	private currentAction(): ActorAction | undefined { return this.ctx?.routine.points[this.ctx.index]?.actions[this.ctx.actionIndex]; }
 	private release(): void { if (this.reservation) { this.world.releasePlace(this.reservation.objectId, this.reservation.placeId); this.reservation = null; } }
-	private resetMovement(): void { this.retries = 0; this.stuckTime = 0; this.stuckOrigin = null; this.retryDelay = 0; }
+	private resetMovement(): void { this.retries = 0; this.stuckTime = 0; this.pushTime = 0; this.stuckOrigin = null; this.retryDelay = 0; }
 	private place(point: ActorRoutePoint) { return this.world.resolvePlace(point.objectId ?? '', point.placeId ?? ''); }
 	private step(dt: number): boolean {
 		const c = this.ctx!; const point = c.routine.points[c.index];
@@ -94,7 +96,7 @@ export class ActorRunner {
 		const target = c.phase === 'using' ? place!.use : c.phase === 'returning' ? place!.approach : place?.approach ?? point.pos;
 		if (!target) { this.world.status('El punto no tiene posición.', 'warn'); this.next(false); return true; }
 		if (this.retryDelay > 0) { this.retryDelay = Math.max(0, this.retryDelay - dt); if (this.retryDelay > 0) return true; }
-		const before = { ...this.world.position() }; const result = this.world.moveTowards(target, this.definition.speed, dt); const after = this.world.position();
+		const before = { ...this.world.position() }; const result = this.world.moveTowards(target, this.definition.speed, dt); const after = { ...this.world.position() };
 		if (distance(before, after) > 1e-5) c.moved = true;
 		const dx = after.x-before.x, dy = after.y-before.y, dz = after.z-before.z;
 		const passed = (target.x-before.x)*dx + (target.y-before.y)*dy + (target.z-before.z)*dz >= (target.x-before.x)**2 + (target.y-before.y)**2 + (target.z-before.z)**2;
@@ -108,9 +110,12 @@ export class ActorRunner {
 		}
 		if (!this.stuckOrigin) this.stuckOrigin = before;
 		this.stuckTime += dt;
+		this.pushTime = result.blocked ? this.pushTime + dt : 0;
+		const pushing = this.pushTime >= .25;
 		if (distance(this.stuckOrigin, after) >= .5) { this.retries = 0; this.stuckOrigin = after; this.stuckTime = 0; }
-		if (result.blocked || this.stuckTime >= 1.5) {
-			if (result.blocked || distance(this.stuckOrigin, after) < .1) { this.retries++; this.retryDelay = this.retries <= 3 ? 1 : 5; if (this.retries > 3) { if (c.phase !== 'blocked') this.blockedPhase = c.phase; c.phase = 'blocked'; this.world.status('El camino está bloqueado. Voy a volver a intentar.', 'warn'); } }
+		if (pushing || this.stuckTime >= 1.5) {
+			this.pushTime = 0;
+			if (pushing || distance(this.stuckOrigin, after) < .1) { this.retries++; this.retryDelay = this.retries <= 3 ? 1 : 5; if (this.retries > 3) { if (c.phase !== 'blocked') this.blockedPhase = c.phase; c.phase = 'blocked'; this.world.status('El camino está bloqueado. Voy a volver a intentar.', 'warn'); } }
 			else this.retries = 0;
 			this.stuckOrigin = after; this.stuckTime = 0;
 		}

@@ -120,8 +120,12 @@ export class CameraController {
   private collisionMaxRise = 3;
   private collisionRecoverSpeed = 6;
   private currentCollisionRise = 0;
+  /** How much of the shoulder offset fits beside the character right now (1 = all of it). */
+  private shoulderRoom = 1;
   private manualInputAge = 0;
   private manualLookActive = false;
+  /** Current recentering speed on foot (rad/s): it builds up and dies down instead of starting at full speed. */
+  private recenterRate = 0;
   private previousOrientationPosition: THREE.Vector3 | null = null;
 
   /** Seeds a newly attached preview from its real subject instead of easing from the sample scene. */
@@ -273,6 +277,7 @@ export class CameraController {
     this.collisionMaxRise = profile?.collisionMaxRise ?? 3;
     this.collisionRecoverSpeed = profile?.collisionRecoverSpeed ?? 6;
     this.manualInputAge = 0;
+    this.recenterRate = 0;
     this.manualLookActive = false;
     const topDown = profile?.style === "top-down";
     this.minPhi = profile?.pitchMin ?? (topDown ? 1.2 : this.defaultProfile.minPhi);
@@ -376,7 +381,7 @@ export class CameraController {
       this.phi = Math.max(minP, Math.min(maxP, this.phi));
       this.manualPitchDelta -= this.phi - oldPhi;
     }
-    if (deltaX || deltaY) { this.manualInputAge = 0; this.manualLookActive = true; }
+    if (deltaX || deltaY) { this.manualInputAge = 0; this.recenterRate = 0; this.manualLookActive = true; }
     this.enforceYawConstraint();
   }
 
@@ -506,7 +511,7 @@ export class CameraController {
           this.manualPitchDelta -= this.phi - oldPhi;
           this.enforceYawConstraint();
         }
-        if (movementX || movementY) { this.manualInputAge = 0; this.manualLookActive = true; }
+        if (movementX || movementY) { this.manualInputAge = 0; this.recenterRate = 0; this.manualLookActive = true; }
       }
     }, { signal: this.events.signal });
 
@@ -1000,6 +1005,16 @@ export class CameraController {
         const headingLag = Math.atan2(Math.sin(reference - this.theta), Math.cos(reference - this.theta));
         if (Math.abs(headingLag) > this.maxAngularLag) this.theta = reference - Math.sign(headingLag) * this.maxAngularLag;
         this.previousHeading = reference;
+      } else if (this.orientationReference === "movement") {
+        // On foot the heading flips with every key. The camera drifts behind a character that walks away, turns
+        // slowly with one that strafes and stays put for one that walks towards it. It never jumps.
+        this.manualInputAge += step;
+        const d = Math.atan2(Math.sin(reference - this.theta), Math.cos(reference - this.theta)), away = Math.abs(d);
+        const share = 1 - 0.75 * THREE.MathUtils.smoothstep(away, Math.PI / 4, Math.PI / 2) - 0.25 * THREE.MathUtils.smoothstep(away, Math.PI / 2, 2.4);
+        const pending = Math.max(0, away - this.recenterDeadZone);
+        const wanted = this.manualInputAge >= this.recenterDelay ? Math.sign(d) * Math.min(this.recenterSpeed * share, pending * 4) : 0;
+        this.recenterRate += (wanted - this.recenterRate) * (1 - Math.exp(-6 * step));
+        this.theta += this.recenterRate * step;
       } else {
         this.manualInputAge += step;
         if (this.manualInputAge >= this.recenterDelay) {
@@ -1196,6 +1211,25 @@ export class CameraController {
     return this.cameraIntersectionBuffer;
   }
 
+  private refreshCollidables(scene: THREE.Scene) {
+    const now = performance.now();
+    if (!this.collidableCache || now - this.lastCacheTime > 500) {
+      this.collidableCache = [];
+      scene.traverse((child) => {
+        if (child instanceof THREE.Mesh && !this.isCollisionExcluded(child)) this.collidableCache.push(child);
+      });
+      this.lastCacheTime = now;
+    }
+    this.prepareCameraObstacleBounds();
+    this.cameraBoundsReady = true;
+  }
+
+  /** Metres that can be moved from a point before touching an obstacle, up to `length`. */
+  private freeTowards(origin: THREE.Vector3, direction: THREE.Vector3, length: number): number {
+    const hit = this.raycastCameraObstacles(origin, direction, length + 0.25)[0]?.distance ?? Infinity;
+    return Math.max(0, Math.min(length, hit - 0.25));
+  }
+
   updateThirdPerson(characterPosition: THREE.Vector3, dt: number, scene?: THREE.Scene) {
     if (!this.lastCharacterPos) {
       this.lastCharacterPos = characterPosition.clone();
@@ -1264,7 +1298,30 @@ export class CameraController {
     const armLength = distance + this.pairExtraDistance;
     const horizontalDist = armLength * Math.cos(this.phi);
     const verticalDist = armLength * Math.sin(this.phi) + rescue * 1.35;
-    const lateralOffset = right.clone().multiplyScalar(currentOffset);
+    const collides = this.mode === 'third-person-collision' && !!scene && this.collisionResponse !== "none";
+    if (collides) this.refreshCollidables(scene!);
+    const pivot = characterPosition.clone().addScaledVector(up, currentLookAtY);
+    if (collides && this.profileFraming === "single") {
+      // The smoothed follow point trails behind the character: it must not stay on the other side of a wall.
+      const real = this.target.clone().addScaledVector(up, currentLookAtY), trail = pivot.clone().sub(real), lag = trail.length();
+      if (lag > 0.02) {
+        const free = this.freeTowards(real, trail.divideScalar(lag), lag);
+        if (free < lag) {
+          pivot.copy(real).addScaledVector(trail, free);
+          characterPosition.copy(pivot).addScaledVector(up, -currentLookAtY);
+        }
+      }
+    }
+    if (collides) {
+      // The point the camera looks at has to be in the same room as the character: beside a wall the shoulder
+      // offset shrinks with the free space (at once) and opens again gradually.
+      const wanted = Math.abs(currentOffset);
+      const room = wanted > 0.01 ? this.freeTowards(pivot, right.clone().multiplyScalar(Math.sign(currentOffset)), wanted) / wanted : 1;
+      this.shoulderRoom = Math.min(room, this.shoulderRoom + 3 * safeDt);
+    } else this.shoulderRoom = 1;
+    const lateralOffset = right.clone().multiplyScalar(currentOffset * this.shoulderRoom);
+    const ahead = this.anticipationOffset.length();
+    if (collides && ahead > 0.01) this.anticipationOffset.multiplyScalar(this.freeTowards(pivot.clone().add(lateralOffset), this.anticipationOffset.clone().divideScalar(ahead), ahead) / ahead);
 
     targetCameraPos
       .copy(characterPosition)
@@ -1288,80 +1345,47 @@ export class CameraController {
     let desiredDistance = idealDist;
     let desiredRise = 0;
 
-    if (this.mode === 'third-person-collision' && scene && this.collisionResponse !== "none") {
-      const now = performance.now();
-      if (!this.collidableCache || now - this.lastCacheTime > 500) {
-        this.collidableCache = [];
-        scene.traverse((child) => {
-          if (child instanceof THREE.Mesh && !this.isCollisionExcluded(child)) {
-            this.collidableCache.push(child);
-          }
-        });
-        this.lastCacheTime = now;
-      }
-
-      if (this.collidableCache.length > 0) {
-        this.prepareCameraObstacleBounds();
-        this.cameraBoundsReady = true;
-        // A center ray plus four short offsets approximate the camera's collision sphere.
-        const collisionOffsets = [new THREE.Vector3(), right.clone().multiplyScalar(0.18), right.clone().multiplyScalar(-0.18), up.clone().multiplyScalar(0.18), up.clone().multiplyScalar(-0.18)];
-        let nearestHitDistance = Infinity;
-        for (const offset of collisionOffsets) {
-          const hitDistance = this.raycastCameraObstacles(targetLookAt.clone().add(offset), armDir, idealDist)[0]?.distance ?? Infinity;
-          if (hitDistance < nearestHitDistance) nearestHitDistance = hitDistance;
-        }
-
-        if (nearestHitDistance < Infinity) {
-          desiredDistance = Math.max(this.collisionMinDistance, nearestHitDistance - 0.25);
-          if (this.collisionResponse === "rise") {
-            const basePosition = targetLookAt.clone().addScaledVector(armDir, desiredDistance);
-            const cameraRight = right.clone();
-            const cameraUp = up.clone();
-            const isClear = (position: THREE.Vector3) => {
-              const direction = position.clone().sub(targetLookAt);
-              const distance = direction.length();
-              if (distance <= 0.001) return false;
-              direction.normalize();
-              // Five short parallel rays approximate the camera's collision sphere.
-              for (const offset of [new THREE.Vector3(), cameraRight.clone().multiplyScalar(0.18), cameraRight.clone().multiplyScalar(-0.18), cameraUp.clone().multiplyScalar(0.18), cameraUp.clone().multiplyScalar(-0.18)]) {
-                const origin = targetLookAt.clone().add(offset);
-                const hitDistance = this.raycastCameraObstacles(origin, direction, distance, 0.03)[0]?.distance ?? Infinity;
-                if (hitDistance <= distance + 0.22) return false;
-              }
-              return true;
-            };
-            let best = basePosition;
-            let found = isClear(best);
-            if (!found) {
-              // Search upward in small steps. The first clear camera sphere preserves the lowest useful framing.
-              for (let rise = 0.25; rise <= this.collisionMaxRise + 1e-6; rise += 0.25) {
-                const candidate = basePosition.clone().addScaledVector(up, Math.min(rise, this.collisionMaxRise));
-                if (isClear(candidate)) { best = candidate; desiredRise = Math.min(rise, this.collisionMaxRise); found = true; break; }
-              }
-            }
-            if (found) {
-              desiredRise = best.clone().sub(basePosition).dot(up);
-            } else {
-              // No clear point in the allowed rise range: choose the least blocked candidate found.
-              desiredRise = this.collisionMaxRise;
-              desiredDistance = this.collisionMinDistance;
-            }
+    if (collides && this.collidableCache.length > 0) {
+      // A center ray plus four short offsets approximate the camera's collision sphere.
+      const offsets = [new THREE.Vector3(), right.clone().multiplyScalar(0.18), right.clone().multiplyScalar(-0.18), up.clone().multiplyScalar(0.18), up.clone().multiplyScalar(-0.18)];
+      const nearestHit = (direction: THREE.Vector3, length: number, near: number) => {
+        let nearest = Infinity;
+        for (const offset of offsets) nearest = Math.min(nearest, this.raycastCameraObstacles(targetLookAt.clone().add(offset), direction, length, near)[0]?.distance ?? Infinity);
+        return nearest;
+      };
+      const hit = nearestHit(armDir, idealDist, 0.05);
+      if (hit < Infinity) {
+        // Always on the character's side of the wall, even closer than the profile's minimum.
+        desiredDistance = Math.max(0.05, hit - 0.3);
+        if (desiredDistance < this.collisionMinDistance) {
+          // Too close behind the character: climb along the wall while there is free air, never through a ceiling.
+          const base = targetLookAt.clone().addScaledVector(armDir, desiredDistance);
+          const maxRise = this.collisionResponse === "rise" ? this.collisionMaxRise : Math.min(this.collisionMaxRise, 0.8);
+          for (let rise = 0.1; rise <= maxRise + 1e-6; rise += 0.1) {
+            const direction = base.clone().addScaledVector(up, rise).sub(targetLookAt);
+            const length = direction.length();
+            if (nearestHit(direction.divideScalar(length), length + 0.22, 0.03) < Infinity) break;
+            desiredRise = rise;
+            if (length >= this.collisionMinDistance) break;
           }
         }
-        this.cameraBoundsReady = false;
       }
     }
+    this.cameraBoundsReady = false;
 
     if (this.currentCollisionDistance === undefined || isNaN(this.currentCollisionDistance)) {
       this.currentCollisionDistance = desiredDistance;
     }
 
-    // Collision entry snaps immediately to prevent a one-frame wall clip; release moves at the configured m/s.
+    // Pulling in is immediate to prevent a one-frame wall clip; release moves at the configured m/s. Climbing is
+    // always gradual: every height on the way up was checked as free.
     if (this.collisionResponse === "none" || this.mode !== "third-person-collision") this.currentCollisionDistance = desiredDistance;
     else if (desiredDistance < this.currentCollisionDistance) this.currentCollisionDistance = desiredDistance;
     else this.currentCollisionDistance = Math.min(desiredDistance, this.currentCollisionDistance + this.collisionRecoverSpeed * safeDt);
-    if (desiredRise > this.currentCollisionRise) this.currentCollisionRise = desiredRise;
-    else this.currentCollisionRise = Math.max(desiredRise, this.currentCollisionRise - this.collisionRecoverSpeed * safeDt);
+    const riseStep = this.collisionRecoverSpeed * safeDt;
+    this.currentCollisionRise += THREE.MathUtils.clamp(desiredRise - this.currentCollisionRise, -riseStep, riseStep);
+    // Lowering under a ceiling cannot wait.
+    if (this.currentCollisionRise > desiredRise && this.currentCollisionRise > 0.05 && collides && this.freeTowards(targetLookAt.clone().addScaledVector(armDir, this.currentCollisionDistance), up, this.currentCollisionRise) < this.currentCollisionRise - 1e-3) this.currentCollisionRise = desiredRise;
 
     // Set position based on interpolated collision distance
     this.currentPosition.copy(targetLookAt).addScaledVector(armDir, this.currentCollisionDistance).addScaledVector(up, this.currentCollisionRise);

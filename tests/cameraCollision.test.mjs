@@ -25,12 +25,12 @@ test('camera collision profiles control entry, clearance and frame-rate independ
       return { camera, controller, scene, wall, update: (dt = 1 / 60) => { scene.updateMatrixWorld(true); controller.update(new THREE.Vector3(), 0, dt, null, scene); } };
     };
 
-    // Pull-in retains its configured minimum even when the wall is close.
-    { const { controller, update } = make({ collisionResponse: 'pull-in', collisionMinDistance: 1.4 }); update();
-      assert.ok(controller.currentCollisionDistance >= 1.4, `distance ${controller.currentCollisionDistance}`); }
+    // The minimum distance never puts the camera behind the wall it is avoiding.
+    { const { camera, controller, update } = make({ collisionResponse: 'pull-in', collisionMinDistance: 1.4 }); for (let i = 0; i < 60; i++) update();
+      assert.ok(camera.position.z > -0.95 + 0.1, `camera z ${camera.position.z}, distance ${controller.currentCollisionDistance}`); }
 
     // Rise finds free air above the wall; the final camera sphere is outside it.
-    { const { camera, controller, update, scene } = make({ collisionResponse: 'rise', collisionMinDistance: 1.5, collisionMaxRise: 3 }); update();
+    { const { camera, controller, update, scene } = make({ collisionResponse: 'rise', collisionMinDistance: 1.5, collisionMaxRise: 3 }); for (let i = 0; i < 60; i++) update();
       const probeRay = new THREE.Raycaster(new THREE.Vector3(0, 1.4, 0), new THREE.Vector3(0, 0, -1), 0.05, 5);
       assert.ok(probeRay.intersectObjects(controller.collidableCache, false).some(hit => hit.object === scene.children[0]), 'the same Three.js raycast used by the camera sees the wall');
       const raycaster = controller.cameraRaycaster;

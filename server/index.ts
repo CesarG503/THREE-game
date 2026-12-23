@@ -22,6 +22,7 @@ const PORT = Number(process.env.PORT) || 8085
 const HOST = process.env.API_HOST?.trim() || "127.0.0.1"
 
 const roomManager = new RoomManager()
+setInterval(() => roomManager.tickMatches(), 1000)
 
 const router = new MessageRouter()
 registerHandlers(router)
@@ -70,7 +71,7 @@ wss.on("connection", (ws: ExtendedWebSocket) => {
 
     // ── joinRoom bypasses session middleware ──────────────────────────────
     if (message.type === "joinRoom") {
-      handleJoinRoom(ws, message, roomManager)
+      await handleJoinRoom(ws, message, roomManager)
       return
     }
 

@@ -1,5 +1,6 @@
 // @ts-nocheck
 
+import { roleInitialCameraPatch } from "../camera/cameraProfiles";
 import { HUDConfigPanel } from './HUDConfigPanel'
 import { uploadAsset } from '../platform/api'
 import { GRAVITY_ORIENTATION_OPTIONS } from '../utils/GravityOrientation'
@@ -1236,6 +1237,35 @@ export class PlayerConfigPanel {
 
         cameraContainer.appendChild(cameraSelect);
         extraCol.appendChild(cameraContainer);
+
+        const profileLabel = document.createElement('label');
+        profileLabel.textContent = "Cámara del rol";
+        profileLabel.style.cssText = "display:block;color:#ddd;margin:8px 0 5px";
+        const profileSelect = document.createElement('select');
+        profileSelect.style.cssText = cameraSelect.style.cssText;
+        const gameConfig = this.manager.game.constructionMenu?.logicSystem?.gameConfig ?? this.manager.game.logicSystem?.gameConfig ?? this.manager.game.gameConfig ?? {};
+        const cameraProfiles = Array.isArray(gameConfig.cameraProfiles) ? gameConfig.cameraProfiles : [];
+        const motor = document.createElement('option'); motor.value = ""; motor.textContent = "Motor predeterminado"; profileSelect.appendChild(motor);
+        cameraProfiles.forEach(cameraProfile => { const option = document.createElement('option'); option.value = cameraProfile.id; option.textContent = cameraProfile.name; profileSelect.appendChild(option); });
+        profileSelect.value = profile.cameraProfileId || "";
+        profileSelect.onchange = () => { this.manager.updateProfile(profile.id, roleInitialCameraPatch(profile, profileSelect.value)); };
+        profileLabel.appendChild(profileSelect); extraCol.appendChild(profileLabel);
+
+        const vehicleLabel = document.createElement('label'); vehicleLabel.textContent = "Cámara en vehículo"; vehicleLabel.style.cssText = "display:block;color:#ddd;margin:8px 0 5px";
+        const vehicleSelect = document.createElement('select'); vehicleSelect.style.cssText = cameraSelect.style.cssText;
+        const vehicleDefault = document.createElement('option'); vehicleDefault.value = ""; vehicleDefault.textContent = "Motor predeterminado"; vehicleSelect.appendChild(vehicleDefault);
+        cameraProfiles.filter(cameraProfile => cameraProfile.style === 'third-person' || cameraProfile.style === 'first-person').forEach(cameraProfile => { const option = document.createElement('option'); option.value = cameraProfile.id; option.textContent = cameraProfile.name; vehicleSelect.appendChild(option); });
+        vehicleSelect.value = profile.vehicleCameraProfileId || "";
+        vehicleSelect.onchange = () => this.manager.updateProfile(profile.id, { vehicleCameraProfileId: vehicleSelect.value });
+        vehicleLabel.appendChild(vehicleSelect); extraCol.appendChild(vehicleLabel);
+        const allowedLabel = document.createElement('div'); allowedLabel.textContent = "Cámaras que puede elegir (Tab)"; allowedLabel.style.cssText = "color:#ddd;margin:8px 0 5px"; extraCol.appendChild(allowedLabel);
+        const allowedIds = Array.isArray(profile.allowedCameraProfileIds) ? profile.allowedCameraProfileIds : [];
+        cameraProfiles.forEach(cameraProfile => {
+            const row = document.createElement('label'); row.style.cssText = "display:block;color:#ccc;font:12px system-ui;margin:3px 0";
+            const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.checked = allowedIds.includes(cameraProfile.id);
+            checkbox.onchange = () => { const next = new Set(Array.isArray(profile.allowedCameraProfileIds) ? profile.allowedCameraProfileIds : []); if (checkbox.checked) next.add(cameraProfile.id); else next.delete(cameraProfile.id); this.manager.updateProfile(profile.id, { allowedCameraProfileIds: [...next] }); };
+            row.append(checkbox, document.createTextNode(` ${cameraProfile.name}`)); extraCol.appendChild(row);
+        });
 
         // --- HUD CONFIG BUTTON ---
         const hudBtn = document.createElement('button');

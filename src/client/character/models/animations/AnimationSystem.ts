@@ -1,5 +1,13 @@
 import * as THREE from "three";
 
+/**
+ * Blend factor that eases toward a target at `rate` per second, whatever the frame time. `rate * dt` overshoots
+ * once a frame is longer than 2/rate (0.2 s at rate 10) and the pose then grows without bound every frame.
+ */
+export function easeFactor(rate: number, dt: number): number {
+  return 1 - Math.exp(-rate * Math.max(0, dt));
+}
+
 export interface LimbParts {
   headGroup: THREE.Group;
   body: THREE.Mesh;

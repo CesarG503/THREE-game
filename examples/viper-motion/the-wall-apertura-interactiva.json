@@ -1,0 +1,161 @@
+{
+  "schemaVersion": 2,
+  "name": "THE WALL · Apertura Interactiva (QA)",
+  "description": "Desafío B + D: responde a señales lógicas (prep_warning, wall_open, combat_start) y datos autorizados (time_remaining, health_ratio) sin autoridad sobre el gameplay.",
+  "compatibleTypes": ["loading", "transition"],
+  "durationMs": 4000,
+  "identity": {
+    "name": "THE WALL · Táctico Industrial",
+    "primary": "#00d2ff",
+    "secondary": "#f5c542",
+    "background": "#0f141e",
+    "warning": "#ff6b35",
+    "success": "#10b981",
+    "fontDisplay": "rajdhani",
+    "fontBody": "inter",
+    "radius": 4,
+    "motionTempo": "mechanical",
+    "motionIntensity": 1
+  },
+  "labels": {
+    "aviso": 0,
+    "apertura": 1000,
+    "combate": 2200
+  },
+  "layers": [
+    {
+      "id": "alert_banner",
+      "type": "panel",
+      "x": 50,
+      "y": 18,
+      "width": 52,
+      "height": 10,
+      "style": {
+        "backgroundColor": "var(--vm-id-background)",
+        "borderColor": "var(--vm-id-primary)",
+        "borderWidth": 2,
+        "borderRadius": 4
+      }
+    },
+    {
+      "id": "timer_text",
+      "type": "title",
+      "content": "00:00",
+      "x": 50,
+      "y": 18,
+      "width": 46,
+      "height": 8,
+      "style": {
+        "color": "var(--vm-id-primary)",
+        "fontFamily": "rajdhani",
+        "fontSize": 28,
+        "fontWeight": 700,
+        "textAlign": "center"
+      }
+    },
+    {
+      "id": "health_bar_fill",
+      "type": "panel",
+      "x": 50,
+      "y": 88,
+      "width": 40,
+      "height": 2,
+      "style": {
+        "backgroundColor": "#10b981",
+        "transformOrigin": "left center"
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "id": "bind_timer",
+      "source": "time_remaining",
+      "targetLayerId": "timer_text",
+      "property": "text",
+      "format": "APERTURA EN {value}s",
+      "fallback": "0"
+    },
+    {
+      "id": "bind_hp_scale",
+      "source": "health_ratio",
+      "targetLayerId": "health_bar_fill",
+      "property": "scaleX",
+      "inMin": 0,
+      "inMax": 1,
+      "outMin": 0,
+      "outMax": 1,
+      "smoothing": 0.2,
+      "fallback": 1
+    },
+    {
+      "id": "bind_hp_color",
+      "source": "health_ratio",
+      "targetLayerId": "health_bar_fill",
+      "property": "backgroundColor",
+      "threshold": 0.25,
+      "lowColor": "#ff3b47",
+      "highColor": "#10b981",
+      "fallback": 1
+    }
+  ],
+  "stateMachine": {
+    "initial": "standby",
+    "states": {
+      "standby": {
+        "label": "Preparación",
+        "layerStyles": {
+          "alert_banner": { "borderColor": "#00d2ff", "opacity": 0.9 }
+        }
+      },
+      "warning": {
+        "label": "Aviso de apertura",
+        "trackLabel": "aviso",
+        "layerStyles": {
+          "alert_banner": { "borderColor": "#f5c542", "opacity": 1 }
+        }
+      },
+      "opening": {
+        "label": "Compuerta abriendo",
+        "trackLabel": "apertura",
+        "layerStyles": {
+          "alert_banner": { "borderColor": "#ff6b35", "opacity": 1 }
+        }
+      },
+      "combat": {
+        "label": "Combate activo",
+        "trackLabel": "combate",
+        "layerStyles": {
+          "alert_banner": { "borderColor": "#10b981", "opacity": 0.85 }
+        }
+      },
+      "critical": {
+        "label": "Salud crítica",
+        "layerStyles": {
+          "alert_banner": { "borderColor": "#ff3b47", "opacity": 1 }
+        }
+      }
+    },
+    "transitions": [
+      { "from": "standby", "to": "warning", "onEvent": "logic_signal", "signalName": "prep_warning", "priority": 10 },
+      { "from": "warning", "to": "opening", "onEvent": "logic_signal", "signalName": "wall_open", "priority": 10 },
+      { "from": "opening", "to": "combat", "onEvent": "logic_signal", "signalName": "combat_start", "priority": 10 },
+      {
+        "from": "*",
+        "to": "critical",
+        "onEvent": "damage_taken",
+        "condition": { "dataKey": "health_ratio", "op": "<=", "value": 0.25 },
+        "priority": 50
+      }
+    ]
+  },
+  "timeline": [
+    {
+      "target": "alert_banner",
+      "phase": "enter",
+      "at": 0,
+      "duration": 500,
+      "properties": { "opacity": [0, 1], "translateY": ["-20%", "0%"] },
+      "ease": "outCubic"
+    }
+  ]
+}

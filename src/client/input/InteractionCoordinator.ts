@@ -1,9 +1,8 @@
 import * as THREE from 'three';
+import { isTextInput, resolveTextInputEscapeAction } from './keyboardGuards';
 
 /** One owner per gesture. Panels never restore pointer lock; only canvas gestures do. */
-export function isTextInput(target: any): boolean {
-  return !!target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable);
-}
+export { isTextInput };
 
 export type EditorTool = 'build' | 'edit';
 
@@ -195,6 +194,7 @@ export class InteractionCoordinator {
   public handleEscapeKey(event?: any): void {
     if (this.game.constructionMenu?.terrainPanel?.worldEditor?.active) this.game.constructionMenu.terrainPanel.worldEditor.stop();
     else if (this.gesture) this.cancelGesture();
+    else if (this.game.chatManager?.isChatOpen) this.game.chatManager.closeChat();
     else if (this.overlay) {
       // An overlay with its own Esc handling (the emote studio asks before losing unsaved work).
       const overlay = this.overlay as { hide(): void; onEscape?(): void };
@@ -277,7 +277,14 @@ export class InteractionCoordinator {
       return;
     }
     if (isTextInput(event.target) || isTextInput(document.activeElement)) {
-      if (key === 'escape') { (document.activeElement as HTMLElement)?.blur(); consume(); }
+      if (key === 'escape') {
+        if (resolveTextInputEscapeAction(!!this.game.chatManager?.isChatOpen) === 'closeChat') {
+          this.game.chatManager.closeChat();
+        } else {
+          (document.activeElement as HTMLElement)?.blur();
+        }
+        consume();
+      }
       return;
     }
     const roadEditor = this.game.constructionMenu?.roadTrackEditor;

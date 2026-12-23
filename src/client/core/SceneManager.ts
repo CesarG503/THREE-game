@@ -65,6 +65,9 @@ export class SceneManager {
   private removeDeathSceneUpdater: (() => void) | null = null;
   private pendingDeathScene: { config: DeathCubeEnvironmentConfig; reducedMotion: boolean; signature: string } | null = null;
   private deathSceneRefreshTimer: number | null = null;
+  private renderScale = 1;
+  private frameMsAverage = 16.7;
+  private lastRenderScaleChange = 0;
 
   constructor(containerId: any) {
     this.container = document.getElementById(containerId);
@@ -420,6 +423,26 @@ export class SceneManager {
     this.cameraShaders.resize(width, height);
   }
 
+  /** Adjust only the 3D drawing buffer; DOM controls and HUD keep full resolution. */
+  updateAdaptiveRenderScale(frameSeconds: number) {
+    if (!Number.isFinite(frameSeconds) || frameSeconds <= 0) return;
+    const frameMs = Math.min(500, frameSeconds * 1000);
+    this.frameMsAverage += (frameMs - this.frameMsAverage) * 0.18;
+    const now = performance.now();
+    if (now - this.lastRenderScaleChange < 1200) return;
+    let next = this.renderScale;
+    if (this.frameMsAverage > 100) next = 0.5;
+    else if (this.frameMsAverage > 32) next = Math.max(0.65, Math.round((next - 0.1) * 100) / 100);
+    else if (this.frameMsAverage < 20) next = Math.min(1, Math.round((next + 0.1) * 100) / 100);
+    if (next === this.renderScale) return;
+    this.renderScale = next;
+    this.lastRenderScaleChange = now;
+    this.renderer.setPixelRatio(next);
+    const width = window.visualViewport?.width || window.innerWidth;
+    const height = window.visualViewport?.height || window.innerHeight;
+    this.cameraShaders.resize(width, height);
+  }
+
   setRenderDistance(distance: any) {
     this.currentRenderDistance = distance;
     if (this.camera) {
@@ -755,7 +778,7 @@ export class SceneManager {
     this.dirLight.target.updateMatrixWorld();
   }
 
-  update() {
+  update(skipWorldRender = false) {
     if (this.skyboxTransitionMesh && this.skyboxTransitionMesh.visible) {
       this.skyboxTransitionMesh.position.copy(this.camera.position);
     }
@@ -778,7 +801,15 @@ export class SceneManager {
     this.animatedTextures.update(this.scene);
     updateSubsurface(this.scene);
     this.mapLandscape?.update(this.camera, this.deathSkyOverride !== null);
-    if (this.deathScene?.config.composition === "standalone") {
+    if (skipWorldRender) {
+      // Camera Studio draws the same live map through its preview camera in a
+      // DOM canvas. The game canvas is fully covered by the studio overlay, so
+      // running the normal world post-processing pass here only doubles the
+      // work on large maps while the editor is open.
+      if (this.deathScene) {
+        this.deathScene.syncToGameCamera(this.camera);
+      }
+    } else if (this.deathScene?.config.composition === "standalone") {
       this.renderer.clear(true, true, true);
       this.renderer.render(this.deathScene.scene, this.deathScene.camera);
     } else {

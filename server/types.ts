@@ -151,6 +151,14 @@ export interface PlayerRespawnedMessage extends BaseMessage {
   playerId: string
 }
 
+export interface MatchUpdateMessage extends BaseMessage {
+  type: "matchUpdate"
+  scores: Record<string, number>
+  remainingSeconds: number | null
+  winnerId: string | null
+  draw: boolean
+}
+
 export interface PlayerActionMessage extends BaseMessage {
   type: "playerAction"
   playerId?: string
@@ -279,3 +287,4 @@ export type OutgoingMessage =
   | SimulationControlMessage
   | PlayerKilledEvent
   | PlayerRespawnedMessage
+  | MatchUpdateMessage

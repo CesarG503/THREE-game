@@ -33,6 +33,8 @@ export interface CharacterRig {
   };
   /** Collapse progress: 0 = standing, 1 = on the ground. */
   setPose(progress: number): void;
+  /** Local axis the character's face looks along. Game skins face +z (the default); the lab mannequin faces -z. */
+  readonly faceAxis?: "+z" | "-z";
 }
 
 /** Optional set pieces. A stage without one simply skips that effect. */

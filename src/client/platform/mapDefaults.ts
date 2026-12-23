@@ -92,7 +92,18 @@ export function createEmptyMapData(): SavedMapData {
 	return {
 		gameVersion: "1.0",
 		timestamp: Date.now(),
-		objects: [],
+		// Give new maps an explicit, editable player start. The runtime player is
+		// spawned here in both editor and play; the marker itself stays editor-only.
+		objects: [{
+			type: "spawn_point",
+			customName: "Inicio",
+			color: 0x00ff00,
+			originalScale: { x: 2, y: 0.05, z: 2, shapeType: "circle" },
+			pos: { x: 0, y: 1.5, z: 0 },
+			rot: { x: 0, y: 0, z: 0 },
+			logicProperties: { team: 1, capacity: 1, order: 1 },
+			invisible: true,
+		}],
 		gameConfig: {
 			sequences: [],
 			experienceModes: defaultModes.modes,

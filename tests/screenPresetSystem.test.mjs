@@ -36,7 +36,7 @@ function createMockScreenPresetDb() {
 	}
 
 	function matchesWhere(preset, where = {}) {
-		if (where.kind && preset.kind !== where.kind) return false;
+		if (where.kind && (where.kind.in ? !where.kind.in.includes(preset.kind) : preset.kind !== where.kind)) return false;
 		if (where.ownerId && preset.ownerId !== where.ownerId) return false;
 		if (typeof where.isPublished === "boolean" && preset.isPublished !== where.isPublished) return false;
 		if (Array.isArray(where.OR)) {
@@ -234,7 +234,7 @@ test("MapScreensConfig - normaliza referencias opcionales y mantiene compatibili
 test("ScreenPresetService normalizer (server) - valida estructura, inyecciones y limite de tamaño", () => {
 	assert.equal(normalizeScreenPresetKind("loading"), "LOADING");
 	assert.equal(normalizeScreenPresetKind("TRANSITION"), "TRANSITION");
-	assert.throws(() => normalizeScreenPresetKind("DEATH"), { status: 400 });
+	assert.throws(() => normalizeScreenPresetKind("CREDITS"), { status: 400 });
 
 	// Payload no objeto
 	assert.throws(() => normalizeScreenPresetData("nope", "LOADING"), { status: 400 });
@@ -416,4 +416,40 @@ test("ScreenPresetService - CRUD completo, versionado incremental, slugs únicos
 	const deleted = await service.deleteScreenPreset(created.id, "owner_1");
 	assert.deepEqual(deleted, { ok: true, id: created.id });
 	await assert.rejects(() => service.getScreenPreset(created.id, "owner_1"), { status: 404 });
+});
+
+test("ScreenPresetService - un preset publicado no puede depender de recursos privados", async () => {
+	const db = createMockScreenPresetDb();
+	const assets = { a_priv: { id: "a_priv", name: "tono privado", visibility: "PRIVATE" }, a_open: { id: "a_open", name: "tono", visibility: "UNLISTED" } };
+	db.asset = { async findMany({ where }) { return where.id.in.map((id) => assets[id]).filter(Boolean); } };
+	const service = createScreenPresetService(db);
+	const data = (assetId) => ({ version: 1, kind: "LOADING", minDurationMs: 800, progressBinding: { enabled: false, mode: "none" }, assets: { musicAssetId: assetId }, phases: [] });
+	await assert.rejects(service.createScreenPreset({ name: "Pública", kind: "LOADING", isPublished: true, data: data("a_priv") }, "u1"), /recursos privados.*tono privado/);
+	const priv = await service.createScreenPreset({ name: "Privada", kind: "LOADING", isPublished: false, data: data("a_priv") }, "u1");
+	await assert.rejects(service.updateScreenPreset(priv.id, { isPublished: true }, "u1"), /recursos privados/);
+	await service.updateScreenPreset(priv.id, { data: data("a_open") }, "u1");
+	const published = await service.updateScreenPreset(priv.id, { isPublished: true }, "u1");
+	assert.equal(published.isPublished, true);
+	await assert.rejects(service.createScreenPresetVersion(priv.id, { data: data("a_priv") }, "u1"), /recursos privados/, "a new version of a public preset is checked too");
+	const svc = await server.ssrLoadModule("/server/services/ScreenPresetService.ts");
+	assert.deepEqual(svc.collectAssetIds({ motion: { audio: [{ assetId: "x" }], layers: [{ assetId: "y" }] }, assets: { extraAssetIds: ["z"] } }).sort(), ["x", "y", "z"]);
+});
+
+test("ScreenPresetService - presets de muerte: composición obligatoria, validada como muerte y fuera de las listas de carga", async () => {
+	const db = createMockScreenPresetDb();
+	const service = createScreenPresetService(db);
+	const fs = await import("node:fs");
+	const requiem = JSON.parse(fs.readFileSync(new URL("./fixtures/requiem-death.json", import.meta.url), "utf8"));
+	assert.equal(normalizeScreenPresetKind("death"), "DEATH");
+	assert.throws(() => normalizeScreenPresetData({ version: 1, kind: "DEATH" }), /composición Viper Motion/);
+	const loadingOnly = { ...requiem, layers: [...requiem.layers, { id: "zz", type: "action_button", content: "x", action: "respawn" }] };
+	assert.doesNotThrow(() => normalizeScreenPresetData({ version: 1, kind: "DEATH", motion: requiem }), "RÉQUIEM is a valid death composition");
+	assert.ok(normalizeScreenPresetData({ version: 1, kind: "DEATH", motion: loadingOnly }).motion, "death layers are allowed in a death preset");
+	const death = await service.createScreenPreset({ name: "Réquiem", kind: "DEATH", isPublished: true, data: { version: 1, kind: "DEATH", motion: requiem } }, "u1");
+	await service.createScreenPreset({ name: "Carga", kind: "LOADING", isPublished: true, data: { version: 1, kind: "LOADING", phases: [] } }, "u1");
+	const byDefault = await service.listScreenPresets(null, null);
+	assert.deepEqual(byDefault.map((p) => p.kind), ["LOADING"], "a list that names no kind keeps offering only screen-slot kinds");
+	const deaths = await service.listScreenPresets(null, null, "DEATH", true);
+	assert.deepEqual(deaths.map((p) => p.id), [death.id]);
+	assert.equal(deaths[0].data.motion.name, requiem.name);
 });

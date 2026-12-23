@@ -1,0 +1,5 @@
+{
+  "description": "Texto {countdown} separado por caracteres, actualizado por el juego.",
+  "layers": [{"id":"recipe-countdown","type":"text","content":"{countdown}","split":{"by":"chars"},"x":50,"y":50,"width":30,"height":15}],
+  "timeline": [{"target":"recipe-countdown","segments":"chars","at":0,"duration":450,"properties":{"opacity":[0,1]},"stagger":{"each":45},"ease":"outQuad"}]
+}

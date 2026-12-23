@@ -129,7 +129,7 @@ export async function handleHttpRequest(
         const user = await getRequiredRequestUser(req)
         const result = await updateMap(identifier, body as MapWriteInput, user.id)
         sendJson(res, 200, result)
-      })
+      }, "PUT /api/maps")
     }
 
     if (req.method === "DELETE") {
@@ -300,10 +300,16 @@ async function withJsonBody(
   req: HttpIncomingMessage,
   res: ServerResponse,
   handler: (body: unknown) => Promise<void>,
+  diagnosticLabel?: string,
 ): Promise<void> {
   try {
+    const startedAt = performance.now()
     const body = await readJson(req)
+    const parsedAt = performance.now()
     await handler(body)
+    if (diagnosticLabel) {
+      console.info(`[MapSave] API parse=${(parsedAt - startedAt).toFixed(1)}ms handler+response=${(performance.now() - parsedAt).toFixed(1)}ms`)
+    }
   } catch (err) {
     handleApiError(res, err)
   }
@@ -468,6 +474,8 @@ function readMultipartAsset(req: HttpIncomingMessage): Promise<{ fields: Record<
   })
 }
 
+const INLINE_ASSET_TYPES = /^(image\/(png|jpeg|webp|gif)|audio\/(mpeg|wav|wave|x-wav|ogg)|application\/ogg|video\/(mp4|webm)|model\/gltf-binary)$/
+
 async function sendAssetFile(
   res: ServerResponse,
   asset: { name: string; mimeType: string; sizeBytes: number },
@@ -475,11 +483,16 @@ async function sendAssetFile(
 ): Promise<void> {
   if (!object.Body) throw new AuthError(404, "Archivo no encontrado")
 
+  // Files come from users and are served from the app's own origin: a document type (HTML, SVG, XML, script)
+  // must never run there. Only media the engine plays inline is shown inline; the rest downloads, sandboxed.
+  const inline = INLINE_ASSET_TYPES.test(asset.mimeType)
   res.writeHead(200, {
-    "Content-Type": asset.mimeType,
+    "Content-Type": inline ? asset.mimeType : "application/octet-stream",
     "Content-Length": String(object.ContentLength ?? asset.sizeBytes),
     "Cache-Control": "public, max-age=31536000, immutable",
-    "Content-Disposition": `inline; filename="${sanitizeDownloadName(asset.name)}"`,
+    "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${sanitizeDownloadName(asset.name)}"`,
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
   })
 
   const body = object.Body

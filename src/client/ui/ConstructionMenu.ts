@@ -556,11 +556,11 @@ export class ConstructionMenu {
         this.container.id = "construction-menu";
         this.container.style.cssText = `
             position: absolute;
-            top: 5%; 
+            top: 2%;
             left: 50%;
             transform: translateX(-50%);
             width: 80%; 
-            height: 70%;
+            height: 96vh; max-height: 98vh; min-height: 600px;
             background: rgba(0,0,0,0.9);
             border: 2px solid #444; 
             border-radius: 12px;

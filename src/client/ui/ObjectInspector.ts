@@ -3,6 +3,8 @@ import {normalizeSubsurface} from "../fx/SubsurfaceMaterial";
 // @ts-nocheck
 
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
+import { WorldMotionPicker } from "./WorldMotionPicker";
+import { WORLD_MOTION_LIVE_HUD } from "../fx/WorldMotionTexture";
 import { clearAnimatedPBR } from "../fx/AnimatedTextureRuntime";
 import { installGalleryMaterial } from "../fx/ProceduralGallery";
 import { mapDecal, mapSurface } from "../map/MapZoneTexture";
@@ -19,7 +21,7 @@ import {PAINT_AREA,areaControls,updateAreaVisual} from "../paint/PaintArea";
 import { CHECKPOINT, circuits, resizeCheckpoint, selectedCheckpoints } from "../checkpoints/CheckpointCircuit"
 import { LogicItemsManager } from "./logic_items/LogicItemsManager"
 import { listAssets, uploadAsset } from "../platform/api"
-import { normalizeTextureSettings } from "../utils/TextureMapping"
+import { applyMapObjectTexture, normalizeTextureSettings, restoreScreenEmission } from "../utils/TextureMapping"
 import { createCurvedGeometry, normalizeCurvature, patchCurvature, resolveCurvature, supportsCurvature, curveAngleRange } from "../utils/CurvatureUtils"
 import { TransformGizmo } from "../editor/TransformGizmo"
 import { updateImpulsePadVisuals } from "../fx/NeonImpulseVisual"
@@ -1141,6 +1143,15 @@ export class ObjectInspector {
         this.animatedTexturePicker = new AnimatedTexturePicker(path => this.updateTexture(path));
         this.animatedTexturePicker.element.style.gridColumn = "1 / -1";
         container.append(this.animatedTexturePicker.element);
+        this.worldMotionPicker = new WorldMotionPicker(path => this.updateTexture(path), () => {
+            const screens = this.game?.constructionMenu?.logicSystem?.gameConfig?.screens || {};
+            const labels = { loadingPresetId: "Carga del mapa", transitionInPresetId: "Transición de entrada", transitionOutPresetId: "Transición de salida" };
+            const own = Object.entries(labels).filter(([key]) => typeof screens[key] === "string" && screens[key]).map(([key, label]) => ({ id: screens[key], label }));
+            // The map's Viper Motion HUD shows live round data (countdown, phase, last signal) on the surface.
+            return screens.hudMotion ? [{ id: WORLD_MOTION_LIVE_HUD, label: "HUD de la partida (datos en vivo)" }, ...own] : own;
+        });
+        this.worldMotionPicker.element.style.gridColumn = "1 / -1";
+        container.append(this.worldMotionPicker.element);
         const textures = [
             { name: "Ninguna", path: null, color: "#333" },
             { name: "Ladrillo", path: "/assets/textures/obj/brick.png" },
@@ -1517,8 +1528,35 @@ export class ObjectInspector {
         this.updateGizmoAttachment()
         this.syncCurvatureInputs()
 
+        this.logicSectionWrapper?.querySelector("[data-camera-actions]")?.remove()
         if (object.userData.mapObjectType === "logic_camera") {
             this.game?.logicCameraSystem?.showCameraPreview?.(object)
+            const cameraActions = document.createElement("div")
+            cameraActions.dataset.cameraActions = "true"
+            cameraActions.style.cssText = "display:flex; gap:6px; margin-top:8px"
+            const capture = document.createElement("button")
+            capture.textContent = "Capturar encuadre"
+            capture.onclick = () => {
+                const camera = this.game?.sceneManager?.camera
+                if (!camera || !this.selectedObject) return
+                camera.updateMatrixWorld(true); this.selectedObject.parent?.updateMatrixWorld(true)
+                const worldPosition = new THREE.Vector3(); const worldQuaternion = new THREE.Quaternion()
+                camera.getWorldPosition(worldPosition); camera.getWorldQuaternion(worldQuaternion)
+                if (this.selectedObject.parent) { this.selectedObject.parent.worldToLocal(worldPosition); const parentQ = new THREE.Quaternion(); this.selectedObject.parent.getWorldQuaternion(parentQ).invert(); worldQuaternion.premultiply(parentQ) }
+                const object = this.selectedObject
+                const oldPosition = object.position.clone(); const oldQuaternion = object.quaternion.clone()
+                const history = this.game.editorHistory
+                const update = (position, quaternion) => { object.position.copy(position); object.quaternion.copy(quaternion); object.updateMatrixWorld(true); object.userData.rigidBody?.setTranslation?.({ x: position.x, y: position.y, z: position.z }); object.userData.rigidBody?.setRotation?.({ x: quaternion.x, y: quaternion.y, z: quaternion.z, w: quaternion.w }); this.refreshPhysicsAndVisuals() }
+                if (history?.execute) history.execute({ name: "Capturar encuadre de cámara", execute: () => update(worldPosition, worldQuaternion), undo: () => update(oldPosition, oldQuaternion) })
+                else { // Gap: this editor instance has no command history wired to the inspector.
+                    update(worldPosition, worldQuaternion)
+                }
+            }
+            const test = document.createElement("button")
+            test.textContent = "Probar"
+            test.onclick = () => this.game?.logicCameraSystem?.activateCamera?.(this.selectedObject)
+            cameraActions.append(capture, test)
+            this.logicSectionWrapper.appendChild(cameraActions)
         } else {
             this.game?.logicCameraSystem?.closeCameraPreview?.()
         }
@@ -2637,6 +2675,7 @@ export class ObjectInspector {
     updateTexture(pathOrDataUrl, assetId = null) {
         if (!this.selectedObject) return
         this.animatedTexturePicker?.refresh(pathOrDataUrl);
+        this.worldMotionPicker?.refresh(pathOrDataUrl);
 
         if (this.spikeTextureSelectionMode) {
             this.selectedObject.userData.originalScale.spikeTexturePath = pathOrDataUrl;
@@ -2713,6 +2752,7 @@ export class ObjectInspector {
                 if (mesh.material) {
                     clearAnimatedPBR(mesh.material);
                     installGalleryMaterial(mesh.material, null);
+                    restoreScreenEmission(mesh.material);
                     mesh.material.map = null
                     mesh.material.needsUpdate = true
                 }

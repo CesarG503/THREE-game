@@ -19,7 +19,7 @@ import { VehicleStuntTracker } from './VehicleStuntTracker';
 
 const FORWARD = new THREE.Vector3(0, 0, -1);
 
-/** Heading around the current gravity axis, without Euler angle folding. */
+/** Physical model-nose heading from local -Z, independent of signed travel speed. */
 export function getMotorbikeHeading(bike: THREE.Object3D): number {
   return vehicleHeading(bike);
 }
@@ -164,6 +164,7 @@ export class VehicleSystem {
       return false;
     }
     this.mounted = bike;
+    this.game.cameraController?.setCollisionIgnoreRoot?.(bike); // the camera arm must not hit the bike it follows
     this.lastSeatSwitchTime = Date.now();
     this.seat = bike.userData.vehicleDriver ? 'passenger' : 'driver';
     if (this.isDriver) this.lastDriven = bike;
@@ -187,6 +188,7 @@ export class VehicleSystem {
     character.isMounted = true;
     this.lastBikeYaw = getMotorbikeHeading(bike);
     if (!this.isPassenger) this.game.cameraController?.setYawConstraint?.(null);
+    this.game.playerConfigManager?.refreshRoleCamera?.();
     character.polygonModelSkin?.update?.(0, false);
     this.syncRider(0);
     this.sendSeat();
@@ -286,6 +288,7 @@ export class VehicleSystem {
     this.isSkidding = false;
     this.speedLines.reset();
     this.mounted = null;
+    this.game.cameraController?.setCollisionIgnoreRoot?.(null);
     this.game.hud?.updateVehicle?.(null);
     this.seat = null;
     character.isMounted = false;
@@ -316,6 +319,7 @@ export class VehicleSystem {
     this.game.cameraController?.setYawConstraint?.(null);
     if (this.hud) this.hud.style.display = 'none';
     this.stunts?.handleDismount(crashed);
+    this.game.playerConfigManager?.refreshRoleCamera?.();
     return true;
   }
 
@@ -364,7 +368,16 @@ export class VehicleSystem {
 
   /** Returns true while the vehicle owns movement and avatar animation. */
   update(delta: number, recovering = false): boolean {
-    const dt = Number.isFinite(delta) ? Math.min(0.05, Math.max(0, delta)) : 0;
+    // Preserve low-FPS time without feeding a large step to acceleration,
+    // steering, fuel or jump logic. Cap tab-resume stalls to limit catch-up.
+    const elapsed = Number.isFinite(delta) ? Math.min(0.25, Math.max(0, delta)) : 0;
+    const steps = Math.max(1, Math.ceil(elapsed / 0.05));
+    let controlsMovement = false;
+    for (let i = 0; i < steps; i++) controlsMovement = this.updateStep(elapsed / steps, recovering) || controlsMovement;
+    return controlsMovement;
+  }
+
+  private updateStep(dt: number, recovering = false): boolean {
 
     const envConfig = this.game.environmentConfig;
     const fallDeathEnabled = envConfig ? envConfig.fallDeath !== false : true;
@@ -840,6 +853,8 @@ export class VehicleSystem {
         if (Math.abs(deltaBikeYaw) > 0.00001) {
           cameraCtrl.rotateYaw?.(deltaBikeYaw);
         }
+        // The yaw constraint is expressed in subject/body heading; the camera
+        // controller accounts for its opposite viewing direction internally.
         cameraCtrl.setYawConstraint?.(bikeHeading, MAX_PASSENGER_YAW);
       }
 

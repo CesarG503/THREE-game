@@ -1116,7 +1116,8 @@ const RECIPES: Record<DeathScreenTemplateId, Recipe> = {
 				], { timeScale: 0.4 }),
 				k.phase("party", "Fiesta", { kind: "time", durationMs: "respawn_delay" }, [
 					k.track("tr_light_wipe", "camera", "Barrido de luz", 0, 700, { direction: "top_to_bottom", color: accent, accent: yellow, bands: 4 }),
-					k.track("cam_orbit_360", "camera", "Órbita de fiesta", 0, 8000, { sweepAngle: 220, radius: 4.8, camHeight: 2.2 }),
+					k.track("cam_frame_character", "camera", "Presentación del personaje", 0, 8000, { shot: "full", angle: 25, orbit: 200, pushIn: 0.1, height: 0.2, fov: 42 }),
+					k.track("fx_character_light", "world", "Luz de presentación", 0, 8000, { look: "hero", intensity: 1.1, side: 40 }),
 					k.track("fx_landscape_3d", "world", "Estadio", 0, 1600, { kind: "arena_ring", seed: 2, radius: 70, innerRadius: 22, accent, glow: 1.3 }),
 					k.track("fx_prop_scatter", "world", "Globos", 300, 1400, { kind: "balloon_cluster", count: 6, radius: 7, minRadius: 4, scale: 0.75, entrance: "pop", accent }),
 					// Off by default: turn it on to drop a 1-2-3 podium next to you.

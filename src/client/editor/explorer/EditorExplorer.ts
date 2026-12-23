@@ -495,6 +495,8 @@ export class EditorExplorer {
 		// Botón Duplicar (Portapapeles gestionado por atajos universales Ctrl+C / Ctrl+V)
 		const btnDuplicate = createBtn("Duplicar", "Duplica el elemento o grupo actual con nuevos UUIDs (Ctrl+D)", () => this.handleDuplicate());
 		btnDuplicate.dataset.editorAction = "duplicate";
+		const btnDeleteSelection = createBtn("🗑 Eliminar", "Elimina los objetos seleccionados del mapa (Supr)", () => this.handleDeleteSelection(), "#7f1d1d");
+		btnDeleteSelection.dataset.editorAction = "delete";
 
 		// Botones Prefab
 		const btnSavePrefab = createBtn("⭐ Prefab", "Guarda el grupo seleccionado como un prefab persistente", () => this.handleSavePrefab());
@@ -504,7 +506,7 @@ export class EditorExplorer {
 		btnExport.dataset.editorAction = "export";
 		btnImport.dataset.editorAction = "import";
 		const desktopActionIds = new Set(EDITOR_DESKTOP_TOOL_ACTIONS.map(({ id }) => id));
-		const desktopButtons = [btnNewGroup, btnNewSubgroup, btnGroupSelection, btnUngroup, btnDecouple, this.btnToggleCoupling, this.btnTogglePivotEdit, btnDuplicate, btnSavePrefab, btnExport, btnImport];
+		const desktopButtons = [btnNewGroup, btnNewSubgroup, btnGroupSelection, btnUngroup, btnDecouple, this.btnToggleCoupling, this.btnTogglePivotEdit, btnDuplicate, btnDeleteSelection, btnSavePrefab, btnExport, btnImport];
 		const renderedDesktopActionIds = new Set(desktopButtons.map((button) => button.dataset.editorAction));
 		if (renderedDesktopActionIds.size !== desktopActionIds.size || [...desktopActionIds].some((id) => !renderedDesktopActionIds.has(id))) {
 			throw new Error("Las herramientas del editor de escritorio no coinciden con el catálogo de acciones");
@@ -518,6 +520,7 @@ export class EditorExplorer {
 		toolbar.appendChild(this.btnToggleCoupling);
 		toolbar.appendChild(this.btnTogglePivotEdit);
 		toolbar.appendChild(btnDuplicate);
+		toolbar.appendChild(btnDeleteSelection);
 		toolbar.appendChild(btnSavePrefab);
 		toolbar.appendChild(btnExport);
 		toolbar.appendChild(btnImport);
@@ -830,6 +833,13 @@ export class EditorExplorer {
 				return;
 			}
 
+			if ((e.key === "Delete" || e.key === "Backspace") && !e.ctrlKey && !e.altKey && !e.metaKey) {
+				e.preventDefault();
+				e.stopPropagation();
+				this.handleDeleteSelection();
+				return;
+			}
+
 			if (this.game.interaction?.blocksScene) return;
 
 			// Alternar modo de acoples con tecla 'C' cuando el editor esté activo
@@ -1120,6 +1130,7 @@ export class EditorExplorer {
 				if (this.history.redo()) this.renderTree();
 				break;
 			case "duplicate": this.handleDuplicate(); break;
+			case "delete": this.handleDeleteSelection(); break;
 			case "group": this.handleGroupSelection(); break;
 			case "create-group": this.handleCreateGroup(); break;
 			case "create-subgroup": this.handleCreateSubgroup(); break;
@@ -1669,8 +1680,23 @@ export class EditorExplorer {
 			this.renderTree();
 		};
 
+		let btnDelete: HTMLButtonElement | null = null;
+		if (!node.isGroup) {
+			btnDelete = document.createElement("button");
+			btnDelete.type = "button";
+			btnDelete.textContent = "🗑";
+			btnDelete.title = "Eliminar objeto del mapa";
+			btnDelete.setAttribute("aria-label", `Eliminar ${node.customName || node.name}`);
+			btnDelete.dataset.deleteNodeId = node.id;
+			btnDelete.style.cssText = "font-size:12px;cursor:pointer;padding:1px 4px;border:0;border-radius:3px;background:transparent;color:#f87171;line-height:1.2";
+			btnDelete.onmouseenter = () => { btnDelete!.style.background = "rgba(248,113,113,.18)"; btnDelete!.style.color = "#fecaca"; };
+			btnDelete.onmouseleave = () => { btnDelete!.style.background = "transparent"; btnDelete!.style.color = "#f87171"; };
+			btnDelete.onclick = (e) => { e.stopPropagation(); this.handleDeleteNode(node.id); };
+		}
+
 		actionBox.appendChild(btnUp);
 		actionBox.appendChild(btnDown);
+		if (btnDelete) actionBox.appendChild(btnDelete);
 
 		itemRow.appendChild(leftBox);
 		itemRow.appendChild(actionBox);
@@ -1729,6 +1755,47 @@ export class EditorExplorer {
 	}
 
 	// ── Acciones de toolbar y operaciones ──────────────────────────────────────
+
+	public handleDeleteSelection() {
+		const selection = this.game?.editorSelection;
+		const selectedIds = selection?.getSelectedIds?.() ?? [];
+		const ids = selectedIds.length ? selectedIds : (this.selectedNodeId ? [this.selectedNodeId] : []);
+		const deletable = ids.filter((id) => !this.hierarchy.getNode(id)?.isGroup);
+		if (!deletable.length) {
+			this.showToast("Selecciona uno o más objetos para eliminarlos.");
+			return;
+		}
+
+		let removed = 0;
+		for (const id of deletable) {
+			if (this.handleDeleteNode(id, false)) removed++;
+		}
+		selection?.clear?.("explorer");
+		this.renderTree();
+		if (removed) this.showToast(`🗑 ${removed} ${removed === 1 ? "objeto eliminado" : "objetos eliminados"}`);
+	}
+
+	private handleDeleteNode(id: string, refresh = true) {
+		const node = this.hierarchy.getNode(id);
+		if (node?.isGroup) return false;
+		const object = this.resolveObject3D(id);
+		if (object && !object.userData?.isEditorGroupPivot) {
+			if (this.game.networkManager && this.game.gameMode === "editor") {
+				this.game.networkManager.sendEditorRemove?.(id);
+			}
+			this.game.deleteObjectByUuid?.(id);
+		} else if (node) {
+			this.hierarchy.removeNode(id, false);
+		} else {
+			return false;
+		}
+		this.game.editorSelection?.deselect?.(id, "explorer");
+		if (refresh) {
+			this.renderTree();
+			this.showToast(`🗑 ${node?.customName || node?.name || "Objeto"} eliminado`);
+		}
+		return true;
+	}
 
 	/**
 	 * Agrupa la selección activa en un nuevo grupo contenedor,

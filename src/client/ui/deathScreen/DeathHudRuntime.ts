@@ -46,6 +46,8 @@ export function hudEasing(name: string | undefined, bezier?: [number, number, nu
 		case "outquad": return (t) => 1 - (1 - t) ** 2;
 		case "inoutquad": return (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 		case "outcubic": return (t) => 1 - (1 - t) ** 3;
+		case "inoutcubic": return (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
+		case "inoutsine": return (t) => -(Math.cos(Math.PI * t) - 1) / 2;
 		case "outback": {
 			const c1 = 1.70158;
 			const c3 = c1 + 1;

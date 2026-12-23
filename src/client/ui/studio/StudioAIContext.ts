@@ -1,5 +1,5 @@
 export interface StudioAIContextInput {
-	context: "death" | "loading" | "transition";
+	context: "death" | "loading" | "transition" | "hud";
 	advanced: boolean;
 	workspace: string;
 	panels: { left: boolean; right: boolean; timeline: boolean; leftTab: string };
@@ -24,6 +24,7 @@ const CONTEXT_LABELS: Record<StudioAIContextInput["context"], string> = {
 	death: "Muerte",
 	loading: "Carga",
 	transition: "Transición",
+	hud: "HUD en partida",
 };
 
 const OMITTED_COMPOSITION_NOTE = "(omitida por tamaño: usa «Copiar composición (Motion JSON)»)";

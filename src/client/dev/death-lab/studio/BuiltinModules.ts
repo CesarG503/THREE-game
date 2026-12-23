@@ -17,7 +17,7 @@ import type { Keyframe } from "./DeathExperienceTypes";
 import { stageVec, vec3Param } from "./DeathStage";
 import { applyTrackKeyframes, el, numParam, resolveDuration } from "./ModuleHelpers";
 import { cameraKeyframes, placeCamera } from "./CameraHelpers";
-import { CamFlybyModule, CamHandheldModule, FxLandscape3DModule, FxParticles3DModule, FxPropScatterModule, Hud3DEmblemModule, TrLightWipeModule } from "./Modules3D";
+import { CamFlybyModule, CamFrameCharacterModule, CamHandheldModule, FxCharacterLightModule, FxLandscape3DModule, FxParticles3DModule, FxPropScatterModule, Hud3DEmblemModule, TrLightWipeModule } from "./Modules3D";
 import { CamFaceKillerModule, FxShotTraceModule, HudKillerMarkerModule } from "./KillerModules";
 import { sanitizeColor, sanitizeText } from "../../../utils/sanitize";
 
@@ -1180,6 +1180,8 @@ export const ALL_BUILTIN_MODULES: DeathModule[] = [
   CamFreeLookModule,
   CamHandheldModule,
   CamFlybyModule,
+  CamFrameCharacterModule,
+  FxCharacterLightModule,
   CamFaceKillerModule,
   // Transitions
   TrLightWipeModule,

@@ -39,13 +39,17 @@ import actaCaida from "./studio/presets/acta-caida.json";
 import senalPerdida from "./studio/presets/senal-perdida.json";
 import viboraSegundaSenal from "./studio/presets/vibora-segunda-senal.json";
 import { savePlatformMapForRoom } from "../platform/mapRuntime";
-import { listScreenPresets, type PlatformScreenPreset } from "../platform/api";
+import { deleteScreenPreset, listDeathPresets, listScreenPresets, saveDeathPreset, updateScreenPreset, type PlatformScreenPreset } from "../platform/api";
 import {
 	normalizeMapScreensConfig,
 	type MapScreensConfig,
+	type MapScreenPresetSlot,
 	type ScreenPresetKind,
 } from "../types/screenExperience.types";
 import { SCREEN_TEMPLATES } from "./screens/ScreenTemplates";
+import { createHudSettingsPanel } from "./screens/HudSettingsPanel";
+import { collectMapSignalNames } from "./screens/RoundHudTemplate";
+import type { MotionComposition as HudMotionComposition } from "../../../server/shared/viperMotionContract";
 import type { ScreenExperiencePlayer, ScreenPlaybackRole } from "../managers/screens/ScreenExperiencePlayer";
 import type { ScreenPresetEditor } from "./screens/ScreenPresetEditor";
 import {
@@ -58,6 +62,7 @@ import {
 	openDeathTemplateGallery,
 	validateCompositionQuietly,
 	type DeathTemplateGalleryHandle,
+	type DeathTemplateMeta,
 	type RenderedScreenCard,
 	type ScreenSlotDescriptor,
 } from "./screens/ScreenCards";
@@ -120,9 +125,11 @@ export class ExperienceModeEditor {
 	private modeMenuCleanup: (() => void) | null = null;
 	private renderGeneration = 0;
 	private slotHydrateSeq = 0;
-	private slotHydrateRequests = new Map<keyof MapScreensConfig, { token: string; presetId: string }>();
+	private slotHydrateRequests = new Map<MapScreenPresetSlot, { token: string; presetId: string }>();
 	private appliedDeathTemplateByMode = new Map<string, string>();
-	private renderedSlotCards = new Map<keyof MapScreensConfig, { card: RenderedScreenCard; slot: ScreenSlotDescriptor }>();
+	/** Death compositions saved on the server (public, or the creator's own), offered beside the built-in templates. Keyed `lib:<presetId>`. */
+	private deathLibrary = new Map<string, { meta: DeathTemplateMeta; motion: unknown; mine: boolean; isPublished: boolean }>();
+	private renderedSlotCards = new Map<MapScreenPresetSlot, { card: RenderedScreenCard; slot: ScreenSlotDescriptor }>();
 	private modeSelectEl: HTMLSelectElement | null = null;
 	private unsavedSaveBtn: HTMLButtonElement | null = null;
 	private unsavedStatusText: string | null = null;
@@ -679,7 +686,7 @@ export class ExperienceModeEditor {
 		const segmented = document.createElement("div");
 		segmented.className = "viper-em-segmented";
 		segmented.setAttribute("role", "tablist");
-		segmented.setAttribute("aria-label", "Secciones de Modos y Muerte");
+		segmented.setAttribute("aria-label", "Secciones de Modos y Pantallas");
 		segmented.style.cssText = `
 			display: inline-flex; align-items: center; gap: 3px; padding: 3px;
 			border-radius: 7px; background: #14161d; border: 1px solid #35394a; flex-shrink: 0;
@@ -807,11 +814,11 @@ export class ExperienceModeEditor {
 		const wantedId = targetMode?.id ?? this.selectedModeId;
 		const mode = modesData.modes.find((m) => m.id === wantedId) ?? modesData.modes[0];
 		if (!mode) return false;
-		const template = DEATH_TEMPLATE_CATALOG.find((item) => item.id === templateId);
+		const template = DEATH_TEMPLATE_CATALOG.find((item) => item.id === templateId) ?? this.deathLibrary.get(templateId)?.meta;
 		if (!template) return false;
 
 		const screen = mode.deathScreen;
-		const preset = MOTION_DEATH_TEMPLATES[template.id];
+		const preset = MOTION_DEATH_TEMPLATES[template.id] ?? this.deathLibrary.get(template.id)?.motion;
 		if (preset) {
 			const checked = validateMotionJson(preset);
 			if (!checked.composition) return false;
@@ -883,12 +890,28 @@ export class ExperienceModeEditor {
 		return true;
 	}
 
+	/** Loads the death compositions of the preset library; the built-in templates stay available when the server can't be reached. */
+	private async refreshDeathLibrary(): Promise<void> {
+		try {
+			const presets = await listDeathPresets();
+			this.deathLibrary = new Map(presets.map((preset) => {
+				const motion = preset.motion as { identity?: { primary?: unknown }; description?: unknown };
+				const accent = typeof motion?.identity?.primary === "string" && /^#[0-9a-f]{6}$/i.test(motion.identity.primary) ? motion.identity.primary : "#94a3b8";
+				const description = (preset.description || (typeof motion?.description === "string" ? motion.description : "")).slice(0, 160);
+				const id = `lib:${preset.id}`;
+				return [id, { meta: { id, name: preset.name, accent, description }, motion: preset.motion, mine: preset.mine, isPublished: preset.isPublished }];
+			}));
+		} catch {
+			// Offline or signed out with no public presets: keep the last list.
+		}
+	}
+
 	private buildDeathTemplateScreen(templateId: string, baseScreen: DeathScreenConfig): DeathScreenConfig | null {
-		const template = DEATH_TEMPLATE_CATALOG.find((item) => item.id === templateId);
+		const template = DEATH_TEMPLATE_CATALOG.find((item) => item.id === templateId) ?? this.deathLibrary.get(templateId)?.meta;
 		if (!template) return null;
 
 		const screen: DeathScreenConfig = structuredClone(baseScreen);
-		const preset = MOTION_DEATH_TEMPLATES[template.id];
+		const preset = MOTION_DEATH_TEMPLATES[template.id] ?? this.deathLibrary.get(template.id)?.motion;
 		if (preset) {
 			const checked = validateMotionJson(preset);
 			if (!checked.composition) return null;
@@ -1203,14 +1226,26 @@ export class ExperienceModeEditor {
 				fallbackLabel: deathName,
 				canPlay: deathEnabled,
 				playDisabledHint: "Activa la pantalla de muerte en Reglas de partida",
-				onChange: (btn) => {
+				onChange: async (btn) => {
 					this.activeDeathGallery?.close();
+					await this.refreshDeathLibrary();
+					if (!btn.isConnected) return;
+					const library = [...this.deathLibrary.values()];
 					this.activeDeathGallery = openDeathTemplateGallery({
-						templates: DEATH_TEMPLATE_CATALOG,
-						motionTemplates: MOTION_DEATH_TEMPLATES,
+						templates: [...library.map((entry) => entry.meta), ...DEATH_TEMPLATE_CATALOG],
+						motionTemplates: { ...MOTION_DEATH_TEMPLATES, ...Object.fromEntries(library.map((entry) => [entry.meta.id, entry.motion])) },
 						activeTemplateName: deathEnabled ? deathName : null,
 						variables: deathVars,
 						returnFocusTo: btn,
+						libraryActions: {
+							isMine: (id) => this.deathLibrary.get(id)?.mine === true,
+							isPublished: (id) => this.deathLibrary.get(id)?.isPublished === true,
+							publish: async (id, on) => { await updateScreenPreset(id.slice(4), { isPublished: on }); },
+							rename: async (id, name) => { await updateScreenPreset(id.slice(4), { name }); },
+							duplicate: async (id) => { const entry = this.deathLibrary.get(id); if (entry) await saveDeathPreset(`${entry.meta.name} (copia)`, entry.motion); },
+							remove: async (id) => { await deleteScreenPreset(id.slice(4)); },
+							refresh: async () => { await this.refreshDeathLibrary(); this.activeDeathGallery?.close(); if (btn.isConnected) btn.click(); },
+						},
 						onSelect: (templateId) => {
 							this.activeDeathGallery = null;
 							this.applyDeathTemplate(templateId, mode);
@@ -1280,6 +1315,33 @@ export class ExperienceModeEditor {
 			}
 		}
 
+		// Card 5: HUD en partida (inline settings below the grid; no extra modal).
+		const hudSection = document.createElement("div");
+		const hudMotion = this.getMapScreensConfig().hudMotion ?? null;
+		const hudCard = createScreenCard(
+			{
+				slotId: "hud",
+				slotClass: "map-screen-slot-hud",
+				slotLabel: "HUD",
+				appliedName: hudMotion ? hudMotion.name : "HUD clásico",
+				statusBadge: hudMotion ? "Motion" : "Clásico",
+				statusTone: hudMotion ? "accent" : "muted",
+				context: "hud",
+				composition: hudMotion,
+				variables: { map_name: this.game?.activePlatformMap?.name || "Mi Mapa", mode: mode.name || "Partida", player_name: "Jugador", health: "80", max_health: "100", time_remaining: "12", phase: "0", last_signal: "" },
+				fallbackBackdrop: "#0b0e16",
+				fallbackLabel: hudMotion ? hudMotion.name : "HUD clásico",
+				canPlay: Boolean(hudMotion),
+				playDisabledHint: "Activa el HUD animado para probarlo",
+				onChange: () => this.toggleHudSettings(hudSection, true),
+				onCustomize: () => this.toggleHudSettings(hudSection, true),
+				onPlay: () => this.tryHudInEditor(),
+			},
+			registry,
+		);
+		grid.appendChild(hudCard.element);
+		if (this.hudSettingsOpen) this.toggleHudSettings(hudSection, false);
+
 		// Load saved presets asynchronously so saved preset names stay up to date
 		void listScreenPresets("all", undefined, false)
 			.then((presets) => {
@@ -1291,7 +1353,59 @@ export class ExperienceModeEditor {
 				// Non-blocking: card thumbnails already work via resolveScreenPreset
 			});
 
-		return grid;
+		const section = document.createElement("div");
+		section.append(grid, hudSection);
+		return section;
+	}
+
+	private hudSettingsOpen = false;
+
+	/** Shows the HUD settings under the cards (`focus` scrolls to them when the creator opened them). */
+	private toggleHudSettings(host: HTMLElement, focus: boolean): void {
+		this.hudSettingsOpen = true;
+		const scene = this.game?.sceneManager?.scene;
+		const objectLogic: unknown[] = [];
+		scene?.traverse?.((object: { userData?: { logicProperties?: unknown } }) => {
+			if (object.userData?.logicProperties) objectLogic.push(object.userData.logicProperties);
+		});
+		const panel = createHudSettingsPanel({
+			composition: this.getMapScreensConfig().hudMotion ?? null,
+			signals: collectMapSignalNames(this.gameConfig, objectLogic),
+			onChange: (composition) => this.setHudMotion(composition),
+			onSave: () => this.persistMapNow(),
+			onTry: () => this.tryHudInEditor(),
+		});
+		host.replaceChildren(panel);
+		if (focus) panel.scrollIntoView({ block: "nearest", behavior: "smooth" });
+	}
+
+	private setHudMotion(composition: HudMotionComposition | null): void {
+		const raw = this.gameConfig;
+		if (!raw) return;
+		const next = normalizeMapScreensConfig({ ...(raw.screens ?? {}), hudMotion: composition ?? undefined });
+		if (Object.keys(next).length > 0) raw.screens = next;
+		else delete raw.screens;
+		if (this.game?.gameConfig && this.game.gameConfig !== raw) {
+			if (raw.screens) this.game.gameConfig.screens = raw.screens;
+			else delete this.game.gameConfig.screens;
+		}
+		this.sync();
+		this.game?.refreshMotionHud?.();
+	}
+
+	/** Starts the round simulation (▶) so the HUD appears and reacts to the map's own sequence. */
+	private tryHudInEditor(): void {
+		const logic = this.game?.constructionMenu?.logicSystem;
+		if (!logic || !(logic.gameConfig?.sequences?.length > 0)) {
+			this.game?.showToast?.("Añade una secuencia lógica para ver el HUD reaccionar.", "warning");
+			return;
+		}
+		if (logic.configRuntime?.hasStarted) logic.stopConfig?.();
+		logic.playConfig();
+		// The HUD is what the creator wants to see: close the build menu that covers it.
+		const menu = this.game?.constructionMenu;
+		if (menu?.isVisible) menu.toggle();
+		this.game?.showToast?.("Simulación iniciada. Abre el menú (E) para detenerla con ■.", "success");
 	}
 
 	private async hydrateSlotCardThumbnail(
@@ -2370,7 +2484,7 @@ export class ExperienceModeEditor {
 		return normalizeMapScreensConfig(this.gameConfig?.screens);
 	}
 
-	private setMapScreenSlot(key: keyof MapScreensConfig, presetId: string): void {
+	private setMapScreenSlot(key: MapScreenPresetSlot, presetId: string): void {
 		const raw = this.gameConfig;
 		if (!raw) return;
 		const next = normalizeMapScreensConfig({
@@ -2393,9 +2507,14 @@ export class ExperienceModeEditor {
 	}
 
 	/** "Guardar y aplicar": the slot now uses the preset, and the map is saved as a new version. */
-	private async applyScreenToSlotAndSave(key: keyof MapScreensConfig, presetId: string): Promise<string> {
+	private async applyScreenToSlotAndSave(key: MapScreenPresetSlot, presetId: string): Promise<string> {
 		this.setMapScreenSlot(key, presetId);
 		this.refreshSlotCardForKey(key);
+		return this.persistMapNow();
+	}
+
+	/** Saves the map as a new platform version now (shared by "Guardar y aplicar" and the HUD settings). */
+	private async persistMapNow(): Promise<string> {
 		const activeMap = this.game?.activePlatformMap;
 		if (!activeMap?.id || typeof this.game?.saveMap !== "function") {
 			return "Aplicado. Guarda el mapa para conservarlo.";
@@ -2410,7 +2529,7 @@ export class ExperienceModeEditor {
 		return `Aplicado al mapa · v${version}`;
 	}
 
-	private refreshSlotCardForKey(key: keyof MapScreensConfig): void {
+	private refreshSlotCardForKey(key: MapScreenPresetSlot): void {
 		const entry = this.renderedSlotCards.get(key);
 		if (!entry || !this.thumbnailRegistry || !entry.card.thumbHost.isConnected) return;
 		const presetId = this.getMapScreensConfig()[key] || "";
@@ -2454,7 +2573,7 @@ export class ExperienceModeEditor {
 	}
 
 	private async openScreenEditorForSlot(
-		slotKey: keyof MapScreensConfig | null,
+		slotKey: MapScreenPresetSlot | null,
 		preferredKind: ScreenPresetKind,
 		options: OpenSlotEditorOptions = { mode: "customize", triggerAction: "customize" },
 	): Promise<void> {
@@ -2487,14 +2606,16 @@ export class ExperienceModeEditor {
 					if (slotKey) this.refreshSlotCardForKey(slotKey);
 					else this.refreshSlotCardMetadata();
 				},
+				// Choosing a screen for a slot also saves the map, like Emote Studio's single "Guardar en el mapa":
+				// creators measured 3 separate save steps here (preset, use, map) and lost work on reload.
 				onSelect: (presetId) => {
-					if (slotKey) {
-						this.setMapScreenSlot(slotKey, presetId);
-						this.refreshSlotCardForKey(slotKey);
-					}
+					if (!slotKey) return;
+					this.applyScreenToSlotAndSave(slotKey, presetId)
+						.then((text) => this.game?.showToast?.(text, "success"))
+						.catch((err: unknown) => this.game?.showToast?.(err instanceof Error ? err.message : "No se pudo guardar el mapa.", "warning"));
 				},
 				copyTemplatesOnOpen: Boolean(slotKey) && !isPickMode,
-				onSaveAndApply: slotKey && !isPickMode ? (presetId) => this.applyScreenToSlotAndSave(slotKey, presetId) : undefined,
+				onSaveAndApply: slotKey ? (presetId) => this.applyScreenToSlotAndSave(slotKey, presetId) : undefined,
 				onClose: () => {
 					this.activeScreenEditor = null;
 					if (slotKey && !(document.activeElement instanceof HTMLElement && document.activeElement !== document.body)) {

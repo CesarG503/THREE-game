@@ -1,8 +1,12 @@
 import { isTextInput } from "../input/InteractionCoordinator";
+import { canToggleCameraWithTab } from "../input/keyboardGuards";
 import * as THREE from "three";
 import type { CameraMode, CameraModeEventDetail, CameraPauseEventDetail } from "../types";
+import { blendCameraSettings, type CameraProfile, type CameraSettings } from "./cameraProfiles";
+import { ScopeSettings } from "./scope/ScopeSettings";
 
 export class CameraController {
+  public cycleCameraCallback: (() => boolean) | null = null;
   private events = new AbortController();
   private lockPending = false;
   private lockInvalidated = false;
@@ -15,6 +19,16 @@ export class CameraController {
   _character: any;
   collidableCache: THREE.Object3D[];
   lastCacheTime: number;
+  private readonly cameraRaycaster = new THREE.Raycaster();
+  private readonly cameraIntersectionBuffer: THREE.Intersection[] = [];
+  private readonly cameraRayCandidates: THREE.Object3D[] = [];
+  private readonly candidateClosest = new THREE.Vector3();
+  private readonly meshRayChunks = new WeakMap<THREE.BufferGeometry, { elementCount: number; positionVersion: number; chunks: Array<{ start: number; count: number; box: THREE.Box3 }> }>();
+  private readonly meshLocalRay = new THREE.Ray();
+  private readonly meshInverse = new THREE.Matrix4();
+  private readonly meshBoxHit = new THREE.Vector3();
+  private cameraBoundsReady = false;
+  private readonly cameraBounds: Array<{ object: THREE.Object3D; center: THREE.Vector3 | null; radius: number }> = [];
   freeFlyPosition: THREE.Vector3;
   freeFlySpeed: number;
   isFirstPerson: boolean;
@@ -67,6 +81,60 @@ export class CameraController {
   private vehicleTiltAxis = new THREE.Vector3(0, 0, 1);
   private vehicleTiltSpeed = 0;
   private vehicleTiltSign = 1;
+  private readonly defaultProfile: { distance: number; height: number; horizontalOffset: number; fov: number | null; smoothing: number; minPhi: number; maxPhi: number };
+  private profileBlend: { from: CameraSettings; to: CameraSettings; elapsed: number; duration: number } | null = null;
+  /** Fixed world yaw from the active camera profile (radians); vehicles' own constraint wins while set. */
+  profileYawLock: number | null = null;
+  private profileBaseFov: number | null = null;
+  private profileSpeedFov = 0;
+  private profileRestoreMode: CameraMode | null = null;
+  /** Nearest other subject for "pair" framing; set by the game (remote players) or the preview stage. */
+  pairTargetProvider: ((from: THREE.Vector3) => THREE.Vector3 | null) | null = null;
+  private profileFraming: "single" | "pair" = "single";
+  private pairExtraDistance = 0;
+  private pairMidpoint = new THREE.Vector3();
+  /** Profile in control of the view (null = engine defaults). Read by the panel to say what is active. */
+  activeProfileId: string | null = null;
+  /** Smoothed follow point: `smoothing` is a lag time (0 = rigid), frame-rate independent and bounded. */
+  private followPoint: THREE.Vector3 | null = null;
+  /** Pitch/yaw eased together with distance/FOV during a smooth profile transition. */
+  private orientBlend: { phi0: number; theta0: number; elapsed: number; duration: number; phiTo?: number } | null = null;
+  /** Pitch the player had before a profile locked it (isometric, top-down...): given back when the lock ends. */
+  private phiBeforeLock: number | null = null;
+  private smoothedSpeed = 0;
+  private lastSpeedPos: THREE.Vector3 | null = null;
+  private orientationMode: "free" | "auto" | "locked" = "free";
+  orientationSuppressed = false;
+  private orientationReference: "target-heading" | "movement" | "world" = "target-heading";
+  private recenterDelay = 1.5;
+  private recenterSpeed = 3;
+  private recenterDeadZone = THREE.MathUtils.degToRad(4);
+  private recenterPitch = false;
+  private anticipationSeconds = 0;
+  private anticipationVelocity = new THREE.Vector3();
+  private anticipationOffset = new THREE.Vector3();
+  private maxAngularLag = THREE.MathUtils.degToRad(24);
+  private previousHeading: number | null = null;
+  private collisionResponse: "rise" | "pull-in" | "none" = "rise";
+  private collisionMinDistance = 1.5;
+  private collisionMaxRise = 3;
+  private collisionRecoverSpeed = 6;
+  private currentCollisionRise = 0;
+  private manualInputAge = 0;
+  private manualLookActive = false;
+  private previousOrientationPosition: THREE.Vector3 | null = null;
+
+  /** Seeds a newly attached preview from its real subject instead of easing from the sample scene. */
+  seedFollowTarget(position: THREE.Vector3) {
+    (this.followPoint ??= new THREE.Vector3()).copy(position);
+    (this.lastCharacterPos ??= new THREE.Vector3()).copy(position);
+    (this.previousOrientationPosition ??= new THREE.Vector3()).copy(position);
+    this.dynamicOffset = 0;
+    this.smoothedStrafe = 0;
+    this.anticipationVelocity.set(0, 0, 0);
+    this.anticipationOffset.set(0, 0, 0);
+    this.previousHeading = null;
+  }
 
   constructor(camera: THREE.Camera, domElement: HTMLElement) {
     this.camera = camera;
@@ -103,7 +171,7 @@ export class CameraController {
     // Mouse control
     this.isRightMouseDown = false;
     this.rotationSpeed = 0.004;
-    this.smoothing = 1.0;
+    this.smoothing = 0; // follow lag: 0 = rigid (engine default), 1 = 0.4 s
 
     // Target position (character position)
     this.target = new THREE.Vector3();
@@ -133,6 +201,16 @@ export class CameraController {
     this.gravityUp = new THREE.Vector3(0, 1, 0);
     this.gravityQuaternion = new THREE.Quaternion();
 
+    this.defaultProfile = {
+      distance: this.thirdPersonDistance,
+      height: this.thirdPersonHeight,
+      horizontalOffset: this.horizontalOffset,
+      fov: "fov" in camera && typeof camera.fov === "number" ? camera.fov : null,
+      smoothing: this.smoothing,
+      minPhi: this.minPhi,
+      maxPhi: this.maxPhi,
+    };
+
     this.setupEventListeners();
   }
 
@@ -146,6 +224,141 @@ export class CameraController {
     this.lastCacheTime = 0;
   }
 
+  getThirdPersonSettings() {
+    return {
+      distance: this.thirdPersonDistance,
+      height: this.thirdPersonHeight,
+      shoulder: this.horizontalOffset,
+      fov: "fov" in this.camera && typeof this.camera.fov === "number" ? this.camera.fov : 75,
+      smoothing: this.smoothing,
+    };
+  }
+
+  applyProfile(profile: CameraProfile | null, options: { immediate?: boolean } = {}) {
+    const settings = profile ?? this.defaultProfile;
+    const target: CameraSettings = { distance: settings.distance, height: settings.height, shoulder: profile ? profile.shoulder : this.defaultProfile.horizontalOffset,
+      fov: settings.fov ?? this.getThirdPersonSettings().fov, smoothing: settings.smoothing };
+    ScopeSettings.defaultFov = target.fov;
+    const duration = profile?.transitionSeconds ?? 0.6;
+    if (options.immediate || profile?.transition === "cut" || duration === 0) {
+      this.profileBlend = null;
+      this.applyCameraSettings(target);
+      // A cut must begin at its requested camera arm. Carrying the controller's
+      // constructor default (1.5 m) into the first frame creates a misleading
+      // close-up before collision recovery eases toward the profile distance.
+      // The next update still raycasts and pulls in immediately if the map blocks it.
+      this.currentCollisionDistance = target.distance;
+      this.currentCollisionRise = 0;
+    } else {
+      this.profileBlend = { from: this.getThirdPersonSettings(), to: target, elapsed: 0, duration };
+    }
+    this.activeProfileId = profile?.id ?? null;
+    this.orientationMode = profile?.orientationMode ?? "free";
+    // A locked role camera owns yaw; stale aim constraints must not prevent it
+    // from converging to the character heading after a live profile edit.
+    if (this.orientationMode === "locked") this.yawConstraint = null;
+    this.orientationReference = profile?.orientationReference ?? "target-heading";
+    this.recenterDelay = profile?.recenterDelaySeconds ?? 1.5;
+    this.recenterSpeed = profile?.recenterSpeed ?? 3;
+    this.recenterDeadZone = THREE.MathUtils.degToRad(profile?.recenterDeadZoneDeg ?? 4);
+    this.recenterPitch = profile?.recenterPitch ?? false;
+    this.anticipationSeconds = profile?.anticipationSeconds ?? 0;
+    this.anticipationVelocity.set(0, 0, 0);
+    this.anticipationOffset.set(0, 0, 0);
+    this.maxAngularLag = THREE.MathUtils.degToRad(profile?.maxAngularLagDeg ?? 24);
+    this.previousHeading = null;
+    // Pre-contract profiles use the safe third-person default, rise.
+    this.collisionResponse = profile?.collisionResponse ?? "rise";
+    this.collisionMinDistance = profile?.collisionMinDistance ?? 1.5;
+    this.collisionMaxRise = profile?.collisionMaxRise ?? 3;
+    this.collisionRecoverSpeed = profile?.collisionRecoverSpeed ?? 6;
+    this.manualInputAge = 0;
+    this.manualLookActive = false;
+    const topDown = profile?.style === "top-down";
+    this.minPhi = profile?.pitchMin ?? (topDown ? 1.2 : this.defaultProfile.minPhi);
+    this.maxPhi = profile?.pitchMax ?? (topDown ? 1.2 : this.defaultProfile.maxPhi);
+    // Leaving a pitch-locked view gives the player back the pitch they had; entering one remembers it.
+    const locks = this.minPhi !== this.defaultProfile.minPhi || this.maxPhi !== this.defaultProfile.maxPhi;
+    let phiTo: number | undefined;
+    if (locks) this.phiBeforeLock ??= this.phi;
+    else if (this.phiBeforeLock !== null) { phiTo = this.phiBeforeLock; this.phiBeforeLock = null; }
+    // A smooth transition eases pitch and yaw too; a cut (or immediate) snaps them.
+    this.orientBlend = this.profileBlend ? { phi0: this.phi, theta0: this.theta, elapsed: 0, duration, phiTo } : null;
+    if (!this.orientBlend) this.phi = Math.max(this.minPhi, Math.min(this.maxPhi, phiTo ?? this.phi));
+    const yawLock = profile?.yawLock ?? (topDown ? 0 : null);
+    this.profileYawLock = typeof yawLock === "number" ? THREE.MathUtils.degToRad(yawLock) : null;
+    this.profileBaseFov = target.fov;
+    this.profileSpeedFov = profile?.speedFov ?? 0;
+    this.profileFraming = profile?.framing === "pair" ? "pair" : "single";
+    // First person and top-down force a mode; the mode in use before is restored when the profile stops forcing it.
+    // Fixed-angle views (top-down, isometric, side) skip wall collision: shrinking the arm would break their framing.
+    const forced: CameraMode | null = profile?.style === "first-person" ? "first-person" : topDown || this.profileYawLock !== null ? "third-person-free" : null;
+    if (forced) {
+      this.profileRestoreMode ??= this.mode;
+      if (this.mode !== forced) this.setCameraMode(forced, false);
+    } else if (this.profileRestoreMode) {
+      const restore = this.profileRestoreMode;
+      this.profileRestoreMode = null;
+      if (this.mode !== restore) this.setCameraMode(restore, false);
+    }
+    if (!this.orientBlend) this.enforceYawConstraint();
+  }
+
+  /** Advances a smooth transition's pitch/yaw toward the new profile's limits and yaw lock. */
+  private updateOrientBlend(dt: number): boolean {
+    const blend = this.orientBlend;
+    if (!blend || this.isFirstPerson || this.mode === "free-fly") { this.orientBlend = null; return false; }
+    blend.elapsed += Math.min(dt, 0.1);
+    const t = Math.min(1, blend.elapsed / blend.duration);
+    const k = t * t * (3 - 2 * t);
+    const phiTarget = Math.max(this.minPhi, Math.min(this.maxPhi, blend.phiTo ?? blend.phi0));
+    this.phi = blend.phi0 + (phiTarget - blend.phi0) * k;
+    if (this.profileYawLock !== null && !this.yawConstraint) {
+      const d = Math.atan2(Math.sin(this.profileYawLock - blend.theta0), Math.cos(this.profileYawLock - blend.theta0));
+      this.theta = blend.theta0 + d * k;
+    }
+    if (t >= 1) this.orientBlend = null;
+    return true;
+  }
+
+  /** Pair framing: follow the midpoint and pull back with the separation (bounded by the profile's max distance). */
+  private framePair(characterPosition: THREE.Vector3, dt: number): THREE.Vector3 {
+    let extra = 0;
+    let subject = characterPosition;
+    if (this.profileFraming === "pair") {
+      const other = this.pairTargetProvider?.(characterPosition);
+      const gap = other ? other.distanceTo(characterPosition) : Infinity;
+      if (other && Number.isFinite(gap) && gap < 30) {
+        subject = this.pairMidpoint.copy(characterPosition).add(other).multiplyScalar(0.5);
+        extra = Math.min(Math.max(0, 20 - this.thirdPersonDistance), gap * 0.6);
+      }
+    }
+    this.pairExtraDistance += (extra - this.pairExtraDistance) * (1 - Math.exp(-4 * Math.min(dt, 0.1)));
+    return subject;
+  }
+
+  /** Speed-driven FOV for chase profiles; feeds the scope's base FOV so aiming still returns to it. */
+  private updateSpeedFov(characterPosition: THREE.Vector3, dt: number) {
+    if (!this.profileSpeedFov || this.profileBaseFov === null || !(dt > 0)) { this.lastSpeedPos = null; this.smoothedSpeed = 0; return; }
+    const speed = this.lastSpeedPos ? characterPosition.distanceTo(this.lastSpeedPos) / dt : 0;
+    (this.lastSpeedPos ??= new THREE.Vector3()).copy(characterPosition);
+    this.smoothedSpeed += ((Number.isFinite(speed) ? Math.min(speed, 60) : 0) - this.smoothedSpeed) * Math.min(1, 4 * dt);
+    // Keep the speed cue progressing above 150 km/h (41.7 m/s), rather
+    // than reaching its maximum already at 108 km/h.
+    ScopeSettings.defaultFov = Math.min(120, this.profileBaseFov + this.profileSpeedFov * Math.min(1, this.smoothedSpeed / 60));
+  }
+
+  private applyCameraSettings(settings: CameraSettings) {
+    this.thirdPersonDistance = settings.distance;
+    this.thirdPersonHeight = settings.height;
+    this.horizontalOffset = settings.shoulder;
+    this.smoothing = settings.smoothing;
+    if ("fov" in this.camera && typeof this.camera.fov === "number") {
+      this.camera.fov = settings.fov;
+      if (this.camera instanceof THREE.PerspectiveCamera) this.camera.updateProjectionMatrix();
+    }
+  }
+
   handleTouchLook(deltaX: number, deltaY: number) {
     if (this.isPaused || this.isUIOpen || this.uiCheckCallback?.() || (!deltaX && !deltaY)) return;
     if (this.isFirstPerson) {
@@ -156,13 +369,14 @@ export class CameraController {
       this.manualPitchDelta += this.fpPitch - oldPitch;
     } else {
       const oldPhi = this.phi;
-      this.theta -= deltaX * this.rotationSpeed * (this.tpInvertAxisX ? -1 : 1);
+      if (this.orientationMode !== "locked") this.theta -= deltaX * this.rotationSpeed * (this.tpInvertAxisX ? -1 : 1);
       this.phi += deltaY * this.rotationSpeed * (this.tpInvertAxisY ? -1 : 1);
       const minP = this.mode === "free-fly" ? (-Math.PI / 2 + 0.01) : this.minPhi;
       const maxP = this.mode === "free-fly" ? (Math.PI / 2 - 0.01) : this.maxPhi;
       this.phi = Math.max(minP, Math.min(maxP, this.phi));
       this.manualPitchDelta -= this.phi - oldPhi;
     }
+    if (deltaX || deltaY) { this.manualInputAge = 0; this.manualLookActive = true; }
     this.enforceYawConstraint();
   }
 
@@ -178,9 +392,17 @@ export class CameraController {
     }, { signal: this.events.signal });
     document.addEventListener("keydown", (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTextInput(e.target) || e.repeat) return;
-      if (e.code === "Tab" && !this.isPaused && !this.isUIOpen) {
+      if (
+        e.code === "Tab" &&
+        canToggleCameraWithTab({
+          isPaused: this.isPaused,
+          isUIOpen: this.isUIOpen,
+          isDead: this._character?.isDead,
+          deathScreenVisible: document.getElementById("viper-death-screen")?.style.display === "flex",
+        })
+      ) {
         e.preventDefault();
-        this.toggleCameraMode();
+        if (!this.cycleCameraCallback?.()) this.toggleCameraMode();
       }
       if (e.code === "Escape") {
         e.preventDefault();
@@ -274,7 +496,7 @@ export class CameraController {
           this.enforceYawConstraint();
         } else {
           const oldPhi = this.phi;
-          this.theta -= movementX * this.rotationSpeed * (this.tpInvertAxisX ? -1 : 1);
+          if (this.orientationMode !== "locked") this.theta -= movementX * this.rotationSpeed * (this.tpInvertAxisX ? -1 : 1);
           this.phi += movementY * this.rotationSpeed * (this.tpInvertAxisY ? -1 : 1);
 
           const minP = this.mode === 'free-fly' ? (-Math.PI / 2 + 0.01) : this.minPhi;
@@ -284,6 +506,7 @@ export class CameraController {
           this.manualPitchDelta -= this.phi - oldPhi;
           this.enforceYawConstraint();
         }
+        if (movementX || movementY) { this.manualInputAge = 0; this.manualLookActive = true; }
       }
     }, { signal: this.events.signal });
 
@@ -509,8 +732,10 @@ export class CameraController {
 
   rotateYaw(deltaYaw: number) {
     if (!Number.isFinite(deltaYaw) || Math.abs(deltaYaw) < 0.00001) return;
+    if (this.orientationMode === "locked") return;
     this.theta += deltaYaw;
     this.fpYaw += deltaYaw;
+    this.manualInputAge = 0;
     if (this.yawConstraint) {
       this.yawConstraint.centerYaw += deltaYaw;
       this.enforceYawConstraint();
@@ -518,7 +743,11 @@ export class CameraController {
   }
 
   enforceYawConstraint() {
-    if (!this.yawConstraint) return;
+    if (!this.yawConstraint) {
+      if (this.profileYawLock === null || this.mode === "free-fly") return;
+      if (this.isFirstPerson) this.fpYaw = this.profileYawLock; else this.theta = this.profileYawLock;
+      return;
+    }
     const { centerYaw, maxHalfAngle } = this.yawConstraint;
     const currentAim = this.isFirstPerson ? this.fpYaw : this.theta;
     const targetBodyRot = currentAim + Math.PI;
@@ -609,7 +838,21 @@ export class CameraController {
     return { up, forward, right };
   }
 
+  /** Object the camera follows that is not the character (the mounted vehicle): never a camera obstacle. */
+  private collisionIgnoreRoot: THREE.Object3D | null = null;
+
+  setCollisionIgnoreRoot(root: THREE.Object3D | null) {
+    this.collisionIgnoreRoot = root;
+    this.collidableCache = [];
+    this.lastCacheTime = 0;
+  }
+
   isCollisionExcluded(object: THREE.Object3D): boolean {
+    if (this.collisionIgnoreRoot) {
+      let isIgnored = object === this.collisionIgnoreRoot;
+      if (!isIgnored) object.traverseAncestors((ancestor) => { if (ancestor === this.collisionIgnoreRoot) isIgnored = true; });
+      if (isIgnored) return true;
+    }
     if (this.character) {
       // Helper to traverse and check matching root model
       const isCharPart = (model: THREE.Object3D | null) => {
@@ -644,12 +887,29 @@ export class CameraController {
         parent.name.toLowerCase().includes("sky") ||
         parent.name.toLowerCase().includes("water") ||
         parent.name.toLowerCase().includes("cloud")
+        || parent.name.toLowerCase().includes("solaratmosphere")
+        || parent.name.toLowerCase().includes("sunmoonvisual")
       )) {
         return true;
       }
 
       if (parent.userData) {
-        if (parent.userData.isSensor || parent.userData.isTrigger || parent.userData.isPlayer || parent.userData.ignoreRaycast) {
+        // Gameplay collision and camera obstruction are separate policies.
+        // A hidden map object stays out of the camera ray unless its creator
+        // explicitly opts it in; the physics body is untouched.
+        const cameraOcclusion = parent.userData.cameraOcclusion ?? parent.userData.logicProperties?.cameraOcclusion;
+        if (cameraOcclusion === true) return false;
+        if (cameraOcclusion === false || parent.userData.invisible === true) return true;
+        if (parent === object && parent.userData.mapObjectType === "road_track") {
+          const road = parent.userData.roadSettings ?? parent.userData.logicProperties;
+          const flat = road && !road.autoBridges?.length && !road.city &&
+            Math.abs(Number(road.banking) || 0) < 0.01 &&
+            Math.abs(Number(road.worldRotation?.x) || 0) < 0.001 &&
+            Math.abs(Number(road.worldRotation?.z) || 0) < 0.001 &&
+            (!Array.isArray(road.heightPoints) || road.heightPoints.every((point: any) => Math.abs(Number(point?.height) || 0) < 0.01));
+          if (flat) return true;
+        }
+        if (parent.userData.isSensor || parent.userData.isTrigger || parent.userData.isPlayer || parent.userData.ignoreRaycast || parent.userData.logicProperties?.isTraversable === true) {
           return true;
         }
 
@@ -689,6 +949,12 @@ export class CameraController {
     scene?: THREE.Scene,
     input?: any
   ) {
+    if (this.profileBlend) {
+      const blend = this.profileBlend;
+      blend.elapsed += Math.min(dt, 0.1);
+      this.applyCameraSettings(blendCameraSettings(blend.from, blend.to, blend.elapsed / blend.duration));
+      if (blend.elapsed >= blend.duration) this.profileBlend = null;
+    }
     if (!characterPosition) return;
     void characterRotation;
 
@@ -705,15 +971,91 @@ export class CameraController {
     if (this.mode !== 'free-fly') this.updateVehicleView(dt);
 
     this.target.copy(characterPosition);
-    this.enforceYawConstraint();
+    this.updateSpeedFov(characterPosition, dt);
+    const blending = this.updateOrientBlend(dt);
+    const step = Math.min(Math.max(Number.isFinite(dt) ? dt : 0, 0), 0.1);
+    if (!blending && !this.orientationSuppressed && !this.yawConstraint && !this.isFirstPerson && this.mode !== "free-fly" && this.activeProfileId !== null && this.orientationMode !== "free") {
+      let reference = this.orientationReference === "world" ? 0 : characterRotation;
+      if (this.orientationReference === "movement") {
+        if (this.previousOrientationPosition && step > 0) {
+          const dx = characterPosition.x - this.previousOrientationPosition.x;
+          const dz = characterPosition.z - this.previousOrientationPosition.z;
+          // Ignore sub-centimeter physics jitter so movement-reference chase doesn't flicker.
+          if (dx * dx + dz * dz > 1e-4) reference = Math.atan2(-dx, -dz);
+        }
+        (this.previousOrientationPosition ??= new THREE.Vector3()).copy(characterPosition);
+      }
+      // theta is the camera's viewing yaw (the direction from the camera to
+      // its target). The subject heading points out of the subject's front,
+      // so the camera must use the opposite yaw to sit behind it.
+      if (this.orientationReference !== "world") reference += Math.PI;
+      if (this.orientationMode === "locked") {
+        let targetHeading = reference;
+        if (this.previousHeading !== null && step > 0) {
+          const turn = Math.atan2(Math.sin(reference - this.previousHeading), Math.cos(reference - this.previousHeading));
+          targetHeading += THREE.MathUtils.clamp(turn / step * 0.12, -THREE.MathUtils.degToRad(6), THREE.MathUtils.degToRad(6));
+        }
+        const d = Math.atan2(Math.sin(targetHeading - this.theta), Math.cos(targetHeading - this.theta));
+        this.theta += THREE.MathUtils.clamp(d, -12 * step, 12 * step);
+        const headingLag = Math.atan2(Math.sin(reference - this.theta), Math.cos(reference - this.theta));
+        if (Math.abs(headingLag) > this.maxAngularLag) this.theta = reference - Math.sign(headingLag) * this.maxAngularLag;
+        this.previousHeading = reference;
+      } else {
+        this.manualInputAge += step;
+        if (this.manualInputAge >= this.recenterDelay) {
+          const d = Math.atan2(Math.sin(reference - this.theta), Math.cos(reference - this.theta));
+          if (Math.abs(d) > this.recenterDeadZone) this.theta += Math.sign(d) * Math.min(Math.abs(d) - this.recenterDeadZone, this.recenterSpeed * step);
+          const headingLag = Math.atan2(Math.sin(reference - this.theta), Math.cos(reference - this.theta));
+          if (this.manualLookActive) {
+            // Ease smoothly back after a manual look instead of snapping in a single frame.
+            if (Math.abs(headingLag) <= this.maxAngularLag) this.manualLookActive = false;
+          } else if (Math.abs(headingLag) > this.maxAngularLag) {
+            this.theta = reference - Math.sign(headingLag) * this.maxAngularLag;
+          }
+        }
+      }
+      if (this.recenterPitch && (this.orientationMode === "locked" || this.manualInputAge >= this.recenterDelay)) {
+        const pitchTarget = Math.max(this.minPhi, Math.min(this.maxPhi, 0));
+        this.phi += THREE.MathUtils.clamp(pitchTarget - this.phi, -this.recenterSpeed * step, this.recenterSpeed * step);
+      }
+    }
+    if (step > 0) (this.previousOrientationPosition ??= new THREE.Vector3()).copy(characterPosition);
+    if (!blending) this.enforceYawConstraint();
+    // A profile's pitch limits hold every frame (recoil or scripts must not escape an isometric/side view).
+    if (!blending && this.mode !== "free-fly" && !this.isFirstPerson && (this.minPhi !== this.defaultProfile.minPhi || this.maxPhi !== this.defaultProfile.maxPhi)) {
+      this.phi = Math.max(this.minPhi, Math.min(this.maxPhi, this.phi));
+    }
 
     if (this.mode === 'free-fly') {
       this.updateFreeFly(dt, input);
     } else if (this.isFirstPerson) {
       this.updateFirstPerson(characterPosition);
     } else {
-      this.updateThirdPerson(characterPosition, dt, scene);
+      this.updateThirdPerson(this.follow(this.framePair(characterPosition, dt), dt), dt, scene);
     }
+  }
+
+  /**
+   * Frame-rate independent follow lag. The lag never exceeds a bound (a fast vehicle is never left behind)
+   * and a jump larger than a teleport threshold is a cut, not a slow glide.
+   */
+  private follow(subject: THREE.Vector3, dt: number): THREE.Vector3 {
+    const lag = Math.max(0, Math.min(1, Number.isFinite(this.smoothing) ? this.smoothing : 0)) * 0.4;
+    if (!this.followPoint || lag === 0) { (this.followPoint ??= new THREE.Vector3()).copy(subject); return this.followPoint; }
+    const gap = this.followPoint.distanceTo(subject);
+    if (gap > 8) { this.followPoint.copy(subject); return this.followPoint; } // teleport / respawn: cut
+    this.followPoint.lerp(subject, 1 - Math.exp(-Math.max(0, Math.min(dt, 0.1)) / lag));
+    // Fast jumps must not leave the subject above or below the viewport while
+    // horizontal smoothing still gives the chase camera its usual weight.
+    const verticalLag = this.followPoint.clone().sub(subject).dot(this.gravityUp);
+    const maxVerticalLag = 0.35;
+    if (Math.abs(verticalLag) > maxVerticalLag) {
+      this.followPoint.addScaledVector(this.gravityUp, THREE.MathUtils.clamp(verticalLag, -maxVerticalLag, maxVerticalLag) - verticalLag);
+    }
+    const maxLag = 0.8 + 0.15 * this.thirdPersonDistance;
+    const off = this.followPoint.distanceTo(subject);
+    if (off > maxLag) this.followPoint.sub(subject).multiplyScalar(maxLag / off).add(subject);
+    return this.followPoint;
   }
 
   updateFreeFly(dt: number, input?: any) {
@@ -767,6 +1109,93 @@ export class CameraController {
     this.camera.lookAt(lookAt);
   }
 
+  private prepareCameraObstacleBounds() {
+    this.cameraBounds.length = 0;
+    for (const object of this.collidableCache) {
+      const mesh = object as THREE.Mesh;
+      const geometry = mesh.geometry;
+      if (!geometry || (mesh as any).isSkinnedMesh || (mesh as any).isInstancedMesh || geometry.morphAttributes?.position?.length) {
+        this.cameraBounds.push({ object, center: null, radius: Infinity });
+        continue;
+      }
+      mesh.updateWorldMatrix(true, false);
+      if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+      const sphere = geometry.boundingSphere;
+      if (!sphere) { this.cameraBounds.push({ object, center: null, radius: Infinity }); continue; }
+      this.cameraBounds.push({ object, center: sphere.center.clone().applyMatrix4(mesh.matrixWorld), radius: sphere.radius * mesh.matrixWorld.getMaxScaleOnAxis() + 0.25 });
+    }
+  }
+
+  private getMeshRayChunks(geometry: THREE.BufferGeometry) {
+    const index = geometry.index;
+    const position = geometry.getAttribute("position");
+    const elementCount = index?.count ?? position?.count ?? 0;
+    if (!position || elementCount < 960) return null;
+    const cached = this.meshRayChunks.get(geometry);
+    if (cached && cached.elementCount === elementCount && cached.positionVersion === position.version) return cached.chunks;
+    const chunks: Array<{ start: number; count: number; box: THREE.Box3 }> = [];
+    const vertex = new THREE.Vector3();
+    for (let start = 0; start < elementCount; start += 192) {
+      const count = Math.min(192, elementCount - start);
+      const box = new THREE.Box3().makeEmpty();
+      for (let i = start; i < start + count; i++) {
+        vertex.fromBufferAttribute(position, index ? index.getX(i) : i);
+        box.expandByPoint(vertex);
+      }
+      chunks.push({ start, count, box });
+    }
+    this.meshRayChunks.set(geometry, { elementCount, positionVersion: position.version, chunks });
+    return chunks;
+  }
+
+  private raycastMeshChunks(mesh: THREE.Mesh, target: THREE.Intersection[]) {
+    const geometry = mesh.geometry;
+    const chunks = this.getMeshRayChunks(geometry);
+    if (!chunks) { this.cameraRaycaster.intersectObject(mesh, false, target); return; }
+    const originalStart = geometry.drawRange.start;
+    const originalCount = geometry.drawRange.count;
+    const originalEnd = originalStart + originalCount;
+    this.meshInverse.copy(mesh.matrixWorld).invert();
+    this.meshLocalRay.copy(this.cameraRaycaster.ray).applyMatrix4(this.meshInverse);
+    try {
+      for (const chunk of chunks) {
+        const start = Math.max(chunk.start, originalStart);
+        const end = Math.min(chunk.start + chunk.count, originalEnd);
+        if (end <= start || !this.meshLocalRay.intersectBox(chunk.box, this.meshBoxHit)) continue;
+        // Local intersection may lie beyond the short camera arm.
+        if (!chunk.box.containsPoint(this.meshLocalRay.origin) &&
+          this.meshBoxHit.clone().applyMatrix4(mesh.matrixWorld).distanceTo(this.cameraRaycaster.ray.origin) > this.cameraRaycaster.far + 0.5) continue;
+        geometry.setDrawRange(start, end - start);
+        this.cameraRaycaster.intersectObject(mesh, false, target);
+      }
+    } finally {
+      geometry.setDrawRange(originalStart, originalCount);
+    }
+  }
+
+  private raycastCameraObstacles(origin: THREE.Vector3, direction: THREE.Vector3, distance: number, near = 0.05) {
+    this.cameraRaycaster.set(origin, direction);
+    this.cameraRaycaster.near = near;
+    this.cameraRaycaster.far = distance;
+    this.cameraIntersectionBuffer.length = 0;
+    this.cameraRayCandidates.length = 0;
+    if (!this.cameraBoundsReady) this.prepareCameraObstacleBounds();
+    for (const bound of this.cameraBounds) {
+      if (!bound.center) { this.cameraRayCandidates.push(bound.object); continue; }
+      this.cameraRaycaster.ray.closestPointToPoint(bound.center, this.candidateClosest);
+      if (this.candidateClosest.distanceToSquared(bound.center) <= bound.radius * bound.radius &&
+          this.candidateClosest.distanceToSquared(origin) <= (distance + bound.radius) ** 2) {
+        this.cameraRayCandidates.push(bound.object);
+      }
+    }
+    for (const object of this.cameraRayCandidates) {
+      if (object instanceof THREE.Mesh && !(object as any).isSkinnedMesh && !(object as any).isInstancedMesh && !object.geometry.morphAttributes?.position?.length) this.raycastMeshChunks(object, this.cameraIntersectionBuffer);
+      else this.cameraRaycaster.intersectObject(object, false, this.cameraIntersectionBuffer);
+    }
+    this.cameraIntersectionBuffer.sort((a, b) => a.distance - b.distance);
+    return this.cameraIntersectionBuffer;
+  }
+
   updateThirdPerson(characterPosition: THREE.Vector3, dt: number, scene?: THREE.Scene) {
     if (!this.lastCharacterPos) {
       this.lastCharacterPos = characterPosition.clone();
@@ -778,10 +1207,25 @@ export class CameraController {
     this.lastCharacterPos.copy(characterPosition);
 
     const { up, forward, right } = this.getGravityBasis(this.theta);
+    const safeDt = Math.max(0.001, Math.min(0.1, Number.isFinite(dt) ? dt : 1 / 60));
+    // Predict along the target's smoothed ground-plane velocity. Ignoring vertical
+    // motion keeps jumps readable without pulling the aim toward noisy animation.
+    deltaPos.addScaledVector(up, -deltaPos.dot(up)).multiplyScalar(1 / safeDt);
+    const velocityAlpha = 1 - Math.exp(-safeDt / 0.12);
+    this.anticipationVelocity.lerp(deltaPos, velocityAlpha);
+    const targetSpeed = this.anticipationVelocity.length();
+    if (targetSpeed > 0.05 && this.anticipationSeconds > 0) {
+      // A long look-ahead rotates the camera away from the rider at racing
+      // speeds, especially over abrupt jumps. Bound it relative to the arm.
+      const maxLookAhead = Math.min(2, this.thirdPersonDistance * 0.35);
+      this.anticipationOffset.copy(this.anticipationVelocity).multiplyScalar(Math.min(maxLookAhead, targetSpeed * this.anticipationSeconds) / targetSpeed);
+    } else {
+      this.anticipationOffset.set(0, 0, 0);
+    }
     const rightVector = right;
-    const rawStrafeVelocity = deltaPos.dot(rightVector) / (dt || 0.016);
+    const rawStrafeVelocity = deltaPos.dot(rightVector);
 
-    this.smoothedStrafe += (rawStrafeVelocity - this.smoothedStrafe) * 15.0 * dt;
+    this.smoothedStrafe += (rawStrafeVelocity - this.smoothedStrafe) * 15.0 * safeDt;
 
     let offsetTarget = 0;
     if (this.enableDynamicOffset) {
@@ -792,7 +1236,7 @@ export class CameraController {
       }
     }
 
-    this.dynamicOffset += (offsetTarget - this.dynamicOffset) * 6.0 * dt;
+    this.dynamicOffset += (offsetTarget - this.dynamicOffset) * 6.0 * safeDt;
 
     const targetCameraPos = new THREE.Vector3();
 
@@ -817,8 +1261,9 @@ export class CameraController {
     const currentOffset = (closeOffset + (farOffset - closeOffset) * zoomFactor + this.dynamicOffset * (1 - zoomFactor)) * lateralFraming * (1 - Math.min(1, rescue));
     const currentLookAtY = closeLookAtHeight + (farLookAtHeight - closeLookAtHeight) * zoomFactor + rescue * 0.85;
 
-    const horizontalDist = distance * Math.cos(this.phi);
-    const verticalDist = distance * Math.sin(this.phi) + rescue * 1.35;
+    const armLength = distance + this.pairExtraDistance;
+    const horizontalDist = armLength * Math.cos(this.phi);
+    const verticalDist = armLength * Math.sin(this.phi) + rescue * 1.35;
     const lateralOffset = right.clone().multiplyScalar(currentOffset);
 
     targetCameraPos
@@ -833,7 +1278,7 @@ export class CameraController {
       }
     }
 
-    const targetLookAt = characterPosition.clone().addScaledVector(up, currentLookAtY).add(lateralOffset);
+    const targetLookAt = characterPosition.clone().addScaledVector(up, currentLookAtY).add(lateralOffset).add(this.anticipationOffset);
 
     // Calculate camera arm direction and ideal distance from targetLookAt
     const arm = new THREE.Vector3().subVectors(targetCameraPos, targetLookAt);
@@ -841,8 +1286,9 @@ export class CameraController {
     const armDir = arm.clone().normalize();
 
     let desiredDistance = idealDist;
+    let desiredRise = 0;
 
-    if (this.mode === 'third-person-collision' && scene) {
+    if (this.mode === 'third-person-collision' && scene && this.collisionResponse !== "none") {
       const now = performance.now();
       if (!this.collidableCache || now - this.lastCacheTime > 500) {
         this.collidableCache = [];
@@ -855,34 +1301,70 @@ export class CameraController {
       }
 
       if (this.collidableCache.length > 0) {
-        // Raycast from targetLookAt in the direction of the arm, testing against pre-filtered flat cache (non-recursive)
-        const raycaster = new THREE.Raycaster(targetLookAt, armDir, 0.05, idealDist);
-        const intersects = raycaster.intersectObjects(this.collidableCache, false);
-
-        // An inspector edit can turn a cached solid into a sensor between cache rebuilds.
-        const hit = intersects.find(hit => !this.isCollisionExcluded(hit.object));
-        if (hit) {
-          desiredDistance = Math.max(0.1, hit.distance - 0.25);
+        this.prepareCameraObstacleBounds();
+        this.cameraBoundsReady = true;
+        // A center ray plus four short offsets approximate the camera's collision sphere.
+        const collisionOffsets = [new THREE.Vector3(), right.clone().multiplyScalar(0.18), right.clone().multiplyScalar(-0.18), up.clone().multiplyScalar(0.18), up.clone().multiplyScalar(-0.18)];
+        let nearestHitDistance = Infinity;
+        for (const offset of collisionOffsets) {
+          const hitDistance = this.raycastCameraObstacles(targetLookAt.clone().add(offset), armDir, idealDist)[0]?.distance ?? Infinity;
+          if (hitDistance < nearestHitDistance) nearestHitDistance = hitDistance;
         }
+
+        if (nearestHitDistance < Infinity) {
+          desiredDistance = Math.max(this.collisionMinDistance, nearestHitDistance - 0.25);
+          if (this.collisionResponse === "rise") {
+            const basePosition = targetLookAt.clone().addScaledVector(armDir, desiredDistance);
+            const cameraRight = right.clone();
+            const cameraUp = up.clone();
+            const isClear = (position: THREE.Vector3) => {
+              const direction = position.clone().sub(targetLookAt);
+              const distance = direction.length();
+              if (distance <= 0.001) return false;
+              direction.normalize();
+              // Five short parallel rays approximate the camera's collision sphere.
+              for (const offset of [new THREE.Vector3(), cameraRight.clone().multiplyScalar(0.18), cameraRight.clone().multiplyScalar(-0.18), cameraUp.clone().multiplyScalar(0.18), cameraUp.clone().multiplyScalar(-0.18)]) {
+                const origin = targetLookAt.clone().add(offset);
+                const hitDistance = this.raycastCameraObstacles(origin, direction, distance, 0.03)[0]?.distance ?? Infinity;
+                if (hitDistance <= distance + 0.22) return false;
+              }
+              return true;
+            };
+            let best = basePosition;
+            let found = isClear(best);
+            if (!found) {
+              // Search upward in small steps. The first clear camera sphere preserves the lowest useful framing.
+              for (let rise = 0.25; rise <= this.collisionMaxRise + 1e-6; rise += 0.25) {
+                const candidate = basePosition.clone().addScaledVector(up, Math.min(rise, this.collisionMaxRise));
+                if (isClear(candidate)) { best = candidate; desiredRise = Math.min(rise, this.collisionMaxRise); found = true; break; }
+              }
+            }
+            if (found) {
+              desiredRise = best.clone().sub(basePosition).dot(up);
+            } else {
+              // No clear point in the allowed rise range: choose the least blocked candidate found.
+              desiredRise = this.collisionMaxRise;
+              desiredDistance = this.collisionMinDistance;
+            }
+          }
+        }
+        this.cameraBoundsReady = false;
       }
     }
 
-    // Dynamic smoothing based on dt
-    const safeDt = Math.max(0.001, Math.min(0.1, dt || 0.016));
     if (this.currentCollisionDistance === undefined || isNaN(this.currentCollisionDistance)) {
       this.currentCollisionDistance = desiredDistance;
     }
 
-    if (desiredDistance < this.currentCollisionDistance) {
-      // Zooming in (collision): extremely fast response to prevent clipping and losing player from view
-      this.currentCollisionDistance += (desiredDistance - this.currentCollisionDistance) * (1 - Math.exp(-50 * safeDt));
-    } else {
-      // Zooming out (recovery): smooth & controlled transition
-      this.currentCollisionDistance += (desiredDistance - this.currentCollisionDistance) * (1 - Math.exp(-8 * safeDt));
-    }
+    // Collision entry snaps immediately to prevent a one-frame wall clip; release moves at the configured m/s.
+    if (this.collisionResponse === "none" || this.mode !== "third-person-collision") this.currentCollisionDistance = desiredDistance;
+    else if (desiredDistance < this.currentCollisionDistance) this.currentCollisionDistance = desiredDistance;
+    else this.currentCollisionDistance = Math.min(desiredDistance, this.currentCollisionDistance + this.collisionRecoverSpeed * safeDt);
+    if (desiredRise > this.currentCollisionRise) this.currentCollisionRise = desiredRise;
+    else this.currentCollisionRise = Math.max(desiredRise, this.currentCollisionRise - this.collisionRecoverSpeed * safeDt);
 
     // Set position based on interpolated collision distance
-    this.currentPosition.copy(targetLookAt).addScaledVector(armDir, this.currentCollisionDistance);
+    this.currentPosition.copy(targetLookAt).addScaledVector(armDir, this.currentCollisionDistance).addScaledVector(up, this.currentCollisionRise);
 
     if (this.mode !== 'third-person-free') {
       if (up.y > 0.99) {
@@ -892,7 +1374,12 @@ export class CameraController {
 
     this.camera.position.copy(this.currentPosition);
 
-    this.currentLookAt.lerp(targetLookAt, THREE.MathUtils.lerp(this.smoothing, 1, Math.min(1, rescue)));
+    if (rescue > 0) {
+      this.currentLookAt.lerp(targetLookAt, THREE.MathUtils.lerp(this.smoothing, 1, Math.min(1, rescue)));
+    } else {
+      // Position and aim come from the same (smoothed) follow point, so the view never swings against itself.
+      this.currentLookAt.copy(targetLookAt);
+    }
     this.camera.lookAt(this.currentLookAt);
   }
 

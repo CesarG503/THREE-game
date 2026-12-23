@@ -1,6 +1,7 @@
 import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
 import { CheckpointEditor } from "../checkpoints/CheckpointEditor";
 import { FuelZoneLogic } from '../ui/logic_items/FuelZoneLogic';
+import { worldMotionFeed } from "../fx/WorldMotionTexture";
 import { normalizeFuelZone } from '../fuel/FuelZoneSettings';
 import * as THREE from "three";
 import { LogicToolbar } from "../ui/LogicToolbar";
@@ -548,6 +549,8 @@ export class LogicSystem {
 			this.configRuntime.timer = 0;
 			this.configRuntime.totalTime = 0;
 			console.log("Simulation Started");
+			// In the editor the Motion HUD is shown while the round simulation runs, so creators test it in place.
+			this.game?.refreshMotionHud?.();
 		}
 		this.configRuntime.isPlaying = true;
 		this.configRuntime.isPaused = false;
@@ -586,6 +589,8 @@ export class LogicSystem {
 		this.configRuntime.currentIndex = 0;
 		this.configRuntime.timer = 0;
 		this.configRuntime.totalTime = 0;
+		this.game.raceRuntime?.reset();
+		this.game?.playerConfigManager?.setSequenceCamera(null);
 		this.hud.hideTimer();
 		if (this.configPanel) {
 			this.configPanel.highlightBlock(-1); // Clear
@@ -593,6 +598,7 @@ export class LogicSystem {
 			this.configPanel.updatePlayState(false, false);
 		}
 		console.log("Simulation Stopped");
+		this.game?.refreshMotionHud?.();
 
 		if (!isFromNetwork && this.game.networkManager) {
 			this.game.networkManager.sendSimulationControl("stop", null);
@@ -682,6 +688,10 @@ export class LogicSystem {
 			this.broadcastSignal(signalName);
 			this.configRuntime.currentIndex++;
 			this.configRuntime.timer = 0;
+		} else if (block.type === "camera_profile") {
+			this.game?.playerConfigManager?.setSequenceCamera(block.profileId || null);
+			this.configRuntime.currentIndex++;
+			this.configRuntime.timer = 0;
 		} else if (block.type === "time_wait") {
 			const prevTime = this.configRuntime.timer;
 			this.configRuntime.timer += dt;
@@ -704,6 +714,8 @@ export class LogicSystem {
 			}
 
 			const remaining = Math.max(0, block.duration - currTime);
+			this.game?.motionHud?.onSequenceTimer(remaining, this.configRuntime.currentIndex);
+			worldMotionFeed.onSequenceTimer(remaining, this.configRuntime.currentIndex);
 
 			if (block.showTimer) {
 				this.hud.updateTimer(remaining, block.timerStyle, block.timerPosition);
@@ -742,6 +754,11 @@ export class LogicSystem {
 			this.configRuntime.currentIndex++;
 			this.configRuntime.timer = 0;
 		} else if (block.type === "end_game") {
+			if (block.triggerObjectId !== undefined) {
+				this.configRuntime.currentIndex++;
+				this.configRuntime.timer = 0;
+				return;
+			}
 			console.log("Game Over Triggered by Logic");
 			this.configRuntime.isPlaying = false;
 			this.hud.hideTimer();
@@ -754,6 +771,7 @@ export class LogicSystem {
 			this.hud.hideTimer();
 		}
 	}
+
 
 	/**
 	 * Scans the scene for objects that have logic properties.
@@ -1907,6 +1925,7 @@ export class LogicSystem {
 
 	update(dt: number) {
 		this.checkpointEditor.update();
+		// Races advance wherever their triggers fire (including the editor's play-test), so countdown and timer never freeze.
 		// Run Game Config Logic:
 		if ((!this.isEditingMap && this.game.gameMode !== "editor") || this.configRuntime.isPlaying) {
 			this.updateGameLogic(dt);
@@ -1983,6 +2002,10 @@ export class LogicSystem {
 
 	updateVisualization() {
 		this.clearVisualization();
+		// Movement paths, waypoint arrows and editable ghosts are authoring aids.
+		// Never render them in a public play session: they obscure the map and
+		// the player (especially on maps with several animated objects).
+		if (!this.isEditingMap && !this.sequenceEditor?.currentObject) return;
 
 		const obj = this.editingObject || (this.sequenceEditor && this.sequenceEditor.currentObject);
 		if (!obj) return;

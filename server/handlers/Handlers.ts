@@ -22,6 +22,8 @@ import type {
 } from "../types.js"
 import { logger } from "../utils/Logger.js"
 import { DEATH_LIMITS, clampNumber, sanitizeCatalogId, sanitizeLabel } from "../game/deathSchema.js"
+import { validateCameraProfiles } from "../services/ViperMotionValidation.js"
+import { validateMatchConfig } from "../game/MatchTracker.js"
 
 const VFX_NONE = "Ninguno"
 
@@ -177,6 +179,8 @@ export function registerHandlers(router: MessageRouter): void {
     )
     if (!event) return
     room.broadcast(roomId, event, null) // include the victim
+    const matchUpdate = room.recordMatchKill(roomId, event.killerId, event.victimId)
+    if (matchUpdate) room.broadcast(roomId, matchUpdate, null)
   })
 
   router.register<PlayerRespawnMessage>("playerRespawn", ({ roomId, playerId, room }) => {
@@ -327,7 +331,12 @@ export function registerHandlers(router: MessageRouter): void {
 
   router.register<GameConfigUpdateMessage>("gameConfigUpdate", ({ roomId, playerId, room }, msg) => {
     if (!msg.configData) return
+    try { validateCameraProfiles((msg.configData as any).cameraProfiles) } catch { return }
+    let matchConfig
+    try { matchConfig = validateMatchConfig((msg.configData as any).match) } catch { return }
+    const matchUpdate = room.configureMatch(roomId, matchConfig)
     room.broadcast(roomId, { type: "gameConfigUpdate", playerId, configData: msg.configData }, playerId)
+    if (matchUpdate) room.broadcast(roomId, matchUpdate, null)
     logger.info(`Room:${roomId}`, `Game config updated by ${playerId}`)
   })
 

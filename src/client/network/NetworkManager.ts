@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { RemotePlayer } from "./RemotePlayer";
 import { randomPlayerNames } from "../data/playerNames";
 import { parsePlayerKilledEvent, type PlayerKilledEvent } from "./deathEventSchema";
+import { parseMatchUpdate, type MatchUpdate } from "./matchEventSchema";
 
 export class NetworkManager {
     scene: any;
@@ -48,6 +49,7 @@ export class NetworkManager {
     onPlayerKilled: ((event: PlayerKilledEvent) => void) | null = null;
     onPlayerLeft?: (playerId: string) => void;
     onPlayerRespawned: ((playerId: string) => void) | null = null;
+    onMatchUpdate: ((update: MatchUpdate) => void) | null = null;
     /** Server-tracked dead players. Never derived from client-reported state. */
     readonly deadPlayerIds = new Set<string>();
     /** Recent verified kills in this room, newest last (for kill feeds). */
@@ -314,6 +316,13 @@ export class NetworkManager {
                 this.recentKills.push(event);
                 if (this.recentKills.length > 20) this.recentKills.shift();
                 this.onPlayerKilled?.(event);
+                break;
+            }
+
+            case "matchUpdate": {
+                const update = parseMatchUpdate(message);
+                if (!update) break;
+                this.onMatchUpdate?.(update);
                 break;
             }
 

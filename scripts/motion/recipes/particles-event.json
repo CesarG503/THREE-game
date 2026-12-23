@@ -1,0 +1,5 @@
+{
+  "description": "Explosión reproducible de partículas al recibir una señal lógica.",
+  "layers": [{"id":"recipe-burst","type":"shape","x":50,"y":50,"width":30,"height":30,"particles":{"seed":13,"burst":24,"lifeMs":700,"speed":[10,30],"size":[2,5],"colors":["#00e5ff","#ffffff"],"shape":"spark","origin":"center"}}],
+  "timeline": []
+}

@@ -53,6 +53,8 @@ export function renderLobby(router: Router): () => void {
 	let skinLoading = false;
 	let status = "";
 	let skinStatus = "";
+	let cachedPublicMaps: PlatformMap[] | null = null;
+	let publicMapsRequest: Promise<PlatformMap[]> | null = null;
 	let authCleanup: (() => void) | null = null;
 	let skinPreviewCleanup: (() => void) | null = null;
 	let disposed = false;
@@ -82,12 +84,27 @@ export function renderLobby(router: Router): () => void {
 		render();
 	};
 
-	const refreshMaps = async () => {
+	const loadPublicMaps = () => {
+		if (cachedPublicMaps) return Promise.resolve(cachedPublicMaps);
+		if (!publicMapsRequest) {
+			publicMapsRequest = listMaps("public")
+				.then((maps) => {
+					cachedPublicMaps = maps;
+					return maps;
+				})
+				.finally(() => {
+					publicMapsRequest = null;
+				});
+		}
+		return publicMapsRequest;
+	};
+
+	const refreshMaps = async (refreshPublic = false) => {
 		loading = true;
 		render();
 
 		const [publicResult, mineResult] = await Promise.allSettled([
-			listMaps("public"),
+			refreshPublic ? listMaps("public").then((maps) => (cachedPublicMaps = maps)) : loadPublicMaps(),
 			auth ? listMaps("mine") : Promise.resolve([]),
 		]);
 
@@ -458,7 +475,7 @@ export function renderLobby(router: Router): () => void {
 		try {
 			await deleteMap(map.slug);
 			setStatus("Mapa eliminado");
-			await refreshMaps();
+			await refreshMaps(true);
 		} catch (err) {
 			setStatus(err instanceof Error ? err.message : "No se pudo eliminar el mapa");
 		}
@@ -571,7 +588,7 @@ function renderCreateView(
 	fields.appendChild(publish);
 
 	side.appendChild(createElement("h3", "vp-panel-title", "Plantilla"));
-	side.appendChild(createElement("div", "vp-muted", "Mapa vacio · suelo 100x100 · Skybox 04 · listo para editor."));
+	side.appendChild(createElement("div", "vp-muted", "Suelo 100x100 · punto de inicio del jugador · Skybox 04 · listo para editar y probar."));
 	side.appendChild(createElement("div", "vp-toast"));
 	side.appendChild(prependIcon(createButton("vp-primary-btn vp-icon-btn", "Crear y editar", () => form.requestSubmit()), "mdi:hammer-wrench"));
 

@@ -1,0 +1,5 @@
+{
+  "description": "Revela cada carácter de un título en secuencia.",
+  "layers": [{"id":"recipe-title","type":"title","content":"LUNA","split":{"by":"chars"},"x":50,"y":40,"width":60,"height":14}],
+  "timeline": [{"target":"recipe-title","segments":"chars","at":0,"duration":900,"properties":{"opacity":[0,1],"translateY":[16,0]},"stagger":{"each":70},"ease":"outCubic"}]
+}

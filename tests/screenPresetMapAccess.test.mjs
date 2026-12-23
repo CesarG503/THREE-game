@@ -50,7 +50,7 @@ function createMockDb({ presets = [], maps = [] } = {}) {
 			async findMany({ where = {} } = {}) {
 				return presetRows
 					.filter((row) => {
-						if (where.kind !== undefined && row.kind !== where.kind) return false;
+						if (where.kind !== undefined && (where.kind?.in ? !where.kind.in.includes(row.kind) : row.kind !== where.kind)) return false;
 						if (where.ownerId !== undefined && row.ownerId !== where.ownerId) return false;
 						if (where.isPublished !== undefined && row.isPublished !== where.isPublished) return false;
 						if (Array.isArray(where.OR)) {

@@ -924,6 +924,7 @@ export class MapObjectItem extends Item {
         opacity: 0.6
       });
       const helperMesh = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.25, 0.25), helperMat);
+      helperMesh.userData.isEditorVisualAid = true;
       helperMesh.visible = isEditor;
       group.add(helperMesh);
 
@@ -966,6 +967,7 @@ export class MapObjectItem extends Item {
         const props = group.userData.logicProperties || this.logicProperties || {};
         const frustum = makeFrustum(Number(props.fov ?? 60), Number(props.far ?? 6), Number(props.aspect ?? 16 / 9));
         frustum.userData.ignoreRaycast = true;
+        frustum.userData.isEditorVisualAid = true;
         frustum.visible = window.location.pathname.includes("/editor");
         group.userData.cameraFrustumLines = frustum;
         group.add(frustum);
@@ -996,6 +998,7 @@ export class MapObjectItem extends Item {
         opacity: 0.8
       });
       const helperMesh = new THREE.Mesh(new THREE.SphereGeometry(0.25, 16, 16), helperMat);
+      helperMesh.userData.isEditorVisualAid = true;
       helperMesh.visible = isEditor;
       group.add(helperMesh);
 
@@ -1054,6 +1057,7 @@ export class MapObjectItem extends Item {
             const rangeGeo = new THREE.SphereGeometry(distance, 16, 16);
             rangeWireframe = new THREE.Mesh(rangeGeo, rangeWireframeMat);
             rangeWireframe.userData.ignoreRaycast = true;
+            rangeWireframe.userData.isEditorVisualAid = true;
             group.add(rangeWireframe);
           }
         } else if (currentType === "spot") {
@@ -1069,6 +1073,7 @@ export class MapObjectItem extends Item {
             const edges = new THREE.EdgesGeometry(coneGeo);
             coneWireframe = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: lightColor, transparent: true, opacity: 0.25 }));
             coneWireframe.userData.ignoreRaycast = true;
+            coneWireframe.userData.isEditorVisualAid = true;
             group.add(coneWireframe);
           }
         } else if (currentType === "directional") {
@@ -1106,6 +1111,7 @@ export class MapObjectItem extends Item {
       if (this.logicProperties.castShadow === undefined) this.logicProperties.castShadow = true;
 
       // Note: No collider for logic_light to avoid physical interactions.
+      object3D = group;
     } else if (this.type === "camera_panel") {
       const group = new THREE.Group();
       const panelColor = this.color !== undefined ? this.color : 0x0f172a;
@@ -1152,9 +1158,11 @@ export class MapObjectItem extends Item {
       if (this.logicProperties.name === undefined) this.logicProperties.name = "Panel de Camaras";
       if (!Array.isArray(this.logicProperties.cameraIds)) this.logicProperties.cameraIds = [];
       if (this.logicProperties.holdTime === undefined) this.logicProperties.holdTime = 0;
-    } else if (this.type === "interactive_collision" || this.type === CHECKPOINT) {
+    } else if (this.type === "interactive_collision" || this.type === CHECKPOINT || this.type === "checkpoint_collision") {
       const isPoint = this.type === CHECKPOINT;
-      const shapeType = this.scale.shapeType || "box";
+      const isRoadCheckpoint = this.type === "checkpoint_collision";
+      const isCheckpointLike = isPoint || isRoadCheckpoint;
+      const shapeType = isRoadCheckpoint ? "box" : this.scale.shapeType || "box";
       const radius = this.scale.radius || 1.0;
 
       let geometry: any;
@@ -1169,29 +1177,37 @@ export class MapObjectItem extends Item {
       }
 
       const material = new THREE.MeshStandardMaterial({
-        color: isPoint ? this.color : 0x0088ff,
+        color: isCheckpointLike ? this.color : 0x0088ff,
         transparent: true,
-        opacity: isPoint ? this.opacity ?? 0.22 : 0.3,
-        depthWrite: !isPoint,
-        wireframe: false
+        opacity: isPoint ? (this.opacity ?? 0.22) : isRoadCheckpoint ? 0.12 : 0.3,
+        depthWrite: false,
+        wireframe: false,
       });
       object3D = new THREE.Mesh(geometry, material);
 
       if (isPoint) {
         col.setSensor(true);
         this.opacity ??= 0.22;
-      } else {
+      } else if (!isRoadCheckpoint) {
         if (!this.logicProperties) this.logicProperties = {};
         if (this.logicProperties.isTraversable === undefined) this.logicProperties.isTraversable = false;
         col.setSensor(this.logicProperties.isTraversable === true);
         if (this.logicProperties.triggerOnTouch === undefined) this.logicProperties.triggerOnTouch = false;
         if (this.logicProperties.triggerOnEnter === undefined) this.logicProperties.triggerOnEnter = false;
       }
+
+      const wiregeo = new THREE.EdgesGeometry(geometry);
+      const wiremat = new THREE.LineBasicMaterial({ color: isCheckpointLike ? 0xffd166 : 0x00ffff });
+      const wire = new THREE.LineSegments(wiregeo, wiremat);
+      wire.userData.isEditorVisualAid = true;
+      object3D.add(wire);
       collidersDesc.push(col);
       this.logicProperties ??= {};
 
-      this.logicProperties.shapeType = shapeType;
-      this.logicProperties.radius = radius;
+      if (!isRoadCheckpoint) {
+        this.logicProperties.shapeType = shapeType;
+        this.logicProperties.radius = radius;
+      }
 
       object3D.userData.shapeType = shapeType;
       object3D.userData.radius = radius;
@@ -1783,7 +1799,8 @@ export class MapObjectItem extends Item {
       if (this.type === "target") targetBodies.set(rigidBody, object3D);
 
       collidersDesc.forEach((col: any) => {
-        world.createCollider(col, rigidBody);
+        const collider = world.createCollider(col, rigidBody);
+        if (this.logicProperties?.isTraversable === true) collider.setSensor(true);
       });
 
       if (this.type === "motorbike") {

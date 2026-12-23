@@ -1,6 +1,12 @@
 import * as THREE from "three";
+import { CAMERA_SHOTS, dampTowards, frameSubjects, type CameraShot } from "../camera/CameraFraming";
+import { isTextInput } from "../input/InteractionCoordinator";
+import { CameraZoneStack } from "../camera/cameraZones";
 
-type LogicCameraMode = "fixed" | "free_rotation";
+/** Measured size of each framed character model (see subjectBox). */
+const subjectSizes = new WeakMap<THREE.Object3D, THREE.Box3>();
+
+type LogicCameraMode = "fixed" | "free_rotation" | "frame";
 
 function safeRequestPointerLock(element: any) {
 	if (!element || typeof element.requestPointerLock !== "function") return;
@@ -33,7 +39,12 @@ export class LogicCameraSystem {
 	activeCameraObject: LogicCameraObject | null;
 	previousCameraMode: any;
 	previousInputEnabled: boolean | null;
+	activeGameplayCamera = false;
 	isViewingLogicCamera: boolean;
+	/** Smoothed framing state of a "frame" camera; null until its first frame. */
+	private runtimeFrameState: { position: THREE.Vector3 | null; target: THREE.Vector3 | null } = { position: null, target: null };
+	private cameraZones = new CameraZoneStack<any>();
+
 	panelElement: HTMLDivElement | null;
 	previewElement: HTMLDivElement | null;
 	previewRenderer: THREE.WebGLRenderer | null;
@@ -81,6 +92,22 @@ export class LogicCameraSystem {
 			if (obj.userData?.mapObjectType === "logic_camera") cameras.push(obj);
 		});
 		return cameras;
+	}
+
+	enterCameraZone(object: LogicCameraObject) {
+		const zone = object?.userData?.logicProperties?.cameraZone;
+		if (!zone || typeof zone.cameraId !== "string" || zone.restore !== "on-exit") return;
+		this.cameraZones.enter(object.userData.uuid || object.uuid, { ...zone, name: object.userData.logicProperties?.name || object.userData.customName });
+		this.game?.playerConfigManager?.refreshRoleCamera?.();
+	}
+
+	exitCameraZone(object: LogicCameraObject) {
+		this.cameraZones.exit(object?.userData?.uuid || object?.uuid);
+		this.game?.playerConfigManager?.refreshRoleCamera?.();
+	}
+
+	resolveCameraZone(sequenceActive = false) {
+		return this.cameraZones.resolve(this.getLogicCameras(), sequenceActive);
 	}
 
 	getCameraName(cameraObject: LogicCameraObject, index = 0) {
@@ -402,8 +429,10 @@ export class LogicCameraSystem {
 		}
 	}
 
-	activateCamera(cameraObject: LogicCameraObject) {
+	activateCamera(cameraObject: LogicCameraObject, options: { gameplay?: boolean } = {}) {
 		if (!cameraObject) return;
+		const gameplay = options.gameplay === true;
+		if (this.activeCameraObject && this.activeCameraObject !== cameraObject) this.activeCameraObject.visible = true;
 
 		if (!this.isViewingLogicCamera) {
 			this.previousCameraMode = this.game?.cameraController?.mode || null;
@@ -415,13 +444,13 @@ export class LogicCameraSystem {
 				this.originalCameraFar = sceneCamera.far;
 			}
 
-			// Save and override HUD / Interaction block options on the active profile
+			// Gameplay cameras keep player HUD and interaction settings untouched.
 			const profileId = this.game?.character?.activeRoleId;
 			const profile = profileId
 				? this.game.playerConfigManager.getProfile(profileId)
 				: this.game?.playerConfigManager?.getCurrentProfile?.();
 
-			if (profile) {
+			if (profile && !gameplay) {
 				this.originalHideHUD = !!profile.hideHUD;
 				this.originalDisableInteraction = !!profile.disableInteraction;
 
@@ -433,13 +462,16 @@ export class LogicCameraSystem {
 		}
 
 		this.activeCameraObject = cameraObject;
+		this.activeGameplayCamera = gameplay;
+		this.runtimeFrameState.position = null;
+		this.runtimeFrameState.target = null;
 		this.isViewingLogicCamera = true;
-		this.game?.cameraController?.setUIOpen?.(true);
+		if (!gameplay) this.game?.cameraController?.setUIOpen?.(true);
 
 		if (this.previousInputEnabled === null && this.game?.inputManager) {
 			this.previousInputEnabled = this.game.inputManager.enabled;
 		}
-		if (this.game?.inputManager) {
+		if (this.game?.inputManager && !gameplay) {
 			this.game.inputManager.reset?.();
 			this.game.inputManager.enabled = false;
 		}
@@ -465,6 +497,7 @@ export class LogicCameraSystem {
 
 	deactivateCamera() {
 		if (!this.isViewingLogicCamera) return;
+		const wasGameplayCamera = this.activeGameplayCamera;
 
 		document.removeEventListener("mousemove", this.pointerMoveHandler);
 		document.removeEventListener("keydown", this.keyDownHandler);
@@ -483,7 +516,7 @@ export class LogicCameraSystem {
 			? this.game.playerConfigManager.getProfile(profileId)
 			: null;
 
-		if (profile) {
+		if (profile && !wasGameplayCamera) {
 			profile.hideHUD = this.originalHideHUD;
 			profile.disableInteraction = this.originalDisableInteraction;
 
@@ -492,33 +525,127 @@ export class LogicCameraSystem {
 
 		// Restore main camera fov and far properties
 		const sceneCamera = this.game?.sceneManager?.camera;
-		if (sceneCamera) {
+		if (sceneCamera && !wasGameplayCamera) {
 			sceneCamera.fov = this.originalCameraFov;
 			sceneCamera.far = this.originalCameraFar;
 			sceneCamera.updateProjectionMatrix();
 		}
 
-		if (this.game?.inputManager && this.previousInputEnabled !== null) {
+		if (!wasGameplayCamera && this.game?.inputManager && this.previousInputEnabled !== null) {
 			this.game.inputManager.enabled = this.previousInputEnabled;
 			this.previousInputEnabled = null;
 		}
-		this.game?.cameraController?.setUIOpen?.(false);
+		if (!wasGameplayCamera) this.game?.cameraController?.setUIOpen?.(false);
+		this.activeGameplayCamera = false;
 		if (this.previousCameraMode && this.game?.cameraController?.setCameraMode) {
 			this.game.cameraController.setCameraMode(this.previousCameraMode, false);
 		}
+		// A temporary view (camera panel, "Probar") ended: re-resolve the player's CURRENT camera
+		// (role, vehicle, sequence, or a fixed gameplay camera) instead of trusting a pre-view snapshot.
+		if (!wasGameplayCamera) this.game?.playerConfigManager?.refreshRoleCamera?.();
 	}
 
-	update() {
+	update(dt = 1 / 60) {
 		if (!this.isViewingLogicCamera || !this.activeCameraObject) return;
-		this.applyCameraTransform();
+		this.applyCameraTransform(dt);
 	}
 
-	applyCameraTransform() {
+	/** Character models a framing camera follows: the local player, or every player in the match. */
+	private frameSubjectModels(scope: string): THREE.Object3D[] {
+		const models: THREE.Object3D[] = [];
+		const local = this.game?.character?.getActiveModelGroup?.();
+		if (local) models.push(local);
+		if (scope === "players") {
+			this.game?.networkManager?.remotePlayers?.forEach?.((player: any) => {
+				const type = player?.currentType;
+				const model = type === "glb" ? player.glbModel?.model : type === "polygon" ? player.polygonModel?.model : player.polygonModelSkin?.model;
+				if (model?.visible !== false && model) models.push(model);
+			});
+		}
+		return models;
+	}
+
+	/**
+	 * Camera Director "frame" mode: the placed camera keeps its angle (from where it stands toward the subjects)
+	 * and moves along it to frame them with the chosen shot. Smoothing avoids jumps; the first frame snaps.
+	 */
+	/**
+	 * A subject's box at its current place. Its size is measured the first time the model is framed and kept:
+	 * re-measuring live geometry while the camera moves gave runaway sizes on some character models, which the
+	 * framing then fed back into the camera. An implausible measure falls back to a standing human's size.
+	 */
+	subjectBox(model: THREE.Object3D): THREE.Box3 {
+		const at = model.getWorldPosition(new THREE.Vector3());
+		let local = subjectSizes.get(model);
+		if (!local) {
+			local = new THREE.Box3().setFromObject(model);
+			const size = local.getSize(new THREE.Vector3());
+			if (local.isEmpty() || size.y > 12 || size.x > 12 || size.z > 12) local = new THREE.Box3(new THREE.Vector3(-0.4, 0, -0.3), new THREE.Vector3(0.4, 1.9, 0.3));
+			else local.translate(at.clone().negate());
+			subjectSizes.set(model, local);
+		}
+		return local.clone().translate(at);
+	}
+
+	/** Where a "frame" camera should stand now (no smoothing); null without subjects. */
+	computeFraming(source: LogicCameraObject, fov: number, aspect: number) {
+		const props = source.userData.logicProperties || {};
+		const boxes = this.frameSubjectModels(props.frameScope === "players" ? "players" : "self").map((model) => this.subjectBox(model));
+		const origin = source.getWorldPosition(new THREE.Vector3());
+		const center = boxes.reduce((acc, box) => box.isEmpty() ? acc : acc.union(box), new THREE.Box3()).getCenter(new THREE.Vector3());
+		const shot: CameraShot = CAMERA_SHOTS.includes(props.shot) ? props.shot : "full";
+		return frameSubjects(boxes, { shot, fov, aspect, direction: center.sub(origin), margin: Number(props.frameMargin ?? 0.12), minDistance: 1 });
+	}
+
+	private applyFraming(sceneCamera: THREE.PerspectiveCamera, source: LogicCameraObject, props: any, dt: number, state: { position: THREE.Vector3 | null; target: THREE.Vector3 | null }) {
+		const framing = this.computeFraming(source, sceneCamera.fov, sceneCamera.aspect || 16 / 9);
+		if (!framing) { sceneCamera.position.copy(source.getWorldPosition(new THREE.Vector3())); return; }
+		const sharpness = Math.max(0, Math.min(20, Number(props.smoothing ?? 6)));
+		if (!state.position || !state.target) {
+			state.position = framing.position.clone();
+			state.target = framing.target.clone();
+		} else {
+			dampTowards(state.position, framing.position, sharpness, dt);
+			dampTowards(state.target, framing.target, sharpness, dt);
+		}
+		sceneCamera.position.copy(state.position);
+		sceneCamera.lookAt(state.target);
+	}
+
+	applyCameraTransform(dt = 1 / 60) {
 		const sceneCamera = this.game?.sceneManager?.camera;
 		const source = this.activeCameraObject;
 		if (!sceneCamera || !source) return;
+		this.applyCameraPose(sceneCamera, source, this.runtimeFrameState, dt, this.yaw, this.pitch);
+	}
+
+	/** Apply the exact map-camera transform to an isolated Camera Studio camera. */
+	applyPreviewCameraTransform(
+		sceneCamera: THREE.PerspectiveCamera,
+		source: LogicCameraObject,
+		state: { position: THREE.Vector3 | null; target: THREE.Vector3 | null },
+		dt = 1 / 60,
+	) {
+		this.applyCameraPose(sceneCamera, source, state, dt, source.rotation.y, source.rotation.x);
+	}
+
+	private applyCameraPose(
+		sceneCamera: THREE.PerspectiveCamera,
+		source: LogicCameraObject,
+		frameState: { position: THREE.Vector3 | null; target: THREE.Vector3 | null },
+		dt: number,
+		yaw: number,
+		pitch: number,
+	) {
 
 		const props = source.userData.logicProperties || {};
+		if (props.mode === "frame") {
+			sceneCamera.fov = Number(props.fov ?? 60);
+			sceneCamera.far = 1000;
+			sceneCamera.updateProjectionMatrix();
+			this.applyFraming(sceneCamera, source, props, dt, frameState);
+			return;
+		}
 		const offset = Number(props.eyeHeightOffset ?? 0);
 		const position = source.getWorldPosition(new THREE.Vector3());
 		if (offset) position.y += offset;
@@ -529,7 +656,7 @@ export class LogicCameraSystem {
 		sceneCamera.updateProjectionMatrix();
 
 		if (props.mode === "free_rotation") {
-			const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, "YXZ"));
+			const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, "YXZ"));
 			sceneCamera.quaternion.copy(quat);
 		} else {
 			sceneCamera.quaternion.copy(source.getWorldQuaternion(new THREE.Quaternion()));
@@ -551,9 +678,11 @@ export class LogicCameraSystem {
 	}
 
 	handleKeyDown(event: KeyboardEvent) {
+		if (isTextInput(event.target) || isTextInput(document.activeElement)) return;
 		const key = event.key.toLowerCase();
 
 		if (key === "escape") {
+			if (this.activeGameplayCamera) return;
 			event.preventDefault();
 			this.closeCameraPanel();
 			return;
@@ -625,9 +754,15 @@ export class LogicCameraSystem {
 			}
 			this.previewSharedRenderer.setSize(260, 148);
 
-			previewCamera.position.copy(cameraObject.getWorldPosition(new THREE.Vector3()));
-			previewCamera.quaternion.copy(cameraObject.getWorldQuaternion(new THREE.Quaternion()));
 			previewCamera.fov = Number(cameraObject.userData.logicProperties?.fov ?? 60);
+			const framing = cameraObject.userData.logicProperties?.mode === "frame" ? this.computeFraming(cameraObject, previewCamera.fov, 260 / 148) : null;
+			if (framing) {
+				previewCamera.position.copy(framing.position);
+				previewCamera.lookAt(framing.target);
+			} else {
+				previewCamera.position.copy(cameraObject.getWorldPosition(new THREE.Vector3()));
+				previewCamera.quaternion.copy(cameraObject.getWorldQuaternion(new THREE.Quaternion()));
+			}
 			previewCamera.far = Number(cameraObject.userData.logicProperties?.far ?? 80);
 			previewCamera.updateProjectionMatrix();
 

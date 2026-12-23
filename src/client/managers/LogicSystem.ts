@@ -791,7 +791,7 @@ export class LogicSystem {
 					const isLogicLight = child.userData.mapObjectType === "logic_light";
 					const isRoadTrack = child.userData.mapObjectType === "road_track";
 
-					if (isSpawn || isButton || isCollision || isTarget || isLogicCamera || isCameraPanel || isInteractiveZone || hasWaypoints || isDamageController || hasDamage || isLogicLight || isRoadTrack) {
+					if (child.userData.mapObjectType === "viper_actor" || isSpawn || isButton || isCollision || isTarget || isLogicCamera || isCameraPanel || isInteractiveZone || hasWaypoints || isDamageController || hasDamage || isLogicLight || isRoadTrack) {
 						logicObjects.push(child);
 					}
 				}
@@ -2240,6 +2240,7 @@ export class LogicSystem {
 
 	getHumanReadableName(type: string) {
 		switch (type) {
+			case "viper_actor": return "Personaje";
 			case "spawn_point": return "Punto de Spawn";
 			case "movement_object": return "Objetos con Movimiento";
 			case "interaction_button": return "Botones Interactivos";

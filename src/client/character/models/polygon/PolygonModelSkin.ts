@@ -55,6 +55,8 @@ export class PolygonModelSkin implements ICharacterModel {
 
   /** Dances and emotes, layered on top of the animation system. */
   emotePlayer = new EmotePlayer();
+  private disposed = false;
+  private skinRequest = 0;
 
   constructor(scene: THREE.Scene, isLocal = true) {
     this.scene = scene;
@@ -279,7 +281,14 @@ export class PolygonModelSkin implements ICharacterModel {
   applySkinTexture(url: string) {
     if (!this.model) return;
 
+    const request = ++this.skinRequest;
     this.textureLoader.load(url, (texture) => {
+      if (this.disposed || request !== this.skinRequest) { texture.dispose(); return; }
+      const previous = new Set<THREE.Texture>();
+      this.model?.traverse((node: any) => {
+        for (const material of (Array.isArray(node.material) ? node.material : node.material ? [node.material] : [])) if (material.map) previous.add(material.map);
+      });
+      previous.forEach((old) => old.dispose());
       texture.magFilter = THREE.NearestFilter;
       texture.minFilter = THREE.NearestFilter;
       texture.colorSpace = THREE.SRGBColorSpace;
@@ -910,6 +919,24 @@ export class PolygonModelSkin implements ICharacterModel {
 
     // Hide character model
     this.setVisible(false);
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.skinRequest++;
+    this.emotePlayer.cancel();
+    this.clearDebris();
+    const resources = new Set<any>();
+    this.model?.traverse((node: any) => {
+      if (node.geometry) resources.add(node.geometry);
+      for (const material of (Array.isArray(node.material) ? node.material : node.material ? [node.material] : [])) {
+        if (material.map) resources.add(material.map);
+        resources.add(material);
+      }
+    });
+    resources.forEach((resource) => resource.dispose());
+    if (this.model) this.scene.remove(this.model);
+    this.model = null;
   }
 
   clearDebris() {

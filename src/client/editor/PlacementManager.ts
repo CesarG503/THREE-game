@@ -1420,7 +1420,7 @@ export class PlacementManager {
 
             const gridSize = this.gridSize || 1;
             let targetPos = hit.point.clone();
-	            const surfaceAlignedTypes = ["interaction_button", "target", "gravity_pad", "impulse_jump", "impulse_lateral", "impulse_neon", "farming_zone", "fuel_zone", "logic_camera", "camera_panel", "camera_prop", "cone", "spiked_floor", "grass"];
+	            const surfaceAlignedTypes = ["interaction_button", "target", "gravity_pad", "impulse_jump", "impulse_lateral", "impulse_neon", "farming_zone", "fuel_zone", "logic_camera", "camera_panel", "camera_prop", "viper_actor", "cone", "spiked_floor", "grass"];
 
             // --- Snapping Logic ---
             if (this.snapToGrid || this.aerialGridActive) {

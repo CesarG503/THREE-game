@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { createDefaultActor } from "../../../server/shared/actorContract";
 import { TerrainPanel } from "./TerrainPanel";
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
 import { shaderProps, isShaderProp, shaderControls } from "../fx/ShaderProps";
@@ -249,6 +250,10 @@ export class ConstructionMenu {
     generateLogicLibrary() {
         // Logic Objects
         this.logicItems = [];
+
+        const actor = new MapObjectItem("viper_actor", "Personaje", "viper_actor", "", 0x88aaff, { x: 0.8, y: 1.8, z: 0.8 });
+        actor.logicProperties = { actor: createDefaultActor() };
+        this.logicItems.push(actor);
 
         // Player Spawn
         const spawn = new MapObjectItem(
@@ -4573,6 +4578,7 @@ export class ConstructionMenu {
         container.innerHTML = "";
 
         const groups = [
+            { title: "Personajes", types: ["viper_actor"] },
             {
                 title: "Bases y Señales",
                 types: ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", "target", "gravity_sphere", "damage_controller"]

@@ -868,6 +868,7 @@ export function animate(this: any) {
 
 	this.updateMovementLogic(dt);
 	this.raceRuntime?.update(dt);
+	this.actorSystem?.update(dt);
 	this.updateCollisionLogic(dt);
 	this.updateButtonInteraction(dt);
 

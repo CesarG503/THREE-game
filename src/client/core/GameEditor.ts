@@ -216,7 +216,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 			);
 
 			if (data.logicProperties) {
-				const cleanProps = { ...data.logicProperties };
+				const cleanProps = data.type === "viper_actor" ? structuredClone(data.logicProperties) : { ...data.logicProperties };
 				delete cleanProps._lastDamageTime;
 				delete cleanProps._isInside;
 				if (cleanProps.accumulatedDamage !== undefined) {
@@ -609,7 +609,7 @@ export function _loadSingleMapObject(this: any, data: any) {
 		data.textureSettings || null
 	);
 	if (data.logicProperties) {
-		const cleanProps = { ...data.logicProperties };
+		const cleanProps = data.type === "viper_actor" ? structuredClone(data.logicProperties) : { ...data.logicProperties };
 		delete cleanProps._lastDamageTime;
 		delete cleanProps._isInside;
 		if (cleanProps.accumulatedDamage !== undefined) {

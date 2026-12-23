@@ -52,6 +52,7 @@ import { setupMultiplayerUI, updateConnectionStatus, handleRemoteShoot } from ".
 import { buildEnvironment, loadLevelFromFile, updateEnvironmentConfig, updateEnvironmentLighting } from "./core/GameEnvironment";
 import { setupEditorUI, saveMap, loadMap, useCurrentItem, _loadSingleMapObject, deleteObjectByUuid, broadcastObjectUpdate, setObjectBodyType, updateButtonInteraction, emitSignal, triggerButton, updateCollisionLogic, updateMovementLogic, triggerGravitySphere } from "./core/GameEditor";
 import { regenerateObjectPhysics, updateObjectPhysics } from "./core/GamePhysics";
+import { ActorSystem } from "./actors/ActorSystem";
 import { RaceRuntime } from "./managers/RaceRuntime";
 import { GameHUD } from "./ui/GameHUD";
 import { ObjectInspector } from "./ui/ObjectInspector";
@@ -84,6 +85,7 @@ export class Game {
 	playerConfigManager: any;
 	hud: any;
 	readonly raceRuntime = new RaceRuntime(this);
+	readonly actorSystem = new ActorSystem(this);
 	floatingTextManager: any;
 	emoteWheel: EmoteWheel | null = null;
 	/** The emote wheel or emote studio while one is open (InteractionCoordinator treats it as an overlay). */
@@ -1145,6 +1147,7 @@ export class Game {
 
 	dispose() {
 		this.raceRuntime.reset();
+		this.actorSystem.dispose();
 		if (this.isDisposed) return;
 		this.isDisposed = true;
 		this.interaction?.dispose();

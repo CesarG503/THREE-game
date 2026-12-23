@@ -901,7 +901,7 @@ export class CameraController {
             (!Array.isArray(road.heightPoints) || road.heightPoints.every((point: any) => Math.abs(Number(point?.height) || 0) < 0.01));
           if (flat) return true;
         }
-        if (parent.userData.isSensor || parent.userData.isTrigger || parent.userData.isPlayer || parent.userData.ignoreRaycast || parent.userData.logicProperties?.isTraversable === true) {
+        if (parent.userData.isSensor || parent.userData.isTrigger || parent.userData.isPlayer || parent.userData.isActor || parent.userData.mapObjectType === "viper_actor" || parent.userData.ignoreRaycast || parent.userData.logicProperties?.isTraversable === true) {
           return true;
         }
 

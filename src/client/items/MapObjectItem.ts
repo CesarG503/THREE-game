@@ -4,6 +4,7 @@ import { motorbikeCollider } from "../vehicles/MotorbikePhysics";
 import { createCurvedGeometry, curvatureCollider, resolveCurvature, type CurvatureSettings } from "../utils/CurvatureUtils";
 import { orientationFromRotation } from '../vehicles/VehicleGravity';
 import * as THREE from "three";
+import { createDefaultActor } from "../../../server/shared/actorContract";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { createMotorbikeModel } from "../vehicles/MotorbikeModel";
 import { normalizeMotorbikeSettings } from "../vehicles/MotorbikeSettings";
@@ -901,6 +902,14 @@ export class MapObjectItem extends Item {
 
       const col = RAPIER.ColliderDesc.cuboid(0.28, 0.45, 0.28);
       collidersDesc.push(col);
+    } else if (this.type === "viper_actor") {
+      const group = new THREE.Group();
+      const selection = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.8, 0.8), new THREE.MeshBasicMaterial({ visible: false }));
+      selection.position.y = 0.9;
+      group.add(selection);
+      (group as any).dispose = () => { selection.geometry.dispose(); selection.material.dispose(); };
+      object3D = group;
+      this.logicProperties ??= { actor: createDefaultActor() };
     } else if (this.type === "logic_camera") {
       const group: any = new THREE.Group();
       const isEditor = window.location.pathname.includes("/editor");
@@ -1738,7 +1747,7 @@ export class MapObjectItem extends Item {
     }
 
     object3D.position.copy(position);
-    const surfaceAlignedTypes = ["interaction_button", "target", "gravity_pad", "impulse_jump", "impulse_lateral", "impulse_neon", "farming_zone", "fuel_zone", "logic_camera", "camera_panel", "camera_prop", "cone", "spiked_floor", "grass"];
+    const surfaceAlignedTypes = ["interaction_button", "target", "gravity_pad", "impulse_jump", "impulse_lateral", "impulse_neon", "farming_zone", "fuel_zone", "logic_camera", "camera_panel", "camera_prop", "viper_actor", "cone", "spiked_floor", "grass"];
     const isSurfaceAligned = surfaceAlignedTypes.includes(this.type);
     if (!isSurfaceAligned && this.type !== "motorbike" && this.type !== "spawn_point" && this.type !== "tube" && !isCenterPosition) {
       object3D.position.y += this.scale.y / 2;
@@ -1772,7 +1781,7 @@ export class MapObjectItem extends Item {
     object3D.userData.textureSettings = { ...this.textureSettings };
 
     if (this.logicProperties) {
-      object3D.userData.logicProperties = { ...this.logicProperties };
+      object3D.userData.logicProperties = this.type === "viper_actor" ? structuredClone(this.logicProperties) : { ...this.logicProperties };
       if (this.type === 'motorbike') object3D.userData.logicProperties.gravityOrientation = orientationFromRotation(object3D.quaternion);
     }
 
@@ -1795,7 +1804,7 @@ export class MapObjectItem extends Item {
       if (object3D.roadSettings.structures) object3D.rebuildRoadPhysics();
     }
 
-    if (this.type !== "road_track" && world && RAPIER) {
+    if (this.type !== "road_track" && this.type !== "viper_actor" && world && RAPIER) {
       const bodyDesc = RAPIER.RigidBodyDesc.fixed()
         .setTranslation(object3D.position.x, object3D.position.y, object3D.position.z)
         .setRotation(object3D.quaternion);

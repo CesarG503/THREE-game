@@ -3104,7 +3104,9 @@ export class ObjectInspector {
             }
         }
 
-        this.logicItemsManager.renderAll(this.logicContainer, props, updateProp)
+        // A character has its own panel; the generic sections would leave their defaults in its data.
+        if (this.selectedObject?.userData.mapObjectType === "viper_actor") this.logicContainer.replaceChildren();
+        else this.logicItemsManager.renderAll(this.logicContainer, props, updateProp)
         if (this.selectedObject instanceof ShaderProp) {
             for (const { key, label, min, max, initial } of shaderControls(this.selectedObject.userData.mapObjectType)) {
                 const { container, input } = this.createNumberInput(label, value => {

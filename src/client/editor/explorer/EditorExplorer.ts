@@ -2035,7 +2035,8 @@ export class EditorExplorer {
 					const collidables = rawTargets.filter((c: any) => !c.isSprite && c.type !== "Sprite");
 
 					const hits = raycaster.intersectObjects(collidables, true);
-					const groundHit = hits.find((h: any) => {
+					// The surface nearest to the creator's own height: indoors that is the floor, not the roof.
+					const groundHit = hits.filter((h: any) => {
 						let obj = h.object;
 						while (obj) {
 							if (obj.userData?.isEditableMapObject || obj.userData?.isTerrain || obj.userData?.mapObjectType === "wall" || obj.userData?.mapObjectType === "floor") {
@@ -2044,7 +2045,7 @@ export class EditorExplorer {
 							obj = obj.parent;
 						}
 						return false;
-					});
+					}).sort((a: any, b: any) => Math.abs(a.point.y - charPos.y) - Math.abs(b.point.y - charPos.y))[0];
 
 					if (groundHit) {
 						targetY = groundHit.point.y + 0.05;
@@ -2076,7 +2077,9 @@ export class EditorExplorer {
 			}
 		}
 
-		const spawnPos = this.calculateSpawnPlacement(4.5);
+		// A copy never goes inside its own original.
+		if (targetParent && this.clipboard.isCopiedRoot(targetParent)) targetParent = this.hierarchy.getNode(targetParent)?.parentId ?? null;
+		const spawnPos = this.copyPlacement(4.5);
 		const prepared = this.clipboard.preparePaste(spawnPos, targetParent);
 		if (!prepared) return;
 
@@ -2133,7 +2136,7 @@ export class EditorExplorer {
 
 		// El duplicado debe crearse como hermano del original (targetParent = firstNode.parentId)
 		const targetParent = firstNode.parentId;
-		const spawnPos = this.calculateSpawnPlacement(3.0);
+		const spawnPos = this.copyPlacement(3.0);
 		const prepared = this.clipboard.preparePaste(spawnPos, targetParent);
 		if (!prepared) return;
 
@@ -2337,6 +2340,11 @@ export class EditorExplorer {
 	}
 
 	/** Far enough ahead for the whole prefab to appear in front of the creator instead of around them. */
+	private copyPlacement(distance: number): { x: number; y: number; z: number } {
+		const occupied = this.game.sceneManager.scene.children.filter((o: any) => o.userData.isEditableMapObject && !o.userData.isEditorGroupPivot && Math.max(o.userData.originalScale?.x ?? 0, o.userData.originalScale?.z ?? 0) < 30).map((o: any) => o.position);
+		return this.clipboard.besideOriginal(occupied) ?? this.calculateSpawnPlacement(distance);
+	}
+
 	private insertDistance(data: PrefabDataPayload): number {
 		let reach = 0;
 		for (const o of data.objects) reach = Math.max(reach, Math.hypot(o.pos.x - data.pivot.x, o.pos.z - data.pivot.z) + Math.max(Number(o.originalScale?.x) || 0, Number(o.originalScale?.z) || 0) / 2);

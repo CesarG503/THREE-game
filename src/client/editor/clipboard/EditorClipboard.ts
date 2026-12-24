@@ -160,6 +160,33 @@ export class EditorClipboard {
 		return true;
 	}
 
+	isCopiedRoot(id: string): boolean {
+		return !!this.payload?.rootNodeIds.includes(id);
+	}
+
+	/**
+	 * Un objeto suelto va delante del creador. Una construcción grande caería sobre él o sobre la original:
+	 * su copia va al lado de la original, a la misma altura, en el primer lugar que no pise otra igual de cerca.
+	 */
+	besideOriginal(occupied: { x: number; z: number }[]): { x: number; y: number; z: number } | null {
+		if (!this.payload) return null;
+		const { referencePivot: pivot, objectsData } = this.payload;
+		let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+		for (const { pos, originalScale: size } of objectsData) {
+			// Media diagonal en planta: vale para cualquier giro.
+			const reach = Math.hypot(Number(size?.x) || 0, Number(size?.z) || 0) / 2;
+			minX = Math.min(minX, pos.x - reach); maxX = Math.max(maxX, pos.x + reach);
+			minZ = Math.min(minZ, pos.z - reach); maxZ = Math.max(maxZ, pos.z + reach);
+		}
+		const width = maxX - minX;
+		if (objectsData.length < 2 || !(Math.max(width, maxZ - minZ) > 5)) return null;
+		for (let i = 1; i <= 12; i++) {
+			const dx = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * (width + 2);
+			if (!occupied.some(({ x, z }) => x > minX + dx && x < maxX + dx && z > minZ && z < maxZ)) return { ...pivot, x: pivot.x + dx };
+		}
+		return null;
+	}
+
 	/**
 	 * Prepara los datos duplicados/pegados remapeando UUIDs, parentId y referencias lógicas internas.
 	 */

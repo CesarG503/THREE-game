@@ -426,13 +426,6 @@ export class Game {
 			this.playerConfigManager.applyConfiguration();
 		};
 
-		this.networkManager.onSimulationControl = (action: any, state: any) => {
-			console.log(`[Collab] Control de Simulación Global recibido: ${action}`, state);
-			if (this.constructionMenu && this.constructionMenu.logicSystem) {
-				this.constructionMenu.logicSystem.handleSimulationControlMessage(action, state);
-			}
-		};
-
 		this.networkManager.onPlayerShoot = (playerId: any, startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any, hasTrajectoryLine: any, customTracerVFX = "Ninguno", customImpactVFX = "Ninguno", tracerDestroyOnCollision = false, tracerStayForever = false, tracerCollisionVFX = "Ninguno", meta: any = null) => {
 			this.handleRemoteShoot(startPos, direction, type, speed, damage, drop, rebote, hasImpactEffect, hasTracer, hasTrajectoryLine, customTracerVFX, customImpactVFX, tracerDestroyOnCollision, tracerStayForever, tracerCollisionVFX, playerId, meta);
 		};

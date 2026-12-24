@@ -1,3 +1,4 @@
+import { flowGraph } from "../../../server/shared/flowGraph"
 import type { DayBlock, DayPlan } from "../../../server/shared/daySync"
 import type { MotionPlan } from "../../../server/shared/motionClock"
 import { checkpointSignals } from "../checkpoints/CheckpointCircuit"
@@ -47,7 +48,9 @@ function names(ids: any[], single?: string) {
 }
 
 export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "inputs" | "once" | "motions" | "blocks" | "logicDeath"> {
-  const signals = matchSignals(game, blocks)
+  const graph = flowGraph(blocks)
+  const active = graph.blocks.filter((_, i) => graph.reachable.has(i))
+  const signals = matchSignals(game, active)
   const motions: MotionPlan[] = []
   const scene = game.sceneManager?.scene
   const points = new Map<string, {x: number; y: number; z: number}>()
@@ -77,7 +80,7 @@ export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "inputs"
         start: seq.triggerType === "signal" ? names(seq.triggerSignals, seq.triggerSignal) : [], toggle: index === 0 ? toggle : [] })
     })
   }
-  const wanted = new Set(blocks.map(b => b.listen))
+  const wanted = new Set(active.map(b => b.listen))
   const baseMode = game.deathManager?.getBaseActiveMode?.()
   const logicDeath = baseMode && {
     enabled: !!baseMode.enabledCauses.logic,
@@ -89,6 +92,6 @@ export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "inputs"
     logicDeath,
     inputs: signals.filter(s => s.input && (s.once || wanted.has(s.id)) && !["kill_player","trap_kill","checkpoint","set_checkpoint"].includes(s.id)).map(s => s.id),
     once: signals.filter(s => s.once).map(s => s.id), motions,
-    blocks: blocks.map(b => b.checkpointMode === "object" && b.pointId ? { ...b, point: points.get(b.pointId) } : b)
+    blocks: graph.blocks.map((b, i) => graph.reachable.has(i) && b.checkpointMode === "object" && b.pointId ? { ...b, point: points.get(b.pointId) } : b)
   }
 }

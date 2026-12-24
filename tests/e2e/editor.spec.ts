@@ -3939,10 +3939,10 @@ test('a late multiplayer player renders the shared day and shaders without repea
       const logic = g.constructionMenu.logicSystem;
       logic.gameConfig.environmentCycle.enabled = false;
       logic.gameConfig.sequences = [
-        { type: 'wait_signal', listen: 'boton' },
-        { type: 'checkpoint', checkpointMode: 'fixed', point: { x: 6, y: 7, z: 8 } },
-        { type: 'emit_signal', signalName: 'efecto_pasado' },
-        { type: 'time_wait', duration: 120, signalStart: 'reloj' },
+        { type: 'wait_signal', listen: 'boton', next: 'save' },
+        { id: 'save', next: 'fx', type: 'checkpoint', checkpointMode: 'fixed', point: { x: 6, y: 7, z: 8 } },
+        { id: 'fx', next: 'timer', type: 'emit_signal', signalName: 'efecto_pasado' },
+        { id: 'timer', type: 'time_wait', duration: 120, signalStart: 'reloj' },
       ];
       logic.playConfig();
     });
@@ -4025,5 +4025,63 @@ test('visual match graph edits links, drags, undoes, runs two lanes and saves a 
   expect(result.cp).toHaveLength(3);
   await menu.getByTitle('Detener / Reiniciar').click();
   await expect(flow.getByRole('button', {name:'Ver ejemplos'})).toBeEnabled();
+  expect(errors).toEqual([]);
+});
+
+test('visual match graph traces only the connected branch including instant signals and clears on stop', async ({page},info) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.keyboard.press('e');
+  const menu = page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow = menu.locator('.match-flow');
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const logic = g.constructionMenu.logicSystem;
+    logic.gameConfig.sequences = [
+      {type:'time_wait',duration:2,id:'start',next:'end',x:0,y:0},
+      {type:'condition',listen:'boton',id:'decision',next:'yes',alternate:'no',x:260,y:0},
+      {type:'emit_signal',signalName:'cerrar',id:'no',next:'end',x:540,y:155},
+      {type:'emit_signal',signalName:'abrir',id:'yes',next:'end',x:540,y:0},
+      {type:'end_game',id:'end',x:260,y:260}
+    ];
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+  });
+  await expect(flow.locator('[data-offline=true]')).toHaveCount(3);
+  const play = menu.getByTitle('Iniciar Simulación',{exact:true});
+  const stop = menu.getByTitle('Detener / Reiniciar');
+  await play.click();
+  await expect(flow.locator('[data-running=true]')).toHaveAttribute('data-id','start');
+  await page.evaluate(()=> (window as any).game.constructionMenu.logicSystem.updateGameLogic(2));
+  await expect(flow.locator('.mf-trace button')).toHaveCount(2);
+  await expect(flow.locator('path[data-taken=true]')).toHaveCount(1);
+  await expect(flow.locator('[data-visited=true]')).toHaveCount(2);
+  await expect(flow.locator('.mf-trace')).not.toContainText('Condición');
+  await stop.click();
+  await expect(flow.locator('[data-visited=true]')).toHaveCount(0);
+  await flow.locator('[data-id=start] b').click();
+  await flow.getByLabel('Seguir', {exact:true}).selectOption('decision');
+  await play.click();
+  await page.evaluate(()=> (window as any).game.constructionMenu.logicSystem.updateGameLogic(2));
+  await expect(flow.locator('.mf-trace')).toContainText('No → 03');
+  await expect(flow.locator('.mf-trace')).toContainText('cerrar');
+  await expect(flow.locator('.mf-trace')).not.toContainText('abrir');
+  await expect(flow.locator('path[data-taken=true]')).toHaveCount(3);
+  await page.screenshot({path:info.outputPath('recorrido.png')});
+  await menu.getByTitle('Ver paso anterior del recorrido').click();
+  await expect(flow.locator('.mf-trace .on')).toContainText('Fin de partida');
+  await flow.locator('.mf-trace button').filter({hasText:'cerrar'}).click();
+  await expect(flow.locator('[data-selected=true]')).toHaveAttribute('data-id','no');
+  await expect(flow.locator('.mf-trace button')).toHaveCount(4);
+  await stop.click();
+  await play.click();
+  await page.evaluate(()=> {
+    const g = (window as any).game;
+    g.emitSignal('boton');
+    g.constructionMenu.logicSystem.updateGameLogic(2);
+  });
+  await expect(flow.locator('.mf-trace')).toContainText('Sí → 04');
+  await expect(flow.locator('.mf-trace')).toContainText('abrir');
+  await expect(flow.locator('.mf-trace')).not.toContainText('cerrar');
   expect(errors).toEqual([]);
 });

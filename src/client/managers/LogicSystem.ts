@@ -1,4 +1,3 @@
-import { DayCycle } from "../platform/dayCycle";
 import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
 import { CheckpointEditor } from "../checkpoints/CheckpointEditor";
 import { FuelZoneLogic } from '../ui/logic_items/FuelZoneLogic';
@@ -540,72 +539,15 @@ export class LogicSystem {
 
 	// --- SIMULATION CONTROLS ---
 
-	private cycleSnapshot() {
-		const cycle = this.game.dayCycle;
-		return cycle?.linked ? { cycle: { day: cycle.day, seed: cycle.seed, hour: this.game.environmentConfig.timeOfDay } } : {};
-	}
-
-	playConfig(isFromNetwork = false, snapshot?: { day: number; seed: number; hour: number }) {
-		const link = this.gameConfig.environmentCycle;
-		if (!isFromNetwork && (link?.enabled || this.gameConfig.sequences?.length || this.game.roomDay?.linked) && this.game.roomDay?.control("play", true)) return;
-		if (!this.gameConfig.sequences.length && !link?.enabled) return;
-		if (link?.enabled && this.game.environmentConfig) {
-			const env = this.game.environmentConfig;
-			const fresh = !this.game.dayCycle?.linked || (snapshot && this.game.dayCycle.seed !== snapshot.seed);
-			if (fresh) {
-				const cycle = new DayCycle(env, link.startHour ?? 0, true, snapshot?.seed);
-				this.game.dayCycle = cycle;
-				cycle.start(signal => this.broadcastSignal(signal));
-			}
-			if (snapshot) this.game.dayCycle.seek(snapshot.day, snapshot.hour);
-			env.enableDayNightCycle = env.isCycleSimulating = true;
-			this.game.updateEnvironmentLighting?.();
-			this.game.constructionMenu?.refreshSettings?.();
-		}
-		if (!this.configRuntime.hasStarted) {
-			// First Start
-			this.configRuntime.hasStarted = true;
-			this.configRuntime.currentIndex = 0;
-			this.configRuntime.timer = 0;
-			this.configRuntime.totalTime = 0;
-			console.log("Simulation Started");
-		}
-		this.configRuntime.isPlaying = true;
-		this.configRuntime.isPaused = false;
-		if (this.configPanel) this.configPanel.updatePlayState(true, false);
-
-		if (!isFromNetwork && this.game.networkManager) {
-			this.game.networkManager.sendSimulationControl("play", {
-				...this.cycleSnapshot(),
-				hasStarted: this.configRuntime.hasStarted,
-				currentIndex: this.configRuntime.currentIndex,
-				timer: this.configRuntime.timer,
-				totalTime: this.configRuntime.totalTime
-			});
+	// Simulación local y multijugador comparten el mismo intérprete de conexiones.
+	playConfig() {
+		if (this.gameConfig.environmentCycle?.enabled || this.gameConfig.sequences?.length || this.game.roomDay?.linked) {
+			this.game.roomDay?.control("play", true);
 		}
 	}
 
-	pauseConfig(isFromNetwork = false) {
-		if (!isFromNetwork && this.game.roomDay?.linked && this.game.roomDay.control("pause", true)) return;
-		if (this.configRuntime.isPlaying || isFromNetwork) {
-			this.configRuntime.isPlaying = false; // Stop update loop logic
-			this.configRuntime.isPaused = true; // Mark as paused (not stopped)
-			if (this.game.dayCycle?.linked) {
-				this.game.environmentConfig.enableDayNightCycle = this.game.environmentConfig.isCycleSimulating = false;
-				this.game.constructionMenu?.refreshSettings?.();
-			}
-			console.log("Simulation Paused");
-			if (this.configPanel) this.configPanel.updatePlayState(true, true); // Playing but Paused
-
-			if (!isFromNetwork && this.game.networkManager) {
-				this.game.networkManager.sendSimulationControl("pause", {
-					...this.cycleSnapshot(),
-					currentIndex: this.configRuntime.currentIndex,
-					timer: this.configRuntime.timer,
-					totalTime: this.configRuntime.totalTime
-				});
-			}
-		}
+	pauseConfig() {
+		if (this.game.roomDay?.linked) this.game.roomDay.control("pause", true);
 	}
 
 	stopConfig(isFromNetwork = false) {
@@ -630,171 +572,10 @@ export class LogicSystem {
 			this.configPanel.updatePlayState(false, false);
 		}
 		console.log("Simulation Stopped");
-
-		if (!isFromNetwork && this.game.networkManager) {
-			this.game.networkManager.sendSimulationControl("stop", null);
-		}
-	}
-
-	stepConfig(dir: number, isFromNetwork = false) {
-		if (!isFromNetwork && this.game.roomDay?.linked && this.game.roomDay.control("step", true, dir)) return;
-		if (this.gameConfig.sequences.length === 0) return;
-
-		// If HUD was showing, hide it when stepping away from the block?
-		// Or keep it? Let's hide to reset state visual
-		this.hud.hideTimer();
-
-		let newIdx = this.configRuntime.currentIndex + dir;
-		if (newIdx < 0) newIdx = 0;
-		if (newIdx > this.gameConfig.sequences.length) newIdx = this.gameConfig.sequences.length;
-
-		this.configRuntime.currentIndex = newIdx;
-		this.configRuntime.timer = 0; // Reset timer for new block
-
-		if (this.configPanel) this.configPanel.highlightBlock(this.configRuntime.currentIndex);
-
-		if (!isFromNetwork && this.game.networkManager) {
-			this.game.networkManager.sendSimulationControl("step", { dir: dir, currentIndex: this.configRuntime.currentIndex });
-		}
-	}
-
-	handleSimulationControlMessage(action: any, state: any) {
-		if (this.game.roomDay?.linked || (this.game.networkManager?.supportsRoomDay && (state?.cycle || this.gameConfig.environmentCycle?.enabled))) return;
-		if (state) {
-			if (state.hasStarted !== undefined) this.configRuntime.hasStarted = state.hasStarted;
-			if (state.currentIndex !== undefined) this.configRuntime.currentIndex = state.currentIndex;
-			if (state.timer !== undefined) this.configRuntime.timer = state.timer;
-			if (state.totalTime !== undefined) {
-				this.configRuntime.totalTime = state.totalTime;
-				if (this.configPanel) this.configPanel.updateTotalTime(this.configRuntime.totalTime);
-			}
-		}
-
-		switch (action) {
-			case "play":
-				this.playConfig(true, state?.cycle);
-				break;
-			case "pause":
-				if (state?.cycle && this.game.dayCycle?.linked) this.game.dayCycle.seek(state.cycle.day, state.cycle.hour);
-				this.pauseConfig(true);
-				break;
-			case "stop":
-				this.stopConfig(true);
-				break;
-			case "step":
-				this.stepConfig(0, true); // Force update UI position
-				if (this.configPanel) this.configPanel.highlightBlock(this.configRuntime.currentIndex);
-				break;
-		}
 	}
 
 	updateGameLogic(dt: number) {
-		if (this.game.roomDay?.linked) return this.game.roomDay.advanceLocal(dt);
-
-		// Highlight UI even if paused/stopped if index exists (Visualization)
-		if (this.configPanel) {
-			this.configPanel.highlightBlock(this.configRuntime.currentIndex);
-		}
-
-		if (!this.configRuntime.isPlaying) return;
-
-		const cycle = this.game.dayCycle;
-		const seq = this.gameConfig.sequences;
-		const block = seq[this.configRuntime.currentIndex];
-		if (!block && (seq.length || !cycle?.linked)) {
-			this.stopConfig();
-			return;
-		}
-
-		const advance = (seconds: number) => {
-			if (cycle?.linked) cycle.advance(seconds, (signal: string) => this.broadcastSignal(signal));
-			this.configRuntime.totalTime += seconds;
-			this.configPanel?.updateTotalTime(this.configRuntime.totalTime);
-		};
-		if (!block) {
-			advance(dt);
-			return;
-		}
-		if (block.type !== "time_wait") advance(dt);
-
-		// --- EXECUTE BLOCK ---
-		if (block.type === "start_signal" || block.type === "emit_signal") {
-			const signalName = block.signalName || "signal";
-			console.log("Broadcasting Signal:", signalName);
-			this.broadcastSignal(signalName);
-			this.configRuntime.currentIndex++;
-			this.configRuntime.timer = 0;
-		} else if (block.type === "time_wait") {
-			const prevTime = this.configRuntime.timer;
-			const currTime = prevTime + dt;
-			this.configRuntime.timer = currTime;
-
-			// --- 1. Start Signal ---
-			if (prevTime === 0 && dt > 0 && block.signalStart) {
-				console.log("Broadcasting Start Signal:", block.signalStart);
-				this.broadcastSignal(block.signalStart);
-			}
-
-			// Cross each sequence signal on the shared clock, even after a slow frame.
-			let cursor = prevTime;
-			const crossed = block.intervalSignals?.filter((sig: any) => prevTime < sig.time && currTime >= sig.time) ?? [];
-			for (const sig of crossed.sort((a: any, b: any) => a.time - b.time)) {
-				advance(sig.time - cursor);
-				cursor = sig.time;
-				this.broadcastSignal(sig.signal);
-			}
-			advance(currTime - cursor);
-
-			const remaining = Math.max(0, block.duration - currTime);
-
-			if (block.showTimer) {
-				this.hud.updateTimer(remaining, block.timerStyle, block.timerPosition);
-			} else {
-				this.hud.hideTimer();
-			}
-
-			// --- 3. End Signal & Finish ---
-			if (currTime >= block.duration) {
-				console.log("Time Wait Finished");
-
-				if (block.signalEnd) {
-					console.log("Broadcasting End Signal:", block.signalEnd);
-					this.broadcastSignal(block.signalEnd);
-				}
-
-				this.configRuntime.currentIndex++;
-				this.configRuntime.timer = 0;
-				this.hud.hideTimer(); // Clean up when done
-			}
-		} else if (block.type === "kill_player" || block.type === "trap_kill") {
-			console.log("Kill player triggered by sequence logic");
-			if (this.game?.deathManager && this.game?.character && !this.game.character.isDead) {
-				this.game.deathManager.handleDeath({
-					cause: "logic",
-					details: block.message || "Eliminado por lógica de mapa"
-				});
-			}
-			this.configRuntime.currentIndex++;
-			this.configRuntime.timer = 0;
-		} else if (block.type === "checkpoint" || block.type === "set_checkpoint") {
-			console.log("Checkpoint triggered by sequence logic");
-			if (this.game?.deathManager && this.game?.character) {
-				this.game.deathManager.setCheckpoint(this.game.character.getPosition());
-			}
-			this.configRuntime.currentIndex++;
-			this.configRuntime.timer = 0;
-		} else if (block.type === "end_game") {
-			console.log("Game Over Triggered by Logic");
-			this.configRuntime.isPlaying = false;
-			this.hud.hideTimer();
-			alert("¡Fin de la Partida!");
-			this.stopConfig();
-		} else if (block.type === "loop_game") {
-			console.log("Looping Game Sequence");
-			this.configRuntime.currentIndex = 0;
-			this.configRuntime.timer = 0;
-			this.hud.hideTimer();
-		}
+		if (this.game.roomDay?.linked) this.game.roomDay.advanceLocal(dt);
 	}
 
 	/**

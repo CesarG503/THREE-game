@@ -1,4 +1,5 @@
-import type { DayBlock, FlowView } from "../../../server/shared/daySync"
+import { flowGraph } from "../../../server/shared/flowGraph"
+import type { DayBlock, FlowVisit, FlowView } from "../../../server/shared/daySync"
 import { matchSignals, type MatchSignal } from "../platform/matchSignals"
 import "./MatchFlowEditor.css"
 
@@ -91,6 +92,8 @@ export class MatchFlowEditor {
   private signals: MatchSignal[] = []
   private source?: DayBlock[]
   private blocks: Block[] = []
+  private reachable = new Set<number>()
+  private focused?: FlowVisit
   private lock = false
   private lastFlow?: FlowView
   private lastSecond = -1
@@ -150,19 +153,21 @@ export class MatchFlowEditor {
   render() {
     const authored: DayBlock[] = this.logic.gameConfig.sequences ??= []
     const live: DayBlock[] | undefined = this.logic.configRuntime.hasStarted ? this.game.roomDay?.activeBlocks : undefined
-    const source = live && live.length !== authored.length ? live : authored
+    const source = live ?? authored
+    const graph = flowGraph(source)
+    this.reachable = graph.reachable
     if (source !== this.source) {
       this.source = source
-      const ids = source.map((b, i) => b.id || "legacy-" + i)
-      this.blocks = source.map((b, i) => ({
-        ...b, type: aliases[b.type] || b.type, id: ids[i], x: b.x ?? i*246, y: b.y ?? 0,
-        next: b.next === undefined ? ids[i+1] ?? null : b.next,
-        alternate: b.alternate === undefined && b.type === "loop_game" ? ids[0] : b.alternate ?? null
+      this.blocks = graph.blocks.map((b, i) => ({
+        ...b, type: aliases[b.type] || b.type, x: b.x ?? i*246, y: b.y ?? 0
       }))
       this.selected.clear()
+      this.focused = undefined
       this.wiring = undefined
-      this.undo = []
-      this.redo = []
+      if (!live && !this.lock) {
+        this.undo = []
+        this.redo = []
+      }
       this.fit()
     }
     this.lock = !!this.logic.configRuntime.hasStarted
@@ -305,6 +310,11 @@ export class MatchFlowEditor {
     node.tabIndex = 0
     node.setAttribute("aria-label", (i+1) + " · " + title(b))
     node.onkeydown = e => { if (e.key === "Enter" && e.target === node) this.choose(b, e.shiftKey) }
+    if (!this.reachable.has(i)) {
+      node.dataset.offline = "true"
+      node.title = "Sin camino desde Inicio. Este bloque se ignora durante Play."
+      node.append(make("span","mf-entry","SIN CONEXIÓN"))
+    }
     if (i === 0) node.append(make("span","mf-entry","▶  INICIO · PLAY"))
     const row = make("div","mf-row")
     row.append(make("span","mf-dot"), make("b","",title(b)), make("span","mf-id",String(i+1).padStart(2,"0")))
@@ -347,7 +357,7 @@ export class MatchFlowEditor {
   private lines() {
     this.svg.replaceChildren()
     const all = new Map(this.blocks.map(b => [b.id,b]))
-    for (const b of this.blocks) ports(b).forEach((_,i) => {
+    for (const [index,b] of this.blocks.entries()) ports(b).forEach((_,i) => {
       const dest = all.get((i ? b.alternate : b.next) ?? "")
       if (!dest) return
       const x = b.x+184, y = b.y+62+i*24, tx = dest.x, ty = dest.y+35
@@ -357,6 +367,8 @@ export class MatchFlowEditor {
         "M"+x+" "+y+" C"+(x+44)+" "+y+" "+(x+44)+" "+bottom+" "+x+" "+bottom+
         " H"+tx+" C"+(tx-40)+" "+bottom+" "+(tx-40)+" "+ty+" "+tx+" "+ty
       const path = document.createElementNS("http://www.w3.org/2000/svg","path")
+      path.dataset.edge = index + ":" + i
+      if (!this.reachable.has(index)) path.setAttribute("opacity",".32")
       path.setAttribute("d",d+" m-10 -4 l6 4 -6 4")
       path.setAttribute("fill","none")
       path.setAttribute("stroke",i ? "#e9a95f" : "#55c6b3")
@@ -455,11 +467,69 @@ export class MatchFlowEditor {
     this.transform()
   }
 
+  browse(direction: number) {
+    const trace: FlowVisit[] = this.game.roomDay?.flow?.trace ?? []
+    if (!this.lock || !trace.length) return
+    const i = this.focused ? trace.indexOf(this.focused) : -1
+    const next = i < 0 ? (direction < 0 ? trace.length-1 : 0) : Math.max(0, Math.min(trace.length-1, i+direction))
+    this.focusVisit(trace[next])
+  }
+
+  private focusVisit(visit: FlowVisit) {
+    const b = this.blocks[visit.index]
+    if (!b) return
+    this.focused = visit
+    this.selected = new Set([b.id])
+    this.pan.x = this.viewport.clientWidth/2 - (b.x + 92) * this.pan.z
+    this.pan.y = this.viewport.clientHeight/2 - (b.y + 46) * this.pan.z
+    this.render()
+    this.side.querySelector(".mf-trace .on")?.scrollIntoView({block:"nearest"})
+  }
+
+  private paintTrace(trace: FlowVisit[]) {
+    const log = this.side.querySelector(".mf-trace")
+    if (!log) return
+    if (this.focused && !trace.includes(this.focused)) this.focused = undefined
+    const edges = new Set<string>()
+    const visited = new Set<number>()
+    const rows: HTMLElement[] = []
+    for (const step of trace) {
+      const b = this.blocks[step.index]
+      if (!b) continue
+      const port = step.alternate ? 1 : 0
+      const exit = ports(b)[port]
+      const key = step.index + ":" + port
+      visited.add(step.index)
+      edges.add(key)
+      const row = button("", () => this.focusVisit(step), step === this.focused ? "on" : "")
+      const name = b.type === "emit_signal" ? this.summary(b) : title(b)
+      const dest = step.to < 0 ? "Fin" : String(step.to + 1).padStart(2,"0")
+      row.append(make("small","",step.at.toFixed(2)+" s  ·  H"+step.thread),
+        make("b","",String(step.index+1).padStart(2,"0")+"  "+name),
+        make("span","",exit ? (exit === "Seguir" ? "" : exit+" ")+"→ "+dest : "■"))
+      row.title = row.textContent ?? ""
+      rows.push(row)
+    }
+    log.replaceChildren(...rows.reverse())
+    if (!rows.length) log.textContent = "Aquí verás cada salida al completarse el bloque."
+    this.blocks.forEach((b,i) => {
+      const node = this.nodes.get(b.id)!
+      node.dataset.visited = String(visited.has(i))
+      node.querySelectorAll<HTMLElement>(".mf-out").forEach((port, n) => {
+        port.dataset.taken = String(edges.has(i + ":" + n))
+      })
+    })
+    this.svg.querySelectorAll("path").forEach(path => {
+      path.dataset.taken = String(edges.has(path.dataset.edge!))
+    })
+  }
+
   progress() {
     const flow: FlowView | undefined = this.game.roomDay?.flow
     const second = Math.floor(this.logic.configRuntime.totalTime ?? 0)
     if (this.lastSecond === second && this.lastFlow === flow) return
-    const changed = this.lastFlow !== flow
+    const traceChanged = this.lastFlow?.trace !== flow?.trace || this.lastSecond < 0
+    const changed = this.lastFlow !== flow || this.lastSecond < 0
     this.lastFlow = flow
     this.lastSecond = second
     const threads = flow?.threads ?? []
@@ -467,19 +537,22 @@ export class MatchFlowEditor {
       " · " + threads.length + " hilos" : this.blocks.length + " bloques"
     const highlights = new Set(threads.map(t => this.blocks[t.index]?.id))
     this.nodes.forEach((node,id) => node.dataset.running = String(highlights.has(id)))
-    const latest = flow?.heard.slice().sort((a,b) => b[2]-a[2]).at(0)
-    this.hint.textContent = flow?.error ?? (this.wiring ? "Selecciona el bloque de destino o añade uno nuevo. Esc para cancelar." :
+    if (traceChanged && this.lock) this.paintTrace(flow?.trace ?? [])
+    this.element.dataset.playing = String(this.lock && this.game.roomDay?.status === "playing")
+    let latest: FlowView["heard"][number] | undefined
+    for (const pulse of flow?.heard ?? []) if (!latest || pulse[2] >= latest[2]) latest = pulse
+    this.hint.textContent = this.game.roomDay?.flowWarning ?? flow?.error ?? (this.wiring ? "Selecciona el bloque de destino o añade uno nuevo. Esc para cancelar." :
       this.lock ? latest ? "Último pulso · " + latest[0] + " × " + latest[1] : "Esperando el primer pulso" :
         "Arrastra un bloque para moverlo o una salida para conectarla.")
     const live = this.side.querySelector(".mf-running")
     if (live) {
       if (changed || !live.childElementCount) {
         live.replaceChildren()
-        if (!threads.length) live.textContent = flow?.error || "Sin hilos activos"
+        if (!threads.length) live.textContent = flow?.error || (this.game.roomDay?.status === "finished" ? "Partida finalizada" : "Sin hilos activos")
         for (const t of threads) {
           const row = make("div","mf-lane")
           const held = t.held !== undefined
-          const action = (action:"hold"|"release"|"cancelThread") => this.game.roomDay.control(action,true,undefined,t.thread)
+          const action = (action:"hold"|"release"|"cancelThread") => this.game.roomDay.control(action,true,t.thread)
           row.append(make("span"), button(held ? "▶" : "Ⅱ", () => action(held ? "release":"hold"), "",
             (held ? "Reanudar":"Pausar") + " hilo " + t.thread), button("×",() => action("cancelThread"),"mf-danger","Terminar hilo " + t.thread))
           live.append(row)
@@ -503,7 +576,11 @@ export class MatchFlowEditor {
     const b = this.current
     if (this.inspectedId !== b?.id) box.scrollTop = 0
     this.inspectedId = b?.id
-    if (this.lock) box.append(make("div","mf-running","En ejecución"))
+    if (this.lock) {
+      box.append(make("div","mf-running","En ejecución"))
+      caption("Recorrido · último paso arriba")
+      box.append(make("div","mf-trace"))
+    }
     if ((!b || this.examplesOpen) && !this.lock) {
       caption("Biblioteca")
       box.append(make("h3","","Ejemplos editables"))
@@ -521,6 +598,7 @@ export class MatchFlowEditor {
     const index = this.blocks.indexOf(b)
     caption("Bloque " + (index+1) + "  /  " + (types[b.type]?.[0] ?? b.type))
     box.append(make("h3","",title(b)))
+    if (!this.reachable.has(index)) note("Este bloque queda fuera del recorrido. Conecta una salida desde el camino de Inicio para activarlo.")
     if (this.lock) note("Detén la simulación para editar el flujo.")
     const field = (label: string, input: HTMLInputElement | HTMLSelectElement) => {
       const group = make("label",input.type === "checkbox" ? "mf-check" : "")
@@ -610,7 +688,10 @@ export class MatchFlowEditor {
       num("Tiempo límite en segundos",b.timeout ?? 0,v => b.timeout=v)
       note(b.timeout ? "Si vence el tiempo, continúa por «Sin señal»." : "Con 0 el hilo espera indefinidamente.")
     }
-    if (b.type === "condition") predicate()
+    if (b.type === "condition") {
+      predicate()
+      note("Se evalúa al llegar. Solo se recorre Sí o No. Una salida sin conectar termina el hilo. Usa Escuchar para esperar un pulso.")
+    }
     if (b.type === "fork") note("A y B empiezan a la vez. Conecta ambos al mismo bloque Unir para continuar juntos.")
     if (b.type === "join") note("Espera al otro hilo del último Paralelo. Continúa una sola vez.")
     if (b.type === "loop_game") {

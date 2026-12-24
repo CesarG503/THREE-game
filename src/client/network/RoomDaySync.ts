@@ -1,3 +1,4 @@
+import { TRACE_LIMIT } from "../../../server/shared/flowGraph"
 import { RoomDayCycle } from "../../../server/game/RoomDayCycle"
 import { MotionClock } from "../../../server/shared/motionClock"
 import { dayVisualKeys, type DayControl, type DayPlan, type DaySignal, type DayState, type FlowView, type Point } from "../../../server/shared/daySync"
@@ -91,10 +92,18 @@ export class RoomDaySync {
     }
   }
 
+  get flowWarning() {
+    if (this.net.supportsRoomDay && !this.net.supportsFlow &&
+        (this.logic?.gameConfig ?? this.game.gameConfig)?.sequences?.length) {
+      return "Servidor sin soporte para flujos. Reinicia el servidor actualizado antes de iniciar Play."
+    }
+  }
+
   private open() {
     if (this.state || this.waiting) return
     const { gameMode, environmentConfig: env, gameConfig } = this.game
     const linked = gameMode === "play" && (!!gameConfig?.environmentCycle?.enabled || !!gameConfig?.sequences?.length)
+    if (linked && this.flowWarning) { console.warn(this.flowWarning); return }
     if (linked || env?.enableDayNightCycle || env?.isCycleSimulating) {
       if (this.net.supportsRoomDay) {
         this.waiting = this.net.sendDayControl({ type: "dayControl", action: "open", revision: 0, actor:this.actor(), plan: this.buildPlan(linked) })
@@ -117,7 +126,12 @@ export class RoomDaySync {
     else this.open()
   }
 
-  control(action: DayControl["action"], linked: boolean, dir?: number, thread?: number) {
+  control(action: DayControl["action"], linked: boolean, thread?: number) {
+    if (linked && action === "play" && this.flowWarning) {
+      this.logic?.configPanel?.render()
+      console.warn(this.flowWarning)
+      return true
+    }
     if (!this.net.supportsRoomDay) {
       if (this.waiting) {
         this.requestedPlay = action === "play" ? linked : undefined
@@ -143,7 +157,7 @@ export class RoomDaySync {
     clearTimeout(this.editTimer)
     const resume = this.status === "paused" && this.plan?.linked === linked
     const full = action === "edit" || action === "visual" || action === "play" && !resume
-    const command: DayControl = { type: "dayControl", action, revision: this.state?.revision ?? 0, dir, thread,
+    const command: DayControl = { type: "dayControl", action, revision: this.state?.revision ?? 0, thread,
       actor: action === "play" ? this.actor() : undefined, plan: full ? this.buildPlan(linked) : undefined }
     if (this.local) this.local.control(structuredClone(command), true, this.localTime)
     else this.net.sendDayControl(command)
@@ -169,6 +183,7 @@ export class RoomDaySync {
   }
 
   private receive(state: DayState) {
+    if (state.plan?.linked && state.plan.blocks.length && this.net.supportsRoomDay && !this.net.supportsFlow && !state.flow) return
     const prev = this.state
     if (prev && (state.revision < prev.revision ||
       state.revision === prev.revision && state.serverTime < prev.serverTime)) return
@@ -186,13 +201,14 @@ export class RoomDaySync {
   }
 
   private clear() {
+    this.flow = undefined
     if (this.linked) this.logic?.stopConfig(true)
     if (this.lastCheckpoint && this.game.deathManager) this.game.deathManager.currentCheckpoint = null
     for (const id of this.plan?.once ?? []) {
       const obj = this.objects.get(id)
       if (obj) obj.userData.logicProperties.triggered = false
     }
-    this.lastDeath = this.lastCheckpoint = this.flow = undefined
+    this.lastDeath = this.lastCheckpoint = undefined
     for (const {plan} of this.motions) {
       const p = this.objects.get(plan.object)?.userData.logicProperties
       if (p && plan.index === -1) p.active = plan.active
@@ -245,7 +261,7 @@ export class RoomDaySync {
       this.restore()
     }
     this.update()
-    if (this.linked) this.logic?.configPanel?.updatePlayState(true, state.status !== "playing")
+    if (this.linked) this.logic?.configPanel?.updatePlayState(state.status !== "finished", state.status === "paused")
     this.game.updateEnvironmentLighting?.()
     this.game.constructionMenu?.refreshSettings?.()
   }
@@ -267,8 +283,9 @@ export class RoomDaySync {
   }
 
   private merge(patch: NonNullable<DayState["patch"]>) {
-    const { routes, heard, ...changes } = patch
+    const { routes, heard, trace, ...changes } = patch
     const flow = this.flow!
+    const visits = trace?.length ? [...(flow.trace ?? []), ...trace].slice(-TRACE_LIMIT) : flow.trace
     for (const item of heard ?? []) {
       const row = flow.heard.findIndex(s => s[0] === item[0])
       if (row < 0) flow.heard.push(item)
@@ -282,7 +299,7 @@ export class RoomDaySync {
       if (flow.motions) flow.motions[i] = motion
       this.applyRoute(i, motion)
     }
-    this.flow = { ...flow, ...changes }
+    this.flow = { ...flow, ...changes, trace: visits }
     if (patch.checkpoints || patch.eliminated) this.restorePlayer(this.flow)
   }
 

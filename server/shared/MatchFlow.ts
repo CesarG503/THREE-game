@@ -1,4 +1,5 @@
-import type { DayBlock, DayPlan, DaySignal, FlowPatch, FlowView, Point } from "./daySync.js"
+import { flowGraph, TRACE_LIMIT } from "./flowGraph.js"
+import type { DayBlock, DayPlan, DaySignal, FlowPatch, FlowVisit, FlowView, Point } from "./daySync.js"
 import { MotionClock, validMotion } from "./motionClock.js"
 
 export interface Participant { id: string; role?: string | null; position: Point; alive?: boolean }
@@ -27,10 +28,11 @@ export function validFlow(p: DayPlan) {
     !Object.entries(p.logicDeath.roles).every(([role, enabled]) => name(role) && typeof enabled === "boolean"))) return false
   if (p.blocks.length > 512 || ![p.inputs, p.once].every(list => list == null || Array.isArray(list) && list.every(name)) ||
     p.motions != null && (!Array.isArray(p.motions) || p.motions.length > 2048 || !p.motions.every(validMotion))) return false
-  const ids = new Set(p.blocks.map((b, i) => b?.id ?? String(i)))
-  return ids.size === p.blocks.length && p.blocks.every(b => kinds.has(b?.type) &&
+  if (!p.blocks.every(b => b && typeof b.type === "string" && name(b.id))) return false
+  const { ids, reachable } = flowGraph(p.blocks)
+  return ids.size === p.blocks.length && p.blocks.every((b, i) => !reachable.has(i) || kinds.has(b.type) &&
     [b.id, b.next, b.alternate, b.listen, b.flag, b.role, b.result, b.pointId].every(name) &&
-    (b.next == null || ids.has(b.next)) && (b.alternate == null || ids.has(b.alternate)) &&
+    (b.type !== "condition" || b.condition == null || ["flag","players","heard"].includes(b.condition)) &&
     [b.count, b.timeout, b.delay].every(n => n == null || Number.isFinite(n) && n >= 0) &&
     (!b.point || point(b.point)) && (!b.target || ["all","role","random","actor","missing","inactive","marked"].includes(b.target)))
 }
@@ -42,7 +44,9 @@ export class MatchFlow {
   private group = 0
   private threadId = 0
   private serial = 0
-  private ids = new Map<string, number>()
+  private ids: Map<string, number>
+  private trace: FlowVisit[] = []
+  private pendingVisits = 0
   private heard = new Map<string, { count: number; at: number; actor?: string; serial: number }>()
   private actions = new Map<string, Set<string>>()
   private flags = new Map<string, Set<string>>()
@@ -64,11 +68,13 @@ export class MatchFlow {
   time = 0
 
   constructor(plan: DayPlan, private players: () => Participant[], private send: (event: Output) => void) {
-    this.blocks = plan.blocks
-    this.blocks.forEach((b, i) => {
-      this.ids.set(b.id ?? String(i), i)
-      b.intervalSignals?.sort((a, b) => a.time - b.time)
-    })
+    const graph = flowGraph(plan.blocks)
+    this.blocks = graph.blocks
+    this.ids = graph.ids
+    for (const i of graph.reachable) {
+      const b = this.blocks[i]!
+      if (b.intervalSignals) b.intervalSignals = [...b.intervalSignals].sort((a, b) => a.time - b.time)
+    }
     this.inputs = new Set(plan.inputs)
     this.once = new Set(plan.once)
     this.logicDeath = plan.logicDeath
@@ -79,11 +85,20 @@ export class MatchFlow {
         this.subscriptions.get(id)!.add(i)
       }
     })
-    if (this.blocks.length) this.step(0)
+    if (this.blocks.length) this.threads.push({ thread: ++this.threadId, index: 0, at: 0,
+      groups: [], loops: new Map(), entered: false, nextInterval: 0, consumed: 0 })
   }
 
   get finished() { return !!this.blocks.length && !this.threads.length }
   get current() { return this.threads.find(t => this.blocks[t.index]?.showTimer) ?? this.threads[0] }
+
+  get lastIndex() { return this.trace[this.trace.length - 1]?.index ?? 0 }
+
+  private visit(t: Thread, to = -1, alternate = false) {
+    this.trace.push({ thread: t.thread, index: t.index, at: this.time, alternate, to })
+    if (this.trace.length > TRACE_LIMIT) this.trace.shift()
+    this.pendingVisits++
+  }
 
   private cursors() {
     return this.threads.map(t => ({ thread: t.thread, held: t.held, index: t.index, at: t.at, iteration: t.loops.get(t.index) ?? 0 }))
@@ -98,6 +113,7 @@ export class MatchFlow {
 
   patch(): FlowPatch {
     return {
+      ...(this.pendingVisits ? { trace: this.trace.slice(-this.pendingVisits) } : {}),
       threads: this.cursors(), error: this.error,
       routes: Array.from(this.dirtyRoutes, i => [i, { ...this.motions[i]!.state }]),
       heard: Array.from(this.dirtySignals, id => {
@@ -109,6 +125,7 @@ export class MatchFlow {
   }
 
   published() {
+    this.pendingVisits = 0
     this.changed = this.dirtyPlayers = false
     this.dirtyRoutes.clear()
     this.dirtySignals.clear()
@@ -116,21 +133,10 @@ export class MatchFlow {
 
   view(): FlowView {
     return {
-      threads: this.cursors(), ...this.playerState(),
+      trace: this.trace.slice(), threads: this.cursors(), ...this.playerState(),
       heard: Array.from(this.heard, ([k, v]) => [k, v.count, v.at]),
       motions: this.motions.map(m => ({ ...m.state })), error: this.error
     }
-  }
-
-  step(index: number) {
-    const current = this.current
-    if (current) {
-      Object.assign(current, { index, at: this.time, held: undefined, entered: false, nextInterval: 0, consumed: this.serial })
-    } else if (this.blocks[index]) {
-      this.threads.push({ thread: ++this.threadId, index, at: this.time, groups: [], loops: new Map(),
-        entered: false, nextInterval: 0, consumed: this.serial })
-    }
-    this.changed = true
   }
 
   controlThread(id: number, action: "hold" | "release" | "cancelThread") {
@@ -248,8 +254,8 @@ export class MatchFlow {
   private route(t: Thread, alternate = false) {
     const b = this.blocks[t.index]!
     const dest = alternate ? b.alternate : b.next
-    const next = dest === undefined ? (alternate ? (b.type === "loop_game" ? 0 : -1) : t.index + 1) :
-      dest === null ? -1 : this.ids.get(dest) ?? -1
+    const next = dest == null ? -1 : this.ids.get(dest) ?? -1
+    this.visit(t, next, alternate)
     t.index = next
     t.consumed = this.serial
     t.at = this.time
@@ -320,10 +326,12 @@ export class MatchFlow {
         return this.route(t, true)
       }
       case "end_thread":
+        this.visit(t)
         this.threads.splice(this.threads.indexOf(t), 1)
         this.changed = true
         return true
       case "end_game":
+        this.visit(t)
         this.threads.length = 0
         this.changed = true
         this.send({ action: "end_game", signal: "" })
@@ -357,7 +365,7 @@ export class MatchFlow {
           if (t.held !== undefined || !this.threads.includes(t)) continue
           if (this.run(t)) {
             changed = true
-            if (--budget <= 0) return this.fail("Bucle sin espera. Añade un tiempo o un listener.")
+            if (--budget <= 0 && this.threads.length) return this.fail("Bucle sin espera. Añade un tiempo o un listener.")
           }
         }
         if (serial !== this.serial) changed = true

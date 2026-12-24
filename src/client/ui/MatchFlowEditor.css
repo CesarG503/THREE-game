@@ -94,3 +94,21 @@
 .mf-lane button{width:26px;height:24px;padding:0}
 .mf-palette button{padding-inline:4px}
 .mf-tools button{padding-inline:7px}
+
+.mf-node[data-offline=true]:not([data-selected=true]){opacity:.64;border-style:dashed}
+.mf-node[data-offline=true] .mf-entry{color:#adc0d5}
+.mf-node[data-visited=true]{border-color:#72c2ff;background:#19334a;box-shadow:0 0 0 2px #62b8ff24}
+.mf-node[data-visited=true]:not([data-running=true]) .mf-id{background:#95d2ff;color:#0d2135}
+.mf-node[data-running=true]{background:#113830;border-color:#62e5c2}
+.mf-node .mf-out[data-taken=true]{opacity:1;color:#a5dcff}
+.mf-out[data-taken=true]:after{background:#92d5ff;box-shadow:0 0 7px #72c2ff}
+.mf-stage path[data-taken=true]{stroke:#86ccff;stroke-width:3;stroke-dasharray:9 4}
+.match-flow[data-playing=true] .mf-stage path[data-taken=true]{animation:mf-current 1s linear infinite}
+@keyframes mf-current{to{stroke-dashoffset:-26}}
+@media (prefers-reduced-motion:reduce){.match-flow[data-playing=true] .mf-stage path[data-taken=true]{animation:none}}
+.mf-trace{display:grid;gap:4px;max-height:205px;overflow:auto;scrollbar-width:thin;color:var(--muted);font-size:12px}
+.mf-trace button{display:grid;grid-template-columns:1fr auto;gap:2px 8px;text-align:left;padding:6px 9px;background:#14283a;border-color:#294459}
+.mf-trace small{grid-column:1/-1;font:10px ui-monospace,monospace;color:#aac0d5}
+.mf-trace b{min-width:0;overflow:hidden;text-overflow:ellipsis;color:#dcecff}
+.mf-trace span{color:#91d3ff}
+.mf-trace button:first-child{border-color:#5695bf}

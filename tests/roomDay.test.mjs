@@ -208,7 +208,7 @@ test("a play-only room starts once from its map and a reconnect skips past signa
   const day = new RoomDayCycle(m => player.net.handleMessage(structuredClone(m)));
   t.after(() => day.dispose());
   const welcome = snapshot => player.net.handleMessage({
-    type: "welcome", playerId: "client", playerName: "Client", daySync: true,
+    type: "welcome", playerId: "client", playerName: "Client", daySync: true, flowVersion: 1,
     serverTime: 1000, dayState: snapshot
   });
   const commands = [];
@@ -280,12 +280,12 @@ function graph(blocks, extra = {}) {
 test("signal listeners resume only their lane, join exactly once and retain the triggering player", () => {
   const { day, signals } = graph([
     { type:"fork", next:"listen", alternate:"clock" },
-    { id:"listen", type:"wait_signal", listen:"switch", timeout:5, alternate:"late" },
-    { type:"property", target:"actor", flag:"key" },
-    { type:"condition", condition:"flag", flag:"key", next:"join", alternate:"late" },
+    { id:"listen", type:"wait_signal", listen:"switch", timeout:5, next:"mark", alternate:"late" },
+    { id:"mark", type:"property", target:"actor", flag:"key", next:"check" },
+    { id:"check", type:"condition", condition:"flag", flag:"key", next:"join", alternate:"late" },
     { id:"clock", type:"time_wait", duration:4, next:"join", signalStart:"timer", intervalSignals:[{time:2, signal:"two"}] },
-    { id:"join", type:"join" },
-    { type:"checkpoint", target:"actor", result:"saved", next:null },
+    { id:"join", type:"join", next:"save" },
+    { id:"save", type:"checkpoint", target:"actor", result:"saved", next:null },
     { id:"late", type:"emit_signal", signalName:"late" }
   ]);
   assert.deepEqual(day.snapshot(500).flow.threads.map(t => t.index), [1,4]);
@@ -321,9 +321,9 @@ test("timeout branches, paused input, repeat counts, conditional exit and a guar
 test("trap victims are selected once by role, sample without replacement, flag and individual action", () => {
   for (const [target, expected] of [["role",["c","d"]],["inactive",["a","c","d"]],["missing",["a","c","d"]],["marked",["b"]],["random",null]]) {
     const { day, messages } = graph([
-      {type:"wait_signal",listen:"safe"},
-      {type:"property",target:"actor",flag:"shield"},
-      {type:"logic_trap",target,flag:"shield",listen:"safe",role:"red",count:2}
+      {type:"wait_signal",listen:"safe",next:"mark"},
+      {type:"property",target:"actor",flag:"shield",id:"mark",next:"trap"},
+      {id:"trap",type:"logic_trap",target,flag:"shield",listen:"safe",role:"red",count:2}
     ]);
     day.pulse("safe","b",1,500);
     const victims = messages.find(m => m.action === "kill_player").targets;
@@ -379,8 +379,8 @@ test("hidden sockets receive a compact current state on return; a rotated resume
   };
   const a=join(undefined,true), b=join();
   const plan={...makePlan(),cycleEnabled:false,inputs:["switch"],blocks:[
-    {type:"wait_signal",listen:"switch"},{type:"checkpoint",checkpointMode:"fixed",point:{x:1,y:2,z:3}},
-    {type:"emit_signal",signalName:"burst"},{type:"time_wait",duration:90}
+    {type:"wait_signal",listen:"switch",next:"save"},{id:"save",next:"fx",type:"checkpoint",checkpointMode:"fixed",point:{x:1,y:2,z:3}},
+    {id:"fx",next:"timer",type:"emit_signal",signalName:"burst"},{id:"timer",type:"time_wait",duration:90}
   ]};
   await a.send({type:"dayControl",action:"play",revision:0,plan});
   await b.send({type:"matchSync",id:1,hidden:true});
@@ -423,4 +423,109 @@ test("one lane can be held and resumed while its sibling keeps the original dead
   assert.deepEqual(signals(),["B"]);
   day.tick(7500);
   assert.deepEqual(signals(),["B","A"]);
+});
+
+test("01 goes directly to 11 and leaves the disconnected condition, timer and back-edge inert", async () => {
+  const { matchPlan } = await vite.ssrLoadModule("/src/client/platform/matchSignals.ts");
+  const blocks = [
+    {id:"01",type:"time_wait",duration:2,next:"11"},
+    {id:"02",type:"condition",listen:"boton",next:"04",alternate:"03"},
+    {id:"03",type:"time_wait",duration:20,signalStart:"wrong",next:"01"},
+    ...Array.from({length:7},(_,i)=>({id:String(i+4),type:"emit_signal",signalName:"wrong",next:"02"})),
+    {id:"11",type:"end_game",next:"02"}
+  ];
+  const plan = matchPlan({},blocks);
+  assert.deepEqual(plan.inputs,[]);
+  const { day, messages, signals } = graph(plan.blocks,plan);
+  day.control({action:"step",dir:1,revision:1},true,500);
+  assert.equal(day.snapshot(1999).currentIndex,0);
+  const state = day.snapshot(2000);
+  assert.equal(state.currentIndex,10);
+  assert.equal(state.status,"finished");
+  assert.equal(state.totalTime,2);
+  assert.deepEqual(state.flow.trace.map(s=>[s.index,s.to,s.at]),[[0,10,2],[10,-1,2]]);
+  day.pulse("boton","a",1,5000);
+  day.snapshot(80000);
+  assert.deepEqual(signals(),[]);
+  assert.equal(messages.filter(m=>m.action==="end_game").length,1);
+});
+
+test("missing exits close their own lane and an isolated component cannot subscribe or start", () => {
+  for (const block of [
+    {type:"emit_signal",signalName:"first"},
+    {type:"condition",condition:"players",count:3,alternate:"skip"},
+    {type:"condition",condition:"players",count:5,next:"skip"},
+    {type:"wait_signal",listen:"missing",timeout:0.5,next:"skip"},
+    {type:"loop_game",loopMode:"forever",next:"skip"}
+  ]) {
+    const {day,signals} = graph([{id:"first",...block},{id:"skip",type:"emit_signal",signalName:"wrong",next:"skip"}]);
+    const state = day.snapshot(1500);
+    assert.equal(state.status,"finished");
+    assert.equal(state.flow.error,undefined);
+    assert.deepEqual(state.flow.trace.map(s=>s.index),[0]);
+    assert.ok(!signals().includes("wrong"));
+  }
+  const blank = graph([{type:"condition",condition:"players"},{type:"emit_signal",signalName:"wrong"}]);
+  blank.day.snapshot(1);
+  assert.deepEqual(blank.signals(),[]);
+  const legacy = graph([{type:"time_wait",duration:1},{type:"emit_signal",signalName:"legacy"}]);
+  legacy.day.snapshot(1000);
+  assert.deepEqual(legacy.signals(),["legacy"]);
+});
+
+test("the selected branch alone runs and an indefinite listener blocks that path until the right pulse", () => {
+  for (const heard of [true,false]) {
+    const {day, signals} = graph([
+      {id:"time",type:"time_wait",duration:2,next:"test"},
+      {id:"no",type:"emit_signal",signalName:"no",next:null},
+      {id:"yes",type:"emit_signal",signalName:"yes",next:"wait"},
+      {id:"test",type:"condition",listen:"switch",next:"yes",alternate:"no"},
+      {id:"wait",type:"wait_signal",listen:"gate",next:"finish"},
+      {id:"finish",type:"emit_signal",signalName:"done"}
+    ]);
+    if (heard) day.pulse("switch","a",1,1500);
+    const snap = day.snapshot(5000);
+    assert.equal(snap.flow.trace[1].alternate,!heard);
+    assert.deepEqual(signals(),heard ? ["switch","yes"] : ["no"]);
+    if (heard) {
+      day.pulse("safe","a",1,7000);
+      assert.equal(day.snapshot(90000).currentIndex,4);
+      day.pulse("gate","a",1,91000);
+      assert.deepEqual(signals(),["switch","yes","safe","gate","done"]);
+      assert.deepEqual(day.snapshot(92000).flow.trace.map(s=>s.index),[0,3,2,4,5]);
+    }
+  }
+});
+
+test("a visual sequence never starts on an old calendar-only server", () => {
+  const player = client(false,{...makePlan(),blocks:[{type:"end_game",id:"main"}]});
+  const commands = [];
+  player.net.sendDayControl = msg=>commands.push(msg);
+  player.net.handleMessage({type:"welcome",daySync:true});
+  player.sync.control("play",true);
+  assert.match(player.sync.flowWarning,/Servidor/);
+  assert.deepEqual(commands,[]);
+});
+
+test("trace patches carry only new steps, are capped and a snapshot never replays them", () => {
+  const viewer = client(true);
+  viewer.net.handleMessage({type:"welcome",daySync:true,flowVersion:1});
+  const {day,messages} = graph([
+    {id:"loop",type:"loop_game",loopMode:"count",count:60,delay:0.1,alternate:"emit",next:"end"},
+    {id:"emit",type:"emit_signal",signalName:"ping",next:"loop"},
+    {id:"end",type:"end_game"}
+  ]);
+  day.snapshot(110);
+  const first = messages.at(-1).patch;
+  assert.deepEqual(first.trace.map(t=>t.index),[0,1]);
+  const snapshot = day.snapshot(5500);
+  assert.equal(snapshot.flow.trace.length,48);
+  assert.equal(messages.at(-1).patch.trace.length,48);
+  viewer.net.handleMessage(structuredClone(snapshot));
+  assert.deepEqual(viewer.signals,[]);
+  const done = day.snapshot(6100);
+  assert.ok(messages.at(-1).patch.trace.length < 48);
+  viewer.net.handleMessage(structuredClone(messages.at(-1)));
+  assert.deepEqual(viewer.sync.flow.trace,done.flow.trace);
+  assert.deepEqual(viewer.signals,[]);
 });

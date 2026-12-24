@@ -1,3 +1,4 @@
+import { flowGraph } from "../shared/flowGraph.js"
 import { MatchFlow, validFlow, type Participant, type Output } from "../shared/MatchFlow.js"
 import { DaySchedule, type ScheduleProfile, type StateSignal } from "../shared/daySchedule.js"
 import type { DayControl, DayPlan, DaySignal, DayState, Point } from "../shared/daySync.js"
@@ -28,7 +29,9 @@ function validPlan(p?: DayPlan): p is DayPlan {
       previous = k.time
     }
   }
-  return ids.has(p.activeId) && validFlow(p) && p.blocks.every(b => typeof b?.type === "string" &&
+  if (!ids.has(p.activeId) || !validFlow(p)) return false
+  const { reachable } = flowGraph(p.blocks)
+  return p.blocks.every((b, i) => !reachable.has(i) ||
     validName(b.signalName) && validName(b.signalStart) && validName(b.signalEnd) && validName(b.message) &&
     validIntervals(b.intervalSignals) && (b.type !== "time_wait" || Number.isFinite(b.duration) && b.duration! >= 0))
 }
@@ -75,7 +78,7 @@ export class RoomDayCycle {
     return {
       type: "dayState", revision: this.revision, run: this.run, sequence: this.sequence,
       status: this.status, serverTime: this.at, seed: this.clock.seed, day: this.clock.day, hour: this.clock.hour,
-      profileId: this.clock.pick(this.clock.day).id, currentIndex: main?.index ?? 0, timer: main ? (main.held ?? this.total) - main.at : 0,
+      profileId: this.clock.pick(this.clock.day).id, currentIndex: main?.index ?? this.flow?.lastIndex ?? 0, timer: main ? (main.held ?? this.total) - main.at : 0,
       flow: full ? this.flow?.view() : undefined,
       patch: !full && this.flow?.changed ? this.flow.patch() : undefined,
       totalTime: this.total, ...(full ? { plan: this.plan } : {})
@@ -139,9 +142,6 @@ export class RoomDayCycle {
         this.flush()
         return
       }
-    } else if (action === "step" && this.plan.linked && (msg.dir === 1 || msg.dir === -1)) {
-      if (!this.flow || !this.plan.blocks.length) return
-      this.flow.step(Math.max(0, Math.min(this.plan.blocks.length - 1, (this.flow.current?.index ?? 0) + msg.dir)))
     } else return
     this.revision++
     this.publish(action === "visual")

@@ -248,6 +248,7 @@ export interface WelcomeMessage extends BaseMessage {
   resumeToken?: string
   daySync?: boolean
   matchSync?: boolean
+  flowVersion?: number
   dayState?: DayState
   serverTime?: number
   raceSession?: string

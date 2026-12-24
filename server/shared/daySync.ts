@@ -61,11 +61,10 @@ export interface DayPlan {
 
 export interface DayControl {
   type: "dayControl"
-  action: "open" | "play" | "pause" | "stop" | "step" | "edit" | "visual" | "hold" | "release" | "cancelThread"
+  action: "open" | "play" | "pause" | "stop" | "edit" | "visual" | "hold" | "release" | "cancelThread"
   revision: number
   plan?: DayPlan
   actor?: { position: Point; role?: string }
-  dir?: number
   thread?: number
 }
 
@@ -90,7 +89,16 @@ export interface DayState {
   plan?: DayPlan
 }
 
+export interface FlowVisit {
+  thread: number
+  index: number
+  at: number
+  alternate: boolean
+  to: number
+}
+
 export interface FlowView {
+  trace?: FlowVisit[]
   threads: { thread: number; held?: number; index: number; at: number; iteration: number }[]
   flags: [string, string[]][]
   checkpoints: [string, Point | null][]

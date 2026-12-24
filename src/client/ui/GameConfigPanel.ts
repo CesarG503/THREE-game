@@ -591,8 +591,8 @@ export class GameConfigPanel {
         sep.style.cssText = "width: 1px; height: 20px; background: #555; margin: 0 5px;"
         simCtn.appendChild(sep)
 
-        createCtrlBtn("⏮", "Bloque Anterior", "#fff", () => this.logicSystem.stepConfig(-1))
-        createCtrlBtn("⏭", "Bloque Siguiente", "#fff", () => this.logicSystem.stepConfig(1))
+        createCtrlBtn("⏮", "Ver paso anterior del recorrido", "#fff", () => this.flowEditor?.browse(-1))
+        createCtrlBtn("⏭", "Ver paso siguiente del recorrido", "#fff", () => this.flowEditor?.browse(1))
 
         // Time Display
         const timeContainer = document.createElement('div')

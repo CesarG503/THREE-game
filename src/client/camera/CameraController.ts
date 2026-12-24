@@ -122,6 +122,8 @@ export class CameraController {
   private currentCollisionRise = 0;
   /** How much of the shoulder offset fits beside the character right now (1 = all of it). */
   private shoulderRoom = 1;
+  /** Part of that offset worth keeping so the camera sees the character from a comfortable distance (eased). */
+  private sightShare = 1;
   private manualInputAge = 0;
   private manualLookActive = false;
   /** Current recentering speed on foot (rad/s): it builds up and dies down instead of starting at full speed. */
@@ -685,7 +687,7 @@ export class CameraController {
       this.followPoint = null;
       this.currentCollisionDistance = NaN;
       this.currentCollisionRise = 0;
-      this.shoulderRoom = 1;
+      this.shoulderRoom = this.sightShare = 1;
       this.lastCacheTime = -Infinity;
     }
     this.mode = mode;
@@ -939,6 +941,9 @@ export class CameraController {
           "farming_zone",
           "fuel_zone",
           "target",
+          "logic_light",
+          "movement_controller",
+          "damage_controller",
           "logic_camera",
           "camera_panel",
           "logic_node",
@@ -1247,6 +1252,27 @@ export class CameraController {
     return Math.max(0, Math.min(length, hit - 0.25));
   }
 
+  /**
+   * How much of the shoulder offset to keep. All of it with room behind; less when an open door or a thin partition
+   * would hide the character, or when giving it up is what lets the camera stay back instead of on their neck.
+   */
+  private sightRoom(pivot: THREE.Vector3, side: THREE.Vector3, back: THREE.Vector3): number {
+    const length = back.length();
+    if (length < 0.01) return 1;
+    const direction = back.clone().divideScalar(length);
+    const width = side.length(), margin = width > 0.01 ? side.clone().multiplyScalar(0.18 / width) : new THREE.Vector3();
+    let best = 1, most = -1;
+    for (const share of [1, 0.75, 0.5, 0.25, 0]) {
+      const shoulder = pivot.clone().addScaledVector(side, share);
+      const free = Math.min(this.freeTowards(shoulder, direction, length), this.freeTowards(shoulder.clone().add(margin), direction, length));
+      const seat = shoulder.addScaledVector(direction, free).sub(pivot), reach = seat.length();
+      const seen = reach < 0.05 || !this.raycastCameraObstacles(pivot, seat.divideScalar(reach), reach)[0];
+      if (seen && free >= length * 0.85) return share;
+      if (seen && free > most + 0.25) { best = share; most = free; }
+    }
+    return best;
+  }
+
   updateThirdPerson(characterPosition: THREE.Vector3, dt: number, scene?: THREE.Scene) {
     if (!this.lastCharacterPos) {
       this.lastCharacterPos = characterPosition.clone();
@@ -1333,7 +1359,13 @@ export class CameraController {
       // The point the camera looks at has to be in the same room as the character: beside a wall the shoulder
       // offset shrinks with the free space (at once) and opens again gradually.
       const wanted = Math.abs(currentOffset);
-      const room = wanted > 0.01 ? this.freeTowards(pivot, right.clone().multiplyScalar(Math.sign(currentOffset)), wanted) / wanted : 1;
+      let room = wanted > 0.01 ? this.freeTowards(pivot, right.clone().multiplyScalar(Math.sign(currentOffset)), wanted) / wanted : 1;
+      if (wanted > 0.01) {
+        const back = forward.clone().multiplyScalar(-horizontalDist).addScaledVector(up, currentHeight + verticalDist - currentLookAtY);
+        const share = this.sightRoom(pivot, right.clone().multiplyScalar(currentOffset * room), back);
+        this.sightShare += THREE.MathUtils.clamp(share - this.sightShare, -5 * safeDt, 3 * safeDt);
+        room *= this.sightShare;
+      }
       this.shoulderRoom = Math.min(room, this.shoulderRoom + 3 * safeDt);
     } else this.shoulderRoom = 1;
     const lateralOffset = right.clone().multiplyScalar(currentOffset * this.shoulderRoom);

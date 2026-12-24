@@ -35,6 +35,25 @@ test('the camera stays in the room with the character and never jumps while walk
         }
       }
     }
+    // An open door leaf beside the character: the camera never watches it from the other side.
+    {
+      const { camera, controller, scene } = make(null, null); const at = new THREE.Vector3();
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.05, 2.1, 1.1), new THREE.MeshBasicMaterial()); scene.add(leaf);
+      for (const side of [-1, 1]) for (const gap of [0.5, 0.6, 0.7]) for (const behind of [0.8, 1.4, 2]) {
+        leaf.position.set(side * gap, 1.05, behind); scene.updateMatrixWorld(true);
+        for (let i = 0; i < 40; i++) { controller.theta = Math.PI; controller.manualInputAge = 0; controller.update(at, 0, 1 / 60, null, scene); }
+        const chest = new THREE.Vector3(0, 1.2, 0), way = camera.position.clone().sub(chest), reach = way.length();
+        assert.equal(new THREE.Raycaster(chest, way.normalize(), 0, reach).intersectObject(leaf).length, 0, `leaf at ${leaf.position.toArray()} hides the character from ${camera.position.toArray()}`);
+      }
+    }
+    // A lamp's marker is an authoring aid, not an obstacle.
+    {
+      const { camera, controller, scene } = make(null, null); const at = new THREE.Vector3();
+      const settle = () => { for (let i = 0; i < 40; i++) { controller.theta = Math.PI; controller.manualInputAge = 0; controller.update(at, 0, 1 / 60, null, scene); } return camera.position.clone(); };
+      const free = settle(), lamp = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshBasicMaterial());
+      lamp.userData.mapObjectType = 'logic_light'; lamp.position.copy(free).lerp(at.clone().setY(1.2), 0.5); scene.add(lamp); scene.updateMatrixWorld(true);
+      assert.ok(settle().distanceTo(free) < 0.01);
+    }
     // Alternating keys on foot: the view turns by degrees, never in one frame.
     for (const preset of ['classic-third', 'open-world-explore']) {
       const { controller } = make(preset); const at = new THREE.Vector3(); let most = 0;

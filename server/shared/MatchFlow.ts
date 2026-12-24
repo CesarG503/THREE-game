@@ -1,4 +1,4 @@
-import { commonJoins, flowGraph, TRACE_LIMIT, waitsForInput } from "./flowGraph.js"
+import { commonJoins, flowGraph, TRACE_LIMIT, isSignalTrap, waitLimit } from "./flowGraph.js"
 import type { DayBlock, DayPlan, DaySignal, FlowPatch, FlowVisit, FlowView, Point } from "./daySync.js"
 import { MotionClock, validMotion } from "./motionClock.js"
 
@@ -20,6 +20,9 @@ interface Thread {
   entered: boolean
   nextInterval: number
   consumed: number
+  roundStart: number
+  checked: Map<number, number>
+  safe?: Set<string>
 }
 
 const kinds = new Set(["start_signal", "emit_signal", "time_wait", "wait_signal", "condition", "fork", "join",
@@ -37,6 +40,8 @@ export function validFlow(p: DayPlan) {
   const { ids, reachable } = flowGraph(p.blocks)
   return ids.size === p.blocks.length && p.blocks.every((b, i) => !reachable.has(i) || kinds.has(b.type) &&
     [b.id, b.next, b.alternate, b.listen, b.flag, b.role, b.result, b.pointId].every(name) &&
+    (b.trapSignal == null || typeof b.trapSignal === "boolean") &&
+    (b.history == null || typeof b.history === "boolean") &&
     (b.conditionMode == null || ["check","wait"].includes(b.conditionMode)) &&
     (b.joinMode == null || ["all","any","count"].includes(b.joinMode)) &&
     (b.remaining == null || ["cancel","continue"].includes(b.remaining)) &&
@@ -57,7 +62,7 @@ export class MatchFlow {
   private trace: FlowVisit[] = []
   private pendingVisits = 0
   private heard = new Map<string, { count: number; at: number; actor?: string; serial: number }>()
-  private actions = new Map<string, Set<string>>()
+  private actions = new Map<string, Map<string, number>>()
   private flags = new Map<string, Set<string>>()
   private checkpoints = new Map<string, Point | null>()
   private eliminated = new Map<string, number>()
@@ -95,7 +100,7 @@ export class MatchFlow {
       }
     })
     if (this.blocks.length) this.threads.push({ thread: ++this.threadId, index: 0, at: 0,
-      groups: [], loops: new Map(), entered: false, nextInterval: 0, consumed: 0 })
+      groups: [], loops: new Map(), entered: false, nextInterval: 0, consumed: 0, roundStart: 0, checked: new Map() })
   }
 
   get finished() { return !!this.blocks.length && !this.threads.length }
@@ -187,8 +192,11 @@ export class MatchFlow {
     if (!id) return
     this.heard.set(id, { count: (this.heard.get(id)?.count ?? 0) + 1, at: this.time, actor, serial: ++this.serial })
     if (actor) {
-      if (!this.actions.has(actor)) this.actions.set(actor, new Set())
-      this.actions.get(actor)!.add(id)
+      if (!this.actions.has(actor)) this.actions.set(actor, new Map())
+      this.actions.get(actor)!.set(id, this.serial)
+      for (const t of this.threads) {
+        if (t.safe && t.held == null && this.blocks[t.index]?.listen === id) t.safe.add(actor)
+      }
     }
     this.dirtySignals.add(id)
     for (const i of this.subscriptions.get(id) ?? []) {
@@ -206,7 +214,7 @@ export class MatchFlow {
     return this.heard.has(b.listen ?? "")
   }
 
-  private targets(b: DayBlock, actor?: string) {
+  private targets(b: DayBlock, actor?: string, safe?: Set<string>) {
     const candidates = this.players().filter(p => {
       if (b.type === "logic_trap" || b.type === "kill_player" || b.type === "trap_kill") {
         if (p.alive === false || this.eliminated.has(p.id)) return false
@@ -221,7 +229,7 @@ export class MatchFlow {
         case "actor": return p.id === actor
         case "missing": return !!b.flag && !this.flags.get(p.id)?.has(b.flag)
         case "marked": return !!b.flag && this.flags.get(p.id)?.has(b.flag)
-        case "inactive": return !!b.listen && !this.actions.get(p.id)?.has(b.listen)
+        case "inactive": return !!b.listen && !(safe ? safe.has(p.id) : this.actions.get(p.id)?.has(b.listen))
         default: return true
       }
     })
@@ -236,8 +244,7 @@ export class MatchFlow {
     return candidates.slice(0, count)
   }
 
-  private action(b: DayBlock, actor?: string) {
-    const players = this.targets(b, actor)
+  private action(b: DayBlock, actor?: string, players = this.targets(b, actor)) {
     this.dirtyPlayers = true
     if (b.type === "property") {
       if (!b.flag) return
@@ -270,6 +277,8 @@ export class MatchFlow {
     const dest = alternate ? b.alternate : b.next
     const next = dest == null ? -1 : this.ids.get(dest) ?? -1
     this.visit(t, next, alternate)
+    if (b.type === "condition" || b.type === "wait_signal" || isSignalTrap(b)) t.checked.set(t.index, this.serial)
+    t.safe = undefined
     t.index = next
     t.consumed = this.serial
     t.at = this.time
@@ -310,8 +319,10 @@ export class MatchFlow {
       t.groups = t.groups.slice(0, t.groups.indexOf(group))
       for (const p of members) {
         if (p === t) continue
-        if (arrived.includes(p)) t.actor ??= p.actor
-        else if (b.remaining === "continue") {
+        if (arrived.includes(p)) {
+          t.actor ??= p.actor
+          for (const [block, serial] of p.checked) t.checked.set(block, Math.max(serial, t.checked.get(block) ?? 0))
+        } else if (b.remaining === "continue") {
           // Detached work cannot hold up a later join in an enclosing parallel.
           p.groups = p.groups.slice(p.groups.indexOf(group))
           continue
@@ -321,6 +332,46 @@ export class MatchFlow {
     }
     if (b.result) this.signal(b.result, t.actor)
     return this.route(t)
+  }
+
+  private listen(t: Thread, b: DayBlock, elapsed: number) {
+    const limit = waitLimit(b)
+    const expired = limit != null && elapsed + 1e-9 >= limit
+    const trap = isSignalTrap(b)
+    // A check or an explicit history lookup may see earlier pulses in this
+    // iteration, but cannot spend the same pulse again on a return visit.
+    const since = limit === 0 || b.history
+      ? Math.max(t.roundStart, t.checked.get(t.index) ?? 0)
+      : t.consumed
+
+    if (trap && b.target === "inactive") {
+      if (!b.listen) return expired && this.route(t)
+      // Preserve players already safe across a hold, and ignore pulses while held.
+      if (!t.safe) {
+        t.safe = new Set()
+        for (const [id, actions] of this.actions) {
+          if ((actions.get(b.listen) ?? 0) > since) t.safe.add(id)
+        }
+      }
+      const victims = this.targets(b, t.actor, t.safe)
+      if (victims.length && !expired) return false
+      this.action(b, t.actor, victims)
+      return this.route(t)
+    }
+
+    if (b.type === "condition" && (b.condition === "players" || b.condition === "flag")) {
+      if (this.matches(b, t)) return this.route(t)
+    } else {
+      const pulse = this.heard.get(b.listen ?? "")
+      if (pulse && pulse.serial > since) {
+        if (b.type !== "condition" || limit !== 0) t.actor = pulse.actor
+        if (trap) this.action(b, t.actor)
+        return this.route(t)
+      }
+    }
+    if (!expired) return false
+    if (limit !== 0) t.actor = undefined
+    return this.route(t, true)
   }
 
   private run(t: Thread) {
@@ -342,21 +393,11 @@ export class MatchFlow {
         break
       }
       case "condition":
-      case "wait_signal": {
-        if (!waitsForInput(b)) return this.route(t, !this.matches(b, t))
-        if (b.type === "condition" && (b.condition === "players" || b.condition === "flag")) {
-          if (this.matches(b, t)) return this.route(t)
-        } else {
-          const pulse = this.heard.get(b.listen ?? "")
-          if (pulse && (b.history || pulse.at >= t.at && pulse.serial > t.consumed)) {
-            t.actor = pulse.actor
-            return this.route(t)
-          }
-        }
-        if (!b.timeout || elapsed + 1e-9 < b.timeout) return false
-        t.actor = undefined
-        return this.route(t, true)
-      }
+      case "wait_signal": return this.listen(t, b, elapsed)
+      case "logic_trap": case "kill_player": case "trap_kill":
+        if (isSignalTrap(b)) return this.listen(t, b, elapsed)
+        this.action(b, t.actor)
+        break
       case "fork": {
         if (this.threads.length >= 32 || t.groups.length >= 32) return this.fail("Máximo de 32 hilos simultáneos")
         let joins = this.joinTargets.get(t.index)
@@ -365,7 +406,7 @@ export class MatchFlow {
           this.joinTargets.set(t.index, joins)
         }
         t.groups.push({ joins })
-        const sibling = { ...t, thread: ++this.threadId, groups: t.groups.slice(), loops: new Map(t.loops) }
+        const sibling = { ...t, thread: ++this.threadId, groups: t.groups.slice(), loops: new Map(t.loops), checked: new Map(t.checked) }
         this.threads.push(sibling)
         this.route(sibling, true)
         break
@@ -379,6 +420,7 @@ export class MatchFlow {
         }
         if (elapsed + 1e-9 < this.loopDelay(b)) return false
         t.loops.set(t.index, n + 1)
+        t.roundStart = this.serial
         return this.route(t, true)
       }
       case "end_thread":
@@ -440,7 +482,8 @@ export class MatchFlow {
         if (t.held !== undefined) continue
         const b = this.blocks[t.index]!
         if (b.type === "time_wait") next = Math.min(next, t.at + Math.min(b.duration!, b.intervalSignals?.[t.nextInterval]?.time ?? Infinity))
-        if (waitsForInput(b) && b.timeout) next = Math.min(next, t.at + b.timeout)
+        const limit = waitLimit(b)
+        if (limit) next = Math.min(next, t.at + limit)
         if (b.type === "loop_game") next = Math.min(next, t.at + this.loopDelay(b))
       }
       const dt = next - this.time

@@ -1,6 +1,6 @@
 import { signalPicker } from "./MatchSignalPicker"
 import { countdownDuration, countdownSeconds, timerPositions } from "./modules/MatchTimers"
-import { flowGraph, waitsForInput } from "../../../server/shared/flowGraph"
+import { flowGraph, isSignalTrap, waitLimit, waitsForInput } from "../../../server/shared/flowGraph"
 import type { DayBlock, FlowVisit, FlowView } from "../../../server/shared/daySync"
 import { matchSignals, type MatchSignal } from "../platform/matchSignals"
 import "./MatchFlowEditor.css"
@@ -19,8 +19,9 @@ const uid = () => crypto.randomUUID()
 const ports = (b: Block): string[] => {
   switch (b.type) {
     case "fork": return ["Hilo A", "Hilo B"]
-    case "condition": return waitsForInput(b) && !b.timeout ? ["Sí"] : ["Sí", "No"]
-    case "wait_signal": return b.timeout ? ["Recibida", "Sin señal"] : ["Recibida"]
+    case "condition": return ["Sí", "No"]
+    case "wait_signal": return ["Recibida", "Sin señal"]
+    case "logic_trap": return isSignalTrap(b) && b.target !== "inactive" ? ["Con señal", "Sin señal"] : ["Seguir"]
     case "loop_game": return ["Salir", "Repetir"]
     case "end_thread": case "end_game": return []
     default: return ["Seguir"]
@@ -58,7 +59,7 @@ const examples: [string, string, () => Block[]][] = [
     const cp = block("checkpoint", 738, 78, { result:"meta_guardada" })
     const join = block("join", 496, 78, { next:cp.id })
     const a = block("time_wait", 250, 0, { duration:15, next:join.id })
-    const b = block("wait_signal", 250, 155, { timeout:0, listen:"meta", next:join.id })
+    const b = block("wait_signal", 250, 155, { timeout:undefined, listen:"meta", next:join.id })
     return [block("fork", 0, 78, { next:a.id, alternate:b.id }), a, b, join, cp]
   }],
   ["Dos de tres", "Al llegar el segundo reloj, se abre la puerta. El tercero sigue hasta Unir.", () => {
@@ -164,7 +165,7 @@ export class MatchFlowEditor {
     const authored: DayBlock[] = this.logic.gameConfig.sequences ??= []
     const live: DayBlock[] | undefined = this.logic.configRuntime.hasStarted ? this.game.roomDay?.activeBlocks : undefined
     const source = live ?? authored
-    const graph = flowGraph(source)
+    const graph = flowGraph(source, { includeDormant: true })
     this.reachable = graph.reachable
     if (source !== this.source) {
       this.source = source
@@ -297,18 +298,20 @@ export class MatchFlowEditor {
   private summary(b: Block) {
     const source = this.signals.find(s => s.id === b.listen)
     const signal = source?.input ? source.name : b.listen || "Elige una señal"
+    const limit = waitLimit(b)
+    const timing = limit == null ? "∞ · " : limit === 0 ? "Al instante · " : limit + " s · "
     switch (b.type) {
       case "emit_signal": return b.signalName || "evento"
       case "time_wait": return (b.duration ?? 0) + " s · " + [b.signalStart, b.signalEnd, ...(b.intervalSignals ?? [])].filter(Boolean).length + " pulsos"
-      case "wait_signal": return (b.timeout ? b.timeout + " s · " : "∞ · ") + signal
-      case "condition": return (waitsForInput(b) ? (b.timeout ? b.timeout + " s · " : "∞ · ") : "") +
+      case "wait_signal": return timing + signal
+      case "condition": return timing +
         (b.condition === "players" ? "Jugadores ≥ " + (b.count ?? 1) : b.condition === "flag" ? b.flag || "Propiedad" : signal)
       case "fork": return "Dos hilos simultáneos"
       case "join": return !b.joinMode || b.joinMode === "all" ? "Esperar a todos" :
         (b.joinMode === "any" ? "Cualquiera" : b.count + " hilos") + (b.remaining === "continue" ? " · Seguir" : " · Cancelar")
       case "loop_game": return b.loopMode === "until" ? "Hasta · " + signal : b.loopMode === "count" ? "Repetir × " + b.count : "Continuo"
       case "property": return (b.remove ? "Quitar " : "Asignar ") + (b.flag ?? "")
-      case "logic_trap": case "checkpoint": return ({ all:"Todos", actor:"Quien activó", role:"Rol · " + (b.role ?? "…"),
+      case "logic_trap": case "checkpoint": return (isSignalTrap(b) ? timing : "") + ({ all:"Todos", actor:"Quien activó", role:"Rol · " + (b.role ?? "…"),
         random:(b.count ?? 1) + " al azar", missing:"Sin " + (b.flag ?? ""), marked:"Con " + (b.flag ?? ""), inactive:"Sin activar · " + signal })[b.target ?? "all"]
       default: return b.type === "end_thread" ? "Cerrar este camino" : "Terminar todos los hilos"
     }
@@ -675,36 +678,58 @@ export class MatchFlowEditor {
         for (const p of this.game.playerConfigManager?.profiles ?? []) roles[p.id] = p.name
         select("Rol",b.role ?? "",roles,v => b.role=v)
       } else if (b.target === "random") num("Cantidad de jugadores",b.count ?? 1,v => b.count=v,1,true)
-      else if (b.target === "inactive") { listen(); note("Se comprueba la participación individual desde el inicio de la partida.") }
+      else if (b.target === "inactive") {
+        listen()
+        if (b.type !== "logic_trap") note("Se comprueba la participación individual desde el inicio de la partida.")
+      }
       else if (b.target === "missing" || b.target === "marked") flag()
-      else if (b.target === "actor") note("Usa antes un listener que reciba un pulso de jugador.")
+      else if (b.target === "actor" && !b.trapSignal) note("Usa antes un listener que reciba un pulso de jugador.")
     }
     input("Nombre del bloque",b.label ?? "",v => b.label=v,"text",types[b.type]?.[0])
     if (b.type === "emit_signal") input("Nombre de la señal",b.signalName ?? "",v => b.signalName=v)
-    if (b.type === "wait_signal") listen()
-    if (b.type === "condition") {
-      select("Al llegar al bloque", b.conditionMode ?? "check", {
-        check:"Solo comprobar", wait:"Esperar hasta que se cumpla"
-      }, v => b.conditionMode = v as DayBlock["conditionMode"])
-      predicate()
-      if (!waitsForInput(b)) note("Decide Sí o No al instante. Las señales se comprueban desde el inicio de la partida.")
-    }
-    if (waitsForInput(b)) {
-      if (b.type === "wait_signal" || !b.condition || b.condition === "heard") {
-        check("Aceptar si ya ocurrió", !!b.history, v => b.history=v)
-        if (!b.history) note("Solo cuenta una nueva activación mientras el hilo espera.")
+    if (b.type === "logic_trap") {
+      targets()
+      if (b.target !== "inactive") {
+        check("Activar con una señal", !!b.trapSignal, enabled => b.trapSignal = enabled)
+        if (b.trapSignal) listen()
       }
-      check("Esperar sin límite de tiempo", !b.timeout, unlimited => {
-        if (unlimited) {
-          b.savedTimeout = b.timeout
-          b.timeout = 0
-        } else b.timeout = b.savedTimeout || 10
-      })
-      if (b.timeout) {
-        num("Tiempo límite en segundos", b.timeout, v => b.timeout = v)
-        note(b.type === "condition" ? "Al cumplirse, continúa por Sí. Si vence el plazo, continúa por No." : "Al vencer el plazo, el hilo continúa por «Sin señal».")
+    }
+    if (b.type === "wait_signal") listen()
+    if (b.type === "condition") predicate()
+    const limit = waitLimit(b)
+    if (b.type === "condition" || b.type === "wait_signal" || isSignalTrap(b)) {
+      const individual = isSignalTrap(b) && b.target === "inactive"
+      const signal = b.type !== "condition" || !b.condition || b.condition === "heard"
+      const setLimit = (seconds?: number) => {
+        if (limit && !seconds) b.savedTimeout = limit
+        b.conditionMode = seconds === 0 ? "check" : "wait"
+        b.timeout = seconds
+      }
+      select("Al llegar al bloque", limit === 0 ? "check" : "wait", {
+        check:"Solo comprobar", wait:"Esperar hasta que se cumpla"
+      }, mode => setLimit(mode === "check" ? 0 : b.savedTimeout || undefined))
+      check("Esperar sin límite de tiempo", limit == null, unlimited =>
+        setLimit(unlimited ? undefined : b.savedTimeout || 10))
+      if (limit != null) num("Tiempo límite en segundos", limit, setLimit)
+      if (limit === 0) {
+        note("Con 0 segundos se comprueba al instante, sin detener el hilo." +
+          (signal ? " Una señal de una vuelta anterior no cuenta." : ""))
       } else {
-        note("Solo se detiene este hilo. Continúa cuando se cumpla la condición o llegue la señal.")
+        if (signal) {
+          check("Aceptar si ya ocurrió", !!b.history, v => b.history=v)
+          note(b.history ? "También cuenta una activación anterior de esta vuelta." :
+            "Solo cuenta una nueva activación mientras el hilo espera.")
+        }
+        if (!individual) {
+          const negative = b.type === "condition" ? "No" : "Sin señal"
+          note(limit == null ? "El hilo espera sin vencer. La salida «" + negative + "» conserva su conexión." :
+            "Si vence el plazo, continúa por «" + negative + "».")
+        }
+      }
+      if (individual) {
+        note(limit == null ? "Cada jugador debe activar la señal para que el hilo continúe." :
+          (limit ? "Espera a todos. Al vencer el plazo, " : "Al llegar, ") +
+          "solo elimina a quienes no activaron la señal en esta vuelta.")
       }
     }
     if (b.type === "fork") note("A y B empiezan a la vez. Conecta ambos al mismo bloque Unir para continuar juntos.")
@@ -740,7 +765,7 @@ export class MatchFlowEditor {
       box.append(button("Editar señales cronológicas", () => this.panel.openSignalConfig(structuredClone(b), null,
         (changes: Block) => this.mutate(() => Object.assign(b,changes)), false)))
     }
-    if (b.type === "time_wait" || (waitsForInput(b) && b.timeout)) {
+    if (b.type === "time_wait" || limit) {
       caption("Contador en pantalla")
       check(waitsForInput(b) ? "Mostrar contador de espera" : "Mostrar tiempo en el juego", !!b.showTimer, v => b.showTimer=v)
       if (b.showTimer) {
@@ -753,7 +778,7 @@ export class MatchFlowEditor {
       }
     }
     if (["property","logic_trap","checkpoint"].includes(b.type)) {
-      targets()
+      if (b.type !== "logic_trap") targets()
       if (b.type === "property") {
         flag()
         select("Operación", b.remove ? "remove":"add",{add:"Asignar",remove:"Quitar"},v => b.remove=v==="remove")

@@ -10,7 +10,9 @@ export interface DayBlock {
   alternate?: string | null
   type: string
   listen?: string
+  // A missing timeout in wait mode is unlimited. Zero always checks immediately.
   timeout?: number
+  trapSignal?: boolean
   savedTimeout?: number
   history?: boolean
   conditionMode?: "check" | "wait"

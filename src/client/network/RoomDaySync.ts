@@ -1,4 +1,4 @@
-import { TRACE_LIMIT } from "../../../server/shared/flowGraph"
+import { isSignalTrap, TRACE_LIMIT } from "../../../server/shared/flowGraph"
 import { RoomDayCycle } from "../../../server/game/RoomDayCycle"
 import { MotionClock } from "../../../server/shared/motionClock"
 import { dayVisualKeys, type DayBlock, type DayControl, type DayPlan, type DaySignal, type DayState, type FlowView, type Point } from "../../../server/shared/daySync"
@@ -95,8 +95,12 @@ export class RoomDaySync {
   get flowWarning() {
     const blocks: DayBlock[] = (this.logic?.gameConfig ?? this.game.gameConfig)?.sequences ?? []
     if (this.net.supportsRoomDay && blocks.length && (!this.net.supportsFlow ||
-        !this.net.supportsFlowOptions && blocks.some(b => b.type === "join" || b.conditionMode === "wait"))) {
+        this.net.flowVersion < 2 && blocks.some(b => b.type === "join" || b.conditionMode === "wait"))) {
       return "Servidor sin soporte para flujos. Reinicia el servidor actualizado antes de iniciar Play."
+    }
+    if (this.net.supportsRoomDay && this.net.flowVersion < 3 &&
+        blocks.some(b => b.type === "condition" || b.type === "wait_signal" || isSignalTrap(b))) {
+      return "Reinicia el servidor actualizado para usar las nuevas reglas de escucha."
     }
   }
 

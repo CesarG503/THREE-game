@@ -2,13 +2,30 @@ import type { DayBlock } from "./daySync.js"
 
 export const TRACE_LIMIT = 48
 
-export function waitsForInput(b: DayBlock) {
-  return b.type === "wait_signal" || b.type === "condition" && b.conditionMode === "wait"
+export function isSignalTrap(b: DayBlock) {
+  return (b.type === "logic_trap" || b.type === "kill_player" || b.type === "trap_kill") &&
+    (b.target === "inactive" || b.trapSignal === true)
 }
 
-function exits(b: DayBlock) {
-  if (b.type === "fork" || b.type === "condition" && !waitsForInput(b) || waitsForInput(b) && b.timeout)
-    return [b.next, b.alternate]
+// The editor, HUD and room all use the same three states. Older listeners
+// without a timeout wait indefinitely. Conditions and traps default to check.
+export function waitLimit(b: DayBlock): number | undefined {
+  if (b.type !== "wait_signal" && b.type !== "condition" && !isSignalTrap(b)) return 0
+  if (b.conditionMode === "check") return 0
+  if (b.type !== "wait_signal" && !b.conditionMode && b.timeout == null) return 0
+  return b.timeout
+}
+
+export function waitsForInput(b: DayBlock) {
+  return waitLimit(b) !== 0
+}
+
+function exits(b: DayBlock, includeDormant = false) {
+  // Keep the negative wire on the canvas, but don't run validation, register
+  // inputs or discover parallel joins through a deadline that cannot expire.
+  if (!includeDormant && waitLimit(b) == null) return [b.next]
+  if (b.type === "fork" || b.type === "condition" || b.type === "wait_signal" ||
+      isSignalTrap(b) && b.target !== "inactive") return [b.next, b.alternate]
   if (b.type === "loop_game") return b.loopMode === "count" || b.loopMode === "until" ? [b.next, b.alternate] : [b.alternate]
   return [b.next]
 }
@@ -18,7 +35,7 @@ const legacyTypes = new Set(["time_wait", "start_signal", "emit_signal", "kill_p
 
 // Only maps saved before the visual editor had an implicit list order.
 // Normalize them once, before either the canvas or the interpreter reads the links.
-export function flowGraph(source: DayBlock[]) {
+export function flowGraph(source: DayBlock[], { includeDormant = false } = {}) {
   const legacy = source.every(b => legacyTypes.has(b.type) && b.id == null && b.x == null && b.y == null &&
     b.next === undefined && b.alternate === undefined)
   const blocks = source.map((b, i) => {
@@ -37,7 +54,7 @@ export function flowGraph(source: DayBlock[]) {
     if (reachable.has(i)) continue
     reachable.add(i)
     const b = blocks[i]!
-    for (const id of exits(b)) {
+    for (const id of exits(b, includeDormant)) {
       const target = id == null ? undefined : ids.get(id)
       if (target != null) pending.push(target)
     }

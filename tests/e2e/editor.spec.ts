@@ -4191,7 +4191,7 @@ test('Escuchar exposes a visible optional timer or waits indefinitely and persis
   await unlimited.check();
   await expect(limit).toHaveCount(0);
   await expect(visible).toHaveCount(0);
-  await expect(flow.getByRole('button',{name:/Conectar Sin señal/})).toHaveCount(0);
+  await expect(flow.getByRole('button',{name:/Conectar Sin señal/})).toHaveCount(1);
   await unlimited.uncheck();
   await expect(limit).toHaveValue('42');
   await expect(visible).toBeChecked();
@@ -4296,7 +4296,7 @@ test('condition editor selects grouped signals, waits with a countdown or inspec
   await picker.getByRole('button',{name:/Abrir compuerta/}).click();
   await expect(id).toHaveValue('press');
   await flow.getByLabel('Aceptar si ya ocurrió').check();
-  await expect(flow.getByRole('button',{name:'Conectar No de 1'})).toHaveCount(0);
+  await expect(flow.getByRole('button',{name:'Conectar No de 1'})).toHaveCount(1);
   await flow.getByLabel('Esperar sin límite de tiempo').uncheck();
   await flow.getByLabel('Mostrar contador de espera').check();
   await expect(flow.getByRole('button',{name:'Conectar No de 1'})).toHaveCount(1);
@@ -4310,4 +4310,81 @@ test('condition editor selects grouped signals, waits with a countdown or inspec
   });
   expect(output).toEqual({text:'00:07',heard:['press','aceptada'],status:'finished'});
   await expect(page.locator('.match-clock')).toHaveCount(0);
+});
+
+test('unlimited condition keeps the No wire after reload and zero takes it immediately', async ({page},info)=>{
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await page.evaluate(()=>{
+    const logic=(window as any).game.constructionMenu.logicSystem;
+    logic.gameConfig.sequences=[
+      {id:'cond',type:'condition',conditionMode:'wait',timeout:6,listen:'switch',x:0,y:50,next:'yes',alternate:'no'},
+      {id:'yes',type:'emit_signal',signalName:'ok',x:260,y:0},
+      {id:'no',type:'emit_signal',signalName:'missing',x:260,y:155}
+    ];
+    logic.configPanel.render();
+  });
+  const condition=flow.locator('[data-id=cond] b');
+  const unlimited=flow.getByLabel('Esperar sin límite de tiempo');
+  const limit=flow.getByLabel('Tiempo límite en segundos');
+  const port=flow.getByRole('button',{name:'Conectar No de 1'});
+  await condition.click();
+  await unlimited.check();
+  await expect(port).toHaveText('No → 3');
+  await expect(flow.locator('path[data-edge="0:1"]')).toHaveCount(1);
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+  });
+  await condition.click();
+  await expect(unlimited).toBeChecked();
+  await expect(port).toHaveText('No → 3');
+  await page.screenshot({path:info.outputPath('condicion.png')});
+  await unlimited.uncheck();
+  await expect(limit).toHaveValue('6');
+  await limit.fill('0');
+  await limit.press('Tab');
+  await expect(flow.getByLabel('Al llegar al bloque')).toHaveValue('check');
+  await expect(unlimited).not.toBeChecked();
+  await expect(flow.getByLabel('Mostrar contador de espera')).toHaveCount(0);
+  await expect(port).toHaveText('No → 3');
+  await page.waitForFunction(()=>!(window as any).game.roomDay.waiting);
+  expect(await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.logicSystem.playConfig();
+    g.constructionMenu.logicSystem.updateGameLogic(1/60);
+    return [g.roomDay.status,g.roomDay.flow.heard.map(([id]:any)=>id)];
+  })).toEqual(['finished',['missing']]);
+});
+
+test('signal trap uses the same wait controls and releases on a fresh activation', async ({page},info)=>{
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await page.evaluate(()=>{
+    const logic=(window as any).game.constructionMenu.logicSystem;
+    logic.gameConfig.sequences=[{id:'rescue',type:'logic_trap',x:0,y:0,target:'inactive',listen:'safe',result:'survived'}];
+    logic.configPanel.render();
+  });
+  await flow.locator('[data-id=rescue] b').click();
+  const limit=flow.getByLabel('Tiempo límite en segundos');
+  await expect(limit).toHaveValue('0');
+  await limit.fill('5');
+  await limit.press('Tab');
+  await expect(flow.getByLabel('Al llegar al bloque')).toHaveValue('wait');
+  await expect(flow.getByLabel('Aceptar si ya ocurrió')).not.toBeChecked();
+  await flow.getByLabel('Mostrar contador de espera').check();
+  await page.screenshot({path:info.outputPath('trampa.png')});
+  await page.waitForFunction(()=>!(window as any).game.roomDay.waiting);
+  expect(await page.evaluate(()=>{
+    const g=(window as any).game,logic=g.constructionMenu.logicSystem;
+    logic.playConfig();
+    logic.updateGameLogic(1);
+    const time=document.querySelector('.match-clock strong')?.textContent;
+    g.roomDay.input('safe');
+    return [time,g.roomDay.status,g.roomDay.flow.eliminated,g.roomDay.flow.heard.map(([id]:any)=>id)];
+  })).toEqual(['00:04','finished',[],['safe','survived']]);
 });

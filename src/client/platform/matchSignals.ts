@@ -1,4 +1,4 @@
-import { flowGraph } from "../../../server/shared/flowGraph"
+import { flowGraph, isSignalTrap } from "../../../server/shared/flowGraph"
 import type { DayBlock, DayPlan } from "../../../server/shared/daySync"
 import type { MotionPlan } from "../../../server/shared/motionClock"
 import { checkpointSignals } from "../checkpoints/CheckpointCircuit"
@@ -80,7 +80,7 @@ export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "inputs"
         start: seq.triggerType === "signal" ? names(seq.triggerSignals, seq.triggerSignal) : [], toggle: index === 0 ? toggle : [] })
     })
   }
-  const wanted = new Set(active.map(b => b.listen))
+  const wanted = new Set(active.filter(b => b.type !== "logic_trap" || isSignalTrap(b)).map(b => b.listen))
   const baseMode = game.deathManager?.getBaseActiveMode?.()
   const logicDeath = baseMode && {
     enabled: !!baseMode.enabledCauses.logic,

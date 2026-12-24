@@ -634,3 +634,116 @@ test("late lanes from previous rounds cannot release a later join", () => {
   assert.equal(day.snapshot(10000).status,"finished");
   assert.deepEqual(signals(),["won","won","late","won","late","late"]);
 });
+
+const signalBlocks = [
+  {type:"wait_signal"},
+  {type:"condition",condition:"heard",conditionMode:"wait"},
+  {type:"logic_trap",trapSignal:true,conditionMode:"wait",target:"actor"}
+];
+
+test("zero always inspects immediately, without reusing the pulse on a return visit", () => {
+  for (const block of signalBlocks) {
+    const {day,signals}=graph([
+      {type:"time_wait",duration:1,next:"test"},
+      {...block,id:"test",listen:"switch",timeout:0,next:"yes",alternate:"no"},
+      {id:"yes",type:"emit_signal",signalName:"yes",next:"test"},
+      {id:"no",type:"emit_signal",signalName:"no"}
+    ]);
+    day.pulse("switch","a",1,800);
+    const snapshot=day.snapshot(1500);
+    assert.equal(snapshot.totalTime,1);
+    assert.equal(snapshot.status,"finished");
+    assert.deepEqual(signals(),["switch","yes","no"]);
+    assert.equal(snapshot.flow.error,undefined);
+    const missing=graph([{...block,timeout:0,listen:"switch",alternate:"no"},
+      {id:"no",type:"emit_signal",signalName:"absent"}]);
+    assert.equal(missing.day.snapshot(10).totalTime,0);
+    assert.deepEqual(missing.signals(),["absent"]);
+  }
+});
+
+test("unlimited listeners, conditions and gated traps rearm even when returning at the same timestamp", () => {
+  for (const block of signalBlocks) {
+    const {day,signals}=graph([
+      {type:"time_wait",duration:1,next:"test"},
+      {...block,id:"test",listen:"switch",next:"again",alternate:"no"},
+      {id:"again",type:"emit_signal",signalName:"ok",next:"test"},
+      {id:"no",type:"emit_signal",signalName:"wrong"}
+    ]);
+    day.pulse("switch","a",1,100);
+    assert.equal(day.snapshot(7200000).currentIndex,1);
+    assert.deepEqual(signals(),["switch"]);
+    day.pulse("switch","b",1,7200001);
+    assert.deepEqual(signals(),["switch","switch","ok"]);
+    day.pulse("switch","c",1,7200001);
+    assert.deepEqual(signals(),["switch","switch","ok","switch","ok"]);
+    assert.equal(day.snapshot(7200500).currentIndex,1);
+    if (block.type === "logic_trap") assert.deepEqual(day.snapshot(7200500).flow.eliminated.map(([id])=>id),["b","c"]);
+  }
+});
+
+test("a new round discards the prior activation even for history and immediate checks", () => {
+  for (const block of signalBlocks) for (const timeout of [0,0.5]) {
+    const {day,signals}=graph([
+      {type:"loop_game",id:"loop",loopMode:"count",count:2,delay:0,alternate:"delay",next:null},
+      {type:"time_wait",id:"delay",duration:1,next:"test"},
+      {...block,id:"test",listen:"safe",history:true,timeout,next:"yes",alternate:"no"},
+      {id:"yes",type:"emit_signal",signalName:"yes",next:"loop"},
+      {id:"no",type:"emit_signal",signalName:"no",next:"loop"}
+    ]);
+    day.pulse("safe","a",1,500);
+    assert.equal(day.snapshot(5000).totalTime,2+timeout);
+    assert.deepEqual(signals(),["safe","yes","no"]);
+  }
+});
+
+test("inactive trap checks each player in each round and keeps the window open for other players", () => {
+  const {day,messages}=graph([
+    {type:"loop_game",id:"loop",loopMode:"count",count:2,delay:0,alternate:"trap",next:null},
+    {id:"trap",type:"logic_trap",target:"inactive",listen:"safe",conditionMode:"wait",timeout:3,next:"loop"}
+  ]);
+  day.pulse("safe","a",1,500);
+  day.pulse("safe","b",1,1500);
+  assert.equal(messages.some(m=>m.action==="kill_player"),false);
+  day.snapshot(3000);
+  assert.deepEqual(messages.filter(m=>m.action==="kill_player").map(m=>m.targets),[["c","d"]]);
+  day.respawn("c");
+  day.respawn("d");
+  day.pulse("safe","c",1,3400);
+  day.pulse("safe","d",1,4500);
+  day.snapshot(6200);
+  assert.deepEqual(messages.filter(m=>m.action==="kill_player").map(m=>m.targets),[["c","d"],["a","b"]]);
+});
+
+test("an unlimited inactive trap ignores earlier and held pulses and can release without any victims", () => {
+  const {day,messages,signals}=graph([
+    {type:"time_wait",duration:1,next:"trap"},
+    {id:"trap",type:"logic_trap",target:"inactive",listen:"safe",conditionMode:"wait",result:"passed"}
+  ]);
+  day.pulse("safe","a",1,100);
+  day.pulse("safe","b",1,1100);
+  day.control({action:"hold",thread:1,revision:1},true,1200);
+  day.pulse("safe","c",1,1250);
+  day.control({action:"release",thread:1,revision:2},true,1300);
+  day.pulse("safe","d",1,1400);
+  day.pulse("safe","a",1,1600);
+  assert.equal(day.snapshot(100000).status,"playing");
+  day.pulse("safe","c",1,100010);
+  assert.equal(day.snapshot(100011).status,"finished");
+  assert.equal(signals().at(-1),"passed");
+  assert.equal(messages.some(m=>m.action==="kill_player"),false);
+});
+
+test("a wired negative branch stays dormant until a deadline is configured", async () => {
+  const {flowGraph}=await vite.ssrLoadModule("/server/shared/flowGraph.ts");
+  for (const block of signalBlocks) {
+    const blocks=[{...block,listen:"safe",alternate:"unused"},{id:"unused",type:"time_wait",duration:10}];
+    assert.deepEqual([...flowGraph(blocks).reachable],[0]);
+    assert.deepEqual([...flowGraph(blocks,{includeDormant:true}).reachable],[0,1]);
+    assert.equal(flowGraph(blocks).blocks[0].alternate,"unused");
+    for (const timeout of [0,1]) {
+      blocks[0].timeout=timeout;
+      assert.deepEqual([...flowGraph(blocks).reachable],[0,1]);
+    }
+  }
+});

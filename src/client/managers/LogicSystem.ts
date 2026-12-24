@@ -1,3 +1,5 @@
+import { RANDOM_AREA, AREA_TITLE, editableHit, hasRandomAreas } from "../placement/RandomArea";
+import { randomAreaPanel, membership } from "../ui/RandomAreaPanel";
 import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
 import { CheckpointEditor } from "../checkpoints/CheckpointEditor";
 import { FuelZoneLogic } from '../ui/logic_items/FuelZoneLogic';
@@ -284,18 +286,9 @@ export class LogicSystem {
 			return true;
 		}
 
-		const objectHit = raycaster.intersectObjects(this.game.sceneManager.scene.children, true).find((hit: any) => {
-			let obj = hit.object;
-			while (obj) {
-				if (obj.userData?.isEditableMapObject) return true;
-				obj = obj.parent;
-			}
-			return false;
-		});
-
+		const objectHit = editableHit(raycaster.intersectObjects(this.game.sceneManager.scene.children, true));
 		if (objectHit) {
-			let target = objectHit.object;
-			while (target && !target.userData?.isEditableMapObject) target = target.parent;
+			const {target} = objectHit;
 			if (target === this.editingObject && this.game.objectInspector) {
 				this.game.objectInspector.show(target);
 			}
@@ -541,7 +534,7 @@ export class LogicSystem {
 
 	// Simulación local y multijugador comparten el mismo intérprete de conexiones.
 	playConfig() {
-		if (this.gameConfig.environmentCycle?.enabled || this.gameConfig.sequences?.length || this.game.roomDay?.linked) {
+		if (this.gameConfig.environmentCycle?.enabled || this.gameConfig.sequences?.length || this.game.roomDay?.linked || hasRandomAreas(this.game.sceneManager?.scene)) {
 			this.game.roomDay?.control("play", true);
 		}
 	}
@@ -600,7 +593,7 @@ export class LogicSystem {
 					const isLogicLight = child.userData.mapObjectType === "logic_light";
 					const isRoadTrack = child.userData.mapObjectType === "road_track";
 
-					if (isSpawn || isButton || isCollision || isTarget || isLogicCamera || isCameraPanel || isInteractiveZone || hasWaypoints || isDamageController || hasDamage || isLogicLight || isRoadTrack) {
+					if (child.userData.mapObjectType === RANDOM_AREA || isSpawn || isButton || isCollision || isTarget || isLogicCamera || isCameraPanel || isInteractiveZone || hasWaypoints || isDamageController || hasDamage || isLogicLight || isRoadTrack) {
 						logicObjects.push(child);
 					}
 				}
@@ -628,6 +621,12 @@ export class LogicSystem {
 		// Ensure logic props exist
 		if (!object.userData.logicProperties) object.userData.logicProperties = {};
 		const props = object.userData.logicProperties;
+
+		if (object.userData.mapObjectType === RANDOM_AREA) {
+			randomAreaPanel(this.game, container, props, object);
+			return;
+		}
+		membership(this.game, container, object);
 
 		// --- SPECIFIC LOGIC HANDLERS ---
 
@@ -2055,6 +2054,7 @@ export class LogicSystem {
 			case "target": return "Diana Interactiva";
 			case "movement_controller": return "Animador";
 			case "damage_controller": return "Controlador de Daño";
+			case RANDOM_AREA: return AREA_TITLE;
 			case "interactive_collision": return "Colisión Interactiva";
 			case CHECKPOINT: return "Puntos de control";
 			case "logic_camera": return "Camara";

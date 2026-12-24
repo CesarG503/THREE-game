@@ -1,3 +1,4 @@
+import { placementPlan, RANDOM_AREA } from "../placement/RandomArea"
 import { flowGraph, isSignalTrap } from "../../../server/shared/flowGraph"
 import type { DayBlock, DayPlan } from "../../../server/shared/daySync"
 import type { MotionPlan } from "../../../server/shared/motionClock"
@@ -12,9 +13,11 @@ export function matchSignals(game: any, blocks: DayBlock[] = []) {
     if (id && !list.has(id)) list.set(id, { id, name, group, input, once })
   }
   const scene = game.sceneManager?.scene
+  const custom = new Set<string>()
   scene?.traverse((obj: any) => {
     const d = obj.userData, p = d.logicProperties ?? {}
     const label = p.name || d.customName || p.signalName || obj.name || d.uuid?.slice(0, 8)
+    if (d.mapObjectType === RANDOM_AREA && p.placementSignal) custom.add(p.placementSignal)
     if (d.mapObjectType === "interaction_button") add(d.uuid, label, "Botones", true, p.oneShot)
     if (d.mapObjectType === "gravity_sphere") add(d.uuid, label, "Gravedad", true, p.oneShot)
     if (d.mapObjectType === "interactive_collision") {
@@ -38,6 +41,7 @@ export function matchSignals(game: any, blocks: DayBlock[] = []) {
     for (const item of b.intervalSignals ?? []) add(item.signal, item.time + " s", "Señales globales")
     add(b.signalEnd, "Fin del tiempo", "Señales globales")
   }
+  for (const id of custom) add(id, id, "Personalizadas", true)
   for (const b of blocks) add(b.listen, b.listen, "Personalizadas", true)
   return [...list.values()]
 }
@@ -47,7 +51,7 @@ function names(ids: any[], single?: string) {
     .filter(v => typeof v === "string" && v.length)
 }
 
-export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "inputs" | "once" | "motions" | "blocks" | "logicDeath"> {
+export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "inputs" | "once" | "motions" | "placements" | "blocks" | "logicDeath"> {
   const graph = flowGraph(blocks)
   const active = graph.blocks.filter((_, i) => graph.reachable.has(i))
   const signals = matchSignals(game, active)
@@ -81,6 +85,8 @@ export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "inputs"
     })
   }
   const wanted = new Set(active.filter(b => b.type !== "logic_trap" || isSignalTrap(b)).map(b => b.listen))
+  const placements = placementPlan(scene)
+  for (const item of placements) wanted.add(item.signal)
   const baseMode = game.deathManager?.getBaseActiveMode?.()
   const logicDeath = baseMode && {
     enabled: !!baseMode.enabledCauses.logic,
@@ -89,7 +95,7 @@ export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "inputs"
   }
   for (const m of motions) for (const id of [...m.toggle,...m.start,...m.steps.flatMap(s => s.wait)]) wanted.add(id)
   return {
-    logicDeath,
+    logicDeath, placements: placements.length ? placements : undefined,
     inputs: signals.filter(s => s.input && (s.once || wanted.has(s.id)) && !["kill_player","trap_kill","checkpoint","set_checkpoint"].includes(s.id)).map(s => s.id),
     once: signals.filter(s => s.once).map(s => s.id), motions,
     blocks: graph.blocks.map((b, i) => graph.reachable.has(i) && b.checkpointMode === "object" && b.pointId ? { ...b, point: points.get(b.pointId) } : b)

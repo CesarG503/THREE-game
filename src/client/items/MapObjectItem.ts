@@ -1,3 +1,4 @@
+import { RANDOM_AREA, areaDefaults, radiusGuide } from "../placement/RandomArea";
 import {PAINT_AREA, areaMesh, defaultArea, drawArea, updateAreaVisual} from "../paint/PaintArea";
 import { updateMapBorder } from "../utils/MapObjectBorder";
 import { CHECKPOINT, checkpointSettings } from "../checkpoints/CheckpointCircuit";
@@ -277,9 +278,9 @@ export class MapObjectItem extends Item {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText("F", 32, 46);
-    } else if (this.type === "interactive_collision" || this.type === CHECKPOINT) {
-      ctx.fillStyle = "rgba(0, 136, 255, 0.5)";
-      ctx.strokeStyle = "#00FFFF";
+    } else if (this.type === RANDOM_AREA || this.type === "interactive_collision" || this.type === CHECKPOINT) {
+      ctx.fillStyle = this.type === RANDOM_AREA ? "#17655b" : "rgba(0, 136, 255, 0.5)";
+      ctx.strokeStyle = this.type === RANDOM_AREA ? "#5ce1c0" : "#00FFFF";
       ctx.lineWidth = 2;
 
       ctx.fillRect(16, 16, 32, 32);
@@ -289,7 +290,7 @@ export class MapObjectItem extends Item {
       ctx.font = "bold 20px Arial";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(this.type === CHECKPOINT ? "⚑" : "⚡", 32, 32);
+      ctx.fillText(this.type === RANDOM_AREA ? "⤨" : this.type === CHECKPOINT ? "⚑" : "⚡", 32, 32);
     } else if (this.type === "gravity_pad") {
       ctx.fillStyle = "#233b68";
       ctx.fillRect(10, 36, 44, 12);
@@ -523,8 +524,8 @@ export class MapObjectItem extends Item {
       return null;
     };
 
-    if (this.type === "interactive_collision" || this.type === CHECKPOINT) {
-      if (context.isRightClick && this.type !== CHECKPOINT) {
+    if (this.type === RANDOM_AREA || this.type === "interactive_collision" || this.type === CHECKPOINT) {
+      if (context.isRightClick && this.type === "interactive_collision") {
         const raycaster = new THREE.Raycaster();
         raycaster.set(context.origin, context.direction);
         if (context.camera) raycaster.camera = context.camera;
@@ -548,7 +549,7 @@ export class MapObjectItem extends Item {
       }
 
       if (context.placementManager?.currentCollisionSize &&
-          (this.type !== CHECKPOINT || context.placementManager.currentItem?.type === CHECKPOINT)) {
+          (this.type === "interactive_collision" || context.placementManager.currentItem?.type === this.type)) {
         this.scale = { ...context.placementManager.currentCollisionSize };
 
         if (this.scale.shapeType === "sphere") {
@@ -718,6 +719,7 @@ export class MapObjectItem extends Item {
   }
 
   createObjectInWorld(scene: any, world: any, position: any, rotation: any, isCenterPosition = false) {
+    const randomAreaId = this.logicProperties?.randomAreaId;
     let object3D: any;
     const collidersDesc: any[] = [];
 
@@ -1152,7 +1154,8 @@ export class MapObjectItem extends Item {
       if (this.logicProperties.name === undefined) this.logicProperties.name = "Panel de Camaras";
       if (!Array.isArray(this.logicProperties.cameraIds)) this.logicProperties.cameraIds = [];
       if (this.logicProperties.holdTime === undefined) this.logicProperties.holdTime = 0;
-    } else if (this.type === "interactive_collision" || this.type === CHECKPOINT) {
+    } else if (this.type === RANDOM_AREA || this.type === "interactive_collision" || this.type === CHECKPOINT) {
+      const isArea = this.type === RANDOM_AREA;
       const isPoint = this.type === CHECKPOINT;
       const shapeType = this.scale.shapeType || "box";
       const radius = this.scale.radius || 1.0;
@@ -1169,15 +1172,21 @@ export class MapObjectItem extends Item {
       }
 
       const material = new THREE.MeshStandardMaterial({
-        color: isPoint ? this.color : 0x0088ff,
+        color: isPoint || isArea ? this.color : 0x0088ff,
         transparent: true,
-        opacity: isPoint ? this.opacity ?? 0.22 : 0.3,
-        depthWrite: !isPoint,
+        opacity: isArea ? this.opacity ?? 0.12 : isPoint ? this.opacity ?? 0.22 : 0.3,
+        depthWrite: !isPoint && !isArea,
         wireframe: false
       });
       object3D = new THREE.Mesh(geometry, material);
 
-      if (isPoint) {
+      if (isArea) {
+        this.logicProperties = {...areaDefaults,...this.logicProperties,isTraversable:true};
+        object3D.userData.ignorePlacementRaycast = true;
+        object3D.userData.isSensor = true;
+        this.opacity ??= 0.12;
+        col.setSensor(true);
+      } else if (isPoint) {
         col.setSensor(true);
         this.opacity ??= 0.22;
       } else {
@@ -1746,6 +1755,9 @@ export class MapObjectItem extends Item {
       if (this.type === 'motorbike') object3D.userData.logicProperties.gravityOrientation = orientationFromRotation(object3D.quaternion);
     }
 
+    // Type-specific normalizers may rebuild the logic settings.
+    if (randomAreaId) (object3D.userData.logicProperties ??= {}).randomAreaId = randomAreaId;
+
     if (typeof object3D.updateLogicCameraVisuals === "function") {
       object3D.updateLogicCameraVisuals();
     }
@@ -1762,6 +1774,7 @@ export class MapObjectItem extends Item {
     }
     if (this.type === "fuel_zone") object3D.fuelZoneVisual = new FuelZoneVisual(object3D, this.scale);
 
+    if (this.type === RANDOM_AREA) radiusGuide(object3D);
     updateMapBorder(object3D);
     scene.add(object3D);
 

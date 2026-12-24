@@ -11,7 +11,7 @@ export interface MapBorder {
 }
 
 const defaults: Record<string, string> = {
-    interactive_collision: "#00ffff", checkpoint_collision: "#63ffba", farming_zone: "#ffaa00"
+    random_placement_area: "#30e2bc", interactive_collision: "#00ffff", checkpoint_collision: "#63ffba", farming_zone: "#ffaa00"
 };
 
 function settings(obj: THREE.Object3D): MapBorder {

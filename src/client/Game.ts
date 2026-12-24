@@ -1,3 +1,4 @@
+import { editableHit } from "./placement/RandomArea";
 import { RoomDaySync } from "./network/RoomDaySync";
 import { PaintSystem } from "./paint/PaintSystem";
 import { LiquidFX } from "./weapons/LiquidFX";
@@ -795,22 +796,7 @@ export class Game {
 
 			const intersects = raycaster.intersectObjects(this.sceneManager.scene.children, true);
 
-			const hit = intersects.find((h: any) => {
-				let obj = h.object;
-				while (obj) {
-					if (obj.userData && obj.userData.isEditableMapObject) return true;
-					obj = obj.parent;
-				}
-				return false;
-			});
-
-			if (!hit) return null;
-
-			let target = hit.object;
-			while (target && (!target.userData || !target.userData.isEditableMapObject)) {
-				target = target.parent;
-			}
-			return target ? { target, hitPart: hit.object } : null;
+			return editableHit(intersects);
 		};
 
 		document.addEventListener("mousedown", (e) => {

@@ -11,9 +11,13 @@ export function signalPicker(signals: MatchSignal[], current: string, locked: bo
   source.disabled = locked
   source.setAttribute("aria-label", "Fuente de la señal")
   source.setAttribute("aria-expanded", "false")
-  const selected = signals.find(s => s.id === current)
   const name = document.createElement("span")
-  name.textContent = selected ? selected.group + " · " + (selected.input ? selected.name : selected.id) : "Elige una fuente…"
+  function showSource(id: string) {
+    const selected = signals.find(s => s.id === id)
+    name.textContent = selected ? selected.group + " · " + (selected.input ? selected.name : selected.id) : id || "Elige una fuente…"
+    return selected
+  }
+  let selected = showSource(current)
   source.append(name, "▾")
   const input = document.createElement("input")
   input.setAttribute("aria-label", "Señal o identificador")
@@ -34,7 +38,11 @@ export function signalPicker(signals: MatchSignal[], current: string, locked: bo
   function commit(id: string) {
     close()
     input.value = id
-    if (id !== current) { current = id; save(id) }
+    if (id !== current) {
+      current = id
+      selected = showSource(id)
+      save(id)
+    }
   }
   function open(query = "") {
     const search = normalize(query.trim())

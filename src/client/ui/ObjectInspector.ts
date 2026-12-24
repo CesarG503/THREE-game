@@ -1,3 +1,5 @@
+import { RANDOM_AREA, radiusGuide } from "../placement/RandomArea";
+import { randomAreaPanel, membership } from "./RandomAreaPanel";
 import { rimInspector } from "./RimPanel";
 import {normalizeSubsurface} from "../fx/SubsurfaceMaterial";
 // @ts-nocheck
@@ -28,6 +30,7 @@ export class ObjectInspector {
     game: any;
     selectedObject: any;
     logicContainer: HTMLDivElement;
+    logicSectionWrapper: HTMLDivElement;
     borderControls: HTMLDivElement;
     checkpointSelection: HTMLDivElement;
     colorSection: HTMLElement;
@@ -1427,19 +1430,22 @@ export class ObjectInspector {
         }
 
         // Logic Properties
-        if (!isEnv && object.userData.logicProperties) {
+        this.logicContainer.replaceChildren()
+        if (!isEnv && object.userData.logicProperties && Object.keys(object.userData.logicProperties).some(k=>k !== "randomAreaId")) {
             this.logicSectionWrapper.style.display = 'block'
             this.renderLogicProperties(object.userData.logicProperties)
         } else {
             this.logicSectionWrapper.style.display = 'none'
         }
 
+        if (!isEnv && membership(this.game,this.logicContainer,object)) this.logicSectionWrapper.style.display = 'block'
+
         // 6. Link to Logic Panel (New)
         // Check if object has modifiers that should be edited in Logic Panel
         const hasLogicParams = !isEnv && object.userData.logicProperties && (
             object.userData.logicProperties.waypoints ||
             (Array.isArray(object.userData.logicProperties.sequences) && object.userData.logicProperties.sequences.length > 0) ||
-            object.userData.mapObjectType === CHECKPOINT ||
+            object.userData.mapObjectType === RANDOM_AREA || object.userData.mapObjectType === CHECKPOINT ||
             object.userData.mapObjectType === 'movement_controller' ||
             object.userData.mapObjectType === 'spawn_point' ||
             object.userData.mapObjectType === 'interaction_button' ||
@@ -2293,7 +2299,7 @@ export class ObjectInspector {
         let newGeo
         // Detect type (Naively)
         if (this.selectedObject.userData.mapObjectType === CHECKPOINT ||
-            (this.selectedObject.userData.mapObjectType === 'interactive_collision' && dims.shapeType === 'sphere')) {
+            ([RANDOM_AREA,'interactive_collision'].includes(this.selectedObject.userData.mapObjectType) && dims.shapeType === 'sphere')) {
             resizeCheckpoint(this.selectedObject, axis);
         } else if (this.selectedObject instanceof ShaderProp) {
             this.selectedObject.resize(dims);
@@ -2541,6 +2547,7 @@ export class ObjectInspector {
             this.selectedObject.geometry = newGeo
         }
 
+        if (this.selectedObject.userData.mapObjectType === RANDOM_AREA) radiusGuide(this.selectedObject)
         if (this.selectedObject.userData.mapObjectType !== CHECKPOINT) updateMapBorder(this.selectedObject);
         if (this.selectedObject.userData.texturePath && !curvedGeometry) {
             this.reapplySelectedTexture()
@@ -3009,6 +3016,11 @@ export class ObjectInspector {
     }
 
     renderLogicProperties(props) {
+        if (this.selectedObject.userData.mapObjectType === RANDOM_AREA) {
+            this.logicContainer.replaceChildren()
+            randomAreaPanel(this.game,this.logicContainer,props,this.selectedObject)
+            return
+        }
         if(this.selectedObject.userData.mapObjectType===PAINT_AREA){
             this.logicContainer.replaceChildren();
             areaControls(this.game,this.logicContainer,props,this.selectedObject);

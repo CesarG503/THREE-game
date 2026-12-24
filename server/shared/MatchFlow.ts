@@ -1,3 +1,4 @@
+import { PlacementState, validPlacements } from "./randomPlacement.js"
 import { commonJoins, flowGraph, TRACE_LIMIT, isSignalTrap, waitLimit } from "./flowGraph.js"
 import type { DayBlock, DayPlan, DaySignal, FlowPatch, FlowVisit, FlowView, Point } from "./daySync.js"
 import { MotionClock, validMotion } from "./motionClock.js"
@@ -31,6 +32,7 @@ const name = (s: unknown) => s == null || typeof s === "string" && s.length <= 2
 const point = (p: Point) => p && [p.x, p.y, p.z].every(n => Number.isFinite(n) && Math.abs(n) <= 1e6)
 
 export function validFlow(p: DayPlan) {
+  if (p.placements != null && !validPlacements(p.placements)) return false
   if (p.logicDeath != null && (typeof p.logicDeath.enabled !== "boolean" ||
     !p.logicDeath.roles || typeof p.logicDeath.roles !== "object" || Array.isArray(p.logicDeath.roles) ||
     !Object.entries(p.logicDeath.roles).every(([role, enabled]) => name(role) && typeof enabled === "boolean"))) return false
@@ -74,6 +76,7 @@ export class MatchFlow {
   private inputs: Set<string>
   private once: Set<string>
   private logicDeath: DayPlan["logicDeath"]
+  private placements: PlacementState
   private blocks: DayBlock[]
   private busy = false
   private started = false
@@ -89,6 +92,7 @@ export class MatchFlow {
       const b = this.blocks[i]!
       if (b.intervalSignals) b.intervalSignals = [...b.intervalSignals].sort((a, b) => a.time - b.time)
     }
+    this.placements = new PlacementState(plan.placements ?? [])
     this.inputs = new Set(plan.inputs)
     this.once = new Set(plan.once)
     this.logicDeath = plan.logicDeath
@@ -132,6 +136,7 @@ export class MatchFlow {
 
   patch(): FlowPatch {
     return {
+      picks: this.placements.patch(),
       ...(this.pendingVisits ? { trace: this.trace.slice(-this.pendingVisits) } : {}),
       threads: this.cursors(), error: this.error,
       routes: Array.from(this.dirtyRoutes, i => [i, { ...this.motions[i]!.state }]),
@@ -146,13 +151,14 @@ export class MatchFlow {
   published() {
     this.pendingVisits = 0
     this.changed = this.dirtyPlayers = false
+    this.placements.published()
     this.dirtyRoutes.clear()
     this.dirtySignals.clear()
   }
 
   view(): FlowView {
     return {
-      trace: this.trace.slice(), threads: this.cursors(), ...this.playerState(),
+      picks: this.placements.snapshot(), trace: this.trace.slice(), threads: this.cursors(), ...this.playerState(),
       heard: Array.from(this.heard, ([k, v]) => [k, v.count, v.at]),
       motions: this.motions.map(m => ({ ...m.state })), error: this.error
     }
@@ -198,6 +204,7 @@ export class MatchFlow {
         if (t.safe && t.held == null && this.blocks[t.index]?.listen === id) t.safe.add(actor)
       }
     }
+    this.placements.pulse(id, this.players)
     this.dirtySignals.add(id)
     for (const i of this.subscriptions.get(id) ?? []) {
       if (this.motions[i]!.pulse(id, this.time)) this.dirtyRoutes.add(i)

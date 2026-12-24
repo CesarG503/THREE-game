@@ -53,6 +53,8 @@ export function regenerateObjectPhysics(this: Game, objectMesh: THREE.Object3D) 
 	} else if (objectMesh.userData.mapObjectType === "motorbike") {
 		this.world.createCollider(motorbikeCollider(dims), rigidBody);
 		motorbikeBodies.set(rigidBody, objectMesh as MotorbikeVisual);
+	} else if (objectMesh.userData.mapObjectType === "interaction_button") {
+		this.world.createCollider(RAPIER.ColliderDesc.cylinder(0.05, 0.3).setTranslation(0, 0.05, 0), rigidBody);
 	} else if (objectMesh.userData.mapObjectType === "ramp") {
 		colDesc = RampUtils.createColliderDesc(dims, RAPIER);
 		this.world.createCollider(colDesc, rigidBody);

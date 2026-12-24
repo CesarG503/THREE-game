@@ -25,6 +25,7 @@ tests/
 !/tests/rim.test.mjs
 !/tests/ballistics.test.mjs
 !/tests/roomDay.test.mjs
+!/tests/randomPlacement.test.mjs
 scratch/
 
 # Videos pesados de evidencias: nunca en Git

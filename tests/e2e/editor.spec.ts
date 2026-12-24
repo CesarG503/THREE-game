@@ -3890,7 +3890,12 @@ test('a late multiplayer player renders the shared day and shaders without repea
     await viewer.waitForFunction(() => !!(window as any).game?.environmentConfig);
     await page.evaluate(() => {
       const g = (window as any).game;
-      g.loadMap({ objects: [], gameConfig: { sequences: [
+      g.loadMap({ objects: [
+        {type:'random_placement_area',uuid:'zone',pos:{x:18,y:2,z:0},rot:{x:0,y:0,z:0},originalScale:{x:10,y:4,z:10},
+          logicProperties:{placementSignal:'noche',surface:'floor'}},
+        {type:'interaction_button',uuid:'moving-button',pos:{x:18,y:1,z:0},rot:{x:0,y:0,z:0},originalScale:{x:1,y:1,z:1},
+          logicProperties:{randomAreaId:'zone'}}
+      ], gameConfig: { sequences: [
         {type:'fork', next:'timer1', alternate:'pair'},
         {type:'time_wait', id:'timer1', duration:300, showTimer:true, timerLabel:'Ronda'},
         {type:'fork', id:'pair', next:'timer2', alternate:'timer3'},
@@ -3939,15 +3944,24 @@ test('a late multiplayer player renders the shared day and shaders without repea
     expect(host.mix.some((l: any) => l.effect === 'chromatic' && l.strength > 0)).toBe(true);
     expect(host.materialTime).toBeCloseTo(host.elapsed);
     expect(await read(viewer)).toEqual(host);
+    const buttonPose = (tab:typeof page) => tab.evaluate(() => {
+      const obj=(window as any).game.sceneManager.scene.children.find((o:any)=>o.userData.uuid==='moving-button')
+      return [...obj.position.toArray(),...obj.quaternion.toArray()]
+    })
+    const moved=await buttonPose(page)
+    expect(moved[1]).toBeCloseTo(0)
+    expect(await buttonPose(viewer)).toEqual(moved)
     expect(await viewer.evaluate(() => (window as any).game.signals)).toEqual([]);
     await page.evaluate(() => (window as any).game.constructionMenu.logicSystem.stopConfig());
     await viewer.waitForFunction(() => !(window as any).game.dayCycle);
     expect(await viewer.evaluate(() => (window as any).game.environmentConfig.timeOfDay)).toBeCloseTo(23 + 59/60);
+    expect((await buttonPose(viewer)).slice(0,3)).toEqual([18,1,0])
     // A flow with the solar cycle disabled still runs on the server.
     await page.evaluate(() => {
       const g = (window as any).game;
       const logic = g.constructionMenu.logicSystem;
       logic.gameConfig.environmentCycle.enabled = false;
+      g.sceneManager.scene.children.find((o:any)=>o.userData.uuid==='zone').userData.logicProperties.placementSignal='efecto_pasado'
       logic.gameConfig.sequences = [
         { type: 'wait_signal', listen: 'boton', next: 'save' },
         { id: 'save', next: 'fx', type: 'checkpoint', checkpointMode: 'fixed', point: { x: 6, y: 7, z: 8 } },
@@ -3975,6 +3989,8 @@ test('a late multiplayer player renders the shared day and shaders without repea
       return { live:g.roomDay.flow.threads[0].index, signals:g.signals, cp:g.deathManager.currentCheckpoint.toArray() };
     });
     expect(resumed).toEqual({ live:3, signals:[], cp:[6,7,8] });
+    expect((await buttonPose(page))[1]).toBeCloseTo(0)
+    expect(await buttonPose(viewer)).toEqual(await buttonPose(page))
     await expect(viewer.locator('.match-clock')).toHaveCount(2);
     await expect(viewer.locator('.match-clock span')).toHaveText('Acceso');
     await page.evaluate(()=>(window as any).game.emitSignal('door'));
@@ -4388,3 +4404,139 @@ test('signal trap uses the same wait controls and releases on a fresh activation
     return [time,g.roomDay.status,g.roomDay.flow.eliminated,g.roomDay.flow.heard.map(([id]:any)=>id)];
   })).toEqual(['00:04','finished',[],['safe','survived']]);
 });
+
+test('random positioning area selects only opted-in objects and follows an Emitir signal, physics and reset',async({page},info)=>{
+  const errors:string[]=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.keyboard.press('e')
+  await page.evaluate(()=>(window as any).game.constructionMenu.switchTab('logic'))
+  await expect(page.getByText('Área de posicionamiento aleatorio',{exact:true}).first()).toBeVisible()
+  await page.keyboard.press('e')
+  await page.keyboard.press('h')
+  await page.evaluate(()=>{
+    const g=(window as any).game
+    const add=(uuid:string,type:string,x:number,y:number,z:number,sx:number,sy:number,sz:number)=>
+      g._loadSingleMapObject({uuid,type,color:0x30e2bc,originalScale:{x:sx,y:sy,z:sz},pos:{x,y,z},rot:{x:0,y:0,z:0}})
+    add('zone','random_placement_area',0,13,0,12,6,12)
+    add('wall','wall',0,13,0,.5,6,12)
+    add('button','interaction_button',2,11,2,1,1,1)
+    add('ramp','ramp',3,11,0,1,1,2)
+    add('static','wall',-3,11,0,1,1,1)
+    add('outside','wall',12,11,0,1,1,1)
+    g.constructionMenu.logicSystem.gameConfig.sequences=[
+      {type:'emit_signal',id:'fire',signalName:'recolocar',next:'hold'},
+      {type:'time_wait',id:'hold',duration:60}
+    ]
+    g.showTestObject=(id:string)=>g.objectInspector.show(g.sceneManager.scene.children.find((o:any)=>o.userData.uuid===id))
+    g.showTestObject('outside')
+  })
+  await page.getByTitle('Propiedades (Inspector del objeto)').click()
+  const opt=page.getByLabel('Mover aleatoriamente en el área')
+  await expect(opt).toHaveCount(0)
+  for (const id of ['button','ramp']) {
+    await page.evaluate(id=>(window as any).game.showTestObject(id),id)
+    await expect(opt).not.toBeChecked()
+    await opt.check()
+  }
+  await page.evaluate(()=>(window as any).game.showTestObject('zone'))
+  const panel=page.locator('.random-area:visible')
+  await expect(panel).toContainText('2 vinculados')
+  await panel.getByLabel('Superficies permitidas').selectOption('wall')
+  await panel.getByRole('button',{name:'Fuente de la señal'}).click()
+  await panel.locator('summary').filter({hasText:'Señales globales'}).click()
+  await panel.getByRole('button',{name:/recolocar/}).click()
+  await expect(panel.getByLabel('Señal o identificador')).toHaveValue('recolocar')
+  await panel.getByLabel('Radio de aparición (m)').fill('4')
+  await panel.getByLabel('Radio de aparición (m)').press('Tab')
+  await panel.evaluate(el=>el.scrollIntoView({block:'center'}))
+  await page.screenshot({path:info.outputPath('area.png')})
+  await page.waitForFunction(()=>!(window as any).game.roomDay.waiting)
+  const data=await page.evaluate(()=>{
+    const g=(window as any).game, logic=g.constructionMenu.logicSystem
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())))
+    const find=(id:string)=>g.sceneManager.scene.children.find((o:any)=>o.userData.uuid===id)
+    const b=find('button'), zone=find('zone'), body=b.userData.rigidBody
+    logic.playConfig()
+    logic.updateGameLogic(.1)
+    const normal=b.position.clone().set(0,1,0).applyQuaternion(b.quaternion)
+    const result={button:b.position.toArray(),normal:normal.toArray(),physics:body.translation(),sensor:zone.userData.rigidBody.collider(0).isSensor(),
+      hidden:!zone.visible,static:find('static').position.toArray(),ramp:find('ramp').position.toArray(),
+      saved:g.saveMap().objects.find((o:any)=>o.uuid==='button').pos,reset:[] as number[],visible:false}
+    logic.stopConfig()
+    result.reset=b.position.toArray()
+    result.visible=zone.visible
+    return result
+  })
+  expect(data.sensor).toBe(true)
+  expect(data.hidden).toBe(true)
+  expect(Math.abs(data.button[0])).toBeCloseTo(.25)
+  expect(data.normal[0]).toBeCloseTo(Math.sign(data.button[0]))
+  expect(Math.hypot(data.button[0],data.button[2])).toBeLessThanOrEqual(4.001)
+  for(const [i,axis] of ['x','y','z'].entries()) expect(data.physics[axis]).toBeCloseTo(data.button[i])
+  expect(data.static).toEqual([-3,11,0])
+  expect(data.ramp).not.toEqual([3,11,0])
+  expect(data.saved).toEqual({x:2,y:11,z:2})
+  expect(data.reset).toEqual([2,11,2])
+  expect(data.visible).toBe(true)
+  expect(errors).toEqual([])
+})
+
+test('right click through a random positioning area opens the enclosed object inspector',async({page})=>{
+  await page.keyboard.press('h')
+  await page.evaluate(()=>{
+    const g=(window as any).game,cam=g.sceneManager.camera
+    g.inventoryManager.selectSlot(8)
+    const pos=cam.position.clone().addScaledVector(cam.getWorldDirection(cam.position.clone()),2)
+    for (const [uuid,type,size] of [['volume','random_placement_area',2.5],['inner','wall',.8]]) {
+      g._loadSingleMapObject({uuid,type,originalScale:{x:size,y:size,z:size},pos,rot:{x:0,y:0,z:0}})
+    }
+    g.sceneManager.scene.updateMatrixWorld(true)
+  })
+  await page.mouse.click(640,400,{button:'right'})
+  await expect(page.getByLabel('Mover aleatoriamente en el área')).toBeVisible()
+  await page.getByLabel('Mover aleatoriamente en el área').check()
+  expect(await page.evaluate(()=>(window as any).game.objectInspector.selectedObject.userData.logicProperties.randomAreaId)).toBe('volume')
+})
+
+test('placing an area from inventory and triggering a button repeatedly works without match blocks',async({page})=>{
+  await page.waitForFunction(()=>!(window as any).game.roomDay.waiting)
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game, menu=g.constructionMenu, logic=menu.logicSystem
+    const areaItem=menu.logicItems.find((o:any)=>o.type==='random_placement_area')
+    areaItem.logicProperties.placementSignal='press'
+    const get=g.inventoryManager.getCurrentItem
+    g.inventoryManager.getCurrentItem=()=>areaItem
+    g.placementManager.update(areaItem,0,g.character.getPosition())
+    Object.assign(g.placementManager.currentCollisionSize,{x:10,y:5,z:10,shapeType:'box'})
+    g.placementManager.lastValidPosition=g.character.getPosition().set(18,0,0)
+    g.useCurrentItem(false)
+    g.inventoryManager.getCurrentItem=get
+    const scene=g.sceneManager.scene
+    const area=scene.children.find((o:any)=>o.userData.mapObjectType==='random_placement_area')
+    const add=(uuid:string,type:string,x:number,props:any,invisible=false)=>{
+      g._loadSingleMapObject({uuid,type,color:0xff8855,originalScale:{x:1,y:1,z:1},pos:{x,y:2,z:0},
+        rot:{x:0,y:0,z:0},logicProperties:props,invisible})
+      return scene.children.find((o:any)=>o.userData.uuid===uuid)
+    }
+    const button=add('press','interaction_button',5,{})
+    const box=add('box','wall',18,{randomAreaId:area.userData.uuid},true)
+    logic.gameConfig.sequences=[]
+    logic.playConfig()
+    g.emitSignal('irrelevant')
+    const before=box.position.toArray()
+    g.triggerButton(button)
+    const first=box.position.toArray()
+    const visible=box.visible
+    g.triggerButton(button)
+    const second=box.position.toArray()
+    logic.stopConfig()
+    return {before,first,second,visible,reset:box.position.toArray(),hidden:!box.visible}
+  })
+  expect(result.before).toEqual([18,2,0])
+  expect(result.first[1]).toBeCloseTo(.5)
+  expect(result.second[1]).toBeCloseTo(.5)
+  expect(result.first).not.toEqual(result.second)
+  expect(result.visible).toBe(true)
+  expect(result.reset).toEqual(result.before)
+  expect(result.hidden).toBe(true)
+})

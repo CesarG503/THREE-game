@@ -45,7 +45,7 @@ export function handleJoinRoom(
   // 1. Welcome the newcomer
   room.send(ws, {
     type: "welcome", playerId, playerName, raceSession: room.getRaceSession(roomId), circuitTestSessions: true,
-    resumePosition: resume?.position, resumeToken: ws.resumeToken, daySync: true, matchSync: true, flowVersion: 3, serverTime: Date.now(), dayState,
+    resumePosition: resume?.position, resumeToken: ws.resumeToken, daySync: true, matchSync: true, flowVersion: 4, serverTime: Date.now(), dayState,
   })
 
   room.paint?.get(roomId)?.snapshot(m=>room.send(ws,m))

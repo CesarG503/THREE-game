@@ -1,3 +1,4 @@
+import { mapTransform, placedByArea, placeInEditor, RANDOM_AREA } from "../placement/RandomArea";
 import { LiquidFX } from "../weapons/LiquidFX";
 import { removeRoadPoints, syncRoadCheckpoints } from "../roads/RoadCheckpoints";
 import { clearMapBorder } from "../utils/MapObjectBorder";
@@ -42,13 +43,14 @@ export function saveMap(this: any) {
 	const objects: any[] = [];
 	this.sceneManager.scene.children.forEach((obj: any) => {
 		if (obj.userData.isEditableMapObject && !obj.userData.isEditorGroupPivot) {
+			const {position, rotation} = mapTransform(obj);
 			const hierarchyNode = this.editorHierarchy?.getNode(obj.userData.uuid);
 			objects.push({
 				type: obj.userData.mapObjectType,
 				color: obj.userData.color,
 				originalScale: obj.userData.originalScale,
-				pos: { x: obj.position.x, y: obj.position.y, z: obj.position.z },
-				rot: { x: obj.rotation.x, y: obj.rotation.y, z: obj.rotation.z },
+				pos: { x: position.x, y: position.y, z: position.z },
+				rot: { x: rotation.x, y: rotation.y, z: rotation.z },
 				texturePath: obj.userData.texturePath,
 				textureAssetId: obj.userData.textureAssetId,
 				textureSettings: obj.userData.textureSettings,
@@ -270,6 +272,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 
 		if (data.uuid && lastObj) {
 			lastObj.userData.uuid = data.uuid;
+			if (data.type === RANDOM_AREA && this.gameMode === "play") lastObj.visible = !!lastObj.userData.logicProperties?.showArea;
 
 			if (data.invisible) {
 				lastObj.userData.invisible = true;
@@ -876,6 +879,7 @@ export function updateButtonInteraction(this: any, dt: number) {
 
 export function emitSignal(this: any, signalId: string) {
 	if (this.roomDay?.input(signalId)) return;
+	if (!this.roomDay?.linked) placeInEditor(this,signalId);
 	console.log("Emitting Signal:", signalId);
 
 	if (signalId === "kill_player" || signalId === "trap_kill") {
@@ -1170,7 +1174,7 @@ export function updateMovementLogic(this: any, dt: number) {
 	};
 
 	this.sceneManager.scene.children.forEach((obj: any) => {
-		if (!obj.userData.logicProperties) return;
+		if (!obj.userData.logicProperties || placedByArea(obj)) return;
 
 		if (obj.userData.logicProperties.waypoints && !obj.userData.logicProperties.sequences) {
 			obj.userData.logicProperties.sequences = [{

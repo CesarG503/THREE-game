@@ -56,6 +56,7 @@ export interface DayPlan {
   inputs?: string[]
   once?: string[]
   logicDeath?: { enabled: boolean; roles: Record<string, boolean> }
+  placements?: import("./randomPlacement.js").Placement[]
   motions?: import("./motionClock.js").MotionPlan[]
   startHour: number
   speed: number
@@ -105,6 +106,7 @@ export interface FlowVisit {
 }
 
 export interface FlowView {
+  picks?: import("./randomPlacement.js").Picks
   trace?: FlowVisit[]
   threads: { thread: number; held?: number; index: number; at: number; iteration: number; join?: { arrived: number; required: number } }[]
   flags: [string, string[]][]

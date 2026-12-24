@@ -1,3 +1,4 @@
+import { ActivePlacements, hasRandomAreas } from "../placement/RandomArea"
 import { isSignalTrap, TRACE_LIMIT } from "../../../server/shared/flowGraph"
 import { RoomDayCycle } from "../../../server/game/RoomDayCycle"
 import { MotionClock } from "../../../server/shared/motionClock"
@@ -25,6 +26,7 @@ export class RoomDaySync {
   private dispatching?: string
   private applyingTrap = false
   private motions: MotionClock[] = []
+  private placements = new ActivePlacements()
   private routes = new Map<string, MotionClock[]>()
   private objects = new Map<string, any>()
   private elapsed = 0
@@ -78,7 +80,7 @@ export class RoomDaySync {
   private get player() { return this.local ? "local" : this.net.playerId }
   private get now() { return this.local ? this.localTime : this.net.serverNow() }
 
-  private buildPlan(linked: boolean): DayPlan {
+  private buildPlan(linked: boolean, includeLogic = true): DayPlan {
     const config = this.logic?.gameConfig ?? this.game.gameConfig
     const env = this.game.environmentConfig
     if (!env.dayNightProfiles?.length) normalizeDayProfiles(env)
@@ -88,12 +90,15 @@ export class RoomDaySync {
       linked, cycleEnabled, startHour: hour >= 0 && hour < 24 ? hour : 0, speed: Math.min(1, Math.max(0, env.cycleSpeed ?? 0.05)),
       mode: env.dayCycleMode ?? "single", profiles: env.dayNightProfiles, activeId: env.activeTimelineProfileId,
       visual: Object.fromEntries(dayVisualKeys.map(key => [key, env[key]])),
-      ...(linked ? matchPlan(this.game, config?.sequences ?? []) : { blocks: [] })
+      ...(linked && includeLogic ? matchPlan(this.game, config?.sequences ?? []) : { blocks: [] })
     }
   }
 
   get flowWarning() {
     const blocks: DayBlock[] = (this.logic?.gameConfig ?? this.game.gameConfig)?.sequences ?? []
+    if (this.net.supportsRoomDay && this.net.flowVersion < 4 && hasRandomAreas(this.game.sceneManager?.scene)) {
+      return "Reinicia el servidor actualizado para sincronizar el posicionamiento aleatorio."
+    }
     if (this.net.supportsRoomDay && blocks.length && (!this.net.supportsFlow ||
         this.net.flowVersion < 2 && blocks.some(b => b.type === "join" || b.conditionMode === "wait"))) {
       return "Servidor sin soporte para flujos. Reinicia el servidor actualizado antes de iniciar Play."
@@ -107,7 +112,7 @@ export class RoomDaySync {
   private open() {
     if (this.state || this.waiting) return
     const { gameMode, environmentConfig: env, gameConfig } = this.game
-    const linked = gameMode === "play" && (!!gameConfig?.environmentCycle?.enabled || !!gameConfig?.sequences?.length)
+    const linked = gameMode === "play" && (!!gameConfig?.environmentCycle?.enabled || !!gameConfig?.sequences?.length || hasRandomAreas(this.game.sceneManager?.scene))
     if (linked && this.flowWarning) { console.warn(this.flowWarning); return }
     if (linked || env?.enableDayNightCycle || env?.isCycleSimulating) {
       if (this.net.supportsRoomDay) {
@@ -163,7 +168,7 @@ export class RoomDaySync {
     const resume = this.status === "paused" && this.plan?.linked === linked
     const full = action === "edit" || action === "visual" || action === "play" && !resume
     const command: DayControl = { type: "dayControl", action, revision: this.state?.revision ?? 0, thread,
-      actor: action === "play" ? this.actor() : undefined, plan: full ? this.buildPlan(linked) : undefined }
+      actor: action === "play" ? this.actor() : undefined, plan: full ? this.buildPlan(linked, action !== "visual") : undefined }
     if (this.local) this.local.control(structuredClone(command), true, this.localTime)
     else this.net.sendDayControl(command)
     return true
@@ -181,7 +186,8 @@ export class RoomDaySync {
     if (!editingDay && !keys.some(k => k === "cycleSpeed" || dayVisualKeys.some(key => k === key))) return
     clearTimeout(this.editTimer)
     const action = this.state && (this.game.dayCycle || this.linked) ? "visual" : "edit"
-    const plan = this.buildPlan(this.linked)
+    // A visual-only edit must not resample geometry or resend placement choices.
+    const plan = this.buildPlan(this.linked, false)
     this.editTimer = setTimeout(() => {
       this.net.sendDayControl({ type: "dayControl", action, revision: this.state?.revision ?? 0, plan })
     }, 80)
@@ -206,6 +212,7 @@ export class RoomDaySync {
   }
 
   private clear() {
+    this.placements.reset()
     this.flow = undefined
     if (this.linked) this.logic?.stopConfig(true)
     if (this.lastCheckpoint && this.game.deathManager) this.game.deathManager.currentCheckpoint = null
@@ -253,6 +260,7 @@ export class RoomDaySync {
     } else this.game.dayCycle = undefined
     if (!this.game.dayCycle && this.game.sceneManager?.cameraShaders) this.game.sceneManager.cameraShaders.roomTime = undefined
     if (this.linked) {
+      this.placements.install(this.game.sceneManager?.scene)
       this.inputs = new Set(plan.inputs)
       this.objects.clear()
       this.routes.clear()
@@ -288,8 +296,14 @@ export class RoomDaySync {
   }
 
   private merge(patch: NonNullable<DayState["patch"]>) {
-    const { routes, heard, trace, ...changes } = patch
+    const { routes, heard, trace, picks, ...changes } = patch
     const flow = this.flow!
+    if (picks?.length) {
+      const latest = new Map(flow.picks)
+      for (const [i,k] of picks) latest.set(i,k)
+      flow.picks = [...latest]
+      this.placements.apply(this.plan?.placements ?? [], picks, this.objects)
+    }
     const visits = trace?.length ? [...(flow.trace ?? []), ...trace].slice(-TRACE_LIMIT) : flow.trace
     for (const item of heard ?? []) {
       const row = flow.heard.findIndex(s => s[0] === item[0])
@@ -321,6 +335,7 @@ export class RoomDaySync {
   private restore() {
     const flow = this.flow
     if (!flow) return
+    this.placements.apply(this.plan?.placements ?? [],flow.picks ?? [],this.objects)
     flow.motions?.forEach((s, i) => this.applyRoute(i, s))
     const heard = new Set(flow.heard.map(([id]) => id))
     for (const id of this.plan?.once ?? []) {

@@ -1,6 +1,7 @@
 import { signalPicker } from "./MatchSignalPicker"
 import { countdownDuration, countdownSeconds, timerPositions } from "./modules/MatchTimers"
-import { flowGraph, isSignalTrap, waitLimit, waitsForInput } from "../../../server/shared/flowGraph"
+import { metrics, comparisons, countsTeams } from "../../../server/shared/playerConditions"
+import { flowGraph, isSignalTrap, MAX_THREADS, waitLimit, waitsForInput } from "../../../server/shared/flowGraph"
 import type { DayBlock, FlowVisit, FlowView } from "../../../server/shared/daySync"
 import { matchSignals, type MatchSignal } from "../platform/matchSignals"
 import "./MatchFlowEditor.css"
@@ -49,6 +50,19 @@ function block(type: string, x: number, y: number, extras: Partial<DayBlock> = {
   }
   return { id: uid(), type, x, y, next: null, alternate: null, ...defaults[type], ...extras }
 }
+const thresholdText = (b: Block) => {
+  const op = b.compare ?? ">="
+  const symbol = {">=":"≥", "<=":"≤", "==":"=", "!=":"≠", ">":">", "<":"<"}[op]
+  const label = { players:"Jugadores", alive:"Vivos", dead:"Muertos", teams:"Equipos",
+    aliveTeams:"Equipos vivos", deadTeams:"Equipos fuera" }[b.metric ?? "players"]
+  const scope = !countsTeams(b.metric) && b.team ? " · E" + b.team : ""
+  return label + " " + symbol + " " + (b.count ?? 1) + scope
+}
+function survivorRule(team: boolean): Partial<DayBlock> {
+  return {condition:"players", metric:team ? "aliveTeams" : "alive", compare:"==", count:1,
+    minContenders:2, role:undefined, team:undefined, conditionMode:"wait", timeout:undefined}
+}
+
 const examples: [string, string, () => Block[]][] = [
   ["Puerta con límite", "Escucha un botón durante 10 s. Abre la puerta o avisa que se acabó el tiempo.", () => {
     const ok = block("emit_signal", 260, 0, { signalName:"abrir_puerta" })
@@ -77,6 +91,14 @@ const examples: [string, string, () => Block[]][] = [
     loop.alternate = turn.id
     return [loop, turn, end]
   }],
+  ["Reloj y último jugador", "Un reloj se repite cada 5 s. Otro inicio vigila la victoria desde que hay dos jugadores vivos.", () => {
+    const clock = block("time_wait",0,0,{duration:5,signalEnd:"pulso_reloj"})
+    const loop = block("loop_game",260,0,{loopMode:"forever",delay:0,alternate:clock.id})
+    clock.next = loop.id
+    const end = block("end_game",260,190)
+    const watcher = block("condition",0,190,{...survivorRule(false),playStart:true,next:end.id})
+    return [clock,loop,watcher,end]
+  }],
   ["Zona segura", "Da 20 s para cruzar una colisión. La trampa alcanza solo a quienes no la cruzaron.", () => {
     const trap = block("logic_trap", 255, 0, { target:"inactive", listen:"zona_segura" })
     return [block("time_wait", 0, 0, { duration:20, signalStart:"correr", next:trap.id }), trap]
@@ -104,6 +126,7 @@ export class MatchFlowEditor {
   private source?: DayBlock[]
   private blocks: Block[] = []
   private reachable = new Set<number>()
+  private starts: number[] = []
   private focused?: FlowVisit
   private lock = false
   private lastFlow?: FlowView
@@ -167,6 +190,7 @@ export class MatchFlowEditor {
     const source = live ?? authored
     const graph = flowGraph(source, { includeDormant: true })
     this.reachable = graph.reachable
+    this.starts = graph.starts
     if (source !== this.source) {
       this.source = source
       this.blocks = graph.blocks.map((b, i) => ({
@@ -253,14 +277,19 @@ export class MatchFlowEditor {
     const ids = new Map(this.clipboard.map(b => [b.id,uid()]))
     const left = Math.min(...this.clipboard.map(b => b.x))
     const top = Math.min(...this.clipboard.map(b => b.y))
-    const items = structuredClone(this.clipboard).map(b => ({ ...b, id:ids.get(b.id)!, x:b.x-left, y:b.y-top,
+    const items = structuredClone(this.clipboard).map(b => ({ ...b, playStart:undefined, id:ids.get(b.id)!, x:b.x-left, y:b.y-top,
       next:ids.get(b.next ?? "") ?? null, alternate:ids.get(b.alternate ?? "") ?? null }))
-    this.insert(items)
+    this.insert(items, false, this.clipboard.some(b => b.playStart))
   }
 
-  private insert(items: Block[], placed = false) {
+  private insert(items: Block[], placed = false, detached = false) {
     const parent = this.wiring?.b ?? this.current ?? this.blocks.at(-1)
     const port = this.wiring?.port ?? "next"
+    const independent = items.some(b => b.playStart)
+    if (independent && this.starts.length + flowGraph(items).starts.length > MAX_THREADS) {
+      this.hint.textContent = "El ejemplo superaría el máximo de 32 inicios."
+      return
+    }
     this.mutate(() => {
       if (!placed && this.blocks.length) {
         const x = parent ? parent.x + 250 : 0
@@ -268,10 +297,11 @@ export class MatchFlowEditor {
         while (items.some(item => this.blocks.some(b => Math.abs(b.x-item.x-x)<212 && Math.abs(b.y-item.y-y)<136))) y += 155
         for (const item of items) { item.x += x; item.y += y }
       }
-      if (parent && ports(parent).length) {
+      if (parent && ports(parent).length && !detached && !independent) {
         if (items.length === 1 && ports(items[0]).length) items[0].next = parent[port]
         parent[port] = items[0].id
       }
+      if (this.blocks.length && independent) items[0].playStart = true
       this.blocks.push(...items)
       this.selected = new Set([items[0].id])
     }, !placed)
@@ -286,6 +316,7 @@ export class MatchFlowEditor {
     this.mutate(() => {
       const removed = new Map(this.blocks.filter(b => this.selected.has(b.id)).map(b => [b.id,b]))
       this.blocks = this.blocks.filter(b => !this.selected.has(b.id))
+      if (this.blocks[0]) delete this.blocks[0].playStart
       for (const b of this.blocks) for (const key of ["next","alternate"] as const) {
         let n = removed.size
         while (b[key] && removed.has(b[key]) && n-- > 0) b[key] = removed.get(b[key])!.next
@@ -302,14 +333,17 @@ export class MatchFlowEditor {
     const timing = limit == null ? "∞ · " : limit === 0 ? "Al instante · " : limit + " s · "
     switch (b.type) {
       case "emit_signal": return b.signalName || "evento"
-      case "time_wait": return (b.duration ?? 0) + " s · " + [b.signalStart, b.signalEnd, ...(b.intervalSignals ?? [])].filter(Boolean).length + " pulsos"
+      case "time_wait": {
+        const n = [b.signalStart, b.signalEnd, ...(b.intervalSignals ?? [])].filter(Boolean).length
+        return (b.duration ?? 0) + " s · " + n + (n === 1 ? " pulso" : " pulsos")
+      }
       case "wait_signal": return timing + signal
       case "condition": return timing +
-        (b.condition === "players" ? "Jugadores ≥ " + (b.count ?? 1) : b.condition === "flag" ? b.flag || "Propiedad" : signal)
-      case "fork": return "Dos hilos simultáneos"
+        (b.condition === "players" ? thresholdText(b) : b.condition === "flag" ? b.flag || "Propiedad" : signal)
+      case "fork": return b.next && b.alternate ? "Dos hilos simultáneos" : b.next || b.alternate ? "Una salida conectada" : "Sin salidas conectadas"
       case "join": return !b.joinMode || b.joinMode === "all" ? "Esperar a todos" :
         (b.joinMode === "any" ? "Cualquiera" : b.count + " hilos") + (b.remaining === "continue" ? " · Seguir" : " · Cancelar")
-      case "loop_game": return b.loopMode === "until" ? "Hasta · " + signal : b.loopMode === "count" ? "Repetir × " + b.count : "Continuo"
+      case "loop_game": return b.loopMode === "until" ? "Hasta · " + (b.condition === "players" ? thresholdText(b) : b.condition === "flag" ? b.flag : signal) : b.loopMode === "count" ? "Repetir × " + b.count : "Continuo"
       case "property": return (b.remove ? "Quitar " : "Asignar ") + (b.flag ?? "")
       case "logic_trap": case "checkpoint": return (isSignalTrap(b) ? timing : "") + ({ all:"Todos", actor:"Quien activó", role:"Rol · " + (b.role ?? "…"),
         random:(b.count ?? 1) + " al azar", missing:"Sin " + (b.flag ?? ""), marked:"Con " + (b.flag ?? ""), inactive:"Sin activar · " + signal })[b.target ?? "all"]
@@ -331,6 +365,7 @@ export class MatchFlowEditor {
       node.append(make("span","mf-entry","SIN CONEXIÓN"))
     }
     if (i === 0) node.append(make("span","mf-entry","▶  INICIO · PLAY"))
+    else if (b.playStart) node.append(make("span","mf-entry mf-extra","▶  PLAY + · HILO " + (this.starts.indexOf(i)+1)))
     const row = make("div","mf-row")
     row.append(make("span","mf-dot"), make("b","",title(b)), make("span","mf-id",String(i+1).padStart(2,"0")))
     row.lastElementChild!.setAttribute("style","margin-left:auto")
@@ -550,6 +585,7 @@ export class MatchFlowEditor {
     const threads = flow?.threads ?? []
     this.status.textContent = this.lock ? (this.game.roomDay?.status === "finished" ? "Finalizada" : this.logic.configRuntime.isPaused ? "Pausa" : "En curso") +
       " · " + threads.length + " hilos" : this.blocks.length + " bloques"
+    if (!this.lock && this.starts.length > 1) this.status.textContent += " · " + this.starts.length + " inicios"
     const highlights = new Set(threads.map(t => this.blocks[t.index]?.id))
     this.nodes.forEach((node,id) => node.dataset.running = String(highlights.has(id)))
     if (traceChanged && this.lock) this.paintTrace(flow?.trace ?? [])
@@ -579,12 +615,67 @@ export class MatchFlowEditor {
         const duration = countdownDuration(block)
         const time = t.join ? t.join.arrived + "/" + t.join.required + " en Unir" : duration ? countdownSeconds(duration, t, this.logic.configRuntime.totalTime) + " s restantes" :
           block && waitsForInput(block) ? (block.type === "condition" ? "En espera" : "Esperando señal") : Math.floor(Math.max(0,(t.held ?? this.logic.configRuntime.totalTime)-t.at)) + " s"
-        el.textContent = "Hilo " + t.thread + " · Nº " + (t.index+1) + " · " + time +
+        const count = t.measured == null ? "" : " · " + t.measured + " ahora" +
+          (t.armed === false ? " · esperando " + block.minContenders + " para activar" : "")
+        el.textContent = "Hilo " + t.thread + " · Nº " + (t.index+1) + " · " + time + count +
           (t.iteration ? " · vuelta " + t.iteration : "")
       })
     }
   }
 
+
+  // A wire coming back from the start's own branch can be a deliberate loop.
+  // Only offer to remove inputs from outside the branch.
+  private externalInputs(start: Block) {
+    const reachable = new Set<Block>()
+    const byId = new Map(this.blocks.map(b => [b.id,b]))
+    const pending = [start]
+    while (pending.length) {
+      const item = pending.pop()!
+      if (reachable.has(item)) continue
+      reachable.add(item)
+      for (const dest of [item.next,item.alternate]) {
+        const next = dest && byId.get(dest)
+        if (next) pending.push(next)
+      }
+    }
+    return this.blocks.filter(item => !reachable.has(item) && (item.next === start.id || item.alternate === start.id))
+  }
+
+  private startControls(box: HTMLElement, b: Block, index: number) {
+    const row = make("div","mf-starts")
+    if (index === 0) {
+      if (this.starts.length > 1) row.append(make("strong","","▶ Inicio principal · Hilo 1"))
+      else return
+    } else {
+      const replace = button("Iniciar Play aquí", () => this.mutate(() => {
+        delete b.playStart
+        this.blocks.splice(index,1)
+        this.blocks.unshift(b)
+      }),"mf-replace")
+      replace.title = "Cambiar el inicio principal"
+      if (b.playStart) {
+        row.append(make("strong","","▶ Play + · Hilo " + (this.starts.indexOf(index)+1)),
+          button("Quitar inicio adicional",()=>this.mutate(()=>{ delete b.playStart })),replace)
+        const incoming = this.externalInputs(b)
+        if (incoming.length) {
+          row.append(make("p","","También llegan cables de otros bloques. Cada llegada puede ejecutar este camino otra vez."),
+            button("Separar entradas externas",()=>this.mutate(()=>{
+              for (const other of incoming) {
+                if (other.next === b.id) other.next = null
+                if (other.alternate === b.id) other.alternate = null
+              }
+            })))
+        }
+      } else {
+        const add = button("Iniciar Play aquí +",()=>this.mutate(()=>{ b.playStart = true }),"mf-add-start")
+        add.disabled = this.starts.length >= MAX_THREADS
+        add.title = add.disabled ? "Máximo de 32 inicios" : "Añadir un hilo al iniciar la partida"
+        row.append(replace,add,make("p","","Con + se inicia otro hilo al mismo tiempo que el principal."))
+      }
+    }
+    box.append(row)
+  }
 
   private inspector() {
     const box = this.side
@@ -616,7 +707,8 @@ export class MatchFlowEditor {
     const index = this.blocks.indexOf(b)
     caption("Bloque " + (index+1) + "  /  " + (types[b.type]?.[0] ?? b.type))
     box.append(make("h3","",title(b)))
-    if (!this.reachable.has(index)) note("Este bloque queda fuera del recorrido. Conecta una salida desde el camino de Inicio para activarlo.")
+    if (!this.lock) this.startControls(box,b,index)
+    if (!this.reachable.has(index)) note("Sin conexión. Conecta una salida o añade un inicio con + para activarlo.")
     if (this.lock) note("Detén la simulación para editar el flujo.")
     const field = (label: string, input: HTMLInputElement | HTMLSelectElement) => {
       const group = make("label",input.type === "checkbox" ? "mf-check" : "")
@@ -663,10 +755,52 @@ export class MatchFlowEditor {
       if (!b.listen) box.append(make("p","mf-warning","Falta seleccionar la señal."))
     }
     const predicate = () => {
-      select("Comprobar", b.condition ?? "heard", { heard:"Se recibió una señal", flag:"Tiene una propiedad", players:"Mínimo de jugadores" }, v => b.condition = v as DayBlock["condition"])
+      select("Comprobar", b.condition ?? "heard", { heard:"Se recibió una señal", flag:"Tiene una propiedad", players:"Jugadores y equipos" }, v => b.condition = v as DayBlock["condition"])
       if (b.condition === "flag") { flag(); note("Comprueba a quien activó el hilo o, si no hay activador, a cualquier jugador.") }
-      else if (b.condition === "players") num("Mínimo de jugadores", b.count ?? 1, v => b.count=v,1,true)
-      else listen()
+      else if (b.condition === "players") {
+        const teams = countsTeams(b.metric)
+        caption("Reglas de victoria")
+        if (!this.lock && b.type === "condition") {
+          const quick = make("div","mf-row mf-victory")
+          for (const team of [false,true]) quick.append(button(team ? "Último equipo vivo" : "Último jugador vivo",
+            () => this.mutate(()=>Object.assign(b,survivorRule(team)))))
+          box.append(quick)
+        }
+        select("Contar",b.metric ?? "players",metrics,v=>{
+          b.metric = v as DayBlock["metric"]
+          if (teams !== countsTeams(b.metric)) {
+            delete b.role
+            delete b.team
+            delete b.minContenders
+          }
+        })
+        const pair = make("div","mf-comparison")
+        select("Comparación",b.compare ?? ">=",comparisons,v=>b.compare=v as DayBlock["compare"])
+        const operator = box.lastElementChild!
+        num("Cantidad",b.count ?? 1,v=>b.count=v,0,true)
+        pair.append(operator,box.lastElementChild!)
+        box.append(pair)
+        if (teams) {
+          select("Agrupar por",b.groupBy ?? "team",{team:"Equipo asignado",role:"Cada rol es un equipo"},v=>b.groupBy=v as DayBlock["groupBy"])
+          note(b.groupBy === "role" ? "Cada rol presente cuenta como un equipo." :
+            "Asigna equipos en Config Jugador → Test Aplicar. También se reconoce un rol vinculado a un único equipo. Quien no tenga equipo queda fuera del recuento.")
+          if (b.metric !== "teams") note("Un equipo sigue vivo mientras le quede al menos un jugador vivo.")
+        } else {
+          const roles: Record<string,string> = {"":"Todos los roles"}
+          for (const profile of this.game.playerConfigManager?.profiles ?? []) roles[profile.id] = profile.name
+          if (b.role && !roles[b.role]) roles[b.role] = b.role
+          select("Filtrar por rol",b.role ?? "",roles,v=>b.role=v || undefined)
+          input("Filtrar por equipo",b.team ?? "",v=>b.team=v || undefined,"text","Todos · Ej. 1")
+        }
+        if (b.type === "condition" && waitsForInput(b)) {
+          check("Exigir un mínimo inicial",!!b.minContenders,on=>b.minContenders=on ? 2 : undefined)
+          if (b.minContenders) {
+            num(teams ? "Equipos vivos para activar" : "Jugadores vivos para activar",b.minContenders,v=>b.minContenders=v,1,true)
+            note("La regla se activa al alcanzar ese mínimo simultáneo y sigue activa aunque la cantidad baje.")
+          }
+        }
+        if (b.type === "condition" && waitLimit(b) == null) note("Vigila los cambios durante toda la espera. Al cumplirse, sale por Sí una vez.")
+      } else listen()
     }
     const targets = () => {
       const choices: Record<string,string> = { all:"Todos", actor:"Quien activó la señal", role:"Por rol", random:"Cantidad al azar",
@@ -704,7 +838,10 @@ export class MatchFlowEditor {
         if (limit && !seconds) b.savedTimeout = limit
         b.conditionMode = seconds === 0 ? "check" : "wait"
         b.timeout = seconds
+        if (seconds === 0) delete b.minContenders
       }
+      if (!this.lock && b.type === "condition" && limit != null && b.playStart)
+        box.append(button("Vigilar sin límite",()=>this.mutate(()=>setLimit()),"mf-add-start"))
       select("Al llegar al bloque", limit === 0 ? "check" : "wait", {
         check:"Solo comprobar", wait:"Esperar hasta que se cumpla"
       }, mode => setLimit(mode === "check" ? 0 : b.savedTimeout || undefined))
@@ -826,10 +963,6 @@ export class MatchFlowEditor {
       return
     }
     box.append(make("hr"))
-    if (index > 0) box.append(button("Iniciar Play aquí", () => this.mutate(() => {
-      this.blocks.splice(index,1)
-      this.blocks.unshift(b)
-    })))
     const row = make("div","mf-row")
     row.append(button("Copiar", () => this.copy()),button("Duplicar", () => { this.copy(); this.paste() }),button("Eliminar", () => this.remove(),"mf-danger"))
     box.append(row)

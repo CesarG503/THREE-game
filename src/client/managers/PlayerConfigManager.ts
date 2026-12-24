@@ -483,6 +483,13 @@ export class PlayerConfigManager {
         this.broadcastUpdate();
     }
 
+    setPlayerTeam(playerId: string, team: string) {
+        const teams = this.assignments.playerTeams ??= {};
+        if (team) teams[playerId] = team;
+        else delete teams[playerId];
+        this.broadcastUpdate();
+    }
+
     setPlayerProfile(playerId: string, profileId: string) {
         if (!this.assignments.playerProfiles) this.assignments.playerProfiles = {};
         this.assignments.playerProfiles[playerId] = profileId;

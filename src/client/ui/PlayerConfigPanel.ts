@@ -264,10 +264,15 @@ export class PlayerConfigPanel {
         parentContainer.style.overflowY = 'auto';
 
         const title = document.createElement('h2');
-        title.textContent = "Aplicar Roles en Tiempo Real";
+        title.textContent = "Roles y equipos de la partida";
         title.style.borderBottom = "1px solid #555";
         title.style.paddingBottom = "10px";
         parentContainer.appendChild(title);
+
+        const teamHint = document.createElement("p");
+        teamHint.style.cssText = "color:#b7cbda;font-size:13px;line-height:1.5;margin:0 0 12px";
+        teamHint.textContent = "Asigna el mismo número o nombre a compañeros de equipo antes de Play. Si se deja vacío, se usa el equipo asociado al rol en Puntos de Aparición cuando sea único.";
+        parentContainer.appendChild(teamHint);
 
         const listContainer = document.createElement('div');
         listContainer.style.display = 'flex';
@@ -290,9 +295,9 @@ export class PlayerConfigPanel {
                     players.push({ id: id, name: p.playerName, isLocal: false });
                 });
             }
-        } else {
-            // Fallback for offline testing
-            players.push({ id: 'local', name: "Tu (Offline)", isLocal: true });
+        }
+        if (!this.game.networkManager?.playerId) {
+            players.unshift({ id: 'local', name: "Tú (local)", isLocal: true });
         }
 
         if (players.length === 0) {
@@ -323,6 +328,23 @@ export class PlayerConfigPanel {
                 currentProfileId = this.manager.assignments.playerProfiles[player.id];
             }
 
+            const team = document.createElement("input");
+            team.type = "text";
+            team.maxLength = 64;
+            team.placeholder = "Por rol";
+            team.value = this.manager.assignments.playerTeams?.[player.id] ?? "";
+            team.style.cssText = "background:#111;color:#fff;border:1px solid #586878;border-radius:4px;padding:7px;width:110px";
+            team.setAttribute("aria-label", "Equipo de " + player.name);
+            team.disabled = !!this.game.roomDay?.linked;
+            team.onchange = () => {
+                team.value = team.value.trim();
+                this.manager.setPlayerTeam(player.id,team.value);
+            };
+            const label = document.createElement("label");
+            label.style.cssText = "display:flex;align-items:center;gap:6px;font-size:12px";
+            label.append("Equipo",team);
+            actionsBox.style.flexWrap = "wrap";
+            actionsBox.append(label);
             const sel = this.createProfileSelector(currentProfileId);
 
             const btn = document.createElement('button');

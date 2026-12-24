@@ -1,9 +1,10 @@
+import { compareCount, countPlayers, validPredicate, validTeams } from "./playerConditions.js"
 import { PlacementState, validPlacements } from "./randomPlacement.js"
-import { commonJoins, flowGraph, TRACE_LIMIT, isSignalTrap, waitLimit } from "./flowGraph.js"
+import { commonJoins, flowGraph, MAX_THREADS, TRACE_LIMIT, isSignalTrap, waitLimit } from "./flowGraph.js"
 import type { DayBlock, DayPlan, DaySignal, FlowPatch, FlowVisit, FlowView, Point } from "./daySync.js"
 import { MotionClock, validMotion } from "./motionClock.js"
 
-export interface Participant { id: string; role?: string | null; position: Point; alive?: boolean }
+export interface Participant { id: string; role?: string | null; team?: string; position: Point; alive?: boolean }
 export type Output = Omit<DaySignal, "type" | "run" | "sequence" | "serverTime">
 // One shared object per execution of a fork, including repeated loop iterations.
 interface Group {
@@ -24,6 +25,8 @@ interface Thread {
   roundStart: number
   checked: Map<number, number>
   safe?: Set<string>
+  measured?: number
+  armed?: boolean
 }
 
 const kinds = new Set(["start_signal", "emit_signal", "time_wait", "wait_signal", "condition", "fork", "join",
@@ -32,6 +35,7 @@ const name = (s: unknown) => s == null || typeof s === "string" && s.length <= 2
 const point = (p: Point) => p && [p.x, p.y, p.z].every(n => Number.isFinite(n) && Math.abs(n) <= 1e6)
 
 export function validFlow(p: DayPlan) {
+  if (!validTeams(p.teams)) return false
   if (p.placements != null && !validPlacements(p.placements)) return false
   if (p.logicDeath != null && (typeof p.logicDeath.enabled !== "boolean" ||
     !p.logicDeath.roles || typeof p.logicDeath.roles !== "object" || Array.isArray(p.logicDeath.roles) ||
@@ -39,7 +43,8 @@ export function validFlow(p: DayPlan) {
   if (p.blocks.length > 512 || ![p.inputs, p.once].every(list => list == null || Array.isArray(list) && list.every(name)) ||
     p.motions != null && (!Array.isArray(p.motions) || p.motions.length > 2048 || !p.motions.every(validMotion))) return false
   if (!p.blocks.every(b => b && typeof b.type === "string" && name(b.id))) return false
-  const { ids, reachable } = flowGraph(p.blocks)
+  const { ids, reachable, starts } = flowGraph(p.blocks)
+  if (starts.length > MAX_THREADS || p.blocks.some(b => b.playStart != null && typeof b.playStart !== "boolean")) return false
   return ids.size === p.blocks.length && p.blocks.every((b, i) => !reachable.has(i) || kinds.has(b.type) &&
     [b.id, b.next, b.alternate, b.listen, b.flag, b.role, b.result, b.pointId].every(name) &&
     (b.trapSignal == null || typeof b.trapSignal === "boolean") &&
@@ -48,7 +53,7 @@ export function validFlow(p: DayPlan) {
     (b.joinMode == null || ["all","any","count"].includes(b.joinMode)) &&
     (b.remaining == null || ["cancel","continue"].includes(b.remaining)) &&
     (b.joinMode !== "count" || Number.isInteger(b.count) && b.count! >= 1 && b.count! <= 32) &&
-    (b.type !== "condition" || b.condition == null || ["flag","players","heard"].includes(b.condition)) &&
+    ((b.type !== "condition" && b.type !== "loop_game") || validPredicate(b)) &&
     [b.count, b.timeout, b.delay].every(n => n == null || Number.isFinite(n) && n >= 0) &&
     (!b.point || point(b.point)) && (!b.target || ["all","role","random","actor","missing","inactive","marked"].includes(b.target)))
 }
@@ -75,6 +80,8 @@ export class MatchFlow {
   private dirtyPlayers = false
   private inputs: Set<string>
   private once: Set<string>
+  private teams: DayPlan["teams"]
+  private roster?: Participant[]
   private logicDeath: DayPlan["logicDeath"]
   private placements: PlacementState
   private blocks: DayBlock[]
@@ -95,6 +102,7 @@ export class MatchFlow {
     this.placements = new PlacementState(plan.placements ?? [])
     this.inputs = new Set(plan.inputs)
     this.once = new Set(plan.once)
+    this.teams = plan.teams
     this.logicDeath = plan.logicDeath
     this.motions = (plan.motions ?? []).map(m => new MotionClock(m))
     this.motions.forEach(({ plan: m }, i) => {
@@ -103,8 +111,14 @@ export class MatchFlow {
         this.subscriptions.get(id)!.add(i)
       }
     })
-    if (this.blocks.length) this.threads.push({ thread: ++this.threadId, index: 0, at: 0,
+    for (const index of graph.starts) this.threads.push({ thread: ++this.threadId, index, at: 0,
       groups: [], loops: new Map(), entered: false, nextInterval: 0, consumed: 0, roundStart: 0, checked: new Map() })
+    // Arm observers against the starting roster before a sibling can eliminate
+    // players at time zero. Routing still happens in the normal execution pass.
+    for (const t of this.threads) {
+      const b = this.blocks[t.index]!
+      if (b.type === "condition" && b.condition === "players") this.matches(b, t)
+    }
   }
 
   get finished() { return !!this.blocks.length && !this.threads.length }
@@ -123,6 +137,7 @@ export class MatchFlow {
       const b = this.blocks[t.index]!
       const state = b.type === "join" ? this.joinState(t, b) : undefined
       return { thread: t.thread, held: t.held, index: t.index, at: t.at, iteration: t.loops.get(t.index) ?? 0,
+        ...(t.measured == null ? {} : { measured:t.measured, armed:t.armed }),
         join: state && { arrived: state.arrived.length, required: state.required } }
     })
   }
@@ -215,7 +230,16 @@ export class MatchFlow {
   }
 
   private matches(b: DayBlock, t: Thread) {
-    if (b.condition === "players") return this.players().length >= (b.count ?? 1)
+    if (b.condition === "players") {
+      // Share one room snapshot across all the watchers in this step. A trap
+      // can still change the eliminated set before the next lane evaluates.
+      const {value,alive} = countPlayers(b, this.roster ??= this.players(), this.eliminated, this.teams)
+      const armed = t.armed === true || alive >= (b.minContenders ?? 0)
+      if (t.measured !== value || t.armed !== armed) this.changed = true
+      t.measured = value
+      t.armed = armed
+      return armed && compareCount(value, b.compare ?? ">=", b.count ?? 1)
+    }
     if (b.condition === "flag") return this.players().some(p =>
       (!t.actor || t.actor === p.id) && this.flags.get(p.id)?.has(b.flag ?? ""))
     return this.heard.has(b.listen ?? "")
@@ -285,6 +309,7 @@ export class MatchFlow {
     const next = dest == null ? -1 : this.ids.get(dest) ?? -1
     this.visit(t, next, alternate)
     if (b.type === "condition" || b.type === "wait_signal" || isSignalTrap(b)) t.checked.set(t.index, this.serial)
+    t.measured = t.armed = undefined
     t.safe = undefined
     t.index = next
     t.consumed = this.serial
@@ -406,7 +431,12 @@ export class MatchFlow {
         this.action(b, t.actor)
         break
       case "fork": {
-        if (this.threads.length >= 32 || t.groups.length >= 32) return this.fail("Máximo de 32 hilos simultáneos")
+        // Detaching one output to make it a Play root leaves a pass-through.
+        // Do not accumulate empty fork groups each time a loop comes back.
+        const hasFirst = b.next != null && this.ids.has(b.next)
+        const hasSecond = b.alternate != null && this.ids.has(b.alternate)
+        if (!hasFirst || !hasSecond) return this.route(t, hasSecond)
+        if (this.threads.length >= MAX_THREADS || t.groups.length >= MAX_THREADS) return this.fail("Máximo de 32 hilos simultáneos")
         let joins = this.joinTargets.get(t.index)
         if (!joins) {
           joins = commonJoins(this.blocks, this.ids, t.index)
@@ -459,6 +489,7 @@ export class MatchFlow {
   }
 
   private settle() {
+    this.roster = undefined
     this.started = this.busy = true
     try {
       let budget = 512

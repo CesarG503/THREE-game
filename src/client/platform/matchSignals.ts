@@ -1,3 +1,4 @@
+import { teamAssignments } from "../../../server/shared/playerConditions"
 import { placementPlan, RANDOM_AREA } from "../placement/RandomArea"
 import { flowGraph, isSignalTrap } from "../../../server/shared/flowGraph"
 import type { DayBlock, DayPlan } from "../../../server/shared/daySync"
@@ -51,7 +52,7 @@ function names(ids: any[], single?: string) {
     .filter(v => typeof v === "string" && v.length)
 }
 
-export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "inputs" | "once" | "motions" | "placements" | "blocks" | "logicDeath"> {
+export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "teams" | "inputs" | "once" | "motions" | "placements" | "blocks" | "logicDeath"> {
   const graph = flowGraph(blocks)
   const active = graph.blocks.filter((_, i) => graph.reachable.has(i))
   const signals = matchSignals(game, active)
@@ -95,6 +96,7 @@ export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "inputs"
   }
   for (const m of motions) for (const id of [...m.toggle,...m.start,...m.steps.flatMap(s => s.wait)]) wanted.add(id)
   return {
+    teams: active.some(b => b.condition === "players") ? teamAssignments(game.playerConfigManager?.assignments) : undefined,
     logicDeath, placements: placements.length ? placements : undefined,
     inputs: signals.filter(s => s.input && (s.once || wanted.has(s.id)) && !["kill_player","trap_kill","checkpoint","set_checkpoint"].includes(s.id)).map(s => s.id),
     once: signals.filter(s => s.once).map(s => s.id), motions,

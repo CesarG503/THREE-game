@@ -1,5 +1,5 @@
 import { ActivePlacements, hasRandomAreas } from "../placement/RandomArea"
-import { isSignalTrap, TRACE_LIMIT } from "../../../server/shared/flowGraph"
+import { isSignalTrap, MAX_THREADS, TRACE_LIMIT } from "../../../server/shared/flowGraph"
 import { RoomDayCycle } from "../../../server/game/RoomDayCycle"
 import { MotionClock } from "../../../server/shared/motionClock"
 import { dayVisualKeys, type DayBlock, type DayControl, type DayPlan, type DaySignal, type DayState, type FlowView, type Point } from "../../../server/shared/daySync"
@@ -96,6 +96,11 @@ export class RoomDaySync {
 
   get flowWarning() {
     const blocks: DayBlock[] = (this.logic?.gameConfig ?? this.game.gameConfig)?.sequences ?? []
+    if (blocks.filter((b,i) => !i || b.playStart).length > MAX_THREADS) return "Máximo de 32 inicios simultáneos."
+    if (this.net.supportsRoomDay && this.net.flowVersion < 5 && blocks.some(b => b.playStart ||
+        b.condition === "players" && (b.metric || b.compare || b.minContenders || b.team || b.role))) {
+      return "Reinicia el servidor actualizado para usar inicios simultáneos y condiciones de victoria."
+    }
     if (this.net.supportsRoomDay && this.net.flowVersion < 4 && hasRandomAreas(this.game.sceneManager?.scene)) {
       return "Reinicia el servidor actualizado para sincronizar el posicionamiento aleatorio."
     }

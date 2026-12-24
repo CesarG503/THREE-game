@@ -1,6 +1,7 @@
 import type { DayBlock } from "./daySync.js"
 
 export const TRACE_LIMIT = 48
+export const MAX_THREADS = 32
 
 export function isSignalTrap(b: DayBlock) {
   return (b.type === "logic_trap" || b.type === "kill_player" || b.type === "trap_kill") &&
@@ -37,7 +38,7 @@ const legacyTypes = new Set(["time_wait", "start_signal", "emit_signal", "kill_p
 // Normalize them once, before either the canvas or the interpreter reads the links.
 export function flowGraph(source: DayBlock[], { includeDormant = false } = {}) {
   const legacy = source.every(b => legacyTypes.has(b.type) && b.id == null && b.x == null && b.y == null &&
-    b.next === undefined && b.alternate === undefined)
+    b.next === undefined && b.alternate === undefined && !b.playStart)
   const blocks = source.map((b, i) => {
     const end = b.type === "end_game" || b.type === "end_thread"
     return {
@@ -48,7 +49,10 @@ export function flowGraph(source: DayBlock[], { includeDormant = false } = {}) {
   })
   const ids = new Map(blocks.map((b, i) => [b.id, i]))
   const reachable = new Set<number>()
-  const pending = blocks.length ? [0] : []
+  // The primary start remains the first block of existing maps. Additional
+  // starts are roots only at Play, never when a loop returns to the primary.
+  const starts = blocks.flatMap((b,i) => i === 0 || b.playStart === true ? [i] : [])
+  const pending = starts.slice()
   while (pending.length) {
     const i = pending.pop()!
     if (reachable.has(i)) continue
@@ -59,7 +63,7 @@ export function flowGraph(source: DayBlock[], { includeDormant = false } = {}) {
       if (target != null) pending.push(target)
     }
   }
-  return { blocks, ids, reachable }
+  return { blocks, ids, reachable, starts }
 }
 
 // A nested parallel can feed the same join as its parent, or finish at a

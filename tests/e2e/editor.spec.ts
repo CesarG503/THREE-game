@@ -4540,3 +4540,107 @@ test('placing an area from inventory and triggering a button repeatedly works wi
   expect(result.reset).toEqual(result.before)
   expect(result.hidden).toBe(true)
 })
+
+test('play starts persist alongside a clock and allow independent victory rules', async ({page},info)=>{
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Jugador',{exact:true}).click();
+  await menu.getByText('Test Aplicar',{exact:true}).click();
+  const team=menu.getByLabel(/Equipo de /).first();
+  await team.fill('Norte');
+  await team.press('Tab');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await page.evaluate(()=>{
+    const logic=(window as any).game.constructionMenu.logicSystem;
+    logic.gameConfig.sequences=[
+      {id:'clock',type:'time_wait',duration:1,signalEnd:'tick',next:'loop',x:0,y:0},
+      {id:'loop',type:'loop_game',loopMode:'forever',delay:.05,alternate:'clock',x:260,y:0},
+      {id:'win',type:'condition',x:0,y:190,next:'end'},
+      {id:'end',type:'end_game',x:260,y:190}
+    ];
+    logic.configPanel.render();
+  });
+  const win=flow.locator('[data-id=win] b');
+  await win.click();
+  await flow.getByRole('button',{name:'Iniciar Play aquí +',exact:true}).click();
+  await expect(flow.locator('.mf-entry')).toHaveCount(2);
+  await flow.getByLabel('Comprobar',{exact:true}).selectOption('players');
+  await flow.getByRole('button',{name:'Vigilar sin límite'}).click();
+  await expect(flow.getByLabel('Esperar sin límite de tiempo')).toBeChecked();
+  await flow.getByRole('button',{name:'Último equipo vivo'}).click();
+  await expect(flow.getByLabel('Contar',{exact:true})).toHaveValue('aliveTeams');
+  await flow.getByLabel('Agrupar por').selectOption('role');
+  await flow.getByLabel('Comparación').selectOption('!=');
+  await expect(flow.locator('[data-id=win]')).toContainText('≠ 1');
+  await flow.getByLabel('Agrupar por').selectOption('team');
+  await flow.getByRole('button',{name:'Último equipo vivo'}).click();
+  await expect(flow.getByLabel('Equipos vivos para activar')).toHaveValue('2');
+  await flow.getByLabel('Agrupar por').scrollIntoViewIfNeeded();
+  await page.screenshot({path:info.outputPath('inicios.png')});
+  const saved=await page.evaluate(()=>{
+    const g=(window as any).game;
+    const data=JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(data);
+    return {rule:data.gameConfig.sequences[2],teams:g.playerConfigManager.assignments.playerTeams};
+  });
+  expect(saved.rule).toMatchObject({playStart:true,metric:'aliveTeams',compare:'==',count:1,minContenders:2,conditionMode:'wait'});
+  expect(Object.values(saved.teams)).toContain('Norte');
+  await page.waitForFunction(()=>!(window as any).game.roomDay.waiting);
+  await menu.getByTitle('Iniciar Simulación',{exact:true}).click();
+  await expect(flow.locator('.mf-running')).toContainText('1 ahora');
+  await expect(flow.locator('.mf-running')).toContainText('esperando 2');
+  await expect.poll(()=>page.evaluate(()=>(window as any).game.roomDay.flow.heard.find(([s]:string[])=>s==='tick')?.[1]??0)).toBeGreaterThanOrEqual(2);
+  await expect(flow.locator('.mf-lane')).toHaveCount(2);
+  await menu.getByTitle('Detener / Reiniciar').click();
+  await win.click();
+  await flow.getByRole('button',{name:'Quitar inicio adicional'}).click();
+  await expect(flow.locator('.mf-extra')).toHaveCount(0);
+  await flow.getByRole('button',{name:'Iniciar Play aquí',exact:true}).click();
+  await expect(flow.locator('[data-id=win] .mf-entry')).toContainText('INICIO');
+});
+
+test('play starts can detach the fork from a watcher while keeping its own return path',async({page})=>{
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await page.evaluate(()=>{
+    const logic=(window as any).game.constructionMenu.logicSystem;
+    logic.gameConfig.sequences=[
+      {id:'fork',type:'fork',next:'clock',alternate:'win',x:0,y:80},
+      {id:'clock',type:'time_wait',duration:5,next:'fork',x:260,y:0},
+      {id:'win',type:'condition',next:'end',alternate:'repeat',x:260,y:180},
+      {id:'end',type:'end_game',x:520,y:80},
+      {id:'repeat',type:'time_wait',duration:1,next:'win',x:520,y:250}
+    ];
+    logic.configPanel.render();
+  });
+  await flow.locator('[data-id=win] b').click();
+  await flow.getByRole('button',{name:'Iniciar Play aquí +',exact:true}).click();
+  await flow.getByRole('button',{name:'Separar entradas externas'}).click();
+  await expect(flow.locator('path[data-edge="0:1"]')).toHaveCount(0);
+  await expect(flow.locator('path[data-edge="4:0"]')).toHaveCount(1);
+  await flow.getByRole('button',{name:'Deshacer'}).click();
+  await expect(flow.locator('path[data-edge="0:1"]')).toHaveCount(1);
+});
+
+test('victory preset runs the clock and watches for a survivor from separate starts',async({page})=>{
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await flow.getByRole('button',{name:/Reloj y último jugador/}).click();
+  await expect(flow.locator('.mf-extra')).toHaveCount(1);
+  await expect(flow.locator('.mf-node')).toHaveCount(4);
+  await expect(flow.locator('[data-offline=true]')).toHaveCount(0);
+  await flow.locator('.mf-extra').locator('..').locator('b').click();
+  await expect(flow.getByLabel('Jugadores vivos para activar')).toHaveValue('2');
+  await menu.getByTitle('Iniciar Simulación',{exact:true}).click();
+  await expect(flow.locator('[data-running=true]')).toHaveCount(2);
+  await expect(flow.locator('.mf-running')).toContainText('esperando 2');
+  await flow.getByRole('button',{name:'Terminar hilo 1'}).click();
+  await expect(flow.locator('[data-running=true]')).toHaveCount(1);
+  await expect(flow.locator('[data-running=true]')).toContainText('Condición');
+  await menu.getByTitle('Detener / Reiniciar').click();
+});

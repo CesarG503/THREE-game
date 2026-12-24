@@ -747,3 +747,134 @@ test("a wired negative branch stays dormant until a deadline is configured", asy
     }
   }
 });
+
+test("Play starts a single persistent victory watcher alongside the clock, even across loops and a hold", () => {
+  const roster = participants().slice(0,1);
+  const messages = [];
+  const day = new RoomDayCycle(m=>messages.push(structuredClone(m)),()=>roster,false);
+  const plan = {...makePlan(),cycleEnabled:false,blocks:[
+    {id:"clock",type:"time_wait",duration:1,signalEnd:"tick",next:"loop"},
+    {id:"loop",type:"loop_game",loopMode:"forever",delay:.05,alternate:"clock"},
+    {id:"win",type:"condition",playStart:true,condition:"players",metric:"alive",compare:"==",count:1,
+      minContenders:2,conditionMode:"wait",next:"end"},
+    {id:"end",type:"end_game"},
+    {id:"unused",type:"emit_signal",signalName:"wrong"}
+  ]};
+  day.control({action:"play",revision:0,plan},true,0);
+  const lanes = now=>day.snapshot(now).flow.threads;
+  assert.deepEqual(lanes(100).map(t=>[t.thread,t.index,t.at,t.armed]),[[1,0,0,undefined],[2,2,0,false]]);
+  const initial = messages.length;
+  for(let t=150;t<950;t+=50) lanes(t);
+  assert.equal(messages.length,initial);
+  roster.push(...participants().slice(1));
+  assert.equal(lanes(960)[1].armed,true);
+  assert.deepEqual(lanes(4000).map(t=>[t.thread,t.index,t.measured]),[[1,0,undefined],[2,2,4]]);
+  assert.deepEqual(messages.filter(m=>m.type==="daySignal").map(m=>m.signal),["tick","tick","tick"]);
+  day.control({action:"hold",thread:1,revision:1},true,4100);
+  roster.pop();
+  roster[1].alive=false;
+  assert.equal(lanes(5000)[1].measured,2);
+  roster[2].alive=false;
+  const final = day.snapshot(5500);
+  assert.equal(final.status,"finished");
+  assert.equal(final.flow.threads.length,0);
+  assert.equal(messages.filter(m=>m.action==="end_game").length,1);
+  day.control({action:"play",revision:final.revision,plan},true,6000);
+  assert.equal(lanes(6150)[1].armed,false);
+});
+
+test("another Play root can hear the first instant pulse and finish without stopping its siblings",()=>{
+  const {day,signals}=graph([
+    {id:"start",type:"emit_signal",signalName:"start",next:"clock"},
+    {id:"clock",type:"time_wait",duration:5},
+    {id:"listen",playStart:true,type:"wait_signal",listen:"start",next:"emit"},
+    {id:"emit",type:"emit_signal",signalName:"heard",next:"end"},
+    {id:"end",type:"end_thread"},
+    {id:"idle",playStart:true,type:"wait_signal",listen:"gate"}
+  ]);
+  assert.deepEqual(day.snapshot(250).flow.threads.map(t=>t.index),[1,5]);
+  assert.deepEqual(signals(),["start","heard"]);
+  assert.deepEqual(day.snapshot(5500).flow.threads.map(t=>t.index),[5]);
+  day.pulse("gate","a",1,6000);
+  assert.equal(day.snapshot(6010).status,"finished");
+});
+
+test("victory conditions compare players, live teams, eliminated teams, roles and team subsets",async()=>{
+  const {teamAssignments}=await vite.ssrLoadModule("/server/shared/playerConditions.ts");
+  const teams=teamAssignments({teamProfiles:{A:"blue",B:"blue",C:"red"},playerTeams:{a:"A",b:"B",c:"B"}});
+  assert.deepEqual(teams.roles,{red:"C"});
+  const cases=[
+    [{count:4},true], [{count:5},false],
+    [{compare:"==",count:4},true], [{compare:"!=",count:4},false],
+    [{compare:"<",count:4},false], [{compare:">",count:4},false],
+    [{compare:"<=",count:4},true], [{compare:">=",count:4},true],
+    [{metric:"alive",count:2},true], [{metric:"dead",count:2},true],
+    [{metric:"alive",role:"blue",count:0},true], [{metric:"alive",team:"B",count:1},true],
+    [{metric:"players",team:"B",role:"red",count:1},true],
+    [{metric:"teams",count:3},true], [{metric:"aliveTeams",count:2},true],
+    [{metric:"deadTeams",count:1},true], [{metric:"aliveTeams",groupBy:"role",count:1},true]
+  ];
+  for(const [config,expected] of cases) {
+    const {day,signals}=graph([
+      {id:"trap",type:"logic_trap",target:"role",role:"blue",next:"check"},
+      {id:"check",type:"condition",condition:"players",...(config.metric?{compare:"=="}:{}),...config,next:"ok",alternate:"no"},
+      {id:"ok",type:"emit_signal",signalName:"yes"}, {id:"no",type:"emit_signal",signalName:"no"}
+    ],{teams});
+    day.snapshot(100);
+    assert.deepEqual(signals(),[expected?"yes":"no"],JSON.stringify(config));
+  }
+});
+
+test("last team keeps watching through a teammate death, respawn and disconnect",()=>{
+  const roster=participants();
+  const day=new RoomDayCycle(()=>{},()=>roster,false);
+  day.control({action:"play",revision:0,plan:{...makePlan(),cycleEnabled:false,
+    teams:{players:{a:"1",b:"1",c:"2"},roles:{}},blocks:[
+      {type:"time_wait",id:"clock",duration:20},
+      {id:"last",playStart:true,type:"condition",condition:"players",conditionMode:"wait",metric:"aliveTeams",
+        compare:"==",count:1,minContenders:2,next:"end"},
+      {id:"end",type:"end_game"}
+    ]}},true,0);
+  assert.equal(day.snapshot(100).flow.threads[1].measured,2);
+  roster[0].alive=false;
+  assert.equal(day.snapshot(200).status,"playing");
+  roster[0].alive=true;
+  roster[1].alive=false;
+  assert.equal(day.snapshot(300).status,"playing");
+  roster.splice(2,1);
+  assert.equal(day.snapshot(400).status,"finished");
+});
+
+test("the room rejects malformed starts and invalid victory rules",async()=>{
+  const {validFlow}=await vite.ssrLoadModule("/server/shared/MatchFlow.ts");
+  const blocks=Array.from({length:32},(_,i)=>({id:String(i),type:"condition",playStart:true,condition:"players"}));
+  assert.equal(validFlow({blocks}),true);
+  assert.equal(validFlow({blocks:[...blocks,{...blocks[0],id:"extra"}]}),false);
+  for(const field of [{metric:"unknown"},{compare:"="},{minContenders:-1},{count:1.5},{playStart:"yes"}])
+    assert.equal(validFlow({blocks:[{...blocks[0],...field}]}),false);
+});
+
+test("a fork with one output detached for Play never accumulates phantom threads",()=>{
+  for (const port of ["next","alternate"]) {
+    const {day,signals}=graph([
+      {id:"fork",type:"fork",[port]:"timer"},
+      {id:"timer",type:"time_wait",duration:.1,signalEnd:"tick",next:"fork"},
+      {id:"watch",type:"condition",playStart:true,condition:"players",metric:"alive",compare:"==",count:1,conditionMode:"wait"}
+    ]);
+    const state=day.snapshot(10010);
+    assert.equal(state.flow.error,undefined);
+    assert.deepEqual(state.flow.threads.map(t=>[t.thread,t.index]),[[1,1],[2,2]]);
+    assert.equal(signals().length,100);
+  }
+});
+
+test("a starting victory watcher is armed before simultaneous eliminations",()=>{
+  const {day,signals}=graph([
+    {id:"trap",type:"logic_trap",target:"role",role:"blue"},
+    {id:"win",type:"condition",playStart:true,condition:"players",metric:"aliveTeams",groupBy:"role",compare:"==",count:1,
+      minContenders:2,conditionMode:"wait",next:"award"},
+    {id:"award",type:"emit_signal",signalName:"last_team"}
+  ]);
+  assert.equal(day.snapshot(20).status,"finished");
+  assert.deepEqual(signals(),["last_team"]);
+});

@@ -124,3 +124,11 @@
 .mf-sources button{display:grid;gap:2px;justify-content:start;border:none;border-radius:0;width:100%;background:#12212e;text-align:left;white-space:normal;overflow-wrap:anywhere;padding:8px 12px}
 .mf-sources button small{color:#96b2c5;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mf-sources p{padding:8px 10px}
+
+.mf-node .mf-entry.mf-extra{color:#a5cdff;white-space:nowrap}
+.mf-starts{display:grid;gap:6px;padding:9px;border-radius:8px;border:1px solid #34526e;background:#142638}
+.mf-starts strong{font-size:12px;color:#a5cdff}
+.mf-side .mf-starts p{font-size:11px}
+.mf-side .mf-add-start{color:#bde3ff;background:#1f435e;border-color:#427ca5}
+.mf-side .mf-victory button{white-space:normal;color:#9bf2d7;background:#123832;border-color:#326359;line-height:1.35}
+.mf-comparison{display:grid;gap:8px;grid-template-columns:minmax(0,1fr) 72px}

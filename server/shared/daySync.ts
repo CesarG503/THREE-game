@@ -9,6 +9,7 @@ export interface DayBlock {
   next?: string | null
   alternate?: string | null
   type: string
+  playStart?: boolean
   listen?: string
   // A missing timeout in wait mode is unlimited. Zero always checks immediately.
   timeout?: number
@@ -19,6 +20,11 @@ export interface DayBlock {
   joinMode?: "all" | "any" | "count"
   remaining?: "cancel" | "continue"
   condition?: "heard" | "flag" | "players"
+  metric?: import("./playerConditions.js").Metric
+  compare?: import("./playerConditions.js").Comparison
+  groupBy?: "team" | "role"
+  team?: string
+  minContenders?: number
   loopMode?: "forever" | "count" | "until"
   count?: number
   delay?: number
@@ -55,6 +61,7 @@ export interface DayPlan {
   cycleEnabled?: boolean
   inputs?: string[]
   once?: string[]
+  teams?: { players: Record<string,string>; roles: Record<string,string> }
   logicDeath?: { enabled: boolean; roles: Record<string, boolean> }
   placements?: import("./randomPlacement.js").Placement[]
   motions?: import("./motionClock.js").MotionPlan[]
@@ -108,7 +115,7 @@ export interface FlowVisit {
 export interface FlowView {
   picks?: import("./randomPlacement.js").Picks
   trace?: FlowVisit[]
-  threads: { thread: number; held?: number; index: number; at: number; iteration: number; join?: { arrived: number; required: number } }[]
+  threads: { thread: number; held?: number; index: number; at: number; iteration: number; measured?: number; armed?: boolean; join?: { arrived: number; required: number } }[]
   flags: [string, string[]][]
   checkpoints: [string, Point | null][]
   eliminated: [string, number][]

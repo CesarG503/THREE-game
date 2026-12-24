@@ -150,7 +150,7 @@ body.viper-actor-open #viper-editor-quick { right: calc(var(--va-panel, 0px) + 1
 #viper-actor-panel[data-size=collapsed] .va-name { left: 8px; bottom: 52px; width: calc(100% - 16px); }
 #viper-actor-panel[data-size=collapsed] .va-collapse { top: auto; bottom: 6px; right: 8px; width: calc(100% - 16px); background: #22344d; }
 #viper-actor-panel[data-size=collapsed] .va-collapse::after { content: "Abrir panel"; margin-left: 6px; } #viper-actor-panel[data-size=collapsed] .va-collapse .va-icon { transform: scaleX(-1); }
-#viper-actor-panel[data-size=collapsed] .va-foot { flex-wrap: wrap; padding: 8px; }
+#viper-actor-panel[data-size=collapsed] .va-foot { flex-wrap: nowrap; gap: 4px; padding: 8px; }
 #viper-actor-panel[data-size=collapsed] .va-foot .va-spacer { display: none; }
 .va-tabs { display: flex; gap: 4px; padding: 8px 12px 0; flex-shrink: 0; border-bottom: 1px solid var(--va-line); }
 .va-tabs button { flex: 1; height: 42px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--va-muted); font-weight: 600; }
@@ -196,7 +196,7 @@ body.viper-actor-open #viper-editor-quick { right: calc(var(--va-panel, 0px) + 1
 .va-hintbar .va-btn { font: inherit; border: 0; cursor: pointer; }
 .va-hintbar { flex-direction: column; align-items: stretch; gap: 8px; } .va-hint-top { display: flex; align-items: center; justify-content: space-between; gap: 14px; } .va-hint-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-right: 0; } .va-hint-controls > * { flex: 0 0 auto; white-space: nowrap; } .va-hint-controls select { width: auto; } .va-hint-controls[hidden] { display: none; }
 .va-hint-controls .va-btn, .va-hint-controls select { color: #f1f5f9; min-height: 36px; white-space: nowrap; } .va-hint-controls .va-segmented { flex: 0 0 auto; } .va-hint-controls .va-segmented button { white-space: nowrap; font: inherit; font-weight: 600; padding: 0 12px; }
-body.viper-actor-directing :is(#game-hud-layer, #inventory-container, #crosshair, #viper-gizmo-mode-badge) { visibility: hidden !important; }
+body.viper-actor-directing :is(#game-hud-layer, #viper-editor-quick, #inventory-container, #crosshair, #viper-gizmo-mode-badge) { visibility: hidden !important; }
 @media (max-width: 760px) { .va-hint-controls { overflow-x: auto; } }
 @media (max-width: 760px) { .va-hintbar { left: 8px; right: 8px; top: 8px; transform: none; max-width: none; font-size: 13px; } .va-hint-controls { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } #viper-actor-panel[data-size=expanded] { width: 100%; max-height: 88vh; } #viper-actor-panel[data-size=collapsed] { width: 100%; bottom: 0; } #viper-actor-panel[data-size=collapsed] .va-head { height: 92px; } #viper-actor-panel[data-size=collapsed] .va-name { width: 35%; bottom: 8px; } #viper-actor-panel[data-size=collapsed] .va-collapse { width: 42%; bottom: 8px; } #viper-actor-panel[data-size=collapsed] .va-foot { flex-wrap: nowrap; } body.viper-actor-open #viper-editor-quick { right: 18px !important; } body.viper-actor-open #inventory-container { visibility: hidden; } #viper-actor-panel { background: #0b121c; top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-height: 58vh; border-radius: 16px 16px 0 0; } body.viper-actor-open #viper-gizmo-mode-badge { bottom: auto !important; top: 72px !important; } .va-head { height: 92px; } .va-status { top: 8px; } .va-body { padding-top: 10px; gap: 11px; } .va-segmented button { padding: 0 3px; font-size: 13px; } .va-foot { padding-bottom: max(10px, env(safe-area-inset-bottom)); } }
 `;

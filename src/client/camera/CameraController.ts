@@ -5,6 +5,9 @@ import type { CameraMode, CameraModeEventDetail, CameraPauseEventDetail } from "
 import { blendCameraSettings, type CameraProfile, type CameraSettings } from "./cameraProfiles";
 import { ScopeSettings } from "./scope/ScopeSettings";
 
+/** How far a collision may tilt the view away from where the player is looking, in radians. */
+const MAX_COLLISION_TILT = 0.45;
+
 export class CameraController {
   public cycleCameraCallback: (() => boolean) | null = null;
   private events = new AbortController();
@@ -117,11 +120,13 @@ export class CameraController {
   private previousHeading: number | null = null;
   private collisionResponse: "rise" | "pull-in" | "none" = "rise";
   private collisionMinDistance = 1.5;
-  private collisionMaxRise = 3;
+  private collisionMaxRise = 1;
   private collisionRecoverSpeed = 6;
   private currentCollisionRise = 0;
   /** How much of the shoulder offset fits beside the character right now (1 = all of it). */
   private shoulderRoom = 1;
+  private lastTheta: number | null = null;
+  private yawRate = 0;
   /** Share of the arm's height given up to pass under a lintel. */
   private armCut = 0;
   /** Part of that offset worth keeping so the camera sees the character from a comfortable distance (eased). */
@@ -277,7 +282,7 @@ export class CameraController {
     // Pre-contract profiles use the safe third-person default, rise.
     this.collisionResponse = profile?.collisionResponse ?? "rise";
     this.collisionMinDistance = profile?.collisionMinDistance ?? 1.5;
-    this.collisionMaxRise = profile?.collisionMaxRise ?? 3;
+    this.collisionMaxRise = profile ? (profile.collisionMaxRise ?? 3) : 1;
     this.collisionRecoverSpeed = profile?.collisionRecoverSpeed ?? 6;
     this.manualInputAge = 0;
     this.recenterRate = 0;
@@ -690,6 +695,8 @@ export class CameraController {
       this.currentCollisionRise = 0;
       this.shoulderRoom = 1;
       this.armCut = 0;
+      this.lastTheta = null;
+      this.yawRate = 0;
       this.lastCacheTime = -Infinity;
     }
     this.mode = mode;
@@ -1466,6 +1473,22 @@ export class CameraController {
         }
       }
     }
+    // Walls the arm is about to sweep into, by turning or by walking: come closer before touching them.
+    const turned = this.lastTheta === null ? 0 : Math.atan2(Math.sin(this.theta - this.lastTheta), Math.cos(this.theta - this.lastTheta));
+    this.lastTheta = this.theta;
+    this.yawRate += (THREE.MathUtils.clamp(turned / safeDt, -5, 5) - this.yawRate) * (1 - Math.exp(-safeDt / 0.05));
+    let soon = desiredDistance;
+    if (collides && this.collidableCache.length > 0 && (Math.abs(this.yawRate) > 0.3 || targetSpeed > 0.5)) {
+      for (const ahead of [0.07, 0.14, 0.22]) {
+        const origin = targetLookAt.clone();
+        if (targetSpeed > 0.5) {
+          const heading = this.anticipationVelocity.clone().divideScalar(targetSpeed);
+          origin.addScaledVector(heading, this.freeTowards(targetLookAt, heading, targetSpeed * ahead));
+        }
+        const hit = this.raycastCameraObstacles(origin, armDir.clone().applyAxisAngle(up, this.yawRate * ahead), idealDist, 0.05)[0]?.distance ?? Infinity;
+        soon = Math.min(soon, Math.max(Math.min(1, desiredDistance), hit - 0.3));
+      }
+    }
     this.cameraBoundsReady = false;
 
     if (this.currentCollisionDistance === undefined || isNaN(this.currentCollisionDistance)) {
@@ -1476,7 +1499,8 @@ export class CameraController {
     // always gradual: every height on the way up was checked as free.
     if (this.collisionResponse === "none" || this.mode !== "third-person-collision") this.currentCollisionDistance = desiredDistance;
     else if (desiredDistance < this.currentCollisionDistance) this.currentCollisionDistance = desiredDistance;
-    else this.currentCollisionDistance = Math.min(desiredDistance, this.currentCollisionDistance + this.collisionRecoverSpeed * safeDt);
+    else if (soon < this.currentCollisionDistance) this.currentCollisionDistance += (soon - this.currentCollisionDistance) * (1 - Math.exp(-safeDt / 0.07));
+    else this.currentCollisionDistance = Math.min(soon, this.currentCollisionDistance + this.collisionRecoverSpeed * safeDt);
     const riseStep = this.collisionRecoverSpeed * safeDt;
     this.currentCollisionRise += THREE.MathUtils.clamp(desiredRise - this.currentCollisionRise, -riseStep, riseStep);
     // Lowering under a ceiling cannot wait.
@@ -1498,6 +1522,12 @@ export class CameraController {
     } else {
       // Position and aim come from the same (smoothed) follow point, so the view never swings against itself.
       this.currentLookAt.copy(targetLookAt);
+      if (collides) {
+        // Pressed against a wall the camera sits almost on top of them: looking at the character would mean looking at
+        // the floor. The view keeps the direction it had and tilts only so far.
+        const sight = targetLookAt.clone().sub(this.currentPosition), intended = armDir.clone().negate(), tilt = intended.angleTo(sight);
+        if (sight.lengthSq() > 1e-6 && tilt > MAX_COLLISION_TILT) this.currentLookAt.copy(this.currentPosition).add(intended.applyAxisAngle(intended.clone().cross(sight).normalize(), MAX_COLLISION_TILT));
+      }
     }
     this.camera.lookAt(this.currentLookAt);
   }

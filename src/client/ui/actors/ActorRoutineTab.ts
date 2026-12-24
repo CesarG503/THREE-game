@@ -141,6 +141,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 		if (!this.directorDraw()) { this.notice = "Cerrá el menú o la herramienta abierta y volvé a intentar."; this.ctx.refresh(); return; }
 		this.notice = "";
 		director.onChange = () => this.ctx.overlay.refreshControls();
+		if (this.ctx.game.editorExplorer?.isVisible) this.ctx.game.editorExplorer.hide(); // it would cover the bar of this view
 		// On a phone the panel covers the map that is about to be drawn on: fold it, and unfold it on the way back.
 		this.foldedFrom = window.innerWidth <= 760 && this.ctx.size !== "collapsed" ? this.ctx.size : null;
 		if (this.foldedFrom) this.ctx.setSize("collapsed");

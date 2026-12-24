@@ -198,7 +198,7 @@ export class ActorDialogue {
 			if (!body || left - dt <= 0) { this.bubbles.delete(uuid); this.view.removeBubble(uuid); continue; }
 			this.bubbles.set(uuid, left - dt);
 			const at = this.above(body, 0.35, BUBBLE_DISTANCE);
-			this.view.moveBubble(uuid, { ...at, visible: at.visible && this.sight.get(uuid) !== false });
+			this.view.moveBubble(uuid, { ...at, visible: at.visible && this.sight.get(uuid) !== false && !(this.game.actorShots?.active && this.talk?.uuid !== uuid) });
 		}
 	}
 	dispose() {

@@ -2231,6 +2231,13 @@ export class ObjectInspector {
             this.game?.broadcastObjectUpdate?.(this.selectedObject);
             return;
         }
+        if (this.selectedObject.userData.isEditorGroupPivot && this.game?.editorGroupManager) {
+            const input = { x: this.inputRotX, y: this.inputRotY, z: this.inputRotZ }[axis].input;
+            const degrees = new THREE.Euler().setFromQuaternion(this.selectedObject.quaternion, 'YXZ')[axis] * (180 / Math.PI) + amountDegrees;
+            this.updateRotation(axis, degrees);
+            input.value = degrees.toFixed(1);
+            return;
+        }
         // Add degrees, handle wrapping logic if we want, or just let Three.js handle > 360
         this.selectedObject.rotation[axis] += amountDegrees * (Math.PI / 180)
         if (this.selectedObject.userData?.rigidBody) {

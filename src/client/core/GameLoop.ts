@@ -1055,9 +1055,14 @@ export function animate(this: any) {
 				if (this.placementManager) this.placementManager.placementGhost.visible = false;
 			}
 		} else if (!this.constructionMenu.isVisible && this.placementManager && this.inventoryManager) {
-			// A hidden construction menu means the creator is play-testing. Do not
-			// leave the default inventory item's green placement ghost in the view.
-			this.placementManager.placementGhost.visible = false;
+			// The hand starts empty, so an item in it is one the creator chose: show where the click will put it.
+			if (this.interaction?.canBuild) {
+				this.ghostWait = (this.ghostWait ?? 0) - rawDt;
+				if (this.ghostWait <= 0) {
+					this.ghostWait = 1 / 30;
+					this.placementManager.update(this.inventoryManager.getCurrentItem(), this.placementRotationIndex || 0, this.character?.getPosition() ?? null, this.character?.getGravityQuaternion?.());
+				}
+			} else this.placementManager.placementGhost.visible = false;
 		}
 	} else if (this.placementManager) {
 		this.placementManager.placementGhost.visible = false;

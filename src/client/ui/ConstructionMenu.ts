@@ -1419,7 +1419,8 @@ export class ConstructionMenu {
             skyboxGrid.appendChild(createSkyCard({ value: selectedSkyType, text: "Skybox guardado", preview: savedUrl ? `url("${savedUrl}")` : skyOptionPreviews.get("day") }));
         }
 
-        this.discoverSkyboxAssets().then((skyboxes) => {
+        // About a hundred requests: they wait for the menu, so they never compete with the map being loaded.
+        this.loadSkyboxOptions = () => this.discoverSkyboxAssets().then((skyboxes) => {
             skyboxGroup.innerHTML = "";
             if (skyboxes.length === 0) {
                 const empty = document.createElement("option");
@@ -7607,6 +7608,8 @@ export class ConstructionMenu {
         if (!this.isVisible) this.landscapePanel?.dispose(); // an unsaved landscape preview does not outlive the menu
 
         if (this.isVisible) {
+            this.loadSkyboxOptions?.();
+            this.loadSkyboxOptions = null;
             if (this.contentSettings.style.display === "flex") this.rimPanel?.refresh();
             // Auto-refresh if Logic Tab is active
             if (this.contentLogic.style.display === "flex") {
@@ -7807,6 +7810,21 @@ export class ConstructionMenu {
 
     renderLogicProperties(object) {
         if (!this.logicPropertiesPanel) return;
+        if (object.userData.mapObjectType === "viper_actor") {
+            const note = document.createElement("p");
+            note.textContent = "La apariencia, la rutina y las conversaciones se editan en el panel del personaje, con la escena a la vista.";
+            note.style.cssText = "margin: 0 0 12px; font-size: 14px; line-height: 1.45; text-align: left;";
+            const open = document.createElement("button");
+            open.type = "button";
+            open.textContent = "Editar personaje";
+            open.style.cssText = "padding: 10px 16px; border: 0; border-radius: 8px; background: #22d3ee; color: #06202a; font-weight: 700; cursor: pointer;";
+            open.onclick = () => {
+                if (this.isVisible) this.toggle();
+                this.game.editorSelection?.selectSingle(object.userData.groupId || object.userData.uuid, "scene");
+            };
+            this.logicPropertiesPanel.replaceChildren(note, open);
+            return;
+        }
         // Delegate to Logic System
         this.logicSystem.renderPanel(this.logicPropertiesPanel, object, () => {
             this.refreshLogicList();

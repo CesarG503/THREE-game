@@ -693,6 +693,8 @@ export class Game {
 			this.inventoryManager.addItem(floor);
 			this.inventoryManager.addItem(ramp);
 			this.inventoryManager.addItem(tall);
+			// Start with an empty hand: the first click selects what is there instead of building a wall nobody asked for.
+			this.inventoryManager.selectSlot(Math.max(0, this.inventoryManager.slots.indexOf(null)));
 			this.ensureEditorInventoryVisible();
 
 			this.setupEditorUI();
@@ -1272,7 +1274,7 @@ export class Game {
 			"logic-sequence-editor",
 			"game-hud-layer",
 			"aerial-grid-status",
-			"viper-observer-open",
+			"viper-editor-quick",
 			"placement-logic-toolbar",
 			"game-timer-display",
 			"viper-editor-tool-selector",

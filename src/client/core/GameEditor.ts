@@ -24,16 +24,34 @@ import {
 } from "../utils/MovementWaypointUtils";
 
 export function setupEditorUI(this: any) {
+	// The two panels where everything starts are named on screen, with their keys: nobody has to guess them.
+	const quick = document.createElement("div");
+	quick.id = "viper-editor-quick";
+	quick.style.cssText = "position:fixed;right:18px;top:18px;z-index:990;display:flex;gap:8px";
+	const action = (label: string, key: string, title: string, run: () => void) => {
+		const node = document.createElement("button");
+		node.type = "button";
+		node.title = title;
+		node.textContent = key ? `${label} · ${key}` : label;
+		node.style.cssText = "border:1px solid #5ce1e6;border-radius:8px;background:#102631;color:#eff;padding:8px 12px;cursor:pointer;font:600 13px system-ui";
+		node.onpointerdown = (event) => event.preventDefault(); // the keys keep going to the scene
+		node.onclick = run;
+		quick.appendChild(node);
+	};
+	action("Catálogo", "E", "Objetos, personajes, ajustes y guardado", () => this.constructionMenu?.toggle());
+	action("Escena", "H", "Lista de objetos y prefabricados", () => this.editorExplorer?.toggleVisibility());
+	action("Guardar", "", "Guardar o cargar este mapa", () => { const menu = this.constructionMenu; if (!menu) return; if (!menu.isVisible) menu.toggle(); menu.switchTab("saveload"); });
 	const observerButton = document.createElement("button");
 	observerButton.id = "viper-observer-open";
 	observerButton.type = "button";
 	observerButton.textContent = "Observer";
 	observerButton.setAttribute("aria-label", "Abrir VIPER Observer");
-	observerButton.style.cssText = "position:fixed;right:18px;top:18px;z-index:2100;border:1px solid #5ce1e6;border-radius:8px;background:#102631;color:#eff;padding:8px 12px;cursor:pointer;font:600 13px system-ui";
+	observerButton.style.cssText = "border:1px solid #365766;border-radius:8px;background:#102631;color:#b9d3da;padding:8px 12px;cursor:pointer;font:600 13px system-ui";
 	observerButton.onclick = () => {
 		if (!this.observerCamera?.openView()) this.showToast?.("VIPER Observer requiere editor y permiso para editar el mapa o permiso de espectador del rol.", "info");
 	};
-	document.body.appendChild(observerButton);
+	quick.appendChild(observerButton);
+	document.body.appendChild(quick);
 	const aerialStatus = document.createElement("div");
 	aerialStatus.id = "aerial-grid-status";
 	aerialStatus.style.cssText = `
@@ -676,6 +694,7 @@ export function _loadSingleMapObject(this: any, data: any) {
 		}
 	}
 	if (lastObj) {
+		if (data.customName) lastObj.userData.customName = data.customName;
 		if (data.parentId) lastObj.userData.parentId = data.parentId;
 		if (data.order !== undefined) lastObj.userData.order = data.order;
 

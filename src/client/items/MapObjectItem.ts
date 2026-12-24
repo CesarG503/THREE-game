@@ -1,3 +1,4 @@
+import { pickStandable } from "../actors/actorPath";
 import {PAINT_AREA, areaMesh, defaultArea, drawArea, updateAreaVisual} from "../paint/PaintArea";
 import { updateMapBorder } from "../utils/MapObjectBorder";
 import { CHECKPOINT, checkpointSettings } from "../checkpoints/CheckpointCircuit";
@@ -685,6 +686,19 @@ export class MapObjectItem extends Item {
     if (context && context.placementManager) {
       const position = context.placementManager.getCurrentTarget();
       const rotationIndex = context.placementManager.getPlacementRotation();
+      if (position && this.type === "viper_actor") {
+        // A character is placed by its feet, standing on ground it fits on. Aim at a wall and it stands in front of it.
+        const above = new THREE.Vector3(position.x, (context.placementManager.currentHit?.y ?? position.y) + 0.3, position.z);
+        const floor = pickStandable(context.world as RAPIER.World, new THREE.Ray(above, new THREE.Vector3(0, -1, 0)), 1);
+        if (!floor.point) {
+          context.game?.showToast?.(floor.reason, "info");
+          return false;
+        }
+        // It looks at whoever places it; R still turns it by quarters from there.
+        const viewer = context.camera?.position ?? above, turn = [0, -Math.PI / 2, -Math.PI, Math.PI / 2][context.game?.placementRotationIndex ?? 0] ?? 0;
+        this.createObjectInWorld(context.scene, context.world, floor.point, new THREE.Euler(0, Math.atan2(viewer.x - floor.point.x, viewer.z - floor.point.z) + turn, 0));
+        return true;
+      }
       if (position) {
         this.spawnObject(context.scene, context.world, position, rotationIndex);
         return true;

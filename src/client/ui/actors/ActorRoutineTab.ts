@@ -133,6 +133,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 		const { object } = this.ctx;
 		return [object.position.clone(), ...this.routine.points.flatMap((point) => { const spot = pointSpot(point, this.findObject); return spot ? [spot.at] : []; })];
 	}
+	private foldedFrom: ActorPanelContext["size"] | null = null;
 	openDirector() {
 		const { director } = this;
 		if (!director || director.active) return;
@@ -140,6 +141,9 @@ export class ActorRoutineTab implements ActorPanelTab {
 		if (!this.directorDraw()) { this.notice = "Cerrá el menú o la herramienta abierta y volvé a intentar."; this.ctx.refresh(); return; }
 		this.notice = "";
 		director.onChange = () => this.ctx.overlay.refreshControls();
+		// On a phone the panel covers the map that is about to be drawn on: fold it, and unfold it on the way back.
+		this.foldedFrom = window.innerWidth <= 760 && this.ctx.size !== "collapsed" ? this.ctx.size : null;
+		if (this.foldedFrom) this.ctx.setSize("collapsed");
 		director.open(this.routeSpots(), this.ctx.object.position.y);
 		document.body.classList.add("viper-actor-directing");
 		this.ctx.game.interaction?.sync();
@@ -151,6 +155,8 @@ export class ActorRoutineTab implements ActorPanelTab {
 		this.director.onChange = null;
 		this.director.close();
 		document.body.classList.remove("viper-actor-directing");
+		if (this.foldedFrom && this.ctx.size === "collapsed") this.ctx.setSize(this.foldedFrom);
+		this.foldedFrom = null;
 		this.ctx.overlay.endPick();
 		this.ctx.game.interaction?.sync();
 		if (this.ctx.object) this.ctx.refresh();

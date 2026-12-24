@@ -34,6 +34,8 @@ export interface ActorPanelContext {
 	lazySession(label: string): { preview(next: ActorDefinition): void; commit(): void; cancel(): void };
 	refresh(): void;
 	openTab(id: string): void;
+	readonly size: ActorPanelSize;
+	setSize(size: ActorPanelSize): void;
 	/** Keeps the controls as they are while something is being dragged. */
 	holdPanel(hold: boolean): void;
 	scrollTo(key: string): void;

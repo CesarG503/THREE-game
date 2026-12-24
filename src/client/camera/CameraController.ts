@@ -122,8 +122,9 @@ export class CameraController {
   private currentCollisionRise = 0;
   /** How much of the shoulder offset fits beside the character right now (1 = all of it). */
   private shoulderRoom = 1;
+  /** Share of the arm's height given up to pass under a lintel. */
+  private armCut = 0;
   /** Part of that offset worth keeping so the camera sees the character from a comfortable distance (eased). */
-  private sightShare = 1;
   private manualInputAge = 0;
   private manualLookActive = false;
   /** Current recentering speed on foot (rad/s): it builds up and dies down instead of starting at full speed. */
@@ -687,7 +688,8 @@ export class CameraController {
       this.followPoint = null;
       this.currentCollisionDistance = NaN;
       this.currentCollisionRise = 0;
-      this.shoulderRoom = this.sightShare = 1;
+      this.shoulderRoom = 1;
+      this.armCut = 0;
       this.lastCacheTime = -Infinity;
     }
     this.mode = mode;
@@ -1273,6 +1275,29 @@ export class CameraController {
     return best;
   }
 
+  /** The camera arm with part of its height given up and its length kept. */
+  private loweredArm(back: THREE.Vector3, up: THREE.Vector3, lift: number, cut: number): THREE.Vector3 {
+    const height = lift * (1 - cut), flat = back.length();
+    return back.clone().multiplyScalar(flat > 0.01 ? Math.sqrt(flat * flat + lift * lift - height * height) / flat : 1).addScaledVector(up, height);
+  }
+  /**
+   * A camera that looks from above meets the lintel once the character is through the door. Ducking under it keeps the
+   * distance; the way ahead is checked too, so it starts before the door. Zero when lowering would not help.
+   */
+  private lintelCut(shoulder: THREE.Vector3, back: THREE.Vector3, up: THREE.Vector3, lift: number): number {
+    const speed = this.anticipationVelocity.length(), origins = [shoulder.clone().addScaledVector(up, 0.2)];
+    if (speed > 0.5) {
+      const heading = this.anticipationVelocity.clone().divideScalar(speed), reach = this.freeTowards(origins[0]!, heading, speed * 0.2);
+      for (const part of [0.33, 0.66, 1]) origins.push(origins[0]!.clone().addScaledVector(heading, reach * part));
+    }
+    const length = Math.hypot(back.length(), lift) + 0.06;
+    const clear = (cut: number) => {
+      const arm = this.loweredArm(back, up, lift, cut).normalize();
+      return origins.every((origin) => this.freeTowards(origin, arm, length) >= length - 0.01);
+    };
+    return [0, 0.25, 0.5, 0.75, 1].find(clear) ?? 0;
+  }
+
   updateThirdPerson(characterPosition: THREE.Vector3, dt: number, scene?: THREE.Scene) {
     if (!this.lastCharacterPos) {
       this.lastCharacterPos = characterPosition.clone();
@@ -1339,7 +1364,7 @@ export class CameraController {
     const currentLookAtY = closeLookAtHeight + (farLookAtHeight - closeLookAtHeight) * zoomFactor + rescue * 0.85;
 
     const armLength = distance + this.pairExtraDistance;
-    const horizontalDist = armLength * Math.cos(this.phi);
+    let horizontalDist = armLength * Math.cos(this.phi);
     const verticalDist = armLength * Math.sin(this.phi) + rescue * 1.35;
     const collides = this.mode === 'third-person-collision' && !!scene && this.collisionResponse !== "none";
     if (collides) this.refreshCollidables(scene!);
@@ -1355,18 +1380,39 @@ export class CameraController {
         }
       }
     }
+    let lift = currentHeight + verticalDist - currentLookAtY;
     if (collides) {
       // The point the camera looks at has to be in the same room as the character: beside a wall the shoulder
       // offset shrinks with the free space (at once) and opens again gradually.
       const wanted = Math.abs(currentOffset);
-      let room = wanted > 0.01 ? this.freeTowards(pivot, right.clone().multiplyScalar(Math.sign(currentOffset)), wanted) / wanted : 1;
-      if (wanted > 0.01) {
-        const back = forward.clone().multiplyScalar(-horizontalDist).addScaledVector(up, currentHeight + verticalDist - currentLookAtY);
-        const share = this.sightRoom(pivot, right.clone().multiplyScalar(currentOffset * room), back);
-        this.sightShare += THREE.MathUtils.clamp(share - this.sightShare, -5 * safeDt, 3 * safeDt);
-        room *= this.sightShare;
+      const outward = right.clone().multiplyScalar(Math.sign(currentOffset));
+      if (lift > 0.05) {
+        const cut = this.lintelCut(pivot.clone().addScaledVector(outward, wanted * this.shoulderRoom), forward.clone().multiplyScalar(-horizontalDist), up, lift);
+        // Ducks quickly and comes back up slowly.
+        this.armCut += THREE.MathUtils.clamp(cut - this.armCut, -3 * safeDt, 7 * safeDt);
+        if (this.armCut > 0) {
+          // Same arm length, lower: the character keeps its size on screen.
+          const lowered = this.loweredArm(forward.clone().multiplyScalar(-horizontalDist), up, lift, this.armCut);
+          lift *= 1 - this.armCut;
+          horizontalDist = -lowered.dot(forward);
+        }
       }
-      this.shoulderRoom = Math.min(room, this.shoulderRoom + 3 * safeDt);
+      const room = wanted > 0.01 ? this.freeTowards(pivot, outward, wanted) / wanted : 1;
+      let target = room;
+      if (wanted > 0.01) {
+        // Start closing before reaching a door frame, not in the frame that touches it.
+        const speed = this.anticipationVelocity.length();
+        if (speed > 0.5) {
+          const heading = this.anticipationVelocity.clone().divideScalar(speed), reach = this.freeTowards(pivot, heading, speed * 0.2);
+          target = [room, 0.75, 0.5, 0.25, 0].find((part) => part <= room && this.freeTowards(pivot.clone().addScaledVector(outward, wanted * part + 0.25), heading, reach) >= reach - 0.01) ?? 0;
+        }
+        const back = forward.clone().multiplyScalar(-horizontalDist).addScaledVector(up, lift);
+        const share = this.sightRoom(pivot, right.clone().multiplyScalar(currentOffset * room), back);
+        target = Math.min(target, room * share);
+      }
+      // It never opens past what keeps the camera clear: while the arm still crosses a doorway, that would press it
+      // against the frame and throw the camera onto the character's neck.
+      this.shoulderRoom = Math.min(room, this.shoulderRoom + THREE.MathUtils.clamp(target - this.shoulderRoom, -7 * safeDt, 3 * safeDt));
     } else this.shoulderRoom = 1;
     const lateralOffset = right.clone().multiplyScalar(currentOffset * this.shoulderRoom);
     const ahead = this.anticipationOffset.length();
@@ -1375,7 +1421,7 @@ export class CameraController {
     targetCameraPos
       .copy(characterPosition)
       .addScaledVector(forward, -horizontalDist)
-      .addScaledVector(up, currentHeight + verticalDist)
+      .addScaledVector(up, currentLookAtY + lift)
       .add(lateralOffset);
 
     if (this.mode !== 'third-person-free') {

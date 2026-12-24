@@ -115,8 +115,8 @@ function twoStoreyHome(): PrefabDataPayload {
 		.wall("Muro del estudio", { ...low, color: FINISH.wall, thickness: I, along: "x", at: -1, from: -3.5, to: 3.5, openings: [{ at: 0.2, width: DW }, { at: 2.2, width: DW }] })
 		.wall("Muro del toilette", { ...low, color: FINISH.wall, thickness: I, along: "z", at: 1.5, from: -4, to: -1.06 });
 	b.in("Entrepiso")
-		.box("Entrepiso", -0.73, U - 0.075, 0, 5.94, 0.15, 8, FINISH.floor)
-		.box("Entrepiso del descanso", 2.87, U - 0.075, (end - 4) / 2, 1.26, 0.15, end + 4, FINISH.floor);
+		.box("Entrepiso", -0.73, U - 0.065, 0, 5.94, 0.13, 8, FINISH.floor).box("Cielorraso de abajo", -0.73, U - 0.14, 0, 5.94, 0.02, 8, FINISH.ceiling)
+		.box("Entrepiso del descanso", 2.87, U - 0.065, (end - 4) / 2, 1.26, 0.13, end + 4, FINISH.floor).box("Cielorraso de abajo", 2.87, U - 0.14, (end - 4) / 2, 1.26, 0.02, end + 4, FINISH.ceiling);
 	b.in("Escalera").part("stairs", "Escalera", stair.x - 0.01, S + rise / 2, stair.bottom - stair.run / 2, { x: stair.width, y: rise, z: stair.run }, FINISH.wood, { rot: { x: 0, y: Math.PI, z: 0 } });
 	railing(b, edge - 0.04, U, (end + front) / 2, front - end, "z");
 	b.in("Planta alta · muros")
@@ -139,7 +139,7 @@ function twoStoreyHome(): PrefabDataPayload {
 	b.in("Planta alta · muebles")
 		.box("Cama principal", -2.6, U + 0.22, -2.95, 1.6, 0.44, 2, FINISH.wood).box("Colchón", -2.6, U + 0.52, -2.95, 1.55, 0.16, 1.95, FINISH.linen).box("Almohada", -2.6, U + 0.65, -3.65, 1.2, 0.12, 0.4, FINISH.fabric)
 		.box("Cama", -2.95, U + 0.22, 2.95, 1, 0.44, 2, FINISH.wood).box("Colchón", -2.95, U + 0.52, 2.95, 0.95, 0.16, 1.95, FINISH.linen).box("Almohada", -2.95, U + 0.65, 3.65, 0.7, 0.12, 0.4, FINISH.accent)
-		.box("Biblioteca", 1.2, U + 0.95, -3.8, 1.6, 1.9, 0.35, FINISH.wood);
+		.box("Biblioteca", 3.32, U + 0.95, -2.4, 0.35, 1.9, 1.6, FINISH.wood);
 	b.in("Luces").lamp(-0.8, S + 1.9, 1.6, 8, 2).lamp(-1, S + 1.9, -2.4, 6, 1.5).lamp(2.5, S + 1.9, -2.4, 4, 0.9).lamp(1.2, U + 1.9, 0.6, 8, 1.8).lamp(-2, U + 1.9, -2, 6, 1.3).lamp(-2, U + 1.9, 2.2, 6, 1.3);
 	return b.turnAround().build("Dos plantas de 7 × 8 m: sala, cocina, estudio y toilette abajo; dos dormitorios y estar arriba, con escalera y baranda.");
 }

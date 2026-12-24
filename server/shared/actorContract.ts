@@ -388,7 +388,11 @@ export function normalizePlaces(raw: unknown): ActorPlace[] {
 
 /** World points do not move with ids, so a pasted or instanced actor must carry its route along. */
 export function offsetActorRoutes(actor: ActorDefinition, delta: ActorVec3): ActorDefinition {
-	const move = (p: ActorVec3): ActorVec3 => ({ x: p.x + delta.x, y: p.y + delta.y, z: p.z + delta.z });
+	return mapActorRoutes(actor, (p) => ({ x: p.x + delta.x, y: p.y + delta.y, z: p.z + delta.z }));
+}
+
+/** The same routes with every map position passed through `move`. */
+export function mapActorRoutes(actor: ActorDefinition, move: (p: ActorVec3) => ActorVec3): ActorDefinition {
 	return {
 		...actor,
 		routines: actor.routines.map((routine) => ({

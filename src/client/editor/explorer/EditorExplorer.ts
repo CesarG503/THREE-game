@@ -909,7 +909,16 @@ export class EditorExplorer {
 		}, { signal: this.events.signal });
 	}
 
+	/** What a person calls it: its name, or what kind of thing it is. */
+	private nodeLabel(node: any): string {
+		const data = node.isGroup ? null : this.game.resolveObject3D?.(node.id)?.userData, name = data?.customName || node.customName;
+		if (name) return name;
+		const type = data?.mapObjectType, readable = type && this.game.constructionMenu?.logicSystem?.getHumanReadableName?.(type);
+		return node.name && node.name !== "Objeto" && node.name !== type ? node.name : readable || type || node.name || "Objeto";
+	}
+
 	show() {
+		if (this.game?.constructionMenu?.isVisible) this.game.constructionMenu.toggle();
 		if (this.hideTimeoutId) {
 			clearTimeout(this.hideTimeoutId);
 			this.hideTimeoutId = null;
@@ -1334,7 +1343,7 @@ export class EditorExplorer {
 	private renderNodeItem(node: HierarchyNode, parentElement: HTMLElement, depth: number) {
 		// Filtro de búsqueda
 		if (this.searchQuery) {
-			const matchSelf = (node.customName || node.name).toLowerCase().includes(this.searchQuery);
+			const matchSelf = this.nodeLabel(node).toLowerCase().includes(this.searchQuery);
 			const matchDescendant = this.hierarchy.getDescendants(node.id).some((d) =>
 				(d.customName || d.name).toLowerCase().includes(this.searchQuery)
 			);
@@ -1632,7 +1641,7 @@ export class EditorExplorer {
 		}
 
 		const nameLabel = document.createElement("span");
-		nameLabel.textContent = node.customName || node.name;
+		nameLabel.textContent = this.nodeLabel(node);
 		nameLabel.style.cssText = `overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0;`;
 		leftBox.appendChild(nameLabel);
 
@@ -1698,7 +1707,7 @@ export class EditorExplorer {
 			btnDelete.type = "button";
 			btnDelete.textContent = "🗑";
 			btnDelete.title = "Eliminar objeto del mapa";
-			btnDelete.setAttribute("aria-label", `Eliminar ${node.customName || node.name}`);
+			btnDelete.setAttribute("aria-label", `Eliminar ${this.nodeLabel(node)}`);
 			btnDelete.dataset.deleteNodeId = node.id;
 			btnDelete.style.cssText = "font-size:12px;cursor:pointer;padding:1px 4px;border:0;border-radius:3px;background:transparent;color:#f87171;line-height:1.2";
 			btnDelete.onmouseenter = () => { btnDelete!.style.background = "rgba(248,113,113,.18)"; btnDelete!.style.color = "#fecaca"; };

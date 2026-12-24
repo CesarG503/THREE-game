@@ -66,6 +66,8 @@ export class EditorGroupManager {
 	// Estado de arrastre de conectores 3D
 	private connectorDrag: ConnectorDragState | null = null;
 	interaction: any = null;
+	/** After a finished move of a group, and after undoing or redoing it: `delta` is what the group moved. */
+	onGroupMoved: ((groupId: string, objects: THREE.Object3D[], delta: THREE.Matrix4) => void) | null = null;
 	public selectionManager?: any;
 	private pointerId: number | null = null;
 	private rubberBandLine: THREE.Line | null = null;
@@ -334,6 +336,8 @@ export class EditorGroupManager {
 				}
 			}
 
+			// Seen only in the editor and for the selected group: a house has ten of them.
+			for (const helper of proxy.children) Object.assign(helper.userData, { isEditorVisualAid: true, showWhenSelected: true }), (helper.visible = false);
 			this.scene.add(proxy);
 			this.pivotProxies.set(groupId, proxy);
 		}
@@ -544,9 +548,37 @@ export class EditorGroupManager {
 	 * Finaliza la sesión de transformación grupal.
 	 */
 	endGroupTransform(groupId: string) {
-		if (this.activeTransformSession && this.activeTransformSession.groupId === groupId) {
+		const session = this.activeTransformSession;
+		if (!session || session.groupId !== groupId) return;
+		this.activeTransformSession = null;
+		this.recordGroupMove(groupId, session.startPivotMatrix);
+	}
+
+	/** The whole move of a group is one undo step: without it, undoing took back the insertion and the group vanished. */
+	private recordGroupMove(groupId: string, before: THREE.Matrix4) {
+		const proxy = this.pivotProxies.get(groupId);
+		if (!this.history || !proxy) return;
+		proxy.updateMatrixWorld(true);
+		const after = proxy.matrixWorld.clone();
+		if (after.elements.every((value, index) => Math.abs(value - before.elements[index]!) < 1e-5)) return;
+		const pivotOnly = this.isPivotEditModeActive;
+		const members = () => this.hierarchy.getDescendants(groupId).flatMap((node) => (node.isGroup ? [] : this.scene.children.filter((child) => child.userData?.uuid === node.id)));
+		const announce = (from: THREE.Matrix4, to: THREE.Matrix4) => { this.onGroupMoved?.(groupId, pivotOnly ? [] : members(), to.clone().multiply(from.clone().invert())); };
+		const place = (pose: THREE.Matrix4, from: THREE.Matrix4) => {
+			if (!this.hierarchy.getNode(groupId)?.isGroup) return;
+			const position = new THREE.Vector3(), quaternion = new THREE.Quaternion(), editing = this.isPivotEditModeActive;
+			pose.decompose(position, quaternion, new THREE.Vector3());
+			const resolve = (id: string) => this.scene.children.find((child) => child.userData?.uuid === id) ?? null;
+			this.isPivotEditModeActive = pivotOnly;
+			this.beginGroupTransform(groupId, resolve);
+			this.updateGroupTransform(groupId, position, quaternion, resolve);
 			this.activeTransformSession = null;
-		}
+			this.isPivotEditModeActive = editing;
+			announce(from, pose);
+		};
+		let first = true;
+		this.history.execute({ name: "Mover grupo", execute: () => { if (first) first = false; else place(after, before); }, undo: () => place(before, after) });
+		announce(before, after);
 	}
 
 	/**

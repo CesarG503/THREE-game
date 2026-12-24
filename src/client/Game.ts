@@ -1,3 +1,4 @@
+import { mapActorRoutes, normalizeActor } from "../../server/shared/actorContract";
 import { PaintSystem } from "./paint/PaintSystem";
 import { LiquidFX } from "./weapons/LiquidFX";
 import { BallisticRibbon } from "./weapons/BallisticRibbon";
@@ -252,6 +253,20 @@ export class Game {
 		this.editorGroupManager = new EditorGroupManager(this.editorHierarchy, this.sceneManager.scene, this.editorHistory);
 		this.editorSelection = new EditorSelectionManager(this.editorHierarchy, (id: string) => this.resolveObject3D(id));
 		this.editorGroupManager.selectionManager = this.editorSelection;
+		this.editorGroupManager.onGroupMoved = (groupId, objects, delta) => {
+			for (const object of objects) {
+				const logic = object.userData.logicProperties;
+				// Route points are map positions: a character that lives in the house takes the route along.
+				if (logic?.actor) {
+					logic.actor = mapActorRoutes(normalizeActor(logic.actor), (p) => { const { x, y, z } = new THREE.Vector3(p.x, p.y, p.z).applyMatrix4(delta); return { x, y, z }; });
+					this.actorSystem?.notifyEdited?.(object.userData.uuid);
+					this.actorPanel?.actorChanged?.(object.userData.uuid);
+				}
+				this.broadcastObjectUpdate?.(object);
+			}
+			const inspector = this.objectInspector;
+			if (inspector?.selectedObject?.userData.groupId === groupId) { inspector.syncTransformInputs?.(); inspector.transformGizmo?.update?.(); }
+		};
 		this.editorClipboard = new EditorClipboard();
 		this.prefabManager = new PrefabManager(this.editorHierarchy);
 		this.inputManager = new InputManager();

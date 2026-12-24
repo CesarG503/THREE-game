@@ -88,3 +88,20 @@ test("EditorGroupManager - Modo de edición de pivote (sin alterar objetos)", ()
   const proxy = groupManager.getOrCreatePivotProxy(group.id);
   assert.equal(proxy.position.x, 100);
 });
+
+test("moving a group is one undo step and tells what moved", async () => {
+  const { EditorCommandHistory } = await server.ssrLoadModule("/src/client/editor/history/EditorCommandHistory.ts");
+  const scene = new THREE.Scene(), hierarchy = new EditorHierarchyModel(), history = new EditorCommandHistory(), manager = new EditorGroupManager(hierarchy, scene, history);
+  const objects = [10, 20].map((x, i) => { const o = new THREE.Object3D(); o.position.set(x, 0, 0); o.userData.uuid = `m${i}`; scene.add(o); hierarchy.addNode({ id: `m${i}`, name: "M", type: "box", parentId: null, order: i, isGroup: false }); return o; });
+  const resolver = (id) => objects.find((o) => o.userData.uuid === id) ?? null;
+  const group = hierarchy.groupObjects(["m0", "m1"], "Casa"); manager.recenterGroupPivot(group.id, resolver);
+  const told = []; manager.onGroupMoved = (id, moved, delta) => told.push([id, moved.length, new THREE.Vector3(1, 0, 0).applyMatrix4(delta).x]);
+  manager.applyGroupTransform(group.id, new THREE.Vector3(15, 0, 0), new THREE.Quaternion(), resolver);
+  assert.equal(history.canUndo(), false, "nothing moved, nothing to undo");
+  manager.applyGroupTransform(group.id, new THREE.Vector3(5, 0, 0), new THREE.Quaternion(), resolver);
+  assert.deepEqual(objects.map((o) => o.position.x), [0, 10]);
+  history.undo(); assert.deepEqual(objects.map((o) => o.position.x), [10, 20]); assert.equal(history.canUndo(), false);
+  history.redo(); assert.deepEqual(objects.map((o) => o.position.x), [0, 10]);
+  assert.deepEqual(told, [[group.id, 2, -9], [group.id, 2, 11], [group.id, 2, -9]]);
+  hierarchy.removeNode(group.id, false); assert.doesNotThrow(() => history.undo(), "the group is gone: nothing to put back");
+});

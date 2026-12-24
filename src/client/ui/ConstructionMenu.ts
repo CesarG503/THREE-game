@@ -7607,7 +7607,10 @@ export class ConstructionMenu {
         this.container.style.display = this.isVisible ? "flex" : "none";
         if (!this.isVisible) this.landscapePanel?.dispose(); // an unsaved landscape preview does not outlive the menu
 
+        // One place at a time: the scene drawers and the named shortcuts would cover the tabs of this menu.
+        document.getElementById("viper-editor-quick")?.style.setProperty("visibility", this.isVisible ? "hidden" : "visible");
         if (this.isVisible) {
+            if (this.game.editorExplorer?.isVisible) this.game.editorExplorer.hide();
             this.loadSkyboxOptions?.();
             this.loadSkyboxOptions = null;
             if (this.contentSettings.style.display === "flex") this.rimPanel?.refresh();

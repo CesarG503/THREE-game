@@ -40,7 +40,7 @@ export class ActorNameplates {
    let slot = this.slots[i];
    if (!slot) {
     const node = document.createElement('div'), name = document.createElement('div'), title = document.createElement('div');
-    node.style.cssText = 'position:fixed;left:0;top:0;z-index:8800;pointer-events:none;text-align:center;color:#fff;text-shadow:0 1px 3px #000,0 0 5px #000;font:14px sans-serif;white-space:nowrap;transform-origin:top left;visibility:hidden';
+    node.style.cssText = 'position:fixed;left:0;top:0;z-index:900;pointer-events:none;text-align:center;color:#fff;text-shadow:0 1px 3px #000,0 0 5px #000;font:14px sans-serif;white-space:nowrap;transform-origin:top left;visibility:hidden';
     name.style.fontWeight = '700'; title.style.fontSize = '12px'; node.append(name, title); this.host.appendChild(node);
     slot = { node, name, title, id: '', width: 0, height: 0 }; this.slots.push(slot);
    }

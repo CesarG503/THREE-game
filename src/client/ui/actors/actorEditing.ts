@@ -23,6 +23,7 @@ function createEditor<T>(game: EditorGame, key: "actor" | "places", normalize: (
     if (!object) return;
     object.userData.logicProperties ??= {};
     object.userData.logicProperties[key] = normalize(value);
+    if (key === "actor") object.userData.customName = (value as ActorDefinition).name; // the lists show the same name
     game.actorSystem.notifyEdited(uuid);
     game.broadcastObjectUpdate(object);
     game.actorPanel?.actorChanged(uuid);

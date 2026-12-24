@@ -55,3 +55,13 @@ test('loss and camera takeovers end once', () => {
  }
 });
 test.after(async () => { await server.close(); });
+
+test('eyes behind a partition frame the object instead of the partition, and keep that side', () => {
+ // A wall on the plane z = 2 between the character and the screen at z = 4.
+ const castRay = (ray, max) => { const t = (2 - ray.origin.z) / ray.dir.z; return t > 0 && t <= max ? { timeOfImpact: t } : null; };
+ const { camera, subjects, director } = setup({ castRay }); const screen = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.5, 0.05)); screen.position.set(0, 1.4, 4); screen.updateMatrixWorld(true); subjects.object = () => screen;
+ director.play({ ...shot('actor_pov', 'cut'), objectId: 's' }, subjects, null); normal(camera); director.update(0.1);
+ assert.ok(camera.position.z > 2, `camera at ${camera.position.toArray()}`); const first = camera.position.clone();
+ const middle = screen.position.clone().project(camera); assert.ok(Math.abs(middle.x) < 0.2 && Math.abs(middle.y) < 0.2);
+ normal(camera); director.update(0.1); assert.ok(camera.position.distanceTo(first) < 1e-6);
+});

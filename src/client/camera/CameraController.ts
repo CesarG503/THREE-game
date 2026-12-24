@@ -680,6 +680,14 @@ export class CameraController {
   }
 
   setCameraMode(mode: CameraMode, requestLock: boolean = true) {
+    if (this.isFirstPerson && mode !== 'first-person') {
+      // What the third-person view remembered is from before looking through the eyes: start from the real place.
+      this.followPoint = null;
+      this.currentCollisionDistance = NaN;
+      this.currentCollisionRise = 0;
+      this.shoulderRoom = 1;
+      this.lastCacheTime = -Infinity;
+    }
     this.mode = mode;
     this.isFirstPerson = (mode === 'first-person');
     if (mode !== 'first-person') {
@@ -1067,7 +1075,8 @@ export class CameraController {
     if (Math.abs(verticalLag) > maxVerticalLag) {
       this.followPoint.addScaledVector(this.gravityUp, THREE.MathUtils.clamp(verticalLag, -maxVerticalLag, maxVerticalLag) - verticalLag);
     }
-    const maxLag = 0.8 + 0.15 * this.thirdPersonDistance;
+    // Short arms stay close, more so with little smoothing: a character that turns back must not run into the lens.
+    const maxLag = Math.min(0.8 + 0.15 * this.thirdPersonDistance, (0.12 + 0.4 * this.smoothing) * this.thirdPersonDistance);
     const off = this.followPoint.distanceTo(subject);
     if (off > maxLag) this.followPoint.sub(subject).multiplyScalar(maxLag / off).add(subject);
     return this.followPoint;
@@ -1224,6 +1233,14 @@ export class CameraController {
     this.cameraBoundsReady = true;
   }
 
+  /** True while the third-person camera is so close that the character would fill the view: it is not drawn then. */
+  get crowdsSubject(): boolean {
+    if (this.isFirstPerson || this.mode === 'free-fly') return (this.crowded = false);
+    const head = this.target.clone().addScaledVector(this.gravityUp, 1.45);
+    return (this.crowded = this.camera.position.distanceTo(head) < (this.crowded ? 1.1 : 0.95));
+  }
+  private crowded = false;
+
   /** Metres that can be moved from a point before touching an obstacle, up to `length`. */
   private freeTowards(origin: THREE.Vector3, direction: THREE.Vector3, length: number): number {
     const hit = this.raycastCameraObstacles(origin, direction, length + 0.25)[0]?.distance ?? Infinity;
@@ -1360,7 +1377,7 @@ export class CameraController {
         if (desiredDistance < this.collisionMinDistance) {
           // Too close behind the character: climb along the wall while there is free air, never through a ceiling.
           const base = targetLookAt.clone().addScaledVector(armDir, desiredDistance);
-          const maxRise = this.collisionResponse === "rise" ? this.collisionMaxRise : Math.min(this.collisionMaxRise, 0.8);
+          const maxRise = this.collisionResponse === "rise" ? this.collisionMaxRise : Math.min(this.collisionMaxRise, 0.35);
           for (let rise = 0.1; rise <= maxRise + 1e-6; rise += 0.1) {
             const direction = base.clone().addScaledVector(up, rise).sub(targetLookAt);
             const length = direction.length();

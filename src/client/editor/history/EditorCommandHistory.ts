@@ -170,11 +170,11 @@ export class DuplicateCommand implements EditorCommand {
 			}
 
 			// 2. Instanciar objetos físicos reales mediante el flujo correspondiente de MapObjectItem
-			for (const objData of this.payload.objectsData) {
-				if (objData.type !== "group_pivot") {
-					this.game._loadSingleMapObject(objData);
+			this.batch(() => {
+				for (const objData of this.payload.objectsData) {
+					if (objData.type !== "group_pivot") this.game._loadSingleMapObject(objData);
 				}
-			}
+			});
 
 			// 3. Crear proxies de pivote para los nuevos grupos
 			for (const nodeData of this.payload.hierarchyNodes) {
@@ -200,10 +200,17 @@ export class DuplicateCommand implements EditorCommand {
 		}
 	}
 
+	private batch(run: () => void) {
+		const explorer = this.game.editorExplorer;
+		if (explorer?.batchTree) explorer.batchTree(run); else run();
+	}
+
 	undo() {
-		for (const objData of this.payload.objectsData) {
-			try { this.game.deleteObjectByUuid(objData.uuid); } catch (_) {}
-		}
+		this.batch(() => {
+			for (const objData of this.payload.objectsData) {
+				try { this.game.deleteObjectByUuid(objData.uuid); } catch (_) {}
+			}
+		});
 		for (const nodeData of this.payload.hierarchyNodes) {
 			try { this.hierarchy.removeNode(nodeData.id, false); } catch (_) {}
 			if (nodeData.isGroup && this.groupManager) {

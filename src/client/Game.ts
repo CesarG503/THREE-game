@@ -61,6 +61,8 @@ import { setupEditorUI, saveMap, loadMap, useCurrentItem, _loadSingleMapObject, 
 import { regenerateObjectPhysics, updateObjectPhysics } from "./core/GamePhysics";
 import { ActorSystem } from "./actors/ActorSystem";
 import { ActorDialogue } from "./actors/ActorDialogue";
+import { ActorShots } from "./actors/ActorShots";
+import { ActorDirectorView } from "./ui/actors/ActorDirectorView";
 import { RaceRuntime } from "./managers/RaceRuntime";
 import { GameHUD } from "./ui/GameHUD";
 import { ObjectInspector } from "./ui/ObjectInspector";
@@ -99,6 +101,8 @@ export class Game {
 	readonly actorSystem = new ActorSystem(this);
 	actorPanel: ActorPanel | null = null;
 	actorDialogue: ActorDialogue | null = null;
+	actorShots: ActorShots | null = null;
+	actorDirector: ActorDirectorView | null = null;
 	floatingTextManager: any;
 	emoteWheel: EmoteWheel | null = null;
 	/** The emote wheel or emote studio while one is open (InteractionCoordinator treats it as an overlay). */
@@ -312,6 +316,7 @@ export class Game {
 		this.checkpointSystem = new CheckpointSystem(this);
 
 		// In every mode: players talk to the characters too, not only the creator.
+		this.actorShots = new ActorShots(this);
 		this.actorDialogue = new ActorDialogue(this);
 		this.networkManager = new NetworkManager(this.sceneManager.scene, this.world, this.roomId, (id: any) => {
 			console.log("Player joined", id);
@@ -701,6 +706,7 @@ export class Game {
 			});
 
 			this.objectInspector = new ObjectInspector(this);
+			this.actorDirector = new ActorDirectorView(this);
 			this.actorPanel = new ActorPanel(this);
 			this.editorExplorer = new EditorExplorer(
 				this,
@@ -1191,6 +1197,8 @@ export class Game {
 		this.raceRuntime.reset();
 		this.actorPanel?.dispose();
 		this.actorDialogue?.dispose();
+		this.actorShots?.dispose();
+		this.actorDirector?.dispose();
 		this.actorSystem.dispose();
 		if (this.isDisposed) return;
 		this.isDisposed = true;

@@ -654,7 +654,10 @@ export function animate(this: any) {
 	remotePlayers?.forEach(player => player.updateRecovery?.(rawDt));
 
 		// Camera Update
-		if (this.logicCameraSystem?.isViewingLogicCamera && !(this.logicCameraSystem.activeGameplayCamera && (this.deathManager?.isDeathCameraActive || isSpectator))) {
+		if (this.actorDirector?.update(rawDt)) {
+			// Drawing a route from above: the player's camera waits exactly as it was.
+			this.emoteCameraDirector?.release();
+		} else if (this.logicCameraSystem?.isViewingLogicCamera && !(this.logicCameraSystem.activeGameplayCamera && (this.deathManager?.isDeathCameraActive || isSpectator))) {
 			this.emoteCameraDirector?.release();
 			this.logicCameraSystem.update(rawDt);
 		} else if (this.deathManager?.isDeathCameraActive) {
@@ -708,6 +711,7 @@ export function animate(this: any) {
 				this.inputManager
 			);
 		}
+		if (!this.actorDirector?.active) this.actorShots?.update(rawDt);
 
 	// Fall Death Logic
 	if (!recovering && !this.vehicleSystem?.passengerRecovery && this.environmentConfig && this.environmentConfig.fallDeath && this.character.getPosition().y < this.environmentConfig.fallDeathY) {
@@ -1074,7 +1078,15 @@ export function animate(this: any) {
 		(this.cameraPreviewStage.usingRuntimeMapScene || this.cameraPreviewStage.usingRuntimeMapCamera) &&
 		this.constructionMenu?.isVisible,
 	);
-	this.sceneManager.update(cameraPreviewCoversWorld);
+	// What a borrowed camera hides (a roof, the owner of the eyes) is only hidden while this frame is drawn.
+	const crowding = !this.actorDirector?.active && !this.actorShots?.active && !this.emoteCameraDirector?.active && !this.logicCameraSystem?.isViewingLogicCamera && !this.deathManager?.isDeathCameraActive
+		&& this.cameraController?.crowdsSubject ? this.character?.getActiveModelGroup?.() : null;
+	const wasShown = crowding?.visible;
+	if (crowding) crowding.visible = false;
+	this.actorDirector?.beforeRender();
+	this.actorShots?.beforeRender();
+	try { this.sceneManager.update(cameraPreviewCoversWorld); }
+	finally { this.actorShots?.afterRender(); this.actorDirector?.afterRender(); if (crowding) crowding.visible = wasShown!; }
 	this.observerCamera?.render(rawDt);
 	this.renderOrientationGizmo();
 }

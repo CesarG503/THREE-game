@@ -1,10 +1,12 @@
-import type { ActorConversation, ActorDialogueNode } from './actorContract.js';
+import type { ActorConversation, ActorDialogueNode, ActorShot } from './actorContract.js';
 
 export interface TalkView {
   actorName: string;
-  style: 'dialogue' | 'menu';
+  style: ActorConversation['style'];
   text: string;
   choices: { id: string; label: string }[];
+  /** Camera moment while this message is on screen, only for whoever is talking. */
+  shot?: ActorShot;
 }
 
 export interface TalkEffects {
@@ -82,6 +84,7 @@ export class ActorTalk {
       style: this.conversation.style,
       text: node.text,
       choices: node.choices.length ? node.choices.map(({ id, label }) => ({ id, label })) : [{ id: '__continue', label: 'Continuar' }],
+      ...(node.shot ? { shot: node.shot } : {}),
     };
   }
 }

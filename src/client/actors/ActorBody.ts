@@ -89,6 +89,7 @@ export class ActorBody {
     this.grounded = true;
     return true;
   }
+  get model(): THREE.Object3D | null { return this.visual?.model ?? null; }
   get ready() { return !!this.visual?.ready; }
   /**
    * Walks one step. Several steps in the same frame are resolved together from the last physics position,

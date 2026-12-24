@@ -1,16 +1,26 @@
 import * as THREE from "three";
+import RAPIER from "@dimforge/rapier3d-compat";
+import { SIGHT_GROUPS } from "./ActorSystem";
 import { ActorTalk, type TalkView } from "../../../server/shared/actorTalk";
 import type { ActorTalkTarget } from "./ActorSystem";
+import { ActorNameplates, type PlateInput } from "../ui/actors/ActorNameplates";
 import { ActorTalkView } from "../ui/actors/ActorTalkView";
 
 const BUBBLE_DISTANCE = 25;
 /** Leaving is a clear step back, not a step out of the reach of F. */
 const LEAVE_DISTANCE = 6;
 const TARGET_SECONDS = 0.1;
+/** A name behind a wall says nothing useful; checked now and then, not every frame. */
+const SIGHT_SECONDS = 0.2;
+const PLATE_DISTANCE = 30;
 
 /** What the player sees and presses when characters speak: phrases over their heads, the F prompt and the conversation. */
 export class ActorDialogue {
 	private view = new ActorTalkView();
+	private plates = new ActorNameplates();
+	private sight = new Map<string, boolean>();
+	private sinceSight = SIGHT_SECONDS;
+	private style: TalkView["style"] = "dialogue";
 	private bubbles = new Map<string, number>();
 	/** machine: this client runs the conversation. null: the server does, and this only shows it. */
 	private talk: { uuid: string; machine: ActorTalk | null } | null = null;
@@ -43,6 +53,7 @@ export class ActorDialogue {
 			if (!this.canStart()) { this.left = uuid; this.game.actorSystem.net.send({ op: "leave", actorId: uuid }); return; }
 			this.start({ uuid, machine: null });
 		}
+		this.present(uuid, view);
 		this.view.openTalk(view, step, {
 			choose: (choiceId, at) => this.game.actorSystem.net.send({ op: "choose", actorId: uuid, choiceId, step: at }),
 			exit: () => this.leave("exit"),
@@ -57,6 +68,10 @@ export class ActorDialogue {
 		this.game.interaction?.sync();
 	}
 	get isOpen() { return !!this.talk; }
+	private present(uuid: string, view: TalkView) {
+		this.style = view.style;
+		this.game.actorShots?.talk(uuid, view.shot);
+	}
 
 	/** F. True when an actor answered, so nothing else reacts to the key. */
 	press(): boolean {
@@ -97,6 +112,7 @@ export class ActorDialogue {
 	}
 	private show() {
 		const machine = this.talk?.machine;
+		if (machine?.view) this.present(this.talk!.uuid, machine.view);
 		if (machine?.view) this.view.openTalk(machine.view, machine.step, { choose: (id, step) => { machine.choose(id, step); }, exit: () => this.leave("exit") });
 	}
 	/** Signals fire before the conversation closes; the rest after it, when the actor is free again. */
@@ -110,6 +126,7 @@ export class ActorDialogue {
 	}
 	private close() {
 		this.talk = null;
+		this.game.actorShots?.endTalk();
 		this.view.closeTalk();
 		if (this.game.activeEmoteOverlay === this.overlay) this.game.activeEmoteOverlay = null;
 		// Reads the controls as they are now; nothing is restored from before the conversation.
@@ -117,7 +134,10 @@ export class ActorDialogue {
 	}
 
 	update(dt: number) {
+		this.updateSight(dt);
 		this.updateBubbles(dt);
+		this.updatePlates();
+		if (this.talk && this.style === "bubble") { const body = this.game.actorSystem.getBody(this.talk.uuid); if (body) this.view.moveTalk(this.above(body, 0.35, BUBBLE_DISTANCE)); }
 		const { game } = this, player: THREE.Vector3 | undefined = game.character?.getPosition?.();
 		if (this.talk) {
 			const { uuid } = this.talk, body = game.actorSystem.getBody(uuid);
@@ -136,27 +156,56 @@ export class ActorDialogue {
 		this.promptText = text;
 		this.view.setPrompt(text, () => { this.press(); });
 	}
+	/** Where something drawn over a character's head goes on the screen. */
+	private above(body: { position: THREE.Vector3; height: number }, gap: number, reach: number) {
+		const { sceneManager } = this.game, { camera } = sceneManager, rect = sceneManager.renderer.domElement.getBoundingClientRect();
+		this.point.copy(body.position); this.point.y += body.height + gap;
+		const distance = this.point.distanceTo(camera.position), pixelsPerMetre = rect.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.max(0.1, distance));
+		this.point.project(camera);
+		return {
+			x: rect.left + ((this.point.x + 1) / 2) * rect.width, y: rect.top + ((1 - this.point.y) / 2) * rect.height, distance,
+			half: 0.45 * (body.height / 1.8) * pixelsPerMetre,
+			visible: distance < reach && this.point.z < 1 && Math.abs(this.point.x) < 1 && Math.abs(this.point.y) < 1.1,
+		};
+	}
+	private updateSight(dt: number) {
+		if ((this.sinceSight += dt) < SIGHT_SECONDS) return;
+		this.sinceSight = 0;
+		const { actorSystem, sceneManager, world } = this.game, from = sceneManager.camera.position;
+		this.sight.clear();
+		for (const { uuid, body, definition } of actorSystem.list()) {
+			if (!definition.nameplate && !this.bubbles.has(uuid)) continue;
+			const to = this.point.copy(body.position).setY(body.position.y + body.height * 0.9).sub(from), distance = to.length();
+			if (distance > PLATE_DISTANCE || distance < 0.05) { this.sight.set(uuid, distance < 0.05); continue; }
+			this.sight.set(uuid, !world.castRay(new RAPIER.Ray(from, to.divideScalar(distance)), distance, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, SIGHT_GROUPS));
+		}
+	}
+	private updatePlates() {
+		const { game } = this, plates: PlateInput[] = [];
+		const quiet = game.actorDirector?.active || game.actorShots?.active || game.character?.isDead || ["menu", "overlay", "paused"].includes(game.interaction?.state) && !this.talk;
+		if (!quiet) for (const { uuid, body, definition, talking } of game.actorSystem.list()) {
+			if (!definition.nameplate) continue;
+			const at = this.above(body, 0.22, PLATE_DISTANCE);
+			plates.push({ id: uuid, name: definition.name, title: definition.title ?? "", mode: definition.nameplate, ...at, visible: at.visible && !!this.sight.get(uuid), muted: this.bubbles.has(uuid) || (talking && this.talk?.uuid === uuid) });
+		}
+		this.plates.update(plates, game.sceneManager.renderer.domElement.getBoundingClientRect());
+	}
 	private updateBubbles(dt: number) {
 		if (!this.bubbles.size) return;
-		const { sceneManager, actorSystem } = this.game, { camera } = sceneManager;
-		const rect = sceneManager.renderer.domElement.getBoundingClientRect();
+		const { actorSystem } = this.game;
 		for (const [uuid, left] of this.bubbles) {
 			const body = actorSystem.getBody(uuid);
 			if (!body || left - dt <= 0) { this.bubbles.delete(uuid); this.view.removeBubble(uuid); continue; }
 			this.bubbles.set(uuid, left - dt);
-			this.point.copy(body.position); this.point.y += body.height + 0.35;
-			const near = this.point.distanceTo(camera.position) < BUBBLE_DISTANCE;
-			this.point.project(camera);
-			this.view.moveBubble(uuid, {
-				x: rect.left + ((this.point.x + 1) / 2) * rect.width, y: rect.top + ((1 - this.point.y) / 2) * rect.height,
-				visible: near && this.point.z < 1 && Math.abs(this.point.x) < 1 && Math.abs(this.point.y) < 1.1,
-			});
+			const at = this.above(body, 0.35, BUBBLE_DISTANCE);
+			this.view.moveBubble(uuid, { ...at, visible: at.visible && this.sight.get(uuid) !== false });
 		}
 	}
 	dispose() {
 		this.leave("lost");
 		for (const stop of this.stopListening) stop();
 		this.view.dispose();
+		this.plates.dispose();
 		this.bubbles.clear();
 	}
 }

@@ -1,5 +1,5 @@
 import { ACTOR_LIMITS } from '../../../../server/shared/actorContract';
-import type { ActorChoice, ActorConversation, ActorDefinition, ActorDialogueNode, ActorReaction, ActorTrigger } from '../../../../server/shared/actorContract';
+import type { ActorChoice, ActorConversation, ActorDefinition, ActorDialogueNode, ActorReaction, ActorShot, ActorTrigger } from '../../../../server/shared/actorContract';
 import { newId } from './actorRouteEdit';
 
 type ConversationPatch = Partial<Pick<ActorConversation, 'name' | 'style' | 'startNodeId'>>;
@@ -29,6 +29,12 @@ export function removeConversation(actor: ActorDefinition, id: string): ActorDef
 export function updateNode(actor: ActorDefinition, cid: string, nid: string, text: string): ActorDefinition {
  if (!node(actor, cid, nid)) return actor;
  const result = structuredClone(actor); node(result, cid, nid)!.text = text; return result;
+}
+export function setNodeShot(actor: ActorDefinition, cid: string, nid: string, shot: ActorShot | null): ActorDefinition {
+ const result = structuredClone(actor), node = result.conversations.find(c => c.id === cid)?.nodes.find(n => n.id === nid);
+ if (!node) return actor;
+ if (shot) node.shot = structuredClone(shot); else delete node.shot;
+ return result;
 }
 export function removeNode(actor: ActorDefinition, cid: string, nid: string): ActorDefinition {
  const c = conversation(actor, cid); if (!c || c.startNodeId === nid || !node(actor, cid, nid)) return actor;

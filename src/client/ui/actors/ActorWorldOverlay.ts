@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { ACTOR_OBJECT_TYPE } from "../../../../server/shared/actorContract";
-import { pickFloor } from "../../actors/actorPath";
+import { pickFloor, pickStandable } from "../../actors/actorPath";
 import { button, el } from "./actorUi";
 
 export interface WorldHandle {
@@ -21,6 +21,12 @@ export interface WorldPick {
 	hint: string;
 	onFloor?(point: THREE.Vector3): void;
 	onObject?(object: THREE.Object3D): void;
+	/** The floor must have room for a character of this size. */
+	standing?: number;
+	/** Markers keep working while this is on: drag, insert and select without leaving it. */
+	free?: boolean;
+	/** Extra controls next to the hint. */
+	controls?(): HTMLElement[];
 	/** Finished by "Listo", Esc or because something else took over. */
 	onEnd?(): void;
 }
@@ -64,7 +70,8 @@ function ribbon(path: THREE.Vector3[], dashed: boolean): THREE.BufferGeometry {
 export class ActorWorldOverlay {
 	private root = el("div", { attrs: { id: "viper-actor-overlay" } });
 	private hintText = el("span");
-	private hint = el("div", { class: "va-hintbar", attrs: { role: "status" } }, this.hintText, button("Listo", () => this.endPick(), { class: "primary" }));
+	private hintControls = el("div", { class: "va-hint-controls" });
+	private hint = el("div", { class: "va-hintbar" }, el("div", { class: "va-hint-top" }, this.hintText, button("Listo", () => this.endPick(), { class: "primary" })), this.hintControls);
 	private nodes = new Map<string, { node: HTMLButtonElement; handle: WorldHandle; width: number }>();
 	private lines = new Map<string, { mesh: THREE.Mesh; key: string }>();
 	private group = new THREE.Group();
@@ -92,6 +99,9 @@ export class ActorWorldOverlay {
 		for (const type of ["pointerdown", "mousedown", "click"] as const) window.addEventListener(type, (event) => this.onCanvas(event as MouseEvent), options);
 	}
 	get picking() { return !!this.pickMode; }
+	get busyPicking() { return !!this.pickMode && !this.pickMode.free; }
+	/** The controls next to the hint say what is on now. */
+	refreshControls() { const controls = this.pickMode?.controls?.() ?? []; this.hintControls.hidden = !controls.length; this.hintControls.replaceChildren(...controls); }
 
 	setHandles(handles: WorldHandle[]) {
 		const wanted = new Set(handles.map((handle) => handle.id));
@@ -139,6 +149,7 @@ export class ActorWorldOverlay {
 		this.hintText.textContent = mode.hint;
 		this.hint.classList.remove("warn");
 		this.hint.hidden = false;
+		this.refreshControls();
 		document.body.classList.add("viper-actor-picking");
 		return true;
 	}
@@ -162,7 +173,8 @@ export class ActorWorldOverlay {
 			const hit = this.objectUnder();
 			if (hit) mode.onObject(hit); else reason = "Hacé clic sobre un objeto que hayas construido";
 		} else {
-			const floor = pickFloor(this.game.world, ray);
+			const from = this.game.actorDirector?.floorRay(ray) ?? ray;
+			const floor = mode.standing ? pickStandable(this.game.world, from, mode.standing) : pickFloor(this.game.world, from);
 			if (floor.point) mode.onFloor?.(floor.point); else reason = floor.reason;
 		}
 		this.hint.classList.toggle("warn", !!reason);
@@ -175,7 +187,7 @@ export class ActorWorldOverlay {
 			if (hit.userData.ignoreRaycast || !(hit as THREE.Mesh).isMesh) continue;
 			let object: THREE.Object3D | null = hit;
 			while (object && !object.userData.isEditableMapObject) object = object.parent;
-			if (object) return object;
+			if (object && !this.game.actorDirector?.isCutAway(object)) return object;
 		}
 		return null;
 	}
@@ -210,10 +222,10 @@ export class ActorWorldOverlay {
 		});
 		node.addEventListener("pointermove", (event) => {
 			const drag = this.dragging, current = handle();
-			if (drag?.id !== id || !current?.onDrag || this.pickMode) return;
+			if (drag?.id !== id || !current?.onDrag || this.busyPicking) return;
 			if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < DRAG_PIXELS) return;
 			drag.moved = true;
-			const floor = pickFloor(this.game.world, this.rayAt(event));
+			const ray = this.rayAt(event), floor = pickFloor(this.game.world, this.game.actorDirector?.floorRay(ray) ?? ray);
 			node.classList.toggle("bad", !floor.point);
 			if (floor.point) { drag.last = floor.point; current.onDrag(floor.point, false); }
 		});
@@ -229,9 +241,10 @@ export class ActorWorldOverlay {
 		let dragged = false;
 		node.addEventListener("pointerdown", () => { dragged = false; });
 		node.addEventListener("pointermove", () => { if (this.dragging?.id === id && this.dragging.moved) dragged = true; });
-		node.addEventListener("click", (event) => { event.stopPropagation(); if (!dragged) handle()?.onPick?.(); });
+		node.addEventListener("click", (event) => { event.stopPropagation(); node.blur(); if (!dragged) handle()?.onPick?.(); });
 		node.addEventListener("keydown", (event) => {
-			if (event.key === "Escape") return;
+			// Escape and Ctrl+Z / Ctrl+Y belong to the editor, also right after clicking a marker.
+			if (event.key === "Escape" || event.ctrlKey || event.metaKey) return;
 			event.stopPropagation();
 			if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); handle()?.onDelete?.(); }
 		});

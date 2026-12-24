@@ -39,12 +39,19 @@ export interface ActorPanelContext {
 	scrollTo(key: string): void;
 }
 
+export type ActorPanelSize = "compact" | "expanded" | "collapsed";
+
 /** Everything about one character in one place: Personaje, Rutina and Conversación. */
 export class ActorPanel implements ActorPanelContext {
 	object: any = null;
 	definition: ActorDefinition = normalizeActor(null);
 	private root = el("aside", { attrs: { id: "viper-actor-panel", "aria-label": "Personaje" } });
 	private head = el("div", { class: "va-head" });
+	private currentSize: ActorPanelSize = "compact";
+	private previousSize: "compact" | "expanded" = "compact";
+	private expandButton = button("Expandir panel", () => this.setSize(this.currentSize === "expanded" ? "compact" : "expanded"), { icon: "maximize", iconOnly: true, class: "va-expand ghost" });
+	private collapseButton = button("Contraer panel", () => this.setSize(this.currentSize === "collapsed" ? this.previousSize : "collapsed"), { icon: "arrow-right", iconOnly: true, class: "va-collapse ghost" });
+	private resize = () => this.updatePanelSpace();
 	private nameSlot = el("div");
 	private status = el("div", { class: "va-status", attrs: { role: "status" } });
 	private tabBar = el("div", { class: "va-tabs", attrs: { role: "tablist" } });
@@ -65,12 +72,15 @@ export class ActorPanel implements ActorPanelContext {
 		this.editor = createActorEditor(game);
 		this.overlay = new ActorWorldOverlay(game);
 		this.tabs = [new ActorCharacterTab(this), new ActorRoutineTab(this), new ActorTalkTab(this)];
-		this.head.append(this.status, this.nameSlot, button("Cerrar", () => game.editorSelection?.clear("scene"), { icon: "x", iconOnly: true, class: "va-close ghost" }));
+		this.head.append(this.status, this.nameSlot, this.expandButton, this.collapseButton, button("Cerrar", () => game.editorSelection?.clear("scene"), { icon: "x", iconOnly: true, class: "va-close ghost" }));
 		this.root.append(this.head, this.tabBar, this.body, this.warnings, this.foot);
+		for (const control of [this.expandButton, this.collapseButton]) control.addEventListener("pointerdown", (event) => event.preventDefault());
 		// Editor shortcuts (Delete, C, H…) act on the scene: they must not fire from a focused panel button.
 		this.root.addEventListener("keydown", (event) => this.onKeyDown(event));
 		this.root.addEventListener("pointerdown", (event) => this.keepClick(event), true);
 		document.body.append(this.root);
+		this.root.dataset.size = "compact";
+		window.addEventListener("resize", this.resize);
 		this.stopListening = game.actorSystem.onPreviewChange(() => this.refreshPreview());
 	}
 	/**
@@ -94,6 +104,32 @@ export class ActorPanel implements ActorPanelContext {
 	}
 	get isOpen() { return !!this.object; }
 	get activeTab() { return this.active; }
+	get size(): ActorPanelSize { return this.isOpen && !this.isActor ? "compact" : this.currentSize; }
+	setSize(size: ActorPanelSize) {
+		if ((this.isOpen && !this.isActor) || !["compact", "expanded", "collapsed"].includes(size)) return;
+		if (size === "collapsed" && this.currentSize !== "collapsed") this.previousSize = this.currentSize;
+		if (size === "collapsed" && this.root.contains(document.activeElement) && document.activeElement !== this.collapseButton) {
+			const dragging = this.dragging;
+			this.dragging = true;
+			this.collapseButton.focus();
+			this.dragging = dragging;
+		}
+		this.currentSize = size;
+		this.applySize();
+	}
+	private applySize() {
+		const size = this.size;
+		this.root.dataset.size = size;
+		const expandLabel = size === "expanded" ? "Tamaño normal" : "Expandir panel";
+		const collapseLabel = size === "collapsed" ? "Abrir panel" : "Contraer panel";
+		this.expandButton.title = expandLabel; this.expandButton.setAttribute("aria-label", expandLabel);
+		this.collapseButton.title = collapseLabel; this.collapseButton.setAttribute("aria-label", collapseLabel);
+		this.updatePanelSpace();
+	}
+	private updatePanelSpace() {
+		const width = !this.isOpen || window.innerWidth <= 760 ? 0 : this.root.getBoundingClientRect().width + 12;
+		document.body.style.setProperty("--va-panel", `${width}px`);
+	}
 	private get isActor() { return this.object?.userData.mapObjectType === ACTOR_OBJECT_TYPE; }
 	get portrait(): ActorPortrait {
 		if (!this.portraitView) {
@@ -113,6 +149,7 @@ export class ActorPanel implements ActorPanelContext {
 		}
 		this.root.classList.add("open");
 		document.body.classList.add("viper-actor-open");
+		this.applySize();
 		this.refresh();
 	}
 	close() {
@@ -121,6 +158,7 @@ export class ActorPanel implements ActorPanelContext {
 		this.object = null;
 		this.root.classList.remove("open");
 		document.body.classList.remove("viper-actor-open", "viper-actor-behind");
+		this.updatePanelSpace();
 		this.overlay.clear();
 		this.placeSessions.clear();
 		this.dragging = false;
@@ -214,9 +252,12 @@ export class ActorPanel implements ActorPanelContext {
 		const state = actorSystem.previewState, running = state.status !== "stopped";
 		const idle = this.definition.gait === "still" ? "Quieto en su lugar" : "Listo para probar";
 		this.status.dataset.state = running && /bloqueado|Sin suelo/.test(state.label) ? "warn" : state.status;
-		this.status.replaceChildren(el("i"), el("span", {}, running ? `${state.status === "paused" ? "En pausa" : "Probando"} · ${state.label}` : idle));
+		this.status.replaceChildren(el("i"), el("span", {}, running ? `${state.status === "paused" ? "En pausa" : state.isolated ? "Solo la rutina" : "Probando"} · ${state.label}` : idle));
 		rerender(this.foot, () => [
 			!running && button("Probar", () => actorSystem.startPreview(this.object.userData.uuid), { icon: "play", class: "primary", key: "play" }),
+			// Only when something could cut in: a routine nobody interrupts has nothing to isolate.
+			(!running || !state.isolated) && this.definition.routines.some((routine) => routine.points.length) && this.definition.reactions.some((reaction) => reaction.trigger === "near" || reaction.trigger === "signal")
+				&& button("Solo la rutina", () => actorSystem.startPreview(this.object.userData.uuid, true), { key: "play-isolated", title: "Prueba la rutina sin que nadie se acerque ni lleguen señales" }),
 			state.status === "playing" && button("Pausar", () => actorSystem.pausePreview(), { icon: "pause", class: "primary", key: "play" }),
 			state.status === "paused" && button("Seguir", () => actorSystem.resumePreview(), { icon: "play", class: "primary", key: "play" }),
 			running && button("Reiniciar", () => actorSystem.restartPreview(), { icon: "rotate-ccw", iconOnly: true, key: "restart" }),

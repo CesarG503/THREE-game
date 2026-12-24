@@ -7,7 +7,7 @@ import { DEFAULT_POLYGON_SKIN_URL } from "../../platform/skinPreferences";
 import { EMOTE_LIBRARY } from "../../character/emotes/EmoteLibrary";
 import { getMapEmotes } from "../../character/emotes/emoteConfig";
 import { emoteIconNode } from "../../character/emotes/emoteIcons";
-import { button, el, icon, segmented, slider } from "./actorUi";
+import { button, el, field, icon, segmented, slider, textField } from "./actorUi";
 import type { ActorPanelContext, ActorPanelTab } from "./ActorPanel";
 
 /** Face of a 64x64 skin, with its hat layer. */
@@ -55,7 +55,7 @@ export class ActorCharacterTab implements ActorPanelTab {
 
 	render(): (HTMLElement | null)[] {
 		if (this.loadState === "none") void this.load();
-		return [this.presets(), this.appearance(), this.size(), this.movement(), this.idle()];
+		return [this.presets(), this.appearance(), this.size(), this.movement(), this.idle(), this.overhead()];
 	}
 
 	/** Only for a character that has no life yet, so a preset never replaces work. */
@@ -130,6 +130,21 @@ export class ActorCharacterTab implements ActorPanelTab {
 		finally { this.uploading = false; this.ctx.refresh(); }
 	}
 
+	/** Who this is, for whoever walks by. */
+	private overhead() {
+		const { definition } = this.ctx;
+		return el("section", { class: "va-section" }, el("h3", { class: "va-h" }, "Sobre la cabeza"),
+			segmented<"never" | "near" | "always">("Mostrar nombre", definition.nameplate ?? "never", [{ id: "never", label: "Nunca" }, { id: "near", label: "De cerca" }, { id: "always", label: "Siempre" }], (mode) => {
+				const next = { ...this.ctx.definition };
+				if (mode === "never") delete next.nameplate; else next.nameplate = mode;
+				this.ctx.edit("Cambiar nombre sobre la cabeza", next);
+			}),
+			field("Título", textField({ label: "Título", key: "actor-title", value: definition.title ?? "", max: 40, placeholder: "Por ejemplo: Técnica de la red", onCommit: (value) => {
+				const next = { ...this.ctx.definition }, title = value.trim();
+				if (title) next.title = title; else delete next.title;
+				this.ctx.edit("Cambiar título", next);
+			} }), definition.nameplate ? undefined : "Se ve cuando el nombre está visible."));
+	}
 	private size() {
 		const session = this.ctx.lazySession("Cambiar tamaño");
 		return el("section", { class: "va-section" }, slider({

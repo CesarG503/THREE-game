@@ -1,7 +1,8 @@
 import type { TalkView } from '../../../../server/shared/actorTalk';
 import { ensureViperTheme } from '../viperTheme';
 
-export interface ScreenPoint { x: number; y: number; visible: boolean }
+/** `half` = half the width of the character on screen, to stand beside it when there is no room above. */
+export interface ScreenPoint { x: number; y: number; visible: boolean; half?: number }
 
 const STYLE_ID = 'viper-actor-talk-style';
 const CSS = `
@@ -11,6 +12,8 @@ const CSS = `
 .vat-prompt { bottom:calc(112px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); min-height:44px; padding:8px 16px; cursor:pointer; }
 .vat-dialog { bottom:calc(12px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); width:min(680px, calc(100vw - 24px)); max-height:60vh; display:flex; flex-direction:column; padding:16px; gap:10px; }
 .vat-dialog.vat-menu { width:min(340px, calc(100vw - 24px)); left:calc(50% + 24px); top:50%; bottom:auto; transform:translateY(-50%); }
+.vat-dialog.vat-over { width:min(340px, calc(100vw - 24px)); max-height:46vh; padding:12px; }
+body.viper-actor-shot :is(#inventory-container, #crosshair, #chat-hint) { visibility:hidden !important; }
 .vat-header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .vat-content { overflow-y:auto; min-height:0; }
 .vat-message { font-size:16px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; margin-bottom:12px; }
@@ -18,7 +21,7 @@ const CSS = `
 .vat-button { min-height:44px; border:1px solid rgba(148,163,184,.35); border-radius:var(--viper-radius-sm); color:var(--viper-text); background:var(--viper-bg); font:15px var(--viper-font-ui); text-align:left; padding:8px 12px; cursor:pointer; }
 .vat-button:hover { border-color:var(--viper-accent); }
 .vat-button:focus-visible,.vat-prompt:focus-visible { outline:2px solid var(--viper-accent); outline-offset:2px; }
-@media(min-width:1000px) { body.viper-actor-open .vat-dialog:not(.vat-menu),body.viper-actor-open .vat-prompt { left:calc(50% - 196px); max-width:calc(100vw - 420px); } body.viper-actor-open .vat-dialog.vat-menu { left:calc(50% - 170px); } }
+@media(min-width:1000px) { body.viper-actor-open .vat-dialog:not(.vat-menu),body.viper-actor-open .vat-prompt { left:calc((100% - var(--va-panel, 0px)) / 2); max-width:calc(100vw - var(--va-panel, 0px) - 24px); } body.viper-actor-open .vat-dialog.vat-menu { left:calc((100% - var(--va-panel, 0px)) / 2 + 24px); } }
 @media(max-width:699px) { .vat-dialog.vat-menu { left:50%; top:auto; bottom:calc(12px + env(safe-area-inset-bottom)); transform:translateX(-50%); } }
 @media(prefers-reduced-motion:reduce) { .vat-bubble { transition:none; } }
 `;
@@ -99,7 +102,8 @@ export class ActorTalkView {
       window.addEventListener('keydown', this.onKeyDown, true);
     }
     const dialog = this.dialog;
-    dialog.className = `vat-dialog${view.style === 'menu' ? ' vat-menu' : ''}`;
+    dialog.className = `vat-dialog${view.style === 'menu' ? ' vat-menu' : view.style === 'bubble' ? ' vat-over' : ''}`;
+    if (view.style !== 'bubble') dialog.style.cssText = '';
     dialog.setAttribute('aria-label', view.actorName);
     dialog.replaceChildren();
     this.step = step; this.callbacks = on; this.choices = view.choices.slice(0, 5);
@@ -119,6 +123,18 @@ export class ActorTalkView {
     });
     content.append(message, choices); dialog.append(header, content);
     (this.buttons[0] ?? exit).focus();
+  }
+
+  /** Keeps a talk shown over its character there; when the character is off screen it waits at the bottom. */
+  moveTalk(at: ScreenPoint): void {
+    const { dialog } = this;
+    if (!dialog?.classList.contains('vat-over')) return;
+    if (!at.visible) { dialog.style.cssText = ''; return; }
+    const { width, height } = dialog.getBoundingClientRect(), clamp = (value: number, size: number, limit: number) => Math.round(Math.max(12, Math.min(value, limit - size - 12)));
+    const panel = parseFloat(getComputedStyle(document.body).getPropertyValue('--va-panel')) || 0;
+    const right = window.innerWidth - panel, half = at.half ?? 0, above = at.y - height >= 12;
+    const beside = at.x + half + width + 12 <= right ? at.x + half : at.x - half - width >= 12 ? at.x - half - width : at.x - width / 2;
+    dialog.style.cssText = `left:${clamp(above ? at.x - width / 2 : beside, width, right)}px;top:${clamp(above ? at.y - height : at.y, height, window.innerHeight)}px;bottom:auto;transform:none`;
   }
 
   closeTalk(): void {

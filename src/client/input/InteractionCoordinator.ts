@@ -203,6 +203,7 @@ export class InteractionCoordinator {
         event?.stopImmediatePropagation?.();
       } else overlay.hide();
     }
+    else if (this.game.actorShots?.active) this.game.actorShots.cancel();
     else if (this.menuOpen) this.game.constructionMenu.toggle();
     else if (this.game.constructionMenu?.logicSystem?.isEditingMap) this.game.constructionMenu.logicSystem.endMapEdit();
     else if (this.game.editorSelection?.getCount() > 0) this.game.editorSelection.clear();
@@ -238,7 +239,7 @@ export class InteractionCoordinator {
     this.game.cameraController?.setUIOpen(this.state !== 'gameplay');
     // Menus suppress tools without detaching the selected object.
     const isEditingMap = !!this.game.constructionMenu?.logicSystem?.isEditingMap;
-    const canUseGizmo = !this.blocksScene && !isEditingMap && !this.weaponEquipped;
+    const canUseGizmo = !this.blocksScene && !this.game.actorDirector?.active && !isEditingMap && !this.weaponEquipped;
     const controls = this.game.objectInspector?.transformGizmo?.controls;
     if (controls && !this.gesture) controls.enabled = canUseGizmo;
     const helper = this.game.objectInspector?.transformGizmo?.helper;

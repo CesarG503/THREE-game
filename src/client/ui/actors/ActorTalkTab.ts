@@ -1,10 +1,12 @@
 import { ACTOR_LIMITS, findActorIssues, type ActorChoice, type ActorConversation, type ActorDefinition, type ActorDialogueNode, type ActorReaction, type ActorTrigger } from "../../../../server/shared/actorContract";
+import { createDefaultShot } from "../../../../server/shared/actorContract";
 import { findEmote } from "../../character/emotes/emoteConfig";
 import type { ActorPanelContext, ActorPanelTab } from "./ActorPanel";
 import { emotePicker } from "./ActorCharacterTab";
 import { signalField } from "./ActorRoutineTab";
 import { technicianConversation } from "./actorPresets";
-import { addChoice, addConversation, addReaction, nodeTree, removeChoice, removeConversation, removeNode, removeReaction, replyWith, updateChoice, updateConversation, updateNode, updateReaction } from "./actorTalkEdit";
+import { shotFields } from "./ActorShotFields";
+import { addChoice, addConversation, addReaction, nodeTree, removeChoice, removeConversation, removeNode, removeReaction, replyWith, setNodeShot, updateChoice, updateConversation, updateNode, updateReaction } from "./actorTalkEdit";
 import { button, el, field, segmented, select, slider, textField } from "./actorUi";
 
 const TRIGGERS: { id: ActorTrigger; label: string }[] = [
@@ -33,7 +35,7 @@ export class ActorTalkTab implements ActorPanelTab {
 	render(): (HTMLElement | null)[] {
 		const { definition, game } = this.ctx;
 		const conversation = definition.conversations.find((item) => item.id === this.conversationId) ?? definition.conversations[0];
-		const issues = findActorIssues(definition, { hasPlace: () => true, hasObject: () => true, hasEmote: (id) => !!findEmote(game, id) });
+		const issues = findActorIssues(definition, { hasPlace: () => true, hasObject: (id) => !!game.actorSystem.getObject(id), hasEmote: (id) => !!findEmote(game, id) });
 		return [...(conversation ? this.conversation(conversation, issues) : this.empty()), this.reactions(issues)];
 	}
 	/** A new conversation opens with F right away; the reaction that does it is in plain sight below. */
@@ -69,7 +71,7 @@ export class ActorTalkTab implements ActorPanelTab {
 					definition.conversations.length < ACTOR_LIMITS.conversations && button("Agregar otra conversación", () => this.create(addConversation(definition, `Conversación ${definition.conversations.length + 1}`)), { icon: "plus", iconOnly: true, key: "talk-add" }),
 					button("Borrar esta conversación", () => { this.conversationId = null; this.edit("Borrar conversación", removeConversation(definition, conversation.id)); }, { icon: "trash", iconOnly: true, class: "danger", key: "talk-del" })),
 				textField({ label: "Nombre de la conversación", key: `talk-name:${conversation.id}`, value: conversation.name, max: ACTOR_LIMITS.name, onCommit: (name) => this.edit("Cambiar nombre de conversación", updateConversation(definition, conversation.id, { name })) }),
-				segmented("Presentación", conversation.style, [{ id: "dialogue", label: "Conversación" }, { id: "menu", label: "Menú de opciones" }], (style) => this.edit("Cambiar presentación", updateConversation(definition, conversation.id, { style }))),
+				segmented("Presentación", conversation.style, [{ id: "dialogue", label: "Conversación" }, { id: "menu", label: "Menú" }, { id: "bubble", label: "Sobre él" }], (style) => this.edit("Cambiar presentación", updateConversation(definition, conversation.id, { style }))),
 				button("Probar conversación", () => {
 					const { uuid } = object.userData;
 					const wasStopped = game.actorSystem.previewState.uuid !== uuid || game.actorSystem.previewState.status === "stopped";
@@ -92,9 +94,18 @@ export class ActorTalkTab implements ActorPanelTab {
 				!start && button("Borrar mensaje", () => this.edit("Borrar mensaje", removeNode(definition, conversation.id, node.id)), { icon: "trash", iconOnly: true, class: "ghost", key: `node-del:${node.id}` })),
 			textField({ label: "Mensaje", key: `node:${node.id}`, value: node.text, max: ACTOR_LIMITS.line, multiline: true, onCommit: (text) => this.edit("Cambiar mensaje", updateNode(definition, conversation.id, node.id, text)) }),
 			issue && el("span", { class: "va-hint" }, issue.message),
+			...this.shot(conversation, node),
 			el("span", { class: "va-label" }, node.choices.length ? "El jugador puede responder" : "Sin respuestas: muestra «Continuar» y se cierra"),
 			...node.choices.map((choice) => this.choiceCard(conversation, node, choice, tree, issues.find((entry) => entry.path === `${path}.choices.${choice.id}`))),
 			node.choices.length < ACTOR_LIMITS.choices && button("Agregar respuesta", () => this.edit("Agregar respuesta", addChoice(definition, conversation.id, node.id)), { icon: "plus", key: `choice-add:${node.id}` })));
+	}
+	private shot(conversation: ActorConversation, node: ActorDialogueNode): (HTMLElement | null)[] {
+		const { definition } = this.ctx, set = (label: string, shot: ActorDialogueNode["shot"] | null) => this.edit(label, setNodeShot(definition, conversation.id, node.id, shot ?? null));
+		if (!node.shot) return [button("Añadir momento cinematográfico", () => set("Añadir momento cinematográfico", createDefaultShot()), { icon: "camera", key: `shot-add:${node.id}` })];
+		return [el("div", { class: "va-action" }, el("div", { class: "va-fields" },
+			el("div", { class: "va-row" }, el("span", { class: "va-label" }, "Momento cinematográfico"), button("Quitar la toma", () => set("Quitar momento cinematográfico", null), { icon: "trash", iconOnly: true, class: "ghost", key: `shot-del:${node.id}` })),
+			...shotFields({ ctx: this.ctx, key: node.id, shot: node.shot, timed: false, pick: (mode) => this.ctx.overlay.pick(mode), save: (shot) => set("Cambiar toma",  shot),
+				session: () => { const live = this.ctx.lazySession("Cambiar toma"); return { preview: (shot) => live.preview(setNodeShot(definition, conversation.id, node.id, shot)), commit: () => live.commit() }; } })))];
 	}
 	private choiceCard(conversation: ActorConversation, node: ActorDialogueNode, choice: ActorChoice, tree: ReturnType<typeof nodeTree>, issue?: { message: string }) {
 		const { definition, game } = this.ctx, { result } = choice;

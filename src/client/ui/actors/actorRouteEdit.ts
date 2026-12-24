@@ -1,8 +1,8 @@
-import { ACTOR_LIMITS, MAIN_ROUTINE_ID } from '../../../../server/shared/actorContract';
-import type { ActorAction, ActorDefinition, ActorRoutine, ActorVec3 } from '../../../../server/shared/actorContract';
+import { ACTOR_LIMITS, MAIN_ROUTINE_ID, createDefaultShot } from '../../../../server/shared/actorContract';
+import type { ActorAction, ActorDefinition, ActorRoutine, ActorShot, ActorVec3 } from '../../../../server/shared/actorContract';
 
 type ActionType = ActorAction['type'];
-type ActionPatch = Partial<{ seconds: number | null; target: 'player' | 'point' | 'object'; pos: ActorVec3; objectId: string; emoteId: string; text: string; conversationId: string; waitSeconds: number; signal: string }>;
+type ActionPatch = Partial<{ seconds: number | null; target: 'player' | 'point' | 'object'; pos: ActorVec3; objectId: string; emoteId: string; text: string; conversationId: string; waitSeconds: number; signal: string; shot: ActorShot; routineId: string }>;
 type RoutinePatch = Partial<Pick<ActorRoutine, 'name' | 'mode' | 'busy' | 'busyWaitSeconds'>>;
 
 export function newId(actor: ActorDefinition, prefix: string): string {
@@ -64,6 +64,8 @@ export function addAction(actor: ActorDefinition, routineId: string, pointId: st
   case 'say': action = { id, type, text: '¡Hola!', seconds: 4 }; break;
   case 'talk': action = { id, type, conversationId: actor.conversations[0]?.id ?? '', waitSeconds: 8 }; break;
   case 'signal': action = { id, type, signal: '' }; break;
+  case 'shot': action = { id, type, shot: createDefaultShot() }; break;
+  case 'routine': action = { id, type, routineId: actor.routines.find(r => r.id !== MAIN_ROUTINE_ID && r.id !== routineId)?.id ?? '' }; break;
   default: return actor;
  }
  const result = structuredClone(actor); findPoint(result, routineId, pointId)!.actions.push(action);
@@ -71,12 +73,19 @@ export function addAction(actor: ActorDefinition, routineId: string, pointId: st
 }
 export function updateAction(actor: ActorDefinition, routineId: string, pointId: string, actionId: string, patch: ActionPatch): ActorDefinition {
  const action = findPoint(actor, routineId, pointId)?.actions.find(a => a.id === actionId); if (!action) return actor;
- const keys: Record<ActionType, string[]> = { wait: ['seconds'], look: ['target', 'pos', 'objectId'], emote: ['emoteId', 'seconds'], say: ['text', 'seconds'], talk: ['conversationId', 'waitSeconds'], signal: ['signal'] };
+ const keys: Record<ActionType, string[]> = { wait: ['seconds'], look: ['target', 'pos', 'objectId'], emote: ['emoteId', 'seconds'], say: ['text', 'seconds'], talk: ['conversationId', 'waitSeconds'], signal: ['signal'], shot: ['shot'], routine: ['routineId'] };
  const allowed = Object.fromEntries(Object.entries(patch).filter(([key]) => keys[action.type].includes(key)));
  if (!Object.keys(allowed).length) return actor;
  const result = structuredClone(actor); const copy = findPoint(result, routineId, pointId)!.actions.find(a => a.id === actionId)!;
  Object.assign(copy, structuredClone(allowed));
  if (copy.type === 'look') { if (copy.target !== 'point') delete copy.pos; if (copy.target !== 'object') delete copy.objectId; }
+ return result;
+}
+export function duplicateAction(actor: ActorDefinition, routineId: string, pointId: string, actionId: string): ActorDefinition {
+ const point = findPoint(actor, routineId, pointId), index = point?.actions.findIndex(a => a.id === actionId) ?? -1;
+ if (!point || index < 0 || point.actions.length >= ACTOR_LIMITS.actionsPerPoint) return actor;
+ const result = structuredClone(actor);
+ findPoint(result, routineId, pointId)!.actions.splice(index + 1, 0, { ...structuredClone(point.actions[index]!), id: newId(actor, 'a') });
  return result;
 }
 export function removeAction(actor: ActorDefinition, routineId: string, pointId: string, actionId: string): ActorDefinition {

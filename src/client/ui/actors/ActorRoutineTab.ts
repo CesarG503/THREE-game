@@ -9,10 +9,11 @@ import { ACTION_INFO, describeAction } from "./actorDescribe";
 import type { EditSession } from "./actorEditing";
 import { createPlace, objectPlaces, toWorld, worldYaw } from "./actorPlaces";
 import { pointSpot, RouteChecker, routeLegs, type RouteLeg } from "./actorRoute";
-import { addAction, addPoint, addRoutine, movePoint, removeAction, removePoint, removeRoutine, reorderAction, reorderPoint, setPointStop, updateAction, updateRoutine } from "./actorRouteEdit";
+import { addAction, addPoint, addRoutine, duplicateAction, movePoint, removeAction, removePoint, removeRoutine, reorderAction, reorderPoint, setPointStop, updateAction, updateRoutine } from "./actorRouteEdit";
 import { mapSignals } from "./actorSignals";
+import { shotFields } from "./ActorShotFields";
 import { button, el, field, icon, segmented, select, slider, textField } from "./actorUi";
-import type { WorldHandle, WorldLine } from "./ActorWorldOverlay";
+import type { WorldHandle, WorldLine, WorldPick } from "./ActorWorldOverlay";
 
 const RECHECK_SECONDS = 0.15;
 
@@ -39,6 +40,8 @@ export class ActorRoutineTab implements ActorPanelTab {
 	private sinceCheck = 0;
 	private routeSession: EditSession<ActorDefinition> | null = null;
 	private placeSessions = new Map<string, EditSession<ActorPlace[]>>();
+	/** Something else is asking for a click on the map; the view from above waits for it. */
+	private otherPick = false;
 
 	constructor(private ctx: ActorPanelContext) { this.checker = new RouteChecker(ctx.game.world); }
 
@@ -53,7 +56,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 		if (this.ctx.activeTab !== this.id) this.ctx.openTab(this.id); else this.ctx.refresh();
 		this.ctx.scrollTo(`point:${id}`);
 	}
-	reset() { this.routineId = MAIN_ROUTINE_ID; this.pointId = this.actionId = this.menuFor = null; this.notice = ""; this.checker.clear(); this.routeSession = null; this.placeSessions.clear(); }
+	reset() { this.closeDirector(); this.routineId = MAIN_ROUTINE_ID; this.pointId = this.actionId = this.menuFor = null; this.notice = ""; this.checker.clear(); this.routeSession = null; this.placeSessions.clear(); }
 
 	// ---- on the map ----
 	syncWorld() {
@@ -85,7 +88,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 			}
 		});
 		if (this.ctx.game.actorSystem.previewState.status !== "stopped") { overlay.setLines(lines); overlay.setHandles([]); overlay.setFacing(null); return; }
-		if (!dragging && !overlay.picking) for (const leg of this.legs) {
+		if (!dragging && !overlay.busyPicking) for (const leg of this.legs) {
 			if (leg.insertAt === null || leg.from.distanceTo(leg.to) < 1.5 || (leg.insertAt === 0 && !routine.points.length)) continue;
 			// Halfway along what can be walked, so a new point lands on the floor and never on top of the wall.
 			const { path } = this.checker.get(leg, definition), middle = path[Math.floor(path.length / 2)]!.clone();
@@ -124,10 +127,80 @@ export class ActorRoutineTab implements ActorPanelTab {
 	}
 	private deletePoint(id: string) { this.pointId = null; this.edit("Borrar punto", removePoint(this.ctx.definition, this.routine.id, id)); }
 
+	// ---- from above ----
+	private get director() { return this.ctx.game.actorDirector; }
+	private routeSpots(): THREE.Vector3[] {
+		const { object } = this.ctx;
+		return [object.position.clone(), ...this.routine.points.flatMap((point) => { const spot = pointSpot(point, this.findObject); return spot ? [spot.at] : []; })];
+	}
+	openDirector() {
+		const { director } = this;
+		if (!director || director.active) return;
+		// Something else owns the pointer: say so instead of moving the camera for nothing.
+		if (!this.directorDraw()) { this.notice = "Cerrá el menú o la herramienta abierta y volvé a intentar."; this.ctx.refresh(); return; }
+		this.notice = "";
+		director.onChange = () => this.ctx.overlay.refreshControls();
+		director.open(this.routeSpots(), this.ctx.object.position.y);
+		document.body.classList.add("viper-actor-directing");
+		this.ctx.game.interaction?.sync();
+		this.ctx.overlay.refreshControls();
+		this.ctx.refresh();
+	}
+	closeDirector() {
+		if (!this.director?.active) return;
+		this.director.onChange = null;
+		this.director.close();
+		document.body.classList.remove("viper-actor-directing");
+		this.ctx.overlay.endPick();
+		this.ctx.game.interaction?.sync();
+		if (this.ctx.object) this.ctx.refresh();
+	}
+	private directorDraw(): boolean {
+		return this.ctx.overlay.pick({
+			free: true, standing: this.ctx.definition.scale,
+			hint: "Hacé clic en el suelo para sumar un punto. Arrastrá los números para moverlos.",
+			controls: () => this.directorControls(),
+			onFloor: (at) => {
+				if (this.ctx.game.actorSystem.previewState.status !== "stopped") { this.ctx.game.actorSystem.stopPreview(); return; }
+				if (this.routine.points.length >= ACTOR_LIMITS.points) { this.notice = `Una ruta puede tener hasta ${ACTOR_LIMITS.points} puntos.`; this.ctx.refresh(); return; }
+				this.edit("Agregar punto", addPoint(this.ctx.definition, this.routine.id, { pos: { x: at.x, y: at.y, z: at.z } }));
+			},
+			onEnd: () => {
+				if (this.otherPick || !this.director?.active) return;
+				// Changing windows ends every gesture; coming back must not lose the view.
+				if (!document.hasFocus()) { window.addEventListener("focus", () => setTimeout(() => { if (this.director?.active && !this.ctx.overlay.picking && !this.directorDraw()) this.closeDirector(); }), { once: true }); return; }
+				this.closeDirector();
+			},
+		});
+	}
+	private directorControls(): HTMLElement[] {
+		const { director } = this;
+		if (!director?.active) return [];
+		const levels = director.levels.length > 1;
+		return [
+			segmented("Vista", director.tilt as "top" | "tilted", [{ id: "top", label: "Desde arriba" }, { id: "tilted", label: "Inclinada" }], (tilt) => director.setTilt(tilt)),
+			...(levels ? [select({ label: "Planta", key: "director-level", value: String(director.level), choices: director.levels.map((level: { name: string }, i: number) => ({ value: String(i), label: level.name })), onPick: (value) => director.setLevel(Number(value)) })] : []),
+			button(director.roofsHidden ? "Mostrar techos" : "Ocultar techos", () => director.setRoofsHidden(!director.roofsHidden), { key: "director-roofs" }),
+			button("Ver toda la ruta", () => director.frame(this.routeSpots()), { key: "director-frame" }),
+		];
+	}
+	/** Asks for a click on the map; from above, drawing goes on afterwards. */
+	private pickOther(mode: WorldPick): boolean {
+		this.otherPick = true;
+		const started = this.ctx.overlay.pick({ ...mode, onEnd: () => {
+			this.otherPick = false;
+			mode.onEnd?.();
+			if (this.director?.active) queueMicrotask(() => { if (this.director?.active && !this.ctx.overlay.picking) this.directorDraw(); });
+		} });
+		if (!started) this.otherPick = false;
+		return started;
+	}
+
 	draw() {
 		this.pointId = null;
 		const started = this.ctx.overlay.pick({
 			hint: "Hacé clic en el suelo para marcar por dónde camina. Esc o Listo para terminar.",
+			standing: this.ctx.definition.scale,
 			onFloor: (at) => {
 				if (this.routine.points.length >= ACTOR_LIMITS.points) { this.notice = `Una ruta puede tener hasta ${ACTOR_LIMITS.points} puntos.`; this.ctx.overlay.endPick(); return; }
 				this.edit("Agregar punto", addPoint(this.ctx.definition, this.routine.id, { pos: { x: at.x, y: at.y, z: at.z } }));
@@ -139,7 +212,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 	}
 	/** Turns any built object into somewhere to do something, and sends the actor there. */
 	private addPlacePoint() {
-		this.ctx.overlay.pick({
+		this.pickOther({
 			hint: "Hacé clic en el objeto que va a usar",
 			onObject: (object) => {
 				if (object === this.ctx.object || object.userData.mapObjectType === "viper_actor") return;
@@ -174,9 +247,10 @@ export class ActorRoutineTab implements ActorPanelTab {
 			definition.gait === "still" && routine.points.length ? el("div", { class: "va-note warn" }, "Está quieto: hace las acciones sin moverse. ", button("Que camine", () => this.edit("Cambiar movilidad", { ...definition, gait: "walk" }))) : null,
 			...blocked.map(({ leg, check }) => el("div", { class: "va-note warn" }, leg.label.includes("→") ? `El tramo ${leg.label} ${check.reason}. Mové un punto o agregá otro para rodearlo.` : `En ${leg.label}, ${check.reason}. Mové «Llega» o «Usa».`)),
 			...routine.points.map((point, index) => this.pointCard(point, index, issues, blocked.some((item) => item.leg.pointId === point.id), now)),
-			el("div", { class: "va-row" },
-				button(routine.points.length ? "Seguir dibujando" : "Dibujar ruta", () => this.draw(), { icon: "edit", class: `wide ${routine.points.length ? "" : "primary"}`, key: "draw" }),
-				button("Usar un objeto", () => this.addPlacePoint(), { icon: "box", class: "wide", key: "use-object" })),
+			this.director && button(this.director.active ? "Volver a la vista normal" : "Editar ruta desde arriba", () => (this.director.active ? this.closeDirector() : this.openDirector()), { icon: "camera", class: `wide ${this.director.active ? "on" : "primary"}`, key: "director" }),
+			!this.director?.active && el("div", { class: "va-row" },
+				button(routine.points.length ? "Seguir dibujando" : "Dibujar ruta", () => this.draw(), { icon: "edit", class: "wide", key: "draw" })),
+			button("Usar un objeto", () => this.addPlacePoint(), { icon: "box", class: "wide", key: "use-object" }),
 		];
 	}
 	private routineHeader() {
@@ -240,6 +314,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 		const sentence = describeAction(action, {
 			emoteName: (id) => findEmote(game, id)?.name ?? null,
 			conversationName: (id) => definition.conversations.find((item) => item.id === id)?.name ?? null,
+			routineName: (id) => definition.routines.find((item) => item.id === id)?.name ?? null,
 			objectName: (id) => { const object = this.findObject(id); return object ? object.userData.customName || "ese objeto" : null; },
 		});
 		const move = (to: number) => this.edit("Reordenar acciones", reorderAction(definition, routine.id, point.id, action.id, to));
@@ -249,7 +324,8 @@ export class ActorRoutineTab implements ActorPanelTab {
 				button("Subir acción", () => move(index - 1), { icon: "arrow-up", iconOnly: true, class: "ghost", disabled: index === 0, key: `aup:${action.id}` }),
 				button("Bajar acción", () => move(index + 1), { icon: "arrow-down", iconOnly: true, class: "ghost", disabled: index === point.actions.length - 1, key: `adown:${action.id}` }),
 				button("Quitar acción", () => this.edit("Quitar acción", removeAction(definition, routine.id, point.id, action.id)), { icon: "trash", iconOnly: true, class: "ghost", key: `adel:${action.id}` })),
-			open && el("div", { class: "va-fields" }, ...this.actionFields(point, action), issue && el("span", { class: "va-hint" }, issue.message)));
+			open && el("div", { class: "va-fields" }, ...this.actionFields(point, action),
+				point.actions.length < ACTOR_LIMITS.actionsPerPoint && button("Duplicar acción", () => this.edit("Duplicar acción", duplicateAction(definition, routine.id, point.id, action.id)), { icon: "copy", key: `acopy:${action.id}` }), issue && el("span", { class: "va-hint" }, issue.message)));
 	}
 	private actionFields(point: ActorRoutePoint, action: ActorAction): (HTMLElement | null)[] {
 		const { definition, game } = this.ctx, { routine } = this;
@@ -271,7 +347,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 			case "look": return [
 				segmented("Mirar a", action.target, [{ id: "player", label: "Jugador" }, { id: "point", label: "Un punto" }, { id: "object", label: "Un objeto" }], (target) => {
 					if (target === "player") { save({ target }); return; }
-					this.ctx.overlay.pick(target === "point"
+					this.pickOther(target === "point"
 						? { hint: "Hacé clic en el lugar al que tiene que mirar", onFloor: (at) => { this.ctx.overlay.endPick(); save({ target, pos: { x: at.x, y: at.y, z: at.z } }); } }
 						: { hint: "Hacé clic en el objeto al que tiene que mirar", onObject: (object) => { this.ctx.overlay.endPick(); save({ target, objectId: object.userData.uuid }); } });
 				})];
@@ -279,6 +355,10 @@ export class ActorRoutineTab implements ActorPanelTab {
 				definition.conversations.length ? select({ label: "Conversación", key: `talk:${action.id}`, value: action.conversationId, choices: definition.conversations.map((item) => ({ value: item.id, label: item.name })), onPick: (conversationId) => save({ conversationId }) }) : el("div", { class: "va-note" }, "Todavía no escribiste ninguna conversación."),
 				button("Ir a Conversación", () => this.ctx.openTab("talk"), { key: `gotalk:${action.id}` }),
 				seconds("Cuánto espera a alguien", action.waitSeconds, 60, "waitSeconds")];
+			case "shot": return shotFields({ ctx: this.ctx, key: action.id, shot: action.shot, timed: true, pick: (mode) => this.pickOther(mode), session: () => { const session = this.ctx.lazySession("Cambiar toma"); return { preview: (shot) => session.preview(change({ shot })), commit: () => session.commit() }; }, save: (shot) => save({ shot }) });
+			case "routine": return definition.routines.length > 1
+				? [select({ label: "Rutina", key: `goto:${action.id}`, value: action.routineId, choices: definition.routines.filter((item) => item.id !== routine.id).map((item) => ({ value: item.id, label: item.name })), onPick: (routineId) => save({ routineId }) })]
+				: [el("div", { class: "va-note" }, "Creá otra rutina con el botón + de arriba para poder elegirla acá.")];
 			case "signal": return [signalField(game, `signal:${action.id}`, action.signal, (signal) => save({ signal }))];
 		}
 	}

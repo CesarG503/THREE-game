@@ -37,6 +37,9 @@ export const ACTOR_LIMITS = {
 	cooldownMax: 300,
 	coordinate: 5000,
 	placeOffset: 20,
+	shotSecondsMin: 0.5,
+	shotSecondsMax: 12,
+	eyeOffset: 1,
 } as const;
 
 export interface ActorVec3 { x: number; y: number; z: number }
@@ -48,6 +51,28 @@ export interface ActorAppearance {
 	assetId: string | null;
 }
 
+/** Who or what a short shot looks at, or whose eyes it looks through. */
+export type ActorShotView = "actor" | "player" | "actor_pov" | "player_pov" | "object";
+/**
+ * A short camera moment. It is only ever played for the player who takes part in it, and always gives the camera back.
+ * Inside a dialogue message it lasts as long as the message, so `seconds` only counts on a route.
+ */
+export interface ActorShot {
+	view: ActorShotView;
+	seconds: number;
+	/** How the camera goes in and out. */
+	transition: "smooth" | "cut";
+	/** The object to show, or the one the character looks at from its own eyes. "" = the other person. */
+	objectId: string;
+	/** Emote the character plays during the shot. */
+	emoteId: string | null;
+	/** Only for "actor_pov": moves the eyes from where they are worked out, in metres for a character of scale 1. */
+	eye: { up: number; forward: number };
+}
+
+/** When the name and title show over the character. Missing = never, as in older maps. */
+export type ActorNameplate = "near" | "always";
+
 export type ActorGait = "still" | "walk" | "run";
 
 export type ActorAction =
@@ -58,7 +83,10 @@ export type ActorAction =
 	| { id: string; type: "say"; text: string; seconds: number }
 	/** Waits for a nearby player up to `waitSeconds`, then the routine goes on by itself. */
 	| { id: string; type: "talk"; conversationId: string; waitSeconds: number }
-	| { id: string; type: "signal"; signal: string };
+	| { id: string; type: "signal"; signal: string }
+	| { id: string; type: "shot"; shot: ActorShot }
+	/** Another routine of the same character; when it ends the actor comes back to this point. */
+	| { id: string; type: "routine"; routineId: string };
 
 export interface ActorRoutePoint {
 	id: string;
@@ -93,12 +121,12 @@ export type ActorChoiceResult =
 	| { type: "routine"; routineId: string };
 
 export interface ActorChoice { id: string; label: string; result: ActorChoiceResult }
-export interface ActorDialogueNode { id: string; text: string; choices: ActorChoice[] }
+export interface ActorDialogueNode { id: string; text: string; choices: ActorChoice[]; shot?: ActorShot }
 export interface ActorConversation {
 	id: string;
 	name: string;
-	/** "dialogue" = name + message + answers. "menu" = compact contextual menu. */
-	style: "dialogue" | "menu";
+	/** "dialogue" = name + message + answers. "menu" = compact contextual menu. "bubble" = over the character. */
+	style: "dialogue" | "menu" | "bubble";
 	startNodeId: string;
 	nodes: ActorDialogueNode[];
 }
@@ -124,6 +152,9 @@ export interface ActorReaction {
 export interface ActorDefinition {
 	schemaVersion: typeof ACTOR_SCHEMA_VERSION;
 	name: string;
+	/** Short line under the name, such as a job. */
+	title?: string;
+	nameplate?: ActorNameplate;
 	appearance: ActorAppearance;
 	scale: number;
 	gait: ActorGait;
@@ -196,6 +227,7 @@ export function createDefaultActor(name = "Personaje"): ActorDefinition {
 	return {
 		schemaVersion: ACTOR_SCHEMA_VERSION,
 		name,
+		nameplate: "near",
 		appearance: { kind: "skin", assetId: null },
 		scale: 1,
 		gait: "still",
@@ -204,6 +236,22 @@ export function createDefaultActor(name = "Personaje"): ActorDefinition {
 		routines: [{ id: MAIN_ROUTINE_ID, name: "Rutina principal", mode: "loop", busy: "wait", busyWaitSeconds: 10, points: [] }],
 		conversations: [],
 		reactions: [],
+	};
+}
+
+export function createDefaultShot(): ActorShot {
+	return { view: "actor", seconds: 3, transition: "smooth", objectId: "", emoteId: null, eye: { up: 0, forward: 0 } };
+}
+
+function normalizeShot(raw: unknown): ActorShot {
+	const r = isRec(raw) ? raw : {}, eye = isRec(r.eye) ? r.eye : {}, limit = ACTOR_LIMITS.eyeOffset;
+	return {
+		view: oneOf(r.view, ["actor", "player", "actor_pov", "player_pov", "object"] as const, "actor"),
+		seconds: num(r.seconds, ACTOR_LIMITS.shotSecondsMin, ACTOR_LIMITS.shotSecondsMax, 3),
+		transition: oneOf(r.transition, ["smooth", "cut"] as const, "smooth"),
+		objectId: ref(r.objectId),
+		emoteId: emote(r.emoteId) || null,
+		eye: { up: num(eye.up, -limit, limit, 0), forward: num(eye.forward, -limit, limit, 0) },
 	};
 }
 
@@ -221,6 +269,8 @@ function normalizeAction(raw: Rec): ActorAction | null {
 		case "say": return { id, type: "say", text: text(raw.text, ACTOR_LIMITS.line), seconds: num(raw.seconds, 1, 20, 4) };
 		case "talk": return { id, type: "talk", conversationId: ref(raw.conversationId), waitSeconds: num(raw.waitSeconds, 1, ACTOR_LIMITS.waitMax, 8) };
 		case "signal": return { id, type: "signal", signal: signal(raw.signal) };
+		case "shot": return { id, type: "shot", shot: normalizeShot(raw.shot) };
+		case "routine": return { id, type: "routine", routineId: ref(raw.routineId) };
 		default: return null;
 	}
 }
@@ -255,13 +305,14 @@ function normalizeConversation(raw: Rec): ActorConversation {
 			label: text(choice.label, ACTOR_LIMITS.choice, "Continuar"),
 			result: normalizeResult(choice.result),
 		})),
+		...(isRec(node.shot) ? { shot: normalizeShot(node.shot) } : {}),
 	}));
 	if (!nodes.length) nodes.push({ id: "n1", text: "Hola.", choices: [] });
 	const start = ref(raw.startNodeId);
 	return {
 		id: raw.id,
 		name: text(raw.name, ACTOR_LIMITS.name, "Conversación"),
-		style: oneOf(raw.style, ["dialogue", "menu"] as const, "dialogue"),
+		style: oneOf(raw.style, ["dialogue", "menu", "bubble"] as const, "dialogue"),
 		startNodeId: nodes.some((n) => n.id === start) ? start : nodes[0]!.id,
 		nodes,
 	};
@@ -310,6 +361,8 @@ export function normalizeActor(raw: unknown): ActorDefinition {
 	return {
 		schemaVersion: ACTOR_SCHEMA_VERSION,
 		name: text(r.name, ACTOR_LIMITS.name, base.name),
+		...(text(r.title, ACTOR_LIMITS.name) ? { title: text(r.title, ACTOR_LIMITS.name) } : {}),
+		...(r.nameplate === "near" || r.nameplate === "always" ? { nameplate: r.nameplate as ActorNameplate } : {}),
 		appearance: { kind: oneOf(look.kind, ["skin", "glb"] as const, "skin"), assetId: ref(look.assetId) || null },
 		scale: num(r.scale, ACTOR_LIMITS.scaleMin, ACTOR_LIMITS.scaleMax, 1),
 		gait: oneOf(r.gait, ["still", "walk", "run"] as const, "still"),
@@ -366,6 +419,11 @@ export function findActorIssues(
 	};
 	const checkTalk = (path: string, id: string) => { if (!conversations.has(id)) add(path, "Falta la conversación que tiene que abrir."); };
 	const checkRoutine = (path: string, id: string) => { if (!routines.has(id)) add(path, "Falta la rutina que tiene que seguir."); };
+	const checkShot = (path: string, shot: ActorShot) => {
+		if (shot.emoteId) checkEmote(path, shot.emoteId);
+		if (shot.view === "object" && !shot.objectId) add(path, "Elegí qué objeto muestra la cámara.");
+		else if (shot.objectId && (shot.view === "object" || shot.view === "actor_pov") && !lookup.hasObject(shot.objectId)) add(path, "El objeto que muestra la cámara ya no existe.");
+	};
 	const checkSignal = (path: string, value: string | undefined) => { if (!value) add(path, "Elegí una señal."); };
 
 	if (actor.idleEmoteId) checkEmote("idleEmoteId", actor.idleEmoteId);
@@ -380,6 +438,8 @@ export function findActorIssues(
 				if (action.type === "emote") checkEmote(at, action.emoteId);
 				else if (action.type === "talk") checkTalk(at, action.conversationId);
 				else if (action.type === "signal") checkSignal(at, action.signal);
+				else if (action.type === "shot") checkShot(at, action.shot);
+				else if (action.type === "routine") checkRoutine(at, action.routineId);
 				else if (action.type === "say" && !action.text) add(at, "Escribí la frase.");
 				else if (action.type === "look" && action.target === "object" && !lookup.hasObject(action.objectId ?? "")) add(at, "El objeto que tiene que mirar ya no existe.");
 			}
@@ -390,6 +450,7 @@ export function findActorIssues(
 		for (const node of conversation.nodes) {
 			const path = `conversations.${conversation.id}.nodes.${node.id}`;
 			if (!node.text) add(path, "Escribí el mensaje.");
+			if (node.shot) checkShot(path, node.shot);
 			for (const choice of node.choices) {
 				const at = `${path}.choices.${choice.id}`;
 				if (choice.result.type === "goto" && !nodes.has(choice.result.nodeId)) add(at, `«${choice.label}» lleva a un mensaje que no existe.`);

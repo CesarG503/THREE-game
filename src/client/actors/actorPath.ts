@@ -39,6 +39,20 @@ export function checkWalk(world: RAPIER.World, from: ActorVec3, to: ActorVec3, s
 	} finally { body.dispose(); }
 }
 
+/** Ground where a character fits: wide enough for its feet and with nothing in the way of its body. */
+export function pickStandable(world: RAPIER.World, ray: THREE.Ray, scale: number): { point: THREE.Vector3 | null; reason: string } {
+	const floor = pickFloor(world, ray);
+	if (!floor.point) return floor;
+	const { x, y, z } = floor.point, foot = 0.3 * scale, solid = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups = (0x0002 << 16) | 0xfffd;
+	for (const [dx, dz] of [[foot, 0], [-foot, 0], [0, foot], [0, -foot]] as const) {
+		const hit = world.castRay(new RAPIER.Ray({ x: x + dx, y: y + 0.4, z: z + dz }, { x: 0, y: -1, z: 0 }), 1, true, solid, groups);
+		if (!hit || hit.timeOfImpact > 0.9) return { point: null, reason: "Es muy angosto para pararse ahí: hacé clic en el piso" };
+	}
+	const radius = 0.32 * scale, low = 0.5 * scale, high = 1.8 * scale, half = Math.max(0.01, (high - low) / 2 - radius);
+	const blocked = world.intersectionWithShape({ x, y: y + (low + high) / 2, z }, { x: 0, y: 0, z: 0, w: 1 }, new RAPIER.Capsule(half, radius), solid, groups);
+	return blocked ? { point: null, reason: "Ahí hay algo en el medio: hacé clic en un lugar libre" } : floor;
+}
+
 /** Solid ground under a screen ray, or why nobody can stand there. */
 export function pickFloor(world: RAPIER.World, ray: THREE.Ray, maxDistance = 400): { point: THREE.Vector3 | null; reason: string } {
 	const hit = world.castRayAndGetNormal(new RAPIER.Ray(ray.origin, ray.direction), maxDistance, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, (0x0002 << 16) | 0xfffd);

@@ -63,6 +63,7 @@ export class ActorVisual {
 		}
 		this.visual.emotePlayer = this.emotePlayer;
 	}
+	get model(): THREE.Object3D | null { return this.visual?.model ?? null; }
 	setScale(scale: number) { this.scale = scale; }
 	setGait(gait: ActorGait, speed: number) { this.gait = gait === "run" ? "run" : "walk"; this.speed = speed; }
 	setVisible(visible: boolean) { this.visible = visible; }

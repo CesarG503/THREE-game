@@ -4,7 +4,7 @@ import { ActorBody } from "./ActorBody";
 import { ActorNet, type ActorRole } from "./ActorNet";
 import { ActorReactions } from "./ActorReactions";
 import { ActorRunner, type ActorWorld } from "./ActorRunner";
-import { ACTOR_OBJECT_TYPE, MAIN_ROUTINE_ID, normalizeActor, normalizePlaces, type ActorAction, type ActorChoiceResult, type ActorDefinition, type ActorReactionEffect } from "../../../server/shared/actorContract";
+import { ACTOR_OBJECT_TYPE, MAIN_ROUTINE_ID, normalizeActor, normalizePlaces, type ActorAction, type ActorChoiceResult, type ActorDefinition, type ActorReaction, type ActorReactionEffect, type ActorShot } from "../../../server/shared/actorContract";
 import type { ActorNetState } from "../../../server/shared/actorNet";
 import { findEmote } from "../character/emotes/emoteConfig";
 import type { EmoteClip } from "../character/emotes/emote.types";
@@ -30,13 +30,18 @@ interface Entry {
 	talker: string | null;
 	/** Emote on the body, whoever asked for it. */
 	emote: { id: string; loop: boolean } | null;
+	/** An emote that belongs to a camera moment of a conversation, on this screen only. */
+	shotEmote: boolean;
+	/** The route's camera moment that was last offered to a guest. */
+	shotSeen: string;
 	/** What the host last said about it, and what this host last told the others. */
 	remote: ActorNetState | null;
 	sent: string;
 }
 export interface ActorTalkTarget { uuid: string; name: string; conversationId: string; busy: boolean }
 export interface ActorLogLine { text: string; level: "info" | "warn" | "signal" }
-export interface ActorPreviewState { uuid: string | null; status: "stopped" | "playing" | "paused"; label: string; log: ActorLogLine[] }
+/** `isolated` = nobody comes near and no signal arrives: only the routine is tried. */
+export interface ActorPreviewState { isolated: boolean; uuid: string | null; status: "stopped" | "playing" | "paused"; label: string; log: ActorLogLine[] }
 
 const SCAN_SECONDS = 0.25;
 const LOAD_WAIT_SECONDS = 5;
@@ -51,7 +56,7 @@ const SAY_SECONDS = 4;
 export const TALK_REACH = 3;
 const CHEST = 1.2;
 /** Same as a character: sees walls and floors, not players or actors. */
-const SIGHT_GROUPS = (0x0002 << 16) | 0xfffd;
+export const SIGHT_GROUPS = (0x0002 << 16) | 0xfffd;
 const RIVALS = new Set(["interaction_button", "gravity_sphere", "camera_panel", "motorbike"]);
 
 const remotePosition = (player: any): THREE.Vector3 | null => player?.position ?? player?.model?.position ?? player?.targetPosition ?? null;
@@ -70,9 +75,10 @@ export class ActorSystem {
 	private sayListeners = new Set<(uuid: string, text: string, seconds: number) => void>();
 	private talkListeners = new Set<(uuid: string, conversationId: string, seconds: number) => void>();
 	private inviteListeners = new Set<(uuid: string, conversationId: string) => void>();
+	private shotListeners = new Set<(uuid: string, actionId: string, shot: ActorShot, preview: boolean) => void>();
 	private sinceScan = SCAN_SECONDS;
 	private simulating = false;
-	readonly previewState: ActorPreviewState = { uuid: null, status: "stopped", label: "Detenido", log: [] };
+	readonly previewState: ActorPreviewState = { isolated: false, uuid: null, status: "stopped", label: "Detenido", log: [] };
 
 	private sinceSend = 0;
 	private sinceFullSend = 0;
@@ -140,7 +146,14 @@ export class ActorSystem {
 		const { remote, body } = entry;
 		if (remote) {
 			body.follow(remote, dt);
-			if (remote.emoteId !== (entry.emote?.id ?? null)) {
+			// The host is on the card before `action`. The moment itself is never sent: each screen decides if it sees it.
+			const card = `${remote.routineId}:${remote.point}:${remote.action}`;
+			if (card !== entry.shotSeen) {
+				entry.shotSeen = card;
+				const action = entry.definition.routines.find((r) => r.id === remote.routineId)?.points[remote.point]?.actions[remote.action - 1];
+				if (action?.type === "shot") this.offerShot(entry.object.userData.uuid, action.id, action.shot);
+			}
+			if (!entry.shotEmote && remote.emoteId !== (entry.emote?.id ?? null)) {
 				const clip = findEmote(this.game, remote.emoteId);
 				if (clip && body.capabilities.emotes) this.playEmote(entry, clip, remote.loop); else this.stopEmote(entry);
 			}
@@ -153,6 +166,23 @@ export class ActorSystem {
 	onPreviewChange(cb: () => void) { return listen(this.previewListeners, cb); }
 	onSay(cb: (uuid: string, text: string, seconds: number) => void) { return listen(this.sayListeners, cb); }
 	onTalk(cb: (uuid: string, conversationId: string, seconds: number) => void) { return listen(this.talkListeners, cb); }
+	/** A camera moment of a route starts. */
+	onShot(cb: (uuid: string, actionId: string, shot: ActorShot, preview: boolean) => void) { return listen(this.shotListeners, cb); }
+	private offerShot(uuid: string, actionId: string, shot: ActorShot) { for (const cb of [...this.shotListeners]) cb(uuid, actionId, shot, !this.simulating); }
+	/** Pose for a camera moment while talking; null ends it. */
+	poseForShot(uuid: string, emoteId: string | null) {
+		const entry = this.actors.get(uuid);
+		if (!entry || (!emoteId && !entry.shotEmote)) return;
+		const clip = emoteId ? findEmote(this.game, emoteId) : null;
+		this.stopEmote(entry); entry.idle = false;
+		entry.shotEmote = !!clip && entry.body.capabilities.emotes;
+		if (clip && entry.shotEmote) this.playEmote(entry, clip, true);
+	}
+	/** Every character on the map, for whoever draws something over them. */
+	*list(): Generator<{ uuid: string; body: ActorBody; definition: ActorDefinition; talking: boolean }> {
+		for (const [uuid, { body, definition, talking }] of this.actors) yield { uuid, body, definition, talking: !!talking };
+	}
+	getObject(uuid: string): THREE.Object3D | null { return this.objects.get(uuid) ?? null; }
 	/** A reaction opens a conversation by itself. */
 	onInvite(cb: (uuid: string, conversationId: string) => void) { return listen(this.inviteListeners, cb); }
 	getDefinition(uuid: string): ActorDefinition | null { return this.actors.get(uuid)?.definition ?? null; }
@@ -204,6 +234,7 @@ export class ActorSystem {
 		const entry = this.actors.get(uuid);
 		if (!entry?.talking) return;
 		entry.talking = entry.talker = null;
+		this.poseForShot(uuid, null);
 		entry.runner.talkFinished();
 		entry.runner.resume();
 	}
@@ -294,12 +325,12 @@ export class ActorSystem {
 		if (player) entry.body.turnTowards(Math.atan2(player.x - entry.body.position.x, player.z - entry.body.position.z), dt);
 	}
 	/** Runs one actor for real, alone: its signals are listed, never sent, and the map data is not touched. */
-	startPreview(uuid: string): boolean {
+	startPreview(uuid: string, isolated = false): boolean {
 		this.scan();
 		const entry = this.actors.get(uuid);
 		if (!entry || this.simulating) return false;
 		this.stopPreview();
-		Object.assign(this.previewState, { uuid, status: "playing", log: [] });
+		Object.assign(this.previewState, { uuid, isolated, status: "playing", log: [] });
 		this.goHome(entry);
 		this.previewState.label = entry.runner.state.label;
 		this.notifyPreview();
@@ -307,7 +338,7 @@ export class ActorSystem {
 	}
 	pausePreview() { this.setPreviewStatus("playing", "paused"); }
 	resumePreview() { this.setPreviewStatus("paused", "playing"); }
-	restartPreview() { const { uuid } = this.previewState; if (uuid) this.startPreview(uuid); }
+	restartPreview() { const { uuid, isolated } = this.previewState; if (uuid) this.startPreview(uuid, isolated); }
 	stopPreview() {
 		const { uuid } = this.previewState;
 		if (!uuid) return;
@@ -338,14 +369,21 @@ export class ActorSystem {
 		entry.body.placeAt(entry.object.position, entry.object.rotation.y);
 		entry.talking = entry.talker = null;
 		entry.gesture = null;
+		entry.shotEmote = false;
 		this.createBrain(entry);
 		entry.idle = false;
 		entry.floorWait = 0;
 	}
 	private createBrain(entry: Entry) {
 		entry.runner = new ActorRunner(entry.definition, this.makeWorld(entry));
-		entry.reactions = new ActorReactions(entry.definition.reactions, (reaction) => this.applyEffect(entry, reaction.effect));
+		entry.reactions = new ActorReactions(entry.definition.reactions, (reaction) => this.react(entry, reaction));
 		entry.runner.onRoutineEnd = () => entry.reactions.routineEnded();
+	}
+	/** Says out loud, while trying, why the character left its routine for a moment. */
+	private react(entry: Entry, reaction: ActorReaction): boolean {
+		const done = this.applyEffect(entry, reaction.effect);
+		if (done && reaction.trigger === "near" && !["say", "signal"].includes(reaction.effect.type)) this.log(entry.object.userData.uuid, "Tu personaje está cerca: hace su reacción «Alguien se acerca» y después sigue. Con «Solo la rutina» lo probás sin interrupciones.", "signal");
+		return done;
 	}
 	private configure(entry: Entry) {
 		entry.raw = entry.object.userData.logicProperties?.actor;
@@ -411,6 +449,7 @@ export class ActorSystem {
 				if (this.reservations.get(key) === uuid) this.reservations.delete(key);
 			},
 			say: (text, seconds) => this.speak(uuid, text, seconds),
+			showShot: (actionId, shot) => this.offerShot(uuid, actionId, shot),
 			openTalk: (id, seconds) => { for (const cb of [...this.talkListeners]) cb(uuid, id, seconds); },
 			emitSignal: (signal) => this.sendSignal(uuid, signal),
 			status: (text, level) => this.log(uuid, text, level),
@@ -451,13 +490,13 @@ export class ActorSystem {
 			const player = this.nearestPlayer(entry.body.position);
 			if (entry.talking || entry.gesture?.look) this.face(entry, dt);
 			if (entry.gesture && (entry.gesture.remaining -= dt) <= 0) this.endGesture(entry);
-			entry.reactions.update(dt, player ? entry.body.position.distanceTo(player) : null, () => !!player && this.canSee(entry, player));
+			if (!previewed || !this.previewState.isolated) entry.reactions.update(dt, player ? entry.body.position.distanceTo(player) : null, () => !!player && this.canSee(entry, player));
 			entry.runner.update(dt);
 		}
 		this.updateIdle(entry, running);
 		entry.body.update(dt, standing);
 		if (previewed) {
-			const doing = entry.talking ? "Conversando" : entry.gesture ? "Reaccionando; enseguida sigue" : entry.runner.state.label;
+			const doing = entry.talking ? "Conversando" : entry.gesture ? "Reacciona a quien se acercó; enseguida sigue" : entry.runner.state.label;
 			const label = active && !standing && entry.floorWait >= FLOOR_WARNING_SECONDS ? "Sin suelo debajo" : doing;
 			if (label !== this.previewState.label) { this.previewState.label = label; this.notifyPreview(); }
 		}
@@ -466,8 +505,8 @@ export class ActorSystem {
 	private updateIdle(entry: Entry, running: boolean) {
 		const { phase, routineId, pointIndex, actionId } = entry.runner.state;
 		const action = entry.definition.routines.find((r) => r.id === routineId)?.points[pointIndex]?.actions.find((a) => a.id === actionId);
-		const busy = running && (phase === "walking" || phase === "using" || phase === "returning" || action?.type === "emote" || (!!entry.gesture && !entry.gesture.look));
-		const free = !busy && !entry.body.loading;
+		const busy = running && (phase === "walking" || phase === "using" || phase === "returning" || action?.type === "emote" || (action?.type === "shot" && !!action.shot.emoteId) || (!!entry.gesture && !entry.gesture.look));
+		const free = !busy && !entry.shotEmote && !entry.body.loading;
 		if (free && !entry.idle) {
 			const clip = findEmote(this.game, entry.definition.idleEmoteId);
 			if (clip && entry.body.capabilities.emotes) { this.playEmote(entry, clip, true); entry.idle = true; }
@@ -491,7 +530,7 @@ export class ActorSystem {
 	}
 	private add(uuid: string, object: THREE.Object3D, scene: THREE.Scene) {
 		const definition = normalizeActor(object.userData.logicProperties?.actor);
-		const entry = { object, body: new ActorBody(scene, this.game.world), definition, raw: null, emotes: null, home: new THREE.Vector3(), homeRotation: new THREE.Quaternion(), idle: false, loadWait: 0, floorWait: 0, talking: null, gesture: null, talker: null, emote: null, remote: null, sent: "" } as unknown as Entry;
+		const entry = { object, body: new ActorBody(scene, this.game.world), definition, raw: null, emotes: null, home: new THREE.Vector3(), homeRotation: new THREE.Quaternion(), idle: false, loadWait: 0, floorWait: 0, talking: null, gesture: null, talker: null, emote: null, shotEmote: false, shotSeen: "", remote: null, sent: "" } as unknown as Entry;
 		entry.body.onLoadError = () => this.log(uuid, "No se pudo cargar el modelo; se usa la apariencia básica.", "warn");
 		this.createBrain(entry);
 		this.actors.set(uuid, entry);
@@ -511,5 +550,6 @@ export class ActorSystem {
 		this.sayListeners.clear();
 		this.talkListeners.clear();
 		this.inviteListeners.clear();
+		this.shotListeners.clear();
 	}
 }

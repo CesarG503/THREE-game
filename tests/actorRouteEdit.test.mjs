@@ -55,6 +55,22 @@ test('routine and point operations handle limits, ids, removal and ordering', as
  } finally { await server.close(); }
 });
 
+test('duplicates an action next to the original with its own id and content', async () => {
+ const server = await createServer({ configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+ try {
+  const e = await server.ssrLoadModule('/src/client/ui/actors/actorRouteEdit.ts');
+  const { createDefaultActor, normalizeActor } = await server.ssrLoadModule('/server/shared/actorContract.ts');
+  let a = e.addPoint(createDefaultActor(), 'main', { pos: { x: 1, y: 0, z: 1 } }); const p = a.routines[0].points[0].id;
+  a = e.addAction(a, 'main', p, 'shot'); a = e.addAction(a, 'main', p, 'wait');
+  const first = a.routines[0].points[0].actions[0], before = structuredClone(a), b = e.duplicateAction(a, 'main', p, first.id), actions = b.routines[0].points[0].actions;
+  assert.deepEqual(a, before); assert.deepEqual(actions.map(x => x.type), ['shot', 'shot', 'wait']);
+  assert.notEqual(actions[1].id, first.id); assert.deepEqual(actions[1].shot, first.shot); assert.notEqual(actions[1].shot, actions[0].shot);
+  assert.deepEqual(normalizeActor(b), b);
+  let full = a; while (full.routines[0].points[0].actions.length < 12) full = e.duplicateAction(full, 'main', p, first.id);
+  assert.equal(e.duplicateAction(full, 'main', p, first.id), full);
+ } finally { await server.close(); }
+});
+
 test('describes every action and missing references', async () => {
  const server = await createServer({ configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
  try {
@@ -62,7 +78,12 @@ test('describes every action and missing references', async () => {
   const ctx = { emoteName: id => id === 'wave' ? 'Saludo' : null, conversationName: id => id === 'c' ? 'Terminal' : null, objectName: id => id === 'o' ? 'Puerta' : null };
   const cases = [[{ type: 'wait', seconds: 2 }, 'Espera 2 s'], [{ type: 'look', target: 'player' }, 'Mira al jugador más cercano'], [{ type: 'look', target: 'point' }, 'Mira hacia un punto'], [{ type: 'look', target: 'object', objectId: 'o' }, 'Mira a «Puerta»'], [{ type: 'emote', emoteId: 'wave', seconds: null }, 'Hace Saludo una vez'], [{ type: 'emote', emoteId: 'wave', seconds: 4 }, 'Hace Saludo durante 4 s'], [{ type: 'say', text: 'Hola', seconds: 4 }, 'Dice «Hola» (4 s) y sigue'], [{ type: 'talk', conversationId: 'c', waitSeconds: 8 }, 'Ofrece hablar «Terminal» hasta 8 s'], [{ type: 'signal', signal: 'puerta' }, 'Envía la señal «puerta»'], [{ type: 'emote', emoteId: 'missing' }, 'Elegí un emote'], [{ type: 'talk', conversationId: '' }, 'Elegí una conversación'], [{ type: 'signal', signal: '' }, 'Elegí una señal']];
   for (const [action, expected] of cases) assert.equal(d({ id: 'a', ...action }, ctx), expected);
-  assert.equal(Object.keys(ACTION_INFO).length, 6);
+  assert.equal(Object.keys(ACTION_INFO).length, 8);
+  const shot = { view: 'object', seconds: 3, transition: 'smooth', objectId: 'o', emoteId: null, eye: { up: 0, forward: 0 } };
+  assert.equal(d({ id: 'a', type: 'shot', shot }, ctx), 'La cámara muestra «Puerta» (3 s)');
+  assert.equal(d({ id: 'a', type: 'shot', shot: { ...shot, objectId: 'x' } }, ctx), 'Elegí qué objeto muestra la cámara (3 s)');
+  assert.equal(d({ id: 'a', type: 'routine', routineId: 'r' }, { ...ctx, routineName: () => 'Descanso' }), 'Empieza la rutina «Descanso»');
+  assert.equal(d({ id: 'a', type: 'routine', routineId: '' }, ctx), 'Elegí una rutina');
  } finally { await server.close(); }
 });
 

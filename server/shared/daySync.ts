@@ -1,7 +1,29 @@
 import type { DayCycleMode, ScheduleProfile, StateSignal } from "./daySchedule.js"
 
+export interface Point { x: number; y: number; z: number }
 export interface DayBlock {
+  id?: string
+  label?: string
+  x?: number
+  y?: number
+  next?: string | null
+  alternate?: string | null
   type: string
+  listen?: string
+  timeout?: number
+  history?: boolean
+  condition?: "heard" | "flag" | "players"
+  loopMode?: "forever" | "count" | "until"
+  count?: number
+  delay?: number
+  target?: "all" | "role" | "random" | "actor" | "missing" | "inactive" | "marked"
+  role?: string
+  flag?: string
+  remove?: boolean
+  checkpointMode?: "current" | "fixed" | "object" | "clear" | "return"
+  point?: Point
+  pointId?: string
+  result?: string
   duration?: number
   signalName?: string
   signalStart?: string
@@ -23,6 +45,11 @@ export const dayVisualKeys = [
 
 export interface DayPlan {
   linked: boolean
+  cycleEnabled?: boolean
+  inputs?: string[]
+  once?: string[]
+  logicDeath?: { enabled: boolean; roles: Record<string, boolean> }
+  motions?: import("./motionClock.js").MotionPlan[]
   startHour: number
   speed: number
   mode: DayCycleMode
@@ -34,10 +61,12 @@ export interface DayPlan {
 
 export interface DayControl {
   type: "dayControl"
-  action: "open" | "play" | "pause" | "stop" | "step" | "edit" | "visual"
+  action: "open" | "play" | "pause" | "stop" | "step" | "edit" | "visual" | "hold" | "release" | "cancelThread"
   revision: number
   plan?: DayPlan
+  actor?: { position: Point; role?: string }
   dir?: number
+  thread?: number
 }
 
 // Plans travel on initial sync and edits. Routine clock corrections stay small.
@@ -46,7 +75,10 @@ export interface DayState {
   revision: number
   run: number
   sequence: number
-  status: "playing" | "paused" | "stopped"
+  status: "playing" | "paused" | "stopped" | "finished"
+  flow?: FlowView
+  patch?: FlowPatch
+  syncId?: number
   serverTime: number
   seed: number
   day: number
@@ -58,10 +90,40 @@ export interface DayState {
   plan?: DayPlan
 }
 
+export interface FlowView {
+  threads: { thread: number; held?: number; index: number; at: number; iteration: number }[]
+  flags: [string, string[]][]
+  checkpoints: [string, Point | null][]
+  eliminated: [string, number][]
+  heard: [string, number, number][]
+  motions?: import("./motionClock.js").MotionState[]
+  error?: string
+}
+
+export interface FlowPatch extends Partial<Omit<FlowView, "motions">> {
+  routes: [number, import("./motionClock.js").MotionState][]
+}
+
+export interface MatchPulse {
+  type: "matchPulse"
+  run: number
+  serial: number
+  signal: string
+}
+export interface MatchSync {
+  type: "matchSync"
+  id: number
+  hidden?: boolean
+}
 export interface DaySignal {
   type: "daySignal"
   run: number
   sequence: number
   signal: string
-  action?: "end_game" | "kill_player" | "checkpoint"
+  action?: "end_game" | "kill_player" | "checkpoint" | "return"
+  serverTime?: number
+  elapsed?: number
+  targets?: string[]
+  points?: [string, Point | null][]
+  actor?: string
 }

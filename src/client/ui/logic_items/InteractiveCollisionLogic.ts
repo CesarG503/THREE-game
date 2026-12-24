@@ -135,7 +135,7 @@ export class InteractiveCollisionLogic extends LogicItem {
             chk.onchange = (e) => updateCallback('killPlayer', e.target.checked)
 
             const label = document.createElement('label')
-            label.textContent = "Trampa Mortal (Eliminar Jugador - Causa Lógica)"
+            label.textContent = "Trampa lógica (eliminar al entrar)"
             label.style.color = "#ff4d4d"
             label.style.fontSize = "11px"
             label.style.fontWeight = "bold"

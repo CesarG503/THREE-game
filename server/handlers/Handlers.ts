@@ -1,9 +1,10 @@
-import type { DayControl } from "../shared/daySync.js"
+import type { DayControl, MatchPulse, MatchSync } from "../shared/daySync.js"
 import { bounceLimit, shotLiquid } from "../shared/shotLiquid.js"
 import { shotBlast } from "../shared/shotBlast.js"
 import { shotStyle } from "../shared/shotStyle.js"
 import type { MessageRouter } from "./MessageRouter.js"
 import type {
+  MatchPoint,
   PlayerUpdateMessage,
   ChatMessage,
   MapSyncDataMessage,
@@ -181,6 +182,7 @@ export function registerHandlers(router: MessageRouter): void {
   })
 
   router.register<PlayerRespawnMessage>("playerRespawn", ({ roomId, playerId, room }) => {
+    room.days?.get(roomId)?.respawn(playerId)
     if (!room.combat.recordRespawn(roomId, playerId)) return
     room.broadcast(roomId, { type: "playerRespawned", playerId }, null)
   })
@@ -340,7 +342,36 @@ export function registerHandlers(router: MessageRouter): void {
 
   // ── Simulation ─────────────────────────────────────────────────────────
 
-  router.register<DayControl>("dayControl", ({ ws, roomId, room }, msg) => {
+  router.register<MatchPoint>("matchPoint", ({ ws, roomId, playerId, room }, msg) => {
+    if (!ws.matchHidden) room.days.get(roomId)?.savePoint(playerId, msg.point, msg.run)
+  })
+
+  router.register<MatchPulse>("matchPulse", ({ ws, roomId, room, playerId }, msg) => {
+    if (ws.matchHidden || typeof msg.signal !== "string" || msg.signal.length > 256 ||
+      !Number.isSafeInteger(msg.serial) || msg.serial <= (ws.lastPulse ?? 0)) return
+    const now = Date.now()
+    if (!ws.pulseQuota || now - ws.pulseQuota.since >= 1000) ws.pulseQuota = { since: now, count: 0 }
+    if (++ws.pulseQuota.count > 64) return
+    ws.lastPulse = msg.serial
+    room.days.get(roomId)?.pulse(msg.signal, playerId, msg.run, now)
+  })
+
+  router.register<MatchSync>("matchSync", ({ ws, roomId, room }, msg) => {
+    if (!Number.isSafeInteger(msg.id)) return
+    ws.matchHidden = true
+    if (msg.hidden) return
+    const state = room.days.get(roomId)?.snapshot()
+    ws.matchHidden = false
+    room.send(ws, { type: "matchSynced", id: msg.id, state, serverTime: Date.now(), players: room.getRoomPlayers(roomId) })
+  })
+
+  router.register<DayControl>("dayControl", ({ ws, roomId, room, playerId }, msg) => {
+    // An automatic Play can precede the first periodic player update.
+    const player = room.getPlayer(roomId, playerId)
+    if (player && msg.actor && (msg.action === "open" || msg.action === "play")) {
+      player.position = safeVector(msg.actor.position)
+      if (typeof msg.actor.role === "string") player.state.roleId = msg.actor.role.slice(0, 128)
+    }
     room.days.get(roomId)?.control(msg, ws.editor === true)
   })
 

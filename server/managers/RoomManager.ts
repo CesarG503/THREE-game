@@ -16,6 +16,7 @@ import { CombatTracker } from "../game/CombatTracker.js"
  */
 export class RoomManager {
   // A room name may be reused. Finite races belong to one lifetime of the room.
+  private resumes = new Map<string, Map<string, Pick<PlayerData, "id" | "position" | "state">>>()
   readonly days = new Map<string, RoomDayCycle>()
   readonly paint = new Map<string,RoomPaint>()
   private races = new Map<string, { session: string; finishers: Map<string, Map<string, number>> }>()
@@ -131,6 +132,15 @@ export class RoomManager {
 
   // ── Join / Leave ───────────────────────────────────────────────────────
 
+  resume(roomId: string, token?: string) {
+    const entries = this.resumes.get(roomId)
+    if (!entries || !token) return
+    const record = entries.get(token)
+    if (!record || this.getSocket(roomId, record.id)) return
+    entries.delete(token)
+    return record
+  }
+
   addPlayer(
     roomId: string,
     playerId: string,
@@ -141,7 +151,12 @@ export class RoomManager {
     const room    = this.getOrCreateRoom(roomId)
     const sockets = this.getOrCreateSockets(roomId)
 
-    if (!room.size) this.days.set(roomId, new RoomDayCycle(msg => this.broadcast(roomId, msg)))
+    if (!room.size) {
+      this.resumes.set(roomId, new Map())
+      this.days.set(roomId, new RoomDayCycle(msg => this.broadcast(roomId, msg), () =>
+        Array.from(room.values(), p => ({ id: p.id, role: p.state?.roleId, position: p.position,
+          alive: !this.combat.isDead(roomId, p.id) }))))
+    }
     if (!room.size) this.paint.set(roomId,new RoomPaint())
     if (!room.size) this.races.set(roomId, { session: randomUUID(), finishers: new Map() })
     room.set(playerId, {
@@ -171,6 +186,13 @@ export class RoomManager {
     const room    = this.rooms.get(roomId)
     const sockets = this.roomSockets.get(roomId)
 
+    const token = sockets?.get(playerId)?.resumeToken
+    const player = room?.get(playerId)
+    const entries = this.resumes.get(roomId)
+    if (token && player && entries) {
+      if (entries.size >= 512) entries.delete(entries.keys().next().value!)
+      entries.set(token, { id: player.id, position: player.position, state: player.state })
+    }
     room?.delete(playerId)
     sockets?.delete(playerId)
     this.combat.removePlayer(roomId, playerId)
@@ -179,6 +201,7 @@ export class RoomManager {
       this.rooms.delete(roomId)
       this.days.get(roomId)?.dispose()
       this.days.delete(roomId)
+      this.resumes.delete(roomId)
       this.paint.delete(roomId)
       this.races.delete(roomId)
       this.roomSockets.delete(roomId)
@@ -225,8 +248,16 @@ export class RoomManager {
     const sockets = this.roomSockets.get(roomId)
     if (!sockets) return
 
+    if (message.type === "daySignal" && message.action === "return") {
+      for (const [id, position] of message.points ?? []) {
+        if (position) this.updatePlayer(roomId, id, { position })
+      }
+    }
     const payload = JSON.stringify(message)
     for (const [id, client] of sockets) {
+      if (client.matchHidden && (message.type === "daySignal" || message.type === "dayState" ||
+        message.type === "playerUpdate" || message.type === "playerShoot" ||
+        message.type === "playerAction" && message.actionType === "spawn-effect")) continue
       if (id !== excludeId && client.readyState === WebSocket.OPEN) {
         client.send(payload)
       }

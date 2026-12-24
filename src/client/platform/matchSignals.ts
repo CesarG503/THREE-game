@@ -1,0 +1,94 @@
+import type { DayBlock, DayPlan } from "../../../server/shared/daySync"
+import type { MotionPlan } from "../../../server/shared/motionClock"
+import { checkpointSignals } from "../checkpoints/CheckpointCircuit"
+import { environmentSignals } from "./dayCycle"
+
+export interface MatchSignal { id: string; name: string; group: string; input: boolean; once?: boolean }
+
+export function matchSignals(game: any, blocks: DayBlock[] = []) {
+  const list = new Map<string, MatchSignal>()
+  const add = (id: string | undefined, name: string, group: string, input = false, once = false) => {
+    if (id && !list.has(id)) list.set(id, { id, name, group, input, once })
+  }
+  const scene = game.sceneManager?.scene
+  scene?.traverse((obj: any) => {
+    const d = obj.userData, p = d.logicProperties ?? {}
+    const label = p.name || d.customName || p.signalName || obj.name || d.uuid?.slice(0, 8)
+    if (d.mapObjectType === "interaction_button") add(d.uuid, label, "Botones", true, p.oneShot)
+    if (d.mapObjectType === "gravity_sphere") add(d.uuid, label, "Gravedad", true, p.oneShot)
+    if (d.mapObjectType === "interactive_collision") {
+      add(d.uuid, label + " · Entrada", "Colisiones", true)
+      add(d.uuid + ":exit", label + " · Salida", "Colisiones", true)
+    }
+    if (d.mapObjectType === "checkpoint_collision") {
+      add(p.pointSignal, p.pointSignal, "Circuitos", true)
+      add(p.lapSignal, p.lapSignal, "Circuitos", true)
+    }
+  })
+  if (scene) for (const { id, name } of checkpointSignals(scene)) add(id, name, "Circuitos", true)
+  for (const [id, name] of [["player_death", "Muerte"], ["death_report","Reporte"], ["death_switch_loadout","Cambio de equipo"], ["player_respawn","Reaparición"]]) {
+    add(id, name, "Jugador", true)
+  }
+  for (const [id, name] of environmentSignals(game.environmentConfig)) add(id, name, "Entorno")
+  for (const b of blocks) {
+    if (b.type === "emit_signal" || b.type === "start_signal") add(b.signalName, b.label || "Emitir", "Partida")
+    add(b.result, b.label || "Resultado", "Partida")
+    add(b.signalStart, "Inicio del tiempo", "Partida")
+    for (const item of b.intervalSignals ?? []) add(item.signal, item.time + " s", "Partida")
+    add(b.signalEnd, "Fin del tiempo", "Partida")
+  }
+  for (const b of blocks) add(b.listen, b.listen, "Personalizadas", true)
+  return [...list.values()]
+}
+
+function names(ids: any[], single?: string) {
+  return (ids?.length ? ids.flatMap(v => typeof v === "string" ? [v] : [v?.id, v?.name]) : [single])
+    .filter(v => typeof v === "string" && v.length)
+}
+
+export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "inputs" | "once" | "motions" | "blocks" | "logicDeath"> {
+  const signals = matchSignals(game, blocks)
+  const motions: MotionPlan[] = []
+  const scene = game.sceneManager?.scene
+  const points = new Map<string, {x: number; y: number; z: number}>()
+  for (const obj of scene?.children ?? []) {
+    const { uuid, logicProperties: p } = obj.userData
+    if (!uuid) continue
+    const { x, y, z } = obj.position
+    points.set(uuid, { x, y: y + 0.5, z })
+    if (!p) continue
+    const toggle = names([p.targetUuid, p.triggerButtonUuid])
+    if (toggle.length && !p.sequences?.length && p.active !== undefined) {
+      motions.push({ object: uuid, index: -1, active: !!p.active, loop: false, start: [], toggle, steps: [] })
+    }
+    p.sequences?.forEach((seq: any, index: number) => {
+      const path = seq.waypoints
+      if (!path?.length) return
+      let anchor = obj.position
+      const steps = path.map((wp: any, i: number) => {
+        if (wp.x != null) anchor = wp
+        const next = path[(i + 1) % path.length]
+        const distance = next.x == null || next.teleport || !seq.loop && i === path.length - 1 ? 0 :
+          Math.hypot(next.x - anchor.x, next.y - anchor.y, next.z - anchor.z)
+        return { hold: Math.max(0, Number(wp.delay) || 0), travel: distance < 0.05 ? 0 : distance / Math.max(0.01, seq.speed || 2),
+          wait: wp.type === "wait_signal" ? names(wp.signalIds, wp.signalId) : [] }
+      })
+      motions.push({ object: uuid, index, active: !!seq.active, loop: !!seq.loop, steps,
+        start: seq.triggerType === "signal" ? names(seq.triggerSignals, seq.triggerSignal) : [], toggle: index === 0 ? toggle : [] })
+    })
+  }
+  const wanted = new Set(blocks.map(b => b.listen))
+  const baseMode = game.deathManager?.getBaseActiveMode?.()
+  const logicDeath = baseMode && {
+    enabled: !!baseMode.enabledCauses.logic,
+    roles: Object.fromEntries(Object.keys(baseMode.roleModeAssignments ?? {}).map(role =>
+      [role, !!game.deathManager.getActiveMode(role).enabledCauses.logic]))
+  }
+  for (const m of motions) for (const id of [...m.toggle,...m.start,...m.steps.flatMap(s => s.wait)]) wanted.add(id)
+  return {
+    logicDeath,
+    inputs: signals.filter(s => s.input && (s.once || wanted.has(s.id)) && !["kill_player","trap_kill","checkpoint","set_checkpoint"].includes(s.id)).map(s => s.id),
+    once: signals.filter(s => s.once).map(s => s.id), motions,
+    blocks: blocks.map(b => b.checkpointMode === "object" && b.pointId ? { ...b, point: points.get(b.pointId) } : b)
+  }
+}

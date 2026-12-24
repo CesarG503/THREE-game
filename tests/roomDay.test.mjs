@@ -52,8 +52,9 @@ function client(editor, plan = makePlan()) {
 }
 
 function view({ game, sync, net }, now) {
+  const previous = net.serverNow;
   net.serverNow = () => now;
-  sync.update();
+  try { sync.update(); } finally { net.serverNow = previous; }
   const env = game.environmentConfig;
   const sample = interpolateTimelineState(env.dayNightTimeline, env.timeOfDay, game.dayCycle?.nextMidnight, true);
   return { day: game.dayCycle?.day, profile: env.activeTimelineProfileId, state: env.selectedEnvironmentStateId,
@@ -262,4 +263,164 @@ test("manual playback and live camera edits retain the room clock, then reset to
   assert.equal(b.game.dayCycle, undefined);
   assert.equal(b.game.environmentConfig.timeOfDay, 12);
   assert.equal(b.game.sceneManager.cameraShaders.roomTime, undefined);
+});
+
+const participants = () => ["a", "b", "c", "d"].map((id, i) => ({
+  id, role: i < 2 ? "blue" : "red", position: { x: i, y: 1, z: 2 }
+}));
+
+function graph(blocks, extra = {}) {
+  const messages = [];
+  const day = new RoomDayCycle(msg => messages.push(structuredClone(msg)), participants, false);
+  const plan = { ...makePlan(), cycleEnabled: false, inputs: ["switch","gate","safe"], blocks, ...extra };
+  day.control({ action: "play", plan, revision: 0 }, true, 0);
+  return { day, messages, signals: () => messages.filter(m => m.type === "daySignal" && !m.action).map(m => m.signal) };
+}
+
+test("signal listeners resume only their lane, join exactly once and retain the triggering player", () => {
+  const { day, signals } = graph([
+    { type:"fork", next:"listen", alternate:"clock" },
+    { id:"listen", type:"wait_signal", listen:"switch", timeout:5, alternate:"late" },
+    { type:"property", target:"actor", flag:"key" },
+    { type:"condition", condition:"flag", flag:"key", next:"join", alternate:"late" },
+    { id:"clock", type:"time_wait", duration:4, next:"join", signalStart:"timer", intervalSignals:[{time:2, signal:"two"}] },
+    { id:"join", type:"join" },
+    { type:"checkpoint", target:"actor", result:"saved", next:null },
+    { id:"late", type:"emit_signal", signalName:"late" }
+  ]);
+  assert.deepEqual(day.snapshot(500).flow.threads.map(t => t.index), [1,4]);
+  day.pulse("switch","b",1,1000);
+  assert.deepEqual(day.snapshot(1500).flow.flags, [["b",["key"]]]);
+  assert.deepEqual(day.snapshot(1500).flow.threads.map(t => t.index), [5,4]);
+  day.pulse("switch","c",1,2000);
+  const final = day.snapshot(4500);
+  assert.equal(final.status,"finished");
+  assert.deepEqual(final.flow.checkpoints, [["b",{x:1,y:1,z:2}]]);
+  assert.deepEqual(signals(),["timer","switch","two","switch","saved"]);
+});
+
+test("timeout branches, paused input, repeat counts, conditional exit and a guard for cycles without waits", () => {
+  const { day, signals } = graph([
+    {type:"wait_signal",listen:"switch",timeout:2,alternate:"loop",next:null},
+    {type:"loop_game",id:"loop",loopMode:"count",count:3,delay:0.25,alternate:"tick",next:"until"},
+    {type:"emit_signal",id:"tick",signalName:"pulse",next:"loop"},
+    {type:"loop_game",id:"until",loopMode:"until",listen:"gate",delay:0.2,alternate:"work",next:"done"},
+    {type:"emit_signal",id:"work",signalName:"work",next:"until"},
+    {type:"emit_signal",id:"done",signalName:"done"}
+  ]);
+  day.control({action:"pause",revision:1},true,500);
+  day.pulse("switch","a",1,5000);
+  day.control({action:"play",revision:2},true,5500);
+  day.pulse("gate","a",1,8200);
+  assert.deepEqual(signals(),["pulse","pulse","pulse","work","work","gate","done"]);
+  const broken = graph([{type:"condition",id:"x",alternate:"x"}]).day.snapshot(1);
+  assert.match(broken.flow.error,/Bucle sin espera/);
+  assert.equal(broken.status,"finished");
+});
+
+test("trap victims are selected once by role, sample without replacement, flag and individual action", () => {
+  for (const [target, expected] of [["role",["c","d"]],["inactive",["a","c","d"]],["missing",["a","c","d"]],["marked",["b"]],["random",null]]) {
+    const { day, messages } = graph([
+      {type:"wait_signal",listen:"safe"},
+      {type:"property",target:"actor",flag:"shield"},
+      {type:"logic_trap",target,flag:"shield",listen:"safe",role:"red",count:2}
+    ]);
+    day.pulse("safe","b",1,500);
+    const victims = messages.find(m => m.action === "kill_player").targets;
+    if (expected) assert.deepEqual(victims,expected);
+    else assert.equal(new Set(victims).size, 2);
+    assert.deepEqual(day.snapshot(1000).flow.eliminated.map(([id]) => id), victims);
+  }
+});
+
+test("logic traps respect role immunity before selecting victims or emitting deaths", () => {
+  for (const enabled of [true, false]) {
+    const { day, signals } = graph([{type:"logic_trap",target:"random",count:4}], {
+      inputs:["player_death"], logicDeath:{ enabled, roles:{red:!enabled} }
+    });
+    assert.deepEqual(day.snapshot(1).flow.eliminated.map(([id]) => id).sort(), enabled ? ["a","b"] : ["c","d"]);
+    assert.deepEqual(signals(), ["player_death", "player_death"]);
+  }
+});
+
+test("a late snapshot seeks an object past many loops and sends only changed clocks", async () => {
+  const { MotionClock } = await vite.ssrLoadModule("/server/shared/motionClock.ts");
+  const path = {object:"door",index:0,active:false,loop:true,start:["switch"],toggle:[],
+    steps:[{hold:0,travel:2,wait:[]},{hold:1,travel:2,wait:[]}]};
+  const { day, messages } = graph([{type:"wait_signal",listen:"gate"}],{
+    once:["switch"], motions:[path,...Array.from({length:300},(_,i)=>({...path,object:"other"+i,start:[]}))]
+  });
+  day.pulse("switch","a",1,1000);
+  day.pulse("switch","a",1,1100);
+  const changed = messages.filter(m => m.patch?.routes.length);
+  assert.equal(changed.length,1);
+  assert.equal(changed[0].patch.routes.length,1);
+  assert.ok(JSON.stringify(changed[0]).length < 700);
+  const snapshot = day.snapshot(50002000);
+  const route = new MotionClock(path);
+  route.state = snapshot.flow.motions[0];
+  assert.deepEqual(route.sample(snapshot.totalTime),{index:0,alpha:0.5});
+  const wait = new MotionClock({...path,active:true,steps:[{hold:1,travel:1,wait:["x"]},{hold:0,travel:2,wait:[]}]});
+  assert.deepEqual(wait.sample(99999),{index:0,alpha:0});
+  wait.pulse("x",99999);
+  assert.equal(wait.sample(99999.75).alpha,0.75);
+  assert.deepEqual(wait.sample(100010),{index:0,alpha:0});
+});
+
+test("hidden sockets receive a compact current state on return; a rotated resume token preserves identity", async () => {
+  const room = new RoomManager(), router = new MessageRouter();
+  registerHandlers(router);
+  const join = (resumeToken,editor=false) => {
+    const messages = [];
+    const ws = { readyState:WebSocket.OPEN, send:s=>messages.push(JSON.parse(s)) };
+    handleJoinRoom(ws,{type:"joinRoom",roomId:"match",playerName:"Example",editor,resumeToken},room);
+    const ctx={ws,room,roomId:"match",playerId:ws.playerId};
+    return {ws,messages,send:msg=>router.dispatch(ctx,msg)};
+  };
+  const a=join(undefined,true), b=join();
+  const plan={...makePlan(),cycleEnabled:false,inputs:["switch"],blocks:[
+    {type:"wait_signal",listen:"switch"},{type:"checkpoint",checkpointMode:"fixed",point:{x:1,y:2,z:3}},
+    {type:"emit_signal",signalName:"burst"},{type:"time_wait",duration:90}
+  ]};
+  await a.send({type:"dayControl",action:"play",revision:0,plan});
+  await b.send({type:"matchSync",id:1,hidden:true});
+  b.messages.length=0;
+  const msg = {type:"matchPulse",run:1,serial:1,signal:"switch"};
+  await a.send(msg);
+  await a.send(msg);
+  room.days.get("match").tick(Date.now()+4000);
+  assert.equal(b.messages.length,0);
+  await b.send({type:"matchSync",id:2});
+  assert.deepEqual(b.messages.map(m=>m.type),["matchSynced"]);
+  const snap=b.messages[0].state;
+  assert.equal(snap.currentIndex,3);
+  assert.ok(snap.timer>3.9);
+  assert.equal(snap.flow.heard.find(([id])=>id==="switch")[1],1);
+  assert.equal(a.messages.filter(m=>m.signal==="burst").length,1);
+  const identity=b.ws.playerId, token=b.ws.resumeToken;
+  room.removePlayer("match",identity);
+  const c=join(token);
+  assert.equal(c.ws.playerId,identity);
+  assert.notEqual(c.ws.resumeToken,token);
+  assert.ok(c.messages[0].dayState.flow.checkpoints.some(([id])=>id===identity));
+  assert.equal(c.messages.filter(m=>m.type==="daySignal").length,0);
+  room.removePlayer("match",identity);
+  room.removePlayer("match",a.ws.playerId);
+  assert.equal(room.days.size,0);
+});
+
+test("one lane can be held and resumed while its sibling keeps the original deadline", () => {
+  const {day, signals} = graph([
+    {type:"fork",next:"a",alternate:"b"},
+    {type:"time_wait",id:"a",duration:3,signalEnd:"A",next:null},
+    {type:"time_wait",id:"b",duration:4,signalEnd:"B",next:null}
+  ]);
+  day.control({action:"hold",thread:1,revision:1},true,1000);
+  assert.equal(day.snapshot(5000).flow.threads[0].held,1);
+  assert.deepEqual(signals(),["B"]);
+  day.control({action:"release",thread:1,revision:2},true,5500);
+  day.tick(7490);
+  assert.deepEqual(signals(),["B"]);
+  day.tick(7500);
+  assert.deepEqual(signals(),["B","A"]);
 });

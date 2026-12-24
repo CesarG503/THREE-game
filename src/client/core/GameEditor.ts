@@ -875,6 +875,7 @@ export function updateButtonInteraction(this: any, dt: number) {
 }
 
 export function emitSignal(this: any, signalId: string) {
+	if (this.roomDay?.input(signalId)) return;
 	console.log("Emitting Signal:", signalId);
 
 	if (signalId === "kill_player" || signalId === "trap_kill") {
@@ -892,6 +893,7 @@ export function emitSignal(this: any, signalId: string) {
 
 	if (this.sceneManager && this.sceneManager.scene) {
 		this.sceneManager.scene.traverse((obj: any) => {
+			if (this.roomDay?.manages(obj.userData.uuid)) return;
 			if (obj.userData.logicProperties && obj.userData.logicProperties.sequences) {
 				obj.userData.logicProperties.sequences.forEach((seq: any) => {
 					const signalMatches = (targetId: any, targetIds: any) => {
@@ -1027,12 +1029,13 @@ export function updateCollisionLogic(this: any, dt: number) {
 					}
 				}
 
-				if (props.triggerOnEnter || props.triggerOnTouch) {
+				if (props.triggerOnEnter || props.triggerOnTouch || this.roomDay?.listens(obj.userData.uuid)) {
 					console.log("Interactive Collision Triggered:", obj.userData.uuid);
 					this.emitSignal(obj.userData.uuid);
 				}
 			} else if (!intersects && props._isInside) {
 				props._isInside = false;
+				if (this.roomDay?.listens(obj.userData.uuid + ":exit")) this.emitSignal(obj.userData.uuid + ":exit");
 			}
 
 			if (intersects && (props.killPlayer || props.isTrap || props.action === "kill_player")) {
@@ -1191,8 +1194,9 @@ export function updateMovementLogic(this: any, dt: number) {
 				if (!obj.userData.logicProperties.isPreviewing) return;
 			}
 
-			sequences.forEach((seq: any) => {
-				if (!seq.active) return;
+			sequences.forEach((seq: any, routeIndex: number) => {
+				const sample = this.roomDay?.motion(obj.userData.uuid, routeIndex);
+				if (!seq.active && !sample) return;
 				if (!seq.waypoints || seq.waypoints.length === 0) return;
 				seq.waypoints.forEach((wp: any) => normalizeMovementWaypoint(wp, obj));
 
@@ -1205,6 +1209,23 @@ export function updateMovementLogic(this: any, dt: number) {
 				if (!obj.userData.rigidBody) return;
 
 				const waypoints = seq.waypoints;
+				if (sample) {
+					const wp = waypoints[sample.index];
+					if (!wp) return;
+					const next = waypoints[(sample.index + 1) % waypoints.length];
+					const from = wp.x != null ? wp : waypoints.slice(0, sample.index).reverse().find((w: any) => w.x != null);
+					if (!from) return;
+					if (!sample.alpha || next.x == null) applyWaypoint(obj, from);
+					else {
+						const a = sample.alpha;
+						applyTransform(obj, {
+							x: THREE.MathUtils.lerp(from.x, next.x, a),
+							y: THREE.MathUtils.lerp(from.y, next.y, a),
+							z: THREE.MathUtils.lerp(from.z, next.z, a)
+						}, interpolateWaypointRotation(from, next, a, obj), interpolateWaypointScale(from, next, a, obj));
+					}
+					return;
+				}
 				const idx = state.wpIndex;
 				const nextIdx = (idx + 1) % waypoints.length;
 

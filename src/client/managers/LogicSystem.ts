@@ -547,7 +547,7 @@ export class LogicSystem {
 
 	playConfig(isFromNetwork = false, snapshot?: { day: number; seed: number; hour: number }) {
 		const link = this.gameConfig.environmentCycle;
-		if (!isFromNetwork && (link?.enabled || this.game.roomDay?.linked) && this.game.roomDay?.control("play", true)) return;
+		if (!isFromNetwork && (link?.enabled || this.gameConfig.sequences?.length || this.game.roomDay?.linked) && this.game.roomDay?.control("play", true)) return;
 		if (!this.gameConfig.sequences.length && !link?.enabled) return;
 		if (link?.enabled && this.game.environmentConfig) {
 			const env = this.game.environmentConfig;
@@ -689,7 +689,7 @@ export class LogicSystem {
 	}
 
 	updateGameLogic(dt: number) {
-		if (this.game.roomDay?.linked) return;
+		if (this.game.roomDay?.linked) return this.game.roomDay.advanceLocal(dt);
 
 		// Highlight UI even if paused/stopped if index exists (Visualization)
 		if (this.configPanel) {

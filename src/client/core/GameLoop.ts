@@ -336,6 +336,12 @@ export function animate(this: any) {
 	// Death experiences can slow or freeze the LOCAL simulation. Network
 	// interpolation and the camera always use real time (rawDt).
 	const rawDt = this.clock.getDelta();
+	if (this.networkManager?.awaitingMatch) return;
+	if (rawDt > 2 && this.networkManager?.isConnected && this.networkManager.supportsRoomDay) {
+		this.networkManager.syncMatch(false);
+		return;
+	}
+	if (!this.constructionMenu) this.roomDay?.advanceLocal(rawDt);
 	const timeScale = typeof this.deathManager?.worldTimeScale === "number" ? Math.max(0, Math.min(1, this.deathManager.worldTimeScale)) : 1;
 	const dt = rawDt * timeScale;
 

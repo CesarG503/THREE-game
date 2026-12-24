@@ -1,4 +1,4 @@
-import type { DayControl, DaySignal, DayState } from "./shared/daySync.js"
+import type { DayControl, DaySignal, DayState, MatchPulse, MatchSync } from "./shared/daySync.js"
 import type { WebSocket } from "ws"
 import type { PlayerKilledEvent } from "./game/deathSchema.js"
 
@@ -50,6 +50,10 @@ export interface PlayerData {
 // ── Extended WebSocket ────────────────────────────
 export interface ExtendedWebSocket extends WebSocket {
   editor?: boolean
+  matchHidden?: boolean
+  lastPulse?: number
+  pulseQuota?: { since: number; count: number }
+  resumeToken?: string
   playerId?: string
   roomId?: string
 }
@@ -59,8 +63,15 @@ export interface BaseMessage {
   type: string
 }
 
+export interface MatchPoint {
+  type: "matchPoint"
+  run: number
+  point: Vector3
+}
+
 export interface JoinRoomMessage extends BaseMessage {
   type: "joinRoom"
+  resumeToken?: string
   editor?: boolean
   roomId?: string
   playerName?: string
@@ -209,6 +220,9 @@ export type PaintContact = {
 
 export type IncomingMessage =
   | DayControl
+  | MatchPulse
+  | MatchPoint
+  | MatchSync
   | PaintContact
   | JoinRoomMessage
   | PlayerUpdateMessage
@@ -230,7 +244,10 @@ export type IncomingMessage =
 // ── Outgoing Messages ─────────────────────────────
 export interface WelcomeMessage extends BaseMessage {
   type: "welcome"
+  resumePosition?: Vector3
+  resumeToken?: string
   daySync?: boolean
+  matchSync?: boolean
   dayState?: DayState
   serverTime?: number
   raceSession?: string
@@ -264,6 +281,7 @@ export interface RequestMapSyncMessage extends BaseMessage {
 
 export type OutgoingMessage =
   | DayState
+  | { type: "matchSynced"; id: number; serverTime: number; state?: DayState; players: PlayerData[] }
   | DaySignal
   | import("./shared/PaintGrid.js").PaintMessage
   | WelcomeMessage

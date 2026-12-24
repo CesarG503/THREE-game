@@ -1,5 +1,6 @@
+import { MatchFlow, validFlow, type Participant, type Output } from "../shared/MatchFlow.js"
 import { DaySchedule, type ScheduleProfile, type StateSignal } from "../shared/daySchedule.js"
-import type { DayControl, DayPlan, DaySignal, DayState } from "../shared/daySync.js"
+import type { DayControl, DayPlan, DaySignal, DayState, Point } from "../shared/daySync.js"
 
 const validName = (s: unknown) => s == null || typeof s === "string" && s.length <= 256
 const validIntervals = (items?: StateSignal[]) => items == null || Array.isArray(items) && items.every(
@@ -27,7 +28,7 @@ function validPlan(p?: DayPlan): p is DayPlan {
       previous = k.time
     }
   }
-  return ids.has(p.activeId) && p.blocks.every(b => typeof b?.type === "string" &&
+  return ids.has(p.activeId) && validFlow(p) && p.blocks.every(b => typeof b?.type === "string" &&
     validName(b.signalName) && validName(b.signalStart) && validName(b.signalEnd) && validName(b.message) &&
     validIntervals(b.intervalSignals) && (b.type !== "time_wait" || Number.isFinite(b.duration) && b.duration! >= 0))
 }
@@ -42,27 +43,41 @@ export class RoomDayCycle {
   private status: DayState["status"] = "stopped"
   private at = 0
   private lastUpdate = 0
-  private index = 0
-  private timer = 0
+  private flow?: MatchFlow
   private total = 0
   private interval?: ReturnType<typeof setInterval>
 
-  constructor(private broadcast: (msg: DayState | DaySignal) => void) {}
+  constructor(private broadcast: (msg: DayState | DaySignal) => void,
+    private players: () => Participant[] = () => [], private automatic = true) {}
+
+  private schedule() {
+    if (!this.automatic) return
+    this.interval = setInterval(() => this.tick(), 40)
+    this.interval.unref?.()
+  }
 
   dispose() {
     clearInterval(this.interval)
     this.interval = undefined
   }
 
-  private emit = (signal: string, action?: DaySignal["action"]) => {
-    this.broadcast({ type: "daySignal", run: this.run, sequence: ++this.sequence, signal, action })
+  private output = (event: Output) => {
+    this.broadcast({ type: "daySignal", run: this.run, sequence: ++this.sequence, serverTime: this.at, ...event })
+  }
+
+  private emit = (signal: string) => {
+    if (this.flow) this.flow.signal(signal)
+    else this.output({ signal })
   }
 
   private state(full: boolean): DayState {
+    const main = this.flow?.current
     return {
       type: "dayState", revision: this.revision, run: this.run, sequence: this.sequence,
       status: this.status, serverTime: this.at, seed: this.clock.seed, day: this.clock.day, hour: this.clock.hour,
-      profileId: this.clock.pick(this.clock.day).id, currentIndex: this.index, timer: this.timer,
+      profileId: this.clock.pick(this.clock.day).id, currentIndex: main?.index ?? 0, timer: main ? (main.held ?? this.total) - main.at : 0,
+      flow: full ? this.flow?.view() : undefined,
+      patch: !full && this.flow?.changed ? this.flow.patch() : undefined,
       totalTime: this.total, ...(full ? { plan: this.plan } : {})
     }
   }
@@ -77,6 +92,7 @@ export class RoomDayCycle {
   private publish(full = false) {
     this.lastUpdate = this.at
     this.broadcast(this.state(full))
+    this.flow?.published()
   }
 
   control(msg: DayControl, editor: boolean, now = Date.now()) {
@@ -86,20 +102,20 @@ export class RoomDayCycle {
     const { plan, action } = msg
     if (action === "open" || action === "edit" || action === "play" && plan) {
       if (!validPlan(plan) || (action === "edit" && plan.linked)) return
-      if (action === "play" && this.status !== "stopped" && this.plan.linked === plan.linked) return
+      if (action === "play" && (this.status === "paused" || this.status === "playing") && this.plan.linked === plan.linked) return
       this.dispose()
       this.plan = plan
-      for (const b of plan.blocks) b.intervalSignals?.sort((a, b) => a.time - b.time)
+      this.flow = plan.linked ? new MatchFlow(plan, this.players, this.output) : undefined
       this.clock = new DaySchedule(plan.profiles, action === "edit" ? "single" : plan.mode, plan.activeId, plan.startHour)
       this.status = action === "edit" ? "stopped" : "playing"
       this.run++
       this.at = now
-      this.index = this.timer = this.total = 0
+      this.total = 0
       this.revision++
       this.publish(true)
       if (action !== "edit") {
-        this.clock.start(this.emit)
-        this.interval = setInterval(() => this.tick(), 40).unref()
+        if (plan.cycleEnabled !== false) this.clock.start(this.emit)
+        this.schedule()
       }
       return
     }
@@ -110,16 +126,22 @@ export class RoomDayCycle {
     } else if (action === "play" && this.status === "paused") {
       this.at = now
       this.status = "playing"
-      this.interval = setInterval(() => this.tick(), 40).unref()
+      this.schedule()
     } else if (action === "pause" && this.status === "playing") {
       this.status = "paused"
       this.dispose()
     } else if (action === "stop") {
       this.stop()
       return
+    } else if ((action === "hold" || action === "release" || action === "cancelThread") && msg.thread != null) {
+      if (!this.flow?.controlThread(msg.thread, action)) return
+      if (this.flow.finished) {
+        this.flush()
+        return
+      }
     } else if (action === "step" && this.plan.linked && (msg.dir === 1 || msg.dir === -1)) {
-      this.index = Math.max(0, Math.min(this.plan.blocks.length, this.index + msg.dir))
-      this.timer = 0
+      if (!this.flow || !this.plan.blocks.length) return
+      this.flow.step(Math.max(0, Math.min(this.plan.blocks.length - 1, (this.flow.current?.index ?? 0) + msg.dir)))
     } else return
     this.revision++
     this.publish(action === "visual")
@@ -128,72 +150,49 @@ export class RoomDayCycle {
   private stop() {
     this.dispose()
     this.status = "stopped"
-    this.index = this.timer = this.total = 0
+    this.flow = undefined
+    this.total = 0
     this.clock.seek(0, this.plan.linked ? this.plan.startHour : 12)
     this.revision++
     this.publish()
   }
 
-  private advance(seconds: number) {
-    this.clock.advance(seconds, this.plan.speed, this.emit)
-    this.total += seconds
+  pulse(signal: string, playerId: string, run: number, now = Date.now()) {
+    if (this.run !== run || this.status !== "playing" || !this.flow) return
+    this.tick(now)
+    if (this.status === "playing" && this.flow.input(signal, playerId)) this.flush()
+  }
+
+  savePoint(playerId: string, point: Point, run: number) {
+    if (this.run === run && this.status === "playing") this.flow?.savePoint(playerId, point)
+  }
+
+  respawn(playerId: string) { this.flow?.respawn(playerId) }
+
+  private flush() {
+    if (this.flow?.finished) {
+      this.status = "finished"
+      this.dispose()
+      this.revision++
+    }
+    if (this.flow?.changed || this.at - this.lastUpdate >= 5000) this.publish()
   }
 
   tick(now = Date.now()) {
     if (this.status !== "playing" || now <= this.at) return
-    let dt = (now - this.at) / 1000
+    const dt = (now - this.at) / 1000
     this.at = now
-    const blocks = this.plan.blocks
-    const previous = this.index
-    if (!this.plan.linked || !blocks.length) {
-      this.advance(dt)
-    } else {
-      // Consume time across wait boundaries. Bound instantaneous loops even for an invalid sequence.
-      let loopStart = previous === 0 ? dt : undefined
-      let budget = 1024
-      let looped = false
-      while (dt > 0 && budget-- > 0) {
-        const block = blocks[this.index]
-        if (!block) return this.stop()
-        if (block.type === "time_wait") {
-          const duration = block.duration!
-          if (this.timer === 0 && block.signalStart) this.emit(block.signalStart)
-          const until = Math.min(duration, this.timer + dt)
-          dt -= until - this.timer
-          const from = this.timer
-          for (const item of block.intervalSignals ?? []) {
-            if (item.time > until) break
-            if (item.time <= from) continue
-            this.advance(item.time - this.timer)
-            this.timer = item.time
-            this.emit(item.signal)
-          }
-          this.advance(until - this.timer)
-          this.timer = until
-          if (until < duration) break
-          if (block.signalEnd) this.emit(block.signalEnd)
-        } else if (block.type === "start_signal" || block.type === "emit_signal") {
-          this.emit(block.signalName || "signal")
-        } else if (block.type === "kill_player" || block.type === "trap_kill") {
-          this.emit(block.message || "Eliminado por lógica de mapa", "kill_player")
-        } else if (block.type === "checkpoint" || block.type === "set_checkpoint") {
-          this.emit("", "checkpoint")
-        } else if (block.type === "end_game") {
-          this.emit("", "end_game")
-          return this.stop()
-        }
-        this.timer = 0
-        if (block.type === "loop_game") {
-          if (loopStart === dt) return this.stop()
-          looped = true
-          loopStart = dt
-          this.index = 0
-        } else this.index++
-        if (this.index >= blocks.length) return this.stop()
-      }
-      if (budget < 0) return this.stop()
-      if (looped) return this.publish()
+    const calendar = this.plan.cycleEnabled !== false
+    const advance = (seconds: number) => {
+      if (calendar) this.clock.advance(seconds, this.plan.speed, this.emit)
     }
-    if (previous !== this.index || now - this.lastUpdate >= 5000) this.publish()
+    if (this.flow) {
+      this.flow.advance(dt, advance, () => calendar ? this.clock.untilBoundary(this.plan.speed) : Infinity)
+      this.total = this.flow.time
+    } else {
+      advance(dt)
+      this.total += dt
+    }
+    this.flush()
   }
 }

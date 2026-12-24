@@ -571,6 +571,7 @@ export class ConstructionMenu {
 
         // Header / Tabs
         const header = document.createElement("div");
+        header.className = "construction-tabs";
         header.style.cssText = "display: flex; gap: 20px; font-size: 24px; margin-bottom: 20px; border-bottom: 1px solid #555; padding-bottom: 10px; overflow-x: auto; flex-shrink: 0;";
 
         this.tabLibrary = document.createElement("div");
@@ -902,6 +903,7 @@ export class ConstructionMenu {
 
         // Instructions
         const footer = document.createElement("div");
+        footer.className = "construction-help";
         footer.textContent = "Arrastra objetos a tu barra de inventario inferior para equiparlos. Pulsa 'E' para cerrar.";
         footer.style.marginTop = "20px";
         footer.style.color = "#aaa";
@@ -915,6 +917,7 @@ export class ConstructionMenu {
         this.contentLibrary.style.display = "none";
         this.contentLogic.style.display = "none";
         this.contentSettings.style.display = "none";
+        this.container.classList.toggle("match-layout", tabName === "gameConfig");
         this.contentGameConfig.style.display = "none";
         this.contentSaveLoad.style.display = "none";
 
@@ -6633,7 +6636,7 @@ export class ConstructionMenu {
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Disparar al Tocar:", "triggerOnTouch", "boolean", false);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Disparar al Entrar:", "triggerOnEnter", "boolean", false);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Actuar como Checkpoint:", "isCheckpoint", "boolean", false);
-            this.createLogicDraftInput(this.editorLogicControlsContainer, "Trampa Mortal (Kill Player):", "killPlayer", "boolean", false);
+            this.createLogicDraftInput(this.editorLogicControlsContainer, "Trampa lógica", "killPlayer", "boolean", false);
         } else if (type === "target") {
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Anillos:", "rings", "number", 3);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Daño Base:", "baseDamage", "number", 10);

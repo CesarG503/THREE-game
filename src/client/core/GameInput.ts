@@ -13,6 +13,11 @@ export function setupGameInput(this: Game) {
 	}, { signal });
 	document.addEventListener("visibilitychange", () => {
 		if (document.hidden) this.rimSystem?.releaseFocus();
+		this.networkManager?.syncMatch?.(document.hidden);
+		this.clock?.getDelta();
+	}, { signal });
+	window.addEventListener("pageshow", event => {
+		if (event.persisted) this.networkManager?.syncMatch?.(false);
 	}, { signal });
 	// A menu or text field can take keyboard focus while X is held.
 	window.addEventListener("keyup", e => {

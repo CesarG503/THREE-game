@@ -1,5 +1,6 @@
 // @ts-nocheck
 
+import { MatchFlowEditor } from "./MatchFlowEditor"
 import { formatTimeOfDayHHMM } from "../platform/timelineDefaults"
 import { intervalOffset } from "../platform/dayCycle"
 import { UIPositionSelector } from "./UIPositionSelector"
@@ -150,6 +151,7 @@ export class GameConfigPanel {
 
         // Content Containers
         this.contentSequences = document.createElement('div')
+        this.contentSequences.className = "match-config"
         this.contentSequences.style.cssText = "display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0;"
 
         this.contentServerSettings = document.createElement('div')
@@ -190,33 +192,12 @@ export class GameConfigPanel {
             this.renderExperienceModes();
         }
 
-        // Toolbar (Add Blocks)
-        const toolbar = document.createElement('div')
-        toolbar.style.cssText = "display: flex; gap: 10px; flex-wrap: wrap;"
-
-        this.createAddBtn(toolbar, "+ Señal", "#00aa00", () => this.addBlock('emit_signal'))
-        this.createAddBtn(toolbar, "+ Tiempo", "#4444ff", () => this.addBlock('time_wait'))
-        // Loop and End are still useful structure blocks
-        this.createAddBtn(toolbar, "+ Fin Partida", "#aa0000", () => this.addBlock('end_game'))
-        this.createAddBtn(toolbar, "+ Trampa Mortal", "#cc2222", () => this.addBlock('kill_player'))
-        this.createAddBtn(toolbar, "+ Checkpoint", "#0088cc", () => this.addBlock('checkpoint'))
-        this.createAddBtn(toolbar, "+ Loop (Reiniciar)", "#880088", () => this.addBlock('loop_game'))
-
-        this.contentSequences.appendChild(toolbar)
-
-        // Simulation Controls
-        this.createSimulationControls(this.contentSequences)
-
-        // Sequence List Area
-        this.sequenceList = document.createElement('div')
-        this.sequenceList.className = "game-config-scroll" // Apply scroll class
-        this.sequenceList.style.cssText = `
-            flex: 1; overflow-y: auto; 
-            background: #1a1a1a; border: 1px solid #333; border-radius: 8px;
-            padding: 10px; display: flex; flex-direction: column; gap: 5px;
-        `
-        this.contentSequences.appendChild(this.sequenceList)
-
+        const controls = document.createElement("div")
+        controls.className = "match-controls"
+        this.contentSequences.append(controls)
+        this.createSimulationControls(controls)
+        this.flowEditor = new MatchFlowEditor(this)
+        this.contentSequences.append(this.flowEditor.element)
         parentContainer.appendChild(this.container)
         this.render()
         
@@ -675,6 +656,7 @@ export class GameConfigPanel {
 
     updatePlayState(isPlaying, isPaused) {
         this.refreshCycleLink()
+        this.flowEditor?.render()
         if (!this.playBtn || !this.pauseBtn) return
 
         if (isPlaying && !isPaused) {
@@ -704,342 +686,19 @@ export class GameConfigPanel {
         this.timeDisplay.textContent = `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
     }
 
-    highlightBlock(index) {
-        if (!this.sequenceList) return
-        const children = Array.from(this.sequenceList.querySelectorAll(".game-config-block"))
-        const shouldScroll = this.lastHighlightedIndex !== index && this.container && this.container.offsetParent !== null
-        let activeChild = null
-
-        children.forEach((child, idx) => {
-            if (idx === index) {
-                child.classList.add('active-logic-block')
-                activeChild = child
-            } else {
-                child.classList.remove('active-logic-block')
-            }
-        })
-
-        if (shouldScroll && activeChild) {
-            const targetTop = activeChild.offsetTop - (this.sequenceList.clientHeight / 2) + (activeChild.clientHeight / 2)
-            this.sequenceList.scrollTo({
-                top: Math.max(0, targetTop),
-                behavior: 'smooth'
-            })
-        }
-
-        this.lastHighlightedIndex = index
-    }
-
-    createAddBtn(container, text, color, onClick) {
-        const btn = document.createElement('button')
-        btn.textContent = text
-        btn.style.cssText = `
-            background: ${color}; color: white; border: none; padding: 8px 12px; 
-            border-radius: 4px; cursor: pointer; font-weight: bold; flex: 1; min-width: 100px;
-        `
-        btn.onclick = onClick
-        container.appendChild(btn)
+    highlightBlock() {
+        this.flowEditor?.progress()
     }
 
     addBlock(type) {
-        const block = { type: type }
-        // Init Defaults
-        const generateUUID = () => (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16); });
-        block.uuid = generateUUID()
-        if (type === 'kill_player') {
-            block.message = "Eliminado por trampa";
-        } else if (type === 'checkpoint') {
-            block.name = "Checkpoint";
-        }
-        if (type === 'emit_signal') {
-            block.signalName = "game_event"
-        } else if (type === 'time_wait') {
-            block.duration = 5.0
-            block.showTimer = false
-            block.timerStyle = 'style1'
-            block.timerPosition = 'top-center'
-            block.signalStart = "inicio"
-            block.signalEnd = "final"
-            block.intervalSignals = []
-        }
-
-        this.logicSystem.gameConfig.sequences.push(block)
-        this.syncConfig()
-        this.render()
+        this.flowEditor?.add(type)
     }
 
     render() {
         this.refreshCycleLink()
-        if (this.contentModes && this.contentModes.style.display !== "none") {
-            this.renderExperienceModes();
-        }
-        if (this.contentServerSettings && this.contentServerSettings.style.display !== "none") {
-            this.renderServerSettings();
-        }
-        if (!this.sequenceList) return;
-        this.sequenceList.innerHTML = ""
-        const seq = this.logicSystem.gameConfig.sequences
-
-        if (seq.length === 0) {
-            const empty = document.createElement("div")
-            empty.style.cssText = "color:#9eabb3;text-align:center;padding:20px;font-size:13px;"
-            empty.textContent = this.logicSystem.gameConfig.environmentCycle?.enabled
-                ? "Pulsa ▶ para simular el entorno y sus señales. Puedes añadir bloques de lógica en cualquier momento."
-                : "No hay bloques de lógica. Agrega uno arriba."
-            this.sequenceList.append(empty)
-            return
-        }
-
-        seq.forEach((block, idx) => {
-            const item = document.createElement('div')
-            item.className = 'game-config-block'
-            item.style.cssText = `
-                background: #333; padding: 10px; border-radius: 6px; 
-                display: flex; align-items: center; gap: 10px; position: relative;
-                border-left: 5px solid #555;
-            `
-
-            // Color Coding
-            if (block.type === 'start_signal' || block.type === 'emit_signal') item.style.borderLeftColor = "#00aa00"
-            if (block.type === 'time_wait') item.style.borderLeftColor = "#4444ff"
-            if (block.type === 'end_game') item.style.borderLeftColor = "#aa0000"
-            if (block.type === 'loop_game') item.style.borderLeftColor = "#880088"
-
-            // Index
-            const idxSpan = document.createElement('span')
-            idxSpan.textContent = `#${idx + 1}`
-            idxSpan.style.color = "#888"
-            idxSpan.style.width = "30px"
-            item.appendChild(idxSpan)
-
-            // Content based on Type
-            const content = document.createElement('div')
-            content.style.flex = "1"
-            content.style.display = "flex"
-            content.style.alignItems = "center"
-            content.style.gap = "10px"
-
-            // Unified Signal Handler
-            if (block.type === 'start_signal' || block.type === 'emit_signal') {
-                content.innerHTML = `<strong>Señal:</strong> `
-                const input = this.createTextInput(block.signalName, (val) => block.signalName = val)
-                content.appendChild(input)
-
-            } else if (block.type === 'time_wait') {
-                content.style.flexDirection = "column"
-                content.style.alignItems = "flex-start"
-
-                // --- Row 1: Time Inputs ---
-                const timeRow = document.createElement('div')
-                timeRow.style.display = "flex"
-                timeRow.style.alignItems = "center"
-                timeRow.style.gap = "5px"
-                timeRow.innerHTML = `<strong>Duración:</strong> `
-
-                // Duration Decomposition
-                const totalSeconds = block.duration || 0
-                const h = Math.floor(totalSeconds / 3600)
-                const m = Math.floor((totalSeconds % 3600) / 60)
-                const s = Math.floor(totalSeconds % 60)
-
-                const updateDuration = (newH, newM, newS) => {
-                    block.duration = (newH * 3600) + (newM * 60) + newS
-                }
-
-                // Helper for Labeled Input
-                const createLabeledInput = (val, cb, label) => {
-                    const wrapper = document.createElement('div')
-                    wrapper.style.display = "flex"
-                    wrapper.style.flexDirection = "column"
-                    wrapper.style.alignItems = "center"
-
-                    const input = this.createNumberInput(val, cb, "", 40)
-
-                    const lbl = document.createElement('span')
-                    lbl.textContent = label
-                    lbl.style.fontSize = "10px"
-                    lbl.style.color = "#888"
-
-                    wrapper.appendChild(input)
-                    wrapper.appendChild(lbl)
-                    return wrapper
-                }
-
-                // H Input
-                timeRow.appendChild(createLabeledInput(h, (val) => updateDuration(val, m, s), "Hora"))
-                timeRow.appendChild(document.createTextNode(':'))
-
-                // M Input
-                timeRow.appendChild(createLabeledInput(m, (val) => updateDuration(h, val, s), "Minuto"))
-                timeRow.appendChild(document.createTextNode(':'))
-
-                // S Input
-                timeRow.appendChild(createLabeledInput(s, (val) => updateDuration(h, m, val), "Segundo"))
-
-                content.appendChild(timeRow)
-
-                // --- Signal Config Button ---
-                const signalBtn = document.createElement('button')
-                signalBtn.innerHTML = "Editar Señales"
-                signalBtn.style.cssText = `
-                    margin-top: 5px; width: 100%; background: #333; color: #ddd; 
-                    border: 1px dashed #555; padding: 4px; border-radius: 4px; 
-                    cursor: pointer; font-size: 11px;
-                `
-                signalBtn.onmouseenter = () => signalBtn.style.background = "#444"
-                signalBtn.onmouseleave = () => signalBtn.style.background = "#333"
-                signalBtn.onclick = () => this.openSignalConfig(block)
-
-                content.appendChild(signalBtn)
-
-                // --- Row 2: HUD Options ---
-                const optionsRow = document.createElement('div')
-                optionsRow.style.display = "flex"
-                optionsRow.style.gap = "15px"
-                optionsRow.style.alignItems = "center"
-                optionsRow.style.marginTop = "5px"
-
-                // Checkbox
-                const chkLabel = document.createElement('label')
-                chkLabel.style.display = "flex"
-                chkLabel.style.alignItems = "center"
-                chkLabel.style.gap = "5px"
-                chkLabel.style.fontSize = "12px"
-                chkLabel.style.color = "#ddd"
-                chkLabel.style.cursor = "pointer"
-
-                const chk = document.createElement('input')
-                chk.type = "checkbox"
-                chk.checked = block.showTimer || false
-                chk.onchange = (e) => {
-                    block.showTimer = e.target.checked
-                    this.syncConfig()
-                    this.render() // Re-render to show/hide style select potentially
-                }
-                chkLabel.appendChild(chk)
-                chkLabel.appendChild(document.createTextNode("Mostrar en Juego"))
-                optionsRow.appendChild(chkLabel)
-
-                // Style Select (Only if checked)
-                if (block.showTimer) {
-                    const selLabel = document.createElement('label')
-                    selLabel.style.display = "flex"
-                    selLabel.style.alignItems = "center"
-                    selLabel.style.gap = "5px"
-                    selLabel.style.fontSize = "12px"
-                    selLabel.style.color = "#ddd"
-
-                    selLabel.appendChild(document.createTextNode("Estilo:"))
-
-                    const sel = document.createElement('select')
-                    sel.style.background = "#222"
-                    sel.style.color = "white"
-                    sel.style.border = "1px solid #555"
-                    sel.style.fontSize = "11px"
-                    sel.style.padding = "2px"
-
-                    const styles = [
-                        { id: 'style1', name: 'Digital Neon' },
-                        { id: 'style2', name: 'Minimalista' },
-                        { id: 'style3', name: 'Caja Deportiva' }
-                    ]
-
-                    styles.forEach(st => {
-                        const opt = document.createElement('option')
-                        opt.value = st.id
-                        opt.textContent = st.name
-                        if (block.timerStyle === st.id) opt.selected = true
-                        sel.appendChild(opt)
-                    })
-
-                    sel.onchange = (e) => { block.timerStyle = e.target.value; this.syncConfig(); }
-                    selLabel.appendChild(sel)
-                    optionsRow.appendChild(selLabel)
-
-                    // Position Button
-                    const posBtn = document.createElement('button')
-                    posBtn.textContent = `Posición: ${this.getReadablePosition(block.timerPosition)}`
-                    posBtn.style.cssText = "background: #444; color: #fff; border: 1px dashed #777; padding: 2px 8px; font-size: 11px; cursor: pointer; border-radius: 4px;"
-                    posBtn.onclick = () => {
-                        this.positionSelector.open(block.timerPosition, (newPos) => {
-                            block.timerPosition = newPos
-                            this.syncConfig()
-                            this.render()
-                        })
-                    }
-                    optionsRow.appendChild(posBtn)
-                }
-
-                content.appendChild(optionsRow)
-
-            } else if (block.type === 'kill_player') {
-                item.style.borderLeftColor = "#cc2222";
-                content.innerHTML = "<strong>Eliminar Jugador (Trampa/Lógica):</strong> ";
-                const input = this.createTextInput(block.message || "Eliminado por trampa", (val) => { block.message = val; this.syncConfig(); });
-                content.appendChild(input);
-            } else if (block.type === 'checkpoint') {
-                item.style.borderLeftColor = "#0088cc";
-                content.innerHTML = "<strong>Guardar Checkpoint en Posición Actual</strong>";
-            } else if (block.type === 'end_game') {
-                content.innerHTML = `<strong>Fin de Partida</strong>`
-            } else if (block.type === 'loop_game') {
-                content.innerHTML = `<strong>Reiniciar Secuencia (Loop)</strong>`
-            }
-
-            item.appendChild(content)
-
-            // Actions (Move/Delete)
-            const actions = document.createElement('div')
-            actions.style.display = "flex"
-            actions.style.gap = "5px"
-
-            // Up
-            if (idx > 0) {
-                const upBtn = document.createElement('button')
-                upBtn.textContent = "▲"
-                upBtn.onclick = () => {
-                    [seq[idx], seq[idx - 1]] = [seq[idx - 1], seq[idx]]
-                    this.syncConfig()
-                    this.render()
-                }
-                this.styleActionBtn(upBtn)
-                actions.appendChild(upBtn)
-            }
-
-            // Down
-            if (idx < seq.length - 1) {
-                const downBtn = document.createElement('button')
-                downBtn.textContent = "▼"
-                downBtn.onclick = () => {
-                    [seq[idx], seq[idx + 1]] = [seq[idx + 1], seq[idx]]
-                    this.syncConfig()
-                    this.render()
-                }
-                this.styleActionBtn(downBtn)
-                actions.appendChild(downBtn)
-            }
-
-            // Delete
-            const delBtn = document.createElement('button')
-            delBtn.textContent = "✕"
-            delBtn.onclick = () => {
-                seq.splice(idx, 1)
-                this.syncConfig()
-                this.render()
-            }
-            this.styleActionBtn(delBtn, true)
-            actions.appendChild(delBtn)
-
-            item.appendChild(actions)
-            this.sequenceList.appendChild(item)
-        })
-    }
-
-    styleActionBtn(btn, isDelete = false) {
-        btn.style.cssText = `
-            background: ${isDelete ? '#622' : '#333'}; color: white; border: 1px solid #555; padding: 2px 6px;
-            cursor: pointer; border-radius: 4px; font-size: 12px;
-        `
+        if (this.contentModes && this.contentModes.style.display !== "none") this.renderExperienceModes()
+        if (this.contentServerSettings && this.contentServerSettings.style.display !== "none") this.renderServerSettings()
+        this.flowEditor?.render()
     }
 
     createTextInput(val, onChange, sync = true) {
@@ -1100,7 +759,7 @@ export class GameConfigPanel {
         return container
     }
 
-    openSignalConfig(block, onSelectCallback = null, onSaveState = null) {
+    openSignalConfig(block, onSelectCallback = null, onSaveState = null, isDay = !!onSaveState) {
         const sync = () => { if (!onSaveState) this.syncConfig() }
         const isSelectionMode = !!onSelectCallback
         // UI Overlay
@@ -1136,14 +795,14 @@ export class GameConfigPanel {
         const durationInfo = document.createElement('div')
         durationInfo.innerHTML = `<span style="color:#aaa;">Duración del Bloque:</span> <span style="color:#0ff; font-family:monospace; font-size:14px;">${h}h ${m}m ${s}s</span>`
 
-        if (onSaveState) {
+        if (isDay) {
             durationInfo.textContent = `${block.label} · ${formatTimeOfDayHHMM(block.time)} · ${h}h ${m}m`
             durationInfo.style.cssText = "font-size:13px;color:#79e0da"
         }
         header.appendChild(title)
         header.appendChild(durationInfo)
         panel.appendChild(header)
-        if (onSaveState) {
+        if (isDay) {
             const note = document.createElement("small")
             note.style.color = "#b6cbd4"
             note.textContent = "Usa horas, minutos y segundos del entorno. Elige el tiempo desde el inicio del estado o una hora del día. Las señales fuera del intervalo se omiten."
@@ -1180,7 +839,7 @@ export class GameConfigPanel {
 
         rowStart.innerHTML = `<strong style="color:#0f0; width: 60px;">T: 0s</strong>`
         const lblStart = document.createElement('span')
-        lblStart.textContent = onSaveState ? "INICIO DEL ESTADO" : "INICIO DEL BLOQUE"
+        lblStart.textContent = isDay ? "INICIO DEL ESTADO" : "INICIO DEL BLOQUE"
         lblStart.style.cssText = "flex:1; color: #888; font-size: 12px; font-style: italic;"
 
         const inputStart = this.createTextInput(block.signalStart || "", (val) => block.signalStart = val, !onSaveState)
@@ -1201,7 +860,7 @@ export class GameConfigPanel {
         const renderIntervals = () => {
             // Sort intervals by time
             if (!block.intervalSignals) block.intervalSignals = []
-            const offset = item => onSaveState ? intervalOffset(item, block.time) : item.time
+            const offset = item => isDay ? intervalOffset(item, block.time) : item.time
             block.intervalSignals.sort((a, b) => offset(a) - offset(b))
 
             // Remove old interval rows (keep start/end fixed, complicated loop, better to rebuild timeline middle)
@@ -1317,7 +976,7 @@ export class GameConfigPanel {
 
         rowEnd.innerHTML = `<strong style="color:#f44; width: 60px;">T: FIN</strong>`
         const lblEnd = document.createElement('span')
-        lblEnd.textContent = onSaveState ? "FINAL DEL ESTADO" : "FINAL DEL BLOQUE"
+        lblEnd.textContent = isDay ? "FINAL DEL ESTADO" : "FINAL DEL BLOQUE"
         lblEnd.style.cssText = "flex:1; color: #888; font-size: 12px; font-style: italic;"
 
         const inputEnd = this.createTextInput(block.signalEnd || "", (val) => block.signalEnd = val, !onSaveState)

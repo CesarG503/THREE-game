@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import type { RoomManager } from "../managers/RoomManager.js"
 import type { ExtendedWebSocket, JoinRoomMessage } from "../types.js"
 import { logger } from "../utils/Logger.js"
@@ -21,9 +22,12 @@ export function handleJoinRoom(
   room: RoomManager,
 ): void {
   const roomId    = sanitizeLabel(message.roomId, 64) ?? "lobby"
-  const playerId  = generatePlayerId()
+  if (ws.playerId && ws.roomId) return
+  const resume = room.resume?.(roomId, message.resumeToken)
+  const playerId  = resume?.id ?? generatePlayerId()
+  ws.resumeToken = randomUUID()
   const playerName = sanitizePlayerName(message.playerName, playerId.slice(-4))
-  const position  = randomSpawn()
+  const position  = resume?.position ?? randomSpawn()
 
   ws.editor = message.editor === true
   ws.playerId = playerId
@@ -36,10 +40,12 @@ export function handleJoinRoom(
   const dayState = room.days?.get(roomId)?.snapshot()
   room.addPlayer(roomId, playerId, playerName, position, ws)
 
+  if (resume) room.updatePlayer(roomId, playerId, { state: resume.state })
+
   // 1. Welcome the newcomer
   room.send(ws, {
     type: "welcome", playerId, playerName, raceSession: room.getRaceSession(roomId), circuitTestSessions: true,
-    daySync: true, serverTime: Date.now(), dayState,
+    resumePosition: resume?.position, resumeToken: ws.resumeToken, daySync: true, matchSync: true, serverTime: Date.now(), dayState,
   })
 
   room.paint?.get(roomId)?.snapshot(m=>room.send(ws,m))

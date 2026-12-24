@@ -1,205 +1,400 @@
-import { dayVisualKeys, type DayControl, type DayPlan, type DaySignal, type DayState } from "../../../server/shared/daySync";
-import type { Game } from "../Game";
-import { normalizeCameraLayers } from "../fx/CameraShaderSettings";
-import { DayCycle, cycleRate, normalizeDayProfiles } from "../platform/dayCycle";
-import { normalizeSolarVisualTimeline } from "../platform/solarVisualTimeline";
-import type { NetworkManager } from "./NetworkManager";
+import { RoomDayCycle } from "../../../server/game/RoomDayCycle"
+import { MotionClock } from "../../../server/shared/motionClock"
+import { dayVisualKeys, type DayControl, type DayPlan, type DaySignal, type DayState, type FlowView, type Point } from "../../../server/shared/daySync"
+import type { Game } from "../Game"
+import { normalizeCameraLayers } from "../fx/CameraShaderSettings"
+import { DayCycle, cycleRate, normalizeDayProfiles } from "../platform/dayCycle"
+import { matchPlan } from "../platform/matchSignals"
+import { normalizeSolarVisualTimeline } from "../platform/solarVisualTimeline"
+import type { NetworkManager } from "./NetworkManager"
 
-// The only local operation on a room clock is seek. In particular, loading a
-// map or joining a running game must never evaluate start or interval signals.
+// Multiplayer only seeks to a snapshot. The same interpreter drives offline
+// previews with an explicit clock, without a second timer or network traffic.
 export class RoomDaySync {
-  private net: NetworkManager;
-  private state?: DayState;
-  private plan?: DayPlan;
-  private received = 0;
-  private waiting = true;
-  private requestedPlay?: boolean;
-  private editTimer?: ReturnType<typeof setTimeout>;
+  private net: NetworkManager
+  private state?: DayState
+  private plan?: DayPlan
+  private local?: RoomDayCycle
+  private localTime = 0
+  private received = 0
+  private waiting = true
+  private requestedPlay?: boolean
+  private editTimer?: ReturnType<typeof setTimeout>
+  private inputs = new Set<string>()
+  private dispatching?: string
+  private applyingTrap = false
+  private motions: MotionClock[] = []
+  private routes = new Map<string, MotionClock[]>()
+  private objects = new Map<string, any>()
+  private elapsed = 0
+  private lastDeath?: number
+  private lastCheckpoint?: string
+  flow?: FlowView
 
   constructor(private game: Game) {
-    this.net = game.networkManager;
+    this.net = game.networkManager
     this.net.onDayWelcome = snapshot => {
-      const previous = this.state;
-      const requested = this.requestedPlay;
-      this.requestedPlay = undefined;
-      this.waiting = false;
-      this.received = 0;
-      this.state = this.plan = undefined;
-      if (previous || this.game.dayCycle?.linked && snapshot) this.clear();
-      if (snapshot) this.receive(snapshot);
-      else {
-        if (requested !== undefined) this.control("play", requested);
-        else this.open();
+      const requested = this.requestedPlay
+      this.requestedPlay = undefined
+      this.waiting = false
+      this.received = 0
+      this.local?.dispose()
+      this.local = undefined
+      if (this.state) this.clear()
+      this.state = this.plan = undefined
+      if (snapshot) this.receive(snapshot)
+      else if (requested !== undefined) this.control("play", requested)
+      else this.open()
+    }
+    this.net.onResumePosition = p => {
+      if (p && [p.x,p.y,p.z].every(Number.isFinite)) {
+        this.game.character?.rigidBody?.setTranslation(p, true)
+        this.game.character?.rigidBody?.setLinvel({ x:0, y:0, z:0 }, true)
       }
-    };
-    this.net.onDayState = state => this.receive(state);
-    this.net.onDaySignal = event => this.signal(event);
+    }
+    this.net.onDayState = state => this.receive(state)
+    this.net.onDaySignal = event => this.signal(event)
     this.net.onDayUnavailable = () => {
-      this.waiting = false;
-      // A preview requested during the initial handshake may run locally if the server is offline.
-      const requested = this.requestedPlay;
-      this.requestedPlay = undefined;
-      if (requested === true) this.logic?.playConfig();
-      if (requested === false) this.game.updateEnvironmentConfig({ enableDayNightCycle: true, isCycleSimulating: true });
-    };
+      this.waiting = false
+      const requested = this.requestedPlay
+      this.requestedPlay = undefined
+      if (requested === true) this.logic?.playConfig()
+      else if (requested === false) this.game.updateEnvironmentConfig({ enableDayNightCycle: true, isCycleSimulating: true })
+      else this.open()
+    }
   }
 
-  get linked() {
-    return this.plan?.linked && this.state?.status !== "stopped";
-  }
+  get linked() { return !!this.plan?.linked && this.state?.status !== "stopped" }
+  get status() { return this.state?.status }
+  get activeBlocks() { return this.linked ? this.plan?.blocks : undefined }
 
-  private get logic() { return this.game.constructionMenu?.logicSystem; }
+  private actor() {
+    const c = this.game.character
+    if (!c?.getPosition) return
+    return { position:c.getPosition(), role:c.activeRoleId }
+  }
+  private get logic() { return this.game.constructionMenu?.logicSystem }
+  private get player() { return this.local ? "local" : this.net.playerId }
+  private get now() { return this.local ? this.localTime : this.net.serverNow() }
 
   private buildPlan(linked: boolean): DayPlan {
-    const config = this.logic?.gameConfig ?? this.game.gameConfig;
-    const env = this.game.environmentConfig;
-    if (!env.dayNightProfiles?.length) normalizeDayProfiles(env);
-    const hour = linked ? config?.environmentCycle?.startHour ?? 0 : env.timeOfDay ?? 12;
+    const config = this.logic?.gameConfig ?? this.game.gameConfig
+    const env = this.game.environmentConfig
+    if (!env.dayNightProfiles?.length) normalizeDayProfiles(env)
+    const cycleEnabled = !linked || !!config?.environmentCycle?.enabled
+    const hour = linked && cycleEnabled ? config.environmentCycle.startHour ?? 0 : env.timeOfDay ?? 12
     return {
-      linked, startHour: ((hour % 24) + 24) % 24, speed: Math.min(1, Math.max(0, env.cycleSpeed ?? 0.05)),
+      linked, cycleEnabled, startHour: hour >= 0 && hour < 24 ? hour : 0, speed: Math.min(1, Math.max(0, env.cycleSpeed ?? 0.05)),
       mode: env.dayCycleMode ?? "single", profiles: env.dayNightProfiles, activeId: env.activeTimelineProfileId,
       visual: Object.fromEntries(dayVisualKeys.map(key => [key, env[key]])),
-      blocks: linked ? config?.sequences ?? [] : []
-    };
+      ...(linked ? matchPlan(this.game, config?.sequences ?? []) : { blocks: [] })
+    }
   }
 
   private open() {
-    if (this.state || !this.net.supportsRoomDay) return;
-    const { gameMode, environmentConfig: env, gameConfig } = this.game;
-    const linked = !!this.game.dayCycle?.linked || (gameMode === "play" && !!gameConfig?.environmentCycle?.enabled);
+    if (this.state || this.waiting) return
+    const { gameMode, environmentConfig: env, gameConfig } = this.game
+    const linked = gameMode === "play" && (!!gameConfig?.environmentCycle?.enabled || !!gameConfig?.sequences?.length)
     if (linked || env?.enableDayNightCycle || env?.isCycleSimulating) {
-      this.waiting = this.net.sendDayControl({ type: "dayControl", action: "open", revision: 0, plan: this.buildPlan(linked) });
+      if (this.net.supportsRoomDay) {
+        this.waiting = this.net.sendDayControl({ type: "dayControl", action: "open", revision: 0, actor:this.actor(), plan: this.buildPlan(linked) })
+      } else if (linked) this.control("play", true)
     }
   }
 
   mapLoaded(replace = false) {
-    clearTimeout(this.editTimer);
-    if (replace && this.net.editorSession && this.net.supportsRoomDay) {
-      this.control("edit", false);
-      return;
+    clearTimeout(this.editTimer)
+    this.lastCheckpoint = undefined
+    if (this.local) {
+      this.clear()
+      this.local = this.state = this.plan = undefined
     }
-    if (this.state && this.plan) this.install();
-    else this.open();
+    if (replace && this.net.editorSession && this.net.supportsRoomDay) {
+      this.control("edit", false)
+      return
+    }
+    if (this.state && this.plan) this.install()
+    else this.open()
   }
 
-  control(action: DayControl["action"], linked: boolean, dir?: number) {
+  control(action: DayControl["action"], linked: boolean, dir?: number, thread?: number) {
     if (!this.net.supportsRoomDay) {
-      if (this.waiting) this.requestedPlay = action === "play" ? linked : undefined;
-      return this.waiting || !!this.state;
+      if (this.waiting) {
+        this.requestedPlay = action === "play" ? linked : undefined
+        return true
+      }
+      if (this.state && !this.local) return true // disconnected, retain the last authoritative state
+      if (!linked) {
+        if (this.local && this.status === "stopped") {
+          this.local = this.state = this.plan = undefined
+        }
+        return false
+      }
+      if (!this.local) {
+        this.localTime = 0
+        this.received = 0
+        this.local = new RoomDayCycle(message => {
+          if (message.type === "daySignal") this.signal(message)
+          else this.receive(message)
+        }, () => [{ id: "local", position: this.game.character.getPosition(), role: this.game.character.activeRoleId,
+          alive: !this.game.character.isDead }], false)
+      }
     }
-    clearTimeout(this.editTimer);
-    const resume = this.state?.status === "paused" && this.plan?.linked === linked;
-    const full = action === "edit" || action === "visual" || action === "play" && !resume;
-    this.net.sendDayControl({
-      type: "dayControl", action, revision: this.state?.revision ?? 0, dir,
-      plan: full ? this.buildPlan(linked) : undefined
-    });
-    return true;
+    clearTimeout(this.editTimer)
+    const resume = this.status === "paused" && this.plan?.linked === linked
+    const full = action === "edit" || action === "visual" || action === "play" && !resume
+    const command: DayControl = { type: "dayControl", action, revision: this.state?.revision ?? 0, dir, thread,
+      actor: action === "play" ? this.actor() : undefined, plan: full ? this.buildPlan(linked) : undefined }
+    if (this.local) this.local.control(structuredClone(command), true, this.localTime)
+    else this.net.sendDayControl(command)
+    return true
+  }
+
+  advanceLocal(dt: number) {
+    if (!this.local || this.status !== "playing" || !Number.isFinite(dt) || dt <= 0) return
+    this.localTime += dt * 1000
+    this.local.tick(this.localTime)
+    this.update()
   }
 
   environmentEdited(keys: string[], editingDay: boolean) {
-    if (!this.net.supportsRoomDay || !this.net.editorSession || this.game._isApplyingRemoteEdit) return;
-    if (!editingDay && !keys.some(k => k === "cycleSpeed" || dayVisualKeys.some(key => k === key))) return;
-    // Coalesce slider changes. Capture the edit before a pause acknowledgement can restore the older timeline.
-    clearTimeout(this.editTimer);
-    const action = this.state && this.game.dayCycle ? "visual" : "edit";
-    const plan = this.buildPlan(!!this.linked);
+    if (!this.net.supportsRoomDay || !this.net.editorSession || this.game._isApplyingRemoteEdit) return
+    if (!editingDay && !keys.some(k => k === "cycleSpeed" || dayVisualKeys.some(key => k === key))) return
+    clearTimeout(this.editTimer)
+    const action = this.state && (this.game.dayCycle || this.linked) ? "visual" : "edit"
+    const plan = this.buildPlan(this.linked)
     this.editTimer = setTimeout(() => {
-      this.net.sendDayControl({ type: "dayControl", action, revision: this.state?.revision ?? 0, plan });
-    }, 80);
+      this.net.sendDayControl({ type: "dayControl", action, revision: this.state?.revision ?? 0, plan })
+    }, 80)
   }
 
   private receive(state: DayState) {
-    const prev = this.state;
+    const prev = this.state
     if (prev && (state.revision < prev.revision ||
-      state.revision === prev.revision && state.serverTime < prev.serverTime)) return;
-    if (!state.plan && (!this.plan || prev?.run !== state.run)) return;
-    this.waiting = false;
-    this.received = Math.max(this.received, state.sequence);
-    const wasLinked = this.linked;
-    this.state = state;
-    if (state.plan) this.plan = state.plan;
-    if (wasLinked && !this.linked) this.clear();
-    if (state.plan || prev?.status !== state.status) this.install();
-    else this.update();
+      state.revision === prev.revision && state.serverTime < prev.serverTime)) return
+    if (!state.plan && (!this.plan || prev?.run !== state.run)) return
+    this.waiting = false
+    this.received = Math.max(this.received, state.sequence)
+    const wasLinked = this.linked
+    if (wasLinked && (state.run !== prev?.run || state.status === "stopped")) this.clear()
+    this.state = state
+    if (state.plan) this.plan = state.plan
+    if (state.flow) this.flow = state.flow
+    if (state.patch && this.flow) this.merge(state.patch)
+    if (state.plan || prev?.status !== state.status) this.install()
+    else this.update()
   }
 
   private clear() {
-    if (this.game.dayCycle?.linked) this.logic?.stopConfig(true);
-    this.game.dayCycle = undefined;
-    this.game.environmentConfig.enableDayNightCycle = this.game.environmentConfig.isCycleSimulating = false;
-    this.game.hud?.hideTimer();
-    if (this.game.sceneManager?.cameraShaders) this.game.sceneManager.cameraShaders.roomTime = undefined;
+    if (this.linked) this.logic?.stopConfig(true)
+    if (this.lastCheckpoint && this.game.deathManager) this.game.deathManager.currentCheckpoint = null
+    for (const id of this.plan?.once ?? []) {
+      const obj = this.objects.get(id)
+      if (obj) obj.userData.logicProperties.triggered = false
+    }
+    this.lastDeath = this.lastCheckpoint = this.flow = undefined
+    for (const {plan} of this.motions) {
+      const p = this.objects.get(plan.object)?.userData.logicProperties
+      if (p && plan.index === -1) p.active = plan.active
+      else if (p?.sequences?.[plan.index]) {
+        p.sequences[plan.index].active = plan.active
+        delete p.sequences[plan.index].currentState
+      }
+    }
+    this.motions = []
+    this.routes.clear()
+    this.objects.clear()
+    this.inputs.clear()
+    this.game.dayCycle = undefined
+    this.game.environmentConfig.enableDayNightCycle = this.game.environmentConfig.isCycleSimulating = false
+    this.game.hud?.hideTimer()
+    if (this.game.sceneManager?.cameraShaders) this.game.sceneManager.cameraShaders.roomTime = undefined
   }
 
   private install() {
-    const plan = this.plan!;
-    const state = this.state!;
-    const env = this.game.environmentConfig;
-    for (const key of dayVisualKeys) env[key] = plan.visual[key];
-    env.cameraLayers = normalizeCameraLayers(plan.visual.cameraLayers);
-    env.solarVisualTimeline = normalizeSolarVisualTimeline(env);
-    env.dayNightProfiles = plan.profiles;
-    env.dayNightTimeline = undefined;
-    env.dayCycleMode = plan.mode;
-    env.activeTimelineProfileId = state.status === "stopped" ? state.profileId : plan.activeId;
-    env.timeOfDay = state.hour;
-    env.cycleSpeed = plan.speed;
-    env.selectedEnvironmentStateId = undefined;
-    normalizeDayProfiles(env);
-    env.enableDayNightCycle = env.isCycleSimulating = state.status === "playing";
-    this.game.dayCycle = state.status === "stopped" ? undefined : new DayCycle(env, plan.startHour, plan.linked, state.seed);
-    if (!this.game.dayCycle && this.game.sceneManager?.cameraShaders) this.game.sceneManager.cameraShaders.roomTime = undefined;
-    this.update();
-    if (this.linked) this.logic?.configPanel?.updatePlayState(true, state.status === "paused");
-    this.game.updateEnvironmentLighting?.();
-    this.game.constructionMenu?.refreshSettings?.();
+    const plan = this.plan!
+    const state = this.state!
+    if (plan.cycleEnabled !== false) {
+      const env = this.game.environmentConfig
+      for (const key of dayVisualKeys) env[key] = plan.visual[key]
+      env.cameraLayers = normalizeCameraLayers(plan.visual.cameraLayers)
+      env.solarVisualTimeline = normalizeSolarVisualTimeline(env)
+      env.dayNightProfiles = plan.profiles
+      env.dayNightTimeline = undefined
+      env.dayCycleMode = plan.mode
+      env.activeTimelineProfileId = state.status === "stopped" ? state.profileId : plan.activeId
+      env.timeOfDay = state.hour
+      env.cycleSpeed = plan.speed
+      env.selectedEnvironmentStateId = undefined
+      normalizeDayProfiles(env)
+      env.enableDayNightCycle = env.isCycleSimulating = state.status === "playing"
+      this.game.dayCycle = state.status === "stopped" ? undefined : new DayCycle(env, plan.startHour, plan.linked, state.seed)
+    } else this.game.dayCycle = undefined
+    if (!this.game.dayCycle && this.game.sceneManager?.cameraShaders) this.game.sceneManager.cameraShaders.roomTime = undefined
+    if (this.linked) {
+      this.inputs = new Set(plan.inputs)
+      this.objects.clear()
+      this.routes.clear()
+      for (const obj of this.game.sceneManager?.scene?.children ?? []) this.objects.set(obj.userData.uuid, obj)
+      this.motions = (plan.motions ?? []).map(m => {
+        const clock = new MotionClock(m)
+        if (!this.routes.has(m.object)) this.routes.set(m.object, [])
+        this.routes.get(m.object)![m.index] = clock
+        return clock
+      })
+      this.restore()
+    }
+    this.update()
+    if (this.linked) this.logic?.configPanel?.updatePlayState(true, state.status !== "playing")
+    this.game.updateEnvironmentLighting?.()
+    this.game.constructionMenu?.refreshSettings?.()
+  }
+
+  savePoint(point: Point) {
+    if (!this.linked || this.status !== "playing") return
+    this.lastCheckpoint = JSON.stringify(point)
+    if (this.local) this.local.savePoint(this.player, point, this.state!.run)
+    else this.net.sendMatchPoint(this.state!.run, point)
+  }
+
+  private checkpoint(pos: Point | null, silent: boolean) {
+    const key = JSON.stringify(pos)
+    if (this.lastCheckpoint === key && silent) return
+    this.lastCheckpoint = key
+    if (!this.game.deathManager) return
+    if (!pos) this.game.deathManager.currentCheckpoint = null
+    else this.game.deathManager.setCheckpoint(pos, silent, true)
+  }
+
+  private merge(patch: NonNullable<DayState["patch"]>) {
+    const { routes, heard, ...changes } = patch
+    const flow = this.flow!
+    for (const item of heard ?? []) {
+      const row = flow.heard.findIndex(s => s[0] === item[0])
+      if (row < 0) flow.heard.push(item)
+      else flow.heard[row] = item
+      if (this.plan?.once?.includes(item[0])) {
+        const p = this.objects.get(item[0])?.userData.logicProperties
+        if (p) p.triggered = true
+      }
+    }
+    for (const [i, motion] of routes) {
+      if (flow.motions) flow.motions[i] = motion
+      this.applyRoute(i, motion)
+    }
+    this.flow = { ...flow, ...changes }
+    if (patch.checkpoints || patch.eliminated) this.restorePlayer(this.flow)
+  }
+
+  private applyRoute(i: number, s: MotionClock["state"]) {
+    const clock = this.motions[i]
+    if (!clock) return
+    clock.state = s
+    const p = this.objects.get(clock.plan.object)?.userData.logicProperties
+    if (!p) return
+    if (clock.plan.index < 0) p.active = s.active
+    else if (p.sequences?.[clock.plan.index]) p.sequences[clock.plan.index].active = s.active
+  }
+
+  private restore() {
+    const flow = this.flow
+    if (!flow) return
+    flow.motions?.forEach((s, i) => this.applyRoute(i, s))
+    const heard = new Set(flow.heard.map(([id]) => id))
+    for (const id of this.plan?.once ?? []) {
+      const p = this.objects.get(id)?.userData.logicProperties
+      if (p) p.triggered = heard.has(id)
+    }
+    this.restorePlayer(flow)
+  }
+
+  private restorePlayer(flow: FlowView) {
+    const cp = flow.checkpoints.find(([id]) => id === this.player)
+    if (cp) this.checkpoint(cp[1], true)
+    const death = flow.eliminated.find(([id]) => id === this.player)
+    if (death && death[1] !== this.lastDeath) {
+      this.lastDeath = death[1]
+      this.game.deathManager?.handleDeath({ cause: "logic", details: "Trampa lógica" }, Math.max(0, this.state!.totalTime - death[1] + (this.now - this.state!.serverTime)/1000))
+    }
+  }
+
+  manages(object: string) { return this.routes.has(object) }
+
+  motion(object: string, index: number) {
+    const clock = this.routes.get(object)?.[index]
+    if (!clock || !clock.state.active && !clock.state.at && !clock.state.offset) return
+    return clock.sample(this.elapsed)
   }
 
   update() {
-    const s = this.state;
-    if (!s || !this.plan) return this.waiting;
-    if (s.status === "stopped" || !this.game.dayCycle) return true;
-    const delta = s.status === "playing" ? Math.max(0, this.net.serverNow() - s.serverTime) / 1000 : 0;
-    const hour = s.hour + delta * cycleRate(this.plan.speed);
-    this.game.dayCycle.seek(s.day + Math.floor(hour / 24), hour % 24);
-    const elapsed = s.totalTime + delta;
-    if (this.game.sceneManager?.cameraShaders) this.game.sceneManager.cameraShaders.roomTime = elapsed;
-    if (this.linked) {
-      const timer = s.timer + delta;
-      const logic = this.logic;
-      if (logic) {
-        const runtime = logic.configRuntime;
-        runtime.hasStarted = true;
-        runtime.isPlaying = s.status === "playing";
-        runtime.isPaused = s.status === "paused";
-        runtime.currentIndex = s.currentIndex;
-        runtime.timer = timer;
-        runtime.totalTime = elapsed;
-        logic.configPanel?.highlightBlock(s.currentIndex);
-        logic.configPanel?.updateTotalTime(elapsed);
-      }
-      const block = this.plan.blocks[s.currentIndex];
-      if (block?.type === "time_wait" && block.showTimer) {
-        this.game.hud?.updateTimer(Math.max(0, block.duration - timer), block.timerStyle, block.timerPosition);
-      } else this.game.hud?.hideTimer();
+    const s = this.state
+    if (!s || !this.plan) return this.waiting
+    if (s.status === "stopped") return true
+    const delta = s.status === "playing" ? Math.max(0, this.now - s.serverTime) / 1000 : 0
+    this.elapsed = s.totalTime + delta
+    if (this.game.dayCycle) {
+      const hour = s.hour + delta * cycleRate(this.plan.speed)
+      this.game.dayCycle.seek(s.day + Math.floor(hour / 24), hour % 24)
+      if (this.game.sceneManager?.cameraShaders) this.game.sceneManager.cameraShaders.roomTime = this.elapsed
     }
-    return true;
+    if (this.linked) {
+      const lane = this.flow?.threads.find(t => t.index === s.currentIndex)
+      const timer = s.timer + (lane?.held === undefined ? delta : 0)
+      const logic = this.logic
+      if (logic) {
+        Object.assign(logic.configRuntime, { hasStarted: true, isPlaying: s.status === "playing",
+          isPaused: s.status === "paused", currentIndex: s.currentIndex, timer, totalTime: this.elapsed })
+        logic.configPanel?.highlightBlock(s.currentIndex)
+        logic.configPanel?.updateTotalTime(this.elapsed)
+      }
+      const block = this.plan.blocks[s.currentIndex]
+      if (s.status !== "finished" && block?.type === "time_wait" && block.showTimer) {
+        this.game.hud?.updateTimer(Math.max(0, block.duration - timer), block.timerStyle, block.timerPosition)
+      } else this.game.hud?.hideTimer()
+    }
+    return true
+  }
+
+  listens(id: string) { return this.linked && this.inputs.has(id) }
+
+  input(id: string) {
+    if (id === this.dispatching || !this.listens(id)) return false
+    if (this.applyingTrap && id === "player_death") return true
+    if (this.status === "playing") {
+      if (this.local) this.local.pulse(id, this.player, this.state!.run, this.localTime)
+      else this.net.sendMatchPulse(this.state!.run, id)
+    }
+    return true
+  }
+
+  respawn() {
+    this.local?.respawn(this.player)
+    this.input("player_respawn")
   }
 
   private signal(event: DaySignal) {
-    if (event.run !== this.state?.run || event.sequence <= this.received || this.state.status === "stopped") return;
-    this.received = event.sequence;
-    this.update();
-    const { character, deathManager } = this.game;
+    if (event.run !== this.state?.run || event.sequence <= this.received || this.status === "stopped") return
+    this.received = event.sequence
+    this.update()
+    const { character, deathManager } = this.game
     if (event.action === "kill_player") {
-      if (character && !character.isDead) deathManager?.handleDeath({ cause: "logic", details: event.signal });
-    } else if (event.action === "checkpoint") {
-      if (character) deathManager?.setCheckpoint(character.getPosition());
-    } else if (event.action === "end_game") {
-      alert("¡Fin de la Partida!");
-    } else {
-      this.game.emitSignal?.(event.signal);
+      if (event.targets && !event.targets.includes(this.player)) return
+      this.lastDeath = event.elapsed ?? this.elapsed
+      this.applyingTrap = true
+      try {
+        if (character && !character.isDead) deathManager?.handleDeath({ cause: "logic", details: event.signal })
+      } finally { this.applyingTrap = false }
+    } else if (event.action === "checkpoint" || event.action === "return") {
+      const cp = event.points?.find(([id]) => id === this.player)
+      if (cp && event.action === "checkpoint") this.checkpoint(cp[1], false)
+      if (cp?.[1] && event.action === "return") {
+        character?.rigidBody?.setTranslation(cp[1], true)
+        character?.rigidBody?.setLinvel({ x: 0, y: 0, z: 0 }, true)
+      }
+    } else if (!event.action) {
+      const previous = this.dispatching
+      this.dispatching = event.signal
+      try { this.game.emitSignal?.(event.signal) } finally { this.dispatching = previous }
     }
   }
 }

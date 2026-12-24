@@ -37,8 +37,15 @@ export class NetworkManager {
     onDayState?: (state: DayState) => void;
     onDaySignal?: (event: DaySignal) => void;
     onDayUnavailable?: () => void;
+    onResumePosition?: (p: { x: number; y: number; z: number }) => void;
     supportsRoomDay = false;
     private joinSent = 0;
+    private pulseSerial = 0;
+    private syncSerial = 0;
+    private syncSent = 0;
+    private supportsMatchSync = false;
+    private suspended = false;
+    get awaitingMatch() { return this.suspended || this.syncSent > 0; }
     onRequestMapSync: any;
     onMapSyncData: any;
     onPlayerShoot: any;
@@ -116,7 +123,8 @@ export class NetworkManager {
                         sessionStorage.setItem("tempPlayerName", playerName);
                     }
                     this.joinSent = Date.now();
-                    this.socket.send(JSON.stringify({ type: "joinRoom", roomId: this.roomId, playerName: playerName, editor: this.editorSession }));
+                    const resumeToken = sessionStorage.getItem("match-resume:" + this.roomId);
+                    this.socket.send(JSON.stringify({ type: "joinRoom", roomId: this.roomId, playerName, editor: this.editorSession, resumeToken }));
                 }
             };
 
@@ -131,6 +139,8 @@ export class NetworkManager {
                 console.log("[Network] Disconnected from server");
                 this.isConnected = false;
                 this.supportsRoomDay = false;
+                this.suspended = false;
+                this.syncSent = 0;
                 this.onDayUnavailable?.();
                 this.playerId = null;
 
@@ -159,7 +169,29 @@ export class NetworkManager {
     }
 
     handleMessage(message: any) {
+        if (this.awaitingMatch && (["daySignal", "dayState", "playerUpdate", "playerShoot"].includes(message.type) ||
+            message.type === "playerAction" && message.actionType === "spawn-effect")) return;
         switch (message.type) {
+            case "matchSynced": {
+                if (message.id !== this.syncSerial || this.suspended) return;
+                const now = Date.now();
+                this.serverOffset = message.serverTime - now + Math.min(500, Math.max(0, now - this.syncSent) / 2);
+                this.syncSent = 0;
+                if (message.state) this.onDayState?.(message.state);
+                for (const p of message.players) {
+                    if (p.id === this.playerId) {
+                        if (message.state?.plan?.linked) this.onResumePosition?.(p.position);
+                        continue;
+                    }
+                    this.updateRemotePlayer(p.id, p.position, p.rotation, p.state);
+                    const remote = this.remotePlayers.get(p.id);
+                    if (remote) {
+                        remote.currentPosition.copy(remote.targetPosition);
+                        remote.currentRotation = p.rotation;
+                    }
+                }
+                break;
+            }
             case "paintStart": case "paintTile": case "paintObjects": case "paintSpot":
                 this.onPaint?.(message);
                 break;
@@ -168,7 +200,7 @@ export class NetworkManager {
                 const rtt = now - this.lastClockProbe;
                 if (message.clockProbe === this.lastClockProbe && Number.isFinite(message.serverTime) && rtt >= 0 && rtt < 1000) {
                     const sample = message.serverTime - now + rtt * 0.5;
-                    this.serverOffset = this.serverOffset == null ? sample : this.serverOffset * 0.8 + sample * 0.2;
+                    this.serverOffset = this.serverOffset == null || Math.abs(this.serverOffset - sample) > 1000 ? sample : this.serverOffset * 0.8 + sample * 0.2;
                 }
                 break;
             }
@@ -184,8 +216,16 @@ export class NetworkManager {
                 this.playerId = message.playerId;
                 this.playerName = message.playerName;
                 this.raceSession = message.raceSession;
+                this.syncSent = 0;
+                this.suspended = false;
+                if (message.resumeToken && typeof sessionStorage !== "undefined") sessionStorage.setItem("match-resume:" + this.roomId, message.resumeToken);
                 this.supportsRoomDay = message.daySync === true;
-                if (this.supportsRoomDay) this.onDayWelcome?.(message.dayState);
+                this.supportsMatchSync = message.matchSync === true;
+                if (this.supportsRoomDay) {
+                    if (message.resumePosition && message.dayState?.plan?.linked) this.onResumePosition?.(message.resumePosition);
+                    this.onDayWelcome?.(message.dayState);
+                    if (typeof document !== "undefined" && document.hidden) this.syncMatch(true);
+                }
                 else this.onDayUnavailable?.();
                 console.log(`[Network] Assigned player ID: ${this.playerId}, Name: ${this.playerName}`);
                 if (this.onConnected) {
@@ -268,7 +308,10 @@ export class NetworkManager {
                 if (this.supportsRoomDay) this.onDayState?.(message);
                 break;
             case "daySignal":
-                if (this.supportsRoomDay) this.onDaySignal?.(message);
+                if (this.supportsRoomDay) {
+                    if (this.supportsMatchSync && message.serverTime && this.serverNow() - message.serverTime > 2000 && this.isConnected) this.syncMatch(false);
+                    else this.onDaySignal?.(message);
+                }
                 break;
 
             case "simulationControl":
@@ -537,6 +580,23 @@ export class NetworkManager {
             type: "playerConfigUpdate",
             configData: configData
         }));
+    }
+
+    syncMatch(hidden: boolean) {
+        if (!this.supportsMatchSync || !this.supportsRoomDay || !this.isConnected || this.socket?.readyState !== WebSocket.OPEN) return;
+        this.suspended = hidden;
+        this.syncSent = hidden ? 0 : Date.now();
+        this.socket.send(JSON.stringify({ type: "matchSync", id: ++this.syncSerial, hidden }));
+    }
+
+    sendMatchPoint(run: number, point: { x: number; y: number; z: number }) {
+        if (!this.supportsRoomDay || this.awaitingMatch || this.socket?.readyState !== WebSocket.OPEN) return;
+        this.socket.send(JSON.stringify({ type: "matchPoint", run, point }));
+    }
+
+    sendMatchPulse(run: number, signal: string) {
+        if (!this.supportsRoomDay || this.awaitingMatch || this.socket?.readyState !== WebSocket.OPEN) return;
+        this.socket.send(JSON.stringify({ type: "matchPulse", run, signal, serial: ++this.pulseSerial }));
     }
 
     serverNow() {

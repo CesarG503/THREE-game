@@ -117,6 +117,13 @@ export class DaySchedule<P extends ScheduleProfile> {
     this.seconds = wrap(hour * 3600);
   }
 
+  untilBoundary(speed: number) {
+    const rate = cycleRate(speed) * 3600;
+    if (!rate) return Infinity;
+    const next = this.events.find(e => e.at > this.seconds);
+    return ((next?.at ?? DAY) - this.seconds) / rate;
+  }
+
   advance(dt: number, speed: number | undefined, emit: (signal: string) => void) {
     if (!Number.isFinite(dt) || dt <= 0) return;
     let remaining = dt * cycleRate(speed) * 3600;

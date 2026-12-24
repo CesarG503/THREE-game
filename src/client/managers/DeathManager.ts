@@ -146,7 +146,7 @@ export class DeathManager {
 	 * Centralized entry point for all player death routes.
 	 * Returns true if death was handled, false if prevented or ignored.
 	 */
-	public handleDeath(context: DeathContext): boolean {
+	public handleDeath(context: DeathContext, missedSeconds?: number): boolean {
 		const character = this.game?.character;
 		if (!character) return false;
 
@@ -209,7 +209,7 @@ export class DeathManager {
 			shouldExplode = Boolean(character.explodeOnDeath);
 		}
 
-		if (shouldExplode) {
+		if (shouldExplode && missedSeconds === undefined) {
 			const duration = character.bodyPartsDuration !== undefined ? character.bodyPartsDuration : 5;
 			if (character.currentType === "skin" && character.polygonModelSkin) {
 				character.polygonModelSkin.explodeBodyParts(duration);
@@ -237,22 +237,22 @@ export class DeathManager {
 		}
 
 		// Emit events to game and logic systems
-		character.emit("died", {
+		if (missedSeconds === undefined) character.emit("died", {
 			cause: context.cause,
 			remainingLives: this.remainingLives,
 			willRespawn,
 			context,
 		});
 
-		this.emitLogicSignal("player_death");
+		if (missedSeconds === undefined) this.emitLogicSignal("player_death");
 
 		this.clearTimer();
 
-		const delay = (typeof mode.respawnDelay === "number" && !isNaN(mode.respawnDelay))
+		const delay = Math.max(0, ((typeof mode.respawnDelay === "number" && !isNaN(mode.respawnDelay))
 			? Math.max(0, mode.respawnDelay)
 			: (typeof character.respawnDelay === "number" && !isNaN(character.respawnDelay))
 				? Math.max(0, character.respawnDelay)
-				: 2.0;
+				: 2.0) - (missedSeconds ?? 0));
 
 		const behavior = mode.respawnDelayBehavior || "auto";
 		const allowSkip = mode.allowSkipRespawnDelay === true;
@@ -269,6 +269,12 @@ export class DeathManager {
 			context,
 		};
 		this.lastDeathState = deathState;
+		if (missedSeconds !== undefined) {
+			// Restore the remaining respawn policy without a second explosion, death signal or kill report.
+			if (willRespawn && behavior === "auto" && delay === 0) this.executeRespawn({ fromTimer: true });
+			else this.presentDeath(deathState);
+			return true;
+		}
 		this.startDeathExperience(deathState);
 
 		// Online: report the death; the server answers with verified killer data. Wait briefly for it.
@@ -474,6 +480,7 @@ export class DeathManager {
 		const character = this.game?.character;
 		if (!character) return;
 		this.game?.networkManager?.sendPlayerRespawn?.();
+		this.game?.roomDay?.respawn?.();
 
 		let targetPos: THREE.Vector3;
 		if (options?.forceStart || mode.respawnPolicy === "start") {
@@ -821,11 +828,12 @@ export class DeathManager {
 	/**
 	 * Records a checkpoint position for the player.
 	 */
-	public setCheckpoint(pos: THREE.Vector3 | { x: number; y: number; z: number }) {
+	public setCheckpoint(pos: THREE.Vector3 | { x: number; y: number; z: number }, silent = false, fromMatch = false) {
 		this.currentCheckpoint = new THREE.Vector3(pos.x, pos.y, pos.z);
+		if (!fromMatch) this.game.roomDay?.savePoint?.(this.currentCheckpoint);
 		console.log("[DeathManager] Checkpoint establecido en:", this.currentCheckpoint);
 
-		if (this.game.floatingTextManager) {
+		if (!silent && this.game.floatingTextManager) {
 			this.game.floatingTextManager.spawnText("¡Punto de control!", this.currentCheckpoint, 0x00d2ff);
 		}
 	}

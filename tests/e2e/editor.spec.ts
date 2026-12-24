@@ -3933,10 +3933,97 @@ test('a late multiplayer player renders the shared day and shaders without repea
     await page.evaluate(() => (window as any).game.constructionMenu.logicSystem.stopConfig());
     await viewer.waitForFunction(() => !(window as any).game.dayCycle);
     expect(await viewer.evaluate(() => (window as any).game.environmentConfig.timeOfDay)).toBeCloseTo(23 + 59/60);
+    // A flow with the solar cycle disabled still runs on the server.
+    await page.evaluate(() => {
+      const g = (window as any).game;
+      const logic = g.constructionMenu.logicSystem;
+      logic.gameConfig.environmentCycle.enabled = false;
+      logic.gameConfig.sequences = [
+        { type: 'wait_signal', listen: 'boton' },
+        { type: 'checkpoint', checkpointMode: 'fixed', point: { x: 6, y: 7, z: 8 } },
+        { type: 'emit_signal', signalName: 'efecto_pasado' },
+        { type: 'time_wait', duration: 120, signalStart: 'reloj' },
+      ];
+      logic.playConfig();
+    });
+    await viewer.waitForFunction(() => !!(window as any).game.roomDay.flow?.threads.length);
+    const id = await viewer.evaluate(() => {
+      const g = (window as any).game;
+      g.networkManager.syncMatch(true);
+      return g.networkManager.playerId;
+    });
+    await expect.poll(() => room.getSocket('E2E', id)?.matchHidden).toBe(true);
+    await page.evaluate(() => (window as any).game.emitSignal('boton'));
+    await expect.poll(() => page.evaluate(() => (window as any).game.signals.includes('reloj'))).toBeTruthy();
+    await viewer.evaluate(() => (window as any).game.networkManager.syncMatch(false));
+    await viewer.waitForFunction(() => !(window as any).game.networkManager.awaitingMatch);
+    const resumed = await viewer.evaluate(() => {
+      const g = (window as any).game;
+      return { live:g.roomDay.flow.threads[0].index, signals:g.signals, cp:g.deathManager.currentCheckpoint.toArray() };
+    });
+    expect(resumed).toEqual({ live:3, signals:[], cp:[6,7,8] });
     expect(errors).toEqual([]);
   } finally {
     for (const socket of server.clients) socket.terminate();
     for (const d of room.days.values()) d.dispose();
     server.close();
   }
+});
+
+test('visual match graph edits links, drags, undoes, runs two lanes and saves a checkpoint', async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.keyboard.press('e');
+  const menu = page.locator('#construction-menu');
+  await menu.getByText('Config Partida', { exact: true }).click();
+  const flow = menu.locator('.match-flow');
+  await flow.getByRole('button', { name: /Dos hilos y una meta/ }).click();
+  await expect(flow.locator('.mf-node')).toHaveCount(5);
+  await expect(flow.locator('path')).toHaveCount(5);
+  const listener = flow.locator('.mf-node').filter({ hasText: 'Escuchar' });
+  const rect = (await listener.boundingBox())!;
+  await page.mouse.move(rect.x + 48, rect.y + 18);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + 65, rect.y + 27, { steps: 5 });
+  await page.mouse.up();
+  expect((await listener.boundingBox())!.x).toBeGreaterThan(rect.x + 10);
+  await flow.getByLabel('Señal o identificador').fill('pulsar');
+  await flow.getByLabel('Señal o identificador').press('Tab');
+  await flow.getByRole('button', {name:'Duplicar'}).click();
+  await expect(flow.locator('.mf-node')).toHaveCount(6);
+  await flow.getByRole('button', {name:'Deshacer'}).click();
+  await expect(flow.locator('.mf-node')).toHaveCount(5);
+  await flow.getByRole('button', {name:'Conectar Hilo B de 1'}).click();
+  await listener.locator('b').click();
+  await page.screenshot({path:info.outputPath('flow.png')});
+  const config = await page.evaluate(() => {
+    const g = (window as any).game;
+    const data = JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(data);
+    g.signals = [];
+    const original = g.emitSignal;
+    g.emitSignal = (id: string) => { g.signals.push(id); original(id); };
+    return data.gameConfig.sequences;
+  });
+  expect(config[0].alternate).toBe(config[2].id);
+  expect(config[2].listen).toBe('pulsar');
+  await menu.getByTitle('Iniciar Simulación', {exact:true}).click();
+  await expect(flow.locator('[data-running=true]')).toHaveCount(2);
+  await flow.getByRole('button',{name:'Pausar hilo 1'}).click();
+  await expect(flow.getByRole('button',{name:'Pausar hilo 2'})).toBeVisible();
+  await flow.getByRole('button',{name:'Reanudar hilo 1'}).click();
+  await page.screenshot({path:info.outputPath('parallel.png')});
+  const result = await page.evaluate(() => {
+    const g = (window as any).game;
+    const logic = g.constructionMenu.logicSystem;
+    g.emitSignal('pulsar');
+    logic.updateGameLogic(16);
+    return { signals:g.signals, status:g.roomDay.status, cp:g.deathManager.currentCheckpoint?.toArray() };
+  });
+  expect(result.signals.filter((s: string) => s === 'meta_guardada')).toHaveLength(1);
+  expect(result.status).toBe('finished');
+  expect(result.cp).toHaveLength(3);
+  await menu.getByTitle('Detener / Reiniciar').click();
+  await expect(flow.getByRole('button', {name:'Ver ejemplos'})).toBeEnabled();
+  expect(errors).toEqual([]);
 });

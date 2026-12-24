@@ -1,0 +1,389 @@
+import type { DayBlock, DayPlan, DaySignal, FlowPatch, FlowView, Point } from "./daySync.js"
+import { MotionClock, validMotion } from "./motionClock.js"
+
+export interface Participant { id: string; role?: string | null; position: Point; alive?: boolean }
+export type Output = Omit<DaySignal, "type" | "run" | "sequence" | "serverTime">
+interface Thread {
+  thread: number
+  held?: number
+  index: number
+  at: number
+  actor?: string
+  groups: number[]
+  loops: Map<number, number>
+  entered: boolean
+  nextInterval: number
+  consumed: number
+}
+
+const kinds = new Set(["start_signal", "emit_signal", "time_wait", "wait_signal", "condition", "fork", "join",
+  "loop_game", "kill_player", "trap_kill", "logic_trap", "checkpoint", "set_checkpoint", "property", "end_game", "end_thread"])
+const name = (s: unknown) => s == null || typeof s === "string" && s.length <= 256
+const point = (p: Point) => p && [p.x, p.y, p.z].every(n => Number.isFinite(n) && Math.abs(n) <= 1e6)
+
+export function validFlow(p: DayPlan) {
+  if (p.logicDeath != null && (typeof p.logicDeath.enabled !== "boolean" ||
+    !p.logicDeath.roles || typeof p.logicDeath.roles !== "object" || Array.isArray(p.logicDeath.roles) ||
+    !Object.entries(p.logicDeath.roles).every(([role, enabled]) => name(role) && typeof enabled === "boolean"))) return false
+  if (p.blocks.length > 512 || ![p.inputs, p.once].every(list => list == null || Array.isArray(list) && list.every(name)) ||
+    p.motions != null && (!Array.isArray(p.motions) || p.motions.length > 2048 || !p.motions.every(validMotion))) return false
+  const ids = new Set(p.blocks.map((b, i) => b?.id ?? String(i)))
+  return ids.size === p.blocks.length && p.blocks.every(b => kinds.has(b?.type) &&
+    [b.id, b.next, b.alternate, b.listen, b.flag, b.role, b.result, b.pointId].every(name) &&
+    (b.next == null || ids.has(b.next)) && (b.alternate == null || ids.has(b.alternate)) &&
+    [b.count, b.timeout, b.delay].every(n => n == null || Number.isFinite(n) && n >= 0) &&
+    (!b.point || point(b.point)) && (!b.target || ["all","role","random","actor","missing","inactive","marked"].includes(b.target)))
+}
+
+// Each lane parks on a deadline or a signal. Only the authority evaluates the
+// graph. A client needs the current cursors and the accumulated durable state.
+export class MatchFlow {
+  private threads: Thread[] = []
+  private group = 0
+  private threadId = 0
+  private serial = 0
+  private ids = new Map<string, number>()
+  private heard = new Map<string, { count: number; at: number; actor?: string; serial: number }>()
+  private actions = new Map<string, Set<string>>()
+  private flags = new Map<string, Set<string>>()
+  private checkpoints = new Map<string, Point | null>()
+  private eliminated = new Map<string, number>()
+  private motions: MotionClock[]
+  private subscriptions = new Map<string, Set<number>>()
+  private dirtyRoutes = new Set<number>()
+  private dirtySignals = new Set<string>()
+  private dirtyPlayers = false
+  private inputs: Set<string>
+  private once: Set<string>
+  private logicDeath: DayPlan["logicDeath"]
+  private blocks: DayBlock[]
+  private busy = false
+  private started = false
+  private error?: string
+  changed = true
+  time = 0
+
+  constructor(plan: DayPlan, private players: () => Participant[], private send: (event: Output) => void) {
+    this.blocks = plan.blocks
+    this.blocks.forEach((b, i) => {
+      this.ids.set(b.id ?? String(i), i)
+      b.intervalSignals?.sort((a, b) => a.time - b.time)
+    })
+    this.inputs = new Set(plan.inputs)
+    this.once = new Set(plan.once)
+    this.logicDeath = plan.logicDeath
+    this.motions = (plan.motions ?? []).map(m => new MotionClock(m))
+    this.motions.forEach(({ plan: m }, i) => {
+      for (const id of [...m.start, ...m.toggle, ...m.steps.flatMap(step => step.wait)]) {
+        if (!this.subscriptions.has(id)) this.subscriptions.set(id, new Set())
+        this.subscriptions.get(id)!.add(i)
+      }
+    })
+    if (this.blocks.length) this.step(0)
+  }
+
+  get finished() { return !!this.blocks.length && !this.threads.length }
+  get current() { return this.threads.find(t => this.blocks[t.index]?.showTimer) ?? this.threads[0] }
+
+  private cursors() {
+    return this.threads.map(t => ({ thread: t.thread, held: t.held, index: t.index, at: t.at, iteration: t.loops.get(t.index) ?? 0 }))
+  }
+
+  private playerState(): Pick<FlowView,"flags"|"checkpoints"|"eliminated"> {
+    return {
+      flags: Array.from(this.flags, ([id, f]) => [id, [...f]]),
+      checkpoints: [...this.checkpoints], eliminated: [...this.eliminated]
+    }
+  }
+
+  patch(): FlowPatch {
+    return {
+      threads: this.cursors(), error: this.error,
+      routes: Array.from(this.dirtyRoutes, i => [i, { ...this.motions[i]!.state }]),
+      heard: Array.from(this.dirtySignals, id => {
+        const s = this.heard.get(id)!
+        return [id, s.count, s.at]
+      }),
+      ...(this.dirtyPlayers ? this.playerState() : {})
+    }
+  }
+
+  published() {
+    this.changed = this.dirtyPlayers = false
+    this.dirtyRoutes.clear()
+    this.dirtySignals.clear()
+  }
+
+  view(): FlowView {
+    return {
+      threads: this.cursors(), ...this.playerState(),
+      heard: Array.from(this.heard, ([k, v]) => [k, v.count, v.at]),
+      motions: this.motions.map(m => ({ ...m.state })), error: this.error
+    }
+  }
+
+  step(index: number) {
+    const current = this.current
+    if (current) {
+      Object.assign(current, { index, at: this.time, held: undefined, entered: false, nextInterval: 0, consumed: this.serial })
+    } else if (this.blocks[index]) {
+      this.threads.push({ thread: ++this.threadId, index, at: this.time, groups: [], loops: new Map(),
+        entered: false, nextInterval: 0, consumed: this.serial })
+    }
+    this.changed = true
+  }
+
+  controlThread(id: number, action: "hold" | "release" | "cancelThread") {
+    const t = this.threads.find(lane => lane.thread === id)
+    if (!t) return false
+    if (action === "cancelThread") this.threads.splice(this.threads.indexOf(t), 1)
+    else if (action === "hold" && t.held === undefined) t.held = this.time
+    else if (action === "release" && t.held !== undefined) {
+      t.at += this.time - t.held
+      t.held = undefined
+      t.consumed = this.serial
+    } else return false
+    this.changed = true
+    return true
+  }
+
+  input(id: string, actor: string) {
+    if (!this.inputs.has(id) || this.once.has(id) && this.heard.has(id)) return false
+    this.signal(id, actor)
+    return true
+  }
+
+  savePoint(id: string, pos: Point) {
+    if (!point(pos)) return
+    this.checkpoints.set(id, { x: pos.x, y: pos.y, z: pos.z })
+    this.changed = this.dirtyPlayers = true
+  }
+
+  respawn(id: string) {
+    if (this.eliminated.delete(id)) this.changed = this.dirtyPlayers = true
+  }
+
+  signal(id: string, actor?: string) {
+    if (!id) return
+    this.heard.set(id, { count: (this.heard.get(id)?.count ?? 0) + 1, at: this.time, actor, serial: ++this.serial })
+    if (actor) {
+      if (!this.actions.has(actor)) this.actions.set(actor, new Set())
+      this.actions.get(actor)!.add(id)
+    }
+    this.dirtySignals.add(id)
+    for (const i of this.subscriptions.get(id) ?? []) {
+      if (this.motions[i]!.pulse(id, this.time)) this.dirtyRoutes.add(i)
+    }
+    this.changed = true
+    this.send({ signal: id, actor })
+    if (!this.busy && this.started) this.settle()
+  }
+
+  private matches(b: DayBlock, t: Thread) {
+    if (b.condition === "players") return this.players().length >= (b.count ?? 1)
+    if (b.condition === "flag") return this.players().some(p =>
+      (!t.actor || t.actor === p.id) && this.flags.get(p.id)?.has(b.flag ?? ""))
+    return this.heard.has(b.listen ?? "")
+  }
+
+  private targets(b: DayBlock, actor?: string) {
+    const candidates = this.players().filter(p => {
+      if (b.type === "logic_trap" || b.type === "kill_player" || b.type === "trap_kill") {
+        if (p.alive === false || this.eliminated.has(p.id)) return false
+        const policy = this.logicDeath
+        if (policy) {
+          const enabled = p.role && Object.prototype.hasOwnProperty.call(policy.roles, p.role) ? policy.roles[p.role] : policy.enabled
+          if (!enabled) return false
+        }
+      }
+      switch (b.target) {
+        case "role": return !!b.role && p.role === b.role
+        case "actor": return p.id === actor
+        case "missing": return !!b.flag && !this.flags.get(p.id)?.has(b.flag)
+        case "marked": return !!b.flag && this.flags.get(p.id)?.has(b.flag)
+        case "inactive": return !!b.listen && !this.actions.get(p.id)?.has(b.listen)
+        default: return true
+      }
+    })
+    if (b.target !== "random") return candidates
+    const count = Math.min(candidates.length, Math.floor(b.count ?? 1))
+    for (let i = 0; i < count; i++) {
+      const j = i + Math.floor(Math.random() * (candidates.length - i))
+      const first = candidates[i]!
+      candidates[i] = candidates[j]!
+      candidates[j] = first
+    }
+    return candidates.slice(0, count)
+  }
+
+  private action(b: DayBlock, actor?: string) {
+    const players = this.targets(b, actor)
+    this.dirtyPlayers = true
+    if (b.type === "property") {
+      if (!b.flag) return
+      for (const { id } of players) {
+        if (!this.flags.has(id)) this.flags.set(id, new Set())
+        if (b.remove) this.flags.get(id)!.delete(b.flag)
+        else this.flags.get(id)!.add(b.flag)
+      }
+    } else if (b.type === "checkpoint" || b.type === "set_checkpoint") {
+      const points: [string, Point | null][] = []
+      for (const p of players) {
+        const pos = b.checkpointMode === "return" ? this.checkpoints.get(p.id) :
+          b.checkpointMode === "clear" ? null : b.checkpointMode === "fixed" || b.checkpointMode === "object" ? b.point : p.position
+        if (pos === undefined || pos !== null && !point(pos)) continue
+        if (b.checkpointMode !== "return") this.checkpoints.set(p.id, pos)
+        points.push([p.id, pos])
+      }
+      if (points.length) this.send({ action: b.checkpointMode === "return" ? "return" : "checkpoint", points, signal: "" })
+    } else if (players.length) {
+      const targets = players.map(p => p.id)
+      for (const id of targets) this.eliminated.set(id, this.time)
+      this.send({ action: "kill_player", targets, elapsed: this.time, signal: b.message || "Eliminado por trampa lógica" })
+      if (this.inputs.has("player_death")) for (const id of targets) this.signal("player_death", id)
+    }
+    if (b.result) this.signal(b.result, actor)
+  }
+
+  private route(t: Thread, alternate = false) {
+    const b = this.blocks[t.index]!
+    const dest = alternate ? b.alternate : b.next
+    const next = dest === undefined ? (alternate ? (b.type === "loop_game" ? 0 : -1) : t.index + 1) :
+      dest === null ? -1 : this.ids.get(dest) ?? -1
+    t.index = next
+    t.consumed = this.serial
+    t.at = this.time
+    t.entered = false
+    t.nextInterval = 0
+    if (!this.blocks[next]) this.threads.splice(this.threads.indexOf(t), 1)
+    this.changed = true
+    return true
+  }
+
+  private run(t: Thread) {
+    const b = this.blocks[t.index]!
+    const elapsed = this.time - t.at
+    switch (b.type) {
+      case "time_wait": {
+        if (!t.entered) {
+          t.entered = true
+          if (b.signalStart) this.signal(b.signalStart, t.actor)
+        }
+        const items = b.intervalSignals ?? []
+        while (t.nextInterval < items.length && items[t.nextInterval]!.time <= elapsed + 1e-9) {
+          const item = items[t.nextInterval++]!
+          if (item.time <= (b.duration ?? 0)) this.signal(item.signal, t.actor)
+        }
+        if (elapsed + 1e-9 < (b.duration ?? 0)) return false
+        if (b.signalEnd) this.signal(b.signalEnd, t.actor)
+        break
+      }
+      case "wait_signal": {
+        const pulse = this.heard.get(b.listen ?? "")
+        if (pulse && (b.history || pulse.at >= t.at && pulse.serial > t.consumed)) {
+          t.actor = pulse.actor
+          t.consumed = pulse.serial
+          return this.route(t)
+        }
+        if (!b.timeout || elapsed + 1e-9 < b.timeout) return false
+        t.actor = undefined
+        return this.route(t, true)
+      }
+      case "condition": return this.route(t, !this.matches(b, t))
+      case "fork": {
+        if (this.threads.length >= 32 || t.groups.length >= 32) return this.fail("Máximo de 32 hilos simultáneos")
+        t.groups.push(++this.group)
+        const sibling = { ...t, thread: ++this.threadId, groups: t.groups.slice(), loops: new Map(t.loops) }
+        this.threads.push(sibling)
+        this.route(sibling, true)
+        break
+      }
+      case "join": {
+        const group = t.groups[t.groups.length - 1]
+        const sibling = this.threads.find(p => p !== t && group != null && p.groups.includes(group))
+        if (sibling && (sibling.index !== t.index || sibling.held !== undefined)) return false
+        if (sibling) {
+          this.threads.splice(this.threads.indexOf(sibling), 1)
+          t.actor ??= sibling.actor
+        }
+        t.groups.pop()
+        break
+      }
+      case "loop_game": {
+        const n = t.loops.get(t.index) ?? 0
+        if (b.loopMode === "count" && n >= (b.count ?? 1) || b.loopMode === "until" && this.matches(b, t)) {
+          t.loops.delete(t.index)
+          break
+        }
+        if (elapsed + 1e-9 < this.loopDelay(b)) return false
+        t.loops.set(t.index, n + 1)
+        return this.route(t, true)
+      }
+      case "end_thread":
+        this.threads.splice(this.threads.indexOf(t), 1)
+        this.changed = true
+        return true
+      case "end_game":
+        this.threads.length = 0
+        this.changed = true
+        this.send({ action: "end_game", signal: "" })
+        return true
+      case "emit_signal": case "start_signal": this.signal(b.signalName || "signal", t.actor); break
+      default: this.action(b, t.actor)
+    }
+    return this.route(t)
+  }
+
+  private loopDelay(b: DayBlock) {
+    return Math.max(b.loopMode === "count" ? 0 : 0.05, b.delay ?? 0)
+  }
+
+  private fail(message: string) {
+    this.threads = []
+    this.error = message
+    this.changed = true
+    return true
+  }
+
+  private settle() {
+    this.started = this.busy = true
+    try {
+      let budget = 512
+      let changed: boolean
+      do {
+        changed = false
+        const serial = this.serial
+        for (const t of [...this.threads]) {
+          if (t.held !== undefined || !this.threads.includes(t)) continue
+          if (this.run(t)) {
+            changed = true
+            if (--budget <= 0) return this.fail("Bucle sin espera. Añade un tiempo o un listener.")
+          }
+        }
+        if (serial !== this.serial) changed = true
+      } while (changed)
+    } finally { this.busy = false }
+  }
+
+  advance(seconds: number, clock: (dt: number) => void, boundary: () => number) {
+    const end = this.time + seconds
+    this.settle()
+    let budget = 4096
+    while (!this.finished && end - this.time > 1e-9) {
+      if (--budget <= 0) { this.fail("Demasiados cambios en un solo paso"); break }
+      let next = Math.min(end, this.time + Math.max(1e-8, boundary()))
+      for (const t of this.threads) {
+        if (t.held !== undefined) continue
+        const b = this.blocks[t.index]!
+        if (b.type === "time_wait") next = Math.min(next, t.at + Math.min(b.duration!, b.intervalSignals?.[t.nextInterval]?.time ?? Infinity))
+        if (b.type === "wait_signal" && b.timeout) next = Math.min(next, t.at + b.timeout)
+        if (b.type === "loop_game") next = Math.min(next, t.at + this.loopDelay(b))
+      }
+      const dt = next - this.time
+      this.time = next
+      this.busy = true
+      try { clock(dt) } finally { this.busy = false }
+      this.settle()
+    }
+  }
+}

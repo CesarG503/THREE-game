@@ -16,7 +16,7 @@ interface Props {
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
 	const node = document.createElement(tag);
 	if (props.class) node.className = props.class;
-	if (props.title) { node.title = props.title; node.setAttribute("aria-label", props.title); }
+	if (props.title) { node.title = props.title; if (!children.some((child) => typeof child === "string" && child)) node.setAttribute("aria-label", props.title); }
 	if (props.key) node.dataset.key = props.key;
 	if (props.disabled) (node as unknown as HTMLButtonElement).disabled = true;
 	for (const [name, value] of Object.entries(props.attrs ?? {})) node.setAttribute(name, value);
@@ -143,7 +143,7 @@ body.viper-actor-open #viper-editor-quick { right: calc(var(--va-panel, 0px) + 1
 #viper-actor-panel[data-size=expanded] .va-head { height: 92px; }
 #viper-actor-panel[data-size=expanded] textarea.va-input { min-height: 110px; }
 @media (min-width: 1240px) { #viper-actor-panel[data-size=expanded] .va-body:has(> .va-card) { display: grid; grid-template-columns: repeat(2, minmax(260px, 1fr)); align-content: start; align-items: start; } #viper-actor-panel[data-size=expanded] .va-body:has(> .va-card) > :not(.va-card) { grid-column: 1 / -1; } #viper-actor-panel[data-size=expanded] .va-section:has(> .va-card) { display: grid; grid-template-columns: repeat(2, minmax(280px, 1fr)); } #viper-actor-panel[data-size=expanded] .va-section:has(> .va-card) > :not(.va-card) { grid-column: 1 / -1; } }
-#viper-actor-panel[data-size=collapsed] { width: 164px; bottom: auto; }
+#viper-actor-panel[data-size=collapsed] { width: 216px; bottom: auto; }
 #viper-actor-panel[data-size=collapsed] .va-head { height: 145px; }
 #viper-actor-panel[data-size=collapsed] .va-head canvas, #viper-actor-panel[data-size=collapsed] .va-expand, #viper-actor-panel[data-size=collapsed] .va-close, #viper-actor-panel[data-size=collapsed] .va-tabs, #viper-actor-panel[data-size=collapsed] .va-body, #viper-actor-panel[data-size=collapsed] .va-warnings { display: none; }
 #viper-actor-panel[data-size=collapsed] .va-status { left: 8px; top: 8px; max-width: calc(100% - 16px); }
@@ -151,7 +151,7 @@ body.viper-actor-open #viper-editor-quick { right: calc(var(--va-panel, 0px) + 1
 #viper-actor-panel[data-size=collapsed] .va-collapse { top: auto; bottom: 6px; right: 8px; width: calc(100% - 16px); background: #22344d; }
 #viper-actor-panel[data-size=collapsed] .va-collapse::after { content: "Abrir panel"; margin-left: 6px; } #viper-actor-panel[data-size=collapsed] .va-collapse .va-icon { transform: scaleX(-1); }
 #viper-actor-panel[data-size=collapsed] .va-foot { flex-wrap: nowrap; gap: 4px; padding: 8px; }
-#viper-actor-panel[data-size=collapsed] .va-foot .va-spacer { display: none; }
+#viper-actor-panel[data-size=collapsed] .va-foot .va-spacer { display: none; } @media (min-width: 761px) { #viper-actor-panel[data-size=collapsed] .va-foot [data-key=play-isolated] { display: none; } }
 .va-tabs { display: flex; gap: 4px; padding: 8px 12px 0; flex-shrink: 0; border-bottom: 1px solid var(--va-line); }
 .va-tabs button { flex: 1; height: 42px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--va-muted); font-weight: 600; }
 .va-tabs button:hover { color: var(--viper-text); } .va-tabs button.on { color: var(--viper-text); border-color: var(--viper-accent); }

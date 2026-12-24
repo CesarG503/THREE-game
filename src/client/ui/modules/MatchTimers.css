@@ -1,0 +1,73 @@
+#game-timer-display {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 200;
+    padding: min(20px, 2.5vmin);
+    gap: min(10px, 1.5vmin);
+    grid-template: repeat(3, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr));
+}
+#game-timer-display:not([hidden]) { display: grid }
+#game-timer-display > div {
+    container-type: size;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: min(8px, calc(3vh / var(--count, 1)));
+}
+#game-timer-display [data-position^="top"] { justify-content: flex-start }
+#game-timer-display [data-position^="bottom"] { justify-content: flex-end }
+#game-timer-display [data-position$="left"] { align-items: flex-start }
+#game-timer-display [data-position$="right"] { align-items: flex-end }
+.match-clock {
+    --size: 40px;
+    --width-limit: 21cqw;
+    display: flex;
+    flex: none;
+    box-sizing: border-box;
+    flex-direction: column;
+    align-items: center;
+    max-width: 100%;
+    padding: .19em .57em;
+    color: #7fffff;
+    font: bold min(var(--size), var(--width-limit), calc(41cqh / var(--count))) / 1.1 "Courier New", monospace;
+    font-variant-numeric: tabular-nums;
+    background: rgb(2 16 23 / 85%);
+    text-shadow: 0 0 .3em #00ffff99;
+    border: .05em solid #00ecec;
+    border-radius: .22em;
+    box-shadow: 0 0 .4em #00ffff44;
+}
+.match-clock.with-hours { --width-limit: 15cqw }
+.match-clock strong { font-weight: inherit }
+.match-clock span {
+    font: 650 .37em/1.35 system-ui, sans-serif;
+    max-width: 100%;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+    letter-spacing: .04em;
+}
+.match-clock[data-style="style2"] {
+    --size: 48px;
+    font-family: system-ui, sans-serif;
+    font-weight: 300;
+    color: white;
+    background: none;
+    text-shadow: 0 1px 5px #000, 0 0 12px #0009;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+}
+.match-clock[data-style="style3"] {
+    --size: 36px;
+    font-family: Impact, system-ui, sans-serif;
+    color: #ffd700;
+    background: linear-gradient(#333, #111);
+    letter-spacing: .03em;
+    border-color: #555;
+    border-radius: .12em;
+    text-shadow: none;
+    box-shadow: 0 4px 10px #0006;
+}

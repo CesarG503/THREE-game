@@ -1,3 +1,4 @@
+import { MatchTimers } from "./modules/MatchTimers"
 import {makePaintWidget,paintDefaults} from "../paint/PaintHUD";
 import { paintDirection } from "./modules/RaceDirectionHUD";
 import type { RaceDirection } from "../checkpoints/RaceGuidance";
@@ -146,7 +147,7 @@ export class GameHUD {
     private vehicleWidgets = new Map<VehicleHUDId, VehicleHUDWidget>();
     private lastVehicle: VehicleHUDData | null = null;
     container: HTMLElement;
-    timerElement: HTMLElement | null;
+    readonly matchTimers = new MatchTimers()
     healthElement: HTMLElement | null;
     jumpElement: HTMLElement | null;
     staminaElement: HTMLElement | null;
@@ -174,7 +175,7 @@ export class GameHUD {
         `
         document.body.appendChild(this.container)
 
-        this.timerElement = null
+        this.container.append(this.matchTimers.element)
         this.healthElement = null
         this.jumpElement = null
         this.staminaElement = null
@@ -969,53 +970,11 @@ export class GameHUD {
             el.style.zIndex = `${topBase + layerOrder.length - index}`;
         });
 
-        if (this.timerElement) {
-            this.timerElement.style.zIndex = `${topBase + layerOrder.length + 1}`;
-        }
-    }
-
-    updateTimer(timeSeconds: number, style: string, position: UIPosition = 'top-center') {
-        if (!this.timerElement) {
-            this.timerElement = document.createElement('div')
-            this.timerElement.id = 'game-timer-display'
-            this.container.appendChild(this.timerElement)
-        }
-
-        const h = Math.floor(timeSeconds / 3600)
-        const m = Math.floor((timeSeconds % 3600) / 60)
-        const s = Math.ceil(timeSeconds % 60)
-
-        const pad = (n: number) => n.toString().padStart(2, '0')
-        const text = (h > 0 ? `${pad(h)}:` : '') + `${pad(m)}:${pad(s)}`
-
-        this.timerElement.textContent = text
-        this.timerElement.style.display = 'flex'
-
-        // Reset base styles
-        this.timerElement.className = ''
-        this.timerElement.style.cssText = `
-            position: absolute; display: flex; align-items: center; justify-content: center;
-        `
-
-        // Apply Position
-        this.applyPosition(this.timerElement, position)
-
-        // Apply Styles
-        if (style === 'style1') { // Digital Neon
-            this.applyNeonStyle(this.timerElement)
-        } else if (style === 'style2') { // Minimalist
-            this.applyMinimalStyle(this.timerElement)
-        } else if (style === 'style3') { // Sports Box
-            this.applySportsStyle(this.timerElement)
-        } else {
-            this.applyNeonStyle(this.timerElement)
-        }
+        this.matchTimers.element.style.zIndex = String(topBase + layerOrder.length + 1)
     }
 
     hideTimer() {
-        if (this.timerElement) {
-            this.timerElement.style.display = 'none'
-        }
+        this.matchTimers.clear()
     }
 
     destroy() {
@@ -1053,7 +1012,7 @@ export class GameHUD {
         this.healthElement?.remove()
         this.jumpElement?.remove()
         this.staminaElement?.remove()
-        this.timerElement?.remove()
+        this.matchTimers.clear()
         window.clearTimeout(this.noticeTimer);
         this.raceWidgets.clear();
         this.container.remove()
@@ -1061,7 +1020,6 @@ export class GameHUD {
         this.healthElement = null
         this.jumpElement = null
         this.staminaElement = null
-        this.timerElement = null
         this.inventoryElement = null
     }
 
@@ -1298,48 +1256,6 @@ export class GameHUD {
                 <button type="button" data-action="reload" aria-label="Recargar o rotar">Recargar</button>
                 <button type="button" data-action="drop" aria-label="Soltar objeto">Soltar</button>`;
         }
-    }
-
-    // --- STYLES ---
-
-    applyNeonStyle(el: HTMLElement) {
-        const fontSize = scaleHUDValue(40, this.container, 24, 40)
-        const padY = scaleHUDValue(10, this.container, 6, 10)
-        const padX = scaleHUDValue(30, this.container, 14, 30)
-        el.style.fontFamily = "'Courier New', monospace"
-        el.style.fontSize = `${fontSize}px`
-        el.style.fontWeight = "bold"
-        el.style.color = "#0ff"
-        el.style.textShadow = "0 0 10px #0ff, 0 0 20px #0ff"
-        el.style.background = "rgba(0, 0, 0, 0.6)"
-        el.style.padding = `${padY}px ${padX}px`
-        el.style.borderRadius = "8px"
-        el.style.border = "2px solid #0ff"
-        el.style.boxShadow = "0 0 15px rgba(0, 255, 255, 0.3)"
-    }
-
-    applyMinimalStyle(el: HTMLElement) {
-        const fontSize = scaleHUDValue(48, this.container, 28, 48)
-        el.style.fontFamily = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
-        el.style.fontSize = `${fontSize}px`
-        el.style.fontWeight = "300"
-        el.style.color = "#ffffff"
-        el.style.textShadow = "0 2px 4px rgba(0,0,0,0.5)"
-    }
-
-    applySportsStyle(el: HTMLElement) {
-        const fontSize = scaleHUDValue(36, this.container, 22, 36)
-        const padX = scaleHUDValue(40, this.container, 16, 40)
-        el.style.fontFamily = "Impact, sans-serif"
-        el.style.fontSize = `${fontSize}px`
-        el.style.color = "#FFD700" // Gold
-        el.style.background = "linear-gradient(180deg, #333, #111)"
-        el.style.padding = `5px ${padX}px`
-        el.style.borderRadius = "4px"
-        el.style.border = "2px solid #555"
-        el.style.borderBottom = "4px solid #333"
-        el.style.boxShadow = "0 4px 10px rgba(0,0,0,0.5)"
-        el.style.letterSpacing = "2px"
     }
 
     updateFarmingCounters(game: any) {

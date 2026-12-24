@@ -11,6 +11,7 @@ export interface DayBlock {
   type: string
   listen?: string
   timeout?: number
+  savedTimeout?: number
   history?: boolean
   condition?: "heard" | "flag" | "players"
   loopMode?: "forever" | "count" | "until"
@@ -30,6 +31,7 @@ export interface DayBlock {
   signalEnd?: string
   intervalSignals?: StateSignal[]
   showTimer?: boolean
+  timerLabel?: string
   timerStyle?: string
   timerPosition?: string
   message?: string

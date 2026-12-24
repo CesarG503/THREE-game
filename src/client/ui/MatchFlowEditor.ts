@@ -1,3 +1,4 @@
+import { countdownDuration, countdownSeconds, timerPositions } from "./modules/MatchTimers"
 import { flowGraph } from "../../../server/shared/flowGraph"
 import type { DayBlock, FlowVisit, FlowView } from "../../../server/shared/daySync"
 import { matchSignals, type MatchSignal } from "../platform/matchSignals"
@@ -40,7 +41,7 @@ function button(text: string, fn: () => void, cls = "", tooltip?: string) {
 function block(type: string, x: number, y: number, extras: Partial<DayBlock> = {}): Block {
   const defaults: Record<string,Partial<DayBlock>> = {
     time_wait: { duration: 5, timerStyle: "style1", timerPosition: "top-center", showTimer: true, intervalSignals: [] },
-    wait_signal: { timeout: 10 }, emit_signal: { signalName: "evento" }, condition: { condition: "heard" },
+    wait_signal: { timeout: 10, showTimer: false }, emit_signal: { signalName: "evento" }, condition: { condition: "heard" },
     loop_game: { loopMode: "count", count: 3, delay: 1 }, property: { target: "actor", flag: "listo" },
     logic_trap: { target: "all", message: "Trampa lógica" }, checkpoint: { target: "all", checkpointMode: "current" }
   }
@@ -560,8 +561,11 @@ export class MatchFlowEditor {
       }
       live.querySelectorAll("span").forEach((el,i) => {
         const t = threads[i]
-        el.textContent = "Hilo " + t.thread + " · Nº " + (t.index+1) + " · " +
-          Math.floor(Math.max(0,(t.held ?? this.logic.configRuntime.totalTime)-t.at)) + " s" +
+        const block = this.blocks[t.index]
+        const duration = countdownDuration(block)
+        const time = duration ? countdownSeconds(duration, t, this.logic.configRuntime.totalTime) + " s restantes" :
+          block?.type === "wait_signal" ? "Esperando señal" : Math.floor(Math.max(0,(t.held ?? this.logic.configRuntime.totalTime)-t.at)) + " s"
+        el.textContent = "Hilo " + t.thread + " · Nº " + (t.index+1) + " · " + time +
           (t.iteration ? " · vuelta " + t.iteration : "")
       })
     }
@@ -685,8 +689,18 @@ export class MatchFlowEditor {
     if (b.type === "wait_signal") {
       listen()
       check("Aceptar si ya ocurrió",!!b.history,v => b.history=v)
-      num("Tiempo límite en segundos",b.timeout ?? 0,v => b.timeout=v)
-      note(b.timeout ? "Si vence el tiempo, continúa por «Sin señal»." : "Con 0 el hilo espera indefinidamente.")
+      check("Esperar sin límite de tiempo", !b.timeout, unlimited => {
+        if (unlimited) {
+          b.savedTimeout = b.timeout
+          b.timeout = 0
+        } else b.timeout = b.savedTimeout || 10
+      })
+      if (b.timeout) {
+        num("Tiempo límite en segundos", b.timeout, v => b.timeout = v)
+        note("Al vencer el plazo, el hilo continúa por «Sin señal».")
+      } else {
+        note("Este hilo espera la señal sin contador. Los demás hilos siguen en marcha.")
+      }
     }
     if (b.type === "condition") {
       predicate()
@@ -705,11 +719,17 @@ export class MatchFlowEditor {
       num("Duración en segundos",b.duration ?? 5,v => b.duration=v)
       box.append(button("Editar señales cronológicas", () => this.panel.openSignalConfig(structuredClone(b), null,
         (changes: Block) => this.mutate(() => Object.assign(b,changes)), false)))
-      check("Mostrar tiempo en el juego",!!b.showTimer,v => b.showTimer=v)
+    }
+    if (b.type === "time_wait" || (b.type === "wait_signal" && b.timeout)) {
+      caption("Contador en pantalla")
+      check(b.type === "wait_signal" ? "Mostrar contador de espera" : "Mostrar tiempo en el juego", !!b.showTimer, v => b.showTimer=v)
       if (b.showTimer) {
+        input("Etiqueta del contador", b.timerLabel ?? "", v => b.timerLabel=v, "text", "Opcional, ej. Abrir puerta").maxLength = 40
         select("Estilo",b.timerStyle ?? "style1",{ style1:"Digital neón", style2:"Minimalista", style3:"Caja deportiva" },v => b.timerStyle=v)
-        box.append(button("Posición · " + this.panel.getReadablePosition(b.timerPosition),
-          () => this.panel.positionSelector.open(b.timerPosition, (v: string) => this.mutate(() => b.timerPosition=v))))
+        const position = timerPositions.find(p => p.id === b.timerPosition) ?? timerPositions[1]
+        box.append(button("Posición · " + position.arrow + " " + position.label,
+          () => this.panel.positionSelector.open(position.id, (v: string) => this.mutate(() => b.timerPosition=v))))
+        note("Los contadores que coincidan en esta posición se apilarán.")
       }
     }
     if (["property","logic_trap","checkpoint"].includes(b.type)) {

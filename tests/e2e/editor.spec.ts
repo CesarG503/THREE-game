@@ -3858,6 +3858,8 @@ test('a late multiplayer player renders the shared day and shaders without repea
   const errors: string[] = [];
   const connect = async (tab: typeof page) => {
     tab.on('pageerror', err => errors.push(err.message));
+    // Let the automatic connection attempt run before installing the test socket.
+    await tab.waitForFunction(() => !!(window as any).game.networkManager.serverUrl);
     // The browser fixture intercepts network requests, so bridge its socket to the real WS server.
     await tab.routeWebSocket('**/test-day', socket => {
       const peer = new WebSocket(url);
@@ -3888,7 +3890,13 @@ test('a late multiplayer player renders the shared day and shaders without repea
     await viewer.waitForFunction(() => !!(window as any).game?.environmentConfig);
     await page.evaluate(() => {
       const g = (window as any).game;
-      g.loadMap({ objects: [], gameConfig: { sequences: [], environmentCycle: { enabled: true, startHour: 23 + 59/60 } },
+      g.loadMap({ objects: [], gameConfig: { sequences: [
+        {type:'fork', next:'timer1', alternate:'pair'},
+        {type:'time_wait', id:'timer1', duration:300, showTimer:true, timerLabel:'Ronda'},
+        {type:'fork', id:'pair', next:'timer2', alternate:'timer3'},
+        {type:'time_wait', id:'timer2', duration:220, showTimer:true, timerLabel:'Salida'},
+        {type:'time_wait', id:'timer3', duration:180, showTimer:true, timerLabel:'Puerta', timerPosition:'bottom-right'}
+      ], environmentCycle: { enabled: true, startHour: 23 + 59/60 } },
         environmentConfig: {
           cycleSpeed: 0.025, dayCycleMode: 'ordered', activeTimelineProfileId: 'a',
           cameraLayers: [{ effect: 'bloom', enabled: true, strength: 0.7 }],
@@ -3919,12 +3927,14 @@ test('a late multiplayer player renders the shared day and shaders without repea
         return {
           glitch: [glitch.uniforms.get('random').value, ...glitch.uniforms.get('seeds').value.toArray()],
           hour: g.environmentConfig.timeOfDay, profile: g.environmentConfig.activeTimelineProfileId, day: g.dayCycle.day,
+          clocks: Array.from(document.querySelectorAll('.match-clock'), el=>el.textContent),
           mix: g.sceneManager.activeCameraLayers, elapsed: shader.roomTime, materialTime: shader.composer.passes.at(-1).fullscreenMaterial.time
         };
       });
     };
     const host = await read(page);
     expect(host.profile).toBe('b');
+    expect(host.clocks).toHaveLength(3);
     expect(host.day).toBe(1);
     expect(host.mix.some((l: any) => l.effect === 'chromatic' && l.strength > 0)).toBe(true);
     expect(host.materialTime).toBeCloseTo(host.elapsed);
@@ -3941,8 +3951,10 @@ test('a late multiplayer player renders the shared day and shaders without repea
       logic.gameConfig.sequences = [
         { type: 'wait_signal', listen: 'boton', next: 'save' },
         { id: 'save', next: 'fx', type: 'checkpoint', checkpointMode: 'fixed', point: { x: 6, y: 7, z: 8 } },
-        { id: 'fx', next: 'timer', type: 'emit_signal', signalName: 'efecto_pasado' },
-        { id: 'timer', type: 'time_wait', duration: 120, signalStart: 'reloj' },
+        { id: 'fx', next: 'pair', type: 'emit_signal', signalName: 'efecto_pasado' },
+        { id: 'timer', type: 'time_wait', duration: 120, showTimer:true, signalStart: 'reloj' },
+        { id: 'pair', type:'fork', next:'timer', alternate:'door' },
+        { id: 'door', type:'wait_signal', listen:'door', timeout:30, showTimer:true, timerLabel:'Acceso' },
       ];
       logic.playConfig();
     });
@@ -3962,6 +3974,11 @@ test('a late multiplayer player renders the shared day and shaders without repea
       return { live:g.roomDay.flow.threads[0].index, signals:g.signals, cp:g.deathManager.currentCheckpoint.toArray() };
     });
     expect(resumed).toEqual({ live:3, signals:[], cp:[6,7,8] });
+    await expect(viewer.locator('.match-clock')).toHaveCount(2);
+    await expect(viewer.locator('.match-clock span')).toHaveText('Acceso');
+    await page.evaluate(()=>(window as any).game.emitSignal('door'));
+    await expect(viewer.locator('.match-clock')).toHaveCount(1);
+    await expect(page.locator('.match-clock')).toHaveCount(1);
     expect(errors).toEqual([]);
   } finally {
     for (const socket of server.clients) socket.terminate();
@@ -4083,5 +4100,123 @@ test('visual match graph traces only the connected branch including instant sign
   await expect(flow.locator('.mf-trace')).toContainText('Sí → 04');
   await expect(flow.locator('.mf-trace')).toContainText('abrir');
   await expect(flow.locator('.mf-trace')).not.toContainText('cerrar');
+  expect(errors).toEqual([]);
+});
+
+test('parallel countdowns keep independent deadlines, stack in one slot and clear on stop', async ({page},info) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.waitForFunction(()=> (window as any).game.roomDay.waiting === false);
+  const timers = page.locator('#game-timer-display .match-clock');
+  const read = await page.evaluate(() => {
+    const g = (window as any).game;
+    const logic = g.constructionMenu.logicSystem;
+    logic.gameConfig.sequences = [
+      {type:'fork',next:'a',alternate:'fork2'},
+      {id:'a',type:'time_wait',duration:65,showTimer:true,timerLabel:'Ronda'},
+      {id:'fork2',type:'fork',next:'b',alternate:'c'},
+      {id:'b',type:'time_wait',duration:35,showTimer:true,timerLabel:'Puerta',timerStyle:'style3'},
+      {id:'c',type:'wait_signal',listen:'boton',timeout:18,showTimer:true,timerLabel:'Activación',timerPosition:'top-right',timerStyle:'style2'},
+    ];
+    const clocks = () => Array.from(document.querySelectorAll('.match-clock strong'), el=>el.textContent);
+    logic.playConfig();
+    logic.updateGameLogic(0.2);
+    const started = clocks();
+    g.roomDay.control('hold',true,1);
+    logic.updateGameLogic(5.2);
+    const held = clocks();
+    g.roomDay.control('release',true,1);
+    logic.updateGameLogic(5);
+    logic.pauseConfig();
+    logic.updateGameLogic(90);
+    return {started,held,paused:clocks()};
+  });
+  expect(read).toEqual({started:['01:05','00:35','00:18'],held:['01:05','00:30','00:13'],paused:['01:00','00:25','00:08']});
+  await expect(timers).toHaveCount(3);
+  await expect(page.locator('[data-position="top-center"] .match-clock')).toHaveCount(2);
+  await expect(page.locator('[data-position="top-right"] .match-clock')).toContainText('Activación');
+  const checkLayout = async () => {
+    const [a,b,c] = await timers.evaluateAll(cards=>cards.map(card=>card.getBoundingClientRect().toJSON()));
+    expect(a.bottom).toBeLessThan(b.top);
+    expect(a.right).toBeLessThan(c.left);
+    expect(b.right).toBeLessThan(c.left);
+    expect(c.left).toBeGreaterThan(page.viewportSize()!.width * 0.65);
+    expect(await timers.evaluateAll(cards=>cards.every(el=>el.scrollWidth <= el.clientWidth+1))).toBeTruthy();
+  };
+  await checkLayout();
+  await page.screenshot({path:info.outputPath('contadores.png')});
+  await page.setViewportSize({width:390,height:844});
+  await checkLayout();
+  await page.setViewportSize({width:1280,height:800});
+  const result = await page.evaluate(() => {
+    const g = (window as any).game;
+    const logic = g.constructionMenu.logicSystem;
+    logic.playConfig();
+    g.emitSignal('boton');
+    const afterSignal = document.querySelectorAll('.match-clock').length;
+    logic.updateGameLogic(26);
+    const last = document.querySelector('.match-clock')?.textContent;
+    logic.stopConfig();
+    return {afterSignal,last};
+  });
+  expect(result).toEqual({afterSignal:2,last:'Ronda00:34'});
+  await expect(timers).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('Escuchar exposes a visible optional timer or waits indefinitely and persists the chosen position', async ({page},info) => {
+  const errors: string[] = [];
+  page.on('pageerror', e=>errors.push(e.message));
+  await page.keyboard.press('e');
+  const menu = page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow = menu.locator('.match-flow');
+  await flow.getByRole('button',{name:/Puerta con límite/}).click();
+  const visible = flow.getByLabel('Mostrar contador de espera');
+  const unlimited = flow.getByLabel('Esperar sin límite de tiempo');
+  const limit = flow.getByLabel('Tiempo límite en segundos');
+  await expect(visible).not.toBeChecked();
+  await limit.fill('42');
+  await limit.press('Tab');
+  await visible.check();
+  await flow.getByLabel('Etiqueta del contador').fill('Acceso');
+  await flow.getByLabel('Etiqueta del contador').press('Tab');
+  await flow.getByRole('button',{name:/Posición ·/}).click();
+  await page.getByRole('button',{name:'Abajo izquierda'}).click();
+  await page.screenshot({path:info.outputPath('escuchar.png')});
+  await unlimited.check();
+  await expect(limit).toHaveCount(0);
+  await expect(visible).toHaveCount(0);
+  await expect(flow.getByRole('button',{name:/Conectar Sin señal/})).toHaveCount(0);
+  await unlimited.uncheck();
+  await expect(limit).toHaveValue('42');
+  await expect(visible).toBeChecked();
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    g.signals=[];
+    const emit=g.emitSignal;
+    g.emitSignal=(id:string)=>{g.signals.push(id);emit(id)};
+  });
+  const play = menu.getByTitle('Iniciar Simulación',{exact:true});
+  const stop = menu.getByTitle('Detener / Reiniciar');
+  await play.click();
+  await expect(page.locator('[data-position=bottom-left] .match-clock')).toContainText('Acceso');
+  await page.evaluate(()=> (window as any).game.constructionMenu.logicSystem.updateGameLogic(45));
+  await expect(page.locator('.match-clock')).toHaveCount(0);
+  expect(await page.evaluate(()=> (window as any).game.signals)).toEqual(['tiempo_agotado']);
+  await stop.click();
+  await flow.locator('.mf-node').filter({hasText:'Escuchar'}).locator('b').click();
+  await unlimited.check();
+  await play.click();
+  const result = await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.logicSystem.updateGameLogic(7200);
+    const waiting=g.roomDay.status;
+    const count=document.querySelectorAll('.match-clock').length;
+    g.roomDay.input('boton');
+    return {waiting,count,signals:g.signals,status:g.roomDay.status};
+  });
+  expect(result).toEqual({waiting:'playing',count:0,signals:['tiempo_agotado','boton','abrir_puerta'],status:'finished'});
   expect(errors).toEqual([]);
 });

@@ -53,21 +53,6 @@ export class GameConfigPanel {
         }
     }
 
-    getReadablePosition(pos) {
-        if (!pos) return "Top Center"
-        switch (pos) {
-            case 'top-left': return "↖ Arriba Izq"
-            case 'top-center': return "⬆ Arriba Centro"
-            case 'top-right': return "↗ Arriba Der"
-            case 'middle-left': return "⬅ Medio Izq"
-            case 'center': return "● Centro"
-            case 'middle-right': return "➡ Medio Der"
-            case 'bottom-left': return "↙ Abajo Izq"
-            case 'bottom-center': return "⬇ Abajo Centro"
-            case 'bottom-right': return "↘ Abajo Der"
-            default: return pos
-        }
-    }
     createUI(parentContainer) {
         this.container = document.createElement('div')
         this.container.style.cssText = `

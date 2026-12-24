@@ -364,10 +364,7 @@ export class RoomDaySync {
         logic.configPanel?.highlightBlock(s.currentIndex)
         logic.configPanel?.updateTotalTime(this.elapsed)
       }
-      const block = this.plan.blocks[s.currentIndex]
-      if (s.status !== "finished" && block?.type === "time_wait" && block.showTimer) {
-        this.game.hud?.updateTimer(Math.max(0, block.duration - timer), block.timerStyle, block.timerPosition)
-      } else this.game.hud?.hideTimer()
+      this.game.hud?.matchTimers.update(this.plan.blocks, s.status === "finished" ? undefined : this.flow?.threads, this.elapsed)
     }
     return true
   }

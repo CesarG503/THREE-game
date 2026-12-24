@@ -1,3 +1,4 @@
+import { waitsForInput } from "../../../../server/shared/flowGraph"
 import type { DayBlock, FlowView } from "../../../../server/shared/daySync"
 import "./MatchTimers.css"
 
@@ -25,7 +26,7 @@ export const timerPositions = [
 
 export function countdownDuration(block?: DayBlock) {
     if (block?.type === "time_wait") return block.duration
-    if (block?.type === "wait_signal") return block.timeout
+    if (block && waitsForInput(block)) return block.timeout
 }
 
 export function countdownSeconds(duration: number, thread: Thread, elapsed: number) {

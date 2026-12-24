@@ -3952,9 +3952,10 @@ test('a late multiplayer player renders the shared day and shaders without repea
         { type: 'wait_signal', listen: 'boton', next: 'save' },
         { id: 'save', next: 'fx', type: 'checkpoint', checkpointMode: 'fixed', point: { x: 6, y: 7, z: 8 } },
         { id: 'fx', next: 'pair', type: 'emit_signal', signalName: 'efecto_pasado' },
-        { id: 'timer', type: 'time_wait', duration: 120, showTimer:true, signalStart: 'reloj' },
+        { id: 'timer', type: 'time_wait', duration: 120, showTimer:true, signalStart: 'reloj', next:'race' },
         { id: 'pair', type:'fork', next:'timer', alternate:'door' },
-        { id: 'door', type:'wait_signal', listen:'door', timeout:30, showTimer:true, timerLabel:'Acceso' },
+        { id: 'door', type:'condition', conditionMode:'wait', listen:'door', timeout:30, showTimer:true, timerLabel:'Acceso', next:'race' },
+        { id:'race', type:'join', joinMode:'any', remaining:'continue', result:'abierto' },
       ];
       logic.playConfig();
     });
@@ -3979,6 +3980,9 @@ test('a late multiplayer player renders the shared day and shaders without repea
     await page.evaluate(()=>(window as any).game.emitSignal('door'));
     await expect(viewer.locator('.match-clock')).toHaveCount(1);
     await expect(page.locator('.match-clock')).toHaveCount(1);
+    for (const tab of [page,viewer]) {
+      await expect.poll(()=>tab.evaluate(()=> (window as any).game.signals.filter((s:string)=>s==='abierto').length)).toBe(1);
+    }
     expect(errors).toEqual([]);
   } finally {
     for (const socket of server.clients) socket.terminate();
@@ -4219,4 +4223,91 @@ test('Escuchar exposes a visible optional timer or waits indefinitely and persis
   });
   expect(result).toEqual({waiting:'playing',count:0,signals:['tiempo_agotado','boton','abrir_puerta'],status:'finished'});
   expect(errors).toEqual([]);
+});
+
+test('join editor saves quorum, keeps late lanes and releases its output only once', async ({page},info) => {
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await flow.getByRole('button',{name:/Dos de tres/}).click();
+  await flow.locator('.mf-node b').getByText('Unir',{exact:true}).click();
+  const mode=flow.getByLabel('Continuar cuando lleguen');
+  await mode.selectOption('any');
+  await flow.getByLabel('Hilos restantes').selectOption('cancel');
+  await mode.selectOption('count');
+  await flow.getByLabel('Cantidad de hilos').fill('2');
+  await flow.getByLabel('Cantidad de hilos').press('Tab');
+  await flow.getByLabel('Hilos restantes').selectOption('continue');
+  await flow.getByLabel('Señal al unir').fill('meta');
+  await flow.getByLabel('Señal al unir').press('Tab');
+  await page.screenshot({path:info.outputPath('unir.png')});
+  const data=await page.evaluate(()=>{
+    const g=(window as any).game, logic=g.constructionMenu.logicSystem;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    logic.playConfig();
+    logic.updateGameLogic(4.3);
+    const progress=document.querySelector('.mf-running')?.textContent;
+    logic.updateGameLogic(4);
+    const clocks=document.querySelectorAll('.match-clock').length;
+    logic.updateGameLogic(5);
+    return {progress,clocks,pulses:g.roomDay.flow.heard.map(([id,n]:any)=>[id,n]),status:g.roomDay.status};
+  });
+  expect(data.progress).toContain('1/2 en Unir');
+  expect(data.clocks).toBe(1);
+  expect(data.pulses).toEqual([['meta',1],['abrir_puerta',1]]);
+  expect(data.status).toBe('finished');
+});
+
+test('condition editor selects grouped signals, waits with a countdown or inspects history', async ({ page },info)=>{
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await page.evaluate(()=>{
+    const g=(window as any).game, scene=g.sceneManager.scene;
+    for (const [mapObjectType,uuid,name] of [['interaction_button','press','Abrir compuerta'],['interactive_collision','zone','Zona azul']]) {
+      const obj=new scene.constructor();
+      obj.userData={mapObjectType,uuid,logicProperties:{name}};
+      scene.add(obj);
+    }
+    const logic=g.constructionMenu.logicSystem;
+    logic.gameConfig.sequences=[
+      {id:'c',type:'condition',x:0,y:40,next:'yes',alternate:'no'},
+      {id:'yes',type:'emit_signal',x:270,y:0,signalName:'aceptada'},
+      {id:'no',type:'emit_signal',x:270,y:150,signalName:'vencida'}
+    ];
+    logic.configPanel.render();
+  });
+  await flow.locator('.mf-node b').getByText('Condición',{exact:true}).click();
+  const mode=flow.getByLabel('Al llegar al bloque');
+  await expect(mode).toHaveValue('check');
+  await mode.selectOption('wait');
+  await flow.getByRole('button',{name:'Fuente de la señal'}).click();
+  const picker=flow.locator('.mf-sources');
+  for (const group of ['Botones','Colisiones','Señales globales','Jugador','Entorno','Circuitos']) await expect(picker).toContainText(group);
+  await picker.locator('summary').filter({hasText:'Colisiones'}).click();
+  await page.screenshot({path:info.outputPath('fuentes.png')});
+  await picker.getByRole('button',{name:/Zona azul · Salida/}).click();
+  const id = flow.getByLabel('Señal o identificador');
+  await expect(id).toHaveValue('zone:exit');
+  await id.click();
+  await id.fill('compuerta');
+  await picker.getByRole('button',{name:/Abrir compuerta/}).click();
+  await expect(id).toHaveValue('press');
+  await flow.getByLabel('Aceptar si ya ocurrió').check();
+  await expect(flow.getByRole('button',{name:'Conectar No de 1'})).toHaveCount(0);
+  await flow.getByLabel('Esperar sin límite de tiempo').uncheck();
+  await flow.getByLabel('Mostrar contador de espera').check();
+  await expect(flow.getByRole('button',{name:'Conectar No de 1'})).toHaveCount(1);
+  const output=await page.evaluate(()=>{
+    const g=(window as any).game, logic=g.constructionMenu.logicSystem;
+    logic.playConfig();
+    logic.updateGameLogic(3.1);
+    const text=document.querySelector('.match-clock strong')?.textContent;
+    g.roomDay.input('press');
+    return {text,heard:g.roomDay.flow.heard.map(([id]:any)=>id),status:g.roomDay.status};
+  });
+  expect(output).toEqual({text:'00:07',heard:['press','aceptada'],status:'finished'});
+  await expect(page.locator('.match-clock')).toHaveCount(0);
 });

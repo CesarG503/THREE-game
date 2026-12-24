@@ -1,16 +1,21 @@
-import { flowGraph, TRACE_LIMIT } from "./flowGraph.js"
+import { commonJoins, flowGraph, TRACE_LIMIT, waitsForInput } from "./flowGraph.js"
 import type { DayBlock, DayPlan, DaySignal, FlowPatch, FlowVisit, FlowView, Point } from "./daySync.js"
 import { MotionClock, validMotion } from "./motionClock.js"
 
 export interface Participant { id: string; role?: string | null; position: Point; alive?: boolean }
 export type Output = Omit<DaySignal, "type" | "run" | "sequence" | "serverTime">
+// One shared object per execution of a fork, including repeated loop iterations.
+interface Group {
+  joins: Set<number>
+  closedAt?: number
+}
 interface Thread {
   thread: number
   held?: number
   index: number
   at: number
   actor?: string
-  groups: number[]
+  groups: Group[]
   loops: Map<number, number>
   entered: boolean
   nextInterval: number
@@ -32,6 +37,10 @@ export function validFlow(p: DayPlan) {
   const { ids, reachable } = flowGraph(p.blocks)
   return ids.size === p.blocks.length && p.blocks.every((b, i) => !reachable.has(i) || kinds.has(b.type) &&
     [b.id, b.next, b.alternate, b.listen, b.flag, b.role, b.result, b.pointId].every(name) &&
+    (b.conditionMode == null || ["check","wait"].includes(b.conditionMode)) &&
+    (b.joinMode == null || ["all","any","count"].includes(b.joinMode)) &&
+    (b.remaining == null || ["cancel","continue"].includes(b.remaining)) &&
+    (b.joinMode !== "count" || Number.isInteger(b.count) && b.count! >= 1 && b.count! <= 32) &&
     (b.type !== "condition" || b.condition == null || ["flag","players","heard"].includes(b.condition)) &&
     [b.count, b.timeout, b.delay].every(n => n == null || Number.isFinite(n) && n >= 0) &&
     (!b.point || point(b.point)) && (!b.target || ["all","role","random","actor","missing","inactive","marked"].includes(b.target)))
@@ -41,7 +50,7 @@ export function validFlow(p: DayPlan) {
 // graph. A client needs the current cursors and the accumulated durable state.
 export class MatchFlow {
   private threads: Thread[] = []
-  private group = 0
+  private joinTargets = new Map<number, Set<number>>()
   private threadId = 0
   private serial = 0
   private ids: Map<string, number>
@@ -101,7 +110,12 @@ export class MatchFlow {
   }
 
   private cursors() {
-    return this.threads.map(t => ({ thread: t.thread, held: t.held, index: t.index, at: t.at, iteration: t.loops.get(t.index) ?? 0 }))
+    return this.threads.map(t => {
+      const b = this.blocks[t.index]!
+      const state = b.type === "join" ? this.joinState(t, b) : undefined
+      return { thread: t.thread, held: t.held, index: t.index, at: t.at, iteration: t.loops.get(t.index) ?? 0,
+        join: state && { arrived: state.arrived.length, required: state.required } }
+    })
   }
 
   private playerState(): Pick<FlowView,"flags"|"checkpoints"|"eliminated"> {
@@ -266,6 +280,49 @@ export class MatchFlow {
     return true
   }
 
+  private joinState(t: Thread, b: DayBlock) {
+    // Use the outermost fork converging here. A lone surviving branch can
+    // also finish a fork whose other path ended without reaching a join.
+    const last = t.groups[t.groups.length - 1]
+    const group = t.groups.find(g => g.closedAt != null ? g.closedAt === t.index : g.joins.has(t.index)) ??
+      (last && last.closedAt == null && !last.joins.size ? last : undefined)
+    const members = group ? this.threads.filter(p => p.groups.includes(group)) : [t]
+    const arrived = members.filter(p => p.index === t.index && p.held === undefined)
+    const required = b.joinMode === "any" ? 1 : b.joinMode === "count" ? b.count! : members.length
+    return { group, members, arrived, required }
+  }
+
+  private join(t: Thread, b: DayBlock) {
+    const { group, members, arrived, required } = this.joinState(t, b)
+    if (group?.closedAt === t.index) {
+      // A lane kept running after the threshold. Its work ends at this barrier.
+      this.threads.splice(this.threads.indexOf(t), 1)
+      this.changed = true
+      return true
+    }
+    if (arrived.length < required) {
+      if (arrived.length === members.length)
+        return this.fail("Unir necesita " + required + " hilos y solo han llegado " + arrived.length + ". Revisa la cantidad o las conexiones.")
+      return false
+    }
+    if (group) {
+      group.closedAt = t.index
+      t.groups = t.groups.slice(0, t.groups.indexOf(group))
+      for (const p of members) {
+        if (p === t) continue
+        if (arrived.includes(p)) t.actor ??= p.actor
+        else if (b.remaining === "continue") {
+          // Detached work cannot hold up a later join in an enclosing parallel.
+          p.groups = p.groups.slice(p.groups.indexOf(group))
+          continue
+        }
+        this.threads.splice(this.threads.indexOf(p), 1)
+      }
+    }
+    if (b.result) this.signal(b.result, t.actor)
+    return this.route(t)
+  }
+
   private run(t: Thread) {
     const b = this.blocks[t.index]!
     const elapsed = this.time - t.at
@@ -284,37 +341,36 @@ export class MatchFlow {
         if (b.signalEnd) this.signal(b.signalEnd, t.actor)
         break
       }
+      case "condition":
       case "wait_signal": {
-        const pulse = this.heard.get(b.listen ?? "")
-        if (pulse && (b.history || pulse.at >= t.at && pulse.serial > t.consumed)) {
-          t.actor = pulse.actor
-          t.consumed = pulse.serial
-          return this.route(t)
+        if (!waitsForInput(b)) return this.route(t, !this.matches(b, t))
+        if (b.type === "condition" && (b.condition === "players" || b.condition === "flag")) {
+          if (this.matches(b, t)) return this.route(t)
+        } else {
+          const pulse = this.heard.get(b.listen ?? "")
+          if (pulse && (b.history || pulse.at >= t.at && pulse.serial > t.consumed)) {
+            t.actor = pulse.actor
+            return this.route(t)
+          }
         }
         if (!b.timeout || elapsed + 1e-9 < b.timeout) return false
         t.actor = undefined
         return this.route(t, true)
       }
-      case "condition": return this.route(t, !this.matches(b, t))
       case "fork": {
         if (this.threads.length >= 32 || t.groups.length >= 32) return this.fail("Máximo de 32 hilos simultáneos")
-        t.groups.push(++this.group)
+        let joins = this.joinTargets.get(t.index)
+        if (!joins) {
+          joins = commonJoins(this.blocks, this.ids, t.index)
+          this.joinTargets.set(t.index, joins)
+        }
+        t.groups.push({ joins })
         const sibling = { ...t, thread: ++this.threadId, groups: t.groups.slice(), loops: new Map(t.loops) }
         this.threads.push(sibling)
         this.route(sibling, true)
         break
       }
-      case "join": {
-        const group = t.groups[t.groups.length - 1]
-        const sibling = this.threads.find(p => p !== t && group != null && p.groups.includes(group))
-        if (sibling && (sibling.index !== t.index || sibling.held !== undefined)) return false
-        if (sibling) {
-          this.threads.splice(this.threads.indexOf(sibling), 1)
-          t.actor ??= sibling.actor
-        }
-        t.groups.pop()
-        break
-      }
+      case "join": return this.join(t, b)
       case "loop_game": {
         const n = t.loops.get(t.index) ?? 0
         if (b.loopMode === "count" && n >= (b.count ?? 1) || b.loopMode === "until" && this.matches(b, t)) {
@@ -384,7 +440,7 @@ export class MatchFlow {
         if (t.held !== undefined) continue
         const b = this.blocks[t.index]!
         if (b.type === "time_wait") next = Math.min(next, t.at + Math.min(b.duration!, b.intervalSignals?.[t.nextInterval]?.time ?? Infinity))
-        if (b.type === "wait_signal" && b.timeout) next = Math.min(next, t.at + b.timeout)
+        if (waitsForInput(b) && b.timeout) next = Math.min(next, t.at + b.timeout)
         if (b.type === "loop_game") next = Math.min(next, t.at + this.loopDelay(b))
       }
       const dt = next - this.time

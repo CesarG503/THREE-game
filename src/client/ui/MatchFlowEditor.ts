@@ -1,5 +1,6 @@
+import { signalPicker } from "./MatchSignalPicker"
 import { countdownDuration, countdownSeconds, timerPositions } from "./modules/MatchTimers"
-import { flowGraph } from "../../../server/shared/flowGraph"
+import { flowGraph, waitsForInput } from "../../../server/shared/flowGraph"
 import type { DayBlock, FlowVisit, FlowView } from "../../../server/shared/daySync"
 import { matchSignals, type MatchSignal } from "../platform/matchSignals"
 import "./MatchFlowEditor.css"
@@ -18,7 +19,7 @@ const uid = () => crypto.randomUUID()
 const ports = (b: Block): string[] => {
   switch (b.type) {
     case "fork": return ["Hilo A", "Hilo B"]
-    case "condition": return ["Sí", "No"]
+    case "condition": return waitsForInput(b) && !b.timeout ? ["Sí"] : ["Sí", "No"]
     case "wait_signal": return b.timeout ? ["Recibida", "Sin señal"] : ["Recibida"]
     case "loop_game": return ["Salir", "Repetir"]
     case "end_thread": case "end_game": return []
@@ -59,6 +60,14 @@ const examples: [string, string, () => Block[]][] = [
     const a = block("time_wait", 250, 0, { duration:15, next:join.id })
     const b = block("wait_signal", 250, 155, { timeout:0, listen:"meta", next:join.id })
     return [block("fork", 0, 78, { next:a.id, alternate:b.id }), a, b, join, cp]
+  }],
+  ["Dos de tres", "Al llegar el segundo reloj, se abre la puerta. El tercero sigue hasta Unir.", () => {
+    const open = block("emit_signal", 980, 150, { signalName:"abrir_puerta" })
+    const join = block("join", 740, 150, { joinMode:"count", count:2, remaining:"continue", next:open.id })
+    const timers = [4, 8, 12].map((duration, i) =>
+      block("time_wait", 490, 150*i, { duration, timerLabel:"Reloj " + (i+1), next:join.id }))
+    const pair = block("fork", 245, 225, { next:timers[1].id, alternate:timers[2].id })
+    return [block("fork", 0, 110, { next:timers[0].id, alternate:pair.id }), pair, ...timers, join, open]
   }],
   ["Tres rondas", "Repite tres veces una señal con un segundo de pausa y después anuncia el final.", () => {
     const end = block("emit_signal", 272, 0, { signalName:"victoria" })
@@ -292,9 +301,11 @@ export class MatchFlowEditor {
       case "emit_signal": return b.signalName || "evento"
       case "time_wait": return (b.duration ?? 0) + " s · " + [b.signalStart, b.signalEnd, ...(b.intervalSignals ?? [])].filter(Boolean).length + " pulsos"
       case "wait_signal": return (b.timeout ? b.timeout + " s · " : "∞ · ") + signal
-      case "condition": return b.condition === "players" ? "Jugadores ≥ " + (b.count ?? 1) : b.condition === "flag" ? b.flag || "Propiedad" : signal
+      case "condition": return (waitsForInput(b) ? (b.timeout ? b.timeout + " s · " : "∞ · ") : "") +
+        (b.condition === "players" ? "Jugadores ≥ " + (b.count ?? 1) : b.condition === "flag" ? b.flag || "Propiedad" : signal)
       case "fork": return "Dos hilos simultáneos"
-      case "join": return "Esperar a ambos"
+      case "join": return !b.joinMode || b.joinMode === "all" ? "Esperar a todos" :
+        (b.joinMode === "any" ? "Cualquiera" : b.count + " hilos") + (b.remaining === "continue" ? " · Seguir" : " · Cancelar")
       case "loop_game": return b.loopMode === "until" ? "Hasta · " + signal : b.loopMode === "count" ? "Repetir × " + b.count : "Continuo"
       case "property": return (b.remove ? "Quitar " : "Asignar ") + (b.flag ?? "")
       case "logic_trap": case "checkpoint": return ({ all:"Todos", actor:"Quien activó", role:"Rol · " + (b.role ?? "…"),
@@ -563,8 +574,8 @@ export class MatchFlowEditor {
         const t = threads[i]
         const block = this.blocks[t.index]
         const duration = countdownDuration(block)
-        const time = duration ? countdownSeconds(duration, t, this.logic.configRuntime.totalTime) + " s restantes" :
-          block?.type === "wait_signal" ? "Esperando señal" : Math.floor(Math.max(0,(t.held ?? this.logic.configRuntime.totalTime)-t.at)) + " s"
+        const time = t.join ? t.join.arrived + "/" + t.join.required + " en Unir" : duration ? countdownSeconds(duration, t, this.logic.configRuntime.totalTime) + " s restantes" :
+          block && waitsForInput(block) ? (block.type === "condition" ? "En espera" : "Esperando señal") : Math.floor(Math.max(0,(t.held ?? this.logic.configRuntime.totalTime)-t.at)) + " s"
         el.textContent = "Hilo " + t.thread + " · Nº " + (t.index+1) + " · " + time +
           (t.iteration ? " · vuelta " + t.iteration : "")
       })
@@ -645,23 +656,7 @@ export class MatchFlowEditor {
     }
     const flag = () => input("Propiedad del jugador", b.flag ?? "", v => b.flag = v,"text","Ej. tiene_llave")
     const listen = () => {
-      const el = make("select")
-      el.add(new Option("Elige una fuente…",""))
-      const groups = new Map<string, HTMLOptGroupElement>()
-      for (const s of this.signals) {
-        if (!groups.has(s.group)) {
-          const opt = make("optgroup")
-          opt.label = s.group
-          el.append(opt)
-          groups.set(s.group,opt)
-        }
-        const label = s.input ? s.name : s.id + " · " + s.name
-        groups.get(s.group)!.append(new Option(label, s.id))
-      }
-      el.value = b.listen ?? ""
-      el.onchange = () => this.mutate(() => b.listen = el.value)
-      field("Fuente de la señal", el)
-      input("Señal o identificador",b.listen ?? "",v => b.listen=v,"text","O escribe una señal propia")
+      box.append(signalPicker(this.signals, b.listen ?? "", this.lock, id => this.mutate(() => b.listen = id)))
       if (!b.listen) box.append(make("p","mf-warning","Falta seleccionar la señal."))
     }
     const predicate = () => {
@@ -686,9 +681,19 @@ export class MatchFlowEditor {
     }
     input("Nombre del bloque",b.label ?? "",v => b.label=v,"text",types[b.type]?.[0])
     if (b.type === "emit_signal") input("Nombre de la señal",b.signalName ?? "",v => b.signalName=v)
-    if (b.type === "wait_signal") {
-      listen()
-      check("Aceptar si ya ocurrió",!!b.history,v => b.history=v)
+    if (b.type === "wait_signal") listen()
+    if (b.type === "condition") {
+      select("Al llegar al bloque", b.conditionMode ?? "check", {
+        check:"Solo comprobar", wait:"Esperar hasta que se cumpla"
+      }, v => b.conditionMode = v as DayBlock["conditionMode"])
+      predicate()
+      if (!waitsForInput(b)) note("Decide Sí o No al instante. Las señales se comprueban desde el inicio de la partida.")
+    }
+    if (waitsForInput(b)) {
+      if (b.type === "wait_signal" || !b.condition || b.condition === "heard") {
+        check("Aceptar si ya ocurrió", !!b.history, v => b.history=v)
+        if (!b.history) note("Solo cuenta una nueva activación mientras el hilo espera.")
+      }
       check("Esperar sin límite de tiempo", !b.timeout, unlimited => {
         if (unlimited) {
           b.savedTimeout = b.timeout
@@ -697,17 +702,32 @@ export class MatchFlowEditor {
       })
       if (b.timeout) {
         num("Tiempo límite en segundos", b.timeout, v => b.timeout = v)
-        note("Al vencer el plazo, el hilo continúa por «Sin señal».")
+        note(b.type === "condition" ? "Al cumplirse, continúa por Sí. Si vence el plazo, continúa por No." : "Al vencer el plazo, el hilo continúa por «Sin señal».")
       } else {
-        note("Este hilo espera la señal sin contador. Los demás hilos siguen en marcha.")
+        note("Solo se detiene este hilo. Continúa cuando se cumpla la condición o llegue la señal.")
       }
     }
-    if (b.type === "condition") {
-      predicate()
-      note("Se evalúa al llegar. Solo se recorre Sí o No. Una salida sin conectar termina el hilo. Usa Escuchar para esperar un pulso.")
-    }
     if (b.type === "fork") note("A y B empiezan a la vez. Conecta ambos al mismo bloque Unir para continuar juntos.")
-    if (b.type === "join") note("Espera al otro hilo del último Paralelo. Continúa una sola vez.")
+    if (b.type === "join") {
+      select("Continuar cuando lleguen", b.joinMode ?? "all", {
+        all:"Todos los hilos", any:"Cualquier hilo", count:"Una cantidad de hilos"
+      }, v => {
+        b.joinMode = v as DayBlock["joinMode"]
+        if (v === "count") b.count ??= 2
+      })
+      if (b.joinMode === "count") {
+        num("Cantidad de hilos", b.count ?? 2, v => b.count=Math.min(32,v), 1, true)
+        note("Cuenta solo los hilos que llegan aquí. Si faltan hilos, la salida no se activa.")
+      }
+      if (b.joinMode === "count" || b.joinMode === "any") {
+        select("Hilos restantes", b.remaining ?? "cancel", {
+          cancel:"Cancelar los restantes", continue:"Dejar que sigan"
+        }, v => b.remaining=v as DayBlock["remaining"])
+        note(b.remaining === "continue" ? "Los demás continúan hasta llegar a este bloque. La salida solo se activa una vez." :
+          "Los demás hilos del mismo paralelo se detienen al alcanzar la meta.")
+      } else note("Espera a todos los hilos activos del paralelo. La salida se activa una sola vez.")
+      input("Señal al unir", b.result ?? "", v => b.result=v, "text", "Opcional")
+    }
     if (b.type === "loop_game") {
       select("Repetir",b.loopMode ?? "forever",{ count:"Número de veces", until:"Hasta que ocurra", forever:"Sin límite" },v => b.loopMode=v as DayBlock["loopMode"])
       if (b.loopMode === "count") num("Repeticiones",b.count ?? 1,v => b.count=v,1,true)
@@ -720,9 +740,9 @@ export class MatchFlowEditor {
       box.append(button("Editar señales cronológicas", () => this.panel.openSignalConfig(structuredClone(b), null,
         (changes: Block) => this.mutate(() => Object.assign(b,changes)), false)))
     }
-    if (b.type === "time_wait" || (b.type === "wait_signal" && b.timeout)) {
+    if (b.type === "time_wait" || (waitsForInput(b) && b.timeout)) {
       caption("Contador en pantalla")
-      check(b.type === "wait_signal" ? "Mostrar contador de espera" : "Mostrar tiempo en el juego", !!b.showTimer, v => b.showTimer=v)
+      check(waitsForInput(b) ? "Mostrar contador de espera" : "Mostrar tiempo en el juego", !!b.showTimer, v => b.showTimer=v)
       if (b.showTimer) {
         input("Etiqueta del contador", b.timerLabel ?? "", v => b.timerLabel=v, "text", "Opcional, ej. Abrir puerta").maxLength = 40
         select("Estilo",b.timerStyle ?? "style1",{ style1:"Digital neón", style2:"Minimalista", style3:"Caja deportiva" },v => b.timerStyle=v)

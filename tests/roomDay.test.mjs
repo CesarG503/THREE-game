@@ -529,3 +529,108 @@ test("trace patches carry only new steps, are capped and a snapshot never replay
   assert.deepEqual(viewer.sync.flow.trace,done.flow.trace);
   assert.deepEqual(viewer.signals,[]);
 });
+
+function threeTimers(join, durations = [2,1,3]) {
+  return graph([
+    {type:"fork",next:"a",alternate:"pair"},
+    {id:"pair",type:"fork",next:"b",alternate:"c"},
+    ...["a","b","c"].map((id,i)=>({type:"time_wait",id,duration:durations[i],signalEnd:id,next:"barrier"})),
+    {id:"barrier",type:"join",result:"joined",next:"done",...join},
+    {id:"done",type:"emit_signal",signalName:"done"}
+  ]);
+}
+
+test("one join synchronizes three nested lanes, first or quorum, cancels or drains exactly once", () => {
+  for (const [options, time, expected] of [
+    [{},3,["b","a","c","joined","done"]],
+    [{joinMode:"any",remaining:"cancel"},1,["b","joined","done"]],
+    [{joinMode:"any",remaining:"continue"},3,["b","joined","done","a","c"]],
+    [{joinMode:"count",count:2,remaining:"cancel"},2,["b","a","joined","done"]],
+    [{joinMode:"count",count:2,remaining:"continue"},3,["b","a","joined","done","c"]]
+  ]) {
+    const {day,signals} = threeTimers(options);
+    const mid=day.snapshot(1100);
+    if (options.joinMode !== "any") assert.deepEqual(mid.flow.threads.find(t=>t.index===5).join,{arrived:1,required:options.count??3});
+    const last=day.snapshot(12000);
+    assert.equal(last.status,"finished");
+    assert.equal(last.totalTime,time);
+    assert.deepEqual(signals(),expected);
+    assert.equal(last.flow.trace.filter(v=>v.index===5).length,1);
+  }
+  const simultaneous = threeTimers({joinMode:"any",remaining:"continue"},[1,1,1]);
+  simultaneous.day.snapshot(1500);
+  assert.equal(simultaneous.signals().filter(s=>s==="done").length,1);
+  const invalid=threeTimers({joinMode:"count",count:4});
+  assert.match(invalid.day.snapshot(5000).flow.error,/4 hilos/);
+  assert.ok(!invalid.signals().includes("done"));
+});
+
+test("inner races do not cancel or hold their enclosing parallel", () => {
+  for(const remaining of ["cancel","continue"]) {
+    const {day,signals}=graph([
+      {type:"fork",next:"main",alternate:"inner"},
+      {id:"main",type:"time_wait",duration:3,signalEnd:"main",next:"outer"},
+      {id:"inner",type:"fork",next:"quick",alternate:"slow"},
+      {id:"quick",type:"time_wait",duration:1,next:"race"},
+      {id:"slow",type:"time_wait",duration:5,signalEnd:"slow",next:"race"},
+      {id:"race",type:"join",joinMode:"any",remaining,result:"winner",next:"outer"},
+      {id:"outer",type:"join",result:"together"}
+    ]);
+    day.snapshot(3200);
+    assert.deepEqual(signals(),["winner","main","together"]);
+    day.snapshot(6000);
+    assert.deepEqual(signals(),["winner","main","together",...(remaining==="continue"?["slow"]:[])]);
+  }
+});
+
+test("waiting conditions accept past or fresh signals, retain the actor, and time out on the room clock",()=>{
+  const condition = options => graph([
+    {type:"time_wait",duration:1,next:"ask"},
+    {id:"ask",type:"condition",listen:"switch",next:"yes",alternate:"no",...options},
+    {id:"yes",type:"property",flag:"key",target:"actor",result:"yes",next:null},
+    {id:"no",type:"emit_signal",signalName:"no"}
+  ]);
+  const immediate=condition({});
+  immediate.day.snapshot(1500);
+  assert.deepEqual(immediate.signals(),["no"]);
+  for (const history of [true,false]) {
+    const {day,signals}=condition({conditionMode:"wait",history});
+    day.pulse("switch","b",1,500);
+    const wait=day.snapshot(80000);
+    assert.equal(wait.status,history?"finished":"playing");
+    if (!history) day.pulse("switch","c",1,81000);
+    assert.deepEqual(day.snapshot(90000).flow.flags,[[history?"b":"c",["key"]]]);
+    assert.equal(signals().filter(id=>id==="yes").length,1);
+  }
+  const timed=condition({conditionMode:"wait",timeout:2.5});
+  timed.day.control({action:"hold",thread:1,revision:1},true,2000);
+  timed.day.control({action:"release",thread:1,revision:2},true,7000);
+  assert.equal(timed.day.snapshot(8499).status,"playing");
+  assert.equal(timed.day.snapshot(12000).totalTime,8.5);
+  assert.deepEqual(timed.signals(),["no"]);
+});
+
+test("a property granted in a sibling lane releases a waiting condition",()=>{
+  const {day,signals}=graph([
+    {type:"fork",next:"watch",alternate:"delay"},
+    {id:"watch",type:"condition",conditionMode:"wait",condition:"flag",flag:"key",next:"ok"},
+    {id:"delay",type:"time_wait",duration:2,next:"give"},
+    {id:"give",type:"property",flag:"key",next:null},
+    {id:"ok",type:"emit_signal",signalName:"ready"}
+  ]);
+  assert.equal(day.snapshot(1999).flow.threads.length,2);
+  assert.equal(day.snapshot(2000).status,"finished");
+  assert.deepEqual(signals(),["ready"]);
+});
+
+test("late lanes from previous rounds cannot release a later join", () => {
+  const {day,signals}=graph([
+    {type:"loop_game",id:"loop",loopMode:"count",count:3,delay:0,alternate:"pair",next:null},
+    {type:"fork",id:"pair",next:"fast",alternate:"late"},
+    {type:"time_wait",id:"fast",duration:1,next:"race"},
+    {type:"time_wait",id:"late",duration:2.5,signalEnd:"late",next:"race"},
+    {type:"join",id:"race",joinMode:"any",remaining:"continue",result:"won",next:"loop"}
+  ]);
+  assert.equal(day.snapshot(10000).status,"finished");
+  assert.deepEqual(signals(),["won","won","late","won","late","late"]);
+});

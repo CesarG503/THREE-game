@@ -112,3 +112,15 @@
 .mf-trace b{min-width:0;overflow:hidden;text-overflow:ellipsis;color:#dcecff}
 .mf-trace span{color:#91d3ff}
 .mf-trace button:first-child{border-color:#5695bf}
+
+.mf-picker{display:grid;gap:6px;font-size:12px;color:#c4d5e3;min-width:0}
+.mf-picker>button{justify-content:space-between;min-height:34px;color:var(--accent)}
+.mf-picker>button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mf-sources{max-height:min(250px,30vh);overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;border:1px solid #3a576b;border-radius:7px;background:#101a24}
+.mf-sources summary{cursor:pointer;padding:8px 10px;color:#daebfc;font-weight:600}
+.mf-sources details+details{border-top:1px solid #263746}
+.mf-sources summary small{float:right;color:var(--accent);font:11px monospace}
+.mf-sources details[open] summary,.mf-sources summary:hover{background:#213445;color:var(--accent)}
+.mf-sources button{display:grid;gap:2px;justify-content:start;border:none;border-radius:0;width:100%;background:#12212e;text-align:left;white-space:normal;overflow-wrap:anywhere;padding:8px 12px}
+.mf-sources button small{color:#96b2c5;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mf-sources p{padding:8px 10px}

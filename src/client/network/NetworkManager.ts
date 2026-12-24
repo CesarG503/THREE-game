@@ -40,6 +40,7 @@ export class NetworkManager {
     onResumePosition?: (p: { x: number; y: number; z: number }) => void;
     supportsRoomDay = false;
     supportsFlow = false;
+    supportsFlowOptions = false;
     private joinSent = 0;
     private pulseSerial = 0;
     private syncSerial = 0;
@@ -222,7 +223,8 @@ export class NetworkManager {
                 if (message.resumeToken && typeof sessionStorage !== "undefined") sessionStorage.setItem("match-resume:" + this.roomId, message.resumeToken);
                 this.supportsRoomDay = message.daySync === true;
                 this.supportsMatchSync = message.matchSync === true;
-                this.supportsFlow = message.flowVersion === 1;
+                this.supportsFlowOptions = message.flowVersion === 2;
+                this.supportsFlow = message.flowVersion === 1 || this.supportsFlowOptions;
                 if (this.supportsRoomDay) {
                     if (message.resumePosition && message.dayState?.plan?.linked) this.onResumePosition?.(message.resumePosition);
                     this.onDayWelcome?.(message.dayState);

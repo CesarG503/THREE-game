@@ -32,11 +32,11 @@ export function matchSignals(game: any, blocks: DayBlock[] = []) {
   }
   for (const [id, name] of environmentSignals(game.environmentConfig)) add(id, name, "Entorno")
   for (const b of blocks) {
-    if (b.type === "emit_signal" || b.type === "start_signal") add(b.signalName, b.label || "Emitir", "Partida")
-    add(b.result, b.label || "Resultado", "Partida")
-    add(b.signalStart, "Inicio del tiempo", "Partida")
-    for (const item of b.intervalSignals ?? []) add(item.signal, item.time + " s", "Partida")
-    add(b.signalEnd, "Fin del tiempo", "Partida")
+    if (b.type === "emit_signal" || b.type === "start_signal") add(b.signalName, b.label || "Emitir", "Señales globales")
+    add(b.result, b.label || "Resultado", "Señales globales")
+    add(b.signalStart, "Inicio del tiempo", "Señales globales")
+    for (const item of b.intervalSignals ?? []) add(item.signal, item.time + " s", "Señales globales")
+    add(b.signalEnd, "Fin del tiempo", "Señales globales")
   }
   for (const b of blocks) add(b.listen, b.listen, "Personalizadas", true)
   return [...list.values()]

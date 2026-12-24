@@ -13,6 +13,9 @@ export interface DayBlock {
   timeout?: number
   savedTimeout?: number
   history?: boolean
+  conditionMode?: "check" | "wait"
+  joinMode?: "all" | "any" | "count"
+  remaining?: "cancel" | "continue"
   condition?: "heard" | "flag" | "players"
   loopMode?: "forever" | "count" | "until"
   count?: number
@@ -101,7 +104,7 @@ export interface FlowVisit {
 
 export interface FlowView {
   trace?: FlowVisit[]
-  threads: { thread: number; held?: number; index: number; at: number; iteration: number }[]
+  threads: { thread: number; held?: number; index: number; at: number; iteration: number; join?: { arrived: number; required: number } }[]
   flags: [string, string[]][]
   checkpoints: [string, Point | null][]
   eliminated: [string, number][]

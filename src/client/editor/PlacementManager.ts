@@ -1,3 +1,4 @@
+import { CHECKPOINT, CHECKPOINT_WALL } from "../checkpoints/CheckpointCircuit";
 import { getGravityQuaternion } from '../utils/GravityOrientation';
 import { createMotorbikeModel } from "../vehicles/MotorbikeModel";
 import * as THREE from "three";
@@ -67,6 +68,10 @@ export class PlacementManager {
     spawnRadInp: HTMLInputElement | null;
     targetInputsContainer: HTMLDivElement | null;
     currentCollisionSize: any;
+    private interactiveSize: any;
+    private checkpointSize: any;
+    private wallOption: HTMLOptionElement;
+    private shapeSelect: HTMLSelectElement;
     currentSpawnProperties: any;
     currentTargetProperties: any;
     currentItem: any;
@@ -74,9 +79,17 @@ export class PlacementManager {
     lastValidPosition: THREE.Vector3 | null;
     lastValidQuaternion: THREE.Quaternion | null;
 
-    constructor(scene, camera) {
+    domElement: HTMLElement | null = null;
+    pointerNDC: THREE.Vector2 = new THREE.Vector2(0, 0);
+    isPointerOverCanvas: boolean = true;
+    private pointerMoveHandler: ((e: MouseEvent | PointerEvent) => void) | null = null;
+
+    constructor(scene, camera, domElement?: HTMLElement) {
         this.scene = scene;
         this.camera = camera;
+        if (domElement) {
+            this.setDomElement(domElement);
+        }
 
         // Grupo para la visualización fantasma
         this.placementGhost = null;
@@ -229,10 +242,59 @@ export class PlacementManager {
         // Logic Toolbar (Interactive Collision)
         // Defaults: shape=box, size=2x2x2, radius=1
         this.currentCollisionSize = { x: 2, y: 2, z: 2, radius: 1.0, shapeType: "box" };
+        this.interactiveSize = this.currentCollisionSize;
         this.initLogicToolbar();
 
         // Ocultar por defecto
         this.placementGhost.visible = false;
+    }
+
+    setDomElement(domElement: HTMLElement) {
+        if (this.domElement === domElement && this.pointerMoveHandler) return;
+        this.domElement = domElement;
+
+        if (this.pointerMoveHandler && typeof window !== "undefined") {
+            window.removeEventListener("pointermove", this.pointerMoveHandler);
+            window.removeEventListener("mousemove", this.pointerMoveHandler);
+        }
+
+        this.pointerMoveHandler = (e: MouseEvent | PointerEvent) => {
+            if (!this.domElement) return;
+            const rect = this.domElement.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+                this.pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+                this.pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+                const inBounds = (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom);
+                this.isPointerOverCanvas = inBounds && (e.target === this.domElement);
+            }
+        };
+
+        if (typeof window !== "undefined") {
+            window.addEventListener("pointermove", this.pointerMoveHandler, { passive: true });
+            window.addEventListener("mousemove", this.pointerMoveHandler, { passive: true });
+        }
+    }
+
+    setPointerFromEvent(e: MouseEvent | PointerEvent) {
+        if (!this.domElement && typeof document !== "undefined") {
+            const canvas = document.querySelector("canvas");
+            if (canvas) this.setDomElement(canvas);
+        }
+        if (this.domElement) {
+            const rect = this.domElement.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+                this.pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+                this.pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+                this.isPointerOverCanvas = true;
+            }
+        }
+    }
+
+    getPointerNDC(): THREE.Vector2 {
+        if (typeof document !== "undefined" && document.pointerLockElement) {
+            return new THREE.Vector2(0, 0);
+        }
+        return this.pointerNDC;
     }
 
     initLogicToolbar() {
@@ -264,12 +326,22 @@ export class PlacementManager {
         const optBox = document.createElement("option"); optBox.value = "box"; optBox.textContent = "Cubo";
         const optSphere = document.createElement("option"); optSphere.value = "sphere"; optSphere.textContent = "Esfera";
 
+        this.shapeSelect = shapeSelect;
+        this.wallOption = document.createElement("option");
+        this.wallOption.value = "wall";
+        this.wallOption.textContent = "Pared · 5 × 3 × 0,50 m";
+        shapeSelect.appendChild(this.wallOption);
         shapeSelect.appendChild(optBox);
         shapeSelect.appendChild(optSphere);
         shapeSelect.value = "box";
 
         shapeSelect.onchange = (e) => {
             this.currentCollisionSize.shapeType = (e.target as HTMLSelectElement).value;
+            if (shapeSelect.value === "wall") Object.assign(this.currentCollisionSize, CHECKPOINT_WALL);
+            else if (shapeSelect.value === "box" && this.currentItem?.type === CHECKPOINT) {
+                Object.assign(this.currentCollisionSize, { x: 2, y: 2, z: 2 });
+            }
+            this.syncCollisionInputs();
             this.updateToolbarVisibility();
         };
         // Prevent Key Propagation
@@ -316,6 +388,7 @@ export class PlacementManager {
         const radInp = document.createElement("input"); radInp.type = "number"; radInp.step = "0.5"; radInp.value = "1.0";
         radInp.style.width = "60px"; radInp.style.background = "#222"; radInp.style.color = "white"; radInp.style.border = "1px solid #555"; radInp.style.padding = "4px";
 
+        this.toolbarInputs.radius = radInp;
         radInp.oninput = (e) => {
             let val = parseFloat((e.target as HTMLInputElement).value);
             if (isNaN(val) || val < 0.1) val = 0.1;
@@ -579,6 +652,12 @@ export class PlacementManager {
         document.body.appendChild(this.logicToolbar);
     }
 
+    private syncCollisionInputs() {
+        this.wallOption.hidden = this.currentItem?.type !== CHECKPOINT;
+        this.shapeSelect.value = this.currentCollisionSize.shapeType;
+        for (const [axis, input] of Object.entries(this.toolbarInputs)) input.value = String(this.currentCollisionSize[axis]);
+    }
+
     updateToolbarVisibility() {
         // 1. Check for specific Item Types FIRST
         if (this.currentItem && this.currentItem.type === "spawn_point") {
@@ -665,14 +744,26 @@ export class PlacementManager {
         return this.aerialGridFixed;
     }
 
+    isRoadSurface(object: any): boolean {
+        let current = object;
+        while (current) {
+            if (current.userData && (current.userData.isRoadTrack || current.userData.mapObjectType === "road_track")) return true;
+            if (current.name === "FinishLine" || current.name === "RoadTrack") return true;
+            current = current.parent;
+        }
+        return false;
+    }
+
     /**
      * Checks if the object is considered "Ground" (terrain/floor)
      * vs a constructed block.
      */
     isGround(object) {
-        // Simple heuristic: if it's explicitly explicitly the aerial collider or flagged as ground
+        // Simple heuristic: if it's explicitly the aerial collider or flagged as ground
         if (object === this.aerialCollider) return true;
         if (object.userData && object.userData.isGround) return true;
+        // Road tracks are drivable, buildable ground surfaces
+        if (this.isRoadSurface(object)) return true;
         // If it's a MapObject (constructed), it's NOT ground
         if (object.userData && object.userData.isMapObject) return false;
 
@@ -683,7 +774,8 @@ export class PlacementManager {
     shouldIgnorePlacementRaycast(object) {
         let current = object;
         while (current) {
-            if (current.userData?.ignorePlacementRaycast) return true;
+            if (current.userData?.ignorePlacementRaycast || current.userData?.ignoreRaycast) return true;
+            if (current.userData?.isEditorGroupPivot) return true;
             if (current === this.placementGhost) return true;
             current = current.parent;
         }
@@ -723,6 +815,9 @@ export class PlacementManager {
 
             // Check against other MapObjects logic
             if (obj.userData && obj.userData.isMapObject && (obj as any).geometry) {
+                // Ignore roads/tracks: they are drivable surfaces to build ON, not obstacle blocks!
+                if (this.isRoadSurface(obj) || obj.userData.mapObjectType === CHECKPOINT) continue;
+
                 // If it's a mesh, get its bounding box
                 const objBox = new THREE.Box3().setFromObject(obj);
 
@@ -742,7 +837,7 @@ export class PlacementManager {
      */
     getRealSize(item, rotationIndex) {
         let size = new THREE.Vector3(1, 1, 1); // Default
-        if (item.type === "interactive_collision") {
+        if (item.type === "interactive_collision" || item.type === CHECKPOINT) {
             if (this.currentCollisionSize.shapeType === "sphere") {
                 const r = this.currentCollisionSize.radius;
                 size.set(r * 2, r * 2, r * 2);
@@ -1017,11 +1112,17 @@ export class PlacementManager {
      */
     update(item, rotationIndex, playerPosition, playerGravity = new THREE.Quaternion()) {
         if (this.ghostMotorbike) this.ghostMotorbike.visible = false;
+        const changed = this.currentItem !== item;
         this.currentItem = item;
+        if (changed && (item?.type === CHECKPOINT || item?.type === "interactive_collision")) {
+            if (item.type === CHECKPOINT) this.checkpointSize ??= { ...CHECKPOINT_WALL, radius: 1, ...item.scale };
+            this.currentCollisionSize = item.type === CHECKPOINT ? this.checkpointSize : this.interactiveSize;
+            this.syncCollisionInputs();
+        }
         this.rotationIndex = rotationIndex;
 
         // Toolbar Visibility Logic
-        if (item && (item.type === "interactive_collision" || item.type === "spawn_point" || item.type === "target")) {
+        if (item && (item.type === "interactive_collision" || item.type === CHECKPOINT || item.type === "spawn_point" || item.type === "target")) {
             this.logicToolbar.style.display = "flex";
             this.updateToolbarVisibility(); // Ensure correct sub-menu is shown
         } else {
@@ -1054,7 +1155,14 @@ export class PlacementManager {
 
         // Raycast
         const raycaster = new THREE.Raycaster();
-        raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+        if (typeof document !== "undefined" && !document.pointerLockElement && !this.isPointerOverCanvas) {
+            this.placementGhost.visible = false;
+            this.currentHit = null;
+            return;
+        }
+
+        raycaster.setFromCamera(this.getPointerNDC(), this.camera);
+        raycaster.far = 60;
         const intersects = raycaster.intersectObjects(this.scene.children, true);
 
         // Filter out ghost and characters
@@ -1342,12 +1450,13 @@ export class PlacementManager {
 
             const gridSize = this.gridSize || 1;
             let targetPos = hit.point.clone();
-	            const surfaceAlignedTypes = ["interaction_button", "target", "gravity_pad", "impulse_jump", "impulse_lateral", "impulse_neon", "farming_zone", "fuel_zone", "logic_camera", "camera_panel", "camera_prop", "cone", "spiked_floor"];
+	            const surfaceAlignedTypes = ["interaction_button", "target", "gravity_pad", "impulse_jump", "impulse_lateral", "impulse_neon", "farming_zone", "fuel_zone", "logic_camera", "camera_panel", "camera_prop", "cone", "spiked_floor", "grass"];
 
             // --- Snapping Logic ---
             if (this.snapToGrid || this.aerialGridActive) {
                 const isAerialHit = (hit.object === this.aerialCollider);
-                const isMapObject = hit.object.userData && hit.object.userData.isMapObject;
+                const isRoadHit = this.isRoadSurface(hit.object);
+                const isMapObject = (hit.object.userData && hit.object.userData.isMapObject) && !isRoadHit;
 
                 if (surfaceAlignedTypes.includes(item.type) && hit.face) {
                     // --- BUTTON/TARGET SURFACE LOGIC (GRID) ---
@@ -1560,6 +1669,9 @@ export class PlacementManager {
                     targetPos.add(snapped.sub(targetPos).projectOnPlane(up));
                 }
                 const normal = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize() : up;
+                if (normal.dot(up) < 0) {
+                    normal.negate();
+                }
                 const extent = ['x', 'y', 'z'].reduce((sum, axis, i) => sum + Math.abs(new THREE.Vector3().setComponent(i, 1).applyQuaternion(this.lastValidQuaternion!).dot(normal)) * item.scale[axis] / 2, 0);
                 targetPos.addScaledVector(normal, extent + 0.03);
             }
@@ -1682,7 +1794,7 @@ export class PlacementManager {
                             this.ghostBoxMesh.position.y = 0;
                         }
                        // --- INTERACTIVE COLLISION GHOST UPDATE ---
-                    if (item.type === "interactive_collision") {
+                    if (item.type === "interactive_collision" || item.type === CHECKPOINT) {
                         // Ensure Spawn Ghost is Hidden
                         this.ghostCylinderMesh.visible = false;
 
@@ -1844,7 +1956,7 @@ export class PlacementManager {
                 ghostBox.getSize(collisionSize);
             }
 
-            if (this.checkCollision(collisionPosition, collisionSize)) {
+            if (item.type !== CHECKPOINT && this.checkCollision(collisionPosition, collisionSize)) {
                 isValid = false;
             }
 
@@ -1944,7 +2056,14 @@ export class PlacementManager {
 
         // Raycast logic
         const raycaster = new THREE.Raycaster();
-        raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+        if (typeof document !== "undefined" && !document.pointerLockElement && !this.isPointerOverCanvas) {
+            this.placementGhost.visible = false;
+            this.currentHit = null;
+            return;
+        }
+
+        raycaster.setFromCamera(this.getPointerNDC(), this.camera);
+        raycaster.far = 100;
         const intersects = raycaster.intersectObjects(this.scene.children, true);
 
         const hit = intersects.find(h => {

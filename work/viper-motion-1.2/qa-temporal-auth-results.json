@@ -1,0 +1,110 @@
+{
+  "ok": true,
+  "mapId": "cmxmrywgg001resvku5a8mnig",
+  "version": 2,
+  "before": {
+    "durationMs": 3000,
+    "layers": [
+      "title",
+      "respawn"
+    ],
+    "tracks": [
+      {
+        "target": "title",
+        "phase": "enter",
+        "duration": 1800,
+        "values": [
+          0,
+          0.8,
+          0.7
+        ],
+        "times": [
+          0,
+          534,
+          1800
+        ],
+        "eases": [
+          {
+            "name": "cubicBezier",
+            "points": [
+              0,
+              0,
+              0.58,
+              1
+            ]
+          },
+          null
+        ]
+      },
+      {
+        "target": "title",
+        "phase": "exit",
+        "duration": 400,
+        "values": [
+          1,
+          0
+        ],
+        "times": [
+          0,
+          400
+        ]
+      }
+    ]
+  },
+  "after": {
+    "durationMs": 3000,
+    "layers": [
+      "title",
+      "respawn"
+    ],
+    "tracks": [
+      {
+        "target": "title",
+        "phase": "enter",
+        "duration": 1800,
+        "values": [
+          0,
+          0.8,
+          0.7
+        ],
+        "times": [
+          0,
+          534,
+          1800
+        ],
+        "eases": [
+          {
+            "name": "cubicBezier",
+            "points": [
+              0,
+              0,
+              0.58,
+              1
+            ]
+          },
+          null
+        ]
+      },
+      {
+        "target": "title",
+        "phase": "exit",
+        "duration": 400,
+        "values": [
+          1,
+          0
+        ],
+        "times": [
+          0,
+          400
+        ]
+      }
+    ]
+  },
+  "title": "TIEMPO FINAL",
+  "runtime": {
+    "alive": true,
+    "hud": "visible",
+    "cameraPaused": false
+  },
+  "errors": []
+}

@@ -1,12 +1,17 @@
+import { isTextInput } from "../input/InteractionCoordinator";
 import * as THREE from "three";
 import type { CameraMode, CameraModeEventDetail, CameraPauseEventDetail } from "../types";
 
 export class CameraController {
+  private events = new AbortController();
+  private lockPending = false;
+  private lockInvalidated = false;
   camera: THREE.Camera;
   domElement: HTMLElement;
   mode: CameraMode;
   lastThirdPersonMode: CameraMode;
   currentCollisionDistance: number;
+  recoveryFraming = 0;
   _character: any;
   collidableCache: THREE.Object3D[];
   lastCacheTime: number;
@@ -26,6 +31,12 @@ export class CameraController {
   minPhi: number;
   maxPhi: number;
   isRightMouseDown: boolean;
+  isRightNavigating = false;
+  rightClickStartX: number | null = null;
+  rightClickStartY: number | null = null;
+  rightDragThreshold = 6;
+  lastMouseX: number | null = null;
+  lastMouseY: number | null = null;
   rotationSpeed: number;
   smoothing: number;
   target: THREE.Vector3;
@@ -44,7 +55,7 @@ export class CameraController {
   tpInvertAxisY: boolean;
   isPaused: boolean;
   isUIOpen: boolean;
-  wasAlwaysRotate: boolean;
+  uiCheckCallback: (() => boolean) | null = null;
   lastCharacterPos: THREE.Vector3 | null;
   dynamicOffset: number;
   smoothedStrafe: number;
@@ -135,8 +146,38 @@ export class CameraController {
     this.lastCacheTime = 0;
   }
 
+  handleTouchLook(deltaX: number, deltaY: number) {
+    if (this.isPaused || this.isUIOpen || this.uiCheckCallback?.() || (!deltaX && !deltaY)) return;
+    if (this.isFirstPerson) {
+      const oldPitch = this.fpPitch;
+      this.fpYaw -= deltaX * this.rotationSpeed * (this.fpInvertAxisX ? -1 : 1);
+      this.fpPitch -= deltaY * this.rotationSpeed * (this.fpInvertAxisY ? -1 : 1);
+      this.fpPitch = Math.max(-this.maxPitch, Math.min(this.maxPitch, this.fpPitch));
+      this.manualPitchDelta += this.fpPitch - oldPitch;
+    } else {
+      const oldPhi = this.phi;
+      this.theta -= deltaX * this.rotationSpeed * (this.tpInvertAxisX ? -1 : 1);
+      this.phi += deltaY * this.rotationSpeed * (this.tpInvertAxisY ? -1 : 1);
+      const minP = this.mode === "free-fly" ? (-Math.PI / 2 + 0.01) : this.minPhi;
+      const maxP = this.mode === "free-fly" ? (Math.PI / 2 - 0.01) : this.maxPhi;
+      this.phi = Math.max(minP, Math.min(maxP, this.phi));
+      this.manualPitchDelta -= this.phi - oldPhi;
+    }
+    this.enforceYawConstraint();
+  }
+
   setupEventListeners() {
+    window.addEventListener("blur", () => {
+      this.isRightMouseDown = false;
+      this.isRightNavigating = false;
+      this.rightClickStartX = null;
+      this.rightClickStartY = null;
+      this.lastMouseX = null;
+      this.lastMouseY = null;
+      this.unlock();
+    }, { signal: this.events.signal });
     document.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isTextInput(e.target) || e.repeat) return;
       if (e.code === "Tab" && !this.isPaused && !this.isUIOpen) {
         e.preventDefault();
         this.toggleCameraMode();
@@ -145,44 +186,96 @@ export class CameraController {
         e.preventDefault();
         this.togglePause();
       }
-    });
+    }, { signal: this.events.signal });
 
     this.domElement.addEventListener("mousedown", (e: MouseEvent) => {
       if (e.button === 2 && !this.isPaused) {
+        const aiming = !!this.character?.isHoldingAimWeapon?.();
+        if (aiming && (this.isUIOpen || this.uiCheckCallback?.())) return;
         this.isRightMouseDown = true;
-        if (!this.alwaysRotateThirdPerson && !this.isUIOpen) {
-          this.safeRequestPointerLock();
-        }
+        this.isRightNavigating = aiming;
+        if (aiming) this.safeRequestPointerLock();
+        this.rightClickStartX = e.clientX;
+        this.rightClickStartY = e.clientY;
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
       }
-    });
+    }, { signal: this.events.signal });
 
-    this.domElement.addEventListener("mouseup", (e: MouseEvent) => {
+    document.addEventListener("mouseup", (e: MouseEvent) => {
       if (e.button === 2) {
+        const wasNavigating = this.isRightNavigating;
         this.isRightMouseDown = false;
-        if (!this.isFirstPerson && !this.alwaysRotateThirdPerson && !this.isUIOpen) {
-          document.exitPointerLock();
+        this.isRightNavigating = false;
+        this.rightClickStartX = null;
+        this.rightClickStartY = null;
+        this.lastMouseX = null;
+        this.lastMouseY = null;
+        const isUIActive = this.isUIOpen || !!this.uiCheckCallback?.();
+        if (wasNavigating && !this.isFirstPerson && !this.alwaysRotateThirdPerson && !isUIActive) {
+          this.unlock();
         }
       }
-    });
+    }, { signal: this.events.signal });
 
     document.addEventListener("mousemove", (e: MouseEvent) => {
-      if (this.isPaused) return;
+      if (this.events.signal.aborted || this.isPaused) return;
+
+      const isUIActive = this.isUIOpen || !!this.uiCheckCallback?.();
+      if (isUIActive && !this.isRightMouseDown) return;
+      if (isTextInput(document.activeElement)) return;
+
+      if (this.isRightMouseDown && !this.isRightNavigating) {
+        if (this.rightClickStartX !== null && this.rightClickStartY !== null && e.clientX !== undefined && e.clientY !== undefined) {
+          const dist = Math.hypot(e.clientX - this.rightClickStartX, e.clientY - this.rightClickStartY);
+          if (dist > (this.rightDragThreshold ?? 6)) {
+            this.isRightNavigating = true;
+            if (!this.alwaysRotateThirdPerson && !isUIActive) {
+              this.safeRequestPointerLock();
+            }
+          }
+        }
+      }
 
       const isLocked = document.pointerLockElement === this.domElement;
-      const canRotate = this.isFirstPerson || this.isRightMouseDown || (this.alwaysRotateThirdPerson && isLocked) || (this.mode === 'free-fly' && isLocked);
+      const canRotate = this.isRightNavigating || (!isUIActive && isLocked && (
+        this.isFirstPerson ||
+        this.alwaysRotateThirdPerson ||
+        this.mode === 'free-fly'
+      ));
 
       if (canRotate) {
+        let movementX = e.movementX;
+        let movementY = e.movementY;
+
+        if (
+          movementX === undefined ||
+          movementY === undefined ||
+          (movementX === 0 && movementY === 0 && this.lastMouseX !== null && this.lastMouseY !== null && (e.clientX !== this.lastMouseX || e.clientY !== this.lastMouseY))
+        ) {
+          if (this.lastMouseX !== null && this.lastMouseY !== null && e.clientX !== undefined && e.clientY !== undefined) {
+            movementX = e.clientX - this.lastMouseX;
+            movementY = e.clientY - this.lastMouseY;
+          }
+        }
+        if (e.clientX !== undefined && e.clientY !== undefined) {
+          this.lastMouseX = e.clientX;
+          this.lastMouseY = e.clientY;
+        }
+
+        if (!movementX && !movementY) return;
+
         if (this.isFirstPerson) {
           const oldPitch = this.fpPitch;
-          this.fpYaw -= e.movementX * this.rotationSpeed * (this.fpInvertAxisX ? -1 : 1);
-          this.fpPitch -= e.movementY * this.rotationSpeed * (this.fpInvertAxisY ? -1 : 1);
+          this.fpYaw -= movementX * this.rotationSpeed * (this.fpInvertAxisX ? -1 : 1);
+          this.fpPitch -= movementY * this.rotationSpeed * (this.fpInvertAxisY ? -1 : 1);
           this.fpPitch = Math.max(-this.maxPitch, Math.min(this.maxPitch, this.fpPitch));
           this.manualPitchDelta += this.fpPitch - oldPitch;
           this.enforceYawConstraint();
         } else {
           const oldPhi = this.phi;
-          this.theta -= e.movementX * this.rotationSpeed * (this.tpInvertAxisX ? -1 : 1);
-          this.phi += e.movementY * this.rotationSpeed * (this.tpInvertAxisY ? -1 : 1);
+          this.theta -= movementX * this.rotationSpeed * (this.tpInvertAxisX ? -1 : 1);
+          this.phi += movementY * this.rotationSpeed * (this.tpInvertAxisY ? -1 : 1);
 
           const minP = this.mode === 'free-fly' ? (-Math.PI / 2 + 0.01) : this.minPhi;
           const maxP = this.mode === 'free-fly' ? (Math.PI / 2 - 0.01) : this.maxPhi;
@@ -192,10 +285,10 @@ export class CameraController {
           this.enforceYawConstraint();
         }
       }
-    });
+    }, { signal: this.events.signal });
 
     this.domElement.addEventListener("wheel", (e: WheelEvent) => {
-      if (!this.isFirstPerson && !this.isPaused && e.shiftKey) {
+      if (!this.isFirstPerson && !this.isPaused && !this.isUIOpen && !this.uiCheckCallback?.() && e.shiftKey) {
         e.preventDefault();
 
         let delta = Math.abs(e.deltaY) > 0 ? e.deltaY : e.deltaX;
@@ -208,48 +301,65 @@ export class CameraController {
         this.thirdPersonDistance += normalizedDelta * 0.0125;
         this.thirdPersonDistance = Math.max(this.minDistance, Math.min(this.maxDistance, this.thirdPersonDistance));
       }
-    }, { passive: false });
+    }, { passive: false, signal: this.events.signal });
 
     this.domElement.addEventListener("contextmenu", (e: MouseEvent) => {
       e.preventDefault();
-    });
+    }, { signal: this.events.signal });
 
     this.domElement.addEventListener("click", () => {
-      if (!this.isPaused && !this.isUIOpen) {
+      if (!this.isPaused && !this.isUIOpen && (!this.uiCheckCallback || !this.uiCheckCallback())) {
         this.lock();
       }
-    });
+    }, { signal: this.events.signal });
 
+    document.addEventListener("pointerlockerror", () => { this.lockPending = false; }, { signal: this.events.signal });
     document.addEventListener("pointerlockchange", () => {
       const isLocked = document.pointerLockElement === this.domElement;
-      void isLocked;
-    });
+      this.lockPending = false;
+      const isUIActive = this.isUIOpen || !!this.uiCheckCallback?.();
+      if (isLocked && (this.lockInvalidated || this.isPaused || isUIActive)) document.exitPointerLock();
+      if (!isLocked && !isUIActive) {
+        this.isRightMouseDown = false;
+        this.lastMouseX = null;
+        this.lastMouseY = null;
+      }
+    }, { signal: this.events.signal });
   }
 
   safeRequestPointerLock() {
+    if (this.events.signal.aborted || this.isPaused || this.isUIOpen || (this.uiCheckCallback && this.uiCheckCallback())) return;
     if (!this.domElement || typeof this.domElement.requestPointerLock !== "function") return;
+    if (this.lockPending || document.pointerLockElement === this.domElement) return;
+    this.lockPending = true;
+    this.lockInvalidated = false;
     try {
       const promise = this.domElement.requestPointerLock();
       if (promise && typeof promise.catch === "function") {
-        promise.catch((err) => {
+        promise.then(() => {
+          if (this.events.signal.aborted || this.lockInvalidated || this.isUIOpen || this.uiCheckCallback?.()) this.unlock();
+        }).catch((err) => {
+          this.lockPending = false;
           if (err.name !== "NotAllowedError" && err.name !== "SecurityError") {
             console.warn("[CameraController] requestPointerLock promise rejected:", err);
           }
         });
       }
     } catch (err) {
+      this.lockPending = false;
       console.warn("[CameraController] requestPointerLock threw error:", err);
     }
   }
 
   lock() {
-    if (this.isUIOpen) return;
+    if (this.events.signal.aborted || this.isPaused || this.isUIOpen || (this.uiCheckCallback && this.uiCheckCallback())) return;
     if (this.isFirstPerson || this.alwaysRotateThirdPerson) {
       this.safeRequestPointerLock();
     }
   }
 
   unlock() {
+    if (this.lockPending) this.lockInvalidated = true;
     document.exitPointerLock();
   }
 
@@ -258,8 +368,6 @@ export class CameraController {
 
     if (this.isPaused) {
       document.exitPointerLock();
-    } else if (this.isFirstPerson || this.alwaysRotateThirdPerson) {
-      this.safeRequestPointerLock();
     }
 
     const detail: CameraPauseEventDetail = {
@@ -305,22 +413,29 @@ export class CameraController {
   }
 
   setUIOpen(isOpen: boolean) {
+    if (isOpen && this.lockPending) this.lockInvalidated = true;
+    if (!isOpen && this.uiCheckCallback && this.uiCheckCallback()) {
+      return;
+    }
     if (this.isUIOpen === isOpen) return;
     this.isUIOpen = isOpen;
 
-    if (isOpen) {
-      this.wasAlwaysRotate = this.alwaysRotateThirdPerson;
-      if (this.wasAlwaysRotate) {
-        this.setAlwaysRotateThirdPerson(false);
-      }
-    } else {
-      if (this.wasAlwaysRotate) {
-        this.setAlwaysRotateThirdPerson(true);
-        if (!this.isPaused) {
-          this.safeRequestPointerLock();
-        }
-      }
+    if (!isOpen) {
+      this.isRightMouseDown = false;
+      this.lastMouseX = null;
+      this.lastMouseY = null;
     }
+    if (isOpen && typeof document !== "undefined" && document.pointerLockElement) {
+      document.exitPointerLock();
+    }
+  }
+
+  dispose() {
+    this.events.abort();
+    this.isRightMouseDown = false;
+    this.lastMouseX = null;
+    this.lastMouseY = null;
+    this.unlock();
   }
 
   setSmoothing(value: number) {
@@ -330,7 +445,9 @@ export class CameraController {
   resume() {
     this.isPaused = false;
     if (this.isFirstPerson || this.alwaysRotateThirdPerson || this.mode === 'free-fly') {
-      this.safeRequestPointerLock();
+      if (!this.isUIOpen && (!this.uiCheckCallback || !this.uiCheckCallback())) {
+        this.safeRequestPointerLock();
+      }
     }
   }
 
@@ -343,11 +460,11 @@ export class CameraController {
 
     if (mode === 'free-fly') {
       this.freeFlyPosition.copy(this.camera.position);
-      if (requestLock && !this.isPaused && !this.isUIOpen) {
+      if (requestLock && !this.isPaused && !this.isUIOpen && (!this.uiCheckCallback || !this.uiCheckCallback())) {
         this.safeRequestPointerLock();
       }
     } else if (this.isFirstPerson) {
-      if (requestLock && !this.isPaused && !this.isUIOpen) {
+      if (requestLock && !this.isPaused && !this.isUIOpen && (!this.uiCheckCallback || !this.uiCheckCallback())) {
         this.safeRequestPointerLock();
       }
       this.fpYaw = this.theta;
@@ -537,6 +654,7 @@ export class CameraController {
         }
 
         const type = parent.userData.mapObjectType;
+        if (type === "checkpoint_collision" || parent.userData.logicProperties?.isTraversable === true) return true;
         if (type && [
           "spawn_point",
           "interaction_button",
@@ -678,7 +796,10 @@ export class CameraController {
 
     const targetCameraPos = new THREE.Vector3();
 
-    const zoomFactor = Math.max(0, Math.min(1, (this.thirdPersonDistance - 1.5) / (8.0 - 1.5)));
+    // Pull back to fit the rider, tether and helper while preserving the user's zoom.
+    const rescue = this.recoveryFraming || 0;
+    const distance = Math.max(this.thirdPersonDistance, rescue * 6.5);
+    const zoomFactor = Math.max(0, Math.min(1, (distance - 1.5) / (8.0 - 1.5)));
 
     const closeHeight = 1.6;
     const closeOffset = 0.7;
@@ -689,11 +810,15 @@ export class CameraController {
     const farLookAtHeight = 1.2;
 
     const currentHeight = closeHeight + (farHeight - closeHeight) * zoomFactor;
-    const currentOffset = closeOffset + (farOffset - closeOffset) * zoomFactor + this.dynamicOffset * (1 - zoomFactor);
-    const currentLookAtY = closeLookAtHeight + (farLookAtHeight - closeLookAtHeight) * zoomFactor;
+    // Third-person shoulder framing can push the character out of a narrow
+    // portrait view. Fade the lateral offset by aspect ratio while preserving
+    // the configured desktop framing on landscape screens.
+    const lateralFraming = THREE.MathUtils.smoothstep(this.camera.aspect || 1, 0.55, 0.9);
+    const currentOffset = (closeOffset + (farOffset - closeOffset) * zoomFactor + this.dynamicOffset * (1 - zoomFactor)) * lateralFraming * (1 - Math.min(1, rescue));
+    const currentLookAtY = closeLookAtHeight + (farLookAtHeight - closeLookAtHeight) * zoomFactor + rescue * 0.85;
 
-    const horizontalDist = this.thirdPersonDistance * Math.cos(this.phi);
-    const verticalDist = this.thirdPersonDistance * Math.sin(this.phi);
+    const horizontalDist = distance * Math.cos(this.phi);
+    const verticalDist = distance * Math.sin(this.phi) + rescue * 1.35;
     const lateralOffset = right.clone().multiplyScalar(currentOffset);
 
     targetCameraPos
@@ -734,8 +859,9 @@ export class CameraController {
         const raycaster = new THREE.Raycaster(targetLookAt, armDir, 0.05, idealDist);
         const intersects = raycaster.intersectObjects(this.collidableCache, false);
 
-        if (intersects.length > 0) {
-          const hit = intersects[0];
+        // An inspector edit can turn a cached solid into a sensor between cache rebuilds.
+        const hit = intersects.find(hit => !this.isCollisionExcluded(hit.object));
+        if (hit) {
           desiredDistance = Math.max(0.1, hit.distance - 0.25);
         }
       }
@@ -766,7 +892,7 @@ export class CameraController {
 
     this.camera.position.copy(this.currentPosition);
 
-    this.currentLookAt.lerp(targetLookAt, this.smoothing);
+    this.currentLookAt.lerp(targetLookAt, THREE.MathUtils.lerp(this.smoothing, 1, Math.min(1, rescue)));
     this.camera.lookAt(this.currentLookAt);
   }
 

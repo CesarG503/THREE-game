@@ -1,14 +1,13 @@
+import { bounceLimit, shotLiquid, type ShotLiquid } from "../../../server/shared/shotLiquid";
+import { shotBlast, type ShotBlast } from "../../../server/shared/shotBlast";
+import { shotStyle, type ShotStyle } from "../../../server/shared/shotStyle";
 import * as THREE from "three";
 import { Projectile } from "../weapons/Projectile";
 
 export function setupMultiplayerUI(this: any) {
 	const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-	const envWsUrl = (import.meta as any).env?.VITE_WS_URL;
-	const defaultWsUrl =
-		envWsUrl ||
-		(window.location.port === "5173"
-			? `${protocol}//${window.location.hostname || "localhost"}:8080`
-			: `${protocol}//${window.location.host}`);
+	const configuredUrl = (import.meta as any).env?.VITE_GAME_SERVER_URL?.trim();
+	const defaultWsUrl = configuredUrl || `${protocol}//${window.location.host}/ws`;
 
 	setTimeout(() => {
 		if (!this.networkManager.isConnected) {
@@ -24,40 +23,19 @@ export function updateConnectionStatus(this: any, connected: boolean, playerId: 
 	void playerId;
 }
 
-export function handleRemoteShoot(this: any, startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer = false, hasTrajectoryLine = false, customTracerVFX = "Ninguno", customImpactVFX = "Ninguno", tracerDestroyOnCollision = false, tracerStayForever = false, tracerCollisionVFX = "Ninguno", shooterPlayerId: any = null) {
+export function handleRemoteShoot(this: any, startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer = false, hasTrajectoryLine = false, customTracerVFX = "Ninguno", customImpactVFX = "Ninguno", tracerDestroyOnCollision = false, tracerStayForever = false, tracerCollisionVFX = "Ninguno", shooterPlayerId: any = null, meta: { maxBounces?: number; liquid?: ShotLiquid; blast?: ShotBlast; shotStyle?: ShotStyle; latency?: number; projectileId?: string | null; weaponId?: string | null; weaponLabel?: string | null } | null = null) {
 	if (!this.sceneManager || !this.world) return;
 
 	const projectileType = type || "bullet";
 	const projectileSpeed = speed !== undefined ? speed : 50;
 	const projectileDrop = drop !== undefined ? drop : 1.0;
-	const tracerSpeed = projectileType === "bullet" ? projectileSpeed * 3.0 : projectileSpeed;
-	const tracerLength = THREE.MathUtils.clamp(Math.max(tracerSpeed, 0) * 0.05, 0.5, 10.0);
-	let tempTracer = null;
-	const blaster = this.fxBlasterSystem;
-
-	if ((projectileType === "bullet" || hasTracer) && this.sceneManager.scene && blaster) {
-		const tracer = blaster.CreateParticle();
-		tracer.Start.copy(startPos);
-
-		const dirVec = new THREE.Vector3(direction.x, direction.y, direction.z).normalize();
-		tracer.End = dirVec.clone().multiplyScalar(tracerLength).add(startPos);
-		tracer.Velocity = dirVec.clone().multiplyScalar(tracerSpeed);
-
-		tracer.Colours = [new THREE.Color(0xffff88), new THREE.Color(0xffaa00)];
-		tracer.Length = tracerLength;
-		tracer.Life = 0.5;
-		tracer.TotalLife = 0.5;
-		tracer.Width = 0.05;
-		tempTracer = tracer;
-	}
-
 	const proj = new Projectile(
 		this.sceneManager.scene,
 		this.world,
 		new THREE.Vector3(startPos.x, startPos.y, startPos.z),
 		new THREE.Vector3(direction.x, direction.y, direction.z),
 		projectileSpeed,
-		damage || 10,
+		damage ?? 10,
 		projectileDrop,
 		projectileType,
 		rebote || false,
@@ -68,13 +46,20 @@ export function handleRemoteShoot(this: any, startPos: any, direction: any, type
 	);
 	proj.hasTracer = hasTracer;
 	proj.hasTrajectoryLine = hasTrajectoryLine;
-	proj.blasterSystem = blaster;
+	proj.blasterSystem = this.fxBlasterSystem;
 	proj.particleSystem = this.character ? this.character.particleSystem : null;
-	proj.initialTracer = tempTracer;
-	proj.isRemoteBlaster = false;
+	proj.maxBounces = bounceLimit(meta?.maxBounces);
+	if (projectileType === "liquid") proj.liquid = shotLiquid(meta?.liquid);
+	proj.blast = shotBlast(meta?.blast);
+	proj.shotStyle = shotStyle(meta?.shotStyle);
+	proj.catchUp = Math.max(0, Math.min(0.12, meta?.latency || 0));
 	proj.tracerDestroyOnCollision = tracerDestroyOnCollision;
 	proj.tracerStayForever = tracerStayForever;
-	proj.tracerCollisionVFX = tracerCollisionVFX;
+	// Kill attribution: the server-issued id lets the server verify who fired this shot.
+	proj.shooterPlayerId = shooterPlayerId || null;
+	proj.networkProjectileId = meta?.projectileId || null;
+	proj.weaponId = meta?.weaponId || null;
+	proj.weaponLabel = meta?.weaponLabel || null;
 	proj.ownerColliderHandle = shooterPlayerId ? (this.networkManager?.remotePlayers?.get(shooterPlayerId)?.collider?.handle ?? null) : null;
 
 	this.projectiles.push(proj);

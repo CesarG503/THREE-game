@@ -1,25 +1,46 @@
+import { rimInspector } from "./RimPanel";
+import {normalizeSubsurface} from "../fx/SubsurfaceMaterial";
 // @ts-nocheck
 
+import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
+import { clearAnimatedPBR } from "../fx/AnimatedTextureRuntime";
+import { installGalleryMaterial } from "../fx/ProceduralGallery";
+import { mapDecal, mapSurface } from "../map/MapZoneTexture";
+import { ShaderProp, shaderControls } from "../fx/ShaderProps";
+import { GrassPatch, GRASS_CONTROLS, normalizeGrassSettings } from "../fx/GrassPatch";
 import { renderFuelZoneBorder } from "./logic_items/FuelZoneLogic"
 import { normalizeFuelZone } from "../fuel/FuelZoneSettings"
 
 import * as THREE from "three"
 import { StairsUtils } from "../utils/StairsUtils"
 import { RampUtils } from "../utils/RampUtils"
+import { renderMapBorder, updateMapBorder, clearMapBorder } from "../utils/MapObjectBorder"
+import {PAINT_AREA,areaControls,updateAreaVisual} from "../paint/PaintArea";
+import { CHECKPOINT, circuits, resizeCheckpoint, selectedCheckpoints } from "../checkpoints/CheckpointCircuit"
 import { LogicItemsManager } from "./logic_items/LogicItemsManager"
 import { listAssets, uploadAsset } from "../platform/api"
-import { applyMapObjectTexture, normalizeTextureSettings } from "../utils/TextureMapping"
+import { normalizeTextureSettings } from "../utils/TextureMapping"
 import { createCurvedGeometry, normalizeCurvature, patchCurvature, resolveCurvature, supportsCurvature, curveAngleRange } from "../utils/CurvatureUtils"
 import { TransformGizmo } from "../editor/TransformGizmo"
 import { updateImpulsePadVisuals } from "../fx/NeonImpulseVisual"
 
 export class ObjectInspector {
+    game: any;
+    selectedObject: any;
+    logicContainer: HTMLDivElement;
+    borderControls: HTMLDivElement;
+    checkpointSelection: HTMLDivElement;
+    colorSection: HTMLElement;
+    colorPicker: HTMLInputElement;
+    opacitySlider: HTMLInputElement;
+    refreshSubsurface?: () => void;
+    refreshRim?: () => void;
     constructor(gameInstance) {
         this.game = gameInstance
         this.isVisible = false
         this.selectedObject = null
         this.customTextureAssets = []
-        this.allowDynamicSwitch = false
+        this.allowDynamicSwitch = true
         this.isCollapsed = false
         this.spikeTextureSelectionMode = false
         this.fuelActiveSubElement = 'zone'
@@ -35,37 +56,25 @@ export class ObjectInspector {
         this.container = document.createElement('div')
         this.container.id = 'object-inspector'
         this.container.style.cssText = `
-            position: absolute;
-            top: 20px; 
-            right: 20px;
-            width: 300px;
-            max-height: 90vh;
-            background: rgba(0,0,0,0.9);
-            border: 2px solid #444; 
-            border-radius: 12px;
+            position: relative;
+            width: 100%;
+            height: auto;
+            background: transparent;
+            border: none;
+            border-radius: 0;
             display: none;
             flex-direction: column;
             color: white;
             font-family: sans-serif;
-            z-index: 2000;
-            padding: 15px;
+            padding: 10px 14px;
             box-sizing: border-box;
-            box-shadow: 0 0 20px rgba(0,0,0,0.8);
-            overflow-y: auto;
-            scrollbar-width: thin;
-            scrollbar-color: #444 #222;
+            box-shadow: none;
+            overflow-y: visible;
         `
 
-        // Header
+        // Header interno ocultado ya que EditorExplorer provee el encabezado y botones
         const header = document.createElement('div')
-        header.style.cssText = `
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            border-bottom: 1px solid #555;
-            padding-bottom: 10px;
-            margin-bottom: 15px;
-        `
+        header.style.display = 'none'
         this.title = document.createElement('h3')
         this.title.style.margin = "0"
         this.title.textContent = "Inspector"
@@ -347,7 +356,7 @@ export class ObjectInspector {
                 if (!isNaN(val) && val > 0 && this.selectedObject) {
                     this.selectedObject.userData.originalScale.radius = val;
                     const type = this.selectedObject.userData.mapObjectType;
-                    if (type === "sphere") {
+                    if (type === "sphere" || (type === CHECKPOINT && this.selectedObject.userData.shapeType === "sphere")) {
                         this.selectedObject.userData.originalScale.x = val * 2;
                         this.selectedObject.userData.originalScale.y = val * 2;
                         this.selectedObject.userData.originalScale.z = val * 2;
@@ -722,6 +731,8 @@ export class ObjectInspector {
 
         // 3. Color Controls
         this.colorSection = this.createSection("Color", (section) => {
+            this.checkpointSelection = document.createElement("div")
+            section.appendChild(this.checkpointSelection)
             const row = document.createElement('div')
             row.style.display = "flex"
             row.style.alignItems = "center"
@@ -729,11 +740,12 @@ export class ObjectInspector {
 
             this.colorPicker = document.createElement('input')
             this.colorPicker.type = "color"
+            this.colorPicker.setAttribute("aria-label", "Color del objeto")
             this.colorPicker.style.border = "none"
             this.colorPicker.style.width = "40px"
             this.colorPicker.style.height = "40px"
             this.colorPicker.style.cursor = "pointer"
-            this.colorPicker.addEventListener('input', (e) => this.updateColor(e.target.value))
+            this.colorPicker.addEventListener('input', () => this.updateColor(this.colorPicker.value))
 
             row.appendChild(this.colorPicker)
 
@@ -748,12 +760,13 @@ export class ObjectInspector {
 
             this.opacitySlider = document.createElement('input')
             this.opacitySlider.type = "range"
+            this.opacitySlider.setAttribute("aria-label", "Opacidad del objeto")
             this.opacitySlider.min = "0"
             this.opacitySlider.max = "1"
             this.opacitySlider.step = "0.1"
             this.opacitySlider.style.width = "60px"
-            this.opacitySlider.addEventListener('input', (e) => {
-                const val = parseFloat(e.target.value)
+            this.opacitySlider.addEventListener('input', () => {
+                const val = this.opacitySlider.valueAsNumber
                 this.updateTransparency(val)
                 this.opacityNumber.value = Math.round(val * 100)
             })
@@ -782,7 +795,7 @@ export class ObjectInspector {
 
                 const normalized = val / 100.0
                 this.updateTransparency(normalized)
-                this.opacitySlider.value = normalized
+                this.opacitySlider.valueAsNumber = normalized
             })
 
             opacityContainer.appendChild(this.opacityNumber)
@@ -804,8 +817,8 @@ export class ObjectInspector {
                 palette.appendChild(s)
             })
             section.appendChild(palette)
-            this.fuelBorderControls = document.createElement('div')
-            section.appendChild(this.fuelBorderControls)
+            this.borderControls = document.createElement('div')
+            section.appendChild(this.borderControls)
         })
 
         // 4. Texture Controls
@@ -953,6 +966,7 @@ export class ObjectInspector {
             row.appendChild(this.chkInvisible)
             row.appendChild(label)
             section.appendChild(row)
+            this.refreshRim = rimInspector(this.game,section,()=>this.selectedObject);
         })
 
         // 5. Logic Properties (Dynamic)
@@ -1030,15 +1044,43 @@ export class ObjectInspector {
                 this.container.addEventListener(eventType, (e) => {
                     const typing = e.target instanceof HTMLInputElement && e.target.type !== 'checkbox' ||
                         e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement || e.target.isContentEditable
-                    if (eventType === 'keydown' && e.key.toLowerCase() === 'r' && !typing && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
-                        e.preventDefault()
-                        this.cycleTransformMode()
+                    if (eventType === 'keydown' && !typing && !e.repeat) {
+                        const key = e.key.toLowerCase();
+                        if (key === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                            e.preventDefault();
+                            this.cycleTransformMode();
+                            return;
+                        }
+                        if ((e.ctrlKey || e.metaKey) && key === 'c' && !e.shiftKey && !e.altKey) {
+                            e.preventDefault();
+                            this.game?.editorExplorer?.handleCopy?.();
+                            return;
+                        }
+                        if ((e.ctrlKey || e.metaKey) && key === 'v' && !e.shiftKey && !e.altKey) {
+                            e.preventDefault();
+                            this.game?.editorExplorer?.handlePaste?.();
+                            return;
+                        }
+                        if ((e.ctrlKey || e.metaKey) && key === 'd' && !e.shiftKey && !e.altKey) {
+                            e.preventDefault();
+                            this.game?.editorExplorer?.handleDuplicate?.();
+                            return;
+                        }
+                        if ((e.ctrlKey || e.metaKey) && key === 'g' && !e.shiftKey && !e.altKey) {
+                            e.preventDefault();
+                            this.game?.editorExplorer?.handleGroupSelection?.();
+                            return;
+                        }
                     }
                     e.stopPropagation()
                 })
             })
 
-        document.body.appendChild(this.container)
+        if (this.game?.editorExplorer?.propertiesContentContainer) {
+            this.game.editorExplorer.propertiesContentContainer.appendChild(this.container);
+        } else if (typeof document !== 'undefined' && document.body && !this.game) {
+            document.body.appendChild(this.container);
+        }
     }
 
     createSection(title, contentBuilder) {
@@ -1088,6 +1130,17 @@ export class ObjectInspector {
     }
 
     renderTextures(container) {
+        const sss=document.createElement('details');sss.style.gridColumn='1 / -1';const title=document.createElement('summary');title.textContent='Material translúcido · Subsurface';sss.append(title);
+        const update=(key,value)=>{const obj=this.selectedObject;if(!obj)return;obj.userData.textureSettings={...obj.userData.textureSettings,subsurface:normalizeSubsurface({...obj.userData.textureSettings?.subsurface,[key]:value})};this.game.broadcastObjectUpdate?.(obj);};
+        const refreshers=[];
+        for(const [key,label,type,min,max,step] of [['enabled','Activar translucidez','checkbox',0,1,1],['strength','Intensidad de dispersión','number',0,3,0.05],['thickness','Espesor','number',0,1,0.05],['power','Concentración de luz','number',1,16,0.5],['absorption','Absorción de luz','number',0,12,0.1],['distortion','Distorsión de la luz','number',0,1,0.05],['color','Color transmitido','color',0,1,1]]){
+          const wrap=document.createElement('label'),input=document.createElement('input');wrap.textContent=label+' ';wrap.style.display='block';input.type=type;input.min=String(min);input.max=String(max);input.step=String(step);input.setAttribute('aria-label',label);input.onchange=()=>update(key,type==='checkbox'?input.checked:type==='color'?input.value:Number(input.value));wrap.append(input);sss.append(wrap);refreshers.push(()=>{const c=normalizeSubsurface(this.selectedObject?.userData.textureSettings?.subsurface);if(type==='checkbox')input.checked=c[key];else input.value=String(c[key]);});
+        }
+        this.refreshSubsurface=()=>refreshers.forEach(fn=>fn());sss.addEventListener('toggle',()=>this.refreshSubsurface());container.append(sss);
+
+        this.animatedTexturePicker = new AnimatedTexturePicker(path => this.updateTexture(path));
+        this.animatedTexturePicker.element.style.gridColumn = "1 / -1";
+        container.append(this.animatedTexturePicker.element);
         const textures = [
             { name: "Ninguna", path: null, color: "#333" },
             { name: "Ladrillo", path: "/assets/textures/obj/brick.png" },
@@ -1193,6 +1246,14 @@ export class ObjectInspector {
 
     show(object, hitPart = null) {
         if (!object) return
+        if (this.game?.editorExplorer?.propertiesContentContainer) {
+            if (this.container.parentElement !== this.game.editorExplorer.propertiesContentContainer) {
+                if (this.container.parentElement && typeof this.container.parentElement.removeChild === 'function') {
+                    this.container.parentElement.removeChild(this.container);
+                }
+                this.game.editorExplorer.propertiesContentContainer.appendChild(this.container);
+            }
+        }
         if (this.transformGizmo?.target && this.selectedObject !== object) this.transformGizmo.detach()
         this.selectedObject = object
         this.isVisible = true
@@ -1211,6 +1272,8 @@ export class ObjectInspector {
         }
 
         const isEnv = object.userData.mapObjectType?.startsWith("environment_");
+        const isGroupPivot = !!object.userData.isEditorGroupPivot;
+        const isRoadTrack = !isEnv && object.userData.mapObjectType === "road_track";
         
         if (isEnv) {
             if (this.positionSection) this.positionSection.style.display = "none";
@@ -1222,6 +1285,16 @@ export class ObjectInspector {
             if (this.identificationSection) this.identificationSection.style.display = "none";
             if (this.actionsSection) this.actionsSection.style.display = "none";
             if (this.transformGizmo) this.transformGizmo.detach();
+        } else if (isGroupPivot) {
+            if (this.positionSection) this.positionSection.style.display = "block";
+            if (this.rotationSection) this.rotationSection.style.display = "block";
+            if (this.dimensionsSection) this.dimensionsSection.style.display = "none";
+            if (this.visibilitySection) this.visibilitySection.style.display = "none";
+            if (this.logicSectionWrapper) this.logicSectionWrapper.style.display = "none";
+            if (this.preferenceSection) this.preferenceSection.style.display = "none";
+            if (this.identificationSection) this.identificationSection.style.display = "block";
+            if (this.actionsSection) this.actionsSection.style.display = "block";
+            if (isRoadTrack && this.dimensionsSection) this.dimensionsSection.style.display = "none";
         } else {
             if (this.positionSection) this.positionSection.style.display = "block";
             if (this.rotationSection) this.rotationSection.style.display = "block";
@@ -1230,13 +1303,27 @@ export class ObjectInspector {
             if (this.preferenceSection) this.preferenceSection.style.display = "block";
             if (this.identificationSection) this.identificationSection.style.display = "block";
             if (this.actionsSection) this.actionsSection.style.display = "block";
+            if (isRoadTrack && this.dimensionsSection) this.dimensionsSection.style.display = "none";
         }
 
         // Populate Data
         const objName = object.userData.customName || object.userData.mapObjectType || "Objeto"
-        this.title.textContent = `Propiedades: ${objName}`
+        const selectionCount = this.game?.editorSelection?.getCount?.() || 1;
+        this.title.textContent = selectionCount > 1 ? `[${selectionCount} seleccionados] ${isGroupPivot ? `(Grupo: ${objName})` : `(${objName})`}` : (isGroupPivot ? `Grupo: ${objName}` : `Propiedades: ${objName}`);
         if (this.inputCustomName) {
             this.inputCustomName.value = object.userData.customName || ""
+        }
+
+        if (this.game?.editorSelection) {
+            const explorerNodeId = object.userData?.groupId || object.userData?.uuid;
+            if (explorerNodeId && !this.game.editorSelection.isSelected(explorerNodeId)) {
+                this.game.editorSelection.selectSingle(explorerNodeId, "inspector");
+            }
+        } else if (this.game?.editorExplorer) {
+            const explorerNodeId = object.userData?.groupId || object.userData?.uuid;
+            if (explorerNodeId && this.game.editorExplorer.selectedNodeId !== explorerNodeId) {
+                this.game.editorExplorer.selectNode(explorerNodeId, false);
+            }
         }
 
         if (this.chkDynamicSwitch) {
@@ -1245,10 +1332,8 @@ export class ObjectInspector {
 
         if (this.isCollapsed) {
             this.content.style.display = "none"
-            this.container.style.maxHeight = "50px"
         } else {
             this.content.style.display = "flex"
-            this.container.style.maxHeight = "90vh"
         }
 
         if (!isEnv) {
@@ -1270,8 +1355,38 @@ export class ObjectInspector {
             op = (object.userData.opacity !== undefined) ? object.userData.opacity : 1.0;
         }
 
-        this.fuelBorderControls.replaceChildren()
-        this.fuelBorderControls.style.display = 'none'
+        this.refreshSubsurface?.();
+        this.animatedTexturePicker?.refresh(isEnv ? this.getEnvironmentGroup(object.userData.mapObjectType, object.userData.groupId)?.texturePath : object.userData.texturePath);
+        this.checkpointSelection.replaceChildren()
+        const isPoint = object.userData.mapObjectType === CHECKPOINT
+        const targets = isPoint ? selectedCheckpoints(this.game, object) : [object]
+        if (isPoint || isRoadTrack) {
+            const all = circuits(this.game.sceneManager.scene).get(isPoint ? object.userData.logicProperties.circuitId : "road:" + object.userData.uuid)
+            if (all?.length && this.game.editorSelection) {
+                const grouped = isPoint && targets.length > 1 && targets.length === all.length
+                const choose = document.createElement("button")
+                choose.style.cssText = "width:100%;margin-bottom:8px;background:#165447;color:#afffe6;border:1px solid #2d8878;border-radius:5px;padding:7px;cursor:pointer"
+                choose.textContent = grouped ? "Editar solo este punto" : "Seleccionar todos los puntos (" + all.length + ")"
+                choose.onclick = () => {
+                    const active = isPoint ? object.userData.uuid : all[0]!.userData.uuid
+                    if (grouped) this.game.editorSelection.selectSingle(active, "checkpoint")
+                    else this.game.editorSelection.setSelection(all.map(p => p.userData.uuid), active, "checkpoint")
+                    this.colorSection.scrollIntoView({ block: "nearest" })
+                }
+                this.checkpointSelection.append(choose)
+                if (targets.length > 1) {
+                    const note = document.createElement("div")
+                    note.style.cssText = "color:#99e8d2;font-size:11px;margin-bottom:8px"
+                    note.textContent = targets.length + " puntos · Color, opacidad, borde, detección y activación en conjunto"
+                    this.checkpointSelection.append(note)
+                }
+            }
+        }
+        this.borderControls.replaceChildren()
+        this.borderControls.style.display = 'none'
+        if (!isEnv && !isGroupPivot && object.userData.mapObjectType !== 'fuel_zone') {
+            renderMapBorder(this.borderControls, object, () => targets.forEach(target => this.game.broadcastObjectUpdate?.(target)), targets)
+        }
 
         if (object.userData.mapObjectType === 'fuel_zone') {
             if (this.fuelZoneSection) {
@@ -1284,17 +1399,23 @@ export class ObjectInspector {
         // Color
         if (groupColor) {
             this.colorPicker.value = groupColor.startsWith("#") ? groupColor : '#' + groupColor;
+        } else if (object.userData.mapObjectType === "road_track") {
+            const trackColor = object.roadSettings?.asphaltColor || (typeof object.userData.color === "string" ? object.userData.color : "#1c1d22");
+            this.colorPicker.value = trackColor.startsWith("#") ? trackColor : "#" + trackColor;
+        } else if (object instanceof ShaderProp) {
+            this.colorPicker.value = "#" + new THREE.Color(object.userData.color).getHexString();
         } else if (object.material && object.material.color) {
             this.colorPicker.value = '#' + object.material.color.getHexString()
         }
 
         // Opacity
         if (this.opacitySlider) {
-            this.opacitySlider.value = op
+            this.opacitySlider.value = String(op)
             if (this.opacityNumber) this.opacityNumber.value = Math.round(op * 100)
         }
 
         // Invisible
+        this.refreshRim?.();
         if (object.userData.invisible) {
             this.chkInvisible.checked = true
         } else {
@@ -1318,6 +1439,7 @@ export class ObjectInspector {
         const hasLogicParams = !isEnv && object.userData.logicProperties && (
             object.userData.logicProperties.waypoints ||
             (Array.isArray(object.userData.logicProperties.sequences) && object.userData.logicProperties.sequences.length > 0) ||
+            object.userData.mapObjectType === CHECKPOINT ||
             object.userData.mapObjectType === 'movement_controller' ||
             object.userData.mapObjectType === 'spawn_point' ||
             object.userData.mapObjectType === 'interaction_button' ||
@@ -1362,10 +1484,35 @@ export class ObjectInspector {
             if (this.rowTubeBends) this.rowTubeBends.style.display = "none";
         }
 
+        if (isRoadTrack) {
+            if (!this.roadTrackSection) {
+                this.roadTrackSection = document.createElement("div");
+                this.roadTrackSection.style.cssText = `
+                    margin-top: 10px;
+                    padding: 12px;
+                    background: rgba(18, 22, 31, 0.75);
+                    border: 1px solid rgba(0, 240, 255, 0.25);
+                    border-radius: 8px;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 8px;
+                `;
+                this.content.appendChild(this.roadTrackSection);
+            }
+            this.roadTrackSection.style.display = "flex";
+            this.renderRoadTrackInspector(object);
+        } else {
+            if (this.roadTrackSection) this.roadTrackSection.style.display = "none";
+        }
+
         // Disable Game Input - REMOVED to allow movement
         // if (this.game.inputManager) this.game.inputManager.enabled = false
-        document.exitPointerLock()
-        if (this.game.cameraController) this.game.cameraController.setUIOpen(true)
+        if (this.game?.updateEditorInteractionMode) {
+            this.game.updateEditorInteractionMode()
+        } else {
+            document.exitPointerLock()
+            if (this.game?.cameraController) this.game.cameraController.setUIOpen(true)
+        }
 
         this.updateGizmoAttachment()
         this.syncCurvatureInputs()
@@ -1377,18 +1524,74 @@ export class ObjectInspector {
         }
     }
 
+    renderRoadTrackInspector(object) {
+        if (!this.roadTrackSection) return;
+        this.roadTrackSection.innerHTML = "";
+
+        const title = document.createElement("div");
+        title.innerHTML = `<span style="font-size:16px;">🛣️</span> <b style="color:#00f0ff; font-size:13px;">Carretera / Pista 3D</b>`;
+        this.roadTrackSection.appendChild(title);
+
+        const settings = object.userData.roadSettings || object.userData.logicProperties || {};
+        const pts = settings.points || [];
+        const width = settings.width || 12;
+        const closed = settings.closed ? "Bucle cerrado" : "Carretera abierta";
+
+        const stats = document.createElement("div");
+        stats.style.cssText = "font-size: 11.5px; color: #cbd5e1; display: flex; flex-direction: column; gap: 4px;";
+        stats.innerHTML = `
+            <div>• <b>Ancho:</b> ${width} m</div>
+            <div>• <b>Puntos de control:</b> ${pts.length}</div>
+            <div>• <b>Modo:</b> ${closed}</div>
+        `;
+        this.roadTrackSection.appendChild(stats);
+
+        const btnEditWithPanel = document.createElement("button");
+        btnEditWithPanel.innerHTML = "🛣️ Editar con panel";
+        btnEditWithPanel.style.cssText = `
+            width: 100%;
+            background: linear-gradient(135deg, #0284c7, #00f0ff);
+            color: #000;
+            border: none;
+            font-weight: 700;
+            padding: 9px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 12px;
+            box-shadow: 0 2px 10px rgba(0, 240, 255, 0.25);
+            transition: all 0.15s;
+            margin-top: 4px;
+        `;
+        btnEditWithPanel.onmouseenter = () => btnEditWithPanel.style.filter = "brightness(1.1)";
+        btnEditWithPanel.onmouseleave = () => btnEditWithPanel.style.filter = "brightness(1.0)";
+        btnEditWithPanel.onclick = () => {
+            const editor = this.game.roadTrackEditor || this.game.constructionMenu?.roadTrackEditor;
+            if (editor) {
+                editor.open(object);
+            }
+        };
+        this.roadTrackSection.appendChild(btnEditWithPanel);
+    }
+
     hide() {
         this.isVisible = false
         this.container.style.display = 'none'
 
-        this.transformGizmo.detach()
         this.game?.logicCameraSystem?.closeCameraPreview?.()
 
-        this.selectedObject = null
-        if (this.game.cameraController) this.game.cameraController.setUIOpen(false)
+        if (this.game?.updateEditorInteractionMode) {
+            this.game.updateEditorInteractionMode()
+        } else if (this.game?.cameraController) {
+            this.game.cameraController.setUIOpen(false)
+        }
+    }
 
-        // Enable Game Input - REMOVED (never disabled)
-        // if (this.game.inputManager) this.game.inputManager.enabled = true
+    detachAndClear() {
+        this.transformGizmo.detach()
+        this.selectedObject = null
+        this.isVisible = false
+        this.container.style.display = 'none'
+        this.game?.logicCameraSystem?.closeCameraPreview?.()
     }
 
     toggleCollapse() {
@@ -1470,6 +1673,11 @@ export class ObjectInspector {
         this.inputScaleZ.input.value = Number(dims.z).toFixed(2)
 
         const type = this.selectedObject.userData.mapObjectType;
+        if (type === CHECKPOINT) {
+            this.logicContainer.querySelectorAll<HTMLInputElement>("[data-checkpoint-size]").forEach(input => {
+                if (input !== document.activeElement) input.value = String(dims[input.dataset.checkpointSize!]);
+            });
+        }
         const dimRow = this.dimensionsSection.querySelector("div");
 
         // Hide spike rows by default
@@ -1504,7 +1712,7 @@ export class ObjectInspector {
             }
         }
 
-        if (type === "sphere") {
+        if (type === "sphere" || (type === CHECKPOINT && dims.shapeType === "sphere")) {
             if (dimRow) dimRow.style.display = "none";
             if (this.rowRadius) this.rowRadius.style.display = "flex";
             if (this.rowLength1) this.rowLength1.style.display = "none";
@@ -1643,7 +1851,7 @@ export class ObjectInspector {
                 this.colorPicker.value = "#" + new THREE.Color(segColor).getHexString();
             }
             if (this.opacitySlider) {
-                this.opacitySlider.value = segOpacity;
+                this.opacitySlider.value = String(segOpacity);
             }
             if (this.opacityNumber) {
                 this.opacityNumber.value = Math.round(segOpacity * 100);
@@ -1837,6 +2045,27 @@ export class ObjectInspector {
 
     updatePosition(axis, value) {
         if (!this.selectedObject) return
+        if (this.selectedObject.userData.isEditorGroupPivot && this.game?.editorGroupManager) {
+            const groupId = this.selectedObject.userData.groupId;
+            const newPos = this.selectedObject.position.clone();
+            newPos[axis] = value;
+            this.game.editorGroupManager.applyGroupTransform(
+                groupId,
+                newPos,
+                this.selectedObject.quaternion.clone(),
+                (id) => this.game.sceneManager.scene.children.find(c => c.userData?.uuid === id) || null,
+                (obj) => {
+                    if (obj.userData?.rigidBody) {
+                        obj.userData.rigidBody.setTranslation(obj.position, true);
+                        obj.userData.rigidBody.setRotation(obj.quaternion, true);
+                    }
+                    this.game?.broadcastObjectUpdate?.(obj);
+                }
+            );
+            this.selectedObject.position.copy(newPos);
+            this.transformGizmo.update();
+            return;
+        }
         if (this.selectedObject.userData.mapObjectType === "fuel_zone" && this.fuelActiveSubElement !== "zone") {
             const props = this.selectedObject.userData.logicProperties;
             const key = this.fuelActiveSubElement === "bar"
@@ -1850,6 +2079,9 @@ export class ObjectInspector {
             return;
         }
         this.selectedObject.position[axis] = value
+        if (this.selectedObject.userData?.rigidBody) {
+            this.selectedObject.userData.rigidBody.setTranslation(this.selectedObject.position, true);
+        }
         this.transformGizmo.update()
         this.refreshPhysicsAndVisuals()
     }
@@ -1857,6 +2089,13 @@ export class ObjectInspector {
     nudge(axisAxis, amount) {
         if (!this.selectedObject) return
         const axis = axisAxis.toLowerCase()
+        if (this.selectedObject.userData.isEditorGroupPivot && this.game?.editorGroupManager) {
+            this.updatePosition(axis, this.selectedObject.position[axis] + amount);
+            if (axis === 'x') this.inputPosX.input.value = this.selectedObject.position.x.toFixed(2);
+            if (axis === 'y') this.inputPosY.input.value = this.selectedObject.position.y.toFixed(2);
+            if (axis === 'z') this.inputPosZ.input.value = this.selectedObject.position.z.toFixed(2);
+            return;
+        }
         if (this.selectedObject.userData.mapObjectType === "fuel_zone" && this.fuelActiveSubElement !== "zone") {
             const props = this.selectedObject.userData.logicProperties;
             const key = this.fuelActiveSubElement === "bar"
@@ -1873,6 +2112,9 @@ export class ObjectInspector {
             return;
         }
         this.selectedObject.position[axis] += amount
+        if (this.selectedObject.userData?.rigidBody) {
+            this.selectedObject.userData.rigidBody.setTranslation(this.selectedObject.position, true);
+        }
         // Update input
         if (axis === 'x') this.inputPosX.input.value = this.selectedObject.position.x.toFixed(2)
         if (axis === 'y') this.inputPosY.input.value = this.selectedObject.position.y.toFixed(2)
@@ -1884,6 +2126,31 @@ export class ObjectInspector {
 
     updateRotation(axis, valueDegrees) {
         if (!this.selectedObject) return
+        if (this.selectedObject.userData.isEditorGroupPivot && this.game?.editorGroupManager) {
+            const groupId = this.selectedObject.userData.groupId;
+            const radians = valueDegrees * (Math.PI / 180);
+            const euler = new THREE.Euler().setFromQuaternion(this.selectedObject.quaternion, 'YXZ');
+            euler[axis] = radians;
+            const targetQuat = new THREE.Quaternion().setFromEuler(euler);
+
+            this.game.editorGroupManager.applyGroupTransform(
+                groupId,
+                this.selectedObject.position.clone(),
+                targetQuat,
+                (id) => this.game.sceneManager.scene.children.find(c => c.userData?.uuid === id) || null,
+                (obj) => {
+                    if (obj.userData?.rigidBody) {
+                        obj.userData.rigidBody.setTranslation(obj.position, true);
+                        obj.userData.rigidBody.setRotation(obj.quaternion, true);
+                    }
+                    this.game?.broadcastObjectUpdate?.(obj);
+                }
+            );
+            this.selectedObject.quaternion.copy(targetQuat);
+            this.selectedObject.rotation.setFromQuaternion(targetQuat);
+            this.transformGizmo.update();
+            return;
+        }
         if (this.selectedObject.userData.mapObjectType === "fuel_zone" && (this.fuelActiveSubElement === "bar" || this.fuelActiveSubElement === "indicator")) {
             const props = this.selectedObject.userData.logicProperties;
             const key = this.fuelActiveSubElement === "bar"
@@ -1899,6 +2166,9 @@ export class ObjectInspector {
         // Convert to radians
         const radians = valueDegrees * (Math.PI / 180)
         this.selectedObject.rotation[axis] = radians
+        if (this.selectedObject.userData?.rigidBody) {
+            this.selectedObject.userData.rigidBody.setRotation(this.selectedObject.quaternion, true);
+        }
         this.transformGizmo.update()
         this.refreshPhysicsAndVisuals()
     }
@@ -1925,6 +2195,9 @@ export class ObjectInspector {
         }
         // Add degrees, handle wrapping logic if we want, or just let Three.js handle > 360
         this.selectedObject.rotation[axis] += amountDegrees * (Math.PI / 180)
+        if (this.selectedObject.userData?.rigidBody) {
+            this.selectedObject.userData.rigidBody.setRotation(this.selectedObject.quaternion, true);
+        }
 
         // Update inputs (Convert back to degrees)
         const deg = this.selectedObject.rotation[axis] * (180 / Math.PI)
@@ -1978,6 +2251,12 @@ export class ObjectInspector {
 
         const oldVal = this.selectedObject.userData.originalScale[axis]
         this.selectedObject.userData.originalScale[axis] = value
+        if(this.selectedObject.userData.mapObjectType===PAINT_AREA){
+            updateAreaVisual(this.selectedObject,this.game);
+            (this as any).transformGizmo?.update();
+            if(shouldRefresh)this.game.broadcastObjectUpdate(this.selectedObject);
+            return;
+        }
 
         // Anchor Logic: If resizing Height (Y) of a Ladder, keep bottom fixed.
         // Ladder grows from center by default.
@@ -2005,12 +2284,22 @@ export class ObjectInspector {
         // For a simple resize without full rebuild:
         // We can't resize BoxGeometry easily. We replace it.
 
+        if (this.selectedObject.isGroup && this.selectedObject.userData.textureSettings?.border?.visible) {
+            clearMapBorder(this.selectedObject);
+        }
         const oldGeo = this.selectedObject.geometry
         const dims = this.selectedObject.userData.originalScale
 
         let newGeo
         // Detect type (Naively)
-        if (this.selectedObject.userData.mapObjectType === 'motorbike') {
+        if (this.selectedObject.userData.mapObjectType === CHECKPOINT ||
+            (this.selectedObject.userData.mapObjectType === 'interactive_collision' && dims.shapeType === 'sphere')) {
+            resizeCheckpoint(this.selectedObject, axis);
+        } else if (this.selectedObject instanceof ShaderProp) {
+            this.selectedObject.resize(dims);
+        } else if (this.selectedObject instanceof GrassPatch) {
+            this.selectedObject.resize(dims);
+        } else if (this.selectedObject.userData.mapObjectType === 'motorbike') {
             this.selectedObject.resizeMotorbike?.(dims);
         } else if (this.selectedObject.userData.mapObjectType === 'ramp') {
             newGeo = RampUtils.createGeometry(dims)
@@ -2116,13 +2405,8 @@ export class ObjectInspector {
             baseMesh.receiveShadow = true;
             this.selectedObject.add(baseMesh);
 
-            // Reapply texture if present
-            if (this.selectedObject.userData.texturePath) {
-                const loader = new THREE.TextureLoader();
-                loader.load(this.selectedObject.userData.texturePath, (texture) => {
-                    applyMapObjectTexture(baseMesh, texture, dims, this.selectedObject.userData.textureSettings);
-                });
-            }
+            mapSurface(this.game.sceneManager.scene, this.selectedObject, this.selectedObject.userData.texturePath,
+                dims, this.selectedObject.userData.textureSettings);
 
             // Spikes (cones)
             const spikeRadius = dims.spikeRadius !== undefined ? dims.spikeRadius : 0.15;
@@ -2169,21 +2453,7 @@ export class ObjectInspector {
                 }
             }
 
-            // Apply texture to spikes if present
-            if (spikeTexturePath) {
-                const loader = new THREE.TextureLoader();
-                loader.load(spikeTexturePath, (texture) => {
-                    this.selectedObject.children.forEach(c => {
-                        if (c.userData && c.userData.isSpike) {
-                            c.material.map = texture.clone();
-                            c.material.map.wrapS = THREE.RepeatWrapping;
-                            c.material.map.wrapT = THREE.RepeatWrapping;
-                            c.material.map.repeat.set(1, 1);
-                            c.material.needsUpdate = true;
-                        }
-                    });
-                });
-            }
+            mapDecal(this.game.sceneManager.scene, this.selectedObject, spikeTexturePath, true);
         } else if (this.selectedObject.userData.mapObjectType === 'circle') {
             const radius = dims.radius !== undefined ? dims.radius : (dims.x / 2 || 1.0);
             const height = dims.y || 0.05;
@@ -2225,12 +2495,7 @@ export class ObjectInspector {
                 parentGroup.add(mesh);
 
                 const segTexPath = seg.texturePath || this.selectedObject.userData.texturePath;
-                if (segTexPath) {
-                    const loader = new THREE.TextureLoader();
-                    loader.load(segTexPath, (texture) => {
-                        applyMapObjectTexture(mesh, texture, dims, segTexSettings);
-                    });
-                }
+                if (segTexPath) mapSurface(this.game.sceneManager.scene, mesh, segTexPath, dims, segTexSettings);
 
                 let elbowMesh: THREE.Mesh | null = null;
                 if (i < segments.length - 1) {
@@ -2243,12 +2508,7 @@ export class ObjectInspector {
                     elbowMesh.position.set(0, segLength, 0);
                     parentGroup.add(elbowMesh);
 
-                    if (segTexPath) {
-                        const loader = new THREE.TextureLoader();
-                        loader.load(segTexPath, (texture) => {
-                            if (elbowMesh) applyMapObjectTexture(elbowMesh, texture, dims, segTexSettings);
-                        });
-                    }
+                    if (segTexPath) mapSurface(this.game.sceneManager.scene, elbowMesh, segTexPath, dims, segTexSettings);
 
                     const nextSeg = segments[i + 1];
                     const childGroup = new THREE.Group();
@@ -2281,6 +2541,7 @@ export class ObjectInspector {
             this.selectedObject.geometry = newGeo
         }
 
+        if (this.selectedObject.userData.mapObjectType !== CHECKPOINT) updateMapBorder(this.selectedObject);
         if (this.selectedObject.userData.texturePath && !curvedGeometry) {
             this.reapplySelectedTexture()
         }
@@ -2313,6 +2574,14 @@ export class ObjectInspector {
         }
 
         const colorNum = parseInt(hex.replace('#', '0x'));
+        if (this.selectedObject.userData.mapObjectType === CHECKPOINT) {
+            for (const point of selectedCheckpoints(this.game, this.selectedObject)) {
+                point.userData.color = colorNum;
+                (point.material as THREE.MeshStandardMaterial).color.setHex(colorNum);
+                this.game.broadcastObjectUpdate?.(point);
+            }
+            return;
+        }
 
         if (this.selectedObject.userData.mapObjectType === "tube") {
             const scale = this.selectedObject.userData.originalScale;
@@ -2337,9 +2606,18 @@ export class ObjectInspector {
         }
 
         this.selectedObject.userData.color = colorNum
+        if (this.selectedObject instanceof ShaderProp) this.selectedObject.setTint(colorNum);
         this.selectedObject.fuelZoneVisual?.update(0, [])
 
-        if (this.selectedObject.material) {
+        if (this.selectedObject.userData.mapObjectType === "road_track") {
+            if (this.selectedObject.roadSettings) {
+                this.selectedObject.roadSettings.asphaltColor = hex;
+            }
+            this.selectedObject.userData.color = hex;
+            if (typeof this.selectedObject.refreshTexture === "function") {
+                this.selectedObject.refreshTexture();
+            }
+        } else if (this.selectedObject.material) {
             this.selectedObject.material.color.set(hex)
         }
         // If Group (Stairs, Spiked Floor)
@@ -2358,6 +2636,7 @@ export class ObjectInspector {
 
     updateTexture(pathOrDataUrl, assetId = null) {
         if (!this.selectedObject) return
+        this.animatedTexturePicker?.refresh(pathOrDataUrl);
 
         if (this.spikeTextureSelectionMode) {
             this.selectedObject.userData.originalScale.spikeTexturePath = pathOrDataUrl;
@@ -2414,18 +2693,32 @@ export class ObjectInspector {
         this.selectedObject.userData.textureAssetId = assetId
         this.selectedObject.userData.textureSettings = normalizeTextureSettings(this.selectedObject.userData.textureSettings)
 
-        if (pathOrDataUrl) {
+        if (this.selectedObject.userData.mapObjectType === "road_track") {
+            if (typeof this.selectedObject.setCustomTexture === "function") {
+                this.selectedObject.setCustomTexture(pathOrDataUrl, assetId, this.selectedObject.userData.textureSettings);
+            }
+            if (this.game && this.game.broadcastObjectUpdate) {
+                this.game.broadcastObjectUpdate(this.selectedObject);
+            }
+            return;
+        }
+
+        if (pathOrDataUrl || this.selectedObject.userData.mapObjectType === "tube") {
             this.reapplySelectedTexture()
         } else {
             // Remove
+            mapSurface(this.game.sceneManager.scene, this.selectedObject, null, null, null);
             const remove = (mesh) => {
+                if (mesh.userData.isMapBorder) return;
                 if (mesh.material) {
+                    clearAnimatedPBR(mesh.material);
+                    installGalleryMaterial(mesh.material, null);
                     mesh.material.map = null
                     mesh.material.needsUpdate = true
                 }
             }
             if (this.selectedObject.isGroup) {
-                this.selectedObject.children.forEach(remove)
+                this.selectedObject.traverse(remove)
             } else {
                 remove(this.selectedObject)
             }
@@ -2522,7 +2815,15 @@ export class ObjectInspector {
         if (supportsCurvature(this.selectedObject.userData.mapObjectType) && this.selectedObject.userData.originalScale?.curvature?.enabled) {
             this.updateDimensions('x', this.selectedObject.userData.originalScale.x, false)
         }
-        if (this.selectedObject.userData.texturePath) {
+        if (this.selectedObject.userData.mapObjectType === "road_track") {
+            if (typeof this.selectedObject.setCustomTexture === "function") {
+                this.selectedObject.setCustomTexture(
+                    this.selectedObject.userData.texturePath,
+                    this.selectedObject.userData.textureAssetId,
+                    this.selectedObject.userData.textureSettings
+                );
+            }
+        } else if (this.selectedObject.userData.texturePath) {
             this.reapplySelectedTexture()
         }
         if (this.game && this.game.broadcastObjectUpdate) {
@@ -2533,6 +2834,17 @@ export class ObjectInspector {
     reapplySelectedTexture() {
         if (!this.selectedObject) return;
 
+        if (this.selectedObject.userData.mapObjectType === "road_track") {
+            if (typeof this.selectedObject.setCustomTexture === "function") {
+                this.selectedObject.setCustomTexture(
+                    this.selectedObject.userData.texturePath,
+                    this.selectedObject.userData.textureAssetId,
+                    this.selectedObject.userData.textureSettings
+                );
+            }
+            return;
+        }
+
         if (this.selectedObject.userData.mapObjectType === "tube") {
             const scale = this.selectedObject.userData.originalScale || {};
             this.updateDimensions('y', scale.y, true);
@@ -2540,20 +2852,26 @@ export class ObjectInspector {
         }
 
         if (!this.selectedObject.userData.texturePath) return
-        const loader = new THREE.TextureLoader()
         const target = this.selectedObject
-        loader.load(target.userData.texturePath, (tex) => {
-            applyMapObjectTexture(
-                target,
-                tex,
-                target.userData.originalScale || { x: 1, y: 1, z: 1 },
-                target.userData.textureSettings
-            )
-        })
+        mapSurface(this.game.sceneManager.scene, target, target.userData.texturePath,
+            target.userData.originalScale || { x: 1, y: 1, z: 1 }, target.userData.textureSettings);
     }
 
     updateTransparency(opacity) {
         if (!this.selectedObject) return
+        if (this.selectedObject.userData.mapObjectType === CHECKPOINT) {
+            for (const point of selectedCheckpoints(this.game, this.selectedObject)) {
+                point.userData.opacity = opacity;
+                if (!point.userData.invisible) {
+                    const material = point.material as THREE.MeshStandardMaterial;
+                    material.transparent = opacity < 1;
+                    material.opacity = opacity;
+                    material.needsUpdate = true;
+                }
+                this.game.broadcastObjectUpdate?.(point);
+            }
+            return;
+        }
 
         const isEnv = this.selectedObject.userData.mapObjectType?.startsWith("environment_");
         if (isEnv) {
@@ -2591,6 +2909,7 @@ export class ObjectInspector {
         }
 
         this.selectedObject.userData.opacity = opacity
+        if (this.selectedObject instanceof ShaderProp || this.selectedObject instanceof GrassPatch) this.selectedObject.setOpacity(opacity);
 
         // If "Invisible" is checked, we don't apply manual opacity override in editor
         // because it uses fixed 0.3 for feedback.
@@ -2663,6 +2982,13 @@ export class ObjectInspector {
     refreshPhysicsAndVisuals() {
         if (!this.game || !this.selectedObject) return
 
+        if (this.selectedObject.userData.isEditorGroupPivot) {
+            if (this.game.editorGroupManager?.isCouplingMode()) {
+                this.game.editorGroupManager.updateCouplingVisuals((id) => this.game.sceneManager.scene.children.find(c => c.userData?.uuid === id) || null);
+            }
+            return;
+        }
+
         // If it's a tube or spiked_floor, regenerate visual meshes on drag end to ensure perfect alignment!
         if (this.selectedObject.userData.mapObjectType === "tube" || this.selectedObject.userData.mapObjectType === "spiked_floor") {
             this.updateDimensions('y', this.selectedObject.userData.originalScale.y, false);
@@ -2676,9 +3002,23 @@ export class ObjectInspector {
         if (this.game && this.game.broadcastObjectUpdate) {
             this.game.broadcastObjectUpdate(this.selectedObject);
         }
+
+        if (this.game.editorGroupManager?.isCouplingMode()) {
+            this.game.editorGroupManager.updateCouplingVisuals((id) => this.game.sceneManager.scene.children.find(c => c.userData?.uuid === id) || null);
+        }
     }
 
     renderLogicProperties(props) {
+        if(this.selectedObject.userData.mapObjectType===PAINT_AREA){
+            this.logicContainer.replaceChildren();
+            areaControls(this.game,this.logicContainer,props,this.selectedObject);
+            return;
+        }
+        if (this.selectedObject.userData.mapObjectType === CHECKPOINT) {
+            this.logicContainer.replaceChildren();
+            this.game.constructionMenu.logicSystem.checkpointEditor.render(this.logicContainer, this.selectedObject, true);
+            return;
+        }
         if (!this.logicItemsManager) {
             this.logicItemsManager = new LogicItemsManager(this.game, this.game?.constructionMenu?.logicSystem)
         }
@@ -2724,6 +3064,55 @@ export class ObjectInspector {
         }
 
         this.logicItemsManager.renderAll(this.logicContainer, props, updateProp)
+        if (this.selectedObject instanceof ShaderProp) {
+            for (const { key, label, min, max, initial } of shaderControls(this.selectedObject.userData.mapObjectType)) {
+                const { container, input } = this.createNumberInput(label, value => {
+                    const bounded = THREE.MathUtils.clamp(value, min, max);
+                    input.value = String(bounded);
+                    updateProp(key, bounded);
+                    this.selectedObject.setAnimation(props);
+                }, min, 0.05);
+                input.setAttribute("aria-label", label);
+                input.max = String(max);
+                input.value = String(props[key] ?? initial);
+                this.logicContainer.append(container);
+            }
+        } else if (this.selectedObject instanceof GrassPatch) {
+            const normalized = normalizeGrassSettings(props);
+            for (const ctrl of GRASS_CONTROLS) {
+                if (ctrl.type === "color") {
+                    const row = document.createElement("div");
+                    row.style.cssText = "display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;";
+                    const lbl = document.createElement("span");
+                    lbl.textContent = ctrl.label;
+                    lbl.style.cssText = "font-size: 12px; color: #ccc;";
+                    const colorInput = document.createElement("input");
+                    colorInput.type = "color";
+                    colorInput.value = String(normalized[ctrl.key]);
+                    colorInput.style.cssText = "width: 48px; height: 24px; border: 1px solid #555; border-radius: 4px; background: #222; cursor: pointer; padding: 0;";
+                    colorInput.addEventListener("input", () => {
+                        updateProp(ctrl.key, colorInput.value);
+                        this.selectedObject.updateSettings(props);
+                    });
+                    row.append(lbl, colorInput);
+                    this.logicContainer.append(row);
+                } else {
+                    const min = ctrl.min ?? 0;
+                    const max = ctrl.max ?? 100;
+                    const step = ctrl.step ?? 0.05;
+                    const { container, input } = this.createNumberInput(ctrl.label, value => {
+                        const bounded = THREE.MathUtils.clamp(value, min, max);
+                        input.value = String(bounded);
+                        updateProp(ctrl.key, bounded);
+                        this.selectedObject.updateSettings(props);
+                    }, min, step);
+                    input.setAttribute("aria-label", ctrl.label);
+                    input.max = String(max);
+                    input.value = String(normalized[ctrl.key]);
+                    this.logicContainer.append(container);
+                }
+            }
+        }
     }
     openLogicPanel() {
         if (!this.selectedObject || !this.game || !this.game.constructionMenu) return
@@ -2744,6 +3133,15 @@ export class ObjectInspector {
 
     deleteSelected() {
         if (!this.selectedObject || !this.game) return
+
+        if (this.selectedObject.userData.isEditorGroupPivot) {
+            const groupId = this.selectedObject.userData.groupId;
+            this.game.editorHierarchy?.removeNode(groupId, false);
+            this.game.editorGroupManager?.removeGroupProxy(groupId);
+            this.hide();
+            this.game.editorExplorer?.renderTree();
+            return;
+        }
 
         const uuid = this.selectedObject.userData.uuid
         

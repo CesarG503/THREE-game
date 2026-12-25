@@ -1,9 +1,10 @@
 import * as THREE from "three";
+import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 
 import { createCurveDeformer, curveDimensions, normalizeCurvature, supportsCurvature, type CurveAxis } from "../utils/CurvatureUtils";
 
-type TransformMode = "translate" | "scale" | "rotate" | "curvature";
+export type TransformMode = "translate" | "scale" | "rotate" | "curvature";
 type Axis = "x" | "y" | "z";
 
 const TRANSFORM_MODES: TransformMode[] = ["translate", "scale", "rotate", "curvature"];
@@ -40,6 +41,8 @@ export class TransformGizmo {
 	proxy: THREE.Object3D;
 	target: THREE.Object3D | null;
 	modeIndex: number;
+	private sessionMode: TransformMode = "translate";
+	private modeIndicatorTimer: any = null;
 	dragState: any;
 	wasInputEnabled: boolean | null;
 	tmpBox: THREE.Box3;
@@ -53,7 +56,6 @@ export class TransformGizmo {
 	originPath = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x48ddff, depthTest: false, transparent: true, opacity: 0.45 }));
 	private originPointer: number | null = null;
 	private originDragSurface: THREE.Mesh | null = null;
-
 
 	constructor(game: any, inspector: any) {
 		this.game = game;
@@ -83,7 +85,6 @@ export class TransformGizmo {
 		this.applyGizmoLayer(this.curveArc);
 		game.sceneManager.scene.add(this.curveArc);
 
-
 		this.controls = new TransformControls(game.sceneManager.camera, game.sceneManager.renderer.domElement);
 		this.controls.setMode("translate");
 		this.controls.setSpace("local");
@@ -106,21 +107,46 @@ export class TransformGizmo {
 		canvas.addEventListener("pointerup", this.handleOriginPointerUp, true);
 		canvas.addEventListener("pointercancel", this.handleOriginPointerUp, true);
 		canvas.addEventListener("lostpointercapture", this.handleOriginPointerUp, true);
+		canvas.addEventListener("pointercancel", this.finishInteraction);
+		canvas.addEventListener("lostpointercapture", this.finishInteraction);
+		window.addEventListener("blur", this.finishInteraction);
 		this.controls.addEventListener("mouseDown", this.handleMouseDown);
 		this.controls.addEventListener("mouseUp", this.handleMouseUp);
 		this.controls.addEventListener("objectChange", this.handleObjectChange);
 	}
 
+	public getSupportedModes(targetObj?: THREE.Object3D): TransformMode[] {
+		const target = targetObj || this.target;
+		if (!target) return ["translate"];
+		if (target.userData?.isEditorGroupPivot || target.userData?.isGroup) {
+			return ["translate", "rotate"];
+		}
+		const canCurv = target === this.target ? this.canCurve() : (supportsCurvature(target.userData?.mapObjectType) && target.userData?.originalScale?.curvature?.enabled);
+		if (canCurv) {
+			return ["translate", "scale", "rotate", "curvature"];
+		}
+		return ["translate", "scale", "rotate"];
+	}
+
 	attach(object: THREE.Object3D) {
+		if (this.dragState) this.finishInteraction();
 		this.curvatureActive = false;
 		this.curvatureOriginEditing = false;
 		this.section.visible = false;
 		this.target = object;
-		this.modeIndex = 0;
+
+		// Preservar modo de sesión si el nuevo objetivo lo admite
+		const supported = this.getSupportedModes();
+		if (!supported.includes(this.sessionMode)) {
+			this.sessionMode = "translate";
+		}
+		this.modeIndex = supported.indexOf(this.sessionMode);
 		this.syncProxyFromTarget(true);
 		this.controls.attach(this.proxy);
-		this.setMode("translate");
+		this.setMode(this.sessionMode);
 		this.helper.visible = true;
+		this.game.interaction?.sync?.();
+		this.showModeIndicator(this.sessionMode);
 	}
 
 	detach() {
@@ -139,18 +165,39 @@ export class TransformGizmo {
 		this.restoreInput();
 	}
 
-	cycleMode() {
-		if (!this.target || this.dragState) return this.getMode();
-		const count = this.canCurve() ? TRANSFORM_MODES.length : TRANSFORM_MODES.length - 1;
-		this.modeIndex = (this.modeIndex + 1) % count;
-		const mode = TRANSFORM_MODES[this.modeIndex];
-		this.setMode(mode);
-		this.syncProxyFromTarget(true);
-		return mode;
+	isInteracting(): boolean {
+		return !!(
+			this.dragState ||
+			this.controls?.dragging ||
+			this.originPointer !== null
+		);
 	}
 
-	getMode() {
-		return TRANSFORM_MODES[this.modeIndex];
+	isPointerOverGizmo(mouse?: THREE.Vector2): boolean {
+		if (!this.target || !this.controls || !this.helper.visible) return false;
+		if (this.controls.dragging || this.dragState || this.originPointer !== null) return true;
+		if (mouse && typeof this.controls.pointerHover === "function") {
+			this.controls.pointerHover(mouse);
+			return this.controls.axis !== null;
+		}
+		return this.controls.axis !== null;
+	}
+
+	cycleMode(): TransformMode {
+		if (!this.target || this.dragState) return this.getMode();
+		const modes = this.getSupportedModes();
+		const currentIndex = modes.indexOf(this.sessionMode);
+		const nextIndex = (currentIndex + 1) % modes.length;
+		this.sessionMode = modes[nextIndex];
+		this.modeIndex = nextIndex;
+		this.setMode(this.sessionMode);
+		this.syncProxyFromTarget(true);
+		this.showModeIndicator(this.sessionMode);
+		return this.sessionMode;
+	}
+
+	getMode(): TransformMode {
+		return this.sessionMode;
 	}
 
 	update() {
@@ -160,11 +207,14 @@ export class TransformGizmo {
 	}
 
 	dispose() {
+		const canvas = this.game.sceneManager.renderer.domElement;
+		canvas.removeEventListener("pointercancel", this.finishInteraction);
+		canvas.removeEventListener("lostpointercapture", this.finishInteraction);
+		window.removeEventListener("blur", this.finishInteraction);
 		this.detach();
 		this.controls.removeEventListener("mouseDown", this.handleMouseDown);
 		this.controls.removeEventListener("mouseUp", this.handleMouseUp);
 		this.controls.removeEventListener("objectChange", this.handleObjectChange);
-		const canvas = this.game.sceneManager.renderer.domElement;
 		canvas.removeEventListener("pointerdown", this.handleOriginPointerDown, true);
 		canvas.removeEventListener("pointermove", this.handleOriginPointerMove, true);
 		canvas.removeEventListener("pointerup", this.handleOriginPointerUp, true);
@@ -192,6 +242,8 @@ export class TransformGizmo {
 				child.material?.dispose?.();
 			}
 		});
+		if (this.modeIndicatorTimer) clearTimeout(this.modeIndicatorTimer);
+		document.getElementById("viper-gizmo-mode-badge")?.remove();
 	}
 
 	private canCurve() {
@@ -199,9 +251,14 @@ export class TransformGizmo {
 	}
 
 	setMode(mode: TransformMode) {
+		const supported = this.getSupportedModes();
+		if (!supported.includes(mode)) {
+			mode = "translate";
+		}
 		if (this.dragState || (mode === "curvature" && !this.canCurve())) return;
+		this.sessionMode = mode;
 		this.curvatureActive = mode === "curvature";
-		this.modeIndex = TRANSFORM_MODES.indexOf(mode);
+		this.modeIndex = supported.indexOf(mode);
 		this.controls.setMode(mode === "curvature" ? "translate" : mode);
 		this.controls.setSpace("local");
 		this.controls.setColors(...(this.curvatureActive ? (this.curvatureOriginEditing ? [0x48ddff, 0x48ddff, 0x48ddff, 0xffffff] : [0xffbd45, 0xffbd45, 0xffbd45, 0xffffff]) : [0xff4d4d, 0x4dff6d, 0x4d8dff, 0xffd84d]) as [number, number, number, number]);
@@ -221,7 +278,6 @@ export class TransformGizmo {
 		this.controls.showX = !this.curvatureActive || axis === "x";
 		this.controls.showY = !this.curvatureActive || axis === "y";
 		this.controls.showZ = !this.curvatureActive || axis === "z";
-
 	}
 
 	private pointerRay(event: PointerEvent) {
@@ -248,8 +304,6 @@ export class TransformGizmo {
 			this.inspector.updateCurvature?.({ activeLayer: marker.object.userData.curveLayer }, false);
 			this.syncProxyFromTarget(true);
 		}
-		// Pick against the shape at drag start so rebuilding the bend cannot make
-		// the pointer chase its own deformation or jump to another section.
 		this.originDragSurface = new THREE.Mesh(mesh.geometry.clone(), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
 		this.originDragSurface.matrixAutoUpdate = false;
 		this.originDragSurface.matrix.copy(mesh.matrixWorld);
@@ -281,7 +335,6 @@ export class TransformGizmo {
 			indices.forEach((i, j) => material.addScaledVector(new THREE.Vector3().fromBufferAttribute(source, i), weights.getComponent(j)));
 			origin = material[curve.axis] / dims[curve.axis] + 0.5;
 		} else {
-			// Outside the surface, follow the closest point of the visible path.
 			const deformer = createCurveDeformer(dims, curve);
 			let best = Infinity;
 			origin = curve.origin;
@@ -290,7 +343,6 @@ export class TransformGizmo {
 				const p = new THREE.Vector3(); p[curve.axis] = (i / 192 - 0.5) * dims[curve.axis];
 				this.target.localToWorld(deformer.transform(p)).project(this.game.sceneManager.camera);
 				const distance = ((p.x + 1) * rect.width / 2 + rect.left - event.clientX) ** 2 + ((1 - p.y) * rect.height / 2 + rect.top - event.clientY) ** 2;
-				// At closed/overlapping paths, prefer the current material section.
 				const score = distance + Math.abs(i / 192 - this.target.userData.originalScale.curvature.origin) * 0.01;
 				if (score < best) { best = score; origin = i / 192; }
 			}
@@ -326,7 +378,11 @@ export class TransformGizmo {
 	}
 
 	private handleMouseDown = () => {
-		if (!this.target) return;
+		if (!this.target || this.dragState) return;
+		if (this.game.interaction && !this.game.interaction.begin("gizmo-drag", this.finishInteraction)) {
+			this.controls.dragging = false;
+			return;
+		}
 
 		this.target.updateWorldMatrix(true, true);
 		this.target.userData.isGizmoDragging = true;
@@ -344,11 +400,15 @@ export class TransformGizmo {
 			targetQuaternionStart: this.target.quaternion.clone(),
 		};
 
-		if (this.game.inputManager) {
-			this.wasInputEnabled = this.game.inputManager.enabled;
-			this.game.inputManager.enabled = false;
-			this.game.inputManager.reset?.();
+		if (this.target.userData.isEditorGroupPivot && this.game.editorGroupManager) {
+			this.game.editorGroupManager.beginGroupTransform(
+				this.target.userData.groupId,
+				(id: string) => this.resolveObject3D(id)
+			);
 		}
+
+		// NO desactivamos inputManager.enabled para permitir movimiento WASD y salto.
+		// InteractionCoordinator maneja el bloqueo exclusivo de acciones de ataque y construcción.
 
 		document.exitPointerLock?.();
 		this.game.cameraController?.setUIOpen?.(true);
@@ -370,11 +430,43 @@ export class TransformGizmo {
 			this.inspector.refreshPhysicsAndVisuals?.();
 		}
 
+		if (this.target.userData.isEditorGroupPivot) {
+			if (this.game.editorGroupManager) {
+				this.game.editorGroupManager.endGroupTransform(this.target.userData.groupId);
+			}
+
+			if (this.game.broadcastObjectUpdate && this.game.editorHierarchy) {
+				const descendants = this.game.editorHierarchy.getDescendants(this.target.userData.groupId);
+				descendants.forEach((d: any) => {
+					if (!d.isGroup) {
+						const obj = this.resolveObject3D(d.id);
+						if (obj) this.game.broadcastObjectUpdate(obj);
+					}
+				});
+			}
+			if (this.game.editorExplorer) {
+				this.game.editorExplorer.renderTree();
+			}
+		}
+
+		if (this.game.editorGroupManager?.isCouplingMode()) {
+			this.game.editorGroupManager.updateCouplingVisuals((id: string) => this.resolveObject3D(id));
+		}
+
 		this.dragState = null;
 		this.proxy.scale.set(1, 1, 1);
 		this.syncProxyFromTarget(true);
 		this.restoreInput();
-		this.game.cameraController?.setUIOpen?.(true);
+		this.game.interaction?.end("gizmo-drag");
+		this.game.updateEditorInteractionMode?.();
+	};
+
+	// Finalize the current transform on interrupted drags; never lose physics/history synchronization.
+	finishInteraction = () => {
+		this.finishOriginDrag();
+		if (this.dragState) this.handleMouseUp();
+		this.controls.dragging = false;
+		this.controls.axis = null;
 	};
 
 	private handleObjectChange = () => {
@@ -398,17 +490,66 @@ export class TransformGizmo {
 			const delta = this.proxy.position.clone().sub(this.dragState.proxyPositionStart);
 			const nextWorld = this.dragState.targetWorldPositionStart.clone().add(delta);
 			this.applyWorldPositionToTarget(nextWorld);
+
+			if (this.target.userData?.rigidBody) {
+				this.target.userData.rigidBody.setTranslation(this.target.position, true);
+				this.target.userData.rigidBody.setRotation(this.target.quaternion, true);
+			}
+
+			if (this.target.userData.isEditorGroupPivot && this.game.editorGroupManager) {
+				this.game.editorGroupManager.updateGroupTransform(
+					this.target.userData.groupId,
+					nextWorld,
+					this.target.quaternion,
+					(id: string) => this.resolveObject3D(id),
+					(obj: THREE.Object3D) => {
+						if (obj.userData?.rigidBody) {
+							obj.userData.rigidBody.setTranslation(obj.position, true);
+							obj.userData.rigidBody.setRotation(obj.quaternion, true);
+						}
+					}
+				);
+			} else if (this.game.editorGroupManager?.isCouplingMode()) {
+				this.game.editorGroupManager.updateCouplingVisuals((id: string) => this.resolveObject3D(id));
+			}
+
 			this.inspector.applyGizmoTransform?.(this.target, mode);
 			this.inspector.syncTransformInputs?.();
 		} else if (mode === "rotate") {
+			let nextQuat: THREE.Quaternion;
 			if (this.target.parent && this.target.parent.name !== "TransformGizmoProxy" && this.target.parent.constructor.name !== "Scene") {
 				const parentWorldQuat = this.target.parent.getWorldQuaternion(new THREE.Quaternion());
 				const localQuat = parentWorldQuat.clone().invert().multiply(this.proxy.quaternion);
 				this.target.quaternion.copy(localQuat);
+				nextQuat = localQuat;
 			} else {
 				const deltaQuat = this.proxy.quaternion.clone().multiply(this.dragState.proxyQuaternionStart.clone().invert());
-				this.target.quaternion.copy(deltaQuat.multiply(this.dragState.targetQuaternionStart));
+				nextQuat = deltaQuat.multiply(this.dragState.targetQuaternionStart);
+				this.target.quaternion.copy(nextQuat);
 			}
+
+			if (this.target.userData?.rigidBody) {
+				this.target.userData.rigidBody.setTranslation(this.target.position, true);
+				this.target.userData.rigidBody.setRotation(this.target.quaternion, true);
+			}
+
+			if (this.target.userData.isEditorGroupPivot && this.game.editorGroupManager) {
+				this.game.editorGroupManager.updateGroupTransform(
+					this.target.userData.groupId,
+					this.target.position,
+					nextQuat,
+					(id: string) => this.resolveObject3D(id),
+					(obj: THREE.Object3D) => {
+						if (obj.userData?.rigidBody) {
+							obj.userData.rigidBody.setTranslation(obj.position, true);
+							obj.userData.rigidBody.setRotation(obj.quaternion, true);
+						}
+					}
+				);
+			} else if (this.game.editorGroupManager?.isCouplingMode()) {
+				this.game.editorGroupManager.updateCouplingVisuals((id: string) => this.resolveObject3D(id));
+			}
+
 			this.inspector.applyGizmoTransform?.(this.target, mode);
 			this.inspector.syncTransformInputs?.();
 		} else if (mode === "scale") {
@@ -417,6 +558,74 @@ export class TransformGizmo {
 
 		this.updateSize();
 	};
+
+	private resolveObject3D(uuid: string): THREE.Object3D | null {
+		if (typeof this.game?.resolveObject3D === "function") {
+			return this.game.resolveObject3D(uuid);
+		}
+		if (this.game?.editableMapObjects) {
+			const found = this.game.editableMapObjects.find(
+				(obj: any) => obj.userData && obj.userData.uuid === uuid
+			);
+			if (found) return found;
+		}
+		if (!this.game?.sceneManager?.scene) return null;
+		const direct = this.game.sceneManager.scene.children.find(
+			(c: any) => c.userData && c.userData.uuid === uuid
+		);
+		if (direct) return direct;
+		let foundTraverse: THREE.Object3D | null = null;
+		this.game.sceneManager.scene.traverse((child: any) => {
+			if (!foundTraverse && child.userData && child.userData.uuid === uuid) {
+				foundTraverse = child;
+			}
+		});
+		return foundTraverse;
+	}
+
+	public showModeIndicator(mode: TransformMode) {
+		if (typeof document === "undefined") return;
+		let el = document.getElementById("viper-gizmo-mode-badge");
+		if (!el) {
+			el = document.createElement("div");
+			el.id = "viper-gizmo-mode-badge";
+			el.style.cssText = `
+				position: fixed;
+				bottom: 24px;
+				left: 50%;
+				transform: translateX(-50%);
+				background: rgba(15, 23, 42, 0.88);
+				backdrop-filter: blur(8px);
+				border: 1px solid rgba(56, 189, 248, 0.5);
+				border-radius: 9999px;
+				padding: 6px 16px;
+				color: #38bdf8;
+				font-size: 12px;
+				font-weight: 600;
+				font-family: system-ui, -apple-system, sans-serif;
+				pointer-events: none;
+				z-index: 9999;
+				box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+				transition: opacity 0.3s ease;
+			`;
+			document.body.appendChild(el);
+		}
+
+		const labels: Record<TransformMode, string> = {
+			translate: "Traslación (R)",
+			rotate: "Rotación (R)",
+			scale: "Escala (R)",
+			curvature: "Curvatura (R)"
+		};
+
+		el.textContent = `Modo: ${labels[mode] || mode}`;
+		el.style.opacity = "1";
+
+		if (this.modeIndicatorTimer) clearTimeout(this.modeIndicatorTimer);
+		this.modeIndicatorTimer = setTimeout(() => {
+			if (el) el.style.opacity = "0";
+		}, 1800);
+	}
 
 	private previewDimensionsFromProxy() {
 		const dimensions = this.dragState.dimensionsStart;
@@ -429,6 +638,11 @@ export class TransformGizmo {
 			next[axis] = clampDimension(dimensions[axis] * (scaleNow[axis] / start));
 		});
 
+		if (this.target?.userData.mapObjectType === CHECKPOINT && this.target.userData.shapeType === "sphere") {
+			const diameter = [next.x, next.y, next.z].reduce((a, b) =>
+				Math.abs(a - dimensions.x) > Math.abs(b - dimensions.x) ? a : b);
+			return { x: diameter, y: diameter, z: diameter };
+		}
 		return next;
 	}
 
@@ -483,7 +697,6 @@ export class TransformGizmo {
 		const deformer = createCurveDeformer(dims, curve);
 		const transform = (point: THREE.Vector3) => this.target!.localToWorld(deformer.transform(point));
 		const axes = (["x", "y", "z"] as CurveAxis[]).filter(axis => axis !== curve.axis);
-		// Subdivide the section too: later bends can curve its edges.
 		const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
 		const points: THREE.Vector3[] = [];
 		for (let edge = 0; edge < 4; edge++) for (let step = 0; step < 16; step++) {

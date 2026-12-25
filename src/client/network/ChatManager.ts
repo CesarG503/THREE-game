@@ -27,7 +27,13 @@ export class ChatManager {
         if (!chatInput) return;
 
         document.addEventListener("keydown", (e) => {
-            if (e.key === "t" || e.key === "T") {
+            // Typing a "t" in any other text field (editors, forms) must not open the chat and steal focus.
+            const target = e.target as HTMLElement | null;
+            const typingElsewhere = Boolean(
+                target && target !== chatInput &&
+                (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable),
+            );
+            if ((e.key === "t" || e.key === "T") && !typingElsewhere) {
                 if (!this.isChatOpen && document.activeElement !== chatInput) {
                     e.preventDefault();
                     this.openChat();

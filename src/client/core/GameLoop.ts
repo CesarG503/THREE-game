@@ -1,5 +1,10 @@
+import { LiquidFX } from "../weapons/LiquidFX";
+import { BallisticRibbon } from "../weapons/BallisticRibbon";
+import { ProjectileStep, targetBodies, scoreTarget } from "../weapons/ProjectileStep";
+import { roadDebugBuffers } from "../roads/RoadColliderDebug";
 import * as THREE from "three";
 import { FuegoItem } from "../items/FuegoItem";
+import { EmoteSender } from "../character/emotes/emoteNet";
 import { normalizeGravityOrientation } from "../utils/GravityOrientation";
 import { vehicleUp } from "../vehicles/VehicleGravity";
 
@@ -10,19 +15,33 @@ export function setupDebugRender(this: any) {
 	);
 	this.debugMesh.frustumCulled = false;
 	this.debugMesh.userData.ignoreRaycast = true;
+	this.debugMesh.raycast = () => {};
 	this.debugMesh.visible = false;
 	this.sceneManager.scene.add(this.debugMesh);
 }
 
 export function updateDebugRender(this: any) {
-	if (!this.debugEnabled) return;
-
-	const buffers = this.world.debugRender();
-	const vertices = buffers.vertices;
-	const colors = buffers.colors;
-
-	this.debugMesh.geometry.setAttribute("position", new THREE.BufferAttribute(vertices, 3));
-	this.debugMesh.geometry.setAttribute("color", new THREE.BufferAttribute(colors, 4));
+	const buffers = roadDebugBuffers(this.world, this.debugMesh, this.debugEnabled);
+	if (!buffers) return;
+	// Reuse GPU buffers for the remaining moving objects. Only grow capacity
+	// when a new collider no longer fits, and never draw the unused tail.
+	const { vertices, colors } = buffers;
+	const count = vertices.length / 3;
+	let geometry: THREE.BufferGeometry = this.debugMesh.geometry;
+	if (!geometry.attributes.position || geometry.attributes.position.count < count) {
+		geometry.dispose();
+		geometry = this.debugMesh.geometry = new THREE.BufferGeometry();
+		const capacity = THREE.MathUtils.ceilPowerOfTwo(Math.max(count, 16));
+		geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(THREE.DynamicDrawUsage));
+		geometry.setAttribute("color", new THREE.BufferAttribute(new Float32Array(capacity * 4), 4).setUsage(THREE.DynamicDrawUsage));
+	}
+	geometry.setDrawRange(0, count);
+	if (count) {
+		const { position, color } = geometry.attributes;
+		position.array.set(vertices);
+		color.array.set(colors);
+		position.needsUpdate = color.needsUpdate = true;
+	}
 }
 
 export function setupOrientationGizmo(this: any) {
@@ -38,6 +57,8 @@ export function setupOrientationGizmo(this: any) {
 
 export function renderOrientationGizmo(this: any) {
 	if (!this.gizmoScene || !this.gizmoCamera || !this.sceneManager) return;
+	if (this.sceneManager.hasDeathScreenScene?.()) return;
+	if (this.gameMode !== "editor") return;
 
 	const renderer = this.sceneManager.renderer;
 	const width = window.innerWidth;
@@ -295,6 +316,7 @@ function updateMapFarmingZones(game: any, dt: number) {
 				(Math.random() - 0.5) * dims.z * 0.8
 			);
 			localOffset.applyQuaternion(zone.quaternion);
+			const spawnPos = zone.position.clone().add(localOffset);
 
 			const zoneUp = new THREE.Vector3(0, 1, 0).applyQuaternion(zone.quaternion).normalize();
 			game.itemDropManager.dropItem(item, spawnPos, zoneUp);
@@ -310,7 +332,11 @@ export function animate(this: any) {
 	if (this.isDisposed) return;
 	this.animationFrameId = requestAnimationFrame(this.animate);
 
-	const dt = this.clock.getDelta();
+	// Death experiences can slow or freeze the LOCAL simulation. Network
+	// interpolation and the camera always use real time (rawDt).
+	const rawDt = this.clock.getDelta();
+	const timeScale = typeof this.deathManager?.worldTimeScale === "number" ? Math.max(0, Math.min(1, this.deathManager.worldTimeScale)) : 1;
+	const dt = rawDt * timeScale;
 
 	// 1. Progress day/night cycle and update lights
 	const isSimulatingCycle = this.environmentConfig && (this.environmentConfig.enableDayNightCycle || this.environmentConfig.isCycleSimulating);
@@ -354,86 +380,135 @@ export function animate(this: any) {
 		);
 	}
 
-	// Step Physics
-	this.world.step(this.eventQueue);
+	// Stream terrain before stepping physics so the player's sector is collidable.
+	this.proceduralTerrain?.update(this.sceneManager.camera.position, playerPos || this.sceneManager.camera.position, dt, false, this.sceneManager.camera);
 
-	// Handle Projectile Collisions
-	this.eventQueue.drainCollisionEvents((handle1: any, handle2: any, started: any) => {
-		if (started) this.vehicleSystem?.handleProjectileCollision?.(handle1, handle2, this.projectiles);
-		if (started && this.projectiles) {
-			for (let i = 0; i < this.projectiles.length; i++) {
-				const proj = this.projectiles[i];
-				if (!proj.isDead && !proj.rebote) {
-					if (proj.colliderHandle === handle1 || proj.colliderHandle === handle2) {
-						const hitPos = proj.rigidBody.translation();
-						const otherHandle = proj.colliderHandle === handle1 ? handle2 : handle1;
-						if (proj.ownerColliderHandle !== null && proj.ownerColliderHandle === otherHandle) {
-							continue;
-						}
+	// Step Physics (skipped while frozen; shorter step in slow motion)
+	this._isPhysicsStepping = true;
+	const collisionPairs: Array<{ handle1: number; handle2: number }> = [];
+	const ribbons = BallisticRibbon.forScene(this.sceneManager.scene);
+	ribbons.beginFrame(dt);
+	const baseTimestep = this.world.timestep;
+	const projectiles: ProjectileStep = this.projectileStep ??= new ProjectileStep();
+	try {
+		projectiles.prepare(this.projectiles ?? [], dt, baseTimestep * timeScale);
+		if (timeScale > 0) {
+			if (timeScale < 1) this.world.timestep = baseTimestep * timeScale;
+			this.world.step(this.eventQueue, projectiles.shots.size ? projectiles : undefined);
+			this.eventQueue.drainCollisionEvents((handle1: any, handle2: any, started: any) => {
+				if (started) collisionPairs.push({ handle1, handle2 });
+			});
+		}
+	} catch (err) {
+		if (!(this as any)._rapierStepWarned) {
+			(this as any)._rapierStepWarned = true;
+			console.warn("Rapier world.step error:", err);
+		}
+	} finally {
+		this._isPhysicsStepping = false;
+		if (timeScale < 1) this.world.timestep = baseTimestep;
+		projectiles.finish(collisionPairs);
+	}
 
-						let hitPlayer = false;
+	// Handle Projectile Collisions AFTER drainCollisionEvents so Rapier WASM never suffers recursive borrow aliasing
+	for (const { handle1, handle2 } of collisionPairs) {
+		const proj = projectiles.shots.get(handle1) ?? projectiles.shots.get(handle2);
+		if (!proj || proj.isDead || !proj.rigidBody?.isValid()) continue;
+		const otherHandle = proj.colliderHandle === handle1 ? handle2 : handle1;
+		if (proj.ownerColliderHandle === otherHandle) continue;
+		const other = this.world.getCollider(otherHandle);
+		if (!other || other.isSensor()) continue;
+		const body = other.parent();
+		const target = targetBodies.get(body);
+		const contact = proj.contact(other, this, !!target);
+		if (!contact || proj.isDead) continue;
+		this.vehicleSystem?.handleProjectileCollision?.(body, proj);
+		const hitPos = contact.point;
+		if (!hitPos || proj.isDead) continue;
+		if (target) {
+			const point = new THREE.Vector3().copy(hitPos);
+			const score = scoreTarget(target, point, proj.damage);
+			this.floatingTextManager?.spawnText(`-${score.damage}`, point, score.color, 1.5);
+			if (!contact.bounce) proj.destroy(hitPos);
+			continue;
+		}
+		if (contact.bounce) continue;
+		// Blast damage replaces direct player damage on an explosive round.
+		if (proj.blast.enabled) {
+			proj.destroy(hitPos);
+			continue;
+		}
 
-						// 1. Check if hit local player
-						if (this.character && this.character.collider && this.character.collider.handle === otherHandle) {
-							hitPlayer = true;
-							const playerPos = this.character.getPosition();
-							const hitY = hitPos.y - playerPos.y;
+		let hitPlayer = false;
 
-							let damageMult = 1.0;
-							let color = "#FF2222";
-							if (hitY < 0.7) {
-								damageMult = 0.2;
-								color = "#FFCC00";
-							} else if (hitY < 1.4) {
-								damageMult = 0.8;
-								color = "#FF8800";
-							}
+		// 1. Check if hit local player
+		if (this.character && this.character.collider && this.character.collider.handle === otherHandle) {
+			hitPlayer = true;
+			const playerPos = this.character.getPosition();
+			const hitY = hitPos.y - playerPos.y;
 
-							const finalDamage = Math.round(proj.damage * damageMult);
-							this.character.takeDamage(finalDamage);
+			let damageMult = 1.0;
+			let color = "#FF2222";
+			if (hitY < 0.7) {
+				damageMult = 0.2;
+				color = "#FFCC00";
+			} else if (hitY < 1.4) {
+				damageMult = 0.8;
+				color = "#FF8800";
+			}
 
-							const hitPosVec = new THREE.Vector3(hitPos.x, hitPos.y, hitPos.z);
+			const finalDamage = Math.round(proj.damage * damageMult);
+			const headshot = damageMult >= 1.0;
+			// Report the hit before applying it, so the server has it before any death report.
+			if (proj.networkProjectileId && this.networkManager?.sendPlayerHit) {
+				this.networkManager.sendPlayerHit(proj.networkProjectileId, finalDamage, headshot);
+			}
+			this.character.takeDamage(finalDamage, {
+				shooterPlayerId: proj.shooterPlayerId ?? null,
+				projectileId: proj.networkProjectileId ?? null,
+				weaponId: proj.weaponId ?? null,
+				weaponLabel: proj.weaponLabel ?? null,
+				headshot,
+			});
 
-							if (this.floatingTextManager) {
-								this.floatingTextManager.spawnText(`-${finalDamage}`, hitPosVec, color, 1.5);
-							}
-						}
+			const hitPosVec = new THREE.Vector3(hitPos.x, hitPos.y, hitPos.z);
 
-						// 2. Check if hit remote player
-						if (!hitPlayer && this.networkManager && this.networkManager.remotePlayers) {
-							this.networkManager.remotePlayers.forEach((rp: any) => {
-								if (rp.collider && rp.collider.handle === otherHandle) {
-									hitPlayer = true;
-									const playerPos = rp.currentPosition;
-									const hitY = hitPos.y - playerPos.y;
-
-									let damageMult = 1.0;
-									let color = "#FF2222";
-									if (hitY < 0.7) {
-										damageMult = 0.2;
-										color = "#FFCC00";
-									} else if (hitY < 1.4) {
-										damageMult = 0.8;
-										color = "#FF8800";
-									}
-
-									const finalDamage = Math.round(proj.damage * damageMult);
-
-									const hitPosVec = new THREE.Vector3(hitPos.x, hitPos.y, hitPos.z);
-
-									if (this.floatingTextManager) {
-										this.floatingTextManager.spawnText(`-${finalDamage}`, hitPosVec, color, 1.5);
-									}
-								}
-							});
-						}
-
-						proj.destroy(hitPos);
-					}
-				}
+			if (this.floatingTextManager) {
+				this.floatingTextManager.spawnText(`-${finalDamage}`, hitPosVec, color, 1.5);
 			}
 		}
-	});
+
+		// 2. Check if hit remote player
+		if (!hitPlayer && this.networkManager && this.networkManager.remotePlayers) {
+			this.networkManager.remotePlayers.forEach((rp: any) => {
+				if (rp.collider && rp.collider.handle === otherHandle) {
+					hitPlayer = true;
+					const playerPos = rp.currentPosition;
+					const hitY = hitPos.y - playerPos.y;
+
+					let damageMult = 1.0;
+					let color = "#FF2222";
+					if (hitY < 0.7) {
+						damageMult = 0.2;
+						color = "#FFCC00";
+					} else if (hitY < 1.4) {
+						damageMult = 0.8;
+						color = "#FF8800";
+					}
+
+					const finalDamage = Math.round(proj.damage * damageMult);
+
+					const hitPosVec = new THREE.Vector3(hitPos.x, hitPos.y, hitPos.z);
+
+					if (this.floatingTextManager) {
+						this.floatingTextManager.spawnText(`-${finalDamage}`, hitPosVec, color, 1.5);
+					}
+				}
+			});
+		}
+
+		proj.destroy(hitPos);
+	}
 
 	// Character Update
 	const remotePlayers = this.networkManager ? this.networkManager.remotePlayers : null;
@@ -455,9 +530,11 @@ export function animate(this: any) {
 		}
 	}
 
-	if (!this.vehicleSystem?.update(dt)) {
+	const recovering = this.checkpointSystem?.recovery?.update(rawDt, this.checkpointSystem.testing);
+	if (!this.vehicleSystem?.update(dt, recovering) && !recovering) {
 		this.character.update(dt, this.inputManager, remotePlayers);
 	}
+	this.deathManager?.holdDeathPose?.();
 
 	// Update 3D Gravity Helper Group
 	if (this.gravityQteActive && this.gravityHelperGroup && this.character) {
@@ -539,30 +616,99 @@ export function animate(this: any) {
 
 	// Finish vehicle interpolation and anchor both riders before sampling the camera target.
 	// Otherwise a passenger sees the new bike/driver from the previous frame's seat position.
-	this.networkManager?.update(dt);
-	this.vehicleSystem?.syncRemote(dt);
+	const isSpectator = Boolean(this.deathManager?.isSpectator);
+	const spectatorTarget = isSpectator ? this.deathManager.getSpectatorTarget?.() : null;
+	const spectatorCameraPosition = this.sceneManager?.camera?.position
+		|| spectatorTarget?.currentPosition
+		|| this.character?.getPosition?.();
+	const spectatorQuality = isSpectator
+		? (this.deathManager.getSpectatorQuality?.() || "balanced")
+		: undefined;
+	this.networkManager?.update(rawDt, isSpectator
+		? {
+			cameraPosition: spectatorCameraPosition,
+			quality: spectatorQuality,
+			targetPlayerId: this.deathManager?.spectatorTargetId || null,
+		}
+		: undefined);
+	this.vehicleSystem?.syncRemote(rawDt);
+	remotePlayers?.forEach(player => player.updateRecovery?.(rawDt));
 
 		// Camera Update
 		if (this.logicCameraSystem?.isViewingLogicCamera) {
-			this.logicCameraSystem.update(dt);
+			this.logicCameraSystem.update(rawDt);
+		} else if (this.deathManager?.isDeathCameraActive) {
+			// The death experience timeline drives the camera at the death point.
 		} else {
+			const isFirstPersonSpec = isSpectator && this.deathManager.currentSpectatorPerspective === "first_person";
+
+			const trackedPosition = isSpectator && spectatorTarget
+				? spectatorTarget.currentPosition
+				: this.character.getPosition();
+
+			const trackedRotation = isSpectator && spectatorTarget
+				? spectatorTarget.currentRotation
+				: this.character.getRotation();
+
+			const trackedGravity = isSpectator && spectatorTarget
+				? spectatorTarget.currentGravityQuaternion
+				: (this.character.getGravityQuaternion ? this.character.getGravityQuaternion() : (this.character.getGravityUpVector ? this.character.getGravityUpVector() : null));
+
+			if (isSpectator && spectatorTarget && this.cameraController) {
+				if (isFirstPersonSpec) {
+					this.cameraController.isFirstPerson = true;
+					this.cameraController.fpYaw = spectatorTarget.currentRotation;
+					if (spectatorTarget.state?.headPitch !== undefined) {
+						this.cameraController.fpPitch = spectatorTarget.state.headPitch;
+					}
+				} else if (this.cameraController.mode !== "free-fly") {
+					this.cameraController.isFirstPerson = false;
+				}
+			}
+
 			this.cameraController.update(
-				this.character.getPosition(),
-				this.character.getRotation(),
-				dt,
-				this.character.getGravityQuaternion ? this.character.getGravityQuaternion() : (this.character.getGravityUpVector ? this.character.getGravityUpVector() : null),
+				trackedPosition,
+				trackedRotation,
+				rawDt,
+				trackedGravity,
 				this.sceneManager.scene,
 				this.inputManager
 			);
 		}
 
 	// Fall Death Logic
-	if (this.environmentConfig && this.environmentConfig.fallDeath && this.character.getPosition().y < this.environmentConfig.fallDeathY) {
+	if (!recovering && !this.vehicleSystem?.passengerRecovery && this.environmentConfig && this.environmentConfig.fallDeath && this.character.getPosition().y < this.environmentConfig.fallDeathY) {
 		if (!this.character.isDead) {
-			console.log("Player fell off the map! Instant respawn.");
-			this.character.currentHealth = 0;
-			this.character.emit("healthChanged", { current: 0, max: this.character.maxHealth });
-			this.character.respawn();
+			if (this.deathManager) {
+				const handled = this.deathManager.handleDeath({ cause: "fall", position: this.character.getPosition() });
+				if (!handled) {
+					// Fall death rejected by active mode or environment
+					// Teleport player back to a guaranteed safe position above the fall death threshold
+					const fallDeathThreshold = (typeof this.environmentConfig.fallDeathY === "number" && !isNaN(this.environmentConfig.fallDeathY))
+						? this.environmentConfig.fallDeathY
+						: -20;
+					const safeY = Math.max(fallDeathThreshold + 15, 5);
+					let spawnPos = this.character.currentCheckpoint || this.character.startPosition;
+					if (spawnPos && typeof spawnPos.clone === "function") {
+						spawnPos = spawnPos.clone();
+					} else if (spawnPos && typeof spawnPos.x === "number") {
+						spawnPos = { x: spawnPos.x, y: spawnPos.y, z: spawnPos.z };
+					} else {
+						spawnPos = new THREE.Vector3(0, safeY, 0);
+					}
+					if (typeof spawnPos.y !== "number" || isNaN(spawnPos.y) || spawnPos.y <= fallDeathThreshold) {
+						spawnPos.y = safeY;
+					}
+					if (typeof this.character.respawnAt === "function") {
+						this.character.respawnAt(spawnPos);
+					}
+				}
+			} else {
+				console.log("Player fell off the map! Instant respawn.");
+				this.character.currentHealth = 0;
+				this.character.emit("healthChanged", { current: 0, max: this.character.maxHealth });
+				this.character.respawn();
+			}
 		}
 	}
 
@@ -587,15 +733,16 @@ export function animate(this: any) {
 
 			const playerState = {
 				motorbike: this.vehicleSystem?.getNetworkState() || null,
+				recovery: this.checkpointSystem?.recovery?.networkState() ?? null,
 				modelType: this.character.currentType || "skin",
 				skinUrl: this.character.polygonModelSkin ? this.character.polygonModelSkin.skinUrl : null,
 				skinAssetId: this.character.activeSkinAssetId || null,
 				roleId: this.character.activeRoleId || null,
 				roleVisual: this.character.roleVisual || null,
-				isMoving: isMoving,
+				isMoving: !recovering && isMoving,
 				isCrouching: isCrouching,
 				isRunning: isRunning,
-				isAttacking: sendAttacking,
+				isAttacking: !recovering && sendAttacking,
 				isGrounded: isGrounded,
 				verticalVelocity: this.character.verticalVelocity || 0,
 				action: this.character.currentAction ? this.character.currentAction.getClip().name : "Idle",
@@ -611,7 +758,8 @@ export function animate(this: any) {
 				noPitchTilt: this.character.noPitchTilt !== undefined ? this.character.noPitchTilt : false,
 				isUsingJetpack: this.character.isUsingJetpack !== undefined ? this.character.isUsingJetpack : false,
 				gravityOrientation: this.character.getGravityOrientation ? this.character.getGravityOrientation() : "down",
-				gravityTransitionDuration: this.character.gravityTransitionDuration ?? 0.65
+				gravityTransitionDuration: this.character.gravityTransitionDuration ?? 0.65,
+				emote: (this._emoteSender ??= new EmoteSender()).state(this.character.polygonModelSkin?.emotePlayer)
 			};
 
 			this.networkManager.localRoleId = playerState.roleId;
@@ -639,8 +787,10 @@ export function animate(this: any) {
 		this.farmingZones.forEach((zone: any) => zone.update(dt));
 	}
 
-	updateMapImpulsePads(this);
-	updateMapGravityPads(this);
+	if (!recovering) {
+		updateMapImpulsePads(this);
+		updateMapGravityPads(this);
+	}
 	this.fuelZoneSystem?.update(dt);
 	updateMapFarmingZones(this, dt);
 
@@ -649,64 +799,12 @@ export function animate(this: any) {
 			const proj = this.projectiles[i];
 			proj.update(dt);
 
-			if (proj.isDead) {
-				this.projectiles.splice(i, 1);
-				continue;
-			}
-
-			let hitTarget = false;
-
-			this.sceneManager.scene.children.forEach((obj: any) => {
-				if (hitTarget) return;
-				if (obj.userData.mapObjectType === "target") {
-					const rbPos = proj.rigidBody.translation();
-					const worldPos = new THREE.Vector3(rbPos.x, rbPos.y, rbPos.z);
-					const localPos = obj.worldToLocal(worldPos.clone());
-
-					const props = obj.userData.logicProperties || {};
-					const radius = props.radius !== undefined ? props.radius : (obj.userData.radius || 1.0);
-					const thickness = obj.scale.y || 0.2;
-
-					if (Math.abs(localPos.y) < thickness && Math.sqrt(localPos.x * localPos.x + localPos.z * localPos.z) <= radius) {
-						if (!proj.hasHitTarget) {
-							proj.hasHitTarget = true;
-							hitTarget = true;
-
-							const dist = Math.sqrt(localPos.x * localPos.x + localPos.z * localPos.z);
-							const rings = props.rings || 3;
-							const ringWidth = radius / rings;
-
-							let ringIdxHit = Math.floor(dist / ringWidth);
-							if (ringIdxHit >= rings) ringIdxHit = rings - 1;
-
-							const mappedIdx = rings - 1 - ringIdxHit;
-
-							const mults = props.ringMultipliers || [0.25, 0.5, 1.0];
-							const mult = mults[mappedIdx] !== undefined ? mults[mappedIdx] : 1;
-
-							const useProj = props.useProjectileDamage !== undefined ? props.useProjectileDamage : false;
-							const baseDmg = useProj ? proj.damage : (props.baseDamage !== undefined ? props.baseDamage : 10);
-							const finalDamage = Math.round(baseDmg * mult);
-
-							let color = "#FFFFFF";
-							if (mappedIdx === rings - 1) color = "#FF2222";
-							else if (mult >= 0.5) color = "#FFCC00";
-
-							if (this.floatingTextManager) {
-								this.floatingTextManager.spawnText(`-${finalDamage}`, worldPos, color, 1.5);
-							}
-
-							proj.destroy(worldPos);
-						}
-					}
-				}
-			});
-
-			if (proj.isDead) {
-				this.projectiles.splice(i, 1);
-			}
+			if (proj.isDead) this.projectiles.splice(i, 1);
 		}
 	}
+	this.paintSystem?.update(dt);
+	LiquidFX.update(this.sceneManager.scene,dt);
+	ribbons.finishFrame(this);
 
 	if (this.floatingTextManager) {
 		this.floatingTextManager.update(dt);
@@ -717,14 +815,14 @@ export function animate(this: any) {
 	}
 
 	this.updateMovementLogic(dt);
-	this.updateCollisionLogic(dt);
-	this.updateButtonInteraction(dt);
+	this.updateCollisionLogic(rawDt);
+	if (!recovering) this.updateButtonInteraction(dt);
 
-	if (this.inputManager && this.inputManager.keys.attack && this.inventoryManager) {
+	if (!recovering && this.inputManager && this.inputManager.keys.attack && this.inventoryManager) {
 		const currentItem = this.inventoryManager.getCurrentItem();
 		if (currentItem instanceof this.PelotaItemClass) {
 			this.useCurrentItem(false);
-		} else if (currentItem instanceof this.GunItemClass && currentItem.isAuto) {
+		} else if (currentItem instanceof this.GunItemClass && currentItem.repeatsWhileHeld) {
 			this.useCurrentItem(false);
 		}
 	}
@@ -825,8 +923,9 @@ export function animate(this: any) {
 				const vec = new THREE.Vector3(itemPos.x, itemPos.y + 0.5, itemPos.z);
 				vec.project(this.sceneManager.camera);
 
-				const x = (vec.x * 0.5 + 0.5) * window.innerWidth;
-				const y = (-(vec.y * 0.5) + 0.5) * window.innerHeight;
+				const rect = this.sceneManager.renderer.domElement.getBoundingClientRect();
+				const x = rect.left + (vec.x * 0.5 + 0.5) * rect.width;
+				const y = rect.top + (-(vec.y * 0.5) + 0.5) * rect.height;
 
 				if (vec.z < 1) {
 					promptEl.style.left = `${x}px`;
@@ -927,6 +1026,7 @@ export function animate(this: any) {
 
 	this.updateDebugRender();
 	this.objectInspector?.updateGizmo?.();
+	this.constructionMenu?.terrainPanel?.worldEditor?.update();
 	this.sceneManager.renderer.clear();
 	this.sceneManager.update();
 	this.renderOrientationGizmo();

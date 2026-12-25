@@ -1,3 +1,4 @@
+import { RemoteRecovery } from "../checkpoints/RecoveryVisual";
 import { RiderPose } from "../vehicles/RiderPose";
 import type { VehicleSeat } from "../vehicles/VehicleSeats";
 import { MAX_PASSENGER_YAW } from "../vehicles/MotorbikeSettings";
@@ -12,11 +13,14 @@ import { PelotaItem } from "../items/PelotaItem";
 import { JetpackItem } from "../items/JetpackItem";
 import type { GunConfig } from "../types";
 import { getGravityQuaternion, normalizeGravityOrientation, type GravityOrientation } from "../utils/GravityOrientation";
+import { EmoteReceiver } from "../character/emotes/emoteNet";
 
 export class RemotePlayer {
+    readonly recovery = new RemoteRecovery();
     private riderPose = new RiderPose();
     private wasRiding = false;
     private ridingSeat: VehicleSeat | null = null;
+    private emoteReceiver = new EmoteReceiver();
     scene: any;
     world: any;
     playerId: any;
@@ -67,6 +71,9 @@ export class RemotePlayer {
         this.glbModel = new GLBModel(scene, false);
         this.polygonModel = new PolygonModel(scene, false);
         this.polygonModelSkin = new PolygonModelSkin(scene, false);
+        // One emote player for the three rigs, like the local character: only the visible model steps it.
+        this.glbModel.emotePlayer = this.polygonModelSkin.emotePlayer;
+        this.polygonModel.emotePlayer = this.polygonModelSkin.emotePlayer;
         this.currentType = "skin";
 
         this.state = {
@@ -131,7 +138,7 @@ export class RemotePlayer {
         let membership = 0x0002;
         let filter = 0xfffd;
 
-        let isSensor = false;
+        const isSensor = this.recovery.active || this.wasRiding;
 
         let groups = (membership << 16) | filter;
         this.collider.setCollisionGroups(groups);
@@ -211,6 +218,12 @@ export class RemotePlayer {
             this.attackEndTime = Date.now() + 300;
         }
 
+        if (typeof state === "object" && "recovery" in state) {
+            const before = this.recovery.active;
+            this.recovery.receive(this.scene, state.recovery);
+            if (before !== this.recovery.active) this.applyCollisionProfile();
+        }
+
         let oldPlayerCollision = this.state.playerCollision;
 
         // Preserve equipment/appearance if a peer sends a partial state update.
@@ -233,6 +246,10 @@ export class RemotePlayer {
         if (this.polygonModelSkin && this.polygonModelSkin.setRoleVisual) {
             const sameRole = Boolean(this.localRoleId && state.roleId && this.localRoleId === state.roleId);
             this.polygonModelSkin.setRoleVisual(selectRoleVisualForViewer(state.roleVisual, sameRole));
+        }
+
+        if (!this.wasRiding) {
+            this.emoteReceiver.receive(state.emote, this.polygonModelSkin.emotePlayer);
         }
 
         if (state.playerCollision !== oldPlayerCollision) {
@@ -343,7 +360,7 @@ export class RemotePlayer {
         modelController.model.quaternion.copy(this.currentGravityQuaternion).multiply(yaw);
     }
 
-    update(dt: number) {
+    update(dt: number, skipDetailedAnimation = false) {
         const ride = this.state.motorbike;
         const isRiding = Boolean(ride && [ride.speed, ride.steering, ride.lean, ride.riderLean].every(Number.isFinite));
 
@@ -355,6 +372,7 @@ export class RemotePlayer {
         }
 
         if (isRiding) {
+            if (!this.wasRiding) this.emoteReceiver.reset(this.polygonModelSkin.emotePlayer);
             if (this.collider) this.collider.setSensor(true);
             this.wasRiding = true;
             // Early return: while riding, vehicleSystem.syncRemote handles position, rotation, seat anchoring, lean and poses.
@@ -400,8 +418,10 @@ export class RemotePlayer {
 
         const effectivelyAttacking = this.state.isAttacking || (Date.now() < this.attackEndTime);
 
-        this.glbModel.update(dt, hasInput);
-        this.polygonModel.update(dt, hasInput);
+        if (!skipDetailedAnimation) {
+            this.glbModel.update(dt, hasInput);
+            this.polygonModel.update(dt, hasInput);
+        }
         const isUsingJetpack = this.state.equippedWeapon && (this.state.equippedWeapon === "jetpack" || this.state.equippedWeapon.startsWith("jetpack"));
         const isSuperman = this.state.isSuperman !== undefined ? !!this.state.isSuperman : !!(isUsingJetpack && this.state.isCrouching && !this.state.isGrounded);
         const noPitchTilt = this.state.noPitchTilt !== undefined ? !!this.state.noPitchTilt : !!(isUsingJetpack && 
@@ -411,7 +431,7 @@ export class RemotePlayer {
         const visualCrouch = !!(this.state.isCrouching && !isSuperman);
         const isRunning = !!this.state.isRunning;
 
-        this.polygonModelSkin.update(
+        if (!skipDetailedAnimation) this.polygonModelSkin.update(
             dt,
             hasInput,
             visualCrouch,
@@ -501,7 +521,17 @@ export class RemotePlayer {
         if (this.label) this.label.position.copy(position).addScaledVector(this.getGravityUpVector(), 2.2);
     }
 
+    updateRecovery(dt: number) {
+        if (!this.recovery.active) return;
+        const bike = this.recoveryBike;
+        this.recovery.update(dt, bike?.position ?? this.currentPosition, !!bike);
+        this.recoveryBike = undefined;
+        if (!this.recovery.active) this.applyCollisionProfile();
+    }
+    recoveryBike?: THREE.Object3D;
+
     dispose() {
+        this.recovery.clear();
         this.riderPose.reset(this);
         const removeMesh = (modelObj: any) => {
             if (modelObj && modelObj.model) {

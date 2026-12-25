@@ -1,0 +1,335 @@
+import { TerrainWorldEditor } from '../terrain/TerrainWorldEditor';
+import { DEFAULT_TERRAIN, TERRAIN_PRESETS, normalizeTerrain, terrainBounds } from '../terrain/TerrainSettings';
+import type { TerrainSettings, TerrainTool } from '../terrain/TerrainSettings';
+import { TerrainField, smooth } from '../terrain/TerrainField';
+
+const controlStyle = 'background:#172329;color:#e5f1ee;border:1px solid #456059;border-radius:5px;padding:6px;min-width:0;';
+export class TerrainPanel {
+  readonly element = document.createElement('section');
+  private controls = new Map<keyof TerrainSettings, HTMLInputElement | HTMLSelectElement>();
+  private settings = normalizeTerrain();
+  private undo: TerrainSettings[] = [];
+  private redo: TerrainSettings[] = [];
+  private fingerprint = '';
+  private status = document.createElement('p');
+  private canvas = document.createElement('canvas');
+  private viewX = 0; private viewZ = 0; private span = 120;
+  private viewInputs: HTMLInputElement[] = [];
+  private tool: TerrainTool = 'raise'; private radius = 8; private strength = 3; private target = 0;
+  private pending: TerrainSettings | null = null;
+  private lastPoint: { x: number; z: number } | null = null;
+  private undoButton!: HTMLButtonElement; private redoButton!: HTMLButtonElement;
+  private frame = 0;
+  private previewDirty = true;
+  private previewImage:ImageData|null=null;
+  private blend = 8; private endHeight = 10; private rectangleStart: {x:number;z:number}|null = null;
+  private hover: {x:number;z:number}|null = null;
+  private mapMode = 'relief'; private contours = true;
+  private readout = document.createElement('p');
+  readonly worldEditor: TerrainWorldEditor;
+  constructor(private game: any) {
+    this.element.setAttribute('aria-label', 'Terreno procedural'); this.element.setAttribute('role', 'region');
+    this.element.style.cssText = 'margin-top:14px;padding:14px;background:#152420;border:1px solid #416456;border-radius:9px;display:grid;gap:10px;';
+    const title = document.createElement('h3'); title.textContent = 'Montañas y terreno procedural'; title.style.margin = '0'; this.element.append(title);
+    this.text(this.element, 'Ruido Perlin fractal con colisiones, biomas y edición manual. La semilla reproduce el mismo paisaje.');
+    this.boolean(this.element, 'enabled', 'Activar terreno procedural');
+    const presets = document.createElement('div'); presets.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
+    const preset = document.createElement('select'); preset.style.cssText = controlStyle; preset.setAttribute('aria-label', 'Paisaje predefinido');
+    Object.keys(TERRAIN_PRESETS).forEach(name => preset.add(new Option(name, name))); presets.append(preset);
+    this.button(presets, 'Aplicar paisaje', () => this.commit({ ...DEFAULT_TERRAIN, ...TERRAIN_PRESETS[preset.value], enabled: true, mode: this.settings.mode, width: this.settings.width, depth: this.settings.depth, centerX: this.settings.centerX, centerZ: this.settings.centerZ, seed: this.settings.seed, strokes: this.settings.strokes }));
+    this.element.append(presets);
+    const extent = this.section('Extensión y rendimiento', true);
+    this.select(extent, 'mode', 'Extensión del terreno', [['map','Tamaño del mapa'],['custom','Tamaño personalizado'],['infinite','Infinito alrededor del jugador y cámara']]);
+    this.text(extent, 'Por defecto usa el ancho y largo del mapa. En mapas circulares o dibujados cubre su rectángulo envolvente. El modo infinito carga sectores cercanos y mantiene las reglas de paredes y muerte del mapa.');
+    this.number(extent, 'width', 'Ancho del terreno (X)', 10, 100000, 10);
+    this.number(extent, 'depth', 'Largo del terreno (Z)', 10, 100000, 10);
+    this.number(extent, 'centerX', 'Centro del terreno X', -1e6, 1e6, 1);
+    this.number(extent, 'centerZ', 'Centro del terreno Z', -1e6, 1e6, 1);
+    this.number(extent, 'chunkSize', 'Tamaño de sector', 16, 256, 16);
+    this.select(extent, 'resolution', 'Detalle por sector', [['16','Bajo · 16 × 16'],['32','Medio · 32 × 32'],['64','Alto · 64 × 64'],['128','Ultra · 128 × 128']]);
+    this.number(extent, 'viewDistance', 'Radio visible en sectores', 1, 4, 1);
+    this.boolean(extent, 'collision', 'Colisiones del terreno');
+    const relief = this.section('Relieve y semilla');
+    this.number(relief, 'seed', 'Semilla', 0, 2147483647, 1);
+    this.button(relief, 'Nueva semilla', () => this.patch({ seed: Math.floor(Math.random() * 2147483647) }));
+    this.number(relief, 'height', 'Altura de las montañas', 0, 1000, 1);
+    this.number(relief, 'baseHeight', 'Elevación base', -2000, 2000, 1);
+    this.number(relief, 'scale', 'Escala del ruido', 5, 5000, 5);
+    this.number(relief, 'octaves', 'Octavas de detalle', 1, 12, 1);
+    this.number(relief, 'persistence', 'Persistencia del detalle', 0.1, 0.9, 0.05);
+    this.number(relief, 'lacunarity', 'Frecuencia entre octavas', 1.2, 3, 0.1);
+    this.number(relief, 'ridges', 'Crestas', 0, 1, 0.05);
+    this.number(relief, 'erosion', 'Suavizado de pendientes', 0, 3, 0.1);
+    this.number(relief, 'spawnPlateau', 'Radio de zona plana en el origen', 0, 200, 1);
+    this.number(relief, 'spawnHeight', 'Altura de zona plana', -2000, 2000, 1);
+    const water = this.section('Agua y costas');
+    this.boolean(water, 'waterEnabled', 'Mostrar agua');
+    this.select(water, 'waterMode', 'Distribución del agua', [['sea','Inundar bajo el nivel del agua'],['painted','Solo zonas pintadas']]);
+    this.number(water, 'waterLevel', 'Nivel del agua', -2000, 2000, 0.5);
+    this.number(water, 'shoreWidth', 'Transición de la costa', 0.1, 100, 0.5);
+    this.color(water, 'waterColor', 'Color del agua');
+    this.number(water, 'waterOpacity', 'Opacidad del agua', 0.05, 1, 0.05);
+    this.number(water, 'waveSpeed', 'Velocidad de ondas', 0, 5, 0.1);
+    this.text(water, 'El agua aparece donde el terreno está por debajo de su nivel. Puedes excavar y pintar lagos, o secar zonas con el pincel. La superficie de agua es visual.');
+    const biomes = this.section('Nieve, roca y vegetación');
+    this.boolean(biomes, 'snowEnabled', 'Nieve automática');
+    this.number(biomes, 'snowLine', 'Altura de inicio de nieve', -2000, 3000, 1);
+    this.number(biomes, 'snowBlend', 'Transición de nieve', 0.1, 200, 1);
+    this.number(biomes, 'snowSlope', 'Pendiente máxima de nieve', 0, 2, 0.05);
+    this.number(biomes, 'rockSlope', 'Pendiente de aparición de roca', 0.05, 3, 0.05);
+    this.color(biomes, 'grassColor', 'Color de vegetación'); this.color(biomes, 'rockColor', 'Color de roca');
+    this.color(biomes, 'sandColor', 'Color de arena'); this.color(biomes, 'snowColor', 'Color de nieve');
+    this.text(biomes, 'La pendiente se expresa como subida / distancia horizontal. Los pinceles de bioma permiten corregir la distribución automática.');
+    const grassSec = this.section('Grama procedural');
+    this.boolean(grassSec, 'grassEnabled', 'Activar grama procedural 3D');
+    this.text(grassSec, 'Distribuye grama animada por todo el terreno respetando orillas, pendientes, nieve y claros naturales. Usa los pinceles "Pintar grama" o "Quitar grama" para editar zonas a mano.');
+    this.text(grassSec, 'La grama crece gradualmente en zonas visibles alrededor del jugador. Al alejar la cámara se amplía la cobertura hasta 72 m y se ajusta el detalle. Los colores y el viento se actualizan sin regenerar el terreno.');
+    this.button(grassSec, 'Aplicar grama densa', () => this.patch({ grassEnabled:true, grassSpacing:0.5, grassBladesPerPoint:25, grassClusterRadius:0.65, grassColorA:'#44aa00', grassColorB:'#118800', grassBaseDarkness:0.6, grassColorSamples:2, grassHeightMin:0.25, grassHeightMax:0.65, grassWidthMin:0.07, grassWidthMax:0.16, grassWindSpeed:0.8, grassWindSize:2.5, grassWindDisplacement:0.35, grassUpBias:1.5, grassShoreMargin:1.2, grassShoreFade:3, grassSlopeMax:0.65, grassSlopeFade:0.3, grassSnowFade:4, grassPatchScale:28, grassPatchContrast:0.4, grassEdgeFade:4, grassMaxDistance:15 }));
+    this.color(grassSec, 'grassColorA', 'Color A (Puntas)'); this.color(grassSec, 'grassColorB', 'Color B (Variación)');
+    this.number(grassSec, 'grassBaseDarkness', 'Oscuridad en la base', 0, 1, 0.05);
+    this.number(grassSec, 'grassColorSamples', 'Muestras de color', 2, 12, 1);
+    this.number(grassSec, 'grassSpacing', 'Espaciado entre matas (m)', 0.2, 5, 0.05);
+    this.number(grassSec, 'grassBladesPerPoint', 'Hojas por mata', 1, 60, 1);
+    this.number(grassSec, 'grassClusterRadius', 'Radio de mata (m)', 0.05, 3, 0.05);
+    this.number(grassSec, 'grassHeightMin', 'Altura mínima (m)', 0.05, 3, 0.05);
+    this.number(grassSec, 'grassHeightMax', 'Altura máxima (m)', 0.05, 4, 0.05);
+    this.number(grassSec, 'grassWidthMin', 'Ancho mínimo (m)', 0.01, 0.5, 0.01);
+    this.number(grassSec, 'grassWidthMax', 'Ancho máximo (m)', 0.01, 0.8, 0.01);
+    this.number(grassSec, 'grassWindSpeed', 'Velocidad del viento', 0, 5, 0.05);
+    this.number(grassSec, 'grassWindSize', 'Tamaño de olas de viento', 0.2, 15, 0.1);
+    this.number(grassSec, 'grassWindDisplacement', 'Fuerza del viento', 0, 2, 0.05);
+    this.number(grassSec, 'grassUpBias', 'Inclinación vertical', 0, 5, 0.1);
+    this.number(grassSec, 'grassShoreMargin', 'Margen desde la orilla (m)', -5, 50, 0.2);
+    this.number(grassSec, 'grassShoreFade', 'Transición en orillas (m)', 0.1, 50, 0.2);
+    this.number(grassSec, 'grassSlopeMax', 'Pendiente máxima de grama', 0.05, 3, 0.05);
+    this.number(grassSec, 'grassSlopeFade', 'Transición en pendientes', 0.05, 2, 0.05);
+    this.number(grassSec, 'grassSnowFade', 'Transición bajo la nieve (m)', 0.1, 50, 0.5);
+    this.number(grassSec, 'grassPatchScale', 'Tamaño de claros naturales (m)', 2, 200, 1);
+    this.number(grassSec, 'grassPatchContrast', 'Contraste de claros naturales', 0, 1, 0.05);
+    this.number(grassSec, 'grassEdgeFade', 'Transición en bordes del mapa (m)', 0, 50, 0.5);
+    this.number(grassSec, 'grassMaxDistance', 'Radio base alrededor del jugador (m)', 15, 72, 1);
+    const editor = this.section('Editar terreno a mano');
+    editor.parentElement!.addEventListener('toggle', () => this.draw());
+    this.text(editor, 'Arrastra sobre el mapa para pintar. Cada trazo se aplica al soltar. Las coordenadas son X horizontal y Z vertical. Puedes deshacer hasta 50 cambios de esta sesión.');
+    const tool = document.createElement('select'); tool.style.cssText = controlStyle; tool.setAttribute('aria-label', 'Pincel de terreno');
+    const tools: [TerrainTool, string][] = [['mountain','Crear montaña'],['lake','Crear lago'],['rect_flatten','Aplanar rectángulo'],['ramp','Rampa rectangular'],['raise','Elevar'],['lower','Excavar'],['flatten','Aplanar a una altura'],['water','Pintar agua'],['dry','Secar'],['snow','Pintar nieve'],['grass','Pintar grama / vegetación'],['no_grass','Quitar grama'],['rock','Pintar roca'],['natural','Restaurar bioma automático']];
+    tools.forEach(([id,name]) => tool.add(new Option(name,id))); tool.value=this.tool; tool.onchange = () => this.tool = tool.value as TerrainTool; this.row(editor, 'Pincel de terreno', tool);
+    const radiusInput=this.localNumber(editor, 'Radio del pincel', this.radius, 1, 500, n => this.radius = n);
+    const strengthInput=this.localNumber(editor, 'Fuerza del pincel', this.strength, 0.1, 100, n => this.strength = n);
+    const targetInput=this.localNumber(editor, 'Altura para aplanar', this.target, -2000, 2000, n => this.target = n);
+    const blendInput=this.localNumber(editor, 'Transición exterior del rectángulo (m)', this.blend, 0.1, 200, n=>this.blend=n,0.5);
+    const endInput=this.localNumber(editor, 'Altura final de la rampa', this.endHeight, -2000, 2000, n=>this.endHeight=n);
+    this.button(editor,'Tomar altura del centro de vista',()=>{this.target=new TerrainField(this.settings).height(this.viewX,this.viewZ);targetInput.value=this.target.toFixed(2);});
+    this.text(editor,'Montaña usa la fuerza como altura añadida. Lago excava esa profundidad bajo el nivel de agua. Rectángulo aplana todo el interior a la altura elegida y suaviza una franja exterior. Rampa conecta la altura inicial y final siguiendo el arrastre. La selección admite hasta 2.000 m por eje.');
+    const mode=document.createElement('select');mode.style.cssText=controlStyle;
+    for(const [value,label] of [['relief','Relieve sombreado'],['height','Colores por altura'],['biome','Biomas']])mode.add(new Option(label,value));
+    mode.onchange=()=>{this.mapMode=mode.value;this.draw();};this.row(editor,'Vista del mapa',mode);
+    const contours=document.createElement('input');contours.type='checkbox';contours.checked=true;contours.onchange=()=>{this.contours=contours.checked;this.draw();};this.row(editor,'Curvas de nivel cada 5 m',contours);
+    this.button(editor,'Acercar mapa',()=>{this.span=Math.max(10,this.span/1.5);this.syncView();this.draw();});
+    this.button(editor,'Alejar mapa',()=>{this.span=Math.min(100000,this.span*1.5);this.syncView();this.draw();});
+    this.worldEditor=new TerrainWorldEditor(this.game,{
+      tools, get:()=>({tool:this.tool,radius:this.radius,strength:this.strength,height:this.target,blend:this.blend,endHeight:this.endHeight}),
+      set:(values)=>{
+        if(values.height!==undefined){this.target=values.height;targetInput.value=String(values.height);}
+        if(values.tool){this.tool=values.tool;tool.value=values.tool;}
+        for(const [key,input] of [['radius',radiusInput],['strength',strengthInput],['blend',blendInput],['endHeight',endInput]] as const){if(values[key]!==undefined){this[key]=values[key];input.value=String(values[key]);}}
+      },
+      begin:()=>this.beginStroke(), point:(x,z)=>this.paintPoint(x,z), end:()=>this.endStroke(), cancel:()=>{this.pending=null;this.rectangleStart=null;this.draw();},
+      undo:()=>this.travel(this.undo,this.redo), redo:()=>this.travel(this.redo,this.undo)
+    });
+    this.button(editor,'Editar mapa físico en 3D',()=>{if(!this.settings.enabled){this.status.textContent='Activa el terreno procedural para editarlo en 3D.';return;}this.worldEditor.start();});
+    this.viewInputs = [
+      this.localNumber(editor, 'Centro de vista X', 0, -1e6, 1e6, n => { this.viewX = n; this.draw(); }),
+      this.localNumber(editor, 'Centro de vista Z', 0, -1e6, 1e6, n => { this.viewZ = n; this.draw(); }),
+      this.localNumber(editor, 'Ancho de vista', this.span, 10, 100000, n => { this.span = n; this.draw(); }),
+    ];
+    this.button(editor, 'Encuadrar terreno', () => this.fit());
+    this.button(editor, 'Centrar en jugador', () => {
+      const position = this.game.character?.getPosition();
+      if (position) { this.viewX = position.x; this.viewZ = position.z; this.syncView(); this.draw(); }
+    });
+    this.canvas.width = this.canvas.height = 256;
+    this.canvas.setAttribute('aria-label', 'Mapa para esculpir terreno');
+    this.canvas.style.cssText = 'width:100%;max-width:420px;aspect-ratio:1;display:block;touch-action:none;cursor:crosshair;border:1px solid #557063;border-radius:6px;'; editor.append(this.canvas);
+    this.canvas.onpointerdown = event => {
+      if (event.button !== 0 || !this.settings.enabled) return;
+      event.preventDefault(); this.canvas.setPointerCapture(event.pointerId);
+      this.beginStroke(); this.paint(event);
+    };
+    this.canvas.onpointermove = event => { this.paint(event); };
+    this.canvas.onpointerup = event => {
+      if (!this.pending) return;
+      this.paint(event);
+      if (this.canvas.hasPointerCapture(event.pointerId)) this.canvas.releasePointerCapture(event.pointerId);
+      this.endStroke();
+    };
+    this.canvas.onpointercancel = () => { this.pending = null; this.rectangleStart=null; this.draw(); };
+    this.readout.style.cssText='font-size:12px;color:#cce5d8;margin:0';editor.append(this.readout);
+    const history = document.createElement('div'); history.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;'; editor.append(history);
+    this.undoButton = this.button(history, 'Deshacer terreno', () => this.travel(this.undo, this.redo));
+    this.redoButton = this.button(history, 'Rehacer terreno', () => this.travel(this.redo, this.undo));
+    this.button(history, 'Borrar ediciones manuales', () => this.patch({ strokes: [] }));
+    const workspace = document.createElement('div');
+    workspace.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:18px;align-items:start;';
+    const brushControls = document.createElement('div'); brushControls.style.cssText = 'display:grid;gap:8px;';
+    const preview = document.createElement('div'); preview.style.cssText = 'display:grid;gap:10px;justify-items:center;';
+    for (const child of Array.from(editor.children)) {
+      if (child === this.canvas || child === history || child === this.readout) preview.append(child); else brushControls.append(child);
+    }
+    workspace.append(brushControls,preview); editor.append(workspace);
+    this.element.append(this.status); this.status.style.cssText = 'font-size:12px;color:#b4cfc1;margin:0;'; this.status.setAttribute('role','status');
+    this.refresh(); this.fit();
+  }
+  private text(parent: HTMLElement, text: string) { const p = document.createElement('p'); p.textContent = text; p.style.cssText = 'font-size:12px;line-height:1.5;color:#b4cfc1;margin:3px 0;'; parent.append(p); }
+  private section(name: string, open = false) {
+    const details = document.createElement('details'); details.open = open; details.style.cssText = 'border-top:1px solid #345144;padding-top:8px;';
+    const summary = document.createElement('summary'); summary.textContent = name; summary.style.cssText = 'cursor:pointer;font-weight:600;margin-bottom:8px;';
+    const body = document.createElement('div'); body.style.cssText = 'display:grid;gap:8px;'; details.append(summary, body); this.element.append(details); return body;
+  }
+  private row(parent: HTMLElement, name: string, control: HTMLElement) {
+    const row = document.createElement('label'); row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;';
+    const text = document.createElement('span'); text.textContent = name; row.append(text, control); parent.append(row); control.setAttribute('aria-label',name);
+  }
+  private button(parent: HTMLElement, name: string, click: () => void) {
+    const button = document.createElement('button'); button.type = 'button'; button.textContent = name; button.style.cssText = controlStyle + 'cursor:pointer;';
+    button.onclick = click; parent.append(button); return button;
+  }
+  private localNumber(parent: HTMLElement, name: string, value: number, min: number, max: number, change: (n: number) => void, step = 1) {
+    const input = document.createElement('input'); input.type = 'number'; input.min = String(min); input.max = String(max); input.step = String(step); input.value = String(value);
+    input.style.cssText = controlStyle + 'width:100px;'; input.onchange = () => {
+      const parsed = Number(input.value); const n = Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : value;
+      input.value = String(n); change(n);
+    }; this.row(parent,name,input); return input;
+  }
+  private number(parent: HTMLElement, key: keyof TerrainSettings, name: string, min: number, max: number, step: number) {
+    this.controls.set(key,this.localNumber(parent,name,Number(DEFAULT_TERRAIN[key]),min,max,n => this.patch({[key]:n}),step));
+  }
+  private boolean(parent: HTMLElement, key: keyof TerrainSettings, name: string) {
+    const input = document.createElement('input'); input.type = 'checkbox'; input.onchange = () => this.patch({[key]:input.checked}); this.controls.set(key,input); this.row(parent,name,input);
+  }
+  private select(parent: HTMLElement, key: keyof TerrainSettings, name: string, options: [string,string][]) {
+    const input = document.createElement('select'); input.style.cssText = controlStyle + 'max-width:60%;'; options.forEach(([v,l]) => input.add(new Option(l,v)));
+    input.onchange = () => this.patch({[key]:typeof DEFAULT_TERRAIN[key] === 'number' ? Number(input.value) : input.value}); this.controls.set(key,input); this.row(parent,name,input);
+  }
+  private color(parent: HTMLElement, key: keyof TerrainSettings, name: string) {
+    const input = document.createElement('input'); input.type = 'color'; input.onchange = () => this.patch({[key]:input.value}); this.controls.set(key,input); this.row(parent,name,input);
+  }
+  private patch(patch: Partial<TerrainSettings>) { this.commit({...this.settings,...patch}); }
+  private commit(value: TerrainSettings) {
+    this.undo.push(structuredClone(this.settings)); if (this.undo.length > 50) this.undo.shift(); this.redo = [];
+    this.apply(value);
+  }
+  private apply(value: TerrainSettings) {
+    this.settings = normalizeTerrain(value); this.fingerprint = JSON.stringify(this.settings);
+    this.game.updateEnvironmentConfig({ proceduralTerrain: this.settings });
+    if (this.game.networkManager?.collaborativeMode) this.game.networkManager.broadcastMapSync(this.game.saveMap());
+    this.refresh(true);
+  }
+  private travel(from: TerrainSettings[], to: TerrainSettings[]) { const value = from.pop(); if (!value) return; to.push(structuredClone(this.settings)); this.apply(value); }
+  refresh(force = false) {
+    const settings = normalizeTerrain(this.game.environmentConfig?.proceduralTerrain), fingerprint = JSON.stringify(settings);
+    if (!force && this.fingerprint === fingerprint) { if (this.previewDirty) this.draw(); return; }
+    if (this.fingerprint && this.fingerprint !== fingerprint) { this.undo = []; this.redo = []; this.pending = null; }
+    this.settings = settings; this.fingerprint = fingerprint;
+    for (const [key, input] of this.controls) {
+      if (input instanceof HTMLInputElement && input.type === 'checkbox') input.checked = Boolean(settings[key]);
+      else input.value = String(settings[key]);
+      if (['width','depth','centerX','centerZ'].includes(key)) input.disabled = settings.mode !== 'custom';
+    }
+    this.undoButton.disabled = !this.undo.length; this.redoButton.disabled = !this.redo.length;
+    this.status.textContent = `${settings.enabled ? 'Terreno activo' : 'Terreno desactivado'} · ${settings.strokes.length} marcas manuales guardadas`;
+    this.draw();
+  }
+  private fit() {
+    const b = terrainBounds(this.settings,this.game.environmentConfig);
+    if (b) { this.viewX = (b.minX+b.maxX)/2; this.viewZ = (b.minZ+b.maxZ)/2; this.span = Math.max(b.maxX-b.minX,b.maxZ-b.minZ)*1.1; }
+    else { this.span = this.settings.chunkSize * (this.settings.viewDistance * 2 + 1); }
+    this.syncView(); this.draw();
+  }
+  private syncView() { [this.viewX,this.viewZ,this.span].forEach((v,i) => { if (this.viewInputs[i]) this.viewInputs[i]!.value = String(Math.round(v*100)/100); }); }
+  private paint(event: PointerEvent) {
+    const rect = this.canvas.getBoundingClientRect();
+    const x = this.viewX + ((event.clientX-rect.left)/rect.width-0.5)*this.span, z = this.viewZ + ((event.clientY-rect.top)/rect.height-0.5)*this.span;
+    this.hover={x,z};
+    this.readout.textContent = `X ${x.toFixed(1)} · Z ${z.toFixed(1)} · altura ${new TerrainField(this.settings).height(x,z).toFixed(2)} m`;
+    if(this.pending)this.paintPoint(x,z);else this.draw(true);
+  }
+  private beginStroke(){this.refresh();this.pending=structuredClone(this.settings);this.lastPoint=null;this.rectangleStart=null;}
+  private endStroke(){const result=this.pending;this.pending=null;this.rectangleStart=null;if(result&&result.strokes.length>this.settings.strokes.length)this.commit(result);else this.draw();}
+  private paintPoint(x:number,z:number){
+    if(!this.pending)return;
+    const bounds = terrainBounds(this.settings,this.game.environmentConfig);
+    if (bounds && (x<bounds.minX || x>bounds.maxX || z<bounds.minZ || z>bounds.maxZ)) return;
+    this.hover={x,z};
+    if(this.tool==='rect_flatten'||this.tool==='ramp'){
+      this.rectangleStart??={x,z};
+      x=Math.max(this.rectangleStart.x-2000,Math.min(this.rectangleStart.x+2000,x));
+      z=Math.max(this.rectangleStart.z-2000,Math.min(this.rectangleStart.z+2000,z));
+      this.hover={x,z};
+      this.pending.strokes=this.settings.strokes.concat([{tool:this.tool,...this.rectangleStart,x2:x,z2:z,radius:1,strength:10,height:this.target,blend:this.blend,endHeight:this.endHeight}]);this.draw();return;
+    }
+    if(this.tool==='lake'){this.pending.waterEnabled=true;if(!this.settings.waterEnabled)this.pending.waterMode='painted';}
+    const distance = this.lastPoint ? Math.hypot(x-this.lastPoint.x,z-this.lastPoint.z) : 0;
+    if (this.lastPoint && distance < this.radius*0.25) return;
+    const origin = this.lastPoint || {x,z}, steps = Math.max(1,Math.ceil(distance/(this.radius*0.3)));
+    for(let i=1;i<=steps;i++) this.pending!.strokes.push({tool:this.tool,x:origin.x+(x-origin.x)*i/steps,z:origin.z+(z-origin.z)*i/steps,radius:this.radius,strength:this.strength,height:this.tool==='lake'?this.settings.waterLevel:this.target});
+    this.lastPoint = {x,z}; this.draw();
+  }
+  private draw(overlayOnly=false) {
+    if(!overlayOnly)this.previewDirty = true;
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0;
+      if (!this.canvas.isConnected || !this.canvas.getClientRects().length) return;
+      if(overlayOnly&&!this.previewDirty&&this.previewImage){const ctx=this.canvas.getContext('2d')!;ctx.putImageData(this.previewImage,0,0);this.drawOverlay(ctx,this.canvas.width);return;}
+      this.previewDirty = false;
+      const s = this.pending || this.settings, field = new TerrainField(s), bounds = terrainBounds(s,this.game.environmentConfig);
+      const ctx = this.canvas.getContext('2d')!; const size = this.canvas.width, pixels = ctx.createImageData(size,size);
+      const rgb = (color: string) => [1,3,5].map(start => parseInt(color.slice(start,start+2),16));
+      const grass=rgb(s.grassColor), grassA=rgb(s.grassColorA), rock=rgb(s.rockColor), snow=rgb(s.snowColor), water=rgb(s.waterColor), sand=rgb(s.sandColor);
+      const step = Math.max(0.25, this.span / size);
+      const heights=new Float32Array(size*size);let low=Infinity,high=-Infinity;
+      for(let j=0;j<size;j++)for(let i=0;i<size;i++){const h=field.height(this.viewX+(i/size-0.5)*this.span,this.viewZ+(j/size-0.5)*this.span);heights[j*size+i]=h;low=Math.min(low,h);high=Math.max(high,h);}
+      for (let j=0;j<size;j++) for(let i=0;i<size;i++) {
+        const x=this.viewX+(i/size-0.5)*this.span,z=this.viewZ+(j/size-0.5)*this.span,k=(j*size+i)*4;
+        let color=[23,33,30];
+        if (!bounds || (x>=bounds.minX&&x<=bounds.maxX&&z>=bounds.minZ&&z<=bounds.maxZ)) {
+          const p=field.sample(x,z), height=(p.height-s.baseHeight)/Math.max(1,s.height);
+          color=grass.map(v=>v*(0.65+height*0.5));
+          const mix=(c:number[],a:number)=>{color=color.map((v,n)=>v+(c[n]!-v)*a);};
+          if(s.snowEnabled) mix(snow,smooth((p.height-s.snowLine)/s.snowBlend));
+          mix(grass,p.grass);mix(rock,p.rock);mix(snow,p.snow);
+          if(s.waterEnabled&&p.water>0.05&&p.height<s.waterLevel+s.shoreWidth) mix(p.height<s.waterLevel?water:sand,p.water);
+          if (s.grassEnabled && ((i + j) & 1) === 0) {
+            const slope = Math.hypot(field.height(x + step, z) - p.height, field.height(x, z + step) - p.height) / step;
+            const gd = field.grassDensity(x, z, slope, bounds, p);
+            if (gd > 0.05) mix(grassA, gd * 0.55);
+          }
+        }
+        if(!bounds||(x>=bounds.minX&&x<=bounds.maxX&&z>=bounds.minZ&&z<=bounds.maxZ)){
+          const h=heights[j*size+i]!;
+          const dx=(heights[j*size+Math.min(size-1,i+1)]!-heights[j*size+Math.max(0,i-1)]!)/(2*step);
+          const dz=(heights[Math.min(size-1,j+1)*size+i]!-heights[Math.max(0,j-1)*size+i]!)/(2*step);
+          if(this.mapMode==='height'){const t=(h-low)/Math.max(1,high-low);color=[40+200*t,130+70*Math.sin(t*Math.PI),130-80*t];}
+          if(this.mapMode!=='biome'){const shade=0.45+0.7*Math.max(0,(1+dx*0.6+dz*0.7)/Math.hypot(dx,1,dz)/1.35);color=color.map(v=>v*shade);}
+          if(this.contours&&Math.abs(h/5-Math.round(h/5))*5<Math.max(0.06,Math.hypot(dx,dz)*step*0.4))color=color.map(v=>v*0.55);
+        }
+        pixels.data.set([...color,255],k);
+      }
+      ctx.putImageData(pixels,0,0);
+      this.previewImage=pixels;
+      this.drawOverlay(ctx,size);
+    });
+  }
+  private drawOverlay(ctx:CanvasRenderingContext2D,size:number){
+      const pixel=(x:number,z:number)=>[(x-this.viewX)/this.span*size+size/2,(z-this.viewZ)/this.span*size+size/2];
+      ctx.strokeStyle='#ffdf77';ctx.lineWidth=2;
+      if(this.hover){const [x,z]=pixel(this.hover.x,this.hover.z);ctx.beginPath();
+        if(this.rectangleStart){const [sx,sz]=pixel(this.rectangleStart.x,this.rectangleStart.z);ctx.rect(sx,sz,x-sx,z-sz);ctx.stroke();ctx.setLineDash([4,4]);const b=this.blend/this.span*size;ctx.strokeRect(Math.min(sx,x)-b,Math.min(sz,z)-b,Math.abs(x-sx)+2*b,Math.abs(z-sz)+2*b);ctx.setLineDash([]);}
+        else{ctx.arc(x,z,this.radius/this.span*size,0,Math.PI*2);ctx.stroke();}
+      }
+      const player=this.game.character?.getPosition();if(player){const [x,z]=pixel(player.x,player.z);ctx.fillStyle='#ffb34d';ctx.beginPath();ctx.arc(x,z,4,0,Math.PI*2);ctx.fill();}
+      ctx.strokeStyle='#ffffff66'; ctx.beginPath(); ctx.moveTo(size/2-5,size/2);ctx.lineTo(size/2+5,size/2);ctx.moveTo(size/2,size/2-5);ctx.lineTo(size/2,size/2+5);ctx.stroke();
+  }
+  dispose() { this.worldEditor?.dispose(); cancelAnimationFrame(this.frame); this.element.remove(); }
+}

@@ -4,8 +4,7 @@ import { HUDConfigPanel } from './HUDConfigPanel'
 import { uploadAsset } from '../platform/api'
 import { GRAVITY_ORIENTATION_OPTIONS } from '../utils/GravityOrientation'
 import { AnimationRegistry } from '../character/models/animations/AnimationSystem'
-
-const DEFAULT_POLYGON_SKIN_URL = "https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.19.3/assets/minecraft/textures/entity/player/wide/steve.png"
+import { DEFAULT_POLYGON_SKIN_URL } from '../platform/skinPreferences'
 
 export class PlayerConfigPanel {
     constructor(game, manager) {
@@ -370,7 +369,7 @@ export class PlayerConfigPanel {
             item.style.cssText = `
                 padding: 10px;
                 background: ${isSelected ? '#444' : '#333'};
-                border-left: 4px solid ${p.color};
+                border-left: 4px solid ${p.teamColor || p.color};
                 cursor: pointer;
                 display: flex; justify-content: space-between; align-items: center;
                 border-radius: 4px;
@@ -422,6 +421,14 @@ export class PlayerConfigPanel {
             this.renderSidebar(); // Refresh name in list
         };
         header.appendChild(titleInput);
+        const teamColorLabel=document.createElement("label");
+        teamColorLabel.style.cssText="display:inline-flex;align-items:center;gap:8px;margin:8px;color:#d6e2e9";
+        const baseColor=document.createElement("input");
+        baseColor.type="color";
+        baseColor.value=profile.teamColor || profile.color || "#13d6ad";
+        baseColor.onchange=()=>{this.manager.updateProfile(profile.id,{teamColor:baseColor.value});this.renderSidebar();};
+        teamColorLabel.append("Color base del equipo",baseColor);
+        header.append(teamColorLabel);
         this.contentArea.appendChild(header);
 
         // Properties Grid

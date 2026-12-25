@@ -1,9 +1,31 @@
+import { animatedTexturePlaceholder } from "../fx/AnimatedTextureRuntime";
+import { readAnimatedTexture } from "../fx/AnimatedTextureSettings";
 import * as THREE from "three";
 
 export class MapAssetManager {
   private static textureLoader = new THREE.TextureLoader();
   private static textureCache = new Map<string, THREE.Texture>();
   private static loadingPromises = new Map<string, Promise<THREE.Texture>>();
+
+  private static references = new Map<string, number>();
+
+  static acquire(url: string) {
+    const texture = this.loadTexture(url);
+    this.references.set(url, (this.references.get(url) ?? 0) + 1);
+    let released = false;
+    return { texture, release: () => {
+      if (released) return;
+      released = true;
+      const refs = this.references.get(url)! - 1;
+      if (refs) { this.references.set(url, refs); return; }
+      this.references.delete(url);
+      texture.then(source => {
+        if (this.references.has(url) || this.textureCache.get(url) !== source) return;
+        this.textureCache.delete(url);
+        source.dispose();
+      }, () => {});
+    } };
+  }
 
   /**
    * Loads a texture from the given URL, reusing cached instances.
@@ -12,6 +34,8 @@ export class MapAssetManager {
     if (!url) {
       return Promise.reject(new Error("URL is empty"));
     }
+
+    if (readAnimatedTexture(url)) return Promise.resolve(animatedTexturePlaceholder(url));
 
     const cached = this.textureCache.get(url);
     if (cached) {
@@ -50,10 +74,10 @@ export class MapAssetManager {
    * Clears cached textures and disposes them to free GPU memory.
    */
   public static clearCache() {
-    this.textureCache.forEach((texture) => {
+    this.textureCache.forEach((texture, url) => {
+      if (this.references.has(url)) return;
+      this.textureCache.delete(url);
       texture.dispose();
     });
-    this.textureCache.clear();
-    this.loadingPromises.clear();
   }
 }

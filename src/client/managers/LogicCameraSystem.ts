@@ -345,7 +345,7 @@ export class LogicCameraSystem {
 				previewCamera.far = this.currentPreviewFar;
 				previewCamera.updateProjectionMatrix();
 
-				this.previewSharedRenderer.render(scene, previewCamera);
+				this.game.sceneManager.mapZones.render(previewCamera, previewCamera.far, () => this.previewSharedRenderer!.render(scene, previewCamera));
 				ctx?.drawImage(this.previewSharedRenderer.domElement, 0, 0);
 			});
 		}
@@ -631,7 +631,7 @@ export class LogicCameraSystem {
 			previewCamera.far = Number(cameraObject.userData.logicProperties?.far ?? 80);
 			previewCamera.updateProjectionMatrix();
 
-			this.previewSharedRenderer.render(scene, previewCamera);
+			this.game.sceneManager.mapZones.render(previewCamera, previewCamera.far, () => this.previewSharedRenderer!.render(scene, previewCamera));
 			ctx?.drawImage(this.previewSharedRenderer.domElement, 0, 0);
 
 			this.previewAnimationId = requestAnimationFrame(renderPreview);

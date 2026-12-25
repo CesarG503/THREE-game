@@ -1,6 +1,7 @@
 import type { RoomManager } from "../managers/RoomManager.js"
 import type { ExtendedWebSocket, JoinRoomMessage } from "../types.js"
 import { logger } from "../utils/Logger.js"
+import { sanitizeLabel, sanitizePlayerName } from "../game/deathSchema.js"
 
 function generatePlayerId(): string {
   return "player_" + Math.random().toString(36).substring(2, 9)
@@ -19,11 +20,12 @@ export function handleJoinRoom(
   message: JoinRoomMessage,
   room: RoomManager,
 ): void {
-  const roomId    = message.roomId ?? "lobby"
+  const roomId    = sanitizeLabel(message.roomId, 64) ?? "lobby"
   const playerId  = generatePlayerId()
-  const playerName = message.playerName ?? playerId.slice(-4)
+  const playerName = sanitizePlayerName(message.playerName, playerId.slice(-4))
   const position  = randomSpawn()
 
+  ws.editor = message.editor === true
   ws.playerId = playerId
   ws.roomId   = roomId
 
@@ -34,7 +36,9 @@ export function handleJoinRoom(
   room.addPlayer(roomId, playerId, playerName, position, ws)
 
   // 1. Welcome the newcomer
-  room.send(ws, { type: "welcome", playerId, playerName })
+  room.send(ws, { type: "welcome", playerId, playerName, raceSession: room.getRaceSession(roomId), circuitTestSessions: true })
+
+  room.paint?.get(roomId)?.snapshot(m=>room.send(ws,m))
 
   // 2. Send them the current game state
   if (existingPlayers.length > 0) {

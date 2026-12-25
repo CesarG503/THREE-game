@@ -1,18 +1,28 @@
+import { normalizeRim } from "../fx/RimSettings";
+import { mapSurface } from "../map/MapZoneTexture";
+import { partitionRoad } from "../roads/RoadSpatial";
 import * as THREE from "three";
+import { ProceduralTerrain } from "../terrain/ProceduralTerrain";
+import { normalizeTerrain } from "../terrain/TerrainSettings";
 import RAPIER from "@dimforge/rapier3d-compat";
+import { normalizeCameraLayers } from "../fx/CameraShaderSettings";
 import { LevelBuilder } from "../environment/LevelBuilder";
 import { LevelLoader } from "../environment/LevelLoader";
-import { applyMapObjectTexture, normalizeTextureSettings, applyWorldSpaceUVs } from "../utils/TextureMapping";
+import { normalizeTextureSettings, applyWorldSpaceUVs } from "../utils/TextureMapping";
 import { MapAssetManager } from "../map/MapAssetManager";
 import { MapMaterialCache } from "../map/MapMaterialCache";
 import { MapGeometryBuilder, createPrismGeometryForShape } from "../map/MapGeometryBuilder";
 import { MapPhysicsBuilder } from "../map/MapPhysicsBuilder";
 import { DEFAULT_DAY_NIGHT_PROFILES, DEFAULT_SOLAR_CYCLE_SETTINGS, DEFAULT_SOLAR_VISUAL_SETTINGS, normalizeTimeline } from "../platform/timelineDefaults";
 import { normalizeSolarVisualTimeline } from "../platform/solarVisualTimeline";
+import { normalizeMapLandscape } from "../procedural/landscapes/MapLandscape";
 
 export function buildEnvironment(this: any) {
 	this.levelBuilder = new LevelBuilder(this.sceneManager.scene, this.world);
+	const scene = this.sceneManager.scene;
+	const first = scene.children.length;
 	this.levelBuilder.build();
+	for (const part of scene.children.slice(first)) part.userData.isMapLevel = true;
 
 	if (this.character) {
 		this.character.ladders = this.levelBuilder.ladders;
@@ -29,7 +39,8 @@ export function updateEnvironmentLighting(this: any) {
 export async function loadLevelFromFile(this: any, url: string, position: any, scale: any) {
 	this.levelLoader = new LevelLoader(this.sceneManager.scene, this.world);
 	try {
-		await this.levelLoader.load(url, position, scale);
+		const level = await this.levelLoader.load(url, position, scale);
+		level.userData.isMapLevel = true;
 		console.log("Map loaded successfully");
 
 		if (this.character) {
@@ -44,7 +55,45 @@ export async function loadLevelFromFile(this: any, url: string, position: any, s
 }
 
 export function updateEnvironmentConfig(this: any, config: any) {
+	const previousTerrainEnabled = !!this.environmentConfig?.proceduralTerrain?.enabled;
 	this.environmentConfig = Object.assign(this.environmentConfig || {}, config);
+	this.environmentConfig.proceduralTerrain = normalizeTerrain(this.environmentConfig.proceduralTerrain);
+	this.proceduralTerrain ??= new ProceduralTerrain(this.sceneManager.scene, this.world, this.sceneManager.renderer);
+	const terrainChanged = this.proceduralTerrain.configure(this.environmentConfig.proceduralTerrain, this.environmentConfig);
+	if (this.character) {
+		this.character.getTerrainHeight = (x: number, z: number) => this.proceduralTerrain.surfaceHeight(x, z);
+		if (terrainChanged && this.character.rigidBody) {
+			try {
+				const position = this.character.getPosition();
+				const height = this.proceduralTerrain.surfaceHeight(position.x, position.z);
+				if (height !== null && Number.isFinite(height) && position.y < height + 0.5) {
+					position.y = height + 0.5;
+					this.character.rigidBody.setTranslation(position, true);
+					this.character.rigidBody.setNextKinematicTranslation(position);
+				}
+			} catch (err) {
+				console.warn("updateEnvironmentConfig: character ground snap skipped", err);
+			}
+		}
+	}
+	const terrainOnly = Object.keys(config).length === 1 && Object.hasOwn(config, "proceduralTerrain")
+        && previousTerrainEnabled === this.environmentConfig.proceduralTerrain.enabled;
+    if (terrainOnly && terrainChanged && this.sceneManager?.scene) {
+		for (const road of this.sceneManager.scene.children) {
+			if (road.userData?.isRoadTrack && road.userData.roadSettings?.structures) road.rebuildRoadPhysics?.();
+		}
+	}
+	if (terrainOnly) return;
+	if (Object.hasOwn(config, "rim")) {
+		this.environmentConfig.rim = normalizeRim(config.rim);
+		this.rimSystem?.configure(this.environmentConfig.rim);
+		if (Object.keys(config).length === 1) return;
+	}
+	if (Object.hasOwn(config, "cameraLayers")) {
+		this.environmentConfig.cameraLayers = normalizeCameraLayers(config.cameraLayers);
+		this.sceneManager?.cameraShaders?.configure(this.environmentConfig.cameraLayers);
+		if (Object.keys(config).length === 1) return;
+	}
 	this.environmentConfig.invisibleWallsAdvanced = !!this.environmentConfig.invisibleWalls;
 	this.environmentConfig.ceilingsAdvanced = !!this.environmentConfig.ceilingsEnabled;
 
@@ -59,6 +108,7 @@ export function updateEnvironmentConfig(this: any, config: any) {
 		if (this.environmentConfig[key] === undefined) this.environmentConfig[key] = value;
 	});
 	this.environmentConfig.solarVisualTimeline = normalizeSolarVisualTimeline(this.environmentConfig);
+	this.environmentConfig.landscape3d = normalizeMapLandscape(this.environmentConfig.landscape3d);
 
 	const normalizedProfiles = (this.environmentConfig.dayNightProfiles && this.environmentConfig.dayNightProfiles.length > 0
 		? this.environmentConfig.dayNightProfiles
@@ -159,9 +209,7 @@ export function updateEnvironmentConfig(this: any, config: any) {
 	const groundTexturePath = this.environmentConfig.groundTexturePath || null;
 	const applyGroundTexture = (mesh: any, dimensions: any) => {
 		if (!groundTexturePath) return;
-		MapAssetManager.loadTexture(groundTexturePath).then((texture) => {
-			applyMapObjectTexture(mesh, texture, dimensions, groundTextureSettings);
-		}).catch(err => console.error("Failed to load ground texture:", groundTexturePath, err));
+		mapSurface(this.sceneManager.scene, mesh, groundTexturePath, dimensions, groundTextureSettings);
 	};
 	const createGroundMaterial = () => {
 		const matKey = `ground_rect_${groundTexturePath || ""}`;
@@ -177,7 +225,7 @@ export function updateEnvironmentConfig(this: any, config: any) {
 	const ceilingGroups = this.environmentConfig.ceilingGroups || [];
 	const defaultCeilingGroup = ceilingGroups.find((g: any) => g.id === "default") || { id: "default", name: "Techo 1", color: "#E040FB" };
 
-	if (shapeType === "rect") {
+	if (shapeType === "rect" && !this.environmentConfig.proceduralTerrain.enabled) {
 		const geo = new THREE.BoxGeometry(sx, 1, sz);
 		const mesh = new THREE.Mesh(geo, createGroundMaterial());
 		mesh.receiveShadow = true;
@@ -192,7 +240,7 @@ export function updateEnvironmentConfig(this: any, config: any) {
 
 		const colDesc = RAPIER.ColliderDesc.cuboid(sx / 2, 0.5, sz / 2);
 		this.groundColliders.push(this.world.createCollider(colDesc, this.groundBody));
-	} else if (shapeType === "circle") {
+	} else if (shapeType === "circle" && !this.environmentConfig.proceduralTerrain.enabled) {
 		const radius = sx / 2;
 		const geo = new THREE.CylinderGeometry(radius, radius, 1, 64);
 		const mesh = new THREE.Mesh(geo, createGroundMaterial());
@@ -214,6 +262,7 @@ export function updateEnvironmentConfig(this: any, config: any) {
 		const customGridGroups = this.environmentConfig.customGridGroups || {};
 		const customGridShapes = this.environmentConfig.customGridShapes || {};
 
+		if (!this.environmentConfig.proceduralTerrain.enabled) {
 		// 1. Build Merged Ground Meshes
 		const mergedGroundGeos = MapGeometryBuilder.buildMergedGround(
 			grid,
@@ -248,10 +297,9 @@ export function updateEnvironmentConfig(this: any, config: any) {
 			if (texPath) {
 				const texSettings = normalizeTextureSettings(group ? (group.textureSettings || { tileSize: 5 }) : groundTextureSettings);
 				applyWorldSpaceUVs(mesh.geometry, texSettings);
-				MapAssetManager.loadTexture(texPath).then((texture) => {
-					applyMapObjectTexture(mesh, texture, { x: cellSize, y: 1, z: cellSize }, texSettings);
-				}).catch(err => console.error("Failed to load ground texture:", texPath, err));
+				mapSurface(this.sceneManager.scene, mesh, texPath, { x: cellSize, y: 1, z: cellSize }, texSettings);
 			}
+			partitionRoad(mesh);
 		});
 
 		// 2. Build Ground Colliders
@@ -294,6 +342,7 @@ export function updateEnvironmentConfig(this: any, config: any) {
 			this.groundColliders.push(this.world.createCollider(colDesc, this.groundBody));
 		});
 
+		}
 		if (this.environmentConfig.ceilingsEnabled) {
 			// 3. Build Merged Ceiling Meshes
 			const customGridCeilingGroups = this.environmentConfig.customGridCeilingGroups || {};
@@ -336,10 +385,9 @@ export function updateEnvironmentConfig(this: any, config: any) {
 				if (texPath) {
 					const texSettings = normalizeTextureSettings(group ? (group.textureSettings || { tileSize: 5 }) : { tileSize: 5 });
 					applyWorldSpaceUVs(mesh.geometry, texSettings);
-					MapAssetManager.loadTexture(texPath).then((texture) => {
-						applyMapObjectTexture(mesh, texture, { x: cellSize, y: 1, z: cellSize }, texSettings);
-					}).catch(err => console.error("Failed to load ceiling texture:", texPath, err));
+					mapSurface(this.sceneManager.scene, mesh, texPath, { x: cellSize, y: 1, z: cellSize }, texSettings);
 				}
+				partitionRoad(mesh);
 			});
 
 			// 4. Build Ceiling Colliders
@@ -407,6 +455,10 @@ export function updateEnvironmentConfig(this: any, config: any) {
 			});
 		}
 	}
+
+    for (const road of this.sceneManager.scene.children) {
+        if (road.userData.isRoadTrack && road.userData.roadSettings?.structures) road.rebuildRoadPhysics?.();
+    }
 
 	const oldGrids = this.sceneManager.scene.children.filter((c: any) => c.name === "mapGrid");
 	oldGrids.forEach((child: any) => {
@@ -706,10 +758,9 @@ export function updateEnvironmentConfig(this: any, config: any) {
 			if (meta.opacity > 0 && meta.texturePath) {
 				const settings = normalizeTextureSettings(meta.textureSettings || { tileSize: 5 });
 				applyWorldSpaceUVs(mesh.geometry, settings);
-				MapAssetManager.loadTexture(meta.texturePath).then((texture) => {
-					applyMapObjectTexture(mesh, texture, null, settings);
-				}).catch(err => console.error("Failed to load wall texture:", meta.texturePath, err));
+				mapSurface(this.sceneManager.scene, mesh, meta.texturePath, null, settings);
 			}
+			partitionRoad(mesh);
 		});
 
 		// Build physics colliders for each merged wall segment

@@ -1,0 +1,665 @@
+{
+	"css": "[data-element-id=\"estado\"] { text-shadow: 2px 0 #426B53, -2px 0 #664250; } [data-element-id=\"titular\"] .vm-char { transform-origin: center bottom; } [data-element-id=\"reaparecer\"] { background-color: var(--vm-accent); color: #080E0C; font-family: monospace; font-weight: 700; letter-spacing: 3px; box-shadow: 0 0 24px #B8FF6520; } [data-element-id=\"osciloscopio\"] { mix-blend-mode: screen; }",
+	"name": "Señal perdida",
+	"speed": 1,
+	"labels": {
+		"reconexion": 2200,
+		"desconexion": 1300,
+		"interferencia": 250
+	},
+	"layers": [
+		{
+			"x": 50,
+			"y": 50,
+			"id": "fondo",
+			"type": "vector",
+			"style": {},
+			"width": 100,
+			"height": 100,
+			"shapes": [
+				{
+					"x": 0,
+					"y": 0,
+					"id": "oscuridad",
+					"fill": "#080E0C",
+					"kind": "rect",
+					"width": 1600,
+					"height": 900
+				},
+				{
+					"d": "M 0 90 H 1600 M 0 180 H 1600 M 0 270 H 1600 M 0 360 H 1600 M 0 450 H 1600 M 0 540 H 1600 M 0 630 H 1600 M 0 720 H 1600 M 0 810 H 1600",
+					"id": "lineas",
+					"fill": "none",
+					"kind": "path",
+					"stroke": "var(--vm-accent)",
+					"opacity": 0.08,
+					"strokeWidth": 1
+				}
+			],
+			"content": "",
+			"viewBox": [
+				0,
+				0,
+				1600,
+				900
+			]
+		},
+		{
+			"x": 50,
+			"y": 15,
+			"id": "canal",
+			"type": "badge",
+			"style": {
+				"color": "var(--vm-accent)",
+				"fontSize": 14,
+				"textAlign": "center",
+				"fontFamily": "mono",
+				"letterSpacing": 3
+			},
+			"width": 72,
+			"height": 5,
+			"content": "RX / 00.0 MHz · PORTADORA AUSENTE"
+		},
+		{
+			"x": 50,
+			"y": 28,
+			"id": "estado",
+			"type": "title",
+			"split": {
+				"by": "chars"
+			},
+			"style": {
+				"color": "#EDF5E8",
+				"fontSize": 64,
+				"textAlign": "center",
+				"fontFamily": "mono",
+				"fontWeight": 800,
+				"letterSpacing": 6
+			},
+			"width": 86,
+			"height": 13,
+			"content": "SEÑAL PERDIDA"
+		},
+		{
+			"x": 57,
+			"y": 36.7,
+			"id": "titular",
+			"type": "title",
+			"split": {
+				"by": "chars"
+			},
+			"style": {
+				"color": "var(--vm-accent)",
+				"fontSize": 26,
+				"textAlign": "center",
+				"fontFamily": "mono",
+				"fontWeight": 600
+			},
+			"width": 88,
+			"height": 9,
+			"content": "{killer_name} cortó tu transmisión"
+		},
+		{
+			"x": 50,
+			"y": 55,
+			"id": "osciloscopio",
+			"type": "vector",
+			"style": {},
+			"width": 70,
+			"height": 16,
+			"shapes": [
+				{
+					"d": "M 0 45 H 700",
+					"id": "guia",
+					"dash": [
+						3,
+						9
+					],
+					"fill": "none",
+					"kind": "path",
+					"stroke": "#365042",
+					"strokeWidth": 1
+				},
+				{
+					"d": "M 0 45 L 70 45 L 100 24 L 125 66 L 155 10 L 185 80 L 215 35 L 245 55 L 280 45 L 350 45 L 395 15 L 425 75 L 455 28 L 485 62 L 520 45 L 700 45",
+					"id": "onda",
+					"fill": "none",
+					"kind": "path",
+					"stroke": "var(--vm-accent)",
+					"strokeWidth": 3,
+					"strokeLinecap": "round",
+					"strokeLinejoin": "round"
+				},
+				{
+					"d": "M 0 45 L 70 45 L 100 45 L 125 45 L 155 45 L 185 45 L 215 45 L 245 45 L 280 45 L 350 45 L 395 45 L 425 45 L 455 45 L 485 45 L 520 45 L 700 45",
+					"id": "silencio",
+					"fill": "none",
+					"kind": "path",
+					"stroke": "var(--vm-accent)",
+					"opacity": 0,
+					"strokeWidth": 3
+				}
+			],
+			"content": "",
+			"viewBox": [
+				0,
+				0,
+				700,
+				90
+			]
+		},
+		{
+			"x": 43,
+			"y": 68,
+			"id": "pulso-1",
+			"type": "vector",
+			"group": "paquetes",
+			"style": {},
+			"width": 1.2,
+			"height": 3,
+			"shapes": [
+				{
+					"x": 0,
+					"y": 0,
+					"id": "barra",
+					"fill": "var(--vm-accent)",
+					"kind": "rect",
+					"width": 8,
+					"height": 12
+				}
+			],
+			"content": "",
+			"viewBox": [
+				0,
+				0,
+				8,
+				12
+			]
+		},
+		{
+			"x": 45.8,
+			"y": 68,
+			"id": "pulso-2",
+			"type": "vector",
+			"group": "paquetes",
+			"style": {},
+			"width": 1.2,
+			"height": 3,
+			"shapes": [
+				{
+					"x": 0,
+					"y": 0,
+					"id": "barra",
+					"fill": "var(--vm-accent)",
+					"kind": "rect",
+					"width": 8,
+					"height": 12
+				}
+			],
+			"content": "",
+			"viewBox": [
+				0,
+				0,
+				8,
+				12
+			]
+		},
+		{
+			"x": 48.6,
+			"y": 68,
+			"id": "pulso-3",
+			"type": "vector",
+			"group": "paquetes",
+			"style": {},
+			"width": 1.2,
+			"height": 3,
+			"shapes": [
+				{
+					"x": 0,
+					"y": 0,
+					"id": "barra",
+					"fill": "var(--vm-accent)",
+					"kind": "rect",
+					"width": 8,
+					"height": 12
+				}
+			],
+			"content": "",
+			"viewBox": [
+				0,
+				0,
+				8,
+				12
+			]
+		},
+		{
+			"x": 51.4,
+			"y": 68,
+			"id": "pulso-4",
+			"type": "vector",
+			"group": "paquetes",
+			"style": {},
+			"width": 1.2,
+			"height": 3,
+			"shapes": [
+				{
+					"x": 0,
+					"y": 0,
+					"id": "barra",
+					"fill": "var(--vm-accent)",
+					"kind": "rect",
+					"width": 8,
+					"height": 12
+				}
+			],
+			"content": "",
+			"viewBox": [
+				0,
+				0,
+				8,
+				12
+			]
+		},
+		{
+			"x": 54.2,
+			"y": 68,
+			"id": "pulso-5",
+			"type": "vector",
+			"group": "paquetes",
+			"style": {},
+			"width": 1.2,
+			"height": 3,
+			"shapes": [
+				{
+					"x": 0,
+					"y": 0,
+					"id": "barra",
+					"fill": "var(--vm-accent)",
+					"kind": "rect",
+					"width": 8,
+					"height": 12
+				}
+			],
+			"content": "",
+			"viewBox": [
+				0,
+				0,
+				8,
+				12
+			]
+		},
+		{
+			"x": 57,
+			"y": 68,
+			"id": "pulso-6",
+			"type": "vector",
+			"group": "paquetes",
+			"style": {},
+			"width": 1.2,
+			"height": 3,
+			"shapes": [
+				{
+					"x": 0,
+					"y": 0,
+					"id": "barra",
+					"fill": "var(--vm-accent)",
+					"kind": "rect",
+					"width": 8,
+					"height": 12
+				}
+			],
+			"content": "",
+			"viewBox": [
+				0,
+				0,
+				8,
+				12
+			]
+		},
+		{
+			"x": 50,
+			"y": 81,
+			"id": "reaparecer",
+			"type": "action_button",
+			"style": {},
+			"width": 28,
+			"action": "respawn",
+			"height": 8,
+			"content": "REAPARECER"
+		},
+		{
+			"x": 50,
+			"y": 91,
+			"id": "nota",
+			"type": "text",
+			"style": {
+				"color": "#8B9D91",
+				"fontSize": 12,
+				"textAlign": "center",
+				"fontFamily": "mono",
+				"letterSpacing": 3
+			},
+			"width": 70,
+			"height": 4,
+			"content": "TU FRECUENCIA SIGUE DISPONIBLE"
+		}
+	],
+	"params": {
+		"accent": {
+			"type": "color",
+			"label": "Frecuencia",
+			"value": "#B8FF65"
+		}
+	},
+	"timeline": [
+		{
+			"at": 0,
+			"ease": "linear",
+			"name": "Sintonizar canal",
+			"phase": "enter",
+			"target": "canal",
+			"duration": 700,
+			"properties": {
+				"opacity": [
+					0,
+					0.6,
+					0.2,
+					1
+				],
+				"translateX": [
+					"-2%",
+					"1%",
+					"0%"
+				]
+			}
+		},
+		{
+			"at": {
+				"label": "interferencia"
+			},
+			"ease": "outCubic",
+			"name": "Reconstruir aviso entre ruido",
+			"phase": "enter",
+			"target": "estado",
+			"stagger": {
+				"each": 35,
+				"from": "center"
+			},
+			"duration": 650,
+			"segments": "chars",
+			"properties": {
+				"opacity": [
+					0,
+					0.8,
+					0.3,
+					1
+				],
+				"scramble": [
+					1,
+					0
+				],
+				"translateY": [
+					"18%",
+					"-8%",
+					"0%"
+				]
+			}
+		},
+		{
+			"at": 700,
+			"ease": "outCubic",
+			"name": "Identificar al interruptor",
+			"phase": "enter",
+			"target": "titular",
+			"stagger": {
+				"each": 18,
+				"from": "first"
+			},
+			"duration": 600,
+			"segments": "chars",
+			"properties": {
+				"opacity": [
+					0,
+					1
+				],
+				"scramble": [
+					1,
+					0
+				],
+				"translateX": [
+					"35%",
+					"0%"
+				]
+			}
+		},
+		{
+			"at": 100,
+			"ease": "inOutSine",
+			"name": "Dibujar última transmisión",
+			"phase": "enter",
+			"shapes": [
+				"onda"
+			],
+			"target": "osciloscopio",
+			"duration": 1100,
+			"properties": {
+				"draw": [
+					"0 0",
+					"0 1"
+				]
+			}
+		},
+		{
+			"at": {
+				"label": "desconexion"
+			},
+			"ease": "inOutCubic",
+			"name": "Convertir onda en silencio",
+			"phase": "enter",
+			"shapes": [
+				"onda"
+			],
+			"target": "osciloscopio",
+			"duration": 850,
+			"properties": {
+				"morph": {
+					"to": "silencio"
+				}
+			}
+		},
+		{
+			"at": 1500,
+			"ease": "outCubic",
+			"name": "Recibir seis paquetes en cadena",
+			"group": "paquetes",
+			"phase": "enter",
+			"stagger": {
+				"each": 110,
+				"from": "first"
+			},
+			"duration": 400,
+			"properties": {
+				"scaleY": [
+					0.1,
+					1.3,
+					1
+				],
+				"opacity": [
+					0,
+					1
+				],
+				"translateY": [
+					"70%",
+					"0%"
+				]
+			}
+		},
+		{
+			"at": {
+				"label": "reconexion"
+			},
+			"ease": "outCubic",
+			"name": "Ofrecer reconexión",
+			"phase": "enter",
+			"target": "reaparecer",
+			"duration": 500,
+			"properties": {
+				"opacity": [
+					0,
+					1
+				],
+				"translateY": [
+					"20%",
+					"0%"
+				]
+			}
+		},
+		{
+			"at": 2400,
+			"ease": "outSine",
+			"name": "Frecuencia disponible",
+			"phase": "enter",
+			"target": "nota",
+			"duration": 600,
+			"properties": {
+				"opacity": [
+					0,
+					1
+				]
+			}
+		},
+		{
+			"at": 0,
+			"ease": "inOutSine",
+			"name": "Búsqueda secuencial de portadora",
+			"group": "paquetes",
+			"phase": "ambient",
+			"stagger": {
+				"each": 140,
+				"from": "first"
+			},
+			"duration": 1800,
+			"properties": {
+				"scaleY": [
+					0.7,
+					0.85,
+					1.1,
+					0.85,
+					0.7
+				],
+				"opacity": [
+					0.2,
+					0.35,
+					1,
+					0.35,
+					0.2
+				]
+			}
+		},
+		{
+			"at": 0,
+			"ease": "linear",
+			"name": "Interferencia residual",
+			"phase": "ambient",
+			"target": "estado",
+			"duration": 4800,
+			"properties": {
+				"opacity": [
+					1,
+					1,
+					1,
+					0.88,
+					0.95,
+					1,
+					1,
+					1
+				],
+				"translateX": [
+					"0%",
+					"0%",
+					"0%",
+					"0.25%",
+					"-0.2%",
+					"0%",
+					"0%",
+					"0%"
+				]
+			}
+		},
+		{
+			"at": 0,
+			"ease": "inOutSine",
+			"name": "Respirar sobre la línea muerta",
+			"phase": "ambient",
+			"shapes": [
+				"onda"
+			],
+			"target": "osciloscopio",
+			"duration": 3000,
+			"properties": {
+				"opacity": [
+					0.35,
+					0.8,
+					0.35
+				]
+			}
+		},
+		{
+			"at": 0,
+			"ease": "inCubic",
+			"name": "Cerrar transmisión",
+			"phase": "exit",
+			"targets": [
+				"canal",
+				"estado",
+				"titular",
+				"osciloscopio",
+				"reaparecer",
+				"nota"
+			],
+			"duration": 350,
+			"properties": {
+				"scaleY": [
+					1,
+					0.04
+				],
+				"opacity": [
+					1,
+					0
+				]
+			}
+		},
+		{
+			"at": 0,
+			"ease": "linear",
+			"name": "Apagar paquetes",
+			"group": "paquetes",
+			"phase": "exit",
+			"stagger": {
+				"each": 35,
+				"from": "last"
+			},
+			"duration": 180,
+			"properties": {
+				"opacity": [
+					1,
+					0
+				]
+			}
+		},
+		{
+			"at": 0,
+			"phase": "ambient",
+			"effect": "pulso",
+			"target": "osciloscopio",
+			"options": {},
+			"duration": 600
+		}
+	],
+	"intensity": 1,
+	"durationMs": 6000,
+	"schemaVersion": 2,
+	"compatibleTypes": [
+		"death"
+	]
+}

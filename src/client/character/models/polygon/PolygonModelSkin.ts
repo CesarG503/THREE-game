@@ -3,8 +3,10 @@ import type { ICharacterModel } from "../../../types";
 import { AnimationRegistry } from "../animations/AnimationSystem";
 import type { AnimationState, LimbParts } from "../animations/AnimationSystem";
 import { LimbBender } from "../bending/LimbBender";
+import { EmotePlayer } from "../../emotes/EmotePlayer";
 import "../animations/ClassicAnimationSystem";
 import "../animations/StylizedAnimationSystem";
+import { DEFAULT_POLYGON_SKIN_URL } from "../../../platform/skinPreferences";
 
 export class PolygonModelSkin implements ICharacterModel {
   scene: THREE.Scene;
@@ -51,6 +53,9 @@ export class PolygonModelSkin implements ICharacterModel {
   limbBending: "none" | "jelly" | "joint";
   airJumpTriggered: boolean;
 
+  /** Dances and emotes, layered on top of the animation system. */
+  emotePlayer = new EmotePlayer();
+
   constructor(scene: THREE.Scene, isLocal = true) {
     this.scene = scene;
     this.isLocal = isLocal;
@@ -80,9 +85,7 @@ export class PolygonModelSkin implements ICharacterModel {
     this.rightLegGroup = null;
     this.leftLegGroup = null;
 
-    // Default Skin URL (Steve)
-    this.skinUrl =
-      "https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.19.3/assets/minecraft/textures/entity/player/wide/steve.png";
+    this.skinUrl = DEFAULT_POLYGON_SKIN_URL;
 
     this.attackWeight = 0;
     this.targetHeadPitch = 0;
@@ -141,10 +144,12 @@ export class PolygonModelSkin implements ICharacterModel {
     this.upperBodyGroup = new THREE.Group();
     this.contentGroup.add(this.upperBodyGroup);
 
-    const texture = this.textureLoader.load(this.skinUrl);
-    texture.magFilter = THREE.NearestFilter;
-    texture.minFilter = THREE.NearestFilter;
-    texture.colorSpace = THREE.SRGBColorSpace;
+    const texture = this.skinUrl ? this.textureLoader.load(this.skinUrl) : null;
+    if (texture) {
+      texture.magFilter = THREE.NearestFilter;
+      texture.minFilter = THREE.NearestFilter;
+      texture.colorSpace = THREE.SRGBColorSpace;
+    }
 
     const material = new THREE.MeshStandardMaterial({
       map: texture,
@@ -713,6 +718,7 @@ export class PolygonModelSkin implements ICharacterModel {
     };
 
     const animationManager = AnimationRegistry.get(this.animationStyle) || AnimationRegistry.get("classic")!;
+    this.emotePlayer.beforeBase();
     animationManager.update(parts, animState, this);
 
     // 4. Apply limb bending (flexibility of limbs)
@@ -821,6 +827,9 @@ export class PolygonModelSkin implements ICharacterModel {
         this.heldItemMesh.rotation.set(Math.PI / 2, 1.5, 0);
       }
     }
+
+    // 5. Emotes and dances go on top of the finished base pose.
+    this.emotePlayer.apply(this, dt);
   }
 
   explodeBodyParts(duration: number) {
@@ -866,6 +875,9 @@ export class PolygonModelSkin implements ICharacterModel {
       
       cloneObj.traverse((child: any) => {
         if (child.isMesh && child.material) {
+          // Debris is disposed on respawn; it must not dispose geometry still
+          // owned by the live character model.
+          if (child.geometry) child.geometry = child.geometry.clone();
           child.material = child.material.clone();
         }
       });

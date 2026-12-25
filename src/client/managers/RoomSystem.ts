@@ -1,3 +1,4 @@
+import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
 import * as THREE from "three";
 
 export class RoomSystem {
@@ -151,7 +152,7 @@ export class RoomSystem {
 					this.indoorObjects.push(obj);
 					// Clone materials for indoor objects so we don't accidentally share state with exterior objects
 					obj.traverse((child: any) => {
-						if (child.isMesh && child.material) {
+						if (child.isMesh && child.material && !child.userData.isRoadSector) {
 							if (Array.isArray(child.material)) {
 								child.material = child.material.map(m => m.clone());
 							} else {
@@ -262,6 +263,7 @@ export class RoomSystem {
 				 objB.userData.mapObjectType === "damage_controller" ||
 				 objB.userData.mapObjectType === "interaction_button" ||
 				 objB.userData.mapObjectType === "interactive_collision" ||
+				 objB.userData.mapObjectType === CHECKPOINT ||
 				 objB.userData.mapObjectType === "target")
 			) {
 				continue;
@@ -306,6 +308,7 @@ export class RoomSystem {
 				 objB.userData.mapObjectType === "damage_controller" ||
 				 objB.userData.mapObjectType === "interaction_button" ||
 				 objB.userData.mapObjectType === "interactive_collision" ||
+				 objB.userData.mapObjectType === CHECKPOINT ||
 				 objB.userData.mapObjectType === "target")
 			) {
 				continue;

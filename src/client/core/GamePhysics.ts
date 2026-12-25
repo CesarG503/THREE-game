@@ -1,4 +1,6 @@
-import { motorbikeCollider } from "../vehicles/MotorbikePhysics";
+import { isShaderProp } from "../fx/ShaderProps";
+import type { MotorbikeVisual } from "../vehicles/MotorbikeModel";
+import { motorbikeBodies, motorbikeCollider } from "../vehicles/MotorbikePhysics";
 import { curvatureCollider, supportsCurvature } from "../utils/CurvatureUtils";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
@@ -21,7 +23,12 @@ export const getTubeSegments = (scale: any) => {
 };
 
 export function regenerateObjectPhysics(this: Game, objectMesh: THREE.Object3D) {
-	if (!objectMesh || !this.world) return;
+	if (!objectMesh || !this.world || objectMesh.userData.mapObjectType==="paint_area") return;
+	if (objectMesh.userData.isRoadTrack && (objectMesh as any).rebuildRoadPhysics) {
+        (objectMesh as any).syncTransformFromMesh();
+        (objectMesh as any).rebuildRoadPhysics();
+        return;
+    }
 
 	if (objectMesh.userData.rigidBody) {
 		this.world.removeRigidBody(objectMesh.userData.rigidBody);
@@ -37,12 +44,15 @@ export function regenerateObjectPhysics(this: Game, objectMesh: THREE.Object3D) 
 	const rigidBody = this.world.createRigidBody(bodyDesc);
 	objectMesh.userData.rigidBody = rigidBody;
 
+	if (isShaderProp(objectMesh.userData.mapObjectType) || objectMesh.userData.mapObjectType === "grass") return;
+
 	let colDesc: any;
 	if (supportsCurvature(objectMesh.userData.mapObjectType) && dims.curvature?.enabled && (objectMesh as THREE.Mesh).geometry) {
 		colDesc = curvatureCollider((objectMesh as THREE.Mesh).geometry, RAPIER);
 		this.world.createCollider(colDesc, rigidBody);
 	} else if (objectMesh.userData.mapObjectType === "motorbike") {
 		this.world.createCollider(motorbikeCollider(dims), rigidBody);
+		motorbikeBodies.set(rigidBody, objectMesh as MotorbikeVisual);
 	} else if (objectMesh.userData.mapObjectType === "ramp") {
 		colDesc = RampUtils.createColliderDesc(dims, RAPIER);
 		this.world.createCollider(colDesc, rigidBody);
@@ -132,6 +142,23 @@ export function regenerateObjectPhysics(this: Game, objectMesh: THREE.Object3D) 
 				}
 			}
 		});
+	} else if (objectMesh.userData.mapObjectType === "road_track") {
+		if (objectMesh.geometry) {
+			const positions = objectMesh.geometry.getAttribute("position");
+			if (positions && positions.count > 0) {
+				const vertices = new Float32Array(positions.count * 3);
+				for (let i = 0; i < positions.count; i++) {
+					vertices.set([positions.getX(i), positions.getY(i), positions.getZ(i)], i * 3);
+				}
+				const indices = objectMesh.geometry.index
+					? new Uint32Array(objectMesh.geometry.index.array)
+					: Uint32Array.from({ length: positions.count }, (_, i) => i);
+				colDesc = RAPIER.ColliderDesc.trimesh(vertices, indices);
+				colDesc.setFriction(1.3);
+				colDesc.setRestitution(0.05);
+				this.world.createCollider(colDesc, rigidBody);
+			}
+		}
 	} else {
 		colDesc = RAPIER.ColliderDesc.cuboid(dims.x / 2, dims.y / 2, dims.z / 2);
 		this.world.createCollider(colDesc, rigidBody);

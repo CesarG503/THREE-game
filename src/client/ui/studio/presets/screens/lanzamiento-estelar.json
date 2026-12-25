@@ -1,0 +1,804 @@
+{
+  "schemaVersion": 2,
+  "name": "Lanzamiento estelar",
+  "compatibleTypes": [
+    "loading"
+  ],
+  "durationMs": 9000,
+  "speed": 1,
+  "intensity": 1,
+  "params": {
+    "accent": {
+      "type": "color",
+      "label": "Lima Viper",
+      "value": "#c8ff4b"
+    },
+    "exhaust": {
+      "type": "color",
+      "label": "Plasma",
+      "value": "#ff9d45"
+    }
+  },
+  "layers": [
+    {
+      "id": "fondo-espacial",
+      "type": "panel",
+      "x": 50,
+      "y": 50,
+      "width": 100,
+      "height": 100,
+      "style": {
+        "backgroundColor": "#050914"
+      }
+    },
+    {
+      "id": "campo-estelar",
+      "type": "vector",
+      "x": 50,
+      "y": 50,
+      "width": 100,
+      "height": 100,
+      "viewBox": [
+        0,
+        0,
+        100,
+        100
+      ],
+      "shapes": [
+        {
+          "id": "estrella-01",
+          "kind": "circle",
+          "cx": 17,
+          "cy": 9,
+          "r": 1.2,
+          "fill": "#c8ff4b",
+          "opacity": 0.85
+        },
+        {
+          "id": "estrella-02",
+          "kind": "circle",
+          "cx": 54,
+          "cy": 62,
+          "r": 0.4,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-03",
+          "kind": "circle",
+          "cx": 91,
+          "cy": 23,
+          "r": 0.4,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-04",
+          "kind": "circle",
+          "cx": 32,
+          "cy": 76,
+          "r": 0.72,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-05",
+          "kind": "circle",
+          "cx": 69,
+          "cy": 37,
+          "r": 0.4,
+          "fill": "#c8ff4b",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-06",
+          "kind": "circle",
+          "cx": 10,
+          "cy": 90,
+          "r": 0.4,
+          "fill": "#d7e8ff",
+          "opacity": 0.85
+        },
+        {
+          "id": "estrella-07",
+          "kind": "circle",
+          "cx": 47,
+          "cy": 51,
+          "r": 0.72,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-08",
+          "kind": "circle",
+          "cx": 84,
+          "cy": 12,
+          "r": 1.2,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-09",
+          "kind": "circle",
+          "cx": 25,
+          "cy": 65,
+          "r": 0.4,
+          "fill": "#c8ff4b",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-10",
+          "kind": "circle",
+          "cx": 62,
+          "cy": 26,
+          "r": 0.72,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-11",
+          "kind": "circle",
+          "cx": 3,
+          "cy": 79,
+          "r": 0.4,
+          "fill": "#d7e8ff",
+          "opacity": 0.85
+        },
+        {
+          "id": "estrella-12",
+          "kind": "circle",
+          "cx": 40,
+          "cy": 40,
+          "r": 0.4,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-13",
+          "kind": "circle",
+          "cx": 77,
+          "cy": 1,
+          "r": 0.72,
+          "fill": "#c8ff4b",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-14",
+          "kind": "circle",
+          "cx": 18,
+          "cy": 54,
+          "r": 0.4,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-15",
+          "kind": "circle",
+          "cx": 55,
+          "cy": 15,
+          "r": 1.2,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-16",
+          "kind": "circle",
+          "cx": 92,
+          "cy": 68,
+          "r": 0.72,
+          "fill": "#d7e8ff",
+          "opacity": 0.85
+        },
+        {
+          "id": "estrella-17",
+          "kind": "circle",
+          "cx": 33,
+          "cy": 29,
+          "r": 0.4,
+          "fill": "#c8ff4b",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-18",
+          "kind": "circle",
+          "cx": 70,
+          "cy": 82,
+          "r": 0.4,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-19",
+          "kind": "circle",
+          "cx": 11,
+          "cy": 43,
+          "r": 0.72,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-20",
+          "kind": "circle",
+          "cx": 48,
+          "cy": 4,
+          "r": 0.4,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-21",
+          "kind": "circle",
+          "cx": 85,
+          "cy": 57,
+          "r": 0.4,
+          "fill": "#c8ff4b",
+          "opacity": 0.85
+        },
+        {
+          "id": "estrella-22",
+          "kind": "circle",
+          "cx": 26,
+          "cy": 18,
+          "r": 1.2,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-23",
+          "kind": "circle",
+          "cx": 63,
+          "cy": 71,
+          "r": 0.4,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-24",
+          "kind": "circle",
+          "cx": 4,
+          "cy": 32,
+          "r": 0.4,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-25",
+          "kind": "circle",
+          "cx": 41,
+          "cy": 85,
+          "r": 0.72,
+          "fill": "#c8ff4b",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-26",
+          "kind": "circle",
+          "cx": 78,
+          "cy": 46,
+          "r": 0.4,
+          "fill": "#d7e8ff",
+          "opacity": 0.85
+        },
+        {
+          "id": "estrella-27",
+          "kind": "circle",
+          "cx": 19,
+          "cy": 7,
+          "r": 0.4,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-28",
+          "kind": "circle",
+          "cx": 56,
+          "cy": 60,
+          "r": 0.72,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-29",
+          "kind": "circle",
+          "cx": 93,
+          "cy": 21,
+          "r": 1.2,
+          "fill": "#c8ff4b",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-30",
+          "kind": "circle",
+          "cx": 34,
+          "cy": 74,
+          "r": 0.4,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-31",
+          "kind": "circle",
+          "cx": 71,
+          "cy": 35,
+          "r": 0.72,
+          "fill": "#d7e8ff",
+          "opacity": 0.85
+        },
+        {
+          "id": "estrella-32",
+          "kind": "circle",
+          "cx": 12,
+          "cy": 88,
+          "r": 0.4,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-33",
+          "kind": "circle",
+          "cx": 49,
+          "cy": 49,
+          "r": 0.4,
+          "fill": "#c8ff4b",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-34",
+          "kind": "circle",
+          "cx": 86,
+          "cy": 10,
+          "r": 0.72,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-35",
+          "kind": "circle",
+          "cx": 27,
+          "cy": 63,
+          "r": 0.4,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-36",
+          "kind": "circle",
+          "cx": 64,
+          "cy": 24,
+          "r": 1.2,
+          "fill": "#d7e8ff",
+          "opacity": 0.85
+        },
+        {
+          "id": "estrella-37",
+          "kind": "circle",
+          "cx": 5,
+          "cy": 77,
+          "r": 0.72,
+          "fill": "#c8ff4b",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-38",
+          "kind": "circle",
+          "cx": 42,
+          "cy": 38,
+          "r": 0.4,
+          "fill": "#d7e8ff",
+          "opacity": 0.42
+        }
+      ]
+    },
+    {
+      "id": "estela-cohete",
+      "type": "vector",
+      "x": 50,
+      "y": 56,
+      "width": 26,
+      "height": 52,
+      "viewBox": [
+        0,
+        0,
+        100,
+        100
+      ],
+      "shapes": [
+        {
+          "id": "estela-cian",
+          "kind": "path",
+          "d": "M50 46 C42 58 42 72 50 100 C58 72 58 58 50 46Z",
+          "fill": "#20d9ff",
+          "opacity": 0.28
+        },
+        {
+          "id": "estela-calida",
+          "kind": "path",
+          "d": "M50 48 C46 60 47 74 50 90 C54 74 54 60 50 48Z",
+          "fill": "var(--vm-exhaust)",
+          "opacity": 0.72
+        }
+      ]
+    },
+    {
+      "id": "cohete",
+      "type": "vector",
+      "x": 50,
+      "y": 50,
+      "width": 23,
+      "height": 43,
+      "viewBox": [
+        0,
+        0,
+        100,
+        100
+      ],
+      "shapes": [
+        {
+          "id": "casco",
+          "kind": "path",
+          "d": "M50 5 C67 24 71 43 67 69 L33 69 C29 43 33 24 50 5Z",
+          "fill": "#edf4ff"
+        },
+        {
+          "id": "nariz",
+          "kind": "path",
+          "d": "M50 5 C60 17 64 26 66 35 L34 35 C36 26 40 17 50 5Z",
+          "fill": "var(--vm-accent)"
+        },
+        {
+          "id": "ventana-marco",
+          "kind": "circle",
+          "cx": 50,
+          "cy": 42,
+          "r": 10,
+          "fill": "#17334a"
+        },
+        {
+          "id": "ventana",
+          "kind": "circle",
+          "cx": 50,
+          "cy": 42,
+          "r": 7,
+          "fill": "#73e9ff"
+        },
+        {
+          "id": "ala-izq",
+          "kind": "polygon",
+          "points": [
+            [
+              34,
+              55
+            ],
+            [
+              12,
+              82
+            ],
+            [
+              36,
+              74
+            ]
+          ],
+          "fill": "var(--vm-accent)"
+        },
+        {
+          "id": "ala-der",
+          "kind": "polygon",
+          "points": [
+            [
+              66,
+              55
+            ],
+            [
+              88,
+              82
+            ],
+            [
+              64,
+              74
+            ]
+          ],
+          "fill": "var(--vm-accent)"
+        },
+        {
+          "id": "boquilla",
+          "kind": "rect",
+          "x": 42,
+          "y": 68,
+          "width": 16,
+          "height": 8,
+          "fill": "#8795aa"
+        },
+        {
+          "id": "vent-linea",
+          "kind": "rect",
+          "x": 43,
+          "y": 58,
+          "width": 14,
+          "height": 2,
+          "fill": "#b3c7da",
+          "opacity": 0.8
+        }
+      ]
+    },
+    {
+      "id": "llama",
+      "type": "vector",
+      "x": 50,
+      "y": 70,
+      "width": 10,
+      "height": 20,
+      "viewBox": [
+        0,
+        0,
+        100,
+        100
+      ],
+      "shapes": [
+        {
+          "id": "llama-ext",
+          "kind": "path",
+          "d": "M50 0 C76 31 74 76 50 100 C26 76 24 31 50 0Z",
+          "fill": "var(--vm-accent)"
+        },
+        {
+          "id": "llama-int",
+          "kind": "path",
+          "d": "M50 12 C66 39 61 72 50 88 C39 72 34 39 50 12Z",
+          "fill": "#fff4be"
+        }
+      ]
+    },
+    {
+      "id": "titulo-carga",
+      "type": "title",
+      "x": 50,
+      "y": 16,
+      "width": 74,
+      "height": 10,
+      "content": "LANZAMIENTO ORBITAL",
+      "style": {
+        "fontFamily": "display",
+        "fontSize": 42,
+        "fontWeight": 900,
+        "color": "#f5f7ff",
+        "textAlign": "center",
+        "letterSpacing": 3
+      }
+    },
+    {
+      "id": "nombre-mapa",
+      "type": "text",
+      "x": 50,
+      "y": 27,
+      "width": 70,
+      "height": 5,
+      "content": "{map_name}",
+      "style": {
+        "fontFamily": "mono",
+        "fontSize": 14,
+        "fontWeight": 700,
+        "color": "var(--vm-accent)",
+        "textAlign": "center",
+        "letterSpacing": 2
+      }
+    },
+    {
+      "id": "firmware",
+      "type": "text",
+      "x": 50,
+      "y": 88,
+      "width": 70,
+      "height": 4,
+      "content": "ASCENSO · NAVEGACIÓN · ACOPLE",
+      "style": {
+        "fontFamily": "mono",
+        "fontSize": 11,
+        "fontWeight": 700,
+        "color": "#a7bbd4",
+        "textAlign": "center",
+        "letterSpacing": 2
+      }
+    }
+  ],
+  "timeline": [
+    {
+      "target": "cohete",
+      "phase": "enter",
+      "at": 0,
+      "duration": 1600,
+      "properties": {
+        "translateY": [
+          18,
+          0
+        ],
+        "scale": [
+          0.72,
+          1
+        ],
+        "rotate": [
+          -7,
+          0
+        ]
+      },
+      "keyframeTimes": {
+        "translateY": [
+          0,
+          1600
+        ],
+        "scale": [
+          0,
+          1600
+        ],
+        "rotate": [
+          0,
+          1600
+        ]
+      },
+      "ease": "outBack"
+    },
+    {
+      "target": "estela-cohete",
+      "phase": "enter",
+      "at": 160,
+      "duration": 1300,
+      "properties": {
+        "opacity": [
+          0,
+          0.75
+        ],
+        "scaleY": [
+          0.2,
+          1.25
+        ]
+      },
+      "keyframeTimes": {
+        "opacity": [
+          0,
+          1300
+        ],
+        "scaleY": [
+          0,
+          1300
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "llama",
+      "phase": "ambient",
+      "at": 0,
+      "duration": 760,
+      "properties": {
+        "scaleY": [
+          0.78,
+          1.18
+        ],
+        "opacity": [
+          0.72,
+          1
+        ]
+      },
+      "keyframeTimes": {
+        "scaleY": [
+          0,
+          760
+        ],
+        "opacity": [
+          0,
+          760
+        ]
+      },
+      "ease": "inOutSine",
+      "alternate": true
+    },
+    {
+      "target": "campo-estelar",
+      "phase": "ambient",
+      "at": 0,
+      "duration": 9000,
+      "properties": {
+        "translateY": [
+          0,
+          18
+        ],
+        "opacity": [
+          0.55,
+          1
+        ]
+      },
+      "keyframeTimes": {
+        "translateY": [
+          0,
+          9000
+        ],
+        "opacity": [
+          0,
+          9000
+        ]
+      },
+      "ease": "linear",
+      "alternate": true
+    },
+    {
+      "target": "titulo-carga",
+      "phase": "enter",
+      "at": 0,
+      "duration": 780,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          -12,
+          0
+        ]
+      },
+      "keyframeTimes": {
+        "opacity": [
+          0,
+          780
+        ],
+        "translateY": [
+          0,
+          780
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "nombre-mapa",
+      "phase": "enter",
+      "at": 320,
+      "duration": 620,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          8,
+          0
+        ]
+      },
+      "keyframeTimes": {
+        "opacity": [
+          0,
+          620
+        ],
+        "translateY": [
+          0,
+          620
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "firmware",
+      "phase": "enter",
+      "at": 750,
+      "duration": 550,
+      "properties": {
+        "opacity": [
+          0,
+          0.9
+        ],
+        "translateY": [
+          6,
+          0
+        ]
+      },
+      "keyframeTimes": {
+        "opacity": [
+          0,
+          550
+        ],
+        "translateY": [
+          0,
+          550
+        ]
+      },
+      "ease": "outCubic"
+    }
+  ]
+}

@@ -78,6 +78,8 @@ export interface WeaponConfig {
 	recoilMode?: string;
 	equippedHand?: "left" | "right";
 	rebote?: boolean;
+	maxBounces?: number;
+	liquid?: Partial<import("../../../server/shared/shotLiquid").ShotLiquid>;
 	hasImpactEffect?: boolean;
 	customTracerVFX?: string;
 	tracerDestroyOnCollision?: boolean;
@@ -85,12 +87,17 @@ export interface WeaponConfig {
 	tracerCollisionVFX?: string;
 	customImpactVFX?: string;
 	hasTrajectoryLine?: boolean;
+	blast?: Partial<import("../../../server/shared/shotBlast").ShotBlast>;
+	shotStyle?: Partial<import("../../../server/shared/shotStyle").ShotStyle>;
+	aimGuide?: boolean;
+	compensateDrop?: boolean;
 	maxScope?: number;
 	hasPlayerImpulseUp?: boolean;
 	playerImpulseUpForce?: number;
 	playerImpulseUpAirReduction?: number;
 	hasPlayerImpulseBack?: boolean;
 	playerImpulseBackForce?: number;
+	muzzleOffset?: import("../weapons/Muzzle").MuzzleOffset;
 	modelOffset?: Vector3;
 	modelRotation?: Vector3;
 }

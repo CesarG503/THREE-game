@@ -27,7 +27,44 @@ export type UIPresetPosition =
 
 export type UIPosition = UIPresetPosition | UIPositionObject;
 
+export type RaceArrowState = "next" | "wrong" | "missing";
+
 export interface HUDConfig {
+    showPaintScore?: boolean;
+    paintScoreOwn?: boolean;
+    paintScoreHidden?: string[];
+    paintScoreMeters?: boolean;
+    paintScoreWidth?: number;
+    paintScoreHeight?: number;
+    paintScorePos?: UIPosition;
+    showRaceDirection?: boolean;
+    raceDirectionArrowOnly?: boolean;
+    raceDirectionAlways?: boolean;
+    raceDirectionStyles?: Partial<Record<RaceArrowState, { color: string; size: number }>>;
+    raceDirectionMissing?: boolean;
+    raceDirectionPos?: UIPosition;
+    raceDirectionWidth?: number;
+    raceDirectionHeight?: number;
+    showRaceNotice?: boolean;
+    raceNoticePos?: UIPosition;
+    raceNoticeWidth?: number;
+    raceNoticeHeight?: number;
+    showRaceStandings?: boolean;
+    raceStandingsPos?: UIPosition;
+    raceStandingsWidth?: number;
+    raceStandingsHeight?: number;
+    showRacePosition?: boolean;
+    racePositionPos?: UIPosition;
+    racePositionWidth?: number;
+    racePositionHeight?: number;
+    showRaceMinimap?: boolean;
+    raceMinimapPos?: UIPosition;
+    raceMinimapWidth?: number;
+    raceMinimapHeight?: number;
+    showRaceLaps?: boolean;
+    raceLapsPos?: UIPosition;
+    raceLapsWidth?: number;
+    raceLapsHeight?: number;
     showVehicleSpeed?: boolean;
     vehicleSpeedPos?: UIPosition;
     vehicleSpeedWidth?: number;

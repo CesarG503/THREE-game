@@ -1,0 +1,3740 @@
+import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+
+// Full production Game/DOM/Three/Rapier. Only remote services and route bootstrap are isolated.
+const html = readFileSync('index.html', 'utf8').replace(/<script[^>]*src="\/src\/client\/main.ts"[^>]*><\/script>/, `<script type="module">
+import { Game } from '/src/client/Game.ts';
+import { Router } from '/src/client/routing/Router.ts';
+const router = new Router(); router.currentRoute = { mode: 'editor', roomId: 'E2E' };
+const init = Game.prototype.initGame;
+Game.prototype.initGame = function() {
+  init.call(this);
+  this.sceneManager.renderer.setPixelRatio(0.25);
+  this.sceneManager.renderer.shadowMap.enabled = false;
+};
+// This fixture bypasses main.ts, which normally dismisses the route cover.
+document.getElementById('viper-route-loading')?.remove();
+window.game = new Game(router);
+</script>`);
+
+async function openEditor(page: import('@playwright/test').Page) {
+  // The editor fixture does not need Vite hot reload.
+  await page.routeWebSocket(/:4178\/\?token=/, socket => socket.send(JSON.stringify({ type: 'connected' })));
+  page.on('console', msg => console.log('BROWSER:', msg.text()));
+  page.on('pageerror', err => console.log('PAGE ERROR:', err.message));
+  await page.route('**/api/**', route => route.fulfill({ json: { assets: [], prefabs: [], maps: [] } }));
+  await page.route('**/editor/E2E', route => route.fulfill({ contentType: 'text/html', body: html }));
+  await page.goto('/editor/E2E', { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => !!(window as any).game?.interaction && !!(window as any).game?.constructionMenu);
+}
+
+test.beforeEach(({ page }) => openEditor(page));
+
+const state = (page: any) => page.evaluate(() => {
+  const g = (window as any).game;
+  return { state: g.interaction.state, h: g.editorExplorer.isVisible, e: g.constructionMenu.isVisible,
+    inspector: g.objectInspector.isVisible, locked: !!document.pointerLockElement, paused: g.cameraController.isPaused,
+    attack: g.inputManager.keys.attack };
+});
+
+test('road transform controls open with H/right click and retain physics after map reload', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const panel = page.locator('#road-track-editor');
+  await expect(panel).toBeVisible();
+  await page.keyboard.press('h');
+  await expect(panel.getByText('ROTACIÓN (GRADOS)', { exact: true })).toBeVisible();
+  const inputs = panel.getByRole('region', { name: /Posición y rotación/ }).getByRole('spinbutton');
+  await expect(inputs).toHaveCount(6);
+  for (const [index, value] of ['240', '12.78', '-125', '20', '45', '-15'].entries()) {
+    await inputs.nth(index).fill(value);
+    await inputs.nth(index).press('Tab');
+  }
+  await panel.getByRole('button', { name: '+X', exact: true }).click();
+  await expect(inputs.first()).toHaveValue('240.50');
+  await panel.getByRole('button', { name: '+90°', exact: true }).nth(1).click();
+  await expect(inputs.nth(4)).toHaveValue('135.0');
+  await panel.getByText('Trazado', { exact: true }).click();
+  await panel.locator('canvas').first().click({ button: 'right', position: { x: 100, y: 100 } });
+  await expect(panel.getByText('ROTACIÓN (GRADOS)', { exact: true })).toBeVisible();
+  await page.screenshot({ path: 'test-results/road-transform-controls.png' });
+
+  const result = await page.evaluate(() => {
+    const g = (window as any).game;
+    const editor = g.constructionMenu.roadTrackEditor;
+    editor.syncToRoadObject();
+    editor.close();
+    const before = editor.currentRoad;
+    const saved = JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(saved);
+    const loaded = g.sceneManager.scene.children.find((o: any) => o.userData.isRoadTrack);
+    const body = loaded.userData.rigidBody;
+    return {
+      position: loaded.position.toArray(), expected: before.position.toArray(),
+      rotation: loaded.quaternion.toArray(), bodyRotation: Object.values(body.rotation()),
+      bodyPosition: Object.values(body.translation()),
+      geometryMatches: JSON.stringify(Array.from(loaded.geometry.attributes.position.array)) === JSON.stringify(Array.from(before.geometry.attributes.position.array))
+    };
+  });
+  expect(result.position).toEqual(result.expected);
+  expect(result.geometryMatches).toBe(true);
+  result.bodyPosition.forEach((v: number, i: number) => expect(v).toBeCloseTo(result.position[i], 4));
+  result.bodyRotation.forEach((v: number, i: number) => expect(v).toBeCloseTo(result.rotation[i], 4));
+});
+
+test('H/E, Escape priority, input focus, real pointer lock and canvas clicks', async ({ page }) => {
+  await page.evaluate(() => { (window as any).game.cameraController.isFirstPerson = true; });
+  await page.mouse.click(900, 600);
+  await expect.poll(async () => (await state(page)).locked).toBe(true);
+  await page.keyboard.press('h');
+  await expect.poll(async () => (await state(page)).locked).toBe(false);
+  await expect.poll(async () => (await state(page)).h).toBe(true);
+  await page.mouse.click(900, 600);
+  expect((await state(page)).locked).toBe(false);
+  expect((await state(page)).attack).toBe(false);
+  await page.keyboard.press('e');
+  expect((await state(page)).e).toBe(true);
+  await page.keyboard.press('Escape');
+  expect(await state(page)).toMatchObject({ e: false, h: true, paused: false, locked: false });
+  const input = page.locator('#editor-hierarchy-explorer input').first();
+  await input.fill(''); await input.press('h'); await input.press('e'); await input.press('w');
+  expect(await input.inputValue()).toBe('hew');
+  expect(await page.evaluate(() => (window as any).game.inputManager.keys.forward)).toBe(false);
+  await input.press('Escape');
+  expect((await state(page)).h).toBe(true);
+  await page.keyboard.press('h');
+  expect(await state(page)).toMatchObject({ h: false, locked: false });
+  await page.mouse.click(900, 600);
+  await expect.poll(async () => (await state(page)).locked).toBe(true);
+});
+
+test('Explorer contains deep trees across resize, scrolling, hide and reopen', async ({ page }) => {
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    let parent = null;
+    for (let i = 0; i < 45; i++) {
+      const group = g.editorHierarchy.createGroup(`Nuevo Grupo ${i}`, parent);
+      parent = group.id;
+    }
+  });
+  await page.keyboard.press('h');
+  for (const size of [{ width: 1280, height: 800 }, { width: 600, height: 420 }, { width: 300, height: 240 }]) {
+    await page.setViewportSize(size);
+    const box = await page.locator('#editor-hierarchy-explorer').boundingBox();
+    expect(box!.x + box!.width).toBeLessThanOrEqual(size.width);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(size.height);
+    const overflow = await page.evaluate(() => {
+      const panel = document.getElementById('editor-hierarchy-explorer')!;
+      return Array.from(panel.querySelectorAll('div')).some(el => el.scrollHeight > el.clientHeight && ['auto', 'scroll'].includes(getComputedStyle(el).overflowY));
+    });
+    expect(overflow).toBe(true);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.locator('#editor-hierarchy-explorer').hover();
+  await page.mouse.wheel(0, 2000);
+  await page.keyboard.press('h'); await page.keyboard.press('h');
+  await expect(page.locator('#editor-hierarchy-explorer')).toBeVisible();
+  await page.screenshot({ path: 'test-results/explorer-contained.png' });
+});
+
+test('selection opens Inspector without placing; closing stacked panels preserves free cursor', async ({ page }) => {
+  await page.evaluate(async () => {
+    const g = (window as any).game;
+    const THREE = await import('/node_modules/three/build/three.module.js' as string);
+    const pos = g.sceneManager.camera.position.clone().add(g.sceneManager.camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(4));
+    g._loadSingleMapObject({ uuid: 'e2e-wall', type: 'wall', color: 0x44aaff, originalScale: { x: 2, y: 2, z: 1 }, pos, rot: { x: 0, y: 0, z: 0 } });
+    // Slot 1 contains a wall. Choose an empty hand to test selection, not building.
+    g.inventoryManager.selectSlot(8);
+    g.__uses = 0; g.useCurrentItem = () => g.__uses++;
+  });
+  await page.keyboard.press('h');
+  await page.mouse.click(640, 400);
+  await expect.poll(async () => (await state(page)).inspector).toBe(true);
+  expect(await page.evaluate(() => (window as any).game.__uses)).toBe(0);
+  await page.keyboard.press('e'); await page.keyboard.press('Escape');
+  expect(await state(page)).toMatchObject({ e: false, inspector: true, h: true, locked: false, paused: false });
+  await page.keyboard.press('Escape');
+  expect(await state(page)).toMatchObject({ inspector: false, h: true, locked: false, paused: false });
+  await page.keyboard.press('Escape');
+  expect(await state(page)).toMatchObject({ h: false, locked: false, paused: false });
+});
+
+test('native tree drag reparenting releases ownership and survives close/reopen', async ({ page }) => {
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.editorHierarchy.createGroup('Drag source', null, 'drag-source');
+    g.editorHierarchy.createGroup('Drop target', null, 'drop-target');
+  });
+  await page.keyboard.press('h');
+  const rows = page.locator('#editor-hierarchy-explorer [draggable="true"]');
+  await rows.filter({ hasText: 'Drag source' }).dragTo(rows.filter({ hasText: 'Drop target' }));
+  await expect.poll(() => page.evaluate(() => (window as any).game.editorHierarchy.getNode('drag-source').parentId)).toBe('drop-target');
+  expect((await state(page)).state).not.toBe('tree-drag');
+  await page.keyboard.press('h'); await page.keyboard.press('h');
+  expect((await state(page)).locked).toBe(false);
+  await expect(rows.filter({ hasText: 'Drag source' })).toBeVisible();
+});
+
+test('held H does not toggle repeatedly; losing focus clears movement and stale drag state', async ({ page }) => {
+  await page.keyboard.down('h'); await page.keyboard.down('h'); await page.keyboard.up('h');
+  expect((await state(page)).h).toBe(true);
+  await page.keyboard.press('h');
+  await page.keyboard.down('w');
+  expect(await page.evaluate(() => (window as any).game.inputManager.keys.forward)).toBe(true);
+  // DOM blur notification is synthetic here; keyboard and subsequent UI actions are native.
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  expect(await page.evaluate(() => (window as any).game.inputManager.keys.forward)).toBe(false);
+  await page.keyboard.up('w');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.keyboard.press('h');
+  expect((await state(page)).h).toBe(true);
+});
+
+test('real transform handle owns the drag; E finalizes it without leaving input disabled', async ({ page }) => {
+  await page.evaluate(async () => {
+    const g = (window as any).game;
+    const THREE = await import('/node_modules/three/build/three.module.js' as string);
+    const pos = g.sceneManager.camera.position.clone().add(g.sceneManager.camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(6));
+    g._loadSingleMapObject({ uuid: 'gizmo-wall', type: 'wall', color: 0x44aaff, originalScale: { x: 2, y: 2, z: 1 }, pos, rot: { x: 0, y: 0, z: 0 } });
+    g.editorExplorer.show();
+    g.editorExplorer.selectNode('gizmo-wall');
+  });
+  const handle = await page.evaluate(async () => {
+    const g = (window as any).game;
+    const THREE = await import('/node_modules/three/build/three.module.js' as string);
+    const gizmo = g.objectInspector.transformGizmo;
+    gizmo.update(); gizmo.helper.updateMatrixWorld(true);
+    const picker = gizmo.controls._gizmo.picker.translate.children.find((m: any) => m.name === 'X');
+    picker.geometry.computeBoundingBox();
+    const point = picker.geometry.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(picker.matrixWorld).project(g.sceneManager.camera);
+    return { x: (point.x + 1) * innerWidth / 2, y: (1 - point.y) * innerHeight / 2 };
+  });
+  await page.mouse.move(handle.x, handle.y);
+  await page.mouse.down();
+  await expect.poll(async () => (await state(page)).state).toBe('gizmo-drag');
+  await page.mouse.move(handle.x + 50, handle.y + 15, { steps: 8 });
+  await page.keyboard.press('e');
+  await page.mouse.up();
+  expect((await state(page)).e).toBe(true);
+  expect(await page.evaluate(() => !!(window as any).game.objectInspector.transformGizmo.dragState)).toBe(false);
+  await page.keyboard.press('Escape');
+  expect(await page.evaluate(() => (window as any).game.inputManager.enabled)).toBe(true);
+  expect((await state(page)).locked).toBe(false);
+});
+
+test('comprehensive: movement with H open, coupling mode top boxes, and full group duplication', async ({ page }) => {
+  // 1. Verificar movimiento con H abierto
+  await page.keyboard.press('h');
+  expect((await state(page)).h).toBe(true);
+  expect((await state(page)).locked).toBe(false);
+
+  // WASD debe registrarse con H abierto
+  await page.keyboard.down('w');
+  expect(await page.evaluate(() => (window as any).game.inputManager.keys.forward)).toBe(true);
+  await page.keyboard.up('w');
+  expect(await page.evaluate(() => (window as any).game.inputManager.keys.forward)).toBe(false);
+
+  // Clic en canvas no dispara ataque
+  await page.mouse.click(800, 500);
+  expect(await page.evaluate(() => (window as any).game.inputManager.keys.attack)).toBe(false);
+
+  // 2. Activar modo Acoples
+  const btnCoupling = page.locator('#editor-hierarchy-explorer button:has-text("Acoples:")');
+  await btnCoupling.click();
+  expect(await page.evaluate(() => (window as any).game.editorGroupManager.isCouplingMode())).toBe(true);
+
+  // 3. Crear grupo con 2 objetos y probar duplicación completa
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const group = g.editorHierarchy.createGroup('Complejo Alpha', null, 'grp-alpha');
+    g._loadSingleMapObject({ uuid: 'piece-1', type: 'wall', pos: { x: 5, y: 0, z: 5 }, rot: { x: 0, y: 0, z: 0 }, parentId: 'grp-alpha' });
+    g._loadSingleMapObject({ uuid: 'piece-2', type: 'crate', pos: { x: 7, y: 0, z: 5 }, rot: { x: 0, y: 0, z: 0 }, parentId: 'grp-alpha' });
+    g.editorExplorer.renderTree();
+  });
+
+  // Seleccionar el grupo en Explorer y duplicar
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.editorExplorer.selectNode('grp-alpha');
+  });
+
+  const btnDuplicate = page.locator('#editor-hierarchy-explorer button:has-text("Duplicar")');
+  await btnDuplicate.click();
+
+  const getStats = () => page.evaluate(() => {
+    const g = (window as any).game;
+    const allGroups = g.editorHierarchy.getAllNodes().filter((n: any) => n.isGroup && n.id !== 'grp-alpha');
+    const dupGroup = allGroups[0];
+    if (!dupGroup) return { success: false, childCount: 0, types: [] };
+    const children = g.editorHierarchy.getChildren(dupGroup.id);
+    return {
+      success: true,
+      dupGroupId: dupGroup.id,
+      childCount: children.length,
+      types: children.map((c: any) => c.type)
+    };
+  });
+
+  await expect.poll(async () => (await getStats()).success).toBe(true);
+  const stats = await getStats();
+  expect(stats.childCount).toBe(2);
+  expect(stats.types).toContain('wall');
+  expect(stats.types).toContain('crate');
+});
+
+test('freehand roads show overpasses and reject impossible strokes without replacing the road', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const stroke = await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    editor.settings.closed = true;
+    editor.zoom = 1.7;
+    editor.panX = editor.panZ = 0;
+    const rect = editor.canvas.getBoundingClientRect();
+    return Array.from({ length: 121 }, (_, i) => {
+      const t = i / 120 * Math.PI * 2;
+      return { x: rect.left + rect.width / 2 + 150 * Math.sin(t) * editor.zoom,
+        y: rect.top + rect.height / 2 + 150 * Math.sin(t) * Math.cos(t) * editor.zoom };
+    });
+  });
+  await page.mouse.move(stroke[0].x, stroke[0].y);
+  await page.mouse.down();
+  for (const point of stroke.slice(1)) await page.mouse.move(point.x, point.y);
+  await page.mouse.up();
+  const result = await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    editor.fitViewToTrack();
+    return editor.currentRoad.roadSettings.autoBridges?.length;
+  });
+  expect(result).toBe(1);
+  await expect(page.locator('#road-track-editor [role="status"]')).toContainText('paso libre mínimo');
+  await page.screenshot({ path: 'test-results/road-freehand-overpass.png' });
+  const unchanged = await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    const geometry = editor.currentRoad.geometry, body = editor.currentRoad.userData.rigidBody;
+    editor.isDrawing = true;
+    editor.drawPoints = Array.from({ length: 100 }, (_, i) => ({ x: Math.sin(i * 2) * 4, y: 0, z: Math.cos(i * 3) * 4 }));
+    editor.handleCanvasPointerUp(new PointerEvent('pointerup'));
+    return geometry === editor.currentRoad.geometry && body === editor.currentRoad.userData.rigidBody;
+  });
+  expect(unchanged).toBe(true);
+  await expect(page.locator('#road-track-editor [role="status"]')).toContainText('No es posible este dibujo');
+  await page.screenshot({ path: 'test-results/road-freehand-rejected.png' });
+});
+
+test('auto-close completes open freehand strokes logically and straightens trembling zigzags', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  await page.locator('#road-track-editor label:has-text("Auto-cerrar aunque esté lejos del origen") input').check();
+
+  // Draw half an oval ending far from the start point
+  const stroke = await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    editor.zoom = 1.7;
+    editor.panX = editor.panZ = 0;
+    const rect = editor.canvas.getBoundingClientRect();
+    return Array.from({ length: 35 }, (_, i) => {
+      const a = -Math.PI / 2 + (i / 34) * Math.PI;
+      return {
+        x: rect.left + rect.width / 2 + 70 * Math.cos(a) * editor.zoom,
+        y: rect.top + rect.height / 2 + 70 * Math.sin(a) * editor.zoom
+      };
+    });
+  });
+  await page.mouse.move(stroke[0].x, stroke[0].y);
+  await page.mouse.down();
+  for (const point of stroke.slice(1)) await page.mouse.move(point.x, point.y);
+  await page.mouse.up();
+
+  const closedSummary = await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    return {
+      closed: editor.currentRoad.roadSettings.closed,
+      bridges: editor.currentRoad.roadSettings.autoBridges?.length ?? -1,
+      points: editor.currentRoad.roadSettings.points.length
+    };
+  });
+  expect(closedSummary.closed).toBe(true);
+  expect(closedSummary.bridges).toBe(0);
+  expect(closedSummary.points).toBeGreaterThanOrEqual(8);
+
+  // Also test straightening a trembling/zigzagging open stroke
+  const zigzagResult = await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    editor.settings.closed = false;
+    editor.isDrawing = true;
+    editor.drawPoints = Array.from({ length: 16 }, (_, i) => ({
+      x: -100 + i * 14,
+      y: 0,
+      z: (i === 0 || i === 15) ? 0 : (i % 2 === 0 ? 15 : -15)
+    }));
+    editor.handleCanvasPointerUp(new PointerEvent('pointerup'));
+    return {
+      ok: editor.currentRoad.roadSettings.closed === false,
+      maxZ: Math.max(...editor.currentRoad.roadSettings.points.map((p: any) => Math.abs(p.z)))
+    };
+  });
+  expect(zigzagResult.ok).toBe(true);
+  expect(zigzagResult.maxZ).toBeLessThan(8);
+});
+
+test('road finishes panel generates selectable bridge and tunnel structures', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const panel = page.locator('#road-track-editor');
+  await panel.getByRole('button', { name: /Figura en 8/ }).click();
+  await panel.getByText('Textura y Bordes', { exact: true }).click();
+  await panel.getByText('Pasos a desnivel y túneles', { exact: true }).click();
+  await panel.getByRole('button', { name: 'Agregar paso a desnivel automático' }).click();
+  await expect(panel.getByLabel('Túnel automático del tramo inferior')).toHaveValue('arch');
+  await panel.getByLabel('Túnel automático del tramo inferior').selectOption('box');
+  await panel.getByLabel('Acabado · Túnel').selectOption('stone');
+  const result = await page.evaluate(() => {
+    const road = (window as any).game.constructionMenu.roadTrackEditor.currentRoad;
+    return {
+      tunnel: road.roadSettings.structures.tunnel,
+      finish: road.roadSettings.structures.tunnelSurface,
+      parts: road.children.map((child: any) => child.userData.roadStructure),
+      colliders: road.userData.rigidBody.numColliders()
+    };
+  });
+  expect(result).toMatchObject({ tunnel: 'box', finish: 'stone' });
+  expect(result.parts).toContain('tunnel');
+  expect(result.parts).toContain('support');
+  expect(result.colliders).toBeGreaterThanOrEqual(3);
+});
+
+test('height profile timeline adds, combines, edits and removes structures by distance', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const profile = page.getByRole('region', { name: 'Estructuras por tramo' });
+  await expect(profile).toBeHidden();
+  const editor = page.locator('#road-track-editor');
+  const drag = async (handle: any, dx: number, dy: number) => {
+    const box = (await handle.boundingBox())!;
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 5 });
+    await page.mouse.up();
+  };
+  const profileHeight = () => page.evaluate(() => (window as any).game.constructionMenu.roadTrackEditor.profileCanvas.offsetHeight);
+  const originalHeight = await profileHeight();
+  expect(originalHeight).toBeLessThan(75);
+  await drag(editor.getByRole('separator', { name: 'Cambiar altura del perfil' }), 0, -22);
+  expect(await profileHeight()).toBeGreaterThan(originalHeight + 15);
+  await editor.getByText('Textura y Bordes', { exact: true }).click();
+  await expect(profile).toBeVisible();
+  const originalTimelineHeight = (await profile.boundingBox())!.height;
+  await drag(editor.getByRole('separator', { name: 'Cambiar altura de estructuras por tramo' }), 0, -20);
+  expect((await profile.boundingBox())!.height).toBeGreaterThan(originalTimelineHeight + 15);
+  await profile.getByRole('button', { name: '+ Agregar tramo' }).click();
+  await profile.getByLabel('Inicio (m)').fill('20');
+  await profile.getByLabel('Fin (m)').fill('45');
+  await profile.getByLabel('Apoyo', { exact: true }).selectOption('round');
+  await profile.getByLabel('Cubierta', { exact: true }).selectOption('arch');
+  await profile.getByRole('combobox', { name: 'Pretiles', exact: true }).selectOption('yes');
+  await profile.getByRole('button', { name: 'Guardar tramo' }).click();
+  await expect(profile.getByRole('button', { name: /Pilar circular · 20.0–45.0 m/ })).toBeVisible();
+  await profile.getByRole('button', { name: /Bóveda · 20.0–45.0 m/ }).click();
+  const getSection = () => page.evaluate(() => (window as any).game.constructionMenu.roadTrackEditor.currentRoad.roadSettings.structures.sections[0]);
+  const before = await getSection();
+  await drag(profile.getByRole('button', { name: 'Arrastrar fin del tramo' }), 24, 0);
+  await expect.poll(async () => (await getSection()).end).toBeGreaterThan(before.end);
+  const longer = await getSection();
+  await drag(profile.getByRole('button', { name: 'Arrastrar inicio del tramo' }), 8, 0);
+  await expect.poll(async () => (await getSection()).start).toBeGreaterThan(before.start);
+  expect((await getSection()).end).toBeCloseTo(longer.end, 5);
+  await profile.getByLabel('Cubierta', { exact: true }).selectOption('box');
+  await profile.getByRole('button', { name: 'Guardar tramo' }).click();
+  await profile.getByRole('button', { name: /Cajón rectangular ·/ }).click();
+  await profile.getByRole('button', { name: 'Quitar tramo' }).click();
+  await expect(profile.getByRole('button', { name: /Pilar circular/ })).toHaveCount(0);
+});
+
+test('city street tools place blocks, cut diagonals, add a roundabout and erase a single street', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const panel = page.locator('#road-track-editor');
+  await panel.getByText('Crear calles de ciudad', { exact: true }).click();
+  await panel.getByLabel('Columnas').fill('2');
+  await panel.getByLabel('Filas', { exact: true }).fill('2');
+  await panel.getByLabel('Cuadrícula (m)', { exact: true }).fill('24');
+  await panel.getByLabel('Cuadrícula (m)', { exact: true }).press('Tab');
+  const city = () => page.evaluate(() => (window as any).game.constructionMenu.roadTrackEditor.currentRoad.roadSettings.city);
+  const place = async (x: number, z: number) => {
+    const pt = await page.evaluate(({x,z}) => {
+      const e = (window as any).game.constructionMenu.roadTrackEditor;
+      const p = e.worldToCanvas(x,z), r = e.canvas.getBoundingClientRect();
+      return { x: r.left + p.x, y: r.top + p.y };
+    }, { x, z });
+    await page.mouse.click(pt.x, pt.y);
+  };
+  await place(-24, -24);
+  expect((await city()).streets).toHaveLength(12);
+  await panel.getByRole('button', { name: 'Calle / diagonal' }).click();
+  await place(-24, -24); await place(24, 24);
+  expect((await city()).streets).toHaveLength(14);
+  await panel.getByRole('button', { name: 'Rotonda', exact: true }).click();
+  await place(0, 0);
+  expect((await city()).roundabouts).toHaveLength(1);
+  await panel.getByRole('button', { name: 'Borrador' }).click();
+  await place(-24, 12);
+  expect((await city()).streets).toHaveLength(13);
+  await panel.getByText('↩ Deshacer', { exact: true }).click();
+  expect((await city()).streets).toHaveLength(14);
+  await panel.getByRole('button', { name: 'Listo / Guardar' }).click();
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const saved = JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(saved);
+    const road = g.sceneManager.scene.children.find(o => o.roadSettings?.city);
+    g.constructionMenu.roadTrackEditor.open(road);
+  });
+  await panel.getByRole('button', { name: 'Cuadrícula', exact: true }).click();
+  await expect(panel.getByLabel('Cuadrícula (m)', { exact: true })).toHaveValue('24');
+  expect((await city()).roundabouts).toHaveLength(1);
+  expect((await city()).streets).toHaveLength(14);
+  await panel.getByRole('button', { name: 'Marcas viales', exact: true }).click();
+  await place(12, 0);
+  await expect(panel.getByLabel('Radio de la línea (m)', { exact: true })).toHaveValue('12');
+  const spacing = panel.getByLabel('Separación entre trazos (m)', { exact: true });
+  await spacing.fill('7');
+  await spacing.press('Tab');
+  expect((await city()).markings[0]).toMatchObject({ arcRadius: 12, dashSpacing: 7 });
+
+});
+
+test('starting a city from an existing circuit keeps the original road and its collider', async ({ page }) => {
+  const original = await page.evaluate(() => {
+    const menu = (window as any).game.constructionMenu;
+    menu.createNewRoadTrack();
+    const road = menu.roadTrackEditor.currentRoad;
+    menu.roadTrackEditor.close();
+    menu.roadTrackEditor.open(road);
+    return { uuid: road.userData.uuid, points: road.roadSettings.points };
+  });
+  const panel = page.locator('#road-track-editor');
+  await panel.getByText('Crear calles de ciudad', { exact: true }).click();
+  await panel.locator('canvas').first().click({ position: { x: 150, y: 150 } });
+  const result = await page.evaluate(uuid => {
+    const g = (window as any).game, roads = g.editableMapObjects.filter(o => o.userData.isRoadTrack);
+    const original = roads.find(o => o.userData.uuid === uuid);
+    return { count: roads.length, points: original.roadSettings.points, colliders: original.userData.rigidBody.numColliders(),
+      city: !!g.constructionMenu.roadTrackEditor.currentRoad.roadSettings.city };
+  }, original.uuid);
+  expect(result).toEqual({ count: 2, points: original.points, colliders: 1, city: true });
+});
+
+test('city dimensions are local and the split and detour tools preserve connected ends', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const panel = page.locator('#road-track-editor');
+  await panel.getByText('Crear calles de ciudad', { exact: true }).click();
+  const field = async (name: string, value: string) => {
+    const input = panel.getByLabel(name, { exact: true });
+    await input.fill(value);
+    await input.press('Tab');
+  };
+  const streets = () => page.evaluate(() =>
+    (window as any).game.constructionMenu.roadTrackEditor.currentRoad.roadSettings.city.streets);
+  const tool = (name: string) => panel.getByRole('button', { name, exact: true }).click();
+  const pixel = (x: number, z: number) => page.evaluate(({ x, z }) => {
+      const editor = (window as any).game.constructionMenu.roadTrackEditor;
+      const p = editor.worldToCanvas(x, z), rect = editor.canvas.getBoundingClientRect();
+      return { x: p.x + rect.left, y: p.y + rect.top };
+    }, { x, z });
+  const place = async (x: number, z: number) => {
+    const point = await pixel(x, z);
+    await page.mouse.click(point.x, point.y);
+  };
+  await tool('Calle / diagonal');
+  await place(-32, 0); await place(32, 0);
+  await field('Calzada nueva (m)', '12');
+  await place(-32, 32); await place(32, 32);
+  expect((await streets()).map(s => s.width)).toEqual([8, 12]);
+  await tool('Ancho por tramo');
+  await place(0, 0);
+  await field('Acera seleccionada por lado (m)', '2.5');
+  expect((await streets()).map(s => s.sidewalk)).toEqual([2.5, 1.5]);
+  await tool('Dividir en dos');
+  await place(0, 0);
+  expect((await streets()).map(s => s.width)).toEqual([12, 4, 4, 4, 4, 4, 4]);
+  await tool('Desviar tramo');
+  await panel.getByLabel('Ajustar a la cuadrícula').uncheck();
+  await place(0, 32); await place(-12, 39); await place(12, 43);
+  const from = await pixel(12, 43), to = await pixel(12, 49);
+  await page.mouse.move(from.x, from.y); await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 4 }); await page.mouse.up();
+  await tool('Aplicar desvío');
+  const result = (await streets()).filter(s => s.width === 12);
+  expect(result.length).toBeGreaterThan(8);
+  expect(Math.max(...result.flatMap(s => [s.a.z, s.b.z]))).toBeGreaterThan(45);
+  const original = await page.evaluate(() => {
+    const game = (window as any).game;
+    const map = JSON.parse(JSON.stringify(game.saveMap()));
+    game.loadMap(map);
+    const road = game.sceneManager.scene.children.find(o => o.roadSettings?.city);
+    game.constructionMenu.roadTrackEditor.open(road);
+    return road.roadSettings.city.detours[0];
+  });
+  const middle = result[Math.floor(result.length / 2)];
+  await place((middle.a.x + middle.b.x) / 2, (middle.a.z + middle.b.z) / 2);
+  const control = await pixel(original.controls[0].x, original.controls[0].z);
+  await page.mouse.click(control.x, control.y);
+  await page.keyboard.press('Delete');
+  await place(-10, 39);
+  const radiusField = panel.getByLabel('Radio de curva (m)', { exact: true });
+  const startRadius = Number(await radiusField.inputValue());
+  const handle = await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    return editor.cityEditor.radiusHandle(editor.zoom);
+  });
+  const handleStart = await pixel(handle.handle.x, handle.handle.z);
+  const handleEnd = await pixel(handle.handle.x + handle.incoming.x * 2, handle.handle.z + handle.incoming.z * 2);
+  await page.mouse.move(handleStart.x, handleStart.y);
+  await page.mouse.down();
+  await page.mouse.move(handleEnd.x, handleEnd.y, { steps: 4 });
+  await page.mouse.up();
+  expect(Number(await radiusField.inputValue())).toBeLessThan(startRadius);
+  await tool('Aplicar desvío');
+  const edited = await page.evaluate(() =>
+    (window as any).game.constructionMenu.roadTrackEditor.currentRoad.roadSettings.city.detours);
+  expect(edited).toHaveLength(1);
+  expect(edited[0]).toMatchObject({ id: original.id, a: original.a, b: original.b });
+  expect(edited[0].controls).not.toEqual(original.controls);
+  expect(edited[0].controls.some(point => Number.isFinite(point.radius))).toBe(true);
+
+});
+
+test('city paint edits automatic lines, places a crosswalk, and erases a dragged area', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const panel = page.locator('#road-track-editor');
+  await panel.getByText('Crear calles de ciudad', { exact: true }).click();
+  const tool = (name: string) => panel.getByRole('button', { name, exact: true }).click();
+  const point = (x: number, z: number) => page.evaluate(({ x, z }) => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    const p = editor.worldToCanvas(x, z), rect = editor.canvas.getBoundingClientRect();
+    return { x: p.x + rect.left, y: p.y + rect.top };
+  }, { x, z });
+  const click = async (x: number, z: number) => {
+    const p = await point(x, z); await page.mouse.click(p.x, p.y);
+  };
+  const drag = async (x: number, z: number, endX: number, endZ: number) => {
+    const a = await point(x, z), b = await point(endX, endZ);
+    await page.mouse.move(a.x, a.y); await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 4 }); await page.mouse.up();
+  };
+  const city = () => page.evaluate(() =>
+    (window as any).game.constructionMenu.roadTrackEditor.currentRoad.roadSettings.city);
+  await tool('Calle / diagonal');
+  await click(-32, 0); await click(32, 0);
+  await click(-32, 32); await click(32, 32);
+  await tool('Marcas viales');
+  await click(0, 0);
+  await page.keyboard.press('Delete');
+  expect((await city()).hiddenMarkings).toHaveLength(1);
+  const palette = await panel.getByRole('button', { name: 'Paso peatonal', exact: true }).boundingBox();
+  const drop = await point(0, 0);
+  await page.mouse.move(palette!.x + 10, palette!.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(drop.x, drop.y, { steps: 12 });
+  await page.mouse.move(drop.x + 1, drop.y);
+  await page.mouse.up();
+  await drag(0, 0, 5, 0);
+  expect((await city()).markings[0].x).toBeCloseTo(5, 0);
+  await tool('Borrar por área');
+  await drag(-6, -7, 12, 7);
+  expect((await city()).streets).toHaveLength(1);
+  expect((await city()).markings).toHaveLength(0);
+  await panel.getByText('↩ Deshacer', { exact: true }).click();
+  expect((await city()).streets).toHaveLength(2);
+  expect((await city()).markings).toHaveLength(1);
+  await tool('Marcas viales');
+  await tool('Paso peatonal');
+  await click(0, 32);
+  const first = await point(5, 0);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(first.x, first.y);
+  await page.keyboard.up('Shift');
+  const lengths = (await city()).markings.map(mark => mark.length);
+  await tool('↔ Alargar');
+  expect((await city()).markings.map(mark => mark.length)).toEqual(lengths.map(length => length + 1));
+  await expect(panel.getByLabel('Radio de la línea (m)', { exact: true })).toHaveValue('0');
+  const handle = await page.evaluate(async () => {
+    const { markHandles } = await import('/src/client/roads/CityMarkingControls.ts');
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    const mark = editor.cityEditor.selectedMarks().find(item => item.id === editor.cityEditor.markId);
+    return markHandles(mark, editor.zoom).curve;
+  });
+  await drag(handle.x, handle.z, handle.x, handle.z - 4);
+  expect((await city()).markings.every(mark => mark.bendRadius > 0)).toBe(true);
+  await tool('Línea continua');
+  await click(0, 32);
+  await tool('Editar puntos de línea');
+  await tool('Agregar punto');
+  await click(-2, 30);
+  await tool('Agregar punto');
+  await click(2, 34);
+  await drag(2, 34, 2, 35);
+  const control = await point(-2, 30);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(control.x, control.y);
+  await page.keyboard.up('Shift');
+  const localRadius = panel.getByLabel('Radio de puntos seleccionados (m)', { exact: true });
+  await localRadius.fill('1');
+  await localRadius.press('Tab');
+  const marked = () => city().then(data => data.markings.find(mark => mark.path));
+  const edited = await marked();
+  expect(edited.path).toHaveLength(4);
+  expect(edited.path.slice(1, -1).map(p => p.radius)).toEqual([1, 1]);
+  expect(edited.path[2].z).toBeCloseTo(3, 0);
+  const rotator = await page.evaluate(async () => {
+    const { markHandles } = await import('/src/client/roads/CityMarkingControls.ts');
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    const mark = editor.cityEditor.primaryMark();
+    return markHandles(mark, editor.zoom).rotate;
+  });
+  await drag(rotator.x, rotator.z, edited.x - (rotator.z - edited.z), edited.z + (rotator.x - edited.x));
+  expect((await marked()).angle - edited.angle).toBeCloseTo(Math.PI / 2, 1);
+  expect((await marked()).path).toEqual(edited.path);
+
+});
+
+test('the city and an open track share the plan and a street snaps to the track at its saved pose', async ({ page }) => {
+  const coordinates = await page.evaluate(() => {
+    const game = (window as any).game;
+    const track = game.constructionMenu.createNewRoadTrack({
+      name: 'Pista abierta', closed: false,
+      points: [{ x: -40, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }],
+      worldPosition: { x: -15, y: 0.35, z: 10 },
+      worldRotation: { x: 0, y: Math.PI / 2, z: 0 }
+    });
+    game.constructionMenu.roadTrackEditor.open(track);
+    return { x: -15, z: -10 };
+  });
+  const panel = page.locator('#road-track-editor');
+  await panel.getByText('Crear calles de ciudad', { exact: true }).click();
+  await panel.getByRole('button', { name: 'Mostrar todas las calles y pistas', exact: true }).click();
+  await panel.getByRole('button', { name: 'Calle / diagonal', exact: true }).click();
+  const snap = async (x: number, z: number) => {
+    const pointer = await page.evaluate(({ x, z }) => {
+      const editor = (window as any).game.constructionMenu.roadTrackEditor;
+      const p = editor.worldToCanvas(x, z), rect = editor.canvas.getBoundingClientRect();
+      return { x: p.x + rect.left, y: p.y + rect.top };
+    }, { x, z });
+    await page.mouse.click(pointer.x, pointer.y);
+  };
+  await snap(coordinates.x, coordinates.z);
+  await snap(32, -32);
+  const selector = panel.getByLabel('Carretera activa');
+  await expect(selector.locator('option')).toHaveCount(2);
+  const result = await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    return { street: editor.settings.city.streets[0], y: editor.currentRoad.position.y,
+      overlay: editor.contextRoads()[0].name };
+  });
+  expect(result.street.a.x).toBeCloseTo(coordinates.x);
+  expect(result.street.a.z).toBeCloseTo(coordinates.z);
+  expect(result.y).toBeCloseTo(0.35);
+  expect(result.overlay).toBe('Pista abierta');
+  await selector.selectOption({ label: 'Trazado · Pista abierta' });
+  await expect(panel.getByText('Perfil de Alturas', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => {
+    const editor = (window as any).game.constructionMenu.roadTrackEditor;
+    return editor.contextRoads()[0].roadSettings.city.streets.length;
+  })).toBe(1);
+});
+
+test('the road header eye filters only the editor overlay', async ({ page }) => {
+  await page.evaluate(() => {
+    const menu = (window as any).game.constructionMenu;
+    menu.createNewRoadTrack({ name: 'Circuito norte' });
+    menu.createNewRoadTrack({ name: 'Circuito sur', worldPosition: { x: 250, y: 1, z: -50 } });
+  });
+  const editor = page.locator('#road-track-editor');
+  const selector = editor.getByLabel('Carretera activa');
+  await expect(selector).toBeVisible();
+  expect(await selector.evaluate(element => element.previousElementSibling?.tagName)).toBe('INPUT');
+  const read = () => page.evaluate(() => {
+    const game = (window as any).game;
+    const editor = game.constructionMenu.roadTrackEditor;
+    return {
+      context: editor.showRoadContext,
+      roads: game.editableMapObjects.filter(o => o.userData.isRoadTrack)
+        .map(o => ({ visible: o.visible, collider: o.userData.rigidBody.handle }))
+    };
+  });
+  const initial = await read();
+  expect(initial.context).toBe(false);
+  expect(initial.roads.every(road => road.visible)).toBe(true);
+  const show = editor.getByRole('button', { name: 'Mostrar todas las calles y pistas', exact: true });
+  const hide = editor.getByRole('button', { name: 'Ocultar las demás calles y pistas', exact: true });
+  await expect(show).toHaveAttribute('aria-pressed', 'false');
+  await show.click();
+  await expect(hide).toHaveAttribute('aria-pressed', 'true');
+  expect(await read()).toEqual({ ...initial, context: true });
+  await selector.selectOption({ label: 'Trazado · Circuito norte' });
+  await hide.click();
+  expect(await read()).toEqual(initial);
+  await editor.getByRole('button', { name: 'Listo / Guardar', exact: true }).click();
+  expect((await read()).roads.every(road => road.visible)).toBe(true);
+});
+
+test('an off-center freehand road stays put on reload and moves with the plan controls', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const editor = page.locator('#road-track-editor');
+  await editor.getByText(/Recta \/ Calle/).click();
+  const pixel = (x: number, z: number) => page.evaluate(({ x, z }) => {
+    const e = (window as any).game.constructionMenu.roadTrackEditor;
+    const point = e.worldToCanvas(x, z), canvas = e.canvas.getBoundingClientRect();
+    return { x: point.x + canvas.left, y: point.y + canvas.top };
+  }, { x, z });
+  const drag = async (start: { x: number; y: number }, end: { x: number; y: number }) => {
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 24 });
+    await page.mouse.up();
+  };
+  await drag(await pixel(-43, 37), await pixel(18, 37));
+  const pose = () => page.evaluate(() => {
+    const road = (window as any).game.constructionMenu.roadTrackEditor.currentRoad;
+    return { x: road.position.x, z: road.position.z, bodyZ: road.userData.rigidBody.translation().z,
+      yaw: road.rotation.y, points: road.roadSettings.points };
+  });
+  const reload = () => page.evaluate(() => {
+    const game = (window as any).game;
+    const data = JSON.parse(JSON.stringify(game.saveMap()));
+    game.loadMap(data);
+    game.constructionMenu.roadTrackEditor.open(game.editableMapObjects.find(o => o.userData.isRoadTrack));
+  });
+  const drawn = await pose();
+  expect(drawn.points.every(p => Math.abs(p.z - 37) < 1)).toBe(true);
+  expect(drawn.z).toBeCloseTo(37, 0);
+  expect(drawn.bodyZ).toBeCloseTo(drawn.z, 4);
+  await reload();
+  expect(await pose()).toEqual(drawn);
+  await editor.getByText('Posición y rotación', { exact: true }).click();
+  const handles = () => page.evaluate(() => {
+    const e = (window as any).game.constructionMenu.roadTrackEditor;
+    const { center, spin } = e.transformHandles(), r = e.canvas.getBoundingClientRect();
+    return { center: { x: center.x + r.left, y: center.y + r.top }, spin: { x: spin.x + r.left, y: spin.y + r.top } };
+  });
+  const { center } = await handles();
+  await drag(center, { x: center.x + 40, y: center.y - 25 });
+  const moved = await pose();
+  expect(moved.x).toBeGreaterThan(drawn.x);
+  expect(moved.z).toBeLessThan(drawn.z);
+  expect(moved.bodyZ).toBeCloseTo(moved.z, 4);
+  const { spin } = await handles();
+  await drag(spin, { x: spin.x, y: spin.y + 80 });
+  const rotated = await pose();
+  expect(Math.abs(rotated.yaw - moved.yaw)).toBeGreaterThan(0.5);
+  await editor.getByRole('button', { name: 'Listo / Guardar' }).click();
+  await reload();
+  expect(await pose()).toEqual(rotated);
+});
+
+test('camera shader layers and animated library objects survive map reload', async ({ page }) => {
+  const shaderErrors: string[] = [];
+  page.on('pageerror', err => shaderErrors.push(err.message));
+  page.on('console', msg => {
+    if (/shader error|VALIDATE_STATUS|INVALID_FRAMEBUFFER|GL_INVALID_OPERATION/i.test(msg.text())) shaderErrors.push(msg.text());
+  });
+  await page.keyboard.press('e');
+  const menu = page.locator('#construction-menu');
+  await menu.getByText('Config Entorno', { exact: true }).click();
+  const panel = menu.getByRole('region', { name: 'Shaders de cámara' });
+  await panel.getByRole('button', { name: 'Relieve suave' }).click();
+  await panel.getByRole('button', { name: 'Subir Resplandor (Bloom)' }).click();
+  for (const id of ['vignette', 'blur', 'glitch']) {
+    await panel.getByRole('combobox', { name: 'Efecto de cámara' }).selectOption(id);
+    await panel.getByRole('button', { name: 'Añadir efecto' }).click();
+  }
+  await panel.getByRole('slider', { name: 'Intensidad de Viñeta' }).fill('37');
+  await panel.getByRole('checkbox', { name: 'Viñeta' }).uncheck();
+  await panel.getByText('Mis mezclas', { exact: true }).click();
+  await panel.getByRole('textbox', { name: 'Nombre de la mezcla' }).fill('Prueba de cámara');
+  await panel.getByRole('button', { name: 'Guardar mezcla' }).click();
+  await panel.getByRole('button', { name: 'Sin efectos' }).click();
+  await panel.getByRole('button', { name: 'Aplicar', exact: true }).click();
+  await menu.getByText('Librería de Objetos', { exact: true }).click();
+  await menu.getByText('Piscina de cáusticas', { exact: true }).click();
+  await menu.getByRole('spinbutton', { name: 'Dispersión cromática' }).fill('0.8');
+  await menu.getByText('Material del objeto', { exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const scene = g.sceneManager.scene;
+    const items = g.constructionMenu.libraryItems.filter((item: any) => item.type.startsWith('shader_'));
+    items.forEach((template: any, i: number) => {
+      const item = template.type === 'shader_pool' ? g.constructionMenu.currentDraftItem : template;
+      const point = g.sceneManager.camera.position.clone().set((i - 2.5) * 3, 0, -4);
+      item.use({ scene, world: g.world, placementManager: { getCurrentTarget: () => point, getPlacementRotation: () => 0 } });
+    });
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    const beacon = scene.children.find((obj: any) => obj.userData.mapObjectType === 'shader_beacon');
+    g.editorExplorer.show();
+    g.editorExplorer.selectNode(beacon.userData.uuid);
+    g.editorExplorer.switchTab('properties');
+  });
+  const intensity = page.locator('#object-inspector').getByRole('spinbutton', { name: 'Intensidad del shader' });
+  await intensity.fill('2.5');
+  await intensity.press('Tab');
+  const result = await page.evaluate(() => {
+    const g = (window as any).game;
+    g.objectInspector.hide();
+    const scene = g.sceneManager.scene;
+    const camera = g.sceneManager.camera;
+    const saved = JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(saved);
+    camera.position.set(0, 6, 9);
+    camera.lookAt(0, 1, -4);
+    g.sceneManager.update();
+    const loaded = scene.children.filter((obj: any) => obj.userData.mapObjectType?.startsWith('shader_'));
+    let lights = 0, compiledMaterials = 0;
+    loaded.forEach((obj: any) => obj.traverse((child: any) => {
+      if (child.isPointLight && child.intensity > 0) lights++;
+      if (child.material?.uniforms?.uTime?.value > 0) compiledMaterials++;
+    }));
+    const beacon = loaded.find((obj: any) => obj.userData.mapObjectType === 'shader_beacon');
+    const pool = loaded.find((obj: any) => obj.userData.mapObjectType === 'shader_pool');
+    return { layers: g.environmentConfig.cameraLayers, count: loaded.length, lights, compiledMaterials, dispersion: pool.userData.logicProperties.dispersion,
+      strength: beacon.userData.logicProperties.shaderStrength, intensity: beacon.getObjectByProperty('isPointLight', true).intensity };
+  });
+  expect(result.layers.map((row: any) => row.effect)).toEqual(['bloom', 'ssao', 'vignette', 'blur', 'glitch']);
+  expect(result.layers[2]).toEqual({ effect: 'vignette', enabled: false, strength: 0.37 });
+  expect(result.count).toBe(7); // Includes the light shaft in the shader library.
+  expect(result.dispersion).toBe(0.8);
+  expect(result.lights).toBe(2);
+  expect(result.strength).toBe(2.5);
+  expect(result.intensity).toBe(87.5);
+  expect(result.compiledMaterials).toBeGreaterThanOrEqual(7);
+  await page.keyboard.press('e');
+  await menu.getByText('Config Entorno', { exact: true }).click();
+  await expect(panel.getByRole('slider', { name: 'Intensidad de Viñeta' })).toHaveValue('37');
+  await panel.getByRole('button', { name: 'Quitar Desenfoque' }).click();
+  await expect(panel.getByRole('slider', { name: 'Intensidad de Desenfoque' })).toHaveCount(0);
+  await page.evaluate(() => (window as any).game.loadMap({ objects: [], environmentConfig: {} }));
+  await expect(panel.getByText('Sin efectos de cámara activos.')).toBeVisible();
+  expect(shaderErrors).toEqual([]);
+});
+
+test('animated textures apply from the inspector, persist, and accept ShaderBrew layers', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', err => errors.push(err.message));
+  page.on('console', msg => { if (/Shader Error|VALIDATE_STATUS/.test(msg.text())) errors.push(msg.text()); });
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g._loadSingleMapObject({uuid:'animated-sphere',type:'sphere',color:0xffffff,originalScale:{x:2,y:2,z:2},
+      pos:{x:0,y:2,z:-3},rot:{x:0,y:0,z:0}});
+    g.editorExplorer.show();g.editorExplorer.selectNode('animated-sphere');g.editorExplorer.switchTab('properties');
+  });
+  const inspector=page.locator('#object-inspector');
+  await inspector.getByRole('combobox',{name:'Textura animada'}).selectOption('Lava');
+  await inspector.getByLabel('Animation speed',{exact:true}).fill('2.5');
+  await inspector.getByLabel('Animation speed',{exact:true}).press('Tab');
+  await inspector.getByLabel('Pattern scale',{exact:true}).fill('3');
+  await inspector.getByLabel('Pattern scale',{exact:true}).press('Tab');
+  expect(await page.evaluate(()=>{
+    const g=(window as any).game;
+    const saved=JSON.parse(JSON.stringify(g.saveMap()));g.loadMap(saved);
+    const o=g.sceneManager.scene.children.find((o:any)=>o.userData.uuid==='animated-sphere');
+    g.editorExplorer.selectNode(null);g.editorExplorer.selectNode(o.userData.uuid);g.editorExplorer.switchTab('properties');
+    return JSON.parse(decodeURIComponent(o.userData.texturePath.slice('animated:'.length)));
+  })).toMatchObject({effect:'Lava',speed:2.5,scale:3});
+  await inspector.getByRole('button',{name:'Abrir editor de capas ShaderBrew'}).click();
+  const frame=page.frameLocator('iframe[title="Editor de materiales ShaderBrew"]');
+  await frame.getByRole('button',{name:'Aplicar material al objeto'}).waitFor();
+  await page.locator('iframe[title="Editor de materiales ShaderBrew"]').evaluate((element:any)=>{
+    element.contentWindow.postMessage({type:'shaderbrew-load',project:{
+      resolution:256,
+      layers:[
+        {name:'Base',effectController:{type:'Wood',animate:true},opacity:1,visible:true,blendMode:'Normal'},
+        {name:'Plasma',effectController:{type:'GLSL:Plasma Containment',animate:true},opacity:0.6,visible:true,blendMode:'Screen'}
+      ],pbr:{enabled:true,params:{}},gradient:{enabled:true,intensity:1,stops:[{position:0,color:'#000000'},{position:1,color:'#44ccff'}]}
+    }},location.origin);
+  });
+  await frame.getByRole('button',{name:'Aplicar material al objeto'}).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(inspector.getByRole('combobox',{name:'Textura animada'})).toHaveValue('Composición');
+  await expect.poll(()=>page.evaluate(()=>{
+    const g=(window as any).game;
+    const obj=g.sceneManager.scene.children.find((o:any)=>o.userData.uuid==='animated-sphere');
+    return !!obj.material.map?.userData.animatedPath && !!obj.material.normalMap;
+  })).toBe(true);
+  await inspector.getByRole('button',{name:'Quitar textura animada'}).click();
+  expect(await page.evaluate(()=>{
+    const g=(window as any).game;
+    const obj=g.sceneManager.scene.children.find((o:any)=>o.userData.uuid==='animated-sphere');
+    return {path:obj.userData.texturePath,map:!!obj.material.map,normal:!!obj.material.normalMap};
+  })).toEqual({path:null,map:false,normal:false});
+  expect(errors).toEqual([]);
+});
+
+test('procedural terrain supports finite bounds, sculpting, water, persistence and infinite streaming', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (/Shader Error|VALIDATE_STATUS|INVALID_FRAMEBUFFER/.test(message.text())) errors.push(message.text()); });
+  await page.keyboard.press('e');
+  const menu = page.locator('#construction-menu');
+  await menu.getByText('Config Entorno', { exact: true }).click();
+  const panel = menu.getByRole('region', { name: 'Terreno procedural' });
+  await panel.getByRole('checkbox', { name: 'Activar terreno procedural' }).check();
+  const inspect = () => page.evaluate(() => {
+    const g = (window as any).game, t = g.proceduralTerrain;
+    return { bounds: t.bounds, chunks: t.chunks.size, colliders: [...t.chunks.values()].filter((c: any) => !!c.collider).length,
+      origin: t.field.height(0,0), h: t.field.height(20,20), strokes: t.settings.strokes.length,
+      baseGround: g.groundGroup.children.filter((o: any) => o.userData.mapObjectType === 'environment_ground').length };
+  });
+  await expect.poll(async ()=>(await inspect()).chunks).toBe(4);
+  expect(await inspect()).toMatchObject({ bounds: {minX:-50,maxX:50,minZ:-50,maxZ:50}, chunks:4, colliders:4, origin:1, baseGround:0 });
+  await panel.getByRole('combobox',{name:'Extensión del terreno'}).selectOption('custom');
+  const set = async (name: string, value: string) => { const input=panel.getByRole('spinbutton',{name,exact:true});await input.fill(value);await input.press('Tab'); };
+  await set('Ancho del terreno (X)','160'); await set('Largo del terreno (Z)','80');
+  expect((await inspect()).bounds).toEqual({minX:-80,maxX:80,minZ:-40,maxZ:40});
+  await panel.getByText('Editar terreno a mano',{exact:true}).click();
+  await panel.getByRole('button',{name:'Encuadrar terreno',exact:true}).click();
+  await set('Radio del pincel','12'); await set('Fuerza del pincel','10');
+  const canvas=panel.locator('canvas');
+  await canvas.scrollIntoViewIfNeeded();
+  await canvas.click({position:{x:(await canvas.boundingBox())!.width/2,y:(await canvas.boundingBox())!.height/2}});
+  expect((await inspect()).origin).toBeGreaterThan(9);
+  await panel.getByRole('button',{name:'Deshacer terreno',exact:true}).click();
+  expect((await inspect()).origin).toBeCloseTo(1,5);
+  await panel.getByRole('button',{name:'Rehacer terreno',exact:true}).click();
+  expect((await inspect()).origin).toBeGreaterThan(9);
+  const result = await page.evaluate(async () => {
+    const g=(window as any).game;
+    const {default:R}=await import('/node_modules/.vite/deps/@dimforge_rapier3d-compat.js');
+    const saved=JSON.parse(JSON.stringify(g.saveMap())), before=g.proceduralTerrain.field.height(0,0);
+    g.loadMap(saved);
+    const t=g.proceduralTerrain;
+    for(let i=0;i<100&&(t.chunks.size===0||t.stats.pendingSectors);i++)t.update(g.sceneManager.camera.position,g.character.getPosition(),0);
+    const collider=[...t.chunks.values()].find((c:any)=>c.collider.castRay(new R.Ray({x:0,y:200,z:0},{x:0,y:-1,z:0}),500,true)>=0)?.collider;
+    const hit=collider?.castRay(new R.Ray({x:0,y:200,z:0},{x:0,y:-1,z:0}),500,true);
+    g.sceneManager.camera.position.set(110,100,110);g.sceneManager.camera.lookAt(0,0,0);g.sceneManager.update();
+    return {before,after:t.field.height(0,0),strokes:t.settings.strokes.length,hit};
+  });
+  expect(result.after).toBeCloseTo(result.before,5);expect(result.strokes).toBe(1);
+  expect(result.hit).toBeCloseTo(200-result.after,3);
+  await panel.getByText('Agua y costas',{exact:true}).click();
+  await panel.getByRole('combobox',{name:'Distribución del agua'}).selectOption('painted');
+  await set('Nivel del agua','40');
+  await panel.getByRole('combobox',{name:'Pincel de terreno'}).selectOption('water');
+  await canvas.scrollIntoViewIfNeeded();
+  await canvas.click({position:{x:(await canvas.boundingBox())!.width/2,y:(await canvas.boundingBox())!.height/2}});
+  expect(await page.evaluate(()=>(window as any).game.proceduralTerrain.field.sample(0,0).water)).toBeGreaterThan(0.9);
+  await panel.getByRole('combobox',{name:'Extensión del terreno'}).selectOption('infinite');
+  const streamed=await page.evaluate(()=>{
+    const g=(window as any).game,t=g.proceduralTerrain,first=t.chunks.size;
+    const old=[...t.chunks.values()].map((c:any)=>c.collider), oldCount=g.world.colliders.len();
+    for(let i=0;i<100;i++)t.update({x:4096,y:100,z:4096},{x:4096,y:20,z:4096},0.016);
+    return {first,oldCount,newCount:g.world.colliders.len(),count:t.chunks.size,has:t.chunks.has('64,64'),oldRemoved:old.every(collider=>!collider.isValid()),height:t.field.height(4096,4096),bounds:t.bounds};
+  });
+  expect(streamed.has).toBe(true);expect(streamed.oldRemoved).toBe(true);expect(streamed.count).toBe(25);expect(streamed.bounds).toBeNull();expect(streamed.newCount).toBe(streamed.oldCount-streamed.first+streamed.count);
+  await panel.getByRole('checkbox',{name:'Activar terreno procedural'}).uncheck();
+  expect(await inspect()).toMatchObject({chunks:0,colliders:0,baseGround:1});
+  await page.evaluate(()=>(window as any).game.loadMap({objects:[],environmentConfig:{}}));
+  await expect(panel.getByRole('checkbox',{name:'Activar terreno procedural'})).not.toBeChecked();
+  expect(errors).toEqual([]);
+});
+
+test('terrain noise is deterministic, sector seams match and manual biome masks persist', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const {normalizeTerrain, terrainBounds} = await import('/src/client/terrain/TerrainSettings.ts');
+    const {TerrainField, perlin} = await import('/src/client/terrain/TerrainField.ts');
+    const s=normalizeTerrain({enabled:true,mode:'custom',width:145,depth:93,centerX:13,centerZ:-17,seed:534,spawnPlateau:0});
+    const field=new TerrainField(s), clone=new TerrainField(JSON.parse(JSON.stringify(s))), different=new TerrainField({...s,seed:535});
+    const positions=[[-10000.3,999.1],[-0.001,64],[64,64],[1387.65,4321.3]];
+    const n=perlin(3.123,-4.567,77),e=1e-5;
+    const derivatives=[(perlin(3.123+e,-4.567,77)[0]-perlin(3.123-e,-4.567,77)[0])/(2*e),(perlin(3.123,-4.567+e,77)[0]-perlin(3.123,-4.567-e,77)[0])/(2*e)];
+    const g=(window as any).game;g.updateEnvironmentConfig({proceduralTerrain:s});
+    for(let i=0;i<100;i++)g.proceduralTerrain.update(g.sceneManager.camera.position,g.character.getPosition(),0);
+    const seams=new Map<string,number[]>();let compared=0,mismatch=0;
+    for(const c of g.proceduralTerrain.chunks.values()) {
+      const p=c.mesh.geometry.attributes.position,n=c.mesh.geometry.attributes.normal;
+      for(let i=0;i<p.count;i++) {
+        const key=`${p.getX(i)},${p.getZ(i)}`,values=[p.getY(i),n.getX(i),n.getY(i),n.getZ(i)];
+        if(seams.has(key)){compared++;if(seams.get(key)!.some((v,j)=>Math.abs(v-values[j])>1e-6))mismatch++;}else seams.set(key,values);
+      }
+    }
+    const sculpt=normalizeTerrain({...s,waterMode:'painted',strokes:[
+      {tool:'flatten',x:64,z:0,radius:12,strength:10,height:-10},
+      {tool:'water',x:64,z:0,radius:12,strength:10,height:0},
+      {tool:'snow',x:64,z:0,radius:12,strength:10,height:0},
+    ]});
+    const edited=new TerrainField(sculpt), restored=new TerrainField(normalizeTerrain(JSON.parse(JSON.stringify(sculpt))));
+    g.updateEnvironmentConfig({proceduralTerrain:sculpt});
+    for(let i=0;i<100;i++)g.proceduralTerrain.update(g.sceneManager.camera.position,g.character.getPosition(),0);
+    const before=g.world.colliders.len();g.updateEnvironmentConfig({proceduralTerrain:{...sculpt,collision:false}});
+    for(let i=0;i<100;i++)g.proceduralTerrain.update(g.sceneManager.camera.position,g.character.getPosition(),0);
+    const after=g.world.colliders.len(), chunks=g.proceduralTerrain.chunks.size;
+    const malformed=normalizeTerrain({height:Infinity,octaves:999,resolution:-1,waterColor:'invalid',strokes:[null,{tool:'raise',x:NaN}]});
+    return {same:positions.every(([x,z])=>field.height(x,z)===clone.height(x,z)),different:positions.some(([x,z])=>field.height(x,z)!==different.height(x,z)),
+      derivativeError:Math.max(Math.abs(n[1]-derivatives[0]),Math.abs(n[2]-derivatives[1])),compared,mismatch,
+      edited:edited.sample(64,0),restored:restored.sample(64,0),outside:edited.sample(100,0),before,after,chunks,
+      malformed:{height:malformed.height,octaves:malformed.octaves,resolution:malformed.resolution,waterColor:malformed.waterColor,strokes:malformed.strokes},
+      customBounds:terrainBounds(normalizeTerrain(),{shapeType:'custom',customCellSize:10,customGrid:['-3,2','4,6']})};
+  });
+  expect(result.same).toBe(true);expect(result.different).toBe(true);expect(result.derivativeError).toBeLessThan(1e-7);
+  expect(result.compared).toBeGreaterThan(20);expect(result.mismatch).toBe(0);
+  expect(result.edited).toMatchObject({height:-10,water:1,snow:1});expect(result.restored).toEqual(result.edited);expect(result.outside.water).toBe(0);
+  expect(result.before-result.after).toBe(result.chunks);
+  expect(result.malformed).toEqual({height:35,octaves:8,resolution:8,waterColor:'#248ca8',strokes:[]});
+  expect(result.customBounds).toEqual({minX:-35,maxX:45,minZ:15,maxZ:65});
+});
+
+test('dense terrain grass streams visible instances, grows in, adapts to zoom and cancels stale work', async ({ page }) => {
+  const errors: string[]=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('console',message=>{if(/Shader Error|VALIDATE_STATUS|GL_INVALID_OPERATION/.test(message.text()))errors.push(message.text());});
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');await menu.getByText('Config Entorno',{exact:true}).click();
+  const panel=menu.getByRole('region',{name:'Terreno procedural'});
+  await panel.getByText('Grama procedural',{exact:true}).click();
+  await panel.getByRole('button',{name:'Aplicar grama densa',exact:true}).click();
+  const initial=await page.evaluate(()=>{
+    const g=(window as any).game;
+    cancelAnimationFrame(g.animationFrameId);
+    g.updateEnvironmentConfig({mapSizeX:100,mapSizeZ:100,proceduralTerrain:{...g.environmentConfig.proceduralTerrain,enabled:true,height:0,baseHeight:1,spawnPlateau:0,waterEnabled:false,snowEnabled:false,grassColor:'#555555'}});
+    const t=g.proceduralTerrain;
+    const result={sectors:t.chunks.size,tiles:t.grass.tiles.size,spacing:t.settings.grassSpacing,blades:t.settings.grassBladesPerPoint};
+    g.sceneManager.renderer.setPixelRatio(0.5);g.sceneManager.camera.position.set(0,8,14);g.sceneManager.camera.lookAt(0,1,0);
+    const tick=()=>{t.update(g.sceneManager.camera.position,{x:0,y:1,z:0},1/60,false,g.sceneManager.camera);g.sceneManager.update();(window as any).grassTestFrame=requestAnimationFrame(tick);};tick();
+    return result;
+  });
+  expect(initial).toEqual({sectors:0,tiles:0,spacing:0.5,blades:25});
+  await expect.poll(()=>page.evaluate(()=>(window as any).game.proceduralTerrain.grass.stats.visibleTiles),{timeout:20000}).toBeGreaterThan(10);
+  const measured=await page.evaluate(()=>{
+    const g=(window as any).game,t=g.proceduralTerrain,stream=t.grass;
+    const before=[...t.chunks.values()].map((c:any)=>c.mesh.geometry.uuid);
+    g.updateEnvironmentConfig({proceduralTerrain:{...g.environmentConfig.proceduralTerrain,grassWindSpeed:1.1,grassColorA:'#44aa00'}});
+    return {stats:{...stream.stats},sameTerrain:before.every((id,i)=>id===[...t.chunks.values()][i].mesh.geometry.uuid),
+      instanced:[...stream.tiles.values()].every((tile:any)=>tile.mesh.geometry.isInstancedBufferGeometry),
+      lowTransfers:[...stream.tiles.values()].every((tile:any)=>tile.mesh.geometry.attributes.aRoot.count<=400)};
+  });
+  expect(measured.sameTerrain).toBe(true);expect(measured.instanced).toBe(true);expect(measured.lowTransfers).toBe(true);expect(measured.stats.worker).toBe(true);
+  expect(measured.stats.bytes).toBeLessThan(2_000_000);
+  const growth=await page.evaluate(()=>{
+    const g=(window as any).game,stream=g.proceduralTerrain.grass,r=g.sceneManager.renderer;
+    cancelAnimationFrame((window as any).grassTestFrame);
+    const now=stream.material.uniforms.uTime.value;
+    const pixelCount=()=>{g.sceneManager.update();const gl=r.getContext(),pixels=new Uint8Array(gl.drawingBufferWidth*gl.drawingBufferHeight*4);gl.readPixels(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight,gl.RGBA,gl.UNSIGNED_BYTE,pixels);let n=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i+1]>40&&pixels[i+1]>pixels[i]*1.4&&pixels[i+1]>pixels[i+2]*1.4)n++;return n;};
+    for(const tile of stream.tiles.values()){const born=tile.mesh.geometry.attributes.aBorn;born.array.fill(now);born.needsUpdate=true;}
+    stream.material.uniforms.uTime.value=now;const before=pixelCount();stream.material.uniforms.uTime.value=now+1;const after=pixelCount();
+    const near={...stream.stats};g.sceneManager.camera.lookAt(0,8,100);g.proceduralTerrain.update(g.sceneManager.camera.position,{x:0,y:1,z:0},0.016,false,g.sceneManager.camera);
+    const behind=stream.stats.visibleTiles;
+    g.sceneManager.camera.position.set(0,25,50);g.sceneManager.camera.lookAt(0,1,0);g.proceduralTerrain.update(g.sceneManager.camera.position,{x:0,y:1,z:0},0.016,false,g.sceneManager.camera);
+    const far={...stream.stats};
+    return{before,after,behind,near,far};
+  });
+  expect(growth.after).toBeGreaterThan(growth.before+100);expect(growth.behind).toBe(0);expect(growth.far.radius).toBeGreaterThan(growth.near.radius);
+  expect(growth.far.triangles/Math.max(1,growth.far.visibleTiles)).toBeLessThan(growth.near.triangles/growth.near.visibleTiles);
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.updateEnvironmentConfig({proceduralTerrain:{...g.environmentConfig.proceduralTerrain,grassSpacing:0.4}});
+    g.proceduralTerrain.update(g.sceneManager.camera.position,{x:0,y:1,z:0},0.016,false,g.sceneManager.camera);
+    g.updateEnvironmentConfig({proceduralTerrain:{...g.environmentConfig.proceduralTerrain,grassEnabled:false}});
+  });
+  await expect.poll(()=>page.evaluate(()=>(window as any).game.proceduralTerrain.grass.tiles.size)).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('terrain rectangle levels the interior and the world sculpt tool edits loaded ground',async({page})=>{
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.evaluate(()=>{const g=(window as any).game;g.updateEnvironmentConfig({proceduralTerrain:{enabled:true,height:0,baseHeight:2,spawnPlateau:0,grassEnabled:false,waterEnabled:false}});});
+  await page.keyboard.press('e');const menu=page.locator('#construction-menu');await menu.getByText('Config Entorno',{exact:true}).click();
+  const panel=page.getByRole('region',{name:'Terreno procedural'});await panel.getByText('Editar terreno a mano',{exact:true}).click();
+  await panel.getByLabel('Pincel de terreno',{exact:true}).selectOption('rect_flatten');await panel.getByLabel('Altura para aplanar',{exact:true}).fill('8');await panel.getByLabel('Altura para aplanar',{exact:true}).press('Tab');
+  const canvas=panel.locator('canvas');await canvas.scrollIntoViewIfNeeded();const box=(await canvas.boundingBox())!;
+  await page.mouse.move(box.x+box.width*.35,box.y+box.height*.35);await page.mouse.down();await page.mouse.move(box.x+box.width*.65,box.y+box.height*.65,{steps:4});await page.mouse.up();
+  const saved=await page.evaluate(()=>{const g=(window as any).game;const saved=JSON.parse(JSON.stringify(g.saveMap()));g.loadMap(saved);return{height:g.proceduralTerrain.field.height(0,0),stroke:g.environmentConfig.proceduralTerrain.strokes.at(-1)};});
+  expect(saved.height).toBe(8);expect(saved.stroke.tool).toBe('rect_flatten');expect(saved.stroke.blend).toBe(8);
+  await panel.getByRole('button',{name:'Editar mapa físico en 3D',exact:true}).click();
+  const bar=page.locator('#terrain-world-tools');await expect(bar).toBeVisible();await expect(menu).toBeHidden();
+  await bar.getByLabel('Herramienta 3D').selectOption('mountain');
+  await page.evaluate(()=>{const g=(window as any).game;g.cameraController.isPaused=false;g.cameraController.isFirstPerson=false;g.cameraController.thirdPersonDistance=35;g.cameraController.phi=0.8;g.cameraController.theta=0;});
+  await page.mouse.move(640,400);
+  await expect(bar.getByText(/^X .* · Z /)).toBeVisible();
+  await page.mouse.click(640,400);
+  await expect.poll(()=>page.evaluate(()=>(window as any).game.environmentConfig.proceduralTerrain.strokes.length)).toBe(2);
+  await bar.getByRole('button',{name:'Deshacer',exact:true}).click();expect(await page.evaluate(()=>(window as any).game.environmentConfig.proceduralTerrain.strokes.length)).toBe(1);
+  await bar.getByRole('button',{name:'Rehacer',exact:true}).click();
+  expect(await page.evaluate(()=>(window as any).game.environmentConfig.proceduralTerrain.strokes.length)).toBe(2);
+  await page.evaluate(()=>{const g=(window as any).game;g.cameraController.isPaused=false;g.interaction.sync();});
+  const before=await page.evaluate(()=>{const p=(window as any).game.character.getPosition();return{x:p.x,z:p.z};});
+  await page.keyboard.down('w');
+  await expect.poll(()=>page.evaluate(b=>{const p=(window as any).game.character.getPosition();return Math.hypot(p.x-b.x,p.z-b.z);},before)).toBeGreaterThan(0.2);
+  await page.keyboard.up('w');
+  await page.screenshot({path:'test-results/terrain-world-tools.png'});
+  await page.keyboard.press('Escape');await expect(bar).toHaveCount(0);expect(errors).toEqual([]);
+});
+
+test('toon and subsurface compile together and keep material settings',async({page})=>{
+ // The fixture replaces the route bootstrap, which normally removes this overlay.
+ await page.evaluate(()=>document.getElementById('viper-route-loading')?.remove());
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))errors.push(m.text());});
+ const result=await page.evaluate(async()=>{
+  const {normalizeCameraLayers}=await import('/src/client/fx/CameraShaderSettings.ts');
+  const g=(window as any).game;
+  g._loadSingleMapObject({uuid:'sss-sphere',type:'sphere',color:0x55ccaa,originalScale:{x:2,y:2,z:2},pos:{x:0,y:3,z:0},rot:{x:0,y:0,z:0},textureSettings:{subsurface:{enabled:true,strength:1,thickness:0.3,power:3,color:'#ff8844'}}});
+  const object=g.sceneManager.scene.children.find(o=>o.userData.uuid==='sss-sphere');
+  const layers=normalizeCameraLayers([{effect:'toon',enabled:true,strength:1,toon:{toneSteps:3,outlineWidth:2,outlineColor:'#111111',rimLight:0.3,hatching:0.2}}]);g.updateEnvironmentConfig({cameraLayers:layers});g.sceneManager.update();
+  g.editorExplorer.show();g.editorExplorer.selectNode("sss-sphere");g.editorExplorer.switchTab("properties");
+  return {layers,config:JSON.parse(JSON.stringify(object.userData.textureSettings))};
+ });
+ expect(result.layers[0].toon.outlineWidth).toBe(2);expect(result.config.subsurface.enabled).toBe(true);
+ await page.getByText('Material translúcido · Subsurface',{exact:true}).click();
+ await expect(page.getByLabel('Espesor',{exact:true})).toHaveValue('0.3');
+ await page.getByLabel('Espesor',{exact:true}).fill('0.8');await page.getByLabel('Espesor',{exact:true}).press('Tab');
+ await page.evaluate(()=>(window as any).game.sceneManager.update());expect(errors).toEqual([]);
+});
+
+test('chromatic aberration and light shafts render with translucent materials and survive reload',async({page})=>{
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))errors.push(m.text());});
+ await page.evaluate(()=>document.getElementById('viper-route-loading')?.remove());
+ await page.evaluate(()=>{
+  const g=(window as any).game;
+  g._loadSingleMapObject({uuid:'shaft-test',type:'shader_light_shaft',color:0xffcc88,originalScale:{x:12,y:18,z:12},pos:{x:0,y:8,z:0},rot:{x:0,y:0,z:0},logicProperties:{lightIntensity:250,shaftLength:25,shaftAngle:22,shaftPitch:30,shaftYaw:45,shaftDensity:.3}});
+  g._loadSingleMapObject({uuid:'translucent-test',type:'sphere',color:0x55ccaa,originalScale:{x:2,y:2,z:2},pos:{x:0,y:3,z:0},rot:{x:0,y:0,z:0},textureSettings:{subsurface:{enabled:true,strength:1,thickness:.3,power:3,absorption:2,distortion:.2,color:'#ff8844'}}});
+  g._loadSingleMapObject({uuid:'point-test',type:'shader_beacon',color:0xffffff,originalScale:{x:1,y:2,z:1},pos:{x:2,y:4,z:0},rot:{x:0,y:0,z:0}});
+  g.updateEnvironmentConfig({cameraLayers:[{effect:'chromatic',enabled:true,strength:1,chromatic:{strength:1.81,centerX:.48,centerY:.67,scale:1.19,animated:true,speed:.7}}]});
+  g.sceneManager.update();g.editorExplorer.show();g.editorExplorer.selectNode('shaft-test');g.editorExplorer.switchTab('properties');
+ });
+ const inspector=page.locator('#object-inspector');await expect(inspector.getByLabel('Alcance del haz (m)',{exact:true})).toHaveValue('25');
+ await inspector.getByLabel('Alcance del haz (m)',{exact:true}).fill('30');await inspector.getByLabel('Alcance del haz (m)',{exact:true}).press('Tab');
+ const result=await page.evaluate(()=>{
+  const g=(window as any).game,saved=JSON.parse(JSON.stringify(g.saveMap()));g.loadMap(saved);g.sceneManager.update();
+  const shaft=g.sceneManager.scene.children.find(o=>o.userData.uuid==='shaft-test');let light:any;shaft.traverse(o=>{if(o.isSpotLight)light=o;});
+  return{ca:g.environmentConfig.cameraLayers[0],distance:light.distance,intensity:light.intensity,props:shaft.userData.logicProperties,sss:saved.objects.find(o=>o.uuid==='translucent-test').textureSettings.subsurface};
+ });
+ expect(result.distance).toBe(30);expect(result.intensity).toBe(250);expect(result.props.shaftYaw).toBe(45);expect(result.ca.chromatic.centerX).toBe(.48);expect(result.ca.chromatic.animated).toBe(true);expect(result.sss.absorption).toBe(2);expect(errors).toEqual([]);
+});
+
+test('checkpoint circuits link placements, edit in 3D and expose lap signals', async ({ page }) => {
+  await page.evaluate(() => document.getElementById("viper-route-loading")?.remove());
+  const errors: string[] = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const menu = g.constructionMenu;
+    menu.toggle();
+    menu.switchTab('logic');
+  });
+  await expect(page.getByText('Colisión de puntos de control', { exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const item = g.constructionMenu.logicItems.find((i: any) => i.type === 'checkpoint_collision');
+    const current = g.inventoryManager.getCurrentItem;
+    g.inventoryManager.getCurrentItem = () => item;
+    for (const z of [-6, -12]) {
+      g.placementManager.lastValidPosition = g.character.getPosition().set(0, 0, z);
+      g.useCurrentItem(false);
+    }
+    g.inventoryManager.getCurrentItem = current;
+  });
+  await page.getByText('Circuito 1 · Punto 1', { exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Puntos de control', exact: true });
+  await expect(panel.getByText('Circuito 1 · 2 activos')).toBeVisible();
+  await panel.getByRole('button', { name: '↓' }).click();
+  await expect(panel.getByRole('button', { name: '2 · Punto 1' })).toBeVisible();
+  await expect(panel.getByLabel('Forma')).toHaveValue('wall');
+  await expect(panel.getByLabel('X (m)', { exact: true })).toHaveValue('5');
+  await expect(panel.getByLabel('Y (m)', { exact: true })).toHaveValue('3');
+  await expect(panel.getByLabel('Z (m)', { exact: true })).toHaveValue('0.5');
+  await panel.getByLabel('Forma').selectOption('sphere');
+  await panel.getByLabel('Radio (m)').fill('2.5');
+  await panel.getByLabel('Radio (m)').press('Tab');
+  await panel.getByRole('button', { name: 'Circuito', exact: true }).click();
+  await panel.getByLabel(/Vueltas para ganar/).fill('1');
+  await panel.getByLabel('Mostrar vueltas de todos en partida').check();
+  await panel.getByLabel('Señal adicional al completar la vuelta').fill('premio');
+  await panel.getByLabel('Señal adicional al completar la vuelta').press('Tab');
+  await panel.getByRole('button', { name: '+ Punto', exact: true }).click();
+  await expect(panel.getByText('Circuito 1 · 3 activos')).toBeVisible();
+  await panel.getByRole('button', { name: 'Jugadores' }).click();
+  await panel.getByRole('button', { name: 'Probar circuito' }).click();
+  await expect(panel.getByRole('button', { name: 'Detener prueba' })).toBeVisible();
+  const events = await page.evaluate(() => {
+    const g = (window as any).game;
+    const ids: string[] = [];
+    g.checkpointSystem.addEventListener('checkpoint', (event: any) => ids.push(event.detail.pointId));
+    g.checkpointSystem.addEventListener('lap', () => ids.push('lap'));
+    for (const z of [-12, -6, -13]) {
+      g.character.rigidBody.setTranslation({ x: 0, y: 0, z }, true);
+      g.world.propagateModifiedBodyPositionsToColliders();
+      g.updateCollisionLogic(1 / 60);
+    }
+    return ids;
+  });
+  expect(events).toHaveLength(4);
+  expect(events.at(-1)).toEqual('lap');
+  await expect(panel.getByText(/Tú · 1 vuelta/)).toBeVisible();
+  await expect(page.locator('#game-hud-layer [data-hud-id=raceNotice]')).toContainText('¡Victoria!');
+  await panel.getByText(/Ver tiempos/).click();
+  await expect(panel.getByText(/Vuelta 1 · [0-9]+:/)).toBeVisible();
+  const result = await page.evaluate(() => {
+    const g = (window as any).game;
+    const logic = g.constructionMenu.logicSystem;
+    const selected = g.objectInspector.selectedObject;
+    const result = { attached: g.objectInspector.transformGizmo.target === selected,
+      labels: logic.checkpointEditor.overlay.children.length, sensors: false, order: [] as string[] };
+    const saved = JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(saved);
+    const points = g.sceneManager.scene.children.filter((p: any) => p.userData.mapObjectType === 'checkpoint_collision');
+    points.sort((a: any, b: any) => a.userData.logicProperties.checkpointOrder - b.userData.logicProperties.checkpointOrder);
+    result.order = points.map((p: any) => p.userData.logicProperties.name);
+    result.sensors = points.every((p: any) => p.userData.rigidBody.collider(0).isSensor() && p.userData.logicProperties.lapSignal === 'premio' && p.userData.logicProperties.lapsToWin === 1) &&
+      points[1].userData.rigidBody.collider(0).radius() === 2.5;
+    logic.sequenceEditor.showSignalSelector(() => {});
+    return result;
+  });
+  expect(result).toEqual({ attached: true, labels: 4, sensors: true, order: ['Punto 2', 'Punto 1', 'Punto 3'] });
+  await page.getByText('Colisiones Interactivas', { exact: true }).click();
+  await expect(page.getByText(/Circuito 1 · Vuelta completa/)).toBeVisible();
+  await expect(page.getByText(/Circuito 1 · Victoria/)).toBeVisible();
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.gameMode = 'play';
+    g.checkpointSystem.clear();
+    g.checkpointSystem.sync();
+  });
+  const standings = page.getByRole('complementary', { name: 'Carrera · Clasificación' });
+  await expect(standings).toContainText('Tú');
+  await expect(page.locator('#game-hud-layer [data-hud-id=raceLaps]')).toContainText('1 / 1');
+  expect(errors).toEqual([]);
+});
+
+test('checkpoint walls share H border controls with construction materials', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', err => errors.push(err.message));
+  page.on('console', msg => { if (/Shader Error|VALIDATE_STATUS/.test(msg.text())) errors.push(msg.text()); });
+  await page.evaluate(() => {
+    document.getElementById('viper-route-loading')?.remove();
+    const g = (window as any).game;
+    g._loadSingleMapObject({ uuid: 'wall-border', type: 'wall', color: 0x1899ff,
+      originalScale: { x: 5, y: 3, z: 0.5 }, pos: { x: 0, y: 2, z: -6 }, rot: { x: 0, y: 0, z: 0 } });
+    g.editorExplorer.show();
+    g.editorExplorer.selectNode('wall-border');
+    g.editorExplorer.switchTab('properties');
+  });
+  const toggle = page.getByLabel('Mostrar borde', { exact: true });
+  await toggle.check();
+  await page.getByLabel('Grosor del borde').fill('5');
+  await page.getByLabel('Color del borde', { exact: true }).fill('#fe6622');
+  await page.getByLabel('Opacidad del borde').fill('0.5');
+  const border = () => page.evaluate(() => {
+    const g = (window as any).game;
+    g.sceneManager.update();
+    const wall = g.resolveObject3D('wall-border');
+    const line = wall.children.find((c: any) => c.userData.isMapBorder);
+    return line && [line.material.linewidth, line.material.opacity, line.material.color.getHexString()];
+  });
+  expect(await border()).toEqual([5, 0.5, 'fe6622']);
+  await page.getByRole('button', { name: 'Quitar borde', exact: true }).click();
+  expect(await border()).toBeUndefined();
+  await toggle.check();
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+  });
+  expect(await border()).toEqual([5, 0.5, 'fe6622']);
+  expect(errors).toEqual([]);
+});
+
+test('race HUD notices and standings can be dragged and saved for a role', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.evaluate(() => {
+    document.getElementById('viper-route-loading')?.remove();
+    const g = (window as any).game;
+    g.constructionMenu.playerConfigPanel.hudPanel.open(g.playerConfigManager.getCurrentProfile());
+  });
+  await page.getByText('Carrera · Dirección',{exact:true}).locator('..').click();
+  const missing = page.getByLabel('Guiar a controles obligatorios omitidos');
+  await expect(missing).toBeChecked();
+  await missing.uncheck();
+  await page.getByLabel('Solo mostrar la flecha').uncheck();
+  await page.getByRole('button',{name:'Vista previa de Dirección equivocada'}).click();
+  await page.locator('.drag-handle').getByRole('button',{name:'−',exact:true}).click();
+  for (const id of ['raceDirection', 'raceNotice', 'raceStandings', 'raceMinimap', 'racePosition', 'raceLaps']) {
+    const widget = page.locator('[data-hud-id="' + id + '"]:visible');
+    await expect(widget).toBeVisible();
+    if (id === 'raceDirection') {
+      await expect(widget).toHaveCSS('opacity','1');
+      await expect(widget).toContainText('Dirección equivocada');
+      await widget.screenshot({path:'test-results/race-direction.png'});
+    }
+    const pos = () => page.evaluate(id => (window as any).game.constructionMenu.playerConfigPanel.hudPanel.tempSettings[id + 'Pos'], id);
+    const initial = await pos();
+    const rect = (await widget.boundingBox())!;
+    const x = rect.x + rect.width / 2, y = rect.y + Math.min(44,rect.height-6);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 60, y + 70, { steps: 5 });
+    await page.mouse.up();
+    expect(await pos()).not.toEqual(initial);
+  }
+  const saved = await page.evaluate(() => {
+    const g = (window as any).game;
+    const panel = g.constructionMenu.playerConfigPanel.hudPanel;
+    panel.save();
+    const s = g.playerConfigManager.getCurrentProfile().hudSettings;
+    g.hud.createHUD(s);
+    g.hud.showRaceNotice({ title: 'Vuelta 2', lines: ['Puesto 1'] });
+    return s.raceDirectionMissing === false && ['raceDirectionPos','raceNoticePos', 'raceStandingsPos','raceMinimapPos','raceLapsPos','racePositionPos'].every(k => JSON.stringify(s[k]) === JSON.stringify(panel.tempSettings[k]));
+  });
+  expect(saved).toBe(true);
+  await expect(page.locator('#game-hud-layer [data-hud-id=raceNotice]')).toBeVisible();
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.hud.createHUD({ ...g.playerConfigManager.getCurrentProfile().hudSettings, showRaceNotice: false });
+  });
+  await expect(page.locator('#game-hud-layer [data-hud-id=raceNotice]')).toHaveCount(0);
+  const visible = await page.evaluate(() => {
+    const g = (window as any).game;
+    const lines = Array.from({ length: 10 }, (_, i) => [String(i + 1) + '.º Jugador', 'Mejor 00:22.180']).flat();
+    g.hud.updateRaceStandings([{ title: 'Clasificación', lines, localIndex: 9 }]);
+    const list = g.hud.getHudElement('raceStandings').firstElementChild;
+    return list.scrollTop > 0 && list.lastElementChild.lastElementChild.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom;
+  });
+  expect(visible).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('road checkpoints follow the mesh, support manual placement and share H appearance by circuit', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.evaluate(() => {
+    document.getElementById('viper-route-loading')?.remove();
+    const g = (window as any).game;
+    g.constructionMenu.createNewRoadTrack({ name: 'Autopista', closed: false, width: 10,
+      points: [{ x: -50, y: 0, z: 0 }, { x: 50, y: 0, z: 0 }] });
+    const e = g.constructionMenu.roadTrackEditor;
+    e.zoom = 4;
+    e.draw2D();
+  });
+  const editor = page.locator('#road-track-editor');
+  await editor.getByText('Puntos de control', { exact: true }).click();
+  await editor.getByLabel('Activar puntos de control').check();
+  const count = editor.getByLabel('Cantidad automática');
+  await count.fill('3');
+  await count.press('Tab');
+  const points = () => page.evaluate(() => (window as any).game.sceneManager.scene.children
+    .filter((p: any) => p.userData.logicProperties?.roadId)
+    .sort((a: any,b: any) => a.userData.logicProperties.checkpointOrder - b.userData.logicProperties.checkpointOrder)
+    .map((p: any) => {
+      const c = p.userData.rigidBody.collider(0);
+      return { id: p.userData.uuid, x: p.position.x, y: p.position.y, z: p.position.z, color: p.material.color.getHexString(), opacity: p.material.opacity,
+        width: 2 * c.halfExtents().x, sensor: c.isSensor(), error: p.position.distanceTo(c.translation()),
+        line: p.children.find((o: any) => o.userData.isMapBorder)?.material.linewidth };
+    }));
+  expect((await points()).map(p => Math.round(p.x))).toEqual([-50, 0, 50]);
+  expect((await points()).every(p => p.sensor && p.width === 11)).toBe(true);
+  const pixel = (x: number) => page.evaluate(x => {
+    const e = (window as any).game.constructionMenu.roadTrackEditor;
+    const p = e.worldToCanvas(x, 0), box = e.canvas.getBoundingClientRect();
+    return { x: p.x + box.left, y: p.y + box.top };
+  }, x);
+  const start = await pixel(22), end = await pixel(33);
+  await page.mouse.click(start.x, start.y);
+  await expect(editor.getByLabel('Manual · distancia (m)')).toBeVisible();
+  const initial = await points();
+  expect(initial).toHaveLength(4);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 6 });
+  await page.mouse.up();
+  expect((await points())[2].x).toBeCloseTo(33, 0);
+  await count.fill('0');
+  await count.press('Tab');
+  expect(await points()).toHaveLength(1);
+  await editor.getByLabel('Activar puntos de control').uncheck();
+  expect(await points()).toHaveLength(0);
+  await editor.getByLabel('Activar puntos de control').check();
+  expect((await points())[0].id).toEqual(initial[2].id);
+  await count.fill('3');
+  await count.press('Tab');
+  await editor.getByRole('button', { name: 'Editar todos en H' }).click();
+  await page.getByRole('button', { name: 'Editar solo este punto', exact: true }).click();
+  await page.getByRole('button', { name: 'Seleccionar todos los puntos (4)' }).click();
+  await page.getByLabel('Color del objeto', { exact: true }).fill('#fb4671');
+  await page.getByLabel('Opacidad del objeto', { exact: true }).fill('0.4');
+  await page.getByLabel('Mostrar borde', { exact: true }).uncheck();
+  expect((await points()).every(p => p.line === undefined)).toBe(true);
+  await page.getByLabel('Mostrar borde', { exact: true }).check();
+  await page.getByLabel('Grosor del borde').fill('4');
+  expect((await points()).every(p => p.line === 4 && p.color === 'fb4671' && p.opacity === 0.4)).toBe(true);
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const road = g.constructionMenu.roadTrackEditor.currentRoad;
+    road.updateRoad({ width: 16 });
+    road.setWorldPosition(15, 4, -10);
+    road.setWorldRotation(0, Math.PI / 2, 0);
+    const saved = JSON.parse(JSON.stringify(g.saveMap()));
+    saved.objects.reverse();
+    g.loadMap(saved);
+  });
+  const loaded = await points();
+  expect(loaded.map(p => p.id)).toEqual(initial.map(p => p.id));
+  expect(loaded.every(p => p.width === 17 && p.error < 0.001 && p.line === 4 && p.color === 'fb4671' && p.opacity === 0.4)).toBe(true);
+  expect(loaded[2].z).toBeCloseTo(-43, 0);
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.deleteObjectByUuid(g.editableMapObjects.find((o: any) => o.userData.isRoadTrack).userData.uuid);
+  });
+  expect(await points()).toHaveLength(0);
+  expect(errors).toEqual([]);
+});
+
+test('circuit rescue zones work on foot, animate the provided model and restore the last motorcycle', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.evaluate(() => {
+    document.getElementById('viper-route-loading')?.remove();
+    const g = (window as any).game;
+    g.constructionMenu.createNewRoadTrack({ name: 'Rescate', closed: false, width: 10,
+      points: [{ x: -40, y: 0, z: 0 }, { x: 40, y: 0, z: 0 }] });
+    const e = g.constructionMenu.roadTrackEditor;
+    e.zoom = 4;
+    e.draw2D();
+  });
+  const editor = page.locator('#road-track-editor');
+  await editor.getByText('Puntos de control', { exact: true }).click();
+  await editor.getByLabel('Activar puntos de control').check();
+  await editor.getByLabel('Activar recuperación').check();
+  await editor.getByLabel('Duración del rescate (s)').fill('5');
+  await editor.getByRole('button', { name: 'Colocar zona en el plano' }).click();
+  const xy = await page.evaluate(() => {
+    const e = (window as any).game.constructionMenu.roadTrackEditor;
+    const p = e.worldToCanvas(12, 15), box = e.canvas.getBoundingClientRect();
+    return { x: p.x + box.left, y: p.y + box.top };
+  });
+  await page.mouse.click(xy.x, xy.y);
+  await expect(editor.getByLabel('Al tocar', { exact: true })).toBeVisible();
+  await editor.getByRole('button', { name: 'Listo / Guardar' }).click();
+  const zone = await page.evaluate(() => {
+    const g = (window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    const z = g.sceneManager.scene.children.find((o: any) => o.userData.logicProperties?.recoveryCircuitId);
+    const id = z.userData.logicProperties.recoveryCircuitId;
+    g.checkpointSystem.toggleTest(id);
+    g.character.rigidBody.setTranslation(z.position, true);
+    g.character.rigidBody.setNextKinematicTranslation(z.position);
+    g.world.propagateModifiedBodyPositionsToColliders();
+    return z.userData.rigidBody.collider(0).isSensor();
+  });
+  expect(zone).toBe(true);
+  await page.waitForFunction(() => !!(window as any).game.checkpointSystem.recovery.flight?.visual?.mixer, null, { timeout: 5000 });
+  await page.waitForFunction(() => (window as any).game.cameraController.recoveryFraming > 0.9);
+  const result = await page.evaluate(() => {
+    const g = (window as any).game;
+    const s = g.checkpointSystem, recovery = s.recovery, visual = recovery.flight.visual;
+    const advance = (dt: number) => { recovery.update(dt, s.testing); s.update(dt); };
+    advance(0.1);
+    const fishing = visual.action.getClip().name;
+    advance(Math.max(0, 4.5 - recovery.flight.elapsed));
+    const hello = visual.action.getClip().name;
+    advance(1);
+    const start = g.sceneManager.scene.children.find((o: any) => o.userData.logicProperties?.checkpointOrder === 1);
+    const foot = g.character.getPosition().distanceTo(start.position) < 1.6 && !g.character.collider.isSensor();
+    const zone = g.sceneManager.scene.children.find((o: any) => o.userData.logicProperties?.recoveryCircuitId);
+    g._loadSingleMapObject({ type: 'motorbike', uuid: 'rescue-test', originalScale: { x: 0.85, y: 1.25, z: 2.4 },
+      pos: { x: -39, y: 1, z: 0 }, rot: { x: 0, y: 0, z: 0 }, logicProperties: { durabilityEnabled: true, durability: 100 } });
+    const v = g.vehicleSystem, bike = g.resolveObject3D('rescue-test');
+    const nearest = v.nearest;
+    v.nearest = () => bike;
+    const mounted = v.interact();
+    v.nearest = nearest;
+    const trigger = () => {
+      advance(4);
+      bike.position.copy(zone.position);
+      bike.userData.rigidBody.setTranslation(zone.position, true);
+      g.world.propagateModifiedBodyPositionsToColliders();
+      advance(0.016);
+    };
+    trigger();
+    const carry = recovery.active && recovery.flight.carried === bike;
+    advance(6);
+    const riding = v.mounted === bike && bike.position.distanceTo(start.position) < 1.6;
+    bike.userData.logicProperties.durability = 0;
+    trigger();
+    const unseated = recovery.active && !v.mounted;
+    advance(6);
+    const beside = Math.abs(bike.position.distanceTo(g.character.getPosition()) - 2) < 0.25;
+    const rescueOnFoot = () => {
+      advance(4);
+      g.character.rigidBody.setTranslation(zone.position, true);
+      g.world.propagateModifiedBodyPositionsToColliders();
+      advance(0.016);
+      advance(6);
+    };
+    bike.position.set(35, 1, -14);
+    bike.userData.vehicleDriver = 'another-player';
+    rescueOnFoot();
+    const occupied = bike.position.x === 35;
+    delete bike.userData.vehicleDriver;
+    zone.userData.logicProperties.recoveryVehicle = 'player';
+    rescueOnFoot();
+    const justPlayer = bike.position.x === 35;
+    zone.userData.logicProperties.recoveryVehicle = 'beside';
+    rescueOnFoot();
+    const lost = bike.position.distanceTo(g.character.getPosition()) < 2.3;
+    return { fishing, hello, foot, mounted, carry, riding, unseated, repaired: bike.userData.logicProperties.durability,
+      beside, occupied, justPlayer, lost, released: !recovery.active && !g.character.collider.isSensor() && g.cameraController.recoveryFraming === 0 };
+  });
+  expect(result).toEqual({ fishing: 'Fishing', hello: 'Hello', foot: true, mounted: true, carry: true,
+    riding: true, unseated: true, repaired: 100, beside: true, occupied: true, justPlayer: true, lost: true, released: true });
+  expect(errors).toEqual([]);
+});
+
+test('multiplayer recovery follows each rider over WebSocket without controlling the observer', async ({ page, context }) => {
+  await context.routeWebSocket(/:4178\/ws$/, socket => socket.close());
+  await context.grantPermissions(['local-network-access'], { origin: 'http://127.0.0.1:4178' });
+  const { WebSocketServer } = await import('ws');
+  const { createServer } = await import('vite');
+  const vite = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false },
+    optimizeDeps: { noDiscovery: true, include: [] }, appType: 'custom', logLevel: 'error' });
+  const { RoomManager } = await vite.ssrLoadModule('/server/managers/RoomManager.ts');
+  const { MessageRouter } = await vite.ssrLoadModule('/server/handlers/MessageRouter.ts');
+  const { registerHandlers } = await vite.ssrLoadModule('/server/handlers/Handlers.ts');
+  const room = new RoomManager(), router = new MessageRouter();
+  registerHandlers(router);
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  let serial = 0, parks = 0;
+  wss.on('connection', ws => {
+    const playerId = 'rider' + ++serial, roomId = 'E2E';
+    ws.on('message', bytes => {
+      const msg = JSON.parse(bytes.toString());
+      if (msg.actionType === 'motorbikePark') parks++;
+      if (msg.type === 'joinRoom') {
+        room.addPlayer(roomId, playerId, playerId, { x: 0, y: 1, z: 0 }, ws);
+        ws.send(JSON.stringify({ type: 'welcome', playerId, playerName: playerId, raceSession: room.getRaceSession(roomId) }));
+      } else router.dispatch({ ws, roomId, playerId, room }, msg);
+    });
+  });
+  const peer = await context.newPage();
+  const errors: string[] = [];
+  try {
+    await openEditor(peer);
+    const port = (wss.address() as any).port;
+    for (const client of [page, peer]) {
+      client.on('pageerror', err => errors.push(err.message));
+      await client.evaluate(port => {
+        const g = (window as any).game;
+        g.networkManager.disconnect();
+        const add = (type: string, uuid: string, x: number, logicProperties: any) => g._loadSingleMapObject({
+          type, uuid, pos: { x, y: 1.5, z: 0 }, rot: { x: 0, y: 0, z: 0 },
+          originalScale: type === 'motorbike' ? { x: 0.85, y: 1.25, z: 2.4 } : { x: 5, y: 3, z: 4 }, logicProperties });
+        add('checkpoint_collision','cp', -14, { circuitId: 'race', recovery: { enabled: true, duration: 12 } });
+        add('interactive_collision','zone', 14, { recoveryCircuitId: 'race', isTraversable: true });
+        const zone = g.resolveObject3D('zone');
+        zone.position.y = -26;
+        zone.userData.rigidBody.setTranslation(zone.position, true);
+        g.environmentConfig.fallDeath = true;
+        g.environmentConfig.fallDeathY = -20;
+        add('motorbike','bike', 6, {});
+        g.checkpointSystem.toggleTest('race');
+        g.networkManager.connect('ws://127.0.0.1:' + port);
+      }, port);
+      await client.waitForFunction(() => (window as any).game.networkManager.playerId, null, { timeout: 6000 });
+    }
+    const trigger = (client: typeof page, ride: boolean) => client.evaluate(ride => {
+      const g = (window as any).game, v = g.vehicleSystem, zone = g.resolveObject3D('zone');
+      const bike = g.resolveObject3D('bike');
+      if (ride) {
+        const nearest = v.nearest;
+        v.nearest = () => bike;
+        if (!v.interact()) throw Error('mount');
+        v.nearest = nearest;
+        bike.position.copy(zone.position);
+      }
+      const body = ride ? bike.userData.rigidBody : g.character.rigidBody;
+      body.setTranslation(zone.position, true);
+      body.setNextKinematicTranslation(zone.position);
+      g.world.propagateModifiedBodyPositionsToColliders();
+    }, ride);
+    await trigger(page, true);
+    const visible = (client: typeof page) => client.waitForFunction(() =>
+      !![...(window as any).game.networkManager.remotePlayers.values()][0]?.recovery.visual?.mixer, null, { timeout: 7000 });
+    await visible(peer);
+    expect(await peer.evaluate(() => {
+      const g = (window as any).game, b = g.resolveObject3D('bike');
+      const remote = [...g.networkManager.remotePlayers.values()][0];
+      return !g.checkpointSystem.recovery.active && !g.vehicleSystem.mounted && g.cameraController.recoveryFraming === 0 &&
+        b.userData.vehicleDriver === remote.playerId && b.userData.rigidBody.collider(0).isSensor() && remote.currentPosition.distanceTo(b.position) < 2;
+    })).toBe(true);
+    await trigger(peer, false);
+    await visible(page);
+    for (const client of [page, peer]) expect(await client.evaluate(() => {
+      const g = (window as any).game, local = g.checkpointSystem.recovery.flight;
+      const remote = [...g.networkManager.remotePlayers.values()][0].recovery;
+      return !!local && local.id !== remote.snapshot.id && local.visual.root !== remote.visual.root;
+    })).toBe(true);
+    await page.evaluate(() => {
+      const s = (window as any).game.checkpointSystem;
+      s.recovery.update(14, s.testing);
+      s.update(14);
+    });
+    await peer.waitForFunction(() => {
+      const g = (window as any).game;
+      return ![...g.networkManager.remotePlayers.values()][0].recovery.visual &&
+        !g.resolveObject3D('bike').userData.rigidBody.collider(0).isSensor();
+    });
+    expect(await peer.evaluate(() => (window as any).game.checkpointSystem.recovery.active)).toBe(true);
+    expect(serial).toBe(2);
+    expect(parks).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await peer.close();
+    for (const ws of wss.clients) ws.terminate();
+    wss.close();
+    await vite.close();
+  }
+});
+
+test('road loop brush edits two independent vertical loops, undo and map roundtrip', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.evaluate(() => {
+    document.getElementById('viper-route-loading')?.remove();
+    const g = (window as any).game;
+    g.constructionMenu.createNewRoadTrack({ closed: false, width: 10,
+      points: [{ x: -100, y: 0, z: 0 }, { x: 100, y: 0, z: 0 }] });
+    const e = g.constructionMenu.roadTrackEditor;
+    e.zoom = 3; e.draw2D();
+  });
+  const editor = page.locator('#road-track-editor');
+  await editor.getByText('Loops 360°', { exact: true }).click();
+  const draw = async (x: number) => {
+    const pos = await page.evaluate(x => {
+      const e = (window as any).game.constructionMenu.roadTrackEditor;
+      const p = e.worldToCanvas(x, 0), box = e.canvas.getBoundingClientRect();
+      return { x: p.x + box.left, y: p.y + box.top };
+    }, x);
+    await page.mouse.click(pos.x, pos.y);
+  };
+  await draw(-40);
+  const set = async (name: string, value: string) => {
+    const input = editor.getByRole('spinbutton', { name, exact: true });
+    await input.fill(value); await input.press('Tab');
+  };
+  await set('Radio (m)', '15');
+  await set('Desnivel de salida (m)', '4');
+  await set('Transición de salida (m)', '30');
+  await draw(40);
+  await set('Radio (m)', '19');
+  await editor.getByRole('button', { name: /^Loop 1 / }).click();
+  await expect(editor.getByRole('spinbutton', { name: 'Radio (m)' })).toHaveValue('15.0');
+  await editor.getByRole('button', { name: 'Eliminar este loop' }).click();
+  await expect(editor.getByRole('button', { name: /^Loop 2 / })).toHaveCount(0);
+  await page.evaluate(() => (window as any).game.constructionMenu.roadTrackEditor.undo());
+  await expect(editor.getByRole('button', { name: /^Loop 2 / })).toBeVisible();
+  await editor.getByRole('button', { name: 'Listo / Guardar' }).click();
+  const loops = await page.evaluate(() => {
+    const g = (window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    const road = g.sceneManager.scene.children.find((o: any) => o.userData.isRoadTrack);
+    return [road.roadSettings.loops.map((l: any) => [l.radius, l.rise, l.exit]), Math.round(road.geometry.boundingBox.max.y),
+      road.userData.rigidBody.collider(0).vertices().length === road.geometry.attributes.position.array.length];
+  });
+  expect(loops).toEqual([[[15,4,30],[19,0,21]],38,true]);
+  expect(errors).toEqual([]);
+});
+
+test('bank brush and profile band independently edit, resize and save signed road rolls', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.evaluate(() => {
+    document.getElementById('viper-route-loading')?.remove();
+    const g = (window as any).game;
+    g.constructionMenu.createNewRoadTrack({ closed: false, width: 10,
+      points: [{ x: -150, y: 0, z: 0 }, { x: 150, y: 0, z: 0 }] });
+    const e = g.constructionMenu.roadTrackEditor;
+    e.zoom = 2; e.panX = e.panZ = 0; e.draw2D();
+  });
+  const editor = page.locator('#road-track-editor');
+  await editor.getByText('Elevación', { exact: true }).click();
+  await editor.getByRole('button', { name: 'Pincel de peralte' }).click();
+  const p = await page.evaluate(() => {
+    const e = (window as any).game.constructionMenu.roadTrackEditor;
+    const pt = e.worldToCanvas(-135, 0), box = e.canvas.getBoundingClientRect();
+    return { x: pt.x + box.left, y: pt.y + box.top };
+  });
+  const drag = async (x: number, y: number, end: number) => {
+    await page.mouse.move(x,y); await page.mouse.down();
+    await page.mouse.move(end,y,{ steps: 8 }); await page.mouse.up();
+  };
+  await drag(p.x,p.y,p.x+240);
+  await editor.getByRole('button', { name: 'Techo 180°' }).click();
+  const bar = editor.locator('canvas[aria-label="Peraltes por tramo"]');
+  const r = (await bar.boundingBox())!;
+  const slide = (a: number,b: number) => drag(r.x+a*r.width, r.y+r.height/2, r.x+b*r.width);
+  await slide(0.55,0.9);
+  const angle = editor.getByRole('spinbutton',{ name: 'Ángulo del tramo (°)' });
+  await angle.fill('-720'); await angle.press('Tab');
+  const banks = () => page.evaluate(() => (window as any).game.constructionMenu.roadTrackEditor.currentRoad.roadSettings.banks);
+  await expect.poll(async () => (await banks()).map((b: any) => b.angle)).toEqual([180,-720]);
+  await slide(0.9,0.96);
+  expect((await banks())[1].end).toBeCloseTo(0.96,2);
+  await editor.getByRole('button',{ name: /^Tramo 1 / }).click();
+  await expect(angle).toHaveValue('180');
+  await editor.getByRole('button',{ name: 'Eliminar peralte' }).click();
+  expect((await banks()).length).toBe(1);
+  await page.evaluate(() => (window as any).game.constructionMenu.roadTrackEditor.undo());
+  await expect(angle).toHaveValue('180');
+  const before = await banks();
+  await editor.getByRole('button', { name: 'Listo / Guardar' }).click();
+  expect(await page.evaluate(() => {
+    const g = (window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    const road = g.sceneManager.scene.children.find((o: any) => o.userData.isRoadTrack);
+    return road.roadSettings.banks;
+  })).toEqual(before);
+  expect(errors).toEqual([]);
+});
+
+test('large banked road renders only visible sectors with the same pixels as the full mesh', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const THREE = await import('/node_modules/.vite/deps/three.js' as string);
+    const { RoadTrackObject } = await import('/src/client/roads/RoadTrackObject.ts' as string);
+    const g = (window as any).game, renderer = g.sceneManager.renderer;
+    const points = Array.from({length: 48}, (_, i) => {
+      const a = 2 * Math.PI * i / 48;
+      return { x: 240 * Math.cos(a), y: 0, z: 240 * Math.sin(a) };
+    });
+    const road = new RoadTrackObject({ points, width: 12, pathVersion: 1,
+      banks: [{id:'spin', start:0.01, end:0.11, angle:360, hold:0.3, lift:true, assist:true}] });
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000);
+    const full = new THREE.Mesh(road.geometry.clone(), road.material);
+    full.geometry.setDrawRange(0, Infinity);
+    full.position.copy(road.position);
+    scene.add(road, full, new THREE.AmbientLight(0xffffff, 2));
+    const target = new THREE.WebGLRenderTarget(320, 200);
+    const previous = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    const camera = new THREE.PerspectiveCamera(65, 1.6, 0.1, 125);
+    const render = (partitioned: boolean) => {
+      road.visible = partitioned;
+      full.visible = !partitioned;
+      renderer.clear();
+      renderer.info.reset();
+      renderer.render(scene, camera);
+      const pixels = new Uint8Array(320 * 200 * 4);
+      renderer.readRenderTargetPixels(target, 0, 0, 320, 200, pixels);
+      return { pixels, count: renderer.info.render.triangles };
+    };
+    const frames = [];
+    for (const direction of [1, -1]) {
+      camera.position.set(240 * direction, 4, 0);
+      camera.lookAt(240 * direction, 2, 20 * direction);
+      const expected = render(false), actual = render(true);
+      let changed = 0, lit = 0;
+      for (let i = 0; i < actual.pixels.length; i++) {
+        if (actual.pixels[i] !== expected.pixels[i]) changed++;
+        if (i % 4 === 0 && actual.pixels[i]! > 0) lit++;
+      }
+      frames.push({ full: expected.count, visible: actual.count, changed, lit });
+    }
+    renderer.setRenderTarget(previous);
+    target.dispose();
+    full.geometry.dispose();
+    road.dispose();
+    return frames;
+  });
+  console.log('Road WebGL comparison', result);
+  for (const frame of result) {
+    expect(frame.lit).toBeGreaterThan(500);
+    expect(frame.full).toBeGreaterThan(100000);
+    expect(frame.visible).toBeLessThan(frame.full / 4);
+    expect(frame.changed).toBe(0);
+  }
+});
+
+test('map zones stream only local textures and keep distant colliders and saved flags intact', async ({ page }) => {
+  const requests: string[] = [];
+  await page.route('**/zone-test-*.png', route => {
+    requests.push(route.request().url().split('/').pop()!);
+    return route.fulfill({ contentType: 'image/png', body: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=', 'base64') });
+  });
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    cancelAnimationFrame(g.animationFrameId);
+    const mgr = g.sceneManager;
+    mgr.setRenderDistance(100);
+    for (const [id,x] of [['west',-220],['east',220]] as const) {
+      g._loadSingleMapObject({uuid:id,type:'wall',originalScale:{x:5,y:4,z:5},pos:{x,y:2,z:0},
+        rot:{x:0,y:0,z:0},texturePath:'/zone-test-'+id+'.png',color:0xffffff});
+    }
+    g.world.step();
+    mgr.camera.position.set(-220,3,12);
+    mgr.camera.lookAt(-220,2,0);
+    mgr.update();
+  });
+  const loaded = (id: string) => page.evaluate(id => !!(window as any).game.resolveObject3D(id).material.map?.image, id);
+  await expect.poll(() => loaded('west')).toBeTruthy();
+  expect(requests).toEqual(['zone-test-west.png']);
+  const state = await page.evaluate(() => {
+    const g = (window as any).game, mgr = g.sceneManager;
+    const east = g.resolveObject3D('east'), west = g.resolveObject3D('west');
+    const hit = g.world.castRay({origin:{x:220,y:10,z:0},dir:{x:0,y:-1,z:0}}, 8, true);
+    const visible: boolean[][] = [];
+    const check = () => visible.push([west.visible,east.visible]);
+    mgr.mapZones.render(mgr.camera,100,check);
+    mgr.camera.position.set(220,3,12);
+    mgr.camera.lookAt(220,2,0);
+    mgr.mapZones.render(mgr.camera,100,check,performance.now()+4000);
+    check();
+    return { hit:hit?.collider === east.userData.rigidBody.collider(0), visible,
+      saved:g.saveMap().objects.filter((o:any)=>['west','east'].includes(o.uuid) && !o.invisible).length };
+  });
+  expect(state).toEqual({hit:true,visible:[[true,false],[false,true],[true,true]],saved:2});
+  await expect.poll(() => loaded('east')).toBeTruthy();
+  expect(await loaded('west')).toBeFalsy();
+  expect(requests).toEqual(['zone-test-west.png','zone-test-east.png']);
+});
+
+for (const protocol of ['current','grid-only','reverse']) test('circuit play starts both editors and synchronizes overtakes · ' + protocol, async ({ page, context }) => {
+  await context.grantPermissions(['local-network-access'], { origin: 'http://127.0.0.1:4178' });
+  await context.routeWebSocket(/:4178\/ws$/, socket => socket.close());
+  const { WebSocketServer } = await import('ws');
+  const { createServer } = await import('vite');
+  const vite = await createServer({ configFile:false, server:{middlewareMode:true,hmr:false},
+    optimizeDeps:{noDiscovery:true,include:[]}, appType:'custom', logLevel:'error' });
+  const { RoomManager } = await vite.ssrLoadModule('/server/managers/RoomManager.ts');
+  const { MessageRouter } = await vite.ssrLoadModule('/server/handlers/MessageRouter.ts');
+  const { registerHandlers } = await vite.ssrLoadModule('/server/handlers/Handlers.ts');
+  const { handleJoinRoom } = await vite.ssrLoadModule('/server/handlers/Joinroom.ts');
+  const room = new RoomManager(), router = new MessageRouter();
+  registerHandlers(router);
+  if (protocol === 'grid-only') {
+    // Deployed servers predating session IDs reserialize the start with just
+    // the grid fields. Other player actions are forwarded unchanged.
+    const send = room.send.bind(room);
+    room.send = (socket:any, message:any)=>{
+      if (message.type === 'welcome') delete message.circuitTestSessions;
+      if (message.actionType === 'editorCircuitTest') {
+        const {roadId,slot,count} = message.data;
+        message.data = {roadId,slot,count};
+      }
+      send(socket,message);
+    };
+  }
+  const wss = new WebSocketServer({ host:'127.0.0.1', port:0 });
+  wss.on('connection', (ws:any) => ws.on('message', (bytes:any) => {
+    const msg = JSON.parse(bytes.toString());
+    if (msg.type === 'joinRoom') handleJoinRoom(ws,msg,room);
+    else router.dispatch({ws,room,playerId:ws.playerId,roomId:ws.roomId},msg);
+  }));
+  const peer = await context.newPage();
+  const errors:string[] = [];
+  try {
+    await openEditor(peer);
+    for (const client of [page,peer]) {
+      client.on('pageerror', err=>errors.push(err.message));
+      await client.evaluate(port=>{
+        const g = (window as any).game;
+        g.networkManager.disconnect();
+        g.networkManager.connect('ws://127.0.0.1:'+port);
+      },(wss.address() as any).port);
+      await client.waitForFunction(()=>!!(window as any).game.networkManager.playerId);
+    }
+    await page.waitForFunction(()=> (window as any).game.networkManager.remotePlayers.size === 1);
+    const id = await page.evaluate(()=>{
+      const g = (window as any).game;
+      const road = g.constructionMenu.createNewRoadTrack({closed:true,hasFinishLine:true,finishLineDistanceNorm:0.35,
+        worldPosition:{x:110,y:8,z:-70}, worldRotation:{x:0,y:1,z:0},
+        checkpoints:{enabled:true,count:4,manual:[],margin:0.5}});
+      for (const child of g.sceneManager.scene.children) {
+        const p = child.userData.logicProperties;
+        if (p?.roadId === road.userData.uuid) p.lapsToWin = 3;
+      }
+      return road.userData.uuid;
+    });
+    const panel = page.locator('#road-track-editor');
+    const direction = protocol === 'reverse' ? -1 : 1;
+    if (direction < 0) {
+      await panel.getByText('Puntos de control',{exact:true}).click();
+      await panel.getByLabel('Invertir sentido de carrera').check();
+      const slots = await panel.getByLabel('Editar punto de control').locator('option')
+        .evaluateAll(options=>options.map(o=>(o as HTMLOptionElement).value.split(':').at(-1)));
+      expect(slots).toEqual(['finish','auto-3','auto-2','auto-1']);
+    }
+    await panel.getByRole('button',{name:'Probar circuito'}).click();
+    await panel.getByRole('button',{name:'Probar con jugadores en el editor'}).click();
+    await expect(panel).toBeHidden();
+    const positions = [];
+    for (const client of [page,peer]) {
+      await client.waitForFunction(id=>(window as any).game.checkpointSystem.testing.has('road:'+id),id,{ timeout:10000 });
+      const state = await client.evaluate(id=>{
+        const g = (window as any).game;
+        const gate = g.resolveObject3D(id+':finish');
+        const pos = g.character.getPosition();
+        const local = gate.worldToLocal(pos.clone());
+        const forward = g.cameraController.getForwardDirection().applyQuaternion(gate.quaternion.clone().invert());
+        return { pos:pos.toArray(),z:local.z,dir:forward.z,flight:g.character.isFlying,
+          menu:g.constructionMenu.isVisible,blocked:g.interaction.blocksMovement };
+      },id);
+      expect(state.flight || state.menu || state.blocked).toBeFalsy();
+      expect(direction * state.z).toBeGreaterThan(1);
+      expect(direction * state.z).toBeLessThan(3);
+      expect(direction * state.dir).toBeLessThan(-0.95);
+      positions.push(state.pos);
+    }
+    expect(Math.hypot(...positions[0].map((x:number,i:number)=>x-positions[1][i]))).toBeGreaterThan(1.8);
+    for (const client of [page,peer]) {
+      await expect(client.locator('#game-hud-layer [data-hud-id=raceMinimap] canvas')).toHaveCount(2);
+      await expect(client.locator('#game-hud-layer [data-hud-id=raceStandings] canvas')).toHaveCount(2);
+      await expect(client.locator('#game-hud-layer [data-hud-id=raceLaps]')).toHaveText('1 / 3');
+    }
+    await page.screenshot({path:'test-results/race-live.png'});
+    // Exercise both directions of the animation and a changed skin in a
+    // single frame, independent of the next network position update.
+    const swap = await page.evaluate(()=>{
+      const hud = (window as any).game.hud, card = hud.standings[0];
+      const me = card.racers.find((r:any)=>r.local), other = card.racers.find((r:any)=>!r.local);
+      const skin = document.createElement('canvas');
+      skin.width = skin.height = 64;
+      const paint = skin.getContext('2d')!;
+      paint.fillStyle = '#2480ac';
+      paint.fillRect(8,8,8,8);
+      const show = (position:number)=>{
+        const racers = [{...me,position,skin},{...other,position:3-position}].sort((a,b)=>a.position-b.position);
+        hud.updateRaceStandings([{...card,position,racers}]);
+        const row = hud.getHudElement('raceStandings').querySelector('[data-player="'+me.playerId+'"]');
+        const icon = hud.getHudElement('raceMinimap').querySelector('[data-player="'+me.playerId+'"] canvas');
+        return [row.querySelector('b').textContent, hud.getHudElement('racePosition').textContent,
+          row.getAnimations().length > 0, ...icon.getContext('2d').getImageData(16,16,1,1).data];
+      };
+      show(2);
+      return [show(1),show(2)];
+    });
+    expect(swap).toEqual([['1','1º',true,36,128,172,255],['2','2º',true,36,128,172,255]]);
+    // Move the physical players, leaving progress, network and HUD untouched.
+    const advance = (client:typeof page, distance:number) => client.evaluate(async ({id,distance})=>{
+      const g = (window as any).game, road = g.resolveObject3D(id);
+      const modulePath = '/src/client/roads/RoadCheckpoints.ts';
+      const {roadGateFrame,roadStartU} = await import(modulePath);
+      const length = road.geometry.userData.roadLength;
+      const frame = roadGateFrame(road,roadStartU(road.roadSettings,length)+distance/length);
+      const pos = road.localToWorld(frame.center.addScaledVector(frame.up,0.25));
+      const body = g.character.rigidBody;
+      body.setTranslation(pos,true);
+      body.setNextKinematicTranslation(pos);
+      g.world.propagateModifiedBodyPositionsToColliders();
+      g.checkpointSystem.update(0.016);
+      // Keep the real checkpoint notice visible through both network round trips
+      // even when the browser is throttled on CI.
+      if (distance === 0) clearTimeout(g.hud.noticeTimer);
+    }, {id,distance:direction*distance});
+    const rank = (client:typeof page)=>client.locator('#game-hud-layer [data-hud-id=racePosition]');
+    const remoteId = await peer.evaluate(()=>(window as any).game.networkManager.playerId);
+    const marker = page.locator('#game-hud-layer [data-hud-id=raceMinimap] [data-player="'+remoteId+'"]');
+    const markerAt = ()=>marker.evaluate((el:HTMLElement)=>[el.style.left,el.style.top]);
+    await advance(page,0);
+    await advance(page,12);
+    await advance(peer,0);
+    await expect(rank(page)).toHaveText('1º');
+    await expect(rank(peer)).toHaveText('2º');
+    const beforeMove = await markerAt();
+    await advance(peer,33);
+    await expect(rank(peer)).toHaveText('1º');
+    await expect(rank(page)).toHaveText('2º');
+    await expect(page.locator('#game-hud-layer [data-hud-id=raceNotice]')).toContainText('Puesto 2 de 2');
+    await expect(peer.locator('#game-hud-layer [data-hud-id=raceNotice]')).toContainText('Puesto 1 de 2');
+    await expect.poll(markerAt).not.toEqual(beforeMove);
+    await advance(page,51);
+    await expect(rank(page)).toHaveText('1º');
+    await expect(rank(peer)).toHaveText('2º');
+    await page.evaluate(id=>{
+      const g=(window as any).game;
+      g.roadTrackEditor.open(g.resolveObject3D(id));
+    },id);
+    await panel.getByRole('button',{name:'Detener prueba'}).click();
+    for (const client of [page,peer]) {
+      await client.waitForFunction(()=>!(window as any).game.checkpointSystem.testing.size);
+      await expect(client.locator('#game-hud-layer [data-hud-id=raceMinimap]')).toBeHidden();
+    }
+    await panel.getByRole('button',{name:'Probar circuito'}).hover();
+    await panel.getByRole('button',{name:'Probar solo'}).click();
+    await expect(page.locator('#game-hud-layer [data-hud-id=raceMinimap] canvas')).toHaveCount(1);
+    expect(await peer.evaluate(()=>(window as any).game.checkpointSystem.testing.size)).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await peer.close();
+    for (const ws of wss.clients) ws.terminate();
+    wss.close();
+    await vite.close();
+  }
+});
+
+for (const reverse of [false,true]) test('circuit play works offline with a mounted rider and ' +
+  (reverse ? 'a reversed circuit' : 'an open road'), async ({page})=>{
+  await page.evaluate(reverse=>{
+    const g = (window as any).game;
+    g.networkManager.disconnect();
+    const pos = g.character.getPosition();
+    g._loadSingleMapObject({type:'motorbike',uuid:'test-bike',pos,rot:{x:0,y:0,z:0},
+      originalScale:{x:0.85,y:1.25,z:2.4},logicProperties:{}});
+    const vehicles = g.vehicleSystem, nearest = vehicles.nearest;
+    vehicles.nearest = ()=>g.resolveObject3D('test-bike');
+    if (!vehicles.interact()) throw Error('Could not mount');
+    vehicles.nearest = nearest;
+    g.constructionMenu.createNewRoadTrack({closed:reverse,width:10,
+      ...(reverse ? {hasFinishLine:true,finishLineDistanceNorm:0.26,worldRotation:{x:0,y:1,z:0}}
+        : {points:[{x:40,y:0,z:30},{x:130,y:0,z:30}]}),
+      worldPosition:{x:85,y:5,z:30},
+      checkpoints:{enabled:true,count:3,margin:0.5,manual:[],reversed:reverse}});
+  },reverse);
+  const panel = page.locator('#road-track-editor');
+  await panel.getByRole('button',{name:'Probar circuito'}).click();
+  await panel.getByRole('button',{name:'Probar solo'}).click();
+  await expect(panel).toBeHidden();
+  await expect(page.locator('#game-hud-layer [data-hud-id=raceMinimap] canvas')).toHaveCount(1);
+  const state = await page.evaluate(()=>{
+    const g = (window as any).game, bike = g.vehicleSystem.mounted;
+    const id = [...g.checkpointSystem.testing][0];
+    const gate = g.resolveObject3D(g.roadTrackEditor.currentRoad.userData.uuid+':finish');
+    const heading = bike.position.clone().set(0,0,-1).applyQuaternion(bike.quaternion);
+    return { bike:bike.userData.uuid, pos:bike.position.toArray(), dir:heading.x,
+      localZ:gate.worldToLocal(bike.position.clone()).z, localDir:heading.applyQuaternion(gate.quaternion.clone().invert()).z,
+      paused:g.vehicleSystem.paused, history:g.checkpointSystem.local.get(id).visited };
+  });
+  expect(state.bike).toBe('test-bike');
+  if (reverse) {
+    expect(state.localZ).toBeCloseTo(-2.25,0);
+    expect(state.localDir).toBeGreaterThan(0.97);
+  } else {
+    expect(state.pos[0]).toBeCloseTo(37.75,0);
+    expect(state.pos[2]).toBeCloseTo(30,0);
+    expect(state.dir).toBeGreaterThan(0.98);
+  }
+  expect(state.paused).toBeFalsy();
+  expect(state.history).toHaveLength(0);
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    const road=g.roadTrackEditor.currentRoad;
+    g.editorExplorer.show();
+    g.editorExplorer.selectNode(road.userData.uuid+':auto-1');
+    g.editorExplorer.switchTab('properties');
+  });
+  const controls=page.getByRole('region',{name:'Puntos de control',exact:true});
+  await controls.getByRole('button',{name:'Jugadores'}).click();
+  await controls.getByRole('button',{name:'Detener prueba'}).click();
+  await expect(controls.getByRole('button',{name:'Probar circuito'})).toBeVisible();
+  await expect(page.locator('#game-hud-layer [data-hud-id=raceMinimap]')).toBeHidden();
+  expect(await page.evaluate(()=>!!(window as any).game.sceneManager.scene.getObjectByName('Salida de prueba'))).toBeFalsy();
+});
+
+test('jump brush cuts two gaps, drags both tips on the profile and restores pavement independently', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.createNewRoadTrack({closed:false,width:10,
+      points:[{x:-100,y:0,z:0},{x:100,y:0,z:0}]});
+    const e=g.roadTrackEditor;
+    e.zoom=2.5; e.panX=e.panZ=0; e.draw2D();
+  });
+  const editor=page.locator('#road-track-editor');
+  await editor.getByText('Cortes y saltos',{exact:true}).click();
+  const drag=async (x:number,y:number,dx:number,dy=0)=>{
+    await page.mouse.move(x,y); await page.mouse.down();
+    await page.mouse.move(x+dx,y+dy,{steps:6}); await page.mouse.up();
+  };
+  const p=await page.evaluate(()=>{
+    const e=(window as any).game.roadTrackEditor;
+    const pt=e.worldToCanvas(-60,0), box=e.canvas.getBoundingClientRect();
+    return {x:pt.x+box.left,y:pt.y+box.top};
+  });
+  const jumps=()=>page.evaluate(()=>(window as any).game.roadTrackEditor.currentRoad.roadSettings.jumps);
+  await drag(p.x,p.y,50);
+  await expect.poll(async ()=>(await jumps()).length).toBe(1);
+  const bar=editor.locator('canvas[aria-label="Cortes por tramo"]');
+  const box=(await bar.boundingBox())!;
+  const resize=(u:number,v:number)=>drag(box.x+box.width*u,box.y+18,box.width*(v-u));
+  await resize(0.30,0.26);
+  await expect.poll(async ()=>(await jumps())[0].end).toBeCloseTo(0.26,2);
+  await resize(0.65,0.72);
+  await expect.poll(async ()=>(await jumps()).length).toBe(2);
+  const second=(await jumps())[1];
+  await editor.getByRole('button',{name:/^Corte 1 /}).click();
+  const change=async(name:string,n:number)=>{
+    const input=editor.getByRole('spinbutton',{name});
+    await input.fill(String(n)); await input.press('Tab');
+  };
+  await change('Ángulo de salida',27);
+  await change('Ángulo de recepción',-13);
+  const before=(await jumps())[0];
+  expect([before.launch.angle,before.landing.angle]).toEqual([27,-13]);
+  for (const side of ['launch','landing']){
+    const pos=await page.evaluate(side=>{
+      const e=(window as any).game.roadTrackEditor, m=e.getProfileMetrics(false);
+      const b=e.profileCanvas.getBoundingClientRect(), j=e.settings.jumps[0];
+      return {x:b.left+m.xForNorm(side==='launch'?j.start:j.end),y:b.top+m.yForHeight(j[side].rise)};
+    },side);
+    await drag(pos.x,pos.y,0,side==='launch'?-5:4);
+  }
+  const dragged=(await jumps())[0];
+  expect(dragged.landing.rise).toBeLessThan(before.landing.rise);
+  await editor.getByRole('button',{name:'Salida',exact:true}).click();
+  await editor.getByRole('button',{name:'+1m',exact:true}).click();
+  const changed=(await jumps())[0];
+  expect(changed.launch.rise).toBeCloseTo(dragged.launch.rise+1,1);
+  expect(changed.landing.rise).toBe(dragged.landing.rise);
+  expect(changed.launch.rise).toBeGreaterThan(before.launch.rise);
+  expect(changed.landing.rise).toBeLessThan(before.landing.rise);
+  expect((await jumps())[1]).toEqual(second);
+  await editor.scrollIntoViewIfNeeded();
+  await page.screenshot({path:'test-results/jumps.png'});
+  await editor.getByRole('button',{name:'Eliminar corte y restaurar pista'}).click();
+  expect(await jumps()).toEqual([second]);
+  await page.evaluate(()=>(window as any).game.roadTrackEditor.undo());
+  expect(await jumps()).toEqual([changed,second]);
+  await editor.getByRole('button',{name:'Listo / Guardar'}).click();
+  const restored=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    return g.sceneManager.scene.children.find((o:any)=>o.userData.isRoadTrack).roadSettings.jumps;
+  });
+  expect(restored).toEqual([changed,second]);
+  expect(errors).toEqual([]);
+});
+
+test('checkpoint roles are independent in the road editor, H and saved map', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.createNewRoadTrack({closed:false,width:10,
+      points:[{x:-50,y:0,z:0},{x:50,y:0,z:0}],checkpoints:{enabled:true,count:3,margin:0.5,manual:[]}});
+  });
+  const editor=page.locator('#road-track-editor');
+  await editor.getByText('Puntos de control',{exact:true}).click();
+  const picker=editor.getByLabel('Editar punto de control');
+  const lap='Obligatorio para la vuelta', recovery='Usar para recuperación';
+  await expect(editor.getByLabel(lap)).toBeChecked();
+  await expect(editor.getByLabel(recovery)).toBeChecked();
+  await picker.selectOption({index:1});
+  await editor.getByLabel(lap).uncheck();
+  await picker.selectOption({index:2});
+  await expect(editor.getByLabel(lap)).toBeChecked();
+  await editor.getByLabel(recovery).uncheck();
+  await picker.selectOption({index:1});
+  await expect(editor.getByLabel(lap)).not.toBeChecked();
+  await expect(editor.getByLabel(recovery)).toBeChecked();
+  await editor.getByRole('button',{name:'Editar todos en H'}).click();
+  const panel=page.getByRole('region',{name:'Puntos de control',exact:true});
+  await expect(panel.getByLabel(lap)).toBeChecked({indeterminate:true});
+  await expect(panel.getByLabel(recovery)).toBeChecked({indeterminate:true});
+  await page.getByRole('button',{name:'Editar solo este punto',exact:true}).click();
+  await panel.getByRole('button',{name:/solo recuperación/}).click();
+  await expect(panel.getByLabel(lap)).not.toBeChecked();
+  await panel.getByLabel(lap).check();
+  await panel.getByLabel(lap).uncheck();
+  await panel.getByRole('button',{name:'Jugadores',exact:true}).click();
+  await expect(panel.getByText(/Tú · 0 vueltas · 0\/2 puntos/)).toBeVisible();
+  const saved=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    return g.sceneManager.scene.children.filter((o:any)=>o.userData.logicProperties?.roadId)
+      .map((o:any)=>o.userData.logicProperties).sort((a:any,b:any)=>a.checkpointOrder-b.checkpointOrder)
+      .map((p:any)=>[p.requiredForLap,p.recoveryPoint]);
+  });
+  expect(saved).toEqual([[true,true],[false,true],[true,false]]);
+  expect(errors).toEqual([]);
+});
+
+test('H reverses linked gates without moving the stripe and restores the original order', async ({page})=>{
+  const id = await page.evaluate(()=>{
+    const g=(window as any).game;
+    const road = g.constructionMenu.createNewRoadTrack({closed:true,hasFinishLine:true,finishLineDistanceNorm:0.75,
+      checkpoints:{enabled:true,count:5,margin:0.5,manual:[]}});
+    return road.userData.uuid;
+  });
+  const editor = page.locator('#road-track-editor');
+  await editor.getByText('Puntos de control',{exact:true}).click();
+  await editor.getByRole('button',{name:'Editar todos en H'}).click();
+  const panel = page.getByRole('region',{name:'Puntos de control',exact:true});
+  const reverse = panel.getByLabel('Invertir sentido de carrera');
+  const order = ()=>page.evaluate(id=>{
+    const g=(window as any).game;
+    return g.sceneManager.scene.children.map((o:any)=>o.userData.logicProperties).filter((p:any)=>p?.roadId===id)
+      .sort((a:any,b:any)=>a.checkpointOrder-b.checkpointOrder).map((p:any)=>p.roadSlot);
+  },id);
+  const before = await order();
+  await reverse.check();
+  expect(await order()).toEqual([before[0], ...before.slice(1).reverse()]);
+  await panel.getByRole('button',{name:'Editar pista',exact:true}).click();
+  await expect(editor.getByLabel('Invertir sentido de carrera')).toBeChecked();
+  await editor.getByLabel('Invertir sentido de carrera').uncheck();
+  expect(await order()).toEqual(before);
+});
+
+test('arrow-only direction HUD saves per role and previews all three colors and sizes', async ({page})=>{
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.playerConfigPanel.hudPanel.open(g.playerConfigManager.getCurrentProfile());
+  });
+  await page.getByText('Carrera · Dirección',{exact:true}).locator('..').click();
+  const option=page.getByLabel('Solo mostrar la flecha');
+  const preview=page.locator('#hud-preview-area [data-hud-id=raceDirection]');
+  await expect(option).toBeChecked();
+  const always=page.getByLabel('Mantener la flecha siempre visible');
+  await expect(always).not.toBeChecked();
+  await always.check();
+  await expect(preview.locator('[data-pointer]')).toBeVisible();
+  await expect(preview.locator('[data-pointer] path').first()).toHaveCSS('fill','rgb(66, 229, 139)');
+  await page.locator('.hud-config-window').screenshot({path:'test-results/race-guide-styles.png'});
+  await page.getByLabel('Color de Siguiente control').fill('#3366ff');
+  await page.getByLabel('Tamaño de Siguiente control').fill('100');
+  await expect(preview.locator('[data-pointer] path').first()).toHaveCSS('fill','rgb(51, 102, 255)');
+  await page.getByRole('button',{name:'Vista previa de Falta un control'}).click();
+  await expect(preview.locator('[data-pointer] path').first()).toHaveCSS('fill','rgb(255, 204, 85)');
+  await page.getByRole('button',{name:'Vista previa de Dirección equivocada'}).click();
+  await expect(preview.locator('ellipse')).toHaveCount(0);
+  await expect(preview).toHaveText('');
+  await option.uncheck();
+  await expect(preview).toContainText('Dirección equivocada');
+  await option.check();
+  const saved=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.playerConfigPanel.hudPanel.save();
+    const settings=g.playerConfigManager.getCurrentProfile().hudSettings;
+    g.hud.createHUD(settings);
+    g.hud.updateRaceDirection({angle:2.4});
+    return settings.raceDirectionArrowOnly && settings.raceDirectionAlways;
+  });
+  expect(saved).toBe(true);
+  const widget=page.locator('#game-hud-layer [data-hud-id=raceDirection]');
+  const pointer=widget.locator('[data-pointer]');
+  await expect(widget).toHaveText('');
+  await expect(pointer.locator('path').first()).toHaveCSS('fill','rgb(255, 121, 104)');
+  await page.evaluate(()=>(window as any).game.hud.updateRaceDirection({angle:0.5,missing:'Puente',distance:25}));
+  await expect(pointer.locator('path').first()).toHaveCSS('fill','rgb(255, 204, 85)');
+  await expect(widget).toHaveText('');
+  await expect(widget).toHaveAccessibleName(/Puente/);
+  await expect.poll(()=>pointer.evaluate((el:SVGElement)=>el.style.transform)).toBe('rotate(0.5rad)');
+  await widget.screenshot({path:'test-results/race-arrow-only.png'});
+  const original=await pointer.evaluate(el=>el.closest('svg')!.getBoundingClientRect().width);
+  await page.evaluate(()=>(window as any).game.hud.updateRaceDirection({angle:0,next:'Meta',distance:30}));
+  await expect(pointer.locator('path').first()).toHaveCSS('fill','rgb(51, 102, 255)');
+  const enlarged=await pointer.evaluate(el=>el.closest('svg')!.getBoundingClientRect().width);
+  expect(enlarged/original).toBeCloseTo(1.25,2);
+});
+
+test('direction HUD points back to the missing gate, follows the camera and clears on contact', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',err=>errors.push(err.message));
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.hud.createHUD({...g.hud.settings,raceDirectionArrowOnly:false});
+    g.constructionMenu.createNewRoadTrack({closed:false,width:10,worldPosition:{x:0,y:5,z:0},
+      points:[{x:0,y:0,z:0},{x:0,y:0,z:120}],checkpoints:{enabled:true,count:4,margin:0.5,manual:[]}});
+  });
+  const panel = page.locator('#road-track-editor');
+  await panel.getByRole('button',{name:'Probar circuito'}).click();
+  await panel.getByRole('button',{name:'Probar solo'}).click();
+  const widget = page.locator('#game-hud-layer [data-hud-id=raceDirection]');
+  await expect(widget).toBeHidden();
+  const reach = (slot:string)=>page.evaluate(slot=>{
+    const g=(window as any).game;
+    const gate=g.resolveObject3D(g.roadTrackEditor.currentRoad.userData.uuid+':'+slot);
+    const pos=gate.position.clone();
+    const body=g.character.rigidBody;
+    body.setTranslation(pos,true);
+    body.setNextKinematicTranslation(pos);
+    g.world.propagateModifiedBodyPositionsToColliders();
+    g.checkpointSystem.update(0.01);
+  },slot);
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.hud.createHUD({...g.hud.settings,raceDirectionAlways:true});
+  });
+  await expect(widget).toHaveAttribute('data-direction','next');
+  await expect(widget).toContainText('Punto 1');
+  await reach('auto-1');
+  await expect(widget).toContainText('Punto 2');
+  const warning = await page.evaluate(()=>{
+    const g=(window as any).game;
+    const start=g.resolveObject3D(g.roadTrackEditor.currentRoad.userData.uuid+':auto-1');
+    const body=g.character.rigidBody;
+    for (let i=15;i>=8;i--) {
+      const pos=start.position.clone();
+      pos.z+=i;
+      body.setTranslation(pos,true);
+      body.setNextKinematicTranslation(pos);
+      g.world.propagateModifiedBodyPositionsToColliders();
+      g.checkpointSystem.update(0.1);
+    }
+    const el=g.hud.getHudElement('raceDirection');
+    return el.style.visibility==='visible' && el.textContent;
+  });
+  expect(warning).toContain('Dirección equivocada');
+  await expect(widget).toHaveAttribute('data-direction','next');
+  await expect(widget).toContainText('Punto 2');
+  await reach('auto-3');
+  await expect(widget).toHaveAttribute('data-direction','missing');
+  await expect(widget).toContainText('Falta un control');
+  await expect(widget).toContainText('Punto 2 · 40 m');
+  const arrow=widget.locator('[data-pointer]');
+  const rotation=()=>arrow.evaluate((el:SVGElement)=>el.style.transform);
+  const before=await rotation();
+  await page.evaluate(()=>{(window as any).game.cameraController.theta+=Math.PI/2;});
+  await expect.poll(rotation).not.toBe(before);
+  await widget.screenshot({path:'test-results/race-guide.png'});
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.hud.createHUD({...g.hud.settings,raceDirectionMissing:false,raceDirectionAlways:false});
+  });
+  await expect(widget).toBeHidden();
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.hud.createHUD({...g.hud.settings,raceDirectionMissing:true});
+  });
+  await expect(widget).toBeVisible();
+  await reach('auto-2');
+  await expect(widget).toBeHidden();
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.hud.createHUD({...g.hud.settings,showRaceDirection:false});
+  });
+  await expect(widget).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('art camera layers compile, render distinct images and reuse passes on edits', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/shader error|VALIDATE_STATUS|INVALID_FRAMEBUFFER|GL_INVALID_OPERATION|WebGLProgram:/i.test(m.text()))errors.push(m.text());});
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game, sm=g.sceneManager, r=sm.renderer, pipeline=sm.cameraShaders;
+    const colors=[0xe06b37,0x1d8db1,0xf1b932,0x976bba,0x60a335];
+    colors.forEach((color,i)=>{
+      g._loadSingleMapObject({type:'sphere',uuid:'paint-'+i,color,
+        originalScale:{x:3,y:3,z:3},pos:{x:(i-2)*3,y:1.7+Math.sin(i)*1.2,z:-4-i%2*2},rot:{x:0,y:0,z:0}});
+    });
+    r.setPixelRatio(1);
+    r.setSize(640,360,false);
+    sm.camera.aspect=640/360;
+    sm.camera.updateProjectionMatrix();
+    sm.camera.position.set(0,4.2,5);
+    sm.camera.lookAt(0,2,-4);
+    sm.update();
+    const canvas=document.createElement('canvas');
+    canvas.width=640; canvas.height=360;
+    const ctx=canvas.getContext('2d',{willReadFrequently:true})!;
+    const capture=()=>{
+      pipeline.render();
+      ctx.drawImage(r.domElement,0,0);
+      return ctx.getImageData(0,0,640,360).data;
+    };
+    const diff=(a:Uint8ClampedArray,b:Uint8ClampedArray)=>a.reduce((sum,v,i)=>sum+Math.abs(v-b[i]),0)/a.length;
+    const original=capture();
+    const images:Record<string,string>={original:canvas.toDataURL()};
+    const checks=[];
+    let depthChange=0, paletteColors=0;
+    for (const [effect,patch] of Object.entries({
+      vanGogh:{strokeSize:21,pigment:1,impasto:1},kuwahara:{radiusPx:13,kernelMode:0},
+      halftone:{patternMode:1,depthTurn:25},dither:{colorMode:2,matrixIndex:2}
+    })) {
+      const layer={effect,enabled:true,strength:1};
+      g.updateEnvironmentConfig({cameraLayers:[layer]});
+      const first=capture(), composer=pipeline.composer;
+      images[effect]=canvas.toDataURL();
+      const repeat=capture();
+      g.updateEnvironmentConfig({cameraLayers:[{...layer,[effect]:patch}]});
+      const adjusted=capture();
+      if (effect==='halftone') {
+        g.updateEnvironmentConfig({cameraLayers:[{...layer,halftone:{depthRange:8}}]});
+        depthChange=diff(first,capture());
+      }
+      if (effect==='dither') {
+        g.updateEnvironmentConfig({cameraLayers:[{...layer,dither:{colorMode:2,colorCount:2,ink0:'#000000',ink1:'#ffffff'}}]});
+        const pixels=capture();
+        const colors=new Set<number>();
+        for(let i=0;i<pixels.length;i+=4) colors.add((pixels[i]<<16)+(pixels[i+1]<<8)+pixels[i+2]);
+        paletteColors=colors.size;
+      }
+      checks.push({effect,impact:diff(original,first),edited:diff(first,adjusted),stable:diff(first,repeat),reused:composer===pipeline.composer});
+    }
+    g.updateEnvironmentConfig({cameraLayers:checks.map(({effect})=>({effect,enabled:true,strength:0.5}))});
+    capture();
+    g.updateEnvironmentConfig({cameraLayers:[]});
+    const restored=diff(original,capture());
+    const avatar=g.character.getActiveModelGroup();
+    avatar.visible=true;
+    avatar.position.set(0,0,0);
+    sm.camera.position.set(0,1.6,3.2);
+    sm.camera.lookAt(0,1.05,0);
+    const anchored={effect:'vanGogh',enabled:true,strength:1,vanGogh:{worldAnchor:1,worldSize:0.28}};
+    pipeline.configure([anchored]);
+    const painted=capture();
+    images.world=canvas.toDataURL();
+    pipeline.configure([{...anchored,applyToCharacter:false}]);
+    const excluded=capture();
+    images.mask=canvas.toDataURL();
+    return {images,checks,depthChange,paletteColors,restored,avatarChange:diff(painted,excluded)};
+  });
+  const {writeFileSync,mkdirSync}=await import('node:fs');
+  mkdirSync('test-results',{recursive:true});
+  for(const [name,url] of Object.entries(result.images)) writeFileSync('test-results/paint-'+name+'.png',Buffer.from(url.split(',')[1]!, 'base64'));
+  expect(errors).toEqual([]);
+  expect(result.avatarChange).toBeGreaterThan(0.01);
+  expect(result.depthChange).toBeGreaterThan(0.5);
+  expect(result.paletteColors).toBe(2);
+  for(const row of result.checks){
+    expect(row.impact,row.effect).toBeGreaterThan(0.05);
+    expect(row.edited,row.effect).toBeGreaterThan(0.05);
+    expect(row.stable,row.effect).toBeLessThan(0.1);
+    expect(row.reused).toBe(true);
+  }
+  expect(result.restored).toBeLessThan(0.1);
+});
+
+test('art camera panel edits and restores presets, custom palettes and ordered layers', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/shader error|VALIDATE_STATUS|INVALID_FRAMEBUFFER|GL_INVALID_OPERATION/i.test(m.text()))errors.push(m.text());});
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Entorno',{exact:true}).click();
+  const panel=menu.getByRole('region',{name:'Shaders de cámara'});
+  const add=async(id:string)=>{
+    await panel.getByLabel('Efecto de cámara',{exact:true}).selectOption(id);
+    await panel.getByRole('button',{name:'Añadir efecto'}).click();
+  };
+  const slider=(name:string)=>panel.getByRole('slider',{name,exact:true});
+  await add('vanGogh');
+  await panel.getByRole('button',{name:'Noche azul'}).click();
+  await expect(slider('Remolinos')).toHaveValue('1.25');
+  await slider('Tamaño de pincel (px)').fill('15');
+  const anchor=panel.getByLabel('Fijar pinceladas al mundo');
+  const character=panel.getByLabel('Aplicar al personaje').first();
+  await expect(anchor).not.toBeChecked();
+  await expect(character).toBeChecked();
+  await character.uncheck();
+  await anchor.check();
+  await expect(slider('Velocidad del flujo')).toBeHidden();
+  await slider('Tamaño de pincel (m)').fill('0.35');
+  await panel.getByLabel('Sombras',{exact:true}).fill('#263377');
+  await panel.scrollIntoViewIfNeeded();
+  await panel.screenshot({path:'test-results/paint-panel.png'});
+  await panel.getByText('Ajustes de Van Gogh',{exact:true}).click();
+  await add('kuwahara');
+  await expect(slider('Remolinos')).toBeHidden();
+  await panel.getByLabel('Variante',{exact:true}).selectOption('0');
+  await expect(slider('Elongación')).toBeHidden();
+  await panel.getByLabel('Muestreo',{exact:true}).selectOption('1');
+  await add('halftone');
+  await panel.getByLabel('Trama',{exact:true}).selectOption('1');
+  await slider('Giro a distancia (°)').fill('-12');
+  await add('dither');
+  await panel.getByRole('button',{name:'Consola',exact:true}).click();
+  await expect(panel.getByLabel('Color 5',{exact:true})).toBeHidden();
+  await panel.getByLabel('Color 1',{exact:true}).fill('#172654');
+  await slider('Colores de la paleta').fill('6');
+  await panel.getByLabel('Color 6',{exact:true}).fill('#cc5511');
+  await panel.getByRole('button',{name:/Subir Dithering/}).click();
+  await panel.getByText('Mis mezclas',{exact:true}).click();
+  await panel.getByLabel('Nombre de la mezcla').fill('Ilustración');
+  await panel.getByRole('button',{name:'Guardar mezcla'}).click();
+  await panel.getByRole('button',{name:'Sin efectos'}).click();
+  await panel.getByRole('button',{name:'Aplicar',exact:true}).click();
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game;
+    const map=JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(map);
+    g.sceneManager.update();
+    return g.environmentConfig.cameraLayers;
+  });
+  expect(result.map((r:any)=>r.effect)).toEqual(['vanGogh','kuwahara','dither','halftone']);
+  expect(result[0].applyToCharacter).toBe(false);
+  expect(result[0].vanGogh).toMatchObject({worldAnchor:1,worldSize:0.35,strokeSize:15,shadowTint:'#263377',swirl:1.25});
+  expect(result[1].kuwahara).toMatchObject({kernelMode:0,sampleQuality:1});
+  expect(result[2].dither).toMatchObject({colorMode:2,colorCount:6,ink0:'#172654',ink5:'#cc5511'});
+  expect(result[3].halftone).toMatchObject({patternMode:1,depthTurn:-12});
+  expect(errors).toEqual([]);
+});
+
+test('world brushes stay aligned on walls and floors and camera layers share a depth-tested character mask', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror', e=>errors.push(e.message));
+  page.on('console', m=>{if(/shader error|VALIDATE_STATUS|INVALID_FRAMEBUFFER|GL_INVALID_OPERATION|WebGLProgram:/i.test(m.text()))errors.push(m.text());});
+  const result=await page.evaluate(async()=>{
+    const THREE=await import('/node_modules/.vite/deps/three.js' as string);
+    const g=(window as any).game, sm=g.sceneManager, camera=sm.camera, pipeline=sm.cameraShaders;
+    const {cameraEffects}=await import('/src/client/fx/CameraShaderSettings.ts' as string);
+    const n=256;
+    sm.renderer.setPixelRatio(1);
+    sm.renderer.setSize(n,n,false);
+    camera.aspect=1;
+    camera.updateProjectionMatrix();
+    const canvas=document.createElement('canvas');
+    canvas.width=n; canvas.height=n;
+    const ctx=canvas.getContext('2d',{willReadFrequently:true})!;
+    const capture=()=>{
+      pipeline.render();
+      ctx.drawImage(sm.renderer.domElement,0,0);
+      return ctx.getImageData(0,0,n,n).data;
+    };
+    const layer=(effect:string,applyToCharacter=true)=>({effect,applyToCharacter,enabled:true,strength:1});
+    const surface=new THREE.Mesh(new THREE.PlaneGeometry(30,30),new THREE.MeshBasicMaterial({color:0xe17236,fog:false}));
+    surface.position.set(0,50,0);
+    sm.scene.add(surface);
+    const turn=(floor:boolean, anchored:boolean)=>{
+      surface.rotation.x=floor ? -Math.PI/2 : 0;
+      camera.position.set(0,floor ? 55 : 50,floor ? 0 : 5);
+      camera.rotation.set(surface.rotation.x,0,0);
+      pipeline.configure([{...layer('vanGogh'),vanGogh:{worldAnchor:Number(anchored),worldSize:0.45}}]);
+      const before=capture();
+      camera.rotateZ(Math.PI/2);
+      const after=capture();
+      let error=0;
+      for(let y=0;y<n;y++) for(let x=0;x<n;x++) {
+        error+=Math.abs(before[4*((n-1-x)*n+y)]-after[4*(y*n+x)]);
+      }
+      return error/(n*n);
+    };
+    const rotation={wall:turn(false,true),floor:turn(true,true),screen:turn(false,false)};
+    surface.rotation.x=0;
+    camera.position.set(0,50,5);
+    camera.rotation.set(0,0,0);
+    const oblique=(anchored:boolean)=>{
+      pipeline.configure([{...layer('vanGogh'),vanGogh:{worldAnchor:Number(anchored),worldSize:0.6}}]);
+      const samples=(x:number)=>{
+        camera.position.set(x,50,5);
+        camera.lookAt(surface.position);
+        const pixels=capture(), reds=[];
+        for(let i=-20;i<=20;i++) for(let j=-20;j<=20;j++){
+          const p=new THREE.Vector3(i*0.1,50+j*0.1,0).project(camera);
+          reds.push(pixels[4*(Math.floor((1-p.y)*n/2)*n+Math.floor((1+p.x)*n/2))]);
+        }
+        return reds;
+      };
+      const left=samples(-2), right=samples(2);
+      return left.reduce((sum,red,i)=>sum+Math.abs(red-right[i]),0)/left.length;
+    };
+    const angles={world:oblique(true),screen:oblique(false)};
+    camera.position.set(0,50,5);
+    camera.rotation.set(0,0,0);
+    const rig=g.character.getActiveModelGroup();
+    rig.visible=true;
+    rig.position.set(0,50,2);
+    rig.quaternion.identity();
+    const marker=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial({color:0x26c881,fog:false}));
+    rig.add(marker);
+    const sample=(layers:any[])=>{
+      pipeline.configure(layers);
+      const pixels=capture();
+      const pixel=(x:number)=>Array.from(pixels.slice(4*(n*128+x),4*(n*128+x)+3));
+      return {player:pixel(128),world:pixel(42)};
+    };
+    const plain=sample([]), full=sample([layer('dither')]);
+    const masked=sample([layer('dither',false)]);
+    const first=sample([layer('dither'),layer('vanGogh',false)]);
+    const all=sample(Object.keys(cameraEffects).map(id=>layer(id,false)));
+    const passes=pipeline.composer.passes.map((p:any)=>p.name);
+    surface.position.z=3;
+    const blocked=sample([layer('dither',false)]),reference=sample([layer('dither')]);
+    const unmaskedPasses=pipeline.composer.passes.map((p:any)=>p.name);
+    return {angles,rotation,plain,full,masked,first,all,passes,blocked,reference,unmaskedPasses};
+  });
+  expect(errors).toEqual([]);
+  expect(result.angles.world).toBeLessThan(result.angles.screen*0.6);
+  expect(result.rotation.screen).toBeGreaterThan(3);
+  expect(result.rotation.wall).toBeLessThan(1);
+  expect(result.rotation.floor).toBeLessThan(1);
+  expect(result.full.player).not.toEqual(result.plain.player);
+  expect(result.masked.player).toEqual(result.plain.player);
+  expect(result.masked.world).toEqual(result.full.world);
+  // An intermediate half-float buffer can change rounding by one 8-bit level.
+  result.first.player.forEach((v,i)=>expect(Math.abs(v-result.full.player[i])).toBeLessThanOrEqual(1));
+  expect(result.all.player).toEqual(result.plain.player);
+  expect(result.passes.filter((name:string)=>name==='CharacterMask')).toHaveLength(1);
+  expect(result.blocked).toEqual(result.reference);
+  expect(result.unmaskedPasses).not.toContain('CharacterMask');
+});
+
+test('rim stays visible, respects role and occlusion settings, focuses the scene and feeds Bloom',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/shader error|VALIDATE_STATUS|INVALID_FRAMEBUFFER|GL_INVALID_OPERATION|WebGLProgram:/i.test(m.text()))errors.push(m.text());});
+  const stats=await page.evaluate(async()=>{
+    const T=await import('/node_modules/.vite/deps/three.js' as string);
+    const {normalizeRim}=await import('/src/client/fx/RimSettings.ts' as string);
+    const g=(window as any).game,sm=g.sceneManager, r=sm.renderer, camera=sm.camera, pipeline=sm.cameraShaders;
+    const rim=g.rimSystem;
+    const config=normalizeRim({enabled:true});
+    const target=new T.Mesh(new T.SphereGeometry(1.5,64,32),new T.MeshBasicMaterial({color:0x764335,fog:false}));
+    target.position.set(0,5,0);
+    target.userData={isEditableMapObject:true,rimGroupId:'goals'};
+    const wall=new T.Mesh(new T.BoxGeometry(5,6,0.2),new T.MeshBasicMaterial({color:0x232932,fog:false}));
+    wall.position.set(-2.5,5,2);
+    sm.scene.add(wall,target);
+    g.character.getPosition=()=>new T.Vector3(0,5,6);
+    g.character.activeRoleId='pilot';
+    camera.position.set(0,5,6);camera.lookAt(0,5,0);
+    camera.aspect=1.5;camera.updateProjectionMatrix();
+    r.setPixelRatio(1);r.setSize(480,320,false);
+    const canvas=document.createElement('canvas');
+    canvas.width=480;canvas.height=320;
+    const ctx=canvas.getContext('2d',{willReadFrequently:true})!;
+    let now=10;
+    pipeline.drawGameplay=()=>rim.render(r,camera,now);
+    function capture(){
+      r.clear();
+      pipeline.render();
+      ctx.drawImage(r.domElement,0,0);
+      return ctx.getImageData(0,0,480,320).data;
+    }
+    function diff(a:Uint8ClampedArray,b:Uint8ClampedArray,start=0,end=480){
+      let changed=0;
+      for(let x=start;x<end;x++)for(let y=0;y<320;y++){
+        const k=(y*480+x)*4;
+        if (Math.abs(a[k+1]-b[k+1])>2) changed++;
+      }
+      return changed;
+    }
+    function apply(){
+      rim.configure(normalizeRim(config));
+      return capture();
+    }
+    const group=config.groups[0];
+    const base=capture(),behind=apply(),occluded=canvas.toDataURL();
+    const onlyBehind=diff(base,behind,241,480);
+    const obstacle=diff(base,behind,0,239);
+    group.normalVisibility='direct';
+    const front=apply(),direct=canvas.toDataURL();
+    const directLeak=diff(base,front,0,239),directSeen=diff(base,front,241,480);
+    group.when='focus';
+    const normalOff=diff(base,apply());
+    group.when='always';
+    group.normalVisibility='hidden';
+    const hiddenNormal=diff(base,apply());
+    group.normalVisibility='both';
+    group.focusVisibility='direct';
+    const active=apply(),image=canvas.toDataURL();
+    now+=120;
+    const stable=diff(active,capture());
+    rim.pressFocus();
+    now+=1;
+    group.when='normal';
+    const noRim=apply();
+    group.when='focus';
+    const directInFocus=apply();
+    const focusedLeak=diff(noRim,directInFocus,0,239);
+    const focusedSeen=diff(noRim,directInFocus,241,480);
+    group.focusBoost=true;
+    const boosted=diff(directInFocus,apply());
+    group.when='always';
+    group.focusVisibility='hidden';
+    const hiddenFocus=diff(noRim,apply());
+    group.focusVisibility='both';
+    const dimmed=apply(), focus=canvas.toDataURL();
+    const brightness=(a:Uint8ClampedArray)=>a[(40*480+385)*4+1];
+    const focusRatio=brightness(dimmed)/brightness(active);
+    rim.pressFocus();
+    now+=1;
+    const restored=diff(active,capture());
+    delete target.userData.rimGroupId;
+    const unmarked=diff(base,capture());
+    const net=g.networkManager;
+    const sendRole=(roleId:string)=>net.updateRemotePlayer('other',{x:-2.6,y:4,z:0.4},0,{roleId,modelType:'polygon'});
+    sendRole('pilot');
+    const player=net.remotePlayers.get('other');
+    player.setLabelVisibility(false);
+    player.update(0.016);
+    const team=config.groups.find((g:any)=>g.id==='team');
+    team.enabled=true;
+    const ally=diff(base,apply()), remote=canvas.toDataURL();
+    sendRole('other');
+    const rival=diff(base,capture());
+    sendRole('pilot');
+    net.deadPlayerIds.add('other');
+    const dead=diff(base,capture());
+    net.deadPlayerIds.delete('other');
+    team.viewers=['medic'];
+    const restricted=diff(base,apply());
+    net.removeRemotePlayer('other');
+    target.userData.rimGroupId='goals';
+    config.groups[0].radius=2;
+    const distant=diff(base,apply());
+    config.groups[0].radius=30;
+    wall.visible=false;
+    group.normalVisibility='occluded';
+    rim.configure(normalizeRim());
+    const visible=diff(capture(),apply());
+    wall.visible=true;
+    group.normalVisibility='both';
+    pipeline.configure([{effect:'vanGogh',enabled:true,strength:0.5,vanGogh:{worldAnchor:1}}]);
+    rim.configure(normalizeRim());
+    const first=capture();
+    const combined=diff(first,apply()), painted=canvas.toDataURL();
+    pipeline.configure([{effect:'bloom',enabled:true,strength:0.55}]);
+    rim.pressFocus();
+    now+=1;
+    const plain=capture();
+    config.groups[0].neon=true;
+    const bright=apply(),neon=canvas.toDataURL();
+    const halo=diff(plain,bright,158,182);
+    config.focusEnabled=false;
+    apply();
+    const focusDisabled=!rim.focused && !rim.pressFocus();
+    return {hiddenNormal,hiddenFocus,occluded,direct,normalOff,directLeak,directSeen,focusedSeen,focusedLeak,boosted,stable,restored,focusRatio,focusDisabled,onlyBehind,obstacle,halo,unmarked,ally,rival,restricted,distant,visible,
+      combined,hidden:diff(base,active,0,239),lit:diff(base,active,241,480),image,painted,remote,dead,focus,neon};
+  });
+  const {image,painted,remote,focus,neon,occluded,direct,...result}=stats;
+  const {writeFileSync}=await import('node:fs');
+  for(const [name,url] of Object.entries({image,painted,remote,focus,neon,occluded,direct}))writeFileSync('test-results/rim-'+name+'.png',Buffer.from(url.split(',')[1]!,'base64'));
+  expect(errors).toEqual([]);
+  expect(result).toMatchObject({normalOff:0,directLeak:0,focusedLeak:0,stable:0,restored:0,focusDisabled:true,onlyBehind:0,unmarked:0,rival:0,restricted:0,distant:0,visible:0,dead:0});
+  expect(result.focusRatio).toBeLessThan(0.5);
+  expect(result).toMatchObject({hiddenNormal:0,hiddenFocus:0});
+  expect(result.halo).toBeGreaterThan(20);
+  for(const n of [result.directSeen,result.focusedSeen,result.boosted,result.hidden,result.lit,result.obstacle,result.ally,result.combined]) expect(n).toBeGreaterThan(50);
+});
+
+test('rim editor assigns objects in H, changes groups and restores rules on map load',async({page})=>{
+  page.setDefaultTimeout(4500);
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.evaluate(()=>(window as any).game.updateEnvironmentConfig({rim:{enabled:true}}));
+  await page.keyboard.press('x');
+  expect(await page.evaluate(()=>(window as any).game.rimSystem.focused)).toBe(true);
+  await page.keyboard.press('x');
+  expect(await page.evaluate(()=>(window as any).game.rimSystem.focused)).toBe(false);
+  await page.evaluate(()=>(window as any).game.updateEnvironmentConfig({rim:{enabled:true,focusKey:'hold'}}));
+  const isFocused=()=>page.evaluate(()=>(window as any).game.rimSystem.focused);
+  await page.keyboard.down('x');
+  await page.keyboard.down('x');
+  expect(await isFocused()).toBe(true);
+  await page.keyboard.up('x');
+  expect(await isFocused()).toBe(false);
+  await page.keyboard.down('x');
+  await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  expect(await isFocused()).toBe(false);
+  await page.keyboard.up('x');
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await page.keyboard.press('h');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.updateEnvironmentConfig({rim:null});
+    g._loadSingleMapObject({type:'sphere',uuid:'marked-ball',color:0xff2288,originalScale:{x:1,y:1,z:1},pos:{x:2,y:1,z:4},rot:{x:0,y:0,z:0}});
+    g.objectInspector.show(g.sceneManager.scene.children.find((o:any)=>o.userData.uuid==='marked-ball'));
+  });
+  await page.getByTitle('Propiedades (Inspector del objeto)').click();
+  const check=page.getByLabel('Ver con rim',{exact:true});
+  await expect(check).not.toBeChecked();
+  await check.check({timeout:3500});
+  await page.getByLabel('Grupo de Rayos X',{exact:true}).selectOption('items');
+  await check.blur();
+  await page.getByLabel('Grupo de Rayos X',{exact:true}).blur();
+  await page.keyboard.press('h');
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Entorno',{exact:true}).click();
+  const panel=menu.getByRole('region',{name:'Shaders de jugabilidad'});
+  await panel.locator('summary').click();
+  await panel.getByLabel('Activar Rayos X').check();
+  await panel.getByRole('button',{name:'Ítems',exact:true}).click();
+  await expect(panel.getByText('Objetos marcados · 1')).toBeVisible();
+  await panel.getByRole('button',{name:'+ Grupo',exact:true}).click();
+  await panel.getByLabel('Nombre del grupo').fill('Balizas');
+  await panel.getByLabel('Nombre del grupo').press('Tab');
+  await panel.getByLabel('Control del enfoque').selectOption('hold');
+  await panel.getByRole('button',{name:'Mantén para probar'}).hover();
+  await page.mouse.down();
+  expect(await isFocused()).toBe(true);
+  await page.mouse.move(10,10);
+  await page.mouse.up();
+  expect(await isFocused()).toBe(false);
+  const normal=panel.getByRole('group',{name:/Sin X · Normal/});
+  const focus=panel.getByRole('group',{name:/Con X · Enfoque/});
+  await expect(normal.getByLabel('Solo detrás de obstáculos')).toBeChecked();
+  await expect(focus.getByLabel('Solo detrás de obstáculos')).toBeChecked();
+  await normal.getByLabel('No mostrar').check();
+  await focus.getByLabel('Resaltar automáticamente con X').check();
+  await focus.getByLabel('No mostrar').check();
+  await expect(focus.getByLabel('Resaltar automáticamente con X')).toBeDisabled();
+  await focus.getByLabel('Solo detrás de obstáculos').check();
+  await expect(focus.getByLabel('Resaltar automáticamente con X')).toBeChecked();
+  await expect(normal.getByLabel('No mostrar')).toBeChecked();
+  await panel.locator('.rim-modes').screenshot({path:'test-results/rim-modes.png'});
+  await panel.getByLabel('Cuándo resaltar').selectOption('focus');
+  await expect(normal.getByLabel('No mostrar')).toBeDisabled();
+  await panel.getByLabel('Jugadores a resaltar').selectOption('selected');
+  await panel.getByRole('group',{name:'Roles a resaltar'}).getByRole('checkbox').first().check();
+  await panel.getByLabel('Estilo del rim').selectOption('grid');
+  await panel.getByRole('slider',{name:'Radio máximo (m)'}).fill('45');
+  await expect(panel.getByRole('slider',{name:'Opacidad (%)'})).toHaveValue('100');
+  await panel.getByLabel('Pulso',{exact:true}).check();
+  await panel.getByRole('slider',{name:'Pulso (Hz)'}).fill('1.25');
+  await panel.getByLabel('Neón',{exact:true}).check();
+  await panel.getByRole('slider',{name:'Intensidad del neón'}).fill('6');
+  await expect(panel.getByText(/Activa Resplandor/)).toBeVisible();
+  const cameraPanel=menu.getByRole('region',{name:'Shaders de cámara'});
+  await cameraPanel.getByLabel('Efecto de cámara',{exact:true}).selectOption('bloom');
+  await cameraPanel.getByRole('button',{name:'Añadir efecto'}).click();
+  await expect(panel.getByText(/Bloom activo/)).toBeVisible();
+  await panel.getByRole('slider',{name:'Oscurecer entorno (%)'}).fill('82');
+  await panel.getByRole('button',{name:'Ítems',exact:true}).click();
+  await panel.locator('.rim-list select').selectOption({label:'Balizas'});
+  await panel.getByRole('button',{name:'Balizas',exact:true}).click();
+  await expect(panel.getByText('Objetos marcados · 1')).toBeVisible();
+  await panel.screenshot({path:'test-results/rim-panel.png'});
+  const saved=await page.evaluate(()=>{
+    const g=(window as any).game,map=JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(map);
+    const obj=g.sceneManager.scene.children.find((o:any)=>o.userData.uuid==='marked-ball');
+    const rim=g.environmentConfig.rim;
+    return {tracked:g.rimSystem.marked.has(obj),enabled:rim.enabled,focusKey:rim.focusKey,dim:rim.dim,group:rim.groups.find((group:any)=>group.id===obj.userData.rimGroupId)};
+  });
+  expect(saved).toMatchObject({tracked:true,enabled:true,focusKey:'hold',dim:82,group:{when:'focus',normalVisibility:'hidden',focusVisibility:'occluded',focusBoost:true,name:'Balizas',radius:45,style:'grid',players:'selected',pulse:true,frequency:1.25,neon:true,emission:6}});
+  expect(saved.group.roles).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test('ballistic ribbon renders, weapon settings persist and remote shots match', async ({page})=>{
+  const errors:string[]=[];
+  page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|WebGL: INVALID|Rapier world.step error/.test(m.text()))errors.push(m.text());});
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.evaluate(()=>{
+    const g=(window as any).game, cm=g.constructionMenu;
+    cm.selectItem(cm.libraryItems.find((i:any)=>i.id==='gun_pistol'));
+    cm.advancedConfigBtn.click();
+  });
+  const panel=page.locator('#advanced-weapon-config-panel');
+  await panel.locator('[data-tab="PROYECTIL"]').click();
+  for (const key of ['hasTrajectoryLine','hasTracer','aimGuide','compensateDrop']) await panel.locator('[data-key="'+key+'"]').check();
+  await panel.locator('[data-key="lineColor"]').fill('#ff2244');
+  await panel.locator('[data-key="bulletDrop"]').fill('0.5');
+  await expect(panel.locator('#awc-ballistic-stats')).toContainText('180.0 m/s');
+  await expect(panel.locator('#awc-ballistic-stats')).toContainText('-6.17 m');
+  await panel.locator('#awc-shot-tab').click();
+  await expect(panel.locator('[data-trail="hasTracer"]')).toBeChecked();
+  await panel.locator('[data-trail="hasTracer"]').uncheck();
+  await expect(panel.locator('[data-key="hasTracer"]')).not.toBeChecked();
+  await panel.locator('[data-trail="hasTracer"]').check();
+  await page.waitForFunction(()=>(window as any).game.constructionMenu.advancedWeaponConfigPanel.shotPreview.progress>0.65);
+  await panel.screenshot({path:'test-results/ballistics.png'});
+  await panel.locator('#awc-save-btn').click();
+  const result=await page.evaluate(async()=>{
+    const g=(window as any).game,cm=g.constructionMenu,sm=g.sceneManager;
+    const THREE=await import('/node_modules/.vite/deps/three.js' as string);
+    const {BallisticRibbon}=await import('/src/client/weapons/BallisticRibbon.ts' as string);
+    const {serializeItemForNetwork,createItemFromNetworkData}=await import('/src/client/items/ItemNetworkSerializer.ts' as string);
+    const draft=cm.currentDraftItem.clone();
+    const item=createItemFromNetworkData(serializeItemForNetwork(draft));
+    const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(70,2,0.1,100);
+    scene.background=new THREE.Color(0x000000);
+    const renderer=sm.renderer, oldTarget=renderer.getRenderTarget();
+    const target=new THREE.WebGLRenderTarget(512,256);
+    renderer.setRenderTarget(target);
+    const batch=BallisticRibbon.forScene(scene);
+    const a=new THREE.Vector3(-3,-0.5,-4), b=new THREE.Vector3(3,0.5,-4);
+    batch.trace(a,b,0,0.016,item.shotStyle,false,true,true);
+    batch.finishFrame();
+    renderer.render(scene,camera);
+    const bytes=new Uint8Array(512*256*4);
+    renderer.readRenderTargetPixels(target,0,0,512,256,bytes);
+    const count=(red:boolean)=>{
+      let n=0;
+      for(let i=0;i<bytes.length;i+=4) if(red ? bytes[i]>60 && bytes[i]>bytes[i+1]*2 : bytes[i+1]>10 && bytes[i]<bytes[i+1]*1.2)n++;
+      return n;
+    };
+    const red=count(true);
+    batch.beginFrame(0.36); batch.finishFrame(); renderer.render(scene,camera);
+    renderer.readRenderTargetPixels(target,0,0,512,256,bytes);
+    const smoke=count(false);
+    const calls=renderer.info.render.calls;
+    renderer.setRenderTarget(oldTarget);
+    target.dispose();
+    BallisticRibbon.dispose(scene);
+    const origin=g.character.getPosition().clone(); origin.y+=1.5;
+    const shots:any[]=[];
+    const context={game:g,scene:sm.scene,world:g.world,character:g.character,origin,camera:sm.camera,
+      direction:sm.camera.getWorldDirection(new THREE.Vector3()),registerProjectile:(p:any)=>shots.push(p),
+      networkManager:{sendPlayerShoot:(...args:any[])=>{
+        const details=args.pop();
+        g.handleRemoteShoot(...args,'remote',{shotStyle:details.shotStyle,projectileId:'abc'});
+      }}};
+    item.use(context);
+    const remote=g.projectiles.pop(), local=shots[0];
+    const matched=remote.networkProjectileId==='abc' && remote.shotStyle.lineColor===local.shotStyle.lineColor &&
+      new THREE.Vector3().copy(remote.rigidBody.linvel()).distanceTo(local.rigidBody.linvel())<0.001;
+    remote.destroy(); local.destroy();
+    const live=BallisticRibbon.forScene(sm.scene);
+    const mock={character:g.character,world:g.world,sceneManager:sm,inputManager:{keys:{aim:true}},inventoryManager:{getCurrentItem:()=>item}};
+    live.finishFrame(mock);
+    const preview=sm.scene.getObjectByName('Projectile preview');
+    const guide=preview?.visible && preview.geometry.instanceCount>0;
+    mock.inputManager.keys.aim=false;live.finishFrame(mock);
+    return {red,smoke,calls,matched,guide,hidden:!preview?.visible,color:item.shotStyle.lineColor,
+      basic:cm.shotSettings.querySelector('[data-key="lineColor"]').value,compensate:item.compensateDrop};
+  });
+  expect(result).toMatchObject({calls:1,matched:true,guide:true,hidden:true,color:'#ff2244',basic:'#ff2244',compensate:true});
+  expect(result.red).toBeGreaterThan(80);
+  expect(result.smoke).toBeGreaterThan(80);
+  expect(errors).toEqual([]);
+});
+
+test('a fast remote shot scores the actual target once in the editor physics loop', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/Rapier world.step error/.test(m.text()))errors.push(m.text());});
+  await page.evaluate(async()=>{
+    const g=(window as any).game;
+    const item=g.constructionMenu.logicItems.find((i:any)=>i.type==='target');
+    item.spawnObjectFromData(g.sceneManager.scene,g.world,{x:0,y:100,z:-12},{x:Math.PI/2,y:0,z:0});
+    const target=g.sceneManager.scene.children.find((o:any)=>o.userData.mapObjectType==='target' && o.position.y===100);
+    target.userData.logicProperties.radius=2;
+    target.updateTargetVisuals();
+    if(target.userData.rigidBody.collider(0).radius()!==2) throw new Error('Target collider did not resize');
+    await new Promise(requestAnimationFrame);
+    g.__scores=[];
+    g.floatingTextManager.spawnText=(label:string,p:any)=>g.__scores.push([label,p.z]);
+    g.handleRemoteShoot({x:0,y:100,z:0},{x:0,y:0,z:-1},'bullet',150,12,0,false,false,true,true,
+      'Ninguno','Ninguno',false,false,'Ninguno','remote',{projectileId:'shot',latency:0.1});
+  });
+  await page.waitForFunction(()=>(window as any).game.projectiles.length===0);
+  const hits=await page.evaluate(()=>(window as any).game.__scores);
+  expect(errors).toEqual([]);
+  expect(hits).toHaveLength(1);
+  expect(hits[0][0]).toBe('-30');
+  expect(hits[0][1]).toBeCloseTo(-11.85,2);
+});
+
+test('equipped gun reserves canvas clicks and tracks scoped turns without the editor dead zone', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',err=>errors.push(err.message));
+  await page.evaluate(()=>{
+    const g=(window as any).game, cam=g.sceneManager.camera;
+    const item=g.constructionMenu.libraryItems.find((entry:any)=>entry.id==='gun_pistol').clone();
+    item.maxScope=4;
+    item.hasTracer=true;
+    g.inventoryManager.setItem(g.inventoryManager.currentSlotIndex,item);
+    const pos=cam.position.clone().addScaledVector(cam.getWorldDirection(cam.position.clone()),5);
+    g._loadSingleMapObject({uuid:'weapon-test',type:'wall',color:0x55aaff,originalScale:{x:5,y:5,z:2},pos,rot:{x:0,y:0,z:0}});
+    g.__trigger=[];
+    const use=g.useCurrentItem.bind(g);
+    g.useCurrentItem=(right:boolean)=>{g.__trigger.push(right);return use(right);};
+    g.__toolClicks=0;
+    g.sceneManager.renderer.domElement.addEventListener('pointerdown',()=>g.__toolClicks++);
+  });
+  await page.keyboard.press('h');
+  expect((await state(page)).h).toBe(false);
+  await page.mouse.move(640,400);
+  await page.mouse.down({button:'right'});
+  await page.waitForFunction(()=>(window as any).game.scopeController.isAiming);
+  const turns=await page.evaluate(()=>{
+    const g=(window as any).game, c=g.character, cc=g.cameraController, cam=g.sceneManager.camera;
+    const skin=c.polygonModelSkin;
+    const mesh=skin.heldItemMesh;
+    const pose=()=>{
+      cam.updateMatrixWorld();
+      mesh.updateWorldMatrix(true,false);
+      return cam.matrixWorldInverse.clone().multiply(mesh.matrixWorld);
+    };
+    let maxDelta=0, maxError=0;
+    cc.fpPitch=0;
+    for(const flight of [true,false]){
+      c.isFlying=flight;
+      for(const style of ['classic','stylized']){
+        skin.animationStyle=style;
+        let previous;
+        for(let i=0;i<72;i++){
+          const dt=[1/144,1/30,1/60,1/20][i%4];
+          cc.fpYaw=i<32 ? 0 : (i-32)*Math.PI/8;
+          c.update(dt,g.inputManager,[]);
+          cc.update(c.getPosition(),c.currentRotation,dt,c.getGravityQuaternion(),g.sceneManager.scene,g.inputManager);
+          const current=pose();
+          if(i>=32){
+            maxError=Math.max(maxError,Math.abs(Math.sin(c.currentRotation-cc.fpYaw-Math.PI)));
+            maxDelta=Math.max(maxDelta,...current.elements.map((n:number,j:number)=>Math.abs(n-previous.elements[j])));
+          }
+          previous=current;
+        }
+      }
+    }
+    return {maxError,maxDelta};
+  });
+  expect(turns.maxError).toBeLessThan(0.00001);
+  expect(turns.maxDelta).toBeLessThan(0.01);
+  await page.mouse.up({button:'right'});
+  await page.waitForFunction(()=>!(window as any).game.scopeController.isAiming);
+  await page.mouse.click(640,400,{button:'right'});
+  await page.mouse.click(640,400);
+  expect(await state(page)).toMatchObject({h:false,inspector:false});
+  expect(await page.evaluate(()=>[(window as any).game.__trigger,(window as any).game.__toolClicks])).toEqual([[false],0]);
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.inventoryManager.setItem(g.inventoryManager.currentSlotIndex,null);
+  });
+  await page.keyboard.press('h');
+  expect((await state(page)).h).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('smoke fades in across segments and the muzzle flash stays local and short', async ({page})=>{
+  const pixels=await page.evaluate(async()=>{
+    const g=(window as any).game;
+    const THREE=await import('/node_modules/.vite/deps/three.js' as string);
+    const {BallisticRibbon}=await import('/src/client/weapons/BallisticRibbon.ts' as string);
+    const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(70,2,0.1,100);
+    scene.background=new THREE.Color(0);
+    const renderer=g.sceneManager.renderer, previous=renderer.getRenderTarget();
+    const target=new THREE.WebGLRenderTarget(512,256);
+    renderer.setRenderTarget(target);
+    const style={...g.constructionMenu.libraryItems.find((item:any)=>item.id==='gun_pistol').shotStyle,
+      flashVfx:'pulse',flightVfx:'none',smokeRise:0,smokeWidth:0.32,smokeOpacity:0.9,smokeColor:'#ffffff'};
+    const batch=BallisticRibbon.forScene(scene);
+    const v=(x:number)=>new THREE.Vector3(x,0,-4);
+    function frame(){
+      batch.finishFrame();
+      renderer.render(scene,camera);
+      const data=new Uint8Array(512*4);
+      renderer.readRenderTargetPixels(target,0,128,512,1,data);
+      return Array.from(data.filter((_,i)=>i%4===0));
+    }
+    batch.beginFrame(0.016);
+    batch.trace(v(-2.5),v(0),0,0.016,style,true,false,false);
+    const flash=frame();
+    batch.beginFrame(0.17);
+    batch.trace(v(0),v(2.5),2.5,0.016,style,true,false,false);
+    const expired=frame();
+    for(let i=0;i<5;i++){
+      batch.beginFrame(0.016);
+      batch.trace(v(i-2.5),v(i-1.5),i,0.016,style,false,false,true,i===4);
+    }
+    const smoke=frame();
+    renderer.setRenderTarget(previous);
+    target.dispose();
+    BallisticRibbon.dispose(scene);
+    return {flash:Math.max(...flash),outside:Math.max(...flash.slice(165)),expired:Math.max(...expired),
+      start:smoke[143],middle:smoke[170],join:smoke[188],body:smoke[226],end:smoke[369]};
+  });
+  expect(pixels.flash).toBeGreaterThan(150);
+  expect(pixels.outside).toBe(0);
+  expect(pixels.expired).toBe(0);
+  expect(pixels.start).toBeLessThan(10);
+  expect(pixels.middle).toBeGreaterThan(20);
+  expect(pixels.join).toBeGreaterThan(pixels.middle!);
+  expect(pixels.body).toBeGreaterThan(100);
+  expect(pixels.end).toBeLessThan(10);
+});
+
+test('muzzle gizmo edits one weapon and previews its shot at the saved socket', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|WebGL: INVALID/.test(m.text()))errors.push(m.text());});
+  const panel=page.locator('#advanced-weapon-config-panel');
+  const open=async (id:string)=>{
+    await page.evaluate(id=>{
+      const cm=(window as any).game.constructionMenu;
+      cm.selectItem(cm.libraryItems.find((item:any)=>item.id===id));
+      cm.advancedConfigBtn.click();
+    },id);
+    await panel.locator('#awc-muzzle-tab').click();
+  };
+  await open('gun_pistol');
+  await panel.locator('[data-tab="PROYECTIL"]').click();
+  await expect(panel.locator('[data-key="flashVfx"]')).toHaveValue('quarks');
+  await expect(panel.locator('[data-key="flightVfx"]')).toHaveValue('quarks');
+  await panel.locator('[data-trail="hasTracer"]').check();
+  await panel.screenshot({path:'test-results/muzzle.png'});
+  const y=panel.locator('[data-muzzle-axis="y"]');
+  const before=await y.inputValue();
+  const pointer=await page.evaluate(()=>{
+    const p=(window as any).game.constructionMenu.advancedWeaponConfigPanel;
+    const m=p.muzzleEditor.marker;
+    const pos=m.getWorldPosition(m.position.clone()).project(p.camera);
+    const {left,top,width,height}=p.renderer.domElement.getBoundingClientRect();
+    return {x:left+(1+pos.x)*width/2,y:top+(.5-pos.y/2-.094)*height};
+  });
+  await page.mouse.move(pointer.x,pointer.y);
+  await page.mouse.down();
+  await page.mouse.move(pointer.x,pointer.y-17,{steps:4});
+  await page.mouse.up();
+  expect(Number(await y.inputValue())).toBeGreaterThan(Number(before));
+  await panel.locator('#awc-muzzle-reset').click();
+  await expect(y).toHaveValue(before);
+  await y.fill('0.1500');
+  await y.press('Tab');
+  const samples=await page.evaluate(async()=>{
+    const p=(window as any).game.constructionMenu.advancedWeaponConfigPanel;
+    const editor=p.muzzleEditor, style=p.weapon.shotStyle;
+    const shots:Record<string,string>={};
+    for(const id of ['quarks','burst','plasma','solar','arcane','comet','pulse']){
+      style.flashVfx=style.flightVfx=id;
+      await editor.fire();
+      for(let i=0;i<9;i++){editor.lastTime=performance.now()-22;editor.update();}
+      p.renderer.render(p.scene,p.camera);
+      const geo=p.scene.getObjectByName('Projectile trails').geometry;
+      for(let i=0;i<geo.instanceCount;i++){
+        if([0,5].includes(geo.getAttribute('iStyle').getX(i)) && geo.getAttribute('iMotion').getX(i)<0)
+          throw new Error('Missing texture for '+id);
+      }
+      shots[id]=p.renderer.domElement.toDataURL();
+    }
+    style.flashVfx=style.flightVfx='quarks';
+    return shots;
+  });
+  for(const [name,data] of Object.entries(samples)){
+    (await import('node:fs')).writeFileSync('test-results/vfx-'+name+'.png',Buffer.from(data.split(',')[1],'base64'));
+  }
+  await panel.locator('#awc-muzzle-test').click();
+  await page.waitForFunction(()=> (window as any).game.constructionMenu.advancedWeaponConfigPanel.scene.getObjectByName('Projectile trails')?.visible);
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game, p=g.constructionMenu.advancedWeaponConfigPanel;
+    const model=p.currentPreviewModel, socket=p.weapon.muzzleOffset;
+    const expected=model.localToWorld(model.position.clone().copy(socket));
+    const geo=p.scene.getObjectByName('Projectile trails').geometry;
+    const types=geo.getAttribute('iStyle'), start=geo.getAttribute('iStart');
+    const kinds=Array.from({length:geo.instanceCount},(_,i)=>types.getX(i));
+    const first=kinds.indexOf(2);
+    return {error:expected.distanceTo(expected.clone().fromBufferAttribute(start,first)),
+      bullet:kinds.includes(5), count:g.projectiles.length};
+  });
+  expect(result.error).toBeLessThan(.0001);
+  expect(result.bullet).toBe(true);
+  expect(result.count).toBe(0);
+  await panel.getByRole('button',{name:'VFX · Salida del cañón anterior'}).click();
+  await expect(panel.locator('[data-key="flashScale"]')).toBeDisabled();
+  await panel.getByRole('button',{name:'VFX · Salida del cañón siguiente'}).click();
+  await expect(panel.locator('[data-key="flashVfx"]')).toHaveValue('quarks');
+  await panel.locator('[data-key="flightVfx"]').selectOption('arcane');
+  await panel.locator('#awc-save-btn').click();
+  const saved=await page.evaluate(async()=>{
+    const {serializeItemForNetwork,createItemFromNetworkData}=await import('/src/client/items/ItemNetworkSerializer.ts' as string);
+    const cm=(window as any).game.constructionMenu;
+    const item=createItemFromNetworkData(serializeItemForNetwork(cm.currentDraftItem.clone()));
+    return [item.muzzleOffset.y*item.modelScale,item.shotStyle.flightVfx];
+  });
+  expect(saved).toEqual([.15,'arcane']);
+  await open('gun_rifle');
+  expect(Number(await panel.locator('[data-muzzle-axis="z"]').inputValue())).toBeLessThan(-.94);
+  await expect(panel.locator('[data-key="flightVfx"]')).toHaveValue('quarks');
+  await panel.locator('#awc-save-btn').click();
+  expect(errors).toEqual([]);
+});
+
+test('bomb settings survive equip and both impact VFX and damage stop while the trail keeps bouncing',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/Rapier world.step error|Shader Error|VALIDATE_STATUS/.test(m.text())) errors.push(m.text());});
+  await page.evaluate(()=>{
+    const cm=(window as any).game.constructionMenu;
+    cm.selectItem(cm.libraryItems.find((item:any)=>item.id==='gun_pistol'));
+    cm.advancedConfigBtn.click();
+  });
+  const panel=page.locator('#advanced-weapon-config-panel');
+  const control=(name:string)=>panel.locator('[data-key="'+name+'"]');
+  await panel.locator('[data-tab="PROYECTIL"]').click();
+  await expect(control('blastEnabled')).not.toBeChecked();
+  await control('blastEnabled').check();
+  await expect(control('blastImpacts')).toHaveValue('1');
+  await control('rebote').check();
+  await control('blastRadius').fill('6');
+  await control('blastDamage').fill('35');
+  await control('blastImpacts').fill('2');
+  await control('blastSelfDamage').uncheck();
+  await expect(panel.getByText('Ø 12 m')).toBeVisible();
+  await expect(panel.getByText(/Primeros 2 impactos/)).toBeVisible();
+  await panel.screenshot({path:'test-results/bomb.png'});
+  await panel.locator('[data-tab="EFECTOS"]').click();
+  await control('impactScale').focus();
+  await control('impactScale').press('ArrowRight');
+  await panel.locator('#awc-save-btn').click();
+  const saved=await page.evaluate(async()=>{
+    const {serializeItemForNetwork,createItemFromNetworkData}=await import('/src/client/items/ItemNetworkSerializer.ts' as string);
+    const g=(window as any).game;
+    const gun=createItemFromNetworkData(serializeItemForNetwork(g.constructionMenu.currentDraftItem.clone()));
+    g.inventoryManager.setItem(g.inventoryManager.currentSlotIndex,gun);
+    const item=g.inventoryManager.getCurrentItem();
+    return {settings:item.blast,scale:item.shotStyle.impactScale,rebote:item.rebote};
+  });
+  await page.waitForFunction(() => !!(window as any).game.character.particleSystem.vfxCache['Cartoon Lightning Ball']);
+  expect(saved).toMatchObject({settings:{enabled:true,impacts:2,radius:6,damage:35,selfDamage:false},scale:1.1,rebote:true});
+  await page.evaluate(async()=>{
+    const g=(window as any).game, item=g.inventoryManager.getCurrentItem();
+    for (const x of [-2,2]) g._loadSingleMapObject({uuid:'blast-wall-'+x,type:'wall',color:0x55aaff,
+      originalScale:{x:.1,y:10,z:10},pos:{x,y:100,z:0},rot:{x:0,y:0,z:0}});
+    await new Promise(requestAnimationFrame);
+    g.__bomb={damage:[],effects:[],bounces:[0,0],trail:[],impact:[]};
+    const trackBounces=(shot:any,index:number)=>{
+      const finish=shot.finishStep.bind(shot);
+      let sign=1;
+      shot.finishStep=()=>{
+        finish();
+        const velocity=shot.rigidBody.linvel().x;
+        if (velocity*sign<0) {
+          g.__bomb.bounces[index]++;
+          sign*=-1;
+        }
+      };
+    };
+    g.character.noClip=false;
+    g.character.takeDamage=(amount:number)=>g.__bomb.damage.push(amount);
+    const pos=g.character.getPosition().clone().set(0,100,0);
+    g.character.getPosition=()=>pos.clone();
+    g.handleRemoteShoot({x:0,y:100,z:0},{x:1,y:0,z:0},'bullet',25,12,0,true,false,false,false,
+      'Ninguno','Ninguno',false,false,'Ninguno','remote',{projectileId:'test-shot',blast:item.blast,shotStyle:item.shotStyle});
+    const p=g.projectiles.at(-1);
+    p.particleSystem={spawnExplosionEffect:(v:any,scale:number)=>g.__bomb.effects.push({x:v.x,scale})};
+    trackBounces(p,0);
+    const name='Cartoon Lightning Ball';
+    g.handleRemoteShoot({x:0,y:100,z:1},{x:1,y:0,z:0},'bullet',25,12,0,true,false,false,false,
+      name,name,false,false,name,'remote',{blast:{enabled:false,impacts:5}});
+    const other=g.projectiles.at(-1);
+    trackBounces(other,1);
+    const system=other.particleSystem;
+    const spawn=system.spawnLoadedEffect.bind(system);
+    system.spawnLoadedEffect=(...args:any[])=>{
+      const wrapper=spawn(...args);
+      if (args[0]===name) (args[2]?g.__bomb.trail:g.__bomb.impact).push(wrapper);
+      return wrapper;
+    };
+  });
+  await page.waitForFunction(()=>{
+    const b=(window as any).game.__bomb;
+    return b.bounces.every((n:number)=>n>=3) && b.impact[0]?.userData.effectRoot && !!b.trail[0]?.userData.effectRoot;
+  },null,{timeout:7000});
+  const hits=await page.evaluate(()=>{
+    const {damage,effects,trail,impact}=(window as any).game.__bomb;
+    const looping=(wrapper:any)=>{
+      const flags:boolean[]=[];
+      wrapper.userData.effectRoot.traverse((node:any)=>{if(node.system) flags.push(node.system.looping);});
+      return flags;
+    };
+    return {damage,effects,trails:trail.length,impacts:impact.length,trailLoops:looping(trail[0]),
+      impactLoops:looping(impact[0]),attached:!!trail[0].parent?.parent && !trail[0].userData.stopEmission};
+  });
+  expect(hits.damage).toEqual([35,35]);
+  expect(hits.effects).toHaveLength(2);
+  expect(hits).toMatchObject({trails:1,impacts:1,attached:true});
+  expect(hits.trailLoops.length).toBeGreaterThan(0);
+  expect(hits.trailLoops.every(Boolean)).toBe(true);
+  expect(hits.impactLoops).toEqual(hits.trailLoops.map(()=>false));
+  for(const effect of hits.effects){
+    expect(effect.scale).toBe(1.1);
+    expect(Math.abs(effect.x)).toBeCloseTo(1.9,0);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('the same projectile cannot damage a motorcycle twice, even if its collider is rebuilt',async({page})=>{
+  const durability=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g._loadSingleMapObject({type:'motorbike',uuid:'impact-bike',pos:{x:15,y:5,z:0},rot:{x:0,y:0,z:0},
+      originalScale:{x:0.85,y:1.25,z:2.4},logicProperties:{durabilityEnabled:true,maxDurability:100,durability:100}});
+    const bike=g.resolveObject3D('impact-bike');
+    const shot={isDead:false,damage:10};
+    const touch=(p:any)=>{
+      const body=bike.userData.rigidBody;
+      g.vehicleSystem.handleProjectileCollision(body.collider(0).parent(),p);
+      return bike.userData.logicProperties.durability;
+    };
+    const first=touch(shot);
+    g.regenerateObjectPhysics(bike);
+    return [first,touch(shot),touch({...shot})];
+  });
+  expect(durability).toEqual([90,90,80]);
+});
+
+test('liquid controls persist, the jet paints through two rebounds and stops on the third contact',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/Rapier world.step error|Shader Error|VALIDATE_STATUS|WebGL: INVALID/.test(m.text())) errors.push(m.text());});
+  await page.evaluate(()=>{
+    const cm=(window as any).game.constructionMenu;
+    cm.selectItem(cm.libraryItems.find((item:any)=>item.id==='gun_pistol'));
+    cm.advancedConfigBtn.click();
+  });
+  const panel=page.locator('#advanced-weapon-config-panel');
+  const control=(name:string)=>panel.locator('[data-key="'+name+'"]');
+  await panel.locator('[data-tab="PROYECTIL"]').click();
+  await expect(control('liquidFlow')).toBeHidden();
+  await control('projectileType').selectOption('liquid');
+  await control('rebote').check();
+  await control('maxBounces').fill('2');
+  await control('liquidColor').fill('#ff287a');
+  await control('liquidFlow').press('ArrowRight');
+  await control('liquidRadius').press('ArrowRight');
+  await control('liquidDroplets').press('ArrowRight');
+  await control('liquidDropSize').press('ArrowRight');
+  await control('liquidSplashPower').press('ArrowLeft');
+  await panel.locator('#awc-shot-tab').click();
+  await page.waitForFunction(()=>(window as any).game.constructionMenu.advancedWeaponConfigPanel.shotPreview.scene
+    .getObjectByName('Liquid jet')?.count>6);
+  await panel.screenshot({path:'test-results/liquid.png'});
+  await panel.locator('#awc-save-btn').click();
+  const saved=await page.evaluate(async()=>{
+    const {serializeItemForNetwork,createItemFromNetworkData}=await import('/src/client/items/ItemNetworkSerializer.ts' as string);
+    const g=(window as any).game;
+    const item=createItemFromNetworkData(serializeItemForNetwork(g.constructionMenu.currentDraftItem.clone()));
+    for(const x of [-2,2]) g._loadSingleMapObject({uuid:'ink-'+x,type:'wall',color:0x999999,
+      originalScale:{x:.1,y:10,z:10},pos:{x,y:100,z:0},rot:{x:0,y:0,z:0}});
+    await new Promise(requestAnimationFrame);
+    g.handleRemoteShoot({x:0,y:100,z:0},{x:1,y:0,z:0},item.projectileType,40,12,0,item.rebote,false,false,false,
+      'Ninguno','Ninguno',false,false,'Ninguno','remote',item);
+    g.__inkShot=g.projectiles.at(-1);
+    return {limit:item.maxBounces,type:item.projectileType,paint:item.liquid,held:item.repeatsWhileHeld};
+  });
+  expect(saved).toMatchObject({limit:2,type:'liquid',held:true,paint:{color:'#ff287a',flow:11,radius:.9,droplets:23,dropSize:1.1,splashPower:.95}});
+  await page.waitForFunction(()=>(window as any).game.__inkShot.isDead,null,{timeout:6500});
+  const info=await page.evaluate(()=>{
+    const g=(window as any).game, p=g.__inkShot, batch=p.scene.getObjectByName('Liquid paint');
+    const mat=p.scene.matrix.clone();
+    batch.getMatrixAt(0,mat);
+    return [p.bounceCount,p.impactCount,batch.instanceCount,mat.elements[12]];
+  });
+  expect(info).toEqual([2,1,3,2]);
+  await page.evaluate(()=>{
+    const g=(window as any).game,wall=g.resolveObject3D('ink-2');
+    wall.userData.rigidBody.setTranslation({x:4,y:100,z:0},true);
+  });
+  await page.waitForFunction(()=>{
+    const scene=(window as any).game.sceneManager.scene, batch=scene.getObjectByName('Liquid paint');
+    const mat=scene.matrix.clone();
+    batch.getMatrixAt(0,mat);
+    return mat.elements[12]===4 && !scene.getObjectByName('Liquid jet').visible;
+  });
+  expect(errors).toEqual([]);
+});
+
+test('liquid paint renders on walls, floor and curves, recycles and clears on disposal',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|WebGL: INVALID/.test(m.text()))errors.push(m.text());});
+  const result=await page.evaluate(async()=>{
+    const THREE=await import('/node_modules/.vite/deps/three.js' as string);
+    const R=(await import('/node_modules/.vite/deps/@dimforge_rapier3d-compat.js' as string)).default;
+    await R.init();
+    const {LiquidFX}=await import('/src/client/weapons/LiquidFX.ts' as string);
+    const {shotLiquid}=await import('/server/shared/shotLiquid.ts' as string);
+    const V=THREE.Vector3,scene=new THREE.Scene(),world=new R.World({x:0,y:-10,z:0});
+    const camera=new THREE.PerspectiveCamera(50,1.6,.02,80);
+    camera.position.set(0,2.6,6);
+    camera.lookAt(0,1.2,0);
+    const light=new THREE.DirectionalLight(0xffffff,2.4);
+    light.position.set(2,4,3);
+    scene.background=new THREE.Color(0x1b2334);
+    scene.add(light,new THREE.HemisphereLight(0xffffff,0xbcc7ec,1.5));
+    function surface(shape:any,geo:any,x:number,y:number,z:number){
+      const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:0x626f88}));
+      m.position.set(x,y,z);
+      scene.add(m);
+      return world.createCollider(shape.setTranslation(x,y,z));
+    }
+    const wall=surface(R.ColliderDesc.cuboid(4,2,.1),new THREE.BoxGeometry(8,4,.2),0,2,-1);
+    const floor=surface(R.ColliderDesc.cuboid(5,.1,4),new THREE.BoxGeometry(10,.2,8),0,-.1,1);
+    const ball=surface(R.ColliderDesc.ball(1.1),new THREE.SphereGeometry(1.1,40,32),1.65,1.1,.6);
+    const fx=LiquidFX.forScene(scene);
+    const pink=shotLiquid({color:'#ff375f',radius:1.15}),green=shotLiquid({color:'#04ebbe',radius:.85});
+    fx.splash(wall,new V(-1.8,2.3,-.8),new V(0,0,-1),green,false);
+    fx.splash(wall,new V(-.95,2.55,-.8),new V(0,0,-1),pink,false);
+    fx.splash(floor,new V(-1,.1,1.75),new V(0,-1,0),pink,false);
+    fx.splash(ball,new V(1.65,1.1,1.8),new V(0,0,-1),green,false);
+    for(let i=0;i<15;i++){
+      const pos=(k:number)=>new V(.5-k*.1,1.3+k*.08,3-k*.26);
+      fx.trace(pos(i),pos(i+1),pink,.016);
+    }
+    LiquidFX.update(scene,.016);
+    const renderer=new THREE.WebGLRenderer({antialias:true});
+    renderer.setSize(800,500);
+    renderer.render(scene,camera);
+    const canvas=renderer.domElement;
+    canvas.id='liquid-render';
+    canvas.style.cssText='position:fixed;left:0;top:0;z-index:2147483647;display:block';
+    document.body.append(canvas);
+    const ctx=renderer.getContext(),pixels=new Uint8Array(800*500*4);
+    ctx.readPixels(0,0,800,500,ctx.RGBA,ctx.UNSIGNED_BYTE,pixels);
+    let red=0,teal=0;
+    for(let i=0;i<pixels.length;i+=4) {
+      if(pixels[i]>pixels[i+1]*1.6) red++;
+      if(pixels[i+1]>pixels[i]*1.6) teal++;
+    }
+    const lamp=new THREE.PointLight(0xffffff,5,6);
+    lamp.position.set(-1,1,1.45);
+    scene.add(lamp);
+    renderer.render(scene,camera);
+    const lit=new Uint8Array(pixels.length);
+    ctx.readPixels(0,0,800,500,ctx.RGBA,ctx.UNSIGNED_BYTE,lit);
+    let changed=0;
+    for(let i=0;i<lit.length;i+=4)if(pixels[i]>pixels[i+1]*1.6 && lit[i+1]>pixels[i+1]+3)changed++;
+    fx.burst(new V(-1,.1,1.75),new V(0,1,0),pink);
+    for(let i=0;i<7;i++) LiquidFX.update(scene,.016);
+    renderer.render(scene,camera);
+    for(let i=0;i<120;i++) fx.splash(ball,new V(1.65,1.1,1.8),new V(0,0,-1),green,false);
+    const merged=scene.getObjectByName('Liquid paint').instanceCount;
+    for(let i=0;i<550;i++) fx.splash(wall,new V((i%40)*.18-3,2,-.8),new V(0,0,-1),{...green,duration:1},false);
+    const batch=scene.getObjectByName('Liquid paint');
+    LiquidFX.update(scene,1.2);
+    const count=batch.instanceCount,expired=!batch.getVisibleAt(0);
+    LiquidFX.dispose(scene);
+    world.free();
+    renderer.dispose();
+    return {count,expired,red,teal,merged,changed,cleared:!scene.getObjectByName('Liquid paint')&&!scene.getObjectByName('Liquid jet')};
+  });
+  await page.locator('#liquid-render').screenshot({path:'test-results/liquid-render.png'});
+  expect(result).toMatchObject({count:512,expired:true,merged:4,cleared:true});
+  expect(result.red).toBeGreaterThan(4000);
+  expect(result.teal).toBeGreaterThan(4000);
+  expect(result.changed).toBeGreaterThan(150);
+  expect(errors).toEqual([]);
+});
+
+test('paint territory draws a rectangle on the ground, edits its boundary, saves and reloads',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.keyboard.press('e');
+  await page.evaluate(()=>{
+    const g=(window as any).game,cm=g.constructionMenu;
+    cm.selectItem(cm.logicItems.find((i:any)=>i.type==='paint_area'));
+    cm.editorLogicControlsContainer.querySelector('button').click();
+    Object.assign(g.cameraController,{isPaused:false,isFirstPerson:false,thirdPersonDistance:30,phi:.95,theta:0});
+  });
+  const bar=page.locator('#terrain-world-tools');
+  await expect(bar).toContainText('Área de pintura');
+  await page.mouse.move(490,340);
+  await expect(bar.getByText(/^X .* · Z /)).toBeVisible();
+  await page.mouse.down();
+  await page.mouse.move(790,520,{steps:8});
+  await page.mouse.up();
+  await expect(bar).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Redibujar área en 3D'})).toBeVisible();
+  await page.getByLabel('Visualizar límite').filter({visible:true}).uncheck();
+  const check=await page.evaluate(()=>{
+    const g=(window as any).game,o=g.objectInspector.selectedObject;
+    g.objectInspector.updateDimensions('x',12);
+    const saved=JSON.parse(JSON.stringify(g.saveMap()));
+    g.objectInspector.hide();
+    g.loadMap(saved);
+    const a=g.resolveObject3D(o.userData.uuid);
+    return [a.userData.mapObjectType,a.userData.originalScale.x,a.userData.originalScale.z>0,a.userData.logicProperties.showBoundary,!!a.userData.rigidBody];
+  });
+  expect(check).toEqual(['paint_area',12,true,false,false]);
+  await expect(page.locator('#game-hud-layer [data-hud-id=paintScore]')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('paint territory recolours a picked up weapon by role and shows only my score on demand',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.keyboard.press('e');
+  await page.evaluate(()=>{
+    const g=(window as any).game,cm=g.constructionMenu;
+    cm.playerConfigPanel.selectedProfileId=g.character.activeRoleId;
+    cm.tabPlayerConfig.click();
+  });
+  await page.getByLabel('Color base del equipo',{exact:true}).fill('#2099ff');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.toggle();
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+  });
+  await page.evaluate(()=>{
+    const g=(window as any).game,cm=g.constructionMenu;
+    cm.selectItem(cm.libraryItems.find((i:any)=>i.id==='gun_pistol'));
+    cm.advancedConfigBtn.click();
+  });
+  const panel=page.locator('#advanced-weapon-config-panel');
+  await panel.locator('[data-tab="PROYECTIL"]').click();
+  await panel.locator('[data-key="projectileType"]').selectOption('liquid');
+  await panel.getByLabel('Color del rol',{exact:true}).check();
+  await expect(panel.getByLabel('Color de pintura')).toBeDisabled();
+  await panel.locator('#awc-save-btn').click();
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game,cm=g.constructionMenu,manager=g.playerConfigManager;
+    const gun=cm.currentDraftItem.clone();
+    const own=g.character.activeRoleId;
+    if(manager.getProfile(own).teamColor!=='#2099ff')throw new Error('Role colour lost on save');
+    gun.use({game:g,scene:g.sceneManager.scene,world:g.world,origin:g.character.getPosition().clone().set(0,80,0),
+      direction:g.character.getPosition().clone().set(1,0,0),character:g.character,registerProjectile:(p:any)=>g.__paint=p});
+    const p=g.__paint;
+    p.destroy();
+    g._loadSingleMapObject({type:'paint_area',uuid:'arena',pos:{x:0,y:0,z:0},rot:{x:0,y:0,z:0},originalScale:{x:10,y:.05,z:10}});
+    const spot={x:.2,y:0,z:.2,nx:0,ny:1,nz:0,color:p.liquid.color,role:p.paintRole,expires:0,radius:2.5,splatter:.6,floor:true};
+    g.paintSystem.receive({type:'paintSpot',spot});
+    g.paintSystem.receive({type:'paintSpot',spot:{...spot,x:2,role:'default',color:'#ff4062'}});
+    g.paintSystem.update(.3);
+    return [own,p.paintRole,p.liquid.color,g.paintSystem.grid.totals.size];
+  });
+  expect(result).toEqual(['admin_tester','admin_tester','#2099ff',2]);
+  const hud=page.locator('#game-hud-layer [data-hud-id=paintScore]');
+  await expect(hud).toContainText('m²');
+  await expect(hud).toContainText('TERRITORIO');
+  await page.evaluate(()=>{const g=(window as any).game;g.constructionMenu.playerConfigPanel.hudPanel.open(g.playerConfigManager.getCurrentProfile());});
+  await page.getByText('Pintura · Territorio',{exact:true}).locator('..').click();
+  await page.getByLabel('Solo mi rol',{exact:true}).check();
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.playerConfigPanel.hudPanel.save();
+    g.hud.createHUD(g.playerConfigManager.getCurrentProfile().hudSettings);
+  });
+  await expect(hud).toContainText('MI EQUIPO');
+  await expect(hud.locator('strong')).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test('paint territory uses the real contact on flat and streamed ground, with one layer per cell',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',err=>errors.push(err.message));
+  page.on('console',msg=>{if(msg.text().includes('Shader Error'))errors.push(msg.text());});
+  for(const terrain of [false,true]){
+    await page.evaluate(async terrain=>{
+      const g=(window as any).game;
+      if(terrain){
+        g.loadMap({objects:[],environmentConfig:{proceduralTerrain:{enabled:true,mode:'map',grassEnabled:false,height:2}}});
+        for(let n=0;n<80;n++)g.proceduralTerrain.update(g.sceneManager.camera.position,g.character.getPosition(),0);
+      }
+      await new Promise(requestAnimationFrame);
+      const y=terrain?g.proceduralTerrain.surfaceHeight(-4,4):0;
+      const grid=g.paintSystem.grid, apply=grid.apply.bind(grid);
+      grid.apply=(s:any)=>{g.__lastSpot=s;apply(s);};
+      g.handleRemoteShoot({x:-4,y:y+6,z:4},{x:0,y:-1,z:0},'liquid',35,1,0,false,false,false,false,
+        'Ninguno','Ninguno',false,false,'Ninguno','offline',{liquid:{color:'#ff1177',radius:1}});
+      g.__paint=g.projectiles.at(-1);
+    },terrain);
+    await page.waitForFunction(()=>(window as any).game.__paint.isDead,null,{timeout:5000});
+    await page.waitForFunction(()=>(window as any).game.sceneManager.scene.getObjectByName('Territorio pintado'),null,{timeout:5000});
+    const stats=await page.evaluate(()=>{
+      const g=(window as any).game,scene=g.sceneManager.scene,grid=g.paintSystem.grid;
+      const layer=scene.getObjectByName('Territorio pintado');
+      const count=grid.totals.get('default');
+      const spot={...g.__lastSpot,role:'rival',color:'#20cc22'};
+      if(!spot.floor)throw new Error("Territory contact was not recorded as ground");
+      for(let i=0;i<20;i++)g.paintSystem.receive({type:'paintSpot',spot});
+      g.paintSystem.update(.3);
+      const width=layer.material.map.image.width;
+      const offset=((width/2-1)*width+width/2)*4;
+      return {before:count,after:grid.totals.get('rival'),roles:grid.totals.size,
+        same:layer===scene.getObjectByName('Territorio pintado'),
+        rgba:[...layer.material.map.image.data.slice(offset,offset+4)]};
+    });
+    expect(stats.before).toBeGreaterThan(80);
+    expect(stats).toMatchObject({roles:1,after:stats.before,same:true,rgba:[32,204,34,255]});
+  }
+  expect(errors).toEqual([]);
+});
+
+test('paint volume shows opposite liquid fills, filters roles and counts only exposed faces in the editor',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|WebGL: INVALID/.test(m.text()))errors.push(m.text());});
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    const add=(type:string,uuid:string,x:number,y:number,z:number,w:number,h:number,d:number)=>
+      g._loadSingleMapObject({type,uuid,pos:{x,y,z},rot:{x:0,y:0,z:0},color:0x838892,originalScale:{x:w,y:h,z:d}});
+    add('paint_area','contest',0,0,0,10,.05,10);
+    add('wall','cube',0,1,0,2,2,2);
+    add('wall','panel',0,1,-1.25,2,2,.5);
+    const [a,b]=g.playerConfigManager.getProfiles();
+    Object.assign(a,{name:'Lima',teamColor:'#ace700'});
+    Object.assign(b,{name:'Fucsia',teamColor:'#ef14d6'});
+    const stamp=(x:number,z:number,role:any,radius=3.9,extra={})=>g.paintSystem.receive({type:'paintSpot',spot:{
+      role:role.id,color:role.teamColor,x,y:0,z,nx:0,ny:1,nz:0,radius,splatter:.4,expires:0,floor:true,...extra}});
+    for(const z of [-3,0,3]){
+      stamp(-3,z,a,3.25);
+      stamp(3,z,b,3.4);
+    }
+    stamp(0,1,a,2,{y:1,ny:0,nz:1,floor:false,objectId:'cube'});
+    Object.assign(g.cameraController,{isPaused:false,isFirstPerson:false,thirdPersonDistance:12,phi:.84,theta:0});
+  });
+  await page.waitForFunction(()=>Math.abs((window as any).game.paintSystem.paintableArea-118)<.001,null,{timeout:5000});
+  const hud=page.locator('#game-hud-layer [data-hud-id=paintScore]');
+  await expect(hud.locator('.territory-fill.right')).toHaveAttribute('data-role','default');
+  await expect(hud.locator('strong')).toHaveCount(2);
+  await expect(hud).toContainText('Fucsia');
+  await page.waitForFunction(()=>document.querySelectorAll('.territory-team strong')[0]?.textContent?.includes(','));
+  await page.screenshot({path:'test-results/territory-volume.png'});
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game,p=g.paintSystem;
+    return [p.roleArea('admin_tester')-p.grid.totals.get('admin_tester')/64,p.roleArea('default')+p.roleArea('admin_tester')];
+  });
+  expect(result[0]).toBeCloseTo(4,4);
+  expect(result[1]).toBeLessThanOrEqual(118);
+  await page.evaluate(()=>{const g=(window as any).game;g.constructionMenu.playerConfigPanel.hudPanel.open(g.playerConfigManager.getCurrentProfile());});
+  await page.getByText('Pintura · Territorio',{exact:true}).locator('..').click();
+  await page.getByRole('group',{name:'Roles visibles en la barra'}).getByLabel('Fucsia').uncheck();
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.playerConfigPanel.hudPanel.save();
+    g.hud.createHUD(g.playerConfigManager.getCurrentProfile().hudSettings);
+  });
+  await expect(hud.locator('strong')).toHaveCount(1);
+  await expect(hud).not.toContainText('Fucsia');
+  expect(errors).toEqual([]);
+});
+
+test('paint overlap keeps a crisp red-white boundary across tile seams and animates the glass meter',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|WebGL: INVALID/.test(m.text()))errors.push(m.text());});
+  const result=await page.evaluate(async()=>{
+    const THREE=await import('/node_modules/.vite/deps/three.js' as string);
+    const {PaintGrid}=await import('/server/shared/PaintGrid.ts' as string);
+    const {PaintTiles}=await import('/src/client/paint/PaintTiles.ts' as string);
+    const {drawPaintWidget,makePaintWidget}=await import('/src/client/paint/PaintHUD.ts' as string);
+    const scene=new THREE.Scene(),grid=new PaintGrid(),tiles=new PaintTiles(scene,grid);
+    grid.onDirty=tiles.mark;
+    const ink={x:0,y:0,z:0,nx:0,ny:1,nz:0,radius:4,color:'#ff0010',role:'a',splatter:.6,floor:true,expires:0};
+    grid.apply(ink);
+    tiles.flush(()=>true);
+    const stamp={...ink,radius:1.25,color:'#ffffff',role:'b',splatter:.9};
+    grid.apply(stamp);
+    const counts=JSON.stringify([...grid.totals]);
+    for(let k=0;k<30;k++)grid.apply(stamp);
+    tiles.flush(()=>true);
+    const stable=counts===JSON.stringify([...grid.totals]);
+    const meshes=scene.children.length;
+    const camera=new THREE.OrthographicCamera(-1.8,1.8,1.35,-1.35,.1,20);
+    camera.position.set(0,5,0);camera.up.set(0,0,-1);camera.lookAt(0,0,0);
+    scene.add(new THREE.HemisphereLight(0xffffff,0xffffff,1.85));
+    const renderer=new THREE.WebGLRenderer({antialias:true});
+    renderer.setSize(960,720);
+    renderer.render(scene,camera);
+    const canvas=renderer.domElement;
+    canvas.style.cssText='position:fixed;left:0;top:0;z-index:2147483644;display:block';
+    canvas.id='ink-overlap';
+    document.body.append(canvas);
+    const gl=renderer.getContext(),pixels=new Uint8Array(960*720*4);
+    gl.readPixels(0,0,960,720,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    let blended=0,white=0,cracks=0;
+    for(let j=0;j<pixels.length;j+=4){
+      if(pixels[j]<145)cracks++;
+      if(pixels[j+1]>190)white++;
+      if(pixels[j+1]>55&&pixels[j+1]<190)blended++;
+    }
+    const panel=document.createElement('div');
+    panel.id='ink-glass';
+    panel.style.cssText='position:fixed;left:0;top:0;width:960px;height:180px;background:linear-gradient(110deg,#0b101b,#1a2233);z-index:2147483645';
+    document.body.append(panel);
+    const settings={paintScoreWidth:1570,paintScoreHeight:218,paintScoreMeters:false};
+    const widget=makePaintWidget(settings,panel);
+    widget.style.cssText+=';left:50%;top:50%;transform:translate(-50%,-50%)';
+    panel.append(widget);
+    const rows=[{name:'ADMIN tester',id:'a',color:'#ff0010',area:24},{name:'Jugador Estándar',id:'b',color:'#ffffff',area:73.7}];
+    const draw=()=>drawPaintWidget(widget,settings,rows,100,'a');
+    draw();
+    (window as any).changeMeter=()=>{rows[0].area=64;rows[1].area=36;draw();};
+    tiles.dispose();renderer.dispose();
+    return {stable,meshes,blended,white,cracks};
+  });
+  const hud=page.locator('#ink-glass');
+  await expect(hud).toContainText('73,7 %');
+  await page.waitForFunction(()=>document.querySelector<HTMLCanvasElement>('#ink-glass canvas')!.width>400);
+  const first=await hud.screenshot({path:'test-results/territory-glass.png'});
+  await page.evaluate(()=>(window as any).changeMeter());
+  await expect(hud).toContainText('64,0 %');
+  await page.waitForFunction(()=>{
+    const c=document.querySelector<HTMLCanvasElement>('#ink-glass canvas')!;
+    return c.getContext('2d')!.getImageData(c.width*.57,c.height*.57,1,1).data[1]<55;
+  },null,{timeout:3000});
+  const second=await hud.screenshot();
+  expect(second.equals(first)).toBe(false);
+  await hud.evaluate(n=>n.remove());
+  await page.locator('#ink-overlap').screenshot({path:'test-results/ink-overlap.png'});
+  expect(result).toMatchObject({stable:true,meshes:4,cracks:0});
+  expect(result.white).toBeGreaterThan(120000);
+  expect(result.blended).toBeLessThan(5500);
+  expect(errors).toEqual([]);
+});

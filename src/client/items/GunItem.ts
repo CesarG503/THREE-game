@@ -1,9 +1,15 @@
+import { teamColor } from "../../../server/shared/PaintGrid";
+import { bounceLimit, shotLiquid, type ShotLiquid } from "../../../server/shared/shotLiquid";
 import * as THREE from "three";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { Item } from "./Item";
 import { Projectile } from "../weapons/Projectile";
-import { BlasterSystem } from "../fx/BlasterSystem";
+import { aimShot, dropScale, recoilKick, shotSpeed } from "../weapons/Ballistics";
+import { preloadShotResource } from "../weapons/ShotVfx";
+import { muzzleOffset, type MuzzleOffset } from "../weapons/Muzzle";
+import { shotBlast, type ShotBlast } from "../../../server/shared/shotBlast";
+import { shotStyle, type ShotStyle } from "../../../server/shared/shotStyle";
 import { WEAPON_SETTINGS } from "./WeaponSettings";
 import type { GunConfig, ItemContext } from "../types";
 
@@ -55,6 +61,8 @@ export class GunItem extends Item {
   hasTracer: boolean;
   hasTrajectoryLine: boolean;
   rebote: boolean;
+  maxBounces: number;
+  liquid: ShotLiquid;
   hasImpactEffect: boolean;
   customTracerVFX: string;
   tracerDestroyOnCollision: boolean;
@@ -67,6 +75,7 @@ export class GunItem extends Item {
   playerImpulseUpAirReduction: number;
   hasPlayerImpulseBack: boolean;
   playerImpulseBackForce: number;
+  muzzleOffset?: MuzzleOffset;
   modelScale: number;
   modelOffset: THREE.Vector3;
   modelRotation: THREE.Vector3;
@@ -93,7 +102,10 @@ export class GunItem extends Item {
   actionShoot: THREE.AnimationAction | null;
   actionReload: THREE.AnimationAction | null;
   onLoadCallback: (() => void) | null;
-  blasterSystem: BlasterSystem | null;
+  blast: ShotBlast;
+  shotStyle: ShotStyle;
+  aimGuide: boolean;
+  compensateDrop: boolean;
   _baseId: any;
 
   constructor(config: GunConfig = {} as GunConfig) {
@@ -121,6 +133,8 @@ export class GunItem extends Item {
     this.lastShotTime = 0;
     this.hasTracer = config.hasTracer !== undefined ? config.hasTracer : false;
     this.hasTrajectoryLine = config.hasTrajectoryLine !== undefined ? config.hasTrajectoryLine : false;
+    this.maxBounces = bounceLimit(config.maxBounces);
+    this.liquid = shotLiquid(config.liquid);
     this.rebote = config.rebote !== undefined ? config.rebote : false;
     this.hasImpactEffect = config.hasImpactEffect !== undefined ? config.hasImpactEffect : false;
     this.customTracerVFX = config.customTracerVFX || "Ninguno";
@@ -138,6 +152,7 @@ export class GunItem extends Item {
     this.hasPlayerImpulseBack = config.hasPlayerImpulseBack !== undefined ? config.hasPlayerImpulseBack : false;
     this.playerImpulseBackForce = config.playerImpulseBackForce !== undefined ? config.playerImpulseBackForce : 5.0;
 
+    this.muzzleOffset = muzzleOffset(this.modelPath, config.muzzleOffset);
     this.modelScale = config.modelScale !== undefined ? config.modelScale : 1.0;
     this.modelOffset = config.modelOffset || new THREE.Vector3(0, 0, 0);
     this.modelRotation = config.modelRotation || new THREE.Vector3(0, Math.PI / 2, 0);
@@ -179,7 +194,12 @@ export class GunItem extends Item {
     this.actionShoot = null;
     this.actionReload = null;
     this.onLoadCallback = null;
-    this.blasterSystem = null;
+    this.blast = shotBlast(config.blast);
+    this.shotStyle = shotStyle(config.shotStyle);
+    preloadShotResource(this.shotStyle.flashVfx);
+    preloadShotResource(this.shotStyle.flightVfx);
+    this.aimGuide = config.aimGuide === true;
+    this.compensateDrop = config.compensateDrop === true;
 
     this.loadModel();
   }
@@ -306,36 +326,12 @@ export class GunItem extends Item {
     if (this.model) callback();
   }
 
-  shouldIgnoreAimHit(object: any, context: any) {
-    let obj = object;
-    const character = context?.character;
-    const localModelRoots = [
-      character?.glbModel?.model,
-      character?.polygonModel?.model,
-      character?.polygonModelSkin?.model,
-      (context as any)?.game?.fxBlasterSystem?.meshGroup,
-      this.equipGroup,
-      this.transformGroup,
-      this.model
-    ].filter(Boolean);
+  get fireInterval() {
+    return this.projectileType === "liquid" && this.liquid.continuous ? 1 / this.liquid.flow : this.cooldown;
+  }
 
-    while (obj) {
-      if (
-        localModelRoots.includes(obj) ||
-        obj.userData?.ignoreRaycast ||
-        (obj.userData?.isPlayer && obj.userData?.isLocalPlayer) ||
-        (obj as any).isLine ||
-        obj.type === "AxesHelper" ||
-        obj.userData?.isGizmo ||
-        obj.visible === false
-      ) {
-        return true;
-      }
-
-      obj = obj.parent;
-    }
-
-    return false;
+  get repeatsWhileHeld() {
+    return this.projectileType === "liquid" ? this.liquid.continuous : this.isAuto;
   }
 
   use(context: ItemContext) {
@@ -343,11 +339,9 @@ export class GunItem extends Item {
     if (this.isReloading) return false;
 
     const now = Date.now() / 1000;
-    if (now - this.lastShotTime < this.cooldown) return false;
+    if (now - this.lastShotTime < this.fireInterval) return false;
 
     this.lastShotTime = now;
-
-    console.log("Bang!");
 
     if (this.actionShoot && (!this.actionReload || !this.actionReload.isRunning())) {
       this.actionShoot.enabled = true;
@@ -361,96 +355,15 @@ export class GunItem extends Item {
 
     this.gunImpulse = 0.05;
 
-    const recoilVal = this.recoil !== undefined ? this.recoil : 5.0;
-    const kickPitch = recoilVal * 0.005;
-    const kickYaw = (Math.random() - 0.5) * kickPitch * 0.8;
-
-    this.cameraRecoilTarget += kickPitch;
-    this.cameraRecoilYawTarget += kickYaw;
+    const { pitch, yawLimit } = recoilKick(this.recoil);
+    this.cameraRecoilTarget += pitch;
+    this.cameraRecoilYawTarget += (Math.random() * 2 - 1) * yawLimit;
 
     if (context.registerProjectile) {
-      const startPos = new THREE.Vector3();
-
-      if (this.model) {
-        this.model.getWorldPosition(startPos);
-
-        const forward = new THREE.Vector3();
-        if (context.camera) {
-          context.camera.getWorldDirection(forward);
-        } else {
-          forward.copy(context.direction).normalize();
-        }
-
-        startPos.add(forward.multiplyScalar(0.8));
-      } else {
-        const offset = new THREE.Vector3(0.3, -0.3, -1.0);
-        if (this.equippedHand === "left") offset.x = -0.3;
-        startPos.copy(offset);
-
-        if (context.camera) {
-          startPos.applyQuaternion(context.camera.quaternion);
-          startPos.add(context.camera.position);
-        } else {
-          startPos.add(context.origin);
-        }
-      }
-
-      const targetPoint = new THREE.Vector3();
-      let hitTarget = false;
-
-      if (context.camera && context.scene) {
-        const raycaster = new THREE.Raycaster();
-        raycaster.setFromCamera(new THREE.Vector2(0, 0), context.camera);
-
-        const intersects = raycaster.intersectObjects(context.scene.children, true);
-
-        for (const hit of intersects) {
-          if (this.shouldIgnoreAimHit(hit.object, context)) continue;
-
-          targetPoint.copy(hit.point);
-          hitTarget = true;
-          break;
-        }
-
-        if (!hitTarget) {
-          targetPoint.copy(context.camera.position).add(raycaster.ray.direction.multiplyScalar(100));
-        }
-      } else {
-        targetPoint.copy(context.origin).add(context.direction.clone().multiplyScalar(100));
-      }
-
-      const trajectoryDir = targetPoint.clone().sub(startPos).normalize();
-
-      const projType = this.projectileType || "bullet";
-      const speed = this.shotSpeed !== undefined ? this.shotSpeed : 50;
-      const drop = this.bulletDrop !== undefined ? this.bulletDrop : 1.0;
-      const tracerSpeed = projType === "bullet" ? speed * 3.0 : speed;
-      const tracerLength = THREE.MathUtils.clamp(Math.max(tracerSpeed, 0) * 0.05, 0.5, 10.0);
-
-      const shotBlasterSystem = (context as any).game?.fxBlasterSystem || this.blasterSystem;
-
-      if ((projType === "bullet" || this.hasTracer) && context.scene) {
-        if (!shotBlasterSystem && !(context as any).game?.fxBlasterSystem) {
-          this.blasterSystem = new BlasterSystem(context.scene);
-        }
-      }
-
-      let tempTracer = null;
-      if (projType === "bullet" && context.scene) {
-        const activeBlasterSystem = (context as any).game?.fxBlasterSystem || this.blasterSystem;
-        const tracer = activeBlasterSystem.CreateParticle();
-        tracer.Start.copy(startPos);
-
-        tracer.End = trajectoryDir.clone().multiplyScalar(tracerLength).add(startPos);
-        tracer.Velocity = trajectoryDir.clone().multiplyScalar(tracerSpeed);
-
-        tracer.Colours = [new THREE.Color(0xffff88), new THREE.Color(0xffaa00)];
-        tracer.Length = tracerLength;
-        tracer.Life = 0.5;
-        tracer.TotalLife = 0.5;
-        tracer.Width = 0.05;
-        tempTracer = tracer;
-      }
+      const { muzzle: startPos, direction: trajectoryDir } = aimShot(context, this);
+      const projType = this.projectileType;
+      const speed = shotSpeed(this.shotSpeed);
+      const drop = dropScale(this.bulletDrop);
 
       const proj = new Projectile(
         context.scene,
@@ -471,15 +384,26 @@ export class GunItem extends Item {
       proj.hasTrajectoryLine = this.hasTrajectoryLine;
       proj.tracerDestroyOnCollision = this.tracerDestroyOnCollision;
       proj.tracerStayForever = this.tracerStayForever;
-      proj.tracerCollisionVFX = this.tracerCollisionVFX;
-      proj.blasterSystem = (context as any).game?.fxBlasterSystem || this.blasterSystem;
+      proj.blasterSystem = context.game?.fxBlasterSystem;
       proj.particleSystem = context.particleSystem;
-      proj.initialTracer = tempTracer;
+      proj.maxBounces = this.maxBounces;
+      if (projType === "liquid") {
+        const manager=context.game?.playerConfigManager;
+        const profile=manager?.getProfile(context.character?.activeRoleId) ?? manager?.getCurrentProfile();
+        proj.paintRole=profile?.id ?? context.character?.activeRoleId ?? "default";
+        proj.liquid = shotLiquid(this.liquid);
+        if (profile && this.liquid.useRoleColor) proj.liquid.color=teamColor(profile);
+      }
+      proj.blast = shotBlast(this.blast);
+      proj.shotStyle = shotStyle(this.shotStyle);
+      if (this.model && this.equipGroup.parent && this.muzzleOffset && proj.shotStyle.flashVfx !== "none") {
+        proj.flashAnchor = { model: this.model, offset: this.muzzleOffset, mount: this.equipGroup };
+      }
       proj.ownerColliderHandle = (context as any).character?.collider?.handle ?? null;
       context.registerProjectile(proj);
 
       if (context.networkManager) {
-        context.networkManager.sendPlayerShoot(
+        proj.paintShot = context.networkManager.sendPlayerShoot(
           startPos,
           trajectoryDir,
           projType,
@@ -494,7 +418,8 @@ export class GunItem extends Item {
           this.customImpactVFX,
           this.tracerDestroyOnCollision,
           this.tracerStayForever,
-          this.tracerCollisionVFX
+          this.tracerCollisionVFX,
+          { id: this.id, label: this.name, shotStyle: proj.shotStyle, blast: proj.blast, maxBounces: proj.maxBounces, paintRole:proj.paintRole, liquid: proj.liquid }
         );
       }
 
@@ -621,9 +546,6 @@ export class GunItem extends Item {
       this.mixer.update(dt);
     }
 
-    if (this.blasterSystem) {
-      this.blasterSystem.Update(dt);
-    }
 
     const handOffsetAdjusted = this.handOffset.clone();
     this.transformGroup.scale.set(1, 1, 1);
@@ -732,7 +654,13 @@ export class GunItem extends Item {
       bulletDrop: this.bulletDrop,
       hasTracer: this.hasTracer,
       hasTrajectoryLine: this.hasTrajectoryLine,
+      blast: shotBlast(this.blast),
+      shotStyle: shotStyle(this.shotStyle),
+      aimGuide: this.aimGuide,
+      compensateDrop: this.compensateDrop,
       rebote: this.rebote,
+      maxBounces: this.maxBounces,
+      liquid: shotLiquid(this.liquid),
       hasImpactEffect: this.hasImpactEffect,
       customTracerVFX: this.customTracerVFX,
       tracerDestroyOnCollision: this.tracerDestroyOnCollision,
@@ -745,6 +673,7 @@ export class GunItem extends Item {
       playerImpulseUpAirReduction: this.playerImpulseUpAirReduction,
       hasPlayerImpulseBack: this.hasPlayerImpulseBack,
       playerImpulseBackForce: this.playerImpulseBackForce,
+      muzzleOffset: this.muzzleOffset,
       modelScale: this.modelScale,
       equippedHand: this.equippedHand
     });

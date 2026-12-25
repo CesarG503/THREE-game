@@ -1,8 +1,12 @@
+import { prepareAnimatedMaterial, clearAnimatedPBR } from "../fx/AnimatedTextureRuntime";
+import { installGalleryMaterial } from "../fx/ProceduralGallery";
 import * as THREE from "three";
 
 export type MapTextureFitMode = "auto" | "stretch";
 
 export type MapTextureSettings = {
+  border?: import("./MapObjectBorder").MapBorder | null;
+  subsurface?: {enabled:boolean;strength:number;thickness:number;power:number;absorption?:number;distortion?:number;color:string};
   fitMode?: MapTextureFitMode;
   tileSize?: number;
   repeatX?: number;
@@ -15,6 +19,8 @@ export type MapTextureSettings = {
 };
 
 export const DEFAULT_TEXTURE_SETTINGS: Required<MapTextureSettings> = {
+  border: null,
+  subsurface: {enabled:false,strength:0.7,thickness:0.5,power:3,color:"#ffb080"},
   fitMode: "auto",
   tileSize: 2,
   repeatX: 1,
@@ -25,6 +31,8 @@ export const DEFAULT_TEXTURE_SETTINGS: Required<MapTextureSettings> = {
   globalRotation: 0,
   patternVariation: false,
 };
+
+const animatedMaterialOwners = new WeakSet<THREE.Material>();
 
 const PATTERN_TARGET_GRID = 16;
 const PATTERN_MAX_CANVAS_SIZE = 4096;
@@ -227,6 +235,13 @@ function createDeterministicPatternTexture(
   patternTexture.generateMipmaps = true;
   patternTexture.minFilter = THREE.LinearMipmapLinearFilter;
   patternTexture.magFilter = sourceTexture.magFilter || THREE.LinearFilter;
+  // A pattern atlas can occupy 64 MiB. Keep a short reuse window instead
+  // of retaining every canvas ever encountered while crossing the map.
+  if (patternTextureCache.size >= 2) {
+    const oldest = patternTextureCache.keys().next().value!;
+    patternTextureCache.get(oldest)?.dispose();
+    patternTextureCache.delete(oldest);
+  }
   patternTextureCache.set(cacheKey, patternTexture);
   return patternTexture.clone();
 }
@@ -267,9 +282,24 @@ function configureTexture(texture: THREE.Texture, settings: Required<MapTextureS
 export function applyMapObjectTexture(object3D: any, texture: THREE.Texture, fallbackDimensions: any, settings?: MapTextureSettings | null) {
   const normalized = normalizeTextureSettings(settings);
 
+  const assigned = new Map<THREE.Mesh, THREE.Texture>();
+  const animated: THREE.Mesh[] = [];
   const applyToMesh = (mesh: any) => {
-    if (!mesh?.isMesh || !mesh.material) return;
+    if (!mesh?.isMesh || !mesh.material || mesh.userData.isMapBorder || mesh.userData.isPadArrow || mesh.userData.isRoadSector) return;
     if (mesh.userData && mesh.userData.isSpike) return;
+    if (texture.userData.animatedPath) {
+      animated.push(mesh);
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const owned = materials.map(mat => {
+        if (animatedMaterialOwners.has(mat)) return mat;
+        const copy = mat.clone();
+        animatedMaterialOwners.add(copy);
+        return copy;
+      });
+      mesh.material = Array.isArray(mesh.material) ? owned : owned[0];
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) prepareAnimatedMaterial(material, texture.userData.animatedPath);
+      return;
+    }
     const dimensions = getMeshDimensions(mesh, fallbackDimensions);
 
     if (normalized.fitMode === "auto" && mesh.geometry?.type === "BoxGeometry" && !mesh.geometry.userData.curved) {
@@ -282,8 +312,11 @@ export function applyMapObjectTexture(object3D: any, texture: THREE.Texture, fal
     const meshTexture = patternTexture || texture.clone();
     configureTexture(meshTexture, normalized, getStableTextureVariant(mesh, object3D));
 
+    assigned.set(mesh, meshTexture);
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     materials.forEach((material: any) => {
+      clearAnimatedPBR(material);
+      installGalleryMaterial(material, null);
       material.map = meshTexture;
       material.needsUpdate = true;
     });
@@ -294,6 +327,29 @@ export function applyMapObjectTexture(object3D: any, texture: THREE.Texture, fal
   } else {
     applyToMesh(object3D);
   }
+  return () => {
+    for (const mesh of animated) {
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        const mat = material as THREE.MeshStandardMaterial;
+        if (mat.map && mat.map.userData.animatedPath !== texture.userData.animatedPath) continue;
+        clearAnimatedPBR(mat);
+        installGalleryMaterial(mat, null);
+        // The runtime owns the render target shared by users of this recipe.
+        mat.map = null;
+        mat.needsUpdate = true;
+      }
+    }
+    for (const [mesh, texture] of assigned) {
+      // Subsurface or room lighting may have cloned the original material.
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        if ((material as THREE.MeshStandardMaterial).map === texture) {
+          (material as THREE.MeshStandardMaterial).map = null;
+          material.needsUpdate = true;
+        }
+      }
+      texture.dispose();
+    }
+  };
 }
 
 export function applyWorldSpaceUVs(geometry: THREE.BufferGeometry, settings: Required<MapTextureSettings>) {

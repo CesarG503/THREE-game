@@ -1,5 +1,6 @@
 // @ts-nocheck
 
+import { checkpointSignals } from "../checkpoints/CheckpointCircuit";
 import { InspectorUtils } from "./logic_items/InspectorUtils"
 import {
     degreesToRadians,
@@ -144,7 +145,7 @@ export class LogicSequenceEditor {
         typeSelect.className = 'lse-input'
         typeSelect.innerHTML = `
             <option value="none">Ninguno (Manual/Auto)</option>
-            <option value="signal">Señal de Botón</option>
+            <option value="signal">Señal de botón, colisión o vuelta</option>
         `
         typeSelect.value = seq.triggerType || "none"
         typeSelect.onchange = (e) => {
@@ -170,9 +171,10 @@ export class LogicSequenceEditor {
                 const btnRow = document.createElement('div')
                 btnRow.style.cssText = "display:flex; justify-content:space-between; background:#222; padding:4px; margin-bottom:2px; border:1px solid #444; font-size:12px; color:#ddd;"
                 btnRow.innerHTML = `
-                    <span>${btnData.name}</span>
+                    <span class="signal-label"></span>
                     <span style="cursor:pointer; color:#f44; font-weight:bold;">x</span>
                 `
+                btnRow.querySelector('.signal-label').textContent = btnData.name
                 btnRow.querySelector('span:last-child').onclick = () => {
                     seq.triggerSignals.splice(idx, 1)
                     this.render()
@@ -321,7 +323,7 @@ export class LogicSequenceEditor {
                 wp.signalIds.forEach((btnData, btnIdx) => {
                     buttonsHtml += `
                             <div style="display:flex; justify-content:space-between; background:#333; padding:2px 5px; margin-bottom:2px; border-radius:3px;">
-                                <span>${btnData.name}</span>
+                                <span class="signal-label"></span>
                                 <span class="remove-btn-trigger" data-step-idx="${idx}" data-btn-idx="${btnIdx}" style="cursor:pointer; color:#f44;">x</span>
                             </div>
                         `
@@ -339,6 +341,7 @@ export class LogicSequenceEditor {
                     `
 
                 // Add Event Listeners for dynamic buttons
+                item.querySelectorAll('.signal-label').forEach((el, i) => el.textContent = wp.signalIds[i].name)
                 const removeBtns = item.querySelectorAll('.remove-btn-trigger')
                 removeBtns.forEach(btn => {
                     btn.onclick = (e) => {
@@ -665,6 +668,11 @@ export class LogicSequenceEditor {
                 })
             }
 
+            if (type === 'collision') {
+                for (const { id, name } of checkpointSignals(this.game.sceneManager.scene)) {
+                    items.push({ userData: { uuid: id, logicProperties: { name } } })
+                }
+            }
             if (items.length === 0) {
                 listContainer.innerHTML = "<div style='color:#666; text-align:center;'>No hay objetos de este tipo en la escena.</div>"
             } else {

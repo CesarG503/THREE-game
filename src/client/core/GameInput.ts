@@ -1,3 +1,4 @@
+import { isTextInput } from "../input/InteractionCoordinator";
 import * as THREE from "three";
 import { GunItem } from "../items/GunItem";
 import { serializeItemForNetwork } from "../items/ItemNetworkSerializer";
@@ -5,11 +6,22 @@ import type { Game } from "../Game";
 
 export function setupGameInput(this: Game) {
 	this.placementRotationIndex = 0;
-    window.addEventListener('blur', () => this.fuelZoneSystem?.interaction.release());
+	const { signal } = this.inputEvents;
+	window.addEventListener("blur", () => {
+		this.fuelZoneSystem?.interaction.release();
+		this.rimSystem?.releaseFocus();
+	}, { signal });
+	document.addEventListener("visibilitychange", () => {
+		if (document.hidden) this.rimSystem?.releaseFocus();
+	}, { signal });
+	// A menu or text field can take keyboard focus while X is held.
+	window.addEventListener("keyup", e => {
+		if (e.key.toLowerCase() === "x" || e.code === "KeyX") this.rimSystem?.releaseFocus();
+	}, { capture: true, signal });
 
 	document.addEventListener("keydown", (e: KeyboardEvent) => {
 		const activeElement = document.activeElement as HTMLElement | null;
-		if (activeElement && (activeElement.tagName === "INPUT" || activeElement.tagName === "SELECT" || activeElement.tagName === "TEXTAREA")) {
+		if (isTextInput(activeElement)) {
 			if (e.key === "Escape") {
 				activeElement.blur();
 				if (this.objectInspector && this.objectInspector.isVisible) {
@@ -28,11 +40,30 @@ export function setupGameInput(this: Game) {
 		}
 
 		const key = e.key.toLowerCase();
+		if (this.checkpointSystem?.recovery?.active && key !== "escape") return;
+		if (this.interaction?.blocksScene) return;
+
+		if (key === "x" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
+			this.inputManager?.enabled && !this.cameraController?.isPaused && !this.cameraController?.isUIOpen &&
+			!this.cameraController?.uiCheckCallback?.() && this.rimSystem?.pressFocus()) {
+			e.preventDefault();
+			return;
+		}
 
 		if (key === "r" && !e.shiftKey && this.vehicleSystem?.mounted && this.inputManager?.enabled && !this.cameraController?.isUIOpen && !this.cameraController?.isPaused) {
 			e.preventDefault();
 			if (!e.repeat) this.vehicleSystem.switchSeat();
 			return;
+		}
+
+		// B: emote wheel (dances and gestures). The wheel handles its own keys while it is open.
+		if (key === "b" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && this.emoteWheel && !this.emoteWheel.isOpen) {
+			const blocked = this.character?.isDead || !this.inputManager?.enabled || this.vehicleSystem?.mounted || this.cameraController?.isUIOpen || this.cameraController?.isPaused || this.cameraController?.uiCheckCallback?.();
+			if (!blocked) {
+				e.preventDefault();
+				this.emoteWheel.open();
+				return;
+			}
 		}
 
 		if ((key === "e" || key === "escape") && this.gameMode === "editor" && this.constructionMenu) {
@@ -47,15 +78,67 @@ export function setupGameInput(this: Game) {
 			if (key === "e" || (key === "escape" && this.constructionMenu.isVisible)) return;
 		}
 
-		if (key === "escape" && this.objectInspector && this.objectInspector.isVisible) {
-			this.objectInspector.hide();
+		if (key === "escape") {
+			if (this.editorSelection && this.editorSelection.getCount() > 0) {
+				this.editorSelection.clear("escape");
+			}
+			if (this.objectInspector && this.objectInspector.isVisible) {
+				this.objectInspector.hide();
+			}
 		}
 
-		if (key === "r" && this.objectInspector?.isVisible && this.objectInspector?.selectedObject) {
+		// Atajos de portapapeles y jerarquía en modo editor (Ctrl+C, Ctrl+V, Ctrl+D, Ctrl+G)
+		if ((e.ctrlKey || e.metaKey) && this.gameMode === "editor") {
+			if (key === "c" && !e.shiftKey && !e.altKey) {
+				if (this.editorExplorer?.handleCopy) {
+					e.preventDefault();
+					this.editorExplorer.handleCopy();
+					return;
+				}
+			}
+			if (key === "v" && !e.shiftKey && !e.altKey) {
+				if (this.editorExplorer?.handlePaste) {
+					e.preventDefault();
+					this.editorExplorer.handlePaste();
+					return;
+				}
+			}
+			if (key === "d" && !e.shiftKey && !e.altKey) {
+				if (this.editorExplorer?.handleDuplicate) {
+					e.preventDefault();
+					this.editorExplorer.handleDuplicate();
+					return;
+				}
+			}
+			if (key === "g" && !e.shiftKey && !e.altKey) {
+				if (this.editorExplorer?.handleGroupSelection) {
+					e.preventDefault();
+					this.editorExplorer.handleGroupSelection();
+					return;
+				}
+			}
+		}
+
+		const activeObj =
+			this.editorSelection?.getActiveObject?.() ||
+			this.objectInspector?.transformGizmo?.target ||
+			this.objectInspector?.selectedObject;
+
+		const hasActiveTransformTarget = !!activeObj;
+
+		if (key === "r" && hasActiveTransformTarget) {
 			e.preventDefault();
 			if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-			const mode = this.objectInspector.cycleTransformMode();
-			console.log("Transform Gizmo Mode:", mode);
+			if (this.objectInspector?.transformGizmo) {
+				if (!this.objectInspector.transformGizmo.target && activeObj) {
+					this.objectInspector.transformGizmo.attach(activeObj);
+				}
+				const mode = this.objectInspector.transformGizmo.cycleMode();
+				console.log("Transform Gizmo Mode:", mode);
+			} else if (this.objectInspector?.cycleTransformMode) {
+				const mode = this.objectInspector.cycleTransformMode();
+				console.log("Transform Gizmo Mode:", mode);
+			}
 			return;
 		}
 
@@ -66,7 +149,21 @@ export function setupGameInput(this: Game) {
 			return;
 		}
 
-		if (this.inputManager && !this.inputManager.enabled) return;
+		if (key === "r" && this.inventoryManager?.getCurrentItem?.()) {
+			const currentItem = this.inventoryManager.getCurrentItem();
+			if (currentItem instanceof GunItem) {
+				currentItem.reload();
+				return;
+			}
+			e.preventDefault();
+			if (!e.repeat) {
+				this.placementRotationIndex = (this.placementRotationIndex + 1) % 4;
+				console.log("Placement Rotation:", this.placementRotationIndex);
+			}
+			return;
+		}
+
+		if (this.interaction?.blocksGameplay || (this.inputManager && !this.inputManager.enabled)) return;
 
 		if (key === "r") {
 			this.placementRotationIndex = (this.placementRotationIndex + 1) % 4;
@@ -217,7 +314,7 @@ export function setupGameInput(this: Game) {
 				currentItem.reload();
 			}
 		}
-	});
+	}, { signal: this.inputEvents.signal });
 
 	document.addEventListener("keyup", (e: KeyboardEvent) => {
 		if (e.key.toLowerCase() === "f") {
@@ -227,7 +324,7 @@ export function setupGameInput(this: Game) {
 			const progressBar = document.getElementById("move-progress-bar");
 			if (progressBar) progressBar.style.width = "0%";
 		}
-	});
+	}, { signal: this.inputEvents.signal });
 
 	document.addEventListener("mousedown", (e: MouseEvent) => {
 		const profile = this.playerConfigManager?.getCurrentProfile?.();
@@ -236,12 +333,30 @@ export function setupGameInput(this: Game) {
 		if (this.inputManager && !this.inputManager.enabled) return;
 		if (e.target !== this.sceneManager.renderer.domElement) return;
 
+		// Weapon input is independent of placement, picking and waypoint tools.
+		// InputManager handles held fire and aim. Only the trigger fires here.
+		if (this.interaction?.weaponEquipped) {
+			this.interaction.markHandled(e);
+			if (e.button === 0 && !this.interaction.blocksGameplayActions) this.useCurrentItem(false);
+			return;
+		}
+
+		if (this.gameMode === "editor") {
+			if (!this.interaction?.canBuild) return;
+			if (this.interaction?.isGizmoInteracting(e) || this.interaction?.isConnectorInteracting(e)) return;
+			if (e.button === 2) return;
+		} else {
+			if (this.interaction?.blocksGameplay) return;
+			if (this.isAnyEditorUIOpen()) return;
+		}
+
 		const logicSystem = this.constructionMenu?.logicSystem;
 		if (logicSystem?.isEditingMap) {
 			if (e.button === 2) return;
 			if (logicSystem.toolbar?.activeTool === "waypoint") return;
 		}
 
+		this.interaction?.markHandled(e);
 		if (e.button === 0) {
 			if (this.isMovingFarmingZone && this.moveGhost.visible) {
 				this.farmingZone.setPosition(this.moveGhost.position);
@@ -249,10 +364,16 @@ export function setupGameInput(this: Game) {
 				this.moveGhost.visible = false;
 				console.log("Farming Zone Moved");
 			} else {
+				if (this.placementManager) {
+					this.placementManager.setPointerFromEvent(e);
+					const currentItem = this.inventoryManager?.getCurrentItem?.();
+					const charPos = this.character ? this.character.getPosition() : null;
+					this.placementManager.update(currentItem, this.placementRotationIndex || 0, charPos, this.character?.getGravityQuaternion?.());
+				}
 				this.useCurrentItem(false);
 			}
 		} else if (e.button === 2) {
 			this.useCurrentItem(true);
 		}
-	});
+	}, { signal: this.inputEvents.signal });
 }

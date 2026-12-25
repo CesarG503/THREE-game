@@ -1,5 +1,7 @@
 node_modules
 .env
+.env.*
+!.env.example
 docs/
 .DS_Store
 promt.agent/skills/threejs-skills/
@@ -8,6 +10,22 @@ dist
 .agents
 .codex
 graphify-out
+graphify-out/
+.graphify*
 .graphifyignore
 tests/*
 tests/
+# Browser regression artifacts
+/test-results/
+/playwright-report/
+# Terrain sculpt regression test
+!/tests/
+!/tests/terrain-sculpt.test.mjs
+!/tests/mapVisualZones.test.mjs
+!/tests/rim.test.mjs
+!/tests/ballistics.test.mjs
+scratch/
+
+# Videos pesados de evidencias: nunca en Git
+videos-viper-motion-finales/
+*.webm

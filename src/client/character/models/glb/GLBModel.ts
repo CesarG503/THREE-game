@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import type { ICharacterModel } from "../../types";
+import type { ICharacterModel } from "../../../types";
+import type { EmotePlayer } from "../../emotes/EmotePlayer";
+import { GLBEmoteRig } from "../../emotes/GLBEmoteRig";
 
 export class GLBModel implements ICharacterModel {
   scene: THREE.Scene;
@@ -10,6 +12,9 @@ export class GLBModel implements ICharacterModel {
   animations: Record<string, THREE.AnimationAction>;
   currentAction: THREE.AnimationAction | null;
   isVisible: boolean;
+  /** Shared with the block character (CharacterController sets it), so the wheel drives whichever model is shown. */
+  emotePlayer: EmotePlayer | null = null;
+  private emoteRig: GLBEmoteRig | null = null;
 
   constructor(scene: THREE.Scene, isLocal = true) {
     this.scene = scene;
@@ -24,8 +29,13 @@ export class GLBModel implements ICharacterModel {
   }
 
   loadModel() {
+    const modelUrl = (import.meta as any).env?.VITE_CHARACTER_MODEL_URL?.trim();
+    if (!modelUrl) {
+      console.warn("VITE_CHARACTER_MODEL_URL no está configurado.");
+      return;
+    }
     const loader = new GLTFLoader();
-    loader.load("https://threejs.org/examples/models/gltf/Soldier.glb", (gltf: any) => {
+    loader.load(modelUrl, (gltf: any) => {
       this.model = gltf.scene;
       this.model.userData.isPlayer = true;
       this.model.userData.isLocalPlayer = this.isLocal;
@@ -34,6 +44,9 @@ export class GLBModel implements ICharacterModel {
       this.model.traverse((o: any) => {
         if (o.isMesh) o.castShadow = true;
       });
+
+      const rig = new GLBEmoteRig(this.model);
+      this.emoteRig = rig.ok ? rig : null;
 
       this.mixer = new THREE.AnimationMixer(this.model);
       this.animations["Idle"] = this.mixer.clipAction(THREE.AnimationClip.findByName(gltf.animations, "Idle"));
@@ -97,6 +110,11 @@ export class GLBModel implements ICharacterModel {
       this.switchAnimation("Idle");
     }
 
+    this.emoteRig?.restore();
     if (this.mixer) this.mixer.update(dt);
+
+    // Emote layer on top of the clip, same player and styles as the block character.
+    const frame = this.emotePlayer?.step(dt);
+    if (frame && this.emoteRig) this.emoteRig.apply(frame.pose, frame.w);
   }
 }

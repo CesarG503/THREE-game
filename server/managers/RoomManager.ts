@@ -1,6 +1,9 @@
+import { RoomPaint } from "../game/RoomPaint.js"
+import { randomUUID } from "node:crypto"
 import { WebSocket } from "ws"
 import type { ExtendedWebSocket, GroundItemRecord, OutgoingMessage, PlayerData, Vector3 } from "../types.js"
 import { logger } from "../utils/Logger.js"
+import { CombatTracker } from "../game/CombatTracker.js"
 
 /**
  * RoomManager centralizes all mutable state:
@@ -11,10 +14,15 @@ import { logger } from "../utils/Logger.js"
  * are ever touched outside of it.
  */
 export class RoomManager {
+  // A room name may be reused. Finite races belong to one lifetime of the room.
+  readonly paint = new Map<string,RoomPaint>()
+  private races = new Map<string, { session: string; finishers: Map<string, Map<string, number>> }>()
   private rooms       = new Map<string, Map<string, PlayerData>>()
   private roomSockets = new Map<string, Map<string, ExtendedWebSocket>>()
   private roomGroundItems = new Map<string, Map<string, GroundItemRecord>>()
   private roomGroundItemUids = new Map<string, Set<string>>()
+  /** Server-side shots, hits and alive/dead state used for verified death data. */
+  readonly combat = new CombatTracker()
 
   // ── Getters (lazy-init) ────────────────────────────────────────────────
 
@@ -47,7 +55,26 @@ export class RoomManager {
   }
 
   getRoomPlayers(roomId: string): PlayerData[] {
-    return Array.from(this.rooms.get(roomId)?.values() ?? [])
+    return Array.from(this.rooms.get(roomId)?.values() ?? [], (player) => ({
+      ...player,
+      alive: !this.combat.isDead(roomId, player.id),
+    }))
+  }
+
+  getRaceSession(roomId: string) {
+    return this.races.get(roomId)?.session
+  }
+
+  recordFinish(roomId: string, circuitId: string, playerId: string) {
+    const circuits = this.races.get(roomId)?.finishers
+    if (!circuits) return
+    let places = circuits.get(circuitId)
+    if (!places) {
+      places = new Map()
+      circuits.set(circuitId, places)
+    }
+    if (!places.has(playerId)) places.set(playerId, places.size + 1)
+    return places.get(playerId)
   }
 
   getRoomSize(roomId: string): number {
@@ -112,6 +139,8 @@ export class RoomManager {
     const room    = this.getOrCreateRoom(roomId)
     const sockets = this.getOrCreateSockets(roomId)
 
+    if (!room.size) this.paint.set(roomId,new RoomPaint())
+    if (!room.size) this.races.set(roomId, { session: randomUUID(), finishers: new Map() })
     room.set(playerId, {
       id: playerId,
       name: playerName,
@@ -141,12 +170,16 @@ export class RoomManager {
 
     room?.delete(playerId)
     sockets?.delete(playerId)
+    this.combat.removePlayer(roomId, playerId)
 
     if (room?.size === 0) {
       this.rooms.delete(roomId)
+      this.paint.delete(roomId)
+      this.races.delete(roomId)
       this.roomSockets.delete(roomId)
       this.roomGroundItems.delete(roomId)
       this.roomGroundItemUids.delete(roomId)
+      this.combat.removeRoom(roomId)
       logger.info(`Room:${roomId}`, "Room closed (empty)")
       return true
     }

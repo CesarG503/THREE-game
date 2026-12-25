@@ -1,6 +1,10 @@
+import type { ShotLiquid } from "../../../server/shared/shotLiquid";
+import type { ShotBlast } from "../../../server/shared/shotBlast";
+import type { ShotStyle } from "../../../server/shared/shotStyle";
 import * as THREE from "three";
 import { RemotePlayer } from "./RemotePlayer";
 import { randomPlayerNames } from "../data/playerNames";
+import { parsePlayerKilledEvent, type PlayerKilledEvent } from "./deathEventSchema";
 
 export class NetworkManager {
     scene: any;
@@ -9,6 +13,9 @@ export class NetworkManager {
     socket: any;
     playerId: any;
     playerName: any;
+    raceSession?: string;
+    private circuitTestSessions = false;
+    private pendingCircuitStarts = new Map<string, { roadId: string; testId: string }>();
     remotePlayers: Map<any, any>;
     onConnected: any;
     isConnected: boolean;
@@ -21,17 +28,30 @@ export class NetworkManager {
     onEditorRemove: any;
     onEditorUpdate: any;
     collaborativeMode: boolean;
+    editorSession = false;
     onGameConfigUpdate: any;
     onPlayerConfigUpdate: any;
     onSimulationControl: any;
     onRequestMapSync: any;
     onMapSyncData: any;
     onPlayerShoot: any;
+    private lastClockProbe = 0;
+    private serverOffset: number | null = null;
     onPlayerAction: any;
     onGroundItemsSync: any;
     particleSystem: any;
     reconnectEnabled: boolean;
     localRoleId: any;
+    onPaint?: (message:import("../../../server/shared/PaintGrid").PaintMessage)=>void;
+    private paintSequence=0;
+    /** Server-verified kill events (already validated by parsePlayerKilledEvent). */
+    onPlayerKilled: ((event: PlayerKilledEvent) => void) | null = null;
+    onPlayerLeft?: (playerId: string) => void;
+    onPlayerRespawned: ((playerId: string) => void) | null = null;
+    /** Server-tracked dead players. Never derived from client-reported state. */
+    readonly deadPlayerIds = new Set<string>();
+    /** Recent verified kills in this room, newest last (for kill feeds). */
+    readonly recentKills: PlayerKilledEvent[] = [];
 
     constructor(scene: any, world: any, roomId: any, onConnected?: any) {
         this.scene = scene;
@@ -74,9 +94,11 @@ export class NetworkManager {
         this.reconnectEnabled = true;
 
         try {
-            this.socket = new WebSocket(serverUrl);
+            const socket = new WebSocket(serverUrl);
+            this.socket = socket;
 
-            this.socket.onopen = () => {
+            socket.onopen = () => {
+                if (this.socket !== socket) { socket.close(); return; }
                 console.log(`[Network] Connected to server. Joining room: ${this.roomId}`);
                 this.isConnected = true;
                 if (this.roomId) {
@@ -86,16 +108,18 @@ export class NetworkManager {
                         playerName = randomPlayerNames[randomIndex];
                         sessionStorage.setItem("tempPlayerName", playerName);
                     }
-                    this.socket.send(JSON.stringify({ type: "joinRoom", roomId: this.roomId, playerName: playerName }));
+                    this.socket.send(JSON.stringify({ type: "joinRoom", roomId: this.roomId, playerName: playerName, editor: this.editorSession }));
                 }
             };
 
-            this.socket.onmessage = (event: MessageEvent) => {
+            socket.onmessage = (event: MessageEvent) => {
+                if (this.socket !== socket) return;
                 const message = JSON.parse(event.data);
                 this.handleMessage(message);
             };
 
-            this.socket.onclose = () => {
+            socket.onclose = () => {
+                if (this.socket !== socket) return;
                 console.log("[Network] Disconnected from server");
                 this.isConnected = false;
                 this.playerId = null;
@@ -104,9 +128,11 @@ export class NetworkManager {
                     player.dispose();
                 });
                 this.remotePlayers.clear();
+                this.deadPlayerIds.clear();
+                this.recentKills.length = 0;
 
                 setTimeout(() => {
-                    if (this.reconnectEnabled && this.serverUrl) {
+                    if (this.socket === socket && this.reconnectEnabled && this.serverUrl) {
                         console.log("[Network] Attempting to reconnect...");
                         this.connect(this.serverUrl);
                     }
@@ -123,9 +149,26 @@ export class NetworkManager {
 
     handleMessage(message: any) {
         switch (message.type) {
+            case "paintStart": case "paintTile": case "paintObjects": case "paintSpot":
+                this.onPaint?.(message);
+                break;
+            case "shotClock": {
+                const now = Date.now();
+                const rtt = now - this.lastClockProbe;
+                if (message.clockProbe === this.lastClockProbe && Number.isFinite(message.serverTime) && rtt >= 0 && rtt < 1000) {
+                    const sample = message.serverTime - now + rtt * 0.5;
+                    this.serverOffset = this.serverOffset == null ? sample : this.serverOffset * 0.8 + sample * 0.2;
+                }
+                break;
+            }
             case "welcome":
+                this.lastClockProbe = 0;
+                this.serverOffset = null;
+                this.pendingCircuitStarts.clear();
+                this.circuitTestSessions = message.circuitTestSessions === true;
                 this.playerId = message.playerId;
                 this.playerName = message.playerName;
+                this.raceSession = message.raceSession;
                 console.log(`[Network] Assigned player ID: ${this.playerId}, Name: ${this.playerName}`);
                 if (this.onConnected) {
                     this.onConnected(this.playerId);
@@ -140,7 +183,10 @@ export class NetworkManager {
                 break;
 
             case "playerLeft":
+                this.pendingCircuitStarts.delete(message.playerId);
+                this.deadPlayerIds.delete(message.playerId);
                 this.removeRemotePlayer(message.playerId);
+                this.onPlayerLeft?.(message.playerId);
                 console.log(`[Network] Player ${message.playerId} left`);
                 break;
 
@@ -152,12 +198,13 @@ export class NetworkManager {
 
             case "gameState":
                 message.players.forEach((playerData: any) => {
+                    if (playerData.alive === false) this.deadPlayerIds.add(playerData.id);
+                    else this.deadPlayerIds.delete(playerData.id);
                     if (playerData.id !== this.playerId) {
                         if (!this.remotePlayers.has(playerData.id)) {
                             this.addRemotePlayer(playerData.id, playerData.name, playerData.position, playerData.rotation);
-                        } else {
-                            this.updateRemotePlayer(playerData.id, playerData.position, playerData.rotation, playerData.state);
                         }
+                        this.updateRemotePlayer(playerData.id, playerData.position, playerData.rotation, playerData.state);
                     }
                 });
                 break;
@@ -241,15 +288,66 @@ export class NetworkManager {
                         message.customImpactVFX,
                         message.tracerDestroyOnCollision,
                         message.tracerStayForever,
-                        message.tracerCollisionVFX
+                        message.tracerCollisionVFX,
+                        {
+                            maxBounces: message.maxBounces,
+                            liquid: message.liquid,
+                            blast: message.blast,
+                            shotStyle: message.shotStyle,
+                            latency: this.serverOffset != null && Number.isFinite(message.firedAt)
+                                ? Math.max(0, Math.min(120, Date.now() + this.serverOffset - message.firedAt)) / 1000 : 0,
+                            projectileId: typeof message.projectileId === "string" ? message.projectileId : null,
+                            weaponId: typeof message.weaponId === "string" ? message.weaponId : null,
+                            weaponLabel: typeof message.weaponLabel === "string" ? message.weaponLabel : null,
+                        }
                     );
                 }
                 break;
 
+            case "playerKilled": {
+                const event = parsePlayerKilledEvent(message);
+                if (!event) {
+                    console.warn("[Network] Dropped malformed playerKilled event");
+                    break;
+                }
+                this.deadPlayerIds.add(event.victimId);
+                this.recentKills.push(event);
+                if (this.recentKills.length > 20) this.recentKills.shift();
+                this.onPlayerKilled?.(event);
+                break;
+            }
+
+            case "playerRespawned":
+                if (typeof message.playerId === "string") {
+                    this.deadPlayerIds.delete(message.playerId);
+                    this.onPlayerRespawned?.(message.playerId);
+                }
+                break;
+
             case "playerAction":
+                if (!this.circuitTestSessions && this.editorSession && message.playerId !== this.playerId) {
+                    const { playerId, actionType, data } = message;
+                    if (actionType === "editorCircuitSession") {
+                        if (typeof data?.roadId !== "string" || !data.roadId || data.roadId.length > 128 ||
+                            typeof data.testId !== "string" || !data.testId || data.testId.length > 64) return;
+                        if (data.stop === true) {
+                            this.pendingCircuitStarts.delete(playerId);
+                            this.onPlayerAction?.(playerId, "editorCircuitTest", data);
+                        } else {
+                            this.pendingCircuitStarts.set(playerId, { roadId: data.roadId, testId: data.testId });
+                        }
+                        return;
+                    }
+                    if (actionType === "editorCircuitTest") {
+                        const pending = this.pendingCircuitStarts.get(playerId);
+                        this.pendingCircuitStarts.delete(playerId);
+                        if (!data?.testId && pending && pending.roadId === data?.roadId) data.testId = pending.testId;
+                    }
+                }
                 if (
                     this.onPlayerAction &&
-                    (message.playerId !== this.playerId || message.actionType === "pickupItem" || message.actionType === "pickupDenied")
+                    (message.playerId !== this.playerId || message.actionType === "pickupItem" || message.actionType === "pickupDenied" ||
+                        (message.actionType === "checkpointProgress" && message.data?.receipt === true))
                 ) {
                     this.onPlayerAction(message.playerId, message.actionType, message.data);
                 }
@@ -316,9 +414,12 @@ export class NetworkManager {
         const now = Date.now();
         if (now - this.lastUpdateTime < this.updateRate) return false;
         this.lastUpdateTime = now;
+        const probe = now - this.lastClockProbe >= 5000;
+        if (probe) this.lastClockProbe = now;
 
         const message = {
             type: "playerUpdate",
+            ...(probe ? { clockProbe: now } : {}),
             position: {
                 x: position.x,
                 y: position.y,
@@ -332,9 +433,19 @@ export class NetworkManager {
         return true;
     }
 
-    update(dt: number) {
+    update(dt: number, spectatorOptions?: { cameraPosition?: { x: number; y: number; z: number }; quality?: "full" | "balanced" | "low"; targetPlayerId?: string | null }) {
         this.remotePlayers.forEach((player) => {
-            player.update(dt);
+            let skipDetailedAnimation = false;
+            const isObservedTarget = Boolean(spectatorOptions?.targetPlayerId && player.playerId === spectatorOptions.targetPlayerId);
+            if (!isObservedTarget && spectatorOptions?.cameraPosition && spectatorOptions.quality !== "full") {
+                const dx = player.currentPosition.x - spectatorOptions.cameraPosition.x;
+                const dy = player.currentPosition.y - spectatorOptions.cameraPosition.y;
+                const dz = player.currentPosition.z - spectatorOptions.cameraPosition.z;
+                const distanceSq = dx * dx + dy * dy + dz * dz;
+                const animationRange = spectatorOptions.quality === "low" ? 28 : 55;
+                skipDetailedAnimation = distanceSq > animationRange * animationRange;
+            }
+            player.update(dt, skipDetailedAnimation);
         });
     }
 
@@ -428,10 +539,16 @@ export class NetworkManager {
         }));
     }
 
-    sendPlayerShoot(startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any = false, hasTrajectoryLine: any = false, customTracerVFX: any = "Ninguno", customImpactVFX: any = "Ninguno", tracerDestroyOnCollision: any = false, tracerStayForever: any = false, tracerCollisionVFX: any = "Ninguno") {
+    sendPlayerShoot(startPos: any, direction: any, type: any, speed: any, damage: any, drop: any, rebote: any, hasImpactEffect: any, hasTracer: any = false, hasTrajectoryLine: any = false, customTracerVFX: any = "Ninguno", customImpactVFX: any = "Ninguno", tracerDestroyOnCollision: any = false, tracerStayForever: any = false, tracerCollisionVFX: any = "Ninguno", weapon: { id?: string | null; label?: string | null; shotStyle?: ShotStyle; maxBounces?: number; paintRole?:string; liquid?: ShotLiquid; blast?: ShotBlast } | null = null) {
         if (!this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+        const paintShot= type==="liquid" ? ++this.paintSequence : undefined;
         this.socket.send(JSON.stringify({
-            type: "playerShoot",
+            type: "playerShoot",paintShot,paintRole:weapon?.paintRole,
+            ...(this.serverOffset != null ? { firedAt: Math.round(Date.now() + this.serverOffset) } : {}),
+            ...(rebote && weapon?.maxBounces ? { maxBounces: weapon.maxBounces } : {}),
+            ...(type === "liquid" ? { liquid: weapon?.liquid } : {}),
+            ...(weapon?.blast?.enabled ? { blast: weapon.blast } : {}),
+            ...(weapon?.shotStyle ? { shotStyle: weapon.shotStyle } : {}),
             startPos: { x: startPos.x, y: startPos.y, z: startPos.z },
             direction: { x: direction.x, y: direction.y, z: direction.z },
             projectileType: type,
@@ -446,12 +563,49 @@ export class NetworkManager {
             customImpactVFX: customImpactVFX,
             tracerDestroyOnCollision: tracerDestroyOnCollision,
             tracerStayForever: tracerStayForever,
-            tracerCollisionVFX: tracerCollisionVFX
+            tracerCollisionVFX: tracerCollisionVFX,
+            ...(weapon?.id ? { weaponId: String(weapon.id) } : {}),
+            ...(weapon?.label ? { weaponLabel: String(weapon.label) } : {})
         }));
+        return paintShot;
+    }
+
+    sendPaintContact(data: import("../../../server/types").PaintContact) {
+        if(this.isConnected && this.socket?.readyState===WebSocket.OPEN) this.socket.send(JSON.stringify(data));
+    }
+
+    /** Reports that a remote, server-issued projectile hit the local character. */
+    sendPlayerHit(projectileId: string, damage: number, headshot: boolean, blastImpact?: number) {
+        if (!projectileId || !this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+        this.socket.send(JSON.stringify({ type: "playerHit", projectileId, damage, headshot, blastImpact }));
+    }
+
+    /** Reports the local death. The server answers with a verified playerKilled event. Returns false when offline. */
+    sendPlayerDied(cause: string, projectileId?: string | null): boolean {
+        if (!this.isConnected || !this.playerId || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+        this.socket.send(JSON.stringify({ type: "playerDied", cause, ...(projectileId ? { projectileId } : {}) }));
+        return true;
+    }
+
+    sendPlayerRespawn() {
+        if (!this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+        this.socket.send(JSON.stringify({ type: "playerRespawn" }));
+    }
+
+    /** Server-tracked life state of a player in this room. */
+    isPlayerDead(playerId: string): boolean {
+        return this.deadPlayerIds.has(playerId);
     }
 
     sendPlayerAction(actionType: any, data: any) {
         if (!this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+        // Older room servers forward only roadId/slot/count for editorCircuitTest
+        // and interpret stop as another start. Send the session first on the
+        // same ordered socket. Only the server's grid command can teleport.
+        if (actionType === "editorCircuitTest" && !this.circuitTestSessions) {
+            this.socket.send(JSON.stringify({ type: "playerAction", actionType: "editorCircuitSession", data }));
+            if (data.stop) return;
+        }
         this.socket.send(JSON.stringify({
             type: "playerAction",
             actionType: actionType,

@@ -35,6 +35,27 @@ export interface AnimationState {
   isRunning?: boolean;
 }
 
+// Share a frame-rate-independent grip across animation styles. The body already
+// follows the local camera, so only the small pose offsets need damping.
+export function poseWeaponArms(parts: LimbParts, state: AnimationState, pitch: number, yaw: number, roll: number,
+  bob: number, freePitch: number, freeRoll: number) {
+  const left = state.currentWeaponHand === "left";
+  const grip = (left ? parts.leftArmGroup : parts.rightArmGroup).rotation;
+  const free = (left ? parts.rightArmGroup : parts.leftArmGroup).rotation;
+  const neck = state.targetHeadYaw || 0;
+  const dt = Math.max(0, state.dt);
+  const follow = 1 - Math.exp(-(state.isFirstPerson ? 38 : 14) * dt);
+  const turn = 1 - Math.exp(-31 * dt);
+  const release = 1 - Math.exp(-14 * dt);
+  parts.upperBodyGroup.rotation.y += (neck - parts.upperBodyGroup.rotation.y) * turn;
+  grip.x += (pitch + bob * (state.isFirstPerson ? 0.12 : 1) - grip.x) * follow;
+  grip.y += (yaw + neck * 0.3 - grip.y) * turn;
+  grip.z += (roll - neck * 0.4 - grip.z) * follow;
+  free.x += (freePitch - free.x) * release;
+  free.y *= 1 - release;
+  free.z += (freeRoll - free.z) * release;
+}
+
 export interface AnimationInfo {
   name: string;
   description: string;

@@ -54,6 +54,13 @@ export class VehicleDurability {
     if (bike && playerId === this.authority(bike)) this.receive(bike, state);
   }
 
+  repairForRecovery(bike: MotorbikeVisual) {
+    const props = normalizeMotorbikeSettings(bike.userData.logicProperties);
+    if (!props.durabilityEnabled || props.durability >= props.maxDurability) return;
+    bike.userData.logicProperties.durability = props.maxDurability;
+    this.revisions.set(bike, (this.revisions.get(bike) ?? 0) + 1);
+  }
+
   damage(bike: MotorbikeVisual, amount: number): boolean {
     if (!Number.isFinite(amount) || amount <= 0 || !bike.userData.logicProperties?.durabilityEnabled ||
         this.authority(bike) !== (this.game.networkManager?.playerId || 'local')) return false;
@@ -112,8 +119,9 @@ export class VehicleDurability {
     if (body?.isValid()) {
       for (let i = 0; i < body.numColliders(); i++) {
         const other = body.collider(i);
-        // Include the kinematic controller's separation margin when touching solid walls.
-        if (collider.shape.contactShape(bike.position, bike.quaternion, other.shape, other.translation(), other.rotation(), 0.06)) return true;
+        // Keep the road's trimesh and acceleration structure in Rapier. Passing
+        // other.shape to Shape.contactShape would rebuild both for every bike.
+        if (other.contactShape(collider.shape, bike.position, bike.quaternion, 0.06)) return true;
       }
       return false;
     }

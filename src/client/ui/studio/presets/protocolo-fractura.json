@@ -1,0 +1,675 @@
+{
+  "schemaVersion": 1,
+  "name": "Protocolo fractura",
+  "compatibleTypes": [
+    "death"
+  ],
+  "durationMs": 1700,
+  "backgroundPreset": "bg_voxel_cubes",
+  "layers": [
+    {
+      "id": "eclipse-arc",
+      "type": "panel",
+      "content": "",
+      "x": 82,
+      "y": 45,
+      "width": 32,
+      "height": 58,
+      "style": {
+        "backgroundColor": "transparent",
+        "borderRadius": 0,
+        "borderColor": "#6ceaff77",
+        "borderWidth": 1
+      }
+    },
+    {
+      "id": "eclipse-inner",
+      "type": "panel",
+      "content": "",
+      "x": 82,
+      "y": 45,
+      "width": 24,
+      "height": 42,
+      "style": {
+        "backgroundColor": "transparent",
+        "borderRadius": 0,
+        "borderColor": "#6ceaff77",
+        "borderWidth": 1
+      }
+    },
+    {
+      "id": "eclipse-slash",
+      "type": "panel",
+      "content": "",
+      "x": 82,
+      "y": 45,
+      "width": 26,
+      "height": 2,
+      "style": {
+        "backgroundColor": "#6ceaff"
+      }
+    },
+    {
+      "id": "eclipse-tick",
+      "type": "panel",
+      "content": "",
+      "x": 55,
+      "y": 18,
+      "width": 5,
+      "height": 1,
+      "style": {
+        "backgroundColor": "#6ceaff"
+      }
+    },
+    {
+      "id": "eclipse-brand",
+      "type": "text",
+      "content": "VIPER.IO  //  CORE SYSTEM",
+      "x": 34,
+      "y": 12,
+      "width": 44,
+      "height": 5,
+      "style": {
+        "fontSize": 16,
+        "fontWeight": "700",
+        "color": "#6ceaff",
+        "textAlign": "left",
+        "fontFamily": "Consolas, monospace"
+      }
+    },
+    {
+      "id": "eclipse-kicker",
+      "type": "text",
+      "content": "PAQUETE CORRUPTO",
+      "x": 34,
+      "y": 24,
+      "width": 44,
+      "height": 5,
+      "style": {
+        "fontSize": 19,
+        "fontWeight": "700",
+        "color": "#6ceaff",
+        "textAlign": "left",
+        "fontFamily": "Consolas, monospace"
+      }
+    },
+    {
+      "id": "eclipse-title",
+      "type": "title",
+      "content": "FRACTURA // 00",
+      "x": 34,
+      "y": 34,
+      "width": 62,
+      "height": 15,
+      "style": {
+        "fontSize": 72,
+        "fontWeight": "800",
+        "color": "#e9fbff",
+        "textAlign": "left",
+        "fontFamily": "Consolas, monospace",
+        "letterSpacing": 2
+      }
+    },
+    {
+      "id": "eclipse-rule",
+      "type": "panel",
+      "content": "",
+      "x": 34,
+      "y": 46,
+      "width": 62,
+      "height": 0.5,
+      "style": {
+        "backgroundColor": "#6ceaff"
+      }
+    },
+    {
+      "id": "eclipse-cause",
+      "type": "text",
+      "content": "CAUSA  /  {cause}",
+      "x": 34,
+      "y": 54,
+      "width": 44,
+      "height": 6,
+      "style": {
+        "fontSize": 23,
+        "color": "#f6f0e5",
+        "textAlign": "left",
+        "fontFamily": "Consolas, monospace"
+      }
+    },
+    {
+      "id": "eclipse-killer",
+      "type": "text",
+      "content": "ORIGEN  /  {killer_name}",
+      "x": 34,
+      "y": 61,
+      "width": 44,
+      "height": 6,
+      "style": {
+        "fontSize": 19,
+        "color": "#c7c1b8",
+        "textAlign": "left",
+        "fontFamily": "Consolas, monospace"
+      }
+    },
+    {
+      "id": "eclipse-count",
+      "type": "respawn_countdown",
+      "content": "REACTIVACIÓN EN {countdown}s",
+      "x": 34,
+      "y": 70,
+      "width": 44,
+      "height": 6,
+      "style": {
+        "fontSize": 18,
+        "color": "#6ceaff",
+        "textAlign": "left",
+        "fontFamily": "Consolas, monospace"
+      }
+    },
+    {
+      "id": "eclipse-action",
+      "type": "action_button",
+      "content": "REINICIAR  >",
+      "x": 34,
+      "y": 81,
+      "width": 25,
+      "height": 8,
+      "style": {
+        "fontSize": 18,
+        "fontWeight": "800",
+        "color": "#06131b",
+        "backgroundColor": "#6ceaff",
+        "borderRadius": 0,
+        "fontFamily": "Consolas, monospace"
+      },
+      "action": "respawn"
+    },
+    {
+      "id": "eclipse-footer",
+      "type": "text",
+      "content": "00 // SYSTEM RESET",
+      "x": 80,
+      "y": 88,
+      "width": 35,
+      "height": 5,
+      "style": {
+        "fontSize": 12,
+        "color": "#c7c1b8",
+        "textAlign": "right",
+        "fontFamily": "Consolas, monospace"
+      }
+    },
+    {
+      "id": "fracture-shard-1",
+      "type": "panel",
+      "x": 55,
+      "y": 17,
+      "width": 7,
+      "height": 1.4,
+      "style": {
+        "backgroundColor": "#b183ff",
+        "opacity": 0.9,
+        "boxShadow": "0 0 18px rgba(65, 215, 255, .55)"
+      }
+    },
+    {
+      "id": "fracture-shard-2",
+      "type": "panel",
+      "x": 72,
+      "y": 25,
+      "width": 3,
+      "height": 7,
+      "style": {
+        "backgroundColor": "#6ceaff",
+        "opacity": 0.9,
+        "boxShadow": "0 0 18px rgba(65, 215, 255, .55)"
+      }
+    },
+    {
+      "id": "fracture-shard-3",
+      "type": "panel",
+      "x": 87,
+      "y": 68,
+      "width": 6,
+      "height": 1.2,
+      "style": {
+        "backgroundColor": "#6ceaff",
+        "opacity": 0.9,
+        "boxShadow": "0 0 18px rgba(65, 215, 255, .55)"
+      }
+    },
+    {
+      "id": "fracture-shard-4",
+      "type": "panel",
+      "x": 66,
+      "y": 77,
+      "width": 2,
+      "height": 8,
+      "style": {
+        "backgroundColor": "#b183ff",
+        "opacity": 0.9,
+        "boxShadow": "0 0 18px rgba(65, 215, 255, .55)"
+      }
+    },
+    {
+      "id": "fracture-shard-5",
+      "type": "panel",
+      "x": 48,
+      "y": 65,
+      "width": 9,
+      "height": 1,
+      "style": {
+        "backgroundColor": "#6ceaff",
+        "opacity": 0.9,
+        "boxShadow": "0 0 18px rgba(65, 215, 255, .55)"
+      }
+    },
+    {
+      "id": "fracture-shard-6",
+      "type": "panel",
+      "x": 92,
+      "y": 34,
+      "width": 1.6,
+      "height": 7,
+      "style": {
+        "backgroundColor": "#6ceaff",
+        "opacity": 0.9,
+        "boxShadow": "0 0 18px rgba(65, 215, 255, .55)"
+      }
+    },
+    {
+      "id": "fracture-shard-7",
+      "type": "panel",
+      "x": 25,
+      "y": 23,
+      "width": 5,
+      "height": 1.3,
+      "style": {
+        "backgroundColor": "#b183ff",
+        "opacity": 0.9,
+        "boxShadow": "0 0 18px rgba(65, 215, 255, .55)"
+      }
+    },
+    {
+      "id": "fracture-shard-8",
+      "type": "panel",
+      "x": 47,
+      "y": 88,
+      "width": 4,
+      "height": 2,
+      "style": {
+        "backgroundColor": "#6ceaff",
+        "opacity": 0.9,
+        "boxShadow": "0 0 18px rgba(65, 215, 255, .55)"
+      }
+    }
+  ],
+  "timeline": [
+    {
+      "target": "eclipse-arc",
+      "at": 0,
+      "duration": 840,
+      "properties": {
+        "opacity": [
+          0,
+          0.8
+        ],
+        "scale": [
+          1.4,
+          1
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "eclipse-inner",
+      "at": 48,
+      "duration": 750,
+      "properties": {
+        "opacity": [
+          0,
+          0.75
+        ],
+        "scale": [
+          0.7,
+          1
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "eclipse-slash",
+      "at": 96,
+      "duration": 540,
+      "properties": {
+        "opacity": [
+          0,
+          0.8
+        ],
+        "scale": [
+          0.2,
+          1
+        ],
+        "rotate": [
+          -65,
+          -32
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "eclipse-tick",
+      "at": 192,
+      "duration": 330,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          70,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "eclipse-brand",
+      "at": 38,
+      "duration": 270,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          24,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "eclipse-kicker",
+      "at": 96,
+      "duration": 312,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateX": [
+          -75,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "eclipse-title",
+      "at": 154,
+      "duration": 510,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          24,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "eclipse-rule",
+      "at": 206,
+      "duration": 480,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "scale": [
+          0,
+          1
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "eclipse-cause",
+      "at": 384,
+      "duration": 288,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          24,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "eclipse-killer",
+      "at": 470,
+      "duration": 288,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          24,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "eclipse-count",
+      "at": 528,
+      "duration": 270,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "eclipse-action",
+      "at": 576,
+      "duration": 330,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          24,
+          0
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "eclipse-footer",
+      "at": 456,
+      "duration": 330,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "fracture-shard-1",
+      "at": 55,
+      "duration": 410,
+      "properties": {
+        "opacity": [
+          0,
+          0.9
+        ],
+        "translateX": [
+          -100,
+          0
+        ],
+        "rotate": [
+          -90,
+          0
+        ]
+      },
+      "ease": "outBack"
+    },
+    {
+      "target": "fracture-shard-2",
+      "at": 107,
+      "duration": 510,
+      "properties": {
+        "opacity": [
+          0,
+          0.9
+        ],
+        "translateX": [
+          100,
+          0
+        ],
+        "rotate": [
+          90,
+          0
+        ]
+      },
+      "ease": "outBack"
+    },
+    {
+      "target": "fracture-shard-3",
+      "at": 159,
+      "duration": 610,
+      "properties": {
+        "opacity": [
+          0,
+          0.9
+        ],
+        "translateX": [
+          -100,
+          0
+        ],
+        "rotate": [
+          -90,
+          0
+        ]
+      },
+      "ease": "outBack"
+    },
+    {
+      "target": "fracture-shard-4",
+      "at": 211,
+      "duration": 410,
+      "properties": {
+        "opacity": [
+          0,
+          0.9
+        ],
+        "translateX": [
+          100,
+          0
+        ],
+        "rotate": [
+          90,
+          0
+        ]
+      },
+      "ease": "outBack"
+    },
+    {
+      "target": "fracture-shard-5",
+      "at": 263,
+      "duration": 510,
+      "properties": {
+        "opacity": [
+          0,
+          0.9
+        ],
+        "translateX": [
+          -100,
+          0
+        ],
+        "rotate": [
+          -90,
+          0
+        ]
+      },
+      "ease": "outBack"
+    },
+    {
+      "target": "fracture-shard-6",
+      "at": 315,
+      "duration": 610,
+      "properties": {
+        "opacity": [
+          0,
+          0.9
+        ],
+        "translateX": [
+          100,
+          0
+        ],
+        "rotate": [
+          90,
+          0
+        ]
+      },
+      "ease": "outBack"
+    },
+    {
+      "target": "fracture-shard-7",
+      "at": 367,
+      "duration": 410,
+      "properties": {
+        "opacity": [
+          0,
+          0.9
+        ],
+        "translateX": [
+          -100,
+          0
+        ],
+        "rotate": [
+          -90,
+          0
+        ]
+      },
+      "ease": "outBack"
+    },
+    {
+      "target": "fracture-shard-8",
+      "at": 419,
+      "duration": 510,
+      "properties": {
+        "opacity": [
+          0,
+          0.9
+        ],
+        "translateX": [
+          100,
+          0
+        ],
+        "rotate": [
+          90,
+          0
+        ]
+      },
+      "ease": "outBack"
+    }
+  ],
+  "css": "[data-element-id=\"eclipse-title\"] { text-shadow: 0 0 20px rgba(88, 224, 255, .8); filter: drop-shadow(0 0 5px rgba(88, 224, 255, .7)); }\n[data-element-id=\"eclipse-arc\"], [data-element-id=\"eclipse-inner\"] { box-shadow: inset 0 0 20px rgba(40, 210, 255, .25), 0 0 18px rgba(40, 210, 255, .25); }\n[data-element-id=\"eclipse-action\"] { box-shadow: 4px 4px 0 #155779; letter-spacing: .16em; }\n[data-element-id=\"eclipse-title\"] { letter-spacing: .08em; }"
+}

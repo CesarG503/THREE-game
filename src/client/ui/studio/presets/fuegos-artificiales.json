@@ -1,0 +1,2006 @@
+{
+  "schemaVersion": 2,
+  "name": "Fuegos artificiales · Última ronda",
+  "compatibleTypes": [
+    "death"
+  ],
+  "durationMs": 7600,
+  "speed": 1,
+  "intensity": 1,
+  "backgroundPreset": "bg_3d_vignette",
+  "params": {
+    "accent": {
+      "type": "color",
+      "label": "Luz principal",
+      "value": "#ff8c42"
+    },
+    "blue": {
+      "type": "color",
+      "label": "Luz secundaria",
+      "value": "#70e1ff"
+    }
+  },
+  "spatialScene": {
+    "camera": {
+      "position": [
+        0,
+        0,
+        20
+      ],
+      "target": [
+        0,
+        0,
+        0
+      ],
+      "fov": 48
+    },
+    "lighting": "warm",
+    "lightingRig": {
+      "ambientIntensity": 1.05,
+      "keyIntensity": 3.6,
+      "fillIntensity": 17,
+      "keyPosition": [
+        4,
+        6,
+        5
+      ],
+      "fillPosition": [
+        -4,
+        1,
+        2
+      ],
+      "ambientColor": "#a1b3ce",
+      "keyColor": "#ffe1af",
+      "fillColor": "#62caff"
+    }
+  },
+  "layers": [
+    {
+      "id": "fondo-fuegos",
+      "type": "panel",
+      "x": 50,
+      "y": 50,
+      "width": 100,
+      "height": 100,
+      "style": {
+        "backgroundColor": "#050812"
+      }
+    },
+    {
+      "id": "cielo-nocturno",
+      "type": "vector",
+      "x": 50,
+      "y": 50,
+      "width": 100,
+      "height": 100,
+      "viewBox": [
+        0,
+        0,
+        100,
+        100
+      ],
+      "shapes": [
+        {
+          "id": "estrella-01",
+          "kind": "circle",
+          "cx": 17,
+          "cy": 9,
+          "r": 1.2,
+          "fill": "#ffcd72",
+          "opacity": 0.85
+        },
+        {
+          "id": "estrella-02",
+          "kind": "circle",
+          "cx": 54,
+          "cy": 62,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-03",
+          "kind": "circle",
+          "cx": 91,
+          "cy": 23,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-04",
+          "kind": "circle",
+          "cx": 32,
+          "cy": 76,
+          "r": 0.72,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-05",
+          "kind": "circle",
+          "cx": 69,
+          "cy": 37,
+          "r": 0.4,
+          "fill": "#ffcd72",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-06",
+          "kind": "circle",
+          "cx": 10,
+          "cy": 90,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.85
+        },
+        {
+          "id": "estrella-07",
+          "kind": "circle",
+          "cx": 47,
+          "cy": 51,
+          "r": 0.72,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-08",
+          "kind": "circle",
+          "cx": 84,
+          "cy": 12,
+          "r": 1.2,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-09",
+          "kind": "circle",
+          "cx": 25,
+          "cy": 65,
+          "r": 0.4,
+          "fill": "#ffcd72",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-10",
+          "kind": "circle",
+          "cx": 62,
+          "cy": 26,
+          "r": 0.72,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-11",
+          "kind": "circle",
+          "cx": 3,
+          "cy": 79,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.85
+        },
+        {
+          "id": "estrella-12",
+          "kind": "circle",
+          "cx": 40,
+          "cy": 40,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-13",
+          "kind": "circle",
+          "cx": 77,
+          "cy": 1,
+          "r": 0.72,
+          "fill": "#ffcd72",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-14",
+          "kind": "circle",
+          "cx": 18,
+          "cy": 54,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-15",
+          "kind": "circle",
+          "cx": 55,
+          "cy": 15,
+          "r": 1.2,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-16",
+          "kind": "circle",
+          "cx": 92,
+          "cy": 68,
+          "r": 0.72,
+          "fill": "#d9ebff",
+          "opacity": 0.85
+        },
+        {
+          "id": "estrella-17",
+          "kind": "circle",
+          "cx": 33,
+          "cy": 29,
+          "r": 0.4,
+          "fill": "#ffcd72",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-18",
+          "kind": "circle",
+          "cx": 70,
+          "cy": 82,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-19",
+          "kind": "circle",
+          "cx": 11,
+          "cy": 43,
+          "r": 0.72,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-20",
+          "kind": "circle",
+          "cx": 48,
+          "cy": 4,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-21",
+          "kind": "circle",
+          "cx": 85,
+          "cy": 57,
+          "r": 0.4,
+          "fill": "#ffcd72",
+          "opacity": 0.85
+        },
+        {
+          "id": "estrella-22",
+          "kind": "circle",
+          "cx": 26,
+          "cy": 18,
+          "r": 1.2,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-23",
+          "kind": "circle",
+          "cx": 63,
+          "cy": 71,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-24",
+          "kind": "circle",
+          "cx": 4,
+          "cy": 32,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-25",
+          "kind": "circle",
+          "cx": 41,
+          "cy": 85,
+          "r": 0.72,
+          "fill": "#ffcd72",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-26",
+          "kind": "circle",
+          "cx": 78,
+          "cy": 46,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.85
+        },
+        {
+          "id": "estrella-27",
+          "kind": "circle",
+          "cx": 19,
+          "cy": 7,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-28",
+          "kind": "circle",
+          "cx": 56,
+          "cy": 60,
+          "r": 0.72,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-29",
+          "kind": "circle",
+          "cx": 93,
+          "cy": 21,
+          "r": 1.2,
+          "fill": "#ffcd72",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-30",
+          "kind": "circle",
+          "cx": 34,
+          "cy": 74,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-31",
+          "kind": "circle",
+          "cx": 71,
+          "cy": 35,
+          "r": 0.72,
+          "fill": "#d9ebff",
+          "opacity": 0.85
+        },
+        {
+          "id": "estrella-32",
+          "kind": "circle",
+          "cx": 12,
+          "cy": 88,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-33",
+          "kind": "circle",
+          "cx": 49,
+          "cy": 49,
+          "r": 0.4,
+          "fill": "#ffcd72",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-34",
+          "kind": "circle",
+          "cx": 86,
+          "cy": 10,
+          "r": 0.72,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-35",
+          "kind": "circle",
+          "cx": 27,
+          "cy": 63,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-36",
+          "kind": "circle",
+          "cx": 64,
+          "cy": 24,
+          "r": 1.2,
+          "fill": "#d9ebff",
+          "opacity": 0.85
+        },
+        {
+          "id": "estrella-37",
+          "kind": "circle",
+          "cx": 5,
+          "cy": 77,
+          "r": 0.72,
+          "fill": "#ffcd72",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-38",
+          "kind": "circle",
+          "cx": 42,
+          "cy": 38,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-39",
+          "kind": "circle",
+          "cx": 79,
+          "cy": 91,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-40",
+          "kind": "circle",
+          "cx": 20,
+          "cy": 52,
+          "r": 0.72,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        },
+        {
+          "id": "estrella-41",
+          "kind": "circle",
+          "cx": 57,
+          "cy": 13,
+          "r": 0.4,
+          "fill": "#ffcd72",
+          "opacity": 0.85
+        },
+        {
+          "id": "estrella-42",
+          "kind": "circle",
+          "cx": 94,
+          "cy": 66,
+          "r": 0.4,
+          "fill": "#d9ebff",
+          "opacity": 0.42
+        }
+      ]
+    },
+    {
+      "id": "estallido-a",
+      "type": "vector",
+      "x": 50,
+      "y": 43,
+      "width": 100,
+      "height": 86,
+      "viewBox": [
+        0,
+        0,
+        100,
+        100
+      ],
+      "shapes": [
+        {
+          "id": "burst-a-1",
+          "kind": "polygon",
+          "points": [
+            [
+              24,
+              29.9
+            ],
+            [
+              24.42,
+              21
+            ],
+            [
+              23.58,
+              21
+            ]
+          ],
+          "fill": "#ff4d6d",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-a-2",
+          "kind": "polygon",
+          "points": [
+            [
+              24.72,
+              30.03
+            ],
+            [
+              28.67,
+              20.4
+            ],
+            [
+              27.88,
+              20.11
+            ]
+          ],
+          "fill": "#ffd166",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-a-3",
+          "kind": "polygon",
+          "points": [
+            [
+              25.35,
+              30.39
+            ],
+            [
+              33.32,
+              21.55
+            ],
+            [
+              32.68,
+              21.01
+            ]
+          ],
+          "fill": "#70e1ff",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-a-4",
+          "kind": "polygon",
+          "points": [
+            [
+              25.82,
+              30.95
+            ],
+            [
+              33.74,
+              26.86
+            ],
+            [
+              33.32,
+              26.14
+            ]
+          ],
+          "fill": "#c8ff4b",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-a-5",
+          "kind": "polygon",
+          "points": [
+            [
+              26.07,
+              31.64
+            ],
+            [
+              36.38,
+              30.24
+            ],
+            [
+              36.24,
+              29.42
+            ]
+          ],
+          "fill": "#ff8c42",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-a-6",
+          "kind": "polygon",
+          "points": [
+            [
+              26.07,
+              32.36
+            ],
+            [
+              37.71,
+              34.84
+            ],
+            [
+              37.86,
+              34.02
+            ]
+          ],
+          "fill": "#c7a6ff",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-a-7",
+          "kind": "polygon",
+          "points": [
+            [
+              25.82,
+              33.05
+            ],
+            [
+              33.32,
+              37.86
+            ],
+            [
+              33.74,
+              37.14
+            ]
+          ],
+          "fill": "#ff4d6d",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-a-8",
+          "kind": "polygon",
+          "points": [
+            [
+              25.35,
+              33.61
+            ],
+            [
+              31.71,
+              41.85
+            ],
+            [
+              32.36,
+              41.31
+            ]
+          ],
+          "fill": "#ffd166",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-a-9",
+          "kind": "polygon",
+          "points": [
+            [
+              24.72,
+              33.97
+            ],
+            [
+              28.39,
+              45.3
+            ],
+            [
+              29.18,
+              45.01
+            ]
+          ],
+          "fill": "#70e1ff",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-a-10",
+          "kind": "polygon",
+          "points": [
+            [
+              24,
+              34.1
+            ],
+            [
+              23.58,
+              43
+            ],
+            [
+              24.42,
+              43
+            ]
+          ],
+          "fill": "#c8ff4b",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-a-11",
+          "kind": "polygon",
+          "points": [
+            [
+              23.28,
+              33.97
+            ],
+            [
+              19.33,
+              43.6
+            ],
+            [
+              20.12,
+              43.89
+            ]
+          ],
+          "fill": "#ff8c42",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-a-12",
+          "kind": "polygon",
+          "points": [
+            [
+              22.65,
+              33.61
+            ],
+            [
+              14.68,
+              42.45
+            ],
+            [
+              15.32,
+              42.99
+            ]
+          ],
+          "fill": "#c7a6ff",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-a-13",
+          "kind": "polygon",
+          "points": [
+            [
+              22.18,
+              33.05
+            ],
+            [
+              14.26,
+              37.14
+            ],
+            [
+              14.68,
+              37.86
+            ]
+          ],
+          "fill": "#ff4d6d",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-a-14",
+          "kind": "polygon",
+          "points": [
+            [
+              21.93,
+              32.36
+            ],
+            [
+              11.62,
+              33.76
+            ],
+            [
+              11.76,
+              34.58
+            ]
+          ],
+          "fill": "#ffd166",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-a-15",
+          "kind": "polygon",
+          "points": [
+            [
+              21.93,
+              31.64
+            ],
+            [
+              10.29,
+              29.16
+            ],
+            [
+              10.14,
+              29.98
+            ]
+          ],
+          "fill": "#70e1ff",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-a-16",
+          "kind": "polygon",
+          "points": [
+            [
+              22.18,
+              30.95
+            ],
+            [
+              14.68,
+              26.14
+            ],
+            [
+              14.26,
+              26.86
+            ]
+          ],
+          "fill": "#c8ff4b",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-a-17",
+          "kind": "polygon",
+          "points": [
+            [
+              22.65,
+              30.39
+            ],
+            [
+              16.29,
+              22.15
+            ],
+            [
+              15.64,
+              22.69
+            ]
+          ],
+          "fill": "#ff8c42",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-a-18",
+          "kind": "polygon",
+          "points": [
+            [
+              23.28,
+              30.03
+            ],
+            [
+              19.61,
+              18.7
+            ],
+            [
+              18.82,
+              18.99
+            ]
+          ],
+          "fill": "#c7a6ff",
+          "opacity": 0.96
+        }
+      ]
+    },
+    {
+      "id": "estallido-b",
+      "type": "vector",
+      "x": 50,
+      "y": 43,
+      "width": 100,
+      "height": 86,
+      "viewBox": [
+        0,
+        0,
+        100,
+        100
+      ],
+      "shapes": [
+        {
+          "id": "burst-b-1",
+          "kind": "polygon",
+          "points": [
+            [
+              73,
+              22.9
+            ],
+            [
+              73.42,
+              14
+            ],
+            [
+              72.58,
+              14
+            ]
+          ],
+          "fill": "#ffd166",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-b-2",
+          "kind": "polygon",
+          "points": [
+            [
+              73.72,
+              23.03
+            ],
+            [
+              77.67,
+              13.4
+            ],
+            [
+              76.88,
+              13.11
+            ]
+          ],
+          "fill": "#70e1ff",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-b-3",
+          "kind": "polygon",
+          "points": [
+            [
+              74.35,
+              23.39
+            ],
+            [
+              82.32,
+              14.55
+            ],
+            [
+              81.68,
+              14.01
+            ]
+          ],
+          "fill": "#c8ff4b",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-b-4",
+          "kind": "polygon",
+          "points": [
+            [
+              74.82,
+              23.95
+            ],
+            [
+              82.74,
+              19.86
+            ],
+            [
+              82.32,
+              19.14
+            ]
+          ],
+          "fill": "#ff8c42",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-b-5",
+          "kind": "polygon",
+          "points": [
+            [
+              75.07,
+              24.64
+            ],
+            [
+              85.38,
+              23.24
+            ],
+            [
+              85.24,
+              22.42
+            ]
+          ],
+          "fill": "#c7a6ff",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-b-6",
+          "kind": "polygon",
+          "points": [
+            [
+              75.07,
+              25.36
+            ],
+            [
+              86.71,
+              27.84
+            ],
+            [
+              86.86,
+              27.02
+            ]
+          ],
+          "fill": "#ff4d6d",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-b-7",
+          "kind": "polygon",
+          "points": [
+            [
+              74.82,
+              26.05
+            ],
+            [
+              82.32,
+              30.86
+            ],
+            [
+              82.74,
+              30.14
+            ]
+          ],
+          "fill": "#ffd166",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-b-8",
+          "kind": "polygon",
+          "points": [
+            [
+              74.35,
+              26.61
+            ],
+            [
+              80.71,
+              34.85
+            ],
+            [
+              81.36,
+              34.31
+            ]
+          ],
+          "fill": "#70e1ff",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-b-9",
+          "kind": "polygon",
+          "points": [
+            [
+              73.72,
+              26.97
+            ],
+            [
+              77.39,
+              38.3
+            ],
+            [
+              78.18,
+              38.01
+            ]
+          ],
+          "fill": "#c8ff4b",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-b-10",
+          "kind": "polygon",
+          "points": [
+            [
+              73,
+              27.1
+            ],
+            [
+              72.58,
+              36
+            ],
+            [
+              73.42,
+              36
+            ]
+          ],
+          "fill": "#ff8c42",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-b-11",
+          "kind": "polygon",
+          "points": [
+            [
+              72.28,
+              26.97
+            ],
+            [
+              68.33,
+              36.6
+            ],
+            [
+              69.12,
+              36.89
+            ]
+          ],
+          "fill": "#c7a6ff",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-b-12",
+          "kind": "polygon",
+          "points": [
+            [
+              71.65,
+              26.61
+            ],
+            [
+              63.68,
+              35.45
+            ],
+            [
+              64.32,
+              35.99
+            ]
+          ],
+          "fill": "#ff4d6d",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-b-13",
+          "kind": "polygon",
+          "points": [
+            [
+              71.18,
+              26.05
+            ],
+            [
+              63.26,
+              30.14
+            ],
+            [
+              63.68,
+              30.86
+            ]
+          ],
+          "fill": "#ffd166",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-b-14",
+          "kind": "polygon",
+          "points": [
+            [
+              70.93,
+              25.36
+            ],
+            [
+              60.62,
+              26.76
+            ],
+            [
+              60.76,
+              27.58
+            ]
+          ],
+          "fill": "#70e1ff",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-b-15",
+          "kind": "polygon",
+          "points": [
+            [
+              70.93,
+              24.64
+            ],
+            [
+              59.29,
+              22.16
+            ],
+            [
+              59.14,
+              22.98
+            ]
+          ],
+          "fill": "#c8ff4b",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-b-16",
+          "kind": "polygon",
+          "points": [
+            [
+              71.18,
+              23.95
+            ],
+            [
+              63.68,
+              19.14
+            ],
+            [
+              63.26,
+              19.86
+            ]
+          ],
+          "fill": "#ff8c42",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-b-17",
+          "kind": "polygon",
+          "points": [
+            [
+              71.65,
+              23.39
+            ],
+            [
+              65.29,
+              15.15
+            ],
+            [
+              64.64,
+              15.69
+            ]
+          ],
+          "fill": "#c7a6ff",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-b-18",
+          "kind": "polygon",
+          "points": [
+            [
+              72.28,
+              23.03
+            ],
+            [
+              68.61,
+              11.7
+            ],
+            [
+              67.82,
+              11.99
+            ]
+          ],
+          "fill": "#ff4d6d",
+          "opacity": 0.96
+        }
+      ]
+    },
+    {
+      "id": "estallido-c",
+      "type": "vector",
+      "x": 50,
+      "y": 43,
+      "width": 100,
+      "height": 86,
+      "viewBox": [
+        0,
+        0,
+        100,
+        100
+      ],
+      "shapes": [
+        {
+          "id": "burst-c-1",
+          "kind": "polygon",
+          "points": [
+            [
+              58,
+              48.9
+            ],
+            [
+              58.42,
+              40
+            ],
+            [
+              57.58,
+              40
+            ]
+          ],
+          "fill": "#ff8c42",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-c-2",
+          "kind": "polygon",
+          "points": [
+            [
+              58.72,
+              49.03
+            ],
+            [
+              62.67,
+              39.4
+            ],
+            [
+              61.88,
+              39.11
+            ]
+          ],
+          "fill": "#c7a6ff",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-c-3",
+          "kind": "polygon",
+          "points": [
+            [
+              59.35,
+              49.39
+            ],
+            [
+              67.32,
+              40.55
+            ],
+            [
+              66.68,
+              40.01
+            ]
+          ],
+          "fill": "#ff4d6d",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-c-4",
+          "kind": "polygon",
+          "points": [
+            [
+              59.82,
+              49.95
+            ],
+            [
+              67.74,
+              45.86
+            ],
+            [
+              67.32,
+              45.14
+            ]
+          ],
+          "fill": "#ffd166",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-c-5",
+          "kind": "polygon",
+          "points": [
+            [
+              60.07,
+              50.64
+            ],
+            [
+              70.38,
+              49.24
+            ],
+            [
+              70.24,
+              48.42
+            ]
+          ],
+          "fill": "#70e1ff",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-c-6",
+          "kind": "polygon",
+          "points": [
+            [
+              60.07,
+              51.36
+            ],
+            [
+              71.71,
+              53.84
+            ],
+            [
+              71.86,
+              53.02
+            ]
+          ],
+          "fill": "#c8ff4b",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-c-7",
+          "kind": "polygon",
+          "points": [
+            [
+              59.82,
+              52.05
+            ],
+            [
+              67.32,
+              56.86
+            ],
+            [
+              67.74,
+              56.14
+            ]
+          ],
+          "fill": "#ff8c42",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-c-8",
+          "kind": "polygon",
+          "points": [
+            [
+              59.35,
+              52.61
+            ],
+            [
+              65.71,
+              60.85
+            ],
+            [
+              66.36,
+              60.31
+            ]
+          ],
+          "fill": "#c7a6ff",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-c-9",
+          "kind": "polygon",
+          "points": [
+            [
+              58.72,
+              52.97
+            ],
+            [
+              62.39,
+              64.3
+            ],
+            [
+              63.18,
+              64.01
+            ]
+          ],
+          "fill": "#ff4d6d",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-c-10",
+          "kind": "polygon",
+          "points": [
+            [
+              58,
+              53.1
+            ],
+            [
+              57.58,
+              62
+            ],
+            [
+              58.42,
+              62
+            ]
+          ],
+          "fill": "#ffd166",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-c-11",
+          "kind": "polygon",
+          "points": [
+            [
+              57.28,
+              52.97
+            ],
+            [
+              53.33,
+              62.6
+            ],
+            [
+              54.12,
+              62.89
+            ]
+          ],
+          "fill": "#70e1ff",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-c-12",
+          "kind": "polygon",
+          "points": [
+            [
+              56.65,
+              52.61
+            ],
+            [
+              48.68,
+              61.45
+            ],
+            [
+              49.32,
+              61.99
+            ]
+          ],
+          "fill": "#c8ff4b",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-c-13",
+          "kind": "polygon",
+          "points": [
+            [
+              56.18,
+              52.05
+            ],
+            [
+              48.26,
+              56.14
+            ],
+            [
+              48.68,
+              56.86
+            ]
+          ],
+          "fill": "#ff8c42",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-c-14",
+          "kind": "polygon",
+          "points": [
+            [
+              55.93,
+              51.36
+            ],
+            [
+              45.62,
+              52.76
+            ],
+            [
+              45.76,
+              53.58
+            ]
+          ],
+          "fill": "#c7a6ff",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-c-15",
+          "kind": "polygon",
+          "points": [
+            [
+              55.93,
+              50.64
+            ],
+            [
+              44.29,
+              48.16
+            ],
+            [
+              44.14,
+              48.98
+            ]
+          ],
+          "fill": "#ff4d6d",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-c-16",
+          "kind": "polygon",
+          "points": [
+            [
+              56.18,
+              49.95
+            ],
+            [
+              48.68,
+              45.14
+            ],
+            [
+              48.26,
+              45.86
+            ]
+          ],
+          "fill": "#ffd166",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-c-17",
+          "kind": "polygon",
+          "points": [
+            [
+              56.65,
+              49.39
+            ],
+            [
+              50.29,
+              41.15
+            ],
+            [
+              49.64,
+              41.69
+            ]
+          ],
+          "fill": "#70e1ff",
+          "opacity": 0.96
+        },
+        {
+          "id": "burst-c-18",
+          "kind": "polygon",
+          "points": [
+            [
+              57.28,
+              49.03
+            ],
+            [
+              53.61,
+              37.7
+            ],
+            [
+              52.82,
+              37.99
+            ]
+          ],
+          "fill": "#c8ff4b",
+          "opacity": 0.96
+        }
+      ]
+    },
+    {
+      "id": "cubos-fuegos",
+      "type": "spatial",
+      "x": 50,
+      "y": 42,
+      "width": 35,
+      "height": 50,
+      "spatial": {
+        "primitive": "box",
+        "dimensions": [
+          0.16,
+          0.16,
+          0.16
+        ],
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "instances": {
+          "count": 24,
+          "radius": 0.3,
+          "distribution": "ring",
+          "staggerMs": 8,
+          "seed": 81
+        },
+        "material": "titanium",
+        "materialOptions": {
+          "color": "#ffbf69",
+          "emissive": "#ff593d",
+          "metalness": 0.66,
+          "roughness": 0.24,
+          "emissiveIntensity": 0.8
+        },
+        "lighting": "warm"
+      }
+    },
+    {
+      "id": "marca-fuegos",
+      "type": "text",
+      "x": 50,
+      "y": 15,
+      "width": 80,
+      "height": 5,
+      "content": "VIPER  /  CELEBRACIÓN FINAL",
+      "style": {
+        "fontFamily": "mono",
+        "fontSize": 11,
+        "fontWeight": 700,
+        "color": "var(--vm-blue)",
+        "textAlign": "center",
+        "letterSpacing": 3
+      }
+    },
+    {
+      "id": "titulo-pirotecnico",
+      "type": "title",
+      "x": 50,
+      "y": 74,
+      "width": 90,
+      "height": 12,
+      "content": "CIELO EN LLAMAS",
+      "style": {
+        "fontFamily": "display",
+        "fontSize": 41,
+        "fontWeight": 900,
+        "color": "#fff8ed",
+        "textAlign": "center",
+        "letterSpacing": 2,
+        "textShadow": "0 0 28px rgba(255,130,80,.42)"
+      }
+    },
+    {
+      "id": "cuenta-fuegos",
+      "type": "respawn_countdown",
+      "x": 50,
+      "y": 86,
+      "width": 30,
+      "height": 6,
+      "content": "{countdown}",
+      "style": {
+        "fontFamily": "mono",
+        "fontSize": 23,
+        "fontWeight": 800,
+        "color": "var(--vm-accent)",
+        "textAlign": "center"
+      }
+    },
+    {
+      "id": "accion-fuegos",
+      "type": "action_button",
+      "x": 50,
+      "y": 95,
+      "width": 42,
+      "height": 7,
+      "content": "REAPARECER",
+      "action": "respawn",
+      "style": {
+        "fontFamily": "mono",
+        "fontSize": 14,
+        "fontWeight": 800,
+        "color": "#07111c",
+        "backgroundColor": "var(--vm-accent)",
+        "borderRadius": 999,
+        "padding": 10,
+        "textAlign": "center"
+      }
+    }
+  ],
+  "timeline": [
+    {
+      "target": "cubos-fuegos",
+      "phase": "enter",
+      "at": 420,
+      "duration": 1450,
+      "properties": {
+        "spatialRadius": [
+          0.3,
+          6.8
+        ],
+        "spatialInstanceScale": [
+          0.12,
+          1
+        ],
+        "spatialRotationY": [
+          0,
+          360
+        ]
+      },
+      "keyframeTimes": {
+        "spatialRadius": [
+          0,
+          1450
+        ],
+        "spatialInstanceScale": [
+          0,
+          1450
+        ],
+        "spatialRotationY": [
+          0,
+          1450
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "cielo-nocturno",
+      "phase": "ambient",
+      "at": 0,
+      "duration": 6200,
+      "properties": {
+        "translateY": [
+          0,
+          18
+        ],
+        "opacity": [
+          0.55,
+          0.88
+        ]
+      },
+      "keyframeTimes": {
+        "translateY": [
+          0,
+          6200
+        ],
+        "opacity": [
+          0,
+          6200
+        ]
+      },
+      "ease": "linear",
+      "alternate": true
+    },
+    {
+      "target": "titulo-pirotecnico",
+      "phase": "enter",
+      "at": 1080,
+      "duration": 750,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          15,
+          0
+        ]
+      },
+      "keyframeTimes": {
+        "opacity": [
+          0,
+          750
+        ],
+        "translateY": [
+          0,
+          750
+        ]
+      },
+      "ease": "outBack"
+    },
+    {
+      "target": "cuenta-fuegos",
+      "phase": "enter",
+      "at": 1500,
+      "duration": 480,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "scale": [
+          0.7,
+          1
+        ]
+      },
+      "keyframeTimes": {
+        "opacity": [
+          0,
+          480
+        ],
+        "scale": [
+          0,
+          480
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "accion-fuegos",
+      "phase": "enter",
+      "at": 1650,
+      "duration": 500,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          12,
+          0
+        ]
+      },
+      "keyframeTimes": {
+        "opacity": [
+          0,
+          500
+        ],
+        "translateY": [
+          0,
+          500
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "cubos-fuegos",
+      "phase": "exit",
+      "at": 0,
+      "duration": 480,
+      "properties": {
+        "spatialRadius": [
+          6.8,
+          8
+        ],
+        "spatialInstanceScale": [
+          1,
+          0.22
+        ]
+      },
+      "keyframeTimes": {
+        "spatialRadius": [
+          0,
+          480
+        ],
+        "spatialInstanceScale": [
+          0,
+          480
+        ]
+      },
+      "ease": "inCubic"
+    },
+    {
+      "target": "estallido-a",
+      "phase": "enter",
+      "at": 0,
+      "duration": 1150,
+      "properties": {
+        "opacity": [
+          0,
+          1,
+          0
+        ],
+        "scale": [
+          0.08,
+          1,
+          1.42
+        ],
+        "translateY": [
+          5,
+          0,
+          -4
+        ]
+      },
+      "keyframeTimes": {
+        "opacity": [
+          0,
+          120,
+          1150
+        ],
+        "scale": [
+          0,
+          300,
+          1150
+        ],
+        "translateY": [
+          0,
+          150,
+          1150
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "estallido-b",
+      "phase": "enter",
+      "at": 380,
+      "duration": 1150,
+      "properties": {
+        "opacity": [
+          0,
+          1,
+          0
+        ],
+        "scale": [
+          0.08,
+          0.78,
+          1.1076
+        ],
+        "translateY": [
+          5,
+          0,
+          -4
+        ]
+      },
+      "keyframeTimes": {
+        "opacity": [
+          0,
+          120,
+          1150
+        ],
+        "scale": [
+          0,
+          300,
+          1150
+        ],
+        "translateY": [
+          0,
+          150,
+          1150
+        ]
+      },
+      "ease": "outExpo"
+    },
+    {
+      "target": "estallido-c",
+      "phase": "enter",
+      "at": 760,
+      "duration": 1150,
+      "properties": {
+        "opacity": [
+          0,
+          1,
+          0
+        ],
+        "scale": [
+          0.08,
+          0.92,
+          1.3064
+        ],
+        "translateY": [
+          5,
+          0,
+          -4
+        ]
+      },
+      "keyframeTimes": {
+        "opacity": [
+          0,
+          120,
+          1150
+        ],
+        "scale": [
+          0,
+          300,
+          1150
+        ],
+        "translateY": [
+          0,
+          150,
+          1150
+        ]
+      },
+      "ease": "outExpo"
+    }
+  ]
+}

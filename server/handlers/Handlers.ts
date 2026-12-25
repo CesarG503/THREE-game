@@ -1,10 +1,13 @@
+import { bounceLimit, shotLiquid } from "../shared/shotLiquid.js"
+import { shotBlast } from "../shared/shotBlast.js"
+import { shotStyle } from "../shared/shotStyle.js"
 import type { MessageRouter } from "./MessageRouter.js"
 import type {
   PlayerUpdateMessage,
   ChatMessage,
   MapSyncDataMessage,
   BroadcastMapSyncMessage,
-  PlayerShootMessage,
+  PlayerShootMessage, PaintContact,
   PlayerActionMessage,
   EditorPlaceMessage,
   EditorRemoveMessage,
@@ -12,8 +15,35 @@ import type {
   GameConfigUpdateMessage,
   PlayerConfigUpdateMessage,
   SimulationControlMessage,
+  PlayerHitMessage,
+  PlayerDiedMessage,
+  PlayerRespawnMessage,
+  Vector3,
 } from "../types.js"
 import { logger } from "../utils/Logger.js"
+import { DEATH_LIMITS, clampNumber, sanitizeCatalogId, sanitizeLabel } from "../game/deathSchema.js"
+
+const VFX_NONE = "Ninguno"
+
+function safeVector(value: unknown, limit = 1e6): Vector3 {
+  const v = (value ?? {}) as Partial<Vector3>
+  return {
+    x: clampNumber(v.x, -limit, limit, 0),
+    y: clampNumber(v.y, -limit, limit, 0),
+    z: clampNumber(v.z, -limit, limit, 0),
+  }
+}
+
+/** VFX names are catalog references; anything that is not a safe id falls back to "none". */
+const VFX_NAME_RE = /^[\p{L}\p{N} _.-]+$/u
+
+function safeVfx(value: unknown): string {
+  if (typeof value !== "string" || value === VFX_NONE) return VFX_NONE
+  return value.split(",", 3)
+    .map(part => sanitizeLabel(part, DEATH_LIMITS.catalogIdMax))
+    .filter(label => label && label !== VFX_NONE && VFX_NAME_RE.test(label))
+    .join(",") || VFX_NONE
+}
 
 /**
  * Registers all message handlers on the router.
@@ -25,6 +55,9 @@ export function registerHandlers(router: MessageRouter): void {
   // ── Player ─────────────────────────────────────────────────────────────
 
   router.register<PlayerUpdateMessage>("playerUpdate", ({ ws, roomId, playerId, room }, msg) => {
+    if (Number.isSafeInteger(msg.clockProbe)) {
+      ws.send(JSON.stringify({ type: "shotClock", clockProbe: msg.clockProbe, serverTime: Date.now() }))
+    }
     room.updatePlayer(roomId, playerId, {
       position: msg.position,
       rotation: msg.rotation,
@@ -75,29 +108,114 @@ export function registerHandlers(router: MessageRouter): void {
   // ── Shooting ───────────────────────────────────────────────────────────
 
   router.register<PlayerShootMessage>("playerShoot", ({ roomId, playerId, room }, msg) => {
+    const startPos = safeVector(msg.startPos)
+    const weaponId = sanitizeCatalogId(msg.weaponId)
+    const weaponLabel = sanitizeLabel(msg.weaponLabel, DEATH_LIMITS.weaponLabelMax)
+    const blast = shotBlast(msg.blast)
+    const rebote = typeof msg.rebote === "number" ? clampNumber(msg.rebote, 0, 100, 0) : ((msg.rebote as unknown) === true ? 1 : 0)
+    const maxBounces = rebote ? bounceLimit(msg.maxBounces) : 0
+    if (!rebote) blast.impacts = 1
+    else if (maxBounces) blast.impacts = Math.min(blast.impacts, maxBounces + 1)
+    const shot = room.combat.registerShot(roomId, playerId, { damage: msg.damage, origin: startPos, weaponId, weaponLabel, blast })
+    if (!shot) return // rate limited or shooter is dead
+    const now = Date.now()
+
+    room.paint?.get(roomId)?.register(playerId,room.getPlayer(roomId,playerId)?.state?.roleId,msg,rebote?(maxBounces||100)+1:1,now)
     room.broadcast(roomId, {
       type:                    "playerShoot",
       playerId,
-      startPos:                msg.startPos,
-      direction:               msg.direction,
-      projectileType:          msg.projectileType,
-      speed:                   msg.speed,
-      damage:                  msg.damage,
-      drop:                    msg.drop,
-      rebote:                  msg.rebote,
-      hasImpactEffect:         msg.hasImpactEffect,
-      hasTracer:               msg.hasTracer,
-      hasTrajectoryLine:       msg.hasTrajectoryLine,
-      customTracerVFX:         msg.customTracerVFX,
-      customImpactVFX:         msg.customImpactVFX,
-      tracerDestroyOnCollision: msg.tracerDestroyOnCollision,
-      tracerStayForever:       msg.tracerStayForever,
-      tracerCollisionVFX:      msg.tracerCollisionVFX,
+      projectileId:            shot.projectileId,
+      startPos,
+      direction:               safeVector(msg.direction, 1),
+      projectileType:          sanitizeCatalogId(msg.projectileType) ?? "bullet",
+      speed:                   clampNumber(msg.speed, 0, DEATH_LIMITS.maxProjectileSpeed, 50),
+      damage:                  shot.damage,
+      drop:                    clampNumber(msg.drop, -100, 100, 1),
+      rebote,
+      ...(maxBounces ? { maxBounces } : {}),
+      ...(msg.projectileType === "liquid" ? { liquid: shotLiquid(msg.liquid) } : {}),
+      ...(blast.enabled ? { blast } : {}),
+      hasImpactEffect:         msg.hasImpactEffect === true,
+      hasTracer:               msg.hasTracer === true,
+      hasTrajectoryLine:       msg.hasTrajectoryLine === true,
+      ...(msg.shotStyle ? { shotStyle: shotStyle(msg.shotStyle) } : {}),
+      firedAt:                 clampNumber(msg.firedAt, now - 120, now, now),
+      customTracerVFX:         safeVfx(msg.customTracerVFX),
+      customImpactVFX:         safeVfx(msg.customImpactVFX),
+      tracerDestroyOnCollision: msg.tracerDestroyOnCollision === true,
+      tracerStayForever:       msg.tracerStayForever === true,
+      tracerCollisionVFX:      safeVfx(msg.tracerCollisionVFX),
+      ...(weaponId ? { weaponId } : {}),
+      ...(weaponLabel ? { weaponLabel } : {}),
     }, playerId)
   })
 
-  router.register<PlayerActionMessage>("playerAction", ({ roomId, playerId, room }, msg) => {
+  router.register<PaintContact>("paintContact",({roomId,room,playerId}, msg)=>{
+    const spot=room.paint.get(roomId)?.contact(playerId,msg)
+    if(spot)room.broadcast(roomId,{type:"paintSpot",spot},null)
+  })
+
+  // ── Combat facts (verified death data) ─────────────────────────────────
+
+  router.register<PlayerHitMessage>("playerHit", ({ roomId, playerId, room }, msg) => {
+    const result = room.combat.recordHit(roomId, playerId, {
+      projectileId: msg.projectileId,
+      damage: msg.damage,
+      headshot: msg.headshot,
+      blastImpact: msg.blastImpact,
+    })
+    if (!result.ok) logger.warn(`Room:${roomId}`, `Hit from ${playerId} rejected: ${result.reason}`)
+  })
+
+  router.register<PlayerDiedMessage>("playerDied", ({ roomId, playerId, room }, msg) => {
+    const event = room.combat.recordDeath(
+      roomId,
+      playerId,
+      { cause: msg.cause, projectileId: msg.projectileId },
+      { victim: room.getPlayer(roomId, playerId)?.position },
+      (id) => Boolean(room.getPlayer(roomId, id)),
+    )
+    if (!event) return
+    room.broadcast(roomId, event, null) // include the victim
+  })
+
+  router.register<PlayerRespawnMessage>("playerRespawn", ({ roomId, playerId, room }) => {
+    if (!room.combat.recordRespawn(roomId, playerId)) return
+    room.broadcast(roomId, { type: "playerRespawned", playerId }, null)
+  })
+
+  let lastCheckpointStamp = 0
+  router.register<PlayerActionMessage>("playerAction", ({ ws, roomId, playerId, room }, msg) => {
     const data = msg.data as any
+
+    // The initiator starts locally in slot zero without waiting for a socket echo.
+    // Clients resolve the start from their track, never from a supplied position.
+    if (msg.actionType === "editorCircuitTest") {
+      if (!ws.editor || typeof data?.roadId !== "string" || !data.roadId || data.roadId.length > 128 ||
+          typeof data.testId !== "string" || !data.testId || data.testId.length > 64) return
+      const editors = room.getRoomPlayers(roomId).filter(p => p.id !== playerId && room.getSocket(roomId, p.id)?.editor)
+      editors.forEach(({ id }, slot) => room.sendToPlayer(roomId, id, {
+        type: "playerAction", playerId, actionType: "editorCircuitTest",
+        data: { roadId: data.roadId, testId: data.testId, stop: data.stop === true, slot: slot + 1, count: editors.length + 1 },
+      }))
+      return
+    }
+
+    // Sequence gate reports on one clock, including crossings within the same millisecond.
+    // The sender receives the same timestamp as the other racers.
+    if (msg.actionType === "checkpointProgress" && typeof data?.pointId === "string" && data?.state) {
+      lastCheckpointStamp = Math.max(Date.now(), lastCheckpointStamp + 1)
+      const finishPlace = data.editor === false && data.completed === true &&
+        typeof data.id === "string" && data.id.length <= 128 &&
+        data.state.session === room.getRaceSession(roomId) &&
+        Number.isInteger(data.state.goal) && data.state.goal > 0 && data.state.goal <= 9999 && data.state.goal === data.state.laps
+        ? room.recordFinish(roomId, data.id, playerId) : undefined
+      room.broadcast(roomId, {
+        type: "playerAction", playerId, actionType: msg.actionType,
+        data: { ...data, receipt: true, state: { ...data.state, passedAt: lastCheckpointStamp, finishPlace } },
+      })
+      return
+    }
 
     if (msg.actionType === "dropItem" && data?.dropId && data?.itemData && data?.position && data?.direction) {
       const stored = room.addGroundItem(roomId, {

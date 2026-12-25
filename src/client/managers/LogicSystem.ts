@@ -1,3 +1,5 @@
+import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
+import { CheckpointEditor } from "../checkpoints/CheckpointEditor";
 import { FuelZoneLogic } from '../ui/logic_items/FuelZoneLogic';
 import { normalizeFuelZone } from '../fuel/FuelZoneSettings';
 import * as THREE from "three";
@@ -43,6 +45,7 @@ export class LogicSystem {
 	configRuntime: any;
 	configPanel: any;
 	interactiveCollisionLogic: any;
+	checkpointEditor: CheckpointEditor;
 	targetLogic: any;
 	dianaLogic: any;
 	damageLogic: any;
@@ -60,6 +63,7 @@ export class LogicSystem {
 		this.toolbar = new LogicToolbar(game);
 		this.sequenceEditor = new LogicSequenceEditor(game, this);
 		this.interactiveCollisionLogic = new InteractiveCollisionLogic(game, this);
+		this.checkpointEditor = new CheckpointEditor(game);
 		this.targetLogic = new TargetLogic(game, this);
 		this.dianaLogic = new DianaLogic();
 		this.damageLogic = new DamageLogic();
@@ -302,6 +306,14 @@ export class LogicSystem {
 
 	private getPointerNdc(event: MouseEvent) {
 		if (document.pointerLockElement) return new THREE.Vector2(0, 0);
+		const domElement = (this.game as any)?.sceneManager?.renderer?.domElement;
+		if (domElement) {
+			const rect = domElement.getBoundingClientRect();
+			return new THREE.Vector2(
+				((event.clientX - rect.left) / rect.width) * 2 - 1,
+				-((event.clientY - rect.top) / rect.height) * 2 + 1
+			);
+		}
 		return new THREE.Vector2(
 			(event.clientX / window.innerWidth) * 2 - 1,
 			-(event.clientY / window.innerHeight) * 2 + 1
@@ -712,6 +724,23 @@ export class LogicSystem {
 				this.configRuntime.timer = 0;
 				this.hud.hideTimer(); // Clean up when done
 			}
+		} else if (block.type === "kill_player" || block.type === "trap_kill") {
+			console.log("Kill player triggered by sequence logic");
+			if (this.game?.deathManager && this.game?.character && !this.game.character.isDead) {
+				this.game.deathManager.handleDeath({
+					cause: "logic",
+					details: block.message || "Eliminado por lógica de mapa"
+				});
+			}
+			this.configRuntime.currentIndex++;
+			this.configRuntime.timer = 0;
+		} else if (block.type === "checkpoint" || block.type === "set_checkpoint") {
+			console.log("Checkpoint triggered by sequence logic");
+			if (this.game?.deathManager && this.game?.character) {
+				this.game.deathManager.setCheckpoint(this.game.character.getPosition());
+			}
+			this.configRuntime.currentIndex++;
+			this.configRuntime.timer = 0;
 		} else if (block.type === "end_game") {
 			console.log("Game Over Triggered by Logic");
 			this.configRuntime.isPlaying = false;
@@ -737,7 +766,7 @@ export class LogicSystem {
 				if (child.userData && child.userData.isEditableMapObject) {
 					const isSpawn = child.userData.mapObjectType === "spawn_point";
 					const isButton = child.userData.mapObjectType === "interaction_button";
-					const isCollision = child.userData.mapObjectType === "interactive_collision";
+					const isCollision = child.userData.mapObjectType === "interactive_collision" || child.userData.mapObjectType === CHECKPOINT;
 					const isTarget = child.userData.mapObjectType === "target";
 					const isLogicCamera = child.userData.mapObjectType === "logic_camera";
 					const isCameraPanel = child.userData.mapObjectType === "camera_panel";
@@ -746,8 +775,9 @@ export class LogicSystem {
 					const isDamageController = child.userData.mapObjectType === "damage_controller";
 					const hasDamage = child.userData.logicProperties?.enableDamage === true;
 					const isLogicLight = child.userData.mapObjectType === "logic_light";
+					const isRoadTrack = child.userData.mapObjectType === "road_track";
 
-					if (isSpawn || isButton || isCollision || isTarget || isLogicCamera || isCameraPanel || isInteractiveZone || hasWaypoints || isDamageController || hasDamage || isLogicLight) {
+					if (isSpawn || isButton || isCollision || isTarget || isLogicCamera || isCameraPanel || isInteractiveZone || hasWaypoints || isDamageController || hasDamage || isLogicLight || isRoadTrack) {
 						logicObjects.push(child);
 					}
 				}
@@ -803,6 +833,10 @@ export class LogicSystem {
 				{ value: "static", label: "Círculo y Teclas fijos" }
 			];
 			this.createSelectInput(container, object, "selectorMode", props.selectorMode, SELECTOR_MODE_OPTIONS, "Modo Selección 3D");
+		}
+
+		if (object.userData.mapObjectType === CHECKPOINT) {
+			this.checkpointEditor.render(container, object);
 		}
 
 		// 4. Interactive Collision Logic
@@ -898,6 +932,10 @@ export class LogicSystem {
 
 		if (object.userData.mapObjectType === "farming_zone") {
 			this.renderFarmingZoneUI(container, object, props);
+		}
+
+		if (object.userData.mapObjectType === "road_track") {
+			this.renderRoadTrackUI(container, object, props, refreshCallback);
 		}
 
 		// Render damage logic options for any object
@@ -1796,7 +1834,7 @@ export class LogicSystem {
 			if (this.game.inputManager) {
 				this.game.inputManager.enabled = true;
 				this.game.isMouseDown = false; // Reset
-				if (this.game.cameraController) this.game.cameraController.lock();
+				this.game.updateEditorInteractionMode?.();
 			}
 		}
 
@@ -1861,13 +1899,14 @@ export class LogicSystem {
 		if (this.game.constructionMenu) {
 			this.game.constructionMenu.container.style.display = "flex";
 			document.exitPointerLock();
-			if (this.game.inputManager) this.game.inputManager.enabled = false;
+			this.game.updateEditorInteractionMode?.();
 		}
 
 		this.clearVisualization();
 	}
 
 	update(dt: number) {
+		this.checkpointEditor.update();
 		// Run Game Config Logic:
 		if ((!this.isEditingMap && this.game.gameMode !== "editor") || this.configRuntime.isPlaying) {
 			this.updateGameLogic(dt);
@@ -2112,6 +2151,65 @@ export class LogicSystem {
 		container.appendChild(row);
 	}
 
+	renderRoadTrackUI(container: HTMLElement, object: any, props: any, refreshCallback: any) {
+		const trackCard = document.createElement("div");
+		trackCard.style.cssText = `
+			background: rgba(18, 22, 31, 0.75);
+			border: 1px solid rgba(0, 240, 255, 0.25);
+			border-radius: 8px;
+			padding: 12px;
+			display: flex;
+			flex-direction: column;
+			gap: 10px;
+			margin-top: 8px;
+		`;
+
+		const title = document.createElement("div");
+		title.innerHTML = `<span style="font-size:16px;">🛣️</span> <b style="color:#00f0ff; font-size:13px;">Carretera / Pista 3D</b>`;
+		trackCard.appendChild(title);
+
+		const settings = object.userData.roadSettings || props || {};
+		const pointsCount = (settings.points || []).length;
+		const width = settings.width || 12;
+		const closed = settings.closed ? "Circuito cerrado" : "Calle abierta";
+
+		const stats = document.createElement("div");
+		stats.style.cssText = "font-size: 11.5px; color: #cbd5e1; display: flex; flex-direction: column; gap: 4px;";
+		stats.innerHTML = `
+			<div>• <b>Ancho:</b> ${width} metros</div>
+			<div>• <b>Puntos de curva:</b> ${pointsCount}</div>
+			<div>• <b>Tipo:</b> ${closed}</div>
+		`;
+		trackCard.appendChild(stats);
+
+		const btnEdit = document.createElement("button");
+		btnEdit.innerHTML = "🛣️ Editar con panel";
+		btnEdit.style.cssText = `
+			width: 100%;
+			background: linear-gradient(135deg, #0284c7, #00f0ff);
+			color: #000;
+			border: none;
+			font-weight: 700;
+			padding: 9px;
+			border-radius: 6px;
+			cursor: pointer;
+			font-size: 12px;
+			box-shadow: 0 2px 10px rgba(0, 240, 255, 0.25);
+			transition: all 0.15s;
+		`;
+		btnEdit.onmouseenter = () => btnEdit.style.filter = "brightness(1.1)";
+		btnEdit.onmouseleave = () => btnEdit.style.filter = "brightness(1.0)";
+		btnEdit.onclick = () => {
+			const editor = this.game.roadTrackEditor || this.game.constructionMenu?.roadTrackEditor;
+			if (editor) {
+				editor.open(object);
+			}
+		};
+		trackCard.appendChild(btnEdit);
+
+		container.appendChild(trackCard);
+	}
+
 	broadcastSignal(signalName: string) {
 		if (!this.game) return;
 
@@ -2135,6 +2233,7 @@ export class LogicSystem {
 			case "movement_controller": return "Animador";
 			case "damage_controller": return "Controlador de Daño";
 			case "interactive_collision": return "Colisión Interactiva";
+			case CHECKPOINT: return "Puntos de control";
 			case "logic_camera": return "Camara";
 			case "camera_panel": return "Panel de Camaras";
 			case "logic_light": return "Fuente de Luz";
@@ -2145,6 +2244,7 @@ export class LogicSystem {
 			case "gravity_pad": return "Pad de Gravedad";
 			case "fuel_zone": return "Zona de recarga de gasolina";
 			case "farming_zone": return "Zona de Farmeo";
+			case "road_track": return "Calles y Pistas";
 			default: return type ? (type.charAt(0).toUpperCase() + type.slice(1)) : "Objeto";
 		}
 	}

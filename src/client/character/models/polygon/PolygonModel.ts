@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import type { ICharacterModel } from "../../types";
+import type { EmotePlayer } from "../../emotes/EmotePlayer";
+import { BasicEmoteRig } from "../../emotes/BasicEmoteRig";
 
 export class PolygonModel implements ICharacterModel {
   scene: THREE.Scene;
@@ -10,6 +12,9 @@ export class PolygonModel implements ICharacterModel {
   polyLeftArm: THREE.Group | null;
   polyRightLeg: THREE.Group | null;
   polyLeftLeg: THREE.Group | null;
+  /** Shared with the block character (CharacterController sets it). */
+  emotePlayer: EmotePlayer | null = null;
+  private emoteRig: BasicEmoteRig | null = null;
 
   constructor(scene: THREE.Scene, isLocal = true) {
     this.scene = scene;
@@ -118,6 +123,19 @@ export class PolygonModel implements ICharacterModel {
     this.polyLeftLeg.add(lShoe);
 
     this.scene.add(this.model);
+
+    // Same physical sides as the block character: this model also faces +Z, so its "left" parts are the right side.
+    this.emoteRig = new BasicEmoteRig({
+      head: polyHead,
+      torso: polyBody,
+      armR: this.polyLeftArm,
+      armL: this.polyRightArm,
+      legR: this.polyLeftLeg,
+      legL: this.polyRightLeg,
+      lift: [polyBody, this.polyRightLeg, this.polyLeftLeg],
+      hip: new THREE.Vector3(0, 0.7, 0),
+      body: [polyBody, this.polyRightLeg, this.polyLeftLeg],
+    });
   }
 
   setVisible(visible: boolean) {
@@ -149,6 +167,7 @@ export class PolygonModel implements ICharacterModel {
 
   update(dt: number, isMoving: boolean) {
     if (!this.model || !this.isVisible) return;
+    this.emoteRig?.restore();
 
     if (isMoving) {
       const speed = 10;
@@ -165,5 +184,8 @@ export class PolygonModel implements ICharacterModel {
       if (this.polyRightLeg) this.polyRightLeg.rotation.x = THREE.MathUtils.lerp(this.polyRightLeg.rotation.x, 0, 0.1);
       if (this.polyLeftLeg) this.polyLeftLeg.rotation.x = THREE.MathUtils.lerp(this.polyLeftLeg.rotation.x, 0, 0.1);
     }
+
+    const frame = this.emotePlayer?.step(dt);
+    if (frame) this.emoteRig?.apply(frame.pose, frame.w);
   }
 }

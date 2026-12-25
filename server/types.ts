@@ -1,4 +1,5 @@
 import type { WebSocket } from "ws"
+import type { PlayerKilledEvent } from "./game/deathSchema.js"
 
 // ── Vector Types ──────────────────────────────────
 export interface Vector3 {
@@ -41,10 +42,13 @@ export interface PlayerData {
   position: Vector3
   rotation: number
   state: PlayerState
+  /** Server-tracked life state (from CombatTracker), sent in gameState snapshots. */
+  alive?: boolean
 }
 
 // ── Extended WebSocket ────────────────────────────
 export interface ExtendedWebSocket extends WebSocket {
+  editor?: boolean
   playerId?: string
   roomId?: string
 }
@@ -56,12 +60,14 @@ export interface BaseMessage {
 
 export interface JoinRoomMessage extends BaseMessage {
   type: "joinRoom"
+  editor?: boolean
   roomId?: string
   playerName?: string
 }
 
 export interface PlayerUpdateMessage extends BaseMessage {
   type: "playerUpdate"
+  clockProbe?: number
   playerId?: string
   position: Vector3
   rotation: number
@@ -92,19 +98,57 @@ export interface PlayerShootMessage extends BaseMessage {
   playerId?: string
   startPos: Vector3
   direction: Vector3
+  paintShot?:number
+  paintRole?:string
   projectileType: string
   speed: number
   damage: number
   drop: number
   rebote: number
+  maxBounces?: number
+  liquid?: Partial<import("./shared/shotLiquid.js").ShotLiquid>
   hasImpactEffect: boolean
   hasTracer: boolean
   hasTrajectoryLine: boolean
+  blast?: Partial<import("./shared/shotBlast.js").ShotBlast>
+  shotStyle?: Partial<import("./shared/shotStyle.js").ShotStyle>
+  firedAt?: number
   customTracerVFX?: string
   customImpactVFX?: string
   tracerDestroyOnCollision: boolean
   tracerStayForever?: boolean
   tracerCollisionVFX?: string
+  /** Catalog id of the weapon item (validated by pattern). */
+  weaponId?: string
+  /** Display name of the weapon (sanitized, length-capped). */
+  weaponLabel?: string
+  /** Server-issued, only on outgoing broadcasts. */
+  projectileId?: string
+}
+
+/** A remote, server-issued projectile hit the sender's own character. */
+export interface PlayerHitMessage extends BaseMessage {
+  type: "playerHit"
+  projectileId: string
+  damage: number
+  headshot?: boolean
+  blastImpact?: number
+}
+
+/** The sender's character died locally. The server builds the kill event. */
+export interface PlayerDiedMessage extends BaseMessage {
+  type: "playerDied"
+  cause: string
+  projectileId?: string
+}
+
+export interface PlayerRespawnMessage extends BaseMessage {
+  type: "playerRespawn"
+}
+
+export interface PlayerRespawnedMessage extends BaseMessage {
+  type: "playerRespawned"
+  playerId: string
 }
 
 export interface PlayerActionMessage extends BaseMessage {
@@ -157,7 +201,13 @@ export interface SimulationControlMessage extends BaseMessage {
   state: unknown
 }
 
+export type PaintContact = {
+  type:"paintContact"; paintShot:number; ordinal:number; x:number; y:number; z:number;
+  nx:number; ny:number; nz:number; floor:boolean; objectId?:string
+}
+
 export type IncomingMessage =
+  | PaintContact
   | JoinRoomMessage
   | PlayerUpdateMessage
   | ChatMessage
@@ -171,10 +221,15 @@ export type IncomingMessage =
   | GameConfigUpdateMessage
   | PlayerConfigUpdateMessage
   | SimulationControlMessage
+  | PlayerHitMessage
+  | PlayerDiedMessage
+  | PlayerRespawnMessage
 
 // ── Outgoing Messages ─────────────────────────────
 export interface WelcomeMessage extends BaseMessage {
   type: "welcome"
+  raceSession?: string
+  circuitTestSessions?: boolean
   playerId: string
   playerName: string
 }
@@ -203,6 +258,7 @@ export interface RequestMapSyncMessage extends BaseMessage {
 }
 
 export type OutgoingMessage =
+  | import("./shared/PaintGrid.js").PaintMessage
   | WelcomeMessage
   | GameStateMessage
   | GroundItemsSyncMessage
@@ -221,3 +277,5 @@ export type OutgoingMessage =
   | GameConfigUpdateMessage
   | PlayerConfigUpdateMessage
   | SimulationControlMessage
+  | PlayerKilledEvent
+  | PlayerRespawnedMessage

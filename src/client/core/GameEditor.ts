@@ -1,9 +1,14 @@
+import { LiquidFX } from "../weapons/LiquidFX";
+import { removeRoadPoints, syncRoadCheckpoints } from "../roads/RoadCheckpoints";
+import { clearMapBorder } from "../utils/MapObjectBorder";
 import { getControllerDamage } from '../utils/DamageController';
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { animate } from "animejs";
 import { MapObjectItem } from "../items/MapObjectItem";
 import { normalizeSolarVisualTimeline } from "../platform/solarVisualTimeline";
+import { normalizeExperienceModesConfig } from "../types/experienceMode.types";
+import { normalizeMapScreensConfig } from "../types/screenExperience.types";
 import {
 	applyAnimatedObjectScale,
 	getWaypointPosition,
@@ -36,7 +41,8 @@ export function setupEditorUI(this: any) {
 export function saveMap(this: any) {
 	const objects: any[] = [];
 	this.sceneManager.scene.children.forEach((obj: any) => {
-		if (obj.userData.isEditableMapObject) {
+		if (obj.userData.isEditableMapObject && !obj.userData.isEditorGroupPivot) {
+			const hierarchyNode = this.editorHierarchy?.getNode(obj.userData.uuid);
 			objects.push({
 				type: obj.userData.mapObjectType,
 				color: obj.userData.color,
@@ -49,9 +55,12 @@ export function saveMap(this: any) {
 				logicProperties: obj.userData.logicProperties,
 				uuid: obj.userData.uuid,
 				invisible: obj.userData.invisible,
+				rimGroupId: obj.userData.rimGroupId,
 				opacity: obj.userData.opacity,
 				authorId: obj.userData.authorId,
-				customName: obj.userData.customName || ""
+				customName: obj.userData.customName || "",
+				parentId: hierarchyNode ? hierarchyNode.parentId : (obj.userData.parentId || null),
+				order: hierarchyNode ? hierarchyNode.order : (obj.userData.order ?? 0),
 			});
 		}
 	});
@@ -60,20 +69,41 @@ export function saveMap(this: any) {
 		gameVersion: "1.0",
 		timestamp: Date.now(),
 		objects: objects,
+		hierarchy: this.editorHierarchy ? this.editorHierarchy.serialize() : [],
 		gameConfig: (this.constructionMenu && this.constructionMenu.logicSystem)
 			? this.constructionMenu.logicSystem.gameConfig
-			: null,
+			: (this.gameConfig || null),
 		environmentConfig: this.environmentConfig,
 		playerConfig: this.playerConfigManager ? this.playerConfigManager.saveData() : null
 	};
 }
 
-export function loadMap(this: any, jsonData: any) {
+export type MapLoadProgressCallback = (progress: number | null, stage?: string) => void;
+
+export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCallback) {
 	if (!jsonData || !jsonData.objects) {
 		console.error("Invalid map format");
 		return;
 	}
+	const reportProgress = (progress: number | null, stage?: string) => {
+		if (!onProgress) return;
+		try {
+			onProgress(progress, stage);
+		} catch (err) {
+			console.warn("[loadMap] onProgress callback failed:", err);
+		}
+	};
+	const totalObjects = Array.isArray(jsonData.objects) ? jsonData.objects.length : 0;
+	const measurable = totalObjects > 0;
+	reportProgress(measurable ? 0.05 : null, "Configuración del mapa");
+	for (const p of this.projectiles ?? []) p.destroy();
+	if (this.projectiles) this.projectiles.length = 0;
+	LiquidFX.dispose(this.sceneManager.scene);
+	this.paintSystem?.reset(this.networkManager?.isConnected);
 	this.editableMapObjects = [];
+	this.rimSystem?.clearFocus();
+	this.checkpointSystem?.clear();
+	this.constructionMenu?.logicSystem?.checkpointEditor?.reset();
 
 	if (jsonData.hasOwnProperty("playerConfig") && this.playerConfigManager) {
 		this.playerConfigManager.loadData(jsonData.playerConfig || { roles: [], assignments: {} });
@@ -84,11 +114,31 @@ export function loadMap(this: any, jsonData: any) {
 		}
 	}
 
-	if (jsonData.hasOwnProperty("gameConfig") && this.constructionMenu && this.constructionMenu.logicSystem) {
-		this.constructionMenu.logicSystem.gameConfig = jsonData.gameConfig || { sequences: [] };
-		console.log("Global Game Config Loaded", this.constructionMenu.logicSystem.gameConfig);
+	if (jsonData.hasOwnProperty("gameConfig")) {
+		const rawConfig = jsonData.gameConfig || { sequences: [] };
+		const normalized = normalizeExperienceModesConfig(rawConfig);
+		rawConfig.experienceModes = normalized.modes;
+		rawConfig.activeExperienceModeId = normalized.activeModeId;
+		if (rawConfig && typeof rawConfig === "object" && "screens" in rawConfig) {
+			const normalizedScreens = normalizeMapScreensConfig(rawConfig.screens);
+			if (Object.keys(normalizedScreens).length > 0) {
+				rawConfig.screens = normalizedScreens;
+			} else {
+				delete rawConfig.screens;
+			}
+		}
+		this.gameConfig = rawConfig;
 
-		if (this.constructionMenu.gameConfigPanel) {
+		if (this.constructionMenu && this.constructionMenu.logicSystem) {
+			this.constructionMenu.logicSystem.gameConfig = rawConfig;
+		}
+		console.log("Global Game Config Loaded", this.gameConfig);
+
+		if (this.deathManager) {
+			this.deathManager.reset();
+		}
+
+		if (this.constructionMenu && this.constructionMenu.gameConfigPanel) {
 			this.constructionMenu.gameConfigPanel.render();
 		}
 	}
@@ -96,7 +146,10 @@ export function loadMap(this: any, jsonData: any) {
 	for (let i = this.sceneManager.scene.children.length - 1; i >= 0; i--) {
 		const obj = this.sceneManager.scene.children[i];
 		if (obj.userData.isEditableMapObject) {
-			if (obj.userData.rigidBody) {
+			clearMapBorder(obj);
+			if (obj.userData.isRoadTrack && typeof obj.dispose === "function") {
+				obj.dispose();
+			} else if (obj.userData.rigidBody) {
 				try { this.world.removeRigidBody(obj.userData.rigidBody); } catch (e) { }
 			}
 			this.sceneManager.scene.remove(obj);
@@ -106,17 +159,41 @@ export function loadMap(this: any, jsonData: any) {
 	if (jsonData.hasOwnProperty("environmentConfig")) {
 		this.updateEnvironmentConfig({
 			...jsonData.environmentConfig,
+			cameraLayers: jsonData.environmentConfig?.cameraLayers,
+			rim: jsonData.environmentConfig?.rim,
+			proceduralTerrain: jsonData.environmentConfig?.proceduralTerrain,
+			// The config is merged, so a map without a 3D landscape must clear the previous one.
+			landscape3d: jsonData.environmentConfig?.landscape3d ?? null,
 			solarVisualTimeline: normalizeSolarVisualTimeline(jsonData.environmentConfig || {})
 		});
 		if (this.constructionMenu && typeof this.constructionMenu.refreshSettings === "function") {
 			this.constructionMenu.refreshSettings();
 		}
+	} else {
+		this.updateEnvironmentConfig({ cameraLayers: [], rim: null, proceduralTerrain: null });
+		this.constructionMenu?.refreshSettings?.();
 	}
+	reportProgress(measurable ? 0.15 : null, "Entorno del mapa");
+
+	if (this.editorGroupManager) {
+		this.editorGroupManager.clearProxies();
+	}
+
+	if (this.editorHierarchy) {
+		const objectUuids = jsonData.objects.map((o: any) => o.uuid);
+		if (jsonData.hierarchy && Array.isArray(jsonData.hierarchy)) {
+			this.editorHierarchy.deserialize(jsonData.hierarchy, objectUuids);
+		} else {
+			this.editorHierarchy.deserialize(null, objectUuids);
+		}
+	}
+	reportProgress(measurable ? 0.2 : null, "Jerarquía del mapa");
 
 	const loader = new MapObjectItem("loader", "Loading...", "wall", "", 0, { x: 1, y: 1, z: 1 });
 	void loader;
 
-	jsonData.objects.forEach((data: any) => {
+	const progressStep = totalObjects <= 20 ? 1 : Math.max(1, Math.floor(totalObjects / 25));
+	jsonData.objects.forEach((data: any, index: number) => {
 		const tempItem = new MapObjectItem(
 			"loaded_" + Math.random(),
 			data.customName || data.type || "Loaded Obj",
@@ -148,11 +225,21 @@ export function loadMap(this: any, jsonData: any) {
 		const lastObj = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
 
 		if (lastObj) {
+			if (typeof data.rimGroupId === "string") {
+				lastObj.userData.rimGroupId = data.rimGroupId;
+				this.rimSystem?.track(lastObj);
+			}
 			if (data.authorId) {
 				lastObj.userData.authorId = data.authorId;
 			}
 			if (data.customName) {
 				lastObj.userData.customName = data.customName;
+			}
+			if (data.parentId) {
+				lastObj.userData.parentId = data.parentId;
+			}
+			if (data.order !== undefined) {
+				lastObj.userData.order = data.order;
 			}
 		}
 
@@ -190,12 +277,45 @@ export function loadMap(this: any, jsonData: any) {
 				}
 			}
 		}
+
+		if (onProgress && measurable && ((index + 1) % progressStep === 0 || index + 1 === totalObjects)) {
+			reportProgress(0.2 + 0.75 * ((index + 1) / totalObjects), `Cargando objetos (${index + 1}/${totalObjects})`);
+		}
 	});
 	this.editableMapObjects = this.sceneManager.scene.children.filter((obj: any) => obj.userData?.isEditableMapObject);
+	// Wait until every saved sensor has its final UUID, regardless of object order.
+	for (const road of this.editableMapObjects.filter((obj: any) => obj.userData.isRoadTrack)) {
+		road.game = this;
+		syncRoadCheckpoints(road);
+	}
+
+	if (this.editorGroupManager) {
+		const groups = this.editorHierarchy?.getAllNodes().filter((n: any) => n.isGroup) || [];
+		groups.forEach((g: any) => {
+			this.editorGroupManager.getOrCreatePivotProxy(g.id);
+		});
+		if (this.editorGroupManager.isCouplingMode()) {
+			this.editorGroupManager.updateCouplingVisuals((id: string) => {
+				return this.sceneManager.scene.children.find((c: any) => c.userData && c.userData.uuid === id) || null;
+			});
+		}
+	}
+
+	if (this.prefabManager) {
+		this.prefabManager.restoreInstancesFromHierarchy();
+	}
+
+	if (this.editorExplorer) {
+		this.editorExplorer.renderTree();
+	}
+
+	this.checkpointSystem?.sync();
+	reportProgress(measurable ? 1 : null, "Mapa listo");
 	console.log("Map Loaded:", jsonData.objects.length, "objects");
 }
 
 export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
+	if (this.checkpointSystem?.recovery?.active) return;
 	if (this.vehicleSystem?.isDriver) return;
 	const profile = this.playerConfigManager?.getCurrentProfile?.();
 	if (profile?.disableInteraction) return;
@@ -217,7 +337,7 @@ export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
 
 	if (item.type === "movement_controller" && this.placementManager) {
 		const raycaster = new THREE.Raycaster();
-		raycaster.setFromCamera(new THREE.Vector2(0, 0), this.sceneManager.camera);
+		raycaster.setFromCamera(this.placementManager.getPointerNDC ? this.placementManager.getPointerNDC() : new THREE.Vector2(0, 0), this.sceneManager.camera);
 		const intersects = raycaster.intersectObjects(this.sceneManager.scene.children, true);
 
 		const findEditableTarget = (intersects: any[]) => {
@@ -270,7 +390,7 @@ export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
 
 	if (item.type === "damage_controller" && this.placementManager) {
 		const raycaster = new THREE.Raycaster();
-		raycaster.setFromCamera(new THREE.Vector2(0, 0), this.sceneManager.camera);
+		raycaster.setFromCamera(this.placementManager.getPointerNDC ? this.placementManager.getPointerNDC() : new THREE.Vector2(0, 0), this.sceneManager.camera);
 		const intersects = raycaster.intersectObjects(this.sceneManager.scene.children, true);
 
 		const findEditableTarget = (intersects: any[]) => {
@@ -344,14 +464,56 @@ export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
 		isRightClick: isRightClick
 	};
 
+	let projectileRegistered = false;
+	context.registerProjectile = (proj) => {
+		projectileRegistered = true;
+		this.projectiles.push(proj);
+	};
+
 	const consumed = item.use(context);
 
+	const isOffensiveItem = item.type === "weapon" ||
+		(this.GunItemClass && item instanceof this.GunItemClass) ||
+		(this.PelotaItemClass && item instanceof this.PelotaItemClass) ||
+		item.projectileType !== undefined;
+
+	if (isOffensiveItem && (consumed || projectileRegistered)) {
+		if (this.character && typeof this.character.cancelProtectionOnAttack === "function") {
+			this.character.cancelProtectionOnAttack();
+		}
+	}
+
+	// Shooting must never rebroadcast the last placed object as a new edit.
+	if (isOffensiveItem) return;
 	if (consumed) {
 		const newObject = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
 		if (newObject && newObject.userData?.isEditableMapObject) {
 			if (!this.editableMapObjects) this.editableMapObjects = [];
 			if (!this.editableMapObjects.includes(newObject)) {
 				this.editableMapObjects.push(newObject);
+			}
+
+			// Corrección 2: Registro jerárquico automático en la creación real de objetos
+			if (this.editorHierarchy && newObject.userData.uuid) {
+				this.editorHierarchy.addNode({
+					id: newObject.userData.uuid,
+					name: newObject.userData.customName || newObject.userData.mapObjectType || "Objeto",
+					type: newObject.userData.mapObjectType || "object",
+					parentId: newObject.userData.parentId || null,
+					order: this.editorHierarchy.getChildren(newObject.userData.parentId || null).length,
+					isGroup: false,
+					customName: newObject.userData.customName,
+				});
+			}
+
+			if (this.editorGroupManager?.isCouplingMode()) {
+				this.editorGroupManager.updateCouplingVisuals((id: string) => {
+					return this.sceneManager.scene.children.find((c: any) => c.userData && c.userData.uuid === id) || null;
+				});
+			}
+
+			if (this.editorExplorer) {
+				this.editorExplorer.renderTree();
 			}
 		}
 	}
@@ -397,6 +559,7 @@ export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
 					logicProperties: obj.userData.logicProperties,
 					uuid: obj.userData.uuid,
 					invisible: obj.userData.invisible,
+					rimGroupId: obj.userData.rimGroupId,
 					opacity: obj.userData.opacity,
 					authorId: this.networkManager.playerId || "local"
 				};
@@ -409,10 +572,10 @@ export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
 }
 
 export function _loadSingleMapObject(this: any, data: any) {
-	if (!data || !data.type) return;
+	if (!data || !data.type || data.type === "group_pivot") return;
 
 	if (data.uuid) {
-		this.deleteObjectByUuid(data.uuid);
+		this.deleteObjectByUuid(data.uuid, true);
 	}
 
 	const tempItem = new MapObjectItem(
@@ -446,6 +609,10 @@ export function _loadSingleMapObject(this: any, data: any) {
 		if (!this.editableMapObjects.includes(lastObj)) {
 			this.editableMapObjects.push(lastObj);
 		}
+		if (typeof data.rimGroupId === "string") {
+			lastObj.userData.rimGroupId = data.rimGroupId;
+			this.rimSystem?.track(lastObj);
+		}
 		if (data.authorId) {
 			lastObj.userData.authorId = data.authorId;
 		}
@@ -471,13 +638,47 @@ export function _loadSingleMapObject(this: any, data: any) {
 			lastObj.visible = false;
 		}
 	}
+	if (lastObj) {
+		if (data.parentId) lastObj.userData.parentId = data.parentId;
+		if (data.order !== undefined) lastObj.userData.order = data.order;
+
+		if (this.editorHierarchy && data.uuid) {
+			const existing = this.editorHierarchy.getNode(data.uuid);
+			if (!existing) {
+				this.editorHierarchy.addNode({
+					id: data.uuid,
+					name: data.customName || data.type || "Collab Obj",
+					type: data.type,
+					parentId: data.parentId || null,
+					order: data.order || 0,
+					isGroup: false,
+					customName: data.customName,
+				});
+			} else {
+				if (data.parentId !== undefined && existing.parentId !== data.parentId) {
+					try { this.editorHierarchy.reparent(data.uuid, data.parentId, data.order); } catch (_) {}
+				}
+			}
+		}
+		if (lastObj.userData.isRoadTrack) {
+			lastObj.game = this;
+			syncRoadCheckpoints(lastObj);
+		}
+		if (this.editorExplorer) {
+			this.editorExplorer.renderTree();
+		}
+	}
 }
 
-export function deleteObjectByUuid(this: any, uuid: string) {
+export function deleteObjectByUuid(this: any, uuid: string, replacing = false) {
 	if (!uuid) return;
 	const obj = this.sceneManager.scene.children.find((c: any) => c.userData && c.userData.uuid === uuid);
 	if (!obj) return;
-	if (obj.userData.rigidBody) {
+	clearMapBorder(obj);
+	if (obj.userData.isRoadTrack && typeof obj.dispose === "function") {
+		if (!replacing) removeRoadPoints(this, uuid);
+		obj.dispose();
+	} else if (obj.userData.rigidBody) {
 		try { this.world.removeRigidBody(obj.userData.rigidBody); } catch (e) { }
 	}
 	this.sceneManager.scene.remove(obj);
@@ -487,11 +688,25 @@ export function deleteObjectByUuid(this: any, uuid: string) {
 	if (this.objectInspector && this.objectInspector.selectedObject === obj) {
 		this.objectInspector.hide();
 	}
+	if (this.editorHierarchy) {
+		this.editorHierarchy.removeNode(uuid, false);
+	}
+	if (this.editorGroupManager) {
+		this.editorGroupManager.removeGroupProxy(uuid);
+		if (this.editorGroupManager.isCouplingMode()) {
+			this.editorGroupManager.updateCouplingVisuals((id: string) => {
+				return this.sceneManager.scene.children.find((c: any) => c.userData && c.userData.uuid === id) || null;
+			});
+		}
+	}
+	if (this.editorExplorer) {
+		this.editorExplorer.renderTree();
+	}
 	console.log(`[Collab] Removed object ${uuid}`);
 }
 
 export function broadcastObjectUpdate(this: any, obj: any) {
-	if (!obj || !obj.userData || !obj.userData.isEditableMapObject) return;
+	if (!obj || !obj.userData || !obj.userData.isEditableMapObject || obj.userData.isEditorGroupPivot) return;
 	if (this.gameMode !== "editor" || !this.networkManager) return;
 
 	const data = {
@@ -506,8 +721,12 @@ export function broadcastObjectUpdate(this: any, obj: any) {
 		logicProperties: obj.userData.logicProperties,
 		uuid: obj.userData.uuid,
 		invisible: obj.userData.invisible,
+		rimGroupId: obj.userData.rimGroupId,
 		opacity: obj.userData.opacity,
-		authorId: obj.userData.authorId || this.networkManager.playerId || "local"
+		authorId: obj.userData.authorId || this.networkManager.playerId || "local",
+		customName: obj.userData.customName || "",
+		parentId: obj.userData.parentId || null,
+		order: obj.userData.order || 0,
 	};
 
 	this.networkManager.sendEditorPlace(data);
@@ -570,8 +789,9 @@ export function updateButtonInteraction(this: any, dt: number) {
 		} else btnPos.y += 0.5;
 		btnPos.project(this.sceneManager.camera);
 
-		const x = (btnPos.x * 0.5 + 0.5) * window.innerWidth;
-		const y = (-(btnPos.y * 0.5) + 0.5) * window.innerHeight;
+		const rect = this.sceneManager.renderer.domElement.getBoundingClientRect();
+		const x = rect.left + (btnPos.x * 0.5 + 0.5) * rect.width;
+		const y = rect.top + (-(btnPos.y * 0.5) + 0.5) * rect.height;
 
 		if (btnPos.z < 1) {
 			promptEl.style.left = `${x}px`;
@@ -644,6 +864,19 @@ export function updateButtonInteraction(this: any, dt: number) {
 
 export function emitSignal(this: any, signalId: string) {
 	console.log("Emitting Signal:", signalId);
+
+	if (signalId === "kill_player" || signalId === "trap_kill") {
+		if (this.deathManager && this.character && !this.character.isDead) {
+			this.deathManager.handleDeath({ cause: "logic", details: "Eliminado por señal lógica" });
+		}
+	} else if (signalId === "checkpoint" || signalId === "set_checkpoint") {
+		if (this.deathManager && this.character) {
+			this.deathManager.setCheckpoint(this.character.getPosition());
+		}
+	}
+
+	// Death experience phases can wait for map signals.
+	this.deathManager?.onLogicSignal?.(signalId);
 
 	if (this.sceneManager && this.sceneManager.scene) {
 		this.sceneManager.scene.traverse((obj: any) => {
@@ -731,8 +964,8 @@ export function triggerButton(this: any, buttonObj: any) {
 }
 
 export function updateCollisionLogic(this: any, dt: number) {
-	void dt;
-	if (!this.character) return;
+	this.checkpointSystem?.update(dt);
+	if (!this.character || this.checkpointSystem?.recovery?.suppressHits) return;
 	const charPos = this.character.getPosition();
 	const charBox = new THREE.Box3().setFromCenterAndSize(
 		charPos.clone().add(new THREE.Vector3(0, 0.82, 0)),
@@ -742,14 +975,6 @@ export function updateCollisionLogic(this: any, dt: number) {
 	this.sceneManager.scene.children.forEach((obj: any) => {
 		if (obj.userData.mapObjectType === "interactive_collision") {
 			const props = obj.userData.logicProperties;
-
-			if (props.borderColor || props.borderVisible !== undefined) {
-				const wire = obj.children.find((c: any) => c.isLineSegments);
-				if (wire) {
-					if (props.borderColor && wire.material) wire.material.color.set(props.borderColor);
-					if (props.borderVisible !== undefined) wire.visible = props.borderVisible;
-				}
-			}
 
 			if (obj.userData.rigidBody) {
 				const isSensor = (props.isTraversable === true);
@@ -770,12 +995,41 @@ export function updateCollisionLogic(this: any, dt: number) {
 
 			if (intersects && !props._isInside) {
 				props._isInside = true;
+
+				// Checkpoint registration
+				if (props.isCheckpoint || props.action === "checkpoint") {
+					if (this.deathManager) {
+						const cpPos = obj.position.clone();
+						cpPos.y += 0.5;
+						this.deathManager.setCheckpoint(cpPos);
+					}
+				}
+
+				// Trap / logic death
+				if (props.killPlayer || props.isTrap || props.action === "kill_player") {
+					if (this.deathManager && this.character && !this.character.isDead) {
+						this.deathManager.handleDeath({
+							cause: "logic",
+							details: props.trapMessage || "Eliminado por trampa",
+						});
+					}
+				}
+
 				if (props.triggerOnEnter || props.triggerOnTouch) {
 					console.log("Interactive Collision Triggered:", obj.userData.uuid);
 					this.emitSignal(obj.userData.uuid);
 				}
 			} else if (!intersects && props._isInside) {
 				props._isInside = false;
+			}
+
+			if (intersects && (props.killPlayer || props.isTrap || props.action === "kill_player")) {
+				if (this.deathManager && this.character && !this.character.isDead) {
+					this.deathManager.handleDeath({
+						cause: "logic",
+						details: props.trapMessage || "Eliminado por trampa",
+					});
+				}
 			}
 		}
 

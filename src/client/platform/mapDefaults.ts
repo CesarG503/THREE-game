@@ -1,4 +1,6 @@
 import { normalizeSolarVisualTimeline } from "./solarVisualTimeline";
+import { createDefaultExperienceModes } from "../types/experienceMode.types";
+import type { MapScreensConfig } from "../types/screenExperience.types";
 
 export interface SavedMapData {
 	gameVersion: string;
@@ -6,14 +8,21 @@ export interface SavedMapData {
 	objects: unknown[];
 	gameConfig: {
 		sequences: unknown[];
+		experienceModes?: unknown[];
+		activeExperienceModeId?: string;
+		screens?: MapScreensConfig;
+		[key: string]: unknown;
 	};
 	environmentConfig: {
+		proceduralTerrain?: import("../terrain/TerrainSettings").TerrainSettings;
 		mapSizeX: number;
 		mapSizeZ: number;
 		invisibleWalls: boolean;
 		fallDeath: boolean;
 		fallDeathY: number;
 		skyType?: string;
+		/** Generated 3D landscape around the map (null = none). */
+		landscape3d?: import("../procedural/landscapes/MapLandscape").MapLandscapeConfig | null;
 		groundTexturePath?: string | null;
 		groundTextureAssetId?: string | null;
 		groundTextureSettings?: {
@@ -79,12 +88,15 @@ export interface SavedMapData {
 export const DEFAULT_SKYBOX_TYPE = "skybox:/assets/skybox/Cubemap/Cubemap_Sky_04-512x512.png";
 
 export function createEmptyMapData(): SavedMapData {
+	const defaultModes = createDefaultExperienceModes();
 	return {
 		gameVersion: "1.0",
 		timestamp: Date.now(),
 		objects: [],
 		gameConfig: {
 			sequences: [],
+			experienceModes: defaultModes.modes,
+			activeExperienceModeId: defaultModes.activeModeId,
 		},
 		environmentConfig: {
 			mapSizeX: 100,
@@ -95,6 +107,7 @@ export function createEmptyMapData(): SavedMapData {
 			fallDeath: true,
 			fallDeathY: -20,
 			skyType: DEFAULT_SKYBOX_TYPE,
+			landscape3d: null,
 			solarPathEnabled: true,
 			solarPathSunriseTime: 6,
 			solarPathSunsetTime: 18,

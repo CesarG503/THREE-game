@@ -1,4 +1,16 @@
 // @ts-nocheck
+import { impactResources } from "../weapons/ShotVfx";
+import { liquidControls } from "./LiquidControls";
+import { blastControls, effectScale } from "./BlastControls";
+import { shotControls } from "./ShotControls";
+import {PAINT_AREA,defaultArea,areaControls} from "../paint/PaintArea";
+import { CHECKPOINT, CHECKPOINT_WALL } from "../checkpoints/CheckpointCircuit";
+import { TerrainPanel } from "./TerrainPanel";
+import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
+import { shaderProps, isShaderProp, shaderControls } from "../fx/ShaderProps";
+import { DEFAULT_GRASS_SETTINGS, GRASS_CONTROLS } from "../fx/GrassPatch";
+import { RimPanel } from "./RimPanel";
+import { CameraShaderPanel } from "./CameraShaderPanel";
 import { FuelZoneLogic } from './logic_items/FuelZoneLogic';
 import { normalizeFuelZone } from '../fuel/FuelZoneSettings';
 
@@ -10,6 +22,8 @@ import { PlayerConfigPanel } from "./PlayerConfigPanel";
 import { GunItem } from "../items/GunItem";
 import { WEAPONS_CONFIG } from "../items/WeaponSettings";
 import { MapShapeEditor } from "./MapShapeEditor";
+import { RoadTrackEditor } from "../roads/RoadTrackEditor";
+import { RoadTrackObject } from "../roads/RoadTrackObject";
 import { AdvancedWeaponConfigPanel } from "./AdvancedWeaponConfigPanel";
 import { getActiveFarmingGroups } from "./GameHUD";
 import { MOTORBIKE_SIZE, normalizeMotorbikeSettings } from "../vehicles/MotorbikeSettings";
@@ -21,6 +35,7 @@ import { listAssets, uploadAsset } from "../platform/api";
 import { getDefaultTextureSettings, normalizeTextureSettings } from "../utils/TextureMapping";
 import { GRAVITY_ORIENTATION_OPTIONS } from "../utils/GravityOrientation";
 import { getSkyboxPresetDefaults } from "../platform/skyboxPresets";
+import { createMapLandscapePanel } from "./MapLandscapePanel";
 import { SolarVisualTimelineEditor } from "./SolarVisualTimelineEditor";
 import { sampleSolarVisualPoints, formatSolarPointTime } from "../platform/solarVisualTimeline";
 import {
@@ -130,6 +145,8 @@ export class ConstructionMenu {
         this.isVisible = false;
         this.skyboxAssetPromise = null;
         this.mapShapeEditor = new MapShapeEditor(this.game, this);
+        this.roadTrackEditor = new RoadTrackEditor(this.game, this);
+        if (this.game) this.game.roadTrackEditor = this.roadTrackEditor;
 
         // Systems
         this.logicSystem = new LogicSystem(this.game);
@@ -195,7 +212,8 @@ export class ConstructionMenu {
             { id_prefix: "spiked_floor_shape", name: "Suelo de Pinchos", type: "spiked_floor", scale: { x: 5, y: 0.5, z: 5, spikeRadius: 0.15, spikeHeight: 0.4, spikeSpacing: 0.5 } },
             { id_prefix: "circle_shape", name: "Círculo con Superficie", type: "circle", scale: { x: 3, y: 0.05, z: 3, radius: 1.5 } },
             { id_prefix: "tube_shape", name: "Tubo Dobladizo", type: "tube", scale: { x: 1, y: 2, z: 1, radius: 0.5, length2: 2, bendAngleX: 0, bendAngleY: 90 } },
-            { id_prefix: "camera_prop", name: "Cámara (Decorativa)", type: "camera_prop", scale: { x: 0.7, y: 0.7, z: 0.7 } }
+            { id_prefix: "camera_prop", name: "Cámara (Decorativa)", type: "camera_prop", scale: { x: 0.7, y: 0.7, z: 0.7 } },
+            { id_prefix: "grass", name: "Grama", type: "grass", scale: { x: 5, y: 0.5, z: 5 } }
         ];
 
         // Single Color (White)
@@ -207,11 +225,20 @@ export class ConstructionMenu {
                 `${shape.name}`,
                 shape.type,
                 "",
-                whiteHex,
+                shape.type === "grass" ? 0x44aa00 : whiteHex,
                 shape.scale
             );
+            if (shape.type === "grass") {
+                item.logicProperties = { ...DEFAULT_GRASS_SETTINGS };
+            }
             this.libraryItems.push(item);
         });
+
+        for (const [type, preset] of Object.entries(shaderProps)) {
+            const item = new MapObjectItem(type, preset.name, type, "", preset.color, { ...preset.size });
+            item.logicProperties = { shaderStrength: 1, shaderSpeed: 1 };
+            this.libraryItems.push(item);
+        }
 
         // Add Guns to Library
         WEAPONS_CONFIG.forEach(cfg => {
@@ -403,6 +430,13 @@ export class ConstructionMenu {
         };
         this.logicItems.push(collision);
 
+        const checkpoint = new MapObjectItem(CHECKPOINT, "Colisión de puntos de control", CHECKPOINT, "", 0x10b981, { ...CHECKPOINT_WALL });
+        checkpoint.logicProperties = { circuitName: "Circuito 1", detection: "touch" };
+        this.logicItems.push(checkpoint);
+        const paintZone=new MapObjectItem(PAINT_AREA,"Área de pintura",PAINT_AREA,"",0x30e7bc,{x:10,y:.05,z:10});
+        paintZone.logicProperties={...defaultArea};
+        this.logicItems.push(paintZone);
+
         // Target (Diana)
         const target = new MapObjectItem(
             "interactive_target",
@@ -591,6 +625,20 @@ export class ConstructionMenu {
         header.appendChild(this.tabLogic);
         header.appendChild(this.tabGameConfig);
         header.appendChild(this.tabPlayerConfig);
+
+        // Emote studio in plain sight: opens the full-screen editor for this map's emotes and dances.
+        const tabEmotes = document.createElement("div");
+        tabEmotes.textContent = "Emotes ✨";
+        tabEmotes.title = "Crea bailes y emotes para este mapa";
+        tabEmotes.style.cursor = "pointer";
+        tabEmotes.style.color = "#888";
+        tabEmotes.style.whiteSpace = "nowrap";
+        tabEmotes.onclick = () => {
+            import("./emotes/EmoteStudio")
+                .then(({ openEmoteStudio }) => openEmoteStudio(this.game))
+                .catch((err) => console.error("[EmoteStudio] Error al abrir el estudio de emotes:", err));
+        };
+        header.appendChild(tabEmotes);
         header.appendChild(this.tabSettings);
         header.appendChild(this.tabSaveLoad);
         this.container.appendChild(header);
@@ -657,12 +705,13 @@ export class ConstructionMenu {
         };
 
         // Create Sections
-        const sectionConstruction = createCollapsibleSection("Construcción", item => item.type !== "weapon" && item.type !== "consumable" && item.type !== "collectible" && item.type !== "motorbike");
+        const sectionConstruction = createCollapsibleSection("Construcción", item => !isShaderProp(item.type) && item.type !== "weapon" && item.type !== "consumable" && item.type !== "collectible" && item.type !== "motorbike");
         const sectionWeapons = createCollapsibleSection("Armas", item => item.type === "weapon");
         const sectionConsumables = createCollapsibleSection("Consumibles", item => item.type === "consumable");
 
         const sectionVehicles = createCollapsibleSection("Vehículos", item => item.type === "motorbike");
         this.libraryLeftCol.appendChild(sectionVehicles);
+        this.libraryLeftCol.appendChild(createCollapsibleSection("Luces y shaders", item => isShaderProp(item.type)));
         this.libraryLeftCol.appendChild(sectionConstruction);
         this.libraryLeftCol.appendChild(sectionWeapons);
         this.libraryLeftCol.appendChild(sectionConsumables);
@@ -1059,6 +1108,15 @@ export class ConstructionMenu {
         rowAerial.appendChild(checkAerial);
         rowAerial.appendChild(labelAerial);
         container.appendChild(rowAerial);
+
+        this.cameraShaderPanel = new CameraShaderPanel(cameraLayers => {
+            this.game.updateEnvironmentConfig({ cameraLayers });
+            this.rimPanel?.refreshBloom();
+            return this.game.environmentConfig.cameraLayers;
+        });
+        container.appendChild(this.cameraShaderPanel.element);
+        this.rimPanel = new RimPanel(this.game);
+        container.appendChild(this.rimPanel.element);
 
         // Environment / Sky Config
         const rowSky = document.createElement("div");
@@ -2376,6 +2434,11 @@ export class ConstructionMenu {
 
         container.appendChild(rowLighting);
 
+        // Generated 3D landscape around the map (preview → Aplicar)
+        this.landscapePanel?.dispose();
+        this.landscapePanel = createMapLandscapePanel(this.game);
+        container.appendChild(this.landscapePanel.element);
+
         // Map Boundaries and Rules Config
         const rowMap = document.createElement("div");
         rowMap.style.cssText = "display: flex; flex-direction: column; gap: 15px; margin-top: 15px; border-top: 1px solid #444; padding-top: 15px;";
@@ -2594,6 +2657,8 @@ export class ConstructionMenu {
         rowFallY.appendChild(this.inputFallY);
         rowMap.appendChild(rowFallY);
 
+        this.terrainPanel = new TerrainPanel(this.game);
+        rowMap.appendChild(this.terrainPanel.element);
         container.appendChild(rowMap);
     }
 
@@ -3580,7 +3645,11 @@ export class ConstructionMenu {
 
     refreshSettings() {
         if (!this.game || !this.game.environmentConfig) return;
+        this.landscapePanel?.refresh();
         const config = this.game.environmentConfig;
+        this.cameraShaderPanel?.refresh(config.cameraLayers);
+        this.rimPanel?.refresh();
+        this.terrainPanel?.refresh();
         const timelineContext = this.getTimelineStateContext();
         const selectedState = timelineContext.selected;
         const selectedConfig = selectedState || config;
@@ -4110,6 +4179,7 @@ export class ConstructionMenu {
             });
         };
 
+        let lastJsonSnapshot = "";
         const updateJson = () => {
             if (!this.game || !this.game.saveMap || isEditing) return;
             try {
@@ -4128,6 +4198,11 @@ export class ConstructionMenu {
                     }
                 }
 
+                // saveMap() regenerates the timestamp on every call. Avoid rebuilding
+                // thousands of highlighted DOM nodes when the map itself did not change.
+                const snapshot = JSON.stringify({ ...filteredData, timestamp: undefined });
+                if (snapshot === lastJsonSnapshot) return;
+                lastJsonSnapshot = snapshot;
                 const rawJson = JSON.stringify(filteredData, null, 2);
                 jsonPre.innerHTML = syntaxHighlight(rawJson);
                 jsonTextArea.value = rawJson;
@@ -4518,7 +4593,7 @@ export class ConstructionMenu {
         const groups = [
             {
                 title: "Bases y Señales",
-                types: ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", "target", "gravity_sphere", "damage_controller"]
+                types: ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", CHECKPOINT, PAINT_AREA, "target", "gravity_sphere", "damage_controller"]
             },
             {
                 title: "Camaras",
@@ -4566,6 +4641,132 @@ export class ConstructionMenu {
             section.appendChild(grid);
             container.appendChild(section);
         });
+
+        // Section: Calles o Pistas (Objeto especial con "Crear nuevo" y editor dedicado)
+        const roadSection = document.createElement("details");
+        roadSection.open = true;
+        roadSection.style.cssText = `
+            background: #2a2a2a;
+            border: 1px solid #444;
+            border-radius: 8px;
+            padding: 10px;
+        `;
+
+        const roadSummary = document.createElement("summary");
+        roadSummary.textContent = "Calles o Pistas";
+        roadSummary.style.cssText = `
+            cursor: pointer;
+            color: #fff;
+            font-weight: bold;
+            user-select: none;
+            padding-bottom: 8px;
+        `;
+        roadSection.appendChild(roadSummary);
+
+        const roadContainer = document.createElement("div");
+        roadContainer.style.cssText = "display: flex; flex-direction: column; gap: 8px;";
+
+        const roadCard = document.createElement("div");
+        roadCard.style.cssText = `
+            background: rgba(18, 22, 31, 0.85);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            border-radius: 8px;
+            padding: 12px 14px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        `;
+        roadCard.onmouseenter = () => {
+            roadCard.style.background = "rgba(30, 41, 59, 0.9)";
+            roadCard.style.borderColor = "#00f0ff";
+        };
+        roadCard.onmouseleave = () => {
+            roadCard.style.background = "rgba(18, 22, 31, 0.85)";
+            roadCard.style.borderColor = "rgba(255, 255, 255, 0.15)";
+        };
+
+        const roadInfo = document.createElement("div");
+        roadInfo.style.cssText = "display: flex; align-items: center; gap: 12px;";
+        roadInfo.innerHTML = `
+            <span style="font-size: 26px; line-height: 1;">🛣️</span>
+            <div style="display: flex; flex-direction: column; gap: 2px;">
+                <span style="font-size: 13px; font-weight: bold; color: #fff;">Calles y Pistas 3D</span>
+                <span style="font-size: 11px; color: #94a3b8;">Trazados, circuitos de carreras y carreteras con texturas</span>
+            </div>
+        `;
+
+        const btnCreateNew = document.createElement("button");
+        btnCreateNew.innerHTML = "+ Crear nuevo";
+        btnCreateNew.style.cssText = `
+            background: linear-gradient(135deg, #0284c7, #00f0ff);
+            border: none;
+            color: #000;
+            font-weight: 700;
+            font-size: 11.5px;
+            padding: 7px 14px;
+            border-radius: 6px;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: all 0.15s;
+            box-shadow: 0 2px 8px rgba(0, 240, 255, 0.3);
+        `;
+        btnCreateNew.onclick = (e) => {
+            e.stopPropagation();
+            this.createNewRoadTrack();
+        };
+
+        roadCard.onclick = () => {
+            this.createNewRoadTrack();
+        };
+
+        roadCard.appendChild(roadInfo);
+        roadCard.appendChild(btnCreateNew);
+        roadContainer.appendChild(roadCard);
+        roadSection.appendChild(roadContainer);
+        container.appendChild(roadSection);
+    }
+
+    createNewRoadTrack(settings = {}) {
+        const existingCount = (this.game.editableMapObjects || []).filter(o => o.userData?.mapObjectType === "road_track").length;
+        const trackName = settings.name || `Pista ${existingCount + 1}`;
+        const road = new RoadTrackObject({ ...settings, name: trackName }, this.game);
+
+        this.game.sceneManager.scene.add(road);
+        if (!this.game.editableMapObjects) this.game.editableMapObjects = [];
+        this.game.editableMapObjects.push(road);
+
+        if (this.game.editorHierarchy) {
+            this.game.editorHierarchy.addNode({
+                id: road.userData.uuid,
+                name: trackName,
+                type: "road_track",
+                parentId: null,
+                order: this.game.editorHierarchy.getChildren(null).length,
+                isGroup: false,
+                customName: trackName
+            });
+        }
+
+        if (this.game.editorExplorer) {
+            this.game.editorExplorer.renderTree();
+        }
+        this.refreshLogicList();
+
+        if (road.roadSettings.checkpoints) road.syncTransformFromMesh();
+
+        // Select the new road in inspector & open panel
+        if (this.game.objectInspector) {
+            this.game.objectInspector.show(road);
+        }
+
+        // Open RoadTrackEditor
+        if (this.roadTrackEditor) {
+            this.roadTrackEditor.open(road, true);
+        }
+        return road;
     }
 
     renderLibraryPanel(container) {
@@ -4849,6 +5050,8 @@ export class ConstructionMenu {
         });
         this.editorTextureGrid = textureGrid;
         textureContainer.appendChild(textureGrid);
+        this.animatedTexturePicker = new AnimatedTexturePicker(path => this.updateDraftTexture(path));
+        textureContainer.append(this.animatedTexturePicker.element);
 
         const customTextureTitle = document.createElement("span");
         customTextureTitle.textContent = "Tus texturas subidas:";
@@ -5590,10 +5793,12 @@ export class ConstructionMenu {
 
         this.projectileTypeSelect.appendChild(optionBullet);
         this.projectileTypeSelect.appendChild(optionBall);
+        this.projectileTypeSelect.add(new Option("Líquido", "liquid"));
 
         this.projectileTypeSelect.addEventListener("change", (e) => {
             if (this.currentDraftItem && this.currentDraftItem.type === "weapon") {
                 this.currentDraftItem.projectileType = e.target.value;
+                this.refreshBlast?.();
             }
         });
 
@@ -5628,7 +5833,7 @@ export class ConstructionMenu {
         trajectoryRow.style.justifyContent = "space-between";
 
         const trajectoryLabel = document.createElement("span");
-        trajectoryLabel.textContent = "Línea de Trayectoria (Roja):";
+        trajectoryLabel.textContent = "Línea de trayectoria:";
 
         this.trajectoryInput = document.createElement("input");
         this.trajectoryInput.type = "checkbox";
@@ -5657,6 +5862,7 @@ export class ConstructionMenu {
         this.reboteInput.addEventListener("change", (e) => {
             if (this.currentDraftItem && this.currentDraftItem.type === "weapon") {
                 this.currentDraftItem.rebote = e.target.checked;
+                this.refreshBlast?.();
             }
         });
 
@@ -5764,7 +5970,7 @@ export class ConstructionMenu {
         this.tracerCollisionSelect = document.createElement("select");
         this.tracerCollisionSelect.style.cssText = this.projectileTypeSelect.style.cssText;
 
-        ["Ninguno", "Bubble Explosion", "Cartoon Bang", "Dollar Bill Shower", "Cartoon Blood Splash", "Cartoon Fireball Explosion", "Cartoon Purple Lightning", "Explosión de Gas Azul"].forEach(opt => {
+        ["Ninguno", "Bubble Explosion", "Cartoon Bang", "Dollar Bill Shower", "Cartoon Blood Splash", "Cartoon Fireball Explosion", "Cartoon Purple Lightning", "Explosión de Gas Azul", ...impactResources.keys()].forEach(opt => {
             const el = document.createElement("option");
             el.value = opt;
             el.textContent = opt;
@@ -5792,7 +5998,7 @@ export class ConstructionMenu {
         this.customImpactSelect = document.createElement("select");
         this.customImpactSelect.style.cssText = this.projectileTypeSelect.style.cssText;
 
-        ["Ninguno", "Bubble Explosion", "Cartoon Bang", "Dollar Bill Shower", "Cartoon Blood Splash", "Cartoon Fireball Explosion", "Cartoon Purple Lightning", "Explosión de Gas Azul"].forEach(opt => {
+        ["Ninguno", "Bubble Explosion", "Cartoon Bang", "Dollar Bill Shower", "Cartoon Blood Splash", "Cartoon Fireball Explosion", "Cartoon Purple Lightning", "Explosión de Gas Azul", ...impactResources.keys()].forEach(opt => {
             const el = document.createElement("option");
             el.value = opt;
             el.textContent = opt;
@@ -5930,13 +6136,19 @@ export class ConstructionMenu {
         weaponControlsContainer.appendChild(projectileTypeRow);
         weaponControlsContainer.appendChild(tracerRow);
         weaponControlsContainer.appendChild(trajectoryRow);
+        this.shotSettings = document.createElement("div");
+        weaponControlsContainer.appendChild(this.shotSettings);
         weaponControlsContainer.appendChild(reboteRow);
+        this.blastSettings = document.createElement("div");
+        weaponControlsContainer.appendChild(this.blastSettings);
         weaponControlsContainer.appendChild(impactRow);
         weaponControlsContainer.appendChild(customTracerRow);
         weaponControlsContainer.appendChild(tracerStayForeverRow);
         weaponControlsContainer.appendChild(tracerDestroyRow);
         weaponControlsContainer.appendChild(tracerCollisionRow);
         weaponControlsContainer.appendChild(customImpactRow);
+        this.effectScales = document.createElement("div");
+        weaponControlsContainer.appendChild(this.effectScales);
         weaponControlsContainer.appendChild(playerImpulseUpRow);
         weaponControlsContainer.appendChild(playerImpulseUpForceRow);
         weaponControlsContainer.appendChild(playerImpulseUpAirRedRow);
@@ -6298,6 +6510,26 @@ export class ConstructionMenu {
         container.appendChild(this.panelEditor);
     }
 
+    refreshShotControls() {
+        if (!this.shotSettings) return;
+        const expanded = this.shotSettings.firstElementChild?.open ?? false;
+        this.shotSettings.replaceChildren();
+        this.blastSettings.replaceChildren();
+        this.effectScales.replaceChildren();
+        this.refreshBlast = null;
+        if (this.currentDraftItem instanceof GunItem) {
+            const weapon = this.currentDraftItem;
+            this.shotSettings.append(shotControls(weapon, expanded));
+            const blast = blastControls(weapon);
+            const liquid = liquidControls(weapon, undefined, this.game?.playerConfigManager?.getCurrentProfile());
+            this.blastSettings.append(liquid.card, blast.card);
+            liquid.card.addEventListener("bouncechange", blast.refresh);
+            this.refreshBlast = () => { liquid.refresh(); blast.refresh(); };
+            this.effectScales.append(effectScale(weapon, "impactScale", "Escala de impacto"),
+                effectScale(weapon, "tracerScale", "Escala de estela"), effectScale(weapon, "collisionScale", "Escala de colisión"));
+        }
+    }
+
     selectItem(baseItem) {
         this.selectedItem = baseItem;
 
@@ -6334,6 +6566,7 @@ export class ConstructionMenu {
             this.dropInput.value = baseItem.bulletDrop !== undefined ? baseItem.bulletDrop : 1.0;
             this.tracerInput.checked = baseItem.hasTracer !== undefined ? baseItem.hasTracer : false;
             this.trajectoryInput.checked = baseItem.hasTrajectoryLine !== undefined ? baseItem.hasTrajectoryLine : false;
+            this.refreshShotControls();
 
             // Set rebote from item, defaulting to true if it's a "ball", otherwise false
             let defaultRebote = baseItem.projectileType === "ball" ? true : false;
@@ -6552,6 +6785,7 @@ export class ConstructionMenu {
 
         // Marcar el ID base para que el dragstart del card pueda comparar
         this.currentDraftItem._baseId = id;
+        this.animatedTexturePicker?.refresh(texturePath);
 
         // Init Image
         if (this.editorImg) {
@@ -6734,7 +6968,7 @@ export class ConstructionMenu {
     updateLogicControls(baseItem) {
         this.editorLogicControlsContainer.innerHTML = "";
 
-        const logicTypes = ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", "target", "impulse_jump", "impulse_lateral", "impulse_neon", "gravity_pad", "fuel_zone", "farming_zone", "gravity_sphere", "logic_camera", "camera_panel", "damage_controller", "logic_light"];
+        const logicTypes = ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", CHECKPOINT, PAINT_AREA, "target", "impulse_jump", "impulse_lateral", "impulse_neon", "gravity_pad", "fuel_zone", "farming_zone", "gravity_sphere", "logic_camera", "camera_panel", "damage_controller", "logic_light"];
         if (!logicTypes.includes(baseItem.type) && !baseItem.logicProperties && baseItem.type !== "motorbike") {
             this.editorLogicControlsContainer.style.display = "none";
             this.restoreDefaultEditorControls();
@@ -6760,7 +6994,17 @@ export class ConstructionMenu {
         header.style.cssText = "font-weight: bold; color: #ffaa00; border-bottom: 1px dashed #555; padding-bottom: 5px; margin-bottom: 10px; font-size: 14px; text-align: left; width: 100%;";
         this.editorLogicControlsContainer.appendChild(header);
 
-        if (type === "spawn_point") {
+        if (isShaderProp(type)) {
+            header.textContent = "Material del objeto";
+            for (const { key, label, min, max, initial } of shaderControls(type)) {
+                this.createLogicDraftInput(this.editorLogicControlsContainer, label, key, "number", initial, max, min);
+            }
+        } else if (type === "grass") {
+            header.textContent = "Propiedades de la Grama";
+            for (const ctrl of GRASS_CONTROLS) {
+                this.createLogicDraftInput(this.editorLogicControlsContainer, ctrl.label, ctrl.key, ctrl.type, ctrl.initial, ctrl.max, ctrl.min ?? 0);
+            }
+        } else if (type === "spawn_point") {
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Equipo:", "team", "number", 1);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Capacidad:", "capacity", "number", 1);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Orden:", "order", "number", 1);
@@ -6825,10 +7069,22 @@ export class ConstructionMenu {
                 { value: "2", label: "Cada 2s" },
                 { value: "5", label: "Cada 5s" }
             ], "0");
+        } else if(type===PAINT_AREA){
+            areaControls(this.game,this.editorLogicControlsContainer,this.currentDraftItem.logicProperties);
+        } else if (type === CHECKPOINT) {
+            this.createLogicDraftInput(this.editorLogicControlsContainer, "Circuito", "circuitName", "text", "Circuito 1");
+            this.createLogicDraftSelect(this.editorLogicControlsContainer, "Detección", "detection", [
+                { value: "touch", label: "Al tocar" }, { value: "center", label: "Al entrar el centro" }
+            ], "touch");
+            const hint = document.createElement("small");
+            hint.textContent = "Coloca los puntos en orden. Abre la lógica de cualquier punto para editar todo el circuito.";
+            this.editorLogicControlsContainer.appendChild(hint);
         } else if (type === "interactive_collision") {
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Travesable (Sin colisión):", "isTraversable", "boolean", false);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Disparar al Tocar:", "triggerOnTouch", "boolean", false);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Disparar al Entrar:", "triggerOnEnter", "boolean", false);
+            this.createLogicDraftInput(this.editorLogicControlsContainer, "Actuar como Checkpoint:", "isCheckpoint", "boolean", false);
+            this.createLogicDraftInput(this.editorLogicControlsContainer, "Trampa Mortal (Kill Player):", "killPlayer", "boolean", false);
         } else if (type === "target") {
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Anillos:", "rings", "number", 3);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Daño Base:", "baseDamage", "number", 10);
@@ -6876,7 +7132,7 @@ export class ConstructionMenu {
         }
     }
 
-    createLogicDraftInput(container, labelText, key, type, defaultValue) {
+    createLogicDraftInput(container, labelText, key, type, defaultValue, max = undefined, min = 0) {
         const row = document.createElement("div");
         row.style.cssText = "display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-bottom:5px; width: 100%;";
 
@@ -6902,8 +7158,16 @@ export class ConstructionMenu {
             input.type = "number";
             input.step = "0.1";
             input.value = currentVal;
+            if (max !== undefined) {
+                input.setAttribute("aria-label", labelText);
+                input.step = "0.05";
+                input.min = String(min);
+                input.max = String(max);
+                input.onchange = () => { input.value = String(this.currentDraftItem.logicProperties[key]); };
+            }
             input.addEventListener("input", (e) => {
-                const val = parseFloat(e.target.value);
+                const parsed = parseFloat(e.target.value);
+                const val = max === undefined ? parsed : THREE.MathUtils.clamp(parsed, min, max);
                 if (!isNaN(val)) {
                     this.currentDraftItem.logicProperties[key] = val;
                 }
@@ -6916,6 +7180,16 @@ export class ConstructionMenu {
             input.style.cursor = "pointer";
             input.addEventListener("change", (e) => {
                 this.currentDraftItem.logicProperties[key] = e.target.checked;
+            });
+        } else if (type === "color") {
+            input.type = "color";
+            input.value = String(currentVal).startsWith("#") ? String(currentVal) : "#44aa00";
+            input.style.width = "50px";
+            input.style.height = "26px";
+            input.style.padding = "0";
+            input.style.cursor = "pointer";
+            input.addEventListener("input", (e) => {
+                this.currentDraftItem.logicProperties[key] = e.target.value;
             });
         } else {
             input.type = "text";
@@ -7226,6 +7500,7 @@ export class ConstructionMenu {
     updateDraftTexture(texturePath, textureAssetId = null) {
         if (!this.currentDraftItem) return;
         this.currentDraftItem.texturePath = texturePath;
+        this.animatedTexturePicker?.refresh(texturePath);
         this.currentDraftItem.textureAssetId = textureAssetId;
         if (!this.currentDraftItem.textureSettings) {
             this.currentDraftItem.textureSettings = getDefaultTextureSettings();
@@ -7313,55 +7588,17 @@ export class ConstructionMenu {
     toggle() {
         this.isVisible = !this.isVisible;
         this.container.style.display = this.isVisible ? "flex" : "none";
+        if (!this.isVisible) this.landscapePanel?.dispose(); // an unsaved landscape preview does not outlive the menu
 
         if (this.isVisible) {
+            if (this.contentSettings.style.display === "flex") this.rimPanel?.refresh();
             // Auto-refresh if Logic Tab is active
             if (this.contentLogic.style.display === "flex") {
                 this.refreshLogicList();
             }
         }
 
-        // Pause Game Input / Pointer Lock
-        if (this.isVisible) {
-            if (this.game.cameraController) {
-                this.game.cameraController.setUIOpen(true);
-            }
-            document.exitPointerLock();
-            if (this.game.inputManager) {
-                this.game.inputManager.enabled = false;
-                if (this.game.inputManager.reset) this.game.inputManager.reset();
-                this.game.isMouseDown = false;
-            }
-        } else {
-            if (this.game.cameraController) {
-                this.game.cameraController.setUIOpen(false);
-            }
-            // Resume
-            if (this.game.inputManager) {
-                this.game.inputManager.enabled = true;
-                if (this.game.inputManager.reset) this.game.inputManager.reset();
-            }
-
-            // Re-request pointer lock after a small delay to ensure browser handles it
-            setTimeout(() => {
-                if (this.game.cameraController) {
-                    this.game.cameraController.lock();
-                } else {
-                    try {
-                        const promise = document.body.requestPointerLock();
-                        if (promise && typeof promise.catch === "function") {
-                            promise.catch((err) => {
-                                if (err.name !== "NotAllowedError" && err.name !== "SecurityError") {
-                                    console.warn("[ConstructionMenu] requestPointerLock failed:", err);
-                                }
-                            });
-                        }
-                    } catch (err) {
-                        console.warn("[ConstructionMenu] requestPointerLock threw error:", err);
-                    }
-                }
-            }, 100);
-        }
+        this.game.updateEditorInteractionMode?.();
     }
 
     refreshLogicList() {
@@ -7399,6 +7636,8 @@ export class ConstructionMenu {
                 type = "movement_object";
             } else if (obj.userData.mapObjectType === "damage_controller" || (obj.userData.logicProperties && obj.userData.logicProperties.enableDamage === true)) {
                 type = "damage_controller";
+            } else if (obj.userData.mapObjectType === "road_track") {
+                type = "road_track";
             } else {
                 // Fallback to base type if it has some other unknown logic
                 type = obj.userData.mapObjectType || "Desconocido";
@@ -7441,7 +7680,7 @@ export class ConstructionMenu {
                     displayName = `${baseName} #${index + 1}`;
                 }
 
-                itemRow.textContent = displayName;
+                itemRow.textContent = type === CHECKPOINT ? `${obj.userData.logicProperties.circuitName} · ${displayName}` : displayName;
                 itemRow.style.cssText = "padding: 6px; background: #2a2a2a; cursor: pointer; border-radius: 4px; font-size: 14px; user-select: none;";
 
                 // Pre-highlight if selected
@@ -7513,8 +7752,11 @@ export class ConstructionMenu {
                         if (!obj.userData.logicProperties) obj.userData.logicProperties = {};
 
                         // Set requested properties
-                        obj.userData.logicProperties.signalName = newName;
+                        if (obj.userData.mapObjectType === CHECKPOINT) {
+                            obj.userData.customName = newName;
+                        } else obj.userData.logicProperties.signalName = newName;
                         obj.userData.logicProperties.name = newName;
+                        if (obj.userData.mapObjectType === CHECKPOINT) this.game.broadcastObjectUpdate(obj);
 
                         // Refresh to show new name and restore UI
                         this.refreshLogicList();

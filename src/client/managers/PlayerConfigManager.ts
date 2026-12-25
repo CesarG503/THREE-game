@@ -1,3 +1,4 @@
+import { ensureRaceHUDDefaults } from "../ui/modules/RaceHUD";
 import { ensureVehicleHUDDefaults } from '../ui/modules/VehicleHUD';
 import { DEFAULT_POLYGON_SKIN_URL, getSelectedSkin } from "../platform/skinPreferences";
 import { getStoredAuth } from "../platform/auth";
@@ -12,6 +13,7 @@ const DEFAULT_VISUAL_RULE = {
 export function ensureStaminaHUDDefaults(hudSettings: any) {
     if (!hudSettings) return;
     ensureVehicleHUDDefaults(hudSettings);
+    ensureRaceHUDDefaults(hudSettings);
 
     if (hudSettings.showStamina === undefined) {
         hudSettings.showStamina = true;
@@ -333,7 +335,7 @@ export class PlayerConfigManager {
             runRequireFullStamina: true,
             jumpForce: 10,
             respawns: -1,
-            color: "#" + Math.floor(Math.random() * 16777215).toString(16),
+            color: "#" + Math.floor(Math.random() * 16777215).toString(16).padStart(6,"0"),
             canFly: false,
             maxMultiJumps: 1,
             jumpAnimationType: "none",

@@ -67,14 +67,21 @@ export class ActorTalkView {
     bubble.name.textContent = name; bubble.text.textContent = text;
   }
 
+  /** What is left of the window: Actors Studio covers the edges. */
+  private free() {
+    const px = (name: string) => parseFloat(document.body.style.getPropertyValue?.(name)) || 0;
+    return { left: px('--vas-left') + 12, top: px('--vas-top') + 12, right: window.innerWidth - px('--vas-right') - 12, bottom: window.innerHeight - px('--vas-bottom') - 12 };
+  }
+
   moveBubble(id: string, at: ScreenPoint): void {
     const bubble = this.bubbles.get(id);
     if (!bubble) return;
     bubble.node.style.visibility = at.visible ? 'visible' : 'hidden';
     if (!at.visible) return;
     const rect = bubble.node.getBoundingClientRect();
-    const x = Math.max(12, Math.min(at.x - rect.width / 2, window.innerWidth - rect.width - 12));
-    const y = Math.max(12, Math.min(at.y - rect.height, window.innerHeight - rect.height - 12));
+    const free = this.free();
+    const x = Math.max(free.left, Math.min(at.x - rect.width / 2, free.right - rect.width));
+    const y = Math.max(free.top, Math.min(at.y - rect.height, free.bottom - rect.height));
     bubble.node.style.transform = `translate(${x}px, ${y}px)`;
   }
 
@@ -130,11 +137,11 @@ export class ActorTalkView {
     const { dialog } = this;
     if (!dialog?.classList.contains('vat-over')) return;
     if (!at.visible) { dialog.style.cssText = ''; return; }
-    const { width, height } = dialog.getBoundingClientRect(), clamp = (value: number, size: number, limit: number) => Math.round(Math.max(12, Math.min(value, limit - size - 12)));
+    const { width, height } = dialog.getBoundingClientRect(), free = this.free(), clamp = (value: number, size: number, from: number, to: number) => Math.round(Math.max(from, Math.min(value, to - size)));
     const panel = parseFloat(getComputedStyle(document.body).getPropertyValue('--va-panel')) || 0;
-    const right = window.innerWidth - panel, half = at.half ?? 0, above = at.y - height >= 12;
-    const beside = at.x + half + width + 12 <= right ? at.x + half : at.x - half - width >= 12 ? at.x - half - width : at.x - width / 2;
-    dialog.style.cssText = `left:${clamp(above ? at.x - width / 2 : beside, width, right)}px;top:${clamp(above ? at.y - height : at.y, height, window.innerHeight)}px;bottom:auto;transform:none`;
+    const right = free.right - (free.top > 12 ? 0 : panel), half = at.half ?? 0, above = at.y - height >= free.top;
+    const beside = at.x + half + width <= right ? at.x + half : at.x - half - width >= free.left ? at.x - half - width : at.x - width / 2;
+    dialog.style.cssText = `left:${clamp(above ? at.x - width / 2 : beside, width, free.left, right)}px;top:${clamp(above ? at.y - height : at.y, height, free.top, free.bottom)}px;bottom:auto;transform:none`;
   }
 
   closeTalk(): void {

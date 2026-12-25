@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { ACTOR_OBJECT_TYPE } from "../../../server/shared/actorContract";
 import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 
@@ -273,12 +274,20 @@ export class TransformGizmo {
 		this.setMode("curvature");
 	}
 
+	private get isActor() { return this.target?.userData.mapObjectType === ACTOR_OBJECT_TYPE; }
+	/** The handle that was pulled decides, and the whole character grows with it. */
+	private actorFactor() {
+		const { x, y, z } = this.proxy.scale;
+		return [x, y, z].reduce((far, value) => Math.abs(value - 1) > Math.abs(far - 1) ? value : far, 1);
+	}
 	private updateModeVisuals() {
 		const curve = normalizeCurvature(this.target?.userData.originalScale?.curvature);
 		const axis = this.curvatureOriginEditing ? curve.axis : curve.direction;
-		this.controls.showX = !this.curvatureActive || axis === "x";
+		// A character always stands upright: it only turns around itself.
+		const upright = this.isActor && this.controls.mode === "rotate";
+		this.controls.showX = !upright && (!this.curvatureActive || axis === "x");
 		this.controls.showY = !this.curvatureActive || axis === "y";
-		this.controls.showZ = !this.curvatureActive || axis === "z";
+		this.controls.showZ = !upright && (!this.curvatureActive || axis === "z");
 	}
 
 	private pointerRay(event: PointerEvent) {
@@ -424,7 +433,9 @@ export class TransformGizmo {
 
 		this.target.userData.isGizmoDragging = false;
 
-		if (this.dragState.mode === "scale") {
+		if (this.dragState.mode === "scale" && this.isActor) {
+			this.game.actorPanel?.scaleBy(this.target, this.actorFactor(), true);
+		} else if (this.dragState.mode === "scale") {
 			this.inspector.applyGizmoDimensions?.(this.getPreviewDimensions(), this.dragState.dimensionsStart);
 		} else {
 			this.inspector.applyGizmoTransform?.(this.target, this.dragState.mode);
@@ -557,6 +568,8 @@ export class TransformGizmo {
 
 			this.inspector.applyGizmoTransform?.(this.target, mode);
 			this.inspector.syncTransformInputs?.();
+		} else if (mode === "scale" && this.isActor) {
+			this.game.actorPanel?.scaleBy(this.target, this.actorFactor(), false);
 		} else if (mode === "scale") {
 			this.inspector.previewGizmoDimensions?.(this.getPreviewDimensions());
 		}

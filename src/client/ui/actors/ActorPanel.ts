@@ -1,5 +1,5 @@
 import { ACTOR_LIMITS, ACTOR_OBJECT_TYPE, normalizeActor, type ActorDefinition } from "../../../../server/shared/actorContract";
-import { createActorEditor } from "./actorEditing";
+import { createActorEditor, type EditSession } from "./actorEditing";
 import { ActorPortrait } from "./ActorPortrait";
 import { ActorCharacterTab } from "./ActorCharacterTab";
 import { ActorRoutineTab } from "./ActorRoutineTab";
@@ -224,6 +224,16 @@ export class ActorPanel implements ActorPanelContext {
 	openRouteView() { this.active = "routine"; this.routine.openDirector(); }
 	closeRouteView() { this.routine.closeDirector(); }
 	frameRoute() { this.routine.frameRoute(); }
+
+	private scaling: { session: EditSession<ActorDefinition>; from: ActorDefinition } | null = null;
+	/** The scale handles of the map change the same size as the slider, live and as one step of the history. */
+	scaleBy(object: any, factor: number, done: boolean) {
+		const from = this.scaling?.from ?? normalizeActor(object.userData.logicProperties?.actor);
+		this.scaling ??= { from, session: this.editor.beginActorEdit(object, "Cambiar tamaño") };
+		const { scaleMin, scaleMax } = ACTOR_LIMITS;
+		this.scaling.session.preview({ ...from, scale: Math.min(scaleMax, Math.max(scaleMin, Math.round(from.scale * Math.max(0, factor) * 100) / 100)) });
+		if (done) { this.scaling.session.commit(); this.scaling = null; }
+	}
 
 	openTab(id: string) { this.active = id; this.body.scrollTop = 0; this.refresh(); }
 

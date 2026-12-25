@@ -228,7 +228,9 @@ export class ActorRoutineTab implements ActorPanelTab {
 		this.pickOther({
 			hint: "Hacé clic en el objeto que va a usar",
 			onObject: (object) => {
-				if (object === this.ctx.object || object.userData.mapObjectType === "viper_actor") return;
+				if (object === this.ctx.object || object.userData.mapObjectType === "viper_actor") return "Ese es un personaje: elegí un objeto, como una mesa o una cama";
+				const size = new THREE.Box3().setFromObject(object).getSize(new THREE.Vector3());
+				if (!objectPlaces(object).length && size.y < 0.4 && size.x * size.z > 4) return "Ese es el piso: elegí un objeto, como una mesa o una cama";
 				this.ctx.overlay.endPick();
 				let place = objectPlaces(object)[0];
 				if (!place) {
@@ -239,8 +241,9 @@ export class ActorRoutineTab implements ActorPanelTab {
 				this.edit("Agregar lugar a la ruta", addPoint(this.ctx.definition, this.routine.id, { objectId: object.userData.uuid, placeId: place.id }));
 				this.selectPoint(this.routine.points.find((point) => !before.has(point.id))?.id ?? null);
 			},
-			onEnd: () => this.ctx.refresh(),
+			onEnd: () => { this.ctx.game.actorStudio?.pickingPlace(false); this.ctx.refresh(); },
 		});
+		this.ctx.game.actorStudio?.pickingPlace(true);
 		this.ctx.refresh();
 	}
 

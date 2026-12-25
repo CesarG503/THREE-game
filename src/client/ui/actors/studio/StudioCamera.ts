@@ -34,7 +34,7 @@ const FAST = 3;
 const EMPTY_DISTANCE = 10;
 const MIN_ORBIT = 1;
 const MAX_ORBIT = 60;
-const LENS_RADIUS = 0.25;
+const LENS_RADIUS = 0.35;
 /** Degrees tried around the character, closest to the current view first. */
 const FOCUS_TURNS = [0, 30, -30, 60, -60, 90, -90, 135, -135, 180];
 const MOVE_KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE"];

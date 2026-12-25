@@ -3,6 +3,7 @@ import { ACTOR_OBJECT_TYPE } from "../../../../../server/shared/actorContract";
 import { getMap, type PlatformMap } from "../../../platform/api";
 import { savePlatformMapForRoom } from "../../../platform/mapRuntime";
 import type { StudioIconName } from "../../studio/StudioIcons";
+import { yawOf } from "../../../actors/ActorBody";
 import { objectPlaces } from "../actorPlaces";
 import { button, el, icon, rerender } from "../actorUi";
 import { ActorSequenceBar } from "./ActorSequenceBar";
@@ -64,7 +65,7 @@ export class ActorStudio {
 	private savedHead: unknown = null;
 	private saving = false;
 	private saveError = "";
-	private ownBody: THREE.Object3D | null = null;
+	private unseen: THREE.Object3D[] = [];
 	private shown = "";
 	private onSaved = () => { this.savedHead = this.game.editorHistory?.head ?? null; this.saveError = ""; };
 
@@ -98,7 +99,7 @@ export class ActorStudio {
 		if (box.isEmpty()) return null;
 		const position = box.getCenter(new THREE.Vector3()), height = Math.max(0.4, box.max.y - box.min.y);
 		position.y = box.min.y;
-		return { position, yaw: object.rotation.y, height, model: null };
+		return { position, yaw: yawOf(object), height, model: null };
 	}
 
 	// ---- open and close ----
@@ -153,7 +154,7 @@ export class ActorStudio {
 		this.root.remove();
 		this.root = null;
 		document.body.classList.remove("viper-actor-studio-open");
-		for (const side of ["left", "right", "bottom"]) document.body.style.removeProperty(`--vas-${side}`);
+		for (const side of ["left", "right", "top", "bottom"]) document.body.style.removeProperty(`--vas-${side}`);
 		if (game.actorDirector) game.actorDirector.insets = null;
 		if (this.slot !== null) game.inventoryManager?.selectSlot(this.slot);
 		this.slot = null;
@@ -225,7 +226,14 @@ export class ActorStudio {
 		this.buildCameraBar();
 		this.showGuide(!read(GUIDE_KEY));
 		this.events = new AbortController();
-		window.addEventListener("resize", () => this.applyLayout(), { signal: this.events.signal });
+		let wide = window.innerWidth > NARROW;
+		window.addEventListener("resize", () => {
+			const was = wide;
+			wide = window.innerWidth > NARROW;
+			// Turned into a small window, two sheets would cover everything.
+			if (was && !wide) this.root!.dataset.left = this.root!.dataset.right = "off";
+			this.applyLayout();
+		}, { signal: this.events.signal });
 		let layout: any = {};
 		try { layout = JSON.parse(read(LAYOUT_KEY) ?? "{}"); } catch { /* damaged value: everything open */ }
 		const narrow = window.innerWidth <= NARROW;
@@ -250,7 +258,7 @@ export class ActorStudio {
 		const narrow = window.innerWidth <= NARROW;
 		const width = (selector: string) => narrow ? 0 : this.root!.querySelector<HTMLElement>(selector)!.offsetWidth;
 		const insets = { left: width(".vas-side"), right: width(".vas-inspector"), top: 58, bottom: this.root.querySelector<HTMLElement>(".vas-bottom")!.offsetHeight };
-		for (const side of ["left", "right", "bottom"] as Side[]) document.body.style.setProperty(`--vas-${side}`, `${insets[side]}px`);
+		for (const side of ["left", "right", "top", "bottom"] as const) document.body.style.setProperty(`--vas-${side}`, `${insets[side]}px`);
 		this.camera.setInsets(insets);
 		if (this.game.actorDirector) this.game.actorDirector.insets = insets;
 		this.shown = "";
@@ -324,6 +332,8 @@ export class ActorStudio {
 		this.game.interaction?.sync();
 		this.shown = "";
 	}
+	/** The panel can ask for an object by itself, also from above. */
+	pickingPlace(on: boolean) { if (this.isOpen) { this.tool = on ? "places" : this.view === "top" ? "route" : "select"; this.shown = ""; } }
 	setView(view: StudioView): boolean {
 		if (view === this.view) return true;
 		if (view !== "free" && (view === "orbit" ? !this.object : !this.actorId)) { this.notify("Elegí primero un personaje."); return false; }
@@ -364,6 +374,7 @@ export class ActorStudio {
 		else this.notify("Elegí primero un personaje.");
 	}
 	private step(direction: "undo" | "redo") {
+		this.hideToast();
 		this.game.editorHistory[direction]();
 		this.game.editorExplorer?.renderTree?.();
 		this.panel.refresh();
@@ -416,10 +427,14 @@ export class ActorStudio {
 		this.camera.beforeRender();
 		// The creator's own body stands right where the camera starts. Farther away it is one more thing on the map.
 		const own = this.game.character?.getActiveModelGroup?.(), at = this.game.character?.getPosition?.();
-		if (own?.visible && at && this.game.sceneManager.camera.position.distanceTo(at) < OWN_BODY_ROOM) { this.ownBody = own; own.visible = false; }
+		if (own?.visible && at && this.game.sceneManager.camera.position.distanceTo(at) < OWN_BODY_ROOM) this.unseen.push(own);
+		// Where players appear is a guide for building: here it only covers the stage. From above it helps to find one's way.
+		if (this.view !== "top") for (const object of this.game.sceneManager.scene.children as THREE.Object3D[]) if (object.visible && object.userData.mapObjectType === "spawn_point") this.unseen.push(object);
+		for (const object of this.unseen) object.visible = false;
 	}
 	afterRender() {
-		if (this.ownBody) { this.ownBody.visible = true; this.ownBody = null; }
+		for (const object of this.unseen) object.visible = true;
+		this.unseen.length = 0;
 		if (this.isOpen) this.camera.afterRender();
 	}
 

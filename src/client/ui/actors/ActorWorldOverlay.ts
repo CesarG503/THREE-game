@@ -21,7 +21,8 @@ export interface WorldLine { id: string; path: THREE.Vector3[]; ok: boolean; das
 export interface WorldPick {
 	hint: string;
 	onFloor?(point: THREE.Vector3): void;
-	onObject?(object: THREE.Object3D): void;
+	/** Returns why that object is not the one, or nothing when it is. */
+	onObject?(object: THREE.Object3D): string | void;
 	/** The floor must have room for a character of this size. */
 	standing?: number;
 	/** Markers keep working while this is on: drag, insert and select without leaving it. */
@@ -176,7 +177,7 @@ export class ActorWorldOverlay {
 		let reason = "";
 		if (mode.onObject) {
 			const hit = this.objectUnder();
-			if (hit) mode.onObject(hit); else reason = "Hacé clic sobre un objeto que hayas construido";
+			if (hit) reason = mode.onObject(hit) || ""; else reason = "Hacé clic sobre un objeto que hayas construido";
 		} else {
 			const from = this.game.actorDirector?.floorRay(ray) ?? ray;
 			const floor = mode.standing ? pickStandable(this.game.world, from, mode.standing) : pickFloor(this.game.world, from);

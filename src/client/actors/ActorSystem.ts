@@ -1,7 +1,7 @@
 import { fadeCharacter, fadeStep } from "../camera/characterFade";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { ActorBody } from "./ActorBody";
+import { ActorBody, yawOf } from "./ActorBody";
 import { ActorNet, type ActorRole } from "./ActorNet";
 import { ActorReactions } from "./ActorReactions";
 import { ActorRunner, type ActorWorld } from "./ActorRunner";
@@ -379,7 +379,7 @@ export class ActorSystem {
 	private goHome(entry: Entry) {
 		entry.runner.dispose();
 		this.stopEmote(entry);
-		entry.body.placeAt(entry.object.position, entry.object.rotation.y);
+		entry.body.placeAt(entry.object.position, yawOf(entry.object));
 		entry.talking = entry.talker = null;
 		entry.gesture = null;
 		entry.shotEmote = false;

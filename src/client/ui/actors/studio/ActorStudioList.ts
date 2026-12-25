@@ -1,5 +1,7 @@
 ﻿import * as THREE from "three";
-import { ACTOR_OBJECT_TYPE, createDefaultActor } from "../../../../../server/shared/actorContract";
+import { ACTOR_LIMITS, ACTOR_OBJECT_TYPE, createDefaultActor } from "../../../../../server/shared/actorContract";
+import { yawOf } from "../../../actors/ActorBody";
+import { checkWalk, pickStandable } from "../../../actors/actorPath";
 import { recordCreated, removeRecoverable } from "../../../editor/history/objectHistory";
 import { createActorEditor } from "../actorEditing";
 import { button, el, icon, rerender } from "../actorUi";
@@ -75,17 +77,31 @@ export class ActorStudioList {
     });
   }
 
-  private async place(point: THREE.Vector3): Promise<void> {
+  /** Free floor next to a character that can be reached from it, so a copy never lands on the other side of a wall. */
+  private beside(object: any): THREE.Vector3 | null {
+    const { world } = this.game, scale = object.userData.logicProperties?.actor?.scale || 1;
+    if (!world?.castRay) return null;
+    for (const distance of [1, 1.5, 2]) for (let i = 0; i < 8; i++) {
+      const angle = yawOf(object) + Math.PI / 2 + i * Math.PI / 4;
+      const from = object.position.clone().add(new THREE.Vector3(Math.sin(angle) * distance * scale, 0.6, Math.cos(angle) * distance * scale));
+      const { point } = pickStandable(world, new THREE.Ray(from, new THREE.Vector3(0, -1, 0)), scale);
+      if (point && Math.abs(point.y - object.position.y) < 0.6 && checkWalk(world, object.position, point, scale).ok) return point;
+    }
+    return null;
+  }
+
+  private async place(point: THREE.Vector3, original?: any): Promise<void> {
     const { MapObjectItem } = await import("../../../items/MapObjectItem");
     if (this.disposed) return;
     const names = new Set(this.actors().map((object) => normalize(this.name(object))));
-    let name = "Personaje", index = 2;
-    while (names.has(normalize(name))) name = `Personaje ${index++}`;
+    const base = original ? this.name(original).replace(/ \d+$/, "").slice(0, ACTOR_LIMITS.name - 4) : "Personaje";
+    let name = base, index = 2;
+    while (names.has(normalize(name))) name = `${base} ${index++}`;
     const item = new MapObjectItem("viper_actor", "Personaje", "viper_actor", "", 0x88aaff, { x: 0.8, y: 1.8, z: 0.8 });
-    item.logicProperties = { actor: { ...createDefaultActor(), name } };
+    item.logicProperties = { actor: { ...(original ? structuredClone(original.userData.logicProperties.actor) : createDefaultActor()), name } };
     const scene = this.game.sceneManager.scene, before = new Set(scene.children);
     const viewer = this.game.sceneManager.camera.position;
-    item.createObjectInWorld(scene, this.game.world, point, new THREE.Euler(0, Math.atan2(viewer.x - point.x, viewer.z - point.z), 0));
+    item.createObjectInWorld(scene, this.game.world, point, new THREE.Euler(0, original ? yawOf(original) : Math.atan2(viewer.x - point.x, viewer.z - point.z), 0));
     const object = scene.children.find((child: any) => !before.has(child) && child.userData?.mapObjectType === ACTOR_OBJECT_TYPE);
     if (!object) return;
     object.userData.customName = name;
@@ -102,8 +118,11 @@ export class ActorStudioList {
   }
 
   duplicate(uuid: string): void {
-    if (!this.actors().some((object) => object.userData.uuid === uuid)) return;
+    const object = this.actors().find((actor) => actor.userData.uuid === uuid);
+    if (!object) return;
     this.hooks.select(uuid);
+    const spot = this.beside(object);
+    if (spot) { void this.place(spot, object); return; }
     this.game.editorExplorer.handleDuplicate();
     this.refresh();
   }

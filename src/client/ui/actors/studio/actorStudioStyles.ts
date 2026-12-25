@@ -13,7 +13,7 @@ const CSS_TEXT = `
 .vas-inspector { top: 58px; right: 0; bottom: 0; width: 340px; border-left-width: 1px; display: flex; flex-direction: column; }
 .vas-bottom { left: 212px; right: 340px; bottom: 0; height: 150px; border-top-width: 1px; display: flex; flex-direction: column; }
 #viper-actor-studio[data-left=off] .vas-side, #viper-actor-studio[data-right=off] .vas-inspector, #viper-actor-studio[data-bottom=off] .vas-sequence, #viper-actor-studio[data-actor=false] .vas-sequence { display: none; }
-#viper-actor-studio[data-left=off] .vas-bottom { left: 0; } #viper-actor-studio[data-right=off] .vas-bottom { right: 0; } #viper-actor-studio[data-bottom=off] .vas-bottom, #viper-actor-studio[data-actor=false] .vas-bottom { height: 48px; } #viper-actor-studio[data-view=top] .vas-cambar { display: none; }
+#viper-actor-studio[data-left=off] .vas-bottom { left: 0; } #viper-actor-studio[data-right=off] .vas-bottom { right: 0; } #viper-actor-studio[data-bottom=off] .vas-bottom, #viper-actor-studio[data-actor=false] .vas-bottom { height: 48px; } #viper-actor-studio:is([data-view=top], [data-view=pov]) .vas-cambar { display: none; }
 .vas-brand { display: flex; align-items: center; gap: 9px; flex-shrink: 0; margin-right: 4px; } .vas-brand > span { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--va-soft); color: var(--viper-accent); }
 .vas-brand b { font: 700 14px/1.1 var(--viper-font-display); letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
 .vas-group { display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: #0b121c; border: 1px solid var(--va-line); flex-shrink: 0; }
@@ -45,18 +45,20 @@ const CSS_TEXT = `
 #viper-actor-studio #viper-actor-panel { position: static; flex: 1; width: 100%; max-height: none; min-height: 0; border: 0; border-radius: 0; box-shadow: none; background: none; }
 #viper-actor-studio #viper-actor-panel .va-head { height: 124px; } #viper-actor-studio #viper-actor-panel .va-name { width: 138px; } #viper-actor-studio #viper-actor-panel .va-grid { max-height: none; } #viper-actor-studio #viper-actor-panel :is(.va-expand, .va-collapse, .va-close, .va-foot, .va-status, .va-studio) { display: none; }
 #viper-actor-studio #viper-actor-panel .va-tabs { display: grid; grid-template-columns: repeat(4, auto); gap: 0; padding: 4px 6px 0; } #viper-actor-studio #viper-actor-panel .va-tabs button { height: 46px; padding: 0 2px; font-size: 13px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
-#viper-actor-studio #viper-actor-panel .va-point-head small { white-space: normal; }
+#viper-actor-studio #viper-actor-panel .va-point-head :is(b, small) { white-space: normal; overflow-wrap: anywhere; }
 .vas-empty { margin: auto; padding: 24px; text-align: center; color: var(--va-muted); } #viper-actor-panel.open ~ .vas-empty { display: none; }
 body.viper-actor-studio-open :is(#game-hud-layer, #viper-editor-quick, #inventory-container, #crosshair, #viper-gizmo-mode-badge, #chat-hint, #chat-container, #editor-explorer, #aerial-grid-status) { visibility: hidden !important; }
 body:is(.viper-actor-picking, .viper-actor-shot) .vas-guide { display: none; }
 body.viper-actor-studio-open .vat-bubble { z-index: 1120; }
+body.viper-actor-studio-open .vat-dialog { z-index: 1140; left: calc((100vw + var(--vas-left, 0px) - var(--vas-right, 0px)) / 2); bottom: calc(var(--vas-bottom, 0px) + 64px); max-width: calc(100vw - var(--vas-left, 0px) - var(--vas-right, 0px) - 24px); } body.viper-actor-studio-open .vat-dialog.vat-menu { bottom: auto; }
 body.viper-actor-studio-open .va-hintbar { top: 68px; left: calc((100vw + var(--vas-left, 0px) - var(--vas-right, 0px)) / 2); max-width: calc(100vw - var(--vas-left, 0px) - var(--vas-right, 0px) - 110px); }
 @media (max-width: 1720px) { .vas-brand b { display: none; } .vas-group:nth-of-type(4) .vas-tool.short span:not(.va-icon) { display: none; } }
 @media (max-width: 1500px) { .vas-tool.short span:not(.va-icon) { display: none; } }
 @media (max-width: 1440px) { .vas-side { width: 196px; } .vas-bottom { left: 196px; right: 336px; } .vas-inspector { width: 336px; } .vas-handle.left { left: 204px; } .vas-handle.right { right: 344px; } }
 @media (max-width: 1240px) { .vas-tool span:not(.va-icon), .vas-save span { display: none; } }
 @media (max-width: 900px), (pointer: coarse) { .vas-pad { display: grid; } }
-@media (max-width: 900px) { .vas-side, .vas-inspector { width: min(360px, 100vw); z-index: 2; } .vas-bottom { left: 0 !important; right: 0 !important; height: 184px; } .vas-handle.left { left: 8px !important; } .vas-handle.right { right: 8px !important; } #viper-actor-studio:not([data-left=off]) .vas-handle.left, #viper-actor-studio:not([data-right=off]) .vas-handle.right { z-index: 3; top: auto; bottom: 8px; } .vas-cambar { display: none; } .vas-guide { width: calc(100vw - 24px); left: 50%; z-index: 4; } .vas-brand b { display: none; } }
+@media (max-width: 900px) { .vas-side, .vas-inspector { width: min(360px, 100vw); z-index: 2; } .vas-bottom { left: 0 !important; right: 0 !important; } .vas-handle.left { left: 8px !important; } .vas-handle.right { right: 8px !important; } #viper-actor-studio:not([data-left=off]) .vas-handle.left, #viper-actor-studio:not([data-right=off]) .vas-handle.right { z-index: 3; top: auto; bottom: 8px; } .vas-cambar { display: none; } .vas-guide { width: calc(100vw - 24px); left: 50%; z-index: 4; } .vas-brand b { display: none; } .vas-top > .va-btn { position: sticky; right: 0; z-index: 1; } .vas-top > .va-btn.primary { right: 88px; } }
+@media (max-width: 560px) { .vas-top > .va-btn { font-size: 0 !important; gap: 0; width: 42px; padding: 0; justify-content: center; } .vas-top > .va-btn.primary { right: 50px; } }
 `;
 
 export function ensureActorStudioStyles() {

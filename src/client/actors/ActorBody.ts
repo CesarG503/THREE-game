@@ -7,6 +7,9 @@ import type { ActorAppearance, ActorGait } from "../../../server/shared/actorCon
 const TURN_SPEED = 7;
 /** Actors are characters: they collide with the map, not with players or each other, so nobody gets shoved or trapped. */
 const GROUPS = (0x0002 << 16) | 0xfffd;
+/** Where an object faces. `rotation.y` alone is wrong past 90 degrees once the object was turned by a quaternion. */
+export const yawOf = ({ quaternion: { x, y, z, w } }: THREE.Object3D) => Math.atan2(2 * (x * z + w * y), 1 - 2 * (x * x + y * y));
+
 /** Highest step an actor of scale 1 climbs, and how far down it stays glued to the floor. */
 export const ACTOR_STEP = 0.5;
 const MAX_SLOPE_Y = Math.cos((46 * Math.PI) / 180);

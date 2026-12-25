@@ -1,3 +1,4 @@
+import { fadeCharacter } from "../camera/characterFade";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { ActorBody } from "./ActorBody";
@@ -194,6 +195,16 @@ export class ActorSystem {
 		if (!entry) return null;
 		const { routineId, pointIndex, actionId } = entry.runner.state;
 		return { routineId, actionId, pointId: entry.definition.routines.find((r) => r.id === routineId)?.points[pointIndex]?.id ?? null };
+	}
+	/** For one frame, draws see-through whoever stands against the camera: they would cover the whole view. */
+	fadeAgainst(camera: THREE.Vector3): () => void {
+		const undo: (() => void)[] = [];
+		for (const { body } of this.actors.values()) {
+			const feet = body.position, height = body.height, scale = height / 1.8, above = Math.max(0, camera.y - feet.y - height, feet.y - camera.y);
+			const distance = Math.hypot(camera.x - feet.x, camera.z - feet.z, above);
+			if (distance < 1.05 * scale) undo.push(fadeCharacter(body.model, THREE.MathUtils.smoothstep(distance, 0.45 * scale, 1.05 * scale)));
+		}
+		return () => { for (const restore of undo) restore(); };
 	}
 	private isActive(uuid: string) { return this.simulating || (this.previewState.uuid === uuid && this.previewState.status === "playing"); }
 	/** The conversation F would open: the one offered at this point of the routine, or the one for "al hablarle". */

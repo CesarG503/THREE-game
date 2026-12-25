@@ -132,6 +132,7 @@ export class CameraController {
   private stairRoom = 1;
   /** Distance the wheel asked for, while the camera is on its way there. */
   private zoomTarget: number | null = null;
+  private armBlocked = false;
   /** Share of the arm's height given up to pass under a lintel. */
   private armCut = 0;
   /** Part of that offset worth keeping so the camera sees the character from a comfortable distance (eased). */
@@ -539,12 +540,12 @@ export class CameraController {
           delta *= 40;
         }
 
-        // In proportion to the gesture: a wheel notch is about a fifth of the distance, a touchpad moves it bit by bit.
+        // In proportion to the gesture: a wheel notch is about an eighth of the distance, a touchpad moves it bit by bit.
         delta = Math.max(-150, Math.min(150, delta));
-        let from = this.zoomTarget ?? this.thirdPersonDistance;
-        // With a wall holding the camera closer than chosen, coming closer starts from what is on screen.
-        if (delta < 0 && this.currentCollisionDistance < from) from = this.currentCollisionDistance;
-        this.zoomTarget = Math.max(this.minDistance, Math.min(this.maxDistance, from * Math.exp(delta * 0.0018)));
+        // Against a wall there is nowhere to move back to: do not save up a distance that would show later, all at once.
+        if (delta > 0 && this.armBlocked) return;
+        const from = this.zoomTarget ?? this.thirdPersonDistance;
+        this.zoomTarget = Math.max(this.minDistance, Math.min(this.maxDistance, from * Math.exp(delta * 0.0013)));
       }
     }, { passive: false, signal: this.events.signal });
 
@@ -1259,13 +1260,16 @@ export class CameraController {
     this.cameraBoundsReady = true;
   }
 
-  /** True while the third-person camera is so close that the character would fill the view: it is not drawn then. */
-  get crowdsSubject(): boolean {
-    if (this.isFirstPerson || this.mode === 'free-fly') return (this.crowded = false);
+  /**
+   * How solid the player's own character should be drawn, 0 to 1. They fade as the camera comes up against their head,
+   * and when looking straight down through their eyes, where the chest would cover the floor.
+   */
+  get subjectOpacity(): number {
+    if (this.mode === 'free-fly') return 1;
+    if (this.isFirstPerson) return this.character?.isHoldingAimWeapon?.() ? 1 : 1 - THREE.MathUtils.smoothstep(-this.fpPitch, 0.8, 1.2);
     const head = this.target.clone().addScaledVector(this.gravityUp, 1.45);
-    return (this.crowded = this.camera.position.distanceTo(head) < (this.crowded ? 1.1 : 0.95));
+    return THREE.MathUtils.smoothstep(this.camera.position.distanceTo(head), 0.8, 1.4);
   }
-  private crowded = false;
 
   /**
    * Arm length for a frame in which something came between the camera and the character. A camera left behind a door
@@ -1275,7 +1279,7 @@ export class CameraController {
   private slideIn(pivot: THREE.Vector3, armDir: THREE.Vector3, desired: number, dt: number): number {
     const excess = this.currentCollisionDistance - desired;
     if (excess < 0.35) return desired;
-    const next = desired + excess * Math.exp(-dt / 0.05);
+    const next = desired + excess * Math.exp(-dt / 0.08);
     const path = pivot.clone().addScaledVector(armDir, next).addScaledVector(this.gravityUp, this.currentCollisionRise).sub(this.currentPosition), length = path.length();
     if (length < 1e-4) return next;
     if (length > excess + 2) return desired; // the character was moved elsewhere
@@ -1518,6 +1522,7 @@ export class CameraController {
         }
       }
     }
+    this.armBlocked = desiredDistance < idealDist - 0.3;
     // Walls the arm is about to sweep into, by turning or by walking: come closer before touching them.
     const turned = this.lastTheta === null ? 0 : Math.atan2(Math.sin(this.theta - this.lastTheta), Math.cos(this.theta - this.lastTheta));
     this.lastTheta = this.theta;

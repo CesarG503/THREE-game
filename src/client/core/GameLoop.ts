@@ -7,6 +7,7 @@ import { FuegoItem } from "../items/FuegoItem";
 import { EmoteSender } from "../character/emotes/emoteNet";
 import { normalizeGravityOrientation } from "../utils/GravityOrientation";
 import { vehicleUp } from "../vehicles/VehicleGravity";
+import { fadeCharacter } from "../camera/characterFade";
 
 export function setupDebugRender(this: any) {
 	this.debugMesh = new THREE.LineSegments(
@@ -1085,13 +1086,13 @@ export function animate(this: any) {
 	);
 	// What a borrowed camera hides (a roof, the owner of the eyes) is only hidden while this frame is drawn.
 	const crowding = !this.actorDirector?.active && !this.actorShots?.active && !this.emoteCameraDirector?.active && !this.logicCameraSystem?.isViewingLogicCamera && !this.deathManager?.isDeathCameraActive
-		&& this.cameraController?.crowdsSubject ? this.character?.getActiveModelGroup?.() : null;
-	const wasShown = crowding?.visible;
-	if (crowding) crowding.visible = false;
+		? this.character?.getActiveModelGroup?.() : null;
+	const unfade = fadeCharacter(crowding, crowding && this.cameraController ? this.cameraController.subjectOpacity : 1);
+	const unfadeActors = crowding && !this.constructionMenu?.isVisible ? this.actorSystem?.fadeAgainst?.(this.sceneManager.camera.position) : null;
 	this.actorDirector?.beforeRender();
 	this.actorShots?.beforeRender();
 	try { this.sceneManager.update(cameraPreviewCoversWorld); }
-	finally { this.actorShots?.afterRender(); this.actorDirector?.afterRender(); if (crowding) crowding.visible = wasShown!; }
+	finally { this.actorShots?.afterRender(); this.actorDirector?.afterRender(); unfadeActors?.(); unfade(); }
 	this.observerCamera?.render(rawDt);
 	this.renderOrientationGizmo();
 }

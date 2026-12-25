@@ -52,12 +52,14 @@ export interface ActorAppearance {
 }
 
 /** Who or what a short shot looks at, or whose eyes it looks through. */
-export type ActorShotView = "actor" | "player" | "actor_pov" | "player_pov" | "object";
+export type ActorShotView = "actor" | "player" | "actor_pov" | "player_pov" | "object" | "frame";
+export interface ActorShotFrame { anchor: "world" | "actor" | "object"; pos: ActorVec3; look: ActorVec3; fov: number }
 /**
  * A short camera moment. It is only ever played for the player who takes part in it, and always gives the camera back.
  * Inside a dialogue message it lasts as long as the message, so `seconds` only counts on a route.
  */
 export interface ActorShot {
+	frame?: ActorShotFrame;
 	view: ActorShotView;
 	seconds: number;
 	/** How the camera goes in and out. */
@@ -243,10 +245,18 @@ export function createDefaultShot(): ActorShot {
 	return { view: "actor", seconds: 3, transition: "smooth", objectId: "", emoteId: null, eye: { up: 0, forward: 0 } };
 }
 
+function validFrame(value: unknown): value is ActorShotFrame {
+	if (!isRec(value) || !["world", "actor", "object"].includes(value.anchor as string) || !isRec(value.pos) || !isRec(value.look)) return false;
+	const pos = value.pos, look = value.look;
+	const validPoint = (point: Rec) => [point.x, point.y, point.z].every((n) => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= ACTOR_LIMITS.coordinate);
+	return validPoint(pos) && validPoint(look) && typeof value.fov === "number" && Number.isFinite(value.fov) && value.fov >= 15 && value.fov <= 100 && (pos.x !== look.x || pos.y !== look.y || pos.z !== look.z);
+}
+
 function normalizeShot(raw: unknown): ActorShot {
 	const r = isRec(raw) ? raw : {}, eye = isRec(r.eye) ? r.eye : {}, limit = ACTOR_LIMITS.eyeOffset;
 	return {
-		view: oneOf(r.view, ["actor", "player", "actor_pov", "player_pov", "object"] as const, "actor"),
+		view: oneOf(r.view, ["actor", "player", "actor_pov", "player_pov", "object", "frame"] as const, "actor"),
+		...(validFrame(r.frame) ? { frame: { anchor: r.frame.anchor, pos: { ...r.frame.pos }, look: { ...r.frame.look }, fov: r.frame.fov } } : {}),
 		seconds: num(r.seconds, ACTOR_LIMITS.shotSecondsMin, ACTOR_LIMITS.shotSecondsMax, 3),
 		transition: oneOf(r.transition, ["smooth", "cut"] as const, "smooth"),
 		objectId: ref(r.objectId),
@@ -393,14 +403,16 @@ export function offsetActorRoutes(actor: ActorDefinition, delta: ActorVec3): Act
 
 /** The same routes with every map position passed through `move`. */
 export function mapActorRoutes(actor: ActorDefinition, move: (p: ActorVec3) => ActorVec3): ActorDefinition {
+	const moveShot = (shot: ActorShot): ActorShot => shot.frame?.anchor === "world" ? { ...shot, frame: { ...shot.frame, pos: move(shot.frame.pos), look: move(shot.frame.look) } } : shot;
 	return {
 		...actor,
+		conversations: actor.conversations.map((conversation) => ({ ...conversation, nodes: conversation.nodes.map((node) => node.shot ? { ...node, shot: moveShot(node.shot) } : node) })),
 		routines: actor.routines.map((routine) => ({
 			...routine,
 			points: routine.points.map((point) => ({
 				...point,
 				...(point.pos ? { pos: move(point.pos) } : {}),
-				actions: point.actions.map((a) => (a.type === "look" && a.pos ? { ...a, pos: move(a.pos) } : a)),
+				actions: point.actions.map((a) => (a.type === "look" && a.pos ? { ...a, pos: move(a.pos) } : a.type === "shot" ? { ...a, shot: moveShot(a.shot) } : a)),
 			})),
 		})),
 	};
@@ -425,6 +437,9 @@ export function findActorIssues(
 	const checkRoutine = (path: string, id: string) => { if (!routines.has(id)) add(path, "Falta la rutina que tiene que seguir."); };
 	const checkShot = (path: string, shot: ActorShot) => {
 		if (shot.emoteId) checkEmote(path, shot.emoteId);
+		if (shot.view === "frame" && !validFrame(shot.frame)) add(path, "Elegí el encuadre desde la cámara del Studio.");
+		if (shot.view === "frame" && shot.frame?.anchor === "object" && !shot.objectId) add(path, "Elegí el objeto al que sigue el encuadre.");
+		else if (shot.view === "frame" && shot.frame?.anchor === "object" && !lookup.hasObject(shot.objectId)) add(path, "El objeto al que sigue el encuadre ya no existe.");
 		if (shot.view === "object" && !shot.objectId) add(path, "Elegí qué objeto muestra la cámara.");
 		else if (shot.objectId && (shot.view === "object" || shot.view === "actor_pov") && !lookup.hasObject(shot.objectId)) add(path, "El objeto que muestra la cámara ya no existe.");
 	};

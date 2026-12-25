@@ -13,6 +13,7 @@ export const ACTION_INFO: Record<ActorAction['type'], { label: string; hint: str
 
 type Context = { emoteName(id: string): string | null; conversationName(id: string): string | null; routineName?(id: string): string | null; objectName(id: string): string | null };
 export const SHOT_VIEWS: { value: ActorShot['view']; label: string }[] = [
+ { value: 'frame', label: 'Encuadre elegido por vos' },
  { value: 'actor', label: 'Enfocar al personaje' },
  { value: 'player', label: 'Enfocar al jugador' },
  { value: 'object', label: 'Mostrar un objeto' },
@@ -22,6 +23,7 @@ export const SHOT_VIEWS: { value: ActorShot['view']; label: string }[] = [
 export function describeShot(shot: ActorShot, objectName: (id: string) => string | null): string {
  const name = shot.objectId ? objectName(shot.objectId) : null;
  switch (shot.view) {
+  case 'frame': return 'La cámara usa tu encuadre';
   case 'actor': return 'La cámara enfoca al personaje';
   case 'player': return 'La cámara enfoca al jugador';
   case 'object': return name ? `La cámara muestra «${name}»` : 'Elegí qué objeto muestra la cámara';

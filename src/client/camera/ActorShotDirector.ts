@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { ActorShot } from "../../../server/shared/actorContract";
+import { resolveFrame } from "./shotFrame";
 import { frameSubjects } from "./CameraFraming";
 import { ScopeSettings } from "./scope/ScopeSettings";
 import { createCameraRaycast } from "./CameraRaycast";
@@ -28,6 +29,7 @@ export class ActorShotDirector {
  }
  play(shot: ActorShot, subjects: ShotSubjects, seconds: number | null): boolean {
   const camera: THREE.PerspectiveCamera | undefined = this.game?.sceneManager?.camera;
+  if (shot.view === "frame" && (!shot.frame || (shot.frame.anchor === "object" && !subjects.object(shot.objectId)))) return false;
   if (!camera || !subjects.actor() || !subjects.player() || (shot.view === "object" && !subjects.object(shot.objectId))) return false;
   if (this.game?.character?.isDead || this.game?.logicCameraSystem?.isViewingLogicCamera || this.game?.deathManager?.isDeathCameraActive) return false;
   this.afterRender();
@@ -89,7 +91,14 @@ export class ActorShotDirector {
   // Eyes behind a partition would show the partition: then the object is framed from a clear spot, for the whole shot.
   if (c.blind === undefined) c.blind = shot.view === "actor_pov" && !!object && !this.sees(ActorShotDirector.eyes(actor, shot.eye), object);
   const view = c.blind ? "object" : shot.view;
-  if (view === "actor_pov" || view === "player_pov") {
+  let frameFov = 50;
+  if (view === "frame") {
+   const frame = shot.frame;
+   const objectSubject = object ? { position: object.getWorldPosition(new THREE.Vector3()), yaw: new THREE.Euler().setFromQuaternion(object.getWorldQuaternion(new THREE.Quaternion()), "YXZ").y, scale: 1 } : null;
+   const resolved = frame && resolveFrame(frame, frame.anchor === "actor" ? actor : objectSubject);
+   if (!resolved) { this.finish("lost"); return false; }
+   position = resolved.position; target = resolved.target; frameFov = resolved.fov;
+  } else if (view === "actor_pov" || view === "player_pov") {
    const subject = shot.view === "actor_pov" ? actor : { ...player, scale: 1 };
    position = ActorShotDirector.eyes(subject, shot.view === "actor_pov" ? shot.eye : { up: 0, forward: 0 });
    target = shot.view === "actor_pov" && object ? new THREE.Box3().setFromObject(object).getCenter(new THREE.Vector3()) : (shot.view === "actor_pov" ? player.position.clone().add(new THREE.Vector3(0, player.height * 0.75, 0)) : actor.position.clone().add(new THREE.Vector3(0, actor.height * 0.75, 0)));
@@ -118,7 +127,7 @@ export class ActorShotDirector {
    c.side = best.side; position = best.position; target = best.target;
   }
   const rotation = new THREE.Matrix4().lookAt(position, target, camera.up);
-  const desired: Pose = { position, quaternion: new THREE.Quaternion().setFromRotationMatrix(rotation), fov: view.endsWith("_pov") ? 60 : 50 };
+  const desired: Pose = { position, quaternion: new THREE.Quaternion().setFromRotationMatrix(rotation), fov: view === "frame" ? frameFov : view.endsWith("_pov") ? 60 : 50 };
   c.elapsed += Math.max(0, Number.isFinite(dt) ? dt : 0);
   let weight = c.blend ? smooth(c.elapsed / c.blend) : 1;
   if (c.exiting) { c.exitElapsed += Math.max(0, dt); weight = c.exitWeight * (1 - smooth(c.exitElapsed / c.blend)); }

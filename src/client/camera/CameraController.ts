@@ -130,6 +130,8 @@ export class CameraController {
   private lastHeight: number | null = null;
   private climbRate = 0;
   private stairRoom = 1;
+  /** Distance the wheel asked for, while the camera is on its way there. */
+  private zoomTarget: number | null = null;
   /** Share of the arm's height given up to pass under a lintel. */
   private armCut = 0;
   /** Part of that offset worth keeping so the camera sees the character from a comfortable distance (eased). */
@@ -250,6 +252,7 @@ export class CameraController {
   }
 
   applyProfile(profile: CameraProfile | null, options: { immediate?: boolean } = {}) {
+    this.zoomTarget = null;
     const settings = profile ?? this.defaultProfile;
     const target: CameraSettings = { distance: settings.distance, height: settings.height, shoulder: profile ? profile.shoulder : this.defaultProfile.horizontalOffset,
       fov: settings.fov ?? this.getThirdPersonSettings().fov, smoothing: settings.smoothing };
@@ -536,9 +539,12 @@ export class CameraController {
           delta *= 40;
         }
 
-        const normalizedDelta = Math.sign(delta) * Math.max(Math.abs(delta), 32);
-        this.thirdPersonDistance += normalizedDelta * 0.0125;
-        this.thirdPersonDistance = Math.max(this.minDistance, Math.min(this.maxDistance, this.thirdPersonDistance));
+        // In proportion to the gesture: a wheel notch is about a fifth of the distance, a touchpad moves it bit by bit.
+        delta = Math.max(-150, Math.min(150, delta));
+        let from = this.zoomTarget ?? this.thirdPersonDistance;
+        // With a wall holding the camera closer than chosen, coming closer starts from what is on screen.
+        if (delta < 0 && this.currentCollisionDistance < from) from = this.currentCollisionDistance;
+        this.zoomTarget = Math.max(this.minDistance, Math.min(this.maxDistance, from * Math.exp(delta * 0.0018)));
       }
     }, { passive: false, signal: this.events.signal });
 
@@ -1338,6 +1344,10 @@ export class CameraController {
 
     const { up, forward, right } = this.getGravityBasis(this.theta);
     const safeDt = Math.max(0.001, Math.min(0.1, Number.isFinite(dt) ? dt : 1 / 60));
+    if (this.zoomTarget !== null) {
+      this.thirdPersonDistance += (this.zoomTarget - this.thirdPersonDistance) * (1 - Math.exp(-safeDt / 0.08));
+      if (Math.abs(this.zoomTarget - this.thirdPersonDistance) < 0.005) { this.thirdPersonDistance = this.zoomTarget; this.zoomTarget = null; }
+    }
     // Predict along the target's smoothed ground-plane velocity. Ignoring vertical
     // motion keeps jumps readable without pulling the aim toward noisy animation.
     deltaPos.addScaledVector(up, -deltaPos.dot(up)).multiplyScalar(1 / safeDt);

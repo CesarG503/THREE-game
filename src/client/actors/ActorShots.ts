@@ -25,6 +25,7 @@ export class ActorShots {
 	private offer(uuid: string, actionId: string, shot: ActorShot, preview: boolean) {
 		if (this.talking || this.busy) return;
 		const key = `${uuid}:${actionId}`;
+		if (preview && this.game.actorStudio?.isOpen && !this.game.actorStudio.showsShots) return;
 		if (!preview) {
 			const player = this.game.character?.getPosition?.(), body = this.game.actorSystem.getBody(uuid);
 			if (this.seen.has(key) || !player || !body || body.position.distanceTo(player) > AUDIENCE_DISTANCE) return;

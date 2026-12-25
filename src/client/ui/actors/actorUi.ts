@@ -152,6 +152,7 @@ body.viper-actor-open #viper-editor-quick { right: calc(var(--va-panel, 0px) + 1
 #viper-actor-panel[data-size=collapsed] .va-collapse::after { content: "Abrir panel"; margin-left: 6px; } #viper-actor-panel[data-size=collapsed] .va-collapse .va-icon { transform: scaleX(-1); }
 #viper-actor-panel[data-size=collapsed] .va-foot { flex-wrap: nowrap; gap: 4px; padding: 8px; }
 #viper-actor-panel[data-size=collapsed] .va-foot .va-spacer { display: none; } @media (min-width: 761px) { #viper-actor-panel[data-size=collapsed] .va-foot [data-key=play-isolated] { display: none; } }
+.va-studio { padding: 10px 12px 0; flex-shrink: 0; } #viper-actor-panel[data-size=collapsed] .va-studio { display: none; }
 .va-tabs { display: flex; gap: 4px; padding: 8px 12px 0; flex-shrink: 0; border-bottom: 1px solid var(--va-line); }
 .va-tabs button { flex: 1; height: 42px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--va-muted); font-weight: 600; }
 .va-tabs button:hover { color: var(--viper-text); } .va-tabs button.on { color: var(--viper-text); border-color: var(--viper-accent); }

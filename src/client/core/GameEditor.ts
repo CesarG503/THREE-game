@@ -39,6 +39,7 @@ export function setupEditorUI(this: any) {
 		quick.appendChild(node);
 	};
 	action("Catálogo", "E", "Objetos, personajes, ajustes y guardado", () => this.constructionMenu?.toggle());
+	action("Actors Studio", "", "Dirigir personajes a pantalla completa", () => this.actorStudio?.open());
 	action("Escena", "H", "Lista de objetos y prefabricados", () => this.editorExplorer?.toggleVisibility());
 	action("Guardar", "", "Guardar o cargar este mapa", () => { const menu = this.constructionMenu; if (!menu) return; if (!menu.isVisible) menu.toggle(); menu.switchTab("saveload"); });
 	const observerButton = document.createElement("button");

@@ -55,6 +55,7 @@ import { EmoteWheel } from "./ui/EmoteWheel";
 import { setEmoteResolver } from "./character/emotes/emoteNet";
 import { findEmote } from "./character/emotes/emoteConfig";
 import { ActorPanel } from "./ui/actors/ActorPanel";
+import { ActorStudio } from "./ui/actors/studio/ActorStudio";
 import { animate, setupDebugRender, setupOrientationGizmo, updateDebugRender, renderOrientationGizmo } from "./core/GameLoop";
 import { setupMultiplayerUI, updateConnectionStatus, handleRemoteShoot } from "./core/GameNetwork";
 import { buildEnvironment, loadLevelFromFile, updateEnvironmentConfig, updateEnvironmentLighting } from "./core/GameEnvironment";
@@ -104,6 +105,7 @@ export class Game {
 	actorDialogue: ActorDialogue | null = null;
 	actorShots: ActorShots | null = null;
 	actorDirector: ActorDirectorView | null = null;
+	actorStudio: ActorStudio | null = null;
 	floatingTextManager: any;
 	emoteWheel: EmoteWheel | null = null;
 	/** The emote wheel or emote studio while one is open (InteractionCoordinator treats it as an overlay). */
@@ -725,6 +727,7 @@ export class Game {
 			this.objectInspector = new ObjectInspector(this);
 			this.actorDirector = new ActorDirectorView(this);
 			this.actorPanel = new ActorPanel(this);
+			this.actorStudio = new ActorStudio(this);
 			this.editorExplorer = new EditorExplorer(
 				this,
 				this.editorHierarchy,
@@ -971,6 +974,11 @@ export class Game {
 						return;
 					}
 
+					if (this.actorStudio?.isOpen) {
+						this.actorStudio.pick(selectEditableObjectFromPointer(e)?.target);
+						return;
+					}
+
 					// Si hay un objeto equipado, la colocación se delega a GameInput sin cerrar el Inspector ni deseleccionar
 					if (this.inventoryManager?.getCurrentItem?.()) {
 						return;
@@ -1212,6 +1220,7 @@ export class Game {
 
 	dispose() {
 		this.raceRuntime.reset();
+		this.actorStudio?.dispose();
 		this.actorPanel?.dispose();
 		this.actorDialogue?.dispose();
 		this.actorShots?.dispose();

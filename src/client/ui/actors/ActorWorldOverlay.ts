@@ -98,6 +98,7 @@ export class ActorWorldOverlay {
 		const options = { capture: true, signal: this.events.signal };
 		for (const type of ["pointerdown", "mousedown", "click"] as const) window.addEventListener(type, (event) => this.onCanvas(event as MouseEvent), options);
 	}
+	get isDragging() { return !!this.dragging; }
 	get picking() { return !!this.pickMode; }
 	get busyPicking() { return !!this.pickMode && !this.pickMode.free; }
 	/** The controls next to the hint say what is on now. */
@@ -197,6 +198,7 @@ export class ActorWorldOverlay {
 		if (event.type === "click" ? !this.selectedByPointer : event.type !== "pointerdown" && !this.selectedByPointer) return;
 		if (event.type === "pointerdown") {
 			this.selectedByPointer = false;
+			if (event.altKey && this.game.actorStudio?.isOpen) return; // Alt + drag turns the Studio camera
 			const { game } = this;
 			if (game.gameMode !== "editor" || !game.inventoryManager?.getCurrentItem?.() || game.interaction?.blocksScene || game.interaction?.isGizmoInteracting?.(event)) return;
 			this.rayAt(event);

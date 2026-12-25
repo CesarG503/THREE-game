@@ -45,6 +45,10 @@ export class EditorCommandHistory {
 		this.maxHistory = maxHistory;
 	}
 
+	get head(): EditorCommand | null {
+		return this.undoStack[this.undoStack.length - 1] ?? null;
+	}
+
 	execute(command: EditorCommand) {
 		command.execute();
 		this.undoStack.push(command);

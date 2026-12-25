@@ -58,6 +58,12 @@ export class ActorRoutineTab implements ActorPanelTab {
 	}
 	reset() { this.closeDirector(); this.routineId = MAIN_ROUTINE_ID; this.pointId = this.actionId = this.menuFor = null; this.notice = ""; this.checker.clear(); this.routeSession = null; this.placeSessions.clear(); }
 
+	/** What Actors Studio shows in its sequence bar. */
+	get focus() { return { routineId: this.routine.id, pointId: this.pointId, actionId: this.actionId }; }
+	show(pointId: string | null, actionId: string | null) { this.selectPoint(pointId); this.actionId = actionId; this.ctx.refresh(); if (actionId) this.ctx.scrollTo(`action:${actionId}`); }
+	setRoutine(id: string) { this.routineId = id; this.pointId = this.actionId = null; this.ctx.refresh(); }
+	frameRoute() { this.director?.frame(this.routeSpots()); }
+
 	// ---- on the map ----
 	syncWorld() {
 		const { overlay, definition, object } = this.ctx, { routine } = this, handles: WorldHandle[] = [];
@@ -218,7 +224,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 		this.ctx.refresh();
 	}
 	/** Turns any built object into somewhere to do something, and sends the actor there. */
-	private addPlacePoint() {
+	addPlacePoint() {
 		this.pickOther({
 			hint: "Hacé clic en el objeto que va a usar",
 			onObject: (object) => {

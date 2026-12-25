@@ -93,6 +93,9 @@ export class InteractionCoordinator {
     return emoteOverlay?.isOpen ? emoteOverlay : null;
   }
 
+  /** Actors Studio: the camera and its own shortcuts have the keyboard, and the player stands still. */
+  private get studioOpen(): boolean { return !!this.game.actorStudio?.isOpen; }
+
   private get menuOpen() {
     const menu = this.game.constructionMenu;
     return menu?.isVisible && menu.container?.style.display !== 'none';
@@ -111,6 +114,7 @@ export class InteractionCoordinator {
     if (this.overlay) return 'overlay';
     if (this.game.cameraController?.isPaused) return 'paused';
     if (this.menuOpen) return 'menu';
+    if (this.studioOpen) return 'editor';
     if (this.game.isAnyEditorUIOpen()) return 'editor';
     return 'gameplay';
   }
@@ -119,11 +123,11 @@ export class InteractionCoordinator {
   isHandled(event: Event) { return this.handledEvents.has(event); }
 
   get blocksMovement(): boolean {
-    return ['text', 'menu', 'overlay', 'paused', 'suspended'].includes(this.state);
+    return this.studioOpen || ['text', 'menu', 'overlay', 'paused', 'suspended'].includes(this.state);
   }
 
   get blocksGameplayActions(): boolean {
-    return this.state !== 'gameplay' || !!this.game.constructionMenu?.terrainPanel?.worldEditor?.active;
+    return this.studioOpen || this.state !== 'gameplay' || !!this.game.constructionMenu?.terrainPanel?.worldEditor?.active;
   }
 
   get blocksGameplay(): boolean {
@@ -141,7 +145,7 @@ export class InteractionCoordinator {
    * El Inspector y el Explorer pueden permanecer abiertos sin impedir la construcción.
    */
   get canBuild(): boolean {
-    if (this.screenBlocking) return false;
+    if (this.screenBlocking || this.studioOpen) return false;
     if (this.game.gameMode !== 'editor') return false;
     if (this.gesture) return false;
     if (isTextInput(document.activeElement)) return false;
@@ -239,7 +243,7 @@ export class InteractionCoordinator {
     this.game.cameraController?.setUIOpen(this.state !== 'gameplay');
     // Menus suppress tools without detaching the selected object.
     const isEditingMap = !!this.game.constructionMenu?.logicSystem?.isEditingMap;
-    const canUseGizmo = !this.blocksScene && !this.game.actorDirector?.active && !isEditingMap && !this.weaponEquipped;
+    const canUseGizmo = !this.blocksScene && !this.game.actorDirector?.active && (!this.studioOpen || this.game.actorStudio.usesGizmo) && !isEditingMap && !this.weaponEquipped;
     const controls = this.game.objectInspector?.transformGizmo?.controls;
     if (controls && !this.gesture) controls.enabled = canUseGizmo;
     const helper = this.game.objectInspector?.transformGizmo?.helper;
@@ -277,6 +281,12 @@ export class InteractionCoordinator {
       if (key !== 'escape' && key !== 'tab' && !event.ctrlKey && !event.metaKey && !isTextInput(event.target)) event.stopImmediatePropagation();
       return;
     }
+    if (this.studioOpen && key === 's' && (event.ctrlKey || event.metaKey)) {
+      // Leaving the field is what writes it down.
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      this.game.actorStudio.onKey(event);
+      return;
+    }
     if (isTextInput(event.target) || isTextInput(document.activeElement)) {
       if (key === 'escape') {
         if (resolveTextInputEscapeAction(!!this.game.chatManager?.isChatOpen) === 'closeChat') {
@@ -288,6 +298,8 @@ export class InteractionCoordinator {
       }
       return;
     }
+    // A conversation being tried still owns Esc, as anywhere else.
+    if (this.studioOpen && !this.overlay) { this.game.actorStudio.onKey(event); return; }
     const roadEditor = this.game.constructionMenu?.roadTrackEditor;
     if ((key === 'delete' || key === 'suprimir') && roadEditor?.isVisible &&
         !event.ctrlKey && !event.metaKey && !event.altKey) {

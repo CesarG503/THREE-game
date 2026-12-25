@@ -3,6 +3,9 @@ import * as THREE from "three";
 export type DirectorTilt = "top" | "tilted";
 export interface DirectorLevel { y: number; name: string }
 
+/** The bar with the hint covers the top of the picture. */
+const HINT_BAR = 110;
+
 type Pose = { position: THREE.Vector3; quaternion: THREE.Quaternion };
 
 export class ActorDirectorView {
@@ -30,6 +33,8 @@ export class ActorDirectorView {
 	private _level = 0;
 	private _roofsHidden = true;
 	onChange: (() => void) | null = null;
+	/** Pixels covered by the panels of Actors Studio, whose lens is already centred in what is left. */
+	insets: { left: number; right: number; top: number; bottom: number } | null = null;
 	constructor(game: any) { this.game = game; this.camera = game.sceneManager.camera; this.canvas = game.sceneManager.renderer.domElement; }
 	get active(): boolean { return this.saved !== null; }
 	get tilt(): DirectorTilt { return this._tilt; }
@@ -60,12 +65,13 @@ export class ActorDirectorView {
 		if (!points.length) { minX = -6; maxX = 6; minZ = -6; maxZ = 6; }
 		this.target.copy(right.multiplyScalar((minX + maxX) / 2)).addScaledVector(this.north, (minZ + maxZ) / 2); this.target.y = floor;
 		// The panel covers part of the picture: the route goes in the part that is left.
-		const width = this.canvas.getBoundingClientRect().width || 1, free = 1 - Math.min(0.6, (parseFloat(getComputedStyle(document.body).getPropertyValue("--va-panel")) || 0) / width);
-		const halfX = Math.max(6, (maxX - minX) * 0.6) / free, halfZ = Math.max(6, (maxZ - minZ) * 0.6);
+		const { width: fullWidth, height: fullHeight } = this.canvas.getBoundingClientRect(), width = fullWidth || 1, { insets } = this;
+		const free = insets ? Math.max(0.3, 1 - (insets.left + insets.right) / width) : 1 - Math.min(0.6, (parseFloat(getComputedStyle(document.body).getPropertyValue("--va-panel")) || 0) / width);
+		const halfX = Math.max(6, (maxX - minX) * 0.6) / free, halfZ = Math.max(6, (maxZ - minZ) * 0.6) / (insets ? Math.max(0.3, 1 - (insets.top + insets.bottom + 2 * HINT_BAR) / (fullHeight || 1)) : 1);
 		const tan = Math.tan(THREE.MathUtils.degToRad(45 / 2));
 		const angle = this.angle(), sin = Math.sin(angle), cos = Math.cos(angle);
 		this.height = Math.min(400, Math.max(6, (halfX / (tan * this.camera.aspect) + halfZ * cos / sin) * sin, halfZ * (sin / tan + cos)));
-		this.target.addScaledVector(new THREE.Vector3().crossVectors(this.north, new THREE.Vector3(0, 1, 0)), (1 - free) * (this.height / sin) * tan * this.camera.aspect);
+		if (!insets) this.target.addScaledVector(new THREE.Vector3().crossVectors(this.north, new THREE.Vector3(0, 1, 0)), (1 - free) * (this.height / sin) * tan * this.camera.aspect);
 		this.maxHeight = Math.max(160, this.height); this.transition();
 	}
 	setTilt(t: DirectorTilt): void { if (!this.active || t === this._tilt) return; this._tilt = t; this.transition(); this.onChange?.(); }

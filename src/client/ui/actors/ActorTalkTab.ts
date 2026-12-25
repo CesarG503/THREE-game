@@ -32,10 +32,14 @@ export class ActorTalkTab implements ActorPanelTab {
 	reset() { this.conversationId = this.reactionId = null; this.choosing = false; }
 	private edit(label: string, next: ActorDefinition) { if (next !== this.ctx.definition) this.ctx.edit(label, next); }
 
-	render(): (HTMLElement | null)[] {
+	/** Opens the conversation that has this message. */
+	show(conversationId: string) { this.conversationId = conversationId; this.ctx.openTab(this.id); }
+	render(section?: string): (HTMLElement | null)[] {
 		const { definition, game } = this.ctx;
 		const conversation = definition.conversations.find((item) => item.id === this.conversationId) ?? definition.conversations[0];
 		const issues = findActorIssues(definition, { hasPlace: () => true, hasObject: (id) => !!game.actorSystem.getObject(id), hasEmote: (id) => !!findEmote(game, id) });
+		if (section === "reactions") return [this.reactions(issues)];
+		if (section === "talk") return conversation ? this.conversation(conversation, issues) : this.empty();
 		return [...(conversation ? this.conversation(conversation, issues) : this.empty()), this.reactions(issues)];
 	}
 	/** A new conversation opens with F right away; the reaction that does it is in plain sight below. */

@@ -34,6 +34,8 @@ const EMPTY_DISTANCE = 10;
 const MIN_ORBIT = 1;
 const MAX_ORBIT = 60;
 const LENS_RADIUS = 0.25;
+/** Degrees tried around the character, closest to the current view first. */
+const FOCUS_TURNS = [0, 30, -30, 60, -60, 90, -90, 135, -135, 180];
 const MOVE_KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE"];
 const UP = new THREE.Vector3(0, 1, 0);
 const { clamp } = THREE.MathUtils;
@@ -58,6 +60,10 @@ export class StudioCamera {
 	/** What orbit and follow turn around. */
 	private target = new THREE.Vector3();
 	private distance = EMPTY_DISTANCE;
+	/** Where the wheel is taking the orbit. */
+	private wantedDistance = EMPTY_DISTANCE;
+	private followYaw: number | null = null;
+	private sinceSight = 0;
 	private blend: { position: THREE.Vector3; quaternion: THREE.Quaternion; elapsed: number } | null = null;
 
 	private keys = new Set<string>();
@@ -185,8 +191,10 @@ export class StudioCamera {
 		this.startBlend();
 		this.stopTravel();
 		if (mode !== "pov") {
-			if (this.currentMode === "pov") { this.target.copy(this.chest(subject!)); this.distance = 4; this.yaw = subject!.yaw; this.pitch = -0.2; }
+			if (this.currentMode === "pov") { this.target.copy(this.chest(subject!)); this.distance = this.wantedDistance = 4; this.yaw = subject!.yaw; this.pitch = -0.2; }
 			else this.aimAt(this.chest(subject!));
+			this.yaw = this.openSide(subject!);
+			this.followYaw = null;
 		}
 		this.currentMode = mode;
 		this.onChange?.();
@@ -197,7 +205,7 @@ export class StudioCamera {
 		this.currentMode = "free";
 		this.onChange?.();
 	}
-	/** Frames the character without changing which way the camera looks. */
+	/** Frames the character from the side the camera is on; indoors, from the nearest side with room to see it. */
 	focus(): boolean {
 		const subject = this.hooks.subject();
 		if (!subject) return false;
@@ -205,15 +213,36 @@ export class StudioCamera {
 		this.startBlend();
 		this.stopTravel();
 		this.target.copy(this.chest(subject));
-		this.distance = Math.max(2, subject.height * 2.2);
+		this.wantedDistance = Math.max(2, subject.height * 2.2);
+		this.yaw = this.openSide(subject);
+		this.distance = this.room(subject, this.wantedDistance);
 		this.placeAround();
 		return true;
 	}
 	private chest(subject: StudioSubject) { return subject.position.clone().addScaledVector(UP, subject.height * 0.55); }
+	/** The direction closest to the current one from which the character can be seen whole. */
+	private openSide(subject: StudioSubject): number {
+		const start = this.yaw, enough = Math.min(this.wantedDistance, subject.height * 1.4);
+		let best = { yaw: start, room: 0 };
+		for (const turn of FOCUS_TURNS) {
+			this.yaw = start + THREE.MathUtils.degToRad(turn);
+			const room = this.room(subject, this.wantedDistance);
+			if (room > best.room + 0.05) best = { yaw: this.yaw, room };
+			if (room >= enough) break;
+		}
+		this.yaw = start;
+		return best.yaw;
+	}
+	/** How far the camera can go back from the character before a wall gets in between. */
+	private room(subject: StudioSubject, wanted: number): number {
+		const back = this.forward().negate(), own = subject.height * 0.3; // past its own body
+		const hit = createCameraRaycast(this.game)?.(this.chest(subject).addScaledVector(back, own), back, wanted - own + LENS_RADIUS);
+		return typeof hit === "number" ? clamp(own + hit - LENS_RADIUS, Math.min(wanted, subject.height * 0.45), wanted) : wanted;
+	}
 	private aimAt(target: THREE.Vector3) {
 		this.target.copy(target);
 		const away = this.position.clone().sub(target), length = away.length();
-		this.distance = clamp(length, MIN_ORBIT, MAX_ORBIT);
+		this.distance = this.wantedDistance = clamp(length, MIN_ORBIT, MAX_ORBIT);
 		if (length > 1e-3) {
 			this.yaw = Math.atan2(away.x, away.z);
 			this.pitch = clamp(-Math.asin(clamp(away.y / length, -1, 1)), -MAX_PITCH, MAX_PITCH);
@@ -258,12 +287,23 @@ export class StudioCamera {
 			this.pitch *= Math.exp(-dt / 0.1);
 		} else {
 			const chest = this.chest(subject!);
-			if (this.currentMode === "follow") this.target.lerp(chest, 1 - Math.exp(-dt / FOLLOW_TAU)); else this.target.copy(chest);
+			if (this.currentMode === "follow") {
+				this.target.lerp(chest, 1 - Math.exp(-dt / FOLLOW_TAU));
+				this.keepInSight(subject!, dt);
+			} else this.target.copy(chest);
+			const goal = this.room(subject!, this.wantedDistance);
+			this.distance += (goal - this.distance) * (1 - Math.exp(-dt / (goal < this.distance ? WHEEL_TAU : FOLLOW_TAU)));
 			this.placeAround();
 		}
 		if (this.blend && (this.blend.elapsed += dt) >= BLEND_SECONDS) this.blend = null;
 		this.write();
 		return true;
+	}
+	/** In a corner or a corridor the camera walks around the character instead of pressing against its back. */
+	private keepInSight(subject: StudioSubject, dt: number) {
+		if (this.gesture) { this.followYaw = null; return; }
+		if ((this.sinceSight += dt) >= 0.3) { this.sinceSight = 0; const open = this.openSide(subject); this.followYaw = open === this.yaw ? null : open; }
+		if (this.followYaw !== null) this.yaw += (this.followYaw - this.yaw) * (1 - Math.exp(-dt / 0.35));
 	}
 	private write() {
 		const { camera, blend } = this, rotation = this.rotation();
@@ -359,6 +399,8 @@ export class StudioCamera {
 			this.toFree();
 		} else this.interruptBlend();
 	};
+	/** For fingers: the same as holding the key. */
+	press(code: string, on: boolean) { if (on && !this.suspended) { this.interruptBlend(); this.keys.add(code); } else this.keys.delete(code); }
 	private onPointerDown = (event: PointerEvent) => {
 		this.swallowClick = false;
 		if (this.suspended || event.target !== this.canvas) return;
@@ -445,7 +487,7 @@ export class StudioCamera {
 		const notches = clamp(pixels / 100, -3, 3);
 		if (!notches) return;
 		if (this.gesture?.kind === "look" && this.currentMode === "free") { this.configure({ speed: this.settings.speed * 1.15 ** -notches }); return; }
-		if (this.currentMode !== "free") { this.distance = clamp(this.distance * 1.12 ** notches, MIN_ORBIT, MAX_ORBIT); return; }
+		if (this.currentMode !== "free") { this.wantedDistance = clamp(this.wantedDistance * 1.12 ** notches, MIN_ORBIT, MAX_ORBIT); return; }
 		this.interruptBlend();
 		const ray = this.rayAt(event.clientX, event.clientY);
 		this.pending.addScaledVector(ray.direction, -notches * clamp(this.surfaceAt(ray) * 0.12, 0.3, 25));

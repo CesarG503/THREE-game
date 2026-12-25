@@ -53,8 +53,11 @@ export class ActorCharacterTab implements ActorPanelTab {
 		this.ctx.refresh();
 	}
 
-	render(): (HTMLElement | null)[] {
+	render(section?: string): (HTMLElement | null)[] {
 		if (this.loadState === "none") void this.load();
+		if (section === "character") return [this.presets(), this.size(), this.overhead()];
+		if (section === "look") return [this.appearance()];
+		if (section === "move") return [this.movement(), this.idle()];
 		return [this.presets(), this.appearance(), this.size(), this.movement(), this.idle(), this.overhead()];
 	}
 

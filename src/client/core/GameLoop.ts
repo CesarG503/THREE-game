@@ -655,7 +655,9 @@ export function animate(this: any) {
 	remotePlayers?.forEach(player => player.updateRecovery?.(rawDt));
 
 		// Camera Update
-		if (this.actorDirector?.update(rawDt)) {
+		if (this.actorStudio?.update(rawDt)) {
+			this.emoteCameraDirector?.release();
+		} else if (this.actorDirector?.update(rawDt)) {
 			// Drawing a route from above: the player's camera waits exactly as it was.
 			this.emoteCameraDirector?.release();
 		} else if (this.logicCameraSystem?.isViewingLogicCamera && !(this.logicCameraSystem.activeGameplayCamera && (this.deathManager?.isDeathCameraActive || isSpectator))) {
@@ -1085,14 +1087,15 @@ export function animate(this: any) {
 		this.constructionMenu?.isVisible,
 	);
 	// What a borrowed camera hides (a roof, the owner of the eyes) is only hidden while this frame is drawn.
-	const crowding = !this.actorDirector?.active && !this.actorShots?.active && !this.emoteCameraDirector?.active && !this.logicCameraSystem?.isViewingLogicCamera && !this.deathManager?.isDeathCameraActive
+	const crowding = !this.actorStudio?.isOpen && !this.actorDirector?.active && !this.actorShots?.active && !this.emoteCameraDirector?.active && !this.logicCameraSystem?.isViewingLogicCamera && !this.deathManager?.isDeathCameraActive
 		? this.character?.getActiveModelGroup?.() : null;
 	const unfade = fadeCharacter(crowding, crowding && this.cameraController ? this.cameraController.fadeSubject(rawDt) : 1);
 	const unfadeActors = crowding && !this.constructionMenu?.isVisible ? this.actorSystem?.fadeAgainst?.(this.sceneManager.camera.position, rawDt) : null;
+	this.actorStudio?.beforeRender();
 	this.actorDirector?.beforeRender();
 	this.actorShots?.beforeRender();
 	try { this.sceneManager.update(cameraPreviewCoversWorld); }
-	finally { this.actorShots?.afterRender(); this.actorDirector?.afterRender(); unfadeActors?.(); unfade(); }
+	finally { this.actorShots?.afterRender(); this.actorDirector?.afterRender(); this.actorStudio?.afterRender(); unfadeActors?.(); unfade(); }
 	this.observerCamera?.render(rawDt);
 	this.renderOrientationGizmo();
 }

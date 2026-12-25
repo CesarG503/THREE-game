@@ -127,6 +127,9 @@ export class CameraController {
   private shoulderRoom = 1;
   private lastTheta: number | null = null;
   private yawRate = 0;
+  private lastHeight: number | null = null;
+  private climbRate = 0;
+  private stairRoom = 1;
   /** Share of the arm's height given up to pass under a lintel. */
   private armCut = 0;
   /** Part of that offset worth keeping so the camera sees the character from a comfortable distance (eased). */
@@ -697,6 +700,9 @@ export class CameraController {
       this.armCut = 0;
       this.lastTheta = null;
       this.yawRate = 0;
+      this.lastHeight = null;
+      this.climbRate = 0;
+      this.stairRoom = 1;
       this.lastCacheTime = -Infinity;
     }
     this.mode = mode;
@@ -1322,6 +1328,10 @@ export class CameraController {
     deltaPos.addScaledVector(up, -deltaPos.dot(up)).multiplyScalar(1 / safeDt);
     const velocityAlpha = 1 - Math.exp(-safeDt / 0.12);
     this.anticipationVelocity.lerp(deltaPos, velocityAlpha);
+    const height = characterPosition.dot(up);
+    // Stairs: the edge of the floor above comes at the arm from the top, so climbing speed counts as well.
+    this.climbRate += (THREE.MathUtils.clamp(this.lastHeight === null ? 0 : (height - this.lastHeight) / safeDt, -9, 9) - this.climbRate) * (1 - Math.exp(-safeDt / 0.05));
+    this.lastHeight = height;
     const targetSpeed = this.anticipationVelocity.length();
     if (targetSpeed > 0.05 && this.anticipationSeconds > 0) {
       // A long look-ahead rotates the camera away from the rider at racing
@@ -1404,7 +1414,17 @@ export class CameraController {
           horizontalDist = -lowered.dot(forward);
         }
       }
-      const room = wanted > 0.01 ? this.freeTowards(pivot, outward, wanted) / wanted : 1;
+      let room = wanted > 0.01 ? this.freeTowards(pivot, outward, wanted) / wanted : 1;
+      const beside = room;
+      if (wanted > 0.01 && Math.abs(this.climbRate) > 0.5) {
+        // On stairs a railing or a partition can be beside the character a step from now: close the shoulder before.
+        for (const soon of [0.06, 0.12, 0.18, 0.24, 0.3, 0.36]) {
+          const next = pivot.clone().addScaledVector(up, this.climbRate * soon).addScaledVector(this.anticipationVelocity, soon);
+          room = Math.min(room, this.freeTowards(next, outward, wanted) / wanted);
+        }
+      }
+      // A railing is thin: what was seen a moment ago still counts, or the shoulder would flutter over it.
+      room = this.stairRoom = Math.min(room, this.stairRoom + 1.5 * safeDt);
       let target = room;
       if (wanted > 0.01) {
         // Start closing before reaching a door frame, not in the frame that touches it.
@@ -1419,7 +1439,7 @@ export class CameraController {
       }
       // It never opens past what keeps the camera clear: while the arm still crosses a doorway, that would press it
       // against the frame and throw the camera onto the character's neck.
-      this.shoulderRoom = Math.min(room, this.shoulderRoom + THREE.MathUtils.clamp(target - this.shoulderRoom, -7 * safeDt, 3 * safeDt));
+      this.shoulderRoom = Math.min(beside, this.shoulderRoom + THREE.MathUtils.clamp(target - this.shoulderRoom, -7 * safeDt, 3 * safeDt));
     } else this.shoulderRoom = 1;
     const lateralOffset = right.clone().multiplyScalar(currentOffset * this.shoulderRoom);
     const ahead = this.anticipationOffset.length();
@@ -1478,14 +1498,19 @@ export class CameraController {
     this.lastTheta = this.theta;
     this.yawRate += (THREE.MathUtils.clamp(turned / safeDt, -5, 5) - this.yawRate) * (1 - Math.exp(-safeDt / 0.05));
     let soon = desiredDistance;
-    if (collides && this.collidableCache.length > 0 && (Math.abs(this.yawRate) > 0.3 || targetSpeed > 0.5)) {
+    if (collides && this.collidableCache.length > 0 && (Math.abs(this.yawRate) > 0.3 || targetSpeed > 0.5 || Math.abs(this.climbRate) > 0.5)) {
       for (const ahead of [0.07, 0.14, 0.22]) {
         const origin = targetLookAt.clone();
         if (targetSpeed > 0.5) {
           const heading = this.anticipationVelocity.clone().divideScalar(targetSpeed);
           origin.addScaledVector(heading, this.freeTowards(targetLookAt, heading, targetSpeed * ahead));
         }
-        const hit = this.raycastCameraObstacles(origin, armDir.clone().applyAxisAngle(up, this.yawRate * ahead), idealDist, 0.05)[0]?.distance ?? Infinity;
+        if (Math.abs(this.climbRate) > 0.5) {
+          const heading = up.clone().multiplyScalar(Math.sign(this.climbRate));
+          origin.addScaledVector(heading, this.freeTowards(origin, heading, Math.abs(this.climbRate) * ahead));
+        }
+        const swept = armDir.clone().applyAxisAngle(up, this.yawRate * ahead);
+        const hit = Math.min(...(Math.abs(this.climbRate) > 0.5 ? [0, 0.18, -0.18] : [0]).map((offset) => this.raycastCameraObstacles(origin.clone().addScaledVector(up, offset), swept, idealDist, 0.05)[0]?.distance ?? Infinity));
         soon = Math.min(soon, Math.max(Math.min(1, desiredDistance), hit - 0.3));
       }
     }

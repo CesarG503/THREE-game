@@ -2232,7 +2232,7 @@ export class ObjectInspector {
             return;
         }
         if (this.selectedObject.userData.isEditorGroupPivot && this.game?.editorGroupManager) {
-            const input = { x: this.inputRotX, y: this.inputRotY, z: this.inputRotZ }[axis].input;
+            const input = (this as any)[`inputRot${axis.toUpperCase()}`].input;
             const degrees = new THREE.Euler().setFromQuaternion(this.selectedObject.quaternion, 'YXZ')[axis] * (180 / Math.PI) + amountDegrees;
             this.updateRotation(axis, degrees);
             input.value = degrees.toFixed(1);

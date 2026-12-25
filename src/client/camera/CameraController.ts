@@ -1261,6 +1261,21 @@ export class CameraController {
   }
   private crowded = false;
 
+  /**
+   * Arm length for a frame in which something came between the camera and the character. A camera left behind a door
+   * or a tree is still in open air: it travels towards the character through that air, for as long as nothing is in
+   * its way, instead of cutting metres in one frame. It never goes through a wall to do so.
+   */
+  private slideIn(pivot: THREE.Vector3, armDir: THREE.Vector3, desired: number, dt: number): number {
+    const excess = this.currentCollisionDistance - desired;
+    if (excess < 0.35) return desired;
+    const next = desired + excess * Math.exp(-dt / 0.05);
+    const path = pivot.clone().addScaledVector(armDir, next).addScaledVector(this.gravityUp, this.currentCollisionRise).sub(this.currentPosition), length = path.length();
+    if (length < 1e-4) return next;
+    if (length > excess + 2) return desired; // the character was moved elsewhere
+    return this.freeTowards(this.currentPosition, path.divideScalar(length), length) >= length - 1e-3 ? next : desired;
+  }
+
   /** Metres that can be moved from a point before touching an obstacle, up to `length`. */
   private freeTowards(origin: THREE.Vector3, direction: THREE.Vector3, length: number): number {
     const hit = this.raycastCameraObstacles(origin, direction, length + 0.25)[0]?.distance ?? Infinity;
@@ -1523,7 +1538,7 @@ export class CameraController {
     // Pulling in is immediate to prevent a one-frame wall clip; release moves at the configured m/s. Climbing is
     // always gradual: every height on the way up was checked as free.
     if (this.collisionResponse === "none" || this.mode !== "third-person-collision") this.currentCollisionDistance = desiredDistance;
-    else if (desiredDistance < this.currentCollisionDistance) this.currentCollisionDistance = desiredDistance;
+    else if (desiredDistance < this.currentCollisionDistance) this.currentCollisionDistance = this.slideIn(targetLookAt, armDir, desiredDistance, safeDt);
     else if (soon < this.currentCollisionDistance) this.currentCollisionDistance += (soon - this.currentCollisionDistance) * (1 - Math.exp(-safeDt / 0.07));
     else this.currentCollisionDistance = Math.min(soon, this.currentCollisionDistance + this.collisionRecoverSpeed * safeDt);
     const riseStep = this.collisionRecoverSpeed * safeDt;

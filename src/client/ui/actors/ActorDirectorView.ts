@@ -17,6 +17,8 @@ export class ActorDirectorView {
 	private target = new THREE.Vector3();
 	private height = 12;
 	private maxHeight = 160;
+	/** What the wheel asked for and the picture has not reached yet. */
+	private wheeling = { x: 0, y: 0, left: 0 };
 	private north = new THREE.Vector3(0, 0, -1);
 	private start: Pose | null = null;
 	private elapsed = 0;
@@ -45,6 +47,7 @@ export class ActorDirectorView {
 	get roofsHidden(): boolean { return this._roofsHidden; }
 
 	open(points: THREE.Vector3[], floorY: number): void {
+		this.wheeling.left = 0;
 		if (this.active) this.close();
 		const c = this.camera;
 		this.saved = { position: c.position.clone(), quaternion: c.quaternion.clone(), up: c.up.clone(), fov: c.fov, near: c.near, far: c.far, zoom: c.zoom };
@@ -96,6 +99,10 @@ export class ActorDirectorView {
 		const z = Number(this.keys.has("w") || this.keys.has("arrowup")) - Number(this.keys.has("s") || this.keys.has("arrowdown"));
 		if (x || z) { const right = new THREE.Vector3().crossVectors(this.north, new THREE.Vector3(0, 1, 0)); this.target.addScaledVector(right, x * this.height * dt).addScaledVector(this.north, z * this.height * dt); if (!this.start) this.start = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone() }; this.elapsed = this.seconds; }
 		if (this.start) { this.elapsed += Math.max(0, dt); this.apply(Math.min(1, this.elapsed / this.seconds)); }
+		else if (this.wheeling.left) {
+			const { x: cx, y: cy, left } = this.wheeling, step = Math.abs(left) < 0.002 ? left : left * (1 - Math.exp(-Math.max(0, dt) / 0.09));
+			this.wheeling.left -= step; this.zoom(cx, cy, Math.exp(step));
+		}
 		return true;
 	}
 	private refreshBoxes(findLevels: boolean): void {
@@ -129,7 +136,7 @@ export class ActorDirectorView {
 	private zoom(x: number, y: number, factor: number): void { const before = this.ground(x, y); this.height = THREE.MathUtils.clamp(this.height * factor, 6, this.maxHeight); this.start = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone() }; this.apply(1); const after = this.ground(x, y); if (before && after) { this.target.add(before.sub(after)); this.start = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone() }; this.apply(1); } }
 	private pan(x1: number, y1: number, x2: number, y2: number): void { const a = this.ground(x1, y1), b = this.ground(x2, y2); if (a && b) { this.target.add(a.sub(b)); this.start = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone() }; this.apply(1); } }
 	private stop(e: Event): void { e.preventDefault(); e.stopImmediatePropagation(); }
-	private wheel = (e: WheelEvent): void => { if (e.target !== this.canvas) return; this.stop(e); this.zoom(e.clientX, e.clientY, Math.exp(e.deltaY * 0.001)); };
+	private wheel = (e: WheelEvent): void => { if (e.target !== this.canvas) return; this.stop(e); this.wheeling = { x: e.clientX, y: e.clientY, left: THREE.MathUtils.clamp(this.wheeling.left + e.deltaY * 0.001, -1.5, 1.5) }; };
 	private down = (e: PointerEvent): void => { if (e.pointerType === "touch") { if (e.target !== this.canvas) return; this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (this.touches.size >= 2) { this.stop(e); this.touchPrevious = this.touchState(); } return; } if (e.target !== this.canvas || (e.button !== 1 && e.button !== 2)) return; this.stop(e); this.drag = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false }; };
 	private touchState(): { x: number; y: number; distance: number } | null { const [a, b] = [...this.touches.values()]; return a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) } : null; }
 	private move = (e: PointerEvent): void => { if (this.touches.has(e.pointerId)) { this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); const next = this.touchState(); if (next && this.touchPrevious) { this.stop(e); this.pan(this.touchPrevious.x, this.touchPrevious.y, next.x, next.y); if (next.distance > 0) this.zoom(next.x, next.y, this.touchPrevious.distance / next.distance); } this.touchPrevious = next; return; } const d = this.drag; if (!d) return; this.stop(e); if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) >= 4) d.moved = true; if (d.moved) this.pan(d.lastX, d.lastY, e.clientX, e.clientY); d.lastX = e.clientX; d.lastY = e.clientY; };

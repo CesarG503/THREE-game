@@ -7,6 +7,7 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { StairsUtils } from "../utils/StairsUtils";
 import { RampUtils } from "../utils/RampUtils";
 import type { Game } from "../Game";
+import { ACTOR_OBJECT_TYPE } from "../../../server/shared/actorContract";
 
 export const getTubeSegments = (scale: any) => {
 	if (scale && scale.segments && Array.isArray(scale.segments) && scale.segments.length > 0) {
@@ -24,6 +25,8 @@ export const getTubeSegments = (scale: any) => {
 
 export function regenerateObjectPhysics(this: Game, objectMesh: THREE.Object3D) {
 	if (!objectMesh || !this.world || objectMesh.userData.mapObjectType==="paint_area") return;
+	// A character is solid through the body that walks. A box here would stay behind and stand in its way.
+	if (objectMesh.userData.mapObjectType === ACTOR_OBJECT_TYPE) return;
 	if (objectMesh.userData.isRoadTrack && (objectMesh as any).rebuildRoadPhysics) {
         (objectMesh as any).syncTransformFromMesh();
         (objectMesh as any).rebuildRoadPhysics();

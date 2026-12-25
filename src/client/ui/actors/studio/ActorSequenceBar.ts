@@ -17,13 +17,13 @@ type Context = {
 type Drag = { pointer: number; capture: HTMLElement; x: number; y: number; point: string; action: string | null; active: boolean; target: string; index: number; clientX: number };
 
 const styles = `
-.vsq-root{color:var(--viper-text, #eee);background:var(--va-card, #20242a);padding:8px;position:relative}
-.vsq-scroll{display:flex;gap:10px;overflow-x:auto;align-items:stretch;padding:6px}
-.vsq-group{display:flex;gap:5px;align-items:stretch;border:1px solid var(--va-line-2, #555);border-radius:8px;padding:5px;flex:none;position:relative}
+.vsq-root{color:var(--viper-text, #eee);background:var(--va-card, #20242a);padding:2px 6px;position:relative}
+.vsq-scroll{display:flex;gap:10px;overflow-x:auto;align-items:stretch;padding:4px}
+.vsq-group{display:flex;gap:5px;align-items:stretch;border:1px solid var(--va-line-2, #555);border-radius:8px;padding:4px;flex:none;position:relative}
 .vsq-group .vsq-scroll{overflow:visible;padding:0}
-.vsq-root button,.vsq-root select{color:inherit;background:var(--va-card, #303640);border:1px solid var(--va-border, #666);border-radius:6px;padding:7px;cursor:pointer}
-.vsq-point,.vsq-action{display:flex;flex-direction:column;text-align:left;gap:3px;max-width:190px;touch-action:none}
-.vsq-root small{opacity:.8}.vsq-root .vsq-selected{outline:2px solid var(--va-accent, #7dbdff)}
+.vsq-root button,.vsq-root select{color:inherit;background:var(--va-card, #303640);border:1px solid var(--va-border, #666);border-radius:6px;padding:5px 8px;cursor:pointer}
+.vsq-point,.vsq-action{display:flex;flex-direction:column;text-align:left;gap:1px;max-width:210px;touch-action:none;font-size:13px;line-height:1.25}.vsq-action{display:grid;grid-template-columns:auto auto 1fr;column-gap:6px;align-content:start}.vsq-action>span:nth-child(2){grid-column:1/-1;grid-row:2;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.vsq-action>small{grid-column:2;grid-row:1}
+.vsq-root small{opacity:.85;font-size:13px}.vsq-root .vsq-selected{outline:2px solid var(--va-accent, #7dbdff)}
 .vsq-root .vsq-issue{border-color:#e9ad42}.vsq-root .vsq-active{box-shadow:0 0 0 2px #77d79c}
 .vsq-menu{display:grid;grid-template-columns:1fr 1fr;gap:4px;position:fixed;z-index:2;border:1px solid var(--va-line-2,#555);border-radius:12px;background:var(--va-bg, #20242a);padding:5px;box-shadow:0 2px 10px #0008}
 .vsq-menu button{text-align:left}.vsq-insert{box-shadow:inset 3px 0 #7dbdff}.vsq-end{box-shadow:inset -3px 0 #7dbdff}

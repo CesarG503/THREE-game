@@ -8,7 +8,7 @@ import { placeFields, placeHandles } from "./ActorPlacePanel";
 import { ActorWorldOverlay } from "./ActorWorldOverlay";
 import { objectPlaces, toWorld, worldYaw } from "./actorPlaces";
 import { ActorStudioSections, STUDIO_SECTIONS } from "./studio/ActorStudioSections";
-import { button, el, ensureActorStyles, rerender, textField } from "./actorUi";
+import { button, el, icon, ensureActorStyles, rerender, textField } from "./actorUi";
 
 export interface ActorPanelTab {
 	readonly id: string;
@@ -243,7 +243,7 @@ export class ActorPanel implements ActorPanelContext {
 		});
 		this.tabBar.hidden = this.tabs.length < 2;
 		this.tabBar.style.display = this.tabs.length < 2 ? "none" : "";
-		rerender(this.tabBar, () => (this.docked ? STUDIO_SECTIONS : this.tabs).map((tab) => el("button", { key: tab.id, class: tab.id === this.active ? "on" : "", attrs: { role: "tab", "aria-selected": String(tab.id === this.active) }, on: { click: () => this.openTab(tab.id) } }, tab.label)));
+		rerender(this.tabBar, () => (this.docked ? STUDIO_SECTIONS : this.tabs).map((tab) => el("button", { key: tab.id, class: tab.id === this.active ? "on" : "", attrs: { role: "tab", "aria-selected": String(tab.id === this.active) }, on: { click: () => this.openTab(tab.id) } }, "icon" in tab && icon(tab.icon, 16), tab.label)));
 		rerender(this.body, () => this.content());
 		this.refreshPreview();
 		this.onRefresh?.();

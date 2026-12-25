@@ -15,7 +15,7 @@ export type StudioView = StudioCameraMode | "top";
 type Side = "left" | "right" | "bottom";
 
 const TOOLS: { id: StudioTool; label: string; icon: StudioIconName; key: string; title: string }[] = [
-	{ id: "select", label: "Seleccionar", icon: "cursor", key: "1", title: "Elegir personajes" },
+	{ id: "select", label: "Elegir", icon: "cursor", key: "1", title: "Elegir personajes" },
 	{ id: "move", label: "Mover", icon: "crosshair", key: "2", title: "Mover el personaje" },
 	{ id: "rotate", label: "Rotar", icon: "rotate", key: "3", title: "Girar el personaje" },
 	{ id: "scale", label: "Escalar", icon: "maximize", key: "4", title: "Cambiar el tamaño" },
@@ -25,7 +25,7 @@ const TOOLS: { id: StudioTool; label: string; icon: StudioIconName; key: string;
 const VIEWS: { id: StudioView; label: string; icon: StudioIconName; key?: string; title: string }[] = [
 	{ id: "free", label: "Libre", icon: "camera", title: "Volar por el mapa" },
 	{ id: "orbit", label: "Órbita", icon: "rotate-ccw", key: "O", title: "Girar alrededor del personaje" },
-	{ id: "top", label: "Desde arriba", icon: "layout", key: "T", title: "Ver desde arriba y dibujar la ruta" },
+	{ id: "top", label: "Arriba", icon: "layout", key: "T", title: "Ver desde arriba y dibujar la ruta" },
 	{ id: "follow", label: "Seguir", icon: "user", key: "G", title: "Acompañar al personaje mientras se mueve" },
 	{ id: "pov", label: "Sus ojos", icon: "eye", key: "V", title: "Ver lo que ve el personaje" },
 ];
@@ -33,6 +33,7 @@ const GIZMO: Partial<Record<StudioTool, "translate" | "rotate" | "scale">> = { m
 const GUIDE_KEY = "viper.actorStudio.guideSeen";
 const LAYOUT_KEY = "viper.actorStudio.layout";
 const NARROW = 900;
+const OWN_BODY_ROOM = 6;
 /** The camera reads these by itself, after this Studio let them through. */
 const CAMERA_KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE", "ShiftLeft", "ShiftRight"];
 const ARROWS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
@@ -63,6 +64,7 @@ export class ActorStudio {
 	private savedHead: unknown = null;
 	private saving = false;
 	private saveError = "";
+	private ownBody: THREE.Object3D | null = null;
 	private shown = "";
 	private onSaved = () => { this.savedHead = this.game.editorHistory?.head ?? null; this.saveError = ""; };
 
@@ -227,7 +229,7 @@ export class ActorStudio {
 		let layout: any = {};
 		try { layout = JSON.parse(read(LAYOUT_KEY) ?? "{}"); } catch { /* damaged value: everything open */ }
 		const narrow = window.innerWidth <= NARROW;
-		for (const side of ["left", "right", "bottom"] as Side[]) this.root.dataset[side] = narrow || layout[side] === "off" ? "off" : "on";
+		for (const side of ["left", "right", "bottom"] as Side[]) this.root.dataset[side] = narrow || (layout[side] ?? (side === "bottom" && window.innerHeight <= 800 ? "off" : "on")) === "off" ? "off" : "on";
 		document.body.append(this.root);
 	}
 	toggle(side: Side, on = this.root?.dataset[side] === "off") {
@@ -254,7 +256,7 @@ export class ActorStudio {
 		this.shown = "";
 	}
 	private buildCameraBar() {
-		const { camera } = this, speed = el("input", { attrs: { type: "range", min: "-10", max: "69", step: "1", "aria-label": "Velocidad de la cámara" } });
+		const { camera } = this, speed = el("input", { attrs: { type: "range", min: "-10", max: "59", step: "1", "aria-label": "Velocidad de la cámara", title: "También con la rueda mientras volás" } });
 		const look = el("input", { attrs: { type: "range", min: "0.2", max: "3", step: "0.1", "aria-label": "Sensibilidad del mouse" } });
 		const check = (label: string, key: "followLook" | "solid") => {
 			const box = el("input", { attrs: { type: "checkbox" }, on: { change: () => camera.configure({ [key]: box.checked }) } });
@@ -264,11 +266,13 @@ export class ActorStudio {
 		// Each step of the slider changes the speed in the same proportion, so slow speeds are as easy to set as fast ones.
 		speed.addEventListener("input", () => camera.configure({ speed: 1.072 ** Number(speed.value) }));
 		look.value = String(camera.settings.sensitivity);
-		look.addEventListener("input", () => camera.configure({ sensitivity: Number(look.value) }));
+		const times = el("output", { class: "vas-times" }), say = () => { times.textContent = `${camera.settings.sensitivity.toFixed(1).replace(".", ",")}×`; };
+		look.addEventListener("input", () => { camera.configure({ sensitivity: Number(look.value) }); say(); });
+		say();
 		for (const input of [speed, look]) input.addEventListener("pointerup", () => input.blur());
 		this.parts.camera.append(el("label", {}, icon("camera"), speed, el("output")),
 			el("details", {}, el("summary", {}, icon("settings"), "Cámara"), el("div", { class: "vas-more" },
-				el("label", {}, "Sensibilidad", look), check("W y S siguen la mirada", "followLook"), check("Chocar con las paredes", "solid"))));
+				el("label", {}, "Sensibilidad", look, times), check("W y S siguen la mirada", "followLook"), check("Chocar con las paredes", "solid"))));
 	}
 	/** Fingers have no WASD. */
 	private pad() {
@@ -286,7 +290,7 @@ export class ActorStudio {
 	private showGuide(show: boolean) {
 		this.parts.guide.hidden = !show;
 		if (!show) { write(GUIDE_KEY, "1"); return; }
-		const rows = [["Botón derecho", "Mirar alrededor. Con la rueda, cambiás la velocidad."], ["W A S D · Q E", "Moverte · bajar y subir. Shift va más rápido."], ["Rueda · botón central", "Acercarte · desplazar la vista."], ["Alt + clic izquierdo", "Girar alrededor del personaje."], ["Clic · F", "Elegir un personaje · ir hasta él."], ["T · Espacio", "Ver desde arriba y dibujar · probar la rutina."], ["P", "Ocultar los paneles y ver solo la escena."]];
+		const rows = [["Botón derecho", "Mirar alrededor."], ["W A S D · Q E", "Volar · bajar y subir. Shift acelera y la rueda cambia la velocidad."], ["Rueda · botón central", "Acercarte · desplazar la vista."], ["Alt + clic izquierdo", "Girar alrededor del personaje."], ["Clic · F", "Elegir un personaje · ir hasta él."], ["T · Espacio", "Ver desde arriba y dibujar · probar la rutina."], ["P", "Ocultar los paneles y ver solo la escena."]];
 		this.parts.guide.replaceChildren(el("div", { class: "va-row" }, el("h2", {}, "Dirigí a tus personajes"), button("Entendido", () => this.showGuide(false), { class: "primary" })),
 			el("dl", {}, ...rows.flatMap(([keys, what]) => [el("dt", {}, keys), el("dd", {}, what)])));
 	}
@@ -407,8 +411,17 @@ export class ActorStudio {
 		this.refreshBars();
 		return this.view === "top" ? director.update(dt) : this.camera.update(dt);
 	}
-	beforeRender() { if (this.isOpen) this.camera.beforeRender(); }
-	afterRender() { if (this.isOpen) this.camera.afterRender(); }
+	beforeRender() {
+		if (!this.isOpen) return;
+		this.camera.beforeRender();
+		// The creator's own body stands right where the camera starts. Farther away it is one more thing on the map.
+		const own = this.game.character?.getActiveModelGroup?.(), at = this.game.character?.getPosition?.();
+		if (own?.visible && at && this.game.sceneManager.camera.position.distanceTo(at) < OWN_BODY_ROOM) { this.ownBody = own; own.visible = false; }
+	}
+	afterRender() {
+		if (this.ownBody) { this.ownBody.visible = true; this.ownBody = null; }
+		if (this.isOpen) this.camera.afterRender();
+	}
 
 	/** The bars are rebuilt only when what they say changed. */
 	private refreshBars() {
@@ -424,6 +437,8 @@ export class ActorStudio {
 			const act = (id: string, label: string, name: StudioIconName, key: string, run: () => void, disabled = false) => { const node = tool({ id, label, icon: name, key, title: label }, false, run, true); node.disabled = disabled; node.removeAttribute("aria-pressed"); return node; };
 			return [act("focus", "Enfocar", "fit", "F", () => this.focus(), !this.object), act("undo", "Deshacer", "undo", "Ctrl+Z", () => this.step("undo"), !history.canUndo()), act("redo", "Rehacer", "redo", "Ctrl+Y", () => this.step("redo"), !history.canRedo()), act("help", "Ayuda", "help", "?", () => this.showGuide(this.parts.guide.hidden))];
 		});
+		this.root!.dataset.view = this.view;
+		if (this.root!.dataset.actor !== String(!!this.actorId)) { this.root!.dataset.actor = String(!!this.actorId); this.applyLayout(); this.shown = signature; }
 		this.parts.save.dataset.state = this.saveError ? "error" : this.unsaved ? "dirty" : "saved";
 		this.parts.save.title = this.saveError;
 		this.parts.save.replaceChildren(el("i"), el("span", {}, this.saving ? "Guardando…" : this.saveError ? "No se guardó" : this.unsaved ? "Cambios sin guardar" : "Todo guardado"));
@@ -476,9 +491,15 @@ export class ActorStudio {
 		if (!inPanel) event.stopImmediatePropagation();
 		return true;
 	}
+	private closeSettings() {
+		const settings = this.root?.querySelector<HTMLDetailsElement>(".vas-cambar details[open]");
+		if (settings) settings.open = false;
+		return !!settings;
+	}
 	private escape() {
 		const { game } = this;
 		if (this.dialog) { this.dialog.remove(); this.dialog = null; }
+		else if (this.closeSettings()) return;
 		else if (this.camera.navigating) this.camera.releaseInput();
 		else if (game.actorShots?.active) game.actorShots.cancel();
 		else if (this.view === "top") this.setView("free");

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { StudioCamera } from "./studio/StudioCamera";
 
 export type DirectorTilt = "top" | "tilted";
 export interface DirectorLevel { y: number; name: string }
@@ -28,6 +29,7 @@ export class ActorDirectorView {
 	private touches = new Map<number, { x: number; y: number }>();
 	private touchPrevious: { x: number; y: number; distance: number } | null = null;
 	private reduced = false;
+	private seconds = 0.35;
 	private _tilt: DirectorTilt = "top";
 	private _levels: DirectorLevel[] = [];
 	private _level = 0;
@@ -83,7 +85,7 @@ export class ActorDirectorView {
 		const matrix = new THREE.Matrix4().lookAt(pos, this.target, this.north);
 		return { position: pos, quaternion: new THREE.Quaternion().setFromRotationMatrix(matrix) };
 	}
-	private transition(): void { this.start = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone() }; this.elapsed = 0; if (this.reduced) this.apply(1); }
+	private transition(): void { this.seconds = StudioCamera.blendSeconds(this.camera.position.distanceTo(this.desired().position), 0); this.start = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone() }; this.elapsed = 0; if (this.reduced) this.apply(1); }
 	private apply(t: number): void { const end = this.desired(); if (!this.start) return; const eased = t * t * (3 - 2 * t); this.camera.position.lerpVectors(this.start.position, end.position, eased); this.camera.quaternion.slerpQuaternions(this.start.quaternion, end.quaternion, eased); this.camera.updateMatrixWorld(); if (t >= 1) this.start = null; }
 	update(dt: number): boolean {
 		if (!this.active) return false;
@@ -92,8 +94,8 @@ export class ActorDirectorView {
 		this.boxAge += Math.max(0, dt); if (this.boxAge >= 0.5) this.refreshBoxes(false);
 		const x = Number(this.keys.has("d") || this.keys.has("arrowright")) - Number(this.keys.has("a") || this.keys.has("arrowleft"));
 		const z = Number(this.keys.has("w") || this.keys.has("arrowup")) - Number(this.keys.has("s") || this.keys.has("arrowdown"));
-		if (x || z) { const right = new THREE.Vector3().crossVectors(this.north, new THREE.Vector3(0, 1, 0)); this.target.addScaledVector(right, x * this.height * dt).addScaledVector(this.north, z * this.height * dt); if (!this.start) this.start = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone() }; this.elapsed = 0.35; }
-		if (this.start) { this.elapsed += Math.max(0, dt); this.apply(Math.min(1, this.elapsed / 0.35)); }
+		if (x || z) { const right = new THREE.Vector3().crossVectors(this.north, new THREE.Vector3(0, 1, 0)); this.target.addScaledVector(right, x * this.height * dt).addScaledVector(this.north, z * this.height * dt); if (!this.start) this.start = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone() }; this.elapsed = this.seconds; }
+		if (this.start) { this.elapsed += Math.max(0, dt); this.apply(Math.min(1, this.elapsed / this.seconds)); }
 		return true;
 	}
 	private refreshBoxes(findLevels: boolean): void {

@@ -26,9 +26,10 @@ const RADIANS_PER_PIXEL = 0.0022;
 const MAX_PITCH = THREE.MathUtils.degToRad(89);
 const START_TAU = 0.06;
 const STOP_TAU = 0.04;
-const WHEEL_TAU = 0.035;
+const WHEEL_TAU = 0.09;
+/** Seconds a wall in between takes to bring the camera closer. */
+const WALL_TAU = 0.05;
 const FOLLOW_TAU = 0.12;
-const BLEND_SECONDS = 0.3;
 const FAST = 3;
 const EMPTY_DISTANCE = 10;
 const MIN_ORBIT = 1;
@@ -64,13 +65,13 @@ export class StudioCamera {
 	private wantedDistance = EMPTY_DISTANCE;
 	private followYaw: number | null = null;
 	private sinceSight = 0;
-	private blend: { position: THREE.Vector3; quaternion: THREE.Quaternion; elapsed: number } | null = null;
+	private blend: { position: THREE.Vector3; quaternion: THREE.Quaternion; elapsed: number; seconds: number } | null = null;
 
 	private keys = new Set<string>();
 	private velocity = new THREE.Vector3();
 	/** Wheel travel still to be covered. */
 	private pending = new THREE.Vector3();
-	private gesture: { kind: "look" | "pan" | "orbit"; pointer: number; x: number; y: number; depth: number; pivot: THREE.Vector3 } | null = null;
+	private gesture: { kind: "look" | "pan" | "orbit"; pointer: number; x: number; y: number; depth: number; pivot: THREE.Vector3; reach: number } | null = null;
 	private swallowClick = false;
 	private insets = { left: 0, right: 0, top: 0, bottom: 0 };
 	private hidden: { model: THREE.Object3D; visible: boolean } | null = null;
@@ -175,7 +176,7 @@ export class StudioCamera {
 	}
 	private accept(patch: any) {
 		const { settings } = this;
-		if (Number.isFinite(patch?.speed)) settings.speed = clamp(patch.speed, 0.5, 120);
+		if (Number.isFinite(patch?.speed)) settings.speed = clamp(patch.speed, 0.5, 60);
 		if (Number.isFinite(patch?.sensitivity)) settings.sensitivity = clamp(patch.sensitivity, 0.2, 4);
 		if (typeof patch?.followLook === "boolean") settings.followLook = patch.followLook;
 		if (typeof patch?.solid === "boolean") settings.solid = patch.solid;
@@ -195,7 +196,7 @@ export class StudioCamera {
 			else this.aimAt(this.chest(subject!));
 			this.yaw = this.openSide(subject!);
 			this.followYaw = null;
-		}
+		} else { this.yaw = subject!.yaw + Math.PI; this.pitch = 0; }
 		this.currentMode = mode;
 		this.onChange?.();
 		return true;
@@ -234,8 +235,8 @@ export class StudioCamera {
 		return best.yaw;
 	}
 	/** How far the camera can go back from the character before a wall gets in between. */
-	private room(subject: StudioSubject, wanted: number): number {
-		const back = this.forward().negate(), own = subject.height * 0.3; // past its own body
+	private room(subject: StudioSubject, wanted: number, back = this.forward().negate()): number {
+		const own = subject.height * 0.3; // past its own body
 		const hit = createCameraRaycast(this.game)?.(this.chest(subject).addScaledVector(back, own), back, wanted - own + LENS_RADIUS);
 		return typeof hit === "number" ? clamp(own + hit - LENS_RADIUS, Math.min(wanted, subject.height * 0.45), wanted) : wanted;
 	}
@@ -259,9 +260,11 @@ export class StudioCamera {
 		this.pitch = clamp(angles.x, -MAX_PITCH, MAX_PITCH);
 	}
 	pose(): StudioPose { return { position: this.position.clone(), quaternion: this.rotation(), fov: FOV }; }
+	/** Long flights and wide turns take longer: the picture has to stay readable all the way. */
+	static blendSeconds(metres: number, radians: number) { return clamp(Math.max(metres * 0.03, radians * 0.27), 0.3, 0.85); }
 	private startBlend() {
 		const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-		this.blend = still ? null : { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone(), elapsed: 0 };
+		this.blend = still ? null : { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone(), elapsed: 0, seconds: 0 };
 	}
 	/** The creator took the controls: go on from what is on screen. */
 	private interruptBlend() {
@@ -279,7 +282,7 @@ export class StudioCamera {
 		dt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.1);
 		const subject = this.hooks.subject();
 		if (this.currentMode !== "free" && !subject) this.toFree();
-		if (this.currentMode === "free") this.travel(dt);
+		if (this.currentMode === "free") { this.travel(dt); if (this.gesture?.reach && subject) this.keepClear(subject, this.gesture.pivot, this.gesture.reach, dt); }
 		else if (this.currentMode === "pov") {
 			this.position.copy(ActorShotDirector.eyes({ ...subject!, scale: subject!.height / 1.8 }, { up: 0, forward: 0 }));
 			const turn = subject!.yaw + Math.PI - this.yaw;
@@ -292,12 +295,22 @@ export class StudioCamera {
 				this.keepInSight(subject!, dt);
 			} else this.target.copy(chest);
 			const goal = this.room(subject!, this.wantedDistance);
-			this.distance += (goal - this.distance) * (1 - Math.exp(-dt / (goal < this.distance ? WHEEL_TAU : FOLLOW_TAU)));
+			this.distance += (goal - this.distance) * (1 - Math.exp(-dt / (goal < this.distance ? WALL_TAU : FOLLOW_TAU)));
 			this.placeAround();
 		}
-		if (this.blend && (this.blend.elapsed += dt) >= BLEND_SECONDS) this.blend = null;
+		if (this.blend) {
+			// Known only now: where it goes is decided after the blend starts.
+			this.blend.seconds ||= StudioCamera.blendSeconds(this.blend.position.distanceTo(this.position), this.blend.quaternion.angleTo(this.rotation()));
+			if ((this.blend.elapsed += dt) >= this.blend.seconds) this.blend = null;
+		}
 		this.write();
 		return true;
+	}
+	private keepClear(subject: StudioSubject, pivot: THREE.Vector3, reach: number, dt: number) {
+		const away = this.position.clone().sub(pivot), length = away.length();
+		if (length < 1e-3) return;
+		const goal = this.room(subject, reach, away.divideScalar(length));
+		this.position.copy(pivot).addScaledVector(away, length + (goal - length) * (1 - Math.exp(-dt / (goal < length ? WALL_TAU : FOLLOW_TAU))));
 	}
 	/** In a corner or a corridor the camera walks around the character instead of pressing against its back. */
 	private keepInSight(subject: StudioSubject, dt: number) {
@@ -308,7 +321,7 @@ export class StudioCamera {
 	private write() {
 		const { camera, blend } = this, rotation = this.rotation();
 		if (blend) {
-			const t = clamp(blend.elapsed / BLEND_SECONDS, 0, 1), eased = t * t * (3 - 2 * t);
+			const t = clamp(blend.elapsed / (blend.seconds || 1), 0, 1), eased = t * t * (3 - 2 * t);
 			camera.position.lerpVectors(blend.position, this.position, eased);
 			camera.quaternion.slerpQuaternions(blend.quaternion, rotation, eased);
 		} else {
@@ -420,7 +433,13 @@ export class StudioCamera {
 			if (subject) pivot.copy(this.chest(subject));
 			else pivot.copy(this.position).addScaledVector(this.forward(), this.surfaceAt(new THREE.Ray(this.position.clone(), this.forward())));
 		}
-		this.gesture = { kind, pointer: event.pointerId, x: event.clientX, y: event.clientY, depth, pivot };
+		// Seen without a wall in between, it stays that way while it turns; from outside a building it does not jump in.
+		let reach = 0;
+		if (kind === "orbit" && this.hooks.subject() && this.currentMode === "free") {
+			const away = this.position.clone().sub(pivot), length = away.length();
+			if (length > MIN_ORBIT && this.room(this.hooks.subject()!, length, away.normalize()) >= length - 0.01) reach = length;
+		}
+		this.gesture = { kind, pointer: event.pointerId, x: event.clientX, y: event.clientY, depth, pivot, reach };
 		this.swallowClick = kind === "orbit";
 		try { this.canvas.setPointerCapture(event.pointerId); } catch { /* a synthetic pointer has nothing to capture */ }
 		this.onChange?.();
@@ -486,10 +505,10 @@ export class StudioCamera {
 		const pixels = event.deltaY * (event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? 800 : 1);
 		const notches = clamp(pixels / 100, -3, 3);
 		if (!notches) return;
-		if (this.gesture?.kind === "look" && this.currentMode === "free") { this.configure({ speed: this.settings.speed * 1.15 ** -notches }); return; }
+		if (this.currentMode === "free" && (this.gesture?.kind === "look" || this.navigating)) { this.configure({ speed: this.settings.speed * 1.15 ** -notches }); return; }
 		if (this.currentMode !== "free") { this.wantedDistance = clamp(this.wantedDistance * 1.12 ** notches, MIN_ORBIT, MAX_ORBIT); return; }
 		this.interruptBlend();
 		const ray = this.rayAt(event.clientX, event.clientY);
-		this.pending.addScaledVector(ray.direction, -notches * clamp(this.surfaceAt(ray) * 0.12, 0.3, 25));
+		this.pending.addScaledVector(ray.direction, -notches * clamp(this.surfaceAt(ray) * 0.12, 0.3, 5));
 	};
 }

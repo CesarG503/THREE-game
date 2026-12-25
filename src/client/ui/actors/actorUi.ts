@@ -174,8 +174,8 @@ body.viper-actor-open #viper-editor-quick { right: calc(var(--va-panel, 0px) + 1
 .va-segmented button.on { color: var(--viper-text); background: #22344d; }
 .va-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); gap: 7px; max-height: 236px; overflow-y: auto; padding: 2px; }
 .va-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 74px; min-width: 0; padding: 8px 4px; border-radius: 11px; background: var(--va-card); border: 1px solid var(--va-line); font-size: 13px; }
-.va-tile:hover { border-color: var(--va-line-2); } .va-tile.on { border-color: var(--viper-accent); background: var(--va-soft); }
-.va-tile > span:last-child { max-width: 100%; overflow: hidden; overflow-wrap: anywhere; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } .va-tile canvas { width: 32px; height: 32px; image-rendering: pixelated; border-radius: 4px; }
+.va-mark.behind:not(.sel):not(:hover) { opacity: .5; } .va-tile:hover { border-color: var(--va-line-2); } .va-tile.on { border-color: var(--viper-accent); background: var(--va-soft); }
+.va-tile > span:last-child { flex-shrink: 0; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } .va-tile canvas { width: 32px; height: 32px; image-rendering: pixelated; border-radius: 4px; }
 .va-note { padding: 9px 11px; border-radius: 10px; font-size: 13px; background: #0f1926; border: 1px solid var(--va-line); color: #c5d0de; } .va-note.warn { background: rgba(251,191,36,.1); border-color: rgba(251,191,36,.45); color: #fde4a5; }
 .va-preset { display: flex; align-items: center; gap: 11px; width: 100%; text-align: left; padding: 11px; border-radius: 12px; background: var(--va-card); border: 1px solid var(--va-line-2); }
 .va-preset:hover { border-color: var(--viper-accent); } .va-preset b { display: block; } .va-preset small { font-size: 13px; color: var(--va-muted); }

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { ACTOR_OBJECT_TYPE } from "../../../../server/shared/actorContract";
 import { pickFloor, pickStandable } from "../../actors/actorPath";
+import { createCameraRaycast } from "../../camera/CameraRaycast";
 import { button, el } from "./actorUi";
 
 export interface WorldHandle {
@@ -35,6 +36,8 @@ const LINE_WIDTH = 0.13;
 const LIFT = 0.07;
 const GESTURE = "actor-route";
 const DRAG_PIXELS = 4;
+/** Every how many frames it looks for walls in front of the markers. */
+const BEHIND_FRAMES = 12;
 const MARK_HEIGHT = 34;
 /** Who keeps its exact spot when two markers meet. */
 const RANK = { stop: 0, pass: 0, place: 1, use: 2, insert: 3 };
@@ -81,6 +84,7 @@ export class ActorWorldOverlay {
 	private pickMode: WorldPick | null = null;
 	private dragging: { id: string; x: number; y: number; moved: boolean; last: THREE.Vector3 | null } | null = null;
 	private events = new AbortController();
+	private frame = 0;
 	private projected = new THREE.Vector3();
 	private raycaster = new THREE.Raycaster();
 
@@ -111,7 +115,7 @@ export class ActorWorldOverlay {
 			let entry = this.nodes.get(handle.id);
 			if (!entry) { entry = { node: this.createNode(handle.id), handle, width: 36 }; this.nodes.set(handle.id, entry); this.root.append(entry.node); }
 			entry.handle = handle;
-			entry.node.className = `va-mark ${handle.kind}${handle.selected ? " sel" : ""}`;
+			entry.node.className = `va-mark ${handle.kind}${handle.selected ? " sel" : ""}${entry.node.classList.contains("behind") ? " behind" : ""}`;
 			entry.node.textContent = handle.text;
 			entry.node.title = handle.title;
 			entry.node.setAttribute("aria-label", handle.title);
@@ -257,6 +261,7 @@ export class ActorWorldOverlay {
 	project() {
 		const camera = this.game.sceneManager.camera, rect = this.game.sceneManager.renderer.domElement.getBoundingClientRect();
 		const placed: { x: number; y: number; w: number }[] = [];
+		const cast = this.game.actorStudio?.isOpen && !this.game.actorDirector?.active ? createCameraRaycast(this.game) : undefined, look = this.frame++ % BEHIND_FRAMES === 0;
 		const order = [...this.nodes.values()].sort((a, b) => RANK[a.handle.kind] - RANK[b.handle.kind]);
 		for (const { node, handle, width } of order) {
 			this.projected.copy(handle.at).project(camera);
@@ -267,11 +272,16 @@ export class ActorWorldOverlay {
 			// Labels step aside so every number stays readable; a "+" without room waits until there is some.
 			if (visible && this.dragging?.id !== handle.id) {
 				if (handle.kind === "insert") visible = !covered();
-				else for (let i = 0; i < 4 && covered(); i++) y -= MARK_HEIGHT;
+				else for (let i = 1, at = y; i < 9 && covered(); i++) y = at + MARK_HEIGHT * (i % 2 ? -1 : 1) * Math.ceil(i / 2);
 			}
 			node.style.display = visible ? "" : "none";
 			if (!visible) continue;
 			placed.push({ x, y, w: width });
+			if (look || !cast) {
+				// A little above the floor, or the floor itself would hide it.
+				const { position } = camera, to = handle.at.clone().sub(position).setY(handle.at.y + 0.3 - position.y), length = to.length(), hit = cast?.(position, to.divideScalar(length || 1), length);
+				node.classList.toggle("behind", typeof hit === "number" && hit < length - 0.3);
+			}
 			node.style.transform = `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
 		}
 	}

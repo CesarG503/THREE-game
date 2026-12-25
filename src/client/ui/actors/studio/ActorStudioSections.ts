@@ -11,10 +11,10 @@ import { button, el, icon } from "../actorUi";
 
 /** The inspector of Actors Studio: the tabs of the quick panel, one subject at a time. */
 export const STUDIO_SECTIONS = [
-	{ id: "character", label: "Personaje", tab: "character" }, { id: "look", label: "Apariencia", tab: "character" }, { id: "move", label: "Movimiento", tab: "character" },
-	{ id: "routine", label: "Rutina", tab: "routine" }, { id: "talk", label: "Conversación", tab: "talk" }, { id: "reactions", label: "Reacciones", tab: "talk" },
-	{ id: "places", label: "Lugares", tab: "" }, { id: "shots", label: "Cinemáticas", tab: "" },
-];
+	{ id: "character", icon: "user", label: "Personaje", tab: "character" }, { id: "look", icon: "palette", label: "Apariencia", tab: "character" }, { id: "move", icon: "timeline", label: "Movimiento", tab: "character" },
+	{ id: "routine", icon: "bezier", label: "Rutina", tab: "routine" }, { id: "talk", icon: "type", label: "Conversación", tab: "talk" }, { id: "reactions", icon: "sparkles", label: "Reacciones", tab: "talk" },
+	{ id: "places", icon: "home", label: "Lugares", tab: "" }, { id: "shots", icon: "camera", label: "Cinemáticas", tab: "" },
+] as const;
 
 /** Every place of the map and every camera moment of the character, wherever they are used. */
 export class ActorStudioSections {

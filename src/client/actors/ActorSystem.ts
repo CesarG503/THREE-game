@@ -1,4 +1,4 @@
-import { fadeCharacter } from "../camera/characterFade";
+import { fadeCharacter, fadeStep } from "../camera/characterFade";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { ActorBody } from "./ActorBody";
@@ -20,6 +20,7 @@ interface Entry {
 	home: THREE.Vector3;
 	homeRotation: THREE.Quaternion;
 	idle: boolean;
+	fade?: number;
 	loadWait: number;
 	floorWait: number;
 	reactions: ActorReactions;
@@ -197,12 +198,13 @@ export class ActorSystem {
 		return { routineId, actionId, pointId: entry.definition.routines.find((r) => r.id === routineId)?.points[pointIndex]?.id ?? null };
 	}
 	/** For one frame, draws see-through whoever stands against the camera: they would cover the whole view. */
-	fadeAgainst(camera: THREE.Vector3): () => void {
+	fadeAgainst(camera: THREE.Vector3, dt: number): () => void {
 		const undo: (() => void)[] = [];
-		for (const { body } of this.actors.values()) {
-			const feet = body.position, height = body.height, scale = height / 1.8, above = Math.max(0, camera.y - feet.y - height, feet.y - camera.y);
+		for (const entry of this.actors.values()) {
+			const { body } = entry, feet = body.position, height = body.height, scale = height / 1.8, above = Math.max(0, camera.y - feet.y - height, feet.y - camera.y);
 			const distance = Math.hypot(camera.x - feet.x, camera.z - feet.z, above);
-			if (distance < 1.05 * scale) undo.push(fadeCharacter(body.model, THREE.MathUtils.smoothstep(distance, 0.45 * scale, 1.05 * scale)));
+			entry.fade = fadeStep(entry.fade ?? 1, distance, 0.7 * scale, 0.9 * scale, dt);
+			if (entry.fade < 1) undo.push(fadeCharacter(body.model, entry.fade));
 		}
 		return () => { for (const restore of undo) restore(); };
 	}

@@ -42,6 +42,13 @@ test('a character fades with the camera on their neck, keeps their shadow and ge
     const read = () => [skin, solid].map((m) => [m.transparent, m.opacity, m.alphaTest, m.colorWrite, m.depthWrite]), before = read();
     fadeCharacter(group, 1)(); assert.deepEqual(read(), before);
     const half = fadeCharacter(group, 0.4); assert.ok(skin.opacity === 0.4 && skin.alphaTest === 0.2 && solid.transparent, 'shared materials fade once'); half(); assert.deepEqual(read(), before);
+    // The nearest surface is drawn alone: a depth twin per mesh goes first, and is gone when the frame ends.
+    const twinned = fadeCharacter(group, 0.4), twin = group.children[0].children[0]; assert.ok(twin && !twin.material.colorWrite && twin.material.depthWrite && !twin.castShadow && twin.renderOrder < group.children[0].renderOrder); twinned();
+    assert.ok(group.children.every((mesh) => mesh.children.length === 0 && mesh.renderOrder === 0)); assert.deepEqual(read(), before);
+    const { fadeStep } = await server.ssrLoadModule('/src/client/camera/characterFade.ts'); let o = 1;
+    for (let i = 0; i < 20; i++) o = fadeStep(o, 1, 1.15, 1.35, 1 / 60); assert.equal(o, 0);
+    for (let i = 0; i < 20; i++) o = fadeStep(o, 1.25, 1.15, 1.35, 1 / 60); assert.equal(o, 0, 'between both limits it stays as it was');
+    for (let i = 0; i < 20; i++) o = fadeStep(o, 1.4, 1.15, 1.35, 1 / 60); assert.equal(o, 1);
     const gone = fadeCharacter(group, 0); assert.ok(group.visible && !skin.colorWrite && !solid.depthWrite); gone(); assert.deepEqual(read(), before);
   } finally { await server.close(); }
 });

@@ -1,3 +1,4 @@
+import { fadeStep } from "./characterFade";
 import { isTextInput } from "../input/InteractionCoordinator";
 import { canToggleCameraWithTab } from "../input/keyboardGuards";
 import * as THREE from "three";
@@ -125,6 +126,7 @@ export class CameraController {
   private currentCollisionRise = 0;
   /** How much of the shoulder offset fits beside the character right now (1 = all of it). */
   private shoulderRoom = 1;
+  private peek = 0;
   private lastTheta: number | null = null;
   private yawRate = 0;
   private lastHeight: number | null = null;
@@ -704,6 +706,7 @@ export class CameraController {
       this.currentCollisionDistance = NaN;
       this.currentCollisionRise = 0;
       this.shoulderRoom = 1;
+      this.peek = 0;
       this.armCut = 0;
       this.lastTheta = null;
       this.yawRate = 0;
@@ -1264,12 +1267,13 @@ export class CameraController {
    * How solid the player's own character should be drawn, 0 to 1. They fade as the camera comes up against their head,
    * and when looking straight down through their eyes, where the chest would cover the floor.
    */
-  get subjectOpacity(): number {
-    if (this.mode === 'free-fly') return 1;
-    if (this.isFirstPerson) return this.character?.isHoldingAimWeapon?.() ? 1 : 1 - THREE.MathUtils.smoothstep(-this.fpPitch, 0.8, 1.2);
+  fadeSubject(dt: number): number {
+    if (this.mode === 'free-fly') return (this.subjectOpacity = 1);
+    if (this.isFirstPerson) return (this.subjectOpacity = this.character?.isHoldingAimWeapon?.() ? 1 : 1 - THREE.MathUtils.smoothstep(-this.fpPitch, 0.8, 1.2));
     const head = this.target.clone().addScaledVector(this.gravityUp, 1.45);
-    return THREE.MathUtils.smoothstep(this.camera.position.distanceTo(head), 0.8, 1.4);
+    return (this.subjectOpacity = fadeStep(this.subjectOpacity, this.camera.position.distanceTo(head), 1.15, 1.35, dt));
   }
+  subjectOpacity = 1;
 
   /**
    * Arm length for a frame in which something came between the camera and the character. A camera left behind a door
@@ -1407,8 +1411,19 @@ export class CameraController {
     // the configured desktop framing on landscape screens.
     const lateralFraming = THREE.MathUtils.smoothstep(this.camera.aspect || 1, 0.55, 0.9);
     const currentOffset = (closeOffset + (farOffset - closeOffset) * zoomFactor + this.dynamicOffset * (1 - zoomFactor)) * lateralFraming * (1 - Math.min(1, rescue));
-    const currentLookAtY = closeLookAtHeight + (farLookAtHeight - closeLookAtHeight) * zoomFactor + rescue * 0.85;
+    let currentLookAtY = closeLookAtHeight + (farLookAtHeight - closeLookAtHeight) * zoomFactor + rescue * 0.85;
 
+    // With a wall closing the shoulder at short range the crosshair would sit on their head: look over it instead.
+    const closed = Math.abs(currentOffset) > 0.01 ? (1 - this.shoulderRoom) * (1 - THREE.MathUtils.smoothstep(distance, 2, 3.5)) : 0;
+    let peek = 0;
+    if (closed > 0.01 && scene && this.mode === 'third-person-collision' && this.collisionResponse !== "none") {
+      const above = this.target.clone().addScaledVector(up, currentLookAtY);
+      peek = Math.max(0, Math.min(0.3 * closed, this.freeTowards(above, up, 0.3 * closed + 0.2) - 0.2));
+    }
+    // Slowly, and not while crossing a doorway at a run: there it would only bob under the frame.
+    if (this.anticipationVelocity.length() > 2.5) peek = 0;
+    peek = this.peek += THREE.MathUtils.clamp(peek - this.peek, -1.2 * safeDt, 0.8 * safeDt);
+    currentLookAtY += peek;
     const armLength = distance + this.pairExtraDistance;
     let horizontalDist = armLength * Math.cos(this.phi);
     const verticalDist = armLength * Math.sin(this.phi) + rescue * 1.35;
@@ -1426,7 +1441,7 @@ export class CameraController {
         }
       }
     }
-    let lift = currentHeight + verticalDist - currentLookAtY;
+    let lift = currentHeight + peek + verticalDist - currentLookAtY;
     if (collides) {
       // The point the camera looks at has to be in the same room as the character: beside a wall the shoulder
       // offset shrinks with the free space (at once) and opens again gradually.

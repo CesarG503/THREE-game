@@ -106,8 +106,10 @@ export class ArchitectureBuilder {
 	}
 }
 
-/** Place on an object: where to stand on its +z side (or at `yaw`), measured from the object's centre. */
-export function placeAt(id: string, name: string, activity: ActorPlace["activity"], floorOffset: number, distance: number, side: { x: number; z: number } = { x: 0, z: 1 }): { places: ActorPlace[] } {
-	const point = (d: number) => ({ x: side.x * d, y: floorOffset, z: side.z * d });
-	return { places: [{ id, name, activity, approach: point(distance + 0.6), use: point(distance), yaw: Math.atan2(-side.x, -side.z), enabled: true }] };
+/** Place on an object: where to stand on its +z side (or at `yaw`), measured from the object's centre.
+ * The approach stays close: rooms are small, and further back is the island, a wall or a railing.
+ * `aside` steps to one side, for pieces with a table or their own chair right in front. */
+export function placeAt(id: string, name: string, activity: ActorPlace["activity"], floorOffset: number, distance: number, side: { x: number; z: number } = { x: 0, z: 1 }, aside = 0): { places: ActorPlace[] } {
+	const point = (d: number, a: number) => ({ x: side.x * d + side.z * a, y: floorOffset, z: side.z * d - side.x * a });
+	return { places: [{ id, name, activity, approach: aside ? point(distance, aside + Math.sign(aside) * 0.1) : point(distance + 0.1, 0), use: point(distance, aside), yaw: Math.atan2(-side.x, -side.z), enabled: true }] };
 }

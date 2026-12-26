@@ -84,7 +84,7 @@ export function miradorHouse(k: Kit, rng: Rng): void {
 		k.set("Cama", 4.35, 0, 1.75, -90, (c) => F.bed(c)).set("Mesa de luz", 5.25, 0, 0.55, -90, F.nightstand).set("Mesa de luz", 5.25, 0, 2.95, -90, F.nightstand).set("Placard", 3.1, 0, 0.18, 0, (c) => F.wardrobe(c, 1.8));
 		k.set("Alfombra", 3.1, 0, 1.9, 90, (c) => F.rug(c, 2.2, 1.4)).set("Cuadro", 5.47, 1.35, 1.75, -90, (c) => F.picture(c, 2, 0.8));
 	});
-	k.set("Segundo dormitorio", 0, UF, 0, 0, () => { k.set("Cama", 4.9, 0, -2.9, 0, (c) => F.bed(c, 1, M.rust)).set("Cómoda", 3.5, 0, -0.5, 180, (c) => F.tvUnit(c, 1.6)).set("Planta", 3.62, 0, -3.6, 0, (c) => F.pot(c, 0.34, 0.17, "tuft", 0.8)); });
+	k.set("Segundo dormitorio", 0, UF, 0, 0, () => { k.set("Cama", 4.9, 0, -2.9, 0, (c) => F.bed(c, 1, M.rust, -1)).set("Cómoda", 3.5, 0, -0.5, 180, (c) => F.tvUnit(c, 1.6)).set("Planta", 3.62, 0, -3.6, 0, (c) => F.pot(c, 0.34, 0.17, "tuft", 0.8)); });
 	k.set("Baño de arriba", 0, UF, 0, 0, () => { k.set("Lavatorio", 2.4, 0, -2.32, 180, (c) => F.vanity(c)).set("Inodoro", 2.85, 0, -3.62, 0, F.toilet); });
 	k.set("Luces", 0, 0, 0, 0, () => { k.lamp(-2.8, 3.1, 0.8, 9, 2.4).lamp(3.2, 2.2, 1.4, 7, 1.6).lamp(3, U + 2, 0.6, 7, 1.5); });
 }

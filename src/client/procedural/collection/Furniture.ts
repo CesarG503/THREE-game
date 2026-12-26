@@ -29,7 +29,7 @@ export function cornerSofa(k: Kit, f: Finish = M.wool): void {
 
 export function armchair(k: Kit, f: Finish = M.rust): void {
 	legs(k, 0.74, 0.74, 0.18, M.walnut);
-	k.block("Asiento", 0, 0.18, 0.02, 0.62, 0.26, 0.68, f, { logic: placeAt("descansar", "Descansar", "rest", -0.31, 0.85) });
+	k.block("Asiento", 0, 0.18, 0.02, 0.62, 0.26, 0.68, f, { logic: placeAt("descansar", "Descansar", "rest", -0.31, 1, undefined, -0.2) });
 	k.block("Respaldo", 0, 0.4, -0.31, 0.62, 0.55, 0.15, f, { rx: -12 });
 	for (const s of [-1, 1]) k.block("Apoyabrazos", s * 0.37, 0.18, 0, 0.13, 0.42, 0.74, f);
 	k.block("Cojín lumbar", 0, 0.45, -0.16, 0.46, 0.24, 0.11, M.linen, { rx: -14 });
@@ -78,7 +78,7 @@ export function tvUnit(k: Kit, w = 2.1): void {
 
 export function chair(k: Kit, f: Finish = M.linen, wood: Finish = M.oak): void {
 	legs(k, 0.46, 0.46, 0.44, wood, 0.02);
-	k.block("Asiento", 0, 0.44, 0, 0.46, 0.06, 0.46, f, { logic: placeAt("sentarse", "Sentarse", "rest", -0.47, 0.75) }).block("Respaldo", 0, 0.62, -0.21, 0.44, 0.3, 0.04, wood, { rx: -8 });
+	k.block("Asiento", 0, 0.44, 0, 0.46, 0.06, 0.46, f, { logic: placeAt("sentarse", "Sentarse", "rest", -0.47, 0.8, { x: 1, z: 0 }) }).block("Respaldo", 0, 0.62, -0.21, 0.44, 0.3, 0.04, wood, { rx: -8 });
 	for (const s of [-1, 1]) k.block("Montante", s * 0.19, 0.48, -0.2, 0.035, 0.2, 0.035, wood, { rx: -8 });
 }
 
@@ -116,8 +116,9 @@ export function island(k: Kit, w = 1.9): void {
 }
 export function stool(k: Kit): void { k.tube("Base", 0, 0, 0, 0.19, 0.02, M.graphite).tube("Columna", 0, 0.02, 0, 0.025, 0.6, M.graphite).tube("Asiento", 0, 0.62, 0, 0.18, 0.07, M.rust); }
 
-export function bed(k: Kit, w = 1.6, blanket: Finish = M.teal): void {
-	k.block("Base de la cama", 0, 0.08, 0, w + 0.1, 0.22, 2.1, M.oak, { logic: placeAt("dormir", "Descansar", "rest", -0.19, w / 2 + 0.45, { x: 1, z: 0 }) }).block("Zócalo", 0, 0, 0, w - 0.2, 0.08, 1.8, M.walnut);
+/** `side` is the free one, to get in and out: 1 its right, -1 its left. */
+export function bed(k: Kit, w = 1.6, blanket: Finish = M.teal, side: 1 | -1 = 1): void {
+	k.block("Base de la cama", 0, 0.08, 0, w + 0.1, 0.22, 2.1, M.oak, { logic: placeAt("dormir", "Descansar", "rest", -0.19, w / 2 + 0.45, { x: side, z: 0 }) }).block("Zócalo", 0, 0, 0, w - 0.2, 0.08, 1.8, M.walnut);
 	k.block("Cabecera", 0, 0.08, -1.08, w + 0.24, 1.02, 0.09, M.wool).block("Moldura", 0, 1.1, -1.08, w + 0.28, 0.03, 0.12, M.oak);
 	k.block("Colchón", 0, 0.3, 0.02, w, 0.22, 1.98, M.linen).block("Manta", 0, 0.32, 0.42, w + 0.04, 0.23, 1.2, blanket).block("Doblez", 0, 0.55, -0.12, w + 0.02, 0.03, 0.24, M.linen);
 	const n = w > 1.2 ? 2 : 1;
@@ -135,7 +136,7 @@ export function wardrobe(k: Kit, w = 1.8): void {
 	for (let i = 0; i < n; i++) { const x = -w / 2 + (w / n) * (i + 0.5); k.block("Puerta", x, 0.1, 0.305, w / n - 0.02, 2.16, 0.02, i % 3 === 1 ? turned(M.oak) : M.painted).block("Tirador", x + (i % 2 ? -1 : 1) * (w / n / 2 - 0.07), 1.0, 0.325, 0.018, 0.34, 0.02, M.brass); }
 }
 export function desk(k: Kit, w = 1.5): void {
-	k.block("Tapa", 0, 0.72, 0, w, 0.04, 0.68, M.oak, { logic: placeAt("trabajar", "Trabajar", "work", -0.74, 0.95) }).block("Cajonera", w / 2 - 0.24, 0, 0, 0.42, 0.72, 0.58, M.painted);
+	k.block("Tapa", 0, 0.72, 0, w, 0.04, 0.68, M.oak, { logic: placeAt("trabajar", "Trabajar", "work", -0.74, 0.8, undefined, -0.8) }).block("Cajonera", w / 2 - 0.24, 0, 0, 0.42, 0.72, 0.58, M.painted);
 	for (let i = 0; i < 3; i++) k.block("Cajón", w / 2 - 0.24, 0.06 + i * 0.22, 0.295, 0.38, 0.2, 0.015, i === 2 ? M.sage : M.painted);
 	for (const z of [-1, 1]) k.block("Pata", -w / 2 + 0.05, 0, z * 0.28, 0.04, 0.72, 0.04, M.graphite);
 	k.block("Pantalla", -0.12, 0.88, -0.18, 0.72, 0.42, 0.03, M.screen).block("Soporte", -0.12, 0.76, -0.2, 0.2, 0.14, 0.12, M.steel).block("Teclado", -0.12, 0.76, 0.1, 0.44, 0.02, 0.15, M.steel);

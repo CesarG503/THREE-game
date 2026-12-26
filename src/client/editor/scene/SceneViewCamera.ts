@@ -148,20 +148,20 @@ export class SceneViewCamera {
 		this.values.sensitivity = clamp(this.values.sensitivity, 0.03, 0.6);
 		this.host.onChange?.();
 	}
-	/** Frames a box without turning the camera. */
-	focus(box: THREE.Box3, options: { margin?: number; maxDistance?: number } = {}) {
+	/** Frames a box without turning the camera, unless a `yaw` is asked for. */
+	focus(box: THREE.Box3, options: { margin?: number; maxDistance?: number; yaw?: number } = {}) {
 		if (box.isEmpty()) return;
 		// The closest distance from which the eight corners fit, as seen from the current angle.
-		const center = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()), margin = options.margin ?? 1.15;
+		const center = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()), margin = options.margin ?? 1.15, yaw = options.yaw ?? this.yaw;
 		const tall = Math.tan((FOV / 2) * RAD) / margin, wide = tall * this.host.camera.aspect;
-		const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, "YXZ")).invert();
+		const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(this.pitch, yaw, 0, "YXZ")).invert();
 		let needed = 0;
 		for (let i = 0; i < 8; i++) {
 			const corner = new THREE.Vector3(i & 1 ? .5 : -.5, i & 2 ? .5 : -.5, i & 4 ? .5 : -.5).multiply(size).applyQuaternion(turn);
 			needed = Math.max(needed, corner.z + Math.max(Math.abs(corner.y) / tall, Math.abs(corner.x) / wide));
 		}
 		const distance = clamp(needed, 0.8, Math.max(0.8, options.maxDistance ?? 2000));
-		this.moveTo({ ...this.pose, position: center.addScaledVector(this.forward(), -distance), pivotDistance: distance });
+		this.moveTo({ ...this.pose, yaw, position: center.addScaledVector(this.forward(yaw, this.pitch), -distance), pivotDistance: distance });
 		this.pivotChosen = true;
 	}
 	travel(at: THREE.Vector3) {

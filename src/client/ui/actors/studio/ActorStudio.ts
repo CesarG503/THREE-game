@@ -198,7 +198,10 @@ export class ActorStudio {
 		document.body.classList.remove("viper-actor-studio", "viper-actor-shot");
 		for (const name of ["--st-left", "--st-right", "--st-top", "--st-bottom"]) document.body.style.removeProperty(name);
 		if (this.explorerWasVisible && !this.game.editorExplorer?.isVisible) this.game.editorExplorer?.toggleVisibility();
-		this.game.objectInspector?.transformGizmo?.setSpace?.(this.previousSpace); this.game.actorPanel?.exitStudio(); this.game.actorPanel?.refresh(); this.maximized = false; this.topRoofs = null; this.followPosition = null; this.game.interaction?.sync();
+		this.game.objectInspector?.transformGizmo?.setSpace?.(this.previousSpace); this.game.actorPanel?.exitStudio();
+		// Its panel keeps the keyboard, and outside the studio it reads as a frozen player.
+		if (this.actorId()) this.game.editorSelection?.clear("scene");
+		this.game.actorPanel?.refresh(); this.maximized = false; this.topRoofs = null; this.followPosition = null; this.game.interaction?.sync();
 	}
 	toggle() { if (this.active) this.close(); else this.open(); }
 	dispose() { this.close(); this.camera.dispose(); if (this.saveTimer) clearTimeout(this.saveTimer); }
@@ -260,7 +263,7 @@ export class ActorStudio {
 		setCamera: (settings) => this.camera.setSettings(settings), setSight: (sight) => this.setSight(sight), lookFrom: (view) => this.lookFrom(view),
 	}; }
 	toggleInspector() { this.inspectorOpen = !this.inspectorOpen; this.changed(); }
-	private select(id: string) { const object = this.game.sceneManager.scene.children.find((item: any) => item.userData.uuid === id); if (object) this.game.editorSelection?.selectSingle(object.userData.groupId || id, "scene"); this.changed(); }
+	private select(id: string) { const object = this.game.sceneManager.scene.children.find((item: any) => item.userData.uuid === id); if (object && this.game.actorPanel?.overlay.offer(object)) return; if (object) this.game.editorSelection?.selectSingle(object.userData.groupId || id, "scene"); this.changed(); }
 	setTool(tool: StudioTool) {
 		if (tool === "route" && !this.actorId()) { this.game.showToast?.("Elegí un personaje para dibujar su ruta", "info"); return; }
 		if (this.adding) { this.adding = false; this.game.actorPanel?.overlay.endPick(); }
@@ -342,7 +345,7 @@ export class ActorStudio {
 			}
 			if (box.isEmpty()) box.copy(ground);
 		}
-		this.frame(box, 1.35, !!object);
+		if (body && !point) this.frameActor(box, body); else this.frame(box, 1.35, !!object);
 	}
 	/** What is seen of an object, without its invisible areas and helpers. */
 	private visibleBox(object: THREE.Object3D) {
@@ -353,6 +356,19 @@ export class ActorStudio {
 			box.union(part.copy(node.geometry.boundingBox).applyMatrix4(node.matrixWorld));
 		});
 		return box;
+	}
+	/** Someone standing by a wall or a window: from the current side the camera would end up outside, so it takes the nearest side with room. */
+	private frameActor(box: THREE.Box3, body: { rigidBody: RAPIER.RigidBody }) {
+		const center = box.getCenter(new THREE.Vector3()), { yaw, pitch } = this.camera.orientation, wanted = box.getSize(new THREE.Vector3()).length() * 1.6;
+		let best = { yaw, room: 0 };
+		for (const turn of [0, 40, -40, 80, -80, 120, -120, 180]) {
+			const side = yaw + THREE.MathUtils.degToRad(turn), back = new THREE.Vector3(0, 0, 1).applyEuler(new THREE.Euler(pitch, side, 0, "YXZ"));
+			const hit = this.game.world?.castRay(new RAPIER.Ray(center, back), wanted + .25, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, (0x0002 << 16) | 0xfffd, undefined, body.rigidBody, (collider: RAPIER.Collider) => collider.parent()?.handle !== this.game.character?.rigidBody?.handle);
+			const room = hit ? hit.timeOfImpact - .25 : wanted;
+			if (room > best.room) best = { yaw: side, room };
+			if (room >= wanted) break;
+		}
+		this.camera.focus(box, { margin: 1.35, yaw: best.yaw, maxDistance: best.room < wanted ? Math.max(1.2, best.room) : undefined });
 	}
 	private frame(box: THREE.Box3, margin: number, avoidWalls: boolean) {
 		if (box.isEmpty()) return;

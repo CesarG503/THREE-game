@@ -163,6 +163,14 @@ export class ActorWorldOverlay {
 		if (at) { this.arrow.position.copy(at).y += 1; this.arrow.setDirection(new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw))); }
 	}
 
+	/** Uses an object chosen in a list as if it had been clicked on the map. False when nothing was waiting for one. */
+	offer(object: THREE.Object3D): boolean {
+		if (!this.pickMode) return false;
+		if (this.pickMode.onObject) { this.pickMode.onObject(object); return true; }
+		const target = Array.from(this.nodes.values()).find(({ handle }) => handle.id.startsWith(`target:${object.userData.uuid}:`));
+		target?.handle.onPick?.();
+		return !!target;
+	}
 	/** The next clicks on the map go to `mode` instead of selecting or building. */
 	pick(mode: WorldPick): boolean {
 		this.endPick();

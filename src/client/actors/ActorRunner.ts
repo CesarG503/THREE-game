@@ -170,6 +170,9 @@ export class ActorRunner {
 			else if (!c.moved) c.pause = 1;
 			c.moved = false; c.failures = 0;
 			if (c.routine.mode === 'pingpong' && n > 1) { c.direction *= -1; next = c.index + c.direction; } else next = 0;
+			// With a single destination the rest are only the turns to get there: going back to the first one would cross the walls they avoid.
+			const own = c.routine.points.findIndex((p) => !p.auto);
+			if (c.routine.mode === 'loop' && own >= 0 && c.routine.points.every((p, i) => p.auto || i === own)) next = own;
 		}
 		c.index = next;
 	}

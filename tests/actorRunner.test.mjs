@@ -45,3 +45,9 @@ test('passing a corner waits until it is close enough to turn', () => {
  r.update(.3); assert.equal(w.events.includes('corner'), false);
  until(r, () => w.events.includes('corner')); assert.ok(w.position().x >= .8 - 1e-8);
 });
+
+test('repeating a single destination stays there instead of going back to the turns that led to it', () => {
+ const w = world(), turn = { ...point(1, [], false), auto: true }, r = new ActorRunner(definition(routine([turn, point(3, [signal('used'), { id: 'w', type: 'wait', seconds: 1 }])], 'loop')), w);
+ until(r, () => w.events.filter(x => x === 'used').length >= 3);
+ assert.ok(Math.abs(w.position().x - 3) < .3, `${w.position().x}`);
+});

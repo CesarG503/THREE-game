@@ -292,7 +292,7 @@ export class ActorPanel implements ActorPanelContext {
 			el("span", { class: "va-spacer" }),
 			...this.historyButtons(),
 		]);
-		const lines = state.uuid === this.object.userData.uuid ? state.log.filter((line: any) => line.level !== "info").slice(-2) : [];
+		const lines = state.uuid === this.object.userData.uuid ? state.log.filter((line: any) => line.level !== "info").filter((line: any, i: number, all: any[]) => line.text !== all[i + 1]?.text).slice(-2) : [];
 		this.warnings.replaceChildren(...lines.map((line: any) => el("div", { class: `va-note${line.level === "warn" ? " warn" : ""}` }, line.text)));
 		// The card of what the actor is doing right now lights up.
 		const at = actorSystem.previewAt(), key = at && `${at.pointId}:${at.actionId}`;

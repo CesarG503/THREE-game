@@ -1,4 +1,5 @@
 import type { PlatformPrefabDto, PrefabDataPayload } from "../../editor/prefabs/PrefabTypes";
+import { collectionCatalog } from "../collection/Collection";
 import { ARCH, ArchitectureBuilder, FINISH, placeAt } from "./ArchitectureBuilder";
 
 const { exterior: E, interior: I, clearHeight: H, doorWidth: DW, slab: S } = ARCH;
@@ -172,13 +173,14 @@ const HOMES: Record<string, () => PrefabDataPayload> = { compact_home: compactHo
 
 export const isArchitecture = (id: string): boolean => id.startsWith("architecture:");
 
-/** Houses first, then the loose pieces they are made of. Built into the editor, like the generated props. */
-export function architectureCatalog(): PlatformPrefabDto[] {
+/** The furnished collection, the earlier houses and the loose pieces they are made of. Built into the editor, like the generated props. */
+export function architectureCatalog(seedOf?: (id: string) => number): PlatformPrefabDto[] {
 	const entry = (id: string, data: PrefabDataPayload): PlatformPrefabDto => ({
 		id: `architecture:${id}`, slug: `architecture-${id}`, name: data.name, description: data.description, category: data.category, isPublished: false,
 		createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", version: 1, versionCount: 1, objectCount: data.objects.length, data, storageStatus: "local",
 	});
 	return [
+		...collectionCatalog(seedOf),
 		...Object.entries(HOMES).map(([id, build]) => entry(id, build())),
 		...Object.entries(PIECES).map(([id, p]) => entry(id, p.build(new ArchitectureBuilder(id, p.name)).build(p.description))),
 	];

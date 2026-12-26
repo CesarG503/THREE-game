@@ -17,16 +17,16 @@ export interface WallSpec {
 	/** Position of the wall's centre line on the other axis. */
 	at: number; base: number; height: number; thickness: number; color?: number; openings?: Opening[];
 }
-type Part = PrefabDataPayload["objects"][number];
+export type Part = PrefabDataPayload["objects"][number];
 
 /** Collects ordinary map objects in named groups: every piece stays editable on its own after inserting it. */
 export class ArchitectureBuilder {
-	private readonly objects: Part[] = [];
-	private readonly groups: PrefabDataPayload["hierarchy"] = [];
-	private readonly root: string;
-	private group: string;
+	protected readonly objects: Part[] = [];
+	protected readonly groups: PrefabDataPayload["hierarchy"] = [];
+	protected readonly root: string;
+	protected group: string;
 
-	constructor(private readonly id: string, private readonly name: string) {
+	constructor(id: string, private readonly name: string) {
 		this.root = this.group = `arch_${id}`;
 		this.addGroup(this.root, name, null);
 	}
@@ -101,8 +101,8 @@ export class ArchitectureBuilder {
 		};
 	}
 
-	private addGroup(id: string, name: string, parentId: string | null): void {
-		this.groups.push({ id, name, type: "group", parentId, order: this.groups.length, isGroup: true, pivot: { pos: { x: 0, y: 0, z: 0 }, rot: { x: 0, y: 0, z: 0 } } });
+	protected addGroup(id: string, name: string, parentId: string | null, pos = { x: 0, y: 0, z: 0 }): void {
+		this.groups.push({ id, name, type: "group", parentId, order: this.groups.length, isGroup: true, pivot: { pos, rot: { x: 0, y: 0, z: 0 } } });
 	}
 }
 

@@ -1,3 +1,4 @@
+import { PrefabThumbnails } from "../prefabs/PrefabThumbnails";
 import { PrefabLibrary } from "./PrefabLibrary";
 import * as THREE from "three";
 import { trackEngine } from "../../platform/telemetry";
@@ -626,7 +627,7 @@ export class EditorExplorer {
 				if (!data) throw new Error("No hay datos de la selección");
 				await PrefabService.updatePrefab(p.id, { data, notes: "Versión guardada" }); await this.loadLibraryPrefabs();
 			} catch (e) { alert(`No se pudo guardar la versión: ${e}`); } })(); },
-		});
+		}, new PrefabThumbnails(() => this.game.sceneManager?.renderer, () => this.prefabPlacement.active || !!this.dragSource || this.game.interaction?.state?.endsWith("-drag")), p => this.proceduralSeeds.get(p.id.startsWith("procedural:") ? p.id.slice("procedural:".length) : p.id) ?? 1);
 		this.mainPanel.appendChild(this.libraryContainer);
 
 		// ── Contenedor de la pestaña Propiedades (Inspector) ────────────────────

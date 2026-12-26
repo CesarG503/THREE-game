@@ -26,7 +26,8 @@ export function rankForYou(games: CatalogGame[], signals: { likedGenres: string[
       const score = (genre && genre === f.identity.genre ? 2 : 0) + game.identity.tags.filter((tag) => f.identity.tags.includes(tag)).length
       if (score > similarity && f.id !== game.id) { similarity = score; favorite = f }
     }
-    const age = Math.max(0, Date.now() - Date.parse(game.publishedAt)) / 86400000
+    // Whole days: milliseconds must not decide the order before the daily tie-break does.
+    const age = Math.floor(Math.max(0, Date.now() - Date.parse(game.publishedAt)) / 86400000)
     const novelty = Math.max(0, 1 - age / 30)
     const reason = chosen >= similarity && chosen > 0 ? `Porque te gustan ${GENRE_LABELS[genre as Genre].toLowerCase() === "carreras" ? "las carreras" : GENRE_LABELS[genre as Genre].toLowerCase()}` : favorite ? `Parecido a ${favorite.name}, que está en tus favoritos` : "Nuevo en VIPER IO"
     return { game, score: chosen + similarity + novelty + Math.log1p(game.recentPlayers) * 0.25, reason, tie: hash(day + game.id) }

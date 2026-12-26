@@ -17,6 +17,7 @@ import {
   type ScreenPresetWriteInput,
 } from "../services/ScreenPresetService.js"
 import { logger } from "../utils/Logger.js"
+import { handlePlatformRequest } from "./platformRoutes.js"
 
 const MAX_BODY_BYTES = 1024 * 1024 * 2
 
@@ -282,6 +283,27 @@ export async function handleHttpRequest(
     }
   }
 
+  if (url.pathname.startsWith("/api/")) {
+    return withApiError(res, async () => {
+      const handled = await handlePlatformRequest({
+        req,
+        res,
+        url,
+        method: req.method ?? "GET",
+        path: url.pathname.slice("/api".length),
+        user: () => getOptionalRequestUser(req),
+        requireUser: () => getRequiredRequestUser(req),
+        body: async (maxBytes) => {
+          const body = await readJson(req, maxBytes)
+          if (!body || typeof body !== "object" || Array.isArray(body)) throw new AuthError(400, "JSON invalido")
+          return body as Record<string, unknown>
+        },
+        json: (status, payload) => sendJson(res, status, payload),
+      })
+      if (!handled) sendJson(res, 404, { error: "Not found" })
+    })
+  }
+
   sendJson(res, 404, { error: "Not found" })
 }
 
@@ -315,13 +337,13 @@ async function withJsonBody(
   }
 }
 
-function readJson(req: HttpIncomingMessage): Promise<unknown> {
+function readJson(req: HttpIncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
   return new Promise((resolve, reject) => {
     let body = ""
 
     req.on("data", (chunk: Buffer) => {
       body += chunk.toString("utf8")
-      if (Buffer.byteLength(body, "utf8") > MAX_BODY_BYTES) {
+      if (Buffer.byteLength(body, "utf8") > maxBytes) {
         reject(new AuthError(413, "Payload demasiado grande"))
         req.destroy()
       }

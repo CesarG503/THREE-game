@@ -51,6 +51,18 @@ model User {
   prefabs      Prefab[]
   screenPresets ScreenPreset[]
   emotes       EmoteLibraryItem[]
+  isModerator  Boolean       @default(false)
+  platformSettings  UserPlatformSettings?
+  sentRequests      FriendRequest[] @relation("FriendRequestSender")
+  receivedRequests  FriendRequest[] @relation("FriendRequestReceiver")
+  friendships       Friendship[]    @relation("FriendshipOwner")
+  friendOf          Friendship[]    @relation("FriendshipFriend")
+  blocksMade        UserBlock[]     @relation("UserBlockBlocker")
+  blocksReceived    UserBlock[]     @relation("UserBlockBlocked")
+  favorites         MapFavorite[]
+  hiddenMaps        MapHidden[]
+  mapFeedback       MapFeedback[]
+  reportsMade       Report[]        @relation("ReportReporter")
 }
 
 model UserSession {
@@ -80,9 +92,24 @@ model GameMap {
   coverAsset       Asset?           @relation("GameMapCover", fields: [coverAssetId], references: [id], onDelete: SetNull)
   versions         GameMapVersion[]
   matches          Match[]
+  /// Game identity declared by its creator. Every field is optional: older maps stay valid untouched.
+  genre            String?
+  tags             String[]         @default([])
+  languages        String[]         @default([])
+  playMode         String?
+  maxPlayers       Int?
+  difficulty       String?
+  durationMinutes  Int?
+  contentRating    String?
+  /// First time it was published. Null on older maps: readers fall back to createdAt.
+  publishedAt      DateTime?
+  favorites        MapFavorite[]
+  hiddenBy         MapHidden[]
+  feedback         MapFeedback[]
 
   @@index([ownerId])
   @@index([coverAssetId])
+  @@index([isPublished, publishedAt])
 }
 
 model GameMapVersion {
@@ -102,6 +129,8 @@ model Match {
   id        String        @id @default(cuid())
   roomId    String
   mapId     String?
+  /// Version of the map being played, so results are never mixed between updates.
+  mapVersion Int?
   status    MatchStatus   @default(WAITING)
   startedAt DateTime      @default(now())
   endedAt   DateTime?
@@ -237,4 +266,136 @@ model EmoteLibraryItem {
 
   @@unique([ownerId, name])
   @@index([ownerId])
+}
+
+enum FriendRequestStatus {
+  PENDING
+  REJECTED
+}
+
+enum ReportStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
+model UserPlatformSettings {
+  userId          String   @id
+  presence        String   @default("ONLINE")
+  showGame        Boolean  @default(true)
+  allowRequests   Boolean  @default(true)
+  allowInvites    Boolean  @default(true)
+  personalization Boolean  @default(false)
+  likedGenres     String[] @default([])
+  updatedAt       DateTime @updatedAt
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// One row per pair of people (pairKey = both ids sorted), so two crossed requests can never coexist.
+model FriendRequest {
+  id         String              @id @default(cuid())
+  pairKey    String              @unique
+  senderId   String
+  receiverId String
+  status     FriendRequestStatus @default(PENDING)
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+  sender     User                @relation("FriendRequestSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver   User                @relation("FriendRequestReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@index([senderId])
+  @@index([receiverId, status])
+}
+
+/// An accepted friendship is stored as two rows, one per direction, written in one transaction.
+model Friendship {
+  userId    String
+  friendId  String
+  createdAt DateTime @default(now())
+  user      User     @relation("FriendshipOwner", fields: [userId], references: [id], onDelete: Cascade)
+  friend    User     @relation("FriendshipFriend", fields: [friendId], references: [id], onDelete: Cascade)
+
+  @@id([userId, friendId])
+  @@index([friendId])
+}
+
+model UserBlock {
+  blockerId String
+  blockedId String
+  createdAt DateTime @default(now())
+  blocker   User     @relation("UserBlockBlocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked   User     @relation("UserBlockBlocked", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@id([blockerId, blockedId])
+  @@index([blockedId])
+}
+
+model MapFavorite {
+  userId    String
+  mapId     String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  map       GameMap  @relation(fields: [mapId], references: [id], onDelete: Cascade)
+
+  @@id([userId, mapId])
+  @@index([mapId])
+}
+
+model MapHidden {
+  userId    String
+  mapId     String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  map       GameMap  @relation(fields: [mapId], references: [id], onDelete: Cascade)
+
+  @@id([userId, mapId])
+  @@index([mapId])
+}
+
+model MapFeedback {
+  userId     String
+  mapId      String
+  mapVersion Int
+  choice     String
+  updatedAt  DateTime @updatedAt
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  map        GameMap  @relation(fields: [mapId], references: [id], onDelete: Cascade)
+
+  @@id([userId, mapId])
+  @@index([mapId, mapVersion])
+}
+
+model Report {
+  id           String       @id @default(cuid())
+  reporterId   String?
+  targetUserId String?
+  targetMapId  String?
+  /// Name at the time of the report: still readable if the target is later renamed or deleted.
+  targetLabel  String
+  reason       String
+  details      String?
+  status       ReportStatus @default(OPEN)
+  resolution   String?
+  resolvedById String?
+  createdAt    DateTime     @default(now())
+  resolvedAt   DateTime?
+  reporter     User?        @relation("ReportReporter", fields: [reporterId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([reporterId, createdAt])
+}
+
+/// Daily counters only. A telemetry event adds one here and is discarded: nobody's identity is stored.
+model PlatformMetricDaily {
+  day     DateTime @db.Date
+  /// "map" (subject = map id, version = map version) or "engine" (subject = area, version = 0).
+  scope   String
+  subject String
+  version Int      @default(0)
+  metric  String
+  count   Int      @default(0)
+  sumMs   BigInt   @default(0)
+
+  @@id([day, scope, subject, version, metric])
+  @@index([scope, subject, day])
 }

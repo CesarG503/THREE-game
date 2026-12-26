@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { StillBatches } from "./StillBatches";
 
 const CELL = 48;
 const KEEP_MS = 3000;
@@ -35,8 +36,9 @@ export class MapVisualZones {
   private projection = new THREE.Matrix4();
   private expanded = new THREE.Box3();
   private hidden: THREE.Object3D[] = [];
+  private still: StillBatches;
 
-  constructor(private scene: THREE.Scene) { managers.set(scene, this); }
+  constructor(private scene: THREE.Scene) { this.still = new StillBatches(scene); managers.set(scene, this); }
 
   bind(target: THREE.Object3D, key: string, activate?: Activate) {
     let entries = this.resources.get(target);
@@ -191,14 +193,17 @@ export class MapVisualZones {
           for (const part of object.children) this.consider(part, distance);
         } else this.consider(object, distance);
       }
+      this.still.prepare(this.hidden, now);
       draw();
     } finally {
+      this.still.finish();
       for (const object of this.hidden) object.visible = true;
       this.hidden.length = 0;
     }
   }
 
   dispose() {
+    this.still.dispose();
     for (const entries of this.resources.values()) {
       for (const resource of entries.values()) resource.controller?.abort();
     }

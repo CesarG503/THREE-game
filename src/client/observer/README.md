@@ -1,27 +1,5 @@
 # VIPER Observer
 
-## Access rule
+Observer has a full view for flying and following, and a small corner view that continues while the player controls the game. The full view shares the gameplay render and saves the gameplay camera when entered; its position, orientation, up vector and lens are restored when leaving full view. The small view uses the same renderer in a scissored second pass.
 
-The observer opens only in editor mode and only when `interaction.canEdit` grants map editing, or when the active role has `spectator.allowFollow` enabled in its existing experience mode. `DeathManager.getAvailableSpectatorPeers()` filters player targets by the existing alive and role rules; it does not grant permission to open the observer. Hidden or invisible targets are excluded, and the interface exposes no private player state.
-
-## Render and agent contract
-
-`ObserverCamera` owns an independent `PerspectiveCamera`, but uses `SceneManager.renderer` and the shared scene. `GameLoop` draws its picture-in-picture scissor pass after the main scene render, then restores the renderer viewport and scissor state. It creates no WebGL context or animation loop and never assigns the effective player camera.
-
-The page bridge is `window.viperObserver`:
-
-```ts
-type ObserverShot = "overview" | "follow" | "orbit" | "closeup" | "camera";
-type ObserverRequest = { shot: ObserverShot; target?: string; cameraId?: string; durationSeconds?: number };
-
-observer.request(request: ObserverRequest);
-observer.capture()
-observer.targets()
-observer.cameras()
-```
-
-`request` validates the shot, finite duration, target allowlist, and existing logic camera IDs. `capture()` returns `{ mimeType, size, dataUrl }` for a PNG and reveals the explicit **Descargar PNG** link in the viewer. No agent receives Three.js objects. Browser MCP/WebMCP registration is not part of this bridge.
-
-## Limitations
-
-Local video recording is not implemented. The automatic director reacts to race start/checkpoint/finish, map triggers, death, and respawn events; it is deterministic and does not use an AI model. The director's camera selection is a small fixed rule set.
+Opening requires editor mode and either map editing permission or an allowed spectator role. This grant is checked after closing the construction menu. While open, changing away from editor mode closes the observer; a spectator grant is also rechecked when role permission changes. Blur and text focus do not revoke an editing grant. The `window.viperObserver` request, capture, targets and cameras bridge remains available while the view is open.

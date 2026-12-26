@@ -15,7 +15,7 @@ export const ACTOR_LIMITS = {
 	placesPerObject: 8,
 	placesPerMap: 64,
 	routines: 6,
-	points: 48,
+	points: 96,
 	actionsPerPoint: 12,
 	conversations: 8,
 	nodes: 24,
@@ -97,6 +97,7 @@ export interface ActorRoutePoint {
 	placeId?: string;
 	/** false = "al pasar" (say/signal only, the actor keeps walking). true = "al llegar". */
 	stop: boolean;
+	auto?: true;
 	actions: ActorAction[];
 }
 
@@ -282,7 +283,7 @@ function normalizePoint(raw: Rec): ActorRoutePoint {
 		.filter((a): a is ActorAction => a !== null && (stop || a.type === "say" || a.type === "signal"));
 	return raw.kind === "place"
 		? { id: raw.id, kind: "place", objectId: ref(raw.objectId), placeId: ref(raw.placeId), stop, actions }
-		: { id: raw.id, kind: "world", pos: vec(raw.pos, ACTOR_LIMITS.coordinate), stop, actions };
+		: { id: raw.id, kind: "world", pos: vec(raw.pos, ACTOR_LIMITS.coordinate), stop, actions, ...(raw.kind === "world" && !stop && !actions.length && raw.auto === true ? { auto: true as const } : {}) };
 }
 
 function normalizeResult(raw: unknown): ActorChoiceResult {
@@ -531,4 +532,14 @@ function firstDifference(a: unknown, b: unknown, path: string): string | null {
 		return null;
 	}
 	return path;
+}
+
+/** The points the creator marked. The rest are corners worked out to go around things. */
+export function ownPoints(routine: ActorRoutine): ActorRoutePoint[] { return routine.points.filter((point) => !point.auto); }
+/** What the creator counts: an automatic corner answers with the point it leads to. */
+export function ownPointAt(routine: ActorRoutine, index: number): { point: ActorRoutePoint; number: number } | null {
+	const own = ownPoints(routine);
+	if (!own.length || !routine.points[index]) return null;
+	const before = routine.points.slice(0, index).filter((point) => !point.auto).length, at = before < own.length ? before : 0;
+	return { point: own[at]!, number: at + 1 };
 }

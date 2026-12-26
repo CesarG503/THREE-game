@@ -50,11 +50,11 @@ export class ActorShots {
 		}
 		return true;
 	}
-	cancel() { this.director.cancel(); }
+	cancel() { const active = this.active; this.director.cancel(); if (active) this.game.actorStudio?.restoreAfterShot(); }
 
 	private get busy() {
 		const { game } = this;
-		return !!game.character?.isDead || !!game.vehicleSystem?.mounted || !!game.actorDirector?.active || !!game.deathManager?.isSpectating;
+		return !!game.character?.isDead || !!game.vehicleSystem?.mounted || !!(game.actorView ?? game.actorDirector)?.active || !!game.deathManager?.isSpectating;
 	}
 	private subjects(uuid: string): ShotSubjects {
 		const { game } = this;
@@ -75,8 +75,11 @@ export class ActorShots {
 	update(dt: number) {
 		const keys = this.game.inputManager?.keys;
 		if (this.onRoute && (!this.active || keys?.forward || keys?.backward || keys?.left || keys?.right || keys?.jump)) { this.onRoute = false; this.director.stop(); }
+		const active = this.active;
 		this.director.update(dt);
-		if (this.active !== this.framed) { this.framed = this.active; document.body.classList.toggle("viper-actor-shot", this.framed); }
+		if (active && !this.active) this.game.actorStudio?.restoreAfterShot();
+		const framed = this.active && !this.game.actorStudio?.active;
+		if (framed !== this.framed) { this.framed = framed; document.body.classList.toggle("viper-actor-shot", framed); }
 	}
 	beforeRender() { this.director.beforeRender(); }
 	afterRender() { this.director.afterRender(); }

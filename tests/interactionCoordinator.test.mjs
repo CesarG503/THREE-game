@@ -84,3 +84,11 @@ test('movement, attack and held keys cannot leak through UI focus or blur', asyn
   window.dispatchEvent(new Event('blur')); assert.equal(input.keys.forward, false);
   input.dispose();
 });
+
+test('observer receives keys before studio and blocks movement', () => {
+  const { game, coordinator, key } = fixture(); const calls = [];
+  game.observerCamera = { active: true, handleKey() { calls.push('observer'); return true; } };
+  game.actorStudio = { active: false, handleKey() { calls.push('studio'); return false; } };
+  assert.equal(coordinator.state, 'observer'); assert.equal(coordinator.blocksMovement, true); assert.equal(coordinator.canBuild, false);
+  key('w'); assert.deepEqual(calls, ['observer']); coordinator.dispose();
+});

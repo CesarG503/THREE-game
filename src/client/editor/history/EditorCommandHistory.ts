@@ -54,6 +54,18 @@ export class EditorCommandHistory {
 		this.redoStack = []; // Limpiar redo en nueva acción
 	}
 
+	get last(): EditorCommand | null {
+		return this.undoStack[this.undoStack.length - 1] ?? null;
+	}
+
+	/** Completes a step that is already done instead of adding another. False if it is no longer the last one. */
+	extend(last: EditorCommand | null, command: EditorCommand): boolean {
+		if (!last || last !== this.last) return false;
+		command.execute();
+		this.undoStack[this.undoStack.length - 1] = new CompositeCommand(last.name, [last, command]);
+		return true;
+	}
+
 	canUndo(): boolean {
 		return this.undoStack.length > 0;
 	}

@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { ACTOR_LIMITS, MAIN_ROUTINE_ID, findActorIssues, type ActorAction, type ActorDefinition, type ActorPlace, type ActorRoutePoint, type ActorRoutine } from "../../../../server/shared/actorContract";
+import { ACTOR_LIMITS, MAIN_ROUTINE_ID, findActorIssues, ownPointAt, ownPoints, type ActorAction, type ActorDefinition, type ActorPlace, type ActorRoutePoint, type ActorRoutine } from "../../../../server/shared/actorContract";
+import { ActorAutoRoute } from "./ActorAutoRoute";
 import { pickFloor } from "../../actors/actorPath";
 import { findEmote } from "../../character/emotes/emoteConfig";
 import type { ActorPanelContext, ActorPanelTab } from "./ActorPanel";
@@ -9,7 +10,7 @@ import { ACTION_INFO, describeAction } from "./actorDescribe";
 import type { EditSession } from "./actorEditing";
 import { createPlace, objectPlaces, toWorld, worldYaw } from "./actorPlaces";
 import { pointSpot, RouteChecker, routeLegs, type RouteLeg } from "./actorRoute";
-import { addAction, addPoint, addRoutine, duplicateAction, movePoint, removeAction, removePoint, removeRoutine, reorderAction, reorderPoint, setPointStop, updateAction, updateRoutine } from "./actorRouteEdit";
+import { addAction, addPoint, addRoutine, duplicateAction, movePoint, removeAction, removePoint, removeRoutine, reorderAction, reorderPoint, setPointStop, dropCorners, hasCorners, neighbours, updateAction, updateRoutine } from "./actorRouteEdit";
 import { mapSignals } from "./actorSignals";
 import { shotFields } from "./ActorShotFields";
 import { button, el, field, icon, segmented, select, slider, textField } from "./actorUi";
@@ -42,8 +43,25 @@ export class ActorRoutineTab implements ActorPanelTab {
 	private placeSessions = new Map<string, EditSession<ActorPlace[]>>();
 	/** Something else is asking for a click on the map; the view from above waits for it. */
 	private otherPick = false;
+	routeStatus: { text: string; tone: "busy" | "error" } | null = null;
+	private autoRoute: ActorAutoRoute;
+	cancelPlanning() { this.autoRoute.cancel(); }
+	sendTo(at: THREE.Vector3) { this.autoRoute.enqueue(at, undefined, true); }
+	strollAround(at: THREE.Vector3) { this.autoRoute.strollAround(at); }
+	/** Nothing of the route is being moved, looked for or tried out. */
+	private get quiet() { return !this.routeSession && !this.placeSessions.size && this.ctx.game.actorSystem.previewState.status === "stopped" && !this.ctx.game.actorStudio?.navigating; }
+	private homeMoved = false;
 
-	constructor(private ctx: ActorPanelContext) { this.checker = new RouteChecker(ctx.game.world); }
+	constructor(private ctx: ActorPanelContext) {
+		this.checker = new RouteChecker(ctx.game.world);
+		this.autoRoute = new ActorAutoRoute({
+			world: this.ctx.game.world, automatic: () => this.ctx.routeAuto, definition: () => this.ctx.definition, routine: () => this.routine,
+			home: () => this.ctx.object.position, spot: point => pointSpot(point, this.findObject)?.at ?? null,
+			edit: (label, next) => this.edit(label, next), extendLastEdit: () => this.ctx.editor.extendActorEdit(this.ctx.object), now: () => performance.now(),
+			status: status => { const changed = this.routeStatus?.text !== status?.text || this.routeStatus?.tone !== status?.tone; this.routeStatus = status; this.ctx.overlay.setPickStatus(status?.text ?? null, status?.tone === "error"); if (changed && this.ctx.object) this.ctx.refresh(); },
+			preview: (at, plan) => this.ctx.overlay.setRoutePreview(at, plan, this.ctx.definition.speed),
+		});
+	}
 
 	private get routine(): ActorRoutine {
 		const { routines } = this.ctx.definition;
@@ -51,12 +69,12 @@ export class ActorRoutineTab implements ActorPanelTab {
 	}
 	private findObject = (uuid: string): THREE.Object3D | null => this.ctx.game.sceneManager.scene.children.find((object: any) => object.userData?.uuid === uuid) ?? null;
 	private edit(label: string, next: ActorDefinition) { if (next !== this.ctx.definition) this.ctx.edit(label, next); }
-	private selectPoint(id: string | null) {
+	selectPoint(id: string | null) {
 		this.pointId = id; this.actionId = null; this.menuFor = null;
 		if (this.ctx.activeTab !== this.id) this.ctx.openTab(this.id); else this.ctx.refresh();
 		this.ctx.scrollTo(`point:${id}`);
 	}
-	reset() { this.closeDirector(); this.routineId = MAIN_ROUTINE_ID; this.pointId = this.actionId = this.menuFor = null; this.notice = ""; this.checker.clear(); this.routeSession = null; this.placeSessions.clear(); }
+	reset() { this.cancelPlanning(); this.closeDirector(); this.routineId = MAIN_ROUTINE_ID; this.pointId = this.actionId = this.menuFor = null; this.notice = ""; this.checker.clear(); this.routeSession = null; this.placeSessions.clear(); }
 
 	// ---- on the map ----
 	syncWorld() {
@@ -72,15 +90,15 @@ export class ActorRoutineTab implements ActorPanelTab {
 		routine.points.forEach((point, index) => {
 			const spot = pointSpot(point, this.findObject);
 			if (!spot) return;
-			const selected = point.id === this.pointId, number = String(index + 1);
+			const selected = point.id === this.pointId, number = String(ownPointAt(routine, index)!.number);
 			handles.push({
 				id: `point:${point.id}`, at: spot.at, selected,
-				text: spot.place ? `${number} ${spot.place.name}` : number,
-				kind: spot.place ? "place" : point.stop ? "stop" : "pass",
-				title: spot.place ? `Punto ${number}: ${spot.place.name}. Arrastralo para mover dónde llega.` : `Punto ${number}. Arrastralo para moverlo, Supr para borrarlo.`,
+				text: point.auto ? "" : spot.place ? `${number} ${spot.place.name}` : number,
+				kind: point.auto ? "auto" : spot.place ? "place" : point.stop ? "stop" : "pass",
+				title: point.auto ? "Curva automática. Arrastrala para que pase por otro lado." : spot.place ? `Punto ${number}: ${spot.place.name}. Arrastralo para mover dónde llega.` : `Punto ${number}. Arrastralo para moverlo, Supr para borrarlo.`,
 				onPick: () => this.selectPoint(point.id),
 				onDelete: () => this.deletePoint(point.id),
-				onDrag: spot.object && spot.place ? placeHandles(this.ctx.editor, spot.object, spot.place, this.placeSessions, (on) => this.ctx.holdPanel(on))[0]!.onDrag : (at, done) => this.dragPoint(point.id, at, done),
+				onDrag: spot.object && spot.place ? this.dragPlace(point.id, placeHandles(this.ctx.editor, spot.object, spot.place, this.placeSessions, (on) => this.ctx.holdPanel(on))[0]!.onDrag!) : (at, done) => this.dragPoint(point.id, at, done),
 			});
 			if (selected && spot.object && spot.place) {
 				handles.push(...placeHandles(this.ctx.editor, spot.object, spot.place, this.placeSessions, (on) => this.ctx.holdPanel(on), false));
@@ -89,7 +107,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 		});
 		if (this.ctx.game.actorSystem.previewState.status !== "stopped") { overlay.setLines(lines); overlay.setHandles([]); overlay.setFacing(null); return; }
 		if (!dragging && !overlay.busyPicking) for (const leg of this.legs) {
-			if (leg.insertAt === null || leg.from.distanceTo(leg.to) < 1.5 || (leg.insertAt === 0 && !routine.points.length)) continue;
+			if (leg.insertAt === null || leg.from.distanceTo(leg.to) < ((routine.points[leg.insertAt]?.auto || routine.points[leg.insertAt - 1]?.auto) ? 3 : 1.5) || (leg.insertAt === 0 && !routine.points.length)) continue;
 			// Halfway along what can be walked, so a new point lands on the floor and never on top of the wall.
 			const { path } = this.checker.get(leg, definition), middle = path[Math.floor(path.length / 2)]!.clone();
 			handles.push({ id: `insert:${leg.id}`, text: "+", title: `Agregar un punto entre ${leg.label.replace(" → ", " y ")}`, kind: "insert", at: middle, onPick: () => this.insertPoint(leg.insertAt!, middle) });
@@ -103,20 +121,42 @@ export class ActorRoutineTab implements ActorPanelTab {
 	private addPlaceTargets(handles: WorldHandle[], routine: ActorRoutine) {
 		for (const object of this.ctx.game.sceneManager.scene.children) for (const place of objectPlaces(object)) {
 			if (routine.points.some((point) => point.objectId === object.userData.uuid && point.placeId === place.id)) continue;
-			handles.push({ id: `target:${object.userData.uuid}:${place.id}`, text: `+ ${place.name}`, title: `Agregar «${place.name}» al recorrido`, kind: "place", at: toWorld(object, place.approach), onPick: () => this.edit("Agregar lugar a la ruta", addPoint(this.ctx.definition, routine.id, { objectId: object.userData.uuid, placeId: place.id })) });
+			handles.push({ id: `target:${object.userData.uuid}:${place.id}`, text: `+ ${place.name}`, title: `Agregar «${place.name}» al recorrido`, kind: "place", at: toWorld(object, place.approach), onPick: () => this.autoRoute.enqueue(toWorld(object, place.approach), { objectId: object.userData.uuid, placeId: place.id }) });
 		}
 	}
 	/** One leg at a time, so a wall moved into the route turns it red by itself. */
 	update(dt: number) {
+		if (!this.quiet) this.autoRoute.cancelPreview();
+		this.autoRoute.update();
+		// The character itself was moved: the way to the first point starts somewhere else.
+		if (this.ctx.game.objectInspector?.transformGizmo?.isInteracting?.()) this.homeMoved = true;
+		else if (this.homeMoved) {
+			this.homeMoved = false;
+			const [first] = ownPoints(this.routine);
+			if (first && this.legs[0]?.insertAt === 0 && this.legs[0].from.distanceTo(this.ctx.object.position) > 0.01 && (this.ctx.routeAuto || this.routine.points[0]!.auto)) this.autoRoute.repair([null]);
+		}
 		if (this.routeSession || this.placeSessions.size || (this.sinceCheck += dt) < RECHECK_SECONDS) return;
 		this.sinceCheck = 0;
 		if (this.checker.recheckNext(this.legs, this.ctx.definition)) this.ctx.refresh();
 	}
+	/** Straight stretches while it moves, and the way around things as soon as it is released. */
+	private withCorners = false;
+	private dragPlace(id: string, drag: (at: THREE.Vector3, done: boolean) => void) {
+		return (at: THREE.Vector3, done: boolean) => {
+			if (!done) this.autoRoute.cancel();
+			drag(at, done);
+			if (done && (this.ctx.routeAuto || hasCorners(this.routine, id))) this.autoRoute.repair([id]);
+		};
+	}
 	private dragPoint(id: string, at: THREE.Vector3, done: boolean) {
-		if (!this.routeSession) { this.routeSession = this.ctx.editor.beginActorEdit(this.ctx.object, "Mover punto"); this.ctx.holdPanel(true); }
+		if (!this.routeSession) {
+			this.autoRoute.cancel();
+			this.withCorners = this.ctx.routeAuto || hasCorners(this.routine, id); this.routeSession = this.ctx.editor.beginActorEdit(this.ctx.object, "Mover punto"); this.ctx.holdPanel(true); }
 		const session = this.routeSession;
-		session.preview(movePoint(this.ctx.definition, this.routine.id, id, { x: at.x, y: at.y, z: at.z }));
-		if (done) { this.routeSession = null; this.pointId = id; this.ctx.holdPanel(false); session.commit(); }
+		session.preview(dropCorners(movePoint(this.ctx.definition, this.routine.id, id, { x: at.x, y: at.y, z: at.z }), this.routine.id, id));
+		if (!done) return;
+		this.routeSession = null; this.pointId = id; this.ctx.holdPanel(false); session.commit();
+		if (this.withCorners) this.autoRoute.repair([id]);
 	}
 	private insertPoint(index: number, middle: THREE.Vector3) {
 		const from = middle.clone(); from.y += 0.4;
@@ -125,11 +165,19 @@ export class ActorRoutineTab implements ActorPanelTab {
 		this.edit("Insertar punto", addPoint(this.ctx.definition, this.routine.id, { pos: { x: floor.x, y: floor.y, z: floor.z } }, index));
 		this.selectPoint(this.routine.points.find((point) => !before.has(point.id))?.id ?? null);
 	}
-	private deletePoint(id: string) { this.pointId = null; this.edit("Borrar punto", removePoint(this.ctx.definition, this.routine.id, id)); }
+	private deletePoint(id: string) { this.pointId = null; this.change("Borrar punto", removePoint(this.ctx.definition, this.routine.id, id), id); }
+	/** An edit of the order of the points, whose new neighbours need a way between them. */
+	private change(label: string, next: ActorDefinition, id: string) {
+		if (next === this.ctx.definition) return;
+		const { routine } = this, repair = this.ctx.routeAuto || hasCorners(routine, id), around = neighbours(routine, id);
+		const [first] = ownPoints(routine), ends = routine.mode === "loop" || first?.id === id ? [null, ...[first, ownPoints(routine).at(-1)].map((point) => point!.id)] : [];
+		this.edit(label, next);
+		if (repair) this.autoRoute.repair([...around, ...ends, ...neighbours(this.routine, id)]);
+	}
 
 	// ---- from above ----
 	private get director() { return this.ctx.game.actorDirector; }
-	private routeSpots(): THREE.Vector3[] {
+	routeSpots(): THREE.Vector3[] {
 		const { object } = this.ctx;
 		return [object.position.clone(), ...this.routine.points.flatMap((point) => { const spot = pointSpot(point, this.findObject); return spot ? [spot.at] : []; })];
 	}
@@ -162,18 +210,26 @@ export class ActorRoutineTab implements ActorPanelTab {
 		this.ctx.game.interaction?.sync();
 		if (this.ctx.object) this.ctx.refresh();
 	}
-	private directorDraw(): boolean {
+	cancelDrag() { this.routeSession?.cancel(); this.routeSession = null; for (const session of this.placeSessions.values()) session.cancel?.(); this.placeSessions.clear(); this.ctx.holdPanel(false); }
+	get studioRoutine() { return this.routine; }
+	get selectedPointId() { return this.pointId; }
+	selectedPointSpot() { const point = this.routine.points.find((item) => item.id === this.pointId); return point ? pointSpot(point, this.findObject)?.at ?? null : null; }
+	startStudioRoute() { return this.routeDraw(true); }
+	private directorDraw(): boolean { return this.routeDraw(false); }
+	private routeDraw(studio: boolean): boolean {
 		return this.ctx.overlay.pick({
 			free: true, standing: this.ctx.definition.scale,
-			hint: "Hacé clic en el suelo para sumar un punto. Arrastrá los números para moverlos.",
-			controls: () => this.directorControls(),
+			hint: studio ? "Clic en el suelo: sumar un punto" : "Hacé clic en el suelo para sumar un punto. Arrastrá los números para moverlos.",
+			controls: () => studio ? this.ctx.game.actorStudio?.routeControls() ?? [] : this.directorControls(),
+			onHover: (at) => this.autoRoute.hover(this.quiet ? at : null),
 			onFloor: (at) => {
 				if (this.ctx.game.actorSystem.previewState.status !== "stopped") { this.ctx.game.actorSystem.stopPreview(); return; }
 				if (this.routine.points.length >= ACTOR_LIMITS.points) { this.notice = `Una ruta puede tener hasta ${ACTOR_LIMITS.points} puntos.`; this.ctx.refresh(); return; }
-				this.edit("Agregar punto", addPoint(this.ctx.definition, this.routine.id, { pos: { x: at.x, y: at.y, z: at.z } }));
+				this.autoRoute.enqueue(at);
 			},
 			onEnd: () => {
-				if (this.otherPick || !this.director?.active) return;
+				this.autoRoute.cancelPreview();
+				if (studio || this.otherPick || !this.director?.active) return;
 				// Changing windows ends every gesture; coming back must not lose the view.
 				if (!document.hasFocus()) { window.addEventListener("focus", () => setTimeout(() => { if (this.director?.active && !this.ctx.overlay.picking && !this.directorDraw()) this.closeDirector(); }), { once: true }); return; }
 				this.closeDirector();
@@ -185,6 +241,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 		if (!director?.active) return [];
 		const levels = director.levels.length > 1;
 		return [
+			this.ctx.routeModeControl(),
 			segmented("Vista", director.tilt as "top" | "tilted", [{ id: "top", label: "Desde arriba" }, { id: "tilted", label: "Inclinada" }], (tilt) => director.setTilt(tilt)),
 			...(levels ? [select({ label: "Planta", key: "director-level", value: String(director.level), choices: director.levels.map((level: { name: string }, i: number) => ({ value: String(i), label: level.name })), onPick: (value) => director.setLevel(Number(value)) })] : []),
 			button(director.roofsHidden ? "Mostrar techos" : "Ocultar techos", () => director.setRoofsHidden(!director.roofsHidden), { key: "director-roofs" }),
@@ -204,15 +261,18 @@ export class ActorRoutineTab implements ActorPanelTab {
 	}
 
 	draw() {
+		if (this.ctx.game.actorStudio?.active) { this.ctx.game.actorStudio.setTool("route"); return; }
 		this.pointId = null;
 		const started = this.ctx.overlay.pick({
 			hint: "Hacé clic en el suelo para marcar por dónde camina. Esc o Listo para terminar.",
+			controls: () => [this.ctx.routeModeControl()],
 			standing: this.ctx.definition.scale,
+			onHover: (at) => this.autoRoute.hover(this.quiet ? at : null),
 			onFloor: (at) => {
 				if (this.routine.points.length >= ACTOR_LIMITS.points) { this.notice = `Una ruta puede tener hasta ${ACTOR_LIMITS.points} puntos.`; this.ctx.overlay.endPick(); return; }
-				this.edit("Agregar punto", addPoint(this.ctx.definition, this.routine.id, { pos: { x: at.x, y: at.y, z: at.z } }));
+				this.autoRoute.enqueue(at);
 			},
-			onEnd: () => this.ctx.refresh(),
+			onEnd: () => { this.autoRoute.cancelPreview(); this.ctx.refresh(); },
 		});
 		if (!started) this.notice = "Cerrá el menú o la herramienta abierta y volvé a intentar.";
 		this.ctx.refresh();
@@ -250,11 +310,18 @@ export class ActorRoutineTab implements ActorPanelTab {
 		return [
 			this.routineHeader(),
 			this.notice ? el("div", { class: "va-note warn", attrs: { role: "alert" } }, this.notice) : null,
+			this.routeStatus ? el("div", { class: `va-note${this.routeStatus.tone === "error" ? " warn" : ""}`, attrs: { role: "status" } }, this.routeStatus.text) : null,
 			!routine.points.length ? el("div", { class: "va-note" }, "Dibujá por dónde camina haciendo clic en el suelo, o elegí un objeto para que lo use.") : null,
 			definition.gait === "still" && routine.points.length ? el("div", { class: "va-note warn" }, "Está quieto: hace las acciones sin moverse. ", button("Que camine", () => this.edit("Cambiar movilidad", { ...definition, gait: "walk" }))) : null,
-			...blocked.map(({ leg, check }) => el("div", { class: "va-note warn" }, leg.label.includes("→") ? `El tramo ${leg.label} ${check.reason}. Mové un punto o agregá otro para rodearlo.` : `En ${leg.label}, ${check.reason}. Mové «Llega» o «Usa».`)),
-			...routine.points.map((point, index) => this.pointCard(point, index, issues, blocked.some((item) => item.leg.pointId === point.id), now)),
-			this.director && button(this.director.active ? "Volver a la vista normal" : "Editar ruta desde arriba", () => (this.director.active ? this.closeDirector() : this.openDirector()), { icon: "camera", class: `wide ${this.director.active ? "on" : "primary"}`, key: "director" }),
+			...blocked.map(({ leg, check }) => el("div", { class: "va-note warn" }, leg.label.includes("→") ? `El tramo ${leg.label} ${check.reason}. ` : `En ${leg.label}, ${check.reason}. `, leg.insertAt !== null || leg.closing ? button("Rodear", () => this.autoRoute.reroute(leg.pointId)) : null)),
+			...routine.points.flatMap((point, index) => {
+				if (!point.auto) return [this.pointCard(point, index, issues, blocked.some((item) => item.leg.pointId === point.id), now)];
+				if (index && routine.points[index - 1]?.auto) return [];
+				let count = 0; while (routine.points[index + count]?.auto) count++;
+				return [el("div", { class: "va-hint va-corners" }, count === 1 ? "Rodea con 1 curva automática" : `Rodea con ${count} curvas automáticas`)];
+			}),
+			ownPoints(routine).length ? button("Recalcular recorrido", () => this.autoRoute.reroute(), { class: "wide" }) : null,
+			(this.director || game.actorStudio?.active) && button(game.actorStudio?.active && game.actorStudio.topRoute ? "Volver a la vista libre" : this.director?.active ? "Volver a la vista normal" : "Editar ruta desde arriba", () => game.actorStudio?.active ? game.actorStudio.toggleTopRoute() : (this.director.active ? this.closeDirector() : this.openDirector()), { icon: "camera", class: `wide ${this.director?.active ? "on" : "primary"}`, key: "director" }),
 			!this.director?.active && el("div", { class: "va-row" },
 				button(routine.points.length ? "Seguir dibujando" : "Dibujar ruta", () => this.draw(), { icon: "edit", class: "wide", key: "draw" })),
 			button("Usar un objeto", () => this.addPlacePoint(), { icon: "box", class: "wide", key: "use-object" }),
@@ -272,7 +339,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 				}, { icon: "plus", iconOnly: true, key: "add-routine" }),
 				routine.id !== MAIN_ROUTINE_ID && button("Borrar esta rutina", () => { this.routineId = MAIN_ROUTINE_ID; this.edit("Borrar rutina", removeRoutine(definition, routine.id)); }, { icon: "trash", iconOnly: true, class: "danger", key: "del-routine" })),
 			routine.id !== MAIN_ROUTINE_ID && textField({ label: "Nombre de la rutina", key: "routine-name", value: routine.name, max: ACTOR_LIMITS.name, onCommit: (name) => this.edit("Cambiar nombre de rutina", updateRoutine(definition, routine.id, { name })) }),
-			segmented("Repetición", routine.mode, [{ id: "once", label: "Una vez" }, { id: "loop", label: "Repetir" }, { id: "pingpong", label: "Ida y vuelta" }], (mode) => this.edit("Cambiar repetición", updateRoutine(definition, routine.id, { mode }))),
+			segmented("Repetición", routine.mode, [{ id: "once", label: "Una vez" }, { id: "loop", label: "Repetir" }, { id: "pingpong", label: "Ida y vuelta" }], (mode) => { if (mode === "loop" && ownPoints(routine).length > 1) this.autoRoute.loop(); else this.edit("Cambiar repetición", updateRoutine(definition, routine.id, { mode })); }),
 			routine.points.some((point) => point.kind === "place") && field("Si el lugar está ocupado", segmented("Si el lugar está ocupado", routine.busy, [{ id: "wait", label: "Espera su turno" }, { id: "skip", label: "Sigue de largo" }], (busy) => this.edit("Cambiar espera", updateRoutine(definition, routine.id, { busy })))));
 	}
 	private pointCard(point: ActorRoutePoint, index: number, issues: { path: string; message: string }[], blocked: boolean, now: { routineId: string | null; pointId: string | null; actionId: string | null } | null) {
@@ -281,17 +348,18 @@ export class ActorRoutineTab implements ActorPanelTab {
 		const broken = issues.find((issue) => issue.path === path);
 		const pending = issues.find((issue) => issue.path.startsWith(`${path}.actions.`));
 		const active = now?.routineId === routine.id && now.pointId === point.id;
-		const name = point.kind === "place" ? spot?.place?.name ?? "Lugar que ya no existe" : `Punto ${index + 1}`;
+		const { number } = ownPointAt(routine, index)!;
+		const name = point.kind === "place" ? spot?.place?.name ?? "Lugar que ya no existe" : `Punto ${number}`;
 		const doing = `${point.stop ? "Al llegar" : "Al pasar"}: ${point.actions.length ? point.actions.map((action) => ACTION_INFO[action.type].label.toLowerCase()).join(", ") : "nada todavía"}`;
 		const head = el("button", { key: `point:${point.id}`, class: "va-point-head", attrs: { "aria-expanded": String(open) }, on: { click: () => this.selectPoint(open ? null : point.id) } },
-			el("span", { class: `va-num ${broken || blocked || pending ? "bad" : point.kind === "place" ? "place" : point.stop ? "" : "pass"}` }, String(index + 1)),
+			el("span", { class: `va-num ${broken || blocked || pending ? "bad" : point.kind === "place" ? "place" : point.stop ? "" : "pass"}` }, String(number)),
 			el("div", {}, el("b", {}, name), el("small", {}, doing)), icon(open ? "chevron-up" : "chevron-down"));
 		if (!open) return el("div", { class: `va-card${active ? " now" : ""}` }, head, (broken ?? pending) && el("div", { class: "va-point-body" }, el("div", { class: "va-note warn" }, (broken ?? pending)!.message)));
-		const move = (to: number) => this.edit("Reordenar puntos", reorderPoint(definition, routine.id, point.id, to));
+		const move = (to: number) => this.change("Reordenar puntos", reorderPoint(definition, routine.id, point.id, to), point.id);
 		return el("div", { class: `va-card sel${active ? " now" : ""}` }, head, el("div", { class: "va-point-body" },
 			broken && el("div", { class: "va-note warn" }, broken.message),
 			el("span", { class: "va-hint" }, point.stop ? "Se detiene, hace estas acciones en orden y sigue." : "Hace esto sin dejar de caminar."),
-			segmented(`Punto ${index + 1}`, point.stop ? "stop" : "pass", [{ id: "stop", label: "Al llegar" }, { id: "pass", label: "Al pasar" }], (value) => {
+			segmented(`Punto ${number}`, point.stop ? "stop" : "pass", [{ id: "stop", label: "Al llegar" }, { id: "pass", label: "Al pasar" }], (value) => {
 				const { actor, removed } = setPointStop(definition, routine.id, point.id, value === "stop");
 				this.notice = removed ? `Al pasar solo puede decir frases o enviar señales: se ${removed === 1 ? "quitó 1 acción" : `quitaron ${removed} acciones`}. Podés deshacer.` : "";
 				this.edit("Cambiar al llegar o al pasar", actor);
@@ -300,8 +368,8 @@ export class ActorRoutineTab implements ActorPanelTab {
 			this.menuFor === point.id ? this.actionMenu(point) : point.actions.length < ACTOR_LIMITS.actionsPerPoint && button("Agregar acción", () => { this.menuFor = point.id; this.ctx.refresh(); this.ctx.scrollTo("menu-end"); }, { icon: "plus", key: `add:${point.id}` }),
 			spot?.object && spot.place && el("details", { class: "va-section" }, el("summary", {}, "Ajustar el lugar"), el("div", { class: "va-fields" }, ...placeFields(this.ctx.editor, spot.object, spot.place))),
 			el("div", { class: "va-row" },
-				button("Mover antes", () => move(index - 1), { icon: "arrow-up", iconOnly: true, disabled: index === 0, key: `up:${point.id}` }),
-				button("Mover después", () => move(index + 1), { icon: "arrow-down", iconOnly: true, disabled: index === routine.points.length - 1, key: `down:${point.id}` }),
+				button("Mover antes", () => move(number - 2), { icon: "arrow-up", iconOnly: true, disabled: number === 1, key: `up:${point.id}` }),
+				button("Mover después", () => move(number), { icon: "arrow-down", iconOnly: true, disabled: number === ownPoints(routine).length, key: `down:${point.id}` }),
 				el("span", { class: "va-spacer" }),
 				button("Borrar punto", () => this.deletePoint(point.id), { icon: "trash", class: "danger", key: `del:${point.id}` }))));
 	}

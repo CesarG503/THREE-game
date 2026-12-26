@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { ACTOR_OBJECT_TYPE } from "../../../../server/shared/actorContract";
+import type { WalkPlan } from "../../actors/actorNavigation";
 import { pickFloor, pickStandable } from "../../actors/actorPath";
 import { button, el } from "./actorUi";
 
@@ -8,7 +9,7 @@ export interface WorldHandle {
 	/** Text inside the marker. */
 	text: string;
 	title: string;
-	kind: "stop" | "pass" | "place" | "use" | "insert";
+	kind: "stop" | "pass" | "place" | "use" | "insert" | "auto";
 	at: THREE.Vector3;
 	selected?: boolean;
 	onPick?(): void;
@@ -20,6 +21,7 @@ export interface WorldLine { id: string; path: THREE.Vector3[]; ok: boolean; das
 export interface WorldPick {
 	hint: string;
 	onFloor?(point: THREE.Vector3): void;
+	onHover?(point: THREE.Vector3 | null): void;
 	onObject?(object: THREE.Object3D): void;
 	/** The floor must have room for a character of this size. */
 	standing?: number;
@@ -37,7 +39,7 @@ const GESTURE = "actor-route";
 const DRAG_PIXELS = 4;
 const MARK_HEIGHT = 34;
 /** Who keeps its exact spot when two markers meet. */
-const RANK = { stop: 0, pass: 0, place: 1, use: 2, insert: 3 };
+const RANK = { auto: 0, stop: 0, pass: 0, place: 1, use: 2, insert: 3 };
 
 function ribbon(path: THREE.Vector3[], dashed: boolean): THREE.BufferGeometry {
 	const positions: number[] = [];
@@ -83,6 +85,13 @@ export class ActorWorldOverlay {
 	private events = new AbortController();
 	private projected = new THREE.Vector3();
 	private raycaster = new THREE.Raycaster();
+	private ghostMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthTest: false, side: THREE.DoubleSide });
+	private ghost = new THREE.Mesh(new THREE.BufferGeometry(), this.ghostMaterial);
+	private ghostLabel = el("div", { class: "va-ghost-label" });
+	private ghostAt: THREE.Vector3 | null = null;
+	/** The last thing the pointer did, looked at once per frame. */
+	private pointer: PointerEvent | null = null;
+	private lastHover = "";
 
 	constructor(private game: any) {
 		this.group.renderOrder = 900;
@@ -92,13 +101,23 @@ export class ActorWorldOverlay {
 		this.arrow.visible = false;
 		for (const part of [this.arrow.line, this.arrow.cone]) { (part.material as THREE.Material).depthTest = false; part.raycast = () => {}; }
 		this.group.add(this.arrow);
+		this.ghost.visible = false; this.ghost.frustumCulled = false; this.ghost.renderOrder = 899; this.ghost.raycast = () => {};
+		this.ghostLabel.hidden = true; this.root.append(this.ghostLabel);
+		this.group.add(this.ghost);
 		game.sceneManager.scene.add(this.group);
 		this.hint.hidden = true;
 		document.body.append(this.root, this.hint);
 		const options = { capture: true, signal: this.events.signal };
 		for (const type of ["pointerdown", "mousedown", "click"] as const) window.addEventListener(type, (event) => this.onCanvas(event as MouseEvent), options);
+		for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"] as const) window.addEventListener(type, (event) => { this.pointer = event; }, options);
+		game.sceneManager.renderer.domElement.addEventListener("pointerleave", () => { this.pointer = null; }, options);
 	}
 	get picking() { return !!this.pickMode; }
+	setPickStatus(text: string | null, warn = false) {
+		if (!this.pickMode) return;
+		this.hintText.textContent = text ?? this.pickMode.hint;
+		this.hint.classList.toggle("warn", warn);
+	}
 	get busyPicking() { return !!this.pickMode && !this.pickMode.free; }
 	/** The controls next to the hint say what is on now. */
 	refreshControls() { const controls = this.pickMode?.controls?.() ?? []; this.hintControls.hidden = !controls.length; this.hintControls.replaceChildren(...controls); }
@@ -146,6 +165,7 @@ export class ActorWorldOverlay {
 		this.endPick();
 		if (!this.game.interaction?.begin(GESTURE, () => this.finishPick())) return false;
 		this.pickMode = mode;
+		this.pointer = null; this.lastHover = "";
 		this.hintText.textContent = mode.hint;
 		this.hint.classList.remove("warn");
 		this.hint.hidden = false;
@@ -154,31 +174,59 @@ export class ActorWorldOverlay {
 		return true;
 	}
 	endPick() { if (this.pickMode) { this.game.interaction?.end(GESTURE); this.finishPick(); } }
-	private finishPick() { const mode = this.pickMode; this.pickMode = null; this.hint.hidden = true; document.body.classList.remove("viper-actor-picking"); mode?.onEnd?.(); }
+	private finishPick() { this.setRoutePreview(null, null, 1); const mode = this.pickMode; this.pickMode = null; this.hint.hidden = true; document.body.classList.remove("viper-actor-picking"); mode?.onEnd?.(); }
 
-	private rayAt(event: MouseEvent): THREE.Ray {
+	setRoutePreview(at: THREE.Vector3 | null, plan: WalkPlan | null, speed: number) {
+		this.ghostAt = at?.clone() ?? null; this.ghost.visible = !!at && !!plan?.ok;
+		this.ghost.geometry.dispose(); this.ghost.geometry = plan?.ok ? ribbon(plan.path, true) : new THREE.BufferGeometry();
+		this.ghostLabel.hidden = !at || !plan;
+		this.ghostLabel.classList.toggle("warn", !!plan && !plan.ok);
+		this.ghostLabel.textContent = plan ? plan.ok ? `${plan.length.toFixed(1).replace(".", ",")} m · ${Math.round(plan.length / Math.max(.01, speed))} s` : plan.reason : "";
+	}
+	/** Without the mouse, or with it locked, the tools aim with the middle of the view. */
+	private get aimsWithCentre() { return !!this.game.actorStudio?.flying || document.pointerLockElement === this.game.sceneManager.renderer.domElement; }
+	private checkHover() {
+		const mode = this.pickMode, { pointer, aimsWithCentre } = this, { camera, renderer } = this.game.sceneManager;
+		if (!mode?.onHover) return;
+		const over = aimsWithCentre || (pointer?.target === renderer.domElement && !pointer?.buttons);
+		if (!over || this.dragging || this.game.actorStudio?.navigating) { this.lastHover = ""; mode.onHover(null); return; }
+		// Nothing changes under a pointer and a camera that are both still.
+		const key = [aimsWithCentre ? 0 : pointer!.clientX, aimsWithCentre ? 0 : pointer!.clientY, ...camera.matrixWorld.elements.map((n: number) => n.toFixed(3))].join();
+		if (key === this.lastHover) return;
+		this.lastHover = key;
+		mode.onHover(this.floorAt(this.rayAt(pointer), mode).point ?? null);
+	}
+	private rayAt(event: MouseEvent | null): THREE.Ray {
 		const rect = this.game.sceneManager.renderer.domElement.getBoundingClientRect();
-		this.raycaster.setFromCamera(new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1), this.game.sceneManager.camera);
+		this.raycaster.setFromCamera(!event || this.aimsWithCentre ? new THREE.Vector2(0, 0) : new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1), this.game.sceneManager.camera);
 		return this.raycaster.ray;
 	}
+	private floorAt(ray: THREE.Ray, mode: WorldPick) {
+		const from = this.game.actorView?.floorRay(ray) ?? ray;
+		return mode.standing ? pickStandable(this.game.world, from, mode.standing) : pickFloor(this.game.world, from);
+	}
+	/** The keyboard's click: what is under the cross. */
+	pickAtCentre() { if (this.pickMode) this.choose(this.rayAt(null), this.pickMode); }
 	private onCanvas(event: MouseEvent) {
+		if (this.game.actorStudio?.ownsPointer(event)) return;
 		if (event.button !== 0 || event.target !== this.game.sceneManager.renderer.domElement) return;
-		if (!this.pickMode) { this.selectActorUnder(event); return; }
+		if (!this.pickMode) { if (!this.game.actorStudio?.active) this.selectActorUnder(event); return; }
 		event.preventDefault();
 		event.stopImmediatePropagation();
 		if (event.type !== "pointerdown") return;
-		const ray = this.rayAt(event), mode = this.pickMode;
+		this.choose(this.rayAt(event), this.pickMode);
+	}
+	private choose(ray: THREE.Ray, mode: WorldPick) {
 		let reason = "";
 		if (mode.onObject) {
 			const hit = this.objectUnder();
 			if (hit) mode.onObject(hit); else reason = "Hacé clic sobre un objeto que hayas construido";
 		} else {
-			const from = this.game.actorDirector?.floorRay(ray) ?? ray;
-			const floor = mode.standing ? pickStandable(this.game.world, from, mode.standing) : pickFloor(this.game.world, from);
+			const floor = this.floorAt(ray, mode);
 			if (floor.point) mode.onFloor?.(floor.point); else reason = floor.reason;
 		}
-		this.hint.classList.toggle("warn", !!reason);
-		if (this.pickMode === mode) this.hintText.textContent = reason || mode.hint;
+		// What was clicked may have its own answer already, like a way that does not exist.
+		if (reason) this.setPickStatus(reason, true);
 	}
 
 	/** The map object under the pointer. Guide lines and the reach of a light are drawn, but they are not there to be clicked. */
@@ -187,7 +235,7 @@ export class ActorWorldOverlay {
 			if (hit.userData.ignoreRaycast || !(hit as THREE.Mesh).isMesh) continue;
 			let object: THREE.Object3D | null = hit;
 			while (object && !object.userData.isEditableMapObject) object = object.parent;
-			if (object && !this.game.actorDirector?.isCutAway(object)) return object;
+			if (object && !this.game.actorView?.isCutAway(object)) return object;
 		}
 		return null;
 	}
@@ -225,7 +273,7 @@ export class ActorWorldOverlay {
 			if (drag?.id !== id || !current?.onDrag || this.busyPicking) return;
 			if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < DRAG_PIXELS) return;
 			drag.moved = true;
-			const ray = this.rayAt(event), floor = pickFloor(this.game.world, this.game.actorDirector?.floorRay(ray) ?? ray);
+			const ray = this.rayAt(event), floor = pickFloor(this.game.world, this.game.actorView?.floorRay(ray) ?? ray);
 			node.classList.toggle("bad", !floor.point);
 			if (floor.point) { drag.last = floor.point; current.onDrag(floor.point, false); }
 		});
@@ -253,7 +301,9 @@ export class ActorWorldOverlay {
 
 	/** Every frame, after the camera moved. */
 	project() {
+		this.checkHover();
 		const camera = this.game.sceneManager.camera, rect = this.game.sceneManager.renderer.domElement.getBoundingClientRect();
+		if (this.ghostAt) { this.projected.copy(this.ghostAt).project(camera); this.ghostLabel.style.visibility = this.projected.z < 1 ? "" : "hidden"; this.ghostLabel.style.transform = `translate(${(rect.left + (this.projected.x + 1) * rect.width / 2 + 12).toFixed(1)}px, ${(rect.top + (1 - this.projected.y) * rect.height / 2 + 12).toFixed(1)}px)`; }
 		const placed: { x: number; y: number; w: number }[] = [];
 		const order = [...this.nodes.values()].sort((a, b) => RANK[a.handle.kind] - RANK[b.handle.kind]);
 		for (const { node, handle, width } of order) {
@@ -279,7 +329,7 @@ export class ActorWorldOverlay {
 		this.events.abort();
 		this.group.removeFromParent();
 		this.arrow.dispose();
-		this.okMaterial.dispose(); this.badMaterial.dispose();
+		this.okMaterial.dispose(); this.badMaterial.dispose(); this.ghost.geometry.dispose(); this.ghostMaterial.dispose();
 		this.root.remove(); this.hint.remove();
 	}
 }

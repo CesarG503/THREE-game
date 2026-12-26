@@ -1,3 +1,4 @@
+import { startRelativeSequence, stepRelativeSequence } from "../utils/RelativeMotion";
 import { applySavedOpacity } from "../map/savedOpacity";
 import { trackEngine } from "../platform/telemetry";
 import { LiquidFX } from "../weapons/LiquidFX";
@@ -39,6 +40,7 @@ export function setupEditorUI(this: any) {
 		node.onclick = run;
 		quick.appendChild(node);
 	};
+	action("Actors Studio", "", "Abrir Actors Studio", () => this.actorStudio?.toggle());
 	action("Catálogo", "E", "Objetos, personajes, ajustes y guardado", () => this.constructionMenu?.toggle());
 	action("Escena", "H", "Lista de objetos y prefabricados", () => this.editorExplorer?.toggleVisibility());
 	action("Guardar", "", "Guardar o cargar este mapa", () => { const menu = this.constructionMenu; if (!menu) return; if (!menu.isVisible) menu.toggle(); menu.switchTab("saveload"); });
@@ -47,9 +49,10 @@ export function setupEditorUI(this: any) {
 	observerButton.type = "button";
 	observerButton.textContent = "Observer";
 	observerButton.setAttribute("aria-label", "Abrir VIPER Observer");
+	observerButton.title = "Mirar el mapa volando o seguir a alguien";
 	observerButton.style.cssText = "border:1px solid #365766;border-radius:8px;background:#102631;color:#b9d3da;padding:8px 12px;cursor:pointer;font:600 13px system-ui";
 	observerButton.onclick = () => {
-		if (!this.observerCamera?.openView()) this.showToast?.("VIPER Observer requiere editor y permiso para editar el mapa o permiso de espectador del rol.", "info");
+		if (!this.observerCamera?.openView()) this.showToast?.(this.actorStudio?.active ? "Cerrá primero Actors Studio" : "No tenés permiso para observar este mapa", "info");
 	};
 	quick.appendChild(observerButton);
 	document.body.appendChild(quick);
@@ -972,7 +975,10 @@ export function emitSignal(this: any, signalId: string) {
 					if (seq.triggerType === "signal") {
 						const match = signalMatches(seq.triggerSignal, seq.triggerSignals);
 
-						if (match) {
+						if (match && seq.relative) {
+							startRelativeSequence(obj, seq);
+							this.setObjectBodyType(obj, "kinematic");
+						} else if (match) {
 							seq.active = true;
 							seq.currentState = { wpIndex: 0, moveAlpha: 0, waiting: false, waitTimer: 0, segmentStart: obj.position.clone() };
 							console.log(`Sequence '${seq.name}' activated on`, obj.userData.name);
@@ -1291,6 +1297,13 @@ export function updateMovementLogic(this: any, dt: number) {
 			sequences.forEach((seq: any) => {
 				if (!seq.active) return;
 				if (!seq.waypoints || seq.waypoints.length === 0) return;
+				if (seq.relative) {
+					this.setObjectBodyType(obj, "kinematic");
+					stepRelativeSequence(obj, seq, dt, (id) => this.emitSignal(id));
+					// At rest it is a wall or a floor like any other.
+					if (!sequences.some((other: any) => other.active)) this.setObjectBodyType(obj, "fixed");
+					return;
+				}
 				seq.waypoints.forEach((wp: any) => normalizeMovementWaypoint(wp, obj));
 
 				if (!seq.currentState) {

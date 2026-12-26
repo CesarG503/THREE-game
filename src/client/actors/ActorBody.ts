@@ -105,7 +105,11 @@ export class ActorBody {
     const advance = Math.hypot(this.position.x - fromX, this.position.z - fromZ);
     const left = Math.hypot(target.x - this.position.x, target.z - this.position.z);
     this.moving = advance > 0.0001;
-    if (this.moving) this.yaw = Math.atan2(target.x - fromX, target.z - fromZ);
+    if (this.moving) {
+      const yaw = Math.atan2(target.x - fromX, target.z - fromZ);
+      const d = Math.atan2(Math.sin(yaw - this.yaw), Math.cos(yaw - this.yaw));
+      this.yaw = Math.abs(d) <= 10 * dt ? yaw : this.yaw + Math.sign(d) * 10 * dt;
+    }
     return { arrived: left < 0.05, moved: this.moving, blocked: advance < amount * 0.25 };
   }
   private resolve(delta: THREE.Vector3, dt: number) {

@@ -1,3 +1,4 @@
+import { ActorStudio } from "./ui/actors/studio/ActorStudio";
 import { mapActorRoutes, normalizeActor } from "../../server/shared/actorContract";
 import { PaintSystem } from "./paint/PaintSystem";
 import { LiquidFX } from "./weapons/LiquidFX";
@@ -107,6 +108,8 @@ export class Game {
 	actorDialogue: ActorDialogue | null = null;
 	actorShots: ActorShots | null = null;
 	actorDirector: ActorDirectorView | null = null;
+	actorStudio: ActorStudio | null = null;
+	get actorView() { return this.actorStudio?.active ? this.actorStudio : this.observerCamera?.active ? this.observerCamera : this.actorDirector; }
 	floatingTextManager: any;
 	emoteWheel: EmoteWheel | null = null;
 	/** The emote wheel or emote studio while one is open (InteractionCoordinator treats it as an overlay). */
@@ -729,6 +732,7 @@ export class Game {
 			this.objectInspector = new ObjectInspector(this);
 			this.actorDirector = new ActorDirectorView(this);
 			this.actorPanel = new ActorPanel(this);
+			this.actorStudio = new ActorStudio(this);
 			this.editorExplorer = new EditorExplorer(
 				this,
 				this.editorHierarchy,
@@ -867,7 +871,7 @@ export class Game {
 
 		const selectEditableObjectFromPointer = (e: MouseEvent) => {
 			const mouse = new THREE.Vector2();
-			if (document.pointerLockElement) {
+			if (document.pointerLockElement || this.actorStudio?.flying) {
 				mouse.x = 0;
 				mouse.y = 0;
 			} else {
@@ -883,7 +887,9 @@ export class Game {
 
 			const hit = intersects.find((h: any) => {
 				let obj = h.object;
+				if (this.actorView?.isCutAway(obj)) return false;
 				while (obj) {
+					if (obj.userData?.ignoreRaycast) return false;
 					if (obj.userData && obj.userData.isEditableMapObject) return true;
 					obj = obj.parent;
 				}
@@ -900,6 +906,7 @@ export class Game {
 		};
 
 		document.addEventListener("mousedown", (e) => {
+			if (this.observerCamera?.active) return;
 			if (e.target !== this.sceneManager.renderer.domElement) return;
 			if (this.interaction?.weaponEquipped || this.interaction?.blocksScene || this.interaction?.isHandled(e)) return;
 
@@ -971,12 +978,12 @@ export class Game {
 				// Clic izquierdo (e.button === 0):
 				if (e.button === 0) {
 					// Si el cursor está sobre el gizmo o el conector, su respectivo controlador maneja la interacción
-					if (this.interaction?.isGizmoInteracting(e) || this.interaction?.isConnectorInteracting(e)) {
+					if (!this.actorStudio?.flying && (this.interaction?.isGizmoInteracting(e) || this.interaction?.isConnectorInteracting(e))) {
 						return;
 					}
 
 					// Si hay un objeto equipado, la colocación se delega a GameInput sin cerrar el Inspector ni deseleccionar
-					if (this.inventoryManager?.getCurrentItem?.()) {
+					if (!this.actorStudio?.active && this.inventoryManager?.getCurrentItem?.()) {
 						return;
 					}
 
@@ -1023,6 +1030,7 @@ export class Game {
 		}, { signal: this.inputEvents.signal });
 
 		document.addEventListener("mouseup", (e) => {
+			if (this.observerCamera?.active) { rightMouseDownPos = null; isRightDragActive = false; return; }
 			if (e.button === 2) {
 				if (rightMouseDownPos) {
 					if (isRightDragActive) {
@@ -1216,6 +1224,7 @@ export class Game {
 
 	dispose() {
 		this.raceRuntime.reset();
+		this.actorStudio?.dispose();
 		this.actorPanel?.dispose();
 		this.actorDialogue?.dispose();
 		this.actorShots?.dispose();

@@ -2002,7 +2002,7 @@ export class ObjectInspector {
     }
 
     applyGizmoDimensions(dimensions, previousDimensions = null) {
-        if (!this.selectedObject || !dimensions) return
+        if (!this.selectedObject || !dimensions || this.selectedObject.userData.mapObjectType === "viper_actor") return
 
         if (this.selectedObject.userData.mapObjectType === "fuel_zone" && this.fuelActiveSubElement !== "zone") {
             const props = this.selectedObject.userData.logicProperties;
@@ -2256,7 +2256,7 @@ export class ObjectInspector {
     }
 
     updateDimensions(axis, value, shouldRefresh = true) {
-        if (!this.selectedObject) return
+        if (!this.selectedObject || this.selectedObject.userData.mapObjectType === "viper_actor") return
         if (this.selectedObject.userData.mapObjectType === "fuel_zone" && this.fuelActiveSubElement !== "zone") {
             const props = this.selectedObject.userData.logicProperties;
             value = Math.max(0.01, Number(value) || 0.1);

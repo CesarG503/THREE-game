@@ -165,9 +165,9 @@ test('observer director handles the real race signal names', async () => {
     };
     ObserverCamera.prototype.onRaceEvent.call(fake, 'started');
     seen.target = fake.target?.id;
-    assert.deepEqual(seen, { shot: 'overview', target: 'bike-1', status: 'Director: started' });
+    assert.deepEqual(seen, { shot: 'overview', target: 'bike-1', status: 'Automático: largada' });
     ObserverCamera.prototype.onRaceEvent.call(fake, 'checkpoint');
     assert.equal(seen.shot, 'follow');
-    assert.equal(seen.status, 'Director: checkpoint');
+    assert.equal(seen.status, 'Automático: punto de control');
   } finally { await server.close(); }
 });

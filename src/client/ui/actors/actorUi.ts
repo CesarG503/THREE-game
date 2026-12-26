@@ -139,6 +139,8 @@ body.viper-actor-open #viper-editor-quick { right: calc(var(--va-panel, 0px) + 1
 .va-close, .va-expand, .va-collapse { position: absolute; top: 10px; }
 .va-close { right: 10px; } .va-collapse { right: 50px; } .va-expand { right: 90px; }
 .va-status { max-width: calc(100% - 150px); }
+.va-head .va-studio-open { position: absolute; left: 12px; top: 50px; min-height: 30px; padding: 0 11px; border-radius: 99px; font-size: 13px; }
+#viper-actor-panel[data-size=collapsed] .va-studio-open { display: none; } @media (max-width: 900px) { .va-head .va-studio-open { display: none; } }
 #viper-actor-panel[data-size=expanded] { width: min(620px, 48vw); }
 #viper-actor-panel[data-size=expanded] .va-head { height: 92px; }
 #viper-actor-panel[data-size=expanded] textarea.va-input { min-height: 110px; }
@@ -191,6 +193,9 @@ body.viper-actor-open #viper-editor-quick { right: calc(var(--va-panel, 0px) + 1
 .va-mark { position: absolute; left: 0; top: 0; min-width: 32px; height: 32px; padding: 0 9px; border-radius: 16px; border: 2px solid #04121a; background: var(--viper-accent); color: #04121a; font: inherit; pointer-events: auto; cursor: grab; touch-action: none; box-shadow: 0 2px 10px rgba(0,0,0,.55); white-space: nowrap; }
 .va-mark:hover { filter: brightness(1.15); } .va-mark:active { cursor: grabbing; } .va-mark:focus-visible { outline: 2px solid #fff; outline-offset: 2px; } .va-mark.sel { box-shadow: 0 0 0 3px #fff, 0 2px 12px rgba(0,0,0,.6); }
 .va-mark.pass { background: #0b2230; color: #8be9ff; border-color: var(--viper-accent); } .va-mark.place, .va-mark.use { background: #ffd166; border-radius: 9px; } .va-mark.bad { background: var(--viper-danger); color: #fff; }
+.va-mark.auto { min-width: 14px; width: 14px; height: 14px; padding: 0; border-radius: 50%; background: #0b2230; border-color: var(--viper-accent); }
+.va-ghost-label { position: absolute; left: 0; top: 0; padding: 4px 8px; border-radius: 6px; background: rgba(9,13,20,.9); color: #dff9ff; font-size: 12px; font-weight: 600; white-space: nowrap; pointer-events: none; } .va-ghost-label.warn { background: var(--viper-danger); color: #fff; } .va-ghost-label[hidden] { display: none; }
+.va-corners { padding-left: 14px; border-left: 2px dashed var(--viper-accent); margin-left: 14px; }
 .va-mark.insert { min-width: 28px; height: 28px; padding: 0; background: rgba(9,13,20,.85); color: #fff; border-color: rgba(255,255,255,.55); cursor: pointer; }
 .va-hintbar { position: fixed; z-index: 1300; top: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; max-width: calc(100vw - 24px); padding: 8px 8px 8px 16px; border-radius: 14px; color: #f1f5f9; background: rgba(9,13,20,.94); border: 1px solid rgba(148,163,184,.4); font: 14px/1.35 var(--viper-font-ui); } .va-hintbar[hidden] { display: none; } .va-hintbar.warn { border-color: #fbbf24; color: #fde4a5; }
 .va-hintbar .va-btn { font: inherit; border: 0; cursor: pointer; }

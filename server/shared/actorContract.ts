@@ -177,6 +177,8 @@ export interface ActorPlace {
 	/** Facing at the use point, radians, relative to the owner object. */
 	yaw: number;
 	enabled: boolean;
+	/** Middle of the seat, for places where the character sits down after reaching `use`. */
+	seat?: ActorVec3;
 }
 
 const ID_RE = /^[\w-]{1,64}$/;
@@ -384,6 +386,7 @@ export function normalizePlaces(raw: unknown): ActorPlace[] {
 		use: vec(p.use, ACTOR_LIMITS.placeOffset),
 		yaw: num(p.yaw, -Math.PI * 2, Math.PI * 2, 0),
 		enabled: p.enabled !== false,
+		...(p.seat && typeof p.seat === "object" ? { seat: vec(p.seat, ACTOR_LIMITS.placeOffset) } : {}),
 	}));
 }
 

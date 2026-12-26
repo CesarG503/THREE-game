@@ -1,3 +1,4 @@
+import { clipFor, SEAT_DROP, SEAT_SECONDS, seated, SIT } from "./seating";
 import { startRelativeSequence } from "../utils/RelativeMotion";
 import { fadeCharacter, fadeStep } from "../camera/characterFade";
 import { doorOf, walksThrough } from "../utils/Doors";
@@ -23,6 +24,8 @@ interface Entry {
 	home: THREE.Vector3;
 	homeRotation: THREE.Quaternion;
 	idle: boolean;
+	/** Sitting: from the spot in front (0) to the seat (1). */
+	seat: { from: THREE.Vector3; to: THREE.Vector3; part: number } | null;
 	fade?: number;
 	loadWait: number;
 	floorWait: number;
@@ -161,13 +164,13 @@ export class ActorSystem {
 				if (action?.type === "shot") this.offerShot(entry.object.userData.uuid, action.id, action.shot);
 			}
 			if (!entry.shotEmote && remote.emoteId !== (entry.emote?.id ?? null)) {
-				const clip = findEmote(this.game, remote.emoteId);
+				const clip = clipFor(remote.emoteId, (id) => findEmote(this.game, id));
 				if (clip && body.capabilities.emotes) this.playEmote(entry, clip, remote.loop); else this.stopEmote(entry);
 			}
 		} else this.updateIdle(entry, false);
 		body.update(dt, false);
 	}
-	private playEmote(entry: Entry, clip: EmoteClip, loop: boolean) { entry.body.playEmote(clip, loop); entry.emote = { id: clip.id, loop }; }
+	private playEmote(entry: Entry, own: EmoteClip, loop: boolean) { const clip = entry.seat ? seated(own) : own; entry.body.playEmote(clip, loop); entry.emote = { id: clip.id, loop }; }
 	private stopEmote(entry: Entry) { entry.body.stopEmote(); entry.emote = null; }
 
 	onPreviewChange(cb: () => void) { return listen(this.previewListeners, cb); }
@@ -452,14 +455,28 @@ export class ActorSystem {
 		if (!object || !place) return null;
 		const toMap = (p: { x: number; y: number; z: number }) => new THREE.Vector3(p.x, p.y, p.z).applyQuaternion(object.quaternion).add(object.position);
 		const facing = new THREE.Vector3(Math.sin(place.yaw), 0, Math.cos(place.yaw)).applyQuaternion(object.quaternion);
-		return { approach: toMap(place.approach), use: toMap(place.use), yaw: Math.atan2(facing.x, facing.z), enabled: place.enabled, name: place.name };
+		return { approach: toMap(place.approach), use: toMap(place.use), yaw: Math.atan2(facing.x, facing.z), enabled: place.enabled, name: place.name, ...(place.seat ? { seat: toMap(place.seat) } : {}) };
 	}
 	private makeWorld(entry: Entry): ActorWorld {
 		const uuid = entry.object.userData.uuid as string;
 		return {
 			position: () => ({ x: entry.body.position.x, y: entry.body.position.y, z: entry.body.position.z }),
 			moveTowards: (target, speed, dt) => { this.openDoors(entry, target); return entry.body.moveTowards(new THREE.Vector3(target.x, target.y, target.z), speed, dt); },
-			turnTowards: (yaw, dt) => entry.body.turnTowards(yaw, dt),
+			turnTowards: (yaw, dt) => !!entry.seat || entry.body.turnTowards(yaw, dt),
+			sit: (seat, dt) => {
+				if (!entry.seat) { this.stopEmote(entry); entry.idle = false; }
+				entry.seat ??= { from: entry.body.position.clone(), to: new THREE.Vector3(seat.x, seat.y - SEAT_DROP * entry.definition.scale, seat.z), part: 0 };
+				entry.seat.part = Math.min(1, entry.seat.part + dt / SEAT_SECONDS);
+				return entry.seat.part >= 1;
+			},
+			stand: (dt, atOnce) => {
+				const { seat } = entry;
+				if (!seat) return true;
+				seat.part = atOnce ? 0 : Math.max(0, seat.part - dt / SEAT_SECONDS);
+				if (seat.part > 0) return false;
+				entry.body.hold(seat.from); entry.seat = null; this.stopEmote(entry); entry.idle = false;
+				return true;
+			},
 			faceTarget: (action) => this.lookYaw(entry, action),
 			playEmote: (id, loop) => {
 				const clip = findEmote(this.game, id);
@@ -520,12 +537,13 @@ export class ActorSystem {
 		const running = standing && !loading;
 		if (running) {
 			const player = this.nearestPlayer(entry.body.position);
-			if (entry.talking || entry.gesture?.look) this.face(entry, dt);
+			if ((entry.talking || entry.gesture?.look) && !entry.seat) this.face(entry, dt);
 			if (entry.gesture && (entry.gesture.remaining -= dt) <= 0) this.endGesture(entry);
 			if (!previewed || !this.previewState.isolated) entry.reactions.update(dt, player ? entry.body.position.distanceTo(player) : null, () => !!player && this.canSee(entry, player));
 			entry.runner.update(dt);
 		}
 		this.updateIdle(entry, running);
+		if (entry.seat) { const { from, to, part } = entry.seat; entry.body.hold(new THREE.Vector3().lerpVectors(from, to, part * part * (3 - 2 * part))); }
 		entry.body.update(dt, standing);
 		if (previewed) {
 			const doing = entry.talking ? "Conversando" : entry.gesture ? "Reacciona a quien se acercó; enseguida sigue" : entry.runner.state.label;
@@ -537,10 +555,10 @@ export class ActorSystem {
 	private updateIdle(entry: Entry, running: boolean) {
 		const { phase, routineId, pointIndex, actionId } = entry.runner.state;
 		const action = entry.definition.routines.find((r) => r.id === routineId)?.points[pointIndex]?.actions.find((a) => a.id === actionId);
-		const busy = running && (phase === "walking" || phase === "using" || phase === "returning" || action?.type === "emote" || (action?.type === "shot" && !!action.shot.emoteId) || (!!entry.gesture && !entry.gesture.look));
+		const busy = running && (phase === "walking" || phase === "using" || phase === "returning" || (phase === "rising" && (entry.seat?.part ?? 0) < 0.6) || action?.type === "emote" || (action?.type === "shot" && !!action.shot.emoteId) || (!!entry.gesture && !entry.gesture.look));
 		const free = !busy && !entry.shotEmote && !entry.body.loading;
 		if (free && !entry.idle) {
-			const clip = findEmote(this.game, entry.definition.idleEmoteId);
+			const clip = entry.seat ? SIT : findEmote(this.game, entry.definition.idleEmoteId);
 			if (clip && entry.body.capabilities.emotes) { this.playEmote(entry, clip, true); entry.idle = true; }
 		} else if (!free && entry.idle) { this.stopEmote(entry); entry.idle = false; }
 	}
@@ -563,7 +581,7 @@ export class ActorSystem {
 	}
 	private add(uuid: string, object: THREE.Object3D, scene: THREE.Scene) {
 		const definition = normalizeActor(object.userData.logicProperties?.actor);
-		const entry = { object, body: new ActorBody(scene, this.game.world), definition, raw: null, emotes: null, home: new THREE.Vector3(), homeRotation: new THREE.Quaternion(), idle: false, loadWait: 0, floorWait: 0, talking: null, gesture: null, talker: null, emote: null, shotEmote: false, shotSeen: "", remote: null, sent: "" } as unknown as Entry;
+		const entry = { object, body: new ActorBody(scene, this.game.world), definition, raw: null, emotes: null, home: new THREE.Vector3(), homeRotation: new THREE.Quaternion(), idle: false, seat: null, loadWait: 0, floorWait: 0, talking: null, gesture: null, talker: null, emote: null, shotEmote: false, shotSeen: "", remote: null, sent: "" } as unknown as Entry;
 		entry.body.onLoadError = () => this.log(uuid, "No se pudo cargar el modelo; se usa la apariencia básica.", "warn");
 		this.createBrain(entry);
 		this.actors.set(uuid, entry);

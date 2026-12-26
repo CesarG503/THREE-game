@@ -51,3 +51,15 @@ test('repeating a single destination stays there instead of going back to the tu
  until(r, () => w.events.filter(x => x === 'used').length >= 3);
  assert.ok(Math.abs(w.position().x - 3) < .3, `${w.position().x}`);
 });
+
+test('a seat: goes down after turning, does its cards seated, gets up before leaving, and stays put when there is nowhere else to go', () => {
+ const seat = () => { const w = world(); w.places = { ...w.places, seat: { x: 2, y: .5, z: 1 } }; let part = 0; w.sit = (at, dt) => { assert.equal(at.z, 1); if (!part) w.events.push('down'); part = Math.min(1, part + dt * 2); return part >= 1; };
+  w.stand = (dt, now) => { if (!part) return true; part = now ? 0 : Math.max(0, part - dt * 2); if (!part) w.events.push('up'); return !part; }; return w; };
+ const w = seat(), r = new ActorRunner(definition(routine([place([signal('hello')]), point(5, [signal('away')])])), w);
+ until(r, () => r.state.phase === 'finished'); assert.deepEqual(w.events.filter((e) => e !== 'stop'), ['down', 'hello', 'up', 'away']);
+ const w2 = seat(), r2 = new ActorRunner(definition(routine([place([signal('hello')])], 'loop')), w2);
+ until(r2, () => w2.events.filter((e) => e === 'hello').length >= 4); assert.equal(w2.events.filter((e) => e === 'down').length, 1); assert.ok(!w2.events.includes('up'));
+ r2.stop(); assert.ok(w2.events.includes('up'), 'cut short, it is left standing');
+ // Without a seat nothing changes.
+ const w3 = seat(); delete w3.places.seat; const r3 = new ActorRunner(definition(routine([place([signal('hello')])])), w3); until(r3, () => r3.state.phase === 'finished'); assert.ok(!w3.events.includes('down'));
+});

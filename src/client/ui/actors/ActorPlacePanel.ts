@@ -1,6 +1,6 @@
 import type * as THREE from "three";
 import { ACTOR_LIMITS, type ActorPlace } from "../../../../server/shared/actorContract";
-import { ACTIVITIES, localYaw, objectPlaces, toLocal, toWorld, worldYaw } from "./actorPlaces";
+import { ACTIVITIES, localYaw, objectPlaces, seatOn, toLocal, toWorld, worldYaw } from "./actorPlaces";
 import { button, el, segmented, slider, textField } from "./actorUi";
 import type { createActorEditor, EditSession } from "./actorEditing";
 import type { WorldHandle } from "./ActorWorldOverlay";
@@ -22,6 +22,9 @@ export function placeFields(editor: Editor, object: THREE.Object3D, place: Actor
 			onInput: (value) => { session ??= editor.beginPlaceEdit(object, "Girar lugar"); session.preview(withChange({ yaw: localYaw(object, (value * Math.PI) / 180) })); },
 			onCommit: () => { session?.commit(); session = null; },
 		}),
+		segmented("Cómo lo usa", place.seat ? "sit" : "stand", [{ id: "stand", label: "De pie" }, { id: "sit", label: "Sentado" }], (how) => {
+			if ((how === "sit") !== !!place.seat) editor.applyPlaceEdit(object, how === "sit" ? "Usar sentado" : "Usar de pie", withChange(how === "sit" ? seatOn(object, place) : { seat: undefined }));
+		}),
 		el("span", { class: "va-hint" }, "Arrastrá en el mapa los marcadores amarillos: por dónde llega y dónde se para («Usa»). El lugar se mueve junto con el objeto."),
 		all.length > 0 && !place.enabled ? el("div", { class: "va-note warn" }, "Este lugar está apagado: nadie lo usa.") : null,
 		button(place.enabled ? "Apagar este lugar" : "Encender este lugar", () => editor.applyPlaceEdit(object, place.enabled ? "Apagar lugar" : "Encender lugar", withChange({ enabled: !place.enabled })), { key: `place-on:${place.id}` }),
@@ -30,7 +33,7 @@ export function placeFields(editor: Editor, object: THREE.Object3D, place: Actor
 
 /** Draggable "Llega" and "Usa" markers of one place. */
 export function placeHandles(editor: Editor, object: THREE.Object3D, place: ActorPlace, sessions: Map<string, EditSession<ActorPlace[]>>, onDragState: (dragging: boolean) => void, withApproach = true): WorldHandle[] {
-	const drag = (key: "approach" | "use", label: string) => (point: THREE.Vector3, done: boolean) => {
+	const drag = (key: "approach" | "use" | "seat", label: string) => (point: THREE.Vector3, done: boolean) => {
 		const id = `${object.userData.uuid}:${place.id}:${key}`;
 		let session = sessions.get(id);
 		if (!session) { session = editor.beginPlaceEdit(object, label); sessions.set(id, session); onDragState(true); }
@@ -39,6 +42,8 @@ export function placeHandles(editor: Editor, object: THREE.Object3D, place: Acto
 	};
 	const base = `${object.userData.uuid}:${place.id}`;
 	return [
+		...(place.seat ? [{ id: `${base}:seat`, text: "Asiento", title: `Donde se sienta en «${place.name}». Arrastralo para moverlo.`, kind: "use" as const, at: toWorld(object, place.seat),
+			onDrag: (point: THREE.Vector3, done: boolean) => drag("seat", "Mover asiento")(point.clone().setY(toWorld(object, place.seat!).y), done) }] : []),
 		...(withApproach ? [{ id: `${base}:approach`, text: "Llega", title: `Donde llega a «${place.name}». Arrastralo para moverlo.`, kind: "use" as const, at: toWorld(object, place.approach), onDrag: drag("approach", "Mover llegada al lugar") }] : []),
 		{ id: `${base}:use`, text: "Usa", title: `Donde se para para usar «${place.name}». Arrastralo para moverlo.`, kind: "use" as const, at: toWorld(object, place.use), onDrag: drag("use", "Mover punto de uso") },
 	];

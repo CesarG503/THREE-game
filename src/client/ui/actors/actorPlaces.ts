@@ -27,6 +27,12 @@ export function worldYaw(object: THREE.Object3D, yaw: number): number {
 	return Math.atan2(facing.x, facing.z);
 }
 
+/** Sitting on top of the object, looking towards where the character comes from. */
+export function seatOn(object: THREE.Object3D, place: ActorPlace): Pick<ActorPlace, "seat" | "yaw"> {
+	const box = new THREE.Box3().setFromObject(object), top = box.getCenter(new THREE.Vector3()).setY(box.max.y), use = toWorld(object, place.use);
+	return { seat: toLocal(object, top), yaw: localYaw(object, Math.atan2(use.x - top.x, use.z - top.z)) };
+}
+
 /** A new place in front of the side the creator is looking at, on the floor, ready to use. */
 export function createPlace(object: THREE.Object3D, activity: ActorActivity, viewer: THREE.Vector3, floorAt: (point: THREE.Vector3) => number | null): ActorPlace {
 	const places = objectPlaces(object);

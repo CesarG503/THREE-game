@@ -1,5 +1,5 @@
 import type { PrefabDataPayload } from "../../editor/prefabs/PrefabTypes";
-import type { ActorPlace } from "../../../../server/shared/actorContract";
+import type { ActorPlace, ActorVec3 } from "../../../../server/shared/actorContract";
 
 /**
  * Metres. Doorways are wider than a real 0.8–0.9 m door because the player's body is 0.8 m wide.
@@ -108,8 +108,9 @@ export class ArchitectureBuilder {
 
 /** Place on an object: where to stand on its +z side (or at `yaw`), measured from the object's centre.
  * The approach stays close: rooms are small, and further back is the island, a wall or a railing.
+ * With a `seat`, its middle, the character sits down looking the way it came, or to `yaw`.
  * `aside` steps to one side, for pieces with a table or their own chair right in front. */
-export function placeAt(id: string, name: string, activity: ActorPlace["activity"], floorOffset: number, distance: number, side: { x: number; z: number } = { x: 0, z: 1 }, aside = 0): { places: ActorPlace[] } {
+export function placeAt(id: string, name: string, activity: ActorPlace["activity"], floorOffset: number, distance: number, side: { x: number; z: number } = { x: 0, z: 1 }, aside = 0, seat?: ActorVec3 & { yaw?: number }): { places: ActorPlace[] } {
 	const point = (d: number, a: number) => ({ x: side.x * d + side.z * a, y: floorOffset, z: side.z * d - side.x * a });
-	return { places: [{ id, name, activity, approach: aside ? point(distance, aside + Math.sign(aside) * 0.1) : point(distance + 0.1, 0), use: point(distance, aside), yaw: Math.atan2(-side.x, -side.z), enabled: true }] };
+	return { places: [{ id, name, activity, approach: aside ? point(distance, aside + Math.sign(aside) * 0.1) : point(distance + 0.1, 0), use: point(distance, aside), yaw: seat ? seat.yaw ?? Math.atan2(side.x, side.z) : Math.atan2(-side.x, -side.z), enabled: true, ...(seat ? { seat: { x: seat.x, y: seat.y, z: seat.z } } : {}) }] };
 }

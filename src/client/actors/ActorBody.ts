@@ -147,6 +147,12 @@ export class ActorBody {
     this.rigidBody.setNextKinematicTranslation(this.position);
     this.grounded = true; this.resolved = true;
   }
+  /** Held at a spot of its own, off the floor, while it sits. */
+  hold(at: THREE.Vector3) {
+    this.position.copy(at);
+    this.rigidBody.setNextKinematicTranslation(at);
+    this.fallSpeed = 1; this.grounded = true; this.resolved = true; this.moving = false;
+  }
   /** Turns at a steady rate; true once it faces `yaw`. */
   turnTowards(yaw: number, dt: number): boolean {
     const d = Math.atan2(Math.sin(yaw - this.yaw), Math.cos(yaw - this.yaw));

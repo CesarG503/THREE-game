@@ -214,11 +214,19 @@ export class ActorRoutineTab implements ActorPanelTab {
 	get studioRoutine() { return this.routine; }
 	get selectedPointId() { return this.pointId; }
 	selectedPointSpot() { const point = this.routine.points.find((item) => item.id === this.pointId); return point ? pointSpot(point, this.findObject)?.at ?? null : null; }
+	/** Choosing furniture in a list while drawing sends the character to use it. */
+	private routeToPlaceOf = (object: THREE.Object3D) => {
+		const place = objectPlaces(object)[0];
+		if (!place) return;
+		if (this.routine.points.length >= ACTOR_LIMITS.points) { this.notice = `Una ruta puede tener hasta ${ACTOR_LIMITS.points} puntos.`; this.ctx.refresh(); return; }
+		this.autoRoute.enqueue(toWorld(object, place.approach), { objectId: object.userData.uuid, placeId: place.id });
+	};
 	startStudioRoute() { return this.routeDraw(true); }
 	private directorDraw(): boolean { return this.routeDraw(false); }
 	private routeDraw(studio: boolean): boolean {
 		return this.ctx.overlay.pick({
 			free: true, standing: this.ctx.definition.scale,
+			onListed: this.routeToPlaceOf,
 			hint: studio ? "Clic en el suelo: sumar un punto" : "Hacé clic en el suelo para sumar un punto. Arrastrá los números para moverlos.",
 			controls: () => studio ? this.ctx.game.actorStudio?.routeControls() ?? [] : this.directorControls(),
 			onHover: (at) => this.autoRoute.hover(this.quiet ? at : null),
@@ -272,6 +280,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 				if (this.routine.points.length >= ACTOR_LIMITS.points) { this.notice = `Una ruta puede tener hasta ${ACTOR_LIMITS.points} puntos.`; this.ctx.overlay.endPick(); return; }
 				this.autoRoute.enqueue(at);
 			},
+			onListed: this.routeToPlaceOf,
 			onEnd: () => { this.autoRoute.cancelPreview(); this.ctx.refresh(); },
 		});
 		if (!started) this.notice = "Cerrá el menú o la herramienta abierta y volvé a intentar.";

@@ -25,6 +25,8 @@ export interface WorldPick {
 	onFloor?(point: THREE.Vector3): void;
 	onHover?(point: THREE.Vector3 | null): void;
 	onObject?(object: THREE.Object3D): void;
+	/** An object chosen in a list instead of on the map. Without it, `onObject`. */
+	onListed?(object: THREE.Object3D): void;
 	/** The floor must have room for a character of this size. */
 	standing?: number;
 	/** Markers keep working while this is on: drag, insert and select without leaving it. */
@@ -166,10 +168,9 @@ export class ActorWorldOverlay {
 	/** Uses an object chosen in a list as if it had been clicked on the map. False when nothing was waiting for one. */
 	offer(object: THREE.Object3D): boolean {
 		if (!this.pickMode) return false;
-		if (this.pickMode.onObject) { this.pickMode.onObject(object); return true; }
-		const target = Array.from(this.nodes.values()).find(({ handle }) => handle.id.startsWith(`target:${object.userData.uuid}:`));
-		target?.handle.onPick?.();
-		return !!target;
+		const use = this.pickMode.onListed ?? this.pickMode.onObject;
+		use?.(object);
+		return !!use;
 	}
 	/** The next clicks on the map go to `mode` instead of selecting or building. */
 	pick(mode: WorldPick): boolean {

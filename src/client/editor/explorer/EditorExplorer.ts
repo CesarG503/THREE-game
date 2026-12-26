@@ -2304,6 +2304,14 @@ export class EditorExplorer {
 		return this.preparePrefab(prefab, false, position);
 	}
 
+	/** A sofa put in the selected room belongs to it; a second home put beside the selected one does not. */
+	private isInsideGroup(groupId: string, at: { x: number; y: number; z: number }) {
+		const inside = new Set(this.hierarchy.getDescendants(groupId).map((node) => node.id)), box = new THREE.Box3();
+		for (const object of this.game.sceneManager.scene.children) if (inside.has(object.userData.uuid) && !object.userData.isEditorGroupPivot) box.expandByObject(object);
+		// An empty group was made to be filled.
+		return box.isEmpty() || box.expandByScalar(0.25).containsPoint(new THREE.Vector3(at.x, at.y, at.z));
+	}
+
 	private async preparePrefab(prefab: PlatformPrefabDto, preview: boolean, position?: { x: number; y: number; z: number }) {
 		try {
 			let fullPrefab = prefab;
@@ -2334,7 +2342,7 @@ export class EditorExplorer {
 			const distance = this.insertDistance(prefabData);
 			const spawnPos = position ?? this.calculateSpawnPlacement(distance);
 
-			const targetParent = this.selectedNodeId && this.hierarchy.getNode(this.selectedNodeId)?.isGroup
+			const targetParent = this.selectedNodeId && this.hierarchy.getNode(this.selectedNodeId)?.isGroup && this.isInsideGroup(this.selectedNodeId, spawnPos)
 				? this.selectedNodeId
 				: null;
 

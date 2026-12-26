@@ -121,7 +121,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 	private addPlaceTargets(handles: WorldHandle[], routine: ActorRoutine) {
 		for (const object of this.ctx.game.sceneManager.scene.children) for (const place of objectPlaces(object)) {
 			if (routine.points.some((point) => point.objectId === object.userData.uuid && point.placeId === place.id)) continue;
-			handles.push({ id: `target:${object.userData.uuid}:${place.id}`, text: `+ ${place.name}`, title: `Agregar «${place.name}» al recorrido`, kind: "place", at: toWorld(object, place.approach), onPick: () => this.autoRoute.enqueue(toWorld(object, place.approach), { objectId: object.userData.uuid, placeId: place.id }) });
+			handles.push({ id: `target:${object.userData.uuid}:${place.id}`, text: "+", more: place.name, title: `Agregar «${place.name}» al recorrido`, kind: "target", at: toWorld(object, place.approach), onPick: () => this.autoRoute.enqueue(toWorld(object, place.approach), { objectId: object.userData.uuid, placeId: place.id }) });
 		}
 	}
 	/** One leg at a time, so a wall moved into the route turns it red by itself. */

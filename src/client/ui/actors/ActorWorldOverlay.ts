@@ -9,7 +9,9 @@ export interface WorldHandle {
 	/** Text inside the marker. */
 	text: string;
 	title: string;
-	kind: "stop" | "pass" | "place" | "use" | "insert" | "auto";
+	/** Shown after the text while the pointer or the keyboard is on the marker. */
+	more?: string;
+	kind: "target" | "stop" | "pass" | "place" | "use" | "insert" | "auto";
 	at: THREE.Vector3;
 	selected?: boolean;
 	onPick?(): void;
@@ -131,6 +133,7 @@ export class ActorWorldOverlay {
 			entry.handle = handle;
 			entry.node.className = `va-mark ${handle.kind}${handle.selected ? " sel" : ""}`;
 			entry.node.textContent = handle.text;
+			if (handle.more) entry.node.dataset.more = handle.more;
 			entry.node.title = handle.title;
 			entry.node.setAttribute("aria-label", handle.title);
 			entry.width = entry.node.offsetWidth || entry.width;

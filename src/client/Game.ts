@@ -66,7 +66,7 @@ import { ActorPanel } from "./ui/actors/ActorPanel";
 import { animate, setupDebugRender, setupOrientationGizmo, updateDebugRender, renderOrientationGizmo } from "./core/GameLoop";
 import { setupMultiplayerUI, updateConnectionStatus, handleRemoteShoot } from "./core/GameNetwork";
 import { buildEnvironment, loadLevelFromFile, updateEnvironmentConfig, updateEnvironmentLighting } from "./core/GameEnvironment";
-import { setupEditorUI, saveMap, loadMap, useCurrentItem, _loadSingleMapObject, deleteObjectByUuid, broadcastObjectUpdate, setObjectBodyType, updateButtonInteraction, emitSignal, triggerButton, updateCollisionLogic, updateMovementLogic, triggerGravitySphere } from "./core/GameEditor";
+import { setupEditorUI, saveMap, loadMap, useCurrentItem, _loadSingleMapObject, deleteObjectByUuid, broadcastObjectUpdate, setObjectBodyType, updateButtonInteraction, someoneIn, emitSignal, triggerButton, updateCollisionLogic, updateMovementLogic, triggerGravitySphere } from "./core/GameEditor";
 import { regenerateObjectPhysics, updateObjectPhysics } from "./core/GamePhysics";
 import { ActorSystem } from "./actors/ActorSystem";
 import { ActorDialogue } from "./actors/ActorDialogue";
@@ -206,6 +206,7 @@ export class Game {
 	broadcastObjectUpdate: any;
 	setObjectBodyType: any;
 	updateButtonInteraction: any;
+	someoneIn: any;
 	emitSignal: any;
 	triggerButton: any;
 	triggerGravitySphere: any;
@@ -251,6 +252,7 @@ export class Game {
 		this.broadcastObjectUpdate = broadcastObjectUpdate.bind(this);
 		this.setObjectBodyType = setObjectBodyType.bind(this);
 		this.updateButtonInteraction = updateButtonInteraction.bind(this);
+		this.someoneIn = someoneIn.bind(this);
 		this.emitSignal = emitSignal.bind(this);
 		this.triggerButton = triggerButton.bind(this);
 		this.triggerGravitySphere = triggerGravitySphere.bind(this);

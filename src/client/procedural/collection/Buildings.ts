@@ -68,7 +68,7 @@ function shell(k: Kit, rng: Rng): void {
 				k.muro("Muro trasero", { ...w, at: CORRIDOR, from: -8, to: -3.2, holes: [{ at: -5.5, width: DW }] }).muro("Muro trasero", { ...w, at: CORRIDOR, from: 3.2, to: 8, holes: [{ at: 5.5, width: DW }] });
 				for (const x of [-5.5, 5.5]) k.leaf(x - DW / 2 + 0.03, y, closed ? CORRIDOR : CORRIDOR - 0.08, closed ? 0 : 92, M.walnut);
 				if (f === 1 || f === 2) {
-					k.muro("Muro del pasillo", { ...w, at: UNITS, from: -8, to: 8, holes: [{ at: -3.2, width: DW }, { at: 2, width: DW }] }).leaf(-3.72, y + 0.02, UNITS + 0.08, -92, M.walnut).leaf(2.52, y + 0.02, UNITS + 0.08, -88, M.walnut);
+					k.muro("Muro del pasillo", { ...w, at: UNITS, from: -8, to: 8, holes: [{ at: -3.2, width: DW }, { at: 2, width: DW }] }).door(-3.72, y, UNITS, 0, -90, M.walnut).door(2.52, y, UNITS, 180, 90, M.walnut);
 					k.muro("Medianera", { ...w, along: "z", at: -1.6, from: 0.36, to: 6 }).muro("Muro del dormitorio", { ...w, along: "z", at: 4.4, from: 0.36, to: 6, holes: [{ at: 1.3, width: DW }] });
 					k.block("Piso del departamento", -4.83, y, 3.18, 6.34, 0.02, 5.64, M.parquet).block("Piso del departamento", 3.23, y, 3.18, 9.54, 0.02, 5.64, M.parquet);
 				} else for (const x of [-4.8, 4.8]) k.tube("Columna", x, y, UNITS, 0.2, RISE - 0.2, M.plaster);

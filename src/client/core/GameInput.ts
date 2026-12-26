@@ -228,7 +228,7 @@ export function setupGameInput(this: Game) {
 			let pressed: THREE.Object3D | null = null, reach = 9.0;
 			this.sceneManager.scene.children.forEach((obj: THREE.Object3D) => {
 				const kind = obj.userData.mapObjectType, props = obj.userData.logicProperties;
-				if ((kind !== "interaction_button" && kind !== "gravity_sphere") || !props || !(props.pulsationMode || props.holdTime === 0) || (props.oneShot && props.triggered)) return;
+				if ((kind !== "interaction_button" && kind !== "gravity_sphere" && !props?.door) || !props || !(props.pulsationMode || props.holdTime === 0) || (props.oneShot && props.triggered)) return;
 				const dSq = obj.position.distanceToSquared(charPos);
 				if (dSq < reach) { reach = dSq; pressed = obj; }
 			});

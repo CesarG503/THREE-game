@@ -1,3 +1,4 @@
+import { authoredState } from "../../utils/RelativeMotion";
 import { PrefabThumbnails } from "../prefabs/PrefabThumbnails";
 import { PrefabLibrary } from "./PrefabLibrary";
 import * as THREE from "three";
@@ -2649,19 +2650,18 @@ export class EditorExplorer {
 		const obj = this.resolveObject3D(uuid);
 		if (!obj) return null;
 
-		const node = this.hierarchy.getNode(uuid);
+		const node = this.hierarchy.getNode(uuid), { pos, rot, logicProperties } = authoredState(obj);
 
 		return {
 			uuid: obj.userData.uuid,
 			type: obj.userData.mapObjectType || obj.userData.type || "wall",
 			color: obj.userData.color,
 			originalScale: obj.userData.originalScale,
-			pos: { x: obj.position.x, y: obj.position.y, z: obj.position.z },
-			rot: { x: obj.rotation.x, y: obj.rotation.y, z: obj.rotation.z },
+			pos, rot,
 			texturePath: obj.userData.texturePath,
 			textureAssetId: obj.userData.textureAssetId,
 			textureSettings: obj.userData.textureSettings,
-			logicProperties: obj.userData.logicProperties ? JSON.parse(JSON.stringify(obj.userData.logicProperties)) : undefined,
+			logicProperties: logicProperties ? JSON.parse(JSON.stringify(logicProperties)) : undefined,
 			customName: obj.userData.customName || node?.customName || node?.name,
 			invisible: obj.userData.invisible,
 			rimGroupId: obj.userData.rimGroupId,

@@ -42,7 +42,7 @@ export function miradorHouse(k: Kit, rng: Rng): void {
 		k.muro("Muro lateral", { ...w, finish: M.plaster, along: "z", at: 5.6, from: -4, to: 4.2, holes: [{ at: -1.6, width: 1.4, bottom: 0.9, top: 2.3, fill: M.window }] });
 		k.muro("Muro de los cuartos", { ...w, thickness: I, along: "x", at: 0.5, from: 0.2, to: 5.5, holes: [{ at: 1.5, width: DW }, { at: 3.6, width: DW }] });
 		k.muro("Muro de la escalera", { ...w, thickness: I, along: "z", at: 0.14, from: -4, to: 0.56 }).muro("Muro del baño", { ...w, thickness: I, along: "z", at: 2.6, from: -4, to: 0.44 });
-		k.leaf(-0.18, FL, 3.96, 178, M.walnut).leaf(0.98, FL, 0.4, 88, M.painted).leaf(3.08, FL, 0.4, 88, M.painted);
+		k.door(-0.12, FL, 4.1, 0, 90, M.walnut, 2.23).door(0.98, FL, 0.5, 0, 90, M.painted).door(3.08, FL, 0.5, 0, 90, M.painted);
 		k.block("Alero de entrada", 0.4, 2.42, 4.36, 1.5, 0.07, 0.4, M.graphite);
 	});
 	k.set("Escalera y galería", 0, 0, 0, 0, () => {
@@ -58,7 +58,7 @@ export function miradorHouse(k: Kit, rng: Rng): void {
 		k.muro("Muro lateral", { ...w, finish: M.plaster, along: "z", at: 5.6, from: -4, to: 4.2, holes: [{ at: -1.3, width: 1.2, bottom: 0.9, top: 2.3, fill: M.window }] });
 		k.muro("Muro de la galería", { ...w, thickness: I, along: "z", at: 1.5, from: -4, to: 4, holes: [{ at: -3, width: DW }, { at: -1.1, width: DW }, { at: 1.1, width: DW }] });
 		k.muro("Muro entre cuartos", { ...w, thickness: I, along: "x", at: -0.2, from: 1.56, to: 5.5 }).muro("Muro del baño", { ...w, thickness: I, along: "x", at: -2, from: 1.56, to: 3.3 }).muro("Muro del baño", { ...w, thickness: I, along: "z", at: 3.24, from: -4, to: -2.06 });
-		k.leaf(1.62, UF, -3.6, 4, M.painted).leaf(1.62, UF, -0.52, 4, M.painted).leaf(1.62, UF, 1.7, 4, M.painted).leaf(1.93, UF, 3.95, -92, M.walnut);
+		k.door(1.5, UF, -3.52, -90, 90, M.painted).door(1.5, UF, -0.58, 90, -90, M.painted).door(1.5, UF, 1.62, 90, -90, M.painted).door(1.98, UF, 4.1, 0, 90, M.walnut, 2.28);
 	});
 	k.set("Balcón", 0, 0, 0, 0, () => {
 		k.block("Losa del balcón", 2.55, U - 0.15, 4.95, 6.3, 0.17, 1.5, M.concrete).block("Deck", 2.55, U + 0.02, 4.92, 6.1, 0.02, 1.4, M.deck).block("Cielo del alero", 2.55, U - 0.17, 4.95, 6.3, 0.02, 1.5, M.cladding);
@@ -106,7 +106,7 @@ export function cottage(k: Kit, rng: Rng): void {
 		k.muro("Muro lateral", { ...w, along: "z", at: -X - 0.1, from: -Z, to: Z, holes: [{ at: -0.1, width: 1.2, bottom: 0.9, top: 2.1, fill: M.windowWhite }] }).muro("Muro de la chimenea", { ...w, along: "z", at: X + 0.1, from: -Z, to: Z });
 		for (const [x, d] of [[1.9, 0.75], [-2.55, 0.5]] as const) for (const s of [-1, 1]) k.block("Postigo", x + s * (d + 0.2), S + 0.9, 3.03, 0.36, 1.2, 0.04, shutter);
 		for (const x of [-X - 0.1, X + 0.1]) for (const s of [-1, 1]) k.wedge("Hastial", x, EAVE, (s * half) / 2, half, rise, 0.2, M.plaster, s * -90);
-		k.leaf(-1.12, FL, 2.74, 92, shutter).block("Piso", 0, S, 0, 7, 0.02, 5.6, M.parquet);
+		k.door(-1.12, FL, 2.9, 0, 90, shutter, 2.13).block("Piso", 0, S, 0, 7, 0.02, 5.6, M.parquet);
 	});
 	k.set("Techo", 0, 0, 0, 0, () => {
 		const long = half / Math.cos(tilt) + out, mid = long / 2, t = 0.14;

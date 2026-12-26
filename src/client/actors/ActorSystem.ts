@@ -1,4 +1,6 @@
+import { startRelativeSequence } from "../utils/RelativeMotion";
 import { fadeCharacter, fadeStep } from "../camera/characterFade";
+import { doorOf, walksThrough } from "../utils/Doors";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { ActorBody } from "./ActorBody";
@@ -84,6 +86,8 @@ export class ActorSystem {
 	readonly previewState: ActorPreviewState = { isolated: false, uuid: null, status: "stopped", label: "Detenido", log: [] };
 
 	private sinceSend = 0;
+	private doors: THREE.Object3D[] = [];
+	private doorAsked = new WeakMap<THREE.Object3D, number>();
 	private sinceFullSend = 0;
 	private fromServer = false;
 	readonly net: ActorNet;
@@ -226,7 +230,7 @@ export class ActorSystem {
 			if (distance < reach && this.isActive(uuid) && (this.offeredTalk(entry) || entry.reactions.hasInteract) && this.canSee(entry, from)) { best = entry; reach = distance; }
 		}
 		if (!best) return null;
-		for (const object of this.objects.values()) if (RIVALS.has(object.userData.mapObjectType) && object.position.distanceTo(from) < reach) return null;
+		for (const object of this.objects.values()) if ((RIVALS.has(object.userData.mapObjectType) || !!doorOf(object)) && object.position.distanceTo(from) < reach) return null;
 		return { uuid: best.object.userData.uuid, name: best.definition.name, conversationId: this.offeredTalk(best) ?? "", busy: !!best.talking };
 	}
 	/** F on an actor that reacts without a conversation. */
@@ -314,6 +318,20 @@ export class ActorSystem {
 		if (!entry.gesture.look) this.stopEmote(entry);
 		entry.gesture = null;
 		entry.runner.resume();
+	}
+	/** Where every character stands. */
+	positions(): THREE.Vector3[] { return [...this.actors.values()].map((entry) => entry.body.position); }
+	/** Reaches for the doors on the way. Asking again keeps them open while the character is still crossing. */
+	private openDoors(entry: Entry, target: { x: number; z: number }) {
+		const now = performance.now();
+		for (const door of this.doors) {
+			if (now - (this.doorAsked.get(door) ?? -Infinity) < 1000 || !walksThrough(door, entry.body.position, target)) continue;
+			this.doorAsked.set(door, now);
+			const id = door.userData.uuid as string;
+			if (this.simulating) { this.sendSignal(entry.object.userData.uuid, id); continue; }
+			// Trying a routine in the editor sends no signals, but the door is part of the walk.
+			for (const piece of this.objects.values()) for (const sequence of piece.userData.logicProperties?.hinge ? piece.userData.logicProperties.sequences ?? [] : []) if (sequence.relative && sequence.triggerSignals?.includes(id)) startRelativeSequence(piece, sequence);
+		}
 	}
 	private sendSignal(uuid: string, signal: string) {
 		if (!signal) return;
@@ -440,7 +458,7 @@ export class ActorSystem {
 		const uuid = entry.object.userData.uuid as string;
 		return {
 			position: () => ({ x: entry.body.position.x, y: entry.body.position.y, z: entry.body.position.z }),
-			moveTowards: (target, speed, dt) => entry.body.moveTowards(new THREE.Vector3(target.x, target.y, target.z), speed, dt),
+			moveTowards: (target, speed, dt) => { this.openDoors(entry, target); return entry.body.moveTowards(new THREE.Vector3(target.x, target.y, target.z), speed, dt); },
 			turnTowards: (yaw, dt) => entry.body.turnTowards(yaw, dt),
 			faceTarget: (action) => this.lookYaw(entry, action),
 			playEmote: (id, loop) => {
@@ -532,6 +550,7 @@ export class ActorSystem {
 		if (!scene || !this.game.world) return;
 		this.objects.clear();
 		for (const object of scene.children) if (typeof object.userData.uuid === "string") this.objects.set(object.userData.uuid, object);
+		this.doors = this.actors.size ? [...this.objects.values()].filter((object) => doorOf(object)?.characters) : [];
 		for (const [uuid, entry] of this.actors) if (this.objects.get(uuid) !== entry.object) this.remove(uuid, entry);
 		for (const key of this.reservations.keys()) if (!this.objects.has(key.split(":")[0]!)) this.reservations.delete(key);
 		for (const [uuid, object] of this.objects) {

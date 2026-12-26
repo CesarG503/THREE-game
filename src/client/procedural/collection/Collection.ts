@@ -18,6 +18,7 @@ const ENTRIES: Record<string, Entry> = {
 	alameda_building: home("Edificio Alameda", "Cuatro plantas y azotea de ladrillo, 16 × 12 m: vestíbulo con café y biblioteca, cuatro departamentos, oficina compartida, escaleras y ascensor que funciona. Pesado: úsalo de a uno.", (k, r) => alamedaBuilding(k, r), "edificio", "ascensor", "ladrillo"),
 	alameda_empty: home("Edificio Alameda sin muebles", "El mismo edificio, con escaleras y ascensor, para amueblarlo a gusto. Más liviano.", (k, r) => alamedaBuilding(k, r, false), "edificio", "ascensor", "ladrillo"),
 	lift_4: home("Ascensor de 4 paradas", "Hueco completo con cabina, puertas y botones. Cada piso mide 3,2 m. Se llama y se maneja con F.", loneLift, "ascensor"),
+	door: thing("Puerta que funciona", "Se abre con F y se cierra sola. Los personajes también la usan. Para un hueco de 1,1 m.", (k) => k.door(-0.52, 0, 0, 0, 90), "puerta", "interactivo"),
 	corner_sofa: thing("Sofá esquinero", "En L, con diván, cojines y manta.", (k) => F.cornerSofa(k), "sala"),
 	sofa: thing("Sofá", "Dos cuerpos.", (k) => F.sofa(k), "sala"),
 	armchair: thing("Sillón", "Un cuerpo, con cojín lumbar.", (k) => F.armchair(k), "sala"),

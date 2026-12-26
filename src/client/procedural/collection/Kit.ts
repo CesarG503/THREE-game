@@ -6,7 +6,7 @@ export interface Hole { at: number; width: number; bottom?: number; top?: number
 export interface Muro { along: "x" | "z"; at: number; from: number; to: number; base: number; height: number; thickness?: number; finish?: Finish; holes?: Hole[] }
 export interface Extra { rx?: number; ry?: number; rz?: number; logic?: any; soft?: boolean; name?: string }
 
-export interface MoveStop { x?: number; y?: number; z?: number; /** Seconds to stay. */ delay?: number; /** Signal sent on arrival. */ emit?: string }
+export interface MoveStop { x?: number; y?: number; z?: number; /** Degrees about the hinge. */ turn?: number; /** Seconds to stay. */ delay?: number; /** Signal sent on arrival. */ emit?: string }
 export interface Move { name: string; on: string[]; speed: number; startDelay?: number; stops: MoveStop[] }
 
 /** Builder of the collection: pieces rest on their base height, carry a finish, and whole sets can be placed and turned. */
@@ -43,9 +43,10 @@ export class Kit extends ArchitectureBuilder {
 	button(name: string, x: number, y: number, z: number, color: number): this { return this.part("interaction_button", name, x, y, z, { x: 1, y: 1, z: 1 }, color, { rot: { x: Math.PI / 2, y: 0, z: 0 }, logicProperties: { holdTime: 0, oneShot: false } }); }
 
 	/** Gives a piece movements started by signals. Offsets are in the directions of the set being drawn. */
-	moves(uuid: string, moves: Move[]): this {
+	moves(uuid: string, moves: Move[], hinge?: { x: number; z: number }): this {
 		const piece = this.objects.find((o) => o.uuid === uuid)!, r = piece.rot, own = new THREE.Quaternion().setFromEuler(new THREE.Euler(r.x, r.y, r.z)).invert().multiply(this.turn);
 		const stop = ({ x = 0, y = 0, z = 0, ...rest }: MoveStop) => { const v = new THREE.Vector3(x, y, z).applyQuaternion(own); return { type: "move", x: round(v.x), y: round(v.y), z: round(v.z), ...rest }; };
+		if (hinge) { const v = new THREE.Vector3(hinge.x, 0, hinge.z).applyQuaternion(own); piece.logicProperties = { ...piece.logicProperties, hinge: { x: round(v.x), z: round(v.z) } }; }
 		piece.logicProperties = { ...piece.logicProperties, sequences: moves.map((m) => ({ name: m.name, relative: true, active: false, loop: false, speed: m.speed, startDelay: m.startDelay ?? 0, triggerType: "signal", triggerSignals: m.on, waypoints: m.stops.map(stop) })) };
 		return this;
 	}
@@ -94,6 +95,16 @@ export class Kit extends ArchitectureBuilder {
 
 	/** One metre high railing in a single piece. */
 	rail(x: number, y: number, z: number, length: number, along: "x" | "z", f: Finish = RAIL.metal): this { return this.block("Baranda", x, y, z, length, 1, 0.05, f, { ry: along === "z" ? 90 : 0 }); }
+
+	/** Door that works: hinged at (x, z), closed along `yaw` degrees (0 = +x) and open `turn` degrees further. F opens it, and it closes by itself. */
+	door(x: number, y: number, z: number, yaw: number, turn: number, f: Finish = M.walnut, height: number = ARCH.doorHeight): this {
+		return this.set("Puerta", x, y, z, yaw, (k) => {
+			k.block("Hoja de la puerta", 0.52, 0.02, 0, 1.04, height - 0.04, 0.05, f, { logic: { door: { characters: true }, holdTime: 0 } });
+			const leaf = k.last, open = [{ name: "Abrir", on: [leaf], speed: 2.4, stops: [{ turn, delay: 3 }, {}] }];
+			k.moves(leaf, open, { x: -0.52, z: 0 });
+			for (const side of [-1, 1]) { k.ball("Pomo", 0.95, 1.02, side * 0.05, 0.04, M.brass, { soft: true }); k.moves(k.last, open, { x: -0.95, z: -side * 0.05 }); }
+		});
+	}
 
 	/** Open door leaf hinged at (x, z) and pointing along `yaw` degrees (0 = +x). */
 	leaf(x: number, y: number, z: number, yaw: number, f: Finish = M.walnut): this {

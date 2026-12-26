@@ -3,6 +3,7 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import type { ActorVec3 } from "../../../server/shared/actorContract";
 import { ACTOR_STEP } from "./ActorBody";
 import { checkWalk } from "./actorPath";
+import { ACTOR_GROUPS } from "../utils/Doors";
 
 export interface WalkPlan {
 	ok: boolean;
@@ -16,7 +17,7 @@ export interface WalkPlan {
 /** A spot of the grid on one floor. The same column has another one on every storey. */
 interface Cell { ix: number; iz: number; x: number; y: number; z: number; free: boolean; tight: boolean; cost: number; walked: number; parent: Cell | null; done: boolean; fromEnd: boolean }
 
-const GROUPS = (0x0002 << 16) | 0xfffd;
+const GROUPS = ACTOR_GROUPS;
 const SOLID = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS;
 const UPRIGHT = { x: 0, y: 0, z: 0, w: 1 };
 const DOWN = { x: 0, y: -1, z: 0 };

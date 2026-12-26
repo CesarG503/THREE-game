@@ -1,3 +1,4 @@
+import { syncDoorBody } from "../utils/Doors";
 import { pickStandable } from "../actors/actorPath";
 import {PAINT_AREA, areaMesh, defaultArea, drawArea, updateAreaVisual} from "../paint/PaintArea";
 import { updateMapBorder } from "../utils/MapObjectBorder";
@@ -1841,6 +1842,7 @@ export class MapObjectItem extends Item {
         const collider = world.createCollider(col, rigidBody);
         if (this.logicProperties?.isTraversable === true) collider.setSensor(true);
       });
+      if (this.logicProperties?.door) syncDoorBody(rigidBody, this.logicProperties);
 
       if (this.type === "motorbike") {
         motorbikeBodies.set(rigidBody, object3D);

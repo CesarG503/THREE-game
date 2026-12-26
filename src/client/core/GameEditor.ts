@@ -1,6 +1,7 @@
 import { releaseGeometry } from "../map/releaseGeometry";
 import { EditorToolStrip } from "../editor/EditorToolStrip";
-import { startRelativeSequence, stepRelativeSequence } from "../utils/RelativeMotion";
+import { authoredState, startRelativeSequence, stepRelativeSequence } from "../utils/RelativeMotion";
+import { doorOf, inDoorway, syncDoorBody } from "../utils/Doors";
 import { applySavedOpacity } from "../map/savedOpacity";
 import { trackEngine } from "../platform/telemetry";
 import { LiquidFX } from "../weapons/LiquidFX";
@@ -90,12 +91,10 @@ export function saveMap(this: any) {
 				type: obj.userData.mapObjectType,
 				color: obj.userData.color,
 				originalScale: obj.userData.originalScale,
-				pos: { x: obj.position.x, y: obj.position.y, z: obj.position.z },
-				rot: { x: obj.rotation.x, y: obj.rotation.y, z: obj.rotation.z },
+				...authoredState(obj),
 				texturePath: obj.userData.texturePath,
 				textureAssetId: obj.userData.textureAssetId,
 				textureSettings: obj.userData.textureSettings,
-				logicProperties: obj.userData.logicProperties,
 				uuid: obj.userData.uuid,
 				invisible: obj.userData.invisible,
 				rimGroupId: obj.userData.rimGroupId,
@@ -831,6 +830,12 @@ export function setObjectBodyType(this: any, object: any, type: any) {
 	}
 }
 
+/** Whether the player or a character stands where a door closes. */
+export function someoneIn(this: any, door: any): boolean {
+	const feet = this.character?.getPosition?.();
+	return (!!feet && inDoorway(door, feet)) || !!this.actorSystem?.positions().some((at: THREE.Vector3) => inDoorway(door, at));
+}
+
 export function updateButtonInteraction(this: any, dt: number) {
 	const promptEl = document.getElementById("button-interaction-prompt") as HTMLElement | null;
 	const progressCircle = document.getElementById("btn-progress-circle") as HTMLElement | null;
@@ -849,7 +854,7 @@ export function updateButtonInteraction(this: any, dt: number) {
 	let minDistSq = 9.0;
 
 	this.sceneManager.scene.children.forEach((obj: any) => {
-		if (obj.userData.mapObjectType === "interaction_button" || obj.userData.mapObjectType === "gravity_sphere" || obj.userData.mapObjectType === "camera_panel" || obj.userData.mapObjectType === "motorbike") {
+		if (obj.userData.mapObjectType === "interaction_button" || obj.userData.mapObjectType === "gravity_sphere" || obj.userData.mapObjectType === "camera_panel" || obj.userData.mapObjectType === "motorbike" || doorOf(obj)) {
 			const props = obj.userData.logicProperties;
 			if (!props) return;
 			if (obj.userData.mapObjectType === "motorbike" && (this.vehicleSystem?.mounted || (obj.userData.vehicleDriver && obj.userData.vehiclePassenger))) return;
@@ -1313,7 +1318,11 @@ export function updateMovementLogic(this: any, dt: number) {
 				if (!seq.waypoints || seq.waypoints.length === 0) return;
 				if (seq.relative) {
 					this.setObjectBodyType(obj, "kinematic");
-					stepRelativeSequence(obj, seq, dt, (id) => this.emitSignal(id));
+					const busy = !!doorOf(obj) && this.someoneIn(obj);
+					// Somebody stepped in while it was closing: it opens again.
+					if (busy && seq.currentState?.stop === seq.waypoints.length - 1 && !seq.currentState.arrived) startRelativeSequence(obj, seq);
+					stepRelativeSequence(obj, seq, dt, (id) => this.emitSignal(id), busy);
+					syncDoorBody(obj.userData.rigidBody, obj.userData.logicProperties);
 					// At rest it is a wall or a floor like any other.
 					if (!sequences.some((other: any) => other.active)) this.setObjectBodyType(obj, "fixed");
 					return;

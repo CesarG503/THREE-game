@@ -1,18 +1,20 @@
+import { authoredState } from "../../utils/RelativeMotion";
 import { objectPlaces } from "../../ui/actors/actorPlaces";
 
 /** Everything needed to put a map object back as it was. */
 export function snapshotMapObject(object: any, authorId?: string) {
-	const { userData, position, rotation } = object;
+	// A door that happens to be open is recorded closed, as it is saved.
+	const { userData } = object, { pos, rot, logicProperties } = authoredState(object);
 	return {
 		type: userData.mapObjectType,
 		color: userData.color,
 		originalScale: userData.originalScale,
-		pos: { x: position.x, y: position.y, z: position.z },
-		rot: { x: rotation.x, y: rotation.y, z: rotation.z },
+		pos,
+		rot,
 		texturePath: userData.texturePath,
 		textureAssetId: userData.textureAssetId,
 		textureSettings: userData.textureSettings,
-		logicProperties: userData.logicProperties,
+		logicProperties,
 		uuid: userData.uuid,
 		invisible: userData.invisible,
 		opacity: userData.opacity,

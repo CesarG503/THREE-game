@@ -651,8 +651,11 @@ export class TransformGizmo {
 		return foundTraverse;
 	}
 
+	private shownMode: TransformMode | null = null;
 	public showModeIndicator(mode: TransformMode) {
-		if (typeof document === "undefined") return;
+		// Choosing another piece is not changing the tool.
+		if (typeof document === "undefined" || mode === this.shownMode) return;
+		this.shownMode = mode;
 		let el = document.getElementById("viper-gizmo-mode-badge");
 		if (!el) {
 			el = document.createElement("div");

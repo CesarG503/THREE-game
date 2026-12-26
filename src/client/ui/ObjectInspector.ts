@@ -1267,8 +1267,11 @@ export class ObjectInspector {
             }
         }
         if (this.transformGizmo?.target && this.selectedObject !== object) this.transformGizmo.detach()
+        const another = this.selectedObject !== object
         this.selectedObject = object
         createDoorSection(this)
+        // Another object is read from the top.
+        if (another && this.container.parentElement) this.container.parentElement.scrollTop = this.container.scrollTop = 0
         this.isVisible = true
         this.container.style.display = 'flex'
 

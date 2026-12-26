@@ -100,8 +100,8 @@ export class Kit extends ArchitectureBuilder {
 	rail(x: number, y: number, z: number, length: number, along: "x" | "z", f: Finish = RAIL.metal): this { return this.block("Baranda", x, y, z, length, 1, 0.05, f, { ry: along === "z" ? 90 : 0 }); }
 
 	/** Door that works: hinged at (x, z), closed along `yaw` degrees (0 = +x) and open `turn` degrees further. F opens it, and it closes by itself. */
-	door(x: number, y: number, z: number, yaw: number, turn: number, f: Finish = M.walnut, height: number = ARCH.doorHeight): this {
-		return this.set("Puerta", x, y, z, yaw, (k) => {
+	door(x: number, y: number, z: number, yaw: number, turn: number, f: Finish = M.walnut, height: number = ARCH.doorHeight, name = "Puerta"): this {
+		return this.set(name, x, y, z, yaw, (k) => {
 			k.block("Hoja de la puerta", 0.52, 0.02, 0, 1.04, height - 0.04, 0.05, f, { logic: { door: { characters: true }, holdTime: 0 } });
 			const leaf = k.last, open = [{ name: "Abrir", on: [leaf], speed: 2.4, stops: [{ turn, delay: 3 }, {}] }];
 			k.moves(leaf, open, { x: -0.52, z: 0 });

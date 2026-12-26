@@ -1,3 +1,4 @@
+import { offersInteraction } from "../../input/interactionPrompt";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { SceneViewCamera } from "./SceneViewCamera";
@@ -110,6 +111,8 @@ export class EditorView {
 			if (this.camera.handleKey(event)) return true;
 		}
 		if (event.code !== "KeyF" || !plain || !(this.active || this.game.editorExplorer?.isVisible) || !this.game.editorSelection?.getCount()) return false;
+		// Walking up to a door with something selected: the screen says F opens it.
+		if (!this.active && offersInteraction()) return false;
 		if (!event.repeat) this.focus();
 		return true;
 	}

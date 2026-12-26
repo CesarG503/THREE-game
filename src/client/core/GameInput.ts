@@ -1,3 +1,4 @@
+import { offersInteraction } from "../input/interactionPrompt";
 import { isTextInput } from "../input/InteractionCoordinator";
 import * as THREE from "three";
 import { GunItem } from "../items/GunItem";
@@ -165,7 +166,9 @@ export function setupGameInput(this: Game) {
 
 		// With the character panel open the game keys rest, but the creator still tries F on the actor.
 		if (key === "f" && !e.repeat && this.gameMode === "editor" && this.actorPanel?.isOpen && this.actorDialogue?.press()) { e.preventDefault(); return; }
-		if (this.interaction?.blocksGameplay || (this.inputManager && !this.inputManager.enabled)) return;
+		// Something selected rests the game keys while walking, except the one the screen is asking for.
+		const offered = key === "f" && this.interaction?.state === "editor" && offersInteraction();
+		if ((this.interaction?.blocksGameplay && !offered) || (this.inputManager && !this.inputManager.enabled)) return;
 
 		if (key === "r") {
 			this.placementRotationIndex = (this.placementRotationIndex + 1) % 4;

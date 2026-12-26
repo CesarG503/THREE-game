@@ -845,6 +845,8 @@ export function updateButtonInteraction(this: any, dt: number) {
 	promptEl.style.display = "none";
     const fuelCaption = document.getElementById('fuel-interaction-caption');
     if (fuelCaption) fuelCaption.style.display = 'none';
+	// Flying around, nobody is next to anything.
+	if (["view", "studio", "observer"].includes(this.interaction?.state)) return;
     if (this.fuelZoneSystem?.interaction.renderPrompt(promptEl, progressCircle)) return;
 
 	const charPos = this.character ? this.character.getPosition() : null;

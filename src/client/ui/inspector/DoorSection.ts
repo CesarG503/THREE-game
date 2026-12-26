@@ -30,11 +30,20 @@ export function doorMotion(leaf: any, pieces: any[], change: { delay?: number; r
     return result;
 }
 
+/** The door that is selected, or the only one of the selected group: a door is a group with its leaf and its knobs. */
+function doorIn(inspector: any): any {
+    const { selectedObject: object, game } = inspector;
+    if (!object?.userData?.isEditorGroupPivot) return object;
+    const ids = new Set((game?.editorHierarchy?.getDescendants(object.userData.groupId) ?? []).map((node: any) => node.id));
+    const doors = (game?.sceneManager?.scene?.children ?? []).filter((piece: any) => ids.has(piece.userData?.uuid) && piece.userData.logicProperties?.door);
+    return doors.length === 1 ? doors[0] : null;
+}
+
 /** Rebuilds the section for the current selection using the inspector's controls. */
 export function createDoorSection(inspector: any): void {
     inspector.doorSection?.remove();
     inspector.doorSection = null;
-    const leaf = inspector.selectedObject;
+    const leaf = doorIn(inspector);
     const properties = leaf?.userData?.logicProperties;
     if (!properties?.door) return;
     const sequence = properties.sequences?.[0];
@@ -86,7 +95,11 @@ export function createDoorSection(inspector: any): void {
         select.disabled = !waypoint || !waypoint.turn;
         select.onchange = () => {
             const current = leaf.userData.logicProperties?.sequences?.[0]?.waypoints?.[0]?.turn;
-            if (typeof current === 'number' && current !== 0 && (current < 0) !== (select.value === 'negative')) applyMotion({ reverse: true });
+            if (typeof current === 'number' && current !== 0 && (current < 0) !== (select.value === 'negative')) {
+                applyMotion({ reverse: true });
+                // Seeing it open says more than a name for each side.
+                inspector.game.emitSignal?.(leaf.userData.uuid);
+            }
         };
         row.appendChild(select);
         section.appendChild(row);

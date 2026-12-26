@@ -31,10 +31,14 @@ export function restPose(object: any): { position: THREE.Vector3; quaternion: TH
 
 /** What the creator made, and not where a lift or a door happens to be now: for saving and copying. */
 export function authoredState(object: any): { pos: { x: number; y: number; z: number }; rot: { x: number; y: number; z: number }; logicProperties: any } {
-	const { logicProperties } = object.userData, { position, quaternion } = restPose(object);
+	const { logicProperties } = object.userData;
+	if (!logicProperties?.sequences?.some((sequence: any) => sequence?.relative)) {
+		const { position: p, rotation: r } = object;
+		return { pos: { x: p.x, y: p.y, z: p.z }, rot: { x: r.x, y: r.y, z: r.z }, logicProperties };
+	}
+	const { position, quaternion } = restPose(object);
 	const turn = logicProperties?.motionOffset?.turn ? new THREE.Euler().setFromQuaternion(quaternion, object.rotation.order) : object.rotation;
 	const data = { pos: { x: position.x, y: position.y, z: position.z }, rot: { x: turn.x, y: turn.y, z: turn.z } };
-	if (!logicProperties?.sequences?.some((sequence: any) => sequence?.relative)) return { ...data, logicProperties };
 	const { motionOffset: _moved, ...rest } = logicProperties;
 	return { ...data, logicProperties: { ...rest, sequences: rest.sequences.map((sequence: any) => {
 		if (!sequence?.relative) return sequence;

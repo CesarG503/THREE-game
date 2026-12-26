@@ -7,6 +7,7 @@
 .social-name { font-weight: 700; overflow-wrap: anywhere; }
 .social-details > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; }
 .social-details > summary::after { content: "▾"; margin-left: 12px; }
+.social-details[open]:not(.social-menu) > summary::after { content: "▴"; }
 .social-details[open] > :not(summary) { margin-top: 12px; }
 .social-menu { position: relative; flex: 0 0 auto; }
 .social-menu > summary { justify-content: center; width: 44px; border-radius: 10px; font-size: 22px; list-style: none; }

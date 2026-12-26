@@ -204,6 +204,7 @@ export function createDiscoverView(options: DiscoverOptions): DiscoverView {
 		const tiny = total <= 4;
 		const featured = new Set((tiny ? hero.slice(0, 1) : hero).map((item) => item.game.id));
 		const nodes: HTMLElement[] = [];
+		if (!options.getAuth()) nodes.push(createElement("p", "vd-welcome", "Juegos hechos por la comunidad. Elegí uno y jugá, no hace falta crear una cuenta."));
 		if (hero.length) nodes.push(renderHero(tiny ? hero.slice(0, 1) : hero));
 		if (genres.length > 1 && total > 4) {
 			const chips = createElement("nav", "vd-genres");
@@ -349,7 +350,7 @@ export function createDiscoverView(options: DiscoverOptions): DiscoverView {
 			const found = await searchGames({ q, genre, sort, limit: PAGE }, request.signal);
 			if (request.signal.aborted) return;
 			cursor = found.nextCursor;
-			heading.textContent = q ? (found.total ? `${found.total === 1 ? "1 resultado" : `${found.total} resultados`} para “${q}”` : `Sin resultados para “${q}”`) : genre ? GENRE_LABELS[genre] : "Todos los juegos";
+			heading.textContent = q ? (found.total ? `${found.total === 1 ? "1 resultado" : `${found.total} resultados`} para “${q}”` : `Sin resultados para “${q}”`) : genre ? GENRE_LABELS[genre] : sort === "popular" ? "Los más jugados" : sort === "new" ? "Los más nuevos" : "Todos los juegos";
 			filters.hidden = found.genres.length < 2;
 			filters.replaceChildren(...[null, ...found.genres.map((item) => item.genre)].map((option) => {
 				const chip = createButton("pf-chip", option ? GENRE_LABELS[option] : "Todos", () => move({ ...place, genre: option }, "replace"));

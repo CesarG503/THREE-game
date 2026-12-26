@@ -11,6 +11,7 @@ export function createViewSwitch(current: GamesView, onChange: (view: GamesView)
 	for (const [view, label] of [["classic", "Clásica"], ["discover", "Discover"]] as const) {
 		const button = createElement("button", "", label);
 		button.type = "button";
+		button.title = view === "classic" ? "Ver los juegos como antes" : "Ver los juegos con portadas grandes y recomendaciones";
 		button.setAttribute("aria-pressed", String(view === current));
 		button.onclick = () => { if (view !== current) onChange(view); };
 		group.appendChild(button);

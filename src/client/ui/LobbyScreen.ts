@@ -3,11 +3,23 @@ import * as THREE from "three";
 import { Router } from "../routing/Router";
 import { clearStoredAuth, getAuthDisplayName, getStoredAuth, type StoredAuthSession } from "../platform/auth";
 import { createEmptyMapData } from "../platform/mapDefaults";
+import { getGamesView, setGamesView, PUBLISH_NEW_MAPS_BY_DEFAULT, type GamesView } from "../platform/platformDefaults";
+import { social } from "../platform/social";
+import { fallbackSkin } from "../character/models/polygon/fallbackSkin";
 import { createMap, deleteMap, listAssets, listMaps, uploadAsset, type PlatformAsset, type PlatformMap } from "../platform/api";
 import { DEFAULT_POLYGON_SKIN_URL, getSelectedSkin, setSelectedSkin, type SelectedSkin } from "../platform/skinPreferences";
 import { renderAuthScreen } from "./AuthScreen";
 import { clampText, clear, createButton, createElement, createIcon, formatRelativeDate, prependIcon } from "./platform/dom";
 import { injectPlatformStyles } from "./platform/styles";
+import { createCover } from "./discover/cards";
+import { createDiscoverView, type DiscoverView } from "./discover/DiscoverView";
+import { openGameSheet } from "./discover/GameSheet";
+import { createViewSwitch } from "./discover/viewSwitch";
+import { openIdentityDialog } from "./creator/IdentityDialog";
+import { openInsightsDialog } from "./creator/InsightsDialog";
+import { renderModeration } from "./creator/ModerationView";
+import { renderPreferences } from "./creator/PreferencesView";
+import { openSocialPanel } from "./social/SocialPanel";
 
 const HIDDEN_IDS = [
 	"loading",
@@ -21,7 +33,8 @@ const HIDDEN_IDS = [
 	"move-prompt-container"
 ];
 
-type LobbyView = "home" | "discover" | "popular" | "create" | "library" | "profile" | "settings";
+type LobbyView = "home" | "discover" | "popular" | "create" | "library" | "profile" | "settings" | "moderation";
+const GAME_VIEWS: readonly LobbyView[] = ["home", "discover", "popular"];
 
 export function renderLobby(router: Router): () => void {
 	injectPlatformStyles();
@@ -49,6 +62,12 @@ export function renderLobby(router: Router): () => void {
 	let skinAssets: PlatformAsset[] = [];
 	let selectedSkin: SelectedSkin = getSelectedSkin(auth);
 	let query = "";
+	// A shared link to a game or a search opens in Discover, without changing the saved preference.
+	let gamesView: GamesView = window.location.search.length > 1 ? "discover" : getGamesView();
+	let discover: DiscoverView | null = null;
+	let ownView: { view: LobbyView; element: HTMLElement } | null = null;
+	let isModerator = false;
+	let unsubscribeSocial: () => void = () => {};
 	let loading = true;
 	let skinLoading = false;
 	let status = "";
@@ -70,6 +89,8 @@ export function renderLobby(router: Router): () => void {
 		if (authCleanup) authCleanup();
 		if (skinPreviewCleanup) skinPreviewCleanup();
 		unsubscribeRoute();
+		unsubscribeSocial();
+		discover?.dispose();
 		container.remove();
 		cleanup(hiddenStates);
 	};
@@ -156,10 +177,12 @@ export function renderLobby(router: Router): () => void {
 				authCleanup();
 				authCleanup = null;
 			}
+			ownView = null;
+			discover?.accountChanged();
 			void refreshMaps();
 			void refreshSkins();
 		}, {
-			subtitle: "Entra para crear, guardar y editar tus mapas.",
+			subtitle: "Entrá para jugar con amigos y para crear y guardar tus mapas.",
 			cancelText: "Volver",
 			onCancel: () => {
 				if (authCleanup) {
@@ -174,8 +197,60 @@ export function renderLobby(router: Router): () => void {
 		router.navigate(mode, map.slug);
 	};
 
+	const openFriends = () => openSocialPanel({ openAuth, play: (slug) => router.navigate("play", slug) });
+
+	const ensureDiscover = () => (discover ??= createDiscoverView({
+		getAuth: () => auth,
+		openAuth,
+		openFriends,
+		openProfile: () => switchView("profile"),
+		play: (slug) => router.navigate("play", slug),
+		edit: (slug) => router.navigate("editor", slug),
+		create: () => switchView("create"),
+		useClassic: () => changeGamesView("classic"),
+		onPlace: (place) => {
+			if (!GAME_VIEWS.includes(activeView)) return;
+			const view: LobbyView = place.page === "home" ? "home" : place.sort === "popular" && !place.q && !place.genre ? "popular" : "discover";
+			if (view !== activeView) { activeView = view; paintSidebar(); }
+		},
+	}));
+
+	/** Same section, same search and same session: only the presentation changes. */
+	const changeGamesView = (view: GamesView) => {
+		if (view === "classic") query = discover?.query ?? "";
+		gamesView = view;
+		setGamesView(view);
+		if (view === "discover" && query) window.history.replaceState(null, "", `${window.location.pathname}?q=${encodeURIComponent(query)}`);
+		if (view === "classic") window.history.replaceState(null, "", window.location.pathname);
+		render();
+		container.querySelector<HTMLElement>(".vd-switch [aria-pressed='true']")?.focus();
+	};
+
+	const openSheet = (map: PlatformMap) => {
+		const sheet = openGameSheet({
+			slug: map.slug,
+			signedIn: Boolean(auth),
+			play: (slug) => { sheet.close(); router.navigate("play", slug); },
+			edit: (slug) => { sheet.close(); router.navigate("editor", slug); },
+			openAuth: () => { sheet.close(); openAuth(); },
+			onChanged: () => {},
+			onClose: () => {},
+		});
+	};
+
 	const switchView = (view: LobbyView) => {
+		const wasGames = GAME_VIEWS.includes(activeView);
 		activeView = view;
+		if (view !== ownView?.view) ownView = null;
+		if (gamesView === "discover" && GAME_VIEWS.includes(view)) {
+			const go = () => ensureDiscover().go(view === "home" ? {} : view === "popular" ? { page: "browse", sort: "popular" } : { page: "browse" });
+			if (!wasGames) render();
+			go();
+			paintSidebar();
+			return;
+		}
+		// Each section has its own address, so a reload never opens a game sheet from before.
+		if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
 		render();
 		if (view === "profile") void refreshSkins();
 	};
@@ -225,9 +300,24 @@ export function renderLobby(router: Router): () => void {
 			skinPreviewCleanup();
 			skinPreviewCleanup = null;
 		}
+		if (gamesView === "discover" && GAME_VIEWS.includes(activeView)) {
+			const view = ensureDiscover();
+			if (container.lastElementChild === view.element) { paintSidebar(); return; }
+			container.replaceChildren(renderSidebar(activeView, switchView, auth, isModerator), view.element);
+			view.shown();
+			return;
+		}
 		clear(container);
-		container.appendChild(renderSidebar(activeView, switchView, auth));
+		container.appendChild(renderSidebar(activeView, switchView, auth, isModerator));
 		container.appendChild(renderMain());
+	};
+
+	const paintSidebar = () => container.firstElementChild?.replaceWith(renderSidebar(activeView, switchView, auth, isModerator));
+
+	/** Settings and moderation keep their own state: repainting the lobby must not lose what is being typed. */
+	const keepView = (view: LobbyView, build: () => HTMLElement) => {
+		if (ownView?.view !== view) ownView = { view, element: build() };
+		return ownView.element;
 	};
 
 	const renderMain = () => {
@@ -241,7 +331,7 @@ export function renderLobby(router: Router): () => void {
 		if (activeView === "create") {
 			feed.appendChild(renderCreateView(router, auth, openAuth, setStatus));
 		} else if (activeView === "library") {
-			feed.appendChild(renderLibraryView(myMaps, auth, navigateToMap, handleDeleteMap));
+			feed.appendChild(renderLibraryView(myMaps, auth, navigateToMap, handleDeleteMap, () => void refreshMaps(true)));
 		} else if (activeView === "profile") {
 			feed.appendChild(renderProfileView({
 				auth,
@@ -258,15 +348,17 @@ export function renderLobby(router: Router): () => void {
 				},
 			}));
 		} else if (activeView === "settings") {
-			feed.appendChild(renderSettingsView());
+			feed.appendChild(keepView("settings", () => titled("Configuración", renderPreferences({ auth, openAuth }))));
+		} else if (activeView === "moderation") {
+			feed.appendChild(keepView("moderation", () => titled("Moderación", renderModeration())));
 		} else {
 			feed.appendChild(renderHomeHero());
 			feed.appendChild(renderContinueSection());
 			feed.appendChild(renderMapSection(activeView));
 		}
 
-		rail.appendChild(renderActivityPanel([...myMaps, ...publicMaps]));
-		rail.appendChild(renderRankingPanel([...myMaps, ...publicMaps]));
+		rail.appendChild(renderActivityPanel(uniqueMaps([...myMaps, ...publicMaps])));
+		rail.appendChild(renderRankingPanel(uniqueMaps([...myMaps, ...publicMaps])));
 		rail.appendChild(renderStatusPanel());
 
 		content.appendChild(feed);
@@ -280,7 +372,7 @@ export function renderLobby(router: Router): () => void {
 
 		const search = createElement("input", "vp-search") as HTMLInputElement;
 		search.type = "search";
-		search.placeholder = "Buscar experiencias, amigos, clanes o mapas...";
+		search.placeholder = "Buscar mapas o creadores";
 		search.value = query;
 		search.oninput = () => {
 			query = search.value;
@@ -304,17 +396,15 @@ export function renderLobby(router: Router): () => void {
 		prependIcon(playNowButton, "mdi:play");
 		actions.appendChild(playNowButton);
 
-		const online = createElement("div", "vp-status-pill");
-		online.appendChild(createIcon("mdi:account-group"));
-		online.appendChild(document.createTextNode(`${Math.max(1, publicMaps.length + myMaps.length)} online`));
 		const avatar = createElement("button", "vp-avatar", getInitials(getAuthDisplayName(auth)));
 		avatar.type = "button";
 		avatar.onclick = auth ? () => switchView("profile") : openAuth;
 
-		actions.appendChild(online);
+		if (auth) actions.appendChild(prependIcon(createButton("vp-secondary-btn vp-icon-btn", "Amigos", openFriends), "mdi:account-group"));
 		actions.appendChild(avatar);
 
 		topbar.appendChild(search);
+		if (GAME_VIEWS.includes(activeView)) topbar.appendChild(createViewSwitch("classic", changeGamesView));
 		topbar.appendChild(actions);
 		return topbar;
 	};
@@ -324,21 +414,21 @@ export function renderLobby(router: Router): () => void {
 		const hero = createElement("section", "vp-hero");
 		const body = createElement("div", "vp-hero-body");
 		const badges = createElement("div", "vp-badge-row");
-		badges.appendChild(createBadge(featured ? "mdi:star" : "mdi:magic-staff", featured ? "#1 Mapa destacado" : "#1 Crea tu arena"));
-		badges.appendChild(createBadge(featured?.isPublished ? "mdi:broadcast" : "mdi:hammer-wrench", featured?.isPublished ? "En vivo" : "Editor Studio", "dark"));
+		badges.appendChild(createBadge(featured ? "mdi:star" : "mdi:magic-staff", featured ? "Mapa destacado" : "Creá tu arena"));
+		badges.appendChild(createBadge(featured?.isPublished ? "mdi:broadcast" : "mdi:hammer-wrench", featured?.isPublished ? "Publicado" : "Editor Studio", "dark"));
 
 		const title = createElement("h1", "vp-hero-title", featured?.name || "VIPER ARENA");
 		const copy = createElement(
 			"p",
 			"vp-hero-copy",
 			featured
-				? clampText(featured.description, "Mapa guardado en la base de datos listo para jugar o editar.")
-				: "Construye arenas, guarda versiones y vuelve a editarlas desde tu biblioteca."
+				? clampText(featured.description, "Listo para jugar.")
+				: "Armá arenas, guardá versiones y volvé a editarlas desde tu biblioteca."
 		);
 
 		const meta = createElement("div", "vp-hero-meta");
-		meta.appendChild(createMeta("mdi:cube", `${featured?.objectCount ?? 0} objetos`));
-		meta.appendChild(createMeta("mdi:layers", `${featured?.version ?? 0} versiones`));
+		meta.appendChild(createMeta("mdi:cube", countOf(featured?.objectCount ?? 0, "objeto")));
+		meta.appendChild(createMeta("mdi:layers", `Versión ${featured?.version ?? 0}`));
 		meta.appendChild(createMeta("mdi:clock-outline", featured ? formatRelativeDate(featured.updatedAt) : "Listo para crear"));
 
 		const actions = createElement("div", "vp-actions");
@@ -368,9 +458,9 @@ export function renderLobby(router: Router): () => void {
 		const grid = createElement("div", "vp-card-grid");
 		const maps = filterMaps(myMaps).slice(0, 2);
 		if (!auth) {
-			grid.appendChild(renderEmptyCard("Entra para ver tus mapas guardados.", openAuth));
+			grid.appendChild(renderEmptyCard("Entrá para ver tus mapas guardados.", openAuth));
 		} else if (!maps.length) {
-			grid.appendChild(renderEmptyCard("Aun no tienes mapas guardados.", () => switchView("create")));
+			grid.appendChild(renderEmptyCard("Todavía no tenés mapas guardados.", () => switchView("create")));
 		} else {
 			maps.forEach((map, index) => grid.appendChild(renderSessionCard(map, index)));
 		}
@@ -386,9 +476,9 @@ export function renderLobby(router: Router): () => void {
 		const grid = createElement("div", "vp-card-grid");
 		const maps = filterMaps(view === "popular" ? sortByObjects(publicMaps) : publicMaps).slice(0, 8);
 		if (loading) {
-			grid.appendChild(createElement("div", "vp-empty", "Cargando mapas desde la base de datos..."));
+			grid.appendChild(createElement("div", "vp-empty", "Cargando mapas…"));
 		} else if (!maps.length) {
-			grid.appendChild(renderEmptyCard("No hay mapas publicados todavia.", () => switchView("create")));
+			grid.appendChild(renderEmptyCard("Todavía no hay mapas publicados.", () => switchView("create")));
 		} else {
 			maps.forEach((map, index) => grid.appendChild(renderMapCard(map, index)));
 		}
@@ -401,15 +491,15 @@ export function renderLobby(router: Router): () => void {
 		const card = createElement("article", "vp-session-card");
 		card.style.padding = "16px";
 		card.style.display = "grid";
-		card.style.gridTemplateColumns = "86px minmax(0, 1fr) auto";
+		card.style.gridTemplateColumns = "72px minmax(0, 1fr) auto";
 		card.style.gap = "16px";
 		card.style.alignItems = "center";
 
-		const preview = createElement("div", `vp-map-preview alt-${index % 3}`);
-		preview.style.height = "70px";
-		preview.style.borderRadius = "8px";
+		const preview = mapCover(map);
 
 		const body = createElement("div");
+		body.style.minWidth = "0";
+		body.style.overflowWrap = "anywhere";
 		body.appendChild(createElement("h3", "vp-map-title", map.name));
 		body.appendChild(createElement("div", "vp-muted", `${formatRelativeDate(map.updatedAt)} · v${map.version}`));
 
@@ -422,8 +512,8 @@ export function renderLobby(router: Router): () => void {
 
 	const renderMapCard = (map: PlatformMap, index: number) => {
 		const card = createElement("article", "vp-map-card");
-		const preview = createElement("div", `vp-map-preview alt-${index % 3}`);
-		preview.appendChild(createElement("span", "vp-map-pill", `${map.objectCount} objetos`));
+		const preview = mapCover(map);
+		preview.appendChild(createElement("span", "vp-map-pill", countOf(map.objectCount, "objeto")));
 
 		const body = createElement("div", "vp-map-body");
 		body.appendChild(createElement("h3", "vp-map-title", map.name));
@@ -431,7 +521,7 @@ export function renderLobby(router: Router): () => void {
 
 		const stats = createElement("div", "vp-map-stats");
 		stats.appendChild(createMeta("mdi:layers", `v${map.version}`));
-		stats.appendChild(createMeta("mdi:archive-check", `${map.versionCount} guardados`));
+		stats.appendChild(createMeta("mdi:archive-check", countOf(map.versionCount, "guardado")));
 		stats.appendChild(createMeta("mdi:clock-outline", formatRelativeDate(map.updatedAt)));
 
 		const actions = createElement("div", "vp-card-actions");
@@ -439,7 +529,7 @@ export function renderLobby(router: Router): () => void {
 		if (auth?.user.id === map.ownerId) {
 			actions.appendChild(prependIcon(createButton("vp-secondary-btn vp-icon-btn", "Editar", () => navigateToMap("editor", map)), "mdi:pencil-box"));
 		} else {
-			actions.appendChild(prependIcon(createButton("vp-secondary-btn vp-icon-btn", "Ver sala", () => navigateToMap("play", map)), "mdi:eye"));
+			actions.appendChild(prependIcon(createButton("vp-secondary-btn vp-icon-btn", "Ver ficha", () => openSheet(map)), "mdi:eye"));
 		}
 
 		body.appendChild(stats);
@@ -453,7 +543,7 @@ export function renderLobby(router: Router): () => void {
 		const panel = createElement("section", "vp-panel");
 		panel.appendChild(createElement("h3", "vp-panel-title", "Estado"));
 		panel.appendChild(createElement("div", "vp-muted", auth ? `Cuenta: ${getAuthDisplayName(auth)}` : "Invitado"));
-		panel.appendChild(createElement("div", "vp-muted", `${myMaps.length} mapas propios · ${publicMaps.length} publicados`));
+		panel.appendChild(createElement("div", "vp-muted", `${countOf(myMaps.length, "mapa")} en tu biblioteca · ${countOf(publicMaps.length, "publicado")} para jugar`));
 		const toast = createElement("div", "vp-toast", status);
 		panel.appendChild(toast);
 		return panel;
@@ -484,6 +574,12 @@ export function renderLobby(router: Router): () => void {
 	render();
 	void refreshMaps();
 	void refreshSkins();
+	unsubscribeSocial = social.subscribe((state) => {
+		const next = state.snapshot?.isModerator ?? false;
+		if (next === isModerator) return;
+		isModerator = next;
+		paintSidebar();
+	});
 
 	unsubscribeRoute = router.onChange((route) => {
 		if (route.mode !== "lobby") disposeLobby();
@@ -496,6 +592,7 @@ function renderSidebar(
 	activeView: LobbyView,
 	switchView: (view: LobbyView) => void,
 	auth: StoredAuthSession | null,
+	isModerator: boolean,
 ) {
 	const sidebar = createElement("aside", "vp-sidebar");
 	const brand = createElement("div", "vp-brand");
@@ -518,10 +615,11 @@ function renderSidebar(
 	secondary.appendChild(navButton("profile", "mdi:account-circle", "Mi perfil", activeView, switchView));
 	secondary.appendChild(navButton("create", "mdi:hammer-wrench", "Crear mapa", activeView, switchView, "is-create"));
 	secondary.appendChild(navButton("library", "mdi:folder-multiple", "Biblioteca", activeView, switchView));
-	secondary.appendChild(navButton("settings", "mdi:cog", "Configuracion", activeView, switchView));
+	secondary.appendChild(navButton("settings", "mdi:cog", "Configuración", activeView, switchView));
+	if (isModerator) secondary.appendChild(navButton("moderation", "mdi:shield-account", "Moderación", activeView, switchView));
 
 	if (auth) {
-		const logout = createButton("vp-nav-btn", "", () => {
+		const logout = createButton("vp-nav-btn is-logout", "", () => {
 			clearStoredAuth();
 			window.location.reload();
 		});
@@ -544,6 +642,10 @@ function navButton(
 	extraClass = "",
 ) {
 	const button = createButton(`vp-nav-btn ${activeView === view ? "is-active" : ""} ${extraClass}`, "", () => switchView(view));
+	button.dataset.view = view;
+	button.title = label;
+	button.setAttribute("aria-label", label);
+	if (activeView === view) button.setAttribute("aria-current", "page");
 	button.appendChild(createIcon(icon, "vp-nav-icon"));
 	button.appendChild(createElement("span", "vp-nav-label", label));
 	return button;
@@ -560,8 +662,8 @@ function renderCreateView(
 
 	if (!auth) {
 		const empty = createElement("div", "vp-empty");
-		empty.appendChild(createElement("h2", "vp-map-title", "Necesitas una cuenta"));
-		empty.appendChild(createElement("p", "vp-muted", "Los mapas se guardan en la base de datos de tu perfil."));
+		empty.appendChild(createElement("h2", "vp-map-title", "Necesitás una cuenta"));
+		empty.appendChild(createElement("p", "vp-muted", "Los mapas se guardan en tu cuenta."));
 		empty.appendChild(prependIcon(createButton("vp-primary-btn vp-icon-btn", "Entrar", openAuth), "mdi:login"));
 		section.appendChild(empty);
 		return section;
@@ -572,14 +674,14 @@ function renderCreateView(
 	const side = createElement("aside", "vp-panel");
 
 	const name = labeledInput("Nombre", "text", "Arena Neon Drift");
-	const description = labeledTextarea("Descripcion", "Modo, reglas o notas del mapa.");
+	const description = labeledTextarea("Descripción", "Modo, reglas o notas del mapa.");
 	const publish = createElement("label", "vp-toggle-row");
 	const publishCopy = createElement("span");
 	publishCopy.appendChild(createElement("strong", "", "Publicar en descubrir"));
-	publishCopy.appendChild(createElement("div", "vp-muted", "Otros jugadores podran entrar desde el inicio."));
+	publishCopy.appendChild(createElement("div", "vp-muted", "Otras personas podrán encontrarlo y jugarlo. Podés cambiarlo cuando quieras."));
 	const publishInput = document.createElement("input");
 	publishInput.type = "checkbox";
-	publishInput.checked = true;
+	publishInput.checked = PUBLISH_NEW_MAPS_BY_DEFAULT;
 	publish.appendChild(publishCopy);
 	publish.appendChild(publishInput);
 
@@ -622,32 +724,38 @@ function renderLibraryView(
 	auth: StoredAuthSession | null,
 	navigateToMap: (mode: "play" | "editor", map: PlatformMap) => void,
 	onDelete: (map: PlatformMap) => void,
+	onChanged: () => void,
 ) {
 	const section = createElement("section");
 	section.appendChild(createElement("h1", "vp-section-title", "Biblioteca"));
 
 	if (!auth) {
-		section.appendChild(createElement("div", "vp-empty", "Entra para ver tus mapas guardados."));
+		section.appendChild(createElement("div", "vp-empty", "Entrá para ver tus mapas guardados."));
 		return section;
 	}
 
 	const grid = createElement("div", "vp-card-grid");
 	if (!myMaps.length) {
-		grid.appendChild(createElement("div", "vp-empty", "Todavia no hay mapas en tu biblioteca."));
+		grid.appendChild(createElement("div", "vp-empty", "Todavía no hay mapas en tu biblioteca."));
 	} else {
-		myMaps.forEach((map, index) => {
+		myMaps.forEach((map) => {
 			const card = createElement("article", "vp-map-card");
-			const preview = createElement("div", `vp-map-preview alt-${index % 3}`);
+			const preview = mapCover(map);
 			preview.appendChild(createElement("span", "vp-map-pill", map.isPublished ? "Publicado" : "Privado"));
 			const body = createElement("div", "vp-map-body");
 			body.appendChild(createElement("h3", "vp-map-title", map.name));
-			body.appendChild(createElement("div", "vp-map-copy", clampText(map.description, "Sin descripcion.")));
-			body.appendChild(createElement("div", "vp-map-stats", `${map.objectCount} objetos · v${map.version} · ${formatRelativeDate(map.updatedAt)}`));
+			body.appendChild(createElement("div", "vp-map-copy", clampText(map.description, "Sin descripción.")));
+			body.appendChild(createElement("div", "vp-map-stats", `${countOf(map.objectCount, "objeto")} · v${map.version} · ${formatRelativeDate(map.updatedAt)}`));
 			const actions = createElement("div", "vp-card-actions");
 			actions.appendChild(prependIcon(createButton("vp-primary-btn vp-icon-btn", "Editar", () => navigateToMap("editor", map)), "mdi:pencil-box"));
 			actions.appendChild(prependIcon(createButton("vp-secondary-btn vp-icon-btn", "Jugar", () => navigateToMap("play", map)), "mdi:play"));
-			actions.appendChild(prependIcon(createButton("vp-danger-btn vp-icon-btn", "Eliminar", () => onDelete(map)), "mdi:trash-can"));
-			body.appendChild(actions);
+			const manage = createElement("div", "vp-card-links");
+			manage.append(
+				createButton("pf-link", "Detalles", () => openIdentityDialog(map, onChanged)),
+				createButton("pf-link", "Estadísticas", () => openInsightsDialog(map)),
+				createButton("pf-link is-danger", "Eliminar", () => onDelete(map)),
+			);
+			body.append(actions, manage);
 			card.appendChild(preview);
 			card.appendChild(body);
 			grid.appendChild(card);
@@ -689,7 +797,7 @@ function renderProfileView(options: ProfileViewOptions) {
 
 	if (!auth) {
 		const panel = createElement("div", "vp-panel");
-		panel.appendChild(createElement("div", "vp-muted", "Sesion de invitado"));
+		panel.appendChild(createElement("div", "vp-muted", "Sesión de invitado"));
 		panel.appendChild(prependIcon(createButton("vp-primary-btn vp-icon-btn", "Entrar", openAuth), "mdi:login"));
 		section.appendChild(panel);
 		return section;
@@ -698,21 +806,21 @@ function renderProfileView(options: ProfileViewOptions) {
 		const identity = createElement("div");
 		identity.appendChild(createElement("h2", "vp-map-title", getAuthDisplayName(auth)));
 		identity.appendChild(createElement("div", "vp-muted", auth.user.email));
-		identity.appendChild(createElement("div", "vp-muted", `${myMaps.length} mapas guardados · ${skinAssets.length} skins`));
+		identity.appendChild(createElement("div", "vp-muted", `${countOf(myMaps.length, "mapa")} · ${countOf(skinAssets.length, "skin")}`));
 		profileHeader.appendChild(identity);
-		profileHeader.appendChild(prependIcon(createButton("vp-danger-btn vp-icon-btn", "Cerrar sesion", () => {
+		profileHeader.appendChild(prependIcon(createButton("vp-danger-btn vp-icon-btn", "Cerrar sesión", () => {
 			clearStoredAuth();
 			window.location.reload();
 		}), "mdi:logout"));
 		section.appendChild(profileHeader);
 	}
 
-	const skinTitle = createElement("h2", "vp-section-title", "Tus Skins");
+	const skinTitle = createElement("h2", "vp-section-title", "Tus skins");
 	section.appendChild(skinTitle);
 
 	const skinLayout = createElement("div", "vp-skin-layout");
 	const previewPanel = createElement("article", "vp-panel vp-skin-preview-panel");
-	previewPanel.appendChild(createElement("h3", "vp-panel-title", "Previsualizacion de skin"));
+	previewPanel.appendChild(createElement("h3", "vp-panel-title", "Vista previa de skin"));
 	const previewStage = createElement("div", "vp-skin-stage");
 	previewPanel.appendChild(previewStage);
 	const controls = createElement("div", "vp-skin-controls");
@@ -752,9 +860,9 @@ function renderProfileView(options: ProfileViewOptions) {
 	});
 
 	if (skinLoading) {
-		skinGrid.appendChild(createElement("div", "vp-skin-empty", "Cargando..."));
+		skinGrid.appendChild(createElement("div", "vp-skin-empty", "Cargando…"));
 	} else if (!skinAssets.length) {
-		skinGrid.appendChild(createElement("div", "vp-skin-empty", "Sube una skin PNG 64x64."));
+		skinGrid.appendChild(createElement("div", "vp-skin-empty", "Subí una skin PNG de 64x64."));
 	}
 
 	const fileInput = document.createElement("input");
@@ -768,7 +876,7 @@ function renderProfileView(options: ProfileViewOptions) {
 		fileInput.value = "";
 	};
 
-	const uploadButton = prependIcon(createButton("vp-primary-btn vp-icon-btn vp-skin-upload-btn", skinLoading ? "Subiendo..." : "Subir tu skin", () => fileInput.click()), "mdi:cloud-upload");
+	const uploadButton = prependIcon(createButton("vp-primary-btn vp-icon-btn vp-skin-upload-btn", skinLoading ? "Subiendo…" : "Subir tu skin", () => fileInput.click()), "mdi:cloud-upload");
 	(uploadButton as HTMLButtonElement).disabled = skinLoading;
 
 	libraryPanel.appendChild(skinGrid);
@@ -894,7 +1002,16 @@ class SkinPreviewController {
 		const group = new THREE.Group();
 		group.position.y = -0.1;
 
-		const texture = new THREE.TextureLoader().load(skinUrl);
+		const texture = new THREE.TextureLoader().load(skinUrl, undefined, undefined, () => {
+			// The skin could not be downloaded (no connection, deleted file): our own one, never an invisible character.
+			if (this.disposed) return;
+			material.map = new THREE.CanvasTexture(fallbackSkin());
+			material.map.magFilter = material.map.minFilter = THREE.NearestFilter;
+			material.map.generateMipmaps = false;
+			material.map.colorSpace = THREE.SRGBColorSpace;
+			material.needsUpdate = true;
+			this.mount.dataset.offline = "true";
+		});
 		texture.magFilter = THREE.NearestFilter;
 		texture.minFilter = THREE.NearestFilter;
 		texture.colorSpace = THREE.SRGBColorSpace;
@@ -968,19 +1085,26 @@ function createSkinBoxGeometry(w: number, h: number, d: number, u: number, v: nu
 	return geometry;
 }
 
-function renderSettingsView() {
+function titled(title: string, content: HTMLElement) {
 	const section = createElement("section");
-	section.appendChild(createElement("h1", "vp-section-title", "Configuracion"));
-	const panel = createElement("div", "vp-panel");
-	panel.appendChild(createElement("h2", "vp-map-title", "Tema"));
-	panel.appendChild(createElement("div", "vp-muted", "La paleta vive en src/client/ui/platform/styles.ts como variables CSS."));
-	section.appendChild(panel);
+	section.append(createElement("h1", "vp-section-title", title), content);
 	return section;
 }
 
+/** The map's real cover, or its own drawing: never a texture that has nothing to do with it. */
+function mapCover(map: PlatformMap) {
+	return createCover({ id: map.id, name: map.name, coverUrl: map.coverAsset?.fileUrl ?? null });
+}
+
+function uniqueMaps(maps: PlatformMap[]) {
+	return [...new Map(maps.map((map) => [map.id, map])).values()];
+}
+
+const countOf = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
 function renderActivityPanel(maps: PlatformMap[]) {
 	const panel = createElement("section", "vp-panel");
-	panel.appendChild(createElement("h3", "vp-panel-title", "Actividad en vivo"));
+	panel.appendChild(createElement("h3", "vp-panel-title", "Cambios recientes"));
 	const list = createElement("div", "vp-activity-list");
 	sortByDate(maps).slice(0, 4).forEach((map) => {
 		const item = createElement("div", "vp-activity-item");
@@ -988,18 +1112,18 @@ function renderActivityPanel(maps: PlatformMap[]) {
 		item.appendChild(avatar);
 		const copy = createElement("div");
 		copy.appendChild(createElement("strong", "", map.name));
-		copy.appendChild(createElement("div", "vp-muted", `${map.objectCount} objetos · ${formatRelativeDate(map.updatedAt)}`));
+		copy.appendChild(createElement("div", "vp-muted", `${countOf(map.objectCount, "objeto")} · ${formatRelativeDate(map.updatedAt)}`));
 		item.appendChild(copy);
 		list.appendChild(item);
 	});
-	if (!list.children.length) list.appendChild(createElement("div", "vp-muted", "Sin actividad todavia."));
+	if (!list.children.length) list.appendChild(createElement("div", "vp-muted", "Todavía no hay cambios."));
 	panel.appendChild(list);
 	return panel;
 }
 
 function renderRankingPanel(maps: PlatformMap[]) {
 	const panel = createElement("section", "vp-panel");
-	panel.appendChild(createElement("h3", "vp-panel-title", "Rankings"));
+	panel.appendChild(createElement("h3", "vp-panel-title", "Mapas con más objetos"));
 	const list = createElement("div", "vp-rank-list");
 	sortByObjects(maps).slice(0, 5).forEach((map, index) => {
 		const item = createElement("div", "vp-rank-item");
@@ -1008,11 +1132,11 @@ function renderRankingPanel(maps: PlatformMap[]) {
 		item.appendChild(rank);
 		const copy = createElement("div");
 		copy.appendChild(createElement("strong", "", map.name));
-		copy.appendChild(createElement("div", "vp-muted", `${map.objectCount} objetos · v${map.version}`));
+		copy.appendChild(createElement("div", "vp-muted", `${countOf(map.objectCount, "objeto")} · v${map.version}`));
 		item.appendChild(copy);
 		list.appendChild(item);
 	});
-	if (!list.children.length) list.appendChild(createElement("div", "vp-muted", "Publica un mapa para aparecer aqui."));
+	if (!list.children.length) list.appendChild(createElement("div", "vp-muted", "Publicá un mapa para aparecer acá."));
 	panel.appendChild(list);
 	return panel;
 }

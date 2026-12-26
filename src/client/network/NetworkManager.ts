@@ -6,6 +6,9 @@ import { RemotePlayer } from "./RemotePlayer";
 import { randomPlayerNames } from "../data/playerNames";
 import { parsePlayerKilledEvent, type PlayerKilledEvent } from "./deathEventSchema";
 import { parseMatchUpdate, type MatchUpdate } from "./matchEventSchema";
+import { getStoredAuth } from "../platform/auth";
+import { trackEngine } from "../platform/telemetry";
+import type { JoinRejection } from "../../../server/shared/platformContract";
 
 export class NetworkManager {
     scene: any;
@@ -49,6 +52,8 @@ export class NetworkManager {
     onPlayerKilled: ((event: PlayerKilledEvent) => void) | null = null;
     onPlayerLeft?: (playerId: string) => void;
     onPlayerRespawned: ((playerId: string) => void) | null = null;
+    /** The server refused this room (private, full or unavailable). There is no reconnection after it. */
+    onJoinRejected: ((reason: JoinRejection) => void) | null = null;
     onMatchUpdate: ((update: MatchUpdate) => void) | null = null;
     /** Characters of the map (see ActorNet). */
     onActorMessage: ((message: any) => void) | null = null;
@@ -112,7 +117,7 @@ export class NetworkManager {
                         playerName = randomPlayerNames[randomIndex];
                         sessionStorage.setItem("tempPlayerName", playerName);
                     }
-                    this.socket.send(JSON.stringify({ type: "joinRoom", roomId: this.roomId, playerName: playerName, editor: this.editorSession }));
+                    this.socket.send(JSON.stringify({ type: "joinRoom", roomId: this.roomId, playerName: playerName, editor: this.editorSession, token: getStoredAuth()?.session.token }));
                 }
             };
 
@@ -125,6 +130,7 @@ export class NetworkManager {
             socket.onclose = () => {
                 if (this.socket !== socket) return;
                 console.log("[Network] Disconnected from server");
+                if (this.reconnectEnabled) trackEngine("network", this.isConnected ? "disconnected" : "connect_failed");
                 this.isConnected = false;
                 this.playerId = null;
 
@@ -165,6 +171,10 @@ export class NetworkManager {
                 }
                 break;
             }
+            case "joinRejected":
+                this.reconnectEnabled = false;
+                this.onJoinRejected?.(message.reason);
+                break;
             case "welcome":
                 this.lastClockProbe = 0;
                 this.serverOffset = null;

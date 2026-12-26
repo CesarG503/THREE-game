@@ -386,7 +386,7 @@ export function injectPlatformStyles() {
 
 		.vp-card-grid {
 			display: grid;
-			grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+			grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
 			gap: 20px;
 		}
 
@@ -486,6 +486,22 @@ export function injectPlatformStyles() {
 			grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
 			gap: 10px;
 			margin-top: 8px;
+		}
+
+		.vp-card-links {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 4px 18px;
+		}
+
+		.vp-card-links .pf-link.is-danger {
+			margin-left: auto;
+			color: #ff9dab;
+		}
+
+		.vp-map-card > .vd-cover {
+			border-radius: 0;
+			flex: 0 0 auto;
 		}
 
 		.vp-panel {
@@ -805,7 +821,11 @@ export function injectPlatformStyles() {
 			}
 
 			.vp-nav-btn { width: auto; min-width: 44px; flex: 0 0 44px; min-height: 44px; padding: 0; justify-content: center; }
-			.vp-brand { flex: 0 0 36px; margin: 0 8px 0 0; }
+			/* Six sections fit any phone. Profile and signing out live behind the account button. */
+			.vp-brand, .vp-nav-btn[data-view="profile"], .vp-nav-btn.is-logout { display: none; }
+			.vp-sidebar { justify-content: space-between; scrollbar-gutter: auto; }
+			.vp-nav { flex: 1 1 auto; justify-content: space-around; }
+			.vp-sidebar .vp-nav-btn { flex: 0 1 52px; }
 
 			.vp-main {
 				grid-template-rows: auto minmax(0, 1fr);

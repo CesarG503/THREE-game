@@ -19,6 +19,8 @@ import { ScopeController } from "./camera/ScopeController";
 import { VehicleSystem } from "./vehicles/VehicleSystem";
 import { CharacterController } from "./character/CharacterController";
 import { NetworkManager } from "./network/NetworkManager";
+import { trackJoin } from "./platform/telemetry";
+import { attachPlatformSession } from "./ui/platform/gameSession";
 import { ChatManager } from "./network/ChatManager";
 import { NPCRapier } from "./entities/NPCRapier";
 import { ImpulsePlatform } from "./entities/ImpulsePlatform";
@@ -88,6 +90,7 @@ export class Game {
 	world: any;
 	eventQueue: any;
 	router: any;
+	private platformSession: { dispose(): void } | null = null;
 	gameMode: any;
 	roomId: any;
 	character: any;
@@ -342,6 +345,7 @@ export class Game {
 		this.networkManager.onPaint = message => this.paintSystem.receive(message);
 		this.networkManager.particleSystem = this.character.particleSystem;
 		this.networkManager.onPlayerLeft = id => this.checkpointSystem.leave(id);
+		this.platformSession = attachPlatformSession(this);
 
 		if (this.gameMode === "editor") {
 			this.networkManager.editorSession = true;
@@ -1257,6 +1261,8 @@ export class Game {
 		this.fuelZoneSystem?.dispose();
 		this.constructionMenu?.logicSystem?.checkpointEditor?.clear();
 		this.checkpointSystem?.clear();
+		this.platformSession?.dispose();
+		this.platformSession = null;
 		this.emoteWheel?.dispose();
 		this.emoteWheel = null;
 		this.character?.dispose?.();
@@ -1326,13 +1332,16 @@ export class Game {
 		if (!platformRoute) { endRouteLoading(); return; }
 		let loadingPlayer: ScreenExperiencePlayer | null = null;
 		let transitionPlayer: ScreenExperiencePlayer | null = null;
+		let join: ReturnType<typeof trackJoin> = null;
 		try {
 			setRouteLoadingStage("Descargando mapa…");
+			const startedAt = performance.now();
 			const map = await loadPlatformMapForRoom(this.roomId);
 			if (this.isDisposed) return;
 			const data = getMapData(map);
 			if (!map || !data) { failRouteLoading(); return; }
 			this.activePlatformMap = map;
+			if (this.gameMode === "play") join = trackJoin(map, startedAt);
 			const screens = normalizeMapScreensConfig((data as any)?.gameConfig?.screens);
 			const { ScreenExperiencePlayer: PlayerClass, resolveScreenPreset } = await import("./managers/screens/ScreenExperiencePlayer");
 			if (this.isDisposed) return;
@@ -1386,6 +1395,7 @@ export class Game {
 				loadingPlayer = null; // ownership transferred to the incoming screen until its crossfade ends
 			}
 			endRouteLoading();
+			join?.done();
 			this.refreshMotionHud();
 			window.dispatchEvent(new CustomEvent("platformMapLoaded", { detail: map }));
 			console.log(`[Maps] Loaded saved map: ${map.name} (${map.slug})`);
@@ -1394,6 +1404,7 @@ export class Game {
 		} catch (err) {
 			console.warn("[Screens] Map presentation failed:", err);
 			if (!this.isDisposed) failRouteLoading();
+			join?.failed();
 		} finally {
 			loadingPlayer?.dispose();
 			transitionPlayer?.dispose();

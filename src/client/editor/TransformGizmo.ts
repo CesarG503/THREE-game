@@ -211,6 +211,7 @@ export class TransformGizmo {
 	}
 
 	dispose() {
+		this.allowFreeTurn(true);
 		const canvas = this.game.sceneManager.renderer.domElement;
 		canvas.removeEventListener("pointercancel", this.finishInteraction);
 		canvas.removeEventListener("lostpointercapture", this.finishInteraction);
@@ -282,7 +283,17 @@ export class TransformGizmo {
 		this.setMode("curvature");
 	}
 
+	/** The two free-turn handles cover more screen than the upright ring, and grabbing one tips a whole house over. */
+	private freeTurn: [THREE.Object3D, THREE.Object3D][] = [];
+	private allowFreeTurn(allow: boolean) {
+		if (allow) { for (const [parent, handle] of this.freeTurn) parent.add(handle); this.freeTurn = []; return; }
+		if (this.freeTurn.length) return;
+		const parts = (this.controls as any)._gizmo;
+		for (const parent of [parts?.gizmo?.rotate, parts?.picker?.rotate]) for (const handle of [...(parent?.children ?? [])]) if (handle.name === "E" || handle.name === "XYZE") { this.freeTurn.push([parent, handle]); parent.remove(handle); }
+	}
+
 	private updateModeVisuals() {
+		this.allowFreeTurn(!(this.target?.userData.isEditorGroupPivot || this.target?.userData.isGroup));
 		const curve = normalizeCurvature(this.target?.userData.originalScale?.curvature);
 		const axis = this.curvatureOriginEditing ? curve.axis : curve.direction;
 		const actorRotate = this.sessionMode === "rotate" && this.target?.userData.mapObjectType === "viper_actor";

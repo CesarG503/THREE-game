@@ -1,3 +1,4 @@
+import { contextualPick } from "./editor/selection/contextualPick";
 import { ActorStudio } from "./ui/actors/studio/ActorStudio";
 import { mapActorRoutes, normalizeActor } from "../../server/shared/actorContract";
 import { moveMovementRoutes } from "./utils/MovementRoutes";
@@ -994,7 +995,10 @@ export class Game {
 					const selectResult = selectEditableObjectFromPointer(e);
 					if (selectResult) {
 						const target = selectResult.target;
-						const nodeId = target.userData?.groupId || target.userData?.uuid;
+						let nodeId = target.userData?.groupId || target.userData?.uuid;
+						const tree = this.editorGroupManager?.getHierarchy();
+						// Alt picks the exact piece; the Actors Studio always does.
+						if (nodeId && tree && !e.altKey && !this.actorStudio?.active) nodeId = contextualPick(tree, nodeId, this.editorSelection?.getSelectedIds().at(-1) ?? null, e.detail > 1);
 						if (this.editorSelection && nodeId) {
 							if (e.shiftKey) {
 								this.editorSelection.toggle(nodeId, "scene");

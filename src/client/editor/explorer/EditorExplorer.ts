@@ -27,6 +27,7 @@ import type { PlatformPrefabDto } from "../prefabs/PrefabTypes";
 import { PROP_KINDS, propCatalogEntry } from "../../procedural/props/Props";
 import { architectureCatalog, isArchitecture } from "../../procedural/architecture/Architecture";
 import { collectionEntry, COLLECTION_PREFIX, variesWithSeed } from "../../procedural/collection/Collection";
+import { sceneTreeRows, type SceneTreeRow } from "./SceneTreeRows";
 import { EDITOR_DESKTOP_TOOL_ACTIONS } from "./EditorActionCatalog";
 
 export interface EditorExplorerOptions {
@@ -89,28 +90,13 @@ export class EditorExplorer {
 	}
 
 	getVisibleNodeIds(): string[] {
-		const visible: string[] = [];
-		const traverse = (parentId: string | null) => {
-			const children = this.hierarchy.getChildren(parentId);
-			for (const child of children) {
-				if (this.searchQuery) {
-					const matchSelf = (child.customName || child.name).toLowerCase().includes(this.searchQuery);
-					const matchDescendant = this.hierarchy.getDescendants(child.id).some((d) =>
-						(d.customName || d.name).toLowerCase().includes(this.searchQuery)
-					);
-					if (!matchSelf && !matchDescendant) continue;
-				}
-				visible.push(child.id);
-				if (child.isGroup && !this.collapsedGroups.has(child.id)) {
-					traverse(child.id);
-				}
-			}
-		};
-		traverse(null);
-		return visible;
+		return this.flatRows.map(row => row.node.id);
 	}
 
 	updateSelectionVisuals() {
+		const nextActive = this.game?.editorSelection?.getActiveId() ?? this.selectedNodeId;
+		if (nextActive && nextActive !== this.lastActiveId && !this.treeSelection) this.revealNode(nextActive);
+		this.lastActiveId = nextActive;
 		const rows = this.treeContainer.querySelectorAll<HTMLElement>("[data-node-id]");
 		const selection = this.game?.editorSelection;
 		const activeId = selection ? selection.getActiveId() : this.selectedNodeId;
@@ -152,6 +138,12 @@ export class EditorExplorer {
 			this.updatePropertiesView(false);
 		}
 	}
+	private flatRows: SceneTreeRow[] = [];
+	private rowHeight = 32;
+	private windowFrame = 0;
+	private treeSelection = false;
+	private lastActiveId: string | null = null;
+	private dragSource: HTMLElement | null = null;
 	private searchQuery: string = "";
 	private shortcutKey: string = "h";
 
@@ -568,9 +560,22 @@ export class EditorExplorer {
 			overscroll-behavior: contain;
 			display: flex;
 			flex-direction: column;
-			gap: 2px;
+			gap: 0;
 			box-sizing: border-box;
 		`;
+		const refresh = () => {
+			if (this.windowFrame) return;
+			if (typeof requestAnimationFrame === "undefined") { this.renderWindow(); return; }
+			this.windowFrame = requestAnimationFrame(() => {
+				this.windowFrame = 0;
+				const { scrollTop } = this.treeContainer;
+				this.renderWindow();
+				if (this.treeContainer.scrollTop !== scrollTop) this.treeContainer.scrollTop = scrollTop;
+			});
+		};
+		this.treeContainer.addEventListener("scroll", refresh);
+		// Shown again or made taller: more rows fit.
+		if (typeof ResizeObserver !== "undefined") new ResizeObserver(refresh).observe(this.treeContainer);
 		this.sceneContentContainer.appendChild(this.treeContainer);
 		this.mainPanel.appendChild(this.sceneContentContainer);
 
@@ -1232,20 +1237,77 @@ export class EditorExplorer {
 
 	renderTree() {
 		if (this.treeBatches) return;
-		this.treeContainer.innerHTML = "";
-		const rootNodes = this.hierarchy.getChildren(null);
+		const scrollTop = this.treeContainer.scrollTop;
+		this.flatRows = sceneTreeRows(this.hierarchy, this.collapsedGroups, this.searchQuery, node => this.nodeLabel(node));
+		this.renderWindow();
+		this.treeContainer.scrollTop = scrollTop;
+	}
 
-		if (rootNodes.length === 0) {
+	public revealNode(id: string): void {
+		let changed = false;
+		for (const ancestor of this.hierarchy.getAncestors(id)) changed = this.collapsedGroups.delete(ancestor.id) || changed;
+		if (changed) this.renderTree();
+		const index = this.flatRows.findIndex(row => row.node.id === id);
+		const height = this.treeContainer.clientHeight;
+		if (index < 0 || !height) return;
+		const top = 8 + index * this.rowHeight, bottom = top + this.rowHeight;
+		if (top < this.treeContainer.scrollTop) this.treeContainer.scrollTop = top;
+		else if (bottom > this.treeContainer.scrollTop + height) this.treeContainer.scrollTop = bottom - height;
+		else return;
+		this.renderWindow();
+	}
+
+	private renderWindow(): void {
+		const container = this.treeContainer;
+		// Hidden panels have no height: a screenful is enough until they are shown.
+		const height = container.clientHeight || (typeof ResizeObserver !== "undefined" ? 800 : 0);
+		const start = height ? Math.max(0, Math.floor((container.scrollTop - 8) / this.rowHeight) - 10) : 0;
+		const end = height ? Math.min(this.flatRows.length, Math.ceil((container.scrollTop + height - 8) / this.rowHeight) + 10) : this.flatRows.length;
+		if (typeof container.insertBefore !== "function") {
+			container.replaceChildren();
+			for (const row of this.flatRows) this.renderNodeItem(row.node, container, row.depth);
+		} else {
+		const active = typeof document !== "undefined" ? document.activeElement as HTMLElement | null : null;
+		const editing = active && isTextInput(active) ? active.closest?.("[data-node-id]") as HTMLElement | null : null;
+		const pinned = [this.dragSource, editing].filter((row, i, all): row is HTMLElement => !!row && all.indexOf(row) === i);
+		const pinnedById = new Map(pinned.map(row => [row.getAttribute("data-node-id"), row]));
+		const indices = new Set<number>();
+		for (let i = start; i < end; i++) indices.add(i);
+		for (let i = 0; i < this.flatRows.length; i++) if (pinnedById.has(this.flatRows[i].node.id)) indices.add(i);
+		// Keep active inputs and drag sources attached to avoid cancelling interaction.
+		for (const child of Array.from(container.children) as HTMLElement[]) if (!pinned.includes(child)) child.remove();
+		let previous = 0;
+		for (const index of Array.from(indices).sort((a, b) => a - b)) {
+			const row = this.flatRows[index], existing = pinnedById.get(row.node.id);
+			const nextPinned = pinned.find(element => {
+				const position = this.flatRows.findIndex(entry => entry.node.id === element.getAttribute("data-node-id"));
+				return position >= index;
+			}) ?? null;
+			if (index > previous) {
+				const spacer = document.createElement("div");
+				spacer.style.cssText = `height: ${(index - previous) * this.rowHeight}px; flex: 0 0 auto;`;
+				container.insertBefore(spacer, nextPinned);
+			}
+			if (!existing) {
+				const holder = document.createElement("div");
+				this.renderNodeItem(row.node, holder, row.depth);
+				container.insertBefore(holder.firstElementChild!, nextPinned);
+			}
+			previous = index + 1;
+		}
+		if (previous < this.flatRows.length) {
+			const spacer = document.createElement("div");
+			spacer.style.cssText = `height: ${(this.flatRows.length - previous) * this.rowHeight}px; flex: 0 0 auto;`;
+			container.appendChild(spacer);
+		}
+		}
+		if (!this.hierarchy.getChildren(null).length) {
 			const emptyMsg = document.createElement("div");
 			emptyMsg.style.cssText = `color: #888; text-align: center; padding: 20px 0; font-style: italic;`;
 			emptyMsg.textContent = "No hay objetos en la escena";
-			this.treeContainer.appendChild(emptyMsg);
+			container.appendChild(emptyMsg);
 			return;
 		}
-
-		rootNodes.forEach((node) => {
-			this.renderNodeItem(node, this.treeContainer, 0);
-		});
 
 		// Zona dedicada para soltar y desacoplar hacia la raíz
 		const decoupleZone = document.createElement("div");
@@ -1345,15 +1407,6 @@ export class EditorExplorer {
 	}
 
 	private renderNodeItem(node: HierarchyNode, parentElement: HTMLElement, depth: number) {
-		// Filtro de búsqueda
-		if (this.searchQuery) {
-			const matchSelf = this.nodeLabel(node).toLowerCase().includes(this.searchQuery);
-			const matchDescendant = this.hierarchy.getDescendants(node.id).some((d) =>
-				(d.customName || d.name).toLowerCase().includes(this.searchQuery)
-			);
-			if (!matchSelf && !matchDescendant) return;
-		}
-
 		const isPrefabMember = !!node.metadata?.prefabInstanceId;
 		const isPrefabRoot = !!node.metadata?.isPrefabRoot;
 
@@ -1369,7 +1422,8 @@ export class EditorExplorer {
 			padding-left: ${depth * 16 + 8}px;
 			border-radius: 4px;
 			cursor: grab;
-			margin-bottom: 2px;
+			height: 32px;
+			margin-bottom: 0;
 			background: ${isActive ? "rgba(255, 255, 255, 0.22)" : isSelected ? "rgba(255, 255, 255, 0.12)" : "transparent"};
 			color: ${isSelected ? "#ffffff" : "#cccccc"};
 			font-weight: ${isSelected ? "bold" : "normal"};
@@ -1386,6 +1440,7 @@ export class EditorExplorer {
 		itemRow.draggable = true;
 
 		itemRow.ondragstart = (e) => {
+			this.dragSource = itemRow;
 			if (isTextInput(document.activeElement)) {
 				(document.activeElement as HTMLElement)?.blur?.();
 			}
@@ -1400,7 +1455,8 @@ export class EditorExplorer {
 			} else {
 				this.draggedNodeIds = [node.id];
 				if (selection) {
-					selection.selectSingle(node.id, "explorer");
+					this.treeSelection = true;
+					try { selection.selectSingle(node.id, "explorer"); } finally { this.treeSelection = false; }
 				} else {
 					this.selectNode(node.id, false);
 				}
@@ -1429,6 +1485,8 @@ export class EditorExplorer {
 				}
 			}
 			this.draggedNodeIds = [];
+			this.dragSource = null;
+			this.renderTree();
 			this.updateSelectionVisuals();
 		};
 
@@ -1606,10 +1664,10 @@ export class EditorExplorer {
 		};
 
 		itemRow.onmouseenter = () => {
-			if (!isSelected && !this.draggedNodeId) itemRow.style.background = "rgba(255, 255, 255, 0.08)";
+			if (!this.isNodeSelected(node.id) && !this.draggedNodeId) itemRow.style.background = "rgba(255, 255, 255, 0.08)";
 		};
 		itemRow.onmouseleave = () => {
-			if (!isSelected && !this.draggedNodeId) itemRow.style.background = "transparent";
+			if (!this.isNodeSelected(node.id) && !this.draggedNodeId) itemRow.style.background = "transparent";
 		};
 
 		// Contenido izquierdo: icono, fold, nombre
@@ -1617,7 +1675,7 @@ export class EditorExplorer {
 		leftBox.style.cssText = `display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto;`;
 
 		if (node.isGroup) {
-			const isCollapsed = this.collapsedGroups.has(node.id);
+			const isCollapsed = !this.searchQuery && this.collapsedGroups.has(node.id);
 			const foldIcon = document.createElement("span");
 			foldIcon.textContent = isCollapsed ? "▶" : "▼";
 			foldIcon.style.cssText = `font-size: 9px; width: 12px; cursor: pointer; color: #aaa; flex-shrink: 0;`;
@@ -1671,11 +1729,11 @@ export class EditorExplorer {
 		const actionBox = document.createElement("div");
 		actionBox.style.cssText = `display: flex; align-items: center; gap: 4px; opacity: 0.6; flex-shrink: 0;`;
 		itemRow.onmouseenter = () => {
-			if (!isSelected && !this.draggedNodeId) itemRow.style.background = "rgba(255, 255, 255, 0.08)";
+			if (!this.isNodeSelected(node.id) && !this.draggedNodeId) itemRow.style.background = "rgba(255, 255, 255, 0.08)";
 			actionBox.style.opacity = "1";
 		};
 		itemRow.onmouseleave = () => {
-			if (!isSelected && !this.draggedNodeId) itemRow.style.background = "transparent";
+			if (!this.isNodeSelected(node.id) && !this.draggedNodeId) itemRow.style.background = "transparent";
 			actionBox.style.opacity = "0.6";
 		};
 
@@ -1727,6 +1785,8 @@ export class EditorExplorer {
 		itemRow.appendChild(actionBox);
 
 		itemRow.onclick = (e: MouseEvent) => {
+			this.treeSelection = true;
+			try {
 			if (this.game?.editorSelection) {
 				if (e.shiftKey) {
 					this.game.editorSelection.selectRange(node.id, this.getVisibleNodeIds(), "explorer");
@@ -1738,17 +1798,11 @@ export class EditorExplorer {
 			} else {
 				this.selectNode(node.id);
 			}
+			} finally { this.treeSelection = false; }
 		};
 
 		parentElement.appendChild(itemRow);
 
-		// Si es grupo y no está colapsado, renderizar hijos recursivamente
-		if (node.isGroup && !this.collapsedGroups.has(node.id)) {
-			const children = this.hierarchy.getChildren(node.id);
-			children.forEach((child) => {
-				this.renderNodeItem(child, parentElement, depth + 1);
-			});
-		}
 	}
 
 	private resetRowDropStyles(itemRow: HTMLElement, isSelected: boolean, isPrefabRoot: boolean = false, isPrefabMember: boolean = false) {
@@ -2776,6 +2830,7 @@ export class EditorExplorer {
 
 	public cancelDrag() {
 		this.draggedNodeIds = [];
+		this.dragSource = null;
 		this.game.interaction?.end("tree-drag");
 	}
 

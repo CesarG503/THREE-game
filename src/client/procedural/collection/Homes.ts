@@ -33,7 +33,7 @@ export function miradorHouse(k: Kit, rng: Rng): void {
 		k.muro("Muro del fondo", { ...w, along: "x", at: -4.1, from: -5.7, to: edge, holes: [{ at: -4, width: 1.6, bottom: 3.6, top: 5.1, fill: M.window }] });
 		k.muro("Muro lateral", { ...w, along: "z", at: -5.6, from: -4, to: 4, holes: [{ at: 0.4, width: 2.4, bottom: 0.9, top: 2.4, fill: M.window }] });
 		k.block("Muro alto", edge - 0.1, TOP, 0, 0.2, HIGH - TOP, 8, M.plaster);
-		k.block("Cubierta", -3.15, HIGH, 0, 5.4, 0.16, 8.7, M.concrete).block("Cielorraso", -3.1, HIGH - 0.03, 0, 4.8, 0.03, 8, M.cladding);
+		k.block("Losa del techo", -3.15, HIGH, 0, 5.4, 0.16, 8.7, M.concrete).block("Cielorraso", -3.1, HIGH - 0.03, 0, 4.8, 0.03, 8, M.cladding);
 	});
 	k.set("Planta baja · muros", 0, 0, 0, 0, () => {
 		const w = { base: S, height: RISE - 0.15 };
@@ -65,8 +65,8 @@ export function miradorHouse(k: Kit, rng: Rng): void {
 		k.rail(2.55, U + 0.02, 5.66, 6.1, "x").block("Pantalla lateral", 5.6, S, 4.95, 0.2, TOP - S, 1.5, M.plaster).block("Listones", -0.55, U + 0.02, 4.95, 1.45, TOP - U - 0.02, 0.05, RAIL.slats, { ry: 90 });
 		k.set("Maceta", 5.1, U + 0.04, 5.2, 0, (c) => F.pot(c, 0.4, 0.2, "flowers", 0.7, M.graphite)).set("Sillón", 4.2, U + 0.04, 4.8, 0, (c) => F.armchair(c, M.linen));
 	});
-	k.set("Cubierta", 0, 0, 0, 0, () => {
-		k.block("Cielorraso", 2.45, TOP, 0, 6.1, 0.03, 8, M.ceiling).block("Cubierta", 2.55, TOP + 0.03, 0.75, 6.5, 0.17, 10.1, M.concrete).block("Cenefa", 2.55, TOP - 0.02, 5.78, 6.5, 0.24, 0.06, M.graphite);
+	k.set("Techo", 0, 0, 0, 0, () => {
+		k.block("Cielorraso", 2.45, TOP, 0, 6.1, 0.03, 8, M.ceiling).block("Losa del techo", 2.55, TOP + 0.03, 0.75, 6.5, 0.17, 10.1, M.concrete).block("Cenefa", 2.55, TOP - 0.02, 5.78, 6.5, 0.24, 0.06, M.graphite);
 	});
 	k.set("Sala", 0, FL, 0, 0, () => {
 		k.set("Alfombra", -2.95, 0, 0.75, 0, (c) => F.rug(c, 3, 2.3)).set("Sofá esquinero", -3.95, 0, 0.75, 90, (c) => F.cornerSofa(c)).set("Mesa baja", -2.55, 0, 0.75, 0, F.coffeeTable);

@@ -708,6 +708,8 @@ export class EditorExplorer {
 				box-sizing: border-box;
 				min-width: 0;
 			}
+			#editor-hierarchy-explorer button:not([style*="background"]) { background: #2b3540; color: #e8eef4; border: 1px solid #56636f; border-radius: 5px; padding: 4px 8px; font: 12px system-ui; cursor: pointer; }
+			#editor-hierarchy-explorer button:not([style*="background"]):hover { background: #394653; }
 			#editor-hierarchy-explorer .explorer-row-action { display: none; }
 			#editor-hierarchy-explorer .explorer-row:hover { box-shadow: inset 0 0 0 99px rgba(255, 255, 255, 0.07); }
 			@media (hover: none) { #editor-hierarchy-explorer .explorer-row-action { display: block; } }
@@ -1735,9 +1737,9 @@ export class EditorExplorer {
 		const actionBox = document.createElement("div");
 		actionBox.style.cssText = "display:flex;align-items:center;flex-shrink:0";
 		itemRow.classList.add("explorer-row");
-		const action = (label: string, svg: string, active: boolean, inherited: boolean, run: () => void) => {
+		const action = (label: string, svg: string, active: boolean | null, inherited: boolean, run: () => void) => {
 			const button = document.createElement("button"); button.type = "button"; button.className = "explorer-row-action";
-			button.title = label; button.setAttribute("aria-label", label); button.setAttribute("aria-pressed", String(active));
+			button.title = label; button.setAttribute("aria-label", label); if (active !== null) button.setAttribute("aria-pressed", String(active));
 			button.style.cssText = `width:24px;height:24px;flex:none;padding:3px;border:0;background:transparent;color:inherit;cursor:pointer;${inherited ? "opacity:.45;" : ""}`;
 			button.innerHTML = svg; button.onclick = event => { event.stopPropagation(); run(); };
 			actionBox.appendChild(button); return button;
@@ -1752,6 +1754,7 @@ export class EditorExplorer {
 			const selectActive = () => { if (this.game.editorSelection) this.game.editorSelection.selectSingle(node.id, "explorer"); else this.selectNode(node.id); };
 			const isolated = !!focus?.isolation;
 			const items: RowMenuItem[] = [
+				{ label: "Enfocar", hint: "F", run: () => { this.game.editorView?.focus(targets); } },
 				{ label: "Renombrar", run: () => this.renameNode(node) },
 				{ label: "Duplicar", hint: "Ctrl+D", run: () => this.handleDuplicate() }, "separator",
 				{ label: hidden ? "Mostrar" : "Ocultar", run: () => focus?.setHidden(targets, !hidden) },
@@ -1766,8 +1769,7 @@ export class EditorExplorer {
 			];
 			openRowMenu({ x, y, items, returnFocus });
 		};
-		const more = action("Más opciones", "⋯", false, false, () => { const rect = more.getBoundingClientRect(); open(rect.left, rect.bottom, more); });
-		more.removeAttribute("aria-pressed");
+		const more = action("Más opciones", "⋯", null, false, () => { const rect = more.getBoundingClientRect(); open(rect.left, rect.bottom, more); });
 		itemRow.oncontextmenu = event => { event.preventDefault(); event.stopPropagation(); open(event.clientX, event.clientY, itemRow); };
 		itemRow.onkeydown = event => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); event.stopPropagation(); const rect = itemRow.getBoundingClientRect(); open(rect.left, rect.bottom, itemRow); } };
 
@@ -1795,6 +1797,16 @@ export class EditorExplorer {
 
 	}
 
+	/** Two houses called the same cannot be told apart in the tree: the copy is "Casa (2)". */
+	private numberCopies(nodes: { id: string; name: string; customName?: string; isGroup: boolean }[], roots: string[]) {
+		const taken = new Set(this.hierarchy.getAllNodes().filter((n) => n.isGroup).map((n) => n.customName || n.name));
+		for (const node of nodes) {
+			if (!node.isGroup || !roots.includes(node.id)) continue;
+			const base = (node.customName || node.name).replace(/ \(\d+\)$/, "");
+			let i = 2; while (taken.has(`${base} (${i})`)) i++;
+			node.customName = node.name = `${base} (${i})`; taken.add(node.name);
+		}
+	}
 	private renameNode(node: HierarchyNode): void {
 		if (this.refuseLocked([node.id])) return;
 		const name = prompt("Nombre:", this.nodeLabel(node))?.trim();
@@ -2152,6 +2164,7 @@ export class EditorExplorer {
 		if (targetParent && this.clipboard.isCopiedRoot(targetParent)) targetParent = this.hierarchy.getNode(targetParent)?.parentId ?? null;
 		const spawnPos = this.copyPlacement(4.5);
 		const prepared = this.clipboard.preparePaste(spawnPos, targetParent);
+		if (prepared) this.numberCopies(prepared.newHierarchyNodes, prepared.rootNodeIds);
 		if (!prepared) return;
 
 		const cmd = new DuplicateCommand(
@@ -2209,6 +2222,7 @@ export class EditorExplorer {
 		const targetParent = firstNode.parentId;
 		const spawnPos = this.copyPlacement(3.0);
 		const prepared = this.clipboard.preparePaste(spawnPos, targetParent);
+		if (prepared) this.numberCopies(prepared.newHierarchyNodes, prepared.rootNodeIds);
 		if (!prepared) return;
 
 		let firstInsertion = true;

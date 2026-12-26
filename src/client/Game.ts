@@ -1190,7 +1190,7 @@ export class Game {
 			toast.id = "viper-editor-toast";
 			toast.style.cssText = `
 				position: fixed;
-				bottom: 80px;
+				bottom: 112px;
 				left: 50%;
 				transform: translateX(-50%) translateY(0);
 				padding: 8px 16px;

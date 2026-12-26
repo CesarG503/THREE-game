@@ -52,6 +52,7 @@ export class EditorView {
 		this.bar.append(this.hint, exit);
 		document.body.append(this.gizmo.root, this.bar);
 		this.describe();
+		this.mark(true);
 		this.game.interaction?.sync();
 		return true;
 	}
@@ -60,12 +61,23 @@ export class EditorView {
 		this.camera.close();
 		this.gizmo?.dispose(); this.gizmo = null;
 		this.bar?.remove(); this.bar = this.hint = null;
+		this.mark(false);
 		this.game.inputManager?.reset();
 		this.game.interaction?.sync();
 	}
 	toggle() { if (this.active) this.close(); else if (!this.open()) this.game.showToast?.("Cierra primero la herramienta que está abierta", "info"); }
 	dispose() { this.close(); this.camera.dispose(); }
 
+	/** The player's own HUD says nothing here, and the button in the bar shows the view is on. */
+	private mark(on: boolean) {
+		if (!document.getElementById("viper-editor-view-style")) {
+			const style = document.createElement("style"); style.id = "viper-editor-view-style";
+			style.textContent = "body.viper-editor-view :is(#inventory-container,#crosshair,#game-hud-layer){visibility:hidden!important}#viper-editor-quick [aria-pressed=true]{background:#1d6470!important;color:#fff!important}";
+			document.head.append(style);
+		}
+		document.body.classList.toggle("viper-editor-view", on);
+		document.getElementById("viper-free-camera")?.setAttribute("aria-pressed", String(on));
+	}
 	private describe() {
 		if (!this.hint) return;
 		const speed = this.camera.settings.speed.toLocaleString("es", { maximumFractionDigits: 1 });

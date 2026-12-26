@@ -75,7 +75,7 @@ function shell(k: Kit, rng: Rng): void {
 			});
 		}
 	});
-	k.set("Azotea", 0, ROOF, 0, 0, () => {
+	k.set("Azotea (techo)", 0, ROOF, 0, 0, () => {
 		k.block("Deck", -2, 0, 3, 11.6, 0.04, 5.6, M.deck);
 		for (const x of [-7.4, -2.6]) for (const z of [1, 5]) k.block("Poste", x, 0.04, z, 0.12, 2.4, 0.12, M.walnut);
 		for (const z of [1, 5]) k.block("Viga de pérgola", -5, 2.44, z, 5.4, 0.14, 0.1, M.walnut);

@@ -12,6 +12,8 @@ export class PrefabPlacement {
 	private group!: THREE.Group;
 	private bar!: HTMLElement;
 	private warning!: HTMLElement;
+	private label!: HTMLElement;
+	private caption = "";
 	private magnet!: HTMLButtonElement;
 	private abort?: AbortController;
 	private frame = 0;
@@ -29,6 +31,7 @@ export class PrefabPlacement {
 	private pendingGround: THREE.Vector3 | null = null;
 	private groundCollider: any;
 	private lastWarning = 0;
+	private overVoid = false;
 	private confirming = false;
 	private scene: any;
 
@@ -40,7 +43,7 @@ export class PrefabPlacement {
 			this.toast("No se puede colocar ahora."); return false;
 		}
 		this.options = options; this.active = true; this.confirming = false;
-		this.angle = 0; this.height = 0; this.snap = true; this.pointer = null; this.pendingGround = null; this.lastCamera = ""; this.lastWarning = 0;
+		this.angle = 0; this.height = 0; this.snap = true; this.pointer = null; this.pendingGround = null; this.overVoid = false; this.lastCamera = ""; this.lastWarning = 0;
 		this.bounds = payloadBounds(options.payload.objectsData);
 		if (this.bounds.isEmpty()) this.bounds.set(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5));
 		this.anchor.set((this.bounds.min.x + this.bounds.max.x) / 2, this.bounds.min.y, (this.bounds.min.z + this.bounds.max.z) / 2);
@@ -84,18 +87,20 @@ export class PrefabPlacement {
 	private makeBar(name: string, size: THREE.Vector3) {
 		this.bar = document.createElement("div");
 		this.bar.style.cssText = "position:fixed;z-index:10000;bottom:90px;left:50%;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;max-width:95vw;padding:10px;background:#20242e;color:white;border:1px solid #687280;border-radius:8px;box-shadow:0 3px 16px #0009;font:14px sans-serif";
-		const label = document.createElement("span"); const n = (v: number) => v.toLocaleString("es", { maximumFractionDigits: 1 }); label.textContent = `${name} · ${n(size.x)} × ${n(size.z)} m, ${n(size.y)} m de alto`; label.style.cssText = "flex-basis:100%;text-align:center;font-weight:600"; this.bar.append(label);
-		const button = (text: string, action: () => void, key = "") => { const b = document.createElement("button"); b.textContent = text; if (key) b.title = `Tecla: ${key}`; b.setAttribute("aria-label", text); b.style.cssText = "padding:7px 10px;background:#394251;color:white;border:1px solid #8995a5;border-radius:4px;cursor:pointer"; b.onclick = action; this.bar.append(b); return b; };
-		button("Girar", () => this.turn(Math.PI / 2), "R"); this.magnet = button("Imán: sí", () => this.toggleSnap(), "G");
-		button("Bajar", () => this.raise(-0.25), "Av Pág"); button("Subir", () => this.raise(0.25), "Re Pág"); button("Colocar", () => this.confirm(), "Enter"); button("Cancelar", () => this.cancel(), "Escape");
+		const label = document.createElement("span"); const n = (v: number) => v.toLocaleString("es", { maximumFractionDigits: 1 }); this.label = label; this.caption = `${name} · ${n(size.x)} × ${n(size.z)} m, ${n(size.y)} m de alto`; label.style.cssText = "flex-basis:100%;text-align:center;font-weight:600"; this.bar.append(label);
+		const button = (text: string, action: () => void, key = "") => { const b = document.createElement("button"); b.textContent = key ? `${text} (${key})` : text; b.setAttribute("aria-label", text); b.style.cssText = "padding:7px 10px;background:#394251;color:white;border:1px solid #8995a5;border-radius:4px;cursor:pointer"; b.onclick = action; this.bar.append(b); return b; };
+		button("Girar", () => this.turn(Math.PI / 2), "R"); this.magnet = button("Imán (G): sí", () => this.toggleSnap());
+		button("Bajar", () => this.raise(-0.25), "Av Pág"); button("Subir", () => this.raise(0.25), "Re Pág"); button("Colocar", () => this.confirm(), "Enter"); button("Cancelar", () => this.cancel(), "Esc");
 		this.warning = document.createElement("span"); this.warning.setAttribute("role", "status"); this.warning.style.cssText = "color:#ffdb8a;flex-basis:100%;text-align:center"; this.bar.append(this.warning); document.body.append(this.bar);
 	}
-	private toggleSnap() { this.snap = !this.snap; this.magnet.textContent = `Imán: ${this.snap ? "sí" : "no"}`; this.magnet.setAttribute("aria-label", this.magnet.textContent ?? "Imán"); this.apply(); }
+	private toggleSnap() { this.snap = !this.snap; this.magnet.textContent = `Imán (G): ${this.snap ? "sí" : "no"}`; this.magnet.setAttribute("aria-label", this.magnet.textContent ?? "Imán"); this.apply(); }
 	private raise(n: number) { this.height += n; this.apply(); }
 	private turn(n: number) { this.angle += n; this.apply(); this.dirty = !!this.pointer; }
 	private apply() {
 		const target = this.target.clone(); if (this.snap) { target.x = Math.round(target.x * 2) / 2; target.z = Math.round(target.z * 2) / 2; } target.y += this.height;
 		this.matrix.makeTranslation(target.x, target.y, target.z).multiply(new THREE.Matrix4().makeRotationY(this.angle)).multiply(new THREE.Matrix4().makeTranslation(-this.anchor.x, -this.anchor.y, -this.anchor.z));
+		const degrees = Math.round(THREE.MathUtils.euclideanModulo(THREE.MathUtils.radToDeg(this.angle), 360)) % 360;
+		this.label.textContent = `${this.caption} · girado ${degrees}°${this.height ? ` · ${this.height > 0 ? "+" : ""}${this.height.toLocaleString("es")} m` : ""}`;
 		this.group.matrixAutoUpdate = false; this.group.matrix.copy(this.matrix); this.group.matrixWorldNeedsUpdate = true;
 	}
 	private invalidContext() {
@@ -117,12 +122,12 @@ export class PrefabPlacement {
 				if (hit) {
 					const point = origin.clone().addScaledVector(direction, hit.timeOfImpact ?? hit.toi);
 					if (hit.normal.y < 0.7 && direction.y !== -1) { this.pendingGround = point.addScaledVector(new THREE.Vector3(hit.normal.x, 0, hit.normal.z).normalize(), 0.25).add(new THREE.Vector3(0, 1, 0)); }
-					else { this.target.copy(this.clearOfCreator(point)); this.groundCollider = hit.collider; this.apply(); }
+					else { this.target.copy(this.clearOfCreator(point)); this.groundCollider = hit.collider; this.overVoid = false; this.apply(); }
 				} else {
 					const pos = this.game.character?.getPosition?.() ?? (this.game.character?.rigidBody ?? this.game.character?.body)?.translation?.() ?? { y: 0 };
 					const character = this.game.character;
 					const feet = pos.y + (character?.capsuleCenterOffset ?? 0) - (character?.capsuleHalfHeight ?? 0) - (character?.capsuleRadius ?? 0);
-					if (Math.abs(direction.y) > 1e-6) { const t = (feet - origin.y) / direction.y; if (t >= 0 && t <= 200) { this.target.copy(this.clearOfCreator(origin.clone().addScaledVector(direction, t))); this.groundCollider = null; this.apply(); } }
+					if (Math.abs(direction.y) > 1e-6) { const t = (feet - origin.y) / direction.y; if (t >= 0 && t <= 200) { this.target.copy(this.clearOfCreator(origin.clone().addScaledVector(direction, t))); this.groundCollider = null; this.overVoid = true; this.apply(); } }
 				}
 			}
 		}
@@ -142,6 +147,7 @@ export class PrefabPlacement {
 		const half = size.multiplyScalar(0.5).subScalar(0.05).max(new THREE.Vector3(0.001, 0.001, 0.001)); const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.angle);
 		let overlap = false;
 		this.game.world?.intersectionsWithShape(center, rotation, new RAPIER.Cuboid(half.x, half.y, half.z), (collider: any) => { if (collider !== this.groundCollider && collider.handle !== this.groundCollider?.handle) { overlap = true; return false; } return true; }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, (this.game.character?.rigidBody ?? this.game.character?.body));
+		if (this.overVoid) messages.push("Aquí no hay suelo: va a quedar en el aire");
 		if (overlap) messages.push("Se encima con otras piezas");
 		const existing = (this.game.editableMapObjects ?? []).map((o: any) => ({ type: o.userData?.type ?? o.userData?.mapObjectType, logicProperties: o.userData?.logicProperties }));
 		const all = existing.concat(this.options.payload.objectsData); const actors = all.filter((o: any) => o.type === "viper_actor").length; const places = all.reduce((n: number, o: any) => n + (o.logicProperties?.places?.length ?? 0), 0);

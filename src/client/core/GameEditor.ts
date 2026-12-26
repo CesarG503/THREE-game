@@ -39,12 +39,14 @@ export function setupEditorUI(this: any) {
 		node.onpointerdown = (event) => event.preventDefault(); // the keys keep going to the scene
 		node.onclick = run;
 		quick.appendChild(node);
+		return node;
 	};
 	action("Actors Studio", "", "Abrir Actors Studio", () => this.actorStudio?.toggle());
 	action("Catálogo", "E", "Objetos, personajes, ajustes y guardado", () => this.constructionMenu?.toggle());
 	action("Escena", "H", "Lista de objetos y prefabricados", () => this.editorExplorer?.toggleVisibility());
 	action("Prefabs", "", "Abrir biblioteca de prefabs", () => this.editorExplorer?.togglePrefabLibrary());
-	action("Cámara libre", "", "Volar por el mapa mientras editas", () => this.editorView?.toggle());
+	const fly = action("Cámara libre", "", "Volar por el mapa mientras editas", () => this.editorView?.toggle());
+	fly.id = "viper-free-camera"; fly.setAttribute("aria-pressed", "false");
 	action("Guardar", "", "Guardar o cargar este mapa", () => { const menu = this.constructionMenu; if (!menu) return; if (!menu.isVisible) menu.toggle(); menu.switchTab("saveload"); });
 	const observerButton = document.createElement("button");
 	observerButton.id = "viper-observer-open";

@@ -8,12 +8,10 @@ export const SCENES = {
 export const insert = (page, id, at) => page.evaluate(async ([id, at]) => {
 	const game = window.__viperGame, explorer = game.editorExplorer;
 	if (!explorer.cachedPrefabsList?.length) await explorer.loadLibraryPrefabs();
-	const prefab = explorer.cachedPrefabsList.find((p) => p.id === `architecture:set_${id}`), place = explorer.calculateSpawnPlacement;
-	if (at) explorer.calculateSpawnPlacement = () => at;
+	const prefab = explorer.cachedPrefabsList.find((p) => p.id === `architecture:set_${id}`);
 	explorer.selectedNodeId = null; game.editorSelection?.clear?.();
 	const before = game.sceneManager.scene.children.length, t = performance.now();
-	await explorer.handleInsertPrefab(prefab); const work = performance.now() - t;
-	explorer.calculateSpawnPlacement = place;
+	await explorer.insertPrefabAt(prefab, at); const work = performance.now() - t;
 	await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 	return { id, piezas: prefab.objectCount, objetos: game.sceneManager.scene.children.length - before, trabajoMs: Math.round(work), visibleMs: Math.round(performance.now() - t) };
 }, [id, at]);

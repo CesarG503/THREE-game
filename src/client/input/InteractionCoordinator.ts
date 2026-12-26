@@ -290,6 +290,7 @@ export class InteractionCoordinator {
       }
       return;
     }
+    if (this.game.editorExplorer?.prefabPlacement?.handleKey(event)) { consume(); return; }
     if (this.game.observerCamera?.handleKey(event)) { consume(); return; }
     if (this.game.actorStudio?.handleKey(event)) { consume(); return; }
     const roadEditor = this.game.constructionMenu?.roadTrackEditor;

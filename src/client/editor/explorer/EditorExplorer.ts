@@ -19,6 +19,7 @@ import { EditorClipboard } from "../clipboard/EditorClipboard";
 import { EditorCommandHistory, ReparentCommand, DuplicateCommand, GroupNodesCommand, CompositeCommand } from "../history/EditorCommandHistory";
 import { isRecoverable, removeRecoverable } from "../history/objectHistory";
 import { PrefabManager } from "../prefabs/PrefabManager";
+import { PrefabPlacement } from "../prefabs/PrefabPlacement";
 import { PrefabSerializer } from "../prefabs/PrefabSerializer";
 import { PrefabService } from "../prefabs/PrefabService";
 import type { PrefabDataPayload } from "../prefabs/PrefabTypes";
@@ -43,6 +44,7 @@ export class EditorExplorer {
 	private clipboard: EditorClipboard;
 	private history: EditorCommandHistory;
 	private prefabManager: PrefabManager;
+	public prefabPlacement: PrefabPlacement;
 
 	public container!: HTMLElement;
 	private currentTab: "scene" | "library" | "properties" = "scene";
@@ -180,6 +182,7 @@ export class EditorExplorer {
 		this.clipboard = clipboard;
 		this.history = history;
 		this.prefabManager = prefabManager;
+		this.prefabPlacement = new PrefabPlacement(game, (distance) => this.calculateSpawnPlacement(distance), (message) => this.showToast(message));
 		if (options.shortcutKey) this.shortcutKey = options.shortcutKey.toLowerCase();
 
 		// Restaurar ancho previo si existe en localStorage
@@ -966,6 +969,7 @@ export class EditorExplorer {
 	}
 
 	hide(immediate: boolean = false) {
+		this.prefabPlacement.cancel();
 		this.cancelDrag();
 		this.isVisible = false;
 
@@ -2269,6 +2273,14 @@ export class EditorExplorer {
 	}
 
 	private async handleInsertPrefab(prefab: PlatformPrefabDto) {
+		return this.preparePrefab(prefab, true);
+	}
+
+	public async insertPrefabAt(prefab: PlatformPrefabDto, position?: { x: number; y: number; z: number }) {
+		return this.preparePrefab(prefab, false, position);
+	}
+
+	private async preparePrefab(prefab: PlatformPrefabDto, preview: boolean, position?: { x: number; y: number; z: number }) {
 		try {
 			let fullPrefab = prefab;
 			if (!fullPrefab.data || !fullPrefab.data.hierarchy || !fullPrefab.data.objects) {
@@ -2295,7 +2307,8 @@ export class EditorExplorer {
 				return;
 			}
 
-			const spawnPos = this.calculateSpawnPlacement(this.insertDistance(prefabData));
+			const distance = this.insertDistance(prefabData);
+			const spawnPos = position ?? this.calculateSpawnPlacement(distance);
 
 			const targetParent = this.selectedNodeId && this.hierarchy.getNode(this.selectedNodeId)?.isGroup
 				? this.selectedNodeId
@@ -2312,18 +2325,26 @@ export class EditorExplorer {
 			);
 			if (!result.rootNodeId) return;
 
-			// The manager only prepared the nodes: the command creates them, so inserting can be undone and redone.
+			// Preparation must not leave an instance or hierarchy behind before confirmation.
 			const hierarchyNodes = this.hierarchy.getAllNodes().filter((n) => n.metadata?.prefabInstanceId === result.instanceId).map((n) => n.toJSON());
 			for (const node of hierarchyNodes) this.hierarchy.removeNode(node.id, false);
-			this.history.execute(new DuplicateCommand(this.game, this.hierarchy, this.groupManager, { hierarchyNodes, objectsData, rootNodeIds: [result.rootNodeId] }, (rootId) => {
-				if (rootId && typeof this.game.networkManager?.sendEditorPlace === "function") for (const data of objectsData) this.game.networkManager.sendEditorPlace(data);
-				if (this.groupManager.isCouplingMode()) this.groupManager.updateCouplingVisuals((id) => this.resolveObject3D(id));
-				this.renderTree();
-				if (!rootId) return;
-				this.switchTab("scene");
-				if (this.game?.editorSelection) this.game.editorSelection.selectSingle(rootId, "explorer");
-				else this.selectNode(rootId);
-			}));
+			this.prefabManager.removeInstance(result.instanceId);
+			const payload = { hierarchyNodes, objectsData, rootNodeIds: [result.rootNodeId] };
+			const insert = (placed: typeof payload) => {
+				this.history.execute(new DuplicateCommand(this.game, this.hierarchy, this.groupManager, placed, (rootId) => {
+					if (rootId) this.prefabManager.restoreInstancesFromHierarchy();
+					else this.prefabManager.removeInstance(result.instanceId);
+					if (rootId && typeof this.game.networkManager?.sendEditorPlace === "function") for (const data of placed.objectsData) this.game.networkManager.sendEditorPlace(data);
+					if (this.groupManager.isCouplingMode()) this.groupManager.updateCouplingVisuals((id) => this.resolveObject3D(id));
+					this.renderTree();
+					if (!rootId) return;
+					this.switchTab("scene");
+					if (this.game?.editorSelection) this.game.editorSelection.selectSingle(rootId, "explorer");
+					else this.selectNode(rootId);
+				}));
+			};
+			if (preview) this.prefabPlacement.start({ name: fullPrefab.name, payload, onConfirm: insert, onCancel: () => this.prefabManager.removeInstance(result.instanceId) }, distance);
+			else insert(payload);
 		} catch (err: any) {
 			console.error("[Explorer] Error instanciando prefab:", err); trackEngine("prefabs", "import_failed");
 			alert(`Error al instanciar el prefab: ${err.message}`);
@@ -2682,48 +2703,7 @@ export class EditorExplorer {
 					return;
 				}
 
-				const spawnPos = this.calculateSpawnPlacement(5.0);
-
-				const targetParent = this.selectedNodeId && this.hierarchy.getNode(this.selectedNodeId)?.isGroup
-					? this.selectedNodeId
-					: null;
-
-				const result = this.prefabManager.instantiatePrefab(
-					validation.data,
-					`imported_${Date.now()}`,
-					1,
-					spawnPos,
-					targetParent,
-					(data) => {
-						this.game._loadSingleMapObject(data);
-						if (this.game.networkManager && typeof this.game.networkManager.sendEditorPlace === "function") {
-							this.game.networkManager.sendEditorPlace(data);
-						}
-					},
-					(groupId, pos) => {
-						const proxy = this.groupManager.getOrCreatePivotProxy(groupId);
-						if (pos) {
-							proxy.position.set(pos.x, pos.y, pos.z);
-						}
-					}
-				);
-
-				if (this.groupManager.isCouplingMode()) {
-					this.groupManager.updateCouplingVisuals((id) => this.resolveObject3D(id));
-				}
-
-				this.renderTree();
-				this.switchTab("scene");
-
-				if (result && result.rootNodeId) {
-					if (this.game?.editorSelection) {
-						this.game.editorSelection.selectSingle(result.rootNodeId, "explorer");
-					} else {
-						this.selectNode(result.rootNodeId);
-					}
-				}
-
-				alert(`Prefab '${validation.data.name}' importado con éxito.`);
+				await this.handleInsertPrefab({ id: `imported_${Date.now()}`, version: 1, name: validation.data.name, data: validation.data } as PlatformPrefabDto);
 			} catch (err: any) {
 				console.error("[Explorer] Error leyendo archivo de prefab:", err); trackEngine("prefabs", "import_failed");
 				alert(`Error al leer archivo: ${err.message}`);
@@ -2835,6 +2815,7 @@ export class EditorExplorer {
 	}
 
 	dispose() {
+		this.prefabPlacement.cancel();
 		this.cancelDrag();
 		if (this.hideTimeoutId) {
 			clearTimeout(this.hideTimeoutId);

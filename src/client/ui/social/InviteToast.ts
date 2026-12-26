@@ -22,12 +22,14 @@ export function mountInvites({ play }: { play: (slug: string) => void }): () => 
 		text.append(name, document.createTextNode(` te invita a ${invite.game.name}`));
 		row.append(createAvatar(invite.from), text);
 		const actions = createElement("div", "pf-row");
-		const enter = createButton("pf-btn is-primary", "Entrar", () => {
+		const editing = location.pathname.startsWith("/editor/");
+		const enter = createButton("pf-btn is-primary", editing ? "Salir del editor y entrar" : "Entrar", () => {
 			enter.disabled = true;
 			void social.acceptInvite(invite.id).then((result) => play(result.slug)).catch((err: unknown) => { enter.disabled = false; showNotice(err instanceof Error && /venci[oó]|410/i.test(err.message) ? "La invitación venció" : err instanceof Error ? err.message : "No se pudo entrar."); });
 		});
 		const decline = createButton("pf-btn", "Ahora no", () => { decline.disabled = true; void social.declineInvite(invite.id).catch((err: unknown) => { decline.disabled = false; showNotice(err instanceof Error ? err.message : "No se pudo responder."); }); });
 		actions.append(enter, decline); host.append(row, actions);
+		if (editing) host.append(createElement("p", "pf-muted", "Guardá antes: lo que no guardaste se pierde al salir."));
 		if (document.pointerLockElement) host.append(createElement("p", "pf-muted", "Pulsá Esc para soltar el mouse y responder."));
 	});
 	social.start();

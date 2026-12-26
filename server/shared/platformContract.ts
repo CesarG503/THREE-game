@@ -92,7 +92,6 @@ export const SOCIAL_LIMITS = {
 export interface GameInvite { id: string; from: PublicUser; game: { slug: string; name: string }; expiresAt: string }
 
 /** Messages of /ws/social. The token travels in the first message, never in the address. */
-export type SocialClientMessage = { type: "auth"; token: string } | { type: "ping" }
 export type SocialServerMessage =
   | { type: "ready"; snapshot: SocialSnapshot }
   | { type: "presence"; userId: string; presence: VisiblePresence }
@@ -203,8 +202,6 @@ export const ENGINE_CODES: Record<EngineArea, readonly string[]> = {
 export type TelemetryEvent =
   | { kind: "map"; metric: MapMetric; mapId: string; version?: number; ms?: number }
   | { kind: "engine"; area: EngineArea; code: string }
-/** `id` identifies one batch, so a retry is not counted twice. It says nothing about the person. */
-export interface TelemetryBatch { v: typeof TELEMETRY_VERSION; id: string; events: TelemetryEvent[] }
 
 export interface EngineHealthReport {
   days: number
@@ -244,7 +241,6 @@ export const REPORT_REASON_LABELS: Record<ReportReason, string> = {
   spam: "Spam o engaño", broken: "No funciona o está roto", other: "Otro motivo",
 }
 export type ReportState = "OPEN" | "RESOLVED" | "DISMISSED"
-export interface ReportInput { targetType: "user" | "map"; targetId: string; reason: ReportReason; details?: string }
 /** Seen only by moderation. Whoever is reported never learns who did it. */
 export interface ReportDto {
   id: string

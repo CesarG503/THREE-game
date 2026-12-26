@@ -8,7 +8,8 @@ export function attachSocialSocket(ws: WebSocket) {
   let token = ""
   let authenticating = false
   let alive = true
-  const authTimer = setTimeout(() => ws.close(4401, "Entrá a tu cuenta"), 5000)
+  // 4408, not 4401: a slow page is not an expired session, so the client tries again.
+  const authTimer = setTimeout(() => ws.close(4408, "Tardó en identificarse"), 15000)
   const heartbeat = setInterval(() => {
     try { if (!alive) return ws.terminate(); alive = false; ws.ping() } catch { ws.terminate() }
   }, 30000)
@@ -27,13 +28,13 @@ export function attachSocialSocket(ws: WebSocket) {
       if (!userId) {
         if (authenticating || message?.type !== "auth" || typeof message.token !== "string") return ws.close(4401, "Entrá a tu cuenta")
         authenticating = true
+        clearTimeout(authTimer)
         token = message.token
         const user = await getUserBySessionToken(token)
         if (!user || presenceHub.socketCount(user.id) >= 8 || ws.readyState !== 1) return ws.close(4401, "Entrá a tu cuenta")
         const data = await snapshot(user.id)
         if (ws.readyState !== 1 || presenceHub.socketCount(user.id) >= 8) return ws.close(4401, "Entrá a tu cuenta")
         userId = user.id
-        clearTimeout(authTimer)
         presenceHub.connect(userId, ws)
         ws.send(JSON.stringify({ type: "ready", snapshot: data }))
       } else if (message?.type === "ping") ws.send(JSON.stringify({ type: "pong" }))

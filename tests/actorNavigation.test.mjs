@@ -106,6 +106,5 @@ test('leaves the world as it was and answers in time', () => {
 	const bodies = world.bodies.len(), colliders = world.colliders.len(), started = performance.now();
 	const plan = nav.planWalk(world, V(-18, 0, 0), V(18, 0, 0), 1), took = performance.now() - started;
 	assert.ok(plan.ok, plan.reason);
-	console.log(`laberinto: ${plan.via.length} esquinas, ${plan.length.toFixed(0)} m en ${took.toFixed(0)} ms`);
 	assert.equal(world.bodies.len(), bodies); assert.equal(world.colliders.len(), colliders); assert.ok(took < 15000);
 });

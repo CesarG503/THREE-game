@@ -18,7 +18,3 @@ export function rateLimit(key: string, limit: number, windowMs: number, message 
   }
   windows.set(key, { until: now + windowMs, count: 1 })
 }
-
-export function resetRateLimits(): void {
-  windows.clear()
-}

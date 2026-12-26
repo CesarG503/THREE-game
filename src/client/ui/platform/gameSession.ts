@@ -43,7 +43,10 @@ export function attachPlatformSession(game: any): { dispose(): void } {
 		void import("../social/SocialPanel").then(({ openSocialPanel }) => openSocialPanel({
 			currentRoom: game.gameMode === "play" && game.activePlatformMap?.isPublished ? game.roomId : null,
 			openAuth: leave,
-			play: (slug) => game.router.navigate("play", slug),
+			play: (slug) => {
+				if (game.gameMode === "editor" && !window.confirm("Vas a salir del editor. Lo que no guardaste se pierde. ¿Salir igual?")) return;
+				game.router.navigate("play", slug);
+			},
 		}));
 	});
 	const cover = createButton("pf-btn is-small", "Usar esta vista como portada", () => {

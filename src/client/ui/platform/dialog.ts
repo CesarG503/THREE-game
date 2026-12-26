@@ -72,10 +72,6 @@ export function openDialog({ label, placement = "center", className = "", onClos
 	return dialog;
 }
 
-export function isDialogOpen(): boolean {
-	return open.length > 0;
-}
-
 export function closeAllDialogs(): void {
 	for (const dialog of [...open].reverse()) dialog.close();
 }

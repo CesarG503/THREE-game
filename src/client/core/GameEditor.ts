@@ -1,3 +1,4 @@
+import { startRelativeSequence, stepRelativeSequence } from "../utils/RelativeMotion";
 import { applySavedOpacity } from "../map/savedOpacity";
 import { LiquidFX } from "../weapons/LiquidFX";
 import { removeRoadPoints, syncRoadCheckpoints } from "../roads/RoadCheckpoints";
@@ -969,7 +970,10 @@ export function emitSignal(this: any, signalId: string) {
 					if (seq.triggerType === "signal") {
 						const match = signalMatches(seq.triggerSignal, seq.triggerSignals);
 
-						if (match) {
+						if (match && seq.relative) {
+							startRelativeSequence(obj, seq);
+							this.setObjectBodyType(obj, "kinematic");
+						} else if (match) {
 							seq.active = true;
 							seq.currentState = { wpIndex: 0, moveAlpha: 0, waiting: false, waitTimer: 0, segmentStart: obj.position.clone() };
 							console.log(`Sequence '${seq.name}' activated on`, obj.userData.name);
@@ -1288,6 +1292,11 @@ export function updateMovementLogic(this: any, dt: number) {
 			sequences.forEach((seq: any) => {
 				if (!seq.active) return;
 				if (!seq.waypoints || seq.waypoints.length === 0) return;
+				if (seq.relative) {
+					this.setObjectBodyType(obj, "kinematic");
+					stepRelativeSequence(obj, seq, dt, (id) => this.emitSignal(id));
+					return;
+				}
 				seq.waypoints.forEach((wp: any) => normalizeMovementWaypoint(wp, obj));
 
 				if (!seq.currentState) {

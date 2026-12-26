@@ -336,7 +336,7 @@ export function animate(this: any) {
 	// Death experiences can slow or freeze the LOCAL simulation. Network
 	// interpolation and the camera always use real time (rawDt).
 	const rawDt = this.clock.getDelta();
-	if (this.networkManager?.awaitingMatch) return;
+	if (this.networkManager?.awaitingMatch || this.playSession?.blocked) return;
 	if (rawDt > 2 && this.networkManager?.isConnected && this.networkManager.supportsRoomDay) {
 		this.networkManager.syncMatch(false);
 		return;

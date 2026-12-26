@@ -4644,3 +4644,111 @@ test('victory preset runs the clock and watches for a survivor from separate sta
   await expect(flow.locator('[data-running=true]')).toContainText('Condición');
   await menu.getByTitle('Detener / Reiniciar').click();
 });
+
+test('lobby spaces save both scenes, independent flows, role bases and server preview',async({page},info)=>{
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  await menu.getByText('Ajustes de Servidor',{exact:true}).click();
+  const ui=menu.locator('.room-settings');
+  await ui.getByRole('button',{name:'2 vs 2'}).click();
+  await expect(ui.locator('tbody tr, table tr')).toHaveCount(5);
+  await expect(ui.locator('td:nth-child(2)')).toHaveText(['Azul','Ámbar','Azul','Ámbar']);
+  await expect(ui.locator('td:nth-child(3)')).toHaveText(['Azul','Ámbar','Azul','Ámbar']);
+  await ui.getByLabel('Esperar al aforo completo').uncheck();
+  await ui.getByLabel('Mínimo para empezar').fill('3');
+  await ui.getByLabel('Mínimo para empezar').press('Tab');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.logicSystem.gameConfig.sequences=[{id:'game',type:'emit_signal',signalName:'game'}];
+    g.environmentConfig.mapSizeX=144;
+  });
+  await ui.getByRole('button',{name:/Crear lobby/}).click();
+  await expect(ui.getByRole('button',{name:/Volver al mapa principal/})).toBeVisible();
+  expect(await page.evaluate(()=>(window as any).game.saveMap().lobby.objects)).toHaveLength(0);
+  await ui.getByRole('button',{name:'+ Zona'}).click();
+  await ui.locator('summary').first().click();
+  await ui.getByLabel('Rol al aparecer').selectOption({label:'Azul'});
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.logicSystem.gameConfig.sequences=[{id:'lobby',type:'emit_signal',signalName:'wait'}];
+    g.environmentConfig.mapSizeX=38;
+  });
+  const save=()=>page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap())));
+  const saved=await save();
+  expect(saved.objects).toHaveLength(2);
+  expect(saved.gameConfig.serverSettings.minPlayers).toBe(3);
+  expect(saved.gameConfig.sequences[0].id).toBe('game');
+  expect(saved.lobby.gameConfig.sequences[0].id).toBe('lobby');
+  expect(saved.lobby.objects[0].logicProperties.roleId).toBe(saved.objects[0].logicProperties.roleId);
+  expect(saved.environmentConfig.mapSizeX).toBe(144);
+  expect(saved.lobby.environmentConfig.mapSizeX).toBe(38);
+  await ui.getByRole('button',{name:/Volver al mapa principal/}).click();
+  expect((await save()).objects.map((o:any)=>o.uuid)).toEqual(saved.objects.map((o:any)=>o.uuid));
+  await page.evaluate(saved=>(window as any).game.loadMap(saved),saved);
+  await ui.getByRole('button',{name:/Editar lobby/}).click();
+  expect(await page.evaluate(()=>(window as any).game.environmentConfig.mapSizeX)).toBe(38);
+  await ui.getByRole('button',{name:/Volver al mapa principal/}).click();
+  await ui.getByRole('button',{name:'2 vs 2'}).click();
+  await expect(ui.locator('summary')).toHaveCount(2);
+  await page.screenshot({path:info.outputPath('servidor.png')});
+  await ui.getByRole('button',{name:'Mundo abierto'}).click();
+  await expect(ui.getByLabel('Modo Sala',{exact:false})).not.toBeChecked();
+  expect((await save()).lobby.objects).toHaveLength(1);
+});
+
+test('published Play runs only the lobby while waiting, then one authoritative match on both browsers',async({page,context})=>{
+  const {RoomManager}=await import('../../server/managers/RoomManager');
+  const {registerHandlers}=await import('../../server/handlers/Handlers');
+  const {MessageRouter}=await import('../../server/handlers/MessageRouter');
+  const {handleJoinRoom}=await import('../../server/handlers/Joinroom');
+  const room=new RoomManager(),router=new MessageRouter();
+  registerHandlers(router);
+  const data=await page.evaluate(()=>{
+    const g=(window as any).game;
+    const roles=['Norte','Sur'].map(name=>g.playerConfigManager.addProfile(name).id);
+    const map=g.saveMap();
+    const spawn=(x:number,i:number)=>({type:'spawn_point',uuid:'p'+i,pos:{x,y:.05,z:0},rot:{x:0,y:0,z:0},
+      originalScale:{x:4,y:.05,z:4},logicProperties:{roleId:roles[i],team:String(i+1),capacity:1,order:i}});
+    const flow=(id:string)=>[{type:'emit_signal',id,signalName:id,next:'time'},{id:'time',type:'time_wait',duration:120}];
+    map.objects=[spawn(-7,0),spawn(7,1)];
+    map.gameConfig={sequences:flow('go'),serverSettings:{lobbyMode:true,countdown:1,minPlayers:2,maxPlayersMode:'manual',maxPlayersManualValue:2}};
+    map.lobby={objects:[spawn(3,0)],gameConfig:{sequences:flow('wait')},environmentConfig:map.environmentConfig};
+    return JSON.parse(JSON.stringify(map));
+  });
+  const errors:string[]=[];
+  const join=async()=>{
+    const tab=await context.newPage();
+    tab.on('pageerror',e=>errors.push(e.message));
+    await tab.routeWebSocket(/:4178\/?\?token=/,socket=>socket.send(JSON.stringify({type:'connected'})));
+    await tab.routeWebSocket('**/ws',socket=>{
+      const ws:any={readyState:1,send:(s:string)=>socket.send(s),close:()=>socket.close()};
+      socket.onMessage(s=>{
+        const msg=JSON.parse(s.toString());
+        if(msg.type==='joinRoom')handleJoinRoom(ws,msg,room);
+        else void router.dispatch({room,ws,playerId:ws.playerId,roomId:ws.roomId},msg);
+      });
+      socket.onClose(()=>room.removePlayer(ws.roomId,ws.playerId));
+    });
+    await tab.route('**/api/**',r=>r.fulfill({json:{id:'arena',slug:'arena',name:'Arena',currentVersion:{id:'v1',data}}}));
+    await tab.route('**/play/arena',r=>r.fulfill({contentType:'text/html',body:html.replace("mode: 'editor', roomId: 'E2E'","mode: 'play', roomId: 'arena'")}));
+    await tab.goto('/play/arena',{waitUntil:'domcontentloaded'});
+    return tab;
+  };
+  const a=await join();
+  await expect(a.locator('#play-room-status')).toContainText('mínimo 2');
+  await a.waitForFunction(()=>(window as any).game.roomDay.flow?.heard?.some(([s]:string[])=>s==='wait'),null,{timeout:8000});
+  expect(await a.evaluate(()=>(window as any).game.character.startPosition.x)).toBe(3);
+  const b=await join();
+  for(const [tab,x,role] of [[a,-7,'Norte'],[b,7,'Sur']] as const){
+    await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.heard?.some(([s]:string[])=>s==='go'),null,{timeout:10000});
+    const result=await tab.evaluate(()=>{
+      const g=(window as any).game;
+      return {x:g.character.startPosition.x,role:g.character.activeRoleName,heard:g.roomDay.flow.heard.map(([s,n]:any[])=>[s,n]),n:g.editableMapObjects.length};
+    });
+    expect(result).toEqual({x,role,heard:[['go',1]],n:2});
+    await expect(tab.locator('#play-room-status')).toBeHidden();
+  }
+  expect(errors).toEqual([]);
+  await a.close();await b.close();
+});

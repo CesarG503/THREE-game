@@ -3016,6 +3016,11 @@ export class ObjectInspector {
     }
 
     renderLogicProperties(props) {
+        if (this.selectedObject.userData.mapObjectType === "spawn_point") {
+            this.logicContainer.replaceChildren();
+            this.game.constructionMenu.logicSystem.renderSpawnUI(this.logicContainer,this.selectedObject,props);
+            return;
+        }
         if (this.selectedObject.userData.mapObjectType === RANDOM_AREA) {
             this.logicContainer.replaceChildren()
             randomAreaPanel(this.game,this.logicContainer,props,this.selectedObject)

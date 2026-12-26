@@ -17,6 +17,7 @@ import { CombatTracker } from "../game/CombatTracker.js"
 export class RoomManager {
   // A room name may be reused. Finite races belong to one lifetime of the room.
   private resumes = new Map<string, Map<string, Pick<PlayerData, "id" | "position" | "state">>>()
+  readonly sessions = new Map<string,import("../game/PlayRoom.js").PlayRoom>()
   readonly days = new Map<string, RoomDayCycle>()
   readonly paint = new Map<string,RoomPaint>()
   private races = new Map<string, { session: string; finishers: Map<string, Map<string, number>> }>()
@@ -62,6 +63,14 @@ export class RoomManager {
       ...player,
       alive: !this.combat.isDead(roomId, player.id),
     }))
+  }
+
+  resetStage(roomId:string) {
+    this.paint.set(roomId,new RoomPaint())
+    this.races.get(roomId)?.finishers.clear()
+    this.roomGroundItems.delete(roomId)
+    this.roomGroundItemUids.delete(roomId)
+    this.combat.removeRoom(roomId)
   }
 
   getRaceSession(roomId: string) {
@@ -153,9 +162,14 @@ export class RoomManager {
 
     if (!room.size) {
       this.resumes.set(roomId, new Map())
-      this.days.set(roomId, new RoomDayCycle(msg => this.broadcast(roomId, msg), () =>
-        Array.from(room.values(), p => ({ id: p.id, role: p.state?.roleId, position: p.position,
-          alive: !this.combat.isDead(roomId, p.id) }))))
+      this.days.set(roomId, new RoomDayCycle(msg => this.broadcast(roomId, msg), () => {
+        const session = this.sessions.get(roomId)
+        return Array.from(room.values()).filter(p => !session || session.isReady(p.id)).map(p => {
+          const seat = session?.seats.get(p.id)
+          return { id:p.id, role:seat?.role || p.state?.roleId, team:seat?.team, position:p.position,
+            alive:!this.combat.isDead(roomId,p.id) }
+        })
+      }))
     }
     if (!room.size) this.paint.set(roomId,new RoomPaint())
     if (!room.size) this.races.set(roomId, { session: randomUUID(), finishers: new Map() })
@@ -196,11 +210,13 @@ export class RoomManager {
     room?.delete(playerId)
     sockets?.delete(playerId)
     this.combat.removePlayer(roomId, playerId)
+    this.sessions.get(roomId)?.leave(playerId)
 
     if (room?.size === 0) {
       this.rooms.delete(roomId)
       this.days.get(roomId)?.dispose()
       this.days.delete(roomId)
+      this.sessions.delete(roomId)
       this.resumes.delete(roomId)
       this.paint.delete(roomId)
       this.races.delete(roomId)

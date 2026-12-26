@@ -968,7 +968,7 @@ export class CharacterController {
         }
 
         if (this.verticalVelocity > -20) {
-          this.verticalVelocity -= 50 * dt;
+          this.verticalVelocity -= this.gravityAcceleration * dt;
         }
       }
     }

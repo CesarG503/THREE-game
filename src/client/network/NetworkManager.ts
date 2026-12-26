@@ -30,6 +30,10 @@ export class NetworkManager {
     onEditorUpdate: any;
     collaborativeMode: boolean;
     editorSession = false;
+    editingLobby = false;
+    play?: import("../../../server/shared/playRoom").RoomRules;
+    onRoomEvent?: (event:import("../../../server/shared/playRoom").RoomEvent)=>void;
+    onRoomLost?: ()=>void;
     onGameConfigUpdate: any;
     onPlayerConfigUpdate: any;
     onSimulationControl: any;
@@ -125,8 +129,8 @@ export class NetworkManager {
                         sessionStorage.setItem("tempPlayerName", playerName);
                     }
                     this.joinSent = Date.now();
-                    const resumeToken = sessionStorage.getItem("match-resume:" + this.roomId);
-                    this.socket.send(JSON.stringify({ type: "joinRoom", roomId: this.roomId, playerName, editor: this.editorSession, resumeToken }));
+                    const resumeToken = sessionStorage.getItem("match-resume:" + (this.play?"play:":"") + this.roomId);
+                    this.socket.send(JSON.stringify({ type: "joinRoom", roomId: this.roomId, playerName, editor: this.editorSession, play:this.play, resumeToken }));
                 }
             };
 
@@ -143,6 +147,7 @@ export class NetworkManager {
                 this.supportsRoomDay = false;
                 this.suspended = false;
                 this.syncSent = 0;
+                this.onRoomLost?.();
                 this.onDayUnavailable?.();
                 this.playerId = null;
 
@@ -171,6 +176,12 @@ export class NetworkManager {
     }
 
     handleMessage(message: any) {
+        if ((this.editingLobby || this.play) && ["editorPlace","editorRemove","editorUpdate","gameConfigUpdate","playerConfigUpdate","broadcastMapSync","mapSyncData"].includes(message.type)) return;
+        if (this.editingLobby && (message.type==="dayState" || message.type==="daySignal")) return;
+        if (this.play && ["playStage","stagePlan","playStatus","playDenied"].includes(message.type)) {
+            this.onRoomEvent?.(message);
+            return;
+        }
         if (this.awaitingMatch && (["daySignal", "dayState", "playerUpdate", "playerShoot"].includes(message.type) ||
             message.type === "playerAction" && message.actionType === "spawn-effect")) return;
         switch (message.type) {
@@ -179,7 +190,7 @@ export class NetworkManager {
                 const now = Date.now();
                 this.serverOffset = message.serverTime - now + Math.min(500, Math.max(0, now - this.syncSent) / 2);
                 this.syncSent = 0;
-                if (message.state) this.onDayState?.(message.state);
+                if (message.state && !this.editingLobby) this.onDayState?.(message.state);
                 for (const p of message.players) {
                     if (p.id === this.playerId) {
                         if (message.state?.plan?.linked) this.onResumePosition?.(p.position);
@@ -220,7 +231,7 @@ export class NetworkManager {
                 this.raceSession = message.raceSession;
                 this.syncSent = 0;
                 this.suspended = false;
-                if (message.resumeToken && typeof sessionStorage !== "undefined") sessionStorage.setItem("match-resume:" + this.roomId, message.resumeToken);
+                if (message.resumeToken && typeof sessionStorage !== "undefined") sessionStorage.setItem("match-resume:" + (this.play?"play:":"") + this.roomId, message.resumeToken);
                 this.supportsRoomDay = message.daySync === true;
                 this.supportsMatchSync = message.matchSync === true;
                 this.flowVersion = message.flowVersion ?? 0;
@@ -551,25 +562,25 @@ export class NetworkManager {
     }
 
     sendEditorPlace(objectData: any) {
-        if (!this.isConnected || !this.collaborativeMode) return;
+        if (this.editingLobby || !this.isConnected || !this.collaborativeMode) return;
         if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
         this.socket.send(JSON.stringify({ type: "editorPlace", data: objectData }));
     }
 
     sendEditorRemove(uuid: any) {
-        if (!this.isConnected || !this.collaborativeMode) return;
+        if (this.editingLobby || !this.isConnected || !this.collaborativeMode) return;
         if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
         this.socket.send(JSON.stringify({ type: "editorRemove", uuid }));
     }
 
     sendEditorUpdate(uuid: any, transform: any) {
-        if (!this.isConnected || !this.collaborativeMode) return;
+        if (this.editingLobby || !this.isConnected || !this.collaborativeMode) return;
         if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
         this.socket.send(JSON.stringify({ type: "editorUpdate", uuid, transform }));
     }
 
     sendGameConfigUpdate(configData: any) {
-        if (!this.isConnected || !this.collaborativeMode) return;
+        if (this.editingLobby || !this.isConnected || !this.collaborativeMode) return;
         if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
         this.socket.send(JSON.stringify({
             type: "gameConfigUpdate",
@@ -578,7 +589,7 @@ export class NetworkManager {
     }
 
     sendPlayerConfigUpdate(configData: any) {
-        if (!this.isConnected || !this.collaborativeMode) return;
+        if (this.editingLobby || !this.isConnected || !this.collaborativeMode) return;
         if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
         this.socket.send(JSON.stringify({
             type: "playerConfigUpdate",
@@ -614,7 +625,7 @@ export class NetworkManager {
     }
 
     sendSimulationControl(action: any, state: any = null) {
-        if (!this.isConnected || !this.collaborativeMode) return;
+        if (this.editingLobby || !this.isConnected || !this.collaborativeMode) return;
         if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
         this.socket.send(JSON.stringify({
             type: "simulationControl",
@@ -633,6 +644,7 @@ export class NetworkManager {
     }
 
     broadcastMapSync(mapData: any) {
+        if(this.editingLobby) return;
         if (!this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
         this.socket.send(JSON.stringify({
             type: "broadcastMapSync",

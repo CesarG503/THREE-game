@@ -60,6 +60,8 @@ export function registerHandlers(router: MessageRouter): void {
     if (Number.isSafeInteger(msg.clockProbe)) {
       ws.send(JSON.stringify({ type: "shotClock", clockProbe: msg.clockProbe, serverTime: Date.now() }))
     }
+    const seat = room.sessions?.get(roomId)?.seats.get(playerId)
+    if (seat?.role) msg.state = { ...msg.state, roleId:seat.role }
     room.updatePlayer(roomId, playerId, {
       position: msg.position,
       rotation: msg.rotation,
@@ -365,7 +367,12 @@ export function registerHandlers(router: MessageRouter): void {
     room.send(ws, { type: "matchSynced", id: msg.id, state, serverTime: Date.now(), players: room.getRoomPlayers(roomId) })
   })
 
+  router.register<import("../shared/playRoom.js").StageReady>("stageReady", ({room,roomId,playerId},msg) => {
+    room.sessions.get(roomId)?.confirm(playerId,msg)
+  })
+
   router.register<DayControl>("dayControl", ({ ws, roomId, room, playerId }, msg) => {
+    if (room.sessions?.has(roomId)) return
     // An automatic Play can precede the first periodic player update.
     const player = room.getPlayer(roomId, playerId)
     if (player && msg.actor && (msg.action === "open" || msg.action === "play")) {

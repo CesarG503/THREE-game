@@ -1,0 +1,121 @@
+import type { DayPlan, Point } from "./daySync.js"
+
+export type Stage = "lobby" | "game"
+export interface Spawn {
+  id:string
+  name:string
+  position:Point
+  yaw:number
+  width:number
+  depth:number
+  shape:"circle"|"square"
+  zone:boolean
+  random:boolean
+  order:number
+  capacity:number
+  team:string
+  role:string
+  fallback:boolean
+}
+export interface RoomRules {
+  name:string
+  wait:boolean
+  minimum:number
+  limit:number
+  delay:number
+  late:boolean
+  distribution:"balanced"|"ordered"|"random"
+  game:Spawn[]
+  lobby:Spawn[]
+  fallback:"auto"|"origen"|"personalizado"
+  defaultRole:string
+  version:string
+}
+export interface Seat {
+  spawn:string
+  slot:number
+  position:Point
+  role:string
+  team:string
+  yaw:number
+}
+export type StageReady = {type:"stageReady"; stage:Stage; plan?:DayPlan}
+export type RoomEvent =
+  | {type:"playDenied"; reason:string}
+  | {type:"playStage"; stage:Stage; seat:Seat; resumed?:Point}
+  | {type:"playStatus"; stage:Stage; count:number; minimum:number; limit:number; deadline?:number; started:boolean}
+  | {type:"stagePlan"; stage:Stage}
+
+function integer(n:number, max:number, min=0) {
+  return Number.isInteger(n) && n >= min && n <= max
+}
+const label=(s:string)=>typeof s==="string" && s.length<=256
+const coordinate=(n:number)=>Number.isFinite(n) && Math.abs(n)<=1e6
+function validSpawns(list:Spawn[]) {
+  return Array.isArray(list) && list.length<=1024 && list.every(s=>s && s.position &&
+    [s.id,s.role,s.team,s.name].every(label) && s.id && [s.zone,s.random,s.fallback].every(v=>typeof v==="boolean") &&
+    [s.position.x,s.position.y,s.position.z,s.yaw,s.width,s.depth].every(coordinate) &&
+    s.width>0 && s.depth>0 && (s.shape==="square"||s.shape==="circle") &&
+    integer(s.capacity,1024,1) && integer(s.order,99999)) && new Set(list.map(s=>s.id)).size===list.length
+}
+export function validRules(r:RoomRules) {
+  return !!r && [r.name,r.defaultRole,r.version].every(label) && typeof r.wait==="boolean" && typeof r.late==="boolean" &&
+    integer(r.minimum,1024,1) && integer(r.limit,1024) && (!r.limit || r.minimum<=r.limit) &&
+    integer(r.delay,600) && ["balanced","ordered","random"].includes(r.distribution) &&
+    ["auto","origen","personalizado"].includes(r.fallback) && validSpawns(r.game) && validSpawns(r.lobby)
+}
+
+// The preview and the room reserve the same slots. Existing assignments never
+// move when someone leaves. A zone can keep accepting players beyond its quota
+// when the room limit is explicitly larger than the configured spawn capacity.
+export function reserveSeat(r:RoomRules, stage:Stage, current:Iterable<Seat>, random=Math.random):Seat {
+  const seats=Array.from(current)
+  const occupied=new Map<string,Set<number>>()
+  const population=new Map<string,number>()
+  for(const seat of seats) {
+    if(!occupied.has(seat.spawn)) occupied.set(seat.spawn,new Set())
+    occupied.get(seat.spawn)!.add(seat.slot)
+    population.set(seat.team,(population.get(seat.team)??0)+1)
+  }
+  const used=(s:Spawn)=>occupied.get(s.id)?.size??0
+  const all=r[stage].filter(s=>!s.fallback).sort((a,b)=>a.order-b.order)
+  let pool=all.filter(s=>used(s)<s.capacity)
+  if(!pool.length) pool=all.filter(s=>s.zone)
+  if(!pool.length && r.fallback==="personalizado") pool=r[stage].filter(s=>s.fallback)
+  if(r.distribution==="balanced") {
+    const size=(s:Spawn)=>population.get(s.team)??0
+    pool.sort((a,b)=>size(a)-size(b) || used(a)-used(b) || a.order-b.order)
+  }
+  const s=pool[r.distribution==="random"?Math.floor(random()*pool.length):0]
+  const spawn=s?.id??""
+  let slot=0
+  while(occupied.get(spawn)?.has(slot)) slot++
+  const yaw=s?.yaw??0
+  let x=0,z=0
+  if(s?.zone) {
+    const width=Math.max(0,s.width/2-.4),depth=Math.max(0,s.depth/2-.4)
+    const n=Math.max(s.capacity,slot+1)
+    const columns=Math.max(1,Math.min(n,Math.ceil(Math.sqrt(n*s.width/s.depth))))
+    const rows=Math.ceil(n/columns)
+    // For random zones prefer free space, with bounded work even on tiny areas.
+    let best=-1
+    for(let i=0;i<(s.random?16:1);i++) {
+      const angle=s.random?random()*Math.PI*2:slot*2.39996323
+      const radius=Math.sqrt(s.random?random():slot/Math.max(1,n-1))
+      const dx=width*(s.shape==="circle"?Math.cos(angle)*radius:s.random?random()*2-1:2*((slot%columns+.5)/columns)-1)
+      const dz=depth*(s.shape==="circle"?Math.sin(angle)*radius:s.random?random()*2-1:2*((Math.floor(slot/columns)+.5)/rows)-1)
+      const px=dx*Math.cos(yaw)+dz*Math.sin(yaw),pz=dz*Math.cos(yaw)-dx*Math.sin(yaw)
+      let gap=Infinity
+      for(const other of seats) if(other.spawn===spawn)
+        gap=Math.min(gap,Math.hypot(other.position.x-s.position.x-px,other.position.z-s.position.z-pz))
+      if(gap>best) { best=gap; x=px; z=pz }
+      if(best>=1.25) break
+    }
+  } else if(!s && r.fallback!=="origen") {
+    x=(random()-.5)*8
+    z=(random()-.5)*8
+  }
+  const origin=s?.position??{x:0,y:1.5,z:0}
+  return {spawn,slot,team:s?.team??"",role:s?.role||r.defaultRole,yaw,
+    position:{x:origin.x+x,y:origin.y,z:origin.z+z}}
+}

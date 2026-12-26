@@ -1,3 +1,5 @@
+import { RoomMaps } from "./platform/roomMaps";
+import { PlaySession } from "./network/PlaySession";
 import { editableHit } from "./placement/RandomArea";
 import { RoomDaySync } from "./network/RoomDaySync";
 import { PaintSystem } from "./paint/PaintSystem";
@@ -110,6 +112,9 @@ export class Game {
 	farmingZoneCounts: { [groupId: string]: number };
 	environmentConfig: any;
 	roomDay: RoomDaySync;
+	roomMaps: RoomMaps;
+	playSession?: PlaySession;
+	playMapPending=false;
 	dayCycle?: import("./platform/dayCycle").DayCycle;
 	proceduralTerrain: ProceduralTerrain;
 	invisibleWallMeshes: any;
@@ -208,8 +213,9 @@ export class Game {
 		this.updateEnvironmentConfig = updateEnvironmentConfig.bind(this);
 		this.updateEnvironmentLighting = updateEnvironmentLighting.bind(this);
 		this.setupEditorUI = setupEditorUI.bind(this);
-		this.saveMap = saveMap.bind(this);
-		this.loadMap = loadMap.bind(this);
+		this.roomMaps = new RoomMaps(this,saveMap.bind(this),loadMap.bind(this));
+		this.saveMap = this.roomMaps.save.bind(this.roomMaps);
+		this.loadMap = this.roomMaps.load.bind(this.roomMaps);
 		this.useCurrentItem = useCurrentItem.bind(this);
 		this._loadSingleMapObject = _loadSingleMapObject.bind(this);
 		this.deleteObjectByUuid = deleteObjectByUuid.bind(this);
@@ -559,6 +565,7 @@ export class Game {
 		});
 
 		this.setupSettingsPanel();
+		this.playMapPending = this.gameMode === "play" && !!this.roomId && !/^[A-Z0-9]{5}$/.test(this.roomId);
 		this.setupMultiplayerUI();
 		this.prepareInventoryContainer();
 
@@ -1117,6 +1124,7 @@ export class Game {
 	dispose() {
 		if (this.isDisposed) return;
 		this.isDisposed = true;
+		this.playSession?.dispose();
 		this.rimSystem?.dispose();
 		this.interaction?.dispose();
 		this.inputEvents.abort();
@@ -1253,7 +1261,12 @@ export class Game {
 			await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 			if (this.isDisposed) return;
 			setRouteLoadingStage("Construyendo mapa…");
-			this.loadMap(data, loadingPlayer ? (progress: number | null, stage?: string) => loadingPlayer?.setProgress({ progress, stage }) : undefined);
+			const progress = loadingPlayer ? (progress: number | null, stage?: string) => loadingPlayer?.setProgress({ progress, stage }) : undefined;
+			if (this.gameMode === "play" && ((data as any).gameConfig?.serverSettings || (data as any).lobby ||
+				(data as any).objects?.some((o:any)=>o.type==="spawn_point"))) {
+				this.playSession = new PlaySession(this,data,String(map.currentVersion?.id ?? (data as any).timestamp ?? ""));
+				this.playSession.load(progress);
+			} else this.loadMap(data,progress);
 			this.constructionMenu?.refreshLogicList?.();
 			// Keep the cover until the world has painted as it will be played: the skybox atlas loads
 			// asynchronously and the camera takes a few frames to reach the player. Read-only, bounded wait.
@@ -1276,6 +1289,7 @@ export class Game {
 			console.warn("[Screens] Map presentation failed:", err);
 			if (!this.isDisposed) failRouteLoading();
 		} finally {
+			this.playMapPending=false;
 			loadingPlayer?.dispose();
 			transitionPlayer?.dispose();
 			if (this.activeScreenPlayer === loadingPlayer || this.activeScreenPlayer === transitionPlayer) this.activeScreenPlayer = null;

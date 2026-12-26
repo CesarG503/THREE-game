@@ -8,7 +8,7 @@ const validIntervals = (items?: StateSignal[]) => items == null || Array.isArray
   item => Number.isFinite(item?.time) && item.time >= 0 && typeof item.signal === "string" && validName(item.signal)
 )
 
-function validPlan(p?: DayPlan): p is DayPlan {
+export function validPlan(p?: DayPlan): p is DayPlan {
   if (!p || typeof p.linked !== "boolean" || !Number.isFinite(p.startHour) || p.startHour < 0 || p.startHour >= 24 ||
     !Number.isFinite(p.speed) || p.speed < 0 || p.speed > 1 || !p.visual || typeof p.visual !== "object" ||
     !["single", "ordered", "weighted", "random"].includes(p.mode) ||
@@ -145,6 +145,14 @@ export class RoomDayCycle {
     } else return
     this.revision++
     this.publish(action === "visual")
+  }
+
+  startStage(plan: DayPlan) {
+    this.control({type:"dayControl",action:"play",plan,revision:this.revision},true)
+  }
+
+  stopStage() {
+    if (this.plan && this.status !== "stopped") this.stop()
   }
 
   private stop() {

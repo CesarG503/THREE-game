@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { spawnSettings } from "./SpawnSettings";
 import { RANDOM_AREA, AREA_TITLE, areaDefaults } from "../placement/RandomArea";
 import { randomAreaPanel } from "./RandomAreaPanel";
 import { impactResources } from "../weapons/ShotVfx";
@@ -6562,9 +6563,7 @@ export class ConstructionMenu {
                 this.createLogicDraftInput(this.editorLogicControlsContainer, ctrl.label, ctrl.key, ctrl.type, ctrl.initial, ctrl.max, ctrl.min ?? 0);
             }
         } else if (type === "spawn_point") {
-            this.createLogicDraftInput(this.editorLogicControlsContainer, "Equipo:", "team", "number", 1);
-            this.createLogicDraftInput(this.editorLogicControlsContainer, "Capacidad:", "capacity", "number", 1);
-            this.createLogicDraftInput(this.editorLogicControlsContainer, "Orden:", "order", "number", 1);
+            spawnSettings(this.game, this.editorLogicControlsContainer, this.currentDraftItem.logicProperties ??= {}, () => {});
         } else if (type === "movement_controller") {
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Velocidad:", "speed", "number", 2.0);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Bucle Infinito:", "loop", "boolean", true);

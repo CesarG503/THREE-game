@@ -68,6 +68,7 @@ export class PlayerConfigManager {
     profiles: any[];
     currentProfileId: string;
     assignments: any;
+    spawnRole?: string;
 
     constructor(game: any) {
         this.game = game;
@@ -472,7 +473,7 @@ export class PlayerConfigManager {
     }
 
     setTeamProfile(teamId: string, profileId: string) {
-        this.assignments.teamProfiles[teamId] = profileId;
+        this.assignments.teamProfiles = {...this.assignments.teamProfiles,[teamId]:profileId};
         console.log(`Team ${teamId} assigned to profile ${profileId}`);
         this.broadcastUpdate();
     }
@@ -530,7 +531,7 @@ export class PlayerConfigManager {
             }
         }
 
-        return profileToApply;
+        return (this.spawnRole && this.getProfile(this.spawnRole)) || profileToApply;
     }
 
     applyConfiguration() {

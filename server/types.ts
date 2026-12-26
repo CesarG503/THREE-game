@@ -71,6 +71,7 @@ export interface MatchPoint {
 
 export interface JoinRoomMessage extends BaseMessage {
   type: "joinRoom"
+  play?: import("./shared/playRoom.js").RoomRules
   resumeToken?: string
   editor?: boolean
   roomId?: string
@@ -219,6 +220,7 @@ export type PaintContact = {
 }
 
 export type IncomingMessage =
+  | import("./shared/playRoom.js").StageReady
   | DayControl
   | MatchPulse
   | MatchPoint
@@ -281,6 +283,7 @@ export interface RequestMapSyncMessage extends BaseMessage {
 }
 
 export type OutgoingMessage =
+  | import("./shared/playRoom.js").RoomEvent
   | DayState
   | { type: "matchSynced"; id: number; serverTime: number; state?: DayState; players: PlayerData[] }
   | DaySignal

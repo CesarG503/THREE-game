@@ -25,6 +25,7 @@ tests/
 !/tests/rim.test.mjs
 !/tests/ballistics.test.mjs
 !/tests/roomDay.test.mjs
+!/tests/playRoom.test.mjs
 !/tests/randomPlacement.test.mjs
 scratch/
 

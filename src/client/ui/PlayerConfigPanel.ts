@@ -185,9 +185,10 @@ export class PlayerConfigPanel {
         parentContainer.appendChild(stats);
 
         // Group by Team
-        const teams = {}; // 0 = Global/No Team
+        const teams = Object.create(null);
         spawns.forEach(s => {
-            const t = (s.userData.logicProperties && s.userData.logicProperties.team) || 1; // Default Team 1
+            const t = s.userData.logicProperties?.team;
+            if (!t || s.userData.logicProperties?.enabled === false) return;
             if (!teams[t]) teams[t] = 0;
             teams[t]++;
         });
@@ -225,13 +226,13 @@ export class PlayerConfigPanel {
             teamRow.style.cssText = "background:#333; padding:10px; margin-bottom:10px; border-radius:4px; display:flex; justify-content:space-between; align-items:center;";
 
             const info = document.createElement('div');
-            info.innerHTML = `<strong>Equipo ${teamId}</strong> <span style='color:#aaa;'>(${teams[teamId]} Spawns)</span>`;
+            info.textContent = `Equipo ${teamId} · ${teams[teamId]} puntos de aparición`;
 
             const actions = document.createElement('div');
             actions.style.display = 'flex';
             actions.style.gap = '10px';
 
-            const currentProfile = this.manager.assignments.teamProfiles[teamId] || 'default';
+            const currentProfile = this.manager.assignments.teamProfiles?.[teamId] || 'default';
             const sel = this.createProfileSelector(currentProfile);
 
             const btn = document.createElement('button');

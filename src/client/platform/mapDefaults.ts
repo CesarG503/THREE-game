@@ -6,6 +6,8 @@ export interface SavedMapData {
 	gameVersion: string;
 	timestamp: number;
 	objects: unknown[];
+	hierarchy?: unknown[];
+	lobby?: Pick<SavedMapData,"objects"|"hierarchy"|"gameConfig"|"environmentConfig">;
 	gameConfig: {
 		sequences: unknown[];
 		environmentCycle?: { enabled: boolean; startHour: number };

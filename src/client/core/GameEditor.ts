@@ -105,6 +105,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	LiquidFX.dispose(this.sceneManager.scene);
 	this.paintSystem?.reset(this.networkManager?.isConnected);
 	this.editableMapObjects = [];
+	if (this.character?.ladders) this.character.ladders.length=0;
 	this.rimSystem?.clearFocus();
 	this.checkpointSystem?.clear();
 	this.constructionMenu?.logicSystem?.checkpointEditor?.reset();
@@ -272,6 +273,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 
 		if (data.uuid && lastObj) {
 			lastObj.userData.uuid = data.uuid;
+			if (data.type === "spawn_point" && this.gameMode === "play") lastObj.visible = !!lastObj.userData.logicProperties?.showSpawn;
 			if (data.type === RANDOM_AREA && this.gameMode === "play") lastObj.visible = !!lastObj.userData.logicProperties?.showArea;
 
 			if (data.invisible) {

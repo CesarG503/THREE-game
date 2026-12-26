@@ -1,3 +1,5 @@
+import { PlayRoom } from "../game/PlayRoom.js"
+import { validRules } from "../shared/playRoom.js"
 import { randomUUID } from "node:crypto"
 import type { RoomManager } from "../managers/RoomManager.js"
 import type { ExtendedWebSocket, JoinRoomMessage } from "../types.js"
@@ -21,15 +23,30 @@ export function handleJoinRoom(
   message: JoinRoomMessage,
   room: RoomManager,
 ): void {
-  const roomId    = sanitizeLabel(message.roomId, 64) ?? "lobby"
+  const key = sanitizeLabel(message.roomId, 64) ?? "lobby"
+  const roomId = message.play ? "<Play>"+key : key
   if (ws.playerId && ws.roomId) return
   const resume = room.resume?.(roomId, message.resumeToken)
+  let session = room.sessions?.get(roomId)
+  if (message.play) {
+    const reason = !validRules(message.play) ? "Configuración de sala inválida." :
+      session?.canJoin(message.play.version,resume?.id)
+    if (reason) {
+      room.send(ws,{type:"playDenied",reason})
+      ws.close(4001,reason)
+      return
+    }
+    if (!session) {
+      session = new PlayRoom(room,roomId,message.play)
+      room.sessions.set(roomId,session)
+    }
+  }
   const playerId  = resume?.id ?? generatePlayerId()
   ws.resumeToken = randomUUID()
   const playerName = sanitizePlayerName(message.playerName, playerId.slice(-4))
   const position  = resume?.position ?? randomSpawn()
 
-  ws.editor = message.editor === true
+  ws.editor = !session && message.editor === true
   ws.playerId = playerId
   ws.roomId   = roomId
 
@@ -37,7 +54,7 @@ export function handleJoinRoom(
   const existingPlayers = room.getRoomPlayers(roomId)
   const groundItems = room.getGroundItems(roomId)
 
-  const dayState = room.days?.get(roomId)?.snapshot()
+  const dayState = session ? undefined : room.days?.get(roomId)?.snapshot()
   room.addPlayer(roomId, playerId, playerName, position, ws)
 
   if (resume) room.updatePlayer(roomId, playerId, { state: resume.state })
@@ -48,6 +65,7 @@ export function handleJoinRoom(
     resumePosition: resume?.position, resumeToken: ws.resumeToken, daySync: true, matchSync: true, flowVersion: 5, serverTime: Date.now(), dayState,
   })
 
+  session?.join(playerId,resume?.position)
   room.paint?.get(roomId)?.snapshot(m=>room.send(ws,m))
 
   // 2. Send them the current game state
@@ -55,12 +73,14 @@ export function handleJoinRoom(
     room.send(ws, { type: "gameState", players: existingPlayers })
 
     // 3. Prefer an editor to sync the map to the newcomer
-    const firstPeerId = existingPlayers.find(p => room.getSocket?.(roomId, p.id)?.editor)?.id ?? existingPlayers[0]!.id
-    const sent = room.sendToPlayer(roomId, firstPeerId, {
-      type:     "requestMapSync",
-      targetId: playerId,
-    })
-    if (sent) logger.info(`Room:${roomId}`, `Map sync requested from ${firstPeerId} for ${playerId}`)
+    if (!session) {
+      const firstPeerId = existingPlayers.find(p => room.getSocket?.(roomId, p.id)?.editor)?.id ?? existingPlayers[0]!.id
+      const sent = room.sendToPlayer(roomId, firstPeerId, {
+        type:     "requestMapSync",
+        targetId: playerId,
+      })
+      if (sent) logger.info(`Room:${roomId}`, `Map sync requested from ${firstPeerId} for ${playerId}`)
+    }
   }
 
   if (groundItems.length > 0) {
@@ -73,7 +93,7 @@ export function handleJoinRoom(
     type:     "playerJoined",
     playerId,
     name:     playerName,
-    position,
+    position: session ? room.getPlayer(roomId,playerId)!.position : position,
     rotation: 0,
   }, playerId)
 

@@ -826,6 +826,7 @@ export class MapObjectItem extends Item {
 
       object3D.add(arrow);
 
+      col.setSensor(true);
       collidersDesc.push(col);
     } else if (this.type === "movement_controller" || this.type === "damage_controller") {
       const geometry = new THREE.SphereGeometry(this.scale.x, 16, 16);

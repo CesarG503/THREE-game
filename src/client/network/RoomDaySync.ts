@@ -37,6 +37,7 @@ export class RoomDaySync {
   constructor(private game: Game) {
     this.net = game.networkManager
     this.net.onDayWelcome = snapshot => {
+      if (this.net.editingLobby) return
       const requested = this.requestedPlay
       this.requestedPlay = undefined
       this.waiting = false
@@ -80,7 +81,7 @@ export class RoomDaySync {
   private get player() { return this.local ? "local" : this.net.playerId }
   private get now() { return this.local ? this.localTime : this.net.serverNow() }
 
-  private buildPlan(linked: boolean, includeLogic = true): DayPlan {
+  buildPlan(linked: boolean, includeLogic = true): DayPlan {
     const config = this.logic?.gameConfig ?? this.game.gameConfig
     const env = this.game.environmentConfig
     if (!env.dayNightProfiles?.length) normalizeDayProfiles(env)
@@ -114,7 +115,17 @@ export class RoomDaySync {
     }
   }
 
+  resetStage() {
+    clearTimeout(this.editTimer)
+    this.local?.dispose()
+    if(this.state) this.clear()
+    this.state=this.plan=this.local=undefined
+    this.waiting=false
+    this.received=0
+  }
+
   private open() {
+    if(this.net.play || this.net.editingLobby || this.game.playMapPending) return
     if (this.state || this.waiting) return
     const { gameMode, environmentConfig: env, gameConfig } = this.game
     const linked = gameMode === "play" && (!!gameConfig?.environmentCycle?.enabled || !!gameConfig?.sequences?.length || hasRandomAreas(this.game.sceneManager?.scene))
@@ -147,7 +158,7 @@ export class RoomDaySync {
       console.warn(this.flowWarning)
       return true
     }
-    if (!this.net.supportsRoomDay) {
+    if (!this.net.supportsRoomDay || this.net.editingLobby) {
       if (this.waiting) {
         this.requestedPlay = action === "play" ? linked : undefined
         return true
@@ -187,7 +198,7 @@ export class RoomDaySync {
   }
 
   environmentEdited(keys: string[], editingDay: boolean) {
-    if (!this.net.supportsRoomDay || !this.net.editorSession || this.game._isApplyingRemoteEdit) return
+    if (this.net.editingLobby || !this.net.supportsRoomDay || !this.net.editorSession || this.game._isApplyingRemoteEdit) return
     if (!editingDay && !keys.some(k => k === "cycleSpeed" || dayVisualKeys.some(key => k === key))) return
     clearTimeout(this.editTimer)
     const action = this.state && (this.game.dayCycle || this.linked) ? "visual" : "edit"

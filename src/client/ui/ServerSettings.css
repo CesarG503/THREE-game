@@ -32,3 +32,10 @@
 .rs-layout summary{cursor:pointer;color:#bcd9ef}
 .spawn-settings{padding:10px 0;min-width:0}
 @media(max-width:840px){.rs-layout{grid-template-columns:1fr}.room-settings .rs-header{flex-wrap:wrap}.rs-stages button{padding:9px}}
+.room-settings .rs-add-portal,.rs-layout details.rs-portal{background:#0b2733;border-color:#23768b;color:#75e6ef}
+.rs-layout .rs-portal summary{color:#8fecf4;font-weight:600}
+.rs-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.rs-summary div,.rs-demo{display:grid;gap:3px;background:#0a1723;border-radius:9px;padding:10px;text-align:center;color:#a4bccc;font-size:12px}
+.rs-summary strong{font-size:20px;color:var(--accent)}
+.rs-demo{border:1px solid #285364;margin:10px 0}
+.rs-demo strong{font-size:16px;color:#e4f7ff}

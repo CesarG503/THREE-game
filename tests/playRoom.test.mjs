@@ -31,12 +31,12 @@ function fixture(t,settings={}) {
     const messages=[]
     const ws={readyState:1,send:s=>messages.push(JSON.parse(s)),close(){this.readyState=3}}
     handleJoinRoom(ws,{type:"joinRoom",roomId:"test",play:structuredClone(rules),resumeToken},room)
-    const {roomId,playerId}=ws
-    const send=msg=>router.dispatch({room,ws,roomId,playerId},msg)
-    const client={messages,ws,playerId,roomId,send,
+    const {playerId}=ws
+    const send=msg=>router.dispatch({room,ws,roomId:ws.roomId,playerId},msg)
+    const client={messages,ws,playerId,get roomId(){return ws.roomId},send,
       latest:type=>messages.filter(m=>m.type===type).at(-1),
       ready:(stage,plan)=>send({type:"stageReady",stage,plan}),
-      leave:()=>{if(active.delete(client)) room.removePlayer(roomId,playerId)}}
+      leave:()=>{if(active.delete(client)) room.removePlayer(ws.roomId,playerId)}}
     if(ws.playerId) active.add(client)
     return client
   }
@@ -150,4 +150,159 @@ test("a departure during loading returns to lobby and elects a new plan provider
   assert.equal(b.latest("playStage").stage,"lobby")
   await b.ready("game",plan("stale"))
   assert.equal(b.latest("playStatus").started,false)
+})
+
+const finishPlan=()=>({...plan("match"),inputs:["win"],blocks:[
+  {type:"wait_signal",id:"start",listen:"win",next:"end"},{type:"end_game",id:"end"}
+]})
+async function readyParty(clients,stage="game",flow=finishPlan()){
+  for(const peer of clients) await peer.ready(stage)
+  await clients[0].ready(stage,flow)
+}
+const move=(peer,x,y=1,z=0)=>peer.send({type:"playerUpdate",state:{},position:{x,y,z},rotation:0})
+const portal=(id,x,players=2)=>({id,name:id,position:{x,y:0,z:0},width:6,depth:2,yaw:Math.PI/2,height:2,
+  shape:"square",players,delay:0,visible:true,labelHeight:3})
+
+test("conventional lobby with ten spawn slots starts at four, returns and resets the next round",async t=>{
+  const {room,join,play}=fixture(t,{maxPlayersMode:"manual",maxPlayersManualValue:10,minPlayers:4,returnToLobby:true,returnDelay:0})
+  play.lobby[0].capacity=10
+  const players=[join(),join(),join()],a=players[0]
+  await readyParty(players,"lobby",plan("waiting"))
+  assert.equal(a.latest("playStatus").minimum,4)
+  assert.equal(a.latest("playStatus").deadline,undefined)
+  players.push(join())
+  await players[3].ready("lobby")
+  await delay(10)
+  assert(players.every(p=>p.latest("playStage").stage==="game"))
+  await readyParty(players)
+  const day=room.days.get(a.roomId)
+  const run=day.snapshot().run
+  const race=a.latest("playStage").raceSession
+  await a.send({type:"playerUpdate",state:{isAttacking:true},position:{x:0,y:1,z:0}})
+  day.pulse("win",a.playerId,run,Date.now()+1)
+  await delay(10)
+  assert(players.every(p=>p.latest("playStage").stage==="lobby"))
+  assert.equal(a.messages.filter(m=>m.action==="end_game").length,1)
+  await readyParty(players,"lobby",plan("waiting"))
+  await delay(10)
+  await readyParty(players)
+  const next=day.snapshot()
+  assert.equal(next.run,run+2)
+  assert.notEqual(a.latest("playStage").raceSession,race)
+  assert.equal(room.getPlayer(a.roomId,a.playerId).state.isAttacking,false)
+  assert.equal(next.status,"playing")
+  assert.deepEqual(next.flow.heard,[])
+  assert.deepEqual(next.flow.eliminated,[])
+  day.pulse("win",a.playerId,run,Date.now()+1)
+  assert.equal(day.snapshot().status,"playing")
+})
+
+test("automatic groups of four run in independent rooms and return without interrupting another group",async t=>{
+  const {room,join}=fixture(t,{waitFull:true,matchmaking:"groups",lobbyLimit:9,returnToLobby:true,returnDelay:0})
+  const players=Array.from({length:9},()=>join()), [a,b,c,d,e,f,g,h,i]=players
+  const lobby=a.roomId
+  await readyParty(players,"lobby",plan("wait"))
+  await delay(20)
+  const first=a.roomId,second=e.roomId
+  assert.notEqual(first,second)
+  assert.equal(room.getRoomSize(first),4)
+  assert.equal(room.getRoomSize(second),4)
+  assert.equal(room.getRoomSize(lobby),1)
+  assert.equal(i.roomId,lobby)
+  assert.match(join().latest("playDenied").reason,/lleno/)
+  await readyParty([a,b,c,d])
+  await readyParty([e,f,g,h])
+  await a.send({type:"chat",text:"first only"})
+  assert.equal(b.latest("chat").message,"first only")
+  assert(!e.latest("chat"))
+  assert(!i.latest("chat"))
+  const token=h.ws.resumeToken
+  h.leave()
+  const resumed=join(token)
+  assert.equal(resumed.roomId,second)
+  await resumed.ready("game")
+  const clock=room.days.get(second)
+  const winner=room.days.get(first)
+  winner.pulse("win",a.playerId,winner.snapshot().run,Date.now()+1)
+  await delay(10)
+  assert.equal(a.roomId,lobby)
+  assert.equal(room.getRoomSize(lobby),5)
+  assert(!room.days.has(first))
+  assert.equal(clock.snapshot().status,"playing")
+  assert(!resumed.latest("daySignal"))
+  assert(!e.messages.some(m=>m.action==="end_game"))
+  assert.equal(i.latest("playStatus").matches,1)
+  for(const p of [...players,resumed])p.leave()
+  assert.equal(room.sessions.size,0)
+  assert.equal(room.days.size,0)
+})
+
+test("teleport queues are exclusive, cancel on exit, skip dead or absent players and only transfer their own party",async t=>{
+  const {room,join,play}=fixture(t,{matchmaking:"portals",lobbyLimit:12,returnToLobby:true,returnDelay:0})
+  play.portals=[portal("first",10),portal("second",20,3)]
+  const a=join(),b=join(),c=join(),d=join(),lobby=a.roomId
+  await readyParty([a,b,c,d],"lobby",plan("waiting"))
+  const counts=()=>c.latest("playStatus").queues.map(q=>q.count)
+  await move(a,10,1,2)
+  await move(b,10,4)
+  await move(c,12)
+  assert.deepEqual(counts(),[1,0])
+  const n=c.messages.filter(m=>m.type==="playStatus").length
+  for(let i=0;i<20;i++) await move(a,10)
+  assert.equal(c.messages.filter(m=>m.type==="playStatus").length,n)
+  await move(b,10)
+  assert(c.latest("playStatus").queues[0].deadline)
+  await move(a,20)
+  await delay(10)
+  assert.equal(b.roomId,lobby)
+  assert.deepEqual(counts(),[1,1])
+  await move(d,20)
+  d.leave()
+  assert.deepEqual(counts(),[1,1])
+  await a.send({type:"playerDied",cause:"fall"})
+  assert.deepEqual(counts(),[1,0])
+  await a.send({type:"playerRespawn"})
+  await move(a,10)
+  await delay(10)
+  assert.notEqual(a.roomId,lobby)
+  assert.equal(a.roomId,b.roomId)
+  assert.equal(c.roomId,lobby)
+  assert.deepEqual(counts(),[0,0])
+  await a.ready("game")
+  b.leave()
+  assert.equal(a.roomId,lobby)
+  await a.ready("lobby")
+  assert.equal(room.sessions.size,1)
+  assert.equal(room.days.get(lobby).snapshot().run,1)
+})
+
+test("portal data is separate from spawns, inherits 2 vs 2 defaults and allows custom groups",()=>{
+  const map=roomMap({waitFull:true,countdown:7,matchmaking:"portals",lobbyLimit:24})
+  map.lobby.objects.push(spawn("p",4,{spawnMode:"portal"}),spawn("q",10,{spawnMode:"portal",customPlayers:true,
+    portalPlayers:2,customDelay:true,portalDelay:3,showSpawn:false}))
+  const rules=roomRules(map)
+  assert(validRules(rules))
+  assert.equal(rules.lobby.length,1)
+  assert.deepEqual(rules.portals.map(p=>[p.players,p.delay,p.visible]),[[4,7,true],[2,3,false]])
+  assert(!validRules({...rules,portals:[{...rules.portals[0],players:100}]}))
+})
+
+test("a busy portal boards in entry order, promotes the next player and leaves excess players queued",async t=>{
+  const {join,play}=fixture(t,{matchmaking:"portals",lobbyLimit:8})
+  play.portals=[portal("p",10)]
+  const a=join(),b=join(),c=join(),d=join(),lobby=a.roomId
+  await readyParty([a,b,c,d],"lobby",plan("waiting"))
+  for(const peer of [a,b,c,d]) await move(peer,10)
+  const queue=()=>d.latest("playStatus").queues[0]
+  assert.deepEqual(queue().boarding,[a.playerId,b.playerId])
+  await move(a,0)
+  assert.deepEqual(queue().boarding,[b.playerId,c.playerId])
+  await delay(10)
+  assert.equal(b.roomId,c.roomId)
+  assert.notEqual(b.roomId,lobby)
+  assert.equal(d.roomId,lobby)
+  assert.equal(queue().count,1)
+  assert.equal(queue().deadline,undefined)
+  assert.equal(queue().boarding,undefined)
+  assert(!validRules({...play,lobbyLimit:1}))
 })

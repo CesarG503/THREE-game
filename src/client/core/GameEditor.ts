@@ -273,7 +273,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 
 		if (data.uuid && lastObj) {
 			lastObj.userData.uuid = data.uuid;
-			if (data.type === "spawn_point" && this.gameMode === "play") lastObj.visible = !!lastObj.userData.logicProperties?.showSpawn;
+			if (data.type === "spawn_point" && this.gameMode === "play") lastObj.visible = lastObj.userData.logicProperties?.spawnMode !== "portal" && !!lastObj.userData.logicProperties?.showSpawn;
 			if (data.type === RANDOM_AREA && this.gameMode === "play") lastObj.visible = !!lastObj.userData.logicProperties?.showArea;
 
 			if (data.invisible) {

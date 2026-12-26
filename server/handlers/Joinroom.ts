@@ -24,11 +24,21 @@ export function handleJoinRoom(
   room: RoomManager,
 ): void {
   const key = sanitizeLabel(message.roomId, 64) ?? "lobby"
-  const roomId = message.play ? "<Play>"+key : key
+  let roomId = message.play ? "<Play>"+key : key
   if (ws.playerId && ws.roomId) return
-  const resume = room.resume?.(roomId, message.resumeToken)
+  let resume = room.resume?.(roomId, message.resumeToken)
   let session = room.sessions?.get(roomId)
   if (message.play) {
+    if (!resume && message.resumeToken && session?.matches) {
+      for (const match of session.matches) {
+        const record=room.resume(match.id,message.resumeToken)
+        if (!record) continue
+        roomId=match.id
+        session=match
+        resume=record
+        break
+      }
+    }
     const reason = !validRules(message.play) ? "Configuración de sala inválida." :
       session?.canJoin(message.play.version,resume?.id)
     if (reason) {

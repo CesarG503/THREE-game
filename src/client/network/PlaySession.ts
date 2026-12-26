@@ -1,9 +1,12 @@
 import type { RoomEvent, Stage } from "../../../server/shared/playRoom"
+import { LobbyPortals } from "../ui/LobbyPortals"
+import { insidePortal } from "../../../server/shared/playRoom"
 import { roomRules } from "../platform/roomMaps"
 
 // Only the selected client compiles the scene-dependent plan. All participants
 // load the map locally and install the same authoritative run after assignment.
 export class PlaySession {
+  private portals?:LobbyPortals
   private stage:Stage
   private hud=document.createElement("div")
   private timer?:ReturnType<typeof setInterval>
@@ -34,6 +37,9 @@ export class PlaySession {
     const data=lobby ? this.map.lobby ?? { ...this.map,gameConfig:{sequences:[]} } : this.map
     const {lobby:unused,...scene}=data
     g.loadMap(structuredClone({...scene,playerConfig:this.map.playerConfig}),progress)
+    this.portals?.dispose()
+    this.portals=undefined
+    if(lobby && this.config.mode==="portals") this.portals=new LobbyPortals(g.sceneManager.scene,this.config.portals??[])
     const gravity=Number(this.map.gameConfig?.serverSettings?.globalGravity)
     if(Number.isFinite(gravity) && gravity>=0 && gravity<=200) {
       g.world.gravity={x:0,y:-gravity,z:0}
@@ -50,10 +56,22 @@ export class PlaySession {
     } else if(e.type==="playStage") {
       g.roomDay.resetStage()
       this.ready=false
+      if(e.raceSession) net.raceSession=e.raceSession
+      if(e.resetPeers) net.resetStagePeers()
       const seat=e.seat
       g.playerConfigManager.spawnRole=seat.role
       if(this.stage!==e.stage) {
         this.stage=e.stage
+        if(g.vehicleSystem?.mounted) g.vehicleSystem.dismount(true)
+        g.inventoryManager.slots.fill(null)
+        g.inventoryManager.selectSlot(0)
+        g.inventoryManager.updateUI()
+        g.character.endRespawnProtection?.()
+        g.character.currentCheckpoint=null
+        g.character.stamina=g.character.staminaMax
+        g.character.jumpCount=0
+        g.fuegoCount=0
+        g.farmingZoneCounts={}
         net.deadPlayerIds.clear()
         net.recentKills.length=0
         g.paintSystem.reset()
@@ -74,20 +92,48 @@ export class PlaySession {
       net.socket.send(JSON.stringify({type:"stageReady",stage:e.stage,plan:g.roomDay.buildPlan(true)}))
     } else if(e.type==="playStatus" && e.stage===this.stage) {
       this.ready=e.started
+      if(e.stage==="game" && e.returnAt!=null) {
+        this.message("Partida finalizada")
+        const update=()=>this.hud.textContent="Partida finalizada · Regreso al lobby en "+Math.max(0,Math.ceil((e.returnAt!-net.serverNow())/1000))+" s"
+        update()
+        this.timer=setInterval(update,250)
+        return
+      }
       if(e.stage==="game") {
         this.message(e.started?"":"Preparando partida · "+e.count+" / "+e.minimum)
         return
       }
+      this.portals?.setState(e.queues??[])
       const update=()=>{
-        const remaining=e.deadline==null?null:Math.max(0,Math.ceil((e.deadline-net.serverNow())/1000))
+        const position=g.character.getPosition()
+        const zone=this.config.mode==="portals"?this.config.portals?.find(p=>insidePortal(p,position)):undefined
+        const queue=e.queues?.find(q=>q.id===(this.config.mode==="groups"?"auto":zone?.id))
+        const end=queue?.deadline??e.deadline
+        const remaining=end==null?null:Math.max(0,Math.ceil((end-net.serverNow())/1000))
+        if(this.config.mode==="portals" || this.config.mode==="groups"){
+          const count=queue?.count??0
+          const needed=zone?.players??e.minimum
+          const waiting=queue?.boarding && !queue.boarding.includes(net.playerId)
+          const progress=waiting?"En cola para el siguiente grupo":Math.min(count,needed)+" / "+needed+
+            (remaining==null?" jugadores":" · Salida en "+remaining+" s")
+          const hint=this.config.mode==="portals" && !zone?"Entra en una zona para jugar":
+            (zone?zone.name+" · ":"")+progress+
+            (zone?" · Sal de la zona para salir de la cola":"")
+          this.hud.textContent="Lobby · "+e.count+(e.count===1?" presente":" presentes")+" · "+
+            (e.matches===1?"1 partida activa":(e.matches??0)+" partidas activas")+"\n"+hint
+          return
+        }
         this.hud.textContent=this.config.name+"  ·  "+e.count+" / "+(e.limit||"∞")+" jugadores\n"+
           (remaining==null?"Esperando jugadores · mínimo "+e.minimum:"La partida empieza en "+remaining+" s")
       }
       this.message("Lobby")
       update()
-      if(e.deadline!=null) this.timer=setInterval(update,250)
+      if(e.deadline!=null || e.queues) this.timer=setInterval(update,250)
     }
   }
   get blocked(){return !this.ready}
-  dispose(){clearInterval(this.timer);this.hud.remove()}
+  renderPortals(){
+    if(this.portals) this.portals.update(this.game.sceneManager.camera,this.game.character.getPosition(),this.game.networkManager.serverNow())
+  }
+  dispose(){clearInterval(this.timer);this.portals?.dispose();this.hud.remove()}
 }

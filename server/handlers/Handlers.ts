@@ -68,6 +68,7 @@ export function registerHandlers(router: MessageRouter): void {
       state:    msg.state,
     })
 
+    room.sessions?.get(roomId)?.position(playerId,msg.position)
     room.broadcast(roomId, {
       type:     "playerUpdate",
       playerId,
@@ -180,6 +181,7 @@ export function registerHandlers(router: MessageRouter): void {
       (id) => Boolean(room.getPlayer(roomId, id)),
     )
     if (!event) return
+    room.sessions?.get(roomId)?.position(playerId)
     room.broadcast(roomId, event, null) // include the victim
   })
 

@@ -1,4 +1,4 @@
-import type { RoomRules, Spawn, Stage } from "../../../server/shared/playRoom"
+import type { RoomRules, Spawn, Stage, Portal } from "../../../server/shared/playRoom"
 import { createEmptyMapData } from "./mapDefaults"
 
 const bounded=(v:unknown,min:number,max:number,fallback:number)=>
@@ -7,7 +7,7 @@ const bounded=(v:unknown,min:number,max:number,fallback:number)=>
 export function spawns(objects:any[], assignments:any={}):Spawn[] {
   return objects.flatMap((o,i)=>{
     const p=o.logicProperties??{}
-    if(o.type!=="spawn_point" || p.enabled===false) return []
+    if(o.type!=="spawn_point" || p.enabled===false || p.spawnMode==="portal") return []
     const scale=o.originalScale??{}
     const team=String(p.team??"").trim()
     const role=p.roleId || (Object.hasOwn(assignments.teamProfiles??{},team)?assignments.teamProfiles[team]:"") || ""
@@ -19,6 +19,15 @@ export function spawns(objects:any[], assignments:any={}):Spawn[] {
       capacity:bounded(p.capacity,1,1024,1),team,role,fallback:!!p.isDefault
     }]
   })
+}
+
+export function portalData(o:any, minimum:number, delay:number, limit:number):Portal {
+  const p=o.logicProperties, scale=o.originalScale??{}
+  return {id:o.uuid,name:String(p.name||"Partida").slice(0,60),position:{x:o.pos.x,y:o.pos.y,z:o.pos.z},
+    width:Math.abs(scale.x||2),depth:Math.abs(scale.z||2),shape:scale.shapeType==="square"?"square":"circle",
+    yaw:o.rot?.y??0,height:bounded(p.portalHeight,1,30,3),visible:p.showSpawn!==false,
+    players:p.customPlayers?bounded(p.portalPlayers,1,limit||1024,minimum):minimum,
+    delay:p.customDelay?bounded(p.portalDelay,0,600,delay):delay,labelHeight:bounded(p.labelHeight,1,30,3)}
 }
 
 export function roomRules(map:any,version=""):RoomRules {
@@ -33,7 +42,14 @@ export function roomRules(map:any,version=""):RoomRules {
   const wait=!!s.lobbyMode
   const minimum=wait ? (s.waitFull && limit ? limit : bounded(s.minPlayers,1,limit||1024,limit||2)) : 1
   const defaultRole=a.defaultProfileId && a.defaultProfileId!=="admin_tester"?a.defaultProfileId:"default"
-  return {name:String(s.matchName||"Mi partida").slice(0,80),wait,minimum,limit,delay:bounded(s.countdown,0,600,5),
+  const delay=bounded(s.countdown,0,600,5)
+  const portals:Portal[]=(map.lobby?.objects??[]).filter((o:any)=>o.type==="spawn_point" && o.logicProperties?.spawnMode==="portal" && o.logicProperties.enabled!==false)
+    .map((o:any)=>portalData(o,minimum,delay,limit))
+  const matchmaking=wait?s.matchmaking??"single":"single"
+  const required=matchmaking==="portals" && portals.length?Math.max(...portals.map(p=>p.players)):minimum
+  return {name:String(s.matchName||"Mi partida").slice(0,80),wait,minimum,limit,delay,
+    mode:matchmaking, portals, lobbyLimit:bounded(s.lobbyLimit,required,1024,Math.max(32,required)),
+    returnDelay:wait && s.returnToLobby ? bounded(s.returnDelay,0,600,5) : undefined,
     late:s.allowLateJoin!==false,distribution:s.distribution??"balanced",fallback:s.defaultSpawn==="personalizado"?"personalizado":
       s.defaultSpawn==="origen"?"origen":"auto",game,lobby,defaultRole,version}
 }

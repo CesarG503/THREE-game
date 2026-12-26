@@ -188,7 +188,7 @@ export class PlayerConfigPanel {
         const teams = Object.create(null);
         spawns.forEach(s => {
             const t = s.userData.logicProperties?.team;
-            if (!t || s.userData.logicProperties?.enabled === false) return;
+            if (!t || s.userData.logicProperties?.spawnMode==="portal" || s.userData.logicProperties?.enabled === false) return;
             if (!teams[t]) teams[t] = 0;
             teams[t]++;
         });

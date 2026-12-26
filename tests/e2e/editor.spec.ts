@@ -4666,7 +4666,7 @@ test('lobby spaces save both scenes, independent flows, role bases and server pr
   await ui.getByRole('button',{name:/Crear lobby/}).click();
   await expect(ui.getByRole('button',{name:/Volver al mapa principal/})).toBeVisible();
   expect(await page.evaluate(()=>(window as any).game.saveMap().lobby.objects)).toHaveLength(0);
-  await ui.getByRole('button',{name:'+ Zona'}).click();
+  await ui.getByRole('button',{name:'+ Spawn'}).click();
   await ui.locator('summary').first().click();
   await ui.getByLabel('Rol al aparecer').selectOption({label:'Azul'});
   await page.evaluate(()=>{
@@ -4697,7 +4697,7 @@ test('lobby spaces save both scenes, independent flows, role bases and server pr
   expect((await save()).lobby.objects).toHaveLength(1);
 });
 
-test('published Play runs only the lobby while waiting, then one authoritative match on both browsers',async({page,context})=>{
+async function playFixture(page:import('@playwright/test').Page,context:import('@playwright/test').BrowserContext) {
   const {RoomManager}=await import('../../server/managers/RoomManager');
   const {registerHandlers}=await import('../../server/handlers/Handlers');
   const {MessageRouter}=await import('../../server/handlers/MessageRouter');
@@ -4720,6 +4720,7 @@ test('published Play runs only the lobby while waiting, then one authoritative m
   const join=async()=>{
     const tab=await context.newPage();
     tab.on('pageerror',e=>errors.push(e.message));
+    tab.on('console',m=>{if(m.type()==='error' && m.text().includes('Shader Error')) errors.push(m.text())});
     await tab.routeWebSocket(/:4178\/?\?token=/,socket=>socket.send(JSON.stringify({type:'connected'})));
     await tab.routeWebSocket('**/ws',socket=>{
       const ws:any={readyState:1,send:(s:string)=>socket.send(s),close:()=>socket.close()};
@@ -4735,6 +4736,11 @@ test('published Play runs only the lobby while waiting, then one authoritative m
     await tab.goto('/play/arena',{waitUntil:'domcontentloaded'});
     return tab;
   };
+  return {join,room,errors,data}
+}
+
+test('published Play runs only the lobby while waiting, then one authoritative match on both browsers',async({page,context})=>{
+  const {join,errors}=await playFixture(page,context);
   const a=await join();
   await expect(a.locator('#play-room-status')).toContainText('mínimo 2');
   await a.waitForFunction(()=>(window as any).game.roomDay.flow?.heard?.some(([s]:string[])=>s==='wait'),null,{timeout:8000});
@@ -4751,4 +4757,91 @@ test('published Play runs only the lobby while waiting, then one authoritative m
   }
   expect(errors).toEqual([]);
   await a.close();await b.close();
+});
+
+test('teleport editor creates independent spawns and portals with configurable return and visible label',async({page},info)=>{
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  await menu.getByText('Ajustes de Servidor',{exact:true}).click();
+  const ui=menu.locator('.room-settings');
+  await ui.getByRole('button',{name:'2 vs 2'}).click();
+  await ui.getByRole('button',{name:/Crear lobby/}).click();
+  await ui.getByRole('button',{name:'+ Spawn'}).click();
+  await ui.getByRole('button',{name:'+ Zona'}).click();
+  await expect(ui.getByLabel('Cómo iniciar partidas')).toHaveValue('portals');
+  await expect(ui.getByLabel('Volver al lobby al terminar')).toBeChecked();
+  await expect(ui.locator('.rs-demo')).toContainText('0 / 4');
+  await ui.getByLabel('Aforo del lobby').fill('40');
+  await ui.getByLabel('Aforo del lobby').press('Tab');
+  await expect(ui.locator('.rs-summary')).toContainText('10Partidas completas');
+  await ui.getByLabel('Cantidad personalizada').check();
+  await ui.getByLabel('Jugadores por partida').fill('2');
+  await ui.getByLabel('Jugadores por partida').press('Tab');
+  await ui.getByLabel('Visible en Play').uncheck();
+  const data=await page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap())));
+  expect(data.lobby.objects.map((o:any)=>o.logicProperties.spawnMode)).toEqual(['zone','portal']);
+  expect(data.lobby.objects[1].logicProperties).toMatchObject({portalPlayers:2,showSpawn:false});
+  expect(data.gameConfig.serverSettings).toMatchObject({matchmaking:'portals',returnToLobby:true,lobbyLimit:40});
+  await page.evaluate(data=>(window as any).game.loadMap(data),data);
+  await ui.getByRole('button',{name:/Editar lobby/}).click();
+  const panel=ui.locator('details.rs-portal');
+  if(!await panel.evaluate(el=>(el as HTMLDetailsElement).open)) await panel.locator('summary').click();
+  await expect(panel.getByLabel('Visible en Play')).not.toBeChecked();
+  await panel.getByLabel('Visible en Play').check();
+  await ui.getByRole('button',{name:'+ Zona'}).click();
+  await expect(ui.locator('details.rs-portal')).toHaveCount(2);
+  await ui.getByRole('button',{name:'+ Zona'}).scrollIntoViewIfNeeded();
+  await page.screenshot({path:info.outputPath('editor.png')});
+});
+
+test('teleport Play counts real players on a platform, dispatches, then resets both at the lobby spawn',async({page,context},info)=>{
+  const {data,join,room,errors}=await playFixture(page,context);
+  Object.assign(data.gameConfig.serverSettings,{matchmaking:'portals',lobbyLimit:12,returnToLobby:true,returnDelay:0,countdown:2});
+  data.gameConfig.sequences[1].duration=3;
+  data.gameConfig.sequences[1].next='end';
+  data.gameConfig.sequences.push({type:'end_game',id:'end'});
+  data.lobby.objects[0].logicProperties.capacity=12;
+  data.lobby.objects[0].pos.x=0;
+  for(const [x,name] of [[0,'Duelo'],[-6,'Arena'],[6,'Ronda'],[12,'Oculta']] as const)
+    data.lobby.objects.push({type:'spawn_point',uuid:name,pos:{x,y:.05,z:8},rot:{x:0,y:0,z:0},
+      originalScale:{x:4.8,y:.06,z:4.8,shapeType:'square'},logicProperties:{name,spawnMode:'portal',showSpawn:name!=='Oculta'}});
+  const a=await join();
+  const b=await join();
+  const move=async(tab:typeof page,x:number,z:number)=>tab.evaluate(([x,z])=>{
+    const c=(window as any).game.character;
+    const pos={x,y:.6,z};
+    c.rigidBody.setTranslation(pos,true);
+    c.rigidBody.setNextKinematicTranslation(pos);
+  },[x,z]);
+  try{
+    for(const tab of [a,b]){
+      await expect(tab.locator('#play-room-status')).toContainText('2 presentes');
+      await expect(tab.locator('.portal-badge')).toHaveCount(3);
+    }
+    await b.evaluate(()=>(window as any).game.sceneManager.renderer.setPixelRatio(1));
+    const badge=b.locator('.portal-badge').filter({hasText:'Duelo'});
+    await move(a,-1,8);
+    await expect(badge).toContainText('1 / 2');
+    await expect(badge).toBeVisible();
+    await b.screenshot({path:info.outputPath('portales.png')});
+    await move(b,1,8);
+    await expect(a.locator('#play-room-status')).toContainText('Salida en');
+    await move(a,-1,0);
+    await expect(b.locator('#play-room-status')).not.toContainText('Salida en');
+    await move(a,-1,8);
+    for(const tab of [a,b]){
+      await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.heard?.some(([s]:string[])=>s==='go'),null,{timeout:10000});
+      await expect(tab.locator('.portal-badge')).toHaveCount(0);
+      expect(await tab.evaluate(()=>(window as any).game.networkManager.remotePlayers.size)).toBe(1);
+    }
+    for(const tab of [a,b]){
+      await expect(tab.locator('#play-room-status')).toContainText('2 presentes');
+      await expect(tab.locator('.portal-badge')).toHaveCount(3);
+      await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.heard?.some(([s]:string[])=>s==='wait'),null,{timeout:8000});
+      expect(await tab.evaluate(()=>(window as any).game.character.startPosition.x)).toBe(0);
+    }
+    expect(room.sessions.size).toBe(1);
+    expect(errors).toEqual([]);
+  } finally {await a.close();await b.close()}
 });

@@ -6,6 +6,18 @@ import type { ExtendedWebSocket, GroundItemRecord, OutgoingMessage, PlayerData, 
 import { logger } from "../utils/Logger.js"
 import { CombatTracker } from "../game/CombatTracker.js"
 
+function initialPlayerState(): PlayerData["state"] {
+  return {
+    modelType: "skin",
+    isMoving: false,
+    isCrouching: false,
+    isAttacking: false,
+    isGrounded: true,
+    verticalVelocity: 0,
+    action: "Idle",
+  }
+}
+
 /**
  * RoomManager centralizes all mutable state:
  *  - rooms:       roomId → (playerId → PlayerData)
@@ -67,7 +79,12 @@ export class RoomManager {
 
   resetStage(roomId:string) {
     this.paint.set(roomId,new RoomPaint())
-    this.races.get(roomId)?.finishers.clear()
+    this.races.set(roomId, { session: randomUUID(), finishers: new Map() })
+    this.resumes.get(roomId)?.clear()
+    for(const player of this.rooms.get(roomId)?.values()??[]) {
+      player.state=initialPlayerState()
+      player.rotation=0
+    }
     this.roomGroundItems.delete(roomId)
     this.roomGroundItemUids.delete(roomId)
     this.combat.removeRoom(roomId)
@@ -160,9 +177,14 @@ export class RoomManager {
     const room    = this.getOrCreateRoom(roomId)
     const sockets = this.getOrCreateSockets(roomId)
 
-    if (!room.size) {
+    if (!this.days.has(roomId)) {
       this.resumes.set(roomId, new Map())
-      this.days.set(roomId, new RoomDayCycle(msg => this.broadcast(roomId, msg), () => {
+      this.days.set(roomId, new RoomDayCycle(msg => {
+        this.broadcast(roomId, msg)
+        if (msg.type==="dayState" && msg.status==="finished" && !msg.patch?.error && !msg.flow?.error) {
+          this.sessions.get(roomId)?.finished()
+        }
+      }, () => {
         const session = this.sessions.get(roomId)
         return Array.from(room.values()).filter(p => !session || session.isReady(p.id)).map(p => {
           const seat = session?.seats.get(p.id)
@@ -178,15 +200,7 @@ export class RoomManager {
       name: playerName,
       position,
       rotation: 0,
-      state: {
-        modelType: "skin",
-        isMoving: false,
-        isCrouching: false,
-        isAttacking: false,
-        isGrounded: true,
-        verticalVelocity: 0,
-        action: "Idle",
-      },
+      state: initialPlayerState(),
     })
 
     sockets.set(playerId, ws)
@@ -212,7 +226,11 @@ export class RoomManager {
     this.combat.removePlayer(roomId, playerId)
     this.sessions.get(roomId)?.leave(playerId)
 
-    if (room?.size === 0) {
+    return this.closeIfEmpty(roomId)
+  }
+
+  closeIfEmpty(roomId:string) {
+    if (this.rooms.get(roomId)?.size === 0 && !this.sessions.get(roomId)?.matches.size) {
       this.rooms.delete(roomId)
       this.days.get(roomId)?.dispose()
       this.days.delete(roomId)
@@ -229,6 +247,39 @@ export class RoomManager {
     }
 
     return false
+  }
+
+  // Transfer the live sockets as a batch. All routing (including chat,
+  // projectiles and snapshots) follows ws.roomId on the next message.
+  moveParty(from:string,to:string,ids:string[]) {
+    const players=this.rooms.get(from)!
+    const sockets=this.roomSockets.get(from)!
+    const party=ids.map(id=>({id,name:players.get(id)!.name,ws:sockets.get(id)!}))
+    for(const {id,name,ws} of party) {
+      players.delete(id)
+      sockets.delete(id)
+      this.combat.removePlayer(from,id)
+      ws.roomId=to
+      this.addPlayer(to,id,name,{x:0,y:0,z:0},ws)
+    }
+    for(const {id} of party) this.broadcast(from,{type:"playerLeft",playerId:id})
+  }
+
+  syncParty(roomId:string,ids:string[]) {
+    const party=new Set(ids)
+    const players=this.getRoomPlayers(roomId)
+    const joined=players.filter(p=>party.has(p.id))
+    for(const player of players) {
+      if (party.has(player.id)) {
+        this.sendToPlayer(roomId,player.id,{type:"gameState",players})
+        const ws=this.getSocket(roomId,player.id)!
+        this.paint.get(roomId)?.snapshot(msg=>this.send(ws,msg))
+        const items=this.getGroundItems(roomId)
+        if(items.length) this.send(ws,{type:"groundItemsSync",items})
+      } else {
+        this.sendToPlayer(roomId,player.id,{type:"gameState",players:joined})
+      }
+    }
   }
 
   updatePlayer(

@@ -17,7 +17,27 @@ export interface Spawn {
   role:string
   fallback:boolean
 }
+export type LobbyMode = "single" | "groups" | "portals"
+export interface Portal {
+  id:string
+  name:string
+  position:Point
+  width:number
+  depth:number
+  yaw:number
+  shape:"square"|"circle"
+  height:number
+  players:number
+  delay:number
+  visible:boolean
+  labelHeight:number
+}
+export type QueueState = {id:string; count:number; deadline?:number; boarding?:string[]}
 export interface RoomRules {
+  mode?:LobbyMode
+  lobbyLimit?:number
+  portals?:Portal[]
+  returnDelay?:number
   name:string
   wait:boolean
   minimum:number
@@ -42,8 +62,8 @@ export interface Seat {
 export type StageReady = {type:"stageReady"; stage:Stage; plan?:DayPlan}
 export type RoomEvent =
   | {type:"playDenied"; reason:string}
-  | {type:"playStage"; stage:Stage; seat:Seat; resumed?:Point}
-  | {type:"playStatus"; stage:Stage; count:number; minimum:number; limit:number; deadline?:number; started:boolean}
+  | {type:"playStage"; stage:Stage; seat:Seat; resumed?:Point; resetPeers?:boolean; raceSession?:string; group?:string}
+  | {type:"playStatus"; stage:Stage; count:number; minimum:number; limit:number; deadline?:number; started:boolean; returnAt?:number; queues?:QueueState[]; matches?:number}
   | {type:"stagePlan"; stage:Stage}
 
 function integer(n:number, max:number, min=0) {
@@ -58,8 +78,30 @@ function validSpawns(list:Spawn[]) {
     s.width>0 && s.depth>0 && (s.shape==="square"||s.shape==="circle") &&
     integer(s.capacity,1024,1) && integer(s.order,99999)) && new Set(list.map(s=>s.id)).size===list.length
 }
+export function insidePortal(p:Portal, pos:Point) {
+  if(!pos || ![pos.x,pos.y,pos.z].every(coordinate) || pos.y<p.position.y-.3 || pos.y>p.position.y+p.height) return false
+  const x=pos.x-p.position.x,z=pos.z-p.position.z
+  const u=2*(x*Math.cos(p.yaw)-z*Math.sin(p.yaw))/p.width
+  const v=2*(x*Math.sin(p.yaw)+z*Math.cos(p.yaw))/p.depth
+  return p.shape==="circle" ? u*u+v*v<=1 : Math.max(Math.abs(u),Math.abs(v))<=1
+}
+
+function validPortals(r:RoomRules) {
+  const list=r.portals??[]
+  return Array.isArray(list) && list.length<=128 && list.every(p=>p && p.position && label(p.id) && p.id && label(p.name) &&
+    [p.position.x,p.position.y,p.position.z,p.width,p.depth,p.yaw,p.height,p.labelHeight].every(coordinate) &&
+    p.width>0 && p.depth>0 && p.height>0 && p.labelHeight>0 && ["square","circle"].includes(p.shape) &&
+    integer(p.players,r.limit||1024,1) && integer(p.delay,600) && typeof p.visible==="boolean") &&
+    new Set(list.map(p=>p.id)).size===list.length
+}
+
 export function validRules(r:RoomRules) {
   return !!r && [r.name,r.defaultRole,r.version].every(label) && typeof r.wait==="boolean" && typeof r.late==="boolean" &&
+    (r.mode==null || ["single","groups","portals"].includes(r.mode)) &&
+    (r.returnDelay==null || integer(r.returnDelay,600)) &&
+    (r.lobbyLimit==null || integer(r.lobbyLimit,1024,1)) && validPortals(r) &&
+    (r.mode!=="groups" || (r.lobbyLimit??1024)>=r.minimum) &&
+    (r.mode!=="portals" || (r.portals??[]).every(p=>p.players<=(r.lobbyLimit??1024))) &&
     integer(r.minimum,1024,1) && integer(r.limit,1024) && (!r.limit || r.minimum<=r.limit) &&
     integer(r.delay,600) && ["balanced","ordered","random"].includes(r.distribution) &&
     ["auto","origen","personalizado"].includes(r.fallback) && validSpawns(r.game) && validSpawns(r.lobby)

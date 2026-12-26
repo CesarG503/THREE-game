@@ -466,6 +466,14 @@ export class NetworkManager {
         this.remotePlayers.set(playerId, remotePlayer);
     }
 
+    resetStagePeers() {
+        for (const id of this.remotePlayers.keys()) {
+            this.removeRemotePlayer(id);
+            this.onPlayerLeft?.(id);
+        }
+        this.pendingCircuitStarts.clear();
+    }
+
     removeRemotePlayer(playerId: any) {
         const player = this.remotePlayers.get(playerId);
         if (player) {

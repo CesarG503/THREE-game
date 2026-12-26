@@ -44,6 +44,23 @@ export class ServerSettings {
     g.constructionMenu.refreshLogicList()
     this.render()
   }
+  private addPortal() {
+    const rules=roomRules(this.game.saveMap())
+    const zones=this.objects.filter((o:any)=>o.userData.logicProperties?.spawnMode==="portal")
+    const n=zones.length
+    if(n>=128) return
+    const uuid=crypto.randomUUID()
+    // Keep the entrances clear of the default lobby spawn at the origin.
+    const x=[0,-6,6,-12,12][n%5],z=8+6*Math.floor(n/5)
+    this.game._loadSingleMapObject({type:"spawn_point",uuid,color:0x32c5dd,
+      originalScale:{x:4.8,y:.06,z:4.8,shapeType:"square"},pos:{x,y:.05,z},rot:{x:0,y:0,z:0},
+      logicProperties:{name:"Partida "+(n+1),spawnMode:"portal",showSpawn:true,portalPlayers:rules.minimum,
+        portalDelay:rules.delay,portalHeight:3,labelHeight:3}})
+    this.expanded=uuid
+    this.game.constructionMenu.refreshLogicList()
+    this.change({lobbyMode:true,matchmaking:"portals",returnToLobby:this.config.returnToLobby??true})
+    this.panel.contentServerSettings.querySelector("details[open]")?.scrollIntoView({block:"nearest"})
+  }
   private example(duel:boolean){
     if(!duel){
       this.change({matchName:"Mundo abierto",lobbyMode:false,allowLateJoin:true,waitFull:false,
@@ -126,6 +143,29 @@ export class ServerSettings {
       row.append(el("span","",name),input)
       left.append(row)
     }
+    const shared=rules.mode!=="single"
+    const lobbyFields=()=>{
+      left.append(el("h4","","Organización del lobby"))
+      field("Cómo iniciar partidas","matchmaking",rules.mode,{single:"Sala convencional",groups:"Grupos automáticos",portals:"Zonas de teletransporte"})
+      if(shared) {
+        const min=rules.mode==="portals" && rules.portals?.length?Math.max(...rules.portals.map(p=>p.players)):rules.minimum
+        field("Aforo del lobby","lobbyLimit",rules.lobbyLimit,undefined,min)
+        left.append(el("p","rs-note",rules.mode==="groups"?
+          "Se crea una partida independiente por cada "+rules.minimum+" jugadores, en orden de entrada.":
+          "Entra en una zona para formar un grupo. Sal de ella para abandonar la cola. Cada grupo viaja a su propia copia del mapa principal."))
+        if(rules.mode==="portals" && !rules.portals?.length) left.append(el("p","rs-alert","Faltan zonas activas. En el lobby, usa + Zona para crear una o elige Grupos automáticos."))
+      } else left.append(el("p","rs-note","Una partida para toda la sala. Empieza con "+rules.minimum+" jugadores y admite "+(rules.limit||"plazas sin límite")+"."))
+      field("Volver al lobby al terminar","returnToLobby",s.returnToLobby===true)
+      if(s.returnToLobby){
+        field("Regreso en segundos","returnDelay",rules.returnDelay,undefined,0,600)
+        left.append(el("p","rs-note","Al finalizar las secuencias del juego se reinicia la ronda."+(shared?" Se reserva plaza en el lobby para quienes están jugando.":"")))
+      }
+    }
+    if(editing){
+      field("Modo Sala (Esperar que se llene)","lobbyMode",rules.wait)
+      if(rules.wait) lobbyFields()
+      else left.append(el("p","rs-alert","El modo sala está desactivado. Play comenzará en el mapa principal."))
+    }
     if(!editing){
       left.append(el("h4","","Acceso y comienzo"))
       field("Nombre de la partida","matchName",rules.name)
@@ -138,9 +178,10 @@ export class ServerSettings {
         if(rules.limit) field("Esperar al aforo completo","waitFull",!!s.waitFull)
         if(!s.waitFull || !rules.limit) field("Mínimo para empezar","minPlayers",rules.minimum,undefined,1,rules.limit||1024)
         field("Cuenta atrás (s)","countdown",rules.delay,undefined,0,600)
+        lobbyFields()
         if(!spaces.hasLobby) left.append(el("p","rs-note","La espera usa el escenario principal sin ejecutar sus secuencias. Crea un lobby para personalizarla."))
       }
-      field("Permitir entradas tardías","allowLateJoin",rules.late)
+      if(!shared) field("Permitir entradas tardías","allowLateJoin",rules.late)
       field("Gravedad (m/s²)","globalGravity",s.globalGravity??50,undefined,0,200)
       left.append(el("h4","","Aparición y equipos"))
       field("Reparto","distribution",rules.distribution,{balanced:"Equilibrar equipos",ordered:"Por orden",random:"Al azar"})
@@ -153,20 +194,32 @@ export class ServerSettings {
     }
     const slots=editing?left:right
     const head=el("div","rs-header")
-    head.append(el("h4","",editing?"Entradas al lobby":"Puntos y zonas"),button("+ Zona",()=>this.addSpawn("Zona "+(this.objects.length+1))))
+    head.append(el("h4","",editing?"Lobby":"Puntos y zonas"))
+    if(editing){
+      head.append(button("+ Spawn",()=>this.addSpawn("Entrada "+(rules.lobby.length+1))),button("+ Zona",()=>this.addPortal(),"rs-add-portal"))
+    } else head.append(button("+ Zona",()=>this.addSpawn("Zona "+(this.objects.length+1))))
     slots.append(head)
-    if(!this.objects.length) slots.append(el("p","rs-note","Añade una zona para reunir a quienes entren o coloca un Punto de Spawn desde Lógica Interactiva."))
+    if(editing) slots.append(el("p","rs-note","Spawn define dónde aparecen los jugadores. Zona crea un teletransporte y activa el inicio por zonas."))
+    if(!editing && !this.objects.length) slots.append(el("p","rs-note","Añade una zona para reunir a quienes entren o coloca un Punto de Spawn desde Lógica Interactiva."))
     for(const obj of this.objects){
       const d=obj.userData,p=d.logicProperties??={}
       const item=el("details")
       const excluded=!editing && (s.duelOnly && !p.exampleDuel || s.skipDuelBases && p.exampleDuel)
-      const summary=el("summary","",[(p.name||d.customName||"Spawn"),p.spawnMode==="zone"?"Zona":"Punto",
-        excluded?"Excluido":p.enabled===false?"Inactivo":p.isDefault?"Reserva":p.capacity??1,p.team?"Equipo "+p.team:"Sin equipo"].join(" · "))
+      const portal=rules.portals?.find(z=>z.id===d.uuid)
+      const summary=el("summary","",p.spawnMode==="portal"?
+        "↗ "+p.name+" · "+(portal?portal.players+" jugadores · "+portal.delay+" s":"Inactiva"):[(p.name||d.customName||"Spawn"),p.spawnMode==="zone"?"Zona de aparición":"Punto",
+        excluded?"Excluido":p.enabled===false?"Inactivo":p.isDefault?"Reserva":(p.capacity??1)+" plazas",p.team?"Equipo "+p.team:"Sin equipo"].join(" · "))
       item.append(summary)
+      if(portal) item.className="rs-portal"
       item.open=this.expanded===d.uuid
       const populate=()=>{
         if(!item.open||item.childElementCount>1) return
         this.expanded=d.uuid
+        if(portal){
+          const demo=el("div","rs-demo")
+          demo.append(el("small","","MAPA PRINCIPAL"),el("strong","",portal.name),el("span","","0 / "+portal.players+" · Esperando jugadores"))
+          item.append(demo)
+        }
         spawnSettings(g,item,p,()=>{g.broadcastObjectUpdate(obj);this.render()})
       }
       item.ontoggle=()=>{if(item.open) populate();else if(this.expanded===d.uuid)this.expanded=undefined}
@@ -184,6 +237,16 @@ export class ServerSettings {
     heading.append(el("span","","Jugadores"),sample)
     preview.append(heading)
     const count=+sample.value
+    if(editing && shared) {
+      const example=el("div","rs-summary")
+      const size=rules.minimum, total=rules.lobbyLimit!
+      for(const [n,title] of [[total,"Aforo"],[size,"Por grupo"],[Math.floor(total/size),"Partidas completas"]]){
+        const stat=el("div")
+        stat.append(el("strong","",String(n)),el("span","",String(title)))
+        example.append(stat)
+      }
+      preview.append(example,el("p","rs-note","Ejemplo con la configuración principal. Cada zona puede usar su propia cantidad."))
+    }
     const info=rules.wait?"Inicio con "+rules.minimum+" · "+rules.delay+" s de cuenta atrás":"Inicio inmediato"
     preview.append(el("p","rs-note",info+" · "+(rules.limit?rules.limit+" plazas":"Sin límite")))
     const assigned:Seat[]=[]

@@ -1030,5 +1030,6 @@ export function animate(this: any) {
 	this.sceneManager.renderer.clear();
 	if (this.dayCycle?.linked) this.updateEnvironmentLighting?.();
 	this.sceneManager.update();
+	this.playSession?.renderPortals();
 	this.renderOrientationGizmo();
 }

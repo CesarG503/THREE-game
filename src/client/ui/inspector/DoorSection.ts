@@ -91,4 +91,6 @@ export function createDoorSection(inspector: any): void {
         row.appendChild(select);
         section.appendChild(row);
     });
+    // What makes it a door goes before what any piece has.
+    inspector.content.prepend(inspector.doorSection);
 }

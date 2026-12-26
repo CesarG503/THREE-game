@@ -299,9 +299,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 					place = createPlace(object, "work", this.ctx.game.sceneManager.camera.position, (point) => pickFloor(this.ctx.game.world, new THREE.Ray(point.clone().setY(point.y + 0.6), new THREE.Vector3(0, -1, 0)), 6).point?.y ?? null);
 					this.ctx.editor.applyPlaceEdit(object, "Crear lugar", [place]);
 				}
-				const before = new Set(this.routine.points.map((point) => point.id));
-				this.edit("Agregar lugar a la ruta", addPoint(this.ctx.definition, this.routine.id, { objectId: object.userData.uuid, placeId: place.id }));
-				this.selectPoint(this.routine.points.find((point) => !before.has(point.id))?.id ?? null);
+				this.autoRoute.enqueue(toWorld(object, place.approach), { objectId: object.userData.uuid, placeId: place.id }, undefined, (id) => this.selectPoint(id));
 			},
 			onEnd: () => this.ctx.refresh(),
 		});

@@ -144,3 +144,13 @@ test('strolls around a place of a real map, avoids its wall and is one step to u
 	const island = new R.World({ x: 0, y: -9.81, z: 0 }); island.createCollider(R.ColliderDesc.cuboid(1, 0.1, 1).setTranslation(0, -0.1, 0)); island.step();
 	const alone = setup({ world: island }); alone.auto.strollAround(V(0)); alone.frames(); assert.equal(alone.status.text, 'Acá no hay lugar para pasear');
 });
+
+test('a destination asked for from a button also gets its way, and says which point it became once it is there', () => {
+	const s = setup({ slow: 3 }), added = [];
+	s.auto.enqueue(V(4)); s.auto.enqueue(V(8), undefined, undefined, (id) => added.push(id));
+	assert.deepEqual(added, []);
+	s.frames();
+	assert.equal(s.shape(), '· 4 · 8'); assert.deepEqual(added, [s.route.points.at(-1).id]);
+	const none = setup({ blocked: () => true }); none.auto.enqueue(V(4), undefined, undefined, (id) => added.push(id)); none.frames();
+	assert.equal(added.length, 1);
+});

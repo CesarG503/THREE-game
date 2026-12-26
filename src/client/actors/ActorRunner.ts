@@ -25,6 +25,8 @@ export interface ActorWorld {
 	status(text: string, level: 'info' | 'warn'): void;
 }
 
+/** The same height the editor accepts when it checks a walk. */
+const OTHER_FLOOR = 1.2;
 type Phase = 'idle' | 'walking' | 'claiming' | 'using' | 'turning' | 'sitting' | 'rising' | 'actions' | 'returning' | 'waiting' | 'blocked' | 'interrupted' | 'finished';
 export interface ActorRunnerState { phase: Phase; routineId: string | null; pointIndex: number; actionId: string | null; label: string }
 type Context = { routine: ActorRoutine; index: number; direction: number; phase: Phase; actionIndex: number; remaining: number; actionStarted: boolean; failures: number; moved: boolean; pause: number; claimTime: number };
@@ -120,7 +122,9 @@ export class ActorRunner {
 		const target = c.phase === 'using' ? place!.use : c.phase === 'returning' ? place!.approach : place?.approach ?? point.pos;
 		if (!target) { this.world.status('El punto no tiene posición.', 'warn'); this.next(false); return true; }
 		if (this.retryDelay > 0) { this.retryDelay = Math.max(0, this.retryDelay - dt); if (this.retryDelay > 0) return true; }
-		const before = { ...this.world.position() }; const result = this.world.moveTowards(target, this.definition.speed, dt); const after = { ...this.world.position() };
+		const before = { ...this.world.position() }; let result = this.world.moveTowards(target, this.definition.speed, dt); const after = { ...this.world.position() };
+		// Right under or over the place is not the place.
+		if (place && result.arrived && Math.abs(after.y - target.y) > OTHER_FLOOR) result = { arrived: false, blocked: true };
 		if (distance(before, after) > 1e-5) c.moved = true;
 		const dx = after.x-before.x, dy = after.y-before.y, dz = after.z-before.z;
 		const passed = (target.x-before.x)*dx + (target.y-before.y)*dy + (target.z-before.z)*dz >= (target.x-before.x)**2 + (target.y-before.y)**2 + (target.z-before.z)**2;

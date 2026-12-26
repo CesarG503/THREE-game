@@ -63,3 +63,9 @@ test('a seat: goes down after turning, does its cards seated, gets up before lea
  // Without a seat nothing changes.
  const w3 = seat(); delete w3.places.seat; const r3 = new ActorRunner(definition(routine([place([signal('hello')])])), w3); until(r3, () => r3.state.phase === 'finished'); assert.ok(!w3.events.includes('down'));
 });
+
+test('standing right under a place on the floor above is not being there', () => {
+  const shared = new Map(), w = world(shared); w.places = { approach: { x: 1, y: 3, z: 0 }, use: { x: 2, y: 3, z: 0 }, yaw: 1, enabled: true };
+  const r = new ActorRunner(definition(routine([place([signal('used')])])), w);
+  until(r, () => r.state.phase === 'blocked'); assert.equal(shared.size, 0); assert.ok(!w.events.includes('used'));
+});

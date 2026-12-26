@@ -43,9 +43,10 @@ const SAME_SPOT = 0.3;
 const FULL = `Una ruta puede tener hasta ${ACTOR_LIMITS.points} puntos, contando los tramos automáticos`;
 const STROLL_SPOTS = 5;
 
+interface Destination { at: THREE.Vector3; place?: Place; auto: boolean; plan: WalkPlan | null; added?: (pointId: string) => void }
 /** Works out the corners of a route a little on every frame and hands them over as one edit. */
 export class ActorAutoRoute {
-	private queue: { at: THREE.Vector3; place?: Place; auto: boolean; plan: WalkPlan | null }[] = [];
+	private queue: Destination[] = [];
 	private task: { work: Work<string | void>; started: number } | null = null;
 	/** The route all this is about. Any change made by someone else makes it worthless. */
 	private key = "";
@@ -57,10 +58,10 @@ export class ActorAutoRoute {
 	cancel() { this.queue = []; this.task = null; this.cancelPreview(); this.host.status(null); }
 
 	// ---- orders ----
-	enqueue(at: THREE.Vector3, place?: Place, auto = this.host.automatic()) {
+	enqueue(at: THREE.Vector3, place?: Place, auto = this.host.automatic(), added?: (pointId: string) => void) {
 		if (!this.busy) this.key = this.signature();
 		const known = auto && !this.busy && this.hovered?.key === this.key && this.hovered.at.distanceTo(at) <= SAME_SPOT ? this.hovered.plan : null;
-		this.queue.push({ at: known ? this.hovered!.at : at.clone(), place, auto, plan: known });
+		this.queue.push({ at: known ? this.hovered!.at : at.clone(), place, auto, plan: known, added });
 		this.cancelPreview(); this.host.status(null);
 		this.advance(FRAME_MS);
 	}
@@ -149,7 +150,7 @@ export class ActorAutoRoute {
 	}
 	private explain(stretch: Stretch, plan: WalkPlan) { return `${stretch.name}: ${plan.reason.charAt(0).toLowerCase()}${plan.reason.slice(1)}`; }
 
-	private *destination(item: { at: THREE.Vector3; place?: Place; auto: boolean; plan: WalkPlan | null }): Work<string | void> {
+	private *destination(item: Destination): Work<string | void> {
 		const { host } = this, routine = host.routine(), last = ownPoints(routine).at(-1), start = this.lastStop();
 		// The corners of the way back to the first point are no longer the end of the route.
 		const open = setAutoCorners(host.definition(), routine.id, last?.id ?? null, []);
@@ -169,6 +170,7 @@ export class ActorAutoRoute {
 			if (plan.ok) next = setAutoCorners(next, routine.id, closing.after, plan.via); else problem = this.explain(closing, plan);
 		}
 		host.edit("Agregar destino", next);
+		item.added?.(ownPoints(this.routineOf(next)).at(-1)!.id);
 		return problem;
 	}
 	private *replan(definition: ActorDefinition, stretches: Stretch[], commit: (next: ActorDefinition) => void): Work<string | void> {

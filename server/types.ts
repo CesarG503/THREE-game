@@ -52,6 +52,9 @@ export interface ExtendedWebSocket extends WebSocket {
   editor?: boolean
   playerId?: string
   roomId?: string
+  /** Account behind the player, taken from its session. Null for guests. */
+  userId?: string | null
+  joining?: boolean
 }
 
 // ── Incoming Messages ─────────────────────────────
@@ -64,6 +67,8 @@ export interface JoinRoomMessage extends BaseMessage {
   editor?: boolean
   roomId?: string
   playerName?: string
+  /** Session token, so the server knows the account without trusting an id sent by the client. */
+  token?: string
 }
 
 export interface PlayerUpdateMessage extends BaseMessage {
@@ -247,6 +252,11 @@ export interface WelcomeMessage extends BaseMessage {
   playerName: string
 }
 
+export interface JoinRejectedMessage extends BaseMessage {
+  type: "joinRejected"
+  reason: import("./shared/platformContract.js").JoinRejection
+}
+
 export interface GameStateMessage extends BaseMessage {
   type: "gameState"
   players: PlayerData[]
@@ -273,6 +283,7 @@ export interface RequestMapSyncMessage extends BaseMessage {
 export type OutgoingMessage =
   | import("./shared/PaintGrid.js").PaintMessage
   | WelcomeMessage
+  | JoinRejectedMessage
   | GameStateMessage
   | GroundItemsSyncMessage
   | PlayerJoinedMessage

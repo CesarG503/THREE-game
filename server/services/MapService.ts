@@ -2,6 +2,8 @@ import { AssetKind, Prisma, type Prisma as PrismaTypes } from "@prisma/client"
 import { prisma } from "../db/prisma.js"
 import { assertAssetUsable } from "./AssetService.js"
 import { AuthError } from "./AuthService.js"
+import { parseIdentity, readIdentity } from "../platform/GameIdentity.js"
+import { forgetCatalog } from "../platform/catalogSnapshot.js"
 import { validateMapMotion } from "./ViperMotionValidation.js"
 
 export interface MapWriteInput {
@@ -11,6 +13,7 @@ export interface MapWriteInput {
   data?: unknown
   notes?: unknown
   coverAssetId?: unknown
+  identity?: unknown
 }
 
 export async function listMaps(scope: string | null, userId: string | null) {
@@ -99,6 +102,7 @@ export async function createMap(input: MapWriteInput, ownerId: string) {
   const description = normalizeDescription(input.description)
   const isPublished = normalizeBoolean(input.isPublished, false)
   const data = normalizeMapData(input.data)
+  const identity = input.identity === undefined ? {} : parseIdentity(input.identity)
   const notes = normalizeNotes(input.notes) ?? "Version inicial"
   const coverAssetId = normalizeCoverAssetId(input.coverAssetId)
   const slug = await createUniqueSlug(name)
@@ -116,6 +120,8 @@ export async function createMap(input: MapWriteInput, ownerId: string) {
         ownerId,
         coverAssetId,
         isPublished,
+        publishedAt: isPublished ? new Date() : null,
+        ...identity,
       },
     })
 
@@ -135,6 +141,7 @@ export async function createMap(input: MapWriteInput, ownerId: string) {
     })
   }, MAP_WRITE_TRANSACTION)
 
+  forgetCatalog()
   return toMapDto(created, true)
 }
 
@@ -163,6 +170,7 @@ export async function updateMap(identifier: string, input: MapWriteInput, ownerI
   const description = input.description === undefined ? undefined : normalizeDescription(input.description)
   const isPublished = input.isPublished === undefined ? undefined : normalizeBoolean(input.isPublished, false)
   const coverAssetId = input.coverAssetId === undefined ? undefined : normalizeCoverAssetId(input.coverAssetId)
+  const identity = input.identity === undefined ? {} : parseIdentity(input.identity)
   const shouldCreateVersion = input.data !== undefined
   let payloadBytes = 0
   const normalizeStartedAt = performance.now()
@@ -191,12 +199,15 @@ export async function updateMap(identifier: string, input: MapWriteInput, ownerI
       currentVersionId = version.id
     }
 
+    if (isPublished) await tx.gameMap.updateMany({ where: { id: existing.id, publishedAt: null }, data: { publishedAt: new Date() } })
+
     return tx.gameMap.update({
       where: { id: existing.id },
       data: {
         ...(name !== undefined ? { name } : {}),
         ...(description !== undefined ? { description } : {}),
         ...(isPublished !== undefined ? { isPublished } : {}),
+        ...identity,
         ...(coverAssetId !== undefined ? { coverAssetId } : {}),
         ...(currentVersionId !== existing.currentVersionId ? { currentVersionId } : {}),
       },
@@ -204,6 +215,7 @@ export async function updateMap(identifier: string, input: MapWriteInput, ownerI
     })
   }, MAP_WRITE_TRANSACTION)
 
+  forgetCatalog()
   const transactionMs = performance.now() - transactionStartedAt
   const result = shouldCreateVersion
     ? toMapDto(updated, false, countObjects(data))
@@ -230,6 +242,7 @@ export async function deleteMap(identifier: string, ownerId: string) {
   assertOwnsMap(map.ownerId, ownerId)
 
   await prisma.gameMap.delete({ where: { id: map.id } })
+  forgetCatalog()
   return { ok: true }
 }
 
@@ -343,6 +356,8 @@ function toMapDto(map: MapWithInclude | MapListWithInclude | MapSaveWithInclude,
     name: map.name,
     description: map.description,
     isPublished: map.isPublished,
+    identity: readIdentity(map),
+    publishedAt: map.publishedAt ?? null,
     ownerId: map.ownerId,
     owner: map.owner,
     coverAssetId: map.coverAssetId,

@@ -300,6 +300,8 @@ model FriendRequest {
   status     FriendRequestStatus @default(PENDING)
   createdAt  DateTime            @default(now())
   updatedAt  DateTime            @updatedAt
+  /// Set when the sender cancels a request that was already rejected: it leaves their list, the cooldown stays.
+  withdrawnAt DateTime?
   sender     User                @relation("FriendRequestSender", fields: [senderId], references: [id], onDelete: Cascade)
   receiver   User                @relation("FriendRequestReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
 

@@ -1,3 +1,4 @@
+import { createDoorSection } from "./inspector/DoorSection";
 import { rimInspector } from "./RimPanel";
 import {normalizeSubsurface} from "../fx/SubsurfaceMaterial";
 // @ts-nocheck
@@ -1267,6 +1268,7 @@ export class ObjectInspector {
         }
         if (this.transformGizmo?.target && this.selectedObject !== object) this.transformGizmo.detach()
         this.selectedObject = object
+        createDoorSection(this)
         this.isVisible = true
         this.container.style.display = 'flex'
 

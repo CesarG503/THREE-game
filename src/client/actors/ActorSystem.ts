@@ -1,3 +1,4 @@
+import { liftLandings, liftOf, nearestLanding, rideLift, type Ride } from "../utils/Lifts";
 import { clipFor, SEAT_DROP, SEAT_SECONDS, seated, SIT } from "./seating";
 import { startRelativeSequence } from "../utils/RelativeMotion";
 import { fadeCharacter, fadeStep } from "../camera/characterFade";
@@ -26,6 +27,7 @@ interface Entry {
 	idle: boolean;
 	/** Sitting: from the spot in front (0) to the seat (1). */
 	seat: { from: THREE.Vector3; to: THREE.Vector3; part: number } | null;
+	ride: Ride | null;
 	fade?: number;
 	loadWait: number;
 	floorWait: number;
@@ -330,11 +332,14 @@ export class ActorSystem {
 		for (const door of this.doors) {
 			if (now - (this.doorAsked.get(door) ?? -Infinity) < 1000 || !walksThrough(door, entry.body.position, target)) continue;
 			this.doorAsked.set(door, now);
-			const id = door.userData.uuid as string;
-			if (this.simulating) { this.sendSignal(entry.object.userData.uuid, id); continue; }
-			// Trying a routine in the editor sends no signals, but the door is part of the walk.
-			for (const piece of this.objects.values()) for (const sequence of piece.userData.logicProperties?.hinge ? piece.userData.logicProperties.sequences ?? [] : []) if (sequence.relative && sequence.triggerSignals?.includes(id)) startRelativeSequence(piece, sequence);
+			this.press(entry, door.userData.uuid);
 		}
+	}
+	/** Uses a door or a button of the map. */
+	private press(entry: Entry, id: string) {
+		if (this.simulating) { this.sendSignal(entry.object.userData.uuid, id); return; }
+		// Trying a routine in the editor sends no signals, but doors and lifts are part of the walk.
+		for (const piece of this.objects.values()) for (const sequence of piece.userData.logicProperties?.sequences ?? []) if (sequence.relative && sequence.triggerSignals?.includes(id)) startRelativeSequence(piece, sequence);
 	}
 	private sendSignal(uuid: string, signal: string) {
 		if (!signal) return;
@@ -497,6 +502,17 @@ export class ActorSystem {
 				const key = `${objectId}:${placeId}`;
 				if (this.reservations.get(key) === uuid) this.reservations.delete(key);
 			},
+			ride: (action, dt) => {
+				const cabin = action && this.objects.get(action.objectId);
+				if (!cabin || !liftOf(cabin)) { entry.ride = null; return "failed"; }
+				const { body } = entry;
+				if (entry.ride?.key !== action.id) entry.ride = { key: action.id, from: nearestLanding(liftLandings(cabin), body.position.y), step: "call", time: 0, asked: 0, still: 2, height: 0 };
+				const state = rideLift(entry.ride, cabin, (id) => this.objects.get(id), action.stop, {
+					position: body.position, walk: (target) => body.moveTowards(target, entry.definition.speed, dt).arrived, hold: (at) => body.hold(at), press: (id) => this.press(entry, id),
+				}, dt);
+				if (state !== "going") entry.ride = null;
+				return state;
+			},
 			say: (text, seconds) => this.speak(uuid, text, seconds),
 			showShot: (actionId, shot) => this.offerShot(uuid, actionId, shot),
 			openTalk: (id, seconds) => { for (const cb of [...this.talkListeners]) cb(uuid, id, seconds); },
@@ -555,7 +571,7 @@ export class ActorSystem {
 	private updateIdle(entry: Entry, running: boolean) {
 		const { phase, routineId, pointIndex, actionId } = entry.runner.state;
 		const action = entry.definition.routines.find((r) => r.id === routineId)?.points[pointIndex]?.actions.find((a) => a.id === actionId);
-		const busy = running && (phase === "walking" || phase === "using" || phase === "returning" || (phase === "rising" && (entry.seat?.part ?? 0) < 0.6) || action?.type === "emote" || (action?.type === "shot" && !!action.shot.emoteId) || (!!entry.gesture && !entry.gesture.look));
+		const busy = running && (phase === "walking" || phase === "using" || phase === "returning" || (phase === "rising" && (entry.seat?.part ?? 0) < 0.6) || action?.type === "emote" || action?.type === "ride" || (action?.type === "shot" && !!action.shot.emoteId) || (!!entry.gesture && !entry.gesture.look));
 		const free = !busy && !entry.shotEmote && !entry.body.loading;
 		if (free && !entry.idle) {
 			const clip = entry.seat ? SIT : findEmote(this.game, entry.definition.idleEmoteId);
@@ -581,7 +597,7 @@ export class ActorSystem {
 	}
 	private add(uuid: string, object: THREE.Object3D, scene: THREE.Scene) {
 		const definition = normalizeActor(object.userData.logicProperties?.actor);
-		const entry = { object, body: new ActorBody(scene, this.game.world), definition, raw: null, emotes: null, home: new THREE.Vector3(), homeRotation: new THREE.Quaternion(), idle: false, seat: null, loadWait: 0, floorWait: 0, talking: null, gesture: null, talker: null, emote: null, shotEmote: false, shotSeen: "", remote: null, sent: "" } as unknown as Entry;
+		const entry = { object, body: new ActorBody(scene, this.game.world), definition, raw: null, emotes: null, home: new THREE.Vector3(), homeRotation: new THREE.Quaternion(), idle: false, seat: null, ride: null, loadWait: 0, floorWait: 0, talking: null, gesture: null, talker: null, emote: null, shotEmote: false, shotSeen: "", remote: null, sent: "" } as unknown as Entry;
 		entry.body.onLoadError = () => this.log(uuid, "No se pudo cargar el modelo; se usa la apariencia básica.", "warn");
 		this.createBrain(entry);
 		this.actors.set(uuid, entry);

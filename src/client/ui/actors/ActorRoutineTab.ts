@@ -1,3 +1,4 @@
+import { liftLandings, liftOf, nearestLanding } from "../../utils/Lifts";
 import * as THREE from "three";
 import { ACTOR_LIMITS, MAIN_ROUTINE_ID, findActorIssues, ownPointAt, ownPoints, type ActorAction, type ActorDefinition, type ActorPlace, type ActorRoutePoint, type ActorRoutine } from "../../../../server/shared/actorContract";
 import { ActorAutoRoute } from "./ActorAutoRoute";
@@ -9,7 +10,7 @@ import { placeFields, placeHandles } from "./ActorPlacePanel";
 import { ACTION_INFO, describeAction } from "./actorDescribe";
 import type { EditSession } from "./actorEditing";
 import { createPlace, objectPlaces, toWorld, worldYaw } from "./actorPlaces";
-import { pointSpot, RouteChecker, routeLegs, type RouteLeg } from "./actorRoute";
+import { pointExit, pointSpot, RouteChecker, routeLegs, type RouteLeg } from "./actorRoute";
 import { addAction, addPoint, addRoutine, duplicateAction, movePoint, removeAction, removePoint, removeRoutine, reorderAction, reorderPoint, setPointStop, dropCorners, hasCorners, neighbours, updateAction, updateRoutine } from "./actorRouteEdit";
 import { mapSignals } from "./actorSignals";
 import { shotFields } from "./ActorShotFields";
@@ -56,7 +57,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 		this.checker = new RouteChecker(ctx.game.world);
 		this.autoRoute = new ActorAutoRoute({
 			world: this.ctx.game.world, automatic: () => this.ctx.routeAuto, definition: () => this.ctx.definition, routine: () => this.routine,
-			home: () => this.ctx.object.position, spot: point => pointSpot(point, this.findObject)?.at ?? null,
+			home: () => this.ctx.object.position, spot: point => pointSpot(point, this.findObject)?.at ?? null, exit: point => pointExit(point, this.findObject),
 			edit: (label, next) => this.edit(label, next), extendLastEdit: () => this.ctx.editor.extendActorEdit(this.ctx.object), now: () => performance.now(),
 			status: status => { const changed = this.routeStatus?.text !== status?.text || this.routeStatus?.tone !== status?.tone; this.routeStatus = status; this.ctx.overlay.setPickStatus(status?.text ?? null, status?.tone === "error"); if (changed && this.ctx.object) this.ctx.refresh(); },
 			preview: (at, plan) => this.ctx.overlay.setRoutePreview(at, plan, this.ctx.definition.speed),
@@ -389,6 +390,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 			this.menuFor = null;
 			this.actionId = next.routines.find((item) => item.id === this.routine.id)!.points.find((item) => item.id === point.id)!.actions.find((action) => !before.has(action.id))?.id ?? null;
 			this.edit("Agregar acción", next);
+			if (type === "ride" && this.actionId) this.takeLift(point.id, this.actionId, this.lifts(point)[0]);
 		} } }, el("b", {}, ACTION_INFO[type].label), el("small", {}, ACTION_INFO[type].hint))),
 			el("button", { key: "menu-end", on: { click: () => { this.menuFor = null; this.ctx.refresh(); } } }, "Cancelar"));
 	}
@@ -410,6 +412,21 @@ export class ActorRoutineTab implements ActorPanelTab {
 				button("Quitar acción", () => this.edit("Quitar acción", removeAction(definition, routine.id, point.id, action.id)), { icon: "trash", iconOnly: true, class: "ghost", key: `adel:${action.id}` })),
 			open && el("div", { class: "va-fields" }, ...this.actionFields(point, action),
 				point.actions.length < ACTOR_LIMITS.actionsPerPoint && button("Duplicar acción", () => this.edit("Duplicar acción", duplicateAction(definition, routine.id, point.id, action.id)), { icon: "copy", key: `acopy:${action.id}` }), issue && el("span", { class: "va-hint" }, issue.message)));
+	}
+	/** Lifts of the map, nearest first. */
+	private lifts(point: ActorRoutePoint): THREE.Object3D[] {
+		const at = pointSpot(point, this.findObject)?.at ?? this.ctx.object.position;
+		return this.ctx.game.sceneManager.scene.children.filter((object: any) => liftOf(object)).sort((a: THREE.Object3D, b: THREE.Object3D) => a.position.distanceTo(at) - b.position.distanceTo(at));
+	}
+	/** Links a card to a lift. A plain point goes to its door, which is where it has to be. */
+	private takeLift(pointId: string, actionId: string, lift: THREE.Object3D | undefined, stop?: number) {
+		const { routine } = this, point = routine.points.find((item) => item.id === pointId), landings = liftLandings(lift);
+		if (!lift || !point || !landings.length) return;
+		const near = nearestLanding(landings, pointSpot(point, this.findObject)?.at.y ?? 0), { x, y, z } = landings[near]!.landing;
+		let next = updateAction(this.ctx.definition, routine.id, pointId, actionId, { objectId: lift.userData.uuid, stop: stop ?? (near === landings.length - 1 ? 0 : near + 1) });
+		if (point.kind === "world") next = movePoint(next, routine.id, pointId, { x, y, z });
+		this.edit("Tomar el ascensor", next);
+		if (this.ctx.routeAuto) this.autoRoute.repair([pointId]);
 	}
 	private actionFields(point: ActorRoutePoint, action: ActorAction): (HTMLElement | null)[] {
 		const { definition, game } = this.ctx, { routine } = this;
@@ -443,6 +460,13 @@ export class ActorRoutineTab implements ActorPanelTab {
 			case "routine": return definition.routines.length > 1
 				? [select({ label: "Rutina", key: `goto:${action.id}`, value: action.routineId, choices: definition.routines.filter((item) => item.id !== routine.id).map((item) => ({ value: item.id, label: item.name })), onPick: (routineId) => save({ routineId }) })]
 				: [el("div", { class: "va-note" }, "Creá otra rutina con el botón + de arriba para poder elegirla acá.")];
+			case "ride": {
+				const lifts = this.lifts(point), landings = liftLandings(this.findObject(action.objectId));
+				if (!lifts.length) return [el("div", { class: "va-note" }, "No hay ascensores en el mapa. Insertá uno desde Prefabs.")];
+				return [
+					lifts.length > 1 || !landings.length ? select({ label: "Ascensor", key: `lift:${action.id}`, value: action.objectId, choices: [...(landings.length ? [] : [{ value: "", label: "Elegí uno" }]), ...lifts.map((lift, i) => ({ value: lift.userData.uuid as string, label: i ? `Ascensor ${i + 1}` : "El más cercano" }))], onPick: (id) => this.takeLift(point.id, action.id, lifts.find((lift) => lift.userData.uuid === id)) }) : null,
+					landings.length ? select({ label: "Hasta el piso", key: `stop:${action.id}`, value: String(action.stop), choices: landings.map((_, i) => ({ value: String(i), label: `Piso ${i}` })), onPick: (stop) => this.takeLift(point.id, action.id, this.findObject(action.objectId) ?? undefined, Number(stop)) }) : null];
+			}
 			case "signal": return [signalField(game, `signal:${action.id}`, action.signal, (signal) => save({ signal }))];
 		}
 	}

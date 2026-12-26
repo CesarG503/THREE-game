@@ -39,6 +39,8 @@ export function lift(k: Kit, o: { levels: number[]; top: number; pit: number; fi
 		});
 	});
 	const all = buttons.flat();
+	// What a character needs to know to use it.
+	k.describe(cabin[0]!, { lift: { front: D / 2 + T + 0.75, stops: o.levels.map((y, f) => ({ y, call: buttons[f]![0]!, go: buttons[f]![1]!, door: doors[f]![0] })) } });
 	cabin.forEach((id, i) => k.moves(id, o.levels.map((y, f) => ({ name: `Ir al piso ${f}`, on: buttons[f]!, speed: SPEED, startDelay: CLOSE, stops: [{ y, ...(i === 0 ? { emit: doors[f]![0] } : {}) }] }))));
 	doors.forEach((pair) => pair.forEach((id, i) => k.moves(id, [
 		{ name: "Abrir", on: [pair[0]], speed: 1, stops: [{ x: (i ? 1 : -1) * (door / 2 - 0.02), delay: 6 }, {}] },

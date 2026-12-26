@@ -2,7 +2,7 @@ import { ACTOR_LIMITS, MAIN_ROUTINE_ID, createDefaultShot, ownPoints } from '../
 import type { ActorAction, ActorDefinition, ActorRoutine, ActorShot, ActorVec3 } from '../../../../server/shared/actorContract';
 
 type ActionType = ActorAction['type'];
-type ActionPatch = Partial<{ seconds: number | null; target: 'player' | 'point' | 'object'; pos: ActorVec3; objectId: string; emoteId: string; text: string; conversationId: string; waitSeconds: number; signal: string; shot: ActorShot; routineId: string }>;
+type ActionPatch = Partial<{ seconds: number | null; target: 'player' | 'point' | 'object'; pos: ActorVec3; objectId: string; emoteId: string; text: string; conversationId: string; waitSeconds: number; signal: string; shot: ActorShot; routineId: string; stop: number }>;
 type RoutinePatch = Partial<Pick<ActorRoutine, 'name' | 'mode' | 'busy' | 'busyWaitSeconds'>>;
 
 export function newId(actor: ActorDefinition, prefix: string): string {
@@ -120,6 +120,7 @@ export function addAction(actor: ActorDefinition, routineId: string, pointId: st
   case 'talk': action = { id, type, conversationId: actor.conversations[0]?.id ?? '', waitSeconds: 8 }; break;
   case 'signal': action = { id, type, signal: '' }; break;
   case 'shot': action = { id, type, shot: createDefaultShot() }; break;
+  case 'ride': action = { id, type, objectId: '', stop: 0 }; break;
   case 'routine': action = { id, type, routineId: actor.routines.find(r => r.id !== MAIN_ROUTINE_ID && r.id !== routineId)?.id ?? '' }; break;
   default: return actor;
  }
@@ -128,7 +129,7 @@ export function addAction(actor: ActorDefinition, routineId: string, pointId: st
 }
 export function updateAction(actor: ActorDefinition, routineId: string, pointId: string, actionId: string, patch: ActionPatch): ActorDefinition {
  const action = findPoint(actor, routineId, pointId)?.actions.find(a => a.id === actionId); if (!action) return actor;
- const keys: Record<ActionType, string[]> = { wait: ['seconds'], look: ['target', 'pos', 'objectId'], emote: ['emoteId', 'seconds'], say: ['text', 'seconds'], talk: ['conversationId', 'waitSeconds'], signal: ['signal'], shot: ['shot'], routine: ['routineId'] };
+ const keys: Record<ActionType, string[]> = { wait: ['seconds'], look: ['target', 'pos', 'objectId'], ride: ['objectId', 'stop'], emote: ['emoteId', 'seconds'], say: ['text', 'seconds'], talk: ['conversationId', 'waitSeconds'], signal: ['signal'], shot: ['shot'], routine: ['routineId'] };
  const allowed = Object.fromEntries(Object.entries(patch).filter(([key]) => keys[action.type].includes(key)));
  if (!Object.keys(allowed).length) return actor;
  const result = structuredClone(actor); const copy = findPoint(result, routineId, pointId)!.actions.find(a => a.id === actionId)!;

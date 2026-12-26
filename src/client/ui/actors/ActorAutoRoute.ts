@@ -19,6 +19,8 @@ export interface AutoRouteHost {
 	routine(): ActorRoutine;
 	home(): THREE.Vector3;
 	spot(point: ActorRoutePoint): THREE.Vector3 | null;
+	/** Where it leaves a point from, if not the same spot. */
+	exit?(point: ActorRoutePoint): THREE.Vector3 | null;
 	edit(label: string, next: ActorDefinition): void;
 	/** Adds to the undo step that has just been recorded, and does nothing if there is another one after it. */
 	extendLastEdit(): (next: ActorDefinition) => void;
@@ -131,14 +133,14 @@ export class ActorAutoRoute {
 	}
 	/** Where the next stretch leaves from, or null if nobody walks it: another routine starts wherever the character is. */
 	private lastStop(): { after: string | null; from: THREE.Vector3 } | null {
-		const { host } = this, routine = host.routine(), last = ownPoints(routine).at(-1), from = last ? host.spot(last) : routine.id === MAIN_ROUTINE_ID ? host.home() : null;
+		const { host } = this, routine = host.routine(), last = ownPoints(routine).at(-1), from = last ? (host.exit ?? host.spot)(last) : routine.id === MAIN_ROUTINE_ID ? host.home() : null;
 		return from ? { after: last?.id ?? null, from: from.clone() } : null;
 	}
 	private routineOf(definition: ActorDefinition) { const { id } = this.host.routine(); return definition.routines.find((routine) => routine.id === id)!; }
 	private stretches(definition: ActorDefinition): Stretch[] {
 		const { host } = this, routine = this.routineOf(definition), points = ownPoints(routine), result: Stretch[] = [];
 		const add = (previous: ActorRoutePoint | null, point: ActorRoutePoint, name: string) => {
-			const from = previous ? host.spot(previous) : host.home(), at = host.spot(point);
+			const from = previous ? (host.exit ?? host.spot)(previous) : host.home(), at = host.spot(point);
 			if (from && at) result.push({ after: previous?.id ?? null, to: point.id, from: from.clone(), at: at.clone(), name });
 		};
 		points.forEach((point, i) => { if (i || routine.id === MAIN_ROUTINE_ID) add(points[i - 1] ?? null, point, `Hasta el punto ${i + 1}`); });

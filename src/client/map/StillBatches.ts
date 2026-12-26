@@ -1,4 +1,5 @@
 import * as THREE from "three";
+const attr = (mesh: THREE.Mesh, name: string) => mesh.geometry.attributes[name] as THREE.BufferAttribute | undefined;
 
 type Part = { mesh: THREE.Mesh; matrix: THREE.Matrix4; geometry: THREE.BufferGeometry; pos: number; uv: number; material: THREE.MeshStandardMaterial; version: number; color: THREE.Color; map: THREE.Texture | null; mapVersion: number; transform: THREE.Matrix3; cast: boolean; receive: boolean; look: number[]; id?: number; geometryId?: number };
 type Entry = { object: THREE.Object3D; parts: Part[]; changed: number; batch?: Batch; seen: boolean };
@@ -49,7 +50,7 @@ export class StillBatches {
   private snapshot(mesh: THREE.Mesh): Part {
     const material = mesh.material as THREE.MeshStandardMaterial, map = material.map;
     if (map?.matrixAutoUpdate) map.updateMatrix();
-    return { mesh, matrix: mesh.matrixWorld.clone(), geometry: mesh.geometry, pos: mesh.geometry.attributes.position.version, uv: mesh.geometry.attributes.uv?.version ?? -1, material, version: material.version, color: material.color.clone(), map, mapVersion: map?.version ?? -1, transform: map ? map.matrix.clone() : new THREE.Matrix3(), cast: mesh.castShadow, receive: mesh.receiveShadow, look: LOOKS.map(i => look(material, i)) };
+    return { mesh, matrix: mesh.matrixWorld.clone(), geometry: mesh.geometry, pos: attr(mesh, "position")!.version, uv: attr(mesh, "uv")?.version ?? -1, material, version: material.version, color: material.color.clone(), map, mapVersion: map?.version ?? -1, transform: map ? map.matrix.clone() : new THREE.Matrix3(), cast: mesh.castShadow, receive: mesh.receiveShadow, look: LOOKS.map(i => look(material, i)) };
   }
 
   /** Runs for every piece in every frame: only comparisons, `eligible` has already said the rest.
@@ -64,7 +65,7 @@ export class StillBatches {
       const p = entry.parts[i], mesh = p.mesh, m = mesh.material as THREE.MeshStandardMaterial, t = m?.map;
       if (mesh !== object && object.children[i] !== mesh) return false;
       if (t?.matrixAutoUpdate) t.updateMatrix();
-      if (!mesh.visible || mesh.children.length || p.geometry !== mesh.geometry || p.pos !== mesh.geometry.attributes.position.version || p.uv !== (mesh.geometry.attributes.uv?.version ?? -1) || p.material !== m || p.version !== m.version || !p.color.equals(m.color) || p.map !== t || p.mapVersion !== (t?.version ?? -1) || (t && !p.transform.equals(t.matrix)) || p.cast !== mesh.castShadow || p.receive !== mesh.receiveShadow || m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return false;
+      if (!mesh.visible || mesh.children.length || p.geometry !== mesh.geometry || p.pos !== attr(mesh, "position")!.version || p.uv !== (attr(mesh, "uv")?.version ?? -1) || p.material !== m || p.version !== m.version || !p.color.equals(m.color) || p.map !== t || p.mapVersion !== (t?.version ?? -1) || (t && !p.transform.equals(t.matrix)) || p.cast !== mesh.castShadow || p.receive !== mesh.receiveShadow || m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return false;
       for (const at of LOOKS) if (p.look[at] !== look(m, at)) return false;
       if (!p.matrix.equals(mesh.matrixWorld)) moved = true;
     }
@@ -104,7 +105,7 @@ export class StillBatches {
       const g = p.geometry.clone(), v = g.attributes.position.count, n = g.index?.count ?? 0;
       if (p.map && g.attributes.uv) {
         const uv = g.attributes.uv;
-        for (let i = 0; i < uv.count; i++) { this.uv.fromBufferAttribute(uv, i).applyMatrix3(p.transform); uv.setXY(i, this.uv.x, this.uv.y); }
+        for (let i = 0; i < uv.count; i++) { this.uv.fromBufferAttribute(uv as THREE.BufferAttribute, i).applyMatrix3(p.transform); uv.setXY(i, this.uv.x, this.uv.y); }
       }
       if (batch.usedVertices + v > batch.vertices || batch.usedIndices + n > batch.indices) {
         while (batch.usedVertices + v > batch.vertices) batch.vertices *= 2;

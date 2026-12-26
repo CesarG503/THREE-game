@@ -78,7 +78,10 @@ test('describes every action and missing references', async () => {
   const ctx = { emoteName: id => id === 'wave' ? 'Saludo' : null, conversationName: id => id === 'c' ? 'Terminal' : null, objectName: id => id === 'o' ? 'Puerta' : null };
   const cases = [[{ type: 'wait', seconds: 2 }, 'Espera 2 s'], [{ type: 'look', target: 'player' }, 'Mira al jugador más cercano'], [{ type: 'look', target: 'point' }, 'Mira hacia un punto'], [{ type: 'look', target: 'object', objectId: 'o' }, 'Mira a «Puerta»'], [{ type: 'emote', emoteId: 'wave', seconds: null }, 'Hace Saludo una vez'], [{ type: 'emote', emoteId: 'wave', seconds: 4 }, 'Hace Saludo durante 4 s'], [{ type: 'say', text: 'Hola', seconds: 4 }, 'Dice «Hola» (4 s) y sigue'], [{ type: 'talk', conversationId: 'c', waitSeconds: 8 }, 'Ofrece hablar «Terminal» hasta 8 s'], [{ type: 'signal', signal: 'puerta' }, 'Envía la señal «puerta»'], [{ type: 'emote', emoteId: 'missing' }, 'Elegí un emote'], [{ type: 'talk', conversationId: '' }, 'Elegí una conversación'], [{ type: 'signal', signal: '' }, 'Elegí una señal']];
   for (const [action, expected] of cases) assert.equal(d({ id: 'a', ...action }, ctx), expected);
-  assert.equal(Object.keys(ACTION_INFO).length, 8);
+  assert.equal(Object.keys(ACTION_INFO).length, 9);
+  const ride = { id: 'a', type: 'ride', objectId: 'o', stop: 2 };
+  assert.equal(d(ride, ctx), 'Toma el ascensor hasta el piso 2');
+  assert.equal(d({ ...ride, objectId: '' }, ctx), 'Elegí un ascensor');
   const shot = { view: 'object', seconds: 3, transition: 'smooth', objectId: 'o', emoteId: null, eye: { up: 0, forward: 0 } };
   assert.equal(d({ id: 'a', type: 'shot', shot }, ctx), 'La cámara muestra «Puerta» (3 s)');
   assert.equal(d({ id: 'a', type: 'shot', shot: { ...shot, objectId: 'x' } }, ctx), 'Elegí qué objeto muestra la cámara (3 s)');

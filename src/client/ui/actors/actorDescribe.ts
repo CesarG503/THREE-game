@@ -8,6 +8,7 @@ export const ACTION_INFO: Record<ActorAction['type'], { label: string; hint: str
  talk: { label: 'Conversar', hint: 'Ofrece una conversación a un jugador cercano.' },
  signal: { label: 'Enviar señal', hint: 'Envía una señal al mapa.' },
  shot: { label: 'Momento cinematográfico', hint: 'La cámara muestra algo y vuelve al jugador.' },
+ ride: { label: 'Tomar el ascensor', hint: 'Lo llama, sube, elige el piso y baja ahí.' },
  routine: { label: 'Cambiar rutina', hint: 'Hace otra rutina y después vuelve a esta.' },
 };
 
@@ -47,6 +48,7 @@ export function describeAction(action: ActorAction, ctx: Context): string {
    return name ? `Ofrece hablar «${name}» hasta ${action.waitSeconds} s` : 'Elegí una conversación';
   }
   case 'shot': return `${describeShot(action.shot, ctx.objectName)} (${action.shot.seconds} s)`;
+  case 'ride': return action.objectId && ctx.objectName(action.objectId) ? `Toma el ascensor hasta el piso ${action.stop}` : 'Elegí un ascensor';
   case 'routine': { const name = ctx.routineName?.(action.routineId); return name ? `Empieza la rutina «${name}»` : 'Elegí una rutina'; }
   case 'signal': return action.signal ? `Envía la señal «${action.signal}»` : 'Elegí una señal';
  }

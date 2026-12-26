@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { MAIN_ROUTINE_ID, ownPointAt, type ActorDefinition, type ActorRoutine } from "../../../../server/shared/actorContract";
 import { checkWalk, type WalkCheck } from "../../actors/actorPath";
 import { objectPlaces, toWorld } from "./actorPlaces";
+import { liftLandings } from "../../utils/Lifts";
 
 export interface RouteLeg {
 	id: string;
@@ -22,6 +23,12 @@ export function pointSpot(point: ActorRoutine["points"][number], findObject: (uu
 	return object && place ? { at: toWorld(object, place.approach), object, place } : null;
 }
 
+/** Where the character stands once it is done at a point: on another floor if it took a lift there. */
+export function pointExit(point: ActorRoutine["points"][number], findObject: (uuid: string) => THREE.Object3D | null): THREE.Vector3 | null {
+	const ride = [...point.actions].reverse().find((action) => action.type === "ride"), landing = ride?.type === "ride" ? liftLandings(findObject(ride.objectId))[ride.stop]?.landing : null;
+	return landing ?? pointSpot(point, findObject)?.at ?? null;
+}
+
 /** The straight walks of a routine, in order: from home to the first point, between points, into places and back. */
 export function routeLegs(routine: ActorRoutine, home: THREE.Vector3, findObject: (uuid: string) => THREE.Object3D | null): RouteLeg[] {
 	const legs: RouteLeg[] = [];
@@ -32,7 +39,7 @@ export function routeLegs(routine: ActorRoutine, home: THREE.Vector3, findObject
 		const own = ownPointAt(routine, index)!, name = String(own.number), { at, object, place } = spot!;
 		if (previous) legs.push({ id: `to:${point.id}`, from: previous.at, to: at, pointId: own.point.id, insertAt: index, closing: false, label: `${previous.name} → ${name}` });
 		if (object && place && point.stop) legs.push({ id: `use:${point.id}`, from: at, to: toWorld(object, place.use), pointId: point.id, insertAt: null, closing: false, label: `la llegada a «${place.name}»` });
-		previous = { at, name: point.auto ? previous?.name ?? name : name };
+		previous = { at: pointExit(point, findObject) ?? at, name: point.auto ? previous?.name ?? name : name };
 	}
 	const first = spots.find((item) => !item.point.auto);
 	if (routine.mode === "loop" && first && spots.some((item) => !item.point.auto && item !== first)) {

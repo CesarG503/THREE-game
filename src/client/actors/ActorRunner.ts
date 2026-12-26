@@ -18,6 +18,8 @@ export interface ActorWorld {
 	say(text: string, seconds: number): void;
 	openTalk(conversationId: string, waitSeconds: number): void;
 	emitSignal(signal: string): void;
+	/** Takes a lift a little further each time. Null cuts it short. */
+	ride?(action: { id: string; objectId: string; stop: number } | null, dt: number): "going" | "done" | "failed";
 	/** A camera moment starts; the runner only keeps its time. */
 	showShot?(actionId: string, shot: ActorShot): void;
 	status(text: string, level: 'info' | 'warn'): void;
@@ -65,7 +67,7 @@ export class ActorRunner {
 	/** Where another client can carry on from. */
 	get progress() {
 		const c = this.ctx;
-		return { routineId: c?.routine.id ?? null, point: c?.index ?? 0, action: c ? c.actionIndex + (c.actionStarted ? 1 : 0) : 0, direction: c?.direction ?? 1, done: c?.phase === 'finished' };
+		return { routineId: c?.routine.id ?? null, point: c?.index ?? 0, action: c ? c.actionIndex + (c.actionStarted && this.currentAction()?.type !== 'ride' ? 1 : 0) : 0, direction: c?.direction ?? 1, done: c?.phase === 'finished' };
 	}
 	/** Carries on from someone else's progress: walks to the pending point and goes on with its next card. */
 	restore(at: { routineId: string | null; point: number; action: number; direction: number; done: boolean }): void {
@@ -92,7 +94,7 @@ export class ActorRunner {
 		this.sync();
 	}
 	private currentAction(): ActorAction | undefined { return this.ctx?.routine.points[this.ctx.index]?.actions[this.ctx.actionIndex]; }
-	private release(): void { this.world.stand?.(0, true);  if (this.reservation) { this.world.releasePlace(this.reservation.objectId, this.reservation.placeId); this.reservation = null; } }
+	private release(): void { this.world.stand?.(0, true); this.world.ride?.(null, 0);  if (this.reservation) { this.world.releasePlace(this.reservation.objectId, this.reservation.placeId); this.reservation = null; } }
 	private resetMovement(): void { this.retries = 0; this.stuckTime = 0; this.pushTime = 0; this.stuckOrigin = null; this.retryDelay = 0; }
 	private place(point: ActorRoutePoint) { return this.world.resolvePlace(point.objectId ?? '', point.placeId ?? ''); }
 	private step(dt: number): boolean {
@@ -155,12 +157,13 @@ export class ActorRunner {
 				case 'talk': c.remaining = a.waitSeconds; this.talkDone = false; this.world.openTalk(a.conversationId, a.waitSeconds); break;
 				case 'say': this.world.say(a.text, a.seconds); this.advanceAction(); return;
 				case 'signal': this.world.emitSignal(a.signal); this.advanceAction(); return;
-				case 'look': break;
+				case 'look': case 'ride': break;
 				case 'routine': this.advanceAction(); this.startRoutine(a.routineId); return;
 				case 'shot': c.remaining = a.shot.seconds; if (a.shot.emoteId) this.world.playEmote(a.shot.emoteId, true); this.world.showShot?.(a.id, a.shot); break;
 			}
 		}
 		if (a.type === 'look') { const yaw = this.world.faceTarget(a); if (yaw === null || this.world.turnTowards(yaw, dt)) this.advanceAction(); return; }
+		if (a.type === 'ride') { const went = this.world.ride?.(a, dt) ?? 'failed'; if (went === 'failed') this.world.status('No pude tomar el ascensor.', 'warn'); if (went !== 'going') this.advanceAction(); return; }
 		c.remaining -= dt;
 		if (c.remaining <= 1e-9 || (a.type === 'talk' && this.talkDone)) { if (a.type === 'emote' || (a.type === 'shot' && a.shot.emoteId)) this.world.stopEmote(); this.advanceAction(); }
 	}
@@ -201,7 +204,7 @@ export class ActorRunner {
 		const own = ownPointAt(c.routine, c.index), point = own?.point; const placeName = point?.kind === 'place' ? this.place(point)?.name ?? 'el lugar' : `punto ${own?.number}`; const a = c.phase === 'actions' ? this.currentAction() : undefined;
 		let label = c.phase === 'finished' ? (point ? 'Rutina terminada' : 'Quieto') : c.phase === 'interrupted' ? 'Interrumpido' : c.phase === 'blocked' ? 'Camino bloqueado' : !point ? 'Quieto' : c.pause > 0 ? 'En pausa' : `Caminando a ${placeName}`;
 		if (a?.type === 'wait') label = `Esperando ${Math.max(0, Math.ceil(c.remaining))} s`;
-		else if (a) label = `Trabajando · ${a.type === 'emote' ? 'Emote' : a.type === 'talk' ? 'Conversación' : a.type === 'look' ? 'Mirar' : a.type === 'say' ? 'Hablar' : a.type === 'shot' ? 'Cámara' : a.type === 'routine' ? 'Cambiar rutina' : 'Señal'}`;
+		else if (a) label = `Trabajando · ${a.type === 'emote' ? 'Emote' : a.type === 'talk' ? 'Conversación' : a.type === 'look' ? 'Mirar' : a.type === 'say' ? 'Hablar' : a.type === 'shot' ? 'Cámara' : a.type === 'ride' ? 'Ascensor' : a.type === 'routine' ? 'Cambiar rutina' : 'Señal'}`;
 		else if (c.phase === 'sitting') label = 'Sentándose';
 		else if (c.phase === 'rising') label = 'Levantándose';
 		else if (c.phase === 'claiming') label = `Esperando que se libere ${placeName}`;

@@ -42,6 +42,9 @@ export class Kit extends ArchitectureBuilder {
 	/** Button to press with F, with its face towards +z and its centre at height `y`. */
 	button(name: string, x: number, y: number, z: number, color: number): this { return this.part("interaction_button", name, x, y, z, { x: 1, y: 1, z: 1 }, color, { rot: { x: Math.PI / 2, y: 0, z: 0 }, logicProperties: { holdTime: 0, oneShot: false } }); }
 
+	/** Adds logic to a piece already drawn. */
+	describe(uuid: string, logic: Record<string, unknown>): this { const piece = this.objects.find((o) => o.uuid === uuid)!; piece.logicProperties = { ...piece.logicProperties, ...logic }; return this; }
+
 	/** Gives a piece movements started by signals. Offsets are in the directions of the set being drawn. */
 	moves(uuid: string, moves: Move[], hinge?: { x: number; z: number }): this {
 		const piece = this.objects.find((o) => o.uuid === uuid)!, r = piece.rot, own = new THREE.Quaternion().setFromEuler(new THREE.Euler(r.x, r.y, r.z)).invert().multiply(this.turn);

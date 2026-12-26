@@ -27,6 +27,9 @@ export class ObjectEditRecorder {
 		game.editorHistory.afterStep = () => { if (!this.applying) this.refresh(); };
 	}
 
+	/** A panel is about to change these along with the selected one: keeps how they are, so one undo brings all back. */
+	expect(objects: any[]): void { for (const object of objects) if (!this.known.has(object.userData.uuid)) this.known.set(object.userData.uuid, this.read(object)); }
+
 	/** An object has just announced a change. */
 	touched(object: any): void {
 		const id = object.userData?.uuid;

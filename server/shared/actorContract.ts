@@ -85,6 +85,8 @@ export type ActorAction =
 	| { id: string; type: "talk"; conversationId: string; waitSeconds: number }
 	| { id: string; type: "signal"; signal: string }
 	| { id: string; type: "shot"; shot: ActorShot }
+	/** Takes the lift whose cabin floor is `objectId` to one of its stops, and gets off there. */
+	| { id: string; type: "ride"; objectId: string; stop: number }
 	/** Another routine of the same character; when it ends the actor comes back to this point. */
 	| { id: string; type: "routine"; routineId: string };
 
@@ -273,6 +275,7 @@ function normalizeAction(raw: Rec): ActorAction | null {
 		case "talk": return { id, type: "talk", conversationId: ref(raw.conversationId), waitSeconds: num(raw.waitSeconds, 1, ACTOR_LIMITS.waitMax, 8) };
 		case "signal": return { id, type: "signal", signal: signal(raw.signal) };
 		case "shot": return { id, type: "shot", shot: normalizeShot(raw.shot) };
+		case "ride": return { id, type: "ride", objectId: ref(raw.objectId), stop: Math.round(num(raw.stop, 0, 63, 0)) };
 		case "routine": return { id, type: "routine", routineId: ref(raw.routineId) };
 		default: return null;
 	}
@@ -448,6 +451,7 @@ export function findActorIssues(
 				else if (action.type === "signal") checkSignal(at, action.signal);
 				else if (action.type === "shot") checkShot(at, action.shot);
 				else if (action.type === "routine") checkRoutine(at, action.routineId);
+				else if (action.type === "ride" && !lookup.hasObject(action.objectId)) add(at, action.objectId ? "Ese ascensor ya no existe." : "Elegí un ascensor.");
 				else if (action.type === "say" && !action.text) add(at, "Escribí la frase.");
 				else if (action.type === "look" && action.target === "object" && !lookup.hasObject(action.objectId ?? "")) add(at, "El objeto que tiene que mirar ya no existe.");
 			}

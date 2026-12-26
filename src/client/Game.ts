@@ -1,3 +1,4 @@
+import { EditorView } from "./editor/scene/EditorView";
 import { SceneFocus } from "./editor/scene/SceneFocus";
 import { contextualPick } from "./editor/selection/contextualPick";
 import { ActorStudio } from "./ui/actors/studio/ActorStudio";
@@ -112,7 +113,7 @@ export class Game {
 	actorShots: ActorShots | null = null;
 	actorDirector: ActorDirectorView | null = null;
 	actorStudio: ActorStudio | null = null;
-	get actorView() { return this.actorStudio?.active ? this.actorStudio : this.observerCamera?.active ? this.observerCamera : this.actorDirector; }
+	get actorView() { return this.actorStudio?.active ? this.actorStudio : this.observerCamera?.active ? this.observerCamera : this.editorView?.active ? this.editorView : this.actorDirector; }
 	floatingTextManager: any;
 	emoteWheel: EmoteWheel | null = null;
 	/** The emote wheel or emote studio while one is open (InteractionCoordinator treats it as an overlay). */
@@ -175,6 +176,8 @@ export class Game {
 	prefabManager!: PrefabManager;
 	editorSelection!: EditorSelectionManager;
 	observerCamera: ObserverCamera | null = null;
+	editorView: EditorView | null = null;
+	inspectAt: ((x: number, y: number) => void) | null = null;
 
 	animate: any;
 	setupDebugRender: any;
@@ -852,7 +855,7 @@ export class Game {
 		}
 
 		this.interaction = new InteractionCoordinator(this);
-		if (this.gameMode === "editor") this.observerCamera = new ObserverCamera(this);
+		if (this.gameMode === "editor") { this.observerCamera = new ObserverCamera(this); this.editorView = new EditorView(this); }
 		this.editorGroupManager.interaction = this.interaction;
 		this.cameraController.uiCheckCallback = () => this.interaction.blocksGameplayActions;
 		this.inputManager.movementCheckCallback = () => this.interaction.blocksMovement;
@@ -878,7 +881,7 @@ export class Game {
 
 		const selectEditableObjectFromPointer = (e: MouseEvent) => {
 			const mouse = new THREE.Vector2();
-			if (document.pointerLockElement || this.actorStudio?.flying) {
+			if (document.pointerLockElement || this.actorStudio?.flying || this.editorView?.flying) {
 				mouse.x = 0;
 				mouse.y = 0;
 			} else {
@@ -911,6 +914,28 @@ export class Game {
 			}
 			return target ? { target, hitPart: hit.object } : null;
 		};
+
+		// A short right click opens the properties of what is under it.
+		const inspect = (e: MouseEvent) => {
+			const selectResult = selectEditableObjectFromPointer(e);
+			if (selectResult) {
+				const target = selectResult.target;
+				const nodeId = target.userData?.groupId || target.userData?.uuid;
+				if (this.editorExplorer) {
+					if (!this.editorExplorer.isVisible) {
+						this.editorExplorer.show();
+					}
+					this.editorExplorer.switchTab("properties");
+				}
+				if (this.editorSelection && nodeId) {
+					this.editorSelection.selectSingle(nodeId, "scene-right-click");
+				} else if (this.objectInspector) {
+					this.objectInspector.show(target, selectResult.hitPart);
+				}
+				this.updateEditorInteractionMode();
+			}
+		};
+		this.inspectAt = (clientX, clientY) => inspect({ clientX, clientY } as MouseEvent);
 
 		document.addEventListener("mousedown", (e) => {
 			if (this.observerCamera?.active) return;
@@ -1051,30 +1076,11 @@ export class Game {
 					} else {
 						// Tap corto (<= 6px): inspeccionar y seleccionar objeto bajo el cursor
 						rightMouseDownPos = null;
-						if (this.gameMode === "editor" && !this.interaction?.weaponEquipped) {
-							const selectResult = selectEditableObjectFromPointer(e);
-							if (selectResult) {
-								const target = selectResult.target;
-								const nodeId = target.userData?.groupId || target.userData?.uuid;
-								if (this.editorExplorer) {
-									if (!this.editorExplorer.isVisible) {
-										this.editorExplorer.show();
-									}
-									this.editorExplorer.switchTab("properties");
-								}
-								if (this.editorSelection && nodeId) {
-									this.editorSelection.selectSingle(nodeId, "scene-right-click");
-								} else if (this.objectInspector) {
-									this.objectInspector.show(target, selectResult.hitPart);
-								}
-								this.updateEditorInteractionMode();
-							}
-						}
+						if (this.gameMode === "editor" && !this.interaction?.weaponEquipped) inspect(e);
 					}
 				}
 			}
 		}, { signal: this.inputEvents.signal });
-
 		window.addEventListener("blur", () => {
 			rightMouseDownPos = null;
 			isRightDragActive = false;
@@ -1246,6 +1252,8 @@ export class Game {
 		this.interaction?.dispose();
 		this.observerCamera?.dispose();
 		this.observerCamera = null;
+		this.editorView?.dispose();
+		this.editorView = null;
 		this.inputEvents.abort();
 		this.inputManager?.dispose();
 		this.cameraController?.dispose();

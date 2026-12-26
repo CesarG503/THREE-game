@@ -29,7 +29,7 @@ export function setupEditorUI(this: any) {
 	// The two panels where everything starts are named on screen, with their keys: nobody has to guess them.
 	const quick = document.createElement("div");
 	quick.id = "viper-editor-quick";
-	quick.style.cssText = "position:fixed;right:18px;top:18px;z-index:990;display:flex;gap:8px";
+	quick.style.cssText = "position:fixed;right:18px;top:18px;z-index:990;display:flex;gap:8px;max-width:calc(100vw - 36px);flex-wrap:wrap;justify-content:flex-end";
 	const action = (label: string, key: string, title: string, run: () => void) => {
 		const node = document.createElement("button");
 		node.type = "button";
@@ -43,6 +43,8 @@ export function setupEditorUI(this: any) {
 	action("Actors Studio", "", "Abrir Actors Studio", () => this.actorStudio?.toggle());
 	action("Catálogo", "E", "Objetos, personajes, ajustes y guardado", () => this.constructionMenu?.toggle());
 	action("Escena", "H", "Lista de objetos y prefabricados", () => this.editorExplorer?.toggleVisibility());
+	action("Prefabs", "", "Abrir biblioteca de prefabs", () => this.editorExplorer?.togglePrefabLibrary());
+	action("Cámara libre", "", "Volar por el mapa mientras editas", () => this.editorView?.toggle());
 	action("Guardar", "", "Guardar o cargar este mapa", () => { const menu = this.constructionMenu; if (!menu) return; if (!menu.isVisible) menu.toggle(); menu.switchTab("saveload"); });
 	const observerButton = document.createElement("button");
 	observerButton.id = "viper-observer-open";

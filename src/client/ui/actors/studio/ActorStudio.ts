@@ -131,7 +131,7 @@ export class ActorStudio {
 	open() {
 		if (this.active || this.game.gameMode !== "editor" || !this.game.constructionMenu || this.game.character?.isDead || this.game.constructionMenu.logicSystem?.isEditingMap || this.game.constructionMenu.terrainPanel?.worldEditor?.active) return;
 		if (window.innerWidth <= 900) { this.game.showToast?.("Actors Studio necesita una pantalla más ancha", "info"); return; }
-		this.game.observerCamera?.close();
+		this.game.observerCamera?.close(); this.game.editorView?.close();
 		const canvas = this.game.sceneManager.renderer.domElement;
 		this.game.actorPanel?.closeDirector(); this.game.interaction?.cancelGesture();
 		if (this.game.constructionMenu.isVisible) this.game.constructionMenu.toggle();

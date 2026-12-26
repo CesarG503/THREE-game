@@ -130,7 +130,7 @@ export class PrefabPlacement {
 	}
 	/** A building aimed at the ground close by would land around the creator: it stops in front of them. */
 	private clearOfCreator(point: THREE.Vector3): THREE.Vector3 {
-		const me = this.game.character?.getPosition?.(), reach = Math.hypot(this.bounds.max.x - this.bounds.min.x, this.bounds.max.z - this.bounds.min.z) / 2;
+		const me = this.game.editorView?.active ? this.game.editorView.position : this.game.character?.getPosition?.(), reach = Math.hypot(this.bounds.max.x - this.bounds.min.x, this.bounds.max.z - this.bounds.min.z) / 2;
 		if (!me || reach < 2) return point;
 		const away = new THREE.Vector3(point.x - me.x, 0, point.z - me.z);
 		if (away.length() >= reach + 1) return point;

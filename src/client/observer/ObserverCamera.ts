@@ -92,6 +92,7 @@ export class ObserverCamera {
 		if (this.game.actorStudio?.active || this.game.constructionMenu?.logicSystem?.isEditingMap || this.game.constructionMenu?.terrainPanel?.worldEditor?.active) return false;
 		if (this.game.constructionMenu?.isVisible) this.game.constructionMenu.toggle();
 		if (!this.isAllowedToOpen()) return false;
+		this.game.editorView?.close();
 		this.grantSpectator = !this.game.interaction?.canEdit; this.open = true; this.view.style.display = "block"; this.setFull(true); this.refreshTargets();
 		const character = this.game.character?.getPosition?.(); if (character) { const at = new THREE.Vector3(character.x, character.y + 1, character.z); const heading = this.game.character?.getActiveModelGroup?.()?.getWorldQuaternion?.(new THREE.Quaternion()) ?? new THREE.Quaternion(); this.frame(at, new THREE.Vector3(0, 3, 6).applyQuaternion(heading), .8); }
 		return true;

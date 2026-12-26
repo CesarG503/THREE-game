@@ -50,11 +50,11 @@ export class InteractionCoordinator {
   }
 
   get weaponEquipped(): boolean {
-    return !this.game.actorStudio?.active && !this.game.observerCamera?.active && this.game.inventoryManager?.getCurrentItem?.()?.type === 'weapon';
+    return !this.game.actorStudio?.active && !this.game.observerCamera?.active && !this.game.editorView?.active && this.game.inventoryManager?.getCurrentItem?.()?.type === 'weapon';
   }
 
   get activeTool(): EditorTool {
-    return !this.game.actorStudio?.active && !this.game.observerCamera?.active && this.game.inventoryManager?.getCurrentItem?.() ? 'build' : 'edit';
+    return !this.game.actorStudio?.active && !this.game.observerCamera?.active && !this.game.editorView?.active && this.game.inventoryManager?.getCurrentItem?.() ? 'build' : 'edit';
   }
 
   isGizmoInteracting(event?: MouseEvent | PointerEvent): boolean {
@@ -113,6 +113,7 @@ export class InteractionCoordinator {
     if (this.menuOpen) return 'menu';
     if (this.game.actorStudio?.active) return 'studio';
     if (this.game.observerCamera?.active) return 'observer';
+    if (this.game.editorView?.active) return 'view';
     if (this.game.isAnyEditorUIOpen()) return 'editor';
     return 'gameplay';
   }
@@ -121,7 +122,7 @@ export class InteractionCoordinator {
   isHandled(event: Event) { return this.handledEvents.has(event); }
 
   get blocksMovement(): boolean {
-    return !!this.game.actorStudio?.active || !!this.game.observerCamera?.active || ['text', 'menu', 'overlay', 'paused', 'suspended'].includes(this.state);
+    return !!this.game.actorStudio?.active || !!this.game.observerCamera?.active || !!this.game.editorView?.active || ['text', 'menu', 'overlay', 'paused', 'suspended'].includes(this.state);
   }
 
   get blocksGameplayActions(): boolean {
@@ -209,6 +210,7 @@ export class InteractionCoordinator {
     else if (this.menuOpen) this.game.constructionMenu.toggle();
     else if (this.game.constructionMenu?.logicSystem?.isEditingMap) this.game.constructionMenu.logicSystem.endMapEdit();
     else if (this.game.editorSelection?.getCount() > 0) this.game.editorSelection.clear();
+    else if (this.game.editorView?.active) this.game.editorView.close();
     else if (this.game.objectInspector?.isVisible) this.game.objectInspector.hide();
     else if (this.game.editorExplorer?.isVisible) this.game.editorExplorer.hide();
     else if (this.game.editorGroupManager?.isCouplingMode()) this.game.editorGroupManager.setCouplingMode(false);
@@ -294,6 +296,7 @@ export class InteractionCoordinator {
     if ((document.activeElement as HTMLElement | null)?.closest?.('[role="menu"]')) return;
     if (this.game.editorExplorer?.prefabPlacement?.handleKey(event)) { consume(); return; }
     if (this.game.observerCamera?.handleKey(event)) { consume(); return; }
+    if (this.game.editorView?.handleKey(event)) { consume(); return; }
     if (this.game.actorStudio?.handleKey(event)) { consume(); return; }
     const roadEditor = this.game.constructionMenu?.roadTrackEditor;
     if ((key === 'delete' || key === 'suprimir') && roadEditor?.isVisible &&

@@ -139,6 +139,8 @@ body.viper-actor-open #viper-editor-quick { right: calc(var(--va-panel, 0px) + 1
 .va-close, .va-expand, .va-collapse { position: absolute; top: 10px; }
 .va-close { right: 10px; } .va-collapse { right: 50px; } .va-expand { right: 90px; }
 .va-status { max-width: calc(100% - 150px); }
+.va-head .va-studio-open { position: absolute; left: 12px; top: 50px; min-height: 30px; padding: 0 11px; border-radius: 99px; font-size: 13px; }
+#viper-actor-panel[data-size=collapsed] .va-studio-open { display: none; } @media (max-width: 900px) { .va-head .va-studio-open { display: none; } }
 #viper-actor-panel[data-size=expanded] { width: min(620px, 48vw); }
 #viper-actor-panel[data-size=expanded] .va-head { height: 92px; }
 #viper-actor-panel[data-size=expanded] textarea.va-input { min-height: 110px; }

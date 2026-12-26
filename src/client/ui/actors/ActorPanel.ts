@@ -75,7 +75,7 @@ export class ActorPanel implements ActorPanelContext {
 		this.overlay = new ActorWorldOverlay(game);
 		const character = new ActorCharacterTab(this);
 		this.tabs = [character, { id: "movement", label: "Movimiento", render: () => character.renderMovement() }, new ActorRoutineTab(this), new ActorTalkTab(this)];
-		this.head.append(this.status, this.nameSlot, button("Abrir en Actors Studio", () => game.actorStudio?.open(), { icon: "maximize", iconOnly: true, class: "va-studio-open ghost" }), this.expandButton, this.collapseButton, button("Cerrar", () => game.editorSelection?.clear("scene"), { icon: "x", iconOnly: true, class: "va-close ghost" }));
+		this.head.append(this.status, this.nameSlot, button("Actors Studio", () => game.actorStudio?.open(), { icon: "camera", class: "va-studio-open", title: "Abrir en Actors Studio, con cámara libre" }), this.expandButton, this.collapseButton, button("Cerrar", () => game.editorSelection?.clear("scene"), { icon: "x", iconOnly: true, class: "va-close ghost" }));
 		this.root.append(this.head, this.tabBar, this.body, this.warnings, this.foot);
 		for (const control of [this.expandButton, this.collapseButton]) control.addEventListener("pointerdown", (event) => event.preventDefault());
 		// Editor shortcuts (Delete, C, H…) act on the scene: they must not fire from a focused panel button.

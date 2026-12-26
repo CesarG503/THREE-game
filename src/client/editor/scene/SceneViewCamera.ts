@@ -177,7 +177,9 @@ export class SceneViewCamera {
 	lookFrom(name: SceneViewName) {
 		if (name === this.viewName) return;
 		if (this.viewName === "free") this.freeAngles = { yaw: this.yaw, pitch: this.pitch };
-		const target = name === "free" ? this.freeAngles : VIEWS[name];
+		const target = name === "free" ? { ...this.freeAngles } : VIEWS[name];
+		// Coming down from above with the old angle could end under the floor, looking up at it.
+		if (name === "free" && this.viewName === "top") target.pitch = Math.min(target.pitch, -.35);
 		const yaw = target.yaw ?? Math.round(this.yaw / (Math.PI / 2)) * (Math.PI / 2);
 		const pivot = this.pivot;
 		this.moveTo({ position: pivot.addScaledVector(this.forward(yaw, target.pitch), -this.distance), yaw, pitch: target.pitch, pivotDistance: this.distance });

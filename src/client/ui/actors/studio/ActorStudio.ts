@@ -140,6 +140,7 @@ export class ActorStudio {
 		if (this.explorerWasVisible) this.game.editorExplorer.toggleVisibility();
 		this.previousSpace = this.game.objectInspector?.transformGizmo?.space ?? "local";
 		this.game.inputManager?.reset(); document.body.classList.add("viper-actor-studio");
+		if (!this.game.actorSystem.list().length) this.castOpen = true;
 		let floor = 0; for (const actor of this.game.actorSystem.list()) floor = Math.min(floor, actor.body.position.y);
 		this.cutaway.reset(floor); this.sight.level = 0; this.applySight();
 		this.view = new StudioView(this.actions()); this.view.mount();
@@ -242,11 +243,11 @@ export class ActorStudio {
 		const cast: StudioState["cast"] = [];
 		for (const actor of game.actorSystem.list()) { const object = game.actorSystem.getObject(actor.uuid), def = actor.definition; cast.push({ id: actor.uuid, name: def.name || "Personaje", detail: def.title || ({ still: "Quieto", walk: "Camina", run: "Corre" } as Record<string, string>)[def.gait] || "Quieto", kind: "actor", selected: selected === object || selectedId === (object?.userData.groupId || actor.uuid) }); }
 		cast.sort ( (a, b) => a.name.localeCompare(b.name));
-		for (const object of game.sceneManager.scene.children) { const places = objectPlaces(object); if (places.length && object.userData.uuid) cast.push({ id: object.userData.uuid, name: object.userData.customName || object.userData.mapObjectType || "Objeto", detail: places.map((p) => p.name).join(", "), kind: "place", selected: selected === object || selectedId === (object.userData.groupId || object.userData.uuid) }); }
+		for (const object of game.sceneManager.scene.children) { const places = objectPlaces(object); if (places.length && object.userData.uuid) cast.push({ id: object.userData.uuid, ...this.placeLabel(object, places.map((p) => p.name).join(", ")), kind: "place", selected: selected === object || selectedId === (object.userData.groupId || object.userData.uuid) }); }
 		const preview = game.actorSystem.previewState, at = game.actorSystem.previewAt(), routine = id && panel.studioRoutine;
 		const walkingTo = at && routine && at.routineId === routine.id ? ownPointAt(routine, routine.points.findIndex((point: any) => point.id === at.pointId))?.point.id : null;
-		const transport: StudioState["transport"] = id ? { status: preview.status, label: preview.status === "stopped" ? panel.definition.gait === "still" ? "Quieto en su lugar" : "Listo para probar" : `${preview.status === "paused" ? "En pausa" : preview.isolated ? "Solo la rutina" : "Probando"} · ${preview.label}`, follow: this.follow, points: (routine?.points ?? []).filter((point: any) => !point.auto).map((point: any, index: number) => { const object = game.sceneManager.scene.children.find((o: any) => o.userData.uuid === point.objectId), place = objectPlaces(object).find((p) => p.id === point.placeId); return { id: point.id, number: index + 1, label: place?.name || (point.actions[0] && ACTION_INFO[point.actions[0].type as keyof typeof ACTION_INFO]?.label) || (point.stop ? "Llega" : "Pasa"), kind: place ? "place" : point.stop ? "stop" : "pass", current: walkingTo === point.id, selected: panel.selectedPointId === point.id }; }) } : null;
-		return { tool: this.tool, flying: this.camera.flying, space: game.objectInspector?.transformGizmo?.space ?? "local", canUndo: !!game.editorHistory?.canUndo(), canRedo: !!game.editorHistory?.canRedo(), status: panel?.routeStatus ?? this.status, maximized: this.maximized, castOpen: this.castOpen, cast, inspector: id ? { kind: "actor", name: panel.definition.name } : selected ? { kind: "object", name: selected.userData.customName || selected.name || "Objeto", type: selected.userData.mapObjectType || "Objeto" } : { kind: "none" }, inspectorOpen: this.inspectorOpen, transport, camera: this.camera.settings, levels: this.cutaway.levels.map((level) => level.name), sight: { ...this.sight } };
+		const transport: StudioState["transport"] = id ? { status: preview.status, label: preview.status === "stopped" ? panel.definition.gait === "still" ? "Quieto en su lugar" : routine?.points?.length ? "Listo para probar" : "Falta el recorrido" : `${preview.status === "paused" ? "En pausa" : preview.isolated ? "Solo la rutina" : "Probando"} · ${preview.label}`, follow: this.follow, points: (routine?.points ?? []).filter((point: any) => !point.auto).map((point: any, index: number) => { const object = game.sceneManager.scene.children.find((o: any) => o.userData.uuid === point.objectId), place = objectPlaces(object).find((p) => p.id === point.placeId); return { id: point.id, number: index + 1, label: place?.name || (point.actions[0] && ACTION_INFO[point.actions[0].type as keyof typeof ACTION_INFO]?.label) || (point.stop ? "Llega" : "Pasa"), kind: place ? "place" : point.stop ? "stop" : "pass", current: walkingTo === point.id, selected: panel.selectedPointId === point.id }; }) } : null;
+		return { tool: this.tool, flying: this.camera.flying, space: game.objectInspector?.transformGizmo?.space ?? "local", canUndo: !!game.editorHistory?.canUndo(), canRedo: !!game.editorHistory?.canRedo(), status: panel?.routeStatus ?? this.status, maximized: this.maximized, castOpen: this.castOpen, cast, inspector: id ? { kind: "actor", name: panel.definition.name } : selected ? { kind: "object", name: selected.userData.customName || selected.name || "Objeto", type: "Objeto del mapa" } : { kind: "none" }, inspectorOpen: this.inspectorOpen, transport, camera: this.camera.settings, levels: this.cutaway.levels.map((level) => level.name), sight: { ...this.sight } };
 	}
 	private actions(): StudioActions { return {
 		setTool: (tool) => this.setTool(tool), toggleFlight: () => { this.closeContext(); this.camera.toggleFlight(); }, toggleHelp: () => { this.camera.cancel(); this.view?.toggleHelp(); }, setSpace: (space) => { this.game.objectInspector?.transformGizmo?.setSpace(space); this.changed(); },
@@ -273,7 +274,16 @@ export class ActorStudio {
 	private finishTool() { if (this.adding) { this.adding = false; this.game.actorPanel?.overlay.endPick(); this.setTool(this.previousTool); } else if (this.routing) this.setTool("move"); }
 	routeControls() { return [this.game.actorPanel?.routeModeControl?.(), button(this.camera.view === "top" ? "Vista libre" : "Ver desde arriba", () => this.lookFrom(this.camera.view === "top" ? "free" : "top")), button("Ver toda la ruta", () => this.frameRoute())].filter((control): control is HTMLElement => !!control); }
 	toggleTopRoute() { if (this.topRoute) this.lookFrom("free"); else { this.setTool("route"); this.lookFrom("top"); this.camera.update(1); this.frameRoute(); } }
-	private frameRoute() { const spots: THREE.Vector3[] = this.game.actorPanel?.routeSpots() ?? []; const box = new THREE.Box3().setFromPoints(spots); this.frame(box, 1.35, false); }
+	/** The piece that carries a place is often a cushion or a base: the furniture and its room say which one it is. */
+	private placeLabel(object: any, uses: string) {
+		const tree = this.game.editorExplorer?.hierarchy, own = object.userData.customName || "Objeto";
+		const parent = tree?.getNode(tree.getNode(object.userData.uuid)?.parentId), room = tree?.getNode(parent?.parentId), label = (node: any) => node?.customName || node?.name;
+		return { name: label(parent) || own, detail: label(room) ? `${uses} · ${label(room)}` : uses };
+	}
+	private frameRoute() { const spots: THREE.Vector3[] = this.game.actorPanel?.routeSpots() ?? []; const box = new THREE.Box3().setFromPoints(spots); if (box.isEmpty()) return;
+		// Someone with no route yet is a single spot: show the ground around it, where the first points will go.
+		const center = box.getCenter(new THREE.Vector3()), around = new THREE.Vector3(7, 0, 7);
+		box.expandByPoint(center.clone().add(around)).expandByPoint(center.clone().sub(around)); this.frame(box, 1.15, false); }
 	private lookFrom(view: SceneViewName) {
 		this.game.actorShots?.cancel();
 		if (view === "top" && this.camera.view !== "top") { this.topRoofs = this.sight.roofsHidden; const body = this.actorId() && this.game.actorSystem.getBody(this.actorId()); if (body) { const levels = this.cutaway.levels; let level = 0; for (let i = 0; i < levels.length; i++) if (levels[i]!.y <= body.position.y + 0.5) level = i; this.sight.level = level; } this.sight.roofsHidden = true; this.applySight(); }
@@ -294,7 +304,7 @@ export class ActorStudio {
 	private removeGrid() { if (!this.grid) return; this.grid.removeFromParent(); this.grid.geometry.dispose(); for (const material of Array.isArray(this.grid.material) ? this.grid.material : [this.grid.material]) material.dispose(); this.grid = null; }
 	private addActor(at?: THREE.Vector3) {
 		if (this.adding) return; this.previousTool = this.tool; if (this.routing) { this.tool = "move"; this.game.actorPanel?.overlay.endPick(); }
-		this.adding = true; this.game.interaction?.sync(); this.game.showToast?.("Hacé clic donde va el personaje", "info");
+		this.adding = true; this.game.interaction?.sync();
 		const create = (at: THREE.Vector3) => {
 			const item = this.game.constructionMenu.logicItems?.find((entry: any) => entry.type === "viper_actor"); if (!item) return;
 			const viewer = this.game.sceneManager.camera.position, scene = this.game.sceneManager.scene;

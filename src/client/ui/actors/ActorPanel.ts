@@ -277,7 +277,7 @@ export class ActorPanel implements ActorPanelContext {
 		}
 		const { actorSystem } = this.game;
 		const state = actorSystem.previewState, running = state.status !== "stopped";
-		const idle = this.definition.gait === "still" ? "Quieto en su lugar" : "Listo para probar";
+		const idle = this.definition.gait === "still" ? "Quieto en su lugar" : this.studioRoutine?.points?.length ? "Listo para probar" : "Falta el recorrido";
 		this.status.dataset.state = running && /bloqueado|Sin suelo/.test(state.label) ? "warn" : state.status;
 		this.status.replaceChildren(el("i"), el("span", {}, running ? `${state.status === "paused" ? "En pausa" : state.isolated ? "Solo la rutina" : "Probando"} · ${state.label}` : idle));
 		rerender(this.foot, () => [

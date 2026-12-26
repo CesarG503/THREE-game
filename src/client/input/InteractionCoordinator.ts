@@ -290,6 +290,8 @@ export class InteractionCoordinator {
       }
       return;
     }
+    // An open menu owns its keys: Escape closes it, not the selection behind.
+    if ((document.activeElement as HTMLElement | null)?.closest?.('[role="menu"]')) return;
     if (this.game.editorExplorer?.prefabPlacement?.handleKey(event)) { consume(); return; }
     if (this.game.observerCamera?.handleKey(event)) { consume(); return; }
     if (this.game.actorStudio?.handleKey(event)) { consume(); return; }

@@ -28,6 +28,7 @@ import { PROP_KINDS, propCatalogEntry } from "../../procedural/props/Props";
 import { architectureCatalog, isArchitecture } from "../../procedural/architecture/Architecture";
 import { collectionEntry, COLLECTION_PREFIX, variesWithSeed } from "../../procedural/collection/Collection";
 import { sceneTreeRows, type SceneTreeRow } from "./SceneTreeRows";
+import { openRowMenu, type RowMenuItem } from "./RowMenu";
 import { EDITOR_DESKTOP_TOOL_ACTIONS } from "./EditorActionCatalog";
 
 export interface EditorExplorerOptions {
@@ -60,6 +61,9 @@ export class EditorExplorer {
 	private propertiesEmptyPlaceholder!: HTMLElement;
 
 	private treeContainer!: HTMLElement;
+	private focusStrip!: HTMLElement;
+	private previousFocusChange?: () => void;
+	private focusChange?: () => void;
 	private searchInput!: HTMLInputElement;
 	private clearSearchButton!: HTMLButtonElement;
 	private btnDeleteSelection!: HTMLButtonElement;
@@ -201,6 +205,11 @@ export class EditorExplorer {
 		}
 
 		this.buildUI();
+		if (this.game.sceneFocus) {
+			this.previousFocusChange = this.game.sceneFocus.onChange;
+			this.focusChange = () => { this.previousFocusChange?.(); this.scheduleWindow(); };
+			this.game.sceneFocus.onChange = this.focusChange;
+		}
 		this.setupKeyboardShortcuts();
 		this.renderTree();
 		if (options.initialVisible) {
@@ -565,6 +574,10 @@ export class EditorExplorer {
 		searchRow.appendChild(this.clearSearchButton);
 		this.sceneContentContainer.appendChild(searchRow);
 
+		this.focusStrip = document.createElement("div");
+		this.focusStrip.style.cssText = "padding:6px 12px;background:#293345;color:#eee;font:12px sans-serif";
+		this.sceneContentContainer.appendChild(this.focusStrip);
+
 		// ── Contenedor del árbol ────────────────────────────────────────────────
 		this.treeContainer = document.createElement("div");
 		this.treeContainer.style.cssText = `
@@ -579,16 +592,7 @@ export class EditorExplorer {
 			gap: 0;
 			box-sizing: border-box;
 		`;
-		const refresh = () => {
-			if (this.windowFrame) return;
-			if (typeof requestAnimationFrame === "undefined") { this.renderWindow(); return; }
-			this.windowFrame = requestAnimationFrame(() => {
-				this.windowFrame = 0;
-				const { scrollTop } = this.treeContainer;
-				this.renderWindow();
-				if (this.treeContainer.scrollTop !== scrollTop) this.treeContainer.scrollTop = scrollTop;
-			});
-		};
+		const refresh = () => this.scheduleWindow();
 		this.treeContainer.addEventListener("scroll", refresh);
 		// Shown again or made taller: more rows fit.
 		if (typeof ResizeObserver !== "undefined") new ResizeObserver(refresh).observe(this.treeContainer);
@@ -790,6 +794,12 @@ export class EditorExplorer {
 				box-sizing: border-box;
 				min-width: 0;
 			}
+			#editor-hierarchy-explorer .explorer-row-action { display: none; }
+			#editor-hierarchy-explorer .explorer-row:hover { box-shadow: inset 0 0 0 99px rgba(255, 255, 255, 0.07); }
+			@media (hover: none) { #editor-hierarchy-explorer .explorer-row-action { display: block; } }
+			#editor-hierarchy-explorer .explorer-row:hover .explorer-row-action,
+			#editor-hierarchy-explorer .explorer-row:focus-within .explorer-row-action,
+			#editor-hierarchy-explorer .explorer-row-action[aria-pressed="true"] { display: block; }
 			#editor-hierarchy-explorer input:focus,
 			#editor-hierarchy-explorer select:focus {
 				border-color: #777 !important;
@@ -1282,8 +1292,36 @@ export class EditorExplorer {
 		this.searchInput.focus();
 	}
 
+	private scheduleWindow(): void {
+		if (this.windowFrame) return;
+		if (typeof requestAnimationFrame === "undefined") { this.renderWindow(); return; }
+		this.windowFrame = requestAnimationFrame(() => {
+			this.windowFrame = 0;
+			const { scrollTop } = this.treeContainer;
+			this.renderWindow();
+			if (this.treeContainer.scrollTop !== scrollTop) this.treeContainer.scrollTop = scrollTop;
+		});
+	}
+
 	private renderWindow(): void {
+		const focus = this.game.sceneFocus;
+		if (this.focusStrip) {
+			this.focusStrip.hidden = !focus?.active;
+			this.focusStrip.replaceChildren();
+			if (focus?.active) {
+				const text = document.createElement("span");
+				const isolated = focus.isolation;
+				const first = isolated?.length ? this.hierarchy.getNode(isolated[0]) : null;
+				text.textContent = isolated ? `Aislado: ${first ? this.nodeLabel(first) : ""}${isolated.length > 1 ? ` (+${isolated.length - 1})` : ""}` : `${focus.hiddenCount} ${focus.hiddenCount === 1 ? "oculto" : "ocultos"}`;
+				const show = document.createElement("button"); show.type = "button"; show.textContent = "Mostrar todo"; show.style.marginLeft = "8px"; show.onclick = () => focus.showAll();
+				this.focusStrip.append(text, show);
+			}
+		}
 		const container = this.treeContainer;
+		const focused = document.activeElement as HTMLElement | null;
+		const focusedRow = focused?.closest?.("[data-node-id]") as HTMLElement | null;
+		const focusedId = focusedRow?.getAttribute("data-node-id");
+		const focusedAction = focusedRow && focused !== focusedRow ? Array.from(focusedRow.querySelectorAll(".explorer-row-action")).indexOf(focused!) : -1;
 		// Hidden panels have no height: a screenful is enough until they are shown.
 		const height = container.clientHeight || (typeof ResizeObserver !== "undefined" ? 800 : 0);
 		const start = height ? Math.max(0, Math.floor((container.scrollTop - 8) / this.rowHeight) - 10) : 0;
@@ -1325,6 +1363,11 @@ export class EditorExplorer {
 			spacer.style.cssText = `height: ${(this.flatRows.length - previous) * this.rowHeight}px; flex: 0 0 auto;`;
 			container.appendChild(spacer);
 		}
+		}
+		if (focusedId && focusedRow && !focusedRow.isConnected) {
+			const replacement = Array.from(container.querySelectorAll<HTMLElement>("[data-node-id]")).find(row => row.getAttribute("data-node-id") === focusedId);
+			const target = focusedAction < 0 ? replacement : replacement?.querySelectorAll<HTMLElement>(".explorer-row-action")[focusedAction];
+			target?.focus({ preventScroll: true });
 		}
 		if (this.searchQuery && !this.flatRows.length) {
 			const emptyMsg = document.createElement("div");
@@ -1450,6 +1493,7 @@ export class EditorExplorer {
 
 		const itemRow = document.createElement("div");
 		itemRow.setAttribute("data-node-id", node.id);
+		itemRow.tabIndex = 0;
 		const isSelected = this.isNodeSelected(node.id);
 		const isActive = this.selectedNodeId === node.id;
 		itemRow.style.cssText = `
@@ -1742,7 +1786,9 @@ export class EditorExplorer {
 
 		const nameLabel = document.createElement("span");
 		nameLabel.textContent = this.nodeLabel(node);
+		nameLabel.title = this.nodeLabel(node);
 		nameLabel.style.cssText = `overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0;`;
+		if (this.game.sceneFocus?.isHidden(node.id)) nameLabel.style.opacity = "0.45";
 		leftBox.appendChild(nameLabel);
 
 		if (isPrefabRoot) {
@@ -1763,61 +1809,47 @@ export class EditorExplorer {
 			leftBox.appendChild(prefabTag);
 		}
 
-		// Contenido derecho: botones de orden y acciones rápidas
+		const focus = this.game.sceneFocus;
+		const ids = () => this.isNodeSelected(node.id) ? (this.game.editorSelection?.getSelectedIds() ?? [node.id]) : [node.id];
+		const hidden = !!focus?.isHidden(node.id), locked = !!focus?.isLocked(node.id);
 		const actionBox = document.createElement("div");
-		actionBox.style.cssText = `display: flex; align-items: center; gap: 4px; opacity: 0.6; flex-shrink: 0;`;
-		itemRow.onmouseenter = () => {
-			if (!this.isNodeSelected(node.id) && !this.draggedNodeId) itemRow.style.background = "rgba(255, 255, 255, 0.08)";
-			actionBox.style.opacity = "1";
+		actionBox.style.cssText = "display:flex;align-items:center;flex-shrink:0";
+		itemRow.classList.add("explorer-row");
+		const action = (label: string, svg: string, active: boolean, inherited: boolean, run: () => void) => {
+			const button = document.createElement("button"); button.type = "button"; button.className = "explorer-row-action";
+			button.title = label; button.setAttribute("aria-label", label); button.setAttribute("aria-pressed", String(active));
+			button.style.cssText = `width:24px;height:24px;flex:none;padding:3px;border:0;background:transparent;color:inherit;cursor:pointer;${inherited ? "opacity:.45;" : ""}`;
+			button.innerHTML = svg; button.onclick = event => { event.stopPropagation(); run(); };
+			actionBox.appendChild(button); return button;
 		};
-		itemRow.onmouseleave = () => {
-			if (!this.isNodeSelected(node.id) && !this.draggedNodeId) itemRow.style.background = "transparent";
-			actionBox.style.opacity = "0.6";
+		const eye = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+		const lock = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>';
+		action(hidden ? "Mostrar" : "Ocultar", eye, hidden, hidden && !focus?.isHiddenItself(node.id), () => focus?.setHidden(ids(), !hidden));
+		action(locked ? "Desbloquear" : "Bloquear", lock, locked, locked && !focus?.isLockedItself(node.id), () => focus?.setLocked(ids(), !locked));
+		const open = (x: number, y: number, returnFocus: HTMLElement) => {
+			if (!this.isNodeSelected(node.id)) this.selectNode(node.id);
+			const targets = ids();
+			const selectActive = () => { if (this.game.editorSelection) this.game.editorSelection.selectSingle(node.id, "explorer"); else this.selectNode(node.id); };
+			const isolated = !!focus?.isolation;
+			const items: RowMenuItem[] = [
+				{ label: "Renombrar", run: () => this.renameNode(node) },
+				{ label: "Duplicar", hint: "Ctrl+D", run: () => this.handleDuplicate() }, "separator",
+				{ label: hidden ? "Mostrar" : "Ocultar", run: () => focus?.setHidden(targets, !hidden) },
+				{ label: isolated ? "Salir del aislamiento" : "Aislar", run: () => focus?.isolate(isolated ? null : targets) },
+				{ label: locked ? "Desbloquear" : "Bloquear", run: () => focus?.setLocked(targets, !locked) }, "separator",
+				{ label: "Agrupar", hint: "Ctrl+G", run: () => this.handleGroupSelection() },
+				...(node.isGroup ? [{ label: "Desagrupar", run: () => { selectActive(); this.handleUngroup(); } }] : []),
+				{ label: "Subir", run: () => { if (!this.refuseLocked([node.id])) { this.hierarchy.reorderChild(node.id, Math.max(0, node.order - 1)); this.renderTree(); } } },
+				{ label: "Bajar", run: () => { if (!this.refuseLocked([node.id])) { this.hierarchy.reorderChild(node.id, node.order + 1); this.renderTree(); } } }, "separator",
+				...(node.isGroup ? [{ label: "Guardar como prefab", run: () => { selectActive(); void this.handleSavePrefab(); } }] : []),
+				{ label: "Eliminar", hint: "Supr", danger: true, run: () => { this.deleteNodes(targets); } }
+			];
+			openRowMenu({ x, y, items, returnFocus });
 		};
-
-		// Botón subir orden
-		const btnUp = document.createElement("span");
-		btnUp.textContent = "▲";
-		btnUp.title = "Subir orden de hermano";
-		btnUp.style.cssText = `font-size: 9px; cursor: pointer; padding: 2px 4px; border-radius: 2px; color: #aaa; transition: color 0.1s ease;`;
-		btnUp.onmouseenter = () => (btnUp.style.color = "#fff");
-		btnUp.onmouseleave = () => (btnUp.style.color = "#aaa");
-		btnUp.onclick = (e) => {
-			e.stopPropagation();
-			this.hierarchy.reorderChild(node.id, Math.max(0, node.order - 1));
-			this.renderTree();
-		};
-
-		// Botón bajar orden
-		const btnDown = document.createElement("span");
-		btnDown.textContent = "▼";
-		btnDown.title = "Bajar orden de hermano";
-		btnDown.style.cssText = `font-size: 9px; cursor: pointer; padding: 2px 4px; border-radius: 2px; color: #aaa; transition: color 0.1s ease;`;
-		btnDown.onmouseenter = () => (btnDown.style.color = "#fff");
-		btnDown.onmouseleave = () => (btnDown.style.color = "#aaa");
-		btnDown.onclick = (e) => {
-			e.stopPropagation();
-			this.hierarchy.reorderChild(node.id, node.order + 1);
-			this.renderTree();
-		};
-
-		let btnDelete: HTMLButtonElement | null = null;
-		if (!node.isGroup) {
-			btnDelete = document.createElement("button");
-			btnDelete.type = "button";
-			btnDelete.textContent = "🗑";
-			btnDelete.title = "Eliminar objeto del mapa";
-			btnDelete.setAttribute("aria-label", `Eliminar ${this.nodeLabel(node)}`);
-			btnDelete.dataset.deleteNodeId = node.id;
-			btnDelete.style.cssText = "font-size:12px;cursor:pointer;padding:1px 4px;border:0;border-radius:3px;background:transparent;color:#f87171;line-height:1.2";
-			btnDelete.onmouseenter = () => { btnDelete!.style.background = "rgba(248,113,113,.18)"; btnDelete!.style.color = "#fecaca"; };
-			btnDelete.onmouseleave = () => { btnDelete!.style.background = "transparent"; btnDelete!.style.color = "#f87171"; };
-			btnDelete.onclick = (e) => { e.stopPropagation(); this.deleteNodes([node.id]); };
-		}
-
-		actionBox.appendChild(btnUp);
-		actionBox.appendChild(btnDown);
-		if (btnDelete) actionBox.appendChild(btnDelete);
+		const more = action("Más opciones", "⋯", false, false, () => { const rect = more.getBoundingClientRect(); open(rect.left, rect.bottom, more); });
+		more.removeAttribute("aria-pressed");
+		itemRow.oncontextmenu = event => { event.preventDefault(); event.stopPropagation(); open(event.clientX, event.clientY, itemRow); };
+		itemRow.onkeydown = event => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); event.stopPropagation(); const rect = itemRow.getBoundingClientRect(); open(rect.left, rect.bottom, itemRow); } };
 
 		itemRow.appendChild(leftBox);
 		itemRow.appendChild(actionBox);
@@ -1841,6 +1873,16 @@ export class EditorExplorer {
 
 		parentElement.appendChild(itemRow);
 
+	}
+
+	private renameNode(node: HierarchyNode): void {
+		if (this.refuseLocked([node.id])) return;
+		const name = prompt("Nombre:", this.nodeLabel(node))?.trim();
+		if (!name) return;
+		node.customName = name;
+		const object = this.resolveObject3D(node.id);
+		if (object) { object.userData.customName = name; this.game.broadcastObjectUpdate?.(object); }
+		this.renderTree();
 	}
 
 	private resetRowDropStyles(itemRow: HTMLElement, isSelected: boolean, isPrefabRoot: boolean = false, isPrefabMember: boolean = false) {
@@ -2866,6 +2908,8 @@ export class EditorExplorer {
 
 	dispose() {
 		this.prefabPlacement.cancel();
+		if (this.game.sceneFocus && this.game.sceneFocus.onChange === this.focusChange) this.game.sceneFocus.onChange = this.previousFocusChange;
+		if (this.windowFrame && typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(this.windowFrame);
 		this.cancelDrag();
 		if (this.hideTimeoutId) {
 			clearTimeout(this.hideTimeoutId);

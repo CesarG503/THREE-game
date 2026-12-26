@@ -1,4 +1,5 @@
 import { applySavedOpacity } from "../map/savedOpacity";
+import { trackEngine } from "../platform/telemetry";
 import { LiquidFX } from "../weapons/LiquidFX";
 import { removeRoadPoints, syncRoadCheckpoints } from "../roads/RoadCheckpoints";
 import { clearMapBorder } from "../utils/MapObjectBorder";
@@ -116,6 +117,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	this.raceRuntime?.reset();
 	if (!jsonData || !jsonData.objects) {
 		console.error("Invalid map format");
+		trackEngine("editor", "open_failed");
 		return;
 	}
 	// Map reloads reuse the Three.js scene; refresh editor-aid visibility once
@@ -273,6 +275,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 				this.sceneManager.scene.remove(partialObject);
 			}
 			console.warn(`[loadMap] Failed to create map object type=${data?.type || "unknown"} uuid=${data?.uuid || "missing"}; skipping object`, error);
+			trackEngine("editor", "load_incomplete");
 			if (onProgress && measurable && ((index + 1) % progressStep === 0 || index + 1 === totalObjects)) {
 				reportProgress(0.2 + 0.75 * ((index + 1) / totalObjects), `Cargando objetos (${index + 1}/${totalObjects})`);
 			}

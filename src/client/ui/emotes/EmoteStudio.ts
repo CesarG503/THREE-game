@@ -32,6 +32,7 @@ import { AXES, HIP, aimJoint, jointGroup, limbTip, mirrorKey, samplePose, solveL
 import { deleteEmoteFromLibrary, getMap, listEmoteLibrary, listMaps, saveEmoteToLibrary, type LibraryEmote, type PlatformMap } from "../../platform/api";
 import { getStoredAuth } from "../../platform/auth";
 import { savePlatformMapForRoom } from "../../platform/mapRuntime";
+import { trackEngine } from "../../platform/telemetry";
 import { ensureViperTheme } from "../viperTheme";
 import { renderStudioIcon, type StudioIconName } from "../studio/StudioIcons";
 import { EMOTE_ICON_IDS, EMOTE_ICON_LABELS, emoteIconId, emoteIconNode } from "../../character/emotes/emoteIcons";
@@ -2762,6 +2763,7 @@ export class EmoteStudio {
 			this.unsaved = false;
 			this.setStatus("Guardado en el mapa");
 		} catch (err: any) {
+			trackEngine("emotes", "save_failed");
 			this.setStatus(`No se pudo guardar: ${err?.message || err}`);
 		}
 	}

@@ -7,6 +7,7 @@ import { ActorReactions } from "./ActorReactions";
 import { ActorRunner, type ActorWorld } from "./ActorRunner";
 import { ACTOR_OBJECT_TYPE, MAIN_ROUTINE_ID, normalizeActor, normalizePlaces, type ActorAction, type ActorChoiceResult, type ActorDefinition, type ActorReaction, type ActorReactionEffect, type ActorShot } from "../../../server/shared/actorContract";
 import type { ActorNetState } from "../../../server/shared/actorNet";
+import { trackEngine } from "../platform/telemetry";
 import { findEmote } from "../character/emotes/emoteConfig";
 import type { EmoteClip } from "../character/emotes/emote.types";
 
@@ -465,7 +466,7 @@ export class ActorSystem {
 			showShot: (actionId, shot) => this.offerShot(uuid, actionId, shot),
 			openTalk: (id, seconds) => { for (const cb of [...this.talkListeners]) cb(uuid, id, seconds); },
 			emitSignal: (signal) => this.sendSignal(uuid, signal),
-			status: (text, level) => this.log(uuid, text, level),
+			status: (text, level) => { this.log(uuid, text, level); if (level === "warn") trackEngine("actors", text.startsWith("El camino") ? "route_blocked" : "action_failed"); },
 		};
 	}
 

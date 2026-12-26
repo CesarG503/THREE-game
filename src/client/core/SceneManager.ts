@@ -1,4 +1,5 @@
 import { DEFAULT_MAP_DISTANCE, MapVisualZones } from "../map/MapVisualZones";
+import { trackEngine } from "../platform/telemetry";
 import {updateSubsurface} from "../fx/SubsurfaceMaterial";
 import { AnimatedTextureRuntime } from "../fx/AnimatedTextureRuntime";
 import * as THREE from "three";
@@ -97,6 +98,11 @@ export class SceneManager {
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setSize(viewportWidth, viewportHeight);
+    // Replaces Three's own message, so it is written here too.
+    this.renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
+      trackEngine("shaders", "compile_failed");
+      console.error("[Shader]", gl.getProgramInfoLog(program), gl.getShaderInfoLog(vertex), gl.getShaderInfoLog(fragment));
+    };
     this.animatedTextures = new AnimatedTextureRuntime(this.renderer);
     this.cameraShaders = new CameraShaderPipeline(this.renderer, this.scene, this.camera);
     this.renderer.shadowMap.enabled = true;

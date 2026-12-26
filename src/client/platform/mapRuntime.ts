@@ -1,4 +1,5 @@
 import { getMap, updateMap, type PlatformMap } from "./api";
+import { trackEngine } from "./telemetry";
 export type { PlatformMap } from "./api";
 
 const prefetchedMaps = new Map<string, Promise<PlatformMap | null>>();
@@ -46,6 +47,9 @@ export async function savePlatformMapForRoom(roomId: string | null | undefined, 
 	const savedMetadata = await updateMap(roomId, {
 		data,
 		notes: "Guardado desde Editor Studio",
+	}).catch((error: Error & { status?: number }) => {
+		trackEngine("save", error.status === 413 ? "too_large" : error.status && error.status < 500 ? "save_rejected" : "save_failed");
+		throw error;
 	});
 	// The API now returns compact version metadata. Keep the submitted snapshot locally
 	// so existing editor callers can replace their active map without downloading it again.

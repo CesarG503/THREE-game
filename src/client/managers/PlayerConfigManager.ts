@@ -1,4 +1,5 @@
 import { ensureRaceHUDDefaults } from "../ui/modules/RaceHUD";
+import { trackEngine } from "../platform/telemetry";
 import { ensureVehicleHUDDefaults } from '../ui/modules/VehicleHUD';
 import { DEFAULT_POLYGON_SKIN_URL, getSelectedSkin } from "../platform/skinPreferences";
 import { getStoredAuth } from "../platform/auth";
@@ -701,7 +702,7 @@ export class PlayerConfigManager {
             }
             // Missing map camera: warn once and fall back to the engine camera, never to stale third-person values.
             this.warnedMissingAnchors ??= new Set<string>();
-            if (!this.warnedMissingAnchors.has(camera.profile.id)) { this.warnedMissingAnchors.add(camera.profile.id); console.warn(`[camera] La cámara del mapa del perfil "${camera.profile.name}" no existe; se usa la del motor.`); }
+            if (!this.warnedMissingAnchors.has(camera.profile.id)) { this.warnedMissingAnchors.add(camera.profile.id); console.warn(`[camera] La cámara del mapa del perfil "${camera.profile.name}" no existe; se usa la del motor.`); trackEngine("camera", "invalid_state"); }
             if (this.game.logicCameraSystem?.isViewingLogicCamera && this.game.logicCameraSystem?.activeGameplayCamera) this.game.logicCameraSystem.deactivateCamera();
             this.game.cameraController.applyProfile(null);
             done("engine", null, "la cámara del mapa de este perfil no existe");

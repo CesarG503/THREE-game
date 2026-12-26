@@ -24,6 +24,7 @@ import {
 	type PlatformScreenPreset,
 } from "../../platform/api";
 import { getStoredAuth } from "../../platform/auth";
+import { trackEngine } from "../../platform/telemetry";
 import type {
 	ScreenContext,
 	ScreenExperiencePlayer,
@@ -1590,7 +1591,7 @@ export class ScreenPresetEditor {
 				this.applySimulatedProgress();
 			}
 		} catch (err) {
-			console.warn("[ScreenPresetEditor] Live preview failed:", err);
+			console.warn("[ScreenPresetEditor] Live preview failed:", err); trackEngine("preview", "preview_failed");
 		}
 	}
 

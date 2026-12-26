@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { trackEngine } from "../../platform/telemetry";
 import { isTextInput } from "../../input/InteractionCoordinator";
 /**
  * EditorExplorer.ts
@@ -2205,7 +2206,7 @@ export class EditorExplorer {
 			alert(`Prefab '${saved.name}' v${saved.version} guardado exitosamente.`);
 			await this.loadLibraryPrefabs();
 		} catch (err: any) {
-			console.error("[Explorer] Error guardando prefab:", err);
+			console.error("[Explorer] Error guardando prefab:", err); trackEngine("prefabs", "save_failed");
 			alert(`Error guardando prefab: ${err.message}`);
 		}
 	}
@@ -2232,7 +2233,7 @@ export class EditorExplorer {
 			}
 
 			if (!prefabData || !Array.isArray(prefabData.hierarchy) || !Array.isArray(prefabData.objects)) {
-				console.error("[Explorer] El prefab no contiene datos válidos de jerarquía u objetos:", fullPrefab);
+				console.error("[Explorer] El prefab no contiene datos válidos de jerarquía u objetos:", fullPrefab); trackEngine("prefabs", "broken_reference");
 				alert(`El prefab '${prefab.name}' no tiene datos válidos o está dañado.`);
 				return;
 			}
@@ -2267,7 +2268,7 @@ export class EditorExplorer {
 				else this.selectNode(rootId);
 			}));
 		} catch (err: any) {
-			console.error("[Explorer] Error instanciando prefab:", err);
+			console.error("[Explorer] Error instanciando prefab:", err); trackEngine("prefabs", "import_failed");
 			alert(`Error al instanciar el prefab: ${err.message}`);
 		}
 	}
@@ -2667,7 +2668,7 @@ export class EditorExplorer {
 
 				alert(`Prefab '${validation.data.name}' importado con éxito.`);
 			} catch (err: any) {
-				console.error("[Explorer] Error leyendo archivo de prefab:", err);
+				console.error("[Explorer] Error leyendo archivo de prefab:", err); trackEngine("prefabs", "import_failed");
 				alert(`Error al leer archivo: ${err.message}`);
 			}
 		};

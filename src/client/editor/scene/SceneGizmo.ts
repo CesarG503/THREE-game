@@ -9,7 +9,7 @@ const ends = [
 	{ key: "pz", vector: [0, 0, 1], view: "front", label: "Z", color: "#669dff" },
 	{ key: "nz", vector: [0, 0, -1], view: "back", label: "", color: "#669dff" },
 ] as const;
-const names: Record<SceneViewName, string> = { free: "Perspectiva libre", top: "Superior", bottom: "Inferior", front: "Frontal", back: "Posterior", left: "Izquierda", right: "Derecha" };
+const names: Record<SceneViewName, string> = { free: "Perspectiva", top: "Superior", bottom: "Inferior", front: "Frontal", back: "Posterior", left: "Izquierda", right: "Derecha" };
 const menuViews: SceneViewName[] = ["free", "top", "front", "back", "left", "right"];
 
 export function projectAxes(yaw: number, pitch: number): Record<string, { x: number; y: number; depth: number }> {

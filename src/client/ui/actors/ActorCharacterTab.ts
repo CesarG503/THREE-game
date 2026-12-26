@@ -34,7 +34,7 @@ export function emotePicker(game: any, value: string | null, onPick: (id: string
 
 export class ActorCharacterTab implements ActorPanelTab {
 	readonly id = "character";
-	readonly label = "Personaje";
+	readonly label = "Apariencia";
 	private assets: PlatformAsset[] = [];
 	private loadState: "none" | "loading" | "ready" | "error" = "none";
 	private uploadError = "";
@@ -55,7 +55,7 @@ export class ActorCharacterTab implements ActorPanelTab {
 
 	render(): (HTMLElement | null)[] {
 		if (this.loadState === "none") void this.load();
-		return [this.presets(), this.appearance(), this.size(), this.movement(), this.idle(), this.overhead()];
+		return [this.presets(), this.appearance(), this.size(), this.overhead()];
 	}
 
 	/** Only for a character that has no life yet, so a preset never replaces work. */
@@ -154,6 +154,8 @@ export class ActorCharacterTab implements ActorPanelTab {
 			onCommit: () => session.commit(),
 		}));
 	}
+	renderMovement() { return [this.movement(), this.idle()]; }
+
 	private movement() {
 		const { definition } = this.ctx;
 		const session = this.ctx.lazySession("Cambiar velocidad");

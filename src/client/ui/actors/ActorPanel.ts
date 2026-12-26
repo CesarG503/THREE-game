@@ -52,7 +52,7 @@ export class ActorPanel implements ActorPanelContext {
 	private currentSize: ActorPanelSize = "compact";
 	private previousSize: "compact" | "expanded" = "compact";
 	private expandButton = button("Expandir panel", () => this.setSize(this.currentSize === "expanded" ? "compact" : "expanded"), { icon: "maximize", iconOnly: true, class: "va-expand ghost" });
-	private collapseButton = button("Contraer panel", () => this.setSize(this.currentSize === "collapsed" ? this.previousSize : "collapsed"), { icon: "arrow-right", iconOnly: true, class: "va-collapse ghost" });
+	private collapseButton = button("Contraer panel", () => this.game.actorStudio?.active ? this.game.actorStudio.toggleInspector() : this.setSize(this.currentSize === "collapsed" ? this.previousSize : "collapsed"), { icon: "arrow-right", iconOnly: true, class: "va-collapse ghost" });
 	private resize = () => this.updatePanelSpace();
 	private nameSlot = el("div");
 	private status = el("div", { class: "va-status", attrs: { role: "status" } });
@@ -73,7 +73,8 @@ export class ActorPanel implements ActorPanelContext {
 		ensureActorStyles();
 		this.editor = createActorEditor(game);
 		this.overlay = new ActorWorldOverlay(game);
-		this.tabs = [new ActorCharacterTab(this), new ActorRoutineTab(this), new ActorTalkTab(this)];
+		const character = new ActorCharacterTab(this);
+		this.tabs = [character, { id: "movement", label: "Movimiento", render: () => character.renderMovement() }, new ActorRoutineTab(this), new ActorTalkTab(this)];
 		this.head.append(this.status, this.nameSlot, button("Abrir en Actors Studio", () => game.actorStudio?.open(), { icon: "maximize", iconOnly: true, class: "va-studio-open ghost" }), this.expandButton, this.collapseButton, button("Cerrar", () => game.editorSelection?.clear("scene"), { icon: "x", iconOnly: true, class: "va-close ghost" }));
 		this.root.append(this.head, this.tabBar, this.body, this.warnings, this.foot);
 		for (const control of [this.expandButton, this.collapseButton]) control.addEventListener("pointerdown", (event) => event.preventDefault());
@@ -108,7 +109,7 @@ export class ActorPanel implements ActorPanelContext {
 	get activeTab() { return this.active; }
 	get size(): ActorPanelSize { return this.isOpen && !this.isActor ? "compact" : this.currentSize; }
 	setSize(size: ActorPanelSize) {
-		if ((this.isOpen && !this.isActor) || !["compact", "expanded", "collapsed"].includes(size)) return;
+		if (this.game.actorStudio?.active || (this.isOpen && !this.isActor) || !["compact", "expanded", "collapsed"].includes(size)) return;
 		if (size === "collapsed" && this.currentSize !== "collapsed") this.previousSize = this.currentSize;
 		if (size === "collapsed" && this.root.contains(document.activeElement) && document.activeElement !== this.collapseButton) {
 			const dragging = this.dragging;
@@ -133,7 +134,18 @@ export class ActorPanel implements ActorPanelContext {
 		document.body.style.setProperty("--va-panel", `${width}px`);
 		this.game?.actorStudio?.onPanelResize();
 	}
-	studioResize() { this.updatePanelSpace(); }
+	studioResize() { this.applySize(); }
+	private studioPreviousSize: ActorPanelSize | null = null;
+	enterStudio() { this.studioPreviousSize = this.currentSize; this.currentSize = "compact"; this.applySize(); }
+	exitStudio() { if (this.studioPreviousSize) this.currentSize = this.studioPreviousSize; this.studioPreviousSize = null; this.applySize(); }
+	private get routineTab() { return this.tabs.find((tab) => tab.id === "routine") as ActorRoutineTab; }
+	selectPoint(id: string) { this.routineTab.selectPoint(id); }
+	selectedPointSpot() { return this.routineTab.selectedPointSpot(); }
+	get studioRoutine() { return this.routineTab.studioRoutine; }
+	get selectedPointId() { return this.routineTab.selectedPointId; }
+	routeSpots() { return this.routineTab.routeSpots(); }
+	startStudioRoute() { return this.routineTab.startStudioRoute(); }
+	cancelStudioDrag() { this.routineTab.cancelDrag(); this.overlay.clear(); }
 	closeDirector() { (this.tabs.find((tab) => tab.id === "routine") as ActorRoutineTab | undefined)?.closeDirector(); }
 	private get isActor() { return this.object?.userData.mapObjectType === ACTOR_OBJECT_TYPE; }
 	get portrait(): ActorPortrait {
@@ -215,7 +227,7 @@ export class ActorPanel implements ActorPanelContext {
 		});
 		this.tabBar.hidden = this.tabs.length < 2;
 		this.tabBar.style.display = this.tabs.length < 2 ? "none" : "";
-		rerender(this.tabBar, () => this.tabs.map((tab) => el("button", { key: tab.id, class: tab.id === this.active ? "on" : "", attrs: { role: "tab", "aria-selected": String(tab.id === this.active) }, on: { click: () => this.openTab(tab.id) } }, tab.label)));
+		rerender(this.tabBar, () => this.tabs.map((tab) => el("button", { key: tab.id, class: tab.id === this.active ? "on" : "", attrs: { role: "tab", "aria-selected": String(tab.id === this.active) }, on: { click: () => this.openTab(tab.id) } }, tab.id === "talk" ? "Diálogos" : tab.label)));
 		rerender(this.body, () => (this.tabs.find((tab) => tab.id === this.active) ?? this.tabs[0]!).render());
 		this.refreshPreview();
 	}

@@ -3,6 +3,7 @@ import { StillBatches } from "./StillBatches";
 
 const CELL = 48;
 const KEEP_MS = 3000;
+const CHECK_MS = 100;
 export const DEFAULT_MAP_DISTANCE = 160;
 
 type Bounds = {
@@ -44,7 +45,7 @@ export class MapVisualZones {
     let entries = this.resources.get(target);
     if (!entries) this.resources.set(target, entries = new Map());
     entries.get(key)?.controller?.abort();
-    if (activate) entries.set(key, { activate, lastUsed: 0 });
+    if (activate) { entries.set(key, { activate, lastUsed: 0 }); this.checked = -Infinity; }
     else entries.delete(key);
     if (!entries.size) this.resources.delete(target);
   }
@@ -132,7 +133,12 @@ export class MapVisualZones {
     }
   }
 
+  private checked = -Infinity;
+  private checkedAt = new THREE.Vector3(Infinity, 0, 0);
   private loadNearby(now: number, distance: number) {
+    // With nothing waiting, ten looks a second are plenty to ask for a texture a whole cell before it is seen.
+    if (now >= this.checked && now - this.checked < CHECK_MS && this.eye.distanceToSquared(this.checkedAt) < CELL) return;
+    this.checkedAt.copy(this.eye);
     const queue: { resource: Resource; distance: number }[] = [];
     for (const [target, entries] of this.resources) {
       let root = target, visible = target.visible;
@@ -165,6 +171,7 @@ export class MapVisualZones {
         }
       }
     }
+    this.checked = queue.length ? -Infinity : now;
     // Limit work after a teleport or a big map load. Reprioritize each frame.
     queue.sort((a,b) => a.distance - b.distance);
     const deadline = performance.now() + 4;
@@ -193,7 +200,7 @@ export class MapVisualZones {
           for (const part of object.children) this.consider(part, distance);
         } else this.consider(object, distance);
       }
-      this.still.prepare(this.hidden, now);
+      this.still.prepare(this.hidden, now, true);
       draw();
     } finally {
       this.still.finish();

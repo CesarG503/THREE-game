@@ -1,3 +1,4 @@
+import { byKind } from '../map/byKind';
 import { motorbikeBodies, MotorbikePhysics, type BikeControls } from './MotorbikePhysics';
 import { VehicleDamageEffects } from './VehicleDamageEffects';
 import { VehicleDurability, isMotorbikeBroken } from './VehicleDurability';
@@ -94,7 +95,7 @@ export class VehicleSystem {
   }
 
   private get bikes(): MotorbikeVisual[] {
-    return this.game.sceneManager.scene.children.filter((obj: THREE.Object3D) => obj.userData.mapObjectType === 'motorbike');
+    return byKind(this.game.sceneManager.scene.children, 'motorbike', this.game.animationFrameId) as MotorbikeVisual[];
   }
   private get paused() {
     return !this.game.inputManager.enabled || this.game.cameraController?.isUIOpen || this.game.cameraController?.isPaused;

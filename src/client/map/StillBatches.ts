@@ -16,6 +16,7 @@ export class StillBatches {
   private active: Batch[] = [];
   private culled = new Set<THREE.Object3D>();
   private last = 0;
+  private placed = false;
   private refused = new WeakMap<THREE.Object3D, number>();
   private uv = new THREE.Vector2();
   private inverse = new THREE.Matrix4();
@@ -58,7 +59,7 @@ export class StillBatches {
     const object = entry.object, data = object.userData;
     if (data.logicProperties?.sequences?.length || data.logicProperties?.waypoints || data.textureSettings?.subsurface?.enabled === true) return false;
     if (object.parent !== this.scene || !object.userData.isEditableMapObject || object.layers.mask !== 1 || object.renderOrder !== 0 || Object.hasOwn(object, "onBeforeRender") || ((object as THREE.Mesh).isMesh ? entry.parts.length !== 1 || object.children.length !== 0 : object.userData.mapObjectType !== "stairs" || object.children.length !== entry.parts.length)) return false;
-    object.updateWorldMatrix(false, true);
+    if (!this.placed || object.children.length) object.updateWorldMatrix(false, true);
     for (let i = 0; i < entry.parts.length; i++) {
       const p = entry.parts[i], mesh = p.mesh, m = mesh.material as THREE.MeshStandardMaterial, t = m?.map;
       if (mesh !== object && object.children[i] !== mesh) return false;
@@ -134,7 +135,9 @@ export class StillBatches {
     }
   }
 
-  prepare(hidden: THREE.Object3D[], now: number) {
+  /** `placed`: whoever calls has already brought the world matrix of every piece up to date in this frame. */
+  prepare(hidden: THREE.Object3D[], now: number, placed = false) {
+    this.placed = placed;
     if (!StillBatches.enabled) return;
     for (const entry of this.entries.values()) entry.seen = false;
     const waiting = new Map<string, Entry[]>();

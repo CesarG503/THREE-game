@@ -9,6 +9,11 @@ import { ScopeSettings } from "./scope/ScopeSettings";
 /** How far a collision may tilt the view away from where the player is looking, in radians. */
 const MAX_COLLISION_TILT = 0.45;
 
+interface CameraBound { object: THREE.Object3D; center: THREE.Vector3 | null; radius: number; still: boolean }
+/** How far beyond its arm the camera looks: the pivot rises over the character and trails behind it. */
+const CAMERA_TRAIL = 5;
+const BUILT = new Set(["wall", "floor", "ramp", "stairs", "cylinder", "sphere", "cone", "block", "cube"]);
+
 export class CameraController {
   public cycleCameraCallback: (() => boolean) | null = null;
   private events = new AbortController();
@@ -32,7 +37,11 @@ export class CameraController {
   private readonly meshInverse = new THREE.Matrix4();
   private readonly meshBoxHit = new THREE.Vector3();
   private cameraBoundsReady = false;
-  private readonly cameraBounds: Array<{ object: THREE.Object3D; center: THREE.Vector3 | null; radius: number }> = [];
+  private readonly cameraBounds: CameraBound[] = [];
+  private cameraBoundsFrom: THREE.Object3D[] | null = null;
+  /** The ones close enough to matter in this frame, and how far from the target that holds. */
+  private readonly nearBounds: CameraBound[] = [];
+  private nearReach = 0;
   freeFlyPosition: THREE.Vector3;
   freeFlySpeed: number;
   isFirstPerson: boolean;
@@ -1163,21 +1172,47 @@ export class CameraController {
     this.camera.lookAt(lookAt);
   }
 
-  private prepareCameraObstacleBounds() {
+  /** Built pieces with no engine, route or loose body: they only move while someone edits them. */
+  private isStill(object: THREE.Object3D) {
+    let root = object;
+    while (root.parent && root.parent.parent) root = root.parent;
+    const data = root.userData, logic = data.logicProperties;
+    return data.isEditableMapObject === true && !logic?.waypoints && !logic?.sequences?.length && !logic?.enableRotation &&
+      BUILT.has(data.mapObjectType) && (!data.rigidBody || (data.rigidBody.isValid?.() !== false && data.rigidBody.isFixed?.() === true));
+  }
+
+  private prepareCameraObstacleBounds(reach = Infinity) {
+    const same = this.cameraBoundsFrom === this.collidableCache && reach !== Infinity;
+    this.nearBounds.length = 0; this.nearReach = reach;
+    if (same) {
+      for (const bound of this.cameraBounds) {
+        // In a big map nearly everything is far and still: placing it again every frame was most of the cost.
+        if (bound.still && bound.center && bound.center.distanceToSquared(this.target) > (reach + bound.radius) ** 2) continue;
+        if (bound.center) {
+          const mesh = bound.object as THREE.Mesh, sphere = mesh.geometry.boundingSphere;
+          mesh.updateWorldMatrix(true, false);
+          if (sphere) { bound.center.copy(sphere.center).applyMatrix4(mesh.matrixWorld); bound.radius = sphere.radius * mesh.matrixWorld.getMaxScaleOnAxis() + 0.25; }
+        }
+        this.nearBounds.push(bound);
+      }
+      return;
+    }
+    this.cameraBoundsFrom = this.collidableCache;
     this.cameraBounds.length = 0;
     for (const object of this.collidableCache) {
       const mesh = object as THREE.Mesh;
       const geometry = mesh.geometry;
       if (!geometry || (mesh as any).isSkinnedMesh || (mesh as any).isInstancedMesh || geometry.morphAttributes?.position?.length) {
-        this.cameraBounds.push({ object, center: null, radius: Infinity });
+        this.cameraBounds.push({ object, center: null, radius: Infinity, still: false });
         continue;
       }
       mesh.updateWorldMatrix(true, false);
       if (!geometry.boundingSphere) geometry.computeBoundingSphere();
       const sphere = geometry.boundingSphere;
-      if (!sphere) { this.cameraBounds.push({ object, center: null, radius: Infinity }); continue; }
-      this.cameraBounds.push({ object, center: sphere.center.clone().applyMatrix4(mesh.matrixWorld), radius: sphere.radius * mesh.matrixWorld.getMaxScaleOnAxis() + 0.25 });
+      if (!sphere) { this.cameraBounds.push({ object, center: null, radius: Infinity, still: false }); continue; }
+      this.cameraBounds.push({ object, center: sphere.center.clone().applyMatrix4(mesh.matrixWorld), radius: sphere.radius * mesh.matrixWorld.getMaxScaleOnAxis() + 0.25, still: this.isStill(object) });
     }
+    this.nearBounds.push(...this.cameraBounds); this.nearReach = Infinity;
   }
 
   private getMeshRayChunks(geometry: THREE.BufferGeometry) {
@@ -1234,7 +1269,9 @@ export class CameraController {
     this.cameraIntersectionBuffer.length = 0;
     this.cameraRayCandidates.length = 0;
     if (!this.cameraBoundsReady) this.prepareCameraObstacleBounds();
-    for (const bound of this.cameraBounds) {
+    // A ray that leaves the area looked at in this frame needs all of them.
+    if (origin.distanceTo(this.target) + distance > this.nearReach) this.prepareCameraObstacleBounds();
+    for (const bound of this.nearBounds) {
       if (!bound.center) { this.cameraRayCandidates.push(bound.object); continue; }
       this.cameraRaycaster.ray.closestPointToPoint(bound.center, this.candidateClosest);
       if (this.candidateClosest.distanceToSquared(bound.center) <= bound.radius * bound.radius &&
@@ -1250,7 +1287,7 @@ export class CameraController {
     return this.cameraIntersectionBuffer;
   }
 
-  private refreshCollidables(scene: THREE.Scene) {
+  private refreshCollidables(scene: THREE.Scene, reach: number) {
     const now = performance.now();
     if (!this.collidableCache || now - this.lastCacheTime > 500) {
       this.collidableCache = [];
@@ -1259,7 +1296,7 @@ export class CameraController {
       });
       this.lastCacheTime = now;
     }
-    this.prepareCameraObstacleBounds();
+    this.prepareCameraObstacleBounds(reach);
     this.cameraBoundsReady = true;
   }
 
@@ -1428,7 +1465,7 @@ export class CameraController {
     let horizontalDist = armLength * Math.cos(this.phi);
     const verticalDist = armLength * Math.sin(this.phi) + rescue * 1.35;
     const collides = this.mode === 'third-person-collision' && !!scene && this.collisionResponse !== "none";
-    if (collides) this.refreshCollidables(scene!);
+    if (collides) this.refreshCollidables(scene!, armLength + CAMERA_TRAIL);
     const pivot = characterPosition.clone().addScaledVector(up, currentLookAtY);
     if (collides && this.profileFraming === "single") {
       // The smoothed follow point trails behind the character: it must not stay on the other side of a wall.

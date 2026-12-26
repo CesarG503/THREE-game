@@ -1,3 +1,4 @@
+import { byKind } from "../map/byKind";
 import { LiquidFX } from "../weapons/LiquidFX";
 import { BallisticRibbon } from "../weapons/BallisticRibbon";
 import { ProjectileStep, targetBodies, scoreTarget } from "../weapons/ProjectileStep";
@@ -105,7 +106,8 @@ function getEditableMapObjects(game: any, types: string[]) {
 	if (!game.editableMapObjects) {
 		game.editableMapObjects = game.sceneManager.scene.children.filter((obj: any) => obj.userData?.isEditableMapObject);
 	}
-	return game.editableMapObjects.filter((obj: any) => types.includes(obj.userData.mapObjectType));
+	const found = types.map((type) => byKind(game.editableMapObjects, type, game.animationFrameId));
+	return found.length === 1 ? found[0] : found.flat();
 }
 
 function updateMapImpulsePads(game: any) {

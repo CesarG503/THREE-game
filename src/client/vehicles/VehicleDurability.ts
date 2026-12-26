@@ -134,7 +134,7 @@ export class VehicleDurability {
 
   update(bikes: MotorbikeVisual[], dt: number) {
     this.elapsed += dt;
-    const sources = this.game.sceneManager.scene.children.filter((obj: THREE.Object3D) => obj.userData.logicProperties?.enableDamage === true);
+    const sources = !bikes.length ? [] : this.game.sceneManager.scene.children.filter((obj: THREE.Object3D) => obj.userData.logicProperties?.enableDamage === true);
     for (const bike of bikes) {
       if (!bike.userData.logicProperties?.durabilityEnabled || !bike.userData.rigidBody?.isValid()) continue;
       const props = normalizeMotorbikeSettings(bike.userData.logicProperties);

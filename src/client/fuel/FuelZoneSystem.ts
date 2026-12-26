@@ -1,3 +1,4 @@
+import { byKind } from '../map/byKind';
 import { FuelZoneInteraction } from './FuelZoneInteraction';
 import * as THREE from 'three';
 import { distributeFuel, normalizeFuelZone } from './FuelZoneSettings';
@@ -39,7 +40,7 @@ export class FuelZoneSystem {
   private get peers(): string[] { return this.network?.isConnected ? [this.localId, ...this.network.remotePlayers.keys()].sort() : [this.localId]; }
   private get authority(): string { return this.peers[0]; }
   private get objects(): THREE.Object3D[] { return this.game.sceneManager?.scene?.children ?? []; }
-  private get zones() { return this.objects.filter(o => o.userData.mapObjectType === 'fuel_zone' && o.visible && !o.userData.invisible); }
+  private get zones() { return byKind(this.objects, 'fuel_zone', this.game.animationFrameId).filter(o => o.visible && !o.userData.invisible); }
   private vehicleOwner(bike: THREE.Object3D): string {
     // Driver owns fuel while riding; one peer owns a parked vehicle.
     const riders = [...(this.network?.remotePlayers?.entries() ?? [])]

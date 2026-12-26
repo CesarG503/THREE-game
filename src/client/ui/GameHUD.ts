@@ -1,3 +1,4 @@
+import { byKind } from "../map/byKind";
 import {makePaintWidget,paintDefaults} from "../paint/PaintHUD";
 import { paintDirection } from "./modules/RaceDirectionHUD";
 import type { RaceDirection } from "../checkpoints/RaceGuidance";
@@ -1468,8 +1469,8 @@ export function getActiveFarmingGroups(game: any) {
 
     // 1. Scan from editable map objects (if in scene)
     if (game.sceneManager?.scene) {
-        game.sceneManager.scene.children.forEach((obj: any) => {
-            if (obj.userData?.isEditableMapObject && obj.userData.mapObjectType === "farming_zone") {
+        byKind(game.sceneManager.scene.children, "farming_zone", game.animationFrameId).forEach((obj: any) => {
+            if (obj.userData?.isEditableMapObject) {
                 const props = obj.userData.logicProperties || {};
                 const gId = props.groupId || "Grupo 1";
                 const tex = props.itemTexture || "/assets/textures/fuego.png";

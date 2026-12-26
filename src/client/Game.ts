@@ -1,3 +1,4 @@
+import { SceneFocus } from "./editor/scene/SceneFocus";
 import { contextualPick } from "./editor/selection/contextualPick";
 import { ActorStudio } from "./ui/actors/studio/ActorStudio";
 import { mapActorRoutes, normalizeActor } from "../../server/shared/actorContract";
@@ -195,6 +196,7 @@ export class Game {
 	useCurrentItem: any;
 	_loadSingleMapObject: any;
 	deleteObjectByUuid: any;
+	sceneFocus: SceneFocus;
 	broadcastObjectUpdate: any;
 	setObjectBodyType: any;
 	updateButtonInteraction: any;
@@ -261,6 +263,7 @@ export class Game {
 		this.editorGroupManager = new EditorGroupManager(this.editorHierarchy, this.sceneManager.scene, this.editorHistory);
 		this.editorSelection = new EditorSelectionManager(this.editorHierarchy, (id: string) => this.resolveObject3D(id));
 		this.editorGroupManager.selectionManager = this.editorSelection;
+		this.sceneFocus = new SceneFocus(this.editorHierarchy, () => this.sceneManager.scene.children, () => this.gameMode === "editor" && !this.actorStudio?.active);
 		this.editorGroupManager.onGroupMoved = (groupId, objects, delta) => {
 			for (const object of objects) {
 				const logic = object.userData.logicProperties;
@@ -894,7 +897,7 @@ export class Game {
 				if (this.actorView?.isCutAway(obj)) return false;
 				while (obj) {
 					if (obj.userData?.ignoreRaycast) return false;
-					if (obj.userData && obj.userData.isEditableMapObject) return true;
+					if (obj.userData && obj.userData.isEditableMapObject) return this.actorStudio?.active || this.sceneFocus.canPick(obj);
 					obj = obj.parent;
 				}
 				return false;

@@ -17,7 +17,6 @@ import { EditorHierarchyModel, type HierarchyNode } from "../hierarchy/EditorHie
 import { EditorGroupManager } from "../hierarchy/EditorGroupManager";
 import { EditorClipboard } from "../clipboard/EditorClipboard";
 import { EditorCommandHistory, ReparentCommand, DuplicateCommand, GroupNodesCommand, CompositeCommand } from "../history/EditorCommandHistory";
-import { isRecoverable, removeRecoverable } from "../history/objectHistory";
 import { PrefabManager } from "../prefabs/PrefabManager";
 import { PrefabPlacement } from "../prefabs/PrefabPlacement";
 import { PrefabSerializer } from "../prefabs/PrefabSerializer";
@@ -62,6 +61,8 @@ export class EditorExplorer {
 
 	private treeContainer!: HTMLElement;
 	private searchInput!: HTMLInputElement;
+	private clearSearchButton!: HTMLButtonElement;
+	private btnDeleteSelection!: HTMLButtonElement;
 	private btnToggleCoupling!: HTMLButtonElement;
 	private btnTogglePivotEdit!: HTMLButtonElement;
 
@@ -96,6 +97,7 @@ export class EditorExplorer {
 	}
 
 	updateSelectionVisuals() {
+		if (this.btnDeleteSelection) this.btnDeleteSelection.disabled = !(this.game?.editorSelection?.getCount?.() ?? (this.selectedNodeId ? 1 : 0));
 		const nextActive = this.game?.editorSelection?.getActiveId() ?? this.selectedNodeId;
 		if (nextActive && nextActive !== this.lastActiveId && !this.treeSelection) this.revealNode(nextActive);
 		this.lastActiveId = nextActive;
@@ -497,6 +499,8 @@ export class EditorExplorer {
 		const btnDuplicate = createBtn("Duplicar", "Duplica el elemento o grupo actual con nuevos UUIDs (Ctrl+D)", () => this.handleDuplicate());
 		btnDuplicate.dataset.editorAction = "duplicate";
 		const btnDeleteSelection = createBtn("🗑 Eliminar", "Elimina los objetos seleccionados del mapa (Supr)", () => this.handleDeleteSelection(), "#7f1d1d");
+		this.btnDeleteSelection = btnDeleteSelection;
+		btnDeleteSelection.disabled = !(this.game?.editorSelection?.getCount?.() ?? (this.selectedNodeId ? 1 : 0));
 		btnDeleteSelection.dataset.editorAction = "delete";
 
 		// Botones Prefab
@@ -529,7 +533,7 @@ export class EditorExplorer {
 
 		// ── Buscador ───────────────────────────────────────────────────────────
 		const searchRow = document.createElement("div");
-		searchRow.style.cssText = `padding: 8px 12px; background: rgba(0, 0, 0, 0.25); border-bottom: 1px solid #444; flex-shrink: 0;`;
+		searchRow.style.cssText = `display: flex; align-items: center; gap: 4px; padding: 8px 12px; background: rgba(0, 0, 0, 0.25); border-bottom: 1px solid #444; flex-shrink: 0;`;
 		this.searchInput = document.createElement("input");
 		this.searchInput.type = "text";
 		this.searchInput.placeholder = "🔍 Buscar objeto o grupo...";
@@ -547,9 +551,18 @@ export class EditorExplorer {
 		`;
 		this.searchInput.oninput = (e) => {
 			this.searchQuery = (e.target as HTMLInputElement).value.toLowerCase();
+			this.clearSearchButton.hidden = !this.searchInput.value;
 			this.renderTree();
 		};
 		searchRow.appendChild(this.searchInput);
+		this.clearSearchButton = document.createElement("button");
+		this.clearSearchButton.type = "button";
+		this.clearSearchButton.textContent = "✕";
+		this.clearSearchButton.title = "Limpiar búsqueda";
+		this.clearSearchButton.setAttribute("aria-label", "Limpiar búsqueda");
+		this.clearSearchButton.hidden = true;
+		this.clearSearchButton.onclick = () => this.clearSearch();
+		searchRow.appendChild(this.clearSearchButton);
 		this.sceneContentContainer.appendChild(searchRow);
 
 		// ── Contenedor del árbol ────────────────────────────────────────────────
@@ -1261,6 +1274,14 @@ export class EditorExplorer {
 		this.renderWindow();
 	}
 
+	private clearSearch(): void {
+		this.searchInput.value = "";
+		this.searchQuery = "";
+		this.clearSearchButton.hidden = true;
+		this.renderTree();
+		this.searchInput.focus();
+	}
+
 	private renderWindow(): void {
 		const container = this.treeContainer;
 		// Hidden panels have no height: a screenful is enough until they are shown.
@@ -1304,6 +1325,18 @@ export class EditorExplorer {
 			spacer.style.cssText = `height: ${(this.flatRows.length - previous) * this.rowHeight}px; flex: 0 0 auto;`;
 			container.appendChild(spacer);
 		}
+		}
+		if (this.searchQuery && !this.flatRows.length) {
+			const emptyMsg = document.createElement("div");
+			emptyMsg.style.cssText = `color: #888; text-align: center; padding: 20px 0;`;
+			emptyMsg.textContent = `No hay nada llamado «${this.searchInput.value}». `;
+			const clear = document.createElement("button");
+			clear.type = "button";
+			clear.textContent = "Limpiar";
+			clear.onclick = () => this.clearSearch();
+			emptyMsg.appendChild(clear);
+			container.appendChild(emptyMsg);
+			return;
 		}
 		if (!this.hierarchy.getChildren(null).length) {
 			const emptyMsg = document.createElement("div");
@@ -1365,6 +1398,7 @@ export class EditorExplorer {
 			const commands: ReparentCommand[] = [];
 			const validIds: string[] = [];
 
+			if (this.refuseLocked(draggedIds)) return;
 			for (const id of draggedIds) {
 				const n = this.hierarchy.getNode(id);
 				if (!n || !n.parentId) continue;
@@ -1602,7 +1636,7 @@ export class EditorExplorer {
 				}
 			}
 
-			if (validIds.length === 0) return;
+			if (validIds.length === 0 || this.refuseLocked(targetParentId ? [...validIds, targetParentId] : validIds)) return;
 
 			const affectedOldParents = new Set<string>();
 			const commands: ReparentCommand[] = [];
@@ -1778,7 +1812,7 @@ export class EditorExplorer {
 			btnDelete.style.cssText = "font-size:12px;cursor:pointer;padding:1px 4px;border:0;border-radius:3px;background:transparent;color:#f87171;line-height:1.2";
 			btnDelete.onmouseenter = () => { btnDelete!.style.background = "rgba(248,113,113,.18)"; btnDelete!.style.color = "#fecaca"; };
 			btnDelete.onmouseleave = () => { btnDelete!.style.background = "transparent"; btnDelete!.style.color = "#f87171"; };
-			btnDelete.onclick = (e) => { e.stopPropagation(); this.handleDeleteNode(node.id); };
+			btnDelete.onclick = (e) => { e.stopPropagation(); this.deleteNodes([node.id]); };
 		}
 
 		actionBox.appendChild(btnUp);
@@ -1840,50 +1874,52 @@ export class EditorExplorer {
 	// ── Acciones de toolbar y operaciones ──────────────────────────────────────
 
 	public handleDeleteSelection() {
-		const selection = this.game?.editorSelection;
-		const selectedIds = selection?.getSelectedIds?.() ?? [];
-		const ids = selectedIds.length ? selectedIds : (this.selectedNodeId ? [this.selectedNodeId] : []);
-		const deletable = ids.filter((id) => !this.hierarchy.getNode(id)?.isGroup);
-		if (!deletable.length) {
-			this.showToast("Selecciona uno o más objetos para eliminarlos.");
-			return;
-		}
-
-		// Characters and objects with places go as one step that can be undone.
-		const recoverable = deletable.map((id) => this.resolveObject3D(id)).filter(isRecoverable);
-		if (recoverable.length) removeRecoverable(this.game, recoverable);
-		let removed = recoverable.length;
-		for (const id of deletable) {
-			if (recoverable.some((object: any) => object.userData.uuid === id)) continue;
-			if (this.handleDeleteNode(id, false)) removed++;
-		}
-		selection?.clear?.("explorer");
-		this.renderTree();
-		if (removed) this.showToast(`🗑 ${removed} ${removed === 1 ? "objeto eliminado" : "objetos eliminados"}`);
+		const selected: string[] = this.game?.editorSelection?.getSelectedIds?.() ?? [];
+		this.deleteNodes(selected.length ? selected : this.selectedNodeId ? [this.selectedNodeId] : []);
 	}
 
-	private handleDeleteNode(id: string, refresh = true) {
-		const node = this.hierarchy.getNode(id);
-		if (node?.isGroup) return false;
-		const object = this.resolveObject3D(id);
-		if (object && !object.userData?.isEditorGroupPivot) {
-			if (isRecoverable(object)) removeRecoverable(this.game, [object]);
-			else {
-				if (this.game.networkManager && this.game.gameMode === "editor") {
-					this.game.networkManager.sendEditorRemove?.(id);
-				}
-				this.game.deleteObjectByUuid?.(id);
-			}
-		} else if (node) {
-			this.hierarchy.removeNode(id, false);
-		} else {
-			return false;
-		}
-		this.game.editorSelection?.deselect?.(id, "explorer");
-		if (refresh) {
-			this.renderTree();
-			this.showToast(`🗑 ${node?.customName || node?.name || "Objeto"} eliminado`);
-		}
+	/** True, with a message, when something in the list is locked. */
+	public refuseLocked(ids: string[]): boolean {
+		if (!ids.some((id) => id && this.game.sceneFocus?.isProtected(id))) return false;
+		this.showToast("Está bloqueado. Desbloquéalo desde el árbol.");
+		return true;
+	}
+
+	/** Pieces and whole groups, with everything inside, as one step that can be undone. */
+	public deleteNodes(ids: string[]): boolean {
+		const chosen = new Set(ids.filter((id) => this.hierarchy.hasNode(id)));
+		const roots = [...chosen].filter((id) => !this.hierarchy.getAncestors(id).some((node) => chosen.has(node.id)));
+		if (!roots.length) { this.showToast("Selecciona lo que quieres eliminar."); return false; }
+		if (this.refuseLocked(roots)) return false;
+		const nodes = roots.flatMap((id) => [this.hierarchy.getNode(id)!, ...this.hierarchy.getDescendants(id)]);
+		const hierarchyNodes = nodes.map((node) => {
+			const data = node.toJSON(), pivot = node.isGroup ? this.resolveObject3D(node.id)?.position : null;
+			return structuredClone(pivot && data.pivot ? { ...data, pivot: { ...data.pivot, pos: { x: pivot.x, y: pivot.y, z: pivot.z } } } : data);
+		});
+		const objectsData = nodes.filter((node) => !node.isGroup).map((node) => this.fetchObjectData(node.id)).filter(Boolean).map((data) => structuredClone(data));
+		const network = this.game.networkManager, instances = new Set(nodes.map((node) => node.metadata?.prefabInstanceId).filter(Boolean) as string[]);
+		const build = new DuplicateCommand(this.game, this.hierarchy, this.groupManager, { hierarchyNodes, objectsData, rootNodeIds: roots });
+		const after = () => { this.game.constructionMenu?.refreshLogicList?.(); if (this.groupManager.isCouplingMode()) this.groupManager.updateCouplingVisuals((id) => this.resolveObject3D(id)); this.renderTree(); };
+		this.history.execute({
+			name: "Eliminar",
+			execute: () => {
+				this.game.editorSelection?.clear?.("explorer");
+				build.undo();
+				const kept = new Set(this.hierarchy.getAllNodes().map((node) => node.metadata?.prefabInstanceId));
+				for (const id of instances) if (!kept.has(id)) this.prefabManager.removeInstance(id);
+				this.game.sceneFocus?.prune();
+				after();
+			},
+			undo: () => {
+				build.execute();
+				this.prefabManager.restoreInstancesFromHierarchy();
+				for (const data of objectsData) network?.sendEditorPlace?.(data);
+				after();
+				this.game.editorSelection?.selectSingle?.(roots[0], "explorer");
+			},
+		});
+		const count = objectsData.length;
+		this.showToast(count === 1 ? `Se eliminó «${hierarchyNodes[0].customName || hierarchyNodes[0].name}». Ctrl+Z lo recupera.` : `Se eliminaron ${count} piezas. Ctrl+Z las recupera.`, 3500);
 		return true;
 	}
 
@@ -1997,6 +2033,7 @@ export class EditorExplorer {
 			return;
 		}
 
+		if (this.refuseLocked([node.id])) return;
 		this.hierarchy.ungroup(node.id);
 		this.groupManager.removeGroupProxy(node.id);
 		this.selectNode(null);
@@ -2010,6 +2047,7 @@ export class EditorExplorer {
 			alert("El elemento seleccionado ya se encuentra en la raíz.");
 			return;
 		}
+		if (this.refuseLocked([node.id])) return;
 
 		const oldParentId = node.parentId;
 		const oldOrder = node.order;
@@ -2211,6 +2249,7 @@ export class EditorExplorer {
 		const prepared = this.clipboard.preparePaste(spawnPos, targetParent);
 		if (!prepared) return;
 
+		let firstInsertion = true;
 		const cmd = new DuplicateCommand(
 			this.game,
 			this.hierarchy,
@@ -2221,6 +2260,10 @@ export class EditorExplorer {
 				rootNodeIds: prepared.rootNodeIds,
 			},
 			(newSelectedId) => {
+				if (newSelectedId && firstInsertion) {
+					if (this.hierarchy.getNode(newSelectedId)?.isGroup) this.collapsedGroups.add(newSelectedId);
+					firstInsertion = false;
+				}
 				this.renderTree();
 				if (newSelectedId) {
 					if (this.game?.editorSelection) {
@@ -2228,6 +2271,7 @@ export class EditorExplorer {
 					} else {
 						this.selectNode(newSelectedId);
 					}
+					this.revealNode(newSelectedId);
 				}
 			}
 		);
@@ -2331,16 +2375,22 @@ export class EditorExplorer {
 			this.prefabManager.removeInstance(result.instanceId);
 			const payload = { hierarchyNodes, objectsData, rootNodeIds: [result.rootNodeId] };
 			const insert = (placed: typeof payload) => {
+				let firstInsertion = true;
 				this.history.execute(new DuplicateCommand(this.game, this.hierarchy, this.groupManager, placed, (rootId) => {
 					if (rootId) this.prefabManager.restoreInstancesFromHierarchy();
 					else this.prefabManager.removeInstance(result.instanceId);
 					if (rootId && typeof this.game.networkManager?.sendEditorPlace === "function") for (const data of placed.objectsData) this.game.networkManager.sendEditorPlace(data);
 					if (this.groupManager.isCouplingMode()) this.groupManager.updateCouplingVisuals((id) => this.resolveObject3D(id));
+					if (rootId && firstInsertion) {
+						if (this.hierarchy.getNode(rootId)?.isGroup) this.collapsedGroups.add(rootId);
+						firstInsertion = false;
+					}
 					this.renderTree();
 					if (!rootId) return;
 					this.switchTab("scene");
 					if (this.game?.editorSelection) this.game.editorSelection.selectSingle(rootId, "explorer");
 					else this.selectNode(rootId);
+					this.revealNode(rootId);
 				}));
 			};
 			if (preview) this.prefabPlacement.start({ name: fullPrefab.name, payload, onConfirm: insert, onCancel: () => this.prefabManager.removeInstance(result.instanceId) }, distance);

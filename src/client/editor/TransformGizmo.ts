@@ -401,6 +401,7 @@ export class TransformGizmo {
 
 	private handleMouseDown = () => {
 		if (!this.target || this.dragState) return;
+		if (this.game.editorExplorer?.refuseLocked?.([this.target.userData.groupId || this.target.userData.uuid])) { this.controls.dragging = false; return; }
 		if (this.game.interaction && !this.game.interaction.begin("gizmo-drag", this.finishInteraction)) {
 			this.controls.dragging = false;
 			return;

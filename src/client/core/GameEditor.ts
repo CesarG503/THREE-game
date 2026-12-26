@@ -142,6 +142,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	LiquidFX.dispose(this.sceneManager.scene);
 	this.paintSystem?.reset(this.networkManager?.isConnected);
 	this.editorExplorer?.prefabPlacement?.cancel();
+	this.sceneFocus?.clear();
 	this.editableMapObjects = [];
 	this.rimSystem?.clearFocus();
 	this.checkpointSystem?.clear();

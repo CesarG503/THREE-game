@@ -1090,8 +1090,9 @@ export function animate(this: any) {
 	const unfadeActors = crowding && !this.constructionMenu?.isVisible ? this.actorSystem?.fadeAgainst?.(this.sceneManager.camera.position, rawDt) : null;
 	this.actorView?.beforeRender();
 	this.actorShots?.beforeRender();
+	this.sceneFocus?.beforeRender();
 	try { this.sceneManager.update(cameraPreviewCoversWorld); }
-	finally { this.actorShots?.afterRender(); this.actorView?.afterRender(); unfadeActors?.(); unfade(); }
+	finally { this.sceneFocus?.afterRender(); this.actorShots?.afterRender(); this.actorView?.afterRender(); unfadeActors?.(); unfade(); }
 	this.observerCamera?.render(rawDt);
 	this.renderOrientationGizmo();
 }

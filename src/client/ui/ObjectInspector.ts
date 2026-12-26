@@ -3184,6 +3184,9 @@ export class ObjectInspector {
     deleteSelected() {
         if (!this.selectedObject || !this.game) return
 
+        const explorer = this.game.editorExplorer, node = this.selectedObject.userData.groupId || this.selectedObject.userData.uuid;
+        if (explorer?.deleteNodes && this.game.editorHierarchy?.hasNode(node)) { explorer.deleteNodes([node]); return; }
+
         if (this.selectedObject.userData.isEditorGroupPivot) {
             const groupId = this.selectedObject.userData.groupId;
             this.game.editorHierarchy?.removeNode(groupId, false);

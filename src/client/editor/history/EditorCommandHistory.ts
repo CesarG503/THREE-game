@@ -220,6 +220,8 @@ export class DuplicateCommand implements EditorCommand {
 	undo() {
 		this.batch(() => {
 			for (const objData of this.payload.objectsData) {
+				// Others in the same map must lose it too.
+				if (this.game.gameMode === "editor") this.game.networkManager?.sendEditorRemove?.(objData.uuid);
 				try { this.game.deleteObjectByUuid(objData.uuid); } catch (_) {}
 			}
 		});

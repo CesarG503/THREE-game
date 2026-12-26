@@ -92,8 +92,11 @@ export class EditorHierarchyModel {
 	private sorted = new Map<string | null, HierarchyNode[]>();
 	private sequence = new WeakMap<HierarchyNode, number>();
 	private nextSequence = 0;
+	/** Grows whenever a node appears, leaves or changes parent. */
+	version = 0;
 
 	private register(node: HierarchyNode): void {
+		this.version++;
 		this.nodes.set(node.id, node);
 		this.sequence.set(node, this.nextSequence++);
 		let parent = node.parentId, order = node.order;
@@ -110,6 +113,7 @@ export class EditorHierarchyModel {
 				if (parent === value) return;
 				this.children.get(parent)?.delete(node);
 				this.sorted.delete(parent);
+				this.version++;
 				parent = value;
 				add(parent);
 			} },
@@ -124,6 +128,7 @@ export class EditorHierarchyModel {
 	private unregister(node: HierarchyNode): void {
 		this.children.get(node.parentId)?.delete(node);
 		this.sorted.delete(node.parentId);
+		this.version++;
 		this.nodes.delete(node.id);
 		// Detached nodes must no longer update the index.
 		const parent = node.parentId, order = node.order;

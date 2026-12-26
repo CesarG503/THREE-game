@@ -10,6 +10,7 @@ try {
 		sm.updateAdaptiveRenderScale = () => {}; r.setPixelRatio(0.6); sm.cameraShaders.resize(innerWidth, innerHeight);
 		const zones = sm.mapZones, render = zones.render; let view = null;
 		zones.render = function (camera, ...rest) { const p = camera.position.clone(), q = camera.quaternion.clone(); camera.position.set(...view[0]); camera.lookAt(...view[1]); camera.updateMatrixWorld(true); try { return render.call(this, camera, ...rest); } finally { camera.position.copy(p); camera.quaternion.copy(q); camera.updateMatrixWorld(true); } };
+		let Basic = null; sm.scene.traverse((o) => { if (o.material?.type === "MeshBasicMaterial") Basic ??= o.material.constructor; });
 		const Still = zones.still?.constructor, lights = []; sm.scene.traverse((o) => { if (o.isPointLight || o.isSpotLight) lights.push(o); });
 		const see = []; sm.scene.traverse((o) => { if (o.isMesh && o.material?.transparent && o.userData.isEditableMapObject && o.visible) see.push(o); });
 		const cases = {
@@ -18,6 +19,14 @@ try {
 			"sin agrupar": () => { if (Still) Still.enabled = false; return () => { if (Still) Still.enabled = true; }; },
 			"sin lamparas": () => { const on = lights.filter((l) => l.visible); on.forEach((l) => (l.visible = false)); return () => on.forEach((l) => (l.visible = true)); },
 			"sin transparentes": () => { see.forEach((o) => (o.visible = false)); return () => see.forEach((o) => (o.visible = true)); },
+			"sol sin redibujar": () => { const sh = sm.dirLight.shadow; sh.autoUpdate = false; return () => { sh.autoUpdate = true; }; },
+			"lamparas sin redibujar": () => { const own = lights.filter((l) => l.shadow); own.forEach((l) => (l.shadow.autoUpdate = false)); return () => own.forEach((l) => (l.shadow.autoUpdate = true)); },
+			// Depth of the batches first, so what another wall covers is never shaded. The twin shares every buffer with its batch.
+			"profundidad primero": () => {
+				const twins = [], flat = new Basic({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+				for (const batch of zones.still?.batches?.values() ?? []) { const twin = Object.create(batch.mesh); Object.defineProperties(twin, { material: { value: flat, writable: true }, renderOrder: { value: -1000, writable: true }, castShadow: { value: false, writable: true }, parent: { value: sm.scene, writable: true }, visible: { get: () => batch.mesh.visible, set() {} } }); sm.scene.children.push(twin); twins.push(twin); }
+				return () => { for (const t of twins) sm.scene.children.splice(sm.scene.children.indexOf(t), 1); flat.dispose(); };
+			},
 			"mitad de pixeles": () => { r.setPixelRatio(0.42); sm.cameraShaders.resize(innerWidth, innerHeight); return () => { r.setPixelRatio(0.6); sm.cameraShaders.resize(innerWidth, innerHeight); }; },
 		};
 		const animate = game.animate; let sink = null;
@@ -33,6 +42,6 @@ try {
 			}
 			out[name] = Object.fromEntries(Object.entries(seen).map(([k, l]) => [k, +median(l).toFixed(1)]));
 		}
-		return { ...out, lamparas: lights.length, transparentes: see.length };
+		return { ...out, lamparas: lights.map((l) => [l.type, l.distance, l.castShadow, l.shadow?.mapSize.x]), sol: sm.dirLight.shadow.mapSize.x, lotes: zones.still?.batches?.size, transparentes: see.length };
 	}), null, 1), page.errors.slice(0, 3));
 } finally { await browser.close(); }

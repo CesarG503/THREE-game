@@ -62,13 +62,13 @@ export function registerHandlers(router: MessageRouter): void {
     }
     const seat = room.sessions?.get(roomId)?.seats.get(playerId)
     if (seat?.role) msg.state = { ...msg.state, roleId:seat.role }
+    msg.position=room.sessions?.get(roomId)?.position(playerId,msg.position)??msg.position
     room.updatePlayer(roomId, playerId, {
       position: msg.position,
       rotation: msg.rotation,
       state:    msg.state,
     })
 
-    room.sessions?.get(roomId)?.position(playerId,msg.position)
     room.broadcast(roomId, {
       type:     "playerUpdate",
       playerId,

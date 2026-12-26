@@ -289,7 +289,7 @@ test("portal data is separate from spawns, inherits 2 vs 2 defaults and allows c
 
 test("a busy portal boards in entry order, promotes the next player and leaves excess players queued",async t=>{
   const {join,play}=fixture(t,{matchmaking:"portals",lobbyLimit:8})
-  play.portals=[portal("p",10)]
+  play.portals=[{...portal("p",10),lockFull:false}]
   const a=join(),b=join(),c=join(),d=join(),lobby=a.roomId
   await readyParty([a,b,c,d],"lobby",plan("waiting"))
   for(const peer of [a,b,c,d]) await move(peer,10)
@@ -305,4 +305,132 @@ test("a busy portal boards in entry order, promotes the next player and leaves e
   assert.equal(queue().deadline,undefined)
   assert.equal(queue().boarding,undefined)
   assert(!validRules({...play,lobbyLimit:1}))
+})
+
+test("a full gate blocks first arrivals, lets members exit and releases a slot before dispatch",async t=>{
+  const {room,join,play}=fixture(t,{matchmaking:"portals",lobbyLimit:12})
+  play.portals=[{...portal("p",10),delay:10}]
+  const a=join(),b=join(),c=join()
+  await readyParty([a,b,c],"lobby",plan("waiting"))
+  const queue=()=>c.latest("playStatus").queues[0]
+  await move(c,7)
+  await move(a,10)
+  await move(b,10)
+  await move(c,10)
+  assert.equal(queue().count,2)
+  assert.deepEqual(queue().boarding,[a.playerId,b.playerId])
+  assert(c.latest("portalCorrection").position.x<9)
+  assert.deepEqual(room.getPlayer(c.roomId,c.playerId).position,c.latest("portalCorrection").position)
+  assert.deepEqual(b.latest("playerUpdate").position,c.latest("portalCorrection").position)
+  await move(a,7)
+  assert.equal(queue().deadline,undefined)
+  await move(a,10)
+  assert.deepEqual(queue().boarding,[b.playerId,a.playerId])
+  b.leave()
+  await move(c,10)
+  assert.deepEqual(queue().boarding,[a.playerId,c.playerId])
+  await move(a,10,1,8)
+  assert.equal(queue().count,1)
+})
+
+test("portal sweep prevents tunneling and slides along rotated boxes and elliptical barriers",async()=>{
+  const {clipPortal}=await vite.ssrLoadModule("/server/shared/portalCollision.ts")
+  const {insidePortal}=await vite.ssrLoadModule("/server/shared/playRoom.ts")
+  for(const shape of ["square","circle"])for(const yaw of [0,.7,Math.PI/2]){
+    const p={...portal("door",0),shape,yaw}
+    const at=(x,z,y=1)=>({x:x*Math.cos(yaw)+z*Math.sin(yaw),y,z:z*Math.cos(yaw)-x*Math.sin(yaw)})
+    const wall=clipPortal(p,at(-6,0),at(6,0))
+    assert(wall && !insidePortal(p,wall))
+    assert(Math.abs(Math.hypot(wall.x,wall.z)-3)<.01)
+    assert(!insidePortal(p,clipPortal(p,at(0,0),at(0,0))))
+    assert(!insidePortal(p,clipPortal(p,at(0,-2),at(1,.1),.28)))
+    assert.equal(clipPortal(p,at(-7,2),at(8,2)),undefined)
+    assert.equal(clipPortal(p,at(0,0,4),at(1,0,4)),undefined)
+  }
+})
+
+test("profiles share physical bases but assign independent roles, team counts and graphs, including resume",async t=>{
+  const {gameForProfile}=await vite.ssrLoadModule("/src/client/platform/matchProfiles.ts")
+  const {matchRules}=await vite.ssrLoadModule("/server/shared/playRoom.ts")
+  const {join,room}=fixture(t)
+  const template=(id,n)=>({id,name:id,distribution:"balanced",sequences:plan(id).blocks,
+    slots:["a","b"].map(k=>({spawnId:"spawn"+k,role:id+k,team:id==="solo"?"":k,capacity:n}))})
+  const map=roomMap({matchmaking:"portals",lobbyLimit:16,matchProfiles:[template("duel",1),template("pairs",2),template("solo",3)]})
+  for(const [i,id] of ["duel","pairs","solo"].entries()){
+    map.lobby.objects.push(spawn(id,-20-15*i,{spawnMode:"portal",profileId:id}))
+  }
+  const rules=roomRules(map,"v1")
+  assert(validRules(rules))
+  assert.deepEqual(rules.portals.map(p=>p.players),[2,4,6])
+  assert(!validRules({...rules,portals:[{...rules.portals[0],players:4}]}))
+  assert(!validRules({...rules,portals:[{...rules.portals[0],profileId:"missing"}]}))
+  const peers=Array.from({length:12},()=>join(null,rules))
+  await readyParty(peers,"lobby",plan("wait"))
+  const groups=[peers.slice(0,2),peers.slice(2,6),peers.slice(6)]
+  for(const [i,group] of groups.entries())for(const peer of group){
+    await move(peer,20,1,9)
+    await move(peer,-20-i*15,1,9)
+    await move(peer,-20-i*15)
+  }
+  await delay(15)
+  assert.equal(new Set(groups.map(g=>g[0].roomId)).size,3)
+  for(const [i,group] of groups.entries()){
+    const gate=rules.portals[i]
+    const chosen=matchRules(rules,gate)
+    const seats=[]
+    for(const client of group){
+      const stage=client.latest("playStage")
+      assert.equal(stage.profileId,gate.profileId)
+      assert.equal(stage.seat.role,gate.profileId+(seats.length%2?"b":"a"))
+      assert.equal(stage.seat.team,i===2?"":seats.length%2?"b":"a")
+      assert.equal(reserveSeat(chosen,"game",seats).spawn,stage.seat.spawn)
+      seats.push(stage.seat)
+    }
+    const config=gameForProfile(map,gate.profileId).gameConfig
+    await readyParty(group,"game",{...plan(gate.profileId),blocks:config.sequences})
+    room.days.get(group[0].roomId).tick(Date.now()+2)
+    for(const client of group)assert.equal(client.latest("daySignal").signal,gate.profileId)
+  }
+  const token=peers[1].ws.resumeToken
+  peers[1].leave()
+  const resumed=join(token,rules)
+  assert.equal(resumed.latest("playStage").profileId,"duel")
+  assert.equal(resumed.latest("playStage").seat.role,"duelb")
+  map.objects[0].logicProperties.enabled=false
+  assert.equal(roomRules(map).portals.length,0)
+})
+
+test("the authored duel, pairs and free-for-all presets finish on the last survivor or last living team",async t=>{
+  const {createMatchProfile}=await vite.ssrLoadModule("/src/client/platform/matchProfiles.ts")
+  const {spawns}=await vite.ssrLoadModule("/src/client/platform/roomMaps.ts")
+  for(const preset of ["duel","pairs","solo"]){
+    const {room,join}=fixture(t)
+    const map=roomMap({matchmaking:"portals",returnToLobby:true,returnDelay:0})
+    map.gameConfig.experienceModes=[{id:"mode_elimination"}]
+    const manager={profiles:[],addProfile(name){return {id:name}}}
+    const m=createMatchProfile(preset,map,spawns(map.objects),manager)
+    assert.equal(m.activeExperienceModeId,"mode_elimination")
+    map.gameConfig.serverSettings.matchProfiles=[m]
+    map.lobby.objects.push(spawn("gate",0,{spawnMode:"portal",profileId:m.id}))
+    const rules=roomRules(map,"v1")
+    const peers=Array.from({length:rules.portals[0].players},()=>join(null,rules))
+    const lobby=peers[0].roomId
+    await readyParty(peers,"lobby",plan("wait"))
+    for(const p of peers) await move(p,0)
+    await delay(10)
+    const session=room.days.get(peers[0].roomId)
+    await readyParty(peers,"game",{...plan("play"),blocks:m.sequences})
+    const now=Date.now()+1
+    session.tick(now)
+    const out=preset==="solo"?peers.slice(1):peers.filter((_,i)=>i%2===1)
+    for(const [i,p] of out.entries()){
+      assert.equal(session.snapshot(now+i).status,"playing")
+      await p.send({type:"playerDied",cause:"fall"})
+      session.tick(now+i+1)
+    }
+    assert.equal(session.snapshot().status,"finished")
+    await delay(10)
+    assert(peers.every(p=>p.roomId===lobby))
+    for(const p of peers)p.leave()
+  }
 })

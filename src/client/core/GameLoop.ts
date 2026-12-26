@@ -394,6 +394,7 @@ export function animate(this: any) {
 		projectiles.prepare(this.projectiles ?? [], dt, baseTimestep * timeScale);
 		if (timeScale > 0) {
 			if (timeScale < 1) this.world.timestep = baseTimestep * timeScale;
+			this.playSession?.constrainPortals();
 			this.world.step(this.eventQueue, projectiles.shots.size ? projectiles : undefined);
 			this.eventQueue.drainCollisionEvents((handle1: any, handle2: any, started: any) => {
 				if (started) collisionPairs.push({ handle1, handle2 });
@@ -1031,5 +1032,6 @@ export function animate(this: any) {
 	if (this.dayCycle?.linked) this.updateEnvironmentLighting?.();
 	this.sceneManager.update();
 	this.playSession?.renderPortals();
+	this.roomMaps?.renderPortals();
 	this.renderOrientationGizmo();
 }

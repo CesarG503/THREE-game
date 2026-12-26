@@ -1,12 +1,14 @@
 import type { RoomEvent, Stage } from "../../../server/shared/playRoom"
 import { LobbyPortals } from "../ui/LobbyPortals"
 import { insidePortal } from "../../../server/shared/playRoom"
+import { gameForProfile } from "../platform/matchProfiles"
 import { roomRules } from "../platform/roomMaps"
 
 // Only the selected client compiles the scene-dependent plan. All participants
 // load the map locally and install the same authoritative run after assignment.
 export class PlaySession {
   private portals?:LobbyPortals
+  private profileId?:string
   private stage:Stage
   private hud=document.createElement("div")
   private timer?:ReturnType<typeof setInterval>
@@ -34,7 +36,7 @@ export class PlaySession {
     const g=this.game
     g.environmentConfig={}
     const lobby=this.stage==="lobby"
-    const data=lobby ? this.map.lobby ?? { ...this.map,gameConfig:{sequences:[]} } : this.map
+    const data=lobby ? this.map.lobby ?? { ...this.map,gameConfig:{sequences:[]} } : gameForProfile(this.map,this.profileId)
     const {lobby:unused,...scene}=data
     g.loadMap(structuredClone({...scene,playerConfig:this.map.playerConfig}),progress)
     this.portals?.dispose()
@@ -48,7 +50,13 @@ export class PlaySession {
   }
   private event(e:RoomEvent) {
     const g=this.game,net=g.networkManager
-    if(e.type==="playDenied") {
+    if(e.type==="portalCorrection") {
+      if(this.stage==="lobby"){
+        const body=g.character.rigidBody
+        body.setTranslation(e.position,true)
+        body.setNextKinematicTranslation(e.position)
+      }
+    } else if(e.type==="playDenied") {
       this.ready=false
       net.reconnectEnabled=false
       net.onRoomLost=undefined
@@ -60,7 +68,8 @@ export class PlaySession {
       if(e.resetPeers) net.resetStagePeers()
       const seat=e.seat
       g.playerConfigManager.spawnRole=seat.role
-      if(this.stage!==e.stage) {
+      if(this.stage!==e.stage || this.profileId!==e.profileId) {
+        this.profileId=e.profileId
         this.stage=e.stage
         if(g.vehicleSystem?.mounted) g.vehicleSystem.dismount(true)
         g.inventoryManager.slots.fill(null)
@@ -103,7 +112,7 @@ export class PlaySession {
         this.message(e.started?"":"Preparando partida · "+e.count+" / "+e.minimum)
         return
       }
-      this.portals?.setState(e.queues??[])
+      this.portals?.setState(e.queues??[],net.playerId)
       const update=()=>{
         const position=g.character.getPosition()
         const zone=this.config.mode==="portals"?this.config.portals?.find(p=>insidePortal(p,position)):undefined
@@ -132,6 +141,7 @@ export class PlaySession {
     }
   }
   get blocked(){return !this.ready}
+  constrainPortals(){this.portals?.constrain(this.game.character.rigidBody)}
   renderPortals(){
     if(this.portals) this.portals.update(this.game.sceneManager.camera,this.game.character.getPosition(),this.game.networkManager.serverNow())
   }

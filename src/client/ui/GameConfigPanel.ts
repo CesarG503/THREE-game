@@ -48,6 +48,34 @@ export class GameConfigPanel {
         this.experienceModeEditor = new ExperienceModeEditor(this.game, this);
     }
 
+    // The editor targets one graph without swapping out the main map data.
+    get sequenceConfig() {
+        const config=this.logicSystem.gameConfig
+        if(this.game.roomMaps?.stage!=="game" || this.game.gameMode!=="editor") return config
+        return config.serverSettings?.matchProfiles?.find(p=>p.id===this.profileId) ?? config
+    }
+
+    editProfile(id) {
+        if(this.game.roomDay?.linked) return
+        this.game.roomMaps.edit("game")
+        this.profileId=id
+        this.tabSeq.click()
+        this.render()
+        this.flowEditor.fit()
+    }
+
+    refreshProfiles(){
+        if(!this.profileBar) return
+        const lobby=this.game.roomMaps?.stage==="lobby"
+        const list=this.logicSystem.gameConfig.serverSettings?.matchProfiles??[]
+        if(lobby || !list.some(p=>p.id===this.profileId)) this.profileId=""
+        this.profileBar.hidden=lobby || !list.length
+        this.profileChoice.replaceChildren(new Option("Mapa principal",""))
+        for(const p of list)this.profileChoice.add(new Option(p.name,p.id))
+        this.profileChoice.value=this.profileId
+        this.profileChoice.disabled=this.backToLobby.disabled=!!this.logicSystem.configRuntime.hasStarted
+    }
+
     syncConfig() {
         if (this.game && this.game.networkManager && typeof this.game.networkManager.sendGameConfigUpdate === 'function') {
             this.game.networkManager.sendGameConfigUpdate(this.logicSystem.gameConfig)
@@ -92,10 +120,10 @@ export class GameConfigPanel {
         clearBtn.textContent = "Limpiar Todo"
         clearBtn.style.cssText = "background: #622; color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer;"
         clearBtn.onclick = () => {
-            if (confirm("¿Borrar toda la configuración de la partida?")) {
+            if (confirm("¿Borrar las secuencias y el ciclo de "+(this.sequenceConfig.name||"la partida actual")+"?")) {
                 if (this.logicSystem.configRuntime.hasStarted) this.logicSystem.stopConfig()
-                this.logicSystem.gameConfig.sequences = []
-                delete this.logicSystem.gameConfig.environmentCycle
+                this.sequenceConfig.sequences = []
+                delete this.sequenceConfig.environmentCycle
                 this.syncConfig()
                 this.render()
             }
@@ -107,7 +135,7 @@ export class GameConfigPanel {
         const tabContainer = document.createElement('div')
         tabContainer.style.cssText = "display: flex; gap: 20px; border-bottom: 2px solid #444; margin-bottom: 10px; padding-bottom: 5px; margin-top: 5px;"
         
-        const tabSeq = document.createElement('button')
+        const tabSeq = this.tabSeq = document.createElement('button')
         tabSeq.textContent = "Secuencias Lógicas"
         tabSeq.style.cssText = "background: none; border: none; color: white; font-weight: bold; font-size: 16px; cursor: pointer; border-bottom: 2px solid white; padding: 5px;"
         
@@ -179,6 +207,20 @@ export class GameConfigPanel {
             this.renderExperienceModes();
         }
 
+        const bar=this.profileBar=document.createElement("div")
+        bar.className="rs-flow-profile"
+        const choice=this.profileChoice=document.createElement("select")
+        choice.setAttribute("aria-label","Secuencias de la configuración")
+        choice.onchange=()=>this.editProfile(choice.value)
+        const back=this.backToLobby=document.createElement("button")
+        back.textContent="Volver al lobby"
+        back.onclick=()=>{
+            this.game.roomMaps.edit("lobby")
+            tabServer.click()
+            this.contentServerSettings.querySelector("details[open]")?.scrollIntoView({block:"nearest"})
+        }
+        bar.append("Secuencias de",choice,back)
+        this.contentSequences.append(bar)
         const controls = document.createElement("div")
         controls.className = "match-controls"
         this.contentSequences.append(controls)
@@ -272,16 +314,16 @@ export class GameConfigPanel {
         container.append(link)
         check.onchange = hour.onchange = () => {
             const [h, m] = (hour.value || "00:00").split(":").map(Number)
-            this.logicSystem.gameConfig.environmentCycle = { enabled: check.checked, startHour: h + m / 60 }
+            this.sequenceConfig.environmentCycle = { enabled: check.checked, startHour: h + m / 60 }
             this.refreshCycleLink()
-            if (!this.logicSystem.gameConfig.sequences.length) this.render()
+            if (!this.sequenceConfig.sequences.length) this.render()
             this.syncConfig()
         }
     }
 
     refreshCycleLink() {
         if (!this.cycleCheck) return
-        const link = this.logicSystem.gameConfig.environmentCycle
+        const link = this.sequenceConfig.environmentCycle
         const running = this.logicSystem.configRuntime.hasStarted
         this.cycleCheck.checked = !!link?.enabled
         this.cycleCheck.disabled = running
@@ -300,6 +342,7 @@ export class GameConfigPanel {
     }
 
     updatePlayState(isPlaying, isPaused) {
+        this.refreshProfiles()
         this.refreshCycleLink()
         this.flowEditor?.render()
         if (!this.playBtn || !this.pauseBtn) return
@@ -340,6 +383,7 @@ export class GameConfigPanel {
     }
 
     render() {
+        this.refreshProfiles()
         if (this.title) this.title.textContent = this.game.roomMaps?.stage==="lobby" ? "Configuración de Partida · Lobby" : "Configuración de Partida"
         this.refreshCycleLink()
         if (this.contentModes && this.contentModes.style.display !== "none") this.renderExperienceModes()

@@ -178,7 +178,7 @@ export class NetworkManager {
     handleMessage(message: any) {
         if ((this.editingLobby || this.play) && ["editorPlace","editorRemove","editorUpdate","gameConfigUpdate","playerConfigUpdate","broadcastMapSync","mapSyncData"].includes(message.type)) return;
         if (this.editingLobby && (message.type==="dayState" || message.type==="daySignal")) return;
-        if (this.play && ["playStage","stagePlan","playStatus","playDenied"].includes(message.type)) {
+        if (this.play && ["playStage","stagePlan","playStatus","playDenied","portalCorrection"].includes(message.type)) {
             this.onRoomEvent?.(message);
             return;
         }

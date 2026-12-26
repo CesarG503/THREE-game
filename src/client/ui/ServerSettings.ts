@@ -1,4 +1,5 @@
-import { reserveSeat, type Seat } from "../../../server/shared/playRoom"
+import { matchProfileSettings } from "./MatchProfileSettings"
+import { matchRules, reserveSeat, type Seat } from "../../../server/shared/playRoom"
 import { roomRules } from "../platform/roomMaps"
 import { spawnSettings } from "./SpawnSettings"
 
@@ -20,6 +21,7 @@ function button(text:string,click:()=>void,cls=""){
 export class ServerSettings {
   private sample?:number
   private expanded?:string
+  private simulation=new Map<string,number>()
   constructor(private panel:any){}
   private get game(){return this.panel.game}
   private get config(){return this.panel.logicSystem.gameConfig.serverSettings??={}}
@@ -54,7 +56,7 @@ export class ServerSettings {
     const x=[0,-6,6,-12,12][n%5],z=8+6*Math.floor(n/5)
     this.game._loadSingleMapObject({type:"spawn_point",uuid,color:0x32c5dd,
       originalScale:{x:4.8,y:.06,z:4.8,shapeType:"square"},pos:{x,y:.05,z},rot:{x:0,y:0,z:0},
-      logicProperties:{name:"Partida "+(n+1),spawnMode:"portal",showSpawn:true,portalPlayers:rules.minimum,
+      logicProperties:{name:"Partida "+(n+1),spawnMode:"portal",showSpawn:true,lockFull:true,portalPlayers:rules.minimum,
         portalDelay:rules.delay,portalHeight:3,labelHeight:3}})
     this.expanded=uuid
     this.game.constructionMenu.refreshLogicList()
@@ -204,12 +206,16 @@ export class ServerSettings {
     for(const obj of this.objects){
       const d=obj.userData,p=d.logicProperties??={}
       const item=el("details")
-      const excluded=!editing && (s.duelOnly && !p.exampleDuel || s.skipDuelBases && p.exampleDuel)
+      const excluded=!editing && (p.matchOnly || s.duelOnly && !p.exampleDuel || s.skipDuelBases && p.exampleDuel)
       const portal=rules.portals?.find(z=>z.id===d.uuid)
       const summary=el("summary","",p.spawnMode==="portal"?
         "↗ "+p.name+" · "+(portal?portal.players+" jugadores · "+portal.delay+" s":"Inactiva"):[(p.name||d.customName||"Spawn"),p.spawnMode==="zone"?"Zona de aparición":"Punto",
         excluded?"Excluido":p.enabled===false?"Inactivo":p.isDefault?"Reserva":(p.capacity??1)+" plazas",p.team?"Equipo "+p.team:"Sin equipo"].join(" · "))
       item.append(summary)
+      if(!editing){
+        const names=(s.matchProfiles??[]).filter(m=>m.slots.some(slot=>slot.spawnId===d.uuid)).map(m=>m.name)
+        if(names.length) summary.append(el("p","rs-note","Usado por "+names.join(" · ")))
+      }
       if(portal) item.className="rs-portal"
       item.open=this.expanded===d.uuid
       const populate=()=>{
@@ -217,38 +223,77 @@ export class ServerSettings {
         this.expanded=d.uuid
         if(portal){
           const demo=el("div","rs-demo")
-          demo.append(el("small","","MAPA PRINCIPAL"),el("strong","",portal.name),el("span","","0 / "+portal.players+" · Esperando jugadores"))
+          demo.append(el("small","",rules.profiles?.find(m=>m.id===portal.profileId)?.name??"MAPA PRINCIPAL"),el("strong","",portal.name),el("span","","0 / "+portal.players+" · Esperando jugadores"))
           item.append(demo)
         }
-        spawnSettings(g,item,p,()=>{g.broadcastObjectUpdate(obj);this.render()})
+        const save=()=>{
+          g.broadcastObjectUpdate(obj)
+          if(p.spawnMode==="portal")this.panel.syncConfig()
+          this.render()
+        }
+        spawnSettings(g,item,p,save)
+        if(editing && p.spawnMode==="portal")item.append(matchProfileSettings(this.panel,obj,data,save))
       }
-      item.ontoggle=()=>{if(item.open) populate();else if(this.expanded===d.uuid)this.expanded=undefined}
+      item.ontoggle=()=>{
+        if(!item.isConnected)return
+        if(item.open && this.expanded!==d.uuid && editing){
+          this.expanded=d.uuid
+          this.render()
+        } else if(item.open) populate()
+        else if(this.expanded===d.uuid)this.expanded=undefined
+      }
       populate()
       slots.append(item)
     }
     const preview=el("div","rs-preview")
     const heading=el("div","rs-header")
     heading.append(el("h4","","Reparto al iniciar"))
+    const choices=editing && rules.mode==="portals"?rules.portals??[]:[]
+    const selected=choices.find(z=>z.id===this.expanded)??choices[0]
+    const active=selected?matchRules(rules,selected):rules
+    if(choices.length){
+      right.className="rs-sticky"
+      const combos=el("div","rs-combos")
+      for(const zone of choices){
+        const cfg=matchRules(rules,zone)
+        const choice=button("",()=>{
+          this.expanded=zone.id
+          this.render()
+          root.querySelector("details[open]")?.scrollIntoView({block:"nearest"})
+        })
+        choice.setAttribute("aria-pressed",String(zone===selected))
+        const teams=new Map<string,number>()
+        for(const b of cfg.game)if(b.team)teams.set(b.team,(teams.get(b.team)??0)+b.capacity)
+        const format=teams.size>1 && zone.profileId?[...teams.values()].join(" vs "):""
+        const hint=[cfg.name!==zone.name?cfg.name:"",format!==zone.name?format:"",zone.players+" plazas",zone.delay+" s"]
+        choice.append(el("strong","",zone.name),el("span","",hint.filter(Boolean).join(" · ")))
+        combos.append(choice)
+      }
+      preview.append(combos)
+    }
     const sample=document.createElement("input")
     sample.type="number";sample.min="1";sample.max=String(rules.limit||1024)
     sample.setAttribute("aria-label","Simular jugadores")
     sample.value=String(Math.min(rules.limit||1024,this.sample??(rules.limit||Math.max(4,rules.minimum))))
     sample.onchange=()=>{this.sample=Math.min(1024,Math.max(1,Math.floor(+sample.value)));this.render()}
-    heading.append(el("span","","Jugadores"),sample)
-    preview.append(heading)
+    if(selected) {
+      sample.value=String(selected.players)
+      heading.append(el("small","",selected.name))
+    } else heading.append(el("span","","Jugadores"),sample)
+    preview.prepend(heading)
     const count=+sample.value
     if(editing && shared) {
       const example=el("div","rs-summary")
-      const size=rules.minimum, total=rules.lobbyLimit!
+      const size=active.minimum, total=rules.lobbyLimit!
       for(const [n,title] of [[total,"Aforo"],[size,"Por grupo"],[Math.floor(total/size),"Partidas completas"]]){
         const stat=el("div")
         stat.append(el("strong","",String(n)),el("span","",String(title)))
         example.append(stat)
       }
-      preview.append(example,el("p","rs-note","Ejemplo con la configuración principal. Cada zona puede usar su propia cantidad."))
+      preview.append(example,el("p","rs-note","Máximo de partidas si todo el lobby juega esta configuración."))
     }
-    const info=rules.wait?"Inicio con "+rules.minimum+" · "+rules.delay+" s de cuenta atrás":"Inicio inmediato"
-    preview.append(el("p","rs-note",info+" · "+(rules.limit?rules.limit+" plazas":"Sin límite")))
+    const info=rules.wait?"Inicio con "+active.minimum+" · "+active.delay+" s de cuenta atrás":"Inicio inmediato"
+    preview.append(el("p","rs-note",info+" · "+(active.limit?active.limit+" plazas":"Sin límite")))
     const assigned:Seat[]=[]
     let sampleSeed=17
     const draw=()=> (sampleSeed=sampleSeed*16807%2147483647)/2147483647
@@ -257,15 +302,57 @@ export class ServerSettings {
     for(const t of ["Plaza","Equipo","Rol","Destino"]) tr.append(el("th","",t))
     table.append(tr)
     for(let i=0;i<Math.min(count,40);i++){
-      const seat=reserveSeat(rules,"game",assigned,draw)
+      const seat=reserveSeat(active,"game",assigned,draw)
       assigned.push(seat)
       const row=el("tr")
       for(const value of [String(i+1),seat.team||"—",g.playerConfigManager.getProfile(seat.role)?.name??"Predeterminado",
-        rules.game.find(p=>p.id===seat.spawn)?.name??"Automático"]) row.append(el("td","",value))
+        active.game.find(p=>p.id===seat.spawn)?.name??"Automático"]) row.append(el("td","",value))
       table.append(row)
     }
     preview.append(table)
-    if(count>40 || rules.distribution==="random") preview.append(el("p","rs-note","Muestra de hasta 40 plazas. El sorteo real se realiza al entrar."))
+    if(count>40 || active.distribution==="random") preview.append(el("p","rs-note","Muestra de hasta 40 plazas. El sorteo real se realiza al entrar."))
+    if(choices.length>1){
+      const mix=el("div","rs-mix")
+      mix.append(el("h4","","Combinar partidas"))
+      const rows=el("div","rs-mix-rows")
+      const note=el("p","rs-note")
+      const capacity=rules.lobbyLimit!
+      const fields:HTMLInputElement[]=[]
+      const update=()=>{
+        let players=0,matches=0
+        for(const [i,zone] of choices.entries()){
+          const field=fields[i]!
+          const n=Math.min(Math.floor(capacity/zone.players),Math.max(0,Math.floor(+field.value)))
+          field.value=String(n)
+          this.simulation.set(zone.id,n)
+          matches+=n
+          players+=n*zone.players
+        }
+        note.className=players>capacity?"rs-alert":"rs-note"
+        note.textContent=matches+(matches===1?" partida":" partidas")+" · "+players+" / "+capacity+" jugadores · "+
+          (players>capacity?"Exceso de "+(players-capacity)+" plazas":(capacity-players)+" plazas libres")
+      }
+      let available=capacity
+      for(const zone of choices){
+        const row=el("label","","")
+        row.append(el("span","",zone.name+" · "+zone.players+" por partida"))
+        const field=el("input")
+        field.type="number"
+        field.setAttribute("aria-label","Partidas de "+zone.name)
+        field.min="0"
+        field.max=String(Math.floor(capacity/zone.players))
+        const n=this.simulation.get(zone.id)??(available>=zone.players?1:0)
+        field.value=String(n)
+        available-=n*zone.players
+        field.onchange=update
+        fields.push(field)
+        row.append(field)
+        rows.append(row)
+      }
+      mix.append(rows,note)
+      update()
+      preview.append(mix)
+    }
     right.prepend(preview)
     if(locked) body.querySelectorAll("input,button,select").forEach((n:any)=>n.disabled=true)
     root.replaceChildren(body)

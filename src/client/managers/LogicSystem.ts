@@ -535,7 +535,8 @@ export class LogicSystem {
 
 	// Simulación local y multijugador comparten el mismo intérprete de conexiones.
 	playConfig() {
-		if (this.gameConfig.environmentCycle?.enabled || this.gameConfig.sequences?.length || this.game.roomDay?.linked || hasRandomAreas(this.game.sceneManager?.scene)) {
+		const config = this.configPanel?.sequenceConfig ?? this.gameConfig;
+		if (config.environmentCycle?.enabled || config.sequences?.length || this.game.roomDay?.linked || hasRandomAreas(this.game.sceneManager?.scene)) {
 			this.game.roomDay?.control("play", true);
 		}
 	}

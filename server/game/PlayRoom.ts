@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
-import { insidePortal, reserveSeat, type RoomRules, type Seat, type Stage, type StageReady } from "../shared/playRoom.js"
+import { clipPortal } from "../shared/portalCollision.js"
+import { insidePortal, matchRules, reserveSeat, type RoomRules, type Seat, type Stage, type StageReady } from "../shared/playRoom.js"
 import type { RoomManager } from "../managers/RoomManager.js"
 import { validPlan } from "./RoomDayCycle.js"
 import type { Point } from "../shared/daySync.js"
@@ -31,7 +32,7 @@ export class PlayRoom {
   private returnAt?:number
   private timer?:ReturnType<typeof setTimeout>
   constructor(private room:RoomManager,readonly id:string,readonly rules:RoomRules,
-              readonly parent?:PlayRoom,private group?:string) {
+              readonly parent?:PlayRoom,private group?:string,private profileId?:string) {
     this.stage=rules.wait && !parent?"lobby":"game"
     if(this.shared) {
       const add=(key:string,required:number,delay:number)=>this.queues.set(key,{players:new Set(),required,delay})
@@ -66,7 +67,7 @@ export class PlayRoom {
     player.position=previous && resume ? resume : seat.position
     player.state.roleId=seat.role
     this.room.sendToPlayer(this.id,id,{type:"playStage",stage:this.stage,seat,resumed:previous?resume:undefined,
-      resetPeers,group:this.group,raceSession:this.room.getRaceSession(this.id)})
+      resetPeers,group:this.group,profileId:this.profileId,raceSession:this.room.getRaceSession(this.id)})
     this.watch(id)
   }
   private watch(id:string) {
@@ -86,7 +87,7 @@ export class PlayRoom {
       returnAt:this.returnAt,matches:this.shared?this.matches.size:undefined,
       queues:this.shared?Array.from(this.queues,([id,q])=>({
         id,count:q.players.size,deadline:q.deadline,
-        boarding:q.players.size>q.required?[...q.players].slice(0,q.required):undefined
+        boarding:q.players.size>=q.required?[...q.players].slice(0,q.required):undefined
       })):undefined})
   }
   confirm(id:string,msg:StageReady) {
@@ -184,9 +185,25 @@ export class PlayRoom {
   // second timer nor repeated lobby broadcasts. One queue per player.
   position(id:string,pos?:Point) {
     if(!this.shared || this.rules.mode!=="portals" || !this.ready.has(id)) return
-    const key=pos && !this.room.combat.isDead(this.id,id)
-      ? this.rules.portals?.find(p=>insidePortal(p,pos))?.id : undefined
+    const previous=this.room.getPlayer(this.id,id)?.position
+    let accepted=pos
+    let key:string|undefined
+    if(pos && previous && !this.room.combat.isDead(this.id,id)){
+      for(const p of this.rules.portals??[]){
+        const q=this.queues.get(p.id)!
+        if(p.lockFull!==false && q.players.size>=q.required && !q.players.has(id)){
+          accepted=clipPortal(p,previous,accepted!)??accepted
+        }
+      }
+      if(accepted!==pos) this.room.sendToPlayer(this.id,id,{type:"portalCorrection",position:accepted!})
+      key=this.rules.portals?.find(p=>{
+        if(!insidePortal(p,accepted!))return false
+        const q=this.queues.get(p.id)!
+        return p.lockFull===false || q.players.size<q.required || q.players.has(id)
+      })?.id
+    }
     if(this.enqueue(id,key)) this.status()
+    return accepted
   }
   private enqueue(id:string,key?:string) {
     const prev=this.membership.get(id)
@@ -214,9 +231,9 @@ export class PlayRoom {
       q.timer=setTimeout(()=>{
         const ids=[...q.players].slice(0,q.required)
         if(ids.length!==q.required) return
-        const name=this.rules.portals?.find(p=>p.id===key)?.name??this.rules.name
-        const match=new PlayRoom(this.room,"<Match>"+randomUUID(),{...this.rules,minimum:q.required,
-          limit:q.required,late:false},this,name)
+        const portal=this.rules.mode==="portals"?this.rules.portals?.find(p=>p.id===key):undefined
+        const match=new PlayRoom(this.room,"<Match>"+randomUUID(),matchRules(this.rules,portal),
+          this,portal?.name??this.rules.name,portal?.profileId)
         this.matches.add(match)
         this.room.sessions.set(match.id,match)
         this.transfer(match,ids)

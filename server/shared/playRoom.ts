@@ -18,7 +18,18 @@ export interface Spawn {
   fallback:boolean
 }
 export type LobbyMode = "single" | "groups" | "portals"
+// The client keeps the graph in the map. Only placement metadata travels at
+// join, once per configuration even when multiple gates use it.
+export interface MatchRules {
+  id:string
+  name:string
+  game:Spawn[]
+  players:number
+  distribution:RoomRules["distribution"]
+}
 export interface Portal {
+  lockFull?:boolean
+  profileId?:string
   id:string
   name:string
   position:Point
@@ -37,6 +48,7 @@ export interface RoomRules {
   mode?:LobbyMode
   lobbyLimit?:number
   portals?:Portal[]
+  profiles?:MatchRules[]
   returnDelay?:number
   name:string
   wait:boolean
@@ -62,7 +74,8 @@ export interface Seat {
 export type StageReady = {type:"stageReady"; stage:Stage; plan?:DayPlan}
 export type RoomEvent =
   | {type:"playDenied"; reason:string}
-  | {type:"playStage"; stage:Stage; seat:Seat; resumed?:Point; resetPeers?:boolean; raceSession?:string; group?:string}
+  | {type:"portalCorrection"; position:Point}
+  | {type:"playStage"; profileId?:string; stage:Stage; seat:Seat; resumed?:Point; resetPeers?:boolean; raceSession?:string; group?:string}
   | {type:"playStatus"; stage:Stage; count:number; minimum:number; limit:number; deadline?:number; started:boolean; returnAt?:number; queues?:QueueState[]; matches?:number}
   | {type:"stagePlan"; stage:Stage}
 
@@ -79,19 +92,29 @@ function validSpawns(list:Spawn[]) {
     integer(s.capacity,1024,1) && integer(s.order,99999)) && new Set(list.map(s=>s.id)).size===list.length
 }
 export function insidePortal(p:Portal, pos:Point) {
-  if(!pos || ![pos.x,pos.y,pos.z].every(coordinate) || pos.y<p.position.y-.3 || pos.y>p.position.y+p.height) return false
+  if(!pos || !coordinate(pos.x) || !coordinate(pos.y) || !coordinate(pos.z) || pos.y<p.position.y-.3 || pos.y>p.position.y+p.height) return false
   const x=pos.x-p.position.x,z=pos.z-p.position.z
-  const u=2*(x*Math.cos(p.yaw)-z*Math.sin(p.yaw))/p.width
-  const v=2*(x*Math.sin(p.yaw)+z*Math.cos(p.yaw))/p.depth
+  if(4*(x*x+z*z)>p.width*p.width+p.depth*p.depth)return false
+  const c=Math.cos(p.yaw),s=Math.sin(p.yaw)
+  const u=2*(x*c-z*s)/p.width
+  const v=2*(x*s+z*c)/p.depth
   return p.shape==="circle" ? u*u+v*v<=1 : Math.max(Math.abs(u),Math.abs(v))<=1
 }
 
 function validPortals(r:RoomRules) {
+  const profiles=r.profiles??[]
+  if(!Array.isArray(profiles) || profiles.length>128 ||
+     !profiles.every(m=>m && label(m.id) && m.id && label(m.name) && integer(m.players,1024,1) &&
+       ["balanced","ordered","random"].includes(m.distribution) && validSpawns(m.game) &&
+       m.game.reduce((n,b)=>n+(b.fallback?0:b.capacity),0)===m.players)) return false
+  const byId=new Map(profiles.map(m=>[m.id,m]))
+  if(byId.size!==profiles.length) return false
   const list=r.portals??[]
   return Array.isArray(list) && list.length<=128 && list.every(p=>p && p.position && label(p.id) && p.id && label(p.name) &&
     [p.position.x,p.position.y,p.position.z,p.width,p.depth,p.yaw,p.height,p.labelHeight].every(coordinate) &&
     p.width>0 && p.depth>0 && p.height>0 && p.labelHeight>0 && ["square","circle"].includes(p.shape) &&
-    integer(p.players,r.limit||1024,1) && integer(p.delay,600) && typeof p.visible==="boolean") &&
+    (p.lockFull==null || typeof p.lockFull==="boolean") &&
+    (p.profileId==null ? integer(p.players,r.limit||1024,1) : byId.has(p.profileId) && p.players===byId.get(p.profileId)!.players) && integer(p.delay,600) && typeof p.visible==="boolean") &&
     new Set(list.map(p=>p.id)).size===list.length
 }
 
@@ -105,6 +128,13 @@ export function validRules(r:RoomRules) {
     integer(r.minimum,1024,1) && integer(r.limit,1024) && (!r.limit || r.minimum<=r.limit) &&
     integer(r.delay,600) && ["balanced","ordered","random"].includes(r.distribution) &&
     ["auto","origen","personalizado"].includes(r.fallback) && validSpawns(r.game) && validSpawns(r.lobby)
+}
+
+export function matchRules(r:RoomRules,portal?:Portal):RoomRules {
+  const profile=portal?.profileId && r.profiles?.find(m=>m.id===portal.profileId)
+  const size=portal?.players??r.minimum
+  return {...r,minimum:size,limit:size,late:false,delay:portal?.delay??r.delay,
+    ...(profile?{name:profile.name,game:profile.game,distribution:profile.distribution}:{})}
 }
 
 // The preview and the room reserve the same slots. Existing assignments never

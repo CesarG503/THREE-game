@@ -1125,6 +1125,7 @@ export class Game {
 		if (this.isDisposed) return;
 		this.isDisposed = true;
 		this.playSession?.dispose();
+		this.roomMaps?.dispose();
 		this.rimSystem?.dispose();
 		this.interaction?.dispose();
 		this.inputEvents.abort();

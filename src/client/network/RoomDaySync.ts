@@ -82,7 +82,7 @@ export class RoomDaySync {
   private get now() { return this.local ? this.localTime : this.net.serverNow() }
 
   buildPlan(linked: boolean, includeLogic = true): DayPlan {
-    const config = this.logic?.gameConfig ?? this.game.gameConfig
+    const config = this.logic?.configPanel?.sequenceConfig ?? this.logic?.gameConfig ?? this.game.gameConfig
     const env = this.game.environmentConfig
     if (!env.dayNightProfiles?.length) normalizeDayProfiles(env)
     const cycleEnabled = !linked || !!config?.environmentCycle?.enabled
@@ -96,7 +96,7 @@ export class RoomDaySync {
   }
 
   get flowWarning() {
-    const blocks: DayBlock[] = (this.logic?.gameConfig ?? this.game.gameConfig)?.sequences ?? []
+    const blocks: DayBlock[] = (this.logic?.configPanel?.sequenceConfig ?? this.logic?.gameConfig ?? this.game.gameConfig)?.sequences ?? []
     if (blocks.filter((b,i) => !i || b.playStart).length > MAX_THREADS) return "Máximo de 32 inicios simultáneos."
     if (this.net.supportsRoomDay && this.net.flowVersion < 5 && blocks.some(b => b.playStart ||
         b.condition === "players" && (b.metric || b.compare || b.minContenders || b.team || b.role))) {

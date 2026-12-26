@@ -4646,6 +4646,7 @@ test('victory preset runs the clock and watches for a survivor from separate sta
 });
 
 test('lobby spaces save both scenes, independent flows, role bases and server preview',async({page},info)=>{
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
   await page.keyboard.press('e');
   const menu=page.locator('#construction-menu');
   await menu.getByText('Config Partida',{exact:true}).click();
@@ -4760,6 +4761,7 @@ test('published Play runs only the lobby while waiting, then one authoritative m
 });
 
 test('teleport editor creates independent spawns and portals with configurable return and visible label',async({page},info)=>{
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
   await page.keyboard.press('e');
   const menu=page.locator('#construction-menu');
   await menu.getByText('Config Partida',{exact:true}).click();
@@ -4844,4 +4846,113 @@ test('teleport Play counts real players on a platform, dispatches, then resets b
     expect(room.sessions.size).toBe(1);
     expect(errors).toEqual([]);
   } finally {await a.close();await b.close()}
+});
+
+test('portal profiles edit distinct graphs and show the same markers on the lobby canvas',async({page},info)=>{
+  await page.setViewportSize({width:1500,height:1030});
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  await menu.getByText('Ajustes de Servidor',{exact:true}).click();
+  const ui=menu.locator('.room-settings');
+  await ui.getByRole('button',{name:/Crear lobby/}).click();
+  await ui.getByRole('button',{name:'+ Spawn'}).click();
+  const save=()=>page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap())));
+  for(const [name,size] of [['1 vs 1',2],['2 vs 2',4],['Todos contra todos',6]] as const){
+    await ui.getByRole('button',{name:'+ Zona'}).click();
+    await expect(ui.getByLabel('Bloquear al llenarse')).toBeChecked();
+    await ui.getByRole('button',{name:'+ '+name,exact:true}).click();
+    await expect(ui.locator('.rs-preview tr')).toHaveCount(size+1);
+    await expect(ui.locator('.rs-demo')).toContainText('0 / '+size);
+    await expect(page.locator('.portal-badge').filter({hasText:name})).toHaveCount(1);
+  }
+  await expect(ui.locator('.rs-combos button')).toHaveCount(3);
+  await ui.getByLabel('Visible en Play').uncheck();
+  await expect(page.locator('.portal-badge')).toHaveCount(2);
+  await ui.getByLabel('Visible en Play').check();
+  await expect(page.locator('.portal-badge')).toHaveCount(3);
+  await expect(ui.locator('.rs-mix p')).toContainText('12 / 32 jugadores');
+  await ui.getByLabel('Partidas de 2 vs 2').fill('2');
+  await ui.getByLabel('Partidas de 2 vs 2').press('Tab');
+  await expect(ui.locator('.rs-mix p')).toContainText('16 plazas libres');
+  await ui.locator('.rs-combos button').first().click();
+  await ui.getByLabel('Equipo de base 1').fill('Mar');
+  await ui.getByLabel('Equipo de base 1').press('Tab');
+  await expect(ui.locator('.rs-preview td:nth-child(2)')).toHaveText(['Mar','Ámbar']);
+  await ui.getByRole('button',{name:'Ver zona llena'}).click();
+  await expect.poll(()=>page.evaluate(()=>(window as any).game.roomMaps.preview?.markers.filter(m=>m.wall.visible).length)).toBe(1);
+  await ui.getByRole('button',{name:'Vista normal'}).click();
+  await ui.getByLabel('Equipo de base 1').scrollIntoViewIfNeeded();
+  await page.screenshot({path:info.outputPath('modos.png')});
+  const data=await save();
+  expect(data.objects.filter(o=>o.logicProperties.matchOnly)).toHaveLength(2);
+  const profiles=data.gameConfig.serverSettings.matchProfiles;
+  expect(profiles.map(p=>p.slots[0].team)).toEqual(['Mar','Azul','']);
+  await ui.getByRole('button',{name:/Editar secuencias/}).click();
+  await expect(page.locator('.portal-badge')).toHaveCount(0);
+  await expect(menu.getByLabel('Secuencias de la configuración')).toHaveValue(profiles[0].id);
+  await expect(menu.locator('.mf-node')).toHaveCount(3);
+  await page.evaluate(()=>(window as any).game.constructionMenu.gameConfigPanel.addBlock('time_wait'));
+  await expect(menu.locator('.mf-node')).toHaveCount(4);
+  await menu.getByLabel('Secuencias de la configuración').selectOption(profiles[1].id);
+  await expect(menu.locator('.mf-node')).toHaveCount(3);
+  await menu.getByRole('button',{name:'Volver al lobby',exact:true}).click();
+  await expect(page.locator('.portal-badge')).toHaveCount(3);
+  const after=await save();
+  expect(after.gameConfig.serverSettings.matchProfiles.map(p=>p.sequences.length)).toEqual([4,3,3]);
+  expect(after.gameConfig.sequences).toEqual(data.gameConfig.sequences);
+  expect(after.lobby.gameConfig.sequences).toEqual(data.lobby.gameConfig.sequences);
+  await page.evaluate(data=>(window as any).game.loadMap(data),after);
+  await ui.getByRole('button',{name:/Editar lobby/}).click();
+  await expect(ui.locator('.rs-combos button')).toHaveCount(3);
+  await expect(ui.locator('.rs-preview td:nth-child(2)')).toHaveText(['Mar','Ámbar']);
+});
+
+test('portal profiles block an outsider, reopen, then load only the selected graph and assigned roles',async({page,context},info)=>{
+  const {data,join,errors}=await playFixture(page,context);
+  const slots=data.objects.map((o,i)=>({spawnId:o.uuid,capacity:1,role:data.objects[1-i].logicProperties.roleId,team:'Lado '+i}));
+  const sequences=[{id:'a',type:'emit_signal',signalName:'duelo',next:'b'},{id:'b',type:'time_wait',duration:60}];
+  Object.assign(data.gameConfig.serverSettings,{matchmaking:'portals',lobbyLimit:10,countdown:4,
+    matchProfiles:[{id:'1v1',name:'Duelo',distribution:'balanced',slots,sequences},
+      ...[2,3].map(n=>({id:'size'+n,name:'Grupo '+n,distribution:'balanced',slots:slots.map(s=>({...s,capacity:n})),sequences}))]});
+  data.lobby.objects[0].pos.x=0;
+  data.lobby.objects[0].logicProperties.capacity=10;
+  for(const [name,x] of [['1 vs 1',0],['2 vs 2',6],['Todos contra todos',-6]] as const){
+    data.lobby.objects.push({type:'spawn_point',uuid:name,pos:{x,y:.05,z:8},rot:{x:0,y:0,z:0},
+      originalScale:{x:4.8,y:.06,z:4.8,shapeType:'square'},logicProperties:{name,spawnMode:'portal',profileId:x===0?'1v1':x>0?'size2':'size3'}});
+  }
+  const a=await join(),b=await join(),c=await join();
+  const move=(tab:typeof page,x:number,z:number)=>tab.evaluate(([x,z])=>{
+    const body=(window as any).game.character.rigidBody;
+    body.setTranslation({x,y:.6,z},true);
+    body.setNextKinematicTranslation({x,y:.6,z});
+  },[x,z]);
+  try{
+    await expect(c.locator('#play-room-status')).toContainText('3 presentes');
+    await c.evaluate(()=>(window as any).game.sceneManager.renderer.setPixelRatio(1));
+    await move(a,-1,8);
+    await move(b,1,8);
+    const badge=c.locator('.portal-badge').filter({hasText:'1 vs 1'});
+    await expect(badge).toContainText('Completa');
+    await expect(badge).toBeVisible();
+    await expect(c.locator('.portal-badge').filter({hasText:'Todos contra todos'})).toContainText('0 / 6');
+    await c.screenshot({path:info.outputPath('muro.png')});
+    await c.evaluate(()=>{
+      const body=(window as any).game.character.rigidBody;
+      body.setNextKinematicTranslation({x:0,y:.6,z:8});
+    });
+    await c.waitForFunction(()=>{const z=(window as any).game.character.getPosition().z;return z>5 && z<5.6},null,{timeout:2000});
+    await move(a,-1,1);
+    await expect(badge).toContainText('Falta 1');
+    await move(c,-1,8);
+    await expect(badge).toContainText('Completa');
+    for(const [tab,role] of [[b,'Sur'],[c,'Norte']] as const){
+      await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.heard?.some(([s]:string[])=>s==='duelo'),null,{timeout:9000});
+      expect(await tab.evaluate(()=>(window as any).game.character.activeRoleName)).toBe(role);
+      expect(await tab.evaluate(()=>(window as any).game.roomDay.flow.heard.map(([s]:string[])=>s))).toEqual(['duelo']);
+    }
+    await expect(a.locator('#play-room-status')).toContainText('1 partida activa');
+    expect(errors).toEqual([]);
+  } finally {await Promise.all([a.close(),b.close(),c.close()])}
 });

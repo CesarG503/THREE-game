@@ -185,7 +185,7 @@ export class MatchFlowEditor {
   private get current() { return this.blocks.find(b => this.selected.has(b.id)) }
 
   render() {
-    const authored: DayBlock[] = this.logic.gameConfig.sequences ??= []
+    const authored: DayBlock[] = this.panel.sequenceConfig.sequences ??= []
     const live: DayBlock[] | undefined = this.logic.configRuntime.hasStarted ? this.game.roomDay?.activeBlocks : undefined
     const source = live ?? authored
     const graph = flowGraph(source, { includeDormant: true })
@@ -251,7 +251,7 @@ export class MatchFlowEditor {
   private commit(fit: boolean) {
     this.wiring = undefined
     this.examplesOpen = false
-    this.source = this.logic.gameConfig.sequences = this.blocks
+    this.source = this.panel.sequenceConfig.sequences = this.blocks
     this.panel.syncConfig()
     this.render()
     if (fit) this.fit()

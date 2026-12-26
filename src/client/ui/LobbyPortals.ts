@@ -1,6 +1,36 @@
 import * as THREE from "three"
 import { insidePortal, type Portal, type QueueState } from "../../../server/shared/playRoom"
+import { clipPortal } from "../../../server/shared/portalCollision"
 import "./LobbyPortals.css"
+// The four sides share one material and draw call. Open top and bottom.
+function barrier(p:Portal) {
+  const geometry=new THREE.CylinderGeometry(1,1,p.height,p.shape==="circle"?64:4,1,true,
+    p.shape==="circle"?0:Math.PI/4)
+  const scale=p.shape==="circle" ? .5 : Math.SQRT1_2
+  geometry.scale(p.width*scale,1,p.depth*scale)
+  const material=new THREE.ShaderMaterial({
+    transparent:true,depthWrite:false,side:THREE.DoubleSide,
+    vertexShader:`varying vec2 vUv;
+      void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    fragmentShader:`varying vec2 vUv;
+      void main(){
+        float y=vUv.y;
+        float edge=1.-smoothstep(.004,.018,min(y,1.-y));
+        float stripe=step(.48,fract(32.*vUv.x+4.*y))*step(.91,y)*step(y,.945);
+        float glow=pow(abs(2.*y-1.),3.);
+        gl_FragColor=vec4(mix(vec3(1.,.47,.17),vec3(1.,.85,.6),edge),.085+.24*glow+.58*edge+.38*stripe);
+      }`
+  })
+  const wall=new THREE.Mesh(geometry,material)
+  wall.position.copy(p.position)
+  wall.position.y+=p.height/2
+  wall.rotation.y=p.yaw
+  wall.visible=false
+  wall.userData.ignoreRaycast=true
+  wall.raycast=()=>{}
+  return wall
+}
+
 
 // One ground mesh and one camera-facing label per visible portal. The server
 // sends only membership changes and deadlines, never per-frame countdowns.
@@ -41,32 +71,70 @@ function marker(p:Portal) {
   tag.append(title,counter,caption,bar)
   document.body.append(tag)
   tag.hidden=true
-  return {p,platform,tag,counter,caption,bar,last:"",anchor:platform.position.clone().add(new THREE.Vector3(0,p.labelHeight,0))}
+  return {p,platform,wall:barrier(p),tag,title,counter,caption,bar,last:"",anchor:platform.position.clone().add(new THREE.Vector3(0,p.labelHeight,0))}
 }
 
 export class LobbyPortals {
   private markers:ReturnType<typeof marker>[]=[]
   private state=new Map<string,QueueState>()
   private projection=new THREE.Vector3()
-  constructor(scene:THREE.Scene,portals:Portal[]) {
-    for(const p of portals) if(p.visible){
-      const m=marker(p)
-      scene.add(m.platform)
-      this.markers.push(m)
-    }
+  private blocked:Portal[]=[]
+  constructor(private scene:THREE.Scene,private portals:Portal[]) {
+    this.sync(portals)
   }
-  setState(queues:QueueState[]){
+  // Dragging a gate or editing its name should not rebuild the other gates.
+  sync(portals:Portal[]){
+    const previous=new Map(this.markers.map(m=>[m.p.id,m]))
+    this.markers=[]
+    this.portals=portals
+    for(const p of portals) if(p.visible){
+      const old=previous.get(p.id)
+      if(old && old.p.shape===p.shape && old.p.width===p.width && old.p.depth===p.depth && old.p.height===p.height){
+        previous.delete(p.id)
+        old.p=p
+        old.last=""
+        old.title.textContent=p.name
+        old.platform.position.copy(p.position)
+        old.platform.position.y+=.04
+        old.platform.rotation.y=old.wall.rotation.y=p.yaw
+        old.wall.position.copy(p.position)
+        old.wall.position.y+=p.height/2
+        old.anchor.copy(old.platform.position)
+        old.anchor.y+=p.labelHeight
+        this.markers.push(old)
+      } else {
+        const m=marker(p)
+        this.scene.add(m.platform,m.wall)
+        this.markers.push(m)
+      }
+    }
+    for(const m of previous.values())this.release(m)
+  }
+  setState(queues:QueueState[],playerId?:string){
     this.state=new Map(queues.map(q=>[q.id,q]))
+    this.blocked=this.portals.filter(p=>{
+      const q=this.state.get(p.id)
+      return p.lockFull!==false && q && q.count>=p.players && !q.boarding?.includes(playerId!)
+    })
+  }
+  constrain(body:any){
+    if(!this.blocked.length || !body)return
+    const from=body.translation(),next=body.nextTranslation()
+    let target=next
+    for(const p of this.blocked) target=clipPortal(p,from,target,.28)??target
+    if(target!==next)body.setNextKinematicTranslation(target)
   }
   update(camera:THREE.Camera,player:THREE.Vector3,now:number){
     for(const m of this.markers){
       const {p,tag,platform}=m
       const q=this.state.get(p.id)
       const count=q?.count??0
+      const full=p.lockFull!==false && count>=p.players
+      m.wall.visible=full
       const remaining=q?.deadline==null?undefined:Math.max(0,Math.ceil((q.deadline-now)/1000))
       const inZone=insidePortal(p,player)
       platform.material.uniforms.time.value=(now%100000)/1000
-      platform.material.uniforms.engaged.value=remaining!=null||inZone?1:0
+      platform.material.uniforms.engaged.value=full||remaining!=null||inZone?1:0
       const v=this.projection.copy(m.anchor).project(camera)
       const distance=camera.position.distanceTo(m.anchor)
       tag.hidden=v.z>1 || v.z< -1 || Math.abs(v.x)>1.1 || Math.abs(v.y)>1.08 || distance>75
@@ -78,20 +146,26 @@ export class LobbyPortals {
       if(m.last===key) continue
       m.last=key
       tag.dataset.active=String(inZone||remaining!=null)
+      tag.dataset.full=String(full)
       m.counter.textContent=Math.min(p.players,count)+" / "+p.players
       const n=p.players-count
-      m.caption.textContent=remaining!=null?"Teletransporte en "+remaining+" s":
+      m.caption.textContent=full?"Completa"+(remaining!=null?" · Salida en "+remaining+" s":""):
+        remaining!=null?"Teletransporte en "+remaining+" s":
         n===1?"Falta 1 jugador":"Faltan "+n+" jugadores"
       m.bar.style.setProperty("--filled",Math.min(100,count*100/p.players)+"%")
     }
   }
+  private release(m:ReturnType<typeof marker>){
+    m.tag.remove()
+    m.wall.removeFromParent()
+    m.wall.material.dispose()
+    m.wall.geometry.dispose()
+    m.platform.removeFromParent()
+    m.platform.material.dispose()
+    m.platform.geometry.dispose()
+  }
   dispose(){
-    for(const m of this.markers){
-      m.tag.remove()
-      m.platform.removeFromParent()
-      m.platform.material.dispose()
-      m.platform.geometry.dispose()
-    }
+    for(const m of this.markers)this.release(m)
     this.markers=[]
   }
 }

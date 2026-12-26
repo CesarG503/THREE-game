@@ -6,3 +6,4 @@
 .portal-badge span{color:#bddaef}
 .portal-badge i{grid-column:1/-1;background:#274159;height:4px;border-radius:3px;overflow:hidden;margin-top:5px}
 .portal-badge i::before{content:"";display:block;background:var(--tone);width:var(--filled);height:100%;transition:width .22s}
+.portal-badge[data-full=true]{--tone:#ffbb75;background:linear-gradient(135deg,#35281ef5,#181826fa)}

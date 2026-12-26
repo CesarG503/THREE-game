@@ -165,7 +165,8 @@ export class WalkPlanner {
 		// Someone already stands at the start, even if a chair touches them.
 		const start = this.at(0, 0, from.y, true);
 		if (!start) return this.fail("Empieza donde no hay suelo");
-		const guess = (cell: Cell) => Math.hypot(cell.x - to.x, cell.y - to.y, cell.z - to.z), longest = guess(start) * 4 + 40;
+		// Every metre of height will be paid at the price of climbing: without it, the stairs look like a bad idea until the whole storey is explored.
+		const far = (cell: Cell) => Math.hypot(cell.x - to.x, cell.y - to.y, cell.z - to.z), guess = (cell: Cell) => far(cell) + Math.abs(cell.y - to.y) * CLIMB, longest = far(start) * 4 + 40;
 		const queue = new Queue();
 		let low = start.y, high = start.y, opened = 0, end: Cell | null = null, backwards: Generator<void, boolean> | null = null;
 		const noWay = () => shortest ?? this.fail(to.y > high + 1.2 * scale || to.y < low - 1.2 * scale ? NO_STAIRS : NO_WAY);

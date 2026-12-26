@@ -23,7 +23,7 @@ export function openReportDialog({ type, id, label }: { type: "user" | "map"; id
 		event.preventDefault(); const reason = new FormData(form).get("reason") as ReportReason | null; if (!reason) return;
 		submit.disabled = true; result.textContent = "";
 		void apiFetch("/reports", { method: "POST", body: JSON.stringify({ targetType: type, targetId: id, reason, details: detail.value }) }).then(() => {
-			form.replaceChildren(); const thanks = createElement("p", "", "Gracias. Lo va a revisar una persona del equipo."); thanks.setAttribute("role", "status"); form.append(thanks);
+			form.replaceChildren(); const thanks = createElement("p", "", "Gracias. El reporte quedó guardado para que lo revise el equipo."); thanks.setAttribute("role", "status"); form.append(thanks);
 			if (type === "user") { const block = createButton("pf-btn", "Bloquear", () => { block.disabled = true; void social.block(id).then(() => { block.textContent = "Bloqueada"; }).catch((error: unknown) => { block.disabled = false; result.textContent = error instanceof Error ? error.message : "No se pudo bloquear."; }); }); form.append(block, result); }
 		}).catch((error: unknown) => { result.textContent = error instanceof Error ? error.message : "No se pudo enviar. Reintentá."; submit.disabled = false; });
 	};

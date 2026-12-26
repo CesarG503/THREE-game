@@ -11,8 +11,13 @@ export function openIdentityDialog(map: PlatformMap, onSaved: (map: PlatformMap)
 	const body = createElement("div", "pf-dialog-body");
 	const form = createElement("form", "pf-stack creator-form");
 	const initial = (map as MapWithIdentity).identity;
-	function field(label: string, input: HTMLElement) { const wrap = createElement("label", "pf-field", label); wrap.append(input); return wrap; }
-	function input(value: string, type = "text") { const el = createElement("input", "pf-input"); el.type = type; el.value = value; return el; }
+	function field(label: string, input: HTMLElement) {
+		const check = input instanceof HTMLInputElement && input.type === "checkbox";
+		const wrap = createElement("label", check ? "creator-check" : "pf-field", label);
+		if (check) wrap.prepend(input); else wrap.append(input);
+		return wrap;
+	}
+	function input(value: string, type = "text") { const el = createElement("input", type === "checkbox" ? "" : "pf-input"); el.type = type; el.value = value; return el; }
 	function select<T extends string>(values: readonly T[], labels: Record<T, string>, value: T | null | undefined) { const el = createElement("select", "pf-input"); el.add(new Option("Sin indicar", "")); for (const item of values) el.add(new Option(labels[item], item)); el.value = value || ""; return el; }
 	const name = input(map.name); name.required = true; name.dir = "auto";
 	const description = createElement("textarea", "pf-input"); description.value = map.description || ""; description.dir = "auto";

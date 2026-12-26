@@ -4,6 +4,7 @@
 .pf-backdrop.is-center { align-items: center; justify-content: center; padding: 24px; }
 .pf-backdrop.is-side { justify-content: flex-end; }
 .pf-dialog { background: #0c0f17; outline: none; overflow: auto; overscroll-behavior: contain; max-height: 100%; font-size: 15px; line-height: 1.5; }
+.pf-dialog:focus-visible { outline: none !important; }
 .is-center > .pf-dialog { width: min(640px, 100%); border-radius: 14px; }
 .is-side > .pf-dialog { width: min(420px, 100%); height: 100%; }
 .pf-dialog-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 16px 14px 24px; background: inherit; }
@@ -15,8 +16,9 @@
 .pf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .pf-stack { display: flex; flex-direction: column; gap: 12px; }
 
-.pf-btn[hidden] { display: none !important; }
-.pf-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 0; border-radius: 10px; background: #1c212e; color: var(--vp-text); font: 700 15px/1 var(--vp-font); cursor: pointer; transition: background-color .12s; }
+/* The display of these classes would otherwise win over the attribute. */
+[class*="pf-"][hidden] { display: none !important; }
+.pf-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 0; border-radius: 10px; background: #232a3a; color: var(--vp-text); font: 700 15px/1 var(--vp-font); cursor: pointer; transition: background-color .12s; }
 .pf-btn:hover { background: #282f40; }
 .pf-btn.is-primary { background: #7c4dee; color: #fff; }
 .pf-btn.is-primary:hover { background: #8d63f5; }
@@ -31,6 +33,7 @@
 
 .pf-field { display: flex; flex-direction: column; gap: 8px; font-size: 14px; font-weight: 700; }
 .pf-input { width: 100%; min-height: 44px; padding: 10px 14px; border: 1px solid #2b3243; border-radius: 10px; background: #131722; color: var(--vp-text); font: 400 15px/1.4 var(--vp-font); }
+.pf-input::placeholder { color: var(--vp-muted); opacity: 1; }
 textarea.pf-input { min-height: 96px; resize: vertical; }
 select.pf-input { appearance: auto; }
 .pf-chip { min-height: 38px; padding: 0 15px; border: 1px solid #2b3243; border-radius: 999px; background: transparent; color: #cdd4e0; font: 600 14px/1 var(--vp-font); cursor: pointer; white-space: nowrap; }

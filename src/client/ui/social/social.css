@@ -21,7 +21,7 @@
 .social-reasons { padding: 0; margin: 0; border: 0; min-width: 0; }
 .social-reasons legend { margin-bottom: 12px; }
 .social-invite-host { position: fixed; z-index: 10070; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); width: min(380px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 12px; color: var(--vp-text); font: 15px/1.5 var(--vp-font); }
-.social-invite-host:not(:empty) { padding: 18px; background: #0c0f17; border-radius: 12px; }
+.social-invite-host:not(:empty) { padding: 18px; background: #1a2030; border-radius: 12px; }
 .social-invite-host * { box-sizing: border-box; }
 .social-invite-host :focus-visible { outline: 2px solid var(--vp-cyan); outline-offset: 2px; }
 @media (max-width: 680px) { .social-invite-host { top: max(16px, env(safe-area-inset-top)); bottom: auto; } }

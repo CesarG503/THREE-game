@@ -1,5 +1,6 @@
 import { ActorStudio } from "./ui/actors/studio/ActorStudio";
 import { mapActorRoutes, normalizeActor } from "../../server/shared/actorContract";
+import { moveMovementRoutes } from "./utils/MovementRoutes";
 import { PaintSystem } from "./paint/PaintSystem";
 import { LiquidFX } from "./weapons/LiquidFX";
 import { BallisticRibbon } from "./weapons/BallisticRibbon";
@@ -262,6 +263,8 @@ export class Game {
 		this.editorGroupManager.onGroupMoved = (groupId, objects, delta) => {
 			for (const object of objects) {
 				const logic = object.userData.logicProperties;
+				// In place: the inspector and the logic panel keep the reference.
+				if (logic?.sequences || logic?.waypoints) Object.assign(logic, moveMovementRoutes(logic, delta));
 				// Route points are map positions: a character that lives in the house takes the route along.
 				if (logic?.actor) {
 					logic.actor = mapActorRoutes(normalizeActor(logic.actor), (p) => { const { x, y, z } = new THREE.Vector3(p.x, p.y, p.z).applyMatrix4(delta); return { x, y, z }; });

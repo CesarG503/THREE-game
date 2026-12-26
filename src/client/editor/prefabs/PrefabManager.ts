@@ -11,7 +11,7 @@
 import * as THREE from "three";
 import { EditorHierarchyModel } from "../hierarchy/EditorHierarchyModel";
 import type { SerializedHierarchyNode } from "../hierarchy/EditorHierarchyModel";
-import { EditorClipboard, moveActorRoutes, remapLogicReferences } from "../clipboard/EditorClipboard";
+import { EditorClipboard, moveRoutes, remapLogicReferences } from "../clipboard/EditorClipboard";
 import type { SerializedMapObjectData } from "../clipboard/EditorClipboard";
 import type { PrefabDataPayload, PlatformPrefabDto, PrefabInstanceRecord } from "./PrefabTypes";
 import { PrefabService } from "./PrefabService";
@@ -168,7 +168,7 @@ export class PrefabManager {
 
 			// Remapeo de lógica
 			if (newObjData.logicProperties) {
-				newObjData.logicProperties = moveActorRoutes(remapLogicReferences(newObjData.logicProperties, uuidMap), offset);
+				newObjData.logicProperties = moveRoutes(remapLogicReferences(newObjData.logicProperties, uuidMap), offset);
 			}
 
 			createdUuids.push(newId);

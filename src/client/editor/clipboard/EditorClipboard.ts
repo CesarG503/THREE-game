@@ -13,6 +13,7 @@
  */
 
 import { normalizeActor, offsetActorRoutes } from "../../../../server/shared/actorContract";
+import { moveMovementRoutes } from "../../utils/MovementRoutes";
 import * as THREE from "three";
 import { EditorHierarchyModel, type SerializedHierarchyNode } from "../hierarchy/EditorHierarchyModel";
 
@@ -286,7 +287,7 @@ export class EditorClipboard {
 
 			// Remapeo profundo de lógica
 			if (objCopy.logicProperties) {
-				objCopy.logicProperties = moveActorRoutes(remapLogicReferences(objCopy.logicProperties, uuidMap), offset);
+				objCopy.logicProperties = moveRoutes(remapLogicReferences(objCopy.logicProperties, uuidMap), offset);
 			}
 
 			return objCopy;
@@ -303,9 +304,10 @@ export class EditorClipboard {
 	}
 }
 
-/** Los puntos de ruta de un personaje están en coordenadas del mapa: la copia se lleva su recorrido. */
-export function moveActorRoutes(properties: any, offset: { x: number; y: number; z: number }): any {
-	return properties?.actor ? { ...properties, actor: offsetActorRoutes(normalizeActor(properties.actor), offset) } : properties;
+/** Los puntos de ruta de personajes, puertas y plataformas están en coordenadas del mapa: la copia se lleva su recorrido. */
+export function moveRoutes(properties: any, offset: { x: number; y: number; z: number }): any {
+	const moved = moveMovementRoutes(properties, new THREE.Matrix4().makeTranslation(offset.x, offset.y, offset.z));
+	return moved?.actor ? { ...moved, actor: offsetActorRoutes(normalizeActor(moved.actor), offset) } : moved;
 }
 
 /**

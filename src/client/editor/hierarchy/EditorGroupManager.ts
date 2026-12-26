@@ -562,13 +562,17 @@ export class EditorGroupManager {
 		const after = proxy.matrixWorld.clone();
 		if (after.elements.every((value, index) => Math.abs(value - before.elements[index]!) < 1e-5)) return;
 		const pivotOnly = this.isPivotEditModeActive;
-		const members = () => this.hierarchy.getDescendants(groupId).flatMap((node) => (node.isGroup ? [] : this.scene.children.filter((child) => child.userData?.uuid === node.id)));
+		const byUuid = () => new Map(this.scene.children.map((child) => [child.userData?.uuid as string | undefined, child]));
+		const members = () => {
+			const objects = byUuid();
+			return this.hierarchy.getDescendants(groupId).flatMap((node) => (!node.isGroup && objects.has(node.id) ? [objects.get(node.id)!] : []));
+		};
 		const announce = (from: THREE.Matrix4, to: THREE.Matrix4) => { this.onGroupMoved?.(groupId, pivotOnly ? [] : members(), to.clone().multiply(from.clone().invert())); };
 		const place = (pose: THREE.Matrix4, from: THREE.Matrix4) => {
 			if (!this.hierarchy.getNode(groupId)?.isGroup) return;
 			const position = new THREE.Vector3(), quaternion = new THREE.Quaternion(), editing = this.isPivotEditModeActive;
 			pose.decompose(position, quaternion, new THREE.Vector3());
-			const resolve = (id: string) => this.scene.children.find((child) => child.userData?.uuid === id) ?? null;
+			const objects = byUuid(), resolve = (id: string) => objects.get(id) ?? null;
 			this.isPivotEditModeActive = pivotOnly;
 			this.beginGroupTransform(groupId, resolve);
 			this.updateGroupTransform(groupId, position, quaternion, resolve);

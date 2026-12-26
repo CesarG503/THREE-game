@@ -241,7 +241,7 @@ export function createDiscoverView(options: DiscoverOptions): DiscoverView {
 			const cover = createCover(game, true);
 			const copy = createElement("div", "vd-hero-copy");
 			copy.appendChild(createElement("p", "vd-hero-reason", text));
-			const title = createElement("h1", "vd-hero-title", game.name);
+			const title = createElement("h1", `vd-hero-title${game.name.length > 26 ? " is-long" : ""}`, game.name);
 			title.dir = "auto";
 			copy.appendChild(title);
 			if (game.description?.trim()) { const about = createElement("p", "vd-hero-about", game.description.trim()); about.dir = "auto"; copy.appendChild(about); }
@@ -404,11 +404,14 @@ export function createDiscoverView(options: DiscoverOptions): DiscoverView {
 		const phone = width < 560;
 		const columns = phone ? Math.min(2, Math.max(1, cards.length)) : chooseColumns(cards.length, fit, rows !== null);
 		grid.style.setProperty("--columns", String(columns));
+		grid.classList.toggle("is-wide", !phone && cards.length === 2 && columns === 2);
 		const whole = Math.floor(cards.length / columns) * columns;
 		const limit = rows === null ? cards.length : Math.min(Math.max(whole, Math.min(cards.length, columns)), columns * (phone ? Math.max(rows, 2) : rows));
 		cards.forEach((card, index) => { card.hidden = index >= limit; });
 	}
 	function layout() {
+		// The bar above does not scroll: it leaves the same room for the scrollbar, so both edges line up.
+		element.style.setProperty("--scrollbar", `${scroller.offsetWidth - scroller.clientWidth}px`);
 		if (place.page === "home") { for (const update of grids) update(); return; }
 		const width = results.clientWidth;
 		if (!width) return;

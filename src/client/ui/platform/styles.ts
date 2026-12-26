@@ -870,6 +870,8 @@ export function injectPlatformStyles() {
 		}
 
 		@media (max-width: 380px) {
+			.vp-nav, .vp-nav-secondary { gap: 0; }
+			.vp-sidebar .vp-nav-btn { min-width: 40px; }
 			.vp-content { padding: 8px; }
 			.vp-topbar { padding: 8px; }
 			.vp-top-actions { flex-wrap: wrap; gap: 6px; }

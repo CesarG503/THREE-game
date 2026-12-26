@@ -30,7 +30,7 @@ function drawFallback(cover: HTMLElement, game: Pick<GameCard, "id" | "name">): 
 	cover.classList.add("is-drawn");
 	cover.style.setProperty("--hue", String(hash % 360));
 	cover.style.setProperty("--shift", `${hash % 47}px`);
-	cover.appendChild(createElement("span", "vd-cover-mark", initials(game.name)));
+	cover.appendChild(createElement("span", "vd-cover-mark", initials(game.name.replace(/\d+/g, " ").trim() || game.name)));
 }
 
 /** `by` reads "Por Ana" where the name stands alone; under a card the name is enough. */

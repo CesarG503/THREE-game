@@ -6,6 +6,9 @@ import { parseIdentity, readIdentity } from "../platform/GameIdentity.js"
 import { forgetCatalog } from "../platform/catalogSnapshot.js"
 import { validateMapMotion } from "./ViperMotionValidation.js"
 
+/** A furnished building is about 1.2 MB: room for a small town. */
+export const MAX_MAP_BYTES = 16 * 1024 * 1024
+
 export interface MapWriteInput {
   name?: unknown
   description?: unknown
@@ -478,8 +481,8 @@ function normalizeMapData(value: unknown, onSize?: (bytes: number) => void): Pri
     const json = JSON.stringify(data)
     const bytes = Buffer.byteLength(json, "utf8")
     onSize?.(bytes)
-    if (bytes > 1024 * 1024 * 2) {
-      throw new AuthError(413, "Mapa demasiado grande")
+    if (bytes > MAX_MAP_BYTES) {
+      throw new AuthError(413, `El mapa pesa ${(bytes / 1024 / 1024).toFixed(1)} MB y el máximo es ${MAX_MAP_BYTES / 1024 / 1024} MB`)
     }
     return JSON.parse(json) as Prisma.InputJsonValue
   } catch (err) {

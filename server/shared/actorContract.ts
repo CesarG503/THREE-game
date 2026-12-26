@@ -13,7 +13,7 @@ export const MAIN_ROUTINE_ID = "main";
 export const ACTOR_LIMITS = {
 	actorsPerMap: 24,
 	placesPerObject: 8,
-	placesPerMap: 64,
+	placesPerMap: 512,
 	routines: 6,
 	points: 96,
 	actionsPerPoint: 12,

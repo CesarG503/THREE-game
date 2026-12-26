@@ -1,3 +1,4 @@
+import { PrefabLibrary } from "./PrefabLibrary";
 import * as THREE from "three";
 import { trackEngine } from "../../platform/telemetry";
 import { isTextInput } from "../../input/InteractionCoordinator";
@@ -70,13 +71,10 @@ export class EditorExplorer {
 	private btnToggleCoupling!: HTMLButtonElement;
 	private btnTogglePivotEdit!: HTMLButtonElement;
 
-	private librarySearchInput!: HTMLInputElement;
-	private libraryCategorySelect!: HTMLSelectElement;
+	private prefabLibrary!: PrefabLibrary;
 	/** Seed per generated prop kind ("🎲 Variar" rerolls one). */
 	private proceduralSeeds = new Map<string, number>();
-	private libraryListContainer!: HTMLElement;
 	private cachedPrefabsList: PlatformPrefabDto[] = [];
-	private isLoadingLibrary: boolean = false;
 
 	public isVisible: boolean = false;
 	private isCollapsed: boolean = false;
@@ -324,6 +322,10 @@ export class EditorExplorer {
 		const iconPropSvg = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`;
 		this.btnTabProperties = createIconButton(iconPropSvg, "Propiedades (Inspector del objeto)", () => this.switchTab("properties"));
 
+		for (const [button, label] of [[this.btnTabScene, "Escena"], [this.btnTabLibrary, "Prefabs"], [this.btnTabProperties, "Propiedades"]] as const) {
+			button.style.width = "100%"; button.style.height = "54px"; button.style.flexDirection = "column";
+			const text = document.createElement("span"); text.textContent = label; text.style.cssText = "font-size:8px;line-height:12px"; button.appendChild(text);
+		}
 		this.activityBar.appendChild(this.btnTabScene);
 		this.activityBar.appendChild(this.btnTabLibrary);
 		this.activityBar.appendChild(this.btnTabProperties);
@@ -609,111 +611,22 @@ export class EditorExplorer {
 			overflow: hidden;
 		`;
 
-		const libSearchRow = document.createElement("div");
-		libSearchRow.style.cssText = `
-			display: flex;
-			flex-direction: column;
-			gap: 6px;
-			padding: 8px 12px;
-			background: rgba(0, 0, 0, 0.25);
-			border-bottom: 1px solid #444;
-			flex-shrink: 0;
-		`;
-
-		const searchInputAndRefresh = document.createElement("div");
-		searchInputAndRefresh.style.cssText = `display: flex; gap: 6px; align-items: center;`;
-
-		this.librarySearchInput = document.createElement("input");
-		this.librarySearchInput.type = "text";
-		this.librarySearchInput.placeholder = "🔍 Buscar prefab o etiqueta...";
-		this.librarySearchInput.style.cssText = `
-			flex: 1;
-			box-sizing: border-box;
-			background: #222;
-			border: 1px solid #444;
-			border-radius: 4px;
-			color: white;
-			padding: 6px 10px;
-			font-size: 11px;
-			font-family: sans-serif;
-			outline: none;
-		`;
-		this.librarySearchInput.oninput = () => this.renderLibrary();
-
-		const btnRefreshLib = document.createElement("button");
-		btnRefreshLib.textContent = "🔄";
-		btnRefreshLib.title = "Recargar biblioteca";
-		btnRefreshLib.style.cssText = `
-			background: #444;
-			color: white;
-			border: 1px solid #555;
-			border-radius: 4px;
-			padding: 5px 8px;
-			font-size: 11px;
-			cursor: pointer;
-			transition: all 0.15s ease;
-		`;
-		btnRefreshLib.onmouseenter = () => (btnRefreshLib.style.filter = "brightness(1.2)");
-		btnRefreshLib.onmouseleave = () => (btnRefreshLib.style.filter = "none");
-		btnRefreshLib.onclick = () => this.loadLibraryPrefabs();
-
-		searchInputAndRefresh.appendChild(this.librarySearchInput);
-		searchInputAndRefresh.appendChild(btnRefreshLib);
-
-		const filterRow = document.createElement("div");
-		filterRow.style.cssText = `display: flex; align-items: center; justify-content: space-between; gap: 6px;`;
-
-		const filterLabel = document.createElement("span");
-		filterLabel.textContent = "Categoría:";
-		filterLabel.style.cssText = `font-size: 11px; color: #aaa; font-family: sans-serif;`;
-
-		this.libraryCategorySelect = document.createElement("select");
-		this.libraryCategorySelect.style.cssText = `
-			flex: 1;
-			background: #222;
-			border: 1px solid #444;
-			border-radius: 4px;
-			color: white;
-			padding: 4px 6px;
-			font-size: 11px;
-			font-family: sans-serif;
-			outline: none;
-			cursor: pointer;
-		`;
-		this.libraryCategorySelect.innerHTML = `
-			<option value="all">Todas las categorías</option>
-			<option value="general">General</option>
-			<option value="defensas">Defensas</option>
-			<option value="edificios">Edificios</option>
-			<option value="muebles">Muebles</option>
-			<option value="naturaleza">Naturaleza</option>
-			<option value="vehiculos">Vehículos</option>
-			<option value="decoracion">Decoración</option>
-			<option value="procedural">🎲 Generados por código</option>
-		`;
-		this.libraryCategorySelect.onchange = () => this.renderLibrary();
-
-		filterRow.appendChild(filterLabel);
-		filterRow.appendChild(this.libraryCategorySelect);
-
-		libSearchRow.appendChild(searchInputAndRefresh);
-		libSearchRow.appendChild(filterRow);
-		this.libraryContainer.appendChild(libSearchRow);
-
-		this.libraryListContainer = document.createElement("div");
-		this.libraryListContainer.style.cssText = `
-			padding: 8px 12px;
-			overflow-y: auto;
-			overflow-x: hidden;
-			flex: 1 1 auto;
-			min-height: 80px;
-			overscroll-behavior: contain;
-			display: flex;
-			flex-direction: column;
-			gap: 8px;
-			box-sizing: border-box;
-		`;
-		this.libraryContainer.appendChild(this.libraryListContainer);
+		this.prefabLibrary = new PrefabLibrary(this.libraryContainer, {
+			place: p => { void this.handleInsertPrefab(p); }, export: p => { void this.handleExportPrefabDtoJson(p); },
+			delete: p => { void this.handleDeletePrefab(p); }, reroll: p => this.rerollProceduralPrefab(p),
+			refresh: () => { void this.loadLibraryPrefabs(); }, sync: p => { void this.handleSyncPrefab(p); },
+			load: p => PrefabService.getPrefab(p.id, p.version),
+			canReroll: p => p.id.startsWith("procedural:") || variesWithSeed(p.id),
+			isBuiltIn: p => p.id.startsWith("procedural:") || isArchitecture(p.id),
+			isSceneDrop: (x, y) => document.elementFromPoint(x, y) === this.game.sceneManager.renderer.domElement,
+			saveVersion: p => { void (async () => { try {
+				if (!this.selectedNodeId) { alert("Selecciona un objeto o grupo para guardar una versión."); return; }
+				if (!confirm(`¿Guardar «${this.hierarchy.getNode(this.selectedNodeId)?.customName || this.hierarchy.getNode(this.selectedNodeId)?.name || "la selección"}» como nueva versión de «${p.name}»?`)) return;
+				const data = this.prefabManager.createPrefabPayloadFromSelection(this.selectedNodeId, p.name, id => this.fetchObjectData(id), { category: p.category });
+				if (!data) throw new Error("No hay datos de la selección");
+				await PrefabService.updatePrefab(p.id, { data, notes: "Versión guardada" }); await this.loadLibraryPrefabs();
+			} catch (e) { alert(`No se pudo guardar la versión: ${e}`); } })(); },
+		});
 		this.mainPanel.appendChild(this.libraryContainer);
 
 		// ── Contenedor de la pestaña Propiedades (Inspector) ────────────────────
@@ -1027,6 +940,12 @@ export class EditorExplorer {
 	toggleVisibility() {
 		if (this.isVisible) this.hide();
 		else this.show();
+	}
+
+	public togglePrefabLibrary() {
+		if (this.isVisible && this.currentTab === "library") { this.hide(); return; }
+		this.currentTab = "library";
+		if (this.isVisible) this.switchTab("library"); else this.show();
 	}
 
 	public switchTab(tab: "scene" | "library" | "properties") {
@@ -2424,6 +2343,7 @@ export class EditorExplorer {
 					if (rootId && typeof this.game.networkManager?.sendEditorPlace === "function") for (const data of placed.objectsData) this.game.networkManager.sendEditorPlace(data);
 					if (this.groupManager.isCouplingMode()) this.groupManager.updateCouplingVisuals((id) => this.resolveObject3D(id));
 					if (rootId && firstInsertion) {
+						this.prefabLibrary?.recordPlacement(fullPrefab.id);
 						if (this.hierarchy.getNode(rootId)?.isGroup) this.collapsedGroups.add(rootId);
 						firstInsertion = false;
 					}
@@ -2506,15 +2426,12 @@ export class EditorExplorer {
 	}
 
 	public async loadLibraryPrefabs() {
-		this.isLoadingLibrary = true;
-		this.renderLibrary();
 		try {
 			this.cachedPrefabsList = [...(await PrefabService.listPrefabs()), ...this.proceduralPrefabs()];
 		} catch (err) {
 			console.error("[Explorer] Error cargando biblioteca de prefabs:", err);
 			this.cachedPrefabsList = this.proceduralPrefabs();
 		} finally {
-			this.isLoadingLibrary = false;
 			this.renderLibrary();
 		}
 	}
@@ -2545,207 +2462,7 @@ export class EditorExplorer {
 	}
 
 	private renderLibrary() {
-		if (!this.libraryListContainer) return;
-		this.libraryListContainer.innerHTML = "";
-
-		if (this.isLoadingLibrary) {
-			const loading = document.createElement("div");
-			loading.style.cssText = `color: #94a3b8; text-align: center; padding: 24px 0; font-style: italic; font-size: 12px;`;
-			loading.textContent = "⏳ Cargando biblioteca de prefabs...";
-			this.libraryListContainer.appendChild(loading);
-			return;
-		}
-
-		const searchQuery = (this.librarySearchInput?.value || "").toLowerCase().trim();
-		const selectedCategory = this.libraryCategorySelect?.value || "all";
-
-		const filtered = this.cachedPrefabsList.filter((p) => {
-			if (selectedCategory !== "all" && p.category && p.category.toLowerCase() !== selectedCategory.toLowerCase()) {
-				return false;
-			}
-			if (searchQuery) {
-				const matchesName = p.name.toLowerCase().includes(searchQuery);
-				const matchesDesc = p.description?.toLowerCase().includes(searchQuery);
-				const matchesCat = p.category?.toLowerCase().includes(searchQuery);
-				const matchesTags = p.tags?.some((t) => t.toLowerCase().includes(searchQuery));
-				return matchesName || matchesDesc || matchesCat || matchesTags;
-			}
-			return true;
-		});
-
-		if (filtered.length === 0) {
-			const empty = document.createElement("div");
-			empty.style.cssText = `color: #64748b; text-align: center; padding: 20px 10px; font-size: 12px;`;
-			empty.innerHTML = `
-				<div style="font-size: 20px; margin-bottom: 6px;">📦</div>
-				<div>No hay prefabs disponibles</div>
-				<div style="font-size: 11px; margin-top: 4px; color: #475569;">
-					Guarda un grupo como prefab usando el botón <b>⭐ Prefab</b> en la pestaña Escena.
-				</div>
-			`;
-			this.libraryListContainer.appendChild(empty);
-			return;
-		}
-
-		filtered.forEach((prefab) => {
-			const card = document.createElement("div");
-			card.style.cssText = `
-				background: rgba(255, 255, 255, 0.05);
-				border: 1px solid #444;
-				border-radius: 8px;
-				padding: 10px;
-				display: flex;
-				flex-direction: column;
-				gap: 6px;
-				transition: border-color 0.15s ease, background 0.15s ease;
-			`;
-			card.onmouseenter = () => {
-				card.style.borderColor = "#666";
-				card.style.background = "rgba(255, 255, 255, 0.08)";
-			};
-			card.onmouseleave = () => {
-				card.style.borderColor = "#444";
-				card.style.background = "rgba(255, 255, 255, 0.05)";
-			};
-
-			// Header del card: Nombre, categoría y versión
-			const cardHeader = document.createElement("div");
-			cardHeader.style.cssText = `display: flex; align-items: center; justify-content: space-between;`;
-
-			const titleRow = document.createElement("div");
-			titleRow.style.cssText = `display: flex; align-items: center; gap: 6px; font-weight: bold; color: white; font-size: 13px;`;
-			titleRow.innerHTML = `<span>📦</span><span>${prefab.name}</span>`;
-
-			const versionBadge = document.createElement("span");
-			versionBadge.textContent = `v${prefab.version}`;
-			versionBadge.style.cssText = `
-				background: #222;
-				color: #aaa;
-				border-radius: 3px;
-				padding: 1px 5px;
-				font-size: 10px;
-				border: 1px solid #444;
-			`;
-			titleRow.appendChild(versionBadge);
-
-			const categoryBadge = document.createElement("span");
-			categoryBadge.textContent = prefab.category || "general";
-			categoryBadge.style.cssText = `
-				background: #333;
-				color: #ddd;
-				border-radius: 3px;
-				padding: 1px 5px;
-				font-size: 10px;
-				border: 1px solid #555;
-			`;
-
-			cardHeader.appendChild(titleRow);
-			cardHeader.appendChild(categoryBadge);
-			card.appendChild(cardHeader);
-
-			// Detalles: descripción, conteo de objetos y almacenamiento
-			const detailsRow = document.createElement("div");
-			detailsRow.style.cssText = `display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: #aaa;`;
-
-			if (prefab.description) {
-				const desc = document.createElement("div");
-				desc.textContent = prefab.description;
-				desc.style.cssText = `color: #ddd; font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;`;
-				detailsRow.appendChild(desc);
-			}
-
-			const metaInfo = document.createElement("div");
-			metaInfo.style.cssText = `display: flex; align-items: center; justify-content: space-between; margin-top: 2px;`;
-
-			const objectCount = prefab.data?.objects?.length ?? (prefab as any).objectCount ?? 0;
-			const groupCount = prefab.data?.hierarchy?.filter((n: any) => n.isGroup).length ?? 0;
-			const objCountSpan = document.createElement("span");
-			objCountSpan.textContent = `🧱 ${objectCount} objeto${objectCount === 1 ? "" : "s"}${groupCount > 0 ? ` (${groupCount} grupo${groupCount === 1 ? "" : "s"})` : ""}`;
-			metaInfo.appendChild(objCountSpan);
-
-			const storageBadge = document.createElement("span");
-			const isProcedural = prefab.id.startsWith("procedural:");
-			const status = prefab.storageStatus || "server";
-			if (isArchitecture(prefab.id)) {
-				storageBadge.textContent = "Incluido";
-				storageBadge.style.cssText = `background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid #0284c7; border-radius: 3px; padding: 1px 4px; font-size: 10px;`;
-			} else if (isProcedural) {
-				storageBadge.textContent = `🎲 Semilla ${this.proceduralSeeds.get(prefab.id.slice("procedural:".length)) ?? 1}`;
-				storageBadge.style.cssText = `background: rgba(139, 92, 246, 0.15); color: #c4b5fd; border: 1px solid #7c3aed; border-radius: 3px; padding: 1px 4px; font-size: 10px;`;
-			} else if (status === "server") {
-				storageBadge.innerHTML = `☁️ Servidor`;
-				storageBadge.style.cssText = `background: rgba(34, 197, 94, 0.15); color: #4ade80; border: 1px solid #22c55e; border-radius: 3px; padding: 1px 4px; font-size: 10px;`;
-			} else if (status === "local") {
-				storageBadge.innerHTML = `💾 Local`;
-				storageBadge.style.cssText = `background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid #0284c7; border-radius: 3px; padding: 1px 4px; font-size: 10px;`;
-			} else if (status === "pending_sync") {
-				storageBadge.innerHTML = `⏳ Pendiente Sync`;
-				storageBadge.style.cssText = `background: rgba(234, 179, 8, 0.15); color: #facc15; border: 1px solid #ca8a04; border-radius: 3px; padding: 1px 4px; font-size: 10px;`;
-			} else if (status === "auth_error") {
-				storageBadge.innerHTML = `🔒 Sin login`;
-				storageBadge.style.cssText = `background: rgba(249, 115, 22, 0.15); color: #fb923c; border: 1px solid #ea580c; border-radius: 3px; padding: 1px 4px; font-size: 10px;`;
-			} else {
-				storageBadge.innerHTML = `⚠️ ${status}`;
-				storageBadge.style.cssText = `background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid #dc2626; border-radius: 3px; padding: 1px 4px; font-size: 10px;`;
-			}
-			metaInfo.appendChild(storageBadge);
-			detailsRow.appendChild(metaInfo);
-			card.appendChild(detailsRow);
-
-			// Fila de acciones
-			const actionsRow = document.createElement("div");
-			actionsRow.style.cssText = `display: flex; align-items: center; gap: 4px; margin-top: 4px;`;
-
-			const createActionBtn = (label: string, title: string, onClick: () => void, bg: string, color: string = "white") => {
-				const btn = document.createElement("button");
-				btn.innerHTML = label;
-				btn.title = title;
-				btn.style.cssText = `
-					flex: 1;
-					background: ${bg};
-					color: ${color};
-					border: 1px solid #555;
-					border-radius: 4px;
-					padding: 5px 8px;
-					font-size: 11px;
-					font-weight: 500;
-					cursor: pointer;
-					transition: all 0.15s ease;
-					text-align: center;
-				`;
-				btn.onmouseenter = () => (btn.style.filter = "brightness(1.2)");
-				btn.onmouseleave = () => (btn.style.filter = "none");
-				btn.onclick = (e) => {
-					e.stopPropagation();
-					onClick();
-				};
-				return btn;
-			};
-
-			const btnInsert = createActionBtn("➕ Insertar", "Insertar una instancia independiente en la escena", () => this.handleInsertPrefab(prefab), "#28a745");
-			const btnExport = createActionBtn("📤 JSON", "Exportar como archivo JSON descargable", () => this.handleExportPrefabDtoJson(prefab), "#444");
-
-			actionsRow.appendChild(btnInsert);
-			actionsRow.appendChild(btnExport);
-
-			if (isProcedural || variesWithSeed(prefab.id)) {
-				// Generated on the fly: reroll instead of sync/delete. Inserted copies are normal objects.
-				const btnReroll = createActionBtn("🎲 Variar", "Generar otra variante con una semilla nueva", () => this.rerollProceduralPrefab(prefab), "#6d28d9");
-				actionsRow.appendChild(btnReroll);
-			} else if (!isArchitecture(prefab.id)) {
-				if (status !== "server") {
-					const btnSync = createActionBtn("🔄 Sync", "Sincronizar este prefab al servidor", () => this.handleSyncPrefab(prefab), "#ca8a04");
-					actionsRow.appendChild(btnSync);
-				}
-
-				const btnDelete = createActionBtn("🗑️", "Eliminar este prefab", () => this.handleDeletePrefab(prefab), "#cc3333");
-				btnDelete.style.flex = "0 0 28px";
-				actionsRow.appendChild(btnDelete);
-			}
-
-			card.appendChild(actionsRow);
-			this.libraryListContainer.appendChild(card);
-		});
+		this.prefabLibrary?.setPrefabs(this.cachedPrefabsList);
 	}
 
 	private handleExportJson() {

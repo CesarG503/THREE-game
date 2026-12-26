@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 
+import { ACTOR_LIMITS, normalizeActor } from "../../../server/shared/actorContract";
+import { createActorEditor } from "../ui/actors/actorEditing";
 import { poseOf, recordMoved } from "./history/objectHistory";
 import { createCurveDeformer, curveDimensions, normalizeCurvature, supportsCurvature, type CurveAxis } from "../utils/CurvatureUtils";
 
@@ -43,6 +45,7 @@ export class TransformGizmo {
 	target: THREE.Object3D | null;
 	modeIndex: number;
 	private sessionMode: TransformMode = "translate";
+	private chosenSpace: "local" | "world" = "local";
 	private modeIndicatorTimer: any = null;
 	dragState: any;
 	wasInputEnabled: boolean | null;
@@ -251,6 +254,12 @@ export class TransformGizmo {
 		return this.target && supportsCurvature(this.target.userData.mapObjectType) && this.target.userData.originalScale?.curvature?.enabled;
 	}
 
+	get space(): "local" | "world" { return this.chosenSpace; }
+	setSpace(space: "local" | "world") {
+		this.chosenSpace = space;
+		if (!this.dragState) this.setMode(this.sessionMode);
+	}
+
 	setMode(mode: TransformMode) {
 		const supported = this.getSupportedModes();
 		if (!supported.includes(mode)) {
@@ -261,7 +270,7 @@ export class TransformGizmo {
 		this.curvatureActive = mode === "curvature";
 		this.modeIndex = supported.indexOf(mode);
 		this.controls.setMode(mode === "curvature" ? "translate" : mode);
-		this.controls.setSpace("local");
+		this.controls.setSpace(mode === "translate" || mode === "rotate" ? this.chosenSpace : "local");
 		this.controls.setColors(...(this.curvatureActive ? (this.curvatureOriginEditing ? [0x48ddff, 0x48ddff, 0x48ddff, 0xffffff] : [0xffbd45, 0xffbd45, 0xffbd45, 0xffffff]) : [0xff4d4d, 0x4dff6d, 0x4d8dff, 0xffd84d]) as [number, number, number, number]);
 		this.syncProxyFromTarget(true);
 		this.inspector.syncCurvatureInputs?.();
@@ -276,9 +285,10 @@ export class TransformGizmo {
 	private updateModeVisuals() {
 		const curve = normalizeCurvature(this.target?.userData.originalScale?.curvature);
 		const axis = this.curvatureOriginEditing ? curve.axis : curve.direction;
-		this.controls.showX = !this.curvatureActive || axis === "x";
+		const actorRotate = this.sessionMode === "rotate" && this.target?.userData.mapObjectType === "viper_actor";
+		this.controls.showX = !actorRotate && (!this.curvatureActive || axis === "x");
 		this.controls.showY = !this.curvatureActive || axis === "y";
-		this.controls.showZ = !this.curvatureActive || axis === "z";
+		this.controls.showZ = !actorRotate && (!this.curvatureActive || axis === "z");
 	}
 
 	private pointerRay(event: PointerEvent) {
@@ -400,6 +410,9 @@ export class TransformGizmo {
 			targetWorldPositionStart: this.target.getWorldPosition(new THREE.Vector3()),
 			targetQuaternionStart: this.target.quaternion.clone(),
 			poseStart: poseOf(this.target),
+			positionStart: this.target.position.clone(),
+			actorStart: this.target.userData.mapObjectType === "viper_actor" ? normalizeActor(this.target.userData.logicProperties?.actor) : null,
+			actorSession: this.getMode() === "scale" && this.target.userData.mapObjectType === "viper_actor" ? createActorEditor(this.game).beginActorEdit(this.target, "Cambiar tamaño") : null,
 		};
 
 		if (this.target.userData.isEditorGroupPivot && this.game.editorGroupManager) {
@@ -425,7 +438,8 @@ export class TransformGizmo {
 		this.target.userData.isGizmoDragging = false;
 
 		if (this.dragState.mode === "scale") {
-			this.inspector.applyGizmoDimensions?.(this.getPreviewDimensions(), this.dragState.dimensionsStart);
+			if (this.dragState.actorSession) this.dragState.actorSession.commit();
+			else this.inspector.applyGizmoDimensions?.(this.getPreviewDimensions(), this.dragState.dimensionsStart);
 		} else {
 			this.inspector.applyGizmoTransform?.(this.target, this.dragState.mode);
 			this.inspector.syncTransformInputs?.();
@@ -465,6 +479,32 @@ export class TransformGizmo {
 		// Only once the drag is closed: recording places the object, which attaches the gizmo again.
 		if (poseStart) recordMoved(this.game, this.target, poseStart);
 	};
+
+	cancelInteraction(): boolean {
+		if (!this.dragState || !this.target) return false;
+		if (this.dragState.mode === "curvature" || this.target.userData.isEditorGroupPivot) { this.finishInteraction(); return true; }
+		const state = this.dragState;
+		state.actorSession?.cancel();
+		this.target.position.copy(state.positionStart);
+		this.target.quaternion.copy(state.targetQuaternionStart);
+		this.target.updateMatrixWorld(true);
+		this.target.userData.rigidBody?.setTranslation(this.target.position, true);
+		this.target.userData.rigidBody?.setRotation(this.target.quaternion, true);
+		if (state.mode === "scale" && !state.actorSession) this.inspector.previewGizmoDimensions?.(state.dimensionsStart);
+		this.inspector.applyGizmoTransform?.(this.target, state.mode);
+		this.inspector.syncTransformInputs?.();
+		this.inspector.refreshPhysicsAndVisuals?.();
+		this.target.userData.isGizmoDragging = false;
+		this.dragState = null;
+		this.controls.dragging = false;
+		this.controls.axis = null;
+		this.proxy.scale.set(1, 1, 1);
+		this.syncProxyFromTarget(true);
+		this.restoreInput();
+		this.game.interaction?.end("gizmo-drag");
+		this.game.updateEditorInteractionMode?.();
+		return true;
+	}
 
 	// Finalize the current transform on interrupted drags; never lose physics/history synchronization.
 	finishInteraction = () => {
@@ -533,6 +573,11 @@ export class TransformGizmo {
 				this.target.quaternion.copy(nextQuat);
 			}
 
+			if (this.target.userData.mapObjectType === "viper_actor") {
+				const yaw = new THREE.Euler().setFromQuaternion(this.target.quaternion, "YXZ").y;
+				nextQuat = this.target.quaternion.setFromEuler(new THREE.Euler(0, yaw, 0, "YXZ"));
+			}
+
 			if (this.target.userData?.rigidBody) {
 				this.target.userData.rigidBody.setTranslation(this.target.position, true);
 				this.target.userData.rigidBody.setRotation(this.target.quaternion, true);
@@ -558,7 +603,13 @@ export class TransformGizmo {
 			this.inspector.applyGizmoTransform?.(this.target, mode);
 			this.inspector.syncTransformInputs?.();
 		} else if (mode === "scale") {
-			this.inspector.previewGizmoDimensions?.(this.getPreviewDimensions());
+			if (this.dragState.actorSession) {
+				const start = this.dragState.proxyScaleStart, now = this.proxy.scale;
+				const factors = [now.x / start.x, now.y / start.y, now.z / start.z];
+				const factor = factors.reduce((a, b) => Math.abs(b - 1) > Math.abs(a - 1) ? b : a, 1);
+				const scale = THREE.MathUtils.clamp(this.dragState.actorStart.scale * Math.abs(factor), ACTOR_LIMITS.scaleMin, ACTOR_LIMITS.scaleMax);
+				this.dragState.actorSession.preview({ ...this.dragState.actorStart, scale });
+			} else this.inspector.previewGizmoDimensions?.(this.getPreviewDimensions());
 		}
 
 		this.updateSize();

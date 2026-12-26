@@ -182,7 +182,7 @@ export class ActorDialogue {
 	}
 	private updatePlates() {
 		const { game } = this, plates: PlateInput[] = [];
-		const quiet = game.actorDirector?.active || game.actorShots?.active || game.character?.isDead || ["menu", "overlay", "paused"].includes(game.interaction?.state) && !this.talk;
+		const quiet = game.actorView?.active || game.actorShots?.active || game.character?.isDead || ["menu", "overlay", "paused"].includes(game.interaction?.state) && !this.talk;
 		if (!quiet) for (const { uuid, body, definition, talking } of game.actorSystem.list()) {
 			if (!definition.nameplate) continue;
 			const at = this.above(body, 0.22, PLATE_DISTANCE);

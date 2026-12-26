@@ -410,9 +410,22 @@ export class SceneManager {
     return canvas;
   }
 
+  private viewportInsets: { left: number; top: number; right: number; bottom: number } | null = null;
+  private canvasStyle: { position: string; left: string; top: string; width: string; height: string } | null = null;
+  private viewportSize() {
+    const insets = this.viewportInsets;
+    return { width: Math.max(1, (window.visualViewport?.width || window.innerWidth) - (insets?.left || 0) - (insets?.right || 0)), height: Math.max(1, (window.visualViewport?.height || window.innerHeight) - (insets?.top || 0) - (insets?.bottom || 0)) };
+  }
+  setViewportInsets(insets: { left: number; top: number; right: number; bottom: number } | null) {
+    const style = this.renderer.domElement.style;
+    if (insets && !this.canvasStyle) this.canvasStyle = { position: style.position, left: style.left, top: style.top, width: style.width, height: style.height };
+    this.viewportInsets = insets;
+    if (insets) { style.position = "fixed"; style.left = `${insets.left}px`; style.top = `${insets.top}px`; }
+    this.onWindowResize();
+    if (!insets && this.canvasStyle) { Object.assign(style, this.canvasStyle); this.canvasStyle = null; }
+  }
   onWindowResize() {
-    const width = window.visualViewport?.width || window.innerWidth;
-    const height = window.visualViewport?.height || window.innerHeight;
+    const { width, height } = this.viewportSize();
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     if (this.deathScene) {
@@ -438,8 +451,7 @@ export class SceneManager {
     this.renderScale = next;
     this.lastRenderScaleChange = now;
     this.renderer.setPixelRatio(next);
-    const width = window.visualViewport?.width || window.innerWidth;
-    const height = window.visualViewport?.height || window.innerHeight;
+    const { width, height } = this.viewportSize();
     this.cameraShaders.resize(width, height);
   }
 

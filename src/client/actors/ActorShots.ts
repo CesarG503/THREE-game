@@ -54,7 +54,7 @@ export class ActorShots {
 
 	private get busy() {
 		const { game } = this;
-		return !!game.character?.isDead || !!game.vehicleSystem?.mounted || !!game.actorDirector?.active || !!game.deathManager?.isSpectating;
+		return !!game.character?.isDead || !!game.vehicleSystem?.mounted || !!(game.actorView ?? game.actorDirector)?.active || !!game.deathManager?.isSpectating;
 	}
 	private subjects(uuid: string): ShotSubjects {
 		const { game } = this;

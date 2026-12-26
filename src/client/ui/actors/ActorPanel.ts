@@ -74,7 +74,7 @@ export class ActorPanel implements ActorPanelContext {
 		this.editor = createActorEditor(game);
 		this.overlay = new ActorWorldOverlay(game);
 		this.tabs = [new ActorCharacterTab(this), new ActorRoutineTab(this), new ActorTalkTab(this)];
-		this.head.append(this.status, this.nameSlot, this.expandButton, this.collapseButton, button("Cerrar", () => game.editorSelection?.clear("scene"), { icon: "x", iconOnly: true, class: "va-close ghost" }));
+		this.head.append(this.status, this.nameSlot, button("Abrir en Actors Studio", () => game.actorStudio?.open(), { icon: "maximize", iconOnly: true, class: "va-studio-open ghost" }), this.expandButton, this.collapseButton, button("Cerrar", () => game.editorSelection?.clear("scene"), { icon: "x", iconOnly: true, class: "va-close ghost" }));
 		this.root.append(this.head, this.tabBar, this.body, this.warnings, this.foot);
 		for (const control of [this.expandButton, this.collapseButton]) control.addEventListener("pointerdown", (event) => event.preventDefault());
 		// Editor shortcuts (Delete, C, H…) act on the scene: they must not fire from a focused panel button.
@@ -129,9 +129,12 @@ export class ActorPanel implements ActorPanelContext {
 		this.updatePanelSpace();
 	}
 	private updatePanelSpace() {
-		const width = !this.isOpen || window.innerWidth <= 760 ? 0 : this.root.getBoundingClientRect().width + 12;
+		const width = this.game?.actorStudio?.active || !this.isOpen || window.innerWidth <= 760 ? 0 : this.root.getBoundingClientRect().width + 12;
 		document.body.style.setProperty("--va-panel", `${width}px`);
+		this.game?.actorStudio?.onPanelResize();
 	}
+	studioResize() { this.updatePanelSpace(); }
+	closeDirector() { (this.tabs.find((tab) => tab.id === "routine") as ActorRoutineTab | undefined)?.closeDirector(); }
 	private get isActor() { return this.object?.userData.mapObjectType === ACTOR_OBJECT_TYPE; }
 	get portrait(): ActorPortrait {
 		if (!this.portraitView) {
@@ -275,7 +278,7 @@ export class ActorPanel implements ActorPanelContext {
 	}
 	private shownStatus = "stopped";
 	private shownStep: string | null = null;
-	private step(direction: "undo" | "redo") { this.game.editorHistory[direction](); this.game.editorExplorer?.renderTree?.(); this.refresh(); }
+	step(direction: "undo" | "redo") { this.game.editorHistory[direction](); this.game.editorExplorer?.renderTree?.(); this.refresh(); }
 	private onKeyDown(event: KeyboardEvent) {
 		const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((event.target as HTMLElement).tagName);
 		if ((event.ctrlKey || event.metaKey) && !typing && /^[zy]$/i.test(event.key)) {

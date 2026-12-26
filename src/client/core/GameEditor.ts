@@ -384,6 +384,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	// (camera profiles and, for fixed profiles, the placed logic camera).
 	this.playerConfigManager?.refreshRoleCamera?.();
 
+	this.sceneManager.mapZones?.mapLoaded?.();
 	reportProgress(measurable ? 1 : null, "Mapa listo");
 	console.log("Map Loaded:", jsonData.objects.length, "objects");
 }
@@ -788,6 +789,7 @@ export function deleteObjectByUuid(this: any, uuid: string, replacing = false) {
 
 export function broadcastObjectUpdate(this: any, obj: any) {
 	if (!obj || !obj.userData || !obj.userData.isEditableMapObject || obj.userData.isEditorGroupPivot) return;
+	this.objectEdits?.touched(obj);
 	if (this.gameMode !== "editor" || !this.networkManager) return;
 
 	const data = {

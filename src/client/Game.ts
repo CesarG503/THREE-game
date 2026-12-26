@@ -1,3 +1,4 @@
+import { ObjectEditRecorder } from "./editor/history/ObjectEditRecorder";
 import { EditorView } from "./editor/scene/EditorView";
 import { SceneFocus } from "./editor/scene/SceneFocus";
 import { contextualPick } from "./editor/selection/contextualPick";
@@ -201,6 +202,7 @@ export class Game {
 	_loadSingleMapObject: any;
 	deleteObjectByUuid: any;
 	sceneFocus: SceneFocus;
+	objectEdits: ObjectEditRecorder | null = null;
 	broadcastObjectUpdate: any;
 	setObjectBodyType: any;
 	updateButtonInteraction: any;
@@ -856,7 +858,7 @@ export class Game {
 		}
 
 		this.interaction = new InteractionCoordinator(this);
-		if (this.gameMode === "editor") { this.observerCamera = new ObserverCamera(this); this.editorView = new EditorView(this); }
+		if (this.gameMode === "editor") { this.observerCamera = new ObserverCamera(this); this.editorView = new EditorView(this); this.objectEdits = new ObjectEditRecorder(this); }
 		this.editorGroupManager.interaction = this.interaction;
 		this.cameraController.uiCheckCallback = () => this.interaction.blocksGameplayActions;
 		this.inputManager.movementCheckCallback = () => this.interaction.blocksMovement;
@@ -1255,6 +1257,8 @@ export class Game {
 		this.observerCamera?.dispose();
 		this.observerCamera = null;
 		this.editorView?.dispose();
+		this.objectEdits?.dispose();
+		this.objectEdits = null;
 		this.editorView = null;
 		this.inputEvents.abort();
 		this.inputManager?.dispose();

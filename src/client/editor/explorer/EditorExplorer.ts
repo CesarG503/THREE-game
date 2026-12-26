@@ -20,6 +20,7 @@ import { EditorGroupManager } from "../hierarchy/EditorGroupManager";
 import { EditorClipboard } from "../clipboard/EditorClipboard";
 import { EditorCommandHistory, ReparentCommand, DuplicateCommand, GroupNodesCommand, CompositeCommand, UngroupCommand, RenameNodeCommand, DecoupleCommand } from "../history/EditorCommandHistory";
 import { PrefabManager } from "../prefabs/PrefabManager";
+import { PrefabEditing } from "../prefabs/PrefabEditing";
 import { PrefabPlacement } from "../prefabs/PrefabPlacement";
 import { PrefabSerializer } from "../prefabs/PrefabSerializer";
 import { PrefabService } from "../prefabs/PrefabService";
@@ -47,6 +48,7 @@ export class EditorExplorer {
 	private history: EditorCommandHistory;
 	private prefabManager: PrefabManager;
 	public prefabPlacement: PrefabPlacement;
+	public prefabEditing: PrefabEditing;
 
 	public container!: HTMLElement;
 	private currentTab: "scene" | "library" | "properties" = "scene";
@@ -187,6 +189,7 @@ export class EditorExplorer {
 		this.clipboard = clipboard;
 		this.history = history;
 		this.prefabManager = prefabManager;
+		this.prefabEditing = new PrefabEditing(game);
 		this.prefabPlacement = new PrefabPlacement(game, (distance) => this.calculateSpawnPlacement(distance), (message) => this.showToast(message));
 		if (options.shortcutKey) this.shortcutKey = options.shortcutKey.toLowerCase();
 
@@ -624,13 +627,11 @@ export class EditorExplorer {
 			canReroll: p => p.id.startsWith("procedural:") || variesWithSeed(p.id),
 			isBuiltIn: p => p.id.startsWith("procedural:") || isArchitecture(p.id),
 			isSceneDrop: (x, y) => document.elementFromPoint(x, y) === this.game.sceneManager.renderer.domElement,
-			saveVersion: p => { void (async () => { try {
+			saveVersion: p => { void (async () => {
 				if (!this.selectedNodeId) { alert("Selecciona un objeto o grupo para guardar una versión."); return; }
 				if (!confirm(`¿Guardar «${this.hierarchy.getNode(this.selectedNodeId)?.customName || this.hierarchy.getNode(this.selectedNodeId)?.name || "la selección"}» como nueva versión de «${p.name}»?`)) return;
-				const data = this.prefabManager.createPrefabPayloadFromSelection(this.selectedNodeId, p.name, id => this.fetchObjectData(id), { category: p.category });
-				if (!data) throw new Error("No hay datos de la selección");
-				await PrefabService.updatePrefab(p.id, { data, notes: "Versión guardada" }); await this.loadLibraryPrefabs();
-			} catch (e) { alert(`No se pudo guardar la versión: ${e}`); } })(); },
+				await this.saveVersionOf(p, this.selectedNodeId);
+			})(); },
 		}, new PrefabThumbnails(() => this.game.sceneManager?.renderer, () => this.prefabPlacement.active || !!this.dragSource || this.game.interaction?.state?.endsWith("-drag")), p => this.proceduralSeeds.get(p.id.startsWith("procedural:") ? p.id.slice("procedural:".length) : p.id) ?? 1);
 		this.mainPanel.appendChild(this.libraryContainer);
 
@@ -1756,7 +1757,7 @@ export class EditorExplorer {
 			if (!this.isNodeSelected(node.id)) this.selectNode(node.id);
 			const targets = ids();
 			const selectActive = () => { if (this.game.editorSelection) this.game.editorSelection.selectSingle(node.id, "explorer"); else this.selectNode(node.id); };
-			const isolated = !!focus?.isolation;
+			const isolated = !!focus?.isolation, prefab = this.prefabRootOf(node);
 			const items: RowMenuItem[] = [
 				{ label: "Enfocar", hint: "F", run: () => { this.game.editorView?.focus(targets); } },
 				{ label: "Renombrar", run: () => this.renameNode(node) },
@@ -1766,8 +1767,9 @@ export class EditorExplorer {
 				{ label: locked ? "Desbloquear" : "Bloquear", run: () => focus?.setLocked(targets, !locked) }, "separator",
 				{ label: "Agrupar", hint: "Ctrl+G", run: () => this.handleGroupSelection() },
 				...(node.isGroup ? [{ label: "Desagrupar", run: () => { selectActive(); this.handleUngroup(); } }] : []),
-				{ label: "Subir", run: () => { if (!this.refuseLocked([node.id])) { this.hierarchy.reorderChild(node.id, Math.max(0, node.order - 1)); this.renderTree(); } } },
-				{ label: "Bajar", run: () => { if (!this.refuseLocked([node.id])) { this.hierarchy.reorderChild(node.id, node.order + 1); this.renderTree(); } } }, "separator",
+				{ label: "Subir", run: () => this.moveInList(node, -1) },
+				{ label: "Bajar", run: () => this.moveInList(node, 1) }, "separator",
+				...(prefab ? [{ label: "Editar este prefab", run: () => this.editPrefab(prefab) }] : []),
 				...(node.isGroup ? [{ label: "Guardar como prefab", run: () => { selectActive(); void this.handleSavePrefab(); } }] : []),
 				{ label: "Eliminar", hint: "Supr", danger: true, run: () => { this.deleteNodes(targets); } }
 			];
@@ -1811,6 +1813,43 @@ export class EditorExplorer {
 			node.customName = node.name = `${base} (${i})`; taken.add(node.name);
 		}
 	}
+	private moveInList(node: HierarchyNode, by: number): void {
+		if (this.refuseLocked([node.id])) return;
+		const { id, order } = node, to = Math.max(0, order + by), place = (at: number) => { this.hierarchy.reorderChild(id, at); this.renderTree(); };
+		this.history.execute({ name: "Cambiar de lugar en la lista", execute: () => place(to), undo: () => place(order) });
+	}
+
+	/** The placed prefab a piece belongs to. */
+	private prefabRootOf(node: HierarchyNode): HierarchyNode | null {
+		for (let at: HierarchyNode | undefined | null = node; at; at = at.parentId ? this.hierarchy.getNode(at.parentId) : null) if (at.metadata?.isPrefabRoot) return at;
+		return null;
+	}
+
+	private editPrefab(root: HierarchyNode): void {
+		if (this.refuseLocked([root.id])) return;
+		const own = this.cachedPrefabsList.find((p) => p.id === root.metadata?.prefabId && !p.id.startsWith("procedural:") && !isArchitecture(p.id));
+		const linked = (saved: { id: string; version: number; name: string }) => {
+			for (const node of [root, ...this.hierarchy.getDescendants(root.id)]) if (node.metadata?.prefabInstanceId === root.metadata?.prefabInstanceId) node.metadata = { ...node.metadata, prefabId: saved.id, prefabVersion: saved.version, prefabName: saved.name };
+			this.renderTree();
+		};
+		this.prefabEditing.start(root.id, this.nodeLabel(root), {
+			saveNew: async (id) => { this.selectNode(id); const saved = await this.handleSavePrefab(); if (saved) linked(saved); return !!saved; },
+			...(own ? { saveVersion: async (id: string) => { const saved = await this.saveVersionOf(own, id); if (saved) linked(saved); return !!saved; } } : {}),
+		});
+		this.game.editorView?.focus?.([root.id]);
+	}
+
+	private async saveVersionOf(prefab: PlatformPrefabDto, nodeId: string) {
+		try {
+			const data = this.prefabManager.createPrefabPayloadFromSelection(nodeId, prefab.name, (id) => this.fetchObjectData(id), { category: prefab.category });
+			if (!data) throw new Error("No hay datos de la selección");
+			const saved = await PrefabService.updatePrefab(prefab.id, { data, notes: "Versión guardada" });
+			await this.loadLibraryPrefabs();
+			this.showToast(`«${saved.name}» guardado: versión ${saved.version}`);
+			return saved;
+		} catch (error) { alert(`No se pudo guardar la versión: ${error instanceof Error ? error.message : error}`); return null; }
+	}
+
 	private renameNode(node: HierarchyNode): void {
 		if (this.refuseLocked([node.id])) return;
 		const name = prompt("Nombre:", this.nodeLabel(node))?.trim();
@@ -2280,6 +2319,7 @@ export class EditorExplorer {
 			const saved = await PrefabService.createPrefab(name.trim(), payload, { category });
 			alert(`Prefab '${saved.name}' v${saved.version} guardado exitosamente.`);
 			await this.loadLibraryPrefabs();
+			return saved;
 		} catch (err: any) {
 			console.error("[Explorer] Error guardando prefab:", err); trackEngine("prefabs", "save_failed");
 			alert(`Error guardando prefab: ${err.message}`);
@@ -2641,6 +2681,7 @@ export class EditorExplorer {
 	}
 
 	dispose() {
+		this.prefabEditing.dispose();
 		this.prefabPlacement.cancel();
 		if (this.game.sceneFocus && this.game.sceneFocus.onChange === this.focusChange) this.game.sceneFocus.onChange = this.previousFocusChange;
 		if (this.windowFrame && typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(this.windowFrame);

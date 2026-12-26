@@ -219,6 +219,9 @@ export class MapVisualZones {
   /** The renderer has just drawn the map with this camera. */
   drew(renderer: THREE.WebGLRenderer, camera: THREE.Camera) { this.lamps.drew(renderer, camera, performance.now()); }
 
+  /** A whole map has just been put in the scene. */
+  mapLoaded() { this.lamps.mapLoaded(); }
+
   dispose() {
     this.still.dispose();
     this.lamps.dispose();

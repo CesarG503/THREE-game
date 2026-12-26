@@ -50,9 +50,12 @@ function restore(game: any, snapshots: Snapshot[]) {
 	game.constructionMenu?.refreshLogicList?.();
 }
 
+/** Roads keep a history of their own, and moving the centre of a group is recorded as the move of the group. */
+const hasSteps = (object: any): boolean => !!object?.userData?.uuid && !object.userData.isRoadTrack && !object.userData.isEditorGroupPivot;
+
 /** Call once the object is in the map. */
 export function recordCreated(game: any, object: any) {
-	if (!isRecoverable(object)) return;
+	if (!hasSteps(object)) return;
 	const { uuid } = object.userData;
 	let snapshot: Snapshot | null = null;
 	game.editorHistory?.execute({
@@ -76,7 +79,7 @@ export const poseOf = (object: any): Pose => ({ position: object.position.clone(
 
 /** Call when a drag of one object ends: the whole drag is a single step. */
 export function recordMoved(game: any, object: any, before: Pose) {
-	if (!isRecoverable(object)) return;
+	if (!hasSteps(object)) return;
 	const { uuid } = object.userData, after = poseOf(object);
 	if (before.position.distanceTo(after.position) < 1e-4 && before.quaternion.angleTo(after.quaternion) < 1e-4) return;
 	const place = (pose: Pose) => {

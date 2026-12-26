@@ -66,8 +66,18 @@ test("a drag is one step; a click that moves nothing is none", () => {
 	assert.equal(get("a").position.x, 5);
 });
 
-test("plain objects keep the behaviour they had", () => {
+test("placing any piece can be undone; roads keep their own history", () => {
 	const { game, add } = setup();
 	history.recordCreated(game, add({ type: "wall", uuid: "w", pos: { x: 0, y: 0, z: 0 }, logicProperties: null }));
+	assert.equal(game.editorHistory.canUndo(), true);
+	game.editorHistory.clear();
+	const road = add({ type: "road_track", uuid: "r", pos: { x: 0, y: 0, z: 0 }, logicProperties: null });
+	road.userData.isRoadTrack = true;
+	history.recordCreated(game, road);
+	assert.equal(game.editorHistory.canUndo(), false);
+	const pivot = add({ type: "group_pivot", uuid: "g", pos: { x: 0, y: 0, z: 0 }, logicProperties: null }), before = history.poseOf(pivot);
+	pivot.userData.isEditorGroupPivot = true;
+	pivot.position.x += 1;
+	history.recordMoved(game, pivot, before);
 	assert.equal(game.editorHistory.canUndo(), false);
 });

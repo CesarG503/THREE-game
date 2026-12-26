@@ -31,7 +31,9 @@ test('map lamps: only what is in reach, in steps, and new shaders are ready befo
     assert.equal(frame(30).filter((l) => l.intensity > 0).length, 7, 'all of them, once ready');
 
     for (const gone of objects.splice(3)) scene.remove(gone); assert.equal(frame(40).length, 9); assert.equal(frame(5000).length, 5, 'and fewer again after a while');
-    first.intensity = 0; assert.equal(frame(5010).length, 5); frame(9000);
+    first.intensity = 0; frame(5010); assert.equal(frame(9000).length, 5, 'no pause just to save lights'); assert.equal(compiled.length, 1);
+    for (let i = 0; i < 9; i++) lamp(0, 60 + i); // Behind: a map that loads with them has room from the start.
+    const seen = scene.children.length; pool.mapLoaded(); assert.ok(frame(9010).length >= 12); assert.equal(compiled.length, 1); assert.equal(scene.children.length, seen);
 
     let freed = 0; const actor = new THREE.Mesh(new THREE.BoxGeometry()); actor.userData.mapObjectType = 'viper_actor';
     for (const mesh of [wall, actor]) { mesh.geometry.addEventListener('dispose', () => freed++); releaseGeometry(mesh); }

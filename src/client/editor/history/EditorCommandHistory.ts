@@ -40,6 +40,11 @@ export class EditorCommandHistory {
 	private undoStack: EditorCommand[] = [];
 	private redoStack: EditorCommand[] = [];
 	private maxHistory: number;
+	private keepers = 0;
+	/** Around every undo and redo, and after every new step. */
+	beforeTravel?: () => void;
+	afterTravel?: () => void;
+	afterStep?: () => void;
 
 	constructor(maxHistory: number = 50) {
 		this.maxHistory = maxHistory;
@@ -48,10 +53,18 @@ export class EditorCommandHistory {
 	execute(command: EditorCommand) {
 		command.execute();
 		this.undoStack.push(command);
-		if (this.undoStack.length > this.maxHistory) {
-			this.undoStack.shift();
-		}
+		this.trim();
 		this.redoStack = []; // Limpiar redo en nueva acción
+		this.afterStep?.();
+	}
+
+	private trim() { if (!this.keepers) while (this.undoStack.length > this.maxHistory) this.undoStack.shift(); }
+
+	/** Forgets no step until the returned function is called: someone may want to go back to this point. */
+	keepAll(): () => void {
+		let held = true;
+		this.keepers++;
+		return () => { if (held) { held = false; this.keepers--; this.trim(); } };
 	}
 
 	get last(): EditorCommand | null {
@@ -75,20 +88,24 @@ export class EditorCommandHistory {
 	}
 
 	undo(): boolean {
+		this.beforeTravel?.();
 		const command = this.undoStack.pop();
 		if (!command) return false;
 
 		command.undo();
 		this.redoStack.push(command);
+		this.afterTravel?.();
 		return true;
 	}
 
 	redo(): boolean {
+		this.beforeTravel?.();
 		const command = this.redoStack.pop();
 		if (!command) return false;
 
 		command.execute();
 		this.undoStack.push(command);
+		this.afterTravel?.();
 		return true;
 	}
 

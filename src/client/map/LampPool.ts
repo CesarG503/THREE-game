@@ -20,7 +20,7 @@ export class LampPool {
 	private lights: THREE.PointLight[] = [];
 	private size = 0;
 	private off: THREE.PointLight[] = [];
-	private ready = new Set<number>([0]);
+	private ready = new Set<number>();
 	private pending: { size: number; programs: Program[]; waiting: THREE.Object3D[]; since: number } | null = null;
 	private lowerSince = 0;
 	private prepareNext = 0;
@@ -79,23 +79,25 @@ export class LampPool {
 		return lamp;
 	}
 
+	/** After loading a map every shader is made anyway: start with room for all its lamps and nothing is left for later. */
+	mapLoaded(): void { this.drawn = false; }
+
 	private resize(needed: number, most: number, now: number) {
 		if (this.pending && ((!this.pending.waiting.length && this.pending.programs.every((program) => program.isReady())) || now - this.pending.since > GIVE_UP)) {
 			this.ready.add(this.pending.size);
 			this.pending = null;
 		}
-		// Nothing has been drawn yet, so every shader is still to be made anyway.
-		if (!this.drawn) { this.size = needed; this.ready.add(needed); return; }
+		if (!this.drawn) { this.size = most; this.ready = new Set([most]); this.pending = null; this.prepareNext = 0; this.lowerSince = now; return; }
 		if (needed >= this.size) this.lowerSince = now;
-		const settled = needed > this.size || (needed < this.size && now - this.lowerSince > SHRINK_AFTER);
-		if (settled && this.ready.has(needed)) { this.size = needed; this.lowerSince = now; }
-		else if (settled && needed > this.size) {
-			// Better some of the lamps now than none until the last shader is ready.
-			for (let size = needed - STEP; size > this.size; size -= STEP) if (this.ready.has(size)) { this.size = size; break; }
+		if (needed > this.size) {
+			// Some of the lamps now are better than none until the last shader is ready.
+			for (const size of this.ready) if (size > this.size && size <= needed) this.size = size;
+		} else if (needed < this.size && now - this.lowerSince > SHRINK_AFTER) {
+			// Only to an amount that is ready: saving a light is not worth a pause.
+			this.size = Math.min(this.size, ...[...this.ready].filter((size) => size >= needed));
+			this.lowerSince = now;
 		}
-		// First what is needed now, then one step more if the map has lamps for it.
-		const next = !this.ready.has(needed) ? needed : this.size + STEP <= most && !this.ready.has(this.size + STEP) ? this.size + STEP : 0;
-		this.prepareNext = this.pending ? 0 : next;
+		this.prepareNext = needed > this.size && !this.pending && !this.ready.has(needed) ? needed : 0;
 	}
 
 	/** Called while the renderer still has the state of the picture just drawn: shaders depend on it. */

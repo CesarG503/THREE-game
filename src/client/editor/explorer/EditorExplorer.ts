@@ -18,7 +18,7 @@ import { isTextInput } from "../../input/InteractionCoordinator";
 import { EditorHierarchyModel, type HierarchyNode } from "../hierarchy/EditorHierarchyModel";
 import { EditorGroupManager } from "../hierarchy/EditorGroupManager";
 import { EditorClipboard } from "../clipboard/EditorClipboard";
-import { EditorCommandHistory, ReparentCommand, DuplicateCommand, GroupNodesCommand, CompositeCommand } from "../history/EditorCommandHistory";
+import { EditorCommandHistory, ReparentCommand, DuplicateCommand, GroupNodesCommand, CompositeCommand, UngroupCommand, RenameNodeCommand, DecoupleCommand } from "../history/EditorCommandHistory";
 import { PrefabManager } from "../prefabs/PrefabManager";
 import { PrefabPlacement } from "../prefabs/PrefabPlacement";
 import { PrefabSerializer } from "../prefabs/PrefabSerializer";
@@ -1814,11 +1814,12 @@ export class EditorExplorer {
 	private renameNode(node: HierarchyNode): void {
 		if (this.refuseLocked([node.id])) return;
 		const name = prompt("Nombre:", this.nodeLabel(node))?.trim();
-		if (!name) return;
-		node.customName = name;
+		if (!name || name === this.nodeLabel(node)) return;
 		const object = this.resolveObject3D(node.id);
-		if (object) { object.userData.customName = name; this.game.broadcastObjectUpdate?.(object); }
-		this.renderTree();
+		const command = new RenameNodeCommand(node, name, object,
+			(obj) => this.game.broadcastObjectUpdate?.(obj), () => this.renderTree(),
+			() => this.hierarchy.getNode(node.id), () => this.resolveObject3D(node.id));
+		this.history.execute(command);
 	}
 
 	private resetRowDropStyles(itemRow: HTMLElement, isSelected: boolean, isPrefabRoot: boolean = false, isPrefabMember: boolean = false) {
@@ -2012,10 +2013,13 @@ export class EditorExplorer {
 		}
 
 		if (this.refuseLocked([node.id])) return;
-		this.hierarchy.ungroup(node.id);
-		this.groupManager.removeGroupProxy(node.id);
-		this.selectNode(null);
-		this.renderTree();
+		const collapsed = this.collapsedGroups.has(node.id);
+		this.history.execute(new UngroupCommand(this.hierarchy, this.groupManager, node.id, (restored) => {
+			if (restored && collapsed) this.collapsedGroups.add(node.id);
+			else if (!restored) this.collapsedGroups.delete(node.id);
+			this.selectNode(restored ? node.id : null);
+			this.renderTree();
+		}));
 	}
 
 	private handleDecouple() {
@@ -2027,22 +2031,8 @@ export class EditorExplorer {
 		}
 		if (this.refuseLocked([node.id])) return;
 
-		const oldParentId = node.parentId;
-		const oldOrder = node.order;
-
-		this.hierarchy.reparent(node.id, null);
-		if (oldParentId) {
-			this.groupManager.recenterGroupPivot(oldParentId, (id) => this.resolveObject3D(id));
-		}
-		if (this.groupManager.isCouplingMode()) {
-			this.groupManager.updateCouplingVisuals((id) => this.resolveObject3D(id));
-		}
-
-		this.history.execute(
-			new ReparentCommand(this.hierarchy, node.id, oldParentId, oldOrder, null, undefined, () => this.renderTree())
-		);
-
-		this.renderTree();
+		this.history.execute(new DecoupleCommand(this.hierarchy, this.groupManager, node.id,
+			(id) => this.resolveObject3D(id), () => this.renderTree()));
 	}
 
 	public handleCopy() {

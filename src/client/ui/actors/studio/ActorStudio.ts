@@ -131,6 +131,7 @@ export class ActorStudio {
 	open() {
 		if (this.active || this.game.gameMode !== "editor" || !this.game.constructionMenu || this.game.character?.isDead || this.game.constructionMenu.logicSystem?.isEditingMap || this.game.constructionMenu.terrainPanel?.worldEditor?.active) return;
 		if (window.innerWidth <= 900) { this.game.showToast?.("Actors Studio necesita una pantalla más ancha", "info"); return; }
+		this.game.observerCamera?.close();
 		const canvas = this.game.sceneManager.renderer.domElement;
 		this.game.actorPanel?.closeDirector(); this.game.interaction?.cancelGesture();
 		if (this.game.constructionMenu.isVisible) this.game.constructionMenu.toggle();
@@ -218,6 +219,7 @@ export class ActorStudio {
 		}
 		if (this.camera.dragging) this.game.actorShots?.cancel();
 		const updated = this.game.actorShots?.active ? true : this.camera.update(dt);
+		this.view?.updateFlightKeys(this.camera.pressedKeys);
 		const { yaw, pitch } = this.camera.orientation; this.view?.updateOrientation(yaw, pitch, this.camera.view);
 		if ((this.renderAge += dt) >= 0.2) { this.renderAge = 0; this.changed(); }
 		return updated;
@@ -314,9 +316,33 @@ export class ActorStudio {
 		const point = !all && (this.routing || this.game.actorPanel?.activeTab === "routine") ? this.game.actorPanel?.selectedPointSpot() : null;
 		const body = object && this.game.actorSystem?.getBody(object.userData.uuid);
 		if (point) box.setFromCenterAndSize(point, new THREE.Vector3(1.5, 1.5, 1.5));
-		else if (body) box.copy(this.bodyBox(body)); else if (object) box.setFromObject(object);
-		else for (const child of this.game.sceneManager.scene.children) if (child.userData.isEditableMapObject) box.union(new THREE.Box3().setFromObject(child));
+		else if (body) box.copy(this.bodyBox(body));
+		else if (object?.userData.mapObjectType === "group_pivot") {
+			// A group is selected through its pivot: what has to fit on screen is everything inside it.
+			const inside = new Set((this.game.editorHierarchy?.getDescendants(object.userData.groupId) ?? []).map((node: any) => node.id));
+			for (const child of this.game.sceneManager.scene.children) if (inside.has(child.userData.uuid)) box.union(this.visibleBox(child));
+			if (box.isEmpty()) box.setFromObject(object);
+		} else if (object) box.setFromObject(object);
+		else {
+			// A big ground would leave the map tiny, so it only counts when there is nothing else.
+			const ground = new THREE.Box3();
+			for (const child of this.game.sceneManager.scene.children) if (child.userData.isEditableMapObject) {
+				const own = this.visibleBox(child), size = own.getSize(new THREE.Vector3());
+				(Math.max(size.x, size.z) > 40 && size.y < 2 ? ground : box).union(own);
+			}
+			if (box.isEmpty()) box.copy(ground);
+		}
 		this.frame(box, 1.35, !!object);
+	}
+	/** What is seen of an object, without its invisible areas and helpers. */
+	private visibleBox(object: THREE.Object3D) {
+		const box = new THREE.Box3(), part = new THREE.Box3(); object.updateWorldMatrix(true, true);
+		object.traverseVisible((node: any) => {
+			if (!node.isMesh || node.userData.ignoreRaycast || node.material?.visible === false || node.material?.opacity === 0) return;
+			if (!node.geometry.boundingBox) node.geometry.computeBoundingBox();
+			box.union(part.copy(node.geometry.boundingBox).applyMatrix4(node.matrixWorld));
+		});
+		return box;
 	}
 	private frame(box: THREE.Box3, margin: number, avoidWalls: boolean) {
 		if (box.isEmpty()) return;

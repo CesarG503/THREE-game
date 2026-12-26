@@ -1,3 +1,4 @@
+import { FlightPad } from "../../../editor/scene/FlightPad";
 import { SceneGizmo } from "../../../editor/scene/SceneGizmo";
 import type { SceneViewName } from "../../../editor/scene/SceneViewCamera";
 import { button, el, field, icon, rerender, segmented, select, slider } from "../actorUi";
@@ -20,12 +21,16 @@ export class StudioView {
 	private speedTimer = 0;
 	private speedValue = NaN;
 	private flying = false;
+	private flightPad: FlightPad | null = null;
+	private flown = false;
 	private outside = (event: Event) => { if (this.popover && !this.regions.widgets?.contains(event.target as Node)) this.closePopover(); };
 	private pointerEnd = () => { if (!this.dragging) return; this.dragging = false; if (this.state) this.render(this.state); };
 	constructor(private actions: StudioActions) {}
 	mount() {
 		if (this.root) return;
 		ensureStudioStyles();
+		try { this.flown = localStorage.getItem("viper.actorStudio.flown") === "1"; } catch {}
+		this.flightPad = new FlightPad(() => {}); this.flightPad.root.style.cssText = "position:absolute;left:calc(var(--st-left) + 12px);bottom:52px;pointer-events:none";
 		const root = el("div", { attrs: { id: "viper-actor-studio" } });
 		root.addEventListener("pointerdown", event => {
 			const target = event.target as HTMLElement;
@@ -39,7 +44,7 @@ export class StudioView {
 		this.regions.speed = el("div", { class: "st-speed", attrs: { "aria-hidden": "true" } });
 		widgets.append(this.gizmo.root, this.regions.sight);
 		this.regions.flight = el("div", { class: "st-flight" }); this.regions.help = el("div", { class: "st-help-host" });
-		root.append(widgets, this.regions.speed, this.regions.flight, this.regions.help);
+		root.append(widgets, this.regions.speed, this.regions.flight, this.regions.help, this.flightPad.root);
 		document.body.append(root); this.root = root;
 		document.addEventListener("pointerdown", this.outside); window.addEventListener("pointerup", this.pointerEnd); window.addEventListener("pointercancel", this.pointerEnd);
 	}
@@ -49,6 +54,8 @@ export class StudioView {
 	render(state: StudioState) {
 		if (!this.root) return;
 		this.state = state;
+		if (state.flying && !this.flown) { this.flown = true; try { localStorage.setItem("viper.actorStudio.flown", "1"); } catch {} }
+		if (this.flightPad) this.flightPad.root.hidden = !state.flying;
 		if (state.maximized && this.popover) this.popover = false;
 		const ins = this.insets(state);
 		const layout = JSON.stringify([ins, state.maximized, state.inspectorOpen, state.inspector.kind]);
@@ -64,9 +71,10 @@ export class StudioView {
 		this.region("inspector", [state.inspectorOpen, state.inspector, state.camera], () => this.inspector(state), this.dragging);
 		this.region("transport", state.transport, () => this.transport(state));
 		this.region("sight", [this.popover, state.levels, state.sight, state.camera], () => this.sight(state), this.dragging);
-		this.region("flight", [state.flying, state.tool === "route"], () => state.flying ? [el("span", { class: "st-cross" }), el("span", { class: "st-flight-hint" }, `W A S D avanza, E y Q suben y bajan · Clic o Enter ${state.tool === "route" ? "agrega un punto" : "elige"} · Espacio sale`)] : []);
+		this.region("flight", [state.flying, state.tool === "route", this.flown], () => state.flying ? [el("span", { class: "st-cross" }), el("span", { class: "st-flight-hint" }, `W A S D avanza, E y Q suben y bajan · Clic o Enter ${state.tool === "route" ? "agrega un punto" : "elige"} · Espacio sale`)] : !this.flown ? [el("span", { class: "st-flight-hint" }, "Para volar tocá Volar o apretá Espacio")] : []);
 		this.region("help", this.help, () => this.helpSheet());
 	}
+	updateFlightKeys(keys: Iterable<string>) { this.flightPad?.show(keys); }
 	private region(name: string, value: unknown, build: () => (Node | string | null | false)[], defer = false) {
 		const signature = JSON.stringify(value); if (this.signatures[name] === signature || defer) return;
 		const scroll = Array.from(this.regions[name].querySelectorAll<HTMLElement>("[data-scroll]")).map(node => [node.dataset.scroll, node.scrollTop, node.scrollLeft] as const);
@@ -92,7 +100,7 @@ export class StudioView {
 		return [el("strong", { class: "st-brand" }, "ACTORS STUDIO"), group,
 			this.btn(s.space === "local" ? "Local" : "Global", () => this.actions.setSpace(s.space === "local" ? "world" : "local")), el("i", { class: "st-sep" }),
 			this.btn("Deshacer", () => this.actions.undo(), "undo", { only: true, disabled: !s.canUndo }), this.btn("Rehacer", () => this.actions.redo(), "redo", { only: true, disabled: !s.canRedo }),
-			el("span", { class: "st-spacer" }), this.btn("Volar (Espacio)", () => this.actions.toggleFlight(), "fly", { only: true, class: s.flying ? "on" : "", pressed: s.flying }), this.btn("Atajos (?)", () => this.actions.toggleHelp(), "help", { only: true }), (() => { const b = this.btn("Enfocar", () => this.actions.focus(), "crosshair", { only: true }); b.append(el("span", { class: "st-optional" }, "Enfocar")); return b; })(),
+			el("span", { class: "st-spacer" }), this.btn(s.flying ? "Dejar de volar" : "Volar", () => this.actions.toggleFlight(), "fly", { class: s.flying ? "on" : "", pressed: s.flying }), this.btn("Atajos (?)", () => this.actions.toggleHelp(), "help", { only: true }), (() => { const b = this.btn("Enfocar", () => this.actions.focus(), "crosshair", { only: true }); b.append(el("span", { class: "st-optional" }, "Enfocar")); return b; })(),
 			this.btn("Vista general", () => this.actions.overview(), "home", { only: true }), this.btn(s.maximized ? "Restaurar mapa" : "Maximizar mapa", () => this.actions.toggleMaximized(), s.maximized ? "minimize" : "maximize", { only: true, pressed: s.maximized }),
 			el("span", { class: `st-status ${s.status.tone}`, title: s.status.text, attrs: { role: "status", "aria-live": "polite" } }, s.status.text),
 			this.btn("Guardar", () => this.actions.save(), "save", { class: "primary" }), this.btn("Salir", () => this.actions.exit(), "x")];
@@ -171,7 +179,7 @@ export class StudioView {
 		if (!flying) this.speedTimer = window.setTimeout(() => badge.classList.remove("visible"), 1000);
 	}
 	dispose() {
-		clearTimeout(this.speedTimer); document.removeEventListener("pointerdown", this.outside); window.removeEventListener("pointerup", this.pointerEnd); window.removeEventListener("pointercancel", this.pointerEnd); this.gizmo?.dispose(); this.gizmo = null; this.root?.remove(); this.root = null; this.state = null; this.popover = false; this.dragging = false; this.signatures = {}; this.layout = ""; this.regions = {};
+		this.flightPad?.dispose(); this.flightPad = null; clearTimeout(this.speedTimer); document.removeEventListener("pointerdown", this.outside); window.removeEventListener("pointerup", this.pointerEnd); window.removeEventListener("pointercancel", this.pointerEnd); this.gizmo?.dispose(); this.gizmo = null; this.root?.remove(); this.root = null; this.state = null; this.popover = false; this.dragging = false; this.signatures = {}; this.layout = ""; this.regions = {};
 		document.body.classList.remove("viper-studio-maximized", "viper-studio-inspector-closed"); for (const key of ["left", "right", "top", "bottom"]) document.body.style.removeProperty(`--st-${key}`);
 	}
 }

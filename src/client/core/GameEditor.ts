@@ -48,9 +48,10 @@ export function setupEditorUI(this: any) {
 	observerButton.type = "button";
 	observerButton.textContent = "Observer";
 	observerButton.setAttribute("aria-label", "Abrir VIPER Observer");
+	observerButton.title = "Mirar el mapa volando o seguir a alguien";
 	observerButton.style.cssText = "border:1px solid #365766;border-radius:8px;background:#102631;color:#b9d3da;padding:8px 12px;cursor:pointer;font:600 13px system-ui";
 	observerButton.onclick = () => {
-		if (!this.observerCamera?.openView()) this.showToast?.("VIPER Observer requiere editor y permiso para editar el mapa o permiso de espectador del rol.", "info");
+		if (!this.observerCamera?.openView()) this.showToast?.(this.actorStudio?.active ? "Cerrá primero Actors Studio" : "No tenés permiso para observar este mapa", "info");
 	};
 	quick.appendChild(observerButton);
 	document.body.appendChild(quick);

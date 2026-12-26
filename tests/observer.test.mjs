@@ -35,3 +35,11 @@ test('observer uses its own camera and the shared renderer scissor pass without 
   assert.match(source, /setScissorTest\(true\)/);
   assert.match(source, /setViewport\(oldViewport\)/);
 });
+
+test('observer full view uses the shared scene camera and restores the gameplay camera', async () => {
+  const source = await readFile(new URL('../src/client/observer/ObserverCamera.ts', import.meta.url), 'utf8');
+  assert.match(source, /new SceneViewCamera\(/);
+  assert.match(source, /get active\(\) \{ return this\.open && this\.full/);
+  assert.match(source, /restoreCamera\(\)/);
+  assert.match(source, /allowedWhileOpen\(\)/);
+});

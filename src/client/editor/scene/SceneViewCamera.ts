@@ -5,6 +5,9 @@ export interface SceneViewSettings { speed: number; sensitivity: number; smooth:
 export interface SceneViewPose { position: THREE.Vector3; yaw: number; pitch: number; pivotDistance: number }
 export interface SceneViewHost {
 	camera: THREE.PerspectiveCamera;
+	direct?: boolean;
+	anchored?(): boolean;
+	onTap?(x: number, y: number): void;
 	canvas: HTMLElement;
 	/** The canvas or something drawn over it that belongs to the scene, like a route marker. */
 	inViewport(target: EventTarget | null): boolean;
@@ -63,6 +66,9 @@ export class SceneViewCamera {
 	private maxMovement = 0;
 	private panDepth = 10;
 	private downAt = 0;
+	private downYaw = 0;
+	private downPitch = 0;
+	private downPosition = new THREE.Vector3();
 	private downX = 0;
 	private downY = 0;
 	private usedFlyKey = false;
@@ -73,14 +79,18 @@ export class SceneViewCamera {
 	private keys = new Set<string>();
 	private velocity = new THREE.Vector3();
 	private wheel = new THREE.Vector3();
-	private transition: { from: SceneViewPose; to: SceneViewPose; elapsed: number } | null = null;
+	private transition: { from: SceneViewPose; to: SceneViewPose; elapsed: number; duration: number } | null = null;
 	private events: AbortController | null = null;
 
 	constructor(private host: SceneViewHost) {}
 
 	get active() { return !!this.saved; }
+	private get steering() { return this.flying || !!this.host.direct; }
+	get pressedKeys(): ReadonlySet<string> { return this.keys; }
 	get flying() { return this.freeFlight || this.gesture === "fly"; }
 	get dragging() { return this.gesture !== null; }
+	get gestureMovement() { return this.maxMovement; }
+	get spaceFlight() { return this.freeFlight; }
 	get view() { return this.viewName; }
 	get settings(): Readonly<SceneViewSettings> { return { ...this.values }; }
 	get orientation() { return { yaw: this.yaw, pitch: this.pitch }; }
@@ -141,10 +151,17 @@ export class SceneViewCamera {
 	/** Frames a box without turning the camera. */
 	focus(box: THREE.Box3, options: { margin?: number; maxDistance?: number } = {}) {
 		if (box.isEmpty()) return;
-		const sphere = box.getBoundingSphere(new THREE.Sphere()), vertical = (FOV / 2) * RAD;
-		const half = Math.min(vertical, Math.atan(Math.tan(vertical) * this.host.camera.aspect));
-		const distance = clamp((sphere.radius * (options.margin ?? 1.15)) / Math.sin(half), 0.8, Math.max(0.8, options.maxDistance ?? 2000));
-		this.moveTo({ ...this.pose, position: sphere.center.addScaledVector(this.forward(), -distance), pivotDistance: distance });
+		// The closest distance from which the eight corners fit, as seen from the current angle.
+		const center = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()), margin = options.margin ?? 1.15;
+		const tall = Math.tan((FOV / 2) * RAD) / margin, wide = tall * this.host.camera.aspect;
+		const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, "YXZ")).invert();
+		let needed = 0;
+		for (let i = 0; i < 8; i++) {
+			const corner = new THREE.Vector3(i & 1 ? .5 : -.5, i & 2 ? .5 : -.5, i & 4 ? .5 : -.5).multiply(size).applyQuaternion(turn);
+			needed = Math.max(needed, corner.z + Math.max(Math.abs(corner.y) / tall, Math.abs(corner.x) / wide));
+		}
+		const distance = clamp(needed, 0.8, Math.max(0.8, options.maxDistance ?? 2000));
+		this.moveTo({ ...this.pose, position: center.addScaledVector(this.forward(), -distance), pivotDistance: distance });
 		this.pivotChosen = true;
 	}
 	travel(at: THREE.Vector3) {
@@ -152,6 +169,10 @@ export class SceneViewCamera {
 		this.moveTo({ ...this.pose, position: at.clone().addScaledVector(this.forward(), -distance), pivotDistance: distance });
 		this.pivotChosen = true;
 	}
+
+	glide(pose: SceneViewPose, seconds = MOVE_SECONDS) { this.moveTo(pose, seconds); this.pivotChosen = true; }
+	orbit(yawRadians: number) { if (this.dragging || this.transition) return; const pivot = this.pivot; this.yaw += yawRadians; this.position.copy(pivot).addScaledVector(this.forward(), -this.distance); if (this.active) this.write(); }
+	press(code: string, down: boolean) { if (down) { this.keys.add(code); this.transition = null; } else this.keys.delete(code); }
 
 	lookFrom(name: SceneViewName) {
 		if (name === this.viewName) return;
@@ -170,8 +191,8 @@ export class SceneViewCamera {
 	}
 	/** Whether a pointer event is for the camera and not for a tool. */
 	owns(event: MouseEvent) {
-		if (this.freeFlight && event.button === 0) return false;
-		return this.active && (this.dragging || (this.host.inViewport(event.target) && (event.button === 1 || event.button === 2 || (event.button === 0 && (event.altKey || (this.hand && !event.shiftKey))))));
+		if (this.freeFlight && event.button === 0 && !this.host.direct) return false;
+		return this.active && (this.dragging || (this.host.inViewport(event.target) && (event.button === 1 || event.button === 2 || (event.button === 0 && (this.host.direct || event.altKey || (this.hand && !event.shiftKey))))));
 	}
 	/** True when the key was for the camera. The app's own handler asks first, because it hears keys before anyone. */
 	handleKey(event: KeyboardEvent): boolean {
@@ -180,7 +201,7 @@ export class SceneViewCamera {
 		if (code === "Space" && !event.shiftKey && !command) { if (!event.repeat) this.toggleFlight(); return true; }
 		if (this.flying && code === "Escape") { this.cancel(); return true; }
 		// While flying, Ctrl+S saves and does not go backwards.
-		if (ARROWS.has(code) || (this.flying && !command && code in FLY_KEYS)) {
+		if (ARROWS.has(code) || (this.steering && !command && code in FLY_KEYS)) {
 			if (!this.flying && command && !event.repeat) this.choosePivot();
 			this.keys.add(code); this.transition = null;
 			if (this.gesture === "fly") this.usedFlyKey = true;
@@ -189,7 +210,8 @@ export class SceneViewCamera {
 		if (MODIFIERS.has(code)) { this.keys.add(code); return this.flying; }
 		if (!command && ["Equal", "NumpadAdd", "Minus", "NumpadSubtract", "BracketRight", "Slash"].includes(code) && ["+", "=", "-", "Add", "Subtract"].includes(event.key)) {
 			const direction = event.key === "-" || event.key === "Subtract" ? -1 : 1;
-			if (this.flying) this.setSettings({ speed: this.values.speed * Math.pow(1.15, direction) });
+			if (this.host.anchored?.()) { this.zoomAnchor(direction * this.values.speed * .2); }
+			else if (this.flying) this.setSettings({ speed: this.values.speed * Math.pow(1.15, direction) });
 			else { this.transition = null; this.wheel.addScaledVector(this.forward(), direction * this.values.speed * .2); }
 			return true;
 		}
@@ -238,17 +260,17 @@ export class SceneViewCamera {
 
 	// ---- moving by itself ----
 	private settle() { this.transition = null; this.wheel.set(0, 0, 0); this.velocity.set(0, 0, 0); }
-	private moveTo(to: SceneViewPose) {
+	private moveTo(to: SceneViewPose, duration = MOVE_SECONDS) {
 		this.settle();
 		const turn = Math.atan2(Math.sin(to.yaw - this.yaw), Math.cos(to.yaw - this.yaw));
-		this.transition = { from: this.pose, to: { ...to, yaw: this.yaw + turn }, elapsed: 0 };
-		if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) this.advanceTransition(MOVE_SECONDS);
+		this.transition = { from: this.pose, to: { ...to, yaw: this.yaw + turn }, elapsed: 0, duration: Math.max(0, duration) };
+		if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) this.advanceTransition(duration);
 	}
 	private advanceTransition(dt: number) {
 		const move = this.transition;
 		if (!move) return;
 		move.elapsed += dt;
-		const t = Math.min(1, move.elapsed / MOVE_SECONDS), k = t * t * (3 - 2 * t), { from, to } = move, lerp = THREE.MathUtils.lerp;
+		const t = Math.min(1, move.duration ? move.elapsed / move.duration : 1), k = t * t * (3 - 2 * t), { from, to } = move, lerp = THREE.MathUtils.lerp;
 		// The pivot travels and the camera turns around it, so a change of view reads as an orbit and not as a cut.
 		const pivot = (pose: SceneViewPose) => pose.position.clone().addScaledVector(this.forward(pose.yaw, pose.pitch), pose.pivotDistance);
 		const at = pivot(from).lerp(pivot(to), k);
@@ -258,7 +280,7 @@ export class SceneViewCamera {
 	}
 	private fly(dt: number) {
 		const target = new THREE.Vector3();
-		if (this.flying) {
+		if (this.steering) {
 			const input = new THREE.Vector3();
 			for (const key of this.keys) { const axis = FLY_KEYS[key]; if (axis) input.add(new THREE.Vector3(...axis)); }
 			if (input.lengthSq()) {
@@ -287,8 +309,8 @@ export class SceneViewCamera {
 		if (!target.lengthSq() && this.velocity.length() < this.values.speed * 0.01) this.velocity.set(0, 0, 0);
 	}
 	private keyboardLook(dt: number) {
-		const orbit = !this.flying && (this.keys.has("ControlLeft") || this.keys.has("ControlRight"));
-		const active = this.flying || orbit;
+		const orbit = !!this.host.anchored?.() || (!this.steering && (this.keys.has("ControlLeft") || this.keys.has("ControlRight")));
+		const active = this.steering || orbit;
 		const precision = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") ? .4 : 1;
 		const target = new THREE.Vector2(active ? Number(this.keys.has("ArrowRight")) - Number(this.keys.has("ArrowLeft")) : 0, active ? Number(this.keys.has("ArrowDown")) - Number(this.keys.has("ArrowUp")) : 0).multiplyScalar(90 * precision);
 		const decay = this.values.smooth ? Math.exp(-dt / EASE_SECONDS) : 0;
@@ -301,6 +323,7 @@ export class SceneViewCamera {
 		if (orbit) this.position.copy(pivot).addScaledVector(this.forward(), -this.distance);
 	}
 
+	private zoomAnchor(amount: number) { const pivot = this.pivot; this.distance = clamp(this.distance - amount, 1.2, 200); this.position.copy(pivot).addScaledVector(this.forward(), -this.distance); }
 	private advanceWheel(dt: number) {
 		if (!this.wheel.lengthSq()) return;
 		const part = this.wheel.length() < 0.002 ? 1 : 1 - Math.exp(-dt / WHEEL_SECONDS), move = this.wheel.clone().multiplyScalar(part);
@@ -322,7 +345,7 @@ export class SceneViewCamera {
 		if (this.freeFlight) {
 			// The left button belongs to the tool, aimed with the centre of the view.
 			if (this.lock !== "on" && !this.host.inViewport(event.target)) return;
-			if (event.button === 0) this.requestLock(); else this.stop(event);
+			if (event.button === 0 && this.host.direct) { this.stop(event); const rect = this.host.canvas.getBoundingClientRect(); this.host.onTap?.(rect.left + rect.width / 2, rect.top + rect.height / 2); this.swallow = new Set(["mousedown", "mouseup", "click"]); } else if (event.button === 0) this.requestLock(); else this.stop(event);
 			return;
 		}
 		if (this.gesture) { this.stop(event); return; }
@@ -331,14 +354,15 @@ export class SceneViewCamera {
 		(document.activeElement as HTMLElement | null)?.blur?.();
 		this.transition = null;
 		this.wheel.set(0, 0, 0);
+		this.downYaw = this.yaw; this.downPitch = this.pitch; this.downPosition.copy(this.position);
 		this.downAt = performance.now(); this.downX = event.clientX; this.downY = event.clientY; this.usedFlyKey = false;
 		this.button = event.button; this.pointer = event.pointerId; this.travelled = 0; this.moveX = 0; this.moveY = 0; this.maxMovement = 0; this.skipMove = false;
-		this.gesture = event.button === 2 ? (event.altKey ? "zoom" : "fly") : event.button === 1 || (this.hand && !event.altKey) ? "pan" : "orbit";
+		this.gesture = this.host.direct ? (this.host.anchored?.() ? "orbit" : event.button === 1 ? "pan" : "fly") : event.button === 2 ? (event.altKey ? "zoom" : "fly") : event.button === 1 || (this.hand && !event.altKey) ? "pan" : "orbit";
 		for (const type of ["mousedown", "mouseup", "click", "auxclick", "contextmenu"]) this.swallow.add(type);
 		try { this.host.canvas.setPointerCapture?.(event.pointerId); } catch { /* the pointer is already gone */ }
 		if (this.gesture === "pan" && this.hand && this.host.canvas.style) this.host.canvas.style.cursor = "grabbing";
 		if (this.gesture === "pan") this.panDepth = clamp(this.host.depthAt(this.ray(event.clientX, event.clientY)) ?? this.distance, 0.5, 300);
-		if (this.gesture === "orbit") this.choosePivot();
+		if (this.gesture === "orbit" && !this.host.anchored?.()) this.choosePivot();
 		if (this.flying) this.host.onChange?.();
 	};
 	private onMove = (event: PointerEvent) => {
@@ -389,16 +413,19 @@ export class SceneViewCamera {
 		this.setView("free");
 	}
 	private onUp = (event: PointerEvent) => {
+		if (this.freeFlight && this.host.direct && event.button === 0) { this.stop(event); return; }
 		if (!this.gesture) return;
 		this.stop(event);
 		if (event.type === "pointercancel" || event.button === this.button) {
-			const context = event.type !== "pointercancel" && this.gesture === "fly" && !this.usedFlyKey && performance.now() - this.downAt <= 250 && Math.hypot(event.clientX - this.downX, event.clientY - this.downY) < 4 && this.maxMovement < 4;
-			this.cancel(); if (context) this.host.onContext?.(event.clientX, event.clientY);
+			const tap = this.host.direct && this.button === 0 && event.type !== "pointercancel" && performance.now() - this.downAt < 400 && this.maxMovement < 4;
+			const context = !this.host.direct && event.type !== "pointercancel" && this.gesture === "fly" && !this.usedFlyKey && performance.now() - this.downAt <= 250 && Math.hypot(event.clientX - this.downX, event.clientY - this.downY) < 4 && this.maxMovement < 4;
+			if (tap) { this.yaw = this.downYaw; this.pitch = this.downPitch; this.position.copy(this.downPosition); this.write(); }
+			this.cancel(); if (tap) this.host.onTap?.(event.clientX, event.clientY); if (context) this.host.onContext?.(event.clientX, event.clientY);
 		}
 	};
 	/** The game listens to mouse events too: none of them may arrive while the camera has the pointer. */
 	private onMouse = (event: MouseEvent) => {
-		if ((this.freeFlight && event.button !== 0 && event.type !== "mousemove") || this.gesture || (event.type === "contextmenu" && this.host.inViewport(event.target))) { this.stop(event); return; }
+		if ((this.freeFlight && (this.host.direct || event.button !== 0) && event.type !== "mousemove") || this.gesture || (event.type === "contextmenu" && this.host.inViewport(event.target))) { this.stop(event); return; }
 		if (event.button === this.button && this.swallow.delete(event.type)) this.stop(event);
 	};
 	private onWheel = (event: WheelEvent) => {
@@ -419,6 +446,7 @@ export class SceneViewCamera {
 		const touchpad = this.values.device === "touchpad" || (this.values.device === "auto" && this.detectedDevice === "touchpad");
 		const pixels = event.deltaY * (event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 400 : 1), notches = clamp(pixels / 100, -3, 3);
 		if (!notches && !dx) return;
+		if (this.host.anchored?.()) { this.transition = null; this.zoomAnchor(-notches * clamp(this.distance * .16, .25, 60)); this.write(); return; }
 		if (this.flying) { this.setSettings({ speed: this.values.speed * Math.pow(1.15, -notches) }); return; }
 		if (this.gesture) return;
 		this.transition = null;

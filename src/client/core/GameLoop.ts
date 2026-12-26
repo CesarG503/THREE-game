@@ -59,7 +59,7 @@ export function setupOrientationGizmo(this: any) {
 export function renderOrientationGizmo(this: any) {
 	if (!this.gizmoScene || !this.gizmoCamera || !this.sceneManager) return;
 	if (this.sceneManager.hasDeathScreenScene?.()) return;
-	if (this.gameMode !== "editor" || this.actorStudio?.active) return;
+	if (this.gameMode !== "editor" || this.actorStudio?.active || this.observerCamera?.active) return;
 
 	const renderer = this.sceneManager.renderer;
 	const { x: width, y: height } = renderer.getSize(new THREE.Vector2());
@@ -388,7 +388,7 @@ export function animate(this: any) {
 		playerPos = this.sceneManager.camera.position;
 	}
 	if (playerPos && this.sceneManager && typeof this.sceneManager.updateShadowFollow === "function") {
-		this.sceneManager.updateShadowFollow(this.actorStudio?.active ? this.actorStudio.center : playerPos);
+		this.sceneManager.updateShadowFollow(this.actorStudio?.active ? this.actorStudio.center : this.observerCamera?.active ? this.observerCamera.center : playerPos);
 	}
 
 	if (this.scopeController && this.character) {

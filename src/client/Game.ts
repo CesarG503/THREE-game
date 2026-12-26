@@ -106,7 +106,7 @@ export class Game {
 	actorShots: ActorShots | null = null;
 	actorDirector: ActorDirectorView | null = null;
 	actorStudio: ActorStudio | null = null;
-	get actorView() { return this.actorStudio?.active ? this.actorStudio : this.actorDirector; }
+	get actorView() { return this.actorStudio?.active ? this.actorStudio : this.observerCamera?.active ? this.observerCamera : this.actorDirector; }
 	floatingTextManager: any;
 	emoteWheel: EmoteWheel | null = null;
 	/** The emote wheel or emote studio while one is open (InteractionCoordinator treats it as an overlay). */
@@ -902,6 +902,7 @@ export class Game {
 		};
 
 		document.addEventListener("mousedown", (e) => {
+			if (this.observerCamera?.active) return;
 			if (e.target !== this.sceneManager.renderer.domElement) return;
 			if (this.interaction?.weaponEquipped || this.interaction?.blocksScene || this.interaction?.isHandled(e)) return;
 
@@ -1025,6 +1026,7 @@ export class Game {
 		}, { signal: this.inputEvents.signal });
 
 		document.addEventListener("mouseup", (e) => {
+			if (this.observerCamera?.active) { rightMouseDownPos = null; isRightDragActive = false; return; }
 			if (e.button === 2) {
 				if (rightMouseDownPos) {
 					if (isRightDragActive) {

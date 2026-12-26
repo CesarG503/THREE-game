@@ -16,7 +16,7 @@ class Target extends EventTarget {
     options?.signal?.addEventListener('abort', () => { this.listening--; });
   }
 }
-function setup({ depth = () => null, lock, onContext } = {}) {
+function setup({ depth = () => null, lock, onContext, direct, anchored, onTap } = {}) {
   const window = new Target(), document = new Target(), canvas = new Target();
   window.matchMedia = () => ({ matches: false });
   Object.assign(document, { hidden: false, activeElement: null, pointerLockElement: null, exits: 0, exitPointerLock() { this.exits++; this.pointerLockElement = null; this.dispatchEvent(new Event('pointerlockchange')); } });
@@ -25,7 +25,7 @@ function setup({ depth = () => null, lock, onContext } = {}) {
   globalThis.window = window; globalThis.document = document;
   const camera = new THREE.PerspectiveCamera(75, 800 / 600, 0.1, 500);
   camera.position.set(1, 2, 3); camera.updateMatrixWorld();
-  const view = new SceneViewCamera({ camera, canvas, inViewport: (target) => target === canvas, depthAt: depth, onContext });
+  const view = new SceneViewCamera({ camera, canvas, inViewport: (target) => target === canvas, depthAt: depth, onContext, direct, anchored, onTap });
   const send = (type, props = {}, target = canvas) => {
     const event = new Event(type, { cancelable: true });
     Object.assign(event, { button: 0, pointerId: 1, pointerType: 'mouse', clientX: 400, clientY: 300, movementX: 0, movementY: 0, deltaY: 0, deltaMode: 0, altKey: false, ...props });
@@ -270,4 +270,24 @@ test('free flight exits when pointer lock is lost', () => {
   const { view, key, document, canvas } = setup({ lock: () => Promise.resolve() }); view.open(at(0, 0, 0));
   key('Space'); document.pointerLockElement = canvas; document.dispatchEvent(new Event('pointerlockchange')); assert.equal(view.flying, true);
   document.pointerLockElement = null; document.dispatchEvent(new Event('pointerlockchange')); assert.equal(view.flying, false); view.close();
+});
+
+
+test('direct camera moves and looks without flight and supports taps', () => {
+  const taps = [], { view, key, run, send } = setup({ direct: true, onTap: (x, y) => taps.push([x, y]) });
+  view.setSettings({ smooth: false }); view.open(at(0, 0, 0));
+  assert.equal(key('KeyW'), true); run(.5); key('KeyW', 'keyup'); assert.ok(view.pose.position.z < 0);
+  const before = view.orientation.yaw; key('ArrowRight'); run(.1); key('ArrowRight', 'keyup'); assert.notEqual(view.orientation.yaw, before);
+  send('pointerdown'); send('pointerup'); assert.deepEqual(taps, [[400, 300]]);
+  const yaw = view.orientation.yaw; send('pointerdown'); send('pointermove', { movementX: 20 }); send('pointerup'); assert.notEqual(view.orientation.yaw, yaw);
+  view.close();
+});
+test('direct anchored orbit and zoom keep the pivot and minimum distance', () => {
+  const { view, send } = setup({ direct: true, anchored: () => true }); view.open(at(0, 0, 10));
+  const pivot = view.pivot; send('pointerdown'); send('pointermove', { movementX: 30 }); send('pointerup'); near(view.pivot, pivot);
+  for (let i = 0; i < 100; i++) send('wheel', { deltaY: -300 });
+  near(view.pivot, pivot); assert.ok(view.pose.pivotDistance >= 1.2); view.close();
+});
+test('ordinary left drag stays unowned', () => {
+  const { view, send } = setup(); view.open(at(0, 0, 0)); send('pointerdown'); send('pointermove', { movementX: 20 }); assert.equal(view.orientation.yaw, 0); view.close();
 });

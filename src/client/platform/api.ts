@@ -17,6 +17,8 @@ export interface PlatformMap {
 	owner?: MapOwner | null;
 	coverAssetId?: string | null;
 	coverAsset?: PlatformAssetPreview | null;
+	identity?: import("../../../server/shared/platformContract").GameIdentity;
+	publishedAt?: string | null;
 	createdAt: string;
 	updatedAt: string;
 	currentVersionId?: string | null;
@@ -358,7 +360,7 @@ export async function apiFetch<T>(
 	const payload = await response.json().catch(() => null) as { error?: string } | T | null;
 	if (!response.ok) {
 		const message = payload && typeof payload === "object" && "error" in payload && typeof payload.error === "string" ? payload.error : "Error de API";
-		throw new Error(message);
+		throw Object.assign(new Error(message), { status: response.status });
 	}
 
 	return payload as T;

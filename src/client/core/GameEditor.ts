@@ -1,3 +1,4 @@
+import { releaseGeometry } from "../map/releaseGeometry";
 import { EditorToolStrip } from "../editor/EditorToolStrip";
 import { startRelativeSequence, stepRelativeSequence } from "../utils/RelativeMotion";
 import { applySavedOpacity } from "../map/savedOpacity";
@@ -202,6 +203,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 				try { this.world.removeRigidBody(obj.userData.rigidBody); } catch (e) { }
 			}
 			this.sceneManager.scene.remove(obj);
+			releaseGeometry(obj);
 		}
 	}
 
@@ -760,6 +762,7 @@ export function deleteObjectByUuid(this: any, uuid: string, replacing = false) {
 		try { this.world.removeRigidBody(obj.userData.rigidBody); } catch (e) { }
 	}
 	obj.parent?.remove(obj);
+	releaseGeometry(obj);
 	if (this.editableMapObjects) {
 		this.editableMapObjects = this.editableMapObjects.filter((o: any) => o.userData?.uuid !== uuid);
 	}

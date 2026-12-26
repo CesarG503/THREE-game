@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { LampPool } from "./LampPool";
 import { StillBatches } from "./StillBatches";
 
 const CELL = 48;
@@ -38,8 +39,10 @@ export class MapVisualZones {
   private expanded = new THREE.Box3();
   private hidden: THREE.Object3D[] = [];
   private still: StillBatches;
+  private lamps: LampPool;
+  private lampObjects: THREE.Object3D[] = [];
 
-  constructor(private scene: THREE.Scene) { this.still = new StillBatches(scene); managers.set(scene, this); }
+  constructor(private scene: THREE.Scene) { this.still = new StillBatches(scene); this.lamps = new LampPool(scene); managers.set(scene, this); }
 
   bind(target: THREE.Object3D, key: string, activate?: Activate) {
     let entries = this.resources.get(target);
@@ -199,18 +202,26 @@ export class MapVisualZones {
         if (object.name === "map-terrain") {
           for (const part of object.children) this.consider(part, distance);
         } else this.consider(object, distance);
+        if (object.visible && object.userData.mapObjectType === "logic_light") this.lampObjects.push(object);
       }
+      this.lamps.prepare(this.lampObjects, this.frustum, this.eye, now);
       this.still.prepare(this.hidden, now, true);
       draw();
     } finally {
       this.still.finish();
+      this.lamps.finish();
+      this.lampObjects.length = 0;
       for (const object of this.hidden) object.visible = true;
       this.hidden.length = 0;
     }
   }
 
+  /** The renderer has just drawn the map with this camera. */
+  drew(renderer: THREE.WebGLRenderer, camera: THREE.Camera) { this.lamps.drew(renderer, camera, performance.now()); }
+
   dispose() {
     this.still.dispose();
+    this.lamps.dispose();
     for (const entries of this.resources.values()) {
       for (const resource of entries.values()) resource.controller?.abort();
     }

@@ -74,6 +74,7 @@ export class SceneManager {
     this.container = document.getElementById(containerId);
     this.scene = new THREE.Scene();
     this.mapZones = new MapVisualZones(this.scene);
+    this.scene.onAfterRender = (renderer, _scene, camera) => { if (camera === this.camera) this.mapZones.drew(renderer as THREE.WebGLRenderer, camera); };
     this.scene.background = new THREE.Color(0x87ceeb);
     this.scene.fog = new THREE.Fog(0x87ceeb, 10, 50);
     this.scene.environment = null;

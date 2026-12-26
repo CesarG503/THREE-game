@@ -94,7 +94,9 @@ export class EditorView {
 		// A group with nothing inside still has a place.
 		if (box.isEmpty()) for (const id of ids) if (tree.getNode(id)?.isGroup) box.expandByPoint(editorGroupManager.getOrCreatePivotProxy(id).position);
 		if (box.isEmpty() || !this.open()) return false;
-		this.camera.focus(box);
+		// The tree and its tools cover the left; what is focused stays in the centre, so orbiting keeps it there.
+		const covered = document.getElementById("viper-editor-tool-strip")?.getBoundingClientRect().right ?? 0;
+		this.camera.focus(box, { free: { x: Math.min(1, Math.max(0.4, 1 - (2 * covered) / window.innerWidth)), y: 0.8 } });
 		return true;
 	}
 	/** True when the key was for the camera. */

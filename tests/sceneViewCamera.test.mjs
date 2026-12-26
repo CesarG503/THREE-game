@@ -150,6 +150,8 @@ test('focus frames the box without turning', () => {
     const p = new THREE.Vector3(x, y, z).project(camera);
     assert.ok(Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1 && p.z < 1);
   }
+  view.focus(box, { free: { x: 0.4, y: 0.8 } }); run(0.5); near(view.pivot, new THREE.Vector3(0, 1, 0));
+  for (const x of [-1, 1]) for (const y of [0, 2]) for (const z of [-1, 1]) assert.ok(Math.abs(new THREE.Vector3(x, y, z).project(camera).x) <= 0.4, 'clear of the panels');
   view.close();
 });
 test('the view from above is one more angle, and free brings back the one before', () => {

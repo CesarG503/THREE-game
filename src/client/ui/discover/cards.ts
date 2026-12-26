@@ -25,12 +25,19 @@ export function createCover(game: Pick<GameCard, "id" | "name" | "coverUrl">, ea
 	return cover;
 }
 
+const SMALL_WORDS = new Set("a al con de del e el en la las lo los para por que sin su un una y".split(" "));
+/** The first two words that say something: "El faro que nadie visita" is FN, "Laberinto de hielo 3" is LH. */
+function coverMark(name: string): string {
+	const words = name.split(/[^\p{L}]+/u).filter((word) => word && !SMALL_WORDS.has(word.toLowerCase()));
+	return words.length > 1 ? initials(`${words[0]} ${words[1]}`) : initials(words[0] ?? name);
+}
+
 function drawFallback(cover: HTMLElement, game: Pick<GameCard, "id" | "name">): void {
 	const hash = hashText(game.id);
 	cover.classList.add("is-drawn");
 	cover.style.setProperty("--hue", String(hash % 360));
 	cover.style.setProperty("--shift", `${hash % 47}px`);
-	cover.appendChild(createElement("span", "vd-cover-mark", initials(game.name.replace(/\d+/g, " ").trim() || game.name)));
+	cover.appendChild(createElement("span", "vd-cover-mark", coverMark(game.name)));
 }
 
 /** `by` reads "Por Ana" where the name stands alone; under a card the name is enough. */

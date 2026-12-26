@@ -27,14 +27,15 @@ export function openInsightsDialog(map: PlatformMap): void {
 		});
 		const facts = createElement("dl", "creator-facts");
 		const fact = (label: string, value: string) => { const item = createElement("div"); item.append(createElement("dt", "", label), createElement("dd", "", value)); facts.append(item); };
-		fact("Personas distintas", privateMetric(data.uniquePlayers));
-		fact("Duración mediana", privateMetric(data.medianMinutes, " min"));
+		if (data.uniquePlayers !== null) fact("Personas distintas", privateMetric(data.uniquePlayers));
+		if (data.medianMinutes !== null) fact("Duración mediana", privateMetric(data.medianMinutes, " min"));
 		fact("Favoritos", String(data.favorites));
-		fact("Opiniones", data.opinions === null ? privateMetric(null) : FEEDBACK_CHOICES.map((choice) => `${FEEDBACK_LABELS[choice]}: ${data.opinions![choice]}`).join(", "));
+		if (data.opinions !== null) fact("Opiniones", FEEDBACK_CHOICES.map((choice) => `${FEEDBACK_LABELS[choice]}: ${data.opinions![choice]}`).join(", "));
 		results.append(list, facts);
+		if (data.uniquePlayers === null || data.medianMinutes === null || data.opinions === null) results.append(createElement("p", "pf-muted", "Las personas distintas, la duración y las opiniones aparecen cuando hay al menos 5 personas."));
 		for (const note of data.notes) results.append(createElement("p", "pf-muted", note)); results.append(createElement("p", "pf-muted", "Son sumas y no muestran a nadie en particular."));
 		const heading = createElement("h3", "pf-subtitle", "Actividad diaria"); results.append(heading); if (!data.daily.length) { results.append(createElement("p", "pf-muted", "Todavía no hay datos diarios.")); return; }
-		if (data.daily.length > 1) {
+		if (data.daily.length > 2) {
 			const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.setAttribute("viewBox", "0 0 600 120"); svg.setAttribute("aria-hidden", "true"); svg.classList.add("creator-chart"); const peak = Math.max(1, ...data.daily.map((d) => Math.max(d.open, d.join_ok))); for (const [key, color] of [["open", "#8d63f5"], ["join_ok", "#5ce1e6"]] as const) { const line = document.createElementNS(svg.namespaceURI, "polyline"); line.setAttribute("points", data.daily.map((d, i) => `${data.daily.length === 1 ? 300 : i * 600 / (data.daily.length - 1)},${110 - d[key] / peak * 100}`).join(" ")); line.setAttribute("fill", "none"); line.setAttribute("stroke", color); line.setAttribute("stroke-width", "3"); svg.append(line); } results.append(svg);
 		}
 		const table = createElement("table", "creator-table"); const caption = createElement("caption", "", "Actividad diaria: fichas abiertas y cargas"); table.append(caption); const head = createElement("tr"); for (const text of ["Día", "Ficha abierta", "Cargó"]) head.append(createElement("th", "", text)); table.append(head); for (const day of data.daily) { const row = createElement("tr"); for (const value of [day.day, String(day.open), String(day.join_ok)]) row.append(createElement("td", "", value)); table.append(row); } results.append(table);

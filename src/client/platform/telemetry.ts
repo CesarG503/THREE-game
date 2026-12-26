@@ -17,7 +17,7 @@ let timer = 0;
 const engineCounts = new Map<string, number>();
 
 export function isTelemetryEnabled(): boolean {
-	if (typeof window === "undefined") return false;
+	if (typeof window === "undefined" || typeof navigator === "undefined") return false;
 	if ((navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl) return false;
 	try { return localStorage.getItem(OPT_OUT_KEY) !== "off"; } catch { return false; }
 }
@@ -55,10 +55,13 @@ export function trackEngine(area: EngineArea, code: string): void {
 	push({ kind: "engine", area, code });
 }
 
+/** Called from the middle of the engine: whatever goes wrong here stays here. */
 function push(event: TelemetryEvent): void {
-	if (!isTelemetryEnabled() || queue.length >= MAX_QUEUE) return;
-	queue.push(event);
-	if (!timer) timer = window.setTimeout(() => void flushTelemetry(), FLUSH_MS);
+	try {
+		if (!isTelemetryEnabled() || queue.length >= MAX_QUEUE) return;
+		queue.push(event);
+		if (!timer) timer = window.setTimeout(() => void flushTelemetry(), FLUSH_MS);
+	} catch { /* Counting never interrupts a game. */ }
 }
 
 export async function flushTelemetry(leaving = false): Promise<void> {

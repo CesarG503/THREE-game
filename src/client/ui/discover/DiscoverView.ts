@@ -5,7 +5,7 @@ import { getAuthDisplayName, type StoredAuthSession } from "../../platform/auth"
 import { fetchHome, searchGames } from "../../platform/discover";
 import { social } from "../../platform/social";
 import { trackMap } from "../../platform/telemetry";
-import { initials } from "../platform/avatar";
+import { createAvatar, initials } from "../platform/avatar";
 import { showNotice, stateBlock } from "../platform/dialog";
 import { createButton, createElement } from "../platform/dom";
 import { PLAY_ICON, chooseColumns, createCard, createCover, gameMeta, peoplePlaying, type CardActions } from "./cards";
@@ -285,7 +285,9 @@ export function createDiscoverView(options: DiscoverOptions): DiscoverView {
 			const text = createElement("div", "vd-friend-text");
 			const name = createElement("strong", "", friend.displayName);
 			name.dir = "auto";
-			text.append(name, createButton("pf-link", game.name, () => actions.open(game)));
+			const who = createElement("div", "vd-friend-who");
+			who.append(createAvatar(friend, friend.presence.status), name);
+			text.append(who, createButton("pf-link", game.name, () => actions.open(game)));
 			const join = createButton("pf-btn is-small", friend.presence.joinable ? "Unirme" : "Sala llena", () => {
 				join.disabled = true;
 				void social.joinFriend(friend.id).then((room) => options.play(room.slug)).catch((error: unknown) => {

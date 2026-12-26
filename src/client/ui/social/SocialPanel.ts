@@ -44,7 +44,7 @@ export function openSocialPanel(options: { openAuth: () => void; play: (slug: st
 		}
 		if (!state.snapshot) { body.append(stateBlock(state.error || "Cargando amigos…", "", state.error ? [button("Reintentar", () => { social.stop(); social.start(); })] : [])); return; }
 		const search = createElement("label", "pf-field", "Buscar por nombre de usuario");
-		const input = createElement("input", "pf-input"); input.type = "search"; input.value = query; input.dataset.focus = "search";
+		const input = createElement("input", "pf-input"); input.type = "search"; input.placeholder = "Al menos 3 letras"; input.value = query; input.dataset.focus = "search";
 		input.oninput = () => { query = input.value; searcher.search(query); };
 		search.append(input); body.append(search);
 		const searchResults = createElement("div", "pf-stack"); searchResults.setAttribute("aria-live", "polite");

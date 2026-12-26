@@ -1,3 +1,4 @@
+import { ownPointAt } from '../../../server/shared/actorContract';
 import type { ActorAction, ActorDefinition, ActorRoutePoint, ActorRoutine, ActorShot, ActorVec3 } from '../../../server/shared/actorContract';
 
 export interface ActorWorld {
@@ -115,7 +116,7 @@ export class ActorRunner {
 		if (distance(before, after) > 1e-5) c.moved = true;
 		const dx = after.x-before.x, dy = after.y-before.y, dz = after.z-before.z;
 		const passed = (target.x-before.x)*dx + (target.y-before.y)*dy + (target.z-before.z)*dz >= (target.x-before.x)**2 + (target.y-before.y)**2 + (target.z-before.z)**2;
-		if (result.arrived || (!point.stop && c.phase === 'walking' && (distance(after, target) <= .6 || passed))) {
+		if (result.arrived || (!point.stop && c.phase === 'walking' && (distance(after, target) <= .2 || passed))) {
 			this.resetMovement();
 			if (c.phase === 'returning') { this.release(); this.next(true); return true; }
 			if (c.phase === 'using') c.phase = 'turning';
@@ -185,7 +186,7 @@ export class ActorRunner {
 	}
 	private sync(): void {
 		const c = this.ctx; if (!c) { this.state = { phase: 'idle', routineId: null, pointIndex: 0, actionId: null, label: 'Detenido' }; return; }
-		const point = c.routine.points[c.index]; const placeName = point?.kind === 'place' ? this.place(point)?.name ?? 'el lugar' : `punto ${c.index + 1}`; const a = c.phase === 'actions' ? this.currentAction() : undefined;
+		const own = ownPointAt(c.routine, c.index), point = own?.point; const placeName = point?.kind === 'place' ? this.place(point)?.name ?? 'el lugar' : `punto ${own?.number}`; const a = c.phase === 'actions' ? this.currentAction() : undefined;
 		let label = c.phase === 'finished' ? (point ? 'Rutina terminada' : 'Quieto') : c.phase === 'interrupted' ? 'Interrumpido' : c.phase === 'blocked' ? 'Camino bloqueado' : !point ? 'Quieto' : c.pause > 0 ? 'En pausa' : `Caminando a ${placeName}`;
 		if (a?.type === 'wait') label = `Esperando ${Math.max(0, Math.ceil(c.remaining))} s`;
 		else if (a) label = `Trabajando · ${a.type === 'emote' ? 'Emote' : a.type === 'talk' ? 'Conversación' : a.type === 'look' ? 'Mirar' : a.type === 'say' ? 'Hablar' : a.type === 'shot' ? 'Cámara' : a.type === 'routine' ? 'Cambiar rutina' : 'Señal'}`;

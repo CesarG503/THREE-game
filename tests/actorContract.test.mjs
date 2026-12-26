@@ -23,3 +23,14 @@ test('actor contract normalizes inputs and validates map boundaries', async () =
     assert.ok(issues.some((issue) => issue.path.startsWith('conversations.')));
   } finally { await server.close(); }
 });
+
+test('only empty passing world points retain the automatic flag', async () => {
+ const server = await createServer({ configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+ try {
+  const { normalizeActor, ACTOR_LIMITS } = await server.ssrLoadModule('/server/shared/actorContract.ts');
+  const p = { kind: 'world', pos: { x: 0, y: 0, z: 0 }, stop: false, actions: [], auto: true };
+  const actor = normalizeActor({ routines: [{ id: 'main', points: [p, { ...p, stop: true }, { ...p, kind: 'place' }, { ...p, actions: [{ type: 'signal', signal: 'x' }] }] }] });
+  assert.deepEqual(actor.routines[0].points.map(x => x.auto), [true, undefined, undefined, undefined]);
+  assert.deepEqual(normalizeActor(actor), actor); assert.equal(ACTOR_LIMITS.points, 96);
+ } finally { await server.close(); }
+});

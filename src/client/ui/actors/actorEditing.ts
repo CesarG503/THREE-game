@@ -1,4 +1,5 @@
 import { normalizeActor, normalizePlaces, type ActorDefinition, type ActorPlace } from "../../../../server/shared/actorContract";
+import type { EditorCommandHistory } from "../../editor/history/EditorCommandHistory";
 
 type EditedObject = { userData: Record<string, any> };
 type EditorGame = {
@@ -6,7 +7,7 @@ type EditorGame = {
   actorSystem: { notifyEdited(uuid: string): void };
   actorPanel?: { actorChanged(uuid: string): void } | null;
   broadcastObjectUpdate(object: any): void;
-  editorHistory: { execute(command: { name: string; execute(): void; undo(): void }): void };
+  editorHistory: Pick<EditorCommandHistory, "execute"> & Partial<Pick<EditorCommandHistory, "last" | "extend">>;
 };
 export interface EditSession<T> { preview(next: T): void; commit(): void; cancel(): void }
 
@@ -36,6 +37,16 @@ function createEditor<T>(game: EditorGame, key: "actor" | "places", normalize: (
   };
   return {
     apply(object: EditedObject, label: string, next: T) { record(object.userData.uuid, label, read(object), normalize(next)); },
+    /** What is worked out after an edit belongs to it: undo takes both back. */
+    extendLast(object: EditedObject): (next: T) => void {
+      const { uuid } = object.userData, { last } = game.editorHistory;
+      return (next) => {
+        const current = find(uuid);
+        if (!current || !last) return;
+        const before = read(current), after = normalize(next);
+        if (JSON.stringify(before) !== JSON.stringify(after)) game.editorHistory.extend?.(last, { name: last.name, execute: () => write(uuid, after), undo: () => write(uuid, before) });
+      };
+    },
     /** A drag: every step shows live and only the end is recorded. */
     begin(object: EditedObject, label: string): EditSession<T> {
       const { uuid } = object.userData, before = read(object);
@@ -53,5 +64,5 @@ function createEditor<T>(game: EditorGame, key: "actor" | "places", normalize: (
 export function createActorEditor(game: EditorGame) {
   const actor = createEditor<ActorDefinition>(game, "actor", normalizeActor);
   const places = createEditor<ActorPlace[]>(game, "places", normalizePlaces);
-  return { applyActorEdit: actor.apply, beginActorEdit: actor.begin, applyPlaceEdit: places.apply, beginPlaceEdit: places.begin };
+  return { applyActorEdit: actor.apply, beginActorEdit: actor.begin, extendActorEdit: actor.extendLast, applyPlaceEdit: places.apply, beginPlaceEdit: places.begin };
 }

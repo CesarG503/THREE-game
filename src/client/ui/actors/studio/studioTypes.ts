@@ -1,6 +1,6 @@
 import type { SceneViewName, SceneViewSettings } from "../../../editor/scene/SceneViewCamera";
 
-export type StudioTool = "select" | "move" | "rotate" | "scale" | "route";
+export type StudioTool = "hand" | "select" | "move" | "rotate" | "scale" | "route";
 
 /** What the creator chose to see. It never changes the map. */
 export interface StudioSight { level: number; roofsHidden: boolean; fog: boolean; grid: boolean; avatar: boolean }
@@ -8,6 +8,7 @@ export interface StudioSight { level: number; roofsHidden: boolean; fog: boolean
 /** Everything the interface shows. The view draws it and never asks the game for anything. */
 export interface StudioState {
 	tool: StudioTool;
+	flying: boolean;
 	space: "local" | "world";
 	canUndo: boolean;
 	canRedo: boolean;
@@ -32,6 +33,8 @@ export interface StudioState {
 
 export interface StudioActions {
 	setTool(tool: StudioTool): void;
+	toggleFlight(): void;
+	toggleHelp(): void;
 	setSpace(space: "local" | "world"): void;
 	undo(): void;
 	redo(): void;

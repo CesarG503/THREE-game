@@ -16,7 +16,7 @@ class Target extends EventTarget {
     options?.signal?.addEventListener('abort', () => { this.listening--; });
   }
 }
-function setup({ depth = () => null, lock } = {}) {
+function setup({ depth = () => null, lock, onContext } = {}) {
   const window = new Target(), document = new Target(), canvas = new Target();
   window.matchMedia = () => ({ matches: false });
   Object.assign(document, { hidden: false, activeElement: null, pointerLockElement: null, exits: 0, exitPointerLock() { this.exits++; this.pointerLockElement = null; this.dispatchEvent(new Event('pointerlockchange')); } });
@@ -25,7 +25,7 @@ function setup({ depth = () => null, lock } = {}) {
   globalThis.window = window; globalThis.document = document;
   const camera = new THREE.PerspectiveCamera(75, 800 / 600, 0.1, 500);
   camera.position.set(1, 2, 3); camera.updateMatrixWorld();
-  const view = new SceneViewCamera({ camera, canvas, inViewport: (target) => target === canvas, depthAt: depth });
+  const view = new SceneViewCamera({ camera, canvas, inViewport: (target) => target === canvas, depthAt: depth, onContext });
   const send = (type, props = {}, target = canvas) => {
     const event = new Event(type, { cancelable: true });
     Object.assign(event, { button: 0, pointerId: 1, pointerType: 'mouse', clientX: 400, clientY: 300, movementX: 0, movementY: 0, deltaY: 0, deltaMode: 0, altKey: false, ...props });
@@ -222,4 +222,52 @@ test('what happens in a panel is not for the camera, and the game never hears wh
   send('pointerdown'); send('mousedown');
   assert.equal(heard, 5, 'the left button stays with the tools');
   view.close();
+});
+
+test('free flight works without a pointer lock and leaves left clicks available', () => {
+  const { view, key, send, run } = setup(); view.open(at(0, 0, 0)); view.setSettings({ smooth: false });
+  key('Space'); assert.equal(view.flying, true); assert.equal(send('pointerdown', { button: 0 }).defaultPrevented, false);
+  send('pointermove', { movementX: 20 }); assert.notEqual(view.orientation.yaw, 0);
+  key('KeyW'); run(.5); assert.ok(view.pose.position.length() > 2); key('KeyW', 'keyup');
+  send('pointerdown', { button: 2 }); send('pointerup', { button: 2 }); assert.equal(view.flying, true);
+  key('Space'); assert.equal(view.flying, false); view.close();
+});
+test('arrows move outside flight and look inside it at either frame rate', () => {
+  const results = [20, 144].map(fps => {
+    const { view, key, run } = setup(); view.open(at(0, 0, 0)); key('ArrowUp'); run(1, fps); key('ArrowUp', 'keyup'); run(.3, fps);
+    const distance = -view.pose.position.z; key('Space'); key('ArrowRight'); run(1, fps); key('ArrowRight', 'keyup'); run(.3, fps);
+    const yaw = view.orientation.yaw; view.close(); return [distance, yaw];
+  });
+  assert.ok(results[0][0] > 5); assert.ok(results[0][1] < -1); assert.ok(Math.abs(results[0][0] - results[1][0]) < .01); assert.ok(Math.abs(results[0][1] - results[1][1]) < .01);
+});
+test('touchpad detection, pinch, and mouse detection after silence', () => {
+  const { view, send } = setup(); view.open(at(0, 0, 0));
+  for (let i = 0; i < 4; i++) send('wheel', { deltaY: 7, deltaX: 2 });
+  const angle = view.orientation.yaw; assert.notEqual(angle, 0);
+  const before = view.pose.position.clone(); send('wheel', { deltaY: -10, deltaX: 0, ctrlKey: true }); assert.ok(view.pose.position.distanceTo(before) > 0);
+  view.setSettings({ device: 'mouse' }); send('wheel', { deltaY: 120, deltaX: 0, ctrlKey: true }); assert.equal(view.orientation.yaw, angle); view.close();
+});
+test('blur clears keyboard movement even when no gesture is active', () => {
+  const { view, key, send, run, window } = setup(); view.open(at(0, 0, 0)); view.setSettings({ smooth: false });
+  key('ArrowUp'); send('blur', {}, window); run(.5); near(view.pose.position, new THREE.Vector3(), 0); view.close();
+});
+
+test('short right click opens context only without movement or flight keys', () => {
+  let opened = 0; const { view, send, key } = setup({ onContext: () => opened++ }); view.open(at(0, 0, 0));
+  send('pointerdown', { button: 2 }); send('pointerup', { button: 2 }); assert.equal(opened, 1);
+  send('pointerdown', { button: 2 }); send('pointermove', { movementX: 5 }); send('pointerup', { button: 2 }); assert.equal(opened, 1);
+  send('pointerdown', { button: 2 }); key('KeyW'); send('pointerup', { button: 2 }); assert.equal(opened, 1); view.close();
+});
+
+test('auto switches back to mouse after a quiet wheel notch', () => {
+  const { view, send, run } = setup(); view.open(at(0, 0, 0));
+  for (let i = 0; i < 4; i++) send('wheel', { deltaX: 2, deltaY: 5 });
+  const yaw = view.orientation.yaw; view.lastWheel = performance.now() - 501;
+  send('wheel', { deltaX: 0, deltaY: 120, wheelDeltaY: -120 }); run(.3);
+  assert.equal(view.orientation.yaw, yaw); assert.ok(view.pose.position.length() > 0); view.close();
+});
+test('free flight exits when pointer lock is lost', () => {
+  const { view, key, document, canvas } = setup({ lock: () => Promise.resolve() }); view.open(at(0, 0, 0));
+  key('Space'); document.pointerLockElement = canvas; document.dispatchEvent(new Event('pointerlockchange')); assert.equal(view.flying, true);
+  document.pointerLockElement = null; document.dispatchEvent(new Event('pointerlockchange')); assert.equal(view.flying, false); view.close();
 });

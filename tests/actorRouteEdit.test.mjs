@@ -35,12 +35,12 @@ test('routine and point operations handle limits, ids, removal and ordering', as
   const { createDefaultActor, ACTOR_LIMITS } = await server.ssrLoadModule('/server/shared/actorContract.ts');
   let a = createDefaultActor();
   a.conversations.push({ id: 'p1', name: 'C', style: 'dialogue', startNodeId: 'n1', nodes: [{ id: 'n1', text: '', choices: [] }] });
-  for (let i = 0; i < 48; i++) { const old = JSON.stringify(a); a = e.addPoint(a, 'main', { pos: { x: i, y: 0, z: 0 } }); assert.equal(JSON.stringify(JSON.parse(old)), old); }
+  for (let i = 0; i < ACTOR_LIMITS.points; i++) { const old = JSON.stringify(a); a = e.addPoint(a, 'main', { pos: { x: i, y: 0, z: 0 } }); assert.equal(JSON.stringify(JSON.parse(old)), old); }
   assert.equal(e.addPoint(a, 'main', { pos: { x: 0, y: 0, z: 0 } }), a);
-  const ids = a.routines[0].points.map(p => p.id); assert.equal(new Set([...ids, 'p1']).size, 49);
+  const ids = a.routines[0].points.map(p => p.id); assert.equal(new Set([...ids, 'p1']).size, ACTOR_LIMITS.points + 1);
   a = e.reorderPoint(a, 'main', ids[0], 999); assert.equal(a.routines[0].points.at(-1).id, ids[0]);
   a = e.reorderPoint(a, 'main', ids[0], -1); assert.equal(a.routines[0].points[0].id, ids[0]);
-  a = e.removePoint(a, 'main', ids[0]); assert.equal(a.routines[0].points.length, 47);
+  a = e.removePoint(a, 'main', ids[0]); assert.equal(a.routines[0].points.length, ACTOR_LIMITS.points - 1);
   a = e.addRoutine(a, 'Otra'); const rid = a.routines.at(-1).id;
   a = e.updateRoutine(a, rid, { name: 'Nueva', mode: 'once', busy: 'skip', busyWaitSeconds: 5 }); assert.equal(a.routines.at(-1).name, 'Nueva');
   assert.equal(e.removeRoutine(a, 'main'), a); a = e.removeRoutine(a, rid);
@@ -87,3 +87,21 @@ test('describes every action and missing references', async () => {
  } finally { await server.close(); }
 });
 
+
+test('automatic corners are replaced immutably and fixed when edited', async () => {
+ const server = await createServer({ configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+ try {
+  const e = await server.ssrLoadModule('/src/client/ui/actors/actorRouteEdit.ts');
+  const { createDefaultActor, normalizeActor, ownPoints } = await server.ssrLoadModule('/server/shared/actorContract.ts');
+  let actor = e.addPoint(createDefaultActor(), 'main', { pos: { x: 4, y: 0, z: 0 } });
+  const end = actor.routines[0].points[0].id, before = structuredClone(actor);
+  actor = e.setAutoCorners(actor, 'main', null, [{ x: 1, y: 0, z: 1 }, { x: 2, y: 0, z: 1 }]);
+  assert.equal(before.routines[0].points.length, 1); assert.equal(ownPoints(actor.routines[0]).length, 1);
+  assert.deepEqual(normalizeActor(actor), actor);
+  const first = actor.routines[0].points[0].id;
+  const moved = e.movePoint(actor, 'main', first, { x: 1, y: 0, z: 2 }); assert.equal(moved.routines[0].points[0].auto, undefined);
+  const removed = e.removePoint(actor, 'main', end); assert.equal(removed.routines[0].points.length, 0);
+  actor = e.setAutoCorners(actor, 'main', null, [{ x: 3, y: 0, z: 1 }]); assert.equal(actor.routines[0].points.length, 2);
+  actor = e.addAction(actor, 'main', actor.routines[0].points[0].id, 'signal'); assert.equal(actor.routines[0].points[0].auto, undefined);
+ } finally { await server.close(); }
+});

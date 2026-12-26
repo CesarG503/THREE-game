@@ -7,7 +7,7 @@ import { ActorTalkTab } from "./ActorTalkTab";
 import { placeFields, placeHandles } from "./ActorPlacePanel";
 import { ActorWorldOverlay } from "./ActorWorldOverlay";
 import { objectPlaces, toWorld, worldYaw } from "./actorPlaces";
-import { button, el, ensureActorStyles, rerender, textField } from "./actorUi";
+import { button, el, ensureActorStyles, rerender, segmented, textField } from "./actorUi";
 
 export interface ActorPanelTab {
 	readonly id: string;
@@ -34,6 +34,8 @@ export interface ActorPanelContext {
 	lazySession(label: string): { preview(next: ActorDefinition): void; commit(): void; cancel(): void };
 	refresh(): void;
 	openTab(id: string): void;
+	readonly routeAuto: boolean;
+	routeModeControl(): HTMLElement;
 	readonly size: ActorPanelSize;
 	setSize(size: ActorPanelSize): void;
 	/** Keeps the controls as they are while something is being dragged. */
@@ -109,7 +111,7 @@ export class ActorPanel implements ActorPanelContext {
 	get activeTab() { return this.active; }
 	get size(): ActorPanelSize { return this.isOpen && !this.isActor ? "compact" : this.currentSize; }
 	setSize(size: ActorPanelSize) {
-		if (this.game.actorStudio?.active || (this.isOpen && !this.isActor) || !["compact", "expanded", "collapsed"].includes(size)) return;
+		if (this.game?.actorStudio?.active || (this.isOpen && !this.isActor) || !["compact", "expanded", "collapsed"].includes(size)) return;
 		if (size === "collapsed" && this.currentSize !== "collapsed") this.previousSize = this.currentSize;
 		if (size === "collapsed" && this.root.contains(document.activeElement) && document.activeElement !== this.collapseButton) {
 			const dragging = this.dragging;
@@ -138,6 +140,13 @@ export class ActorPanel implements ActorPanelContext {
 	private studioPreviousSize: ActorPanelSize | null = null;
 	enterStudio() { this.studioPreviousSize = this.currentSize; this.currentSize = "compact"; this.applySize(); }
 	exitStudio() { if (this.studioPreviousSize) this.currentSize = this.studioPreviousSize; this.studioPreviousSize = null; this.applySize(); }
+	private autoRoute = (() => { try { return localStorage.getItem("viper.actorRoute.auto") !== "false"; } catch { return true; } })();
+	get routeAuto() { return this.autoRoute; }
+	setRouteAuto(on: boolean) { this.autoRoute = on; try { localStorage.setItem("viper.actorRoute.auto", String(on)); } catch {} this.overlay.refreshControls(); }
+	routeModeControl(): HTMLElement { return segmented("Tramos", this.routeAuto ? "auto" : "direct", [{ id: "auto", label: "Automático" }, { id: "direct", label: "Directo" }], (mode) => this.setRouteAuto(mode === "auto")); }
+	get routeStatus() { return this.routineTab.routeStatus; }
+	sendTo(at: import("three").Vector3) { this.routineTab.sendTo(at); }
+	strollAround(at: import("three").Vector3) { this.routineTab.strollAround(at); }
 	private get routineTab() { return this.tabs.find((tab) => tab.id === "routine") as ActorRoutineTab; }
 	selectPoint(id: string) { this.routineTab.selectPoint(id); }
 	selectedPointSpot() { return this.routineTab.selectedPointSpot(); }
@@ -261,6 +270,7 @@ export class ActorPanel implements ActorPanelContext {
 		if (!this.object || !this.isActor) return;
 		const { status } = this.game.actorSystem.previewState;
 		if (status !== this.shownStatus) {
+			if (status !== "stopped") this.routineTab.cancelPlanning();
 			this.shownStatus = status;
 			for (const tab of this.tabs) tab.syncWorld?.();
 			if (status === "stopped") this.game.interaction?.sync();
@@ -290,7 +300,7 @@ export class ActorPanel implements ActorPanelContext {
 	}
 	private shownStatus = "stopped";
 	private shownStep: string | null = null;
-	step(direction: "undo" | "redo") { this.game.editorHistory[direction](); this.game.editorExplorer?.renderTree?.(); this.refresh(); }
+	step(direction: "undo" | "redo") { this.routineTab.cancelPlanning(); this.game.editorHistory[direction](); this.game.editorExplorer?.renderTree?.(); this.refresh(); }
 	private onKeyDown(event: KeyboardEvent) {
 		const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((event.target as HTMLElement).tagName);
 		if ((event.ctrlKey || event.metaKey) && !typing && /^[zy]$/i.test(event.key)) {

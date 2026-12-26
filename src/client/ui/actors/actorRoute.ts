@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { MAIN_ROUTINE_ID, type ActorDefinition, type ActorRoutine } from "../../../../server/shared/actorContract";
+import { MAIN_ROUTINE_ID, ownPointAt, type ActorDefinition, type ActorRoutine } from "../../../../server/shared/actorContract";
 import { checkWalk, type WalkCheck } from "../../actors/actorPath";
 import { objectPlaces, toWorld } from "./actorPlaces";
 
@@ -28,14 +28,15 @@ export function routeLegs(routine: ActorRoutine, home: THREE.Vector3, findObject
 	const spots = routine.points.map((point, index) => ({ point, index, spot: pointSpot(point, findObject) })).filter((item) => item.spot);
 	let previous: { at: THREE.Vector3; name: string } | null = routine.id === MAIN_ROUTINE_ID ? { at: home, name: "inicio" } : null;
 	for (const { point, index, spot } of spots) {
-		const name = String(index + 1), { at, object, place } = spot!;
-		if (previous) legs.push({ id: `to:${point.id}`, from: previous.at, to: at, pointId: point.id, insertAt: index, closing: false, label: `${previous.name} → ${name}` });
+		// A corner is on the way to the next point of the creator, and is named after it.
+		const own = ownPointAt(routine, index)!, name = String(own.number), { at, object, place } = spot!;
+		if (previous) legs.push({ id: `to:${point.id}`, from: previous.at, to: at, pointId: own.point.id, insertAt: index, closing: false, label: `${previous.name} → ${name}` });
 		if (object && place && point.stop) legs.push({ id: `use:${point.id}`, from: at, to: toWorld(object, place.use), pointId: point.id, insertAt: null, closing: false, label: `la llegada a «${place.name}»` });
-		previous = { at, name };
+		previous = { at, name: point.auto ? previous?.name ?? name : name };
 	}
-	if (routine.mode === "loop" && spots.length > 1) {
-		const first = spots[0]!;
-		legs.push({ id: "closing", from: previous!.at, to: first.spot!.at, pointId: first.point.id, insertAt: null, closing: true, label: `${previous!.name} → ${first.index + 1}` });
+	const first = spots.find((item) => !item.point.auto);
+	if (routine.mode === "loop" && first && spots.some((item) => !item.point.auto && item !== first)) {
+		legs.push({ id: "closing", from: previous!.at, to: first.spot!.at, pointId: first.point.id, insertAt: null, closing: true, label: `${previous!.name} → ${ownPointAt(routine, first.index)!.number}` });
 	}
 	return legs;
 }

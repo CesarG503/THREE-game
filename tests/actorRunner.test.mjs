@@ -39,3 +39,9 @@ test('temporary once routine returns to the main action', () => { const w=world(
 test('all places taken: the loop waits and recovers when one is free', () => { const shared=new Map([['o:Terminal','other']]), w=world(shared), r=new ActorRunner(definition(routine([place([signal('used')])],'loop',{busy:'skip'})),w); tick(r,12); assert.notEqual(r.state.phase,'idle'); assert.ok(w.events.filter(x=>x.includes('No se pudo completar')).length<=4); shared.clear(); until(r,()=>w.events.includes('used'),500); });
 test('a routine chosen in a talk walks back and finishes the pending wait once', () => { const w=world(), main=routine([point(3,[{id:'t',type:'talk',conversationId:'c',waitSeconds:5},{id:'w',type:'wait',seconds:1},signal('after')])]), d=definition(main); d.routines.push(routine([point(6,[signal('guided')])],'once',{id:'other'})); const r=new ActorRunner(d,w); until(r,()=>r.state.actionId==='t'); r.interrupt('talk'); r.startRoutine('other'); until(r,()=>w.events.includes('guided')); until(r,()=>w.events.includes('after')); assert.ok(Math.abs(w.position().x-3)<.7); assert.equal(w.events.filter(x=>x==='talk:c').length,1); });
 test('small bumps with progress do not end in a blocked route', () => { const w=world(), r=new ActorRunner(definition(routine([point(30)])),w); let n=0; until(r,()=>{ w.blocked=(++n%20)===0; return r.state.phase==='finished'; },4000); assert.ok(!w.events.some(x=>x.includes('bloqueado'))); });
+
+test('passing a corner waits until it is close enough to turn', () => {
+ const w = world(), r = new ActorRunner(definition(routine([point(1, [signal('corner')], false), point(2)])), w);
+ r.update(.3); assert.equal(w.events.includes('corner'), false);
+ until(r, () => w.events.includes('corner')); assert.ok(w.position().x >= .8 - 1e-8);
+});

@@ -95,3 +95,30 @@ test('studio keys switch route, grid and cast without treating shifted numbers a
   for (const event of [{ key: '5', code: 'Digit5' }, { key: '%', code: 'Digit5', shiftKey: true }, { key: 'g' }, { key: 'h' }]) assert.equal(studio.handleKey(event), true);
   assert.deepEqual(selected, ['route']); assert.equal(studio.sight.grid, true); assert.equal(studio.castOpen, true);
 });
+
+test('Unity tool keys select their corresponding tools', () => {
+  const studio = Object.create(ActorStudio.prototype), tools = [];
+  Object.assign(studio, { game: { interaction: { state: 'studio' } }, camera: { active: true, handleKey: () => false }, contextMenu: null });
+  studio.setTool = tool => tools.push(tool);
+  for (const key of ['q', 'w', 'e', 'r', 't', 'v']) assert.equal(studio.handleKey({ key }), true);
+  assert.deepEqual(tools, ['hand', 'move', 'rotate', 'scale', 'route', 'select']);
+});
+
+test('context menu lists actions appropriate to the target', () => {
+  class Element {
+    constructor() { this.children = []; this.style = {}; this.dataset = {}; }
+    append(...children) { this.children.push(...children); }
+    setAttribute() {} addEventListener() {} focus() {} remove() {}
+    get firstElementChild() { return this.children[0]; }
+    getBoundingClientRect() { return { width: 180, height: 160 }; }
+  }
+  globalThis.document = { createElement: () => new Element(), body: new Element() };
+  const studio = Object.create(ActorStudio.prototype), canvas = { getBoundingClientRect: () => ({ left: 0, top: 0, right: 800, bottom: 600 }) };
+  Object.assign(studio, { camera: { flying: false }, tool: 'move', contextMenu: null, game: { sceneManager: { renderer: { domElement: canvas } }, actorPanel: { definition: { name: 'Luz' } } } });
+  studio.select = () => {}; studio.actorId = () => 'a';
+  const floor = new THREE.Vector3(1, 0, 1);
+  const labels = hit => { studio.mapHit = () => hit; studio.openContext(100, 100); return studio.contextMenu.children.map(item => item.children.join('')); };
+  assert.deepEqual(labels({ object: { userData: { uuid: 'a', mapObjectType: 'viper_actor' } }, floor, point: floor }), ['Enfocar (F)', 'Dibujar su ruta (T)', 'Probar', 'Duplicar (Ctrl+D)', 'Borrar (Supr)']);
+  assert.deepEqual(labels({ object: null, floor, point: null }), ['Que Luz vaya acá', 'Que Luz pasee por acá', 'Mirar este lugar', 'Agregar un personaje acá']);
+  assert.deepEqual(labels({ object: { userData: { uuid: 'b', mapObjectType: 'wall' } }, floor, point: floor }), ['Enfocar (F)', 'Mirar este lugar', 'Duplicar (Ctrl+D)', 'Borrar (Supr)']);
+});

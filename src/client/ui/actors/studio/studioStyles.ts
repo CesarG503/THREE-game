@@ -5,6 +5,10 @@ export function ensureStudioStyles() {
 	if (document.getElementById("viper-actor-studio-style")) return;
 	const style = document.createElement("style"); style.id = "viper-actor-studio-style";
 	style.textContent = `
+.st-context-menu { position:fixed; z-index:1300; display:flex; flex-direction:column; min-width:180px; padding:4px; border:1px solid #536174; border-radius:7px; background:#0e1622; box-shadow:0 8px 24px #0008 }
+.st-context-menu button { justify-content:flex-start; font:500 13px var(--viper-font-ui); color:#f1f5f9; border:0; border-radius:4px; background:transparent; padding:7px 10px; cursor:pointer }
+.st-context-menu button:hover,.st-context-menu button:focus { background:#22344d; outline:none }
+body.viper-actor-studio canvas { overscroll-behavior:contain }
 body.viper-actor-studio :is(#editor-hierarchy-explorer,#viper-editor-quick,#inventory-container,#crosshair,#chat-hint,#chat-container,#chat-messages,#chat-input-container,#chat-input,#game-hud-layer,#viper-gizmo-mode-badge,#aerial-grid-status,.vat-prompt) { display:none!important }
 body.viper-actor-behind #viper-actor-studio { visibility:hidden }
 #viper-actor-studio { --st-line:rgba(148,163,184,.16); --va-line-2:rgba(148,163,184,.32); --va-soft:color-mix(in srgb,var(--viper-accent) 15%,transparent); position:fixed; inset:0; z-index:1200; pointer-events:none; color:#f1f5f9; font:13px/1.3 var(--viper-font-ui); user-select:none }
@@ -95,7 +99,14 @@ body.viper-actor-studio .va-hint-top > span { min-width:0; overflow:hidden; text
 body.viper-actor-studio .va-hint-top > .va-btn { order:1 }
 body.viper-actor-studio .va-hint-controls { flex:none; flex-wrap:nowrap; gap:4px }
 body.viper-actor-studio .va-hintbar .va-btn { min-height:30px; padding:0 10px; white-space:nowrap }
-@media(max-width:1179px) { #viper-actor-studio .st-optional { display:none } #viper-actor-studio .st-tools .st-route { width:34px; padding:0 } }
+#viper-actor-studio .st-flight { position:absolute; left:var(--st-left); right:var(--st-right); top:var(--st-top); bottom:var(--st-bottom); pointer-events:none }
+#viper-actor-studio .st-cross { position:absolute; left:50%; top:50%; width:18px; height:18px; transform:translate(-50%,-50%); filter:drop-shadow(0 0 1px #000); background:linear-gradient(#fff,#fff) 50% 50%/2px 18px no-repeat,linear-gradient(#fff,#fff) 50% 50%/18px 2px no-repeat }
+#viper-actor-studio .st-flight-hint { position:absolute; left:50%; bottom:12px; transform:translateX(-50%); padding:5px 9px; border-radius:6px; background:#0e1622 }
+#viper-actor-studio .st-help-backdrop { position:absolute; inset:var(--st-top) var(--st-right) var(--st-bottom) var(--st-left); display:grid; place-items:center; pointer-events:auto; background:#0008 }
+#viper-actor-studio .st-help-sheet { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:16px 22px; width:min(860px,94%); max-height:94%; overflow:auto; padding:20px; border:1px solid var(--st-line); border-radius:8px; background:#0e1622 }
+#viper-actor-studio .st-help-sheet strong { display:block; margin-bottom:8px; font-size:13px }
+#viper-actor-studio .st-flight-hint { max-width:94%; font-size:12px; color:#c5d0de; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+@media(max-width:1300px) { #viper-actor-studio .st-optional { display:none } #viper-actor-studio .st-tools .st-route { width:34px; padding:0 } }
 @media(prefers-reduced-motion:reduce) { #viper-actor-studio * { transition:none!important; animation:none!important } }
 `;
 	document.head.append(style);

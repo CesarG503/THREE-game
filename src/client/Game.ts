@@ -867,7 +867,7 @@ export class Game {
 
 		const selectEditableObjectFromPointer = (e: MouseEvent) => {
 			const mouse = new THREE.Vector2();
-			if (document.pointerLockElement) {
+			if (document.pointerLockElement || this.actorStudio?.flying) {
 				mouse.x = 0;
 				mouse.y = 0;
 			} else {
@@ -973,7 +973,7 @@ export class Game {
 				// Clic izquierdo (e.button === 0):
 				if (e.button === 0) {
 					// Si el cursor está sobre el gizmo o el conector, su respectivo controlador maneja la interacción
-					if (this.interaction?.isGizmoInteracting(e) || this.interaction?.isConnectorInteracting(e)) {
+					if (!this.actorStudio?.flying && (this.interaction?.isGizmoInteracting(e) || this.interaction?.isConnectorInteracting(e))) {
 						return;
 					}
 

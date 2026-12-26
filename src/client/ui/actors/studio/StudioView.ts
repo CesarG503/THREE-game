@@ -1,6 +1,6 @@
 import { SceneGizmo } from "../../../editor/scene/SceneGizmo";
 import type { SceneViewName } from "../../../editor/scene/SceneViewCamera";
-import { button, el, field, icon, rerender, select, slider } from "../actorUi";
+import { button, el, field, icon, rerender, segmented, select, slider } from "../actorUi";
 import type { StudioIconName } from "../../studio/StudioIcons";
 import { ensureStudioStyles } from "./studioStyles";
 import type { StudioActions, StudioState, StudioTool } from "./studioTypes";
@@ -15,6 +15,7 @@ export class StudioView {
 	private gizmo: SceneGizmo | null = null;
 	private state: StudioState | null = null;
 	private popover = false;
+	private help = false;
 	private dragging = false;
 	private speedTimer = 0;
 	private speedValue = NaN;
@@ -36,7 +37,9 @@ export class StudioView {
 		this.gizmo = new SceneGizmo(view => this.actions.lookFrom(view));
 		this.regions.sight = el("div", { class: "st-sight" });
 		this.regions.speed = el("div", { class: "st-speed", attrs: { "aria-hidden": "true" } });
-		widgets.append(this.gizmo.root, this.regions.sight); root.append(widgets, this.regions.speed);
+		widgets.append(this.gizmo.root, this.regions.sight);
+		this.regions.flight = el("div", { class: "st-flight" }); this.regions.help = el("div", { class: "st-help-host" });
+		root.append(widgets, this.regions.speed, this.regions.flight, this.regions.help);
 		document.body.append(root); this.root = root;
 		document.addEventListener("pointerdown", this.outside); window.addEventListener("pointerup", this.pointerEnd); window.addEventListener("pointercancel", this.pointerEnd);
 	}
@@ -56,11 +59,13 @@ export class StudioView {
 			document.body.classList.toggle("viper-studio-inspector-closed", !state.inspectorOpen || state.inspector.kind !== "actor");
 			this.root.classList.toggle("maximized", state.maximized);
 		}
-		this.region("bar", [state.tool, state.space, state.canUndo, state.canRedo, state.status, state.maximized], () => this.bar(state));
+		this.region("bar", [state.tool, state.space, state.canUndo, state.canRedo, state.status, state.maximized, state.flying], () => this.bar(state));
 		this.region("cast", [state.castOpen, state.cast], () => this.cast(state));
 		this.region("inspector", [state.inspectorOpen, state.inspector, state.camera], () => this.inspector(state), this.dragging);
 		this.region("transport", state.transport, () => this.transport(state));
-		this.region("sight", [this.popover, state.levels, state.sight], () => this.sight(state));
+		this.region("sight", [this.popover, state.levels, state.sight, state.camera], () => this.sight(state), this.dragging);
+		this.region("flight", [state.flying, state.tool === "route"], () => state.flying ? [el("span", { class: "st-cross" }), el("span", { class: "st-flight-hint" }, `W A S D avanza, E y Q suben y bajan · Clic o Enter ${state.tool === "route" ? "agrega un punto" : "elige"} · Espacio sale`)] : []);
+		this.region("help", this.help, () => this.helpSheet());
 	}
 	private region(name: string, value: unknown, build: () => (Node | string | null | false)[], defer = false) {
 		const signature = JSON.stringify(value); if (this.signatures[name] === signature || defer) return;
@@ -79,15 +84,15 @@ export class StudioView {
 		const path = document.createElementNS(svg.namespaceURI, "path"); path.setAttribute("d", { move: "M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3", scale: "M4 13h7v7H4zM9 4h11v11M20 4l-7 7", route: "M5 18c2-8 7 1 8-7s4-5 6-5M5 18h.01M19 6h.01" }[kind]); svg.append(path); return svg;
 	}
 	private bar(s: StudioState) {
-		const tools: [StudioTool, string, StudioIconName | null][] = [["select", "Seleccionar", "cursor"], ["move", "Mover", null], ["rotate", "Rotar", "rotate"], ["scale", "Escalar", null], ["route", "Ruta", null]];
-		const group = el("div", { class: "st-tools" }, ...tools.map(([id, label, ico], i) => {
-			const b = this.btn(`${label} (${i + 1})`, () => this.actions.setTool(id), ico || undefined, { only: true, class: `${s.tool === id ? "on" : ""} ${id === "route" ? "st-route" : ""}`, pressed: s.tool === id });
+		const tools: [StudioTool, string, StudioIconName | null][] = [["hand", "Mano", "hand"], ["select", "Seleccionar", "cursor"], ["move", "Mover", null], ["rotate", "Rotar", "rotate"], ["scale", "Escalar", null], ["route", "Ruta", null]];
+		const group = el("div", { class: "st-tools" }, ...tools.map(([id, label, ico]) => {
+			const b = this.btn(`${label} (${{ hand: "Q", select: "V", move: "W", rotate: "E", scale: "R", route: "T" }[id]})`, () => this.actions.setTool(id), ico || undefined, { only: true, class: `${s.tool === id ? "on" : ""} ${id === "route" ? "st-route" : ""}`, pressed: s.tool === id });
 			if (!ico) b.append(this.inline(id as "move" | "scale" | "route")); if (id === "route") b.append(el("span", { class: "st-optional" }, "Ruta")); return b;
 		}));
 		return [el("strong", { class: "st-brand" }, "ACTORS STUDIO"), group,
 			this.btn(s.space === "local" ? "Local" : "Global", () => this.actions.setSpace(s.space === "local" ? "world" : "local")), el("i", { class: "st-sep" }),
 			this.btn("Deshacer", () => this.actions.undo(), "undo", { only: true, disabled: !s.canUndo }), this.btn("Rehacer", () => this.actions.redo(), "redo", { only: true, disabled: !s.canRedo }),
-			el("span", { class: "st-spacer" }), (() => { const b = this.btn("Enfocar", () => this.actions.focus(), "crosshair", { only: true }); b.append(el("span", { class: "st-optional" }, "Enfocar")); return b; })(),
+			el("span", { class: "st-spacer" }), this.btn("Volar (Espacio)", () => this.actions.toggleFlight(), "fly", { only: true, class: s.flying ? "on" : "", pressed: s.flying }), this.btn("Atajos (?)", () => this.actions.toggleHelp(), "help", { only: true }), (() => { const b = this.btn("Enfocar", () => this.actions.focus(), "crosshair", { only: true }); b.append(el("span", { class: "st-optional" }, "Enfocar")); return b; })(),
 			this.btn("Vista general", () => this.actions.overview(), "home", { only: true }), this.btn(s.maximized ? "Restaurar mapa" : "Maximizar mapa", () => this.actions.toggleMaximized(), s.maximized ? "minimize" : "maximize", { only: true, pressed: s.maximized }),
 			el("span", { class: `st-status ${s.status.tone}`, title: s.status.text, attrs: { role: "status", "aria-live": "polite" } }, s.status.text),
 			this.btn("Guardar", () => this.actions.save(), "save", { class: "primary" }), this.btn("Salir", () => this.actions.exit(), "x")];
@@ -112,14 +117,17 @@ export class StudioView {
 		if (!s.inspectorOpen) return [this.btn("Abrir inspector", () => this.actions.toggleInspector(), "chevron-right", { only: true, class: "st-flip" })];
 		if (s.inspector.kind === "actor") return [];
 		const object = s.inspector.kind === "object" ? s.inspector : null;
-		const controls = [["Clic derecho + mouse", "Mirar"], ["W A S D", "Avanzar y moverse de lado"], ["E / Q", "Subir / bajar"], ["Shift", "Más rápido"], ["Rueda", "Acercar (volando: velocidad)"], ["Botón central", "Desplazar"], ["Alt + clic", "Orbitar"], ["F", "Enfocar"], ["1-5", "Herramientas"]];
-		const speed = Math.log(Math.max(.5, Math.min(60, s.camera.speed)) / .5) / Math.log(120);
+		const controls = [["Espacio", "Volar sin sostener nada"], ["Flechas", "Mover la cámara"], ["Clic derecho", "Mirar; corto, abre el menú"], ["Doble clic", "Viajar a ese lugar"], ["Shift + clic", "Que el personaje vaya ahí"], ["Tab", "Siguiente personaje"], ["F", "Enfocar"]];
 		return [el("div", { class: "st-inspector-head" }, el("strong", {}, object ? object.name : "Inspector"), this.btn("Contraer inspector", () => this.actions.toggleInspector(), "chevron-right", { only: true })),
 			el("div", { class: "st-inspector-body", attrs: { "data-scroll": "inspector" } }, object ? el("div", { class: "st-object" }, el("small", {}, object.type), el("div", { class: "st-row" }, this.btn("Enfocar", () => this.actions.focus(), "crosshair"), this.btn("Deseleccionar", () => this.actions.deselect()))) : el("p", {}, "Elegí un personaje en el mapa o en la lista."),
-			el("strong", { class: "st-section-title" }, "Controles"), el("div", { class: "st-controls" }, ...controls.flatMap(([key, text]) => [el("kbd", {}, key), el("span", {}, text)])), el("strong", { class: "st-section-title" }, "Cámara"),
-			slider({ label: "Velocidad", min: 0, max: 1, step: .001, value: speed, format: v => `${(.5 * Math.pow(120, v)).toFixed(1).replace(".", ",")} m/s`, onInput: v => this.actions.setCamera({ speed: .5 * Math.pow(120, v) }), onCommit: () => {} }),
+			el("strong", { class: "st-section-title" }, "Controles"), el("div", { class: "st-controls" }, ...controls.flatMap(([key, text]) => [el("kbd", {}, key), el("span", {}, text)])), this.btn("Ver todos los atajos", () => this.actions.toggleHelp()), el("strong", { class: "st-section-title" }, "Cámara"), ...this.cameraControls(s))];
+	}
+	private cameraControls(s: StudioState) {
+		const speed = Math.log(Math.max(.5, Math.min(60, s.camera.speed)) / .5) / Math.log(120);
+		return [slider({ label: "Velocidad", min: 0, max: 1, step: .001, value: speed, format: v => `${(.5 * Math.pow(120, v)).toFixed(1).replace(".", ",")} m/s`, onInput: v => this.actions.setCamera({ speed: .5 * Math.pow(120, v) }), onCommit: () => {} }),
 			slider({ label: "Sensibilidad", min: .03, max: .6, step: .01, value: s.camera.sensitivity, format: v => `${Math.round(v / .15 * 100)} %`, onInput: v => this.actions.setCamera({ sensitivity: v }), onCommit: () => {} }),
-			this.toggle("Movimiento suave", s.camera.smooth, () => this.actions.setCamera({ smooth: !s.camera.smooth })), this.toggle("Invertir eje vertical", s.camera.invertY, () => this.actions.setCamera({ invertY: !s.camera.invertY })))];
+			this.toggle("Movimiento suave", s.camera.smooth, () => this.actions.setCamera({ smooth: !s.camera.smooth })), this.toggle("Invertir eje vertical", s.camera.invertY, () => this.actions.setCamera({ invertY: !s.camera.invertY })),
+			segmented("Dispositivo", s.camera.device, [{ id: "auto", label: "Auto" }, { id: "mouse", label: "Mouse" }, { id: "touchpad", label: "Touchpad" }], device => this.actions.setCamera({ device }))];
 	}
 	private transport(s: StudioState) {
 		const t = s.transport; if (!t) return [];
@@ -130,9 +138,24 @@ export class StudioView {
 	}
 	private sight(s: StudioState) {
 		const panel = this.popover && el("div", { class: "st-popover" }, s.levels.length > 1 && field("Planta", select({ label: "Planta", key: "level", value: String(s.sight.level), choices: s.levels.map((label, i) => ({ value: String(i), label })), onPick: v => this.actions.setSight({ level: Number(v) }) })),
-			...([["Ocultar techos", "roofsHidden"], ["Niebla", "fog"], ["Grilla", "grid"], ["Mi personaje", "avatar"]] as const).map(([label, key]) => this.toggle(label, s.sight[key], () => this.actions.setSight({ [key]: !s.sight[key] }))));
+			...([["Ocultar techos", "roofsHidden"], ["Niebla", "fog"], ["Grilla", "grid"], ["Mi personaje", "avatar"]] as const).map(([label, key]) => this.toggle(label, s.sight[key], () => this.actions.setSight({ [key]: !s.sight[key] }))), el("strong", { class: "st-section-title" }, "Cámara"), ...this.cameraControls(s));
 		return [panel, this.btn("Vista", () => { this.popover = !this.popover; if (this.state) this.render(this.state); }, "eye", { pressed: this.popover })];
 	}
+	private helpSheet() {
+		if (!this.help) return [];
+		const backdrop = el("div", { class: "st-help-backdrop" });
+		backdrop.addEventListener("pointerdown", event => { if (event.target === backdrop) this.closeHelp(); });
+		const columns: [string, [string, string][]][] = [
+			["Con mouse", [["Espacio", "Volar: mirás moviendo el mouse"], ["Clic derecho", "Volar mientras lo sostenés"], ["Rueda", "Acercar; volando, velocidad"], ["Botón central", "Desplazar"], ["Alt + clic", "Orbitar"], ["Alt + clic der.", "Acercar de a poco"], ["Doble clic", "Viajar o enfocar"], ["Clic der. corto", "Menú rápido"], ["Shift + clic", "Que el personaje vaya ahí"]]],
+			["Sin mouse", [["Espacio", "Volar: W A S D, E y Q"], ["Flechas", "Volando, mirar"], ["Enter", "Volando, clic en la cruz"], ["Flechas", "Sin volar, mover la cámara"], ["Ctrl + flechas", "Orbitar"], ["Re Pág / Av Pág", "Subir y bajar"], ["+ / −", "Acercar y alejar"], ["Dos dedos", "Orbitar; con Shift, desplazar"], ["Pellizco", "Acercar"]]],
+			["Herramientas", [["Q W E R", "Mano, mover, rotar, escalar"], ["T / V", "Ruta / seleccionar"], ["Tab", "Siguiente personaje"], ["F", "Enfocar"], ["Shift + F", "Seguir al personaje"], ["Ctrl + P", "Probar o detener"], ["X", "Ejes propios o del mapa"], ["G / H", "Grilla / lista"], ["Shift + Espacio", "Maximizar el mapa"], ["Ctrl + Z", "Deshacer"]]],
+		];
+		backdrop.append(el("div", { class: "st-help-sheet", attrs: { role: "dialog", "aria-label": "Atajos" } }, ...columns.map(([title, rows]) => el("div", {}, el("strong", {}, title), el("div", { class: "st-controls" }, ...rows.flatMap(([key, text]) => [el("kbd", {}, key), el("span", {}, text)]))))));
+		return [backdrop];
+	}
+	toggleHelp() { this.help = !this.help; if (this.state) this.render(this.state); }
+	closeHelp() { if (!this.help) return false; this.help = false; if (this.state) this.render(this.state); return true; }
+
 	closePopover() { if (!this.popover) return false; this.popover = false; if (this.state) this.render(this.state); return true; }
 	updateOrientation(yaw: number, pitch: number, view: SceneViewName) { this.gizmo?.update(yaw, pitch, view); }
 	showSpeed(speed: number, flying: boolean) {

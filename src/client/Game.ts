@@ -173,6 +173,7 @@ export class Game {
 	inputEvents = new AbortController();
 	editorClipboard!: EditorClipboard;
 	editorHistory!: EditorCommandHistory;
+	editorToolStrip?: { dispose(): void };
 	prefabManager!: PrefabManager;
 	editorSelection!: EditorSelectionManager;
 	observerCamera: ObserverCamera | null = null;
@@ -1239,6 +1240,7 @@ export class Game {
 	}
 
 	dispose() {
+		this.editorToolStrip?.dispose();
 		this.raceRuntime.reset();
 		this.actorStudio?.dispose();
 		this.actorPanel?.dispose();

@@ -431,9 +431,10 @@ export class EditorExplorer {
 		const toolbar = document.createElement("div");
 		toolbar.style.cssText = `
 			display: flex;
-			flex-wrap: wrap;
-			gap: 6px;
-			padding: 8px 12px;
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			gap: 4px;
+			padding: 8px;
 			background: rgba(255, 255, 255, 0.04);
 			border-bottom: 1px solid #444;
 			flex-shrink: 0;
@@ -510,13 +511,13 @@ export class EditorExplorer {
 		// Botón Duplicar (Portapapeles gestionado por atajos universales Ctrl+C / Ctrl+V)
 		const btnDuplicate = createBtn("Duplicar", "Duplica el elemento o grupo actual con nuevos UUIDs (Ctrl+D)", () => this.handleDuplicate());
 		btnDuplicate.dataset.editorAction = "duplicate";
-		const btnDeleteSelection = createBtn("🗑 Eliminar", "Elimina los objetos seleccionados del mapa (Supr)", () => this.handleDeleteSelection(), "#7f1d1d");
+		const btnDeleteSelection = createBtn("Eliminar", "Elimina los objetos seleccionados del mapa (Supr)", () => this.handleDeleteSelection(), "#7f1d1d");
 		this.btnDeleteSelection = btnDeleteSelection;
 		btnDeleteSelection.disabled = !(this.game?.editorSelection?.getCount?.() ?? (this.selectedNodeId ? 1 : 0));
 		btnDeleteSelection.dataset.editorAction = "delete";
 
 		// Botones Prefab
-		const btnSavePrefab = createBtn("⭐ Prefab", "Guarda el grupo seleccionado como un prefab persistente", () => this.handleSavePrefab());
+		const btnSavePrefab = createBtn("A prefab", "Guarda el grupo seleccionado como un prefab persistente", () => this.handleSavePrefab());
 		const btnExport = createBtn("📤 Exp", "Exporta el grupo seleccionado como JSON descargable", () => this.handleExportJson());
 		const btnImport = createBtn("📥 Imp", "Importa un archivo JSON de prefab", () => this.handleImportJson());
 		btnSavePrefab.dataset.editorAction = "save-prefab";
@@ -529,18 +530,21 @@ export class EditorExplorer {
 			throw new Error("Las herramientas del editor de escritorio no coinciden con el catálogo de acciones");
 		}
 
-		toolbar.appendChild(btnNewGroup);
-		toolbar.appendChild(btnNewSubgroup);
-		toolbar.appendChild(btnGroupSelection);
-		toolbar.appendChild(btnUngroup);
-		toolbar.appendChild(btnDecouple);
-		toolbar.appendChild(this.btnToggleCoupling);
-		toolbar.appendChild(this.btnTogglePivotEdit);
-		toolbar.appendChild(btnDuplicate);
-		toolbar.appendChild(btnDeleteSelection);
-		toolbar.appendChild(btnSavePrefab);
-		toolbar.appendChild(btnExport);
-		toolbar.appendChild(btnImport);
+		const more = createBtn("Más", "Más acciones", () => {
+			const items: RowMenuItem[] = [
+				{ label: "Nuevo grupo", disabled: btnNewGroup.disabled, run: () => btnNewGroup.click() },
+				{ label: "Nuevo subgrupo", disabled: btnNewSubgroup.disabled, run: () => btnNewSubgroup.click() },
+				{ label: "Desagrupar", disabled: btnUngroup.disabled, run: () => btnUngroup.click() },
+				{ label: "Sacar del grupo", disabled: btnDecouple.disabled, run: () => btnDecouple.click() },
+				{ label: `Mostrar conexiones: ${this.groupManager.isCouplingMode() ? "sí" : "no"}`, disabled: this.btnToggleCoupling.disabled, run: () => this.btnToggleCoupling.click() },
+				{ label: `Mover solo el centro: ${this.groupManager.isPivotEditMode() ? "sí" : "no"}`, disabled: this.btnTogglePivotEdit.disabled, run: () => this.btnTogglePivotEdit.click() },
+				{ label: "Exportar a archivo", disabled: btnExport.disabled, run: () => btnExport.click() },
+				{ label: "Importar de archivo", disabled: btnImport.disabled, run: () => btnImport.click() },
+			];
+			const rect = more.getBoundingClientRect();
+			openRowMenu({ x: rect.left, y: rect.bottom, items, returnFocus: more });
+		});
+		for (const button of [btnGroupSelection, btnDuplicate, btnDeleteSelection, btnSavePrefab, more]) { button.style.flex = "0 0 auto"; button.style.padding = "5px 6px"; toolbar.appendChild(button); }
 		this.sceneContentContainer.appendChild(toolbar);
 
 		// ── Buscador ───────────────────────────────────────────────────────────

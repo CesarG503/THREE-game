@@ -1,3 +1,4 @@
+import { EditorToolStrip } from "../editor/EditorToolStrip";
 import { startRelativeSequence, stepRelativeSequence } from "../utils/RelativeMotion";
 import { applySavedOpacity } from "../map/savedOpacity";
 import { trackEngine } from "../platform/telemetry";
@@ -60,6 +61,7 @@ export function setupEditorUI(this: any) {
 	};
 	quick.appendChild(observerButton);
 	document.body.appendChild(quick);
+	this.editorToolStrip = new EditorToolStrip(this);
 	const aerialStatus = document.createElement("div");
 	aerialStatus.id = "aerial-grid-status";
 	aerialStatus.style.cssText = `

@@ -2,9 +2,9 @@
 
 export type GamesView = "classic" | "discover";
 /** What someone without a saved preference sees in the games section. */
-export const DEFAULT_GAMES_VIEW: GamesView = "classic";
+export const DEFAULT_GAMES_VIEW: GamesView = "discover";
 /** Whether "Publicar en descubrir" starts checked when creating a map. */
-export const PUBLISH_NEW_MAPS_BY_DEFAULT = true;
+export const PUBLISH_NEW_MAPS_BY_DEFAULT = false;
 
 const GAMES_VIEW_KEY = "viper.gamesView";
 

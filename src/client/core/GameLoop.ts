@@ -1076,7 +1076,8 @@ export function animate(this: any) {
 	this.constructionMenu?.terrainPanel?.worldEditor?.update();
 	// Camera gallery preview: drawn into a corner and copied out before the main frame overwrites it.
 	this.cameraPreviewStage?.render(rawDt);
-	this.sceneManager.updateAdaptiveRenderScale(rawDt);
+	// Resizing the picture is a visible hitch: not while something is being dragged.
+	if (!this.interaction?.state?.endsWith("-drag")) this.sceneManager.updateAdaptiveRenderScale(rawDt);
 	this.sceneManager.renderer.clear();
 	const cameraPreviewCoversWorld = Boolean(
 		this.cameraPreviewStage?.active &&

@@ -51,8 +51,10 @@ export class StillBatches {
     return { mesh, matrix: mesh.matrixWorld.clone(), geometry: mesh.geometry, pos: mesh.geometry.attributes.position.version, uv: mesh.geometry.attributes.uv?.version ?? -1, material, version: material.version, color: material.color.clone(), map, mapVersion: map?.version ?? -1, transform: map ? map.matrix.clone() : new THREE.Matrix3(), cast: mesh.castShadow, receive: mesh.receiveShadow, look: LOOKS.map(i => look(material, i)) };
   }
 
-  /** Runs for every piece in every frame: only comparisons, `eligible` has already said the rest. */
+  /** Runs for every piece in every frame: only comparisons, `eligible` has already said the rest.
+   * A piece that only moved follows inside its batch: taking a whole house out would draw it piece by piece while it is dragged. */
   private unchanged(entry: Entry) {
+    let moved = false;
     const object = entry.object, data = object.userData;
     if (data.logicProperties?.sequences?.length || data.logicProperties?.waypoints || data.textureSettings?.subsurface?.enabled === true) return false;
     if (object.parent !== this.scene || !object.userData.isEditableMapObject || object.layers.mask !== 1 || object.renderOrder !== 0 || Object.hasOwn(object, "onBeforeRender") || ((object as THREE.Mesh).isMesh ? entry.parts.length !== 1 || object.children.length !== 0 : object.userData.mapObjectType !== "stairs" || object.children.length !== entry.parts.length)) return false;
@@ -61,8 +63,14 @@ export class StillBatches {
       const p = entry.parts[i], mesh = p.mesh, m = mesh.material as THREE.MeshStandardMaterial, t = m?.map;
       if (mesh !== object && object.children[i] !== mesh) return false;
       if (t?.matrixAutoUpdate) t.updateMatrix();
-      if (!mesh.visible || mesh.children.length || !p.matrix.equals(mesh.matrixWorld) || p.geometry !== mesh.geometry || p.pos !== mesh.geometry.attributes.position.version || p.uv !== (mesh.geometry.attributes.uv?.version ?? -1) || p.material !== m || p.version !== m.version || !p.color.equals(m.color) || p.map !== t || p.mapVersion !== (t?.version ?? -1) || (t && !p.transform.equals(t.matrix)) || p.cast !== mesh.castShadow || p.receive !== mesh.receiveShadow || m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return false;
+      if (!mesh.visible || mesh.children.length || p.geometry !== mesh.geometry || p.pos !== mesh.geometry.attributes.position.version || p.uv !== (mesh.geometry.attributes.uv?.version ?? -1) || p.material !== m || p.version !== m.version || !p.color.equals(m.color) || p.map !== t || p.mapVersion !== (t?.version ?? -1) || (t && !p.transform.equals(t.matrix)) || p.cast !== mesh.castShadow || p.receive !== mesh.receiveShadow || m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return false;
       for (const at of LOOKS) if (p.look[at] !== look(m, at)) return false;
+      if (!p.matrix.equals(mesh.matrixWorld)) moved = true;
+    }
+    if (moved) {
+      // Mirrored pieces need their faces the other way round, and that is per material.
+      if (!entry.batch || entry.parts.some((p) => !(p.mesh.matrixWorld.determinant() > 0))) return false;
+      for (const p of entry.parts) { p.matrix.copy(p.mesh.matrixWorld); entry.batch.mesh.setMatrixAt(p.id!, this.place(p.matrix)); }
     }
     return true;
   }
@@ -88,6 +96,8 @@ export class StillBatches {
     return { mesh, material, map, entries: new Set(), vertices, indices, usedVertices: 0, usedIndices: 0, instances: 0, capacity: 4, wasteVertices: 0, wasteIndices: 0 };
   }
 
+  private place(matrix: THREE.Matrix4) { return this.local.multiplyMatrices(this.inverse.copy(this.scene.matrixWorld).invert(), matrix); }
+
   private add(entry: Entry, batch: Batch) {
     for (const p of entry.parts) {
       const g = p.geometry.clone(), v = g.attributes.position.count, n = g.index?.count ?? 0;
@@ -102,7 +112,7 @@ export class StillBatches {
       }
       if (batch.instances === batch.capacity) { batch.capacity *= 2; batch.mesh.setInstanceCount(batch.capacity); }
       p.geometryId = batch.mesh.addGeometry(g); g.dispose();
-      p.id = batch.mesh.addInstance(p.geometryId); batch.mesh.setMatrixAt(p.id, this.local.multiplyMatrices(this.inverse.copy(this.scene.matrixWorld).invert(), p.matrix)); batch.mesh.setColorAt(p.id, p.color);
+      p.id = batch.mesh.addInstance(p.geometryId); batch.mesh.setMatrixAt(p.id, this.place(p.matrix)); batch.mesh.setColorAt(p.id, p.color);
       batch.usedVertices += v; batch.usedIndices += n; batch.instances++;
     }
     entry.batch = batch; batch.entries.add(entry);

@@ -23,8 +23,11 @@ test('still batches preserve editable objects across render passes', async () =>
     assert.ok(objects.every(o => o.visible)); assert.equal(batch().visible, false);
     const expected = new THREE.Vector2().fromBufferAttribute(objects[0].geometry.attributes.uv, 0); source.updateMatrix(); expected.applyMatrix3(source.matrix);
     const actual = new THREE.Vector2().fromBufferAttribute(batch().geometry.attributes.uv, 0); assert.ok(expected.distanceTo(actual) < 1e-6);
+    // What only moves follows inside its batch; mirrored, it has to leave.
+    const has = (x) => { const m = new THREE.Matrix4(); return [0, 1, 2, 3].some((i) => { batch().getMatrixAt(i, m); return m.elements[12] === x; }); };
     objects[0].position.x = 2;
-    render(1400, () => assert.equal(objects[0].visible, true));
+    render(1400, () => { assert.equal(objects[0].visible, false); assert.ok(has(2)); });
+    objects[0].scale.x = -1; render(1450, () => assert.equal(objects[0].visible, true)); objects[0].scale.x = 1;
     objects[1].material.color.set('red'); render(1500, () => assert.equal(objects[1].visible, true));
     objects[2].material.map = new THREE.Texture(); render(1600, () => assert.equal(objects[2].visible, true));
     objects[3].visible = false; render(1700); assert.equal(batch(), undefined);

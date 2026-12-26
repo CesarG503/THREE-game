@@ -82,7 +82,9 @@ export class MapObjectItem extends Item {
     this.textureSettings = normalizeTextureSettings(textureSettings);
     this.logicProperties = null;
 
-    this.iconPath = this.generateIcon();
+    // Drawn when the inventory asks for it: a building creates a thousand pieces that never show an icon.
+    let icon: string | null = null;
+    Object.defineProperty(this, "iconPath", { configurable: true, enumerable: true, get: () => (icon ??= this.generateIcon()), set: (value: string) => { icon = value; } });
 
     this.uuid = THREE.MathUtils.generateUUID();
   }

@@ -640,10 +640,11 @@ export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
 	}
 }
 
-export function _loadSingleMapObject(this: any, data: any) {
+/** `isNew`: the id was just created, so there is no earlier version to look for in the whole scene. */
+export function _loadSingleMapObject(this: any, data: any, isNew = false) {
 	if (!data || !data.type || data.type === "group_pivot") return;
 
-	if (data.uuid) {
+	if (data.uuid && !isNew) {
 		this.deleteObjectByUuid(data.uuid, true);
 	}
 

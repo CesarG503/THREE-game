@@ -184,7 +184,7 @@ export class DuplicateCommand implements EditorCommand {
 			// 2. Instanciar objetos físicos reales mediante el flujo correspondiente de MapObjectItem
 			this.batch(() => {
 				for (const objData of this.payload.objectsData) {
-					if (objData.type !== "group_pivot") this.game._loadSingleMapObject(objData);
+					if (objData.type !== "group_pivot") this.game._loadSingleMapObject(objData, true);
 				}
 			});
 

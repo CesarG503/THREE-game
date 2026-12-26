@@ -29,7 +29,7 @@ async function run(file) {
   const ok = code === 0 && count("fail") === 0 && count("skipped") === 0;
   if (!ok) failed++;
   console.log(`${ok ? "ok  " : "FAIL"} ${file} pass=${count("pass")} fail=${count("fail")} skipped=${count("skipped")} ${((Date.now() - started) / 1000).toFixed(1)}s`);
-  if (!ok) console.log(text);
+  if (!ok) console.log(text.replace(/base64,[\w+\/=]+/g, "…"));
 }
 
 try {

@@ -16,7 +16,7 @@ test("conexión, presencia, reconexión, ajustes, invitaciones y búsquedas", as
 	globalThis.setTimeout = (fn, delay) => { const id = ++timerId; timers.set(id, { fn, delay }); return id; };
 	globalThis.clearTimeout = (id) => timers.delete(id);
 	Math.random = () => 0.5;
-	globalThis.window = { location: { protocol: "https:", host: "example.test" } };
+	globalThis.window = { addEventListener() {}, dispatchEvent() {}, location: { protocol: "https:", host: "example.test" } };
 	globalThis.localStorage = { getItem: () => JSON.stringify({ session: { token: "secret", expiresAt: "2099-01-01" } }), removeItem() {} };
 	const sockets = [];
 	globalThis.WebSocket = class {

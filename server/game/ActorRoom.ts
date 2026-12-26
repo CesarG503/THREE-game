@@ -3,7 +3,7 @@ import {
   type ActorChoiceResult, type ActorDefinition,
 } from "../shared/actorContract.js"
 import { ActorTalk } from "../shared/actorTalk.js"
-import type { ActorCloseReason, ActorNetState, ActorServerOp } from "../shared/actorNet.js"
+import { moverSignals, type ActorCloseReason, type ActorNetState, type ActorServerOp } from "../shared/actorNet.js"
 
 export interface ActorRoomIO {
   send(playerId: string, op: ActorServerOp): void
@@ -27,6 +27,9 @@ const TALK_DISTANCE = 6
 const LEAVE_DISTANCE = 9
 const SILENCE_MS = 120_000
 const SIGNALS_PER_SECOND = 10
+const PRESSES_PER_SECOND = 4
+/** Beyond the edge of the piece: F reaches 3 m, plus network delay. */
+const PRESS_DISTANCE = 6
 const VERTICAL_SPEED = 30
 const POSITION_SLACK = 2
 
@@ -41,6 +44,13 @@ export class ActorRoom {
   private states = new Map<string, { state: ActorNetState; at: number }>()
   private talks = new Map<string, Talk>()
   private signalTimes: number[] = []
+  /** Pieces that move others when used, and how far from their centre they can be used. */
+  private movers = new Map<string, { x: number; z: number; reach: number }>()
+  /** What each signal leaves somewhere other than its place, and what it brings back. */
+  private leaves = new Map<string, { piece: string; away: boolean }[]>()
+  /** The last order of every piece that is not in its place, for whoever joins later. */
+  private away = new Map<string, string>()
+  private pressTimes = new Map<string, number[]>()
   private hostId: string | null = null
 
   constructor(private io: ActorRoomIO, private now: () => number = Date.now) {}
@@ -51,7 +61,10 @@ export class ActorRoom {
   /** The actors as they are in the room's map. Everything clients ask is checked against this. */
   load(objects: unknown): void {
     this.actors.clear()
+    this.movers.clear()
+    this.leaves.clear()
     if (!Array.isArray(objects)) return
+    this.loadMovers(objects)
     for (const object of objects) {
       if (this.actors.size >= ACTOR_LIMITS.actorsPerMap) break
       const id = object?.uuid
@@ -60,13 +73,41 @@ export class ActorRoom {
     }
   }
 
+  private loadMovers(objects: any[]) {
+    const signals = new Set<string>()
+    for (const object of objects) {
+      const id = object?.uuid
+      if (typeof id !== "string" || !id || id.length > 100) continue
+      for (const signal of moverSignals(object)) signals.add(signal)
+      const sequences = object.logicProperties?.sequences
+      if (Array.isArray(sequences)) for (const sequence of sequences) {
+        const end = Array.isArray(sequence?.waypoints) ? sequence.waypoints.at(-1) : null
+        if (!end) continue
+        const away = [end.x, end.y, end.z, end.turn].some((n) => typeof n === "number" && Math.abs(n) > 1e-3)
+        for (const signal of moverSignals({ logicProperties: { sequences: [sequence] } })) {
+          const list = this.leaves.get(signal)
+          if (list) list.push({ piece: id, away }); else this.leaves.set(signal, [{ piece: id, away }])
+        }
+      }
+    }
+    for (const object of objects) {
+      const { x, z } = object?.pos ?? {}
+      if (!signals.has(object?.uuid) || !Number.isFinite(x) || !Number.isFinite(z)) continue
+      const size = object.originalScale, half = Math.hypot(Number(size?.x) || 0, Number(size?.z) || 0) / 2
+      this.movers.set(object.uuid, { x, z, reach: PRESS_DISTANCE + Math.min(half, 100) })
+    }
+  }
+
   join(playerId: string): void {
     this.players.add(playerId)
     if (!this.hostId) { this.hostId = playerId; this.announce(); return }
     this.io.send(playerId, this.hostMessage())
+    // Lifts that are at another floor go there on this screen too.
+    for (const signal of new Set(this.away.values())) this.io.send(playerId, { op: "signal", signal })
   }
   leave(playerId: string): void {
     if (!this.players.delete(playerId)) return
+    this.pressTimes.delete(playerId)
     for (const [actorId, talk] of [...this.talks]) if (talk.playerId === playerId) this.close(actorId, "lost")
     if (this.hostId !== playerId) return
     this.hostId = this.players.values().next().value ?? null
@@ -186,14 +227,27 @@ export class ActorRoom {
 
   signal(playerId: string, actorId: unknown, signal: unknown): void {
     const actor = playerId === this.hostId && typeof actorId === "string" ? this.actors.get(actorId) : undefined
-    if (actor && typeof signal === "string" && actor.signals.has(signal)) this.emit(signal)
+    if (actor && typeof signal === "string" && (actor.signals.has(signal) || this.movers.has(signal))) this.emit(signal)
   }
-  private emit(signal: string) {
+  /** A door or a lift button used by a player, who already sees it move. Everything else a button does stays on each screen. */
+  press(playerId: string, signal: unknown): void {
+    const mover = typeof signal === "string" ? this.movers.get(signal) : undefined
+    if (!mover || typeof signal !== "string" || !this.players.has(playerId) || !this.io.playing(playerId)) return
+    // Height does not count: the buttons inside a lift travel with it.
+    const at = this.io.position(playerId), now = this.now()
+    if (!at || Math.hypot(at.x - mover.x, at.z - mover.z) > mover.reach) return
+    const recent = (this.pressTimes.get(playerId) ?? []).filter((time) => now - time < 1000)
+    if (recent.length >= PRESSES_PER_SECOND) return
+    this.pressTimes.set(playerId, [...recent, now])
+    this.emit(signal, playerId)
+  }
+  private emit(signal: string, except: string | null = null) {
     const at = this.now()
     this.signalTimes = this.signalTimes.filter((time) => at - time < 1000)
     if (!signal || this.signalTimes.length >= SIGNALS_PER_SECOND) return
     this.signalTimes.push(at)
-    this.broadcast({ op: "signal", signal })
+    for (const { piece, away } of this.leaves.get(signal) ?? []) if (away) this.away.set(piece, signal); else this.away.delete(piece)
+    this.broadcast({ op: "signal", signal }, except)
   }
   say(playerId: string, actorId: unknown, text: unknown, seconds: unknown): void {
     const actor = playerId === this.hostId && typeof actorId === "string" ? this.actors.get(actorId) : undefined

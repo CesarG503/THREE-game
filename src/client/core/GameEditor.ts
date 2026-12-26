@@ -1079,6 +1079,7 @@ export function triggerButton(this: any, buttonObj: any) {
 	const props = buttonObj.userData.logicProperties;
 	if (props.oneShot) props.triggered = true;
 
+	this.actorSystem?.shareTrigger(buttonObj.userData.uuid);
 	this.emitSignal(buttonObj.userData.uuid);
 	completeFromLocalTrigger(this, buttonObj);
 }
@@ -1138,6 +1139,7 @@ export function updateCollisionLogic(this: any, dt: number) {
 				if (props.triggerOnEnter || props.triggerOnTouch) {
 					this.raceRuntime?.enterZone(obj);
 					console.log("Interactive Collision Triggered:", obj.userData.uuid);
+					this.actorSystem?.shareTrigger(obj.userData.uuid);
 					this.emitSignal(obj.userData.uuid);
 					completeFromLocalTrigger(this, obj);
 				}

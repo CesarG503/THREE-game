@@ -10,7 +10,7 @@ import { ActorNet, type ActorRole } from "./ActorNet";
 import { ActorReactions } from "./ActorReactions";
 import { ActorRunner, type ActorWorld } from "./ActorRunner";
 import { ACTOR_OBJECT_TYPE, MAIN_ROUTINE_ID, normalizeActor, normalizePlaces, type ActorAction, type ActorChoiceResult, type ActorDefinition, type ActorReaction, type ActorReactionEffect, type ActorShot } from "../../../server/shared/actorContract";
-import type { ActorNetState } from "../../../server/shared/actorNet";
+import { moverSignals, type ActorNetState } from "../../../server/shared/actorNet";
 import { trackEngine } from "../platform/telemetry";
 import { findEmote } from "../character/emotes/emoteConfig";
 import type { EmoteClip } from "../character/emotes/emote.types";
@@ -95,6 +95,9 @@ export class ActorSystem {
 	private doorAsked = new WeakMap<THREE.Object3D, number>();
 	private sinceFullSend = 0;
 	private fromServer = false;
+	/** Doors, lift buttons: what moves pieces of the map when used. */
+	private movers = new Set<string>();
+	private shared: string | null = null;
 	readonly net: ActorNet;
 
 	constructor(private game: any) {
@@ -111,8 +114,20 @@ export class ActorSystem {
 			say: (actorId, text, seconds) => { for (const cb of [...this.sayListeners]) cb(actorId, text, seconds); },
 			interact: (actorId) => { this.actors.get(actorId)?.reactions.interact(); },
 			heard: (signal) => { for (const entry of [...this.actors.values()]) entry.reactions.signal(signal); },
-			mapObjects: () => [...this.actors].map(([uuid, { object }]) => ({ type: ACTOR_OBJECT_TYPE, uuid, logicProperties: { actor: object.userData.logicProperties?.actor } })),
+			mapObjects: () => [...this.moverPieces(), ...[...this.actors].map(([uuid, { object }]) => ({ type: ACTOR_OBJECT_TYPE, uuid, logicProperties: { actor: object.userData.logicProperties?.actor } }))],
 		});
+	}
+	private *moverPieces() {
+		for (const [uuid, { position, userData }] of this.objects) {
+			const sequences = (userData.logicProperties?.sequences ?? []).filter((item: any) => item.relative);
+			if (sequences.length || this.movers.has(uuid)) yield { type: userData.mapObjectType, uuid, pos: { x: position.x, y: position.y, z: position.z }, originalScale: userData.originalScale, logicProperties: { sequences } };
+		}
+	}
+	/** The player is about to use something: the others see it too if it moves pieces of the map. */
+	shareTrigger(uuid: string): void {
+		if (!this.simulating || !this.net.online || !this.movers.has(uuid)) return;
+		this.net.send({ op: "press", signal: uuid });
+		this.shared = uuid;
 	}
 	/** Only one client decides; the rest show it. */
 	private get deciding() { return this.net.role === "solo" || this.net.role === "host"; }
@@ -270,7 +285,9 @@ export class ActorSystem {
 	onSignal(name: string) {
 		if (!this.simulating) return;
 		// A button pressed on a guest's screen: the host is the one that reacts.
-		if (this.net.role === "guest") { if (!this.fromServer) this.net.send({ op: "heard", signal: name }); return; }
+		const told = this.shared === name;
+		this.shared = null;
+		if (this.net.role === "guest") { if (!this.fromServer && !told) this.net.send({ op: "heard", signal: name }); return; }
 		for (const entry of [...this.actors.values()]) entry.reactions.signal(name);
 	}
 
@@ -532,7 +549,7 @@ export class ActorSystem {
 			for (const entry of this.actors.values()) this.goHome(entry);
 		}
 		// Editing is not a shared match: "Probar" and a run from the editor stay on this screen.
-		if (simulating && this.game.gameMode !== "editor" && this.actors.size) this.net.update(dt);
+		if (simulating && this.game.gameMode !== "editor" && (this.actors.size || this.movers.size)) this.net.update(dt);
 		for (const [uuid, entry] of this.actors) {
 			if (simulating && !this.deciding) this.showRemote(entry, dt); else this.updateActor(uuid, entry, dt);
 		}
@@ -584,6 +601,7 @@ export class ActorSystem {
 		if (!scene || !this.game.world) return;
 		this.objects.clear();
 		for (const object of scene.children) if (typeof object.userData.uuid === "string") this.objects.set(object.userData.uuid, object);
+		this.movers = new Set([...this.objects.values()].flatMap((object) => moverSignals(object.userData)));
 		this.doors = this.actors.size ? [...this.objects.values()].filter((object) => doorOf(object)?.characters) : [];
 		for (const [uuid, entry] of this.actors) if (this.objects.get(uuid) !== entry.object) this.remove(uuid, entry);
 		for (const key of this.reservations.keys()) if (!this.objects.has(key.split(":")[0]!)) this.reservations.delete(key);

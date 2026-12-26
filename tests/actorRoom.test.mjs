@@ -124,3 +124,36 @@ test('load tolerates malformed objects and caps the actor count', () => {
   s.room.update('one', [state('a23'), state('a24')]);
   assert.deepEqual(s.messages('two', 'states')[0].states.map((item) => item.id), ['a23']);
 });
+
+const stop = (y, extra = {}) => ({ type: 'move', x: 0, y, z: 0, ...extra });
+const lift = [
+  { type: 'interaction_button', uuid: 'go2', pos: { x: 5, y: 1, z: 0 }, originalScale: { x: 0.2, y: 0.2, z: 0.2 } },
+  { type: 'interaction_button', uuid: 'go0', pos: { x: 5, y: 1, z: 0 } }, { type: 'interaction_button', uuid: 'old', pos: { x: 5, y: 1, z: 0 } },
+  { type: 'wall', uuid: 'cabin', pos: { x: 5, y: 0, z: 0 }, logicProperties: { sequences: [{ relative: true, triggerSignals: ['go2'], waypoints: [stop(6)] }, { relative: true, triggerSignals: [{ id: 'go0', name: 'Botón' }], waypoints: [stop(0)] }] } },
+  { type: 'wall', uuid: 'classic', pos: { x: 5, y: 0, z: 0 }, logicProperties: { sequences: [{ triggerSignals: ['old'], waypoints: [stop(3)] }] } },
+];
+
+test('doors and lifts used by a player or a character reach everybody else, and ordinary buttons stay on each screen', () => {
+  const s = setup([actor(), ...lift]); ready(s);
+  s.positions.set('two', { x: 5, y: 7, z: 1 });
+  s.room.press('two', 'go2');
+  assert.deepEqual(s.messages('one', 'signal'), [{ op: 'signal', signal: 'go2' }]); assert.equal(s.messages('two', 'signal').length, 0);
+  s.room.press('two', 'old'); s.room.press('two', 'cabin'); s.room.press('two', 'kill_player'); s.room.press('two', null); s.room.press('nobody', 'go2');
+  assert.equal(s.messages('one', 'signal').length, 1);
+  s.clear(); s.positions.set('two', { x: 40, y: 0, z: 0 }); s.advance(2000); s.room.press('two', 'go2'); assert.equal(s.messages('one', 'signal').length, 0);
+  s.room.signal('one', 'actor', 'go2'); assert.equal(s.messages('one', 'signal').length, 1); assert.equal(s.messages('two', 'signal').length, 1);
+  s.clear(); s.room.signal('two', 'actor', 'go2'); s.room.signal('one', 'actor', 'old'); assert.equal(s.messages('one', 'signal').length, 0);
+});
+
+test('one player cannot flood the others with presses', () => {
+  const s = setup([actor(), ...lift]); ready(s); s.positions.set('two', { x: 5, y: 0, z: 0 });
+  for (let i = 0; i < 30; i++) s.room.press('two', 'go2');
+  assert.equal(s.messages('one', 'signal').length, 4); s.advance(1100); s.room.press('two', 'go2'); assert.equal(s.messages('one', 'signal').length, 5);
+});
+
+test('whoever joins later finds the lift where it is, also in a map without characters', () => {
+  const s = setup(lift); s.room.join('one'); s.positions.set('one', { x: 5, y: 0, z: 0 });
+  s.room.press('one', 'go2'); s.room.load(lift); s.room.join('two');
+  assert.deepEqual(s.messages('two').map((m) => m.op), ['host', 'signal']); assert.equal(s.messages('two', 'signal')[0].signal, 'go2');
+  s.room.leave('two'); s.clear(); s.room.press('one', 'go0'); s.room.join('two'); assert.equal(s.messages('two', 'signal').length, 0);
+});

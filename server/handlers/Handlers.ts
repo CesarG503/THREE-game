@@ -78,6 +78,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
       case "leave":    actors.endTalk(playerId, msg.actorId); break
       case "interact": actors.interact(playerId, msg.actorId); break
       case "heard":    actors.heard(playerId, msg.signal); break
+      case "press":    actors.press(playerId, msg.signal); break
       case "invite":   actors.invite(playerId, msg.actorId, msg.conversationId, msg.playerId); break
       case "signal":   actors.signal(playerId, msg.actorId, msg.signal); break
       case "say":      actors.say(playerId, msg.actorId, msg.text, msg.seconds); break

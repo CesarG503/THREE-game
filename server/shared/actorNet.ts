@@ -31,6 +31,8 @@ export type ActorClientOp =
   | { op: "leave"; actorId: string }
   | { op: "interact"; actorId: string }
   | { op: "heard"; signal: string }
+  /** Used a door, a lift button or anything else of the map that moves pieces everyone sees. */
+  | { op: "press"; signal: string }
   // Host only:
   | { op: "invite"; actorId: string; conversationId: string; playerId: string }
   | { op: "signal"; actorId: string; signal: string }
@@ -46,3 +48,13 @@ export type ActorServerOp =
   | { op: "say"; actorId: string; text: string; seconds: number }
   | { op: "interact"; actorId: string }
   | { op: "heard"; signal: string }
+
+/** Signals that start movements relative to a piece (doors, lifts), which every player has to see. */
+export function moverSignals(object: any): string[] {
+  const sequences = object?.logicProperties?.sequences, found: string[] = []
+  if (Array.isArray(sequences)) for (const sequence of sequences) {
+    if (!sequence?.relative || !Array.isArray(sequence.triggerSignals)) continue
+    for (const signal of sequence.triggerSignals) { const id = typeof signal === "string" ? signal : signal?.id; if (typeof id === "string" && id && id.length <= 100) found.push(id) }
+  }
+  return found
+}

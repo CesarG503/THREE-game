@@ -59,7 +59,8 @@ export function catalogSnapshot(): Promise<CatalogGame[]> {
     pending = loading.finally(() => { pending = null })
     void pending.catch(() => {})
   }
-  return cached ? Promise.resolve(cached) : pending.then((games) => cached === games ? games : catalogSnapshot())
+  // A slightly old list is fine while the new one loads; one from a quiet hour ago is not.
+  return cached && Date.now() < expires + 45_000 ? Promise.resolve(cached) : pending.then((games) => cached === games ? games : catalogSnapshot())
 }
 
 export async function catalogGameById(identifier: string) {

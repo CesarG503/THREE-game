@@ -66,7 +66,7 @@ class CatalogService {
     }
     const trending = [...visible].filter((g) => trendingScore(g) > 0).sort((a, b) => trendingScore(b) - trendingScore(a) || a.id.localeCompare(b.id))
     const newest = [...visible].filter((g) => Date.parse(g.publishedAt) >= Date.now() - 30 * DAY).sort((a, b) => b.publishedAt.localeCompare(a.publishedAt) || a.id.localeCompare(b.id))
-    if (allowed.length <= 12) add("all", visible)
+    if (allowed.length <= 12) add("all", [...visible].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt) || a.id.localeCompare(b.id)))
     else {
       const used = new Set<string>()
       const take = (games: CatalogGame[], limit: number) => { const selected = spreadCreators(games.filter((g) => !used.has(g.id)), limit); selected.forEach((g) => used.add(g.id)); return selected }

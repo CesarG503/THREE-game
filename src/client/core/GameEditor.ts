@@ -1295,6 +1295,8 @@ export function updateMovementLogic(this: any, dt: number) {
 				if (seq.relative) {
 					this.setObjectBodyType(obj, "kinematic");
 					stepRelativeSequence(obj, seq, dt, (id) => this.emitSignal(id));
+					// At rest it is a wall or a floor like any other.
+					if (!sequences.some((other: any) => other.active)) this.setObjectBodyType(obj, "fixed");
 					return;
 				}
 				seq.waypoints.forEach((wp: any) => normalizeMovementWaypoint(wp, obj));

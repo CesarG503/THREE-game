@@ -2,7 +2,7 @@ import type { PlatformPrefabDto } from "../../editor/prefabs/PrefabTypes";
 import { createRng, type Rng } from "../SeededRandom";
 import * as F from "./Furniture";
 import { alamedaBuilding, loneLift } from "./Buildings";
-import { miradorHouse } from "./Homes";
+import { cottage, miradorHouse } from "./Homes";
 import { Kit } from "./Kit";
 import { M } from "./Materials";
 import * as N from "./Nature";
@@ -14,6 +14,7 @@ const plant = (name: string, description: string, draw: Entry["draw"], ...tags: 
 
 const ENTRIES: Record<string, Entry> = {
 	mirador_house: home("Casa Mirador", "Dos plantas amuebladas de 11 × 8 m: sala de doble altura con escalera, cocina con isla, estudio, dos dormitorios, dos baños, galería y balcón.", miradorHouse, "casa", "moderna"),
+	cottage: home("Casita del cerezo", "Un ambiente de 7 × 5,6 m con techo de tejas a la vista, chimenea encendida, porche y jardín cercado.", cottage, "casa", "campo", "tejas"),
 	alameda_building: home("Edificio Alameda", "Cuatro plantas y azotea de ladrillo, 16 × 12 m: vestíbulo con café y biblioteca, cuatro departamentos, oficina compartida, escaleras y ascensor que funciona. Pesado: úsalo de a uno.", (k, r) => alamedaBuilding(k, r), "edificio", "ascensor", "ladrillo"),
 	alameda_empty: home("Edificio Alameda sin muebles", "El mismo edificio, con escaleras y ascensor, para amueblarlo a gusto. Más liviano.", (k, r) => alamedaBuilding(k, r, false), "edificio", "ascensor", "ladrillo"),
 	lift_4: home("Ascensor de 4 paradas", "Hueco completo con cabina, puertas y botones. Cada piso mide 3,2 m. Se llama y se maneja con F.", loneLift, "ascensor"),

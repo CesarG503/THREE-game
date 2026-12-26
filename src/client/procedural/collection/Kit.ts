@@ -18,7 +18,7 @@ export class Kit extends ArchitectureBuilder {
 		const p = new THREE.Vector3(x, y, z).applyMatrix4(this.frame);
 		const own = new THREE.Quaternion().setFromEuler(new THREE.Euler(extra.rot?.x ?? 0, extra.rot?.y ?? 0, extra.rot?.z ?? 0));
 		const e = new THREE.Euler().setFromQuaternion(own.premultiply(this.turn));
-		return super.part(type, name, round(p.x), round(p.y), round(p.z), originalScale, color, { ...extra, rot: { x: round(e.x), y: round(e.y), z: round(e.z) } });
+		return super.part(type, name, round(p.x), round(p.y), round(p.z), originalScale, color, { ...extra, rot: { x: exact(e.x), y: exact(e.y), z: exact(e.z) } });
 	}
 
 	/** Id of the last piece, to refer to it from the logic of another one. */
@@ -58,6 +58,9 @@ export class Kit extends ArchitectureBuilder {
 	/** Ball around its centre. */
 	ball(name: string, x: number, y: number, z: number, radius: number, f: Finish, o: Extra = {}): this { return this.solid("sphere", name, x, y, z, { x: radius * 2, y: radius * 2, z: radius * 2, radius }, f, o); }
 	steps(name: string, x: number, y: number, z: number, width: number, rise: number, run: number, f: Finish, yaw = 0): this { return this.solid("stairs", name, x, y + rise / 2, z, { x: width, y: rise, z: run }, f, { ry: yaw }); }
+
+	/** Solid triangle standing on `y`: `run` long and `rise` high at its start, descending along `yaw` (0 = +x). */
+	wedge(name: string, x: number, y: number, z: number, run: number, rise: number, thickness: number, f: Finish, yaw = 0): this { return this.solid("ramp", name, x, y + rise / 2, z, { x: thickness, y: rise, z: run }, f, { ry: yaw }); }
 
 	private solid(type: string, name: string, x: number, y: number, z: number, size: Part["originalScale"], f: Finish, o: Extra): this {
 		const logic = o.soft ? { ...o.logic, isTraversable: true } : o.logic;
@@ -99,4 +102,6 @@ export class Kit extends ArchitectureBuilder {
 }
 
 const round = (n: number): number => Math.round(n * 1e4) / 1e4 || 0;
+/** Angles keep more digits: a floor tilted by a rounded half turn makes the character controller stick. */
+const exact = (n: number): number => Math.round(n * 1e12) / 1e12 || 0;
 const rad = (deg = 0): number => THREE.MathUtils.degToRad(deg);

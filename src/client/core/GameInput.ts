@@ -224,27 +224,19 @@ export function setupGameInput(this: Game) {
 
 			if (openedCameraPanel) return;
 
-			let triggeredButton = false;
+			// The nearest one, which is the one showing the prompt.
+			let pressed: THREE.Object3D | null = null, reach = 9.0;
 			this.sceneManager.scene.children.forEach((obj: THREE.Object3D) => {
-				if (!triggeredButton && (obj.userData.mapObjectType === "interaction_button" || obj.userData.mapObjectType === "gravity_sphere")) {
-					const dSq = obj.position.distanceToSquared(charPos);
-					if (dSq < 9.0) {
-						const props = obj.userData.logicProperties;
-						if (props && (props.pulsationMode || props.holdTime === 0)) {
-							if (!props.oneShot || !props.triggered) {
-								if (obj.userData.mapObjectType === "gravity_sphere") {
-									this.triggerGravitySphere(obj);
-								} else {
-									this.triggerButton(obj);
-								}
-								triggeredButton = true;
-							}
-						}
-					}
-				}
+				const kind = obj.userData.mapObjectType, props = obj.userData.logicProperties;
+				if ((kind !== "interaction_button" && kind !== "gravity_sphere") || !props || !(props.pulsationMode || props.holdTime === 0) || (props.oneShot && props.triggered)) return;
+				const dSq = obj.position.distanceToSquared(charPos);
+				if (dSq < reach) { reach = dSq; pressed = obj; }
 			});
-
-			if (triggeredButton) return;
+			const target = pressed as THREE.Object3D | null;
+			if (target) {
+				if (target.userData.mapObjectType === "gravity_sphere") this.triggerGravitySphere(target); else this.triggerButton(target);
+				return;
+			}
 
 			const pickupResult = this.itemDropManager.tryPickupNearest(charPos);
 			if (pickupResult) {

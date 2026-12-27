@@ -45,11 +45,13 @@ export class StillShadow {
 	}
 
 	private copy(from: THREE.WebGLRenderTarget, to: THREE.WebGLRenderTarget): void {
-		const { renderer } = this, gl = renderer.getContext() as WebGL2RenderingContext, state = renderer.state as any;
+		const { renderer } = this, gl = renderer.getContext() as WebGL2RenderingContext;
 		const frame = (target: THREE.WebGLRenderTarget) => (renderer.properties.get(target) as any).__webglFramebuffer;
-		state.bindFramebuffer(gl.READ_FRAMEBUFFER, frame(from)); state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, frame(to));
+		// Straight to WebGL: three remembers what it last bound for reading, and binding a frame to draw on changes that behind its back.
+		gl.bindFramebuffer(gl.READ_FRAMEBUFFER, frame(from)); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, frame(to));
 		gl.blitFramebuffer(0, 0, from.width, from.height, 0, 0, to.width, to.height, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
-		state.bindFramebuffer(gl.FRAMEBUFFER, frame(this.light.shadow.map!));
+		// As it was: the shadow map, which is what three believes is bound.
+		gl.bindFramebuffer(gl.FRAMEBUFFER, frame(this.light.shadow.map!));
 	}
 
 	dispose(): void { this.kept?.depthTexture?.dispose(); this.kept?.dispose(); this.kept = null; this.key = ""; }

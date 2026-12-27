@@ -144,6 +144,7 @@ export class MapVisualZones {
   }
 
   private checked = -Infinity;
+  private loadedAt = 0;
   private checkedAt = new THREE.Vector3(Infinity, 0, 0);
   private loadNearby(now: number, distance: number) {
     // With nothing waiting, ten looks a second are plenty to ask for a texture a whole cell before it is seen.
@@ -184,8 +185,10 @@ export class MapVisualZones {
     this.checked = queue.length ? -Infinity : now;
     // Limit work after a teleport or a big map load. Reprioritize each frame.
     queue.sort((a,b) => a.distance - b.distance);
-    const deadline = performance.now() + 4;
-    for (const { resource } of queue.slice(0, 16)) {
+    // A share of the frame, as the batches do: at ten frames per second, sixteen a frame left a big map bare for most of a minute.
+    const frame = Math.min(200, Math.max(0, now - this.loadedAt)); this.loadedAt = now;
+    const deadline = performance.now() + Math.max(4, Math.min(20, frame * 0.1));
+    for (const { resource } of queue.slice(0, Math.max(16, Math.round(frame * 0.8)))) {
       resource.controller = new AbortController();
       resource.activate(resource.controller.signal);
       // Procedural textures and grass generation can cost more than a URL request.

@@ -35,6 +35,9 @@ export class PrefabEditing {
 		bar.id = "viper-prefab-editing"; bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", `Editando ${name}`);
 		bar.style.cssText = "position:fixed;z-index:9000;top:64px;left:50%;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;max-width:min(760px,92vw);padding:8px 10px;background:#20242e;color:#fff;border:1px solid #46506a;border-radius:10px;font:13px system-ui,sans-serif";
 		const label = document.createElement("span"); label.style.cssText = "padding:0 6px"; label.textContent = `Editando «${name}» · solo esta copia`; bar.append(label);
+		// One notice at a time: this bar takes the place of the free camera's and says how to move.
+		const how = document.createElement("small"); how.textContent = "Clic derecho + WASD para volar · rueda acerca"; how.style.cssText = "display:block;color:#b9c5ce;font-size:11px"; label.append(how);
+		document.body.classList.add("viper-prefab-editing");
 		const button = (text: string, hint: string, run: () => unknown, main = false) => {
 			const b = document.createElement("button"); b.type = "button"; b.textContent = text; b.title = hint;
 			b.style.cssText = `padding:7px 10px;border:0;border-radius:6px;cursor:pointer;color:${main ? "#04222c" : "#fff"};background:${main ? "#38d6ff" : "#394251"}`;
@@ -46,13 +49,12 @@ export class PrefabEditing {
 		if (actions.saveVersion) button("Guardar nueva versión", "Actualiza tu prefab. Las copias ya puestas no cambian", save(actions.saveVersion));
 		button("Cancelar", "Vuelve a como estaba antes de editar", () => this.cancel());
 		document.body.append(bar);
-		// The free camera has its own bar in this place; and the group may be deleted, here or by someone else.
+		// The group may be deleted, here or by someone else.
 		this.timer = setInterval(() => {
 			if (!game.editorHierarchy.getNode(rootId)) { this.finish(); return; }
 			// Between the tool strip and the orientation box.
 			const left = (document.getElementById("viper-editor-tool-strip")?.getBoundingClientRect().right ?? 0) + 8, right = window.innerWidth - 140;
 			bar.style.left = `${(left + right) / 2}px`; bar.style.maxWidth = `${Math.max(260, right - left)}px`; bar.style.width = "max-content";
-			bar.style.top = game.editorView?.active ? "118px" : "64px";
 			bar.style.display = game.actorStudio?.active || game.observerCamera?.active || game.editorExplorer?.prefabPlacement?.active ? "none" : "flex";
 		}, 200);
 		return true;
@@ -79,7 +81,7 @@ export class PrefabEditing {
 
 	private close() {
 		clearInterval(this.timer);
-		this.bar?.remove(); this.bar = null;
+		this.bar?.remove(); this.bar = null; document.body.classList.remove("viper-prefab-editing");
 		this.release?.(); this.release = null;
 		this.rootId = null; this.mark = null;
 	}

@@ -7,6 +7,12 @@ import { canOpenObserver, chooseDirectorShot, validateObserverRequest, type Obse
 
 type Target = { id: string; object: THREE.Object3D; kind: string; name?: string };
 
+/** A remote player carries three bodies and shows one of them. */
+export function playerBody(peer: any): THREE.Object3D | null {
+  const bodies = [peer.polygonModelSkin?.model, peer.polygonModel?.model, peer.glbModel?.model, peer.model, peer.mesh].filter(Boolean);
+  return bodies.find(body => body.visible) ?? null;
+}
+
 export function resolveObserverTargets(scene: THREE.Object3D | null | undefined, peers: any[] = []): Target[] {
   if (!scene) return [];
   const targets: Target[] = [];
@@ -17,7 +23,7 @@ export function resolveObserverTargets(scene: THREE.Object3D | null | undefined,
     }
     if (!targets.some(item => item.id === id)) targets.push({ id, object, kind });
   };
-  for (const peer of peers) add(String(peer.playerId), peer.polygonModelSkin?.group ?? peer.model ?? peer.mesh, "player");
+  for (const peer of peers) add(String(peer.playerId), playerBody(peer), "player");
   scene.traverse(child => {
     const id = String(child.userData?.uuid ?? child.uuid);
     if (child.userData?.mapObjectType === "motorbike") add(id, child, "vehicle");
@@ -114,6 +120,8 @@ export class ObserverCamera {
 	private depthAt(ray: THREE.Ray): number | null { const hit = this.game.world?.castRay(new RAPIER.Ray(ray.origin, ray.direction), 1000, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, (0x0002 << 16) | 0xfffd, undefined, this.game.character?.rigidBody); return hit?.timeOfImpact ?? null; }
 	private listTargets(): Target[] {
 		const targets = resolveObserverTargets(this.game?.sceneManager?.scene, this.game?.deathManager?.getAvailableSpectatorPeers?.() ?? []).filter(t => t.kind !== "object");
+		// Kept with the target: whoever leaves is no longer among the peers to ask.
+		for (const target of targets) if (target.kind === "player") target.name = this.name(target);
 		const own = this.game.character?.getActiveModelGroup?.(); if (own) targets.unshift({ id: "observer-self", object: own, kind: "self", name: "Vos" });
 		for (const actor of this.game.actorSystem?.list?.() ?? []) { const object = this.game.actorSystem.getObject?.(actor.uuid) ?? actor.body; if (object?.isObject3D) targets.push({ id: actor.uuid, object, kind: "character", name: actor.definition?.name || "Personaje" }); }
 		return targets;

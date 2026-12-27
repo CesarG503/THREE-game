@@ -42,7 +42,7 @@ export class EditorView {
 		this.camera.open();
 		this.gizmo = new SceneGizmo((view) => this.camera.lookFrom(view));
 		this.gizmo.root.style.cssText = "position:fixed;right:18px;top:66px;z-index:985";
-		this.bar = document.createElement("div");
+		this.bar = document.createElement("div"); this.bar.id = "viper-editor-view-bar";
 		this.bar.style.cssText = "position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:985;display:flex;align-items:center;gap:10px;padding:6px 8px 6px 14px;border-radius:10px;background:rgba(12,18,29,.85);color:#e8f1f5;font:13px system-ui;box-shadow:0 2px 8px #0008";
 		this.hint = document.createElement("span");
 		const exit = document.createElement("button");
@@ -73,7 +73,7 @@ export class EditorView {
 	private mark(on: boolean) {
 		if (!document.getElementById("viper-editor-view-style")) {
 			const style = document.createElement("style"); style.id = "viper-editor-view-style";
-			style.textContent = "body.viper-editor-view :is(#inventory-container,#crosshair,#game-hud-layer){visibility:hidden!important}#viper-editor-quick [aria-pressed=true]{background:#1d6470!important;color:#fff!important}";
+			style.textContent = "body.viper-editor-view :is(#inventory-container,#crosshair,#game-hud-layer){visibility:hidden!important}body.viper-prefab-editing #viper-editor-view-bar{display:none!important}#viper-editor-quick [aria-pressed=true]{background:#1d6470!important;color:#fff!important}";
 			document.head.append(style);
 		}
 		document.body.classList.toggle("viper-editor-view", on);
@@ -90,7 +90,10 @@ export class EditorView {
 		this.game.sceneManager.scene.updateMatrixWorld();
 		for (const id of ids) for (const node of [tree.getNode(id), ...tree.getDescendants(id)]) {
 			const object = node && !node.isGroup ? this.game.resolveObject3D(node.id) : null;
-			if (object) box.union(new THREE.Box3().setFromObject(object));
+			if (!object) continue;
+			// A lamp carries the outline of its reach, far larger than the lamp and than the room it is in.
+			if (object.userData.mapObjectType === "logic_light") box.union(new THREE.Box3().setFromCenterAndSize(object.getWorldPosition(new THREE.Vector3()), new THREE.Vector3(1, 1, 1)));
+			else box.union(new THREE.Box3().setFromObject(object));
 		}
 		// A group with nothing inside still has a place.
 		if (box.isEmpty()) for (const id of ids) if (tree.getNode(id)?.isGroup) box.expandByPoint(editorGroupManager.getOrCreatePivotProxy(id).position);

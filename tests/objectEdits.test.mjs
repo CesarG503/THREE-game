@@ -35,7 +35,7 @@ test('changes from any panel are steps of the history, and editing a prefab can 
     paint('a', 6); t.mock.timers.tick(500); assert.equal(history.last.name, 'own', 'nothing changed');
     selection.setSelection(['b']); paint('b', 9); selection.setSelection(['a']); assert.equal(history.last.name, 'Cambiar propiedades', 'choosing something else closes it');
 
-    const element = () => ({ style: {}, append() {}, remove() {}, setAttribute() {} }), buttons = [];
+    const element = () => ({ style: {}, append() {}, remove() {}, setAttribute() {}, classList: { add() {}, remove() {} } }), buttons = [];
     globalThis.window ??= { innerWidth: 1280 };
     globalThis.document = { getElementById: () => null, createElement: (tag) => { const e = element(); if (tag === 'button') buttons.push(e); return e; }, body: element() };
     const editing = new PrefabEditing(game), before = [4, 6].includes(at('a').userData.color) && at('a').userData.color;

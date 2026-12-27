@@ -147,6 +147,13 @@ test('observer resolves visible nested bikes and race triggers while filtering h
     const privateRace = new THREE.Group(); privateRace.userData = { uuid: 'private-race', logicProperties: { race: { id: 'race-1', role: 'finish' } } }; group.add(privateRace);
     const camera = new THREE.Group(); camera.userData = { uuid: 'logic-camera', isEditableMapObject: true, mapObjectType: 'logic_camera' }; scene.add(camera);
     const peer = new THREE.Group(); peer.userData.uuid = 'peer-model'; scene.add(peer);
+    // As the network builds them: three bodies, one shown.
+    const shown = new THREE.Group(), other = new THREE.Group(); other.visible = false; scene.add(shown, other);
+    const remote = { playerId: 'peer-2', polygonModelSkin: { model: shown }, polygonModel: { model: other }, glbModel: { model: null } };
+    assert.equal(resolveObserverTargets(scene, [remote]).find(t => t.id === 'peer-2')?.object, shown);
+    shown.visible = false; other.visible = true;
+    assert.equal(resolveObserverTargets(scene, [remote]).find(t => t.id === 'peer-2')?.object, other);
+    scene.remove(shown, other);
     const targets = resolveObserverTargets(scene, [{ playerId: 'peer-1', model: peer }]);
     assert.deepEqual(targets.map(({ id, kind }) => [id, kind]), [['peer-1', 'player'], ['bike-1', 'vehicle'], ['race-start', 'race']]);
   } finally { await server.close(); }

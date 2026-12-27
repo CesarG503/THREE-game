@@ -53,7 +53,7 @@ export function renderCheckpointRoles(parent: HTMLElement, targets: Point[], com
     }
     const hint = document.createElement("small");
     hint.style.color = "#a9c6ca";
-    hint.textContent = "Con la recuperación del circuito activa, volverás al último punto habilitado para rescate que hayas cruzado.";
+    hint.textContent = "En carrera, «Usar para recuperación» permite volver al último control válido al morir o perder la moto. «Usar para reaparecer» guarda el punto para la regla general de la partida.";
     box.append(hint);
     parent.append(box);
 }

@@ -1,3 +1,4 @@
+import { portalHologram } from "./PortalHologram"
 import * as THREE from "three"
 import { insidePortal, type Portal, type QueueState } from "../../../server/shared/playRoom"
 import { clipPortal } from "../../../server/shared/portalCollision"
@@ -61,6 +62,17 @@ function marker(p:Portal) {
   platform.position.y+=.04
   platform.userData.ignoreRaycast=true
   platform.raycast=()=>{}
+  const hologram=portalHologram(p)
+  if(hologram){
+    // A neutral recess behind the panels, without the unsplit portal's cyan sweep.
+    platform.material.fragmentShader=`varying vec2 vUv; uniform float circle;
+      void main(){
+        vec2 a=abs(2.*vUv-1.);
+        if(circle>.5 && length(a)>1.) discard;
+        gl_FragColor=vec4(.035,.065,.11,.73);
+      }`
+    platform.add(hologram)
+  }
   const tag=document.createElement("div")
   tag.className="portal-badge"
   const title=document.createElement("strong")
@@ -69,9 +81,19 @@ function marker(p:Portal) {
   const caption=document.createElement("span")
   const bar=document.createElement("i")
   tag.append(title,counter,caption,bar)
+  const teams=document.createElement("div")
+  teams.className="portal-teams"
+  const chips=p.sides?.map(side=>{
+    const chip=document.createElement("div")
+    chip.style.setProperty("--side",side.color)
+    teams.append(chip)
+    return chip
+  })
+  const choice=document.createElement("small")
+  if(chips)tag.append(teams,choice)
   document.body.append(tag)
   tag.hidden=true
-  return {p,platform,wall:barrier(p),tag,title,counter,caption,bar,last:"",anchor:platform.position.clone().add(new THREE.Vector3(0,p.labelHeight,0))}
+  return {p,platform,hologram,chips,choice,wall:barrier(p),tag,title,counter,caption,bar,last:"",anchor:platform.position.clone().add(new THREE.Vector3(0,p.labelHeight,0))}
 }
 
 export class LobbyPortals {
@@ -89,7 +111,7 @@ export class LobbyPortals {
     this.portals=portals
     for(const p of portals) if(p.visible){
       const old=previous.get(p.id)
-      if(old && old.p.shape===p.shape && old.p.width===p.width && old.p.depth===p.depth && old.p.height===p.height){
+      if(old && old.p.shape===p.shape && old.p.width===p.width && old.p.depth===p.depth && old.p.height===p.height && JSON.stringify(old.p.sides)===JSON.stringify(p.sides)){
         previous.delete(p.id)
         old.p=p
         old.last=""
@@ -112,6 +134,22 @@ export class LobbyPortals {
   }
   setState(queues:QueueState[],playerId?:string){
     this.state=new Map(queues.map(q=>[q.id,q]))
+    for(const m of this.markers){
+      if(!m.chips)continue
+      const q=this.state.get(m.p.id)
+      const counts=m.chips.map(()=>0)
+      for(const claim of q?.claims??[])if(claim>=0)counts[claim]++
+      const index=q?.boarding?.indexOf(playerId!)??-1
+      const mine=q?.claims?.[index]??-1
+      if(m.hologram)m.hologram.material.uniforms.selected.value=mine
+      m.chips.forEach((chip,i)=>{
+        const side=m.p.sides![i]
+        chip.textContent=side.name+" "+(q?.claims?counts[i]:q?.count===m.p.players?side.capacity:0)+"/"+side.capacity
+        chip.dataset.selected=String(i===mine)
+      })
+      m.choice.textContent=mine>=0?"Tu equipo · "+m.p.sides![mine].name:
+        index>=0?"Sin plaza reservada · Cambia de lado o juega al azar":"Elige una franja de color"
+    }
     this.blocked=this.portals.filter(p=>{
       const q=this.state.get(p.id)
       return p.lockFull!==false && q && q.count>=p.players && !q.boarding?.includes(playerId!)
@@ -134,6 +172,7 @@ export class LobbyPortals {
       const remaining=q?.deadline==null?undefined:Math.max(0,Math.ceil((q.deadline-now)/1000))
       const inZone=insidePortal(p,player)
       platform.material.uniforms.time.value=(now%100000)/1000
+      if(m.hologram)m.hologram.material.uniforms.time.value=platform.material.uniforms.time.value
       platform.material.uniforms.engaged.value=full||remaining!=null||inZone?1:0
       const v=this.projection.copy(m.anchor).project(camera)
       const distance=camera.position.distanceTo(m.anchor)
@@ -161,6 +200,8 @@ export class LobbyPortals {
     m.wall.material.dispose()
     m.wall.geometry.dispose()
     m.platform.removeFromParent()
+    m.hologram?.geometry.dispose()
+    m.hologram?.material.dispose()
     m.platform.material.dispose()
     m.platform.geometry.dispose()
   }

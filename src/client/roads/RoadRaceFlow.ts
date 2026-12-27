@@ -54,6 +54,8 @@ export function syncRaceFlow(game:any, roadId:string, cfg?:RoadCheckpointSetting
     game.sceneManager.scene.children.some(o => o.userData.logicProperties?.circuitId === id && requiredForLap(o)))
   let changed = false
   for (const target of [config, ...config.serverSettings?.matchProfiles ?? []]) {
+    // Presets own an independent victory graph, including solo/relay races.
+    if (target !== config && target.preset && cfg) continue
     const source: DayBlock[] = target.sequences ?? []
     const include = enabled && (cfg?.flowProfile === "*" || (cfg?.flowProfile || "") === (target === config ? "" : target.id))
     const next = raceBlocks(source, id, include, updateMode || !source.some(b => b.autoCircuit === id) ? cfg?.victory ?? "first" : undefined)

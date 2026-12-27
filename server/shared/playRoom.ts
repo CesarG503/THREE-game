@@ -1,3 +1,4 @@
+import { validSides, type PortalSide } from "./portalTeams.js"
 import type { DayPlan, Point } from "./daySync.js"
 
 export type Stage = "lobby" | "game"
@@ -30,6 +31,7 @@ export interface MatchRules {
   distribution:RoomRules["distribution"]
 }
 export interface Portal {
+  sides?:PortalSide[]
   lockFull?:boolean
   profileId?:string
   id:string
@@ -45,7 +47,7 @@ export interface Portal {
   visible:boolean
   labelHeight:number
 }
-export type QueueState = {id:string; count:number; deadline?:number; boarding?:string[]}
+export type QueueState = {id:string; count:number; deadline?:number; boarding?:string[]; claims?:number[]}
 export interface RoomRules {
   mode?:LobbyMode
   lobbyLimit?:number
@@ -124,7 +126,8 @@ function validPortals(r:RoomRules) {
     [p.position.x,p.position.y,p.position.z,p.width,p.depth,p.yaw,p.height,p.labelHeight].every(coordinate) &&
     p.width>0 && p.depth>0 && p.height>0 && p.labelHeight>0 && ["square","circle"].includes(p.shape) &&
     (p.lockFull==null || typeof p.lockFull==="boolean") &&
-    (p.profileId==null ? integer(p.players,r.limit||1024,1) : byId.has(p.profileId) && p.players===byId.get(p.profileId)!.players) && integer(p.delay,600) && typeof p.visible==="boolean") &&
+    (p.profileId==null ? integer(p.players,r.limit||1024,1) : byId.has(p.profileId) && p.players===byId.get(p.profileId)!.players) && integer(p.delay,600) && typeof p.visible==="boolean" &&
+    validSides(p,p.profileId ? byId.get(p.profileId)!.game : r.game)) &&
     new Set(list.map(p=>p.id)).size===list.length
 }
 
@@ -132,12 +135,12 @@ export function validRules(r:RoomRules) {
   return !!r && [r.name,r.defaultRole,r.version].every(label) && typeof r.wait==="boolean" && typeof r.late==="boolean" &&
     (r.mode==null || ["single","groups","portals"].includes(r.mode)) &&
     (r.returnDelay==null || integer(r.returnDelay,600)) &&
-    (r.lobbyLimit==null || integer(r.lobbyLimit,1024,1)) && validPortals(r) &&
+    (r.lobbyLimit==null || integer(r.lobbyLimit,1024,1)) && validSpawns(r.game) && validPortals(r) &&
     (r.mode!=="groups" || (r.lobbyLimit??1024)>=r.minimum) &&
     (r.mode!=="portals" || (r.portals??[]).every(p=>p.players<=(r.lobbyLimit??1024))) &&
     integer(r.minimum,1024,1) && integer(r.limit,1024) && (!r.limit || r.minimum<=r.limit) &&
     integer(r.delay,600) && ["balanced","ordered","random"].includes(r.distribution) &&
-    ["auto","origen","personalizado"].includes(r.fallback) && validSpawns(r.game) && validSpawns(r.lobby)
+    ["auto","origen","personalizado"].includes(r.fallback) && validSpawns(r.lobby)
 }
 
 export function matchRules(r:RoomRules,portal?:Portal):RoomRules {

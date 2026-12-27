@@ -370,7 +370,7 @@ test("1. createDefaultExperienceModes genera modos predeterminados coherentes", 
 
 	const racing = defaults.modes.find((m) => m.id === "mode_racing");
 	assert.ok(racing);
-	assert.equal(racing.enabledCauses.damage, false);
+	assert.equal(racing.enabledCauses.damage, true);
 	assert.equal(racing.respawnPolicy, "checkpoint");
 
 	const elimination = defaults.modes.find((m) => m.id === "mode_elimination");
@@ -440,14 +440,16 @@ test("DeathManager libera Pointer Lock antes de presentar acciones de muerte", (
 
 test("4. DeathManager respeta las causas habilitadas por modo", () => {
 	const game = createMockGame();
-	// Set active mode to racing (damage is disabled)
+	// An author can still opt out of lethal damage in racing mode.
+	const modes = createDefaultExperienceModes().modes;
+	modes.find(m => m.id === "mode_racing").enabledCauses.damage = false;
 	game.constructionMenu.logicSystem.gameConfig = {
 		activeExperienceModeId: "mode_racing",
-		experienceModes: createDefaultExperienceModes().modes,
+		experienceModes: modes,
 	};
 	const dm = new DeathManager(game);
 
-	// Damage should NOT cause death in racing mode
+	// Explicitly disabled damage must not cause death.
 	const dmgResult = dm.handleDeath({ cause: "damage" });
 	assert.equal(dmgResult, false);
 	assert.equal(game.character.isDead, false);
@@ -3114,3 +3116,39 @@ test("66. DeathScreen: runtime deathScreen.show con rewards.enabled y filas conf
 
 
 
+
+test("Carreras actualiza la antigua regla predeterminada y conserva la desactivación manual", () => {
+	const legacy = createDefaultExperienceModes().modes.find(m => m.id === "mode_racing");
+	legacy.description = "Reaparición rápida en el último marcador o checkpoint al caer.";
+	legacy.enabledCauses.damage = false;
+	const read = mode => normalizeExperienceModesConfig({ experienceModes: [JSON.parse(JSON.stringify(mode))] }).modes[0];
+	assert.equal(read({ ...legacy, id: "custom_race" }).enabledCauses.damage, false);
+	assert.equal(read({ ...legacy, respawnPolicy: "spectator" }).enabledCauses.damage, false);
+	const upgraded = read(legacy);
+	assert.equal(upgraded.enabledCauses.damage, true);
+	assert.equal(upgraded.respawnPolicy, "checkpoint");
+	upgraded.enabledCauses.damage = false;
+	assert.equal(read(upgraded).enabledCauses.damage, false);
+});
+
+test("100 de vida en carrera registra una muerte y un único cero incluso con daño fraccionario o excesivo", () => {
+	for (const hits of [[100], [99, 1], [150], [99.9, .1]]) {
+		const game = createMockGame({
+			experienceModes: createDefaultExperienceModes().modes, activeExperienceModeId: "mode_racing",
+		});
+		const ch = game.character = createRealCharacterController(game);
+		const dm = game.deathManager = new DeathManager(game);
+		const health = [];
+		let deaths = 0;
+		ch.on("died", () => deaths++);
+		ch.on("healthChanged", ({ current }) => health.push(current));
+		for (const amount of hits) ch.takeDamage(amount);
+		assert.equal(ch.isDead, true);
+		ch.takeDamage(100);
+		assert.equal(ch.currentHealth, 0);
+		assert.equal(deaths, 1);
+		assert.deepEqual(health.filter(value => value <= 0), [0]);
+		dm.destroy();
+		ch.destroy();
+	}
+});

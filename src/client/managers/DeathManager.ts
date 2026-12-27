@@ -196,6 +196,7 @@ export class DeathManager {
 		if (this.game.emoteWheel?.isOpen) this.game.emoteWheel.close();
 		character.emit("healthChanged", { current: 0, max: character.maxHealth });
 
+		this.game.checkpointSystem?.recovery?.onDeath?.();
 		// Dismount vehicle if mounted
 		if (this.game.vehicleSystem && this.game.vehicleSystem.mounted) {
 			this.game.vehicleSystem.dismount(true);
@@ -482,8 +483,11 @@ export class DeathManager {
 		this.game?.networkManager?.sendPlayerRespawn?.();
 		this.game?.roomDay?.respawn?.();
 
+		const race = this.game.checkpointSystem?.recovery?.takeRespawn?.(!!options?.forceStart);
 		let targetPos: THREE.Vector3;
-		if (options?.forceStart || mode.respawnPolicy === "start") {
+		if (race) {
+			targetPos = race.position;
+		} else if (options?.forceStart || mode.respawnPolicy === "start") {
 			targetPos = character.startPosition.clone();
 		} else if (mode.respawnPolicy === "checkpoint") {
 			targetPos = (this.currentCheckpoint || character.startPosition).clone();
@@ -508,7 +512,8 @@ export class DeathManager {
 			}
 			respawned = true;
 		}
-		if (respawned && (options?.forceStart || mode.respawnPolicy !== "checkpoint" || !this.currentCheckpoint)) {
+		if (respawned && race) race.finish();
+		else if (respawned && (options?.forceStart || mode.respawnPolicy !== "checkpoint" || !this.currentCheckpoint)) {
 			this.game.playSession?.respawnVehicle?.();
 		}
 		if (respawned) character.startRespawnProtection?.(mode.respawnProtection);

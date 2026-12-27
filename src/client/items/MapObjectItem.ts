@@ -1,3 +1,4 @@
+import { portalGeometry } from "../editor/PortalSize"
 import { RANDOM_AREA, areaDefaults, radiusGuide } from "../placement/RandomArea";
 import {PAINT_AREA, areaMesh, defaultArea, drawArea, updateAreaVisual} from "../paint/PaintArea";
 import { updateMapBorder } from "../utils/MapObjectBorder";
@@ -745,7 +746,11 @@ export class MapObjectItem extends Item {
       let col: any;
       let height: any;
 
-      if (shapeType === "square") {
+      if (this.logicProperties?.spawnMode === "portal") {
+        height = this.scale.y;
+        geometry = portalGeometry(this.scale);
+        col = RAPIER.ColliderDesc.cuboid(this.scale.x / 2, height / 2, this.scale.z / 2);
+      } else if (shapeType === "square") {
         geometry = new THREE.BoxGeometry(this.scale.x, this.scale.y, this.scale.z);
         height = this.scale.y;
         col = RAPIER.ColliderDesc.cuboid(this.scale.x / 2, this.scale.y / 2, this.scale.z / 2);

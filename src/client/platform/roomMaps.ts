@@ -1,7 +1,8 @@
+import { portalSides } from "./portalSides"
 import { receiveGarage } from "../editor/spawnGarage"
 import { vehicleBindings } from "./spawnVehicles"
 import { reserveSeat, type Spawn, type RoomRules, type Stage, type Portal, type Seat } from "../../../server/shared/playRoom"
-import { DEFAULT_GROUP, groupId, spawnGroups, spawns, compileProfile, validProfile, createMatchProfile, type MatchProfile, type MatchPreset } from "./matchProfiles"
+import { DEFAULT_GROUP, groupId, spawnGroups, spawns, compileProfile, validProfile, createMatchProfile, teamPreset, playableRoads, type MatchProfile, type MatchPreset } from "./matchProfiles"
 import { LobbyPortals } from "../ui/LobbyPortals"
 import { createEmptyMapData } from "./mapDefaults"
 
@@ -42,13 +43,20 @@ export function roomRules(map:any,version=""):RoomRules {
   bases.forEach(tag)
   const profiles=(s.matchProfiles??[]).map((m:MatchProfile)=>compileProfile(m,bases))
   const modes=new Map<string,ReturnType<typeof compileProfile>>(profiles.map(m=>[m.id,m]))
+  const roads=new Set(playableRoads(map).map(o=>o.uuid))
+  const missingRoads=new Set((s.matchProfiles??[]).filter((m:MatchProfile)=>m.raceRoadId && !roads.has(m.raceRoadId)).map(m=>m.id))
   const portals:Portal[]=(map.lobby?.objects??[]).filter((o:any)=>o.type==="spawn_point" && o.logicProperties?.spawnMode==="portal" && o.logicProperties.enabled!==false)
     .flatMap((o:any)=>{
       const id=o.logicProperties.profileId
       const profile=modes.get(id)
       // A deleted or disabled base must not silently start another mode.
-      if(id && (!profile || !validProfile(profile)))return []
-      return [portalData(o,minimum,delay,limit,profile)]
+      if(id && (!profile || !validProfile(profile) || missingRoads.has(id)))return []
+      const portal=portalData(o,minimum,delay,limit,profile)
+      if(o.logicProperties.teamSelection){
+        const sides=portalSides(o.logicProperties,profile?.game??game,portal.players,map.playerConfig?.profiles)
+        if(sides.length>1)portal.sides=sides
+      }
+      return [portal]
     })
   const matchmaking=wait?s.matchmaking??"single":"single"
   const required=matchmaking==="portals" && portals.length?Math.max(...portals.map(p=>p.players)):minimum
@@ -72,7 +80,7 @@ export class RoomMaps {
   private checkAt=0
   previewFull?:string
   get hasLobby(){return !!this.lobby}
-  createProfile(preset:MatchPreset,group=DEFAULT_GROUP) {
+  createProfile(preset:MatchPreset,group=DEFAULT_GROUP,roadId?:string) {
     const g=this.game,manager=g.playerConfigManager
     const main=this.save()
     const objects=main.objects
@@ -93,7 +101,7 @@ export class RoomMaps {
         bases=pool.filter(b=>slots.has(b.id)).map(b=>({...b,capacity:slots.get(b.id)!}))
       }
     }
-    const count=preset==="copy" || preset==="solo"?1:2
+    const count=teamPreset(preset)?2:1
     const groups=spawnGroups(settings)
     const index=groups.findIndex(m=>m.id===group)
     for(let i=bases.length;i<count;i++){
@@ -112,7 +120,7 @@ export class RoomMaps {
       }
       bases.push(spawns([data])[0]!)
     }
-    const profile=createMatchProfile(preset,main,bases,manager)
+    const profile=createMatchProfile(preset,main,bases,manager,roadId)
     return profile
   }
   renderPortals(){
@@ -135,10 +143,11 @@ export class RoomMaps {
       const settings=g.constructionMenu.logicSystem.gameConfig.serverSettings
       const key=JSON.stringify([this.previewFull,objects.map(o=>[o.uuid,o.pos.x,o.pos.y,o.pos.z,o.rot.y,o.originalScale,o.logicProperties]),
         settings?.lobbyMode,settings?.matchmaking,settings?.minPlayers,settings?.countdown,settings?.waitFull,settings?.maxPlayersMode,settings?.maxPlayersManualValue,
-        settings?.matchProfiles?.map((m:MatchProfile)=>[m.id,m.slots])])
+        settings?.matchProfiles?.map((m:MatchProfile)=>[m.id,m.slots,m.spawnGroupId,m.onePerPoint]),
+        g.playerConfigManager.profiles.map(r=>[r.id,r.name,r.color,r.teamColor])])
       if(key!==this.previewKey){
         this.previewKey=key
-        const rules=roomRules({...this.main,gameConfig:{serverSettings:settings},lobby:{objects}})
+        const rules=roomRules({...this.main,playerConfig:g.playerConfigManager.saveData(),gameConfig:{serverSettings:settings},lobby:{objects}})
         const portals=rules.mode==="portals"?rules.portals??[]:[]
         if(this.preview)this.preview.sync(portals)
         else this.preview=new LobbyPortals(scene,portals)
@@ -252,7 +261,7 @@ export class RoomMaps {
         const id=message.uuid??message.data?.uuid
         if(!id)return
         const index=scene.objects.findIndex(o=>o.uuid===id)
-        const spawn=message.data?.type==="spawn_point" || scene.objects[index]?.type==="spawn_point"
+        const affectsLobby=[message.data?.type,scene.objects[index]?.type].some(type=>type==="spawn_point" || type==="road_track")
         if(message.type==="editorPlace"){
           if(index===-1)scene.objects.push(message.data)
           else scene.objects[index]=message.data
@@ -260,7 +269,7 @@ export class RoomMaps {
           scene.objects.splice(index,1)
           if(Array.isArray(scene.hierarchy))scene.hierarchy=scene.hierarchy.filter(n=>n.id!==id)
         } else if(message.type==="editorUpdate" && index>=0)Object.assign(scene.objects[index],message.transform)
-        if(!spawn)return
+        if(!affectsLobby)return
       }
     }
     if(message.type==="gameConfigUpdate")g.constructionMenu.gameConfigPanel?.refreshProfiles()

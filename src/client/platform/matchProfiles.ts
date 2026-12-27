@@ -60,6 +60,8 @@ export interface Assignment {
   capacity:number
 }
 export interface MatchProfile {
+  preset?:MatchPreset
+  raceRoadId?:string
   spawnGroupId?:string
   id:string
   name:string
@@ -100,7 +102,30 @@ export function compileProfile(profile:MatchProfile,bases:Map<string,Spawn>):Mat
     players:slots.reduce((n,s)=>n+s.capacity,0)}
 }
 
-export type MatchPreset="points"|"duel"|"pairs"|"squads"|"solo"|"copy"
+export const matchPresets={
+  duel:["VS","1 vs 1","Último equipo vivo",2],
+  pairs:["VS","2 vs 2","Último equipo vivo",4],
+  squads:["VS","4 vs 4","Último equipo vivo",8],
+  solo:["VS","Todos contra todos","Último jugador vivo",6],
+  survivor:["Supervivencia","Último superviviente","Una vida por jugador",8],
+  hold:["Supervivencia","Resistir 3 minutos","Sobrevive hasta el final del reloj",4],
+  shoot:["Shooters","Duelo de eliminación","Primera baja",2],
+  assault:["Shooters","Asalto 3 vs 3","Último equipo vivo",6],
+  race:["Carreras","Carrera individual","Primero en completar las vueltas",4],
+  relay:["Carreras","Carrera 2 vs 2","Primer equipo completo en meta",4],
+  single:["Otros","Jugar solo","Una plaza, con meta si hay pista",1],
+  points:["Otros","Uno por punto","Sigue el grupo y el flujo principal",0],
+  copy:["Otros","Copiar principal","Usa las reglas del mapa",0]
+} as const
+export type MatchPreset=keyof typeof matchPresets
+export const teamPreset=(preset:MatchPreset)=>["duel","pairs","squads","assault","shoot","relay"].includes(preset)
+export function playableRoads(main:any):any[]{
+  return (main.objects??[]).filter(o=>o.type==="road_track" && o.uuid && !o.logicProperties?.city &&
+    o.logicProperties?.points?.length>=2).sort((a,b)=>Number(!!b.logicProperties.checkpoints?.enabled)-Number(!!a.logicProperties.checkpoints?.enabled))
+}
+export function raceSequence(roadId:string,teams:boolean){
+  return raceBlocks([],"road:"+roadId,true,teams?"all":"first")
+}
 // Prefer two authored roles. A zone lets the members of one team spread
 // out. Preserve map order among equivalent candidates and never edit a base.
 export function teamSlots(bases:Spawn[],size:number,manager:any):Assignment[]{
@@ -135,16 +160,20 @@ export function teamSlots(bases:Spawn[],size:number,manager:any):Assignment[]{
     if(!roles[i]){
       const eligible=(r:{id:string})=>r.id!==roles[other] && r.id!=="admin_tester"
       const label=profiles.some(r=>r.name===team && !eligible(r))?team+" · rival":team
-      roles[i]=profiles.find(r=>r.name===label && eligible(r))?.id??manager.addProfile?.(label)?.id
+      const match=profiles.find(r=>r.name===label && eligible(r))
+      const color=label==="Azul"?"#3697ff":label==="Ámbar"?"#ffa328":undefined
+      const role=match??manager.addProfile?.(label,color)
+      roles[i]=role?.id
     }
     return group.map((b,j)=>({spawnId:b.id,team,role:roles[i]||b.role,
       capacity:Math.floor(size/group.length)+(j<size%group.length?1:0)}))
   })
 }
 
-export function createMatchProfile(preset:MatchPreset, main:any, bases:Spawn[],manager:any):MatchProfile {
+export function createMatchProfile(preset:MatchPreset, main:any, bases:Spawn[],manager:any,roadId?:string):MatchProfile {
   const id=crypto.randomUUID()
   const spawnGroupId=groupId(bases[0])
+  bases=bases.filter(b=>!b.fallback && groupId(b)===spawnGroupId)
   const config=main.gameConfig
   const environmentCycle=structuredClone(config.environmentCycle)
   const includeRaces = (blocks: DayBlock[]) => {
@@ -167,23 +196,39 @@ export function createMatchProfile(preset:MatchPreset, main:any, bases:Spawn[],m
       sequences:includeRaces(structuredClone(config.sequences??[])),
       slots:bases.map(b=>({spawnId:b.id,role:b.role,team:b.team,capacity:b.capacity}))}
   }
-  const teams=preset!=="solo"
-  const size={duel:1,pairs:2,squads:4,solo:6}[preset]
-  const slots=teams?teamSlots(bases,size,manager):[]
+  const [,name,,players]=matchPresets[preset]
+  const teams=teamPreset(preset)
+  const slots=teams?teamSlots(bases,players/2,manager):[]
   if(!teams){
-    const role=manager.profiles.find((p:any)=>p.name==="Individual")??manager.addProfile("Individual")
-    const group=bases.slice().sort((a,b)=>a.order-b.order).slice(0,size)
-    for(const [i,b] of group.entries())slots.push({spawnId:b.id,role:role.id,team:"",
-      capacity:Math.floor(size/group.length)+(i<size%group.length?1:0)})
+    const group=bases.slice().sort((a,b)=>a.order-b.order).slice(0,players)
+    // Distribute one player per base first, preferring authored free capacity.
+    for(const b of group)slots.push({spawnId:b.id,role:b.role,team:b.team,capacity:1})
+    for(let n=slots.length;n<players && slots.length;n++){
+      const free=slots.filter((s,i)=>s.capacity<group[i]!.capacity)
+      const pool=free.length?free:slots
+      const slot=pool.reduce((a,b)=>a.capacity<=b.capacity?a:b)
+      slot.capacity++
+    }
   }
-  const name={duel:"1 vs 1",pairs:"2 vs 2",squads:"4 vs 4",solo:"Todos contra todos"}[preset]
-  const elimination=config.experienceModes?.find((mode:any)=>mode.id==="mode_elimination")
-  return {id,spawnGroupId,name,slots,distribution:"balanced",environmentCycle,activeExperienceModeId:elimination?.id,sequences:includeRaces([
-    {type:"emit_signal",id:"play",signalName:"inicio_"+preset,next:"victory",x:0,y:0},
-    {type:"condition",id:"victory",condition:"players",metric:teams?"aliveTeams":"alive",compare:"<=",count:1,
-      minContenders:2,conditionMode:"wait",next:"end",alternate:null,x:285,y:0},
-    {type:"end_game",id:"end",x:570,y:0}
-  ])}
+  const roads=playableRoads(main)
+  const track=["single","race","relay"].includes(preset)?roads.find(o=>o.uuid===roadId)??roads[0]:undefined
+  const mode=track?"mode_racing":preset==="single"?"mode_survival":"mode_elimination"
+  const activeExperienceModeId=config.experienceModes?.find(m=>m.id===mode)?.id
+  const base={id,spawnGroupId,name,preset,slots,distribution:"balanced" as const,environmentCycle,activeExperienceModeId}
+  if(track)return {...base,raceRoadId:track.uuid,sequences:raceSequence(track.uuid,preset==="relay")}
+  const start:DayBlock={type:"emit_signal",id:"play",signalName:"inicio_"+preset,next:"victory",x:0,y:0}
+  if(preset==="single")return {...base,sequences:[start,
+    {type:"wait_signal",id:"victory",listen:"fin_individual",next:"end",x:285,y:0},
+    {type:"end_game",id:"end",x:570,y:0}]}
+  const victory:DayBlock={type:"condition",id:"victory",condition:"players",metric:teams?"aliveTeams":"alive",compare:"<=",count:1,
+    minContenders:2,conditionMode:"wait",next:"end",alternate:null,x:285,y:0}
+
+  if(preset==="shoot")Object.assign(victory,{metric:"dead",compare:">=",count:1})
+  const timer:DayBlock={type:"time_wait",id:"victory",duration:180,showTimer:true,timerLabel:"Resiste",next:"end",x:285,y:0}
+  const sequences:DayBlock[]=[start,preset==="hold"?timer:victory,{type:"end_game",id:"end",x:570,y:0}]
+  if(preset==="hold")sequences.push({type:"condition",id:"eliminated",playStart:true,condition:"players",metric:"alive",
+    compare:"==",count:0,minContenders:1,conditionMode:"wait",next:"end",alternate:null,x:285,y:180})
+  return {...base,sequences}
 }
 
 // Apply only the selected graph and active death mode. The other graphs stay
@@ -195,6 +240,14 @@ export function gameForProfile(map:any,profileId?:string){
   const bases=spawns(map.objects,map.playerConfig?.assignments)
   const used=new Map(profileSlots(profile,bases).map(s=>[s.spawnId,s]))
   const objects=map.objects.flatMap((o:any)=>{
+    if(profile.raceRoadId && o.type==="road_track" && o.uuid===profile.raceRoadId){
+      const logic=o.logicProperties
+      const cfg=logic.checkpoints
+      // A preset can race on a bare track without changing the original map.
+      const checkpoints={margin:.5,manual:[],...cfg,enabled:true,lapsToWin:cfg?.lapsToWin||1,
+        count:cfg?.count || (cfg?.manual?.length?0:4)}
+      return [{...o,logicProperties:{...logic,checkpoints}}]
+    }
     if(o.type!=="spawn_point")return [o]
     const slot=used.get(o.uuid)
     if(!slot || groupId(o.logicProperties)!==groupId(profile) || o.logicProperties?.enabled===false)return []

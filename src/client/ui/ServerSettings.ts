@@ -376,7 +376,7 @@ export class ServerSettings {
           if(p.spawnMode==="portal")this.panel.syncConfig()
           this.render()
         }
-        spawnSettings(g,item,p,save,obj)
+        spawnSettings(g,item,p,save,obj,rules)
         if(editing && p.spawnMode==="portal")item.append(matchProfileSettings(this.panel,obj,data,save))
       }
       item.ontoggle=()=>{

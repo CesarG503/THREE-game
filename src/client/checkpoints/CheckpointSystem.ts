@@ -1,5 +1,6 @@
 import { teamWinId, teamAllId } from "../../../server/shared/circuitRace";
 import type { RaceResume } from "../../../server/shared/circuitRace";
+import { roadTestPose } from "../roads/RoadCircuitTest";
 import { RaceCourse } from "./RaceCourse";
 import { RaceGuidance } from "./RaceGuidance";
 import type { RaceCard } from "../ui/modules/RaceHUD";
@@ -9,7 +10,7 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { getStoredAuth } from "../platform/auth";
 import { circuits, requiredForLap, recoveryPoint, lapId, finishId, winId, lapTime, type Point } from "./CheckpointCircuit";
 
-type EditorTest = { roadId: string; testId?: string; remove?: () => void };
+type EditorTest = { roadId: string; slot?: number; count?: number; testId?: string; remove?: () => void };
 
 type Progress = {
     route: string;
@@ -127,6 +128,42 @@ export class CheckpointSystem extends EventTarget {
         return session === undefined || !!session && this.game.roomDay.status === "playing";
     }
 
+    testGrid(id: string) {
+        const test = this.roadTests.get(id);
+        if (!test) return;
+        const road = this.game.resolveObject3D(test.roadId);
+        if (road) return roadTestPose(road, test.slot ?? 0, test.count ?? 1);
+    }
+
+    // Resolve only at an incident. The lap cursor is authoritative even when
+    // distance-based rescue is disabled or a death interrupted its animation.
+    raceReturn() {
+        const game = this.game;
+        const editing = game.gameMode === "editor" && !game.constructionMenu?.logicSystem?.configRuntime?.isPlaying;
+        if (game.playSession?.stage === "lobby" || (editing && !this.testing.size)) return;
+        if (game.networkManager?.play && game.roomDay?.status !== "playing") return;
+        const candidates: { point: Point; state: Progress; managed: boolean; atStart: boolean }[] = [];
+        for (const [id, group] of circuits(game.sceneManager.scene)) {
+            if ((editing && !this.testing.has(id)) || !this.running(id)) continue;
+            const points = group.filter(p => p.userData.logicProperties.checkpointEnabled);
+            const first = points.find(requiredForLap);
+            if (!first) continue;
+            const managed = !!this.race(id) || this.testing.has(id);
+            if (!managed && !first.userData.logicProperties.lapsToWin) continue;
+            const state = this.progress(points);
+            if (state.goal && state.laps >= state.goal) continue;
+            const last = points.find(p => p.userData.uuid === state.lastPointId && recoveryPoint(p));
+            if (!last && !managed && !state.visited.length) continue;
+            const point = last ?? first;
+            if (!points.some(recoveryPoint)) continue;
+            candidates.push({ point, state, managed, atStart: !last });
+        }
+        candidates.sort((a,b) => Number(b.managed) - Number(a.managed) || b.state.passedAt - a.state.passedAt);
+        const best = candidates[0];
+        if (best?.atStart && candidates[1]?.managed === best.managed && !best.state.passedAt) return;
+        return best;
+    }
+
     // A new start has a unique session even when it repeats in the same graph.
     // Reconnect restores the server cursor, without replaying lap effects.
     installRaces(changed: string[], resume?: RaceResume[]) {
@@ -151,6 +188,13 @@ export class CheckpointSystem extends EventTarget {
             clearTimeout(this.pendingFinishes.get(row.id));
             this.pendingFinishes.delete(row.id);
             const restored = readProgress({ ...current, ...row }, points, current.route);
+            // A server resume can have a valid lap cursor but no browser cache.
+            // A rejected mandatory crossing must not remain a respawn target.
+            const last = points.find(p => p.userData.uuid === restored.lastPointId);
+            if (!last || requiredForLap(last)) {
+                const eligible = new Set(points.filter(recoveryPoint).map(p => p.userData.uuid));
+                restored.lastPointId = [...restored.visited].reverse().find(key => eligible.has(key));
+            }
             this.local.set(row.id, restored);
             this.persist(row.id, restored);
         }

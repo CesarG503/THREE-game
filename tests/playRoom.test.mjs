@@ -643,3 +643,100 @@ test("occupied vehicle seats have one transition roster, late parking snapshots,
   assert.deepEqual(d.latest("playStage").vehicles.find(p=>p.slot===0).pose,pose)
   assert.equal(b.latest("spawnVehicles").places[0].slot,0)
 })
+
+test("portal teams freeze at departure, prioritize the current side and never overbook or restart on swaps",async t=>{
+  const {join}=fixture(t)
+  const map=roomMap({matchmaking:"portals",waitFull:true,lobbyLimit:12,countdown:1})
+  map.playerConfig.profiles=[{id:"knight",name:"Sol",color:"#ff4422"},{id:"mage",name:"Mar",teamColor:"#3366ff"}]
+  map.lobby.objects.push(spawn("gate",10,{spawnMode:"portal",teamSelection:true}))
+  const rules=roomRules(map,"v1")
+  const gate=rules.portals[0]
+  assert(validRules(rules))
+  assert.deepEqual(gate.sides.map(s=>[s.color,s.capacity]),[["#ff4422",2],["#3366ff",2]])
+  for(const patch of [{weight:0},{depth:200},{capacity:3},{id:"role:foreign"},{color:"red"}]){
+    const invalid=structuredClone(rules)
+    Object.assign(invalid.portals[0].sides[0],patch)
+    assert(!validRules(invalid))
+  }
+  const peers=Array.from({length:5},()=>join(null,rules))
+  const [a,b,c,d,out]=peers
+  await readyParty(peers,"lobby",plan("lobby"))
+  const status=()=>out.latest("playStatus").queues[0]
+  for(const peer of [a,b,c])await move(peer,10,1,2)
+  await move(d,10,1,-2)
+  const deadline=status().deadline
+  assert(deadline)
+  assert.deepEqual(status().claims,[0,0,-1,1])
+  await move(out,10,1,1)
+  assert.equal(status().count,4)
+  assert(out.latest("portalCorrection"))
+  await move(a,10,1,-2)
+  assert.deepEqual(status().claims,[1,0,0,1])
+  await move(a,10,1,2)
+  assert.deepEqual(status().claims,[-1,0,0,1])
+  assert.equal(status().deadline,deadline)
+  const broadcasts=out.messages.length
+  for(let i=0;i<10;i++)await move(c,10,1,1+i*.01)
+  assert.equal(out.messages.filter(m=>m.type==="playStatus").length,out.messages.slice(0,broadcasts).filter(m=>m.type==="playStatus").length)
+  await move(c,15)
+  assert.equal(status().deadline,undefined)
+  assert.equal(status().count,3)
+  await move(c,10,1,2)
+  assert.deepEqual(status().claims,[0,0,1,-1])
+  await delay(1060)
+  const seats=[a,b,c,d].map(c=>c.latest("playStage").seat)
+  assert.deepEqual(seats.map(s=>s.role),["knight","knight","mage","mage"])
+  assert.equal(new Set(seats.map(s=>s.spawn+":"+s.slot)).size,4)
+  assert.equal(out.latest("playStage").stage,"lobby")
+})
+
+test("three role-only strips respect depth, local rotation, custom widths and exclusive claims",async t=>{
+  const {join}=fixture(t)
+  const map=roomMap({matchmaking:"portals",minPlayers:3,lobbyLimit:8})
+  map.objects=["r","g","b"].map((roleId,i)=>spawn(roleId,i,{team:"",capacity:1,roleId}))
+  map.lobby.objects.push(spawn("gate",10,{spawnMode:"portal",teamSelection:true,
+    teamSizes:[{id:"role:g",weight:100,depth:50}]}))
+  const rules=roomRules(map,"v1")
+  assert(validRules(rules))
+  const [a,b,c]=[1,2,3].map(()=>join(null,rules))
+  await readyParty([a,b,c],"lobby",plan("lobby"))
+  await move(a,11.5,1,-1.8)
+  assert.deepEqual(b.latest("playStatus").queues[0].claims,[-1])
+  await move(a,10,1,-1.8)
+  await move(b,10,1,-3)
+  await move(c,10,1,3)
+  await delay(20)
+  assert.deepEqual([a,b,c].map(p=>p.latest("playStage").seat.role),["g","b","r"])
+})
+
+test("solo race, team race and combat templates bind to the selected group without mutating the original road",async()=>{
+  const {gameForProfile,createMatchProfile,spawns,matchPresets}=await vite.ssrLoadModule("/src/client/platform/matchProfiles.ts")
+  const {validPlan}=await vite.ssrLoadModule("/server/game/RoomDayCycle.ts")
+  const map=roomMap({matchmaking:"portals"})
+  const manager={profiles:[{id:"knight",name:"Sol"},{id:"mage",name:"Mar"}]}
+  const roads=["A","B"].map(uuid=>({uuid,type:"road_track",logicProperties:{name:uuid,points:[{x:0,y:0,z:0},{x:12,y:0,z:0}]}}))
+  map.objects.push(...roads,spawn("other",0,{spawnGroupId:"elsewhere"}))
+  const original=structuredClone(map.objects)
+  const bases=spawns(map.objects,map.playerConfig.assignments)
+  const profiles=map.gameConfig.serverSettings.matchProfiles=[]
+  for(const preset of Object.keys(matchPresets)){
+    const m=createMatchProfile(preset,map,bases,manager,"B")
+    profiles.push(m)
+    assert(validPlan({...plan(preset),blocks:m.sequences}),preset)
+    if(matchPresets[preset][3])assert.equal(m.slots.reduce((n,s)=>n+s.capacity,0),matchPresets[preset][3])
+    assert(!m.slots.some(s=>s.spawnId==="spawnother"))
+    if(["single","race","relay"].includes(preset)){
+      assert.equal(m.sequences[0].signalName,"raceStart:road:B")
+      assert.equal(m.sequences[1].listen,(preset==="relay"?"teamAll:":"win:")+"road:B")
+      const loaded=gameForProfile(map,m.id)
+      assert.equal(loaded.objects.find(o=>o.uuid==="B").logicProperties.checkpoints.lapsToWin,1)
+      assert.equal(loaded.objects.find(o=>o.uuid==="A").logicProperties.checkpoints,undefined)
+    }
+  }
+  assert.deepEqual(map.objects,original)
+  const one=profiles.find(m=>m.preset==="single")
+  map.lobby.objects.push(spawn("gate",10,{spawnMode:"portal",profileId:one.id}))
+  assert.equal(roomRules(map).portals[0].players,1)
+  map.objects=map.objects.filter(o=>o.uuid!=="B")
+  assert.equal(roomRules(map).portals.length,0)
+})

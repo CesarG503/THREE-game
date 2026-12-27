@@ -1,10 +1,14 @@
+import { portalSizeControls } from "../editor/PortalSize"
+import { portalTeamSettings } from "./PortalTeamSettings"
+import { roomRules } from "../platform/roomMaps"
+import type { RoomRules } from "../../../server/shared/playRoom"
 import { spawnVehiclePanel } from "./SpawnVehiclePanel"
 import { baseBadge, groupBadge } from "./SpawnBadges"
-import { groupId, spawnGroups, profileLabel } from "../platform/matchProfiles"
+import { groupId, spawnGroups, profileLabel, matchPresets, type MatchProfile } from "../platform/matchProfiles"
 import "./ServerSettings.css"
 import { openSpawnGroups } from "./SpawnGroups"
 
-export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void,obj?:any) {
+export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void,obj?:any,compiled?:RoomRules) {
   const panel=document.createElement("div")
   panel.className="spawn-settings"
   const placed=obj?.userData?.uuid && game.roomMaps?.stage==="game" && p.spawnMode!=="portal"
@@ -94,6 +98,7 @@ export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void
     }
     row.append(title,el)
     page.append(row)
+    return el
   }
   field("Nombre","name",p.name??"")
   field("Habilitado","enabled",p.enabled!==false)
@@ -105,7 +110,20 @@ export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void
     const choices:[string,string][]=[["","Mapa principal"]]
     for(const m of s.matchProfiles??[]) choices.push([m.id,profileLabel(s,m)])
     if(p.profileId && !choices.some(([id])=>id===p.profileId)) choices.push([p.profileId,"Configuración ausente"])
-    field("Configuración de partida","profileId",p.profileId??"",choices)
+    const picker=field("Configuración de partida","profileId",p.profileId??"",choices) as HTMLSelectElement
+    const categories=new Map<string,HTMLOptGroupElement>()
+    for(const profile of (s.matchProfiles??[]) as MatchProfile[]){
+      const category=profile.preset && matchPresets[profile.preset]?.[0] || "Otros"
+      if(!categories.has(category)){
+        const group=document.createElement("optgroup")
+        group.label=category
+        categories.set(category,group)
+        picker.append(group)
+      }
+      const option=Array.from(picker.options).find(o=>o.value===profile.id)
+      if(option)categories.get(category)!.append(option)
+    }
+    picker.value=p.profileId??""
     field("Bloquear al llenarse","lockFull",p.lockFull!==false)
     field("Visible en Play","showSpawn",p.showSpawn!==false)
     if(!p.profileId) field("Cantidad personalizada","customPlayers",!!p.customPlayers)
@@ -115,6 +133,10 @@ export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void
     if(p.customDelay) field("Cuenta atrás de la zona (s)","portalDelay",Number(p.portalDelay??s.countdown??5),undefined,0,600)
     field("Altura del detector","portalHeight",Number(p.portalHeight??3),undefined,1,30)
     field("Altura del cartel","labelHeight",Number(p.labelHeight??3),undefined,1,30)
+    if(!obj?.userData?.uuid){container.append(panel);return}
+    portalSizeControls(game,panel,obj,()=>{save();redraw()})
+    const rules=compiled??roomRules(game.saveMap())
+    portalTeamSettings(game,panel,p,rules.portals?.find(zone=>zone.id===obj?.userData?.uuid),rules,()=>{save();redraw()})
     const note=document.createElement("small")
     note.textContent="Mueve, gira o escala el área en el lienzo. El muro permite salir. Si desactivas el bloqueo, el siguiente grupo espera en cola. Ocultar la zona conserva su funcionamiento."
     panel.append(note)

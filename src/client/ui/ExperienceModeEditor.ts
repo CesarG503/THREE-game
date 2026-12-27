@@ -1767,7 +1767,7 @@ export class ExperienceModeEditor {
 		grid.style.cssText = "display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px;";
 
 		const causes: Array<{ key: "damage" | "fall" | "logic"; label: string; desc: string }> = [
-			{ key: "damage", label: "Daño por Ataques / Armas", desc: "El jugador muere al llegar su vida a 0" },
+			{ key: "damage", label: "Muerte por daño", desc: "Incluye ataques, explosiones y objetos. Si se desactiva, el daño deja al jugador con 1 de vida." },
 			{ key: "fall", label: "Caída al Vacío", desc: "Muere si cae por debajo del límite de caída" },
 			{ key: "logic", label: "Lógica / Trampas", desc: "Triggers y secuencias pueden provocar muerte" },
 		];

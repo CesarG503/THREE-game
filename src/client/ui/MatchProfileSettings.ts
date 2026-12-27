@@ -1,6 +1,6 @@
 import { groupBadge, roleBadge } from "./SpawnBadges"
 import type { Spawn } from "../../../server/shared/playRoom"
-import { groupId, profileSlots, teamSlots, type MatchProfile, type MatchPreset } from "../platform/matchProfiles"
+import { groupId, profileSlots, teamSlots, spawnGroups, playableRoads, matchPresets, teamPreset, type MatchProfile, type MatchPreset } from "../platform/matchProfiles"
 import { spawns } from "../platform/roomMaps"
 
 const node=<K extends keyof HTMLElementTagNameMap>(type:K,text="")=>{
@@ -43,7 +43,7 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
   const add=(profile:MatchProfile)=>{
     if(!profile)return
     const name=profile.name
-    for(let n=2;profiles.some(m=>groupId(m)===owner && m.name===profile.name);n++) profile.name=name+" ("+n+")"
+    for(let n=2;profiles.some(m=>groupId(m)===groupId(profile) && m.name===profile.name);n++) profile.name=name+" ("+n+")"
     settings.matchProfiles=[...profiles,profile]
     if(group)group.select(profile.id)
     p.profileId=profile.id
@@ -53,20 +53,65 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
   const bases=spawns(map.objects,map.playerConfig?.assignments).filter(b=>groupId(b)===owner)
   const seats=group?.section==="seats"
   const rules=group?.section==="rules"
-  const tools=node("div")
-  tools.className="rs-presets"
-  const presets:[MatchPreset,string][]=[["duel","1 vs 1"],["pairs","2 vs 2"],["squads","4 vs 4"],["solo","Todos contra todos"],["copy","Copiar principal"]]
-  if(group)presets.unshift(["points","Uno por punto"])
-  for(const [id,title] of presets){
-    const preset=action("+ "+title,()=>add(spaces.createProfile(id,owner)))
-    if(id==="points" && (!bases.some(b=>!b.fallback) || profiles.some(m=>groupId(m)===owner && m.onePerPoint)))preset.disabled=true
-    if(rules && (id==="duel" || id==="pairs" || id==="squads") && bases.filter(b=>!b.fallback).length<2){
-      preset.disabled=true
-      preset.title="Selecciona como mínimo dos puntos activos en este grupo"
+  if(!seats || !current){
+    box.append(node("small","NUEVA CONFIGURACIÓN"))
+    const picker=node("div")
+    picker.className="rs-catalog"
+    let source=owner
+    const roads=playableRoads(map)
+    let roadId=roads[0]?.uuid
+    const tabs=node("div")
+    tabs.className="rs-presets"
+    tabs.setAttribute("role","tablist")
+    tabs.setAttribute("aria-label","Tipos de partida")
+    const tools=node("div")
+    tools.className="rs-cards"
+    const groups=spawnGroups(settings)
+    const byGroup=spawns(map.objects,map.playerConfig?.assignments).filter(b=>!b.fallback)
+    let category:string=current?.preset && matchPresets[current.preset]?.[0] || "VS"
+    const refresh=()=>{
+      tools.replaceChildren()
+      const count=byGroup.filter(b=>groupId(b)===source).length
+      for(const tab of Array.from(tabs.children))tab.setAttribute("aria-selected",String(tab.textContent===category))
+      if(category==="Carreras" || category==="Otros"){
+        if(roads.length){
+          const label=node("label","Pista")
+          label.append(select("Pista para la partida",roadId,roads.map((o,i)=>[o.uuid,o.logicProperties.name||o.customName||"Pista "+(i+1)]),v=>roadId=v))
+          tools.append(label)
+        }else if(category==="Carreras")tools.append(node("span","Añade una pista al mapa principal para correr."))
+      }
+      for(const id of Object.keys(matchPresets) as MatchPreset[]){
+        const [kind,title,goal,n]=matchPresets[id]
+        if(kind!==category && !(category==="Carreras" && id==="single") && !(group && category==="VS" && id==="points"))continue
+        if(id==="points" && profiles.some(m=>groupId(m)===source && m.onePerPoint))continue
+        const preset=action("+ "+title,()=>add(spaces.createProfile(id,source,roadId)))
+        preset.setAttribute("aria-label","+ "+title)
+        const players=n || (id==="points"?count:0)
+        const hint=id==="single"?(roads.length?"Completa las vueltas de la pista":"Exploración libre"):goal
+        preset.append(node("span",(players?players+(players===1?" plaza":" plazas")+" · ":"")+hint))
+        if(kind==="Carreras" && !roads.length || id==="points" && !count)preset.disabled=true
+        if(rules && teamPreset(id) && count<2){
+          preset.disabled=true
+          preset.title="Selecciona dos bases activas en este grupo"
+        }
+        tools.append(preset)
+      }
+      if(!rules && count<2)tools.append(node("span","Si faltan bases se añadirán al grupo, sin mover las existentes."))
     }
-    tools.append(preset)
+    if(!group && groups.length>1){
+      const label=node("label","Grupo de spawn")
+      label.append(select("Grupo de la plantilla",source,groups.map(g=>[g.id,g.name]),v=>{source=v;refresh()}))
+      picker.append(label)
+    }
+    for(const name of ["Supervivencia","VS","Shooters","Carreras","Otros"]){
+      const tab=action(name,()=>{category=name;refresh()})
+      tab.setAttribute("role","tab")
+      tabs.append(tab)
+    }
+    refresh()
+    picker.append(tabs,tools)
+    box.append(picker)
   }
-  if(!seats || !current)box.append(node("small","NUEVA CONFIGURACIÓN"),tools)
   if(!group && p.showSpawn!==false && p.lockFull!==false && p.enabled!==false){
     const full=spaces.previewFull===uuid
     const preview=action(full?"Vista normal":"Ver zona llena",()=>{
@@ -91,8 +136,15 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
   }
   if(!seats){
     box.append(node("small","REGLAS DE LA PARTIDA"))
+    if(current.raceRoadId){
+      const road=playableRoads(map).find(o=>o.uuid===current.raceRoadId)
+      const laps=road?.logicProperties.checkpoints?.lapsToWin||1
+      if(road)info((road.logicProperties.name||"Pista")+" · "+laps+(laps===1?" vuelta":" vueltas")+" · "+(current.preset==="relay"?"Equipo completo":"Meta individual"))
+      else info("Pista ausente. La zona queda inactiva hasta elegir otra configuración.",true)
+    }
     if(group && used.length)info("Los cambios se aplican a "+used.length+(used.length===1?" zona del lobby.":" zonas del lobby."))
     else if(used.length>1)info("Compartida por "+used.length+" zonas. Duplica para cambiar solo esta zona.",true)
+    if(current.preset==="single" && !current.raceRoadId)info("Exploración libre. Emite fin_individual para terminar la partida.")
     line("Nombre de configuración",input("Nombre de configuración",current.name,value=>{
       if(value && profiles.some(m=>m!==current && groupId(m)===owner && m.name===value)) {
         save()
@@ -192,7 +244,7 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
       auto.title="Reemplazar el reparto de esta configuración y conservar sus secuencias"
       box.append(auto)
     }
-    const free=bases.filter(b=>!slots.some(s=>s.spawnId===b.id))
+    const free=bases.filter(b=>!b.fallback && !slots.some(s=>s.spawnId===b.id))
     for(const [i,slot] of slots.entries()){
       const base=bases.find(b=>b.id===slot.spawnId)
       const row=node("div")

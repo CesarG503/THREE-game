@@ -652,6 +652,9 @@ export class GameHUD {
         current = typeof current === 'number' ? current : 100;
         max = (typeof max === 'number' && max > 0) ? max : 100;
 
+        // Fractional health (e.g. after armour) must not display zero while alive.
+        const displayHealth = current > 0 ? Math.max(1, Math.round(current)) : 0;
+
         // Health Bar
         if (this.settings.healthStyle === 'bar') {
             const fill = this.healthElement.querySelector<HTMLElement>('#health-bar-fill');
@@ -672,7 +675,7 @@ export class GameHUD {
             }
 
             if (text) {
-                text.textContent = `${Math.round(current)} / ${max}`;
+                text.textContent = `${displayHealth} / ${max}`;
             }
 
         } else if (this.settings.healthStyle === 'hearts') {
@@ -686,7 +689,7 @@ export class GameHUD {
         } else {
             // Simple Text
             const txt = this.healthElement.querySelector<HTMLElement>('#health-text-simple');
-            if (txt) txt.textContent = Math.round(current).toString();
+            if (txt) txt.textContent = displayHealth.toString();
         }
     }
 

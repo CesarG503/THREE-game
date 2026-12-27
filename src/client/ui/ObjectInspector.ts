@@ -1,3 +1,4 @@
+import { portalGeometry } from "../editor/PortalSize"
 import { RANDOM_AREA, radiusGuide } from "../placement/RandomArea";
 import { randomAreaPanel, membership } from "./RandomAreaPanel";
 import { rimInspector } from "./RimPanel";
@@ -1544,6 +1545,7 @@ export class ObjectInspector {
         const isSpawn=object.userData.mapObjectType==="spawn_point"
         this.logicSectionWrapper.style.order=isSpawn?"-1":""
         if(isSpawn)object.userData.logicProperties??={}
+        if(isSpawn && object.userData.logicProperties.spawnMode==="portal")this.dimensionsSection.style.display="none"
         if (!isEnv && (isSpawn || object.userData.logicProperties && Object.keys(object.userData.logicProperties).some(k=>k !== "randomAreaId"))) {
             this.logicSectionWrapper.style.display = 'block'
             this.renderLogicProperties(object.userData.logicProperties)
@@ -2159,6 +2161,12 @@ export class ObjectInspector {
             return;
         }
 
+        if(this.selectedObject.userData.mapObjectType==="spawn_point" && this.selectedObject.userData.logicProperties?.spawnMode==="portal"){
+            this.previewGizmoDimensions(dimensions)
+            this.refreshPhysicsAndVisuals()
+            this.renderLogicProperties(this.selectedObject.userData.logicProperties)
+            return
+        }
         const prev = previousDimensions || this.selectedObject.userData.originalScale || { x: 1, y: 1, z: 1 }
         const next = {
             x: Math.max(0.1, Number(dimensions.x) || prev.x || 1),
@@ -2184,6 +2192,14 @@ export class ObjectInspector {
 
     previewGizmoDimensions(dimensions) {
         if (!this.selectedObject || !dimensions) return
+
+        const data=this.selectedObject.userData
+        if(data.mapObjectType==="spawn_point" && data.logicProperties?.spawnMode==="portal"){
+            for(const axis of ["x","z"])data.originalScale[axis]=THREE.MathUtils.clamp(dimensions[axis],.5,1000)
+            this.selectedObject.geometry.dispose()
+            this.selectedObject.geometry=portalGeometry(data.originalScale)
+            return
+        }
 
         if (this.selectedObject.userData.mapObjectType === "fuel_zone" && this.fuelActiveSubElement !== "zone") {
             const props = this.selectedObject.userData.logicProperties;

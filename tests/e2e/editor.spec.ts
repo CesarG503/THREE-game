@@ -1660,6 +1660,8 @@ test('circuit rescue zones work on foot, animate the provided model and restore 
   const editor = page.locator('#road-track-editor');
   await editor.getByText('Puntos de control', { exact: true }).click();
   await editor.getByLabel('Activar puntos de control').check();
+  // Exercise the independent off-track rules even with a disabled motorcycle.
+  await editor.getByLabel('Solo se destruye la moto').uncheck();
   await editor.getByLabel('Activar recuperación').check();
   await editor.getByLabel('Duración del rescate (s)').fill('5');
   await editor.getByRole('button', { name: 'Colocar zona en el plano' }).click();
@@ -1778,6 +1780,9 @@ test('multiplayer recovery follows each rider over WebSocket without controlling
     const port = (wss.address() as any).port;
     for (const client of [page, peer]) {
       client.on('pageerror', err => errors.push(err.message));
+      // Let the editor's delayed auto-connect run before replacing its socket
+      // with the isolated test server, even on a slow browser.
+      await client.waitForFunction(() => !!(window as any).game.networkManager.serverUrl);
       await client.evaluate(port => {
         const g = (window as any).game;
         g.networkManager.disconnect();
@@ -5778,4 +5783,319 @@ test('a generated road lane ends simulation only at the final required gate, the
     expect(r.status).toEqual(['playing','finished']);
     expect(r.wins).toBe(1);
   }
+});
+
+test('lobby catalogue and H edit team bands and select an individual circuit without changing the main map',async({page},info)=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))errors.push(m.text())});
+  await page.setViewportSize({width:1520,height:1050});
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.createNewRoadTrack({name:'Costa',closed:false,width:9,
+      points:[{x:-40,y:0,z:0},{x:40,y:0,z:0}]});
+    g.constructionMenu.roadTrackEditor.close();
+    if(g.constructionMenu.isVisible)g.constructionMenu.toggle();
+  });
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  await menu.getByText('Ajustes de Servidor',{exact:true}).click();
+  const ui=menu.locator('.room-settings');
+  await ui.getByRole('button',{name:/Crear lobby/}).click();
+  const click=(name:string)=>ui.getByRole('button',{name,exact:true}).click();
+  await click('+ Zona');
+  await click('+ 2 vs 2');
+  await ui.getByLabel('Permitir elegir equipo').check();
+  await expect(page.locator('.portal-teams>div')).toHaveCount(2);
+  await expect(ui.locator('.portal-plan>div')).toHaveCount(2);
+  await ui.getByLabel('Ancho de Azul').fill('75');
+  await expect(ui.getByLabel('Ancho de Azul')).toHaveValue('75');
+  await click('+ Zona');
+  await ui.getByRole('tab',{name:'Carreras'}).click();
+  await expect(ui.getByLabel('Pista para la partida')).toContainText('Costa');
+  await click('+ Jugar solo');
+  await expect(ui.locator('.rs-demo')).toContainText('0 / 1');
+  const state=await page.evaluate(()=>{
+    const g=(window as any).game;
+    const map=g.saveMap(), profiles=map.gameConfig.serverSettings.matchProfiles;
+    const id=map.lobby.objects.find(o=>o.logicProperties.profileId===profiles[0].id).uuid;
+    g.constructionMenu.toggle();
+    g.inventoryManager.selectSlot(8);
+    g.sceneManager.renderer.setPixelRatio(1);
+    return {id,listen:profiles[1].sequences[1].listen,road:map.objects.find(o=>o.type==='road_track').uuid};
+  });
+  expect(state.listen).toBe('win:road:'+state.road);
+  await page.keyboard.press('h');
+  const cursor=await page.evaluate(id=>{
+    const g=(window as any).game;
+    const pos=g.resolveObject3D(id).position.clone().project(g.sceneManager.camera);
+    return [(pos.x+1)*innerWidth/2,(1-pos.y)*innerHeight/2];
+  },state.id);
+  await page.mouse.click(cursor[0],cursor[1],{button:'right'});
+  const h=page.locator('#object-inspector');
+  await expect(h.getByLabel('Permitir elegir equipo')).toBeChecked();
+  await h.getByLabel('Ancho de la zona').fill('9');
+  await h.getByLabel('Ancho de la zona').press('Tab');
+  await h.getByLabel('Forma de la zona').selectOption('circle');
+  await h.getByRole('button',{name:/Ámbar · 2/}).click();
+  await h.getByLabel('Fondo de Ámbar').fill('60');
+  await expect.poll(()=>page.evaluate((id)=>{
+    const g=(window as any).game;
+    const gate=g.roomMaps.preview.markers.find(m=>m.p.id===id);
+    return [gate.p.shape,gate.p.width,gate.p.sides[0].weight,gate.p.sides[1].depth,!!gate.hologram,g.resolveObject3D(id).userData.rigidBody.collider(0).isSensor()];
+  },state.id)).toEqual(['circle',9,75,60,true,true]);
+  await h.getByLabel('Fondo de Ámbar').scrollIntoViewIfNeeded();
+  await page.screenshot({path:info.outputPath('bandas.png')});
+  expect(errors).toEqual([]);
+});
+
+test('two Play clients exchange the reserved side during the same lobby countdown',async({page,context},info)=>{
+  const {data,join,errors}=await playFixture(page,context);
+  data.objects.forEach((base,i)=>{
+    data.playerConfig.profiles.find(r=>r.id===base.logicProperties.roleId).teamColor=i?'#ff9625':'#388cff';
+  });
+  Object.assign(data.gameConfig.serverSettings,{matchmaking:'portals',lobbyLimit:6,countdown:4});
+  data.lobby.objects[0].pos.x=0;
+  data.lobby.objects.push({type:'spawn_point',uuid:'dual',pos:{x:0,y:.05,z:8},rot:{x:0,y:0,z:0},
+    originalScale:{x:6,y:.06,z:5,shapeType:'square'},logicProperties:{name:'Duelo',spawnMode:'portal',teamSelection:true}});
+  const a=await join(),b=await join();
+  const move=(tab:typeof page,x:number)=>tab.evaluate(x=>{
+    const body=(window as any).game.character.rigidBody;
+    body.setTranslation({x,y:.6,z:8},true);
+    body.setNextKinematicTranslation({x,y:.6,z:8});
+  },x);
+  try{
+    await expect(b.locator('#play-room-status')).toContainText('2 presentes');
+    await b.evaluate(()=>(window as any).game.sceneManager.renderer.setPixelRatio(1));
+    await move(a,-1);
+    await expect(a.locator('.portal-badge')).toContainText('Tu equipo · 1');
+    await b.screenshot({path:info.outputPath('equipos.png')});
+    await move(b,-1);
+    await expect(b.locator('.portal-badge')).toContainText('Sin plaza reservada');
+    await move(a,1);
+    await expect(b.locator('.portal-badge')).toContainText('Tu equipo · 1');
+    await expect(a.locator('.portal-badge')).toContainText('Tu equipo · 2');
+    for(const [tab,x,role] of [[a,7,'Sur'],[b,-7,'Norte']] as const){
+      await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.heard?.some(([s]:string[])=>s==='go'),null,{timeout:10000});
+      expect(await tab.evaluate(()=>{
+        const g=(window as any).game;
+        return [g.character.startPosition.x,g.character.activeRoleName];
+      })).toEqual([x,role]);
+    }
+    expect(errors).toEqual([]);
+  }finally{await Promise.all([a.close(),b.close()])}
+});
+
+test('solo lobby template activates a bare road only for its runner and ends at the last gate',async({page,context})=>{
+  const {data,join,errors}=await playFixture(page,context);
+  const {road,profile,experienceModes}=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.createNewRoadTrack({name:'Costa',closed:false,width:10,
+      points:[{x:0,y:0,z:30},{x:0,y:0,z:90}]});
+    const road=g.saveMap().objects.find(o=>o.type==='road_track');
+    const profile=g.roomMaps.createProfile('single');
+    return JSON.parse(JSON.stringify({road,profile,experienceModes:g.saveMap().gameConfig.experienceModes}));
+  });
+  data.gameConfig.experienceModes=experienceModes;
+  profile.slots=[{spawnId:'p0',capacity:1,role:data.objects[0].logicProperties.roleId,team:''}];
+  data.objects.push(road);
+  Object.assign(data.gameConfig.serverSettings,{matchmaking:'portals',lobbyLimit:8,countdown:0,matchProfiles:[profile]});
+  data.lobby.objects.push({type:'spawn_point',uuid:'entry',pos:{x:0,y:.05,z:8},rot:{x:0,y:0,z:0},
+    originalScale:{x:5,y:.06,z:5,shapeType:'square'},logicProperties:{name:'Solo',spawnMode:'portal',profileId:profile.id}});
+  const tab=await join();
+  try{
+    await expect(tab.locator('#play-room-status')).toContainText('1 presente');
+    await tab.evaluate(()=>{
+      const body=(window as any).game.character.rigidBody;
+      body.setTranslation({x:0,y:1,z:8},true);
+      body.setNextKinematicTranslation({x:0,y:1,z:8});
+    });
+    const id='road:'+road.uuid;
+    await tab.waitForFunction(id=>(window as any).game.roomDay.raceSession(id),id,{timeout:9000});
+    const before=await tab.evaluate(id=>{
+      const g=(window as any).game,c=g.character;
+      const gate=g.sceneManager.scene.children.find(o=>o.userData.logicProperties?.circuitId===id &&
+        o.userData.logicProperties.checkpointOrder===1);
+      c.rigidBody.setTranslation(gate.position,true);
+      g.world.propagateModifiedBodyPositionsToColliders();
+      g.checkpointSystem.update(.016);
+      c.rigidBody.setTranslation(c.startPosition,true);
+      c.rigidBody.setNextKinematicTranslation(c.startPosition);
+      c.setStats({maxHealth:100});
+      let deaths=0;
+      c.on('died',()=>deaths++);
+      c.takeDamage(99);
+      const lastHP=c.currentHealth;
+      c.takeDamage(1);
+      c.takeDamage(100);
+      return {mode:g.deathManager.getActiveMode().id,lastHP,health:c.currentHealth,dead:c.isDead,
+        deaths,normalCheckpoint:!!gate.userData.logicProperties.isCheckpoint};
+    },id);
+    expect(before).toEqual({mode:'mode_racing',lastHP:1,health:0,dead:true,deaths:1,normalCheckpoint:false});
+    await tab.waitForFunction(id=>{
+      const g=(window as any).game;
+      const gate=g.sceneManager.scene.children.find(o=>o.userData.logicProperties?.circuitId===id &&
+        o.userData.logicProperties.checkpointOrder===1);
+      return !g.character.isDead && g.character.currentHealth===100 && !g.checkpointSystem.recovery.suppressHits &&
+        g.character.getPosition().distanceTo(gate.position)<2;
+    },id,{timeout:6000});
+    const gates=await tab.evaluate(id=>{
+      const g=(window as any).game;
+      const list=g.sceneManager.scene.children.filter(o=>o.userData.logicProperties?.circuitId===id);
+      for(const p of list.sort((a,b)=>a.userData.logicProperties.checkpointOrder-b.userData.logicProperties.checkpointOrder)){
+        g.character.rigidBody.setTranslation(p.position,true);
+        g.world.propagateModifiedBodyPositionsToColliders();
+        g.checkpointSystem.update(.016);
+      }
+      return list.length;
+    },id);
+    expect(gates).toBe(4);
+    await tab.waitForFunction(()=>(window as any).game.roomDay.status==='finished',null,{timeout:6000});
+    const counts=await tab.evaluate(()=>Object.fromEntries((window as any).game.roomDay.flow.heard));
+    expect(counts['win:'+id]).toBe(1);
+    expect(errors).toEqual([]);
+  }finally{await tab.close()}
+});
+
+test('race recovery keeps the last gate through driver death, bike destruction and lethal blast', async ({ page }) => {
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.createNewRoadTrack({name:'Rescate en carrera',closed:false,width:10,
+      points:[{x:-40,y:0,z:0},{x:120,y:0,z:0}]});
+  });
+  const editor=page.locator('#road-track-editor');
+  await editor.getByText('Puntos de control',{exact:true}).click();
+  await editor.getByLabel('Activar puntos de control').check();
+  await expect(editor.getByLabel('Solo muere el piloto')).toBeChecked();
+  await expect(editor.getByLabel('Muere el piloto y se destruye la moto')).toBeChecked();
+  await expect(editor.getByLabel('Solo se destruye la moto')).toBeChecked();
+  await expect(editor.getByLabel('Al volver en carrera')).toHaveValue('ride');
+  await editor.getByLabel('Al volver en carrera').selectOption('beside');
+  await editor.getByRole('button',{name:'Listo / Guardar'}).click();
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    const gates=g.sceneManager.scene.children.filter(o=>o.userData.mapObjectType==='checkpoint_collision')
+      .sort((a,b)=>a.userData.logicProperties.checkpointOrder-b.userData.logicProperties.checkpointOrder);
+    const s=g.checkpointSystem, v=g.vehicleSystem, ch=g.character, dm=g.deathManager;
+    const id=gates[0].userData.logicProperties.circuitId;
+    s.toggleTest(id);
+    const persisted=gates.every(o=>o.userData.logicProperties.recovery.raceVehicle==='beside');
+    const configure=(patch)=>gates.forEach(o=>Object.assign(o.userData.logicProperties.recovery,patch));
+    configure({raceVehicle:'ride'});
+    const mode={...dm.getActiveMode(),respawnPolicy:'start',respawns:-1,respawnDelay:10,allowSkipRespawnDelay:false,explodeOnDeath:false,
+      enabledCauses:{damage:true,logic:true,fall:true}};
+    dm.getActiveMode=()=>mode;
+    ch.noClip=false;
+    ch.endRespawnProtection();
+    g._loadSingleMapObject({type:'motorbike',uuid:'race-bike',originalScale:{x:.85,y:1.25,z:2.4},
+      pos:{x:-44,y:1,z:0},rot:{x:0,y:0,z:0},logicProperties:{durabilityEnabled:true,maxDurability:100,durability:100}});
+    const bike=g.resolveObject3D('race-bike'), props=bike.userData.logicProperties;
+    const mounted=v.mountAtSpawn(bike);
+    let hits=0;
+    s.addEventListener('checkpoint',()=>hits++);
+    const tick=()=>{g.world.propagateModifiedBodyPositionsToColliders();s.recovery.update(.016,s.testing);s.update(.016)};
+    const move=(x)=>{const p=bike.position.clone().set(x,1,0);v.moveRecoveryBike(bike,p,bike.quaternion,0);tick()};
+    move(gates[0].position.x);
+    move(gates[1].position.x);
+    const last=gates[1].position;
+    const home=()=>v.mounted===bike && !ch.isDead && props.durability===100 && bike.position.distanceTo(last)<1.6 &&
+      v.speed===0 && !bike.userData.rigidBody.collider(0).isSensor() && ch.collider.isSensor();
+    const crash=()=>v.durability.damage(bike,100);
+    const revive=()=>{dm.executeRespawn({fromTimer:true});ch.endRespawnProtection();tick();tick()};
+    move(last.x+4);
+    crash();tick();
+    const broken=home();
+    move(last.x+4);
+    dm.handleDeath({cause:'logic'});tick();
+    const waiting=ch.isDead && !v.mounted && !dm.canRespawnNow();
+    revive();
+    const dead=home();
+    move(last.x+4);
+    Object.assign(props,{explosionDamageEnabled:true,explosionDamage:9999,explosionRadius:5});
+    crash();tick();
+    const killed=ch.isDead && !v.mounted && props.durability===0;
+    revive();
+    const both=home();
+    const cursor=s.standings(gates)[0].visited.length;
+    props.explosionDamageEnabled=false;
+    move(last.x+4);
+    dm.handleDeath({cause:'logic'});
+    crash();tick();revive();
+    const delayed=home();
+    move(last.x+4);
+    v.dismount(true);
+    dm.handleDeath({cause:'logic'});tick();revive();
+    const onFoot=home();
+    configure({raceVehicle:'beside'});
+    move(last.x+4);crash();tick();
+    const beside=!v.mounted && !ch.collider.isSensor() && props.durability===100 &&
+      Math.abs(ch.getPosition().distanceTo(bike.position)-2)<.3;
+    v.mountAtSpawn(bike);
+    configure({onBreak:false});
+    move(last.x+4);crash();tick();
+    const disabled=props.durability===0 && bike.position.x>last.x+3;
+    configure({raceVehicle:'player',onBreak:true});
+    v.durability.repairForRecovery(bike);tick();
+    crash();tick();tick();
+    const playerOnly=!v.mounted && ch.getPosition().distanceTo(last)<1.7 && bike.position.x>last.x+3 && props.durability===0;
+    return {persisted,mounted,broken,waiting,dead,killed,both,cursor,hits,beside,disabled,delayed,onFoot,playerOnly};
+  });
+  expect(result).toEqual({persisted:true,mounted:true,broken:true,waiting:true,dead:true,killed:true,both:true,
+    cursor:2,hits:2,beside:true,disabled:true,delayed:true,onFoot:true,playerOnly:true});
+  expect(errors).toEqual([]);
+});
+
+test('two Play racers see the same repaired spawn bike after a checkpoint return',async({page,context})=>{
+  const {data,join,errors}=await playFixture(page,context);
+  const {road,profile}=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.createNewRoadTrack({name:'Ruta',closed:false,width:12,
+      points:[{x:0,y:0,z:30},{x:0,y:0,z:120}]});
+    const road=g.saveMap().objects.find(o=>o.type==='road_track');
+    const profile=g.roomMaps.createProfile('single');
+    return JSON.parse(JSON.stringify({road,profile}));
+  });
+  road.logicProperties.checkpoints={enabled:true,manual:[],count:4,margin:.5,lapsToWin:1};
+  data.objects[0].parentId='start';
+  data.objects[0].logicProperties.vehicleSeated=true;
+  data.objects.push(road,{type:'motorbike',uuid:'race-bike',parentId:'start',pos:{x:-7,y:.68,z:0},
+    rot:{x:0,y:0,z:0},color:0xffffff,originalScale:{x:.85,y:1.25,z:2.4},
+    logicProperties:{durabilityEnabled:true,maxDurability:100,durability:100}});
+  data.gameConfig.sequences=profile.sequences;
+  Object.assign(data.gameConfig.serverSettings,{lobbyMode:false,allowLateJoin:true});
+  const id='road:'+road.uuid;
+  const a=await join(),b=await join();
+  try{
+    for(const tab of [a,b])await tab.waitForFunction(id=>(window as any).game?.roomDay?.raceSession(id),id,{timeout:9000});
+    const last=await a.evaluate(id=>{
+      const g=(window as any).game,s=g.checkpointSystem,v=g.vehicleSystem;
+      const list=g.sceneManager.scene.children.filter(o=>o.userData.logicProperties?.circuitId===id)
+        .sort((a,b)=>a.userData.logicProperties.checkpointOrder-b.userData.logicProperties.checkpointOrder);
+      const bike=v.mounted;
+      for(const gate of list.slice(0,2)){
+        v.moveRecoveryBike(bike,gate.position,gate.quaternion,0);
+        g.world.propagateModifiedBodyPositionsToColliders();
+        s.update(.016);
+      }
+      const crash=bike.position.clone();
+      crash.x+=4;
+      v.moveRecoveryBike(bike,crash,bike.quaternion,0);
+      v.durability.damage(bike,100);
+      return list[1].position.z;
+    },id);
+    for(const [tab,riding] of [[a,true],[b,false]] as const){
+      await expect.poll(()=>tab.evaluate(z=>{
+        const g=(window as any).game;
+        const bikes=g.sceneManager.scene.children.filter(o=>o.userData.uuid==='race-bike');
+        return [bikes.length,g.vehicleSystem.mounted===bikes[0],bikes[0]?.userData.logicProperties.durability,
+          Math.abs(bikes[0]?.position.z-z)<1 && Math.abs(bikes[0]?.position.x)<1];
+      },last)).toEqual([1,riding,100,true]);
+    }
+    expect(errors).toEqual([]);
+  }finally{await Promise.all([a.close(),b.close()])}
 });

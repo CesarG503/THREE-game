@@ -323,7 +323,7 @@ export class PlayerConfigManager {
         return this.profiles.find(p => p.id === id);
     }
 
-    addProfile(name: string) {
+    addProfile(name: string, primaryColor?: string) {
         const generateUUID = () => (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") ? crypto.randomUUID() : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === "x" ? r : (r & 0x3 | 0x8)).toString(16); });
         const newProfile = {
             id: generateUUID(),
@@ -337,7 +337,7 @@ export class PlayerConfigManager {
             runRequireFullStamina: true,
             jumpForce: 10,
             respawns: -1,
-            color: "#" + Math.floor(Math.random() * 16777215).toString(16).padStart(6,"0"),
+            color: primaryColor ?? "#" + Math.floor(Math.random() * 16777215).toString(16).padStart(6,"0"),
             canFly: false,
             maxMultiJumps: 1,
             jumpAnimationType: "none",

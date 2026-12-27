@@ -156,6 +156,6 @@ export function enterRoadTest(game: any, data: GridSlot) {
         }
     };
     game.world.propagateModifiedBodyPositionsToColliders();
-    system.toggleTest(pose.id, true, { roadId: data.roadId, testId: data.testId, remove });
+    system.toggleTest(pose.id, true, { roadId: data.roadId, slot: data.slot, count: data.count, testId: data.testId, remove });
     return true;
 }

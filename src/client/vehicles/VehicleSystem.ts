@@ -374,9 +374,9 @@ export class VehicleSystem {
     gravity.orientation = "down";
     gravity.start = undefined;
     bike.updateMatrixWorld(true);
+    if (repair && landed) this.durability.repairForRecovery(bike);
     if (!park) this.syncRider(dt);
     else if (landed) {
-      if (repair) this.durability.repairForRecovery(bike);
       this.physics.reset(bike, [0, 0, 0]);
       this.startCoasting(bike, 0, 0, true);
       this.game.networkManager?.sendPlayerAction?.("motorbikePark", this.networkStateFor(bike, 0, 0, 0, 0));
@@ -1079,6 +1079,7 @@ export class VehicleSystem {
         this.recoverySensors.delete(bike);
       }
       if (owner) {
+        if (bike === this.lastDriven && bike.userData.vehicleDriver) this.lastDriven = null;
         const state = owner.state.motorbike;
         this.durability.receive(bike, state);
         this.coasting.delete(bike);

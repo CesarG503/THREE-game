@@ -94,6 +94,10 @@ export class PlaySession {
     }
     return bike
   }
+  assignedBike(){
+    const place=this.ownPlace
+    if(this.stage==="game" && place)return this.vehicles.get(place.spawn+":"+place.slot)
+  }
   respawnVehicle(){
     const place=this.ownPlace
     if(!place || !this.bindings.get(place.spawn)?.spawn.logicProperties?.vehicleSeated)return
@@ -195,9 +199,13 @@ export class PlaySession {
           const waiting=queue?.boarding && !queue.boarding.includes(net.playerId)
           const progress=waiting?"En cola para el siguiente grupo":Math.min(count,needed)+" / "+needed+
             (remaining==null?" jugadores":" · Salida en "+remaining+" s")
+          const index=queue?.boarding?.indexOf(net.playerId)??-1
+          const side=zone?.sides?.[queue?.claims?.[index]??-1]
+          const selection=zone?.sides && index>=0
+            ? (side?"Equipo "+side.name+" · Puedes cambiar de franja":"Sin plaza reservada · Cambia de franja o juega al azar"):""
           const hint=this.config.mode==="portals" && !zone?"Entra en una zona para jugar":
             (zone?zone.name+" · ":"")+progress+
-            (zone?" · Sal de la zona para salir de la cola":"")
+            (selection?"\n"+selection:zone?" · Sal de la zona para salir de la cola":"")
           this.hud.textContent="Lobby · "+e.count+(e.count===1?" presente":" presentes")+" · "+
             (e.matches===1?"1 partida activa":(e.matches??0)+" partidas activas")+"\n"+hint
           return

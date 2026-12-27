@@ -1,3 +1,4 @@
+import { sideAt, sideLayout, teamClaims, teamRoster, type PortalSide } from "../shared/portalTeams.js"
 import type { PlayerState } from "../types.js"
 import { randomUUID } from "node:crypto"
 import { clipPortal } from "../shared/portalCollision.js"
@@ -7,6 +8,7 @@ import { validPlan } from "./RoomDayCycle.js"
 import type { Point } from "../shared/daySync.js"
 
 interface Queue {
+  teams?:{sides:PortalSide[];layout:ReturnType<typeof sideLayout>;picks:Map<string,number>}
   players:Set<string>
   required:number
   delay:number
@@ -42,7 +44,10 @@ export class PlayRoom {
     if(this.shared) {
       const add=(key:string,required:number,delay:number)=>this.queues.set(key,{players:new Set(),required,delay})
       if(rules.mode==="groups") add("auto",rules.minimum,rules.delay)
-      else for(const p of rules.portals??[]) add(p.id,p.players,p.delay)
+      else for(const p of rules.portals??[]){
+        add(p.id,p.players,p.delay)
+        if(p.sides)this.queues.get(p.id)!.teams={sides:p.sides,layout:sideLayout(p.sides),picks:new Map()}
+      }
     }
   }
   private get shared(){return !this.parent && this.rules.wait && (this.rules.mode==="groups" || this.rules.mode==="portals")}
@@ -74,11 +79,11 @@ export class PlayRoom {
     place.pose={position:{x:p.x,y:p.y,z:p.z},rotation:q,
       fuel:Number.isFinite(state.fuel)?state.fuel:undefined,durability:Number.isFinite(state.durability)?state.durability:undefined}
   }
-  private assign(id:string,resume?:Point,resetPeers=false,batch=false) {
+  private assign(id:string,resume?:Point,resetPeers=false,batch=false,reserved?:Seat) {
     const previous=this.departed.get(id)
     this.departed.delete(id)
     const seat=previous && ![...this.seats.values()].some(s=>s.spawn===previous.spawn && s.slot===previous.slot)
-      ? previous : reserveSeat(this.rules,this.stage,this.seats.values())
+      ? previous : reserved ?? reserveSeat(this.rules,this.stage,this.seats.values())
     this.seats.set(id,seat)
     const player=this.room.getPlayer(this.id,id)!
     const resumed=seat===previous?resume:undefined
@@ -123,10 +128,11 @@ export class PlayRoom {
     this.room.broadcast(this.id,{type:"playStatus",stage:this.stage,count:this.ready.size,minimum:this.rules.minimum,
       limit:this.shared?this.rules.lobbyLimit??1024:this.rules.limit,deadline:this.deadline,started:this.started,
       returnAt:this.returnAt,matches:this.shared?this.matches.size:undefined,
-      queues:this.shared?Array.from(this.queues,([id,q])=>({
-        id,count:q.players.size,deadline:q.deadline,
-        boarding:q.players.size>=q.required?[...q.players].slice(0,q.required):undefined
-      })):undefined})
+      queues:this.shared?Array.from(this.queues,([id,q])=>{
+        const boarding=q.teams || q.players.size>=q.required?[...q.players].slice(0,q.required):undefined
+        return {id,count:q.players.size,deadline:q.deadline,boarding,
+          claims:q.teams?teamClaims(q.teams.sides,boarding!,q.teams.picks):undefined}
+      }):undefined})
   }
   confirm(id:string,msg:StageReady) {
     if(msg.stage!==this.stage || !this.seats.has(id)) return
@@ -251,7 +257,18 @@ export class PlayRoom {
         return p.lockFull===false || q.players.size<q.required || q.players.has(id)
       })?.id
     }
-    if(this.enqueue(id,key)) this.status()
+    let changed=this.enqueue(id,key)
+    const teams=key && this.queues.get(key)?.teams
+    if(teams && accepted){
+      const portal=this.rules.portals!.find(p=>p.id===key)!
+      const side=sideAt(portal,accepted,teams.layout)
+      if((teams.picks.get(id)??-1)!==side){
+        teams.picks.delete(id)
+        if(side>=0)teams.picks.set(id,side)
+        changed=true
+      }
+    }
+    if(changed)this.status()
     return accepted
   }
   private enqueue(id:string,key?:string) {
@@ -260,6 +277,7 @@ export class PlayRoom {
     if(prev) {
       const old=this.queues.get(prev)!
       old.players.delete(id)
+      old.teams?.picks.delete(id)
       this.membership.delete(id)
       this.schedule(prev,old)
     }
@@ -285,7 +303,25 @@ export class PlayRoom {
           this,portal?.name??this.rules.name,portal?.profileId)
         this.matches.add(match)
         this.room.sessions.set(match.id,match)
-        this.transfer(match,ids)
+        // Freeze only now. Reserve successful requests before drawing the
+        // remaining seats so an overflow player cannot displace a claimant.
+        const reserved=new Map<string,Seat>()
+        if(q.teams){
+          const groups=teamRoster(match.rules.game,ids.length)
+          const claims=teamClaims(q.teams.sides,ids,q.teams.picks)
+          const remaining:string[]=[]
+          ids.forEach((id,i)=>{
+            const group=groups[claims[i]!]
+            if(group)reserved.set(id,reserveSeat({...match.rules,game:group.bases},"game",reserved.values()))
+            else remaining.push(id)
+          })
+          for(let i=remaining.length-1;i>=0;i--){
+            const j=Math.floor(Math.random()*(i+1))
+            ;[remaining[i],remaining[j]]=[remaining[j]!,remaining[i]!]
+          }
+          for(const id of remaining)reserved.set(id,reserveSeat({...match.rules,distribution:"random"},"game",reserved.values()))
+        }
+        this.transfer(match,ids,reserved)
         q.deadline=undefined
         this.schedule(key,q)
         this.status()
@@ -293,13 +329,13 @@ export class PlayRoom {
       q.timer.unref?.()
     }
   }
-  private transfer(target:PlayRoom,ids:string[]) {
+  private transfer(target:PlayRoom,ids:string[],reserved?:Map<string,Seat>) {
     for(const id of ids) this.release(id,true)
     if(this.parent) this.parent.matches.delete(this)
     this.room.moveParty(this.id,target.id,ids)
     for(const id of ids) {
       if(target.stage==="game") target.transferring.add(id)
-      target.assign(id,undefined,true,true)
+      target.assign(id,undefined,true,true,reserved?.get(id))
     }
     target.sendVehicles()
     this.room.syncParty(target.id,ids)

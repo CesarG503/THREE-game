@@ -1457,38 +1457,25 @@ export class CharacterController {
 
     if (appliedDamage <= 0) return;
 
-    const mode = this.game?.deathManager?.getActiveMode?.();
-    const damageDeathEnabled = mode?.enabledCauses ? mode.enabledCauses.damage !== false : true;
-
-    if (!damageDeathEnabled) {
-      this.currentHealth = Math.max(1, this.currentHealth - appliedDamage);
+    const remaining = this.currentHealth - appliedDamage;
+    // Ignore subtraction residue from repeated fractional damage. DeathManager
+    // owns the lethal transition and emits zero only once, after accepting it.
+    const lethal = remaining <= Number.EPSILON * Math.max(1, this.maxHealth) * 8;
+    const manager = this.game?.deathManager;
+    if (lethal && manager) {
+      const recent = this.lastDamageSource && Date.now() - this.lastDamageSource.at < 10_000 ? this.lastDamageSource : null;
+      if (manager.handleDeath({
+        cause: "damage",
+        ...(recent?.projectileId ? { projectileId: recent.projectileId } : {}),
+      })) return;
+      // The active mode explicitly prevents death from this cause.
+      this.currentHealth = 1;
     } else {
-      this.currentHealth -= appliedDamage;
+      this.currentHealth = lethal ? 0 : remaining;
     }
-    console.log(`Player Health: ${this.currentHealth}/${this.maxHealth}`);
-
     this.emit("healthChanged", { current: this.currentHealth, max: this.maxHealth });
-
-    if (this.flashOnDamage) {
-      this.flashDamageVisuals();
-    }
-
-    if (this.currentHealth <= 0) {
-      if (this.game && this.game.deathManager) {
-        const recent = this.lastDamageSource && Date.now() - this.lastDamageSource.at < 10_000 ? this.lastDamageSource : null;
-        const handled = this.game.deathManager.handleDeath({
-          cause: "damage",
-          ...(recent?.projectileId ? { projectileId: recent.projectileId } : {}),
-        });
-        if (!handled) {
-          this.currentHealth = 1;
-          this.emit("healthChanged", { current: this.currentHealth, max: this.maxHealth });
-          return;
-        }
-      } else {
-        this.die();
-      }
-    }
+    if (this.flashOnDamage) this.flashDamageVisuals();
+    if (lethal && !manager) this.die();
   }
 
   getActiveModelGroup() {

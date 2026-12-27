@@ -39,6 +39,8 @@ export function validTeams(teams:DayPlan["teams"]) {
 
 export function validPredicate(b:DayBlock) {
   if (b.condition == null || b.condition === "heard" || b.condition === "flag") return true
+  if (b.condition === "query") return (b.queryId==null || validKey(b.queryId)) && (b.field==null || validKey(b.field)) &&
+    (b.compare==null || Object.prototype.hasOwnProperty.call(comparisons,b.compare))
   return b.condition === "players" &&
     (b.metric == null || typeof b.metric === "string" && Object.prototype.hasOwnProperty.call(metrics,b.metric)) &&
     (b.compare == null || typeof b.compare === "string" && Object.prototype.hasOwnProperty.call(comparisons,b.compare)) &&

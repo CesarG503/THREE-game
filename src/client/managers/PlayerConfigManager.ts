@@ -467,7 +467,7 @@ export class PlayerConfigManager {
 
             // Only apply configuration if the modified profile is the currently active one
             const currentActiveProfile = this.getCurrentProfile();
-            if (currentActiveProfile && currentActiveProfile.id === id) {
+            if (currentActiveProfile && currentActiveProfile.id === id && Object.keys(data).some(key => key !== "initialInventory")) {
                 this.applyConfiguration();
             }
 

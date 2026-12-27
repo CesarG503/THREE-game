@@ -238,7 +238,7 @@ export class NetworkManager {
                 }
                 break;
             }
-            case "paintStart": case "paintTile": case "paintObjects": case "paintSpot":
+            case "paintErase": case "paintStart": case "paintTile": case "paintObjects": case "paintSpot":
                 this.onPaint?.(message);
                 break;
             case "shotClock": {

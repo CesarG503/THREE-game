@@ -55,10 +55,23 @@ function names(ids: any[], single?: string) {
     .filter(v => typeof v === "string" && v.length)
 }
 
-export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "races" | "teams" | "inputs" | "once" | "motions" | "placements" | "blocks" | "logicDeath"> {
+export function paintTargets(game:any) {
+  const zones:(import("../../../server/shared/areaPaint").PaintZone & {name:string})[]=[]
+  for (const obj of game.editableMapObjects ?? game.sceneManager?.scene?.children ?? []) {
+    const {mapObjectType,uuid,logicProperties:p,originalScale:size,customName}=obj.userData
+    if (mapObjectType!=="paint_area" || !uuid || p?.enabled===false || !size) continue
+    zones.push({id:uuid,name:customName || p?.name || "Área de pintura "+(zones.length+1),
+      x:obj.position.x,z:obj.position.z,w:size.x,d:size.z,yaw:obj.rotation.y})
+  }
+  return zones
+}
+
+export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "paintAreas" | "races" | "teams" | "inputs" | "once" | "motions" | "placements" | "blocks" | "logicDeath"> {
   const graph = flowGraph(blocks)
   const active = graph.blocks.filter((_, i) => graph.reachable.has(i))
   const signals = matchSignals(game, active)
+  const areaIds=new Set(active.map(b=>b.paint?.area ?? (b.query?.source==="paint" ? b.query.id : undefined)))
+  const areas=paintTargets(game).filter(a=>areaIds.has(a.id)).map(({name,...zone})=>zone)
   const motions: MotionPlan[] = []
   const scene = game.sceneManager?.scene
   const races: RacePlan[] = []
@@ -111,6 +124,7 @@ export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "races" 
   }
   for (const m of motions) for (const id of [...m.toggle,...m.start,...m.steps.flatMap(s => s.wait)]) wanted.add(id)
   return {
+    paintAreas: areas.length ? areas : undefined,
     races: races.length ? races : undefined,
     teams: active.some(b => b.condition === "players") ? teamAssignments(game.playerConfigManager?.assignments) : undefined,
     logicDeath, placements: placements.length ? placements : undefined,

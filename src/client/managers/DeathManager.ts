@@ -1,3 +1,4 @@
+import { equipInitialInventory } from "../items/InitialInventory"
 import * as THREE from "three";
 import { DeathScreen } from "../ui/DeathScreen";
 import {
@@ -516,6 +517,7 @@ export class DeathManager {
 		else if (respawned && (options?.forceStart || mode.respawnPolicy !== "checkpoint" || !this.currentCheckpoint)) {
 			this.game.playSession?.respawnVehicle?.();
 		}
+		if (respawned) equipInitialInventory(this.game, true);
 		if (respawned) character.startRespawnProtection?.(mode.respawnProtection);
 
 		this.cleanupSpectator();

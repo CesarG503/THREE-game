@@ -1,3 +1,4 @@
+import { FlowData } from "../shared/flowData.js"
 import { CircuitRaces, validRaces } from "../shared/circuitRace.js"
 import { flowGraph } from "../shared/flowGraph.js"
 import { MatchFlow, validFlow, type Participant, type Output } from "../shared/MatchFlow.js"
@@ -53,7 +54,8 @@ export class RoomDayCycle {
   private interval?: ReturnType<typeof setInterval>
 
   constructor(private broadcast: (msg: DayState | DaySignal) => void,
-    private players: () => Participant[] = () => [], private automatic = true) {}
+    private players: () => Participant[] = () => [], private automatic = true,
+    private paint?:import("../shared/areaPaint.js").PaintAccess) {}
 
   private schedule() {
     if (!this.automatic) return
@@ -116,7 +118,7 @@ export class RoomDayCycle {
       this.dispose()
       this.plan = plan
       this.races = plan.linked && plan.races?.length ? new CircuitRaces(plan.races, plan.inputs) : undefined
-      this.flow = plan.linked ? new MatchFlow(plan, this.players, this.output) : undefined
+      this.flow = plan.linked ? new MatchFlow(plan, this.players, this.output, new FlowData(plan.paintAreas,this.paint,this.races)) : undefined
       this.clock = new DaySchedule(plan.profiles, action === "edit" ? "single" : plan.mode, plan.activeId, plan.startHour)
       this.status = action === "edit" ? "stopped" : "playing"
       this.run++

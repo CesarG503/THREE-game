@@ -15,9 +15,11 @@ export type Spot = Ink & {
   splatter: number;
   objectId?: string;
 };
-export type Tile = { x: number; z: number; cells: (Ink | undefined)[]; count: number; nextExpiry: number };
+export type Tile = { x: number; z: number; cells: (Ink | undefined)[]; revision: number; count: number; nextExpiry: number };
 export type PackedTile = { x: number; z: number; colors: Ink[]; runs: number[] };
+export type PaintErase = { type: "paintErase"; tiles: [number, number, number[]][]; marks: number[] };
 export type PaintMessage =
+  | PaintErase
   | { type: "paintStart" }
   | { type: "paintTile"; tile: PackedTile }
   | { type: "paintSpot"; spot: Spot }
@@ -85,7 +87,7 @@ export class PaintGrid {
     const key = x + "," + z;
     let t = this.tiles.get(key);
     if (!t) {
-      t = { x, z, cells: new Array(side * side), count: 0, nextExpiry: Infinity };
+      t = { x, z, cells: new Array(side * side), revision: 0, count: 0, nextExpiry: Infinity };
       this.tiles.set(key, t);
     }
     return t;
@@ -98,10 +100,36 @@ export class PaintGrid {
       if (ink) this.add(ink.role, 1);
     }
     t.count += Number(!!ink) - Number(!!old);
+    t.revision++;
     t.cells[i] = ink;
     if (ink?.expires) {
       t.nextExpiry = Math.min(t.nextExpiry, ink.expires);
       this.nextExpiry = Math.min(this.nextExpiry, ink.expires);
+    }
+  }
+
+  // Masks come from the room, so expiry, insertion order and client RNG cannot
+  // change which pixels are erased. A full tile needs only 128 32-bit words.
+  erase(change: PaintErase) {
+    for (const [x, z, mask] of change.tiles) {
+      const key = x + "," + z;
+      const tile = this.tiles.get(key);
+      if (!tile) continue;
+      for (let j = 0; j < mask.length; j++) {
+        let bits = mask[j]!;
+        while (bits) {
+          const bit = 31 - Math.clz32(bits);
+          this.write(tile, j * 32 + bit);
+          bits ^= 1 << bit;
+        }
+      }
+      if (!tile.count) this.tiles.delete(key);
+      this.onDirty?.(tile);
+      this.revision++;
+    }
+    if (change.marks.length) {
+      for (let i = change.marks.length - 1; i >= 0; i--) this.objects.splice(change.marks[i]!, 1);
+      this.objectRevision++;
     }
   }
 

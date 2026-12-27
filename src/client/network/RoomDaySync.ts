@@ -107,6 +107,8 @@ export class RoomDaySync {
 
   get flowWarning() {
     const blocks: DayBlock[] = (this.logic?.configPanel?.sequenceConfig ?? this.logic?.gameConfig ?? this.game.gameConfig)?.sequences ?? []
+    if (this.net.supportsRoomDay && this.net.flowVersion < 7 && blocks.some(b => b.paint || b.type==="query" || b.condition==="query"))
+      return "Actualiza el servidor para usar consultas y órdenes de pintura."
     if (this.net.supportsRoomDay && this.net.flowVersion < 6 && blocks.some(b => b.signalName?.startsWith("raceStart:")))
       return "Reinicia el servidor actualizado para usar carreras sincronizadas."
     if (blocks.filter((b,i) => !i || b.playStart).length > MAX_THREADS) return "Máximo de 32 inicios simultáneos."
@@ -190,7 +192,10 @@ export class RoomDaySync {
           if (message.type === "daySignal") this.signal(message)
           else this.receive(message)
         }, () => [{ id: "local", position: this.game.character.getPosition(), role: this.game.character.activeRoleId,
-          alive: !this.game.character.isDead }], false)
+          alive: !this.game.character.isDead }], false, {
+            grid:()=>this.game.paintSystem?.grid,
+            changed:patch=>{ if (patch.marks.length) this.game.paintSystem.refreshMarks() }
+          })
       }
     }
     clearTimeout(this.editTimer)
@@ -340,6 +345,11 @@ export class RoomDaySync {
   private merge(patch: NonNullable<DayState["patch"]>) {
     const { routes, heard, trace, picks, ...changes } = patch
     const flow = this.flow!
+    if (patch.readings?.length) {
+      const latest = new Map(flow.readings)
+      for (const [id,value] of patch.readings) latest.set(id,value)
+      changes.readings = [...latest]
+    }
     if (picks?.length) {
       const latest = new Map(flow.picks)
       for (const [i,k] of picks) latest.set(i,k)

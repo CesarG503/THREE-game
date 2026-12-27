@@ -1,3 +1,4 @@
+import { inventoryCount, layoutInventory } from "./modules/InventorySlots"
 import { MatchTimers } from "./modules/MatchTimers"
 import {makePaintWidget,paintDefaults} from "../paint/PaintHUD";
 import { paintDirection } from "./modules/RaceDirectionHUD";
@@ -16,8 +17,7 @@ import {
     hasViewportConstraint,
     keepElementInsideContainer,
     resolveAnchoredPosition,
-    scaleHUDValue,
-    scalePixelPosition
+    scaleHUDValue
 } from './modules/HUDResponsiveUtils'
 
 function ensureStaminaHUDDefaults(hudSettings: any) {
@@ -206,6 +206,7 @@ export class GameHUD {
     createHUD(settings: HUDConfig) {
         if (this.isDestroyed) return
         this.settings = settings || {};
+        this.game?.inventoryManager?.setCapacity?.(inventoryCount(this.settings.inventorySlots));
         this.updateMobileControls();
         ensureStaminaHUDDefaults(this.settings);
         ensureVehicleHUDDefaults(this.settings);
@@ -526,118 +527,8 @@ export class GameHUD {
             // Apply positioning from settings
             this.applyPosition(el, s.inventoryPos);
 
-            // Apply Container Style
-            const padding = s.inventoryPadding !== undefined ? s.inventoryPadding : 10;
-            const baseWidth = s.inventoryContainerWidth || 300;
-            const baseHeight = s.inventoryContainerHeight || 100;
-            const isFree = s.inventoryFreeLayout;
-            const targetCount = s.inventorySlots || 9;
-            const metrics = getViewportMetrics(this.container);
-            const scaledPadding = scaleHUDValue(padding, this.container, 4, 24);
-            let slotSize = scaleHUDValue(s.inventorySlotSize || 50, this.container, 28, 100);
-            const availableWidth = Math.max(80, metrics.width - metrics.edge * 2);
-            const availableHeight = Math.max(80, metrics.height - metrics.edge * 2);
-
-            if (!isFree) {
-                const fittedSlot = Math.floor((availableWidth - scaledPadding * 2 - Math.max(0, targetCount - 1) * scaledPadding) / targetCount);
-                slotSize = clamp(slotSize, 24, Math.max(24, fittedSlot));
-            }
-
-            const width = Math.min(scaleHUDValue(baseWidth, this.container, 60), availableWidth);
-            const height = Math.min(scaleHUDValue(baseHeight, this.container, 50), availableHeight);
-            const scaledAutoWidth = targetCount * slotSize + Math.max(0, targetCount - 1) * scaledPadding + scaledPadding * 2;
-            const scaledAutoHeight = slotSize + scaledPadding * 2;
-
-            // Allow container configuration
-            // If user has set specific width/height in config, use it. Otherwise use max-content or similar?
-            // If free layout is ON, we definitely need dimensions.
-            if (s.inventoryContainerWidth) el.style.width = `${width}px`;
-            else el.style.width = isFree ? `${width}px` : `${Math.min(scaledAutoWidth, availableWidth)}px`;
-
-            const finalHeight = s.inventoryContainerHeight
-                ? Math.min(Math.max(height, scaledAutoHeight), availableHeight)
-                : Math.min(isFree ? height : scaledAutoHeight, availableHeight);
-            el.style.height = `${finalHeight}px`;
-
-            el.style.padding = `${scaledPadding}px`;
-            el.style.boxSizing = 'border-box'; // Ensure padding doesn't expand width if set
-
-            // Layout Mode
-            if (isFree) {
-                el.style.display = 'block'; // Block to allow absolute children relative to it
-                el.style.position = 'fixed';
-            } else {
-                el.style.position = 'fixed';
-                el.style.display = 'grid';
-                el.style.gap = `${scaledPadding}px`;
-                el.style.gridTemplateColumns = `repeat(auto-fit, minmax(${slotSize}px, ${slotSize}px))`;
-                el.style.gridAutoRows = `${slotSize}px`;
-
-                // Apply Alignment
-                const align = s.inventorySlotAlignment || 'center';
-                let justify = 'center';
-                let alignContent = 'center';
-                let justifyItems = 'center';
-                let alignItems = 'center';
-
-                switch (align) {
-                    case 'top-left': justify = 'start'; alignContent = 'start'; break;
-                    case 'top-center': justify = 'center'; alignContent = 'start'; break;
-                    case 'top-right': justify = 'end'; alignContent = 'start'; break;
-                    case 'center-left': justify = 'start'; alignContent = 'center'; break;
-                    case 'center': justify = 'center'; alignContent = 'center'; alignItems = 'center'; break;
-                    case 'center-right': justify = 'end'; alignContent = 'center'; break;
-                    case 'bottom-left': justify = 'start'; alignContent = 'end'; break;
-                    case 'bottom-center': justify = 'center'; alignContent = 'end'; break;
-                    case 'bottom-right': justify = 'end'; alignContent = 'end'; break;
-                }
-
-                el.style.justifyContent = justify;
-                el.style.alignContent = alignContent;
-                el.style.justifyItems = justifyItems;
-                el.style.alignItems = alignItems;
-            }
-
-            // Handle slot visibility and size based on settings
-            const slots = el.querySelectorAll<HTMLElement>('.inventory-slot');
-            slots.forEach((slot, index) => {
-                // Apply Size
-                slot.style.width = `${slotSize}px`;
-                slot.style.height = `${slotSize}px`;
-                slot.style.boxSizing = 'border-box';
-
-                // Update Number Font Size
-                const num = slot.querySelector<HTMLElement>('.slot-number');
-                if (num) {
-                    num.style.fontSize = `${Math.max(10, slotSize / 5)}px`;
-                    // Restore numbers if they were moved
-                    num.style.position = 'absolute';
-                    num.style.top = '2px';
-                    num.style.left = '5px';
-                }
-
-                if (index < targetCount) {
-                    slot.style.display = 'flex';
-
-                    if (isFree) {
-                        slot.style.position = 'absolute';
-                        const pos = (s.inventorySlotPositions && s.inventorySlotPositions[index])
-                            ? scalePixelPosition(s.inventorySlotPositions[index], metrics.scale)
-                            : { left: `${scaledPadding + (index * (slotSize + scaledPadding))}px`, top: `${scaledPadding}px` }; // Fallback simple internal layout
-
-                        slot.style.left = pos.left;
-                        slot.style.top = pos.top;
-                    } else {
-                        slot.style.position = 'relative';
-                        slot.style.left = 'auto';
-                        slot.style.top = 'auto';
-                    }
-
-                } else {
-                    slot.style.display = 'none';
-                }
-            });
-
+            el.style.position = 'fixed';
+            layoutInventory(el, s, this.container);
             this.inventoryElement = el;
         } else {
             console.warn("GameHUD: #inventory-container not found in DOM.");

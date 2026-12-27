@@ -5899,6 +5899,8 @@ test('solo lobby template activates a bare road only for its runner and ends at 
     return JSON.parse(JSON.stringify({road,profile,experienceModes:g.saveMap().gameConfig.experienceModes}));
   });
   data.gameConfig.experienceModes=experienceModes;
+  data.playerConfig.profiles.find(r=>r.id===data.objects[0].logicProperties.roleId).initialInventory={
+    slots:[{type:"consumable",itemClass:"JetpackItem",id:"jetpack",name:"Jetpack"}],restock:true};
   profile.slots=[{spawnId:'p0',capacity:1,role:data.objects[0].logicProperties.roleId,team:''}];
   data.objects.push(road);
   Object.assign(data.gameConfig.serverSettings,{matchmaking:'portals',lobbyLimit:8,countdown:0,matchProfiles:[profile]});
@@ -5914,6 +5916,12 @@ test('solo lobby template activates a bare road only for its runner and ends at 
     });
     const id='road:'+road.uuid;
     await tab.waitForFunction(id=>(window as any).game.roomDay.raceSession(id),id,{timeout:9000});
+    const originalKit=await tab.evaluate(()=>{
+      const inv=(window as any).game.inventoryManager;
+      const uid=inv.slots[0].uid;
+      inv.slots[0].consumableUse=0;
+      return uid;
+    });
     const before=await tab.evaluate(id=>{
       const g=(window as any).game,c=g.character;
       const gate=g.sceneManager.scene.children.find(o=>o.userData.logicProperties?.circuitId===id &&
@@ -5941,6 +5949,13 @@ test('solo lobby template activates a bare road only for its runner and ends at 
       return !g.character.isDead && g.character.currentHealth===100 && !g.checkpointSystem.recovery.suppressHits &&
         g.character.getPosition().distanceTo(gate.position)<2;
     },id,{timeout:6000});
+    const kit=await tab.evaluate(()=>{
+      const inv=(window as any).game.inventoryManager;
+      return {uid:inv.slots[0].uid,fuel:inv.slots[0].consumableUse,count:inv.slots.filter(Boolean).length};
+    });
+    expect(kit.uid).not.toBe(originalKit);
+    expect(kit.fuel).toBeGreaterThan(0);
+    expect(kit.count).toBe(1);
     const gates=await tab.evaluate(id=>{
       const g=(window as any).game;
       const list=g.sceneManager.scene.children.filter(o=>o.userData.logicProperties?.circuitId===id);
@@ -6098,4 +6113,203 @@ test('two Play racers see the same repaired spawn bike after a checkpoint return
     }
     expect(errors).toEqual([]);
   }finally{await Promise.all([a.close(),b.close()])}
+});
+
+test('role inventory travels from the editor to the assigned Play spawn',async({page,context})=>{
+  const {join,errors,data}=await playFixture(page,context);
+  const role=data.objects[0].logicProperties.roleId;
+  await page.keyboard.press('e');
+  await page.evaluate(id=>{
+    const cm=(window as any).game.constructionMenu;
+    cm.playerConfigPanel.selectedProfileId=id;
+    cm.tabPlayerConfig.click();
+  },role);
+  const panel=page.getByRole('region',{name:'Inventario inicial'});
+  await panel.scrollIntoViewIfNeeded();
+  const list=page.getByLabel('Objeto del inventario inicial');
+  await list.selectOption({label:'Jetpack'});
+  await panel.getByRole('button',{name:'Casilla 2 · Vacía'}).click();
+  await list.selectOption(await list.locator('optgroup[label=Biblioteca] option').first().getAttribute('value') as string);
+  data.playerConfig=await page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap().playerConfig)));
+  const kit=data.playerConfig.profiles.find((r:any)=>r.id===role).initialInventory;
+  expect(kit.slots.map((s:any)=>s.type)).toEqual(['consumable','weapon']);
+  expect(kit.slots[0].uid).toBeUndefined();
+  const a=await join();
+  await expect(a.locator('#play-room-status')).toContainText('mínimo 2');
+  const slots=(tab:any)=>tab.evaluate(()=>(window as any).game.inventoryManager.slots.filter(Boolean).map((i:any)=>i.id));
+  expect(await slots(a)).toEqual([]);
+  const b=await join();
+  for(const tab of [a,b]) await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.heard?.some(([s]:string[])=>s==='go'));
+  expect(await slots(a)).toEqual(kit.slots.map((i:any)=>i.id));
+  expect(await slots(b)).toEqual([]);
+  expect(errors).toEqual([]);
+  await a.close();await b.close();
+});
+
+test('paint actions and readings work through the visual flow editor',async({page})=>{
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g._loadSingleMapObject({type:'paint_area',uuid:'arena',pos:{x:0,y:0,z:0},rot:{x:0,y:0,z:0},originalScale:{x:10,y:.05,z:10}});
+    const logic=g.constructionMenu.logicSystem;
+    logic.gameConfig.sequences=[
+      {id:'erase',type:'emit_signal',next:'read'},
+      {id:'read',type:'query',next:'test'},
+      {id:'test',type:'condition',next:'ok',alternate:'bad'},
+      {id:'ok',type:'emit_signal',signalName:'ganador'},
+      {id:'bad',type:'emit_signal',signalName:'error'}
+    ];
+    logic.configPanel.render();
+  });
+  const select=(id:string)=>flow.locator('[data-id="'+id+'"] b').click();
+  await select('erase');
+  await flow.getByLabel('Objeto de la señal').selectOption('paint:arena');
+  await flow.getByLabel('Afectar a').selectOption('default');
+  await flow.getByLabel('Acción de pintura').selectOption('random');
+  await expect(flow.getByLabel('Porcentaje a quitar')).toHaveValue('50');
+  await select('read');
+  await flow.getByLabel('Consultar datos de').selectOption('paint:arena');
+  await select('test');
+  await flow.getByLabel('Comprobar',{exact:true}).selectOption('query');
+  await flow.getByLabel('Ámbito').selectOption('default');
+  await flow.getByLabel('Dato',{exact:true}).selectOption('leads');
+  const before=await page.evaluate(()=>{
+    const g=(window as any).game;
+    const map=JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(map);
+    const grid=g.paintSystem.grid;
+    grid.apply({x:0,y:0,z:0,role:'default',radius:1,splatter:0,color:'#2299aa',expires:0,floor:true});
+    return grid.totals.get('default');
+  });
+  await menu.getByTitle('Iniciar Simulación',{exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>(window as any).game.roomDay.flow?.heard.map(([id]:any)=>id))).toEqual(['pintura_actualizada','ganador']);
+  expect(await page.evaluate(()=>(window as any).game.paintSystem.grid.totals.get('default'))).toBe(Math.floor(before/2));
+  await select('read');
+  await expect(flow.locator('.mf-reading')).toContainText('★');
+});
+
+test('Play shares paint erasure and both query snapshots across two peers',async({page,context})=>{
+  const {data,room,join,errors}=await playFixture(page,context);
+  const role=data.objects[0].logicProperties.roleId;
+  data.objects.push({type:'paint_area',uuid:'arena',pos:{x:0,y:0,z:0},rot:{x:0,y:0,z:0},originalScale:{x:10,y:.05,z:10}});
+  const query={source:'paint',id:'arena'};
+  data.gameConfig.sequences=[
+    {id:'before',type:'query',query,next:'wait'},
+    {id:'wait',type:'condition',condition:'query',conditionMode:'wait',queryId:'before',field:'participates',role,next:'clean'},
+    {id:'clean',type:'emit_signal',signalName:'clean',paint:{area:'arena',role,percent:50},next:'after'},
+    {id:'after',type:'query',query,next:'stay'},
+    {id:'stay',type:'time_wait',duration:120}
+  ];
+  const a=await join();
+  await expect(a.locator('#play-room-status')).toContainText('mínimo 2');
+  const b=await join();
+  for(const tab of [a,b]) await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.readings?.length===1);
+  await a.evaluate(()=>{
+    const socket=(window as any).game.networkManager.socket;
+    socket.send(JSON.stringify({type:'playerShoot',projectileType:'liquid',paintRole:'wrong',paintShot:50,
+      startPos:{x:0,y:1,z:0},direction:{x:0,y:-1,z:0},liquid:{radius:1,splatter:0},damage:0}));
+    socket.send(JSON.stringify({type:'paintContact',paintShot:50,ordinal:1,x:0,y:0,z:0,nx:0,ny:1,nz:0,floor:true}));
+  });
+  const check=async(tab:typeof a)=>{
+    await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.readings?.length===2);
+    return tab.evaluate(()=>{
+      const g=(window as any).game;
+      return {readings:g.roomDay.flow.readings,heard:g.roomDay.flow.heard,totals:[...g.paintSystem.grid.totals],
+        mask:[...g.paintSystem.grid.tiles.values()].map((t:any)=>t.cells.map(Boolean))};
+    });
+  };
+  const before=await check(a);
+  expect(await check(b)).toEqual(before);
+  const first=before.readings[0][1].values.area*64;
+  expect(first).toBeGreaterThan(0);
+  expect(before.totals).toEqual([[role,Math.floor(first/2)]]);
+  expect(before.readings[1][1].values.area*64).toBe(Math.floor(first/2));
+  expect(before.heard.map(([s,n]:any)=>[s,n])).toEqual([['clean',1]]);
+  expect([...room.paint.get('<Play>arena')!.grid.totals]).toEqual(before.totals);
+  expect(errors).toEqual([]);
+  await a.close();await b.close();
+});
+
+test('dragging real items copies exact properties to role slots and follows HUD capacity', async ({page,context},info)=>{
+  const {data,join,errors}=await playFixture(page,context);
+  const role=data.objects[0].logicProperties.roleId;
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.keyboard.press('e');
+  const original=await page.evaluate(id=>{
+    const g=(window as any).game,cm=g.constructionMenu;
+    const base=cm.libraryItems.find((i:any)=>i.id==='gun_pistol');
+    for (let i=5;i<=6;i++) {
+      const gun=base.clone();
+      gun.damage=31+i;
+      gun.projectileType='liquid';
+      gun.liquid={...gun.liquid,color:'#3399ff',radius:1.75,splatter:.85};
+      gun.handOffset.set(.5,1,2);
+      g.inventoryManager.setItem(i,gun);
+    }
+    g.inventoryManager.slots[0].logicProperties={triggerSignals:[{name:'puerta'}],speed:4};
+    cm.playerConfigPanel.selectedProfileId=id;
+    cm.tabPlayerConfig.click();
+    return [g.inventoryManager.slots[6].uid,g.inventoryManager.slots[0].uuid];
+  },role);
+  const panel=page.getByRole('region',{name:'Inventario inicial'});
+  const bar=page.locator('#inventory-container .inventory-slot');
+  const slots=panel.locator('.inventory-slot');
+  const resize=async(n:number)=>{
+    await page.getByRole('button',{name:'Editar HUD e Inventario'}).click();
+    await page.locator('.hud-config-window').getByText('Inventario',{exact:true}).locator('..').click({timeout:4000});
+    const count=page.getByLabel('Espacios del inventario');
+    await count.fill(String(n),{timeout:4000});
+    await count.press('Tab');
+    await expect(page.locator('.inventory-container-preview .inventory-slot')).toHaveCount(n);
+    await page.getByRole('button',{name:'Guardar y Salir'}).click();
+    await expect(slots).toHaveCount(n);
+    await panel.scrollIntoViewIfNeeded();
+  };
+  await resize(10);
+  await expect(bar).toHaveCount(9);
+  await bar.nth(6).dragTo(slots.nth(9),{timeout:5000});
+  await expect(slots.nth(9).locator('img')).toHaveCount(1);
+  await bar.first().dragTo(slots.nth(1),{timeout:5000});
+  await expect(panel.locator('output')).toHaveText('2 / 10');
+  expect(await slots.evaluateAll(cells=>new Set(cells.map(c=>(c as HTMLElement).offsetTop)).size)).toBe(1);
+  await expect(slots.nth(1)).toHaveClass(/active/);
+  await page.screenshot({path:info.outputPath('role-inventory.png')});
+  await bar.nth(6).dragTo(slots.first());
+  await expect(panel.locator('output')).toHaveText('3 / 10');
+  await panel.getByRole('button',{name:'Quitar'}).click();
+  await expect(slots.first().locator('img')).toHaveCount(0);
+  await resize(3);
+  await expect(panel.locator('output')).toHaveText('1 / 3');
+  await resize(10);
+  await expect(slots.nth(9).locator('img')).toHaveCount(1);
+  const saved=await page.evaluate(()=>{
+    const g=(window as any).game,src=g.inventoryManager.slots;
+    src[6].liquid.radius=.15;
+    src[0].logicProperties.triggerSignals[0].name='cambiado';
+    return {config:JSON.parse(JSON.stringify(g.saveMap().playerConfig)),ids:[src[6].uid,src[0].uuid]};
+  });
+  expect(saved.ids).toEqual(original);
+  data.playerConfig=saved.config;
+  const kit=data.playerConfig.profiles.find(r=>r.id===role).initialInventory.slots;
+  expect(kit[9]).toMatchObject({damage:37,liquid:{radius:1.75,splatter:.85,color:'#3399ff'},handOffset:{x:.5,y:1,z:2}});
+  expect(kit[1]).toMatchObject({type:'wall',logicProperties:{triggerSignals:[{name:'puerta'}]}});
+  expect(kit[1].uuid).toBeUndefined();
+  Object.assign(data.gameConfig.serverSettings,{lobbyMode:false,minPlayers:1});
+  const tab=await join();
+  await tab.waitForFunction(()=>(window as any).game?.roomDay?.flow?.heard?.some(([id]:any)=>id==='go'),null,{timeout:10000});
+  await expect(tab.locator('#inventory-container .inventory-slot')).toHaveCount(10);
+  await tab.keyboard.press('0');
+  const result=await tab.evaluate(()=>{
+    const inv=(window as any).game.inventoryManager,gun=inv.getCurrentItem(),wall=inv.slots[1];
+    return {size:inv.capacity,index:inv.currentSlotIndex,damage:gun.damage,radius:gun.liquid?.radius,
+      hand:gun.handOffset?.toArray(),gunUid:gun.uid,wall:wall.logicProperties.triggerSignals[0].name,wallId:wall.uuid};
+  });
+  expect(result).toMatchObject({size:10,index:9,damage:37,radius:1.75,hand:[.5,1,2],wall:'puerta'});
+  expect(result.gunUid).not.toEqual(original[0]);
+  expect(result.wallId).not.toEqual(original[1]);
+  expect(errors).toEqual([]);
+  await tab.close();
 });

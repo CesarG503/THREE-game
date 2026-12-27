@@ -20,7 +20,11 @@ export interface DayBlock {
   conditionMode?: "check" | "wait"
   joinMode?: "all" | "any" | "count"
   remaining?: "cancel" | "continue"
-  condition?: "heard" | "flag" | "players"
+  condition?: "heard" | "flag" | "players" | "query"
+  query?: import("./flowData.js").Query
+  queryId?:string
+  field?:string
+  paint?:import("./areaPaint.js").PaintOrder
   metric?: import("./playerConditions.js").Metric
   compare?: import("./playerConditions.js").Comparison
   groupBy?: "team" | "role"
@@ -60,6 +64,7 @@ export const dayVisualKeys = [
 export interface DayPlan {
   linked: boolean
   cycleEnabled?: boolean
+  paintAreas?: import("./areaPaint.js").PaintZone[]
   races?: import("./circuitRace.js").RacePlan[]
   inputs?: string[]
   once?: string[]
@@ -117,6 +122,7 @@ export interface FlowVisit {
 }
 
 export interface FlowView {
+  readings?:[string,import("./flowData.js").Reading][]
   picks?: import("./randomPlacement.js").Picks
   trace?: FlowVisit[]
   threads: { thread: number; held?: number; index: number; at: number; iteration: number; measured?: number; armed?: boolean; join?: { arrived: number; required: number } }[]

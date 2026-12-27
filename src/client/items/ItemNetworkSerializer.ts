@@ -1,6 +1,7 @@
 import { bounceLimit, shotLiquid } from "../../../server/shared/shotLiquid";
 import * as THREE from "three";
 import { Item } from "./Item";
+import { FarmingZoneItem } from "./FarmingZoneItem";
 import { FuegoItem } from "./FuegoItem";
 import { muzzleOffset } from "../weapons/Muzzle";
 import { shotBlast } from "../../../server/shared/shotBlast";
@@ -110,6 +111,8 @@ export function createItemFromNetworkData(data: any): ItemLike {
     item = new JetpackItem(itemData);
   } else if (itemData.itemClass === "GunItem") {
     item = new GunItem(itemData);
+  } else if (itemData.itemClass === "FarmingZoneItem") {
+    item = new FarmingZoneItem();
   } else if (itemData.itemClass === "FuegoItem") {
     item = new FuegoItem(itemData.groupId || "Grupo 1", itemData.itemTexture || itemData.iconPath || "/assets/textures/fuego.png");
   } else if (itemData.itemClass === "PelotaItem") {

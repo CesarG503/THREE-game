@@ -1,3 +1,4 @@
+import { FlowData, dataValue, validAreas, validDataBlock, type Reading } from "./flowData.js"
 import { compareCount, countPlayers, validPredicate, validTeams } from "./playerConditions.js"
 import { PlacementState, validPlacements } from "./randomPlacement.js"
 import { commonJoins, flowGraph, MAX_THREADS, TRACE_LIMIT, isSignalTrap, waitLimit } from "./flowGraph.js"
@@ -29,13 +30,13 @@ interface Thread {
   armed?: boolean
 }
 
-const kinds = new Set(["start_signal", "emit_signal", "time_wait", "wait_signal", "condition", "fork", "join",
+const kinds = new Set(["query", "start_signal", "emit_signal", "time_wait", "wait_signal", "condition", "fork", "join",
   "loop_game", "kill_player", "trap_kill", "logic_trap", "checkpoint", "set_checkpoint", "property", "end_game", "end_thread"])
 const name = (s: unknown) => s == null || typeof s === "string" && s.length <= 256
 const point = (p: Point) => p && [p.x, p.y, p.z].every(n => Number.isFinite(n) && Math.abs(n) <= 1e6)
 
 export function validFlow(p: DayPlan) {
-  if (!validTeams(p.teams)) return false
+  if (!validTeams(p.teams) || !validAreas(p.paintAreas)) return false
   if (p.placements != null && !validPlacements(p.placements)) return false
   if (p.logicDeath != null && (typeof p.logicDeath.enabled !== "boolean" ||
     !p.logicDeath.roles || typeof p.logicDeath.roles !== "object" || Array.isArray(p.logicDeath.roles) ||
@@ -45,7 +46,7 @@ export function validFlow(p: DayPlan) {
   if (!p.blocks.every(b => b && typeof b.type === "string" && name(b.id))) return false
   const { ids, reachable, starts } = flowGraph(p.blocks)
   if (starts.length > MAX_THREADS || p.blocks.some(b => b.playStart != null && typeof b.playStart !== "boolean")) return false
-  return ids.size === p.blocks.length && p.blocks.every((b, i) => !reachable.has(i) || kinds.has(b.type) &&
+  return ids.size === p.blocks.length && p.blocks.every((b, i) => !reachable.has(i) || kinds.has(b.type) && validDataBlock(b) &&
     [b.id, b.next, b.alternate, b.listen, b.flag, b.role, b.result, b.pointId].every(name) &&
     (b.trapSignal == null || typeof b.trapSignal === "boolean") &&
     (b.history == null || typeof b.history === "boolean") &&
@@ -77,6 +78,9 @@ export class MatchFlow {
   private subscriptions = new Map<string, Set<number>>()
   private dirtyRoutes = new Set<number>()
   private dirtySignals = new Set<string>()
+  private readings = new Map<string,Reading>()
+  private dirtyReadings = new Set<string>()
+  private nextRead = new Map<string,number>()
   private dirtyPlayers = false
   private inputs: Set<string>
   private once: Set<string>
@@ -91,7 +95,8 @@ export class MatchFlow {
   changed = true
   time = 0
 
-  constructor(plan: DayPlan, private players: () => Participant[], private send: (event: Output) => void) {
+  constructor(plan: DayPlan, private players: () => Participant[], private send: (event: Output) => void,
+    private data = new FlowData(plan.paintAreas)) {
     const graph = flowGraph(plan.blocks)
     this.blocks = graph.blocks
     this.ids = graph.ids
@@ -151,6 +156,7 @@ export class MatchFlow {
 
   patch(): FlowPatch {
     return {
+      ...(this.dirtyReadings.size ? {readings:[...this.readings].filter(([id])=>this.dirtyReadings.has(id))} : {}),
       picks: this.placements.patch(),
       ...(this.pendingVisits ? { trace: this.trace.slice(-this.pendingVisits) } : {}),
       threads: this.cursors(), error: this.error,
@@ -167,12 +173,14 @@ export class MatchFlow {
     this.pendingVisits = 0
     this.changed = this.dirtyPlayers = false
     this.placements.published()
+    this.dirtyReadings.clear()
     this.dirtyRoutes.clear()
     this.dirtySignals.clear()
   }
 
   view(): FlowView {
     return {
+      ...(this.readings.size ? {readings:[...this.readings]} : {}),
       picks: this.placements.snapshot(), trace: this.trace.slice(), threads: this.cursors(), ...this.playerState(),
       heard: Array.from(this.heard, ([k, v]) => [k, v.count, v.at]),
       motions: this.motions.map(m => ({ ...m.state })), error: this.error
@@ -239,7 +247,32 @@ export class MatchFlow {
     if (!this.busy && this.started) this.settle()
   }
 
+  private read(b:DayBlock) {
+    if (!b.query || !b.id) return
+    const reading=this.data.read(b.query)
+    if (!reading) return
+    this.nextRead.set(b.id,this.time+0.2)
+    if (JSON.stringify(this.readings.get(b.id)) !== JSON.stringify(reading)) {
+      this.readings.set(b.id,reading)
+      this.dirtyReadings.add(b.id)
+      this.changed=true
+    }
+    return reading
+  }
+
   private matches(b: DayBlock, t: Thread) {
+    if (b.condition === "query") {
+      const id=b.queryId ?? ""
+      const source=this.blocks[this.ids.get(id) ?? -1]
+      if (!source?.query || !this.readings.has(id) || !b.field) return false
+      const limit=waitLimit(b)
+      const live=b.type==="loop_game" || limit!==0
+      if (live && (source.query.source==="race" || this.time >= (this.nextRead.get(id) ?? 0) ||
+          (limit && this.time-t.at+1e-9>=limit))) this.read(source)
+      const value=dataValue(source.query.source,this.readings.get(id),b.field,b.role)
+      t.measured=value
+      return value!=null && compareCount(value,b.compare ?? ">=",b.count ?? 1)
+    }
     if (b.condition === "players") {
       // Share one room snapshot across all the watchers in this step. A trap
       // can still change the eliminated set before the next lane evaluates.
@@ -401,7 +434,7 @@ export class MatchFlow {
       return this.route(t)
     }
 
-    if (b.type === "condition" && (b.condition === "players" || b.condition === "flag")) {
+    if (b.type === "condition" && (b.condition === "players" || b.condition === "flag" || b.condition === "query")) {
       if (this.matches(b, t)) return this.route(t)
     } else {
       const pulse = this.heard.get(b.listen ?? "")
@@ -481,7 +514,13 @@ export class MatchFlow {
         this.changed = true
         this.send({ action: "end_game", signal: "" })
         return true
-      case "emit_signal": case "start_signal": this.signal(b.signalName || "signal", t.actor); break
+      case "query":
+        if (!this.read(b)) return this.fail("Consulta sin origen. Revisa la pista o el área de pintura.")
+        break
+      case "emit_signal": case "start_signal":
+        if (b.paint && !this.data.clear(b.paint)) return this.fail("El área de pintura no está disponible.")
+        this.signal(b.signalName || "signal", t.actor)
+        break
       default: this.action(b, t.actor)
     }
     return this.route(t)

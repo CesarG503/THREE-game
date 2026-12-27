@@ -1,3 +1,4 @@
+import { equipInitialInventory } from "../items/InitialInventory"
 import { vehicleBindings, vehicleData } from "../platform/spawnVehicles"
 import type { RoomEvent, Stage, VehiclePlace } from "../../../server/shared/playRoom"
 import { LobbyPortals } from "../ui/LobbyPortals"
@@ -15,6 +16,7 @@ export class PlaySession {
   private timer?:ReturnType<typeof setInterval>
   private config
   private ready=false
+  private hasSpawned=false
   private bindings:ReturnType<typeof vehicleBindings>
   private vehicles=new Map<string,any>()
   private ownPlace?:VehiclePlace
@@ -162,6 +164,9 @@ export class PlaySession {
       c.startPosition.copy(seat.position)
       c.verticalVelocity=0
       c.respawnAt(c.startPosition.clone().copy(e.resumed??seat.position))
+      // A socket reconnect retains the current bar. A page reload has no local items yet.
+      if (e.stage==="game" && (!e.resumed || !this.hasSpawned)) equipInitialInventory(g)
+      this.hasSpawned=e.stage==="game"
       g.cameraController.theta=g.cameraController.fpYaw=seat.yaw
       for(const place of e.vehicles??[])this.changeVehicle(place)
       if(e.stage==="game" && this.bindings.has(seat.spawn)){
@@ -218,6 +223,7 @@ export class PlaySession {
       if(e.deadline!=null || e.queues) this.timer=setInterval(update,250)
     }
   }
+  get inLobby(){return this.stage==="lobby"}
   get blocked(){return !this.ready}
   constrainPortals(){this.portals?.constrain(this.game.character.rigidBody)}
   renderPortals(){

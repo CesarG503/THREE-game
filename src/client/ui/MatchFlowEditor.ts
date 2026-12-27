@@ -3,14 +3,15 @@ import { countdownDuration, countdownSeconds, timerPositions } from "./modules/M
 import { metrics, comparisons, countsTeams } from "../../../server/shared/playerConditions"
 import { flowGraph, isSignalTrap, MAX_THREADS, waitLimit, waitsForInput } from "../../../server/shared/flowGraph"
 import type { DayBlock, FlowVisit, FlowView } from "../../../server/shared/daySync"
-import { matchSignals, type MatchSignal } from "../platform/matchSignals"
+import { dataSources, type Source, type Reading } from "../../../server/shared/flowData"
+import { paintTargets, matchSignals, type MatchSignal } from "../platform/matchSignals"
 import "./MatchFlowEditor.css"
 
 type Block = DayBlock & { id: string; x: number; y: number }
 type Port = "next" | "alternate"
 const types: Record<string, [string,string]> = {
   emit_signal: ["Emitir", "#66e8b7"], wait_signal: ["Escuchar", "#66cee9"], time_wait: ["Tiempo", "#86aaff"],
-  condition: ["Condición", "#f5c268"], fork: ["Paralelo", "#b097f8"], join: ["Unir", "#b097f8"],
+  query: ["Consultar", "#58d7eb"], condition: ["Condición", "#f5c268"], fork: ["Paralelo", "#b097f8"], join: ["Unir", "#b097f8"],
   loop_game: ["Bucle", "#f0a570"], property: ["Propiedad", "#66e8b7"], logic_trap: ["Trampa lógica", "#fa8d98"],
   checkpoint: ["Checkpoint", "#7dc3fe"], end_thread: ["Fin de hilo", "#b7bbc7"], end_game: ["Fin de partida", "#fa8d98"]
 }
@@ -278,7 +279,7 @@ export class MatchFlowEditor {
     const left = Math.min(...this.clipboard.map(b => b.x))
     const top = Math.min(...this.clipboard.map(b => b.y))
     const items = structuredClone(this.clipboard).map(b => ({ ...b, autoCircuit:undefined, playStart:undefined, id:ids.get(b.id)!, x:b.x-left, y:b.y-top,
-      next:ids.get(b.next ?? "") ?? null, alternate:ids.get(b.alternate ?? "") ?? null }))
+      queryId:ids.get(b.queryId ?? "") ?? b.queryId, next:ids.get(b.next ?? "") ?? null, alternate:ids.get(b.alternate ?? "") ?? null }))
     this.insert(items, false, this.clipboard.some(b => b.playStart))
   }
 
@@ -326,6 +327,26 @@ export class MatchFlowEditor {
     })
   }
 
+  private sourceOptions() {
+    const sources:Record<string,string>={}
+    for (const a of paintTargets(this.game)) sources["paint:"+a.id]="Pintura · "+a.name
+    for (const s of this.signals) if (s.start) sources["race:"+s.id.slice("raceStart:".length)]="Pista · "+s.name.replace(/^Iniciar · /,"")
+    return sources
+  }
+
+  private describeReading(b:Block,r?:Reading) {
+    if (!r) return "Pendiente de ejecución"
+    const roles=this.game.playerConfigManager?.profiles ?? []
+    const paint=b.query?.source==="paint"
+    const header=paint ? r.values.coverage+" % del suelo · "+r.values.teams+" roles"+(r.values.tie ? " · Empate" : "") :
+      r.values.started ? r.values.finishers+" en meta · "+r.values.goal+" vueltas para ganar" : "Sin iniciar"
+    return [header,...r.roles.map(([id,row])=>{
+      const name=roles.find((p:any)=>p.id===id)?.name ?? id
+      return (row.leads || row.winner ? "★ " : "")+name+" · "+(paint ? row.coverage+" % · "+row.marks+" marcas"+(row.mostMarks ? " ★" : "") :
+        row.laps+" vueltas · "+row.finishers+" en meta")
+    })].join("\n")
+  }
+
   private summary(b: Block) {
     const lap = b.listen?.match(/^(lap:.+)\/(\d+)$/)
     const source = this.signals.find(s => s.id === (lap?.[1] ?? b.listen))
@@ -335,23 +356,32 @@ export class MatchFlowEditor {
     const limit = waitLimit(b)
     const timing = limit == null ? "∞ · " : limit === 0 ? "Al instante · " : limit + " s · "
     switch (b.type) {
-      case "emit_signal": return this.signals.find(s => s.start && s.id === b.signalName)?.name || b.signalName || "evento"
+      case "query": return b.query ? this.sourceOptions()[b.query.source+":"+b.query.id] ?? "Origen no disponible" : "Elige un origen"
+      case "emit_signal": return b.paint ? "Limpiar "+b.paint.percent+" % · "+(b.paint.role ? "Un rol" : "Todos") : this.signals.find(s => s.start && s.id === b.signalName)?.name || b.signalName || "evento"
       case "time_wait": {
         const n = [b.signalStart, b.signalEnd, ...(b.intervalSignals ?? [])].filter(Boolean).length
         return (b.duration ?? 0) + " s · " + n + (n === 1 ? " pulso" : " pulsos")
       }
       case "wait_signal": return timing + signal
       case "condition": return timing +
-        (b.condition === "players" ? thresholdText(b) : b.condition === "flag" ? b.flag || "Propiedad" : signal)
+        (b.condition === "query" ? this.querySummary(b) : b.condition === "players" ? thresholdText(b) : b.condition === "flag" ? b.flag || "Propiedad" : signal)
       case "fork": return b.next && b.alternate ? "Dos hilos simultáneos" : b.next || b.alternate ? "Una salida conectada" : "Sin salidas conectadas"
       case "join": return !b.joinMode || b.joinMode === "all" ? "Esperar a todos" :
         (b.joinMode === "any" ? "Cualquiera" : b.count + " hilos") + (b.remaining === "continue" ? " · Seguir" : " · Cancelar")
-      case "loop_game": return b.loopMode === "until" ? "Hasta · " + (b.condition === "players" ? thresholdText(b) : b.condition === "flag" ? b.flag : signal) : b.loopMode === "count" ? "Repetir × " + b.count : "Continuo"
+      case "loop_game": return b.loopMode === "until" ? "Hasta · " + (b.condition === "query" ? this.querySummary(b) : b.condition === "players" ? thresholdText(b) : b.condition === "flag" ? b.flag : signal) : b.loopMode === "count" ? "Repetir × " + b.count : "Continuo"
       case "property": return (b.remove ? "Quitar " : "Asignar ") + (b.flag ?? "")
       case "logic_trap": case "checkpoint": return (isSignalTrap(b) ? timing : "") + ({ all:"Todos", actor:"Quien activó", role:"Rol · " + (b.role ?? "…"),
         random:(b.count ?? 1) + " al azar", missing:"Sin " + (b.flag ?? ""), marked:"Con " + (b.flag ?? ""), inactive:"Sin activar · " + signal })[b.target ?? "all"]
       default: return b.type === "end_thread" ? "Cerrar este camino" : "Terminar todos los hilos"
     }
+  }
+
+  private querySummary(b:Block) {
+    const source=this.blocks.find(n=>n.id===b.queryId)?.query?.source
+    if (!source || !b.field) return "Elige una consulta"
+    const s=dataSources[source]
+    const labels:Record<string,string>={...s.totals,...s.shared,...s.roles}
+    return (labels[b.field] ?? "Dato")+" "+(b.compare ?? ">=")+" "+(b.count ?? 1)
   }
 
   private card(b: Block, i: number) {
@@ -598,6 +628,8 @@ export class MatchFlowEditor {
     this.hint.textContent = this.game.roomDay?.flowWarning ?? flow?.error ?? (this.wiring ? "Selecciona el bloque de destino o añade uno nuevo. Esc para cancelar." :
       this.lock ? latest ? "Último pulso · " + latest[0] + " × " + latest[1] : "Esperando el primer pulso" :
         "Arrastra un bloque para moverlo o una salida para conectarla.")
+    const result=this.side.querySelector(".mf-reading")
+    if (result && this.current) result.textContent=this.describeReading(this.current,flow?.readings?.find(([id])=>id===this.current?.id)?.[1])
     const live = this.side.querySelector(".mf-running")
     if (live) {
       if (changed || !live.childElementCount) {
@@ -697,6 +729,19 @@ export class MatchFlowEditor {
       caption("Biblioteca")
       box.append(make("h3","","Ejemplos editables"))
       note("Elige un flujo y sustituye las señales de ejemplo por las de tu mapa.")
+      const area=paintTargets(this.game)[0]
+      if (area) {
+        const item=button("",()=>{
+          const done=block("emit_signal",510,0,{signalName:"mitad_pintada"})
+          const query=block("query",0,0,{query:{source:"paint",id:area.id}})
+          const check=block("condition",255,0,{condition:"query",queryId:query.id,field:"coverage",compare:">=",count:50,
+            conditionMode:"wait",next:done.id})
+          query.next=check.id
+          this.insert([query,check,done])
+        },"mf-example")
+        item.append(make("strong","","Mitad del suelo pintado"),make("span","","Consulta "+area.name+" y avisa al alcanzar el 50 %."))
+        box.append(item)
+      }
       for (const [name, hint, makeBlocks] of examples) {
         const item = button("", () => this.insert(makeBlocks()),"mf-example")
         item.append(make("strong","",name),make("span","",hint))
@@ -764,8 +809,49 @@ export class MatchFlowEditor {
       }
       if (!b.listen) box.append(make("p","mf-warning","Falta seleccionar la señal."))
     }
+    const roles:Record<string,string> = Object.fromEntries((this.game.playerConfigManager?.profiles ?? []).map((r:any)=>[r.id,r.name]))
+    const queries=this.blocks.filter(n=>n.type==="query" && n.query)
+    const useQuery=(id:string)=>{
+      b.queryId=id || undefined
+      b.role=undefined
+      b.compare=">="
+      b.count=1
+      b.field=queries.find(n=>n.id===id)?.query?.source==="race" ? "finishers" : "coverage"
+    }
     const predicate = () => {
-      select("Comprobar", b.condition ?? "heard", { heard:"Se recibió una señal", flag:"Tiene una propiedad", players:"Jugadores y equipos" }, v => b.condition = v as DayBlock["condition"])
+      select("Comprobar", b.condition ?? "heard", { heard:"Se recibió una señal", flag:"Tiene una propiedad", players:"Jugadores y equipos", query:"Resultado de consulta" }, v => {
+        if (v==="query") useQuery(queries.at(-1)?.id ?? "")
+        if (b.condition==="query" && v!=="query") {
+          delete b.role
+          delete b.queryId
+          delete b.field
+          delete b.count
+          delete b.compare
+        }
+        b.condition=v as DayBlock["condition"]
+      })
+      if (b.condition==="query") {
+        const choices:Record<string,string>={"":"Elige una consulta…"}
+        for (const q of queries) choices[q.id]=(this.blocks.indexOf(q)+1)+" · "+(q.label || this.summary(q))
+        select("Consulta",b.queryId ?? "",choices,useQuery)
+        const chosen=queries.find(q=>q.id===b.queryId)
+        const query=chosen?.query
+        if (chosen && !this.reachable.has(this.blocks.indexOf(chosen))) note("La consulta está desconectada y no se ejecutará.")
+        if (!query) {note("Añade y conecta un bloque Consultar antes de esta decisión.");return}
+        const source=dataSources[query.source]
+        select("Ámbito",b.role ?? "",{"":"Toda la zona o pista",...roles},v=>{
+          b.role=v || undefined
+          if (!Object.hasOwn(source.shared,b.field ?? "")) b.field=query.source==="paint" ? "coverage" : "finishers"
+        })
+        const fields={...source.shared,...(b.role ? source.roles : source.totals)}
+        select("Dato",b.field ?? "",fields,v=>b.field=v)
+        if (!Object.hasOwn(fields,b.field ?? "")) note("Elige un dato compatible con el origen actual.")
+        select("Comparación",b.compare ?? ">=",comparisons,v=>b.compare=v as DayBlock["compare"])
+        num("Valor",b.count ?? 1,v=>b.count=v)
+        note(b.type==="loop_game" || waitsForInput(b) ? "Se actualiza durante la espera. Primero debe ejecutarse Consultar." :
+          "Usa la última lectura de ese bloque. Si todavía no se ejecutó, sale por No.")
+        return
+      }
       if (b.condition === "flag") { flag(); note("Comprueba a quien activó el hilo o, si no hay activador, a cualquier jugador.") }
       else if (b.condition === "players") {
         const teams = countsTeams(b.metric)
@@ -830,20 +916,53 @@ export class MatchFlowEditor {
       else if (b.target === "actor" && !b.trapSignal) note("Usa antes un listener que reciba un pulso de jugador.")
     }
     input("Nombre del bloque",b.label ?? "",v => b.label=v,"text",types[b.type]?.[0])
+    if (b.type==="query") {
+      const choices=this.sourceOptions()
+      select("Consultar datos de",b.query ? b.query.source+":"+b.query.id : "",{"":"Elige un origen…",...choices},v=>{
+        const split=v.indexOf(":")
+        b.query=v ? {source:v.slice(0,split) as Source,id:v.slice(split+1)} : undefined
+      })
+      if (!b.query || !choices[b.query.source+":"+b.query.id]) note("Selecciona un área de pintura activa o una pista con puntos de control.")
+      else {
+        note(b.query.source==="paint" ? "Consulta quién lidera en suelo pintado o en marcas sobre objetos. Cada marca cuenta si su centro está dentro del área. Un empate deja el liderazgo vacante." :
+          "Se consultan las vueltas, los pilotos en meta y la victoria por rol de la carrera actual.")
+        note("Conecta una Condición o un Bucle y elige Resultado de consulta.")
+        if (this.lock) box.append(make("div","mf-reading",this.describeReading(b,this.game.roomDay?.flow?.readings?.find(([id])=>id===b.id)?.[1])))
+      }
+    }
     if (b.type === "emit_signal") {
+      const areas=paintTargets(this.game)
       const targets = this.signals.filter(s => s.start)
       const target = targets.find(s => s.id === b.signalName)
-      if (targets.length || b.signalName?.startsWith("raceStart:")) {
+      if (areas.length || b.paint || targets.length || b.signalName?.startsWith("raceStart:")) {
         const options: Record<string,string> = { "":"Solo emitir una señal" }
         for (const s of targets) options[s.id] = s.name
         if (!target && b.signalName?.startsWith("raceStart:")) options[b.signalName] = "Pista no disponible"
-        select("Iniciar objeto", b.signalName && options[b.signalName] ? b.signalName : "", options, v => {
+        for (const a of areas) options["paint:"+a.id]="Pintura · "+a.name
+        if (b.paint && !options["paint:"+b.paint.area]) options["paint:"+b.paint.area]="Área no disponible"
+        select(areas.length || b.paint ? "Objeto de la señal" : "Iniciar objeto", b.paint ? "paint:"+b.paint.area : b.signalName && options[b.signalName] ? b.signalName : "", options, v => {
+          if (v.startsWith("paint:")) {
+            b.paint={percent:100,...b.paint,area:v.slice(6)}
+            if (!b.signalName || b.signalName==="evento" || target) b.signalName="pintura_actualizada"
+            return
+          }
+          delete b.paint
           const prior = b.signalName?.slice("raceStart:".length) || b.autoCircuit
           b.signalName = v || "evento"
           const condition = this.blocks.find(n => n.id === b.next)
           if (v && condition?.autoCircuit && condition.autoCircuit === b.autoCircuit && condition.listen)
             condition.listen = condition.listen.replace(":" + prior, ":" + v.slice("raceStart:".length))
         })
+      }
+      if (b.paint) {
+        const order=b.paint
+        caption("Área de pintura")
+        select("Afectar a",order.role ?? "",{"":"Todos los roles",...roles},v=>order.role=v || undefined)
+        select("Acción de pintura",order.percent===100 ? "clear" : "random",{
+          clear:order.role ? "Quitar toda la pintura del rol" : "Limpiar toda el área",random:"Quitar un porcentaje al azar"
+        },v=>order.percent=v==="clear" ? 100 : 50)
+        if (order.percent!==100) num("Porcentaje a quitar",order.percent,v=>order.percent=Math.min(v,100))
+        note("Se aplica sobre la pintura actual del grupo elegido. La señal se emite al terminar.")
       }
       if (target) note("Inicia la pista desde cero al pasar por este bloque. La condición puede esperar una vuelta, una llegada o una victoria.")
       else input("Nombre de la señal",b.signalName ?? "",v => b.signalName=v)

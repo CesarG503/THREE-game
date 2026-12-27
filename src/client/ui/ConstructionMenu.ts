@@ -926,6 +926,8 @@ export class ConstructionMenu {
         this.contentLogic.style.display = "none";
         this.contentSettings.style.display = "none";
         this.container.classList.toggle("match-layout", tabName === "gameConfig");
+        const help = this.container.querySelector(".construction-help");
+        if (help) help.hidden = tabName === "playerConfig";
         this.contentGameConfig.style.display = "none";
         this.contentSaveLoad.style.display = "none";
 

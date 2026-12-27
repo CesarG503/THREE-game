@@ -1,3 +1,4 @@
+import { equipInitialInventory } from "./items/InitialInventory"
 import { RoomMaps } from "./platform/roomMaps";
 import { PlaySession } from "./network/PlaySession";
 import { editableHit } from "./placement/RandomArea";
@@ -594,6 +595,7 @@ export class Game {
 		this.playMapPending = (this.gameMode === "play" || this.gameMode === "editor") && !!this.roomId && !/^[A-Z0-9]{5}$/.test(this.roomId);
 		this.setupMultiplayerUI();
 		this.prepareInventoryContainer();
+		this.inventoryManager = new InventoryManager("inventory-container", this);
 
 		const profile = this.playerConfigManager.getCurrentProfile();
 		if (profile) {
@@ -618,8 +620,6 @@ export class Game {
 			}
 		});
 
-		this.inventoryManager = new InventoryManager("inventory-container");
-		this.inventoryManager.game = this;
 		this.itemDropManager = new ItemDropManager(this.sceneManager.scene, this.world);
 
 		this.fuegoCount = 0;
@@ -1007,19 +1007,6 @@ export class Game {
 			document.body.appendChild(inventoryContainer);
 		}
 
-		if (inventoryContainer.querySelectorAll(".inventory-slot").length !== 9) {
-			inventoryContainer.replaceChildren();
-			for (let index = 0; index < 9; index += 1) {
-				const slot = document.createElement("div");
-				slot.className = `inventory-slot${index === 0 ? " active" : ""}`;
-				const number = document.createElement("span");
-				number.className = "slot-number";
-				number.textContent = String(index + 1);
-				slot.appendChild(number);
-				inventoryContainer.appendChild(slot);
-			}
-		}
-
 		inventoryContainer.style.visibility = "visible";
 		inventoryContainer.style.opacity = "1";
 		inventoryContainer.style.pointerEvents = "auto";
@@ -1293,7 +1280,10 @@ export class Game {
 				(data as any).objects?.some((o:any)=>o.type==="spawn_point"))) {
 				this.playSession = new PlaySession(this,data,String(map.currentVersion?.id ?? (data as any).timestamp ?? ""));
 				this.playSession.load(progress);
-			} else this.loadMap(data,progress);
+			} else {
+				this.loadMap(data,progress);
+				equipInitialInventory(this);
+			}
 			this.constructionMenu?.refreshLogicList?.();
 			// Keep the cover until the world has painted as it will be played: the skybox atlas loads
 			// asynchronously and the camera takes a few frames to reach the player. Read-only, bounded wait.

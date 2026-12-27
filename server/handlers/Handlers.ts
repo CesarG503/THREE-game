@@ -139,7 +139,7 @@ export function registerHandlers(router: MessageRouter): void {
     if (!shot) return // rate limited or shooter is dead
     const now = Date.now()
 
-    room.paint?.get(roomId)?.register(playerId,room.getPlayer(roomId,playerId)?.state?.roleId,msg,rebote?(maxBounces||100)+1:1,now)
+    room.paint?.get(roomId)?.register(playerId,room.sessions?.get(roomId)?.seats.get(playerId)?.role || room.getPlayer(roomId,playerId)?.state?.roleId,msg,rebote?(maxBounces||100)+1:1,now)
     room.broadcast(roomId, {
       type:                    "playerShoot",
       playerId,

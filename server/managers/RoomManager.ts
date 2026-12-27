@@ -191,7 +191,7 @@ export class RoomManager {
           return { id:p.id, role:seat?.role || p.state?.roleId, team:seat?.team, position:p.position,
             alive:!this.combat.isDead(roomId,p.id) }
         })
-      }))
+      },true,{grid:()=>this.paint.get(roomId)?.grid, changed:patch=>this.broadcast(roomId,patch)}))
     }
     if (!room.size) this.paint.set(roomId,new RoomPaint())
     if (!room.size) this.races.set(roomId, { session: randomUUID(), finishers: new Map() })

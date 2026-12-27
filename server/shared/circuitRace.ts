@@ -36,6 +36,7 @@ export function validRaces(list?: RacePlan[]) {
 }
 
 interface Runner {
+  role:string
   laps: number
   visited: Set<string>
   place?: number
@@ -58,13 +59,14 @@ class Race {
     const { id, goal, ordered, loop, gates } = this.plan
     const actor = players.find(p => p.id === player)
     if (!actor || !this.gates.has(gate)) return
-    const runner: Runner = this.runners.get(player) ?? { laps: 0, visited: new Set() }
+    const runner: Runner = this.runners.get(player) ?? { role:actor.role || "default", laps: 0, visited: new Set() }
     const { visited } = runner
     const returning = loop && visited.size === gates.length && gate === gates[0]
     if (runner.place || !returning && (visited.has(gate) ||
         (ordered || loop && !visited.size) && gates[visited.size] !== gate)) return
     const completed = loop ? returning : visited.size + 1 === gates.length
     if (laps !== runner.laps + Number(completed)) return
+    runner.role=actor.role || "default"
     this.runners.set(player, runner)
     const signals: string[] = []
     if (!completed) visited.add(gate)
@@ -89,6 +91,21 @@ class Race {
       }
     }
     return { completed, finishPlace: runner.place, role:actor.role || "default", signals }
+  }
+
+  read():import("./flowData.js").Reading {
+    const roles=new Map<string,{runners:number; finishers:number; laps:number; winner:number; complete:number}>()
+    let laps=0
+    for (const r of this.runners.values()) {
+      const team=roles.get(r.role) ?? {runners:0,finishers:0,laps:0,winner:0,complete:Number(this.completed.has(r.role))}
+      team.runners++
+      if (r.place) team.finishers++
+      if (r.place===1) team.winner=1
+      team.laps=Math.max(team.laps,r.laps)
+      laps=Math.max(laps,r.laps)
+      roles.set(r.role,team)
+    }
+    return {values:{started:1,goal:this.plan.goal,runners:this.runners.size,finishers:this.places,laps},roles:[...roles]}
   }
 
   resume(player: string) {
@@ -119,6 +136,12 @@ export class CircuitRaces {
     if (!plan) return
     this.active.set(plan.id, new Race(plan))
     this.changed = true
+  }
+
+  read(id:string):import("./flowData.js").Reading|undefined {
+    const plan=this.starts.get(startId(id))
+    if (plan) return this.active.get(id)?.read() ??
+      {values:{started:0,goal:plan.goal,runners:0,finishers:0,laps:0},roles:[]}
   }
 
   hasResult(signal: string) {

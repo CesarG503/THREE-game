@@ -1,5 +1,6 @@
 // @ts-nocheck
 
+import { roleInventory } from "./RoleInventory"
 import { HUDConfigPanel } from './HUDConfigPanel'
 import { uploadAsset } from '../platform/api'
 import { GRAVITY_ORIENTATION_OPTIONS } from '../utils/GravityOrientation'
@@ -14,7 +15,9 @@ export class PlayerConfigPanel {
         this.selectedProfileId = 'default';
         this.activeRoleVisualTab = 'sameRole';
         this.hudPanel = new HUDConfigPanel(game, manager, () => {
-            // Optional callback on close
+            const previous = this.contentArea?.querySelector(".role-inventory");
+            const profile = this.manager.getProfile(this.selectedProfileId);
+            if (previous && profile) previous.replaceWith(roleInventory(this.game,this.manager,profile));
         });
     }
 
@@ -1294,6 +1297,7 @@ export class PlayerConfigPanel {
         extraCol.appendChild(applyBtn);
 
         grid.appendChild(extraCol);
+        if (this.game.inventoryManager) grid.append(roleInventory(this.game,this.manager,profile));
         this.contentArea.appendChild(grid);
     }
 

@@ -1,5 +1,6 @@
 // @ts-nocheck
 
+import { createSlot, drawSlot, drawFuel, inventoryCount, layoutInventory, MAX_SLOTS } from "./modules/InventorySlots"
 import {makePaintWidget,paintDefaults,paintItem} from "../paint/PaintHUD";
 import { RACE_HUD_ITEMS, racePreview, createRaceWidget, ensureRaceHUDDefaults, isRaceHUDId, paintRaceWidget } from "./modules/RaceHUD";
 import { arrowStates, configureDirection, paintDirection } from "./modules/RaceDirectionHUD";
@@ -19,8 +20,7 @@ import {
     positionFromRect,
     rectsTouchOrOverlap,
     resolveAnchoredPosition,
-    scaleHUDValue,
-    scalePixelPosition
+    scaleHUDValue
 } from './modules/HUDResponsiveUtils'
 
 function ensureStaminaHUDDefaults(hudSettings: any) {
@@ -138,7 +138,7 @@ export class HUDConfigPanel {
 
         // Inventory
         if (this.tempSettings.showInventory === undefined) this.tempSettings.showInventory = true;
-        if (this.tempSettings.inventorySlots === undefined) this.tempSettings.inventorySlots = 9;
+        this.tempSettings.inventorySlots = inventoryCount(this.tempSettings.inventorySlots);
         if (this.tempSettings.inventorySlotSize === undefined) this.tempSettings.inventorySlotSize = 50;
         if (!this.tempSettings.inventoryPos) this.tempSettings.inventoryPos = { bottom: '20px', left: '50%', transform: 'translateX(-50%)' };
 
@@ -1313,14 +1313,13 @@ export class HUDConfigPanel {
             const slotInput = document.createElement('input');
             slotInput.type = "number";
             slotInput.min = 1;
-            slotInput.max = 10;
+            slotInput.max = MAX_SLOTS;
+            slotInput.setAttribute("aria-label","Espacios del inventario");
             slotInput.value = this.tempSettings.inventorySlots;
             slotInput.style.cssText = "background: #333; color: white; border: 1px solid #555; padding: 5px; width: 60px;";
             slotInput.onchange = (e) => {
-                let v = parseInt(e.target.value);
-                if (v < 1) v = 1;
-                if (v > 10) v = 10;
-                this.tempSettings.inventorySlots = v;
+                this.tempSettings.inventorySlots = inventoryCount(e.target.valueAsNumber);
+                slotInput.value = this.tempSettings.inventorySlots;
                 this.updatePreview();
             };
 
@@ -1419,8 +1418,9 @@ export class HUDConfigPanel {
                     const container = this.contentWrapper.querySelector('.inventory-container-preview');
                     if (container) {
                         // 1. Capture Dimensions
-                        const currentW = container.offsetWidth;
-                        const currentH = container.offsetHeight;
+                        const scale = getViewportMetrics(this.previewContainer).scale;
+                        const currentW = Math.round(container.offsetWidth / scale);
+                        const currentH = Math.round(container.offsetHeight / scale);
 
                         this.tempSettings.inventoryContainerWidth = currentW;
                         this.tempSettings.inventoryContainerHeight = currentH;
@@ -1437,8 +1437,8 @@ export class HUDConfigPanel {
                         const positions = [];
                         slots.forEach(slot => {
                             positions.push({
-                                left: slot.offsetLeft + 'px',
-                                top: slot.offsetTop + 'px'
+                                left: Math.round(slot.offsetLeft / scale) + 'px',
+                                top: Math.round(slot.offsetTop / scale) + 'px'
                             });
                         });
                         this.tempSettings.inventorySlotPositions = positions;
@@ -2145,123 +2145,25 @@ export class HUDConfigPanel {
         el.dataset.hudId = 'inventory';
         el.className = "inventory-container-preview";
 
-        const padding = this.tempSettings.inventoryPadding !== undefined ? this.tempSettings.inventoryPadding : 10;
-        let width = this.tempSettings.inventoryContainerWidth;
-        let height = this.tempSettings.inventoryContainerHeight;
-        const isFree = this.tempSettings.inventoryFreeLayout;
-        const slots = this.tempSettings.inventorySlots || 9;
-        const metrics = getViewportMetrics(this.previewContainer);
-        const scaledPadding = scaleHUDValue(padding, this.previewContainer, 4, 24);
-        let size = scaleHUDValue(this.tempSettings.inventorySlotSize || 50, this.previewContainer, 28, 100);
-        const availableWidth = Math.max(80, metrics.width - metrics.edge * 2);
-        const availableHeight = Math.max(80, metrics.height - metrics.edge * 2);
-
-        if (!isFree) {
-            const fittedSlot = Math.floor((availableWidth - scaledPadding * 2 - Math.max(0, slots - 1) * scaledPadding) / slots);
-            size = clamp(size, 24, Math.max(24, fittedSlot));
+        const settings = this.tempSettings;
+        const items = this.profile?.initialInventory?.slots ?? [];
+        const count = inventoryCount(settings.inventorySlots);
+        const selected = Math.max(0, items.slice(0, count).findIndex(Boolean));
+        for (let i = 0; i < count; i++) {
+            const slot = createSlot(i);
+            drawSlot(slot, items[i], i === selected);
+            drawFuel(slot, items[i]);
+            if (settings.inventoryFreeLayout) this.makeSlotDraggable(slot, el, i);
+            el.appendChild(slot);
         }
-
-        const scaledWidth = Math.min(scaleHUDValue(width || 300, this.previewContainer, 60), availableWidth);
-        const scaledHeight = Math.min(scaleHUDValue(height || 100, this.previewContainer, 50), availableHeight);
-        const autoWidth = Math.min(slots * size + Math.max(0, slots - 1) * scaledPadding + scaledPadding * 2, availableWidth);
-        const autoHeight = size + scaledPadding * 2;
-        let cssWidth = width ? `${scaledWidth}px` : `${autoWidth}px`;
-        let cssHeight = height
-            ? `${Math.min(Math.max(scaledHeight, autoHeight), availableHeight)}px`
-            : `${Math.min(autoHeight, availableHeight)}px`;
-
-        el.style.cssText = `
-            background: rgba(0, 0, 0, 0.5);
-            padding: ${scaledPadding}px;
-            border-radius: 12px;
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            width: ${cssWidth};
-            height: ${cssHeight};
-            position: relative;
-            box-sizing: border-box;
-        `;
-
-        if (isFree) {
-            el.style.display = 'block';
-            if (!width) width = 300;
-            if (!height) height = 100;
-            el.style.width = scaledWidth + 'px';
-            el.style.height = scaledHeight + 'px';
-        } else {
-            el.style.display = 'grid';
-            el.style.gridTemplateColumns = `repeat(auto-fit, minmax(${size}px, ${size}px))`;
-            el.style.gridAutoRows = `${size}px`;
-            el.style.gap = `${scaledPadding}px`;
-
-            const align = this.tempSettings.inventorySlotAlignment || 'center';
-            const alignMap = {
-                'top-left': ['start', 'start'],
-                'top-center': ['center', 'start'],
-                'top-right': ['end', 'start'],
-                'center-left': ['start', 'center'],
-                'center': ['center', 'center'],
-                'center-right': ['end', 'center'],
-                'bottom-left': ['start', 'end'],
-                'bottom-center': ['center', 'end'],
-                'bottom-right': ['end', 'end']
-            };
-
-            const [justify, alignContent] = alignMap[align] || ['center', 'center'];
-            el.style.justifyContent = justify;
-            el.style.alignContent = alignContent;
-            el.style.justifyItems = 'center';
-            el.style.alignItems = 'center';
-
+        layoutInventory(el, settings, this.previewContainer);
+        if (!settings.inventoryFreeLayout) {
             requestAnimationFrame(() => {
                 if (el.offsetWidth > 0 && el.offsetHeight > 0) {
                     if (this.uiInputs['inventoryContainerWidth']) this.uiInputs['inventoryContainerWidth'].value = el.offsetWidth;
                     if (this.uiInputs['inventoryContainerHeight']) this.uiInputs['inventoryContainerHeight'].value = el.offsetHeight;
                 }
             });
-        }
-
-        if (!this.tempSettings.inventorySlotPositions) this.tempSettings.inventorySlotPositions = [];
-
-        for (let i = 0; i < this.tempSettings.inventorySlots; i++) {
-            const slot = document.createElement('div');
-            slot.className = `inventory-slot ${i === 0 ? 'active' : ''}`;
-            slot.style.width = size + 'px';
-            slot.style.height = size + 'px';
-            slot.style.display = 'flex';
-            slot.style.alignItems = 'center';
-            slot.style.justifyContent = 'center';
-            slot.style.backgroundColor = 'rgba(0,0,0,0.3)';
-            slot.style.border = '1px solid #444';
-            slot.style.borderRadius = '8px';
-            slot.style.boxSizing = 'border-box';
-            slot.style.userSelect = 'none';
-
-            if (isFree) {
-                slot.style.position = 'absolute';
-                let pos = this.tempSettings.inventorySlotPositions[i];
-                if (!pos) {
-                    const cols = Math.max(1, Math.floor((scaledWidth - scaledPadding * 2) / (size + scaledPadding)));
-                    const row = Math.floor(i / cols);
-                    const col = i % cols;
-                    pos = {
-                        left: (padding + col * ((this.tempSettings.inventorySlotSize || 50) + padding)) + 'px',
-                        top: (padding + row * ((this.tempSettings.inventorySlotSize || 50) + padding)) + 'px'
-                    };
-                    this.tempSettings.inventorySlotPositions[i] = pos;
-                }
-                const scaledPos = scalePixelPosition(pos, metrics.scale);
-                slot.style.left = scaledPos.left;
-                slot.style.top = scaledPos.top;
-                this.makeSlotDraggable(slot, el, i);
-            } else {
-                slot.style.position = 'relative';
-            }
-
-            slot.innerHTML = `
-                <span class="slot-number" style="font-size: ${Math.max(10, size / 5)}px; position:absolute; top:2px; left:5px; color:rgba(255,255,255,0.7);">${i + 1}</span>
-                ${i < 2 ? `<div style="width:70%; height:70%; background:rgba(255,255,255,0.2); border-radius:4px;"></div>` : ''}
-            `;
-            el.appendChild(slot);
         }
 
         this.contentWrapper.appendChild(el);

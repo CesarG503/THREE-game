@@ -346,6 +346,12 @@ export class ExposedSurfaces {
         }
     this.weights.set(s, weight);
   }
+  // A selective clear can expose older ink under the removed marks.
+  invalidatePaint() {
+    this.weights.clear();
+    this.revision = -1;
+  }
+
   update(spots: Spot[], revision: number, now: number) {
     if (revision === this.revision && now < this.nextExpiry) return false;
     this.revision = revision;

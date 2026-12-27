@@ -409,9 +409,11 @@ input:checked+.toggle-slider:before {
     transform: translateY(-2px);
 }
 
-.inventory-slot { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.inventory-slot { overflow: hidden; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 
 .slot-number {
+    z-index: 3;
+    pointer-events: none;
     position: absolute;
     top: 2px;
     left: 4px;

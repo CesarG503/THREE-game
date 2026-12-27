@@ -586,3 +586,60 @@ test("versus presets prefer two different authored roles, with per-mode seats an
   ])
   assert.deepEqual(duplicate.map(s=>s.role),["blue","blue","blue","blue"])
 })
+
+test("one H folder binds a bike, respects area seats and keeps the authored transform when parked",async()=>{
+  const {vehicleBindings,vehicleData}=await vite.ssrLoadModule("/src/client/platform/spawnVehicles.ts")
+  const s=spawn("zone",15,{vehicleSeated:true,scatter:"grid"})
+  const bike={type:"motorbike",uuid:"moto",pos:{x:20,y:.7,z:-4},rot:{x:0,y:1,z:0},originalScale:{x:1,y:1.3,z:2}}
+  const map={objects:[s,bike],hierarchy:[{id:s.uuid,parentId:"pair"},{id:bike.uuid,parentId:"pair"}]}
+  const original=structuredClone(bike)
+  assert.equal(vehicleBindings(map).get(s.uuid).bike,bike)
+  const r=roomRules({...roomMap(),...map})
+  assert.equal(r.game[0].vehicle,bike.uuid)
+  const a=reserveSeat(r,"game",[]),b=reserveSeat(r,"game",[a])
+  const x=vehicleData(s,bike,a),y=vehicleData(s,bike,b)
+  assert.notEqual(x.uuid,y.uuid)
+  assert.notDeepEqual(x.pos,y.pos)
+  assert.equal(x.pos.x,a.position.x)
+  assert.equal(y.pos.z,b.position.z)
+  assert.equal(y.rot.y,s.rot.y)
+  s.logicProperties.vehicleAtSpawn=false
+  assert.deepEqual(vehicleData(s,bike,a).pos,bike.pos)
+  s.logicProperties.vehicleAtSpawn=true
+  s.logicProperties.vehicleSeated=false
+  assert.deepEqual(vehicleData(s,bike,a).pos,bike.pos)
+  assert.deepEqual(bike,original)
+  map.hierarchy[1].parentId=null
+  assert.equal(vehicleBindings(map).size,0)
+})
+
+test("occupied vehicle seats have one transition roster, late parking snapshots, removal and reconnect",async t=>{
+  const {join}=fixture(t)
+  const map=roomMap({allowLateJoin:true,distribution:"ordered"})
+  map.objects[0].parentId="pair"
+  map.objects.push({type:"motorbike",uuid:"bike",parentId:"pair"})
+  const rules=roomRules(map,"v1")
+  assert(validRules(rules))
+  const a=join(null,rules),b=join(null,rules)
+  assert.equal(a.latest("spawnVehicles"),undefined)
+  assert.equal(a.latest("playStage").vehicles,undefined)
+  await readyParty([a,b],"lobby",plan("wait"))
+  await delay(10)
+  assert.equal(a.latest("playStage").stage,"game")
+  for(const client of [a,b]){
+    assert.equal(client.messages.filter(m=>m.type==="spawnVehicles").length,1)
+    assert.deepEqual(client.latest("spawnVehicles").places.map(p=>p.slot),[0,1])
+  }
+  await readyParty([a,b],"game",plan("run"))
+  const pose={position:{x:8,y:2,z:3},rotation:[0,0,0,1],fuel:32,durability:90}
+  await a.send({type:"playerAction",actionType:"motorbikePark",data:{uuid:"bike",...pose}})
+  const c=join(null,rules)
+  assert.deepEqual(c.latest("playStage").vehicles[0].pose,pose)
+  assert.equal(c.latest("playStage").vehicles.length,2)
+  const resumeToken=a.ws.resumeToken
+  a.leave()
+  assert.equal(b.latest("spawnVehicles").remove,true)
+  const d=join(resumeToken,rules)
+  assert.deepEqual(d.latest("playStage").vehicles.find(p=>p.slot===0).pose,pose)
+  assert.equal(b.latest("spawnVehicles").places[0].slot,0)
+})

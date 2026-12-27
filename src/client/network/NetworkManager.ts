@@ -211,7 +211,7 @@ export class NetworkManager {
             if(this.switchingSpace && !message.space && !["welcome","requestMapSync","mapSyncData"].includes(message.type))return;
         }
         if (this.play && ["editorPlace","editorRemove","editorUpdate","gameConfigUpdate","playerConfigUpdate","broadcastMapSync","mapSyncData"].includes(message.type)) return;
-        if (this.play && ["playStage","stagePlan","playStatus","playDenied","portalCorrection"].includes(message.type)) {
+        if (this.play && ["spawnVehicles","playStage","stagePlan","playStatus","playDenied","portalCorrection"].includes(message.type)) {
             this.onRoomEvent?.(message);
             return;
         }

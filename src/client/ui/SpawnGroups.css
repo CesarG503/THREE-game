@@ -79,3 +79,17 @@
 .spawn-groups .sg-row select{max-width:34%}
 .spawn-groups .rs-spawn-field{font-size:12px;color:var(--quiet)}
 .spawn-groups .rs-base .rs-name button,.spawn-groups .rs-base .rs-origin button{grid-area:auto;height:auto;align-self:center}
+.sg-tile:not([hidden]){display:grid;grid-template-rows:1fr auto;gap:3px}
+.spawn-groups .sg-tile .sg-point{align-content:start}
+.spawn-groups .sg-copy,.spawn-groups .sg-place{font-size:12px;padding:6px 8px;color:#a3ddf9;background:#112435}
+.spawn-groups .sg-place{margin-left:10px}
+.sg-has-bike{font-size:11px;color:#ffca88}
+.spawn-settings .sg-tabs{display:grid;grid-template-columns:repeat(auto-fit,minmax(85px,1fr))}
+.spawn-settings .sg-tabs button{min-width:66px;font-size:11px}
+.sg-bike{display:flex;align-items:center;gap:10px;border:1px solid #315467;border-radius:8px;background:#122534;padding:9px}
+.sg-bike img{width:52px;height:42px;object-fit:contain}
+.sg-bike div{display:grid;gap:4px;overflow-wrap:anywhere}
+.sg-bike span{font-size:12px;color:#8ae4cf}
+.spawn-settings button.sg-bike-action{border:1px solid #337364;background:#143832;color:#9ef0db;border-radius:7px;padding:9px;font:600 12px system-ui;cursor:pointer}
+.spawn-settings button.sg-bike-action:hover{background:#20554d}
+.spawn-settings select.sg-bike-select{width:100%}

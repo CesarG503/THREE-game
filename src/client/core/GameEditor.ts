@@ -307,7 +307,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 		syncRoadCheckpoints(road);
 	}
 
-	if (this.editorGroupManager) {
+	if (this.editorGroupManager && this.gameMode === "editor") {
 		const groups = this.editorHierarchy?.getAllNodes().filter((n: any) => n.isGroup) || [];
 		groups.forEach((g: any) => {
 			this.editorGroupManager.getOrCreatePivotProxy(g.id);
@@ -731,6 +731,7 @@ export function broadcastObjectUpdate(this: any, obj: any) {
 	if (!obj || !obj.userData || !obj.userData.isEditableMapObject || obj.userData.isEditorGroupPivot) return;
 	if (this.gameMode !== "editor" || !this.networkManager) return;
 
+	const node = this.editorHierarchy?.getNode(obj.userData.uuid);
 	const data = {
 		type: obj.userData.mapObjectType,
 		color: obj.userData.color,
@@ -747,8 +748,8 @@ export function broadcastObjectUpdate(this: any, obj: any) {
 		opacity: obj.userData.opacity,
 		authorId: obj.userData.authorId || this.networkManager.playerId || "local",
 		customName: obj.userData.customName || "",
-		parentId: obj.userData.parentId || null,
-		order: obj.userData.order || 0,
+		parentId: node ? node.parentId : obj.userData.parentId || null,
+		order: node ? node.order : obj.userData.order || 0,
 	};
 
 	this.networkManager.sendEditorPlace(data);

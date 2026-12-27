@@ -1,3 +1,4 @@
+import { publishGarage } from "../spawnGarage";
 import * as THREE from "three";
 import { isTextInput } from "../../input/InteractionCoordinator";
 /**
@@ -1804,6 +1805,7 @@ export class EditorExplorer {
 		const allSameParent = targetNodes.every((id) => this.hierarchy.getNode(id)?.parentId === commonParent);
 		const parentId = allSameParent ? commonParent : null;
 
+		let lastGroupId:string|undefined;
 		const cmd = new GroupNodesCommand(
 			this.hierarchy,
 			this.groupManager,
@@ -1812,6 +1814,8 @@ export class EditorExplorer {
 			parentId,
 			(createdGroupId) => {
 				this.renderTree();
+				if (createdGroupId || lastGroupId) publishGarage(this.game,createdGroupId || lastGroupId!,targetNodes);
+				lastGroupId=createdGroupId;
 				if (createdGroupId) {
 					if (selection) {
 						selection.selectSingle(createdGroupId, "explorer");
@@ -1840,7 +1844,8 @@ export class EditorExplorer {
 			return;
 		}
 
-		this.hierarchy.ungroup(node.id);
+		const members=this.hierarchy.ungroup(node.id);
+		publishGarage(this.game,node.id,members);
 		this.groupManager.removeGroupProxy(node.id);
 		this.selectNode(null);
 		this.renderTree();

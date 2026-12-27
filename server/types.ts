@@ -24,6 +24,7 @@ export interface GroundItemRecord {
 
 // ── Player State ──────────────────────────────────
 export interface PlayerState {
+  motorbike?: {uuid:string; seat?:"driver"|"passenger"; position:Vector3; rotation:number[]; fuel?:number; durability?:number} | null
   modelType: "skin" | "glb" | "polygon"
   skinUrl?: string | null
   skinAssetId?: string | null

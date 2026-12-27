@@ -1,3 +1,4 @@
+import { spawnVehiclePanel } from "./SpawnVehiclePanel"
 import { baseBadge, groupBadge } from "./SpawnBadges"
 import { groupId, spawnGroups, profileLabel } from "../platform/matchProfiles"
 import "./ServerSettings.css"
@@ -28,6 +29,7 @@ export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void
     tab.setAttribute("role","tab")
     tab.onclick=()=>{
       for(const [title,el] of pages)el.hidden=title!==name
+      if(name==="Vehículos")spawnVehiclePanel(game,pages.get(name)!,obj,()=>game.broadcastObjectUpdate(obj))
       for(const b of Array.from(tabs.children))b.setAttribute("aria-selected",String(b===tab))
     }
     tab.setAttribute("aria-selected",String(!tabs.children.length))
@@ -133,6 +135,7 @@ export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void
   field("Rol al aparecer","roleId",p.roleId??"",roles)
   field("Equipo","team",String(p.team??""))
   field(game.roomMaps?.stage==="lobby"?"Plazas del spawn":"Capacidad","capacity",Number(p.capacity??1),undefined,1)
+  section("Vehículos")
   section("Avanzado")
   field("Orden","order",Number(p.order??1),undefined,0,99999)
   field("Altura sobre la base","spawnHeight",Number(p.spawnHeight??1.2),undefined,0,100)

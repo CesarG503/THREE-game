@@ -1,6 +1,7 @@
+import type { PlayerState } from "../types.js"
 import { randomUUID } from "node:crypto"
 import { clipPortal } from "../shared/portalCollision.js"
-import { insidePortal, matchRules, reserveSeat, type RoomRules, type Seat, type Stage, type StageReady } from "../shared/playRoom.js"
+import { vehicleInstanceId, type VehiclePlace, insidePortal, matchRules, reserveSeat, type RoomRules, type Seat, type Stage, type StageReady } from "../shared/playRoom.js"
 import type { RoomManager } from "../managers/RoomManager.js"
 import { validPlan } from "./RoomDayCycle.js"
 import type { Point } from "../shared/daySync.js"
@@ -22,6 +23,9 @@ export class PlayRoom {
   private queues=new Map<string,Queue>()
   private membership=new Map<string,string>()
   private ready=new Set<string>()
+  private vehicleBases=new Map<string,string>()
+  private vehicles=new Map<string,VehiclePlace>()
+  private parked=new WeakMap<Seat,VehiclePlace>()
   private transferring=new Set<string>()
   isReady(id:string) {return this.ready.has(id)}
   private departed=new Map<string,Seat>()
@@ -33,6 +37,7 @@ export class PlayRoom {
   private timer?:ReturnType<typeof setTimeout>
   constructor(private room:RoomManager,readonly id:string,readonly rules:RoomRules,
               readonly parent?:PlayRoom,private group?:string,private profileId?:string) {
+    for(const base of rules.game)if(base.vehicle)this.vehicleBases.set(base.id,base.vehicle)
     this.stage=rules.wait && !parent?"lobby":"game"
     if(this.shared) {
       const add=(key:string,required:number,delay:number)=>this.queues.set(key,{players:new Set(),required,delay})
@@ -57,18 +62,51 @@ export class PlayRoom {
        !(resumeId && this.departed.has(resumeId))) return "La partida ya comenzó."
     return undefined
   }
-  private assign(id:string,resume?:Point,resetPeers=false) {
+  // Positions come from the reserved seat. Clients cannot activate another
+  // spawn by sending a movement packet. Cache only the last pose for late joins.
+  vehiclePose(state:PlayerState["motorbike"]) {
+    if(!this.vehicles.size || !state || state.seat==="passenger")return
+    const place=this.vehicles.get(state.uuid)
+    if(!place)return
+    const p=state.position,q=state.rotation
+    if(!p || ![p.x,p.y,p.z].every(n=>Number.isFinite(n) && Math.abs(n)<1e6) ||
+      !Array.isArray(q) || q.length!==4 || !q.every(Number.isFinite) || Math.abs(Math.hypot(...q)-1)>.01)return
+    place.pose={position:{x:p.x,y:p.y,z:p.z},rotation:q,
+      fuel:Number.isFinite(state.fuel)?state.fuel:undefined,durability:Number.isFinite(state.durability)?state.durability:undefined}
+  }
+  private assign(id:string,resume?:Point,resetPeers=false,batch=false) {
     const previous=this.departed.get(id)
     this.departed.delete(id)
     const seat=previous && ![...this.seats.values()].some(s=>s.spawn===previous.spawn && s.slot===previous.slot)
       ? previous : reserveSeat(this.rules,this.stage,this.seats.values())
     this.seats.set(id,seat)
     const player=this.room.getPlayer(this.id,id)!
-    player.position=previous && resume ? resume : seat.position
+    const resumed=seat===previous?resume:undefined
+    player.position=resumed??seat.position
+    if(!resumed)delete player.state.motorbike
     player.state.roleId=seat.role
-    this.room.sendToPlayer(this.id,id,{type:"playStage",stage:this.stage,seat,resumed:previous?resume:undefined,
+    const bike=this.stage==="game" && this.vehicleBases.get(seat.spawn)
+    let riding=false
+    if(bike){
+      const key=vehicleInstanceId(bike,seat.slot)
+      const place:VehiclePlace=this.parked.get(seat)??{spawn:seat.spawn,slot:seat.slot,position:seat.position}
+      this.vehicles.set(key,place)
+      const state=player.state.motorbike
+      if(seat===previous && state?.uuid===key && state.seat==="driver"){
+        this.vehiclePose(state)
+        riding=!!place.pose
+      }
+      if(!batch)this.room.broadcast(this.id,{type:"spawnVehicles",places:[place]},id)
+    }
+    this.room.sendToPlayer(this.id,id,{type:"playStage",stage:this.stage,seat,resumed,
+      vehicles:!batch && this.vehicles.size?[...this.vehicles.values()]:undefined,riding:riding||undefined,
       resetPeers,group:this.group,profileId:this.profileId,raceSession:this.room.getRaceSession(this.id)})
     this.watch(id)
+  }
+  // A party switches together. Serialize one roster for the room instead
+  // of sending every intermediate seat list to every incoming player.
+  private sendVehicles(){
+    if(this.vehicles.size)this.room.broadcast(this.id,{type:"spawnVehicles",places:[...this.vehicles.values()]})
   }
   private watch(id:string) {
     clearTimeout(this.pending.get(id))
@@ -119,7 +157,18 @@ export class PlayRoom {
     }
     this.reconcile()
   }
-  private release(id:string) {
+  private release(id:string,leavingParty=false) {
+    const seat=this.seats.get(id)
+    const bike=this.stage==="game" && seat && this.vehicleBases.get(seat.spawn)
+    if(bike && seat){
+      const key=vehicleInstanceId(bike,seat.slot)
+      const place=this.vehicles.get(key)
+      this.vehicles.delete(key)
+      if(place && !leavingParty){
+        this.parked.set(seat,place)
+        this.room.broadcast(this.id,{type:"spawnVehicles",remove:true,places:[place]},id)
+      }
+    }
     this.seats.delete(id)
     this.ready.delete(id)
     this.transferring.delete(id)
@@ -245,13 +294,14 @@ export class PlayRoom {
     }
   }
   private transfer(target:PlayRoom,ids:string[]) {
-    for(const id of ids) this.release(id)
+    for(const id of ids) this.release(id,true)
     if(this.parent) this.parent.matches.delete(this)
     this.room.moveParty(this.id,target.id,ids)
     for(const id of ids) {
       if(target.stage==="game") target.transferring.add(id)
-      target.assign(id,undefined,true)
+      target.assign(id,undefined,true,true)
     }
+    target.sendVehicles()
     this.room.syncParty(target.id,ids)
     if(!this.seats.size) this.empty()
     else this.reconcile()
@@ -279,10 +329,12 @@ export class PlayRoom {
     this.started=false
     const ids=[...this.seats.keys()]
     this.transferring=new Set(stage==="game"?ids:[])
+    this.vehicles.clear()
     this.seats.clear()
     this.ready.clear()
     this.departed.clear()
-    for(const id of ids) this.assign(id)
+    for(const id of ids) this.assign(id,undefined,false,true)
+    this.sendVehicles()
     this.status()
   }
 }

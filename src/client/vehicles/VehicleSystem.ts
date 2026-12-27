@@ -154,6 +154,28 @@ export class VehicleSystem {
       this.show('Moto de pie · Pulsa F otra vez para subir');
       return true;
     }
+    return this.mountBike(bike);
+  }
+
+  // Spawn assignment names the exact vehicle. Never interact with another
+  // player's nearest motorcycle or rely on the proximity/hold UI here.
+  mountAtSpawn(bike: MotorbikeVisual) {
+    if (!bike?.userData.rigidBody?.isValid() || this.mounted || !bike.visible ||
+        bike.userData.vehicleDriver || bike.userData.vehiclePassenger || this.game.character.isDead) return false;
+    this.fall.reset(this.game.character);
+    return this.mountBike(bike);
+  }
+
+  forgetSpawnBike(bike: MotorbikeVisual) {
+    if (this.mounted === bike) this.dismount(true, false, true);
+    if (this.lastDriven === bike) this.lastDriven = null;
+    this.coasting.delete(bike);
+    this.tronWalls.clearBike(bike);
+    this.endBikeTracks(bike);
+  }
+
+  private mountBike(bike: MotorbikeVisual) {
+    const character = this.game.character;
     if (isMotorbikeBroken(bike.userData.logicProperties)) {
       this.show('Motocicleta averiada · Durabilidad 0');
       return false;
@@ -260,7 +282,7 @@ export class VehicleSystem {
     return null;
   }
 
-  dismount(force = false, crashed = false): boolean {
+  dismount(force = false, crashed = false, removing = false): boolean {
     if (!this.mounted) return false;
     const bike = this.mounted;
     const character = this.game.character;
@@ -277,8 +299,8 @@ export class VehicleSystem {
     this.physics.releaseRider(bike, character.collider);
     const field = wasDriver ? 'vehicleDriver' : 'vehiclePassenger';
     if (bike.userData[field] === this.playerId) delete bike.userData[field];
-    if (!bike.userData.vehicleDriver) this.startCoasting(bike, exitSpeed, this.verticalSpeed, !bike.userData.vehiclePassenger);
-    if (finalState && this.game.networkManager?.isConnected) {
+    if (!removing && !bike.userData.vehicleDriver) this.startCoasting(bike, exitSpeed, this.verticalSpeed, !bike.userData.vehiclePassenger);
+    if (!removing && finalState && this.game.networkManager?.isConnected) {
       this.game.networkManager.sendPlayerAction('motorbikePark', finalState);
     }
     if (!bike.userData.vehicleDriver) bike.animateMotorbike?.(0, 0, 0);

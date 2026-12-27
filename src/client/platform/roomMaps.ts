@@ -1,4 +1,6 @@
-import { reserveSeat, type RoomRules, type Stage, type Portal, type Seat } from "../../../server/shared/playRoom"
+import { receiveGarage } from "../editor/spawnGarage"
+import { vehicleBindings } from "./spawnVehicles"
+import { reserveSeat, type Spawn, type RoomRules, type Stage, type Portal, type Seat } from "../../../server/shared/playRoom"
 import { DEFAULT_GROUP, groupId, spawnGroups, spawns, compileProfile, validProfile, createMatchProfile, type MatchProfile, type MatchPreset } from "./matchProfiles"
 import { LobbyPortals } from "../ui/LobbyPortals"
 import { createEmptyMapData } from "./mapDefaults"
@@ -23,6 +25,12 @@ export function roomRules(map:any,version=""):RoomRules {
   const game=spawns(map.objects.filter((o:any)=>!o.logicProperties?.matchOnly && (s.duelOnly ? o.logicProperties?.exampleDuel :
     !s.skipDuelBases || !o.logicProperties?.exampleDuel)),a)
   const lobby=spawns(map.lobby?.objects??[],a)
+  const vehicles=vehicleBindings(map)
+  const tag=(b:Spawn)=>{
+    const link=vehicles.get(b.id)
+    if(link)b.vehicle=link.bike.uuid
+  }
+  game.forEach(tag)
   const capacity=game.reduce((n,p)=>n+(p.fallback?0:p.capacity),0)
   const mode=s.maxPlayersMode??(s.maxPlayers==="auto_spawns"?"spawnpoints":s.maxPlayers>0?"manual":"unlimited")
   const limit=mode==="spawnpoints"?Math.min(1024,capacity):mode==="manual"?bounded(s.maxPlayersManualValue??s.maxPlayers,1,1024,10):0
@@ -31,6 +39,7 @@ export function roomRules(map:any,version=""):RoomRules {
   const defaultRole=a.defaultProfileId && a.defaultProfileId!=="admin_tester"?a.defaultProfileId:"default"
   const delay=bounded(s.countdown,0,600,5)
   const bases=new Map(spawns(map.objects,a).map(b=>[b.id,b]))
+  bases.forEach(tag)
   const profiles=(s.matchProfiles??[]).map((m:MatchProfile)=>compileProfile(m,bases))
   const modes=new Map<string,ReturnType<typeof compileProfile>>(profiles.map(m=>[m.id,m]))
   const portals:Portal[]=(map.lobby?.objects??[]).filter((o:any)=>o.type==="spawn_point" && o.logicProperties?.spawnMode==="portal" && o.logicProperties.enabled!==false)
@@ -205,6 +214,10 @@ export class RoomMaps {
   // data, without meshes, physics bodies, avatars or live simulation.
   receiveEdit(message:any){
     const g=this.game
+    if(message.type==="editorUpdate" && message.transform?.garage){
+      if(message.space==="game" && this.main)receiveGarage(g,message.uuid,message.transform.garage,this.main)
+      return
+    }
     if(message.type==="editorUpdate" && typeof message.transform?.mainSpawnName==="string"){
       this.renameSpawn(message.uuid,message.transform.mainSpawnName,true)
       return

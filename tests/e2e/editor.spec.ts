@@ -5314,3 +5314,149 @@ test('spawn role colours, shared names and two opposing bases survive lobby edit
   await page.evaluate(data=>(window as any).game.loadMap(data),map);
   expect(await colors()).toEqual(['2481ee','2481ee','ffbc34','ffbc34']);
 });
+
+test('spawn garage links a bike in H and duplicates the entire folder into the same spawn group',async({page},info)=>{
+  await page.waitForFunction(()=> (window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('h');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g._loadSingleMapObject({uuid:'start',type:'spawn_point',customName:'Salida',originalScale:{x:3,y:.05,z:3},color:0x33ffcc,
+      pos:{x:5,y:.05,z:3},rot:{x:0,y:.3,z:0},logicProperties:{name:'Salida',team:'Mar',spawnMode:'point',capacity:3}});
+    g.editorExplorer.selectNode('start');
+  });
+  await page.getByTitle('Propiedades (Inspector del objeto)').click();
+  const panel=page.locator('#object-inspector');
+  const vehicles=panel.getByRole('tab',{name:'Vehículos'});
+  await vehicles.click();
+  await panel.getByRole('button',{name:'+ Agregar motocicleta'}).click();
+  const seated=panel.getByLabel('Aparecer sentado en el vehículo');
+  await expect(seated).not.toBeChecked();
+  await seated.check();
+  await expect(panel.getByLabel('Aparecer en el centro del spawn')).toBeChecked();
+  await page.screenshot({path:info.outputPath('vehiculos.png')});
+  const save=()=>page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap())));
+  const first=await save();
+  expect(first.objects).toHaveLength(2);
+  expect(first.objects[0].parentId).toBeTruthy();
+  expect(first.objects[0].parentId).toBe(first.objects[1].parentId);
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.sceneManager.scene.children.find(o=>o.userData.mapObjectType==='motorbike').userData.logicProperties.maxSpeed=47;
+  });
+  await panel.getByRole('button',{name:'Grupos y reglas de spawn'}).click();
+  const dialog=page.getByRole('dialog',{name:'Grupos y reglas de spawn'});
+  await dialog.getByLabel('Nombre del nuevo grupo').fill('Circuito');
+  await dialog.getByRole('button',{name:'+ Crear grupo'}).click();
+  await dialog.getByRole('button',{name:'Copiar punto de spawn · Salida'}).click();
+  await expect(dialog.locator('.sg-point')).toHaveCount(2);
+  await expect(dialog.getByRole('tab',{name:'Reparto'})).toBeVisible();
+  const data=await save();
+  const [s1,b1,s2,b2]=data.objects;
+  expect(new Set(data.objects.map(o=>o.uuid)).size).toBe(4);
+  expect(s2.parentId).toBe(b2.parentId);
+  expect(s2.parentId).not.toBe(s1.parentId);
+  expect(s2.logicProperties).toEqual({...s1.logicProperties,name:'Salida · copia'});
+  expect(s2.logicProperties.vehicleSeated).toBe(true);
+  expect(b2.logicProperties).toEqual(b1.logicProperties);
+  expect(s2.pos.x).toBeGreaterThan(s1.pos.x);
+  expect(b2.pos.x-s2.pos.x).toBeCloseTo(b1.pos.x-s1.pos.x);
+  await page.screenshot({path:info.outputPath('copiar.png')});
+  await dialog.getByRole('button',{name:/Colocar copia/}).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(()=>(window as any).game.editorSelection.getSelectedIds())).toContain(s2.parentId);
+  await page.screenshot({path:info.outputPath('carpetas.png')});
+  await page.evaluate(({data,id})=>{
+    const g=(window as any).game;
+    g.loadMap(data);
+    g.editorExplorer.selectNode(id);
+  },{data,id:s2.uuid});
+  await page.getByTitle('Propiedades (Inspector del objeto)').click();
+  await vehicles.click();
+  await expect(seated).toBeChecked();
+  await panel.getByRole('button',{name:/Desvincular/}).click();
+  await expect(panel.getByLabel('Vincular vehículo del mapa').locator('option')).toHaveCount(2);
+  await panel.getByLabel('Vincular vehículo del mapa').selectOption(b2.uuid);
+  await expect(seated).toBeChecked();
+  expect((await save()).objects).toHaveLength(4);
+});
+
+test('spawn bikes appear only at occupied starts, auto-seat the driver and stay parked for pedestrians',async({page,context})=>{
+  const {join,data,errors}=await playFixture(page,context);
+  const s=data.gameConfig.serverSettings;
+  Object.assign(s,{lobbyMode:false,allowLateJoin:true});
+  for(let i=0;i<2;i++){
+    const spawn=data.objects[i];
+    spawn.parentId='folder'+i;
+    spawn.logicProperties.vehicleSeated=i===0;
+    data.objects.push({type:'motorbike',uuid:'bike'+i,parentId:spawn.parentId,pos:{x:i?12:-14,y:.68,z:3},
+      rot:{x:0,y:0,z:0},color:0xffffff,originalScale:{x:.85,y:1.25,z:2.4},logicProperties:{}});
+  }
+  const a=await join();
+  const read=(t:typeof a)=>t.evaluate(()=>{
+    const g=(window as any).game;
+    if(!g?.vehicleSystem || !g?.character)return null;
+    return {driver:g.vehicleSystem.mounted?.userData.uuid??null,
+      start:g.character.startPosition.x,
+      bikes:g.sceneManager.scene.children.filter(o=>o.userData.mapObjectType==='motorbike')
+        .map(o=>[o.userData.uuid,Math.round(o.position.x),o.userData.rigidBody.isValid()]).sort()};
+  });
+  await expect.poll(()=>read(a)).toEqual({driver:'bike0',start:-7,bikes:[['bike0',-7,true]]});
+  const b=await join();
+  await expect.poll(()=>read(b)).toEqual({driver:null,start:7,bikes:[['bike0',-7,true],['bike1',12,true]]});
+  await expect.poll(()=>read(a)).toEqual({driver:'bike0',start:-7,bikes:[['bike0',-7,true],['bike1',12,true]]});
+  await b.evaluate(()=>{
+    const net=(window as any).game.networkManager;
+    net.reconnectEnabled=false;
+    net.socket.close();
+  });
+  await expect.poll(()=>read(a)).toEqual({driver:'bike0',start:-7,bikes:[['bike0',-7,true]]});
+  await b.close();
+  await a.close();
+  expect(errors).toEqual([]);
+});
+
+test('H grouping alone activates a vehicle only after the lobby, with one driver per area seat',async({page,context})=>{
+  const {join,data,errors}=await playFixture(page,context);
+  await page.waitForFunction(()=> (window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('h');
+  page.once('dialog',d=>d.accept('Salida del circuito'));
+  const map=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g._loadSingleMapObject({uuid:'area',type:'spawn_point',customName:'Área',originalScale:{x:10,y:.05,z:6,shapeType:'square'},
+      pos:{x:5,y:.05,z:0},rot:{x:0,y:0,z:0},color:0x3399ff,
+      logicProperties:{name:'Área',vehicleSeated:true,capacity:2,spawnMode:'zone',scatter:'grid'}});
+    g._loadSingleMapObject({uuid:'moto',type:'motorbike',customName:'Motocicleta',originalScale:{x:.85,y:1.25,z:2.4},
+      pos:{x:13,y:.7,z:0},rot:{x:0,y:0,z:0},color:0xffffff,logicProperties:{}});
+    g.editorSelection.selectSingle('area','explorer');
+    g.editorSelection.toggle('moto','explorer');
+    g.editorExplorer.handleGroupSelection();
+    return JSON.parse(JSON.stringify(g.saveMap()));
+  });
+  expect(map.objects[0].parentId).toBeTruthy();
+  expect(map.objects[1].parentId).toEqual(map.objects[0].parentId);
+  data.objects=map.objects;
+  data.hierarchy=map.hierarchy;
+  data.gameConfig.serverSettings.countdown=0;
+  const a=await join();
+  await expect(a.locator('#play-room-status')).toContainText('mínimo 2');
+  const vehicles=(tab:typeof a)=>tab.evaluate(()=>{
+    const g=(window as any).game;
+    if(!g?.vehicleSystem)return null;
+    return {driver:g.vehicleSystem.mounted?.userData.uuid??null,
+      spawns:g.sceneManager.scene.children.filter(o=>o.userData.mapObjectType==='motorbike').map(o=>o.userData.uuid).sort()};
+  });
+  expect(await vehicles(a)).toEqual({driver:null,spawns:[]});
+  const b=await join();
+  const spawns=['moto','spawn-bike:1:moto'];
+  await expect.poll(()=>vehicles(a)).toEqual({driver:'moto',spawns});
+  await expect.poll(()=>vehicles(b)).toEqual({driver:'spawn-bike:1:moto',spawns});
+  for(const t of [a,b]){
+    const diff=await t.evaluate(()=>{
+      const g=(window as any).game;
+      return Math.abs(g.character.startPosition.x-g.vehicleSystem.mounted.position.x);
+    });
+    expect(diff).toBeLessThan(.15);
+  }
+  await a.close();await b.close();
+  expect(errors).toEqual([]);
+});

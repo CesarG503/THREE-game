@@ -1,3 +1,4 @@
+import { copySpawn, garageObjects } from "../editor/spawnGarage"
 import { baseBadge, groupTint } from "./SpawnBadges"
 import { DEFAULT_GROUP, groupId, spawnGroups, spawnName, spawns, compileProfile, validProfile,
   type MatchProfile, type SpawnGroup } from "../platform/matchProfiles"
@@ -65,6 +66,7 @@ export function openSpawnGroups(game:any,pointId:string,refresh:()=>void){
     dialog.remove()
   }
   let draftName="",filter="",message=""
+  let copied:{id:string;target:string;name:string}|undefined
   function sync(){
     menu.refreshLogicList()
     panel.syncConfig()
@@ -222,6 +224,7 @@ export function openSpawnGroups(game:any,pointId:string,refresh:()=>void){
         move.disabled=!selected.size
         for(const [id,card] of cards)card.setAttribute("aria-pressed",String(selected.has(id)))
       }
+      const garages=garageObjects(game).links
       for(const [i,obj] of points.entries()){
         const d=obj.userData,p=d.logicProperties??{},id=d.uuid
         if(!ids.has(id))continue
@@ -240,12 +243,27 @@ export function openSpawnGroups(game:any,pointId:string,refresh:()=>void){
         card.append(element("span","sg-number",pad(i+1)),element("strong","",name),
           element("span","sg-coords",coords),element("span","sg-owner",owner.name),baseBadge(game.playerConfigManager,p))
         if(p.enabled===false || p.isDefault)card.append(element("small","",p.enabled===false?"Inactivo":"Reserva"))
+        if(garages.has(id))card.append(element("span","sg-has-bike","Moto · "+(p.vehicleSeated?"Conductor":"A pie")))
+        const tile=element("div","sg-tile")
+        const copy=button("⧉  Copiar punto",()=>{
+          copied=copySpawn(game,id)
+          if(!copied)return
+          selected.clear()
+          selected.add(copied.id)
+          filter=""
+          message=copied.name+" · "+group.name
+          render()
+          main.querySelector('.sg-point[aria-pressed="true"]')?.scrollIntoView({block:"nearest"})
+        },"sg-copy")
+        copy.setAttribute("aria-label","Copiar punto de spawn · "+name)
+        copy.title=garages.has(id)?"Copiar punto y motocicleta en este grupo":"Copiar punto en este grupo"
         cards.set(id,card)
-        grid.append(card)
+        tile.append(card,copy)
+        grid.append(tile)
       }
       const filterCards=()=>{
         filter=search.value
-        for(const card of cards.values())card.hidden=!card.textContent.toLowerCase().includes(filter.trim().toLowerCase())
+        for(const card of cards.values())card.parentElement!.hidden=!card.textContent.toLowerCase().includes(filter.trim().toLowerCase())
       }
       search.oninput=filterCards
       filterCards()
@@ -259,6 +277,14 @@ export function openSpawnGroups(game:any,pointId:string,refresh:()=>void){
       updateSelection()
       content.append(tools,grid)
       if(!ids.size)content.append(element("p","sg-muted","Para añadir puntos, abre su grupo de origen, selecciónalos y elige Mover."))
+      if(copied && ids.has(copied.id))status.append(button("Colocar copia en el mapa →",()=>{
+        const target=copied!.target
+        dialog.close()
+        if(menu.isVisible)menu.toggle()
+        if(!game.editorExplorer.isVisible)game.editorExplorer.show()
+        game.editorExplorer.switchTab("scene")
+        game.editorExplorer.selectNode(target)
+      },"sg-place"))
       footer.append(selectionRow,newRow,element("p","sg-muted","Cada grupo nuevo incluye la regla «Uno por punto». Inactivos y reservas quedan fuera del reparto."))
     }else{
       const data=game.saveMap()

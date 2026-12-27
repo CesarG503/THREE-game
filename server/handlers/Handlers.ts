@@ -61,9 +61,11 @@ export function registerHandlers(router: MessageRouter): void {
     if (Number.isSafeInteger(msg.clockProbe)) {
       ws.send(JSON.stringify({ type: "shotClock", clockProbe: msg.clockProbe, serverTime: Date.now() }))
     }
-    const seat = room.sessions?.get(roomId)?.seats.get(playerId)
+    const session=room.sessions?.get(roomId)
+    const seat = session?.seats.get(playerId)
+    if(msg.state?.motorbike)session?.vehiclePose(msg.state.motorbike)
     if (seat?.role) msg.state = { ...msg.state, roleId:seat.role }
-    msg.position=room.sessions?.get(roomId)?.position(playerId,msg.position)??msg.position
+    msg.position=session?.position(playerId,msg.position)??msg.position
     room.updatePlayer(roomId, playerId, {
       position: msg.position,
       rotation: msg.rotation,
@@ -206,6 +208,8 @@ export function registerHandlers(router: MessageRouter): void {
   let lastCheckpointStamp = 0
   router.register<PlayerActionMessage>("playerAction", ({ ws, roomId, playerId, room }, msg) => {
     const data = msg.data as any
+
+    if(msg.actionType==="motorbikePark")room.sessions?.get(roomId)?.vehiclePose(data)
 
     // The initiator starts locally in slot zero without waiting for a socket echo.
     // Clients resolve the start from their track, never from a supplied position.

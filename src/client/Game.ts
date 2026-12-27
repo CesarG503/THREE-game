@@ -17,6 +17,7 @@ import { SceneManager } from "./core/SceneManager";
 import { InputManager } from "./input/InputManager";
 import { CameraController } from "./camera/CameraController";
 import { ScopeController } from "./camera/ScopeController";
+import { receiveGarage } from "./editor/spawnGarage";
 import { VehicleSystem } from "./vehicles/VehicleSystem";
 import { CharacterController } from "./character/CharacterController";
 import { NetworkManager } from "./network/NetworkManager";
@@ -357,6 +358,7 @@ export class Game {
 		};
 
 		this.networkManager.onEditorUpdate = (uuid: string, transform: any) => {
+			if(transform.garage){receiveGarage(this,uuid,transform.garage);return;}
 			if(typeof transform.mainSpawnName==="string"){
 				this.roomMaps.renameSpawn(uuid,transform.mainSpawnName,true);
 				return;

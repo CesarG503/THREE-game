@@ -508,6 +508,9 @@ export class DeathManager {
 			}
 			respawned = true;
 		}
+		if (respawned && (options?.forceStart || mode.respawnPolicy !== "checkpoint" || !this.currentCheckpoint)) {
+			this.game.playSession?.respawnVehicle?.();
+		}
 		if (respawned) character.startRespawnProtection?.(mode.respawnProtection);
 
 		this.cleanupSpectator();

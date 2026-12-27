@@ -36,6 +36,11 @@ test("bounds enclose a turned box", () => {
  const size = payloadBounds([o]).getSize(new THREE.Vector3()); near(size.x, 4); near(size.y, 1); near(size.z, 2);
 });
 
+test("bounds of a ramp follow its run, not the order of its measures", () => {
+ const o = fixture().objectsData[0]; o.type = "ramp"; o.pos = { x: 0, y: 7, z: 0 }; o.rot = { x: -Math.PI / 2, y: 0, z: 0 }; o.originalScale = { x: 14, y: 10, z: 30 };
+ const box = payloadBounds([o]), size = box.getSize(new THREE.Vector3()); near(size.x, 30); near(size.y, 14); near(size.z, 10); near(box.min.y, 0);
+});
+
 test("translation moves absolute door stops and actor route points", () => {
  const input = fixture();
  input.objectsData[0].logicProperties.actor = { routines: [{ id: "main", name: "Ruta", points: [{ id: "p", pos: { x: 1, y: 2, z: 3 }, actions: [] }] }] };

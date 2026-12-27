@@ -84,6 +84,8 @@ async function animate(texture: THREE.Texture, motion: MotionComposition, contex
 		const { renderMotionLoopAtlas } = await import("../ui/studio/MotionFrameExport");
 		const atlas = await renderMotionLoopAtlas(motion, { context, width: 512, height: 288 }).catch(() => null);
 		if (!atlas || started !== epoch) return; // no loop, or the map changed meanwhile
+		// The still frame may already be on the graphics card, whose storage keeps its size: free it, or the larger atlas is refused.
+		texture.dispose();
 		texture.image = atlas.canvas;
 		texture.repeat.set(1 / atlas.cols, 1 / atlas.rows);
 		texture.needsUpdate = true;

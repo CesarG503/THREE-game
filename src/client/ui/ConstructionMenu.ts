@@ -4197,6 +4197,7 @@ export class ConstructionMenu {
             });
         };
 
+        const MAX_JSON_SHOWN = 200_000, LARGE_JSON_NOTE = "\n\n… El mapa sigue. Es muy grande para mostrarlo entero aquí; descárgalo para verlo completo.";
         let lastJsonSnapshot = "";
         const updateJson = () => {
             if (!this.game || !this.game.saveMap || isEditing) return;
@@ -4222,9 +4223,14 @@ export class ConstructionMenu {
                 if (snapshot === lastJsonSnapshot) return;
                 lastJsonSnapshot = snapshot;
                 const rawJson = JSON.stringify(filteredData, null, 2);
-                jsonPre.innerHTML = syntaxHighlight(rawJson);
-                jsonTextArea.value = rawJson;
-                updateLineNumbers(rawJson);
+                // Coloring a whole city (hundreds of thousands of words) hangs the editor and nobody could save it:
+                // show how it begins, and leave editing for texts that are complete.
+                const large = rawJson.length > MAX_JSON_SHOWN, shown = large ? rawJson.slice(0, rawJson.lastIndexOf("\n", MAX_JSON_SHOWN)) + LARGE_JSON_NOTE : rawJson;
+                editCb.disabled = large;
+                editLabel.title = large ? "El mapa es muy grande para editarlo aquí. Quita «objects» de los filtros o descárgalo." : "";
+                jsonPre.innerHTML = syntaxHighlight(shown);
+                jsonTextArea.value = shown;
+                updateLineNumbers(shown);
             } catch (e) { }
         };
 

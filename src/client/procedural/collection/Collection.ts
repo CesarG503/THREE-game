@@ -6,13 +6,16 @@ import { cottage, miradorHouse } from "./Homes";
 import { Kit } from "./Kit";
 import { M } from "./Materials";
 import * as N from "./Nature";
+import { newYork } from "./newyork/City";
 
-interface Entry { name: string; description: string; category: "edificios" | "muebles" | "naturaleza"; tags: string[]; /** Changes with the seed. */ varies?: boolean; draw: (k: Kit, rng: Rng) => unknown }
+interface Entry { name: string; description: string; category: "ciudades" | "edificios" | "muebles" | "naturaleza"; tags: string[]; /** Changes with the seed. */ varies?: boolean; /** Thousands of pieces: drawn when somebody asks for them, and shown until then with a picture. */ large?: { pieces: number; size: string; image: string }; draw: (k: Kit, rng: Rng) => unknown }
 const home = (name: string, description: string, draw: Entry["draw"], ...tags: string[]): Entry => ({ name, description, category: "edificios", tags, draw });
 const thing = (name: string, description: string, draw: Entry["draw"], ...tags: string[]): Entry => ({ name, description, category: "muebles", tags, draw });
 const plant = (name: string, description: string, draw: Entry["draw"], ...tags: string[]): Entry => ({ name, description, category: "naturaleza", tags, varies: draw.length > 1, draw });
 
 const ENTRIES: Record<string, Entry> = {
+	new_york: { name: "Nueva York", description: "Manhattan de la calle 14 al Central Park y de la Novena a la Tercera Avenida, a tamaño real: edificios, calles y árboles tomados de los registros de la ciudad, con el Empire State, el Chrysler, Times Square, Grand Central y Bryant Park. Muy grande: ponla en un mapa vacío.", category: "ciudades", tags: ["ciudad", "nueva york", "manhattan"], large: { pieces: 8800, size: "2110 × 3920 m", image: "/assets/textures/prefabs/ny-miniatura.jpg" }, draw: (k) => newYork(k) },
+	new_york_midtown: { name: "Nueva York: Midtown", description: "La mitad del medio, de la calle 22 a la 51 y de la Octava a Lexington, para equipos modestos. Ponla en un mapa vacío.", category: "ciudades", tags: ["ciudad", "nueva york", "manhattan", "ligera"], large: { pieces: 5300, size: "1400 × 2360 m", image: "/assets/textures/prefabs/ny-miniatura.jpg" }, draw: (k) => newYork(k, true) },
 	mirador_house: home("Casa Mirador", "Dos plantas amuebladas de 11 × 8 m: sala de doble altura con escalera, cocina con isla, estudio, dos dormitorios, dos baños, galería y balcón.", miradorHouse, "casa", "moderna"),
 	cottage: home("Casita del cerezo", "Un ambiente de 7 × 5,6 m con techo de tejas a la vista, chimenea encendida, porche y jardín cercado.", cottage, "casa", "campo", "tejas"),
 	alameda_building: home("Edificio Alameda", "Cuatro plantas y azotea de ladrillo, 16 × 12 m: vestíbulo con café y biblioteca, cuatro departamentos, oficina compartida, escaleras y ascensor que funciona. Pesado: úsalo de a uno.", (k, r) => alamedaBuilding(k, r), "edificio", "ascensor", "ladrillo"),
@@ -55,9 +58,11 @@ export const variesWithSeed = (id: string): boolean => id.startsWith(COLLECTION_
 
 /** One set of the collection as a library entry. Homes greet the creator with their front, like the earlier ones. */
 export function collectionEntry(id: string, seed: number = 1): PlatformPrefabDto {
-	const e = ENTRIES[id]!, k = new Kit(`set_${id}`, e.name), rng = createRng(`${id}:${seed}`);
-	k.set(e.name, 0, 0, 0, 180, () => e.draw(k, rng));
-	const data = k.build(e.description, e.category), date = "2026-01-01T00:00:00.000Z";
-	return { id: `${COLLECTION_PREFIX}${id}`, slug: `architecture-set-${id}`, name: e.name, description: e.description, category: e.category, tags: e.tags, isPublished: false, createdAt: date, updatedAt: date, version: 1, versionCount: 1, objectCount: data.objects.length, data, storageStatus: "local" };
+	const e = ENTRIES[id]!, date = "2026-01-01T00:00:00.000Z";
+	const draw = () => { const k = new Kit(`set_${id}`, e.name), rng = createRng(`${id}:${seed}`); k.set(e.name, 0, 0, 0, 180, () => e.draw(k, rng)); return k.build(e.description, e.category); };
+	const entry: PlatformPrefabDto = { id: `${COLLECTION_PREFIX}${id}`, slug: `architecture-set-${id}`, name: e.name, description: e.description, category: e.category, tags: e.tags, isPublished: false, createdAt: date, updatedAt: date, version: 1, versionCount: 1, objectCount: e.large?.pieces ?? 0, ...(e.large ? { preview: e.large } : {}), storageStatus: "local" };
+	if (e.large) { let data: PlatformPrefabDto["data"]; return Object.defineProperty(entry, "data", { get: () => (data ??= draw()) }); }
+	const data = draw();
+	return { ...entry, objectCount: data.objects.length, data };
 }
 export const collectionCatalog = (seedOf: (id: string) => number = () => 1): PlatformPrefabDto[] => COLLECTION_IDS.map((id) => collectionEntry(id, seedOf(`${COLLECTION_PREFIX}${id}`)));

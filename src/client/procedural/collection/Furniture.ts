@@ -118,7 +118,7 @@ export function stool(k: Kit): void { k.tube("Base", 0, 0, 0, 0.19, 0.02, M.grap
 
 /** `side` is the free one, to get in and out: 1 its right, -1 its left. */
 export function bed(k: Kit, w = 1.6, blanket: Finish = M.teal, side: 1 | -1 = 1): void {
-	k.block("Base de la cama", 0, 0.08, 0, w + 0.1, 0.22, 2.1, M.oak, { logic: placeAt("dormir", "Descansar", "rest", -0.19, w / 2 + 0.45, { x: side, z: 0 }) }).block("Zócalo", 0, 0, 0, w - 0.2, 0.08, 1.8, M.walnut);
+	k.block("Base de la cama", 0, 0.08, 0, w + 0.1, 0.22, 2.1, M.oak, { logic: placeAt("dormir", "Descansar", "rest", -0.19, w / 2 + 0.45, { x: side, z: 0 }, 0, { x: side * (w / 2 - 0.2), y: 0.36, z: 0 }) }).block("Zócalo", 0, 0, 0, w - 0.2, 0.08, 1.8, M.walnut);
 	k.block("Cabecera", 0, 0.08, -1.08, w + 0.24, 1.02, 0.09, M.wool).block("Moldura", 0, 1.1, -1.08, w + 0.28, 0.03, 0.12, M.oak);
 	k.block("Colchón", 0, 0.3, 0.02, w, 0.22, 1.98, M.linen).block("Manta", 0, 0.32, 0.42, w + 0.04, 0.23, 1.2, blanket).block("Doblez", 0, 0.55, -0.12, w + 0.02, 0.03, 0.24, M.linen);
 	const n = w > 1.2 ? 2 : 1;

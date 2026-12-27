@@ -158,7 +158,7 @@ export class ActorAutoRoute {
 		if (next === open) return FULL;
 		if (item.auto && start) {
 			const plan = item.plan ?? (yield* this.way(start.from, item.at));
-			if (!plan.ok) return `${plan.reason}. Probá con «Directo» o abrí el paso.`;
+			if (!plan.ok) return `${plan.reason}. Abrí el paso, o tocá «Dibujar ruta» y elegí «Directo».`;
 			const complete = setAutoCorners(next, routine.id, start.after, plan.via);
 			if (complete === next) return FULL;
 			next = complete;

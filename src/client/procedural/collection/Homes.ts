@@ -20,7 +20,7 @@ export function miradorHouse(k: Kit, rng: Rng): void {
 	k.set("Terreno y accesos", 0, 0, 0, 0, () => {
 		k.block("Losa", 0, 0, 0, 11.4, S, 8.4, M.concrete).block("Terraza", 0.95, 0, 5.35, 9.5, 0.1, 2.3, M.deck);
 		for (let i = 0; i < 3; i++) k.block("Laja", 0.4, 0, 7 + i * 0.85, 1.3, 0.05, 0.62, M.stone);
-		k.set("Cantero de flores", -4.75, 0, 4.62, 0, (c) => flowerBed(c, rng, 1.8)).set("Ciprés", -4.9, 0, 6, 0, (c) => cypress(c, rng)).set("Arbusto", 5.1, 0, 7.1, 0, (c) => bush(c, rng));
+		k.set("Cantero de flores", -4.75, 0, 4.62, 0, (c) => flowerBed(c, rng, 1.8)).set("Ciprés", -4.9, 0, 6, 0, (c) => cypress(c, rng)).set("Arbusto", 5.4, 0, 7.8, 0, (c) => bush(c, rng));
 		k.set("Sillón de terraza", 3.1, 0.1, 5.5, -20, (c) => F.armchair(c, M.olive)).set("Sillón de terraza", 4.6, 0.1, 5.5, 20, (c) => F.armchair(c, M.olive)).set("Maceta", 1.45, 0.1, 4.6, 0, F.ficus);
 	});
 	k.set("Planta baja · pisos", 0, 0, 0, 0, () => {
@@ -63,7 +63,7 @@ export function miradorHouse(k: Kit, rng: Rng): void {
 	k.set("Balcón", 0, 0, 0, 0, () => {
 		k.block("Losa del balcón", 2.55, U - 0.15, 4.95, 6.3, 0.17, 1.5, M.concrete).block("Deck", 2.55, U + 0.02, 4.92, 6.1, 0.02, 1.4, M.deck).block("Cielo del alero", 2.55, U - 0.17, 4.95, 6.3, 0.02, 1.5, M.cladding);
 		k.rail(2.55, U + 0.02, 5.66, 6.1, "x").block("Pantalla lateral", 5.6, S, 4.95, 0.2, TOP - S, 1.5, M.plaster).block("Listones", -0.55, U + 0.02, 4.95, 1.45, TOP - U - 0.02, 0.05, RAIL.slats, { ry: 90 });
-		k.set("Maceta", 5.1, U + 0.04, 5.2, 0, (c) => F.pot(c, 0.4, 0.2, "flowers", 0.7, M.graphite)).set("Sillón", 4.2, U + 0.04, 4.8, 0, (c) => F.armchair(c, M.linen));
+		k.set("Maceta", 5.1, U + 0.04, 5.2, 0, (c) => F.pot(c, 0.4, 0.2, "flowers", 0.7, M.graphite)).set("Sillón", 4.35, U + 0.04, 4.75, -75, (c) => F.armchair(c, M.linen));
 	});
 	k.set("Techo", 0, 0, 0, 0, () => {
 		k.block("Cielorraso", 2.45, TOP, 0, 6.1, 0.03, 8, M.ceiling).block("Losa del techo", 2.55, TOP + 0.03, 0.75, 6.5, 0.17, 10.1, M.concrete).block("Cenefa", 2.55, TOP - 0.02, 5.78, 6.5, 0.24, 0.06, M.graphite);

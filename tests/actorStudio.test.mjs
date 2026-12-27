@@ -35,14 +35,15 @@ test('canvas insets resize all cameras and restore the original inline styles', 
 });
 
 
-test('studio follows small preview movements and ignores jumps', () => {
+test('studio follows the previewed character, also when it starts over, and stays when it is another one', () => {
   globalThis.document = { hasFocus: () => true };
   const studio = Object.create(ActorStudio.prototype), translated = [], position = new THREE.Vector3();
   Object.assign(studio, { game: { actorSystem: { previewState: { status: 'playing', uuid: 'a' }, getBody: () => ({ position }) }, actorShots: null },
     camera: { active: true, dragging: false, orientation: { yaw: 0, pitch: 0 }, view: 'free', translate: d => translated.push(d.clone()), update: () => true },
     cutaway: { update() {} }, follow: true, followPosition: null, tool: 'move', lastFrame: performance.now(), renderAge: 0, view: null });
   studio.update(); position.x = 2; studio.update(); position.x = 10; studio.update();
-  assert.equal(translated.length, 1); assert.equal(translated[0].x, 2);
+  assert.deepEqual(translated.map((d) => d.x), [2, 8]);
+  studio.game.actorSystem.previewState.uuid = 'b'; position.x = 40; studio.update(); assert.equal(translated.length, 2);
 });
 
 test('escape cancels gizmo before route and popover', () => {

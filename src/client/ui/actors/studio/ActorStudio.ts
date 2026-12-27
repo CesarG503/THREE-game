@@ -35,6 +35,7 @@ export class ActorStudio {
 	private saveTimer: ReturnType<typeof setTimeout> | null = null;
 	private grid: THREE.GridHelper | null = null;
 	private followPosition: THREE.Vector3 | null = null;
+	private followedId: string | null = null;
 	private routeActor: string | null = null;
 	private adding = false;
 	private previousTool: StudioTool = "move";
@@ -213,7 +214,9 @@ export class ActorStudio {
 		const body = this.follow ? this.game.actorSystem.getBody(preview.status === "playing" ? preview.uuid : this.actorId()) : null;
 		const followAt = body?.position ?? (object?.getWorldPosition ? object.getWorldPosition(new THREE.Vector3()) : null);
 		if (["menu", "overlay", "paused", "suspended", "text"].includes(this.game.interaction?.state)) this.camera.cancel();
-		if (followAt) { if (this.followPosition) { const delta = followAt.clone().sub(this.followPosition); if (delta.length() <= 3) this.camera.translate(delta); } this.followPosition = followAt.clone(); } else this.followPosition = null;
+		const followed = preview.status === "playing" ? preview.uuid : this.actorId();
+		// Starting over takes the character back at once: the view goes with it, or it would be left looking at nobody. Choosing somebody else moves nothing.
+		if (followAt) { if (this.followPosition && this.followedId === followed) this.camera.translate(followAt.clone().sub(this.followPosition)); this.followPosition = followAt.clone(); this.followedId = followed; } else this.followPosition = null;
 		if (this.routing) {
 			const id = this.actorId();
 			if (!id) this.setTool("move");

@@ -121,7 +121,7 @@ export class ObserverCamera {
 	private listTargets(): Target[] {
 		const targets = resolveObserverTargets(this.game?.sceneManager?.scene, this.game?.deathManager?.getAvailableSpectatorPeers?.() ?? []).filter(t => t.kind !== "object");
 		// Kept with the target: whoever leaves is no longer among the peers to ask.
-		for (const target of targets) if (target.kind === "player") target.name = this.name(target);
+		targets.filter(target => target.kind === "player").forEach((target, i) => { target.name = this.name(target, i); });
 		const own = this.game.character?.getActiveModelGroup?.(); if (own) targets.unshift({ id: "observer-self", object: own, kind: "self", name: "Vos" });
 		for (const actor of this.game.actorSystem?.list?.() ?? []) { const object = this.game.actorSystem.getObject?.(actor.uuid) ?? actor.body; if (object?.isObject3D) targets.push({ id: actor.uuid, object, kind: "character", name: actor.definition?.name || "Personaje" }); }
 		return targets;

@@ -24,6 +24,9 @@ export interface CheckpointSettings extends CircuitSettings {
     shapeType?: string;
     roadId?: string;
     roadSlot?: string;
+    roadWidth?: number;
+    roadCenterOffset?: number;
+    roadRotationOffset?: [number, number, number, number];
     startFinish?: boolean;
     checkpointOrder: number;
     checkpointEnabled: boolean;

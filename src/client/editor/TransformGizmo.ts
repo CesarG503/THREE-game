@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
+import { CHECKPOINT, selectedCheckpoints, type Point } from "../checkpoints/CheckpointCircuit";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 
 import { createCurveDeformer, curveDimensions, normalizeCurvature, supportsCurvature, type CurveAxis } from "../utils/CurvatureUtils";
@@ -126,6 +126,9 @@ export class TransformGizmo {
 	public getSupportedModes(targetObj?: THREE.Object3D): TransformMode[] {
 		const target = targetObj || this.target;
 		if (!target) return ["translate"];
+		if (target.userData.mapObjectType === CHECKPOINT && selectedCheckpoints(this.game, target as Point).length > 1) {
+			return ["scale", "rotate"];
+		}
 		if (target.userData?.isEditorGroupPivot || target.userData?.isGroup) {
 			return ["translate", "rotate"];
 		}
@@ -146,7 +149,7 @@ export class TransformGizmo {
 		// Preservar modo de sesión si el nuevo objetivo lo admite
 		const supported = this.getSupportedModes();
 		if (!supported.includes(this.sessionMode)) {
-			this.sessionMode = "translate";
+			this.sessionMode = supported[0]!;
 		}
 		this.modeIndex = supported.indexOf(this.sessionMode);
 		this.syncProxyFromTarget(true);
@@ -261,7 +264,7 @@ export class TransformGizmo {
 	setMode(mode: TransformMode) {
 		const supported = this.getSupportedModes();
 		if (!supported.includes(mode)) {
-			mode = "translate";
+			mode = supported[0]!;
 		}
 		if (this.dragState || (mode === "curvature" && !this.canCurve())) return;
 		this.sessionMode = mode;
@@ -432,6 +435,8 @@ export class TransformGizmo {
 
 		if (this.dragState.mode === "scale") {
 			this.inspector.applyGizmoDimensions?.(this.getPreviewDimensions(), this.dragState.dimensionsStart);
+		} else if (this.dragState.mode === "rotate" && this.target.userData.mapObjectType === CHECKPOINT) {
+			this.inspector.applyCheckpointGizmoRotation(this.dragState.targetQuaternionStart);
 		} else {
 			this.inspector.applyGizmoTransform?.(this.target, this.dragState.mode);
 			this.inspector.syncTransformInputs?.();

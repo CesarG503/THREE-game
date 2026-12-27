@@ -1397,6 +1397,169 @@ test('race HUD notices and standings can be dragged and saved for a role', async
   expect(errors).toEqual([]);
 });
 
+test('H edits every road checkpoint in place and retains physics and materials on reload', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.constructionMenu.createNewRoadTrack({ name: 'Curva', closed: false, width: 10,
+      points: [{ x: -50, y: 0, z: 0 }, { x: 0, y: 0, z: 10 }, { x: 30, y: 5, z: 60 }] });
+  });
+  const editor = page.locator('#road-track-editor');
+  await editor.getByText('Puntos de control', { exact: true }).click();
+  await editor.getByLabel('Activar puntos de control').check();
+  await editor.getByLabel('Cantidad automática').fill('3');
+  await editor.getByLabel('Cantidad automática').press('Tab');
+  await editor.getByRole('button', { name: 'Editar todos en H' }).click();
+  const panel = page.locator('#object-inspector');
+  await panel.getByText('Editar solo este punto', {exact:true}).click();
+  await panel.getByText('Seleccionar todos los puntos (3)').click();
+  const read = () => page.evaluate(() => {
+    const g = (window as any).game;
+    return g.sceneManager.scene.children.filter((o:any) => o.userData.logicProperties?.roadId)
+      .sort((a:any,b:any) => a.userData.uuid.localeCompare(b.userData.uuid))
+      .map((o:any) => {
+        const d = o.userData, c = d.rigidBody.collider(0), h = c.halfExtents();
+        return { pos:o.position.toArray(), rot:o.quaternion.toArray(), y:o.rotation.y,
+          size:[h.x*2,h.y*2,h.z*2], sensor:c.isSensor(), diff:o.position.distanceTo(c.translation()),
+          angle:Math.abs(o.quaternion.dot(o.quaternion.clone().copy(c.rotation()))), hidden:!!d.invisible && !o.visible,
+          rim:d.rimGroupId, path:d.texturePath, map:!!o.material.map, repeat:d.textureSettings.repeatX,
+          signal:d.logicProperties.pointSignal, detection:d.logicProperties.detection };
+      });
+  });
+  const before = await read();
+  expect(before).toHaveLength(3);
+  const change = async (label: string, value: string) => {
+    const input = panel.getByLabel(label, {exact:true});
+    await input.fill(value);
+    await input.press('Tab');
+  };
+  await change('Y°', '30');
+  await change('Ancho', '14');
+  await change('Alto', '6');
+  await change('Z (m)', '2');
+  await panel.getByLabel('Detección').selectOption('center');
+  await change('Señal adicional al pasar', 'meta_test');
+  await panel.locator('[title="Ladrillo"]').click();
+  await change('Repetir U', '3');
+  await panel.getByLabel('Ver con rim').check();
+  await expect.poll(async () => (await read()).filter((p:any) => p.map).length).toBe(3);
+  await panel.getByLabel('Invisible (Solo Colisión)').check();
+  const edited = await read();
+  for (const [i,p] of edited.entries()) {
+    expect(p.pos).toEqual(before[i].pos);
+    expect(p.y).toBeCloseTo(Math.PI / 6);
+    expect(p).toMatchObject({size:[14,6,2],sensor:true,hidden:true,repeat:3,signal:'meta_test',detection:'center'});
+    expect(p.rim).toBeTruthy();
+    expect(p.path).toContain('brick.png');
+    expect(p.angle).toBeCloseTo(1,5);
+  }
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+  });
+  const restored = await read();
+  expect(restored).toHaveLength(3);
+  for (const [i,p] of restored.entries()) {
+    expect(p).toMatchObject({size:[14,6,2],sensor:true,hidden:true,repeat:3,signal:'meta_test',
+      detection:'center',rim:edited[i].rim,path:edited[i].path});
+    expect(p.diff).toBeLessThan(0.001);
+    expect(p.angle).toBeCloseTo(1,5);
+    for (let j=0;j<3;j++) expect(p.pos[j]).toBeCloseTo(before[i].pos[j],5);
+    // q and -q encode the same rotation after Euler serialization.
+    const dot = p.rot.reduce((sum:number,v:number,j:number) => sum + v * edited[i].rot[j], 0);
+    expect(Math.abs(dot)).toBeCloseTo(1,5);
+  }
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const road = g.editableMapObjects.find((o:any) => o.userData.isRoadTrack);
+    road.updateRoad({checkpoints:{...road.roadSettings.checkpoints, enabled:false}});
+    road.updateRoad({checkpoints:{...road.roadSettings.checkpoints, enabled:true}});
+  });
+  const reactivated = await read();
+  expect(reactivated).toHaveLength(3);
+  for (const [i,p] of reactivated.entries()) {
+    expect(p).toMatchObject({size:[14,6,2],hidden:true,repeat:3,rim:edited[i].rim,path:edited[i].path});
+    expect(p.y).toBeCloseTo(Math.PI/6);
+  }
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const ids = g.sceneManager.scene.children.filter((o:any) => o.userData.logicProperties?.roadId)
+      .map((o:any) => o.userData.uuid);
+    g.editorExplorer.show();
+    g.editorExplorer.switchTab('properties');
+    g.editorSelection.setSelection(ids, ids[0], 'road-checkpoints');
+  });
+  await panel.getByText('Recuperar ancho y giro de la pista').click();
+  await panel.getByLabel('Invisible (Solo Colisión)').uncheck();
+  await expect.poll(async () => (await read()).filter((p:any) => p.map && !p.hidden).length).toBe(3);
+  for (const [i,p] of (await read()).entries()) {
+    expect(p.size[0]).toBeCloseTo(before[i].size[0]);
+    expect(p.y).toBeCloseTo(before[i].y);
+    expect(p.size.slice(1)).toEqual([6,2]);
+    expect(p.repeat).toBe(3);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('H bulk checkpoint shape and radius respect circuit and single selection', async ({page}) => {
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    for (let i=0;i<3;i++) g._loadSingleMapObject({
+      uuid:'gate'+i,type:'checkpoint_collision',color:0xff0000,originalScale:{shapeType:'wall',x:4,y:3,z:1},
+      pos:{x:i*10,y:2,z:-6},rot:{x:0,y:i,z:0},logicProperties:{circuitId:i===2?'other':'race'}
+    });
+    g.editorExplorer.show();
+    g.editorExplorer.selectNode('gate0');
+    g.editorExplorer.switchTab('properties');
+  });
+  const panel = page.locator('#object-inspector');
+  await panel.getByText('Seleccionar todos los puntos (2)').click();
+  await expect(panel.getByLabel('Y°', {exact:true})).toHaveAttribute('placeholder', 'Varios');
+  await expect(panel.getByLabel('Y°', {exact:true})).toHaveValue('');
+  const dragged = await page.evaluate(() => {
+    const g = (window as any).game;
+    const gizmo = g.objectInspector.transformGizmo;
+    for (const mode of ['scale','rotate']) {
+      gizmo.setMode(mode);
+      gizmo.controls.dispatchEvent({type:'mouseDown'});
+      if (mode==='scale') gizmo.proxy.scale.y *= 2;
+      else gizmo.proxy.rotateY(0.2);
+      gizmo.controls.dispatchEvent({type:'objectChange'});
+      gizmo.controls.dispatchEvent({type:'mouseUp'});
+    }
+    return { modes:gizmo.getSupportedModes(), points:[0,1,2].map(i => {
+      const point = g.resolveObject3D('gate'+i);
+      return [point.position.toArray(),point.userData.originalScale.y,point.rotation.y];
+    }) };
+  });
+  expect(dragged.modes).not.toContain('translate');
+  expect(dragged.points[0][1]).toBe(6);
+  expect(dragged.points[1][1]).toBe(6);
+  expect(dragged.points[1][0]).toEqual([10,2,-6]);
+  expect(dragged.points[1][2]).toBeCloseTo(1.2);
+  expect(dragged.points[2]).toEqual([[20,2,-6],3,2]);
+  await panel.getByLabel('Forma').selectOption('sphere');
+  const radius = panel.getByLabel('Radio (m)');
+  await radius.fill('2.5');
+  await radius.press('Tab');
+  await panel.getByLabel('Ver con rim').check();
+  await panel.getByLabel('Invisible (Solo Colisión)').check();
+  await panel.getByLabel('Invisible (Solo Colisión)').uncheck();
+  await panel.locator('[title="Madera"]').click();
+  await panel.locator('[title="Ninguna"]').click();
+  await panel.getByText('Editar solo este punto', {exact:true}).click();
+  await radius.fill('3');
+  await radius.press('Tab');
+  const data = await page.evaluate(() => [0,1,2].map(i => {
+    const o = (window as any).game.resolveObject3D('gate'+i), d = o.userData;
+    return [o.position.x,o.visible,!!d.rimGroupId,!!d.texturePath,!!o.material.map,d.shapeType,
+      d.shapeType==='sphere' ? d.rigidBody.collider(0).radius() : d.originalScale.x];
+  }));
+  expect(data).toEqual([[0,true,true,false,false,'sphere',3],[10,true,true,false,false,'sphere',2.5],
+    [20,true,false,false,false,'wall',4]]);
+});
+
 test('road checkpoints follow the mesh, support manual placement and share H appearance by circuit', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));

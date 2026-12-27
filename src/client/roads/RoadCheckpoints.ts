@@ -2,7 +2,8 @@ import { syncRaceFlow } from "./RoadRaceFlow";
 import { roadRingAt } from "./RoadJumps";
 import { loopLayout } from "./RoadLoops";
 import * as THREE from "three";
-import { CHECKPOINT, CHECKPOINT_WALL, circuitSettings, resizeCheckpoint, reverseAfterStart, setCheckpointOrder, type Point } from "../checkpoints/CheckpointCircuit";
+import { rebuildCheckpoint } from "../checkpoints/CheckpointEdit";
+import { CHECKPOINT, CHECKPOINT_WALL, circuitSettings, reverseAfterStart, setCheckpointOrder, type Point } from "../checkpoints/CheckpointCircuit";
 import type { MapBorder } from "../utils/MapObjectBorder";
 import type { RoadTrackObject } from "./RoadTrackObject";
 import type { RoadTrackSettings } from "./RoadTrackData";
@@ -11,6 +12,11 @@ type SavedGate = {
     color: number;
     opacity: number;
     border?: MapBorder;
+    texturePath?: string;
+    textureAssetId?: string;
+    textureSettings?: import("../utils/TextureMapping").MapTextureSettings;
+    invisible?: boolean;
+    rimGroupId?: string;
     height: number;
     depth: number;
     logic: Point["userData"]["logicProperties"];
@@ -145,10 +151,17 @@ export function syncRoadCheckpoints(road: RoadTrackObject) {
         delete cache[gate.slot];
         bySlot.delete(gate.slot);
         const frame = roadGateFrame(road, gate.u);
-        const size = { ...CHECKPOINT_WALL, x: frame.width + 2 * margin,
-            y: point?.userData.originalScale.y ?? saved?.height ?? CHECKPOINT_WALL.y, z: point?.userData.originalScale.z ?? saved?.depth ?? CHECKPOINT_WALL.z };
-        const pos = frame.center.addScaledVector(frame.up, size.y / 2).applyMatrix4(road.matrixWorld);
+        const logic = point?.userData.logicProperties ?? saved?.logic;
+        const shapeType = logic?.shapeType ?? "wall";
+        const size = {
+            shapeType, x: logic?.roadWidth ?? frame.width + 2 * margin,
+            y: point?.userData.originalScale.y ?? saved?.height ?? CHECKPOINT_WALL.y,
+            z: point?.userData.originalScale.z ?? saved?.depth ?? CHECKPOINT_WALL.z,
+            ...(shapeType === "sphere" ? { radius: logic?.radius } : {})
+        };
+        const pos = frame.center.addScaledVector(frame.up, logic?.roadCenterOffset ?? size.y / 2).applyMatrix4(road.matrixWorld);
         const rotation = road.quaternion.clone().multiply(frame.rotation);
+        if (logic?.roadRotationOffset) rotation.multiply(new THREE.Quaternion().fromArray(logic.roadRotationOffset));
         const order = index + 1;
         const startFinish = !!(gate.slot === "finish" && settings.closed && settings.points.length >= 3);
         if (!point) {
@@ -160,7 +173,9 @@ export function syncRoadCheckpoints(road: RoadTrackObject) {
                 type: CHECKPOINT, uuid, customName: name, pos, rot: { x: rot.x, y: rot.y, z: rot.z },
                 originalScale: size, color: saved?.color ?? template?.color ?? previous?.color ?? 0x10b981,
                 opacity: saved?.opacity ?? template?.opacity ?? previous?.opacity ?? 0.22,
-                textureSettings: { border: structuredClone(saved?.border ?? template?.textureSettings?.border ?? previous?.border) },
+                texturePath: saved?.texturePath, textureAssetId: saved?.textureAssetId,
+                invisible: saved?.invisible, rimGroupId: saved?.rimGroupId,
+                textureSettings: saved?.textureSettings ?? { border: structuredClone(saved?.border ?? template?.textureSettings?.border ?? previous?.border) },
                 logicProperties: { detection: template?.logicProperties.detection || "touch", ...saved?.logic,
                     ...circuit, name, startFinish, checkpointOrder: order, roadId: id, roadSlot: gate.slot }
             });
@@ -190,11 +205,10 @@ export function syncRoadCheckpoints(road: RoadTrackObject) {
         point.position.copy(pos);
         point.quaternion.copy(rotation);
         point.updateMatrixWorld(true);
-        if (data.originalScale.shapeType !== "wall" || Math.abs(data.originalScale.x - size.x) > 0.0001) {
+        if (data.originalScale.shapeType !== shapeType || Math.abs(data.originalScale.x - size.x) > 0.0001) {
             Object.assign(data.originalScale, size);
-            data.shapeType = props.shapeType = "wall";
-            resizeCheckpoint(point, "x");
-            game.regenerateObjectPhysics(point);
+            data.shapeType = props.shapeType = shapeType;
+            rebuildCheckpoint(game, point, "x");
         } else {
             data.rigidBody?.setTranslation(pos, true);
             data.rigidBody?.setRotation(rotation, true);
@@ -204,6 +218,8 @@ export function syncRoadCheckpoints(road: RoadTrackObject) {
         const data = point.userData;
         if (slot) cache[slot] = {
             color: data.color, opacity: data.opacity, border: structuredClone(data.textureSettings?.border),
+            texturePath: data.texturePath, textureAssetId: data.textureAssetId,
+            textureSettings: structuredClone(data.textureSettings), invisible: data.invisible, rimGroupId: data.rimGroupId,
             height: data.originalScale.y, depth: data.originalScale.z, logic: structuredClone(data.logicProperties)
         };
         game.deleteObjectByUuid(data.uuid);

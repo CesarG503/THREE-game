@@ -37,7 +37,7 @@ export class RoomDaySync {
   constructor(private game: Game) {
     this.net = game.networkManager
     this.net.onDayWelcome = snapshot => {
-      if (this.net.editingLobby) return
+      if (this.net.switchingSpace) return
       const requested = this.requestedPlay
       this.requestedPlay = undefined
       this.waiting = false
@@ -125,7 +125,7 @@ export class RoomDaySync {
   }
 
   private open() {
-    if(this.net.play || this.net.editingLobby || this.game.playMapPending) return
+    if(this.net.play || this.net.switchingSpace || this.game.playMapPending) return
     if (this.state || this.waiting) return
     const { gameMode, environmentConfig: env, gameConfig } = this.game
     const linked = gameMode === "play" && (!!gameConfig?.environmentCycle?.enabled || !!gameConfig?.sequences?.length || hasRandomAreas(this.game.sceneManager?.scene))
@@ -158,7 +158,8 @@ export class RoomDaySync {
       console.warn(this.flowWarning)
       return true
     }
-    if (!this.net.supportsRoomDay || this.net.editingLobby) {
+    if(this.net.switchingSpace)return true
+    if (!this.net.supportsRoomDay) {
       if (this.waiting) {
         this.requestedPlay = action === "play" ? linked : undefined
         return true
@@ -198,7 +199,9 @@ export class RoomDaySync {
   }
 
   environmentEdited(keys: string[], editingDay: boolean) {
-    if (this.net.editingLobby || !this.net.supportsRoomDay || !this.net.editorSession || this.game._isApplyingRemoteEdit) return
+    if (!this.net.editorSession || this.game._isApplyingRemoteEdit) return
+    if (this.net.isConnected) this.game.roomMaps?.environmentEdited(keys)
+    if (this.net.switchingSpace || !this.net.supportsRoomDay) return
     if (!editingDay && !keys.some(k => k === "cycleSpeed" || dayVisualKeys.some(key => k === key))) return
     clearTimeout(this.editTimer)
     const action = this.state && (this.game.dayCycle || this.linked) ? "visual" : "edit"

@@ -34,7 +34,10 @@ export default defineConfig(({ mode }) => {
     outDir: 'dist',
     emptyOutDir: true,
     rollupOptions: {
-      input: fileURLToPath(new URL('./index.html', import.meta.url)),
+      input: {
+        index: fileURLToPath(new URL('./index.html', import.meta.url)),
+        shaderbrew: fileURLToPath(new URL('./shaderbrew.html', import.meta.url))
+      },
       output: {
         manualChunks(id) {
           if (id.includes('animejs')) {

@@ -1,3 +1,4 @@
+import type { AnimationTrack } from "./studio/DeathExperienceTypes";
 import { DeathLabScene } from "./DeathLabScene";
 import { DeathLabAudio } from "./DeathLabAudio";
 import { DEATH_SCENARIOS, type DeathScenario } from "./DeathLabScenarios";

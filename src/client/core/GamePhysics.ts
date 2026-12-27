@@ -145,7 +145,7 @@ export function regenerateObjectPhysics(this: Game, objectMesh: THREE.Object3D) 
 			}
 		});
 	} else if (objectMesh.userData.mapObjectType === "road_track") {
-		if (objectMesh.geometry) {
+		if (objectMesh instanceof THREE.Mesh && objectMesh.geometry) {
 			const positions = objectMesh.geometry.getAttribute("position");
 			if (positions && positions.count > 0) {
 				const vertices = new Float32Array(positions.count * 3);

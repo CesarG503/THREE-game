@@ -49,6 +49,7 @@ export interface PlayerData {
 
 // ── Extended WebSocket ────────────────────────────
 export interface ExtendedWebSocket extends WebSocket {
+  editorRoot?: string
   editor?: boolean
   matchHidden?: boolean
   lastPulse?: number
@@ -69,7 +70,20 @@ export interface MatchPoint {
   point: Vector3
 }
 
+export interface EditorEnvironmentMessage {
+  type: "editorEnvironment"
+  patch: Record<string,unknown>
+}
+
+export interface EditorSpaceMessage {
+  type: "editorSpace"
+  space: "game" | "lobby"
+  serial: number
+  position?: Vector3
+}
+
 export interface JoinRoomMessage extends BaseMessage {
+  editingLobby?: boolean
   type: "joinRoom"
   play?: import("./shared/playRoom.js").RoomRules
   resumeToken?: string
@@ -177,6 +191,7 @@ export interface GroundItemsSyncMessage extends BaseMessage {
 }
 
 export interface EditorPlaceMessage extends BaseMessage {
+  mainBase?: boolean
   type: "editorPlace"
   playerId?: string
   data: unknown
@@ -226,6 +241,7 @@ export type IncomingMessage =
   | MatchPoint
   | MatchSync
   | PaintContact
+  | EditorSpaceMessage
   | JoinRoomMessage
   | PlayerUpdateMessage
   | ChatMessage
@@ -236,6 +252,7 @@ export type IncomingMessage =
   | EditorPlaceMessage
   | EditorRemoveMessage
   | EditorUpdateMessage
+  | EditorEnvironmentMessage
   | GameConfigUpdateMessage
   | PlayerConfigUpdateMessage
   | SimulationControlMessage
@@ -283,6 +300,7 @@ export interface RequestMapSyncMessage extends BaseMessage {
 }
 
 export type OutgoingMessage =
+  | {type:"editorSpaceReady"; space:"game"|"lobby"; serial:number; raceSession?:string; state?:DayState}
   | import("./shared/playRoom.js").RoomEvent
   | DayState
   | { type: "matchSynced"; id: number; serverTime: number; state?: DayState; players: PlayerData[] }
@@ -303,6 +321,7 @@ export type OutgoingMessage =
   | EditorPlaceMessage
   | EditorRemoveMessage
   | EditorUpdateMessage
+  | EditorEnvironmentMessage
   | GameConfigUpdateMessage
   | PlayerConfigUpdateMessage
   | SimulationControlMessage

@@ -1445,7 +1445,7 @@ export class LogicSystem {
 	}
 
 	renderSpawnUI(container: HTMLElement, object: any, props: any) {
-		spawnSettings(this.game,container,props,()=>this.broadcastObjectLogicUpdate(object));
+		spawnSettings(this.game,container,props,()=>this.broadcastObjectLogicUpdate(object),object);
 	}
 
 	renderMovementUI(container: HTMLElement, object: any, props: any, refreshCallback: any) {

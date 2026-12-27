@@ -31,6 +31,9 @@ export class NetworkManager {
     collaborativeMode: boolean;
     editorSession = false;
     editingLobby = false;
+    private spaceSerial = 0;
+    switchingSpace = false;
+    onEditorPatch?: (message:any)=>void;
     play?: import("../../../server/shared/playRoom").RoomRules;
     onRoomEvent?: (event:import("../../../server/shared/playRoom").RoomEvent)=>void;
     onRoomLost?: ()=>void;
@@ -130,7 +133,7 @@ export class NetworkManager {
                     }
                     this.joinSent = Date.now();
                     const resumeToken = sessionStorage.getItem("match-resume:" + (this.play?"play:":"") + this.roomId);
-                    this.socket.send(JSON.stringify({ type: "joinRoom", roomId: this.roomId, playerName, editor: this.editorSession, play:this.play, resumeToken }));
+                    this.socket.send(JSON.stringify({ type: "joinRoom", roomId: this.roomId, playerName, editor: this.editorSession, editingLobby:this.editingLobby, play:this.play, resumeToken }));
                 }
             };
 
@@ -144,6 +147,7 @@ export class NetworkManager {
                 if (this.socket !== socket) return;
                 console.log("[Network] Disconnected from server");
                 this.isConnected = false;
+                this.switchingSpace = false;
                 this.supportsRoomDay = false;
                 this.suspended = false;
                 this.syncSent = 0;
@@ -175,9 +179,38 @@ export class NetworkManager {
         }
     }
 
+    switchEditorSpace(lobby:boolean,position?:{x:number;y:number;z:number}) {
+        if (!this.editorSession || this.editingLobby===lobby) return;
+        this.editingLobby=lobby;
+        this.resetStagePeers();
+        this.deadPlayerIds.clear();
+        this.recentKills.length=0;
+        this.syncSent=0;
+        this.suspended=false;
+        if (this.isConnected && this.socket?.readyState===WebSocket.OPEN) {
+            this.switchingSpace=true;
+            this.socket.send(JSON.stringify({type:"editorSpace",space:lobby?"lobby":"game",serial:++this.spaceSerial,position}));
+        }
+    }
+
     handleMessage(message: any) {
-        if ((this.editingLobby || this.play) && ["editorPlace","editorRemove","editorUpdate","gameConfigUpdate","playerConfigUpdate","broadcastMapSync","mapSyncData"].includes(message.type)) return;
-        if (this.editingLobby && (message.type==="dayState" || message.type==="daySignal")) return;
+        if (this.editorSession) {
+            if (message.type==="editorSpaceReady") {
+                if(message.serial!==this.spaceSerial)return;
+                this.switchingSpace=false;
+                this.raceSession=message.raceSession;
+                this.onDayWelcome?.(message.state);
+                return;
+            }
+            // Edits sent before a switch still belong to the original canvas.
+            if(message.space && message.type!=="playerConfigUpdate" &&
+              (message.type==="broadcastMapSync" || message.type==="editorEnvironment" || message.space!==(this.editingLobby?"lobby":"game"))){
+                this.onEditorPatch?.(message);
+                return;
+            }
+            if(this.switchingSpace && !message.space && !["welcome","requestMapSync","mapSyncData"].includes(message.type))return;
+        }
+        if (this.play && ["editorPlace","editorRemove","editorUpdate","gameConfigUpdate","playerConfigUpdate","broadcastMapSync","mapSyncData"].includes(message.type)) return;
         if (this.play && ["playStage","stagePlan","playStatus","playDenied","portalCorrection"].includes(message.type)) {
             this.onRoomEvent?.(message);
             return;
@@ -190,7 +223,7 @@ export class NetworkManager {
                 const now = Date.now();
                 this.serverOffset = message.serverTime - now + Math.min(500, Math.max(0, now - this.syncSent) / 2);
                 this.syncSent = 0;
-                if (message.state && !this.editingLobby) this.onDayState?.(message.state);
+                if (message.state) this.onDayState?.(message.state);
                 for (const p of message.players) {
                     if (p.id === this.playerId) {
                         if (message.state?.plan?.linked) this.onResumePosition?.(p.position);
@@ -569,26 +602,31 @@ export class NetworkManager {
         this.socket.send(JSON.stringify(message));
     }
 
-    sendEditorPlace(objectData: any) {
-        if (this.editingLobby || !this.isConnected || !this.collaborativeMode) return;
+    sendEditorEnvironment(patch:Record<string,unknown>) {
+        if (!this.editorSession || !this.isConnected || this.socket?.readyState!==WebSocket.OPEN) return;
+        this.socket.send(JSON.stringify({type:"editorEnvironment",patch}));
+    }
+
+    sendEditorPlace(objectData: any,mainBase=false) {
+        if (!this.isConnected || !this.collaborativeMode) return;
         if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
-        this.socket.send(JSON.stringify({ type: "editorPlace", data: objectData }));
+        this.socket.send(JSON.stringify({ type: "editorPlace", data: objectData, mainBase }));
     }
 
     sendEditorRemove(uuid: any) {
-        if (this.editingLobby || !this.isConnected || !this.collaborativeMode) return;
+        if (!this.isConnected || !this.collaborativeMode) return;
         if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
         this.socket.send(JSON.stringify({ type: "editorRemove", uuid }));
     }
 
     sendEditorUpdate(uuid: any, transform: any) {
-        if (this.editingLobby || !this.isConnected || !this.collaborativeMode) return;
+        if (!this.isConnected || !this.collaborativeMode) return;
         if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
         this.socket.send(JSON.stringify({ type: "editorUpdate", uuid, transform }));
     }
 
     sendGameConfigUpdate(configData: any) {
-        if (this.editingLobby || !this.isConnected || !this.collaborativeMode) return;
+        if (!this.isConnected || !this.collaborativeMode) return;
         if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
         this.socket.send(JSON.stringify({
             type: "gameConfigUpdate",
@@ -597,7 +635,7 @@ export class NetworkManager {
     }
 
     sendPlayerConfigUpdate(configData: any) {
-        if (this.editingLobby || !this.isConnected || !this.collaborativeMode) return;
+        if (!this.isConnected || !this.collaborativeMode) return;
         if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
         this.socket.send(JSON.stringify({
             type: "playerConfigUpdate",
@@ -633,7 +671,7 @@ export class NetworkManager {
     }
 
     sendSimulationControl(action: any, state: any = null) {
-        if (this.editingLobby || !this.isConnected || !this.collaborativeMode) return;
+        if (!this.isConnected || !this.collaborativeMode) return;
         if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
         this.socket.send(JSON.stringify({
             type: "simulationControl",
@@ -652,7 +690,6 @@ export class NetworkManager {
     }
 
     broadcastMapSync(mapData: any) {
-        if(this.editingLobby) return;
         if (!this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
         this.socket.send(JSON.stringify({
             type: "broadcastMapSync",

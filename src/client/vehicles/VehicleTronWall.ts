@@ -308,7 +308,7 @@ export class VehicleTronWall {
             this.ensureBufferCapacity(data, 1);
             pts.push({
               groundPos: data.liveTipPos.clone(),
-              upVector: data.liveTipUp?.clone() ?? groundUp.clone(),
+              upVector: data.liveTipUp?.clone() ?? lastPt.upVector.clone(),
               age: 0,
               lifetime: wallDuration,
               sinkDuration,

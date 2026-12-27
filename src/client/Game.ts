@@ -350,20 +350,38 @@ export class Game {
 
 		this._isApplyingRemoteEdit = false;
 
+		this.networkManager.onEditorPatch = message => {
+			this._isApplyingRemoteEdit = true;
+			try { this.roomMaps.receiveEdit(message); }
+			finally { this._isApplyingRemoteEdit = false; }
+		};
+
+		this.networkManager.onEditorUpdate = (uuid: string, transform: any) => {
+			const map=this.saveMap();
+			const old=(this.roomMaps.stage==="lobby"?map.lobby:map)?.objects.find(o=>o.uuid===uuid);
+			if(old)this.networkManager.onEditorPlace({...old,...transform,uuid});
+		};
+
 		this.networkManager.onEditorPlace = (data: any) => {
 			if (this.gameMode !== "editor") return;
 			this._isApplyingRemoteEdit = true;
-			this._loadSingleMapObject(data);
-			if (this.constructionMenu) this.constructionMenu.refreshLogicList();
-			this._isApplyingRemoteEdit = false;
+			try {
+				const spawn=data.type==="spawn_point";
+				this._loadSingleMapObject(data);
+				this.constructionMenu?.refreshLogicList();
+				if (spawn) this.roomMaps.refreshSpawnPanel();
+			} finally { this._isApplyingRemoteEdit = false; }
 		};
 
 		this.networkManager.onEditorRemove = (uuid: any) => {
 			if (this.gameMode !== "editor") return;
 			this._isApplyingRemoteEdit = true;
-			this.deleteObjectByUuid(uuid);
-			if (this.constructionMenu) this.constructionMenu.refreshLogicList();
-			this._isApplyingRemoteEdit = false;
+			try {
+				const spawn=this.sceneManager.scene.children.some(o=>o.userData.uuid===uuid && o.userData.mapObjectType==="spawn_point");
+				this.deleteObjectByUuid(uuid);
+				this.constructionMenu?.refreshLogicList();
+				if (spawn) this.roomMaps.refreshSpawnPanel();
+			} finally { this._isApplyingRemoteEdit = false; }
 		};
 
 		this.networkManager.onRequestMapSync = (targetId: any) => {
@@ -378,12 +396,11 @@ export class Game {
 			try {
 				const mapJson = typeof mapData === "string" ? JSON.parse(mapData) : mapData;
 				this._isApplyingRemoteEdit = true;
-				this.loadMap(mapJson);
-				this._isApplyingRemoteEdit = false;
+				this.roomMaps.receiveMap(mapJson);
 				console.log("[Network] Mapa sincronizado exitosamente.");
 			} catch (e) {
 				console.error("[Network] Error parseando mapa recibido:", e);
-			}
+			} finally { this._isApplyingRemoteEdit = false; }
 		};
 
 		this.networkManager.onGameConfigUpdate = (configData: any) => {
@@ -406,6 +423,7 @@ export class Game {
 
 				if (this.constructionMenu.gameConfigPanel) {
 					this.constructionMenu.gameConfigPanel.render();
+					this.roomMaps.onSpawnsChanged?.();
 					if (this.constructionMenu.gameConfigPanel.contentServerSettings.style.display !== "none") {
 						this.constructionMenu.gameConfigPanel.renderServerSettings();
 					}
@@ -565,7 +583,7 @@ export class Game {
 		});
 
 		this.setupSettingsPanel();
-		this.playMapPending = this.gameMode === "play" && !!this.roomId && !/^[A-Z0-9]{5}$/.test(this.roomId);
+		this.playMapPending = (this.gameMode === "play" || this.gameMode === "editor") && !!this.roomId && !/^[A-Z0-9]{5}$/.test(this.roomId);
 		this.setupMultiplayerUI();
 		this.prepareInventoryContainer();
 

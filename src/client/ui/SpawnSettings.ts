@@ -1,8 +1,60 @@
+import { groupId, spawnGroups, profileLabel } from "../platform/matchProfiles"
 import "./ServerSettings.css"
+import { openSpawnGroups } from "./SpawnGroups"
 
-export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void) {
+export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void,obj?:any) {
   const panel=document.createElement("div")
   panel.className="spawn-settings"
+  const placed=obj?.userData?.uuid && game.roomMaps?.stage==="game" && p.spawnMode!=="portal"
+  const redraw=()=>{
+    if(!panel.parentElement)return
+    const anchor=document.createElement("div")
+    panel.replaceWith(anchor)
+    spawnSettings(game,anchor,p,save,obj)
+    anchor.replaceWith(...Array.from(anchor.children))
+  }
+  const tabs=document.createElement("div")
+  const pages=new Map<string,HTMLDivElement>()
+  let page=panel
+  const section=(name:string)=>{
+    if(!placed)return
+    page=document.createElement("div")
+    page.className="sg-fields"
+    pages.set(name,page)
+    const tab=document.createElement("button")
+    tab.type="button"
+    tab.textContent=name
+    tab.setAttribute("role","tab")
+    tab.onclick=()=>{
+      for(const [title,el] of pages)el.hidden=title!==name
+      for(const b of Array.from(tabs.children))b.setAttribute("aria-selected",String(b===tab))
+    }
+    tab.setAttribute("aria-selected",String(!tabs.children.length))
+    page.hidden=tabs.children.length>0
+    tabs.append(tab)
+    panel.append(page)
+  }
+  if(placed){
+    const settings=game.constructionMenu.logicSystem.gameConfig.serverSettings
+    const active=spawnGroups(settings).find(g=>g.id===groupId(p))
+    const open=document.createElement("button")
+    open.type="button"
+    open.className="sg-open"
+    open.setAttribute("aria-label","Grupos y reglas de spawn")
+    open.disabled=!!game.roomDay?.linked
+    open.append("Grupos y reglas de spawn")
+    const caption=document.createElement("span")
+    caption.textContent=(active?.name??"Sin grupo")+"  →"
+    open.append(caption)
+    open.onclick=()=>openSpawnGroups(game,obj.userData.uuid,()=>{
+      redraw()
+      game.roomMaps.refreshSpawnPanel()
+    })
+    tabs.className="sg-tabs"
+    tabs.setAttribute("role","tablist")
+    panel.append(open,tabs)
+    section("Punto")
+  }
   const field=(title:string,key:string,value:any,choices?:[string,string][],min=0,max=1024)=>{
     const row=document.createElement("label")
     const el=choices?document.createElement("select"):document.createElement("input")
@@ -31,11 +83,11 @@ export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void
       p[key]=el.type==="checkbox"?(el as HTMLInputElement).checked:el.type==="number"?
         Math.min(max,Math.max(min,key==="spawnHeight"?+el.value:Math.floor(+el.value))):el.value.trim()
       save()
-      if(["spawnMode","customPlayers","customDelay","profileId"].includes(key) && panel.parentElement) {panel.remove();spawnSettings(game,container,p,save)}
+      if(["spawnMode","customPlayers","customDelay","profileId","spawnGroupId"].includes(key))redraw()
       else if(el.type==="number") el.value=String(p[key])
     }
     row.append(title,el)
-    panel.append(row)
+    page.append(row)
   }
   field("Nombre","name",p.name??"")
   field("Habilitado","enabled",p.enabled!==false)
@@ -45,7 +97,7 @@ export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void
   if(p.spawnMode==="portal"){
     const s=game.constructionMenu?.logicSystem?.gameConfig?.serverSettings??{}
     const choices:[string,string][]=[["","Mapa principal"]]
-    for(const m of s.matchProfiles??[]) choices.push([m.id,m.name])
+    for(const m of s.matchProfiles??[]) choices.push([m.id,profileLabel(s,m)])
     if(p.profileId && !choices.some(([id])=>id===p.profileId)) choices.push([p.profileId,"Configuración ausente"])
     field("Configuración de partida","profileId",p.profileId??"",choices)
     field("Bloquear al llenarse","lockFull",p.lockFull!==false)
@@ -63,13 +115,19 @@ export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void
     container.append(panel)
     return
   }
+  if(game.roomMaps?.stage==="game"){
+    const groups=spawnGroups(game.constructionMenu?.logicSystem?.gameConfig?.serverSettings)
+    field("Grupo de spawn","spawnGroupId",groupId(p),groups.map(m=>[m.id,m.name]))
+  }
   if(p.spawnMode==="zone") field("Dentro de la zona","scatter",p.scatter??"random",[["random","Al azar"],["grid","Plazas ordenadas"]])
+  section("Jugador")
   const roles:[string,string][]=[["","Según equipo o mapa"]]
   for(const r of game.playerConfigManager.profiles) roles.push([r.id,r.name])
   if(p.roleId && !roles.some(([id])=>id===p.roleId)) roles.push([p.roleId,"Rol ausente"])
   field("Rol al aparecer","roleId",p.roleId??"",roles)
   field("Equipo","team",String(p.team??""))
   field(game.roomMaps?.stage==="lobby"?"Plazas del spawn":"Capacidad","capacity",Number(p.capacity??1),undefined,1)
+  section("Avanzado")
   field("Orden","order",Number(p.order??1),undefined,0,99999)
   field("Altura sobre la base","spawnHeight",Number(p.spawnHeight??1.2),undefined,0,100)
   field("Visible en Play","showSpawn",!!p.showSpawn)
@@ -78,6 +136,6 @@ export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void
     field("Solo para configuraciones de zona","matchOnly",!!p.matchOnly)
   const hint=document.createElement("small")
   hint.textContent="La capacidad reparte apariciones y no determina el inicio. Gira el objeto para orientar la cámara y ajusta su tamaño para delimitar la zona. El jugador reaparece aquí salvo que tenga un checkpoint."
-  panel.append(hint)
+  page.append(hint)
   container.append(panel)
 }

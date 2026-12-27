@@ -3,7 +3,6 @@ import { Item } from "./Item";
 
 export class FuegoItem extends Item {
   type: string;
-  value: number;
   groupId: string;
   itemTexture: string;
 

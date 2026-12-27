@@ -31,6 +31,7 @@ export interface PrefabVersionDto {
 }
 
 export interface PlatformPrefabDto {
+	tags?: string[];
 	id: string;
 	slug: string;
 	name: string;

@@ -1,5 +1,6 @@
 // @ts-nocheck
 
+import { profileLabel } from "../platform/matchProfiles"
 import { ServerSettings } from "./ServerSettings"
 import { MatchFlowEditor } from "./MatchFlowEditor"
 import { formatTimeOfDayHHMM } from "../platform/timelineDefaults"
@@ -55,8 +56,9 @@ export class GameConfigPanel {
         return config.serverSettings?.matchProfiles?.find(p=>p.id===this.profileId) ?? config
     }
 
-    editProfile(id) {
+    editProfile(id, fromGroup=this.fromSpawnGroup) {
         if(this.game.roomDay?.linked) return
+        this.fromSpawnGroup=fromGroup
         this.game.roomMaps.edit("game")
         this.profileId=id
         this.tabSeq.click()
@@ -69,9 +71,10 @@ export class GameConfigPanel {
         const lobby=this.game.roomMaps?.stage==="lobby"
         const list=this.logicSystem.gameConfig.serverSettings?.matchProfiles??[]
         if(lobby || !list.some(p=>p.id===this.profileId)) this.profileId=""
+        this.backToLobby.textContent=this.fromSpawnGroup?"Volver al grupo":"Volver al lobby"
         this.profileBar.hidden=lobby || !list.length
         this.profileChoice.replaceChildren(new Option("Mapa principal",""))
-        for(const p of list)this.profileChoice.add(new Option(p.name,p.id))
+        for(const p of list)this.profileChoice.add(new Option(profileLabel(this.logicSystem.gameConfig.serverSettings,p),p.id))
         this.profileChoice.value=this.profileId
         this.profileChoice.disabled=this.backToLobby.disabled=!!this.logicSystem.configRuntime.hasStarted
     }
@@ -139,7 +142,7 @@ export class GameConfigPanel {
         tabSeq.textContent = "Secuencias Lógicas"
         tabSeq.style.cssText = "background: none; border: none; color: white; font-weight: bold; font-size: 16px; cursor: pointer; border-bottom: 2px solid white; padding: 5px;"
         
-        const tabServer = document.createElement('button')
+        const tabServer = this.tabServer = document.createElement('button')
         tabServer.textContent = "Ajustes de Servidor"
         tabServer.style.cssText = "background: none; border: none; color: #888; font-size: 16px; cursor: pointer; padding: 5px;"
 
@@ -215,8 +218,11 @@ export class GameConfigPanel {
         const back=this.backToLobby=document.createElement("button")
         back.textContent="Volver al lobby"
         back.onclick=()=>{
-            this.game.roomMaps.edit("lobby")
+            const group=this.fromSpawnGroup
+            this.fromSpawnGroup=false
+            if(!group)this.game.roomMaps.edit("lobby")
             tabServer.click()
+            if(group)return
             this.contentServerSettings.querySelector("details[open]")?.scrollIntoView({block:"nearest"})
         }
         bar.append("Secuencias de",choice,back)

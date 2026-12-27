@@ -2,7 +2,6 @@ import { RANDOM_AREA, radiusGuide } from "../placement/RandomArea";
 import { randomAreaPanel, membership } from "./RandomAreaPanel";
 import { rimInspector } from "./RimPanel";
 import {normalizeSubsurface} from "../fx/SubsurfaceMaterial";
-// @ts-nocheck
 
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
 import { clearAnimatedPBR } from "../fx/AnimatedTextureRuntime";
@@ -20,11 +19,14 @@ import { renderMapBorder, updateMapBorder, clearMapBorder } from "../utils/MapOb
 import {PAINT_AREA,areaControls,updateAreaVisual} from "../paint/PaintArea";
 import { CHECKPOINT, circuits, resizeCheckpoint, selectedCheckpoints } from "../checkpoints/CheckpointCircuit"
 import { LogicItemsManager } from "./logic_items/LogicItemsManager"
-import { listAssets, uploadAsset } from "../platform/api"
+import { listAssets, uploadAsset, type PlatformAsset } from "../platform/api"
 import { normalizeTextureSettings } from "../utils/TextureMapping"
 import { createCurvedGeometry, normalizeCurvature, patchCurvature, resolveCurvature, supportsCurvature, curveAngleRange } from "../utils/CurvatureUtils"
 import { TransformGizmo } from "../editor/TransformGizmo"
 import { updateImpulsePadVisuals } from "../fx/NeonImpulseVisual"
+
+type InspectorSection = HTMLDivElement & { _titleElement: HTMLDivElement }
+type NumericControl = ReturnType<ObjectInspector["createNumberInput"]>
 
 export class ObjectInspector {
     game: any;
@@ -38,6 +40,95 @@ export class ObjectInspector {
     opacitySlider: HTMLInputElement;
     refreshSubsurface?: () => void;
     refreshRim?: () => void;
+    isVisible: boolean;
+    isCollapsed: boolean;
+    allowDynamicSwitch: boolean;
+    spikeTextureSelectionMode: boolean;
+    transformGizmo: TransformGizmo;
+    animatedTexturePicker: AnimatedTexturePicker;
+    logicItemsManager: LogicItemsManager;
+    customTextureAssets: PlatformAsset[];
+    fuelActiveSubElement: string;
+    fuelSubElementButtons: Map<string, HTMLButtonElement>;
+    title: HTMLHeadingElement;
+    collapseBtn: HTMLSpanElement;
+    inputSpikeTexture: HTMLSpanElement;
+    container: HTMLDivElement;
+    content: HTMLDivElement;
+    curvatureFields: HTMLDivElement;
+    curvatureStatus: HTMLDivElement;
+    textureGrid: HTMLDivElement;
+    customTextureGrid: HTMLDivElement;
+    fuelSubElementPanels: HTMLDivElement;
+    fuelZoneSectionContent: HTMLDivElement;
+    roadTrackSection: HTMLDivElement;
+    rowBendAngleX: HTMLDivElement;
+    rowBendAngleY: HTMLDivElement;
+    rowLength1: HTMLDivElement;
+    rowLength2: HTMLDivElement;
+    rowRadius: HTMLDivElement;
+    rowSliderBendX: HTMLDivElement;
+    rowSliderBendY: HTMLDivElement;
+    rowSpikeColor: HTMLDivElement;
+    rowSpikeHeight: HTMLDivElement;
+    rowSpikeRadius: HTMLDivElement;
+    rowSpikeSpacing: HTMLDivElement;
+    rowSpikeTexture: HTMLDivElement;
+    rowTubeBends: HTMLDivElement;
+    actionsSection: InspectorSection;
+    curvatureSection: InspectorSection;
+    dimensionsSection: InspectorSection;
+    fuelZoneSection: InspectorSection;
+    identificationSection: InspectorSection;
+    positionSection: InspectorSection;
+    preferenceSection: InspectorSection;
+    rotationSection: InspectorSection;
+    textureSection: InspectorSection;
+    visibilitySection: InspectorSection;
+    inputPosX: NumericControl;
+    inputPosY: NumericControl;
+    inputPosZ: NumericControl;
+    inputRotX: NumericControl;
+    inputRotY: NumericControl;
+    inputRotZ: NumericControl;
+    inputScaleX: NumericControl;
+    inputScaleY: NumericControl;
+    inputScaleZ: NumericControl;
+    curvatureAngle: NumericControl;
+    curvatureOrigin: NumericControl;
+    textureFitModeSelect: HTMLSelectElement;
+    curvatureAxis: HTMLSelectElement;
+    curvatureDirection: HTMLSelectElement;
+    curvatureLayerSelect: HTMLSelectElement;
+    selectSegmentDropdown: HTMLSelectElement;
+    editLogicBtn: HTMLButtonElement;
+    btnSpikeTexture: HTMLButtonElement;
+    btnSpikeTextureClear: HTMLButtonElement;
+    curvatureCircleButton: HTMLButtonElement;
+    curvatureDownButton: HTMLButtonElement;
+    curvatureEditButton: HTMLButtonElement;
+    curvatureOriginButton: HTMLButtonElement;
+    curvatureRemoveButton: HTMLButtonElement;
+    curvatureUpButton: HTMLButtonElement;
+    chkDynamicSwitch: HTMLInputElement;
+    chkEditBends: HTMLInputElement;
+    chkInvisible: HTMLInputElement;
+    curvatureToggle: HTMLInputElement;
+    inputBendAngleX: HTMLInputElement;
+    inputBendAngleY: HTMLInputElement;
+    inputCustomName: HTMLInputElement;
+    inputLength1: HTMLInputElement;
+    inputLength2: HTMLInputElement;
+    inputRadius: HTMLInputElement;
+    inputSpikeColor: HTMLInputElement;
+    inputSpikeHeight: HTMLInputElement;
+    inputSpikeRadius: HTMLInputElement;
+    inputSpikeSpacing: HTMLInputElement;
+    opacityNumber: HTMLInputElement;
+    sliderBendX: HTMLInputElement;
+    sliderBendY: HTMLInputElement;
+    textureSettingInput_patternVariation: HTMLInputElement;
+
     constructor(gameInstance) {
         this.game = gameInstance
         this.isVisible = false
@@ -312,7 +403,7 @@ export class ObjectInspector {
             this.curvatureFields.appendChild(actions)
             const modes = document.createElement('div')
             modes.style.cssText = 'display:flex;gap:5px;margin-top:8px'
-            ;[['translate', 'Mover'], ['scale', 'Escalar'], ['rotate', 'Rotar']].forEach(([mode, title]) => {
+            ;([['translate', 'Mover'], ['scale', 'Escalar'], ['rotate', 'Rotar']] as const).forEach(([mode, title]) => {
                 const b = document.createElement('button')
                 b.textContent = title
                 b.style.cssText = 'flex:1;background:#222;color:#ddd;border:1px solid #555;padding:5px;border-radius:4px;cursor:pointer'
@@ -680,7 +771,7 @@ export class ObjectInspector {
                     const idx = parseInt(this.selectSegmentDropdown.value) || 0;
                     if (segments[idx]) {
                         segments[idx].bendAngleX = val;
-                        if (this.inputBendAngleX) this.inputBendAngleX.value = val;
+                        if (this.inputBendAngleX) this.inputBendAngleX.value = String(val);
                         this.updateDimensions('y', scale.y, true);
                     }
                 }
@@ -711,7 +802,7 @@ export class ObjectInspector {
                     const idx = parseInt(this.selectSegmentDropdown.value) || 0;
                     if (segments[idx]) {
                         segments[idx].bendAngleY = val;
-                        if (this.inputBendAngleY) this.inputBendAngleY.value = val;
+                        if (this.inputBendAngleY) this.inputBendAngleY.value = String(val);
                         this.updateDimensions('y', scale.y, true);
                     }
                 }
@@ -771,7 +862,7 @@ export class ObjectInspector {
             this.opacitySlider.addEventListener('input', () => {
                 const val = this.opacitySlider.valueAsNumber
                 this.updateTransparency(val)
-                this.opacityNumber.value = Math.round(val * 100)
+                this.opacityNumber.valueAsNumber = Math.round(val * 100)
             })
 
             opacityContainer.appendChild(opacityLabel)
@@ -791,7 +882,7 @@ export class ObjectInspector {
             this.opacityNumber.value = "100"
 
             this.opacityNumber.addEventListener('input', (e) => {
-                let val = parseInt(e.target.value)
+                let val = parseInt(this.opacityNumber.value)
                 if (isNaN(val)) val = 100
                 if (val < 0) val = 0
                 if (val > 100) val = 100
@@ -851,7 +942,7 @@ export class ObjectInspector {
             fileInput.accept = "image/*"
             fileInput.style.display = "none"
             fileInput.onchange = async (e) => {
-                const file = e.target.files[0]
+                const file = fileInput.files?.[0]
                 if (file) {
                     const originalText = uploadBtn.textContent
                     uploadBtn.textContent = "Subiendo..."
@@ -900,7 +991,7 @@ export class ObjectInspector {
                 <option value="auto">Repetir por tamaño</option>
                 <option value="stretch">Estirar por cara</option>
             `
-            this.textureFitModeSelect.onchange = (e) => this.updateTextureSetting("fitMode", e.target.value)
+            this.textureFitModeSelect.onchange = (e) => this.updateTextureSetting("fitMode", this.textureFitModeSelect.value)
             modeRow.appendChild(modeLabel)
             modeRow.appendChild(this.textureFitModeSelect)
             settingsPanel.appendChild(modeRow)
@@ -916,7 +1007,7 @@ export class ObjectInspector {
                 if (min !== null) input.min = String(min)
                 input.style.cssText = `width:100%; box-sizing:border-box; background:#222; color:white; border:1px solid #444; border-radius:4px; padding:4px; font-size:11px;`
                 input.onchange = (e) => {
-                    const value = parseFloat(e.target.value)
+                    const value = parseFloat(input.value)
                     if (!isNaN(value)) this.updateTextureSetting(key, value)
                 }
                 wrap.textContent = label
@@ -939,7 +1030,7 @@ export class ObjectInspector {
             patternVariationText.textContent = "Variar patrón por bloque"
             const patternVariationInput = document.createElement('input')
             patternVariationInput.type = "checkbox"
-            patternVariationInput.onchange = (e) => this.updateTextureSetting("patternVariation", e.target.checked)
+            patternVariationInput.onchange = (e) => this.updateTextureSetting("patternVariation", patternVariationInput.checked)
             this.textureSettingInput_patternVariation = patternVariationInput
             patternVariationRow.appendChild(patternVariationText)
             patternVariationRow.appendChild(patternVariationInput)
@@ -957,7 +1048,7 @@ export class ObjectInspector {
             this.chkInvisible.type = 'checkbox'
             this.chkInvisible.id = 'chk-obj-invisible'
             this.chkInvisible.style.transform = "scale(1.2)"
-            this.chkInvisible.onchange = (e) => this.updateInvisible(e.target.checked)
+            this.chkInvisible.onchange = (e) => this.updateInvisible(this.chkInvisible.checked)
 
             const label = document.createElement('label')
             label.textContent = "Invisible (Solo Colisión)"
@@ -993,7 +1084,7 @@ export class ObjectInspector {
             this.chkDynamicSwitch.style.transform = "scale(1.1)"
             this.chkDynamicSwitch.checked = this.allowDynamicSwitch
             this.chkDynamicSwitch.onchange = (e) => {
-                this.allowDynamicSwitch = e.target.checked
+                this.allowDynamicSwitch = this.chkDynamicSwitch.checked
             }
 
             const label = document.createElement('label')
@@ -1019,7 +1110,7 @@ export class ObjectInspector {
             `
             this.inputCustomName.oninput = (e) => {
                 if (this.selectedObject) {
-                    const newName = e.target.value;
+                    const newName = this.inputCustomName.value;
                     this.selectedObject.userData.customName = newName;
                     this.title.textContent = `Propiedades: ${newName || this.selectedObject.userData.mapObjectType || "Objeto"}`;
                 }
@@ -1046,8 +1137,8 @@ export class ObjectInspector {
             ;['mousedown', 'mouseup', 'click', 'wheel', 'keydown', 'keyup'].forEach(eventType => {
                 this.container.addEventListener(eventType, (e) => {
                     const typing = e.target instanceof HTMLInputElement && e.target.type !== 'checkbox' ||
-                        e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement || e.target.isContentEditable
-                    if (eventType === 'keydown' && !typing && !e.repeat) {
+                        e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLElement && e.target.isContentEditable
+                    if (e instanceof KeyboardEvent && e.type === 'keydown' && !typing && !e.repeat) {
                         const key = e.key.toLowerCase();
                         if (key === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey) {
                             e.preventDefault();
@@ -1087,7 +1178,7 @@ export class ObjectInspector {
     }
 
     createSection(title, contentBuilder) {
-        const section = document.createElement('div')
+        const section = document.createElement('div') as InspectorSection
         section.style.cssText = `border: 1px solid #333; padding: 10px; border-radius: 8px; background: rgba(255,255,255,0.05);`
 
         const lbl = document.createElement('div')
@@ -1117,13 +1208,13 @@ export class ObjectInspector {
         const input = document.createElement('input')
         input.type = "number"
         input.step = step.toString()
-        if (min !== -Infinity) input.min = min
+        if (min !== -Infinity) input.min = String(min)
         input.style.cssText = `
             width: 100%; background: #222; color: white; border: 1px solid #444; 
             border-radius: 4px; padding: 4px; font-size: 11px;
         `
         input.onchange = (e) => {
-            const v = parseFloat(e.target.value)
+            const v = parseFloat(input.value)
             if (!isNaN(v)) onChange(v)
         }
 
@@ -1136,7 +1227,7 @@ export class ObjectInspector {
         const sss=document.createElement('details');sss.style.gridColumn='1 / -1';const title=document.createElement('summary');title.textContent='Material translúcido · Subsurface';sss.append(title);
         const update=(key,value)=>{const obj=this.selectedObject;if(!obj)return;obj.userData.textureSettings={...obj.userData.textureSettings,subsurface:normalizeSubsurface({...obj.userData.textureSettings?.subsurface,[key]:value})};this.game.broadcastObjectUpdate?.(obj);};
         const refreshers=[];
-        for(const [key,label,type,min,max,step] of [['enabled','Activar translucidez','checkbox',0,1,1],['strength','Intensidad de dispersión','number',0,3,0.05],['thickness','Espesor','number',0,1,0.05],['power','Concentración de luz','number',1,16,0.5],['absorption','Absorción de luz','number',0,12,0.1],['distortion','Distorsión de la luz','number',0,1,0.05],['color','Color transmitido','color',0,1,1]]){
+        for(const [key,label,type,min,max,step] of [['enabled','Activar translucidez','checkbox',0,1,1],['strength','Intensidad de dispersión','number',0,3,0.05],['thickness','Espesor','number',0,1,0.05],['power','Concentración de luz','number',1,16,0.5],['absorption','Absorción de luz','number',0,12,0.1],['distortion','Distorsión de la luz','number',0,1,0.05],['color','Color transmitido','color',0,1,1]] as const){
           const wrap=document.createElement('label'),input=document.createElement('input');wrap.textContent=label+' ';wrap.style.display='block';input.type=type;input.min=String(min);input.max=String(max);input.step=String(step);input.setAttribute('aria-label',label);input.onchange=()=>update(key,type==='checkbox'?input.checked:type==='color'?input.value:Number(input.value));wrap.append(input);sss.append(wrap);refreshers.push(()=>{const c=normalizeSubsurface(this.selectedObject?.userData.textureSettings?.subsurface);if(type==='checkbox')input.checked=c[key];else input.value=String(c[key]);});
         }
         this.refreshSubsurface=()=>refreshers.forEach(fn=>fn());sss.addEventListener('toggle',()=>this.refreshSubsurface());container.append(sss);
@@ -1414,7 +1505,7 @@ export class ObjectInspector {
         // Opacity
         if (this.opacitySlider) {
             this.opacitySlider.value = String(op)
-            if (this.opacityNumber) this.opacityNumber.value = Math.round(op * 100)
+            if (this.opacityNumber) this.opacityNumber.valueAsNumber = Math.round(op * 100)
         }
 
         // Invisible
@@ -1431,7 +1522,10 @@ export class ObjectInspector {
 
         // Logic Properties
         this.logicContainer.replaceChildren()
-        if (!isEnv && object.userData.logicProperties && Object.keys(object.userData.logicProperties).some(k=>k !== "randomAreaId")) {
+        const isSpawn=object.userData.mapObjectType==="spawn_point"
+        this.logicSectionWrapper.style.order=isSpawn?"-1":""
+        if(isSpawn)object.userData.logicProperties??={}
+        if (!isEnv && (isSpawn || object.userData.logicProperties && Object.keys(object.userData.logicProperties).some(k=>k !== "randomAreaId"))) {
             this.logicSectionWrapper.style.display = 'block'
             this.renderLogicProperties(object.userData.logicProperties)
         } else {
@@ -1860,7 +1954,7 @@ export class ObjectInspector {
                 this.opacitySlider.value = String(segOpacity);
             }
             if (this.opacityNumber) {
-                this.opacityNumber.value = Math.round(segOpacity * 100);
+                this.opacityNumber.valueAsNumber = Math.round(segOpacity * 100);
             }
             this.syncTextureSettingsInputs(segTexSettings);
         } else {

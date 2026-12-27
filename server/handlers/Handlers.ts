@@ -1,3 +1,4 @@
+import { lobbyRoom, publishEdit, switchEditorSpace } from "./EditorSpace.js"
 import type { DayControl, MatchPulse, MatchSync } from "../shared/daySync.js"
 import { bounceLimit, shotLiquid } from "../shared/shotLiquid.js"
 import { shotBlast } from "../shared/shotBlast.js"
@@ -90,11 +91,21 @@ export function registerHandlers(router: MessageRouter): void {
     }, null) // null = include sender
   })
 
+  router.register<import("../types.js").EditorSpaceMessage>("editorSpace",switchEditorSpace)
+
+  router.register<import("../types.js").EditorEnvironmentMessage>("editorEnvironment",(ctx,msg)=>{
+    if(!ctx.ws.editorRoot || !msg.patch || typeof msg.patch!=="object" || Array.isArray(msg.patch))return
+    if(Object.keys(msg.patch).some(k=>["__proto__","constructor","prototype"].includes(k)))return
+    publishEdit(ctx,{type:"editorEnvironment",patch:msg.patch})
+  })
+
   // ── Map Sync ───────────────────────────────────────────────────────────
 
-  router.register<MapSyncDataMessage>("mapSyncData", ({ roomId, room }, msg) => {
+  router.register<MapSyncDataMessage>("mapSyncData", ({ roomId, room, ws }, msg) => {
     if (!msg.targetId || !msg.mapData) return
-    const sent = room.sendToPlayer(roomId, msg.targetId, {
+    const other=ws.editorRoot && (roomId===ws.editorRoot?lobbyRoom(ws.editorRoot):ws.editorRoot)
+    const target=other && room.getSocket(other,msg.targetId)?.editor?other:roomId
+    const sent = room.sendToPlayer(target, msg.targetId, {
       type:    "mapSyncData",
       targetId: msg.targetId,
       mapData:  msg.mapData,
@@ -102,11 +113,12 @@ export function registerHandlers(router: MessageRouter): void {
     if (sent) logger.info(`Room:${roomId}`, `Map sync delivered to ${msg.targetId}`)
   })
 
-  router.register<BroadcastMapSyncMessage>("broadcastMapSync", ({ roomId, playerId, room }, msg) => {
-    room.broadcast(roomId, {
+  router.register<BroadcastMapSyncMessage>("broadcastMapSync", (ctx, msg) => {
+    const {roomId,playerId}=ctx
+    publishEdit(ctx, {
       type:    "broadcastMapSync",
       mapData: msg.mapData,
-    }, playerId)
+    })
     logger.info(`Room:${roomId}`, `Map sync broadcast by ${playerId}`)
   })
 
@@ -308,39 +320,44 @@ export function registerHandlers(router: MessageRouter): void {
 
   // ── Editor ─────────────────────────────────────────────────────────────
 
-  router.register<EditorPlaceMessage>("editorPlace", ({ roomId, playerId, room }, msg) => {
+  router.register<EditorPlaceMessage>("editorPlace", (ctx, msg) => {
+    const {roomId,playerId}=ctx
     if (!msg.data) return
-    room.broadcast(roomId, { type: "editorPlace", playerId, data: msg.data }, playerId)
+    publishEdit(ctx, { type: "editorPlace", playerId, data: msg.data }, msg.mainBase===true && (msg.data as any).type==="spawn_point" && (msg.data as any).logicProperties?.matchOnly===true)
     logger.info(`Room:${roomId}`, `Editor place by ${playerId}`)
   })
 
-  router.register<EditorRemoveMessage>("editorRemove", ({ roomId, playerId, room }, msg) => {
+  router.register<EditorRemoveMessage>("editorRemove", (ctx, msg) => {
+    const {roomId,playerId}=ctx
     if (!msg.uuid) return
-    room.broadcast(roomId, { type: "editorRemove", playerId, uuid: msg.uuid }, playerId)
+    publishEdit(ctx, { type: "editorRemove", playerId, uuid: msg.uuid })
     logger.info(`Room:${roomId}`, `Editor remove ${msg.uuid} by ${playerId}`)
   })
 
-  router.register<EditorUpdateMessage>("editorUpdate", ({ roomId, playerId, room }, msg) => {
+  router.register<EditorUpdateMessage>("editorUpdate", (ctx, msg) => {
+    const {roomId,playerId}=ctx
     if (!msg.uuid || !msg.transform) return
-    room.broadcast(roomId, {
+    publishEdit(ctx, {
       type:      "editorUpdate",
       playerId,
       uuid:      msg.uuid,
       transform: msg.transform,
-    }, playerId)
+    })
   })
 
   // ── Game Config ────────────────────────────────────────────────────────
 
-  router.register<GameConfigUpdateMessage>("gameConfigUpdate", ({ roomId, playerId, room }, msg) => {
+  router.register<GameConfigUpdateMessage>("gameConfigUpdate", (ctx, msg) => {
+    const {roomId,playerId}=ctx
     if (!msg.configData) return
-    room.broadcast(roomId, { type: "gameConfigUpdate", playerId, configData: msg.configData }, playerId)
+    publishEdit(ctx, { type: "gameConfigUpdate", playerId, configData: msg.configData })
     logger.info(`Room:${roomId}`, `Game config updated by ${playerId}`)
   })
 
-  router.register<PlayerConfigUpdateMessage>("playerConfigUpdate", ({ roomId, playerId, room }, msg) => {
+  router.register<PlayerConfigUpdateMessage>("playerConfigUpdate", (ctx, msg) => {
+    const {roomId,playerId}=ctx
     if (!msg.configData) return
-    room.broadcast(roomId, { type: "playerConfigUpdate", playerId, configData: msg.configData }, playerId)
+    publishEdit(ctx, { type: "playerConfigUpdate", playerId, configData: msg.configData })
     logger.info(`Room:${roomId}`, `Player config updated by ${playerId}`)
   })
 

@@ -4956,3 +4956,251 @@ test('portal profiles block an outsider, reopen, then load only the selected gra
     expect(errors).toEqual([]);
   } finally {await Promise.all([a.close(),b.close(),c.close()])}
 });
+
+test('group tabs keep separate 2v2 and 4v4 rosters and create their own lobby gates',async({page},info)=>{
+  await page.setViewportSize({width:1500,height:1020});
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  await menu.getByText('Ajustes de Servidor',{exact:true}).click();
+  const ui=menu.locator('.room-settings');
+  const click=(name:string)=>ui.getByRole('button',{name,exact:true}).click();
+  const save=()=>page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap())));
+  await click('+ Zona');
+  await click('Grupos de spawn');
+  await expect(ui.getByLabel('Incluir Zona 1 en Grupo principal')).toBeChecked();
+  await click('+ Grupo');
+  await ui.getByLabel('Nombre del grupo').fill('Coliseo');
+  await ui.getByLabel('Nombre del grupo').press('Tab');
+  await click('+ 2 vs 2');
+  await expect(ui.getByLabel('Plazas de base 1')).toHaveValue('2');
+  await click('+ 4 vs 4');
+  await expect(ui.getByLabel('Plazas de base 1')).toHaveValue('4');
+  await expect(ui.locator('.rs-preview tr')).toHaveCount(9);
+  await ui.getByLabel('Equipo de base 1').fill('Sol');
+  await ui.getByLabel('Equipo de base 1').press('Tab');
+  await ui.getByRole('tab',{name:'2 vs 2'}).click();
+  await expect(ui.getByLabel('Equipo de base 1')).toHaveValue('Azul');
+  await expect(ui.locator('.rs-preview tr')).toHaveCount(5);
+  await ui.getByRole('tab',{name:'4 vs 4'}).click();
+  await expect(ui.getByLabel('Equipo de base 1')).toHaveValue('Sol');
+  await ui.getByRole('tab',{name:'4 vs 4'}).evaluate(el=>el.scrollIntoView({block:'center'}));
+  await page.screenshot({path:info.outputPath('grupos.png')});
+  await ui.getByRole('button',{name:/Editar secuencias/}).click();
+  await expect(menu.getByLabel('Secuencias de la configuración').locator('option:checked')).toHaveText('Coliseo · 4 vs 4');
+  await menu.getByRole('button',{name:'Volver al grupo'}).click();
+  await ui.getByLabel('Incluir Coliseo · Base A en Coliseo').uncheck();
+  await expect(ui.getByRole('button',{name:'Crear zona en el lobby'})).toBeDisabled();
+  await ui.getByLabel('Incluir Coliseo · Base A en Coliseo').check();
+  await expect(ui.getByRole('button',{name:'Crear zona en el lobby'})).toBeEnabled();
+  const data=await save();
+  const settings=data.gameConfig.serverSettings;
+  expect(settings.matchProfiles.map(p=>p.slots.reduce((n,s)=>n+s.capacity,0))).toEqual([4,8]);
+  for(const profile of settings.matchProfiles) for(const slot of profile.slots){
+    expect(data.objects.find(o=>o.uuid===slot.spawnId).logicProperties.spawnGroupId).toBe(settings.spawnGroups[1].id);
+  }
+  await click('Crear zona en el lobby');
+  await expect(ui.locator('.rs-preview tr')).toHaveCount(9);
+  await click('Crear zona de Coliseo · 2 vs 2');
+  await expect(ui.locator('.rs-preview tr')).toHaveCount(5);
+  const persisted=await save();
+  expect(persisted.lobby.objects.map(o=>o.logicProperties.profileId)).toEqual(settings.matchProfiles.map(p=>p.id).reverse());
+  await page.evaluate(map=>(window as any).game.loadMap(map),persisted);
+  await ui.getByRole('button',{name:/Editar lobby/}).click();
+  await expect(ui.locator('.rs-combos button')).toHaveCount(2);
+  await expect(ui.locator('.rs-launcher')).toContainText('Coliseo');
+  await ui.locator('.rs-launcher').evaluate(el=>el.scrollIntoView({block:'center'}));
+  await page.screenshot({path:info.outputPath('zonas.png')});
+});
+
+test('split editors meet only on the same canvas and preserve edits in both directions',async({context})=>{
+  const {RoomManager}=await import('../../server/managers/RoomManager');
+  const {registerHandlers}=await import('../../server/handlers/Handlers');
+  const {MessageRouter}=await import('../../server/handlers/MessageRouter');
+  const {handleJoinRoom}=await import('../../server/handlers/Joinroom');
+  const room=new RoomManager(),router=new MessageRouter(),errors:string[]=[];
+  registerHandlers(router);
+  const join=async()=>{
+    const tab=await context.newPage();
+    tab.on('pageerror',e=>errors.push(e.message));
+    await tab.routeWebSocket('**/ws',socket=>{
+      const ws:any={readyState:1,send:(s:string)=>socket.send(s),close:()=>socket.close()};
+      socket.onMessage(s=>{
+        const msg=JSON.parse(s.toString());
+        if(msg.type==='joinRoom') handleJoinRoom(ws,msg,room);
+        else void router.dispatch({room,ws,playerId:ws.playerId,roomId:ws.roomId},msg);
+      });
+      socket.onClose(()=>room.removePlayer(ws.roomId,ws.playerId));
+    });
+    await openEditor(tab);
+    await tab.waitForFunction(()=>!!(window as any).game.networkManager.playerId);
+    return tab;
+  };
+  const a=await join(),b=await join();
+  const read=(tab:typeof a)=>tab.evaluate(()=>{
+    const g=(window as any).game;
+    const map=g.saveMap();
+    const ids=(objs:any[])=>objs?.map(o=>o.uuid).sort()??[];
+    return {peers:g.networkManager.remotePlayers.size,stage:g.roomMaps.stage,main:ids(map.objects),lobby:ids(map.lobby?.objects),
+      scene:ids(g.sceneManager.scene.children.filter(o=>o.userData.isEditableMapObject).map(o=>o.userData))};
+  });
+  const edit=async(tab:typeof a,stage:string)=>{
+    await tab.evaluate(s=>(window as any).game.roomMaps.edit(s),stage);
+    await tab.waitForFunction(()=>!(window as any).game.networkManager.switchingSpace);
+  };
+  const place=async(tab:typeof a,id:string)=>tab.evaluate(uuid=>{
+    const g=(window as any).game;
+    g._loadSingleMapObject({uuid,type:'spawn_point',pos:{x:1,y:.05,z:2},rot:{x:0,y:0,z:0},
+      originalScale:{x:4,y:.05,z:4,shapeType:'square'},logicProperties:{name:uuid,spawnMode:'zone'}});
+    g.broadcastObjectUpdate(g.sceneManager.scene.children.find(o=>o.userData.uuid===uuid));
+  },id);
+  try{
+    await expect.poll(async()=>(await read(a)).peers).toBe(1);
+    await place(a,'main1');
+    await expect.poll(async()=>(await read(b)).scene).toEqual(['main1']);
+    await edit(b,'lobby');
+    await place(b,'gate');
+    await b.evaluate(()=>(window as any).game.updateEnvironmentConfig({cycleSpeed:0.37}));
+    await expect.poll(()=>a.evaluate(()=>(window as any).game.saveMap().lobby?.environmentConfig?.cycleSpeed)).toBe(0.37);
+    expect(await a.evaluate(()=>(window as any).game.environmentConfig.cycleSpeed)).not.toBe(0.37);
+    await place(a,'main2');
+    await expect.poll(()=>read(a)).toEqual({peers:0,stage:'game',scene:['main1','main2'],main:['main1','main2'],lobby:['gate']});
+    await expect.poll(()=>read(b)).toEqual({peers:0,stage:'lobby',scene:['gate'],main:['main1','main2'],lobby:['gate']});
+    await edit(a,'lobby');
+    await expect.poll(async()=>(await read(b)).peers).toBe(1);
+    expect(await a.evaluate(()=>(window as any).game.environmentConfig.cycleSpeed)).toBe(0.37);
+    await place(a,'second');
+    await expect.poll(async()=>(await read(b)).scene).toEqual(['gate','second']);
+    const c=await join();
+    await expect.poll(()=>read(c)).toEqual({peers:0,stage:'game',scene:['main1','main2'],main:['main1','main2'],lobby:['gate','second']});
+    await c.evaluate(()=>(window as any).game.networkManager.disconnect());
+    await c.close();
+    await edit(b,'game');
+    await expect.poll(async()=>(await read(a)).peers).toBe(0);
+    await edit(a,'game');
+    await expect.poll(()=>read(b)).toEqual({peers:1,stage:'game',scene:['main1','main2'],main:['main1','main2'],lobby:['gate','second']});
+    expect(errors).toEqual([]);
+  }finally{await a.close();await b.close()}
+});
+
+test('eight spawn points split from the inspector into 2, 4 and 2 destinations and publish their rules in the lobby',async({page},info)=>{
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('h');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    for(let i=1;i<=8;i++)g._loadSingleMapObject({
+      uuid:'s'+i,type:'spawn_point',color:0x43cb8d,originalScale:{x:2,y:.05,z:2},
+      pos:{x:5*i,y:.05,z:i%2===1?-3:3},rot:{x:0,y:0,z:0},
+      logicProperties:i===1?{}:{capacity:6,team:i%2?'Azul':'Ámbar'}
+    });
+    g.objectInspector.show(g.sceneManager.scene.children.find(o=>o.userData.uuid==='s1'));
+  });
+  await page.getByTitle('Propiedades (Inspector del objeto)').click();
+  const inspector=page.locator('#object-inspector');
+  await expect(inspector.getByLabel('Grupo de spawn',{exact:true}).locator('option:checked')).toHaveText('Grupo principal');
+  await inspector.getByRole('button',{name:'Grupos y reglas de spawn'}).click();
+  const panel=page.getByRole('dialog',{name:'Grupos y reglas de spawn'});
+  const point=(i:number)=>panel.getByRole('button',{name:new RegExp('^Punto '+i+' ·')});
+  await expect(point(1)).toHaveAttribute('aria-pressed','true');
+  const create=async(name:string,indices:number[])=>{
+    for(const i of indices)await point(i).click();
+    await panel.getByLabel('Nombre del nuevo grupo').fill(name);
+    await panel.getByRole('button',{name:'+ Crear grupo'}).click();
+    await expect(panel.getByLabel('Nombre del grupo',{exact:true})).toHaveValue(name);
+  };
+  await create('Mirador',[2]);
+  await create('Patio',[3,4,5,6]);
+  await create('Puente',[7,8]);
+  await panel.getByRole('button',{name:/Patio.*4 puntos/}).click();
+  await panel.getByRole('button',{name:'Seleccionar grupo'}).click();
+  await page.screenshot({path:info.outputPath('puntos.png')});
+  const tab=(name:string)=>panel.getByRole('tab',{name,exact:true}).click();
+  await tab('Reparto');
+  await expect(panel.locator('.rs-point-list>div')).toHaveCount(4);
+  await tab('Reglas');
+  await panel.getByRole('button',{name:'+ 2 vs 2',exact:true}).click();
+  await expect(panel.getByLabel('Nombre de configuración')).toHaveValue('2 vs 2');
+  await tab('Reparto');
+  await expect(panel.locator('.rs-base')).toHaveCount(4);
+  for(let i=1;i<=4;i++)await expect(panel.getByLabel('Plazas de base '+i)).toHaveValue('1');
+  await panel.getByLabel('Equipo de base 1').fill('Oeste');
+  await panel.getByLabel('Equipo de base 1').press('Tab');
+  await tab('Reglas');
+  await tab('Uno por punto · 4 plazas');
+  await page.screenshot({path:info.outputPath('reglas.png')});
+  await panel.getByRole('button',{name:/Ver en el lobby/}).click();
+  const ui=page.locator('#construction-menu .room-settings');
+  await expect(ui.locator('.rs-launcher button')).toHaveCount(4);
+  for(const [name,n] of [['Mirador',2],['Patio',4],['Puente',2]] as const){
+    await ui.getByRole('button',{name:'Crear zona de '+name+' · Uno por punto',exact:true}).click();
+    await expect(ui.locator('.rs-preview tr')).toHaveCount(n+1);
+  }
+  await ui.locator('.rs-launcher').evaluate(el=>el.scrollIntoView({block:'center'}));
+  await page.screenshot({path:info.outputPath('lobby.png')});
+  const map=await page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap())));
+  expect(map.objects).toHaveLength(8);
+  expect(map.lobby.objects).toHaveLength(3);
+  await page.evaluate(map=>(window as any).game.loadMap(map),map);
+  await ui.getByRole('button',{name:/Editar lobby/}).click();
+  await expect(ui.locator('.rs-launcher button')).toHaveCount(4);
+  await expect(ui.locator('.rs-combos button')).toHaveCount(3);
+  for(const [name,n,first] of [['Mirador',2,1],['Patio',4,3],['Puente',2,7]] as const){
+    await ui.locator('.rs-combos').getByRole('button',{name:new RegExp(name)}).click();
+    await expect(ui.locator('.rs-preview td:last-child')).toHaveText(Array.from({length:n},(_,i)=>'Spawn '+(first+i)));
+  }
+});
+
+test('interactive logic moves points between groups and converts automatic seats to a manual rule',async({page})=>{
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('e');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    for(const n of [1,2,3])g._loadSingleMapObject({uuid:'s'+n,type:'spawn_point',color:0x43cb8d,
+      originalScale:{x:2,y:.05,z:2},pos:{x:5*n,y:.05,z:0},rot:{x:0,y:0,z:0},logicProperties:{name:'Sitio '+n}});
+    g.constructionMenu.selectLogicObject(g.sceneManager.scene.children.find(o=>o.userData.uuid==='s3'));
+  });
+  const menu=page.locator('#construction-menu');
+  const open=menu.getByRole('button',{name:'Grupos y reglas de spawn'});
+  await open.click();
+  const dialog=page.getByRole('dialog',{name:'Grupos y reglas de spawn'});
+  const press=(name:string)=>dialog.getByRole('button',{name,exact:true}).click();
+  const tab=(name:string)=>dialog.getByRole('tab',{name,exact:true}).click();
+  await dialog.getByLabel('Nombre del nuevo grupo').fill('Río');
+  await press('+ Crear grupo');
+  await press('Punto 1 · Sitio 1');
+  await press('Mover a Río');
+  await tab('Reparto');
+  await expect(dialog.locator('.rs-point-list strong')).toHaveText(['Sitio 1','Sitio 3']);
+  await press('Personalizar plazas, equipos y roles');
+  await dialog.getByLabel('Equipo de base 1').fill('Norte');
+  await dialog.getByLabel('Equipo de base 1').press('Tab');
+  await tab('Puntos');
+  await press('Punto 2 · Sitio 2');
+  await press('Mover a Río');
+  await tab('Reparto');
+  await expect(dialog.locator('.rs-base')).toHaveCount(2);
+  await expect(dialog.getByLabel('Equipo de base 1')).toHaveValue('Norte');
+  await tab('Reglas');
+  await press('+ Uno por punto');
+  await tab('Reparto');
+  await expect(dialog.locator('.rs-point-list strong')).toHaveText(['Sitio 1','Sitio 2','Sitio 3']);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(open).toContainText('Río');
+  await expect(menu.getByLabel('Grupo de spawn',{exact:true}).locator('option:checked')).toHaveText('Río');
+});
+
+test('gravity pad retains its arrow and sensor when saved and reopened in the inspector',async({page})=>{
+  const read=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g._loadSingleMapObject({type:'gravity_pad',uuid:'gravity',pos:{x:2,y:.2,z:3},rot:{x:0,y:0,z:0},
+      originalScale:{x:4,y:.2,z:4},logicProperties:{gravityOrientation:'up'}});
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    const pad=g.sceneManager.scene.children.find(o=>o.userData.uuid==='gravity');
+    g.objectInspector.show(pad);
+    return {arrow:pad.children.some(child=>child.userData.isGravityPadArrow),
+      sensor:pad.userData.rigidBody.collider(0).isSensor(),orientation:pad.userData.logicProperties.gravityOrientation};
+  });
+  expect(read).toEqual({arrow:true,sensor:true,orientation:'up'});
+});

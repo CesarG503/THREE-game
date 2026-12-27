@@ -597,7 +597,7 @@ export function _loadSingleMapObject(this: any, data: any) {
 
 	const tempItem = new MapObjectItem(
 		"collab_" + Math.random(),
-		"Collab Obj",
+		data.customName || data.type || "Collab Obj",
 		data.type,
 		"",
 		data.color,

@@ -2,6 +2,7 @@ import type { DayPlan, Point } from "./daySync.js"
 
 export type Stage = "lobby" | "game"
 export interface Spawn {
+  spawnGroupId?:string
   id:string
   name:string
   position:Point
@@ -86,7 +87,7 @@ const label=(s:string)=>typeof s==="string" && s.length<=256
 const coordinate=(n:number)=>Number.isFinite(n) && Math.abs(n)<=1e6
 function validSpawns(list:Spawn[]) {
   return Array.isArray(list) && list.length<=1024 && list.every(s=>s && s.position &&
-    [s.id,s.role,s.team,s.name].every(label) && s.id && [s.zone,s.random,s.fallback].every(v=>typeof v==="boolean") &&
+    (s.spawnGroupId===undefined || label(s.spawnGroupId)) && [s.id,s.role,s.team,s.name].every(label) && s.id && [s.zone,s.random,s.fallback].every(v=>typeof v==="boolean") &&
     [s.position.x,s.position.y,s.position.z,s.yaw,s.width,s.depth].every(coordinate) &&
     s.width>0 && s.depth>0 && (s.shape==="square"||s.shape==="circle") &&
     integer(s.capacity,1024,1) && integer(s.order,99999)) && new Set(list.map(s=>s.id)).size===list.length

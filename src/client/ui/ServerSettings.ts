@@ -1,6 +1,7 @@
 import { matchProfileSettings } from "./MatchProfileSettings"
 import { matchRules, reserveSeat, type Seat } from "../../../server/shared/playRoom"
-import { roomRules } from "../platform/roomMaps"
+import { DEFAULT_GROUP, groupId, spawnGroups, compileProfile, validProfile, profileLabel, spawnName, type MatchProfile } from "../platform/matchProfiles"
+import { roomRules, spawns } from "../platform/roomMaps"
 import { spawnSettings } from "./SpawnSettings"
 
 function el<K extends keyof HTMLElementTagNameMap>(tag:K,cls="",text=""){
@@ -21,6 +22,10 @@ function button(text:string,click:()=>void,cls=""){
 export class ServerSettings {
   private sample?:number
   private expanded?:string
+  private groupsOpen=false
+  private group=DEFAULT_GROUP
+  private selected=new Map<string,string>()
+  private rosters=new Map<string,ReturnType<typeof compileProfile>>()
   private simulation=new Map<string,number>()
   constructor(private panel:any){}
   private get game(){return this.panel.game}
@@ -30,23 +35,26 @@ export class ServerSettings {
     Object.assign(this.config,values)
     this.sample=undefined
     this.panel.syncConfig()
+    this.panel.refreshProfiles()
     this.render()
   }
-  private addSpawn(name:string,team="",roleId="",x=0,example=false,fallback=false) {
+  private addSpawn(name:string,team="",roleId="",x=0,example=false,fallback=false,group=DEFAULT_GROUP,z=0) {
     const g=this.game
-    const pos=fallback?g.character.getPosition():{x,y:.04,z:0}
+    const pos=fallback?g.character.getPosition():{x,y:.04,z}
     const uuid=crypto.randomUUID()
     g._loadSingleMapObject({uuid,type:"spawn_point",color:x>0?0xffa143:0x48afe8,
       originalScale:{x:example?5:8,y:.05,z:example?5:8,shapeType:"square"},
       pos:{x:pos.x,y:fallback?Math.max(.04,pos.y-1.2):pos.y,z:pos.z},rot:{x:0,y:x<0?-Math.PI/2:x>0?Math.PI/2:0,z:0},
-      logicProperties:{name,team,roleId,order:x>0?2:1,capacity:example?2:10,spawnMode:"zone",
+      logicProperties:{name,team,roleId,spawnGroupId:group,matchOnly:group!==DEFAULT_GROUP,order:x>0?2:1,capacity:example?2:10,spawnMode:"zone",
         scatter:example?"grid":"random",isDefault:fallback,exampleDuel:example}})
     const created=this.objects.find((o:any)=>o.userData.uuid===uuid)
     if(created) g.broadcastObjectUpdate(created)
     g.constructionMenu.refreshLogicList()
     this.render()
   }
-  private addPortal() {
+  private addPortal(profile?:MatchProfile) {
+    if(this.game.roomMaps.stage!=="lobby")this.game.roomMaps.edit("lobby")
+    if(this.game.roomMaps.stage!=="lobby")return
     const rules=roomRules(this.game.saveMap())
     const zones=this.objects.filter((o:any)=>o.userData.logicProperties?.spawnMode==="portal")
     const n=zones.length
@@ -56,12 +64,134 @@ export class ServerSettings {
     const x=[0,-6,6,-12,12][n%5],z=8+6*Math.floor(n/5)
     this.game._loadSingleMapObject({type:"spawn_point",uuid,color:0x32c5dd,
       originalScale:{x:4.8,y:.06,z:4.8,shapeType:"square"},pos:{x,y:.05,z},rot:{x:0,y:0,z:0},
-      logicProperties:{name:"Partida "+(n+1),spawnMode:"portal",showSpawn:true,lockFull:true,portalPlayers:rules.minimum,
+      logicProperties:{name:profile?profileLabel(this.config,profile):"Partida "+(n+1),profileId:profile?.id,spawnMode:"portal",showSpawn:true,lockFull:true,portalPlayers:rules.minimum,
         portalDelay:rules.delay,portalHeight:3,labelHeight:3}})
     this.expanded=uuid
+    const created=this.objects.find((o:any)=>o.userData.uuid===uuid)
+    if(created)this.game.broadcastObjectUpdate(created)
     this.game.constructionMenu.refreshLogicList()
     this.change({lobbyMode:true,matchmaking:"portals",returnToLobby:this.config.returnToLobby??true})
     this.panel.contentServerSettings.querySelector("details[open]")?.scrollIntoView({block:"nearest"})
+  }
+  private launcher(){
+    const picker=el("div","rs-launcher")
+    picker.append(el("small","","CREAR ZONA DESDE UNA CONFIGURACIÓN"))
+    for(const group of spawnGroups(this.config)){
+      const profiles:MatchProfile[]=this.config.matchProfiles.filter(m=>groupId(m)===group.id)
+      if(!profiles.length)continue
+      const row=el("div","rs-presets")
+      row.append(el("strong","",group.name))
+      for(const profile of profiles){
+        const size=this.rosters.get(profile.id)!.players
+        const b=button(profile.name+" · "+size+(size===1?" plaza":" plazas"),()=>this.addPortal(profile))
+        if(group.id===this.group && profile.id===this.selected.get(group.id))b.dataset.recommended="true"
+        b.setAttribute("aria-label","Crear zona de "+group.name+" · "+profile.name)
+        if(!this.validGroup(profile)){
+          b.disabled=true
+          b.title="Revisa las bases de este grupo en el mapa principal"
+          b.textContent+=" · Revisar bases"
+        }
+        row.append(b)
+      }
+      picker.append(row)
+    }
+    return picker
+  }
+  private validGroup(profile:MatchProfile){
+    return validProfile(this.rosters.get(profile.id)!)
+  }
+  private groupSettings(data:any){
+    const s=this.config,groups=spawnGroups(s)
+    const group=groups.find(g=>g.id===this.group)??groups[0]!
+    this.group=group.id
+    const profiles:MatchProfile[]=(s.matchProfiles??[]).filter(p=>groupId(p)===group.id)
+    const active=profiles.find(p=>p.id===this.selected.get(group.id))??profiles[0]
+    const box=el("div","rs-groups")
+    const controls=el("div","rs-header")
+    const select=el("select")
+    select.setAttribute("aria-label","Grupo de aparición")
+    for(const m of groups)select.add(new Option(m.name,m.id))
+    select.value=group.id
+    select.onchange=()=>{this.group=select.value;this.render()}
+    const create=button("+ Grupo",()=>{
+      this.group=crypto.randomUUID()
+      this.change({spawnGroups:[...groups,{id:this.group,name:"Grupo "+(groups.length+1)}]})
+    })
+    controls.append(select,create)
+    const name=el("input")
+    name.value=group.name
+    name.maxLength=40
+    name.setAttribute("aria-label","Nombre del grupo")
+    name.onchange=()=>{
+      const next=name.value.trim()
+      if(!next || groups.some(g=>g!==group && g.name===next)){name.value=group.name;return}
+      group.name=next
+      this.change({spawnGroups:groups})
+    }
+    const label=el("label","","Nombre del grupo")
+    label.append(name)
+    box.append(controls,label)
+    const members=el("div","rs-members")
+    const roster=active && this.rosters.get(active.id)
+    let count=0
+    for(const [index,obj] of this.objects.entries()){
+      const d=obj.userData,p=d.logicProperties??={}
+      if(p.spawnMode==="portal")continue
+      const owner=groupId(p), belongs=owner===group.id
+      if(belongs)count++
+      const row=el("label")
+      const name=spawnName(d,index+1)
+      const mark=el("input")
+      mark.type="checkbox"
+      mark.checked=belongs
+      mark.disabled=belongs && group.id===DEFAULT_GROUP
+      mark.setAttribute("aria-label","Incluir "+name+" en "+group.name)
+      mark.onchange=()=>{
+        p.spawnGroupId=mark.checked?group.id:DEFAULT_GROUP
+        this.game.broadcastObjectUpdate(obj)
+        this.render()
+      }
+      const seats=roster?roster.game.find(base=>base.id===d.uuid)?.capacity:p.capacity??1
+      const status=p.enabled===false?"Inactivo":seats?seats+(seats===1?" plaza":" plazas"):"Sin asignar"
+      row.append(mark,el("span","",name),el("span","rs-note",belongs?status:
+        groups.find(m=>m.id===owner)?.name??"Sin grupo"))
+      members.append(row)
+    }
+    const header=el("div","rs-header")
+    header.append(el("h4","",count+" spawns"),button("+ Base en el grupo",()=>{
+      const i=groups.indexOf(group)
+      this.addSpawn(group.name+" · "+(count+1),"","",count%2===0?-6:6,false,false,group.id,i*12+Math.floor(count/2)*10)
+    }))
+    box.append(header,members,el("p","rs-note","Marca una base para moverla a este grupo. Al desmarcarla vuelve al grupo principal. «Uno por punto» sigue al grupo. Las reglas manuales con bases ausentes se desactivan."))
+    if(group.id!==DEFAULT_GROUP && !profiles.length && !count)box.append(button("Eliminar grupo vacío",()=>{
+      this.group=DEFAULT_GROUP
+      this.change({spawnGroups:groups.filter(g=>g!==group)})
+    }))
+    const tabs=el("div","rs-group-tabs")
+    tabs.setAttribute("role","tablist")
+    tabs.setAttribute("aria-label","Configuraciones del grupo")
+    for(const profile of profiles){
+      const tab=button(profile.name,()=>{this.selected.set(group.id,profile.id);this.render()})
+      tab.setAttribute("role","tab")
+      tab.setAttribute("aria-selected",String(profile===active))
+      if(!this.validGroup(profile))tab.textContent+=" ⚠"
+      tabs.append(tab)
+    }
+    if(profiles.length)box.append(tabs)
+    if(active){
+      const launch=button("Crear zona en el lobby",()=>this.addPortal(active),"rs-add-portal")
+      launch.disabled=!this.validGroup(active)
+      box.append(launch)
+    }else box.append(el("p","rs-note","Elige una plantilla para abrir la primera pestaña. Se crearán las bases que falten."))
+    box.append(matchProfileSettings(this.panel,null,data,()=>this.change({}),{
+      id:group.id,current:active?.id,select:id=>this.selected.set(group.id,id)
+    }))
+    return box
+  }
+  focusGroup(group:string,profile?:string){
+    this.group=group
+    if(profile)this.selected.set(group,profile)
+    this.groupsOpen=true
   }
   private example(duel:boolean){
     if(!duel){
@@ -85,6 +215,9 @@ export class ServerSettings {
     const spaces=g.roomMaps,editing=spaces.stage==="lobby"
     const s=this.config
     const data=g.saveMap(), rules=roomRules(data)
+    const bases=new Map(spawns(data.objects,data.playerConfig?.assignments).map(b=>[b.id,b]))
+    this.rosters.clear()
+    for(const profile of s.matchProfiles??[])this.rosters.set(profile.id,compileProfile(profile,bases))
     const locked=!!g.roomDay?.linked
     const scroll=Number(root.dataset.stage===spaces.stage)*root.scrollTop
     root.dataset.stage=spaces.stage
@@ -194,6 +327,13 @@ export class ServerSettings {
         if(!s.duelOnly) field("Excluir las bases de 2 vs 2","skipDuelBases",!!s.skipDuelBases)
       }
     }
+    if(!editing){
+      const toggle=button("Grupos de spawn",()=>{this.groupsOpen=!this.groupsOpen;this.render()},"rs-group-toggle")
+      toggle.setAttribute("aria-label","Grupos de spawn")
+      toggle.setAttribute("aria-expanded",String(this.groupsOpen))
+      left.append(toggle)
+      if(this.groupsOpen)left.append(this.groupSettings(data))
+    }
     const slots=editing?left:right
     const head=el("div","rs-header")
     head.append(el("h4","",editing?"Lobby":"Puntos y zonas"))
@@ -201,19 +341,22 @@ export class ServerSettings {
       head.append(button("+ Spawn",()=>this.addSpawn("Entrada "+(rules.lobby.length+1))),button("+ Zona",()=>this.addPortal(),"rs-add-portal"))
     } else head.append(button("+ Zona",()=>this.addSpawn("Zona "+(this.objects.length+1))))
     slots.append(head)
+    if(editing && s.matchProfiles?.length)slots.append(this.launcher())
     if(editing) slots.append(el("p","rs-note","Spawn define dónde aparecen los jugadores. Zona crea un teletransporte y activa el inicio por zonas."))
     if(!editing && !this.objects.length) slots.append(el("p","rs-note","Añade una zona para reunir a quienes entren o coloca un Punto de Spawn desde Lógica Interactiva."))
-    for(const obj of this.objects){
+    for(const [index,obj] of this.objects.entries()){
       const d=obj.userData,p=d.logicProperties??={}
       const item=el("details")
       const excluded=!editing && (p.matchOnly || s.duelOnly && !p.exampleDuel || s.skipDuelBases && p.exampleDuel)
       const portal=rules.portals?.find(z=>z.id===d.uuid)
       const summary=el("summary","",p.spawnMode==="portal"?
-        "↗ "+p.name+" · "+(portal?portal.players+" jugadores · "+portal.delay+" s":"Inactiva"):[(p.name||d.customName||"Spawn"),p.spawnMode==="zone"?"Zona de aparición":"Punto",
-        excluded?"Excluido":p.enabled===false?"Inactivo":p.isDefault?"Reserva":(p.capacity??1)+" plazas",p.team?"Equipo "+p.team:"Sin equipo"].join(" · "))
+        "↗ "+p.name+" · "+(portal?portal.players+" jugadores · "+portal.delay+" s":"Inactiva"):[spawnName(d,index+1),p.spawnMode==="zone"?"Zona de aparición":"Punto",
+        p.matchOnly?"Solo zonas":excluded?"Excluido":p.enabled===false?"Inactivo":p.isDefault?"Reserva":(p.capacity??1)+" plazas",p.team?"Equipo "+p.team:"Sin equipo"].join(" · "))
       item.append(summary)
       if(!editing){
-        const names=(s.matchProfiles??[]).filter(m=>m.slots.some(slot=>slot.spawnId===d.uuid)).map(m=>m.name)
+        const group=spawnGroups(s).find(m=>m.id===groupId(p))
+        summary.append(el("span","rs-group-tag",group?.name??"Grupo ausente"))
+        const names=(s.matchProfiles??[]).filter(m=>this.rosters.get(m.id)?.game.some(b=>b.id===d.uuid)).map(m=>m.name)
         if(names.length) summary.append(el("p","rs-note","Usado por "+names.join(" · ")))
       }
       if(portal) item.className="rs-portal"
@@ -231,7 +374,7 @@ export class ServerSettings {
           if(p.spawnMode==="portal")this.panel.syncConfig()
           this.render()
         }
-        spawnSettings(g,item,p,save)
+        spawnSettings(g,item,p,save,obj)
         if(editing && p.spawnMode==="portal")item.append(matchProfileSettings(this.panel,obj,data,save))
       }
       item.ontoggle=()=>{
@@ -250,7 +393,14 @@ export class ServerSettings {
     heading.append(el("h4","","Reparto al iniciar"))
     const choices=editing && rules.mode==="portals"?rules.portals??[]:[]
     const selected=choices.find(z=>z.id===this.expanded)??choices[0]
-    const active=selected?matchRules(rules,selected):rules
+    const profiles:MatchProfile[]=!editing && this.groupsOpen?
+      (s.matchProfiles??[]).filter(p=>groupId(p)===this.group):[]
+    const profile=profiles.find(p=>p.id===this.selected.get(this.group))??profiles[0]
+    const compiled=profile && this.validGroup(profile)?
+      this.rosters.get(profile.id):undefined
+    const active=selected?matchRules(rules,selected):compiled?
+      {...rules,...compiled,wait:true,minimum:compiled.players,limit:compiled.players}:rules
+    if(profile)right.className="rs-sticky"
     if(choices.length){
       right.className="rs-sticky"
       const combos=el("div","rs-combos")
@@ -265,7 +415,8 @@ export class ServerSettings {
         const teams=new Map<string,number>()
         for(const b of cfg.game)if(b.team)teams.set(b.team,(teams.get(b.team)??0)+b.capacity)
         const format=teams.size>1 && zone.profileId?[...teams.values()].join(" vs "):""
-        const hint=[cfg.name!==zone.name?cfg.name:"",format!==zone.name?format:"",zone.players+" plazas",zone.delay+" s"]
+        const labels=[...new Set([cfg.name,format])].filter(label=>label && label!==zone.name && !zone.name.endsWith(" · "+label))
+        const hint=[...labels,zone.players+" plazas",zone.delay+" s"]
         choice.append(el("strong","",zone.name),el("span","",hint.filter(Boolean).join(" · ")))
         combos.append(choice)
       }
@@ -276,9 +427,9 @@ export class ServerSettings {
     sample.setAttribute("aria-label","Simular jugadores")
     sample.value=String(Math.min(rules.limit||1024,this.sample??(rules.limit||Math.max(4,rules.minimum))))
     sample.onchange=()=>{this.sample=Math.min(1024,Math.max(1,Math.floor(+sample.value)));this.render()}
-    if(selected) {
-      sample.value=String(selected.players)
-      heading.append(el("small","",selected.name))
+    if(selected || profile) {
+      sample.value=String(selected?.players??compiled?.players??0)
+      heading.append(el("small","",selected?.name??profileLabel(s,profile!)))
     } else heading.append(el("span","","Jugadores"),sample)
     preview.prepend(heading)
     const count=+sample.value
@@ -292,8 +443,9 @@ export class ServerSettings {
       }
       preview.append(example,el("p","rs-note","Máximo de partidas si todo el lobby juega esta configuración."))
     }
-    const info=rules.wait?"Inicio con "+active.minimum+" · "+active.delay+" s de cuenta atrás":"Inicio inmediato"
-    preview.append(el("p","rs-note",info+" · "+(active.limit?active.limit+" plazas":"Sin límite")))
+    const info=active.wait?"Inicio con "+active.minimum+" · "+active.delay+" s de cuenta atrás":"Inicio inmediato"
+    if(profile && !compiled)preview.append(el("p","rs-alert","Revisa las bases del grupo para ver el reparto."))
+    else preview.append(el("p","rs-note",info+" · "+(active.limit?active.limit+" plazas":"Sin límite")))
     const assigned:Seat[]=[]
     let sampleSeed=17
     const draw=()=> (sampleSeed=sampleSeed*16807%2147483647)/2147483647
@@ -309,7 +461,7 @@ export class ServerSettings {
         active.game.find(p=>p.id===seat.spawn)?.name??"Automático"]) row.append(el("td","",value))
       table.append(row)
     }
-    preview.append(table)
+    if(count)preview.append(table)
     if(count>40 || active.distribution==="random") preview.append(el("p","rs-note","Muestra de hasta 40 plazas. El sorteo real se realiza al entrar."))
     if(choices.length>1){
       const mix=el("div","rs-mix")

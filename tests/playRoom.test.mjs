@@ -434,3 +434,123 @@ test("the authored duel, pairs and free-for-all presets finish on the last survi
     for(const p of peers)p.leave()
   }
 })
+
+test("spawn groups share coordinates across tabs and invalidate only portals whose bases moved",async()=>{
+  const {createMatchProfile,spawnGroups,groupId}=await vite.ssrLoadModule("/src/client/platform/matchProfiles.ts")
+  const {spawns}=await vite.ssrLoadModule("/src/client/platform/roomMaps.ts")
+  const map=roomMap({matchmaking:"portals",spawnGroups:[{id:"east",name:"Este"}]})
+  const s=map.gameConfig.serverSettings
+  assert.deepEqual(spawnGroups(s).map(g=>g.id),["default","east"])
+  for(let i=0;i<8;i++)map.objects.push(spawn(String(i),100+i,{spawnGroupId:"east",team:i<4?"Sol":"Luna",roleId:"mage",matchOnly:true}))
+  const bases=spawns(map.objects,map.playerConfig.assignments)
+  const build=(id,preset)=>createMatchProfile(preset,map,bases.filter(b=>groupId(b)===id),{})
+  const classic=build("default","pairs"), small=build("east","pairs"), large=build("east","squads")
+  delete classic.spawnGroupId
+  s.matchProfiles=[classic,small,large]
+  for(const p of s.matchProfiles)map.lobby.objects.push(spawn(p.id,0,{spawnMode:"portal",profileId:p.id}))
+  const rules=roomRules(map)
+  assert(validRules(rules))
+  assert.equal(rules.limit,4)
+  assert.deepEqual(rules.portals.map(p=>p.players),[4,4,8])
+  assert.deepEqual(rules.profiles[1].game.map(b=>b.position.x),[100,101,104,105])
+  assert.deepEqual(rules.profiles[2].game.map(b=>b.team),["Sol","Sol","Sol","Sol","Luna","Luna","Luna","Luna"])
+  map.objects[2].pos.x=92
+  assert.deepEqual(roomRules(map).profiles.map(p=>p.game[0].position.x),[-5,92,92])
+  map.objects.at(-1).logicProperties.spawnGroupId="default"
+  assert.deepEqual(roomRules(map).portals.map(p=>p.profileId),[classic.id,small.id])
+  map.objects[2].logicProperties.enabled=false
+  assert.deepEqual(roomRules(map).portals.map(p=>p.profileId),[classic.id])
+})
+
+test("editor room changes isolate players and chat, preserve project edits and support reconnecting in the lobby",async t=>{
+  const room=new RoomManager(),router=new MessageRouter()
+  registerHandlers(router)
+  const join=(roomId,editingLobby=false,editor=true)=>{
+    const messages=[]
+    const ws={readyState:1,send:s=>messages.push(JSON.parse(s))}
+    handleJoinRoom(ws,{type:"joinRoom",roomId,editor,editingLobby},room)
+    t.after(()=>room.removePlayer(ws.roomId,ws.playerId))
+    return {ws,messages,latest:type=>messages.findLast(m=>m.type===type),
+      send:msg=>router.dispatch({room,ws,roomId:ws.roomId,playerId:ws.playerId},msg)}
+  }
+  const a=join("arena"),b=join("arena"),c=join("other")
+  const position={x:4,y:2,z:3}
+  await b.send({type:"editorSpace",space:"lobby",serial:1,position})
+  assert.equal(a.latest("playerLeft").playerId,b.ws.playerId)
+  assert.notEqual(b.ws.roomId,a.ws.roomId)
+  assert.equal(b.latest("editorSpaceReady").serial,1)
+  assert.deepEqual(b.latest("gameState").players.map(p=>p.id),[b.ws.playerId])
+  const d=join("arena",true)
+  assert.deepEqual(d.latest("gameState").players.map(p=>p.id),[b.ws.playerId])
+  assert.deepEqual(d.latest("gameState").players[0].position,position)
+  await b.send({type:"chat",text:"lobby"})
+  await b.send({type:"playerUpdate",position,rotation:0,state:{}})
+  assert.equal(d.latest("chat").message,"lobby")
+  assert.equal(d.latest("playerUpdate").playerId,b.ws.playerId)
+  assert.equal(a.latest("playerUpdate"),undefined)
+  assert.equal(a.latest("chat"),undefined)
+  await b.send({type:"editorPlace",data:spawn("gate",5)})
+  assert.equal(a.latest("editorPlace").space,"lobby")
+  assert.equal(c.latest("editorPlace"),undefined)
+  await b.send({type:"editorSpace",space:"game",serial:2})
+  assert.equal(b.ws.roomId,a.ws.roomId)
+  assert.equal(d.latest("playerLeft").playerId,b.ws.playerId)
+  assert.equal(a.latest("gameState").players[0].id,b.ws.playerId)
+  const visitor=join("arena",false,false)
+  await visitor.send({type:"editorSpace",space:"lobby",serial:1})
+  assert.equal(visitor.ws.roomId,a.ws.roomId)
+})
+
+test("one per point routes eight players through three portals to disjoint sets of 2, 4 and 2",async t=>{
+  const {spawns,createMatchProfile,gameForProfile}=await vite.ssrLoadModule("/src/client/platform/matchProfiles.ts")
+  const {join}=fixture(t)
+  const map=roomMap({matchmaking:"portals",lobbyLimit:16,countdown:0})
+  const settings=map.gameConfig.serverSettings
+  const destinations=[["s1","s2"],["s3","s4","s5","s6"],["s7","s8"]]
+  map.objects=destinations.flatMap((ids,i)=>ids.map(uuid=>{
+    const point=spawn("team"+i,10*Number(uuid[1]),{spawnGroupId:"group"+i,roleId:"role"+uuid,capacity:6,spawnMode:"point"})
+    return {...point,uuid}
+  }))
+  settings.matchProfiles=destinations.map((ids,i)=>{
+    const bases=spawns(map.objects).filter(b=>ids.includes(b.id))
+    const profile=createMatchProfile("points",map,bases,{})
+    map.lobby.objects.push(spawn("gate"+i,-12*(i+1),{spawnMode:"portal",profileId:profile.id}))
+    return profile
+  })
+  const rules=roomRules(map,"v1")
+  assert(validRules(rules))
+  assert.deepEqual(rules.portals.map(p=>p.players),[2,4,2])
+  const parties=destinations.map(ids=>ids.map(()=>join(null,rules)))
+  await readyParty(parties.flat(),"lobby",plan("wait"))
+  // Approach each entrance from the side so no path crosses a different full portal.
+  for(const [i,party] of parties.entries())for(const client of party){
+    await move(client,20,1,10)
+    await move(client,-12*(i+1),1,10)
+    await move(client,-12*(i+1))
+  }
+  await delay(15)
+  assert.equal(new Set(parties.map(group=>group[0].roomId)).size,3)
+  for(const [i,party] of parties.entries()){
+    const profile=rules.portals[i].profileId
+    const visible=gameForProfile(map,profile).objects
+    assert.deepEqual(visible.map(o=>o.uuid),destinations[i])
+    assert(visible.every(o=>o.logicProperties.capacity===1))
+    for(const [j,client] of party.entries()){
+      const {stage,seat,profileId}=client.latest("playStage")
+      assert.equal(stage,"game")
+      assert.equal(profileId,profile)
+      assert.equal(client.roomId,party[0].roomId)
+      assert.equal(seat.spawn,destinations[i][j])
+      assert.equal(seat.position.x,visible[j].pos.x)
+      assert.equal(seat.role,"role"+seat.spawn)
+      assert.equal(seat.team,"team"+i)
+    }
+  }
+  // Automatic groups follow changes on the next publication. Empty ones
+  // cannot accidentally send players to an unrelated point.
+  map.objects[2].logicProperties.spawnGroupId="group0"
+  map.objects[6].logicProperties.enabled=false
+  map.objects[7].logicProperties.isDefault=true
+  assert.deepEqual(roomRules(map).portals.map(p=>p.players),[3,3])
+  assert.deepEqual(gameForProfile(map,rules.portals[0].profileId).objects.map(o=>o.uuid),["s1","s2","s3"])
+})

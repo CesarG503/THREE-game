@@ -30,6 +30,11 @@ type MapObjectScale = {
   y: number;
   z: number;
   shapeType?: string;
+  spikeColor?: string;
+  spikeSpacing?: number;
+  spikeRadius?: number;
+  spikeHeight?: number;
+  spikeTexturePath?: string;
   radius?: number;
   length2?: number;
   bendAngleX?: number;
@@ -328,47 +333,6 @@ export class MapObjectItem extends Item {
       ctx.beginPath();
       ctx.arc(32, 32, 8, 0, Math.PI * 2);
       ctx.fill();
-    } else if (this.type === "gravity_pad") {
-      const geometry = new THREE.BoxGeometry(this.scale.x, this.scale.y, this.scale.z);
-      const padColor = this.color !== undefined ? this.color : 0x2f75ff;
-      const material = new THREE.MeshStandardMaterial({
-        color: padColor,
-        roughness: 0.72,
-        emissive: 0x123a88,
-        emissiveIntensity: 0.45
-      });
-
-      object3D = new THREE.Mesh(geometry, material);
-      object3D.receiveShadow = true;
-
-      const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(Math.min(this.scale.x, this.scale.z) * 0.26, 0.025, 8, 36),
-        new THREE.MeshBasicMaterial({ color: 0x9be7ff, transparent: true, opacity: 0.85 })
-      );
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = this.scale.y / 2 + 0.025;
-      object3D.add(ring);
-
-      const arrow = new THREE.ArrowHelper(
-        new THREE.Vector3(0, 0, -1),
-        new THREE.Vector3(0, this.scale.y / 2 + 0.05, this.scale.z * 0.28),
-        Math.min(this.scale.x, this.scale.z) * 0.45,
-        0xffffff,
-        0.24,
-        0.16
-      );
-      arrow.userData.isGravityPadArrow = true;
-      object3D.add(arrow);
-
-      const col = RAPIER.ColliderDesc.cuboid(this.scale.x / 2, this.scale.y / 2, this.scale.z / 2).setSensor(true);
-      collidersDesc.push(col);
-
-      if (!this.logicProperties) this.logicProperties = {};
-      if (this.logicProperties.name === undefined) this.logicProperties.name = "Pad de Gravedad";
-      if (this.logicProperties.gravityOrientation === undefined) this.logicProperties.gravityOrientation = "up";
-      if (this.logicProperties.transitionDuration === undefined) this.logicProperties.transitionDuration = 0.8;
-      if (this.logicProperties.cooldown === undefined) this.logicProperties.cooldown = 0.35;
-      this.logicProperties.gravityOrientation = normalizeGravityOrientation(this.logicProperties.gravityOrientation);
     } else if (this.type === "impulse_jump" || this.type === "impulse_lateral") {
       const isJump = this.type === "impulse_jump";
       ctx.fillStyle = isJump ? "#00ffff" : "#00ff00";
@@ -1264,6 +1228,47 @@ export class MapObjectItem extends Item {
       const initialRadius = this.logicProperties && this.logicProperties.radius ? this.logicProperties.radius : radius;
       const col = RAPIER.ColliderDesc.cylinder(thickness / 2, initialRadius);
       collidersDesc.push(col);
+    } else if (this.type === "gravity_pad") {
+      const geometry = new THREE.BoxGeometry(this.scale.x, this.scale.y, this.scale.z);
+      const padColor = this.color !== undefined ? this.color : 0x2f75ff;
+      const material = new THREE.MeshStandardMaterial({
+        color: padColor,
+        roughness: 0.72,
+        emissive: 0x123a88,
+        emissiveIntensity: 0.45
+      });
+
+      object3D = new THREE.Mesh(geometry, material);
+      object3D.receiveShadow = true;
+
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(Math.min(this.scale.x, this.scale.z) * 0.26, 0.025, 8, 36),
+        new THREE.MeshBasicMaterial({ color: 0x9be7ff, transparent: true, opacity: 0.85 })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = this.scale.y / 2 + 0.025;
+      object3D.add(ring);
+
+      const arrow = new THREE.ArrowHelper(
+        new THREE.Vector3(0, 0, -1),
+        new THREE.Vector3(0, this.scale.y / 2 + 0.05, this.scale.z * 0.28),
+        Math.min(this.scale.x, this.scale.z) * 0.45,
+        0xffffff,
+        0.24,
+        0.16
+      );
+      arrow.userData.isGravityPadArrow = true;
+      object3D.add(arrow);
+
+      const col = RAPIER.ColliderDesc.cuboid(this.scale.x / 2, this.scale.y / 2, this.scale.z / 2).setSensor(true);
+      collidersDesc.push(col);
+
+      if (!this.logicProperties) this.logicProperties = {};
+      if (this.logicProperties.name === undefined) this.logicProperties.name = "Pad de Gravedad";
+      if (this.logicProperties.gravityOrientation === undefined) this.logicProperties.gravityOrientation = "up";
+      if (this.logicProperties.transitionDuration === undefined) this.logicProperties.transitionDuration = 0.8;
+      if (this.logicProperties.cooldown === undefined) this.logicProperties.cooldown = 0.35;
+      this.logicProperties.gravityOrientation = normalizeGravityOrientation(this.logicProperties.gravityOrientation);
     } else if (this.type === "impulse_jump" || this.type === "impulse_lateral") {
       const isJump = this.type === "impulse_jump";
       const padHeight = this.scale.y !== undefined ? this.scale.y : 0.10;

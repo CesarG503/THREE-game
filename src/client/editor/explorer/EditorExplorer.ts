@@ -1389,7 +1389,7 @@ export class EditorExplorer {
 					row.style.opacity = "1";
 					const isSel = this.isNodeSelected(draggedId);
 					const n = this.hierarchy.getNode(draggedId);
-					this.resetRowDropStyles(row, isSel, !!n?.metadata?.isPrefabRoot, !!n?.metadata?.prefabInstanceId, this.selectedNodeId === draggedId);
+					this.resetRowDropStyles(row, isSel, !!n?.metadata?.isPrefabRoot, !!n?.metadata?.prefabInstanceId);
 				}
 			}
 			this.draggedNodeIds = [];
@@ -1427,7 +1427,7 @@ export class EditorExplorer {
 				itemRow.style.background = "rgba(204, 51, 51, 0.2)";
 			} else {
 				if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-				this.resetRowDropStyles(itemRow, isSelected, isPrefabRoot, isPrefabMember, this.selectedNodeId === node.id);
+				this.resetRowDropStyles(itemRow, isSelected, isPrefabRoot, isPrefabMember);
 
 				if (dropPosition === "before") {
 					itemRow.style.borderTop = "2px solid #fff";
@@ -1441,13 +1441,13 @@ export class EditorExplorer {
 		};
 
 		itemRow.ondragleave = () => {
-			this.resetRowDropStyles(itemRow, isSelected, isPrefabRoot, isPrefabMember, this.selectedNodeId === node.id);
+			this.resetRowDropStyles(itemRow, isSelected, isPrefabRoot, isPrefabMember);
 		};
 
 		itemRow.ondrop = (e) => {
 			e.preventDefault();
 			e.stopPropagation();
-			this.resetRowDropStyles(itemRow, isSelected, isPrefabRoot, isPrefabMember, this.selectedNodeId === node.id);
+			this.resetRowDropStyles(itemRow, isSelected, isPrefabRoot, isPrefabMember);
 
 			let draggedIds = [...this.draggedNodeIds];
 			if (draggedIds.length === 0) {

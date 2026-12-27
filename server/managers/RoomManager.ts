@@ -311,6 +311,7 @@ export class RoomManager {
     roomId: string,
     message: OutgoingMessage,
     excludeId: string | null = null,
+    editorsOnly = false,
   ): void {
     const sockets = this.roomSockets.get(roomId)
     if (!sockets) return
@@ -322,6 +323,7 @@ export class RoomManager {
     }
     const payload = JSON.stringify(message)
     for (const [id, client] of sockets) {
+      if (editorsOnly && !client.editor) continue
       if (client.matchHidden && (message.type === "daySignal" || message.type === "dayState" ||
         message.type === "playerUpdate" || message.type === "playerShoot" ||
         message.type === "playerAction" && message.actionType === "spawn-effect")) continue

@@ -31,6 +31,13 @@ export class CharacterController {
   getTerrainHeight?: (x: number, z: number) => number | null;
   characterController: RAPIER.KinematicCharacterController | null;
   speed: number;
+  runSpeed: number;
+  crouchSpeed: number;
+  independentSpeeds: boolean;
+  isRunning: boolean;
+  runningIgnoresShift: boolean;
+  stamina: number;
+  staminaMax: number;
   jumpForce: number;
   grounded: boolean;
   verticalVelocity: number;
@@ -1209,7 +1216,7 @@ export class CharacterController {
         // Fallback to visual model position if Rapier WASM world is temporarily busy
       }
     }
-    return this.model?.position?.clone() || new THREE.Vector3();
+    return this.getActiveModelGroup()?.position?.clone() || new THREE.Vector3();
   }
 
   getRotation() {
@@ -1613,6 +1620,6 @@ export class CharacterController {
     if (this.glbModel) (this.glbModel as any).destroy?.();
     if (this.polygonModel) (this.polygonModel as any).destroy?.();
     if (this.polygonModelSkin) (this.polygonModelSkin as any).destroy?.();
-    this.removeAllListeners?.();
+    this.listeners = {};
   }
 }

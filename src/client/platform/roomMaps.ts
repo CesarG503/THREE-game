@@ -1,27 +1,12 @@
-import { reserveSeat, type RoomRules, type Spawn, type Stage, type Portal, type Seat } from "../../../server/shared/playRoom"
-import { compileProfile, createMatchProfile, type MatchProfile, type MatchPreset } from "./matchProfiles"
+import { reserveSeat, type RoomRules, type Stage, type Portal, type Seat } from "../../../server/shared/playRoom"
+import { DEFAULT_GROUP, groupId, spawnGroups, spawns, compileProfile, validProfile, createMatchProfile, type MatchProfile, type MatchPreset } from "./matchProfiles"
 import { LobbyPortals } from "../ui/LobbyPortals"
 import { createEmptyMapData } from "./mapDefaults"
 
 const bounded=(v:unknown,min:number,max:number,fallback:number)=>
   Math.max(min,Math.min(max,Number.isFinite(Number(v))?Math.floor(Number(v)):fallback))
 
-export function spawns(objects:any[], assignments:any={}):Spawn[] {
-  return objects.flatMap((o,i)=>{
-    const p=o.logicProperties??{}
-    if(o.type!=="spawn_point" || p.enabled===false || p.spawnMode==="portal") return []
-    const scale=o.originalScale??{}
-    const team=String(p.team??"").trim()
-    const role=p.roleId || (Object.hasOwn(assignments.teamProfiles??{},team)?assignments.teamProfiles[team]:"") || ""
-    return [{
-      id:o.uuid||"spawn-"+i,name:String(p.name||o.customName||"Spawn "+(i+1)).slice(0,100),
-      position:{x:o.pos.x,y:o.pos.y+Math.abs(scale.y??.05)/2+Number(p.spawnHeight??1.2),z:o.pos.z},
-      yaw:o.rot?.y??0,width:Math.abs(scale.x||2),depth:Math.abs(scale.z||2),shape:scale.shapeType==="square"?"square":"circle",
-      zone:p.spawnMode==="zone",random:p.scatter!=="grid",order:bounded(p.order,0,99999,1),
-      capacity:bounded(p.capacity,1,1024,1),team,role,fallback:!!p.isDefault
-    }]
-  })
-}
+export { spawns } from "./matchProfiles"
 
 export function portalData(o:any, minimum:number, delay:number, limit:number,profile?:{id:string;players:number}):Portal {
   const p=o.logicProperties, scale=o.originalScale??{}
@@ -53,7 +38,7 @@ export function roomRules(map:any,version=""):RoomRules {
       const id=o.logicProperties.profileId
       const profile=modes.get(id)
       // A deleted or disabled base must not silently start another mode.
-      if(id && (!profile || profile.game.reduce((n,b)=>n+b.capacity,0)!==profile.players || profile.players<1 || profile.players>1024))return []
+      if(id && (!profile || !validProfile(profile)))return []
       return [portalData(o,minimum,delay,limit,profile)]
     })
   const matchmaking=wait?s.matchmaking??"single":"single"
@@ -78,39 +63,48 @@ export class RoomMaps {
   private checkAt=0
   previewFull?:string
   get hasLobby(){return !!this.lobby}
-  createProfile(preset:MatchPreset) {
-    if(!this.main || this.stage!=="lobby")return
-    const objects=this.main.objects
-    const manager=this.game.playerConfigManager
-    const main={...this.main,playerConfig:manager.saveData(),gameConfig:{
-      ...this.main.gameConfig,serverSettings:this.game.constructionMenu.logicSystem.gameConfig.serverSettings}}
-    let bases=spawns(objects,main.playerConfig.assignments).filter(b=>!b.fallback)
+  createProfile(preset:MatchPreset,group=DEFAULT_GROUP) {
+    const g=this.game,manager=g.playerConfigManager
+    const main=this.save()
+    const objects=main.objects
+    const settings=main.gameConfig.serverSettings
+    let bases=spawns(objects,main.playerConfig?.assignments).filter(b=>!b.fallback && groupId(b)===group)
+    if(preset==="points") return bases.length?createMatchProfile(preset,main,bases,manager):undefined
     if(preset==="copy"){
       const rules=roomRules(main)
       const seats:Seat[]=[]
       const slots=new Map<string,number>()
-      for(let i=0;i<rules.minimum;i++){
-        const seat=reserveSeat(rules,"game",seats,()=>.5)
-        seats.push(seat)
-        slots.set(seat.spawn,(slots.get(seat.spawn)??0)+1)
+      const pool=rules.game.filter(b=>groupId(b)===group)
+      if(pool.length){
+        for(let i=0;i<rules.minimum;i++){
+          const seat=reserveSeat({...rules,game:pool},"game",seats,()=>.5)
+          seats.push(seat)
+          slots.set(seat.spawn,(slots.get(seat.spawn)??0)+1)
+        }
+        bases=pool.filter(b=>slots.has(b.id)).map(b=>({...b,capacity:slots.get(b.id)!}))
       }
-      bases=rules.game.filter(b=>slots.has(b.id)).map(b=>({...b,capacity:slots.get(b.id)!}))
     }
-    // Dedicated bases are editable on the main canvas and never change the
-    // automatic capacity or default assignment of existing game types.
-    if(preset!=="copy" || !bases.length){
-      const zones=preset==="copy"?spawns(objects).filter(b=>b.zone && b.id && !b.fallback).slice(0,2):bases.filter(b=>b.zone)
-      for(let i=zones.length;i<2;i++){
-        const data={uuid:crypto.randomUUID(),type:"spawn_point",color:i?0xffa143:0x48afe8,
-          originalScale:{x:5,y:.05,z:5,shapeType:"square"},
-          pos:{x:i?6:-6,y:.04,z:0},rot:{x:0,y:i?-Math.PI/2:Math.PI/2,z:0},
-          logicProperties:{name:"Base "+(i?"B":"A"),order:i+1,capacity:2,spawnMode:"zone",matchOnly:true,scatter:"grid"}}
+    const count=preset==="copy" || preset==="solo"?1:2
+    const groups=spawnGroups(settings)
+    const index=groups.findIndex(m=>m.id===group)
+    for(let i=bases.length;i<count;i++){
+      const first=bases[0]?.position
+      const data={uuid:crypto.randomUUID(),type:"spawn_point",color:i?0xffa143:0x48afe8,
+        originalScale:{x:5,y:.05,z:5,shapeType:"square"},
+        pos:{x:first?first.x+12:-6,y:.04,z:first?.z??index*12},rot:{x:0,y:i?-Math.PI/2:Math.PI/2,z:0},
+        logicProperties:{name:(group===DEFAULT_GROUP?"":groups[index]?.name+" · ")+"Base "+(i?"B":"A"),spawnGroupId:group,order:i+1,capacity:2,spawnMode:"zone",matchOnly:true,scatter:"grid"}}
+      if(this.stage==="lobby"){
         objects.push(data)
-        zones.push(spawns([data])[0]!)
+        g.networkManager.sendEditorPlace(data,true)
+      } else {
+        g._loadSingleMapObject(data)
+        g.networkManager.sendEditorPlace(data)
+        g.constructionMenu.refreshLogicList()
       }
-      bases=zones
+      bases.push(spawns([data])[0]!)
     }
-    return createMatchProfile(preset,main,bases,manager)
+    const profile=createMatchProfile(preset,main,bases,manager)
+    return profile
   }
   renderPortals(){
     if(this.stage!=="lobby" || !this.main)return
@@ -144,7 +138,28 @@ export class RoomMaps {
     }
     this.preview?.update(g.sceneManager.camera,g.character.getPosition(),now)
   }
+  // Batch slider changes. Flush before switching rooms so the server can
+  // derive the source from the socket instead of trusting a client room id.
+  private environmentKeys=new Set<string>()
+  private environmentTimer?:number
+  environmentEdited(keys:string[]){
+    for(const key of keys)this.environmentKeys.add(key)
+    if(keys.includes("dayNightTimeline"))this.environmentKeys.add("dayNightProfiles")
+    if(this.environmentTimer===undefined)
+      this.environmentTimer=window.setTimeout(()=>this.flushEnvironment(),100)
+  }
+  private flushEnvironment(){
+    clearTimeout(this.environmentTimer)
+    this.environmentTimer=undefined
+    if(!this.environmentKeys.size)return
+    const env=this.game.environmentConfig
+    const patch=Object.fromEntries([...this.environmentKeys].map(k=>[k,env[k]]))
+    this.environmentKeys.clear()
+    this.game.networkManager.sendEditorEnvironment(patch)
+  }
   dispose(){
+    this.flushEnvironment()
+    this.spawnDialog?.close()
     this.preview?.dispose()
     this.preview=undefined
     this.previewKey=""
@@ -159,6 +174,78 @@ export class RoomMaps {
     return {...this.main,timestamp:current.timestamp,playerConfig:current.playerConfig,
       gameConfig:{...this.main.gameConfig,serverSettings},lobby}
   }
+  spawnDialog?:HTMLDialogElement
+  onSpawnsChanged?:()=>void
+  refreshSpawnPanel(){
+    this.onSpawnsChanged?.()
+    this.previewKey=""
+    const panel=this.game.constructionMenu?.gameConfigPanel
+    if(panel?.contentServerSettings?.style.display==="flex")panel.renderServerSettings()
+  }
+  // Both scenes are saved together. Keep the inactive canvas as plain map
+  // data, without meshes, physics bodies, avatars or live simulation.
+  receiveEdit(message:any){
+    const g=this.game
+    const space=message.space as Stage
+    const config=g.constructionMenu.logicSystem.gameConfig
+    if(message.type==="editorEnvironment"){
+      if(space===this.stage)g.updateEnvironmentConfig(message.patch,true)
+      else {
+        const scene=space==="lobby"?this.ensureLobby():this.main
+        if(scene)scene.environmentConfig={...scene.environmentConfig,...message.patch}
+      }
+      return
+    }
+    if(message.type==="broadcastMapSync"){
+      const map=typeof message.mapData==="string"?JSON.parse(message.mapData):message.mapData
+      const scene=space==="game"?map:map.lobby
+      if(!Array.isArray(scene?.objects))return
+      if(space===this.stage){
+        this.build({...scene,playerConfig:g.playerConfigManager.saveData(),
+          gameConfig:{...scene.gameConfig,serverSettings:config.serverSettings}})
+      } else if(space==="lobby")this.lobby=scene
+      else this.main=scene
+    } else {
+      const scene=space==="lobby"?this.ensureLobby():this.main
+      if(!scene)return
+      if(message.type==="gameConfigUpdate"){
+        const {serverSettings,...local}=message.configData
+        if(serverSettings)config.serverSettings=serverSettings
+        scene.gameConfig=local
+      } else {
+        const id=message.uuid??message.data?.uuid
+        if(!id)return
+        const index=scene.objects.findIndex(o=>o.uuid===id)
+        const spawn=message.data?.type==="spawn_point" || scene.objects[index]?.type==="spawn_point"
+        if(message.type==="editorPlace"){
+          if(index===-1)scene.objects.push(message.data)
+          else scene.objects[index]=message.data
+        } else if(message.type==="editorRemove" && index>=0){
+          scene.objects.splice(index,1)
+          if(Array.isArray(scene.hierarchy))scene.hierarchy=scene.hierarchy.filter(n=>n.id!==id)
+        } else if(message.type==="editorUpdate" && index>=0)Object.assign(scene.objects[index],message.transform)
+        if(!spawn)return
+      }
+    }
+    if(message.type==="gameConfigUpdate")g.constructionMenu.gameConfigPanel?.refreshProfiles()
+    this.refreshSpawnPanel()
+  }
+  private ensureLobby(){
+    if(!this.lobby){
+      const empty=createEmptyMapData()
+      this.lobby={objects:[],hierarchy:[],gameConfig:empty.gameConfig,environmentConfig:empty.environmentConfig}
+    }
+    return this.lobby
+  }
+  receiveMap(map:any){
+    if(this.stage!=="lobby")return this.load(map)
+    if(!map?.lobby?.objects)return
+    this.main=map
+    this.lobby=map.lobby
+    this.build({...map.lobby,playerConfig:map.playerConfig,
+      gameConfig:{...map.lobby.gameConfig,serverSettings:map.gameConfig.serverSettings}})
+    this.game.constructionMenu.gameConfigPanel.render()
+  }
   load(data:any,progress?:any,replace=false) {
     if(!data?.objects) return this.build(data,progress,replace)
     this.dispose()
@@ -166,7 +253,7 @@ export class RoomMaps {
     this.stage="game"
     this.main=undefined
     this.lobby=Array.isArray(data.lobby?.objects)?data.lobby:undefined
-    if(this.game.gameMode==="editor") this.game.networkManager.editingLobby=false
+    if(this.game.gameMode==="editor") this.game.networkManager.switchEditorSpace(false)
     this.build(data,progress,replace)
     this.game.constructionMenu?.gameConfigPanel?.render()
   }
@@ -176,15 +263,18 @@ export class RoomMaps {
     this.dispose()
     this.positions[this.stage]=g.character.getPosition()
     const map=structuredClone(this.save())
-    if(!map.lobby) {
-      const empty=createEmptyMapData()
-      map.lobby={objects:[],hierarchy:[],gameConfig:empty.gameConfig,environmentConfig:empty.environmentConfig}
-      map.gameConfig.serverSettings.lobbyMode=true
+    const created=!map.lobby
+    if(created) {
+      map.lobby=this.ensureLobby()
+      ;(map.gameConfig.serverSettings??={}).lobbyMode=true
     }
     this.lobby=map.lobby
     this.main=stage==="lobby"?map:undefined
     this.stage=stage
-    g.networkManager.editingLobby=stage==="lobby"
+    const pos=this.positions[stage]??{x:0,y:5,z:0}
+    g.networkManager.switchEditorSpace(stage==="lobby",pos)
+    for(const item of [...g.itemDropManager.droppedItems])g.itemDropManager.removeItemByDropId(item.dropId)
+    g.pendingItemPickups.clear()
     g.editorSelection?.clear()
     g.editorHistory?.clear()
     g.editorClipboard?.clear()
@@ -192,7 +282,7 @@ export class RoomMaps {
     g.environmentConfig={}
     this.build(stage==="game"?map:{...map.lobby,playerConfig:map.playerConfig,
       gameConfig:{...map.lobby.gameConfig,serverSettings:map.gameConfig.serverSettings}})
-    const pos=this.positions[stage]??{x:0,y:5,z:0}
+    if(created)g.constructionMenu.gameConfigPanel.syncConfig()
     g.character.rigidBody.setTranslation(pos,true)
     g.character.rigidBody.setNextKinematicTranslation(pos)
     g.constructionMenu.refreshLogicList()

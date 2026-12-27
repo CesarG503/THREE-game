@@ -4,6 +4,14 @@ import { TransformControls } from "three/examples/jsm/controls/TransformControls
 
 import { createCurveDeformer, curveDimensions, normalizeCurvature, supportsCurvature, type CurveAxis } from "../utils/CurvatureUtils";
 
+// TransformControls passes normalized coordinates to Raycaster.setFromCamera.
+// The installed Three typings only declare the DOM event overload.
+declare module "three/examples/jsm/controls/TransformControls.js" {
+	interface TransformControls {
+		pointerHover(pointer: THREE.Vector2): void;
+	}
+}
+
 export type TransformMode = "translate" | "scale" | "rotate" | "curvature";
 type Axis = "x" | "y" | "z";
 

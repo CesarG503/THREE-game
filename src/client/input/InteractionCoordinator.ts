@@ -95,6 +95,7 @@ export class InteractionCoordinator {
   }
 
   private get menuOpen() {
+    if (this.game.roomMaps?.spawnDialog?.open) return true;
     const menu = this.game.constructionMenu;
     return menu?.isVisible && menu.container?.style.display !== 'none';
   }
@@ -268,6 +269,17 @@ export class InteractionCoordinator {
     const key = event.key.toLowerCase();
     const consume = () => { event.preventDefault(); event.stopImmediatePropagation(); };
     if (this.screenBlocking) { consume(); return; }
+    const spawnDialog = this.game.roomMaps?.spawnDialog;
+    if (spawnDialog?.open) {
+      if (key === 'escape') {
+        consume();
+        spawnDialog.close();
+      } else if (!spawnDialog.contains(event.target)) {
+        // Replacing a tab can leave focus on the document for one frame.
+        event.stopImmediatePropagation();
+      }
+      return;
+    }
     // The screen dialogs (screen editor, Personalizar, template gallery) own the keyboard: Esc, Tab and Ctrl/Cmd shortcuts reach their own handler,
     // text fields type normally, and other keys keep their default action but never reach game shortcuts.
     // A dialog, menu or popover open over the Viper Studio (effect library, layer code, Windows menu, confirmations) owns Esc and Tab too.

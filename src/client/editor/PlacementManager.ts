@@ -24,6 +24,7 @@ export const getTubeSegments = (scale: any) => {
 };
 
 export class PlacementManager {
+    cameraGhostFrustum: THREE.LineSegments | null = null;
     ghostMotorbike: ReturnType<typeof createMotorbikeModel> | null = null;
     scene: THREE.Scene;
     camera: THREE.Camera;

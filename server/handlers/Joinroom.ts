@@ -1,3 +1,4 @@
+import { lobbyRoom } from "./EditorSpace.js"
 import { PlayRoom } from "../game/PlayRoom.js"
 import { validRules } from "../shared/playRoom.js"
 import { randomUUID } from "node:crypto"
@@ -26,6 +27,10 @@ export function handleJoinRoom(
   const key = sanitizeLabel(message.roomId, 64) ?? "lobby"
   let roomId = message.play ? "<Play>"+key : key
   if (ws.playerId && ws.roomId) return
+  if(message.editor===true && !message.play){
+    ws.editorRoot=key
+    if(message.editingLobby)roomId=lobbyRoom(key)
+  }
   let resume = room.resume?.(roomId, message.resumeToken)
   let session = room.sessions?.get(roomId)
   if (message.play) {
@@ -81,11 +86,17 @@ export function handleJoinRoom(
   // 2. Send them the current game state
   if (existingPlayers.length > 0) {
     room.send(ws, { type: "gameState", players: existingPlayers })
+  }
 
-    // 3. Prefer an editor to sync the map to the newcomer
-    if (!session) {
-      const firstPeerId = existingPlayers.find(p => room.getSocket?.(roomId, p.id)?.editor)?.id ?? existingPlayers[0]!.id
-      const sent = room.sendToPlayer(roomId, firstPeerId, {
+  // 3. Prefer an editor to sync the map to the newcomer
+  if (!session) {
+    const other=roomId===key?lobbyRoom(key):key
+    const peer=existingPlayers.find(p=>room.getSocket?.(roomId,p.id)?.editor) ??
+        (ws.editorRoot?room.getRoomPlayers(other).find(p=>room.getSocket(other,p.id)?.editor):undefined) ?? existingPlayers[0]
+    if(peer){
+      const firstPeerId=peer.id
+      const source=existingPlayers.includes(peer)?roomId:other
+      const sent = room.sendToPlayer(source, firstPeerId, {
         type:     "requestMapSync",
         targetId: playerId,
       })

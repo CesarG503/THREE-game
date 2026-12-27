@@ -15,7 +15,7 @@ export const insert = (page, id, at) => page.evaluate(async ([id, at]) => {
 	await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 	return { id, piezas: prefab.objectCount, objetos: game.sceneManager.scene.children.length - before, trabajoMs: Math.round(work), visibleMs: Math.round(performance.now() - t) };
 }, [id, at]);
-if (process.argv[1].endsWith("scenes.mjs")) {
+if (process.argv[1].endsWith("/scenes.mjs")) {
 	const base = process.argv[2], only = process.argv.slice(3), auth = await account(base), token = auth.session.token, browser = await launch();
 	const mine = (await api(base, "/maps?scope=mine", { token })).maps;
 	for (const [name, ids] of Object.entries(SCENES)) {

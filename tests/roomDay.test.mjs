@@ -878,3 +878,97 @@ test("a starting victory watcher is armed before simultaneous eliminations",()=>
   assert.equal(day.snapshot(20).status,"finished");
   assert.deepEqual(signals(),["last_team"]);
 });
+
+const north = {id:"north",goal:2,gates:["stripe","hill","bend"],ordered:true,loop:true,wait:true}
+const raceGraph = (listen, extra={}) => graph([
+  {id:"wait", type:"time_wait",duration:1,next:"start"},
+  {id:"start", type:"emit_signal",signalName:"raceStart:north",next:"victory"},
+  {id:"victory", type:"condition",conditionMode:"wait",listen,next:"end"},
+  {id:"end", type:"end_game"}
+], {races:[north,{...north,id:"south"}],inputs:[listen],...extra})
+
+test("the scheduled circuit starts at the emit block and only awards valid returns across the line",()=>{
+  const {day,signals,messages} = raceGraph("win:north")
+  assert.deepEqual(day.snapshot(950).raceSessions,[])
+  const callback = () => assert.fail("invalid crossing was accepted")
+  day.crossGate("a","north","old","stripe",0,callback,960)
+  const start = day.snapshot(1000)
+  assert.deepEqual(start.raceSessions.map(([key])=>key),["north"])
+  const token = start.raceSessions[0][1]
+  day.crossGate("a","south",token,"stripe",0,callback,1005)
+  day.pulse("win:north","a",1,1010)
+  const cross=(gate,laps,cb=()=>{})=>day.crossGate("a","north",token,gate,laps,cb,1020)
+  cross("bend",0,callback)
+  cross("stripe",0)
+  cross("stripe",1,callback)
+  cross("hill",0)
+  cross("bend",0)
+  cross("stripe",1)
+  assert.equal(day.snapshot(1020).status,"playing")
+  const saved=day.snapshot(1020,"a").raceResume[0]
+  assert.deepEqual(saved.visited,["stripe"])
+  assert.equal(saved.laps,1)
+  assert.deepEqual(day.snapshot(1020,"b").raceResume,[])
+  cross("stripe",2,callback)
+  cross("hill",1)
+  cross("bend",1)
+  cross("stripe",2,(done,n)=>{assert(done);assert.equal(n,1)})
+  cross("stripe",2,callback)
+  assert.equal(day.snapshot(1030).status,"finished")
+  assert.deepEqual(signals(),["raceStart:north","lap:north","lap:north/1","lap:north","lap:north/2",
+    "finish:north","win:north","teamWin:north","teamWin:north/blue"])
+  assert.equal(messages.filter(m=>m.action==="end_game").length,1)
+})
+
+test("first team over the line and first complete role can differ, even with simultaneous arrivals",()=>{
+  const {day,signals,messages}=raceGraph("teamAll:north",{races:[{...north,loop:false,goal:1,gates:["end"]}]})
+  const token=day.snapshot(1000).raceSessions[0][1]
+  const ranks=[]
+  const finish=id=>day.crossGate(id,"north",token,"end",1,(_,n)=>ranks.push(n),1100)
+  finish("a");finish("a");finish("c")
+  assert.equal(day.snapshot(1100).status,"playing")
+  assert(!signals().includes("teamAll:north"))
+  finish("d");finish("b")
+  assert.deepEqual(ranks,[1,2,3])
+  assert.equal(day.snapshot(1100).status,"finished")
+  assert.deepEqual(signals().filter(s=>s.startsWith("team")),["teamWin:north","teamWin:north/blue","teamAll:north","teamAll:north/red"])
+  const win=messages.find(m=>m.signal==="teamAll:north")
+  assert.equal(win.actor,"d")
+  assert.equal(win.raceRole,"red")
+})
+
+test("repeated circuit starts clear the score and reject stale crossings without resetting sibling lanes",()=>{
+  const {day,signals}=graph([
+    {id:"run",type:"emit_signal",signalName:"raceStart:north",next:"again"},
+    {id:"again",type:"wait_signal",listen:"switch",next:"run"},
+    {id:"other",type:"time_wait",duration:60,playStart:true}
+  ],{races:[{...north,loop:false,goal:1,gates:["end"]}]})
+  const first=day.snapshot(10).raceSessions[0][1]
+  const cross=(session,cb=()=>{})=>day.crossGate("a","north",session,"end",1,cb,50)
+  cross(first)
+  day.pulse("switch","b",1,50)
+  const state=day.snapshot(50,"a")
+  assert.equal(state.flow.threads.length,2)
+  assert.deepEqual(state.raceResume,[])
+  const next=state.raceSessions[0][1]
+  assert.notEqual(first,next)
+  cross(first,()=>assert.fail("old session"))
+  cross(next,(_,n)=>assert.equal(n,1))
+  assert.equal(signals().filter(s=>s==="win:north").length,2)
+})
+
+test("automatic track lanes preserve legacy links, manual copies and other tracks on removal",async()=>{
+  const {raceBlocks}=await vite.ssrLoadModule("/src/client/roads/RoadRaceFlow.ts")
+  const legacy=[{type:"time_wait",duration:30},{type:"emit_signal",signalName:"manual"}]
+  const a=raceBlocks(legacy,"road:a",true,"first")
+  assert.equal(a[0].next,a[1].id)
+  const b=raceBlocks(a,"road:b",true,"all")
+  assert.equal(raceBlocks(b,"road:b",true,"all"),b)
+  const c=raceBlocks(b,"road:a",true,"team")
+  assert.equal(c[3].listen,"teamWin:road:a")
+  const clean=raceBlocks(c,"road:a",false)
+  assert.deepEqual(clean.map(b=>b.id),[...b.slice(0,2),...b.slice(5)].map(b=>b.id))
+  assert.equal(clean[2].playStart,true)
+  assert.equal(clean[3].listen,"teamAll:road:b")
+  assert.equal(raceBlocks(clean,"road:b",false).length,2)
+})

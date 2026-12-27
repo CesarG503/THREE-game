@@ -10,6 +10,7 @@ export interface DayBlock {
   alternate?: string | null
   type: string
   playStart?: boolean
+  autoCircuit?: string
   listen?: string
   // A missing timeout in wait mode is unlimited. Zero always checks immediately.
   timeout?: number
@@ -59,6 +60,7 @@ export const dayVisualKeys = [
 export interface DayPlan {
   linked: boolean
   cycleEnabled?: boolean
+  races?: import("./circuitRace.js").RacePlan[]
   inputs?: string[]
   once?: string[]
   teams?: { players: Record<string,string>; roles: Record<string,string> }
@@ -92,6 +94,8 @@ export interface DayState {
   status: "playing" | "paused" | "stopped" | "finished"
   flow?: FlowView
   patch?: FlowPatch
+  raceSessions?: [string,string][]
+  raceResume?: import("./circuitRace.js").RaceResume[]
   syncId?: number
   serverTime: number
   seed: number
@@ -150,4 +154,5 @@ export interface DaySignal {
   targets?: string[]
   points?: [string, Point | null][]
   actor?: string
+  raceRole?: string
 }

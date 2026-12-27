@@ -1,3 +1,4 @@
+import { raceBlocks } from "../roads/RoadRaceFlow"
 import type { DayBlock } from "../../../server/shared/daySync"
 import type { Spawn, MatchRules } from "../../../server/shared/playRoom"
 
@@ -146,13 +147,24 @@ export function createMatchProfile(preset:MatchPreset, main:any, bases:Spawn[],m
   const spawnGroupId=groupId(bases[0])
   const config=main.gameConfig
   const environmentCycle=structuredClone(config.environmentCycle)
+  const includeRaces = (blocks: DayBlock[]) => {
+    for (const obj of main.objects ?? []) {
+      if (obj.type !== "road_track") continue
+      const cfg = obj.logicProperties?.checkpoints
+      if (!cfg?.autoFlow) continue
+      const circuit = "road:" + obj.uuid
+      const include = cfg.flowProfile === "*" && config.sequences?.some(b => b.autoCircuit === circuit)
+      blocks = raceBlocks(blocks, circuit, !!include, cfg.victory)
+    }
+    return blocks
+  }
   if(preset==="points"){
     return {id,spawnGroupId,name:"Uno por punto",onePerPoint:true,slots:[],distribution:"ordered",
-      sequences:structuredClone(config.sequences??[]),activeExperienceModeId:config.activeExperienceModeId,environmentCycle}
+      sequences:includeRaces(structuredClone(config.sequences??[])),activeExperienceModeId:config.activeExperienceModeId,environmentCycle}
   }
   if(preset==="copy"){
     return {id,spawnGroupId,name:"Copia del mapa principal",environmentCycle,distribution:config.serverSettings?.distribution??"balanced",
-      sequences:structuredClone(config.sequences??[]),
+      sequences:includeRaces(structuredClone(config.sequences??[])),
       slots:bases.map(b=>({spawnId:b.id,role:b.role,team:b.team,capacity:b.capacity}))}
   }
   const teams=preset!=="solo"
@@ -166,12 +178,12 @@ export function createMatchProfile(preset:MatchPreset, main:any, bases:Spawn[],m
   }
   const name={duel:"1 vs 1",pairs:"2 vs 2",squads:"4 vs 4",solo:"Todos contra todos"}[preset]
   const elimination=config.experienceModes?.find((mode:any)=>mode.id==="mode_elimination")
-  return {id,spawnGroupId,name,slots,distribution:"balanced",environmentCycle,activeExperienceModeId:elimination?.id,sequences:[
+  return {id,spawnGroupId,name,slots,distribution:"balanced",environmentCycle,activeExperienceModeId:elimination?.id,sequences:includeRaces([
     {type:"emit_signal",id:"play",signalName:"inicio_"+preset,next:"victory",x:0,y:0},
     {type:"condition",id:"victory",condition:"players",metric:teams?"aliveTeams":"alive",compare:"<=",count:1,
       minContenders:2,conditionMode:"wait",next:"end",alternate:null,x:285,y:0},
     {type:"end_game",id:"end",x:570,y:0}
-  ]}
+  ])}
 }
 
 // Apply only the selected graph and active death mode. The other graphs stay

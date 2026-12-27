@@ -1315,7 +1315,7 @@ test('checkpoint walls share H border controls with construction materials', asy
   });
   const toggle = page.getByLabel('Mostrar borde', { exact: true });
   await toggle.check();
-  await page.getByLabel('Grosor del borde').fill('5');
+  await page.getByLabel('Grosor del borde',{exact:true}).fill('5');
   await page.getByLabel('Color del borde', { exact: true }).fill('#fe6622');
   await page.getByLabel('Opacidad del borde').fill('0.5');
   const border = () => page.evaluate(() => {
@@ -1458,7 +1458,7 @@ test('road checkpoints follow the mesh, support manual placement and share H app
   await page.getByLabel('Mostrar borde', { exact: true }).uncheck();
   expect((await points()).every(p => p.line === undefined)).toBe(true);
   await page.getByLabel('Mostrar borde', { exact: true }).check();
-  await page.getByLabel('Grosor del borde').fill('4');
+  await page.getByLabel('Grosor del borde',{exact:true}).fill('4');
   expect((await points()).every(p => p.line === 4 && p.color === 'fb4671' && p.opacity === 0.4)).toBe(true);
   await page.evaluate(() => {
     const g = (window as any).game;
@@ -5459,4 +5459,160 @@ test('H grouping alone activates a vehicle only after the lobby, with one driver
   }
   await a.close();await b.close();
   expect(errors).toEqual([]);
+});
+
+test('road race thread follows the lap settings and keeps the original Play lane intact',async({page},info)=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.evaluate(()=>{
+    document.getElementById('viper-route-loading')?.remove();
+    const g=(window as any).game;
+    g.constructionMenu.logicSystem.gameConfig.sequences=[{type:'time_wait',duration:90,id:'main'}];
+    g.constructionMenu.createNewRoadTrack({name:'Circuito Norte',closed:false,width:10,
+      points:[{x:-50,y:0,z:0},{x:50,y:0,z:0}]});
+  });
+  const road=page.locator('#road-track-editor');
+  await road.getByText('Puntos de control',{exact:true}).click();
+  await road.getByLabel('Activar puntos de control').check();
+  const auto=road.getByLabel('Crear hilo automático en Play');
+  await expect(auto).toBeChecked();
+  const graph=()=>page.evaluate(()=>(window as any).game.saveMap().gameConfig.sequences);
+  const first=await graph();
+  expect(first.map(b=>b.type)).toEqual(['time_wait','emit_signal','condition','end_game']);
+  expect(first[0].next).toBeNull();
+  expect(first[1].playStart).toBe(true);
+  expect(first[1].next).toBe(first[2].id);
+  expect(first[2].listen).toBe('win:'+first[1].autoCircuit);
+  expect(first[2].next).toBe(first[3].id);
+  expect(first[2].conditionMode).toBe('wait');
+  const laps=road.getByLabel('Vueltas para ganar');
+  await laps.fill('3');
+  await laps.press('Tab');
+  await road.getByLabel('Victoria',{exact:true}).selectOption('all');
+  expect((await graph())[2].listen).toBe('teamAll:'+first[1].autoCircuit);
+  await auto.uncheck();
+  expect((await graph()).map(b=>b.id)).toEqual(['main']);
+  await page.evaluate(()=>(window as any).game.constructionMenu.roadTrackEditor.undo());
+  await expect(auto).toBeChecked();
+  expect(await graph()).toHaveLength(4);
+  await road.getByLabel('Activar puntos de control').uncheck();
+  expect(await graph()).toHaveLength(1);
+  await road.getByLabel('Activar puntos de control').check();
+  await expect(laps).toHaveValue('3');
+  await road.getByText('Orden, avisos y señales').click();
+  await road.getByLabel('Mostrar clasificación en partida').check();
+  await road.getByLabel('Señal adicional por vuelta').fill('bono');
+  await road.getByLabel('Señal adicional por vuelta').press('Tab');
+  await page.screenshot({path:info.outputPath('carrera.png')});
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game,menu=g.constructionMenu;
+    menu.roadTrackEditor.close();
+    const map=JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(map);
+    if(!menu.isVisible)menu.toggle();
+    return g.roomDay.buildPlan(true).races;
+  });
+  expect(result).toHaveLength(1);
+  expect(result[0].goal).toBe(3);
+  expect(result[0].onLap).toBe('bono');
+  expect(result[0].wait).toBe(true);
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await flow.getByRole('button',{name:'Encajar flujo'}).click();
+  await expect(flow.locator('.mf-node')).toHaveCount(4);
+  await flow.locator('.mf-node b').getByText('Inicio de carrera',{exact:true}).click();
+  await expect(flow.getByLabel('Iniciar objeto')).toHaveValue(first[1].signalName);
+  await page.screenshot({path:info.outputPath('hilo.png')});
+  await flow.locator('.mf-node b').getByText('Condición',{exact:true}).click();
+  await flow.getByLabel('Fuente de la señal').click();
+  await flow.getByRole('button',{name:/Circuito Norte · Vuelta completa/}).click();
+  const specific=flow.getByLabel('Vuelta concreta (0 = todas)');
+  await specific.fill('2');
+  await specific.press('Tab');
+  expect((await graph())[2].listen).toBe('lap:'+first[1].autoCircuit+'/2');
+  expect(errors).toEqual([]);
+});
+
+test('two drivers of the same role must both finish the circuit before Play ends',async({page,context})=>{
+  const {join,data,errors}=await playFixture(page,context);
+  data.objects[1].logicProperties.roleId=data.objects[0].logicProperties.roleId;
+  data.gameConfig.serverSettings.countdown=0;
+  data.gameConfig.sequences=[
+    {id:'race',type:'emit_signal',signalName:'raceStart:north',next:'win'},
+    {id:'win',type:'condition',listen:'teamAll:north',conditionMode:'wait',next:'end'},
+    {id:'end',type:'end_game'},
+    {id:'bonus',type:'wait_signal',listen:'bonus',playStart:true}
+  ];
+  for(let i=1;i<=2;i++)data.objects.push({type:'checkpoint_collision',uuid:'gate'+i,
+    pos:{x:10*i,y:0,z:0},rot:{x:0,y:0,z:0},originalScale:{x:.2,y:4,z:4,shapeType:'wall'},
+    logicProperties:{circuitId:'north',circuitName:'Norte',checkpointOrder:i,lapsToWin:2,ordered:true,startFinish:i===1,lapSignal:'bonus'}});
+  const a=await join(),b=await join();
+  const drive=async(tab:typeof a,x:number)=>tab.evaluate(x=>{
+    const g=(window as any).game;
+    g.character.rigidBody.setTranslation({x,y:1.5,z:0},true);
+    g.world.propagateModifiedBodyPositionsToColliders();
+    g.checkpointSystem.update(.016);
+  },x);
+  for(const tab of [a,b]) await tab.waitForFunction(()=>(window as any).game.roomDay.raceSession('north'));
+  for(const tab of [a,b]){
+    for(const x of [10,20,10,20,10]) await drive(tab,x);
+    await tab.waitForFunction(()=>(window as any).game.checkpointSystem.local.get('north')?.finishPlace);
+    if(tab===a)for(const client of [a,b]){
+      await client.waitForFunction(()=>(window as any).game.roomDay.flow?.heard.some(([s])=>s==='win:north'));
+      expect(await client.evaluate(()=>(window as any).game.roomDay.status)).toBe('playing');
+    }
+  }
+  for(const tab of [a,b]){
+    await tab.waitForFunction(()=>(window as any).game.roomDay.status==='finished');
+    const counts=await tab.evaluate(()=>Object.fromEntries((window as any).game.roomDay.flow.heard));
+    expect(counts).toMatchObject({'raceStart:north':1,'win:north':1,'lap:north':4,'lap:north/2':2,
+      'finish:north':2,'teamWin:north':1,'teamAll:north':1,bonus:4});
+  }
+  expect(errors).toEqual([]);
+  await a.close();await b.close();
+});
+
+test('a generated road lane ends simulation only at the final required gate, then resets on replay',async({page})=>{
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.evaluate(()=>{
+    const menu=(window as any).game.constructionMenu;
+    menu.createNewRoadTrack({name:'Sprint',closed:false,width:8,points:[{x:0,y:0,z:0},{x:90,y:0,z:0}]});
+  });
+  const road=page.locator('#road-track-editor');
+  await road.getByText('Puntos de control',{exact:true}).click();
+  await road.getByLabel('Activar puntos de control').check();
+  await road.getByRole('button',{name:'Listo / Guardar'}).click();
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game,logic=g.constructionMenu.logicSystem;
+    const points=g.sceneManager.scene.children.filter(p=>p.userData.logicProperties?.roadId)
+      .sort((a,b)=>a.userData.logicProperties.checkpointOrder-b.userData.logicProperties.checkpointOrder);
+    const id=points[0].userData.logicProperties.circuitId;
+    const cross=p=>{
+      g.character.rigidBody.setTranslation(p.position,true);
+      g.world.propagateModifiedBodyPositionsToColliders();
+      g.checkpointSystem.update(.016);
+      return g.roomDay.status;
+    };
+    const run=()=>{
+      logic.playConfig();
+      logic.updateGameLogic(.1);
+      const session=g.roomDay.raceSession(id);
+      const early=cross(points.at(-1));
+      const status=points.map(cross);
+      const heard=Object.fromEntries(g.roomDay.flow.heard);
+      const outcome={session,early,status,wins:heard['win:'+id]};
+      logic.stopConfig();
+      return outcome;
+    };
+    return [run(),run()];
+  });
+  expect(result[0].session).toBeTruthy();
+  expect(result[0].session).not.toBe(result[1].session);
+  for(const r of result){
+    expect(r.early).toBe('playing');
+    expect(r.status).toEqual(['playing','finished']);
+    expect(r.wins).toBe(1);
+  }
 });

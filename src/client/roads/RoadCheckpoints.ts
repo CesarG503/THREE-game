@@ -1,3 +1,4 @@
+import { syncRaceFlow } from "./RoadRaceFlow";
 import { roadRingAt } from "./RoadJumps";
 import { loopLayout } from "./RoadLoops";
 import * as THREE from "three";
@@ -17,6 +18,12 @@ type SavedGate = {
 
 export interface RoadCheckpointSettings {
     enabled: boolean;
+    lapsToWin?: number;
+    options?: Partial<Pick<import("../checkpoints/CheckpointCircuit").CircuitSettings,
+        "ordered" | "showStandings" | "showProgress" | "lapSignal" | "circuitName">>;
+    autoFlow?: boolean;
+    victory?: "first" | "team" | "all";
+    flowProfile?: string;
     reversed?: boolean;
     count: number;
     margin: number;
@@ -102,6 +109,7 @@ export function linkedPoints(scene: THREE.Scene, roadId: string): Point[] {
 }
 
 export function removeRoadPoints(game: any, roadId: string) {
+    syncRaceFlow(game, roadId);
     for (const point of linkedPoints(game.sceneManager.scene, roadId)) game.deleteObjectByUuid(point.userData.uuid);
 }
 
@@ -125,6 +133,8 @@ export function syncRoadCheckpoints(road: RoadTrackObject) {
     const template = existing[0]?.userData;
     const previous = Object.values(cache)[0];
     const circuit = circuitSettings({ ...(template?.logicProperties || previous?.logic || { circuitName: settings.name }),
+        ...cfg?.options,
+        ...(cfg?.lapsToWin == null ? {} : { lapsToWin: cfg.lapsToWin }),
         circuitId: "road:" + id, reversed: reversedCircuit(settings) });
     const margin = THREE.MathUtils.clamp(Number(cfg?.margin) || 0, 0, 10);
     let changed = false;
@@ -160,6 +170,18 @@ export function syncRoadCheckpoints(road: RoadTrackObject) {
         const data = point.userData;
         const props = data.logicProperties;
         props.startFinish = startFinish;
+        if (cfg?.options) {
+            for (const k of ["ordered","showStandings","showProgress","lapSignal","circuitName"] as const) {
+                if (cfg.options[k] != null && props[k] !== circuit[k]) {
+                    Object.assign(props, { [k]:circuit[k] });
+                    changed = true;
+                }
+            }
+        }
+        if (props.lapsToWin !== circuit.lapsToWin) {
+            props.lapsToWin = circuit.lapsToWin;
+            changed = true;
+        }
         if (props.checkpointOrder !== order || props.reversed !== circuit.reversed) {
             setCheckpointOrder(game, point, order);
             props.reversed = circuit.reversed;

@@ -1,3 +1,5 @@
+import { profileLabel } from "../platform/matchProfiles";
+import { syncRaceFlow } from "./RoadRaceFlow";
 import { pointLabel, renderCheckpointRoles, renderCircuitDirection } from "../checkpoints/CheckpointRoles";
 import { loopLayout } from "./RoadLoops";
 import { addRecoveryZone, recoveryZones, renderRecoveryPanel } from "../checkpoints/RecoveryPanel";
@@ -19,7 +21,7 @@ export class RoadCheckpointPanel {
         private commit: (config: RoadCheckpointSettings) => void, private message: (text: string) => void) {}
 
     render(container: HTMLElement, playhead: () => number, select: (ids: string[]) => void, close: () => void, redraw: () => void) {
-        const cfg = this.config ?? { enabled: false, count: Math.max(2, Math.min(64, Math.ceil(this.length / 50))), margin: 0.5, manual: [] };
+        const cfg: RoadCheckpointSettings = this.config ?? { enabled: false, count: Math.max(2, Math.min(64, Math.ceil(this.length / 50))), margin: 0.5, manual: [] };
         const panel = document.createElement("div");
         panel.style.cssText = "display:grid;gap:10px;color:#cbd5e1;font:12px/1.45 system-ui";
         container.append(panel);
@@ -31,7 +33,14 @@ export class RoadCheckpointPanel {
         label.style.cssText = "display:flex;align-items:center;gap:6px;font-weight:650;color:#7cedcf;cursor:pointer";
         label.append(checkbox, "Activar puntos de control");
         panel.append(label);
-        checkbox.onchange = () => this.commit({ ...cfg, enabled: checkbox.checked });
+        const game = this.road.game;
+        const roadId = this.road.userData.uuid;
+        const existing = linkedPoints(this.road.parent as Scene, roadId);
+        const goal = cfg.lapsToWin ?? existing[0]?.userData.logicProperties.lapsToWin ?? 1;
+        const server = game.constructionMenu?.logicSystem?.gameConfig?.serverSettings;
+        const profiles = server?.matchProfiles ?? [];
+        checkbox.onchange = () => this.commit({ ...cfg, enabled: checkbox.checked,
+            lapsToWin: cfg.lapsToWin ?? (goal || 1), autoFlow: cfg.autoFlow ?? true, victory: cfg.victory ?? "first" });
         if (!cfg.enabled) {
             panel.append("Distribuye paredes atravesables por toda la pista y añade controles manuales sobre el trazado.");
             return;
@@ -67,6 +76,88 @@ export class RoadCheckpointPanel {
         const summary = document.createElement("strong");
         summary.textContent = gates.length + " controles · " + this.length.toFixed(0) + " m de pista";
         panel.append(summary);
+        const race = document.createElement("section");
+        race.style.cssText = "display:grid;gap:9px;padding:11px;border:1px solid #32615a;border-radius:9px;background:#112a2d";
+        race.innerHTML = '<strong style="color:#74edd1;letter-spacing:1px;font-size:11px">CARRERA</strong>';
+        panel.append(race);
+        const laps = number("Vueltas para ganar", goal, 9999, 1, n => this.commit({ ...cfg, lapsToWin: Math.trunc(n) }));
+        race.append(laps);
+        const auto = document.createElement("input");
+        auto.type = "checkbox";
+        auto.checked = !!cfg.autoFlow;
+        auto.style.accentColor = "#49dcba";
+        auto.onchange = () => this.commit({ ...cfg, autoFlow:auto.checked,
+            lapsToWin:auto.checked ? goal || 1 : goal, victory:cfg.victory ?? "first" });
+        const row = document.createElement("label");
+        row.style.cssText = label.style.cssText;
+        row.append(auto, "Crear hilo automático en Play");
+        race.append(row);
+        const pick = (text:string, options:string[][], value:string, save:(v:string)=>void) => {
+            const label = document.createElement("label");
+            label.style.cssText = "display:grid;gap:3px;min-width:0";
+            const el = document.createElement("select");
+            el.style.cssText = inputStyle + ";min-width:0;width:100%";
+            el.setAttribute("aria-label",text);
+            for (const [key,title] of options) el.add(new Option(title,key));
+            el.value = value;
+            el.onchange = () => save(el.value);
+            label.append(text,el);
+            race.append(label);
+        };
+        const mode = cfg.victory ?? "first";
+        if (cfg.autoFlow && goal) {
+            pick("Victoria", [["first","Primer jugador en meta"],["team","Por rol · Primer piloto"],
+                ["all","Por rol · Todos en meta"]], mode, v => this.commit({ ...cfg, victory:v as RoadCheckpointSettings["victory"] }));
+            if (profiles.length || cfg.flowProfile) pick("Añadir hilo a", [["","Mapa principal"],["*","Todas las partidas"],
+                ...profiles.map(p => [p.id,profileLabel(server,p)])], cfg.flowProfile ?? "", v => this.commit({ ...cfg, flowProfile:v }));
+            const path = document.createElement("div");
+            path.style.cssText = "padding:6px 4px;text-align:center;color:#a1dafe;background:#0a1b27;border-radius:5px;font-size:11px;font-weight:600";
+            path.textContent = "▶ Inicio   →   " + (mode === "all" ? "Rol completo" : mode === "team" ? "Rol ganador" : "Victoria") + "   →   Fin";
+            race.append(path);
+        }
+        const hint = document.createElement("span");
+        hint.style.cssText = "color:#b3cdd1;font-size:11px";
+        hint.textContent = !goal ? "0 vueltas permite correr sin límite y quita el hilo de victoria."
+            : !cfg.autoFlow ? "Usa Emitir para iniciar esta pista desde tu propio flujo."
+            : !gates.length ? "Añade al menos un control obligatorio para crear el hilo."
+            : mode === "all" ? "Gana el primer rol cuyos integrantes presentes hayan completado todas las vueltas."
+            : mode === "team" ? "El primer piloto que termina gana para todo su rol."
+            : "Gana quien complete las vueltas y cruce la meta primero.";
+        race.append(hint);
+        const practice = document.createElement("small");
+        practice.textContent = "Usa 0 vueltas para practicar sin límite.";
+        if (goal) race.append(practice);
+        const options = document.createElement("details");
+        options.open = !!this.road.userData.raceOptionsOpen;
+        options.ontoggle = () => { this.road.userData.raceOptionsOpen = options.open; };
+        const heading = document.createElement("summary");
+        heading.style.cssText = "color:#7cedcf;cursor:pointer;font-weight:600";
+        heading.textContent = "Orden, avisos y señales";
+        options.append(heading);
+        const values = { ...existing[0]?.userData.logicProperties, ...cfg.options };
+        for (const [key,text] of [["ordered","Exigir el orden de los puntos"],["showProgress","Mostrar avisos al jugador"],
+            ["showStandings","Mostrar clasificación en partida"]] as const) {
+            const label = document.createElement("label");
+            label.style.cssText = "display:flex;gap:6px;align-items:center;margin:6px 0";
+            const input = document.createElement("input");
+            input.type = "checkbox";
+            input.style.accentColor = "#49dcba";
+            input.checked = values[key] ?? key !== "showStandings";
+            input.onchange = () => this.commit({ ...cfg, options: { ...cfg.options, [key]:input.checked } });
+            label.append(input,text);
+            options.append(label);
+        }
+        const extra = document.createElement("label");
+        extra.append("Señal adicional por vuelta");
+        const signal = document.createElement("input");
+        signal.style.cssText = inputStyle + ";box-sizing:border-box;width:100%;margin-top:4px";
+        signal.maxLength = 64;
+        signal.placeholder = "Opcional";
+        signal.value = values.lapSignal || "";
+        signal.onchange = () => this.commit({ ...cfg, options: { ...cfg.options, lapSignal:signal.value.trim() } });
+        extra.append(signal);
+        options.append(extra);
+        race.append(options);
         renderCircuitDirection(panel, !!cfg.reversed, settings.closed && settings.points.length >= 3,
             reversed => this.commit({ ...cfg, reversed }));
         number("Cantidad automática", cfg.count, maxRoadGates, 1, n => this.commit({ ...cfg, count: Math.round(n) }));
@@ -94,7 +185,7 @@ export class RoadCheckpointPanel {
         inspect.style.background = "#15554c";
         inspect.disabled = !gates.length;
         panel.append(inspect);
-        const points = linkedPoints(this.road.parent as Scene, this.road.userData.uuid)
+        const points = existing
             .sort((a, b) => a.userData.logicProperties.checkpointOrder - b.userData.logicProperties.checkpointOrder);
         if (points.length) {
             const picker = document.createElement("select");
@@ -109,6 +200,7 @@ export class RoadCheckpointPanel {
                 renderCheckpointRoles(roles, [point], () => {
                     picker.options[i]!.text = pointLabel(point, i);
                     this.road.game.broadcastObjectUpdate(point);
+                    if (cfg.autoFlow) syncRaceFlow(game, roadId, cfg);
                     this.road.game.checkpointSystem?.refresh();
                 });
             };

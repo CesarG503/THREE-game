@@ -1,3 +1,4 @@
+import { syncRaceFlow } from "../roads/RoadRaceFlow";
 import { pointLabel, renderCheckpointRoles, renderCircuitDirection } from "./CheckpointRoles";
 import { renderRecoveryPanel } from "./RecoveryPanel";
 import * as THREE from "three";
@@ -100,6 +101,15 @@ export class CheckpointEditor {
         };
         const shared = (patch: Partial<CircuitSettings>) => {
             for (const p of points) Object.assign(p.userData.logicProperties, patch);
+            const cfg = settings?.checkpoints;
+            if (cfg) {
+                if (patch.lapsToWin != null) {
+                    cfg.lapsToWin = patch.lapsToWin;
+                    if (cfg.autoFlow) syncRaceFlow(game, props.roadId!, cfg);
+                } else cfg.options = { ...cfg.options, ...patch };
+                linkedRoad.syncTransformFromMesh(false);
+                game.broadcastObjectUpdate(linkedRoad);
+            }
             commit(points);
         };
         const move = (offset: number) => {
@@ -158,6 +168,9 @@ export class CheckpointEditor {
         content.style.cssText = "display:flex;flex-direction:column;gap:8px";
         box.append(content);
         const drawPoint = () => {
+            const updateRace = () => {
+                if (settings?.checkpoints?.autoFlow) syncRaceFlow(game, props.roadId!, settings.checkpoints);
+            };
             const targets = inspector ? selectedCheckpoints(game, point) : [point];
             const apply = (patch: Partial<Point["userData"]["logicProperties"]>) => {
                 for (const target of targets) Object.assign(target.userData.logicProperties, patch);
@@ -174,9 +187,9 @@ export class CheckpointEditor {
                 apply({ detection: value === "center" ? "center" : "touch" });
             }, [["touch", "Al tocar"], ["center", "Al entrar el centro"]]);
             const checks = row(content);
-            check(checks, "Activo", props.checkpointEnabled, v => { apply({ checkpointEnabled: v }); redraw(); });
+            check(checks, "Activo", props.checkpointEnabled, v => { apply({ checkpointEnabled: v }); updateRace(); redraw(); });
             check(checks, "Usar para reaparecer", props.isCheckpoint, v => { apply({ isCheckpoint: v }); });
-            renderCheckpointRoles(content, targets, () => { commit(targets); redraw(); });
+            renderCheckpointRoles(content, targets, () => { commit(targets); updateRace(); redraw(); });
             field(content, "Señal adicional al pasar", props.pointSignal, v => { props.pointSignal = v; commit(); });
             const dims = point.userData.originalScale;
             const sizes = row(content);
@@ -249,7 +262,8 @@ export class CheckpointEditor {
             const goal = field(content, "Vueltas para ganar (0 = sin límite)", String(props.lapsToWin), value => {
                 const lapsToWin = normalizeLapGoal(value);
                 goal.value = String(lapsToWin);
-                if (lapsToWin !== props.lapsToWin) shared({ lapsToWin });
+                if (lapsToWin === props.lapsToWin) return;
+                shared({ lapsToWin });
             }) as HTMLInputElement;
             goal.type = "number";
             goal.min = "0";

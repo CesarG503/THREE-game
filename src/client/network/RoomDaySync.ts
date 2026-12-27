@@ -18,6 +18,7 @@ export class RoomDaySync {
   private plan?: DayPlan
   private local?: RoomDayCycle
   private localTime = 0
+  private raceSessions = new Map<string, string | null>()
   private received = 0
   private waiting = true
   private requestedPlay?: boolean
@@ -95,8 +96,19 @@ export class RoomDaySync {
     }
   }
 
+  // Undefined = independent practice. Null = this circuit is waiting for Emit.
+  raceSession(id: string) { return this.raceSessions.get(id) }
+
+  localGate(id: string, session: string, point: string, laps: number, receipt: (completed:boolean, place?:number) => void) {
+    if (!this.local) return false
+    this.local.crossGate("local", id, session, point, laps, receipt, this.localTime)
+    return true
+  }
+
   get flowWarning() {
     const blocks: DayBlock[] = (this.logic?.configPanel?.sequenceConfig ?? this.logic?.gameConfig ?? this.game.gameConfig)?.sequences ?? []
+    if (this.net.supportsRoomDay && this.net.flowVersion < 6 && blocks.some(b => b.signalName?.startsWith("raceStart:")))
+      return "Reinicia el servidor actualizado para usar carreras sincronizadas."
     if (blocks.filter((b,i) => !i || b.playStart).length > MAX_THREADS) return "Máximo de 32 inicios simultáneos."
     if (this.net.supportsRoomDay && this.net.flowVersion < 5 && blocks.some(b => b.playStart ||
         b.condition === "players" && (b.metric || b.compare || b.minContenders || b.team || b.role))) {
@@ -224,6 +236,16 @@ export class RoomDaySync {
     if (wasLinked && (state.run !== prev?.run || state.status === "stopped")) this.clear()
     this.state = state
     if (state.plan) this.plan = state.plan
+    if (state.raceSessions) {
+      const sessions = new Map(state.raceSessions)
+      const changed: string[] = []
+      for (const race of this.plan?.races ?? []) {
+        const session = sessions.get(race.id) ?? null
+        if (this.raceSessions.get(race.id) !== session) changed.push(race.id)
+        this.raceSessions.set(race.id, session)
+      }
+      if (changed.length || state.raceResume) this.game.checkpointSystem?.installRaces(changed, state.raceResume)
+    }
     if (state.flow) this.flow = state.flow
     if (state.patch && this.flow) this.merge(state.patch)
     if (state.plan || prev?.status !== state.status) this.install()
@@ -231,6 +253,7 @@ export class RoomDaySync {
   }
 
   private clear() {
+    this.raceSessions.clear()
     this.placements.reset()
     this.flow = undefined
     if (this.linked) this.logic?.stopConfig(true)
@@ -445,6 +468,8 @@ export class RoomDaySync {
         character?.rigidBody?.setLinvel({ x: 0, y: 0, z: 0 }, true)
       }
     } else if (!event.action) {
+      if (event.raceRole && /^team(Win|All):/.test(event.signal))
+        this.game.checkpointSystem?.showTeamResult(event.signal, event.raceRole)
       const previous = this.dispatching
       this.dispatching = event.signal
       try { this.game.emitSignal?.(event.signal) } finally { this.dispatching = previous }

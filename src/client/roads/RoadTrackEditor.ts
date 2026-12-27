@@ -6,6 +6,8 @@ import { RoadBankPanel } from "./RoadBankPanel";
 import { bankAt, checkBanks } from "./RoadBanking";
 import { RoadLoopPanel } from "./RoadLoopPanel";
 import { checkLoops, loopPath } from "./RoadLoops";
+import { linkedPoints } from "./RoadCheckpoints";
+import { roadRaceChanged } from "./RoadRaceFlow";
 import { RoadCheckpointPanel } from "./RoadCheckpointPanel";
 import { RoadEditorContext, roadEditorFrame } from "./RoadEditorContext";
 import { CityStreetEditor, cityMarkingDragType } from "./CityStreetEditor";
@@ -319,8 +321,20 @@ export class RoadTrackEditor {
             this.pristineNewRoad = false;
             this.settings.name = this.trackNameInput.value.trim() || "Pista";
             if (this.currentRoad) {
+                for (const point of linkedPoints(this.game.sceneManager.scene, this.currentRoad.userData.uuid)) {
+                    const props = point.userData.logicProperties;
+                    if (props.circuitName === this.currentRoad.name) props.circuitName = this.settings.name;
+                }
+                if (this.settings.checkpoints?.options?.circuitName === this.currentRoad.name) {
+                    this.settings.checkpoints.options.circuitName = this.settings.name;
+                    this.currentRoad.roadSettings.checkpoints = structuredClone(this.settings.checkpoints);
+                }
                 this.currentRoad.name = this.settings.name;
+                this.currentRoad.roadSettings.name = this.settings.name;
+                this.currentRoad.syncTransformFromMesh(false);
                 this.currentRoad.userData.customName = this.settings.name;
+                this.game.broadcastObjectUpdate?.(this.currentRoad);
+                this.game.constructionMenu?.logicSystem?.configPanel?.flowEditor?.render();
             }
             this.updateRoadSelect();
         };
@@ -571,6 +585,7 @@ export class RoadTrackEditor {
                 this.updateSidebarContent();
                 this.draw2D();
                 this.drawProfile();
+                if (def.id === "checkpoints") this.tabContentArea.scrollIntoView({ block: "start" });
                 if (def.id === "loops" || def.id === "jumps") this.tabContentArea.scrollIntoView({ block: "nearest" });
             };
 
@@ -708,15 +723,18 @@ export class RoadTrackEditor {
         } else if (this.activeTab === "checkpoints" && this.currentRoad) {
             this.checkpointPanel = new RoadCheckpointPanel(this.currentRoad, (x, z) => this.worldToCanvas(x, z), config => {
                 this.pushHistory();
+                const previous = this.settings.checkpoints;
                 this.settings.checkpoints = config;
                 this.currentRoad.roadSettings.checkpoints = structuredClone(config);
                 this.currentRoad.syncTransformFromMesh();
                 this.settings.checkpoints = structuredClone(this.currentRoad.roadSettings.checkpoints);
+                roadRaceChanged(this.currentRoad, previous);
                 this.lastValidSettings = structuredClone(this.settings);
                 this.game.broadcastObjectUpdate?.(this.currentRoad);
                 this.pushHistory();
                 this.showPathMessage("");
                 this.updateSidebarContent();
+                if (!previous?.enabled && config.enabled) this.tabContentArea.scrollIntoView({ block:"start" });
                 this.draw2D();
             }, message => this.showPathMessage(message));
             this.checkpointPanel.render(this.tabContentArea, () => this.playheadNorm, ids => {
@@ -5115,6 +5133,10 @@ export class RoadTrackEditor {
         }
         if (!restorePose) this.settings = this.keepDrawnRoadPosition(this.settings);
         this.currentRoad?.updateRoad(structuredClone(this.settings));
+        if (this.currentRoad && (restorePose || (previous?.points.length < 2) !== (this.settings.points.length < 2))) {
+            roadRaceChanged(this.currentRoad, previous?.checkpoints);
+            if (restorePose) this.game.broadcastObjectUpdate?.(this.currentRoad);
+        }
         this.pointPreviewApplied = false;
         this.invalidateEditorCaches();
         this.renderStructureTimeline(this.getCachedCurveData()?.length || 0);

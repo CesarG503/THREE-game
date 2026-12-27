@@ -150,7 +150,7 @@ export class PlayRoom {
       this.ready.add(id)
       this.transferring.delete(id)
       if(this.started) {
-        const state=this.day.snapshot()
+        const state=this.day.snapshot(Date.now(), id)
         if(state) this.room.sendToPlayer(this.id,id,state)
       }
       if(this.shared && this.rules.mode==="groups") this.enqueue(id,"auto")

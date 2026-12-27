@@ -277,7 +277,7 @@ export class MatchFlowEditor {
     const ids = new Map(this.clipboard.map(b => [b.id,uid()]))
     const left = Math.min(...this.clipboard.map(b => b.x))
     const top = Math.min(...this.clipboard.map(b => b.y))
-    const items = structuredClone(this.clipboard).map(b => ({ ...b, playStart:undefined, id:ids.get(b.id)!, x:b.x-left, y:b.y-top,
+    const items = structuredClone(this.clipboard).map(b => ({ ...b, autoCircuit:undefined, playStart:undefined, id:ids.get(b.id)!, x:b.x-left, y:b.y-top,
       next:ids.get(b.next ?? "") ?? null, alternate:ids.get(b.alternate ?? "") ?? null }))
     this.insert(items, false, this.clipboard.some(b => b.playStart))
   }
@@ -327,12 +327,15 @@ export class MatchFlowEditor {
   }
 
   private summary(b: Block) {
-    const source = this.signals.find(s => s.id === b.listen)
-    const signal = source?.input ? source.name : b.listen || "Elige una señal"
+    const lap = b.listen?.match(/^(lap:.+)\/(\d+)$/)
+    const source = this.signals.find(s => s.id === (lap?.[1] ?? b.listen))
+    const circuit = source?.group === "Circuitos" && source.name.split(" · ")
+    const signal = circuit && circuit.length > 1 ? circuit.slice(1).join(" · ") + (lap ? " " + lap[2] : "") + " · " + circuit[0]
+      : source?.input ? source.name : b.listen || "Elige una señal"
     const limit = waitLimit(b)
     const timing = limit == null ? "∞ · " : limit === 0 ? "Al instante · " : limit + " s · "
     switch (b.type) {
-      case "emit_signal": return b.signalName || "evento"
+      case "emit_signal": return this.signals.find(s => s.start && s.id === b.signalName)?.name || b.signalName || "evento"
       case "time_wait": {
         const n = [b.signalStart, b.signalEnd, ...(b.intervalSignals ?? [])].filter(Boolean).length
         return (b.duration ?? 0) + " s · " + n + (n === 1 ? " pulso" : " pulsos")
@@ -751,7 +754,14 @@ export class MatchFlowEditor {
     }
     const flag = () => input("Propiedad del jugador", b.flag ?? "", v => b.flag = v,"text","Ej. tiene_llave")
     const listen = () => {
-      box.append(signalPicker(this.signals, b.listen ?? "", this.lock, id => this.mutate(() => b.listen = id)))
+      const lap = b.listen?.match(/^(lap:.+)\/(\d+)$/)
+      const signal = lap?.[1] ?? b.listen ?? ""
+      box.append(signalPicker(this.signals, signal, this.lock, id => this.mutate(() => b.listen = id)))
+      if (signal.startsWith("lap:")) {
+        num("Vuelta concreta (0 = todas)", Number(lap?.[2] ?? 0), n => {
+          b.listen = n ? signal + "/" + Math.min(n, 9999) : signal
+        }, 0, true)
+      }
       if (!b.listen) box.append(make("p","mf-warning","Falta seleccionar la señal."))
     }
     const predicate = () => {
@@ -820,7 +830,24 @@ export class MatchFlowEditor {
       else if (b.target === "actor" && !b.trapSignal) note("Usa antes un listener que reciba un pulso de jugador.")
     }
     input("Nombre del bloque",b.label ?? "",v => b.label=v,"text",types[b.type]?.[0])
-    if (b.type === "emit_signal") input("Nombre de la señal",b.signalName ?? "",v => b.signalName=v)
+    if (b.type === "emit_signal") {
+      const targets = this.signals.filter(s => s.start)
+      const target = targets.find(s => s.id === b.signalName)
+      if (targets.length || b.signalName?.startsWith("raceStart:")) {
+        const options: Record<string,string> = { "":"Solo emitir una señal" }
+        for (const s of targets) options[s.id] = s.name
+        if (!target && b.signalName?.startsWith("raceStart:")) options[b.signalName] = "Pista no disponible"
+        select("Iniciar objeto", b.signalName && options[b.signalName] ? b.signalName : "", options, v => {
+          const prior = b.signalName?.slice("raceStart:".length) || b.autoCircuit
+          b.signalName = v || "evento"
+          const condition = this.blocks.find(n => n.id === b.next)
+          if (v && condition?.autoCircuit && condition.autoCircuit === b.autoCircuit && condition.listen)
+            condition.listen = condition.listen.replace(":" + prior, ":" + v.slice("raceStart:".length))
+        })
+      }
+      if (target) note("Inicia la pista desde cero al pasar por este bloque. La condición puede esperar una vuelta, una llegada o una victoria.")
+      else input("Nombre de la señal",b.signalName ?? "",v => b.signalName=v)
+    }
     if (b.type === "logic_trap") {
       targets()
       if (b.target !== "inactive") {

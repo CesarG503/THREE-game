@@ -69,7 +69,7 @@ export function handleJoinRoom(
   const existingPlayers = room.getRoomPlayers(roomId)
   const groundItems = room.getGroundItems(roomId)
 
-  const dayState = session ? undefined : room.days?.get(roomId)?.snapshot()
+  const dayState = session ? undefined : room.days?.get(roomId)?.snapshot(Date.now(), playerId)
   room.addPlayer(roomId, playerId, playerName, position, ws)
 
   if (resume) room.updatePlayer(roomId, playerId, { state: resume.state })
@@ -77,7 +77,7 @@ export function handleJoinRoom(
   // 1. Welcome the newcomer
   room.send(ws, {
     type: "welcome", playerId, playerName, raceSession: room.getRaceSession(roomId), circuitTestSessions: true,
-    resumePosition: resume?.position, resumeToken: ws.resumeToken, daySync: true, matchSync: true, flowVersion: 5, serverTime: Date.now(), dayState,
+    resumePosition: resume?.position, resumeToken: ws.resumeToken, daySync: true, matchSync: true, flowVersion: 6, serverTime: Date.now(), dayState,
   })
 
   session?.join(playerId,resume?.position)

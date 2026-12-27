@@ -209,7 +209,17 @@ export class MatchFlow {
     if (this.eliminated.delete(id)) this.changed = this.dirtyPlayers = true
   }
 
-  signal(id: string, actor?: string) {
+  // Lap, arrival and winner describe a single crossing. Deliver all its
+  // signals before a matching lane can end or restart the race.
+  raceSignals(signals: string[], actor: string, role: string) {
+    this.busy = true
+    try {
+      for (const id of signals) this.signal(id, actor, role)
+    } finally { this.busy = false }
+    this.settle()
+  }
+
+  signal(id: string, actor?: string, raceRole?: string) {
     if (!id) return
     this.heard.set(id, { count: (this.heard.get(id)?.count ?? 0) + 1, at: this.time, actor, serial: ++this.serial })
     if (actor) {
@@ -225,7 +235,7 @@ export class MatchFlow {
       if (this.motions[i]!.pulse(id, this.time)) this.dirtyRoutes.add(i)
     }
     this.changed = true
-    this.send({ signal: id, actor })
+    this.send({ signal: id, actor, ...(raceRole ? {raceRole} : {}) })
     if (!this.busy && this.started) this.settle()
   }
 

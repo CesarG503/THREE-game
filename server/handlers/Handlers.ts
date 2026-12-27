@@ -228,6 +228,17 @@ export function registerHandlers(router: MessageRouter): void {
     // The sender receives the same timestamp as the other racers.
     if (msg.actionType === "checkpointProgress" && typeof data?.pointId === "string" && data?.state) {
       lastCheckpointStamp = Math.max(Date.now(), lastCheckpointStamp + 1)
+      const day = room.days?.get(roomId)
+      if (typeof data.id === "string" && day?.managesRace(data.id)) {
+        const stamp = lastCheckpointStamp
+        day.crossGate(playerId, data.id, data.state.session, data.pointId, data.state.laps, (completed, finishPlace) => {
+          room.broadcast(roomId, {
+            type: "playerAction", playerId, actionType: msg.actionType,
+            data: { ...data, completed, receipt: true, state: { ...data.state, passedAt: stamp, finishPlace } }
+          })
+        })
+        return
+      }
       const finishPlace = data.editor === false && data.completed === true &&
         typeof data.id === "string" && data.id.length <= 128 &&
         data.state.session === room.getRaceSession(roomId) &&
@@ -381,11 +392,11 @@ export function registerHandlers(router: MessageRouter): void {
     room.days.get(roomId)?.pulse(msg.signal, playerId, msg.run, now)
   })
 
-  router.register<MatchSync>("matchSync", ({ ws, roomId, room }, msg) => {
+  router.register<MatchSync>("matchSync", ({ ws, roomId, room, playerId }, msg) => {
     if (!Number.isSafeInteger(msg.id)) return
     ws.matchHidden = true
     if (msg.hidden) return
-    const state = room.days.get(roomId)?.snapshot()
+    const state = room.days.get(roomId)?.snapshot(Date.now(), playerId)
     ws.matchHidden = false
     room.send(ws, { type: "matchSynced", id: msg.id, state, serverTime: Date.now(), players: room.getRoomPlayers(roomId) })
   })

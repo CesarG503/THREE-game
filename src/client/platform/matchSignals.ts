@@ -3,10 +3,11 @@ import { placementPlan, RANDOM_AREA } from "../placement/RandomArea"
 import { flowGraph, isSignalTrap } from "../../../server/shared/flowGraph"
 import type { DayBlock, DayPlan } from "../../../server/shared/daySync"
 import type { MotionPlan } from "../../../server/shared/motionClock"
-import { checkpointSignals } from "../checkpoints/CheckpointCircuit"
+import type { RacePlan } from "../../../server/shared/circuitRace"
+import { checkpointSignals, circuits, requiredForLap } from "../checkpoints/CheckpointCircuit"
 import { environmentSignals } from "./dayCycle"
 
-export interface MatchSignal { id: string; name: string; group: string; input: boolean; once?: boolean }
+export interface MatchSignal { id: string; name: string; group: string; input: boolean; start?: boolean; once?: boolean }
 
 export function matchSignals(game: any, blocks: DayBlock[] = []) {
   const list = new Map<string, MatchSignal>()
@@ -30,7 +31,9 @@ export function matchSignals(game: any, blocks: DayBlock[] = []) {
       add(p.lapSignal, p.lapSignal, "Circuitos", true)
     }
   })
-  if (scene) for (const { id, name } of checkpointSignals(scene)) add(id, name, "Circuitos", true)
+  if (scene) for (const s of checkpointSignals(scene, game.playerConfigManager?.profiles)) {
+    list.set(s.id, { ...s, name: s.start ? "Iniciar · " + s.name : s.name, group: "Circuitos", input:true })
+  }
   for (const [id, name] of [["player_death", "Muerte"], ["death_report","Reporte"], ["death_switch_loadout","Cambio de equipo"], ["player_respawn","Reaparición"]]) {
     add(id, name, "Jugador", true)
   }
@@ -52,12 +55,24 @@ function names(ids: any[], single?: string) {
     .filter(v => typeof v === "string" && v.length)
 }
 
-export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "teams" | "inputs" | "once" | "motions" | "placements" | "blocks" | "logicDeath"> {
+export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "races" | "teams" | "inputs" | "once" | "motions" | "placements" | "blocks" | "logicDeath"> {
   const graph = flowGraph(blocks)
   const active = graph.blocks.filter((_, i) => graph.reachable.has(i))
   const signals = matchSignals(game, active)
   const motions: MotionPlan[] = []
   const scene = game.sceneManager?.scene
+  const races: RacePlan[] = []
+  const scheduled = active.some(b => (b.type === "emit_signal" || b.type === "start_signal") && b.signalName?.startsWith("raceStart:"))
+  if (scene) for (const [id,group] of circuits(scene)) {
+    const route = group.filter(requiredForLap)
+    if (!route.length) continue
+    const props = route[0]!.userData.logicProperties
+    const aliases = route.filter(p => !!p.userData.logicProperties.pointSignal)
+    races.push({ id, onLap:props.lapSignal || undefined,
+      onGate:aliases.length ? Object.fromEntries(aliases.map(p => [p.userData.uuid,p.userData.logicProperties.pointSignal])) : undefined,
+      gates:route.map(p => p.userData.uuid), goal:props.lapsToWin, ordered:props.ordered,
+      loop:!!props.startFinish, wait:scheduled })
+  }
   const points = new Map<string, {x: number; y: number; z: number}>()
   for (const obj of scene?.children ?? []) {
     const { uuid, logicProperties: p } = obj.userData
@@ -96,6 +111,7 @@ export function matchPlan(game: any, blocks: DayBlock[]): Pick<DayPlan, "teams" 
   }
   for (const m of motions) for (const id of [...m.toggle,...m.start,...m.steps.flatMap(s => s.wait)]) wanted.add(id)
   return {
+    races: races.length ? races : undefined,
     teams: active.some(b => b.condition === "players") ? teamAssignments(game.playerConfigManager?.assignments) : undefined,
     logicDeath, placements: placements.length ? placements : undefined,
     inputs: signals.filter(s => s.input && (s.once || wanted.has(s.id)) && !["kill_player","trap_kill","checkpoint","set_checkpoint"].includes(s.id)).map(s => s.id),

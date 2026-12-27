@@ -16,7 +16,7 @@ export function switchEditorSpace({room,ws,roomId,playerId}:HandlerContext,msg:E
   if(position && [position.x,position.y,position.z].every(Number.isFinite))
     room.updatePlayer(target,playerId,{position})
   room.send(ws,{type:"editorSpaceReady",space:msg.space,serial:msg.serial,
-    raceSession:room.getRaceSession(target),state:room.days.get(target)?.snapshot()})
+    raceSession:room.getRaceSession(target),state:room.days.get(target)?.snapshot(Date.now(), playerId)})
   room.syncParty(target,[playerId])
 }
 

@@ -629,7 +629,7 @@ export class LogicSequenceEditor {
             }
 
             if (type === 'collision') {
-                for (const { id, name } of checkpointSignals(this.game.sceneManager.scene)) {
+                for (const { id, name } of checkpointSignals(this.game.sceneManager.scene, this.game.playerConfigManager?.profiles)) {
                     items.push({ userData: { uuid: id, logicProperties: { name } } })
                 }
             }

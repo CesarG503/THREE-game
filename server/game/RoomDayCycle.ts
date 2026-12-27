@@ -1,3 +1,4 @@
+import { CircuitRaces, validRaces } from "../shared/circuitRace.js"
 import { flowGraph } from "../shared/flowGraph.js"
 import { MatchFlow, validFlow, type Participant, type Output } from "../shared/MatchFlow.js"
 import { DaySchedule, type ScheduleProfile, type StateSignal } from "../shared/daySchedule.js"
@@ -29,7 +30,7 @@ export function validPlan(p?: DayPlan): p is DayPlan {
       previous = k.time
     }
   }
-  if (!ids.has(p.activeId) || !validFlow(p)) return false
+  if (!ids.has(p.activeId) || !validRaces(p.races) || !validFlow(p)) return false
   const { reachable } = flowGraph(p.blocks)
   return p.blocks.every((b, i) => !reachable.has(i) ||
     validName(b.signalName) && validName(b.signalStart) && validName(b.signalEnd) && validName(b.message) &&
@@ -46,6 +47,7 @@ export class RoomDayCycle {
   private status: DayState["status"] = "stopped"
   private at = 0
   private lastUpdate = 0
+  private races?: CircuitRaces
   private flow?: MatchFlow
   private total = 0
   private interval?: ReturnType<typeof setInterval>
@@ -65,6 +67,7 @@ export class RoomDayCycle {
   }
 
   private output = (event: Output) => {
+    if (!event.action) this.races?.start(event.signal)
     this.broadcast({ type: "daySignal", run: this.run, sequence: ++this.sequence, serverTime: this.at, ...event })
   }
 
@@ -79,6 +82,7 @@ export class RoomDayCycle {
       type: "dayState", revision: this.revision, run: this.run, sequence: this.sequence,
       status: this.status, serverTime: this.at, seed: this.clock.seed, day: this.clock.day, hour: this.clock.hour,
       profileId: this.clock.pick(this.clock.day).id, currentIndex: main?.index ?? this.flow?.lastIndex ?? 0, timer: main ? (main.held ?? this.total) - main.at : 0,
+      raceSessions: full || this.races?.changed ? this.races?.sessions() : undefined,
       flow: full ? this.flow?.view() : undefined,
       patch: !full && this.flow?.changed ? this.flow.patch() : undefined,
       totalTime: this.total, ...(full ? { plan: this.plan } : {})
@@ -86,15 +90,18 @@ export class RoomDayCycle {
   }
 
   // Called before attaching a newcomer, so even events due this tick go only to existing peers.
-  snapshot(now = Date.now()) {
+  snapshot(now = Date.now(), player?: string) {
     if (!this.plan) return
     this.tick(now)
-    return this.state(true)
+    const state = this.state(true)
+    if (player && this.races) state.raceResume = this.races.resume(player)
+    return state
   }
 
   private publish(full = false) {
     this.lastUpdate = this.at
     this.broadcast(this.state(full))
+    if (this.races) this.races.changed = false
     this.flow?.published()
   }
 
@@ -108,6 +115,7 @@ export class RoomDayCycle {
       if (action === "play" && (this.status === "paused" || this.status === "playing") && this.plan.linked === plan.linked) return
       this.dispose()
       this.plan = plan
+      this.races = plan.linked && plan.races?.length ? new CircuitRaces(plan.races, plan.inputs) : undefined
       this.flow = plan.linked ? new MatchFlow(plan, this.players, this.output) : undefined
       this.clock = new DaySchedule(plan.profiles, action === "edit" ? "single" : plan.mode, plan.activeId, plan.startHour)
       this.status = action === "edit" ? "stopped" : "playing"
@@ -158,15 +166,32 @@ export class RoomDayCycle {
   private stop() {
     this.dispose()
     this.status = "stopped"
-    this.flow = undefined
+    this.flow = this.races = undefined
     this.total = 0
     this.clock.seek(0, this.plan.linked ? this.plan.startHour : 12)
     this.revision++
     this.publish()
   }
 
+  managesRace(id: string) { return this.races?.has(id) === true }
+
+  crossGate(player: string, id: string, session: string, gate: string, laps: number,
+            receipt: (completed: boolean, place?: number) => void, now = Date.now()) {
+    if (this.status !== "playing" || !this.races || !this.flow) return
+    this.tick(now)
+    if (this.status !== "playing") return
+    const result = this.races.cross(player, id, session, gate, laps, this.players())
+    if (!result) return
+    // Deliver the official rank before the victory path can end the match.
+    receipt(result.completed, result.finishPlace)
+    if (result.signals.length) {
+      this.flow.raceSignals(result.signals, player, result.role)
+      this.flush()
+    }
+  }
+
   pulse(signal: string, playerId: string, run: number, now = Date.now()) {
-    if (this.run !== run || this.status !== "playing" || !this.flow) return
+    if (this.races?.hasResult(signal) || this.run !== run || this.status !== "playing" || !this.flow) return
     this.tick(now)
     if (this.status === "playing" && this.flow.input(signal, playerId)) this.flush()
   }

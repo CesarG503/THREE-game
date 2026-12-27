@@ -139,6 +139,7 @@ export function isMobileTouchDevice(): boolean {
 }
 export class GameHUD {
     private paintWidget?:HTMLElement;
+    private hasFarmingCounters = true;
     private raceWidgets = new Map<RaceHUDId, HTMLElement>();
     private standings: RaceCard[] = [];
     private direction?: RaceDirection;
@@ -1353,6 +1354,9 @@ export class GameHUD {
         }
 
         const activeGroups = getActiveFarmingGroups(game);
+        // Runs every frame, and measuring the screen for no counter costs as much as for ten.
+        if (!activeGroups.length && !this.hasFarmingCounters) return;
+        this.hasFarmingCounters = activeGroups.length > 0;
 
         // 1. Remove counters for groups that are no longer active
         const activeGroupIds = new Set(activeGroups.map(g => g.groupId));

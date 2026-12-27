@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { DEFAULT_MAP_DISTANCE, mapViewDistance, MAX_MAP_DISTANCE } from "../map/MapVisualZones";
 import { impactResources } from "../weapons/ShotVfx";
 import { liquidControls } from "./LiquidControls";
 import { blastControls, effectScale } from "./BlastControls";
@@ -1909,6 +1910,13 @@ export class ConstructionMenu {
         rowShadowQuality.appendChild(this.selectShadowQuality);
         rowLighting.appendChild(rowShadowQuality);
 
+        const distance = buildSliderRow("Ver el mapa hasta (más lejos es más pesado):", 40, MAX_MAP_DISTANCE, 20, DEFAULT_MAP_DISTANCE, " m", (v) => {
+            this.game.updateEnvironmentConfig({ viewDistance: v });
+        });
+        distance.slider.setAttribute("aria-label", "Ver el mapa hasta");
+        this.viewDistanceRow = distance;
+        rowLighting.appendChild(distance.row);
+
         // Sun/Moon trajectory controls (shared by shader skies and skyboxes)
         const rowSunPositionGroup = document.createElement("div");
         rowSunPositionGroup.style.cssText = "display: flex; flex-direction: column; gap: 8px; padding: 8px 0; margin-top: 2px;";
@@ -3696,6 +3704,10 @@ export class ConstructionMenu {
         // ------------------ New Lighting Controls Refresh ------------------
         if (this.selectLightMode) this.selectLightMode.value = selectedConfig.lightMode || config.lightMode || "day";
         if (this.selectShadowQuality) this.selectShadowQuality.value = config.shadowQuality || "medium";
+        if (this.viewDistanceRow) {
+            const metres = mapViewDistance(config.viewDistance) ?? DEFAULT_MAP_DISTANCE;
+            this.viewDistanceRow.slider.value = String(metres); this.viewDistanceRow.valSpan.textContent = `${metres} m`;
+        }
 
         if (this.checkSolarVisual) this.checkSolarVisual.checked = config.enableSolarVisual !== false;
         this.solarVisualEditor?.refresh();

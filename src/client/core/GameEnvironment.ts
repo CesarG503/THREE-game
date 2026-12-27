@@ -33,6 +33,9 @@ export function updateEnvironmentLighting(this: any) {
 	if (!this.environmentConfig) return;
 	if (this.sceneManager && this.sceneManager.updateLightingAndSky) {
 		this.sceneManager.updateLightingAndSky(this.environmentConfig);
+		// The player's slider starts from what this map asks for.
+		const slider = typeof document === "undefined" ? null : document.getElementById("graphics-render-distance") as HTMLInputElement | null, shown = slider && document.getElementById("graphics-render-distance-val");
+		if (slider && shown && this.sceneManager.currentRenderDistance === undefined) shown.textContent = slider.value = String(this.sceneManager.mapDistance);
 	}
 }
 

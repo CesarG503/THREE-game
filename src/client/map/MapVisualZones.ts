@@ -6,6 +6,13 @@ const CELL = 48;
 const KEEP_MS = 3000;
 const CHECK_MS = 100;
 export const DEFAULT_MAP_DISTANCE = 160;
+/** The camera of the game sees no further. */
+export const MAX_MAP_DISTANCE = 1000;
+/** What a map saved as its viewing distance, in metres; undefined when it says nothing usable. */
+export function mapViewDistance(value: unknown): number | undefined {
+  const metres = typeof value === "number" ? value : NaN;
+  return Number.isFinite(metres) && metres > 0 ? Math.min(MAX_MAP_DISTANCE, Math.max(40, metres)) : undefined;
+}
 
 type Bounds = {
   box: THREE.Box3; transform: THREE.Matrix4; geometry?: THREE.BufferGeometry;

@@ -8,6 +8,8 @@ const seconds = Number(process.env.SECONDS_PER_RUN ?? 10), auth = await account(
 const browser = await launch();
 for (const scene of scenes.split(",")) for (let round = 1; round <= Number(rounds); round++) for (const [side, base] of round % 2 ? sides : [...sides].reverse()) {
 	const [slug, mode = "play"] = scene.split("@"), page = await open(browser, base, `/${mode}/${slug}`, { auth });
+	// Where a map starts, a house or a tree may have been put on top of the player, and being inside a wall costs 5 to 18 ms per frame.
+	await page.evaluate(() => window.__viperGame.character.rigidBody.setTranslation({ x: -14, y: 0.6, z: 14 }, true));
 	const before = machine(), result = await page.evaluate(probe, { seconds, warmup: 8, path: PATHS[slug] ?? around(16, 7), scale: 1 });
 	all.push({ escena: scene, version: side, vuelta: round, resolucion: "1280x720", cargaMs: page.loadMs, ...result, errores: page.errors.slice(0, 3), equipo: before });
 	writeFileSync(out, JSON.stringify(all, null, 1));

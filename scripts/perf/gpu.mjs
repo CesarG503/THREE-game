@@ -27,6 +27,9 @@ try {
 				for (const batch of zones.still?.batches?.values() ?? []) { const twin = Object.create(batch.mesh); Object.defineProperties(twin, { material: { value: flat, writable: true }, renderOrder: { value: -1000, writable: true }, castShadow: { value: false, writable: true }, parent: { value: sm.scene, writable: true }, visible: { get: () => batch.mesh.visible, set() {} } }); sm.scene.children.push(twin); twins.push(twin); }
 				return () => { for (const t of twins) sm.scene.children.splice(sm.scene.children.indexOf(t), 1); flat.dispose(); };
 			},
+			"sin cielo": () => { const sky = sm.sunMoonVisual.atmosphere, was = sky.visible, layer = sky.layers.mask; sky.layers.mask = 0; return () => { sky.layers.mask = layer; sky.visible = was; }; },
+			// The same again: how far it falls from the first says how much to trust the rest.
+			"completo otra vez": () => () => {},
 			"mitad de pixeles": () => { r.setPixelRatio(0.42); sm.cameraShaders.resize(innerWidth, innerHeight); return () => { r.setPixelRatio(0.6); sm.cameraShaders.resize(innerWidth, innerHeight); }; },
 		};
 		const animate = game.animate; let sink = null;
@@ -38,7 +41,7 @@ try {
 			for (let round = 0; round < 3; round++) for (const [label, set] of Object.entries(cases)) {
 				const undo = set(); await wait(5); sink = []; await wait(9); const qs = sink; sink = null; await wait(4);
 				for (const q of qs) if (gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) (seen[label] ??= []).push(gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6);
-				undo();
+				undo(); if (label === "mitad de pixeles") await wait(25);
 			}
 			out[name] = Object.fromEntries(Object.entries(seen).map(([k, l]) => [k, +median(l).toFixed(1)]));
 		}

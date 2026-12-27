@@ -1,4 +1,4 @@
-import { DEFAULT_MAP_DISTANCE, MapVisualZones } from "../map/MapVisualZones";
+import { DEFAULT_MAP_DISTANCE, mapViewDistance, MapVisualZones } from "../map/MapVisualZones";
 import { trackEngine } from "../platform/telemetry";
 import {updateSubsurface} from "../fx/SubsurfaceMaterial";
 import { AnimatedTextureRuntime } from "../fx/AnimatedTextureRuntime";
@@ -27,7 +27,9 @@ export class SceneManager {
   container: HTMLElement | null;
   scene: THREE.Scene;
   mapZones: MapVisualZones;
-  get mapDistance() { return this.currentRenderDistance ?? DEFAULT_MAP_DISTANCE; }
+  /** The player's own setting, or what the map asks for, or the usual. */
+  get mapDistance() { return this.currentRenderDistance ?? this.savedDistance ?? DEFAULT_MAP_DISTANCE; }
+  private savedDistance: number | undefined;
   camera: THREE.PerspectiveCamera;
   renderer: THREE.WebGLRenderer;
   animatedTextures: AnimatedTextureRuntime;
@@ -69,6 +71,9 @@ export class SceneManager {
   private renderScale = 1;
   private frameMsAverage = 16.7;
   private lastRenderScaleChange = 0;
+  /** A larger image that turned out too heavy is not tried again at once: every change stops the game for a moment. */
+  private lastRaise = -Infinity;
+  private raiseWait = 1200;
 
   constructor(containerId: any) {
     this.container = document.getElementById(containerId);
@@ -455,6 +460,10 @@ export class SceneManager {
     else if (this.frameMsAverage > 32) next = Math.max(0.65, Math.round((next - 0.1) * 100) / 100);
     else if (this.frameMsAverage < 20) next = Math.min(1, Math.round((next + 0.1) * 100) / 100);
     if (next === this.renderScale) return;
+    if (next > this.renderScale) {
+      if (now - this.lastRenderScaleChange < this.raiseWait) return;
+      this.lastRaise = now;
+    } else this.raiseWait = now - this.lastRaise < 10000 ? Math.min(60000, Math.max(5000, this.raiseWait * 2)) : 1200;
     this.renderScale = next;
     this.lastRenderScaleChange = now;
     this.renderer.setPixelRatio(next);
@@ -478,6 +487,7 @@ export class SceneManager {
 
   updateLightingAndSky(config: any) {
     if (!config) return;
+    this.savedDistance = mapViewDistance(config.viewDistance);
     this.savedLandscape = config.landscape3d ?? null;
     this.refreshLandscape();
 

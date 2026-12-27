@@ -6,6 +6,9 @@ import { payloadBounds, placePayload } from "./placePayload";
 
 type Options = { name: string; payload: DuplicateCommandPayload; onConfirm: (payload: DuplicateCommandPayload) => void; onCancel: () => void };
 
+/** Metres from the middle to a corner from which a prefab is a place to be in, not a thing to look at. */
+const CITY_REACH = 250;
+
 export class PrefabPlacement {
 	active = false;
 	private options!: Options;
@@ -133,10 +136,10 @@ export class PrefabPlacement {
 		}
 		if (performance.now() - this.lastWarning >= 150) { this.lastWarning = performance.now(); this.checkWarnings(); }
 	}
-	/** A building aimed at the ground close by would land around the creator: it stops in front of them. */
+	/** A building aimed at the ground close by would land around the creator: it stops in front of them. A city does not: it would start kilometres away. */
 	private clearOfCreator(point: THREE.Vector3): THREE.Vector3 {
 		const me = this.game.editorView?.active ? this.game.editorView.position : this.game.character?.getPosition?.(), reach = Math.hypot(this.bounds.max.x - this.bounds.min.x, this.bounds.max.z - this.bounds.min.z) / 2;
-		if (!me || reach < 2) return point;
+		if (!me || reach < 2 || reach > CITY_REACH) return point;
 		const away = new THREE.Vector3(point.x - me.x, 0, point.z - me.z);
 		if (away.length() >= reach + 1) return point;
 		if (away.lengthSq() < 0.01) this.game.sceneManager.camera.getWorldDirection(away).setY(0);

@@ -242,7 +242,7 @@ export class DuplicateCommand implements EditorCommand {
 				try { this.game.deleteObjectByUuid(objData.uuid); } catch (_) {}
 			}
 		});
-		for (const nodeData of this.payload.hierarchyNodes) {
+		for (const nodeData of [...this.payload.hierarchyNodes].reverse()) {
 			try { this.hierarchy.removeNode(nodeData.id, false); } catch (_) {}
 			if (nodeData.isGroup && this.groupManager) {
 				try { this.groupManager.removeGroupProxy(nodeData.id); } catch (_) {}

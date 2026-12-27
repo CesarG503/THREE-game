@@ -35,6 +35,8 @@ export function payloadBounds(objects: DuplicateCommandPayload["objectsData"]): 
 	for (const object of objects) {
 		const s = object.originalScale;
 		const half = new THREE.Vector3(Math.abs(s?.x ?? 1), Math.abs(s?.y ?? 1), Math.abs(s?.z ?? 1)).multiplyScalar(0.5);
+		// A ramp runs along its x, and what it is given as x is its width.
+		if (object.type === "ramp") half.set(half.z, half.y, half.x);
 		const box = new THREE.Box3(half.clone().negate(), half);
 		const transform = new THREE.Matrix4().compose(
 			new THREE.Vector3(object.pos.x, object.pos.y, object.pos.z),

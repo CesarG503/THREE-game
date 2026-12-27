@@ -2390,7 +2390,8 @@ export class EditorExplorer {
 
 			// Preparation must not leave an instance or hierarchy behind before confirmation.
 			const hierarchyNodes = this.hierarchy.getAllNodes().filter((n) => n.metadata?.prefabInstanceId === result.instanceId).map((n) => n.toJSON());
-			for (const node of hierarchyNodes) this.hierarchy.removeNode(node.id, false);
+			// From the last to the first: taking a group out before its pieces would move all of them up, one by one.
+			for (const node of [...hierarchyNodes].reverse()) this.hierarchy.removeNode(node.id, false);
 			this.prefabManager.removeInstance(result.instanceId);
 			const payload = { hierarchyNodes, objectsData, rootNodeIds: [result.rootNodeId] };
 			const insert = (placed: typeof payload) => {

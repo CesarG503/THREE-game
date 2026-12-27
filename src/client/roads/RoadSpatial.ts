@@ -3,13 +3,15 @@ import * as THREE from "three";
 // A cell owns whole triangles. Its actual bounds include all three vertices,
 // even on long diagonals, at tile seams and on the underside of a loop.
 const CELL = 48;
+/** Every cell in view is one draw. A road network as large as a city leaves a handful of faces in each, so its cells grow until they hold about this many. */
+const CELL_FACES = 256, LARGEST_CELL = 384;
 export const MIN_ROAD_FACES = 2048;
 
 type Cell = { indices: number[]; box: THREE.Box3 };
 const BLOCK_SIZE = 128 * 3; // index entries in a leaf of the picking hierarchy
 
 export function roadCells(position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
-    index?: ArrayLike<number> | null, blocks?: THREE.Box3[]) {
+    index?: ArrayLike<number> | null, blocks?: THREE.Box3[], size = CELL) {
     const cells = new Map<number, Cell>();
     const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
     const count = index?.length ?? position.count;
@@ -22,9 +24,9 @@ export function roadCells(position: THREE.BufferAttribute | THREE.InterleavedBuf
             if (i % BLOCK_SIZE === 0) blocks.push(new THREE.Box3());
             blocks[blocks.length - 1]!.expandByPoint(a).expandByPoint(b).expandByPoint(c);
         }
-        const x = Math.round((a.x + b.x + c.x) / (3 * CELL));
-        const y = Math.round((a.y + b.y + c.y) / (3 * CELL));
-        const z = Math.round((a.z + b.z + c.z) / (3 * CELL));
+        const x = Math.round((a.x + b.x + c.x) / (3 * size));
+        const y = Math.round((a.y + b.y + c.y) / (3 * size));
+        const z = Math.round((a.z + b.z + c.z) / (3 * size));
         const key = (x * 65536 + y) * 65536 + z;
         let cell = cells.get(key);
         if (!cell) {
@@ -45,7 +47,9 @@ export function partitionRoad(mesh: THREE.Mesh) {
     const position = source.getAttribute("position");
     if (!position || (source.index?.count ?? position.count) < MIN_ROAD_FACES * 3) return;
     const blocks: THREE.Box3[] = [];
-    const cells = roadCells(position, source.index?.array, blocks);
+    let cells = roadCells(position, source.index?.array, blocks);
+    const faces = (source.index?.count ?? position.count) / 3 / cells.size;
+    if (cells.size > 64 && faces < CELL_FACES) cells = roadCells(position, source.index?.array, undefined, Math.min(LARGEST_CELL, CELL * Math.sqrt(CELL_FACES / faces)));
     const ranges = [];
     for (let i = 0; i < blocks.length; i += 16) {
         const box = new THREE.Box3(), end = Math.min(i + 16, blocks.length);

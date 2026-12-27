@@ -272,7 +272,12 @@ export class RoomMaps {
         if(!affectsLobby)return
       }
     }
-    if(message.type==="gameConfigUpdate")g.constructionMenu.gameConfigPanel?.refreshProfiles()
+    if(message.type==="gameConfigUpdate"){
+      const panel=g.constructionMenu.gameConfigPanel
+      const editing=panel?.profileId
+      panel?.refreshProfiles()
+      if(editing)panel.flowEditor?.render()
+    }
     this.refreshSpawnPanel()
   }
   private ensureLobby(){

@@ -111,6 +111,7 @@ export class RoomDaySync {
       return "Actualiza el servidor para usar consultas y órdenes de pintura."
     if (this.net.supportsRoomDay && this.net.flowVersion < 6 && blocks.some(b => b.signalName?.startsWith("raceStart:")))
       return "Reinicia el servidor actualizado para usar carreras sincronizadas."
+    if (blocks.length > 512) return "Máximo de 512 bloques entre el mapa y la configuración."
     if (blocks.filter((b,i) => !i || b.playStart).length > MAX_THREADS) return "Máximo de 32 inicios simultáneos."
     if (this.net.supportsRoomDay && this.net.flowVersion < 5 && blocks.some(b => b.playStart ||
         b.condition === "players" && (b.metric || b.compare || b.minContenders || b.team || b.role))) {

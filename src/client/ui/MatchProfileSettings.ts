@@ -1,6 +1,7 @@
 import { groupBadge, roleBadge } from "./SpawnBadges"
 import type { Spawn } from "../../../server/shared/playRoom"
 import { groupId, profileSlots, teamSlots, spawnGroups, playableRoads, matchPresets, teamPreset, type MatchProfile, type MatchPreset } from "../platform/matchProfiles"
+import { profileFlow } from "../platform/profileFlow"
 import { spawns } from "../platform/roomMaps"
 
 const node=<K extends keyof HTMLElementTagNameMap>(type:K,text="")=>{
@@ -165,6 +166,7 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
         save()
       }))
   }
+  const flow=profileFlow(map.gameConfig.sequences,current)
   const slots=profileSlots(current,bases)
   const total=slots.reduce((n,row)=>n+row.capacity,0)
   const manager=g.playerConfigManager,roles=manager.profiles
@@ -231,7 +233,7 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
     }
   }else if(!rules){
     info("El lápiz cambia el nombre en todo el mapa. Las plazas, el equipo y el rol se ajustan solo para esta configuración.")
-    const teamGame=current.sequences.some(b=>b.metric==="aliveTeams") || new Set(slots.map(s=>s.team).filter(Boolean)).size===2
+    const teamGame=flow.blocks.some(b=>b.metric==="aliveTeams") || new Set(slots.map(s=>s.team).filter(Boolean)).size===2
     const active=bases.filter(b=>!b.fallback)
     if(teamGame && total>=2 && total%2===0 && active.length>=2){
       const uniqueRoles=(rows:typeof slots|typeof bases)=>new Set(rows.map(b=>b.role).filter(id=>id && manager.getProfile(id))).size
@@ -324,14 +326,18 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
       save()
     }))
   }
-  if(current.sequences.some(b=>b.metric==="aliveTeams") && new Set(slots.map(s=>s.team).filter(Boolean)).size<2)
+  if(flow.blocks.some(b=>b.metric==="aliveTeams") && new Set(slots.map(s=>s.team).filter(Boolean)).size<2)
     info("La condición de victoria por equipos necesita dos equipos distintos. Ajusta los equipos o edita el flujo.",true)
-  if(total<2 && current.sequences.some(b=>(b.minContenders??0)>total))
+  if(total<2 && flow.blocks.some(b=>(b.minContenders??0)>total))
     info("El mínimo de la condición supera el tamaño del grupo.",true)
+  if(flow.adapted) info(total===1 ? "Una plaza · La partida termina al caer el único jugador." :
+    "Sin dos equipos completos · Gana el último jugador vivo. Asigna equipos para volver a la victoria por equipo.")
   if(seats)return box
+  const inherited=flow.blocks.filter(b=>flow.base.has(b.id)).length
+  info("Secuencias · "+inherited+" del mapa principal y "+(flow.blocks.length-inherited)+" de esta configuración. Los cambios aquí son locales.")
   const actions=node("div")
   actions.className="rs-presets"
-  actions.append(action("Editar secuencias · "+current.sequences.length,()=>group?.editFlow?group.editFlow(current.id):panel.editProfile(current.id,!!group)),
+  actions.append(action("Editar secuencias · "+flow.blocks.length,()=>group?.editFlow?group.editFlow(current.id):panel.editProfile(current.id,!!group)),
     action("Duplicar",()=>add({...structuredClone(current),onePerPoint:false,slots:structuredClone(slots),id:crypto.randomUUID()})))
   if(used.length===(group?0:1))actions.append(action("Eliminar",()=>{
     if(!confirm("¿Eliminar "+current.name+" y sus secuencias? Se conservarán los spawns."))return

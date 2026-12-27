@@ -5077,7 +5077,70 @@ test('portal profiles edit distinct graphs and show the same markers on the lobb
   await expect(ui.locator('.rs-preview td:nth-child(2)')).toHaveText(['Mar','Ámbar']);
 });
 
-test('portal profiles block an outsider, reopen, then load only the selected graph and assigned roles',async({page,context},info)=>{
+test('portal inheritance displays the map, isolates edits and runs victory alongside startup',async({page},info)=>{
+  await page.setViewportSize({width:1440,height:960});
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu'), flow=menu.locator('.match-flow');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const ids=await page.evaluate(()=>{
+    const g=(window as any).game,p=g.constructionMenu.gameConfigPanel,c=p.logicSystem.gameConfig;
+    c.sequences=[{id:'play',type:'emit_signal',signalName:'mapa',next:'clock'},
+      {id:'clock',type:'time_wait',duration:90},
+      {id:'more',type:'emit_signal',playStart:true,signalName:'luces',x:0,y:160}];
+    const profiles=c.serverSettings.matchProfiles=['pairs','duel'].map(name=>g.roomMaps.createProfile(name));
+    p.editProfile(profiles[0].id);
+    return profiles.map(m=>m.id);
+  });
+  const pick=menu.getByLabel('Secuencias de la configuración');
+  const timer=flow.locator('[data-id=clock]');
+  await expect(flow.locator('[data-origin=Mapa]')).toHaveCount(3);
+  await expect(flow.locator('[data-origin=Victoria]')).toHaveCount(3);
+  await expect(flow.locator('.mf-extra')).toHaveCount(2);
+  await timer.locator('b').click();
+  await flow.getByLabel('Duración en segundos').fill('43');
+  await flow.getByLabel('Duración en segundos').press('Tab');
+  await expect(timer).toHaveAttribute('data-origin','Ajustado');
+  await expect(timer).toContainText('43 s');
+  await flow.locator('[data-id=victory] b').click();
+  await flow.getByLabel('Comparación').selectOption('==');
+  await page.screenshot({path:info.outputPath('inheritance.png')});
+  await menu.getByTitle('Iniciar Simulación',{exact:true}).click();
+  await expect(flow.locator('.mf-lane')).toHaveCount(2);
+  expect(await page.evaluate(()=>(window as any).game.roomDay.flow.heard.map(([s,n])=>[s,n]))).toEqual(
+    [['mapa',1],['luces',1],['inicio_pairs',1]]);
+  await menu.getByTitle('Detener / Reiniciar').click();
+  await pick.selectOption(ids[1]);
+  await expect(timer).toContainText('90 s');
+  await pick.selectOption('');
+  await expect(timer).toContainText('90 s');
+  await timer.locator('b').click();
+  await flow.getByLabel('Duración en segundos').fill('55');
+  await flow.getByLabel('Duración en segundos').press('Tab');
+  await pick.selectOption(ids[1]);
+  await expect(timer).toContainText('55 s');
+  await pick.selectOption(ids[0]);
+  await expect(timer).toContainText('43 s');
+  await flow.getByRole('button',{name:'Restaurar herencia'}).click();
+  await expect(timer).toContainText('55 s');
+  await flow.locator('[data-id=victory] b').click();
+  await expect(flow.getByLabel('Comparación')).toHaveValue('==');
+  await flow.getByRole('button',{name:'Eliminar',exact:true}).click();
+  await expect(flow.locator('[data-id=end]')).toHaveAttribute('data-offline','true');
+  await flow.getByRole('button',{name:'Deshacer'}).click();
+  await flow.getByRole('button',{name:'Quitar hilo de victoria'}).click();
+  await expect(flow.locator('.mf-node')).toHaveCount(3);
+  await page.evaluate(ids=>{
+    const g=(window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    g.constructionMenu.gameConfigPanel.editProfile(ids[0]);
+  },ids);
+  await expect(flow.locator('.mf-node')).toHaveCount(3);
+  await pick.selectOption(ids[1]);
+  await expect(flow.locator('.mf-node')).toHaveCount(6);
+});
+
+test('portal profiles block an outsider, reopen, then run the map and selected variant with assigned roles',async({page,context},info)=>{
   const {data,join,errors}=await playFixture(page,context);
   const slots=data.objects.map((o,i)=>({spawnId:o.uuid,capacity:1,role:data.objects[1-i].logicProperties.roleId,team:'Lado '+i}));
   const sequences=[{id:'a',type:'emit_signal',signalName:'duelo',next:'b'},{id:'b',type:'time_wait',duration:60}];
@@ -5118,7 +5181,7 @@ test('portal profiles block an outsider, reopen, then load only the selected gra
     for(const [tab,role] of [[b,'Sur'],[c,'Norte']] as const){
       await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.heard?.some(([s]:string[])=>s==='duelo'),null,{timeout:9000});
       expect(await tab.evaluate(()=>(window as any).game.character.activeRoleName)).toBe(role);
-      expect(await tab.evaluate(()=>(window as any).game.roomDay.flow.heard.map(([s]:string[])=>s))).toEqual(['duelo']);
+      expect(await tab.evaluate(()=>(window as any).game.roomDay.flow.heard.map(([s]:string[])=>s))).toEqual(['go','duelo']);
     }
     await expect(a.locator('#play-room-status')).toContainText('1 partida activa');
     expect(errors).toEqual([]);

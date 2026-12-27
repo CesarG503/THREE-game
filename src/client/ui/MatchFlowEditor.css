@@ -133,3 +133,8 @@
 .mf-side .mf-victory button{white-space:normal;color:#9bf2d7;background:#123832;border-color:#326359;line-height:1.35}
 .mf-comparison{display:grid;gap:8px;grid-template-columns:minmax(0,1fr) 72px}
 .mf-side .mf-reading{white-space:pre-line;line-height:1.65;background:#0b2631;color:#83e9df;padding:10px;border:1px solid #2a6170;border-radius:8px;overflow-wrap:anywhere}
+.mf-node .mf-origin{position:absolute;right:0;top:-23px;font-size:10px;font-weight:650;line-height:16px;padding:0 5px;border:1px solid #316e65;border-radius:5px;color:#85edd8;background:#11312f}
+.mf-node[data-origin="Mapa"] .mf-origin{background:#142c44;border-color:#365979;color:#a5cdff}
+.mf-node[data-origin="Ajustado"] .mf-origin{background:#332645;border-color:#695490;color:#dbc0ff}
+.mf-node[data-origin="Victoria"] .mf-origin{background:#322917;border-color:#765f33;color:#ffda8a}
+.mf-node[data-origin] .mf-entry{font-size:9px;letter-spacing:.04em;top:-20px}

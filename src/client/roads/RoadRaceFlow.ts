@@ -54,16 +54,19 @@ export function syncRaceFlow(game:any, roadId:string, cfg?:RoadCheckpointSetting
     game.sceneManager.scene.children.some(o => o.userData.logicProperties?.circuitId === id && requiredForLap(o)))
   let changed = false
   for (const target of [config, ...config.serverSettings?.matchProfiles ?? []]) {
-    // Presets own an independent victory graph, including solo/relay races.
-    if (target !== config && target.preset && cfg) continue
+    // All variants inherit the main automatic lane. Only a specifically
+    // targeted lane belongs in the local graph. Race presets own their finish.
+    if (target !== config && target.raceRoadId===roadId && cfg) continue
     const source: DayBlock[] = target.sequences ?? []
-    const include = enabled && (cfg?.flowProfile === "*" || (cfg?.flowProfile || "") === (target === config ? "" : target.id))
+    const include = enabled && (target===config ? !cfg?.flowProfile || cfg.flowProfile==="*" : cfg?.flowProfile===target.id)
     const next = raceBlocks(source, id, include, updateMode || !source.some(b => b.autoCircuit === id) ? cfg?.victory ?? "first" : undefined)
     if (next === source) {
       if (include && !source.some(b => b.autoCircuit === id)) game.showToast?.("No queda espacio para otro hilo de carrera.", "warning")
       continue
     }
     changed = true
+    if (target.flowEdits && next.length && (!source.length || source[0]?.autoCircuit===id && !include))
+      next[0]!.playStart=true
     target.sequences = next
   }
   if (changed) {

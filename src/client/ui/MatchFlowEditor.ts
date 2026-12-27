@@ -1,3 +1,4 @@
+import { profileFlow } from "../platform/profileFlow"
 import { signalPicker } from "./MatchSignalPicker"
 import { countdownDuration, countdownSeconds, timerPositions } from "./modules/MatchTimers"
 import { metrics, comparisons, countsTeams } from "../../../server/shared/playerConditions"
@@ -194,7 +195,7 @@ export class MatchFlowEditor {
     this.starts = graph.starts
     if (source !== this.source) {
       this.source = source
-      this.blocks = graph.blocks.map((b, i) => ({
+      this.blocks = structuredClone(graph.blocks).map((b, i) => ({
         ...b, type: aliases[b.type] || b.type, x: b.x ?? i*246, y: b.y ?? 0
       }))
       this.selected.clear()
@@ -232,7 +233,8 @@ export class MatchFlowEditor {
       if (!this.lock) empty.append(button("Añadir primer bloque", () => this.add("wait_signal"),"mf-main"))
       this.viewport.append(empty)
     }
-    for (const [i,b] of this.blocks.entries()) this.card(b,i)
+    const variant=this.panel.variantFlow
+    for (const [i,b] of this.blocks.entries()) this.card(b,i,variant)
     this.lines()
     this.inspector()
     this.transform()
@@ -252,7 +254,8 @@ export class MatchFlowEditor {
   private commit(fit: boolean) {
     this.wiring = undefined
     this.examplesOpen = false
-    this.source = this.panel.sequenceConfig.sequences = this.blocks
+    this.source = this.panel.saveSequences(this.blocks)
+    if (this.panel.editingProfile) this.blocks = structuredClone(this.source) as Block[]
     this.panel.syncConfig()
     this.render()
     if (fit) this.fit()
@@ -284,9 +287,11 @@ export class MatchFlowEditor {
   }
 
   private insert(items: Block[], placed = false, detached = false) {
-    const parent = this.wiring?.b ?? this.current ?? this.blocks.at(-1)
+    const variant = this.panel.variantFlow
+    const last = this.blocks.at(-1)
+    const parent = this.wiring?.b ?? this.current ?? (variant?.base.has(last?.id) ? undefined : last)
     const port = this.wiring?.port ?? "next"
-    const independent = items.some(b => b.playStart)
+    const independent = items.some(b => b.playStart) || !!variant && !parent && !detached
     if (independent && this.starts.length + flowGraph(items).starts.length > MAX_THREADS) {
       this.hint.textContent = "El ejemplo superaría el máximo de 32 inicios."
       return
@@ -316,11 +321,22 @@ export class MatchFlowEditor {
     if (!this.selected.size) return
     this.mutate(() => {
       const removed = new Map(this.blocks.filter(b => this.selected.has(b.id)).map(b => [b.id,b]))
+      const first=this.blocks[0]
       this.blocks = this.blocks.filter(b => !this.selected.has(b.id))
+      if (this.panel.editingProfile && removed.has(first.id) && this.blocks.length) {
+        const start=this.blocks.findIndex(b=>b.playStart)
+        if (start>=0) this.blocks.unshift(...this.blocks.splice(start,1))
+        else this.blocks.unshift(block("end_thread",first.x,first.y))
+      }
       if (this.blocks[0]) delete this.blocks[0].playStart
       for (const b of this.blocks) for (const key of ["next","alternate"] as const) {
         let n = removed.size
-        while (b[key] && removed.has(b[key]) && n-- > 0) b[key] = removed.get(b[key])!.next
+        while (b[key] && removed.has(b[key]) && n-- > 0) {
+          const cut=removed.get(b[key])!
+          // Deleting a victory check must not wire Play straight to End.
+          b[key] = this.panel.editingProfile && (["condition","wait_signal"].includes(cut.type) ||
+            this.blocks.some(item=>item.id===cut.next && item.type==="end_game")) ? null : cut.next
+        }
         if (b[key] && removed.has(b[key])) b[key] = null
       }
       this.selected.clear()
@@ -384,9 +400,15 @@ export class MatchFlowEditor {
     return (labels[b.field] ?? "Dato")+" "+(b.compare ?? ">=")+" "+(b.count ?? 1)
   }
 
-  private card(b: Block, i: number) {
+  private card(b: Block, i: number, variant?:ReturnType<typeof profileFlow>) {
     const node = make("div","mf-node")
     node.dataset.id = b.id
+    if (variant) {
+      const origin=variant.base.has(b.id) ? variant.changes.has(b.id) ? "Ajustado" : "Mapa" :
+        variant.victoryIds.has(b.id) ? "Victoria" : "Propio"
+      node.dataset.origin=origin
+      node.append(make("span","mf-origin",origin))
+    }
     node.dataset.selected = String(this.selected.has(b.id))
     node.style.cssText = "left:"+b.x+"px;top:"+b.y+"px;--tone:"+(types[b.type]?.[1] ?? "#c4d5e3")
     node.tabIndex = 0
@@ -724,6 +746,38 @@ export class MatchFlowEditor {
       box.append(make("div","mf-running","En ejecución"))
       caption("Recorrido · último paso arriba")
       box.append(make("div","mf-trace"))
+    }
+    const variant=this.panel.variantFlow
+    if (variant && !this.lock && !this.examplesOpen) {
+      if (!b) {
+        caption("Herencia del mapa")
+        note("Los bloques del mapa se actualizan con el original. Todo lo que edites aquí se guarda solo en esta configuración.")
+        if (this.blocks.some((item,i)=>variant.base.has(item.id) && item.type==="end_game" && this.reachable.has(i)))
+          note("El mapa también tiene un fin de partida. El primero que se alcance detiene todos los hilos.")
+        if (variant.changes.size || this.panel.editingProfile.flowEdits?.primary) {
+          box.append(button("Restaurar herencia",()=>this.mutate(()=>{
+            const profile=this.panel.editingProfile
+            const local=variant.blocks.filter(n=>!variant.base.has(n.id)).map(n=>
+              n===variant.blocks[0] ? {...n,playStart:true} : n)
+            const {blocks}=profileFlow(this.logic.gameConfig.sequences,{
+              ...profile,sequences:local,flowEdits:{patches:[],victoryIds:[...variant.victoryIds]}
+            })
+            this.blocks=blocks as Block[]
+          },true)))
+        }
+      } else if (variant.base.has(b.id)) {
+        caption(variant.changes.has(b.id) ? "Mapa · Ajustado aquí" : "Heredado del mapa principal")
+        note("Los cambios en este bloque solo afectan a esta configuración.")
+      }
+      if (variant.adapted && (!b || b.id===variant.adapted.id))
+        note(variant.adapted.adjusted.count===0 ? "Una plaza · Termina al caer el jugador." :
+          "El reparto actual usa una victoria individual.")
+      if (variant.victoryIds.size && (!b || variant.victoryIds.has(b.id))) {
+        box.append(button("Quitar hilo de victoria",()=>{
+          this.selected=new Set(variant.victoryIds)
+          this.remove()
+        },"mf-danger"))
+      }
     }
     if ((!b || this.examplesOpen) && !this.lock) {
       caption("Biblioteca")

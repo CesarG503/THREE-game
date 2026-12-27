@@ -1,3 +1,4 @@
+import { profileFlow, type FlowEdits } from "./profileFlow"
 import { raceBlocks } from "../roads/RoadRaceFlow"
 import type { DayBlock } from "../../../server/shared/daySync"
 import type { Spawn, MatchRules } from "../../../server/shared/playRoom"
@@ -69,6 +70,7 @@ export interface MatchProfile {
   onePerPoint?:boolean
   slots:Assignment[]
   sequences:DayBlock[]
+  flowEdits?:FlowEdits
   environmentCycle?:{enabled:boolean;startHour:number}
   activeExperienceModeId?:string
 }
@@ -176,24 +178,13 @@ export function createMatchProfile(preset:MatchPreset, main:any, bases:Spawn[],m
   bases=bases.filter(b=>!b.fallback && groupId(b)===spawnGroupId)
   const config=main.gameConfig
   const environmentCycle=structuredClone(config.environmentCycle)
-  const includeRaces = (blocks: DayBlock[]) => {
-    for (const obj of main.objects ?? []) {
-      if (obj.type !== "road_track") continue
-      const cfg = obj.logicProperties?.checkpoints
-      if (!cfg?.autoFlow) continue
-      const circuit = "road:" + obj.uuid
-      const include = cfg.flowProfile === "*" && config.sequences?.some(b => b.autoCircuit === circuit)
-      blocks = raceBlocks(blocks, circuit, !!include, cfg.victory)
-    }
-    return blocks
-  }
   if(preset==="points"){
     return {id,spawnGroupId,name:"Uno por punto",onePerPoint:true,slots:[],distribution:"ordered",
-      sequences:includeRaces(structuredClone(config.sequences??[])),activeExperienceModeId:config.activeExperienceModeId,environmentCycle}
+      sequences:[],flowEdits:{patches:[]},activeExperienceModeId:config.activeExperienceModeId,environmentCycle}
   }
   if(preset==="copy"){
     return {id,spawnGroupId,name:"Copia del mapa principal",environmentCycle,distribution:config.serverSettings?.distribution??"balanced",
-      sequences:includeRaces(structuredClone(config.sequences??[])),
+      sequences:[],flowEdits:{patches:[]},
       slots:bases.map(b=>({spawnId:b.id,role:b.role,team:b.team,capacity:b.capacity}))}
   }
   const [,name,,players]=matchPresets[preset]
@@ -231,8 +222,7 @@ export function createMatchProfile(preset:MatchPreset, main:any, bases:Spawn[],m
   return {...base,sequences}
 }
 
-// Apply only the selected graph and active death mode. The other graphs stay
-// in the downloaded map and never enter the current scene's signal catalogue.
+// Combine the main flow with the selected variant only.
 export function gameForProfile(map:any,profileId?:string){
   const config=map.gameConfig
   const profile:MatchProfile|undefined=config?.serverSettings?.matchProfiles?.find((p:MatchProfile)=>p.id===profileId)
@@ -254,6 +244,6 @@ export function gameForProfile(map:any,profileId?:string){
     return [{...o,logicProperties:{...o.logicProperties,team:slot.team,roleId:slot.role,capacity:slot.capacity,isDefault:false}}]
   })
   return {...map,objects,
-    gameConfig:{...config,sequences:profile.sequences,environmentCycle:profile.environmentCycle,
+    gameConfig:{...config,sequences:profileFlow(config.sequences,profile).blocks,environmentCycle:profile.environmentCycle,
       activeExperienceModeId:profile.activeExperienceModeId||config.activeExperienceModeId}}
 }

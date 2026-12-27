@@ -1,5 +1,6 @@
 // @ts-nocheck
 
+import { profileFlow, saveProfileFlow } from "../platform/profileFlow"
 import { profileLabel } from "../platform/matchProfiles"
 import { ServerSettings } from "./ServerSettings"
 import { MatchFlowEditor } from "./MatchFlowEditor"
@@ -49,11 +50,44 @@ export class GameConfigPanel {
         this.experienceModeEditor = new ExperienceModeEditor(this.game, this);
     }
 
-    // The editor targets one graph without swapping out the main map data.
-    get sequenceConfig() {
+    get editingProfile() {
         const config=this.logicSystem.gameConfig
-        if(this.game.roomMaps?.stage!=="game" || this.game.gameMode!=="editor") return config
-        return config.serverSettings?.matchProfiles?.find(p=>p.id===this.profileId) ?? config
+        if(!this.profileId || this.game.roomMaps?.stage!=="game" || this.game.gameMode!=="editor") return
+        return config.serverSettings?.matchProfiles?.find(p=>p.id===this.profileId)
+    }
+
+    // Keep a stable source for selection, drag and undo. Remote edits and
+    // switching profiles replace the underlying arrays and invalidate it.
+    get variantFlow() {
+        const profile=this.editingProfile
+        if(!profile) return
+        const parent=this.logicSystem.gameConfig.sequences
+        const seats=JSON.stringify(profile.slots?.map(s=>[s.capacity,s.team]))
+        const cached=this.flowCache
+        if(cached?.profile!==profile || cached.parent!==parent || cached.local!==profile.sequences || cached.edits!==profile.flowEdits || cached.seats!==seats) {
+            this.flowCache={profile,parent,seats,local:profile.sequences,edits:profile.flowEdits,flow:profileFlow(parent,profile)}
+        }
+        return this.flowCache.flow
+    }
+
+    get sequenceConfig() {
+        const profile=this.editingProfile
+        return profile ? {...profile,sequences:this.variantFlow.blocks} : this.logicSystem.gameConfig
+    }
+
+    saveSequences(blocks) {
+        const config=this.logicSystem.gameConfig
+        const profile=this.editingProfile
+        if(profile) saveProfileFlow(config.sequences ?? [],profile,blocks)
+        else {
+            // Separate old snapshots while their original parent still exists.
+            if(this.game.roomMaps?.stage==="game") for(const p of config.serverSettings?.matchProfiles ?? []) {
+                if(!p.flowEdits && !p.preset && p.sequences?.length)
+                    saveProfileFlow(config.sequences ?? [],p,profileFlow(config.sequences,p).blocks)
+            }
+            config.sequences=structuredClone(blocks)
+        }
+        return this.sequenceConfig.sequences
     }
 
     editProfile(id, fromGroup=this.fromSpawnGroup) {
@@ -76,6 +110,7 @@ export class GameConfigPanel {
         this.profileChoice.replaceChildren(new Option("Mapa principal",""))
         for(const p of list)this.profileChoice.add(new Option(profileLabel(this.logicSystem.gameConfig.serverSettings,p),p.id))
         this.profileChoice.value=this.profileId
+        this.clearBtn.textContent=this.editingProfile?"Limpiar variante":"Limpiar Todo"
         this.profileChoice.disabled=this.backToLobby.disabled=!!this.logicSystem.configRuntime.hasStarted
     }
 
@@ -119,14 +154,20 @@ export class GameConfigPanel {
         header.appendChild(title)
 
         // Clear Button
-        const clearBtn = document.createElement('button')
+        const clearBtn = this.clearBtn = document.createElement('button')
         clearBtn.textContent = "Limpiar Todo"
         clearBtn.style.cssText = "background: #622; color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer;"
         clearBtn.onclick = () => {
-            if (confirm("¿Borrar las secuencias y el ciclo de "+(this.sequenceConfig.name||"la partida actual")+"?")) {
+            const profile=this.editingProfile
+            const prompt=profile ? "¿Quitar los bloques propios, los cambios locales y el ciclo de "+profile.name+"? Se conservará la secuencia del mapa principal." :
+                "¿Borrar las secuencias y el ciclo de la partida actual?"
+            if (confirm(prompt)) {
                 if (this.logicSystem.configRuntime.hasStarted) this.logicSystem.stopConfig()
-                this.sequenceConfig.sequences = []
-                delete this.sequenceConfig.environmentCycle
+                if(profile) {
+                    profile.sequences=[]
+                    profile.flowEdits={patches:[]}
+                } else this.saveSequences([])
+                delete (profile ?? this.logicSystem.gameConfig).environmentCycle
                 this.syncConfig()
                 this.render()
             }
@@ -320,7 +361,8 @@ export class GameConfigPanel {
         container.append(link)
         check.onchange = hour.onchange = () => {
             const [h, m] = (hour.value || "00:00").split(":").map(Number)
-            this.sequenceConfig.environmentCycle = { enabled: check.checked, startHour: h + m / 60 }
+            const target=this.editingProfile ?? this.logicSystem.gameConfig
+            target.environmentCycle = { enabled: check.checked, startHour: h + m / 60 }
             this.refreshCycleLink()
             if (!this.sequenceConfig.sequences.length) this.render()
             this.syncConfig()

@@ -401,12 +401,14 @@ test("profiles share physical bases but assign independent roles, team counts an
 })
 
 test("the authored duel, pairs and free-for-all presets finish on the last survivor or last living team",async t=>{
-  const {createMatchProfile}=await vite.ssrLoadModule("/src/client/platform/matchProfiles.ts")
+  const {createMatchProfile,gameForProfile}=await vite.ssrLoadModule("/src/client/platform/matchProfiles.ts")
   const {spawns}=await vite.ssrLoadModule("/src/client/platform/roomMaps.ts")
   for(const preset of ["duel","pairs","solo"]){
     const {room,join}=fixture(t)
     const map=roomMap({matchmaking:"portals",returnToLobby:true,returnDelay:0})
     map.gameConfig.experienceModes=[{id:"mode_elimination"}]
+    map.gameConfig.sequences=[{type:"emit_signal",id:"play",signalName:"setup",next:"clock"},
+      {type:"time_wait",id:"clock",duration:180},{type:"emit_signal",id:"start",signalName:"lights",playStart:true}]
     const manager={profiles:[],addProfile(name){return {id:name}}}
     const m=createMatchProfile(preset,map,spawns(map.objects),manager)
     assert.equal(m.activeExperienceModeId,"mode_elimination")
@@ -419,9 +421,11 @@ test("the authored duel, pairs and free-for-all presets finish on the last survi
     for(const p of peers) await move(p,0)
     await delay(10)
     const session=room.days.get(peers[0].roomId)
-    await readyParty(peers,"game",{...plan("play"),blocks:m.sequences})
+    await readyParty(peers,"game",{...plan("play"),blocks:gameForProfile(map,m.id).gameConfig.sequences})
     const now=Date.now()+1
     session.tick(now)
+    assert.deepEqual(session.snapshot(now).flow.heard.map(([s,n])=>[s,n]),[["setup",1],["lights",1],["inicio_"+preset,1]])
+    assert.equal(session.snapshot(now).flow.threads.length,2)
     const out=preset==="solo"?peers.slice(1):peers.filter((_,i)=>i%2===1)
     for(const [i,p] of out.entries()){
       assert.equal(session.snapshot(now+i).status,"playing")
@@ -739,4 +743,112 @@ test("solo race, team race and combat templates bind to the selected group witho
   assert.equal(roomRules(map).portals[0].players,1)
   map.objects=map.objects.filter(o=>o.uuid!=="B")
   assert.equal(roomRules(map).portals.length,0)
+})
+
+test("profile flows inherit live starts and links, keeping only per-field overrides across reloads",async()=>{
+  const {createMatchProfile,spawns,gameForProfile}=await vite.ssrLoadModule("/src/client/platform/matchProfiles.ts")
+  const {profileFlow,saveProfileFlow}=await vite.ssrLoadModule("/src/client/platform/profileFlow.ts")
+  const {flowGraph}=await vite.ssrLoadModule("/server/shared/flowGraph.ts")
+  const {validPlan}=await vite.ssrLoadModule("/server/game/RoomDayCycle.ts")
+  const map=roomMap()
+  const main=map.gameConfig.sequences=[
+    {type:"emit_signal",id:"play",signalName:"open",next:"clock"},
+    {type:"time_wait",id:"clock",duration:10,intervalSignals:[{time:5,signal:"alarm"}]},
+    {type:"emit_signal",id:"lights",signalName:"on",playStart:true},
+    {type:"end_game",id:"end"}
+  ]
+  const bases=spawns(map.objects,map.playerConfig.assignments)
+  const profiles=map.gameConfig.serverSettings.matchProfiles=["pairs","duel","points","copy"].map(p=>createMatchProfile(p,map,bases,{}))
+  const [a,b]=profiles
+  const original=structuredClone(map)
+  const view=p=>gameForProfile(map,p.id).gameConfig.sequences
+  const blocks=view(a)
+  const {starts,reachable,ids}=flowGraph(blocks)
+  assert.deepEqual(starts,[0,2,4])
+  assert(!reachable.has(3))
+  assert.equal(ids.size,7)
+  assert.equal(blocks[5].next,blocks[6].id)
+  assert.equal(blocks[4].signalName,"inicio_pairs")
+  assert(validPlan({...plan("variant"),blocks}))
+  blocks[1].intervalSignals[0].time=2
+  blocks[5].compare="=="
+  assert.deepEqual(map,original)
+  saveProfileFlow(main,a,blocks)
+  assert.equal(a.sequences.length,3)
+  assert.deepEqual(Object.keys(a.flowEdits.patches[0].set),["intervalSignals"])
+  main[1].duration=60
+  main.push({type:"emit_signal",id:"new",signalName:"new",playStart:true})
+  for(const p of profiles) {
+    const data=JSON.parse(JSON.stringify(map))
+    const graph=gameForProfile(data,p.id).gameConfig.sequences
+    assert.equal(graph[1].duration,60)
+    assert.equal(graph[1].intervalSignals[0].time,p===a?2:5)
+    assert.equal(graph.filter(n=>n.signalName==="new").length,1)
+    assert.equal(graph.length,p===a || p===b?8:5)
+    assert.equal(graph.find(n=>n.id==="victory")?.compare,p===a?"==":p===b?"<=":undefined)
+  }
+  const resolved=profileFlow(main,a)
+  saveProfileFlow(main,a,resolved.blocks.filter(b=>!resolved.victoryIds.has(b.id) && b.id!=="lights"))
+  assert.deepEqual(view(a).map(b=>b.id),["play","clock","end","new"])
+  assert.deepEqual(flowGraph(view(a)).starts,[0,3])
+  assert.deepEqual(view(b).slice(0,5).map(b=>b.id),main.map(b=>b.id))
+  assert.equal(gameForProfile(map),map)
+})
+
+test("profile migration separates legacy lists, deduplicates snapshots and redirects local query references",async()=>{
+  const {profileFlow,saveProfileFlow}=await vite.ssrLoadModule("/src/client/platform/profileFlow.ts")
+  const {flowGraph}=await vite.ssrLoadModule("/server/shared/flowGraph.ts")
+  const main=[{type:"emit_signal",signalName:"go"},{type:"time_wait",duration:30}]
+  const child={sequences:[{type:"emit_signal",signalName:"custom"},{type:"time_wait",duration:5}]}
+  const {blocks}=profileFlow(main,child)
+  assert.deepEqual(flowGraph(blocks).starts,[0,2])
+  assert.equal(blocks[0].next,blocks[1].id)
+  assert.equal(blocks[1].next,null)
+  assert.equal(blocks[2].next,blocks[3].id)
+  const old={onePerPoint:true,sequences:structuredClone(main)}
+  assert.equal(profileFlow(main,old).blocks.length,2)
+  saveProfileFlow(main,old,profileFlow(main,old).blocks)
+  main[1].duration=22
+  assert.equal(profileFlow(main,old).blocks[1].duration,22)
+  const extra={sequences:[{type:"query",id:"0",query:{source:"paint",id:"0"},next:"1"},
+    {type:"condition",condition:"query",id:"1",queryId:"0",alternate:"0"}]}
+  const composed=profileFlow(main,extra).blocks
+  assert.equal(composed[3].queryId,composed[2].id)
+  assert.equal(composed[3].alternate,composed[2].id)
+  assert.equal(composed[2].query.id,"0")
+  composed[1].next=composed[2].id
+  delete composed[2].playStart
+  saveProfileFlow(main,extra,composed)
+  assert.deepEqual(flowGraph(profileFlow(main,extra).blocks).starts,[0])
+  assert.equal(profileFlow(main,extra).blocks[1].next,composed[2].id)
+})
+
+test("an automatic race starts once with the variant finish rule, and default elimination adapts to roster changes",async()=>{
+  const {profileFlow,saveProfileFlow}=await vite.ssrLoadModule("/src/client/platform/profileFlow.ts")
+  const {createMatchProfile,spawns,raceSequence}=await vite.ssrLoadModule("/src/client/platform/matchProfiles.ts")
+  const map=roomMap()
+  const main=map.gameConfig.sequences=raceSequence("A",false)
+  main.push({id:"init",type:"emit_signal",signalName:"lights",playStart:true})
+  map.objects.push({type:"road_track",uuid:"A",logicProperties:{points:[{},{}]}})
+  const bases=spawns(map.objects,map.playerConfig.assignments)
+  const relay=createMatchProfile("relay",map,bases,{})
+  const combined=profileFlow(main,relay).blocks
+  assert.equal(combined.filter(b=>b.signalName==="raceStart:road:A").length,1)
+  assert.equal(combined.filter(b=>b.listen==="teamAll:road:A").length,1)
+  assert(!combined.some(b=>b.listen==="win:road:A"))
+  assert.equal(combined[0].id,"init")
+  const duel=createMatchProfile("duel",map,bases,{})
+  const rival=duel.slots.pop()
+  const check=()=>profileFlow([],duel).blocks[1]
+  assert.equal(check().count,0)
+  assert.equal(check().minContenders,1)
+  saveProfileFlow([],duel,profileFlow([],duel).blocks)
+  duel.slots.push(rival)
+  assert.equal(check().metric,"aliveTeams")
+  assert.equal(check().count,1)
+  rival.team=duel.slots[0].team
+  assert.equal(check().metric,"alive")
+  duel.sequences[1].compare="!="
+  assert.equal(check().compare,"!=")
+  assert.equal(check().metric,"aliveTeams")
 })

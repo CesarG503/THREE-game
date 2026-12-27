@@ -37,12 +37,22 @@ export class CameraShaderPipeline {
   getCharacter: () => THREE.Object3D | null = () => null;
   private composer?: EffectComposer;
   private order = "";
+  private allowed = true;
+  private layers: CameraLayer[] = [];
   private controls = new Map<CameraEffectId, (row: CameraLayer) => void>();
 
   constructor(private renderer: THREE.WebGLRenderer, private scene: THREE.Scene, private camera: THREE.PerspectiveCamera) {}
 
+  /** Whether this player wants the map's effects at all. */
+  allow(allowed: boolean) {
+    if (this.allowed === allowed) return;
+    this.allowed = allowed;
+    this.configure(this.layers);
+  }
+
   configure(layers: CameraLayer[]) {
-    const active = layers.filter(row => row.enabled && row.strength > 0);
+    this.layers = layers;
+    const active = this.allowed ? layers.filter(row => row.enabled && row.strength > 0) : [];
     const order = active.map(row => row.effect + (row.applyToCharacter === false ? ":masked" : "")
       + (row.vanGogh?.worldAnchor === 1 ? ":world" : "")).join(",");
     if (this.order !== order) {

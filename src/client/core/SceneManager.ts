@@ -5,6 +5,7 @@ import {updateSubsurface} from "../fx/SubsurfaceMaterial";
 import { AnimatedTextureRuntime } from "../fx/AnimatedTextureRuntime";
 import * as THREE from "three";
 import { CameraShaderPipeline } from "../fx/CameraShaderPipeline";
+import { readPlayerGraphics, savePlayerGraphics, shadowsFor, type PlayerGraphics } from "./playerGraphics";
 import { Sky } from "three/addons/objects/Sky.js";
 import { SunMoonVisual } from "./SunMoonVisual";
 import { normalizeSolarVisualTimeline, sampleSolarVisualPoints } from "../platform/solarVisualTimeline";
@@ -35,6 +36,7 @@ export class SceneManager {
   renderer: THREE.WebGLRenderer;
   animatedTextures: AnimatedTextureRuntime;
   cameraShaders: CameraShaderPipeline;
+  graphics: PlayerGraphics = readPlayerGraphics();
   ambientLight: THREE.AmbientLight;
   dirLight: THREE.DirectionalLight;
   stars: THREE.Points | null;
@@ -114,6 +116,7 @@ export class SceneManager {
     };
     this.animatedTextures = new AnimatedTextureRuntime(this.renderer);
     this.cameraShaders = new CameraShaderPipeline(this.renderer, this.scene, this.camera);
+    this.cameraShaders.allow(this.graphics.effects);
     this.renderer.shadowMap.enabled = true;
     if (this.container) {
       this.container.appendChild(this.renderer.domElement);
@@ -488,6 +491,14 @@ export class SceneManager {
     }
   }
 
+  /** The player's own limits; `config` is the map's lighting, applied again under them. */
+  setPlayerGraphics(change: Partial<PlayerGraphics>, config: any) {
+    this.graphics = { ...this.graphics, ...change };
+    savePlayerGraphics(this.graphics);
+    this.cameraShaders.allow(this.graphics.effects);
+    this.updateLightingAndSky(config);
+  }
+
   updateLightingAndSky(config: any) {
     if (!config) return;
     this.savedDistance = mapViewDistance(config.viewDistance);
@@ -495,7 +506,7 @@ export class SceneManager {
     this.refreshLandscape();
 
     // 1. Shadow Quality configuration (High Performance default)
-    const shadowQuality = config.shadowQuality || "medium";
+    const shadowQuality = shadowsFor(config.shadowQuality, this.graphics.shadows);
     const renderDistance = this.currentRenderDistance || 100;
     
     if (shadowQuality !== this.lastShadowQuality || renderDistance !== this.lastFrustumRenderDistance) {

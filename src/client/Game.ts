@@ -1588,6 +1588,13 @@ export class Game {
 			});
 		}
 
+		const shadowLimit = document.getElementById("graphics-shadows") as HTMLSelectElement | null, effects = document.getElementById("graphics-effects") as HTMLInputElement | null;
+		if (shadowLimit && effects) {
+			shadowLimit.value = this.sceneManager.graphics.shadows; effects.checked = this.sceneManager.graphics.effects;
+			const apply = () => this.sceneManager.setPlayerGraphics({ shadows: shadowLimit.value as any, effects: effects.checked }, this.environmentConfig);
+			shadowLimit.addEventListener("change", apply); effects.addEventListener("change", apply);
+		}
+
 		const camSmoothing = document.getElementById("cam-smoothing") as HTMLInputElement | null;
 		const camSmoothingVal = document.getElementById("cam-smoothing-val") as HTMLElement | null;
 		if (camSmoothing && camSmoothingVal) {

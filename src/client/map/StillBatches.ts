@@ -15,6 +15,11 @@ export class StillBatches {
   private entries = new Map<THREE.Object3D, Entry>();
   private batches = new Map<string, Batch>();
   private active: Batch[] = [];
+  /** The batches drawn in this frame, and a number that changes with anything that changes their shape. */
+  readonly shown: THREE.BatchedMesh[] = [];
+  version = 0;
+  /** Whether a batch leaves itself out of a shadow that already has it. */
+  skips: ((shadowCamera: THREE.Camera) => boolean) | null = null;
   private culled = new Set<THREE.Object3D>();
   private last = 0;
   private placed = false;
@@ -73,6 +78,7 @@ export class StillBatches {
       // Mirrored pieces need their faces the other way round, and that is per material.
       if (!entry.batch || entry.parts.some((p) => !(p.mesh.matrixWorld.determinant() > 0))) return false;
       for (const p of entry.parts) { p.matrix.copy(p.mesh.matrixWorld); entry.batch.mesh.setMatrixAt(p.id!, this.place(p.matrix)); }
+      this.version++;
     }
     return true;
   }
@@ -94,6 +100,11 @@ export class StillBatches {
     // Its bounds do not follow the pieces that come and go: each piece is culled on its own instead.
     mesh.frustumCulled = false; mesh.perObjectFrustumCulled = true; mesh.sortObjects = true; mesh.raycast = () => {};
     mesh.userData.ignoreRaycast = mesh.userData.ignorePlacementRaycast = true;
+    const draw = mesh.onBeforeShadow;
+    mesh.onBeforeShadow = (renderer, object, camera, shadowCamera, ...rest) => {
+      if (this.skips?.(shadowCamera)) (mesh as any)._multiDrawCount = 0;
+      else draw.call(mesh, renderer, object, camera, shadowCamera, ...rest);
+    };
     this.scene.add(mesh);
     return { mesh, material, map, entries: new Set(), vertices, indices, usedVertices: 0, usedIndices: 0, instances: 0, capacity: 4, wasteVertices: 0, wasteIndices: 0 };
   }
@@ -117,12 +128,13 @@ export class StillBatches {
       p.id = batch.mesh.addInstance(p.geometryId); batch.mesh.setMatrixAt(p.id, this.place(p.matrix)); batch.mesh.setColorAt(p.id, p.color);
       batch.usedVertices += v; batch.usedIndices += n; batch.instances++;
     }
-    entry.batch = batch; batch.entries.add(entry);
+    entry.batch = batch; batch.entries.add(entry); this.version++;
   }
 
   private remove(entry: Entry) {
     const b = entry.batch;
     if (!b) return;
+    this.version++;
     for (const p of entry.parts) {
       b.mesh.deleteInstance(p.id!); b.mesh.deleteGeometry(p.geometryId!); b.instances--;
       b.wasteVertices += p.geometry.attributes.position.count; b.wasteIndices += p.geometry.index?.count ?? 0;
@@ -183,13 +195,13 @@ export class StillBatches {
       let shown = false;
       for (const entry of batch.entries) {
         const visible = entry.object.visible;
-        for (const p of entry.parts) if (batch.mesh.getVisibleAt(p.id!) !== visible) batch.mesh.setVisibleAt(p.id!, visible);
+        for (const p of entry.parts) if (batch.mesh.getVisibleAt(p.id!) !== visible) { batch.mesh.setVisibleAt(p.id!, visible); this.version++; }
         if (visible) { entry.object.visible = false; hidden.push(entry.object); shown = true; }
       }
-      if (shown) { batch.mesh.visible = true; this.active.push(batch); }
+      if (shown) { batch.mesh.visible = true; this.active.push(batch); if (batch.mesh.castShadow) this.shown.push(batch.mesh); }
     }
   }
 
-  finish() { for (const batch of this.active) batch.mesh.visible = false; this.active.length = 0; }
+  finish() { for (const batch of this.active) batch.mesh.visible = false; this.active.length = this.shown.length = 0; }
   dispose() { this.finish(); for (const entry of this.entries.values()) this.remove(entry); this.entries.clear(); }
 }

@@ -45,7 +45,7 @@ export class MapVisualZones {
   private projection = new THREE.Matrix4();
   private expanded = new THREE.Box3();
   private hidden: THREE.Object3D[] = [];
-  private still: StillBatches;
+  readonly still: StillBatches;
   private lamps: LampPool;
   private lampObjects: THREE.Object3D[] = [];
 

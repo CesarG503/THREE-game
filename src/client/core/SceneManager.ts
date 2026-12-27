@@ -1,3 +1,4 @@
+import { shadowCentre, StillShadow } from "../map/StillShadow";
 import { DEFAULT_MAP_DISTANCE, mapViewDistance, MapVisualZones } from "../map/MapVisualZones";
 import { trackEngine } from "../platform/telemetry";
 import {updateSubsurface} from "../fx/SubsurfaceMaterial";
@@ -69,6 +70,8 @@ export class SceneManager {
   private pendingDeathScene: { config: DeathCubeEnvironmentConfig; reducedMotion: boolean; signature: string } | null = null;
   private deathSceneRefreshTimer: number | null = null;
   private renderScale = 1;
+  private shadowCentre = new THREE.Vector3();
+  private stillShadow: StillShadow | null = null;
   private frameMsAverage = 16.7;
   private lastRenderScaleChange = 0;
   /** A larger image that turned out too heavy is not tried again at once: every change stops the game for a moment. */
@@ -800,10 +803,9 @@ export class SceneManager {
       lightDirection = new THREE.Vector3().copy(this.sunVec).negate();
     }
     
-    this.dirLight.position.copy(lightDirection).multiplyScalar(offsetDistance).add(playerPos);
-    
-    // Ensure dirLight target matches player position
-    this.dirLight.target.position.copy(playerPos);
+    const { shadow } = this.dirLight, centre = shadowCentre(playerPos, lightDirection, shadow.camera.right - shadow.camera.left, shadow.mapSize.x, this.shadowCentre);
+    this.dirLight.position.copy(lightDirection).multiplyScalar(offsetDistance).add(centre);
+    this.dirLight.target.position.copy(centre);
     this.dirLight.target.updateMatrixWorld();
   }
 
@@ -822,6 +824,10 @@ export class SceneManager {
       });
     }
     this.sunMoonVisual.updateCameraPosition();
+    if (!this.stillShadow && this.dirLight) {
+      const { still } = this.mapZones, kept = this.stillShadow = new StillShadow(this.renderer, this.dirLight, this.camera, () => still);
+      still.skips = (camera) => kept.skips(camera);
+    }
     this.mapZones.render(this.camera, this.mapDistance, () => this.renderWorld(skipWorldRender));
     this.overlayPasses.forEach((pass) => pass.render(this.renderer, this.camera.aspect));
   }
@@ -984,7 +990,7 @@ export class SceneManager {
     this.mapLandscape = null;
     window.removeEventListener("resize", this.boundResize);
     window.visualViewport?.removeEventListener("resize", this.boundResize);
-    this.mapZones.dispose();
+    this.mapZones.dispose(); this.stillShadow?.dispose();
     this.animatedTextures.dispose();
     this.cameraShaders.dispose();
     this.sunMoonVisual.dispose();

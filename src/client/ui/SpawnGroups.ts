@@ -1,3 +1,4 @@
+import { baseBadge, groupTint } from "./SpawnBadges"
 import { DEFAULT_GROUP, groupId, spawnGroups, spawnName, spawns, compileProfile, validProfile,
   type MatchProfile, type SpawnGroup } from "../platform/matchProfiles"
 import { matchProfileSettings } from "./MatchProfileSettings"
@@ -24,7 +25,6 @@ function field(label:string,value:string){
   el.setAttribute("aria-label",label)
   return el
 }
-const palette=["#8fbaff","#69e3c7","#ffba77","#c3a2ff","#fa99b5","#9bd87b"]
 const pointCount=(n:number)=>n+(n===1?" punto":" puntos")
 const pad=(n:number)=>String(n).padStart(2,"0")
 type Section="points"|"rules"|"seats"
@@ -66,6 +66,7 @@ export function openSpawnGroups(game:any,pointId:string,refresh:()=>void){
   }
   let draftName="",filter="",message=""
   function sync(){
+    menu.refreshLogicList()
     panel.syncConfig()
     panel.refreshProfiles()
     render()
@@ -96,8 +97,8 @@ export function openSpawnGroups(game:any,pointId:string,refresh:()=>void){
     const points=objects()
     const members=(g:SpawnGroup)=>points.filter(p=>groupId(p.userData.logicProperties)===g.id)
     const profiles=(g:SpawnGroup):MatchProfile[]=>(settings.matchProfiles??[]).filter(m=>groupId(m)===g.id)
-    const byId=new Map(groups.map((g,i)=>[g.id,{name:g.name,color:palette[i%palette.length]}]))
-    const ids=new Set(points.map(o=>o.userData.uuid))
+    const byId=new Map(groups.map((g,i)=>[g.id,{name:g.name,color:groupTint(i)}]))
+    const ids=new Set(members(group).map(o=>o.userData.uuid))
     for(const id of selected)if(!ids.has(id))selected.delete(id)
     const list=profiles(group)
     const profile=list.find(p=>p.id===profilesByGroup.get(current))??list[0]
@@ -161,14 +162,17 @@ export function openSpawnGroups(game:any,pointId:string,refresh:()=>void){
     status.setAttribute("role","status")
     if(section==="points"){
       const tools=element("div","sg-row")
-      const search=field("Buscar punto o grupo",filter)
+      const search=field("Buscar punto o rol",filter)
       const grid=element("div","sg-grid")
       const counter=element("strong")
       const clear=button("Limpiar",()=>{selected.clear();updateSelection()})
       const draft=field("Nombre del nuevo grupo",draftName)
       draft.oninput=()=>{draftName=draft.value}
+      const destination=element("select")
+      destination.setAttribute("aria-label","Grupo de destino")
+      for(const other of groups)if(other.id!==current)destination.add(new Option(other.name,other.id))
       const assign=(create:boolean)=>{
-        const targets=points.filter(o=>selected.has(o.userData.uuid))
+        const targets=members(group).filter(o=>selected.has(o.userData.uuid))
         if(!targets.length)return
         if(create){
           let i=groups.length+1
@@ -181,7 +185,7 @@ export function openSpawnGroups(game:any,pointId:string,refresh:()=>void){
           }
           current=crypto.randomUUID()
           settings.spawnGroups=[...groups,{id:current,name}]
-        }
+        }else current=destination.value
         for(const point of targets){
           const props=point.userData.logicProperties??={}
           if(groupId(props)===current)continue
@@ -203,23 +207,25 @@ export function openSpawnGroups(game:any,pointId:string,refresh:()=>void){
         else if(create)message+=" «Uno por punto» ya está en el lobby."
         sync()
       }
-      const move=button("Mover a "+group.name,()=>assign(false))
+      const move=button("Mover",()=>assign(false))
       const create=button("+ Crear grupo",()=>assign(true),"sg-done")
       draft.onkeydown=e=>{if(e.key==="Enter")create.click()}
       const selectionRow=element("div","sg-row")
-      selectionRow.append(counter,clear,move)
+      selectionRow.append(counter,clear)
+      if(destination.length)selectionRow.append(destination,move)
       const newRow=element("div","sg-row")
       newRow.append(draft,create)
       const cards=new Map<string,HTMLButtonElement>()
       function updateSelection(){
-        counter.textContent=selected.size+" de "+points.length+" seleccionados"
+        counter.textContent=selected.size+" de "+ids.size+" seleccionados"
         clear.disabled=create.disabled=!selected.size
-        move.disabled=!points.some(o=>selected.has(o.userData.uuid) && groupId(o.userData.logicProperties)!==current)
+        move.disabled=!selected.size
         for(const [id,card] of cards)card.setAttribute("aria-pressed",String(selected.has(id)))
       }
       for(const [i,obj] of points.entries()){
         const d=obj.userData,p=d.logicProperties??{},id=d.uuid
-        const owner=byId.get(groupId(p))??byId.get(DEFAULT_GROUP)!
+        if(!ids.has(id))continue
+        const owner=byId.get(current)!
         const name=spawnName(d,i+1)
         const card=button("",()=>{
           if(selected.has(id))selected.delete(id)
@@ -232,7 +238,7 @@ export function openSpawnGroups(game:any,pointId:string,refresh:()=>void){
         const pos=obj.position
         const coords=["X","Y","Z"].map(k=>k+" "+Number(pos[k.toLowerCase()].toFixed(1))).join("   ")
         card.append(element("span","sg-number",pad(i+1)),element("strong","",name),
-          element("span","sg-coords",coords),element("span","sg-owner",owner.name))
+          element("span","sg-coords",coords),element("span","sg-owner",owner.name),baseBadge(game.playerConfigManager,p))
         if(p.enabled===false || p.isDefault)card.append(element("small","",p.enabled===false?"Inactivo":"Reserva"))
         cards.set(id,card)
         grid.append(card)
@@ -252,6 +258,7 @@ export function openSpawnGroups(game:any,pointId:string,refresh:()=>void){
       }))
       updateSelection()
       content.append(tools,grid)
+      if(!ids.size)content.append(element("p","sg-muted","Para añadir puntos, abre su grupo de origen, selecciónalos y elige Mover."))
       footer.append(selectionRow,newRow,element("p","sg-muted","Cada grupo nuevo incluye la regla «Uno por punto». Inactivos y reservas quedan fuera del reparto."))
     }else{
       const data=game.saveMap()
@@ -277,7 +284,7 @@ export function openSpawnGroups(game:any,pointId:string,refresh:()=>void){
           id:current,current:profile?.id,section,select:id=>profilesByGroup.set(current,id),
           editFlow:id=>navigate(id,true)
         }))
-      }else content.append(element("p","sg-muted","Añade un punto activo en la pestaña Puntos para empezar."))
+      }else content.append(element("p","sg-muted","Mueve un punto activo desde otro grupo para empezar."))
       if(profile && roster){
         const usable=validProfile(roster)
         const launch=button("Ver en el lobby →",()=>navigate(profile.id,false),"sg-done")

@@ -1,3 +1,4 @@
+import { refreshSpawnColors } from "../platform/spawnAppearance";
 import { ensureRaceHUDDefaults } from "../ui/modules/RaceHUD";
 import { ensureVehicleHUDDefaults } from '../ui/modules/VehicleHUD';
 import { DEFAULT_POLYGON_SKIN_URL, getSelectedSkin } from "../platform/skinPreferences";
@@ -448,6 +449,7 @@ export class PlayerConfigManager {
         const idx = this.profiles.findIndex(p => p.id === id);
         if (idx !== -1) {
             this.profiles.splice(idx, 1);
+            refreshSpawnColors(this);
             if (this.assignments.defaultProfileId === id) {
                 this.assignments.defaultProfileId = "admin_tester";
             }
@@ -461,6 +463,7 @@ export class PlayerConfigManager {
         const profile = this.getProfile(id);
         if (profile) {
             Object.assign(profile, data);
+            if ("teamColor" in data || "color" in data) refreshSpawnColors(this);
 
             // Only apply configuration if the modified profile is the currently active one
             const currentActiveProfile = this.getCurrentProfile();
@@ -474,6 +477,7 @@ export class PlayerConfigManager {
 
     setTeamProfile(teamId: string, profileId: string) {
         this.assignments.teamProfiles = {...this.assignments.teamProfiles,[teamId]:profileId};
+        refreshSpawnColors(this);
         console.log(`Team ${teamId} assigned to profile ${profileId}`);
         this.broadcastUpdate();
     }
@@ -701,6 +705,7 @@ export class PlayerConfigManager {
         if (this.game && this.game.character) {
             this.applyConfiguration();
         }
+        refreshSpawnColors(this);
         console.log("Player Config Loaded", this.profiles);
     }
 

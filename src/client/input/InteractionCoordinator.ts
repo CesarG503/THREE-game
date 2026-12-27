@@ -269,6 +269,8 @@ export class InteractionCoordinator {
     const key = event.key.toLowerCase();
     const consume = () => { event.preventDefault(); event.stopImmediatePropagation(); };
     if (this.screenBlocking) { consume(); return; }
+    // Inline editors may cancel their own draft without closing the panel.
+    if (key === 'escape' && (event.target as HTMLElement | null)?.dataset?.ownsEscape === 'true') return;
     const spawnDialog = this.game.roomMaps?.spawnDialog;
     if (spawnDialog?.open) {
       if (key === 'escape') {

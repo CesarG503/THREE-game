@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { groupId, spawnName } from "../platform/matchProfiles";
+import { groupBadge, baseBadge } from "./SpawnBadges";
 import { spawnSettings } from "./SpawnSettings";
 import { RANDOM_AREA, AREA_TITLE, areaDefaults } from "../placement/RandomArea";
 import { randomAreaPanel } from "./RandomAreaPanel";
@@ -7238,8 +7240,16 @@ export class ConstructionMenu {
                     displayName = `${baseName} #${index + 1}`;
                 }
 
+                const mainSpawn=type==="spawn_point" && this.game.roomMaps.stage==="game";
+                if(mainSpawn)displayName=spawnName(obj.userData,index+1);
                 itemRow.textContent = type === CHECKPOINT ? `${obj.userData.logicProperties.circuitName} · ${displayName}` : displayName;
                 itemRow.style.cssText = "padding: 6px; background: #2a2a2a; cursor: pointer; border-radius: 4px; font-size: 14px; user-select: none;";
+
+                if(mainSpawn){
+                    const p=obj.userData.logicProperties;
+                    itemRow.classList.add("rs-logic-spawn");
+                    itemRow.append(groupBadge(this.logicSystem.gameConfig.serverSettings,groupId(p)),baseBadge(this.game.playerConfigManager,p));
+                }
 
                 // Pre-highlight if selected
                 if (this.selectedLogicObject === obj) {
@@ -7309,6 +7319,11 @@ export class ConstructionMenu {
                         // Update Logic Props
                         if (!obj.userData.logicProperties) obj.userData.logicProperties = {};
 
+                        if(mainSpawn){
+                            this.game.roomMaps.renameSpawn(obj.userData.uuid,newName);
+                            if(this.selectedLogicObject===obj)this.renderLogicProperties(obj);
+                            return;
+                        }
                         // Set requested properties
                         if (obj.userData.mapObjectType === CHECKPOINT) {
                             obj.userData.customName = newName;

@@ -1,3 +1,4 @@
+import { baseBadge, groupBadge } from "./SpawnBadges"
 import { groupId, spawnGroups, profileLabel } from "../platform/matchProfiles"
 import "./ServerSettings.css"
 import { openSpawnGroups } from "./SpawnGroups"
@@ -36,16 +37,13 @@ export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void
   }
   if(placed){
     const settings=game.constructionMenu.logicSystem.gameConfig.serverSettings
-    const active=spawnGroups(settings).find(g=>g.id===groupId(p))
     const open=document.createElement("button")
     open.type="button"
     open.className="sg-open"
     open.setAttribute("aria-label","Grupos y reglas de spawn")
     open.disabled=!!game.roomDay?.linked
     open.append("Grupos y reglas de spawn")
-    const caption=document.createElement("span")
-    caption.textContent=(active?.name??"Sin grupo")+"  →"
-    open.append(caption)
+    open.append(groupBadge(settings,groupId(p)))
     open.onclick=()=>openSpawnGroups(game,obj.userData.uuid,()=>{
       redraw()
       game.roomMaps.refreshSpawnPanel()
@@ -82,6 +80,12 @@ export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void
       }
       p[key]=el.type==="checkbox"?(el as HTMLInputElement).checked:el.type==="number"?
         Math.min(max,Math.max(min,key==="spawnHeight"?+el.value:Math.floor(+el.value))):el.value.trim()
+      if(key==="roleId" || key==="team"){
+        const next=baseBadge(game.playerConfigManager,p)
+        roleIndicator.replaceWith(next)
+        roleIndicator=next
+      }
+      if(placed && ["spawnGroupId","roleId","team","name"].includes(key))game.constructionMenu.refreshLogicList()
       save()
       if(["spawnMode","customPlayers","customDelay","profileId","spawnGroupId"].includes(key))redraw()
       else if(el.type==="number") el.value=String(p[key])
@@ -124,6 +128,8 @@ export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void
   const roles:[string,string][]=[["","Según equipo o mapa"]]
   for(const r of game.playerConfigManager.profiles) roles.push([r.id,r.name])
   if(p.roleId && !roles.some(([id])=>id===p.roleId)) roles.push([p.roleId,"Rol ausente"])
+  let roleIndicator=baseBadge(game.playerConfigManager,p)
+  page.append(roleIndicator)
   field("Rol al aparecer","roleId",p.roleId??"",roles)
   field("Equipo","team",String(p.team??""))
   field(game.roomMaps?.stage==="lobby"?"Plazas del spawn":"Capacidad","capacity",Number(p.capacity??1),undefined,1)

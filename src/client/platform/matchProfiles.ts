@@ -26,6 +26,12 @@ export function spawnName(data:any,index:number){
     String(name).slice(0,100):"Spawn "+index
 }
 
+export function spawnRole(p:any, assignments?:any):string {
+  const team=String(p?.team??"").trim()
+  const roles=assignments?.teamProfiles??{}
+  return p?.roleId || (Object.hasOwn(roles,team)?roles[team]:"") || ""
+}
+
 export function spawns(objects:any[], assignments:any={}):Spawn[] {
   let index=0
   return objects.flatMap((o,i)=>{
@@ -35,7 +41,7 @@ export function spawns(objects:any[], assignments:any={}):Spawn[] {
     if(p.enabled===false)return []
     const scale=o.originalScale??{}
     const team=String(p.team??"").trim()
-    const role=p.roleId || (Object.hasOwn(assignments.teamProfiles??{},team)?assignments.teamProfiles[team]:"") || ""
+    const role=spawnRole(p,assignments)
     return [{
       spawnGroupId:groupId(p),id:o.uuid||"spawn-"+i,name:spawnName(o,index),
       position:{x:o.pos.x,y:o.pos.y+Math.abs(scale.y??.05)/2+Number(p.spawnHeight??1.2),z:o.pos.z},
@@ -94,6 +100,47 @@ export function compileProfile(profile:MatchProfile,bases:Map<string,Spawn>):Mat
 }
 
 export type MatchPreset="points"|"duel"|"pairs"|"squads"|"solo"|"copy"
+// Prefer two authored roles. A zone lets the members of one team spread
+// out. Preserve map order among equivalent candidates and never edit a base.
+export function teamSlots(bases:Spawn[],size:number,manager:any):Assignment[]{
+  const ordered=bases.filter(b=>!b.fallback).sort((a,b)=>a.order-b.order)
+  const profiles=manager.profiles??[]
+  const known=new Map<string,{name:string}>(profiles.map(r=>[r.id,r]))
+  const hasRole=(b:Spawn)=>b.role && (!manager.profiles || known.has(b.role))
+  const assigned=ordered.filter(hasRole)
+  if(size>1)assigned.sort((a,b)=>Number(b.zone)-Number(a.zone))
+  const first=assigned[0]
+  const others=assigned.filter(b=>b.role!==first?.role)
+  const second=others.find(b=>b.team && b.team!==first?.team)??others[0]
+  // If only one role is assigned, prefer an opposing team with an existing
+  // namesake role before resorting to the original multi-point layout.
+  const rival=second??(first && ordered.find(b=>b!==first && b.team && b.team!==first.team &&
+    profiles.some(r=>r.name===b.team && r.id!==first.role && r.id!=="admin_tester")))
+  const teamNames=[...new Set(ordered.map(b=>b.team).filter(Boolean))]
+  const byTeam=teamNames.length===2 && ordered.every(b=>b.team)
+  const sides=first && rival?[[first],[rival]]:[0,1].map(side=>
+    ordered.filter((b,i)=>byTeam?b.team===teamNames[side]:i%2===side).slice(0,size))
+  const roles=sides.map(group=>group.find(hasRole)?.role)
+  const names=sides.map((group,i)=>group[0]?.team||known.get(roles[i]??"")?.name||"")
+  if(names[0]===names[1])names[1]=""
+  if(roles[0]===roles[1])roles[1]=undefined
+  return sides.flatMap((group,i)=>{
+    if(!group.length)return []
+    const other=1-i
+    const team=names[i]||["Azul","Ámbar"].find(n=>n!==names[other])!
+    names[i]=team
+    // A repeated or missing role needs a distinct fallback for this mode.
+    // Do not borrow unrelated profiles (e.g. a privileged editor role).
+    if(!roles[i]){
+      const eligible=(r:{id:string})=>r.id!==roles[other] && r.id!=="admin_tester"
+      const label=profiles.some(r=>r.name===team && !eligible(r))?team+" · rival":team
+      roles[i]=profiles.find(r=>r.name===label && eligible(r))?.id??manager.addProfile?.(label)?.id
+    }
+    return group.map((b,j)=>({spawnId:b.id,team,role:roles[i]||b.role,
+      capacity:Math.floor(size/group.length)+(j<size%group.length?1:0)}))
+  })
+}
+
 export function createMatchProfile(preset:MatchPreset, main:any, bases:Spawn[],manager:any):MatchProfile {
   const id=crypto.randomUUID()
   const spawnGroupId=groupId(bases[0])
@@ -109,21 +156,13 @@ export function createMatchProfile(preset:MatchPreset, main:any, bases:Spawn[],m
       slots:bases.map(b=>({spawnId:b.id,role:b.role,team:b.team,capacity:b.capacity}))}
   }
   const teams=preset!=="solo"
-  const role=(name:string)=>manager.profiles.find((p:any)=>p.name===name)??manager.addProfile(name)
   const size={duel:1,pairs:2,squads:4,solo:6}[preset]
-  const slots:Assignment[]=[]
-  const sorted=bases.slice().sort((a,b)=>a.order-b.order)
-  const teamsOnMap=[...new Set(sorted.map(b=>b.team).filter(Boolean))]
-  const byTeam=teams && teamsOnMap.length===2 && sorted.every(b=>b.team)
-  // Distribute the requested seats evenly, respecting two authored teams or
-  // alternating ordered bases. Extra bases remain available for larger modes.
-  for(let side=0;side<(teams?2:1);side++){
-    const group=sorted.filter((b,i)=>!teams || (byTeam?b.team===teamsOnMap[side]:i%2===side))
-    const team=teams?(byTeam?teamsOnMap[side]!:["Azul","Ámbar"][side]!):""
-    for(const [i,b] of group.slice(0,size).entries()){
-      const capacity=Math.floor(size/group.length)+(i<size%group.length?1:0)
-      slots.push({spawnId:b.id,role:teams && b.role?b.role:role(team||"Individual").id,team,capacity})
-    }
+  const slots=teams?teamSlots(bases,size,manager):[]
+  if(!teams){
+    const role=manager.profiles.find((p:any)=>p.name==="Individual")??manager.addProfile("Individual")
+    const group=bases.slice().sort((a,b)=>a.order-b.order).slice(0,size)
+    for(const [i,b] of group.entries())slots.push({spawnId:b.id,role:role.id,team:"",
+      capacity:Math.floor(size/group.length)+(i<size%group.length?1:0)})
   }
   const name={duel:"1 vs 1",pairs:"2 vs 2",squads:"4 vs 4",solo:"Todos contra todos"}[preset]
   const elimination=config.experienceModes?.find((mode:any)=>mode.id==="mode_elimination")

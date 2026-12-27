@@ -4969,7 +4969,7 @@ test('group tabs keep separate 2v2 and 4v4 rosters and create their own lobby ga
   const save=()=>page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap())));
   await click('+ Zona');
   await click('Grupos de spawn');
-  await expect(ui.getByLabel('Incluir Zona 1 en Grupo principal')).toBeChecked();
+  await expect(ui.locator('.rs-member')).toContainText('Zona 1');
   await click('+ Grupo');
   await ui.getByLabel('Nombre del grupo').fill('Coliseo');
   await ui.getByLabel('Nombre del grupo').press('Tab');
@@ -4990,9 +4990,14 @@ test('group tabs keep separate 2v2 and 4v4 rosters and create their own lobby ga
   await ui.getByRole('button',{name:/Editar secuencias/}).click();
   await expect(menu.getByLabel('Secuencias de la configuración').locator('option:checked')).toHaveText('Coliseo · 4 vs 4');
   await menu.getByRole('button',{name:'Volver al grupo'}).click();
-  await ui.getByLabel('Incluir Coliseo · Base A en Coliseo').uncheck();
+  const moveBase=ui.getByLabel('Mover Coliseo · Base A a otro grupo');
+  await moveBase.selectOption({label:'Grupo principal'});
   await expect(ui.getByRole('button',{name:'Crear zona en el lobby'})).toBeDisabled();
-  await ui.getByLabel('Incluir Coliseo · Base A en Coliseo').check();
+  await expect(moveBase).toHaveCount(0);
+  const group=ui.getByLabel('Grupo de aparición',{exact:true});
+  await group.selectOption({label:'Grupo principal'});
+  await moveBase.selectOption({label:'Coliseo'});
+  await group.selectOption({label:'Coliseo'});
   await expect(ui.getByRole('button',{name:'Crear zona en el lobby'})).toBeEnabled();
   const data=await save();
   const settings=data.gameConfig.serverSettings;
@@ -5061,6 +5066,10 @@ test('split editors meet only on the same canvas and preserve edits in both dire
     await expect.poll(async()=>(await read(b)).scene).toEqual(['main1']);
     await edit(b,'lobby');
     await place(b,'gate');
+    await b.evaluate(()=>(window as any).game.roomMaps.renameSpawn('main1','Bastión'));
+    await expect.poll(()=>a.evaluate(()=>(window as any).game.saveMap().objects[0].logicProperties.name)).toBe('Bastión');
+    await a.evaluate(()=>(window as any).game.roomMaps.renameSpawn('main1','Torre'));
+    await expect.poll(()=>b.evaluate(()=>(window as any).game.saveMap().objects[0].logicProperties.name)).toBe('Torre');
     await b.evaluate(()=>(window as any).game.updateEnvironmentConfig({cycleSpeed:0.37}));
     await expect.poll(()=>a.evaluate(()=>(window as any).game.saveMap().lobby?.environmentConfig?.cycleSpeed)).toBe(0.37);
     expect(await a.evaluate(()=>(window as any).game.environmentConfig.cycleSpeed)).not.toBe(0.37);
@@ -5110,7 +5119,11 @@ test('eight spawn points split from the inspector into 2, 4 and 2 destinations a
     await expect(panel.getByLabel('Nombre del grupo',{exact:true})).toHaveValue(name);
   };
   await create('Mirador',[2]);
+  await expect(panel.locator('.sg-point')).toHaveCount(2);
+  await panel.getByRole('button',{name:/Grupo principal.*6 puntos/}).click();
   await create('Patio',[3,4,5,6]);
+  await expect(panel.locator('.sg-point')).toHaveCount(4);
+  await panel.getByRole('button',{name:/Grupo principal.*2 puntos/}).click();
   await create('Puente',[7,8]);
   await panel.getByRole('button',{name:/Patio.*4 puntos/}).click();
   await panel.getByRole('button',{name:'Seleccionar grupo'}).click();
@@ -5168,16 +5181,21 @@ test('interactive logic moves points between groups and converts automatic seats
   const tab=(name:string)=>dialog.getByRole('tab',{name,exact:true}).click();
   await dialog.getByLabel('Nombre del nuevo grupo').fill('Río');
   await press('+ Crear grupo');
+  await expect(dialog.locator('.sg-point')).toHaveCount(1);
+  await dialog.getByRole('button',{name:/Grupo principal.*2 puntos/}).click();
   await press('Punto 1 · Sitio 1');
-  await press('Mover a Río');
+  await dialog.getByLabel('Grupo de destino').selectOption({label:'Río'});
+  await press('Mover');
   await tab('Reparto');
   await expect(dialog.locator('.rs-point-list strong')).toHaveText(['Sitio 1','Sitio 3']);
   await press('Personalizar plazas, equipos y roles');
   await dialog.getByLabel('Equipo de base 1').fill('Norte');
   await dialog.getByLabel('Equipo de base 1').press('Tab');
   await tab('Puntos');
+  await dialog.getByRole('button',{name:/Grupo principal.*1 punto/}).click();
   await press('Punto 2 · Sitio 2');
-  await press('Mover a Río');
+  await dialog.getByLabel('Grupo de destino').selectOption({label:'Río'});
+  await press('Mover');
   await tab('Reparto');
   await expect(dialog.locator('.rs-base')).toHaveCount(2);
   await expect(dialog.getByLabel('Equipo de base 1')).toHaveValue('Norte');
@@ -5185,6 +5203,14 @@ test('interactive logic moves points between groups and converts automatic seats
   await press('+ Uno por punto');
   await tab('Reparto');
   await expect(dialog.locator('.rs-point-list strong')).toHaveText(['Sitio 1','Sitio 2','Sitio 3']);
+  await dialog.locator('.rs-point-list strong').first().dblclick();
+  await dialog.getByLabel('Nombre del spawn 1').fill('Cancelado');
+  await dialog.getByLabel('Nombre del spawn 1').press('Escape');
+  await expect(dialog.locator('.rs-point-list strong').first()).toHaveText('Sitio 1');
+  await dialog.locator('.rs-point-list strong').first().dblclick();
+  await dialog.getByLabel('Nombre del spawn 1').fill('Muelle');
+  await dialog.getByLabel('Nombre del spawn 1').press('Enter');
+  await expect(dialog.locator('.rs-point-list strong').first()).toHaveText('Muelle');
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(open).toContainText('Río');
@@ -5203,4 +5229,88 @@ test('gravity pad retains its arrow and sensor when saved and reopened in the in
       sensor:pad.userData.rigidBody.collider(0).isSensor(),orientation:pad.userData.logicProperties.gravityOrientation};
   });
   expect(read).toEqual({arrow:true,sensor:true,orientation:'up'});
+});
+
+test('spawn role colours, shared names and two opposing bases survive lobby edits',async({page},info)=>{
+  await page.setViewportSize({width:1500,height:1030});
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('h');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    const azul=g.playerConfigManager.addProfile('Azul');
+    const ambar=g.playerConfigManager.addProfile('Ámbar');
+    azul.teamColor='#378cfa';
+    ambar.teamColor='#ffbc34';
+    for(let n=1;n<=4;n++)g._loadSingleMapObject({
+      uuid:'r'+n,type:'spawn_point',color:0x77c799,originalScale:{x:5,y:.05,z:5},
+      pos:{x:6*n,y:.05,z:0},rot:{x:0,y:0,z:0},logicProperties:{
+        name:'Base '+n,spawnMode:'zone',team:n<3?'Mar':'Sol',capacity:n+1,
+        roleId:n===1?'':n<3?azul.id:ambar.id
+      }
+    });
+    g.objectInspector.show(g.sceneManager.scene.children.find(o=>o.userData.uuid==='r1'));
+  });
+  const colors=()=>page.evaluate(()=>(window as any).game.sceneManager.scene.children
+    .filter(o=>o.userData.mapObjectType==='spawn_point').map(o=>o.material.color.getHexString()));
+  await page.getByTitle('Propiedades (Inspector del objeto)').click();
+  const inspector=page.locator('#object-inspector');
+  await inspector.getByRole('tab',{name:'Jugador'}).click();
+  await inspector.getByLabel('Rol al aparecer').selectOption({label:'Azul'});
+  expect(await colors()).toEqual(['378cfa','378cfa','ffbc34','ffbc34']);
+  await inspector.getByLabel('Rol al aparecer').selectOption('');
+  expect((await colors())[0]).toBe('77c799');
+  await inspector.getByLabel('Rol al aparecer').selectOption({label:'Azul'});
+  await page.evaluate(()=>{
+    const m=(window as any).game.playerConfigManager;
+    m.updateProfile(m.profiles.find(r=>r.name==='Azul').id,{teamColor:'#2481ee'});
+  });
+  expect(await colors()).toEqual(['2481ee','2481ee','ffbc34','ffbc34']);
+  await inspector.getByRole('button',{name:'Grupos y reglas de spawn'}).click();
+  const dialog=page.getByRole('dialog',{name:'Grupos y reglas de spawn'});
+  await expect(dialog.locator('.sg-point .rs-role-tag')).toHaveText(['Azul','Azul','Ámbar','Ámbar']);
+  await dialog.getByRole('tab',{name:'Reglas'}).click();
+  await dialog.getByRole('button',{name:'+ 2 vs 2'}).click();
+  await dialog.getByRole('tab',{name:'Reparto'}).click();
+  await expect(dialog.locator('.rs-base')).toHaveCount(2);
+  await dialog.getByLabel('Renombrar spawn 1').click();
+  await dialog.getByLabel('Nombre del spawn 1').fill('Faro');
+  await dialog.getByLabel('Nombre del spawn 1').press('Enter');
+  await expect(dialog.getByLabel('Spawn de base 1').locator('option:checked')).toHaveText('Faro');
+  await dialog.getByRole('button',{name:/Ver en el lobby/}).click();
+  const ui=page.locator('#construction-menu .room-settings');
+  await ui.getByRole('button',{name:'Crear zona de Grupo principal · 2 vs 2'}).click();
+  await expect(ui.locator('.rs-base')).toHaveCount(2);
+  await expect(ui.locator('.rs-preview td:nth-child(3)')).toHaveText(['Azul','Ámbar','Azul','Ámbar']);
+  await ui.getByLabel('Renombrar spawn 2').click();
+  await ui.getByLabel('Nombre del spawn 2').fill('Cancelar');
+  await ui.getByLabel('Nombre del spawn 2').press('Escape');
+  await expect(ui.getByLabel('Spawn de base 2').locator('option:checked')).toHaveText('Base 3');
+  await ui.getByLabel('Renombrar spawn 2').click();
+  await ui.getByLabel('Nombre del spawn 2').fill('Fortín');
+  await ui.getByLabel('Nombre del spawn 2').press('Enter');
+  await ui.getByLabel('Rol de base 2').selectOption({label:'Azul'});
+  await expect(ui.locator('.rs-origin').last()).toContainText('Ámbar');
+  await ui.getByRole('button',{name:/Repartir por roles/}).click();
+  await expect(ui.getByLabel('Rol de base 2').locator('option:checked')).toHaveText('Ámbar');
+  await expect(ui.locator('.rs-origin').last()).toContainText('4 plazas');
+  await expect(ui.locator('.rs-preview td:last-child')).toHaveText(['Faro','Fortín','Faro','Fortín']);
+  await ui.locator('.rs-base-heading').evaluate(el=>el.scrollIntoView({block:'start'}));
+  await page.screenshot({path:info.outputPath('colores.png')});
+  await ui.getByLabel('Restaurar base 2').click();
+  await expect(ui.getByLabel('Plazas de base 2')).toHaveValue('4');
+  await ui.getByLabel('Plazas de base 2').fill('2');
+  await ui.getByLabel('Plazas de base 2').press('Tab');
+  await ui.getByLabel('Spawn de base 2').selectOption('r2');
+  await expect(ui.getByLabel('Equipo de base 2')).toHaveValue('Mar');
+  await expect(ui.getByLabel('Rol de base 2').locator('option:checked')).toHaveText('Azul');
+  await ui.getByRole('button',{name:/Repartir por roles/}).click();
+  await ui.getByRole('button',{name:'+ 4 vs 4'}).click();
+  await expect(ui.locator('.rs-base')).toHaveCount(2);
+  await expect(ui.locator('.rs-preview tr')).toHaveCount(9);
+  const map=await page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap())));
+  expect(map.objects.map(o=>o.logicProperties.name)).toEqual(['Faro','Base 2','Fortín','Base 4']);
+  expect(map.objects.map(o=>o.logicProperties.capacity)).toEqual([2,3,4,5]);
+  expect(map.objects[0].color).toBe(0x77c799);
+  await page.evaluate(data=>(window as any).game.loadMap(data),map);
+  expect(await colors()).toEqual(['2481ee','2481ee','ffbc34','ffbc34']);
 });

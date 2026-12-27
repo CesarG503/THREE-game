@@ -1,3 +1,4 @@
+import { tintSpawn } from "../platform/spawnAppearance";
 import { mapTransform, placedByArea, placeInEditor, RANDOM_AREA } from "../placement/RandomArea";
 import { LiquidFX } from "../weapons/LiquidFX";
 import { removeRoadPoints, syncRoadCheckpoints } from "../roads/RoadCheckpoints";
@@ -239,6 +240,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 		const lastObj = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
 
 		if (lastObj) {
+			tintSpawn(this.playerConfigManager,lastObj);
 			if (typeof data.rimGroupId === "string") {
 				lastObj.userData.rimGroupId = data.rimGroupId;
 				this.rimSystem?.track(lastObj);
@@ -505,6 +507,7 @@ export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
 	if (consumed) {
 		const newObject = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
 		if (newObject && newObject.userData?.isEditableMapObject) {
+			tintSpawn(this.playerConfigManager,newObject);
 			if (!this.editableMapObjects) this.editableMapObjects = [];
 			if (!this.editableMapObjects.includes(newObject)) {
 				this.editableMapObjects.push(newObject);
@@ -622,6 +625,7 @@ export function _loadSingleMapObject(this: any, data: any) {
 	const lastObj = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
 
 	if (lastObj) {
+		tintSpawn(this.playerConfigManager,lastObj);
 		if (!this.editableMapObjects) this.editableMapObjects = [];
 		if (!this.editableMapObjects.includes(lastObj)) {
 			this.editableMapObjects.push(lastObj);
@@ -723,6 +727,7 @@ export function deleteObjectByUuid(this: any, uuid: string, replacing = false) {
 }
 
 export function broadcastObjectUpdate(this: any, obj: any) {
+	tintSpawn(this.playerConfigManager,obj);
 	if (!obj || !obj.userData || !obj.userData.isEditableMapObject || obj.userData.isEditorGroupPivot) return;
 	if (this.gameMode !== "editor" || !this.networkManager) return;
 

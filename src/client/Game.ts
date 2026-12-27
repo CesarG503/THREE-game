@@ -357,6 +357,10 @@ export class Game {
 		};
 
 		this.networkManager.onEditorUpdate = (uuid: string, transform: any) => {
+			if(typeof transform.mainSpawnName==="string"){
+				this.roomMaps.renameSpawn(uuid,transform.mainSpawnName,true);
+				return;
+			}
 			const map=this.saveMap();
 			const old=(this.roomMaps.stage==="lobby"?map.lobby:map)?.objects.find(o=>o.uuid===uuid);
 			if(old)this.networkManager.onEditorPlace({...old,...transform,uuid});
@@ -441,6 +445,8 @@ export class Game {
 		this.networkManager.onPlayerConfigUpdate = (configData: any) => {
 			console.log("[Collab] Actualización de configuración de jugador recibida", configData);
 			this.playerConfigManager.loadData(configData);
+			this.roomMaps.refreshSpawnPanel();
+			this.constructionMenu?.refreshLogicList();
 
 			if (this.constructionMenu && this.constructionMenu.playerConfigPanel) {
 				if (this.constructionMenu.playerConfigPanel.container) {

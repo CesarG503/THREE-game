@@ -174,6 +174,25 @@ export class RoomMaps {
     return {...this.main,timestamp:current.timestamp,playerConfig:current.playerConfig,
       gameConfig:{...this.main.gameConfig,serverSettings},lobby}
   }
+  // A shared base can be named from either canvas. Patch only its name so
+  // another editor moving the spawn at the same time keeps their transform.
+  renameSpawn(uuid:string,value:string,remote=false){
+    const name=value.trim().slice(0,80)
+    if(!name || !uuid)return
+    const g=this.game
+    const live=this.stage==="game"
+    const data=live?g.sceneManager.scene.children.find(o=>o.userData.uuid===uuid &&
+      o.userData.mapObjectType==="spawn_point")?.userData:
+      this.main?.objects.find(o=>o.uuid===uuid && o.type==="spawn_point")
+    if(!data || data.logicProperties?.spawnMode==="portal")return
+    const props=data.logicProperties??={}
+    props.name=data.customName=name
+    const entry=live?g.editorHierarchy?.getNode(uuid):this.main.hierarchy?.find(n=>n.id===uuid)
+    if(entry)entry.name=entry.customName=name
+    if(!remote)g.networkManager.sendEditorUpdate(uuid,{mainSpawnName:name})
+    if(live)g.constructionMenu.refreshLogicList()
+    this.refreshSpawnPanel()
+  }
   spawnDialog?:HTMLDialogElement
   onSpawnsChanged?:()=>void
   refreshSpawnPanel(){
@@ -186,6 +205,10 @@ export class RoomMaps {
   // data, without meshes, physics bodies, avatars or live simulation.
   receiveEdit(message:any){
     const g=this.game
+    if(message.type==="editorUpdate" && typeof message.transform?.mainSpawnName==="string"){
+      this.renameSpawn(message.uuid,message.transform.mainSpawnName,true)
+      return
+    }
     const space=message.space as Stage
     const config=g.constructionMenu.logicSystem.gameConfig
     if(message.type==="editorEnvironment"){

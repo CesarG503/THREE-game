@@ -76,3 +76,6 @@
 .spawn-groups .rs-profile .rs-presets button{padding:6px 8px;font-size:12px}
 .spawn-groups .rs-profile>label :is(input,select){padding-block:6px}
 .spawn-groups .rs-note,.spawn-groups .rs-alert{font-size:12px}
+.spawn-groups .sg-row select{max-width:34%}
+.spawn-groups .rs-spawn-field{font-size:12px;color:var(--quiet)}
+.spawn-groups .rs-base .rs-name button,.spawn-groups .rs-base .rs-origin button{grid-area:auto;height:auto;align-self:center}

@@ -1,3 +1,4 @@
+import { baseBadge, groupBadge, roleBadge } from "./SpawnBadges"
 import { matchProfileSettings } from "./MatchProfileSettings"
 import { matchRules, reserveSeat, type Seat } from "../../../server/shared/playRoom"
 import { DEFAULT_GROUP, groupId, spawnGroups, compileProfile, validProfile, profileLabel, spawnName, type MatchProfile } from "../platform/matchProfiles"
@@ -80,7 +81,7 @@ export class ServerSettings {
       const profiles:MatchProfile[]=this.config.matchProfiles.filter(m=>groupId(m)===group.id)
       if(!profiles.length)continue
       const row=el("div","rs-presets")
-      row.append(el("strong","",group.name))
+      row.append(groupBadge(this.config,group.id))
       for(const profile of profiles){
         const size=this.rosters.get(profile.id)!.players
         const b=button(profile.name+" · "+size+(size===1?" plaza":" plazas"),()=>this.addPortal(profile))
@@ -137,24 +138,25 @@ export class ServerSettings {
     for(const [index,obj] of this.objects.entries()){
       const d=obj.userData,p=d.logicProperties??={}
       if(p.spawnMode==="portal")continue
-      const owner=groupId(p), belongs=owner===group.id
-      if(belongs)count++
-      const row=el("label")
+      if(groupId(p)!==group.id)continue
+      count++
+      const row=el("div","rs-member")
       const name=spawnName(d,index+1)
-      const mark=el("input")
-      mark.type="checkbox"
-      mark.checked=belongs
-      mark.disabled=belongs && group.id===DEFAULT_GROUP
-      mark.setAttribute("aria-label","Incluir "+name+" en "+group.name)
-      mark.onchange=()=>{
-        p.spawnGroupId=mark.checked?group.id:DEFAULT_GROUP
+      const move=el("select")
+      move.setAttribute("aria-label","Mover "+name+" a otro grupo")
+      move.add(new Option("Mover a…",""))
+      for(const other of groups)if(other.id!==group.id)move.add(new Option(other.name,other.id))
+      move.onchange=()=>{
+        if(!move.value)return
+        p.spawnGroupId=move.value
         this.game.broadcastObjectUpdate(obj)
+        this.game.constructionMenu.refreshLogicList()
         this.render()
       }
       const seats=roster?roster.game.find(base=>base.id===d.uuid)?.capacity:p.capacity??1
       const status=p.enabled===false?"Inactivo":seats?seats+(seats===1?" plaza":" plazas"):"Sin asignar"
-      row.append(mark,el("span","",name),el("span","rs-note",belongs?status:
-        groups.find(m=>m.id===owner)?.name??"Sin grupo"))
+      row.append(el("span","",name),baseBadge(this.game.playerConfigManager,p),el("span","rs-note",status))
+      if(move.length>1)row.append(move)
       members.append(row)
     }
     const header=el("div","rs-header")
@@ -162,7 +164,7 @@ export class ServerSettings {
       const i=groups.indexOf(group)
       this.addSpawn(group.name+" · "+(count+1),"","",count%2===0?-6:6,false,false,group.id,i*12+Math.floor(count/2)*10)
     }))
-    box.append(header,members,el("p","rs-note","Marca una base para moverla a este grupo. Al desmarcarla vuelve al grupo principal. «Uno por punto» sigue al grupo. Las reglas manuales con bases ausentes se desactivan."))
+    box.append(header,members,el("p","rs-note","«Uno por punto» sigue al grupo. Si mueves una base con plazas manuales, tendrás que sustituirla en ese reparto."))
     if(group.id!==DEFAULT_GROUP && !profiles.length && !count)box.append(button("Eliminar grupo vacío",()=>{
       this.group=DEFAULT_GROUP
       this.change({spawnGroups:groups.filter(g=>g!==group)})
@@ -339,13 +341,14 @@ export class ServerSettings {
     head.append(el("h4","",editing?"Lobby":"Puntos y zonas"))
     if(editing){
       head.append(button("+ Spawn",()=>this.addSpawn("Entrada "+(rules.lobby.length+1))),button("+ Zona",()=>this.addPortal(),"rs-add-portal"))
-    } else head.append(button("+ Zona",()=>this.addSpawn("Zona "+(this.objects.length+1))))
+    } else head.append(button("+ Zona",()=>this.addSpawn("Zona "+(this.objects.length+1),"","",0,false,false,this.groupsOpen?this.group:DEFAULT_GROUP)))
     slots.append(head)
     if(editing && s.matchProfiles?.length)slots.append(this.launcher())
     if(editing) slots.append(el("p","rs-note","Spawn define dónde aparecen los jugadores. Zona crea un teletransporte y activa el inicio por zonas."))
     if(!editing && !this.objects.length) slots.append(el("p","rs-note","Añade una zona para reunir a quienes entren o coloca un Punto de Spawn desde Lógica Interactiva."))
     for(const [index,obj] of this.objects.entries()){
       const d=obj.userData,p=d.logicProperties??={}
+      if(!editing && this.groupsOpen && groupId(p)!==this.group)continue
       const item=el("details")
       const excluded=!editing && (p.matchOnly || s.duelOnly && !p.exampleDuel || s.skipDuelBases && p.exampleDuel)
       const portal=rules.portals?.find(z=>z.id===d.uuid)
@@ -354,8 +357,7 @@ export class ServerSettings {
         p.matchOnly?"Solo zonas":excluded?"Excluido":p.enabled===false?"Inactivo":p.isDefault?"Reserva":(p.capacity??1)+" plazas",p.team?"Equipo "+p.team:"Sin equipo"].join(" · "))
       item.append(summary)
       if(!editing){
-        const group=spawnGroups(s).find(m=>m.id===groupId(p))
-        summary.append(el("span","rs-group-tag",group?.name??"Grupo ausente"))
+        summary.append(groupBadge(s,groupId(p)),baseBadge(g.playerConfigManager,p))
         const names=(s.matchProfiles??[]).filter(m=>this.rosters.get(m.id)?.game.some(b=>b.id===d.uuid)).map(m=>m.name)
         if(names.length) summary.append(el("p","rs-note","Usado por "+names.join(" · ")))
       }
@@ -399,7 +401,7 @@ export class ServerSettings {
     const compiled=profile && this.validGroup(profile)?
       this.rosters.get(profile.id):undefined
     const active=selected?matchRules(rules,selected):compiled?
-      {...rules,...compiled,wait:true,minimum:compiled.players,limit:compiled.players}:rules
+      {...rules,...compiled,wait:true,minimum:compiled.players,limit:compiled.players}:!editing && this.groupsOpen?{...rules,game:rules.game.filter(b=>groupId(b)===this.group)}:rules
     if(profile)right.className="rs-sticky"
     if(choices.length){
       right.className="rs-sticky"
@@ -457,8 +459,10 @@ export class ServerSettings {
       const seat=reserveSeat(active,"game",assigned,draw)
       assigned.push(seat)
       const row=el("tr")
-      for(const value of [String(i+1),seat.team||"—",g.playerConfigManager.getProfile(seat.role)?.name??"Predeterminado",
-        active.game.find(p=>p.id===seat.spawn)?.name??"Automático"]) row.append(el("td","",value))
+      const role=el("td")
+      role.append(roleBadge(g.playerConfigManager,seat.role))
+      row.append(el("td","",String(i+1)),el("td","",seat.team||"—"),role,
+        el("td","",active.game.find(p=>p.id===seat.spawn)?.name??"Automático"))
       table.append(row)
     }
     if(count)preview.append(table)

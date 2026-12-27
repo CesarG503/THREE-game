@@ -554,3 +554,35 @@ test("one per point routes eight players through three portals to disjoint sets 
   assert.deepEqual(roomRules(map).portals.map(p=>p.players),[3,3])
   assert.deepEqual(gameForProfile(map,rules.portals[0].profileId).objects.map(o=>o.uuid),["s1","s2","s3"])
 })
+
+test("versus presets prefer two different authored roles, with per-mode seats and original team data",async()=>{
+  const {createMatchProfile,spawns,gameForProfile,teamSlots}=await vite.ssrLoadModule("/src/client/platform/matchProfiles.ts")
+  const map=roomMap({matchmaking:"portals"})
+  map.objects=[
+    spawn("reserve",0,{roleId:"yellow",isDefault:true}),
+    spawn("off",0,{roleId:"yellow",enabled:false}),
+    spawn("first",10,{roleId:"blue",team:"Mar",capacity:7}),
+    spawn("same",20,{roleId:"blue",team:"Sol"}),
+    spawn("third",30,{team:"Sol",capacity:5})
+  ]
+  map.playerConfig.assignments.teamProfiles.Sol="gold"
+  const manager={profiles:[{id:"blue",name:"Azul"},{id:"gold",name:"Ámbar"},{id:"yellow",name:"Oro"}]}
+  const original=structuredClone(map.objects)
+  for(const [preset,size] of [["duel",1],["pairs",2],["squads",4]]){
+    const profile=createMatchProfile(preset,map,spawns(map.objects,map.playerConfig.assignments),manager)
+    assert.deepEqual(profile.slots,[
+      {spawnId:"spawnfirst",team:"Mar",role:"blue",capacity:size},
+      {spawnId:"spawnthird",team:"Sol",role:"gold",capacity:size}
+    ])
+    map.gameConfig.serverSettings.matchProfiles=[profile]
+    const game=gameForProfile(map,profile.id)
+    assert.deepEqual(game.objects.map(o=>o.logicProperties.roleId),["blue","gold"])
+    assert.deepEqual(game.objects.map(o=>o.logicProperties.capacity),[size,size])
+    assert.deepEqual(map.objects,original)
+  }
+  const duplicate=spawns(["Azul","Azul","Ámbar","Ámbar"].map((team,i)=>spawn(String(i),i,{roleId:"blue",team})))
+  assert.deepEqual(teamSlots(duplicate,2,manager).map(s=>[s.spawnId,s.role,s.capacity]),[
+    ["spawn0","blue",2],["spawn2","gold",2]
+  ])
+  assert.deepEqual(duplicate.map(s=>s.role),["blue","blue","blue","blue"])
+})

@@ -1,4 +1,6 @@
-import { groupId, profileSlots, type MatchProfile, type MatchPreset } from "../platform/matchProfiles"
+import { groupBadge, roleBadge } from "./SpawnBadges"
+import type { Spawn } from "../../../server/shared/playRoom"
+import { groupId, profileSlots, teamSlots, type MatchProfile, type MatchPreset } from "../platform/matchProfiles"
 import { spawns } from "../platform/roomMaps"
 
 const node=<K extends keyof HTMLElementTagNameMap>(type:K,text="")=>{
@@ -113,8 +115,47 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
   }
   const slots=profileSlots(current,bases)
   const total=slots.reduce((n,row)=>n+row.capacity,0)
-  const roles=g.playerConfigManager.profiles
-  box.append(node("small","BASES Y ROLES · "+total+" PLAZAS"))
+  const manager=g.playerConfigManager,roles=manager.profiles
+  const heading=node("div")
+  heading.className="rs-base-heading"
+  heading.append(node("small","BASES Y ROLES · "+total+" PLAZAS"),groupBadge(settings,owner))
+  box.append(heading)
+
+  const editableName=(target:HTMLElement,base:Spawn|undefined,index:number)=>{
+    const wrap=node("div")
+    wrap.className="rs-name"
+    wrap.append(target)
+    if(!base)return wrap
+    const edit=()=>{
+      const field=node("input")
+      field.type="text"
+      field.dataset.ownsEscape="true"
+      field.maxLength=80
+      field.value=base.name
+      field.setAttribute("aria-label","Nombre del spawn "+index)
+      field.title="Nombre en el mapa y en todas las configuraciones"
+      const cancel=()=>wrap.replaceChildren(target,pen)
+      field.onkeydown=e=>{
+        e.stopPropagation()
+        if(e.key==="Escape"){e.preventDefault();field.onblur=null;cancel();pen.focus()}
+        if(e.key==="Enter"){e.preventDefault();field.blur()}
+      }
+      field.onblur=()=>{
+        const name=field.value.trim()
+        cancel()
+        if(name && name!==base.name)spaces.renameSpawn(base.id,name)
+      }
+      wrap.replaceChildren(field)
+      field.focus()
+      field.select()
+    }
+    const pen=action("✎",edit)
+    pen.title="Renombrar en el mapa y en todas las configuraciones"
+    pen.setAttribute("aria-label","Renombrar spawn "+index)
+    target.ondblclick=edit
+    wrap.append(pen)
+    return wrap
+  }
   if(current.onePerPoint){
     info("Un jugador por punto activo. El equipo y el rol se toman de cada punto. Al cambiar el grupo, se actualiza el reparto en el lobby.")
     if(!total)info("Esta zona necesita al menos un punto activo que no sea de reserva.",true)
@@ -123,8 +164,9 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
       list.className="rs-point-list"
       for(const [i,slot] of slots.entries()){
         const row=node("div")
-        row.append(node("span",String(i+1).padStart(2,"0")),node("strong",bases.find(b=>b.id===slot.spawnId)!.name),
-          node("span",slot.team||"Sin equipo"),node("span",roles.find(r=>r.id===slot.role)?.name??"Predeterminado"))
+        const base=bases.find(b=>b.id===slot.spawnId)!
+        row.append(node("span",String(i+1).padStart(2,"0")),editableName(node("strong",base.name),base,i+1),
+          node("span",slot.team||"Sin equipo"),roleBadge(manager,slot.role))
         list.append(row)
       }
       box.append(list,action("Personalizar plazas, equipos y roles",()=>{
@@ -136,7 +178,20 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
       info("Al personalizar, se fija la lista de puntos de esta configuración.")
     }
   }else if(!rules){
-    info("Cada plaza cuenta para llenar la zona. Mueve las bases en el mapa principal. Los cambios de equipo y rol se aplican a esta configuración.")
+    info("El lápiz cambia el nombre en todo el mapa. Las plazas, el equipo y el rol se ajustan solo para esta configuración.")
+    const teamGame=current.sequences.some(b=>b.metric==="aliveTeams") || new Set(slots.map(s=>s.team).filter(Boolean)).size===2
+    const active=bases.filter(b=>!b.fallback)
+    if(teamGame && total>=2 && total%2===0 && active.length>=2){
+      const uniqueRoles=(rows:typeof slots|typeof bases)=>new Set(rows.map(b=>b.role).filter(id=>id && manager.getProfile(id))).size
+      if(uniqueRoles(active)<2)info("Faltan dos roles distintos en el grupo. El reparto automático completa los roles de la partida sin modificar el mapa.",true)
+      else if(uniqueRoles(slots)<2)info("Los equipos comparten rol. Puedes volver a repartir usando los roles del mapa.",true)
+      const auto=action("Repartir por roles · "+total/2+" vs "+total/2,()=>{
+        current.slots=teamSlots(active,total/2,manager)
+        save()
+      })
+      auto.title="Reemplazar el reparto de esta configuración y conservar sus secuencias"
+      box.append(auto)
+    }
     const free=bases.filter(b=>!slots.some(s=>s.spawnId===b.id))
     for(const [i,slot] of slots.entries()){
       const base=bases.find(b=>b.id===slot.spawnId)
@@ -161,14 +216,50 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
         label.append(el)
         row.append(label)
       }
-      control("Spawn",select("Spawn de base "+n,slot.spawnId,choices,v=>{slot.spawnId=v;save()}))
+      const picker=select("Spawn de base "+n,slot.spawnId,choices,v=>{
+        const chosen=bases.find(b=>b.id===v)
+        if(!chosen)return
+        slot.spawnId=v
+        slot.role=chosen.role
+        slot.team=chosen.team
+        save()
+      })
+      const name=node("div")
+      name.className="rs-spawn-field"
+      name.append("Spawn",editableName(picker,base,n))
+      row.append(name)
       control("Plazas",capacity)
       control("Equipo",team)
-      control("Rol",select("Rol de base "+n,slot.role,roleOptions,v=>{slot.role=v;save()}))
+      const role=select("Rol de base "+n,slot.role,roleOptions,v=>{slot.role=v;save()})
+      const roleField=node("span")
+      roleField.className="rs-role-field"
+      const dot=roleBadge(manager,slot.role)
+      dot.textContent=""
+      dot.setAttribute("aria-hidden","true")
+      roleField.append(dot,role)
+      control("Rol",roleField)
       const remove=action("×",()=>{slots.splice(i,1);save()})
       remove.setAttribute("aria-label","Quitar base "+n)
       remove.disabled=slots.length===1
       row.append(remove)
+      const origin=node("div")
+      origin.className="rs-origin"
+      if(base){
+        const original=node("span","Mapa · "+(base.zone?"Zona":"Punto")+" · "+base.capacity+(base.capacity===1?" plaza":" plazas")+" · "+(base.team||"Sin equipo"))
+        original.title="Orden "+base.order+" · X "+base.position.x.toFixed(1)+" · Z "+base.position.z.toFixed(1)
+        origin.append(original,roleBadge(manager,base.role))
+        if(base.role!==slot.role || base.team!==slot.team || slot.capacity!==base.capacity){
+          const restore=action("Restaurar",()=>{
+            Object.assign(slot,{role:base.role,team:base.team,capacity:base.capacity})
+            save()
+          })
+          restore.disabled=total-slot.capacity+base.capacity>1024
+          restore.title="Recuperar plazas, equipo y rol del mapa"
+          restore.setAttribute("aria-label","Restaurar base "+n)
+          origin.append(restore)
+        }
+      }
+      if(base)row.append(origin)
       box.append(row)
       if(!base)info("Zona desactivada. Selecciona otro spawn o devuelve la base a este grupo.",true)
       if(base && !base.zone && slot.capacity>1)info("Un punto fijo comparte posición. Usa una zona de aparición para separar las plazas.",true)

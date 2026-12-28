@@ -1,28 +1,34 @@
 import * as THREE from "three";
-import { VEHICLE_FAMILIES, VEHICLE_LIMITS, vehicleBlockers, type Vec3, type VehicleController, type VehicleDefinition, type VehicleLook, type VehicleSeatId } from "../../../../server/shared/vehicleContract";
+import { VEHICLE_FAMILIES, VEHICLE_LIMITS, vehicleBlockers, type Vec3, type VehicleController, type VehicleDefinition, type VehicleLook, type VehicleSeatId, type VehicleSignal } from "../../../../server/shared/vehicleContract";
 import { SceneViewCamera, type SceneViewName, type SceneViewPose } from "../../editor/scene/SceneViewCamera";
 import { PrefabService } from "../../editor/prefabs/PrefabService";
 import { PrefabSerializer } from "../../editor/prefabs/PrefabSerializer";
 import type { PlatformPrefabDto } from "../../editor/prefabs/PrefabTypes";
 import { getAssetFileBlob, uploadAsset } from "../../platform/api";
 import { TestDrive } from "../../vehicles/TestDrive";
-import { placeModel, readModelTree, readVehicleFile, suggestRig } from "../../vehicles/VehicleModel";
+import { analyzeModel, rebody, rigFrom, rigTransferOptions, transferRig, type ModelAnalysis, type RigSource } from "../../vehicles/vehicleRigs";
+import { handlesFor, applyHandle } from "./VehicleHandles";
+import { placeModel, readModelTree, readVehicleFile, suggestRig, rememberModel, loadVehicleFile } from "../../vehicles/VehicleModel";
 import { vehicleFloor } from "../../vehicles/vehicleDefinition";
-import { freshVehicle, type VehicleTemplate } from "../../vehicles/vehicleTemplates";
+import { freshVehicle, VEHICLE_TEMPLATES, type VehicleTemplate } from "../../vehicles/vehicleTemplates";
 import { PrefabThumbnails } from "../../editor/prefabs/PrefabThumbnails";
-import { fitModel, roundVec, withSupports, VehicleDraft, type RigPlan, type VehicleDocument, type VehicleSelection } from "./vehicleDraft";
-import { documentFrom, download, fileName, packedModel, readVehiclePackage, VEHICLE_CATEGORY, vehicleGlb, vehiclePayload, vehicleProperties, withModel } from "./vehicleFiles";
+import { across, fitModel, isSupport, roundVec, withSupports, VehicleDraft, type RigPlan, type VehicleDocument, type VehicleSelection } from "./vehicleDraft";
+import { documentFrom, download, fileName, packedModel, readGlbRig, readVehiclePackage, rigOnFile, VEHICLE_CATEGORY, vehicleGlb, vehiclePayload, vehicleProperties, withModel } from "./vehicleFiles";
 import { VehicleStage, type GizmoMode, type GizmoMove, type RigAid } from "./VehicleStage";
 import { modelNotes, vehicleIssues, type VehicleIssue } from "./vehicleChecks";
 import { VehicleStudioView } from "./VehicleStudioView";
 
 export type StudioArea = "design" | "rig" | "drive" | "seats" | "cameras";
-const AREA_AIDS: Record<StudioArea, RigAid[]> = { design: [], rig: ["chassis", "wheels", "com", "rotors", "water"], drive: [], seats: ["seats"], cameras: ["cameras"] };
+const AREA_AIDS: Record<StudioArea, RigAid[]> = { design: [], rig: ["chassis", "wheels", "com", "rotors", "water", "doors"], drive: [], seats: ["seats"], cameras: ["cameras"] };
 const AREAS: StudioArea[] = ["design", "rig", "drive", "seats", "cameras"];
+/** Answer of the import dialog: a new body for what is open. */
+export const BODY = "body";
 const MAX_FILE = 25 * 1024 * 1024;
 type GlbLook = Extract<VehicleLook, { kind: "glb" }>;
 
 /** Import, shape, rig, drive and save vehicles. It borrows the game's canvas while open; the map behind is not touched until the creator asks. */
+const OUTSIDE: SceneViewPose = { position: new THREE.Vector3(3.6, 1.8, -4.2), yaw: Math.PI - 0.72, pitch: -0.3, pivotDistance: 5 };
+
 export class VehicleStudio {
 	draft!: VehicleDraft;
 	area: StudioArea = "design";
@@ -44,6 +50,13 @@ export class VehicleStudio {
 	tuning = false;
 	/** Left list of parts, folded to give its place to the scene. */
 	listOpen = true;
+	/** A card being looked at in 3D, without opening it. */
+	peek: { document: VehicleDocument; open(): void } | null = null;
+	/** Being tried straight from a card. */
+	trial: VehicleDocument | null = null;
+	demo = false;
+	private demoAt = 0;
+	isolated: Set<string> | null = null;
 	private aidChoice = new Map<RigAid, boolean>();
 	private stage: VehicleStage | null = null;
 	private lens: THREE.PerspectiveCamera | null = null;
@@ -77,7 +90,7 @@ export class VehicleStudio {
 	get modelReady() { return !!this.stage?.visual?.model; }
 	get loadError(): string | undefined { return this.stage?.visual?.userData.vehicleError; }
 	get model() { return this.stage?.visual?.model ?? null; }
-	get needsRestart() { return !!this.drive?.needsRestart(this.draft.document); }
+	get needsRestart() { return !!this.drive?.needsRestart(this.shown); }
 	private get canvas(): HTMLCanvasElement { return this.game.sceneManager.renderer.domElement; }
 
 	private pictures: PrefabThumbnails | null = null;
@@ -119,7 +132,7 @@ export class VehicleStudio {
 		const recovered = target ? null : VehicleDraft.recover(), unsaved = !!recovered && VehicleDraft.unsaved;
 		this.targetId = target?.userData.uuid ?? null; this.home = !target && !recovered; this.area = "design"; this.selection = null; this.through = null; this.startedAt = performance.now();
 		this.lens = new THREE.PerspectiveCamera(60, 1, 0.05, 400); this.lens.position.set(3.4, 1.7, -4);
-		this.stage = new VehicleStage(this.lens, this.canvas, { move: (move) => this.dragged(move), done: () => { this.before = null; this.draft.endGesture(); this.refresh(); }, loaded: (error) => this.modelLoaded(error) });
+		this.stage = new VehicleStage(this.lens, this.canvas, { move: (move) => this.dragged(move), done: () => { this.before = null; this.draft.endGesture(); this.refresh(); }, loaded: (error) => this.modelLoaded(error), grip: (id, moved, event) => this.gripped(id, moved, event), hover: (spec) => { this.stage?.yieldGizmo(!!spec); this.canvas.style.cursor = spec ? "grab" : ""; this.ui?.measure(spec); this.wake(); } });
 		this.view3d = new SceneViewCamera({ camera: this.lens, canvas: this.canvas, inViewport: (node) => node === this.canvas, depthAt: (ray) => this.stage?.depthAt(ray) ?? null, onChange: () => { this.uiDirty = true; } });
 		this.ui = new VehicleStudioView(this); this.ui.mount();
 		this.view3d.open(this.pose ?? undefined);
@@ -135,15 +148,17 @@ export class VehicleStudio {
 			if (!own(e)) return;
 			(document.activeElement as HTMLElement | null)?.blur?.();
 			if (this.driving) { this.down = { x: e.clientX, y: e.clientY, id: e.pointerId }; this.canvas.setPointerCapture?.(e.pointerId); e.stopImmediatePropagation(); return; }
+			if (e.button === 0 && !this.home && !this.view3d?.flying && this.stage?.grips.pointerdown(e)) { this.before = this.definition; this.canvas.style.cursor = "grabbing"; e.stopImmediatePropagation(); return; }
 			if (e.button === 0 && !this.view3d?.owns(e) && !this.stage?.overGizmo) this.down = { x: e.clientX, y: e.clientY, id: e.pointerId };
 		}, options);
-		window.addEventListener("pointermove", (e) => { if (e.target === this.canvas) this.wake(2); if (this.driving && this.down?.id === e.pointerId) { this.drive!.look(e.movementX, e.movementY); e.stopImmediatePropagation(); } }, options);
+		window.addEventListener("pointermove", (e) => { if (e.target === this.canvas) this.wake(2); if (!this.driving && !this.home && (this.stage?.grips.dragging || own(e)) && !e.buttons === !this.stage?.grips.dragging && this.stage?.grips.pointermove(e) && this.stage.grips.dragging) { e.stopImmediatePropagation(); return; } if (this.driving && this.down?.id === e.pointerId) { this.drive!.look(e.movementX, e.movementY); e.stopImmediatePropagation(); } }, options);
 		window.addEventListener("pointerup", (e) => {
+			if (this.stage?.grips.pointerup(e)) { this.canvas.style.cursor = ""; e.stopImmediatePropagation(); return; }
 			const down = this.down; this.down = null;
 			if (!down || this.driving || down.id !== e.pointerId || this.stage?.dragging || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
 			this.pick(e.clientX, e.clientY, e.shiftKey || e.ctrlKey);
 		}, options);
-		window.addEventListener("pointercancel", () => { this.down = null; }, options);
+		window.addEventListener("pointercancel", () => { this.down = null; this.stage?.grips.cancel(); }, options);
 		// The map behind also listens to the mouse on this canvas.
 		for (const type of ["mousedown", "mouseup", "mousemove", "click", "dblclick", "contextmenu"]) window.addEventListener(type, (e) => { if (!own(e)) return; if (type === "dblclick" && !this.driving) this.frameSelection(); if (type === "contextmenu") e.preventDefault(); e.stopImmediatePropagation(); }, options);
 		window.addEventListener("wheel", (e) => { if (own(e) && this.driving) e.stopImmediatePropagation(); }, options);
@@ -176,7 +191,7 @@ export class VehicleStudio {
 
 	// ---- document ----
 	load(document: VehicleDocument, frame = true, unsaved = false) {
-		this.stopDrive(); this.stage!.clearVehicle(); this.shape = "";
+		this.stopDrive(); this.stage!.clearVehicle(); this.shape = ""; this.peek = null; this.isolated = null; this.demo = false; this.stage!.body = "solid";
 		this.draft = new VehicleDraft(document, () => this.refresh(), undefined, unsaved); this.selection = null; this.through = null; this.readNotes.clear(); this.mode = "translate";
 		this.refresh(); this.apply(); if (frame) { this.pose = null; this.view3d!.setPose({ position: new THREE.Vector3(3.6, 1.8, -4.2), yaw: Math.PI - 0.72, pitch: -0.3, pivotDistance: 5 }); this.frameAll(); this.view3d!.update(1); }
 	}
@@ -195,28 +210,28 @@ export class VehicleStudio {
 		if (this.modelDirty) {
 			this.modelDirty = false; this.followSize();
 			const valid = this.selection && this.exists(this.selection); if (!valid) this.selection = null;
-			const { size, look, wheels, rotors, craft, chassis } = this.definition, shape = JSON.stringify([size, look, wheels, rotors, craft?.kind === "hull" ? [craft.draft, chassis] : 0]);
-			if (shape !== this.shape) { this.shape = shape; this.stage.show(this.definition); }
-			this.drive?.tune(this.draft.document);
+			const { size, look, wheels, rotors, craft, chassis, doors } = this.shown.definition, shape = JSON.stringify([size, look, wheels, rotors, doors, craft?.kind === "hull" ? [craft.draft, chassis] : 0]);
+			if (shape !== this.shape) { this.shape = shape; const { body } = this.stage; this.stage.body = "solid"; this.stage.veil(null); this.stage.show(this.shown.definition); this.stage.body = body; if (body !== "solid" || this.isolated) this.stage.veil(this.isolated); }
+			if (!this.trial) this.drive?.tune(this.draft.document);
 		}
-		if (this.guidesDirty && !this.driving) { this.guidesDirty = false; this.stage.guides(this.definition, this.aids, this.selection); this.placeGizmo(); }
+		if (this.guidesDirty && !this.driving) { this.guidesDirty = false; const bare = !!this.peek || this.demo, door = !bare && this.selection?.kind === "door" ? this.selection.ids[0] : null; if (!this.demo) this.stage.showDoor(this.shown.definition, null); this.stage.guides(this.shown.definition, bare ? new Set() : this.aids, bare ? null : this.selection); if (door) this.stage.showDoor(this.shown.definition, door); this.placeGizmo(); }
 	}
 	private exists({ kind, ids }: VehicleSelection) {
 		const d = this.definition, has = (list: { id: string }[]) => ids.some((id) => list.some((item) => item.id === id));
-		return kind === "part" ? has(this.draft.parts) : kind === "wheel" ? has(d.wheels) : kind === "seat" ? has(d.seats) : kind === "camera" ? has(d.cameras) : kind === "rotor" ? has(d.rotors ?? []) : kind === "propeller" ? d.craft?.kind === "hull" : kind === "node" ? d.look.kind === "glb" : true;
+		return kind === "part" ? has(this.draft.parts) : kind === "wheel" ? has(d.wheels) : kind === "seat" ? has(d.seats) : kind === "camera" ? has(d.cameras) : kind === "rotor" ? has(d.rotors ?? []) : kind === "door" ? has(d.doors ?? []) : kind === "propeller" ? d.craft?.kind === "hull" : kind === "node" ? d.look.kind === "glb" : true;
 	}
 
 	// ---- view state ----
 	setArea(area: StudioArea) {
 		this.home = false; if (this.area !== area) this.ui?.quiet(); this.area = area; if (area !== "cameras") this.lookThrough(null);
-		const fits: Record<StudioArea, string[]> = { design: ["part", "node"], rig: ["wheel", "chassis", "com", "rotor", "propeller"], drive: [], seats: ["seat"], cameras: ["camera"] };
+		const fits: Record<StudioArea, string[]> = { design: ["part", "node"], rig: ["wheel", "chassis", "com", "rotor", "propeller", "door"], drive: [], seats: ["seat"], cameras: ["camera"] };
 		if (this.selection && !fits[area].includes(this.selection.kind)) this.selection = null;
 		if (area === "seats" && !this.selection && this.definition.seats[0]) this.selection = { kind: "seat", ids: [this.definition.seats[0].id] };
 		if (this.selection?.kind !== "part") this.mode = "translate";
 		this.guidesDirty = this.uiDirty = true;
 	}
 	/** Guides that mean something for this family. */
-	get familyAids(): RigAid[] { const { controller, craft, rotors, wheels } = this.definition; return (["chassis", "wheels", "com", "rotors", "water", "seats", "cameras"] as RigAid[]).filter((aid) => aid === "com" || aid === "chassis" ? controller !== "motorbike" : aid === "rotors" ? !!rotors?.length : aid === "water" ? craft?.kind === "hull" : aid === "wheels" ? wheels.length > 0 : true); }
+	get familyAids(): RigAid[] { const { controller, craft, rotors, wheels } = this.definition; return (["chassis", "wheels", "com", "rotors", "water", "doors", "seats", "cameras"] as RigAid[]).filter((aid) => aid === "com" || aid === "chassis" ? controller !== "motorbike" : aid === "rotors" ? !!rotors?.length : aid === "doors" ? !!this.definition.doors?.length : aid === "water" ? craft?.kind === "hull" : aid === "wheels" ? wheels.length > 0 : true); }
 	get aids(): Set<RigAid> { return new Set(this.familyAids.filter((aid) => this.aidShown(aid))); }
 	get xray() { return this.stage?.xray ?? true; }
 	setXray(on: boolean) { if (this.stage) this.stage.xray = on; this.guidesDirty = this.uiDirty = true; }
@@ -243,7 +258,7 @@ export class VehicleStudio {
 	setSymmetry(on: boolean) { this.symmetry = on; this.uiDirty = true; }
 	/** What was said about a change stops being true once the change is undone. */
 	travel(back: boolean) { this.ui?.quiet(); if (back) this.draft.undo(); else this.draft.redo(); }
-	showHome(on: boolean) { this.ui?.quiet(); this.home = on; this.uiDirty = true; if (on) void this.refreshLibrary(); }
+	showHome(on: boolean) { this.closePeek(); this.setDemo(false); this.ui?.quiet(); this.home = on; this.uiDirty = true; if (on) void this.refreshLibrary(); }
 	lookFrom(view: SceneViewName) { this.lookThrough(null); this.view3d?.lookFrom(view); }
 	lookThrough(id: string | null) {
 		if (this.through === id) return;
@@ -251,11 +266,12 @@ export class VehicleStudio {
 		this.through = id; this.uiDirty = true;
 		if (!id && this.lens) { this.lens.fov = 60; if (this.pose) this.view3d!.setPose(this.pose); this.pose = null; }
 	}
-	frameAll() { const [x, y, z] = this.definition.size; this.lookThrough(null); this.view3d?.focus(new THREE.Box3(new THREE.Vector3(-x / 2, -y / 2, -z / 2), new THREE.Vector3(x / 2, y / 2, z / 2)), { margin: 1.35 }); }
+	frameAll() { const [x, y, z] = this.shown.definition.size; this.lookThrough(null); this.view3d?.focus(new THREE.Box3(new THREE.Vector3(-x / 2, -y / 2, -z / 2), new THREE.Vector3(x / 2, y / 2, z / 2)), { margin: 1.35 }); }
 	/** The eye moves away as much as the vehicle grows: whatever was being looked at stays where it was on the screen. */
 	resize(length: number) { this.draft.resize(length); }
 	/** The view moves back or closer with the size, also when undoing, and keeps where it was looking from. */
 	private followSize() {
+		if (this.peek) return;
 		const now = Math.hypot(...this.definition.size), k = now / this.sized, pose = this.view3d?.pose, same = this.sizedDraft === this.draft; this.sized = now; this.sizedDraft = this.draft;
 		if (pose && same && !this.through && Number.isFinite(k) && Math.abs(k - 1) > 1e-4) this.view3d!.setPose({ ...pose, position: pose.position.multiplyScalar(k), pivotDistance: pose.pivotDistance * k });
 	}
@@ -265,7 +281,7 @@ export class VehicleStudio {
 		this.view3d?.focus(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(...at.position), new THREE.Vector3().setScalar(Math.max(0.4, size))), { margin: 2 });
 	}
 	private pick(clientX: number, clientY: number, add: boolean) {
-		if (this.home || this.through) return;
+		if (this.home || this.through || this.demo) return;
 		const rect = this.canvas.getBoundingClientRect(), hit = this.stage!.pick((clientX - rect.left) / rect.width * 2 - 1, 1 - (clientY - rect.top) / rect.height * 2, this.lens!, this.definition.look.kind);
 		if (!hit) { if (!add) this.select(null); return; }
 		let id = hit.ids[0];
@@ -281,13 +297,14 @@ export class VehicleStudio {
 		if (s.kind === "wheel") return d.wheels.find((w) => w.id === s.ids[0]) ? { position: d.wheels.find((w) => w.id === s.ids[0])!.position } : null;
 		if (s.kind === "seat") { const seat = d.seats.find((x) => x.id === s.ids[0]); return seat ? { position: seat.position } : null; }
 		if (s.kind === "rotor") { const r = d.rotors?.find((x) => x.id === s.ids[0]); return r ? { position: r.position } : null; }
+		if (s.kind === "door") { const door = d.doors?.find((x) => x.id === s.ids[0]); return door ? { position: door.hinge } : null; }
 		if (s.kind === "propeller") return d.craft?.kind === "hull" ? { position: d.craft.propeller } : null;
 		if (s.kind === "chassis") return { position: d.chassis.center };
 		if (s.kind === "com") return { position: d.handling.centerOfMass };
 		if (s.kind === "camera") { const c = d.cameras.find((x) => x.id === s.ids[0]); return c?.kind === "mount" ? { position: c.position, quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(c.pitch * Math.PI / 180, c.yaw * Math.PI / 180, 0, "YXZ")) } : null; }
 		return null;
 	}
-	private placeGizmo() { this.stage!.attach(this.through || this.home ? null : this.selectionPlace(), this.mode, this.selection?.kind === "part" && this.selection.ids.length === 1 ? "local" : "world", this.snap); }
+	private placeGizmo() { const off = !!this.through || this.home || this.demo; this.stage!.grip(off ? null : this.definition, this.selection); this.stage!.attach(off ? null : this.selectionPlace(), this.mode, this.selection?.kind === "part" && this.selection.ids.length === 1 ? "local" : "world", this.snap); }
 	private dragged(move: GizmoMove) {
 		const s = this.selection; if (!s) return;
 		const before = this.before ??= this.definition, key = `drag:${s.kind}`;
@@ -305,11 +322,18 @@ export class VehicleStudio {
 		this.draft.edit(({ definition: d }) => {
 			if (s.kind === "seat") { const seat = d.seats.find((x) => x.id === s.ids[0]); if (seat) seat.position = roundVec(move.position); }
 			else if (s.kind === "rotor") { const r = d.rotors?.find((x) => x.id === s.ids[0]); if (r) r.position = roundVec(move.position); }
+			else if (s.kind === "door") { const door = d.doors?.find((x) => x.id === s.ids[0]); if (door) door.hinge = roundVec(move.position); }
 			else if (s.kind === "propeller") { if (d.craft?.kind === "hull") d.craft.propeller = roundVec(move.position); }
 			else if (s.kind === "com") d.handling.centerOfMass = roundVec(move.position);
 			else if (s.kind === "chassis") { if (this.mode === "scale") d.chassis.size = roundVec(before.chassis.size.map((n, i) => Math.max(0.1, n * Math.abs(move.scale[i])))); else d.chassis.center = roundVec(move.position); }
 			else if (s.kind === "camera") { const c = d.cameras.find((x) => x.id === s.ids[0]); if (!c) return; if (this.mode === "rotate") { const e = new THREE.Euler().setFromQuaternion(move.quaternion, "YXZ"); c.pitch = Math.round(THREE.MathUtils.radToDeg(e.x)); c.yaw = Math.round(THREE.MathUtils.radToDeg(e.y)); } else c.position = roundVec(move.position); }
 		}, key);
+	}
+	/** One measure, straight on the vehicle. Shift moves freely; Alt, both sides at once. */
+	private gripped(id: string, moved: { delta: Vec3; angle: number }, event: PointerEvent) {
+		const s = this.selection, before = this.before; if (!s || !before) return;
+		this.draft.edit(({ definition }) => applyHandle(definition, before, s, id, moved, { snap: this.snap && !event.shiftKey, symmetry: this.symmetry, fromCenter: event.altKey }), `grip:${id}`);
+		this.apply(); this.ui?.measure(handlesFor(this.definition, this.selection).find((h) => h.id === id) ?? null);
 	}
 	/** From the panels: numbers, copies and deletes. */
 	duplicate() { if (this.selection?.kind !== "part") return; const ids = this.draft.duplicateParts(this.selection.ids); if (ids.length) this.selection = { kind: "part", ids }; else this.ui?.toast(`Un vehículo admite hasta ${VEHICLE_LIMITS.parts} piezas.`); this.refresh(); }
@@ -319,6 +343,7 @@ export class VehicleStudio {
 		if (s.kind === "part") this.draft.removeParts(s.ids);
 		else if (s.kind === "node") this.hideNodes(s.ids, true);
 		else if (s.kind === "rotor") this.draft.edit((d) => { d.definition.rotors = d.definition.rotors?.filter((r) => r.id !== s.ids[0]); });
+		else if (s.kind === "door") this.draft.edit((d) => { d.definition.doors = d.definition.doors?.filter((r) => r.id !== s.ids[0]); });
 		else if (s.kind === "wheel") { this.draft.edit((d) => { d.definition.wheels = d.definition.wheels.filter((w) => w.id !== s.ids[0]); }); }
 		else if (s.kind === "seat") { if (s.ids[0] === "driver") { this.ui?.toast("El asiento del conductor no se puede quitar."); return; } this.draft.edit((d) => { d.definition.seats = d.definition.seats.filter((x) => x.id !== s.ids[0]); }); }
 		else if (s.kind === "camera") this.draft.edit((d) => { d.definition.cameras = d.definition.cameras.filter((x) => x.id !== s.ids[0]); });
@@ -345,6 +370,38 @@ export class VehicleStudio {
 		this.draft.edit((d) => { const list = d.definition.rotors ??= [], same = list.find((r) => r.axis === axis && !r.node); id = same?.id ?? `rotor-${Date.now().toString(36)}`; const made = { id, axis, position, radius: Math.max(...size) / 2, speed: same?.speed ?? 7, node: ref }; if (same) Object.assign(same, made); else if (list.length < VEHICLE_LIMITS.rotors) list.push(made); else id = ""; });
 		if (!id) { this.ui?.toast(`Un vehículo admite hasta ${VEHICLE_LIMITS.rotors} rotores.`); return; }
 		this.setArea("rig"); this.select("rotor", id);
+	}
+	/** Quick fixes of one component. `reset` goes back to what the file says; the rest take their measure from what is around. */
+	fixWheel(id: string, how: "fit" | "ground" | "copy" | "mirror" | "reset") {
+		const { definition: d } = this, wheel = d.wheels.find((w) => w.id === id); if (!wheel) return;
+		const found = how === "fit" || how === "reset" ? analyzeModel(this.modelTree, d.size).wheels : [], near = found.sort((a, b) => Math.hypot(...a.position.map((v, i) => v - wheel.position[i])) - Math.hypot(...b.position.map((v, i) => v - wheel.position[i])))[0];
+		if ((how === "fit" || how === "reset") && (!near || Math.hypot(...near.position.map((v, i) => v - wheel.position[i])) > d.size[2] * 0.3)) { this.ui?.toast("No encontré una rueda separada del modelo cerca de esta."); return; }
+		if (how === "mirror") {
+			if (Math.abs(wheel.position[0]) < 0.05 || across(d.wheels, wheel)) return; if (d.wheels.length >= VEHICLE_LIMITS.wheels) { this.ui?.toast(`Un vehículo admite hasta ${VEHICLE_LIMITS.wheels} ruedas.`); return; }
+			const { node: _node, ...rest } = wheel, twin = `rueda-${Date.now().toString(36)}`, position: Vec3 = [-wheel.position[0], wheel.position[1], wheel.position[2]], other = analyzeModel(this.modelTree, d.size).wheels.find((w) => !d.wheels.some((x) => x.node === w.node) && Math.hypot(...w.position.map((v, i) => v - position[i])) < wheel.radius);
+			this.draft.edit((x) => { x.definition.wheels.push({ ...structuredClone(rest), id: twin, position, ...(other ? { node: other.node } : {}) }); }); return;
+		}
+		const floor = Math.min(...d.wheels.filter((w) => w.id !== id).map((w) => w.position[1] - w.radius), Infinity);
+		if (how === "copy") this.draft.edit((x) => { for (const w of x.definition.wheels) if (w.id !== id && !isSupport(w)) { const low = w.position[1] - w.radius; w.radius = wheel.radius; w.width = wheel.width; w.position[1] = low + wheel.radius; if (!w.node && !wheel.node) { w.style = wheel.style; w.color = wheel.color; if (wheel.arm) w.arm = true; else delete w.arm; } } });
+		else this.draft.editWheel(id, (w) => {
+			if (how === "ground") { if (Number.isFinite(floor)) w.position[1] = floor + w.radius; return; }
+			w.position = [...near.position]; w.radius = near.radius; w.width = near.width; if (how === "reset") Object.assign(w, { node: near.node, style: "none", steer: near.steer, drive: near.drive, handbrake: near.handbrake });
+		}, false);
+	}
+	fitChassis() { const { definition: d } = this, [w, h, l] = d.size, found = this.modelTree.length ? analyzeModel(this.modelTree, d.size).chassis : null; this.draft.edit((x) => { x.definition.chassis = found ? { center: found.center, size: found.size } : { center: [0, h * 0.1, 0], size: [w * 0.78, h * 0.65, l * 0.92] }; }); }
+	/** What a piece of the file does besides being seen. One thing at a time. */
+	nodeRole(ref: string, role: string) {
+		const node = this.modelTree.find((n) => n.ref === ref); if (!node) return;
+		const middle = node.box.max.map((v, i) => (v + node.box.min[i]) / 2) as Vec3, left = middle[0] < 0; let id = "";
+		this.draft.edit((d) => {
+			const def = d.definition, look = def.look as GlbLook, signals = { ...look.signals }; delete signals[ref]; if (look.steering === ref) delete look.steering;
+			def.doors = (def.doors ?? []).filter((x) => x.node !== ref);
+			if (role === "steering") look.steering = ref;
+			else if (role === "door") { if (def.doors.length < VEHICLE_LIMITS.doors) { id = `puerta-${Date.now().toString(36)}`; def.doors.push({ id, hinge: roundVec([middle[0], middle[1], node.box.min[2]]), axis: "y", angle: left ? -62 : 62, node: ref }); } }
+			else if (role) signals[ref] = role as VehicleSignal;
+			if (Object.keys(signals).length) look.signals = signals; else delete look.signals; if (!def.doors.length) delete def.doors;
+		});
+		if (id) { this.setArea("rig"); this.select("door", id); } else if (role === "door") this.ui?.toast(`Un vehículo admite hasta ${VEHICLE_LIMITS.doors} puertas.`);
 	}
 	/** The name is only for whoever builds: the file and every link to the piece stay the same. */
 	renameNode(ref: string, name: string) { this.draft.edit((d) => { const look = d.definition.look as GlbLook, names = { ...look.names }; if (name.trim()) names[ref] = name.trim(); else delete names[ref]; if (Object.keys(names).length) look.names = names; else delete look.names; }); }
@@ -390,35 +447,103 @@ export class VehicleStudio {
 		if (!await this.letGo()) return;
 		try { await this.importModel(name, await fetch(path).then((r) => { if (!r.ok) throw new Error("No se pudo leer el modelo."); return r.arrayBuffer(); }), async () => ({ path })); } catch (error: any) { this.setBusy(""); this.ui?.toast(error?.message || "No se pudo abrir el modelo."); }
 	}
-	private async importModel(name: string, data: ArrayBuffer, store: () => Promise<{ assetId: string } | { path: string }>) {
+	private async importModel(name: string, data: ArrayBuffer, save: () => Promise<{ assetId: string } | { path: string }>) {
 		this.setBusy("Leyendo el modelo…");
 		const timeout = new Promise<never>((_, no) => setTimeout(() => no(new Error("El modelo tarda demasiado en abrirse. Probá con uno más simple.")), 30000));
 		const source = await Promise.race([readVehicleFile(data).catch(() => { throw new Error("El archivo está dañado, usa una compresión que el juego no lee o pide otros archivos."); }), timeout]);
+		const store = async () => { const place = await save(); rememberModel(place, source); return place; };
 		source.updateMatrixWorld(true);
 		const box = new THREE.Box3().setFromObject(source);
 		if (box.isEmpty() || ![...box.min.toArray(), ...box.max.toArray()].every(Number.isFinite)) throw new Error("El modelo no tiene nada que dibujar.");
 		const fit = fitModel(box.getSize(new THREE.Vector3()), box.getCenter(new THREE.Vector3()));
-		const look: GlbLook = { kind: "glb", path: "", rotation: fit.rotation, scale: fit.scale, offset: fit.offset, hidden: [], tints: {} }, { wheels } = suggestRig(readModelTree(placeModel(source, look)), fit.size);
+		const look: GlbLook = { kind: "glb", path: "", rotation: fit.rotation, scale: fit.scale, offset: fit.offset, hidden: [], tints: {} };
+		// Made here: it already knows how it drives. Untouched it is the very same vehicle; changed outside, its rig goes back over its pieces.
+		const own = readGlbRig(source);
+		if (own?.untouched && own.document.definition.look.kind !== "glb") { this.setBusy(""); if (!this.active) return; this.home = false; this.targetId = null; this.load({ ...own.document }); this.ui?.toast("Lo reconocí: es un vehículo de VIPER y volvió con todo su rig. Podés probarlo ya."); return; }
+		const center = box.getCenter(new THREE.Vector3()), asIs: GlbLook = { ...look, rotation: [0, 0, 0], scale: 1, offset: [0, 0, 0] };
+		const back = own && Math.abs(Math.max(...own.document.definition.size) - Math.max(...box.getSize(new THREE.Vector3()).toArray())) < 1.2 && center.length() < 1.5 ? rigOnFile(own.document, asIs, readModelTree(placeModel(source, asIs))) : null;
+		if (back) {
+			this.setBusy("Guardando el modelo…"); const place = await store(); this.setBusy(""); if (!this.active) return;
+			back.definition.look = { ...back.definition.look, path: undefined, ...place } as GlbLook; this.home = false; this.targetId = null; this.load(back);
+			this.ui?.toast(back.lost.length ? `Recuperé su rig. Revisá esto: ${back.lost.join(" ")}` : "Recuperé su rig sobre el modelo cambiado. Podés probarlo ya."); return;
+		}
+		const title = name.slice(0, 60), sizes = new Map<number, { size: Vec3; look: GlbLook; analysis: ModelAnalysis }>();
+		/** The model as it is, or brought to `length` metres. Each length is read once. */
+		const at = (length = fit.size[2]) => { let made = sizes.get(length); if (!made) { const k = length / fit.size[2], l: GlbLook = { ...look, scale: look.scale * k, offset: roundVec(look.offset.map((v) => v * k)) }, size = roundVec(fit.size.map((v) => v * k)); sizes.set(length, made = { size, look: l, analysis: analyzeModel(readModelTree(placeModel(source, l)), size) }); } return made; };
+		this.setBusy("");
+		const current = !this.home && this.definition.look.kind !== "motorbike" ? this.draft.document : null, reference = (id: string) => (id === BODY ? current! : freshVehicle(id));
+		const rig = ({ reference: id, resize }: { reference: string; resize: boolean }, place: Partial<GlbLook> = {}) => {
+			const ref = reference(id), m = at(resize || id === BODY ? ref.definition.size[2] : undefined), l = { ...m.look, ...place } as GlbLook;
+			return id === BODY ? rebody(ref, m.analysis, { size: m.size, look: l }) : rigFrom(m.analysis, { name: title, size: m.size, look: l }, ref);
+		};
+		const answer = await this.ui!.quickRig(title, fit.size, at().analysis, current?.definition.name ?? "", (id) => reference(id).definition.size[2], rig);
+		if (!answer || !this.active) return;
 		this.setBusy("Guardando el modelo…");
-		const place = await store();
+		const place = await store(); this.setBusy("");
 		if (!this.active) return;
-		const wheeled = wheels.length !== 2 && fit.size[0] > fit.size[2] * 0.36, base = freshVehicle(wheeled ? "buggy" : "cafe"), [, y] = fit.size;
-		if (wheeled && wheels.length < 3) wheels.length = 0;
-		const found = wheels.length;
-		this.home = false; this.targetId = null;
-		this.load({ logic: base.logic, definition: { ...base.definition, name: name.slice(0, 60), size: fit.size, look: { ...look, path: undefined, ...place } as GlbLook, wheels: wheels.map((w) => ({ ...w, style: "none" })), profile: "arcade",
-			chassis: { center: [0, y * 0.1, 0], size: [fit.size[0] * 0.8, y * 0.65, fit.size[2] * 0.92] }, handling: { ...base.definition.handling, centerOfMass: [0, -y * 0.25, 0] }, cameras: wheeled ? [{ id: "seguimiento", name: "Seguimiento", kind: "chase", position: [0, 1.1, Math.max(4, fit.size[2] * 1.9)], pitch: -9, yaw: 0, fov: 68 }] : [],
-			seats: [{ id: "driver", position: [0, y * (wheeled ? -0.1 : 0.22), wheeled ? 0 : 0.1], pose: wheeled ? "sit" : "ride" }] } });
-		this.draft.setProfile("arcade");
-		if (wheeled && !wheels.length) for (const w of this.definition.wheels) this.draft.editWheel(w.id, (x) => { x.style = "road"; }, false);
-		this.setBusy(""); this.setArea("rig"); this.ui?.toast(fit.note ?? (found ? `Encontré ${found} ruedas. Revisá que cada aro rodee la suya.` : "No encontré ruedas separadas: le puse unas de VIPER."));
+		const made: RigSource & { notes?: string[] } = rig(answer, { path: undefined, ...place });
+		if (answer.reference === BODY) { this.draft.edit((d) => { d.definition = made.definition; }); this.ui?.toast(made.notes!.join(" ")); }
+		else { this.home = false; this.targetId = null; this.load({ definition: made.definition, logic: made.logic }, true, true); }
+		this.setArea("rig");
+		if (answer.drive) this.startDrive(); else if (fit.note && answer.reference !== BODY && !answer.resize) this.ui?.toast(fit.note);
 	}
+
+	// ---- rig from another vehicle ----
+	/** Brings what is asked from a template or from the library. The look is never touched. */
+	async transferFrom() {
+		const refs = [...VEHICLE_TEMPLATES.map((t) => ({ id: `t:${t.id}`, name: t.name })), ...this.library.map((p) => ({ id: `p:${p.id}`, name: `${p.name} (tuyo)` }))], read = async (id: string): Promise<VehicleDocument | null> => {
+			if (id.startsWith("t:")) return freshVehicle(id.slice(2));
+			const p = this.library.find((x) => `p:${x.id}` === id); return p ? this.documentOf(p) : null;
+		};
+		const answer = await this.ui!.transfer(refs, async (id) => { const ref = await read(id).catch(() => null); return ref && rigTransferOptions(this.draft.document, ref); });
+		if (!answer || !this.active) return;
+		const ref = await read(answer.reference).catch(() => null); if (!ref) { this.ui?.toast("No se pudo leer ese vehículo."); return; }
+		const out = transferRig(this.draft.document, ref, answer.parts);
+		this.draft.edit((d) => { d.definition = out.definition; d.logic = out.logic; }); this.ui?.toast(["Listo. Ctrl+Z lo deja como estaba.", ...out.notes].join(" "));
+	}
+	private async documentOf(p: PlatformPrefabDto): Promise<VehicleDocument> {
+		const full = p.data ? p : await PrefabService.getPrefab(p.id, p.version), object = (full.data ?? full.currentVersion?.data)?.objects.find((o) => o.type === "motorbike");
+		if (!object) throw new Error("Ese prefab no tiene un vehículo."); return documentFrom(object, p.id);
+	}
+
+	// ---- seeing it before opening it ----
+	/** One vehicle at a time, on the same table and with the same renderer as the editor. */
+	async peekAt(what: VehicleTemplate | PlatformPrefabDto) {
+		const template = "definition" in what; this.setBusy("Abriendo…");
+		try {
+			const document = template ? freshVehicle(what.id) : await this.documentOf(what); if (!this.active || !this.home) return;
+			this.peek = { document: { definition: document.definition, logic: document.logic }, open: () => void (template ? this.start(what.id) : this.openPrefab(what)) }; this.shape = ""; this.selection = null; this.inside = false; this.refresh(); this.view3d!.setPose({ ...OUTSIDE, position: OUTSIDE.position.clone() }); this.frameAll(); this.view3d!.update(1);
+		} catch (error: any) { this.ui?.toast(error?.message || "No se pudo abrir."); } finally { this.setBusy(""); }
+	}
+	/** Sitting where the driver sits, or back outside. */
+	inside = false;
+	lookInside(on: boolean) {
+		if (!this.view3d) return; this.inside = on; this.uiDirty = true;
+		if (!on) { this.view3d.setPose({ ...OUTSIDE, position: OUTSIDE.position.clone() }); this.frameAll(); this.wake(); return; }
+		const { seats, size } = this.shown.definition, [x, y, z] = (seats.find((q) => q.id === "driver") ?? { position: [0, size[1] * 0.35, size[2] * 0.08] }).position;
+		this.view3d.glide({ position: new THREE.Vector3(x, y + 0.66, z), yaw: 0, pitch: -0.16, pivotDistance: 1.2 }); this.wake();
+	}
+	closePeek() { if (!this.peek) return; this.peek = null; this.setDemo(false); this.shape = ""; this.refresh(); }
+	/** Straight to the track from a card. The draft stays as it was. */
+	async tryOut(what: VehicleTemplate | PlatformPrefabDto) {
+		this.setBusy("Abriendo…");
+		try { const document = "definition" in what ? freshVehicle(what.id) : await this.documentOf(what), { look } = document.definition; if (look.kind === "glb") await loadVehicleFile(look).catch(() => null); this.setBusy(""); if (this.active) this.startDrive(undefined, document); } catch (error: any) { this.setBusy(""); this.ui?.toast(error?.message || "No se pudo abrir."); }
+	}
+	/** What is on the table or on the track now, whoever it belongs to. */
+	get shown(): VehicleDocument { return this.trial ?? this.peek?.document ?? this.draft.document; }
+	/** Everything that moves, moving. It shows the rig; nothing here is physics. */
+	setDemo(on: boolean) { if (this.demo === on) return; this.demo = on; this.demoAt = 0; if (!on) this.stage?.rest(this.shown.definition); this.guidesDirty = this.uiDirty = true; this.wake(); }
+	setBody(body: "solid" | "ghost" | "hidden") { if (!this.stage) return; this.stage.body = body; this.stage.veil(this.isolated); this.uiDirty = true; this.wake(); }
+	get body() { return this.stage?.body ?? "solid"; }
+	get stage3dHasLamps() { const { look } = this.shown.definition; return look.kind === "parts" ? look.parts.some((p) => p.signal) : look.kind === "glb" && !!look.signals; }
+	/** Only the chosen pieces of the file, until asked again. */
+	isolate(refs: string[] | null) { this.isolated = refs?.length ? new Set(refs) : null; this.stage?.veil(this.isolated); this.uiDirty = true; this.wake(); }
 	redetectWheels() {
 		const { wheels } = suggestRig(this.modelTree, this.definition.size);
 		if (wheels.length) this.draft.edit((d) => { const found = wheels.map((w) => ({ ...w, style: "none" as const })); d.definition.wheels = d.definition.controller === "wheeled" && found.length < 3 ? withSupports(found, d.definition.size) : found; }); else this.ui?.toast("No encontré ruedas separadas en el modelo.");
 		this.uiDirty = true;
 	}
-	private modelLoaded(error?: string) { this.wake(6); if (error) this.ui?.toast(error); this.guidesDirty = this.uiDirty = true; }
+	private modelLoaded(error?: string) { this.wake(6); if (this.stage && (this.isolated || this.stage.body !== "solid")) this.stage.veil(this.isolated); if (error) this.ui?.toast(error); this.guidesDirty = this.uiDirty = true; }
 	private setBusy(text: string) { this.busy = text; this.uiDirty = true; }
 
 	// ---- save and share ----
@@ -427,7 +552,7 @@ export class VehicleStudio {
 		if (prefab.id === this.draft.document.prefabId && this.draft.dirty) { this.showHome(false); return; }
 		if (!await this.letGo()) return;
 		this.setBusy("Abriendo…");
-		try { const full = prefab.data ? prefab : await PrefabService.getPrefab(prefab.id, prefab.version), data = full.data ?? full.currentVersion?.data, object = data?.objects.find((o) => o.type === "motorbike"); if (!object) throw new Error("Ese prefab no tiene un vehículo."); this.home = false; this.targetId = null; this.load(documentFrom(object, prefab.id)); }
+		try { const document = await this.documentOf(prefab); this.home = false; this.targetId = null; this.load(document); }
 		catch (error: any) { this.ui?.toast(error?.message || "No se pudo abrir."); } finally { this.setBusy(""); }
 	}
 	async save(asNew = false): Promise<PlatformPrefabDto | null> {
@@ -473,24 +598,26 @@ export class VehicleStudio {
 		if (!answer) return;
 		try { this.setBusy("Exportando…"); save(answer.id === "whole" ? await withModel(text, await (await getAssetFileBlob(look.assetId)).arrayBuffer()) : text); } catch (error: any) { this.ui?.toast(error?.message || "No se pudo leer el modelo de tu cuenta."); } finally { this.setBusy(""); }
 	}
-	async exportModel() { try { this.setBusy("Exportando…"); download(await vehicleGlb(this.stage!.visual!, this.definition.name), `${fileName(this.definition.name)}.glb`, "model/gltf-binary"); } catch { this.ui?.toast("No se pudo exportar el modelo."); } finally { this.setBusy(""); } }
+	async exportModel() { this.setDemo(false); this.setBody("solid"); this.isolate(null); try { this.setBusy("Exportando…"); this.stage!.rest(this.definition); download(await vehicleGlb(this.stage!.visual!, this.definition.name, this.draft.document), `${fileName(this.definition.name)}.glb`, "model/gltf-binary"); } catch { this.ui?.toast("No se pudo exportar el modelo."); } finally { this.setBusy(""); } }
 
 	// ---- test drive ----
-	startDrive(spot?: string) {
-		if (this.home || this.busy) return;
-		const blocked = vehicleBlockers(this.definition)[0]; if (blocked) { this.ui!.toast(blocked); this.setArea("rig"); return; }
-		if (this.drive) { this.drive.start(this.draft.document, spot); this.uiDirty = true; return; }
+	startDrive(spot?: string, trial?: VehicleDocument) {
+		if (this.busy || (this.home && !trial && !this.peek && !this.drive)) return;
+		const document = trial ?? this.shown, own = !this.trial && !trial && !this.peek;
+		const blocked = vehicleBlockers(document.definition)[0]; if (blocked) { this.ui!.toast(own ? blocked : `Todavía no se puede conducir. ${blocked}`); if (own) this.setArea("rig"); return; }
+		this.setDemo(false); if (!own) { this.trial = document; this.tuning = false; }
+		if (this.drive) { this.drive.start(document, spot); this.uiDirty = true; return; }
 		this.lookThrough(null); this.pose = this.view3d!.pose; this.view3d!.close(); this.stage!.attach(null, "translate", "world", false);
-		const scene = this.driveScene = new THREE.Scene(); scene.background = new THREE.Color("#a9cfe8"); scene.fog = new THREE.Fog("#a9cfe8", ...(VEHICLE_FAMILIES[this.definition.controller].medium === "land" ? [90, 260] : [220, 900]) as [number, number]);
+		const scene = this.driveScene = new THREE.Scene(); scene.background = new THREE.Color("#a9cfe8"); scene.fog = new THREE.Fog("#a9cfe8", ...(VEHICLE_FAMILIES[document.definition.controller].medium === "land" ? [90, 260] : [220, 900]) as [number, number]);
 		const sun = new THREE.DirectionalLight("#fff1d6", 2.5); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, near: 1, far: 70 }); sun.shadow.normalBias = 0.04; sun.name = "sol";
 		scene.add(new THREE.HemisphereLight("#e6f3ff", "#6d7a55", 1.7), sun, sun.target);
 		this.lens!.up.set(0, 1, 0); this.lens!.near = 0.08; this.lens!.far = 1000;
 		this.drive = new TestDrive(scene, this.lens!, this.game.sceneManager.renderer, this.game.character);
-		this.drive.start(this.draft.document, spot); this.uiDirty = true;
+		this.drive.start(document, spot); this.uiDirty = true;
 	}
 	stopDrive() {
 		if (!this.drive) return;
-		this.drive.dispose(); this.drive = null;
+		this.drive.dispose(); this.drive = null; this.trial = null;
 		this.driveScene!.traverse((o: any) => { if (o.isLight) { o.shadow?.map?.dispose(); o.dispose?.(); } }); this.driveScene = null; this.down = null;
 		if (this.lens) { this.lens.fov = 60; this.lens.near = 0.05; this.lens.far = 400; this.lens.updateProjectionMatrix(); }
 		this.view3d?.open(this.pose ?? undefined); this.pose = null; this.refresh();
@@ -513,9 +640,11 @@ export class VehicleStudio {
 			if (at) { sun.target.position.copy(at); sun.position.copy(at).add(SUN); }
 			const message = this.drive.message; if (message) this.ui!.toast(message);
 			this.ui!.showDrive(this.drive.readout);
-		} else if (this.home) return true;
+		} else if (this.home && !this.peek) return true;
 		else if (this.through) this.lookFromRig();
 		else { this.view3d!.update(dt); const { yaw, pitch } = this.view3d!.orientation; this.ui!.showOrientation(yaw, pitch, this.view3d!.view); }
+		if (this.demo && !this.drive) { this.stage.act(this.shown.definition, this.demoAt += dt, dt); this.wake(1); }
+		this.stage.grips.update();
 		// Nobody moves anything most of the time: the last picture stays and the graphics card rests.
 		const seen = this.seen, { lens, canvas } = this, now = [canvas.width, canvas.height, lens.fov, ...lens.position.toArray(), ...lens.quaternion.toArray()];
 		if (now.some((n, i) => Math.abs(n - (seen[i] ?? NaN)) > 1e-6 || Number.isNaN(seen[i] ?? NaN))) { this.seen = now; this.wake(); }
@@ -542,10 +671,11 @@ export class VehicleStudio {
 		if (command && code === "KeyS") { if (!event.repeat) void this.save(); return true; }
 		if (this.driving) {
 			if (code === "Escape") { this.stopDrive(); return true; }
-			if (!event.repeat) { if (code === "KeyR") { this.drive!.start(this.draft.document); this.uiDirty = true; return true; } if (code === "KeyH") { this.setTuning(!this.tuning); return true; } if (code === "KeyC" || code === "Tab") { this.drive!.nextCamera(); return true; } if (code === "KeyG") { this.drive!.switchSeat(); return true; } }
+			if (!event.repeat) { if (code === "KeyR") { this.drive!.start(this.shown); this.uiDirty = true; return true; } if (code === "KeyH" && !this.trial) { this.setTuning(!this.tuning); return true; } if (code === "KeyC" || code === "Tab") { this.drive!.nextCamera(); return true; } if (code === "KeyG") { this.drive!.switchSeat(); return true; } }
 			if (!command) this.drive!.key(code, true);
 			return !command;
 		}
+		if (this.peek) { if (code === "Escape") { this.closePeek(); return true; } if (!command && code === "KeyP") { this.startDrive(); return true; } if (!command && code === "KeyF") { this.frameAll(); return true; } return !command && !["Tab", "Enter", "Space"].includes(code); }
 		if (this.home) { if (code === "Escape") { this.showHome(false); return true; } return !command && code !== "Tab" && code !== "Enter" && code !== "Space"; }
 		if (this.view3d!.flying && this.view3d!.handleKey(event)) return true;
 		if (code === "Escape") { if (this.through) this.lookThrough(null); else if (this.selection) this.select(null); else void this.leave(); return true; }

@@ -15,6 +15,7 @@ export const TRACK_SPOTS: readonly TrackSpot[] = [
 	{ id: "pendientes", name: "Pendientes", position: [86, 0, 20], yaw: 0 },
 	{ id: "slalom", name: "Slalom", position: [-30, 0, 20], yaw: 0 },
 	{ id: "superficies", name: "Superficies", position: [-58, 0, 20], yaw: 0 },
+	{ id: "choques", name: "Choques", position: [112, 0, 20], yaw: 0 },
 	{ id: "helipuerto", name: "Helipuerto", position: [-172, 0.12, 10], yaw: 0, medium: "air", only: "helicopter" },
 	{ id: "azotea", name: "Azotea", position: [-172, 14.12, -70], yaw: 0, medium: "air", only: "helicopter" },
 	{ id: "pista-vuelo", name: "Pista de despegue", position: [-120, 0, 30], yaw: 0, medium: "air" },
@@ -135,6 +136,9 @@ export class TestTrack {
 		// Same speed, same turn, five kinds of ground.
 		this.sign("SUPERFICIES", [-58, 4.6, 4]);
 		([["dirt", "Tierra", "#8a6846"], ["grass", "Hierba", "#5f8f4a"], ["sand", "Arena", "#d9bd84"], ["ice", "Hielo", "#cfeaf6"]] as const).forEach(([id, name, color], i) => { const z = -22 - i * 42; this.pad(id, [-58, -0.47, z], [24, 1, 36], color); this.sign(name, [-73, 2.4, z + 16]); });
+
+		// A parked car to push, and past it a wall that does not give.
+		this.sign("CHOQUES", [112, 4.6, 4]); this.box([112, 1.1, -62], [11, 2.2, 1.6], STONE); for (let i = 0; i < 4; i++) this.box([107.8 + i * 2.8, 1.1, -61.15], [1.4, 1.5, 0.1], i % 2 ? ORANGE : LINE, { solid: false });
 
 		this.airfield(paint, ROAD, LINE, ORANGE, TEAL);
 		this.lake(ORANGE, LINE, STONE, SAND);

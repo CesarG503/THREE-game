@@ -8,10 +8,10 @@ import type { CraftState } from "./craftForces";
 import { VehicleDust } from "./VehicleDust";
 import { vehicleUp } from "./VehicleGravity";
 import { VEHICLE_SURFACES, VehicleSurfaces } from "./vehicleSurface";
-import type { WheelState } from "./WheeledPhysics";
+import type { VehicleHit, WheelState } from "./WheeledPhysics";
 
 const clamp = THREE.MathUtils.clamp, RAD = Math.PI / 180;
-export interface DriveFrame { speed: number; verticalSpeed: number; maxSpeed: number; throttle: number; grounded: boolean; wheels: readonly WheelState[] | null; skidding: boolean; craft?: Readonly<CraftState> | null }
+export interface DriveFrame { speed: number; verticalSpeed: number; maxSpeed: number; throttle: number; grounded: boolean; wheels: readonly WheelState[] | null; skidding: boolean; /** How much the boost pushes, 0 to 1. */ turbo?: number; craft?: Readonly<CraftState> | null }
 
 /** What tells the driver that it is fast, heavy or sliding. Reads the real state of the vehicle and never changes it. */
 export class VehicleFeedback {
@@ -25,6 +25,7 @@ export class VehicleFeedback {
 	private push = 0;
 	private shake = 0;
 	private shakeAge = 0;
+	private turbo = 0;
 	private lastSpeed = 0;
 	private lastFall = 0;
 	private wasGrounded = true;
@@ -49,7 +50,8 @@ export class VehicleFeedback {
 	/** The following camera in the terms the game's camera already understands. A map that sets its own vehicle camera goes first. */
 	get profile(): CameraProfile | null { const camera = this.camera; return camera && this.vehicle ? cameraProfile(camera, vehicleDefinition(this.vehicle)!.feel) : null; }
 	mount(vehicle: THREE.Object3D, seat: VehicleSeatId) {
-		this.vehicle = vehicle; this.seat = seat; this.push = this.shake = 0; this.viewReady = false; this.lastFall = 0; this.wasGrounded = true;
+		if (this.game.cameraController) this.game.cameraController.passVehicles = !!vehicleDefinition(vehicle);
+		this.vehicle = vehicle; this.seat = seat; this.push = this.shake = this.turbo = 0; this.viewReady = false; this.lastFall = 0; this.wasGrounded = true;
 		this.lastSpeed = vehicle.userData.vehicleMotion?.speed ?? 0;
 		const camera = this.camera, controller = this.game.cameraController;
 		if (camera?.kind !== "chase" || !controller) return;
@@ -58,7 +60,7 @@ export class VehicleFeedback {
 		const front = new THREE.Vector3(0, 0, -1).applyQuaternion(vehicle.quaternion), up = new THREE.Vector3(0, 1, 0).applyQuaternion(vehicle.quaternion);
 		if (up.y > 0.8) controller.theta = Math.atan2(front.x, front.z);
 	}
-	dismount() { this.vehicle = this.seat = null; }
+	dismount() { this.vehicle = this.seat = null; if (this.game.cameraController) this.game.cameraController.passVehicles = false; }
 	/** Tab. False when the vehicle has one camera or none, so that the game keeps doing what it did. */
 	cycleCamera(): boolean {
 		const list = this.cameras;
@@ -78,8 +80,10 @@ export class VehicleFeedback {
 		if (!this.vehicle || dt <= 0) return;
 		const definition = vehicleDefinition(this.vehicle), feel = definition?.feel, wheels = frame.wheels;
 		const slip = wheels ? wheels.reduce((most, w) => (w.contact ? Math.max(most, w.slip) : most), 0) : frame.skidding ? 0.8 : 0;
-		Object.assign(this.signal, { speed: frame.speed, maxSpeed: frame.maxSpeed, throttle: frame.throttle, slip, airborne: !frame.grounded, power: frame.craft?.power });
+		Object.assign(this.signal, { speed: frame.speed, maxSpeed: frame.maxSpeed, throttle: frame.throttle, slip, airborne: !frame.grounded, power: frame.craft?.power, turbo: frame.turbo ?? 0 });
+		this.turbo = frame.turbo ?? 0;
 		if (!feel) return;
+		if (this.turbo > 0.3 && feel.dust && definition) this.flames(dt, definition);
 		const pull = clamp((frame.speed - this.lastSpeed) / dt, -30, 30);
 		this.push += (pull - this.push) * (1 - Math.exp(-5 * dt));
 		if (Math.abs(frame.speed - this.lastSpeed) > 5) this.knock(Math.abs(frame.speed - this.lastSpeed) / 14, feel.impacts);
@@ -88,6 +92,16 @@ export class VehicleFeedback {
 		this.shakeAge += dt; this.shake *= Math.exp(-7 * dt);
 		if (feel.dust && wheels) this.trail(dt, wheels, frame);
 		if (feel.dust && frame.craft?.wet && definition) this.wake(dt, frame.speed, definition);
+	}
+	/** A blow against something: heard and felt by who is on board, with a puff where it touched. */
+	hit(vehicle: THREE.Object3D, hit: VehicleHit) {
+		const feel = vehicleDefinition(vehicle)?.feel;
+		if (!feel || vehicle !== this.vehicle || hit.into < 2.5) return;
+		// Leaning on a wall keeps touching it: only a blow harder than what is still shaking counts.
+		const strength = clamp(hit.into / 14, 0, 1);
+		if (strength <= this.shake + 0.05) return;
+		this.knock(strength, feel.impacts);
+		if (feel.dust) for (let i = 0; i < Math.ceil(strength * 5); i++) this.dust.emit(hit.point, hit.normal, this.tmp.set(Math.random() - 0.5, Math.random() * 0.6, Math.random() - 0.5).multiplyScalar(4), "#cfc8ba", 0.3 + strength * 0.3);
 	}
 	private knock(strength: number, wanted: number) {
 		strength = clamp(strength, 0, 1);
@@ -108,6 +122,12 @@ export class VehicleFeedback {
 			this.dust.emit(wheel.point, up, this.tmp, loose ?? "#dfe4e8", 0.3 + Math.min(0.35, Math.abs(frame.speed) * 0.012));
 			this.dustDebt--;
 		}
+	}
+	/** Two or three sparks a frame from behind: with thirty cars boosting at once they are still a handful of points. */
+	private flames(dt: number, { size }: VehicleDefinition) {
+		this.dustDebt = Math.min(3, this.dustDebt + dt * 55);
+		const up = vehicleUp(this.vehicle!), turn = this.vehicle!.quaternion;
+		for (; this.dustDebt >= 1; this.dustDebt--) this.dust.emit(new THREE.Vector3((Math.random() - 0.5) * size[0] * 0.3, -size[1] * 0.12, size[2] * 0.52).applyQuaternion(turn).add(this.vehicle!.position), up, this.tmp.set((Math.random() - 0.5) * 0.8, 0.2, 5 - Math.abs(this.lastSpeed)).applyQuaternion(turn), Math.random() < 0.7 ? "#ffb347" : "#fff0b0", 0.17, 0.34);
 	}
 	/** Foam at the stern and at both sides of the bow. */
 	private wake(dt: number, speed: number, definition: VehicleDefinition) {
@@ -155,6 +175,8 @@ export class VehicleFeedback {
 			const fov = view.fov + 8 * feel.camera * comfort.fov * clamp(Math.abs(this.signal.speed) / 40, 0, 1);
 			if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
 		}
+		// A short pull of the lens on top of what speed already does; whoever turned speed zoom off never sees it.
+		if (this.turbo > 0.01) { const fov = camera.fov + 5 * this.turbo * comfort.fov * feel.camera; camera.fov += (fov - camera.fov) * (1 - Math.exp(-4 * dt)); camera.updateProjectionMatrix(); }
 		const lag = clamp(this.push * 0.014 * feel.camera * comfort.shake, -0.32, 0.32) * (mounted ? 0.12 : 1);
 		const jolt = this.shake * comfort.shake * Math.sin(this.shakeAge * 34) * (mounted ? 0.05 : 0.16);
 		if (lag) camera.position.add(this.tmp.set(0, 0, lag).applyQuaternion(vehicle.quaternion));

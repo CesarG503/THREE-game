@@ -1,3 +1,4 @@
+import { cleanDriving, drivingClean } from "../vehicles/cleanDriving";
 import { DayCycle } from "../platform/dayCycle";
 import { byKind } from "../map/byKind";
 import { LiquidFX } from "../weapons/LiquidFX";
@@ -88,7 +89,7 @@ export function updateEditorVisualAidVisibility(game: any) {
 	const logicSystem = game.constructionMenu?.logicSystem;
 	// The editor world stays inspectable even while its panels are closed.
 	// These helpers disappear only while the authored game is being simulated.
-	const visible = game.gameMode === "editor" && logicSystem?.configRuntime?.isPlaying !== true;
+	const visible = game.gameMode === "editor" && logicSystem?.configRuntime?.isPlaying !== true && !drivingClean(game);
 	const scene = game.sceneManager?.scene;
 	// The reach of a light is drawn only for the selected one: several together cover the whole scene.
 	const selected = game.editorSelection?.getActiveObject?.() ?? null;
@@ -1099,10 +1100,11 @@ export function animate(this: any) {
 	this.actorView?.beforeRender();
 	this.actorShots?.beforeRender();
 	this.sceneFocus?.beforeRender();
+	const undress = cleanDriving(this);
 	try { this.sceneManager.update(cameraPreviewCoversWorld); }
-	finally { this.sceneFocus?.afterRender(); this.actorShots?.afterRender(); this.actorView?.afterRender(); unfadeActors?.(); unfade(); }
+	finally { undress(); this.sceneFocus?.afterRender(); this.actorShots?.afterRender(); this.actorView?.afterRender(); unfadeActors?.(); unfade(); }
 	this.observerCamera?.render(rawDt);
 	this.playSession?.renderPortals();
 	this.roomMaps?.renderPortals();
-	this.renderOrientationGizmo();
+	if (!drivingClean(this)) this.renderOrientationGizmo();
 }

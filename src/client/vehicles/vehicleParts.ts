@@ -1,10 +1,10 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import type { VehiclePart, PartFinish, VehicleWheel } from "../../../server/shared/vehicleContract";
+import { VEHICLE_SIGNALS, type VehiclePart, type PartFinish, type VehicleSignal, type VehicleWheel } from "../../../server/shared/vehicleContract";
 
 export type PartRange = { partId: string; start: number; count: number };
-export type PartsMesh = THREE.Mesh<THREE.BufferGeometry, THREE.Material> & { userData: { ranges: PartRange[]; follows: string } };
+export type PartsMesh = THREE.Mesh<THREE.BufferGeometry, THREE.Material> & { userData: { ranges: PartRange[]; follows: string; signal?: VehicleSignal } };
 
 /** What each finish is on its own. A file that leaves VIPER takes these; on screen `solidMaterial` draws all but glass at once. */
 export const partMaterials: Record<PartFinish, THREE.Material> = {
@@ -27,7 +27,14 @@ solidMaterial.onBeforeCompile = shader => {
     .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vFinish.z;\ndiffuseColor.rgb *= 1.0 - vFinish.z;");
 };
 solidMaterial.customProgramCacheKey = () => "vehicle-solid";
-const groupOf = (part: VehiclePart) => `${part.follows ?? "body"}:${part.finish === "glass" ? "glass" : "solid"}`;
+/** A lamp is the same for every vehicle: off, on or shining. Changing it swaps one shared material for another and draws nothing more. */
+export type LampLevel = 0 | 1 | 2;
+export const lampMaterials: readonly THREE.Material[] = [
+  new THREE.MeshStandardMaterial({ vertexColors: true, color: "#8f8f8f", roughness: 0.3, flatShading: true }), new THREE.MeshBasicMaterial({ vertexColors: true, color: "#9c9c9c" }), new THREE.MeshBasicMaterial({ vertexColors: true }),
+];
+export interface VehicleLamps { on: boolean; braking: boolean; turbo: boolean }
+export const lampLevel = (signal: VehicleSignal, l: VehicleLamps): LampLevel => signal === "head" ? l.on ? 2 : 0 : signal === "turbo" ? l.turbo ? 2 : 0 : l.braking ? 2 : signal === "tail" && l.on ? 1 : 0;
+const groupOf = (part: VehiclePart) => `${part.follows ?? "body"}:${part.signal ?? (part.finish === "glass" ? "glass" : "solid")}`;
 /** What is drawn apart: each thing that moves, and glass. */
 export const partGroups = (parts: readonly VehiclePart[]) => [...new Set(parts.map(groupOf))];
 /** The same triangles, a mesh for each finish: for files that only know plain materials. */
@@ -131,14 +138,14 @@ export function buildParts(parts: VehiclePart[]): PartsMesh[] {
       const g = partGeometry(part); colorGeometry(g, part.color);
       const count = g.getAttribute("position").count / 3, look = new Float32Array(count * 9);
       for (let i = 0; i < look.length; i++) look[i] = FINISH[part.finish][i % 3];
-      if (part.finish !== "glass") g.setAttribute("finish", new THREE.BufferAttribute(look, 3));
+      if (part.finish !== "glass" && !part.signal) g.setAttribute("finish", new THREE.BufferAttribute(look, 3));
       ranges.push({ partId: part.id, start, count }); start += count; return g;
     });
     const geometry = mergeGeometries(geometries); geometries.forEach(g => g.dispose());
     if (!geometry) throw new Error("No se pudieron unir las piezas.");
-    const at = key.lastIndexOf(":"), follows = key.slice(0, at);
-    const mesh = new THREE.Mesh(geometry, key.slice(at + 1) === "glass" ? partMaterials.glass : solidMaterial) as unknown as PartsMesh;
-    mesh.userData = { ranges, follows }; return mesh;
+    const at = key.lastIndexOf(":"), follows = key.slice(0, at), kind = key.slice(at + 1), signal = VEHICLE_SIGNALS.find(s => s === kind);
+    const mesh = new THREE.Mesh(geometry, signal ? lampMaterials[0] : kind === "glass" ? partMaterials.glass : solidMaterial) as unknown as PartsMesh;
+    mesh.userData = { ranges, follows, ...(signal ? { signal } : {}) }; return mesh;
   });
 }
 

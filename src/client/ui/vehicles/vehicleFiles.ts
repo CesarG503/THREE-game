@@ -39,7 +39,7 @@ export function documentFrom(object: { originalScale?: { x: number; y: number; z
 	if (vehicle && !isSupportedVehicle(vehicle)) throw new Error("Ese vehículo es de una versión más nueva de VIPER. No lo cambié.");
 	const definition = vehicle ? normalizeVehicle(vehicle) : { ...plain(size ? [size.x, size.y, size.z] : [0.85, 1.25, 2.4]), name: object.customName?.slice(0, 60).trim() || PLAIN_NAME };
 	// Fields written by a later minor change stay where they were.
-	const extra = Object.fromEntries(Object.entries(vehicle ?? {}).filter(([key]) => !(key in definition) && key !== "rotors" && key !== "craft"));
+	const extra = Object.fromEntries(Object.entries(vehicle ?? {}).filter(([key]) => !(key in definition) && key !== "rotors" && key !== "craft" && key !== "doors"));
 	return { definition, logic, ...(Object.keys(extra).length ? { extra } : {}), ...(prefabId ? { prefabId } : {}) };
 }
 export function readVehiclePackage(raw: unknown): VehicleDocument {
@@ -73,27 +73,73 @@ export async function packedModel(raw: string): Promise<ArrayBuffer | null> {
 	if (bytes.length !== model.bytes || String.fromCharCode(...bytes.subarray(0, 4)) !== "glTF" || await sha256(bytes) !== model.sha256) throw damaged();
 	return bytes.buffer as ArrayBuffer;
 }
-/** Only what is seen: no guides, no rider, no colliders, no names of accounts or files. */
-export async function vehicleGlb(visual: VehicleVisual, name: string): Promise<ArrayBuffer> {
-	const root = new THREE.Group(), owned: THREE.BufferGeometry[] = [];
+/** Shape, place and colour of what a file draws, whatever its order and names: tells whether somebody changed it since it left VIPER. */
+export function modelMark(root: THREE.Object3D): string {
+	root.updateMatrixWorld(true); const list: string[] = [], inverse = root.matrixWorld.clone().invert(), at = new THREE.Matrix4(), p = new THREE.Vector3();
+	root.traverse((node: any) => {
+		if (!node.isMesh) return;
+		const position = node.geometry.getAttribute("position"), color = node.geometry.getAttribute("color"), index = node.geometry.index, m = Array.isArray(node.material) ? node.material[0] : node.material; at.multiplyMatrices(inverse, node.matrixWorld);
+		let a = 0, b = 0, c = 0; const n = index?.count ?? position.count;
+		// Whole centimetres added up: the last decimals change when a file is written and read.
+		for (let i = 0; i < n; i++) { const v = index ? index.getX(i) : i; p.fromBufferAttribute(position, v).applyMatrix4(at); if (color) c += color.getX(v) + color.getY(v) * 3 + color.getZ(v) * 7; a += p.x + p.y * 3 + p.z * 7; b += p.x * p.y + p.y * p.z * 3 + p.z * p.z; }
+		list.push(`${n}:${(a / n).toFixed(2)}:${(b / n).toFixed(2)}:${(c / n).toFixed(2)}:${m.color?.getHexString() ?? ""}:${m.map ? 1 : 0}`);
+	});
+	let hash = 5381; for (const c of list.map((x) => x.replace(/-0\.00/g, "0.00")).sort().join("|")) hash = (hash * 33 ^ c.charCodeAt(0)) >>> 0; return `${list.length}-${hash.toString(36)}`;
+}
+const RIG = "viperVehicle", nodeName = (kind: string, id: string) => `viper_${kind}_${id.replace(/[^\w-]/g, (c) => `_${c.charCodeAt(0).toString(16)}`)}`;
+/** What the file says about how it drives. Null when it was not made here or cannot be trusted. */
+export function readGlbRig(source: THREE.Object3D): { document: VehicleDocument; untouched: boolean } | null {
+	let raw: any = null; source.traverse((o) => { raw ??= o.userData?.[RIG] ?? null; });
+	if (typeof raw !== "string" || raw.length > 400000) return null;
+	try {
+		const { definition, logic, mark } = JSON.parse(raw); if (!definition || !isSupportedVehicle(definition)) return null;
+		return { document: documentFrom({ logicProperties: { ...logic, vehicle: definition } }), untouched: typeof mark === "string" && mark === modelMark(source) };
+	} catch { return null; }
+}
+/** The same rig over the pieces of the file, found by the names they left with. */
+export function rigOnFile({ definition: d, logic }: VehicleDocument, look: Extract<VehicleDefinition["look"], { kind: "glb" }>, tree: readonly { ref: string; name: string }[]): VehicleDocument & { lost: string[] } {
+	const find = (kind: string, id: string) => tree.find((n) => n.name === nodeName(kind, id))?.ref, lost: string[] = [], signals: Record<string, any> = {};
+	for (const s of ["head", "tail", "brake", "turbo"]) { const ref = find("lamp", s); if (ref) signals[ref] = s; }
+	const next: any = structuredClone(d), steering = find("steering", "steering");
+	next.look = { ...look, ...(Object.keys(signals).length ? { signals } : {}), ...(steering ? { steering } : {}) };
+	for (const w of next.wheels) { const node = find("wheel", w.id); if (node) { w.node = node; w.style = "none"; } else { delete w.node; w.style = "none"; lost.push("Una rueda ya no está en el archivo."); } delete w.arm; }
+	for (const r of next.rotors ?? []) { const node = find("rotor", r.id); if (node) r.node = node; else if (r.node) { delete r.node; lost.push("Un rotor ya no está en el archivo."); } }
+	for (const door of next.doors ?? []) { const node = find("door", door.id); if (node) door.node = node; else { delete door.node; lost.push("Una puerta ya no está en el archivo."); } }
+	return { definition: normalizeVehicle(next), logic, lost: [...new Set(lost)] };
+}
+/** Only what is seen: no guides, no rider, no colliders, no names of accounts or files. With `document`, its rig travels inside and comes back when it is imported. */
+export async function vehicleGlb(visual: VehicleVisual, name: string, document?: VehicleDocument): Promise<ArrayBuffer> {
+	const root = new THREE.Group(), owned: { dispose(): void }[] = [], groups = new Map<string, THREE.Group>();
 	root.name = name;
+	/** Moving things keep their own piece, turned around where they turn. */
+	const home = (node: THREE.Object3D): THREE.Group => {
+		const d = document?.definition; if (!d) return root;
+		let key = "", at: readonly number[] = [0, 0, 0];
+		for (let n: THREE.Object3D | null = node; n && n !== visual; n = n.parent) { const i = visual.wheelObjects.indexOf(n); if (i >= 0 && d.wheels[i]) { key = nodeName("wheel", d.wheels[i].id); at = d.wheels[i].position; break; } const tag = n.userData.rig as [string, string, number[]] | undefined; if (tag) { key = nodeName(tag[0], tag[1]); at = tag[2]; break; } if (n.userData.signal) { key = nodeName("lamp", n.userData.signal); } }
+		if (!key) return root;
+		let group = groups.get(key); if (!group) { group = new THREE.Group(); group.name = key; group.position.fromArray(at as number[]); group.updateMatrixWorld(true); groups.set(key, group); root.add(group); } return group;
+	};
 	visual.updateMatrixWorld(true);
 	const inverse = visual.matrixWorld.clone().invert(), used = new Map<string, number>();
 	visual.traverseVisible((node: any) => {
 		if (!node.isMesh) return;
 		for (let parent = node; parent && parent !== visual; parent = parent.parent) if (!parent.visible) return;
-		const whole = [{ geometry: node.geometry.clone() as THREE.BufferGeometry, material: node.material }], pieces = splitFinishes(node.geometry) ?? whole;
+		const pieces = splitFinishes(node.geometry) ?? [{ geometry: node.geometry.clone() as THREE.BufferGeometry, material: node.material }];
 		const add = (matrix: THREE.Matrix4, color?: THREE.Color) => { for (const piece of pieces) {
 			const base = (node.parent?.name || node.name || "pieza").slice(0, 60), n = (used.get(base) ?? 0) + 1; used.set(base, n);
-			const material = color ? Object.assign((piece.material as THREE.Material).clone(), { color: color.clone() }) : piece.material, mesh = new THREE.Mesh(piece.geometry, material);
+			const material = color ? Object.assign((piece.material as THREE.Material).clone(), { color: color.clone() }) : piece.material, mesh = new THREE.Mesh(piece.geometry, material); if (color) owned.push(material as THREE.Material);
 			mesh.geometry.userData = {}; owned.push(mesh.geometry);
-			mesh.name = n > 1 ? `${base}-${n}` : base; mesh.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, matrix)); root.add(mesh);
+			mesh.name = n > 1 ? `${base}-${n}` : base; const into = home(node); mesh.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, matrix).premultiply(into.matrix.clone().invert())); into.add(mesh);
 		} };
 		if (node.isInstancedMesh) for (let i = 0; i < node.count; i++) { const m = new THREE.Matrix4(), c = new THREE.Color(1, 1, 1); node.getMatrixAt(i, m); if (node.instanceColor) node.getColorAt(i, c); add(m.premultiply(node.matrixWorld), c); }
 		else add(node.matrixWorld);
 	});
+	if (document) {
+		const { vehicle, ...logic } = vehicleProperties(document), definition: any = structuredClone(vehicle ?? document.definition); if (definition.look.kind === "glb") { delete definition.look.assetId; delete definition.look.path; definition.look.path = ""; }
+		root.userData[RIG] = JSON.stringify({ definition, logic, mark: modelMark(root) });
+	}
 	try { return await new GLTFExporter().parseAsync(root, { binary: true, onlyVisible: true }) as ArrayBuffer; }
-	finally { for (const geometry of owned) geometry.dispose(); }
+	finally { for (const thing of new Set(owned)) thing.dispose(); }
 }
 export function download(data: BlobPart, name: string, type: string) {
 	const url = URL.createObjectURL(new Blob([data], { type })), link = document.createElement("a");

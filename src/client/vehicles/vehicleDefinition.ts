@@ -59,6 +59,14 @@ export function vehicleSeats(vehicle: THREE.Object3D): VehicleSeatId[] {
 }
 export const freeSeat = (vehicle: THREE.Object3D) => vehicleSeats(vehicle).find(seat => !vehicle.userData[seatField(seat)]) ?? null;
 
+/** The seat for whoever comes from `from` (in the vehicle's space): the one entered closest by, or the first free one when nobody said where to get on. */
+export function seatFrom(vehicle: THREE.Object3D, from: THREE.Vector3): VehicleSeatId | null {
+  const definition = vehicleDefinition(vehicle), size = vehicle.userData.originalScale;
+  if (!definition?.seats.some(s => s.entry)) return freeSeat(vehicle);
+  const away = (id: VehicleSeatId) => { const place = definition.seats.find(s => s.id === id), at = place?.entry ?? place?.position; return at ? Math.hypot(...at.map((v, i) => v * size.getComponent(i) / definition.size[i] - from.getComponent(i))) : Infinity; };
+  return vehicleSeats(vehicle).filter(seat => !vehicle.userData[seatField(seat)]).sort((a, b) => away(a) - away(b))[0] ?? null;
+}
+
 /** Where a character's origin goes, in the vehicle's space, for hips at `hip` metres. */
 export function seatPosition(vehicle: THREE.Object3D, seat: VehicleSeatId, props: any, hip: number, out = new THREE.Vector3()): THREE.Vector3 {
   const definition = vehicleDefinition(vehicle), place = definition?.seats.find(entry => entry.id === seat), size = vehicle.userData.originalScale;

@@ -14,7 +14,7 @@ const cafe: VehiclePart[] = [
 	part("franja", "Franja", "box", [0, 0.35, -0.26], [0.08, 0.02, 0.36], CREAM),
 	part("asiento", "Asiento", "box", [0, 0.17, 0.36], [0.27, 0.1, 0.56], LEATHER, "matte", { bevel: 0.035 }),
 	part("colin", "Colín", "profile", [0, 0.22, 0.76], [0.25, 0.22, 0.36], RED, "paint", { points: [[-0.5, -0.5], [-0.5, 0.2], [-0.2, 0.5], [0.25, 0.3], [0.5, -0.15], [0.3, -0.5]] }),
-	part("piloto", "Luz trasera", "box", [0, 0.22, 0.945], [0.13, 0.05, 0.03], "#ff4a35", "light"),
+	part("piloto", "Luz trasera", "box", [0, 0.22, 0.945], [0.13, 0.05, 0.03], "#ff4a35", "light", { signal: "tail" }),
 	bar("viga", "Viga", [0, 0.12, -0.52], [0, 0.06, 0.6], 0.09, INK),
 	bar("cuna", "Cuna", [0.07, 0.1, -0.52], [0.09, -0.33, -0.16], 0.075, INK, "metal", { mirror: true }),
 	bar("basculante", "Basculante", [0.11, -0.27, 0.16], [0.12, -0.315, 0.8], 0.06, STEEL, "metal", { mirror: true }),
@@ -31,7 +31,7 @@ const cafe: VehiclePart[] = [
 	part("semimanillar", "Semimanillar", "cylinder", [0.24, 0.35, -0.54], [0.24, 0.035, 0.035], STEEL, "metal", { mirror: true, follows: "steering", rotation: [0, -12, 0] }),
 	part("puno", "Puño", "cylinder", [0.36, 0.35, -0.515], [0.12, 0.05, 0.05], INK, "rubber", { mirror: true, follows: "steering", rotation: [0, -12, 0] }),
 	part("faro", "Faro", "lathe", [0, 0.2, -0.78], [0.18, 0.25, 0.25], INK, "paint", { follows: "steering", rotation: [0, 90, 0], points: [[0, -0.5], [0.3, -0.4], [0.48, 0.1], [0.5, 0.5], [0, 0.5]] }),
-	part("lente", "Luz delantera", "cylinder", [0, 0.2, -0.875], [0.02, 0.21, 0.21], GLOW, "light", { follows: "steering", rotation: [0, 90, 0] }),
+	part("lente", "Luz delantera", "cylinder", [0, 0.2, -0.875], [0.02, 0.21, 0.21], GLOW, "light", { signal: "head", follows: "steering", rotation: [0, 90, 0] }),
 	part("guardabarros", "Guardabarros delantero", "profile", [0, -0.315, -0.82], [0.17, 0.74, 0.74], RED, "paint", { follows: "steering", points: guard(20, 120, 0.035) }),
 ];
 
@@ -65,7 +65,7 @@ const dune: VehiclePart[] = [
 	...[-0.33, -0.11, 0.11, 0.33].map((x, i) => part(`foco-${i}`, "Foco del techo", "cylinder", [x, 0.97, -0.15], [0.07, 0.15, 0.15], GLOW, "light", { rotation: [0, 90, 0], group: "focos" })),
 	part("focos-base", "Barra de focos", "box", [0, 0.91, -0.1], [0.86, 0.05, 0.05], INK, "metal", { group: "focos" }),
 	part("faro", "Faro", "lathe", [0.34, -0.2, -1.14], [0.18, 0.24, 0.24], TEAL, "paint", { mirror: true, rotation: [0, 90, 0], points: [[0, -0.5], [0.3, -0.4], [0.48, 0.1], [0.5, 0.5], [0, 0.5]] }),
-	part("faro-luz", "Luz delantera", "cylinder", [0.34, -0.2, -1.235], [0.02, 0.2, 0.2], GLOW, "light", { mirror: true, rotation: [0, 90, 0] }),
+	part("faro-luz", "Luz delantera", "cylinder", [0.34, -0.2, -1.235], [0.02, 0.2, 0.2], GLOW, "light", { signal: "head", mirror: true, rotation: [0, 90, 0] }),
 	bar("defensa", "Defensa", [-0.46, -0.36, -1.4], [0.46, -0.36, -1.4], 0.07, STEEL),
 	bar("defensa-soporte", "Soporte de la defensa", [0.3, -0.36, -1.4], [0.3, -0.5, -1.1], 0.05, STEEL, "metal", { mirror: true }),
 	part("cubrecarter", "Cubrecárter", "box", [0, -0.62, -1.08], [0.6, 0.03, 0.44], INK, "metal", { rotation: [-24, 0, 0] }),
@@ -75,7 +75,7 @@ const dune: VehiclePart[] = [
 	part("ventilador", "Ventilador", "cylinder", [0, -0.06, 1.24], [0.1, 0.3, 0.3], INK, "metal", { rotation: [0, 90, 0], group: "motor" }),
 	part("cilindros", "Cilindros", "box", [0.34, -0.36, 1.2], [0.2, 0.16, 0.3], INK, "metal", { mirror: true, group: "motor" }),
 	bar("escape", "Escape", [0.24, -0.46, 1.3], [0.3, 0.02, 1.5], 0.075, STEEL, "metal", { mirror: true, group: "motor" }),
-	part("piloto", "Luz trasera", "box", [0.4, -0.16, 1.235], [0.12, 0.07, 0.04], "#ff4a35", "light", { mirror: true }),
+	part("piloto", "Luz trasera", "box", [0.4, -0.16, 1.235], [0.12, 0.07, 0.04], "#ff4a35", "light", { signal: "tail", mirror: true }),
 	part("bandera", "Banderín", "box", [-0.42, 0.78, 1.18], [0.015, 0.15, 0.24], TEAL, "matte"),
 	bar("antena", "Antena", [-0.42, -0.2, 1.05], [-0.42, 0.86, 1.06], 0.018, INK),
 ];

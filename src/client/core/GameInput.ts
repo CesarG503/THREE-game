@@ -1,3 +1,4 @@
+import { vehicleComfort } from "../vehicles/vehicleComfort";
 import { offersInteraction } from "../input/interactionPrompt";
 import { isTextInput } from "../input/InteractionCoordinator";
 import * as THREE from "three";
@@ -52,6 +53,12 @@ export function setupGameInput(this: Game) {
 		if (key === "x" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
 			this.inputManager?.enabled && !this.cameraController?.isPaused && !this.cameraController?.isUIOpen &&
 			!this.cameraController?.uiCheckCallback?.() && this.rimSystem?.pressFocus()) {
+			e.preventDefault();
+			return;
+		}
+
+		if (e.code === vehicleComfort().lightsKey && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && this.vehicleSystem?.mounted && this.inputManager?.enabled &&
+			!this.cameraController?.isUIOpen && !this.cameraController?.isPaused && this.vehicleSystem.toggleLights()) {
 			e.preventDefault();
 			return;
 		}

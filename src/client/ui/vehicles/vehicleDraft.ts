@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { CRAFT_KIND, DEFAULT_HANDLING, familyProfiles, fourWheels, isSupportedVehicle, normalizeVehicle, VEHICLE_LIMITS, type VehicleCraft, type VehicleRotor, type PartShape, type Vec3, type VehicleDefinition, type VehicleLook, type VehiclePart, type VehicleProfileId, type VehicleWheel } from "../../../../server/shared/vehicleContract";
 import type { DriveDocument } from "../../vehicles/TestDrive";
 
-export type SelectionKind = "part" | "node" | "wheel" | "seat" | "camera" | "chassis" | "com" | "rotor" | "propeller";
+export type SelectionKind = "part" | "node" | "wheel" | "seat" | "camera" | "chassis" | "com" | "rotor" | "propeller" | "door";
 /** keep: looks the same, with unseen supports when it could not stand. manual: only what it already has. template: wheels of VIPER. */
 export type RigPlan = "keep" | "manual" | "template";
 export interface VehicleSelection { kind: SelectionKind; ids: string[] }
@@ -44,7 +44,7 @@ export class VehicleDraft {
 		// A full tank stays full when it grows; one that was not is only trimmed.
 		if (next.logic.maxConsumableUse !== tank && fuel !== undefined) next.logic.consumableUse = fuel === tank ? next.logic.maxConsumableUse : Math.min(fuel, next.logic.maxConsumableUse);
 		// What did not change keeps its identity, so that only what did is built again.
-		for (const part of ["look", "wheels", "rotors", "cameras", "seats", "handling"] as const) if (JSON.stringify(definition[part]) === JSON.stringify(before.definition[part])) (definition as any)[part] = before.definition[part];
+		for (const part of ["look", "wheels", "rotors", "cameras", "seats", "handling", "doors"] as const) if (JSON.stringify(definition[part]) === JSON.stringify(before.definition[part])) (definition as any)[part] = before.definition[part];
 		const document = { ...before, definition, logic: next.logic };
 		if (JSON.stringify(document) === JSON.stringify(before)) return;
 		const now = this.now();
@@ -163,7 +163,8 @@ export class VehicleDraft {
 			for (const w of def.wheels) { w.position = v(w.position); w.radius = round(w.radius * k); w.width = round(w.width * k); }
 			for (const r of def.rotors ?? []) { r.position = v(r.position); r.radius = round(r.radius * k); }
 			if (def.craft?.kind === "hull") { def.craft.propeller = v(def.craft.propeller); def.craft.draft = round(def.craft.draft * k); }
-			for (const s of def.seats) { s.position = v(s.position); if (s.exit) s.exit = v(s.exit); }
+			for (const s of def.seats) { s.position = v(s.position); if (s.exit) s.exit = v(s.exit); if (s.entry) s.entry = v(s.entry); }
+			for (const door of def.doors ?? []) door.hinge = v(door.hinge);
 			for (const c of def.cameras) c.position = v(c.position);
 			if (def.look.kind === "parts") for (const p of def.look.parts) { p.position = v(p.position); p.size = v(p.size); if (p.bevel) p.bevel = round(p.bevel * k); }
 			if (def.look.kind === "glb") { def.look.scale = round(def.look.scale * k, 6); def.look.offset = v(def.look.offset); }
@@ -179,6 +180,8 @@ export class VehicleDraft {
 			look.rotation = roundVec([turned.x, turned.y, turned.z].map(THREE.MathUtils.radToDeg), 2); look.offset = q(look.offset);
 			def.size = swap(def.size); def.chassis = { center: q(def.chassis.center), size: swap(def.chassis.size) }; def.handling.centerOfMass = q(def.handling.centerOfMass);
 			for (const w of def.wheels) w.position = q(w.position);
+			for (const s of def.seats) { s.position = q(s.position); if (s.exit) s.exit = q(s.exit); if (s.entry) s.entry = q(s.entry); }
+			for (const door of def.doors ?? []) { door.hinge = q(door.hinge); if (door.axis !== "y") door.axis = door.axis === "x" ? "z" : "x"; }
 			for (const r of def.rotors ?? []) { r.position = q(r.position); if (r.axis !== "y") r.axis = r.axis === "x" ? "z" : "x"; }
 			if (def.craft?.kind === "hull") def.craft.propeller = q(def.craft.propeller);
 			const middle = def.wheels.reduce((s, w) => s + w.position[2], 0) / (def.wheels.length || 1);

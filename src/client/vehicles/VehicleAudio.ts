@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { VehicleFeel } from "../../../server/shared/vehicleContract";
 import { vehicleComfort } from "./vehicleComfort";
 
-export interface EngineSignal { speed: number; maxSpeed: number; throttle: number; slip: number; airborne: boolean; /** 0–1: what turns the rotor or the propeller. Without it the sound follows the speed. */ power?: number }
+export interface EngineSignal { speed: number; maxSpeed: number; throttle: number; slip: number; airborne: boolean; /** 0–1: what turns the rotor or the propeller. Without it the sound follows the speed. */ power?: number; /** 0–1: how much the boost pushes. */ turbo?: number }
 const GEARS = 4, MAX_VOICES = 3, REACH = 45;
 const VOICES = {
 	motorbike: { low: 58, high: 235, wave: "sawtooth", rough: 0.5, cut: 620 },
@@ -50,12 +50,12 @@ class Voice {
 	update(s: EngineSignal, pitch: number, volume: number, pan: number, dt: number) {
 		const now = this.context.currentTime, v = VOICES[this.kind], share = Math.min(1, Math.abs(s.speed) / Math.max(1, s.maxSpeed));
 		this.revs += ((s.power === undefined ? virtualRevs(s.speed, s.maxSpeed, s.throttle) : 0.1 + 0.8 * s.power + 0.1 * share) - this.revs) * (1 - Math.exp(-9 * dt));
-		const hz = (v.low + (v.high - v.low) * this.revs) * pitch, load = Math.abs(s.throttle), to = (param: AudioParam, value: number, lag = 0.05) => param.setTargetAtTime(value, now, lag);
+		const boost = s.turbo ?? 0, hz = (v.low + (v.high - v.low) * this.revs) * pitch * (1 + 0.12 * boost), load = Math.abs(s.throttle), to = (param: AudioParam, value: number, lag = 0.05) => param.setTargetAtTime(value, now, lag);
 		to(this.main.frequency, hz); to(this.under.frequency, hz / 2);
 		to(this.filter.frequency, v.cut * (0.8 + this.revs * 1.8 + load * 0.9));
 		to(this.engine.gain, 0.09 + 0.07 * this.revs + 0.05 * load, 0.08);
 		to(this.skid.gain, s.airborne ? 0 : Math.min(0.32, Math.max(0, s.slip - 0.25) * 0.6), 0.04);
-		to(this.wind.gain, share * share * 0.3 + (this.spec.air ?? 0) * Math.max(share, this.spec.beat ? this.revs : 0), 0.15);
+		to(this.wind.gain, share * share * 0.3 + boost * 0.22 + (this.spec.air ?? 0) * Math.max(share, this.spec.beat ? this.revs : 0), 0.15);
 		if (this.beat) to(this.beat.frequency, Math.max(0.6, this.spec.beat! * this.revs), 0.1);
 		to(this.out.gain, volume, 0.06); to(this.pan.pan, pan, 0.06);
 	}

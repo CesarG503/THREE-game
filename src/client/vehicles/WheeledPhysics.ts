@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { normalizeVehicle, type VehicleCraft, type VehicleDefinition } from '../../../server/shared/vehicleContract';
+import { massFactor, normalizeVehicle, type VehicleCraft, type VehicleDefinition } from '../../../server/shared/vehicleContract';
 import type { BikeControls } from './MotorbikePhysics';
 import { applyCraft, newCraftState, type CraftBody, type CraftState, type WaterQuery } from './craftForces';
 import { vehicleGravity, vehicleUp } from './VehicleGravity';
@@ -13,7 +13,19 @@ import { vehicleGravity, vehicleUp } from './VehicleGravity';
  * controller, which lets the world integrate it) covers a fraction of the ground at 15 FPS. As with the motorcycle,
  * the body is kinematic and every force is integrated here, 120 times per second of real time.
  */
-export interface WheeledControls extends BikeControls { throttle?: number; brake?: number; handbrake?: boolean; /** Up or more power, for craft. */ lift?: number; /** Someone at the controls, with fuel. */ engine?: boolean }
+export interface WheeledControls extends BikeControls { throttle?: number; brake?: number; handbrake?: boolean; /** Up or more power, for craft. */ lift?: number; /** Someone at the controls, with fuel. */ engine?: boolean; /** Boost: extra m/s² and m/s of top speed, already eased in. */ surge?: { power: number; speed: number } }
+/** The hardest contact of a step. */
+export interface VehicleHit { /** m/s it changed the speed of this vehicle, straight against the other thing. */ into: number; other: RAPIER.Collider | THREE.Object3D; point: THREE.Vector3; normal: THREE.Vector3 }
+/** Another vehicle close enough to touch. */
+export interface Neighbour {
+  vehicle: THREE.Object3D; mass: number;
+  /** Moves with these same physics on this device, so it takes its half of the blow here. */
+  rigid: boolean;
+  /** m/s, for the ones somebody else moves. */
+  velocity?: THREE.Vector3;
+  /** Tells whoever looks after it that it was pushed. Not there for what another player drives: theirs answers on their side. */
+  pushed?: (change: THREE.Vector3) => void;
+}
 export interface WheelState {
   contact: boolean;
   /** Metres from the parked position: + pushed up, − hanging. */
@@ -44,6 +56,10 @@ interface Rig {
   /** It stands on the corners of its body (skids, keel) and not on wheels: they grip, they do not roll. */
   skids: boolean;
   bump: number; droop: number; omega: number; rolling: number;
+  /** What its weight leaves of the engine, the brakes and the steering. */
+  ease: number;
+  /** Everything that sticks out, wheels too: what two vehicles touch each other with. */
+  bumper: { centre: THREE.Vector3; shape: RAPIER.Cuboid; reach: number };
 }
 interface State {
   rig: Rig; raw: unknown; body: RAPIER.RigidBody;
@@ -72,6 +88,8 @@ export class WheeledPhysics {
   /** Share of the tyre's grip that a surface leaves. Only surfaces configured on purpose answer something other than 1. */
   surfaceGrip: (ground: RAPIER.Collider) => number = () => 1;
   water: WaterQuery = () => null;
+  /** The vehicles around one. Asked once for each step. */
+  neighbours: (vehicle: THREE.Object3D, reach: number) => Neighbour[] = () => [];
   constructor(private world: RAPIER.World) {}
 
   /** In the order of the definition. Null when it has not moved yet or does not stand on wheels. */
@@ -129,10 +147,13 @@ export class WheeledPhysics {
     wheels.forEach((w, i) => { w.pair = wheels.findIndex((o, j) => j !== i && Math.abs(o.at.z - w.at.z) < 0.25 && o.at.x * w.at.x < 0); });
     const [ix, iy, iz] = [half.x * 2, Math.max(half.y * 2, size.y * 0.6), half.z * 2];
     const front = Math.min(...wheels.map(w => w.at.z)), back = Math.max(...wheels.map(w => w.at.z));
-    return { definition, scale, com: centre, chassis, half, mass, wheels, wheelbase: Math.max(0.5, back - front),
+    const ease = massFactor(definition), low = chassis.clone().sub(half), high = chassis.clone().add(half);
+    if (!skids) definition.wheels.forEach((w, i) => { const { at, radius } = wheels[i], side = w.width * scale.x / 2; low.x = Math.min(low.x, at.x - side); high.x = Math.max(high.x, at.x + side); low.z = Math.min(low.z, at.z - radius); high.z = Math.max(high.z, at.z + radius); });
+    const wide = high.clone().sub(low).multiplyScalar(0.5), bumper = { centre: high.clone().add(low).multiplyScalar(0.5), shape: new RAPIER.Cuboid(wide.x, wide.y, wide.z), reach: wide.length() };
+    return { ease, bumper, definition, scale, com: centre, chassis, half, mass, wheels, wheelbase: Math.max(0.5, back - front),
       inverseInertia: new THREE.Vector3(12 / (mass * (iy * iy + iz * iz)), 12 / (mass * (ix * ix + iz * iz)), 12 / (mass * (ix * ix + iy * iy))),
       driveMass: wheels.reduce((sum, w) => sum + (w.drive ? w.mass : 0), 0) || mass, handbrakes: wheels.some(w => w.handbrake), craft, skids,
-      bump: skids ? 0.07 : h.bump * scale.y, droop: skids ? 0.05 : h.droop * scale.y, omega: 2 * Math.PI * (skids ? 3.4 : h.springHz), rolling: craft ? 0.4 : h.engineBrake };
+      bump: skids ? 0.07 : h.bump * scale.y, droop: skids ? 0.05 : h.droop * scale.y, omega: 2 * Math.PI * (skids ? 3.4 : h.springHz) * Math.sqrt(ease), rolling: craft ? 0.4 : h.engineBrake };
   }
 
   private state(vehicle: THREE.Object3D, speed: number, verticalSpeed: number): State {
@@ -206,7 +227,7 @@ export class WheeledPhysics {
       state.velocity.addScaledVector(v1.set(0, 0, -1).applyQuaternion(state.rotation), speed - state.speed);
       state.stillTime = 0;
     }
-    const result = { speed: state.speed, verticalSpeed: 0, travel: 0, grounded: state.grounded, crashed: false, toppled: vehicle.userData.vehicleToppled === true };
+    const result = { speed: state.speed, verticalSpeed: 0, travel: 0, grounded: state.grounded, crashed: false, hit: null as VehicleHit | null, toppled: vehicle.userData.vehicleToppled === true };
     if (!(dt > 0)) return result;
     const leaving = this.departing.get(vehicle);
     if (leaving && (leaving.remaining -= dt) <= 0) this.departing.delete(vehicle);
@@ -219,7 +240,7 @@ export class WheeledPhysics {
       state.velocity.addScaledVector(bodyUp, Math.max(0, controls.jump - state.velocity.dot(bodyUp)));
       state.jumpTime = 0.15;
     }
-    const idle = !controls.throttle && !controls.brake && !controls.steering && !controls.jump && !controls.boost && !controls.pitch && !controls.yaw && !controls.roll && !(controls.engine && state.rig.craft);
+    const near = this.neighbours(vehicle, state.rig.bumper.reach), idle = !controls.surge && !controls.throttle && !controls.brake && !controls.steering && !controls.jump && !controls.boost && !controls.pitch && !controls.yaw && !controls.roll && !(controls.engine && state.rig.craft);
     if (!idle) state.stillTime = 0;
     state.time += Math.min(dt, 0.25);
     const start = v1.copy(state.position).clone();
@@ -227,7 +248,9 @@ export class WheeledPhysics {
       state.lastPosition.copy(state.position); state.lastRotation.copy(state.rotation);
       // Asleep: wheels down, no speed and nobody touching the controls. Waking up is any input, push or move.
       if (state.stillTime > 0.4 && !gravity.start) continue;
-      if (this.substep(vehicle, state, up, controls, props, skip, filter, Boolean(gravity.start))) result.crashed = true;
+      this.hit = null;
+      if (this.substep(vehicle, state, up, controls, props, skip, filter, Boolean(gravity.start), near)) result.crashed = true;
+      const hit = this.hit as VehicleHit | null; if (hit && hit.into > (result.hit?.into ?? 0)) result.hit = hit;
       result.travel += v3.copy(state.position).sub(state.lastPosition).length();
     }
     if (![state.position, state.velocity, state.angular].every(v => Number.isFinite(v.x + v.y + v.z)) || !Number.isFinite(state.rotation.x + state.rotation.w)) {
@@ -251,10 +274,49 @@ export class WheeledPhysics {
     return result;
   }
 
+  private hit: VehicleHit | null = null;
+  private note(into: number, other: VehicleHit['other'], point: THREE.Vector3, normal: THREE.Vector3) {
+    if (into > 1 && into > (this.hit?.into ?? 0)) this.hit = { into, other, point: new THREE.Vector3().copy(point), normal: normal.clone() };
+  }
+  /** Two vehicles: the blow is shared by weight, once, whoever looks first. Returns how hard it was. */
+  private bump(state: State, near: Neighbour): number {
+    const { rig } = state, other = near.rigid ? this.state(near.vehicle, 0, 0) : null, there = near.vehicle;
+    const box = other?.rig.bumper, size = there.userData.originalScale;
+    const shape = box?.shape ?? new RAPIER.Cuboid(size.x / 2, size.y / 2, size.z / 2);
+    const at = rig.bumper.centre.clone().applyQuaternion(state.rotation).add(state.position), place = (box ? box.centre.clone() : new THREE.Vector3()).applyQuaternion(there.quaternion).add(there.position);
+    if (at.distanceToSquared(place) > (rig.bumper.reach + (box?.reach ?? size.z)) ** 2) return 0;
+    const contact = shape.contactShape(place, there.quaternion, rig.bumper.shape, at, state.rotation, 0);
+    if (!contact || contact.distance > 0) return 0;
+    const n = set(new THREE.Vector3(), contact.normal1), point = new THREE.Vector3().copy(contact.point2 as THREE.Vector3), mine = point.clone().sub(com);
+    const theirs = other ? point.clone().sub(other.rig.com.clone().applyQuaternion(there.quaternion).add(there.position)) : null;
+    const speedAt = new THREE.Vector3().copy(state.angular).cross(mine).add(state.velocity);
+    if (other && near.pushed) speedAt.sub(theirs!.clone().crossVectors(other.angular, theirs!)).sub(other.velocity); else if (near.velocity) speedAt.sub(near.velocity);
+    const into = -speedAt.dot(n);
+    let felt = 0;
+    if (into > 0) {
+      const share = other ? this.give(other, n, theirs!) : 1 / near.mass, j = into * 1.12 / (this.give(state, n, mine) + share);
+      const slide = speedAt.addScaledVector(n, into), scrape = slide.length(), blow = n.clone().multiplyScalar(j);
+      if (scrape > 1e-3) blow.addScaledVector(slide.divideScalar(scrape), -Math.min(j * 0.25, scrape / (this.give(state, slide, mine) + share)));
+      this.push(state, blow, mine);
+      // By weight alone: hitting a corner spins the car, and is no softer for it.
+      felt = into * near.mass / (rig.mass + near.mass);
+      this.note(felt, there, point, n);
+      if (near.pushed) {
+        const change = blow.clone().negate().divideScalar(near.mass);
+        if (other) { this.push(other, blow.negate(), theirs!); other.velocity.clampLength(0, 60); other.stillTime = 0; }
+        near.pushed(change);
+      }
+    }
+    // What another player drives does not give way here; a parked one shares the gap.
+    const out = Math.min(0.12, -contact.distance);
+    state.position.addScaledVector(n, out); com.addScaledVector(n, out);
+    return felt;
+  }
+
   /** One 1/120 s step. Returns whether it crashed. */
-  private substep(vehicle: THREE.Object3D, state: State, up: THREE.Vector3, controls: WheeledControls, props: any, skip: RAPIER.Collider | undefined, filter: ((c: RAPIER.Collider) => boolean) | undefined, turning: boolean): boolean {
+  private substep(vehicle: THREE.Object3D, state: State, up: THREE.Vector3, controls: WheeledControls, props: any, skip: RAPIER.Collider | undefined, filter: ((c: RAPIER.Collider) => boolean) | undefined, turning: boolean, near: Neighbour[]): boolean {
     const { rig, body } = state, h = rig.definition.handling, dt = STEP, world = this.world;
-    const maxSpeed = Number(props.maxSpeed) || 25, reverseSpeed = Number(props.reverseSpeed) || 6, power = Number(props.acceleration) || 10, braking = Math.max(3, Number(props.braking) || 16);
+    const maxSpeed = Number(props.maxSpeed) || 25, reverseSpeed = Number(props.reverseSpeed) || 6, power = (Number(props.acceleration) || 10) * rig.ease, braking = Math.max(3, (Number(props.braking) || 16) * rig.ease), { surge } = controls;
     bodyUp.set(0, 1, 0).applyQuaternion(state.rotation); bodyForward.set(0, 0, -1).applyQuaternion(state.rotation);
     com.copy(rig.com).applyQuaternion(state.rotation).add(state.position);
     state.jumpTime = Math.max(0, state.jumpTime - dt); state.crashLatch = Math.max(0, state.crashLatch - dt);
@@ -274,7 +336,7 @@ export class WheeledPhysics {
     const lock = Math.min(THREE.MathUtils.degToRad(w), usable);
     const counter = speed > 4 && state.grounded ? clamp(drift, -0.7, 0.7) * smooth(Math.abs(drift), 0.05, 0.25) * (0.35 + h.stability * 0.55) : 0;
     const wanted = clamp(clamp(controls.steering ?? 0, -1, 1) * lock + counter, -0.95, 0.95);
-    state.steer += (wanted - state.steer) * (1 - Math.exp(-h.steerResponse * dt * 1.6));
+    state.steer += (wanted - state.steer) * (1 - Math.exp(-h.steerResponse * rig.ease * dt * 1.6));
 
     // Springs. Every wheel is a circle resting on the highest of three points under it, so kerbs lift it progressively.
     const { omega, bump, droop } = rig;
@@ -323,7 +385,7 @@ export class WheeledPhysics {
     if (touching) down.normalize();
     if (craft && !turning) {
       state.hull.grounded = state.grounded;
-      applyCraft(craft, state.hull, state.craft, { engine: controls.engine === true, throttle: clamp(controls.throttle ?? 0, -1, 1), steering: clamp(controls.steering ?? 0, -1, 1), lift: clamp(controls.lift ?? 0, -1, 1), brake }, h, { maxSpeed, reverseSpeed, acceleration: power, braking, gravity: GRAVITY }, up, this.water, dt);
+      applyCraft(craft, state.hull, state.craft, { engine: controls.engine === true, throttle: clamp(controls.throttle ?? 0, -1, 1), steering: clamp(controls.steering ?? 0, -1, 1), lift: clamp(controls.lift ?? 0, -1, 1), brake }, h, { maxSpeed: maxSpeed + (surge?.speed ?? 0), reverseSpeed, acceleration: power + (surge?.power ?? 0), braking, gravity: GRAVITY }, up, this.water, dt);
       if (state.craft.wet > 0.15) state.grounded = true;
     }
 
@@ -390,16 +452,20 @@ export class WheeledPhysics {
       }
       if (controls.stabilize) state.angular.addScaledVector(v1.crossVectors(bodyUp, up), 22 * dt).multiplyScalar(1 - 3 * dt);
     }
+    // It pushes the body and not the tyres: a boost that only made the wheels spin would be no boost. It fades before its top speed.
+    if (surge && !craft) state.velocity.addScaledVector(bodyForward, surge.power * clamp((maxSpeed + surge.speed - speed) / 3, 0, 1) * dt);
     if (controls.boost) state.velocity.addScaledVector(bodyForward, controls.boost * dt);
     state.velocity.clampLength(0, 90); state.angular.clampLength(0, 12);
 
     // Move the centre of mass, then the box: a fast step is swept first so nothing is crossed.
     const shape = body.collider(0).shape;
+    // Vehicles touch with all of themselves further down, not only with the box that meets the world.
+    const solid = near.length ? (c: RAPIER.Collider) => (!filter || filter(c)) && !near.some(n => n.vehicle.userData.rigidBody === c.parent()) : filter;
     v2.copy(state.velocity).multiplyScalar(dt);
     let crash = 0;
     if (v2.lengthSq() > 0.0064) {
       origin.copy(rig.chassis).applyQuaternion(state.rotation).add(state.position);
-      const hit = world.castShape(origin, state.rotation, v2, shape, 0, 1, false, SOLID, undefined, skip, body, filter);
+      const hit = world.castShape(origin, state.rotation, v2, shape, 0, 1, false, SOLID, undefined, skip, body, solid);
       // Leave it slightly inside: the contact below answers with the real point and normal.
       if (hit && set(v3, hit.normal1).dot(state.velocity) < -0.5) v2.multiplyScalar(Math.min(1, hit.time_of_impact + 0.02 / v2.length()));
     }
@@ -429,14 +495,16 @@ export class WheeledPhysics {
           const scrape = across.length(), friction = scrape > 1e-4 ? Math.min(j * 0.3, scrape / this.give(state, across.divideScalar(scrape), arm)) : 0;
           v1.copy(n).multiplyScalar(j).addScaledVector(across, -friction);
           this.push(state, v1, arm);
+          this.note(Math.min(into, j / rig.mass), other, contact.point1 as THREE.Vector3, n);
           if (dynamic) dynamic.applyImpulseAtPoint(v1.negate(), contact.point1, true);
         }
         const out = Math.min(0.25, -contact.distance + 0.001) * (dynamic ? 0.3 : 1);
         state.position.addScaledVector(n, out); com.addScaledVector(n, out); origin.addScaledVector(n, out);
         return true;
-      }, SOLID, undefined, skip, body, filter);
+      }, SOLID, undefined, skip, body, solid);
       if (!touched) break;
     }
+    for (const other of near) crash = Math.max(crash, this.bump(state, other));
 
     // Lying on its side or roof: it gets up by itself, or waits to be helped.
     const standing = touching >= Math.min(3, rig.wheels.length) && bodyUp.dot(down) > 0.5;

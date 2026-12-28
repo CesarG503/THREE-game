@@ -1,4 +1,8 @@
-import { VEHICLE_FAMILIES } from "../../../../server/shared/vehicleContract";
+import { VEHICLE_FAMILIES, vehicleBlockers, type Vec3, type VehicleController } from "../../../../server/shared/vehicleContract";
+import type { ModelAnalysis, RigPart, RigReport, RigSource } from "../../vehicles/vehicleRigs";
+import { VEHICLE_TEMPLATES } from "../../vehicles/vehicleTemplates";
+import { keyName, vehicleComfort } from "../../vehicles/vehicleComfort";
+import type { HandleSpec } from "./VehicleHandles";
 import type { SceneViewName } from "../../editor/scene/SceneViewCamera";
 import { SceneGizmo } from "../../editor/scene/SceneGizmo";
 import type { DriveReadout } from "../../vehicles/TestDrive";
@@ -10,14 +14,17 @@ import { VehicleHome } from "./vehicleHome";
 import { VehicleOutline, wheelName } from "./vehicleOutline";
 import { VehiclePanels } from "./vehiclePanels";
 import { AID_COLORS, type GizmoMode, type RigAid } from "./VehicleStage";
-import type { StudioArea, VehicleStudio } from "./VehicleStudio";
+import { BODY, type StudioArea, type VehicleStudio } from "./VehicleStudio";
 import { ensureVehicleStudioStyles } from "./vehicleStudioStyles";
-import type { Child } from "./vehicleUi";
+import { num, type Child } from "./vehicleUi";
 
 const AREAS: { id: StudioArea; icon: StudioIconName }[] = [{ id: "design", icon: "box" }, { id: "rig", icon: "disc" }, { id: "drive", icon: "sliders" }, { id: "seats", icon: "user" }, { id: "cameras", icon: "camera" }];
 const DRIVING = { land: "Conducción", air: "Vuelo", water: "Navegación" };
-const AID_NAMES: Record<RigAid, string> = { chassis: "Chasis", wheels: "Ruedas y suspensión", com: "Centro de masa", rotors: "Rotores y hélices", water: "Línea de agua", seats: "Asientos", cameras: "Cámaras" };
+const AID_NAMES: Record<RigAid, string> = { chassis: "Chasis", wheels: "Ruedas y suspensión", com: "Centro de masa", rotors: "Rotores y hélices", water: "Línea de agua", doors: "Puertas", seats: "Asientos", cameras: "Cámaras" };
 const TOP = 52;
+const PART_NAMES: Record<RigPart, [name: string, hint: string]> = { driving: ["Manejo", "Motor, suspensión, agarre y sonido"], wheels: ["Función de las ruedas", "Cuáles giran, empujan y frenan"], seats: ["Asientos", "Lugares, posturas y salidas"], cameras: ["Cámaras", "Vistas y distancias"], gameplay: ["Ajustes de juego", "Turbo, daños y resistencia"] };
+/** What each vehicle feels like, for whoever only knows how it should drive. */
+const FEELS: Record<string, string> = { historica: "Ágil, salta y derrapa", cafe: "Moto de calle, liviana", buggy: "Suspensión larga, para todo terreno", auto: "Estable, de ciudad", helicoptero: "Sube derecho y se queda quieto", lancha: "Planea y dobla con la popa", avioneta: "Despega y se sostiene sola" };
 export interface PlanOption { id: string; label: string; notes: string[] }
 
 /** Frame of the studio: header, tools, test track and questions. What is inside the panels lives in their own files. */
@@ -34,6 +41,8 @@ export class VehicleStudioView {
 	private note = el("div", { class: "vv-toast", attrs: { role: "status", "aria-live": "polite" } });
 	private busy = el("div", { class: "vv-busy", attrs: { role: "status" } });
 	private dialog: HTMLElement | null = null;
+	private size = el("div", { class: "vv-measure", attrs: { hidden: "" } });
+	private card = el("aside", { class: "vv-side vv-right vv-peek", attrs: { "aria-label": "Vista previa" } });
 	private closeDialog: (() => void) | null = null;
 	private gizmo: SceneGizmo;
 	private file = el("input", { attrs: { type: "file", accept: ".glb,.json,.viper", hidden: "" } });
@@ -57,7 +66,7 @@ export class VehicleStudioView {
 	mount() {
 		ensureVehicleStudioStyles();
 		this.stage.append(this.gizmo.root, this.bar, this.dash, this.busy);
-		this.root.append(this.top, this.left, this.right, this.stage, this.quick, this.homePage, this.note, this.file); document.body.append(this.root);
+		this.stage.append(this.size); this.root.append(this.top, this.left, this.right, this.card, this.stage, this.quick, this.homePage, this.note, this.file); document.body.append(this.root);
 		const options = { signal: this.abort.signal };
 		this.file.addEventListener("change", () => { const file = this.file.files?.[0]; this.file.value = ""; if (file) void this.studio.openFile(file); }, options);
 		// Building the panel again under the finger would let go of the slider or close the colour picker.
@@ -68,13 +77,14 @@ export class VehicleStudioView {
 	private get choosingColor() { return !!document.activeElement?.matches?.("#viper-vehicle-studio input[type=color]"); }
 	/** The list says nothing while the driving is adjusted. */
 	private get listShown() { return this.studio.listOpen && this.studio.area !== "drive"; }
-	insets() { const s = this.studio, narrow = window.innerWidth < 1400; return s.driving ? { left: 0, top: 0, right: 0, bottom: 0 } : s.home ? { left: 0, top: TOP, right: 0, bottom: 0 } : { left: this.listShown ? narrow ? 236 : 268 : 0, top: TOP, right: narrow ? 292 : 324, bottom: 0 }; }
+	insets() { const s = this.studio, narrow = window.innerWidth < 1400; return s.driving ? { left: 0, top: 0, right: 0, bottom: 0 } : s.peek ? { left: 0, top: TOP, right: narrow ? 292 : 324, bottom: 0 } : s.home ? { left: 0, top: TOP, right: 0, bottom: 0 } : { left: this.listShown ? narrow ? 236 : 268 : 0, top: TOP, right: narrow ? 292 : 324, bottom: 0 }; }
 	render() {
 		const s = this.studio, inset = this.insets();
-		this.root.dataset.mode = s.home ? "home" : s.driving ? "drive" : "edit";
+		this.root.dataset.mode = s.driving ? "drive" : s.peek ? "peek" : s.home ? "home" : "edit";
 		for (const [k, v] of Object.entries(inset)) this.root.style.setProperty(`--vv-${k}`, `${v}px`);
 		rerender(this.top, () => s.driving ? this.driveHeader() : this.header());
-		this.homePage.hidden = !s.home; if (s.home) rerender(this.homePage, () => this.home.build());
+		const browsing = s.home && !s.driving && !s.peek; this.homePage.hidden = !browsing; this.card.hidden = !s.peek || s.driving; if (s.peek && !s.driving) rerender(this.card, () => this.peekCard()); if (s.driving || s.home || s.area === "drive") this.measure(null);
+		if (browsing) rerender(this.homePage, () => this.home.build());
 		this.left.hidden = s.home || s.driving || !this.listShown; this.right.hidden = s.home || s.driving; this.bar.hidden = s.home || s.driving || s.area === "drive"; this.quick.hidden = !s.driving || !s.tuning;
 		if (!this.left.hidden) rerender(this.left, () => this.outline.build());
 		if (!this.held && !this.choosingColor) {
@@ -86,6 +96,8 @@ export class VehicleStudioView {
 		if (!s.driving && this.line) { this.line = this.shocks = null; clearTimeout(this.helpTimer); this.dash.replaceChildren(); }
 		this.busy.textContent = s.busy; this.busy.hidden = !s.busy;
 	}
+	/** The measure being changed, where it is changed. */
+	measure(spec: HandleSpec | null) { this.size.hidden = !spec; if (spec) this.size.textContent = [spec.label, spec.value].filter(Boolean).join(" · "); }
 	showOrientation(yaw: number, pitch: number, view: SceneViewName) { this.gizmo.update(yaw, pitch, view); }
 	toast(text: string) { this.note.textContent = text; this.note.classList.add("on"); clearTimeout(this.noteTimer); this.noteTimer = window.setTimeout(() => this.note.classList.remove("on"), Math.max(4200, text.length * 65)); }
 
@@ -113,10 +125,46 @@ export class VehicleStudioView {
 				extra && el("label", { class: "vv-check" }, more, el("span", {}, extra)), el("div", { class: "vv-answers" }, button(no, () => done(null)), button(yes, () => done({ id: radios.find((r) => r.checked)?.value ?? options[0].id, extra: more.checked }), { class: "primary" }))];
 		}, null);
 	}
+	/** Everything about a file on one page: how it will drive, what was found and what was made up. The usual answer is already chosen. */
+	quickRig(name: string, own: Vec3, analysis: ModelAnalysis, current: string, lengthOf: (reference: string) => number, rig: (choice: { reference: string; resize: boolean }) => RigSource & { report?: RigReport; notes?: string[] }): Promise<{ reference: string; resize: boolean; drive: boolean } | null> {
+		const best = analysis.families[0]?.controller ?? "wheeled", first: Record<VehicleController, string> = { motorbike: "historica", wheeled: "buggy", helicopter: "helicoptero", boat: "lancha", plane: "avioneta" }; let chosen = first[best], asked: boolean | null = null;
+		// A toy or a giant is offered at the size of what it will drive like; anything believable stays as it came.
+		const odd = () => { const k = own[2] / lengthOf(chosen); return k < 0.6 || k > 1.8; }, resize = () => chosen !== BODY && (asked ?? odd());
+		return this.show<{ reference: string; resize: boolean; drive: boolean } | null>(`¿Cómo querés que se conduzca «${name}»?`, (done) => {
+			const report = el("div", { class: "vv-report", attrs: { "aria-live": "polite" } }), go = button("Probar", () => done({ reference: chosen, resize: resize(), drive: true }), { icon: "play", class: "primary", key: "rig-go" });
+			const list = (title: string, kind: string, items: string[]) => items.length > 0 && el("div", { class: `vv-found ${kind}` }, el("b", {}, title), el("ul", {}, ...items.map((x) => el("li", {}, x))));
+			const fitBox = el("input", { key: "rig-size", attrs: { type: "checkbox" } }), fitText = el("span"), fitRow = el("label", { class: "vv-check" }, fitBox, fitText); fitBox.addEventListener("change", () => { asked = fitBox.checked; show(); });
+			const show = () => { fitRow.hidden = chosen === BODY; fitBox.checked = resize(); fitText.textContent = `Llevarlo al largo de la referencia: ${num(lengthOf(chosen), 1)} m`; const made = rig({ reference: chosen, resize: resize() }), stops = vehicleBlockers(made.definition), r = made.report; go.disabled = stops.length > 0; report.replaceChildren(...[list("Falta para conducirlo", "bad", stops), list("Reconocido", "ok", r?.found ?? []), list("Para revisar", "warn", r?.check ?? []), list("No está en el archivo", "warn", r?.missing ?? []), list("Qué cambia", "ok", made.notes ?? [])].filter((x) => !!x) as HTMLElement[]); };
+			const option = (id: string, label: string, hint: string) => { const input = el("input", { attrs: { type: "radio", name: "vv-reference", value: id } }); input.checked = id === chosen; input.addEventListener("change", () => { chosen = id; show(); }); return el("label", {}, input, el("span", {}, el("b", {}, label), el("small", {}, hint))); };
+			const order = [...VEHICLE_TEMPLATES].sort((a, b) => Number(b.id === chosen) - Number(a.id === chosen) || Number(b.definition.controller === best) - Number(a.definition.controller === best)); show();
+			return [el("p", {}, `Mide ${own.map((v) => num(v, 1)).join(" × ")} m. El archivo original no se toca.`), el("div", { class: "vv-refs", attrs: { role: "radiogroup", "aria-label": "Referencia de conducción" } }, ...order.map((t) => option(t.id, `Como ${t.id === "historica" ? "la moto original" : t.name}`, FEELS[t.id] ?? t.hint)), current && option(BODY, `Carrocería para «${current}»`, "Cambia lo que se ve y conserva su manejo")), fitRow, report,
+				el("div", { class: "vv-answers" }, button("Cancelar", () => done(null)), button("Revisar el rig", () => done({ reference: chosen, resize: resize(), drive: false }), { key: "rig-check" }), go)];
+		}, null);
+	}
+	/** Which vehicle to learn from and what to take from it. */
+	transfer(refs: { id: string; name: string }[], options: (id: string) => Promise<Record<RigPart, { ok: boolean; note: string }> | null>): Promise<{ reference: string; parts: RigPart[] } | null> {
+		let reference = refs.find((r) => r.id === "t:buggy")?.id ?? refs[0].id;
+		return this.show<{ reference: string; parts: RigPart[] } | null>("Traer el rig de otro vehículo", (done) => {
+			const boxes = (Object.keys(PART_NAMES) as RigPart[]).map((id) => { const input = el("input", { attrs: { type: "checkbox" } }), note = el("small", {}, PART_NAMES[id][1]); input.checked = id === "driving" || id === "gameplay"; return { id, input, note, row: el("label", { class: "vv-check" }, input, el("span", {}, PART_NAMES[id][0], note)) }; });
+			const yes = button("Traer", () => done({ reference, parts: boxes.filter((b) => b.input.checked && !b.input.disabled).map((b) => b.id) }), { class: "primary" });
+			const check = async () => { const asked = reference, can = await options(asked); if (asked !== reference) return; yes.disabled = !can; for (const b of boxes) { const ok = !!can?.[b.id].ok; b.input.disabled = !ok; b.note.textContent = !can ? "No se pudo leer ese vehículo." : ok ? PART_NAMES[b.id][1] : can[b.id].note; } }; void check();
+			const from = el("select", { class: "va-input", attrs: { "aria-label": "Vehículo de referencia" } }, ...refs.map((r) => el("option", { attrs: { value: r.id } }, r.name))); from.value = reference; from.addEventListener("change", () => { reference = from.value; void check(); });
+			return [el("p", {}, "Lo que se ve no cambia. Elegí de quién aprender y qué traer."), from, el("div", {}, ...boxes.map((b) => b.row)), el("div", { class: "vv-answers" }, button("Cancelar", () => done(null)), yes)];
+		}, null);
+	}
+	private peekCard(): Child[] {
+		const s = this.studio, { definition: d, logic } = s.peek!.document, stops = vehicleBlockers(d), row = (label: string, value: string) => el("div", { class: "vv-fact" }, el("span", {}, label), el("b", {}, value));
+		const extras = [logic.turbo && "Turbo", logic.durabilityEnabled && "Se daña", d.doors?.length && "Puertas", s.stage3dHasLamps && "Luces"].filter(Boolean).join(", ");
+		return [el("h2", {}, d.name), row("Familia", VEHICLE_FAMILIES[d.controller].name), row("Medidas", `${d.size.map((v) => num(v, 1)).join(" × ")} m`), row("Lugares", String(d.seats.length || 2)), row("Velocidad máxima", `${Math.round(Number(logic.maxSpeed ?? 22) * 3.6)} km/h`), row("Cámaras propias", String(d.cameras.length)), extras && row("Además", extras),
+			stops.length ? el("div", { class: "vv-note warn" }, el("b", {}, "Le falta para conducirse"), el("ul", {}, ...stops.map((x) => el("li", {}, x)))) : el("p", { class: "vv-ready" }, icon("check", 16), "Listo para conducir"),
+			button("Probar", () => s.startDrive(), { icon: "play", class: "primary wide", key: "peek-drive", title: "P", disabled: stops.length > 0 }), button("Editar", () => s.peek?.open(), { icon: "sliders", class: "wide", key: "peek-open" }),
+			this.demoButton(true), el("div", { class: "vv-row" }, button(s.inside ? "Exterior" : "Interior", () => s.lookInside(!s.inside), { icon: s.inside ? "maximize" : "eye", class: s.inside ? "on" : "", key: "peek-inside", title: s.inside ? "Volver a verlo desde afuera" : "Verlo desde el lugar de quien maneja" }), button("Volver", () => s.closePeek(), { icon: "arrow-left", key: "peek-back", title: "Esc" })), el("p", { class: "vv-hint" }, "Arrastrá para girar y usá la rueda para acercarte.")];
+	}
+	private demoButton(wide = false) { const s = this.studio; return button(s.demo ? "Detener demostración" : "Ver en movimiento", () => s.setDemo(!s.demo), { icon: s.demo ? "x" : "repeat", iconOnly: !wide, class: `${wide ? "wide" : ""} ${s.demo ? "on" : ""}`, key: "demo", title: "Mueve ruedas, dirección, suspensión, rotores, luces y puertas. Es una demostración, no la física real.", attrs: { "aria-pressed": String(s.demo) } }); }
 	handleKey(event: KeyboardEvent): boolean {
 		if (this.dialog) {
 			if (event.code === "Escape") this.closeDialog?.();
-			else if (event.code === "Tab") { const all = [...this.dialog.querySelectorAll<HTMLElement>("button, input")], at = all.indexOf(document.activeElement as HTMLElement); all[(at + (event.shiftKey ? all.length - 1 : 1)) % all.length]?.focus(); }
+			else if (event.code === "Tab") { const all = [...this.dialog.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select")], at = all.indexOf(document.activeElement as HTMLElement); all[(at + (event.shiftKey ? all.length - 1 : 1)) % all.length]?.focus(); }
 			else return false;
 			return true;
 		}
@@ -131,13 +179,14 @@ export class VehicleStudioView {
 	private areaName(id: StudioArea) { return { design: "Diseño", rig: "Rigging", drive: DRIVING[VEHICLE_FAMILIES[this.studio.definition.controller].medium], seats: "Asientos", cameras: "Cámaras y sonido" }[id]; }
 	private header(): Child[] {
 		const s = this.studio, d = s.draft;
+		if (s.peek) return [button("Biblioteca", () => s.closePeek(), { icon: "arrow-left", key: "home", class: "ghost" }), el("span", { class: "vv-space" }), button("Cerrar", () => s.close(), { icon: "x", iconOnly: true, key: "close", class: "ghost" })];
 		if (s.home) return [el("b", { class: "vv-brand" }, "VEHICLES"), el("span", { class: "vv-space" }), button("Cerrar", () => s.close(), { icon: "x", iconOnly: true, key: "close", class: "ghost" })];
 		const name = textField({ label: "Nombre del vehículo", key: "name", value: s.definition.name, max: 60, onCommit: (value) => d.edit((x) => { x.definition.name = value.trim() || s.definition.name; }) }); name.classList.add("vv-name");
 		const saveMenu = el("div", { class: "vv-menu-host" }, button(s.targetId ? "Aplicar al mapa" : "Guardar", () => (s.targetId ? s.applyToMap() : void s.save()), { icon: s.targetId ? "check" : "save", key: "save", title: s.targetId ? "Cambia el vehículo que está en el mapa" : "Ctrl+S", disabled: !!s.busy }),
 			button("Más opciones para guardar", () => { this.menu = this.menu === "save" ? null : "save"; s.refresh(); }, { icon: "chevron-down", iconOnly: true, key: "save-more", attrs: { "aria-expanded": String(this.menu === "save") } }),
 			this.menu === "save" && el("div", { class: "vv-menu", attrs: { role: "menu" } }, ...this.menuItems([
 				s.targetId ? ["save", "Guardar en mi biblioteca", () => void s.save()] : null, ["plus", "Colocar en el mapa", () => void s.placeOnMap()], d.document.prefabId ? ["copy", "Guardar como otro vehículo", () => void s.save(true)] : null,
-				["download", "Exportar vehículo VIPER", () => void s.exportPackage()], ["box", "Exportar solo el modelo (GLB)", () => void s.exportModel()]])));
+				["download", "Exportar vehículo VIPER", () => void s.exportPackage()], ["box", "Exportar como GLB, con su rig adentro", () => void s.exportModel()]])));
 		return [button("Biblioteca", () => s.showHome(true), { icon: "home", iconOnly: true, key: "home", class: "ghost" }), name, el("span", { class: `vv-state ${d.dirty ? "on" : ""}` }, d.dirty ? "Sin guardar" : d.document.prefabId ? "Guardado" : ""), el("span", { class: "vv-space" }),
 			el("nav", { class: "vv-areas", attrs: { "aria-label": "Áreas" } }, ...AREAS.map((a, i) => el("button", { class: s.area === a.id ? "on" : "", key: `area-${a.id}`, title: `${this.areaName(a.id)} (${i + 1})`, attrs: { "aria-pressed": String(s.area === a.id) }, on: { click: () => s.setArea(a.id) } }, icon(a.icon, 15), this.areaName(a.id)))),
 			el("span", { class: "vv-space" }), button("Deshacer", () => s.travel(true), { icon: "undo", iconOnly: true, key: "undo", class: "ghost", disabled: !d.canUndo }), button("Rehacer", () => s.travel(false), { icon: "redo", iconOnly: true, key: "redo", class: "ghost", disabled: !d.canRedo }),
@@ -153,27 +202,29 @@ export class VehicleStudioView {
 		return [button(s.listOpen ? "Ocultar la lista" : "Mostrar la lista", () => s.setList(!s.listOpen), { icon: "layers", iconOnly: true, key: "list", class: s.listOpen ? "on" : "", attrs: { "aria-pressed": String(s.listOpen) } }), el("i", { class: "vv-sep" }),
 			s.selection && [mode("translate", "Mover", '<path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"/>', "W"), mode("rotate", "Rotar", '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>', "E"), mode("scale", "Tamaño", '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>', "R"), button("Imán: pasos de 5 cm y 15°", () => s.setSnap(!s.snap), { icon: "magnet", iconOnly: true, key: "snap", class: s.snap ? "on" : "", attrs: { "aria-pressed": String(s.snap) } }), el("i", { class: "vv-sep" })],
 			s.area === "rig" && s.definition.wheels.length > 1 && button("Simetría entre ruedas", () => s.setSymmetry(!s.symmetry), { icon: "flip", iconOnly: true, key: "sym", class: s.symmetry ? "on" : "", attrs: { "aria-pressed": String(s.symmetry) } }), button(s.selection ? "Enfocar lo elegido (F)" : "Ver el vehículo entero (F)", () => s.frameSelection(), { icon: "crosshair", iconOnly: true, key: "frame" }),
+			this.demoButton(), button(({ solid: "Carrocería entera", ghost: "Carrocería transparente", hidden: "Solo el rig" } as const)[s.body], () => s.setBody(s.body === "solid" ? "ghost" : s.body === "ghost" ? "hidden" : "solid"), { icon: "component", iconOnly: true, key: "body", class: s.body !== "solid" ? "on" : "", title: "Cambia entre carrocería entera, transparente y solo el rig" }),
+			s.isolated ? button("Mostrar todo", () => s.isolate(null), { icon: "eye", key: "isolate", class: "on" }) : s.selection?.kind === "node" && button("Aislar", () => s.isolate(s.selection!.ids), { icon: "eye", key: "isolate", title: "Ver solo lo elegido. No cambia el vehículo." }),
 			el("div", { class: "vv-menu-host" }, button("Ayudas visibles", () => { this.menu = this.menu === "aids" ? null : "aids"; s.refresh(); }, { icon: "eye", iconOnly: true, key: "aids", attrs: { "aria-expanded": String(this.menu === "aids") } }), this.menu === "aids" && el("div", { class: "vv-menu up" }, ...s.familyAids.map((id) => aid(AID_NAMES[id], AID_COLORS[id], s.aidShown(id), () => s.toggleAid(id))), el("i", { class: "vv-rule" }), aid("Ver las ayudas a través", null, s.xray, () => s.setXray(!s.xray))))].flat();
 	}
 
 	// ---- test track ----
 	private driveHeader(): Child[] {
-		const s = this.studio, spots = spotsFor(s.definition.controller);
-		return [button("Volver al Studio", () => s.stopDrive(), { icon: "arrow-left", key: "back", title: "Esc" }), el("b", { class: "vv-title-drive" }, s.definition.name), el("span", { class: "vv-space" }),
+		const s = this.studio, spots = spotsFor(s.shown.definition.controller);
+		return [button(s.trial ? "Volver" : "Volver al Studio", () => s.stopDrive(), { icon: "arrow-left", key: "back", title: "Esc" }), el("b", { class: "vv-title-drive" }, s.shown.definition.name), el("span", { class: "vv-space" }),
 			select({ label: "Zona de la pista", key: "spot", value: s.testDrive?.spotId ?? "", choices: spots.map((x) => ({ value: x.id, label: x.name })), onPick: (id) => s.startDrive(id) }),
 			button("Reiniciar", () => s.startDrive(), { icon: "repeat", key: "restart", title: "R" }), button("Cámara", () => { s.testDrive?.nextCamera(); }, { icon: "camera", key: "next-camera", title: "C" }),
-			button("Ajustes", () => s.setTuning(!s.tuning), { icon: "sliders", key: "tuning", class: s.tuning ? "on" : "", title: "H", attrs: { "aria-pressed": String(s.tuning) } }), button("Teclas", () => { this.helpOpen = !this.helpOpen; clearTimeout(this.helpTimer); this.help.classList.toggle("on", this.helpOpen); }, { icon: "help", iconOnly: true, key: "keys", class: "ghost" })];
+			!!s.shown.logic.durabilityEnabled && button("Reparar", () => s.testDrive?.repair(), { icon: "check", key: "repair" }), !s.trial && button("Ajustes", () => s.setTuning(!s.tuning), { icon: "sliders", key: "tuning", class: s.tuning ? "on" : "", title: "H", attrs: { "aria-pressed": String(s.tuning) } }), button("Teclas", () => { this.helpOpen = !this.helpOpen; clearTimeout(this.helpTimer); this.help.classList.toggle("on", this.helpOpen); }, { icon: "help", iconOnly: true, key: "keys", class: "ghost" })];
 	}
 	private quickPanel(): Child[] {
 		const s = this.studio;
 		return [s.needsRestart && el("div", { class: "vv-note warn" }, "Cambió el tamaño o el chasis.", button("Reiniciar para aplicar", () => s.startDrive(), { icon: "repeat", class: "wide" })), ...this.panels.drive(true), this.shocks?.root, el("p", { class: "vv-hint" }, "Los cambios se sienten al instante. H oculta este panel.")];
 	}
 	private startDash() {
-		const d = this.studio.definition, { medium } = VEHICLE_FAMILIES[d.controller];
+		const { definition: d, logic } = this.studio.shown, { medium } = VEHICLE_FAMILIES[d.controller];
 		this.line = new VehicleDash();
 		if (d.controller === "wheeled") { const cells = d.wheels.map((w) => el("span", { class: "vv-shock", title: wheelName(w, d.wheels) }, el("i"))); this.shocks = { root: el("div", { class: "vv-shocks" }, el("span", {}, "Recorrido de la suspensión"), el("div", {}, ...cells)), bars: cells.map((c) => c.firstElementChild as HTMLElement) }; }
 		const keys = d.controller === "motorbike" ? ["W S acelerar y frenar", "A D doblar", "Shift derrapar", "Espacio saltar"] : d.controller === "wheeled" ? ["W S acelerar y frenar", "A D doblar", "Shift freno de mano"] : medium === "water" ? ["W S avanzar y retroceder", "A D timón"] : d.controller === "helicopter" ? ["Espacio subir", "Shift bajar", "W S inclinarse", "A D girar"] : ["Espacio más motor", "Shift menos motor y frenar", "S levantar la nariz", "W bajarla", "A D inclinar las alas"];
-		this.help.replaceChildren(...[...keys, "G cambiar de asiento", "Esc volver"].map((k) => el("span", {}, k))); this.helpOpen = true; this.help.classList.add("on");
+		this.help.replaceChildren(...[...keys, ...(logic.turbo ? [`${keyName(vehicleComfort().turboKey)} turbo`] : []), ...(this.studio.testDrive?.system.body.has(this.studio.testDrive.object) ? [`${keyName(vehicleComfort().lightsKey)} luces`] : []), "G cambiar de asiento", "Esc volver"].map((k) => el("span", {}, k))); this.helpOpen = true; this.help.classList.add("on");
 		clearTimeout(this.helpTimer); this.helpTimer = window.setTimeout(() => { this.helpOpen = false; this.help.classList.remove("on"); }, medium === "air" ? 20000 : 9000);
 		this.dash.replaceChildren(el("div", { class: "vv-line" }, this.line.element), this.help);
 	}

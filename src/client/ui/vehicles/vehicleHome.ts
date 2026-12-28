@@ -18,15 +18,17 @@ export class VehicleHome {
 	constructor(private studio: VehicleStudio, private pickFile: () => void) {}
 
 	private picture(element: HTMLElement) { element.append(icon("box", 20)); return element; }
-	private card(name: string, detail: string, art: HTMLElement, run: () => void, key: string) {
-		return el("button", { class: "vh-card", key, on: { click: run } }, art, el("b", {}, name), el("span", {}, detail));
+	private card(name: string, detail: string, art: HTMLElement, run: () => void, key: string, what: VehicleTemplate | PlatformPrefabDto) {
+		const s = this.studio;
+		return el("div", { class: "vh-slot" }, el("button", { class: "vh-card", key, title: `Editar ${name}`, on: { click: run } }, art, el("b", {}, name), el("span", {}, detail)),
+			el("div", { class: "vh-quick" }, button("Ver", () => void s.peekAt(what), { icon: "eye", class: "small", key: `see-${key}`, title: `Ver ${name} en 3D` }), button("Probar", () => void s.tryOut(what), { icon: "play", class: "small primary", key: `try-${key}`, title: `Conducir ${name} ya` })));
 	}
 	private template(t: VehicleTemplate) {
-		return this.card(t.name, t.hint, this.studio.picture(this.picture(el("i", { class: "vh-art" })), t), () => void this.studio.start(t.id), `template-${t.id}`);
+		return this.card(t.name, t.hint, this.studio.picture(this.picture(el("i", { class: "vh-art" })), t), () => void this.studio.start(t.id), `template-${t.id}`, t);
 	}
 	private mine(p: PlatformPrefabDto) {
 		const when = new Date(p.updatedAt), days = Math.floor((Date.now() - when.getTime()) / 86400000), ago = Number.isNaN(days) ? "" : days < 1 ? "hoy" : days === 1 ? "ayer" : days < 30 ? `hace ${days} días` : when.toLocaleDateString("es");
-		return this.card(p.name, [ago && `Guardado ${ago}`, p.version > 1 && `versión ${p.version}`].filter(Boolean).join(" · "), this.studio.savedPicture(this.picture(el("i", { class: "vh-art" })), p), () => void this.studio.openPrefab(p), `mine-${p.id}`);
+		return this.card(p.name, [ago && `Guardado ${ago}`, p.version > 1 && `versión ${p.version}`].filter(Boolean).join(" · "), this.studio.savedPicture(this.picture(el("i", { class: "vh-art" })), p), () => void this.studio.openPrefab(p), `mine-${p.id}`, p);
 	}
 
 	build(): (Node | null | false)[] {

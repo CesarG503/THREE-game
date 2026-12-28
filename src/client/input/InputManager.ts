@@ -1,4 +1,5 @@
 import { isTextInput } from "./InteractionCoordinator";
+import { vehicleComfort } from "../vehicles/vehicleComfort";
 import type { InputManagerOptions, InputState } from "../types";
 
 export class InputManager {
@@ -72,6 +73,7 @@ export class InputManager {
     this.keys.jump = false;
     this.keys.crouch = false;
     if (this.keys.run !== undefined) this.keys.run = false;
+    this.keys.turbo = false;
     this.doubleShiftTapped = false;
   }
 
@@ -97,6 +99,7 @@ export class InputManager {
 
     const isMovementBlocked = this.movementCheckCallback ? this.movementCheckCallback() : this.uiCheckCallback?.();
     if (isMovementBlocked) return;
+    if (event.code === vehicleComfort().turboKey) this.keys.turbo = true;
 
     switch (event.code) {
       case "KeyW":
@@ -128,6 +131,7 @@ export class InputManager {
   }
 
   onKeyUp(event: KeyboardEvent) {
+    if (event.code === vehicleComfort().turboKey) this.keys.turbo = false;
     switch (event.code) {
       case "KeyW":
         this.keys.forward = false;

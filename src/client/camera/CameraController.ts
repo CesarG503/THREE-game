@@ -908,6 +908,9 @@ export class CameraController {
   /** Object the camera follows that is not the character (the mounted vehicle): never a camera obstacle. */
   private collisionIgnoreRoot: THREE.Object3D | null = null;
 
+  /** At the wheel, a car one runs into must not throw the camera onto the driver's neck. Set by the vehicles with a rig. */
+  passVehicles = false;
+
   setCollisionIgnoreRoot(root: THREE.Object3D | null) {
     this.collisionIgnoreRoot = root;
     this.collidableCache = [];
@@ -981,6 +984,7 @@ export class CameraController {
         }
 
         const type = parent.userData.mapObjectType;
+        if (type === "motorbike" && this.passVehicles) return true;
         if (type === "checkpoint_collision" || parent.userData.logicProperties?.isTraversable === true) return true;
         if (type && [
           "spawn_point",

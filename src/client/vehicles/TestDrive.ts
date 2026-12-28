@@ -10,6 +10,8 @@ import { cameraProfile } from "./VehicleFeedback";
 import type { DashData } from "./VehicleDash";
 import { vehicleFloor } from "./vehicleDefinition";
 import { VehicleSystem } from "./VehicleSystem";
+import { vehicleComfort } from "./vehicleComfort";
+import { freshVehicle } from "./vehicleTemplates";
 import type { VehicleVisual } from "./VehicleModel";
 
 export interface DriveDocument { definition: VehicleDefinition; logic: Record<string, any> }
@@ -36,7 +38,9 @@ export class TestDrive {
 	private track: TestTrack;
 	private game: any;
 	private vehicle: VehicleVisual | null = null;
-	private keys: Record<string, boolean> = { forward: false, backward: false, left: false, right: false, crouch: false, jump: false };
+	/** Parked where the crashes are tried. */
+	private rival: VehicleVisual | null = null;
+	private keys: Record<string, boolean> = { forward: false, backward: false, left: false, right: false, crouch: false, jump: false, turbo: false };
 	private spot = TRACK_SPOTS[0];
 	private step = 0;
 	private savedFov = ScopeSettings.defaultFov;
@@ -78,6 +82,11 @@ export class TestDrive {
 		item.spawnObjectFromData(this.scene, this.world, { x: px, y: py - floor + 0.02, z: pz }, { x: 0, y: this.spot.yaw * Math.PI / 180, z: 0 });
 		this.vehicle = this.scene.children.at(-1) as VehicleVisual;
 		this.vehicle.userData.uuid = "prueba";
+		if (this.spot.id === "choques") {
+			const other = freshVehicle("auto"), [w, h, l] = other.definition.size, parked: any = new MapObjectItem("rival", other.name, "motorbike", "", 0xffffff, { x: w, y: h, z: l }); parked.logicProperties = this.properties({ definition: other.definition, logic: other.logic });
+			parked.spawnObjectFromData(this.scene, this.world, { x: px, y: py - vehicleFloor(other.definition) + 0.02, z: pz - 42 }, { x: 0, y: Math.PI / 2, z: 0 });
+			this.rival = this.scene.children.at(-1) as VehicleVisual; this.rival.userData.uuid = "rival";
+		}
 		if (this.spot.speed) this.system.wheeled.launch(this.vehicle, new THREE.Vector3(0, 0, -this.spot.speed).applyQuaternion(this.vehicle.quaternion), 0.6);
 		// Rapier only finds new bodies after a step.
 		this.world.step(this.events);
@@ -95,8 +104,9 @@ export class TestDrive {
 	tune(document: DriveDocument) {
 		this.document = document;
 		if (!this.vehicle) return;
-		const props = this.vehicle.userData.logicProperties, fuel = props.consumableUse;
-		Object.assign(props, this.properties(document)); props.consumableUse = Math.min(fuel, props.maxConsumableUse ?? fuel);
+		const props = this.vehicle.userData.logicProperties, fuel = props.consumableUse, durability = props.durability;
+		for (const key of ["turbo", "impact"]) if (!(key in document.logic)) delete props[key];
+		Object.assign(props, this.properties(document)); props.consumableUse = Math.min(fuel, props.maxConsumableUse ?? fuel); props.durability = Math.min(durability, props.maxDurability ?? durability);
 		this.vehicle.setDefinition?.(document.definition);
 	}
 	/** What only a new body can take: the shape that collides and the kind of physics. */
@@ -105,20 +115,23 @@ export class TestDrive {
 		return !!a && (a.controller !== b.controller || a.look.kind !== b.look.kind || JSON.stringify([a.size, a.chassis]) !== JSON.stringify([b.size, b.chassis]));
 	}
 	private properties({ definition, logic }: DriveDocument) {
-		return { ...structuredClone(logic), vehicle: definition, consumableUse: logic.maxConsumableUse ?? 60, durabilityEnabled: false, dismountPenaltyEnabled: false };
+		return { ...structuredClone(logic), vehicle: definition, consumableUse: logic.maxConsumableUse ?? 60, durability: logic.maxDurability ?? 100, dismountPenaltyEnabled: false };
 	}
 	private remove() {
-		if (!this.vehicle) return;
-		this.system.forgetSpawnBike(this.vehicle);
-		const body = this.vehicle.userData.rigidBody;
-		this.vehicle.removeFromParent(); free(this.vehicle);
+		for (const thing of [this.rival, this.vehicle]) this.take(thing); this.rival = this.vehicle = null;
+	}
+	private take(vehicle: VehicleVisual | null) {
+		if (!vehicle) return;
+		this.system.forgetSpawnBike(vehicle);
+		const body = vehicle.userData.rigidBody;
+		vehicle.removeFromParent(); free(vehicle);
 		if (body?.isValid?.()) this.world.removeRigidBody(body);
-		this.vehicle = null;
 	}
 
 	/** True when the key drives. */
 	key(code: string, down: boolean): boolean {
-		const name = KEYS[code];
+		const comfort = vehicleComfort(), name = code === comfort.turboKey ? "turbo" : KEYS[code];
+		if (code === comfort.lightsKey && this.system.body.has(this.vehicle)) { if (down) this.system.toggleLights(); return true; }
 		if (name) { this.keys[name] = down; return true; }
 		return false;
 	}
@@ -126,6 +139,8 @@ export class TestDrive {
 	look(dx: number, dy: number) { this.game.cameraController.handleTouchLook(dx, dy); }
 	nextCamera() { return this.system.feedback.cycleCamera(); }
 	pickCamera(id: string) { this.system.feedback.pick(id); }
+	/** Whole again, where it is. */
+	repair() { if (this.vehicle) this.system.repair(this.vehicle as any); }
 	switchSeat() { this.system.switchSeat(); }
 
 	update(dt: number) {

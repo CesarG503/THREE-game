@@ -5,17 +5,23 @@ import { getControllerDamage } from '../utils/DamageController';
 import { normalizeMotorbikeSettings } from './MotorbikeSettings';
 import { vehicleUp } from './VehicleGravity';
 import type { MotorbikeVisual } from './MotorbikeModel';
+import { impactDamage, normalizeImpact, type VehicleImpact } from '../../../server/shared/vehicleGameplay';
 
 export function isMotorbikeBroken(props: any) {
   return props?.durabilityEnabled === true && props.durability <= 0;
 }
 
 /** Each vehicle has independent damage intervals; only its network owner applies damage. */
+/** Days of repairs without a word fit in it. */
+const MAX_REVISION_JUMP = 1e7;
+
 export class VehicleDurability {
   private elapsed = 0;
   private explosions = new WeakMap<MotorbikeVisual, number>();
   private lastHits = new WeakMap<MotorbikeVisual, WeakMap<THREE.Object3D, number>>();
   private revisions = new WeakMap<MotorbikeVisual, number>();
+  private told = new WeakMap<THREE.Object3D, number>();
+  private blows = new WeakMap<MotorbikeVisual, { at: Map<unknown, number>; last: number }>();
   constructor(private game: any, private onDamage?: (bike: MotorbikeVisual) => void) {}
 
   private authority(bike: MotorbikeVisual): string {
@@ -33,6 +39,8 @@ export class VehicleDurability {
       const id = bike.userData[seatField(seat)];
       if (peers.includes(id)) return id;
     }
+    // Whoever shoved it is the one who sees where it goes and what it hits.
+    if (peers.includes(bike.userData.vehicleMover)) return bike.userData.vehicleMover;
     // A parked bike also takes damage, with one client responsible for it.
     return peers.sort()[0];
   }
@@ -44,7 +52,9 @@ export class VehicleDurability {
   receive(bike: MotorbikeVisual, state: any) {
     if (typeof state?.durability !== 'number' || !Number.isFinite(state.durability) || state.durability < 0 ||
         !Number.isSafeInteger(state.durabilityRevision) || state.durabilityRevision < 0 ||
-        state.durabilityRevision <= (this.revisions.get(bike) ?? -1)) return;
+        state.durabilityRevision <= (this.revisions.get(bike) ?? -1) ||
+        // A made-up number would leave everybody deaf to the true ones that follow.
+        state.durabilityRevision > (this.revisions.get(bike) ?? 0) + MAX_REVISION_JUMP) return;
     const props = normalizeMotorbikeSettings(bike.userData.logicProperties);
     if (props.durabilityEnabled && state.durability < props.durability) this.onDamage?.(bike);
     bike.userData.logicProperties.durability = Math.min(props.maxDurability, state.durability);
@@ -53,7 +63,10 @@ export class VehicleDurability {
 
   receiveAction(playerId: string, state: any, bikes: MotorbikeVisual[]) {
     const bike = bikes.find(b => b.userData.uuid === state?.uuid);
-    if (bike && playerId === this.authority(bike)) this.receive(bike, state);
+    if (!bike || playerId !== this.authority(bike)) return;
+    const before = bike.userData.logicProperties?.durability, impact = state.blow === true ? normalizeImpact(bike.userData.logicProperties?.impact) : null;
+    this.receive(bike, state);
+    if (impact) this.shake(bike, impact, before - bike.userData.logicProperties.durability);
   }
 
   repairForRecovery(bike: MotorbikeVisual) {
@@ -63,7 +76,32 @@ export class VehicleDurability {
     this.revisions.set(bike, (this.revisions.get(bike) ?? 0) + 1);
   }
 
-  damage(bike: MotorbikeVisual, amount: number): boolean {
+  /** Each player answers for their own health, the one who drives and the ones who ride along. */
+  private shake(bike: MotorbikeVisual, impact: VehicleImpact, lost: number) {
+    const character = this.game.character;
+    if (!(lost > 0) || !impact.riders || this.game.vehicleSystem?.mounted !== bike || !character || character.isDead) return;
+    character.takeDamage(Math.round(character.maxHealth * lost / Math.max(1, bike.userData.logicProperties.maxDurability ?? 100) * impact.riders / 100));
+  }
+  /** Leaning on the same wall is one blow, however long it lasts. */
+  impact(bike: MotorbikeVisual, impact: VehicleImpact, hit: { into: number; other: any }): number {
+    const props = bike.userData.logicProperties;
+    if (props?.durabilityEnabled !== true || isMotorbikeBroken(props)) return 0;
+    const amount = Math.round(impactDamage(impact, hit.into, props.maxDurability ?? 100) * 10) / 10;
+    if (amount <= 0) return 0;
+    let blows = this.blows.get(bike); if (!blows) this.blows.set(bike, blows = { at: new Map(), last: -Infinity });
+    const id = hit.other?.isObject3D ? hit.other : hit.other?.handle ?? 'world', last = blows.at.get(id);
+    if (last !== undefined && this.elapsed - last < impact.cooldown) { blows.at.set(id, this.elapsed); return 0; }
+    // A wall made of twenty blocks is still one wall.
+    if (this.elapsed - blows.last < Math.min(0.15, impact.cooldown)) return 0;
+    if (blows.at.size > 24) blows.at.clear();
+    blows.at.set(id, this.elapsed); blows.last = this.elapsed;
+    const before = props.durability ?? props.maxDurability;
+    if (!this.damage(bike, amount, true)) return 0;
+    this.shake(bike, impact, before - bike.userData.logicProperties.durability);
+    return amount;
+  }
+
+  damage(bike: MotorbikeVisual, amount: number, blow = false): boolean {
     if (!Number.isFinite(amount) || amount <= 0 || !bike.userData.logicProperties?.durabilityEnabled ||
         this.authority(bike) !== (this.game.networkManager?.playerId || 'local')) return false;
     const props = normalizeMotorbikeSettings(bike.userData.logicProperties);
@@ -73,7 +111,7 @@ export class VehicleDurability {
     this.onDamage?.(bike);
     this.game.floatingTextManager?.spawnText(`-${amount}`, bike.position.clone().addScaledVector(vehicleUp(bike), 1), '#FF9933', 2);
     if (this.game.networkManager?.isConnected) {
-      this.game.networkManager.sendPlayerAction('motorbikeDurability', { uuid: bike.userData.uuid, ...this.state(bike) });
+      this.game.networkManager.sendPlayerAction('motorbikeDurability', { uuid: bike.userData.uuid, ...this.state(bike), ...(blow ? { blow: true } : undefined) });
     }
     if (isMotorbikeBroken(bike.userData.logicProperties) && props.explosionDamageEnabled) {
       const explosion = {
@@ -142,6 +180,15 @@ export class VehicleDurability {
       const props = normalizeMotorbikeSettings(bike.userData.logicProperties);
       Object.assign(bike.userData.logicProperties, props);
       if (isMotorbikeBroken(props) || this.authority(bike) !== (this.game.networkManager?.playerId || 'local')) continue;
+      const impact = normalizeImpact(bike.userData.logicProperties.impact);
+      if (impact?.repair && props.durability < props.maxDurability && this.elapsed - (this.blows.get(bike)?.last ?? -Infinity) > 5) {
+        bike.userData.logicProperties.durability = Math.min(props.maxDurability, props.durability + props.maxDurability * impact.repair / 100 * dt);
+        this.revisions.set(bike, (this.revisions.get(bike) ?? 0) + 1);
+        // Whoever drives already tells it with every movement; a parked one is told once a second, and when it is done.
+        if (!bike.userData.vehicleDriver && this.game.networkManager?.isConnected && (this.elapsed - (this.told.get(bike) ?? -Infinity) >= 1 || bike.userData.logicProperties.durability >= props.maxDurability)) {
+          this.told.set(bike, this.elapsed); this.game.networkManager.sendPlayerAction('motorbikeDurability', { uuid: bike.userData.uuid, ...this.state(bike) });
+        }
+      }
       let hits = this.lastHits.get(bike);
       if (!hits) { hits = new WeakMap(); this.lastHits.set(bike, hits); }
       for (const source of sources) {

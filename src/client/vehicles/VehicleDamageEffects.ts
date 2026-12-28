@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { isMotorbikeBroken } from './VehicleDurability';
+import { vehicleHealth } from '../../../server/shared/vehicleGameplay';
 import { vehicleUp } from './VehicleGravity';
 import type { MotorbikeVisual } from './MotorbikeModel';
 
@@ -74,13 +75,13 @@ export class VehicleDamageEffects {
         continue;
       }
       const broken = isMotorbikeBroken(bike.userData.logicProperties);
-      if (!broken && !this.states.has(bike)) continue;
+      // Light smoke is only for vehicles that asked for crash damage: the rest look as they always did.
+      const health = bike.userData.logicProperties.impact ? vehicleHealth(bike.userData.logicProperties) : 'intact', hurt = !broken && (health === 'damaged' || health === 'critical');
+      if (!broken && !hurt && !this.states.has(bike)) continue;
       const state = this.state(bike);
-      if (broken && !state.broken) {
-        this.createSmoke(state);
-        this.emit(bike, state, 12);
-      }
-      if (!broken && state.smoke) {
+      if ((broken || hurt) && !state.smoke) this.createSmoke(state);
+      if (broken && !state.broken) this.emit(bike, state, 12);
+      if (!broken && !hurt && state.smoke) {
         state.smoke.removeFromParent();
         state.smoke.geometry.dispose();
         state.smoke.material.dispose();
@@ -93,8 +94,9 @@ export class VehicleDamageEffects {
       state.burn = broken ? Math.min(1, state.burn + dt / 0.7) : 0;
       const flash = state.flash > 0 && Math.floor(state.flash / 0.08) % 2 === 1;
       // GLB materials may arrive after the bike has already received damage.
-      bike.traverse((node: any) => {
-        if (!node.isMesh) return;
+      if (broken || state.flash > 0 || state.materials.size) bike.traverse((node: any) => {
+        // Lamps swap materials that every vehicle shares.
+        if (!node.isMesh || node.userData.signal) return;
         // Vehicles made of parts share their materials: one burnt vehicle must not blacken the rest.
         if (node.userData.sharedMaterial) { node.material = node.material.clone(); delete node.userData.sharedMaterial; }
         for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
@@ -115,9 +117,10 @@ export class VehicleDamageEffects {
           if (base.roughness !== undefined) material.roughness = THREE.MathUtils.lerp(base.roughness, 0.98, state.burn);
         }
       });
-      if (broken && state.smoke) {
+      if (state.smoke) {
+        const every = broken ? 0.08 : health === 'critical' ? 0.16 : 0.45;
         state.emission += dt;
-        while (state.emission >= 0.08) { this.emit(bike, state, 1); state.emission -= 0.08; }
+        while (state.emission >= every) { this.emit(bike, state, 1); state.emission -= every; }
         state.particles = state.particles.filter(p => (p.age += dt) < p.life);
         state.particles.forEach((p, i) => {
           p.position.addScaledVector(p.velocity, dt);
@@ -128,7 +131,7 @@ export class VehicleDamageEffects {
         for (const attribute of Object.values(state.smoke.geometry.attributes)) attribute.needsUpdate = true;
         state.smoke.geometry.setDrawRange(0, state.particles.length);
       }
-      if (!broken && state.flash <= 0) this.release(bike, state);
+      if (!broken && !hurt && state.flash <= 0) this.release(bike, state);
     }
     for (const [bike, state] of this.states) if (!present.has(bike) || !bike.parent) this.release(bike, state);
   }

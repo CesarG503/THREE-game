@@ -133,6 +133,7 @@ export class ImpulsePlatform {
                 if (!this.wasInZoneBike) {
                     const force = this.direction.clone().multiplyScalar(this.strength);
                     vehicleSystem.applyImpulse(bike, force);
+                    vehicleSystem.boost?.charge(bike, 0.5);
                     this.wasInZoneBike = true;
                 }
             } else {

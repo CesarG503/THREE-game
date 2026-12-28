@@ -1,0 +1,103 @@
+import * as THREE from "three";
+import { craftRange, handlingRange, type Vec3, type VehicleDefinition } from "../../../../server/shared/vehicleContract";
+import { vehicleFloor } from "../../vehicles/vehicleDefinition";
+import { across, roundVec, type VehicleSelection } from "./vehicleDraft";
+
+export type HandleKind = "radius" | "width" | "bump" | "droop" | "face" | "yaw" | "exit" | "entry" | "fov" | "distance" | "target" | "height" | "axis" | "draft" | "hinge" | "angle";
+export interface HandleSpec {
+ id: string; kind: HandleKind; label: string; at: Vec3;
+ move: { type: "line"; direction: Vec3 } | { type: "plane"; normal: Vec3 } | { type: "arc"; center: Vec3; direction: Vec3 };
+ color: string; value: string;
+}
+const axes: Vec3[] = [[1,0,0],[0,1,0],[0,0,1]], colors = { wheel: "#35d3ff", chassis: "#ff9d3c", seat: "#5fe08a", camera: "#c58bff", rotor: "#ff7fa8", water: "#4aa8ff" };
+const add = (a: Vec3, b: Vec3, k = 1): Vec3 => roundVec(a.map((v,i) => v + b[i] * k));
+const cm = (n: number) => `${Math.round(n * 100)} cm`, deg = (n: number) => `${Math.round(n)}°`;
+const unit = (axis: number, sign = 1): Vec3 => axes[axis].map((v) => v * sign) as Vec3;
+const cameraPoint = (c: VehicleDefinition["cameras"][number]): Vec3 => c.kind === "mount" ? c.position : [c.position[0], c.position[1] + Math.abs(c.position[2]) * Math.sin(-c.pitch * Math.PI / 180) * 0.6, Math.abs(c.position[2])];
+const cameraUp = (c: VehicleDefinition["cameras"][number]): Vec3 => new THREE.Vector3(0,1,0).applyEuler(new THREE.Euler(THREE.MathUtils.degToRad(c.pitch), THREE.MathUtils.degToRad(c.yaw), 0, "YXZ")).toArray() as Vec3;
+const cameraRight = (c: VehicleDefinition["cameras"][number]): Vec3 => new THREE.Vector3(1,0,0).applyEuler(new THREE.Euler(THREE.MathUtils.degToRad(c.pitch), THREE.MathUtils.degToRad(c.yaw), 0, "YXZ")).toArray() as Vec3;
+const cameraForward = (c: VehicleDefinition["cameras"][number]): Vec3 => new THREE.Vector3(0,0,-1).applyEuler(new THREE.Euler(THREE.MathUtils.degToRad(c.pitch), THREE.MathUtils.degToRad(c.yaw), 0, "YXZ")).toArray() as Vec3;
+/** Between the arrows of the gizmo, where nothing covers it. */
+const SLOPE: Vec3 = [0, Math.SQRT1_2, -Math.SQRT1_2];
+export function handlesFor(d: VehicleDefinition, s: VehicleSelection | null): HandleSpec[] {
+ if (!s || s.ids.length !== 1) return [];
+ const out: HandleSpec[] = [], id = s.ids[0];
+ const line = (id: string, kind: HandleKind, label: string, at: Vec3, direction: Vec3, color: string, value: string) => out.push({ id, kind, label, at, move: { type: "line", direction }, color, value });
+ const plane = (id: string, kind: HandleKind, label: string, at: Vec3, normal: Vec3, color: string, value: string) => out.push({ id, kind, label, at, move: { type: "plane", normal }, color, value });
+ const arc = (id: string, kind: HandleKind, label: string, center: Vec3, direction: Vec3, at: Vec3, color: string, value: string) => out.push({ id, kind, label, at, move: { type: "arc", center, direction }, color, value });
+ if (s.kind === "wheel") { const w = d.wheels.find(w => w.id === id); if (!w) return out; const side = Math.sign(w.position[0] || 1), x = unit(0,side);
+  line("radius", "radius", "Radio", add(w.position, SLOPE, w.radius), SLOPE, colors.wheel, cm(w.radius));
+  line("width", "width", "Ancho", add(w.position, x, w.width / 2), x, colors.wheel, cm(w.width));
+  if (d.controller === "wheeled" || d.controller === "plane") { const p = add(w.position, x, w.width); line("bump", "bump", "Recorrido hacia arriba", add(p, axes[1], d.handling.bump), axes[1], colors.wheel, cm(d.handling.bump)); line("droop", "droop", "Recorrido hacia abajo", add(p, axes[1], -d.handling.droop), unit(1,-1), colors.wheel, cm(d.handling.droop)); }
+ } else if (s.kind === "chassis") { for (let i=0;i<3;i++) for (const sign of [-1,1]) { const dir = unit(i,sign); line(`face:${i}:${sign}`, "face", "Cara", add(d.chassis.center, dir, d.chassis.size[i]/2), dir, colors.chassis, cm(d.chassis.size[i])); }
+  if (d.craft?.kind === "hull") line("draft", "draft", "Calado", add(d.chassis.center, axes[1], -d.chassis.size[1]/2+d.craft.draft), axes[1], colors.water, cm(d.craft.draft));
+ } else if (s.kind === "seat") { const seat = d.seats.find(x => x.id === id); if (!seat) return out;
+  if (seat.id !== "driver") { const a = THREE.MathUtils.degToRad(seat.yaw ?? 0); arc("yaw", "yaw", "Orientación", seat.position, axes[1], add(seat.position, [Math.sin(a),0,Math.cos(a)], 0.5), colors.seat, deg(seat.yaw ?? 0)); }
+  for (const key of ["exit", "entry"] as const) if (seat[key]) plane(key, key, key === "exit" ? "Salida" : "Entrada", seat[key]!, axes[1], colors.seat, "");
+  line("height", "height", "Altura", add(seat.position, axes[1], 0.25), axes[1], colors.seat, `${cm(seat.position[1] - vehicleFloor(d))} del suelo`);
+ } else if (s.kind === "camera") { const c = d.cameras.find(x => x.id === id); if (!c) return out; const p = cameraPoint(c), up = cameraUp(c);
+  if (c.kind === "chase") { plane("target", "target", "Objetivo", [c.position[0],c.position[1],0], axes[2], colors.camera, ""); line("distance", "distance", "Distancia", p, axes[2], colors.camera, cm(c.position[2])); }
+  line("fov", "fov", "Campo de visión", add(add(add(p, cameraForward(c), 0.45), up, Math.tan(THREE.MathUtils.degToRad(c.fov/2))*0.45), cameraRight(c), Math.tan(THREE.MathUtils.degToRad(c.fov/2))*0.72), up, colors.camera, deg(c.fov));
+ } else if (s.kind === "rotor") { const r = d.rotors?.find(x => x.id === id); if (!r) return out; const dir = r.axis === "x" ? axes[1] : axes[0]; line("radius", "radius", "Radio", add(r.position,dir,r.radius), dir, colors.rotor, cm(r.radius)); for (let i=0;i<3;i++) line(`axis:${i}`, "axis", `Eje ${"XYZ"[i]}`, add(r.position,axes[i],0.35), axes[i], colors.rotor, "XYZ"[i]);
+ } else if ((s.kind as string) === "door") { const door = d.doors?.find(x => x.id === id); if (!door) return out; const axis = "xyz".indexOf(door.axis), dir = axes[axis], base = axes[(axis+1)%3], v = new THREE.Vector3(...base).applyAxisAngle(new THREE.Vector3(...dir), THREE.MathUtils.degToRad(door.angle)).toArray() as Vec3; arc("angle", "angle", "Ángulo", door.hinge, dir, add(door.hinge,v,0.5), colors.chassis, deg(door.angle)); }
+ return out;
+}
+const clamp = (n: number, min: number, max: number) => Math.min(max,Math.max(min,n));
+const rounded = (n: number) => Number(n.toFixed(4));
+export function applyHandle(d: VehicleDefinition, before: VehicleDefinition, s: VehicleSelection, id: string, moved: { delta: Vec3; angle: number }, options: { snap: boolean; symmetry: boolean; fromCenter: boolean }): void {
+ const spec = handlesFor(before,s).find(h => h.id === id); if (!spec) return;
+ const step = (n: number, angle = false) => rounded(options.snap ? Math.round(n / (angle ? 5 : 0.01)) * (angle ? 5 : 0.01) : n);
+ const scalar = spec.move.type === "line" ? moved.delta.reduce((n,v,i) => n + v * (spec.move.type === "line" ? spec.move.direction[i] : 0),0) : 0;
+ const length = (base: number, change: number, min: number, max: number) => rounded(clamp(step(base + change),min,max));
+ const pos = (base: Vec3, delta: Vec3, min: number, max: number): Vec3 => roundVec(base.map((v,i) => delta[i] === 0 ? v : clamp(step(v+delta[i]),min,max)));
+ if (s.kind === "wheel") { const old = before.wheels.find(w => w.id === s.ids[0]), w = d.wheels.find(w => w.id === s.ids[0]); if (!old || !w) return;
+  if (id === "radius") { const opposite = options.symmetry ? across(before.wheels,old) : undefined; w.radius = length(old.radius,scalar,0.08,Math.min(3,20-old.position[1]+old.radius, opposite ? 20-opposite.position[1]+opposite.radius : 3)); w.position = [...old.position]; w.position[1] = rounded(old.position[1]+w.radius-old.radius); }
+  else if (id === "width") w.width = length(old.width,scalar*2,0.03,3);
+  else if (id === "bump" || id === "droop") { const range = handlingRange(id); d.handling[id] = length(before.handling[id],scalar,...range); }
+  if (options.symmetry && (id === "radius" || id === "width")) { const otherOld = across(before.wheels,old), other = otherOld && d.wheels.find(x => x.id === otherOld.id); if (other && otherOld) { if (id === "radius") { other.radius = w.radius; other.position = [...otherOld.position]; other.position[1] = clamp(rounded(otherOld.position[1]+w.radius-otherOld.radius),-20,20); } else other.width = w.width; } }
+ } else if (s.kind === "chassis") { if (id === "draft" && d.craft?.kind === "hull" && before.craft?.kind === "hull") d.craft.draft = length(before.craft.draft,scalar,...craftRange("hull","draft")); else if (id.startsWith("face:")) { const [,a,b] = id.split(":").map(Number), old = before.chassis, sign = b, factor = options.fromCenter ? 2 : 1, max = options.fromCenter ? 20 : Math.min(20, 2*(sign > 0 ? 20-old.center[a] : 20+old.center[a])+old.size[a]); d.chassis.size[a] = length(old.size[a],scalar*factor,0.1,max); d.chassis.center[a] = options.fromCenter ? old.center[a] : rounded(old.center[a]+sign*(d.chassis.size[a]-old.size[a])/2); }
+ } else if (s.kind === "seat") { const old = before.seats.find(x => x.id === s.ids[0]), seat = d.seats.find(x => x.id === s.ids[0]); if (!old || !seat) return; if (id === "yaw") { const v = clamp(step((old.yaw ?? 0)+THREE.MathUtils.radToDeg(moved.angle),true),-180,180); if (v) seat.yaw = v; else delete seat.yaw; } else if (id === "height") seat.position = pos(old.position,[0,scalar,0],-20,20); else if ((id === "entry" || id === "exit") && old[id]) seat[id] = pos(old[id]!,[moved.delta[0],0,moved.delta[2]],-20,20);
+ } else if (s.kind === "camera") { const old = before.cameras.find(x => x.id === s.ids[0]), c = d.cameras.find(x => x.id === s.ids[0]); if (!old || !c) return; if (id === "target") c.position = pos(old.position,[moved.delta[0],moved.delta[1],0],-30,30); else if (id === "distance") c.position = pos(old.position,[0,0,scalar],-30,30); else if (id === "fov") { const n = THREE.MathUtils.radToDeg(2*Math.atan(Math.tan(THREE.MathUtils.degToRad(old.fov/2))+scalar/0.45)); c.fov = rounded(clamp(step(n,true),30,110)); }
+ } else if (s.kind === "rotor") { const old = before.rotors?.find(x => x.id === s.ids[0]), r = d.rotors?.find(x => x.id === s.ids[0]); if (!old || !r) return; if (id === "radius") r.radius = length(old.radius,scalar,0.05,15); else if (id.startsWith("axis:")) r.axis = (["x","y","z"] as const)[Number(id.slice(5))];
+ } else if ((s.kind as string) === "door") { const old = before.doors?.find(x => x.id === s.ids[0]), door = d.doors?.find(x => x.id === s.ids[0]); if (old && door && id === "angle") door.angle = rounded(clamp(step(old.angle+THREE.MathUtils.radToDeg(moved.angle),true),-170,170)); }
+}
+
+export class VehicleHandles {
+ readonly group = new THREE.Group();
+ private sphere = new THREE.SphereGeometry(1, 12, 8); private box = new THREE.BoxGeometry(1.5,1.5,1.5);
+ private materials = new Map<string, THREE.MeshBasicMaterial>();
+ private objects = new Map<string, { spec: HandleSpec; mesh: THREE.Mesh }>();
+ private over: HandleSpec | null = null; private active: HandleSpec | null = null; private pointer = -1;
+ private ray = new THREE.Raycaster(); private mouse = new THREE.Vector2(); private projected = new THREE.Vector3(); private eye = new THREE.Vector3(); private origin = new THREE.Vector3(); private direction = new THREE.Vector3(); private temp = new THREE.Vector3(); private point = new THREE.Vector3(); private start = new THREE.Vector3(); private startVector = new THREE.Vector3(); private plane = new THREE.Plane();
+ constructor(private canvas: HTMLElement, private camera: () => THREE.PerspectiveCamera, private callbacks: { move(id: string, moved: { delta: Vec3; angle: number }, event: PointerEvent): void; done(): void; hover(spec: HandleSpec | null): void }) {}
+ get hovered() { return this.over; } get dragging() { return this.active; }
+ set(specs: HandleSpec[]) {
+  const ids = new Set(specs.map(s => s.id)); for (const [id, item] of this.objects) if (!ids.has(id)) { this.group.remove(item.mesh); this.objects.delete(id); }
+  for (const spec of specs) { let item = this.objects.get(spec.id); let material = this.materials.get(spec.color); if (!material) { material = new THREE.MeshBasicMaterial({ color: spec.color, depthTest: false, depthWrite: false }); this.materials.set(spec.color,material); }
+   if (!item) { const mesh = new THREE.Mesh(spec.kind === "face" ? this.box : this.sphere,material); mesh.renderOrder = 1000; mesh.layers.set(0); this.group.add(mesh); this.objects.set(spec.id,item = { spec, mesh }); }
+   item.spec = spec; item.mesh.geometry = spec.kind === "face" ? this.box : this.sphere; item.mesh.material = material; item.mesh.position.fromArray(spec.at);
+  }
+  if (this.over) { const next = this.objects.get(this.over.id)?.spec ?? null; if (!next) this.callbacks.hover(null); this.over = next; }
+ }
+ update() {
+  const camera = this.camera(), rect = this.canvas.getBoundingClientRect(); camera.updateMatrixWorld(); this.group.updateMatrixWorld(); camera.getWorldPosition(this.eye);
+  for (const item of this.objects.values()) { item.mesh.getWorldPosition(this.projected); this.projected.applyMatrix4(camera.matrixWorldInverse); const depth = -this.projected.z; item.mesh.visible = depth > camera.near && depth < camera.far && rect.height > 0; if (!item.mesh.visible) continue; const pixels = item.spec.id === this.over?.id ? 12 : 9; const scale = pixels * 2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.fov/2)) / (rect.height * camera.zoom); item.mesh.scale.setScalar(scale); }
+ }
+ private pick(e: PointerEvent): HandleSpec | null {
+  const camera = this.camera(), rect = this.canvas.getBoundingClientRect(); if (!rect.width || !rect.height) return null; camera.updateMatrixWorld(); this.group.updateMatrixWorld(); camera.getWorldPosition(this.eye); let best: HandleSpec | null = null, distance = 14*14, depth = Infinity;
+  for (const item of this.objects.values()) { item.mesh.getWorldPosition(this.projected); this.temp.copy(this.projected).applyMatrix4(camera.matrixWorldInverse); if (-this.temp.z <= camera.near || -this.temp.z >= camera.far) continue; const z = this.eye.distanceToSquared(this.projected); this.projected.project(camera); const x = rect.left+(this.projected.x+1)*rect.width/2-e.clientX, y = rect.top+(1-this.projected.y)*rect.height/2-e.clientY, n = x*x+y*y; if (n < distance-1e-6 || (Math.abs(n-distance)<1e-6 && z<depth)) { best = item.spec; distance = n; depth = z; } }
+  return best;
+ }
+ private solve(e: PointerEvent, spec: HandleSpec): boolean {
+  const rect = this.canvas.getBoundingClientRect(); if (!rect.width || !rect.height) return false; this.mouse.set((e.clientX-rect.left)/rect.width*2-1,1-(e.clientY-rect.top)/rect.height*2); this.camera().updateMatrixWorld(); this.ray.setFromCamera(this.mouse,this.camera());
+  if (spec.move.type === "line") { this.origin.fromArray(spec.at); this.direction.fromArray(spec.move.direction).normalize(); const ray = this.ray.ray, b = ray.direction.dot(this.direction), denom = 1-b*b; if (denom < 0.0001) return false; this.temp.copy(ray.origin).sub(this.origin); const t = (this.direction.dot(this.temp)-b*ray.direction.dot(this.temp))/denom; this.point.copy(this.origin).addScaledVector(this.direction,t); return true; }
+  this.direction.fromArray(spec.move.type === "plane" ? spec.move.normal : spec.move.direction).normalize(); this.origin.fromArray(spec.move.type === "plane" ? spec.at : spec.move.center); this.plane.setFromNormalAndCoplanarPoint(this.direction,this.origin); if (Math.abs(this.direction.dot(this.ray.ray.direction)) < 0.0001) return false; return !!this.ray.ray.intersectPlane(this.plane,this.point);
+ }
+ pointerdown(e: PointerEvent): boolean { if (this.active || e.button !== 0) return false; const spec = this.pick(e); if (!spec) return false; this.active = spec; this.pointer = e.pointerId; if (this.solve(e,spec)) { this.start.copy(this.point); if (spec.move.type === "arc") this.startVector.copy(this.point).sub(this.origin).normalize(); } else { this.start.set(NaN,NaN,NaN); } this.canvas.setPointerCapture?.(e.pointerId); if (spec.kind === "axis") this.callbacks.move(spec.id,{ delta: [0,0,0], angle: 0 },e); return true; }
+ pointermove(e: PointerEvent): boolean { if (this.active) { if (e.pointerId !== this.pointer) return false; const spec = this.active; if (!Number.isFinite(this.start.x) || !this.solve(e,spec)) return true; let angle = 0; if (spec.move.type === "arc") { this.temp.copy(this.point).sub(this.origin).normalize(); angle = Math.atan2(this.direction.dot(this.projected.crossVectors(this.startVector,this.temp)),this.startVector.dot(this.temp)); } this.callbacks.move(spec.id,{ delta: this.point.sub(this.start).toArray() as Vec3, angle },e); return true; }
+  const next = this.pick(e); if (next?.id !== this.over?.id) { this.over = next; this.callbacks.hover(next); } else this.over = next; return !!next;
+ }
+ pointerup(e: PointerEvent): boolean { if (!this.active || e.pointerId !== this.pointer) return false; this.active = null; this.pointer = -1; this.canvas.releasePointerCapture?.(e.pointerId); this.callbacks.done(); return true; }
+ cancel() { if (!this.active) return; const id = this.pointer; this.active = null; this.pointer = -1; this.canvas.releasePointerCapture?.(id); this.callbacks.done(); }
+ dispose() { this.cancel(); this.group.clear(); this.objects.clear(); this.sphere.dispose(); this.box.dispose(); for (const material of this.materials.values()) material.dispose(); this.materials.clear(); this.over = null; }
+}

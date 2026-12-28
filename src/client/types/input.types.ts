@@ -10,6 +10,8 @@ export interface InputState {
 	attack: boolean;
 	aim: boolean;
 	run?: boolean;
+	/** Boost of a vehicle, on the key each player chose. */
+	turbo?: boolean;
 }
 
 export interface InputBinding {

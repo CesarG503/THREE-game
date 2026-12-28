@@ -80,6 +80,7 @@ export class FuelZoneSystem {
   private apply(target: Target, amount: number) {
     const current = Math.max(0, Number(target.tank.consumableUse) || 0);
     target.tank.consumableUse = Math.min(target.tank.maxConsumableUse, current + amount);
+    if (target.kind === 'vehicle') { const vehicle = this.objects.find(o => o.userData.uuid === target.vehicleId); if (vehicle) this.game.vehicleSystem?.boost?.charge(vehicle, amount / target.tank.maxConsumableUse); }
     if (target.kind === 'jetpack') {
       this.game.character?.emit?.('jetpackUpdate', {fuel: target.tank.consumableUse, maxFuel: target.tank.maxConsumableUse,
         airTime: this.game.character.consecutiveAirTime ?? 0, maxAirTime: target.tank.airLimit ?? 0});

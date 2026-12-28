@@ -1,4 +1,4 @@
-import { VEHICLE_FAMILIES, vehicleBlockers, type Vec3, type VehicleController } from "../../../../server/shared/vehicleContract";
+import { onSprings, VEHICLE_FAMILIES, vehicleBlockers, type Vec3, type VehicleController } from "../../../../server/shared/vehicleContract";
 import type { ModelAnalysis, RigNote, RigPart, RigReport, RigSource } from "../../vehicles/vehicleRigs";
 import { VEHICLE_TEMPLATES } from "../../vehicles/vehicleTemplates";
 import { keyName, vehicleComfort } from "../../vehicles/vehicleComfort";
@@ -146,7 +146,7 @@ export class VehicleStudioView {
 	}
 	/** Everything about a file on one page: how it will drive, what was found and what was made up. The usual answer is already chosen. */
 	quickRig(name: string, own: Vec3, analysis: ModelAnalysis, front: { back: boolean; rescaled: boolean; picture(turned: boolean, original: boolean): Promise<string> }, current: string, lengthOf: (reference: string) => number, rig: (choice: { reference: string; resize: boolean; turned: boolean; original: boolean }) => RigSource & { report?: RigReport; notes?: string[] }, separation?: { count: number; analysis: ModelAnalysis; back: boolean }): Promise<{ reference: string; resize: boolean; turned: boolean; original: boolean; drive: boolean } | null> {
-		const best = analysis.families[0]?.controller ?? "wheeled", first: Record<VehicleController, string> = { motorbike: "historica", wheeled: "buggy", helicopter: "helicoptero", boat: "lancha", plane: "avioneta" }; let chosen = first[best], asked: boolean | null = null, { back: turned } = front, original = false, manualTurn = false, left = () => {};
+		const best = analysis.families[0]?.controller ?? "wheeled", first: Record<VehicleController, string> = { motorbike: "historica", wheeled: "buggy", helicopter: "helicoptero", boat: "lancha", plane: "avioneta", tracked: "oruga" }; let chosen = first[best], asked: boolean | null = null, { back: turned } = front, original = false, manualTurn = false, left = () => {};
 		// A toy or a giant is offered at the size of what it will drive like; anything believable stays as it came.
 		const goal = () => analysis.length ?? lengthOf(chosen), odd = () => { const k = own[2] / goal(); return analysis.length ? front.rescaled || k < 0.5 || k > 2 : k < 0.6 || k > 1.8; }, resize = () => chosen !== BODY && (asked ?? odd());
 		return this.show<{ reference: string; resize: boolean; turned: boolean; original: boolean; drive: boolean } | null>(`¿Cómo querés que se conduzca «${name}»?`, (done) => {
@@ -246,8 +246,8 @@ export class VehicleStudioView {
 	private startDash() {
 		const { definition: d, logic } = this.studio.shown, { medium } = VEHICLE_FAMILIES[d.controller];
 		this.line = new VehicleDash();
-		if (d.controller === "wheeled") { const cells = d.wheels.map((w) => el("span", { class: "vv-shock", title: wheelName(w, d.wheels) }, el("i"))); this.shocks = { root: el("div", { class: "vv-shocks" }, el("span", {}, "Recorrido de la suspensión"), el("div", {}, ...cells)), bars: cells.map((c) => c.firstElementChild as HTMLElement) }; }
-		const keys = d.controller === "motorbike" ? ["W S acelerar y frenar", "A D doblar", "Shift derrapar", "Espacio saltar"] : d.controller === "wheeled" ? ["W S acelerar y frenar", "A D doblar", "Shift freno de mano"] : medium === "water" ? ["W S avanzar y retroceder", "A D timón"] : d.controller === "helicopter" ? ["Espacio subir", "Shift bajar", "W S inclinarse", "A D girar"] : ["Espacio más motor", "Shift menos motor y frenar", "S levantar la nariz", "W bajarla", "A D inclinar las alas"];
+		if (onSprings(d.controller)) { const cells = d.wheels.map((w) => el("span", { class: "vv-shock", title: wheelName(w, d.wheels) }, el("i"))); this.shocks = { root: el("div", { class: "vv-shocks" }, el("span", {}, "Recorrido de la suspensión"), el("div", {}, ...cells)), bars: cells.map((c) => c.firstElementChild as HTMLElement) }; }
+		const keys = d.controller === "motorbike" ? ["W S acelerar y frenar", "A D doblar", "Shift derrapar", "Espacio saltar"] : d.controller === "wheeled" ? ["W S acelerar y frenar", "A D doblar", "Shift freno de mano"] : d.controller === "tracked" ? ["W S avanzar y retroceder", "A D girar, también en el lugar", "Shift frenar"] : medium === "water" ? ["W S avanzar y retroceder", "A D timón"] : d.controller === "helicopter" ? ["Espacio subir", "Shift bajar", "W S inclinarse", "A D girar"] : ["Espacio más motor", "Shift menos motor y frenar", "S levantar la nariz", "W bajarla", "A D inclinar las alas"];
 		this.help.replaceChildren(...[...keys, ...(logic.turbo ? [`${keyName(vehicleComfort().turboKey)} turbo`] : []), ...(this.studio.testDrive?.system.body.has(this.studio.testDrive.object) ? [`${keyName(vehicleComfort().lightsKey)} luces`] : []), "G cambiar de asiento", "Esc volver"].map((k) => el("span", {}, k))); this.helpOpen = true; this.help.classList.add("on");
 		clearTimeout(this.helpTimer); this.helpTimer = window.setTimeout(() => { this.helpOpen = false; this.help.classList.remove("on"); }, medium === "air" ? 20000 : 9000);
 		this.dash.replaceChildren(el("div", { class: "vv-line" }, this.line.element), this.help);

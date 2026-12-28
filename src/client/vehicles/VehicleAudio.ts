@@ -9,6 +9,7 @@ const VOICES = {
 	buggy: { low: 38, high: 165, wave: "sawtooth", rough: 0.8, cut: 480 },
 	electric: { low: 120, high: 760, wave: "triangle", rough: 0, cut: 2200 },
 	car: { low: 46, high: 190, wave: "triangle", rough: 0.42, cut: 700 },
+	heavy: { low: 26, high: 84, wave: "sawtooth", rough: 0.95, cut: 360 },
 	/** `beat`: blades per second at full power. */
 	helicopter: { low: 34, high: 62, wave: "sawtooth", rough: 0.9, cut: 420, beat: 13, air: 0.24 },
 	boat: { low: 44, high: 132, wave: "sawtooth", rough: 0.7, cut: 430, air: 0.2 },
@@ -16,7 +17,7 @@ const VOICES = {
 } as const;
 
 /** The two notes of each family. */
-const HORNS: Partial<Record<keyof typeof VOICES, readonly [number, number]>> = { motorbike: [494, 622], buggy: [349, 440], electric: [523, 659], car: [370, 466], boat: [147, 185] };
+const HORNS: Partial<Record<keyof typeof VOICES, readonly [number, number]>> = { motorbike: [494, 622], buggy: [349, 440], electric: [523, 659], car: [370, 466], boat: [147, 185], heavy: [220, 277] };
 export const hasHorn = (feel: VehicleFeel) => feel.horn !== "none" && Object.hasOwn(HORNS, feel.sound);
 const CRANK = 0.45;
 

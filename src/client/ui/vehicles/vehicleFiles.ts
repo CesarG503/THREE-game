@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { placeModel, readModelTree } from "../../vehicles/VehicleModel";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
 import { isSupportedVehicle, normalizeVehicle, VEHICLE_SIGNALS, type Vec3, type VehicleDefinition } from "../../../../server/shared/vehicleContract";
@@ -115,6 +116,8 @@ export function rigOnFile({ definition: d, logic }: VehicleDocument, look: Extra
 	const next: any = structuredClone(d), steering = find("steering", "steering");
 	next.look = { ...look, ...(Object.keys(signals).length ? { signals } : {}), ...(steering ? { steering } : {}) };
 	for (const w of next.wheels) { const node = find("wheel", w.id); if (node) { w.node = node; w.style = "none"; } else { const unseen = d.look.kind === "glb" && !w.node && w.style === "none"; delete w.node; w.style = "none"; if (!unseen) lost.push("Una rueda ya no está en el archivo."); } delete w.arm; }
+	// The belt of the file is a still picture of the one that moves.
+	const still = ["izquierda", "derecha"].flatMap((side) => find("track", side) ?? []); if (next.tracks) { if (still.length === 2) next.look.hidden = [...new Set([...(next.look.hidden ?? []), ...still])]; else if (d.look.kind !== "glb") next.tracks.style = "none"; }
 	for (const r of next.rotors ?? []) { const node = find("rotor", r.id); if (node) r.node = node; else { const own = d.look.kind !== "glb" || !!r.node; delete r.node; if (own) lost.push("Un rotor ya no está en el archivo."); } }
 	for (const link of next.links ?? []) { const node = find("link", link.id); if (node) link.node = node; else { delete link.node; lost.push("Un instrumento o una palanca ya no está en el archivo."); } }
 	for (const door of next.doors ?? []) { const node = find("door", door.id); if (node) door.node = node; else { delete door.node; lost.push("Una puerta ya no está en el archivo."); } }
@@ -149,13 +152,18 @@ export async function vehicleGlb(visual: VehicleVisual, name: string, document?:
 		if (!node.isMesh) return;
 		for (let parent = node; parent && parent !== visual; parent = parent.parent) if (!parent.visible) return;
 		const pieces = splitFinishes(node.geometry) ?? [{ geometry: node.geometry.clone() as THREE.BufferGeometry, material: node.material }];
-		const add = (matrix: THREE.Matrix4, color?: THREE.Color) => { for (const piece of pieces) {
+		const add = (matrix: THREE.Matrix4, color?: THREE.Color, from: THREE.Object3D = node) => { for (const piece of pieces) {
 			const base = (node.parent?.name || node.name || "pieza").slice(0, 60), n = (used.get(base) ?? 0) + 1; used.set(base, n);
 			const material = color ? Object.assign((piece.material as THREE.Material).clone(), { color: color.clone() }) : piece.material, mesh = new THREE.Mesh(piece.geometry, material); if (color) owned.push(material as THREE.Material);
 			mesh.geometry.userData = {}; owned.push(mesh.geometry);
-			mesh.name = n > 1 ? `${base}-${n}` : base; const into = home(node); mesh.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, matrix).premultiply(into.matrixWorld.clone().invert())); into.add(mesh);
+			mesh.name = n > 1 ? `${base}-${n}` : base; const into = home(from); mesh.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, matrix).premultiply(into.matrixWorld.clone().invert())); into.add(mesh);
 		} };
-		if (node.isInstancedMesh) for (let i = 0; i < node.count; i++) { const m = new THREE.Matrix4(), c = new THREE.Color(1, 1, 1); node.getMatrixAt(i, m); if (node.instanceColor) node.getColorAt(i, c); add(m.premultiply(node.matrixWorld), c); }
+		// A belt is one piece in the file, not a hundred plates.
+		if (node.userData.track) {
+			const m = new THREE.Matrix4(), c = new THREE.Color(), plates = Array.from({ length: node.count }, (_, i) => { node.getMatrixAt(i, m); return (node.geometry as THREE.BufferGeometry).clone().applyMatrix4(m); }), geometry = mergeGeometries(plates); for (const plate of plates) plate.dispose(); for (const piece of pieces) piece.geometry.dispose();
+			node.getColorAt(0, c); const material = Object.assign((node.material as THREE.Material).clone(), { color: c }), mesh = new THREE.Mesh(geometry, material); mesh.name = nodeName("track", node.userData.track); mesh.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, node.matrixWorld)); owned.push(geometry, material); root.add(mesh); return;
+		}
+		if (node.isInstancedMesh) for (let i = 0; i < node.count; i++) { const m = new THREE.Matrix4(), c = new THREE.Color(1, 1, 1); node.getMatrixAt(i, m); if (node.instanceColor) node.getColorAt(i, c); add(m.premultiply(node.matrixWorld), c, node.userData.wheelsOf ? visual.wheelObjects[node.userData.wheelsOf[i]] : node); }
 		else add(node.matrixWorld);
 	});
 	if (document) {

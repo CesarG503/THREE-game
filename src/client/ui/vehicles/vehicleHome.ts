@@ -4,7 +4,7 @@ import { VEHICLE_TEMPLATES, type VehicleTemplate } from "../../vehicles/vehicleT
 import { button, el, icon, segmented } from "../actors/actorUi";
 import type { VehicleStudio } from "./VehicleStudio";
 
-const GROUPS: Record<VehicleController, string> = { motorbike: "Motos", wheeled: "Terrestres", helicopter: "Helicópteros", boat: "Embarcaciones", plane: "Aviones" };
+const GROUPS: Record<VehicleController, string> = { motorbike: "Motos", wheeled: "Terrestres", helicopter: "Helicópteros", boat: "Embarcaciones", plane: "Aviones", tracked: "Orugas" };
 export const familyName = ({ controller, seats }: Pick<VehicleDefinition, "controller" | "seats">) => `${controller === "wheeled" ? "Terrestre" : VEHICLE_FAMILIES[controller].name}${seats.length ? ` · ${seats.length} ${seats.length === 1 ? "lugar" : "lugares"}` : ""}`;
 /** One row of what is already there: the templates have to be in sight as well. */
 const ROW = 5, PAGE = 15;

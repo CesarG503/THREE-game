@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
-import type { Vec3, VehicleDefinition, VehicleDoor, VehicleSeatPlace } from "../../../../server/shared/vehicleContract";
+import { onSprings, type Vec3, type VehicleDefinition, type VehicleDoor, type VehicleSeatPlace } from "../../../../server/shared/vehicleContract";
 import { createVehicleModel, findNode, readModelTree, type ModelTreeNode, type VehicleVisual } from "../../vehicles/VehicleModel";
 import { partAt } from "../../vehicles/vehicleParts";
 import type { VehicleSelection } from "./vehicleDraft";
@@ -179,7 +179,7 @@ export class VehicleStage {
 	/** Moves everything the rig says that moves. A show, not physics. */
 	act(d: VehicleDefinition, t: number, dt: number) {
 		const v = this.visual; if (!v) return; const turn = Math.sin(t * 1.3), { bump, droop } = d.handling, craft = d.craft, spin = t * 7;
-		if (d.controller === "wheeled" || d.controller === "plane") v.poseWheels(d.wheels.map((w, i) => { const wave = Math.sin(t * 3.1 + i * 1.7); return { length: wave * (wave > 0 ? bump : droop) * 0.7, steer: w.steer ? turn * d.handling.steerAngle * Math.PI / 180 : 0, spin: spin * 0.33 / w.radius } as any; }), -turn);
+		if (onSprings(d.controller) || d.controller === "plane") v.poseWheels(d.wheels.map((w, i) => { const wave = Math.sin(t * 3.1 + i * 1.7); return { length: wave * (wave > 0 ? bump : droop) * 0.7, steer: w.steer ? turn * d.handling.steerAngle * Math.PI / 180 : 0, spin: spin * 0.33 / w.radius } as any; }), -turn);
 		else if (!craft) v.animateMotorbike(dt * 3, -turn, 0); else v.poseWheels(null, -turn);
 		if (d.rotors?.length) v.spinRotors?.(Math.min(1, t / 2.5), dt);
 		v.setLamps({ on: t % 6 > 1, braking: t % 3 > 2.2, turbo: t % 6 > 4 }); for (const door of d.doors ?? []) v.openDoor(door.id, 0.5 - 0.5 * Math.cos(t * 1.1));
@@ -230,6 +230,7 @@ export class VehicleStage {
 		for (const hit of this.raycaster.intersectObject(this.visual, true)) {
 			if (look === "parts") { const id = partAt(hit.object, hit.faceIndex); if (id) return { kind: "part", ids: [id] }; }
 			if (look === "glb" && this.visual.model) for (const node of this.tree) if (node.isMesh && findNode(this.visual.model, node.ref) === hit.object) return { kind: "node", ids: [node.ref] };
+			const row = hit.object.userData.wheelsOf as number[] | undefined; if (row && hit.instanceId !== undefined) return { kind: "wheel", ids: [String(row[hit.instanceId])] };
 			const wheel = this.visual.wheelObjects.findIndex((w) => { let n: THREE.Object3D | null = hit.object; while (n && n !== w) n = n.parent; return !!n; });
 			if (wheel >= 0) return { kind: "wheel", ids: [String(wheel)] };
 		}

@@ -53,6 +53,8 @@ interface Rig {
   driveMass: number;
   handbrakes: boolean;
   craft?: VehicleCraft;
+  /** Degrees become radians here; `inner` are the rollers that only need one look at the ground. */
+  tracks?: { turn: number; pivot: number; gauge: number; inner: boolean[] };
   /** It stands on the corners of its body (skids, keel) and not on wheels: they grip, they do not roll. */
   skids: boolean;
   rolling: number;
@@ -74,6 +76,7 @@ interface State {
 }
 
 const STEP = 1 / 120, GRAVITY = 22, PEAK_SLIP = 0.14, CRASH_SPEED = 9, SOLID = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS;
+const ROUND = [0, -0.6, 0.6], CENTRE = [0];
 const clamp = THREE.MathUtils.clamp, smooth = THREE.MathUtils.smoothstep;
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3();
 const bodyUp = new THREE.Vector3(), bodyForward = new THREE.Vector3(), com = new THREE.Vector3(), arm = new THREE.Vector3(), relative = new THREE.Vector3(), along = new THREE.Vector3(), across = new THREE.Vector3(), origin = new THREE.Vector3();
@@ -152,7 +155,8 @@ export class WheeledPhysics {
     const low = chassis.clone().sub(half), high = chassis.clone().add(half);
     if (!skids) definition.wheels.forEach((w, i) => { const { at, radius } = wheels[i], side = w.width * scale.x / 2; low.x = Math.min(low.x, at.x - side); high.x = Math.max(high.x, at.x + side); low.z = Math.min(low.z, at.z - radius); high.z = Math.max(high.z, at.z + radius); });
     const wide = high.clone().sub(low).multiplyScalar(0.5), bumper = { centre: high.clone().add(low).multiplyScalar(0.5), shape: new RAPIER.Cuboid(wide.x, wide.y, wide.z), reach: wide.length() };
-    return { ease, bumper, definition, scale, com: centre, chassis, half, mass, wheels, wheelbase: Math.max(0.5, back - front),
+    const t = definition.tracks, tracks = t && { turn: t.turn * Math.PI / 180, pivot: t.pivot * Math.PI / 180, gauge: Math.max(0.2, wheels.reduce((sum, w) => sum + Math.abs(w.at.x), 0) / wheels.length), inner: wheels.map(w => wheels.some(o => o.at.x * w.at.x > 0 && o.at.z < w.at.z) && wheels.some(o => o.at.x * w.at.x > 0 && o.at.z > w.at.z)) };
+    return { ...(tracks ? { tracks } : {}), ease, bumper, definition, scale, com: centre, chassis, half, mass, wheels, wheelbase: Math.max(0.5, back - front),
       inverseInertia: new THREE.Vector3(12 / (mass * (iy * iy + iz * iz)), 12 / (mass * (ix * ix + iz * iz)), 12 / (mass * (ix * ix + iy * iy))),
       driveMass: wheels.reduce((sum, w) => sum + (w.drive ? w.mass : 0), 0) || mass, handbrakes: wheels.some(w => w.handbrake), craft, skids,
       rolling: craft ? 0.4 : h.engineBrake };
@@ -276,6 +280,31 @@ export class WheeledPhysics {
     return result;
   }
 
+  /** The belts on the ground: each roller drags its patch towards how that side wants to move, never harder than the ground lets it. */
+  private crawl(state: State, tracks: NonNullable<Rig['tracks']>, turn: number, speed: number, push: number, brake: number, braking: number, throttle: number) {
+    const { rig } = state, h = rig.definition.handling, dt = STEP, parked = !throttle && Math.abs(speed) < 0.6 && !brake;
+    let bearing = 0; for (const [i, wheel] of rig.wheels.entries()) if (state.wheels[i].contact) bearing += wheel.mass;
+    // Low gears: most of the slope is carried by the engine, so a hill slows it down instead of stopping it. The ground still sets the limit.
+    const slope = bodyForward.dot(v3.set(0, 1, 0).applyQuaternion(state.frame)); if (push && !brake && slope * push > 0) push += Math.sign(push) * Math.abs(throttle) * GRAVITY * Math.min(0.6, Math.abs(slope)) * 0.85;
+    const rate = parked ? 40 : brake > 0 ? braking * brake : push ? 0 : rig.rolling, base = push && !brake ? push * dt * rig.mass / Math.max(bearing, rig.mass * 0.5) : -clamp(state.velocity.dot(bodyForward), -rate * dt, rate * dt);
+    // Read before any roller pushes: what one does is not news for the next.
+    const spin = state.angular.clone().addScaledVector(bodyUp, -turn), yaw = bodyUp.clone().multiplyScalar(spin.dot(bodyUp)), forces: [THREE.Vector3, THREE.Vector3][] = [];
+    rig.wheels.forEach((wheel, i) => {
+      const out = state.wheels[i], belt = speed + turn * tracks.gauge * Math.sign(wheel.at.x);
+      out.spin += belt / wheel.radius * dt;
+      if (!out.contact || out.load <= 0) { out.slip *= 0.9; return; }
+      const at = new THREE.Vector3().copy(out.point).sub(com);
+      along.copy(bodyForward).projectOnPlane(out.normal).normalize(); across.crossVectors(along, out.normal);
+      this.pointVelocity(state, at, out.ground, relative).sub(v3.copy(state.angular).cross(at)).add(v3.copy(spin).cross(at));
+      const side = relative.dot(across), twist = v3.copy(yaw).cross(at).dot(along);
+      const limit = h.grip * (out.ground ? this.surfaceGrip(out.ground) : 1) * out.load * dt, sliding = smooth(Math.abs(side), 0.6, 3), held = limit * (1 - sliding * (1 - h.slideGrip));
+      const x = clamp(wheel.mass * (base - clamp(twist * 0.5, -0.12, 0.12)), -held, held), room = Math.sqrt(Math.max(0, held * held - x * x));
+      forces.push([along.clone().multiplyScalar(x).addScaledVector(across, clamp(-side * wheel.mass * 0.5, -room, room)), at]);
+      out.slip += (Math.max(sliding, Math.min(1, Math.abs(turn) * 0.35) * smooth(Math.abs(turn), 0.3, 1)) - out.slip) * 0.15;
+    });
+    for (const [force, at] of forces) this.push(state, force, at);
+  }
+
   private hit: VehicleHit | null = null;
   private note(into: number, other: VehicleHit['other'], point: THREE.Vector3, normal: THREE.Vector3) {
     if (into > 1 && into > (this.hit?.into ?? 0)) this.hit = { into, other, point: new THREE.Vector3().copy(point), normal: normal.clone() };
@@ -323,13 +352,16 @@ export class WheeledPhysics {
     com.copy(rig.com).applyQuaternion(state.rotation).add(state.position);
     state.jumpTime = Math.max(0, state.jumpTime - dt); state.crashLatch = Math.max(0, state.crashLatch - dt);
     const speed = state.velocity.dot(bodyForward), fast = Math.abs(speed), { craft } = rig;
+    const { tracks } = rig;
     const throttle = craft ? 0 : clamp(controls.throttle ?? 0, -1, 1), pulled = controls.handbrake === true;
     // Backwards on the stick brakes first and only reverses once it has nearly stopped.
     if (throttle >= 0 || speed > 1) state.reversing = false; else if (speed < 0.4) state.reversing = true;
     const opposed = (throttle < 0 && !state.reversing) || (throttle > 0 && speed < -0.6);
-    const brake = rig.skids ? 1 : Math.max(clamp(controls.brake ?? 0, 0, 1), opposed ? Math.abs(throttle) : 0);
+    const brake = rig.skids ? 1 : Math.max(clamp(controls.brake ?? 0, 0, 1), opposed ? Math.abs(throttle) : 0, tracks && pulled ? 1 : 0);
+    // A track turns by slowing one side: at full lock a quarter of its speed is gone.
+    const top = tracks ? maxSpeed * (1 - 0.25 * Math.abs(state.steer)) : maxSpeed;
     const push = opposed || brake > 0.9 || (pulled && !rig.wheels.some(w => w.drive && !w.handbrake)) ? 0
-      : throttle > 0 ? throttle * power * clamp((maxSpeed - speed) / Math.max(1, maxSpeed * 0.06), 0, 1) : state.reversing ? throttle * power * 0.7 * clamp((reverseSpeed + speed) / 1, 0, 1) : 0;
+      : throttle > 0 ? throttle * power * clamp((top - speed) / Math.max(1, top * 0.06), 0, 1) : state.reversing ? throttle * power * 0.7 * clamp((reverseSpeed + speed) / 1, 0, 1) : 0;
 
     // Steering: less angle the faster it goes, and never more than the tyres can use, measured from where it is really going.
     const w = h.steerAngle + (h.steerAngleFast - h.steerAngle) * Math.sqrt(clamp(fast / maxSpeed, 0, 1));
@@ -338,7 +370,9 @@ export class WheeledPhysics {
     const lock = Math.min(THREE.MathUtils.degToRad(w), usable);
     const counter = speed > 4 && state.grounded ? clamp(drift, -0.7, 0.7) * smooth(Math.abs(drift), 0.05, 0.25) * (0.35 + h.stability * 0.55) : 0;
     const wanted = clamp(clamp(controls.steering ?? 0, -1, 1) * lock + counter, -0.95, 0.95);
-    state.steer += (wanted - state.steer) * (1 - Math.exp(-h.steerResponse * rig.ease * dt * 1.6));
+    const steered = clamp(controls.steering ?? 0, -1, 1) * (controls.engine === false ? 0 : 1);
+    const turnTo = tracks ? state.steer * THREE.MathUtils.lerp(tracks.pivot, tracks.turn, clamp(fast / maxSpeed, 0, 1)) : 0;
+    state.steer += ((tracks ? steered : wanted) - state.steer) * (1 - Math.exp(-h.steerResponse * rig.ease * dt * 1.6));
 
     // Springs. Every wheel is a circle resting on the highest of three points under it, so kerbs lift it progressively.
     let touching = 0, down = v1.set(0, 0, 0).clone();
@@ -346,7 +380,7 @@ export class WheeledPhysics {
       const { omega, bump, droop } = wheel, out = state.wheels[i], lift = wheel.radius * 0.6, reach = lift + bump + droop + wheel.radius;
       out.steer = wheel.steer ? (wheel.at.z <= rig.com.z ? state.steer : -state.steer * 0.35) : 0;
       let best = -Infinity, ground: RAPIER.Collider | null = null;
-      if (!turning) for (const side of [0, -0.6, 0.6]) {
+      if (!turning) for (const side of tracks?.inner[i] ? CENTRE : ROUND) {
         const offset = side * wheel.radius, chord = Math.sqrt(wheel.radius * wheel.radius - offset * offset);
         origin.set(wheel.at.x, wheel.at.y + bump + lift, wheel.at.z + offset).applyQuaternion(state.rotation).add(state.position);
         const hit = world.castRayAndGetNormal(new RAPIER.Ray(origin, v2.copy(bodyUp).negate()), reach, true, SOLID, undefined, skip, body, filter);
@@ -391,8 +425,9 @@ export class WheeledPhysics {
     }
 
     // Tyres. Two passes so four wheels agree on what is left to stop.
+    if (tracks) this.crawl(state, tracks, turnTo, speed, push, brake, braking, throttle);
     const parked = !throttle && fast < 0.6 && !(craft && state.craft.power > 0.02 && !rig.skids), used = rig.wheels.map(() => [0, 0]);
-    for (let pass = 0; pass < 2; pass++) rig.wheels.forEach((wheel, i) => {
+    for (let pass = 0; pass < 2 && !tracks; pass++) rig.wheels.forEach((wheel, i) => {
       const out = state.wheels[i];
       if (!out.contact || out.load <= 0) { if (!pass) { out.slip *= 0.9; out.spin += speed / wheel.radius * dt; } return; }
       arm.copy(out.point).sub(com);
@@ -435,13 +470,13 @@ export class WheeledPhysics {
     });
 
     // Bounded help, never a hand that holds it upright.
-    if (touching > 1 && !pulled && fast > 2 && !rig.skids) {
+    if (touching > 1 && !pulled && fast > 2 && !rig.skids && !tracks) {
       const limit = h.grip * GRAVITY / fast, target = clamp(speed * Math.tan(state.steer - counter * 0.8) / rig.wheelbase, -limit, limit);
       state.angular.addScaledVector(bodyUp, clamp((target - state.angular.dot(bodyUp)) * h.stability * 5, -9, 9) * dt);
     }
     // A drift opens up to a point; past it the nose stops running away from the direction of travel.
     const yaw = state.angular.dot(bodyUp);
-    if (touching > 1 && fast > 2 && yaw * drift < 0 && !rig.skids) state.angular.addScaledVector(bodyUp, -yaw * smooth(Math.abs(drift), 0.35, 1) * 14 * dt);
+    if (touching > 1 && fast > 2 && yaw * drift < 0 && !rig.skids && !tracks) state.angular.addScaledVector(bodyUp, -yaw * smooth(Math.abs(drift), 0.35, 1) * 14 * dt);
     if (!touching && !craft) {
       v1.set(controls.pitch ?? 0, controls.yaw ?? 0, controls.roll ?? 0);
       const input = v1.lengthSq() > 0;

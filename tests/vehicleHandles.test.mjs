@@ -10,7 +10,7 @@ test('vehicle measures and pointer gestures', async () => {
   const { VEHICLE_TEMPLATES } = await vite.ssrLoadModule('/src/client/vehicles/vehicleTemplates.ts');
   const { normalizeVehicle } = await vite.ssrLoadModule('/server/shared/vehicleContract.ts');
   const opts = { snap: false, symmetry: false, fromCenter: false };
-  assert.equal(VEHICLE_TEMPLATES.length, 7);
+  assert.equal(VEHICLE_TEMPLATES.length, 9);
   // One tool at a time: every grip belongs to exactly one, and nothing of the ground shows up on what flies or floats.
   for (const { id, definition } of VEHICLE_TEMPLATES) {
    const all = [{ kind: 'chassis', ids: ['chassis'] }, ...['wheel','seat','camera','rotor','door'].flatMap(kind => (definition[`${kind}s`] ?? []).map(x => ({ kind, ids: [x.id] })))];

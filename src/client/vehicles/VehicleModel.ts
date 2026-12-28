@@ -6,6 +6,7 @@ import { zoneResource } from "../map/MapVisualZones";
 import { getAssetFileBlob } from "../platform/api";
 import { createMotorbikeModel, type MotorbikeVisual } from "./MotorbikeModel";
 import { buildParts, lampLevel, lampMaterials, partGroups, shareVehicleGeometry, wheelGeometry, type PartsMesh, type VehicleLamps } from "./vehicleParts";
+import { TrackBelt } from "./trackBelt";
 import { aplicar, disposeLinks, prepareGlow, type LinkBinding, type VehicleLinkState } from "./vehicleLinks";
 
 export interface WheelPose { length: number; spin: number; steer: number }
@@ -86,6 +87,7 @@ export function modelMaterials(model: THREE.Object3D): THREE.Material[] {
 }
 
 const discMaterial = new THREE.MeshBasicMaterial({ color: "#dfe9f0", transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false });
+const rowMatrix = new THREE.Matrix4();
 const wheelMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, flatShading: true });
 const shadows = (object: THREE.Object3D) => object.traverse((node: any) => { if (node.isMesh) node.castShadow = node.receiveShadow = true; });
 const armMaterial = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0.4, flatShading: true }), ARM = new THREE.Color("#2b3138"), SPRING = new THREE.Color("#e6552f");
@@ -107,14 +109,14 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 	let doors: THREE.Group[] = [], lamps: { mesh: THREE.Mesh; signal: VehicleSignal; levels: readonly (THREE.Material | THREE.Material[])[] }[] = [], lit: VehicleLamps = { on: false, braking: false, turbo: false };
 	let rotors: { pivot: THREE.Group; disc: THREE.Mesh }[] = [];
 	let links: LinkBinding[] = [], linkState: VehicleLinkState = { values: {} }, linkPivots: { pivot: THREE.Group; original: THREE.Object3D; visible: boolean }[] = [], copies = new WeakMap<THREE.Object3D, THREE.Object3D>();
-	let spins: THREE.Group[] = [], arms: THREE.InstancedMesh | null = null, armOf: number[] = [];
+	let spins: THREE.Group[] = [], arms: THREE.InstancedMesh | null = null, armOf: number[] = [], belts: TrackBelt[] = [], rows: { mesh: THREE.InstancedMesh; of: number[] }[] = [];
 	const marker = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x4d91aa, wireframe: true }));
 	const bikeSize = () => ({ x: definition.size[0], y: definition.size[1], z: definition.size[2] });
 
 	const buildWheels = () => {
 		if (definition.look.kind === "glb") { disposeLinks(links); links = []; for (const item of linkPivots) { item.pivot.removeFromParent(); item.original.visible = item.visible; } linkPivots = []; copies = new WeakMap(); }
 		else if (definition.look.kind === "parts") { disposeLinks(links, true); for (const binding of links) { binding.glow = undefined; binding.glowMeshes = undefined; binding.last = undefined; } }
-		wheels.clear(); spins = []; root.wheelObjects = []; arms = null;
+		for (const belt of belts) belt.dispose(); for (const row of rows) row.mesh.dispose(); belts = []; rows = []; wheels.clear(); spins = []; root.wheelObjects = []; arms = null;
 		definition.rotors?.forEach((rotor, i) => {
 			// The part of the file that spins is taken from the body, as wheels do.
 			const node = rotor.node && root.model ? findNode(root.model, rotor.node) : null, pivot = rotors[i]?.pivot;
@@ -136,6 +138,7 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 			}
 		}
 		if (definition.look.kind === "motorbike") { wireLamps(); return; }
+		const shared = new Map<THREE.BufferGeometry, number[]>();
 		for (const wheel of definition.wheels) {
 			const pivot = new THREE.Group(), spin = new THREE.Group();
 			pivot.position.set(...wheel.position); pivot.add(spin); wheels.add(pivot);
@@ -144,9 +147,15 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 			if (node) { pivot.updateWorldMatrix(true, true); borrow(node, spin); continue; }
 			if (wheel.style === "none" || wheel.node) continue;
 			const { style, radius, width, color } = wheel;
-			const mesh = new THREE.Mesh(shareVehicleGeometry(`wheel ${style} ${radius} ${width} ${color}`, () => wheelGeometry(style, radius, width, color)), wheelMaterial);
+			const roller = !!definition.tracks, geometry = shareVehicleGeometry(`${roller ? "roller" : "wheel"} ${style} ${radius} ${width} ${color}`, () => wheelGeometry(style, radius, width, color, roller));
+			if (definition.wheels.length > 4) { shared.set(geometry, [...(shared.get(geometry) ?? []), spins.length - 1]); continue; }
+			const mesh = new THREE.Mesh(geometry, wheelMaterial);
 			mesh.castShadow = mesh.receiveShadow = true; mesh.userData.sharedMaterial = true; spin.add(mesh);
 		}
+		// Many equal wheels are one drawing.
+		for (const [geometry, of] of shared) { const mesh = new THREE.InstancedMesh(geometry, wheelMaterial, of.length); mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.userData.sharedMaterial = true; mesh.userData.wheelsOf = of; rows.push({ mesh, of }); wheels.add(mesh); }
+		poseRows();
+		if (definition.tracks?.style === "link") for (const side of [-1, 1]) { const rollers = definition.wheels.map((wheel, index) => ({ wheel, index })).filter(({ wheel }) => wheel.position[0] * side > 0); if (rollers.length > 1) { const belt = new TrackBelt(rollers, definition.tracks); belt.mesh.userData.track = side < 0 ? "izquierda" : "derecha"; belts.push(belt); wheels.add(belt.mesh); } }
 		if (definition.look.kind === "glb" && root.model) buildGlbLinks();
 		wireLamps();
 		const glowingPivots = new Set(links.filter(binding => binding.link.motion === "glow").map(binding => binding.pivot));
@@ -160,6 +169,12 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 		armOf.forEach((_, i) => { arms!.setColorAt(i * 2, ARM); arms!.setColorAt(i * 2 + 1, SPRING); });
 		wheels.add(arms);
 		poseArms();
+	};
+	const poseRows = () => {
+		for (const { mesh, of } of rows) {
+			of.forEach((index, i) => { const pivot = root.wheelObjects[index]; pivot.updateMatrix(); spins[index].updateMatrix(); mesh.setMatrixAt(i, rowMatrix.multiplyMatrices(pivot.matrix, spins[index].matrix)); });
+			mesh.instanceMatrix.needsUpdate = true; mesh.boundingSphere = null;
+		}
 	};
 	const poseArms = () => {
 		if (!arms) return;
@@ -290,7 +305,7 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 		definition = next;
 		const body = before.controller !== next.controller || JSON.stringify([before.look, before.rotors, before.doors, before.links]) !== JSON.stringify([next.look, next.rotors, next.doors, next.links]);
 		if (body) buildBody();
-		if (body || before.wheels !== next.wheels) {
+		if (body || before.wheels !== next.wheels || JSON.stringify(before.tracks) !== JSON.stringify(next.tracks)) {
 			// Parts borrowed by the wheels go back to the body first.
 			if (!body && root.model) { root.model.traverse((node) => { node.visible = true; }); dress(root.model, next.look as GlbLook); }
 			buildWheels();
@@ -309,7 +324,8 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 			pivot.rotation.y = state ? state.steer : wheel.steer ? turn * MOTO_STEER : 0;
 			spins[i].rotation.x = state ? -state.spin : angle;
 		}
-		if (states) poseArms();
+		poseRows();
+		if (states) { poseArms(); for (const belt of belts) belt.pose(states, definition.size[1] / dimensions.y); }
 	};
 	root.spinRotors = (power, dt) => {
 		definition.rotors?.forEach((rotor, i) => {

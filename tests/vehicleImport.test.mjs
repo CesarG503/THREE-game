@@ -29,7 +29,7 @@ test('brake parts are not lamps, door descendants are not doors, and steering is
 });
 test('land names and thin panels do not imply rotors', () => {
  const root = new THREE.Group(); root.add(box('tank body',[2,1,4],[0,0,0]),box('turret',[1,.05,1],[0,.9,0]));
- const a = analyzeModel(readModelTree(root), [2,2,4]); assert.equal(a.families[0].controller, 'wheeled'); assert.equal(a.rotors.length, 0);
+ const a = analyzeModel(readModelTree(root), [2,2,4]); assert.equal(a.families[0].controller, 'tracked'); assert.equal(a.rotors.length, 0);
 });
 
 async function fusedFile(animated = false) {

@@ -645,7 +645,7 @@ export class VehicleSystem {
       roll: this.paused || broken || !keys.crouch ? 0 : -steeringTarget,
       stabilize: !this.paused && !broken && Boolean(keys.crouch),
       boost: jetpackActive ? props.jetpackAccelerationBonus : 0,
-      ...(wheeled ? { surge: surge ?? undefined, steering: steeringTarget, throttle: powered ? driveThrottle : 0, handbrake: held || !this.paused && Boolean(keys.crouch),
+      ...(wheeled ? { engine: !broken && running && props.consumableUse > 0, surge: surge ?? undefined, steering: steeringTarget, throttle: powered ? driveThrottle : 0, handbrake: held || !this.paused && Boolean(keys.crouch),
         brake: held || this.paused || broken || (!powered && throttle < 0 && this.speed > 0.5) ? 1 : 0 } : undefined),
       // In the air Space and Shift are up and down, or more and less engine; W and S lean it or push the hull.
       ...(craft ? { engine: !broken && running && props.consumableUse > 0, throttle: running ? throttle : 0, // Rolling on the runway W gives engine too: it is what every hand tries first.
@@ -1497,7 +1497,9 @@ export class VehicleSystem {
       const pose = poses[i] ??= { length: 0, spin: 0, steer: 0 }, ease = 1 - Math.exp(-18 * dt);
       pose.length += ((state.suspension?.[i] ?? 0) - pose.length) * ease;
       pose.steer += ((wheel.steer ? state.steering * THREE.MathUtils.degToRad(definition.handling.steerAngle) * 0.8 : 0) - pose.steer) * ease;
-      pose.spin += state.speed / wheel.radius * dt;
+      // A belt goes round at the speed of its own side.
+      const t = definition.tracks, turn = t ? state.steering * THREE.MathUtils.degToRad(THREE.MathUtils.lerp(t.pivot, t.turn, Math.min(1, Math.abs(state.speed) / Math.max(1, bike.userData.logicProperties.maxSpeed ?? 12)))) * wheel.position[0] : 0;
+      pose.spin += (state.speed + turn) / wheel.radius * dt;
     });
     bike.poseWheels?.(poses, state.steering);
   }

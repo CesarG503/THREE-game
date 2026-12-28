@@ -1,4 +1,4 @@
-import { VEHICLE_FAMILIES, vehicleBlockers, type VehicleDefinition, type VehicleSeatId } from "../../../../server/shared/vehicleContract";
+import { onSprings, VEHICLE_FAMILIES, vehicleBlockers, type VehicleDefinition, type VehicleSeatId } from "../../../../server/shared/vehicleContract";
 import { modelWarnings, type ModelTreeNode } from "../../vehicles/VehicleModel";
 import { vehicleFloor } from "../../vehicles/vehicleDefinition";
 import type { VehicleSelection } from "./vehicleDraft";
@@ -21,7 +21,7 @@ export function vehicleIssues(d: VehicleDefinition, tree: readonly ModelTreeNode
 		const zs = wheels.map((w) => w.position[2]), z = handling.centerOfMass[2];
 		if (z < Math.min(...zs) || z > Math.max(...zs)) warn(`El centro de masa está fuera de las ruedas: se irá de ${z < Math.min(...zs) ? "trompa" : "cola"}.`, "com", "com");
 	}
-	if (controller === "wheeled" && wheels.length > 2) {
+	if (onSprings(controller) && wheels.length > 2) {
 		const xs = wheels.map((w) => w.position[0]), wide = Math.max(...xs) - Math.min(...xs), high = handling.centerOfMass[1] - floor;
 		if (wide > 0.6 && high > wide * 0.9) warn("El centro de masa está muy alto: va a volcar en las curvas.", "com", "com");
 	}

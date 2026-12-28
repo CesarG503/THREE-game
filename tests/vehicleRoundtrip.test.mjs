@@ -18,7 +18,7 @@ const LOOK = { kind: 'glb', assetId: 'nuevo', rotation: [0, 0, 0], scale: 1, off
 const rewrite = async (scene) => M.readVehicleFile(await new GLTFExporter().parseAsync(scene, { binary: true }));
 const treeRig = (scene) => F.rigOnFile(F.readGlbRig(scene).document, LOOK, M.readModelTree(M.placeModel(scene, LOOK)));
 
-for (const id of ['buggy', 'auto', 'cafe', 'helicoptero', 'lancha', 'avioneta']) test(`${id}: tres viajes conservan valores e identidades`, async () => {
+for (const id of ['buggy', 'auto', 'cafe', 'helicoptero', 'lancha', 'avioneta', 'oruga', 'camion']) test(`${id}: tres viajes conservan valores e identidades`, async () => {
   const original = T.freshVehicle(id); let doc = original, previous;
   for (let trip = 0; trip < 3; trip++) {
     const scene = await out(doc.definition, doc.logic), back = F.readGlbRig(scene);
@@ -91,7 +91,7 @@ test('exportar libera copias sin liberar recursos del vehículo', async () => {
   assert.ok(made.length >= 2); for (const x of made) assert.ok(disposed.includes(x)); assert.ok(!disposed.includes(geometry) && !disposed.includes(material));
 });
 
-for (const id of ['buggy', 'auto', 'cafe', 'helicoptero', 'lancha', 'avioneta']) test(`${id}: sale como GLB y vuelve idéntico`, async () => {
+for (const id of ['buggy', 'auto', 'cafe', 'helicoptero', 'lancha', 'avioneta', 'oruga', 'camion']) test(`${id}: sale como GLB y vuelve idéntico`, async () => {
   const { definition, logic } = T.freshVehicle(id); logic.turbo = { mode: 'recharge' }; logic.vehicleDriver = 'alguien';
   const back = F.readGlbRig(await out(definition, logic));
   assert.ok(back, 'trae su rig'); assert.equal(back.untouched, true, 'nadie lo tocó'); assert.deepEqual(back.document.definition, JSON.parse(JSON.stringify(definition)));

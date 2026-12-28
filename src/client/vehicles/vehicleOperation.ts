@@ -15,7 +15,7 @@ const stateOf = (vehicle: THREE.Object3D) => { let s = states.get(vehicle); if (
 /** Only what its creator turned on. Without it one gets on, drives and gets off, as always. */
 export const operationOf = (vehicle: THREE.Object3D | null): VehicleOperation | undefined => (vehicle ? vehicleDefinition(vehicle)?.operation : undefined);
 /** A brake for parking needs wheels on the ground. */
-const brakes = (vehicle: THREE.Object3D) => { const d = vehicleDefinition(vehicle); return !!d?.operation?.parkingBrake && (d.controller === "motorbike" || d.controller === "wheeled" || d.controller === "plane"); };
+const brakes = (vehicle: THREE.Object3D) => { const d = vehicleDefinition(vehicle); return !!d?.operation?.parkingBrake && (d.controller === "motorbike" || d.controller === "wheeled" || d.controller === "tracked" || d.controller === "plane"); };
 const canRun = (vehicle: THREE.Object3D) => { const props = vehicle.userData.logicProperties; return !isMotorbikeBroken(props) && props.consumableUse > 0; };
 
 /** Whether the engine turns. By itself while somebody drives, or when it was started by hand. */

@@ -1,4 +1,5 @@
 import { CRAFT_TEMPLATES } from "./craftTemplates";
+import { HEAVY_TEMPLATES } from "./heavyTemplates";
 import { bar, guard, part } from "./partKit";
 import { DEFAULT_HANDLING, normalizeVehicle, VEHICLE_PROFILES, type VehicleDefinition, type VehiclePart, type VehicleWheel, type Vec3 } from "../../../server/shared/vehicleContract";
 
@@ -125,6 +126,7 @@ export const VEHICLE_TEMPLATES: readonly VehicleTemplate[] = [
 		}),
 	},
 	...CRAFT_TEMPLATES,
+	...HEAVY_TEMPLATES,
 ];
 /** A copy that can be edited without touching the template. */
 export function freshVehicle(id: string): VehicleTemplate { return structuredClone(VEHICLE_TEMPLATES.find((t) => t.id === id) ?? VEHICLE_TEMPLATES[0]); }

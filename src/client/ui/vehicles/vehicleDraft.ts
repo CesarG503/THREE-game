@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CRAFT_KIND, DEFAULT_HANDLING, familyProfiles, fourWheels, isSupportedVehicle, normalizeVehicle, VEHICLE_LIMITS, type VehicleCraft, type VehicleRotor, type PartShape, type Vec3, type VehicleDefinition, type VehicleLook, type VehiclePart, type VehicleProfileId, type VehicleWheel } from "../../../../server/shared/vehicleContract";
+import { CRAFT_KIND, DEFAULT_HANDLING, familyProfiles, fourWheels, isSupportedVehicle, normalizeVehicle, trackRollers, VEHICLE_FAMILIES, VEHICLE_LIMITS, type VehicleCraft, type VehicleRotor, type PartShape, type Vec3, type VehicleDefinition, type VehicleLook, type VehiclePart, type VehicleProfileId, type VehicleWheel } from "../../../../server/shared/vehicleContract";
 import type { DriveDocument } from "../../vehicles/TestDrive";
 
 export type SelectionKind = "part" | "node" | "wheel" | "seat" | "camera" | "chassis" | "com" | "rotor" | "propeller" | "door";
@@ -72,16 +72,16 @@ export class VehicleDraft {
 		const profile = familyProfiles(this.definition.controller).find((p) => p.id === id);
 		if (this.definition.profile === "custom") this.customDrive = structuredClone({ handling: this.definition.handling, craft: this.definition.craft, logic: this.logic });
 		if (!profile) { const custom = this.customDrive; this.edit((d) => { d.definition.profile = "custom"; if (custom) { d.definition.handling = structuredClone(custom.handling); if (custom.craft && custom.craft.kind === d.definition.craft?.kind) d.definition.craft = structuredClone(custom.craft); d.logic = structuredClone(custom.logic); } }); return; }
-		this.edit((d) => { d.definition.profile = profile.id; Object.assign(d.logic, profile.drive); Object.assign(d.definition.handling, profile.handling); if (d.definition.craft) Object.assign(d.definition.craft, profile.craft); });
+		this.edit((d) => { d.definition.profile = profile.id; Object.assign(d.logic, profile.drive); Object.assign(d.definition.handling, profile.handling); if (d.definition.craft) Object.assign(d.definition.craft, profile.craft); if (d.definition.tracks) Object.assign(d.definition.tracks, profile.tracks); });
 	}
 	/** Touching a value leaves the preset: from then on the driving is the creator's own. */
 	tune(change: Parameters<VehicleDraft["edit"]>[0], key: string) { this.edit((d) => { change(d); d.definition.profile = "custom"; }, key); }
 
 	/** What the vehicle would be with another way of moving. Nothing changes until it is applied, and undoing brings the whole rig back. */
 	convert(controller: VehicleDefinition["controller"], plan: RigPlan): Pick<VehicleDocument, "definition" | "logic"> {
-		const d = structuredClone(this.definition), logic = structuredClone(this.logic), land = controller === "wheeled" || controller === "motorbike";
+		const d = structuredClone(this.definition), logic = structuredClone(this.logic), land = VEHICLE_FAMILIES[controller].medium === "land";
 		const profiles = familyProfiles(controller), drive = profiles.find((p) => p.id === d.profile) ?? profiles[0], [x, y, z] = d.size;
-		d.controller = controller; d.profile = drive.id; Object.assign(logic, drive.drive); d.feel.sound = controller === "wheeled" ? "buggy" : controller;
+		d.controller = controller; d.profile = drive.id; Object.assign(logic, drive.drive); d.feel.sound = controller === "wheeled" ? "buggy" : controller === "tracked" ? "heavy" : controller;
 		if (controller !== "motorbike") {
 			if (this.definition.controller === "motorbike") d.handling = { ...DEFAULT_HANDLING, mass: round(Math.min(3000, Math.max(120, x * y * z * 65)), 0), centerOfMass: [0, round(-y * 0.25), 0] };
 			Object.assign(d.handling, drive.handling);
@@ -89,6 +89,7 @@ export class VehicleDraft {
 			d.seats = d.seats.map((s) => ({ ...s, pose: "sit" })); logic.jumpForce = 0;
 		} else { d.seats = d.seats.map((s) => ({ ...s, pose: "ride" })); logic.jumpForce = 8; }
 		if (controller === "motorbike" || controller === "boat") d.wheels = d.wheels.filter((w) => !isSupport(w));
+		else if (controller === "tracked") { if (plan !== "manual") d.wheels = trackRollers(d.size).map((w) => ({ ...w, id: SUPPORT + w.id, style: plan === "template" ? w.style : "none" as const })); d.tracks = { width: d.wheels[0]?.width ?? 0.4, turn: 45, pivot: 75, color: "#30353a", ...drive.tracks, style: plan === "template" ? "link" : "none" }; }
 		else if (controller === "wheeled" || controller === "plane") {
 			const own = d.wheels.filter((w) => !isSupport(w));
 			d.wheels = plan === "template" ? standWheels(d.size, controller) : plan === "manual" ? own : own.length >= 3 ? own : withSupports(own, d.size);
@@ -98,6 +99,7 @@ export class VehicleDraft {
 			for (const rotor of rotors) if (!d.rotors?.some((r) => r.axis === rotor.axis)) d.rotors = [...(d.rotors ?? []).slice(0, VEHICLE_LIMITS.rotors - 1), rotor];
 		}
 		if (!land) d.craft = { kind: CRAFT_KIND[controller], ...drive.craft } as VehicleCraft; else delete d.craft;
+		if (controller !== "tracked") delete d.tracks;
 		return { definition: normalizeVehicle(d), logic };
 	}
 	/** In words, what changing would do. */

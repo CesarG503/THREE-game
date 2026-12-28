@@ -168,7 +168,8 @@ export function partAt(mesh: THREE.Object3D, faceIndex: number | null | undefine
   return (mesh.userData.ranges as PartRange[] | undefined)?.find(r => faceIndex >= r.start && faceIndex < r.start + r.count)?.partId;
 }
 
-export function wheelGeometry(style: VehicleWheel["style"], radius: number, width: number, color = "#c9d1d9"): THREE.BufferGeometry {
+/** `roller`: the ones inside a track, which the belt covers. */
+export function wheelGeometry(style: VehicleWheel["style"], radius: number, width: number, color = "#c9d1d9", roller = false): THREE.BufferGeometry {
   const pieces: THREE.BufferGeometry[] = [];
   const add = (g: THREE.BufferGeometry, tint: string) => { g = flat(g); colorGeometry(g, tint); pieces.push(g); };
   const cylinder = (r: number, w: number) => { const g = new THREE.CylinderGeometry(r, r, w, 14); g.rotateZ(-Math.PI / 2); return g; };
@@ -176,13 +177,14 @@ export function wheelGeometry(style: VehicleWheel["style"], radius: number, widt
   const rimRadius = radius * (style === "moto" ? 0.7 : 0.58);
   for (const side of [-1, 1]) {
     const rim = cylinder(rimRadius, width * 0.08); rim.translate(side * width * 0.51, 0, 0); add(rim, color);
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 5 && !roller; i++) {
       const spoke = new THREE.BoxGeometry(width * 0.1, rimRadius * 0.82, rimRadius * (style === "moto" ? 0.06 : 0.18));
       spoke.translate(side * width * 0.57, rimRadius * 0.45, 0); spoke.rotateX(i * Math.PI * 2 / 5); add(spoke, "#343a40");
     }
+    if (roller) continue;
     const hub = cylinder(radius * 0.13, width * 0.12); hub.translate(side * width * 0.6, 0, 0); add(hub, color);
   }
-  if (style === "offroad") for (let i = 0; i < 12; i++) {
+  if (style === "offroad" && !roller) for (let i = 0; i < 12; i++) {
     const block = new THREE.BoxGeometry(width * 0.82, radius * 0.2, radius * 0.24);
     block.translate(0, radius * 0.96, 0); block.rotateX(i * Math.PI / 6); add(block, "#292d30");
   }

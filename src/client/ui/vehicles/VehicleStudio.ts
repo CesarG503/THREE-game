@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { VEHICLE_FAMILIES, VEHICLE_LIMITS, vehicleBlockers, type Vec3, type VehicleController, type VehicleDefinition, type VehicleLook, type VehicleSeatId, type VehicleSignal } from "../../../../server/shared/vehicleContract";
+import { onSprings, VEHICLE_FAMILIES, VEHICLE_LIMITS, vehicleBlockers, type Vec3, type VehicleController, type VehicleDefinition, type VehicleLook, type VehicleSeatId, type VehicleSignal } from "../../../../server/shared/vehicleContract";
 import { SceneViewCamera, type SceneViewName, type SceneViewPose } from "../../editor/scene/SceneViewCamera";
 import { PrefabService } from "../../editor/prefabs/PrefabService";
 import { PrefabSerializer } from "../../editor/prefabs/PrefabSerializer";
@@ -439,7 +439,7 @@ export class VehicleStudio {
 		const { draft, definition: now } = this; if (controller === now.controller) return;
 		if (now.look.kind === "motorbike") { this.ui!.toast("La moto original solo se conduce como moto. Usá una plantilla o importá un modelo."); return; }
 		const seen = new Set<string>(), options = ([["keep", "Conservar cómo se ve"], ["template", controller === "plane" ? "Ponerle tren de aterrizaje de VIPER" : "Ponerle ruedas de VIPER"], ["manual", "Armar el rig a mano"]] as [RigPlan, string][]).flatMap(([id, label]) => {
-			if (id === "template" && controller !== "wheeled" && controller !== "plane") return [];
+			if (id === "template" && !onSprings(controller) && controller !== "plane") return [];
 			const next = draft.convert(controller, id).definition, key = JSON.stringify([next.wheels, next.rotors]); if (seen.has(key)) return []; seen.add(key);
 			const missing = vehicleBlockers(next); return [{ id, label, notes: [...draft.describe(controller, id), ...missing.map((m) => `Falta para conducirlo: ${m[0].toLowerCase()}${m.slice(1)}`)] }];
 		});

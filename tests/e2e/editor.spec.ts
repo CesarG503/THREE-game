@@ -984,8 +984,8 @@ test('procedural terrain supports finite bounds, sculpting, water, persistence a
       origin: t.field.height(0,0), h: t.field.height(20,20), strokes: t.settings.strokes.length,
       baseGround: g.groundGroup.children.filter((o: any) => o.userData.mapObjectType === 'environment_ground').length };
   });
-  await expect.poll(async ()=>(await inspect()).chunks).toBe(4);
-  expect(await inspect()).toMatchObject({ bounds: {minX:-50,maxX:50,minZ:-50,maxZ:50}, chunks:4, colliders:4, origin:1, baseGround:0 });
+  await expect.poll(async ()=>(await inspect()).chunks,{timeout:30000}).toBe(16);
+  expect(await inspect()).toMatchObject({ bounds: {minX:-50,maxX:50,minZ:-50,maxZ:50}, chunks:16, colliders:16, origin:3, baseGround:0 });
   await panel.getByRole('combobox',{name:'Extensión del terreno'}).selectOption('custom');
   const set = async (name: string, value: string) => { const input=panel.getByRole('spinbutton',{name,exact:true});await input.fill(value);await input.press('Tab'); };
   await set('Ancho del terreno (X)','160'); await set('Largo del terreno (Z)','80');
@@ -998,7 +998,7 @@ test('procedural terrain supports finite bounds, sculpting, water, persistence a
   await canvas.click({position:{x:(await canvas.boundingBox())!.width/2,y:(await canvas.boundingBox())!.height/2}});
   expect((await inspect()).origin).toBeGreaterThan(9);
   await panel.getByRole('button',{name:'Deshacer terreno',exact:true}).click();
-  expect((await inspect()).origin).toBeCloseTo(1,5);
+  expect((await inspect()).origin).toBeCloseTo(3,5);
   await panel.getByRole('button',{name:'Rehacer terreno',exact:true}).click();
   expect((await inspect()).origin).toBeGreaterThan(9);
   const result = await page.evaluate(async () => {
@@ -1007,7 +1007,7 @@ test('procedural terrain supports finite bounds, sculpting, water, persistence a
     const saved=JSON.parse(JSON.stringify(g.saveMap())), before=g.proceduralTerrain.field.height(0,0);
     g.loadMap(saved);
     const t=g.proceduralTerrain;
-    for(let i=0;i<100&&(t.chunks.size===0||t.stats.pendingSectors);i++)t.update(g.sceneManager.camera.position,g.character.getPosition(),0);
+    for(let i=0;i<1200&&(t.chunks.size===0||t.stats.pendingSectors);i++)t.update(g.sceneManager.camera.position,g.character.getPosition(),0);
     const collider=[...t.chunks.values()].find((c:any)=>c.collider.castRay(new R.Ray({x:0,y:200,z:0},{x:0,y:-1,z:0}),500,true)>=0)?.collider;
     const hit=collider?.castRay(new R.Ray({x:0,y:200,z:0},{x:0,y:-1,z:0}),500,true);
     g.sceneManager.camera.position.set(110,100,110);g.sceneManager.camera.lookAt(0,0,0);g.sceneManager.update();
@@ -1024,10 +1024,18 @@ test('procedural terrain supports finite bounds, sculpting, water, persistence a
   expect(await page.evaluate(()=>(window as any).game.proceduralTerrain.field.sample(0,0).water)).toBeGreaterThan(0.9);
   await panel.getByRole('combobox',{name:'Extensión del terreno'}).selectOption('infinite');
   const streamed=await page.evaluate(()=>{
-    const g=(window as any).game,t=g.proceduralTerrain,first=t.chunks.size;
+    const g=(window as any).game,t=g.proceduralTerrain;
+    for(let i=0;i<1200;i++){
+      t.update({x:0,y:100,z:0},{x:0,y:20,z:0},0.016);
+      if(!t.stats.pendingSectors)break;
+    }
+    const first=t.chunks.size;
     const old=[...t.chunks.values()].map((c:any)=>c.collider), oldCount=g.world.colliders.len();
-    for(let i=0;i<100;i++)t.update({x:4096,y:100,z:4096},{x:4096,y:20,z:4096},0.016);
-    return {first,oldCount,newCount:g.world.colliders.len(),count:t.chunks.size,has:t.chunks.has('64,64'),oldRemoved:old.every(collider=>!collider.isValid()),height:t.field.height(4096,4096),bounds:t.bounds};
+    for(let i=0;i<1200;i++){
+      t.update({x:4096,y:100,z:4096},{x:4096,y:20,z:4096},0.016);
+      if(!t.stats.pendingSectors)break;
+    }
+    return {first,oldCount,newCount:g.world.colliders.len(),count:t.chunks.size,has:t.chunks.has('128,128'),oldRemoved:old.every(collider=>!collider.isValid()),height:t.field.height(4096,4096),bounds:t.bounds};
   });
   expect(streamed.has).toBe(true);expect(streamed.oldRemoved).toBe(true);expect(streamed.count).toBe(25);expect(streamed.bounds).toBeNull();expect(streamed.newCount).toBe(streamed.oldCount-streamed.first+streamed.count);
   await panel.getByRole('checkbox',{name:'Activar terreno procedural'}).uncheck();
@@ -1047,7 +1055,15 @@ test('terrain noise is deterministic, sector seams match and manual biome masks 
     const n=perlin(3.123,-4.567,77),e=1e-5;
     const derivatives=[(perlin(3.123+e,-4.567,77)[0]-perlin(3.123-e,-4.567,77)[0])/(2*e),(perlin(3.123,-4.567+e,77)[0]-perlin(3.123,-4.567-e,77)[0])/(2*e)];
     const g=(window as any).game;g.updateEnvironmentConfig({proceduralTerrain:s});
-    for(let i=0;i<100;i++)g.proceduralTerrain.update(g.sceneManager.camera.position,g.character.getPosition(),0);
+    const finishStreaming=()=>{
+      const t=g.proceduralTerrain;
+      for(let i=0;i<1200;i++) {
+        t.update(g.sceneManager.camera.position,g.character.getPosition(),0);
+        if(!t.stats.pendingSectors)return;
+      }
+      throw new Error('Terrain did not finish streaming');
+    };
+    finishStreaming();
     const seams=new Map<string,number[]>();let compared=0,mismatch=0;
     for(const c of g.proceduralTerrain.chunks.values()) {
       const p=c.mesh.geometry.attributes.position,n=c.mesh.geometry.attributes.normal;
@@ -1063,9 +1079,9 @@ test('terrain noise is deterministic, sector seams match and manual biome masks 
     ]});
     const edited=new TerrainField(sculpt), restored=new TerrainField(normalizeTerrain(JSON.parse(JSON.stringify(sculpt))));
     g.updateEnvironmentConfig({proceduralTerrain:sculpt});
-    for(let i=0;i<100;i++)g.proceduralTerrain.update(g.sceneManager.camera.position,g.character.getPosition(),0);
+    finishStreaming();
     const before=g.world.colliders.len();g.updateEnvironmentConfig({proceduralTerrain:{...sculpt,collision:false}});
-    for(let i=0;i<100;i++)g.proceduralTerrain.update(g.sceneManager.camera.position,g.character.getPosition(),0);
+    finishStreaming();
     const after=g.world.colliders.len(), chunks=g.proceduralTerrain.chunks.size;
     const malformed=normalizeTerrain({height:Infinity,octaves:999,resolution:-1,waterColor:'invalid',strokes:[null,{tool:'raise',x:NaN}]});
     return {same:positions.every(([x,z])=>field.height(x,z)===clone.height(x,z)),different:positions.some(([x,z])=>field.height(x,z)!==different.height(x,z)),
@@ -1078,7 +1094,7 @@ test('terrain noise is deterministic, sector seams match and manual biome masks 
   expect(result.compared).toBeGreaterThan(20);expect(result.mismatch).toBe(0);
   expect(result.edited).toMatchObject({height:-10,water:1,snow:1});expect(result.restored).toEqual(result.edited);expect(result.outside.water).toBe(0);
   expect(result.before-result.after).toBe(result.chunks);
-  expect(result.malformed).toEqual({height:35,octaves:8,resolution:8,waterColor:'#248ca8',strokes:[]});
+  expect(result.malformed).toEqual({height:35,octaves:12,resolution:8,waterColor:'#248ca8',strokes:[]});
   expect(result.customBounds).toEqual({minX:-35,maxX:45,minZ:15,maxZ:65});
 });
 
@@ -1101,7 +1117,7 @@ test('dense terrain grass streams visible instances, grows in, adapts to zoom an
     const tick=()=>{t.update(g.sceneManager.camera.position,{x:0,y:1,z:0},1/60,false,g.sceneManager.camera);g.sceneManager.update();(window as any).grassTestFrame=requestAnimationFrame(tick);};tick();
     return result;
   });
-  expect(initial).toEqual({sectors:0,tiles:0,spacing:0.5,blades:25});
+  expect(initial).toEqual({sectors:0,tiles:0,spacing:0.27,blades:24});
   await expect.poll(()=>page.evaluate(()=>(window as any).game.proceduralTerrain.grass.stats.visibleTiles),{timeout:20000}).toBeGreaterThan(10);
   const measured=await page.evaluate(()=>{
     const g=(window as any).game,t=g.proceduralTerrain,stream=t.grass;
@@ -1109,7 +1125,7 @@ test('dense terrain grass streams visible instances, grows in, adapts to zoom an
     g.updateEnvironmentConfig({proceduralTerrain:{...g.environmentConfig.proceduralTerrain,grassWindSpeed:1.1,grassColorA:'#44aa00'}});
     return {stats:{...stream.stats},sameTerrain:before.every((id,i)=>id===[...t.chunks.values()][i].mesh.geometry.uuid),
       instanced:[...stream.tiles.values()].every((tile:any)=>tile.mesh.geometry.isInstancedBufferGeometry),
-      lowTransfers:[...stream.tiles.values()].every((tile:any)=>tile.mesh.geometry.attributes.aRoot.count<=400)};
+      lowTransfers:[...stream.tiles.values()].every((tile:any)=>tile.mesh.geometry.attributes.aRoot.count<=Math.ceil(8/t.settings.grassSpacing)**2)};
   });
   expect(measured.sameTerrain).toBe(true);expect(measured.instanced).toBe(true);expect(measured.lowTransfers).toBe(true);expect(measured.stats.worker).toBe(true);
   expect(measured.stats.bytes).toBeLessThan(2_000_000);
@@ -1120,13 +1136,13 @@ test('dense terrain grass streams visible instances, grows in, adapts to zoom an
     const pixelCount=()=>{g.sceneManager.update();const gl=r.getContext(),pixels=new Uint8Array(gl.drawingBufferWidth*gl.drawingBufferHeight*4);gl.readPixels(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight,gl.RGBA,gl.UNSIGNED_BYTE,pixels);let n=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i+1]>40&&pixels[i+1]>pixels[i]*1.4&&pixels[i+1]>pixels[i+2]*1.4)n++;return n;};
     for(const tile of stream.tiles.values()){const born=tile.mesh.geometry.attributes.aBorn;born.array.fill(now);born.needsUpdate=true;}
     stream.material.uniforms.uTime.value=now;const before=pixelCount();stream.material.uniforms.uTime.value=now+1;const after=pixelCount();
-    const near={...stream.stats};g.sceneManager.camera.lookAt(0,8,100);g.proceduralTerrain.update(g.sceneManager.camera.position,{x:0,y:1,z:0},0.016,false,g.sceneManager.camera);
+    const near={...stream.stats};g.sceneManager.camera.position.set(0,8,60);g.sceneManager.camera.lookAt(0,8,100);g.proceduralTerrain.update(g.sceneManager.camera.position,{x:0,y:1,z:0},0.016,false,g.sceneManager.camera);
     const behind=stream.stats.visibleTiles;
     g.sceneManager.camera.position.set(0,25,50);g.sceneManager.camera.lookAt(0,1,0);g.proceduralTerrain.update(g.sceneManager.camera.position,{x:0,y:1,z:0},0.016,false,g.sceneManager.camera);
     const far={...stream.stats};
     return{before,after,behind,near,far};
   });
-  expect(growth.after).toBeGreaterThan(growth.before+100);expect(growth.behind).toBe(0);expect(growth.far.radius).toBeGreaterThan(growth.near.radius);
+  expect(growth.after).toBeGreaterThan(growth.before+100);expect(growth.behind).toBe(0);expect(growth.near.radius).toBe(40);expect(growth.far.radius).toBe(growth.near.radius);
   expect(growth.far.triangles/Math.max(1,growth.far.visibleTiles)).toBeLessThan(growth.near.triangles/growth.near.visibleTiles);
   await page.evaluate(()=>{
     const g=(window as any).game;
@@ -1152,9 +1168,10 @@ test('terrain rectangle levels the interior and the world sculpt tool edits load
   const bar=page.locator('#terrain-world-tools');await expect(bar).toBeVisible();await expect(menu).toBeHidden();
   await bar.getByLabel('Herramienta 3D').selectOption('mountain');
   await page.evaluate(()=>{const g=(window as any).game;g.cameraController.isPaused=false;g.cameraController.isFirstPerson=false;g.cameraController.thirdPersonDistance=35;g.cameraController.phi=0.8;g.cameraController.theta=0;});
-  await page.mouse.move(640,400);
+  // The default third-person camera faces the horizon. Aim below it at the loaded plateau.
+  await page.mouse.move(640,600);
   await expect(bar.getByText(/^X .* · Z /)).toBeVisible();
-  await page.mouse.click(640,400);
+  await page.mouse.click(640,600);
   await expect.poll(()=>page.evaluate(()=>(window as any).game.environmentConfig.proceduralTerrain.strokes.length)).toBe(2);
   await bar.getByRole('button',{name:'Deshacer',exact:true}).click();expect(await page.evaluate(()=>(window as any).game.environmentConfig.proceduralTerrain.strokes.length)).toBe(1);
   await bar.getByRole('button',{name:'Rehacer',exact:true}).click();
@@ -6400,4 +6417,59 @@ test('camera block selects a studio profile and restores the role on Stop', asyn
   await expect.poll(camera).toBe('sequence');
   await menu.getByTitle('Detener / Reiniciar').click();
   await expect.poll(camera).not.toBe('sequence');
+});
+
+test('biome weather and rock settings round trip through the editor and Play without rebuilding terrain', async ({page,context})=>{
+  const errors:string[]=[];
+  const listen=(tab:import('@playwright/test').Page)=>{
+    tab.on('pageerror',e=>errors.push(e.message));
+    tab.on('console',m=>{if(/\[Shader\]|VALIDATE_STATUS|INVALID_FRAMEBUFFER|Shader Error/.test(m.text()))errors.push(m.text());});
+  };
+  listen(page);
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Entorno',{exact:true}).click();
+  const panel=menu.getByRole('region',{name:'Terreno procedural'});
+  await panel.getByLabel('Paisaje predefinido').selectOption('Selva tropical');
+  await panel.getByRole('button',{name:'Aplicar paisaje'}).click();
+  await panel.getByText('Clima y naturaleza por bioma',{exact:true}).click();
+  const biome=panel.locator('.biome-panel');
+  await expect(biome.getByLabel('Activar clima del bioma')).toBeChecked();
+  await page.waitForFunction(()=> (window as any).game.proceduralTerrain.chunks.size>0);
+  await page.evaluate(()=>{
+    const t=(window as any).game.proceduralTerrain;
+    (window as any).firstChunk=[...t.chunks.values()][0];
+  });
+  await biome.getByRole('button',{name:'Tormenta eléctrica'}).click();
+  await page.waitForFunction(()=> (window as any).game.proceduralTerrain.weather.current?.mode==='storm');
+  expect(await page.evaluate(()=>{
+    const t=(window as any).game.proceduralTerrain;
+    return [...t.chunks.values()].includes((window as any).firstChunk) && t.weather.surface.value.x>0 &&
+      t.group.getObjectByName('Lluvia')?.visible;
+  })).toBe(true);
+  await biome.getByRole('button',{name:'Mezcla',exact:true}).click();
+  await biome.getByRole('slider',{name:'Bambú'}).fill('61');
+  await biome.getByRole('button',{name:'Rocas',exact:true}).click();
+  await biome.getByLabel('Caras por roca').selectOption('180');
+  const saved=await page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap())));
+  expect(saved.environmentConfig.proceduralTerrain.mixtures['Selva tropical']).toMatchObject({bamboo:61,rock:{faces:180}});
+  await biome.getByRole('button',{name:'Clima',exact:true}).click();
+  await biome.getByLabel('Activar clima del bioma').uncheck();
+  await page.waitForFunction(()=>{
+    const g=(window as any).game;
+    return !g.proceduralTerrain.group.getObjectByName('Clima local') && !g.sceneManager.skyMesh.material.uniforms.climateSky.value.x;
+  });
+  const viewer=await context.newPage();
+  listen(viewer);
+  await viewer.routeWebSocket(/:4178\/\?token=/, socket=>socket.send(JSON.stringify({type:'connected'})));
+  await viewer.route('**/api/**',route=>route.fulfill({json:{}}));
+  await viewer.route('**/play/E2E',r=>r.fulfill({contentType:'text/html',body:html.replace("mode: 'editor'","mode: 'play'")}));
+  await viewer.goto('/play/E2E',{waitUntil:'domcontentloaded'});
+  await viewer.waitForFunction(()=>!!(window as any).game?.environmentConfig);
+  await viewer.evaluate(data=>(window as any).game.loadMap(data),saved);
+  await viewer.waitForFunction(()=>{
+    const t=(window as any).game.proceduralTerrain;
+    return t.weather.current?.mode==='storm'&&t.group.getObjectByName('bamboo')&&t.group.getObjectByName('Lluvia')?.visible;
+  });
+  expect(errors).toEqual([]);
 });

@@ -1,3 +1,4 @@
+import { activeMix } from '../weather/BiomeManager';
 import * as THREE from 'three';
 import { TerrainField } from './TerrainField';
 import { GRASS_TILE_SIZE as SIZE, grassTileData } from './GrassTileData';
@@ -17,7 +18,7 @@ export function grassLOD(distance: number, radius: number, blades: number) {
 }
 const MAX_TILES = 192;
 const MAX_VISIBLE = 128;
-const shaderKeys = new Set(['landscapeName','natureByLandscape','treeStyle','ezRatio','natureDensity','foliage','water2','grassColorA','grassColorB','grassColorSamples','grassBaseDarkness','grassWindSpeed','grassWindSize','grassWindDisplacement','grassUpBias','grassBladesPerPoint','grassClusterRadius','grassHeightMin','grassHeightMax','grassWidthMin','grassWidthMax','grassMaxDistance']);
+const shaderKeys = new Set(['climates','mixtures','landscapeName','natureByLandscape','treeStyle','ezRatio','natureDensity','foliage','water2','grassColorA','grassColorB','grassColorSamples','grassBaseDarkness','grassWindSpeed','grassWindSize','grassWindDisplacement','grassUpBias','grassBladesPerPoint','grassClusterRadius','grassHeightMin','grassHeightMax','grassWidthMin','grassWidthMax','grassMaxDistance']);
 /** Independently streamed 8m grass tiles. Workers produce roots, GPU instances expand the blades. */
 export class GrassStreaming {
   readonly tiles = new Map<string,Tile>();
@@ -57,7 +58,8 @@ export class GrassStreaming {
   configure(settings: TerrainSettings,bounds: TerrainBounds | null, cuts: TerrainStroke[] | null = null) {
     this.settings = settings; this.bounds = bounds;
     const dataSettings = Object.fromEntries(Object.entries(settings).filter(([key])=>!shaderKeys.has(key)));
-    const signature = JSON.stringify([dataSettings,bounds]);
+    const mix=activeMix(settings);
+    const signature = JSON.stringify([dataSettings,bounds,mix?.enabled?mix.grass:100]);
     const u=this.material.uniforms;
     u.uWindSpeed.value=settings.grassWindSpeed;u.uWindSize.value=settings.grassWindSize;u.uWindDisplacement.value=settings.grassWindDisplacement;u.uUpBias.value=settings.grassUpBias;
     u.uColorA.value.set(settings.grassColorA);u.uColorB.value.set(settings.grassColorB);u.uBaseDarkness.value=settings.grassBaseDarkness;u.uColorSamples.value=settings.grassColorSamples;
@@ -138,7 +140,13 @@ export class GrassStreaming {
         if(!tile.active){const born=tile.mesh.geometry.getAttribute('aBorn') as THREE.InstancedBufferAttribute;(born.array as Float32Array).fill(this.clock);born.needsUpdate=true;}
         const p = tile.mesh.position;
         const distance=Math.hypot(Math.max(0,p.x-player.x,player.x-p.x-SIZE),Math.max(0,p.z-player.z,player.z-p.z-SIZE));
-        const lod=grassLOD(distance,radius,s.grassBladesPerPoint);
+        // Keep the player's coverage radius stable, but render distant clusters
+        // as simple blades when an editor or spectator camera pulls back.
+        const cameraDistance=Math.hypot(Math.max(0,p.x-position.x,position.x-p.x-SIZE),
+          Math.max(0,p.z-position.z,position.z-p.z-SIZE),
+          Math.max(0,tile.box.min.y-position.y,position.y-tile.box.max.y));
+        const detailRange=Math.min(radius-.001,Math.max(distance,cameraDistance-12));
+        const lod=grassLOD(detailRange,radius,s.grassBladesPerPoint);
         tile.mesh.geometry.setDrawRange(lod.start,lod.count);
         triangles+=tile.mesh.geometry.instanceCount*lod.count/3;
         visible++;

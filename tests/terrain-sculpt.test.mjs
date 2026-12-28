@@ -40,7 +40,7 @@ const terrainTest = (title, run) => test(title, async () => {
   const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
   try {
     const api = {};
-    for (const name of ['TerrainSettings','TerrainField','TerrainVolume','GrassTileData','GrassStreaming','ProceduralTerrain','TerrainMaterial','NaturalElements','BiomeProfiles','TerrainWater']) {
+    for (const name of ['TerrainSettings','TerrainField','TerrainVolume','GrassTileData','GrassStreaming','ProceduralTerrain','TerrainMaterial','NaturalElements','BiomeProfiles','TerrainWater','ProceduralRock','../weather/BiomeManager','../weather/DynamicWeather','../weather/WindManager']) {
       Object.assign(api, await server.ssrLoadModule('/src/client/terrain/' + name + '.ts'));
     }
     await run(api);
@@ -163,7 +163,7 @@ terrainTest('legacy landscapes keep their defaults and each added biome is deter
 })=>{
   const {readFile}=await import('node:fs/promises');
   const presets=Object.values(TERRAIN_PRESETS);
-  assert.equal(presets.length,15);
+  assert.equal(presets.length,16);
   const names=new Set(), maps=new Set();
   for(const recipe of presets.slice(0,7)){
     const s=normalizeTerrain(recipe);
@@ -283,7 +283,7 @@ terrainTest('one Water2 capture pair serves all wet sectors and foam follows the
   TERRAIN_PRESETS,normalizeTerrain,TerrainField,TerrainWater,riverX,buildTerrainVolume,RIVER_PERIOD
 })=>{
   const THREE=await import('three');
-  for(const name of ['Campo y praderas','Cuevas y cavernas']) {
+  for(const name of ['Campo y praderas','Cuevas y cavernas','Selva tropical']) {
     const s=normalizeTerrain({...TERRAIN_PRESETS[name],enabled:true});
     const field=new TerrainField(s), parent=new THREE.Group(), water=new TerrainWater(parent);
     water.configure(field,null);
@@ -360,6 +360,13 @@ terrainTest('switching vegetation keeps collider identity, saves choices and res
     s.grassEnabled=false;
     assert.ok(drain(s));
     const old=[...terrain.chunks.values()].map(c=>[c.mesh,c.collider]);
+    const oldNature=[...terrain.chunks.values()].map(c=>c.foliage);
+    const updated=structuredClone(s);
+    updated.climates[name].mode='storm';
+    assert.equal(drain(updated),false);
+    [...terrain.chunks.values()].forEach((c,i)=>assert.equal(c.foliage,oldNature[i]));
+    assert.equal(drain({...s,grassEnabled:true}),false);
+    assert.equal(drain(s),false);
     const choice={treeStyle:'ez',ezRatio:0.74,natureDensity:0.7};
     const next={...s,...choice,natureByLandscape:{[name]:choice}};
     assert.equal(drain(next),false);
@@ -410,4 +417,98 @@ terrainTest('Rapier detects both cavern surfaces and follows a cut to the ceilin
     assert.equal(floor,bottom);
     assert.deepEqual(probe([]),[floor,ceiling]);
   } finally {terrain.dispose();world.free();}
+});
+
+terrainTest('climate, vegetation and rock controls stay local to each landscape after serialization', async ({
+  normalizeTerrain,applyLandscape,activeClimate,activeMix,climateFor,mixtureFor
+})=>{
+  const legacy=normalizeTerrain({enabled:true,valley:true,treeStyle:'polygon'});
+  assert.equal(activeClimate(legacy).enabled,false);
+  assert.equal(activeMix(legacy).enabled,false);
+  const first=applyLandscape(legacy,'Selva tropical');
+  assert.ok(activeClimate(first).humidity>90);
+  assert.ok(activeMix(first).bamboo>0);
+  activeClimate(first).wind=18;
+  activeClimate(first).mode='storm';
+  activeMix(first).rock.faces=320;
+  const dry=applyLandscape(first,'Desierto');
+  assert.ok(activeClimate(dry).humidity<20);
+  assert.ok(activeClimate(dry).probabilities.sand>0);
+  assert.equal(activeMix(dry).bamboo,0);
+  const back=applyLandscape(normalizeTerrain(JSON.parse(JSON.stringify(dry))),'Selva tropical');
+  assert.equal(activeClimate(back).wind,18);
+  assert.equal(activeClimate(back).mode,'storm');
+  assert.equal(activeMix(back).rock.faces,320);
+  const p=climateFor('Desierto',{mode:'constructor',wind:NaN,period:0,humidity:200,probabilities:{rain:-1}});
+  assert.equal(p.mode,'auto');
+  assert.equal(p.period,10);
+  assert.equal(p.humidity,100);
+  assert.equal(p.probabilities.rain,0);
+  assert.ok(Number.isFinite(p.wind));
+  assert.equal(mixtureFor('custom',{rock:{faces:1e9}}).rock.faces,80);
+});
+
+terrainTest('weather samples the absolute room clock, smoothly blends states and respects toggles', async ({
+  sampleWeather,climateFor,WindManager,weatherRandom
+})=>{
+  const p=climateFor('Selva tropical',{period:20,transition:5});
+  const sample=(t,h=0.9)=>sampleWeather(p,137,t,h);
+  const late=sample(8712.42);
+  for(let i=0;i<300;i++)sample(i);
+  assert.deepEqual(late,sample(8712.42));
+  assert.ok(sample(120,1).temperature>sample(120,-1).temperature);
+  const channels=['rain','snow','sand','ash','cloudCover','speed','fog','temperature'];
+  for(let i=1;i<20;i++){
+    const a=sample(i*20-0.0001),b=sample(i*20);
+    for(const channel of channels)assert.ok(Math.abs(a[channel]-b[channel])<1e-5);
+  }
+  for(const k of Object.keys(p.probabilities))p.probabilities[k]=0;
+  assert.equal(sample(71).mode,'clear');
+  p.probabilities.storm=1;
+  const strike=p.lightningInterval*(.15+.66*weatherRandom(137+673,0));
+  assert.ok(sample(strike+.01).flash>.5);
+  assert.ok(sample(strike+.01).wet>0);
+  p.lightning=p.wetSurfaces=false;
+  assert.equal(sample(strike+.01).flash,0);
+  assert.equal(sample(strike+.01).wet,0);
+  const wind=new WindManager();
+  wind.sample(90,6,0,5,137);
+  assert.ok(Math.abs(wind.uniform.value.x)<1e-6);
+  assert.equal(wind.uniform.value.y,6);
+  wind.reset();
+  assert.equal(wind.uniform.value.w,0);
+});
+
+terrainTest('mixed scatter is seeded, follows masks and generates controlled rock LODs',async ({
+  normalizeTerrain,applyLandscape,activeMix,TerrainField,NaturalElements,proceduralRock,rockFaces
+})=>{
+  const THREE=await import('three');
+  const material=new THREE.MeshStandardMaterial(), nature=new NaturalElements(material);
+  const s=applyLandscape(normalizeTerrain(),'Selva tropical');
+  const mix=activeMix(s);
+  const bounds={minX:-19,maxX:19,minZ:-19,maxZ:19};
+  s.treeStyle='polygon';
+  const scatter=()=>finish(nature.build(new TerrainField(s),bounds));
+  const a=scatter(),b=scatter();
+  for(const key of ['bamboo','tree','stone','pebble','moss','flowers']){
+    const mesh=a.find(m=>m.name===key);
+    assert.ok(mesh,key);
+    assert.deepEqual(mesh.instanceMatrix.array,b.find(m=>m.name===key).instanceMatrix.array);
+  }
+  mix.bamboo=0;
+  const subset=scatter();
+  assert.ok(!subset.some(m=>m.name==='bamboo'));
+  const field=new TerrainField(s);
+  mix.grass=0;
+  assert.equal(field.grassDensity(5,5,0,bounds),0);
+  for(const faces of rockFaces){
+    const near=proceduralRock(456,{...mix.rock,faces},false,false);
+    const mid=proceduralRock(456,{...mix.rock,faces},false,true);
+    assert.equal(near.attributes.position.count,faces*3);
+    assert.ok(mid.attributes.position.count<=faces*3);
+    assert.ok(near.attributes.position.array.every(Number.isFinite));
+    near.dispose();mid.dispose();
+  }
+  [...a,...b,...subset].forEach(m=>m.dispose());
+  material.dispose();nature.dispose();
 });

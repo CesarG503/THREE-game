@@ -7,6 +7,7 @@ export function createTerrainGrassMaterial() {
     baseMaterial: THREE.MeshLambertMaterial,
     side: THREE.DoubleSide,
     uniforms: {
+      uBiomeWind: { value:new THREE.Vector4(0,0,0,0) },
       uTime: { value: 0 }, uWindSpeed: { value: 0.8 }, uWindSize: { value: 2.5 }, uWindDisplacement: { value: 0.35 }, uUpBias: { value: 1.5 },
       uColorA: { value: new THREE.Color() }, uColorB: { value: new THREE.Color() }, uBaseDarkness: { value: 0.6 }, uColorSamples: { value: 2 },
       uHeight: { value: new THREE.Vector2() }, uWidth: { value: new THREE.Vector2() }, uClusterRadius: { value: 0.65 },
@@ -17,12 +18,19 @@ export function createTerrainGrassMaterial() {
       attribute vec4 aNormalSeed;
       attribute float aBorn;
       attribute vec2 aBlade;
+      uniform vec4 uBiomeWind;
       uniform float uTime, uWindSpeed, uWindSize, uWindDisplacement, uUpBias;
       uniform float uBaseDarkness, uColorSamples, uClusterRadius, uBlades, uGrowDuration, uRadius, uDetailDistance;
       uniform vec3 uColorA, uColorB;
       uniform vec2 uHeight, uWidth, uFocus;
       varying vec3 vGrassColor;
       float hash(float n) { return fract(sin(n) * 43758.5453123); }
+      float windPatch(vec2 pos) {
+        vec2 f=fract(pos);
+        f=f*f*(3.0-2.0*f);
+        float i=dot(floor(pos),vec2(1.,157.));
+        return mix(mix(hash(i),hash(i+1.0),f.x),mix(hash(i+157.0),hash(i+158.0),f.x),f.y);
+      }
       void main() {
         float seed = aNormalSeed.w * 251.0 + aBlade.x * 17.731;
         float randomHeight = mix(uHeight.x,uHeight.y,hash(seed+1.0)) * (0.55+0.45*aRoot.w);
@@ -34,7 +42,8 @@ export function createTerrainGrassMaterial() {
         vec3 root = aRoot.xyz + (tangent*cos(angle)+bitangent*sin(angle))*spread - terrainUp*0.028;
         vec3 world = (modelMatrix*vec4(root,1.0)).xyz;
         float range = length(world.xz-uFocus);
-        float detail = 1.0 - smoothstep(uDetailDistance*0.55,uDetailDistance,range);
+        float detailRange=max(range,length(cameraPosition-world)-12.);
+        float detail = 1.0 - smoothstep(uDetailDistance*0.55,uDetailDistance,detailRange);
         float count = max(1.0, floor(mix(min(uBlades,5.0),uBlades,detail)*aRoot.w+0.5));
         float leaf = smoothstep(0.0,1.0,count-aBlade.x);
         float edge = 1.0-smoothstep(uRadius*0.72,uRadius,length(world.xz-uFocus));
@@ -53,7 +62,15 @@ export function createTerrainGrassMaterial() {
         float t = k == 1.0 ? 1.0 : (k >= 3.0 ? 0.54 : 0.0);
         float side = k == 0.0 || k == 3.0 ? -1.0 : 1.0;
         vec3 bend = vec3(cos(angle),0,sin(angle))*(0.24+hash(seed+7.0)*0.56)*randomHeight;
-        bend += vec3(wave,0,wave2)*uWindDisplacement*0.63;
+        if(uBiomeWind.w>0.5) {
+          float speed=length(uBiomeWind.xy);
+          vec2 dir=uBiomeWind.xy/max(0.01,speed);
+          float time=uBiomeWind.z*uWindSpeed;
+          // A changing direction must not multiply the absolute clock (phase jumps).
+          vec2 patchPos=world.xz/uWindSize-vec2(0.53,0.37)*time;
+          float gust=windPatch(patchPos)*0.70+0.65+0.2*sin(dot(world.xz,dir)*1.4-time*3.7);
+          bend.xz += dir*gust*uWindDisplacement*speed/(5.0+speed);
+        } else bend += vec3(wave,0,wave2)*uWindDisplacement*0.63;
         vec3 offset = up*randomHeight*t + bend*t*t + right*side*width*0.5*(1.0-t*t);
         csm_Position = root + offset*growth - terrainUp*(1.0-growth)*0.025;
         csm_Normal = normalize(terrainUp+0.35*bend);

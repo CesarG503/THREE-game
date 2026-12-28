@@ -2,7 +2,7 @@ import type { TerrainSettings } from './TerrainSettings';
 import { lerp, perlin, smooth } from './TerrainNoise';
 
 const wrap = (x: number, size: number) => x - size * Math.floor(x / size + 0.5);
-export const hasRiver = (s: TerrainSettings) => s.biome === 'fields' || s.biome === 'caves';
+export const hasRiver = (s: TerrainSettings) => s.biome === 'fields' || s.biome === 'jungle' || s.biome === 'caves';
 export const RIVER_PERIOD = 96;
 export const FALL_Z = -16;
 export const riverWidth = (s: TerrainSettings) => (s.biome === 'caves' ? 1.9 : 3.35);
@@ -36,7 +36,7 @@ export function plot(s: TerrainSettings, x: number, z: number) {
 function riverBed(s: TerrainSettings, x: number, z: number, bank: number) {
   const dist = Math.abs(x - riverX(s, z)),
     width = riverWidth(s);
-  const floor = s.baseHeight - (s.biome === 'fields' ? 2.6 : 0);
+  const floor = s.baseHeight - (s.biome === 'fields' || s.biome === 'jungle' ? 2.6 : 0);
   const bed = lerp(floor - 1.12, bank, smooth((dist - 0.47 * width) / (width * 1.03)));
   if (Math.abs(z - FALL_Z) > 3.8) return bed;
   // Short outcrop feeding the river on the right bank.
@@ -89,6 +89,8 @@ export function biomeHeight(s: TerrainSettings, x: number, z: number, noise: num
   const { height: h, baseHeight: y, seed, scale } = s;
   const n = perlin(x / 9, z / 9, seed + 37)[0];
   switch (s.biome) {
+    case 'jungle':
+      return riverBed(s,x,z,Math.max(y-2, y+h*(noise*0.83+n*0.2)));
     case 'wetlands':
       return y + h * (0.7 * noise + 0.33 * n + 0.065 * Math.sin(x * 0.62 + z * 0.29));
     case 'savanna': {
@@ -152,6 +154,7 @@ export function biomeWeights(
     bank = flat * shore;
   const variation = smooth(0.46 + 1.65 * n);
   switch (s.biome) {
+    case 'jungle':
     case 'wetlands':
       return [0, dry * 0.32, rock, 0, 0, bank + dry * 0.24 * moisture, 0, dry * (0.68 - 0.24 * moisture)];
     case 'coast':

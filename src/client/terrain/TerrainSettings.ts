@@ -1,4 +1,6 @@
-export const BIOMES = ['classic','wetlands','savanna','fields','coast','caves','mesas','temperate','volcanic'] as const;
+import { climateFor, mixtureFor } from '../weather/BiomeManager';
+import type { BiomeClimateProfile, Mixture } from '../weather/BiomeManager';
+export const BIOMES = ['classic','wetlands','savanna','fields','coast','caves','mesas','temperate','volcanic','jungle'] as const;
 export type Biome = (typeof BIOMES)[number];
 export type TerrainMode = 'map' | 'custom' | 'infinite';
 export type TerrainTool = 'dig' | 'dirt' | 'mud' | 'gravel' | 'sand' | 'vegetation' | 'mountain' | 'lake' | 'rect_flatten' | 'ramp' | 'raise' | 'lower' | 'flatten' | 'water' | 'dry' | 'snow' | 'grass' | 'no_grass' | 'rock' | 'natural';
@@ -6,7 +8,7 @@ export interface TerrainStroke {
   x2?: number; z2?: number; blend?: number; endHeight?: number;
   tool: TerrainTool; x: number; z: number; radius: number; strength: number; height: number;
 }
-interface NatureChoice {treeStyle:'polygon'|'mixed'|'ez'; ezRatio:number; natureDensity:number}
+interface NatureChoice {grassEnabled?:boolean; treeStyle:'polygon'|'mixed'|'ez'; ezRatio:number; natureDensity:number}
 export interface TerrainSettings extends NatureChoice {
   enabled: boolean; mode: TerrainMode; seed: number;
   width: number; depth: number; centerX: number; centerZ: number;
@@ -18,6 +20,8 @@ export interface TerrainSettings extends NatureChoice {
   snowEnabled: boolean; snowLine: number; snowBlend: number; snowSlope: number;
   rockSlope: number; shoreWidth: number;
   biome: Biome;
+  climates:Record<string,BiomeClimateProfile>;
+  mixtures:Record<string,Mixture>;
   landscapeName:string;
   natureByLandscape:Record<string,NatureChoice>;
   water2: boolean;
@@ -45,7 +49,7 @@ export const DEFAULT_TERRAIN: TerrainSettings = {
   ridges: 0.35, erosion: 0.3, chunkSize: 32, resolution: 64, viewDistance: 2,
   waterEnabled: true, waterMode: 'sea', waterLevel: 0, waterColor: '#248ca8', waterOpacity: 0.75, waveSpeed: 1,
   snowEnabled: true, snowLine: 20, snowBlend: 5, snowSlope: 0.7, rockSlope: 0.65, shoreWidth: 2,
-  landscapeName:'', natureByLandscape:{}, biome: 'classic', treeStyle: 'polygon', ezRatio: 0.5, natureDensity: 1, water2: false,
+  landscapeName:'', natureByLandscape:{}, climates:{}, mixtures:{}, biome: 'classic', treeStyle: 'polygon', ezRatio: 0.5, natureDensity: 1, water2: false,
   valley: false, foliage: true,
   dirtColor: '#ad8057', gravelColor: '#aea79a', mudColor: '#72503d', vegetationColor: '#53843b',
   grassColor: '#88b946', rockColor: '#aba698', sandColor: '#e4c58a', snowColor: '#edf5ff',
@@ -85,7 +89,8 @@ const limits: Partial<Record<keyof TerrainSettings, [number, number]>> = {
 const integerFields = new Set(['seed', 'octaves', 'resolution', 'viewDistance', 'grassBladesPerPoint', 'grassColorSamples']);
 export function normalizeTerrain(raw: Partial<TerrainSettings> | null = {}): TerrainSettings {
   // Offer the valley on new maps. Older saved recipes keep their original relief.
-  const input = raw && Object.keys(raw).length ? raw : TERRAIN_PRESETS['Valle de montaña']!;
+  const fresh = !raw || !Object.keys(raw).length;
+  const input:Partial<TerrainSettings> = fresh ? {...TERRAIN_PRESETS['Valle de montaña'],treeStyle:'mixed',landscapeName:'Valle de montaña'} : raw;
   const result = { ...DEFAULT_TERRAIN, strokes: [] } as TerrainSettings;
   for (const key of Object.keys(limits) as (keyof TerrainSettings)[]) {
     const [min, max] = limits[key]!;
@@ -103,13 +108,22 @@ export function normalizeTerrain(raw: Partial<TerrainSettings> | null = {}): Ter
   result.treeStyle = input.treeStyle==='mixed'||input.treeStyle==='ez' ? input.treeStyle : 'polygon';
   result.landscapeName = Object.hasOwn(TERRAIN_PRESETS,input.landscapeName??'') ? input.landscapeName! :
     Object.keys(TERRAIN_PRESETS).find(k=>TERRAIN_PRESETS[k]!.biome===result.biome) ?? '';
+  result.climates={};
+  result.mixtures={};
+  // Existing maps keep their lighting and distribution until the author opts in.
+  for (const key of [...Object.keys(TERRAIN_PRESETS),'custom']) {
+    const active=key===(result.landscapeName||'custom');
+    if (active || input.climates?.[key]) result.climates[key]=climateFor(key,input.climates?.[key]??{enabled:fresh||result.biome==='jungle'});
+    if (active || input.mixtures?.[key]) result.mixtures[key]=mixtureFor(key,input.mixtures?.[key]??{enabled:result.biome==='jungle'});
+  }
   result.natureByLandscape={};
   for(const key of Object.keys(TERRAIN_PRESETS)) {
     const choice=input.natureByLandscape?.[key];
     if(!choice || !['polygon','mixed','ez'].includes(choice.treeStyle)) continue;
     if(!Number.isFinite(choice.ezRatio)||!Number.isFinite(choice.natureDensity)) continue;
     result.natureByLandscape[key]={treeStyle:choice.treeStyle,ezRatio:Math.min(1,Math.max(0,choice.ezRatio)),
-      natureDensity:Math.min(2,Math.max(0,choice.natureDensity))};
+      natureDensity:Math.min(2,Math.max(0,choice.natureDensity)),
+      ...(typeof choice.grassEnabled==='boolean'?{grassEnabled:choice.grassEnabled}:{})};
   }
   result.waterMode = input.waterMode === 'painted' ? 'painted' : 'sea';
   const coordinate = (value: number) => Math.max(-1e6, Math.min(1e6, value));
@@ -220,11 +234,21 @@ export const TERRAIN_PRESETS: Record<string, Partial<TerrainSettings>> = {
     waterEnabled:false, grassEnabled:false, rockColor:'#332e34', gravelColor:'#6c6265',
     dirtColor:'#302429', mudColor:'#492c26', treeStyle:'polygon', ridges:0.45,
   },
+  'Selva tropical': {
+    ...landscape, biome:'jungle', height:16, baseHeight:2.6, scale:34, spawnHeight:2.2,
+    ezRatio:0.64, natureDensity:1.25, grassColor:'#487633', grassColorA:'#9ec853', grassColorB:'#34863f',
+    waterColor:'#3a9f90', grassHeightMax:0.49, mudColor:'#564332', rockColor:'#718276',
+  },
 };
 
 export function applyLandscape(current:TerrainSettings, name:string):TerrainSettings {
   if(!Object.hasOwn(TERRAIN_PRESETS,name)) return current;
   const {mode,width,depth,centerX,centerZ,seed,strokes,natureByLandscape}=current;
-  return normalizeTerrain({...DEFAULT_TERRAIN,...TERRAIN_PRESETS[name],...natureByLandscape[name],
+  const alpine=name==='Montañas alpinas';
+  const patch:Partial<TerrainSettings>=alpine ? {spawnHeight:25,treeStyle:'mixed'} :
+    name==='Desierto'? {spawnHeight:10} : TERRAIN_PRESETS[name]!.valley ? {treeStyle:'mixed'} : {};
+  return normalizeTerrain({...DEFAULT_TERRAIN,...TERRAIN_PRESETS[name],...patch,...natureByLandscape[name],
+    climates:{...current.climates,[name]:current.climates?.[name]??climateFor(name)},
+    mixtures:{...current.mixtures,[name]:current.mixtures?.[name]??mixtureFor(name)},
     landscapeName:name,natureByLandscape,enabled:true,mode,width,depth,centerX,centerZ,seed,strokes});
 }

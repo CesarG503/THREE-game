@@ -1,3 +1,6 @@
+import { activeMix, mixtureFor, plants } from '../weather/BiomeManager';
+import { WindManager, windMaterial } from '../weather/WindManager';
+import { proceduralRock } from './ProceduralRock';
 import * as THREE from 'three';
 import { grassHash } from './GrassTileData';
 import { terrainSurface } from './TerrainVolume';
@@ -26,8 +29,19 @@ function* scatter(field: TerrainField, b: TerrainBounds): Generator<void, Map<Sh
   const s = field.settings,
     biome = s.biome;
   const batches = new Map<Shape, Instance[]>();
-  if (biome === 'classic' && s.valley) return new Map<Shape, Instance[]>(valleyInstances(field, b));
-  if (biome === 'classic' && ((s.treeStyle === 'polygon' && !s.natureByLandscape[s.landscapeName]) || !s.grassEnabled))
+  const mix = activeMix(s);
+  const options = Object.keys(plants) as (keyof typeof plants)[];
+  const weights = options.map((k) => mix?.[k] ?? 0);
+  const total = Math.max(
+    100,
+    weights.reduce((a, b) => a + b, 0),
+  );
+  if (!mix?.enabled && biome === 'classic' && s.valley) return new Map<Shape, Instance[]>(valleyInstances(field, b));
+  if (
+    !mix?.enabled &&
+    biome === 'classic' &&
+    ((s.treeStyle === 'polygon' && !s.natureByLandscape[s.landscapeName]) || !s.grassEnabled)
+  )
     return batches;
   const add = (type: Shape, item: Instance) => {
     if (!batches.has(type)) batches.set(type, []);
@@ -48,7 +62,11 @@ function* scatter(field: TerrainField, b: TerrainBounds): Generator<void, Map<Sh
         t = rng(1),
         a = rng(2);
       if (p.path > 0.06 || p.grassMask === 0 || p.sand + p.rock + p.gravel + p.dirt > 0.6) continue;
-      const { height: y, dx, dz } = terrainSurface(field, b, x, z, cavity ? (cavity.floor + cavity.roof) * 0.5 : Infinity);
+      const {
+        height: y,
+        dx,
+        dz,
+      } = terrainSurface(field, b, x, z, cavity ? (cavity.floor + cavity.roof) * 0.5 : Infinity);
       const slope = Math.hypot(dx, dz);
       const wet = s.waterEnabled && p.water > 0.1 ? s.waterLevel - y : -Infinity;
       const cutAt = (h: number) =>
@@ -79,13 +97,48 @@ function* scatter(field: TerrainField, b: TerrainBounds): Generator<void, Map<Sh
         continue;
       }
       if (wet > 0.02) continue;
+      // Use a separate random stream for the mixture so changing one slider
+      // never changes the scatter grid or the terrain underneath it.
+      if (mix?.enabled) {
+        let pick = rng(405) * total;
+        const choice = options[weights.findIndex((w) => (pick -= w) < 0)];
+        if (choice === 'rocks') put('stone', 0.37 + 1.08 * a);
+        else if (choice === 'pebbles') put('pebble', 0.075 + 0.18 * a);
+        else if (slope < 0.92 && (biome !== 'fields' || plot(s, x, z) < 0.15)) {
+          if (choice === 'trees') {
+            const tree =
+              biome === 'savanna'
+                ? 'acacia'
+                : biome === 'wetlands'
+                  ? 'cypress'
+                  : s.landscapeName === 'Montañas alpinas'
+                    ? 'fir'
+                    : biome === 'jungle'
+                      ? 'tree'
+                      : rng(22) < 0.4
+                        ? 'fir'
+                        : biome === 'temperate'
+                          ? 'autumn'
+                          : 'tree';
+            put(tree, 0.69 + 0.78 * a);
+          } else if (choice === 'bamboo') put('bamboo', 0.64 + 0.65 * a);
+          else if (choice === 'flowers')
+            put('flowers', 0.58 + a * 0.77, y, t < 0.4 ? 0xffca83 : t < 0.6 ? 0xddaaff : 0xffffff);
+          else if (choice === 'moss') put('moss', 0.49 + a * 0.96);
+        }
+        // Retain the defining formations of the biome.
+        if (biome === 'volcanic' && !choice && t < 0.15) put('basalt', 0.45 + 2.1 * a);
+        if (biome === 'caves' && cavity && !choice && t < 0.34) put('crystals', 0.46 + a);
+        continue;
+      }
       if (slope > 1.2) {
         if (t < 0.28 && biome !== 'caves') put('stone', 0.65 + a * 1.25);
         continue;
       }
       switch (biome) {
         case 'caves':
-          if (cavity && t < 0.34 && slope < 0.68) put('crystals', 0.46 + a * 0.98, y, rng(4) < 0.55 ? 0x96ccff : 0xffa334);
+          if (cavity && t < 0.34 && slope < 0.68)
+            put('crystals', 0.46 + a * 0.98, y, rng(4) < 0.55 ? 0x96ccff : 0xffa334);
           else if (t < 0.52) put('stone', 0.18 + a * 0.52);
           break;
         case 'wetlands':
@@ -119,7 +172,12 @@ function* scatter(field: TerrainField, b: TerrainBounds): Generator<void, Map<Sh
         case 'temperate':
           if (t < 0.36 && slope < 0.8) {
             const conifer = rng(23) < 0.34;
-            put(conifer ? 'fir' : 'autumn', 0.85 + a * 0.65, y, conifer ? 0xffffff : rng(12) < 0.5 ? 0xffaa74 : 0xffffd8);
+            put(
+              conifer ? 'fir' : 'autumn',
+              0.85 + a * 0.65,
+              y,
+              conifer ? 0xffffff : rng(12) < 0.5 ? 0xffaa74 : 0xffffd8,
+            );
             if (rng(17) < 0.35) put('roots', 0.48 + a * 0.34);
           } else if (t < 0.52) put('bush', 0.48 + 0.55 * a);
           else if (t < 0.8 && slope < 0.28) put('litter', 0.84 + a * 0.47);
@@ -183,7 +241,24 @@ export class NaturalElements {
   });
   private bark = new THREE.MeshStandardMaterial({ color: 0x6d4733, roughness: 0.97 });
   private leaves = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, alphaTest: 0.39, roughness: 0.84 });
-  constructor(private stone: THREE.Material) {
+  private flexible = this.solid.clone();
+  private shadowMaterials = new Map<THREE.Material, THREE.MeshDepthMaterial>();
+  private rockKey = '';
+  private rock = mixtureFor('custom').rock;
+  constructor(
+    private stone: THREE.Material,
+    wind = new WindManager(),
+  ) {
+    for (const [plant, flutter] of [
+      [this.flexible, 0.085],
+      [this.bark, 0],
+      [this.leaves, 0.11],
+    ] as const) {
+      const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+      windMaterial(plant, wind, flutter);
+      windMaterial(depth, wind, flutter);
+      this.shadowMaterials.set(plant, depth);
+    }
     this.crystal.onBeforeCompile = (shader) => {
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <emissivemap_fragment>',
@@ -201,7 +276,13 @@ export class NaturalElements {
   }
   private geometry(kind: Shape, mid = false) {
     const key = kind + (mid ? '-mid' : '');
-    if (!this.shapes.has(key)) this.shapes.set(key, natureShape(kind, mid));
+    if (!this.shapes.has(key))
+      this.shapes.set(
+        key,
+        kind === 'stone' || kind === 'pebble'
+          ? proceduralRock(this.seed, this.rock, kind === 'pebble', mid)
+          : natureShape(kind, mid),
+      );
     return this.shapes.get(key)!;
   }
   *build(field: TerrainField, bounds: TerrainBounds): Generator<void, THREE.InstancedMesh[]> {
@@ -212,6 +293,17 @@ export class NaturalElements {
       this.clearTrees();
       this.seed = s.seed;
     }
+    const rock = activeMix(s)?.rock ?? this.rock;
+    const key = JSON.stringify([s.seed, rock.faces, rock.irregularity, rock.erosion, rock.flatten]);
+    if (key !== this.rockKey) {
+      for (const [id, g] of this.shapes)
+        if (id.startsWith('stone') || id.startsWith('pebble')) {
+          g.dispose();
+          this.shapes.delete(id);
+        }
+      this.rockKey = key;
+    }
+    this.rock = rock;
     const obj = new THREE.Object3D();
     const emit = (
       kind: string,
@@ -228,14 +320,26 @@ export class NaturalElements {
         obj.position.set(p.x, p.y, p.z);
         obj.rotation.y = p.angle;
         obj.scale.setScalar(p.size);
+        const mineral = kind === 'stone' || kind === 'pebble';
+        if (mineral) {
+          obj.scale.multiplyScalar(rock.size);
+          obj.scale.x *= 0.83 + 0.34 * grassHash(Math.floor(p.x * 19), Math.floor(p.z * 19), s.seed + 4);
+          obj.scale.z *= 0.8 + 0.4 * grassHash(Math.floor(p.x * 19), Math.floor(p.z * 19), s.seed + 6);
+        }
         obj.updateMatrix();
         mesh.setMatrixAt(i, obj.matrix);
-        mesh.setColorAt(i, p.tint.clone().multiply(color));
+        const tint = mineral ? new THREE.Color() : p.tint.clone();
+        if (mineral) {
+          const v = ((grassHash(Math.floor(p.x * 17), Math.floor(p.z * 17), s.seed + 5) - 0.5) * rock.variation) / 100;
+          tint.setRGB(1 + v * 1.25, 1 + v, 1 + 0.61 * v);
+        }
+        mesh.setColorAt(i, tint.multiply(color));
       });
       mesh.name = kind;
       mesh.userData = { ignorePlacementRaycast: true, range };
       mesh.raycast = () => {};
-      mesh.castShadow = !['litter', 'lily', 'flowers', 'moss', 'wheat'].includes(kind);
+      mesh.castShadow = !['pebble', 'litter', 'lily', 'flowers', 'moss', 'wheat'].includes(kind);
+      mesh.customDepthMaterial = this.shadowMaterials.get(mat);
       mesh.receiveShadow = true;
       this.lods.set(mesh, { near, mid });
       out.push(mesh);
@@ -251,7 +355,8 @@ export class NaturalElements {
         items = [];
         for (const item of all) {
           const ez =
-            s.treeStyle === 'ez' || grassHash(Math.floor(item.x * 17), Math.floor(item.z * 17), s.seed + 90) < s.ezRatio;
+            s.treeStyle === 'ez' ||
+            grassHash(Math.floor(item.x * 17), Math.floor(item.z * 17), s.seed + 90) < s.ezRatio;
           (ez ? selected : items).push(item);
         }
         if (selected.length) {
@@ -263,9 +368,19 @@ export class NaturalElements {
         }
       }
       if (!items.length) continue;
-      const small = ['litter', 'moss', 'lily', 'flowers', 'wheat', 'reeds', 'roots'].includes(kind);
-      const simplify = isTree || ['bush', 'reeds', 'wheat', 'crystals', 'basalt', 'stalactite'].includes(kind);
-      const material = kind === 'stone' ? this.stone : kind === 'crystals' ? this.crystal : this.solid;
+      const small = ['pebble', 'litter', 'moss', 'lily', 'flowers', 'wheat', 'reeds', 'roots'].includes(kind);
+      const simplify =
+        isTree ||
+        ['stone', 'pebble', 'bamboo', 'bush', 'reeds', 'wheat', 'crystals', 'basalt', 'stalactite'].includes(kind);
+      const flexible = isTree || ['bamboo', 'flowers', 'wheat', 'reeds', 'bush'].includes(kind);
+      const material =
+        kind === 'stone' || kind === 'pebble'
+          ? this.stone
+          : kind === 'crystals'
+            ? this.crystal
+            : flexible
+              ? this.flexible
+              : this.solid;
       emit(
         kind,
         items,
@@ -281,10 +396,7 @@ export class NaturalElements {
   update(mesh: THREE.InstancedMesh, distance: number, s: TerrainSettings) {
     mesh.visible = distance < mesh.userData.range;
     const lod = this.lods.get(mesh)!;
-    const next =
-      (s.biome === 'classic' && s.treeStyle === 'polygon') || distance < Math.min(24, s.grassMaxDistance * 0.54)
-        ? lod.near
-        : lod.mid;
+    const next = distance < Math.min(24, s.grassMaxDistance * 0.54) ? lod.near : lod.mid;
     if (mesh.geometry !== next) {
       mesh.geometry = next;
       mesh.boundingSphere = null;
@@ -296,6 +408,9 @@ export class NaturalElements {
     for (const shape of this.shapes.values()) shape.dispose();
     this.shapes.clear();
     this.solid.dispose();
+    this.flexible.dispose();
+    for (const material of this.shadowMaterials.values()) material.dispose();
+    this.shadowMaterials.clear();
     this.crystal.dispose();
     this.bark.dispose();
     this.leaves.map?.dispose();

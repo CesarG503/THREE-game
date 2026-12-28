@@ -71,6 +71,7 @@ export class RoomDaySync {
   }
 
   get linked() { return !!this.plan?.linked && this.state?.status !== "stopped" }
+  get weatherSeconds() { return this.state && this.state.status !== "stopped" ? this.elapsed : undefined }
   get status() { return this.state?.status }
   get activeBlocks() { return this.linked ? this.plan?.blocks : undefined }
 

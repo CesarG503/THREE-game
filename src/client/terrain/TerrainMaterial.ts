@@ -1,3 +1,4 @@
+import { surfaceWeather, wetGround } from '../weather/SurfaceWeather';
 import * as THREE from 'three';
 import { TERRAIN_LAYERS } from './TerrainField';
 import type { TerrainSettings } from './TerrainSettings';
@@ -8,6 +9,7 @@ const SIZE = 512;
 export function terrainMaps(s:TerrainSettings) {
   const maps:string[]=[...TERRAIN_LAYERS];
   switch(s.biome) {
+    case 'jungle':
     case 'wetlands': maps[0]='track';maps[4]='scree';break;
     case 'savanna': maps[0]='dry';maps[2]='cliff';break;
     case 'fields': maps[0]='track';maps[7]='grass';break;
@@ -111,10 +113,10 @@ export class TerrainMaterial extends THREE.MeshStandardMaterial {
   private loaded = '';
   private released = false;
 
-  constructor() {
+  constructor(precipitation = {value:new THREE.Vector4()}) {
     super();
     this.onBeforeCompile = shader => {
-      Object.assign(shader.uniforms, { terrainAlbedo:this.albedo, terrainSurface:this.surface, terrainTint:this.tint, basalt:this.basalt, sandstone:this.sandstone, landSeed:this.landSeed });
+      Object.assign(shader.uniforms, { precipitation,terrainAlbedo:this.albedo, terrainSurface:this.surface, terrainTint:this.tint, basalt:this.basalt, sandstone:this.sandstone, landSeed:this.landSeed });
       shader.vertexShader = `
         attribute vec4 splat0, splat1;
         varying vec4 vSplat0, vSplat1;
@@ -129,14 +131,14 @@ export class TerrainMaterial extends THREE.MeshStandardMaterial {
           vSplat0 = splat0; vSplat1 = splat1;
           vLandPosition = position; vLandNormal = normal;
         #endif`);
-      shader.fragmentShader = fragment + shader.fragmentShader
-        .replace('#include <color_fragment>', 'Ground groundSample = terrainBlend(); diffuseColor.rgb *= groundSample.color;\n#include <color_fragment>')
+      shader.fragmentShader = surfaceWeather + fragment + shader.fragmentShader
+        .replace('#include <color_fragment>', wetGround)
         .replace('#include <emissivemap_fragment>', `
           if (basalt>0.5) {
             float heat = lava(vLandPosition) * clamp(vSplat0.x+vSplat0.z+vSplat1.x,0.0,1.0);
             totalEmissiveRadiance += vec3(3.8*heat,0.52*heat*heat,0.032*heat);
           }`)
-        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(groundSample.rough, 0.21, 1.0);')
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(groundSample.rough, 0.09, 1.0);')
         .replace('#include <normal_fragment_maps>', `
           vec3 perturb = mat3(viewMatrix) * groundSample.detail;
           normal = normalize(normal + (perturb - normal*dot(normal,perturb))*0.84);`)

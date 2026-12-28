@@ -1,3 +1,4 @@
+import { surfaceWeather } from '../weather/SurfaceWeather';
 import * as THREE from 'three';
 import { Water } from 'three/addons/objects/Water2.js';
 import { caveSection, FALL_Z, hasRiver, RIVER_PERIOD, riverWidth, riverX } from './BiomeProfiles';
@@ -70,7 +71,7 @@ function createSurface(s: TerrainSettings) {
   m.vertexShader =
     'attribute vec2 terrainWater; varying vec2 shore;\n' +
     m.vertexShader.replace('vUv = uv;', 'vUv = uv; shore = terrainWater;');
-  m.fragmentShader =
+  m.fragmentShader = surfaceWeather +
     'varying vec2 shore; uniform float level, opacityWater, coast;\n' +
     m.fragmentShader
       .replace(
@@ -85,8 +86,12 @@ function createSurface(s: TerrainSettings) {
         `
       vec3 submerged = mix(refractColor.rgb, color, clamp(0.24+depth*0.4,0.0,0.91));
       vec3 result = mix(submerged,reflectColor.rgb,reflectance);
+      vec2 wx=vUv*vec2(96.,-96.);
+      if(precipitation.x>0.0) result+=vec3(.31,.39,.42)*precipitation.x*dropRing(wx);
+      float chop=precipitation.z*sin(dot(wx,vec2(2.1,1.7))+precipitation.w*3.+normal.y*4.);
+      result*=1.+.11*chop;
       float edge = 1.0-smoothstep(0.015,0.12+coast*0.30,depth+normal.x*0.21);
-      result = mix(result, vec3(0.76,0.92,0.88), edge*(0.10+coast*0.68));
+      result = mix(result, vec3(0.76,0.92,0.88), edge*min(1.,0.10+coast*0.68+precipitation.z*0.42));
       gl_FragColor = vec4(result, opacityWater*smoothstep(0.05,0.5,shore.y)*smoothstep(0.0,0.10,depth));`,
       );
   return surface;
@@ -150,7 +155,7 @@ export class TerrainWater {
   private fallKey = '';
   private signature = '';
   private splash = new THREE.Vector3();
-  constructor(parent: THREE.Group) {
+  constructor(parent: THREE.Group,private precipitation={value:new THREE.Vector4()}) {
     parent.add(this.group);
     this.group.name = 'Agua y corrientes';
     this.group.userData.ignorePlacementRaycast = true;
@@ -167,6 +172,7 @@ export class TerrainWater {
       if (signature) this.water = createSurface(s);
     }
     if (!this.water) return;
+    this.water.material.uniforms.precipitation=this.precipitation;
     this.water.material.uniforms.color!.value.set(s.waterColor);
     this.water.material.uniforms.opacityWater!.value = s.waterOpacity;
     if (!hasRiver(s)) return;

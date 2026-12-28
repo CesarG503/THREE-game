@@ -3192,6 +3192,7 @@ export class ConstructionMenu {
     }
 
     refreshDayClock() {
+        this.terrainPanel?.reportWeather();
         const config = this.game.environmentConfig;
         const time = config.timeOfDay ?? 12;
         const state = config.selectedEnvironmentStateId;

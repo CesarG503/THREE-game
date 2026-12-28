@@ -1,3 +1,4 @@
+import type { WeatherManager } from '../weather/WeatherManager';
 import { shadowCentre, StillShadow } from "../map/StillShadow";
 import { DEFAULT_MAP_DISTANCE, mapViewDistance, MapVisualZones } from "../map/MapVisualZones";
 import { trackEngine } from "../platform/telemetry";
@@ -168,13 +169,32 @@ export class SceneManager {
       fog: false
     });
 
+    // Keep stars on the far plane even on small maps with short draw distances.
+    // Point diameter is in screen pixels and the same sky is seen by all peers.
+    starMaterial.onBeforeCompile = shader => {
+      shader.vertexShader = "varying float stellar;\n" + shader.vertexShader.replace(
+        "#include <project_vertex>", `
+          #include <project_vertex>
+          gl_Position.z = gl_Position.w;
+          stellar = smoothstep(300., 630., length(position));
+        `).replace("gl_PointSize = size;", "gl_PointSize = 1.35 + 2.25 * stellar * stellar;");
+      shader.fragmentShader = "varying float stellar;\n"+shader.fragmentShader.replace(
+        "#include <color_fragment>", `
+          vec2 d = gl_PointCoord - 0.5;
+          diffuseColor.a *= (0.35 + 0.65 * stellar) * (1. - smoothstep(.03,.27,dot(d,d)));
+          diffuseColor.rgb *= mix(vec3(.65,.8,1.),vec3(1.,.94,.79),stellar);
+        `);
+    };
+    starMaterial.sizeAttenuation=false;
     const starVertices = [];
+    let seed=49201;
+    const starRandom=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
     for (let i = 0; i < 2500; i++) {
-      const u = Math.random();
-      const v = Math.random();
+      const u = starRandom();
+      const v = starRandom();
       const theta = u * 2.0 * Math.PI;
       const phi = Math.acos(2.0 * v - 1.0);
-      const radius = 300 + Math.random() * 300;
+      const radius = 300 + starRandom() * 300;
       const x = radius * Math.sin(phi) * Math.cos(theta);
       let y = Math.abs(radius * Math.cos(phi)) + 30; // High elevated dome above player
       const z = radius * Math.sin(phi) * Math.sin(theta);
@@ -184,7 +204,8 @@ export class SceneManager {
     starGeometry.setAttribute("position", new THREE.Float32BufferAttribute(starVertices, 3));
     this.stars = new THREE.Points(starGeometry, starMaterial);
     this.stars.visible = false;
-    this.stars.renderOrder = -1;
+    this.stars.renderOrder = -930;
+    this.stars.frustumCulled=false;
     this.scene.add(this.stars);
   }
 
@@ -502,7 +523,7 @@ export class SceneManager {
     this.updateLightingAndSky(config);
   }
 
-  updateLightingAndSky(config: any, nextMidnight?: TimelineKeyframe) {
+  updateLightingAndSky(config: any, nextMidnight?: TimelineKeyframe, weather?: WeatherManager, seconds=0) {
     if (!config) return;
     this.savedDistance = mapViewDistance(config.viewDistance);
     this.savedLandscape = config.landscape3d ?? null;
@@ -591,7 +612,8 @@ export class SceneManager {
     }
 
     // Check if we need to enable Sky Shader
-    const isShaderSky = !skyOverride && (skyType === "shader" || lightMode === "cycle");
+    const weatherSky = weather?.profile?.atmosphere && ["day","night","sunset"].includes(skyType);
+    const isShaderSky = !skyOverride && (skyType === "shader" || lightMode === "cycle" || weatherSky);
     const isSkyboxTransitionManaged = !skyOverride && isDynamicCycle && interpolated && interpolated.transitionMode !== "instant"
       ? this.updateSkyboxTransition(interpolated.skyTypeFrom, interpolated.skyTypeTo, interpolated.transitionFactor ?? interpolated.factor ?? 0, skyRotRad)
       : false;
@@ -780,6 +802,11 @@ export class SceneManager {
     const visualTimeline = normalizeSolarVisualTimeline(config);
     const sunVisual = sampleSolarVisualPoints(visualTimeline.sun, solarTime);
     const moonVisual = sampleSolarVisualPoints(visualTimeline.moon, solarTime);
+    // Apply the transient layer after the timeline resets the lights, never to its saved keyframes.
+    const skyUniforms=this.sunMoonVisual.atmosphere.material.uniforms;
+    skyUniforms.climateSky.value.set(0,0,0,0);
+    if (this.stars) (this.stars.material as THREE.PointsMaterial).opacity=0.85;
+    weather?.update(this,seconds,!!skyOverride);
     this.sunMoonVisual.setState(this.sunVec, {
       enabled: config.enableSolarVisual !== false && visualConfig.showSunMoon !== false,
       useShaderSky: isShaderSky && !isSkyboxTransitionManaged,
@@ -802,12 +829,7 @@ export class SceneManager {
   updateShadowFollow(playerPos: any) {
     if (!playerPos) return;
 
-    // Follow player with stars dome so stars stay distant overhead in all directions
-    if (this.stars && this.stars.visible) {
-      this.stars.position.set(playerPos.x, playerPos.y, playerPos.z);
-    }
-
-    if (!this.dirLight || !this.dirLight.castShadow) return;
+    if (!this.dirLight) return;
 
     const renderDistance = this.currentRenderDistance || 100;
     const offsetDistance = Math.max(120, renderDistance * 1.5);
@@ -818,7 +840,7 @@ export class SceneManager {
       lightDirection = new THREE.Vector3().copy(this.sunVec).negate();
     }
     
-    const { shadow } = this.dirLight, centre = shadowCentre(playerPos, lightDirection, shadow.camera.right - shadow.camera.left, shadow.mapSize.x, this.shadowCentre);
+    const { shadow } = this.dirLight, centre = !this.dirLight.castShadow ? playerPos : shadowCentre(playerPos, lightDirection, shadow.camera.right - shadow.camera.left, shadow.mapSize.x, this.shadowCentre);
     this.dirLight.position.copy(lightDirection).multiplyScalar(offsetDistance).add(centre);
     this.dirLight.target.position.copy(centre);
     this.dirLight.target.updateMatrixWorld();
@@ -839,6 +861,7 @@ export class SceneManager {
       });
     }
     this.sunMoonVisual.updateCameraPosition();
+    if(this.stars?.visible)this.stars.position.copy(this.camera.position);
     if (!this.stillShadow && this.dirLight) {
       const { still } = this.mapZones, kept = this.stillShadow = new StillShadow(this.renderer, this.dirLight, this.camera, () => still);
       still.skips = (camera) => kept.skips(camera);

@@ -1,3 +1,4 @@
+import { activeMix } from '../weather/BiomeManager';
 import { voxelHeight } from './TerrainSettings';
 import type { TerrainBounds, TerrainSettings, TerrainStroke } from './TerrainSettings';
 export const TERRAIN_LAYERS = ['dirt', 'grass', 'rock', 'sand', 'gravel', 'mud', 'snow', 'vegetation'] as const;
@@ -222,6 +223,8 @@ export class TerrainField {
       density = p.grassMask > 0.5 ? Math.max(density, p.grassMask) : Math.min(density, p.grassMask);
     }
     if (this.cutsAt(x,z).some(c => Math.hypot(x-c.x,p.height-c.height,z-c.z) < c.radius + s.grassClusterRadius)) return 0;
+    const mix=activeMix(s);
+    if(mix?.enabled) density*=mix.grass/100;
     return Math.max(0, Math.min(1, density * (1 - p.path * (1 - p.grass - p.vegetation))));
   }
   height(x: number, z: number) { return this.buckets.size ? this.sample(x,z).height : this.base(x,z); }

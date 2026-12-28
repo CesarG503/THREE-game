@@ -7,6 +7,8 @@ import type { Species } from './TreePrototypes';
 export type Shape =
   | ValleyKind
   | Species
+  | 'bamboo'
+  | 'pebble'
   | 'roots'
   | 'reeds'
   | 'lily'
@@ -68,6 +70,37 @@ export function natureShape(kind: Shape, mid = false) {
   const crown = (c: number, x: number, y: number, z: number, w: number, h: number) =>
     add(new THREE.IcosahedronGeometry(1, mid ? 0 : 1), c, x, y, z, w, h, w, 0.12, x + z);
   switch (kind) {
+    case 'bamboo':
+      for (let i = 0; i < 3; i++) {
+        const angle = i * 2.4,
+          x = 0.25 * Math.cos(angle),
+          z = 0.26 * Math.sin(angle),
+          h = 3.45 + 0.68 * i;
+        const stalk = new THREE.CylinderGeometry(0.048, 0.078, h, mid ? 4 : 7);
+        add(stalk, i === 1 ? 0x789b37 : 0x548431, x, h * 0.5 - 0.08, z);
+        for (let j = 1; j < 9; j++) {
+          const y = (h * j) / 9;
+          if (!mid) add(new THREE.CylinderGeometry(0.082, 0.075, 0.047, 6), 0xb7be69, x, y, z);
+          if (j < 4 || (mid && j % 2 === 0)) continue;
+          const spin = angle + j * 2.3;
+          for (let k = 0; k < (mid ? 1 : 3); k++) {
+            const a = spin + k * 0.46;
+            add(
+              new THREE.OctahedronGeometry(1),
+              k ? 0x749c34 : 0x9db842,
+              x + 0.29 * Math.cos(a),
+              y + 0.08,
+              z - 0.29 * Math.sin(a),
+              0.41,
+              0.018,
+              0.063,
+              0.43 - k * 0.29,
+              a,
+            );
+          }
+        }
+      }
+      break;
     case 'roots':
       for (let i = 0; i < 7; i++) {
         const a = (tau * i) / 7,
@@ -224,7 +257,18 @@ export function natureShape(kind: Shape, mid = false) {
             );
         if (crystal) {
           const cap = new THREE.ConeGeometry(0.19, 0.32, 6).translate(0, 1.325, 0);
-          add(mergeGeometries([geo, cap])!, 0xffffff, r * Math.cos(a), -0.08, r * Math.sin(a), size, size, size, -r, -a);
+          add(
+            mergeGeometries([geo, cap])!,
+            0xffffff,
+            r * Math.cos(a),
+            -0.08,
+            r * Math.sin(a),
+            size,
+            size,
+            size,
+            -r,
+            -a,
+          );
         } else
           add(
             geo,
@@ -261,7 +305,7 @@ export function natureShape(kind: Shape, mid = false) {
       crown(0x719041, 0, 0, 0, 0.86, kind === 'moss' ? 0.27 : 0.68);
       break;
     default:
-      return valleyShape(kind);
+      return valleyShape(kind === 'pebble' ? 'stone' : kind);
   }
   const result = mergeGeometries(parts)!;
   for (const g of parts) g.dispose();

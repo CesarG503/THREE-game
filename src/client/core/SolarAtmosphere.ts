@@ -1,3 +1,4 @@
+import { cloudFunctions, cloudLayer } from '../weather/WeatherSky';
 import * as THREE from "three";
 import { Sky } from "three/addons/objects/Sky.js";
 
@@ -15,6 +16,8 @@ export class SolarAtmosphere extends Sky {
     material.transparent = true;
     material.fog = false;
     Object.assign(material.uniforms, {
+      climateSky: { value: new THREE.Vector4() },
+      climateAir: { value: new THREE.Vector4() },
       fullSky: { value: false },
       solarEnabled: { value: true },
       solarRadius: { value: 0.008 },
@@ -28,6 +31,7 @@ export class SolarAtmosphere extends Sky {
       "vBetaR = totalRayleigh * max(0.0, rayleighCoefficient);"
     );
     material.fragmentShader = `
+      ${cloudFunctions}
       uniform bool fullSky;
       uniform bool solarEnabled;
       uniform float solarRadius;
@@ -69,6 +73,7 @@ export class SolarAtmosphere extends Sky {
             / max(alpha, 1e-6);
           gl_FragColor = vec4(color, solarEnabled ? alpha : 0.0);
         }
+        ${cloudLayer}
       `);
   }
 }

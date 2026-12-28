@@ -1,3 +1,5 @@
+import { WeatherManager } from '../weather/WeatherManager';
+import { surfaceWeather } from '../weather/SurfaceWeather';
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { normalizeTerrain, terrainBounds } from './TerrainSettings';
@@ -30,9 +32,10 @@ export class ProceduralTerrain {
   private fingerprint = '';
   private supports = new Map<string,{x:number; z:number; collider:RAPIER.Collider}>();
   private rebuildingColliders = new Map<string, RAPIER.Collider>();
-  private landMaterial = new TerrainMaterial();
-  private vegetation = new NaturalElements(this.landMaterial);
-  private hydrology=new TerrainWater(this.group);
+  readonly weather=new WeatherManager(this.group, (x,z)=>this.rainSurface(x,z), pos=>this.sheltered(pos));
+  private landMaterial = new TerrainMaterial(this.weather.surface);
+  private vegetation = new NaturalElements(this.landMaterial,this.weather.wind);
+  private hydrology=new TerrainWater(this.group,this.weather.surface);
   private natureJobs=new Map<Chunk,Generator<void,THREE.InstancedMesh[]>>();
   private dirty = new Set<string>();
   private layout = '';
@@ -50,26 +53,30 @@ export class ProceduralTerrain {
     this.group.name = 'procedural-terrain';
     scene.add(this.group);
     this.grass = new GrassStreaming(this.group,(x,z)=>this.chunks.has(`${Math.floor(x/this.settings.chunkSize)},${Math.floor(z/this.settings.chunkSize)}`),renderer,scene);
+    this.grass.material.uniforms.uBiomeWind=this.weather.wind.uniform;
     this.waterMaterial.onBeforeCompile = shader => {
+      shader.uniforms.precipitation=this.weather.surface;
       shader.uniforms.terrainTime = this.time;
       shader.uniforms.terrainWaveSpeed = this.waveSpeed;
       shader.uniforms.terrainWaterLevel = this.waterLevel;
       shader.vertexShader = 'attribute vec2 terrainWater; varying vec2 vTerrainWater; varying vec2 vTerrainXZ;\n' + shader.vertexShader;
       shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvTerrainWater = terrainWater; vTerrainXZ = position.xz;');
-      shader.fragmentShader = 'uniform float terrainTime; uniform float terrainWaveSpeed; uniform float terrainWaterLevel; varying vec2 vTerrainWater; varying vec2 vTerrainXZ;\n' + shader.fragmentShader;
+      shader.fragmentShader = surfaceWeather+'uniform float terrainTime; uniform float terrainWaveSpeed; uniform float terrainWaterLevel; varying vec2 vTerrainWater; varying vec2 vTerrainXZ;\n' + shader.fragmentShader;
       shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
         if (vTerrainWater.x >= terrainWaterLevel || vTerrainWater.y < 0.05) discard;
         float ripple = sin(vTerrainXZ.x * 0.7 + terrainTime * terrainWaveSpeed) * sin(vTerrainXZ.y * 0.55 - terrainTime * terrainWaveSpeed * 0.8);
-        diffuseColor.rgb *= 1.0 + ripple * 0.10;
+        diffuseColor.rgb *= 1.0 + ripple * (0.10+precipitation.z*0.13);
+        if(precipitation.x>0.) diffuseColor.rgb+=vec3(.34)*precipitation.x*dropRing(vTerrainXZ);
         diffuseColor.a *= smoothstep(0.05, 0.5, vTerrainWater.y) * smoothstep(0.0, 1.0, terrainWaterLevel - vTerrainWater.x);`);
     };
   }
   configure(raw: Partial<TerrainSettings> | null, environment: any) {
     const settings = normalizeTerrain(raw), bounds = terrainBounds(settings, environment);
+    this.weather.configure(settings);
     this.landMaterial.configure(settings);
-    const natureKeys = ['treeStyle','ezRatio','natureDensity','foliage','natureByLandscape','landscapeName'] as const;
+    const natureKeys = ['grassEnabled','mixtures','treeStyle','ezRatio','natureDensity','foliage','natureByLandscape','landscapeName'] as const;
     const natureChanged=natureKeys.some(k=>JSON.stringify(this.settings[k])!==JSON.stringify(settings[k]));
-    const landSettings = Object.fromEntries(Object.entries(settings).filter(([key]) => !natureKeys.some(k=>k===key) && key !== 'strokes' && (!key.startsWith('grass') || key==='grassEnabled') && !key.endsWith('Color')));
+    const landSettings = Object.fromEntries(Object.entries(settings).filter(([key]) => !natureKeys.some(k=>k===key) && key !== 'climates' && key !== 'strokes' && !key.startsWith('grass') && !key.endsWith('Color')));
     const layout = JSON.stringify([landSettings,bounds]);
     const fingerprint = JSON.stringify([layout,settings.strokes]);
     const delta = layout === this.layout ? changedCuts(this.settings,settings) : null;
@@ -233,6 +240,19 @@ export class ProceduralTerrain {
     this.stats.pendingSectors = [...wanted.keys()].filter(key=>!this.chunks.has(key)||this.dirty.has(key)).length;
   }
 
+  private sheltered(pos:THREE.Vector3) {
+    // Skip local precipitation under solid roofs and cave ceilings. Triggers and players never count as cover.
+    if(!this.world?.castRay)return false;
+    const mask=RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS;
+    return !!this.world.castRay(new RAPIER.Ray(pos,{x:0,y:1,z:0}),60,false,mask);
+  }
+  private rainSurface(x:number,z:number) {
+    const s=this.settings;
+    if(!this.chunks.has(`${Math.floor(x/s.chunkSize)},${Math.floor(z/s.chunkSize)}`))return null;
+    const h=this.surfaceHeight(x,z);
+    if(h===null)return null;
+    return s.waterEnabled&&h<s.waterLevel&&this.field.sample(x,z).water>0.1?s.waterLevel:h;
+  }
   surfaceHeight(x: number, z: number): number | null {
     if (!this.settings.enabled) return null;
     const b = this.bounds;
@@ -306,5 +326,5 @@ export class ProceduralTerrain {
       this.rebuildingColliders.clear();
     }
     for (const job of this.jobs.values()) job.return(undefined as never); this.jobs.clear(); for (const chunk of this.chunks.values()) this.remove(chunk); this.chunks.clear(); }
-  dispose() { this.clear(); this.vegetation.dispose(); this.landMaterial.dispose(); this.hydrology.dispose(); this.waterMaterial.dispose(); this.grass.dispose(); this.group.removeFromParent(); }
+  dispose() { this.clear(); this.weather.dispose(); this.vegetation.dispose(); this.landMaterial.dispose(); this.hydrology.dispose(); this.waterMaterial.dispose(); this.grass.dispose(); this.group.removeFromParent(); }
 }

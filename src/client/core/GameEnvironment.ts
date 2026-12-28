@@ -33,7 +33,9 @@ export function buildEnvironment(this: any) {
 export function updateEnvironmentLighting(this: any) {
 	if (!this.environmentConfig) return;
 	if (this.sceneManager && this.sceneManager.updateLightingAndSky) {
-		this.sceneManager.updateLightingAndSky(this.environmentConfig, this.dayCycle?.nextMidnight);
+		const weather = this.proceduralTerrain?.weather;
+		const seconds = weather?.profile ? this.roomDay?.weatherSeconds ?? (this.networkManager?.serverNow?.() ?? Date.now()) / 1000 : 0;
+		this.sceneManager.updateLightingAndSky(this.environmentConfig, this.dayCycle?.nextMidnight, weather, seconds);
 		// The player's slider starts from what this map asks for.
 		const slider = typeof document === "undefined" ? null : document.getElementById("graphics-render-distance") as HTMLInputElement | null, shown = slider && document.getElementById("graphics-render-distance-val");
 		if (slider && shown && this.sceneManager.currentRenderDistance === undefined) shown.textContent = slider.value = String(this.sceneManager.mapDistance);

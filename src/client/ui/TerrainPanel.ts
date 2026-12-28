@@ -1,3 +1,4 @@
+import { BiomePanel } from './BiomePanel';
 import { TerrainWorldEditor } from '../terrain/TerrainWorldEditor';
 import { applyLandscape, DEFAULT_TERRAIN, TERRAIN_PRESETS, minimumShovelRadius, normalizeTerrain, terrainBounds } from '../terrain/TerrainSettings';
 import type { TerrainSettings, TerrainTool } from '../terrain/TerrainSettings';
@@ -7,6 +8,7 @@ import { TerrainField, TERRAIN_LAYERS } from '../terrain/TerrainField';
 const controlStyle = 'background:#172329;color:#e5f1ee;border:1px solid #456059;border-radius:5px;padding:6px;min-width:0;';
 export class TerrainPanel {
   readonly element = document.createElement('section');
+  private ecosystem:BiomePanel;
   private landscapeHint = document.createElement('p');
   private preset = document.createElement('select');
   private controls = new Map<keyof TerrainSettings, HTMLInputElement | HTMLSelectElement>();
@@ -57,6 +59,7 @@ export class TerrainPanel {
       if(this.settings.strokes.some(s=>s.tool==='dig')) this.patch({strokes:this.settings.strokes.filter(s=>s.tool!=='dig')});
     });
     this.text(this.element,'La pala recorta el volumen donde haces clic. Regenerar excavaciones rellena los huecos de la pala y conserva tus demás trazos.');
+    this.ecosystem=new BiomePanel(this.section('Clima y naturaleza por bioma'),patch=>this.patch(patch));
     const extent = this.section('Extensión y rendimiento', true);
     this.select(extent, 'mode', 'Extensión del terreno', [['map','Tamaño del mapa'],['custom','Tamaño personalizado'],['infinite','Infinito alrededor del jugador y cámara']]);
     this.text(extent, 'Por defecto usa el ancho y largo del mapa. En mapas circulares o dibujados cubre su rectángulo envolvente. El modo infinito carga sectores cercanos y mantiene las reglas de paredes y muerte del mapa.');
@@ -263,9 +266,9 @@ export class TerrainPanel {
   }
   private patch(patch: Partial<TerrainSettings>) {
     const next={...this.settings,...patch};
-    if('treeStyle' in patch || 'ezRatio' in patch || 'natureDensity' in patch) {
-      const {landscapeName,treeStyle,ezRatio,natureDensity}=next;
-      if(landscapeName) next.natureByLandscape={...next.natureByLandscape,[landscapeName]:{treeStyle,ezRatio,natureDensity}};
+    if('grassEnabled' in patch || 'treeStyle' in patch || 'ezRatio' in patch || 'natureDensity' in patch) {
+      const {landscapeName,treeStyle,ezRatio,natureDensity,grassEnabled}=next;
+      if(landscapeName) next.natureByLandscape={...next.natureByLandscape,[landscapeName]:{treeStyle,ezRatio,natureDensity,grassEnabled}};
     }
     this.commit(next);
   }
@@ -285,11 +288,13 @@ export class TerrainPanel {
     if (!force && this.fingerprint === fingerprint) { if (this.previewDirty) this.draw(); return; }
     if (this.fingerprint && this.fingerprint !== fingerprint) { this.undo = []; this.redo = []; this.pending = null; }
     this.settings = settings; this.fingerprint = fingerprint;
+    this.ecosystem.refresh(settings);
     if(settings.landscapeName) this.preset.value=settings.landscapeName;
     const waterHint = settings.water2 && settings.waterEnabled
       ? ' La cascada nace en la orilla derecha cerca de Z = −16 m si el cauce tiene agua.' : '';
     this.landscapeHint.textContent=settings.biome==='caves'
       ? 'Desde el origen, camina hacia Z negativo junto al río. Apunta la pala al techo para abrir la bóveda.'+waterHint
+      : settings.biome==='jungle' ? 'Bambú, árboles y musgo acompañan el cauce.'+waterHint
       : settings.biome==='fields' ? 'Los cultivos siguen las parcelas y el camino bordea el río.'+waterHint
       : settings.biome==='coast' ? 'Desde el origen, avanza hacia X positivo para llegar al mar y hacia X negativo para subir al acantilado.'
       : '';
@@ -304,6 +309,13 @@ export class TerrainPanel {
     this.undoButton.disabled = !this.undo.length; this.redoButton.disabled = !this.redo.length;
     this.status.textContent = `${settings.enabled ? 'Terreno activo' : 'Terreno desactivado'} · ${settings.strokes.length} marcas manuales guardadas`;
     this.draw();
+  }
+  private nextWeatherReport=0;
+  reportWeather(){
+    const now=performance.now();
+    if(now<this.nextWeatherReport)return;
+    this.nextWeatherReport=now+500;
+    this.ecosystem.report(this.game.proceduralTerrain?.weather?.current);
   }
   private fit() {
     const b = terrainBounds(this.settings,this.game.environmentConfig);

@@ -102,8 +102,10 @@ export class SunMoonVisual {
 
   updateCameraPosition() {
     const sunY = this.sunDirection.y;
+    const cover = this.atmosphere.material.uniforms.climateSky.value.y;
+    const transmission = 1 - 0.96 * cover * cover;
     const moonOpacity = this.enabled
-      ? (1 - THREE.MathUtils.smoothstep(sunY, -0.12, 0.08)) * 0.82
+      ? (1 - THREE.MathUtils.smoothstep(sunY, -0.12, 0.08)) * 0.82 * transmission
       : 0;
 
     this.atmosphere.visible = this.useShaderSky || this.enabled;
@@ -146,7 +148,7 @@ export class SunMoonVisual {
     this.sunGlow.position.copy(this.camera.position).addScaledVector(this.sunDirection, distance);
     this.sunGlow.quaternion.copy(this.camera.quaternion);
     this.sunGlow.setGlow(distance * uniforms.solarRadius.value,
-      sunVisibility * this.sunGlowIntensity * (0.55 + aerosol * 0.45) * uniforms.solarStrength.value,
+      sunVisibility * transmission * this.sunGlowIntensity * (0.55 + aerosol * 0.45) * uniforms.solarStrength.value,
       glowSpread, this.glowColor);
     this.moonGlow.position.copy(moonPos);
     this.moonGlow.quaternion.copy(this.camera.quaternion);

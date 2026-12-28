@@ -8,7 +8,8 @@ const SIZE = 512;
 // Each profile still occupies eight array slices. Aliases share the base material assets.
 export function terrainMaps(s:TerrainSettings) {
   const maps:string[]=[...TERRAIN_LAYERS];
-  switch(s.biome) {
+  switch(s.world.enabled?'desert':s.biome) {
+    case 'desert': maps[0]='dry';maps[2]='cliff';maps[3]='dune';maps[4]='scree';break;
     case 'jungle':
     case 'wetlands': maps[0]='track';maps[4]='scree';break;
     case 'savanna': maps[0]='dry';maps[2]='cliff';break;
@@ -37,6 +38,7 @@ const fragment = /* glsl */ `
   uniform highp sampler2DArray terrainSurface;
   uniform vec3 terrainTint[8];
   uniform float basalt, sandstone, landSeed;
+  varying vec4 vRegionTint;
   // Distance between the two nearest cell sites traces fissures in cooled lava.
   float lava(vec3 p) {
     vec2 uv = p.xz * 0.58 + vec2(landSeed, 0.18*p.y);
@@ -68,7 +70,12 @@ const fragment = /* glsl */ `
     vec4 base = textureGrad(terrainAlbedo,coord,dx,dy);
     vec3 packN = textureGrad(terrainSurface,coord,dx,dy).rgb;
     vec2 tangent = packN.rg * 2.0 - 1.0;
-    g.color += w * terrainTint[layer] * clamp(base.rgb / 0.4564,vec3(0.32),vec3(2.0));
+    #ifdef WORLD_BIOMES
+      vec3 tint=vRegionTint.a<0.?terrainTint[layer]:vRegionTint.rgb;
+    #else
+      vec3 tint=terrainTint[layer];
+    #endif
+    g.color += w * tint * clamp(base.rgb / 0.4564,vec3(0.32),vec3(2.0));
     g.detail += w * (u * tangent.x - v * tangent.y);
     g.rough += w * packN.b;
     g.ao += w * base.a;
@@ -95,6 +102,16 @@ const fragment = /* glsl */ `
     }
     float patches = sin(p.x*0.52 + sin(p.z*0.36))*sin(p.z*0.69-p.x*0.28);
     g.color *= (0.96 + 0.12*patches) * mix(0.81,1.0,g.ao);
+    // Fine wind ridges disappear smoothly below pixel resolution.
+    if(a.w>.015){
+      float wind=p.x*.84+p.z*.54;
+      float bend=sin(.65*p.z+.3*p.x)+.5*sin(.81*p.x-.42*p.z);
+      float phase=wind*29.+bend*3.+grain*.8;
+      float closeUp=1.-smoothstep(.035,.145,max(length(dx),length(dy)));
+      float ripple=sin(phase)*closeUp*a.w/total;
+      g.detail+=vec3(.84,0.,.54)*(.18*ripple);
+      g.color*=1.+.07*ripple;
+    }
     if (sandstone>0.5) {
       float strata=sin(p.y*2.64+patches*0.65+grain*0.8);
       g.color *= 1.0+0.16*strata*vSplat0.z;
@@ -119,10 +136,18 @@ export class TerrainMaterial extends THREE.MeshStandardMaterial {
       Object.assign(shader.uniforms, { precipitation,terrainAlbedo:this.albedo, terrainSurface:this.surface, terrainTint:this.tint, basalt:this.basalt, sandstone:this.sandstone, landSeed:this.landSeed });
       shader.vertexShader = `
         attribute vec4 splat0, splat1;
+        varying vec4 vRegionTint;
+        #ifdef WORLD_BIOMES
+          attribute vec4 regionTint;
+        #endif
         varying vec4 vSplat0, vSplat1;
         varying vec3 vLandPosition, vLandNormal;
       ` + shader.vertexShader.replace('#include <begin_vertex>',`
         #include <begin_vertex>
+        vRegionTint=vec4(-1.);
+        #if defined(WORLD_BIOMES) && !defined(USE_INSTANCING)
+          vRegionTint=regionTint;
+        #endif
         #ifdef USE_INSTANCING
           vSplat0 = vec4(0,0,1,0); vSplat1 = vec4(0);
           vLandPosition = (instanceMatrix*vec4(position,1.0)).xyz;
@@ -134,8 +159,9 @@ export class TerrainMaterial extends THREE.MeshStandardMaterial {
       shader.fragmentShader = surfaceWeather + fragment + shader.fragmentShader
         .replace('#include <color_fragment>', wetGround)
         .replace('#include <emissivemap_fragment>', `
-          if (basalt>0.5) {
-            float heat = lava(vLandPosition) * clamp(vSplat0.x+vSplat0.z+vSplat1.x,0.0,1.0);
+          float volcano=max(basalt,vRegionTint.a);
+          if (volcano>.005) {
+            float heat = volcano*lava(vLandPosition) * clamp(vSplat0.x+vSplat0.z+vSplat1.x,0.0,1.0);
             totalEmissiveRadiance += vec3(3.8*heat,0.52*heat*heat,0.032*heat);
           }`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(groundSample.rough, 0.09, 1.0);')
@@ -147,9 +173,14 @@ export class TerrainMaterial extends THREE.MeshStandardMaterial {
   }
 
   configure(s: TerrainSettings) {
+    if(Boolean(this.defines.WORLD_BIOMES)!==s.world.enabled){
+      if(s.world.enabled)this.defines.WORLD_BIOMES=1;
+      else delete this.defines.WORLD_BIOMES;
+      this.needsUpdate=true;
+    }
     TERRAIN_LAYERS.forEach((key,i) => this.tint.value[i]!.set(s[`${key}Color`]));
-    this.basalt.value=Number(s.biome==='volcanic');
-    this.sandstone.value=Number(s.biome==='mesas');
+    this.basalt.value=Number(!s.world.enabled&&s.biome==='volcanic');
+    this.sandstone.value=Number(!s.world.enabled&&s.biome==='mesas');
     this.landSeed.value=(s.seed%101)*0.39;
     const maps=terrainMaps(s), key=maps.join(',');
     if (!s.enabled || key===this.loaded || typeof document === 'undefined') return;

@@ -1,5 +1,7 @@
 import { activeMix } from '../weather/BiomeManager';
-import { voxelHeight } from './TerrainSettings';
+import { WorldSampler, desertHeight } from './WorldBiomes';
+import type { Region } from './WorldBiomes';
+import { voxelHeight,applyLandscape } from './TerrainSettings';
 import type { TerrainBounds, TerrainSettings, TerrainStroke } from './TerrainSettings';
 export const TERRAIN_LAYERS = ['dirt', 'grass', 'rock', 'sand', 'gravel', 'mud', 'snow', 'vegetation'] as const;
 import { lerp, smooth, perlin } from './TerrainNoise';
@@ -9,7 +11,27 @@ import { biomeHeight, biomeWeights, caveSection, plot, riverX, riverWidth } from
 export class TerrainField {
   private buckets = new Map<string, TerrainStroke[]>();
   private cuts = new Map<string, TerrainStroke[]>();
+  private sampler?:WorldSampler;
+  private hasCaves=false;
+  private children=new Map<TerrainSettings,TerrainField>();
   constructor(public settings: TerrainSettings) {
+    if(settings.world.enabled){
+      const profiles=new Map<string,TerrainSettings>();
+      for(const name of Object.keys(settings.world.weights)){
+        const region=applyLandscape({...settings,strokes:[]},name);
+        // One sea plane and one protected spawn, independent of the chosen presets.
+        const shift=settings.waterLevel-region.waterLevel;
+        region.baseHeight+=shift; region.snowLine+=shift;
+        region.waterLevel=settings.waterLevel;
+        region.waterEnabled &&= settings.waterEnabled;
+        region.waterMode=settings.waterMode;
+        region.spawnPlateau=0;
+        if(region.biome==='caves')this.hasCaves=true;
+        profiles.set(name,region);
+        this.children.set(region,new TerrainField(region));
+      }
+      this.sampler=new WorldSampler(settings.world,settings.seed,profiles);
+    }
     for (const stroke of settings.strokes) {
       const rectangular = stroke.tool === 'rect_flatten' || stroke.tool === 'ramp';
       const dig = stroke.tool === 'dig';
@@ -31,8 +53,21 @@ export class TerrainField {
   cutsAt(x: number, z: number) {
     return this.cuts.get(`${Math.floor(x / 4)},${Math.floor(z / 4)}`) ?? [];
   }
+  regions(x:number,z:number) {
+    return this.sampler?.at(x,z,this.buckets.get(Math.floor(x/64)+','+Math.floor(z/64)));
+  }
+  cavity(x:number,z:number,regions?:Region[]){
+    if(!this.sampler)return caveSection(this.settings,x,z);
+    if(!this.hasCaves)return null;
+    regions??=this.regions(x,z)!;
+    const r=regions.find(r=>r.profile.biome==='caves'&&r.weight>.35);
+    if(!r)return null;
+    const c=caveSection(r.profile,x,z);
+    if(c)c.roof=lerp(c.floor,c.roof,smooth((r.weight-.35)/.55));
+    return c;
+  }
   // Positive inside solid ground. Subtract the union of the shovel's spheres.
-  density(x: number, y: number, z: number, height = this.height(x, z), cuts = this.cutsAt(x,z), cavity = caveSection(this.settings,x,z)) {
+  density(x: number, y: number, z: number, height = this.height(x, z), cuts = this.cutsAt(x,z), cavity = this.cavity(x,z)) {
     let value = height - y;
     if (cavity) value = Math.min(value, Math.max(cavity.floor-y, y-cavity.roof));
     for (const cut of cuts) {
@@ -45,8 +80,13 @@ export class TerrainField {
     const phase = this.settings.seed * 0.37;
     return 2.95 * (Math.sin(z * 0.114 + phase) - Math.sin(phase)) + 0.82 * Math.sin(z * 0.24);
   }
-  base(x: number, z: number): number {
+  base(x: number, z: number, regions=this.regions(x,z)): number {
     const s = this.settings;
+    if(regions) {
+      let h=0;
+      for(const {profile,weight} of regions)h+=weight*this.children.get(profile)!.base(x,z);
+      return s.spawnPlateau>0?lerp(s.spawnHeight,h,smooth((Math.hypot(x,z)/s.spawnPlateau-.45)/1.25)):h;
+    }
     if (s.height === 0 && !s.spawnPlateau) return s.baseHeight;
     let sum = 0, weight = 0, amplitude = 1, frequency = 1, dx = 0, dz = 0;
     for (let i = 0; i < s.octaves; i++) {
@@ -59,7 +99,8 @@ export class TerrainField {
       amplitude *= s.persistence; frequency *= s.lacunarity;
     }
     let height = s.baseHeight + (0.5 + sum / weight * 0.5) * s.height;
-    if (s.biome !== 'classic') height = biomeHeight(s,x,z,sum/weight);
+    if(s.biome==='desert') height=desertHeight(s,x,z,sum/weight);
+    else if (s.biome !== 'classic') height = biomeHeight(s,x,z,sum/weight);
     else if (s.valley) {
       // Cut a winding pass into the ridges. Offset shelves expose short rock faces.
       const lateral = Math.abs(x - this.trail(z));
@@ -82,7 +123,9 @@ export class TerrainField {
     return height;
   }
   sample(x: number, z: number) {
-    let height = this.base(x, z), water = this.settings.waterMode === 'sea' ? 1 : 0;
+    const regions=this.regions(x,z);
+    let height = this.base(x, z,regions), water = this.settings.waterMode === 'sea' ? 1 : 0;
+    if(regions&&water)water=regions.reduce((sum,r)=>sum+(r.profile.waterEnabled?r.weight:0),0);
     const paint = { dirt: 0, grass: 0, rock: 0, sand: 0, gravel: 0, mud: 0, snow: 0, vegetation: 0 };
     let grassMask: number | null = null;
     for (const stroke of this.buckets.get(`${Math.floor(x / 64)},${Math.floor(z / 64)}`) || []) {
@@ -133,15 +176,29 @@ export class TerrainField {
     }
     const s=this.settings;
     let path=0;
-    if(s.biome==='fields' || (s.valley && s.biome==='classic')) {
+    if(!regions && (s.biome==='fields' || (s.valley && s.biome==='classic'))) {
       const center=s.biome==='fields' ? Math.min(this.trail(z),riverX(s,z)-riverWidth(s)*1.55-1.8) : this.trail(z);
       path=1-smooth((Math.abs(x-center)-0.69-0.19*Math.sin(z*0.81))/1.04);
     }
-    return { height, water, ...paint, grassMask, path };
+    if(regions)for(const {profile,weight} of regions){
+      if(profile.biome==='fields'||profile.valley) {
+        const center=profile.biome==='fields'?Math.min(this.trail(z),riverX(profile,z)-riverWidth(profile)*1.55-1.8):this.trail(z);
+        path+=weight*(1-smooth((Math.abs(x-center)-.69-.19*Math.sin(z*.81))/1.04));
+      }
+    }
+    return { height, water, ...paint, grassMask, path, regions };
   }
 
   /** Same normalized splat weights for the mesh, painting preview and plant distribution. */
-  weights(x: number, y: number, z: number, slope: number, p = this.sample(x,z), exposed = 0) {
+  weights(x: number, y: number, z: number, slope: number, p = this.sample(x,z), exposed = 0):number[] {
+    if(this.sampler&&p.regions) {
+      const result=Array(8).fill(0);
+      for(const {profile,weight} of p.regions){
+        const a=this.children.get(profile)!.weights(x,y,z,slope,p,exposed);
+        for(let i=0;i<8;i++)result[i]+=a[i]!*weight;
+      }
+      return result;
+    }
     const s = this.settings;
     const n = perlin(x / 6, z / 6, s.seed + 812)[0];
     const moisture = smooth(0.45 + perlin(x / 12, z / 12, s.seed + 73)[0] * 1.65);
@@ -179,6 +236,14 @@ export class TerrainField {
     const s = this.settings;
     if (!s.grassEnabled) return 0;
     const p = cachedSample ?? this.sample(x, z);
+
+    if(this.sampler&&p.regions){
+      let density=0;
+      for(const {profile,weight} of p.regions){
+        density+=weight*this.children.get(profile)!.grassDensity(x,z,slope,bounds,p);
+      }
+      return density;
+    }
 
     // Underwater never grows grass (unless dried)
     if (s.waterEnabled && p.water > 0.25 && p.height < s.waterLevel + 0.05) return 0;

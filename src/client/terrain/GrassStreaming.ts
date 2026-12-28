@@ -59,13 +59,19 @@ export class GrassStreaming {
     this.settings = settings; this.bounds = bounds;
     const dataSettings = Object.fromEntries(Object.entries(settings).filter(([key])=>!shaderKeys.has(key)));
     const mix=activeMix(settings);
-    const signature = JSON.stringify([dataSettings,bounds,mix?.enabled?mix.grass:100]);
+    const {flora,tumbleweeds,...regionLayout}=settings.world;
+    dataSettings.world=regionLayout;
+    const grass=settings.world.enabled?Object.keys(settings.world.weights).map(k=>[
+      settings.mixtures[k]?.enabled?settings.mixtures[k]?.grass:100,settings.natureByLandscape[k]?.grassEnabled
+    ]):mix?.enabled?mix.grass:100;
+    const signature = JSON.stringify([dataSettings,bounds,grass]);
     const u=this.material.uniforms;
     u.uWindSpeed.value=settings.grassWindSpeed;u.uWindSize.value=settings.grassWindSize;u.uWindDisplacement.value=settings.grassWindDisplacement;u.uUpBias.value=settings.grassUpBias;
     u.uColorA.value.set(settings.grassColorA);u.uColorB.value.set(settings.grassColorB);u.uBaseDarkness.value=settings.grassBaseDarkness;u.uColorSamples.value=settings.grassColorSamples;
     u.uHeight.value.set(settings.grassHeightMin,settings.grassHeightMax);u.uWidth.value.set(settings.grassWidthMin,settings.grassWidthMax);u.uClusterRadius.value=settings.grassClusterRadius;u.uBlades.value=settings.grassBladesPerPoint;
     if(signature===this.signature) { for(const tile of this.tiles.values()) this.expandBounds(tile); return; }
     this.minY=Math.min(settings.baseHeight-settings.height,settings.spawnHeight);this.maxY=Math.max(settings.baseHeight+settings.height*2,settings.spawnHeight);
+    if(settings.world.enabled){this.minY=Math.min(this.minY,settings.waterLevel-55);this.maxY=Math.max(this.maxY,settings.waterLevel+160);}
     for(const stroke of settings.strokes){if((stroke.tool==='raise'||stroke.tool==='mountain'))this.maxY+=stroke.strength;if(stroke.tool==='lower')this.minY-=stroke.strength;if((stroke.tool==='flatten'||stroke.tool==='rect_flatten'||stroke.tool==='ramp'||stroke.tool==='lake')){this.minY=Math.min(this.minY,stroke.height-(stroke.tool==='lake'?stroke.strength:0),stroke.endHeight??stroke.height);this.maxY=Math.max(this.maxY,stroke.height,stroke.endHeight??stroke.height);}}
     this.signature=signature;this.revision++;
     if (cuts?.length) {

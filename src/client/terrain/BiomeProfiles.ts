@@ -154,6 +154,11 @@ export function biomeWeights(
     bank = flat * shore;
   const variation = smooth(0.46 + 1.65 * n);
   switch (s.biome) {
+    case 'desert': {
+      const stone=rock*.75, gravel=flat*Math.pow(variation,5)*.1;
+      const clay=flat*.12*moisture, green=bank*.39;
+      return [clay,green,stone,1-stone-clay-gravel-green,gravel,0,0,0];
+    }
     case 'jungle':
     case 'wetlands':
       return [0, dry * 0.32, rock, 0, 0, bank + dry * 0.24 * moisture, 0, dry * (0.68 - 0.24 * moisture)];

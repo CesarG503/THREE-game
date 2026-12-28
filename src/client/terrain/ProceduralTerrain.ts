@@ -11,12 +11,12 @@ import { TerrainWater } from './TerrainWater';
 import { TerrainMaterial } from './TerrainMaterial';
 import { GrassStreaming } from './GrassStreaming';
 
-function changedCuts(before: TerrainSettings, after: TerrainSettings) {
+function changedLocalStrokes(before: TerrainSettings, after: TerrainSettings) {
   const a = before.strokes, b = after.strokes;
   let first = 0;
   while (first < a.length && first < b.length && JSON.stringify(a[first]) === JSON.stringify(b[first])) first++;
   const delta = a.slice(first).concat(b.slice(first));
-  return delta.every(t => t.tool === 'dig') ? delta : null;
+  return delta.every(t => t.tool === 'dig'||t.tool==='biome') ? delta : null;
 }
 
 type Chunk = { cx: number; cz: number; bounds:TerrainBounds; foliage: THREE.InstancedMesh[]; mesh: THREE.Mesh; water: THREE.Mesh; collider?: RAPIER.Collider };
@@ -32,7 +32,7 @@ export class ProceduralTerrain {
   private fingerprint = '';
   private supports = new Map<string,{x:number; z:number; collider:RAPIER.Collider}>();
   private rebuildingColliders = new Map<string, RAPIER.Collider>();
-  readonly weather=new WeatherManager(this.group, (x,z)=>this.rainSurface(x,z), pos=>this.sheltered(pos));
+  readonly weather=new WeatherManager(this.group, (x,z)=>this.rainSurface(x,z), pos=>this.sheltered(pos),()=>this.field,()=>this.player);
   private landMaterial = new TerrainMaterial(this.weather.surface);
   private vegetation = new NaturalElements(this.landMaterial,this.weather.wind);
   private hydrology=new TerrainWater(this.group,this.weather.surface);
@@ -75,15 +75,18 @@ export class ProceduralTerrain {
     this.weather.configure(settings);
     this.landMaterial.configure(settings);
     const natureKeys = ['grassEnabled','mixtures','treeStyle','ezRatio','natureDensity','foliage','natureByLandscape','landscapeName'] as const;
-    const natureChanged=natureKeys.some(k=>JSON.stringify(this.settings[k])!==JSON.stringify(settings[k]));
+    const natureChanged=settings.world.flora!==this.settings.world.flora||natureKeys.some(k=>JSON.stringify(this.settings[k])!==JSON.stringify(settings[k]));
     const landSettings = Object.fromEntries(Object.entries(settings).filter(([key]) => !natureKeys.some(k=>k===key) && key !== 'climates' && key !== 'strokes' && !key.startsWith('grass') && !key.endsWith('Color')));
+    const {flora,tumbleweeds,...regionLayout}=settings.world;
+    landSettings.world=regionLayout;
     const layout = JSON.stringify([landSettings,bounds]);
     const fingerprint = JSON.stringify([layout,settings.strokes]);
-    const delta = layout === this.layout ? changedCuts(this.settings,settings) : null;
+    const delta = layout === this.layout ? changedLocalStrokes(this.settings,settings) : null;
     this.grass.configure(settings,bounds,delta);
     this.waterMaterial.color.set(settings.waterColor); this.waterMaterial.opacity = settings.waterOpacity;
     if (fingerprint === this.fingerprint) {
-      this.settings = settings; this.field.settings = settings;
+      this.settings = settings; if(natureChanged&&settings.world.enabled)this.field=new TerrainField(settings);
+      else this.field.settings = settings;
       this.hydrology.configure(this.field,this.bounds);
       if(natureChanged) for(const chunk of this.chunks.values()) this.queueNature(chunk);
       return false;
@@ -168,7 +171,7 @@ export class ProceduralTerrain {
     if (!this.settings.enabled) return;
     const started = performance.now();
     this.camera.copy(camera as THREE.Vector3); this.player.copy(player as THREE.Vector3); this.hasFocus = true;
-    this.time.value += Math.min(dt, 0.1);
+    this.time.value = this.weather.seconds!==undefined?this.weather.seconds%3600:this.time.value+Math.min(dt,0.1);
     const s = this.settings, wanted = new Map<string, { x: number; z: number; priority: number }>();
     const add = (focus: { x: number; z: number }, radius: number, priority: number) => {
       const cx = Math.floor(focus.x / s.chunkSize), cz = Math.floor(focus.z / s.chunkSize);
@@ -228,8 +231,8 @@ export class ProceduralTerrain {
     }
     this.stats.pendingNature=this.natureJobs.size;
     for (const chunk of this.chunks.values()) {
-      const distance = Math.hypot(Math.max(0,Math.abs(player.x-(chunk.cx+0.5)*s.chunkSize)-s.chunkSize/2),
-        Math.max(0,Math.abs(player.z-(chunk.cz+0.5)*s.chunkSize)-s.chunkSize/2));
+      const distance = Math.hypot(Math.max(0,Math.abs(camera.x-(chunk.cx+0.5)*s.chunkSize)-s.chunkSize/2),
+        Math.max(0,Math.abs(camera.z-(chunk.cz+0.5)*s.chunkSize)-s.chunkSize/2));
       for (const mesh of chunk.foliage) {
         this.vegetation.update(mesh,distance,s);
       }
@@ -263,11 +266,12 @@ export class ProceduralTerrain {
     const s = this.settings, b = this.bounds;
     const x0 = Math.max(cx * s.chunkSize, b?.minX ?? -Infinity), x1 = Math.min((cx + 1) * s.chunkSize, b?.maxX ?? Infinity);
     const z0 = Math.max(cz * s.chunkSize, b?.minZ ?? -Infinity), z1 = Math.min((cz + 1) * s.chunkSize, b?.maxZ ?? Infinity);
-    const {positions:pos,normals,indices,splat0,splat1,waterPos,waterInfo,waterIndices} =
+    const {positions:pos,normals,indices,regionTint,splat0,splat1,waterPos,waterInfo,waterIndices} =
       yield* buildTerrainVolume(this.field,{minX:x0,maxX:x1,minZ:z0,maxZ:z1});
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position',new THREE.BufferAttribute(pos,3));
     geometry.setAttribute('normal',new THREE.BufferAttribute(normals,3));
+    if(regionTint.length)geometry.setAttribute('regionTint',new THREE.BufferAttribute(regionTint,4,true));
     geometry.setAttribute('splat0',new THREE.BufferAttribute(splat0,4));
     geometry.setAttribute('splat1',new THREE.BufferAttribute(splat1,4));
     geometry.setIndex(new THREE.BufferAttribute(indices,1));

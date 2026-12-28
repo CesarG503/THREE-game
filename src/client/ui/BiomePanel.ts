@@ -98,9 +98,10 @@ export class BiomePanel {
     this.snapshot = sig;
     this.draw();
   }
-  report(w?: Weather) {
+  report(w?: Weather,location?:string) {
     if (!this.status?.isConnected || !w || !this.root.closest('details')?.open) return;
     const text = [
+      ...(this.settings.world.enabled && location ? ['Aquí · '+location] : []),
       skies[w.mode],
       Math.round(w.temperature) + ' °C',
       Math.round(100 * w.humidity) + ' % HR',

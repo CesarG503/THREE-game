@@ -221,6 +221,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	}
 
 	const dayDefaults = {
+        celestial:undefined,
 		dayNightProfiles: undefined, dayNightTimeline: undefined, activeTimelineProfileId: undefined,
 		selectedEnvironmentStateId: undefined, dayCycleMode: "single", timeOfDay: undefined,
 		isCycleSimulating: false, enableDayNightCycle: false, cycleSpeed: 0.05

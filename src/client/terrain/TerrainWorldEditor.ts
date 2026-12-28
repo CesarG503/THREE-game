@@ -4,7 +4,7 @@ import { TerrainShovel } from './TerrainShovel';
 import { minimumShovelRadius, type TerrainTool } from './TerrainSettings';
 interface Brush { tool:TerrainTool;radius:number;strength:number;height:number;blend:number;endHeight:number }
 interface Actions {
-  tools:[TerrainTool,string][];get:()=>Brush;set:(values:Partial<Brush>)=>void;
+  biome:()=>HTMLSelectElement;tools:[TerrainTool,string][];get:()=>Brush;set:(values:Partial<Brush>)=>void;
   begin:()=>void;point:(x:number,z:number,y?:number)=>void;end:()=>void;cancel:()=>void;undo:()=>void;redo:()=>void;
 }
 export class TerrainWorldEditor {
@@ -59,17 +59,26 @@ export class TerrainWorldEditor {
     const generalHelp = help.textContent;
     const labels: HTMLLabelElement[] = [];
     const select=document.createElement('select');select.style.cssText=controlStyle;select.setAttribute('aria-label','Herramienta 3D');for(const[v,l]of this.actions.tools)select.add(new Option(l,v));select.value=this.actions.get().tool;
+    const region=document.createElement('select');region.style.cssText=controlStyle;
+    region.setAttribute('aria-label','Bioma 3D');
+    region.onchange=()=>{this.cancel();const target=this.actions.biome();target.value=region.value;target.dispatchEvent(new Event('change'));region.blur();};
     const syncTool = () => {
+      region.hidden=select.value!=='biome';
+      if(!region.hidden){
+        const target=this.actions.biome();
+        region.replaceChildren(...Array.from(target.options,o=>new Option(o.text,o.value)));
+        region.value=target.value;
+      }
       const digging = select.value === 'dig';
       help.textContent = digging ? 'Pala · Clic para cavar · Arrastra para abrir una zanja · Esc para salir' : generalHelp;
-      labels.forEach((label,i) => label.hidden = digging && i > 0);
+      labels.forEach((label,i) => label.hidden = (digging && i > 0)||(!region.hidden&&i>1));
       const radius = labels[0]!.querySelector('input')!;
       radius.min = digging ? String(minimumShovelRadius(this.game.proceduralTerrain.settings)) : '1';
       radius.max = digging ? '64' : '500';
       radius.step = digging ? '0.05' : '0.5';
       radius.value = String(this.actions.get().radius);
     };
-    select.onchange=()=>{this.cancel();this.actions.set({tool:select.value as TerrainTool});syncTool();select.blur();};bar.append(select);
+    select.onchange=()=>{this.cancel();this.actions.set({tool:select.value as TerrainTool});syncTool();select.blur();};bar.append(select,region);
     for(const [key,label,min,max]of [['radius','Radio',1,500],['strength','Fuerza / profundidad',0.1,100],['height','Altura inicial',-2000,2000],['endHeight','Altura final',-2000,2000],['blend','Borde suave',0.1,200]] as const){
       const wrap=document.createElement('label');wrap.textContent=label+' ';const input=document.createElement('input');input.type='number';input.style.cssText=controlStyle+'width:65px;';input.setAttribute('aria-label',label+' 3D');input.value=String(this.actions.get()[key]);input.min=String(min);input.max=String(max);input.step='0.5';input.onchange=()=>{const v=Number(input.value);if(Number.isFinite(v)){this.cancel();this.actions.set({[key]:Math.max(Number(input.min),Math.min(Number(input.max),v))});input.value=String(this.actions.get()[key]);}};wrap.append(input);labels.push(wrap);bar.append(wrap);
     }

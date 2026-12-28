@@ -1,3 +1,4 @@
+import {celestialSettings,moonPhase} from '../platform/CelestialSettings';
 import type { WeatherManager } from '../weather/WeatherManager';
 import { shadowCentre, StillShadow } from "../map/StillShadow";
 import { DEFAULT_MAP_DISTANCE, mapViewDistance, MapVisualZones } from "../map/MapVisualZones";
@@ -157,6 +158,7 @@ export class SceneManager {
     this.createStars();
   }
 
+  private stellarClock={value:new THREE.Vector2()};
   createStars() {
     const starGeometry = new THREE.BufferGeometry();
     const starMaterial = new THREE.PointsMaterial({
@@ -172,11 +174,13 @@ export class SceneManager {
     // Keep stars on the far plane even on small maps with short draw distances.
     // Point diameter is in screen pixels and the same sky is seen by all peers.
     starMaterial.onBeforeCompile = shader => {
-      shader.vertexShader = "varying float stellar;\n" + shader.vertexShader.replace(
+      shader.uniforms.stellarClock=this.stellarClock;
+      shader.vertexShader = "uniform vec2 stellarClock; varying float stellar;\n" + shader.vertexShader.replace(
         "#include <project_vertex>", `
           #include <project_vertex>
           gl_Position.z = gl_Position.w;
           stellar = smoothstep(300., 630., length(position));
+          stellar *= 1.-stellarClock.y*(.5+.5*sin(position.x+stellarClock.x*(1.2+stellar)));
         `).replace("gl_PointSize = size;", "gl_PointSize = 1.35 + 2.25 * stellar * stellar;");
       shader.fragmentShader = "varying float stellar;\n"+shader.fragmentShader.replace(
         "#include <color_fragment>", `
@@ -523,7 +527,7 @@ export class SceneManager {
     this.updateLightingAndSky(config);
   }
 
-  updateLightingAndSky(config: any, nextMidnight?: TimelineKeyframe, weather?: WeatherManager, seconds=0) {
+  updateLightingAndSky(config: any, nextMidnight?: TimelineKeyframe, weather?: WeatherManager, seconds=0, day=0) {
     if (!config) return;
     this.savedDistance = mapViewDistance(config.viewDistance);
     this.savedLandscape = config.landscape3d ?? null;
@@ -805,9 +809,18 @@ export class SceneManager {
     // Apply the transient layer after the timeline resets the lights, never to its saved keyframes.
     const skyUniforms=this.sunMoonVisual.atmosphere.material.uniforms;
     skyUniforms.climateSky.value.set(0,0,0,0);
+    skyUniforms.aridity.value=0;
     if (this.stars) (this.stars.material as THREE.PointsMaterial).opacity=0.85;
     weather?.update(this,seconds,!!skyOverride);
+    const celestial=celestialSettings(config.celestial);
+    this.stellarClock.value.set(seconds%3600,celestial.twinkle*.01);
+    if(this.stars){
+      (this.stars.material as THREE.PointsMaterial).opacity*=celestial.stars*.01;
+      this.stars.rotation.y=((day+solarTime/24)*.0172+solarTime*Math.PI/12)%(Math.PI*2);
+    }
     this.sunMoonVisual.setState(this.sunVec, {
+      celestial,phase:moonPhase(celestial,day,solarTime),seconds,
+      azimuth:THREE.MathUtils.degToRad(Number(config.solarPathAzimuthStart??90)),
       enabled: config.enableSolarVisual !== false && visualConfig.showSunMoon !== false,
       useShaderSky: isShaderSky && !isSkyboxTransitionManaged,
       skyTurbidity: visualConfig.skyTurbidity ?? 10,
@@ -836,8 +849,9 @@ export class SceneManager {
     
     let lightDirection = this.sunVec;
     if (this.sunVec.y < 0) {
-      // Invert light direction at night to act as moonlight coming from above ground
-      lightDirection = new THREE.Vector3().copy(this.sunVec).negate();
+      // The authored nocturnal light stays available below the lunar horizon.
+      const lunar=this.sunMoonVisual.moon;
+      lightDirection=lunar.visible&&lunar.direction.y>.06?lunar.direction:this.sunVec.clone().negate();
     }
     
     const { shadow } = this.dirLight, centre = !this.dirLight.castShadow ? playerPos : shadowCentre(playerPos, lightDirection, shadow.camera.right - shadow.camera.left, shadow.mapSize.x, this.shadowCentre);

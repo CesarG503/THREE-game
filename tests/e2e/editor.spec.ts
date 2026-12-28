@@ -4022,7 +4022,7 @@ test('day profiles, state camera overrides and signals follow match simulation',
   expect(errors).toEqual([]);
 });
 
-test('a late multiplayer player renders the shared day and shaders without repeating signals', async ({ page, context }) => {
+async function dayTestSocket(page:import('@playwright/test').Page) {
   const { WebSocket, WebSocketServer } = await import('ws');
   const { once } = await import('node:events');
   const { RoomManager } = await import('../../server/managers/RoomManager');
@@ -4068,6 +4068,15 @@ test('a late multiplayer player renders the shared day and shaders without repea
     }, 'ws://127.0.0.1:4178/test-day');
     await tab.waitForFunction(() => (window as any).game.networkManager.supportsRoomDay);
   };
+  return {connect,room,errors,close(){
+    for (const socket of server.clients) socket.terminate();
+    for (const d of room.days.values()) d.dispose();
+    server.close();
+  }};
+}
+
+test('a late multiplayer player renders the shared day and shaders without repeating signals', async ({ page, context }) => {
+  const {connect,room,errors,close}=await dayTestSocket(page);
   try {
     await connect(page);
     const viewer = await context.newPage();
@@ -4188,11 +4197,66 @@ test('a late multiplayer player renders the shared day and shaders without repea
       await expect.poll(()=>tab.evaluate(()=> (window as any).game.signals.filter((s:string)=>s==='abierto').length)).toBe(1);
     }
     expect(errors).toEqual([]);
-  } finally {
-    for (const socket of server.clients) socket.terminate();
-    for (const d of room.days.values()) d.dispose();
-    server.close();
-  }
+  } finally { close(); }
+});
+
+test('open world synchronizes a late player with the current weather, painted map and Moon',async({page,context})=>{
+  const {connect,errors,close}=await dayTestSocket(page);
+  try {
+    await connect(page);
+    const viewer = await context.newPage();
+    await viewer.routeWebSocket(/:4178\/\?token=/, socket => socket.send(JSON.stringify({ type: 'connected' })));
+    await viewer.route('**/api/**', route => route.fulfill({ json: {} }));
+    await viewer.route('**/play/E2E', route => route.fulfill({ contentType: 'text/html', body: html.replace("mode: 'editor'", "mode: 'play'") }));
+    await viewer.goto('/play/E2E', { waitUntil: 'domcontentloaded' });
+    await viewer.waitForFunction(() => !!(window as any).game?.environmentConfig);
+    await page.evaluate(()=>{
+      const g=(window as any).game;
+      g.loadMap({objects:[],gameConfig:{environmentCycle:{enabled:true,startHour:23.98},
+        sequences:[{type:'time_wait',duration:300,showTimer:true}]},environmentConfig:{
+          celestial:{sun:'anime',moon:'fantasy',phase:64,period:12,rays:false},
+          proceduralTerrain:{
+            enabled:true,mode:'custom',width:80,depth:80,spawnPlateau:54,spawnHeight:0,waterLevel:-4,resolution:24,seed:554,grassEnabled:false,foliage:false,
+            world:{enabled:true,weights:{Desierto:25,'Selva tropical':75},scale:29,warp:71},
+            strokes:[{tool:'biome',landscape:'Desierto',x:32,z:32,radius:12,height:0,strength:10}],
+            climates:{Desierto:{mode:'sand'},'Selva tropical':{mode:'storm'}}
+          },
+          cycleSpeed:.05
+      }});
+      g.constructionMenu.logicSystem.playConfig();
+    });
+    await page.waitForFunction(()=>(window as any).game.dayCycle?.day===1);
+    await connect(viewer);
+    await viewer.waitForFunction(()=>(window as any).game.dayCycle?.day===1);
+    await page.evaluate(()=>(window as any).game.constructionMenu.logicSystem.pauseConfig());
+    const read=async(tab:typeof page)=>{
+      await tab.waitForFunction(()=>(window as any).game.roomDay.status==='paused');
+      return tab.evaluate(()=>{
+        const g=(window as any).game;
+        g.updateEnvironmentLighting();
+        return {
+          world: g.proceduralTerrain.field.regions(32,32)?.map((r:any)=>[r.profile.landscapeName,r.weight]),
+          relief: g.proceduralTerrain.field.height(38,32),
+          weather: g.proceduralTerrain.weather.current?.mode,
+          lunarDirection:g.sceneManager.sunMoonVisual.moon.direction.toArray(),
+          styles:g.environmentConfig.celestial,
+          time:g.roomDay.weatherSeconds,
+          hour:g.environmentConfig.timeOfDay,
+          seed:g.proceduralTerrain.settings.seed,
+          strokes:g.proceduralTerrain.settings.strokes,
+          mix:g.proceduralTerrain.weather.current
+        };
+      });
+    };
+    const host=await read(page);
+    expect(host.world).toEqual([['Desierto',1]]);
+    expect(host.styles).toMatchObject({moon:'fantasy',sun:'anime',rays:false});
+    expect(['storm','sand']).toContain(host.weather);
+    expect(host.seed).toBe(554);
+    expect(host.time).toBeGreaterThan(0);
+    expect(await read(viewer)).toEqual(host);
+    expect(errors).toEqual([]);
+  } finally { close(); }
 });
 
 test('visual match graph edits links, drags, undoes, runs two lanes and saves a checkpoint', async ({ page }, info) => {
@@ -6471,5 +6535,55 @@ test('biome weather and rock settings round trip through the editor and Play wit
     const t=(window as any).game.proceduralTerrain;
     return t.weather.current?.mode==='storm'&&t.group.getObjectByName('bamboo')&&t.group.getObjectByName('Lluvia')?.visible;
   });
+  expect(errors).toEqual([]);
+});
+
+test('open world paints weighted regions, supports 3D and saves independent celestial styles', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/VALIDATE_STATUS|Shader Error|INVALID_OPERATION/.test(m.text()))errors.push(m.text())});
+  // Direct setup avoids racing the editor's initial keyboard focus under load.
+  const openSettings=()=>page.evaluate(()=>{
+    const menu=(window as any).game.constructionMenu;
+    if(!menu.isVisible)menu.toggle();
+  });
+  await openSettings();
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Entorno',{exact:true}).click();
+  const panel=menu.getByRole('region',{name:'Terreno procedural'});
+  await panel.getByLabel('Paisaje predefinido').selectOption('Desierto');
+  await panel.getByRole('button',{name:'Aplicar paisaje'}).click();
+  await expect(panel.getByLabel('Rodadoras con viento fuerte o tormenta')).toBeChecked();
+  await panel.getByLabel('Mundo abierto',{exact:true}).check();
+  await panel.getByLabel('Selva tropical',{exact:true}).check();
+  await panel.getByLabel('Peso de Selva tropical').fill('90');
+  await panel.getByLabel('Peso de Selva tropical').press('Tab');
+  await panel.getByLabel('Bioma del pincel').selectOption('Selva tropical');
+  await panel.getByRole('button',{name:'Pintar en mapa'}).click();
+  const canvas=panel.locator('canvas').first();
+  await canvas.click();
+  const read=()=>page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap().environmentConfig)));
+  const map=await read();
+  expect(map.proceduralTerrain.world.weights['Selva tropical']).toEqual(90);
+  expect(map.proceduralTerrain.strokes.at(-1)).toMatchObject({tool:'biome',landscape:'Selva tropical'});
+  await panel.getByRole('button',{name:'Pintar en 3D'}).click();
+  await expect(page.getByLabel('Bioma 3D',{exact:true})).toHaveValue('Selva tropical');
+  await page.getByLabel('Bioma 3D',{exact:true}).selectOption('Desierto');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#terrain-world-tools')).toHaveCount(0);
+  await openSettings();
+  const sun=menu.getByLabel('Estilo del Sol',{exact:true});
+  await sun.evaluate(el=>{for(let p=el.parentElement;p;p=p.parentElement)if(p instanceof HTMLDetailsElement)p.open=true});
+  for(const style of ['poly','anime','fantasy','realistic']){
+    await sun.selectOption(style);
+    await menu.getByLabel('Estilo de la Luna').selectOption(style);
+    await page.waitForFunction(s=>(window as any).game.environmentConfig.celestial.sun===s,style);
+  }
+  await menu.getByLabel('Rayos solares',{exact:true}).uncheck();
+  await menu.getByLabel('Fases con los días del juego').uncheck();
+  await menu.getByLabel('Fase inicial (%)').fill('25');
+  const saved=await read();
+  expect(saved.celestial).toMatchObject({sun:'realistic',phase:25,rays:false,autoPhase:false});
+  expect(saved.proceduralTerrain.strokes).toEqual(map.proceduralTerrain.strokes);
   expect(errors).toEqual([]);
 });

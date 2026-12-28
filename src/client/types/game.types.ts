@@ -62,6 +62,7 @@ export interface EnvironmentConfig {
 	solarVisualNoonSize?: number;
 	solarVisualSunsetSize?: number;
 	solarVisualMoonSize?: number;
+	celestial?: import("../platform/CelestialSettings").CelestialSettings;
 	solarVisualTimeline?: import("../platform/solarVisualTimeline").SolarVisualTimeline;
 	solarVisualSunGlowIntensity?: number;
 	solarVisualSunGlowSize?: number;

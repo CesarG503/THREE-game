@@ -71,6 +71,7 @@ export interface SavedMapData {
 		solarVisualNoonSize?: number;
 		solarVisualSunsetSize?: number;
 		solarVisualMoonSize?: number;
+		celestial?: import("./CelestialSettings").CelestialSettings;
 		solarVisualTimeline?: import("./solarVisualTimeline").SolarVisualTimeline;
 		solarVisualSunGlowIntensity?: number;
 		solarVisualSunGlowSize?: number;

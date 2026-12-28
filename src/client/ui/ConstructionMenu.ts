@@ -1,4 +1,6 @@
 // @ts-nocheck
+import {celestialSettings,lunarPosition,moonPhase} from '../platform/CelestialSettings';
+import { CelestialPanel } from './CelestialPanel';
 import { groupId, spawnName } from "../platform/matchProfiles";
 import { groupBadge, baseBadge } from "./SpawnBadges";
 import { spawnSettings } from "./SpawnSettings";
@@ -1946,6 +1948,12 @@ export class ConstructionMenu {
         rowSolarVisual.appendChild(labelSolarVisual);
         rowSolarVisual.appendChild(this.checkSolarVisual);
         rowSunPositionGroup.appendChild(rowSolarVisual);
+        this.celestialPanel=new CelestialPanel(celestial=>{
+            this.game.updateEnvironmentConfig({celestial});
+            this.drawSolarPathPreview();
+            if (this.game.networkManager?.collaborativeMode && !this.game.networkManager.editorSession) this.game.networkManager.broadcastMapSync(this.game.saveMap());
+        });
+        rowSunPositionGroup.appendChild(this.celestialPanel.element);
 
         const stateSolar = document.createElement("label");
         stateSolar.style.cssText = "display:flex;align-items:center;gap:8px;font-size:12px;color:#d1e3ea";
@@ -2807,17 +2815,31 @@ export class ConstructionMenu {
         };
     }
 
+    celestialPath(body,config){
+        const settings=celestialSettings(config.celestial);
+        const angle=THREE.MathUtils.degToRad(config.solarPathAzimuthStart??90);
+        const sun=new THREE.Vector3();
+        return time=>{
+            const solar=calculateSolarCyclePosition(config,time);
+            if(body!=='moon')return solar;
+            sun.setFromSphericalCoords(1,THREE.MathUtils.degToRad(90-solar.sunElevation),THREE.MathUtils.degToRad(solar.sunAzimuth));
+            const orbit=lunarPosition(sun.x,sun.y,sun.z,moonPhase(settings,this.game.dayCycle?.day??0,time),angle);
+            return {sunElevation:THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(orbit.y,-1,1))),
+                sunAzimuth:(360+THREE.MathUtils.radToDeg(Math.atan2(orbit.x,orbit.z)))%360};
+        };
+    }
+
     pickSolarPathDragTarget(e: PointerEvent) {
         const config = this.game?.environmentConfig || {};
         const { x, y, layout } = this.getSolarPathPointerPoint(e);
         const editor = this.solarVisualEditor;
         if (!editor) return "time";
-        const sign = editor.body === "moon" ? -1 : 1;
+        const path=this.celestialPath(editor.body,config);
         let nearest = null;
         let distance = 14;
         editor.timeline[editor.body].forEach(point => {
-            const position = calculateSolarCyclePosition(config, point.time);
-            const d = Math.hypot(layout.toX(point.time) - x, layout.toY(position.sunElevation * sign) - y);
+            const position = path(point.time);
+            const d = Math.hypot(layout.toX(point.time) - x, layout.toY(position.sunElevation) - y);
             if (d < distance) { nearest = point; distance = d; }
         });
         if (nearest) {
@@ -2855,7 +2877,7 @@ export class ConstructionMenu {
         if (!ctx) return;
         const editor = this.solarVisualEditor;
         const body = editor?.body || "sun";
-        const sign = body === "moon" ? -1 : 1;
+        const path=this.celestialPath(body,config);
 
         const layout = this.getSolarPathCanvasLayout();
         const dpr = window.devicePixelRatio || 1;
@@ -2900,13 +2922,13 @@ export class ConstructionMenu {
             let started = false;
             for (let i = 0; i <= 144; i++) {
                 const time = (i / 144) * 24;
-                const solar = calculateSolarCyclePosition(config, time);
-                if ((solar.sunElevation * sign >= 0) !== day) {
+                const solar = path(time);
+                if ((solar.sunElevation >= 0) !== day) {
                     started = false;
                     continue;
                 }
                 const x = layout.toX(time);
-                const y = layout.toY(solar.sunElevation * sign);
+                const y = layout.toY(solar.sunElevation);
                 if (!started) {
                     ctx.moveTo(x, y);
                     started = true;
@@ -2925,9 +2947,9 @@ export class ConstructionMenu {
 
         const settings = normalizeSolarCycleSettings(config);
         const currentTime = config.timeOfDay !== undefined ? Number(config.timeOfDay) : 12;
-        const solarNow = calculateSolarCyclePosition(config, currentTime);
+        const solarNow = path(currentTime);
         const currentX = layout.toX(currentTime);
-        const currentY = layout.toY(solarNow.sunElevation * sign);
+        const currentY = layout.toY(solarNow.sunElevation);
         const pointVisual = editor ? sampleSolarVisualPoints(editor.timeline[body], currentTime) : null;
         const radius = Math.min(12, Math.max(4, 6 * (pointVisual?.size ?? 1)));
         const haloRadius = Math.min(48, radius * (1.4 + (pointVisual?.glowSize ?? 1) * 0.8));
@@ -2955,9 +2977,9 @@ export class ConstructionMenu {
         ctx.lineTo(currentX, layout.bottomY);
         ctx.stroke();
         editor?.timeline[body].forEach((point, index) => {
-            const position = calculateSolarCyclePosition(config, point.time);
+            const position = path(point.time);
             const x = layout.toX(point.time);
-            const y = layout.toY(position.sunElevation * sign);
+            const y = layout.toY(position.sunElevation);
             const selected = point.id === editor.selectedId;
             ctx.fillStyle = selected ? "#22d3ee" : point.color;
             ctx.strokeStyle = selected ? "#ffffff" : "#111827";
@@ -2974,8 +2996,8 @@ export class ConstructionMenu {
         });
 
         if (this.valSolarPathTime) this.valSolarPathTime.textContent = formatTimeOfDayHHMM(currentTime);
-        if (this.valSunElevation) this.valSunElevation.textContent = `${(solarNow.sunElevation * sign).toFixed(1)}°`;
-        if (this.valSunAzimuth) this.valSunAzimuth.textContent = `${((solarNow.sunAzimuth + (body === "moon" ? 180 : 0)) % 360).toFixed(0)}°`;
+        if (this.valSunElevation) this.valSunElevation.textContent = `${(solarNow.sunElevation).toFixed(1)}°`;
+        if (this.valSunAzimuth) this.valSunAzimuth.textContent = `${((solarNow.sunAzimuth) % 360).toFixed(0)}°`;
 
         if (this.solarPathControls) {
             Object.entries(this.solarPathControls).forEach(([key, control]: any) => {
@@ -3263,6 +3285,7 @@ export class ConstructionMenu {
             this.viewDistanceRow.slider.value = String(metres); this.viewDistanceRow.valSpan.textContent = `${metres} m`;
         }
 
+        this.celestialPanel?.refresh(config.celestial);
         if (this.checkSolarVisual) this.checkSolarVisual.checked = config.enableSolarVisual !== false;
         this.checkStateSolar.checked = selectedConfig.showSunMoon !== false;
         this.checkStateSolar.disabled = config.enableSolarVisual === false;

@@ -4,7 +4,8 @@ import { proceduralRock } from './ProceduralRock';
 import * as THREE from 'three';
 import { grassHash } from './GrassTileData';
 import { terrainSurface } from './TerrainVolume';
-import { caveSection, plot } from './BiomeProfiles';
+import { chooseRegion, oasisRadius } from './WorldBiomes';
+import { plot } from './BiomeProfiles';
 import { valleyInstances } from './ValleyFoliage';
 import { natureShape } from './NatureShapes';
 import { ezPrototype, leafTexture } from './TreePrototypes';
@@ -36,8 +37,10 @@ function* scatter(field: TerrainField, b: TerrainBounds): Generator<void, Map<Sh
     100,
     weights.reduce((a, b) => a + b, 0),
   );
-  if (!mix?.enabled && biome === 'classic' && s.valley) return new Map<Shape, Instance[]>(valleyInstances(field, b));
+  if (!s.world.enabled && !mix?.enabled && biome === 'classic' && s.valley)
+    return new Map<Shape, Instance[]>(valleyInstances(field, b));
   if (
+    !s.world.enabled &&
     !mix?.enabled &&
     biome === 'classic' &&
     ((s.treeStyle === 'polygon' && !s.natureByLandscape[s.landscapeName]) || !s.grassEnabled)
@@ -48,17 +51,22 @@ function* scatter(field: TerrainField, b: TerrainBounds): Generator<void, Map<Sh
     batches.get(type)!.push(item);
   };
   const gap =
-    Math.max(s.chunkSize / 32, biome === 'temperate' ? 1.98 : biome === 'savanna' ? 3.05 : 2.24) /
-    Math.sqrt(s.natureDensity);
+    Math.max(
+      s.chunkSize / 32,
+      s.world.enabled ? 2.24 : biome === 'temperate' ? 1.98 : biome === 'savanna' ? 3.05 : 2.24,
+    ) / Math.sqrt(s.natureDensity);
   for (let j = Math.floor(b.minZ / gap); j * gap < b.maxZ; j++) {
     yield;
     for (let i = Math.floor(b.minX / gap); i * gap < b.maxX; i++) {
-      const rng = (n: number) => grassHash(i, j, s.seed + n);
+      const rng = (n: number) => grassHash(i, j, field.settings.seed + n);
       const x = (i + 0.1 + 0.8 * rng(7)) * gap,
         z = (j + 0.1 + 0.8 * rng(13)) * gap;
       if (!inBounds(b, x, z) || Math.hypot(x, z) < 2.5) continue;
       const p = field.sample(x, z),
-        cavity = caveSection(s, x, z),
+        s = p.regions ? chooseRegion(p.regions, rng(201)) : field.settings,
+        biome = s.biome,
+        mix = activeMix(s),
+        cavity = field.cavity(x, z, p.regions),
         t = rng(1),
         a = rng(2);
       if (p.path > 0.06 || p.grassMask === 0 || p.sand + p.rock + p.gravel + p.dirt > 0.6) continue;
@@ -99,15 +107,36 @@ function* scatter(field: TerrainField, b: TerrainBounds): Generator<void, Map<Sh
       if (wet > 0.02) continue;
       // Use a separate random stream for the mixture so changing one slider
       // never changes the scatter grid or the terrain underneath it.
+      if (biome === 'desert') {
+        const basin = oasisRadius(s, x, z);
+        if (basin < 1.45 && slope < 0.83 && t < Math.min(0.85, s.world.flora * 0.015)) {
+          put(rng(413) < 0.36 ? 'palm' : 'agave', 0.74 + 0.57 * a);
+          continue;
+        }
+        if (slope < 0.71 && t < s.world.flora * 0.0027) {
+          const u = rng(412);
+          put(u < 0.075 ? 'acacia' : u < 0.38 ? 'saguaro' : u < 0.65 ? 'prickly' : 'agave', 0.51 + 0.79 * a);
+          continue;
+        }
+        if (!mix?.enabled) continue;
+      }
       if (mix?.enabled) {
-        let pick = rng(405) * total;
-        const choice = options[weights.findIndex((w) => (pick -= w) < 0)];
+        const local = p.regions ? options.map((k) => mix[k]) : weights;
+        let pick =
+          rng(405) *
+          (p.regions
+            ? Math.max(
+                100,
+                local.reduce((a, b) => a + b, 0),
+              )
+            : total);
+        const choice = options[local.findIndex((w) => (pick -= w) < 0)];
         if (choice === 'rocks') put('stone', 0.37 + 1.08 * a);
         else if (choice === 'pebbles') put('pebble', 0.075 + 0.18 * a);
         else if (slope < 0.92 && (biome !== 'fields' || plot(s, x, z) < 0.15)) {
           if (choice === 'trees') {
             const tree =
-              biome === 'savanna'
+              biome === 'savanna' || biome === 'desert'
                 ? 'acacia'
                 : biome === 'wetlands'
                   ? 'cypress'
@@ -195,7 +224,7 @@ function* scatter(field: TerrainField, b: TerrainBounds): Generator<void, Map<Sh
       }
     }
   }
-  if (biome === 'fields') {
+  if (s.world.enabled ? s.world.weights['Campo y praderas'] : biome === 'fields') {
     const spacing = Math.max(0.78, s.chunkSize / 48) / Math.sqrt(s.natureDensity);
     for (let j = Math.floor(b.minZ / spacing); j * spacing < b.maxZ; j++) {
       yield;
@@ -204,6 +233,7 @@ function* scatter(field: TerrainField, b: TerrainBounds): Generator<void, Map<Sh
           z = j * spacing;
         if (!inBounds(b, x, z) || plot(s, x, z) < 0.65) continue;
         const p = field.sample(x, z);
+        if (p.regions && chooseRegion(p.regions, grassHash(i, j, s.seed + 125)).biome !== 'fields') continue;
         if (
           p.path > 0.08 ||
           p.grassMask !== null ||
@@ -368,11 +398,19 @@ export class NaturalElements {
         }
       }
       if (!items.length) continue;
-      const small = ['pebble', 'litter', 'moss', 'lily', 'flowers', 'wheat', 'reeds', 'roots'].includes(kind);
-      const simplify =
-        isTree ||
-        ['stone', 'pebble', 'bamboo', 'bush', 'reeds', 'wheat', 'crystals', 'basalt', 'stalactite'].includes(kind);
-      const flexible = isTree || ['bamboo', 'flowers', 'wheat', 'reeds', 'bush'].includes(kind);
+      const small = [
+        'agave',
+        'prickly',
+        'pebble',
+        'litter',
+        'moss',
+        'lily',
+        'flowers',
+        'wheat',
+        'reeds',
+        'roots',
+      ].includes(kind);
+      const flexible = isTree || ['palm', 'agave', 'bamboo', 'flowers', 'wheat', 'reeds', 'bush'].includes(kind);
       const material =
         kind === 'stone' || kind === 'pebble'
           ? this.stone
@@ -385,7 +423,7 @@ export class NaturalElements {
         kind,
         items,
         this.geometry(kind),
-        this.geometry(kind, simplify),
+        this.geometry(kind, true),
         material,
         kind === 'stone' ? Infinity : small ? s.grassMaxDistance : kind === 'bush' ? 54 : 95,
       );

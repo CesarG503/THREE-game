@@ -40,7 +40,7 @@ const terrainTest = (title, run) => test(title, async () => {
   const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
   try {
     const api = {};
-    for (const name of ['TerrainSettings','TerrainField','TerrainVolume','GrassTileData','GrassStreaming','ProceduralTerrain','TerrainMaterial','NaturalElements','BiomeProfiles','TerrainWater','ProceduralRock','../weather/BiomeManager','../weather/DynamicWeather','../weather/WindManager']) {
+    for (const name of ['WorldBiomes','../weather/Tumbleweeds','../platform/CelestialSettings','TerrainSettings','TerrainField','TerrainVolume','GrassTileData','GrassStreaming','ProceduralTerrain','TerrainMaterial','NaturalElements','BiomeProfiles','TerrainWater','ProceduralRock','../weather/BiomeManager','../weather/DynamicWeather','../weather/WindManager']) {
       Object.assign(api, await server.ssrLoadModule('/src/client/terrain/' + name + '.ts'));
     }
     await run(api);
@@ -165,14 +165,14 @@ terrainTest('legacy landscapes keep their defaults and each added biome is deter
   const presets=Object.values(TERRAIN_PRESETS);
   assert.equal(presets.length,16);
   const names=new Set(), maps=new Set();
-  for(const recipe of presets.slice(0,7)){
+  for(const recipe of presets.filter(v=>!v.biome)){
     const s=normalizeTerrain(recipe);
     assert.equal(s.biome,'classic');
     assert.equal(s.treeStyle,'polygon');
     assert.equal(s.water2,false);
   }
   assert.equal(normalizeTerrain({biome:'other',treeStyle:'other'}).biome,'classic');
-  for(const recipe of presets.slice(7)){
+  for(const recipe of presets.filter(v=>v.biome)){
     const settings=normalizeTerrain({...recipe,enabled:true});
     const f=new TerrainField(settings);
     const other=new TerrainField(normalizeTerrain({...settings,seed:8428}));
@@ -511,4 +511,111 @@ terrainTest('mixed scatter is seeded, follows masks and generates controlled roc
   }
   [...a,...b,...subset].forEach(m=>m.dispose());
   material.dispose();nature.dispose();
+});
+
+terrainTest('open world mixes only opted-in regions, preserves strokes and has continuous borders across negative tiles', ({
+  normalizeTerrain,TerrainField,regionalWeather,terrainMaps
+})=>{
+  const weights={'Selva tropical':24,Desierto:76,invalid:40,'Sabana':0};
+  const a=normalizeTerrain({
+    enabled:true,world:{enabled:true,weights,scale:32,warp:45},seed:436,
+    climates:{'Selva tropical':{mode:'storm',direction:350},Desierto:{mode:'sand',direction:10}},
+    strokes:[{tool:'biome',landscape:'Selva tropical',x:-64,z:0,strength:10,radius:24,height:0},
+      {tool:'biome',landscape:'invalid',x:-64,z:0,strength:10,radius:24,height:0}]
+  });
+  assert.equal(a.strokes.length,1);
+  assert.deepEqual(a.world.weights,{Desierto:76,'Selva tropical':24});
+  assert.equal(terrainMaps(a)[3],'dune');
+  const field=new TerrainField(a);
+  const b=normalizeTerrain(JSON.parse(JSON.stringify(a)));
+  const copy=new TerrainField(b);
+  assert.deepEqual(field.regions(-64,0).map(r=>[r.profile.landscapeName,r.weight]),[['Selva tropical',1]]);
+  assert.ok(Math.abs(field.height(-64.00001,0)-field.height(-63.99999,0))<.001);
+  let blends=0;
+  for(let i=-240;i<=240;i++){
+    const x=i*1.25,z=i*.52;
+    assert.equal(field.height(x,z),copy.height(x,z));
+    const p=field.sample(x,z);
+    const weights=field.weights(x,p.height,z,.14,p);
+    assert.ok(Math.abs(weights.reduce((a,b)=>a+b,0)-1)<1e-6);
+    assert.ok(Math.abs(p.regions.reduce((v,r)=>v+r.weight,0)-1)<1e-8);
+    if(p.regions.length<2)continue;
+    const late=regionalWeather(copy.regions(x,z),b.climates,b.seed,5932.2,.12);
+    const now=regionalWeather(p.regions,a.climates,a.seed,5932.2,.12);
+    assert.deepEqual(now,late);
+    assert.ok(now.w.sand>0&&now.w.storm>0);
+    assert.ok(Math.abs(now.p.direction)<=10.01);
+    blends++;
+  }
+  assert.ok(blends>10);
+  const only=new TerrainField(normalizeTerrain({...a,world:{...a.world,weights:{Desierto:1}}}));
+  assert.equal(only.regions(-64,0)[0].profile.landscapeName,'Desierto');
+  assert.equal(only.grassDensity(-64,0,0,null),0);
+  assert.equal(only.settings.strokes.length,1);
+});
+
+terrainTest('desert basins, cactus LOD, wind and lunar settings are deterministic and bounded',async ({
+  normalizeTerrain,applyLandscape,TerrainField,terrainMaps,oasisRadius,celestialSettings,moonPhase,lunarPosition,NaturalElements,Tumbleweeds,toggleWorld
+})=>{
+  const s=applyLandscape(normalizeTerrain(),'Desierto');
+  assert.equal(s.biome,'desert');
+  const mixed=normalizeTerrain({...s,...toggleWorld(s,true)});
+  assert.equal(mixed.grassEnabled,true);
+  const solo=normalizeTerrain({...mixed,...toggleWorld(mixed,false)});
+  assert.equal(solo.grassEnabled,s.grassEnabled);
+  assert.equal(solo.waterEnabled,s.waterEnabled);
+  assert.deepEqual(solo.world,s.world);
+  assert.equal(terrainMaps(s)[3],'dune');
+  s.world.oasis=100;
+  const f=new TerrainField(s);
+  let water=0;
+  for(let x=0;x<66;x++)for(let z=0;z<66;z++)if(f.height(x,z)<s.waterLevel){
+    assert.ok(oasisRadius(s,x,z)<1); water++;
+  }
+  assert.ok(water>20);
+  s.world.oasis=0;
+  assert.equal(oasisRadius(s,10,10),Infinity);
+  s.world.flora=100;
+  const THREE=await import('three');
+  const rock=new THREE.MeshStandardMaterial();
+  const nature=new NaturalElements(rock);
+  const meshes=finish(nature.build(f,{minX:-32,minZ:-32,maxX:32,maxZ:32}));
+  for(const name of ['saguaro','prickly','agave']){
+    const m=meshes.find(o=>o.name===name);
+    assert.ok(m?.count>0);
+    const near=m.geometry.attributes.position.count;
+    nature.update(m,30,s);
+    assert.ok(m.geometry.attributes.position.count<near);
+    nature.update(m,150,s);
+    assert.equal(m.visible,false);
+  }
+  for(const m of meshes)m.dispose();
+  nature.dispose();rock.dispose();
+  const group=new THREE.Group(), pos=new THREE.Vector3();
+  const weeds=new Tumbleweeds(group), mesh=group.children[0];
+  const frame=(time,force)=>{
+    weeds.update(pos,f,time,55,force,()=>1);
+    return mesh.instanceMatrix.array.slice(0,mesh.count*16);
+  };
+  frame(100,0);
+  assert.equal(mesh.visible,false);
+  const snapshot=frame(100,1);
+  assert.ok(snapshot.length>0);
+  assert.notDeepEqual(frame(238,1),snapshot);
+  assert.deepEqual(frame(100,1),snapshot);
+  weeds.dispose();
+  assert.equal(group.children.length,0);
+  for(const phase of [0,.25,.5,.75]){
+    const moon=lunarPosition(.6,.8,0,phase,1.2);
+    assert.ok(Math.abs(Math.hypot(moon.x,moon.y,moon.z)-1)<1e-8);
+    assert.ok(Math.abs(.6*moon.x+.8*moon.y-Math.cos(phase*2*Math.PI))<1e-8);
+  }
+  const fixed=celestialSettings({phase:25,autoPhase:false,period:0,sun:'bad',rayCount:800});
+  assert.equal(fixed.sun,'realistic');
+  assert.equal(fixed.rayCount,40);
+  assert.equal(moonPhase(fixed,12,0),.25);
+  const c=celestialSettings();
+  assert.equal(moonPhase(c,0,0),.5);
+  assert.ok(Math.abs(moonPhase(c,29,12.72)-.5)<1e-8);
+  assert.equal(moonPhase(c,0,24),moonPhase(c,1,0));
 });

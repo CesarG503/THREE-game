@@ -7,6 +7,10 @@ import type { Species } from './TreePrototypes';
 export type Shape =
   | ValleyKind
   | Species
+  | 'saguaro'
+  | 'prickly'
+  | 'agave'
+  | 'palm'
   | 'bamboo'
   | 'pebble'
   | 'roots'
@@ -70,6 +74,91 @@ export function natureShape(kind: Shape, mid = false) {
   const crown = (c: number, x: number, y: number, z: number, w: number, h: number) =>
     add(new THREE.IcosahedronGeometry(1, mid ? 0 : 1), c, x, y, z, w, h, w, 0.12, x + z);
   switch (kind) {
+    case 'saguaro': {
+      const stem = (x: number, y: number, height: number, r: number) => {
+        add(new THREE.CylinderGeometry(r, r * 0.92, height, mid ? 5 : 10), 0x608050, x, y + height / 2, 0);
+        crown(0x719751, x, y + height, 0, r, r);
+        if (!mid)
+          for (let i = 0; i < 7; i++)
+            add(
+              new THREE.CylinderGeometry(0.014, 0.018, height, 3),
+              0x92ac63,
+              x + r * Math.sin((i * tau) / 7),
+              y + height / 2,
+              r * Math.cos((i * tau) / 7),
+            );
+      };
+      stem(0, -0.14, 2.45, 0.19);
+      for (const side of [-1, 1]) {
+        const y = 1.02 + side * 0.25;
+        add(new THREE.CylinderGeometry(0.115, 0.12, 0.53, 5), 0x62804b, 0.26 * side, y, 0, 1, 1, 1, Math.PI / 2);
+        stem(0.485 * side, y - 0.095, 0.8, 0.119);
+      }
+      if (!mid) crown(0xf67c5e, 0, 2.51, 0, 0.074, 0.1);
+      break;
+    }
+    case 'prickly':
+      for (let i = 0; i < (mid ? 3 : 8); i++) {
+        const x = [0, -0.24, 0.24, -0.54, 0.49, 0.16, -0.29, 0.7][i]!,
+          y = [0.19, 0.56, 0.53, 0.76, 0.84, 0.93, 0.98, 1.14][i]!;
+        add(
+          new THREE.IcosahedronGeometry(1, mid ? 0 : 1),
+          i % 2 ? 0x93a448 : 0x76964e,
+          x,
+          y,
+          0.08 * Math.sin(i),
+          0.154,
+          0.28,
+          0.075,
+          -x * 0.92,
+          i * 0.33,
+        );
+        if (i >= 5) crown(0xe05647, x * 1.1, y + 0.264, 0, 0.067, 0.08);
+      }
+      break;
+    case 'agave':
+      for (let i = 0; i < (mid ? 5 : 15); i++) {
+        const t = i * 2.4,
+          r = 0.12 + 0.16 * Math.cos(i * 1.2);
+        add(
+          new THREE.ConeGeometry(0.083, 0.64, 4),
+          i % 3 === 0 ? 0x99ae74 : 0x6d975f,
+          r * Math.cos(t),
+          0.21,
+          -r * Math.sin(t),
+          1,
+          1,
+          0.48,
+          -r * 4,
+          t,
+        );
+      }
+      break;
+    case 'palm':
+      add(new THREE.CylinderGeometry(0.105, 0.235, 3.7, mid ? 4 : 8), 0x895c39, -0.25, 1.7, 0, 1, 1, 1, 0.14);
+      for (let i = 0; i < (mid ? 6 : 13); i++) {
+        const a = i * 2.4;
+        const leaf = new THREE.PlaneGeometry(0.58, 2.35, mid ? 1 : 2, mid ? 2 : 22);
+        const pos = leaf.getAttribute('position');
+        for (let j = 0; j < pos.count; j++) {
+          const f = pos.getY(j) / 2.35 + 0.5;
+          const edge = pos.getX(j),
+            width = 0.07 + Math.sin(f * Math.PI);
+          const tooth = !mid && Math.round(f * 22) % 2 ? 0.48 : 1;
+          pos.setXYZ(
+            j,
+            2.35 * f + Math.abs(edge) * 0.33 * width,
+            Math.sin(f * 3.0) * 0.54 + ((i % 3) - 0.9) * f - 0.41 * f * f - Math.abs(edge) * 0.35 * width,
+            edge * width * tooth,
+          );
+        }
+        add(leaf, i % 2 ? 0x7fa344 : 0x57823b, -0.49, 3.5, 0, 1, 1, 1, 0, a);
+        if (!mid && i < 4) crown(0x79532e, -0.49 + 0.15 * Math.cos(a), 3.35, 0.15 * Math.sin(a), 0.115, 0.14);
+      }
+      break;
+    case 'flowers':
+      crown(0xeacc5c, 0, 0.27, 0, 0.17, 0.11);
+      break;
     case 'bamboo':
       for (let i = 0; i < 3; i++) {
         const angle = i * 2.4,
@@ -102,8 +191,8 @@ export function natureShape(kind: Shape, mid = false) {
       }
       break;
     case 'roots':
-      for (let i = 0; i < 7; i++) {
-        const a = (tau * i) / 7,
+      for (let i = 0; i < (mid ? 3 : 7); i++) {
+        const a = (tau * i) / (mid ? 3 : 7),
           r = 1.4 + 0.64 * Math.cos(i * 4);
         const root = shoot(
           [
@@ -114,6 +203,7 @@ export function natureShape(kind: Shape, mid = false) {
             new V(r + 0.6, -0.7, 0),
           ],
           0.31,
+          mid ? 3 : 7,
         );
         add(root, i % 2 ? 0x664535 : 0x4f4230, 0, 0, 0, 1, 1, 1, 0, a);
       }
@@ -176,7 +266,7 @@ export function natureShape(kind: Shape, mid = false) {
       break;
     }
     case 'lily':
-      for (let i = 0; i < 4; i++)
+      for (let i = 0; i < (mid ? 2 : 4); i++)
         add(
           new THREE.CircleGeometry(0.28, 10, 0.14, 5.94).rotateX(-Math.PI / 2),
           i === 0 ? 0x789839 : 0x446d38,
@@ -189,7 +279,7 @@ export function natureShape(kind: Shape, mid = false) {
           0,
           i,
         );
-      for (let i = 0; i < 6; i++)
+      for (let i = 0; i < (mid ? 1 : 6); i++)
         add(
           new THREE.OctahedronGeometry(1),
           0xffc1ca,
@@ -286,7 +376,7 @@ export function natureShape(kind: Shape, mid = false) {
       break;
     }
     case 'litter':
-      for (let j = 1; j < 15; j++)
+      for (let j = 1; j < (mid ? 5 : 15); j++)
         add(
           new THREE.OctahedronGeometry(1),
           j % 3 ? 0xe97923 : 0xffc44a,

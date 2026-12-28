@@ -55,7 +55,7 @@ export interface DayBlock {
 }
 
 export const dayVisualKeys = [
-  "cameraLayers", "enableSolarVisual", "solarPathEnabled", "solarPathSunriseTime", "solarPathSunsetTime",
+  "celestial", "cameraLayers", "enableSolarVisual", "solarPathEnabled", "solarPathSunriseTime", "solarPathSunsetTime",
   "solarPathMaxElevation", "solarPathNightDepth", "solarPathAzimuthStart", "solarPathAzimuthEnd",
   "solarVisualTimeline", "solarVisualSunriseSize", "solarVisualNoonSize", "solarVisualSunsetSize",
   "solarVisualMoonSize", "solarVisualSunGlowIntensity", "solarVisualSunGlowSize", "solarVisualMoonGlowIntensity",

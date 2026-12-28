@@ -1,11 +1,13 @@
+import { normalizeWorld, worldDefaults } from './WorldBiomes';
+import type { WorldBiomes } from './WorldBiomes';
 import { climateFor, mixtureFor } from '../weather/BiomeManager';
 import type { BiomeClimateProfile, Mixture } from '../weather/BiomeManager';
-export const BIOMES = ['classic','wetlands','savanna','fields','coast','caves','mesas','temperate','volcanic','jungle'] as const;
+export const BIOMES = ['classic','wetlands','savanna','fields','coast','caves','mesas','temperate','volcanic','jungle','desert'] as const;
 export type Biome = (typeof BIOMES)[number];
 export type TerrainMode = 'map' | 'custom' | 'infinite';
-export type TerrainTool = 'dig' | 'dirt' | 'mud' | 'gravel' | 'sand' | 'vegetation' | 'mountain' | 'lake' | 'rect_flatten' | 'ramp' | 'raise' | 'lower' | 'flatten' | 'water' | 'dry' | 'snow' | 'grass' | 'no_grass' | 'rock' | 'natural';
+export type TerrainTool = 'biome' | 'dig' | 'dirt' | 'mud' | 'gravel' | 'sand' | 'vegetation' | 'mountain' | 'lake' | 'rect_flatten' | 'ramp' | 'raise' | 'lower' | 'flatten' | 'water' | 'dry' | 'snow' | 'grass' | 'no_grass' | 'rock' | 'natural';
 export interface TerrainStroke {
-  x2?: number; z2?: number; blend?: number; endHeight?: number;
+  landscape?:string; x2?: number; z2?: number; blend?: number; endHeight?: number;
   tool: TerrainTool; x: number; z: number; radius: number; strength: number; height: number;
 }
 interface NatureChoice {grassEnabled?:boolean; treeStyle:'polygon'|'mixed'|'ez'; ezRatio:number; natureDensity:number}
@@ -20,6 +22,7 @@ export interface TerrainSettings extends NatureChoice {
   snowEnabled: boolean; snowLine: number; snowBlend: number; snowSlope: number;
   rockSlope: number; shoreWidth: number;
   biome: Biome;
+  world: WorldBiomes;
   climates:Record<string,BiomeClimateProfile>;
   mixtures:Record<string,Mixture>;
   landscapeName:string;
@@ -49,7 +52,7 @@ export const DEFAULT_TERRAIN: TerrainSettings = {
   ridges: 0.35, erosion: 0.3, chunkSize: 32, resolution: 64, viewDistance: 2,
   waterEnabled: true, waterMode: 'sea', waterLevel: 0, waterColor: '#248ca8', waterOpacity: 0.75, waveSpeed: 1,
   snowEnabled: true, snowLine: 20, snowBlend: 5, snowSlope: 0.7, rockSlope: 0.65, shoreWidth: 2,
-  landscapeName:'', natureByLandscape:{}, climates:{}, mixtures:{}, biome: 'classic', treeStyle: 'polygon', ezRatio: 0.5, natureDensity: 1, water2: false,
+  world:worldDefaults, landscapeName:'', natureByLandscape:{}, climates:{}, mixtures:{}, biome: 'classic', treeStyle: 'polygon', ezRatio: 0.5, natureDensity: 1, water2: false,
   valley: false, foliage: true,
   dirtColor: '#ad8057', gravelColor: '#aea79a', mudColor: '#72503d', vegetationColor: '#53843b',
   grassColor: '#88b946', rockColor: '#aba698', sandColor: '#e4c58a', snowColor: '#edf5ff',
@@ -108,13 +111,19 @@ export function normalizeTerrain(raw: Partial<TerrainSettings> | null = {}): Ter
   result.treeStyle = input.treeStyle==='mixed'||input.treeStyle==='ez' ? input.treeStyle : 'polygon';
   result.landscapeName = Object.hasOwn(TERRAIN_PRESETS,input.landscapeName??'') ? input.landscapeName! :
     Object.keys(TERRAIN_PRESETS).find(k=>TERRAIN_PRESETS[k]!.biome===result.biome) ?? '';
+  result.world=normalizeWorld(input.world,Object.keys(TERRAIN_PRESETS));
   result.climates={};
   result.mixtures={};
   // Existing maps keep their lighting and distribution until the author opts in.
   for (const key of [...Object.keys(TERRAIN_PRESETS),'custom']) {
     const active=key===(result.landscapeName||'custom');
-    if (active || input.climates?.[key]) result.climates[key]=climateFor(key,input.climates?.[key]??{enabled:fresh||result.biome==='jungle'});
-    if (active || input.mixtures?.[key]) result.mixtures[key]=mixtureFor(key,input.mixtures?.[key]??{enabled:result.biome==='jungle'});
+    if(result.world.enabled && result.world.weights[key]) {
+      result.climates[key]=climateFor(key,input.climates?.[key]);
+      result.mixtures[key]=mixtureFor(key,input.mixtures?.[key]);
+      continue;
+    }
+    if (active || input.climates?.[key]) result.climates[key]=climateFor(key,input.climates?.[key]??{enabled:fresh||(result.biome==='jungle'||result.biome==='desert')});
+    if (active || input.mixtures?.[key]) result.mixtures[key]=mixtureFor(key,input.mixtures?.[key]??{enabled:(result.biome==='jungle'||result.biome==='desert')});
   }
   result.natureByLandscape={};
   for(const key of Object.keys(TERRAIN_PRESETS)) {
@@ -128,9 +137,9 @@ export function normalizeTerrain(raw: Partial<TerrainSettings> | null = {}): Ter
   result.waterMode = input.waterMode === 'painted' ? 'painted' : 'sea';
   const coordinate = (value: number) => Math.max(-1e6, Math.min(1e6, value));
   const endpoint = (value: number | undefined, origin: number) => coordinate(Number.isFinite(value) ? Math.max(coordinate(origin)-2000, Math.min(coordinate(origin)+2000,value!)) : origin);
-  const tools = ['dig', 'dirt', 'mud', 'gravel', 'sand', 'vegetation', 'mountain', 'lake', 'rect_flatten', 'ramp', 'raise', 'lower', 'flatten', 'water', 'dry', 'snow', 'grass', 'no_grass', 'rock', 'natural'];
-  result.strokes = Array.isArray(input.strokes) ? input.strokes.filter(s => s && tools.includes(s.tool) && [s.x, s.z, s.radius, s.strength, s.height].every(Number.isFinite)).map(s => ({
-    tool: s.tool, x: coordinate(s.x), z: coordinate(s.z),
+  const tools = ['biome','dig', 'dirt', 'mud', 'gravel', 'sand', 'vegetation', 'mountain', 'lake', 'rect_flatten', 'ramp', 'raise', 'lower', 'flatten', 'water', 'dry', 'snow', 'grass', 'no_grass', 'rock', 'natural'];
+  result.strokes = Array.isArray(input.strokes) ? input.strokes.filter(s => s && (s.tool!=='biome'||Object.hasOwn(TERRAIN_PRESETS,s.landscape??'')) && tools.includes(s.tool) && [s.x, s.z, s.radius, s.strength, s.height].every(Number.isFinite)).map(s => ({
+    tool: s.tool, ...(s.tool==='biome'?{landscape:s.landscape}:{}), x: coordinate(s.x), z: coordinate(s.z),
     ...((s.tool === 'rect_flatten' || s.tool === 'ramp') ? {
       x2: endpoint(s.x2, s.x),
       z2: endpoint(s.z2, s.z),
@@ -182,7 +191,12 @@ export const TERRAIN_PRESETS: Record<string, Partial<TerrainSettings>> = {
   'Montañas alpinas': { height: 60, scale: 100, ridges: 0.65, erosion: 0.5, baseHeight: -8, snowLine: 28, waterLevel: 0, snowEnabled: true, waterEnabled: true },
   'Colinas y lagos': { height: 22, scale: 60, ridges: 0.1, erosion: 0.3, baseHeight: -7, snowLine: 30, waterLevel: 0, snowEnabled: false, waterEnabled: true },
   'Archipiélago': { height: 35, scale: 55, ridges: 0.2, erosion: 0.1, baseHeight: -20, snowLine: 40, waterLevel: 0, snowEnabled: false, waterEnabled: true },
-  'Desierto': { height: 20, scale: 90, ridges: 0.2, erosion: 0.8, baseHeight: 0, snowEnabled: false, waterEnabled: false, grassEnabled: false, grassColor: '#bc9a59', rockColor: '#90734e' },
+  'Desierto': {
+    biome:'desert', height:14, scale:34, ridges:0.08, erosion:0.45, baseHeight:0.8,
+    spawnHeight:3, spawnPlateau:3, snowEnabled:false, waterEnabled:true, grassEnabled:false,
+    waterColor:'#168989', grassColor:'#bc9a59', rockColor:'#965533', sandColor:'#f4b16a',
+    gravelColor:'#a86d45',dirtColor:'#cf8754',rockSlope:1.32,shoreWidth:.7,
+  },
   'Detallista': {
     height: 115, baseHeight: -10, scale: 130, octaves: 9, persistence: 0.52, lacunarity: 2.05, ridges: 0.45, erosion: 1.1,
     resolution: 64, viewDistance: 3, spawnPlateau: 0,
@@ -246,9 +260,9 @@ export function applyLandscape(current:TerrainSettings, name:string):TerrainSett
   const {mode,width,depth,centerX,centerZ,seed,strokes,natureByLandscape}=current;
   const alpine=name==='Montañas alpinas';
   const patch:Partial<TerrainSettings>=alpine ? {spawnHeight:25,treeStyle:'mixed'} :
-    name==='Desierto'? {spawnHeight:10} : TERRAIN_PRESETS[name]!.valley ? {treeStyle:'mixed'} : {};
+    TERRAIN_PRESETS[name]!.valley ? {treeStyle:'mixed'} : {};
   return normalizeTerrain({...DEFAULT_TERRAIN,...TERRAIN_PRESETS[name],...patch,...natureByLandscape[name],
     climates:{...current.climates,[name]:current.climates?.[name]??climateFor(name)},
     mixtures:{...current.mixtures,[name]:current.mixtures?.[name]??mixtureFor(name)},
-    landscapeName:name,natureByLandscape,enabled:true,mode,width,depth,centerX,centerZ,seed,strokes});
+    landscapeName:name,natureByLandscape,world:{...current.world,enabled:false},enabled:true,mode,width,depth,centerX,centerZ,seed,strokes});
 }

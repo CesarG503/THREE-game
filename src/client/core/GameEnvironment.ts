@@ -34,8 +34,8 @@ export function updateEnvironmentLighting(this: any) {
 	if (!this.environmentConfig) return;
 	if (this.sceneManager && this.sceneManager.updateLightingAndSky) {
 		const weather = this.proceduralTerrain?.weather;
-		const seconds = weather?.profile ? this.roomDay?.weatherSeconds ?? (this.networkManager?.serverNow?.() ?? Date.now()) / 1000 : 0;
-		this.sceneManager.updateLightingAndSky(this.environmentConfig, this.dayCycle?.nextMidnight, weather, seconds);
+		const seconds = this.roomDay?.weatherSeconds ?? (this.networkManager?.serverNow?.() ?? Date.now()) / 1000;
+		this.sceneManager.updateLightingAndSky(this.environmentConfig, this.dayCycle?.nextMidnight, weather, seconds,this.dayCycle?.day??0);
 		// The player's slider starts from what this map asks for.
 		const slider = typeof document === "undefined" ? null : document.getElementById("graphics-render-distance") as HTMLInputElement | null, shown = slider && document.getElementById("graphics-render-distance-val");
 		if (slider && shown && this.sceneManager.currentRenderDistance === undefined) shown.textContent = slider.value = String(this.sceneManager.mapDistance);
@@ -61,12 +61,12 @@ export async function loadLevelFromFile(this: any, url: string, position: any, s
 }
 
 const dayFields = new Set(["timeOfDay", "activeTimelineProfileId", "dayNightProfiles", "dayNightTimeline",
-  "selectedEnvironmentStateId", "dayCycleMode", "cycleSpeed", "enableDayNightCycle", "isCycleSimulating", "cameraLayers"]);
+  "selectedEnvironmentStateId", "dayCycleMode", "cycleSpeed", "enableDayNightCycle", "isCycleSimulating", "celestial", "cameraLayers"]);
 
 export function updateEnvironmentConfig(this: any, config: any, fromMap = false) {
 	const previousTerrainEnabled = !!this.environmentConfig?.proceduralTerrain?.enabled;
 	const changed = Object.keys(config);
-	const editingDay = changed.some(key => dayFields.has(key) && !["cycleSpeed", "cameraLayers", "enableDayNightCycle", "isCycleSimulating"].includes(key));
+	const editingDay = changed.some(key => dayFields.has(key) && !["cycleSpeed", "celestial", "cameraLayers", "enableDayNightCycle", "isCycleSimulating"].includes(key));
 	if (editingDay && this.dayCycle && !this.dayCycle.linked) {
 		this.dayCycle = undefined;
 		this.environmentConfig.enableDayNightCycle = this.environmentConfig.isCycleSimulating = false;

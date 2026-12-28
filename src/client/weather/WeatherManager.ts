@@ -3,11 +3,15 @@ import type { SceneManager } from '../core/SceneManager';
 import type { TerrainSettings } from '../terrain/TerrainSettings';
 import { activeClimate } from './BiomeManager';
 import type { BiomeClimateProfile } from './BiomeManager';
-import { sampleWeather } from './DynamicWeather';
+import { Tumbleweeds } from './Tumbleweeds';
+import type { TerrainField } from '../terrain/TerrainField';
+import { sampleWeather, regionalWeather } from './DynamicWeather';
 import type { Weather } from './DynamicWeather';
 import { WeatherParticles } from './WeatherParticles';
 import { WindManager } from './WindManager';
 
+const sandLight = new THREE.Color(0xffdaaf),
+  desertNight = new THREE.Color(0x9cbfff);
 const moon = new THREE.Color(0x92b9ff),
   twilight = new THREE.Color(0xffb06d);
 const haze = new THREE.Color(0xb6cdda),
@@ -22,17 +26,28 @@ export class WeatherManager {
   private color = new THREE.Color();
   private particles?: WeatherParticles;
   private seed = 0;
+  private tumbleweeds?: Tumbleweeds;
+  private settings?: TerrainSettings;
   private coverTick = -1;
   private indoors = false;
   profile?: BiomeClimateProfile;
   current?: Weather;
+  seconds?: number;
+  landscape?: string;
   constructor(
     private group: THREE.Group,
     private ground: (x: number, z: number) => number | null,
     private sheltered: (pos: THREE.Vector3) => boolean,
+    private terrain?: () => TerrainField,
+    private focus?: () => THREE.Vector3,
   ) {}
   configure(s: TerrainSettings) {
-    const p = activeClimate(s);
+    this.settings = s;
+    const p = s.world.enabled
+      ? Object.keys(s.world.weights)
+          .map((k) => s.climates[k])
+          .find((v) => v?.enabled)
+      : activeClimate(s);
     this.seed = s.seed;
     this.profile = s.enabled && p?.enabled ? p : undefined;
     if (!this.profile) this.dispose();
@@ -40,13 +55,36 @@ export class WeatherManager {
 
   // Called after the day/night timeline has set this frame's base light values.
   update(scene: SceneManager, seconds: number, override = false) {
-    const p = this.profile;
+    let p = this.profile;
     if (!p) return;
     const sun = scene.sunVec.y;
-    const w = (this.current = sampleWeather(p, this.seed, seconds, sun));
+    const s = this.settings!,
+      field = this.terrain?.(),
+      focus = this.focus?.() ?? scene.camera.position;
+    const regions = field?.regions(focus.x, focus.z);
+    this.seconds = seconds;
+    this.landscape = regions?.reduce((a, b) => (a.weight > b.weight ? a : b)).profile.landscapeName ?? s.landscapeName;
+    const local = regions ? regionalWeather(regions, s.climates, this.seed, seconds, sun) : undefined;
+    if (local) p = local.p;
+    const w = (this.current = local?.w ?? sampleWeather(p, this.seed, seconds, sun));
+    const light = local?.lighting ?? 1;
+    const aridity = regions
+      ? (regions.find((r) => r.profile.biome === 'desert')?.weight ?? 0)
+      : Number(s.biome === 'desert');
     this.wind.sample(p.direction, w.speed, p.gust / 100, seconds, this.seed);
     this.surface.value.set(w.wet, p.wetSurfaces ? w.snow : 0, Math.min(1, w.speed / 15), seconds % 3600);
     const effects = scene.graphics.effects && !override;
+    const desert = s.world.enabled ? s.world.weights.Desierto : s.biome === 'desert';
+    const arid = s.climates.Desierto;
+    if (field && effects && s.foliage && desert && s.world.tumbleweeds && arid?.enabled) {
+      const weather = s.world.enabled ? sampleWeather(arid, this.seed, seconds, sun) : w;
+      const force = Math.max(THREE.MathUtils.smoothstep(weather.speed, 7, 11), weather.storm, weather.sand);
+      if (force > 0) this.tumbleweeds ??= new Tumbleweeds(this.group);
+      this.tumbleweeds?.update(scene.camera.position, field, seconds, arid.direction, force, this.ground);
+    } else if (this.tumbleweeds) {
+      this.tumbleweeds.dispose();
+      this.tumbleweeds = undefined;
+    }
     if (effects && Math.floor(seconds * 8) !== this.coverTick) {
       this.coverTick = Math.floor(seconds * 8);
       this.indoors = this.sheltered(scene.camera.position);
@@ -63,27 +101,44 @@ export class WeatherManager {
     const dusk = 1 - THREE.MathUtils.smoothstep(Math.abs(sun), 0.02, 0.32);
     if (p.atmosphere && scene.skyMesh) {
       const u = scene.skyMesh.material.uniforms;
-      u.climateSky.value.set(1, w.cloudCover, shade, flash);
-      const a = (p.direction * Math.PI) / 180,
-        shift = (seconds % 86400) * p.wind * 0.0027;
+      u.aridity.value = aridity;
+      u.climateSky.value.set(local?.sky ?? 1, w.cloudCover, shade, flash);
+      // Keep the cloud deck in one coordinate system across climate boundaries.
+      const a = ((regions ? 55 : p.direction) * Math.PI) / 180,
+        shift = (seconds % 86400) * (regions ? 5 : p.wind) * 0.0027;
       u.climateAir.value.set(Math.cos(a) * shift, Math.sin(a) * shift, w.sand, w.ash);
       if (scene.stars)
         (scene.stars.material as THREE.PointsMaterial).opacity = 0.85 * (1 - w.cloudCover * w.cloudCover);
     }
     if (p.lighting) {
       const { dirLight, ambientLight, scene: world } = scene;
-      dirLight.color.lerp(twilight, dusk * 0.52).lerp(moon, (1 - w.daylight) * 0.81);
-      dirLight.intensity *= 1 - 0.81 * shade;
-      ambientLight.color.lerp(moon, 0.32 * (1 - w.daylight) + shade * 0.27).lerp(sand, w.heat * 0.22);
-      ambientLight.intensity *= 1 - 0.24 * shade;
+      dirLight.color.lerp(twilight, light * dusk * 0.52).lerp(moon, (1 - w.daylight) * 0.81 * light);
+      dirLight.intensity *= 1 - 0.81 * shade * light;
+      ambientLight.color.lerp(moon, light * (0.32 * (1 - w.daylight) + shade * 0.27)).lerp(sand, w.heat * 0.22);
+      ambientLight.intensity *= 1 - 0.24 * shade * light;
       // Preserve deliberately disabled lights and dark gameplay presets.
       if (ambientLight.intensity > 0) {
-        ambientLight.color.lerp(moon, (1 - w.daylight) * 0.33 + flash * 0.45);
-        const twilightLift = dusk * 0.21;
-        ambientLight.color.lerp(twilight, dusk * 0.21);
-        ambientLight.intensity += flash * 1.68 + 0.26 * (1 - w.daylight) + twilightLift;
+        ambientLight.color.lerp(moon, (1 - w.daylight) * 0.33 * light + flash * 0.45);
+        const twilightLift = dusk * 0.21 * light;
+        ambientLight.color.lerp(twilight, dusk * 0.21 * light);
+        ambientLight.intensity += flash * 1.68 + 0.26 * (1 - w.daylight) * light + twilightLift;
       }
-      world.environmentIntensity *= 1 - 0.52 * shade;
+      if (aridity > 0) {
+        const amount = aridity * light;
+        const skyLight = 0.35 + 0.65 * w.daylight;
+        const direct = amount * (1 - 0.78 * shade);
+        if (ambientLight.intensity > 0) {
+          ambientLight.color
+            .lerp(desertNight, amount * (1 - w.daylight) * 0.72)
+            .lerp(sandLight, amount * w.daylight * 0.72);
+          ambientLight.intensity += amount * (0.45 * skyLight + 0.46 * w.daylight + 0.28 * dusk);
+        }
+        if (dirLight.intensity > 0) {
+          dirLight.color.lerp(sandLight, amount * (0.15 + 0.54 * dusk));
+          dirLight.intensity += direct * (0.51 + 0.94 * w.daylight + 0.6 * dusk);
+        }
+      }
+      world.environmentIntensity *= 1 - 0.52 * shade * light;
     }
     if (w.fog > 0.001) {
       const base = scene.scene.fog;
@@ -107,11 +162,15 @@ export class WeatherManager {
     }
   }
   dispose() {
+    this.tumbleweeds?.dispose();
+    this.tumbleweeds = undefined;
     this.particles?.dispose();
     this.particles = undefined;
     this.coverTick = -1;
     this.indoors = false;
     this.profile = this.current = undefined;
+    this.seconds = undefined;
+    this.landscape = undefined;
     this.wind.reset();
     this.surface.value.set(0, 0, 0, 0);
   }

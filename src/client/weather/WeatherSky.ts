@@ -1,6 +1,7 @@
 // Project noise onto a high cloud deck. The same field veils the sun and
 // receives warmer light on the side facing it at twilight.
 export const cloudFunctions = /* glsl */ `
+  uniform float aridity;
   uniform vec4 climateSky; // enabled, cover, optical thickness, lightning
   uniform vec4 climateAir; // drift XZ, suspended sand, ash
   float skyHash(vec2 p){
@@ -24,7 +25,8 @@ export const cloudFunctions = /* glsl */ `
   }
 `;
 export const cloudLayer = /* glsl */ `
-  if(climateSky.x>.5) {
+  if(climateSky.x>.001) {
+    vec4 originalSky=gl_FragColor;
     float day = smoothstep(-.155,.13,vSunDirection.y);
     float sunset = (1.-smoothstep(.01,.39,abs(vSunDirection.y)))*smoothstep(-.19,0.,vSunDirection.y);
     float zen = smoothstep(.0,.72,direction.y);
@@ -36,7 +38,15 @@ export const cloudLayer = /* glsl */ `
     if(fullSky) {
       vec3 blue=mix(vec3(.50,.72,.96),vec3(.045,.28,.72),pow(zen,.65));
       clearColor=mix(clearColor,blue,day*.27*(1.-sunward));
-      gl_FragColor.rgb=clearColor+dusk*(1.12+.46*sunward);
+      gl_FragColor.rgb=clearColor+dusk*(.92+.24*sunward);
+      if(aridity>.001){
+        vec3 gradient=mix(vec3(.96,.64,.31),vec3(.085,.32,.65),pow(zen,.62));
+        float gold=sunset*(.31+.69*sunward);
+        vec3 sunsetSky=mix(gradient,vec3(1.12,.49,.156),gold);
+        vec3 desert=mix(night,sunsetSky,day);
+        desert+=vec3(1.,.63,.22)*day*pow(max(0.,cosTheta),32.)*.34;
+        gl_FragColor.rgb=mix(gl_FragColor.rgb,desert,aridity*.74*(1.-disk));
+      }
     }
     float cover = climateSky.y, storm = climateSky.z;
     float alpha=0.;
@@ -64,5 +74,6 @@ export const cloudLayer = /* glsl */ `
     float surface=gl_FragColor.a*(1.-alpha);
     vec3 result=gl_FragColor.rgb*surface+cloudLight*alpha;
     gl_FragColor=vec4(mix(result,hazy,haze)/max(.001,mix(surface+alpha,1.,haze)),mix(surface+alpha,1.,haze));
+    gl_FragColor=mix(originalSky,gl_FragColor,climateSky.x);
   }
 `;

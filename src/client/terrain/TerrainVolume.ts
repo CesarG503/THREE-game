@@ -1,6 +1,7 @@
+import { Color } from 'three';
+import type {TerrainSettings} from './TerrainSettings';
 import { edgeTable, triTable } from 'three/addons/objects/MarchingCubes.js';
-import { caveSection } from './BiomeProfiles';
-import { TerrainField, smooth } from './TerrainField';
+import { TerrainField, smooth, TERRAIN_LAYERS } from './TerrainField';
 import type { TerrainBounds } from './TerrainSettings';
 
 // Three r182 exports flat arrays. Its declaration currently describes nested arrays.
@@ -17,7 +18,7 @@ type Face = (a: number,b: number,c: number) => void;
 function column(field: TerrainField, x: number, z: number) {
   const sample = field.sample(x,z);
   const cuts = field.cutsAt(x,z).filter(c => Math.hypot(x-c.x,z-c.z) < c.radius + 2 * field.spacing);
-  return { x,z,sample,cuts,cavity:caveSection(field.settings,x,z), vertices: new Map<number,number>() };
+  return { x,z,sample,cuts,cavity:field.cavity(x,z,sample.regions), vertices: new Map<number,number>() };
 }
 
 // The original surface intersects only a short run of cells per column.
@@ -138,6 +139,9 @@ function axis(min: number, max: number, step: number) {
 export function* buildTerrainVolume(field: TerrainField, b: TerrainBounds, collisionOnly = false) {
   const s = field.settings, step = field.spacing;
   const xs = axis(b.minX,b.maxX,step), zs = axis(b.minZ,b.maxZ,step);
+  // One packed attribute on mixed sectors, no extra texture units or draw passes.
+  const palettes=new Map<TerrainSettings,Color[]>();
+  const regionTint:number[]=[];
   const positions: number[] = [], normals: number[] = [], indices: number[] = [], splat0: number[] = [], splat1: number[] = [];
   const waterPos: number[] = [], waterInfo: number[] = [], waterIndices: number[] = [];
   const wet=(k:number)=>waterInfo[k*2]!<s.waterLevel && waterInfo[k*2+1]!>=0.05;
@@ -147,7 +151,7 @@ export function* buildTerrainVolume(field: TerrainField, b: TerrainBounds, colli
     const sample = field.sample(x,z), cuts = field.cutsAt(x,z);
     const gx = field.density(x-e,y,z) - field.density(x+e,y,z);
     const gz = field.density(x,y,z-e) - field.density(x,y,z+e);
-    const gy = cuts.length || s.biome==='caves' ? field.density(x,y-e,z,sample.height,cuts) - field.density(x,y+e,z,sample.height,cuts) : 2*e;
+    const gy = cuts.length || s.biome==='caves'||(s.world.enabled&&s.world.weights['Cuevas y cavernas']) ? field.density(x,y-e,z,sample.height,cuts) - field.density(x,y+e,z,sample.height,cuts) : 2*e;
     const length = Math.hypot(gx,gy,gz);
     if (length < 1e-8) normals.push(0,1,0);
     else normals.push(gx/length,gy/length,gz/length);
@@ -157,6 +161,22 @@ export function* buildTerrainVolume(field: TerrainField, b: TerrainBounds, colli
       exposed = Math.max(exposed, 1 - smooth((dist - 0.1*step)/step));
     }
     const w = field.weights(x,y,z,Math.hypot(gx,gz)/Math.max(gy,1e-6),sample,exposed);
+    if(sample.regions){
+      let red=0,green=0,blue=0,heat=0;
+      for(const {profile,weight} of sample.regions){
+        let colors=palettes.get(profile);
+        if(!colors){
+          colors=TERRAIN_LAYERS.map(layer=>new Color(profile[`${layer}Color`]));
+          palettes.set(profile,colors);
+        }
+        for(let i=0;i<w.length;i++){
+          const v=w[i]!*weight,c=colors[i]!;
+          red+=c.r*v;green+=c.g*v;blue+=c.b*v;
+        }
+        if(profile.biome==='volcanic')heat+=weight;
+      }
+      for(const value of [red,green,blue,heat])regionTint.push(Math.round(255*Math.max(0,Math.min(1,value))));
+    }
     splat0.push(w[0]!,w[1]!,w[2]!,w[3]!);
     splat1.push(w[4]!,w[5]!,w[6]!,w[7]!);
     positions.push(x,y,z);
@@ -175,7 +195,7 @@ export function* buildTerrainVolume(field: TerrainField, b: TerrainBounds, colli
           : underground ? Math.min(p.cavity!.floor,p.sample.height) : p.sample.height;
         waterPos.push(p.x,s.waterLevel,z);
         waterInfo.push(height,p.sample.water);
-        if (i && j && (!s.water2 || wet(k) || wet(k-1) || wet(k-xs.length) || wet(k-xs.length-1))) waterIndices.push(k-xs.length-1,k-1,k-xs.length,k-xs.length,k-1,k);
+        if (i && j && ((!s.water2&&!s.world.enabled&&s.biome!=='desert') || wet(k) || wet(k-1) || wet(k-xs.length) || wet(k-xs.length-1))) waterIndices.push(k-xs.length-1,k-1,k-xs.length,k-xs.length,k-1,k);
       }
       if (i && j) polygonize(field,previous[i-1]!,previous[i]!,row[i-1]!,p,vertex,face);
     }
@@ -183,5 +203,5 @@ export function* buildTerrainVolume(field: TerrainField, b: TerrainBounds, colli
     yield;
   }
   return { positions:new Float32Array(positions), normals:new Float32Array(normals), indices:new Uint32Array(indices),
-    splat0:new Float32Array(splat0), splat1:new Float32Array(splat1), waterPos,waterInfo,waterIndices };
+    regionTint:new Uint8Array(regionTint),splat0:new Float32Array(splat0), splat1:new Float32Array(splat1), waterPos,waterInfo,waterIndices };
 }

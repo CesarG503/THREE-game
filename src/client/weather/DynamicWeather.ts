@@ -84,3 +84,60 @@ export function sampleWeather(p: BiomeClimateProfile, seed: number, seconds: num
   };
 }
 export type Weather = ReturnType<typeof sampleWeather>;
+
+// Sample each climate at the same absolute instant before mixing. Storms and wind
+// have their own schedules, even when the neighbouring region is clear.
+export function regionalWeather(
+  regions: import('../terrain/WorldBiomes').Region[],
+  climates: Record<string, BiomeClimateProfile>,
+  seed: number,
+  seconds: number,
+  sun: number,
+) {
+  const strongest = regions.reduce((a, b) => (a.weight >= b.weight ? a : b));
+  const p = { ...climates[strongest.profile.landscapeName]! };
+  const w = sampleWeather(p, seed, seconds, sun);
+  const fields = [
+    'rain',
+    'snow',
+    'sand',
+    'ash',
+    'storm',
+    'gale',
+    'temperature',
+    'humidity',
+    'cloudCover',
+    'fog',
+    'speed',
+    'flash',
+    'wet',
+    'heat',
+  ] as const;
+  for (const key of fields) w[key] = 0;
+  p.particles = p.leaves = p.wind = p.gust = 0;
+  p.lighting = p.atmosphere = p.wetSurfaces = false;
+  let dx = 0,
+    dz = 0,
+    active = 0,
+    lighting = 0,
+    sky = 0;
+  for (const { weight, profile } of regions) {
+    const climate = climates[profile.landscapeName]!;
+    if (!climate?.enabled) continue;
+    active += weight;
+    const local = sampleWeather(climate, seed, seconds, sun);
+    for (const key of fields) w[key] += local[key] * weight;
+    for (const key of ['particles', 'leaves', 'wind', 'gust'] as const) p[key] += climate[key] * weight;
+    const angle = (climate.direction * Math.PI) / 180;
+    dx += Math.cos(angle) * weight * local.speed;
+    dz += Math.sin(angle) * weight * local.speed;
+    if (climate.lighting) lighting += weight;
+    if (climate.atmosphere) sky += weight;
+    p.wetSurfaces ||= climate.wetSurfaces;
+    if (local.flash > 0) w.strike = local.strike;
+  }
+  p.direction = (Math.atan2(dz, dx) * 180) / Math.PI;
+  p.lighting = lighting > 0;
+  p.atmosphere = sky > 0;
+  return { p, w, active, lighting, sky };
+}

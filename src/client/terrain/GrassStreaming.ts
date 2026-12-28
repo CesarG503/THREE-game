@@ -97,7 +97,7 @@ export class GrassStreaming {
       if(x0>=x1||z0>=z1)continue;
       const distance=Math.hypot(Math.max(x0-player.x,0,player.x-x1),Math.max(z0-player.z,0,player.z-z1));
       if(distance>radius)continue;
-      if(!this.groundReady(x0+0.01,z0+0.01)||!this.groundReady(x1-0.01,z1-0.01))continue;
+      if(!this.groundReady(x0+0.01,z0+0.01)||!this.groundReady(x1-0.01,z0+0.01)||!this.groundReady(x0+0.01,z1-0.01)||!this.groundReady(x1-0.01,z1-0.01))continue;
       const key=`${x},${z}`,tile=this.tiles.get(key);
       if(tile) this.box.copy(tile.box);
       else {

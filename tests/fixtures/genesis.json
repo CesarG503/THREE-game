@@ -1,0 +1,2943 @@
+{
+ "schemaVersion": 2,
+ "name": "VIPER · GÉNESIS (prueba de límites)",
+ "description": "Composición de 30 s en 5 actos para explorar los límites de Viper Motion: 3D jerárquico con cámara y luces, vectores con morph y trayectorias, geometría radial, partículas, componentes con parámetros, máscara, track matte, texto dividido y descifrado, audio y CSS.",
+ "author": "Claude para Walter",
+ "compatibleTypes": [
+  "loading"
+ ],
+ "durationMs": 30000,
+ "speed": 1,
+ "intensity": 1,
+ "params": {
+  "acento": {
+   "type": "color",
+   "label": "Acento",
+   "value": "#00d2ff"
+  },
+  "alerta": {
+   "type": "color",
+   "label": "Alerta",
+   "value": "#ff4d6d"
+  },
+  "tipo": {
+   "type": "font",
+   "label": "Tipografía",
+   "value": "display"
+  }
+ },
+ "labels": {
+  "boot": 0,
+  "reactor": 5000,
+  "serpiente": 11000,
+  "enjambre": 17000,
+  "revelacion": 23000
+ },
+ "identity": {
+  "name": "Génesis",
+  "primary": "#00d2ff",
+  "secondary": "#ff4d6d",
+  "background": "#05070d",
+  "success": "#c8ff4b",
+  "warning": "#ff9d2e",
+  "fontDisplay": "display",
+  "fontBody": "inter",
+  "radius": 4,
+  "motionTempo": "cinematic",
+  "motionIntensity": 1
+ },
+ "precomps": {
+  "chip": {
+   "name": "Chip de telemetría",
+   "version": 1,
+   "params": {
+    "tono": {
+     "type": "color",
+     "label": "Tono",
+     "value": "#00d2ff"
+    },
+    "etiqueta": {
+     "type": "color",
+     "label": "Etiqueta",
+     "value": "#e8f6ff"
+    }
+   },
+   "layers": [
+    {
+     "id": "marco",
+     "type": "vector",
+     "x": 50,
+     "y": 50,
+     "width": 100,
+     "height": 100,
+     "viewBox": [
+      0,
+      0,
+      180,
+      120
+     ],
+     "shapes": [
+      {
+       "id": "caja",
+       "kind": "path",
+       "d": "M 12 2 L 178 2 L 178 100 L 166 118 L 2 118 L 2 14 Z",
+       "fill": "#0b0e16cc",
+       "stroke": "var(--vm-tono)",
+       "strokeWidth": 2
+      },
+      {
+       "id": "pulso",
+       "kind": "polyline",
+       "points": [
+        [
+         14,
+         80
+        ],
+        [
+         50,
+         80
+        ],
+        [
+         62,
+         40
+        ],
+        [
+         76,
+         100
+        ],
+        [
+         90,
+         60
+        ],
+        [
+         166,
+         60
+        ]
+       ],
+       "fill": "none",
+       "stroke": "var(--vm-tono)",
+       "strokeWidth": 2.5
+      }
+     ]
+    },
+    {
+     "id": "dato",
+     "type": "text",
+     "x": 50,
+     "y": 28,
+     "width": 90,
+     "height": 28,
+     "content": "SYNC",
+     "style": {
+      "fontFamily": "rajdhani",
+      "fontSize": 22,
+      "fontWeight": 700,
+      "color": "var(--vm-etiqueta)",
+      "textAlign": "center",
+      "letterSpacing": 3
+     }
+    }
+   ],
+   "timeline": [
+    {
+     "target": "marco",
+     "shapes": [
+      "pulso"
+     ],
+     "phase": "enter",
+     "at": 0,
+     "duration": 900,
+     "properties": {
+      "draw": [
+       "0 0",
+       "0 1"
+      ]
+     },
+     "ease": "inOutSine"
+    },
+    {
+     "target": "dato",
+     "phase": "ambient",
+     "at": 0,
+     "duration": 1400,
+     "alternate": true,
+     "properties": {
+      "opacity": [
+       0.55,
+       1
+      ]
+     },
+     "ease": "inOutSine"
+    }
+   ]
+  }
+ },
+ "audio": [
+  {
+   "id": "arranque",
+   "assetId": "35ef5eff-7d1d-4345-9171-e0ee810f168c",
+   "phase": "enter",
+   "at": 0,
+   "volume": 0.5,
+   "fadeInMs": 400,
+   "durationMs": 1200
+  },
+  {
+   "id": "reactor",
+   "assetId": "35ef5eff-7d1d-4345-9171-e0ee810f168c",
+   "phase": "enter",
+   "at": 5000,
+   "volume": 0.6,
+   "fadeInMs": 300,
+   "fadeOutMs": 600,
+   "durationMs": 1500
+  },
+  {
+   "id": "revelacion",
+   "assetId": "35ef5eff-7d1d-4345-9171-e0ee810f168c",
+   "phase": "enter",
+   "at": 23000,
+   "volume": 0.8,
+   "fadeOutMs": 800,
+   "durationMs": 2000
+  }
+ ],
+ "spatialScene": {
+  "camera": {
+   "position": [
+    0,
+    6,
+    20
+   ],
+   "target": [
+    0,
+    0,
+    0
+   ],
+   "fov": 30
+  },
+  "lighting": "cool",
+  "lightingRig": {
+   "ambientIntensity": 0.8,
+   "keyIntensity": 0.5,
+   "fillIntensity": 10,
+   "keyPosition": [
+    6,
+    7,
+    5
+   ],
+   "fillPosition": [
+    -4,
+    1,
+    -2
+   ],
+   "ambientColor": "#82a6cc",
+   "keyColor": "#71e9ff",
+   "fillColor": "#417aff"
+  }
+ },
+ "layers": [
+  {
+   "id": "fondo",
+   "type": "vector",
+   "x": 50,
+   "y": 50,
+   "width": 100,
+   "height": 100,
+   "viewBox": [
+    0,
+    0,
+    160,
+    90
+   ],
+   "folder": "Fondo",
+   "locked": true,
+   "gradients": [
+    {
+     "id": "cielo",
+     "kind": "radial",
+     "cx": 0.5,
+     "cy": 0.45,
+     "r": 0.75,
+     "stops": [
+      [
+       "#14203a88",
+       0
+      ],
+      [
+       "#070a1455",
+       0.6
+      ],
+      [
+       "#02030800",
+       1
+      ]
+     ]
+    },
+    {
+     "id": "horizonte",
+     "kind": "linear",
+     "angle": 90,
+     "stops": [
+      [
+       "var(--vm-acento)",
+       0
+      ],
+      [
+       "#00000000",
+       1
+      ]
+     ]
+    }
+   ],
+   "shapes": [
+    {
+     "id": "cielo-r",
+     "kind": "rect",
+     "x": 0,
+     "y": 0,
+     "width": 160,
+     "height": 90,
+     "fill": "url(#cielo)"
+    },
+    {
+     "id": "brillo",
+     "kind": "rect",
+     "x": 0,
+     "y": 60,
+     "width": 160,
+     "height": 30,
+     "fill": "url(#horizonte)",
+     "opacity": 0.18
+    }
+   ]
+  },
+  {
+   "id": "reticula",
+   "type": "vector",
+   "x": 50,
+   "y": 62,
+   "width": 100,
+   "height": 50,
+   "viewBox": [
+    0,
+    0,
+    320,
+    90
+   ],
+   "folder": "Fondo",
+   "shapes": [
+    {
+     "id": "v0",
+     "kind": "line",
+     "x1": 160,
+     "y1": 0,
+     "x2": -160,
+     "y2": 90,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.45
+    },
+    {
+     "id": "v1",
+     "kind": "line",
+     "x1": 160,
+     "y1": 0,
+     "x2": -96,
+     "y2": 90,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.45
+    },
+    {
+     "id": "v2",
+     "kind": "line",
+     "x1": 160,
+     "y1": 0,
+     "x2": -32,
+     "y2": 90,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.45
+    },
+    {
+     "id": "v3",
+     "kind": "line",
+     "x1": 160,
+     "y1": 0,
+     "x2": 32,
+     "y2": 90,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.45
+    },
+    {
+     "id": "v4",
+     "kind": "line",
+     "x1": 160,
+     "y1": 0,
+     "x2": 96,
+     "y2": 90,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.45
+    },
+    {
+     "id": "v5",
+     "kind": "line",
+     "x1": 160,
+     "y1": 0,
+     "x2": 160,
+     "y2": 90,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.45
+    },
+    {
+     "id": "v6",
+     "kind": "line",
+     "x1": 160,
+     "y1": 0,
+     "x2": 224,
+     "y2": 90,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.45
+    },
+    {
+     "id": "v7",
+     "kind": "line",
+     "x1": 160,
+     "y1": 0,
+     "x2": 288,
+     "y2": 90,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.45
+    },
+    {
+     "id": "v8",
+     "kind": "line",
+     "x1": 160,
+     "y1": 0,
+     "x2": 352,
+     "y2": 90,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.45
+    },
+    {
+     "id": "v9",
+     "kind": "line",
+     "x1": 160,
+     "y1": 0,
+     "x2": 416,
+     "y2": 90,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.45
+    },
+    {
+     "id": "v10",
+     "kind": "line",
+     "x1": 160,
+     "y1": 0,
+     "x2": 480,
+     "y2": 90,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.45
+    },
+    {
+     "id": "h0",
+     "kind": "line",
+     "x1": 0,
+     "y1": 3,
+     "x2": 320,
+     "y2": 3,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.35
+    },
+    {
+     "id": "h1",
+     "kind": "line",
+     "x1": 0,
+     "y1": 5,
+     "x2": 320,
+     "y2": 5,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.35
+    },
+    {
+     "id": "h2",
+     "kind": "line",
+     "x1": 0,
+     "y1": 11,
+     "x2": 320,
+     "y2": 11,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.35
+    },
+    {
+     "id": "h3",
+     "kind": "line",
+     "x1": 0,
+     "y1": 21,
+     "x2": 320,
+     "y2": 21,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.35
+    },
+    {
+     "id": "h4",
+     "kind": "line",
+     "x1": 0,
+     "y1": 35,
+     "x2": 320,
+     "y2": 35,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.35
+    },
+    {
+     "id": "h5",
+     "kind": "line",
+     "x1": 0,
+     "y1": 53,
+     "x2": 320,
+     "y2": 53,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.35
+    },
+    {
+     "id": "h6",
+     "kind": "line",
+     "x1": 0,
+     "y1": 75,
+     "x2": 320,
+     "y2": 75,
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.4,
+     "opacity": 0.35
+    }
+   ]
+  },
+  {
+   "id": "estrellas",
+   "type": "panel",
+   "x": 50,
+   "y": 40,
+   "width": 100,
+   "height": 80,
+   "folder": "Fondo",
+   "style": {
+    "backgroundColor": "transparent"
+   },
+   "particles": {
+    "seed": 7,
+    "phase": "ambient",
+    "rate": 18,
+    "lifeMs": 5000,
+    "speed": [
+     4,
+     18
+    ],
+    "angle": -90,
+    "spread": 360,
+    "gravity": 0,
+    "size": [
+     1,
+     3
+    ],
+    "colors": [
+     "#ffffff",
+     "#9fd8ff",
+     "#00d2ff"
+    ],
+    "shape": "dot",
+    "origin": "area",
+    "fade": true
+   }
+  },
+  {
+   "id": "consola",
+   "type": "text",
+   "x": 17,
+   "y": 20,
+   "width": 26,
+   "height": 20,
+   "folder": "Acto 1 · Arranque",
+   "split": {
+    "by": "lines"
+   },
+   "content": "VIPER//KERNEL 4.2 · montando mundo {map_name} · modo {mode} · sincronizando físicas…",
+   "style": {
+    "fontFamily": "mono",
+    "fontSize": 15,
+    "color": "#8fe9ff",
+    "textAlign": "left",
+    "lineHeight": 1.5
+   }
+  },
+  {
+   "id": "estado",
+   "type": "text",
+   "x": 17,
+   "y": 33,
+   "width": 26,
+   "height": 5,
+   "folder": "Acto 1 · Arranque",
+   "content": "> {stage}",
+   "style": {
+    "fontFamily": "mono",
+    "fontSize": 14,
+    "color": "var(--vm-alerta)",
+    "textAlign": "left"
+   }
+  },
+  {
+   "id": "esquinas",
+   "type": "vector",
+   "x": 50,
+   "y": 50,
+   "width": 96,
+   "height": 92,
+   "viewBox": [
+    0,
+    0,
+    160,
+    90
+   ],
+   "folder": "Acto 1 · Arranque",
+   "shapes": [
+    {
+     "id": "c1",
+     "kind": "polyline",
+     "points": [
+      [
+       0,
+       10
+      ],
+      [
+       0,
+       0
+      ],
+      [
+       10,
+       0
+      ]
+     ],
+     "fill": "none",
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.6
+    },
+    {
+     "id": "c2",
+     "kind": "polyline",
+     "points": [
+      [
+       150,
+       0
+      ],
+      [
+       160,
+       0
+      ],
+      [
+       160,
+       10
+      ]
+     ],
+     "fill": "none",
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.6
+    },
+    {
+     "id": "c3",
+     "kind": "polyline",
+     "points": [
+      [
+       160,
+       80
+      ],
+      [
+       160,
+       90
+      ],
+      [
+       150,
+       90
+      ]
+     ],
+     "fill": "none",
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.6
+    },
+    {
+     "id": "c4",
+     "kind": "polyline",
+     "points": [
+      [
+       10,
+       90
+      ],
+      [
+       0,
+       90
+      ],
+      [
+       0,
+       80
+      ]
+     ],
+     "fill": "none",
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.6
+    }
+   ]
+  },
+  {
+   "id": "nucleo",
+   "type": "spatial",
+   "x": 50,
+   "y": 46,
+   "width": 40,
+   "height": 60,
+   "folder": "Acto 2 · Reactor",
+   "spatial": {
+    "primitive": "sphere",
+    "dimensions": [
+     1.1,
+     1.1,
+     1.1
+    ],
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "rotation": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "instances": {
+     "count": 1,
+     "radius": 0,
+     "distribution": "ring",
+     "staggerMs": 0,
+     "seed": 1
+    },
+    "material": "cyan",
+    "lighting": "cool",
+    "materialOptions": {
+     "color": "#0b1a2a",
+     "emissive": "#00d2ff",
+     "emissiveIntensity": 1.6,
+     "metalness": 0.3,
+     "roughness": 0.25
+    }
+   }
+  },
+  {
+   "id": "anillo-a",
+   "type": "spatial",
+   "x": 50,
+   "y": 46,
+   "width": 40,
+   "height": 60,
+   "folder": "Acto 2 · Reactor",
+   "spatial": {
+    "primitive": "torus",
+    "dimensions": [
+     2.2,
+     0.06,
+     2.2
+    ],
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "rotation": [
+     70,
+     0,
+     0
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "parent": "nucleo",
+    "instances": {
+     "count": 1,
+     "radius": 0,
+     "distribution": "ring",
+     "staggerMs": 0,
+     "seed": 2
+    },
+    "material": "titanium",
+    "lighting": "cool",
+    "materialOptions": {
+     "emissive": "#00d2ff",
+     "emissiveIntensity": 0.8
+    }
+   }
+  },
+  {
+   "id": "anillo-b",
+   "type": "spatial",
+   "x": 50,
+   "y": 46,
+   "width": 40,
+   "height": 60,
+   "folder": "Acto 2 · Reactor",
+   "spatial": {
+    "primitive": "torus",
+    "dimensions": [
+     3,
+     0.05,
+     3
+    ],
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "rotation": [
+     20,
+     40,
+     0
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "parent": "anillo-a",
+    "instances": {
+     "count": 1,
+     "radius": 0,
+     "distribution": "ring",
+     "staggerMs": 0,
+     "seed": 3
+    },
+    "material": "amber",
+    "lighting": "warm",
+    "materialOptions": {
+     "emissive": "#ff9d2e",
+     "emissiveIntensity": 0.9
+    }
+   }
+  },
+  {
+   "id": "satelites",
+   "type": "spatial",
+   "x": 50,
+   "y": 46,
+   "width": 40,
+   "height": 60,
+   "folder": "Acto 2 · Reactor",
+   "spatial": {
+    "primitive": "box",
+    "dimensions": [
+     0.22,
+     0.22,
+     0.22
+    ],
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "rotation": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "parent": "nucleo",
+    "instances": {
+     "count": 48,
+     "radius": 3.6,
+     "distribution": "helix",
+     "staggerMs": 18,
+     "seed": 11
+    },
+    "material": "ceramic",
+    "lighting": "cool",
+    "materialOptions": {
+     "color": "#e8f6ff",
+     "emissive": "#7ad7ff",
+     "emissiveIntensity": 0.4
+    }
+   }
+  },
+  {
+   "id": "pilares",
+   "type": "spatial",
+   "x": 50,
+   "y": 70,
+   "width": 100,
+   "height": 40,
+   "folder": "Acto 2 · Reactor",
+   "spatial": {
+    "primitive": "cylinder",
+    "dimensions": [
+     0.12,
+     2.6,
+     0.12
+    ],
+    "position": [
+     0,
+     -2.4,
+     -3
+    ],
+    "rotation": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.01,
+     0.01,
+     0.01
+    ],
+    "instances": {
+     "count": 24,
+     "radius": 8,
+     "distribution": "ring",
+     "staggerMs": 40,
+     "seed": 5
+    },
+    "material": "titanium",
+    "lighting": "cool",
+    "materialOptions": {
+     "emissive": "#00d2ff",
+     "emissiveIntensity": 0.5,
+     "opacity": 0.85
+    }
+   }
+  },
+  {
+   "id": "serpiente",
+   "type": "vector",
+   "x": 50,
+   "y": 50,
+   "width": 70,
+   "height": 70,
+   "viewBox": [
+    0,
+    0,
+    100,
+    100
+   ],
+   "folder": "Acto 3 · Serpiente",
+   "style": {
+    "opacity": 0
+   },
+   "gradients": [
+    {
+     "id": "escamas",
+     "kind": "linear",
+     "angle": 45,
+     "stops": [
+      [
+       "var(--vm-acento)",
+       0
+      ],
+      [
+       "var(--vm-alerta)",
+       0.5
+      ],
+      [
+       "#c8ff4b",
+       1
+      ]
+     ]
+    }
+   ],
+   "shapes": [
+    {
+     "id": "forma",
+     "kind": "polygon",
+     "points": [
+      [
+       50,
+       20
+      ],
+      [
+       57.8,
+       21
+      ],
+      [
+       65,
+       24
+      ],
+      [
+       71.2,
+       28.8
+      ],
+      [
+       76,
+       35
+      ],
+      [
+       79,
+       42.2
+      ],
+      [
+       80,
+       50
+      ],
+      [
+       79,
+       57.8
+      ],
+      [
+       76,
+       65
+      ],
+      [
+       71.2,
+       71.2
+      ],
+      [
+       65,
+       76
+      ],
+      [
+       57.8,
+       79
+      ],
+      [
+       50,
+       80
+      ],
+      [
+       42.2,
+       79
+      ],
+      [
+       35,
+       76
+      ],
+      [
+       28.8,
+       71.2
+      ],
+      [
+       24,
+       65
+      ],
+      [
+       21,
+       57.8
+      ],
+      [
+       20,
+       50
+      ],
+      [
+       21,
+       42.2
+      ],
+      [
+       24,
+       35
+      ],
+      [
+       28.8,
+       28.8
+      ],
+      [
+       35,
+       24
+      ],
+      [
+       42.2,
+       21
+      ]
+     ],
+     "fill": "none",
+     "stroke": "url(#escamas)",
+     "strokeWidth": 1.6,
+     "strokeLinejoin": "round"
+    },
+    {
+     "id": "estrella",
+     "kind": "polygon",
+     "points": [
+      [
+       50,
+       10
+      ],
+      [
+       54.1,
+       34.5
+      ],
+      [
+       70,
+       15.4
+      ],
+      [
+       61.3,
+       38.7
+      ],
+      [
+       84.6,
+       30
+      ],
+      [
+       65.5,
+       45.9
+      ],
+      [
+       90,
+       50
+      ],
+      [
+       65.5,
+       54.1
+      ],
+      [
+       84.6,
+       70
+      ],
+      [
+       61.3,
+       61.3
+      ],
+      [
+       70,
+       84.6
+      ],
+      [
+       54.1,
+       65.5
+      ],
+      [
+       50,
+       90
+      ],
+      [
+       45.9,
+       65.5
+      ],
+      [
+       30,
+       84.6
+      ],
+      [
+       38.7,
+       61.3
+      ],
+      [
+       15.4,
+       70
+      ],
+      [
+       34.5,
+       54.1
+      ],
+      [
+       10,
+       50
+      ],
+      [
+       34.5,
+       45.9
+      ],
+      [
+       15.4,
+       30
+      ],
+      [
+       38.7,
+       38.7
+      ],
+      [
+       30,
+       15.4
+      ],
+      [
+       45.9,
+       34.5
+      ]
+     ],
+     "fill": "none",
+     "stroke": "url(#escamas)",
+     "strokeWidth": 1.6,
+     "opacity": 0
+    },
+    {
+     "id": "colmillo",
+     "kind": "polygon",
+     "points": [
+      [
+       50,
+       6
+      ],
+      [
+       54,
+       43.1
+      ],
+      [
+       88.1,
+       28
+      ],
+      [
+       58,
+       50
+      ],
+      [
+       88.1,
+       72
+      ],
+      [
+       54,
+       56.9
+      ],
+      [
+       50,
+       94
+      ],
+      [
+       46,
+       56.9
+      ],
+      [
+       11.9,
+       72
+      ],
+      [
+       42,
+       50
+      ],
+      [
+       11.9,
+       28
+      ],
+      [
+       46,
+       43.1
+      ],
+      [
+       50,
+       6
+      ],
+      [
+       54,
+       43.1
+      ],
+      [
+       88.1,
+       28
+      ],
+      [
+       58,
+       50
+      ],
+      [
+       88.1,
+       72
+      ],
+      [
+       54,
+       56.9
+      ],
+      [
+       50,
+       94
+      ],
+      [
+       46,
+       56.9
+      ],
+      [
+       11.9,
+       72
+      ],
+      [
+       42,
+       50
+      ],
+      [
+       11.9,
+       28
+      ],
+      [
+       46,
+       43.1
+      ]
+     ],
+     "fill": "none",
+     "stroke": "#ffffff",
+     "strokeWidth": 0.6,
+     "opacity": 0
+    },
+    {
+     "id": "orbita",
+     "kind": "path",
+     "d": "M 50 8 A 42 42 0 1 1 49.9 8 Z",
+     "fill": "none",
+     "stroke": "#ffffff22",
+     "strokeWidth": 0.3
+    },
+    {
+     "id": "ojo",
+     "kind": "circle",
+     "cx": 50,
+     "cy": 8,
+     "r": 2.6,
+     "fill": "#ffffff"
+    },
+    {
+     "id": "ojo-2",
+     "kind": "circle",
+     "cx": 50,
+     "cy": 8,
+     "r": 1.4,
+     "fill": "var(--vm-alerta)"
+    }
+   ]
+  },
+  {
+   "id": "ondas",
+   "type": "vector",
+   "x": 50,
+   "y": 84,
+   "width": 100,
+   "height": 14,
+   "viewBox": [
+    0,
+    0,
+    200,
+    40
+   ],
+   "folder": "Acto 3 · Serpiente",
+   "shapes": [
+    {
+     "id": "o1",
+     "kind": "path",
+     "d": "M 0 20 Q 6.3 10 12.5 20 Q 18.8 30 25.0 20 Q 31.3 10 37.5 20 Q 43.8 30 50.0 20 Q 56.3 10 62.5 20 Q 68.8 30 75.0 20 Q 81.3 10 87.5 20 Q 93.8 30 100.0 20 Q 106.3 10 112.5 20 Q 118.8 30 125.0 20 Q 131.3 10 137.5 20 Q 143.8 30 150.0 20 Q 156.3 10 162.5 20 Q 168.8 30 175.0 20 Q 181.3 10 187.5 20 Q 193.8 30 200.0 20",
+     "fill": "none",
+     "stroke": "var(--vm-acento)",
+     "strokeWidth": 0.8
+    },
+    {
+     "id": "o2",
+     "kind": "path",
+     "d": "M 0 20 Q 4.2 14 8.3 20 Q 12.5 26 16.7 20 Q 20.8 14 25.0 20 Q 29.2 26 33.3 20 Q 37.5 14 41.7 20 Q 45.8 26 50.0 20 Q 54.2 14 58.3 20 Q 62.5 26 66.7 20 Q 70.8 14 75.0 20 Q 79.2 26 83.3 20 Q 87.5 14 91.7 20 Q 95.8 26 100.0 20 Q 104.2 14 108.3 20 Q 112.5 26 116.7 20 Q 120.8 14 125.0 20 Q 129.2 26 133.3 20 Q 137.5 14 141.7 20 Q 145.8 26 150.0 20 Q 154.2 14 158.3 20 Q 162.5 26 166.7 20 Q 170.8 14 175.0 20 Q 179.2 26 183.3 20 Q 187.5 14 191.7 20 Q 195.8 26 200.0 20",
+     "fill": "none",
+     "stroke": "var(--vm-alerta)",
+     "strokeWidth": 0.6,
+     "opacity": 0.7
+    },
+    {
+     "id": "o3",
+     "kind": "path",
+     "d": "M 0 20 Q 8.3 6 16.7 20 Q 25.0 34 33.3 20 Q 41.7 6 50.0 20 Q 58.3 34 66.7 20 Q 75.0 6 83.3 20 Q 91.7 34 100.0 20 Q 108.3 6 116.7 20 Q 125.0 34 133.3 20 Q 141.7 6 150.0 20 Q 158.3 34 166.7 20 Q 175.0 6 183.3 20 Q 191.7 34 200.0 20",
+     "fill": "none",
+     "stroke": "#ffffff",
+     "strokeWidth": 0.3,
+     "opacity": 0.4
+    }
+   ]
+  },
+  {
+   "id": "rosa",
+   "type": "vector",
+   "x": 50,
+   "y": 50,
+   "width": 34,
+   "height": 60,
+   "viewBox": [
+    0,
+    0,
+    100,
+    100
+   ],
+   "folder": "Acto 3 · Serpiente",
+   "geometry": {
+    "kind": "radial",
+    "count": 36,
+    "radius": 34,
+    "orientation": "radial",
+    "scaleStart": 0.4,
+    "scaleEnd": 1.2,
+    "rotationStart": 0,
+    "rotationEnd": 180
+   },
+   "shapes": [
+    {
+     "id": "petalo",
+     "kind": "ellipse",
+     "cx": 50,
+     "cy": 50,
+     "rx": 1.2,
+     "ry": 5,
+     "fill": "var(--vm-acento)",
+     "opacity": 0.8
+    }
+   ]
+  },
+  {
+   "id": "chip-1",
+   "type": "precomp",
+   "precompId": "chip",
+   "x": 20,
+   "y": 30,
+   "width": 18,
+   "height": 12,
+   "folder": "Acto 4 · Enjambre",
+   "group": "chips",
+   "paramOverrides": {
+    "etiqueta": "#ffffff",
+    "tono": "#00d2ff"
+   }
+  },
+  {
+   "id": "chip-2",
+   "type": "precomp",
+   "precompId": "chip",
+   "x": 80,
+   "y": 30,
+   "width": 18,
+   "height": 12,
+   "folder": "Acto 4 · Enjambre",
+   "group": "chips",
+   "paramOverrides": {
+    "tono": "#ff4d6d"
+   }
+  },
+  {
+   "id": "chip-3",
+   "type": "precomp",
+   "precompId": "chip",
+   "x": 20,
+   "y": 70,
+   "width": 18,
+   "height": 12,
+   "folder": "Acto 4 · Enjambre",
+   "group": "chips",
+   "paramOverrides": {
+    "tono": "#c8ff4b"
+   }
+  },
+  {
+   "id": "chip-4",
+   "type": "precomp",
+   "precompId": "chip",
+   "x": 80,
+   "y": 70,
+   "width": 18,
+   "height": 12,
+   "folder": "Acto 4 · Enjambre",
+   "group": "chips",
+   "paramOverrides": {
+    "tono": "#ff9d2e"
+   }
+  },
+  {
+   "id": "explosion",
+   "type": "panel",
+   "x": 50,
+   "y": 50,
+   "width": 60,
+   "height": 60,
+   "folder": "Acto 4 · Enjambre",
+   "style": {
+    "backgroundColor": "transparent"
+   },
+   "particles": {
+    "seed": 42,
+    "phase": "enter",
+    "startMs": 17400,
+    "durationMs": 1200,
+    "burst": 160,
+    "rate": 40,
+    "lifeMs": 2400,
+    "speed": [
+     60,
+     260
+    ],
+    "angle": 0,
+    "spread": 360,
+    "gravity": 60,
+    "size": [
+     2,
+     7
+    ],
+    "colors": [
+     "#00d2ff",
+     "#ff4d6d",
+     "#ffffff",
+     "#c8ff4b"
+    ],
+    "shape": "spark",
+    "origin": "center",
+    "fade": true
+   }
+  },
+  {
+   "id": "barrido",
+   "type": "panel",
+   "x": 50,
+   "y": 50,
+   "width": 100,
+   "height": 100,
+   "folder": "Acto 5 · Revelación",
+   "style": {
+    "backgroundColor": "var(--vm-acento)",
+    "opacity": 0
+   },
+   "mask": {
+    "shape": "polygon",
+    "points": [
+     [
+      0,
+      0
+     ],
+     [
+      30,
+      0
+     ],
+     [
+      10,
+      100
+     ],
+     [
+      -20,
+      100
+     ]
+    ]
+   }
+  },
+  {
+   "id": "titulo",
+   "type": "title",
+   "x": 50,
+   "y": 44,
+   "width": 90,
+   "height": 18,
+   "folder": "Acto 5 · Revelación",
+   "content": "VIPER · GÉNESIS",
+   "split": {
+    "by": "chars",
+    "mask": true,
+    "clone": "bottom"
+   },
+   "editable": {
+    "label": "Titular"
+   },
+   "style": {
+    "fontFamily": "display",
+    "fontSize": 92,
+    "fontWeight": 800,
+    "color": "#ffffff",
+    "letterSpacing": 6,
+    "textAlign": "center"
+   }
+  },
+  {
+   "id": "subtitulo",
+   "type": "subtitle",
+   "x": 50,
+   "y": 58,
+   "width": 80,
+   "height": 7,
+   "folder": "Acto 5 · Revelación",
+   "content": "{map_name} · {mode}",
+   "split": {
+    "by": "words"
+   },
+   "editable": {
+    "label": "Subtítulo"
+   },
+   "style": {
+    "fontFamily": "rajdhani",
+    "fontSize": 26,
+    "color": "var(--vm-acento)",
+    "letterSpacing": 4,
+    "textAlign": "center",
+    "textTransform": "uppercase"
+   }
+  },
+  {
+   "id": "lente",
+   "type": "panel",
+   "x": 50,
+   "y": 44,
+   "width": 100,
+   "height": 100,
+   "folder": "Acto 5 · Revelación",
+   "style": {
+    "backgroundColor": "#bdf4ff",
+    "opacity": 0
+   },
+   "trackMatte": {
+    "sourceLayerId": "eco",
+    "mode": "alpha"
+   }
+  },
+  {
+   "id": "barra",
+   "type": "progress_bar",
+   "x": 50,
+   "y": 92,
+   "width": 60,
+   "height": 1.2,
+   "anchor": "bottom",
+   "folder": "Progreso",
+   "style": {
+    "backgroundColor": "#ffffff1a",
+    "color": "var(--vm-acento)",
+    "borderRadius": 4
+   }
+  },
+  {
+   "id": "porcentaje",
+   "type": "text",
+   "x": 82,
+   "y": 88,
+   "width": 12,
+   "height": 5,
+   "anchor": "bottom-right",
+   "folder": "Progreso",
+   "content": "{percent}%",
+   "style": {
+    "fontFamily": "rajdhani",
+    "fontSize": 28,
+    "fontWeight": 700,
+    "color": "#ffffff",
+    "textAlign": "right"
+   }
+  },
+  {
+   "id": "insignia",
+   "type": "badge",
+   "x": 12,
+   "y": 85,
+   "width": 14,
+   "height": 4,
+   "anchor": "bottom-left",
+   "folder": "Progreso",
+   "content": "{progress_label}",
+   "style": {
+    "fontFamily": "mono",
+    "fontSize": 12,
+    "color": "#0b0e16",
+    "backgroundColor": "var(--vm-acento)",
+    "borderRadius": 3,
+    "textAlign": "center"
+   }
+  },
+  {
+   "id": "escaneo",
+   "type": "panel",
+   "x": 50,
+   "y": 50,
+   "width": 100,
+   "height": 100,
+   "folder": "Fondo",
+   "style": {
+    "backgroundColor": "transparent",
+    "opacity": 0.35
+   }
+  },
+  {
+   "id": "hexagonos",
+   "type": "vector",
+   "x": 50,
+   "y": 50,
+   "width": 100,
+   "height": 100,
+   "viewBox": [
+    0,
+    0,
+    160,
+    90
+   ],
+   "folder": "Fondo",
+   "patterns": [
+    {
+     "id": "malla",
+     "kind": "grid",
+     "size": 8,
+     "thickness": 0.6,
+     "color": "#00d2ff33",
+     "angle": 30
+    }
+   ],
+   "shapes": [
+    {
+     "id": "malla-r",
+     "kind": "rect",
+     "x": 0,
+     "y": 0,
+     "width": 160,
+     "height": 90,
+     "fill": "url(#malla)",
+     "opacity": 0
+    }
+   ]
+  },
+  {
+   "id": "rayos",
+   "type": "vector",
+   "x": 50,
+   "y": 46,
+   "width": 40,
+   "height": 71,
+   "viewBox": [
+    0,
+    0,
+    100,
+    100
+   ],
+   "folder": "Acto 2 · Reactor",
+   "geometry": {
+    "kind": "radial",
+    "count": 48,
+    "radius": 30,
+    "orientation": "radial",
+    "scaleStart": 1,
+    "scaleEnd": 0.3,
+    "rotationStart": 0,
+    "rotationEnd": 0
+   },
+   "shapes": [
+    {
+     "id": "rayo",
+     "kind": "line",
+     "x1": 50,
+     "y1": 50,
+     "x2": 50,
+     "y2": 38,
+     "stroke": "#00d2ff",
+     "strokeWidth": 0.5,
+     "strokeLinecap": "round"
+    }
+   ]
+  },
+  {
+   "id": "eco",
+   "type": "panel",
+   "x": 50,
+   "y": 44,
+   "width": 100,
+   "height": 100,
+   "folder": "Acto 5 · Revelación",
+   "style": {
+    "backgroundColor": "transparent"
+   },
+   "mask": {
+    "shape": "ellipse",
+    "radius": 46,
+    "radiusY": 13,
+    "offsetY": -6
+   }
+  },
+  {
+   "id": "dial",
+   "type": "vector",
+   "x": 91,
+   "y": 12,
+   "width": 7,
+   "height": 12.4,
+   "viewBox": [
+    0,
+    0,
+    100,
+    100
+   ],
+   "anchor": "top-right",
+   "keepAspect": true,
+   "folder": "Progreso",
+   "shapes": [
+    {
+     "id": "dial-fondo",
+     "kind": "circle",
+     "cx": 50,
+     "cy": 50,
+     "r": 40,
+     "fill": "none",
+     "stroke": "#ffffff22",
+     "strokeWidth": 6
+    },
+    {
+     "id": "dial-arco",
+     "kind": "circle",
+     "cx": 50,
+     "cy": 50,
+     "r": 40,
+     "fill": "none",
+     "stroke": "#00d2ff",
+     "strokeWidth": 6,
+     "strokeLinecap": "round"
+    },
+    {
+     "id": "dial-punto",
+     "kind": "circle",
+     "cx": 50,
+     "cy": 50,
+     "r": 6,
+     "fill": "#ff4d6d"
+    }
+   ]
+  },
+  {
+   "id": "velo",
+   "type": "panel",
+   "x": 50,
+   "y": 50,
+   "width": 100,
+   "height": 100,
+   "folder": "Transiciones",
+   "style": {
+    "backgroundColor": "#000000",
+    "opacity": 1
+   }
+  }
+ ],
+ "timeline": [
+  {
+   "name": "Velo se abre",
+   "target": "velo",
+   "phase": "enter",
+   "at": 0,
+   "duration": 1400,
+   "properties": {
+    "opacity": [
+     1,
+     0
+    ]
+   },
+   "ease": "inOutSine"
+  },
+  {
+   "name": "Retícula se dibuja",
+   "target": "reticula",
+   "shapes": "*",
+   "phase": "enter",
+   "at": 200,
+   "duration": 1800,
+   "properties": {
+    "draw": [
+     "0 0",
+     "0 1"
+    ]
+   },
+   "ease": "outCubic",
+   "stagger": {
+    "each": 45,
+    "from": "center"
+   }
+  },
+  {
+   "name": "Consola por líneas",
+   "target": "consola",
+   "segments": "lines",
+   "phase": "enter",
+   "at": 500,
+   "duration": 700,
+   "properties": {
+    "opacity": [
+     0,
+     1
+    ],
+    "translateX": [
+     "-12%",
+     "0%"
+    ]
+   },
+   "ease": "outExpo",
+   "stagger": {
+    "each": 380
+   }
+  },
+  {
+   "name": "Estado aparece",
+   "target": "estado",
+   "phase": "enter",
+   "at": 2200,
+   "duration": 500,
+   "properties": {
+    "opacity": [
+     0,
+     1
+    ]
+   },
+   "ease": "linear"
+  },
+  {
+   "name": "Esquinas",
+   "effect": "dibujar",
+   "target": "esquinas",
+   "shapes": "*",
+   "phase": "enter",
+   "at": 300,
+   "duration": 1200,
+   "options": {
+    "each": 120
+   }
+  },
+  {
+   "name": "Consola se retira",
+   "target": "consola",
+   "phase": "enter",
+   "at": 4400,
+   "duration": 600,
+   "properties": {
+    "opacity": [
+     1,
+     0
+    ],
+    "blur": [
+     0,
+     6
+    ]
+   },
+   "ease": "inCubic"
+  },
+  {
+   "name": "Estado se retira",
+   "target": "estado",
+   "phase": "enter",
+   "at": 4400,
+   "duration": 600,
+   "properties": {
+    "opacity": [
+     1,
+     0
+    ]
+   },
+   "ease": "inCubic"
+  },
+  {
+   "name": "Núcleo nace",
+   "target": "nucleo",
+   "phase": "enter",
+   "at": 5000,
+   "duration": 1400,
+   "properties": {
+    "spatialScale": [
+     0.01,
+     1.15,
+     1
+    ]
+   },
+   "keyframeTimes": {
+    "spatialScale": [
+     0,
+     1000,
+     1400
+    ]
+   },
+   "segmentEases": {
+    "spatialScale": [
+     "outCubic",
+     "inOutSine"
+    ]
+   },
+   "ease": "outCubic"
+  },
+  {
+   "name": "Anillo A se expande",
+   "target": "anillo-a",
+   "phase": "enter",
+   "at": 5500,
+   "duration": 1200,
+   "properties": {
+    "spatialScale": [
+     0.01,
+     1
+    ],
+    "spatialRotationZ": [
+     0,
+     180
+    ]
+   },
+   "ease": "outExpo"
+  },
+  {
+   "name": "Anillo B se expande",
+   "target": "anillo-b",
+   "phase": "enter",
+   "at": 5800,
+   "duration": 1300,
+   "properties": {
+    "spatialScale": [
+     0.01,
+     1
+    ],
+    "spatialRotationY": [
+     40,
+     220
+    ]
+   },
+   "ease": "outExpo"
+  },
+  {
+   "name": "Satélites en hélice",
+   "target": "satelites",
+   "phase": "enter",
+   "at": 6200,
+   "duration": 1600,
+   "properties": {
+    "spatialScale": [
+     0.01,
+     1
+    ],
+    "spatialRadius": [
+     0.5,
+     3.6
+    ],
+    "spatialInstanceRotation": [
+     0,
+     360
+    ]
+   },
+   "ease": "outCubic"
+  },
+  {
+   "name": "Pilares suben",
+   "target": "pilares",
+   "phase": "enter",
+   "at": 5600,
+   "duration": 1800,
+   "properties": {
+    "spatialScale": [
+     0.01,
+     1
+    ]
+   },
+   "ease": "outBack"
+  },
+  {
+   "name": "Núcleo cambia de material",
+   "target": "nucleo",
+   "phase": "enter",
+   "at": 7000,
+   "duration": 2400,
+   "properties": {
+    "spatialMaterialColor": [
+     "#0b1a2a",
+     "#2a0b1a",
+     "#0b1a2a"
+    ],
+    "spatialEmissiveIntensity": [
+     1.6,
+     3,
+     1.2
+    ]
+   },
+   "ease": "inOutSine"
+  },
+  {
+   "name": "Dolly de cámara",
+   "target": "scene_camera",
+   "phase": "enter",
+   "at": 5000,
+   "duration": 6000,
+   "properties": {
+    "cameraPositionZ": [
+     20,
+     9,
+     11
+    ],
+    "cameraPositionX": [
+     0,
+     4,
+     -3
+    ],
+    "cameraPositionY": [
+     6,
+     2.5,
+     3.5
+    ],
+    "cameraFov": [
+     30,
+     50,
+     42
+    ]
+   },
+   "keyframeTimes": {
+    "cameraPositionZ": [
+     0,
+     3000,
+     6000
+    ],
+    "cameraPositionX": [
+     0,
+     3000,
+     6000
+    ],
+    "cameraPositionY": [
+     0,
+     3000,
+     6000
+    ],
+    "cameraFov": [
+     0,
+     3000,
+     6000
+    ]
+   },
+   "ease": "inOutCubic"
+  },
+  {
+   "name": "Luces del reactor",
+   "target": "scene_lighting",
+   "phase": "enter",
+   "at": 5000,
+   "duration": 6000,
+   "properties": {
+    "sceneKeyIntensity": [
+     0.5,
+     6,
+     3
+    ],
+    "sceneKeyColor": [
+     "#71e9ff",
+     "#ff7040",
+     "#71e9ff"
+    ],
+    "sceneKeyPositionX": [
+     6,
+     -6,
+     4
+    ]
+   },
+   "ease": "inOutSine"
+  },
+  {
+   "name": "Reactor se repliega",
+   "targets": [
+    "nucleo",
+    "anillo-a",
+    "anillo-b",
+    "satelites",
+    "pilares"
+   ],
+   "phase": "enter",
+   "at": 10200,
+   "duration": 900,
+   "properties": {
+    "spatialScale": [
+     1,
+     0.01
+    ],
+    "spatialMaterialOpacity": [
+     1,
+     0
+    ]
+   },
+   "ease": "inCubic"
+  },
+  {
+   "name": "Serpiente se dibuja",
+   "target": "serpiente",
+   "shapes": [
+    "forma"
+   ],
+   "phase": "enter",
+   "at": 11000,
+   "duration": 1600,
+   "properties": {
+    "draw": [
+     "0 0",
+     "0 1"
+    ]
+   },
+   "ease": "inOutSine"
+  },
+  {
+   "name": "Forma → estrella",
+   "target": "serpiente",
+   "shapes": [
+    "forma"
+   ],
+   "phase": "enter",
+   "at": 12800,
+   "duration": 1400,
+   "properties": {
+    "morph": {
+     "to": "estrella"
+    }
+   },
+   "ease": "inOutExpo"
+  },
+  {
+   "name": "Estrella → colmillo",
+   "target": "serpiente",
+   "shapes": [
+    "forma"
+   ],
+   "phase": "enter",
+   "at": 14400,
+   "duration": 1200,
+   "properties": {
+    "morph": {
+     "to": "colmillo"
+    }
+   },
+   "ease": "outElastic"
+  },
+  {
+   "name": "Ojo recorre la órbita",
+   "target": "serpiente",
+   "shapes": [
+    "ojo",
+    "ojo-2"
+   ],
+   "phase": "enter",
+   "at": 11400,
+   "duration": 4800,
+   "properties": {
+    "motionPath": {
+     "shape": "orbita"
+    }
+   },
+   "ease": "inOutSine"
+  },
+  {
+   "name": "Serpiente gira",
+   "target": "serpiente",
+   "phase": "enter",
+   "at": 11000,
+   "duration": 5500,
+   "properties": {
+    "rotate": [
+     0,
+     240
+    ],
+    "scale": [
+     0.6,
+     1.05,
+     0.9
+    ]
+   },
+   "ease": "inOutCubic"
+  },
+  {
+   "name": "Ondas se dibujan",
+   "target": "ondas",
+   "shapes": "*",
+   "phase": "enter",
+   "at": 11200,
+   "duration": 1400,
+   "properties": {
+    "draw": [
+     "0 0",
+     "0 1"
+    ]
+   },
+   "ease": "outCubic",
+   "stagger": {
+    "each": 160
+   }
+  },
+  {
+   "name": "Rosa radial florece",
+   "target": "rosa",
+   "phase": "enter",
+   "at": 12000,
+   "duration": 2200,
+   "properties": {
+    "opacity": [
+     0,
+     0.9
+    ],
+    "scale": [
+     0.2,
+     1
+    ],
+    "rotate": [
+     -90,
+     0
+    ]
+   },
+   "ease": "outExpo"
+  },
+  {
+   "name": "Acto 3 se disuelve",
+   "targets": [
+    "serpiente",
+    "rosa",
+    "ondas"
+   ],
+   "phase": "enter",
+   "at": 16300,
+   "duration": 700,
+   "properties": {
+    "opacity": [
+     1,
+     0
+    ],
+    "blur": [
+     0,
+     10
+    ]
+   },
+   "ease": "inQuad"
+  },
+  {
+   "name": "Chips llegan en cadena",
+   "group": "chips",
+   "phase": "enter",
+   "at": 17000,
+   "duration": 900,
+   "properties": {
+    "opacity": [
+     0,
+     1
+    ],
+    "scale": [
+     0.3,
+     1
+    ],
+    "rotateY": [
+     90,
+     0
+    ]
+   },
+   "ease": {
+    "name": "spring",
+    "bounce": 0.35,
+    "duration": 900
+   },
+   "stagger": {
+    "each": 140,
+    "from": "center",
+    "pattern": "wave"
+   }
+  },
+  {
+   "name": "Chips convergen",
+   "group": "chips",
+   "phase": "enter",
+   "at": 20200,
+   "duration": 1400,
+   "properties": {
+    "translateX": [
+     "0%",
+     "0%"
+    ],
+    "scale": [
+     1,
+     0.2
+    ],
+    "opacity": [
+     1,
+     0
+    ]
+   },
+   "ease": "inExpo",
+   "stagger": {
+    "each": 90,
+    "from": "last"
+   }
+  },
+  {
+   "name": "Retícula se apaga",
+   "target": "reticula",
+   "phase": "enter",
+   "at": 17000,
+   "duration": 2000,
+   "properties": {
+    "opacity": [
+     1,
+     0.25
+    ]
+   },
+   "ease": "outSine"
+  },
+  {
+   "name": "Barrido de luz",
+   "target": "barrido",
+   "phase": "enter",
+   "at": 23000,
+   "duration": 1100,
+   "properties": {
+    "opacity": [
+     0,
+     0.35,
+     0
+    ],
+    "translateX": [
+     "-60%",
+     "160%"
+    ]
+   },
+   "ease": "inOutQuart"
+  },
+  {
+   "name": "Título descifra",
+   "target": "titulo",
+   "segments": "chars",
+   "phase": "enter",
+   "at": 23400,
+   "duration": 1600,
+   "properties": {
+    "scramble": [
+     1,
+     0
+    ],
+    "opacity": [
+     0,
+     1
+    ]
+   },
+   "ease": "linear",
+   "stagger": {
+    "each": 55,
+    "from": "center"
+   }
+  },
+  {
+   "name": "Título cae en cascada",
+   "target": "titulo",
+   "segments": "chars",
+   "phase": "enter",
+   "at": 23400,
+   "duration": 1200,
+   "properties": {
+    "translateY": [
+     "110%",
+     "0%"
+    ],
+    "rotateX": [
+     90,
+     0
+    ]
+   },
+   "ease": "outExpo",
+   "stagger": {
+    "each": 55,
+    "from": "center"
+   }
+  },
+  {
+   "name": "Subtítulo por palabras",
+   "target": "subtitulo",
+   "segments": "words",
+   "phase": "enter",
+   "at": 24800,
+   "duration": 800,
+   "properties": {
+    "opacity": [
+     0,
+     1
+    ],
+    "letterSpacing": [
+     24,
+     4
+    ]
+   },
+   "ease": "outCubic",
+   "stagger": {
+    "each": 160
+   }
+  },
+  {
+   "name": "Lente recorre el título",
+   "target": "lente",
+   "phase": "enter",
+   "at": 25400,
+   "duration": 2600,
+   "properties": {
+    "opacity": [
+     0,
+     0.07,
+     0
+    ],
+    "scaleX": [
+     0.2,
+     1,
+     0.2
+    ]
+   },
+   "ease": "inOutSine"
+  },
+  {
+   "name": "Progreso entra",
+   "targets": [
+    "barra",
+    "porcentaje",
+    "insignia"
+   ],
+   "phase": "enter",
+   "at": 800,
+   "duration": 700,
+   "properties": {
+    "opacity": [
+     0,
+     1
+    ],
+    "translateY": [
+     "40%",
+     "0%"
+    ]
+   },
+   "ease": "outCubic",
+   "stagger": {
+    "each": 120
+   }
+  },
+  {
+   "name": "Estrellas respiran",
+   "target": "estrellas",
+   "phase": "ambient",
+   "at": 0,
+   "duration": 4000,
+   "alternate": true,
+   "properties": {
+    "opacity": [
+     0.6,
+     1
+    ]
+   },
+   "ease": "inOutSine"
+  },
+  {
+   "name": "Título late",
+   "effect": "pulso",
+   "target": "titulo",
+   "phase": "ambient",
+   "at": 0,
+   "duration": 2400,
+   "options": {
+    "amount": 0.03
+   }
+  },
+  {
+   "name": "Subtítulo ola",
+   "effect": "ola",
+   "target": "subtitulo",
+   "segments": "words",
+   "phase": "ambient",
+   "at": 0,
+   "duration": 3000,
+   "options": {
+    "amplitude": 6,
+    "each": 120
+   }
+  },
+  {
+   "name": "Esquinas laten",
+   "target": "esquinas",
+   "phase": "ambient",
+   "at": 0,
+   "duration": 1800,
+   "alternate": true,
+   "properties": {
+    "opacity": [
+     0.5,
+     1
+    ]
+   },
+   "ease": "inOutSine"
+  },
+  {
+   "name": "Brillo de la barra",
+   "target": "barra",
+   "phase": "ambient",
+   "at": 0,
+   "duration": 1600,
+   "alternate": true,
+   "properties": {
+    "brightness": [
+     0.8,
+     1.6
+    ]
+   },
+   "ease": "inOutSine"
+  },
+  {
+   "name": "Insignia flota",
+   "effect": "flotar",
+   "target": "insignia",
+   "phase": "ambient",
+   "at": 0,
+   "duration": 3000,
+   "options": {
+    "amplitude": 4,
+    "tilt": 1
+   }
+  },
+  {
+   "name": "Horizonte respira",
+   "target": "fondo",
+   "shapes": [
+    "brillo"
+   ],
+   "phase": "ambient",
+   "at": 0,
+   "duration": 5000,
+   "alternate": true,
+   "properties": {
+    "opacity": [
+     0.12,
+     0.3
+    ]
+   },
+   "ease": "inOutSine"
+  },
+  {
+   "name": "Escaneo desciende",
+   "target": "escaneo",
+   "phase": "ambient",
+   "at": 0,
+   "duration": 4000,
+   "properties": {
+    "translateY": [
+     "-8%",
+     "8%"
+    ]
+   },
+   "ease": "linear"
+  },
+  {
+   "name": "Malla hexagonal aparece",
+   "target": "hexagonos",
+   "shapes": [
+    "malla-r"
+   ],
+   "phase": "enter",
+   "at": 5000,
+   "duration": 2000,
+   "properties": {
+    "opacity": [
+     0,
+     0.7,
+     0.2
+    ]
+   },
+   "ease": "inOutSine"
+  },
+  {
+   "name": "Rayos estallan",
+   "target": "rayos",
+   "phase": "enter",
+   "at": 5900,
+   "duration": 900,
+   "properties": {
+    "opacity": [
+     0,
+     1,
+     0.4
+    ],
+    "scale": [
+     0.2,
+     1.3,
+     1
+    ]
+   },
+   "ease": "outExpo"
+  },
+  {
+   "name": "Rayos se apagan",
+   "target": "rayos",
+   "phase": "enter",
+   "at": 10200,
+   "duration": 700,
+   "properties": {
+    "opacity": [
+     0.4,
+     0
+    ]
+   },
+   "ease": "inQuad"
+  },
+  {
+   "name": "Rayos giran",
+   "target": "rayos",
+   "phase": "ambient",
+   "at": 0,
+   "duration": 12000,
+   "properties": {
+    "rotate": [
+     0,
+     360
+    ]
+   },
+   "ease": "linear"
+  },
+  {
+   "name": "Título glitch",
+   "target": "titulo",
+   "phase": "enter",
+   "at": 25100,
+   "duration": 700,
+   "properties": {
+    "translateX": [
+     "0%",
+     "1.5%",
+     "-1%",
+     "0.6%",
+     "0%"
+    ],
+    "skewX": [
+     0,
+     8,
+     -6,
+     3,
+     0
+    ]
+   },
+   "ease": {
+    "name": "steps",
+    "count": 5
+   }
+  },
+  {
+   "name": "Serpiente aparece",
+   "target": "serpiente",
+   "phase": "enter",
+   "at": 11000,
+   "duration": 400,
+   "properties": {
+    "opacity": [
+     0,
+     1
+    ]
+   },
+   "ease": "linear"
+  },
+  {
+   "name": "Dial se llena",
+   "target": "dial",
+   "shapes": [
+    "dial-arco"
+   ],
+   "phase": "enter",
+   "at": 0,
+   "duration": 29000,
+   "properties": {
+    "draw": [
+     "0 0",
+     "0 1"
+    ]
+   },
+   "ease": "linear"
+  },
+  {
+   "name": "Dial gira",
+   "target": "dial",
+   "shapes": [
+    "dial-punto"
+   ],
+   "phase": "ambient",
+   "at": 0,
+   "duration": 2000,
+   "alternate": true,
+   "properties": {
+    "scale": [
+     0.7,
+     1.15
+    ]
+   },
+   "ease": "inOutSine"
+  },
+  {
+   "name": "Esquinas se cierran",
+   "target": "esquinas",
+   "phase": "enter",
+   "at": 23000,
+   "duration": 1200,
+   "properties": {
+    "scale": [
+     1,
+     0.94,
+     1
+    ]
+   },
+   "ease": "inOutBack"
+  },
+  {
+   "name": "Satélites cambian de tono",
+   "target": "satelites",
+   "phase": "enter",
+   "at": 8000,
+   "duration": 2000,
+   "properties": {
+    "spatialMaterialColor": [
+     "#e8f6ff",
+     "#ffd28a"
+    ],
+    "spatialRoughness": [
+     0.6,
+     0.15
+    ],
+    "spatialMetalness": [
+     0.2,
+     0.9
+    ]
+   },
+   "ease": "inOutSine"
+  },
+  {
+   "name": "Pilares pulsan",
+   "target": "pilares",
+   "phase": "enter",
+   "at": 7400,
+   "duration": 3000,
+   "properties": {
+    "spatialEmissiveIntensity": [
+     0.5,
+     2,
+     0.5
+    ],
+    "spatialMaterialOpacity": [
+     0.85,
+     0.5,
+     0.85
+    ]
+   },
+   "ease": "inOutSine"
+  },
+  {
+   "name": "Chips de vuelta",
+   "group": "chips",
+   "phase": "enter",
+   "at": 18400,
+   "duration": 1600,
+   "properties": {
+    "translateY": [
+     "0%",
+     "-12%",
+     "0%"
+    ]
+   },
+   "keyframeTimes": {
+    "translateY": [
+     0,
+     700,
+     1600
+    ]
+   },
+   "segmentEases": {
+    "translateY": [
+     "outQuad",
+     "inOutSine"
+    ]
+   },
+   "ease": "linear",
+   "stagger": {
+    "each": 100
+   }
+  },
+  {
+   "name": "Subtítulo cambia de color",
+   "target": "subtitulo",
+   "phase": "enter",
+   "at": 25800,
+   "duration": 1600,
+   "properties": {
+    "color": [
+     "#00d2ff",
+     "#ff4d6d",
+     "#00d2ff"
+    ]
+   },
+   "ease": "inOutSine"
+  },
+  {
+   "name": "Velo de cierre del acto 2",
+   "target": "velo",
+   "phase": "enter",
+   "at": 10700,
+   "duration": 600,
+   "properties": {
+    "opacity": [
+     0,
+     0.6,
+     0
+    ]
+   },
+   "ease": "inOutSine"
+  },
+  {
+   "name": "Velo de cierre del acto 4",
+   "target": "velo",
+   "phase": "enter",
+   "at": 22700,
+   "duration": 600,
+   "properties": {
+    "opacity": [
+     0,
+     0.8,
+     0
+    ]
+   },
+   "ease": "inOutSine"
+  },
+  {
+   "name": "Salida: núcleo se apaga",
+   "targets": [
+    "nucleo",
+    "anillo-a",
+    "anillo-b",
+    "satelites",
+    "pilares"
+   ],
+   "phase": "exit",
+   "at": 0,
+   "duration": 700,
+   "properties": {
+    "spatialScale": [
+     1,
+     0.01
+    ]
+   },
+   "ease": "inCubic"
+  },
+  {
+   "name": "Salida: título se fragmenta",
+   "effect": "fragmentar",
+   "target": "titulo",
+   "segments": "chars",
+   "phase": "exit",
+   "at": 0,
+   "duration": 900,
+   "options": {
+    "scatter": 260,
+    "spin": 200,
+    "each": 10,
+    "seed": 9
+   }
+  },
+  {
+   "name": "Salida: velo",
+   "target": "velo",
+   "phase": "exit",
+   "at": 300,
+   "duration": 700,
+   "properties": {
+    "opacity": [
+     0,
+     1
+    ]
+   },
+   "ease": "inCubic"
+  }
+ ],
+ "css": "[data-element-id=\"titulo\"] .vm-char { text-shadow: 0 0 18px var(--vm-acento), 0 0 2px #ffffff; }\n[data-element-id=\"subtitulo\"] { mix-blend-mode: screen; }\n[data-element-id=\"consola\"] { text-shadow: 0 0 6px #00d2ff88; }\n[data-element-id=\"insignia\"] { box-shadow: 0 0 12px var(--vm-acento); }\n[data-element-id=\"barra\"] { box-shadow: 0 0 16px var(--vm-acento); }\n[data-element-id=\"escaneo\"] { background-image: repeating-linear-gradient(0deg, #ffffff0d 0px, #ffffff0d 1px, transparent 2px, transparent 4px); }"
+}

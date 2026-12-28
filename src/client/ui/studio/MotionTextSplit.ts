@@ -1,7 +1,7 @@
 import { splitText, type TextSplitter } from "animejs/text";
 import {
 	MOTION_LIMITS,
-	TEXT_LAYER_TYPES,
+	SPLIT_LAYER_TYPES,
 	type MotionComposition,
 	type MotionLayer,
 } from "../../../../server/shared/viperMotionContract.ts";
@@ -17,8 +17,20 @@ export interface MotionSegmentIndex {
 	revertLayer(layerId: string): void;
 	/** Vuelve a dividir una capa tras actualizar su texto (no-op si no lleva split). */
 	resplit(layerId: string): void;
+	/**
+	 * Writes new text into the existing segments when it has the same shape (same words, same letters per word for chars),
+	 * so a live value such as {percent} changes without restarting the layer's animation. False: resplit instead.
+	 */
+	updateInPlace(layerId: string, nextText: string): boolean;
 	revert(): void;
 }
+
+const graphemes = (text: string): string[] => {
+	const Seg = (Intl as unknown as { Segmenter?: new (l: string[], o: { granularity: string }) => { segment(t: string): Iterable<{ segment: string }> } }).Segmenter;
+	return Seg ? Array.from(new Seg([], { granularity: "grapheme" }).segment(text), (s) => s.segment) : Array.from(text);
+};
+/** Whitespace-separated words: the shape check compares this against the splitter's own words before trusting it. */
+const wordsOf = (text: string): string[] => text.split(/\s+/).filter(Boolean);
 
 type CloneSide = "top" | "bottom" | "left" | "right";
 
@@ -40,9 +52,25 @@ const AVAILABLE_KINDS: Record<MotionSegmentKind, readonly MotionSegmentKind[]> =
 
 const CLONE_SIDES: ReadonlySet<string> = new Set(["top", "bottom", "left", "right"]);
 
+/**
+ * Explicit line breaks typed by the creator ("\n") become <br> before splitting: Anime.js keeps a <br> as a
+ * break between words and characters and starts a new .vm-line after it, while a bare "\n" collapses to a space.
+ * Built with DOM nodes only, never HTML strings.
+ */
+export function keepExplicitLineBreaks(node: HTMLElement): void {
+	const text = node.textContent ?? "";
+	if (!text.includes("\n")) return;
+	const parts = text.split("\n");
+	node.replaceChildren();
+	parts.forEach((part, index) => {
+		if (index > 0) node.appendChild(document.createElement("br"));
+		if (part) node.appendChild(document.createTextNode(part));
+	});
+}
+
 function hasOnlyTextChildren(node: HTMLElement): boolean {
 	for (let child = node.firstChild; child; child = child.nextSibling) {
-		if (child.nodeType !== 3) return false;
+		if (child.nodeType !== 3 && (child as Element).tagName !== "BR") return false;
 	}
 	return true;
 }
@@ -78,12 +106,13 @@ export function splitMotionLayers(
 	const canUseDomSplit = typeof document !== "undefined" && typeof ResizeObserver !== "undefined";
 
 	const splitOne = (layer: MotionLayer): void => {
-		if (!canUseDomSplit || !layer.split || !TEXT_LAYER_TYPES.has(layer.type)) return;
+		if (!canUseDomSplit || !layer.split || !SPLIT_LAYER_TYPES.has(layer.type)) return;
 		const by = layer.split.by;
 		if (by !== "chars" && by !== "words" && by !== "lines") return;
 
 		const node = resolveNode(layer.id);
 		if (!node || !hasOnlyTextChildren(node) || !node.textContent?.trim()) return;
+		keepExplicitLineBreaks(node);
 
 		// Flex containers drop whitespace text nodes between word spans and lay out line spans horizontally.
 		let prevDisplay: string | undefined;
@@ -163,7 +192,7 @@ export function splitMotionLayers(
 	};
 
 	for (const layer of composition.layers || []) {
-		if (!layer.split || !TEXT_LAYER_TYPES.has(layer.type)) continue;
+		if (!layer.split || !SPLIT_LAYER_TYPES.has(layer.type)) continue;
 		splitLayers.set(layer.id, layer);
 		splitOne(layer);
 	}
@@ -205,6 +234,27 @@ export function splitMotionLayers(
 		},
 		revertLayer,
 		resplit,
+		updateInPlace(layerId: string, nextText: string): boolean {
+			const entry = entries.get(layerId);
+			const layer = splitLayers.get(layerId);
+			if (!entry || entry.by === "lines" || !layer || layer.split?.clone) return false;
+			const words = getKindList(entry.splitter, "words");
+			const nextWords = wordsOf(nextText);
+			// The splitter may cut words differently (punctuation, scripts); only trust a shape we can reproduce.
+			if (!words.length || words.length !== nextWords.length || words.some((w) => wordsOf(w.textContent ?? "").length !== 1)) return false;
+			if (entry.by === "chars") {
+				const charsPerWord = words.map((w) => Array.from(w.querySelectorAll<HTMLElement>(".vm-char")).filter((c) => !c.querySelector(".vm-char")));
+				const nextChars = nextWords.map(graphemes);
+				if (charsPerWord.some((chars, i) => chars.length !== nextChars[i]!.length || chars.map((c) => c.textContent).join("") !== words[i]!.textContent)) return false;
+				charsPerWord.forEach((chars, i) => chars.forEach((c, j) => { if (c.textContent !== nextChars[i]![j]) c.textContent = nextChars[i]![j]!; }));
+			} else {
+				words.forEach((w, i) => { if (w.textContent !== nextWords[i]) w.textContent = nextWords[i]!; });
+			}
+			// Screen readers read the visually hidden copy the splitter keeps as the first child.
+			const copy = entry.node.firstElementChild as HTMLElement | null;
+			if (copy && copy.getAttribute("aria-hidden") !== "true" && copy.style.position === "absolute") copy.textContent = nextText;
+			return true;
+		},
 		revert(): void {
 			for (const entry of entries.values()) {
 				revertEntry(entry);

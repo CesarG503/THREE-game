@@ -6,6 +6,10 @@ import * as THREE from "three";
 import { RemotePlayer } from "./RemotePlayer";
 import { randomPlayerNames } from "../data/playerNames";
 import { parsePlayerKilledEvent, type PlayerKilledEvent } from "./deathEventSchema";
+import { parseMatchUpdate, type MatchUpdate } from "./matchEventSchema";
+import { getStoredAuth } from "../platform/auth";
+import { trackEngine } from "../platform/telemetry";
+import type { JoinRejection } from "../../../server/shared/platformContract";
 
 export class NetworkManager {
     scene: any;
@@ -71,6 +75,11 @@ export class NetworkManager {
     onPlayerKilled: ((event: PlayerKilledEvent) => void) | null = null;
     onPlayerLeft?: (playerId: string) => void;
     onPlayerRespawned: ((playerId: string) => void) | null = null;
+    /** The server refused this room (private, full or unavailable). There is no reconnection after it. */
+    onJoinRejected: ((reason: JoinRejection) => void) | null = null;
+    onMatchUpdate: ((update: MatchUpdate) => void) | null = null;
+    /** Characters of the map (see ActorNet). */
+    onActorMessage: ((message: any) => void) | null = null;
     /** Server-tracked dead players. Never derived from client-reported state. */
     readonly deadPlayerIds = new Set<string>();
     /** Recent verified kills in this room, newest last (for kill feeds). */
@@ -133,7 +142,7 @@ export class NetworkManager {
                     }
                     this.joinSent = Date.now();
                     const resumeToken = sessionStorage.getItem("match-resume:" + (this.play?"play:":"") + this.roomId);
-                    this.socket.send(JSON.stringify({ type: "joinRoom", roomId: this.roomId, playerName, editor: this.editorSession, editingLobby:this.editingLobby, play:this.play, resumeToken }));
+                    this.socket.send(JSON.stringify({ type: "joinRoom", roomId: this.roomId, playerName, editor: this.editorSession, editingLobby:this.editingLobby, play:this.play, resumeToken, token:getStoredAuth()?.session.token }));
                 }
             };
 
@@ -146,6 +155,7 @@ export class NetworkManager {
             socket.onclose = () => {
                 if (this.socket !== socket) return;
                 console.log("[Network] Disconnected from server");
+                if (this.reconnectEnabled) trackEngine("network", this.isConnected ? "disconnected" : "connect_failed");
                 this.isConnected = false;
                 this.switchingSpace = false;
                 this.supportsRoomDay = false;
@@ -250,6 +260,10 @@ export class NetworkManager {
                 }
                 break;
             }
+            case "joinRejected":
+                this.reconnectEnabled = false;
+                this.onJoinRejected?.(message.reason);
+                break;
             case "welcome": {
                 const now = Date.now();
                 const rtt = now - this.joinSent;
@@ -433,6 +447,17 @@ export class NetworkManager {
                 this.onPlayerKilled?.(event);
                 break;
             }
+
+            case "matchUpdate": {
+                const update = parseMatchUpdate(message);
+                if (!update) break;
+                this.onMatchUpdate?.(update);
+                break;
+            }
+
+            case "actor":
+                this.onActorMessage?.(message);
+                break;
 
             case "playerRespawned":
                 if (typeof message.playerId === "string") {
@@ -753,6 +778,11 @@ export class NetworkManager {
     /** Server-tracked life state of a player in this room. */
     isPlayerDead(playerId: string): boolean {
         return this.deadPlayerIds.has(playerId);
+    }
+
+    sendActor(op: Record<string, unknown>) {
+        if (!this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+        this.socket.send(JSON.stringify({ type: "actor", ...op }));
     }
 
     sendPlayerAction(actionType: any, data: any) {

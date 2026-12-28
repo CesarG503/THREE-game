@@ -41,6 +41,7 @@ export class InteractiveCollisionLogic extends LogicItem {
             row.appendChild(input)
 
             container.appendChild(row)
+
         }
 
         // Traversable
@@ -62,6 +63,22 @@ export class InteractiveCollisionLogic extends LogicItem {
             row.appendChild(label)
             container.appendChild(row)
         }
+
+        // This flag controls only camera raycasts. Physical collision and
+        // trigger behavior continue to use their existing settings.
+        const cameraRow = document.createElement('div')
+        cameraRow.style.cssText = "display: flex; align-items: center; gap: 8px; margin-top: 10px;"
+        const cameraCheckbox = document.createElement('input')
+        cameraCheckbox.type = 'checkbox'
+        cameraCheckbox.checked = props.cameraOcclusion === true
+        cameraCheckbox.setAttribute('aria-label', 'Bloquear el paso de la cámara')
+        cameraCheckbox.onchange = (e) => updateCallback('cameraOcclusion', e.target.checked)
+        const cameraLabel = document.createElement('label')
+        cameraLabel.textContent = 'También bloquea la cámara'
+        cameraLabel.title = 'Actívalo si este objeto invisible debe acortar o elevar la cámara.'
+        cameraLabel.style.cssText = 'color: #ccc; font-size: 11px;'
+        cameraRow.append(cameraCheckbox, cameraLabel)
+        container.appendChild(cameraRow)
 
         // Trigger on Touch
         if (props.triggerOnTouch !== undefined) {
@@ -102,6 +119,155 @@ export class InteractiveCollisionLogic extends LogicItem {
             row.appendChild(label)
             container.appendChild(row)
         }
+
+        // Race nodes reuse persisted interactive collision volumes. A shared race id
+        // joins one start, ordered checkpoints, and a finish into a playable course.
+        const race = props.race && typeof props.race === "object" ? props.race : null
+        const raceRow = document.createElement('div')
+        raceRow.style.cssText = "display: flex; align-items: center; gap: 8px; margin-top: 14px; padding-top: 10px; border-top: 1px solid #343b46;"
+        const raceToggle = document.createElement('input')
+        raceToggle.type = 'checkbox'
+        raceToggle.checked = !!race
+        raceToggle.setAttribute('aria-label', 'Usar como nodo de carrera')
+        const raceLabel = document.createElement('label')
+        raceLabel.textContent = 'Nodo de carrera'
+        raceLabel.title = 'Une una salida, checkpoints numerados desde 0 y una meta usando el mismo ID.'
+        raceLabel.style.cssText = 'color: #7dd3fc; font-size: 12px; font-weight: 700;'
+        raceRow.append(raceToggle, raceLabel)
+        container.appendChild(raceRow)
+
+        const raceEditor = document.createElement('div')
+        raceEditor.style.cssText = 'display: flex; flex-direction: column; gap: 7px; margin: 6px 0 4px 22px;'
+        raceEditor.hidden = !race
+        const raceIdLabel = document.createElement('label')
+        raceIdLabel.textContent = 'ID compartido de carrera'
+        raceIdLabel.style.cssText = 'color: #aaa; font-size: 11px;'
+        const raceIdInput = document.createElement('input')
+        raceIdInput.type = 'text'
+        raceIdInput.maxLength = 64
+        raceIdInput.pattern = '[A-Za-z0-9_-]{1,64}'
+        raceIdInput.value = race?.id ?? 'carrera-1'
+        raceIdInput.setAttribute('aria-label', 'ID compartido de carrera')
+        raceIdInput.title = 'Usa el mismo ID en todos los nodos de esta carrera (letras, números, guion o guion bajo).'
+        raceIdInput.style.cssText = 'background: #222; border: 1px solid #555; color: white; padding: 5px;'
+        raceIdLabel.appendChild(raceIdInput)
+
+        const raceRoleLabel = document.createElement('label')
+        raceRoleLabel.textContent = 'Función'
+        raceRoleLabel.style.cssText = 'color: #aaa; font-size: 11px;'
+        const raceRole = document.createElement('select')
+        raceRole.setAttribute('aria-label', 'Función del nodo de carrera')
+        raceRole.style.cssText = 'display: block; width: 100%; margin-top: 4px; background: #222; border: 1px solid #555; color: white; padding: 5px;'
+        for (const [value, label] of [['start', 'Salida'], ['checkpoint', 'Checkpoint'], ['finish', 'Meta']]) {
+            raceRole.add(new Option(label, value))
+        }
+        raceRole.value = race?.role ?? 'start'
+        raceRoleLabel.appendChild(raceRole)
+
+        const raceExtraLabel = document.createElement('label')
+        raceExtraLabel.style.cssText = 'color: #aaa; font-size: 11px;'
+        const raceExtra = document.createElement('input')
+        raceExtra.type = 'number'
+        raceExtra.min = '0'
+        raceExtra.max = '99'
+        raceExtra.step = '1'
+        raceExtra.style.cssText = 'display: block; width: 100%; margin-top: 4px; background: #222; border: 1px solid #555; color: white; padding: 5px;'
+        raceExtraLabel.appendChild(raceExtra)
+
+        const syncRaceExtra = () => {
+            const isCheckpoint = raceRole.value === 'checkpoint'
+            raceExtraLabel.hidden = !isCheckpoint && raceRole.value !== 'start'
+            if (isCheckpoint) {
+                raceExtraLabel.firstChild.textContent = 'Orden del checkpoint (empieza en 0)'
+                raceExtra.min = '0'; raceExtra.max = '99'; raceExtra.step = '1'
+                raceExtra.value = String(race?.index ?? 0)
+            } else if (raceRole.value === 'start') {
+                raceExtraLabel.firstChild.textContent = 'Cuenta atrás (segundos)'
+                raceExtra.min = '0'; raceExtra.max = '60'; raceExtra.step = '0.5'
+                raceExtra.value = String(race?.countdownSeconds ?? 3)
+            }
+        }
+        const commitRace = (patch = {}) => {
+            const current = props.race && typeof props.race === 'object' ? props.race : { id: 'carrera-1', role: 'start', countdownSeconds: 3 }
+            const next = { ...current, ...patch, id: String(patch.id ?? current.id ?? 'carrera-1').trim(), role: patch.role ?? current.role ?? 'start' }
+            if (next.role === 'checkpoint') {
+                next.index = Number.isInteger(Number(next.index)) ? Math.max(0, Math.min(99, Number(next.index))) : 0
+                delete next.countdownSeconds
+            } else {
+                delete next.index
+                if (next.role === 'start') {
+                    const value = Number(next.countdownSeconds)
+                    next.countdownSeconds = Number.isFinite(value) ? Math.max(0, Math.min(60, value)) : 3
+                } else delete next.countdownSeconds
+            }
+            updateCallback('race', next)
+        }
+        const commitRaceExtra = () => commitRace(raceRole.value === 'checkpoint'
+            ? { index: raceExtra.valueAsNumber }
+            : { countdownSeconds: raceExtra.valueAsNumber })
+        raceToggle.onchange = () => {
+            raceEditor.hidden = !raceToggle.checked
+            updateCallback('race', raceToggle.checked ? { id: 'carrera-1', role: 'start', countdownSeconds: 3 } : undefined)
+        }
+        raceIdInput.onchange = () => commitRace({ id: raceIdInput.value })
+        raceRole.onchange = () => {
+            syncRaceExtra()
+            commitRace({ role: raceRole.value })
+        }
+        raceExtra.onchange = commitRaceExtra
+        syncRaceExtra()
+        raceEditor.append(raceIdLabel, raceRoleLabel, raceExtraLabel)
+        const raceHint = document.createElement('small')
+        raceHint.textContent = 'Cruza la salida, completa los checkpoints en orden y atraviesa la meta. El mismo ID conecta el recorrido.'
+        raceHint.style.cssText = 'color: #94a3b8; line-height: 1.35;'
+        raceEditor.appendChild(raceHint)
+        container.appendChild(raceEditor)
+
+        // Camera zone: the camera is resolved locally from the active map camera objects.
+        const cameraZone = props.cameraZone || null
+        const zoneRow = document.createElement('div')
+        zoneRow.style.cssText = "display: flex; flex-direction: column; gap: 5px; margin-top: 10px;"
+        const zoneLabel = document.createElement('label')
+        zoneLabel.textContent = "Cámara de zona"
+        zoneLabel.style.color = "#aaa"
+        zoneLabel.style.fontSize = "11px"
+        const zoneSelect = document.createElement('select')
+        zoneSelect.setAttribute('aria-label', 'Cámara de zona')
+        zoneSelect.style.cssText = "background: #222; border: 1px solid #555; color: white; padding: 4px;"
+        const noneOption = document.createElement('option')
+        noneOption.value = ""
+        noneOption.textContent = "Sin cámara de zona"
+        zoneSelect.appendChild(noneOption)
+        const cameras = this.game?.logicCameraSystem?.getLogicCameras?.() ?? []
+        cameras.forEach((camera, index) => {
+            const option = document.createElement('option')
+            option.value = camera.userData.uuid
+            option.textContent = camera.userData.logicProperties?.name || camera.userData.customName || `Cámara ${index + 1}`
+            zoneSelect.appendChild(option)
+        })
+        zoneSelect.value = cameraZone?.cameraId || ""
+        zoneSelect.onchange = () => {
+            if (zoneSelect.value) updateCallback('isTraversable', true)
+            updateCallback('cameraZone', zoneSelect.value ? { cameraId: zoneSelect.value, restore: "on-exit" } : undefined)
+        }
+        zoneLabel.appendChild(zoneSelect)
+        const restoreLabel = document.createElement('label')
+        restoreLabel.textContent = "Al salir"
+        restoreLabel.style.color = "#aaa"
+        restoreLabel.style.fontSize = "11px"
+        restoreLabel.style.display = cameraZone ? "flex" : "none"
+        const restoreSelect = document.createElement('select')
+        restoreSelect.setAttribute('aria-label', 'Restaurar cámara al salir')
+        restoreSelect.style.cssText = "background: #222; border: 1px solid #555; color: white; padding: 4px;"
+        const restoreOption = document.createElement('option')
+        restoreOption.value = "on-exit"
+        restoreOption.textContent = "Re-resolver cámara actual"
+        restoreSelect.appendChild(restoreOption)
+        restoreSelect.value = cameraZone?.restore || "on-exit"
+        restoreSelect.onchange = () => { if (cameraZone) updateCallback('cameraZone', { ...cameraZone, restore: restoreSelect.value }) }
+        restoreLabel.appendChild(restoreSelect)
+        zoneRow.append(zoneLabel, restoreLabel)
+        container.appendChild(zoneRow)
 
         // Checkpoint
         if (props.isCheckpoint !== undefined) {

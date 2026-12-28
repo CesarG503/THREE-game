@@ -1,3 +1,4 @@
+import { downloadBlob } from "./MotionFrameExport";
 import { StudioTokens } from "./StudioTokens";
 import {
 	validateMotionCss,
@@ -23,6 +24,7 @@ const VALID_MESSAGE_BY_CONTEXT: Record<MotionRuntimeContext, string> = {
 	death: "Válido para pantalla de muerte.",
 	loading: "Válido para pantalla de carga.",
 	transition: "Válido para transición.",
+	hud: "Válido para HUD en partida.",
 };
 
 const DEFAULT_HELP =
@@ -148,11 +150,7 @@ export function renderMotionCodePanel(options: MotionCodePanelOptions): HTMLElem
 			status.style.color = StudioTokens.colors.danger;
 			return;
 		}
-		const a = document.createElement("a");
-		a.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
-		a.download = options.exportFileName ?? "viper-motion.json";
-		a.click();
-		setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+		downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }), options.exportFileName ?? "viper-motion.json");
 	});
 
 	const fileInput = document.createElement("input");

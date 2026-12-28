@@ -10,7 +10,7 @@ export type StudioCommandCategory =
 	| "Vista previa"
 	| "Archivo";
 
-export type StudioCommandContext = "death" | "loading" | "transition";
+export type StudioCommandContext = "death" | "loading" | "transition" | "hud";
 export type StudioCommandWorkspaceMode = "design" | "animate" | "test";
 export type StudioCommandLayoutPreset = "design" | "timeline" | "canvas";
 export type StudioCommandPanel = "left" | "right" | "timeline";

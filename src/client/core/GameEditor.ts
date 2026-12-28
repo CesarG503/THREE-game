@@ -1,16 +1,26 @@
 import { tintSpawn } from "../platform/spawnAppearance";
 import { mapTransform, placedByArea, placeInEditor, RANDOM_AREA } from "../placement/RandomArea";
+import { releaseGeometry } from "../map/releaseGeometry";
+import { EditorToolStrip } from "../editor/EditorToolStrip";
+import { authoredState, startRelativeSequence, stepRelativeSequence } from "../utils/RelativeMotion";
+import { doorOf, inDoorway, syncDoorBody } from "../utils/Doors";
+import { applySavedOpacity } from "../map/savedOpacity";
+import { trackEngine } from "../platform/telemetry";
 import { LiquidFX } from "../weapons/LiquidFX";
 import { removeRoadPoints, syncRoadCheckpoints } from "../roads/RoadCheckpoints";
 import { clearMapBorder } from "../utils/MapObjectBorder";
 import { getControllerDamage } from '../utils/DamageController';
+import { isTextInput } from "../input/InteractionCoordinator";
+import { worldMotionFeed } from "../fx/WorldMotionTexture";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { animate } from "animejs";
 import { MapObjectItem } from "../items/MapObjectItem";
+import { recordCreated } from "../editor/history/objectHistory";
 import { normalizeSolarVisualTimeline } from "../platform/solarVisualTimeline";
 import { normalizeExperienceModesConfig } from "../types/experienceMode.types";
 import { normalizeMapScreensConfig } from "../types/screenExperience.types";
+import { createStandardCameraProfile } from "../camera/cameraPresets";
 import {
 	applyAnimatedObjectScale,
 	getWaypointPosition,
@@ -22,6 +32,41 @@ import {
 } from "../utils/MovementWaypointUtils";
 
 export function setupEditorUI(this: any) {
+	// The two panels where everything starts are named on screen, with their keys: nobody has to guess them.
+	const quick = document.createElement("div");
+	quick.id = "viper-editor-quick";
+	quick.style.cssText = "position:fixed;right:18px;top:18px;z-index:990;display:flex;gap:8px;max-width:calc(100vw - 36px);flex-wrap:wrap;justify-content:flex-end";
+	const action = (label: string, key: string, title: string, run: () => void) => {
+		const node = document.createElement("button");
+		node.type = "button";
+		node.title = title;
+		node.textContent = key ? `${label} · ${key}` : label;
+		node.style.cssText = "border:1px solid #5ce1e6;border-radius:8px;background:#102631;color:#eff;padding:8px 12px;cursor:pointer;font:600 13px system-ui";
+		node.onpointerdown = (event) => event.preventDefault(); // the keys keep going to the scene
+		node.onclick = run;
+		quick.appendChild(node);
+		return node;
+	};
+	action("Actors Studio", "", "Abrir Actors Studio", () => this.actorStudio?.toggle());
+	action("Catálogo", "E", "Objetos, personajes, ajustes y guardado", () => this.constructionMenu?.toggle());
+	action("Escena", "H", "Lista de objetos y prefabricados", () => this.editorExplorer?.toggleVisibility());
+	action("Prefabs", "", "Abrir biblioteca de prefabs", () => this.editorExplorer?.togglePrefabLibrary());
+	const fly = action("Cámara libre", "", "Volar por el mapa mientras editas", () => this.editorView?.toggle());
+	fly.id = "viper-free-camera"; fly.setAttribute("aria-pressed", "false");
+	action("Guardar", "", "Guardar o cargar este mapa", () => { const menu = this.constructionMenu; if (!menu) return; if (!menu.isVisible) menu.toggle(); menu.switchTab("saveload"); });
+	const observerButton = document.createElement("button");
+	observerButton.id = "viper-observer-open";
+	observerButton.type = "button";
+	observerButton.textContent = "Observer";
+	observerButton.setAttribute("aria-label", "Abrir VIPER Observer");
+	observerButton.title = "Mirar el mapa volando o seguir a alguien";
+	observerButton.style.cssText = "border:1px solid #365766;border-radius:8px;background:#102631;color:#b9d3da;padding:8px 12px;cursor:pointer;font:600 13px system-ui";
+	observerButton.onclick = () => {
+		if (!this.observerCamera?.openView()) this.showToast?.(this.actorStudio?.active ? "Cerrá primero Actors Studio" : "No tenés permiso para observar este mapa", "info");
+	};
+	quick.appendChild(observerButton);
+	document.body.appendChild(quick);
+	this.editorToolStrip = new EditorToolStrip(this);
 	const aerialStatus = document.createElement("div");
 	aerialStatus.id = "aerial-grid-status";
 	aerialStatus.style.cssText = `
@@ -50,12 +95,14 @@ export function saveMap(this: any) {
 				type: obj.userData.mapObjectType,
 				color: obj.userData.color,
 				originalScale: obj.userData.originalScale,
-				pos: { x: position.x, y: position.y, z: position.z },
-				rot: { x: rotation.x, y: rotation.y, z: rotation.z },
+				...authoredState(obj),
+				...(placedByArea(obj) ? {
+					pos: { x: position.x, y: position.y, z: position.z },
+					rot: { x: rotation.x, y: rotation.y, z: rotation.z },
+				} : {}),
 				texturePath: obj.userData.texturePath,
 				textureAssetId: obj.userData.textureAssetId,
 				textureSettings: obj.userData.textureSettings,
-				logicProperties: obj.userData.logicProperties,
 				uuid: obj.userData.uuid,
 				invisible: obj.userData.invisible,
 				rimGroupId: obj.userData.rimGroupId,
@@ -86,10 +133,15 @@ export function saveMap(this: any) {
 export type MapLoadProgressCallback = (progress: number | null, stage?: string) => void;
 
 export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCallback, replaceDay = false) {
+	this.raceRuntime?.reset();
 	if (!jsonData || !jsonData.objects) {
 		console.error("Invalid map format");
+		trackEngine("editor", "open_failed");
 		return;
 	}
+	// Map reloads reuse the Three.js scene; refresh editor-aid visibility once
+	// after the new authored objects have replaced the previous map.
+	this.editorVisualAidsDirty = true;
 	const reportProgress = (progress: number | null, stage?: string) => {
 		if (!onProgress) return;
 		try {
@@ -105,6 +157,8 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	if (this.projectiles) this.projectiles.length = 0;
 	LiquidFX.dispose(this.sceneManager.scene);
 	this.paintSystem?.reset(this.networkManager?.isConnected);
+	this.editorExplorer?.prefabPlacement?.cancel();
+	this.sceneFocus?.clear();
 	this.editableMapObjects = [];
 	if (this.character?.ladders) this.character.ladders.length=0;
 	this.rimSystem?.clearFocus();
@@ -124,7 +178,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	if (logic?.configRuntime?.hasStarted) logic.stopConfig(true);
 	this.dayCycle = undefined;
 	if (jsonData.hasOwnProperty("gameConfig")) {
-		const rawConfig = jsonData.gameConfig || { sequences: [] };
+		const rawConfig = jsonData.gameConfig || { sequences: [], cameraProfiles: [createStandardCameraProfile()] };
 		const normalized = normalizeExperienceModesConfig(rawConfig);
 		rawConfig.experienceModes = normalized.modes;
 		rawConfig.activeExperienceModeId = normalized.activeModeId;
@@ -162,6 +216,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 				try { this.world.removeRigidBody(obj.userData.rigidBody); } catch (e) { }
 			}
 			this.sceneManager.scene.remove(obj);
+			releaseGeometry(obj);
 		}
 	}
 
@@ -208,36 +263,56 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	void loader;
 
 	const progressStep = totalObjects <= 20 ? 1 : Math.max(1, Math.floor(totalObjects / 25));
+	const usedObjectUuids = new Set<string>(this.sceneManager.scene.children
+		.map((obj: any) => obj.userData?.uuid)
+		.filter((uuid: any) => typeof uuid === "string" && uuid.length > 0));
 	jsonData.objects.forEach((data: any, index: number) => {
-		const tempItem = new MapObjectItem(
-			"loaded_" + Math.random(),
-			data.customName || data.type || "Loaded Obj",
-			data.type,
-			"",
-			data.color,
-			data.originalScale,
-			data.texturePath || null,
-			data.textureAssetId || null,
-			data.textureSettings || null
-		);
+		let lastObj: any;
+		const childCountBeforeSpawn = this.sceneManager.scene.children.length;
+		try {
+			const tempItem = new MapObjectItem(
+				"loaded_" + Math.random(),
+				data.customName || data.type || "Loaded Obj",
+				data.type,
+				"",
+				data.color,
+				data.originalScale,
+				data.texturePath || null,
+				data.textureAssetId || null,
+				data.textureSettings || null
+			);
 
-		if (data.logicProperties) {
-			const cleanProps = { ...data.logicProperties };
-			delete cleanProps._lastDamageTime;
-			delete cleanProps._isInside;
-			if (cleanProps.accumulatedDamage !== undefined) {
-				cleanProps.accumulatedDamage = 0;
+			if (data.logicProperties) {
+				const cleanProps = data.type === "viper_actor" ? structuredClone(data.logicProperties) : { ...data.logicProperties };
+				delete cleanProps._lastDamageTime;
+				delete cleanProps._isInside;
+				if (cleanProps.accumulatedDamage !== undefined) {
+					cleanProps.accumulatedDamage = 0;
+				}
+				tempItem.logicProperties = cleanProps;
 			}
-			tempItem.logicProperties = cleanProps;
+
+			if (data.opacity !== undefined) {
+				tempItem.opacity = data.opacity;
+			}
+
+			tempItem.spawnObjectFromData(this.sceneManager.scene, this.world, data.pos, data.rot);
+			lastObj = this.sceneManager.scene.children[childCountBeforeSpawn];
+			if (!lastObj) throw new Error("Object creation did not add an object to the scene");
+		} catch (error) {
+			for (const partialObject of this.sceneManager.scene.children.slice(childCountBeforeSpawn)) {
+				if (partialObject.userData?.rigidBody) {
+					try { this.world.removeRigidBody(partialObject.userData.rigidBody); } catch (_) {}
+				}
+				this.sceneManager.scene.remove(partialObject);
+			}
+			console.warn(`[loadMap] Failed to create map object type=${data?.type || "unknown"} uuid=${data?.uuid || "missing"}; skipping object`, error);
+			trackEngine("editor", "load_incomplete");
+			if (onProgress && measurable && ((index + 1) % progressStep === 0 || index + 1 === totalObjects)) {
+				reportProgress(0.2 + 0.75 * ((index + 1) / totalObjects), `Cargando objetos (${index + 1}/${totalObjects})`);
+			}
+			return;
 		}
-
-		if (data.opacity !== undefined) {
-			tempItem.opacity = data.opacity;
-		}
-
-		tempItem.spawnObjectFromData(this.sceneManager.scene, this.world, data.pos, data.rot);
-
-		const lastObj = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
 
 		if (lastObj) {
 			tintSpawn(this.playerConfigManager,lastObj);
@@ -261,27 +336,25 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 
 		if (data.opacity !== undefined && lastObj) {
 			lastObj.userData.opacity = data.opacity;
-			const op = data.opacity;
-			const applyOp = (mesh: any) => {
-				if (mesh.material) {
-					mesh.material.transparent = op < 1.0;
-					mesh.material.opacity = op;
-					mesh.material.needsUpdate = true;
-				}
-			};
-			if (lastObj.isGroup) lastObj.children.forEach(applyOp);
-			else applyOp(lastObj);
+			applySavedOpacity(lastObj, data.opacity);
 		}
 
-		if (data.uuid && lastObj) {
-			lastObj.userData.uuid = data.uuid;
-			if (data.type === "spawn_point" && this.gameMode === "play") lastObj.visible = lastObj.userData.logicProperties?.spawnMode !== "portal" && !!lastObj.userData.logicProperties?.showSpawn;
-			if (data.type === RANDOM_AREA && this.gameMode === "play") lastObj.visible = !!lastObj.userData.logicProperties?.showArea;
+		const savedUuid = typeof data.uuid === "string" && data.uuid.trim().length > 0 ? data.uuid : null;
+		if (savedUuid && !usedObjectUuids.has(savedUuid)) {
+			lastObj.userData.uuid = savedUuid;
+		}
+		if (!savedUuid || usedObjectUuids.has(savedUuid)) {
+			if (savedUuid) console.warn(`[loadMap] Duplicate object uuid=${savedUuid} type=${data.type || "unknown"}; generated a new uuid`);
+			lastObj.userData.uuid = THREE.MathUtils.generateUUID();
+		}
+		lastObj.userData.originalUUID = lastObj.userData.uuid;
+		usedObjectUuids.add(lastObj.userData.uuid);
+		if (data.type === "spawn_point" && this.gameMode === "play") lastObj.visible = lastObj.userData.logicProperties?.spawnMode !== "portal" && !!lastObj.userData.logicProperties?.showSpawn;
+		if (data.type === RANDOM_AREA && this.gameMode === "play") lastObj.visible = !!lastObj.userData.logicProperties?.showArea;
 
-			if (data.invisible) {
-				lastObj.userData.invisible = true;
-				lastObj.visible = false;
-			}
+		if (data.invisible) {
+			lastObj.userData.invisible = true;
+			lastObj.visible = false;
 		}
 
 		if (lastObj && lastObj.userData.isLadder && this.character) {
@@ -329,6 +402,12 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 
 	this.roomDay?.mapLoaded(replaceDay);
 	this.checkpointSystem?.sync();
+
+	// Roles load before gameConfig and map objects: resolve the role camera once everything exists
+	// (camera profiles and, for fixed profiles, the placed logic camera).
+	this.playerConfigManager?.refreshRoleCamera?.();
+
+	this.sceneManager.mapZones?.mapLoaded?.();
 	reportProgress(measurable ? 1 : null, "Mapa listo");
 	console.log("Map Loaded:", jsonData.objects.length, "objects");
 }
@@ -542,6 +621,11 @@ export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
 		this.constructionMenu.refreshLogicList();
 	}
 
+	if (consumed && this.gameMode === "editor" && !this._isApplyingRemoteEdit) {
+		const placed = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
+		if (placed?.userData?.isEditableMapObject && placed.userData.mapObjectType === item.type) recordCreated(this, placed);
+	}
+
 	if (consumed && this.character) {
 		if (item.type === "ladder") {
 			const newObject = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
@@ -591,10 +675,11 @@ export function useCurrentItem(this: any, isRightClickOrItem: any = false) {
 	}
 }
 
-export function _loadSingleMapObject(this: any, data: any) {
+/** `isNew`: the id was just created, so there is no earlier version to look for in the whole scene. */
+export function _loadSingleMapObject(this: any, data: any, isNew = false) {
 	if (!data || !data.type || data.type === "group_pivot") return;
 
-	if (data.uuid) {
+	if (data.uuid && !isNew) {
 		this.deleteObjectByUuid(data.uuid, true);
 	}
 
@@ -610,7 +695,7 @@ export function _loadSingleMapObject(this: any, data: any) {
 		data.textureSettings || null
 	);
 	if (data.logicProperties) {
-		const cleanProps = { ...data.logicProperties };
+		const cleanProps = data.type === "viper_actor" ? structuredClone(data.logicProperties) : { ...data.logicProperties };
 		delete cleanProps._lastDamageTime;
 		delete cleanProps._isInside;
 		if (cleanProps.accumulatedDamage !== undefined) {
@@ -621,6 +706,7 @@ export function _loadSingleMapObject(this: any, data: any) {
 	if (data.opacity !== undefined) tempItem.opacity = data.opacity;
 
 	tempItem.spawnObjectFromData(this.sceneManager.scene, this.world, data.pos, data.rot);
+	this.editorVisualAidsDirty = true;
 
 	const lastObj = this.sceneManager.scene.children[this.sceneManager.scene.children.length - 1];
 
@@ -641,16 +727,7 @@ export function _loadSingleMapObject(this: any, data: any) {
 
 	if (data.opacity !== undefined && lastObj) {
 		lastObj.userData.opacity = data.opacity;
-		const op = data.opacity;
-		const applyOp = (mesh: any) => {
-			if (mesh.material) {
-				mesh.material.transparent = op < 1.0;
-				mesh.material.opacity = op;
-				mesh.material.needsUpdate = true;
-			}
-		};
-		if (lastObj.isGroup) lastObj.children.forEach(applyOp);
-		else applyOp(lastObj);
+		applySavedOpacity(lastObj, data.opacity);
 	}
 	if (data.uuid && lastObj) {
 		lastObj.userData.uuid = data.uuid;
@@ -660,6 +737,7 @@ export function _loadSingleMapObject(this: any, data: any) {
 		}
 	}
 	if (lastObj) {
+		if (data.customName) lastObj.userData.customName = data.customName;
 		if (data.parentId) lastObj.userData.parentId = data.parentId;
 		if (data.order !== undefined) lastObj.userData.order = data.order;
 
@@ -693,7 +771,14 @@ export function _loadSingleMapObject(this: any, data: any) {
 
 export function deleteObjectByUuid(this: any, uuid: string, replacing = false) {
 	if (!uuid) return;
-	const obj = this.sceneManager.scene.children.find((c: any) => c.userData && c.userData.uuid === uuid);
+	const scene = this.sceneManager?.scene;
+	if (!scene) return;
+	let obj = scene.children.find((c: any) => c.userData?.uuid === uuid);
+	if (!obj) {
+		scene.traverse((child: any) => {
+			if (!obj && child.userData?.uuid === uuid) obj = child;
+		});
+	}
 	if (!obj) return;
 	clearMapBorder(obj);
 	if (obj.userData.isRoadTrack && typeof obj.dispose === "function") {
@@ -702,7 +787,8 @@ export function deleteObjectByUuid(this: any, uuid: string, replacing = false) {
 	} else if (obj.userData.rigidBody) {
 		try { this.world.removeRigidBody(obj.userData.rigidBody); } catch (e) { }
 	}
-	this.sceneManager.scene.remove(obj);
+	obj.parent?.remove(obj);
+	releaseGeometry(obj);
 	if (this.editableMapObjects) {
 		this.editableMapObjects = this.editableMapObjects.filter((o: any) => o.userData?.uuid !== uuid);
 	}
@@ -729,6 +815,7 @@ export function deleteObjectByUuid(this: any, uuid: string, replacing = false) {
 export function broadcastObjectUpdate(this: any, obj: any) {
 	tintSpawn(this.playerConfigManager,obj);
 	if (!obj || !obj.userData || !obj.userData.isEditableMapObject || obj.userData.isEditorGroupPivot) return;
+	this.objectEdits?.touched(obj);
 	if (this.gameMode !== "editor" || !this.networkManager) return;
 
 	const node = this.editorHierarchy?.getNode(obj.userData.uuid);
@@ -771,6 +858,12 @@ export function setObjectBodyType(this: any, object: any, type: any) {
 	}
 }
 
+/** Whether the player or a character stands where a door closes. */
+export function someoneIn(this: any, door: any): boolean {
+	const feet = this.character?.getPosition?.();
+	return (!!feet && inDoorway(door, feet)) || !!this.actorSystem?.positions().some((at: THREE.Vector3) => inDoorway(door, at));
+}
+
 export function updateButtonInteraction(this: any, dt: number) {
 	const promptEl = document.getElementById("button-interaction-prompt") as HTMLElement | null;
 	const progressCircle = document.getElementById("btn-progress-circle") as HTMLElement | null;
@@ -780,6 +873,8 @@ export function updateButtonInteraction(this: any, dt: number) {
 	promptEl.style.display = "none";
     const fuelCaption = document.getElementById('fuel-interaction-caption');
     if (fuelCaption) fuelCaption.style.display = 'none';
+	// Flying around, nobody is next to anything.
+	if (["view", "studio", "observer"].includes(this.interaction?.state)) return;
     if (this.fuelZoneSystem?.interaction.renderPrompt(promptEl, progressCircle)) return;
 
 	const charPos = this.character ? this.character.getPosition() : null;
@@ -789,7 +884,7 @@ export function updateButtonInteraction(this: any, dt: number) {
 	let minDistSq = 9.0;
 
 	this.sceneManager.scene.children.forEach((obj: any) => {
-		if (obj.userData.mapObjectType === "interaction_button" || obj.userData.mapObjectType === "gravity_sphere" || obj.userData.mapObjectType === "camera_panel" || obj.userData.mapObjectType === "motorbike") {
+		if (obj.userData.mapObjectType === "interaction_button" || obj.userData.mapObjectType === "gravity_sphere" || obj.userData.mapObjectType === "camera_panel" || obj.userData.mapObjectType === "motorbike" || doorOf(obj)) {
 			const props = obj.userData.logicProperties;
 			if (!props) return;
 			if (obj.userData.mapObjectType === "motorbike" && (this.vehicleSystem?.mounted || (obj.userData.vehicleDriver && obj.userData.vehiclePassenger))) return;
@@ -889,6 +984,11 @@ export function emitSignal(this: any, signalId: string) {
 	if (this.roomDay?.input(signalId)) return;
 	if (!this.roomDay?.linked) placeInEditor(this,signalId);
 	console.log("Emitting Signal:", signalId);
+	let isRaceSignal = false;
+	this.sceneManager?.scene?.traverse?.((object: any) => {
+		if (object.userData?.uuid === signalId && object.userData?.logicProperties?.race) isRaceSignal = true;
+	});
+	if (!isRaceSignal) this.observerCamera?.onRaceEvent?.("trigger");
 
 	if (signalId === "kill_player" || signalId === "trap_kill") {
 		if (this.deathManager && this.character && !this.character.isDead) {
@@ -902,6 +1002,10 @@ export function emitSignal(this: any, signalId: string) {
 
 	// Death experience phases can wait for map signals.
 	this.deathManager?.onLogicSignal?.(signalId);
+	this.actorSystem?.onSignal(signalId);
+	// The Viper Motion HUD presents signals; it never acts on them.
+	this.motionHud?.onLogicSignal(signalId);
+	worldMotionFeed.onLogicSignal(signalId);
 
 	if (this.sceneManager && this.sceneManager.scene) {
 		this.sceneManager.scene.traverse((obj: any) => {
@@ -923,7 +1027,10 @@ export function emitSignal(this: any, signalId: string) {
 					if (seq.triggerType === "signal") {
 						const match = signalMatches(seq.triggerSignal, seq.triggerSignals);
 
-						if (match) {
+						if (match && seq.relative) {
+							startRelativeSequence(obj, seq);
+							this.setObjectBodyType(obj, "kinematic");
+						} else if (match) {
 							seq.active = true;
 							seq.currentState = { wpIndex: 0, moveAlpha: 0, waiting: false, waitTimer: 0, segmentStart: obj.position.clone() };
 							console.log(`Sequence '${seq.name}' activated on`, obj.userData.name);
@@ -969,6 +1076,25 @@ export function emitSignal(this: any, signalId: string) {
 	}
 }
 
+const completedSessions = new WeakSet<object>();
+
+function completeFromLocalTrigger(game: any, object: THREE.Object3D) {
+	if (completedSessions.has(game) || game.gameMode !== "play" ||
+		!game.character?.rigidBody || game.character.isDead ||
+		document.documentElement?.dataset.routeLoading === "true") return;
+
+	const data = game.activePlatformMap?.currentVersion?.data;
+	const { uuid, mapObjectType } = object.userData;
+	if (typeof uuid !== "string" || !uuid.trim() ||
+		(mapObjectType !== "interaction_button" && mapObjectType !== "interactive_collision")) return;
+	if (!Array.isArray(data?.objects) || !data.objects.some((entry: any) => entry?.uuid === uuid && entry.type === mapObjectType)) return;
+	if (!Array.isArray(data.gameConfig?.sequences) ||
+		!data.gameConfig.sequences.some((block: any) => block?.type === "end_game" && block.triggerObjectId === uuid)) return;
+
+	completedSessions.add(game);
+	game.showToast?.("¡Experiencia completada!", "success");
+}
+
 export function triggerButton(this: any, buttonObj: any) {
 	console.log("Button Triggered!", buttonObj.userData.uuid);
 
@@ -986,7 +1112,9 @@ export function triggerButton(this: any, buttonObj: any) {
 	const props = buttonObj.userData.logicProperties;
 	if (props.oneShot) props.triggered = true;
 
+	this.actorSystem?.shareTrigger(buttonObj.userData.uuid);
 	this.emitSignal(buttonObj.userData.uuid);
+	completeFromLocalTrigger(this, buttonObj);
 }
 
 export function updateCollisionLogic(this: any, dt: number) {
@@ -1042,12 +1170,27 @@ export function updateCollisionLogic(this: any, dt: number) {
 				}
 
 				if (props.triggerOnEnter || props.triggerOnTouch || this.roomDay?.listens(obj.userData.uuid)) {
+					this.raceRuntime?.enterZone(obj);
 					console.log("Interactive Collision Triggered:", obj.userData.uuid);
+					this.actorSystem?.shareTrigger(obj.userData.uuid);
 					this.emitSignal(obj.userData.uuid);
+					completeFromLocalTrigger(this, obj);
 				}
 			} else if (!intersects && props._isInside) {
 				props._isInside = false;
 				if (this.roomDay?.listens(obj.userData.uuid + ":exit")) this.emitSignal(obj.userData.uuid + ":exit");
+			}
+
+			// Camera zones track the local player's overlap independently of signal/checkpoint state.
+			// This also handles changing from editor to gameplay while already standing inside a zone.
+			if (props.cameraZone) {
+				if (intersects && this.gameMode !== "editor" && !obj.userData._cameraZoneInside) {
+					obj.userData._cameraZoneInside = true;
+					this.logicCameraSystem?.enterCameraZone?.(obj);
+				} else if ((!intersects || this.gameMode === "editor") && obj.userData._cameraZoneInside) {
+					obj.userData._cameraZoneInside = false;
+					this.logicCameraSystem?.exitCameraZone?.(obj);
+				}
 			}
 
 			if (intersects && (props.killPlayer || props.isTrap || props.action === "kill_player")) {
@@ -1210,6 +1353,17 @@ export function updateMovementLogic(this: any, dt: number) {
 				const sample = this.roomDay?.motion(obj.userData.uuid, routeIndex);
 				if (!seq.active && !sample) return;
 				if (!seq.waypoints || seq.waypoints.length === 0) return;
+				if (seq.relative) {
+					this.setObjectBodyType(obj, "kinematic");
+					const busy = !!doorOf(obj) && this.someoneIn(obj);
+					// Somebody stepped in while it was closing: it opens again.
+					if (busy && seq.currentState?.stop === seq.waypoints.length - 1 && !seq.currentState.arrived) startRelativeSequence(obj, seq);
+					stepRelativeSequence(obj, seq, dt, (id) => this.emitSignal(id), busy);
+					syncDoorBody(obj.userData.rigidBody, obj.userData.logicProperties);
+					// At rest it is a wall or a floor like any other.
+					if (!sequences.some((other: any) => other.active)) this.setObjectBodyType(obj, "fixed");
+					return;
+				}
 				seq.waypoints.forEach((wp: any) => normalizeMovementWaypoint(wp, obj));
 
 				if (!seq.currentState) {
@@ -1650,6 +1804,7 @@ export function triggerGravitySphere(this: any, sphereObj: any) {
 	};
 
 	const keydownHandler = (e: KeyboardEvent) => {
+		if (isTextInput(e.target) || isTextInput(document.activeElement)) return;
 		const k = e.key.toLowerCase();
 		if (k === "escape") {
 			e.preventDefault();

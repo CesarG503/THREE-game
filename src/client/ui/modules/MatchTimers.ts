@@ -46,6 +46,7 @@ export class MatchTimers {
     readonly element = document.createElement("div")
     private slots = new Map<string, HTMLElement>()
     private clocks = new Map<number, Clock>()
+    private race?: HTMLElement
     private threads?: Thread[]
     private blocks?: DayBlock[]
 
@@ -116,16 +117,45 @@ export class MatchTimers {
             clock.card.remove()
             this.clocks.delete(id)
         }
+        this.refreshSlots()
+    }
+
+    // A race can run alongside any number of flow clocks.
+    setRaceTime(time?: number) {
+        if (time === undefined) {
+            this.race?.remove()
+            this.race = undefined
+            this.refreshSlots()
+            return
+        }
+        if (!this.race) {
+            const card = this.race = document.createElement("div")
+            card.className = "match-clock"
+            card.dataset.style = "style3"
+            card.setAttribute("role", "timer")
+            card.setAttribute("aria-label", "Carrera")
+            card.append(document.createElement("strong"))
+            this.slots.get("top-center")!.append(card)
+            this.refreshSlots()
+        }
+        const seconds = Math.max(0, Math.floor(time))
+        if (this.race.dataset.seconds === String(seconds)) return
+        this.race.dataset.seconds = String(seconds)
+        this.race.firstElementChild!.textContent = formatClock(seconds)
+        this.race.classList.toggle("with-hours", seconds >= 3600)
+    }
+
+    private refreshSlots() {
         for (const slot of this.slots.values()) {
             if (slot.childElementCount) slot.style.setProperty("--count", String(slot.childElementCount))
         }
-        this.element.hidden = !this.clocks.size
+        this.element.hidden = !this.clocks.size && !this.race
     }
 
     clear() {
         for (const clock of this.clocks.values()) clock.card.remove()
         this.clocks.clear()
         this.threads = this.blocks = undefined
-        this.element.hidden = true
+        this.refreshSlots()
     }
 }

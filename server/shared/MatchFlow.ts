@@ -30,7 +30,7 @@ interface Thread {
   armed?: boolean
 }
 
-const kinds = new Set(["query", "start_signal", "emit_signal", "time_wait", "wait_signal", "condition", "fork", "join",
+const kinds = new Set(["camera_profile", "query", "start_signal", "emit_signal", "time_wait", "wait_signal", "condition", "fork", "join",
   "loop_game", "kill_player", "trap_kill", "logic_trap", "checkpoint", "set_checkpoint", "property", "end_game", "end_thread"])
 const name = (s: unknown) => s == null || typeof s === "string" && s.length <= 256
 const point = (p: Point) => p && [p.x, p.y, p.z].every(n => Number.isFinite(n) && Math.abs(n) <= 1e6)
@@ -48,6 +48,7 @@ export function validFlow(p: DayPlan) {
   if (starts.length > MAX_THREADS || p.blocks.some(b => b.playStart != null && typeof b.playStart !== "boolean")) return false
   return ids.size === p.blocks.length && p.blocks.every((b, i) => !reachable.has(i) || kinds.has(b.type) && validDataBlock(b) &&
     [b.id, b.next, b.alternate, b.listen, b.flag, b.role, b.result, b.pointId].every(name) &&
+    (b.type !== "camera_profile" || b.profileId == null || typeof b.profileId === "string" && b.profileId.length <= 64) &&
     (b.trapSignal == null || typeof b.trapSignal === "boolean") &&
     (b.history == null || typeof b.history === "boolean") &&
     (b.conditionMode == null || ["check","wait"].includes(b.conditionMode)) &&
@@ -69,6 +70,8 @@ export class MatchFlow {
   private ids: Map<string, number>
   private trace: FlowVisit[] = []
   private pendingVisits = 0
+  private cameraProfileId?: string | null
+  private cameraChanged = false
   private heard = new Map<string, { count: number; at: number; actor?: string; serial: number }>()
   private actions = new Map<string, Map<string, number>>()
   private flags = new Map<string, Set<string>>()
@@ -156,6 +159,7 @@ export class MatchFlow {
 
   patch(): FlowPatch {
     return {
+      ...(this.cameraChanged ? {cameraProfileId:this.cameraProfileId} : {}),
       ...(this.dirtyReadings.size ? {readings:[...this.readings].filter(([id])=>this.dirtyReadings.has(id))} : {}),
       picks: this.placements.patch(),
       ...(this.pendingVisits ? { trace: this.trace.slice(-this.pendingVisits) } : {}),
@@ -170,6 +174,7 @@ export class MatchFlow {
   }
 
   published() {
+    this.cameraChanged = false
     this.pendingVisits = 0
     this.changed = this.dirtyPlayers = false
     this.placements.published()
@@ -180,6 +185,7 @@ export class MatchFlow {
 
   view(): FlowView {
     return {
+      ...(this.cameraProfileId !== undefined ? {cameraProfileId:this.cameraProfileId} : {}),
       ...(this.readings.size ? {readings:[...this.readings]} : {}),
       picks: this.placements.snapshot(), trace: this.trace.slice(), threads: this.cursors(), ...this.playerState(),
       heard: Array.from(this.heard, ([k, v]) => [k, v.count, v.at]),
@@ -503,6 +509,12 @@ export class MatchFlow {
         t.roundStart = this.serial
         return this.route(t, true)
       }
+      case "camera_profile":
+        // A camera is durable state. A snapshot needs only the last choice,
+        // even after a long absence or several changes in the same tick.
+        this.cameraProfileId = b.profileId || null
+        this.cameraChanged = true
+        break
       case "end_thread":
         this.visit(t)
         this.threads.splice(this.threads.indexOf(t), 1)

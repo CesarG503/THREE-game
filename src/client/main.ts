@@ -5,6 +5,8 @@ import { getStoredAuth, renderAuthScreen } from "./ui/AuthScreen";
 import type { GameMode } from "./types";
 import { beginRouteLoading, endRouteLoading } from "./managers/screens/RouteLoadingPresentation";
 import { prefetchPlatformMap } from "./platform/mapRuntime";
+import { mountInvites } from "./ui/social/InviteToast";
+import { closeAllDialogs } from "./ui/platform/dialog";
 import {
 	cancelDetachedScreenExits,
 	holdScreenForHandoff,
@@ -216,3 +218,4 @@ if (typeof window !== "undefined") {
 
 handleRoute(router.getMode());
 router.onChange((route) => handleRoute(route.mode));
+mountInvites({ play: (slug) => { closeAllDialogs(); router.navigate("play", slug); } });

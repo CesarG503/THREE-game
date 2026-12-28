@@ -40,6 +40,11 @@ export class EditorCommandHistory {
 	private undoStack: EditorCommand[] = [];
 	private redoStack: EditorCommand[] = [];
 	private maxHistory: number;
+	private keepers = 0;
+	/** Around every undo and redo, and after every new step. */
+	beforeTravel?: () => void;
+	afterTravel?: () => void;
+	afterStep?: () => void;
 
 	constructor(maxHistory: number = 50) {
 		this.maxHistory = maxHistory;
@@ -48,10 +53,30 @@ export class EditorCommandHistory {
 	execute(command: EditorCommand) {
 		command.execute();
 		this.undoStack.push(command);
-		if (this.undoStack.length > this.maxHistory) {
-			this.undoStack.shift();
-		}
+		this.trim();
 		this.redoStack = []; // Limpiar redo en nueva acción
+		this.afterStep?.();
+	}
+
+	private trim() { if (!this.keepers) while (this.undoStack.length > this.maxHistory) this.undoStack.shift(); }
+
+	/** Forgets no step until the returned function is called: someone may want to go back to this point. */
+	keepAll(): () => void {
+		let held = true;
+		this.keepers++;
+		return () => { if (held) { held = false; this.keepers--; this.trim(); } };
+	}
+
+	get last(): EditorCommand | null {
+		return this.undoStack[this.undoStack.length - 1] ?? null;
+	}
+
+	/** Completes a step that is already done instead of adding another. False if it is no longer the last one. */
+	extend(last: EditorCommand | null, command: EditorCommand): boolean {
+		if (!last || last !== this.last) return false;
+		command.execute();
+		this.undoStack[this.undoStack.length - 1] = new CompositeCommand(last.name, [last, command]);
+		return true;
 	}
 
 	canUndo(): boolean {
@@ -63,20 +88,24 @@ export class EditorCommandHistory {
 	}
 
 	undo(): boolean {
+		this.beforeTravel?.();
 		const command = this.undoStack.pop();
 		if (!command) return false;
 
 		command.undo();
 		this.redoStack.push(command);
+		this.afterTravel?.();
 		return true;
 	}
 
 	redo(): boolean {
+		this.beforeTravel?.();
 		const command = this.redoStack.pop();
 		if (!command) return false;
 
 		command.execute();
 		this.undoStack.push(command);
+		this.afterTravel?.();
 		return true;
 	}
 
@@ -170,11 +199,11 @@ export class DuplicateCommand implements EditorCommand {
 			}
 
 			// 2. Instanciar objetos físicos reales mediante el flujo correspondiente de MapObjectItem
-			for (const objData of this.payload.objectsData) {
-				if (objData.type !== "group_pivot") {
-					this.game._loadSingleMapObject(objData);
+			this.batch(() => {
+				for (const objData of this.payload.objectsData) {
+					if (objData.type !== "group_pivot") this.game._loadSingleMapObject(objData, true);
 				}
-			}
+			});
 
 			// 3. Crear proxies de pivote para los nuevos grupos
 			for (const nodeData of this.payload.hierarchyNodes) {
@@ -200,11 +229,20 @@ export class DuplicateCommand implements EditorCommand {
 		}
 	}
 
+	private batch(run: () => void) {
+		const explorer = this.game.editorExplorer;
+		if (explorer?.batchTree) explorer.batchTree(run); else run();
+	}
+
 	undo() {
-		for (const objData of this.payload.objectsData) {
-			try { this.game.deleteObjectByUuid(objData.uuid); } catch (_) {}
-		}
-		for (const nodeData of this.payload.hierarchyNodes) {
+		this.batch(() => {
+			for (const objData of this.payload.objectsData) {
+				// Others in the same map must lose it too.
+				if (this.game.gameMode === "editor") this.game.networkManager?.sendEditorRemove?.(objData.uuid);
+				try { this.game.deleteObjectByUuid(objData.uuid); } catch (_) {}
+			}
+		});
+		for (const nodeData of [...this.payload.hierarchyNodes].reverse()) {
 			try { this.hierarchy.removeNode(nodeData.id, false); } catch (_) {}
 			if (nodeData.isGroup && this.groupManager) {
 				try { this.groupManager.removeGroupProxy(nodeData.id); } catch (_) {}
@@ -288,5 +326,133 @@ export class GroupNodesCommand implements EditorCommand {
 		if (this.onAfterExecute) {
 			this.onAfterExecute(undefined);
 		}
+	}
+}
+
+export class UngroupCommand implements EditorCommand {
+	name = "Ungroup";
+	private group: any;
+	private children: { id: string; order: number }[];
+	private siblings: { id: string; order: number }[];
+	private nodeOrder: string[];
+
+	constructor(private hierarchy: any, private groupManager: any, private groupId: string,
+		private onAfterExecute?: (restored: boolean) => void) {
+		const node = hierarchy.getNode(groupId);
+		this.group = structuredClone(node.toJSON());
+		this.children = hierarchy.getChildren(groupId).map((n: any) => ({ id: n.id, order: n.order }));
+		this.siblings = hierarchy.getChildren(node.parentId).map((n: any) => ({ id: n.id, order: n.order }));
+		this.nodeOrder = hierarchy.getAllNodes().map((n: any) => n.id);
+	}
+
+	execute() {
+		this.hierarchy.ungroup(this.groupId);
+		this.groupManager.removeGroupProxy(this.groupId);
+		this.onAfterExecute?.(false);
+	}
+
+	undo() {
+		this.hierarchy.addNode(structuredClone(this.group));
+		for (const child of this.children) this.hierarchy.reparent(child.id, this.groupId);
+		for (const entry of [...this.children, ...this.siblings]) {
+			const node = this.hierarchy.getNode(entry.id);
+			if (node) node.order = entry.order;
+		}
+		// Serialization follows insertion order, so restore the group's original slot.
+		const nodes: Map<string, any> = this.hierarchy.nodes;
+		const current = new Map(nodes);
+		nodes.clear();
+		for (const id of this.nodeOrder) if (current.has(id)) { nodes.set(id, current.get(id)); current.delete(id); }
+		for (const [id, node] of current) nodes.set(id, node);
+		this.groupManager.getOrCreatePivotProxy(this.groupId);
+		this.onAfterExecute?.(true);
+	}
+}
+
+export class RenameNodeCommand implements EditorCommand {
+	name = "Rename Node";
+	private oldName: string;
+	private oldCustomName: string | undefined;
+	private oldObjectName: any;
+	private hadObjectName: boolean;
+	readonly changed: boolean;
+
+	constructor(private node: any, private newName: string, private object: any,
+		private broadcast?: (object: any) => void, private onAfterExecute?: () => void,
+		private resolveNode?: () => any, private resolveObject?: () => any) {
+		this.oldName = node.name;
+		this.oldCustomName = node.customName;
+		this.hadObjectName = !!object && Object.prototype.hasOwnProperty.call(object.userData, "customName");
+		this.oldObjectName = object?.userData.customName;
+		this.changed = newName !== (node.customName || node.name);
+	}
+
+	execute() {
+		const node = this.resolveNode?.() ?? this.node;
+		const object = this.resolveObject ? this.resolveObject() : this.object;
+		node.name = this.oldName;
+		node.customName = this.newName;
+		if (object) { object.userData.customName = this.newName; this.broadcast?.(object); }
+		this.onAfterExecute?.();
+	}
+
+	undo() {
+		const node = this.resolveNode?.() ?? this.node;
+		const object = this.resolveObject ? this.resolveObject() : this.object;
+		node.name = this.oldName;
+		node.customName = this.oldCustomName;
+		if (object) {
+			if (this.hadObjectName) object.userData.customName = this.oldObjectName;
+			else delete object.userData.customName;
+			this.broadcast?.(object);
+		}
+		this.onAfterExecute?.();
+	}
+}
+
+export class DecoupleCommand implements EditorCommand {
+	name = "Decouple";
+	private parentId: string;
+	private orders: { id: string; order: number }[];
+	private pivot: any;
+	private proxyPosition: any;
+	private proxyRotation: any;
+
+	constructor(private hierarchy: any, private groupManager: any, private nodeId: string,
+		private resolver: (id: string) => any, private onAfterExecute?: () => void) {
+		const node = hierarchy.getNode(nodeId);
+		this.parentId = node.parentId;
+		this.orders = [...hierarchy.getChildren(this.parentId), ...hierarchy.getChildren(null)]
+			.map((n: any) => ({ id: n.id, order: n.order }));
+		const parent = hierarchy.getNode(this.parentId);
+		this.pivot = parent.pivot ? structuredClone(parent.pivot) : undefined;
+		const proxy = groupManager.getOrCreatePivotProxy(this.parentId);
+		this.proxyPosition = proxy.position.clone();
+		this.proxyRotation = proxy.quaternion.clone();
+	}
+
+	execute() {
+		this.hierarchy.reparent(this.nodeId, null);
+		this.groupManager.recenterGroupPivot(this.parentId, this.resolver);
+		this.finish();
+	}
+
+	undo() {
+		this.hierarchy.reparent(this.nodeId, this.parentId);
+		for (const entry of this.orders) {
+			const node = this.hierarchy.getNode(entry.id);
+			if (node) node.order = entry.order;
+		}
+		this.hierarchy.getNode(this.parentId).pivot = this.pivot ? structuredClone(this.pivot) : undefined;
+		const proxy = this.groupManager.getOrCreatePivotProxy(this.parentId);
+		proxy.position.copy(this.proxyPosition);
+		proxy.quaternion.copy(this.proxyRotation);
+		proxy.updateMatrixWorld(true);
+		this.finish();
+	}
+
+	private finish() {
+		if (this.groupManager.isCouplingMode()) this.groupManager.updateCouplingVisuals(this.resolver);
+		this.onAfterExecute?.();
 	}
 }

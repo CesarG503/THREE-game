@@ -1,4 +1,5 @@
 import { animate, stagger } from "animejs";
+import { trackEngine } from "../platform/telemetry";
 import { wheelEmotes } from "../character/emotes/emoteConfig";
 import { EMOTE_STYLES, type EmoteClip, type EmoteStyle } from "../character/emotes/emote.types";
 import { ensureViperTheme } from "./viperTheme";
@@ -124,7 +125,7 @@ export class EmoteWheel {
 			this.close();
 			import("./emotes/EmoteStudio")
 				.then(({ openEmoteStudio }) => openEmoteStudio(this.game))
-				.catch((err) => console.error("[EmoteStudio] Error al abrir el estudio de emotes:", err));
+				.catch((err) => { console.error("[EmoteStudio] Error al abrir el estudio de emotes:", err); trackEngine("emotes", "load_failed"); });
 		});
 		this.root.appendChild(this.studioBtn);
 

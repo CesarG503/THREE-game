@@ -2,6 +2,7 @@ import { createSlot, drawSlot, drawFuel, inventoryCount, inventoryDragType } fro
 import type { ItemLike } from "../types";
 import { ensureItemUid, getItemUid } from "./ItemInstance";
 import { isTextInput } from "../input/InteractionCoordinator";
+import { isHotbarBlocked as checkHotbarBlocked } from "../input/keyboardGuards";
 
 export class InventoryManager {
   uiSlots: HTMLElement[] = [];
@@ -76,11 +77,22 @@ export class InventoryManager {
     return slot;
   }
 
+  private isHotbarBlocked(): boolean {
+    return checkHotbarBlocked({
+      isPaused: this.game?.cameraController?.isPaused,
+      isChatOpen: this.game?.chatManager?.isChatOpen,
+      isEmoteWheelOpen: this.game?.emoteWheel?.isOpen,
+      isActiveEmoteOverlayOpen: this.game?.activeEmoteOverlay?.isOpen,
+      blocksMovement: this.game?.interaction?.blocksMovement,
+    });
+  }
+
   setupEventListeners() {
     const options = { signal: this.game?.inputEvents?.signal };
     document.addEventListener("keydown", (e: KeyboardEvent) => {
       if (this.game?.playerConfigManager?.getCurrentProfile?.()?.disableInteraction) return;
       if (isTextInput(e.target) || isTextInput(document.activeElement)) return;
+      if (this.isHotbarBlocked()) return;
       const key = e.key === "0" ? 10 : parseInt(e.key, 10);
       if (key >= 1 && key <= this.capacity) this.selectSlot(key - 1);
     }, options);
@@ -88,6 +100,7 @@ export class InventoryManager {
     document.addEventListener("wheel", (e: WheelEvent) => {
       if (this.game?.constructionMenu?.isVisible || this.game?.playerConfigManager?.getCurrentProfile?.()?.disableInteraction) return;
       if (isTextInput(e.target) || isTextInput(document.activeElement) || e.shiftKey) return;
+      if (this.isHotbarBlocked()) return;
       if (e.deltaY) this.selectSlot(this.currentSlotIndex + Math.sign(e.deltaY));
     }, options);
   }

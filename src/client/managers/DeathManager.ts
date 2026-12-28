@@ -247,6 +247,7 @@ export class DeathManager {
 		});
 
 		if (missedSeconds === undefined) this.emitLogicSignal("player_death");
+		this.game?.observerCamera?.onRaceEvent?.("death");
 
 		this.clearTimer();
 
@@ -519,6 +520,7 @@ export class DeathManager {
 		}
 		if (respawned) equipInitialInventory(this.game, true);
 		if (respawned) character.startRespawnProtection?.(mode.respawnProtection);
+		if (respawned) this.game?.observerCamera?.onRaceEvent?.("spawn");
 
 		this.cleanupSpectator();
 		this.isProcessingDeath = false;
@@ -797,6 +799,7 @@ export class DeathManager {
 
 	private cleanupSpectator() {
 		this.isSpectator = false;
+		this.game?.playerConfigManager?.refreshRoleCamera?.();
 		if (typeof document !== "undefined" && typeof CustomEvent !== "undefined") document.dispatchEvent(new CustomEvent("gameSpectatorChanged", { detail: { isSpectator: false } }));
 		this.spectatorMode = null;
 		this.spectatorTargetId = null;

@@ -1,5 +1,6 @@
 import { inventoryCount, layoutInventory } from "./modules/InventorySlots"
 import { MatchTimers } from "./modules/MatchTimers"
+import { byKind } from "../map/byKind";
 import {makePaintWidget,paintDefaults} from "../paint/PaintHUD";
 import { paintDirection } from "./modules/RaceDirectionHUD";
 import type { RaceDirection } from "../checkpoints/RaceGuidance";
@@ -139,6 +140,7 @@ export function isMobileTouchDevice(): boolean {
 }
 export class GameHUD {
     private paintWidget?:HTMLElement;
+    private hasFarmingCounters = true;
     private raceWidgets = new Map<RaceHUDId, HTMLElement>();
     private standings: RaceCard[] = [];
     private direction?: RaceDirection;
@@ -867,6 +869,14 @@ export class GameHUD {
         this.matchTimers.element.style.zIndex = String(topBase + layerOrder.length + 1)
     }
 
+    updateTimer(seconds: number) {
+        this.matchTimers.setRaceTime(seconds)
+    }
+
+    hideRaceTimer() {
+        this.matchTimers.setRaceTime()
+    }
+
     hideTimer() {
         this.matchTimers.clear()
     }
@@ -1162,6 +1172,9 @@ export class GameHUD {
         }
 
         const activeGroups = getActiveFarmingGroups(game);
+        // Runs every frame, and measuring the screen for no counter costs as much as for ten.
+        if (!activeGroups.length && !this.hasFarmingCounters) return;
+        this.hasFarmingCounters = activeGroups.length > 0;
 
         // 1. Remove counters for groups that are no longer active
         const activeGroupIds = new Set(activeGroups.map(g => g.groupId));
@@ -1278,8 +1291,8 @@ export function getActiveFarmingGroups(game: any) {
 
     // 1. Scan from editable map objects (if in scene)
     if (game.sceneManager?.scene) {
-        game.sceneManager.scene.children.forEach((obj: any) => {
-            if (obj.userData?.isEditableMapObject && obj.userData.mapObjectType === "farming_zone") {
+        byKind(game.sceneManager.scene.children, "farming_zone", game.animationFrameId).forEach((obj: any) => {
+            if (obj.userData?.isEditableMapObject) {
                 const props = obj.userData.logicProperties || {};
                 const gId = props.groupId || "Grupo 1";
                 const tex = props.itemTexture || "/assets/textures/fuego.png";

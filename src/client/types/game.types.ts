@@ -95,6 +95,8 @@ export interface EnvironmentConfig {
 	fogNear?: number;
 	fogFar?: number;
 	fogDensity?: number;
+	/** Metres up to which the map is drawn; the player's own graphics setting wins. */
+	viewDistance?: number;
 	skyTurbidity?: number;
 	skyRayleigh?: number;
 	skyMieCoefficient?: number;

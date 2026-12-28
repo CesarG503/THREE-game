@@ -1,6 +1,9 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
+// In-memory rooms import server validators but do not use the platform database.
+process.env.DATABASE_URL ??= 'postgresql://test:test@127.0.0.1:1/test';
+
 // Full production Game/DOM/Three/Rapier. Only remote services and route bootstrap are isolated.
 const html = readFileSync('index.html', 'utf8').replace(/<script[^>]*src="\/src\/client\/main.ts"[^>]*><\/script>/, `<script type="module">
 import { Game } from '/src/client/Game.ts';
@@ -4872,7 +4875,7 @@ async function playFixture(page:import('@playwright/test').Page,context:import('
   const {MessageRouter}=await import('../../server/handlers/MessageRouter');
   const {handleJoinRoom}=await import('../../server/handlers/Joinroom');
   const room=new RoomManager(),router=new MessageRouter();
-  registerHandlers(router);
+  registerHandlers(router,async()=>null);
   const data=await page.evaluate(()=>{
     const g=(window as any).game;
     const roles=['Norte','Sur'].map(name=>g.playerConfigManager.addProfile(name).id);
@@ -4881,7 +4884,7 @@ async function playFixture(page:import('@playwright/test').Page,context:import('
       originalScale:{x:4,y:.05,z:4},logicProperties:{roleId:roles[i],team:String(i+1),capacity:1,order:i}});
     const flow=(id:string)=>[{type:'emit_signal',id,signalName:id,next:'time'},{id:'time',type:'time_wait',duration:120}];
     map.objects=[spawn(-7,0),spawn(7,1)];
-    map.gameConfig={sequences:flow('go'),serverSettings:{lobbyMode:true,countdown:1,minPlayers:2,maxPlayersMode:'manual',maxPlayersManualValue:2}};
+    map.gameConfig={cameraProfiles:map.gameConfig.cameraProfiles,sequences:flow('go'),serverSettings:{lobbyMode:true,countdown:1,minPlayers:2,maxPlayersMode:'manual',maxPlayersManualValue:2}};
     map.lobby={objects:[spawn(3,0)],gameConfig:{sequences:flow('wait')},environmentConfig:map.environmentConfig};
     return JSON.parse(JSON.stringify(map));
   });
@@ -5143,7 +5146,7 @@ test('portal inheritance displays the map, isolates edits and runs victory along
 test('portal profiles block an outsider, reopen, then run the map and selected variant with assigned roles',async({page,context},info)=>{
   const {data,join,errors}=await playFixture(page,context);
   const slots=data.objects.map((o,i)=>({spawnId:o.uuid,capacity:1,role:data.objects[1-i].logicProperties.roleId,team:'Lado '+i}));
-  const sequences=[{id:'a',type:'emit_signal',signalName:'duelo',next:'b'},{id:'b',type:'time_wait',duration:60}];
+  const sequences=[{id:'cam',type:'camera_profile',profileId:'standard',next:'a'},{id:'a',type:'emit_signal',signalName:'duelo',next:'b'},{id:'b',type:'time_wait',duration:60}];
   Object.assign(data.gameConfig.serverSettings,{matchmaking:'portals',lobbyLimit:10,countdown:4,
     matchProfiles:[{id:'1v1',name:'Duelo',distribution:'balanced',slots,sequences},
       ...[2,3].map(n=>({id:'size'+n,name:'Grupo '+n,distribution:'balanced',slots:slots.map(s=>({...s,capacity:n})),sequences}))]});
@@ -5182,6 +5185,7 @@ test('portal profiles block an outsider, reopen, then run the map and selected v
       await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.heard?.some(([s]:string[])=>s==='duelo'),null,{timeout:9000});
       expect(await tab.evaluate(()=>(window as any).game.character.activeRoleName)).toBe(role);
       expect(await tab.evaluate(()=>(window as any).game.roomDay.flow.heard.map(([s]:string[])=>s))).toEqual(['go','duelo']);
+      expect(await tab.evaluate(()=>(window as any).game.playerConfigManager.lastCameraResolution?.source)).toBe('sequence');
     }
     await expect(a.locator('#play-room-status')).toContainText('1 partida activa');
     expect(errors).toEqual([]);
@@ -6375,4 +6379,25 @@ test('dragging real items copies exact properties to role slots and follows HUD 
   expect(result.wallId).not.toEqual(original[1]);
   expect(errors).toEqual([]);
   await tab.close();
+});
+
+test('camera block selects a studio profile and restores the role on Stop', async ({page}) => {
+  await page.waitForFunction(() => (window as any).game.interaction.state === 'gameplay');
+  await page.keyboard.press('e');
+  const menu = page.locator('#construction-menu');
+  await menu.getByText('Config Partida', {exact:true}).click();
+  const flow = menu.locator('.match-flow');
+  await flow.getByRole('button', {name:'Cámara',exact:true}).click();
+  await flow.getByLabel('Perfil de cámara').selectOption('standard');
+  await flow.getByRole('button',{name:'Abrir Cámaras'}).click();
+  await expect(menu.getByRole('button',{name:'Cámaras',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Volver al mapa',exact:true}).click();
+  await menu.getByRole('button',{name:'Secuencias Lógicas'}).click();
+  await expect(flow.getByLabel('Perfil de cámara')).toHaveValue('standard');
+  await flow.getByRole('button',{name:'Tiempo',exact:true}).click();
+  await menu.getByTitle('Iniciar Simulación',{exact:true}).click();
+  const camera = () => page.evaluate(() => (window as any).game.playerConfigManager.lastCameraResolution?.source);
+  await expect.poll(camera).toBe('sequence');
+  await menu.getByTitle('Detener / Reiniciar').click();
+  await expect.poll(camera).not.toBe('sequence');
 });

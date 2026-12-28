@@ -40,9 +40,11 @@ export function createTerrainGrassMaterial() {
         float edge = 1.0-smoothstep(uRadius*0.72,uRadius,length(world.xz-uFocus));
         float grown = smoothstep(0.0,uGrowDuration,max(0.0,uTime-aBorn-hash(seed+7.0)*0.16));
         float growth = grown*edge*leaf;
-        vec3 toCamera = normalize(cameraPosition-world);
-        vec3 crossRight = cross(vec3(0,1,0),toCamera);
-        vec3 right = length(crossRight)>0.001?normalize(crossRight):vec3(1,0,0);
+        vec3 rawToCamera = cameraPosition - world;
+        vec3 toCamera = rawToCamera / max(length(rawToCamera), 0.0001);
+        vec3 refUp = abs(toCamera.y) > 0.995 ? vec3(0,0,1) : vec3(0,1,0);
+        vec3 crossRight = cross(refUp, toCamera);
+        vec3 right = length(crossRight) > 0.0001 ? normalize(crossRight) : vec3(1,0,0);
         vec3 up = normalize(cross(toCamera,right)+vec3(0,uUpBias,0));
         float width = mix(uWidth.x,uWidth.y,hash(seed+2.0))*(0.7+0.3*aRoot.w)/sqrt(lod);
         float wave = sin((world.x+world.z*0.7)/uWindSize + uTime*uWindSpeed*2.0);

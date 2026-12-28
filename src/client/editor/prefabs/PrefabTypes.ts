@@ -31,12 +31,12 @@ export interface PrefabVersionDto {
 }
 
 export interface PlatformPrefabDto {
-	tags?: string[];
 	id: string;
 	slug: string;
 	name: string;
 	description?: string | null;
 	category: string;
+	tags?: string[];
 	isPublished: boolean;
 	ownerId?: string | null;
 	owner?: {
@@ -50,6 +50,8 @@ export interface PlatformPrefabDto {
 	version: number;
 	versionCount: number;
 	objectCount?: number;
+	/** Card of a set too large to be drawn just to show it. */
+	preview?: { image: string; size: string };
 	currentVersion?: PrefabVersionDto | null;
 	data?: PrefabDataPayload;
 	storageStatus?: "server" | "local" | "pending_sync" | "auth_error" | "validation_error" | "connection_error";

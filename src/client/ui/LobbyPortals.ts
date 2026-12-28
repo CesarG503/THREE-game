@@ -174,6 +174,19 @@ export class LobbyPortals {
       platform.material.uniforms.time.value=(now%100000)/1000
       if(m.hologram)m.hologram.material.uniforms.time.value=platform.material.uniforms.time.value
       platform.material.uniforms.engaged.value=full||remaining!=null||inZone?1:0
+      // Keep the queue state current even when a camera change puts the badge off-screen.
+      const key=[count,remaining,inZone].join("/")
+      if(m.last!==key) {
+        m.last=key
+        tag.dataset.active=String(inZone||remaining!=null)
+        tag.dataset.full=String(full)
+        m.counter.textContent=Math.min(p.players,count)+" / "+p.players
+        const n=p.players-count
+        m.caption.textContent=full?"Completa"+(remaining!=null?" · Salida en "+remaining+" s":""):
+          remaining!=null?"Teletransporte en "+remaining+" s":
+          n===1?"Falta 1 jugador":"Faltan "+n+" jugadores"
+        m.bar.style.setProperty("--filled",Math.min(100,count*100/p.players)+"%")
+      }
       const v=this.projection.copy(m.anchor).project(camera)
       const distance=camera.position.distanceTo(m.anchor)
       tag.hidden=v.z>1 || v.z< -1 || Math.abs(v.x)>1.1 || Math.abs(v.y)>1.08 || distance>75
@@ -181,17 +194,6 @@ export class LobbyPortals {
       const scale=THREE.MathUtils.clamp(14/Math.max(1,distance),.55,1)
       tag.style.transform="translate3d("+Math.round((v.x+1)*innerWidth/2)+"px,"+
         Math.round((1-v.y)*innerHeight/2)+"px,0) translate(-50%,-100%) scale("+scale+")"
-      const key=[count,remaining,inZone].join("/")
-      if(m.last===key) continue
-      m.last=key
-      tag.dataset.active=String(inZone||remaining!=null)
-      tag.dataset.full=String(full)
-      m.counter.textContent=Math.min(p.players,count)+" / "+p.players
-      const n=p.players-count
-      m.caption.textContent=full?"Completa"+(remaining!=null?" · Salida en "+remaining+" s":""):
-        remaining!=null?"Teletransporte en "+remaining+" s":
-        n===1?"Falta 1 jugador":"Faltan "+n+" jugadores"
-      m.bar.style.setProperty("--filled",Math.min(100,count*100/p.players)+"%")
     }
   }
   private release(m:ReturnType<typeof marker>){

@@ -1,3 +1,4 @@
+import { offersInteraction } from "../input/interactionPrompt";
 import { isTextInput } from "../input/InteractionCoordinator";
 import * as THREE from "three";
 import { GunItem } from "../items/GunItem";
@@ -168,7 +169,11 @@ export function setupGameInput(this: Game) {
 			return;
 		}
 
-		if (this.interaction?.blocksGameplay || (this.inputManager && !this.inputManager.enabled)) return;
+		// With the character panel open the game keys rest, but the creator still tries F on the actor.
+		if (key === "f" && !e.repeat && this.gameMode === "editor" && this.actorPanel?.isOpen && this.actorDialogue?.press()) { e.preventDefault(); return; }
+		// Something selected rests the game keys while walking, except the one the screen is asking for.
+		const offered = key === "f" && this.interaction?.state === "editor" && offersInteraction();
+		if ((this.interaction?.blocksGameplay && !offered) || (this.inputManager && !this.inputManager.enabled)) return;
 
 		if (key === "r") {
 			this.placementRotationIndex = (this.placementRotationIndex + 1) % 4;
@@ -211,6 +216,7 @@ export function setupGameInput(this: Game) {
 				this.isFKeyDown = true;
 				return;
 			}
+			if (this.actorDialogue?.press()) { e.preventDefault(); return; }
 			const charPos = this.character.getPosition();
 
 			let openedCameraPanel = false;
@@ -226,27 +232,19 @@ export function setupGameInput(this: Game) {
 
 			if (openedCameraPanel) return;
 
-			let triggeredButton = false;
+			// The nearest one, which is the one showing the prompt.
+			let pressed: THREE.Object3D | null = null, reach = 9.0;
 			this.sceneManager.scene.children.forEach((obj: THREE.Object3D) => {
-				if (!triggeredButton && (obj.userData.mapObjectType === "interaction_button" || obj.userData.mapObjectType === "gravity_sphere")) {
-					const dSq = obj.position.distanceToSquared(charPos);
-					if (dSq < 9.0) {
-						const props = obj.userData.logicProperties;
-						if (props && (props.pulsationMode || props.holdTime === 0)) {
-							if (!props.oneShot || !props.triggered) {
-								if (obj.userData.mapObjectType === "gravity_sphere") {
-									this.triggerGravitySphere(obj);
-								} else {
-									this.triggerButton(obj);
-								}
-								triggeredButton = true;
-							}
-						}
-					}
-				}
+				const kind = obj.userData.mapObjectType, props = obj.userData.logicProperties;
+				if ((kind !== "interaction_button" && kind !== "gravity_sphere" && !props?.door) || !props || !(props.pulsationMode || props.holdTime === 0) || (props.oneShot && props.triggered)) return;
+				const dSq = obj.position.distanceToSquared(charPos);
+				if (dSq < reach) { reach = dSq; pressed = obj; }
 			});
-
-			if (triggeredButton) return;
+			const target = pressed as THREE.Object3D | null;
+			if (target) {
+				if (target.userData.mapObjectType === "gravity_sphere") this.triggerGravitySphere(target); else this.triggerButton(target);
+				return;
+			}
 
 			const pickupResult = this.itemDropManager.tryPickupNearest(charPos);
 			if (pickupResult) {

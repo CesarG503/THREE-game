@@ -13,27 +13,36 @@ import postcss from "postcss";
 
 // ─── Contexts, phases, limits ────────────────────────────────────────────────────────────────────
 
-export type MotionRuntimeContext = "death" | "loading" | "transition";
-export const MOTION_RUNTIME_CONTEXTS: readonly MotionRuntimeContext[] = ["death", "loading", "transition"];
+export type MotionRuntimeContext = "death" | "loading" | "transition" | "hud";
+export const MOTION_RUNTIME_CONTEXTS: readonly MotionRuntimeContext[] = ["death", "loading", "transition", "hud"];
 export type MotionTrackPhase = "enter" | "ambient" | "exit";
 export const MOTION_TRACK_PHASES: readonly MotionTrackPhase[] = ["enter", "ambient", "exit"];
-export const MOTION_TYPES = ["death", "loading", "transition", "victory", "defeat", "spectator", "intro", "countdown"] as const;
+export const MOTION_TYPES = ["death", "loading", "transition", "hud", "victory", "defeat", "spectator", "intro", "countdown"] as const;
 
 /** Budgets. Unchanged from v1 where v1 had one; the new ones are initial values measured in block 8. */
 export const MOTION_LIMITS = {
-	cssBytes: 8192, jsonBytes: 32768, layers: 32, tracks: 64, durationMs: 30000,
+	// Declared layers/tracks may exceed what runs at once: `visibleLayers` and `activeTracks` cap the instant
+	// (layer `life`, track intervals). Old compositions without life keep the old effective caps (32 / 64).
+	cssBytes: 8192, jsonBytes: 49152, layers: 48, tracks: 96, visibleLayers: 32, activeTracks: 64, durationMs: 30000,
 	depth: 10, listLength: 256, stringLength: 2000, contentLength: 500,
 	propertiesPerTrack: 8, keyframes: 12, targetsPerTrack: 200, animatedTargets: 1500,
 	segmentsPerLayer: 160, segments: 400, variableLength: 32,
-	shapesPerLayer: 48, shapes: 96, generatedShapeInstances: 256, radialInstancesPerLayer: 64, spatialInstancesPerLayer: 64, spatialInstances: 256, pathCommands: 300, pathChars: 2000, polygonPoints: 64,
+	shapesPerLayer: 48, shapes: 96, generatedShapeInstances: 256, radialInstancesPerLayer: 64, spatialInstancesPerLayer: 64, spatialInstances: 256, spatialModels: 4, pathCommands: 300, pathChars: 2000, polygonPoints: 64,
 	morphTracks: 8, motionPathTracks: 8, gradientsPerLayer: 8, gradientStops: 8, patternsPerLayer: 4,
 	ambientTracks: 24, loops: 5, params: 16, labels: 16, effects: 24, blurLayers: 6, blurPx: 16,
 	cssDeclarations: 128, cssKeyframes: 16, cssIterations: 5,
+	precomps: 8, precompLayers: 16, precompMaxDepth: 3, expandedLayers: 64,
+	dataBindings: 24, states: 12, stateTransitions: 32,
+	particlesPerLayer: 300, particles: 600,
 } as const;
 
-export const MOTION_LAYER_TYPES = ["title", "subtitle", "panel", "divider", "image", "respawn_countdown", "remaining_lives", "killer_info", "stats", "action_button", "text", "shape", "badge", "container", "progress_bar", "killfeed", "effect_overlay", "vector", "spatial"] as const;
+export const MOTION_LAYER_TYPES = ["title", "subtitle", "panel", "divider", "image", "respawn_countdown", "remaining_lives", "killer_info", "stats", "action_button", "text", "shape", "badge", "container", "progress_bar", "killfeed", "effect_overlay", "vector", "spatial", "precomp"] as const;
+/** Light overlays an effect_overlay layer can show (its content), shared with the death screen. */
+export const MOTION_OVERLAY_KINDS = ["scanlines", "vignette", "light_streaks", "grid", "flash", "heartbeat"] as const;
 export const DEATH_ONLY_LAYER_TYPES: ReadonlySet<string> = new Set(["respawn_countdown", "remaining_lives", "killer_info", "killfeed", "stats", "action_button"]);
 export const TEXT_LAYER_TYPES: ReadonlySet<string> = new Set(["title", "subtitle", "text", "badge"]);
+/** Layers whose content is plain text the game fills in: they can be split too (buttons stay whole, they are controls). */
+export const SPLIT_LAYER_TYPES: ReadonlySet<string> = new Set([...TEXT_LAYER_TYPES, "killer_info", "stats", "remaining_lives", "respawn_countdown", "killfeed"]);
 export const MOTION_ACTIONS = ["respawn", "spectate", "restart", "lobby"] as const;
 export const MOTION_BACKGROUND_PRESETS = ["bg_3d_vignette", "bg_proc_competitivo", "bg_voxel_cubes"] as const;
 
@@ -42,9 +51,10 @@ export const MOTION_CONTEXT_VARIABLES: Record<MotionRuntimeContext, ReadonlySet<
 	death: new Set(DEATH_VARIABLES),
 	loading: new Set(["map_name", "mode", "percent", "stage", "progress_label"]),
 	transition: new Set(["map_name", "from_map", "to_map", "mode"]),
+	hud: new Set(["map_name", "mode", "player_name", "health", "max_health", "last_signal", "time_remaining", "phase"]),
 };
 /** Variables that change several times per second: a layer split into segments cannot use them. */
-export const VOLATILE_VARIABLES: ReadonlySet<string> = new Set(["countdown", "percent", "stage", "progress_label"]);
+export const VOLATILE_VARIABLES: ReadonlySet<string> = new Set(["countdown", "percent", "stage", "progress_label", "health", "last_signal", "time_remaining", "phase"]);
 
 export type MotionBackgroundProperty = "size" | "spread" | "depth" | "perspective" | "positionX" | "positionY" | "positionZ" | "formation" | "speed" | "intensity" | "orbit" | "cameraX" | "cameraY" | "rotation" | "glow";
 export const BACKGROUND_RANGES: Record<MotionBackgroundProperty | "count", [number, number]> = {
@@ -180,24 +190,219 @@ export interface MotionTrack {
 	ease?: MotionEase; phase?: MotionTrackPhase; alternate?: boolean; loop?: number; stagger?: MotionStagger;
 	effect?: string; options?: Record<string, unknown>; editable?: boolean;
 }
+export const MOTION_LAYER_COLOR_TAGS = ["cyan", "amber", "rose", "emerald", "violet", "slate"] as const;
+export type MotionLayerColorTag = typeof MOTION_LAYER_COLOR_TAGS[number];
+
+export interface MotionLayerMask {
+	shape: "rect" | "circle" | "ellipse" | "polygon";
+	invert?: boolean;
+	offsetX?: number;
+	offsetY?: number;
+	expand?: number;
+	radius?: number;
+	radiusY?: number;
+	points?: Array<[number, number]>;
+}
+
+export const MOTION_INTERACTIVE_EVENTS = [
+	"logic_signal",
+	"phase_change",
+	"countdown_tick",
+	"damage_taken",
+	"health_critical",
+	"resource_gained",
+	"objective_complete",
+	"victory",
+	"defeat",
+	"zone_enter",
+] as const;
+export type MotionInteractiveEvent = typeof MOTION_INTERACTIVE_EVENTS[number];
+
+export const MOTION_AUTHORIZED_DATA_KEYS = [
+	"health",
+	"max_health",
+	"health_ratio",
+	"shield",
+	"resources",
+	"team",
+	"time_remaining",
+	"score",
+	"phase",
+	"map_name",
+	"progress",
+	"player_name",
+] as const;
+export type MotionAuthorizedDataKey = typeof MOTION_AUTHORIZED_DATA_KEYS[number];
+
+export const MOTION_BINDING_PROPERTIES = ["text", "opacity", "scaleX", "scaleY", "widthPct", "color", "backgroundColor"] as const;
+export type MotionBindingProperty = typeof MOTION_BINDING_PROPERTIES[number];
+
+export interface MotionDataBinding {
+	id: string;
+	source: MotionAuthorizedDataKey;
+	targetLayerId: string;
+	property: MotionBindingProperty;
+	inMin?: number;
+	inMax?: number;
+	outMin?: number;
+	outMax?: number;
+	smoothing?: number;
+	fallback?: string | number;
+	format?: string;
+	lowColor?: string;
+	highColor?: string;
+	threshold?: number;
+}
+
+export interface MotionAudioCue {
+	id: string;
+	assetId: string;
+	phase: MotionTrackPhase;
+	at?: number;
+	volume?: number;
+	fadeInMs?: number;
+	fadeOutMs?: number;
+	trimStartMs?: number;
+	durationMs?: number;
+	loop?: boolean;
+}
+
+export interface MotionStateCondition {
+	dataKey: MotionAuthorizedDataKey;
+	op: "<" | "<=" | ">" | ">=" | "==" | "!=";
+	value: number | string;
+}
+
+export interface MotionStateDefinition {
+	label?: string;
+	layerStyles?: Record<string, Record<string, string | number>>;
+	trackLabel?: string;
+}
+
+export interface MotionStateTransition {
+	from: string;
+	to: string;
+	onEvent: MotionInteractiveEvent;
+	signalName?: string;
+	condition?: MotionStateCondition;
+	priority?: number;
+}
+
+export interface MotionStateMachine {
+	initial: string;
+	states: Record<string, MotionStateDefinition>;
+	transitions: MotionStateTransition[];
+}
+
+export interface MotionTrackMatte {
+	sourceLayerId: string;
+	mode: "alpha" | "alphaInverted";
+}
+
+export interface MotionPrecomp {
+	name: string;
+	version?: number;
+	params?: Record<string, MotionParam>;
+	layers: MotionLayer[];
+	timeline?: MotionTrack[];
+}
+
+export interface MotionCreativeIdentity {
+	name?: string;
+	primary?: string;
+	secondary?: string;
+	background?: string;
+	warning?: string;
+	success?: string;
+	fontDisplay?: string;
+	fontBody?: string;
+	radius?: number;
+	motionTempo?: "snappy" | "mechanical" | "cinematic" | "calm";
+	motionIntensity?: number;
+}
+
 export interface MotionShape { id: string; kind: "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "path"; [key: string]: unknown; }
+/**
+ * Side a layer is pinned to on screens wider than 16:9. Horizontal positions keep their 16:9 design meaning:
+ * they are measured from that side in units of the centred 16:9 "safe stage", so HUD corners hug the corners on
+ * ultrawide screens and centred art stays centred. Vertical positions stay screen percentages.
+ */
+export const MOTION_ANCHORS = ["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"] as const;
+export type MotionAnchor = typeof MOTION_ANCHORS[number];
+
+/** Creative particles: a bounded, seeded 2D emitter drawn inside its layer (separate from the world's particles). */
+export const MOTION_PARTICLE_SHAPES = ["dot", "square", "spark"] as const;
+export const MOTION_PARTICLE_ORIGINS = ["center", "top", "bottom", "area"] as const;
+export const MOTION_PARTICLE_LAYER_TYPES: ReadonlySet<string> = new Set(["shape", "container", "effect_overlay", "vector", "panel"]);
+export interface MotionParticleEmitter {
+	/** Same seed, same particles: the effect is reproducible in the Studio, the game and exports. */
+	seed: number;
+	/** Phase whose start is time 0 for the emitter (default enter). */
+	phase?: "enter" | "ambient";
+	/** Particles released at once at startMs. */
+	burst?: number;
+	/** Particles per second from startMs, during durationMs (ambient without durationMs: while the screen lasts). */
+	rate?: number;
+	startMs?: number;
+	durationMs?: number;
+	lifeMs: number;
+	/** Speed range in % of the layer height per second. */
+	speed: [number, number];
+	/** Direction in degrees: 0 up, 90 right, 180 down. */
+	angle?: number;
+	/** Cone width in degrees around angle (360: every direction). */
+	spread?: number;
+	/** % of the layer height per second², positive pulls down. */
+	gravity?: number;
+	/** Size range in px. */
+	size: [number, number];
+	colors: string[];
+	shape?: typeof MOTION_PARTICLE_SHAPES[number];
+	origin?: typeof MOTION_PARTICLE_ORIGINS[number];
+	/** Fade out over the particle's life (default true). */
+	fade?: boolean;
+}
+
+/** Most particles an emitter can show at once (burst plus rate × life). */
+export function particleEmitterPeak(e: Pick<MotionParticleEmitter, "burst" | "rate" | "lifeMs">): number {
+	return Math.ceil((e.burst ?? 0) + (e.rate ?? 0) * e.lifeMs / 1000);
+}
+
 export interface MotionLayer {
+	/** Pin to a screen edge (v2). Without it the layer uses plain screen percentages (legacy behaviour). */
+	anchor?: MotionAnchor;
+	/** Keep the 16:9 design proportions of the box on any screen (v2): circles stay circles. */
+	keepAspect?: boolean;
 	id: string; type: string; content?: string; assetId?: string; alt?: string; fit?: "contain" | "cover";
 	x?: number; y?: number; width?: number; height?: number; style?: Record<string, string | number>; action?: string;
 	group?: string; editable?: { label: string }; split?: { by: "chars" | "words" | "lines"; mask?: boolean; clone?: false | "top" | "bottom" | "left" | "right" };
+	/** Visual organization metadata (distinct from animation `group`). */
+	folder?: string; colorTag?: MotionLayerColorTag; locked?: boolean; hidden?: boolean;
+	/** Declarative bounded geometric mask compiled to safe CSS clip-path. */
+	mask?: MotionLayerMask;
+	/** Declarative DOM/SVG track matte referencing another layer in the same composition. */
+	trackMatte?: MotionTrackMatte;
+	/** Reusable precomposition / component instance reference (when type === "precomp"). */
+	precompId?: string;
+	paramOverrides?: Record<string, string | number>;
 	viewBox?: [number, number, number, number]; shapes?: MotionShape[]; gradients?: any[]; patterns?: any[];
 	/** Non-destructive, bounded radial instances derived from this vector's master shapes. */
 	geometry?: { kind: "radial"; count: number; radius: number; startAngle?: number; angleSpan?: number; orientation?: "fixed" | "radial" | "tangent"; scaleStart?: number; scaleEnd?: number; rotationStart?: number; rotationEnd?: number; phase?: number };
 	/** Finite, declarative 3D preview data; no Three objects, callbacks, URLs, or user shaders. */
 	spatial?: SpatialMotionLayer;
+	/** Creative particles drawn inside the layer (v2, non-text layers). */
+	particles?: MotionParticleEmitter;
+	/** When the layer exists on the composition clock (ms, v2): hidden before `start` and after `end`. */
+	life?: MotionLayerLife;
 }
+export interface MotionLayerLife { start?: number; end?: number }
 export interface SpatialMotionLayer {
-	primitive: "box" | "sphere" | "torus" | "cylinder";
+	primitive: "box" | "sphere" | "torus" | "cylinder" | "cone" | "icosahedron" | "octahedron" | "dodecahedron" | "capsule" | "plane" | "ring" | "torusKnot";
 	dimensions: [number, number, number];
 	position: [number, number, number];
 	rotation: [number, number, number];
 	scale: [number, number, number];
-	instances: { count: number; radius: number; distribution: "ring" | "helix" | "line"; staggerMs: number; seed: number };
+	instances: { count: number; radius: number; distribution: "ring" | "helix" | "line" | "grid" | "spiral" | "sphere" | "scatter" | "path"; path?: Array<[number, number, number]>; palette?: { colors: string[]; mode: "cycle" | "gradient" | "random" }; staggerMs: number; seed: number; columns?: number; spacing?: number; variation?: { scale?: number; rotation?: number; offset?: number } };
 	material: "titanium" | "ceramic" | "cyan" | "amber";
 	lighting: "studio" | "cool" | "warm";
 	materialOptions?: { color?: string; metalness?: number; roughness?: number; emissive?: string; emissiveIntensity?: number; opacity?: number };
@@ -205,9 +410,18 @@ export interface SpatialMotionLayer {
 	pivot?: [number, number, number];
 	/** Spatial layer id whose transform drives this layer's anchor. */
 	parent?: string;
+	/**
+	 * A GLB model (a MODEL asset) drawn in place of the primitive, which stays as the invisible picking volume.
+	 * Normalized to `height` units tall; `animation` is one of its clips, sampled from the composition clock
+	 * (the same instant always shows the same pose). Materials are the model's own.
+	 */
+	model?: { assetId: string; height?: number; animation?: string };
+	extrude?: { vectorLayerId: string; depth: number; bevel?: number; size?: number };
 }
 export const MOTION_SPATIAL_MAX_DEPTH = 8;
 export interface SpatialMotionScene {
+	/** The single 3D canvas is drawn just above this 2D layer (back by default): 2D → 3D → 2D, still one renderer. */
+	above?: string;
 	camera?: { position: [number, number, number]; target: [number, number, number]; fov: number };
 	lighting?: "studio" | "cool" | "warm";
 	lightingRig?: {
@@ -247,11 +461,31 @@ export interface MotionComposition {
 	compatibleTypes: string[]; durationMs: number;
 	speed?: number; intensity?: number;
 	params?: Record<string, MotionParam>; labels?: Record<string, number>;
+	/** Shared visual identity tokens published as scoped --vm-id-* CSS variables. */
+	identity?: MotionCreativeIdentity;
+	/** Reusable declarative precompositions & component masters (acyclic, depth & budget bounded). */
+	precomps?: Record<string, MotionPrecomp>;
+	/** Declarative read-only bindings from authorized gameplay data to visual layer properties. */
+	bindings?: MotionDataBinding[];
+	/** Library-backed sound cues synchronized to the three composition phases. */
+	audio?: MotionAudioCue[];
+	/** Bounded deterministic presentation state machine (no user JavaScript, no gameplay authority). */
+	stateMachine?: MotionStateMachine;
 	backgroundPreset?: typeof MOTION_BACKGROUND_PRESETS[number]; backgroundScene?: MotionBackgroundScene; backgroundTimeline?: MotionBackgroundTrack[];
 	spatialScene?: SpatialMotionScene;
 	layers: MotionLayer[]; timeline: MotionTrack[]; css?: string;
 }
-export interface MotionBudget { layers: number; tracks: number; expandedTracks: number; segments: number; shapes: number; animatedTargets: number; ambientTracks: number; }
+export interface MotionBudget { layers: number; tracks: number; expandedTracks: number; segments: number; shapes: number; animatedTargets: number; ambientTracks: number; peakVisibleLayers?: number; peakActiveTracks?: number; }
+
+/** Highest number of [start, end) intervals open at one instant (sweep line). */
+function peakOverlap(intervals: Array<[number, number]>): number {
+	const events: Array<[number, number]> = [];
+	for (const [a, b] of intervals) if (b > a) events.push([a, 1], [b, -1]);
+	events.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+	let open = 0, peak = 0;
+	for (const [, d] of events) { open += d; if (open > peak) peak = open; }
+	return peak;
+}
 export interface MotionValidation { composition?: MotionComposition; errors: string[]; notes: string[]; budget?: MotionBudget; }
 
 // ─── Small helpers ───────────────────────────────────────────────────────────────────────────────
@@ -259,7 +493,36 @@ export interface MotionValidation { composition?: MotionComposition; errors: str
 const SAFE_ID = /^[a-z][a-z0-9_-]{0,63}$/;
 const LABEL_ID = /^[a-z][a-z0-9_]{0,31}$/;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const SAFE_COLOR = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}%?\s*,\s*\d{1,3}%?\s*,\s*\d{1,3}%?\s*(?:,\s*(?:0|1|0?\.\d+|\d{1,3}%)\s*)?\)|transparent)$/;
+/** Colors the contract accepts (also for component color params). */
+const COLOR_REF = /^var\(--vm-(id-)?([a-z][a-z0-9_-]*)\)$/;
+const IDENTITY_COLOR_KEYS: ReadonlySet<string> = new Set(["primary", "secondary", "background", "warning", "success"]);
+/**
+ * A typed colour reference: `var(--vm-<param>)` to a colour parameter or `var(--vm-id-<token>)` to an identity
+ * colour. Canvas particles and 3D materials cannot read CSS variables, so the runtime resolves these to the
+ * parameter's literal value; changing «Acento» then reaches every element bound to it. Anything else → null.
+ */
+export function resolveMotionColorRef(value: unknown, composition: { params?: Record<string, MotionParam>; identity?: MotionCreativeIdentity }): string | null {
+	const m = typeof value === "string" ? COLOR_REF.exec(value) : null;
+	if (!m) return null;
+	const resolved = m[1] ? (IDENTITY_COLOR_KEYS.has(m[2]!) ? (composition.identity as Record<string, unknown> | undefined)?.[m[2]!] : undefined) : (composition.params?.[m[2]!]?.type === "color" ? composition.params[m[2]!]!.value : undefined);
+	return typeof resolved === "string" && SAFE_COLOR.test(resolved) ? resolved : null;
+}
+/** Copy with colour references of particles, 3D materials and 3D lights replaced by their literal values. */
+export function resolveMotionColorRefs<T extends MotionComposition>(composition: T): T {
+	const lit = (value: string | undefined) => (value === undefined ? undefined : resolveMotionColorRef(value, composition) ?? value);
+	const layers = composition.layers.map((layer) => {
+		if (!layer.particles && !layer.spatial?.materialOptions) return layer;
+		const next = { ...layer };
+		if (layer.particles) next.particles = { ...layer.particles, colors: layer.particles.colors.map((c) => lit(c)!) };
+		const mo = layer.spatial?.materialOptions;
+		if (layer.spatial && mo) next.spatial = { ...layer.spatial, materialOptions: { ...mo, ...(mo.color !== undefined ? { color: lit(mo.color) } : {}), ...(mo.emissive !== undefined ? { emissive: lit(mo.emissive) } : {}) } };
+		return next;
+	});
+	const rig = composition.spatialScene?.lightingRig;
+	const spatialScene = rig ? { ...composition.spatialScene, lightingRig: { ...rig, ...(rig.ambientColor ? { ambientColor: lit(rig.ambientColor) } : {}), ...(rig.keyColor ? { keyColor: lit(rig.keyColor) } : {}), ...(rig.fillColor ? { fillColor: lit(rig.fillColor) } : {}) } } : composition.spatialScene;
+	return { ...composition, layers, ...(spatialScene ? { spatialScene } : {}) };
+}
+export const SAFE_COLOR = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}%?\s*,\s*\d{1,3}%?\s*,\s*\d{1,3}%?\s*(?:,\s*(?:0|1|0?\.\d+|\d{1,3}%)\s*)?\)|transparent)$/;
 const PARAM_VAR = /^var\(--vm-([a-z][a-z0-9_-]{0,63})\)$/;
 const LENGTH = /^(-?(?:\d+(?:\.\d+)?|\.\d+))(px|%|cqw|cqh)$/;
 const UNIT_RANGE: Record<string, number> = { px: 1000, "%": 200, cqw: 200, cqh: 200 };
@@ -286,6 +549,31 @@ export function seededRandom(seed: number): () => number {
 }
 
 // ─── Stagger and value spreads (pure, shared by runtime and tests) ──────────────────────────────
+
+/**
+ * A rebounding ease (Back, Elastic, spring, bezier outside 0–1) on a bounded property is safe when the
+ * worst excursion still lands inside the property's range. Back is measured from its own formula;
+ * the others use a conservative 50 % of the interval. Same rule for whole tracks and single segments.
+ */
+function overshootStaysInRange(key: string, from: unknown, to: unknown, ease: unknown): boolean {
+	const spec = MOTION_PROPERTIES[key];
+	if (!spec || spec.kind !== "number" || typeof from !== "number" || typeof to !== "number" || !Number.isFinite(spec.min) || !Number.isFinite(spec.max)) return false;
+	const name = typeof ease === "string" ? ease : isObj(ease) ? String((ease as { name?: unknown }).name) : "";
+	let excursion = 0.5;
+	if (/Back$/.test(name)) {
+		const s = isObj(ease) && isNum((ease as { overshoot?: unknown }).overshoot) ? Number((ease as { overshoot: number }).overshoot) : 1.70158;
+		const outBack = (t: number) => 1 + (s + 1) * (t - 1) ** 3 + s * (t - 1) ** 2;
+		let peak = 1, dip = 0;
+		for (let i = 0; i <= 200; i++) { const v = outBack(i / 200); peak = Math.max(peak, v); dip = Math.min(dip, 1 - outBack(1 - i / 200)); }
+		excursion = Math.max(peak - 1, -dip);
+	}
+	// out*: past the end; in*: before the start; inOut*, spring-less bezier: both sides.
+	const extra = (to - from) * excursion;
+	const points = [from, to];
+	if (/^out|^spring$/.test(name) || /^inOut|^outIn|cubicBezier/.test(name)) points.push(to + extra);
+	if (/^in(?!Out)|^inOut|^outIn|cubicBezier/.test(name)) points.push(from - extra);
+	return Math.min(...points) >= spec.min! && Math.max(...points) <= spec.max!;
+}
 
 /** Non-overshooting eases for distributing delays (exact on client and server, unlike Back/Elastic/spring). */
 const POWERS: Record<string, (t: number) => number> = {
@@ -475,6 +763,29 @@ export const MOTION_EFFECTS: Record<string, EffectSpec> = {
 		options: { to: { type: "choice", choices: [], default: "", label: "Figura destino" } },
 		expand: (b, o) => [{ ...b, properties: { morph: { to: String(o.to) } }, ease: "inOutCubic", ...(b.phase === "ambient" ? { alternate: true } : {}) }],
 	},
+	brillo: {
+		label: "Brillo", description: "La capa respira con más luz, sin cambiar sus colores.", on: ["layer", "segment"], phases: ["ambient"],
+		options: { intensidad: { type: "number", min: 0.01, max: 0.5, default: 0.15, label: "Intensidad" } },
+		expand: (b, o) => [{ ...b, properties: { brightness: [1, 1 + o.intensidad], scale: [1, 1 + o.intensidad * 0.08] }, ease: "inOutSine", alternate: true }],
+	},
+	interferencia: {
+		label: "Interferencia", description: "Pequeños saltos horizontales deterministas.", on: ["layer", "segment", "shape"], phases: ["enter", "exit"],
+		options: {
+			desplazamiento: { type: "number", min: 1, max: 40, default: 8, label: "Desplazamiento (px)" },
+			semilla: { type: "number", min: 0, max: 9999, default: 17, label: "Semilla" },
+		},
+		expand: (b, o) => [{ ...b, properties: { translateX: [0, { spread: [-o.desplazamiento, o.desplazamiento], from: "random", seed: o.semilla }, 0], opacity: [1, 0.65, 1] }, ease: "linear", stagger: { each: 12, from: "random", seed: o.semilla } }],
+	},
+	disolver: {
+		label: "Disolver", description: "Se desvanece mientras se desenfoca.", on: ["layer", "segment"], phases: ["exit"],
+		options: { desenfoque: { type: "number", min: 0, max: 16, default: 8, label: "Desenfoque (px)" } },
+		expand: (b, o) => [{ ...b, properties: { blur: [0, o.desenfoque], opacity: [1, 0] }, ease: "inCubic" }],
+	},
+	correccion_color: {
+		label: "Ajuste de exposición", description: "Sube o baja la exposición (brillo) de la capa.", on: ["layer", "segment"], phases: ["enter", "ambient", "exit"],
+		options: { brillo: { type: "number", min: 0, max: 2.5, default: 1.2, label: "Brillo final" } },
+		expand: (b, o) => [{ ...b, properties: { brightness: b.phase === "exit" ? [o.brillo, 1] : [1, o.brillo] }, ease: b.phase === "ambient" ? "inOutSine" : "outCubic", ...(b.phase === "ambient" ? { alternate: true } : {}) }],
+	},
 };
 
 // ─── CSS (PostCSS parse; allowlists; scoping) ────────────────────────────────────────────────────
@@ -490,6 +801,27 @@ const CSS_FLASH_PROPS = new Set(["opacity", "filter", "background", "background-
 const UNIT_MAX: Record<string, number> = { px: 4000, "%": 1000, em: 50, rem: 50, vw: 200, vh: 200, vmin: 200, vmax: 200, cqw: 200, cqh: 200, cqi: 200, cqb: 200, deg: 3600, turn: 10, s: 30, ms: 30000 };
 
 /** Every number with a unit stays within a sane magnitude (a 100000000px box or a 100000px blur is rejected). */
+/** A single inline style value is safe to apply: a finite number, or a short string with no url(), image functions, scripts, escapes or markup (the rule the contract applies to composition styles). */
+export function isSafeMotionStyleValue(value: unknown): boolean {
+	if (typeof value === "number") return Number.isFinite(value);
+	if (typeof value === "boolean") return true;
+	// The engine's own font tokens (var(--viper-font-…)) are read-only theme values older death templates use.
+	return typeof value === "string" && value.length <= 200 && !CSS_FORBIDDEN.test(value.replace(/var\(\s*--viper-font-[a-z-]{1,24}\s*\)/g, "x"));
+}
+
+/** Only platform-managed images (same-origin /api/assets/<id>/file, relative engine paths, or raster data URIs); blocks external http(s)://, //host and SVG data URIs. */
+export function isPlatformImageUrl(value: unknown): boolean {
+	if (typeof value !== "string") return false;
+	const trimmed = value.trim();
+	if (!trimmed) return false;
+	return (
+		/^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(trimmed) ||
+		/^assets\//i.test(trimmed) ||
+		/^\/(?![/\\])/.test(trimmed) ||
+		/^\.\//.test(trimmed)
+	);
+}
+
 export function cssMagnitudeOk(value: string): boolean {
 	for (const m of value.matchAll(/(-?\d*\.?\d+)(px|%|em|rem|vw|vh|vmin|vmax|cqw|cqh|cqi|cqb|deg|turn|ms|s)\b/gi)) {
 		const max = UNIT_MAX[m[2]!.toLowerCase()];
@@ -775,7 +1107,8 @@ function staggerErrors(stagger: unknown, at: string): string[] {
 	if (!isObj(stagger)) return [`${at}: usa un objeto como { "each": 30, "from": "center" }.`];
 	const errors: string[] = [];
 	unknownKeys(stagger, ["each", "start", "from", "grid", "axis", "reversed", "pattern", "wave", "ease", "seed"], at, errors);
-	if (stagger.each !== undefined && !isNum(stagger.each, 0, 1000)) errors.push(`${at}.each: usa entre 0 y 1000 ms.`);
+	// The whole spread must still fit in durationMs (checked with the track end), so a slow per-chapter cadence is safe.
+	if (stagger.each !== undefined && !isNum(stagger.each, 0, 6000)) errors.push(`${at}.each: usa entre 0 y 6000 ms.`);
 	if (stagger.start !== undefined && !isNum(stagger.start, 0, 10000)) errors.push(`${at}.start: usa entre 0 y 10000 ms.`);
 	if (stagger.from !== undefined && !(["first", "last", "center", "edges", "random"].includes(stagger.from) || isInt(stagger.from, 0, 1000))) errors.push(`${at}.from: "${short(stagger.from)}" no existe. Usa first, last, center, edges, random o un índice.`);
 	if (stagger.grid !== undefined && stagger.grid !== "auto" && !(Array.isArray(stagger.grid) && stagger.grid.length === 2 && isInt(stagger.grid[0], 1, 200) && isInt(stagger.grid[1], 1, 200))) errors.push(`${at}.grid: usa [columnas, filas] o "auto".`);
@@ -792,16 +1125,17 @@ function staggerErrors(stagger: unknown, at: string): string[] {
 
 // ─── Composition validation ──────────────────────────────────────────────────────────────────────
 
-const V2_ROOT_KEYS = [...V1_ROOT_KEYS, "description", "author", "speed", "intensity", "params", "labels", "spatialScene"];
+const V2_ROOT_KEYS = [...V1_ROOT_KEYS, "description", "author", "speed", "intensity", "params", "labels", "identity", "precomps", "bindings", "audio", "stateMachine", "spatialScene"];
 const V1_LAYER_KEYS = ["id", "type", "content", "assetId", "alt", "fit", "x", "y", "width", "height", "style", "action"];
-const V2_LAYER_KEYS = [...V1_LAYER_KEYS, "group", "editable", "split", "viewBox", "shapes", "gradients", "patterns", "geometry", "spatial"];
+const V2_LAYER_KEYS = [...V1_LAYER_KEYS, "anchor", "keepAspect", "group", "editable", "split", "folder", "colorTag", "locked", "hidden", "mask", "trackMatte", "precompId", "paramOverrides", "viewBox", "shapes", "gradients", "patterns", "geometry", "spatial", "particles", "life"];
 const V1_TRACK_KEYS = ["target", "at", "duration", "properties", "ease", "phase", "alternate"];
 const V2_TRACK_KEYS = [...V1_TRACK_KEYS, "name", "targets", "group", "segments", "shapes", "loop", "stagger", "effect", "options", "editable", "keyframeTimes", "segmentEases"];
 const V1_BG_TRACK_KEYS = ["property", "at", "duration", "from", "to", "ease"];
 const V2_BG_TRACK_KEYS = [...V1_BG_TRACK_KEYS, "values", "phase", "alternate"];
 const V1_PROPERTIES = new Set(["opacity", "translateX", "translateY", "scale", "rotate", "color", "backgroundColor"]);
 const V1_EASES = new Set(["linear", "inQuad", "outQuad", "inOutQuad", "inCubic", "outCubic", "inOutCubic", "outExpo", "outBack", "inOutSine"]);
-const STYLE_KEYS = /^(?:fontSize|fontWeight|fontFamily|fontStyle|color|textAlign|textTransform|letterSpacing|lineHeight|backgroundColor|borderColor|borderWidth|borderRadius|opacity|padding|boxShadow|textShadow|rotation|scaleX|scaleY|gradient|filter|clipPath|perspective|mixBlendMode|zIndex)$/;
+const STYLE_KEYS = /^(?:fontSize|fontWeight|fontFamily|fontStyle|color|textAlign|textTransform|letterSpacing|lineHeight|backgroundColor|borderColor|borderWidth|borderRadius|opacity|padding|boxShadow|textShadow|rotation|scaleX|scaleY|gradient|filter|clipPath|perspective|mixBlendMode|zIndex|transformOrigin)$/;
+const TRANSFORM_ORIGIN_VALUE = /^(?:left|center|right|top|bottom|-?\d{1,3}(?:\.\d{1,2})?%)(?:\s+(?:left|center|right|top|bottom|-?\d{1,3}(?:\.\d{1,2})?%))?$/;
 const STYLE_RANGES: Record<string, [number, number]> = { fontSize: [1, 600], fontWeight: [100, 900], letterSpacing: [-20, 100], lineHeight: [0, 10], borderWidth: [0, 50], borderRadius: [0, 2000], opacity: [0, 1], padding: [0, 400], rotation: [-360, 360], scaleX: [-5, 5], scaleY: [-5, 5], perspective: [100, 4000], zIndex: [0, 100] };
 const SHAPE_KEYS: Record<string, string[]> = {
 	rect: ["x", "y", "width", "height", "rx", "ry"], circle: ["cx", "cy", "r"], ellipse: ["cx", "cy", "rx", "ry"],
@@ -903,6 +1237,21 @@ export function upgradeMotionComposition(input: unknown, options: MotionValidate
 	return second.composition ? { ...second, notes: [...first.notes, ...second.notes, "Convertida al formato v2 para el editor sencillo."] } : second;
 }
 
+/** Upper bound of a layer `life` instant (playback ms). */
+export const MOTION_LIFE_MAX_MS = 60000;
+function validateLayerLife(life: any, durationMs: number, at: string, errors: string[]): void {
+	if (!isObj(life) || Object.keys(life).some((k) => k !== "start" && k !== "end") || (life.start === undefined && life.end === undefined)) {
+		errors.push(`${at}: usa { "start": ms, "end": ms } (al menos uno) para decidir cuándo existe la capa.`);
+		return;
+	}
+	// `life` is on the playback clock the timeline shows (entrance, loop and exit), which can run past durationMs:
+	// bounded by the absolute ceiling, not by the composition's own length.
+	void durationMs;
+	const max = MOTION_LIFE_MAX_MS;
+	for (const key of ["start", "end"] as const) if (life[key] !== undefined && !isInt(life[key], 0, max)) errors.push(`${at}.${key}: usa un entero de 0 a ${max} ms del reloj de reproducción.`);
+	if (isNum(life.start) && isNum(life.end) && life.end <= life.start) errors.push(`${at}.end: debe ser mayor que start.`);
+}
+
 export function validateMotionComposition(input: unknown, options: MotionValidateOptions = {}): MotionValidation {
 	const errors: string[] = [];
 	let raw: any;
@@ -937,11 +1286,21 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 	const intensity = isNum(raw.intensity, 0, 1.5) ? raw.intensity : 1;
 	if (durationMs / speed > MOTION_LIMITS.durationMs) errors.push(`speed: a velocidad ${speed} la composición dura ${Math.round(durationMs / speed)} ms; el máximo real es ${MOTION_LIMITS.durationMs} ms. Acorta durationMs o sube la velocidad.`);
 	if (raw.intensity !== undefined && !isNum(raw.intensity, 0, 1.5)) errors.push("intensity: usa entre 0 y 1.5 (1 = como se diseñó).");
+	// The 3D scene is drawn under every 2D layer unless `above` says otherwise: a full-screen opaque 2D background hides it.
+	if (Array.isArray(raw.layers) && raw.layers.some((l: any) => isObj(l) && l.spatial) && !(isObj(raw.spatialScene) && raw.spatialScene.above !== undefined)) {
+		const cover = raw.layers.find((l: any) => isObj(l) && !l.spatial && !l.hidden && isNum(l.width) && isNum(l.height) && l.width >= 95 && l.height >= 95
+			&& isObj(l.style) && (l.style.backgroundColor || l.style.gradient || l.style.background) && !(isNum(l.style.opacity) && l.style.opacity < 1));
+		if (cover) notes.push(`La escena 3D queda detrás de la capa «${String(cover.id).slice(0, 40)}», que cubre toda la pantalla: usa spatialScene.above: "${String(cover.id).slice(0, 40)}" para dibujarla encima.`);
+	}
 	if (raw.spatialScene !== undefined) {
 		const spatialScene = raw.spatialScene;
 		if (!isObj(spatialScene)) errors.push("spatialScene: usa un objeto de cámara e iluminación.");
 		else {
-			unknownKeys(spatialScene, ["camera", "lighting", "lightingRig"], "spatialScene", errors);
+			unknownKeys(spatialScene, ["above", "camera", "lighting", "lightingRig"], "spatialScene", errors);
+			if (spatialScene.above !== undefined) {
+				const target = Array.isArray(raw.layers) ? raw.layers.find((l: any) => isObj(l) && l.id === spatialScene.above) : undefined;
+				if (!target || target.spatial || target.precompId) errors.push("spatialScene.above: usa el id de una capa 2D de la composición; la escena 3D se dibuja justo encima de ella.");
+			}
 			if (spatialScene.lighting !== undefined && !["studio", "cool", "warm"].includes(spatialScene.lighting)) errors.push("spatialScene.lighting: usa studio, cool o warm.");
 			if (spatialScene.lightingRig !== undefined) {
 				const rig = spatialScene.lightingRig;
@@ -950,7 +1309,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 					unknownKeys(rig, ["ambientIntensity", "keyIntensity", "fillIntensity", "keyPosition", "fillPosition", "ambientColor", "keyColor", "fillColor"], "spatialScene.lightingRig", errors);
 					for (const [key, max] of [["ambientIntensity", 4], ["keyIntensity", 8], ["fillIntensity", 40]] as const) if (rig[key] !== undefined && !isNum(rig[key], 0, max)) errors.push("spatialScene.lightingRig." + key + ": valor fuera de rango.");
 					for (const key of ["keyPosition", "fillPosition"] as const) if (rig[key] !== undefined && (!Array.isArray(rig[key]) || rig[key].length !== 3 || rig[key].some((n: unknown) => !isNum(n, -20, 20)))) errors.push("spatialScene.lightingRig." + key + ": usa tres números entre -20 y 20.");
-					for (const key of ["ambientColor", "keyColor", "fillColor"] as const) if (rig[key] !== undefined && (typeof rig[key] !== "string" || !/^#[0-9a-fA-F]{6}$/.test(rig[key]))) errors.push("spatialScene.lightingRig." + key + ": usa #rrggbb.");
+					for (const key of ["ambientColor", "keyColor", "fillColor"] as const) if (rig[key] !== undefined && !isHex6OrRef(rig[key], raw)) errors.push("spatialScene.lightingRig." + key + ": usa #rrggbb.");
 				}
 			}
 			if (spatialScene.camera !== undefined) {
@@ -997,6 +1356,52 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			if (!LABEL_ID.test(name)) errors.push(`labels.${name}: usa minúsculas, números o _ (empezando por letra).`);
 			else if (!isNum(ms, 0, durationMs)) errors.push(`labels.${name}: usa un tiempo entre 0 y durationMs (${durationMs}).`);
 			else labels[name] = ms as number;
+		}
+	}
+
+	// Creative Identity tokens (v2).
+	const identityTokens = new Set<string>();
+	if (raw.identity !== undefined) {
+		const idObj = raw.identity;
+		if (!isObj(idObj)) errors.push("identity: usa un objeto de identidad visual compartida.");
+		else {
+			unknownKeys(idObj, ["name", "primary", "secondary", "background", "warning", "success", "fontDisplay", "fontBody", "radius", "motionTempo", "motionIntensity"], "identity", errors);
+			if (idObj.name !== undefined && (typeof idObj.name !== "string" || !idObj.name.trim() || idObj.name.length > 60)) errors.push("identity.name: texto de 1 a 60 caracteres.");
+			for (const ck of ["primary", "secondary", "background", "warning", "success"] as const) {
+				if (idObj[ck] !== undefined) {
+					if (typeof idObj[ck] !== "string" || !SAFE_COLOR.test(idObj[ck])) errors.push(`identity.${ck}: usa un color válido (#rrggbb o rgba()).`);
+					else identityTokens.add(ck);
+				}
+			}
+			for (const fk of ["fontDisplay", "fontBody"] as const) {
+				if (idObj[fk] !== undefined) {
+					if (typeof idObj[fk] !== "string" || !own(MOTION_FONTS, idObj[fk])) errors.push(`identity.${fk}: usa una fuente autorizada (${Object.keys(MOTION_FONTS).join(", ")}).`);
+					else identityTokens.add(fk === "fontDisplay" ? "font-display" : "font-body");
+				}
+			}
+			if (idObj.radius !== undefined) {
+				if (!isNum(idObj.radius, 0, 64)) errors.push("identity.radius: usa 0–64 px.");
+				else identityTokens.add("radius");
+			}
+			if (idObj.motionTempo !== undefined && !["snappy", "mechanical", "cinematic", "calm"].includes(idObj.motionTempo)) errors.push("identity.motionTempo: usa snappy, mechanical, cinematic o calm.");
+			if (idObj.motionIntensity !== undefined && !isNum(idObj.motionIntensity, 0, 1.5)) errors.push("identity.motionIntensity: usa 0–1.5.");
+		}
+	}
+
+	// Precompositions / reusable component masters (v2).
+	const precompDefs = new Map<string, MotionPrecomp>();
+	if (raw.precomps !== undefined) {
+		if (!isObj(raw.precomps) || Object.keys(raw.precomps).length > MOTION_LIMITS.precomps) errors.push(`precomps: hasta ${MOTION_LIMITS.precomps} precomposiciones.`);
+		else for (const [pid, pc] of Object.entries(raw.precomps)) {
+			const pat = `precomps.${pid}`;
+			if (!SAFE_ID.test(pid)) { errors.push(`${pat}: id en minúsculas, números, - o _.`); continue; }
+			if (!isObj(pc)) { errors.push(`${pat}: objeto { name, layers, ... }.`); continue; }
+			unknownKeys(pc, ["name", "version", "params", "layers", "timeline"], pat, errors);
+			if (typeof pc.name !== "string" || !pc.name.trim() || pc.name.length > 60) errors.push(`${pat}.name: texto de 1 a 60 caracteres.`);
+			if (pc.version !== undefined && !isInt(pc.version, 1, 999)) errors.push(`${pat}.version: entero positivo.`);
+			if (!Array.isArray(pc.layers) || pc.layers.length < 1 || pc.layers.length > MOTION_LIMITS.precompLayers) errors.push(`${pat}.layers: de 1 a ${MOTION_LIMITS.precompLayers} capas.`);
+			if (pc.timeline !== undefined && (!Array.isArray(pc.timeline) || pc.timeline.length > 24)) errors.push(`${pat}.timeline: hasta 24 pistas.`);
+			precompDefs.set(pid, pc as MotionPrecomp);
 		}
 	}
 
@@ -1064,7 +1469,8 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 	// Layers.
 	const infos = new Map<string, LayerInfo>();
 	const groups = new Map<string, string[]>();
-	let totalShapes = 0, totalGeneratedShapeInstances = 0, totalSpatialInstances = 0, totalSegments = 0, staticBlur = 0;
+	let spatialModels = 0;
+	let totalShapes = 0, totalGeneratedShapeInstances = 0, totalSpatialInstances = 0, totalSegments = 0, staticBlur = 0, totalParticles = 0;
 	if (!Array.isArray(raw.layers) || raw.layers.length > MOTION_LIMITS.layers) errors.push(`layers: usa una lista de hasta ${MOTION_LIMITS.layers} capas.`);
 	(Array.isArray(raw.layers) ? raw.layers : []).forEach((layer: any, index: number) => {
 		const okId = isObj(layer) && SAFE_ID.test(layer.id);
@@ -1075,12 +1481,19 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 		else if (layer.id === MOTION_CAMERA_TARGET && raw.spatialScene?.camera) errors.push(`${at}.id: ${MOTION_CAMERA_TARGET} queda reservado para la cámara creativa de esta composición.`);
 		else if (layer.id === MOTION_LIGHTING_TARGET && layer.spatial) errors.push(`${at}.id: ${MOTION_LIGHTING_TARGET} queda reservado para la iluminación de esta composición.`);
 		else if (infos.has(layer.id)) errors.push(`layers[${index}].id: "${layer.id}" está repetido; cada capa necesita un id distinto.`);
-		if (!(MOTION_LAYER_TYPES as readonly unknown[]).includes(layer.type) || (!v2 && (layer.type === "vector" || layer.type === "spatial"))) errors.push(`${at}.type: "${String(layer.type).slice(0, 40)}" no existe. Tipos: ${MOTION_LAYER_TYPES.filter((t) => v2 || (t !== "vector" && t !== "spatial")).join(", ")}.`);
+		if (!(MOTION_LAYER_TYPES as readonly unknown[]).includes(layer.type) || (!v2 && (layer.type === "vector" || layer.type === "spatial" || layer.type === "precomp"))) errors.push(`${at}.type: "${String(layer.type).slice(0, 40)}" no existe. Tipos: ${MOTION_LAYER_TYPES.filter((t) => v2 || (t !== "vector" && t !== "spatial" && t !== "precomp")).join(", ")}.`);
 		if (nonDeath && (DEATH_ONLY_LAYER_TYPES.has(layer.type) || layer.action !== undefined)) errors.push(`${at}: La capa ${layer.id} solo funciona en pantallas de muerte. Quítala o añade "death" a compatibleTypes.`);
+		if (layer.type === "effect_overlay" && typeof layer.content === "string" && layer.content.trim() && !MOTION_OVERLAY_KINDS.some((kind) => layer.content!.includes(kind))) notes.push(`${at}: la superposición "${layer.content.slice(0, 30)}" no existe; usa ${MOTION_OVERLAY_KINDS.join(", ")}.`);
+		// Outside death screens only text layers draw their content (the renderer ignores it on panels and shapes).
+		if (nonDeath && typeof layer.content === "string" && layer.content.trim() && !TEXT_LAYER_TYPES.has(layer.type) && !DEATH_ONLY_LAYER_TYPES.has(layer.type) && layer.type !== "image" && layer.type !== "effect_overlay") notes.push(`${at}: el texto de la capa ${layer.type} "${layer.id}" no se muestra fuera de las pantallas de muerte; usa una capa title, subtitle, text o badge.`);
 		if (layer.content !== undefined && (typeof layer.content !== "string" || layer.content.length > MOTION_LIMITS.contentLength)) errors.push(`${at}.content: texto de hasta ${MOTION_LIMITS.contentLength} caracteres.`);
 		if (layer.assetId !== undefined && (layer.type !== "image" || typeof layer.assetId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$/.test(layer.assetId))) errors.push(`${at}.assetId: usa el identificador de una imagen de la biblioteca.`);
 		if (layer.alt !== undefined && (typeof layer.alt !== "string" || layer.alt.length > 500)) errors.push(`${at}.alt: texto alternativo de hasta 500 caracteres.`);
 		if (layer.fit !== undefined && !["contain", "cover"].includes(layer.fit)) errors.push(`${at}.fit: usa contain o cover.`);
+		if (layer.anchor !== undefined && !(MOTION_ANCHORS as readonly unknown[]).includes(layer.anchor)) errors.push(`${at}.anchor: usa ${MOTION_ANCHORS.join(", ")}.`);
+		if (layer.keepAspect !== undefined && typeof layer.keepAspect !== "boolean") errors.push(`${at}.keepAspect: usa true o false.`);
+		if (layer.particles !== undefined) totalParticles += validateParticleEmitter(layer, `${at}.particles`, errors, raw);
+		if (layer.life !== undefined) validateLayerLife(layer.life, durationMs, `${at}.life`, errors);
 		if (variableContexts.length && typeof layer.content === "string") {
 			for (const m of layer.content.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) {
 				const token = m[1]!;
@@ -1095,8 +1508,9 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 		if (layer.style !== undefined) {
 			if (!isObj(layer.style)) errors.push(`${at}.style: usa un objeto { "color": "#fff", … }.`);
 			else for (const [key, value] of Object.entries(layer.style)) {
-				if (!STYLE_KEYS.test(key) || (!v2 && /^(?:fontStyle|perspective|mixBlendMode|zIndex)$/.test(key))) errors.push(`${at}.style.${key}: propiedad de estilo no admitida; usa el CSS de la composición para otras.`);
-				else if ((typeof value !== "string" && typeof value !== "number") || String(value).length > 200 || CSS_FORBIDDEN.test(String(value)) || (typeof value === "string" && /var\(--vm-/.test(value) && [...value.matchAll(/var\(--vm-([a-z][a-z0-9_-]*)\)/g)].some((m) => !paramIds.has(m[1]!)))) errors.push(`${at}.style.${key}: usa un texto o número de hasta 200 caracteres, sin url(), escapes ni variables que no sean parámetros (var(--vm-…)).`);
+				if (!STYLE_KEYS.test(key) || (!v2 && /^(?:fontStyle|perspective|mixBlendMode|zIndex|transformOrigin)$/.test(key))) errors.push(`${at}.style.${key}: propiedad de estilo no admitida; usa el CSS de la composición para otras.`);
+				else if (key === "transformOrigin" && (typeof value !== "string" || !TRANSFORM_ORIGIN_VALUE.test(value.trim()))) errors.push(`${at}.style.transformOrigin: usa palabras clave (left/center/right/top/bottom) o porcentajes (p. ej. "50% 50%").`);
+				else if ((typeof value !== "string" && typeof value !== "number") || String(value).length > 200 || CSS_FORBIDDEN.test(String(value)) || (typeof value === "string" && /var\(--vm-/.test(value) && [...value.matchAll(/var\(--vm-([a-z][a-z0-9_-]*)\)/g)].some((m) => { const token = m[1]!; if (token.startsWith("id-")) return !identityTokens.has(token.slice(3)); return !paramIds.has(token); }))) errors.push(`${at}.style.${key}: usa un texto o número de hasta 200 caracteres, sin url(), escapes ni variables que no sean parámetros (var(--vm-…)) o tokens de identidad (var(--vm-id-…)).`);
 				else if (key === "fontFamily" && typeof value === "string" && !own(MOTION_FONTS, value) && !/^var\(--vm-[a-z][a-z0-9_-]*\)$/.test(value) && v2) errors.push(`${at}.style.fontFamily: usa una fuente de la lista (${Object.keys(MOTION_FONTS).join(", ")}) o un parámetro de tipo font.`);
 				else if (key === "filter" && !cssBlurOk(String(value))) errors.push(`${at}.style.filter: blur() hasta ${MOTION_LIMITS.blurPx}px.`);
 				else if ((key === "boxShadow" || key === "textShadow" || key === "filter") && !shadowOk(key === "filter" ? "filter" : "box-shadow", String(value))) errors.push(`${at}.style.${key}: sombras de hasta 200px y como mucho 4.`);
@@ -1112,8 +1526,30 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			if (layer.type !== "vector" && layer.type !== "spatial") errors.push(`${at}.spatial: solo se permite en una capa vectorial o espacial.`);
 			if (!isObj(sp)) errors.push(`${at}.spatial: usa una configuración espacial declarativa y acotada.`);
 			else {
-				unknownKeys(sp, ["primitive", "dimensions", "position", "rotation", "scale", "instances", "material", "lighting", "materialOptions", "pivot", "parent"], `${at}.spatial`, errors);
-				if (!["box", "sphere", "torus", "cylinder"].includes(sp.primitive)) errors.push(`${at}.spatial.primitive: usa box, sphere, torus o cylinder.`);
+				unknownKeys(sp, ["primitive", "dimensions", "position", "rotation", "scale", "instances", "material", "lighting", "materialOptions", "pivot", "parent", "model", "extrude"], `${at}.spatial`, errors);
+				if (sp.extrude !== undefined) {
+					if (!isObj(sp.extrude)) errors.push(`${at}.spatial.extrude: define vectorLayerId, depth y, opcionalmente, bevel y size.`);
+					else {
+						unknownKeys(sp.extrude, ["vectorLayerId", "depth", "bevel", "size"], `${at}.spatial.extrude`, errors);
+						if (typeof sp.extrude.vectorLayerId !== "string" || !SAFE_ID.test(sp.extrude.vectorLayerId)) errors.push(`${at}.spatial.extrude.vectorLayerId: usa el id de una capa vectorial de esta composición.`);
+						if (!isNum(sp.extrude.depth, 0.02, 4)) errors.push(`${at}.spatial.extrude.depth: usa 0.02–4 unidades.`);
+						if (sp.extrude.bevel !== undefined && !isNum(sp.extrude.bevel, 0, 0.3)) errors.push(`${at}.spatial.extrude.bevel: usa 0–0.3 unidades.`);
+						if (sp.extrude.size !== undefined && !isNum(sp.extrude.size, 0.5, 20)) errors.push(`${at}.spatial.extrude.size: usa 0.5–20 unidades.`);
+					}
+					if (sp.model !== undefined) errors.push(`${at}.spatial.extrude: no se puede combinar con model.`);
+				}
+				if (sp.model !== undefined) {
+					spatialModels++;
+					if (!isObj(sp.model)) errors.push(`${at}.spatial.model: usa { "assetId": "…" } con un modelo GLB de tus recursos.`);
+					else {
+						unknownKeys(sp.model, ["assetId", "height", "animation"], `${at}.spatial.model`, errors);
+						if (typeof sp.model.assetId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$/.test(sp.model.assetId)) errors.push(`${at}.spatial.model.assetId: usa el id de un recurso de modelo.`);
+						if (sp.model.height !== undefined && !isNum(sp.model.height, 0.1, 10)) errors.push(`${at}.spatial.model.height: usa 0.1–10 unidades.`);
+						if (sp.model.animation !== undefined && (typeof sp.model.animation !== "string" || !sp.model.animation.trim() || sp.model.animation.length > 64)) errors.push(`${at}.spatial.model.animation: escribe el nombre de una animación del modelo (hasta 64 caracteres).`);
+					}
+					if (isObj(sp.instances) && sp.instances.count !== 1) errors.push(`${at}.spatial.model: un modelo se dibuja una sola vez; usa instances.count 1 (duplica la capa para más copias).`);
+				}
+				if (!["box", "sphere", "torus", "cylinder", "cone", "icosahedron", "octahedron", "dodecahedron", "capsule", "plane", "ring", "torusKnot"].includes(sp.primitive)) errors.push(`${at}.spatial.primitive: usa box, sphere, torus, cylinder, cone, icosahedron, octahedron, dodecahedron, capsule, plane, ring o torusKnot.`);
 				for (const key of ["dimensions", "position", "rotation", "scale"] as const) {
 					const vector = sp[key];
 					const range: [number, number] = key === "dimensions" ? [0.05, 5] : key === "position" ? [-20, 20] : key === "rotation" ? [-720, 720] : [0.01, 8];
@@ -1123,11 +1559,32 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 				if (sp.parent !== undefined && (typeof sp.parent !== "string" || !SAFE_ID.test(sp.parent) || sp.parent === layer.id)) errors.push(`${at}.spatial.parent: usa el id de otra capa espacial; no puede apuntar a sí misma.`);
 				if (!isObj(sp.instances)) errors.push(`${at}.spatial.instances: define count, radius, distribution, staggerMs y seed.`);
 				else {
-					unknownKeys(sp.instances, ["count", "radius", "distribution", "staggerMs", "seed"], `${at}.spatial.instances`, errors);
+					unknownKeys(sp.instances, ["count", "radius", "distribution", "staggerMs", "seed", "columns", "spacing", "variation", "palette", "path"], `${at}.spatial.instances`, errors);
 					if (!isInt(sp.instances.count, 1, MOTION_LIMITS.spatialInstancesPerLayer)) errors.push(`${at}.spatial.instances.count: usa 1–${MOTION_LIMITS.spatialInstancesPerLayer}.`);
 					else totalSpatialInstances += sp.instances.count;
 					if (!isNum(sp.instances.radius, 0, 20)) errors.push(`${at}.spatial.instances.radius: usa 0–20 unidades.`);
-					if (!["ring", "helix", "line"].includes(sp.instances.distribution)) errors.push(`${at}.spatial.instances.distribution: usa ring, helix o line.`);
+					if (!["ring", "helix", "line", "grid", "spiral", "sphere", "scatter", "path"].includes(sp.instances.distribution)) errors.push(`${at}.spatial.instances.distribution: distribución no válida.`);
+					if (sp.instances.distribution === "path" && sp.instances.path === undefined) errors.push(`${at}.spatial.instances.path: añade entre 2 y 16 puntos para distribuir sobre la trayectoria.`);
+					if (sp.instances.path !== undefined && (!Array.isArray(sp.instances.path) || sp.instances.path.length < 2 || sp.instances.path.length > 16 || sp.instances.path.some((p: unknown) => !Array.isArray(p) || p.length !== 3 || p.some((n: unknown) => !isNum(n, -50, 50))))) errors.push(`${at}.spatial.instances.path: usa entre 2 y 16 puntos [x, y, z], con coordenadas entre -50 y 50.`);
+					if (sp.instances.palette !== undefined) {
+						const p = sp.instances.palette;
+						if (!isObj(p)) errors.push(`${at}.spatial.instances.palette: define colors y mode.`);
+						else { unknownKeys(p, ["colors", "mode"], `${at}.spatial.instances.palette`, errors);
+							if (!Array.isArray(p.colors) || p.colors.length < 2 || p.colors.length > 6 || p.colors.some((c: unknown) => typeof c !== "string" || !/^#[0-9a-fA-F]{6}$/.test(c))) errors.push(`${at}.spatial.instances.palette.colors: usa entre 2 y 6 colores #rrggbb.`);
+							if (!["cycle", "gradient", "random"].includes(p.mode)) errors.push(`${at}.spatial.instances.palette.mode: usa cycle, gradient o random.`);
+						}
+					}
+					if (sp.instances.columns !== undefined && !isInt(sp.instances.columns, 1, 32)) errors.push(`${at}.spatial.instances.columns: usa 1–32.`);
+					if (sp.instances.spacing !== undefined && !isNum(sp.instances.spacing, 0.05, 20)) errors.push(`${at}.spatial.instances.spacing: usa 0.05–20 unidades.`);
+					if (sp.instances.variation !== undefined) {
+						if (!isObj(sp.instances.variation)) errors.push(`${at}.spatial.instances.variation: usa un objeto de variación.`);
+						else {
+							unknownKeys(sp.instances.variation, ["scale", "rotation", "offset"], `${at}.spatial.instances.variation`, errors);
+							if (sp.instances.variation.scale !== undefined && !isNum(sp.instances.variation.scale, 0, 1)) errors.push(`${at}.spatial.instances.variation.scale: usa 0–1.`);
+							if (sp.instances.variation.rotation !== undefined && !isNum(sp.instances.variation.rotation, 0, 180)) errors.push(`${at}.spatial.instances.variation.rotation: usa 0–180 grados.`);
+							if (sp.instances.variation.offset !== undefined && !isNum(sp.instances.variation.offset, 0, 5)) errors.push(`${at}.spatial.instances.variation.offset: usa 0–5 unidades.`);
+						}
+					}
 					if (!isInt(sp.instances.staggerMs, 0, 200)) errors.push(`${at}.spatial.instances.staggerMs: usa 0–200 ms.`);
 					if (!isInt(sp.instances.seed, 0, 2 ** 31 - 1)) errors.push(`${at}.spatial.instances.seed: usa una semilla entera reproducible.`);
 				}
@@ -1136,7 +1593,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 					if (!isObj(sp.materialOptions)) errors.push(`${at}.spatial.materialOptions: usa un objeto de apariencia.`);
 					else {
 						unknownKeys(sp.materialOptions, ["color", "metalness", "roughness", "emissive", "emissiveIntensity", "opacity"], `${at}.spatial.materialOptions`, errors);
-						for (const key of ["color", "emissive"] as const) if (sp.materialOptions[key] !== undefined && (typeof sp.materialOptions[key] !== "string" || !/^#[0-9a-fA-F]{6}$/.test(sp.materialOptions[key]))) errors.push(`${at}.spatial.materialOptions.${key}: usa #rrggbb.`);
+						for (const key of ["color", "emissive"] as const) if (sp.materialOptions[key] !== undefined && !isHex6OrRef(sp.materialOptions[key], raw)) errors.push(`${at}.spatial.materialOptions.${key}: usa #rrggbb o var(--vm-parámetro) de un color #rrggbb.`);
 						for (const key of ["metalness", "roughness", "opacity"] as const) if (sp.materialOptions[key] !== undefined && !isNum(sp.materialOptions[key], 0, 1)) errors.push(`${at}.spatial.materialOptions.${key}: usa 0–1.`);
 						if (sp.materialOptions.emissiveIntensity !== undefined && !isNum(sp.materialOptions.emissiveIntensity, 0, 3)) errors.push(`${at}.spatial.materialOptions.emissiveIntensity: usa 0–3.`);
 					}
@@ -1148,14 +1605,59 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			if (typeof layer.group !== "string" || !SAFE_ID.test(layer.group)) errors.push(`${at}.group: usa un nombre en minúsculas.`);
 			else if (okId) groups.set(layer.group, [...(groups.get(layer.group) ?? []), layer.id]);
 		}
+		if (layer.folder !== undefined && (typeof layer.folder !== "string" || !layer.folder.trim() || layer.folder.length > 40)) errors.push(`${at}.folder: nombre de carpeta de 1 a 40 caracteres.`);
+		if (layer.colorTag !== undefined && !(MOTION_LAYER_COLOR_TAGS as readonly unknown[]).includes(layer.colorTag)) errors.push(`${at}.colorTag: usa ${MOTION_LAYER_COLOR_TAGS.join(", ")}.`);
+		if (layer.locked !== undefined && typeof layer.locked !== "boolean") errors.push(`${at}.locked: usa true o false.`);
+		if (layer.hidden !== undefined && typeof layer.hidden !== "boolean") errors.push(`${at}.hidden: usa true o false.`);
+		if (layer.trackMatte !== undefined) {
+			const tm = layer.trackMatte;
+			if (!isObj(tm)) errors.push(`${at}.trackMatte: usa { sourceLayerId, mode }.`);
+			else {
+				unknownKeys(tm, ["sourceLayerId", "mode"], `${at}.trackMatte`, errors);
+				if (typeof tm.sourceLayerId !== "string" || !SAFE_ID.test(tm.sourceLayerId) || tm.sourceLayerId === layer.id) errors.push(`${at}.trackMatte.sourceLayerId: referencia a otra capa distinta de la misma composición.`);
+				if (!["alpha", "alphaInverted"].includes(tm.mode)) errors.push(`${at}.trackMatte.mode: usa alpha o alphaInverted.`);
+			}
+		}
+		if (layer.type === "precomp") {
+			if (typeof layer.precompId !== "string" || !precompDefs.has(layer.precompId)) errors.push(`${at}.precompId: debe apuntar a una precomposición declarada en precomps.`);
+		} else if (layer.precompId !== undefined || layer.paramOverrides !== undefined) {
+			errors.push(`${at}: precompId y paramOverrides solo aplican a capas con type "precomp".`);
+		}
+		if (layer.paramOverrides !== undefined) {
+			if (!isObj(layer.paramOverrides) || Object.keys(layer.paramOverrides).length > MOTION_LIMITS.params) errors.push(`${at}.paramOverrides: hasta ${MOTION_LIMITS.params} sobrescrituras.`);
+			else for (const [ok, ov] of Object.entries(layer.paramOverrides)) {
+				if (!SAFE_ID.test(ok)) errors.push(`${at}.paramOverrides.${ok}: nombre de parámetro inválido.`);
+				else if ((typeof ov !== "string" && typeof ov !== "number") || (typeof ov === "string" && (ov.length > 200 || CSS_FORBIDDEN.test(ov))) || (typeof ov === "number" && !Number.isFinite(ov))) errors.push(`${at}.paramOverrides.${ok}: valor de sobrescritura inválido.`);
+			}
+		}
+		if (layer.mask !== undefined) {
+			const m = layer.mask;
+			if (!isObj(m)) errors.push(`${at}.mask: usa un objeto de máscara declarativa.`);
+			else {
+				unknownKeys(m, ["shape", "invert", "offsetX", "offsetY", "expand", "radius", "radiusY", "points"], `${at}.mask`, errors);
+				if (!["rect", "circle", "ellipse", "polygon"].includes(m.shape)) errors.push(`${at}.mask.shape: usa rect, circle, ellipse o polygon.`);
+				if (m.invert !== undefined && typeof m.invert !== "boolean") errors.push(`${at}.mask.invert: usa true o false.`);
+				if (m.offsetX !== undefined && !isNum(m.offsetX, -100, 100)) errors.push(`${at}.mask.offsetX: usa -100 a 100 (%).`);
+				if (m.offsetY !== undefined && !isNum(m.offsetY, -100, 100)) errors.push(`${at}.mask.offsetY: usa -100 a 100 (%).`);
+				if (m.expand !== undefined && !isNum(m.expand, -50, 50)) errors.push(`${at}.mask.expand: usa -50 a 50 (%).`);
+				if (m.radius !== undefined && !isNum(m.radius, 0, 100)) errors.push(`${at}.mask.radius: usa 0 a 100 (%).`);
+				if (m.radiusY !== undefined && !isNum(m.radiusY, 0, 100)) errors.push(`${at}.mask.radiusY: usa 0 a 100 (%).`);
+				if (m.shape === "polygon") {
+					if (!Array.isArray(m.points) || m.points.length < 3 || m.points.length > 16 || m.points.some((p: unknown) => !Array.isArray(p) || p.length !== 2 || !isNum(p[0], -50, 150) || !isNum(p[1], -50, 150))) {
+						errors.push(`${at}.mask.points: usa de 3 a 16 puntos [x, y] en porcentaje (-50 a 150).`);
+					}
+				}
+			}
+		}
 		if (layer.editable !== undefined && (!isObj(layer.editable) || typeof layer.editable.label !== "string" || !layer.editable.label.trim() || layer.editable.label.length > 40 || Object.keys(layer.editable).some((k) => k !== "label") || !(TEXT_LAYER_TYPES.has(layer.type) || layer.type === "image"))) errors.push(`${at}.editable: usa { "label": "Titular" } en capas de texto o imagen.`);
 		if (layer.split !== undefined) {
 			const s = layer.split;
-			if (!TEXT_LAYER_TYPES.has(layer.type)) errors.push(`${at}.split: solo en capas de texto (${[...TEXT_LAYER_TYPES].join(", ")}).`);
+			if (!SPLIT_LAYER_TYPES.has(layer.type)) errors.push(`${at}.split: solo en capas de texto (${[...SPLIT_LAYER_TYPES].join(", ")}).`);
 			else if (!isObj(s) || !["chars", "words", "lines"].includes(s.by) || (s.mask !== undefined && typeof s.mask !== "boolean") || (s.clone !== undefined && s.clone !== false && !["top", "bottom", "left", "right"].includes(s.clone)) || Object.keys(s).some((k) => !["by", "mask", "clone"].includes(k))) errors.push(`${at}.split: usa { "by": "chars" | "words" | "lines", "mask": true|false, "clone": false|"top"|"bottom"|"left"|"right" }.`);
 			else {
 				const volatile = [...String(layer.content ?? "").matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((m) => m[1]!).filter((v) => VOLATILE_VARIABLES.has(v));
-				if (volatile.length) errors.push(`${at}.split: {${volatile[0]}} cambia varias veces por segundo y no se puede dividir. Ponla en otra capa sin split.`);
+				// Live values update their letters or words in place (MotionTextSplit.updateInPlace); lines and clones would re-split on every change.
+				if (volatile.length && (s.by === "lines" || s.clone)) errors.push(`${at}.split: {${volatile[0]}} cambia varias veces por segundo; divídela por chars o words sin clone, o ponla en otra capa.`);
 				if (s.by === "lines" && s.clone) errors.push(`${at}.split.clone: no se admite con by "lines" (cada línea duplicaría todo el texto). Usa chars o words.`);
 				if (s.by === "lines" && estimatedLength(String(layer.content ?? "")) > MOTION_LIMITS.segmentsPerLayer) errors.push(`${at}.split: para dividir por líneas el texto debe tener como mucho ${MOTION_LIMITS.segmentsPerLayer} caracteres (con variables a ${MOTION_LIMITS.variableLength}).`);
 				info.split = s.by;
@@ -1243,7 +1745,15 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 	});
 	const spatialLayers = new Map<string, MotionLayer>();
 	for (const layer of Array.isArray(raw.layers) ? raw.layers as MotionLayer[] : []) if (layer.spatial) spatialLayers.set(layer.id, layer);
+	const layersById = new Map((Array.isArray(raw.layers) ? raw.layers as MotionLayer[] : []).map(layer => [layer.id, layer]));
 	for (const layer of spatialLayers.values()) {
+		const extrude = layer.spatial!.extrude;
+		if (extrude && typeof extrude.vectorLayerId === "string") {
+			const source = layersById.get(extrude.vectorLayerId);
+			if (!source) errors.push(`layers.${layer.id}.spatial.extrude.vectorLayerId: "${extrude.vectorLayerId}" no existe en esta composición.`);
+			else if (source.id === layer.id) errors.push(`layers.${layer.id}.spatial.extrude.vectorLayerId: no puede apuntar a su propia capa.`);
+			else if (source.type !== "vector") errors.push(`layers.${layer.id}.spatial.extrude.vectorLayerId: "${extrude.vectorLayerId}" debe identificar una capa vectorial.`);
+		}
 		const parent = layer.spatial!.parent;
 		if (parent && !spatialLayers.has(parent)) errors.push(`layers.${layer.id}.spatial.parent: "${parent}" no identifica una capa espacial de esta composición.`);
 		const seen = new Set<string>([layer.id]);
@@ -1258,9 +1768,179 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 		}
 	}
 	for (const g of groups.keys()) if (infos.has(g)) errors.push(`layers: el grupo "${g}" tiene el mismo nombre que una capa; usa nombres distintos.`);
+
+	// Track Matte references & cycle detection (DOM/SVG only; spatial WebGL cannot cross-matte).
+	for (const info of infos.values()) {
+		const tm = info.layer.trackMatte;
+		if (!tm) continue;
+		const source = infos.get(tm.sourceLayerId);
+		if (!source) {
+			errors.push(`layers.${info.layer.id}.trackMatte.sourceLayerId: "${tm.sourceLayerId}" no existe en esta composición.`);
+			continue;
+		}
+		if (source.layer.type === "spatial" || info.layer.type === "spatial") {
+			errors.push(`layers.${info.layer.id}.trackMatte: Track Matte solo es compatible entre capas DOM/SVG, no con capas espaciales WebGL.`);
+		}
+		const seen = new Set<string>([info.layer.id]);
+		let cursor: string | undefined = tm.sourceLayerId;
+		while (cursor && infos.has(cursor)) {
+			if (seen.has(cursor)) { errors.push(`layers.${info.layer.id}.trackMatte: referencia circular detectada.`); break; }
+			seen.add(cursor);
+			cursor = infos.get(cursor)!.layer.trackMatte?.sourceLayerId;
+		}
+	}
+
+	// Precomp cycle, depth, and accumulated expanded-layer budget checks.
+	if (precompDefs.size > 0) {
+		const countExpandedPrecomp = (pid: string, stack: Set<string>, depth: number): number => {
+			if (stack.has(pid)) {
+				errors.push(`precomps.${pid}: referencia circular detectada entre precomposiciones.`);
+				return 0;
+			}
+			if (depth > MOTION_LIMITS.precompMaxDepth) {
+				errors.push(`precomps.${pid}: profundidad de anidamiento excede el máximo (${MOTION_LIMITS.precompMaxDepth}).`);
+				return 0;
+			}
+			const def = precompDefs.get(pid);
+			if (!def) return 0;
+			stack.add(pid);
+			let count = 0;
+			for (const child of def.layers || []) {
+				count += 1;
+				if (child.type === "precomp" && child.precompId) {
+					if (!precompDefs.has(child.precompId)) {
+						errors.push(`precomps.${pid}.layers.${child.id}: precompId "${child.precompId}" no existe.`);
+					} else {
+						count += countExpandedPrecomp(child.precompId, stack, depth + 1);
+					}
+				}
+			}
+			stack.delete(pid);
+			return count;
+		};
+		let expandedLayers = infos.size;
+		for (const info of infos.values()) {
+			if (info.layer.type === "precomp" && info.layer.precompId && precompDefs.has(info.layer.precompId)) {
+				expandedLayers += countExpandedPrecomp(info.layer.precompId, new Set(), 1);
+			}
+		}
+		if (expandedLayers > MOTION_LIMITS.expandedLayers) {
+			errors.push(`precomps: ${expandedLayers} capas expandidas en total; el máximo acumulado es ${MOTION_LIMITS.expandedLayers}.`);
+		}
+	}
+
+	// Declarative authorized data bindings (v2, presentation-only).
+	if (raw.bindings !== undefined) {
+		if (!Array.isArray(raw.bindings) || raw.bindings.length > MOTION_LIMITS.dataBindings) {
+			errors.push(`bindings: usa una lista de hasta ${MOTION_LIMITS.dataBindings} vínculos de datos.`);
+		} else {
+			const bindingIds = new Set<string>();
+			raw.bindings.forEach((b: any, bi: number) => {
+				const bat = `bindings[${bi}]`;
+				if (!isObj(b)) { errors.push(`${bat}: objeto de vínculo inválido.`); return; }
+				unknownKeys(b, ["id", "source", "targetLayerId", "property", "inMin", "inMax", "outMin", "outMax", "smoothing", "fallback", "format", "lowColor", "highColor", "threshold"], bat, errors);
+				if (typeof b.id !== "string" || !SAFE_ID.test(b.id) || bindingIds.has(b.id)) errors.push(`${bat}.id: identificador único en minúsculas.`);
+				else bindingIds.add(b.id);
+				if (!(MOTION_AUTHORIZED_DATA_KEYS as readonly unknown[]).includes(b.source)) errors.push(`${bat}.source: dato no autorizado. Permitidos: ${MOTION_AUTHORIZED_DATA_KEYS.join(", ")}.`);
+				if (typeof b.targetLayerId !== "string" || !infos.has(b.targetLayerId)) errors.push(`${bat}.targetLayerId: debe apuntar a una capa existente.`);
+				if (!(MOTION_BINDING_PROPERTIES as readonly unknown[]).includes(b.property)) errors.push(`${bat}.property: usa ${MOTION_BINDING_PROPERTIES.join(", ")}.`);
+				for (const nk of ["inMin", "inMax", "outMin", "outMax", "threshold"] as const) {
+					if (b[nk] !== undefined && !isNum(b[nk], -1e6, 1e6)) errors.push(`${bat}.${nk}: número finito fuera de rango.`);
+				}
+				if (b.smoothing !== undefined && !isNum(b.smoothing, 0, 0.95)) errors.push(`${bat}.smoothing: usa 0–0.95.`);
+				if (b.format !== undefined && (typeof b.format !== "string" || b.format.length > 60)) errors.push(`${bat}.format: texto de hasta 60 caracteres.`);
+				for (const ck of ["lowColor", "highColor"] as const) {
+					if (b[ck] !== undefined && (typeof b[ck] !== "string" || !SAFE_COLOR.test(b[ck]))) errors.push(`${bat}.${ck}: color inválido.`);
+				}
+			});
+		}
+	}
+	if (raw.audio !== undefined) {
+		if (!Array.isArray(raw.audio) || raw.audio.length > 8) errors.push("audio: usa una lista de hasta 8 sonidos.");
+		else {
+			const audioIds = new Set<string>();
+			raw.audio.forEach((cue: any, i: number) => {
+				const at = `audio[${i}]`;
+				if (!isObj(cue)) { errors.push(`${at}: objeto de sonido inválido.`); return; }
+				unknownKeys(cue, ["id", "assetId", "phase", "at", "volume", "fadeInMs", "fadeOutMs", "trimStartMs", "durationMs", "loop"], at, errors);
+				if (typeof cue.id !== "string" || !SAFE_ID.test(cue.id) || audioIds.has(cue.id)) errors.push(`${at}.id: identificador único en minúsculas.`);
+				else audioIds.add(cue.id);
+				if (typeof cue.assetId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$/.test(cue.assetId)) errors.push(`${at}.assetId: usa el identificador de un sonido de la biblioteca.`);
+				if (!(MOTION_TRACK_PHASES as readonly unknown[]).includes(cue.phase)) errors.push(`${at}.phase: usa enter, ambient o exit.`);
+				if (cue.at !== undefined && !isInt(cue.at, 0, raw.durationMs)) errors.push(`${at}.at: milisegundos enteros entre 0 y durationMs.`);
+				if (cue.volume !== undefined && !isNum(cue.volume, 0, 1)) errors.push(`${at}.volume: usa un número entre 0 y 1.`);
+				for (const key of ["fadeInMs", "fadeOutMs"] as const) if (cue[key] !== undefined && !isInt(cue[key], 0, 5000)) errors.push(`${at}.${key}: milisegundos enteros entre 0 y 5000.`);
+				if (cue.trimStartMs !== undefined && !isInt(cue.trimStartMs, 0, 30000)) errors.push(`${at}.trimStartMs: milisegundos enteros entre 0 y 30000.`);
+				if (cue.durationMs !== undefined && !isInt(cue.durationMs, 50, 30000)) errors.push(`${at}.durationMs: milisegundos enteros entre 50 y 30000.`);
+				if (cue.loop !== undefined && typeof cue.loop !== "boolean") errors.push(`${at}.loop: usa true o false.`);
+				if (cue.loop === true && cue.phase !== "ambient") errors.push(`${at}.loop: solo se permite en la fase ambient.`);
+			});
+		}
+	}
+
+	// Deterministic presentation state machine (v2, zero user JS, zero gameplay mutations).
+	if (raw.stateMachine !== undefined) {
+		const sm = raw.stateMachine;
+		if (!isObj(sm)) errors.push("stateMachine: usa { initial, states, transitions }.");
+		else {
+			unknownKeys(sm, ["initial", "states", "transitions"], "stateMachine", errors);
+			const stateNames = new Set<string>();
+			if (!isObj(sm.states) || Object.keys(sm.states).length < 1 || Object.keys(sm.states).length > MOTION_LIMITS.states) {
+				errors.push(`stateMachine.states: declara entre 1 y ${MOTION_LIMITS.states} estados.`);
+			} else {
+				for (const [sname, sdef] of Object.entries(sm.states)) {
+					const sat = `stateMachine.states.${sname}`;
+					if (!SAFE_ID.test(sname)) { errors.push(`${sat}: nombre de estado inválido.`); continue; }
+					stateNames.add(sname);
+					if (!isObj(sdef)) { errors.push(`${sat}: objeto de estado inválido.`); continue; }
+					unknownKeys(sdef, ["label", "layerStyles", "trackLabel"], sat, errors);
+					if (sdef.label !== undefined && (typeof sdef.label !== "string" || sdef.label.length > 40)) errors.push(`${sat}.label: hasta 40 caracteres.`);
+					if (sdef.trackLabel !== undefined && (typeof sdef.trackLabel !== "string" || !own(labels, sdef.trackLabel))) errors.push(`${sat}.trackLabel: debe existir en labels.`);
+					if (sdef.layerStyles !== undefined) {
+						if (!isObj(sdef.layerStyles)) errors.push(`${sat}.layerStyles: mapa de capa -> estilos.`);
+						else for (const [lid, st] of Object.entries(sdef.layerStyles)) {
+							if (!infos.has(lid)) errors.push(`${sat}.layerStyles.${lid}: capa inexistente.`);
+							if (!isObj(st)) errors.push(`${sat}.layerStyles.${lid}: objeto de estilos inválido.`);
+							else for (const [sk, sv] of Object.entries(st)) {
+								if (!STYLE_KEYS.test(sk)) errors.push(`${sat}.layerStyles.${lid}.${sk}: estilo no permitido.`);
+								else if ((typeof sv !== "string" && typeof sv !== "number") || String(sv).length > 200 || CSS_FORBIDDEN.test(String(sv))) errors.push(`${sat}.layerStyles.${lid}.${sk}: valor inseguro.`);
+							}
+						}
+					}
+				}
+			}
+			if (typeof sm.initial !== "string" || !stateNames.has(sm.initial)) errors.push("stateMachine.initial: debe ser uno de los estados declarados.");
+			if (!Array.isArray(sm.transitions) || sm.transitions.length > MOTION_LIMITS.stateTransitions) {
+				errors.push(`stateMachine.transitions: hasta ${MOTION_LIMITS.stateTransitions} transiciones.`);
+			} else {
+				sm.transitions.forEach((tr: any, ti: number) => {
+					const tat = `stateMachine.transitions[${ti}]`;
+					if (!isObj(tr)) { errors.push(`${tat}: transición inválida.`); return; }
+					unknownKeys(tr, ["from", "to", "onEvent", "signalName", "condition", "priority"], tat, errors);
+					if (typeof tr.from !== "string" || (tr.from !== "*" && !stateNames.has(tr.from))) errors.push(`${tat}.from: estado existente o "*".`);
+					if (typeof tr.to !== "string" || !stateNames.has(tr.to)) errors.push(`${tat}.to: debe apuntar a un estado declarado.`);
+					if (!(MOTION_INTERACTIVE_EVENTS as readonly unknown[]).includes(tr.onEvent)) errors.push(`${tat}.onEvent: evento no autorizado (${MOTION_INTERACTIVE_EVENTS.join(", ")}).`);
+					if (tr.signalName !== undefined && (typeof tr.signalName !== "string" || !tr.signalName.trim() || tr.signalName.length > 48)) errors.push(`${tat}.signalName: texto de 1 a 48 caracteres.`);
+					if (tr.priority !== undefined && !isInt(tr.priority, -100, 100)) errors.push(`${tat}.priority: entero entre -100 y 100.`);
+					if (tr.condition !== undefined) {
+						const c = tr.condition;
+						if (!isObj(c)) errors.push(`${tat}.condition: objeto { dataKey, op, value }.`);
+						else {
+							unknownKeys(c, ["dataKey", "op", "value"], `${tat}.condition`, errors);
+							if (!(MOTION_AUTHORIZED_DATA_KEYS as readonly unknown[]).includes(c.dataKey)) errors.push(`${tat}.condition.dataKey: dato no autorizado.`);
+							if (!["<", "<=", ">", ">=", "==", "!="].includes(c.op)) errors.push(`${tat}.condition.op: operador inválido.`);
+							if ((typeof c.value !== "number" || !Number.isFinite(c.value)) && (typeof c.value !== "string" || c.value.length > 64)) errors.push(`${tat}.condition.value: número finito o texto <= 64.`);
+						}
+					}
+				});
+			}
+		}
+	}
 	if (totalShapes > MOTION_LIMITS.shapes) errors.push(`layers: ${totalShapes} figuras en total; el máximo es ${MOTION_LIMITS.shapes}.`);
 	if (totalGeneratedShapeInstances > MOTION_LIMITS.generatedShapeInstances) errors.push(`layers.geometry: ${totalGeneratedShapeInstances} instancias vectoriales generadas; el máximo es ${MOTION_LIMITS.generatedShapeInstances}. Reduce la cantidad o simplifica las figuras base.`);
+	if (spatialModels > MOTION_LIMITS.spatialModels) errors.push(`layers.spatial: ${spatialModels} modelos GLB; el máximo es ${MOTION_LIMITS.spatialModels}.`);
 	if (totalSpatialInstances > MOTION_LIMITS.spatialInstances) errors.push(`layers.spatial: ${totalSpatialInstances} instancias 3D; el máximo es ${MOTION_LIMITS.spatialInstances}. Reduce la cantidad antes de reservar recursos WebGL.`);
+	if (totalParticles > MOTION_LIMITS.particles) errors.push(`layers: hasta ${totalParticles} partículas a la vez entre todas las capas; el máximo es ${MOTION_LIMITS.particles}. Baja la cantidad o la vida.`);
 	if (totalSegments > MOTION_LIMITS.segments) errors.push(`layers: unos ${totalSegments} segmentos de texto en total; el máximo es ${MOTION_LIMITS.segments}. Divide por palabras o acorta los textos.`);
 
 	// CSS (also needed to detect CSS and tracks animating the same property).
@@ -1273,6 +1953,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 	// Timeline.
 	if (!Array.isArray(raw.timeline) || raw.timeline.length > MOTION_LIMITS.tracks) errors.push(`timeline: usa una lista de hasta ${MOTION_LIMITS.tracks} pistas.`);
 	let expandedCount = 0, animatedTargets = 0, ambient = 0, morphs = 0, motionPaths = 0, effects = 0;
+	const trackWindows: Record<"enter" | "exit", Array<[number, number]>> = { enter: [], exit: [] };
 	const blurLayers = new Set<string>();
 	(Array.isArray(raw.timeline) ? raw.timeline : []).forEach((track: any, index: number) => {
 		const at = `timeline[${index}]`;
@@ -1326,7 +2007,15 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 			if (track.target === MOTION_CAMERA_TARGET && v2 && raw.spatialScene?.camera && !infos.has(track.target)) cameraTrack = true;
 			else if (track.target === MOTION_LIGHTING_TARGET && v2 && !infos.has(track.target) && [...infos.values()].some(info => info.layer.spatial)) lightingTrack = true;
 			else {
-				if (!infos.has(track.target)) { errors.push(`${at}.target: "${String(track.target).slice(0, 64)}" no es el id de ninguna capa.`); return; }
+				if (!infos.has(track.target)) {
+					const name = String(track.target).slice(0, 64);
+					const hint = track.target === MOTION_CAMERA_TARGET ? ` La cámara de escena necesita spatialScene.camera.`
+						: track.target === MOTION_LIGHTING_TARGET ? ` La luz de escena necesita al menos una capa espacial.`
+						: /^(camera|cam|camara|cámara)$/i.test(name) ? ` Para la cámara 3D usa "${MOTION_CAMERA_TARGET}".`
+						: /^(light|lights|lighting|luz|luces)$/i.test(name) ? ` Para la luz 3D usa "${MOTION_LIGHTING_TARGET}".` : "";
+					errors.push(`${at}.target: "${name}" no es el id de ninguna capa.${hint}`);
+					return;
+				}
 				layerIds = [track.target];
 			}
 		} else if (track.targets !== undefined) {
@@ -1411,7 +2100,13 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 		if (isNum(track.duration)) {
 			const cycles = phase === "ambient" ? 1 : (track.loop ?? 0) + 1;
 			const end = start + maxDelay + track.duration * cycles;
-			if (end > durationMs) errors.push(`${at}: termina en ${Math.round(end)} ms${maxDelay ? ` (incluye ${maxDelay} ms de escalonado)` : ""}, después de durationMs (${durationMs}). Acorta la pista o alarga la composición.`);
+			if (phase === "enter" || phase === "exit") trackWindows[phase].push([start, Math.max(end, start + 1)]);
+			// An ambient track is one cycle of a loop that repeats on its own after the entrance: a slow drift may be
+			// longer than a short screen (NEON-05). It stays under the absolute ceiling.
+			const ceiling = phase === "ambient" ? MOTION_LIMITS.durationMs : durationMs;
+			if (end > ceiling) errors.push(phase === "ambient"
+				? `${at}: el ciclo ambiental dura ${Math.round(end)} ms; el máximo es ${ceiling} ms.`
+				: `${at}: termina en ${Math.round(end)} ms${maxDelay ? ` (incluye ${maxDelay} ms de escalonado)` : ""}, después de durationMs (${durationMs}). Acorta la pista o alarga la composición.`);
 		}
 		if (track.ease !== undefined) errors.push(...(v2 ? easeErrors(track.ease, `${at}.ease`) : V1_EASES.has(track.ease) ? [] : [`${at}.ease: "${String(track.ease).slice(0, 40)}" no existe. Ejemplos: linear, outCubic, inOutSine, outExpo.`]));
 
@@ -1441,7 +2136,7 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 					const ease = eases[segment];
 					const mayOvershoot = typeof ease === "string" ? /Back$|Elastic$/.test(ease) : isObj(ease) && (ease.name === "spring" || /Back$|Elastic$/.test(String(ease.name)) || ease.name === "cubicBezier" && Array.isArray(ease.points) && (ease.points[1] < 0 || ease.points[1] > 1 || ease.points[3] < 0 || ease.points[3] > 1));
 					const canOvershoot = /^(?:translate[XYZ]|rotate[XYZ]?|skew[XY]|spatial[XYZ]|spatialRotation[XYZ]|radialRotation|radialInstanceRotation)$/.test(key);
-					if (mayOvershoot && !canOvershoot) errors.push(`${path}[${segment}]: la curva puede superar el rango de ${key}; usa una curva sin overshoot.`);
+					if (mayOvershoot && !canOvershoot && !overshootStaysInRange(key, values[segment], values[segment + 1], ease)) errors.push(`${path}[${segment}]: la curva rebasa el rango de ${key} (${MOTION_PROPERTIES[key]?.label ?? "límites"}) en este tramo; aleja los valores del límite o usa una curva sin rebote.`);
 				}
 			}
 		}
@@ -1499,6 +2194,12 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 							? `${pat}: el trazado "${value.shape}" no existe en la capa vector "${missingLayer}"; debe existir en cada capa vector de la pista.`
 							: `${pat}: usa { "shape": "idDeTrazado" } con una figura de la misma capa.`,
 					);
+				}
+				// The path moves the shape from where it is drawn: a figure at (cx, cy) ends up offset by (cx, cy).
+				if (Array.isArray(track.shapes)) for (const id of layerIds) for (const sid of track.shapes as string[]) {
+					const moving = infos.get(id)?.shapes.get(sid) as Record<string, unknown> | undefined;
+					const dx = Number(moving?.cx ?? moving?.x ?? 0), dy = Number(moving?.cy ?? moving?.y ?? 0);
+					if (moving && (dx || dy)) notes.push(`${pat}: la figura "${sid}" está dibujada en (${dx}, ${dy}) y el trazado la desplaza desde ahí; para que siga la línea exacta, dibújala en (0, 0).`);
 				}
 				continue;
 			}
@@ -1562,7 +2263,16 @@ export function validateMotionComposition(input: unknown, options: MotionValidat
 		}
 	}
 
-	const budget: MotionBudget = { layers: infos.size, tracks: Array.isArray(raw.timeline) ? raw.timeline.length : 0, expandedTracks: expandedCount, segments: totalSegments, shapes: totalShapes, animatedTargets, ambientTracks: ambient };
+	// What runs at once, not what is declared: layers by their life window, tracks by their interval (ambient ones always run).
+	const layerList: any[] = Array.isArray(raw.layers) ? raw.layers : [];
+	const peakVisibleLayers = peakOverlap(layerList.filter((l) => isObj(l) && l.hidden !== true).map((l): [number, number] => {
+		const life = isObj(l.life) ? l.life : {};
+		return [isNum(life.start) ? life.start : 0, isNum(life.end) ? life.end : Number.MAX_SAFE_INTEGER];
+	}));
+	const peakActiveTracks = ambient + Math.max(peakOverlap(trackWindows.enter), peakOverlap(trackWindows.exit));
+	if (layerList.length > MOTION_LIMITS.visibleLayers && peakVisibleLayers > MOTION_LIMITS.visibleLayers) errors.push(`layers: ${peakVisibleLayers} capas visibles a la vez; el máximo simultáneo es ${MOTION_LIMITS.visibleLayers}. Con más de ${MOTION_LIMITS.visibleLayers} capas, usa «Aparece en / Desaparece en» (life) para que no coincidan todas.`);
+	if (Array.isArray(raw.timeline) && raw.timeline.length > MOTION_LIMITS.activeTracks && peakActiveTracks > MOTION_LIMITS.activeTracks) errors.push(`timeline: ${peakActiveTracks} pistas activas a la vez; el máximo simultáneo es ${MOTION_LIMITS.activeTracks}. Reparte las pistas en el tiempo.`);
+	const budget: MotionBudget = { layers: infos.size, tracks: Array.isArray(raw.timeline) ? raw.timeline.length : 0, expandedTracks: expandedCount, segments: totalSegments, shapes: totalShapes, animatedTargets, ambientTracks: ambient, peakVisibleLayers, peakActiveTracks };
 	if (errors.length) return { errors, notes, budget };
 	return { composition: canonicalCopy(raw, v2), errors: [], notes, budget };
 }
@@ -1759,6 +2469,64 @@ export function isMotionStyleKey(key: string): boolean {
 	return STYLE_KEYS.test(key);
 }
 
+/** Compiles a validated declarative MotionLayerMask into a safe CSS clip-path expression (never accesses global DOM). */
+export function compileLayerMaskCss(mask: MotionLayerMask): string {
+	const ox = Number.isFinite(mask.offsetX) ? mask.offsetX! : 0;
+	const oy = Number.isFinite(mask.offsetY) ? mask.offsetY! : 0;
+	const exp = Number.isFinite(mask.expand) ? mask.expand! : 0;
+	const r2 = (n: number) => Math.round(n * 100) / 100;
+
+	if (mask.shape === "rect") {
+		const insetBase = Math.max(0, Math.min(49, 10 - exp));
+		const top = r2(Math.max(0, Math.min(98, insetBase + oy)));
+		const bottom = r2(Math.max(0, Math.min(98, insetBase - oy)));
+		const left = r2(Math.max(0, Math.min(98, insetBase + ox)));
+		const right = r2(Math.max(0, Math.min(98, insetBase - ox)));
+		if (mask.invert) {
+			const x1 = left, x2 = r2(100 - right), y1 = top, y2 = r2(100 - bottom);
+			return `polygon(evenodd, 0% 0%, 100% 0%, 100% 100%, 0% 100%, 0% 0%, ${x1}% ${y1}%, ${x2}% ${y1}%, ${x2}% ${y2}%, ${x1}% ${y2}%, ${x1}% ${y1}%)`;
+		}
+		const corner = Number.isFinite(mask.radius) && mask.radius! > 0 ? ` round ${r2(mask.radius!)}%` : "";
+		return `inset(${top}% ${right}% ${bottom}% ${left}%${corner})`;
+	}
+
+	if (mask.shape === "circle") {
+		const r = r2(Math.max(0, Math.min(100, (mask.radius ?? 45) + exp)));
+		const cx = r2(50 + ox), cy = r2(50 + oy);
+		if (mask.invert) {
+			const pts: string[] = [];
+			for (let i = 0; i <= 16; i++) {
+				const a = (i * Math.PI * 2) / 16;
+				pts.push(`${r2(cx + Math.cos(a) * r)}% ${r2(cy + Math.sin(a) * r)}%`);
+			}
+			return `polygon(evenodd, 0% 0%, 100% 0%, 100% 100%, 0% 100%, 0% 0%, ${pts.join(", ")})`;
+		}
+		return `circle(${r}% at ${cx}% ${cy}%)`;
+	}
+
+	if (mask.shape === "ellipse") {
+		const rx = r2(Math.max(0, Math.min(100, (mask.radius ?? 45) + exp)));
+		const ry = r2(Math.max(0, Math.min(100, (mask.radiusY ?? mask.radius ?? 35) + exp)));
+		const cx = r2(50 + ox), cy = r2(50 + oy);
+		if (mask.invert) {
+			const pts: string[] = [];
+			for (let i = 0; i <= 16; i++) {
+				const a = (i * Math.PI * 2) / 16;
+				pts.push(`${r2(cx + Math.cos(a) * rx)}% ${r2(cy + Math.sin(a) * ry)}%`);
+			}
+			return `polygon(evenodd, 0% 0%, 100% 0%, 100% 100%, 0% 100%, 0% 0%, ${pts.join(", ")})`;
+		}
+		return `ellipse(${rx}% ${ry}% at ${cx}% ${cy}%)`;
+	}
+
+	const rawPts: Array<[number, number]> = Array.isArray(mask.points) && mask.points.length >= 3 ? mask.points : [[50, 0], [100, 50], [50, 100], [0, 50]];
+	const shifted = rawPts.map(([px = 0, py = 0]) => `${r2(px + ox)}% ${r2(py + oy)}%`);
+	if (mask.invert) {
+		return `polygon(evenodd, 0% 0%, 100% 0%, 100% 100%, 0% 100%, 0% 0%, ${shifted.join(", ")}, ${shifted[0]!})`;
+	}
+	return `polygon(${shifted.join(", ")})`;
+}
+
 // ─── JSON Schema (derived from the definitions above; docs/viper-motion/motion.schema.json) ─────
 
 /**
@@ -1789,7 +2557,7 @@ export function buildMotionSchema(): Record<string, unknown> {
 		}, additionalProperties: false,
 	}] };
 	const stagger = { type: "object", additionalProperties: false, properties: {
-		each: num(0, 1000), start: num(0, 10000), from: { anyOf: [{ enum: ["first", "last", "center", "edges", "random"] }, { type: "integer", minimum: 0, maximum: 1000 }] },
+		each: num(0, 6000), start: num(0, 10000), from: { anyOf: [{ enum: ["first", "last", "center", "edges", "random"] }, { type: "integer", minimum: 0, maximum: 1000 }] },
 		grid: { anyOf: [{ const: "auto" }, { type: "array", items: { type: "integer", minimum: 1, maximum: 200 }, minItems: 2, maxItems: 2 }] }, axis: { enum: ["x", "y"] },
 		reversed: { type: "boolean" }, pattern: { enum: ["alternate", "wave"] }, wave: { type: "object", additionalProperties: false, required: ["amplitude", "frequency"], properties: { amplitude: num(0, 1000), frequency: num(0.1, 8) } },
 		ease: { enum: Object.keys(STAGGER_EASES) }, seed: { type: "integer", minimum: 0 },
@@ -1819,8 +2587,64 @@ export function buildMotionSchema(): Record<string, unknown> {
 			compatibleTypes: { type: "array", minItems: 1, items: { enum: [...MOTION_TYPES] } }, durationMs: num(0, L.durationMs), speed: num(0.25, 2), intensity: num(0, 1.5),
 			params: { type: "object", maxProperties: L.params, propertyNames: { pattern: SAFE_ID.source }, additionalProperties: { type: "object", additionalProperties: false, required: ["type", "label", "value"], properties: { type: { enum: ["color", "font", "number"] }, label: { type: "string", minLength: 1, maxLength: 40 }, value: { anyOf: [{ type: "string" }, { type: "number" }] }, min: { type: "number" }, max: { type: "number" }, step: { type: "number" } } }, description: `Fuentes: ${Object.keys(MOTION_FONTS).join(", ")}.` },
 			labels: { type: "object", maxProperties: L.labels, propertyNames: { pattern: LABEL_ID.source }, additionalProperties: num(0, L.durationMs) },
+			identity: { type: "object", additionalProperties: false, properties: {
+				name: { type: "string", minLength: 1, maxLength: 60 },
+				primary: { type: "string", maxLength: 64 }, secondary: { type: "string", maxLength: 64 },
+				background: { type: "string", maxLength: 64 }, warning: { type: "string", maxLength: 64 }, success: { type: "string", maxLength: 64 },
+				fontDisplay: { enum: Object.keys(MOTION_FONTS) }, fontBody: { enum: Object.keys(MOTION_FONTS) },
+				radius: num(0, 64), motionTempo: { enum: ["snappy", "mechanical", "cinematic", "calm"] }, motionIntensity: num(0, 1.5),
+			} },
+			precomps: { type: "object", maxProperties: L.precomps, propertyNames: { pattern: SAFE_ID.source }, additionalProperties: {
+				type: "object", additionalProperties: false, required: ["name", "layers"],
+				properties: {
+					name: { type: "string", minLength: 1, maxLength: 60 },
+					version: { type: "integer", minimum: 1, maximum: 999 },
+					params: { type: "object", maxProperties: L.params },
+					layers: { type: "array", minItems: 1, maxItems: L.precompLayers, items: { type: "object" } },
+					timeline: { type: "array", maxItems: 24, items: { type: "object" } },
+				},
+			} },
+			bindings: { type: "array", maxItems: L.dataBindings, items: {
+				type: "object", additionalProperties: false, required: ["id", "source", "targetLayerId", "property"],
+				properties: {
+					id, source: { enum: [...MOTION_AUTHORIZED_DATA_KEYS] }, targetLayerId: id, property: { enum: [...MOTION_BINDING_PROPERTIES] },
+					inMin: num(-1e6, 1e6), inMax: num(-1e6, 1e6), outMin: num(-1e6, 1e6), outMax: num(-1e6, 1e6),
+					smoothing: num(0, 0.95), fallback: { anyOf: [{ type: "string", maxLength: 64 }, { type: "number" }] },
+					format: { type: "string", maxLength: 60 }, lowColor: { type: "string", maxLength: 64 }, highColor: { type: "string", maxLength: 64 }, threshold: num(-1e6, 1e6),
+				},
+			} },
+			audio: { type: "array", maxItems: 8, items: {
+				type: "object", additionalProperties: false, required: ["id", "assetId", "phase"],
+				properties: {
+					id, assetId: { type: "string", pattern: "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$" }, phase: { enum: [...MOTION_TRACK_PHASES] },
+					at: { ...num(0, L.durationMs), type: "integer" }, volume: num(0, 1), fadeInMs: { ...num(0, 5000), type: "integer" }, fadeOutMs: { ...num(0, 5000), type: "integer" }, trimStartMs: { ...num(0, 30000), type: "integer" }, durationMs: { ...num(50, 30000), type: "integer" }, loop: { type: "boolean" },
+				},
+			} },
+			stateMachine: { type: "object", additionalProperties: false, required: ["initial", "states", "transitions"], properties: {
+				initial: id,
+				states: { type: "object", maxProperties: L.states, propertyNames: { pattern: SAFE_ID.source }, additionalProperties: {
+					type: "object", additionalProperties: false,
+					properties: {
+						label: { type: "string", maxLength: 40 },
+						trackLabel: { type: "string", pattern: LABEL_ID.source },
+						layerStyles: { type: "object" },
+					},
+				} },
+				transitions: { type: "array", maxItems: L.stateTransitions, items: {
+					type: "object", additionalProperties: false, required: ["from", "to", "onEvent"],
+					properties: {
+						from: { type: "string", maxLength: 64 }, to: id, onEvent: { enum: [...MOTION_INTERACTIVE_EVENTS] },
+						signalName: { type: "string", minLength: 1, maxLength: 48 }, priority: { type: "integer", minimum: -100, maximum: 100 },
+						condition: { type: "object", additionalProperties: false, required: ["dataKey", "op", "value"], properties: {
+							dataKey: { enum: [...MOTION_AUTHORIZED_DATA_KEYS] }, op: { enum: ["<", "<=", ">", ">=", "==", "!="] },
+							value: { anyOf: [{ type: "number" }, { type: "string", maxLength: 64 }] },
+						} },
+					},
+				} },
+			} },
 			backgroundPreset: { enum: [...MOTION_BACKGROUND_PRESETS] },
 			spatialScene: { type: "object", additionalProperties: false, properties: {
+				above: { type: "string", description: "Id de una capa 2D: la escena 3D se dibuja justo encima de ella (por defecto, detrás de todo)." },
 				lighting: { enum: ["studio", "cool", "warm"] },
 				lightingRig: { type: "object", additionalProperties: false, properties: {
 					ambientIntensity: num(0, 4), keyIntensity: num(0, 8), fillIntensity: num(0, 40),
@@ -1834,24 +2658,40 @@ export function buildMotionSchema(): Record<string, unknown> {
 			backgroundScene: { type: "object", required: ["layout", "count", "colors"], properties: { layout: { enum: ["orbital", "tunnel", "scatter"] }, colors: { type: "array", minItems: 1, maxItems: 6, items: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" } }, ...Object.fromEntries(Object.entries(BACKGROUND_RANGES).map(([k, [a, b]]) => [k, k === "count" ? { type: "integer", minimum: a, maximum: b } : num(a, b)])) }, additionalProperties: false },
 			backgroundTimeline: { type: "array", maxItems: 16, items: { type: "object", additionalProperties: false, required: ["property", "at", "duration"], oneOf: [{ required: ["from", "to"], not: { required: ["values"] } }, { required: ["values"], not: { anyOf: [{ required: ["from"] }, { required: ["to"] }] } }], properties: { property: { enum: Object.keys(BACKGROUND_RANGES).filter((k) => k !== "count") }, at: trackAt, duration: num(0, L.durationMs), from: { type: "number" }, to: { type: "number" }, values: { type: "array", minItems: 2, maxItems: L.keyframes, items: { type: "number" } }, ease, phase: { enum: ["enter", "ambient"] }, alternate: { type: "boolean" } } } },
 			layers: { type: "array", maxItems: L.layers, items: { type: "object", required: ["id", "type"], additionalProperties: false, properties: {
-				id, type: { enum: [...MOTION_LAYER_TYPES] }, content: { type: "string", maxLength: L.contentLength }, assetId: { type: "string", pattern: "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$" }, alt: { type: "string", maxLength: 500 }, fit: { enum: ["contain", "cover"] },
+				id, type: { enum: [...MOTION_LAYER_TYPES] }, content: { type: "string", maxLength: L.contentLength }, assetId: { type: "string", pattern: "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$" }, alt: { type: "string", maxLength: 500 }, fit: { enum: ["contain", "cover"] }, anchor: { enum: [...MOTION_ANCHORS] }, keepAspect: { type: "boolean" }, particles: { type: "object", additionalProperties: false, required: ["seed", "lifeMs", "speed", "size", "colors"], properties: { seed: { type: "integer", minimum: 0, maximum: 999999 }, phase: { enum: ["enter", "ambient"] }, burst: { type: "integer", minimum: 0, maximum: 200 }, rate: { type: "number", minimum: 0, maximum: 80 }, startMs: { type: "number", minimum: 0, maximum: L.durationMs }, durationMs: { type: "number", minimum: 0, maximum: L.durationMs }, lifeMs: { type: "number", minimum: 200, maximum: 6000 }, speed: { type: "array", minItems: 2, maxItems: 2, items: { type: "number", minimum: 0, maximum: 400 } }, angle: { type: "number", minimum: -360, maximum: 360 }, spread: { type: "number", minimum: 0, maximum: 360 }, gravity: { type: "number", minimum: -400, maximum: 400 }, size: { type: "array", minItems: 2, maxItems: 2, items: { type: "number", minimum: 1, maximum: 64 } }, colors: { type: "array", minItems: 1, maxItems: 4, items: { type: "string" } }, shape: { enum: [...MOTION_PARTICLE_SHAPES] }, origin: { enum: [...MOTION_PARTICLE_ORIGINS] }, fade: { type: "boolean" } }, description: "Partículas creativas deterministas (semilla) dentro de la capa. Máximo 300 a la vez por capa y 600 en total." }, life: { type: "object", additionalProperties: false, properties: { start: { type: "integer", minimum: 0, maximum: MOTION_LIFE_MAX_MS }, end: { type: "integer", minimum: 0, maximum: MOTION_LIFE_MAX_MS } }, description: "Cuándo existe la capa en el reloj de la composición (ms): oculta antes de start y después de end." },
 				x: num(0, 100), y: num(0, 100), width: num(0, 100), height: num(0, 100), action: { enum: [...MOTION_ACTIONS] }, group: id,
 				style: { type: "object", propertyNames: { pattern: STYLE_KEYS.source }, additionalProperties: { anyOf: [{ type: "string", maxLength: 200 }, { type: "number" }] } },
 				editable: { type: "object", additionalProperties: false, required: ["label"], properties: { label: { type: "string", minLength: 1, maxLength: 40 } } },
 				split: { type: "object", additionalProperties: false, required: ["by"], properties: { by: { enum: ["chars", "words", "lines"] }, mask: { type: "boolean" }, clone: { enum: [false, "top", "bottom", "left", "right"] } } },
+				folder: { type: "string", minLength: 1, maxLength: 40 },
+				colorTag: { enum: [...MOTION_LAYER_COLOR_TAGS] },
+				locked: { type: "boolean" },
+				hidden: { type: "boolean" },
+				mask: { type: "object", additionalProperties: false, required: ["shape"], properties: {
+					shape: { enum: ["rect", "circle", "ellipse", "polygon"] }, invert: { type: "boolean" },
+					offsetX: num(-100, 100), offsetY: num(-100, 100), expand: num(-50, 50), radius: num(0, 100), radiusY: num(0, 100),
+					points: { type: "array", minItems: 3, maxItems: 16, items: { type: "array", minItems: 2, maxItems: 2, items: num(-50, 150) } },
+				} },
+				trackMatte: { type: "object", additionalProperties: false, required: ["sourceLayerId", "mode"], properties: {
+					sourceLayerId: id, mode: { enum: ["alpha", "alphaInverted"] },
+				} },
+				precompId: id,
+				paramOverrides: { type: "object", maxProperties: L.params, propertyNames: { pattern: SAFE_ID.source }, additionalProperties: { anyOf: [{ type: "string", maxLength: 200 }, { type: "number" }] } },
 				viewBox: { type: "array", items: num(-10000, 10000), minItems: 4, maxItems: 4 }, shapes: { type: "array", minItems: 1, maxItems: L.shapesPerLayer, items: shape },
 				spatial: { type: "object", additionalProperties: false, required: ["primitive", "dimensions", "position", "rotation", "scale", "instances", "material", "lighting"], properties: {
-					primitive: { enum: ["box", "sphere", "torus", "cylinder"] },
+					primitive: { enum: ["box", "sphere", "torus", "cylinder", "cone", "icosahedron", "octahedron", "dodecahedron", "capsule", "plane", "ring", "torusKnot"] },
 					dimensions: { type: "array", minItems: 3, maxItems: 3, items: num(0.05, 5) },
 					position: { type: "array", minItems: 3, maxItems: 3, items: num(-20, 20) },
 					rotation: { type: "array", minItems: 3, maxItems: 3, items: num(-720, 720) },
 					scale: { type: "array", minItems: 3, maxItems: 3, items: num(0.01, 8) },
 					instances: { type: "object", additionalProperties: false, required: ["count", "radius", "distribution", "staggerMs", "seed"], properties: {
-						count: { type: "integer", minimum: 1, maximum: L.spatialInstancesPerLayer }, radius: num(0, 20), distribution: { enum: ["ring", "helix", "line"] }, staggerMs: { type: "integer", minimum: 0, maximum: 200 }, seed: { type: "integer", minimum: 0, maximum: 2 ** 31 - 1 },
+						count: { type: "integer", minimum: 1, maximum: L.spatialInstancesPerLayer }, radius: num(0, 20), distribution: { enum: ["ring", "helix", "line", "grid", "spiral", "sphere", "scatter", "path"] }, path: { type: "array", minItems: 2, maxItems: 16, items: { type: "array", minItems: 3, maxItems: 3, items: num(-50, 50) } }, palette: { type: "object", additionalProperties: false, required: ["colors", "mode"], properties: { colors: { type: "array", minItems: 2, maxItems: 6, items: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" } }, mode: { enum: ["cycle", "gradient", "random"] } }, description: "El color por instancia multiplica el material; funciona mejor con un color de material claro." }, staggerMs: { type: "integer", minimum: 0, maximum: 200 }, seed: { type: "integer", minimum: 0, maximum: 2 ** 31 - 1 }, columns: { type: "integer", minimum: 1, maximum: 32 }, spacing: num(0.05, 20), variation: { type: "object", additionalProperties: false, properties: { scale: num(0, 1), rotation: num(0, 180), offset: num(0, 5) } },
 					} },
 					material: { enum: ["titanium", "ceramic", "cyan", "amber"] }, lighting: { enum: ["studio", "cool", "warm"] },
 					pivot: { type: "array", minItems: 3, maxItems: 3, items: num(-20, 20), description: "Origen local de rotación y escala." },
 					parent: { type: "string", pattern: SAFE_ID.source, description: `Capa espacial padre; profundidad máxima ${MOTION_SPATIAL_MAX_DEPTH}, sin ciclos.` },
+					model: { type: "object", additionalProperties: false, required: ["assetId"], properties: { assetId: { type: "string", pattern: "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$" }, height: num(0.1, 10), animation: { type: "string", minLength: 1, maxLength: 64 } }, description: `Modelo GLB (recurso MODEL) en lugar de la primitiva; animación muestreada con el reloj. Máximo ${MOTION_LIMITS.spatialModels} por composición, instances.count 1.` },
+					extrude: { type: "object", additionalProperties: false, required: ["vectorLayerId", "depth"], properties: { vectorLayerId: id, depth: num(0.02, 4), bevel: num(0, 0.3), size: num(0.5, 20) }, description: "Extruye una capa vectorial de esta composición." },
 					materialOptions: { type: "object", additionalProperties: false, properties: { color: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, emissive: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, metalness: num(0, 1), roughness: num(0, 1), opacity: num(0, 1), emissiveIntensity: num(0, 3) } },
 				} },
 				gradients: { type: "array", maxItems: L.gradientsPerLayer, items: { type: "object", additionalProperties: false, required: ["id", "kind", "stops"], properties: { id, kind: { enum: ["linear", "radial"] }, angle: num(0, 360), cx: num(0, 1), cy: num(0, 1), r: num(0, 1), stops: { type: "array", minItems: 2, maxItems: L.gradientStops, items: { type: "array", minItems: 2, maxItems: 2, prefixItems: [{ type: "string", maxLength: 64 }, num(0, 1)] } } } } },
@@ -1870,4 +2710,39 @@ export function buildMotionSchema(): Record<string, unknown> {
 			css: { type: "string", maxLength: L.cssBytes, description: "CSS limitado: ver validateMotionCss." },
 		},
 	};
+}
+
+function isHex6OrRef(value: unknown, composition: any): boolean {
+	const literal = typeof value === "string" && COLOR_REF.test(value) ? resolveMotionColorRef(value, composition) : value;
+	return typeof literal === "string" && /^#[0-9a-fA-F]{6}$/.test(literal);
+}
+
+function validateParticleEmitter(layer: any, at: string, errors: string[], composition: any = {}): number {
+	const e = layer.particles;
+	if (!MOTION_PARTICLE_LAYER_TYPES.has(layer.type)) { errors.push(`${at}: las partículas van en capas de forma, contenedor, panel, efecto o vector.`); return 0; }
+	if (!e || typeof e !== "object" || Array.isArray(e)) { errors.push(`${at}: usa un objeto emisor.`); return 0; }
+	const keys = ["seed", "phase", "burst", "rate", "startMs", "durationMs", "lifeMs", "speed", "angle", "spread", "gravity", "size", "colors", "shape", "origin", "fade"];
+	for (const key of Object.keys(e)) if (!keys.includes(key)) errors.push(`${at}.${key}: propiedad desconocida.`);
+	const num = (v: unknown, min: number, max: number) => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
+	const range = (v: unknown, min: number, max: number) => Array.isArray(v) && v.length === 2 && num(v[0], min, max) && num(v[1], min, max) && v[0] <= v[1];
+	if (!Number.isInteger(e.seed) || !num(e.seed, 0, 999999)) errors.push(`${at}.seed: entero 0–999999.`);
+	if (e.phase !== undefined && e.phase !== "enter" && e.phase !== "ambient") errors.push(`${at}.phase: usa enter o ambient.`);
+	if (e.burst !== undefined && (!Number.isInteger(e.burst) || !num(e.burst, 0, 200))) errors.push(`${at}.burst: entero 0–200.`);
+	if (e.rate !== undefined && !num(e.rate, 0, 80)) errors.push(`${at}.rate: 0–80 por segundo.`);
+	if (!(e.burst > 0) && !(e.rate > 0)) errors.push(`${at}: indica burst o rate.`);
+	if (e.startMs !== undefined && !num(e.startMs, 0, MOTION_LIMITS.durationMs)) errors.push(`${at}.startMs: 0–${MOTION_LIMITS.durationMs} ms.`);
+	if (e.durationMs !== undefined && !num(e.durationMs, 0, MOTION_LIMITS.durationMs)) errors.push(`${at}.durationMs: 0–${MOTION_LIMITS.durationMs} ms.`);
+	if (!num(e.lifeMs, 200, 6000)) errors.push(`${at}.lifeMs: 200–6000 ms.`);
+	if (!range(e.speed, 0, 400)) errors.push(`${at}.speed: [mín, máx] entre 0 y 400.`);
+	if (e.angle !== undefined && !num(e.angle, -360, 360)) errors.push(`${at}.angle: −360–360 grados.`);
+	if (e.spread !== undefined && !num(e.spread, 0, 360)) errors.push(`${at}.spread: 0–360 grados.`);
+	if (e.gravity !== undefined && !num(e.gravity, -400, 400)) errors.push(`${at}.gravity: −400–400.`);
+	if (!range(e.size, 1, 64)) errors.push(`${at}.size: [mín, máx] entre 1 y 64 px.`);
+	if (!Array.isArray(e.colors) || e.colors.length < 1 || e.colors.length > 4 || !e.colors.every((c: unknown) => typeof c === "string" && c !== "transparent" && (SAFE_COLOR.test(c) || resolveMotionColorRef(c, composition) !== null))) errors.push(`${at}.colors: de 1 a 4 colores (#hex, rgb, rgba o var(--vm-parámetro) de un color).`);
+	if (e.shape !== undefined && !(MOTION_PARTICLE_SHAPES as readonly unknown[]).includes(e.shape)) errors.push(`${at}.shape: usa ${MOTION_PARTICLE_SHAPES.join(", ")}.`);
+	if (e.origin !== undefined && !(MOTION_PARTICLE_ORIGINS as readonly unknown[]).includes(e.origin)) errors.push(`${at}.origin: usa ${MOTION_PARTICLE_ORIGINS.join(", ")}.`);
+	if (e.fade !== undefined && typeof e.fade !== "boolean") errors.push(`${at}.fade: usa true o false.`);
+	const peak = num(e.lifeMs, 200, 6000) ? particleEmitterPeak(e) : 0;
+	if (peak > MOTION_LIMITS.particlesPerLayer) errors.push(`${at}: hasta ${peak} partículas a la vez; el máximo por capa es ${MOTION_LIMITS.particlesPerLayer}. Baja la cantidad o la vida.`);
+	return peak;
 }

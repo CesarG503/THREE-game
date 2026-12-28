@@ -3,11 +3,12 @@ import type {
 	DeathScreenElement,
 } from "../../types/experienceMode.types";
 import { createDefaultDeathScreenElements } from "../../types/experienceMode.types";
-import type { MapScreensConfig, ScreenPresetKind } from "../../types/screenExperience.types";
+import type { MapScreenPresetSlot, MapScreensConfig, ScreenPresetKind } from "../../types/screenExperience.types";
 import type { ScreenPlaybackRole } from "../../managers/screens/ScreenExperiencePlayer";
 import { sanitizeColor } from "../../utils/sanitize";
 import { StudioTokens } from "../studio/StudioTokens";
 import { renderStudioIcon } from "../studio/StudioIcons";
+import { isValidDeathPresetName } from "./deathLibraryHelpers.mjs";
 import {
 	createMotionRenderer,
 	type MotionRenderer,
@@ -15,6 +16,7 @@ import {
 import {
 	MOTION_CONTEXT_VARIABLES,
 	MOTION_FONTS,
+	MOTION_LAYER_METADATA_KEYS,
 	MOTION_LAYER_TYPES,
 	MOTION_LIMITS,
 	closestMotionFont,
@@ -61,7 +63,7 @@ export const DEATH_TEMPLATE_CATALOG: readonly DeathTemplateMeta[] = [
 	{ id: "fuegos_artificiales", name: "Fuegos artificiales", accent: "#ff8c42", description: "Tres estallidos cromáticos escalonados, lluvia estelar y cubos 3D durante el respawn" },
 ] as const;
 
-export type ScreenCardSlotId = "death" | keyof MapScreensConfig;
+export type ScreenCardSlotId = "death" | "hud" | MapScreenPresetSlot;
 
 export interface ScreenCardDescriptor {
 	slotId: ScreenCardSlotId;
@@ -83,7 +85,7 @@ export interface ScreenCardDescriptor {
 }
 
 export interface ScreenSlotDescriptor {
-	key: keyof MapScreensConfig;
+	key: MapScreenPresetSlot;
 	label: string;
 	kind: ScreenPresetKind;
 	role: ScreenPlaybackRole;
@@ -104,12 +106,8 @@ const SUPPORTED_V1_STYLE_KEYS = new Set([
 ]);
 const SUPPORTED_V2_STYLE_KEYS = new Set([
 	...SUPPORTED_V1_STYLE_KEYS,
-	"fontStyle", "perspective", "mixBlendMode", "zIndex",
+	"fontStyle", "perspective", "mixBlendMode", "zIndex", "transformOrigin",
 ]);
-const PRESERVED_V2_LAYER_KEYS: ReadonlyArray<keyof MotionLayer> = [
-	"editable", "group", "split", "assetId", "alt", "fit",
-	"viewBox", "shapes", "gradients", "patterns",
-];
 const VALID_V1_LAYER_TYPES = new Set<string>(MOTION_LAYER_TYPES.filter((t) => t !== "vector"));
 const VALID_MOTION_ACTIONS = new Set<string>(["respawn", "spectate", "restart", "lobby"]);
 const SAFE_LAYER_ID = /^[a-z][a-z0-9_-]{0,63}$/;
@@ -146,7 +144,8 @@ function sanitizeLayerStyle(rawStyle: unknown, v2 = false): Record<string, strin
 	if (!rawStyle || typeof rawStyle !== "object") return {};
 	const allowed = v2 ? SUPPORTED_V2_STYLE_KEYS : SUPPORTED_V1_STYLE_KEYS;
 	const out: Record<string, string | number> = {};
-	for (const [key, value] of Object.entries(rawStyle as Record<string, unknown>)) {
+	for (const [rawKey, value] of Object.entries(rawStyle as Record<string, unknown>)) {
+		const key = v2 && rawKey === "blendMode" ? "mixBlendMode" : rawKey;
 		if (!allowed.has(key)) continue;
 		if (typeof value === "number" && Number.isFinite(value)) {
 			out[key] = Math.max(-4000, Math.min(4000, value));
@@ -159,6 +158,20 @@ function sanitizeLayerStyle(rawStyle: unknown, v2 = false): Record<string, strin
 		}
 	}
 	return out;
+}
+
+/**
+ * Legacy `screen.elements` are a view of `motion.layers` only when they share at least one layer id with it.
+ * A composition authored directly in Viper Motion (vectors, groups, tracks by id) can sit next to stale default
+ * elements; rebuilding its layers from them would delete every layer and orphan the timeline (data loss).
+ */
+export function elementsDescribeMotionLayers(
+	elements: readonly { id?: string }[],
+	layers: readonly { id: string }[] | undefined,
+): boolean {
+	if (!layers || layers.length === 0) return true;
+	const ids = new Set(elements.map((element) => element.id));
+	return layers.some((layer) => ids.has(layer.id));
 }
 
 function mapElementsToMotionLayers(
@@ -194,7 +207,7 @@ function mapElementsToMotionLayers(
 		if (v2) {
 			const prev = prevById.get(id);
 			if (prev) {
-				for (const key of PRESERVED_V2_LAYER_KEYS) {
+				for (const key of MOTION_LAYER_METADATA_KEYS) {
 					if (prev[key] !== undefined) {
 						(layer as unknown as Record<string, unknown>)[key] = structuredClone(prev[key]);
 					}
@@ -217,7 +230,7 @@ export function buildDeathThumbnailComposition(screen: DeathScreenConfig): Motio
 		const rawMotion = screen.motion as MotionComposition | undefined;
 		if (rawMotion && typeof rawMotion === "object") {
 			const clone = structuredClone(rawMotion);
-			if (Array.isArray(screen.elements) && screen.elements.length > 0 && Array.isArray(clone.layers)) {
+			if (Array.isArray(screen.elements) && screen.elements.length > 0 && Array.isArray(clone.layers) && elementsDescribeMotionLayers(screen.elements, clone.layers)) {
 				clone.layers = mapElementsToMotionLayers(screen.elements, true, clone.layers, clone.schemaVersion === 2);
 			}
 			const syncedCheck = validateMotionJson(clone, { context: "death" });
@@ -659,6 +672,12 @@ export interface DeathTemplateGalleryOptions {
 	returnFocusTo?: HTMLElement | null;
 	onSelect: (templateId: string) => void;
 	onClose?: () => void;
+	libraryActions?: {
+		isMine(id: string): boolean; isPublished(id: string): boolean;
+		publish(id: string, on: boolean): Promise<void>; rename(id: string, name: string): Promise<void>;
+		duplicate(id: string): Promise<void>; remove(id: string): Promise<void>;
+		refresh?(): Promise<void>;
+	};
 }
 
 export interface DeathTemplateGalleryHandle {
@@ -829,6 +848,11 @@ export function openDeathTemplateGallery(options: DeathTemplateGalleryOptions): 
 			applyBadgeStyle(pill, "Aplicada", "accent");
 			metaRow.appendChild(pill);
 		}
+		if (template.id.startsWith("lib:") && options.libraryActions) {
+			const pill = document.createElement("span");
+			applyBadgeStyle(pill, options.libraryActions.isPublished(template.id) ? "Pública" : "Privada", options.libraryActions.isPublished(template.id) ? "active" : "muted");
+			metaRow.appendChild(pill);
+		}
 
 		const descEl = document.createElement("span");
 		descEl.textContent = template.description;
@@ -840,7 +864,42 @@ export function openDeathTemplateGallery(options: DeathTemplateGalleryOptions): 
 			close();
 		};
 		firstCardRefs.push(card);
-		body.appendChild(card);
+		const library = options.libraryActions;
+		if (template.id.startsWith("lib:") && library?.isMine(template.id)) {
+			const wrap = document.createElement("div"); wrap.style.cssText = "display:flex;flex-direction:column;gap:6px;min-width:0;";
+			const row = document.createElement("div"); row.style.cssText = "display:flex;flex-wrap:wrap;gap:4px;";
+			const status = document.createElement("span"); status.setAttribute("role", "status"); status.style.cssText = "font-size:11px;color:#94a3b8;min-height:14px;";
+			const actionButton = (label: string, run: () => Promise<void>, refresh = true) => {
+				const button = document.createElement("button"); button.type = "button"; button.textContent = label; button.setAttribute("aria-label", `${label}: ${template.name}`);
+				button.style.cssText = "padding:4px 7px;border:1px solid #35394a;border-radius:5px;background:#252834;color:#e2e8f0;font-size:10px;cursor:pointer;";
+				button.onclick = async (event) => { event.stopPropagation(); try { status.textContent = refresh ? "Guardando…" : ""; await run(); if (refresh) { status.textContent = "Acción completada."; await library.refresh?.(); } } catch (error) { status.textContent = error instanceof Error ? error.message : String(error); } };
+				row.appendChild(button); return button;
+			};
+			const renderActions = () => {
+				row.replaceChildren();
+				actionButton(library.isPublished(template.id) ? "Retirar publicación" : "Publicar", () => library.publish(template.id, !library.isPublished(template.id)));
+				actionButton("Renombrar", renameAction, false);
+				actionButton("Duplicar", () => library.duplicate(template.id));
+				actionButton("Eliminar", removeAction, false);
+			};
+			const renameAction = async () => {
+				row.replaceChildren(); const input = document.createElement("input"); input.value = template.name; input.maxLength = 60; input.setAttribute("aria-label", `Nuevo nombre para ${template.name}`);
+				const save = document.createElement("button"); save.type = "button"; save.textContent = "Guardar"; save.setAttribute("aria-label", "Guardar nombre");
+				const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Cancelar"; cancel.setAttribute("aria-label", "Cancelar renombrado");
+				row.append(input, save, cancel); cancel.onclick = () => { status.textContent = ""; renderActions(); };
+				save.onclick = async () => { if (!isValidDeathPresetName(input.value)) { status.textContent = "El nombre debe tener entre 1 y 60 caracteres."; return; } try { await library.rename(template.id, input.value.trim()); status.textContent = "Renombrada."; await library.refresh?.(); } catch (error) { status.textContent = error instanceof Error ? error.message : String(error); } };
+				input.onkeydown = (event) => { if (event.key === "Escape") { event.stopPropagation(); cancel.click(); } };
+				input.focus();
+			};
+			const removeAction = async () => {
+				row.replaceChildren(); const prompt = document.createElement("span"); prompt.textContent = `¿Eliminar "${template.name}"? Esta acción no se puede deshacer.`;
+				const yes = document.createElement("button"); yes.type = "button"; yes.textContent = "Sí"; yes.setAttribute("aria-label", `Confirmar eliminación de ${template.name}`);
+				const no = document.createElement("button"); no.type = "button"; no.textContent = "No"; no.setAttribute("aria-label", "Cancelar eliminación"); row.append(prompt, yes, no); no.onclick = () => { status.textContent = ""; renderActions(); }; no.focus();
+				yes.onclick = async () => { try { await library.remove(template.id); status.textContent = "Eliminada."; await library.refresh?.(); } catch (error) { status.textContent = error instanceof Error ? error.message : String(error); } };
+			};
+			renderActions();
+			wrap.append(card, row, status); body.appendChild(wrap);
+		} else body.appendChild(card);
 	}
 
 	dialog.append(header, body);

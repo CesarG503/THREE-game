@@ -1,10 +1,13 @@
 import { portalGeometry } from "../editor/PortalSize"
 import { RANDOM_AREA, radiusGuide } from "../placement/RandomArea";
 import { randomAreaPanel, membership } from "./RandomAreaPanel";
+import { createDoorSection } from "./inspector/DoorSection";
 import { rimInspector } from "./RimPanel";
 import {normalizeSubsurface} from "../fx/SubsurfaceMaterial";
 
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
+import { WorldMotionPicker } from "./WorldMotionPicker";
+import { WORLD_MOTION_LIVE_HUD } from "../fx/WorldMotionTexture";
 import { clearAnimatedPBR } from "../fx/AnimatedTextureRuntime";
 import { installGalleryMaterial } from "../fx/ProceduralGallery";
 import { mapDecal, mapSurface } from "../map/MapZoneTexture";
@@ -22,7 +25,7 @@ import { commitCheckpointRotation, editCheckpointSize, type DimensionsPatch } fr
 import { CHECKPOINT, circuits, resizeCheckpoint, selectedCheckpoints, type Point } from "../checkpoints/CheckpointCircuit"
 import { LogicItemsManager } from "./logic_items/LogicItemsManager"
 import { listAssets, uploadAsset, type PlatformAsset } from "../platform/api"
-import { normalizeTextureSettings } from "../utils/TextureMapping"
+import { applyMapObjectTexture, normalizeTextureSettings, restoreScreenEmission } from "../utils/TextureMapping"
 import { createCurvedGeometry, normalizeCurvature, patchCurvature, resolveCurvature, supportsCurvature, curveAngleRange } from "../utils/CurvatureUtils"
 import { TransformGizmo } from "../editor/TransformGizmo"
 import { updateImpulsePadVisuals } from "../fx/NeonImpulseVisual"
@@ -47,6 +50,7 @@ export class ObjectInspector {
     allowDynamicSwitch: boolean;
     spikeTextureSelectionMode: boolean;
     transformGizmo: TransformGizmo;
+    worldMotionPicker: WorldMotionPicker;
     animatedTexturePicker: AnimatedTexturePicker;
     logicItemsManager: LogicItemsManager;
     customTextureAssets: PlatformAsset[];
@@ -1252,6 +1256,15 @@ export class ObjectInspector {
         this.animatedTexturePicker = new AnimatedTexturePicker(path => this.updateTexture(path));
         this.animatedTexturePicker.element.style.gridColumn = "1 / -1";
         container.append(this.animatedTexturePicker.element);
+        this.worldMotionPicker = new WorldMotionPicker(path => this.updateTexture(path), () => {
+            const screens = this.game?.constructionMenu?.logicSystem?.gameConfig?.screens || {};
+            const labels = { loadingPresetId: "Carga del mapa", transitionInPresetId: "Transición de entrada", transitionOutPresetId: "Transición de salida" };
+            const own = Object.entries(labels).filter(([key]) => typeof screens[key] === "string" && screens[key]).map(([key, label]) => ({ id: screens[key], label }));
+            // The map's Viper Motion HUD shows live round data (countdown, phase, last signal) on the surface.
+            return screens.hudMotion ? [{ id: WORLD_MOTION_LIVE_HUD, label: "HUD de la partida (datos en vivo)" }, ...own] : own;
+        });
+        this.worldMotionPicker.element.style.gridColumn = "1 / -1";
+        container.append(this.worldMotionPicker.element);
         const textures = [
             { name: "Ninguna", path: null, color: "#333" },
             { name: "Ladrillo", path: "/assets/textures/obj/brick.png" },
@@ -1366,7 +1379,11 @@ export class ObjectInspector {
             }
         }
         if (this.transformGizmo?.target && this.selectedObject !== object) this.transformGizmo.detach()
+        const another = this.selectedObject !== object
         this.selectedObject = object
+        createDoorSection(this)
+        // Another object is read from the top.
+        if (another && this.container.parentElement) this.container.parentElement.scrollTop = this.container.scrollTop = 0
         this.isVisible = true
         this.container.style.display = 'flex'
 
@@ -1638,8 +1655,35 @@ export class ObjectInspector {
         this.updateGizmoAttachment()
         this.syncCurvatureInputs()
 
+        this.logicSectionWrapper?.querySelector("[data-camera-actions]")?.remove()
         if (object.userData.mapObjectType === "logic_camera") {
             this.game?.logicCameraSystem?.showCameraPreview?.(object)
+            const cameraActions = document.createElement("div")
+            cameraActions.dataset.cameraActions = "true"
+            cameraActions.style.cssText = "display:flex; gap:6px; margin-top:8px"
+            const capture = document.createElement("button")
+            capture.textContent = "Capturar encuadre"
+            capture.onclick = () => {
+                const camera = this.game?.sceneManager?.camera
+                if (!camera || !this.selectedObject) return
+                camera.updateMatrixWorld(true); this.selectedObject.parent?.updateMatrixWorld(true)
+                const worldPosition = new THREE.Vector3(); const worldQuaternion = new THREE.Quaternion()
+                camera.getWorldPosition(worldPosition); camera.getWorldQuaternion(worldQuaternion)
+                if (this.selectedObject.parent) { this.selectedObject.parent.worldToLocal(worldPosition); const parentQ = new THREE.Quaternion(); this.selectedObject.parent.getWorldQuaternion(parentQ).invert(); worldQuaternion.premultiply(parentQ) }
+                const object = this.selectedObject
+                const oldPosition = object.position.clone(); const oldQuaternion = object.quaternion.clone()
+                const history = this.game.editorHistory
+                const update = (position, quaternion) => { object.position.copy(position); object.quaternion.copy(quaternion); object.updateMatrixWorld(true); object.userData.rigidBody?.setTranslation?.({ x: position.x, y: position.y, z: position.z }); object.userData.rigidBody?.setRotation?.({ x: quaternion.x, y: quaternion.y, z: quaternion.z, w: quaternion.w }); this.refreshPhysicsAndVisuals() }
+                if (history?.execute) history.execute({ name: "Capturar encuadre de cámara", execute: () => update(worldPosition, worldQuaternion), undo: () => update(oldPosition, oldQuaternion) })
+                else { // Gap: this editor instance has no command history wired to the inspector.
+                    update(worldPosition, worldQuaternion)
+                }
+            }
+            const test = document.createElement("button")
+            test.textContent = "Probar"
+            test.onclick = () => this.game?.logicCameraSystem?.activateCamera?.(this.selectedObject)
+            cameraActions.append(capture, test)
+            this.logicSectionWrapper.appendChild(cameraActions)
         } else {
             this.game?.logicCameraSystem?.closeCameraPreview?.()
         }
@@ -2127,7 +2171,7 @@ export class ObjectInspector {
     }
 
     applyGizmoDimensions(dimensions, previousDimensions = null) {
-        if (!this.selectedObject || !dimensions) return
+        if (!this.selectedObject || !dimensions || this.selectedObject.userData.mapObjectType === "viper_actor") return
 
         if (this.selectedObject.userData.mapObjectType === "fuel_zone" && this.fuelActiveSubElement !== "zone") {
             const props = this.selectedObject.userData.logicProperties;
@@ -2390,6 +2434,13 @@ export class ObjectInspector {
         if (this.selectedObject.userData.mapObjectType === CHECKPOINT) {
             return this.rotateCheckpoints(point => { point.rotation[axis] += THREE.MathUtils.degToRad(amountDegrees); });
         }
+        if (this.selectedObject.userData.isEditorGroupPivot && this.game?.editorGroupManager) {
+            const input = (this as any)[`inputRot${axis.toUpperCase()}`].input;
+            const degrees = new THREE.Euler().setFromQuaternion(this.selectedObject.quaternion, 'YXZ')[axis] * (180 / Math.PI) + amountDegrees;
+            this.updateRotation(axis, degrees);
+            input.value = degrees.toFixed(1);
+            return;
+        }
         // Add degrees, handle wrapping logic if we want, or just let Three.js handle > 360
         this.selectedObject.rotation[axis] += amountDegrees * (Math.PI / 180)
         if (this.selectedObject.userData?.rigidBody) {
@@ -2408,7 +2459,7 @@ export class ObjectInspector {
     }
 
     updateDimensions(axis, value, shouldRefresh = true) {
-        if (!this.selectedObject) return
+        if (!this.selectedObject || this.selectedObject.userData.mapObjectType === "viper_actor") return
         if (this.selectedObject.userData.mapObjectType === "fuel_zone" && this.fuelActiveSubElement !== "zone") {
             const props = this.selectedObject.userData.logicProperties;
             value = Math.max(0.01, Number(value) || 0.1);
@@ -2742,7 +2793,8 @@ export class ObjectInspector {
 
         if (this.selectedObject.userData.mapObjectType === RANDOM_AREA) radiusGuide(this.selectedObject)
         if (this.selectedObject.userData.mapObjectType !== CHECKPOINT) updateMapBorder(this.selectedObject);
-        if (this.selectedObject.userData.texturePath && !curvedGeometry) {
+        // A tube textures its own segments above, and its reapply comes back here.
+        if (this.selectedObject.userData.texturePath && !curvedGeometry && this.selectedObject.userData.mapObjectType !== "tube") {
             this.reapplySelectedTexture()
         }
         if (this.selectedObject.userData.mapObjectType === "impulse_neon") {
@@ -2837,6 +2889,7 @@ export class ObjectInspector {
     updateTexture(pathOrDataUrl, assetId = null) {
         if (!this.selectedObject) return
         this.animatedTexturePicker?.refresh(pathOrDataUrl);
+        this.worldMotionPicker?.refresh(pathOrDataUrl);
 
         if (this.spikeTextureSelectionMode) {
             this.selectedObject.userData.originalScale.spikeTexturePath = pathOrDataUrl;
@@ -2901,6 +2954,7 @@ export class ObjectInspector {
                     if (mesh.userData.isMapBorder || !mesh.material) return;
                     clearAnimatedPBR(mesh.material);
                     installGalleryMaterial(mesh.material, null);
+                    restoreScreenEmission(mesh.material);
                     mesh.material.map = null;
                     mesh.material.needsUpdate = true;
                 };
@@ -3223,7 +3277,9 @@ export class ObjectInspector {
             }
         }
 
-        this.logicItemsManager.renderAll(this.logicContainer, props, updateProp)
+        // A character has its own panel; the generic sections would leave their defaults in its data.
+        if (this.selectedObject?.userData.mapObjectType === "viper_actor") this.logicContainer.replaceChildren();
+        else this.logicItemsManager.renderAll(this.logicContainer, props, updateProp)
         if (this.selectedObject instanceof ShaderProp) {
             for (const { key, label, min, max, initial } of shaderControls(this.selectedObject.userData.mapObjectType)) {
                 const { container, input } = this.createNumberInput(label, value => {
@@ -3293,6 +3349,9 @@ export class ObjectInspector {
 
     deleteSelected() {
         if (!this.selectedObject || !this.game) return
+
+        const explorer = this.game.editorExplorer, node = this.selectedObject.userData.groupId || this.selectedObject.userData.uuid;
+        if (explorer?.deleteNodes && this.game.editorHierarchy?.hasNode(node)) { explorer.deleteNodes([node]); return; }
 
         if (this.selectedObject.userData.isEditorGroupPivot) {
             const groupId = this.selectedObject.userData.groupId;

@@ -1,3 +1,4 @@
+import { normalizeCameraProfiles } from "../camera/cameraProfiles"
 import { profileFlow } from "../platform/profileFlow"
 import { signalPicker } from "./MatchSignalPicker"
 import { countdownDuration, countdownSeconds, timerPositions } from "./modules/MatchTimers"
@@ -12,7 +13,7 @@ type Block = DayBlock & { id: string; x: number; y: number }
 type Port = "next" | "alternate"
 const types: Record<string, [string,string]> = {
   emit_signal: ["Emitir", "#66e8b7"], wait_signal: ["Escuchar", "#66cee9"], time_wait: ["Tiempo", "#86aaff"],
-  query: ["Consultar", "#58d7eb"], condition: ["Condición", "#f5c268"], fork: ["Paralelo", "#b097f8"], join: ["Unir", "#b097f8"],
+  camera_profile: ["Cámara", "#d3a4ff"], query: ["Consultar", "#58d7eb"], condition: ["Condición", "#f5c268"], fork: ["Paralelo", "#b097f8"], join: ["Unir", "#b097f8"],
   loop_game: ["Bucle", "#f0a570"], property: ["Propiedad", "#66e8b7"], logic_trap: ["Trampa lógica", "#fa8d98"],
   checkpoint: ["Checkpoint", "#7dc3fe"], end_thread: ["Fin de hilo", "#b7bbc7"], end_game: ["Fin de partida", "#fa8d98"]
 }
@@ -373,6 +374,9 @@ export class MatchFlowEditor {
     const timing = limit == null ? "∞ · " : limit === 0 ? "Al instante · " : limit + " s · "
     switch (b.type) {
       case "query": return b.query ? this.sourceOptions()[b.query.source+":"+b.query.id] ?? "Origen no disponible" : "Elige un origen"
+      case "camera_profile": return b.profileId ?
+        normalizeCameraProfiles(this.logic.gameConfig.cameraProfiles).find(p=>p.id===b.profileId)?.name || "Perfil no disponible" :
+        "Volver a la cámara del rol"
       case "emit_signal": return b.paint ? "Limpiar "+b.paint.percent+" % · "+(b.paint.role ? "Un rol" : "Todos") : this.signals.find(s => s.start && s.id === b.signalName)?.name || b.signalName || "evento"
       case "time_wait": {
         const n = [b.signalStart, b.signalEnd, ...(b.intervalSignals ?? [])].filter(Boolean).length
@@ -983,6 +987,17 @@ export class MatchFlowEditor {
         note("Conecta una Condición o un Bucle y elige Resultado de consulta.")
         if (this.lock) box.append(make("div","mf-reading",this.describeReading(b,this.game.roomDay?.flow?.readings?.find(([id])=>id===b.id)?.[1])))
       }
+    }
+    if (b.type === "camera_profile") {
+      const profiles = normalizeCameraProfiles(this.logic.gameConfig.cameraProfiles)
+      const choices = Object.fromEntries(profiles.map(p=>[p.id,p.name]))
+      const missing = b.profileId && !Object.hasOwn(choices,b.profileId)
+      if (missing) choices[b.profileId!] = "Perfil no disponible"
+      select("Perfil de cámara", b.profileId ?? "", {"":"Volver a la cámara del rol", ...choices}, id=>b.profileId=id)
+      if (missing) note("Este perfil ya no existe. Se usará la cámara del rol.")
+      else note("Cambia la vista de todos al pasar por aquí. El hilo continúa de inmediato. Otro bloque de cámara puede devolver la vista al rol.")
+      note("Las cámaras temporales de carrera y de vehículo tienen prioridad mientras estén activas.")
+      if (!this.lock) box.append(button("Abrir Cámaras",()=>this.panel.tabCameras.click()))
     }
     if (b.type === "emit_signal") {
       const areas=paintTargets(this.game)

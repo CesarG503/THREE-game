@@ -83,6 +83,10 @@ export interface EmoteClip {
 	styleParams?: EmoteStyleParams;
 	/** Playback speed multiplier (0.25..3). */
 	speed?: number;
+	/** Optional cinematic camera, played only for the player who plays the emote (see EmoteCamera.ts). */
+	camera?: import("./EmoteCamera").EmoteCamera;
+	/** Studio, capture and video presentation only; never applied to the shared in-game world. */
+	presentation?: { light?: "studio" | "neon" | "sunset" | "drama" | "hero"; intensity?: number; background?: { kind: "none" | "color" | "gradient"; colors?: string[] } };
 	/** Built-in emotes ship with the game; custom ones live in the map's gameConfig.emotes. */
 	builtin?: boolean;
 }

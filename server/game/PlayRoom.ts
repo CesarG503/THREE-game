@@ -5,6 +5,7 @@ import { clipPortal } from "../shared/portalCollision.js"
 import { vehicleInstanceId, type VehiclePlace, insidePortal, matchRules, reserveSeat, type RoomRules, type Seat, type Stage, type StageReady } from "../shared/playRoom.js"
 import type { RoomManager } from "../managers/RoomManager.js"
 import { validPlan } from "./RoomDayCycle.js"
+import type { MatchConfig } from "./MatchTracker.js"
 import type { Point } from "../shared/daySync.js"
 
 interface Queue {
@@ -49,6 +50,18 @@ export class PlayRoom {
         if(p.sides)this.queues.get(p.id)!.teams={sides:p.sides,layout:sideLayout(p.sides),picks:new Map()}
       }
     }
+  }
+  // The saved map owns the rule. Each dispatched group owns its own score and clock.
+  private scoring?: MatchConfig
+  setScoring(config: MatchConfig | null) {
+    this.scoring = config ?? undefined
+    if (this.started && this.stage === "game") this.startScoring()
+    for (const match of this.matches) match.setScoring(config)
+  }
+  private startScoring() {
+    if (!this.scoring) return
+    const snapshot = this.room.configureMatch(this.id, this.scoring)
+    if (snapshot) this.room.broadcast(this.id, snapshot)
   }
   private get shared(){return !this.parent && this.rules.wait && (this.rules.mode==="groups" || this.rules.mode==="portals")}
   private get day(){return this.room.days.get(this.id)!}
@@ -148,6 +161,7 @@ export class PlayRoom {
       this.leader=undefined
       delete msg.plan.teams
       this.started=true
+      if (this.stage === "game") this.startScoring()
       this.day.startStage(msg.plan)
     } else {
       if(this.ready.has(id)) return
@@ -301,6 +315,7 @@ export class PlayRoom {
         const portal=this.rules.mode==="portals"?this.rules.portals?.find(p=>p.id===key):undefined
         const match=new PlayRoom(this.room,"<Match>"+randomUUID(),matchRules(this.rules,portal),
           this,portal?.name??this.rules.name,portal?.profileId)
+        match.scoring = this.scoring
         this.matches.add(match)
         this.room.sessions.set(match.id,match)
         // Freeze only now. Reserve successful requests before drawing the

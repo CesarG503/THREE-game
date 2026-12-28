@@ -12,6 +12,7 @@ import {
 	type DeathExperienceTone,
 	type DeathPhase,
 } from "./deathExperience.types";
+import { isPlatformImageUrl } from "../../../server/shared/viperMotionContract.ts";
 
 export type DeathCause = "damage" | "fall" | "logic" | "vehicle" | "custom";
 
@@ -569,22 +570,13 @@ export interface DeathState {
 }
 
 /**
- * Safely sanitizes image URLs, ensuring only safe web protocols or relative assets are used.
+ * Safely sanitizes image URLs, ensuring only platform-managed or relative engine assets are used.
  */
 export function sanitizeImageUrl(url: any): string | undefined {
 	if (typeof url !== "string") return undefined;
 	const trimmed = url.trim();
 	if (!trimmed) return undefined;
-	if (
-		/^https?:\/\//i.test(trimmed) ||
-		/^data:image\/(png|jpe?g|gif|webp|svg\+xml);base64,/i.test(trimmed) ||
-		/^\/?assets\//i.test(trimmed) ||
-		/^\//.test(trimmed) ||
-		/^\.\//.test(trimmed)
-	) {
-		return trimmed;
-	}
-	return undefined;
+	return isPlatformImageUrl(trimmed) ? trimmed : undefined;
 }
 
 /**

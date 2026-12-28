@@ -11,6 +11,7 @@ export interface DayBlock {
   type: string
   playStart?: boolean
   autoCircuit?: string
+  profileId?: string
   listen?: string
   // A missing timeout in wait mode is unlimited. Zero always checks immediately.
   timeout?: number
@@ -122,6 +123,7 @@ export interface FlowVisit {
 }
 
 export interface FlowView {
+  cameraProfileId?: string | null
   readings?:[string,import("./flowData.js").Reading][]
   picks?: import("./randomPlacement.js").Picks
   trace?: FlowVisit[]

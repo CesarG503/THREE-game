@@ -1,0 +1,308 @@
+{
+  "schemaVersion": 2,
+  "name": "THE WALL · HUD de ronda (QA)",
+  "description": "HUD de presentación: reacciona a las señales reales pared_* de la secuencia, al temporizador y a la salud del jugador. No controla el juego.",
+  "compatibleTypes": [
+    "hud"
+  ],
+  "durationMs": 1200,
+  "identity": {
+    "name": "THE WALL · Táctico Industrial",
+    "primary": "#00d2ff",
+    "secondary": "#f5c542",
+    "background": "#0f141e",
+    "warning": "#ff6b35",
+    "success": "#10b981",
+    "fontDisplay": "rajdhani",
+    "fontBody": "inter",
+    "radius": 4,
+    "motionTempo": "mechanical",
+    "motionIntensity": 1
+  },
+  "layers": [
+    {
+      "id": "banner",
+      "type": "panel",
+      "x": 50,
+      "y": 9,
+      "width": 34,
+      "height": 9,
+      "style": {
+        "backgroundColor": "rgba(15,20,30,0.78)",
+        "borderColor": "var(--vm-id-primary)",
+        "borderWidth": 2,
+        "borderRadius": 4
+      }
+    },
+    {
+      "id": "label_prep",
+      "type": "title",
+      "content": "PREPARACIÓN",
+      "x": 50,
+      "y": 6.5,
+      "width": 60,
+      "height": 6,
+      "style": {
+        "color": "var(--vm-id-primary)",
+        "fontFamily": "rajdhani",
+        "fontSize": 15,
+        "fontWeight": 700,
+        "textAlign": "center",
+        "letterSpacing": 2,
+        "opacity": 1
+      }
+    },
+    {
+      "id": "label_warn",
+      "type": "title",
+      "content": "¡LA PARED SE ABRE!",
+      "x": 50,
+      "y": 6.5,
+      "width": 60,
+      "height": 6,
+      "style": {
+        "color": "var(--vm-id-secondary)",
+        "fontFamily": "rajdhani",
+        "fontSize": 15,
+        "fontWeight": 700,
+        "textAlign": "center",
+        "letterSpacing": 2,
+        "opacity": 0
+      }
+    },
+    {
+      "id": "label_combat",
+      "type": "title",
+      "content": "COMBATE",
+      "x": 50,
+      "y": 6.5,
+      "width": 60,
+      "height": 6,
+      "style": {
+        "color": "var(--vm-id-success)",
+        "fontFamily": "rajdhani",
+        "fontSize": 15,
+        "fontWeight": 700,
+        "textAlign": "center",
+        "letterSpacing": 2,
+        "opacity": 0
+      }
+    },
+    {
+      "id": "timer_text",
+      "type": "title",
+      "content": "--",
+      "x": 50,
+      "y": 11.5,
+      "width": 60,
+      "height": 6,
+      "style": {
+        "color": "#ffffff",
+        "fontFamily": "rajdhani",
+        "fontSize": 26,
+        "fontWeight": 700,
+        "textAlign": "center",
+        "letterSpacing": 2
+      }
+    },
+    {
+      "id": "hp_track",
+      "type": "panel",
+      "x": 50,
+      "y": 94,
+      "width": 30,
+      "height": 1.6,
+      "style": {
+        "backgroundColor": "rgba(255,255,255,0.15)",
+        "borderRadius": 2
+      }
+    },
+    {
+      "id": "hp_fill",
+      "type": "panel",
+      "x": 50,
+      "y": 94,
+      "width": 30,
+      "height": 1.6,
+      "style": {
+        "backgroundColor": "#10b981",
+        "borderRadius": 2,
+        "transformOrigin": "left center"
+      }
+    },
+    {
+      "id": "hp_text",
+      "type": "title",
+      "content": "{health} / {max_health}",
+      "x": 50,
+      "y": 90.5,
+      "width": 60,
+      "height": 6,
+      "style": {
+        "color": "rgba(255,255,255,0.85)",
+        "fontFamily": "rajdhani",
+        "fontSize": 12,
+        "fontWeight": 700,
+        "textAlign": "center",
+        "letterSpacing": 2
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "id": "bind_timer",
+      "source": "time_remaining",
+      "targetLayerId": "timer_text",
+      "property": "text",
+      "format": "{value}s",
+      "fallback": "--"
+    },
+    {
+      "id": "bind_hp_scale",
+      "source": "health_ratio",
+      "targetLayerId": "hp_fill",
+      "property": "scaleX",
+      "inMin": 0,
+      "inMax": 1,
+      "outMin": 0,
+      "outMax": 1,
+      "smoothing": 0.2,
+      "fallback": 1
+    },
+    {
+      "id": "bind_hp_color",
+      "source": "health_ratio",
+      "targetLayerId": "hp_fill",
+      "property": "backgroundColor",
+      "threshold": 0.25,
+      "lowColor": "#ff3b47",
+      "highColor": "#10b981",
+      "fallback": 1
+    }
+  ],
+  "stateMachine": {
+    "initial": "prep",
+    "states": {
+      "prep": {
+        "label": "Preparación",
+        "layerStyles": {
+          "banner": {
+            "borderColor": "#00d2ff"
+          },
+          "label_prep": {
+            "opacity": 1
+          },
+          "label_warn": {
+            "opacity": 0
+          },
+          "label_combat": {
+            "opacity": 0
+          }
+        }
+      },
+      "warning": {
+        "label": "Aviso de apertura",
+        "layerStyles": {
+          "banner": {
+            "borderColor": "#f5c542"
+          },
+          "label_prep": {
+            "opacity": 0
+          },
+          "label_warn": {
+            "opacity": 1
+          },
+          "label_combat": {
+            "opacity": 0
+          }
+        }
+      },
+      "combat": {
+        "label": "Combate",
+        "layerStyles": {
+          "banner": {
+            "borderColor": "#10b981"
+          },
+          "label_prep": {
+            "opacity": 0
+          },
+          "label_warn": {
+            "opacity": 0
+          },
+          "label_combat": {
+            "opacity": 1
+          }
+        }
+      }
+    },
+    "transitions": [
+      {
+        "from": "prep",
+        "to": "warning",
+        "onEvent": "logic_signal",
+        "signalName": "pared_aviso",
+        "priority": 10
+      },
+      {
+        "from": "warning",
+        "to": "combat",
+        "onEvent": "logic_signal",
+        "signalName": "pared_centro",
+        "priority": 10
+      },
+      {
+        "from": "prep",
+        "to": "combat",
+        "onEvent": "logic_signal",
+        "signalName": "pared_centro",
+        "priority": 5
+      },
+      {
+        "from": "combat",
+        "to": "prep",
+        "onEvent": "logic_signal",
+        "signalName": "pared_cerrar",
+        "priority": 10
+      },
+      {
+        "from": "warning",
+        "to": "prep",
+        "onEvent": "logic_signal",
+        "signalName": "pared_cerrar",
+        "priority": 5
+      }
+    ]
+  },
+  "timeline": [
+    {
+      "target": "banner",
+      "phase": "enter",
+      "at": 0,
+      "duration": 600,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ],
+        "translateY": [
+          "-30%",
+          "0%"
+        ]
+      },
+      "ease": "outCubic"
+    },
+    {
+      "target": "timer_text",
+      "phase": "enter",
+      "at": 200,
+      "duration": 500,
+      "properties": {
+        "opacity": [
+          0,
+          1
+        ]
+      },
+      "ease": "outCubic"
+    }
+  ]
+}

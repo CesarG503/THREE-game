@@ -14,6 +14,7 @@ import { DianaLogic } from "../ui/logic_items/DianaLogic";
 import { DamageLogic } from "../ui/logic_items/DamageLogic";
 import { LightLogic } from "../ui/logic_items/LightLogic";
 import { PlayerConfigManager } from "./PlayerConfigManager";
+import { createStandardCameraProfile } from "../camera/cameraPresets";
 import { getActiveFarmingGroups } from "../ui/GameHUD";
 import { WaypointTransformGizmo } from "../editor/WaypointTransformGizmo";
 import { GRAVITY_ORIENTATION_OPTIONS, normalizeGravityOrientation } from "../utils/GravityOrientation";
@@ -112,7 +113,7 @@ export class LogicSystem {
 		}
 
 		// Game Config Runtime State
-		this.gameConfig = { sequences: [] }; // Config Data
+		this.gameConfig = game?.gameConfig ?? { sequences: [], cameraProfiles: [createStandardCameraProfile()] }; // Config Data
 		this.configRuntime = {
 			isPlaying: false,
 			isPaused: false,
@@ -560,6 +561,8 @@ export class LogicSystem {
 		this.configRuntime.currentIndex = 0;
 		this.configRuntime.timer = 0;
 		this.configRuntime.totalTime = 0;
+		this.game.raceRuntime?.reset();
+		this.game?.playerConfigManager?.setSequenceCamera?.(null);
 		this.hud.hideTimer();
 		if (this.configPanel) {
 			this.configPanel.highlightBlock(-1); // Clear
@@ -567,11 +570,13 @@ export class LogicSystem {
 			this.configPanel.updatePlayState(false, false);
 		}
 		console.log("Simulation Stopped");
+		this.game?.refreshMotionHud?.();
 	}
 
 	updateGameLogic(dt: number) {
 		if (this.game.roomDay?.linked) this.game.roomDay.advanceLocal(dt);
 	}
+
 
 	/**
 	 * Scans the scene for objects that have logic properties.
@@ -595,7 +600,7 @@ export class LogicSystem {
 					const isLogicLight = child.userData.mapObjectType === "logic_light";
 					const isRoadTrack = child.userData.mapObjectType === "road_track";
 
-					if (child.userData.mapObjectType === RANDOM_AREA || isSpawn || isButton || isCollision || isTarget || isLogicCamera || isCameraPanel || isInteractiveZone || hasWaypoints || isDamageController || hasDamage || isLogicLight || isRoadTrack) {
+					if (child.userData.mapObjectType === RANDOM_AREA || child.userData.mapObjectType === "viper_actor" || isSpawn || isButton || isCollision || isTarget || isLogicCamera || isCameraPanel || isInteractiveZone || hasWaypoints || isDamageController || hasDamage || isLogicLight || isRoadTrack) {
 						logicObjects.push(child);
 					}
 				}
@@ -1723,6 +1728,7 @@ export class LogicSystem {
 
 	update(dt: number) {
 		this.checkpointEditor.update();
+		// Races advance wherever their triggers fire (including the editor's play-test), so countdown and timer never freeze.
 		// Run Game Config Logic:
 		if ((!this.isEditingMap && this.game.gameMode !== "editor") || this.configRuntime.isPlaying) {
 			this.updateGameLogic(dt);
@@ -1799,6 +1805,10 @@ export class LogicSystem {
 
 	updateVisualization() {
 		this.clearVisualization();
+		// Movement paths, waypoint arrows and editable ghosts are authoring aids.
+		// Never render them in a public play session: they obscure the map and
+		// the player (especially on maps with several animated objects).
+		if (!this.isEditingMap && !this.sequenceEditor?.currentObject) return;
 
 		const obj = this.editingObject || (this.sequenceEditor && this.sequenceEditor.currentObject);
 		if (!obj) return;
@@ -2042,6 +2052,7 @@ export class LogicSystem {
 
 	getHumanReadableName(type: string) {
 		switch (type) {
+			case "viper_actor": return "Personaje";
 			case "spawn_point": return "Punto de Spawn";
 			case "movement_object": return "Objetos con Movimiento";
 			case "interaction_button": return "Botones Interactivos";

@@ -4,12 +4,14 @@ import { groupBadge, baseBadge } from "./SpawnBadges";
 import { spawnSettings } from "./SpawnSettings";
 import { RANDOM_AREA, AREA_TITLE, areaDefaults } from "../placement/RandomArea";
 import { randomAreaPanel } from "./RandomAreaPanel";
+import { DEFAULT_MAP_DISTANCE, mapViewDistance, MAX_MAP_DISTANCE } from "../map/MapVisualZones";
 import { impactResources } from "../weapons/ShotVfx";
 import { liquidControls } from "./LiquidControls";
 import { blastControls, effectScale } from "./BlastControls";
 import { shotControls } from "./ShotControls";
 import {PAINT_AREA,defaultArea,areaControls} from "../paint/PaintArea";
 import { CHECKPOINT, CHECKPOINT_WALL } from "../checkpoints/CheckpointCircuit";
+import { createDefaultActor } from "../../../server/shared/actorContract";
 import { TerrainPanel } from "./TerrainPanel";
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
 import { shaderProps, isShaderProp, shaderControls } from "../fx/ShaderProps";
@@ -256,6 +258,10 @@ export class ConstructionMenu {
     generateLogicLibrary() {
         // Logic Objects
         this.logicItems = [];
+
+        const actor = new MapObjectItem("viper_actor", "Personaje", "viper_actor", "", 0x88aaff, { x: 0.8, y: 1.8, z: 0.8 });
+        actor.logicProperties = { actor: createDefaultActor() };
+        this.logicItems.push(actor);
 
         // Player Spawn
         const spawn = new MapObjectItem(
@@ -559,11 +565,11 @@ export class ConstructionMenu {
         this.container.id = "construction-menu";
         this.container.style.cssText = `
             position: absolute;
-            top: 5%; 
+            top: 2%;
             left: 50%;
             transform: translateX(-50%);
             width: 80%; 
-            height: 70%;
+            height: calc(98vh - 118px); min-height: 360px;
             background: rgba(0,0,0,0.9);
             border: 2px solid #444; 
             border-radius: 12px;
@@ -912,7 +918,7 @@ export class ConstructionMenu {
         // Instructions
         const footer = document.createElement("div");
         footer.className = "construction-help";
-        footer.textContent = "Arrastra objetos a tu barra de inventario inferior para equiparlos. Pulsa 'E' para cerrar.";
+        footer.textContent = "Haz doble clic en un objeto o arrástralo a tu barra de inventario inferior para equiparlo. Pulsa 'E' para cerrar.";
         footer.style.marginTop = "20px";
         footer.style.color = "#aaa";
         this.container.appendChild(footer);
@@ -1416,7 +1422,8 @@ export class ConstructionMenu {
             skyboxGrid.appendChild(createSkyCard({ value: selectedSkyType, text: "Skybox guardado", preview: savedUrl ? `url("${savedUrl}")` : skyOptionPreviews.get("day") }));
         }
 
-        this.discoverSkyboxAssets().then((skyboxes) => {
+        // About a hundred requests: they wait for the menu, so they never compete with the map being loaded.
+        this.loadSkyboxOptions = () => this.discoverSkyboxAssets().then((skyboxes) => {
             skyboxGroup.innerHTML = "";
             if (skyboxes.length === 0) {
                 const empty = document.createElement("option");
@@ -1904,6 +1911,13 @@ export class ConstructionMenu {
         rowShadowQuality.appendChild(labelSQ);
         rowShadowQuality.appendChild(this.selectShadowQuality);
         rowLighting.appendChild(rowShadowQuality);
+
+        const distance = buildSliderRow("Ver el mapa hasta (más lejos es más pesado):", 40, MAX_MAP_DISTANCE, 20, DEFAULT_MAP_DISTANCE, " m", (v) => {
+            this.game.updateEnvironmentConfig({ viewDistance: v });
+        });
+        distance.slider.setAttribute("aria-label", "Ver el mapa hasta");
+        this.viewDistanceRow = distance;
+        rowLighting.appendChild(distance.row);
 
         // Sun/Moon trajectory controls (shared by shader skies and skyboxes)
         const rowSunPositionGroup = document.createElement("div");
@@ -3243,6 +3257,10 @@ export class ConstructionMenu {
         // ------------------ New Lighting Controls Refresh ------------------
         if (this.selectLightMode) this.selectLightMode.value = selectedConfig.lightMode || config.lightMode || "day";
         if (this.selectShadowQuality) this.selectShadowQuality.value = selectedConfig.shadowQuality || "medium";
+        if (this.viewDistanceRow) {
+            const metres = mapViewDistance(config.viewDistance) ?? DEFAULT_MAP_DISTANCE;
+            this.viewDistanceRow.slider.value = String(metres); this.viewDistanceRow.valSpan.textContent = `${metres} m`;
+        }
 
         if (this.checkSolarVisual) this.checkSolarVisual.checked = config.enableSolarVisual !== false;
         this.checkStateSolar.checked = selectedConfig.showSunMoon !== false;
@@ -3741,6 +3759,7 @@ export class ConstructionMenu {
             });
         };
 
+        const MAX_JSON_SHOWN = 200_000, LARGE_JSON_NOTE = "\n\n… El mapa sigue. Es muy grande para mostrarlo entero aquí; descárgalo para verlo completo.";
         let lastJsonSnapshot = "";
         const updateJson = () => {
             if (!this.game || !this.game.saveMap || isEditing) return;
@@ -3766,9 +3785,14 @@ export class ConstructionMenu {
                 if (snapshot === lastJsonSnapshot) return;
                 lastJsonSnapshot = snapshot;
                 const rawJson = JSON.stringify(filteredData, null, 2);
-                jsonPre.innerHTML = syntaxHighlight(rawJson);
-                jsonTextArea.value = rawJson;
-                updateLineNumbers(rawJson);
+                // Coloring a whole city (hundreds of thousands of words) hangs the editor and nobody could save it:
+                // show how it begins, and leave editing for texts that are complete.
+                const large = rawJson.length > MAX_JSON_SHOWN, shown = large ? rawJson.slice(0, rawJson.lastIndexOf("\n", MAX_JSON_SHOWN)) + LARGE_JSON_NOTE : rawJson;
+                editCb.disabled = large;
+                editLabel.title = large ? "El mapa es muy grande para editarlo aquí. Quita «objects» de los filtros o descárgalo." : "";
+                jsonPre.innerHTML = syntaxHighlight(shown);
+                jsonTextArea.value = shown;
+                updateLineNumbers(shown);
             } catch (e) { }
         };
 
@@ -4117,6 +4141,16 @@ export class ConstructionMenu {
                 this.selectItem(item);
             };
 
+            card.title = "Doble clic para equiparlo";
+            card.ondblclick = () => {
+                const draft = this.currentDraftItem && this.currentDraftItem._baseId === item.id ? this.currentDraftItem : item;
+                const slots = this.inventoryManager.slots;
+                const free = slots.findIndex((slot) => !slot);
+                const index = free >= 0 ? free : this.inventoryManager.currentSlotIndex;
+                this.inventoryManager.setItem(index, draft.clone ? draft.clone() : draft);
+                this.inventoryManager.selectSlot(index);
+            };
+
             const img = document.createElement("img");
             img.src = item.iconPath;
             img.style.width = "64px";
@@ -4153,6 +4187,7 @@ export class ConstructionMenu {
         container.innerHTML = "";
 
         const groups = [
+            { title: "Personajes", types: ["viper_actor"] },
             {
                 title: "Bases y Señales",
                 types: ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", RANDOM_AREA, CHECKPOINT, PAINT_AREA, "target", "gravity_sphere", "damage_controller"]
@@ -7152,8 +7187,14 @@ export class ConstructionMenu {
         this.container.style.display = this.isVisible ? "flex" : "none";
         if (!this.isVisible) this.landscapePanel?.dispose(); // an unsaved landscape preview does not outlive the menu
 
+        // One place at a time: the scene drawers and the named shortcuts would cover the tabs of this menu.
+        document.getElementById("viper-editor-quick")?.style.setProperty("visibility", this.isVisible ? "hidden" : "visible");
         if (this.isVisible) {
             if (this.contentSettings.style.display === "flex") this.refreshSettings();
+            if (this.game.editorExplorer?.isVisible) this.game.editorExplorer.hide();
+            this.loadSkyboxOptions?.();
+            this.loadSkyboxOptions = null;
+            if (this.contentSettings.style.display === "flex") this.rimPanel?.refresh();
             // Auto-refresh if Logic Tab is active
             if (this.contentLogic.style.display === "flex") {
                 this.refreshLogicList();
@@ -7231,7 +7272,8 @@ export class ConstructionMenu {
                 // Determine Name: Use signalName if available, otherwise name, otherwise customName, otherwise type-based default
                 let displayName = "";
                 if (obj.userData.logicProperties) {
-                    if (obj.userData.logicProperties.signalName) displayName = obj.userData.logicProperties.signalName;
+                    if (obj.userData.mapObjectType === "viper_actor") displayName = obj.userData.logicProperties.actor?.name || "Personaje";
+                    else if (obj.userData.logicProperties.signalName) displayName = obj.userData.logicProperties.signalName;
                     else if (obj.userData.logicProperties.name) displayName = obj.userData.logicProperties.name;
                 }
                 if (!displayName && obj.userData.customName) {
@@ -7365,6 +7407,21 @@ export class ConstructionMenu {
 
     renderLogicProperties(object) {
         if (!this.logicPropertiesPanel) return;
+        if (object.userData.mapObjectType === "viper_actor") {
+            const note = document.createElement("p");
+            note.textContent = "La apariencia, la rutina y las conversaciones se editan en el panel del personaje, con la escena a la vista.";
+            note.style.cssText = "margin: 0 0 12px; font-size: 14px; line-height: 1.45; text-align: left;";
+            const open = document.createElement("button");
+            open.type = "button";
+            open.textContent = "Editar personaje";
+            open.style.cssText = "padding: 10px 16px; border: 0; border-radius: 8px; background: #22d3ee; color: #06202a; font-weight: 700; cursor: pointer;";
+            open.onclick = () => {
+                if (this.isVisible) this.toggle();
+                this.game.editorSelection?.selectSingle(object.userData.groupId || object.userData.uuid, "scene");
+            };
+            this.logicPropertiesPanel.replaceChildren(note, open);
+            return;
+        }
         // Delegate to Logic System
         this.logicSystem.renderPanel(this.logicPropertiesPanel, object, () => {
             this.refreshLogicList();

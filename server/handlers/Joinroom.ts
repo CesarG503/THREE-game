@@ -6,6 +6,7 @@ import type { RoomManager } from "../managers/RoomManager.js"
 import type { ExtendedWebSocket, JoinRoomMessage } from "../types.js"
 import { logger } from "../utils/Logger.js"
 import { sanitizeLabel, sanitizePlayerName } from "../game/deathSchema.js"
+import { validateMatchConfig } from "../game/MatchTracker.js"
 
 function generatePlayerId(): string {
   return "player_" + Math.random().toString(36).substring(2, 9)
@@ -19,11 +20,12 @@ function randomSpawn() {
   }
 }
 
-export function handleJoinRoom(
+export async function handleJoinRoom(
   ws: ExtendedWebSocket,
   message: JoinRoomMessage,
   room: RoomManager,
-): void {
+  loadSavedMatchConfig?: (mapIdentifier: string) => Promise<unknown>,
+): Promise<void> {
   const key = sanitizeLabel(message.roomId, 64) ?? "lobby"
   let roomId = message.play ? "<Play>"+key : key
   if (ws.playerId && ws.roomId) return
@@ -64,6 +66,7 @@ export function handleJoinRoom(
   ws.editor = !session && message.editor === true
   ws.playerId = playerId
   ws.roomId   = roomId
+  ws.mapKey   = key
 
   // Snapshot existing players BEFORE adding the new one
   const existingPlayers = room.getRoomPlayers(roomId)
@@ -77,7 +80,7 @@ export function handleJoinRoom(
   // 1. Welcome the newcomer
   room.send(ws, {
     type: "welcome", playerId, playerName, raceSession: room.getRaceSession(roomId), circuitTestSessions: true,
-    resumePosition: resume?.position, resumeToken: ws.resumeToken, daySync: true, matchSync: true, flowVersion: 7, serverTime: Date.now(), dayState,
+    resumePosition: resume?.position, resumeToken: ws.resumeToken, daySync: true, matchSync: true, flowVersion: 8, serverTime: Date.now(), dayState,
   })
 
   session?.join(playerId,resume?.position)
@@ -117,6 +120,25 @@ export function handleJoinRoom(
     position: session ? room.getPlayer(roomId,playerId)!.position : position,
     rotation: 0,
   }, playerId)
+
+  // Register the seat and send welcome synchronously, even on maps whose
+  // optional scoreboard must be read from storage.
+  if (!existingPlayers.length && !session?.parent && loadSavedMatchConfig) {
+    try {
+      const matchConfig = validateMatchConfig(await loadSavedMatchConfig(key))
+      if (session) {
+        if (room.sessions.get(roomId) === session) session.setScoring(matchConfig)
+        return
+      }
+      if (ws.roomId !== roomId || !room.getPlayer(roomId, playerId)) return
+      const matchUpdate = room.configureMatch(roomId, matchConfig)
+      if (matchUpdate) room.broadcast(roomId, matchUpdate, playerId)
+    } catch {
+      logger.warn(`Room:${roomId}`, "Saved map match configuration ignored (invalid or unavailable)")
+    }
+  }
+  const match = room.getMatchSnapshot?.(roomId)
+  if (match) room.send(ws, match)
 
   logger.info(`Room:${roomId}`, `Room size: ${room.getRoomSize(roomId)}`)
 }

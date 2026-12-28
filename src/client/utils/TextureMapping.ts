@@ -279,8 +279,22 @@ function configureTexture(texture: THREE.Texture, settings: Required<MapTextureS
   texture.needsUpdate = true;
 }
 
+/** Undoes a World Motion screen's emission when the surface gets another texture. */
+export function restoreScreenEmission(material: any) {
+  const saved = material?.userData?.worldMotionScreen;
+  if (!saved) return;
+  material.emissive?.setHex(saved.emissive);
+  material.emissiveIntensity = saved.intensity;
+  material.emissiveMap = saved.emissiveMap ?? null;
+  delete material.userData.worldMotionScreen;
+}
+
 export function applyMapObjectTexture(object3D: any, texture: THREE.Texture, fallbackDimensions: any, settings?: MapTextureSettings | null) {
-  const normalized = normalizeTextureSettings(settings);
+  // A Viper Motion screen (World Motion) is one picture per face: stretched, never tiled, mirrored or varied.
+  const screen = Boolean(texture.userData.worldMotion);
+  const normalized = screen
+    ? normalizeTextureSettings({ fitMode: "stretch", repeatX: 1, repeatY: 1, offsetX: 0, offsetY: 0, rotation: 0, patternVariation: false })
+    : normalizeTextureSettings(settings);
 
   const assigned = new Map<THREE.Mesh, THREE.Texture>();
   const animated: THREE.Mesh[] = [];
@@ -297,10 +311,17 @@ export function applyMapObjectTexture(object3D: any, texture: THREE.Texture, fal
         return copy;
       });
       mesh.material = Array.isArray(mesh.material) ? owned : owned[0];
-      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) prepareAnimatedMaterial(material, texture.userData.animatedPath);
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) { restoreScreenEmission(material); prepareAnimatedMaterial(material, texture.userData.animatedPath); }
       return;
     }
     const dimensions = getMeshDimensions(mesh, fallbackDimensions);
+    if (screen && mesh.geometry?.type === "BoxGeometry" && mesh.geometry.parameters && !mesh.geometry.userData.curved) {
+      // Earlier world-space texturing rewrites box UVs; a screen needs the box's own per-face UVs back.
+      const p = mesh.geometry.parameters;
+      const fresh = new THREE.BoxGeometry(p.width, p.height, p.depth, p.widthSegments, p.heightSegments, p.depthSegments);
+      mesh.geometry.setAttribute("uv", fresh.getAttribute("uv"));
+      fresh.dispose();
+    }
 
     if (normalized.fitMode === "auto" && mesh.geometry?.type === "BoxGeometry" && !mesh.geometry.userData.curved) {
       remapBoxUVs(mesh.geometry, dimensions, normalized);
@@ -309,15 +330,34 @@ export function applyMapObjectTexture(object3D: any, texture: THREE.Texture, fal
     const patternTexture = normalized.patternVariation
       ? createDeterministicPatternTexture(texture, normalized, mesh, object3D, dimensions)
       : null;
-    const meshTexture = patternTexture || texture.clone();
-    configureTexture(meshTexture, normalized, getStableTextureVariant(mesh, object3D));
+    // A screen is shared, not cloned: every surface shows the same frames from one upload.
+    const meshTexture = screen ? texture : (patternTexture || texture.clone());
+    if (!screen) configureTexture(meshTexture, normalized, getStableTextureVariant(mesh, object3D));
 
     assigned.set(mesh, meshTexture);
+    if (screen) {
+      // A screen gives light: own material copy, the picture as emission, so night and tint do not hide it.
+      const owned = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).map((mat: any) => {
+        if (animatedMaterialOwners.has(mat)) return mat;
+        const copy = mat.clone();
+        animatedMaterialOwners.add(copy);
+        return copy;
+      });
+      mesh.material = Array.isArray(mesh.material) ? owned : owned[0];
+    }
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     materials.forEach((material: any) => {
       clearAnimatedPBR(material);
       installGalleryMaterial(material, null);
       material.map = meshTexture;
+      if (screen && material.emissive) {
+        material.userData.worldMotionScreen ??= { emissive: material.emissive.getHex(), intensity: material.emissiveIntensity, emissiveMap: material.emissiveMap };
+        material.emissive.set(0xffffff);
+        material.emissiveIntensity = 0.85;
+        material.emissiveMap = meshTexture;
+      } else if (material.userData?.worldMotionScreen) {
+        restoreScreenEmission(material);
+      }
       material.needsUpdate = true;
     });
   };

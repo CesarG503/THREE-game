@@ -75,6 +75,7 @@ export function playMotionExitSnapshot(snapshot: HTMLElement, composition: Motio
 		count: 0,
 		revertLayer() {},
 		resplit() {},
+		updateInPlace() { return false; },
 		revert() {},
 	};
 	const duration = getMotionPhaseSpan(resolveNode, tracks, { composition, segments: snapshotSegments });
@@ -1125,6 +1126,8 @@ export interface MotionPreviewOptions {
 	appendTransform?: boolean;
 	/** How long the ambient phase plays before the exit (at least one cycle of its longest track). */
 	ambientMs?: number;
+	/** The entrance lasts at least this long (ms), e.g. until the last layer `life` instant, so it can be scrubbed. */
+	minEnterMs?: number;
 	/** CSS animations of the composition (its own @keyframes) follow the same clock. */
 	cssRoot?: HTMLElement;
 	/** Background scenes with their own clock (voxel cubes). */
@@ -1160,7 +1163,7 @@ export function createMotionPreviewTimeline(
 	const enterItems = resolveTrackInstances(resolveNode, phases.enter, { composition, segments: options.segments });
 	const ambientItems = resolveTrackInstances(resolveNode, phases.ambient, { loop: true, composition, segments: options.segments });
 	const exitItems = resolveTrackInstances(resolveNode, phases.exit, { composition, segments: options.segments });
-	const enterEnd = getMotionPhaseSpan(resolveNode, phases.enter, { composition, segments: options.segments });
+	const enterEnd = Math.max(options.minEnterMs ?? 0, getMotionPhaseSpan(resolveNode, phases.enter, { composition, segments: options.segments }));
 	const ambientLongest = Math.max(
 		0,
 		...phases.ambient.map((t) => (resolveTrackStart(t, composition.labels) + t.duration) / speed),

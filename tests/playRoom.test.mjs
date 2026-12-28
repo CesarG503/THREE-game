@@ -201,17 +201,23 @@ test("automatic groups of four run in independent rooms and return without inter
   const {room,join}=fixture(t,{waitFull:true,matchmaking:"groups",lobbyLimit:9,returnToLobby:true,returnDelay:0})
   const players=Array.from({length:9},()=>join()), [a,b,c,d,e,f,g,h,i]=players
   const lobby=a.roomId
+  room.sessions.get(lobby).setScoring({mode:"first-to",koTarget:1})
   await readyParty(players,"lobby",plan("wait"))
+  assert.equal(room.getMatchSnapshot(lobby),null)
   await delay(20)
   const first=a.roomId,second=e.roomId
   assert.notEqual(first,second)
   assert.equal(room.getRoomSize(first),4)
   assert.equal(room.getRoomSize(second),4)
   assert.equal(room.getRoomSize(lobby),1)
+  assert.equal(room.playingOnMap("test"),9)
   assert.equal(i.roomId,lobby)
   assert.match(join().latest("playDenied").reason,/lleno/)
   await readyParty([a,b,c,d])
   await readyParty([e,f,g,h])
+  assert.equal(room.recordMatchKill(first,a.playerId,b.playerId).winnerId,a.playerId)
+  assert.deepEqual(room.getMatchSnapshot(second).scores,{})
+  assert.equal(room.getMatchSnapshot(lobby),null)
   await a.send({type:"chat",text:"first only"})
   assert.equal(b.latest("chat").message,"first only")
   assert(!e.latest("chat"))

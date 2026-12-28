@@ -31,7 +31,7 @@ function exits(b: DayBlock, includeDormant = false) {
   return [b.next]
 }
 
-const legacyTypes = new Set(["time_wait", "start_signal", "emit_signal", "kill_player", "trap_kill",
+const legacyTypes = new Set(["camera_profile", "time_wait", "start_signal", "emit_signal", "kill_player", "trap_kill",
   "checkpoint", "set_checkpoint", "loop_game", "end_game"])
 
 // Only maps saved before the visual editor had an implicit list order.

@@ -1,3 +1,4 @@
+import { worldMotionFeed } from "../fx/WorldMotionTexture"
 import { ActivePlacements, hasRandomAreas } from "../placement/RandomArea"
 import { isSignalTrap, MAX_THREADS, TRACE_LIMIT } from "../../../server/shared/flowGraph"
 import { RoomDayCycle } from "../../../server/game/RoomDayCycle"
@@ -107,6 +108,8 @@ export class RoomDaySync {
 
   get flowWarning() {
     const blocks: DayBlock[] = (this.logic?.configPanel?.sequenceConfig ?? this.logic?.gameConfig ?? this.game.gameConfig)?.sequences ?? []
+    if (this.net.supportsRoomDay && this.net.flowVersion < 8 && blocks.some(b => b.type==="camera_profile"))
+      return "Actualiza el servidor para sincronizar los bloques de cámara."
     if (this.net.supportsRoomDay && this.net.flowVersion < 7 && blocks.some(b => b.paint || b.type==="query" || b.condition==="query"))
       return "Actualiza el servidor para usar consultas y órdenes de pintura."
     if (this.net.supportsRoomDay && this.net.flowVersion < 6 && blocks.some(b => b.signalName?.startsWith("raceStart:")))
@@ -252,8 +255,12 @@ export class RoomDaySync {
       }
       if (changed.length || state.raceResume) this.game.checkpointSystem?.installRaces(changed, state.raceResume)
     }
+    const previousCamera = prev?.status === "finished" ? null : this.flow?.cameraProfileId
     if (state.flow) this.flow = state.flow
     if (state.patch && this.flow) this.merge(state.patch)
+    const activeCamera = state.status === "finished" ? null : this.flow?.cameraProfileId
+    if (this.linked && (activeCamera ?? null) !== (previousCamera ?? null))
+      this.game.playerConfigManager?.setSequenceCamera?.(activeCamera ?? null)
     if (state.plan || prev?.status !== state.status) this.install()
     else this.update()
   }
@@ -261,6 +268,7 @@ export class RoomDaySync {
   private clear() {
     this.raceSessions.clear()
     this.placements.reset()
+    if (this.flow?.cameraProfileId && !this.logic) this.game.playerConfigManager?.setSequenceCamera?.(null)
     this.flow = undefined
     if (this.linked) this.logic?.stopConfig(true)
     if (this.lastCheckpoint && this.game.deathManager) this.game.deathManager.currentCheckpoint = null
@@ -432,10 +440,19 @@ export class RoomDaySync {
       const timer = s.timer + (lane?.held === undefined ? delta : 0)
       const logic = this.logic
       if (logic) {
+        const starting = !logic.configRuntime.hasStarted
         Object.assign(logic.configRuntime, { hasStarted: true, isPlaying: s.status === "playing",
           isPaused: s.status === "paused", currentIndex: s.currentIndex, timer, totalTime: this.elapsed })
+        if (starting) this.game.refreshMotionHud?.()
         logic.configPanel?.highlightBlock(s.currentIndex)
         logic.configPanel?.updateTotalTime(this.elapsed)
+      }
+      // Viper screens expose one clock. Keep all concurrent clocks on the HUD.
+      const clock = this.flow?.threads.find(t => this.plan!.blocks[t.index]?.type === "time_wait")
+      if (clock && s.status !== "finished") {
+        const left = Math.max(0, this.plan.blocks[clock.index]!.duration! - ((clock.held ?? this.elapsed) - clock.at))
+        this.game.motionHud?.onSequenceTimer(left, clock.index)
+        worldMotionFeed.onSequenceTimer(left, clock.index)
       }
       this.game.hud?.matchTimers.update(this.plan.blocks, s.status === "finished" ? undefined : this.flow?.threads, this.elapsed)
     }

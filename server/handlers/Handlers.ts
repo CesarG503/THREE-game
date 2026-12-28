@@ -6,6 +6,7 @@ import { shotStyle } from "../shared/shotStyle.js"
 import type { MessageRouter } from "./MessageRouter.js"
 import type {
   MatchPoint,
+  ActorClientMessage,
   PlayerUpdateMessage,
   ChatMessage,
   MapSyncDataMessage,
@@ -25,6 +26,9 @@ import type {
 } from "../types.js"
 import { logger } from "../utils/Logger.js"
 import { DEATH_LIMITS, clampNumber, sanitizeCatalogId, sanitizeLabel } from "../game/deathSchema.js"
+import { validateCameraProfiles } from "../services/ViperMotionValidation.js"
+import { validateMatchConfig } from "../game/MatchTracker.js"
+import { getSavedMapObjects } from "../services/MapService.js"
 
 const VFX_NONE = "Ninguno"
 
@@ -53,7 +57,37 @@ function safeVfx(value: unknown): string {
  * To add a new message type, add its handler here and
  * declare its interface in types.ts.
  */
-export function registerHandlers(router: MessageRouter): void {
+export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId: string, lobby?: boolean) => Promise<unknown[] | null> = getSavedMapObjects): void {
+
+  // ── Characters of the map ──────────────────────────────────────────────
+
+  router.register<ActorClientMessage>("actor", async ({ ws, roomId, playerId, room }, msg) => {
+    const actors = room.actors(roomId)
+    switch (msg.op) {
+      case "ready": {
+        if (actors.has(playerId)) return
+        // The saved map rules. A room without one (a temporary code) uses the map of whoever opened it.
+        const lobby = room.sessions?.get(roomId)?.stage === "lobby" || !!ws.editorRoot && ws.editorRoot !== roomId
+        const saved = await loadMapObjects(ws.mapKey ?? roomId, lobby).catch(() => null)
+        if (ws.playerId !== playerId || !room.getPlayer(roomId, playerId)) return
+        const current = room.actors(roomId)
+        if (saved) current.load(saved)
+        else if (!current.host) current.load(msg.objects)
+        current.join(playerId)
+        break
+      }
+      case "states":   actors.update(playerId, msg.states); break
+      case "talk":     actors.talk(playerId, msg.actorId, msg.conversationId); break
+      case "choose":   actors.choose(playerId, msg.actorId, msg.choiceId, msg.step); break
+      case "leave":    actors.endTalk(playerId, msg.actorId); break
+      case "interact": actors.interact(playerId, msg.actorId); break
+      case "heard":    actors.heard(playerId, msg.signal); break
+      case "press":    actors.press(playerId, msg.signal); break
+      case "invite":   actors.invite(playerId, msg.actorId, msg.conversationId, msg.playerId); break
+      case "signal":   actors.signal(playerId, msg.actorId, msg.signal); break
+      case "say":      actors.say(playerId, msg.actorId, msg.text, msg.seconds); break
+    }
+  })
 
   // ── Player ─────────────────────────────────────────────────────────────
 
@@ -197,6 +231,8 @@ export function registerHandlers(router: MessageRouter): void {
     if (!event) return
     room.sessions?.get(roomId)?.position(playerId)
     room.broadcast(roomId, event, null) // include the victim
+    const matchUpdate = room.recordMatchKill(roomId, event.killerId, event.victimId)
+    if (matchUpdate) room.broadcast(roomId, matchUpdate, null)
   })
 
   router.register<PlayerRespawnMessage>("playerRespawn", ({ roomId, playerId, room }) => {
@@ -365,7 +401,13 @@ export function registerHandlers(router: MessageRouter): void {
   router.register<GameConfigUpdateMessage>("gameConfigUpdate", (ctx, msg) => {
     const {roomId,playerId}=ctx
     if (!msg.configData) return
+    try { validateCameraProfiles((msg.configData as any).cameraProfiles) } catch { return }
+    let matchConfig
+    try { matchConfig = validateMatchConfig((msg.configData as any).match) } catch { return }
+    const {room}=ctx
+    const matchUpdate = room.configureMatch(roomId, matchConfig)
     publishEdit(ctx, { type: "gameConfigUpdate", playerId, configData: msg.configData })
+    if (matchUpdate) room.broadcast(roomId, matchUpdate, null)
     logger.info(`Room:${roomId}`, `Game config updated by ${playerId}`)
   })
 

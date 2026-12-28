@@ -3,14 +3,23 @@ import { RoomMaps } from "./platform/roomMaps";
 import { PlaySession } from "./network/PlaySession";
 import { editableHit } from "./placement/RandomArea";
 import { RoomDaySync } from "./network/RoomDaySync";
+import { ObjectEditRecorder } from "./editor/history/ObjectEditRecorder";
+import { EditorView } from "./editor/scene/EditorView";
+import { SceneFocus } from "./editor/scene/SceneFocus";
+import { contextualPick } from "./editor/selection/contextualPick";
+import { ActorStudio } from "./ui/actors/studio/ActorStudio";
+import { mapActorRoutes, normalizeActor } from "../../server/shared/actorContract";
+import { moveMovementRoutes } from "./utils/MovementRoutes";
 import { PaintSystem } from "./paint/PaintSystem";
 import { LiquidFX } from "./weapons/LiquidFX";
 import { BallisticRibbon } from "./weapons/BallisticRibbon";
 import { RimSystem } from "./fx/RimSystem";
 import { ProceduralTerrain } from "./terrain/ProceduralTerrain";
+import { configureWorldMotion } from "./fx/WorldMotionTexture";
 import { InteractionCoordinator } from "./input/InteractionCoordinator";
 import { enterRoadTest } from "./roads/RoadCircuitTest";
 import { CheckpointSystem } from "./checkpoints/CheckpointSystem";
+import { canOpenChat } from "./input/keyboardGuards";
 import { FuelZoneSystem } from './fuel/FuelZoneSystem';
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
@@ -22,6 +31,8 @@ import { receiveGarage } from "./editor/spawnGarage";
 import { VehicleSystem } from "./vehicles/VehicleSystem";
 import { CharacterController } from "./character/CharacterController";
 import { NetworkManager } from "./network/NetworkManager";
+import { trackJoin } from "./platform/telemetry";
+import { attachPlatformSession } from "./ui/platform/gameSession";
 import { ChatManager } from "./network/ChatManager";
 import { NPCRapier } from "./entities/NPCRapier";
 import { ImpulsePlatform } from "./entities/ImpulsePlatform";
@@ -38,12 +49,16 @@ import { TurretPad } from "./entities/TurretPad";
 import { PelotaItem } from "./items/PelotaItem";
 import { MapObjectItem } from "./items/MapObjectItem";
 import { PlayerConfigManager } from "./managers/PlayerConfigManager";
+import { EmoteCameraDirector } from "./camera/EmoteCameraDirector";
 import { LogicCameraSystem } from "./managers/LogicCameraSystem";
 import { FloatingTextManager } from "./ui/FloatingTextManager";
 import { DeathManager } from "./managers/DeathManager";
 import { createDefaultExperienceModes, normalizeExperienceModesConfig } from "./types/experienceMode.types";
+import { createStandardCameraProfile } from "./camera/cameraPresets";
+import { cameraConfigSnapshot } from "./camera/cameraState";
 import { normalizeMapScreensConfig, type MapScreensConfig } from "./types/screenExperience.types";
 import type { ScreenExperiencePlayer } from "./managers/screens/ScreenExperiencePlayer";
+import { MotionHudLayer } from "./managers/screens/MotionHudLayer";
 import { endRouteLoading, failRouteLoading, setRouteLoadingStage } from "./managers/screens/RouteLoadingPresentation";
 import { Projectile } from "./weapons/Projectile";
 import { BlasterSystem } from "./fx/BlasterSystem";
@@ -54,15 +69,21 @@ import { setupGameInput } from "./core/GameInput";
 import { EmoteWheel } from "./ui/EmoteWheel";
 import { setEmoteResolver } from "./character/emotes/emoteNet";
 import { findEmote } from "./character/emotes/emoteConfig";
+import { ActorPanel } from "./ui/actors/ActorPanel";
 import { animate, setupDebugRender, setupOrientationGizmo, updateDebugRender, renderOrientationGizmo } from "./core/GameLoop";
 import { setupMultiplayerUI, updateConnectionStatus, handleRemoteShoot } from "./core/GameNetwork";
 import { buildEnvironment, loadLevelFromFile, updateEnvironmentConfig, updateEnvironmentLighting } from "./core/GameEnvironment";
-import { setupEditorUI, saveMap, loadMap, useCurrentItem, _loadSingleMapObject, deleteObjectByUuid, broadcastObjectUpdate, setObjectBodyType, updateButtonInteraction, emitSignal, triggerButton, updateCollisionLogic, updateMovementLogic, triggerGravitySphere } from "./core/GameEditor";
+import { setupEditorUI, saveMap, loadMap, useCurrentItem, _loadSingleMapObject, deleteObjectByUuid, broadcastObjectUpdate, setObjectBodyType, updateButtonInteraction, someoneIn, emitSignal, triggerButton, updateCollisionLogic, updateMovementLogic, triggerGravitySphere } from "./core/GameEditor";
 import { regenerateObjectPhysics, updateObjectPhysics } from "./core/GamePhysics";
+import { ActorSystem } from "./actors/ActorSystem";
+import { ActorDialogue } from "./actors/ActorDialogue";
+import { ActorShots } from "./actors/ActorShots";
+import { ActorDirectorView } from "./ui/actors/ActorDirectorView";
+import { RaceRuntime } from "./managers/RaceRuntime";
 import { GameHUD } from "./ui/GameHUD";
 import { ObjectInspector } from "./ui/ObjectInspector";
 import { createItemFromNetworkData, serializeItemForNetwork } from "./items/ItemNetworkSerializer";
-import { getMapData, loadPlatformMapForRoom, type PlatformMap } from "./platform/mapRuntime";
+import { getMapData, loadPlatformMapForRoom, resolveSingleMapSpawn, type PlatformMap } from "./platform/mapRuntime";
 import { DEFAULT_SKYBOX_TYPE } from "./platform/mapDefaults";
 import { EditorHierarchyModel } from "./editor/hierarchy/EditorHierarchyModel";
 import { EditorGroupManager } from "./editor/hierarchy/EditorGroupManager";
@@ -71,6 +92,7 @@ import { EditorClipboard } from "./editor/clipboard/EditorClipboard";
 import { EditorCommandHistory } from "./editor/history/EditorCommandHistory";
 import { PrefabManager } from "./editor/prefabs/PrefabManager";
 import { EditorSelectionManager } from "./editor/selection/EditorSelectionManager";
+import { ObserverCamera } from "./observer/ObserverCamera";
 
 export class Game {
 	paintSystem: PaintSystem;
@@ -81,6 +103,7 @@ export class Game {
 	world: any;
 	eventQueue: any;
 	router: any;
+	private platformSession: { dispose(): void } | null = null;
 	gameMode: any;
 	roomId: any;
 	character: any;
@@ -91,12 +114,21 @@ export class Game {
 	checkpointSystem: CheckpointSystem;
 	playerConfigManager: any;
 	hud: any;
+	readonly raceRuntime = new RaceRuntime(this);
+	readonly actorSystem = new ActorSystem(this);
+	actorPanel: ActorPanel | null = null;
+	actorDialogue: ActorDialogue | null = null;
+	actorShots: ActorShots | null = null;
+	actorDirector: ActorDirectorView | null = null;
+	actorStudio: ActorStudio | null = null;
+	get actorView() { return this.actorStudio?.active ? this.actorStudio : this.observerCamera?.active ? this.observerCamera : this.editorView?.active ? this.editorView : this.actorDirector; }
 	floatingTextManager: any;
 	emoteWheel: EmoteWheel | null = null;
 	/** The emote wheel or emote studio while one is open (InteractionCoordinator treats it as an overlay). */
 	activeEmoteOverlay: { isOpen: boolean; hide(): void; onEscape?(): void } | null = null;
 		cameraController: any;
 		logicCameraSystem: any;
+		emoteCameraDirector: EmoteCameraDirector | null = null;
 	scopeController: any;
 	networkManager: any;
 	chatManager: any;
@@ -142,6 +174,7 @@ export class Game {
 	PelotaItemClass: any;
 	activePlatformMap: PlatformMap | null;
 	activeScreenPlayer: ScreenExperiencePlayer | null;
+	motionHud: MotionHudLayer | null = null;
 	_routeMapLoadStarted: boolean;
 	isDisposed: boolean;
 	animationFrameId: number | null;
@@ -153,8 +186,12 @@ export class Game {
 	inputEvents = new AbortController();
 	editorClipboard!: EditorClipboard;
 	editorHistory!: EditorCommandHistory;
+	editorToolStrip?: { dispose(): void };
 	prefabManager!: PrefabManager;
 	editorSelection!: EditorSelectionManager;
+	observerCamera: ObserverCamera | null = null;
+	editorView: EditorView | null = null;
+	inspectAt: ((x: number, y: number) => void) | null = null;
 
 	animate: any;
 	setupDebugRender: any;
@@ -171,13 +208,17 @@ export class Game {
 	updateEnvironmentLighting: any;
 	setupEditorUI: any;
 	saveMap: any;
+	cameraSavedSnapshot: string | null = null;
 	loadMap: any;
 	useCurrentItem: any;
 	_loadSingleMapObject: any;
 	deleteObjectByUuid: any;
+	sceneFocus: SceneFocus;
+	objectEdits: ObjectEditRecorder | null = null;
 	broadcastObjectUpdate: any;
 	setObjectBodyType: any;
 	updateButtonInteraction: any;
+	someoneIn: any;
 	emitSignal: any;
 	triggerButton: any;
 	triggerGravitySphere: any;
@@ -224,6 +265,7 @@ export class Game {
 		this.broadcastObjectUpdate = broadcastObjectUpdate.bind(this);
 		this.setObjectBodyType = setObjectBodyType.bind(this);
 		this.updateButtonInteraction = updateButtonInteraction.bind(this);
+		this.someoneIn = someoneIn.bind(this);
 		this.emitSignal = emitSignal.bind(this);
 		this.triggerButton = triggerButton.bind(this);
 		this.triggerGravitySphere = triggerGravitySphere.bind(this);
@@ -242,6 +284,23 @@ export class Game {
 		this.editorGroupManager = new EditorGroupManager(this.editorHierarchy, this.sceneManager.scene, this.editorHistory);
 		this.editorSelection = new EditorSelectionManager(this.editorHierarchy, (id: string) => this.resolveObject3D(id));
 		this.editorGroupManager.selectionManager = this.editorSelection;
+		this.sceneFocus = new SceneFocus(this.editorHierarchy, () => this.sceneManager.scene.children, () => this.gameMode === "editor" && !this.actorStudio?.active);
+		this.editorGroupManager.onGroupMoved = (groupId, objects, delta) => {
+			for (const object of objects) {
+				const logic = object.userData.logicProperties;
+				// In place: the inspector and the logic panel keep the reference.
+				if (logic?.sequences || logic?.waypoints) Object.assign(logic, moveMovementRoutes(logic, delta));
+				// Route points are map positions: a character that lives in the house takes the route along.
+				if (logic?.actor) {
+					logic.actor = mapActorRoutes(normalizeActor(logic.actor), (p) => { const { x, y, z } = new THREE.Vector3(p.x, p.y, p.z).applyMatrix4(delta); return { x, y, z }; });
+					this.actorSystem?.notifyEdited?.(object.userData.uuid);
+					this.actorPanel?.actorChanged?.(object.userData.uuid);
+				}
+				this.broadcastObjectUpdate?.(object);
+			}
+			const inspector = this.objectInspector;
+			if (inspector?.selectedObject?.userData.groupId === groupId) { inspector.syncTransformInputs?.(); inspector.transformGizmo?.update?.(); }
+		};
 		this.editorClipboard = new EditorClipboard();
 		this.prefabManager = new PrefabManager(this.editorHierarchy);
 		this.inputManager = new InputManager();
@@ -267,7 +326,12 @@ export class Game {
 		this.sceneManager.cameraShaders.drawGameplay = () => this.rimSystem.render(this.sceneManager.renderer, this.sceneManager.camera);
 		this.sceneManager.cameraShaders.getCharacter = () => this.character?.getActiveModelGroup() ?? null;
 		const defaultModes = createDefaultExperienceModes();
-		this.gameConfig = { sequences: [], experienceModes: defaultModes.modes, activeExperienceModeId: defaultModes.activeModeId };
+		this.gameConfig = {
+			sequences: [],
+			cameraProfiles: [createStandardCameraProfile()],
+			experienceModes: defaultModes.modes,
+			activeExperienceModeId: defaultModes.activeModeId,
+		};
 		this.deathManager = new DeathManager(this);
 		if (this.gameMode === "editor") {
 			this.character.canFly = true;
@@ -295,15 +359,20 @@ export class Game {
 				this.inputManager.uiCheckCallback = () => (this.interaction ? this.interaction.blocksGameplayActions : this.isAnyEditorUIOpen());
 			}
 			this.logicCameraSystem = new LogicCameraSystem(this);
+			this.emoteCameraDirector = new EmoteCameraDirector(this);
 			this.scopeController = new ScopeController(this.sceneManager.camera, this);
 		this.sceneManager.renderer.autoClear = false;
 		this.setupOrientationGizmo();
 
 		this.character.cameraController = this.cameraController;
+		this.playerConfigManager.refreshRoleCamera();
 		this.vehicleSystem = new VehicleSystem(this);
 		this.fuelZoneSystem = new FuelZoneSystem(this);
 		this.checkpointSystem = new CheckpointSystem(this);
 
+		// In every mode: players talk to the characters too, not only the creator.
+		this.actorShots = new ActorShots(this);
+		this.actorDialogue = new ActorDialogue(this);
 		this.networkManager = new NetworkManager(this.sceneManager.scene, this.world, this.roomId, (id: any) => {
 			console.log("Player joined", id);
 			this.updateConnectionStatus(true, id);
@@ -313,6 +382,7 @@ export class Game {
 		this.networkManager.onPaint = message => this.paintSystem.receive(message);
 		this.networkManager.particleSystem = this.character.particleSystem;
 		this.networkManager.onPlayerLeft = id => this.checkpointSystem.leave(id);
+		this.platformSession = attachPlatformSession(this);
 
 		if (this.gameMode === "editor") {
 			this.networkManager.editorSession = true;
@@ -320,7 +390,15 @@ export class Game {
 		}
 
 		this.roomDay = new RoomDaySync(this);
-		this.chatManager = new ChatManager(this.networkManager);
+		this.chatManager = new ChatManager(this.networkManager, () =>
+			canOpenChat({
+				isPaused: this.cameraController?.isPaused,
+				isDead: this.character?.isDead,
+				isEmoteWheelOpen: this.emoteWheel?.isOpen,
+				isActiveEmoteOverlayOpen: this.activeEmoteOverlay?.isOpen,
+				deathScreenVisible: document.getElementById("viper-death-screen")?.style.display === "flex",
+			}),
+		);
 
 		this.placementManager = new PlacementManager(this.sceneManager.scene, this.sceneManager.camera, this.sceneManager.renderer.domElement);
 
@@ -340,10 +418,29 @@ export class Game {
 		this.moveGhost = null;
 		this.npc = null;
 		this.activePlatformMap = null;
+		configureWorldMotion(
+			() => this.activePlatformMap?.id,
+			() => normalizeMapScreensConfig(this.constructionMenu?.logicSystem?.gameConfig?.screens ?? this.gameConfig?.screens).hudMotion,
+		);
 		this._routeMapLoadStarted = false;
 
 		this.networkManager.onPlayerKilled = (event) => {
 			this.deathManager?.handleVerifiedKill?.(event);
+		};
+
+		this.networkManager.onMatchUpdate = (update) => {
+			const entries = Object.entries<number>(update.scores).sort((a, b) => b[1] - a[1]);
+			const scoreText = entries.map(([id, score]) => {
+				const name = id === this.networkManager.playerId ? this.networkManager.playerName : this.networkManager.remotePlayers.get(id)?.name;
+				return `${name || id.slice(-4)} ${score}`;
+			}).join(" · ");
+			if (update.winnerId || update.draw) {
+				if (!this.roomDay?.linked) this.constructionMenu?.logicSystem?.stopConfig?.(true);
+				const winnerName = update.winnerId === this.networkManager.playerId ? this.networkManager.playerName : this.networkManager.remotePlayers.get(update.winnerId)?.name;
+				this.showToast(update.draw ? `Empate por tiempo${scoreText ? ` · ${scoreText}` : ""}` : `¡${winnerName || "Ganador"} gana!${scoreText ? ` · ${scoreText}` : ""}`, "success");
+			} else if (scoreText) {
+				this.showToast(`Marcador · ${scoreText}`, "info");
+			}
 		};
 
 		this.networkManager.onChatMessage = (playerId: any, playerName: any, msg: any) => {
@@ -423,6 +520,7 @@ export class Game {
 					delete configData.screens;
 				}
 			}
+			const hudChanged = JSON.stringify(this.gameConfig?.screens?.hudMotion ?? null) !== JSON.stringify(configData?.screens?.hudMotion ?? null);
 			this.gameConfig = configData;
 
 			if (this.constructionMenu && this.constructionMenu.logicSystem) {
@@ -443,6 +541,10 @@ export class Game {
 			if (this.deathManager) {
 				this.deathManager.reset();
 			}
+			if (hudChanged) this.refreshMotionHud();
+			// Camera profiles may have changed (another creator edited them): re-resolve this player's camera,
+			// unless this client is in the middle of a camera test (the test ends when the creator stops it).
+			if (!this.constructionMenu?.gameConfigPanel?.isTestingCamera?.()) this.playerConfigManager?.refreshRoleCamera?.();
 		};
 
 		this.networkManager.onPlayerConfigUpdate = (configData: any) => {
@@ -605,6 +707,7 @@ export class Game {
 
 		this.character.on("healthChanged", (data: any) => {
 			this.hud.updateHealth(data.current, data.max);
+			this.motionHud?.onHealthChanged(data.current, data.max);
 		});
 		this.character.on("staminaChanged", (data: any) => {
 			this.hud.updateStamina(data.current, data.max);
@@ -665,6 +768,8 @@ export class Game {
 			this.inventoryManager.addItem(floor);
 			this.inventoryManager.addItem(ramp);
 			this.inventoryManager.addItem(tall);
+			// Start with an empty hand: the first click selects what is there instead of building a wall nobody asked for.
+			this.inventoryManager.selectSlot(Math.max(0, this.inventoryManager.slots.indexOf(null)));
 			this.ensureEditorInventoryVisible();
 
 			this.setupEditorUI();
@@ -679,6 +784,9 @@ export class Game {
 			});
 
 			this.objectInspector = new ObjectInspector(this);
+			this.actorDirector = new ActorDirectorView(this);
+			this.actorPanel = new ActorPanel(this);
+			this.actorStudio = new ActorStudio(this);
 			this.editorExplorer = new EditorExplorer(
 				this,
 				this.editorHierarchy,
@@ -712,6 +820,7 @@ export class Game {
 						this.objectInspector.detachAndClear();
 					}
 				}
+				this.actorPanel?.select(activeId ? this.resolveObject3D(activeId) : null);
 				if (this.editorGroupManager?.isCouplingMode?.()) {
 					this.editorGroupManager.updateCouplingVisuals((id: string) => this.resolveObject3D(id));
 				}
@@ -790,6 +899,7 @@ export class Game {
 		}
 
 		this.interaction = new InteractionCoordinator(this);
+		if (this.gameMode === "editor") { this.observerCamera = new ObserverCamera(this); this.editorView = new EditorView(this); this.objectEdits = new ObjectEditRecorder(this); }
 		this.editorGroupManager.interaction = this.interaction;
 		this.cameraController.uiCheckCallback = () => this.interaction.blocksGameplayActions;
 		this.inputManager.movementCheckCallback = () => this.interaction.blocksMovement;
@@ -815,7 +925,7 @@ export class Game {
 
 		const selectEditableObjectFromPointer = (e: MouseEvent) => {
 			const mouse = new THREE.Vector2();
-			if (document.pointerLockElement) {
+			if (document.pointerLockElement || this.actorStudio?.flying || this.editorView?.flying) {
 				mouse.x = 0;
 				mouse.y = 0;
 			} else {
@@ -829,10 +939,42 @@ export class Game {
 
 			const intersects = raycaster.intersectObjects(this.sceneManager.scene.children, true);
 
-			return editableHit(intersects);
+			return editableHit(intersects.filter((h: any) => {
+				let obj = h.object;
+				if (this.actorView?.isCutAway(obj)) return false;
+				while (obj) {
+					if (obj.userData?.ignoreRaycast) return false;
+					if (obj.userData && obj.userData.isEditableMapObject) return this.actorStudio?.active || this.sceneFocus.canPick(obj);
+					obj = obj.parent;
+				}
+				return false;
+			}));
 		};
 
+		// A short right click opens the properties of what is under it.
+		const inspect = (e: MouseEvent) => {
+			const selectResult = selectEditableObjectFromPointer(e);
+			if (selectResult) {
+				const target = selectResult.target;
+				const nodeId = target.userData?.groupId || target.userData?.uuid;
+				if (this.editorExplorer) {
+					if (!this.editorExplorer.isVisible) {
+						this.editorExplorer.show();
+					}
+					this.editorExplorer.switchTab("properties");
+				}
+				if (this.editorSelection && nodeId) {
+					this.editorSelection.selectSingle(nodeId, "scene-right-click");
+				} else if (this.objectInspector) {
+					this.objectInspector.show(target, selectResult.hitPart);
+				}
+				this.updateEditorInteractionMode();
+			}
+		};
+		this.inspectAt = (clientX, clientY) => inspect({ clientX, clientY } as MouseEvent);
+
 		document.addEventListener("mousedown", (e) => {
+			if (this.observerCamera?.active) return;
 			if (e.target !== this.sceneManager.renderer.domElement) return;
 			if (this.interaction?.weaponEquipped || this.interaction?.blocksScene || this.interaction?.isHandled(e)) return;
 
@@ -904,12 +1046,12 @@ export class Game {
 				// Clic izquierdo (e.button === 0):
 				if (e.button === 0) {
 					// Si el cursor está sobre el gizmo o el conector, su respectivo controlador maneja la interacción
-					if (this.interaction?.isGizmoInteracting(e) || this.interaction?.isConnectorInteracting(e)) {
+					if (!this.actorStudio?.flying && (this.interaction?.isGizmoInteracting(e) || this.interaction?.isConnectorInteracting(e))) {
 						return;
 					}
 
 					// Si hay un objeto equipado, la colocación se delega a GameInput sin cerrar el Inspector ni deseleccionar
-					if (this.inventoryManager?.getCurrentItem?.()) {
+					if (!this.actorStudio?.active && this.inventoryManager?.getCurrentItem?.()) {
 						return;
 					}
 
@@ -917,7 +1059,10 @@ export class Game {
 					const selectResult = selectEditableObjectFromPointer(e);
 					if (selectResult) {
 						const target = selectResult.target;
-						const nodeId = target.userData?.groupId || target.userData?.uuid;
+						let nodeId = target.userData?.groupId || target.userData?.uuid;
+						const tree = this.editorGroupManager?.getHierarchy();
+						// Alt picks the exact piece; the Actors Studio always does.
+						if (nodeId && tree && !e.altKey && !this.actorStudio?.active) nodeId = contextualPick(tree, nodeId, this.editorSelection?.getSelectedIds().at(-1) ?? null, e.detail > 1);
 						if (this.editorSelection && nodeId) {
 							if (e.shiftKey) {
 								this.editorSelection.toggle(nodeId, "scene");
@@ -956,6 +1101,7 @@ export class Game {
 		}, { signal: this.inputEvents.signal });
 
 		document.addEventListener("mouseup", (e) => {
+			if (this.observerCamera?.active) { rightMouseDownPos = null; isRightDragActive = false; return; }
 			if (e.button === 2) {
 				if (rightMouseDownPos) {
 					if (isRightDragActive) {
@@ -966,30 +1112,11 @@ export class Game {
 					} else {
 						// Tap corto (<= 6px): inspeccionar y seleccionar objeto bajo el cursor
 						rightMouseDownPos = null;
-						if (this.gameMode === "editor" && !this.interaction?.weaponEquipped) {
-							const selectResult = selectEditableObjectFromPointer(e);
-							if (selectResult) {
-								const target = selectResult.target;
-								const nodeId = target.userData?.groupId || target.userData?.uuid;
-								if (this.editorExplorer) {
-									if (!this.editorExplorer.isVisible) {
-										this.editorExplorer.show();
-									}
-									this.editorExplorer.switchTab("properties");
-								}
-								if (this.editorSelection && nodeId) {
-									this.editorSelection.selectSingle(nodeId, "scene-right-click");
-								} else if (this.objectInspector) {
-									this.objectInspector.show(target, selectResult.hitPart);
-								}
-								this.updateEditorInteractionMode();
-							}
-						}
+						if (this.gameMode === "editor" && !this.interaction?.weaponEquipped) inspect(e);
 					}
 				}
 			}
 		}, { signal: this.inputEvents.signal });
-
 		window.addEventListener("blur", () => {
 			rightMouseDownPos = null;
 			isRightDragActive = false;
@@ -1086,7 +1213,7 @@ export class Game {
 			toast.id = "viper-editor-toast";
 			toast.style.cssText = `
 				position: fixed;
-				bottom: 80px;
+				bottom: 112px;
 				left: 50%;
 				transform: translateX(-50%) translateY(0);
 				padding: 8px 16px;
@@ -1135,12 +1262,26 @@ export class Game {
 	}
 
 	dispose() {
+		this.editorToolStrip?.dispose();
+		this.raceRuntime.reset();
+		this.actorStudio?.dispose();
+		this.actorPanel?.dispose();
+		this.actorDialogue?.dispose();
+		this.actorShots?.dispose();
+		this.actorDirector?.dispose();
+		this.actorSystem.dispose();
 		if (this.isDisposed) return;
 		this.isDisposed = true;
 		this.playSession?.dispose();
 		this.roomMaps?.dispose();
 		this.rimSystem?.dispose();
 		this.interaction?.dispose();
+		this.observerCamera?.dispose();
+		this.observerCamera = null;
+		this.editorView?.dispose();
+		this.objectEdits?.dispose();
+		this.objectEdits = null;
+		this.editorView = null;
 		this.inputEvents.abort();
 		this.inputManager?.dispose();
 		this.cameraController?.dispose();
@@ -1175,6 +1316,8 @@ export class Game {
 		this.fuelZoneSystem?.dispose();
 		this.constructionMenu?.logicSystem?.checkpointEditor?.clear();
 		this.checkpointSystem?.clear();
+		this.platformSession?.dispose();
+		this.platformSession = null;
 		this.emoteWheel?.dispose();
 		this.emoteWheel = null;
 		this.character?.dispose?.();
@@ -1184,6 +1327,8 @@ export class Game {
 			this.activeScreenPlayer.dispose();
 			this.activeScreenPlayer = null;
 		}
+		this.motionHud?.dispose();
+		this.motionHud = null;
 			this.hud?.destroy?.();
 			this.objectInspector?.destroy?.();
 			this.editorExplorer?.dispose?.();
@@ -1205,10 +1350,12 @@ export class Game {
 			"logic-sequence-editor",
 			"game-hud-layer",
 			"aerial-grid-status",
+			"viper-editor-quick",
 			"placement-logic-toolbar",
 			"game-timer-display",
 			"viper-editor-tool-selector",
 			"viper-editor-toast",
+			"viper-observer-view",
 		].forEach((id) => document.getElementById(id)?.remove());
 
 		document.querySelectorAll("[id^='fz-counter-']").forEach((element) => element.remove());
@@ -1240,13 +1387,16 @@ export class Game {
 		if (!platformRoute) { endRouteLoading(); return; }
 		let loadingPlayer: ScreenExperiencePlayer | null = null;
 		let transitionPlayer: ScreenExperiencePlayer | null = null;
+		let join: ReturnType<typeof trackJoin> = null;
 		try {
 			setRouteLoadingStage("Descargando mapa…");
+			const startedAt = performance.now();
 			const map = await loadPlatformMapForRoom(this.roomId);
 			if (this.isDisposed) return;
 			const data = getMapData(map);
 			if (!map || !data) { failRouteLoading(); return; }
 			this.activePlatformMap = map;
+			if (this.gameMode === "play") join = trackJoin(map, startedAt);
 			const screens = normalizeMapScreensConfig((data as any)?.gameConfig?.screens);
 			const { ScreenExperiencePlayer: PlayerClass, resolveScreenPreset } = await import("./managers/screens/ScreenExperiencePlayer");
 			if (this.isDisposed) return;
@@ -1282,8 +1432,18 @@ export class Game {
 				this.playSession.load(progress);
 			} else {
 				this.loadMap(data,progress);
+				if (this.character?.rigidBody) {
+					const spawn = resolveSingleMapSpawn((data as { objects?: unknown }).objects);
+					if (spawn) {
+						const start = this.character.startPosition;
+						start.set(spawn.x, spawn.y, spawn.z);
+						this.character.respawnAt(start);
+					}
+				}
 				equipInitialInventory(this);
 			}
+			// What the server holds for cameras: the camera panel compares against it to show unsaved changes.
+			this.cameraSavedSnapshot = cameraConfigSnapshot((data as any)?.gameConfig, (data as any)?.playerConfig?.profiles);
 			this.constructionMenu?.refreshLogicList?.();
 			// Keep the cover until the world has painted as it will be played: the skybox atlas loads
 			// asynchronously and the camera takes a few frames to reach the player. Read-only, bounded wait.
@@ -1298,6 +1458,8 @@ export class Game {
 				loadingPlayer = null; // ownership transferred to the incoming screen until its crossfade ends
 			}
 			endRouteLoading();
+			join?.done();
+			this.refreshMotionHud();
 			window.dispatchEvent(new CustomEvent("platformMapLoaded", { detail: map }));
 			console.log(`[Maps] Loaded saved map: ${map.name} (${map.slug})`);
 			if (transitionPlayer) await transitionPlayer.play();
@@ -1305,12 +1467,41 @@ export class Game {
 		} catch (err) {
 			console.warn("[Screens] Map presentation failed:", err);
 			if (!this.isDisposed) failRouteLoading();
+			join?.failed();
 		} finally {
 			this.playMapPending=false;
 			loadingPlayer?.dispose();
 			transitionPlayer?.dispose();
 			if (this.activeScreenPlayer === loadingPlayer || this.activeScreenPlayer === transitionPlayer) this.activeScreenPlayer = null;
 			this.interaction?.sync();
+		}
+	}
+
+	/**
+	 * (Re)mounts the map's Viper Motion HUD (`gameConfig.screens.hudMotion`) while playing, or in the editor while
+	 * the round simulation runs. The classic HUD
+	 * stays as the fallback: an invalid or missing composition only means no Motion layer.
+	 */
+	refreshMotionHud() {
+		this.motionHud?.dispose();
+		this.motionHud = null;
+		if (this.isDisposed) return;
+		// Editor: only while the round simulation runs (▶), so building the map is never covered by the HUD.
+		if (this.gameMode === "editor" && !this.constructionMenu?.logicSystem?.configRuntime?.hasStarted) return;
+		const raw = this.constructionMenu?.logicSystem?.gameConfig?.screens ?? this.gameConfig?.screens;
+		const composition = normalizeMapScreensConfig(raw).hudMotion;
+		if (!composition) return;
+		try {
+			const reducedMotion = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+			this.motionHud = new MotionHudLayer(composition, {
+				mapName: this.activePlatformMap?.name ?? "",
+				mode: String(this.gameMode ?? ""),
+				playerName: localStorage.getItem("playerName") ?? "",
+			}, { reducedMotion });
+			if (this.character) this.motionHud.onHealthChanged(this.character.currentHealth, this.character.maxHealth);
+		} catch (error) {
+			console.warn("[MotionHud] Composition not shown, keeping the classic HUD:", error);
+			this.motionHud = null;
 		}
 	}
 
@@ -1424,6 +1615,13 @@ export class Game {
 				this.sceneManager.setRenderDistance(val);
 				renderDistanceVal.textContent = String(val);
 			});
+		}
+
+		const shadowLimit = document.getElementById("graphics-shadows") as HTMLSelectElement | null, effects = document.getElementById("graphics-effects") as HTMLInputElement | null;
+		if (shadowLimit && effects) {
+			shadowLimit.value = this.sceneManager.graphics.shadows; effects.checked = this.sceneManager.graphics.effects;
+			const apply = () => this.sceneManager.setPlayerGraphics({ shadows: shadowLimit.value as any, effects: effects.checked }, this.environmentConfig);
+			shadowLimit.addEventListener("change", apply); effects.addEventListener("change", apply);
 		}
 
 		const camSmoothing = document.getElementById("cam-smoothing") as HTMLInputElement | null;

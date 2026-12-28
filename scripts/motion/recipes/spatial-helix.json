@@ -1,0 +1,5 @@
+{
+  "description": "Instancias 3D en hélice con paleta de colores.",
+  "layers": [{"id":"recipe-helix","type":"spatial","x":50,"y":50,"width":50,"height":60,"spatial":{"primitive":"icosahedron","dimensions":[1,1,1],"position":[0,0,0],"rotation":[0,0,0],"scale":[1,1,1],"instances":{"count":12,"radius":3,"distribution":"helix","palette":{"colors":["#00e5ff","#a855f7"],"mode":"cycle"},"staggerMs":30,"seed":13},"material":"cyan","lighting":"cool"}}],
+  "timeline": [{"target":"recipe-helix","at":0,"duration":5000,"phase":"ambient","properties":{"spatialRotationY":[0,360]},"ease":"linear"}]
+}

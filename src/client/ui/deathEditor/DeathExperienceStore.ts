@@ -66,7 +66,7 @@ export const DEATH_ACTION_LABELS: Record<DeathActionButtonType, string> = {
 	respawn: "Reaparecer",
 	spectate: "Espectar",
 	restart: "Reiniciar",
-	lobby: "Salir al lobby",
+	lobby: "Volver a la sala",
 	spectate_killer: "Ver a tu asesino",
 	switch_loadout: "Cambiar equipamiento",
 	report: "Reportar",

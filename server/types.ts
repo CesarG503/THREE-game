@@ -1,6 +1,7 @@
 import type { DayControl, DaySignal, DayState, MatchPulse, MatchSync } from "./shared/daySync.js"
 import type { WebSocket } from "ws"
 import type { PlayerKilledEvent } from "./game/deathSchema.js"
+import type { ActorClientOp, ActorServerOp } from "./shared/actorNet.js"
 
 // ── Vector Types ──────────────────────────────────
 export interface Vector3 {
@@ -50,6 +51,7 @@ export interface PlayerData {
 
 // ── Extended WebSocket ────────────────────────────
 export interface ExtendedWebSocket extends WebSocket {
+  mapKey?: string
   editorRoot?: string
   editor?: boolean
   matchHidden?: boolean
@@ -58,6 +60,9 @@ export interface ExtendedWebSocket extends WebSocket {
   resumeToken?: string
   playerId?: string
   roomId?: string
+  /** Account behind the player, taken from its session. Null for guests. */
+  userId?: string | null
+  joining?: boolean
 }
 
 // ── Incoming Messages ─────────────────────────────
@@ -91,6 +96,8 @@ export interface JoinRoomMessage extends BaseMessage {
   editor?: boolean
   roomId?: string
   playerName?: string
+  /** Session token, so the server knows the account without trusting an id sent by the client. */
+  token?: string
 }
 
 export interface PlayerUpdateMessage extends BaseMessage {
@@ -179,6 +186,14 @@ export interface PlayerRespawnedMessage extends BaseMessage {
   playerId: string
 }
 
+export interface MatchUpdateMessage extends BaseMessage {
+  type: "matchUpdate"
+  scores: Record<string, number>
+  remainingSeconds: number | null
+  winnerId: string | null
+  draw: boolean
+}
+
 export interface PlayerActionMessage extends BaseMessage {
   type: "playerAction"
   playerId?: string
@@ -234,6 +249,9 @@ export type PaintContact = {
   type:"paintContact"; paintShot:number; ordinal:number; x:number; y:number; z:number;
   nx:number; ny:number; nz:number; floor:boolean; objectId?:string
 }
+/** Characters of the map. See ActorRoom. */
+export type ActorClientMessage = BaseMessage & { type: "actor" } & ActorClientOp
+export type ActorServerMessage = BaseMessage & { type: "actor" } & ActorServerOp
 
 export type IncomingMessage =
   | import("./shared/playRoom.js").StageReady
@@ -260,6 +278,7 @@ export type IncomingMessage =
   | PlayerHitMessage
   | PlayerDiedMessage
   | PlayerRespawnMessage
+  | ActorClientMessage
 
 // ── Outgoing Messages ─────────────────────────────
 export interface WelcomeMessage extends BaseMessage {
@@ -275,6 +294,11 @@ export interface WelcomeMessage extends BaseMessage {
   circuitTestSessions?: boolean
   playerId: string
   playerName: string
+}
+
+export interface JoinRejectedMessage extends BaseMessage {
+  type: "joinRejected"
+  reason: import("./shared/platformContract.js").JoinRejection
 }
 
 export interface GameStateMessage extends BaseMessage {
@@ -308,6 +332,7 @@ export type OutgoingMessage =
   | DaySignal
   | import("./shared/PaintGrid.js").PaintMessage
   | WelcomeMessage
+  | JoinRejectedMessage
   | GameStateMessage
   | GroundItemsSyncMessage
   | PlayerJoinedMessage
@@ -328,3 +353,5 @@ export type OutgoingMessage =
   | SimulationControlMessage
   | PlayerKilledEvent
   | PlayerRespawnedMessage
+  | MatchUpdateMessage
+  | ActorServerMessage

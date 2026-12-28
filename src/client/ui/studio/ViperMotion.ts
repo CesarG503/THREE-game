@@ -29,10 +29,18 @@ export {
 
 export {
 	MOTION_RUNTIME_CONTEXTS,
+	resolveMotionColorRef,
+	resolveMotionColorRefs,
 	MOTION_TRACK_PHASES,
 	MOTION_LIMITS,
+	MOTION_ANCHORS,
+	MOTION_PARTICLE_LAYER_TYPES,
+	MOTION_PARTICLE_SHAPES,
+	MOTION_PARTICLE_ORIGINS,
+	type MotionParticleEmitter,
 	MOTION_TYPES,
 	MOTION_LAYER_TYPES,
+	MOTION_LAYER_COLOR_TAGS,
 	MOTION_CONTEXT_VARIABLES,
 	MOTION_PROPERTIES,
 	MOTION_CAMERA_TARGET,
@@ -40,9 +48,12 @@ export {
 	MOTION_EASE_NAMES,
 	MOTION_EFFECTS,
 	MOTION_FONTS,
+	compileLayerMaskCss,
 	closestMotionFont,
 	upgradeMotionComposition,
 	DEATH_ONLY_LAYER_TYPES,
+	type MotionLayerMask,
+	type MotionLayerColorTag,
 	TEXT_LAYER_TYPES,
 	VOLATILE_VARIABLES,
 	BACKGROUND_RANGES,
@@ -64,6 +75,7 @@ export {
 	contractShapeCount,
 	planShapeMorphs,
 	isMotionStyleKey,
+	isSafeMotionStyleValue,
 	reducedMotionCss,
 } from "../../../../server/shared/viperMotionContract.ts";
 export type {
@@ -88,6 +100,16 @@ export type {
 } from "../../../../server/shared/viperMotionContract.ts";
 
 /** Validates and scopes composition CSS (`scope` is the `#id` of the composition root). */
+/**
+ * Layer fields that only exist on the composition (not on legacy Studio elements). Every place that rebuilds
+ * `motion.layers` from elements must copy them from the previous layer, or masks, mattes, component instances,
+ * vectors and 3D data are silently lost. Single list shared by the Studio, the quick editor and thumbnails.
+ */
+export const MOTION_LAYER_METADATA_KEYS = [
+	"anchor", "keepAspect", "editable", "group", "split", "folder", "colorTag", "locked", "hidden", "mask", "trackMatte", "precompId", "paramOverrides", "assetId", "alt", "fit",
+	"viewBox", "shapes", "gradients", "patterns", "geometry", "spatial", "particles", "life",
+] as const satisfies ReadonlyArray<keyof import("../../../../server/shared/viperMotionContract").MotionLayer>;
+
 export function validateMotionCss(css: string, scope?: string): { css: string; errors: string[] } {
 	const checked = validateContractCss(css, scope);
 	return { css: checked.css, errors: checked.errors };

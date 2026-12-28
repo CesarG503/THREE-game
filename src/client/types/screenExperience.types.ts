@@ -105,11 +105,19 @@ export interface ScreenExperience {
 	motion?: MotionComposition;
 }
 
+/** Slots of `gameConfig.screens` that reference a reusable screen preset by id. */
+export type MapScreenPresetSlot = "loadingPresetId" | "transitionInPresetId" | "transitionOutPresetId";
+
 /** Optional reference from a map's `gameConfig.screens` to reusable screen presets. */
 export interface MapScreensConfig {
 	loadingPresetId?: string;
 	transitionInPresetId?: string;
 	transitionOutPresetId?: string;
+	/**
+	 * Optional Viper Motion composition drawn over the game while playing (context "hud").
+	 * Presentation only: it reads authorized data and events, never game state.
+	 */
+	hudMotion?: MotionComposition;
 }
 
 // ---------------------------------------------------------------------------
@@ -391,6 +399,12 @@ export function normalizeMapScreensConfig(raw: unknown): MapScreensConfig {
 
 	const transitionOutPresetId = cleanRefId(raw.transitionOutPresetId);
 	if (transitionOutPresetId) out.transitionOutPresetId = transitionOutPresetId;
+
+	// An invalid HUD composition is dropped (the map keeps loading); the server rejects it on save.
+	if (raw.hudMotion !== undefined && raw.hudMotion !== null) {
+		const checked = validateMotionJson(raw.hudMotion, { context: "hud" });
+		if (checked.composition) out.hudMotion = checked.composition;
+	}
 
 	return out;
 }

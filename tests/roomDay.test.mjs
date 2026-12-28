@@ -972,3 +972,48 @@ test("automatic track lanes preserve legacy links, manual copies and other track
   assert.equal(clean[3].listen,"teamAll:road:b")
   assert.equal(raceBlocks(clean,"road:b",false).length,2)
 })
+
+test("camera blocks replicate the current view without replaying earlier camera changes", t => {
+  const {day, messages, signals} = graph([
+    {id:"intro",type:"camera_profile",profileId:"sky",next:"wait"},
+    {id:"wait",type:"time_wait",duration:3,next:"reset"},
+    {id:"reset",type:"camera_profile",profileId:"",next:"last"},
+    {id:"last",type:"time_wait",duration:5,next:null},
+    {id:"detached",type:"camera_profile",profileId:"unused"}
+  ]);
+  t.after(()=>day.dispose());
+  const viewer = client(false);
+  const views = [];
+  viewer.game.playerConfigManager = {setSequenceCamera:id=>views.push(id)};
+  const snapshot = day.snapshot(1000);
+  assert.equal(snapshot.flow.cameraProfileId,"sky");
+  viewer.sync.receive(snapshot);
+  viewer.sync.receive(day.snapshot(1500));
+  assert.deepEqual(views,["sky"]);
+  day.tick(3500);
+  for (const m of messages) if (m.patch) viewer.sync.receive(m);
+  assert.deepEqual(views,["sky",null]);
+  assert.equal(day.snapshot(4000).flow.cameraProfileId,null);
+  const late = client(false);
+  late.game.playerConfigManager = viewer.game.playerConfigManager;
+  late.sync.receive(day.snapshot(4000));
+  assert.deepEqual(views,["sky",null]);
+  assert.deepEqual(signals(),[]);
+});
+
+test("legacy camera lists preserve their order and reset on stop", t => {
+  const {day} = graph([
+    {uuid:"old-camera",type:"camera_profile",profileId:"classic"},
+    {uuid:"old-wait",type:"time_wait",duration:10}
+  ]);
+  t.after(()=>day.dispose());
+  const viewer = client(false);
+  const views = [];
+  viewer.game.playerConfigManager = {setSequenceCamera:id=>views.push(id)};
+  const state = day.snapshot(500);
+  assert.equal(state.flow.threads[0].index,1);
+  viewer.sync.receive(state);
+  day.control({action:"stop",revision:state.revision},true,1000);
+  viewer.sync.receive(day.snapshot(1000));
+  assert.deepEqual(views,["classic",null]);
+});

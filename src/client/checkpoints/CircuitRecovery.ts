@@ -1,3 +1,4 @@
+import { byKind } from "../map/byKind";
 import * as THREE from "three";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import { circuits, recoveryPoint, type Point } from "./CheckpointCircuit";
@@ -167,8 +168,7 @@ export class CircuitRecovery {
                 return true;
             }
         }
-        if (!scene.children.some(o => o.userData.mapObjectType === "checkpoint_collision" &&
-            o.userData.logicProperties?.recovery?.enabled)) {
+        if (!byKind(scene.children, "checkpoint_collision", game.animationFrameId).some(o => o.userData.logicProperties?.recovery?.enabled)) {
             if (this.current || this.previous) this.clear();
             return false;
         }

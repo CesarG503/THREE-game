@@ -36,6 +36,7 @@ export function setStoredAuth(auth: StoredAuthSession) {
 	if (typeof localStorage === "undefined") return;
 	localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(auth));
 	localStorage.setItem("playerName", auth.user.displayName || auth.user.username);
+	window.dispatchEvent(new CustomEvent("viper:auth-change"));
 }
 
 export function clearStoredAuth() {

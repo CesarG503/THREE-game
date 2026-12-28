@@ -9,6 +9,7 @@ export interface ArticulatedLimb {
 
 export interface ArticulatedPlayer {
   root: THREE.Group;
+  faceAxis: "-z";
   pelvis: THREE.Group;
   torso: THREE.Mesh;
   head: THREE.Group;
@@ -355,6 +356,8 @@ export class DeathLabScene implements DeathStage {
       equippedWeapon,
       materials: { skin, suit, armor, visor },
       setPose,
+      // The visor is on -z: this mannequin looks the other way from game skins.
+      faceAxis: "-z",
     };
   }
 

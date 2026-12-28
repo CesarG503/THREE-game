@@ -1109,6 +1109,7 @@ export class ScreenExperiencePlayer {
 					context: this.experience.kind === "LOADING" ? "loading" : "transition",
 					variables,
 					reducedMotion: this.reduceMotion,
+					playAudio: true,
 				});
 				renderer.element.style.zIndex = "2";
 				overlay.appendChild(renderer.element);

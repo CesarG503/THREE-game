@@ -1,4 +1,5 @@
 import { DayCycle } from "../platform/dayCycle";
+import { byKind } from "../map/byKind";
 import { LiquidFX } from "../weapons/LiquidFX";
 import { BallisticRibbon } from "../weapons/BallisticRibbon";
 import { ProjectileStep, targetBodies, scoreTarget } from "../weapons/ProjectileStep";
@@ -8,6 +9,7 @@ import { FuegoItem } from "../items/FuegoItem";
 import { EmoteSender } from "../character/emotes/emoteNet";
 import { normalizeGravityOrientation } from "../utils/GravityOrientation";
 import { vehicleUp } from "../vehicles/VehicleGravity";
+import { fadeCharacter } from "../camera/characterFade";
 
 export function setupDebugRender(this: any) {
 	this.debugMesh = new THREE.LineSegments(
@@ -59,11 +61,10 @@ export function setupOrientationGizmo(this: any) {
 export function renderOrientationGizmo(this: any) {
 	if (!this.gizmoScene || !this.gizmoCamera || !this.sceneManager) return;
 	if (this.sceneManager.hasDeathScreenScene?.()) return;
-	if (this.gameMode !== "editor") return;
+	if (this.gameMode !== "editor" || this.actorStudio?.active || this.observerCamera?.active || this.editorView?.active) return;
 
 	const renderer = this.sceneManager.renderer;
-	const width = window.innerWidth;
-	const height = window.innerHeight;
+	const { x: width, y: height } = renderer.getSize(new THREE.Vector2());
 
 	const size = 150;
 	const padding = 10;
@@ -83,11 +84,31 @@ export function renderOrientationGizmo(this: any) {
 	renderer.setViewport(0, 0, width, height);
 }
 
+export function updateEditorVisualAidVisibility(game: any) {
+	const logicSystem = game.constructionMenu?.logicSystem;
+	// The editor world stays inspectable even while its panels are closed.
+	// These helpers disappear only while the authored game is being simulated.
+	const visible = game.gameMode === "editor" && logicSystem?.configRuntime?.isPlaying !== true;
+	const scene = game.sceneManager?.scene;
+	// The reach of a light is drawn only for the selected one: several together cover the whole scene.
+	const selected = game.editorSelection?.getActiveObject?.() ?? null;
+	const cached = game.editorVisualAidVisibilityCache;
+	if (cached?.scene === scene && cached.visible === visible && cached.selected === selected && !game.editorVisualAidsDirty) return visible;
+	scene?.traverse?.((object: any) => {
+		if (object.userData?.isEditorVisualAid) object.visible = visible && (!object.userData.showWhenSelected || object.parent === selected);
+		if (object.userData?.isEditableMapObject && object.userData?.invisible === true) object.visible = visible;
+	});
+	game.editorVisualAidVisibilityCache = { scene, visible, selected };
+	game.editorVisualAidsDirty = false;
+	return visible;
+}
+
 function getEditableMapObjects(game: any, types: string[]) {
 	if (!game.editableMapObjects) {
 		game.editableMapObjects = game.sceneManager.scene.children.filter((obj: any) => obj.userData?.isEditableMapObject);
 	}
-	return game.editableMapObjects.filter((obj: any) => types.includes(obj.userData.mapObjectType));
+	const found = types.map((type) => byKind(game.editableMapObjects, type, game.animationFrameId));
+	return found.length === 1 ? found[0] : found.flat();
 }
 
 function updateMapImpulsePads(game: any) {
@@ -369,7 +390,7 @@ export function animate(this: any) {
 		playerPos = this.sceneManager.camera.position;
 	}
 	if (playerPos && this.sceneManager && typeof this.sceneManager.updateShadowFollow === "function") {
-		this.sceneManager.updateShadowFollow(playerPos);
+		this.sceneManager.updateShadowFollow(this.actorStudio?.active ? this.actorStudio.center : this.observerCamera?.active ? this.observerCamera.center : this.editorView?.active ? this.editorView.center : playerPos);
 	}
 
 	if (this.scopeController && this.character) {
@@ -636,10 +657,17 @@ export function animate(this: any) {
 	remotePlayers?.forEach(player => player.updateRecovery?.(rawDt));
 
 		// Camera Update
-		if (this.logicCameraSystem?.isViewingLogicCamera) {
+		if (this.actorView?.update(rawDt)) {
+			// Drawing a route from above: the player's camera waits exactly as it was.
+			this.emoteCameraDirector?.release();
+		} else if (this.logicCameraSystem?.isViewingLogicCamera && !(this.logicCameraSystem.activeGameplayCamera && (this.deathManager?.isDeathCameraActive || isSpectator))) {
+			this.emoteCameraDirector?.release();
 			this.logicCameraSystem.update(rawDt);
 		} else if (this.deathManager?.isDeathCameraActive) {
 			// The death experience timeline drives the camera at the death point.
+			this.emoteCameraDirector?.release();
+		} else if (!isSpectator && this.emoteCameraDirector?.update()) {
+			// The local player's cinematic emote frames the shot (see EmoteCameraDirector).
 		} else {
 			const isFirstPersonSpec = isSpectator && this.deathManager.currentSpectatorPerspective === "first_person";
 
@@ -667,6 +695,16 @@ export function animate(this: any) {
 				}
 			}
 
+			this.cameraController.pairTargetProvider ??= (from: any) => {
+				let best: any = null, bestDistance = Infinity;
+				this.networkManager?.remotePlayers?.forEach((rp: any) => {
+					const position = rp.currentPosition;
+					if (!position || rp.isDead) return;
+					const distance = position.distanceTo(from);
+					if (distance < bestDistance) { bestDistance = distance; best = position; }
+				});
+				return best;
+			};
 			this.cameraController.update(
 				trackedPosition,
 				trackedRotation,
@@ -676,6 +714,7 @@ export function animate(this: any) {
 				this.inputManager
 			);
 		}
+		if (!this.actorDirector?.active) this.actorShots?.update(rawDt);
 
 	// Fall Death Logic
 	if (!recovering && !this.vehicleSystem?.passengerRecovery && this.environmentConfig && this.environmentConfig.fallDeath && this.character.getPosition().y < this.environmentConfig.fallDeathY) {
@@ -816,6 +855,10 @@ export function animate(this: any) {
 	}
 
 	this.updateMovementLogic(dt);
+	this.raceRuntime?.update(dt);
+	this.actorSystem?.update(dt);
+	this.actorPanel?.update(dt);
+	this.actorDialogue?.update(dt);
 	this.updateCollisionLogic(rawDt);
 	if (!recovering) this.updateButtonInteraction(dt);
 
@@ -1015,22 +1058,47 @@ export function animate(this: any) {
 				if (this.placementManager) this.placementManager.placementGhost.visible = false;
 			}
 		} else if (!this.constructionMenu.isVisible && this.placementManager && this.inventoryManager) {
-			const currentItem = this.inventoryManager.getCurrentItem();
-			const charPos = this.character ? this.character.getPosition() : null;
-			this.placementManager.update(currentItem, this.placementRotationIndex || 0, charPos, this.character.getGravityQuaternion?.());
+			// The hand starts empty, so an item in it is one the creator chose: show where the click will put it.
+			if (this.interaction?.canBuild) {
+				this.ghostWait = (this.ghostWait ?? 0) - rawDt;
+				if (this.ghostWait <= 0) {
+					this.ghostWait = 1 / 30;
+					this.placementManager.update(this.inventoryManager.getCurrentItem(), this.placementRotationIndex || 0, this.character?.getPosition() ?? null, this.character?.getGravityQuaternion?.());
+				}
+			} else this.placementManager.placementGhost.visible = false;
 		}
-	} else if (this.placementManager && this.inventoryManager) {
-		const currentItem = this.inventoryManager.getCurrentItem();
-		const charPos = this.character ? this.character.getPosition() : null;
-		this.placementManager.update(currentItem, this.placementRotationIndex || 0, charPos, this.character.getGravityQuaternion?.());
+	} else if (this.placementManager) {
+		this.placementManager.placementGhost.visible = false;
 	}
 
 	this.updateDebugRender();
+	// Keep editor-only light ranges, camera frusta, and trigger outlines out of
+	// gameplay even when the editor's play-test uses the /editor/:map route.
+	updateEditorVisualAidVisibility(this);
 	this.objectInspector?.updateGizmo?.();
 	this.constructionMenu?.terrainPanel?.worldEditor?.update();
+	// Camera gallery preview: drawn into a corner and copied out before the main frame overwrites it.
+	this.cameraPreviewStage?.render(rawDt);
+	// Resizing the picture is a visible hitch: not while something is being dragged.
+	if (!this.interaction?.state?.endsWith("-drag")) this.sceneManager.updateAdaptiveRenderScale(rawDt);
 	this.sceneManager.renderer.clear();
 	if (this.dayCycle?.linked) this.updateEnvironmentLighting?.();
-	this.sceneManager.update();
+	const cameraPreviewCoversWorld = Boolean(
+		this.cameraPreviewStage?.active &&
+		(this.cameraPreviewStage.usingRuntimeMapScene || this.cameraPreviewStage.usingRuntimeMapCamera) &&
+		this.constructionMenu?.isVisible,
+	);
+	// What a borrowed camera hides (a roof, the owner of the eyes) is only hidden while this frame is drawn.
+	const crowding = !this.actorView?.active && !this.actorShots?.active && !this.emoteCameraDirector?.active && !this.logicCameraSystem?.isViewingLogicCamera && !this.deathManager?.isDeathCameraActive
+		? this.character?.getActiveModelGroup?.() : null;
+	const unfade = fadeCharacter(crowding, crowding && this.cameraController ? this.cameraController.fadeSubject(rawDt) : 1);
+	const unfadeActors = crowding && !this.constructionMenu?.isVisible ? this.actorSystem?.fadeAgainst?.(this.sceneManager.camera.position, rawDt) : null;
+	this.actorView?.beforeRender();
+	this.actorShots?.beforeRender();
+	this.sceneFocus?.beforeRender();
+	try { this.sceneManager.update(cameraPreviewCoversWorld); }
+	finally { this.sceneFocus?.afterRender(); this.actorShots?.afterRender(); this.actorView?.afterRender(); unfadeActors?.(); unfade(); }
+	this.observerCamera?.render(rawDt);
 	this.playSession?.renderPortals();
 	this.roomMaps?.renderPortals();
 	this.renderOrientationGizmo();

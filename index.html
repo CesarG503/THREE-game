@@ -1,10 +1,11 @@
 <!DOCTYPE html>
-<html>
+<html lang="es">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <title>Veta</title>
+    <title>VIPER IO</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect y='4' width='32' height='24' rx='11' fill='%2300d9ff'/%3E%3Cpath d='M7 16h8M11 12v8' stroke='%23060910' stroke-width='3'/%3E%3Ccircle cx='20' cy='19' r='2.2' fill='%23060910'/%3E%3Ccircle cx='25' cy='13.500' r='2.200' fill='%23060910'/%3E%3C/svg%3E">
     <script>
         if (/^\/(play|editor)\/[^/]+/.test(location.pathname) && !/^\/(play|editor)\/[A-Z0-9]{5}\/?$/.test(location.pathname)) {
             document.documentElement.dataset.routeLoading = 'true';
@@ -154,18 +155,18 @@
     <!-- Settings Panel -->
     <div id="overlay"></div>
     <div id="settings-panel">
-        <h2>Configuracion</h2>
+        <h2>Configuración</h2>
 
         <div class="tabs">
             <div class="tab-btn active" data-tab="fp-settings">Primera Persona</div>
             <div class="tab-btn" data-tab="tp-settings">Tercera Persona</div>
             <div class="tab-btn" data-tab="ch-settings">Puntero</div>
-            <div class="tab-btn" data-tab="graphics-settings">Graficos</div>
+            <div class="tab-btn" data-tab="graphics-settings">Gráficos</div>
             <div class="tab-btn" data-tab="char-settings">Personaje</div>
         </div>
 
         <div class="settings-content active" id="fp-settings">
-            <h3>Configuracion Primera Persona</h3>
+            <h3>Configuración Primera Persona</h3>
             <div class="setting-row">
                 <span class="setting-label">Invertir eje X</span>
                 <label class="toggle-switch">
@@ -183,7 +184,7 @@
         </div>
 
         <div class="settings-content" id="tp-settings">
-            <h3>Configuracion Tercera Persona</h3>
+            <h3>Configuración Tercera Persona</h3>
             <div class="setting-row">
                 <span class="setting-label">Desvio Dinamico de Camara</span>
                 <label class="toggle-switch">
@@ -225,7 +226,7 @@
         </div>
 
         <div class="settings-content" id="ch-settings">
-            <h3>Configuracion Puntero</h3>
+            <h3>Configuración Puntero</h3>
             <div class="setting-row">
                 <span class="setting-label">Color Dinamico</span>
                 <label class="toggle-switch">
@@ -251,7 +252,7 @@
         </div>
 
         <div class="settings-content" id="graphics-settings">
-            <h3>Configuracion de Graficos</h3>
+            <h3>Configuración de Gráficos</h3>
             <div class="setting-row">
                 <div class="setting-item">
                     <label>Distancia de Renderizado</label>
@@ -261,10 +262,26 @@
                     </div>
                 </div>
             </div>
+            <div class="setting-row">
+                <span class="setting-label">Sombras</span>
+                <select id="graphics-shadows" class="settings-select" aria-label="Sombras">
+                    <option value="map">Como las pide el mapa</option>
+                    <option value="low">Bajas</option>
+                    <option value="off">Apagadas</option>
+                </select>
+            </div>
+            <div class="setting-row">
+                <span class="setting-label">Efectos de cámara del mapa</span>
+                <label class="toggle-switch">
+                    <input type="checkbox" id="graphics-effects" aria-label="Efectos de cámara del mapa" checked>
+                    <span class="toggle-slider"></span>
+                </label>
+            </div>
+            <p style="font-size:12px;opacity:.75;margin:8px 0 0">Si un mapa va lento, baja las sombras o apaga los efectos. Solo cambia en este equipo; el mapa queda igual.</p>
         </div>
 
         <div class="settings-content" id="char-settings">
-            <h3>Configuracion Personaje</h3>
+            <h3>Configuración Personaje</h3>
             <div class="setting-row">
                 <span class="setting-label">Tipo de Modelo</span>
                 <select id="char-model-type" class="settings-select">
@@ -277,7 +294,7 @@
 
         <div class="settings-section">
             <div class="setting-row">
-                <span class="setting-label">Modo de camara</span>
+                <span class="setting-label">Modo de cámara</span>
                 <span class="camera-mode-display" id="camera-mode-text">Tercera Persona</span>
             </div>
             <label class="mp-checkbox">
@@ -289,10 +306,10 @@
             </label>
         </div>
 
-        <button id="resume-btn">Configurar</button>
+        <button id="resume-btn">Continuar</button>
 
         <div class="controls-hint">
-            Presiona ESC para alternar el menu | TAB para cambiar la camara | Click derecho para rotar
+            ESC abre este menú | TAB cambia la cámara | Clic derecho gira la vista | Mayús + rueda acerca o aleja
         </div>
     </div>
 

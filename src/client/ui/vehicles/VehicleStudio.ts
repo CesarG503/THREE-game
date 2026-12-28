@@ -330,7 +330,10 @@ export class VehicleStudio {
 		const node = this.modelTree.find((n) => n.ref === ref); if (!node) return;
 		const size = node.box.max.map((v, i) => v - node.box.min[i]), at = roundVec(node.box.max.map((v, i) => (v + node.box.min[i]) / 2)), id = `rueda-${Date.now().toString(36)}`;
 		if (Math.max(size[1], size[2]) > Math.min(size[1], size[2]) * 1.6) this.ui?.toast("Esa pieza no es redonda: puede que incluya más que la rueda.");
-		this.draft.edit((d) => { d.definition.wheels = d.definition.wheels.filter((w) => w.node !== ref).slice(0, VEHICLE_LIMITS.wheels - 1); const front = at[2] < 0; d.definition.wheels.push({ id, node: ref, position: at, radius: Math.max(size[1], size[2]) / 2, width: Math.max(0.03, size[0]), steer: front, drive: !front, handbrake: !front, style: "none", color: "#c9d1d9" }); });
+		this.draft.edit((d) => { d.definition.wheels = d.definition.wheels.filter((w) => w.node !== ref).slice(0, VEHICLE_LIMITS.wheels - 1); const front = at[2] < 0, driven = d.definition.wheels.filter((w) => w.drive);
+			// The first front wheel was made to pull because nothing else did: a rear one relieves it.
+			if (!front && driven.length === 1 && driven[0].position[2] < 0) driven[0].drive = false;
+			d.definition.wheels.push({ id, node: ref, position: at, radius: Math.max(size[1], size[2]) / 2, width: Math.max(0.03, size[0]), steer: front, drive: !front, handbrake: !front, style: "none", color: "#c9d1d9" }); });
 		this.setArea("rig"); this.select("wheel", id);
 	}
 

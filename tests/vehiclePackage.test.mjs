@@ -24,3 +24,6 @@ test('a model that was changed, cut or is something else is refused', async () =
   const html = Buffer.from('<script>1</script>'), fake = await files.withModel(text, html.buffer.slice(html.byteOffset, html.byteOffset + html.length)); await assert.rejects(files.packedModel(fake), /dañado/);
   await assert.rejects(files.withModel(text, new ArrayBuffer(26 * 1024 * 1024)), /25 MB/);
 });
+test('a file that is not a vehicle is refused in words anybody understands', () => {
+  for (const raw of ['{ no es', '', '{"hola":1}', '[]', 'null', '7']) assert.throws(() => files.readVehiclePackage(raw), (e) => /VIPER/.test(e.message) && !/JSON|undefined|token|viper-prefab/i.test(e.message), raw);
+});

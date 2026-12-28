@@ -43,7 +43,10 @@ export function documentFrom(object: { originalScale?: { x: number; y: number; z
 	return { definition, logic, ...(Object.keys(extra).length ? { extra } : {}), ...(prefabId ? { prefabId } : {}) };
 }
 export function readVehiclePackage(raw: unknown): VehicleDocument {
-	const { valid, data, error } = PrefabSerializer.validateAndParse(raw);
+	let json: any = raw;
+	if (typeof raw === "string") try { json = JSON.parse(raw); } catch { throw new Error("No se puede leer este archivo: está incompleto o no es un vehículo de VIPER."); }
+	if (json?.format !== "viper-prefab" && json?.format !== "viper-prefab-package") throw new Error("Este archivo no es un vehículo de VIPER.");
+	const { valid, data, error } = PrefabSerializer.validateAndParse(json);
 	if (!valid || !data) throw new Error(error || "El archivo no es un vehículo de VIPER.");
 	const object = data.objects.find((o) => o.type === "motorbike");
 	if (!object) throw new Error("El archivo es un prefab, pero no tiene ningún vehículo.");

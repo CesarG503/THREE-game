@@ -17,7 +17,7 @@ export function grassLOD(distance: number, radius: number, blades: number) {
 }
 const MAX_TILES = 192;
 const MAX_VISIBLE = 128;
-const shaderKeys = new Set(['grassColorA','grassColorB','grassColorSamples','grassBaseDarkness','grassWindSpeed','grassWindSize','grassWindDisplacement','grassUpBias','grassBladesPerPoint','grassClusterRadius','grassHeightMin','grassHeightMax','grassWidthMin','grassWidthMax','grassMaxDistance']);
+const shaderKeys = new Set(['landscapeName','natureByLandscape','treeStyle','ezRatio','natureDensity','foliage','water2','grassColorA','grassColorB','grassColorSamples','grassBaseDarkness','grassWindSpeed','grassWindSize','grassWindDisplacement','grassUpBias','grassBladesPerPoint','grassClusterRadius','grassHeightMin','grassHeightMax','grassWidthMin','grassWidthMax','grassMaxDistance']);
 /** Independently streamed 8m grass tiles. Workers produce roots, GPU instances expand the blades. */
 export class GrassStreaming {
   readonly tiles = new Map<string,Tile>();

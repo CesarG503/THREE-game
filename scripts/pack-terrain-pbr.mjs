@@ -1,6 +1,6 @@
 // node scripts/pack-terrain-pbr.mjs <source-directory>
 // Poly Haven JPGs, named <asset>_{col,arm,nor,disp}.jpg (nor = OpenGL).
-// Pack eight sets as two WebGL2 array textures, with no runtime CDN dependencies.
+// Pack each active set for two WebGL2 array textures, with no runtime CDN dependencies.
 import sharp from 'sharp';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -15,6 +15,8 @@ const layers = [
   ['rock','rock_wall_02',0], ['sand','aerial_beach_01',0],
   ['gravel','rocks_ground_05',4.8], ['mud','brown_mud_03',3.0],
   ['snow','snow_02',1.5], ['vegetation','forrest_ground_01',2.6],
+  ['track','grass_path_2',0], ['scree','rocks_ground_04',3.5],
+  ['dry','brown_mud_dry',2.8], ['cliff','rock_face',4.3], ['dune','coast_sand_01',1.7],
 ];
 const clamp = value => Math.min(255,Math.max(0,Math.round(value)));
 for (const [layer,name,strength] of layers) {

@@ -12,6 +12,25 @@ Abre **E → Config Entorno → Límites y Reglas del Mapa → Montañas y terre
 
 La pala pertenece al editor de mapas. Las ediciones se guardan en `environmentConfig.proceduralTerrain.strokes`, junto con el resto de la receta, y siguen la exportación y sincronización del mapa. Cada corte guarda su centro mundial (`x`, `height`, `z`) y radio. Cambiar de semilla o paisaje conserva esas coordenadas, de modo que una excavación puede quedar enterrada o fuera del nuevo relieve.
 
+## Paisajes y vegetación
+
+El selector conserva las siete recetas originales. Las ocho adicionales funcionan con la misma cuadrícula, edición, semilla y física. Para recorrerlas por primera vez se recomienda una extensión de 100 × 100 m centrada en el origen, con sectores de 32 m y resolución 64. En mapas pequeños algunas formaciones quedan fuera de los límites.
+
+| Paisaje | Qué buscar |
+| --- | --- |
+| Pantano y humedales | Bajíos fangosos, juncos, nenúfares y árboles con raíces expuestas |
+| Sabana | Pradera seca, acacias de copa ancha, charcas y roca rojiza |
+| Campo y praderas | Trigo en hileras, caminos, colinas y río sinuoso |
+| Costa y acantilados | Playa hacia X positivo, frente rocoso hacia X negativo e islotes erosionados |
+| Cuevas y cavernas | Entrada en el origen, bóvedas excavables, estalactitas y cristales junto al río |
+| Mesetas y altiplanos | Cimas planas, estratos, taludes y arbustos dispersos |
+| Bosque templado | Coníferas, árboles de hoja caduca, hojarasca y musgo |
+| Terreno volcánico | Conos, cráteres, ceniza, agujas de basalto y grietas emisivas |
+
+En **Elementos naturales y árboles** elige **Poligonales**, **EZ-Tree** o **Mezcla**. La proporción de mezcla va de 0 a 1 y afecta a los árboles, no al césped ni a las rocas. El mapa guarda las elecciones por paisaje en `natureByLandscape`. Los lugares sin árboles, como el interior de las cuevas, mantienen sus elementos propios. Las recetas clásicas sin arbolado mantienen su distribución de origen mientras no personalices los elementos. Al cambiar el estilo o la densidad, se reconstruyen únicamente las instancias, en una cola separada de la malla y los colisionadores.
+
+En **Agua y costas**, Water2 añade reflejos y refracción. El campo y las cuevas tienen una cascada en la orilla derecha cerca de Z = −16 m. Para encontrarla, desde el origen sigue el cauce hacia Z negativo. Se oculta al secar el cauce o quitar su apoyo. El agua se ajusta al nivel configurado y las pinceladas. La corriente y la lava son efectos visuales, sin simulación hidráulica, daño ni desplazamiento del personaje.
+
 ## Volumen, regeneración y física
 
 - `TerrainField.ts` genera el relieve con Perlin, fBm, crestas y amortiguación por pendiente. El valle añade un sendero sinuoso y terrazas. La densidad es positiva en suelo sólido. A la altura base menos Y se le restan volúmenes esféricos mediante el mínimo con la distancia firmada de cada corte.
@@ -20,10 +39,14 @@ La pala pertenece al editor de mapas. Las ediciones se guardan en `environmentCo
 - `ProceduralTerrain.ts` mantiene sectores cerca del jugador y la cámara. Un golpe de pala invalida solo sectores cercanos al corte. Cada sector conserva su malla y su colisión hasta sustituirlas juntas. Un parche temporal de Rapier evita caídas mientras se carga el suelo bajo el jugador. La consulta de altura usa la intersección superior de los mismos triángulos.
 - `TerrainMaterial.ts` mezcla ocho pesos normalizados por pendiente, humedad, costa, sendero, nieve, tierra expuesta y trazos. La proyección triplanar usa coordenadas del mundo y dos texturas de arreglo con mipmaps. El color de cada capa se ajusta en **Materiales PBR y biomas**.
 - `GrassStreaming.ts` distribuye la grama en sectores de 8 m. Cerca del jugador cada hoja usa tres triángulos y se curva con el viento. A partir de 12 m o del 44 % del radio, lo que ocurra primero, cada sector usa hasta cinco triángulos por mata. Al final del radio se desvanece la geometría y queda la textura. Los sectores fuera de cámara pueden conservarse en caché sin dibujarse. Si el worker falla, las raíces se calculan por filas en el hilo principal.
-- `ValleyFoliage.ts` agrupa por instancia árboles, arbustos, flores y rocas. Son elementos decorativos sin colisión propia. La iluminación, la niebla y la muerte por caída dependen de la configuración del mapa. El agua es visual y no añade natación.
+- `BiomeProfiles.ts` define el relieve y los materiales de cada zona. En las cuevas se resta un volumen entre suelo y bóveda antes de aplicar los cortes de la pala. El agua y los minerales se colocan en el piso interior. La consulta normal de altura conserva la superficie superior.
+- `NaturalElements.ts` distribuye instancias por semilla y conserva la distribución de `ValleyFoliage.ts`. `NatureShapes.ts` usa curvas Catmull-Rom con tubos afilados para ramas, raíces y juncos. `TreePrototypes.ts` genera dos niveles de detalle a partir de cada esqueleto de EZ-Tree y crea localmente la máscara de las hojas. Son elementos decorativos sin colisión propia. La iluminación y la niebla dependen del mapa.
+- `TerrainWater.ts` comparte un par de capturas de 384 × 384 por cámara y actualización entre los sectores visibles. El mapa de flujo y las partículas usan la tangente y el recorrido de la misma spline que excava el río. Un plano vertical curvado con sombreador animado y espuma simula la cascada. Desactiva Water2 para volver al agua sencilla.
 
 ## Texturas y verificación
 
-Los 16 WebP locales están en `public/assets/textures/terrain/`. Consulta `SOURCES.md` en esa carpeta para conocer la procedencia y el empaquetado. No se descargan recursos externos durante la partida.
+Los 26 WebP locales de 13 conjuntos están en `public/assets/textures/terrain/`. Consulta `SOURCES.md` en esa carpeta para conocer la procedencia y el empaquetado. Cada perfil usa ocho capas PBR simultáneas. No se descargan recursos externos durante la partida.
+
+El código de [EZ-Tree](https://github.com/dgreenheck/ez-tree/tree/dcf309bd86bd521083d9c70f01f2de45fdc7c457/src/lib) de Daniel Greenheck está en `src/client/vendor/ez-tree` con su licencia MIT. Se incluye también el aviso en `public/assets/licenses/ez-tree.txt`. Se usa el generador directamente con Three.js del proyecto, sin cargar la aplicación de demostración.
 
 Ejecuta `node --test tests/terrain-sculpt.test.mjs` para comprobar trazos, cavidades, uniones, capas, LOD, colisiones y regeneración. Usa `npm run typecheck` para validar el proyecto.

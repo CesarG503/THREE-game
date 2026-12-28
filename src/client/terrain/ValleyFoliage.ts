@@ -5,12 +5,12 @@ import { terrainSurface } from './TerrainVolume';
 import type { TerrainField } from './TerrainField';
 import type { TerrainBounds } from './TerrainSettings';
 
-type Kind = 'fir'|'tree'|'bush'|'stone'|'flowers';
-type Instance = {x:number; y:number; z:number; size:number; angle:number; tint:THREE.Color};
+export type ValleyKind = 'fir'|'tree'|'bush'|'stone'|'flowers';
+export type Instance = {x:number; y:number; z:number; size:number; angle:number; tint:THREE.Color};
 const tau = Math.PI * 2;
 
 /** Irregular, faceted rings used for broken ledges and drooping fir boughs. */
-function rings(n:number, rows:number[][], seed:number) {
+export function rings(n:number, rows:number[][], seed:number) {
   const vertices:number[] = [], indices:number[] = [];
   for (let j=0; j<rows.length; j++) for (let i=0; i<n; i++) {
     const a=tau*i/n, k=j*n+i, next=j*n+(i+1)%n;
@@ -26,7 +26,7 @@ function rings(n:number, rows:number[][], seed:number) {
   return geo;
 }
 
-function prototype(kind:Kind) {
+export function valleyShape(kind:ValleyKind) {
   const parts: THREE.BufferGeometry[] = [];
   const add = (source:THREE.BufferGeometry, color:number, x:number,y:number,z:number, sx=1,sy=1,sz=1, tilt=0, spin=0) => {
     const g=source.index ? source.toNonIndexed() : source;
@@ -77,18 +77,11 @@ function prototype(kind:Kind) {
   return result;
 }
 
-/** Decorative instances only. The density field and its collision mesh remain authoritative. */
-export class ValleyFoliage {
-  constructor(private stoneMaterial:THREE.Material) {}
-  private material = new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.87,side:THREE.DoubleSide});
-  private shapes = new Map<Kind,THREE.BufferGeometry>();
-  build(field:TerrainField, bounds:TerrainBounds) {
-    const out: THREE.InstancedMesh[] = [];
+// This is the original valley scatter pass. Its random sequence and default grid are retained.
+export function valleyInstances(field:TerrainField, bounds:TerrainBounds) {
     const s = field.settings;
-    if (!s.foliage || !s.valley) return out;
-    const batches = new Map<Kind,Instance[]>();
-
-    const gap = Math.max(2.2,s.chunkSize/25);
+    const batches = new Map<ValleyKind,Instance[]>();
+    const gap = Math.max(2.2,s.chunkSize/25)/Math.sqrt(s.natureDensity);
     for(let iz=Math.floor(bounds.minZ/gap);iz*gap<bounds.maxZ;iz++) for(let ix=Math.floor(bounds.minX/gap);ix*gap<bounds.maxX;ix++){
       const rand = (id:number)=>grassHash(ix,iz,s.seed+id);
       const x=(ix+rand(10))*gap, z=(iz+rand(11))*gap;
@@ -100,7 +93,7 @@ export class ValleyFoliage {
       if((s.waterEnabled&&p.water>0.1&&y<s.waterLevel+0.3)||(s.snowEnabled&&y>s.snowLine+s.snowBlend))continue;
       if(field.cutsAt(x,z).some(c=>Math.hypot(x-c.x,y-c.height,z-c.z)<c.radius+1.8))continue;
       const t=rand(4), slope=Math.hypot(dx,dz);
-      let kind: Kind, size:number;
+      let kind: ValleyKind, size:number;
       if (slope>1.18 && t<0.43 && lateral>9 && lateral<26) {
         kind='stone'; size=1.05+rand(5)*1.44;
       } else if (slope<0.74 && field.grassDensity(x,z,slope,bounds,p)>0.24) {
@@ -117,30 +110,5 @@ export class ValleyFoliage {
       if(!batches.has(kind))batches.set(kind,[]);
       batches.get(kind)!.push({x:x+dx*sink,y:y-(kind==='bush'?0.22:0),z:z+dz*sink,size,angle:tau*rand(8),tint});
     }
-    const obj=new THREE.Object3D();
-    for(const [kind,items] of batches) {
-      if(!this.shapes.has(kind))this.shapes.set(kind,prototype(kind));
-      const mesh = new THREE.InstancedMesh(this.shapes.get(kind)!,kind==='stone'?this.stoneMaterial:this.material,items.length);
-      items.forEach((item,i)=>{
-        obj.position.set(item.x,item.y,item.z);
-        obj.rotation.y=item.angle;
-        obj.scale.setScalar(item.size);
-        obj.updateMatrix();
-        mesh.setMatrixAt(i,obj.matrix);
-        mesh.setColorAt(i,item.tint);
-      });
-      mesh.name=kind;
-      mesh.userData.ignorePlacementRaycast=true;
-      mesh.raycast=()=>{};
-      mesh.castShadow=kind!=='flowers';
-      mesh.receiveShadow=true;
-      out.push(mesh);
-    }
-    return out;
-  }
-  dispose(){
-    for (const shape of this.shapes.values()) shape.dispose();
-    this.shapes.clear();
-    this.material.dispose();
-  }
+    return batches;
 }

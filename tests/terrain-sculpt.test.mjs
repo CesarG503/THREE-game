@@ -40,7 +40,7 @@ const terrainTest = (title, run) => test(title, async () => {
   const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
   try {
     const api = {};
-    for (const name of ['TerrainSettings','TerrainField','TerrainVolume','GrassTileData','GrassStreaming','ProceduralTerrain']) {
+    for (const name of ['TerrainSettings','TerrainField','TerrainVolume','GrassTileData','GrassStreaming','ProceduralTerrain','TerrainMaterial','NaturalElements','BiomeProfiles','TerrainWater']) {
       Object.assign(api, await server.ssrLoadModule('/src/client/terrain/' + name + '.ts'));
     }
     await run(api);
@@ -156,4 +156,258 @@ terrainTest('a shovel stroke updates the mesh and Rapier locally, then regenerat
     assert.equal(world.colliders.len(),0);
     world.free();
   }
+});
+
+terrainTest('legacy landscapes keep their defaults and each added biome is deterministic, paintable and excavable', async ({
+  TERRAIN_PRESETS, BIOMES, normalizeTerrain, TerrainField, terrainMaps, terrainSurface
+})=>{
+  const {readFile}=await import('node:fs/promises');
+  const presets=Object.values(TERRAIN_PRESETS);
+  assert.equal(presets.length,15);
+  const names=new Set(), maps=new Set();
+  for(const recipe of presets.slice(0,7)){
+    const s=normalizeTerrain(recipe);
+    assert.equal(s.biome,'classic');
+    assert.equal(s.treeStyle,'polygon');
+    assert.equal(s.water2,false);
+  }
+  assert.equal(normalizeTerrain({biome:'other',treeStyle:'other'}).biome,'classic');
+  for(const recipe of presets.slice(7)){
+    const settings=normalizeTerrain({...recipe,enabled:true});
+    const f=new TerrainField(settings);
+    const other=new TerrainField(normalizeTerrain({...settings,seed:8428}));
+    const clone=new TerrainField(normalizeTerrain(JSON.parse(JSON.stringify(settings))));
+    const heights=[];
+    for(let z=-36;z<36;z+=3) for(let x=-36;x<36;x+=3) {
+      const p=f.sample(x,z), w=f.weights(x,p.height,z,Math.abs(Math.sin(x)));
+      assert.equal(p.height,clone.height(x,z));
+      assert.ok(w.every(v=>Number.isFinite(v)&&v>=-1e-7));
+      assert.ok(Math.abs(w.reduce((a,b)=>a+b,0)-1)<1e-6);
+      heights.push(p.height);
+    }
+    assert.ok(Math.max(...heights)-Math.min(...heights)>2);
+    names.add(heights.join('/'));
+    assert.notEqual(f.height(19,-10),other.height(19,-10));
+    const cut=new TerrainField(normalizeTerrain({...settings,strokes:[dig(0,0,settings.spawnHeight)]}));
+    assert.ok(terrainSurface(cut,null,0,0).height<settings.spawnHeight-1);
+    const paint=new TerrainField(normalizeTerrain({...settings,strokes:[{tool:'sand',x:0,z:0,radius:4,strength:12,height:0}]}));
+    assert.equal(paint.weights(0,1,0,0)[3],1);
+    terrainMaps(settings).forEach(m=>maps.add(m));
+  }
+  assert.equal(names.size,BIOMES.length-1);
+  assert.equal(maps.size,13);
+  for (const name of maps) for(const type of ['color-ao','normal-roughness']) {
+    const data=await readFile('public/assets/textures/terrain/'+name+'-'+type+'.webp');
+    assert.equal(data.toString('ascii',8,12),'WEBP');
+  }
+});
+
+terrainTest('caverns have a connected walkable mouth, solid roof, underground channel and matching sector boundaries', ({
+  TERRAIN_PRESETS, normalizeTerrain, TerrainField, caveSection, terrainSurface, riverX, buildTerrainVolume
+})=>{
+  const settings=normalizeTerrain(TERRAIN_PRESETS['Cuevas y cavernas']);
+  const field=new TerrainField(settings);
+  for(let z=0;z>=-32;z-=0.5){
+    const x=riverX(settings,z)-3.75;
+    const section=caveSection(settings,x,z);
+    assert.ok(section);
+    const y=terrainSurface(field,null,x,z,section.floor+1.5).height;
+    assert.ok(y>settings.waterLevel && field.density(x,y+1.65,z)<0);
+  }
+  const seam=(minX,maxX)=>{
+    const mesh=finish(buildTerrainVolume(field,{minX,maxX,minZ:-26,maxZ:-12}));
+    const list=[];
+    for(let i=0;i<mesh.positions.length;i+=3) if(mesh.positions[i]===0) {
+      list.push([...mesh.positions.subarray(i,i+3),...mesh.normals.subarray(i,i+3)]);
+    }
+    return list.sort((a,b)=>a[2]-b[2]||a[1]-b[1]);
+  };
+  const points=seam(-4,0);
+  assert.deepEqual(points,seam(0,4));
+  assert.ok(points.some(p=>p[4]<-0.5));
+  const z=-23, x=Math.round(riverX(settings,z)*2)/2;
+  const {floor,roof}=caveSection(settings,x,z);
+  assert.ok(floor<0 && roof>4);
+  assert.ok(field.density(x,roof+0.35,z)>0);
+  const mesh=finish(buildTerrainVolume(field,{minX:x-1,maxX:x+1,minZ:z-1,maxZ:z+1}));
+  assert.ok(mesh.waterInfo[24]<0 && mesh.waterIndices.length);
+  assert.ok(terrainSurface(field,null,x,z).height>roof);
+  assert.ok(Math.abs(terrainSurface(field,null,x,z,2).height-floor)<1e-6);
+  const dug=new TerrainField(normalizeTerrain({...settings,strokes:[dig(x,z,roof)]}));
+  assert.ok(dug.density(x,roof+0.35,z)<0);
+  assert.equal(terrainSurface(dug,null,x,z,2).height,terrainSurface(field,null,x,z,2).height);
+});
+
+terrainTest('natural elements use reproducible instanced trees, crops and roots with independent LOD', async ({
+  TERRAIN_PRESETS, normalizeTerrain, TerrainField, NaturalElements
+})=>{
+  const THREE=await import('three');
+  const stone=new THREE.MeshStandardMaterial();
+  const nature=new NaturalElements(stone);
+  const bounds={minX:-21,maxX:21,minZ:-21,maxZ:21};
+  const build=(name,options={})=>finish(nature.build(new TerrainField(normalizeTerrain({...TERRAIN_PRESETS[name],...options})),bounds));
+  const names=['Pantano y humedales','Sabana','Campo y praderas','Costa y acantilados','Cuevas y cavernas','Mesetas y altiplanos','Bosque templado','Terreno volcánico'];
+  const expected=[['roots','reeds','lily'],['acacia'],['wheat'],['stone'],['crystals','stalactite'],['bush'],['litter','moss'],['basalt']];
+  for(const [i,name] of names.entries()){
+    const meshes=build(name);
+    assert.ok(expected[i].every(k=>meshes.some(m=>m.name===k)),name);
+    for(const mesh of meshes) {
+      assert.ok(mesh.isInstancedMesh && mesh.count>0);
+      assert.ok(mesh.geometry.attributes.position.array.every(Number.isFinite));
+      mesh.dispose();
+    }
+  }
+  for(const style of ['polygon','mixed','ez']){
+    const cfg=normalizeTerrain({...TERRAIN_PRESETS['Valle de montaña'],treeStyle:style});
+    const group=build('Valle de montaña',{treeStyle:style});
+    const ez=group.find(m=>m.name.endsWith('-leaves'));
+    assert.equal(Boolean(ez),style!=='polygon');
+    assert.equal(group.some(m=>['tree','fir'].includes(m.name)),style!=='ez');
+    if(ez){
+      const near=ez.geometry;
+      nature.update(ez,38,cfg);
+      assert.ok(ez.visible && ez.geometry.index.count<near.index.count);
+      nature.update(ez,120,cfg);
+      assert.ok(!ez.visible);
+      nature.update(ez,0,cfg);
+      assert.equal(ez.geometry,near);
+    }
+    group.forEach(m=>m.dispose());
+  }
+  assert.deepEqual(build('Bosque templado',{foliage:false}),[]);
+  nature.dispose();
+  stone.dispose();
+});
+
+terrainTest('one Water2 capture pair serves all wet sectors and foam follows the spline and water mask',async ({
+  TERRAIN_PRESETS,normalizeTerrain,TerrainField,TerrainWater,riverX,buildTerrainVolume,RIVER_PERIOD
+})=>{
+  const THREE=await import('three');
+  for(const name of ['Campo y praderas','Cuevas y cavernas']) {
+    const s=normalizeTerrain({...TERRAIN_PRESETS[name],enabled:true});
+    const field=new TerrainField(s), parent=new THREE.Group(), water=new TerrainWater(parent);
+    water.configure(field,null);
+    const patches=[-25,-15].map(minZ=>{
+      const m=finish(buildTerrainVolume(field,{minX:-15,maxX:20,minZ,maxZ:minZ+10}));
+      const geo=new THREE.BufferGeometry();
+      geo.setAttribute('position',new THREE.Float32BufferAttribute(m.waterPos,3));
+      geo.setAttribute('terrainWater',new THREE.Float32BufferAttribute(m.waterInfo,2));
+      geo.setIndex(m.waterIndices);
+      return water.sector(geo,null);
+    });
+    assert.equal(patches[0].material,patches[1].material);
+    assert.ok(patches.every(m=>m.visible&&m.geometry.hasAttribute('uv')));
+    const mat=patches[0].material;
+    assert.ok(mat.uniforms.tFlowMap.value.isDataTexture);
+    assert.ok(mat.uniforms.tReflectionMap.value.renderTarget);
+    assert.ok(mat.uniforms.tRefractionMap.value.renderTarget);
+    assert.ok(mat.fragmentShader.includes('shore.y < 0.05'));
+    assert.equal(riverX(s,1),riverX(s,RIVER_PERIOD+1));
+    water.update(0.05,{x:0,z:0},()=>true);
+    const camera=new THREE.PerspectiveCamera(60,1,0.05,300);
+    camera.position.set(0,8,3);
+    camera.lookAt(0,0,-10);
+    camera.updateMatrixWorld();parent.updateMatrixWorld();
+    let calls=0;
+    const renderer={
+      xr:{enabled:false},shadowMap:{autoUpdate:true},state:{buffers:{depth:{setMask(){}}}},
+      getRenderTarget(){return null;},setRenderTarget(){},
+      render(_scene,virtualCamera){
+        calls++;
+        assert.equal(water.group.visible,false);
+        assert.ok(virtualCamera.projectionMatrix.elements.every(Number.isFinite));
+      }
+    };
+    for(const patch of patches) patch.onBeforeRender(renderer,parent,camera);
+    assert.equal(calls,2);
+    assert.equal(water.group.visible,true);
+    assert.ok(mat.fragmentShader.includes('vec3 submerged'));
+    const foam=water.group.getObjectByName('Espuma de corriente');
+    assert.ok(foam.geometry.drawRange.count>44);
+    assert.ok(water.group.getObjectByName('Cascada').visible);
+    water.configure(new TerrainField(normalizeTerrain({...s,strokes:[{tool:'dry',x:0,z:0,height:0,radius:500,strength:10}]})),null);
+    assert.equal(water.group.getObjectByName('Cascada'),undefined);
+    water.update(0.05,{x:0,z:0},()=>false);
+    assert.equal(foam.geometry.drawRange.count,0);
+    patches.forEach(m=>m.geometry.dispose());
+    water.dispose();
+    assert.equal(parent.children.length,0);
+  }
+});
+
+terrainTest('switching vegetation keeps collider identity, saves choices and restores them per landscape', async ({
+  applyLandscape,ProceduralTerrain,normalizeTerrain
+})=>{
+  const THREE=await import('three');
+  const {default:RAPIER}=await import('@dimforge/rapier3d-compat');
+  await RAPIER.init();
+  const world=new RAPIER.World({x:0,y:-9.81,z:0});
+  const terrain=new ProceduralTerrain(new THREE.Scene(),world);
+  const focus=new THREE.Vector3();
+  const drain=settings=>{
+    const changed=terrain.configure(settings,{mapSizeX:40,mapSizeZ:40});
+    let ticks=0;
+    do {
+      terrain.update(focus,focus,1/60);
+      assert.ok(++ticks<1500);
+    }while(terrain.stats.pendingSectors||terrain.stats.pendingNature);
+    world.step();
+    return changed;
+  };
+  try {
+    const name='Bosque templado';
+    const s=applyLandscape(normalizeTerrain(),name);
+    s.grassEnabled=false;
+    assert.ok(drain(s));
+    const old=[...terrain.chunks.values()].map(c=>[c.mesh,c.collider]);
+    const choice={treeStyle:'ez',ezRatio:0.74,natureDensity:0.7};
+    const next={...s,...choice,natureByLandscape:{[name]:choice}};
+    assert.equal(drain(next),false);
+    const list=[...terrain.chunks.values()];
+    assert.ok(list.some(chunk=>chunk.foliage.some(m=>m.name.startsWith('ez-'))));
+    list.forEach((c,i)=>{assert.equal(c.mesh,old[i][0]);assert.equal(c.collider,old[i][1]);});
+    const savanna=applyLandscape(normalizeTerrain(JSON.parse(JSON.stringify(next))),'Sabana');
+    assert.equal(savanna.treeStyle,'polygon');
+    const forest=applyLandscape(savanna,name);
+    assert.equal(forest.treeStyle,'ez');
+    assert.equal(forest.natureDensity,0.7);
+    assert.equal(forest.ezRatio,0.74);
+    drain({...next,foliage:false});
+    assert.ok(list.every(c=>c.foliage.length===0));
+  } finally {terrain.dispose();world.free();}
+});
+
+terrainTest('Rapier detects both cavern surfaces and follows a cut to the ceiling without losing the floor',async ({
+  applyLandscape,ProceduralTerrain,normalizeTerrain
+})=>{
+  const THREE=await import('three');
+  const {default:RAPIER}=await import('@dimforge/rapier3d-compat');
+  await RAPIER.init();
+  const world=new RAPIER.World({x:0,y:-9.81,z:0});
+  const terrain=new ProceduralTerrain(new THREE.Scene(),world);
+  const s=applyLandscape(normalizeTerrain(),'Cuevas y cavernas');
+  const p=new THREE.Vector3(0.17,3.5,-15.2);
+  const probe=strokes=>{
+    terrain.configure({...s,strokes},{mapSizeX:32,mapSizeZ:40});
+    let ticks=0;
+    do {terrain.update(p,p,1/60);assert.ok(++ticks<1200);} while(terrain.stats.pendingSectors||terrain.stats.pendingNature);
+    world.step();
+    const meshes=[...terrain.chunks.values()].map(c=>c.mesh);
+    return [-1,1].map(direction=>{
+      const dir=new THREE.Vector3(0,direction,0);
+      const physics=world.castRay(new RAPIER.Ray(p,dir),30,true);
+      const hit=new THREE.Raycaster(p,dir).intersectObjects(meshes,false)[0];
+      assert.ok(physics && hit);
+      assert.ok(Math.abs(physics.timeOfImpact-hit.distance)<0.0001);
+      return hit.point.y;
+    });
+  };
+  try {
+    const [floor,ceiling]=probe([]);
+    assert.ok(ceiling-floor>4);
+    const [bottom,top]=probe([dig(p.x,p.z,ceiling,1.5)]);
+    assert.ok(top-ceiling>1.1);
+    assert.equal(floor,bottom);
+    assert.deepEqual(probe([]),[floor,ceiling]);
+  } finally {terrain.dispose();world.free();}
 });

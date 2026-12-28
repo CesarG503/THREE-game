@@ -1,5 +1,5 @@
 import { TerrainWorldEditor } from '../terrain/TerrainWorldEditor';
-import { DEFAULT_TERRAIN, TERRAIN_PRESETS, minimumShovelRadius, normalizeTerrain, terrainBounds } from '../terrain/TerrainSettings';
+import { applyLandscape, DEFAULT_TERRAIN, TERRAIN_PRESETS, minimumShovelRadius, normalizeTerrain, terrainBounds } from '../terrain/TerrainSettings';
 import type { TerrainSettings, TerrainTool } from '../terrain/TerrainSettings';
 import { terrainSurface } from '../terrain/TerrainVolume';
 import { TerrainField, TERRAIN_LAYERS } from '../terrain/TerrainField';
@@ -7,6 +7,8 @@ import { TerrainField, TERRAIN_LAYERS } from '../terrain/TerrainField';
 const controlStyle = 'background:#172329;color:#e5f1ee;border:1px solid #456059;border-radius:5px;padding:6px;min-width:0;';
 export class TerrainPanel {
   readonly element = document.createElement('section');
+  private landscapeHint = document.createElement('p');
+  private preset = document.createElement('select');
   private controls = new Map<keyof TerrainSettings, HTMLInputElement | HTMLSelectElement>();
   private settings = normalizeTerrain();
   private undo: TerrainSettings[] = [];
@@ -39,10 +41,11 @@ export class TerrainPanel {
     this.text(this.element, 'Marching Cubes · Malla 3D por sectores, colisiones y ocho materiales PBR. La semilla reproduce el paisaje.');
     this.boolean(this.element, 'enabled', 'Activar terreno procedural');
     const presets = document.createElement('div'); presets.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
-    const preset = document.createElement('select'); preset.style.cssText = controlStyle; preset.setAttribute('aria-label', 'Paisaje predefinido');
+    const preset = this.preset; preset.style.cssText = controlStyle; preset.setAttribute('aria-label', 'Paisaje predefinido');
     Object.keys(TERRAIN_PRESETS).forEach(name => preset.add(new Option(name, name))); presets.append(preset);
-    this.button(presets, 'Aplicar paisaje', () => this.commit({ ...DEFAULT_TERRAIN, ...TERRAIN_PRESETS[preset.value], enabled: true, mode: this.settings.mode, width: this.settings.width, depth: this.settings.depth, centerX: this.settings.centerX, centerZ: this.settings.centerZ, seed: this.settings.seed, strokes: this.settings.strokes }));
-    this.element.append(presets);
+    this.button(presets, 'Aplicar paisaje', () => this.commit(applyLandscape(this.settings,preset.value)));
+    this.landscapeHint.style.cssText='font-size:12px;line-height:1.5;color:#b4cfc1;margin:0;';
+    this.element.append(presets,this.landscapeHint);
     const shovel = this.button(presets,'Probar pala 3D',()=>{
       this.refresh();
       if(!this.settings.enabled) this.patch({enabled:true});
@@ -81,6 +84,7 @@ export class TerrainPanel {
     this.number(relief, 'spawnHeight', 'Altura de zona plana', -2000, 2000, 1);
     const water = this.section('Agua y costas');
     this.boolean(water, 'waterEnabled', 'Mostrar agua');
+    this.boolean(water, 'water2', 'Water2 · reflejos, refracción y flujo');
     this.select(water, 'waterMode', 'Distribución del agua', [['sea','Inundar bajo el nivel del agua'],['painted','Solo zonas pintadas']]);
     this.number(water, 'waterLevel', 'Nivel del agua', -2000, 2000, 0.5);
     this.number(water, 'shoreWidth', 'Transición de la costa', 0.1, 100, 0.5);
@@ -101,9 +105,14 @@ export class TerrainPanel {
     this.color(biomes, 'grassColor', 'Color de césped'); this.color(biomes, 'rockColor', 'Color de roca');
     this.color(biomes, 'sandColor', 'Color de arena'); this.color(biomes, 'snowColor', 'Color de nieve');
     this.text(biomes, 'La pendiente se expresa como subida / distancia horizontal. Los pinceles de bioma permiten corregir la distribución automática.');
+    const nature = this.section('Elementos naturales y árboles');
+    this.boolean(nature, 'foliage', 'Generar elementos naturales');
+    this.select(nature, 'treeStyle', 'Árboles', [['polygon','Poligonales'],['mixed','Mezcla'],['ez','EZ-Tree']]);
+    this.number(nature, 'ezRatio', 'Proporción de EZ-Tree en la mezcla', 0, 1, 0.05);
+    this.number(nature, 'natureDensity', 'Densidad de elementos', 0, 2, 0.1);
+    this.text(nature, 'El mapa recuerda la mezcla y la densidad de cada paisaje. El valor 0,5 reparte los árboles aproximadamente por igual. El césped se ajusta por separado.');
     const grassSec = this.section('Grama procedural');
     this.boolean(grassSec, 'grassEnabled', 'Activar grama procedural 3D');
-    this.boolean(grassSec, 'foliage', 'Árboles, arbustos, flores y rocas del valle');
     this.text(grassSec, 'Distribuye grama animada por todo el terreno respetando orillas, pendientes, nieve y claros naturales. Usa los pinceles "Pintar césped" o "Quitar grama" para editar zonas a mano.');
     this.text(grassSec, 'Cerca del jugador crecen hojas curvas. A media distancia se dibujan matas simplificadas. Fuera del radio solo queda la textura del suelo.');
     this.button(grassSec, 'Aplicar grama densa', () => this.patch({
@@ -252,7 +261,14 @@ export class TerrainPanel {
   private color(parent: HTMLElement, key: keyof TerrainSettings, name: string) {
     const input = document.createElement('input'); input.type = 'color'; input.onchange = () => this.patch({[key]:input.value}); this.controls.set(key,input); this.row(parent,name,input);
   }
-  private patch(patch: Partial<TerrainSettings>) { this.commit({...this.settings,...patch}); }
+  private patch(patch: Partial<TerrainSettings>) {
+    const next={...this.settings,...patch};
+    if('treeStyle' in patch || 'ezRatio' in patch || 'natureDensity' in patch) {
+      const {landscapeName,treeStyle,ezRatio,natureDensity}=next;
+      if(landscapeName) next.natureByLandscape={...next.natureByLandscape,[landscapeName]:{treeStyle,ezRatio,natureDensity}};
+    }
+    this.commit(next);
+  }
   private commit(value: TerrainSettings) {
     this.undo.push(structuredClone(this.settings)); if (this.undo.length > 50) this.undo.shift(); this.redo = [];
     this.apply(value);
@@ -269,9 +285,20 @@ export class TerrainPanel {
     if (!force && this.fingerprint === fingerprint) { if (this.previewDirty) this.draw(); return; }
     if (this.fingerprint && this.fingerprint !== fingerprint) { this.undo = []; this.redo = []; this.pending = null; }
     this.settings = settings; this.fingerprint = fingerprint;
+    if(settings.landscapeName) this.preset.value=settings.landscapeName;
+    const waterHint = settings.water2 && settings.waterEnabled
+      ? ' La cascada nace en la orilla derecha cerca de Z = −16 m si el cauce tiene agua.' : '';
+    this.landscapeHint.textContent=settings.biome==='caves'
+      ? 'Desde el origen, camina hacia Z negativo junto al río. Apunta la pala al techo para abrir la bóveda.'+waterHint
+      : settings.biome==='fields' ? 'Los cultivos siguen las parcelas y el camino bordea el río.'+waterHint
+      : settings.biome==='coast' ? 'Desde el origen, avanza hacia X positivo para llegar al mar y hacia X negativo para subir al acantilado.'
+      : '';
+    this.landscapeHint.hidden=!this.landscapeHint.textContent;
     for (const [key, input] of this.controls) {
       if (input instanceof HTMLInputElement && input.type === 'checkbox') input.checked = Boolean(settings[key]);
       else input.value = String(settings[key]);
+      if (key==='ezRatio') input.disabled = settings.treeStyle!=='mixed';
+      if (key==='valley') input.disabled = settings.biome!=='classic';
       if (['width','depth','centerX','centerZ'].includes(key)) input.disabled = settings.mode !== 'custom';
     }
     this.undoButton.disabled = !this.undo.length; this.redoButton.disabled = !this.redo.length;

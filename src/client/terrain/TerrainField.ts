@@ -1,28 +1,10 @@
 import { voxelHeight } from './TerrainSettings';
 import type { TerrainBounds, TerrainSettings, TerrainStroke } from './TerrainSettings';
 export const TERRAIN_LAYERS = ['dirt', 'grass', 'rock', 'sand', 'gravel', 'mud', 'snow', 'vegetation'] as const;
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-export const smooth = (v: number) => { const t = Math.max(0, Math.min(1, v)); return t * t * (3 - 2 * t); };
+import { lerp, smooth, perlin } from './TerrainNoise';
+export { smooth, perlin } from './TerrainNoise';
+import { biomeHeight, biomeWeights, caveSection, plot, riverX, riverWidth } from './BiomeProfiles';
 
-/** Seeded gradient Perlin with analytic derivatives, without a repeating permutation table. */
-const directions = Array.from({length:8},(_,i):[number,number] => [Math.cos(i*Math.PI/4),Math.sin(i*Math.PI/4)]);
-export function perlin(x: number, z: number, seed: number): [number, number, number] {
-  const ix = Math.floor(x), iz = Math.floor(z), fx = x - ix, fz = z - iz;
-  const fade = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
-  const derivative = (t: number) => 30 * t * t * (t - 1) * (t - 1);
-  const u = fade(fx), v = fade(fz), du = derivative(fx), dv = derivative(fz);
-  const gradient = (a: number, b: number): [number, number] => {
-    let h = Math.imul(a, 374761393) ^ Math.imul(b, 668265263) ^ Math.imul(seed, 1442695041);
-    h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
-    return directions[h & 7]!;
-  };
-  const g00 = gradient(ix, iz), g10 = gradient(ix + 1, iz), g01 = gradient(ix, iz + 1), g11 = gradient(ix + 1, iz + 1);
-  const a = g00[0] * fx + g00[1] * fz, b = g10[0] * (fx - 1) + g10[1] * fz;
-  const c = g01[0] * fx + g01[1] * (fz - 1), d = g11[0] * (fx - 1) + g11[1] * (fz - 1);
-  return [lerp(lerp(a, b, u), lerp(c, d, u), v),
-    lerp(lerp(g00[0], g10[0], u) + (b - a) * du, lerp(g01[0], g11[0], u) + (d - c) * du, v),
-    lerp(lerp(g00[1], g10[1], u), lerp(g01[1], g11[1], u), v) + (lerp(c, d, u) - lerp(a, b, u)) * dv];
-}
 export class TerrainField {
   private buckets = new Map<string, TerrainStroke[]>();
   private cuts = new Map<string, TerrainStroke[]>();
@@ -49,8 +31,9 @@ export class TerrainField {
     return this.cuts.get(`${Math.floor(x / 4)},${Math.floor(z / 4)}`) ?? [];
   }
   // Positive inside solid ground. Subtract the union of the shovel's spheres.
-  density(x: number, y: number, z: number, height = this.height(x, z), cuts = this.cutsAt(x,z)) {
+  density(x: number, y: number, z: number, height = this.height(x, z), cuts = this.cutsAt(x,z), cavity = caveSection(this.settings,x,z)) {
     let value = height - y;
+    if (cavity) value = Math.min(value, Math.max(cavity.floor-y, y-cavity.roof));
     for (const cut of cuts) {
       const d = Math.hypot(x - cut.x, y - cut.height, z - cut.z) - cut.radius;
       if (d < this.spacing * 2) value = Math.min(value, d);
@@ -75,7 +58,8 @@ export class TerrainField {
       amplitude *= s.persistence; frequency *= s.lacunarity;
     }
     let height = s.baseHeight + (0.5 + sum / weight * 0.5) * s.height;
-    if (s.valley) {
+    if (s.biome !== 'classic') height = biomeHeight(s,x,z,sum/weight);
+    else if (s.valley) {
       // Cut a winding pass into the ridges. Offset shelves expose short rock faces.
       const lateral = Math.abs(x - this.trail(z));
       const noise = perlin(x / 13, z / 15, s.seed + 17)[0];
@@ -88,7 +72,12 @@ export class TerrainField {
       height = s.baseHeight + s.height * (floor + wall + shelf)
         + ridge * (height - s.baseHeight) * 0.94;
     }
-    if (s.spawnPlateau > 0) height = lerp(s.spawnHeight, height, smooth((Math.hypot(x, z) - s.spawnPlateau * 0.65) / (s.spawnPlateau * 0.35)));
+    if (s.spawnPlateau > 0) {
+      const classic=s.biome==='classic';
+      const r=Math.hypot(x,z);
+      const blend=classic ? 0.35 : s.biome==='caves'?0.64:1.48;
+      height=lerp(s.spawnHeight,height,smooth((r-s.spawnPlateau*(classic?0.65:0.4))/(s.spawnPlateau*blend)));
+    }
     return height;
   }
   sample(x: number, z: number) {
@@ -141,8 +130,12 @@ export class TerrainField {
         }
       }
     }
-    const path = this.settings.valley
-      ? 1 - smooth((Math.abs(x - this.trail(z)) - 0.69 - 0.19 * Math.sin(z * 0.81)) / 1.04) : 0;
+    const s=this.settings;
+    let path=0;
+    if(s.biome==='fields' || (s.valley && s.biome==='classic')) {
+      const center=s.biome==='fields' ? Math.min(this.trail(z),riverX(s,z)-riverWidth(s)*1.55-1.8) : this.trail(z);
+      path=1-smooth((Math.abs(x-center)-0.69-0.19*Math.sin(z*0.81))/1.04);
+    }
     return { height, water, ...paint, grassMask, path };
   }
 
@@ -161,11 +154,11 @@ export class TerrainField {
     const dirt = smooth(n * 2.5 - 0.26) * 0.51;
     const bank = (1 - rock) * shore;
     const track = (1 - rock) * (1 - shore) * path;
-    const a = [
+    const a = biomeWeights(s,x,z,[
       grass * dirt + track * (1 - gravel), grass * (1 - dirt) * (1 - undergrowth),
       rock * rock, bank * (1 - moisture), track * gravel + rock * (1 - rock),
       bank * moisture, 0, grass * (1 - dirt) * undergrowth,
-    ];
+    ], rock, shore, moisture, n);
     const manual = TERRAIN_LAYERS.reduce((v,k) => v + p[k], 0);
     const wet = s.waterEnabled ? p.water * (1 - smooth((y - s.waterLevel) / 0.8)) : 0;
     for (let i = 0; i < a.length; i++) {
@@ -222,6 +215,9 @@ export class TerrainField {
     }
 
     let density = shoreFactor * slopeFactor * snowFactor * edgeFactor * patchFactor;
+    if (s.biome==='fields') density *= 1-plot(s,x,z);
+    if (s.biome==='mesas') density *= 0.14;
+    if (s.biome==='temperate') density *= 0.58;
     if (p.grassMask !== null) {
       density = p.grassMask > 0.5 ? Math.max(density, p.grassMask) : Math.min(density, p.grassMask);
     }

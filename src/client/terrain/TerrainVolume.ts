@@ -1,4 +1,5 @@
 import { edgeTable, triTable } from 'three/addons/objects/MarchingCubes.js';
+import { caveSection } from './BiomeProfiles';
 import { TerrainField, smooth } from './TerrainField';
 import type { TerrainBounds } from './TerrainSettings';
 
@@ -16,7 +17,7 @@ type Face = (a: number,b: number,c: number) => void;
 function column(field: TerrainField, x: number, z: number) {
   const sample = field.sample(x,z);
   const cuts = field.cutsAt(x,z).filter(c => Math.hypot(x-c.x,z-c.z) < c.radius + 2 * field.spacing);
-  return { x,z,sample,cuts, vertices: new Map<number,number>() };
+  return { x,z,sample,cuts,cavity:caveSection(field.settings,x,z), vertices: new Map<number,number>() };
 }
 
 // The original surface intersects only a short run of cells per column.
@@ -27,6 +28,15 @@ function polygonize(field: TerrainField, a: Column, b: Column, c: Column, d: Col
   const low = Math.min(a.sample.height,b.sample.height,c.sample.height,d.sample.height);
   const high = Math.max(a.sample.height,b.sample.height,c.sample.height,d.sample.height);
   const spans = [[Math.floor(low / step), Math.floor(high / step)]];
+  if (a.cavity || b.cavity || c.cavity || d.cavity) {
+    const sections=[a,b,c,d].flatMap(p=>p.cavity ? [p.cavity] : []);
+    const floors=sections.map(p=>p.floor), roofs=sections.map(p=>p.roof);
+    const start=Math.floor(Math.min(...floors)/step)-1, end=Math.floor(Math.min(high,Math.max(...roofs))/step);
+    if (sections.length===4) {
+      spans.push([start, Math.floor(Math.max(...floors)/step)]);
+      spans.push([Math.floor(Math.min(...roofs)/step)-1,end]);
+    } else spans.push([start,end]); // Side wall between open and solid columns.
+  }
   for (const corner of [a,b,c,d]) for (const cut of corner.cuts) {
     if (cut.height - cut.radius <= high) {
       spans.push([Math.floor((cut.height - cut.radius)/step)-1,Math.floor(Math.min(high,cut.height + cut.radius)/step)]);
@@ -40,7 +50,7 @@ function polygonize(field: TerrainField, a: Column, b: Column, c: Column, d: Col
       let mask = 0;
       for (let i=0; i<8; i++) {
         const p = corners[i]!, y = (level + upper[i]!) * step;
-        const value = p.cuts.length ? field.density(p.x,y,p.z,p.sample.height,p.cuts) : p.sample.height - y;
+        const value = p.cuts.length || p.cavity ? field.density(p.x,y,p.z,p.sample.height,p.cuts,p.cavity) : p.sample.height - y;
         values[i] = value;
         if (value < 0) mask |= 1 << i;
       }
@@ -95,7 +105,7 @@ export function inspectCell(field:TerrainField, bounds:TerrainBounds|null, x:num
 }
 
 /** Ray from above against the very same case triangles, also usable by workers and unloaded sectors. */
-export function terrainSurface(field: TerrainField, bounds: TerrainBounds | null, x: number, z: number) {
+export function terrainSurface(field: TerrainField, bounds: TerrainBounds | null, x: number, z: number, maxY = Infinity) {
   const {x0,x1,z0,z1} = cellBounds(field,bounds,x,z);
   const points: {x:number;y:number;z:number}[] = [];
   let height = -Infinity, dx = 0, dz = 0;
@@ -108,7 +118,7 @@ export function terrainSurface(field: TerrainField, bounds: TerrainBounds | null
       const u = ((x-a.x)*cz-(z-a.z)*cx)/det, v = ((z-a.z)*bx-(x-a.x)*bz)/det;
       if (u < -1e-6 || v < -1e-6 || u+v > 1.000001) return;
       const h = a.y + (b.y-a.y)*u + (c.y-a.y)*v;
-      if (h > height) {
+      if (h <= maxY && h > height) {
         height = h;
         dx = ((b.y-a.y)*cz-(c.y-a.y)*bz)/det;
         dz = ((c.y-a.y)*bx-(b.y-a.y)*cx)/det;
@@ -130,13 +140,14 @@ export function* buildTerrainVolume(field: TerrainField, b: TerrainBounds, colli
   const xs = axis(b.minX,b.maxX,step), zs = axis(b.minZ,b.maxZ,step);
   const positions: number[] = [], normals: number[] = [], indices: number[] = [], splat0: number[] = [], splat1: number[] = [];
   const waterPos: number[] = [], waterInfo: number[] = [], waterIndices: number[] = [];
+  const wet=(k:number)=>waterInfo[k*2]!<s.waterLevel && waterInfo[k*2+1]!>=0.05;
   const e = Math.min(0.32,step*0.47);
   const vertex = (x:number,y:number,z:number) => {
     if (collisionOnly) return positions.push(x,y,z)/3 - 1;
     const sample = field.sample(x,z), cuts = field.cutsAt(x,z);
     const gx = field.density(x-e,y,z) - field.density(x+e,y,z);
     const gz = field.density(x,y,z-e) - field.density(x,y,z+e);
-    const gy = cuts.length ? field.density(x,y-e,z,sample.height,cuts) - field.density(x,y+e,z,sample.height,cuts) : 2*e;
+    const gy = cuts.length || s.biome==='caves' ? field.density(x,y-e,z,sample.height,cuts) - field.density(x,y+e,z,sample.height,cuts) : 2*e;
     const length = Math.hypot(gx,gy,gz);
     if (length < 1e-8) normals.push(0,1,0);
     else normals.push(gx/length,gy/length,gz/length);
@@ -158,10 +169,13 @@ export function* buildTerrainVolume(field: TerrainField, b: TerrainBounds, colli
     for (let i=0; i<row.length; i++) {
       const p=row[i]!, k=j*xs.length+i;
       if (!collisionOnly && s.waterEnabled) {
-        const height = p.cuts.length ? terrainSurface(field,b,p.x,z).height : p.sample.height;
+        const underground = p.cavity && p.cavity.roof>s.waterLevel;
+        const height = p.cuts.length
+          ? terrainSurface(field,b,p.x,z,underground ? (p.cavity!.floor+p.cavity!.roof)/2 : Infinity).height
+          : underground ? Math.min(p.cavity!.floor,p.sample.height) : p.sample.height;
         waterPos.push(p.x,s.waterLevel,z);
         waterInfo.push(height,p.sample.water);
-        if (i && j) waterIndices.push(k-xs.length-1,k-1,k-xs.length,k-xs.length,k-1,k);
+        if (i && j && (!s.water2 || wet(k) || wet(k-1) || wet(k-xs.length) || wet(k-xs.length-1))) waterIndices.push(k-xs.length-1,k-1,k-xs.length,k-xs.length,k-1,k);
       }
       if (i && j) polygonize(field,previous[i-1]!,previous[i]!,row[i-1]!,p,vertex,face);
     }

@@ -11,7 +11,7 @@ import { normalizeMotorbikeSettings, MAX_PASSENGER_YAW } from './MotorbikeSettin
 import { RiderPose } from './RiderPose';
 import { VehicleFall } from './VehicleFall';
 import { VEHICLE_SEATS } from '../../../server/shared/vehicleContract';
-import { isVehicleSeat, resolveVehicleSeats, type VehicleSeat } from './VehicleSeats';
+import { decidedSeats, isVehicleSeat, resolveVehicleSeats, type VehicleSeat } from './VehicleSeats';
 import { WaterSurfaces } from './WaterSurfaces';
 import { freeSeat, isOccupied, isRigid, vehicleBlocker, vehicleFamily, seatField, seatPose, seatTurn, seatPosition, vehicleDefinition, vehicleNoun, vehicleSeats } from './vehicleDefinition';
 import { WheeledPhysics } from './WheeledPhysics';
@@ -574,7 +574,8 @@ export class VehicleSystem {
       ...(wheeled ? { steering: steeringTarget, throttle: powered ? driveThrottle : 0, handbrake: !this.paused && Boolean(keys.crouch),
         brake: this.paused || broken || (!powered && throttle < 0 && this.speed > 0.5) ? 1 : 0 } : undefined),
       // In the air Space and Shift are up and down, or more and less engine; W and S lean it or push the hull.
-      ...(craft ? { engine: !broken && props.consumableUse > 0, throttle, lift: this.paused ? 0 : Number(keys.jump) - Number(keys.crouch),
+      ...(craft ? { engine: !broken && props.consumableUse > 0, throttle, // Rolling on the runway W gives engine too: it is what every hand tries first.
+        lift: this.paused ? 0 : Number(keys.jump || (craft.kind === 'wing' && this.grounded && keys.forward)) - Number(keys.crouch),
         brake: craft.kind === 'wing' && !this.paused && keys.crouch && this.grounded ? 1 : 0 } : undefined),
     });
     // Crash damage can trigger an explosion that kills and dismounts the rider.
@@ -1134,6 +1135,10 @@ export class VehicleSystem {
     this.durability.receiveAction(playerId, state, this.bikes);
   }
 
+  /** The server has not answered yet about the seat just taken. A lost answer does not last forever. */
+  private seatWaiting(network: { seatAnswer?: { stamp: number } | null }) {
+    return (network.seatAnswer?.stamp ?? 0) < this.lastSeatSwitchTime && Date.now() - this.lastSeatSwitchTime < 3000;
+  }
   receiveSeat(playerId: string, state: any) {
     if (!this.validNetworkState(state)) return;
     const player = this.game.networkManager?.remotePlayers.get(playerId);
@@ -1165,14 +1170,21 @@ export class VehicleSystem {
         this.validNetworkState(player.state?.motorbike) && player.state.motorbike.uuid === bike.userData.uuid) as Array<[string, any]>;
       const claims = remote.map(([id, player]) => ({ id, seat: (player.state.motorbike.seat ?? 'driver') as VehicleSeat }));
       if (bike === this.mounted && this.seat) claims.push({ id: this.playerId, seat: this.seat });
-      const seats = resolveVehicleSeats(claims, vehicleSeats(bike));
+      const mine = bike === this.mounted && this.seat ? { id: this.playerId, seat: this.seat, waiting: this.seatWaiting(network) } : undefined;
+      const decided = network.vehicleSeats ? decidedSeats(claims, network.vehicleSeats[bike.userData.uuid] ?? {}, vehicleSeats(bike), mine) : null;
+      const seats = decided?.seats ?? resolveVehicleSeats(claims, vehicleSeats(bike));
       const previousDriver = bike.userData.vehicleDriver;
       for (const seat of VEHICLE_SEATS) bike.userData[seatField(seat)] = undefined;
       for (const [id, seat] of seats) bike.userData[seatField(seat)] = id;
       if (bike === this.mounted && seats.get(this.playerId) !== this.seat) {
         const assigned = seats.get(this.playerId);
-        if (!assigned) this.dismount(true);
-        else {
+        if (!assigned) {
+          // Beside the vehicle and not inside it: whoever drives it would throw them around.
+          const exit = this.findExit(), body = this.game.character.rigidBody;
+          this.dismount(true);
+          if (exit && body?.isValid()) { body.setTranslation(exit, true); body.setNextKinematicTranslation(exit); }
+          this.show('Alguien se subió antes que vos.');
+        } else {
           this.pose.reset(this.game.character);
           this.seat = assigned;
           this.lastSeatSwitchTime = Date.now();

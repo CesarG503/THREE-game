@@ -75,7 +75,8 @@ export async function handleJoinRoom(
   const dayState = session ? undefined : room.days?.get(roomId)?.snapshot(Date.now(), playerId)
   room.addPlayer(roomId, playerId, playerName, position, ws)
 
-  if (resume) room.updatePlayer(roomId, playerId, { state: resume.state })
+  // Somebody may have taken the seat meanwhile: whoever comes back is then on foot.
+  if (resume) room.updatePlayer(roomId, playerId, { state: room.claimSeat?.(roomId, playerId, resume.state?.motorbike) === false ? { ...resume.state, motorbike: null } : resume.state })
 
   // 1. Welcome the newcomer
   room.send(ws, {
@@ -84,6 +85,8 @@ export async function handleJoinRoom(
   })
 
   session?.join(playerId,resume?.position)
+  if (resume?.state?.motorbike && !room.getPlayer?.(roomId, playerId)?.state?.motorbike) room.claimSeat?.(roomId, playerId, null)
+  room.sendSeats?.(roomId, playerId)
   room.paint?.get(roomId)?.snapshot(m=>room.send(ws,m))
 
   // 2. Send them the current game state

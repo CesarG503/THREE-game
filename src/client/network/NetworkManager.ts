@@ -20,6 +20,10 @@ export class NetworkManager {
     playerName: any;
     raceSession?: string;
     private circuitTestSessions = false;
+    /** Who sits where, as the server decided it: vehicle, then seat, then player. Null with a server that does not decide. */
+    vehicleSeats: Record<string, Partial<Record<string, string>>> | null = null;
+    /** Its reply to the last seat this player asked for. */
+    seatAnswer: { stamp: number; ok: boolean } | null = null;
     private pendingCircuitStarts = new Map<string, { roadId: string; testId: string }>();
     remotePlayers: Map<any, any>;
     onConnected: any;
@@ -272,6 +276,7 @@ export class NetworkManager {
                     ? message.serverTime - now + (rtt >= 0 && rtt < 1000 ? rtt / 2 : 0)
                     : null;
                 this.pendingCircuitStarts.clear();
+                this.vehicleSeats = this.seatAnswer = null;
                 this.circuitTestSessions = message.circuitTestSessions === true;
                 this.playerId = message.playerId;
                 this.playerName = message.playerName;
@@ -295,6 +300,11 @@ export class NetworkManager {
                 }
                 break;
             }
+
+            case "vehicleSeats":
+                this.vehicleSeats = message.vehicles ?? {};
+                if (message.answer) this.seatAnswer = message.answer;
+                break;
 
             case "playerJoined":
                 if (message.playerId !== this.playerId) {

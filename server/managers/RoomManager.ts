@@ -5,6 +5,7 @@ import { WebSocket } from "ws"
 import type { ExtendedWebSocket, GroundItemRecord, OutgoingMessage, PlayerData, Vector3 } from "../types.js"
 import { logger } from "../utils/Logger.js"
 import { CombatTracker } from "../game/CombatTracker.js"
+import { VehicleSeats, type SeatClaim } from "../game/VehicleSeats.js"
 import { ActorRoom } from "../game/ActorRoom.js"
 import { MatchTracker, type MatchConfig, type MatchSnapshot } from "../game/MatchTracker.js"
 
@@ -43,6 +44,25 @@ export class RoomManager {
   readonly combat = new CombatTracker()
   private matches = new Map<string, MatchTracker>()
   private actorRooms = new Map<string, ActorRoom>()
+  private vehicleSeats = new Map<string, VehicleSeats>()
+
+  /** Decides who sits where. False: that seat belongs to somebody else and the claim must not reach the others. */
+  claimSeat(roomId: string, playerId: string, state: SeatClaim | null | undefined): boolean {
+    let seats = this.vehicleSeats.get(roomId)
+    if (!seats) {
+      if (!state || !this.rooms.has(roomId)) return true
+      this.vehicleSeats.set(roomId, seats = new VehicleSeats())
+    }
+    const { ok, changed, answer } = seats.claim(playerId, state)
+    if (changed) this.broadcast(roomId, { type: "vehicleSeats", vehicles: seats.snapshot() }, answer ? playerId : null)
+    if (answer) this.sendToPlayer(roomId, playerId, { type: "vehicleSeats", vehicles: seats.snapshot(), answer })
+    return ok
+  }
+  mayMoveVehicle(roomId: string, playerId: string, uuid: string) { return this.vehicleSeats.get(roomId)?.mayMove(playerId, uuid) ?? true }
+  seatOf(roomId: string, playerId: string) { return this.vehicleSeats.get(roomId)?.vehicleOf(playerId) }
+  sendSeats(roomId: string, playerId: string) {
+    this.sendToPlayer(roomId, playerId, { type: "vehicleSeats", vehicles: this.vehicleSeats.get(roomId)?.snapshot() ?? {} })
+  }
 
   // ── Getters (lazy-init) ────────────────────────────────────────────────
 
@@ -82,6 +102,7 @@ export class RoomManager {
   }
 
   resetStage(roomId:string) {
+    if(this.vehicleSeats.delete(roomId))this.broadcast(roomId,{type:"vehicleSeats",vehicles:{}})
     this.matches.delete(roomId)
     this.actorRooms.delete(roomId)
     this.paint.set(roomId,new RoomPaint())
@@ -279,6 +300,7 @@ export class RoomManager {
     }
     room?.delete(playerId)
     sockets?.delete(playerId)
+    this.claimSeat(roomId, playerId, null)
     this.combat.removePlayer(roomId, playerId)
     this.sessions.get(roomId)?.leave(playerId)
     const actors = this.actorRooms.get(roomId)
@@ -295,6 +317,7 @@ export class RoomManager {
       this.days.delete(roomId)
       this.sessions.delete(roomId)
       this.resumes.delete(roomId)
+      this.vehicleSeats.delete(roomId)
       this.paint.delete(roomId)
       this.races.delete(roomId)
       this.roomSockets.delete(roomId)
@@ -319,6 +342,7 @@ export class RoomManager {
     for(const {id,name,ws} of party) {
       players.delete(id)
       sockets.delete(id)
+      this.claimSeat(from,id,null)
       this.combat.removePlayer(from,id)
       this.actorRooms.get(from)?.leave(id)
       ws.roomId=to
@@ -335,6 +359,7 @@ export class RoomManager {
     for(const player of players) {
       if (party.has(player.id)) {
         this.sendToPlayer(roomId,player.id,{type:"gameState",players})
+        this.sendSeats(roomId,player.id)
         const ws=this.getSocket(roomId,player.id)!
         this.paint.get(roomId)?.snapshot(msg=>this.send(ws,msg))
         const items=this.getGroundItems(roomId)

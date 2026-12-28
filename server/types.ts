@@ -326,6 +326,7 @@ export interface RequestMapSyncMessage extends BaseMessage {
 }
 
 export type OutgoingMessage =
+  | { type: "vehicleSeats"; vehicles: import("./game/VehicleSeats.js").SeatMap; answer?: import("./game/VehicleSeats.js").SeatAnswer }
   | {type:"editorSpaceReady"; space:"game"|"lobby"; serial:number; raceSession?:string; state?:DayState}
   | import("./shared/playRoom.js").RoomEvent
   | DayState

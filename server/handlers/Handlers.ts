@@ -97,6 +97,8 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
     }
     const session=room.sessions?.get(roomId)
     const seat = session?.seats.get(playerId)
+    // Two people may ask for the same seat at once: the second one stays on foot for everybody.
+    if(room.claimSeat && !room.claimSeat(roomId,playerId,msg.state?.motorbike) && msg.state)msg.state={...msg.state,motorbike:null}
     if(msg.state?.motorbike)session?.vehiclePose(msg.state.motorbike)
     if (seat?.role) msg.state = { ...msg.state, roleId:seat.role }
     msg.position=session?.position(playerId,msg.position)??msg.position
@@ -245,7 +247,9 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
   router.register<PlayerActionMessage>("playerAction", ({ ws, roomId, playerId, room }, msg) => {
     const data = msg.data as any
 
-    if(msg.actionType==="motorbikePark")room.sessions?.get(roomId)?.vehiclePose(data)
+    if ((msg.actionType==="motorbikeSeat" || msg.actionType==="motorbike") && room.claimSeat && !room.claimSeat(roomId,playerId,data)) return
+    if(msg.actionType==="motorbikePark" && room.seatOf?.(roomId,playerId)===data?.uuid)room.claimSeat(roomId,playerId,null)
+    if(msg.actionType==="motorbikePark" && (room.mayMoveVehicle?.(roomId,playerId,data?.uuid) ?? true))room.sessions?.get(roomId)?.vehiclePose(data)
 
     // The initiator starts locally in slot zero without waiting for a socket echo.
     // Clients resolve the start from their track, never from a supplied position.

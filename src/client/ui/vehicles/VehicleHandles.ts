@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { craftRange, handlingRange, type Vec3, type VehicleDefinition } from "../../../../server/shared/vehicleContract";
 import { vehicleFloor } from "../../vehicles/vehicleDefinition";
 import { across, roundVec, type VehicleSelection } from "./vehicleDraft";
+import { length as metres } from "./vehicleUi";
 
 export type HandleKind = "radius" | "width" | "bump" | "droop" | "face" | "yaw" | "exit" | "entry" | "fov" | "distance" | "target" | "height" | "axis" | "draft" | "hinge" | "angle";
 export interface HandleSpec {
@@ -9,9 +10,25 @@ export interface HandleSpec {
  move: { type: "line"; direction: Vec3 } | { type: "plane"; normal: Vec3 } | { type: "arc"; center: Vec3; direction: Vec3 };
  color: string; value: string;
 }
+/** One thing at a time over the vehicle: what is dragged now, and nothing else. `gizmo` are the arrows; `kinds`, the grips. */
+export interface RigTool { id: "place" | "turn" | "size" | "extra"; key: "W" | "E" | "R" | "T"; label: string; hint: string; gizmo?: "translate" | "rotate" | "scale"; kinds: HandleKind[] }
+const STEPS = "Con Shift se mueve sin pasos.";
+/** The tools of what is chosen, by what it is and by how the vehicle moves. The first one is where it opens. */
+export function toolsFor(d: VehicleDefinition, s: VehicleSelection | null): RigTool[] {
+ if (!s) return [];
+ const place = (label = "Mover", hint = `Arrastrá una flecha. ${STEPS}`): RigTool => ({ id: "place", key: "W", label, hint, gizmo: "translate", kinds: [] });
+ if (s.kind === "part") return [place(), { id: "turn", key: "E", label: "Rotar", hint: `Arrastrá un aro. ${STEPS}`, gizmo: "rotate", kinds: [] }, { id: "size", key: "R", label: "Tamaño", hint: "Arrastrá un extremo. El cubo del medio cambia todo a la par.", gizmo: "scale", kinds: [] }];
+ if (s.kind === "wheel") return [place(), { id: "size", key: "R", label: "Medidas", hint: `Arrastrá el borde para el radio y el costado para el ancho. ${STEPS}`, kinds: ["radius", "width"] }, ...(d.controller === "wheeled" || d.controller === "plane" ? [{ id: "extra" as const, key: "T" as const, label: "Suspensión", hint: "Arrastrá cuánto sube y cuánto baja la rueda. Vale para todas.", kinds: ["bump", "droop"] as HandleKind[] }] : [])];
+ if (s.kind === "chassis") return [place(), { id: "size", key: "R", label: "Medidas", hint: "Arrastrá una cara. Con Alt crecen las dos a la vez.", kinds: ["face"] }, ...(d.craft?.kind === "hull" ? [{ id: "extra" as const, key: "T" as const, label: "Calado", hint: "Arrastrá la línea de agua: es cuánto se hunde.", kinds: ["draft"] as HandleKind[] }] : [])];
+ if (s.kind === "seat") { const seat = d.seats.find((x) => x.id === s.ids[0]); return [place("Lugar"), ...(seat && seat.id !== "driver" ? [{ id: "turn" as const, key: "E" as const, label: "Orientar", hint: "Arrastrá el punto para elegir hacia dónde mira.", kinds: ["yaw"] as HandleKind[] }] : []), ...(seat?.exit || seat?.entry ? [{ id: "extra" as const, key: "T" as const, label: "Subida y bajada", hint: "Arrastrá por el suelo dónde aparece al bajar.", kinds: ["exit", "entry"] as HandleKind[] }] : [])]; }
+ if (s.kind === "camera") { const lens: RigTool = { id: "size", key: "R", label: "Lente", hint: "Arrastrá el punto: más abierto se ve más y parece más rápido.", kinds: ["fov"] }; return d.cameras.find((x) => x.id === s.ids[0])?.kind === "chase" ? [{ id: "place", key: "W", label: "Encuadre", hint: "Arrastrá la distancia y el punto al que mira.", kinds: ["target", "distance"] }, lens] : [place(), { id: "turn", key: "E", label: "Rotar", hint: `Arrastrá un aro. ${STEPS}`, gizmo: "rotate", kinds: [] }, lens]; }
+ if (s.kind === "rotor") return [place(), { id: "turn", key: "E", label: "Eje", hint: "Tocá el eje alrededor del que gira.", kinds: ["axis"] }, { id: "size", key: "R", label: "Radio", hint: `Arrastrá la punta de la pala. ${STEPS}`, kinds: ["radius"] }];
+ if (s.kind === "door") return [place("Bisagra", "Llevala al borde que no se mueve."), { id: "turn", key: "E", label: "Apertura", hint: "Arrastrá el punto hasta donde se abre.", kinds: ["angle"] }];
+ return s.kind === "node" ? [] : [place()];
+}
 const axes: Vec3[] = [[1,0,0],[0,1,0],[0,0,1]], colors = { wheel: "#35d3ff", chassis: "#ff9d3c", seat: "#5fe08a", camera: "#c58bff", rotor: "#ff7fa8", water: "#4aa8ff" };
 const add = (a: Vec3, b: Vec3, k = 1): Vec3 => roundVec(a.map((v,i) => v + b[i] * k));
-const cm = (n: number) => `${Math.round(n * 100)} cm`, deg = (n: number) => `${Math.round(n)}°`;
+const cm = metres, deg = (n: number) => `${Math.round(n)}°`;
 const unit = (axis: number, sign = 1): Vec3 => axes[axis].map((v) => v * sign) as Vec3;
 const cameraPoint = (c: VehicleDefinition["cameras"][number]): Vec3 => c.kind === "mount" ? c.position : [c.position[0], c.position[1] + Math.abs(c.position[2]) * Math.sin(-c.pitch * Math.PI / 180) * 0.6, Math.abs(c.position[2])];
 const cameraUp = (c: VehicleDefinition["cameras"][number]): Vec3 => new THREE.Vector3(0,1,0).applyEuler(new THREE.Euler(THREE.MathUtils.degToRad(c.pitch), THREE.MathUtils.degToRad(c.yaw), 0, "YXZ")).toArray() as Vec3;
@@ -28,8 +45,8 @@ export function handlesFor(d: VehicleDefinition, s: VehicleSelection | null): Ha
  if (s.kind === "wheel") { const w = d.wheels.find(w => w.id === id); if (!w) return out; const side = Math.sign(w.position[0] || 1), x = unit(0,side);
   line("radius", "radius", "Radio", add(w.position, SLOPE, w.radius), SLOPE, colors.wheel, cm(w.radius));
   line("width", "width", "Ancho", add(w.position, x, w.width / 2), x, colors.wheel, cm(w.width));
-  if (d.controller === "wheeled" || d.controller === "plane") { const p = add(w.position, x, w.width); line("bump", "bump", "Recorrido hacia arriba", add(p, axes[1], d.handling.bump), axes[1], colors.wheel, cm(d.handling.bump)); line("droop", "droop", "Recorrido hacia abajo", add(p, axes[1], -d.handling.droop), unit(1,-1), colors.wheel, cm(d.handling.droop)); }
- } else if (s.kind === "chassis") { for (let i=0;i<3;i++) for (const sign of [-1,1]) { const dir = unit(i,sign); line(`face:${i}:${sign}`, "face", "Cara", add(d.chassis.center, dir, d.chassis.size[i]/2), dir, colors.chassis, cm(d.chassis.size[i])); }
+  if (d.controller === "wheeled" || d.controller === "plane") { const p = add(w.position, x, w.width); line("bump", "bump", "Sube", add(p, axes[1], d.handling.bump), axes[1], colors.wheel, cm(d.handling.bump)); line("droop", "droop", "Baja", add(p, axes[1], -d.handling.droop), unit(1,-1), colors.wheel, cm(d.handling.droop)); }
+ } else if (s.kind === "chassis") { for (let i=0;i<3;i++) for (const sign of [-1,1]) { const dir = unit(i,sign); line(`face:${i}:${sign}`, "face", ["Ancho", "Alto", "Largo"][i], add(d.chassis.center, dir, d.chassis.size[i]/2), dir, colors.chassis, cm(d.chassis.size[i])); }
   if (d.craft?.kind === "hull") line("draft", "draft", "Calado", add(d.chassis.center, axes[1], -d.chassis.size[1]/2+d.craft.draft), axes[1], colors.water, cm(d.craft.draft));
  } else if (s.kind === "seat") { const seat = d.seats.find(x => x.id === id); if (!seat) return out;
   if (seat.id !== "driver") { const a = THREE.MathUtils.degToRad(seat.yaw ?? 0); arc("yaw", "yaw", "Orientación", seat.position, axes[1], add(seat.position, [Math.sin(a),0,Math.cos(a)], 0.5), colors.seat, deg(seat.yaw ?? 0)); }
@@ -38,8 +55,8 @@ export function handlesFor(d: VehicleDefinition, s: VehicleSelection | null): Ha
  } else if (s.kind === "camera") { const c = d.cameras.find(x => x.id === id); if (!c) return out; const p = cameraPoint(c), up = cameraUp(c);
   if (c.kind === "chase") { plane("target", "target", "Objetivo", [c.position[0],c.position[1],0], axes[2], colors.camera, ""); line("distance", "distance", "Distancia", p, axes[2], colors.camera, cm(c.position[2])); }
   line("fov", "fov", "Campo de visión", add(add(add(p, cameraForward(c), 0.45), up, Math.tan(THREE.MathUtils.degToRad(c.fov/2))*0.45), cameraRight(c), Math.tan(THREE.MathUtils.degToRad(c.fov/2))*0.72), up, colors.camera, deg(c.fov));
- } else if (s.kind === "rotor") { const r = d.rotors?.find(x => x.id === id); if (!r) return out; const dir = r.axis === "x" ? axes[1] : axes[0]; line("radius", "radius", "Radio", add(r.position,dir,r.radius), dir, colors.rotor, cm(r.radius)); for (let i=0;i<3;i++) line(`axis:${i}`, "axis", `Eje ${"XYZ"[i]}`, add(r.position,axes[i],0.35), axes[i], colors.rotor, "XYZ"[i]);
- } else if ((s.kind as string) === "door") { const door = d.doors?.find(x => x.id === id); if (!door) return out; const axis = "xyz".indexOf(door.axis), dir = axes[axis], base = axes[(axis+1)%3], v = new THREE.Vector3(...base).applyAxisAngle(new THREE.Vector3(...dir), THREE.MathUtils.degToRad(door.angle)).toArray() as Vec3; arc("angle", "angle", "Ángulo", door.hinge, dir, add(door.hinge,v,0.5), colors.chassis, deg(door.angle)); }
+ } else if (s.kind === "rotor") { const r = d.rotors?.find(x => x.id === id); if (!r) return out; const dir = r.axis === "x" ? axes[1] : axes[0]; line("radius", "radius", "Radio", add(r.position,dir,r.radius), dir, colors.rotor, cm(r.radius)); for (let i=0;i<3;i++) line(`axis:${i}`, "axis", ["Costado", "Arriba", "Frente"][i], add(r.position,axes[i],Math.max(0.45, i === 1 ? Math.min(1.3, r.radius * 0.35) : Math.min(2.4, r.radius * 0.65))), axes[i], colors.rotor, r.axis === "xyz"[i] ? "(actual)" : "");
+ } else if ((s.kind as string) === "door") { const door = d.doors?.find(x => x.id === id); if (!door) return out; const axis = "xyz".indexOf(door.axis), dir = axes[axis], base = axes[(axis+1)%3], v = new THREE.Vector3(...base).applyAxisAngle(new THREE.Vector3(...dir), THREE.MathUtils.degToRad(door.angle)).toArray() as Vec3; arc("angle", "angle", "Se abre", door.hinge, dir, add(door.hinge,v,0.5), colors.chassis, deg(Math.abs(door.angle))); }
  return out;
 }
 const clamp = (n: number, min: number, max: number) => Math.min(max,Math.max(min,n));
@@ -82,6 +99,12 @@ export class VehicleHandles {
  update() {
   const camera = this.camera(), rect = this.canvas.getBoundingClientRect(); camera.updateMatrixWorld(); this.group.updateMatrixWorld(); camera.getWorldPosition(this.eye);
   for (const item of this.objects.values()) { item.mesh.getWorldPosition(this.projected); this.projected.applyMatrix4(camera.matrixWorldInverse); const depth = -this.projected.z; item.mesh.visible = depth > camera.near && depth < camera.far && rect.height > 0; if (!item.mesh.visible) continue; const pixels = item.spec.id === this.over?.id ? 12 : 9; const scale = pixels * 2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.fov/2)) / (rect.height * camera.zoom); item.mesh.scale.setScalar(scale); }
+ }
+ /** Where each grip is on the screen, in pixels of the canvas, for its label. */
+ places(): { spec: HandleSpec; x: number; y: number; on: boolean }[] {
+  const camera = this.camera(), rect = this.canvas.getBoundingClientRect(), out: { spec: HandleSpec; x: number; y: number; on: boolean }[] = [];
+  for (const { spec, mesh } of this.objects.values()) if (mesh.visible) { this.projected.fromArray(spec.at).project(camera); out.push({ spec, x: (this.projected.x + 1) * rect.width / 2, y: (1 - this.projected.y) * rect.height / 2, on: spec.id === (this.active ?? this.over)?.id }); }
+  return out;
  }
  private pick(e: PointerEvent): HandleSpec | null {
   const camera = this.camera(), rect = this.canvas.getBoundingClientRect(); if (!rect.width || !rect.height) return null; camera.updateMatrixWorld(); this.group.updateMatrixWorld(); camera.getWorldPosition(this.eye); let best: HandleSpec | null = null, distance = 14*14, depth = Infinity;

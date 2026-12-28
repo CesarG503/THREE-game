@@ -67,3 +67,17 @@ test('individual transfer parts preserve unrelated fields and gameplay excludes 
   else assert.deepEqual(out.logic,target.logic);
  }
 });
+test('axles are a car, a thin cloth is not a helicopter, and the names tell the front', async () => {
+ const { facesBack } = await server.ssrLoadModule('/src/client/vehicles/vehicleRigs.ts');
+ const truck = new THREE.Group(); truck.add(box('body',[2,2,4],[0,0.3,0]), box('Wheels',[1.9,0.7,0.7],[0,-0.6,-1.2]), box('Wheels.001',[1.9,0.7,0.7],[0,-0.6,1.2])); assert.equal(analyse(truck).families[0].controller, 'wheeled');
+ const toy = new THREE.Group(); toy.add(box('Fabric',[2,0.1,2],[0,0.8,0]), box('body',[1,0.8,3],[0,0,0])); assert.equal(analyzeModel(model.readModelTree(toy),[2,2,4],'ToyCar').families[0].controller, 'wheeled'); assert.notEqual(analyse(toy).families[0].score > 3, true);
+ const back = new THREE.Group(); back.add(box('body',[2,1,4],[0,0,0]), box('headlight',[0.2,0.2,0.1],[0.6,0,2])); assert.equal(facesBack(model.readModelTree(back),[2,1,4]), true); back.rotation.y = Math.PI; assert.equal(facesBack(model.readModelTree(back),[2,1,4]), false); assert.equal(facesBack(model.readModelTree(truck),[2,2,4]), false);
+});
+test('a propeller is a boat behind and below, a plane in front or with wings, and otherwise only a hint', () => {
+ const made = (size, at) => { const g = new THREE.Group(); g.add(box('body', size, [0,0,0]), box('propeller', [0.6,0.6,0.05], at)); return analyse(g, [Math.max(size[0],0.6), 1.2, 4]).families[0]; };
+ assert.equal(made([1.6,1,3.6], [0,-0.3,1.9]).controller, 'boat'); assert.equal(made([4,1,3.6], [0,0,-1.9]).controller, 'plane'); assert.ok(made([1.6,1,3.6], [0,0.2,-1.9]).score < 3);
+});
+test('only the last models stay in memory, and the oldest gives its pieces back', async () => {
+ let freed = []; for (let i = 0; i < 14; i++) { const g = new THREE.Group(), m = box('body', [1,1,1], [0,0,0]); m.material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() }); m.geometry.addEventListener('dispose', () => freed.push(i)); m.material.map.addEventListener('dispose', () => freed.push(i)); g.add(m); model.rememberModel({ assetId: `mem-${i}` }, g); }
+ await new Promise((r) => setTimeout(r, 5)); assert.deepEqual(freed, [0,0,1,1]);
+});

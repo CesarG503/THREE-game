@@ -62,6 +62,8 @@ export class SceneManager {
   /** Landscape atlas a death experience shows instead of the map's sky (null = the map's sky). */
   private deathSkyOverride: string | null = null;
   private skyboxRequestId: number;
+  /** Called right after the map is drawn, with the renderer still in that state. */
+  readonly afterDraw = new Set<(renderer: THREE.WebGLRenderer, camera: THREE.Camera) => void>();
   private renderUpdaters = new Set<(timeSeconds: number) => void>();
   /** 3D layers drawn over the world, under the DOM HUD (death-experience emblems). */
   private overlayPasses = new Set<{ render(renderer: THREE.WebGLRenderer, aspect: number): void }>();
@@ -88,7 +90,7 @@ export class SceneManager {
     this.container = document.getElementById(containerId);
     this.scene = new THREE.Scene();
     this.mapZones = new MapVisualZones(this.scene);
-    this.scene.onAfterRender = (renderer, _scene, camera) => { if (camera === this.camera) this.mapZones.drew(renderer as THREE.WebGLRenderer, camera); };
+    this.scene.onAfterRender = (renderer, _scene, camera) => { if (camera !== this.camera) return; this.mapZones.drew(renderer as THREE.WebGLRenderer, camera); for (const drawn of this.afterDraw) drawn(renderer as THREE.WebGLRenderer, camera); };
     this.scene.background = new THREE.Color(0x87ceeb);
     this.scene.fog = new THREE.Fog(0x87ceeb, 10, 50);
     this.scene.environment = null;

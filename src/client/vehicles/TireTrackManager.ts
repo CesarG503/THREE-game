@@ -144,17 +144,7 @@ export class TireTrackManager {
     geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geometry.setIndex(indices);
 
-    const material = new THREE.MeshBasicMaterial({
-      color: 0x181818,
-      map: this.tireTexture,
-      transparent: true,
-      opacity: Math.max(0.1, Math.min(1, opacity)),
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1.0,
-      polygonOffsetUnits: -1.0,
-      side: THREE.DoubleSide
-    });
+    const material = this.material(opacity);
 
     const mesh = new THREE.Mesh(geometry, material);
     mesh.renderOrder = 1;
@@ -239,6 +229,20 @@ export class TireTrackManager {
       }
       this.activeSegments.length = 0;
     }
+  }
+
+  material(opacity: number) {
+    return new THREE.MeshBasicMaterial({
+      color: 0x181818,
+      map: this.tireTexture,
+      transparent: true,
+      opacity: Math.max(0.1, Math.min(1, opacity)),
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1.0,
+      polygonOffsetUnits: -1.0,
+      side: THREE.DoubleSide
+    });
   }
 
   dispose() {

@@ -102,3 +102,15 @@ test('original motorcycle: drives as it was recorded', async t => {
     for (const [key, value] of Object.entries(saved.historica.logic)) assert.deepEqual(after[key], value, key);
   } finally { await lab.server.close(); }
 });
+// Motorcycles as they are stored in real old maps, recorded with the code from before Vehicles Studio (760a61b).
+test('motorcycles of old maps: drive as they did before Vehicles Studio', async () => {
+  const lab = await vehicleTrack(), rides = JSON.parse(readFileSync(new URL('./fixtures/vehicles/historical-rides.json', import.meta.url), 'utf8'));
+  try {
+    for (const [n, { size, logic, moves }] of rides.entries()) for (const [name, { wall, steps, path }] of Object.entries(moves)) {
+      const track = lab.track({ scene: w => { if (wall) w.createCollider(RAPIER.ColliderDesc.cuboid(20, 4, 0.5).setTranslation(0, 4, -wall)); } }), bike = track.add({ plain: true, size: size && [size.x, size.y, size.z], logic: structuredClone(logic) }), now = []; let sample = 0;
+      track.ride(bike); for (const [seconds, keys] of steps) { let i = 0; track.run(seconds, keys, () => { if (i++ % 6 === 0 && sample++ % 5 === 4) now.push([...bike.position.toArray(), bike.userData.vehicleMotion?.speed ?? 0, bike.userData.logicProperties.durability ?? -1]); }); }
+      assert.equal(now.length, path.length); now.forEach((p, i) => p.forEach((v, k) => assert.ok(Math.abs(v - path[i][k]) < 0.002, `${n} ${name} ${i}.${k}: ${v} / ${path[i][k]}`)));
+      for (const [key, value] of Object.entries(logic)) if (!['durability', 'consumableUse', 'tronWallAccumulatedDamage'].includes(key)) assert.deepEqual(bike.userData.logicProperties[key], value, key);
+    }
+  } finally { await lab.server.close(); }
+});

@@ -6,6 +6,8 @@ const vite = await createServer({ server: { middlewareMode: true, hmr: false }, 
 const load = (p) => vite.ssrLoadModule(p);
 const { drivingClean, cleanDriving } = await load("/src/client/vehicles/cleanDriving.ts");
 const { CameraController } = await load("/src/client/camera/CameraController.ts");
+const { VehicleShaders } = await load("/src/client/vehicles/vehicleShaders.ts");
+const { VehiclesInTheWay } = await load("/src/client/vehicles/vehiclesInTheWay.ts");
 const { VehicleFeedback } = await load("/src/client/vehicles/VehicleFeedback.ts");
 const { freshVehicle } = await load("/src/client/vehicles/vehicleTemplates.ts");
 const { VehicleBody } = await load("/src/client/vehicles/VehicleBody.ts");
@@ -34,15 +36,35 @@ test("nothing is hidden for passengers, on foot, with a menu open or while playi
 		const { game, grid } = editing(); change(game); assert.equal(drivingClean(game), false); cleanDriving(game); assert.equal(grid.visible, true);
 	}
 });
-test("another vehicle blocks the camera on foot and on the original motorcycle, not at the wheel of a rigged one", () => {
-	const controller = Object.assign(Object.create(CameraController.prototype), { passVehicles: false, collisionIgnoreRoot: null, character: null });
-	const parked = new THREE.Group(), mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()); parked.userData.mapObjectType = "motorbike"; parked.add(mesh);
+test("the camera at the wheel of a rigged vehicle looks through the one it hits, not through the one parked away", async () => {
+	const controller = Object.assign(Object.create(CameraController.prototype), { passVehicle: null, collisionIgnoreRoot: null, character: null });
+	const other = new THREE.Group(), mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()); other.userData = { mapObjectType: "motorbike", originalScale: new THREE.Vector3(2, 1, 4) }; other.add(mesh);
 	const feedback = new VehicleFeedback({ cameraController: controller, sceneManager: { scene: new THREE.Scene() } });
 	const own = (vehicle) => { const o = new THREE.Group(); o.userData = { mapObjectType: "motorbike", originalScale: new THREE.Vector3(1, 1, 2), logicProperties: vehicle ? { vehicle } : {} }; return o; };
-	assert.equal(controller.isCollisionExcluded(mesh), false);
-	feedback.mount(own(freshVehicle("buggy").definition), "driver"); assert.equal(controller.isCollisionExcluded(mesh), true);
+	other.position.set(0, 0, 3); assert.equal(controller.isCollisionExcluded(mesh), false, "on foot");
+	const mine = own(freshVehicle("buggy").definition), wait = () => new Promise((r) => setTimeout(r, 110));
+	feedback.mount(mine, "driver"); assert.equal(controller.isCollisionExcluded(mesh), false, "parked beside it, before moving"); await wait(); mine.position.z = 1; assert.equal(controller.isCollisionExcluded(mesh), true, "against it");
 	feedback.dismount(); assert.equal(controller.isCollisionExcluded(mesh), false);
-	feedback.mount(own(null), "driver"); assert.equal(controller.isCollisionExcluded(mesh), false);
+	feedback.mount(own(null), "driver"); assert.equal(controller.isCollisionExcluded(mesh), false, "the original motorcycle keeps its camera");
+	const far = other.clone(); far.position.set(0, 0, 12); feedback.mount(own(freshVehicle("buggy").definition), "driver"); assert.equal(controller.isCollisionExcluded(far.children[0]), false, "parked away");
+});
+test("a vehicle going past does not throw the camera forward, and once it stops it blocks again", () => {
+	let now = 0; const way = new VehiclesInTheWay(() => now), own = new THREE.Object3D(), other = new THREE.Object3D(); own.userData.originalScale = other.userData.originalScale = { x: 2, y: 1, z: 4 };
+	other.position.z = 20; assert.equal(way.passes(own, other), false);
+	for (let i = 0; i < 5; i++) { now += 100; other.position.z -= 0.5; way.passes(own, other); } assert.equal(way.passes(own, other), true);
+	now += 100; way.passes(own, other); assert.equal(way.passes(own, other), true, "it holds for a moment, without flickering"); now += 800; assert.equal(way.passes(own, other), false);
+	other.position.z = 60; now += 100; assert.equal(way.passes(own, other), false, "put somewhere else is not going past");
+	other.position.z = 4; now += 2000; way.passes(own, other); now += 100; own.position.z = 0.5; assert.equal(way.passes(own, other), true, "hit"); for (let i = 0; i < 20; i++) { now += 100; way.passes(own, other); } assert.equal(way.passes(own, other), true, "stopped against it");
+});
+test("the shaders of the first ride: one at a time, a driver that never answers does not hold the rest, and nothing is left behind", () => {
+	const scene = new THREE.Scene(), skid = new THREE.MeshBasicMaterial(), shaders = new VehicleShaders(scene, skid), car = new THREE.Group(), camera = new THREE.PerspectiveCamera(), made = [], first = []; let ready = false, gone = 0; skid.addEventListener("dispose", () => gone++);
+	const far = new THREE.Group(); far.position.x = 200; for (const g of [car, far]) g.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+	const programs = new Map(), renderer = { properties: { get: (m) => ({ currentProgram: programs.get(m) }) }, compile(one) { const list = new Set(); one.traverse((o) => { made.push(o); programs.set(o.material, { isReady: () => ready, getUniforms: () => first.push(o) }); list.add(o.material); }); return list; }, initTexture() {} };
+	const real = performance.now, at = (ms) => { performance.now = () => ms; }; try {
+		at(10000); for (let i = 0; i < 5; i++) shaders.drew(renderer, camera, [car, far]); assert.equal(made.length, 1); at(17000); shaders.drew(renderer, camera, [car, far]); assert.equal(made.length, 2);
+		ready = true; for (let i = 0; i < 9; i++) shaders.drew(renderer, camera, [car, far]); assert.equal(made.length, 3, "the one far away waits"); assert.equal(first.length, 2);
+	} finally { performance.now = real; }
+	shaders.dispose(); shaders.dispose(); assert.equal(gone, 1);
 });
 
 const parked = (id, change = () => {}) => { const o = new THREE.Group(), { definition } = freshVehicle(id); change(definition); o.userData = { originalScale: new THREE.Vector3(...definition.size), logicProperties: { vehicle: definition } }; return o; };

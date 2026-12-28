@@ -1,6 +1,6 @@
 const CLASS = 'viper-driving-clean', STYLE = 'viper-driving-clean-style';
-/** What belongs to building a map. The instruments, the health and the messages of the game stay. */
-const TOOLS = ['#editor-hierarchy-explorer', '#viper-editor-quick', '#viper-editor-view-bar', '#viper-editor-tool-strip', '#inventory-container', '#aerial-grid-status', '#viper-gizmo-mode-badge', '#object-inspector', '#crosshair'];
+/** What belongs to building a map or to walking in it: the vehicle has its own instruments. The messages of the game stay. */
+const TOOLS = ['#editor-hierarchy-explorer', '#viper-editor-quick', '#viper-editor-view-bar', '#viper-editor-tool-strip', '#inventory-container', '#aerial-grid-status', '#viper-gizmo-mode-badge', '#object-inspector', '#crosshair', '#chat-hint', '#hud-health', '#hud-jump', '#hud-stamina'];
 
 /** Whether whoever is building is at the wheel right now, with nothing of the editor open over it. */
 export const drivingClean = (game: any): boolean => game.gameMode === 'editor' && !!game.vehicleSystem?.isDriver && !game.constructionMenu?.isVisible && !game.cameraController?.isUIOpen;

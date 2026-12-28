@@ -24,8 +24,8 @@ export async function vehicleTrack() {
     system.speedLines = { update() {}, reset() {} }; system.hud = system.readout = system.fuelBar = null;
     // The body of the rider is drawing: it does not decide anything here.
     system.syncRider = () => {}; system.pose = { reset() {}, apply() {}, updatePassengerAnimations() {} };
-    const add = ({ id = 'buggy', definition, logic = {}, at = [0, 0, 0], yaw = 0, uuid = `v${scene.children.length}`, plain = false }) => {
-      const base = freshVehicle(id), d = definition ?? base.definition, vehicle = new THREE.Object3D(), [x, y, z] = plain ? [0.85, 1.25, 2.4] : d.size;
+    const add = ({ id = 'buggy', definition, logic = {}, at = [0, 0, 0], yaw = 0, uuid = `v${scene.children.length}`, plain = false, size = [0.85, 1.25, 2.4] }) => {
+      const base = freshVehicle(id), d = definition ?? base.definition, vehicle = new THREE.Object3D(), [x, y, z] = plain ? size : d.size;
       vehicle.position.set(at[0], at[1] + (plain ? y / 2 : -vehicleFloor(d)) + 0.02, at[2]); vehicle.rotation.y = yaw;
       const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(...vehicle.position.toArray()).setRotation(vehicle.quaternion));
       vehicle.userData = { uuid, mapObjectType: 'motorbike', rigidBody: body, originalScale: { x, y, z }, logicProperties: { ...(plain ? {} : base.logic), ...logic, ...(plain ? {} : { vehicle: d }) } };

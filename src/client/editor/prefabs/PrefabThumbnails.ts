@@ -2,7 +2,9 @@ import * as THREE from "three";
 import { payloadBounds } from "./placePayload";
 import type { SerializedMapObjectData } from "../clipboard/EditorClipboard";
 
-type Entry = { element: HTMLElement; key: string; objects?: SerializedMapObjectData[]; visible: boolean; load?: () => Promise<SerializedMapObjectData[] | null | undefined> };
+type Entry = { element: HTMLElement; key: string; objects?: SerializedMapObjectData[]; visible: boolean; /** It was in sight at some moment: it is drawn even if it scrolled away meanwhile. */ wanted?: boolean; /** The pictures kept from other visits were looked through. */ looked?: boolean; ready?: boolean; load?: () => Promise<SerializedMapObjectData[] | null | undefined>; about?: About; tries?: number };
+/** One line about what is in the picture, kept together with it. */
+type About = { of(objects: SerializedMapObjectData[]): string; show(text: string): void };
 
 // A render target keeps linear colour; the canvas expects sRGB.
 const SRGB = Uint8ClampedArray.from({ length: 256 }, (_, i) => { const v = i / 255; return 255 * (v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055); });
@@ -15,7 +17,11 @@ export class ThumbnailCache {
  clear() { for (const url of this.urls.values()) URL.revokeObjectURL(url); this.urls.clear(); }
 }
 
-const WIDTH = 192, HEIGHT = 128;
+const WIDTH = 192, HEIGHT = 128, KEPT = 240;
+/** Behind and under a vehicle: a wall that fades and a soft shadow that puts it on the floor. */
+const backdrop = new THREE.DataTexture(new Uint8Array([26, 36, 46, 255, 74, 92, 108, 255]), 1, 2); backdrop.magFilter = THREE.LinearFilter; backdrop.needsUpdate = true;
+const shade = new THREE.DataTexture(Uint8Array.from({ length: 32 * 32 * 4 }, (_, i) => { const p = i >> 2, r = Math.hypot((p % 32) - 15.5, (p >> 5) - 15.5) / 15.5; return i % 4 === 3 ? 170 * Math.max(0, 1 - r) ** 1.3 : 0; }), 32, 32); shade.magFilter = THREE.LinearFilter; shade.needsUpdate = true;
+const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: shade, transparent: true, depthWrite: false }));
 /** What a texture looks like from far away: enough to recognise wood, brick or leaves without its drawing. */
 type Average = { color: THREE.Color; alpha: number };
 const averages = new Map<string, Promise<Average | null>>();
@@ -77,6 +83,10 @@ export function drawThumbnail(renderer: THREE.WebGLRenderer, objects: Serialized
 		// Homes are built with their front towards -Z.
 		const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, .01, reach * 4);
 		camera.position.copy(center).addScaledVector(new THREE.Vector3(.75, .55, -1).normalize(), reach * 2); camera.lookAt(center); camera.updateMatrixWorld();
+		if (vehicles.size) {
+			const size = bounds.getSize(new THREE.Vector3()), rim = new THREE.DirectionalLight(0xbfe4ff, 1.5); rim.position.set(-6, 4, 7); scene.add(rim); scene.background = backdrop;
+			shadow.position.set(center.x, bounds.min.y + .01, center.z); shadow.scale.set(size.x * 1.5, 1, size.z * 1.25); scene.add(shadow);
+		}
 		const frame = new THREE.Box3();
 		for (let i = 0; i < 8; i++) frame.expandByPoint(new THREE.Vector3(i & 1 ? bounds.max.x : bounds.min.x, i & 2 ? bounds.max.y : bounds.min.y, i & 4 ? bounds.max.z : bounds.min.z).applyMatrix4(camera.matrixWorldInverse));
 		const middle = frame.getCenter(new THREE.Vector3()), size = frame.getSize(new THREE.Vector3()), half = Math.max(.05, size.y / 2, (size.x / 2) * HEIGHT / WIDTH) * 1.06, wide = half * WIDTH / HEIGHT;
@@ -88,10 +98,11 @@ export function drawThumbnail(renderer: THREE.WebGLRenderer, objects: Serialized
 		renderer.render(scene, camera);
 	} finally {
 		renderer.setRenderTarget(previous.target); renderer.setViewport(previous.viewport); renderer.setScissor(previous.scissor); renderer.setScissorTest(previous.scissorTest); renderer.setClearColor(previous.color, previous.alpha); renderer.autoClear = previous.autoClear; renderer.xr.enabled = previous.xr; renderer.shadowMap.autoUpdate = previous.shadow;
-		for (const item of disposables) item.dispose();
+		shadow.removeFromParent(); for (const item of disposables) item.dispose();
 	}
 }
 
+const place = (key: string) => `/__pictures/${encodeURIComponent(key)}`;
 export class PrefabThumbnails {
 	private cache = new ThumbnailCache();
 	private entries = new Map<HTMLElement, Entry>();
@@ -99,11 +110,11 @@ export class PrefabThumbnails {
 	private working = false;
 	private dragging = false;
 
-	constructor(private renderer: () => THREE.WebGLRenderer | undefined, private busy: () => boolean) {
+	constructor(private renderer: () => THREE.WebGLRenderer | undefined, private busy: () => boolean, private options: { /** Name of the browser store that keeps the pictures between visits. */ store?: string; /** Of the usual size. */ scale?: number } = {}) {
 		if (typeof IntersectionObserver !== "undefined") this.observer = new IntersectionObserver((changes) => {
-			for (const item of changes) { const entry = this.entries.get(item.target as HTMLElement); if (entry) { entry.visible = item.isIntersecting; this.fetch(entry); } }
+			for (const item of changes) { const entry = this.entries.get(item.target as HTMLElement); if (entry) { entry.visible = item.isIntersecting; entry.wanted ||= item.isIntersecting; this.fetch(entry); } }
 			this.schedule();
-		});
+		}, { rootMargin: "240px", scrollMargin: "240px" } as IntersectionObserverInit);
 		window.addEventListener("dragstart", () => { this.dragging = true; }, true);
 		for (const type of ["dragend", "drop"]) window.addEventListener(type, () => { this.dragging = false; }, true);
 	}
@@ -111,26 +122,43 @@ export class PrefabThumbnails {
 	/** Forgets the cards that are no longer on the page. */
 	prune() { for (const element of this.entries.keys()) if (!element.isConnected) { this.entries.delete(element); this.observer?.unobserve(element); } }
 	private fetch(entry: Entry) {
-		const { load } = entry; if (!load || !entry.visible || entry.objects) return;
+		if (!entry.wanted) return;
+		if (this.options.store && !entry.looked) { entry.looked = true; void this.kept(entry.key).then((found) => { if (this.entries.get(entry.element) !== entry) { if (found) URL.revokeObjectURL(found.url); return; } if (found) { this.finish(entry, found.url, found.about); return; } entry.ready = true; this.fetch(entry); this.schedule(); }); return; }
+		if (this.options.store && !entry.ready) return;
+		const { load } = entry; if (!load || entry.objects) return;
 		entry.load = undefined;
-		load().then((objects) => { if (!objects?.length) throw new Error("Sin objetos"); entry.objects = objects; this.schedule(); }).catch(() => { entry.element.dataset.picture = "error"; });
+		load().then((objects) => { if (!objects?.length) throw new Error("Sin objetos"); entry.objects = objects; this.schedule(); }).catch(() => this.failed(entry, load));
+	}
+	/** A network that blinked is not a vehicle without a picture: it is asked for once more. */
+	private failed(entry: Entry, load?: Entry["load"]) {
+		if (entry.tries || !entry.element.isConnected) { entry.element.dataset.picture = "error"; return; }
+		entry.tries = 1; setTimeout(() => { entry.load = load; this.entries.set(entry.element, entry); this.fetch(entry); this.schedule(); }, 1500);
+	}
+	private finish(entry: Entry, url: string, about = "") { this.entries.delete(entry.element); this.observer?.unobserve(entry.element); this.cache.set(entry.key, url); if (about) this.lines.set(entry.key, about); this.show(entry.element, url); if (about) entry.about?.show(about); }
+	private lines = new Map<string, string>();
+	private async kept(key: string): Promise<{ url: string; about: string } | null> {
+		try { const found = await (await caches.open(this.options.store!)).match(place(key)); return found ? { url: URL.createObjectURL(await found.blob()), about: decodeURIComponent(found.headers.get("x-about") ?? "") } : null; } catch { return null; }
+	}
+	private async keep(key: string, blob: Blob, about: string) {
+		// Out of a secure page, or with the disk full, there is simply no memory between visits.
+		try { const store = await caches.open(this.options.store!); await store.put(place(key), new Response(blob, { headers: { "x-about": encodeURIComponent(about) } })); const all = await store.keys(); for (const old of all.slice(0, Math.max(0, all.length - KEPT))) await store.delete(old); } catch { /* no memory */ }
 	}
 	/** Without `objects`, `load` brings them once the card is on screen. `data-picture` says how it goes: loading, ready or error. */
-	observe(element: HTMLElement, key: string, objects?: SerializedMapObjectData[], load?: Entry["load"]) {
+	observe(element: HTMLElement, key: string, objects?: SerializedMapObjectData[], load?: Entry["load"], about?: About) {
 		const ready = this.cache.get(key);
-		if (ready) { this.show(element, ready); return; }
-		element.dataset.picture = "loading"; this.entries.set(element, { element, key, objects, visible: false, load }); this.observer?.observe(element);
+		if (ready) { this.show(element, ready); const line = this.lines.get(key); if (line) about?.show(line); return; }
+		element.dataset.picture = "loading"; this.entries.set(element, { element, key, objects, visible: false, load, about }); this.observer?.observe(element);
 	}
 	update(element: HTMLElement, objects?: SerializedMapObjectData[]) { const entry = this.entries.get(element); if (entry) { entry.objects = objects; this.schedule(); } }
 
 	/** Drawing one is quick and waiting for the graphics card is not, so a few wait together. */
-	private next() { const found: Entry[] = []; for (const entry of this.entries.values()) if (entry.visible && entry.objects && found.push(entry) === 4) break; return found; }
+	private next() { const all = [...this.entries.values()].filter((entry) => entry.wanted && entry.objects && (!this.options.store || entry.ready)); return [...all.filter((entry) => entry.visible), ...all.filter((entry) => !entry.visible)].slice(0, 4); }
 	private schedule(wait = 0) {
 		if (this.working || !this.next().length) return;
 		this.working = true;
 		const run = async () => {
 			let pause = 0;
-			try { if (this.busy() || this.dragging) pause = 300; else await Promise.all(this.next().map((entry) => this.make(entry).catch((error) => { console.error("[PrefabThumbnails]", error); entry.element.dataset.picture = "error"; }))); }
+			try { if (this.busy() || this.dragging) pause = 300; else await Promise.all(this.next().map((entry) => this.make(entry).catch((error) => { console.error("[PrefabThumbnails]", error); this.failed(entry); }))); }
 			catch (error) { console.error("[PrefabThumbnails]", error); }
 			this.working = false; this.schedule(pause);
 		};
@@ -141,23 +169,34 @@ export class PrefabThumbnails {
 	private async make(entry: Entry) {
 		const renderer = this.renderer(); if (!renderer) return;
 		this.entries.delete(entry.element); this.observer?.unobserve(entry.element);
-		const ready = this.cache.get(entry.key); if (ready) { this.show(entry.element, ready); return; }
+		const ready = this.cache.get(entry.key); if (ready) { this.finish(entry, ready, this.lines.get(entry.key)); return; }
+		const about = entry.about?.of(entry.objects!) ?? "";
 		const paths = texturesOf(entry.objects!), textures = new Map(await Promise.all(paths.map(async (path) => [path, await averageOf(path)] as const)));
 		const vehicles = new Map<SerializedMapObjectData, THREE.Object3D>();
 		const shown = entry.objects!.filter((o) => o.type === "motorbike" && !o.invisible).slice(0, 8);
 		if (shown.length) { const { vehicleForPicture } = await import("../../vehicles/vehiclePreview"); for (const o of shown) { const visual = await vehicleForPicture(o); if (visual) vehicles.set(o, visual); } }
-		const target = new THREE.WebGLRenderTarget(WIDTH, HEIGHT, { samples: 4 }), pixels = new Uint8Array(WIDTH * HEIGHT * 4);
+		const blob = await this.shoot(renderer, entry.objects!, textures, vehicles);
+		this.finish(entry, URL.createObjectURL(blob), about); if (this.options.store) void this.keep(entry.key, blob, about);
+	}
+	/** One picture of something that is not saved anywhere yet. Whoever asks frees the address. */
+	async portrait(model: THREE.Object3D, size: { x: number; y: number; z: number }): Promise<string> {
+		const renderer = this.renderer(); if (!renderer) return "";
+		const zero = { x: 0, y: 0, z: 0 }, object = { type: "motorbike", pos: zero, rot: zero, originalScale: size } as unknown as SerializedMapObjectData, holder = new THREE.Group(); holder.add(model);
+		return URL.createObjectURL(await this.shoot(renderer, [object], new Map(), new Map([[object, holder]])));
+	}
+	private async shoot(renderer: THREE.WebGLRenderer, objects: SerializedMapObjectData[], textures: Map<string, Average | null>, vehicles: Map<SerializedMapObjectData, THREE.Object3D>): Promise<Blob> {
+		const wide = Math.round(WIDTH * (this.options.scale ?? 1)), high = Math.round(HEIGHT * (this.options.scale ?? 1)), target = new THREE.WebGLRenderTarget(wide, high, { samples: 4 }), pixels = new Uint8Array(wide * high * 4);
 		try {
-			performance.mark("viper-thumb"); drawThumbnail(renderer, entry.objects!, target, textures, vehicles); performance.measure("viper-thumb", "viper-thumb");
+			performance.mark("viper-thumb"); drawThumbnail(renderer, objects, target, textures, vehicles); performance.measure("viper-thumb", "viper-thumb");
 			// Reading at once would stop the game until the graphics card catches up.
-			await renderer.readRenderTargetPixelsAsync(target, 0, 0, WIDTH, HEIGHT, pixels);
+			await renderer.readRenderTargetPixelsAsync(target, 0, 0, wide, high, pixels);
 		} finally { target.dispose(); }
-		const canvas = document.createElement("canvas"); canvas.width = WIDTH; canvas.height = HEIGHT;
-		const context = canvas.getContext("2d")!, image = context.createImageData(WIDTH, HEIGHT);
-		for (let y = 0; y < HEIGHT; y++) for (let x = 0; x < WIDTH * 4; x++) { const value = pixels[(HEIGHT - 1 - y) * WIDTH * 4 + x]; image.data[y * WIDTH * 4 + x] = x % 4 === 3 ? 255 : SRGB[value]; }
+		const canvas = document.createElement("canvas"); canvas.width = wide; canvas.height = high;
+		const context = canvas.getContext("2d")!, image = context.createImageData(wide, high);
+		for (let y = 0; y < high; y++) for (let x = 0; x < wide * 4; x++) { const value = pixels[(high - 1 - y) * wide * 4 + x]; image.data[y * wide * 4 + x] = x % 4 === 3 ? 255 : SRGB[value]; }
 		context.putImageData(image, 0, 0);
 		const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png")); if (!blob) throw new Error("No se pudo dibujar la miniatura");
-		const url = URL.createObjectURL(blob); this.cache.set(entry.key, url); this.show(entry.element, url);
+		return blob;
 	}
 	/** The card is told once the picture can be painted, so it never shows an empty frame in between. */
 	private async show(element: HTMLElement, url: string) { const image = new Image(); image.src = url; await image.decode?.().catch(() => {}); element.dataset.picture = "ready"; element.style.backgroundImage = `url("${url}")`; element.style.backgroundSize = "cover"; element.style.backgroundPosition = "center"; }

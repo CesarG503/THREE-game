@@ -39,13 +39,20 @@ export function loadVehicleFile(look: Pick<GlbLook, "assetId" | "path">): Promis
 			return readVehicleFile(data);
 		})();
 		source.catch(() => sources.delete(key));
-		sources.set(key, source);
-		if (sources.size > 12) sources.delete(sources.keys().next().value!);
+		keep(key, source);
 	}
 	return source;
 }
 /** One already read here does not have to come back from the server to be driven. */
-export function rememberModel(look: Pick<GlbLook, "assetId" | "path">, source: THREE.Group) { sources.set(look.assetId ? `asset:${look.assetId}` : look.path!, Promise.resolve(source)); if (sources.size > 12) sources.delete(sources.keys().next().value!); }
+export function rememberModel(look: Pick<GlbLook, "assetId" | "path">, source: THREE.Group) { keep(look.assetId ? `asset:${look.assetId}` : look.path!, Promise.resolve(source)); }
+function keep(key: string, source: Promise<THREE.Group>) {
+	sources.set(key, source); if (sources.size <= 12) return;
+	const [oldest, model] = sources.entries().next().value!; sources.delete(oldest); model.then(freeModel, () => {});
+}
+/** Gives the graphics card its memory back. A copy that is still on the map uploads its pieces again by itself. */
+export function freeModel(source: THREE.Object3D) {
+	source.traverse((node: any) => { if (!node.isMesh) return; node.geometry.dispose(); for (const m of Array.isArray(node.material) ? node.material : [node.material]) { for (const value of Object.values(m) as any[]) if (value?.isTexture) value.dispose(); m.dispose(); } });
+}
 /** The file must carry everything inside: an address to somewhere else is never followed. */
 export async function readVehicleFile(data: ArrayBuffer): Promise<THREE.Group> {
 	const manager = new THREE.LoadingManager();
@@ -330,6 +337,34 @@ export function readModelTree(root: THREE.Object3D): ModelTreeNode[] {
 	};
 	visit(root, []);
 	return result;
+}
+
+/**
+ * Where a body rests on the ground, along its length: two short patches with nothing in between are wheels drawn in one
+ * piece with it. `skip` are the pieces already known to be wheels.
+ */
+export function wheelsInBody(root: THREE.Object3D, size: Vec3, skip: ReadonlySet<string>): { front: number; rear: number } | null {
+	root.updateWorldMatrix(true, true);
+	const BINS = 48, touched = new Uint8Array(BINS), toLocal = root.parent ? root.parent.matrixWorld.clone().invert() : new THREE.Matrix4(), low = -size[1] / 2 + size[1] * 0.06, at = new THREE.Matrix4(), points = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+	const bin = (z: number) => Math.min(BINS - 1, Math.max(0, Math.floor((z / size[2] + 0.5) * BINS)));
+	const visit = (node: THREE.Object3D, path: number[]) => {
+		if (skip.has(nodeRef(path, node.name))) return;
+		const mesh = node as THREE.Mesh, position = mesh.isMesh ? mesh.geometry.getAttribute("position") : null;
+		if (position) {
+			at.multiplyMatrices(toLocal, node.matrixWorld); const { index } = mesh.geometry, count = index?.count ?? position.count;
+			for (let i = 0; i + 2 < count; i += 3) {
+				for (let k = 0; k < 3; k++) points[k].fromBufferAttribute(position, index ? index.getX(i + k) : i + k).applyMatrix4(at);
+				for (let k = 0; k < 3; k++) { const a = points[k], b = points[(k + 1) % 3]; if (a.y > low || b.y > low) continue; const from = bin(Math.min(a.z, b.z)), to = bin(Math.max(a.z, b.z)); for (let j = from; j <= to; j++) touched[j] = 1; }
+			}
+		}
+		node.children.forEach((child, i) => visit(child, [...path, i]));
+	};
+	visit(root, []);
+	const patches: [number, number][] = [];
+	for (let i = 0; i < BINS; i++) if (touched[i]) { const last = patches[patches.length - 1]; if (last && i - last[1] <= 2) last[1] = i; else patches.push([i, i]); }
+	const first = patches[0], last = patches[patches.length - 1], middle = ([a, b]: [number, number]) => ((a + b + 1) / 2 / BINS - 0.5) * size[2];
+	if (patches.length < 2 || patches.some(([a, b]) => b - a > BINS * 0.35) || last[0] - first[1] < BINS * 0.25 || middle(first) > 0 || middle(last) < 0) return null;
+	return { front: middle(first), rear: middle(last) };
 }
 
 const WHEEL_NAME = /wheel|rueda|tire|tyre|llanta|neum[aá]tico/i;

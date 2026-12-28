@@ -36,6 +36,9 @@ interface BikeTrailData {
   wasDynamic?: boolean;
 }
 
+/** Light only adds up: both sides in a single pass give the same picture with half the draws and one shader instead of two. */
+export const trailMaterial = () => new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
+
 export class VehicleSpeedTrails {
   private trailsByBike = new WeakMap<MotorbikeVisual, BikeTrailData>();
   private allTrackedBikes = new Set<MotorbikeVisual>();
@@ -69,14 +72,7 @@ export class VehicleSpeedTrails {
       geometry.setDrawRange(0, 0);
 
       const colorHex = props.speedTrailsColor || props.speedEffectColor || '#d4ecff';
-      const material = new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        vertexColors: true,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide
-      });
+      const material = trailMaterial();
 
       const mesh = new THREE.Mesh(geometry, material);
       mesh.name = `speed_trails_${bike.userData.uuid || 'bike'}`;

@@ -58,7 +58,8 @@ auto.push(
  p("marco-faro","Marco de faro","box",[0.59,-0.12,-1.879],[0.39,0.22,0.025],ink,"matte",{mirror:true}),
  p("marco-piloto","Marco de piloto","box",[0.63,-0.08,1.885],[0.31,0.25,0.025],ink,"matte",{mirror:true}),
  p("marco-placa","Marco de placa","box",[0,-0.33,1.895],[0.49,0.16,0.02],ink,"matte"),
- p("reloj", "Instrumento", "cylinder", [-0.36,0.02,-0.64], [0.02,0.1,0.1], light,"light",{rotation:[0,90,0]}),
+ p("reloj", "Instrumento", "cylinder", [-0.36,0.02,-0.64], [0.02,0.1,0.1], "#26333c","matte",{rotation:[0,90,0]}),
+ p("aguja", "Aguja", "box", [-0.352,0.03,-0.627], [0.009,0.06,0.005], light,"light",{rotation:[0,0,-28]}),
  p("limpiaparabrisas", "Limpiaparabrisas", "box", [0,0.03,-0.75], [0.8,0.02,0.025], ink,"matte"),
  p("emblema-frontal", "Detalle frontal", "box", [0,-0.11,-1.906], [0.1,0.04,0.012], cream)
 );
@@ -73,7 +74,7 @@ const heli: VehiclePart[] = [
  p("frente-vidrio","Cristal frontal","box",[0,0.14,-1.68],[1.28,1.08,0.025],glass,"glass",{rotation:[26,0,0]}),
  p("ventana","Ventana lateral","box",[0.72,0.22,-0.91],[0.02,0.88,1.07],glass,"glass",{mirror:true,rotation:[0,0,4]}),
  p("puerta-vidrio","Cristal de puerta","box",[0.72,0.22,0.13],[0.02,0.88,0.91],glass,"glass",{mirror:true,rotation:[0,0,4]}),
- p("tablero","Tablero","box",[0,-0.14,-1.33],[1.32,0.13,0.28],ink,"matte",{bevel:0.03}),
+ p("tablero","Tablero","box",[0,0.0,-1.24],[1.24,0.2,0.24],ink,"matte",{bevel:0.03}),
  ...seatParts(0.36,-0.47,-0.48,"cabina"),
  bar("mando","Mando",[-0.36,-0.51,-0.95],[-0.36,-0.05,-0.95],0.05,ink,"metal",{follows:"steering"}),
  p("manija","Manija","box",[0.77,0.0,0.32],[0.025,0.04,0.18],ink,"matte",{mirror:true}),
@@ -99,7 +100,8 @@ heli.push(
  bar("franja-cabina","Franja lateral naranja",[0.79,-0.38,-1.5],[0.79,-0.38,0.7],0.10,red,"paint",{mirror:true}),
  bar("franja-transicion","Franja de transición",[0.47,0.06,0.84],[0.22,0.06,1.58],0.09,red,"paint",{mirror:true}),
  bar("franja-cola","Franja de cola",[0.22,0.06,1.58],[0.22,0.06,3.08],0.08,cream,"paint",{mirror:true}),
- p("reloj", "Instrumento", "cylinder", [-0.36,-0.04,-1.17], [0.02,0.12,0.12], light,"light",{rotation:[0,90,0]}),
+ p("reloj", "Instrumento", "cylinder", [-0.36,0.02,-1.115], [0.02,0.13,0.13], "#26333c","matte",{rotation:[0,90,0]}),
+ p("aguja", "Aguja", "box", [-0.352,0.03,-1.1], [0.009,0.074,0.005], light,"light",{rotation:[0,0,-28]}),
  p("franja-nariz", "Franja de nariz", "box", [0,-0.19,-1.94], [0.22,0.08,0.02], cream),
  p("escalon", "Estribo", "box", [0.82,-0.78,0.0], [0.2,0.06,0.8], metal,"metal",{mirror:true})
 );
@@ -135,7 +137,8 @@ const boat: VehiclePart[] = [
  bar("pasamanos","Pasamanos",[0.76,0.24,0.2],[0.76,0.24,1.35],0.035,metal,"metal",{mirror:true}),
 
  ...[0,1,2,3].map(i=>p(`linea-piso-${i}`,"Junta del piso","box",[0,-0.161,-0.55+i*0.65],[1.5,0.012,0.015],"#b89f76","matte")),
- p("indicador","Indicador","cylinder",[-0.36,0.23,-0.74],[0.02,0.12,0.12],light,"light",{rotation:[0,90,0]}),
+ p("indicador", "Indicador", "cylinder", [-0.36,0.23,-0.74], [0.02,0.12,0.12], "#26333c","matte",{rotation:[0,90,0]}),
+ p("aguja", "Aguja", "box", [-0.352,0.24,-0.727], [0.009,0.072,0.005], light,"light",{rotation:[0,0,-28]}),
 ];
 boat.push(
  p("franja-proa","Franja crema de proa","profile",[0.5,-0.4,-1.745],[0.025,0.16,1.6],cream,"paint",{mirror:true,rotation:[0,31,0],points:[[0.156,-0.5],[0.5,-0.5],[0.5,0.5],[-0.5,0.5]]}),
@@ -184,7 +187,8 @@ plane.push(
  p("carenado-nariz","Carenado de rueda delantera","sphere",[0,-0.78,-1.7],[0.23,0.32,0.55],cream,"paint"),
  p("franja-costado","Franja lateral","box",[0.535,-0.35,-0.22],[0.02,0.10,2.0],ink,"matte",{mirror:true}),
  bar("franja-fuselaje","Franja del fuselaje",[0.46,-0.35,0.75],[0.23,-0.18,2.78],0.08,ink,"matte",{mirror:true}),
- p("reloj", "Instrumento", "cylinder", [-0.24,0,-0.77], [0.02,0.09,0.09], light,"light",{rotation:[0,90,0]}),
+ p("reloj", "Instrumento", "cylinder", [-0.24,0,-0.77], [0.02,0.09,0.09], "#26333c","matte",{rotation:[0,90,0]}),
+ p("aguja", "Aguja", "box", [-0.232,0.01,-0.757], [0.009,0.054,0.005], light,"light",{rotation:[0,0,-28]}),
  p("franja-ala", "Franja de ala", "box", [2.5,0.99,-0.3], [0.12,0.015,1.3], "#d9a343","paint",{mirror:true}),
  p("estribo", "Estribo", "box", [0.62,-0.56,0.15], [0.28,0.05,0.32], metal,"metal",{mirror:true}),
  p("escape", "Escape", "cylinder", [0.49,-0.35,-1.7], [0.18,0.08,0.08], ink,"metal",{mirror:true}),

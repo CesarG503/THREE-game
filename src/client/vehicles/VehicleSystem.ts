@@ -23,6 +23,7 @@ import { advanceVehicleGravity, beginVehicleGravity, vehicleGravity, vehicleHead
 import { getGravityQuaternion } from '../utils/GravityOrientation';
 import { TireTrackManager } from './TireTrackManager';
 import { SpeedLinesEffect } from './SpeedLinesEffect';
+import { VehicleShaders } from './vehicleShaders';
 import { VehicleSpeedTrails } from './VehicleSpeedTrails';
 import { VehicleTronWall } from './VehicleTronWall';
 import { VehicleStuntTracker } from './VehicleStuntTracker';
@@ -76,6 +77,8 @@ export class VehicleSystem {
   tireTracks: TireTrackManager;
   speedLines: SpeedLinesEffect;
   speedTrails: VehicleSpeedTrails;
+  private shaders: VehicleShaders;
+  private prepare: (renderer: THREE.WebGLRenderer, camera: THREE.Camera) => void;
   tronWalls: VehicleTronWall;
   stunts: VehicleStuntTracker;
   readonly feedback: VehicleFeedback;
@@ -101,6 +104,9 @@ export class VehicleSystem {
     const scene = game.sceneManager?.scene ?? game.scene ?? new THREE.Scene();
     this.tireTracks = new TireTrackManager(scene);
     this.speedTrails = new VehicleSpeedTrails(scene);
+    this.shaders = new VehicleShaders(scene, this.tireTracks.material(1));
+    this.prepare = (renderer, camera) => { const { polygonModelSkin: skin, glbModel } = game.character ?? {}; this.shaders.drew(renderer, camera, this.bikes, skin?.model ?? glbModel?.model); };
+    game.sceneManager?.afterDraw?.add(this.prepare);
     this.tronWalls = new VehicleTronWall(scene, game.world, game);
     this.stunts = new VehicleStuntTracker(this.game);
     this.feedback = new VehicleFeedback(game, scene);
@@ -1485,6 +1491,7 @@ Durabilidad ${Math.ceil(props.durability)} / ${props.maxDurability}${isMotorbike
     this.dismount(true);
     this.speedLines.dispose();
     this.speedTrails.dispose();
+    this.game.sceneManager?.afterDraw?.delete(this.prepare); this.shaders.dispose();
     this.tronWalls.dispose();
     this.tireTracks.dispose();
     this.damageEffects.dispose();

@@ -4,7 +4,7 @@ import type { Vec3, VehicleDefinition, VehicleDoor, VehicleSeatPlace } from "../
 import { createVehicleModel, findNode, readModelTree, type ModelTreeNode, type VehicleVisual } from "../../vehicles/VehicleModel";
 import { partAt } from "../../vehicles/vehicleParts";
 import type { VehicleSelection } from "./vehicleDraft";
-import { VehicleHandles, handlesFor, type HandleSpec } from "./VehicleHandles";
+import { VehicleHandles, handlesFor, type HandleKind, type HandleSpec, type RigTool } from "./VehicleHandles";
 
 export type GizmoMode = "translate" | "rotate" | "scale";
 export type RigAid = "chassis" | "wheels" | "seats" | "cameras" | "com" | "rotors" | "water" | "doors";
@@ -33,6 +33,7 @@ export class VehicleStage {
 	private plumb = material(AID_COLORS.com, 0.7);
 	private swept = new THREE.MeshBasicMaterial({ color: AID_COLORS.rotors, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false });
 	private through = new THREE.MeshBasicMaterial({ color: AID_COLORS.seats, transparent: true, opacity: 0.2, depthTest: false, depthWrite: false });
+	private lit = new THREE.MeshBasicMaterial({ color: AID_COLORS.doors, transparent: true, opacity: 0.32, depthTest: false, depthWrite: false });
 	private solids = Object.fromEntries(Object.entries(AID_COLORS).map(([k, c]) => [k, new THREE.MeshLambertMaterial({ color: c, transparent: true, opacity: 0.55, depthWrite: false })])) as Record<RigAid, THREE.MeshLambertMaterial>;
 	private chosen = material("#ffffff", 1);
 	private people = Object.fromEntries((["driver", "passenger", "dim"] as const).map((k) => [k, new THREE.MeshLambertMaterial({ color: k === "driver" ? "#5fe08a" : k === "passenger" ? "#7db8ff" : "#93a4b5", flatShading: true, ...(k === "dim" ? { transparent: true, opacity: 0.28, depthWrite: false } : {}) })])) as Record<"driver" | "passenger" | "dim", THREE.MeshLambertMaterial>;
@@ -86,11 +87,11 @@ export class VehicleStage {
 		} else { this.visual.setDefinition(definition); this.visual.resizeMotorbike(size); }
 		if (definition.look.kind !== "glb") this.tree = [];
 		const low = definition.craft?.kind === "hull" ? definition.chassis.center[1] - definition.chassis.size[1] / 2 - 0.02 : definition.look.kind !== "motorbike" && definition.wheels.length ? Math.min(...definition.wheels.map((w) => w.position[1] - w.radius)) : -definition.size[1] / 2;
-		this.floor.position.y = low - 0.004; this.grid.position.y = low; this.front.position.set(0, low + 0.004, -definition.size[2] / 2 - 0.3);
+		this.floor.position.y = low - 0.004; this.grid.position.y = low; const long = THREE.MathUtils.clamp(definition.size[2] * 0.17, 0.35, 0.9); this.front.scale.setScalar(long); this.front.position.set(0, low + 0.004, -definition.size[2] / 2 - 0.15);
 	}
 
 	/** Guides of what is being worked on. They are drawn again only when the vehicle or the selection change. */
-	guides(definition: VehicleDefinition, aids: ReadonlySet<RigAid>, selection: VehicleSelection | null) {
+	guides(definition: VehicleDefinition, aids: ReadonlySet<RigAid>, selection: VehicleSelection | null, tool?: RigTool["id"]) {
 		this.clear(this.aids); this.clear(this.outline); this.handles = [];
 		const picked = (kind: string, id: string) => selection?.kind === kind && selection.ids.includes(id);
 		const box = (center: Vec3, size: Vec3, line: THREE.Material, rotation?: Vec3) => { const o = new THREE.LineSegments(BOX, line); o.position.set(...center); o.scale.set(...size); if (rotation) o.rotation.set(...(rotation.map(THREE.MathUtils.degToRad) as Vec3)); o.renderOrder = 5; return o; };
@@ -103,7 +104,7 @@ export class VehicleStage {
 			points.push(x - wheel.width * 0.8, y, z, x + wheel.width * 0.8, y, z);
 			// Seen through the body at full strength, the far wheels look like they float inside it.
 			if (picked("wheel", wheel.id)) this.aids.add(lines(points, this.chosen)); else { if (this.xray) this.aids.add(lines(points, this.behind)); else this.shared.push(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(points, 3))); this.aids.add(new THREE.LineSegments(this.shared.at(-1), this.ring)); }
-			if (definition.controller === "wheeled" || definition.controller === "plane") { const { bump, droop } = definition.handling, s = x + Math.sign(x || 1) * wheel.width; this.aids.add(lines([s, y - droop, z, s, y + bump, z, s - 0.06, y + bump, z, s + 0.06, y + bump, z, s - 0.06, y - droop, z, s + 0.06, y - droop, z, s - 0.03, y, z, s + 0.03, y, z], this.faint)); }
+			if (selection?.kind === "wheel" && tool === "extra") { const { bump, droop } = definition.handling, s = x + Math.sign(x || 1) * wheel.width; this.aids.add(lines([s, y - droop, z, s, y + bump, z, s - 0.06, y + bump, z, s + 0.06, y + bump, z, s - 0.06, y - droop, z, s + 0.06, y - droop, z, s - 0.03, y, z, s + 0.03, y, z], this.faint)); }
 			const pick = new THREE.Mesh(this.unit("wheel"), HIDDEN); pick.position.set(x, y, z); pick.scale.set(Math.max(0.08, wheel.width), r * 2, r * 2); this.aids.add(handle(pick, "wheel", wheel.id));
 		}
 		if (aids.has("com")) { const ball = new THREE.Mesh(this.unit("ball"), this.solids.com); ball.position.set(...definition.handling.centerOfMass); ball.scale.setScalar(picked("com", "com") ? 0.17 : 0.13); Object.assign(ball.material, { depthTest: false, opacity: 0.95 }); ball.renderOrder = 7; this.aids.add(handle(ball, "com", "com")); const [x, y, z] = definition.handling.centerOfMass, low = this.floor.position.y + 0.01; this.aids.add(lines([x, y, z, x, low, z, x - 0.18, low, z, x + 0.18, low, z, x, low, z - 0.18, x, low, z + 0.18], this.plumb)); }
@@ -116,7 +117,7 @@ export class VehicleStage {
 		if (aids.has("rotors")) for (const rotor of definition.rotors ?? []) {
 			const points: number[] = [], [x, y, z] = rotor.position, r = rotor.radius, on = picked("rotor", rotor.id), at = (a: number): Vec3 => rotor.axis === "y" ? [x + Math.cos(a) * r, y, z + Math.sin(a) * r] : rotor.axis === "z" ? [x + Math.cos(a) * r, y + Math.sin(a) * r, z] : [x, y + Math.cos(a) * r, z + Math.sin(a) * r];
 			for (let i = 0; i < 48; i++) points.push(...at(i / 24 * Math.PI), ...at((i + 1) / 24 * Math.PI)); for (const a of [0.25, 1.25, 0.75, 1.75]) points.push(...at(Math.PI * a));
-			this.aids.add(lines(points, on ? this.chosen : this.lines.rotors)); const sweep = new THREE.Mesh(this.unit("disc"), this.swept); sweep.position.set(x, y, z); sweep.scale.setScalar(r); if (rotor.axis === "y") sweep.rotation.x = Math.PI / 2; else if (rotor.axis === "x") sweep.rotation.y = Math.PI / 2; this.aids.add(sweep); const pick = new THREE.Mesh(this.unit("ball"), on ? HIDDEN : this.solids.rotors); pick.position.set(x, y, z); pick.scale.setScalar(0.22); this.aids.add(handle(pick, "rotor", rotor.id));
+			this.aids.add(lines(points, on ? this.chosen : this.lines.rotors)); if (on) { const sweep = new THREE.Mesh(this.unit("disc"), this.swept); sweep.position.set(x, y, z); sweep.scale.setScalar(r); if (rotor.axis === "y") sweep.rotation.x = Math.PI / 2; else if (rotor.axis === "x") sweep.rotation.y = Math.PI / 2; this.aids.add(sweep); } const pick = new THREE.Mesh(this.unit("ball"), on ? HIDDEN : this.solids.rotors); pick.position.set(x, y, z); pick.scale.setScalar(0.22); this.aids.add(handle(pick, "rotor", rotor.id));
 		}
 		if (aids.has("doors")) for (const door of definition.doors ?? []) {
 			const [x, y, z] = door.hinge, on = picked("door", door.id), up = door.axis === "x" ? [0.4, 0, 0] : door.axis === "y" ? [0, 0.4, 0] : [0, 0, 0.4], pin = new THREE.Mesh(this.unit("ball"), this.solids.doors); pin.position.set(x, y, z); pin.scale.setScalar(on ? 0.15 : 0.11);
@@ -132,8 +133,9 @@ export class VehicleStage {
 		}
 		if (aids.has("cameras")) for (const camera of definition.cameras) {
 			const mount = camera.kind === "mount", at: Vec3 = mount ? camera.position : [camera.position[0], camera.position[1] + Math.abs(camera.position[2]) * Math.sin(-camera.pitch * Math.PI / 180) * 0.6, Math.abs(camera.position[2])], node = new THREE.Group();
-			const on = picked("camera", camera.id), reach = on ? 0.45 : 0.26, h = Math.tan(camera.fov * Math.PI / 360) * reach, w = h * 1.6, d = -reach;
-			node.add(lines([0, 0, 0, -w, h, d, 0, 0, 0, w, h, d, 0, 0, 0, -w, -h, d, 0, 0, 0, w, -h, d, -w, h, d, w, h, d, w, h, d, w, -h, d, w, -h, d, -w, -h, d, -w, -h, d, -w, h, d], on ? this.chosen : this.dimCamera));
+			const on = picked("camera", camera.id), alone = selection?.kind !== "camera", reach = on ? 0.45 : 0.26, h = Math.tan(camera.fov * Math.PI / 360) * reach, w = h * 1.6, d = -reach;
+			// Several cones at once cross each other: only the chosen camera shows what it takes in.
+			if (on || (alone && definition.cameras.length < 2)) node.add(lines([0, 0, 0, -w, h, d, 0, 0, 0, w, h, d, 0, 0, 0, -w, -h, d, 0, 0, 0, w, -h, d, -w, h, d, w, h, d, w, h, d, w, -h, d, w, -h, d, -w, -h, d, -w, -h, d, -w, h, d], on ? this.chosen : this.dimCamera));
 			const body = new THREE.Mesh(this.unit("box"), this.solids.cameras); body.scale.set(0.12, 0.1, 0.15); body.position.z = 0.06; node.add(body);
 			node.position.set(...at); node.rotation.set(camera.pitch * Math.PI / 180, camera.yaw * Math.PI / 180, 0, "YXZ"); this.aids.add(handle(node, "camera", camera.id));
 		}
@@ -183,7 +185,13 @@ export class VehicleStage {
 		v.setLamps({ on: t % 6 > 1, braking: t % 3 > 2.2, turbo: t % 6 > 4 }); for (const door of d.doors ?? []) v.openDoor(door.id, 0.5 - 0.5 * Math.cos(t * 1.1));
 	}
 	/** The chosen door is seen open, so that its hinge and its angle can be judged. */
-	showDoor(d: VehicleDefinition, id: string | null) { for (const door of d.doors ?? []) this.visual?.openDoor(door.id, door.id === id ? 1 : 0); }
+	showDoor(d: VehicleDefinition, id: string | null) {
+		for (const door of d.doors ?? []) this.visual?.openDoor(door.id, door.id === id ? 1 : 0);
+		if (!id || !this.visual) return;
+		// Tinted, so that it is clear which piece turns.
+		this.visual.updateMatrixWorld(true);
+		this.visual.traverse((o) => { if (o.userData.rig?.[0] === "door" && o.userData.rig[1] === id) o.traverse((piece: any) => { if (!piece.isMesh || piece.isInstancedMesh) return; const tint = new THREE.Mesh(piece.geometry, this.lit); tint.matrixAutoUpdate = false; tint.matrix.copy(piece.matrixWorld); tint.renderOrder = 4; tint.raycast = () => {}; this.aids.add(tint); }); });
+	}
 	/** From closed to open, at the edge of what the door carries. */
 	private sweep({ id, hinge, axis, angle }: VehicleDoor): number[] {
 		const box = new THREE.Box3(), at = new THREE.Vector3(...hinge), around = new THREE.Vector3(axis === "x" ? 1 : 0, axis === "y" ? 1 : 0, axis === "z" ? 1 : 0), pieces: THREE.Object3D[] = []; this.visual?.traverse((o) => { if (o.userData.rig?.[0] === "door" && o.userData.rig[1] === id) pieces.push(o); }); if (pieces[0]) box.setFromObject(pieces[0]);
@@ -195,7 +203,7 @@ export class VehicleStage {
 	/** Where a grip and an arrow meet, the grip wins. */
 	yieldGizmo(on: boolean) { if (this.grabbed) return; this.gizmo.enabled = !on; if (on) this.gizmo.axis = null; }
 	/** Grips of the chosen thing; none while looking through a camera or trying it. */
-	grip(definition: VehicleDefinition | null, selection: VehicleSelection | null) { this.grips.set(definition ? handlesFor(definition, selection) : []); }
+	grip(definition: VehicleDefinition | null, selection: VehicleSelection | null, kinds: readonly HandleKind[]) { this.grips.set(definition ? handlesFor(definition, selection).filter((h) => kinds.includes(h.kind)) : []); }
 	/** Only for the eye: what is saved keeps every piece. */
 	veil(isolated: ReadonlySet<string> | null) {
 		this.visual?.traverse((node: any) => {
@@ -229,9 +237,11 @@ export class VehicleStage {
 	}
 	depthAt(ray: THREE.Ray): number | null { this.raycaster.set(ray.origin, ray.direction); const hits = this.raycaster.intersectObjects(this.visual ? [this.visual, this.floor] : [this.floor], true); return hits[0]?.distance ?? null; }
 	private clear(group: THREE.Group) { group.clear(); if (group === this.aids) { for (const g of this.shared) g.dispose(); this.shared = []; } }
+	/** Nothing technical around: the vehicle on its floor. */
+	plain(on: boolean) { this.grid.visible = this.front.visible = !on; }
 	/** Leaves only the vehicle in view, for its picture. */
 	portrait<T>(draw: () => T): T {
-		const helper = this.gizmo.getHelper(), hidden = [this.aids, this.outline, helper, this.grid, this.grips.group], was = hidden.map((o) => o.visible);
+		const helper = this.gizmo.getHelper(), hidden = [this.aids, this.outline, helper, this.grid, this.front, this.grips.group], was = hidden.map((o) => o.visible);
 		hidden.forEach((o) => { o.visible = false; });
 		try { return draw(); } finally { hidden.forEach((o, i) => { o.visible = was[i]; }); }
 	}
@@ -239,7 +249,7 @@ export class VehicleStage {
 	dispose() {
 		this.grips.dispose(); this.ghost.dispose(); this.gizmo.detach(); this.gizmo.getHelper().removeFromParent(); this.gizmo.dispose(); this.clearVehicle(); this.clear(this.aids); this.clear(this.outline);
 		this.sun.shadow.map?.dispose(); this.sun.dispose(); this.front.geometry.dispose(); (this.front.material as THREE.Material).dispose(); this.floor.geometry.dispose(); (this.floor.material as THREE.Material).dispose(); this.grid.dispose();
-		for (const g of this.geometries.values()) g.dispose(); for (const m of [...Object.values(this.lines), ...Object.values(this.solids), ...Object.values(this.people), this.dimCamera, this.through, this.plumb, this.swept, this.faint, this.ring, this.behind, this.chosen]) m.dispose();
+		for (const g of this.geometries.values()) g.dispose(); for (const m of [...Object.values(this.lines), ...Object.values(this.solids), ...Object.values(this.people), this.dimCamera, this.through, this.lit, this.plumb, this.swept, this.faint, this.ring, this.behind, this.chosen]) m.dispose();
 	}
 }
 const HIDDEN = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });

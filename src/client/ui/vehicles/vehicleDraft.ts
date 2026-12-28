@@ -215,5 +215,5 @@ export function fitModel(size: THREE.Vector3, center: THREE.Vector3): { rotation
 	const sideways = size.x > size.z * 1.15, length = Math.max(size.x, size.z), scale = length > 12 || length < 0.8 ? 3 / length : 1;
 	const c = center.clone().multiplyScalar(-scale), offset: Vec3 = sideways ? [c.z, c.y, -c.x] : [c.x, c.y, c.z];
 	return { rotation: [0, sideways ? 90 : 0, 0], scale: round(scale, 6), offset: roundVec(offset), size: roundVec([sideways ? size.z : size.x, size.y, sideways ? size.x : size.z].map((n) => Math.min(20, Math.max(0.2, n * scale)))),
-		...(scale !== 1 ? { note: `El modelo medía ${length < 0.8 ? `${(length * 100).toFixed(1)} cm` : `${length.toFixed(0)} m`} de largo. Lo dejé en 3 m; podés cambiarlo en Medidas.` } : {}) };
+		...(scale !== 1 ? { note: `El modelo medía ${length < 0.8 ? `${(length * 100).toFixed(1).replace(".", ",")} cm` : `${length.toFixed(0)} m`} de largo. Lo dejé en 3 m; podés cambiarlo en Medidas.` } : {}) };
 }

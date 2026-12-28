@@ -6,11 +6,18 @@ import * as THREE from 'three';
 test('vehicle measures and pointer gestures', async () => {
  const vite = await createServer({ configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
  try {
-  const { handlesFor, applyHandle, VehicleHandles } = await vite.ssrLoadModule('/src/client/ui/vehicles/VehicleHandles.ts');
+  const { handlesFor, applyHandle, toolsFor, VehicleHandles } = await vite.ssrLoadModule('/src/client/ui/vehicles/VehicleHandles.ts');
   const { VEHICLE_TEMPLATES } = await vite.ssrLoadModule('/src/client/vehicles/vehicleTemplates.ts');
   const { normalizeVehicle } = await vite.ssrLoadModule('/server/shared/vehicleContract.ts');
   const opts = { snap: false, symmetry: false, fromCenter: false };
   assert.equal(VEHICLE_TEMPLATES.length, 7);
+  // One tool at a time: every grip belongs to exactly one, and nothing of the ground shows up on what flies or floats.
+  for (const { id, definition } of VEHICLE_TEMPLATES) {
+   const all = [{ kind: 'chassis', ids: ['chassis'] }, ...['wheel','seat','camera','rotor','door'].flatMap(kind => (definition[`${kind}s`] ?? []).map(x => ({ kind, ids: [x.id] })))];
+   for (const s of all) { const tools = toolsFor(definition, s), kinds = tools.flatMap(t => t.kinds); assert.ok(tools.length >= 1 && tools.length <= 4); assert.equal(new Set(kinds).size, kinds.length); assert.equal(new Set(tools.map(t => t.key)).size, tools.length); assert.ok(tools.every(t => t.hint && (t.gizmo || t.kinds.length) && !(t.gizmo && t.kinds.length)));
+    for (const h of handlesFor(definition, s)) assert.ok(kinds.includes(h.kind) || h.kind === 'height', `${id} ${s.kind} ${h.kind}`); }
+   if (['helicopter','boat'].includes(definition.controller)) for (const w of definition.wheels) assert.ok(!toolsFor(definition, { kind: 'wheel', ids: [w.id] }).some(t => t.label === 'Suspensión'));
+  }
   for (const template of VEHICLE_TEMPLATES) {
    const before = normalizeVehicle(template.definition);
    const selections = [{ kind: 'chassis', ids: ['chassis'] }, ...['wheel','seat','camera','rotor'].flatMap(kind => (before[`${kind}s`] ?? []).map(x => ({ kind, ids: [x.id] })))];

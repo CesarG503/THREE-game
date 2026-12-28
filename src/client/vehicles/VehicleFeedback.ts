@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { VehicleCamera, VehicleDefinition, VehicleFeel, VehicleSeatId } from "../../../server/shared/vehicleContract";
 import { normalizeCameraProfiles, type CameraProfile } from "../camera/cameraProfiles";
 import { VehicleAudio, type EngineSignal } from "./VehicleAudio";
+import { VehiclesInTheWay } from "./vehiclesInTheWay";
 import { vehicleComfort } from "./vehicleComfort";
 import { vehicleDefinition, vehicleFloor } from "./vehicleDefinition";
 import type { CraftState } from "./craftForces";
@@ -22,6 +23,7 @@ export class VehicleFeedback {
 	private chosen = new WeakMap<THREE.Object3D, string>();
 	private vehicle: THREE.Object3D | null = null;
 	private seat: VehicleSeatId | null = null;
+	private inTheWay = new VehiclesInTheWay();
 	private push = 0;
 	private shake = 0;
 	private shakeAge = 0;
@@ -50,7 +52,7 @@ export class VehicleFeedback {
 	/** The following camera in the terms the game's camera already understands. A map that sets its own vehicle camera goes first. */
 	get profile(): CameraProfile | null { const camera = this.camera; return camera && this.vehicle ? cameraProfile(camera, vehicleDefinition(this.vehicle)!.feel) : null; }
 	mount(vehicle: THREE.Object3D, seat: VehicleSeatId) {
-		if (this.game.cameraController) this.game.cameraController.passVehicles = !!vehicleDefinition(vehicle);
+		if (this.game.cameraController) this.game.cameraController.passVehicle = vehicleDefinition(vehicle) ? (other: THREE.Object3D) => this.inTheWay.passes(vehicle, other) : null;
 		this.vehicle = vehicle; this.seat = seat; this.push = this.shake = this.turbo = 0; this.viewReady = false; this.lastFall = 0; this.wasGrounded = true;
 		this.lastSpeed = vehicle.userData.vehicleMotion?.speed ?? 0;
 		const camera = this.camera, controller = this.game.cameraController;
@@ -60,7 +62,7 @@ export class VehicleFeedback {
 		const front = new THREE.Vector3(0, 0, -1).applyQuaternion(vehicle.quaternion), up = new THREE.Vector3(0, 1, 0).applyQuaternion(vehicle.quaternion);
 		if (up.y > 0.8) controller.theta = Math.atan2(front.x, front.z);
 	}
-	dismount() { this.vehicle = this.seat = null; if (this.game.cameraController) this.game.cameraController.passVehicles = false; }
+	dismount() { this.vehicle = this.seat = null; if (this.game.cameraController) this.game.cameraController.passVehicle = null; }
 	/** Tab. False when the vehicle has one camera or none, so that the game keeps doing what it did. */
 	cycleCamera(): boolean {
 		const list = this.cameras;

@@ -1,6 +1,7 @@
 import * as THREE from "three";
+import { placeModel, readModelTree } from "../../vehicles/VehicleModel";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
-import { isSupportedVehicle, normalizeVehicle, type VehicleDefinition } from "../../../../server/shared/vehicleContract";
+import { isSupportedVehicle, normalizeVehicle, type Vec3, type VehicleDefinition } from "../../../../server/shared/vehicleContract";
 import { PrefabSerializer } from "../../editor/prefabs/PrefabSerializer";
 import type { PrefabDataPayload } from "../../editor/prefabs/PrefabTypes";
 import { normalizeMotorbikeSettings } from "../../vehicles/MotorbikeSettings";
@@ -86,24 +87,34 @@ export function modelMark(root: THREE.Object3D): string {
 	});
 	let hash = 5381; for (const c of list.map((x) => x.replace(/-0\.00/g, "0.00")).sort().join("|")) hash = (hash * 33 ^ c.charCodeAt(0)) >>> 0; return `${list.length}-${hash.toString(36)}`;
 }
-const RIG = "viperVehicle", nodeName = (kind: string, id: string) => `viper_${kind}_${id.replace(/[^\w-]/g, (c) => `_${c.charCodeAt(0).toString(16)}`)}`;
+const RIG = "viperVehicle", oldNodeName = (kind: string, id: string) => `viper_${kind}_${id.replace(/[^\w-]/g, (c) => `_${c.charCodeAt(0).toString(16)}`)}`;
+// Fixed-width UTF-16 also distinguishes underscores from escaped characters.
+const nodeName = (kind: string, id: string) => `viper_${kind}_v2_${Array.from({ length: id.length }, (_, i) => id.charCodeAt(i).toString(16).padStart(4, "0")).join("")}`;
 /** What the file says about how it drives. Null when it was not made here or cannot be trusted. */
 export function readGlbRig(source: THREE.Object3D): { document: VehicleDocument; untouched: boolean } | null {
 	let raw: any = null; source.traverse((o) => { raw ??= o.userData?.[RIG] ?? null; });
 	if (typeof raw !== "string" || raw.length > 400000) return null;
 	try {
-		const { definition, logic, mark } = JSON.parse(raw); if (!definition || !isSupportedVehicle(definition)) return null;
+		const { definition, logic, mark } = JSON.parse(raw); if (!definition || !isSupportedVehicle(definition) || !logic || typeof logic !== "object" || Array.isArray(logic)) return null;
 		return { document: documentFrom({ logicProperties: { ...logic, vehicle: definition } }), untouched: typeof mark === "string" && mark === modelMark(source) };
 	} catch { return null; }
 }
 /** The same rig over the pieces of the file, found by the names they left with. */
 export function rigOnFile({ definition: d, logic }: VehicleDocument, look: Extract<VehicleDefinition["look"], { kind: "glb" }>, tree: readonly { ref: string; name: string }[]): VehicleDocument & { lost: string[] } {
-	const find = (kind: string, id: string) => tree.find((n) => n.name === nodeName(kind, id))?.ref, lost: string[] = [], signals: Record<string, any> = {};
+	const find = (kind: string, id: string) => {
+		const peers = kind === "wheel" ? d.wheels : kind === "rotor" ? d.rotors ?? [] : kind === "door" ? d.doors ?? [] : [];
+		const legacy = oldNodeName(kind, id), ambiguous = peers.filter((p) => oldNodeName(kind, p.id) === legacy).length > 1;
+		for (const name of [nodeName(kind, id), ...(!ambiguous ? [legacy] : [])]) {
+			const matches = tree.filter((n) => n.name === name || new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\.?\\d{3}|_\\d+)$`).test(n.name));
+			if (matches.length) return matches.length === 1 ? matches[0].ref : undefined;
+		}
+		return undefined;
+	}, lost: string[] = [], signals: Record<string, any> = {};
 	for (const s of ["head", "tail", "brake", "turbo"]) { const ref = find("lamp", s); if (ref) signals[ref] = s; }
 	const next: any = structuredClone(d), steering = find("steering", "steering");
 	next.look = { ...look, ...(Object.keys(signals).length ? { signals } : {}), ...(steering ? { steering } : {}) };
 	for (const w of next.wheels) { const node = find("wheel", w.id); if (node) { w.node = node; w.style = "none"; } else { delete w.node; w.style = "none"; lost.push("Una rueda ya no está en el archivo."); } delete w.arm; }
-	for (const r of next.rotors ?? []) { const node = find("rotor", r.id); if (node) r.node = node; else if (r.node) { delete r.node; lost.push("Un rotor ya no está en el archivo."); } }
+	for (const r of next.rotors ?? []) { const node = find("rotor", r.id); if (node) r.node = node; else { delete r.node; lost.push("Un rotor ya no está en el archivo."); } }
 	for (const door of next.doors ?? []) { const node = find("door", door.id); if (node) door.node = node; else { delete door.node; lost.push("Una puerta ya no está en el archivo."); } }
 	return { definition: normalizeVehicle(next), logic, lost: [...new Set(lost)] };
 }
@@ -146,3 +157,34 @@ export function download(data: BlobPart, name: string, type: string) {
 	link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 export const fileName = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "vehiculo";
+
+type GlbLook = Extract<VehicleDefinition["look"], { kind: "glb" }>;
+const TURNS: Vec3[] = [[0, 0, 0], [0, 90, 0], [0, -90, 0], [0, 180, 0], [-90, 0, 0], [90, 0, 0]];
+/**
+ * How a model that left VIPER has to be placed so that its rig fits again: other programs turn it, change its unit or move
+ * its origin. The pieces with a name say where they were; without them, only the measures do. Null when nothing fits.
+ */
+export function placeOnRig(source: THREE.Object3D, document: VehicleDocument): GlbLook | null {
+	const { definition: d } = document, middle = (list: Vec3[]) => [0, 1, 2].map((i) => list.reduce((sum, v) => sum + v[i], 0) / list.length) as Vec3, spread = (list: Vec3[], m: Vec3) => Math.sqrt(list.reduce((sum, v) => sum + v.reduce((s, n, i) => s + (n - m[i]) ** 2, 0), 0) / list.length);
+	let best: GlbLook | null = null, least = Math.max(...d.size) * 0.09;
+	for (const rotation of TURNS) {
+		const bare: GlbLook = { kind: "glb", path: "", rotation, scale: 1, offset: [0, 0, 0], hidden: [], tints: {} }, tree = readModelTree(placeModel(source, bare)), found = rigOnFile(document, bare, tree).definition, boxOf = new Map(tree.map((n) => [n.ref, n.box]));
+		const pairs = ([[d.wheels, found.wheels], [d.rotors ?? [], found.rotors ?? []]] as { id: string; position: Vec3; node?: string }[][][]).flatMap(([was, now]) => now.flatMap((x) => { const box = x.node && boxOf.get(x.node), old = was.find((y) => y.id === x.id); return box && old ? [{ now: box.min.map((v, i) => (v + box.max[i]) / 2) as Vec3, was: old.position }] : []; }));
+		const { min, max } = tree[0].box, size = max.map((v, i) => v - min[i]) as Vec3, tries: [number, Vec3][] = [[1, [0, 0, 0]]];
+		if (pairs.length > 1) { const a = middle(pairs.map((p) => p.now)), b = middle(pairs.map((p) => p.was)), wide = spread(pairs.map((p) => p.now), a); if (wide > 1e-6) { const k = spread(pairs.map((p) => p.was), b) / wide; tries.push([k, b.map((v, i) => v - a[i] * k) as Vec3]); } }
+		const k = Math.max(...d.size) / Math.max(1e-6, ...size); tries.push([k, min.map((v, i) => -(v + max[i]) / 2 * k) as Vec3]);
+		for (const [scale, offset] of tries) {
+			// The blades of a rotor reach beyond the measures of the vehicle: with pieces to go by, the box only breaks ties.
+			// The middle one, so that a wheel somebody moved does not drag the rest with it.
+			const off = pairs.map((p) => Math.hypot(...p.now.map((v, i) => v * scale + offset[i] - p.was[i]))).sort((x, y) => x - y), error = (off[Math.floor(off.length / 2)] ?? 0) + size.reduce((sum, v, i) => sum + Math.abs(v * scale - d.size[i]), 0) / (off.length > 1 ? 60 : 6);
+			if (error < least - 0.005) { least = error; best = { ...bare, scale: Number(scale.toFixed(6)), offset: offset.map((v) => Number(v.toFixed(4)) + 0) as Vec3 }; }
+		}
+	}
+	return best;
+}
+/** Wheels that somebody moved in another program: the rig goes to where they are now. Says how many. */
+export function followPieces(d: VehicleDefinition, tree: readonly { ref: string; box: { min: Vec3; max: Vec3 } }[]): number {
+	let moved = 0;
+	for (const w of d.wheels) { const box = w.node && tree.find((n) => n.ref === w.node)?.box; if (!box) continue; const at = box.min.map((v, i) => Number(((v + box.max[i]) / 2).toFixed(3))) as Vec3; if (Math.hypot(...at.map((v, i) => v - w.position[i])) > 0.04) { w.position = at; moved++; } }
+	return moved;
+}

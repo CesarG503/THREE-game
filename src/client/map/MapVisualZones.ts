@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { LampPool } from "./LampPool";
 import { StillBatches } from "./StillBatches";
+import { VehicleCrowd } from "../vehicles/VehicleCrowd";
 
 const CELL = 48;
 const KEEP_MS = 3000;
@@ -46,10 +47,11 @@ export class MapVisualZones {
   private expanded = new THREE.Box3();
   private hidden: THREE.Object3D[] = [];
   readonly still: StillBatches;
+  readonly crowd: VehicleCrowd;
   private lamps: LampPool;
   private lampObjects: THREE.Object3D[] = [];
 
-  constructor(private scene: THREE.Scene) { this.still = new StillBatches(scene); this.lamps = new LampPool(scene); managers.set(scene, this); }
+  constructor(private scene: THREE.Scene) { this.still = new StillBatches(scene); this.crowd = new VehicleCrowd(scene); this.lamps = new LampPool(scene); managers.set(scene, this); }
 
   bind(target: THREE.Object3D, key: string, activate?: Activate) {
     let entries = this.resources.get(target);
@@ -216,8 +218,10 @@ export class MapVisualZones {
       }
       this.lamps.prepare(this.lampObjects, this.frustum, this.eye, now);
       this.still.prepare(this.hidden, now, true);
+      this.crowd.prepare(this.frustum);
       draw();
     } finally {
+      this.crowd.finish();
       this.still.finish();
       this.lamps.finish();
       this.lampObjects.length = 0;
@@ -233,6 +237,7 @@ export class MapVisualZones {
   mapLoaded() { this.lamps.mapLoaded(); }
 
   dispose() {
+    this.crowd.dispose();
     this.still.dispose();
     this.lamps.dispose();
     for (const entries of this.resources.values()) {

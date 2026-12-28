@@ -176,6 +176,7 @@ export function shareVehicleGeometry(key: string, create: () => THREE.BufferGeom
   const geometry = geometryCache.get(key) ?? create();
   geometryCache.delete(key); geometryCache.set(key, geometry);
   if (geometryCache.size > 96) { const [oldest, unused] = geometryCache.entries().next().value!; geometryCache.delete(oldest); unused.dispose(); }
+  geometry.userData.sharedVehicle = true;
   return geometry;
 }
 export const vehicleGeometryCacheSize = () => geometryCache.size;

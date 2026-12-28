@@ -1,11 +1,22 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { normalizeTerrain, terrainBounds } from './TerrainSettings';
-import type { TerrainSettings, TerrainBounds } from './TerrainSettings';
-import { TerrainField, smooth } from './TerrainField';
+import type { TerrainSettings, TerrainBounds, TerrainStroke } from './TerrainSettings';
+import { TerrainField } from './TerrainField';
+import { buildTerrainVolume, terrainSurface } from './TerrainVolume';
+import { ValleyFoliage } from './ValleyFoliage';
+import { TerrainMaterial } from './TerrainMaterial';
 import { GrassStreaming } from './GrassStreaming';
 
-type Chunk = { cx: number; cz: number; mesh: THREE.Mesh; water: THREE.Mesh; collider?: RAPIER.Collider };
+function changedCuts(before: TerrainSettings, after: TerrainSettings) {
+  const a = before.strokes, b = after.strokes;
+  let first = 0;
+  while (first < a.length && first < b.length && JSON.stringify(a[first]) === JSON.stringify(b[first])) first++;
+  const delta = a.slice(first).concat(b.slice(first));
+  return delta.every(t => t.tool === 'dig') ? delta : null;
+}
+
+type Chunk = { cx: number; cz: number; foliage: THREE.InstancedMesh[]; mesh: THREE.Mesh; water: THREE.Mesh; collider?: RAPIER.Collider };
 /** Camera-centred streaming with collidable sectors also pinned around the player. */
 export class ProceduralTerrain {
   readonly group = Object.assign(new THREE.Group(), {
@@ -16,8 +27,12 @@ export class ProceduralTerrain {
   bounds: TerrainBounds | null = null;
   readonly chunks = new Map<string, Chunk>();
   private fingerprint = '';
+  private supports = new Map<string,{x:number; z:number; collider:RAPIER.Collider}>();
   private rebuildingColliders = new Map<string, RAPIER.Collider>();
-  private landMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94 });
+  private landMaterial = new TerrainMaterial();
+  private vegetation = new ValleyFoliage(this.landMaterial);
+  private dirty = new Set<string>();
+  private layout = '';
   private waterMaterial = new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, roughness: 0.23, metalness: 0.25, side: THREE.DoubleSide });
   readonly grass: GrassStreaming;
   private jobs = new Map<string, Generator<void, Chunk>>();
@@ -48,12 +63,21 @@ export class ProceduralTerrain {
   }
   configure(raw: Partial<TerrainSettings> | null, environment: any) {
     const settings = normalizeTerrain(raw), bounds = terrainBounds(settings, environment);
-    this.grass.configure(settings,bounds);
-    const landSettings = Object.fromEntries(Object.entries(settings).filter(([key])=>!key.startsWith('grass')||key==='grassColor'));
-    const fingerprint = JSON.stringify([landSettings, bounds]);
+    this.landMaterial.configure(settings);
+    const landSettings = Object.fromEntries(Object.entries(settings).filter(([key]) => key !== 'strokes' && (!key.startsWith('grass') || key==='grassEnabled') && !key.endsWith('Color')));
+    const layout = JSON.stringify([landSettings,bounds]);
+    const fingerprint = JSON.stringify([layout,settings.strokes]);
+    const delta = layout === this.layout ? changedCuts(this.settings,settings) : null;
+    this.grass.configure(settings,bounds,delta);
+    this.waterMaterial.color.set(settings.waterColor); this.waterMaterial.opacity = settings.waterOpacity;
     if (fingerprint === this.fingerprint) { this.settings = settings; this.field.settings = settings; return false; }
     this.fingerprint = fingerprint;
+    this.layout = layout;
     this.settings = settings; this.bounds = bounds; this.field = new TerrainField(settings);
+    if (delta && settings.enabled) {
+      this.invalidate(delta);
+      return true;
+    }
     // Keep existing collision surfaces until each edited sector is ready. This avoids
     // a gap under the player and reusing removed Rapier handles during sculpting.
     if (settings.enabled && settings.collision) {
@@ -64,7 +88,6 @@ export class ProceduralTerrain {
       this.clear(false);
     } else this.clear();
     this.group.visible = settings.enabled;
-    this.waterMaterial.color.set(settings.waterColor); this.waterMaterial.opacity = settings.waterOpacity;
     this.waterLevel.value = settings.waterLevel; this.waveSpeed.value = settings.waveSpeed;
     if (!this.hasFocus) {
       this.camera.set(settings.centerX, 0, settings.centerZ);
@@ -73,6 +96,54 @@ export class ProceduralTerrain {
     }
     // Geometry is scheduled during updates; configuring a large map must never build it synchronously.
     return true;
+  }
+  private invalidate(cuts: TerrainStroke[]) {
+    // Keep the previous visible surface and Rapier shape together until their
+    // replacement is ready. Include neighbours for gradients across the seam.
+    const size = this.settings.chunkSize;
+    for (const c of cuts) {
+      const r = c.radius + Math.max(1.8,3 * this.field.spacing);
+      for (let z = Math.floor((c.z-r)/size); z <= Math.floor((c.z+r)/size); z++)
+        for (let x = Math.floor((c.x-r)/size); x <= Math.floor((c.x+r)/size); x++) {
+          const key = `${x},${z}`;
+          this.jobs.get(key)?.return(undefined as never);
+          this.jobs.delete(key);
+          if (this.chunks.has(key)) this.dirty.add(key);
+        }
+    }
+  }
+  // Activation and teleports can reach a sector before the row budget has
+  // produced its first mesh. Pin just the cells under the player for physics.
+  private supportPlayer(x:number,z:number) {
+    if (!this.settings.collision) return;
+    const size = this.settings.chunkSize, step = this.field.spacing;
+    const radius = Math.max(1.8,step);
+    const b = this.bounds;
+    const keys = new Set<string>();
+    for (let cz=Math.floor((z-radius)/size);cz<=Math.floor((z+radius)/size);cz++)
+      for (let cx=Math.floor((x-radius)/size);cx<=Math.floor((x+radius)/size);cx++) {
+        const key = `${cx},${cz}`;
+        if (this.chunks.has(key) || this.rebuildingColliders.has(key)) continue;
+        const minX = Math.max(cx*size,b?.minX??-Infinity,Math.floor((x-radius)/step)*step);
+        const maxX = Math.min((cx+1)*size,b?.maxX??Infinity,Math.ceil((x+radius)/step)*step);
+        const minZ = Math.max(cz*size,b?.minZ??-Infinity,Math.floor((z-radius)/step)*step);
+        const maxZ = Math.min((cz+1)*size,b?.maxZ??Infinity,Math.ceil((z+radius)/step)*step);
+        if (minX>=maxX || minZ>=maxZ) continue;
+        keys.add(key);
+        const old = this.supports.get(key);
+        if (old && Math.hypot(x-old.x,z-old.z)<radius*0.5) continue;
+        const job = buildTerrainVolume(this.field,{minX,maxX,minZ,maxZ},true);
+        let next = job.next();
+        while (!next.done) next=job.next();
+        const {positions,indices}=next.value;
+        const collider = old?.collider;
+        if (collider) collider.setShape(new RAPIER.TriMesh(positions,indices));
+        this.supports.set(key,{x,z,collider:collider??this.world.createCollider(RAPIER.ColliderDesc.trimesh(positions,indices).setFriction(0.85))});
+      }
+    for (const [key,support] of this.supports) if (!keys.has(key)) {
+      if (support.collider.isValid()) this.world.removeCollider(support.collider,true);
+      this.supports.delete(key);
+    }
   }
   update(camera: { x: number; y: number; z: number }, player = camera, dt = 0, _immediate = false, viewCamera: THREE.Camera | null = null) {
     if (!this.settings.enabled) return;
@@ -100,97 +171,87 @@ export class ProceduralTerrain {
       if (collider.isValid()) this.world.removeCollider(collider, true);
       this.rebuildingColliders.delete(key);
     }
-    for (const [key, chunk] of this.chunks) if (!wanted.has(key)) { this.remove(chunk); this.chunks.delete(key); }
+    for (const [key, chunk] of this.chunks) if (!wanted.has(key)) { this.remove(chunk); this.chunks.delete(key); this.dirty.delete(key); }
     for (const [key,job] of this.jobs) if (!wanted.has(key)) { job.return(undefined as never); this.jobs.delete(key); }
     // Work in rows within a time budget. Completing one sector cannot trigger building a whole ring.
-    const deadline = started + 2.5;
+    const deadline = started + (this.dirty.size ? 5 : 2.5);
+    for (const key of this.dirty) if (wanted.has(key)) wanted.get(key)!.priority -= 30;
     for (const [key,item] of [...wanted].sort((a,b)=>a[1].priority-b[1].priority)) {
-      if (this.chunks.has(key)) continue;
+      if (this.chunks.has(key) && !this.dirty.has(key)) continue;
       let job = this.jobs.get(key);
       if (!job) { job = this.build(item.x,item.z); this.jobs.set(key,job); }
       let done = false;
       do {
         const next = job.next();
-        if (next.done) { this.chunks.set(key,next.value); this.jobs.delete(key); done = true; break; }
+        if (next.done) {
+          const previous = this.chunks.get(key);
+          if (previous) {
+            if (previous.collider === next.value.collider) previous.collider = undefined;
+            this.remove(previous);
+          }
+          this.chunks.set(key,next.value); this.jobs.delete(key); this.dirty.delete(key);
+          done = true; break;
+        }
       } while (performance.now() < deadline);
       if (!done || performance.now() >= deadline) break;
     }
+    this.supportPlayer(player.x,player.z);
+    for (const chunk of this.chunks.values()) {
+      const distance = Math.hypot(Math.max(0,Math.abs(player.x-(chunk.cx+0.5)*s.chunkSize)-s.chunkSize/2),
+        Math.max(0,Math.abs(player.z-(chunk.cz+0.5)*s.chunkSize)-s.chunkSize/2));
+      for (const mesh of chunk.foliage) {
+        mesh.visible = mesh.name==='stone' || distance < (mesh.name==='flowers' ? s.grassMaxDistance : mesh.name==='bush' ? 54 : 95);
+      }
+    }
     this.grass.update(viewCamera,camera,player,dt);
     this.stats.updateMs = performance.now()-started;
-    this.stats.pendingSectors = [...wanted.keys()].filter(key=>!this.chunks.has(key)).length;
+    this.stats.pendingSectors = [...wanted.keys()].filter(key=>!this.chunks.has(key)||this.dirty.has(key)).length;
   }
 
   surfaceHeight(x: number, z: number): number | null {
     if (!this.settings.enabled) return null;
     const b = this.bounds;
     if (b && (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ)) return null;
-    // Match the two triangles per cell even before the sector is streamed in.
-    const step = this.settings.chunkSize / this.settings.resolution;
-    const cellX = Math.floor(x / step), cellZ = Math.floor(z / step);
-    const x0 = Math.max(cellX * step, b?.minX ?? -Infinity);
-    const z0 = Math.max(cellZ * step, b?.minZ ?? -Infinity);
-    const x1 = Math.min((cellX + 1) * step, b?.maxX ?? Infinity);
-    const z1 = Math.min((cellZ + 1) * step, b?.maxZ ?? Infinity);
-    const u = x1 > x0 ? (x - x0) / (x1 - x0) : 0;
-    const v = z1 > z0 ? (z - z0) / (z1 - z0) : 0;
-    const h10 = this.field.height(x1, z0), h01 = this.field.height(x0, z1);
-    if (u + v <= 1) return (1 - u - v) * this.field.height(x0, z0) + u * h10 + v * h01;
-    return (u + v - 1) * this.field.height(x1, z1) + (1 - v) * h10 + (1 - u) * h01;
+    return terrainSurface(this.field,b,x,z).height;
   }
   private *build(cx: number, cz: number): Generator<void,Chunk> {
     const s = this.settings, b = this.bounds;
     const x0 = Math.max(cx * s.chunkSize, b?.minX ?? -Infinity), x1 = Math.min((cx + 1) * s.chunkSize, b?.maxX ?? Infinity);
     const z0 = Math.max(cz * s.chunkSize, b?.minZ ?? -Infinity), z1 = Math.min((cz + 1) * s.chunkSize, b?.maxZ ?? Infinity);
-    // Keep world-aligned samples at shared edges, including partially clipped sectors.
-    const step = s.chunkSize / s.resolution;
-    const axis = (min: number, max: number) => { const a = [min]; for (let n = Math.floor(min / step) + 1; n * step < max - 1e-6; n++) a.push(n * step); a.push(max); return a; };
-    const xs = axis(x0, x1), zs = axis(z0, z1), count = xs.length * zs.length;
-    const pos = new Float32Array(count * 3), normals = new Float32Array(count * 3), colors = new Float32Array(count * 3);
-    const waterPos = new Float32Array(count * 3), waterInfo = new Float32Array(count * 2), indices: number[] = [];
-    const grass = new THREE.Color(s.grassColor), rock = new THREE.Color(s.rockColor), sand = new THREE.Color(s.sandColor), snow = new THREE.Color(s.snowColor), color = new THREE.Color();
-    const normal = new THREE.Vector3(), e = 0.25;
-    for (let j = 0; j < zs.length; j++) {
-      for (let i = 0; i < xs.length; i++) {
-      const x = xs[i]!, z = zs[j]!, k = j * xs.length + i, sample = this.field.sample(x, z);
-      const dx = (this.field.height(x + e, z) - this.field.height(x - e, z)) / (2 * e);
-      const dz = (this.field.height(x, z + e) - this.field.height(x, z - e)) / (2 * e);
-      const slope = Math.hypot(dx, dz); normal.set(-dx, 1, -dz).normalize();
-      pos.set([x, sample.height, z], k * 3); normal.toArray(normals, k * 3);
-      color.copy(grass).lerp(rock, smooth((slope - s.rockSlope * 0.5) / (s.rockSlope * 0.5)));
-      if (s.waterEnabled) color.lerp(sand, (1 - smooth((sample.height - s.waterLevel) / s.shoreWidth)) * sample.water);
-      if (s.snowEnabled) color.lerp(snow, smooth((sample.height - s.snowLine) / s.snowBlend) * (1 - smooth((slope - s.snowSlope * 0.6) / Math.max(0.01, s.snowSlope * 0.4))));
-      color.lerp(grass, sample.grass).lerp(rock, sample.rock).lerp(snow, sample.snow); color.toArray(colors, k * 3);
-      waterPos.set([x, s.waterLevel, z], k * 3); waterInfo.set([sample.height, sample.water], k * 2);
-      if (i < xs.length - 1 && j < zs.length - 1) { const a = k, c = k + xs.length; indices.push(a, c, a + 1, a + 1, c, c + 1); }
-    }
-      yield;
-    }
+    const {positions:pos,normals,indices,splat0,splat1,waterPos,waterInfo,waterIndices} =
+      yield* buildTerrainVolume(this.field,{minX:x0,maxX:x1,minZ:z0,maxZ:z1});
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3)); geometry.setIndex(indices); geometry.computeBoundingSphere();
+    geometry.setAttribute('position',new THREE.BufferAttribute(pos,3));
+    geometry.setAttribute('normal',new THREE.BufferAttribute(normals,3));
+    geometry.setAttribute('splat0',new THREE.BufferAttribute(splat0,4));
+    geometry.setAttribute('splat1',new THREE.BufferAttribute(splat1,4));
+    geometry.setIndex(new THREE.BufferAttribute(indices,1));
+    geometry.computeBoundingSphere();
     const mesh = new THREE.Mesh(geometry, this.landMaterial); mesh.name = `Terreno ${cx},${cz}`; mesh.receiveShadow = mesh.castShadow = true; mesh.userData.isGround = true;
     const waterGeometry = new THREE.BufferGeometry();
-    waterGeometry.setAttribute('position', new THREE.BufferAttribute(waterPos, 3)); waterGeometry.setAttribute('terrainWater', new THREE.BufferAttribute(waterInfo, 2));
-    waterGeometry.setIndex(indices); waterGeometry.computeVertexNormals(); waterGeometry.computeBoundingSphere();
+    waterGeometry.setAttribute('position', new THREE.Float32BufferAttribute(waterPos, 3)); waterGeometry.setAttribute('terrainWater', new THREE.Float32BufferAttribute(waterInfo, 2));
+    waterGeometry.setIndex(waterIndices); waterGeometry.computeVertexNormals(); waterGeometry.computeBoundingSphere();
     const water = new THREE.Mesh(waterGeometry, this.waterMaterial); water.name = 'Agua del terreno'; water.visible = s.waterEnabled; water.userData.ignorePlacementRaycast = true; water.raycast = () => {};
-    this.group.add(mesh, water);
+    const foliage = this.vegetation.build(this.field,{ minX:x0,maxX:x1,minZ:z0,maxZ:z1 });
+    this.group.add(mesh, water, ...foliage);
     let collider: RAPIER.Collider | undefined;
     if (s.collision && indices.length >= 3 && x1 - x0 > 1e-3 && z1 - z0 > 1e-3) {
       try {
         const key = `${cx},${cz}`;
-        const previous = this.rebuildingColliders.get(key);
+        const previous = this.chunks.get(key)?.collider ?? this.rebuildingColliders.get(key);
         if (previous?.isValid()) {
-          previous.setShape(new RAPIER.TriMesh(pos, new Uint32Array(indices)));
+          previous.setShape(new RAPIER.TriMesh(pos, indices));
           collider = previous;
-        } else collider = this.world.createCollider(RAPIER.ColliderDesc.trimesh(pos, new Uint32Array(indices)).setFriction(0.85));
+        } else collider = this.world.createCollider(RAPIER.ColliderDesc.trimesh(pos, indices).setFriction(0.85));
         this.rebuildingColliders.delete(key);
       } catch (err) {
         console.warn('ProceduralTerrain: failed to create chunk collider', cx, cz, err);
       }
     }
-    return { cx, cz, mesh, water, collider };
+    return { cx, cz, mesh, water, collider, foliage };
   }
   private remove(chunk: Chunk) {
+    for (const mesh of chunk.foliage) {mesh.removeFromParent();mesh.dispose();}
     chunk.mesh.removeFromParent(); chunk.water.removeFromParent();
     chunk.mesh.geometry.dispose(); chunk.water.geometry.dispose();
     if (chunk.collider) {
@@ -202,10 +263,13 @@ export class ProceduralTerrain {
     }
   }
   private clear(clearColliders = true) {
+    this.dirty.clear();
+    for (const {collider} of this.supports.values()) if (collider.isValid()) this.world.removeCollider(collider,true);
+    this.supports.clear();
     if (clearColliders) {
       for (const collider of this.rebuildingColliders.values()) if (collider.isValid()) this.world.removeCollider(collider, true);
       this.rebuildingColliders.clear();
     }
     for (const job of this.jobs.values()) job.return(undefined as never); this.jobs.clear(); for (const chunk of this.chunks.values()) this.remove(chunk); this.chunks.clear(); }
-  dispose() { this.clear(); this.landMaterial.dispose(); this.waterMaterial.dispose(); this.grass.dispose(); this.group.removeFromParent(); }
+  dispose() { this.clear(); this.vegetation.dispose(); this.landMaterial.dispose(); this.waterMaterial.dispose(); this.grass.dispose(); this.group.removeFromParent(); }
 }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import CustomShaderMaterial from 'three-custom-shader-material/vanilla';
 
-/** One shared triangle per blade slot; clusters are instances. No matrices or duplicate blade vertices. */
+/** Both LODs share roots and a deterministic seed. The CPU selects a vertex range per tile. */
 export function createTerrainGrassMaterial() {
   return new CustomShaderMaterial({
     baseMaterial: THREE.MeshLambertMaterial,
@@ -31,11 +31,11 @@ export function createTerrainGrassMaterial() {
         vec3 bitangent = normalize(cross(terrainUp,tangent));
         float angle = hash(seed+3.0)*6.2831853;
         float spread = aBlade.x<0.5?0.0:sqrt(hash(seed+4.0))*uClusterRadius;
-        vec3 root = aRoot.xyz + (tangent*cos(angle)+bitangent*sin(angle))*spread;
+        vec3 root = aRoot.xyz + (tangent*cos(angle)+bitangent*sin(angle))*spread - terrainUp*0.028;
         vec3 world = (modelMatrix*vec4(root,1.0)).xyz;
-        float distanceToCamera = length(cameraPosition-world);
-        float lod = clamp(uDetailDistance/max(distanceToCamera,0.1),0.18,1.0);
-        float count = max(1.0, floor(uBlades*aRoot.w+0.5))*lod;
+        float range = length(world.xz-uFocus);
+        float detail = 1.0 - smoothstep(uDetailDistance*0.55,uDetailDistance,range);
+        float count = max(1.0, floor(mix(min(uBlades,5.0),uBlades,detail)*aRoot.w+0.5));
         float leaf = smoothstep(0.0,1.0,count-aBlade.x);
         float edge = 1.0-smoothstep(uRadius*0.72,uRadius,length(world.xz-uFocus));
         float grown = smoothstep(0.0,uGrowDuration,max(0.0,uTime-aBorn-hash(seed+7.0)*0.16));
@@ -46,16 +46,21 @@ export function createTerrainGrassMaterial() {
         vec3 crossRight = cross(refUp, toCamera);
         vec3 right = length(crossRight) > 0.0001 ? normalize(crossRight) : vec3(1,0,0);
         vec3 up = normalize(cross(toCamera,right)+vec3(0,uUpBias,0));
-        float width = mix(uWidth.x,uWidth.y,hash(seed+2.0))*(0.7+0.3*aRoot.w)/sqrt(lod);
+        float width = mix(uWidth.x,uWidth.y,hash(seed+2.0))*(0.7+0.3*aRoot.w)*mix(2.05,1.0,detail);
         float wave = sin((world.x+world.z*0.7)/uWindSize + uTime*uWindSpeed*2.0);
         float wave2 = sin((world.z-world.x*0.4)/uWindSize*1.3-uTime*uWindSpeed*1.4);
-        vec3 tip = up*randomHeight+vec3(wave,0,wave2)*uWindDisplacement*0.7;
-        vec3 offset = aBlade.y<0.5 ? -right*width*0.5 : aBlade.y<1.5 ? tip : right*width*0.5;
+        float k = mod(aBlade.y,5.0);
+        float t = k == 1.0 ? 1.0 : (k >= 3.0 ? 0.54 : 0.0);
+        float side = k == 0.0 || k == 3.0 ? -1.0 : 1.0;
+        vec3 bend = vec3(cos(angle),0,sin(angle))*(0.24+hash(seed+7.0)*0.56)*randomHeight;
+        bend += vec3(wave,0,wave2)*uWindDisplacement*0.63;
+        vec3 offset = up*randomHeight*t + bend*t*t + right*side*width*0.5*(1.0-t*t);
         csm_Position = root + offset*growth - terrainUp*(1.0-growth)*0.025;
-        csm_Normal = terrainUp;
+        csm_Normal = normalize(terrainUp+0.35*bend);
         float choice = floor(hash(seed+5.0)*uColorSamples)/max(1.0,uColorSamples-1.0);
-        float brightness = aBlade.y>0.5&&aBlade.y<1.5 ? 1.0-uBaseDarkness+randomHeight/max(uHeight.y,0.001)*uBaseDarkness : 1.0-uBaseDarkness;
-        vGrassColor = mix(uColorA,uColorB,choice)*brightness;
+        float patches = 0.5+0.5*sin(world.x*0.75+wave2*0.16)*sin(world.z*1.14+world.x*0.32);
+        float brightness = mix(1.0-uBaseDarkness,1.35,sqrt(t))*(0.82+0.32*aRoot.w);
+        vGrassColor = mix(uColorA,uColorB,choice*0.38+patches*0.48)*brightness;
       }
     `,
     fragmentShader: `varying vec3 vGrassColor; void main() { csm_DiffuseColor = vec4(vGrassColor,1.0); }`,

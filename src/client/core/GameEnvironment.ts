@@ -99,7 +99,10 @@ export function updateEnvironmentConfig(this: any, config: any, fromMap = false)
 			try {
 				const position = this.character.getPosition();
 				const height = this.proceduralTerrain.surfaceHeight(position.x, position.z);
-				if (height !== null && Number.isFinite(height) && position.y < height + 0.5) {
+				// A roof above the player can be the top of a tunnel. Only lift a
+				// character whose feet actually intersect the newly solid terrain.
+				const solid = this.proceduralTerrain.field.density(position.x, position.y - 0.5, position.z) > 0;
+				if (solid && height !== null && Number.isFinite(height) && position.y < height + 0.5) {
 					position.y = height + 0.5;
 					this.character.rigidBody.setTranslation(position, true);
 					this.character.rigidBody.setNextKinematicTranslation(position);

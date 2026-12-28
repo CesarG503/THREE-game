@@ -160,7 +160,7 @@ export class TestDrive {
 	get readout(): DriveReadout {
 		const system = this.system as any, wheels = this.vehicle ? system.wheeled.wheels(this.vehicle) ?? [] : [], h = this.document.definition.handling;
 		return { dash: this.dash, kmh: Math.abs(system.speed) * 3.6, camera: this.system.feedback.camera?.name ?? "Seguimiento", seat: system.seat ?? "driver",
-			compression: wheels.map((w: any) => THREE.MathUtils.clamp((w.length + h.droop) / (h.bump + h.droop), 0, 1)), contact: wheels.map((w: any) => w.contact), slip: wheels.reduce((m: number, w: any) => Math.max(m, w.contact ? w.slip : 0), 0) };
+			compression: wheels.map((w: any, i: number) => { const suspension = this.document.definition.wheels[i]?.suspension, bump = suspension?.bump ?? h.bump, droop = suspension?.droop ?? h.droop; return THREE.MathUtils.clamp((w.length + droop) / (bump + droop), 0, 1); }), contact: wheels.map((w: any) => w.contact), slip: wheels.reduce((m: number, w: any) => Math.max(m, w.contact ? w.slip : 0), 0) };
 	}
 	get message() { const text = this.messages; this.messages = null; return text; }
 

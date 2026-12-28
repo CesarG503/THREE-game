@@ -89,7 +89,9 @@ export type VehicleLook =
 		steering?: string;
 	};
 
+export type VehicleSuspension = Partial<Pick<VehicleHandling, "springHz" | "bump" | "droop" | "compression" | "rebound">>;
 export interface VehicleWheel {
+	suspension?: VehicleSuspension;
 	id: string;
 	/** Centre with the vehicle parked. */
 	position: Vec3;
@@ -346,7 +348,7 @@ export function normalizeVehicle(raw: any): VehicleDefinition {
 	const size = vec(raw?.size, wheeled ? [1.9, 1.5, 3] : [0.85, 1.25, 2.4], 0.2, 20), half = size.map((s) => s / 2) as Vec3;
 	const wheelId = ids("rueda"), seen = new Set<VehicleSeatId>(), cameraId = ids("camara");
 	let wheels = list(raw?.wheels, VEHICLE_LIMITS.wheels).map((w): VehicleWheel => ({ id: wheelId(w.id), position: vec(w.position, [0, -half[1] + 0.35, 0], -20, 20), radius: num(w.radius, 0.35, 0.08, 3), width: num(w.width, 0.22, 0.03, 3),
-		steer: w.steer === true, drive: w.drive === true, handbrake: w.handbrake === true, style: one(w.style, ["road", "offroad", "moto", "none"] as const, "road"), color: color(w.color, "#c9d1d9"), ...(w.node ? { node: text(w.node, 160) } : {}), ...(w.arm === true ? { arm: true } : {}) }));
+		steer: w.steer === true, drive: w.drive === true, handbrake: w.handbrake === true, style: one(w.style, ["road", "offroad", "moto", "none"] as const, "road"), color: color(w.color, "#c9d1d9"), ...(w.node ? { node: text(w.node, 160) } : {}), ...(w.arm === true ? { arm: true } : {}), ...(w.suspension && typeof w.suspension === "object" && !Array.isArray(w.suspension) ? { suspension: Object.fromEntries((["springHz", "bump", "droop", "compression", "rebound"] as const).filter((key) => typeof w.suspension[key] === "number" && Number.isFinite(w.suspension[key])).map((key) => [key, num(w.suspension[key], DEFAULT_HANDLING[key], ...HANDLING_RANGE[key])])) } : {}) }));
 	// A definition that says nothing about wheels gets four. One that names fewer than it needs keeps them: `vehicleBlockers` says what is missing.
 	if (controller === "wheeled" && !Array.isArray(raw?.wheels)) wheels = fourWheels(size);
 	if (controller === "wheeled" && !wheels.some((w) => w.drive)) wheels = wheels.map((w) => ({ ...w, drive: true }));

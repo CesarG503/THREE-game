@@ -48,14 +48,14 @@ interface Rig {
   half: THREE.Vector3;
   mass: number;
   inverseInertia: THREE.Vector3;
-  wheels: { at: THREE.Vector3; radius: number; mass: number; steer: boolean; drive: boolean; handbrake: boolean; pair: number }[];
+  wheels: { at: THREE.Vector3; radius: number; mass: number; steer: boolean; drive: boolean; handbrake: boolean; pair: number; omega: number; bump: number; droop: number; compression: number; rebound: number }[];
   wheelbase: number;
   driveMass: number;
   handbrakes: boolean;
   craft?: VehicleCraft;
   /** It stands on the corners of its body (skids, keel) and not on wheels: they grip, they do not roll. */
   skids: boolean;
-  bump: number; droop: number; omega: number; rolling: number;
+  rolling: number;
   /** What its weight leaves of the engine, the brakes and the steering. */
   ease: number;
   /** Everything that sticks out, wheels too: what two vehicles touch each other with. */
@@ -129,12 +129,14 @@ export class WheeledPhysics {
     const point = (v: readonly number[]) => new THREE.Vector3(v[0], v[1], v[2]).multiply(scale);
     const h = definition.handling, centre = point(h.centerOfMass), mass = h.mass;
     const { craft } = definition, chassis = point(definition.chassis.center), half = point(definition.chassis.size).multiplyScalar(0.5);
-    let wheels = definition.wheels.map(w => ({ at: point(w.position), radius: w.radius * scale.y, mass: 0, steer: w.steer, drive: w.drive && !craft, handbrake: w.handbrake, pair: -1 }));
+    const ease = massFactor(definition);
+    const spring = (w?: typeof definition.wheels[number], skids = false) => ({ bump: skids ? 0.07 : (w?.suspension?.bump ?? h.bump) * scale.y, droop: skids ? 0.05 : (w?.suspension?.droop ?? h.droop) * scale.y, omega: 2 * Math.PI * (skids ? 3.4 : (w?.suspension?.springHz ?? h.springHz)) * Math.sqrt(ease), compression: w?.suspension?.compression ?? h.compression, rebound: w?.suspension?.rebound ?? h.rebound });
+    let wheels = definition.wheels.map(w => ({ ...spring(w), at: point(w.position), radius: w.radius * scale.y, mass: 0, steer: w.steer, drive: w.drive && !craft, handbrake: w.handbrake, pair: -1 }));
     const skids = craft?.kind === 'hull' || wheels.length < 3;
     if (skids) {
       // Skids reach the bottom of the vehicle; a hull rests just under its own box.
       const radius = Math.min(0.12, half.y * 0.5), y = (craft?.kind === 'rotor' ? Math.min(-size.y / 2, chassis.y - half.y - 0.04) : chassis.y - half.y - 0.04) + radius;
-      wheels = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => ({ at: new THREE.Vector3(chassis.x + x * half.x * 0.85, y, chassis.z + z * half.z * 0.75), radius, mass: 0, steer: false, drive: false, handbrake: false, pair: -1 }));
+      wheels = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => ({ ...spring(undefined, true), at: new THREE.Vector3(chassis.x + x * half.x * 0.85, y, chassis.z + z * half.z * 0.75), radius, mass: 0, steer: false, drive: false, handbrake: false, pair: -1 }));
     }
     // Share of the weight on each wheel: the flattest spread that keeps the centre of mass where it is.
     const m = new THREE.Matrix3(), s = [0, 0, 0, 0, 0, 0];
@@ -147,13 +149,13 @@ export class WheeledPhysics {
     wheels.forEach((w, i) => { w.pair = wheels.findIndex((o, j) => j !== i && Math.abs(o.at.z - w.at.z) < 0.25 && o.at.x * w.at.x < 0); });
     const [ix, iy, iz] = [half.x * 2, Math.max(half.y * 2, size.y * 0.6), half.z * 2];
     const front = Math.min(...wheels.map(w => w.at.z)), back = Math.max(...wheels.map(w => w.at.z));
-    const ease = massFactor(definition), low = chassis.clone().sub(half), high = chassis.clone().add(half);
+    const low = chassis.clone().sub(half), high = chassis.clone().add(half);
     if (!skids) definition.wheels.forEach((w, i) => { const { at, radius } = wheels[i], side = w.width * scale.x / 2; low.x = Math.min(low.x, at.x - side); high.x = Math.max(high.x, at.x + side); low.z = Math.min(low.z, at.z - radius); high.z = Math.max(high.z, at.z + radius); });
     const wide = high.clone().sub(low).multiplyScalar(0.5), bumper = { centre: high.clone().add(low).multiplyScalar(0.5), shape: new RAPIER.Cuboid(wide.x, wide.y, wide.z), reach: wide.length() };
     return { ease, bumper, definition, scale, com: centre, chassis, half, mass, wheels, wheelbase: Math.max(0.5, back - front),
       inverseInertia: new THREE.Vector3(12 / (mass * (iy * iy + iz * iz)), 12 / (mass * (ix * ix + iz * iz)), 12 / (mass * (ix * ix + iy * iy))),
       driveMass: wheels.reduce((sum, w) => sum + (w.drive ? w.mass : 0), 0) || mass, handbrakes: wheels.some(w => w.handbrake), craft, skids,
-      bump: skids ? 0.07 : h.bump * scale.y, droop: skids ? 0.05 : h.droop * scale.y, omega: 2 * Math.PI * (skids ? 3.4 : h.springHz) * Math.sqrt(ease), rolling: craft ? 0.4 : h.engineBrake };
+      rolling: craft ? 0.4 : h.engineBrake };
   }
 
   private state(vehicle: THREE.Object3D, speed: number, verticalSpeed: number): State {
@@ -339,10 +341,9 @@ export class WheeledPhysics {
     state.steer += (wanted - state.steer) * (1 - Math.exp(-h.steerResponse * rig.ease * dt * 1.6));
 
     // Springs. Every wheel is a circle resting on the highest of three points under it, so kerbs lift it progressively.
-    const { omega, bump, droop } = rig;
     let touching = 0, down = v1.set(0, 0, 0).clone();
     rig.wheels.forEach((wheel, i) => {
-      const out = state.wheels[i], lift = wheel.radius * 0.6, reach = lift + bump + droop + wheel.radius;
+      const { omega, bump, droop } = wheel, out = state.wheels[i], lift = wheel.radius * 0.6, reach = lift + bump + droop + wheel.radius;
       out.steer = wheel.steer ? (wheel.at.z <= rig.com.z ? state.steer : -state.steer * 0.35) : 0;
       let best = -Infinity, ground: RAPIER.Collider | null = null;
       if (!turning) for (const side of [0, -0.6, 0.6]) {
@@ -363,13 +364,13 @@ export class WheeledPhysics {
       out.length = Math.min(best, out.length + (4 + Math.abs(closing)) * dt, bump + wheel.radius * 0.5);
       const stiffness = wheel.mass * omega * omega;
       const stop = Math.max(0, out.length - bump * 0.7);
-      const damping = 2 * wheel.mass * omega * (closing > 0 ? h.compression : h.rebound);
+      const damping = 2 * wheel.mass * omega * (closing > 0 ? wheel.compression : wheel.rebound);
       out.load = wheel.mass * GRAVITY + stiffness * out.length + stiffness * 9 * stop + damping * closing;
       touching++; down.add(out.normal);
     });
     rig.wheels.forEach((wheel, i) => {
       if (wheel.pair <= i) return;
-      const a = state.wheels[i], b = state.wheels[wheel.pair], twist = (a.length - b.length) * wheel.mass * omega * omega * h.antiRoll * 0.8;
+      const a = state.wheels[i], b = state.wheels[wheel.pair], omega = (wheel.omega + rig.wheels[wheel.pair].omega) / 2, twist = (a.length - b.length) * wheel.mass * omega * omega * h.antiRoll * 0.8;
       if (a.contact) a.load += twist; if (b.contact) b.load -= twist;
     });
     rig.wheels.forEach((wheel, i) => {

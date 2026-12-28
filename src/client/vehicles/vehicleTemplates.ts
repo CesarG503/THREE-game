@@ -1,20 +1,10 @@
+import { CRAFT_TEMPLATES } from "./craftTemplates";
+import { bar, guard, part } from "./partKit";
 import { DEFAULT_HANDLING, normalizeVehicle, VEHICLE_PROFILES, type VehicleDefinition, type VehiclePart, type VehicleWheel, type Vec3 } from "../../../server/shared/vehicleContract";
 
 /** What a vehicle starts from. Everything here is made of the same parts anybody can edit in the Studio. */
 export interface VehicleTemplate { id: string; name: string; hint: string; /** Lines of its icon, in a 96 by 48 box. */ drawing: string; definition: VehicleDefinition; logic: Record<string, number | boolean> }
 
-type Extra = Partial<Omit<VehiclePart, "id" | "shape" | "position" | "size" | "color" | "finish">>;
-const part = (id: string, name: string, shape: VehiclePart["shape"], position: Vec3, size: Vec3, color: string, finish: VehiclePart["finish"] = "paint", extra: Extra = {}): VehiclePart => ({ id, name, shape, position, rotation: [0, 0, 0], size, color, finish, ...extra });
-/** A bar between two points: tubes, forks, struts. */
-const bar = (id: string, name: string, a: Vec3, b: Vec3, thick: number, color: string, finish: VehiclePart["finish"] = "metal", extra: Extra = {}): VehiclePart => {
-	const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], length = Math.hypot(...d), deg = 180 / Math.PI;
-	return part(id, name, "cylinder", [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], [length, thick, thick], color, finish, { rotation: [0, Math.atan2(-d[2], d[0]) * deg, Math.asin(d[1] / length) * deg], ...extra });
-};
-/** Mudguard: a strip bent around the wheel from one angle to another (0 is backwards, 90 up). */
-const guard = (from: number, to: number, thickness = 0.09): [number, number][] => {
-	const at = (r: number, i: number): [number, number] => { const a = (from + (to - from) * i / 8) * Math.PI / 180; return [Math.cos(a) * r, Math.sin(a) * r]; };
-	return [...Array.from({ length: 9 }, (_, i) => at(0.5, i)), ...Array.from({ length: 9 }, (_, i) => at(0.5 - thickness, 8 - i))];
-};
 const feel = { camera: 0.5, impacts: 0.5, dust: true, soundPitch: 1 };
 
 const RED = "#d8432f", INK = "#1d2126", STEEL = "#aab4ba", CREAM = "#f0e3c4", LEATHER = "#7a4a2b", GLOW = "#fff3cf";
@@ -118,6 +108,7 @@ export const VEHICLE_TEMPLATES: readonly VehicleTemplate[] = [
 			],
 		}),
 	},
+	...CRAFT_TEMPLATES,
 ];
 /** A copy that can be edited without touching the template. */
 export function freshVehicle(id: string): VehicleTemplate { return structuredClone(VEHICLE_TEMPLATES.find((t) => t.id === id) ?? VEHICLE_TEMPLATES[0]); }

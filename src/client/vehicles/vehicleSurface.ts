@@ -11,6 +11,9 @@ export const VEHICLE_SURFACES = {
 export type VehicleSurfaceId = keyof typeof VEHICLE_SURFACES;
 export const isVehicleSurface = (value: unknown): value is VehicleSurfaceId => typeof value === "string" && Object.hasOwn(VEHICLE_SURFACES, value);
 
+/** Not a ground: a boat floats in it and everything else goes through. Its creator says so, like the others. */
+export const WATER_SURFACE = { id: "water", name: "Agua navegable" } as const;
+
 /** Finds the surface of a collider. The list is only the objects that declare one, and is read again once a second while someone drives. */
 export class VehicleSurfaces {
 	private bodies = new Map<number, VehicleSurfaceId>();

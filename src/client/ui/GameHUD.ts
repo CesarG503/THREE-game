@@ -5,7 +5,9 @@ import {makePaintWidget,paintDefaults} from "../paint/PaintHUD";
 import { paintDirection } from "./modules/RaceDirectionHUD";
 import type { RaceDirection } from "../checkpoints/RaceGuidance";
 import { createRaceWidget, ensureRaceHUDDefaults, isRaceHUDId, paintRaceWidget, type RaceCard, type RaceHUDId } from "./modules/RaceHUD";
-import { VehicleHUDWidget, ensureVehicleHUDDefaults, isVehicleHUDId, vehicleShowKey, type VehicleHUDData, type VehicleHUDId } from './modules/VehicleHUD';
+import { vehicleComfort } from '../vehicles/vehicleComfort';
+import { VehicleDash } from '../vehicles/VehicleDash';
+import { VEHICLE_HUD_ITEMS, VehicleHUDWidget, ensureVehicleHUDDefaults, isVehicleHUDId, vehicleShowKey, type VehicleHUDData, type VehicleHUDId } from './modules/VehicleHUD';
 import { animate } from 'animejs'
 import type { HUDConfig, UIPosition, UIPositionObject } from '../types'
 import { EDITOR_MOBILE_TOOL_ACTIONS } from '../editor/explorer/EditorActionCatalog'
@@ -147,6 +149,7 @@ export class GameHUD {
     private notice?: RaceCard;
     private noticeTimer?: number;
     private vehicleWidgets = new Map<VehicleHUDId, VehicleHUDWidget>();
+    private vehicleLine: VehicleDash | null = null;
     private lastVehicle: VehicleHUDData | null = null;
     container: HTMLElement;
     readonly matchTimers = new MatchTimers()
@@ -349,10 +352,36 @@ export class GameHUD {
     updateVehicle(data: VehicleHUDData | null) {
         this.lastVehicle = data;
         const visible = data !== null && !this.game?.playerConfigManager?.getCurrentProfile?.()?.hideHUD;
+        const line = visible && this.usesVehicleLine(data!);
         for (const widget of this.vehicleWidgets.values()) {
-            widget.show(visible);
-            if (visible) widget.update(data!);
+            widget.show(visible && !line);
+            if (visible && !line) widget.update(data!);
         }
+        if (line) {
+            this.vehicleLine ??= this.createVehicleLine();
+            this.vehicleLine.update(data!);
+        }
+        if (this.vehicleLine) this.vehicleLine.element.parentElement!.hidden = !line;
+    }
+
+    /** One line for vehicles made in the Studio. The dials stay for the motorcycle of always, for maps that moved or resized them, and for whoever prefers them. */
+    private usesVehicleLine(data: VehicleHUDData): boolean {
+        if (!data.family || !this.vehicleWidgets.size) return false;
+        const custom = VEHICLE_HUD_ITEMS.some(item => item.id !== 'vehicleStunts' && (
+            (this.settings as any)[vehicleShowKey(item.id)] === false
+            || (this.settings as any)[item.id + 'Width'] !== item.width
+            || (this.settings as any)[item.id + 'Height'] !== item.height
+            || JSON.stringify((this.settings as any)[item.id + 'Pos']) !== JSON.stringify(item.pos)));
+        // The dials only know how to tell what happens on land.
+        return data.medium !== 'land' || (!custom && vehicleComfort().hud === 'compact');
+    }
+    private createVehicleLine(): VehicleDash {
+        const dash = new VehicleDash(), place = document.createElement('div');
+        place.id = 'hud-vehicle-line';
+        place.style.cssText = 'position:absolute;right:20px;bottom:112px;pointer-events:none;';
+        place.append(dash.element);
+        this.container.append(place);
+        return dash;
     }
 
     scheduleLayoutStabilization() {

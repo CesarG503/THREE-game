@@ -1,9 +1,12 @@
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
+import { VEHICLE_FAMILIES, type VehicleController } from "../../../server/shared/vehicleContract";
 import type { VehicleSurfaceId } from "./vehicleSurface";
 
 type V3 = [number, number, number];
-export interface TrackSpot { id: string; name: string; position: V3; yaw: number }
+/** The lake: its surface and its shores (x and z, from and to). */
+const WATER_TOP = -0.5, LAKE = { x: [160, 400], z: [-300, 60] } as const, FAR = 1400;
+export interface TrackSpot { id: string; name: string; position: V3; yaw: number; medium?: "air" | "water"; /** Only for these. */ only?: VehicleController; /** Metres per second it already has: it starts in the air. */ speed?: number }
 /** Where the driver can start, facing the thing to try. Yaw in degrees, 0 looks at -Z. */
 export const TRACK_SPOTS: readonly TrackSpot[] = [
 	{ id: "recta", name: "Recta y frenado", position: [0, 0, 20], yaw: 0 },
@@ -12,7 +15,17 @@ export const TRACK_SPOTS: readonly TrackSpot[] = [
 	{ id: "pendientes", name: "Pendientes", position: [86, 0, 20], yaw: 0 },
 	{ id: "slalom", name: "Slalom", position: [-30, 0, 20], yaw: 0 },
 	{ id: "superficies", name: "Superficies", position: [-58, 0, 20], yaw: 0 },
+	{ id: "helipuerto", name: "Helipuerto", position: [-172, 0.12, 10], yaw: 0, medium: "air", only: "helicopter" },
+	{ id: "azotea", name: "Azotea", position: [-172, 14.12, -70], yaw: 0, medium: "air", only: "helicopter" },
+	{ id: "pista-vuelo", name: "Pista de despegue", position: [-120, 0, 30], yaw: 0, medium: "air" },
+	{ id: "aproximacion", name: "Aterrizar", position: [-120, 26, 270], yaw: 0, medium: "air", only: "plane", speed: 24 },
+	{ id: "en-vuelo", name: "Aros en el aire", position: [-120, 40, 60], yaw: 0, medium: "air", only: "plane", speed: 32 },
+	{ id: "muelle", name: "Muelle", position: [184, WATER_TOP, 0], yaw: 0, medium: "water" },
+	{ id: "boyas", name: "Boyas", position: [250, WATER_TOP, 0], yaw: 0, medium: "water" },
+	{ id: "canal", name: "Canal de rocas", position: [330, WATER_TOP, 0], yaw: 0, medium: "water" },
 ];
+/** Where each family can start. Every one of them shares the same world. */
+export function spotsFor(controller: VehicleController): readonly TrackSpot[] { const { medium } = VEHICLE_FAMILIES[controller]; return TRACK_SPOTS.filter((s) => (s.medium ?? "land") === medium && (!s.only || s.only === controller)); }
 
 /** A place to try vehicles in. Everything solid is a box, drawn in one call; the surfaces are declared, not guessed. */
 export class TestTrack {
@@ -32,8 +45,8 @@ export class TestTrack {
 	}
 
 	/** Solid box standing on `at`'s height when `sit`. Angle in degrees around X, rising towards -Z when positive. */
-	private box(at: V3, size: V3, color: string, options: { pitch?: number; yaw?: number; solid?: boolean } = {}) {
-		const rotation = new THREE.Quaternion().setFromEuler(new THREE.Euler((options.pitch ?? 0) * Math.PI / 180, (options.yaw ?? 0) * Math.PI / 180, 0, "YXZ"));
+	private box(at: V3, size: V3, color: string, options: { pitch?: number; yaw?: number; roll?: number; solid?: boolean } = {}) {
+		const rotation = new THREE.Quaternion().setFromEuler(new THREE.Euler((options.pitch ?? 0) * Math.PI / 180, (options.yaw ?? 0) * Math.PI / 180, -(options.roll ?? 0) * Math.PI / 180, "YXZ"));
 		this.boxes.push({ matrix: new THREE.Matrix4().compose(new THREE.Vector3(...at), rotation, new THREE.Vector3(...size)), color });
 		if (options.solid === false) return null;
 		const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(...at).setRotation(rotation));
@@ -64,10 +77,12 @@ export class TestTrack {
 
 	private build() {
 		const ROAD = "#3d4754", LINE = "#dfe7ee", GRASS = "#67855a", ORANGE = "#f08a3c", TEAL = "#2f8f97", SAND = "#d9bd84", STONE = "#8b939c";
-		this.box([0, -0.5, -110], [280, 1, 330], GRASS);
+		// One piece of ground on each side of the lake, far enough to fly over.
+		const slab = (x0: number, x1: number, z0: number, z1: number, top = 0, color = GRASS) => this.box([(x0 + x1) / 2, top - 0.5, (z0 + z1) / 2], [x1 - x0, 1, z1 - z0], color);
+		slab(-FAR, LAKE.x[0], -FAR, FAR); slab(LAKE.x[1], FAR, -FAR, FAR); slab(LAKE.x[0], LAKE.x[1], -FAR, LAKE.z[0]); slab(LAKE.x[0], LAKE.x[1], LAKE.z[1], FAR);
 		// Every lane is painted on the same flat ground: only what is lifted has an edge.
 		const paint = (x: number, z: number, w: number, d: number, color: string, y = 0.005, yaw = 0) => this.box([x, y, z], [w, 0.01, d], color, { solid: false, yaw });
-		for (const { position: [x] } of TRACK_SPOTS) paint(x, -90, 13, 240, ROAD);
+		for (const { position: [x] } of spotsFor("wheeled")) paint(x, -90, 13, 240, ROAD);
 		for (let z = 10; z > -205; z -= 10) paint(0, z, 0.22, 4, LINE, 0.012);
 
 		// Straight: a mark every 20 m, then the place to brake.
@@ -112,9 +127,57 @@ export class TestTrack {
 		this.sign("SUPERFICIES", [-58, 4.6, 4]);
 		([["dirt", "Tierra", "#8a6846"], ["grass", "Hierba", "#5f8f4a"], ["sand", "Arena", "#d9bd84"], ["ice", "Hielo", "#cfeaf6"]] as const).forEach(([id, name, color], i) => { const z = -22 - i * 42; this.pad(id, [-58, -0.47, z], [24, 1, 36], color); this.sign(name, [-73, 2.4, z + 16]); });
 
+		this.airfield(paint, ROAD, LINE, ORANGE, TEAL);
+		this.lake(ORANGE, LINE, STONE, SAND);
+
 		const cube = new THREE.BoxGeometry(1, 1, 1), paintMaterial = new THREE.MeshLambertMaterial(), mesh = new THREE.InstancedMesh(cube, paintMaterial, this.boxes.length), tint = new THREE.Color();
 		this.boxes.forEach(({ matrix, color }, i) => { mesh.setMatrixAt(i, matrix); mesh.setColorAt(i, tint.set(color)); });
 		mesh.receiveShadow = true; mesh.castShadow = true; mesh.frustumCulled = false; this.group.add(mesh); this.owned.push(cube, paintMaterial, mesh); this.boxes = [];
+	}
+	/** Runway, helipads, rings to fly through and things of a known height to read how high one is. */
+	private airfield(paint: (x: number, z: number, w: number, d: number, color: string, y?: number) => unknown, road: string, line: string, orange: string, teal: string) {
+		const lane = -120;
+		paint(lane, -100, 16, 280, road); for (let z = 20; z > -235; z -= 14) paint(lane, z, 0.4, 7, line, 0.012);
+		for (const z of [34, -234]) for (let i = 0; i < 6; i++) paint(lane - 6 + i * 2.4, z, 1.1, 6, line, 0.012);
+		for (let z = 40; z >= -240; z -= 20) for (const side of [-8.6, 8.6]) this.box([lane + side, 0.15, z], [0.3, 0.3, 0.3], "#ffe9a8", { solid: false });
+		this.sign("DESPEGUE", [lane + 14, 4.6, 6]);
+		const pad = (x: number, y: number, z: number) => {
+			this.box([x, y + 0.06, z], [14, 0.12, 14], road); const mark = (dx: number, dz: number, w: number, d: number, color = line) => this.box([x + dx, y + 0.13, z + dz], [w, 0.02, d], color, { solid: false });
+			for (const s of [-1, 1]) { mark(s * 6.4, 0, 0.4, 13.2, orange); mark(0, s * 6.4, 13.2, 0.4, orange); mark(s * 1.4, 0, 0.7, 4.4); } mark(0, 0, 2.2, 0.7);
+		};
+		pad(-172, 0, 10); this.box([-172, 7, -70], [16, 14, 16], "#7f8c99"); pad(-172, 14, -70);
+		for (let floor = 0; floor < 4; floor++) this.box([-172, 2.6 + floor * 3.2, -70], [16.2, 1.2, 16.2], "#4c6478", { solid: false });
+		// Towers with a stripe every ten metres.
+		for (const [x, z, height] of [[-215, -140, 20], [-150, -190, 40], [-215, -260, 60]] as const) { this.box([x, height / 2, z], [5, height, 5], "#c9d2d9"); for (let y = 10; y <= height; y += 10) this.box([x, y - 0.6, z], [5.2, 1.2, 5.2], y % 20 ? teal : orange, { solid: false }); }
+		const rings = [[-172, 12, -150], [-182, 18, -215], [-150, 24, -285], [-120, 24, -330], [-90, 30, -290], [-60, 22, -330]] as const, geometry = new THREE.TorusGeometry(6, 0.35, 6, 28), material = new THREE.MeshLambertMaterial({ color: "#ffb52e", emissive: "#5a3300" }), mesh = new THREE.InstancedMesh(geometry, material, rings.length);
+		rings.forEach(([x, y, z], i) => { const next = rings[i + 1] ?? [x, y, z - 40], turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.atan2(next[0] - x, next[2] - z), 0)); mesh.setMatrixAt(i, this.matrix.compose(this.spot.set(x, y, z), turn, ONE)); });
+		mesh.frustumCulled = false; this.group.add(mesh); this.owned.push(geometry, material, mesh);
+		// Trees: something of a known size passing by says how fast one goes.
+		const r = (i: number, n: number) => { const s = Math.sin(i * 91.7 + n * 47.3) * 43758.5; return s - Math.floor(s); };
+		for (let i = 0; i < 70; i++) {
+			const side = i % 2, x = side ? -240 - r(i, 1) * 170 : -98 + r(i, 1) * 24, z = 40 - r(i, 2) * 420; if (!side && z < -10 && x > -90) continue;
+			const tall = 3.5 + r(i, 3) * 3; this.box([x, tall * 0.2, z], [0.45, tall * 0.4, 0.45], "#6b4d33"); this.box([x, tall * 0.65, z], [2 + r(i, 4), tall * 0.55, 2 + r(i, 5)], i % 3 ? "#4b7a45" : "#5d8c4c", { solid: false, yaw: r(i, 6) * 90 });
+		}
+	}
+	/** Real water, declared as any map declares it, with a dock, buoys, rocks and a ramp out. */
+	private lake(orange: string, line: string, stone: string, sand: string) {
+		const [x0, x1] = LAKE.x, [z0, z1] = LAKE.z, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, w = x1 - x0, d = z1 - z0, depth = 6;
+		this.box([cx, WATER_TOP - depth - 0.5, cz], [w, 1, d], "#3c6a78");
+		for (const [x, z, bw, bd] of [[x0, cz, 1.6, d], [x1, cz, 1.6, d], [cx, z0, w, 1.6], [cx, z1, w, 1.6]] as const) this.box([x, -depth / 2 - 0.02, z], [bw, depth, bd], sand);
+		const water = new THREE.Object3D(); water.position.set(cx, WATER_TOP - depth / 2, cz); water.userData = { originalScale: { x: w, y: depth, z: d }, logicProperties: { vehicleSurface: "water" } }; this.scene.add(water); this.owned.push({ dispose: () => water.removeFromParent() });
+		const geometry = new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), material = new THREE.MeshLambertMaterial({ color: "#2f86a8", transparent: true, opacity: 0.86 }), sheet = new THREE.Mesh(geometry, material); sheet.position.set(cx, WATER_TOP, cz); sheet.receiveShadow = true; this.group.add(sheet); this.owned.push(geometry, material);
+		// Still water says nothing about speed: light streaks do.
+		const r = (i: number, n: number) => { const s = Math.sin(i * 73.1 + n * 151.7) * 43758.5; return s - Math.floor(s); };
+		for (let i = 0; i < 260; i++) this.box([x0 + 4 + r(i, 1) * (w - 8), WATER_TOP + 0.012, z0 + 4 + r(i, 2) * (d - 8)], [1 + r(i, 3) * 2.6, 0.01, 0.12], "#8fc4d6", { solid: false, yaw: r(i, 4) * 24 });
+		// Dock, with posts to go around.
+		this.box([176, -0.15, 12], [32, 0.3, 4], "#9a7650"); this.box([190, -0.15, -4], [3.4, 0.3, 30], "#9a7650"); for (let i = 0; i < 6; i++) for (const s of [-1.5, 1.5]) this.box([190 + s, -1, 9 - i * 5], [0.3, 3, 0.3], "#6b4d33");
+		// A ramp down into the water, on the shore.
+		this.box([170, -1.75, 40], [22, 0.4, 10], sand, { roll: 9 });
+		const buoy = (x: number, z: number, color: string) => { this.box([x, WATER_TOP + 0.35, z], [0.9, 1.5, 0.9], color); this.box([x, WATER_TOP + 1.3, z], [0.35, 0.5, 0.35], line, { solid: false }); };
+		for (let i = 0; i < 10; i++) buoy(250 + (i % 2 ? 7 : -7), -24 - i * 22, i % 2 ? orange : "#e64b3c");
+		for (let i = 0; i < 22; i++) { const side = i % 2 ? 1 : -1, z = -20 - i * 9; this.box([330 + Math.sin(i * 0.5) * 9 + side * 11, WATER_TOP - 0.4, z], [4 + r(i, 7) * 3, 3 + r(i, 8) * 2.4, 5 + r(i, 9) * 3], stone, { yaw: r(i, 5) * 80 }); }
+		this.sign("MUELLE", [176, 3.6, 14]); this.sign("BOYAS", [250, 4.2, -14]); this.sign("ROCAS", [330, 4.2, -10]);
+		for (let i = 0; i < 40; i++) { const west = i % 2, x = west ? x0 - 4 - r(i, 1) * 7 : x1 + 5 + r(i, 1) * 40, z = z0 + r(i, 2) * d, tall = 3.5 + r(i, 3) * 3; this.box([x, tall * 0.2, z], [0.45, tall * 0.4, 0.45], "#6b4d33"); this.box([x, tall * 0.65, z], [2 + r(i, 4), tall * 0.55, 2 + r(i, 5)], i % 3 ? "#4b7a45" : "#5d8c4c", { solid: false, yaw: r(i, 6) * 90 }); }
 	}
 	private cone(x: number, z: number) {
 		const at = new THREE.Vector3(x, 0.38, z), body = this.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(at.x, at.y, at.z).setAngularDamping(1.5).setLinearDamping(0.4));

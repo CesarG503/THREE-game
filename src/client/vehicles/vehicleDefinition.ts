@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { normalizeVehicle, VEHICLE_SEATS, type VehicleDefinition, type VehicleSeatId } from '../../../server/shared/vehicleContract';
+import { isSupportedVehicle, normalizeVehicle, VEHICLE_FAMILIES, VEHICLE_SEATS, vehicleBlockers, type VehicleDefinition, type VehicleSeatId } from '../../../server/shared/vehicleContract';
 import { motorbikeCollider } from './MotorbikePhysics';
 
 const known = new WeakMap<object, VehicleDefinition>();
@@ -19,12 +19,32 @@ export function readDefinition(props: any): VehicleDefinition | null {
   return definition;
 }
 export const isWheeled = (vehicle: THREE.Object3D) => vehicleDefinition(vehicle)?.controller === 'wheeled';
-export const vehicleNoun = (vehicle: THREE.Object3D | null) => vehicle && isWheeled(vehicle) ? 'el vehículo' : 'la moto';
+/** Moved by the rigid body with its own steps: everything but the motorcycle. */
+export const isRigid = (vehicle: THREE.Object3D) => (vehicleDefinition(vehicle)?.controller ?? 'motorbike') !== 'motorbike';
+export const vehicleFamily = (vehicle: THREE.Object3D) => VEHICLE_FAMILIES[vehicleDefinition(vehicle)?.controller ?? 'motorbike'];
+export const vehicleNoun = (vehicle: THREE.Object3D | null) => vehicle ? vehicleFamily(vehicle).noun : 'la moto';
+
+const reasons = new WeakMap<object, string | null>();
+/** Why nobody can drive it, or null. A vehicle from a newer game is shown and left alone: never driven as something else. */
+export function vehicleBlocker(vehicle: THREE.Object3D): string | null {
+  const raw = vehicle.userData.logicProperties?.vehicle;
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'object') return 'Este vehículo no se puede leer.';
+  let reason = reasons.get(raw);
+  if (reason === undefined) reasons.set(raw, reason = !isSupportedVehicle(raw) ? 'Este vehículo necesita una versión más nueva de VIPER.' : vehicleBlockers(readDefinition({ vehicle: raw })!)[0] ?? null);
+  return reason;
+}
+
+/** Height, from the origin of the vehicle, of what it rests on: its wheels, its skids or the waterline of its hull. */
+export function vehicleFloor({ controller, wheels, size, chassis, craft }: VehicleDefinition): number {
+  if (craft?.kind === 'hull') return chassis.center[1] - chassis.size[1] / 2 + craft.draft;
+  return controller !== 'motorbike' && wheels.length > 2 ? Math.min(...wheels.map(w => w.position[1] - w.radius)) : -size[1] / 2;
+}
 
 type Size = { x: number; y: number; z: number };
 export function vehicleCollider(size: Size, props: any): RAPIER.ColliderDesc {
   const definition = readDefinition(props);
-  if (definition?.controller !== 'wheeled') return motorbikeCollider(size);
+  if (!definition || definition.controller === 'motorbike') return motorbikeCollider(size);
   const k = [size.x / definition.size[0], size.y / definition.size[1], size.z / definition.size[2]], { size: s, center: c } = definition.chassis;
   return motorbikeCollider({ x: s[0] * k[0], y: s[1] * k[1], z: s[2] * k[2] }).setTranslation(c[0] * k[0], c[1] * k[1], c[2] * k[2]);
 }
@@ -46,4 +66,6 @@ export function seatPosition(vehicle: THREE.Object3D, seat: VehicleSeatId, props
   const back = seat !== 'driver';
   return out.set(0, (back ? props.passengerSeatHeight : props.seatHeight) - size.y / 2 - hip, back ? props.passengerSeatOffsetZ : props.seatOffsetZ);
 }
+/** Which way a passenger looks, in radians from the front. Whoever drives always looks ahead. */
+export const seatTurn = (vehicle: THREE.Object3D, seat: VehicleSeatId) => seat === 'driver' ? 0 : (vehicleDefinition(vehicle)?.seats.find(entry => entry.id === seat)?.yaw ?? 0) * Math.PI / 180;
 export const seatPose = (vehicle: THREE.Object3D, seat: VehicleSeatId) => vehicleDefinition(vehicle)?.seats.find(entry => entry.id === seat)?.pose ?? 'ride';

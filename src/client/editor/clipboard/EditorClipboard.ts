@@ -169,7 +169,7 @@ export class EditorClipboard {
 	 * Un objeto suelto va delante del creador. Una construcción grande caería sobre él o sobre la original:
 	 * su copia va al lado de la original, a la misma altura, en el primer lugar que no pise otra igual de cerca.
 	 */
-	besideOriginal(occupied: { x: number; z: number }[]): { x: number; y: number; z: number } | null {
+	besideOriginal(occupied: { x: number; z: number }[], support?: (object: SerializedMapObjectData, x: number, z: number) => number | null): { x: number; y: number; z: number } | null {
 		if (!this.payload) return null;
 		const { referencePivot: pivot, objectsData } = this.payload;
 		let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -181,12 +181,21 @@ export class EditorClipboard {
 		}
 		const width = maxX - minX;
 		// A vehicle has to land on its wheels, not half buried where the player looks.
-		if (objectsData[0]?.type !== "motorbike" && (objectsData.length < 2 || !(Math.max(width, maxZ - minZ) > 5))) return null;
+		const vehicles = objectsData.filter((o) => o.type === "motorbike");
+		if (!vehicles.length && (objectsData.length < 2 || !(Math.max(width, maxZ - minZ) > 5))) return null;
+		// Next to a ramp or on the edge of a platform the same height would leave it buried or in the air.
+		const alone = support && vehicles.length === objectsData.length, now = alone ? vehicles.map((o) => support(o, o.pos.x, o.pos.z)) : [];
+		let level: { x: number; y: number; z: number } | null = null;
 		for (let i = 1; i <= 12; i++) {
 			const dx = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * (width + 2);
-			if (!occupied.some(({ x, z }) => x > minX + dx && x < maxX + dx && z > minZ && z < maxZ)) return { ...pivot, x: pivot.x + dx };
+			if (occupied.some(({ x, z }) => x > minX + dx && x < maxX + dx && z > minZ && z < maxZ)) continue;
+			const at = { ...pivot, x: pivot.x + dx };
+			if (!alone) return at;
+			level ??= at;
+			const steps = vehicles.map((o, n) => { const there = support(o, o.pos.x + dx, o.pos.z), here = now[n]; return here === null ? 0 : there === null ? NaN : there - here; });
+			if (steps.every((step) => Math.abs(step) <= 3)) return { ...at, y: at.y + Math.max(...steps) };
 		}
-		return null;
+		return level;
 	}
 
 	/**

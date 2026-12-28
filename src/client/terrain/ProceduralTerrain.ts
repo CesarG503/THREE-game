@@ -63,7 +63,7 @@ export class ProceduralTerrain {
       }
       this.clear(false);
     } else this.clear();
-    this.group.visible = settings.enabled;
+    this.group.visible = settings.enabled; this.waterCells.clear();
     this.waterMaterial.color.set(settings.waterColor); this.waterMaterial.opacity = settings.waterOpacity;
     this.waterLevel.value = settings.waterLevel; this.waveSpeed.value = settings.waveSpeed;
     if (!this.hasFocus) {
@@ -120,6 +120,21 @@ export class ProceduralTerrain {
     this.stats.pendingSectors = [...wanted.keys()].filter(key=>!this.chunks.has(key)).length;
   }
 
+  private waterCells = new Map<string, boolean>();
+  /** Height of the lake or sea over a point, as it is drawn; null on dry land. Whole metres are remembered: a boat asks hundreds of times per second. */
+  waterHeight(x: number, z: number): number | null {
+    const s = this.settings;
+    if (!s.enabled || !s.waterEnabled) return null;
+    const cx = Math.floor(x), cz = Math.floor(z), key = `${cx},${cz}`;
+    let wet = this.waterCells.get(key);
+    if (wet === undefined) {
+      const ground = this.surfaceHeight(cx + 0.5, cz + 0.5);
+      wet = ground !== null && ground < s.waterLevel && this.field.sample(cx + 0.5, cz + 0.5).water >= 0.05;
+      if (this.waterCells.size > 20000) this.waterCells.clear();
+      this.waterCells.set(key, wet);
+    }
+    return wet ? s.waterLevel : null;
+  }
   surfaceHeight(x: number, z: number): number | null {
     if (!this.settings.enabled) return null;
     const b = this.bounds;

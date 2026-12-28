@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { payloadBounds } from "./placePayload";
 import type { SerializedMapObjectData } from "../clipboard/EditorClipboard";
 
-type Entry = { element: HTMLElement; key: string; objects?: SerializedMapObjectData[]; visible: boolean };
+type Entry = { element: HTMLElement; key: string; objects?: SerializedMapObjectData[]; visible: boolean; load?: () => Promise<SerializedMapObjectData[] | null | undefined> };
 
 // A render target keeps linear colour; the canvas expects sRGB.
 const SRGB = Uint8ClampedArray.from({ length: 256 }, (_, i) => { const v = i / 255; return 255 * (v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055); });
@@ -101,17 +101,25 @@ export class PrefabThumbnails {
 
 	constructor(private renderer: () => THREE.WebGLRenderer | undefined, private busy: () => boolean) {
 		if (typeof IntersectionObserver !== "undefined") this.observer = new IntersectionObserver((changes) => {
-			for (const item of changes) { const entry = this.entries.get(item.target as HTMLElement); if (entry) entry.visible = item.isIntersecting; }
+			for (const item of changes) { const entry = this.entries.get(item.target as HTMLElement); if (entry) { entry.visible = item.isIntersecting; this.fetch(entry); } }
 			this.schedule();
 		});
 		window.addEventListener("dragstart", () => { this.dragging = true; }, true);
 		for (const type of ["dragend", "drop"]) window.addEventListener(type, () => { this.dragging = false; }, true);
 	}
 	reset() { this.observer?.disconnect(); this.entries.clear(); }
-	observe(element: HTMLElement, key: string, objects?: SerializedMapObjectData[]) {
+	/** Forgets the cards that are no longer on the page. */
+	prune() { for (const element of this.entries.keys()) if (!element.isConnected) { this.entries.delete(element); this.observer?.unobserve(element); } }
+	private fetch(entry: Entry) {
+		const { load } = entry; if (!load || !entry.visible || entry.objects) return;
+		entry.load = undefined;
+		load().then((objects) => { if (!objects?.length) throw new Error("Sin objetos"); entry.objects = objects; this.schedule(); }).catch(() => { entry.element.dataset.picture = "error"; });
+	}
+	/** Without `objects`, `load` brings them once the card is on screen. `data-picture` says how it goes: loading, ready or error. */
+	observe(element: HTMLElement, key: string, objects?: SerializedMapObjectData[], load?: Entry["load"]) {
 		const ready = this.cache.get(key);
 		if (ready) { this.show(element, ready); return; }
-		this.entries.set(element, { element, key, objects, visible: false }); this.observer?.observe(element);
+		element.dataset.picture = "loading"; this.entries.set(element, { element, key, objects, visible: false, load }); this.observer?.observe(element);
 	}
 	update(element: HTMLElement, objects?: SerializedMapObjectData[]) { const entry = this.entries.get(element); if (entry) { entry.objects = objects; this.schedule(); } }
 
@@ -122,7 +130,7 @@ export class PrefabThumbnails {
 		this.working = true;
 		const run = async () => {
 			let pause = 0;
-			try { if (this.busy() || this.dragging) pause = 300; else await Promise.all(this.next().map((entry) => this.make(entry))); }
+			try { if (this.busy() || this.dragging) pause = 300; else await Promise.all(this.next().map((entry) => this.make(entry).catch((error) => { console.error("[PrefabThumbnails]", error); entry.element.dataset.picture = "error"; }))); }
 			catch (error) { console.error("[PrefabThumbnails]", error); }
 			this.working = false; this.schedule(pause);
 		};
@@ -148,8 +156,9 @@ export class PrefabThumbnails {
 		const context = canvas.getContext("2d")!, image = context.createImageData(WIDTH, HEIGHT);
 		for (let y = 0; y < HEIGHT; y++) for (let x = 0; x < WIDTH * 4; x++) { const value = pixels[(HEIGHT - 1 - y) * WIDTH * 4 + x]; image.data[y * WIDTH * 4 + x] = x % 4 === 3 ? 255 : SRGB[value]; }
 		context.putImageData(image, 0, 0);
-		const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png")); if (!blob) return;
+		const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png")); if (!blob) throw new Error("No se pudo dibujar la miniatura");
 		const url = URL.createObjectURL(blob); this.cache.set(entry.key, url); this.show(entry.element, url);
 	}
-	private show(element: HTMLElement, url: string) { element.style.backgroundImage = `url("${url}")`; element.style.backgroundSize = "cover"; element.style.backgroundPosition = "center"; }
+	/** The card is told once the picture can be painted, so it never shows an empty frame in between. */
+	private async show(element: HTMLElement, url: string) { const image = new Image(); image.src = url; await image.decode?.().catch(() => {}); element.dataset.picture = "ready"; element.style.backgroundImage = `url("${url}")`; element.style.backgroundSize = "cover"; element.style.backgroundPosition = "center"; }
 }

@@ -1,0 +1,45 @@
+import { VEHICLE_FAMILIES, type VehicleController, type VehicleDefinition } from "../../../../server/shared/vehicleContract";
+import type { PlatformPrefabDto } from "../../editor/prefabs/PrefabTypes";
+import { VEHICLE_TEMPLATES, type VehicleTemplate } from "../../vehicles/vehicleTemplates";
+import { button, el, icon, segmented } from "../actors/actorUi";
+import type { VehicleStudio } from "./VehicleStudio";
+
+const GROUPS: Record<VehicleController, string> = { motorbike: "Motos", wheeled: "Terrestres", helicopter: "Helicópteros", boat: "Embarcaciones", plane: "Aviones" };
+export const familyName = ({ controller, seats }: Pick<VehicleDefinition, "controller" | "seats">) => `${controller === "wheeled" ? "Terrestre" : VEHICLE_FAMILIES[controller].name}${seats.length ? ` · ${seats.length} ${seats.length === 1 ? "lugar" : "lugares"}` : ""}`;
+const PAGE = 12;
+
+/** The first page: go on, open, start from something or bring a model. */
+export class VehicleHome {
+	private family: VehicleController | "all" = "all";
+	private order: "recent" | "name" = "recent";
+	private search = "";
+	private shown = PAGE;
+	constructor(private studio: VehicleStudio, private pickFile: () => void) {}
+
+	private picture(element: HTMLElement) { element.append(icon("box", 20)); return element; }
+	private card(name: string, detail: string, art: HTMLElement, run: () => void, key: string) {
+		return el("button", { class: "vh-card", key, on: { click: run } }, art, el("b", {}, name), el("span", {}, detail));
+	}
+	private template(t: VehicleTemplate) {
+		return this.card(t.name, t.hint, this.studio.picture(this.picture(el("i", { class: "vh-art" })), t), () => void this.studio.start(t.id), `template-${t.id}`);
+	}
+	private mine(p: PlatformPrefabDto) {
+		const when = new Date(p.updatedAt), days = Math.floor((Date.now() - when.getTime()) / 86400000), ago = Number.isNaN(days) ? "" : days < 1 ? "hoy" : days === 1 ? "ayer" : days < 30 ? `hace ${days} días` : when.toLocaleDateString("es");
+		return this.card(p.name, [ago && `Guardado ${ago}`, p.version > 1 && `versión ${p.version}`].filter(Boolean).join(" · "), this.studio.savedPicture(this.picture(el("i", { class: "vh-art" })), p), () => void this.studio.openPrefab(p), `mine-${p.id}`);
+	}
+
+	build(): (Node | null | false)[] {
+		const s = this.studio, d = s.definition, unsaved = s.draft.dirty || s.draft.canUndo, families = [...new Set(VEHICLE_TEMPLATES.map((t) => t.definition.controller))], templates = VEHICLE_TEMPLATES.filter((t) => this.family === "all" || t.definition.controller === this.family);
+		const found = s.library.filter((p) => p.name.toLowerCase().includes(this.search.toLowerCase())).sort((a, b) => this.order === "name" ? a.name.localeCompare(b.name, "es") : b.updatedAt.localeCompare(a.updatedAt)), again = () => s.refresh();
+		const finder = el("input", { key: "home-search", class: "va-input", attrs: { type: "search", placeholder: "Buscar entre tus vehículos", "aria-label": "Buscar entre tus vehículos" } }); finder.value = this.search; finder.addEventListener("input", () => { this.search = finder.value; this.shown = PAGE; again(); });
+		return [el("div", { class: "vh-in" },
+			el("div", { class: "vh-head" }, el("h1", {}, "¿Qué vas a conducir hoy?"), el("div", { class: "vv-row" }, button("Importar modelo", this.pickFile, { icon: "upload", key: "import", title: "Un .glb de hasta 25 MB o un vehículo .viper.json. También podés soltarlo en la ventana." }))),
+			(unsaved || !!s.draft.document.prefabId || !!s.targetId) && el("section", { class: "vh-continue" }, s.draftPicture(this.picture(el("i", { class: "vh-art" }))), el("div", {}, el("small", {}, s.draft.dirty ? "Borrador con cambios sin guardar" : "Lo último que abriste"), el("b", {}, d.name), el("span", {}, familyName(d))), button("Continuar", () => s.showHome(false), { icon: "arrow-right", key: "continue", class: "primary" })),
+			s.library.length > 0 && el("section", {}, el("div", { class: "vh-title" }, el("h2", {}, "Tus vehículos"), s.library.length > 6 && finder, s.library.length > 2 && segmented("Orden", this.order, [{ id: "recent", label: "Recientes" }, { id: "name", label: "A–Z" }], (id) => { this.order = id; again(); })),
+				found.length ? el("div", { class: "vh-grid" }, ...found.slice(0, this.shown).map((p) => this.mine(p))) : el("p", { class: "vv-hint" }, "Ninguno se llama así."),
+				found.length > this.shown && button(`Ver ${Math.min(PAGE, found.length - this.shown)} más`, () => { this.shown += PAGE; again(); }, { key: "more", class: "ghost" })),
+			el("section", {}, el("div", { class: "vh-title" }, el("h2", {}, "Crear desde una plantilla"), families.length > 1 && segmented<VehicleController | "all">("Familia", this.family, [{ id: "all", label: "Todas" }, ...families.map((id) => ({ id, label: GROUPS[id] }))], (id) => { this.family = id; again(); })),
+				el("div", { class: "vh-grid" }, ...templates.map((t) => this.template(t)))),
+			el("p", { class: "vh-foot" }, "¿Querés probar cómo se importa? ", button("Abrir la moto de VIPER como modelo GLB", () => void s.openGameModel("/assets/vehiculos/Motorbike.glb", "Moto importada"), { key: "sample", class: "link" })))];
+	}
+}

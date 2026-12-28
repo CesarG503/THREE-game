@@ -2,6 +2,9 @@ import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { ACTOR_LIMITS } from "../../../../server/shared/actorContract";
 import type { DuplicateCommandPayload } from "../history/EditorCommandHistory";
+import { VEHICLE_FAMILIES } from "../../../../server/shared/vehicleContract";
+import { readDefinition } from "../../vehicles/vehicleDefinition";
+import { boatSink, isVehicle, placeWarnings } from "../../vehicles/vehiclePlacing";
 import { payloadBounds, placePayload } from "./placePayload";
 
 type Options = { name: string; payload: DuplicateCommandPayload; onConfirm: (payload: DuplicateCommandPayload) => void; onCancel: () => void };
@@ -37,6 +40,9 @@ export class PrefabPlacement {
 	private overVoid = false;
 	private confirming = false;
 	private scene: any;
+	/** Metres of the box that go under the water; null when it is not a boat. */
+	private sink: number | null = null;
+	private noun = "el prefab";
 
 	constructor(private game: any, private spawn: (distance: number) => { x: number; y: number; z: number }, private toast: (message: string) => void) {}
 
@@ -61,7 +67,9 @@ export class PrefabPlacement {
 		options.payload.objectsData.forEach((o, i) => {
 			mesh.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(o.pos.x, o.pos.y, o.pos.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(o.rot.x, o.rot.y, o.rot.z)), new THREE.Vector3(o.originalScale?.x ?? 1, o.originalScale?.y ?? 1, o.originalScale?.z ?? 1)));
 		});
-		this.group.add(mesh);
+		this.group.add(mesh); void this.showVehicles(this.group, mesh);
+		const only = options.payload.objectsData.length === 1 && isVehicle(options.payload.objectsData[0]) ? readDefinition(options.payload.objectsData[0].logicProperties) : null;
+		this.sink = only?.controller === "boat" ? boatSink(only) : null; this.noun = isVehicle(options.payload.objectsData[0]) && options.payload.objectsData.length === 1 ? VEHICLE_FAMILIES[only?.controller ?? "motorbike"].noun : "el prefab";
 		const size = this.bounds.getSize(new THREE.Vector3());
 		const outlineBox = new THREE.BoxGeometry(size.x, size.y, size.z);
 		const edges = new THREE.EdgesGeometry(outlineBox); outlineBox.dispose();
@@ -87,6 +95,18 @@ export class PrefabPlacement {
 		return true;
 	}
 
+	/** Vehicles are seen as they are; their box stays until they are ready. */
+	private async showVehicles(group: THREE.Group, boxes: THREE.InstancedMesh) {
+		const pieces = this.options.payload.objectsData.map((o, i) => ({ o, i })).filter(({ o }) => isVehicle(o) && !o.invisible).slice(0, 8); if (!pieces.length) return;
+		const { vehicleForPicture } = await import("../../vehicles/vehiclePreview");
+		for (const { o, i } of pieces) {
+			const visual = await vehicleForPicture(o); if (!visual) continue;
+			if (!this.active || this.group !== group) return;
+			visual.position.set(o.pos.x, o.pos.y, o.pos.z); visual.rotation.set(o.rot.x, o.rot.y, o.rot.z); visual.traverse((node) => { node.raycast = () => {}; node.userData.ignorePlacementRaycast = true; });
+			// Its shapes are shared with the vehicles of the map: they are not thrown away with the preview.
+			visual.userData.shared = true; group.add(visual); boxes.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0)); boxes.instanceMatrix.needsUpdate = true;
+		}
+	}
 	private makeBar(name: string, size: THREE.Vector3) {
 		this.bar = document.createElement("div");
 		this.bar.style.cssText = "position:fixed;z-index:10000;bottom:90px;left:50%;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;max-width:95vw;padding:10px;background:#20242e;color:white;border:1px solid #687280;border-radius:8px;box-shadow:0 3px 16px #0009;font:14px sans-serif";
@@ -125,7 +145,7 @@ export class PrefabPlacement {
 				if (hit) {
 					const point = origin.clone().addScaledVector(direction, hit.timeOfImpact ?? hit.toi);
 					if (hit.normal.y < 0.7 && direction.y !== -1) { this.pendingGround = point.addScaledVector(new THREE.Vector3(hit.normal.x, 0, hit.normal.z).normalize(), 0.25).add(new THREE.Vector3(0, 1, 0)); }
-					else { this.target.copy(this.clearOfCreator(point)); this.groundCollider = hit.collider; this.overVoid = false; this.apply(); }
+					else { this.target.copy(this.clearOfCreator(this.onWater(point, origin, direction))); this.groundCollider = hit.collider; this.overVoid = false; this.apply(); }
 				} else {
 					const pos = this.game.character?.getPosition?.() ?? (this.game.character?.rigidBody ?? this.game.character?.body)?.translation?.() ?? { y: 0 };
 					const character = this.game.character;
@@ -135,6 +155,14 @@ export class PrefabPlacement {
 			}
 		}
 		if (performance.now() - this.lastWarning >= 150) { this.lastWarning = performance.now(); this.checkWarnings(); }
+	}
+	/** A boat is put on the water it is aimed at, sunk as much as it floats, not on the bottom. */
+	private onWater(point: THREE.Vector3, origin: THREE.Vector3, direction: THREE.Vector3): THREE.Vector3 {
+		if (this.sink === null) return point;
+		const water = this.game.vehicleSystem?.water, height = water?.heightAt(point.x, point.y, point.z); if (height === null || height === undefined || height <= point.y) return point;
+		const t = direction.y < -1e-3 ? (height - origin.y) / direction.y : -1, seen = t >= 0 ? origin.clone().addScaledVector(direction, t) : point.clone();
+		if (water.heightAt(seen.x, height, seen.z) === null) seen.copy(point);
+		return seen.setY(height - this.sink);
 	}
 	/** A building aimed at the ground close by would land around the creator: it stops in front of them. A city does not: it would start kilometres away. */
 	private clearOfCreator(point: THREE.Vector3): THREE.Vector3 {
@@ -150,7 +178,8 @@ export class PrefabPlacement {
 		const half = size.multiplyScalar(0.5).subScalar(0.05).max(new THREE.Vector3(0.001, 0.001, 0.001)); const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.angle);
 		let overlap = false;
 		this.game.world?.intersectionsWithShape(center, rotation, new RAPIER.Cuboid(half.x, half.y, half.z), (collider: any) => { if (collider !== this.groundCollider && collider.handle !== this.groundCollider?.handle) { overlap = true; return false; } return true; }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, (this.game.character?.rigidBody ?? this.game.character?.body));
-		if (this.overVoid) messages.push("Aquí no hay suelo: va a quedar en el aire");
+		if (this.overVoid) messages.push(`Aquí no hay suelo: ${this.noun} va a quedar en el aire`);
+		for (const o of this.options.payload.objectsData.filter(isVehicle).slice(0, 4)) for (const text of placeWarnings(this.game, o, new THREE.Vector3(o.pos.x, o.pos.y, o.pos.z).applyMatrix4(this.matrix), this.angle + o.rot.y)) if (!messages.includes(text)) messages.push(text);
 		if (overlap) messages.push("Se encima con otras piezas");
 		const existing = (this.game.editableMapObjects ?? []).map((o: any) => ({ type: o.userData?.type ?? o.userData?.mapObjectType, logicProperties: o.userData?.logicProperties }));
 		const all = existing.concat(this.options.payload.objectsData); const actors = all.filter((o: any) => o.type === "viper_actor").length; const places = all.reduce((n: number, o: any) => n + (o.logicProperties?.places?.length ?? 0), 0);
@@ -172,6 +201,7 @@ export class PrefabPlacement {
 	cancel() { if (this.active) this.finish(true); }
 	private finish(cancelled: boolean) {
 		this.active = false; this.confirming = false; cancelAnimationFrame(this.frame); this.abort?.abort(); this.bar.remove(); this.scene.remove(this.group);
+		for (const child of [...this.group.children]) if (child.userData.shared) child.removeFromParent();
 		this.group.traverse((o: any) => { o.geometry?.dispose(); if (Array.isArray(o.material)) o.material.forEach((m: any) => m.dispose()); else o.material?.dispose(); });
 		this.game.interaction?.end("prefab-place"); if (cancelled) this.options.onCancel();
 	}

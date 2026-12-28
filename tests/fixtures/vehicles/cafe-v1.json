@@ -1,0 +1,921 @@
+{
+  "v": 1,
+  "name": "Café Racer",
+  "controller": "motorbike",
+  "profile": "arcade",
+  "size": [
+    0.85,
+    1.25,
+    2.28
+  ],
+  "look": {
+    "kind": "parts",
+    "parts": [
+      {
+        "id": "deposito",
+        "name": "Depósito",
+        "shape": "profile",
+        "position": [
+          0,
+          0.2,
+          -0.24
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "size": [
+          0.3,
+          0.3,
+          0.68
+        ],
+        "color": "#d8432f",
+        "finish": "paint",
+        "points": [
+          [
+            -0.5,
+            -0.2
+          ],
+          [
+            -0.48,
+            0.28
+          ],
+          [
+            -0.3,
+            0.5
+          ],
+          [
+            0.12,
+            0.44
+          ],
+          [
+            0.5,
+            -0.02
+          ],
+          [
+            0.5,
+            -0.42
+          ],
+          [
+            -0.2,
+            -0.5
+          ]
+        ]
+      },
+      {
+        "id": "deposito-lados",
+        "name": "Laterales del depósito",
+        "shape": "box",
+        "position": [
+          0.16,
+          0.2,
+          -0.28
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "size": [
+          0.06,
+          0.18,
+          0.44
+        ],
+        "color": "#d8432f",
+        "finish": "paint",
+        "mirror": true,
+        "bevel": 0.025
+      },
+      {
+        "id": "franja",
+        "name": "Franja",
+        "shape": "box",
+        "position": [
+          0,
+          0.35,
+          -0.26
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "size": [
+          0.08,
+          0.02,
+          0.36
+        ],
+        "color": "#f0e3c4",
+        "finish": "paint"
+      },
+      {
+        "id": "asiento",
+        "name": "Asiento",
+        "shape": "box",
+        "position": [
+          0,
+          0.17,
+          0.36
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "size": [
+          0.27,
+          0.1,
+          0.56
+        ],
+        "color": "#7a4a2b",
+        "finish": "matte",
+        "bevel": 0.035
+      },
+      {
+        "id": "colin",
+        "name": "Colín",
+        "shape": "profile",
+        "position": [
+          0,
+          0.22,
+          0.76
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "size": [
+          0.25,
+          0.22,
+          0.36
+        ],
+        "color": "#d8432f",
+        "finish": "paint",
+        "points": [
+          [
+            -0.5,
+            -0.5
+          ],
+          [
+            -0.5,
+            0.2
+          ],
+          [
+            -0.2,
+            0.5
+          ],
+          [
+            0.25,
+            0.3
+          ],
+          [
+            0.5,
+            -0.15
+          ],
+          [
+            0.3,
+            -0.5
+          ]
+        ]
+      },
+      {
+        "id": "piloto",
+        "name": "Luz trasera",
+        "shape": "box",
+        "position": [
+          0,
+          0.22,
+          0.945
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "size": [
+          0.13,
+          0.05,
+          0.03
+        ],
+        "color": "#ff4a35",
+        "finish": "light"
+      },
+      {
+        "id": "viga",
+        "name": "Viga",
+        "shape": "cylinder",
+        "position": [
+          0,
+          0.09,
+          0.03999999999999998
+        ],
+        "rotation": [
+          0,
+          -90,
+          -3.066485501125893
+        ],
+        "size": [
+          1.1216059914247962,
+          0.09,
+          0.09
+        ],
+        "color": "#1d2126",
+        "finish": "metal"
+      },
+      {
+        "id": "cuna",
+        "name": "Cuna",
+        "shape": "cylinder",
+        "position": [
+          0.08,
+          -0.115,
+          -0.34
+        ],
+        "rotation": [
+          0,
+          -86.82016988013578,
+          -50.02015710012729
+        ],
+        "size": [
+          0.561159513863928,
+          0.05,
+          0.05
+        ],
+        "color": "#1d2126",
+        "finish": "metal",
+        "mirror": true
+      },
+      {
+        "id": "basculante",
+        "name": "Basculante",
+        "shape": "cylinder",
+        "position": [
+          0.11499999999999999,
+          -0.2925,
+          0.48000000000000004
+        ],
+        "rotation": [
+          0,
+          -89.10482628978893,
+          -4.021500911984587
+        ],
+        "size": [
+          0.6416580085995967,
+          0.06,
+          0.06
+        ],
+        "color": "#aab4ba",
+        "finish": "metal",
+        "mirror": true
+      },
+      {
+        "id": "amortiguador",
+        "name": "Amortiguador",
+        "shape": "cylinder",
+        "position": [
+          0.13,
+          -0.06999999999999999,
+          0.61
+        ],
+        "rotation": [
+          0,
+          -90,
+          -62.10272896905237
+        ],
+        "size": [
+          0.38470768123342686,
+          0.07,
+          0.07
+        ],
+        "color": "#f0e3c4",
+        "finish": "metal",
+        "mirror": true
+      },
+      {
+        "id": "motor",
+        "name": "Motor",
+        "shape": "box",
+        "position": [
+          0,
+          -0.24,
+          0.03
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "size": [
+          0.3,
+          0.26,
+          0.38
+        ],
+        "color": "#1d2126",
+        "finish": "metal",
+        "bevel": 0.04
+      },
+      {
+        "id": "tapa-motor",
+        "name": "Tapa del motor",
+        "shape": "cylinder",
+        "position": [
+          0.16,
+          -0.25,
+          0.06
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "size": [
+          0.06,
+          0.2,
+          0.2
+        ],
+        "color": "#aab4ba",
+        "finish": "metal",
+        "mirror": true
+      },
+      {
+        "id": "aleta-0",
+        "name": "Aleta",
+        "shape": "box",
+        "position": [
+          0,
+          -0.08,
+          -0.06
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "size": [
+          0.27,
+          0.02,
+          0.26
+        ],
+        "color": "#aab4ba",
+        "finish": "metal",
+        "group": "cilindro"
+      },
+      {
+        "id": "aleta-1",
+        "name": "Aleta",
+        "shape": "box",
+        "position": [
+          0,
+          -0.035,
+          -0.06
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "size": [
+          0.25,
+          0.02,
+          0.26
+        ],
+        "color": "#aab4ba",
+        "finish": "metal",
+        "group": "cilindro"
+      },
+      {
+        "id": "aleta-2",
+        "name": "Aleta",
+        "shape": "box",
+        "position": [
+          0,
+          0.009999999999999995,
+          -0.06
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "size": [
+          0.23,
+          0.02,
+          0.26
+        ],
+        "color": "#aab4ba",
+        "finish": "metal",
+        "group": "cilindro"
+      },
+      {
+        "id": "aleta-3",
+        "name": "Aleta",
+        "shape": "box",
+        "position": [
+          0,
+          0.05500000000000001,
+          -0.06
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "size": [
+          0.21000000000000002,
+          0.02,
+          0.26
+        ],
+        "color": "#aab4ba",
+        "finish": "metal",
+        "group": "cilindro"
+      },
+      {
+        "id": "cilindro",
+        "name": "Cilindro",
+        "shape": "box",
+        "position": [
+          0,
+          -0.02,
+          -0.06
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "size": [
+          0.18,
+          0.2,
+          0.18
+        ],
+        "color": "#1d2126",
+        "finish": "metal",
+        "group": "cilindro"
+      },
+      {
+        "id": "codo",
+        "name": "Colector",
+        "shape": "cylinder",
+        "position": [
+          0.15000000000000002,
+          -0.215,
+          -0.12000000000000001
+        ],
+        "rotation": [
+          0,
+          -75.96375653207352,
+          -63.44547484724394
+        ],
+        "size": [
+          0.3689173349139344,
+          0.055,
+          0.055
+        ],
+        "color": "#aab4ba",
+        "finish": "metal"
+      },
+      {
+        "id": "escape",
+        "name": "Escape",
+        "shape": "cylinder",
+        "position": [
+          0.185,
+          -0.33999999999999997,
+          0.32999999999999996
+        ],
+        "rotation": [
+          0,
+          -87.7974018382342,
+          5.851717048965826
+        ],
+        "size": [
+          0.7846655338422862,
+          0.085,
+          0.085
+        ],
+        "color": "#aab4ba",
+        "finish": "metal"
+      },
+      {
+        "id": "estribo",
+        "name": "Estribo",
+        "shape": "cylinder",
+        "position": [
+          0.24,
+          -0.3,
+          0.2
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "size": [
+          0.14,
+          0.035,
+          0.035
+        ],
+        "color": "#1d2126",
+        "finish": "rubber",
+        "mirror": true
+      },
+      {
+        "id": "horquilla",
+        "name": "Horquilla",
+        "shape": "cylinder",
+        "position": [
+          0.105,
+          0.022499999999999992,
+          -0.69
+        ],
+        "rotation": [
+          0,
+          -90,
+          68.93405434688127
+        ],
+        "size": [
+          0.7233429338840603,
+          0.055,
+          0.055
+        ],
+        "color": "#aab4ba",
+        "finish": "metal",
+        "mirror": true,
+        "follows": "steering"
+      },
+      {
+        "id": "tija",
+        "name": "Tija",
+        "shape": "box",
+        "position": [
+          0,
+          0.33,
+          -0.57
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "size": [
+          0.27,
+          0.04,
+          0.09
+        ],
+        "color": "#1d2126",
+        "finish": "metal",
+        "follows": "steering"
+      },
+      {
+        "id": "semimanillar",
+        "name": "Semimanillar",
+        "shape": "cylinder",
+        "position": [
+          0.24,
+          0.35,
+          -0.54
+        ],
+        "rotation": [
+          0,
+          -12,
+          0
+        ],
+        "size": [
+          0.24,
+          0.035,
+          0.035
+        ],
+        "color": "#aab4ba",
+        "finish": "metal",
+        "mirror": true,
+        "follows": "steering"
+      },
+      {
+        "id": "puno",
+        "name": "Puño",
+        "shape": "cylinder",
+        "position": [
+          0.36,
+          0.35,
+          -0.515
+        ],
+        "rotation": [
+          0,
+          -12,
+          0
+        ],
+        "size": [
+          0.12,
+          0.05,
+          0.05
+        ],
+        "color": "#1d2126",
+        "finish": "rubber",
+        "mirror": true,
+        "follows": "steering"
+      },
+      {
+        "id": "faro",
+        "name": "Faro",
+        "shape": "lathe",
+        "position": [
+          0,
+          0.2,
+          -0.78
+        ],
+        "rotation": [
+          0,
+          90,
+          0
+        ],
+        "size": [
+          0.18,
+          0.25,
+          0.25
+        ],
+        "color": "#1d2126",
+        "finish": "paint",
+        "follows": "steering",
+        "points": [
+          [
+            0,
+            -0.5
+          ],
+          [
+            0.3,
+            -0.4
+          ],
+          [
+            0.48,
+            0.1
+          ],
+          [
+            0.5,
+            0.5
+          ],
+          [
+            0,
+            0.5
+          ]
+        ]
+      },
+      {
+        "id": "lente",
+        "name": "Luz delantera",
+        "shape": "cylinder",
+        "position": [
+          0,
+          0.2,
+          -0.875
+        ],
+        "rotation": [
+          0,
+          90,
+          0
+        ],
+        "size": [
+          0.02,
+          0.21,
+          0.21
+        ],
+        "color": "#fff3cf",
+        "finish": "light",
+        "follows": "steering"
+      },
+      {
+        "id": "guardabarros",
+        "name": "Guardabarros delantero",
+        "shape": "profile",
+        "position": [
+          0,
+          -0.315,
+          -0.82
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "size": [
+          0.17,
+          0.74,
+          0.74
+        ],
+        "color": "#d8432f",
+        "finish": "paint",
+        "follows": "steering",
+        "points": [
+          [
+            0.4698463103929542,
+            0.17101007166283436
+          ],
+          [
+            0.42169572290644286,
+            0.26864980417341194
+          ],
+          [
+            0.3535533905932738,
+            0.35355339059327373
+          ],
+          [
+            0.26864980417341194,
+            0.4216957229064428
+          ],
+          [
+            0.1710100716628344,
+            0.46984631039295416
+          ],
+          [
+            0.06526309611002586,
+            0.4957224306869052
+          ],
+          [
+            -0.04357787137382912,
+            0.4980973490458728
+          ],
+          [
+            -0.15035289975213648,
+            0.47685847537411347
+          ],
+          [
+            -0.2499999999999999,
+            0.43301270189221935
+          ],
+          [
+            -0.23249999999999987,
+            0.40270181275976397
+          ],
+          [
+            -0.1398281967694869,
+            0.4434783820979255
+          ],
+          [
+            -0.04052742037766108,
+            0.46323053461266167
+          ],
+          [
+            0.06069467938232404,
+            0.46102186053882177
+          ],
+          [
+            0.159039366646436,
+            0.4369570686654473
+          ],
+          [
+            0.2498443178812731,
+            0.3921770223029918
+          ],
+          [
+            0.32880465325174457,
+            0.32880465325174457
+          ],
+          [
+            0.39217702230299184,
+            0.2498443178812731
+          ],
+          [
+            0.43695706866544737,
+            0.15903936664643595
+          ]
+        ]
+      }
+    ]
+  },
+  "chassis": {
+    "center": [
+      0,
+      0,
+      0
+    ],
+    "size": [
+      0.85,
+      1.25,
+      2.28
+    ]
+  },
+  "wheels": [
+    {
+      "id": "delantera",
+      "position": [
+        0,
+        -0.315,
+        -0.82
+      ],
+      "radius": 0.31,
+      "width": 0.12,
+      "steer": true,
+      "drive": false,
+      "handbrake": false,
+      "style": "moto",
+      "color": "#f0e3c4"
+    },
+    {
+      "id": "trasera",
+      "position": [
+        0,
+        -0.315,
+        0.8
+      ],
+      "radius": 0.31,
+      "width": 0.16,
+      "steer": false,
+      "drive": true,
+      "handbrake": true,
+      "style": "moto",
+      "color": "#f0e3c4"
+    }
+  ],
+  "handling": {
+    "centerOfMass": [
+      0,
+      -0.28,
+      0.05
+    ],
+    "mass": 650,
+    "bump": 0.2,
+    "droop": 0.2,
+    "springHz": 1.9,
+    "compression": 0.45,
+    "rebound": 0.6,
+    "antiRoll": 0.45,
+    "grip": 1.15,
+    "slideGrip": 0.8,
+    "driftGrip": 0.45,
+    "steerAngle": 34,
+    "steerAngleFast": 9,
+    "steerResponse": 7,
+    "stability": 0.5,
+    "airControl": 0.35,
+    "engineBrake": 3
+  },
+  "seats": [
+    {
+      "id": "driver",
+      "position": [
+        0,
+        0.3,
+        0.2
+      ],
+      "pose": "ride"
+    },
+    {
+      "id": "passenger",
+      "position": [
+        0,
+        0.32,
+        0.62
+      ],
+      "pose": "ride"
+    }
+  ],
+  "cameras": [
+    {
+      "id": "seguimiento",
+      "name": "Seguimiento",
+      "kind": "chase",
+      "position": [
+        0,
+        1,
+        4.4
+      ],
+      "pitch": -10,
+      "yaw": 0,
+      "fov": 70
+    },
+    {
+      "id": "piloto",
+      "name": "Piloto",
+      "kind": "mount",
+      "position": [
+        0,
+        1.12,
+        -0.3
+      ],
+      "pitch": -10,
+      "yaw": 0,
+      "fov": 82
+    },
+    {
+      "id": "manillar",
+      "name": "Manillar",
+      "kind": "mount",
+      "position": [
+        0,
+        0.62,
+        -0.55
+      ],
+      "pitch": -4,
+      "yaw": 0,
+      "fov": 84
+    }
+  ],
+  "feel": {
+    "camera": 0.5,
+    "impacts": 0.5,
+    "dust": true,
+    "sound": "motorbike",
+    "soundPitch": 0.85
+  }
+}

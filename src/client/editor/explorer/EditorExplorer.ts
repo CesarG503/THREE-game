@@ -1,4 +1,5 @@
 import { publishGarage } from "../spawnGarage";
+import { supportBelow } from "../../vehicles/vehiclePlacing";
 import { authoredState } from "../../utils/RelativeMotion";
 import { PrefabThumbnails } from "../prefabs/PrefabThumbnails";
 import { PrefabLibrary } from "./PrefabLibrary";
@@ -2507,7 +2508,8 @@ export class EditorExplorer {
 	/** Far enough ahead for the whole prefab to appear in front of the creator instead of around them. */
 	private copyPlacement(distance: number): { x: number; y: number; z: number } {
 		const occupied = this.game.sceneManager.scene.children.filter((o: any) => o.userData.isEditableMapObject && !o.userData.isEditorGroupPivot && Math.max(o.userData.originalScale?.x ?? 0, o.userData.originalScale?.z ?? 0) < 30).map((o: any) => o.position);
-		return this.clipboard.besideOriginal(occupied) ?? this.calculateSpawnPlacement(distance);
+		const bodies = new Map(this.game.sceneManager.scene.children.map((o: any) => [o.userData.uuid, o.userData.rigidBody]));
+		return this.clipboard.besideOriginal(occupied, (o, x, z) => supportBelow(this.game, o, x, o.pos.y, z, bodies.get(o.uuid))) ?? this.calculateSpawnPlacement(distance);
 	}
 
 	private insertDistance(data: PrefabDataPayload): number {

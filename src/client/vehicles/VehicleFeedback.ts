@@ -1,16 +1,17 @@
 import * as THREE from "three";
-import type { VehicleCamera, VehicleFeel, VehicleSeatId } from "../../../server/shared/vehicleContract";
+import type { VehicleCamera, VehicleDefinition, VehicleFeel, VehicleSeatId } from "../../../server/shared/vehicleContract";
 import { normalizeCameraProfiles, type CameraProfile } from "../camera/cameraProfiles";
 import { VehicleAudio, type EngineSignal } from "./VehicleAudio";
 import { vehicleComfort } from "./vehicleComfort";
 import { vehicleDefinition } from "./vehicleDefinition";
+import type { CraftState } from "./craftForces";
 import { VehicleDust } from "./VehicleDust";
 import { vehicleUp } from "./VehicleGravity";
 import { VEHICLE_SURFACES, VehicleSurfaces } from "./vehicleSurface";
 import type { WheelState } from "./WheeledPhysics";
 
 const clamp = THREE.MathUtils.clamp, RAD = Math.PI / 180;
-export interface DriveFrame { speed: number; verticalSpeed: number; maxSpeed: number; throttle: number; grounded: boolean; wheels: readonly WheelState[] | null; skidding: boolean }
+export interface DriveFrame { speed: number; verticalSpeed: number; maxSpeed: number; throttle: number; grounded: boolean; wheels: readonly WheelState[] | null; skidding: boolean; craft?: Readonly<CraftState> | null }
 
 /** What tells the driver that it is fast, heavy or sliding. Reads the real state of the vehicle and never changes it. */
 export class VehicleFeedback {
@@ -76,7 +77,7 @@ export class VehicleFeedback {
 		if (!this.vehicle || dt <= 0) return;
 		const definition = vehicleDefinition(this.vehicle), feel = definition?.feel, wheels = frame.wheels;
 		const slip = wheels ? wheels.reduce((most, w) => (w.contact ? Math.max(most, w.slip) : most), 0) : frame.skidding ? 0.8 : 0;
-		Object.assign(this.signal, { speed: frame.speed, maxSpeed: frame.maxSpeed, throttle: frame.throttle, slip, airborne: !frame.grounded });
+		Object.assign(this.signal, { speed: frame.speed, maxSpeed: frame.maxSpeed, throttle: frame.throttle, slip, airborne: !frame.grounded, power: frame.craft?.power });
 		if (!feel) return;
 		const pull = clamp((frame.speed - this.lastSpeed) / dt, -30, 30);
 		this.push += (pull - this.push) * (1 - Math.exp(-5 * dt));
@@ -85,6 +86,7 @@ export class VehicleFeedback {
 		this.lastSpeed = frame.speed; this.wasGrounded = frame.grounded; this.lastFall = frame.grounded ? 0 : frame.verticalSpeed;
 		this.shakeAge += dt; this.shake *= Math.exp(-7 * dt);
 		if (feel.dust && wheels) this.trail(dt, wheels, frame);
+		if (feel.dust && frame.craft?.wet && definition) this.wake(dt, frame.speed, definition);
 	}
 	private knock(strength: number, wanted: number) {
 		strength = clamp(strength, 0, 1);
@@ -106,6 +108,17 @@ export class VehicleFeedback {
 			this.dustDebt--;
 		}
 	}
+	/** Foam at the stern and at both sides of the bow. */
+	private wake(dt: number, speed: number, { chassis: { center, size } }: VehicleDefinition) {
+		this.dustDebt = Math.min(4, this.dustDebt + dt * Math.min(40, Math.abs(speed) * 3));
+		const up = vehicleUp(this.vehicle!), turn = this.vehicle!.quaternion;
+		for (; this.dustDebt >= 1; this.dustDebt--) {
+			const stern = Math.random() < 0.6, side = Math.random() < 0.5 ? -1 : 1;
+			const at = new THREE.Vector3(center[0] + side * size[0] * (stern ? 0.3 : 0.5), center[1] - size[1] * 0.3, center[2] + size[2] * (stern ? 0.52 : -0.12)).applyQuaternion(turn).add(this.vehicle!.position);
+			this.tmp.set(side * (stern ? 0.5 : 1.6), 0, 1).applyQuaternion(turn).multiplyScalar(0.5 + Math.abs(speed) * 0.07);
+			this.dust.emit(at, up, this.tmp, "#eef8fb", 0.3 + Math.min(0.5, Math.abs(speed) * 0.02), 0.9);
+		}
+	}
 	private burst(wheels: readonly WheelState[] | null) {
 		const up = vehicleUp(this.vehicle!);
 		for (const wheel of wheels ?? []) if (wheel.contact) for (let i = 0; i < 2; i++) this.dust.emit(wheel.point, up, this.tmp.set(Math.random() - 0.5, 0, Math.random() - 0.5).multiplyScalar(3), VEHICLE_SURFACES[this.surfaces.at(wheel.ground)].dust ?? "#cfc8ba", 0.45, 0.6);
@@ -119,7 +132,7 @@ export class VehicleFeedback {
 		if (this.vehicle && this.seat === "driver") { this.surfaces.update(dt); add(this.vehicle, true, this.signal); }
 		for (const vehicle of others) {
 			const speed = vehicle.userData.vehicleMotion?.speed ?? 0;
-			add(vehicle, vehicle === this.vehicle, { speed, maxSpeed: vehicle.userData.logicProperties?.maxSpeed ?? 22, throttle: Math.min(1, Math.abs(speed) / 8), slip: 0, airborne: false });
+			add(vehicle, vehicle === this.vehicle, { speed, maxSpeed: vehicle.userData.logicProperties?.maxSpeed ?? 22, throttle: Math.min(1, Math.abs(speed) / 8), slip: 0, airborne: false, power: vehicle.userData.vehicleMotion?.power });
 		}
 		this.audio.update(driven, camera, dt);
 	}

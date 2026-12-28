@@ -1,10 +1,12 @@
 import * as THREE from "three";
-import { DEFAULT_HANDLING, fourWheels, normalizeVehicle, VEHICLE_LIMITS, VEHICLE_PROFILES, type PartShape, type Vec3, type VehicleDefinition, type VehicleLook, type VehiclePart, type VehicleProfileId, type VehicleWheel } from "../../../../server/shared/vehicleContract";
+import { CRAFT_KIND, DEFAULT_HANDLING, familyProfiles, fourWheels, isSupportedVehicle, normalizeVehicle, VEHICLE_LIMITS, type VehicleCraft, type VehicleRotor, type PartShape, type Vec3, type VehicleDefinition, type VehicleLook, type VehiclePart, type VehicleProfileId, type VehicleWheel } from "../../../../server/shared/vehicleContract";
 import type { DriveDocument } from "../../vehicles/TestDrive";
 
-export type SelectionKind = "part" | "node" | "wheel" | "seat" | "camera" | "chassis" | "com";
+export type SelectionKind = "part" | "node" | "wheel" | "seat" | "camera" | "chassis" | "com" | "rotor" | "propeller";
+/** keep: looks the same, with unseen supports when it could not stand. manual: only what it already has. template: wheels of VIPER. */
+export type RigPlan = "keep" | "manual" | "template";
 export interface VehicleSelection { kind: SelectionKind; ids: string[] }
-export interface VehicleDocument extends DriveDocument { /** Library entry this came from: saving again makes its next version. */ prefabId?: string }
+export interface VehicleDocument extends DriveDocument { /** Library entry this came from: saving again makes its next version. */ prefabId?: string; /** Fields of the definition that this version does not know. They are saved back as they came. */ extra?: Record<string, unknown> }
 type GlbLook = Extract<VehicleLook, { kind: "glb" }>;
 const STORE = "viper.vehicleStudio.draft", STEPS = 80, MERGE_MS = 900;
 const round = (n: number, digits = 4) => Number(n.toFixed(digits));
@@ -17,8 +19,8 @@ export class VehicleDraft {
 	private lastKey = "";
 	private lastAt = 0;
 	private savedText = "";
-	private customDrive: { handling: any; logic: any } | null = null;
-	constructor(public document: VehicleDocument, private changed: () => void, private now = () => performance.now()) { this.savedText = this.text; }
+	private customDrive: { handling: any; craft: any; logic: any } | null = null;
+	constructor(public document: VehicleDocument, private changed: () => void, private now = () => performance.now(), unsaved = false) { this.savedText = unsaved ? "" : this.text; }
 	get definition() { return this.document.definition; }
 	get logic() { return this.document.logic; }
 	get canUndo() { return this.past.length > 0; }
@@ -26,15 +28,23 @@ export class VehicleDraft {
 	private get text() { const { prefabId, ...rest } = this.document; void prefabId; return JSON.stringify(rest); }
 	get dirty() { return this.text !== this.savedText; }
 	get hasCustomDrive() { return !!this.customDrive; }
-	markSaved(prefabId?: string) { if (prefabId) this.document = { ...this.document, prefabId }; this.savedText = this.text; this.store(); }
+	markSaved(prefabId?: string) {
+		if (prefabId) {
+			// Steps back of the same vehicle follow it to the library; those from before a variant keep their own entry.
+			const { prefabId: was } = this.document, link = (d: VehicleDocument) => d.prefabId === was ? { ...d, prefabId } : d;
+			this.past = this.past.map(link); this.future = this.future.map(link); this.document = { ...this.document, prefabId };
+		}
+		this.savedText = this.text; this.store(); }
 
 	/** One step back per gesture: changes with the same `key` in a row, as a slider makes, count as one. */
 	edit(change: (draft: { definition: VehicleDefinition; logic: Record<string, any> }) => void, key = "") {
 		const next = structuredClone({ definition: this.definition, logic: this.logic });
 		change(next);
-		const before = this.document, definition = normalizeVehicle(next.definition);
+		const before = this.document, definition = normalizeVehicle(next.definition), { maxConsumableUse: tank, consumableUse: fuel } = before.logic;
+		// A full tank stays full when it grows; one that was not is only trimmed.
+		if (next.logic.maxConsumableUse !== tank && fuel !== undefined) next.logic.consumableUse = fuel === tank ? next.logic.maxConsumableUse : Math.min(fuel, next.logic.maxConsumableUse);
 		// What did not change keeps its identity, so that only what did is built again.
-		for (const part of ["look", "wheels", "cameras", "seats", "handling"] as const) if (JSON.stringify(definition[part]) === JSON.stringify(before.definition[part])) (definition as any)[part] = before.definition[part];
+		for (const part of ["look", "wheels", "rotors", "cameras", "seats", "handling"] as const) if (JSON.stringify(definition[part]) === JSON.stringify(before.definition[part])) (definition as any)[part] = before.definition[part];
 		const document = { ...before, definition, logic: next.logic };
 		if (JSON.stringify(document) === JSON.stringify(before)) return;
 		const now = this.now();
@@ -48,36 +58,65 @@ export class VehicleDraft {
 	private travel(from: VehicleDocument[], to: VehicleDocument[]) {
 		const document = from.pop();
 		if (!document) return;
-		to.push(this.document); this.document = { ...document, prefabId: this.document.prefabId }; this.lastKey = ""; this.store(); this.changed();
+		to.push(this.document); this.document = document; this.lastKey = ""; this.store(); this.changed();
 	}
-	private store() { try { localStorage.setItem(STORE, JSON.stringify(this.document)); } catch { /* Storage can be full or unavailable. */ } }
+	private store() { try { localStorage.setItem(STORE, JSON.stringify({ ...this.document, unsaved: this.dirty })); } catch { /* Storage can be full or unavailable. */ } }
+	/** Whether what `recover` brings has changes that never reached the library or the map. */
+	static get unsaved() { try { return JSON.parse(localStorage.getItem(STORE) ?? "null")?.unsaved !== false; } catch { return false; } }
 	static recover(): VehicleDocument | null {
-		try { const saved = JSON.parse(localStorage.getItem(STORE) ?? "null"); return saved?.definition ? { definition: normalizeVehicle(saved.definition), logic: { ...saved.logic }, ...(typeof saved.prefabId === "string" ? { prefabId: saved.prefabId } : {}) } : null; } catch { return null; }
+		try { const saved = JSON.parse(localStorage.getItem(STORE) ?? "null"); return saved?.definition && isSupportedVehicle(saved.definition) ? { definition: normalizeVehicle(saved.definition), logic: { ...saved.logic }, ...(saved.extra ? { extra: saved.extra } : {}), ...(typeof saved.prefabId === "string" ? { prefabId: saved.prefabId } : {}) } : null; } catch { return null; }
 	}
 
 	// ---- driving profiles ----
 	setProfile(id: VehicleProfileId) {
-		const profile = VEHICLE_PROFILES.find((p) => p.id === id), { controller } = this.definition;
-		if (this.definition.profile === "custom") this.customDrive = structuredClone({ handling: this.definition.handling, logic: this.logic });
-		if (!profile) { const custom = this.customDrive; this.edit((d) => { d.definition.profile = "custom"; if (custom) { d.definition.handling = structuredClone(custom.handling); d.logic = structuredClone(custom.logic); } }); return; }
-		this.edit((d) => { d.definition.profile = profile.id; Object.assign(d.logic, profile.drive[controller]); if (controller === "wheeled") Object.assign(d.definition.handling, profile.handling); });
+		const profile = familyProfiles(this.definition.controller).find((p) => p.id === id);
+		if (this.definition.profile === "custom") this.customDrive = structuredClone({ handling: this.definition.handling, craft: this.definition.craft, logic: this.logic });
+		if (!profile) { const custom = this.customDrive; this.edit((d) => { d.definition.profile = "custom"; if (custom) { d.definition.handling = structuredClone(custom.handling); if (custom.craft && custom.craft.kind === d.definition.craft?.kind) d.definition.craft = structuredClone(custom.craft); d.logic = structuredClone(custom.logic); } }); return; }
+		this.edit((d) => { d.definition.profile = profile.id; Object.assign(d.logic, profile.drive); Object.assign(d.definition.handling, profile.handling); if (d.definition.craft) Object.assign(d.definition.craft, profile.craft); });
 	}
 	/** Touching a value leaves the preset: from then on the driving is the creator's own. */
 	tune(change: Parameters<VehicleDraft["edit"]>[0], key: string) { this.edit((d) => { change(d); d.definition.profile = "custom"; }, key); }
 
-	setController(controller: VehicleDefinition["controller"]) {
+	/** What the vehicle would be with another way of moving. Nothing changes until it is applied, and undoing brings the whole rig back. */
+	convert(controller: VehicleDefinition["controller"], plan: RigPlan): Pick<VehicleDocument, "definition" | "logic"> {
+		const d = structuredClone(this.definition), logic = structuredClone(this.logic), land = controller === "wheeled" || controller === "motorbike";
+		const profiles = familyProfiles(controller), drive = profiles.find((p) => p.id === d.profile) ?? profiles[0], [x, y, z] = d.size;
+		d.controller = controller; d.profile = drive.id; Object.assign(logic, drive.drive); d.feel.sound = controller === "wheeled" ? "buggy" : controller;
+		if (controller !== "motorbike") {
+			if (this.definition.controller === "motorbike") d.handling = { ...DEFAULT_HANDLING, mass: round(Math.min(3000, Math.max(120, x * y * z * 65)), 0), centerOfMass: [0, round(-y * 0.25), 0] };
+			Object.assign(d.handling, drive.handling);
+			if (this.definition.controller === "motorbike") d.chassis = { center: [0, round(y * 0.08), 0], size: roundVec([x * 0.75, y * 0.6, z * 0.9]) };
+			d.seats = d.seats.map((s) => ({ ...s, pose: "sit" })); logic.jumpForce = 0;
+		} else { d.seats = d.seats.map((s) => ({ ...s, pose: "ride" })); logic.jumpForce = 8; }
+		if (controller === "motorbike" || controller === "boat") d.wheels = d.wheels.filter((w) => !isSupport(w));
+		else if (controller === "wheeled" || controller === "plane") {
+			const own = d.wheels.filter((w) => !isSupport(w));
+			d.wheels = plan === "template" ? standWheels(d.size, controller) : plan === "manual" ? own : own.length >= 3 ? own : withSupports(own, d.size);
+		}
+		if (!land && plan !== "manual") {
+			const rotors: VehicleRotor[] = controller === "helicopter" ? [{ id: "principal", axis: "y", position: [0, round(y / 2), 0], radius: round(Math.max(1, z * 0.52)), speed: 6 }] : controller === "plane" ? [{ id: "helice", axis: "z", position: [0, 0, round(-z / 2)], radius: round(Math.max(0.3, y * 0.4)), speed: 10 }] : [];
+			for (const rotor of rotors) if (!d.rotors?.some((r) => r.axis === rotor.axis)) d.rotors = [...(d.rotors ?? []).slice(0, VEHICLE_LIMITS.rotors - 1), rotor];
+		}
+		if (!land) d.craft = { kind: CRAFT_KIND[controller], ...drive.craft } as VehicleCraft; else delete d.craft;
+		return { definition: normalizeVehicle(d), logic };
+	}
+	/** In words, what changing would do. */
+	describe(controller: VehicleDefinition["controller"], plan: RigPlan): string[] {
+		const now = this.definition, { definition: next } = this.convert(controller, plan), out: string[] = [], added = next.wheels.filter((w) => !now.wheels.some((x) => x.id === w.id)), hidden = added.filter((w) => w.style === "none").length, seen = added.length - hidden, gone = now.wheels.filter((w) => !next.wheels.some((x) => x.id === w.id)).length;
+		if (hidden) out.push(`Agrega ${hidden} apoyos que no se ven.`);
+		if (seen) out.push(`Pone ${seen} ruedas nuevas a la vista.`);
+		if (gone) out.push(`Quita ${gone} ${gone === 1 ? "rueda" : "ruedas"} de ahora.`);
+		if ((next.rotors?.length ?? 0) > (now.rotors?.length ?? 0)) out.push(controller === "plane" ? "Agrega una hélice en la nariz." : "Agrega un rotor sobre el techo.");
+		if (now.seats.some((s, i) => next.seats[i]?.pose !== s.pose)) out.push(next.seats[0]?.pose === "sit" ? "Las personas pasan a ir sentadas." : "Las personas pasan a ir montadas.");
+		out.push(`El manejo pasa al perfil ${familyProfiles(controller).find((p) => p.id === next.profile)?.name ?? "propio"}.`);
+		return out;
+	}
+	setController(controller: VehicleDefinition["controller"], plan: RigPlan = "keep", variant = false) {
 		if (controller === this.definition.controller) return;
-		const drive = (VEHICLE_PROFILES.find((p) => p.id === this.definition.profile) ?? VEHICLE_PROFILES[0]);
-		this.edit((d) => {
-			d.definition.controller = controller; d.definition.profile = drive.id; Object.assign(d.logic, drive.drive[controller]);
-			if (controller === "wheeled") {
-				const [x, y, z] = d.definition.size;
-				d.definition.handling = { ...DEFAULT_HANDLING, ...drive.handling, mass: round(Math.max(120, x * y * z * 65), 0), centerOfMass: [0, round(-y * 0.25), 0] };
-				d.definition.chassis = { center: [0, round(y * 0.08), 0], size: roundVec([x * 0.75, y * 0.6, z * 0.9]) };
-				if (d.definition.wheels.length < 3) d.definition.wheels = withSupports(d.definition.wheels, d.definition.size);
-				d.definition.seats = d.definition.seats.map((s) => ({ ...s, pose: "sit" })); d.logic.jumpForce = 0; d.definition.feel.sound = "buggy";
-			} else { d.definition.wheels = d.definition.wheels.filter((w) => !isSupport(w)); d.definition.seats = d.definition.seats.map((s) => ({ ...s, pose: "ride" })); d.logic.jumpForce = 8; d.definition.feel.sound = "motorbike"; }
-		});
+		const next = this.convert(controller, plan);
+		this.edit((d) => { d.definition = next.definition; d.logic = next.logic; });
+		// The one in the library stays as it is: this goes on as a new vehicle until it is saved.
+		if (variant && this.document.prefabId) { const { prefabId, ...rest } = this.document; void prefabId; this.document = { ...rest, definition: { ...rest.definition, name: `${rest.definition.name} (variante)`.slice(0, 60) } }; this.store(); this.changed(); }
 	}
 
 	// ---- pieces ----
@@ -122,7 +161,9 @@ export class VehicleDraft {
 		this.edit((d) => {
 			const def = d.definition; def.size = v(def.size); def.chassis = { center: v(def.chassis.center), size: v(def.chassis.size) }; def.handling.centerOfMass = v(def.handling.centerOfMass);
 			for (const w of def.wheels) { w.position = v(w.position); w.radius = round(w.radius * k); w.width = round(w.width * k); }
-			for (const s of def.seats) s.position = v(s.position);
+			for (const r of def.rotors ?? []) { r.position = v(r.position); r.radius = round(r.radius * k); }
+			if (def.craft?.kind === "hull") { def.craft.propeller = v(def.craft.propeller); def.craft.draft = round(def.craft.draft * k); }
+			for (const s of def.seats) { s.position = v(s.position); if (s.exit) s.exit = v(s.exit); }
 			for (const c of def.cameras) c.position = v(c.position);
 			if (def.look.kind === "parts") for (const p of def.look.parts) { p.position = v(p.position); p.size = v(p.size); if (p.bevel) p.bevel = round(p.bevel * k); }
 			if (def.look.kind === "glb") { def.look.scale = round(def.look.scale * k, 6); def.look.offset = v(def.look.offset); }
@@ -138,6 +179,8 @@ export class VehicleDraft {
 			look.rotation = roundVec([turned.x, turned.y, turned.z].map(THREE.MathUtils.radToDeg), 2); look.offset = q(look.offset);
 			def.size = swap(def.size); def.chassis = { center: q(def.chassis.center), size: swap(def.chassis.size) }; def.handling.centerOfMass = q(def.handling.centerOfMass);
 			for (const w of def.wheels) w.position = q(w.position);
+			for (const r of def.rotors ?? []) { r.position = q(r.position); if (r.axis !== "y") r.axis = r.axis === "x" ? "z" : "x"; }
+			if (def.craft?.kind === "hull") def.craft.propeller = q(def.craft.propeller);
 			const middle = def.wheels.reduce((s, w) => s + w.position[2], 0) / (def.wheels.length || 1);
 			for (const w of def.wheels) { w.steer = w.position[2] < middle - 0.01; w.drive = w.handbrake = !w.steer; }
 		});
@@ -157,10 +200,17 @@ export function withSupports(wheels: VehicleWheel[], size: Vec3): VehicleWheel[]
 	return [...wheels, ...sides.flatMap(({ node: _node, arm: _arm, ...w }, i) => [-x, x].map((at): VehicleWheel => ({ ...w, id: `${SUPPORT}${i + 1}-${at < 0 ? "izq" : "der"}`, position: [round(at), w.position[1], w.position[2]], style: "none" })))];
 }
 
+/** Wheels of VIPER for what has none: four for the ground, three for a plane. */
+function standWheels(size: Vec3, controller: VehicleDefinition["controller"]): VehicleWheel[] {
+	const wheels = fourWheels(size);
+	if (controller === "wheeled") return wheels;
+	const front = wheels.filter((w) => w.position[2] < 0);
+	return [{ ...front[0], id: "nariz", position: [0, front[0].position[1], front[0].position[2]], steer: true, drive: false }, ...wheels.filter((w) => w.position[2] > 0).map((w) => ({ ...w, steer: false, drive: false }))];
+}
+
 export function fitModel(size: THREE.Vector3, center: THREE.Vector3): { rotation: Vec3; scale: number; offset: Vec3; size: Vec3; note?: string } {
 	const sideways = size.x > size.z * 1.15, length = Math.max(size.x, size.z), scale = length > 12 || length < 0.8 ? 3 / length : 1;
 	const c = center.clone().multiplyScalar(-scale), offset: Vec3 = sideways ? [c.z, c.y, -c.x] : [c.x, c.y, c.z];
 	return { rotation: [0, sideways ? 90 : 0, 0], scale: round(scale, 6), offset: roundVec(offset), size: roundVec([sideways ? size.z : size.x, size.y, sideways ? size.x : size.z].map((n) => Math.min(20, Math.max(0.2, n * scale)))),
-		...(scale === 1 && length < 1.6 ? { note: `El modelo mide ${length.toFixed(2).replace(".", ",")} m de largo: es chico para un personaje de VIPER. Subí Largo en Medidas si lo va a manejar alguien.` } : {}),
 		...(scale !== 1 ? { note: `El modelo medía ${length < 0.8 ? `${(length * 100).toFixed(1)} cm` : `${length.toFixed(0)} m`} de largo. Lo dejé en 3 m; podés cambiarlo en Medidas.` } : {}) };
 }

@@ -5,13 +5,15 @@ import { CameraController } from "../camera/CameraController";
 import { ScopeSettings } from "../camera/scope/ScopeSettings";
 import { CharacterController } from "../character/CharacterController";
 import { MapObjectItem } from "../items/MapObjectItem";
-import { TRACK_SPOTS, TestTrack } from "./TestTrack";
+import { spotsFor, TRACK_SPOTS, TestTrack } from "./TestTrack";
 import { cameraProfile } from "./VehicleFeedback";
+import type { DashData } from "./VehicleDash";
+import { vehicleFloor } from "./vehicleDefinition";
 import { VehicleSystem } from "./VehicleSystem";
 import type { VehicleVisual } from "./VehicleModel";
 
 export interface DriveDocument { definition: VehicleDefinition; logic: Record<string, any> }
-export interface DriveReadout { kmh: number; fuel: number; camera: string; compression: number[]; contact: boolean[]; slip: number; seat: string }
+export interface DriveReadout { dash: DashData | null; kmh: number; camera: string; compression: number[]; contact: boolean[]; slip: number; seat: string }
 const PLAIN_CAMERA: VehicleCamera = { id: "seguimiento", name: "Seguimiento", kind: "chase", position: [0, 1.1, 4.6], pitch: -10, yaw: 0, fov: 70 };
 const KEYS: Record<string, string> = { KeyW: "forward", ArrowUp: "forward", KeyS: "backward", ArrowDown: "backward", KeyA: "left", ArrowLeft: "left", KeyD: "right", ArrowRight: "right", ShiftLeft: "crouch", ShiftRight: "crouch", Space: "jump" };
 
@@ -40,6 +42,7 @@ export class TestDrive {
 	private savedFov = ScopeSettings.defaultFov;
 	private document!: DriveDocument;
 	private messages: string | null = null;
+	private dash: DashData | null = null;
 
 	constructor(private scene: THREE.Scene, camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, player: any) {
 		this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
@@ -54,7 +57,7 @@ export class TestDrive {
 		this.game = {
 			world: this.world, scene, sceneManager: { scene, camera, renderer }, character, cameraController: controller, networkManager: null, animationFrameId: 0, playerConfigManager: null, inventoryManager: null,
 			environmentConfig: { fallDeath: true, fallDeathY: -15 }, inputManager: { enabled: true, keys: this.keys }, showToast: (text: string) => { this.messages = text; },
-			hud: { updateVehicle: () => {}, updateStunts: () => {} },
+			hud: { updateVehicle: (data: DashData | null) => { this.dash = data; }, updateStunts: () => {} },
 		};
 		character.game = this.game;
 		this.game.vehicleSystem = new VehicleSystem(this.game);
@@ -65,16 +68,17 @@ export class TestDrive {
 	get spotId() { return this.spot.id; }
 
 	start(document: DriveDocument, spot = this.spot.id) {
-		this.spot = TRACK_SPOTS.find((s) => s.id === spot) ?? TRACK_SPOTS[0];
+		const places = spotsFor(document.definition.controller); this.spot = places.find((s) => s.id === spot) ?? places[0];
 		this.document = document;
 		this.remove(); this.track.reset(); this.release();
 		const [x, y, z] = document.definition.size, item: any = new MapObjectItem("prueba", document.definition.name, "motorbike", "", 0xffffff, { x, y, z });
 		item.logicProperties = this.properties(document);
-		const wheels = document.definition.wheels, floor = document.definition.controller === "wheeled" ? Math.min(...wheels.map((w) => w.position[1] - w.radius)) : -y / 2;
+		const floor = vehicleFloor(document.definition);
 		const [px, py, pz] = this.spot.position;
 		item.spawnObjectFromData(this.scene, this.world, { x: px, y: py - floor + 0.02, z: pz }, { x: 0, y: this.spot.yaw * Math.PI / 180, z: 0 });
 		this.vehicle = this.scene.children.at(-1) as VehicleVisual;
 		this.vehicle.userData.uuid = "prueba";
+		if (this.spot.speed) this.system.wheeled.launch(this.vehicle, new THREE.Vector3(0, 0, -this.spot.speed).applyQuaternion(this.vehicle.quaternion), 0.6);
 		// Rapier only finds new bodies after a step.
 		this.world.step(this.events);
 		this.game.animationFrameId = ++this.step;
@@ -140,7 +144,7 @@ export class TestDrive {
 	}
 	get readout(): DriveReadout {
 		const system = this.system as any, wheels = this.vehicle ? system.wheeled.wheels(this.vehicle) ?? [] : [], h = this.document.definition.handling;
-		return { kmh: Math.abs(system.speed) * 3.6, fuel: this.vehicle?.userData.logicProperties.consumableUse ?? 0, camera: this.system.feedback.camera?.name ?? "Seguimiento", seat: system.seat ?? "driver",
+		return { dash: this.dash, kmh: Math.abs(system.speed) * 3.6, camera: this.system.feedback.camera?.name ?? "Seguimiento", seat: system.seat ?? "driver",
 			compression: wheels.map((w: any) => THREE.MathUtils.clamp((w.length + h.droop) / (h.bump + h.droop), 0, 1)), contact: wheels.map((w: any) => w.contact), slip: wheels.reduce((m: number, w: any) => Math.max(m, w.contact ? w.slip : 0), 0) };
 	}
 	get message() { const text = this.messages; this.messages = null; return text; }

@@ -9,7 +9,13 @@
  * - Lengths are metres in the vehicle's own space at its design `size`: the origin is the centre of that box, -Z is the front, +Y is up.
  */
 export type Vec3 = [number, number, number];
-export type VehicleController = "motorbike" | "wheeled";
+export type VehicleController = "motorbike" | "wheeled" | "helicopter" | "boat" | "plane";
+/** What each family is called and where it moves. The first two are version 1 of the contract; the rest need version 2, so that a game that does not know them says so instead of driving them as a motorcycle. */
+export const VEHICLE_FAMILIES: Record<VehicleController, { name: string; noun: string; medium: "land" | "air" | "water"; v: 1 | 2 }> = {
+	motorbike: { name: "Moto", noun: "la moto", medium: "land", v: 1 }, wheeled: { name: "Con suspensión", noun: "el vehículo", medium: "land", v: 1 },
+	helicopter: { name: "Helicóptero", noun: "el helicóptero", medium: "air", v: 2 }, boat: { name: "Lancha", noun: "la lancha", medium: "water", v: 2 }, plane: { name: "Avión", noun: "el avión", medium: "air", v: 2 },
+};
+export const VEHICLE_CONTROLLERS = Object.keys(VEHICLE_FAMILIES) as VehicleController[];
 export type VehicleSeatId = "driver" | "passenger" | "passenger2" | "passenger3";
 export type PartShape = "box" | "cylinder" | "wedge" | "sphere" | "tube" | "panel" | "profile" | "lathe";
 export type PartFinish = "paint" | "metal" | "rubber" | "glass" | "light" | "matte";
@@ -17,7 +23,7 @@ export type PartFinish = "paint" | "metal" | "rubber" | "glass" | "light" | "mat
 export const VEHICLE_SEATS: readonly VehicleSeatId[] = ["driver", "passenger", "passenger2", "passenger3"];
 export const PART_SHAPES: readonly PartShape[] = ["box", "cylinder", "wedge", "sphere", "tube", "panel", "profile", "lathe"];
 export const PART_FINISHES: readonly PartFinish[] = ["paint", "metal", "rubber", "glass", "light", "matte"];
-export const VEHICLE_LIMITS = { parts: 160, wheels: 8, seats: 4, cameras: 6, points: 24, hiddenNodes: 200, tints: 64, bytes: 96 * 1024 } as const;
+export const VEHICLE_LIMITS = { parts: 160, wheels: 8, seats: 4, cameras: 6, points: 24, hiddenNodes: 200, tints: 64, names: 200, rotors: 4, bytes: 96 * 1024 } as const;
 
 export interface VehiclePart {
 	id: string;
@@ -31,8 +37,8 @@ export interface VehiclePart {
 	finish: PartFinish;
 	/** Also drawn on the other side (x → -x). One part, two sides. */
 	mirror?: boolean;
-	/** What it moves with. Default: the body. */
-	follows?: "body" | "steering";
+	/** What it moves with: the body (default), the steering, or the id of a rotor. */
+	follows?: string;
 	/** Outline of `profile` (x, y, extruded along z) and `lathe` (radius, y), from -0.5 to 0.5 of the size. */
 	points?: [number, number][];
 	/** Rounded edge of a box or profile, metres. */
@@ -57,6 +63,8 @@ export type VehicleLook =
 		hidden: string[];
 		/** Material index in the file → colour. */
 		tints: Record<string, string>;
+		/** Node reference → the name its creator gave it. The reference never changes. */
+		names?: Record<string, string>;
 	};
 
 export interface VehicleWheel {
@@ -117,7 +125,29 @@ export interface VehicleSeatPlace {
 	/** Where the hips rest. */
 	position: Vec3;
 	pose: "ride" | "sit";
+	/** Degrees it is turned, for passengers. Default: looks ahead. */
+	yaw?: number;
+	/** Where they step out, before looking for any free place around. */
+	exit?: Vec3;
 }
+
+/** Something that spins with the engine: a main rotor (y), a tail rotor (x) or a propeller (z). */
+export interface VehicleRotor {
+	id: string;
+	axis: "x" | "y" | "z";
+	position: Vec3;
+	radius: number;
+	/** Turns per second at full speed. Only what is seen. */
+	speed: number;
+	/** Part of the GLB that spins. In a vehicle made of pieces, they name the rotor in `follows`. */
+	node?: string;
+}
+
+/** What only aircraft and boats use. Top speed, acceleration and fuel stay in the fields every vehicle has. */
+export type VehicleCraft =
+	| { kind: "rotor"; /** m/s going up. */ climb: number; /** Degrees it leans to move. */ tilt: number; /** Degrees per second. */ turn: number; /** 1 lazy, 10 immediate. */ response: number }
+	| { kind: "hull"; /** Metres of hull under the water at rest. */ draft: number; /** Degrees the engine turns. */ turn: number; /** 0–1: how much the hull refuses to slide sideways. */ keel: number; /** 0–1: how much it lifts the bow with speed. */ trim: number; /** Where the engine pushes. Out of the water it does nothing. */ propeller: Vec3 }
+	| { kind: "wing"; /** m/s under which the wings stop holding it. */ stall: number; /** Degrees per second of each control. */ pitch: number; roll: number; yaw: number };
 
 export interface VehicleCamera {
 	id: string;
@@ -133,17 +163,19 @@ export interface VehicleCamera {
 	seat?: VehicleSeatId;
 }
 
+export const VEHICLE_SOUNDS = ["motorbike", "buggy", "electric", "none", "car", "helicopter", "boat", "plane"] as const;
+export type VehicleSound = (typeof VEHICLE_SOUNDS)[number];
 export interface VehicleFeel {
 	/** 0 calm, 1 lively. What the player turned off in their own settings always wins. */
 	camera: number;
 	impacts: number;
 	dust: boolean;
-	sound: "motorbike" | "buggy" | "electric" | "none";
+	sound: VehicleSound;
 	soundPitch: number;
 }
 
 export interface VehicleDefinition {
-	v: 1;
+	v: 1 | 2;
 	name: string;
 	controller: VehicleController;
 	profile: VehicleProfileId;
@@ -157,17 +189,22 @@ export interface VehicleDefinition {
 	seats: VehicleSeatPlace[];
 	cameras: VehicleCamera[];
 	feel: VehicleFeel;
+	/** Only in helicopters, boats and planes. */
+	craft?: VehicleCraft;
+	rotors?: VehicleRotor[];
 }
 
 /** `drive` are fields the motorcycle already had; `handling` the ones only wheeled vehicles use. */
-export type VehicleProfileId = "arcade" | "race" | "offroad" | "drift" | "custom";
+export type VehicleProfileId = "arcade" | "race" | "offroad" | "drift" | "heavy" | "custom";
 export interface VehicleProfile {
 	id: Exclude<VehicleProfileId, "custom">;
 	name: string;
 	hint: string;
-	drive: Record<VehicleController, Record<string, number>>;
+	drive: Record<"motorbike" | "wheeled", Record<string, number>>;
 	handling: Partial<VehicleHandling>;
 }
+/** The same for one family: what a profile writes, and where. */
+export interface FamilyProfile { id: Exclude<VehicleProfileId, "custom">; name: string; hint: string; drive: Record<string, number>; handling: Partial<VehicleHandling>; craft?: Partial<VehicleCraft> }
 
 export const DEFAULT_HANDLING: VehicleHandling = {
 	mass: 650, centerOfMass: [0, -0.28, 0.05], bump: 0.2, droop: 0.2, springHz: 1.9, compression: 0.45, rebound: 0.6, antiRoll: 0.45,
@@ -189,10 +226,36 @@ export const VEHICLE_PROFILES: readonly VehicleProfile[] = [
 		handling: { springHz: 2.3, compression: 0.5, rebound: 0.65, bump: 0.15, droop: 0.15, antiRoll: 0.65, grip: 1.05, slideGrip: 0.7, driftGrip: 0.28, steerAngle: 42, steerAngleFast: 18, steerResponse: 10, stability: 0.3, airControl: 0.3 } },
 ];
 
+const CRAFT_PROFILES: Record<"helicopter" | "boat" | "plane", readonly FamilyProfile[]> = {
+	helicopter: [
+		{ id: "arcade", name: "Fácil", hint: "Se queda quieto en el aire al soltar los controles", drive: { maxSpeed: 26, acceleration: 9, braking: 9, reverseSpeed: 10 }, handling: { stability: 0.9 }, craft: { climb: 7, tilt: 18, turn: 75, response: 5 } },
+		{ id: "race", name: "Ágil", hint: "Más rápido e inclinado; frena si lo pedís", drive: { maxSpeed: 42, acceleration: 14, braking: 10, reverseSpeed: 14 }, handling: { stability: 0.45 }, craft: { climb: 11, tilt: 30, turn: 110, response: 7 } },
+		{ id: "heavy", name: "Carga", hint: "Pesado y tranquilo, tarda en arrancar y en parar", drive: { maxSpeed: 20, acceleration: 5, braking: 5, reverseSpeed: 6 }, handling: { stability: 0.8 }, craft: { climb: 4.5, tilt: 12, turn: 45, response: 2.5 } },
+	],
+	boat: [
+		{ id: "arcade", name: "Fácil", hint: "Dobla sin irse de costado y frena pronto", drive: { maxSpeed: 20, acceleration: 7, braking: 8, reverseSpeed: 5 }, handling: { stability: 0.7 }, craft: { turn: 28, keel: 0.75, trim: 0.45 } },
+		{ id: "race", name: "Lancha rápida", hint: "Levanta la proa, salta las olas de otros y derrapa un poco", drive: { maxSpeed: 32, acceleration: 11, braking: 8, reverseSpeed: 6 }, handling: { stability: 0.45 }, craft: { turn: 24, keel: 0.5, trim: 0.8 } },
+		{ id: "heavy", name: "Paseo", hint: "Lenta y muy estable, para llevar gente", drive: { maxSpeed: 12, acceleration: 3.5, braking: 4, reverseSpeed: 3 }, handling: { stability: 0.95 }, craft: { turn: 32, keel: 0.9, trim: 0.15 } },
+	],
+	plane: [
+		{ id: "arcade", name: "Fácil", hint: "Se endereza solo y despega en pocos metros", drive: { maxSpeed: 42, acceleration: 11, braking: 14, reverseSpeed: 0 }, handling: { stability: 0.85 }, craft: { stall: 14, pitch: 55, roll: 95, yaw: 30 } },
+		{ id: "race", name: "Acrobático", hint: "Rápido y obediente, sin ayuda para enderezarse", drive: { maxSpeed: 58, acceleration: 15, braking: 14, reverseSpeed: 0 }, handling: { stability: 0.25 }, craft: { stall: 17, pitch: 85, roll: 170, yaw: 40 } },
+		{ id: "heavy", name: "Planeador", hint: "Lento y suave: necesita más pista y avisa antes de caer", drive: { maxSpeed: 32, acceleration: 7, braking: 10, reverseSpeed: 0 }, handling: { stability: 0.9 }, craft: { stall: 11, pitch: 38, roll: 60, yaw: 24 } },
+	],
+};
+const LAND = Object.fromEntries((["motorbike", "wheeled"] as const).map((c) => [c, VEHICLE_PROFILES.map((p): FamilyProfile => ({ id: p.id, name: p.name, hint: p.hint, drive: p.drive[c], handling: c === "wheeled" ? p.handling : {} }))])) as Record<"motorbike" | "wheeled", FamilyProfile[]>;
+export const familyProfiles = (controller: VehicleController): readonly FamilyProfile[] => controller === "motorbike" || controller === "wheeled" ? LAND[controller] : CRAFT_PROFILES[controller];
+
 const HANDLING_RANGE: Record<Exclude<keyof VehicleHandling, "centerOfMass">, [number, number]> = {
 	mass: [80, 6000], bump: [0.03, 0.8], droop: [0.03, 0.8], springHz: [0.8, 5], compression: [0.1, 1.5], rebound: [0.1, 1.5], antiRoll: [0, 1], grip: [0.2, 3], slideGrip: [0.3, 1], driftGrip: [0.1, 1],
 	steerAngle: [8, 60], steerAngleFast: [2, 60], steerResponse: [1, 20], stability: [0, 1], airControl: [0, 1], engineBrake: [0, 15],
 };
+const CRAFT_RANGE = {
+	rotor: { climb: [1, 25], tilt: [5, 45], turn: [15, 220], response: [1, 10] }, hull: { draft: [0.05, 2], turn: [5, 50], keel: [0, 1], trim: [0, 1] }, wing: { stall: [6, 40], pitch: [15, 180], roll: [20, 300], yaw: [5, 90] },
+} as const;
+const CRAFT_DEFAULT = { rotor: { climb: 7, tilt: 18, turn: 75, response: 5 }, hull: { draft: 0.35, turn: 28, keel: 0.7, trim: 0.45 }, wing: { stall: 14, pitch: 55, roll: 95, yaw: 30 } } as const;
+export const craftRange = (kind: VehicleCraft["kind"], key: string): readonly [number, number] => (CRAFT_RANGE[kind] as any)[key];
+export const CRAFT_KIND = { helicopter: "rotor", boat: "hull", plane: "wing" } as const;
 export const handlingRange = (key: keyof typeof HANDLING_RANGE): readonly [number, number] => HANDLING_RANGE[key];
 
 const num = (value: unknown, fallback: number, min: number, max: number) => {
@@ -215,14 +278,22 @@ export const isGameModel = (path: unknown): path is string => typeof path === "s
 /** Place in the file's tree plus the name, "0/2/1:Wheel": still found if a name repeats, and noticed if the file changed. */
 export const nodeRef = (path: readonly number[], name: string) => `${path.join("/")}:${name.slice(0, 60)}`;
 
-function normalizeLook(raw: any): VehicleLook {
+/** Whether this game knows how to move it. What it does not know is shown where it is and never driven: it is not turned into something else. */
+export function isSupportedVehicle(raw: any): boolean {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+	const { v = 1, controller = "motorbike" } = raw;
+	// Exact: a family written by a later version may mean something else.
+	return VEHICLE_CONTROLLERS.includes(controller) && VEHICLE_FAMILIES[controller as VehicleController].v === v;
+}
+
+function normalizeLook(raw: any, rotors: ReadonlySet<string>): VehicleLook {
 	if (raw?.kind === "parts") {
 		const id = ids("pieza");
 		return { kind: "parts", parts: list(raw.parts, VEHICLE_LIMITS.parts).map((p): VehiclePart => {
 			const points = Array.isArray(p.points) ? p.points.slice(0, VEHICLE_LIMITS.points).filter(Array.isArray).map((q: any): [number, number] => [num(q[0], 0, -1, 1), num(q[1], 0, -1, 1)]) : [];
 			return { id: id(p.id), ...(p.name ? { name: text(p.name, 40) } : {}), shape: one(p.shape, PART_SHAPES, "box"), position: vec(p.position, [0, 0, 0], -20, 20), rotation: vec(p.rotation, [0, 0, 0], -360, 360),
 				size: vec(p.size, [0.3, 0.3, 0.3], 0.01, 20), color: color(p.color, "#43d9d0"), finish: one(p.finish, PART_FINISHES, "paint"), ...(p.mirror === true ? { mirror: true } : {}),
-				...(p.follows === "steering" ? { follows: "steering" as const } : {}), ...(points.length > 2 ? { points } : {}), ...(p.bevel ? { bevel: num(p.bevel, 0, 0, 1) } : {}), ...(p.group ? { group: text(p.group, 40) } : {}) };
+				...(p.follows === "steering" || rotors.has(p.follows) ? { follows: p.follows as string } : {}), ...(points.length > 2 ? { points } : {}), ...(p.bevel ? { bevel: num(p.bevel, 0, 0, 1) } : {}), ...(p.group ? { group: text(p.group, 40) } : {}) };
 		}) };
 	}
 	if (raw?.kind === "glb") {
@@ -230,39 +301,63 @@ function normalizeLook(raw: any): VehicleLook {
 		if (!assetId && !path) return { kind: "motorbike" };
 		const tints: Record<string, string> = {};
 		for (const [key, value] of Object.entries(raw.tints ?? {}).slice(0, VEHICLE_LIMITS.tints)) if (/^\d{1,3}$/.test(key) && color(value, "")) tints[key] = color(value, "");
+		const names: Record<string, string> = {};
+		for (const [key, value] of Object.entries(raw.names ?? {}).slice(0, VEHICLE_LIMITS.names)) if (key.length <= 160 && text(value, 60).trim()) names[key] = text(value, 60).trim();
 		return { kind: "glb", ...(assetId ? { assetId } : { path }), rotation: vec(raw.rotation, [0, 0, 0], -360, 360), scale: num(raw.scale, 1, 0.0001, 1000), offset: vec(raw.offset, [0, 0, 0], -50, 50),
-			hidden: (Array.isArray(raw.hidden) ? raw.hidden : []).slice(0, VEHICLE_LIMITS.hiddenNodes).filter((n: unknown) => typeof n === "string").map((n: string) => n.slice(0, 160)), tints };
+			hidden: (Array.isArray(raw.hidden) ? raw.hidden : []).slice(0, VEHICLE_LIMITS.hiddenNodes).filter((n: unknown) => typeof n === "string").map((n: string) => n.slice(0, 160)), tints, ...(Object.keys(names).length ? { names } : {}) };
 	}
 	return { kind: "motorbike" };
 }
 
 /** Always returns something that can be driven, whatever arrives from a file or another player. Never changes `raw`. */
 export function normalizeVehicle(raw: any): VehicleDefinition {
-	const controller = one(raw?.controller, ["motorbike", "wheeled"] as const, "motorbike"), wheeled = controller === "wheeled";
+	const controller = one(raw?.controller, VEHICLE_CONTROLLERS, "motorbike"), wheeled = controller !== "motorbike", kind = (CRAFT_KIND as Record<string, VehicleCraft["kind"] | undefined>)[controller];
 	const size = vec(raw?.size, wheeled ? [1.9, 1.5, 3] : [0.85, 1.25, 2.4], 0.2, 20), half = size.map((s) => s / 2) as Vec3;
 	const wheelId = ids("rueda"), seen = new Set<VehicleSeatId>(), cameraId = ids("camara");
 	let wheels = list(raw?.wheels, VEHICLE_LIMITS.wheels).map((w): VehicleWheel => ({ id: wheelId(w.id), position: vec(w.position, [0, -half[1] + 0.35, 0], -20, 20), radius: num(w.radius, 0.35, 0.08, 3), width: num(w.width, 0.22, 0.03, 3),
 		steer: w.steer === true, drive: w.drive === true, handbrake: w.handbrake === true, style: one(w.style, ["road", "offroad", "moto", "none"] as const, "road"), color: color(w.color, "#c9d1d9"), ...(w.node ? { node: text(w.node, 160) } : {}), ...(w.arm === true ? { arm: true } : {}) }));
-	// Three wheels are the least that can stand; without them there is nothing to drive.
-	if (wheeled && wheels.length < 3) wheels = fourWheels(size);
-	if (wheeled && !wheels.some((w) => w.drive)) wheels = wheels.map((w) => ({ ...w, drive: true }));
+	// A definition that says nothing about wheels gets four. One that names fewer than it needs keeps them: `vehicleBlockers` says what is missing.
+	if (controller === "wheeled" && !Array.isArray(raw?.wheels)) wheels = fourWheels(size);
+	if (controller === "wheeled" && !wheels.some((w) => w.drive)) wheels = wheels.map((w) => ({ ...w, drive: true }));
 	const h = raw?.handling ?? {}, handling = { centerOfMass: vec(h.centerOfMass, DEFAULT_HANDLING.centerOfMass, -5, 5) } as VehicleHandling;
 	for (const key of Object.keys(HANDLING_RANGE) as (keyof typeof HANDLING_RANGE)[]) handling[key] = num(h[key], DEFAULT_HANDLING[key], ...HANDLING_RANGE[key]);
 	handling.steerAngleFast = Math.min(handling.steerAngleFast, handling.steerAngle);
 	const seats = list(raw?.seats, VEHICLE_LIMITS.seats).flatMap((s): VehicleSeatPlace[] => {
 		if (!VEHICLE_SEATS.includes(s.id) || seen.has(s.id)) return [];
 		seen.add(s.id);
-		return [{ id: s.id, position: vec(s.position, [0, 0, 0], -20, 20), pose: one(s.pose, ["ride", "sit"] as const, wheeled ? "sit" : "ride") }];
+		return [{ id: s.id, position: vec(s.position, [0, 0, 0], -20, 20), pose: one(s.pose, ["ride", "sit"] as const, wheeled ? "sit" : "ride"), ...(s.yaw && s.id !== "driver" ? { yaw: num(s.yaw, 0, -180, 180) } : {}), ...(Array.isArray(s.exit) ? { exit: vec(s.exit, [0, 0, 0], -20, 20) } : {}) }];
 	});
 	if ((wheeled || seats.length) && !seen.has("driver")) seats.unshift({ id: "driver", position: [0, -half[1] * 0.2, 0.1], pose: wheeled ? "sit" : "ride" });
+	const rotorId = ids("rotor"), rotors = list(raw?.rotors, VEHICLE_LIMITS.rotors).map((r): VehicleRotor => ({ id: rotorId(r.id), axis: one(r.axis, ["x", "y", "z"] as const, "y"), position: vec(r.position, [0, half[1], 0], -20, 20), radius: num(r.radius, 1, 0.05, 15), speed: num(r.speed, 5, 0, 12), ...(r.node ? { node: text(r.node, 160) } : {}) }));
+	let craft: VehicleCraft | undefined;
+	if (kind) {
+		const from = raw?.craft?.kind === kind ? raw.craft : {};
+		craft = { kind, ...Object.fromEntries(Object.entries(CRAFT_RANGE[kind]).map(([key, [min, max]]) => [key, num(from[key], (CRAFT_DEFAULT[kind] as any)[key], min, max)])), ...(kind === "hull" ? { propeller: vec(from.propeller, [0, -half[1] * 0.9, half[2]], -20, 20) } : {}) } as VehicleCraft;
+	}
 	return {
-		v: 1, name: text(raw?.name, 60).trim() || (wheeled ? "Buggy" : "Motocicleta"), controller, profile: one(raw?.profile, ["arcade", "race", "offroad", "drift", "custom"] as const, "custom"), size, look: normalizeLook(raw?.look),
+		v: VEHICLE_FAMILIES[controller].v, name: text(raw?.name, 60).trim() || (controller === "wheeled" ? "Buggy" : controller === "motorbike" ? "Motocicleta" : VEHICLE_FAMILIES[controller].name), controller, profile: one(raw?.profile, [...familyProfiles(controller).map((p) => p.id), "custom"] as VehicleProfileId[], "custom"), size, look: normalizeLook(raw?.look, new Set(rotors.map((r) => r.id))),
 		chassis: { center: vec(raw?.chassis?.center, [0, wheeled ? 0.05 : 0, 0], -20, 20), size: vec(raw?.chassis?.size, wheeled ? [size[0] * 0.75, size[1] * 0.5, size[2] * 0.9] : size, 0.1, 20) },
 		wheels, handling, seats,
 		cameras: list(raw?.cameras, VEHICLE_LIMITS.cameras).map((c): VehicleCamera => ({ id: cameraId(c.id), name: text(c.name, 40) || "Cámara", kind: one(c.kind, ["chase", "mount"] as const, "chase"), position: vec(c.position, [0, 1.2, 6], -30, 30), pitch: num(c.pitch, -8, -89, 89),
 			yaw: num(c.yaw, 0, -180, 180), fov: num(c.fov, 70, 30, 110), ...(VEHICLE_SEATS.includes(c.seat) ? { seat: c.seat } : {}) })),
-		feel: { camera: num(raw?.feel?.camera, 0.5, 0, 1), impacts: num(raw?.feel?.impacts, 0.5, 0, 1), dust: raw?.feel?.dust !== false, sound: one(raw?.feel?.sound, ["motorbike", "buggy", "electric", "none"] as const, wheeled ? "buggy" : "motorbike"), soundPitch: num(raw?.feel?.soundPitch, 1, 0.5, 2) },
+		feel: { camera: num(raw?.feel?.camera, 0.5, 0, 1), impacts: num(raw?.feel?.impacts, 0.5, 0, 1), dust: raw?.feel?.dust !== false, sound: one(raw?.feel?.sound, VEHICLE_SOUNDS, controller === "wheeled" ? "buggy" : controller), soundPitch: num(raw?.feel?.soundPitch, 1, 0.5, 2) },
+		...(craft ? { craft } : {}), ...(rotors.length ? { rotors } : {}),
 	};
+}
+
+/** Why it cannot be driven yet. Empty when it can. */
+export function vehicleBlockers({ controller, wheels, rotors, look }: VehicleDefinition): string[] {
+	const out: string[] = [], needsWheels = controller === "wheeled" || controller === "plane";
+	if (VEHICLE_FAMILIES[controller].medium !== "land" && look.kind === "motorbike") out.push("La moto original solo se conduce como moto.");
+	if (needsWheels && wheels.length < 3) out.push(`Necesita al menos tres ruedas para sostenerse y tiene ${wheels.length}.`);
+	else if (needsWheels) {
+		// Three wheels in a line hold nothing.
+		const spread = (i: 0 | 2) => Math.max(...wheels.map((w) => w.position[i])) - Math.min(...wheels.map((w) => w.position[i]));
+		if (spread(0) < 0.15 || spread(2) < 0.15) out.push("Las ruedas están todas en línea: separalas a lo ancho y a lo largo.");
+	}
+	if (controller === "helicopter" && !rotors?.some((r) => r.axis === "y")) out.push("Le falta el rotor principal.");
+	if (controller === "plane" && !rotors?.some((r) => r.axis === "z")) out.push("Le falta la hélice.");
+	return out;
 }
 
 /** A first guess from the measures alone, to be corrected by hand. */
@@ -281,9 +376,9 @@ export function vehicleErrors(objects: unknown): string[] {
 		const path = `objects[${i}].logicProperties.vehicle`;
 		if (object.type !== "motorbike") return void errors.push(`${path}: solo se permite en vehículos.`);
 		if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void errors.push(`${path}: no es válido.`);
-		if (raw.v !== 1) errors.push(`${path}: versión desconocida.`);
+		if (!isSupportedVehicle(raw) || raw.v === undefined) errors.push(`${path}: versión desconocida.`);
 		if (JSON.stringify(raw).length > VEHICLE_LIMITS.bytes) errors.push(`${path}: es demasiado grande.`);
-		for (const [name, value, max] of [["look.parts", raw.look?.parts, VEHICLE_LIMITS.parts], ["wheels", raw.wheels, VEHICLE_LIMITS.wheels], ["seats", raw.seats, VEHICLE_LIMITS.seats], ["cameras", raw.cameras, VEHICLE_LIMITS.cameras]] as const)
+		for (const [name, value, max] of [["look.parts", raw.look?.parts, VEHICLE_LIMITS.parts], ["wheels", raw.wheels, VEHICLE_LIMITS.wheels], ["seats", raw.seats, VEHICLE_LIMITS.seats], ["cameras", raw.cameras, VEHICLE_LIMITS.cameras], ["rotors", raw.rotors, VEHICLE_LIMITS.rotors]] as const)
 			if (value !== undefined && (!Array.isArray(value) || value.length > max)) errors.push(`${path}.${name}: hasta ${max}.`);
 		if (raw.look?.path !== undefined && !isGameModel(raw.look.path)) errors.push(`${path}.look.path: el modelo tiene que ser un recurso del juego o uno subido.`);
 	});

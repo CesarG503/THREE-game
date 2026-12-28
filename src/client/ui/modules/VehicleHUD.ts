@@ -1,5 +1,6 @@
 import { animate } from 'animejs';
 import type { HUDConfig } from '../../types';
+import type { DashData } from '../../vehicles/VehicleDash';
 import { fitLength } from './HUDResponsiveUtils';
 
 export const VEHICLE_HUD_ITEMS = [
@@ -12,6 +13,8 @@ export type VehicleHUDId = typeof VEHICLE_HUD_ITEMS[number]['id'];
 export interface VehicleHUDData {
   speed: number; maxSpeed: number; fuel: number; maxFuel: number;
   durability: number; maxDurability: number; durabilityEnabled: boolean; jetpack: boolean;
+  /** Only vehicles made in the Studio say it. */
+  family?: DashData['family']; medium?: DashData['medium']; altitude?: number; climb?: number; power?: number; heading?: number; status?: string;
 }
 export const VEHICLE_HUD_PREVIEW: VehicleHUDData = { speed: 104, maxSpeed: 240, fuel: 38, maxFuel: 60, durability: 76, maxDurability: 100, durabilityEnabled: true, jetpack: false };
 export function vehicleShowKey(id: string) { return `show${id[0].toUpperCase()}${id.slice(1)}`; }

@@ -5,13 +5,15 @@ import { nodeRef, type VehicleDefinition, type VehicleLook, type VehicleWheel, t
 import { zoneResource } from "../map/MapVisualZones";
 import { getAssetFileBlob } from "../platform/api";
 import { createMotorbikeModel, type MotorbikeVisual } from "./MotorbikeModel";
-import { buildParts, shareVehicleGeometry, wheelGeometry, type PartsMesh } from "./vehicleParts";
+import { buildParts, partGroups, shareVehicleGeometry, wheelGeometry, type PartsMesh } from "./vehicleParts";
 
 export interface WheelPose { length: number; spin: number; steer: number }
 export interface VehicleVisual extends MotorbikeVisual {
 	setDefinition: (definition: VehicleDefinition | null) => void;
 	/** Real state of the wheels. `turn` is the steering of the driver, -1 to 1. */
 	poseWheels: (wheels: readonly WheelPose[] | null, turn: number) => void;
+	/** Turns rotors and propellers. `power` 0–1. */
+	spinRotors: (power: number, dt: number) => void;
 	wheelObjects: THREE.Object3D[];
 	/** What the look is made of, without wheels: what picking and exporting read. */
 	bodyGroup: THREE.Group;
@@ -68,6 +70,7 @@ export function modelMaterials(model: THREE.Object3D): THREE.Material[] {
 	return [...found];
 }
 
+const discMaterial = new THREE.MeshBasicMaterial({ color: "#dfe9f0", transparent: true, opacity: 0.13, side: THREE.DoubleSide, depthWrite: false });
 const wheelMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, flatShading: true });
 const shadows = (object: THREE.Object3D) => object.traverse((node: any) => { if (node.isMesh) node.castShadow = node.receiveShadow = true; });
 const armMaterial = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0.4, flatShading: true }), ARM = new THREE.Color("#2b3138"), SPRING = new THREE.Color("#e6552f");
@@ -86,12 +89,20 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 	root.add(fitted); fitted.add(body, wheels);
 	root.bodyGroup = body; root.wheelObjects = []; root.model = null;
 	let definition = initial, dimensions = { ...size }, angle = 0, bike: MotorbikeVisual | null = null, steering: { pivot: THREE.Group; column: boolean } | null = null, generation = 0;
+	let rotors: { pivot: THREE.Group; disc: THREE.Mesh }[] = [];
 	let spins: THREE.Group[] = [], arms: THREE.InstancedMesh | null = null, armOf: number[] = [];
 	const marker = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x4d91aa, wireframe: true }));
 	const bikeSize = () => ({ x: definition.size[0], y: definition.size[1], z: definition.size[2] });
 
 	const buildWheels = () => {
 		wheels.clear(); spins = []; root.wheelObjects = []; arms = null;
+		definition.rotors?.forEach((rotor, i) => {
+			// The part of the file that spins is taken from the body, as wheels do.
+			const node = rotor.node && root.model ? findNode(root.model, rotor.node) : null, pivot = rotors[i]?.pivot;
+			if (!node || !pivot) return;
+			const hold = new THREE.Group(); hold.name = "rotor-node"; pivot.children.filter((c) => c.name === hold.name).forEach((c) => c.removeFromParent());
+			pivot.add(hold); borrow(node, hold);
+		});
 		if (definition.look.kind === "motorbike") return;
 		for (const wheel of definition.wheels) {
 			const pivot = new THREE.Group(), spin = new THREE.Group();
@@ -131,25 +142,36 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 		node.visible = false;
 		spin.add(copy);
 	};
+	const buildRotors = () => {
+		rotors = (definition.rotors ?? []).map((rotor) => {
+			const pivot = new THREE.Group(), disc = new THREE.Mesh(shareVehicleGeometry(`disc ${rotor.axis}`, () => { const g = new THREE.CircleGeometry(1, 28); if (rotor.axis === "y") g.rotateX(-Math.PI / 2); else if (rotor.axis === "x") g.rotateY(Math.PI / 2); return g; }), discMaterial);
+			pivot.position.set(...rotor.position); disc.position.copy(pivot.position); disc.scale.setScalar(rotor.radius); disc.visible = false; disc.userData.sharedMaterial = disc.userData.ignoreRaycast = true; disc.raycast = () => {};
+			body.add(pivot, disc);
+			return { pivot, disc };
+		});
+	};
 	const buildBody = () => {
 		const current = ++generation, look = definition.look;
-		body.clear(); marker.removeFromParent(); bike = null; steering = null; root.model = null;
+		body.clear(); marker.removeFromParent(); bike = null; steering = null; root.model = null; buildRotors();
 		delete root.userData.vehicleError;
 		if (look.kind === "motorbike") { bike = createMotorbikeModel(bikeSize(), scene); body.add(bike); return; }
 		if (look.kind === "parts") {
 			let meshes: PartsMesh[] | null = null;
-			const key = JSON.stringify(look.parts), groups = [...new Set(look.parts.map((p) => `${p.follows === "steering" ? "steering" : "body"}:${p.finish}`))];
+			const key = JSON.stringify(look.parts), groups = partGroups(look.parts);
 			const moving: PartsMesh[] = [];
 			groups.forEach((group, i) => {
 				const geometry = shareVehicleGeometry(`${group} ${key}`, () => { meshes ??= buildParts(look.parts); const g = meshes[i].geometry; g.userData = { ...meshes[i].userData, material: meshes[i].material }; return g; });
 				const mesh = new THREE.Mesh(geometry, geometry.userData.material) as unknown as PartsMesh;
 				mesh.userData = { ranges: geometry.userData.ranges, follows: geometry.userData.follows, sharedMaterial: true } as PartsMesh["userData"];
-				mesh.castShadow = group.endsWith(":glass") ? false : true; mesh.receiveShadow = true;
-				if (mesh.userData.follows === "steering") moving.push(mesh); else body.add(mesh);
+				mesh.castShadow = !group.endsWith(":glass"); mesh.receiveShadow = true;
+				const at = definition.rotors?.findIndex((r) => r.id === mesh.userData.follows) ?? -1;
+				if (mesh.userData.follows === "steering") moving.push(mesh);
+				else if (at >= 0) { mesh.position.set(...definition.rotors![at].position).negate(); rotors[at].pivot.add(mesh); }
+				else body.add(mesh);
 			});
 			if (!moving.length) return;
 			// A motorcycle turns its whole front around the front wheel; anything else turns a steering wheel on its own axis.
-			const column = definition.controller === "wheeled", pivot = new THREE.Group(), front = definition.wheels.find((w) => w.steer);
+			const column = definition.controller !== "motorbike", pivot = new THREE.Group(), front = definition.wheels.find((w) => w.steer);
 			if (column) { const box = new THREE.Box3(); for (const m of moving) { m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox!); } box.getCenter(pivot.position); }
 			else pivot.position.set(0, 0, front?.position[2] ?? -definition.size[2] * 0.35);
 			for (const mesh of moving) { mesh.position.copy(pivot.position).negate(); pivot.add(mesh); }
@@ -191,7 +213,7 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 		if (!next) return;
 		const before = definition;
 		definition = next;
-		const body = before.controller !== next.controller || JSON.stringify(before.look) !== JSON.stringify(next.look);
+		const body = before.controller !== next.controller || JSON.stringify([before.look, before.rotors]) !== JSON.stringify([next.look, next.rotors]);
 		if (body) buildBody();
 		if (body || before.wheels !== next.wheels) {
 			// Parts borrowed by the wheels go back to the body first.
@@ -213,6 +235,14 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 			spins[i].rotation.x = state ? -state.spin : angle;
 		}
 		if (states) poseArms();
+	};
+	root.spinRotors = (power, dt) => {
+		definition.rotors?.forEach((rotor, i) => {
+			const { pivot, disc } = rotors[i];
+			pivot.rotation[rotor.axis] = (pivot.rotation[rotor.axis] + power * rotor.speed * Math.PI * 2 * dt) % (Math.PI * 2);
+			// Past a certain speed the eye sees a disc and not blades.
+			disc.visible = power > 0.45;
+		});
 	};
 	root.animateMotorbike = (distance, turn, lean) => {
 		if (bike) return bike.animateMotorbike(distance, turn, lean);
@@ -253,14 +283,19 @@ export function readModelTree(root: THREE.Object3D): ModelTreeNode[] {
 }
 
 const WHEEL_NAME = /wheel|rueda|tire|tyre|llanta|neum[aá]tico/i;
-/** First guess for a model from names, shape and place. Always to be checked by the person. */
-export function suggestRig(tree: ModelTreeNode[], size: Vec3): { wheels: VehicleWheel[]; warnings: string[] } {
+/** What the file brings that is worth knowing. */
+export function modelWarnings(tree: ModelTreeNode[]): string[] {
 	const warnings: string[] = [], names = tree.map((n) => n.name).filter(Boolean), triangles = tree.reduce((sum, n) => sum + n.triangles, 0);
 	if (!triangles) warnings.push("El modelo no tiene nada que dibujar.");
 	if (tree.some((n) => n.scale.some((v) => v < 0))) warnings.push("Alguna pieza está en espejo (escala negativa): si se ve del revés, aplicá las transformaciones en tu programa 3D.");
 	if (tree.some((n) => { const s = n.scale.map(Math.abs); return Math.max(...s) > Math.min(...s) * 1.01; })) warnings.push("Alguna pieza está estirada (escala distinta por eje): si es una rueda, girará deformada.");
 	if (new Set(names).size < names.length) warnings.push("Hay piezas con el mismo nombre. No pasa nada: aquí cada una se reconoce por su sitio.");
 	if (triangles > 150000) warnings.push(`El modelo tiene ${Math.round(triangles / 1000)} mil triángulos: pesa mucho para un vehículo. Lo ideal son menos de 20 mil.`);
+	return warnings;
+}
+/** First guess for a model from names, shape and place. Always to be checked by the person. */
+export function suggestRig(tree: ModelTreeNode[], size: Vec3): { wheels: VehicleWheel[]; warnings: string[] } {
+	const warnings = modelWarnings(tree), triangles = tree.reduce((sum, n) => sum + n.triangles, 0);
 	const measured = tree.map((n) => ({ n, d: n.box.max.map((v, i) => v - n.box.min[i]) as Vec3, c: n.box.max.map((v, i) => (v + n.box.min[i]) / 2) as Vec3 }));
 	const round = measured.filter(({ n, d, c }) => {
 		const tall = Math.max(d[1], d[2]), circular = Math.min(d[1], d[2]) > tall * 0.8 && d[0] < tall * 0.85, low = c[1] < 0, small = tall < size[2] * 0.45 && tall > size[2] * 0.06;

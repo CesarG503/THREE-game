@@ -4,8 +4,9 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import type { VehiclePart, PartFinish, VehicleWheel } from "../../../server/shared/vehicleContract";
 
 export type PartRange = { partId: string; start: number; count: number };
-export type PartsMesh = THREE.Mesh<THREE.BufferGeometry, THREE.Material> & { userData: { ranges: PartRange[]; follows: "body" | "steering" } };
+export type PartsMesh = THREE.Mesh<THREE.BufferGeometry, THREE.Material> & { userData: { ranges: PartRange[]; follows: string } };
 
+/** What each finish is on its own. A file that leaves VIPER takes these; on screen `solidMaterial` draws all but glass at once. */
 export const partMaterials: Record<PartFinish, THREE.Material> = {
   paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, flatShading: true }),
   metal: new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.65, roughness: 0.4, flatShading: true }),
@@ -14,6 +15,39 @@ export const partMaterials: Record<PartFinish, THREE.Material> = {
   glass: new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.45, roughness: 0.2, flatShading: true }),
   light: new THREE.MeshBasicMaterial({ vertexColors: true }),
 };
+/** Roughness, metalness and own light of each vertex. */
+const FINISH: Record<PartFinish, [number, number, number]> = { paint: [0.55, 0, 0], metal: [0.4, 0.65, 0], rubber: [1, 0, 0], matte: [0.9, 0, 0], glass: [0.2, 0, 0], light: [1, 0, 1] };
+/** One material for every opaque finish: a vehicle is a couple of draws and not one per finish. */
+export const solidMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, flatShading: true });
+solidMaterial.onBeforeCompile = shader => {
+  shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute vec3 finish;\nvarying vec3 vFinish;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvFinish = finish;");
+  shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vFinish;")
+    .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = vFinish.x;")
+    .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = vFinish.y;")
+    .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vFinish.z;\ndiffuseColor.rgb *= 1.0 - vFinish.z;");
+};
+solidMaterial.customProgramCacheKey = () => "vehicle-solid";
+const groupOf = (part: VehiclePart) => `${part.follows ?? "body"}:${part.finish === "glass" ? "glass" : "solid"}`;
+/** What is drawn apart: each thing that moves, and glass. */
+export const partGroups = (parts: readonly VehiclePart[]) => [...new Set(parts.map(groupOf))];
+/** The same triangles, a mesh for each finish: for files that only know plain materials. */
+export function splitFinishes(geometry: THREE.BufferGeometry): { geometry: THREE.BufferGeometry; material: THREE.Material }[] | null {
+  const finish = geometry.getAttribute("finish");
+  if (!finish) return null;
+  const faces = new Map<string, number[]>();
+  for (let i = 0; i < finish.count; i += 3) { const key = [finish.getX(i), finish.getY(i), finish.getZ(i)].map(v => v.toFixed(2)).join(); (faces.get(key) ?? faces.set(key, []).get(key)!).push(i); }
+  return (Object.keys(FINISH) as PartFinish[]).flatMap(id => {
+    const list = faces.get(FINISH[id].map(v => v.toFixed(2)).join());
+    if (!list) return [];
+    const result = new THREE.BufferGeometry();
+    for (const name of ["position", "normal", "color"]) {
+      const from = geometry.getAttribute(name), to = new Float32Array(list.length * 9);
+      list.forEach((start, n) => { for (let v = 0; v < 3; v++) for (let c = 0; c < 3; c++) to[n * 9 + v * 3 + c] = from.getComponent(start + v, c); });
+      result.setAttribute(name, new THREE.BufferAttribute(to, 3));
+    }
+    return [{ geometry: result, material: partMaterials[id] }];
+  });
+}
 
 function flat(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
   const result = geometry.index ? geometry.toNonIndexed() : geometry;
@@ -58,8 +92,10 @@ function basicGeometry(part: VehiclePart): THREE.BufferGeometry {
       // Outline x is longitudinal Z; outline y is height, extrusion is X.
       const points = part.points?.length ? part.points : [[-0.5, -0.5], [0.5, -0.5], [0, 0.5]];
       const shape = new THREE.Shape(points.map(([a, b]) => new THREE.Vector2(a * z, b * y)));
-      const g = new THREE.ExtrudeGeometry(shape, { depth: x, bevelEnabled: false });
-      g.translate(0, 0, -x / 2); g.rotateY(-Math.PI / 2); return g;
+      // Rounded towards the inside: the piece keeps its size.
+      const bevel = Math.min(part.bevel ?? 0, x * 0.45, y * 0.2, z * 0.2);
+      const g = new THREE.ExtrudeGeometry(shape, { depth: x - bevel * 2, bevelEnabled: bevel > 0.001, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 2 });
+      g.translate(0, 0, bevel - x / 2); g.rotateY(-Math.PI / 2); return g;
     }
     case "lathe": {
       const points = (part.points?.length ? part.points : [[0, -0.5], [0.5, -0.5], [0.5, 0.5], [0, 0.5]]).map(([r, a]) => new THREE.Vector2(Math.abs(r), a * x));
@@ -88,18 +124,20 @@ function colorGeometry(geometry: THREE.BufferGeometry, color: THREE.ColorReprese
 
 export function buildParts(parts: VehiclePart[]): PartsMesh[] {
   const groups = new Map<string, VehiclePart[]>();
-  for (const part of parts) { const key = `${part.follows === "steering" ? "steering" : "body"}:${part.finish}`; groups.set(key, [...groups.get(key) ?? [], part]); }
+  for (const part of parts) { const key = groupOf(part); groups.set(key, [...groups.get(key) ?? [], part]); }
   return [...groups].map(([key, group]) => {
     let start = 0;
     const ranges: PartRange[] = [], geometries = group.map(part => {
       const g = partGeometry(part); colorGeometry(g, part.color);
-      const count = g.getAttribute("position").count / 3;
+      const count = g.getAttribute("position").count / 3, look = new Float32Array(count * 9);
+      for (let i = 0; i < look.length; i++) look[i] = FINISH[part.finish][i % 3];
+      if (part.finish !== "glass") g.setAttribute("finish", new THREE.BufferAttribute(look, 3));
       ranges.push({ partId: part.id, start, count }); start += count; return g;
     });
     const geometry = mergeGeometries(geometries); geometries.forEach(g => g.dispose());
     if (!geometry) throw new Error("No se pudieron unir las piezas.");
-    const [follows, finish] = key.split(":") as ["body" | "steering", PartFinish];
-    const mesh = new THREE.Mesh(geometry, partMaterials[finish]) as unknown as PartsMesh;
+    const at = key.lastIndexOf(":"), follows = key.slice(0, at);
+    const mesh = new THREE.Mesh(geometry, key.slice(at + 1) === "glass" ? partMaterials.glass : solidMaterial) as unknown as PartsMesh;
     mesh.userData = { ranges, follows }; return mesh;
   });
 }

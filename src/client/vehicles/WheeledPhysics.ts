@@ -1,17 +1,19 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { normalizeVehicle, type VehicleDefinition } from '../../../server/shared/vehicleContract';
+import { normalizeVehicle, type VehicleCraft, type VehicleDefinition } from '../../../server/shared/vehicleContract';
 import type { BikeControls } from './MotorbikePhysics';
+import { applyCraft, newCraftState, type CraftBody, type CraftState, type WaterQuery } from './craftForces';
 import { vehicleGravity, vehicleUp } from './VehicleGravity';
 
 /**
- * Vehicles on three or more wheels: a rigid body on springs, moved by its own fixed steps.
+ * Everything that is not the historical motorcycle: a rigid body on springs, moved by its own fixed steps. Helicopters, boats and
+ * planes are the same body with other forces on it (`craftForces`), so contacts, crashes, recovery and sleep are written once.
  *
  * The game steps Rapier once per frame however long the frame was, so a dynamic chassis (and Rapier's own vehicle
  * controller, which lets the world integrate it) covers a fraction of the ground at 15 FPS. As with the motorcycle,
  * the body is kinematic and every force is integrated here, 120 times per second of real time.
  */
-export interface WheeledControls extends BikeControls { throttle?: number; brake?: number; handbrake?: boolean }
+export interface WheeledControls extends BikeControls { throttle?: number; brake?: number; handbrake?: boolean; /** Up or more power, for craft. */ lift?: number; /** Someone at the controls, with fuel. */ engine?: boolean }
 export interface WheelState {
   contact: boolean;
   /** Metres from the parked position: + pushed up, − hanging. */
@@ -38,6 +40,10 @@ interface Rig {
   wheelbase: number;
   driveMass: number;
   handbrakes: boolean;
+  craft?: VehicleCraft;
+  /** It stands on the corners of its body (skids, keel) and not on wheels: they grip, they do not roll. */
+  skids: boolean;
+  bump: number; droop: number; omega: number; rolling: number;
 }
 interface State {
   rig: Rig; raw: unknown; body: RAPIER.RigidBody;
@@ -48,6 +54,7 @@ interface State {
   frame: THREE.Quaternion;
   time: number; steer: number; speed: number; grounded: boolean; jumpTime: number; downTime: number; stillTime: number; reversing: boolean; crashLatch: number;
   wheels: WheelState[];
+  craft: CraftState; hull: CraftBody;
 }
 
 const STEP = 1 / 120, GRAVITY = 22, PEAK_SLIP = 0.14, CRASH_SPEED = 9, SOLID = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS;
@@ -59,18 +66,24 @@ const set = (out: THREE.Vector3, v: RAPIER.Vector) => out.set(v.x, v.y, v.z);
 
 export class WheeledPhysics {
   private states = new WeakMap<THREE.Object3D, State>();
+  private startPower = new WeakMap<THREE.Object3D, number>();
   private initial = new WeakMap<THREE.Object3D, THREE.Vector3>();
   private departing = new WeakMap<THREE.Object3D, { collider: RAPIER.Collider; remaining: number }>();
   /** Share of the tyre's grip that a surface leaves. Only surfaces configured on purpose answer something other than 1. */
   surfaceGrip: (ground: RAPIER.Collider) => number = () => 1;
+  water: WaterQuery = () => null;
   constructor(private world: RAPIER.World) {}
 
-  wheels(vehicle: THREE.Object3D): readonly WheelState[] | null { return this.states.get(vehicle)?.wheels ?? null; }
+  /** In the order of the definition. Null when it has not moved yet or does not stand on wheels. */
+  wheels(vehicle: THREE.Object3D): readonly WheelState[] | null { const state = this.states.get(vehicle); return state && !state.rig.skids ? state.wheels : null; }
+  craft(vehicle: THREE.Object3D): Readonly<CraftState> | null { const state = this.states.get(vehicle); return state?.rig.craft ? state.craft : null; }
   velocity(vehicle: THREE.Object3D) { return this.states.get(vehicle)?.velocity.clone(); }
   angularVelocity(vehicle: THREE.Object3D) { return this.states.get(vehicle)?.angular.clone(); }
   /** Smoothed, in the vehicle's space: +x right, −z forward. */
   localAcceleration(vehicle: THREE.Object3D) { return this.states.get(vehicle)?.acceleration; }
   /** Wheels down and still long enough to stop simulating it. */
+  /** It starts already moving, with its engine running: for a test that begins in the air. */
+  launch(vehicle: THREE.Object3D, velocity: THREE.Vector3, power = 0) { this.initial.set(vehicle, velocity.clone()); this.startPower.set(vehicle, power); }
   resting(vehicle: THREE.Object3D) { return (this.states.get(vehicle)?.stillTime ?? 0) > 0.4; }
   surfaceSupported(vehicle: THREE.Object3D) { return this.states.get(vehicle)?.grounded === true; }
   releaseRider(vehicle: THREE.Object3D, collider: RAPIER.Collider) { this.departing.set(vehicle, { collider, remaining: 0.4 }); }
@@ -97,7 +110,14 @@ export class WheeledPhysics {
     const scale = new THREE.Vector3(size.x / definition.size[0], size.y / definition.size[1], size.z / definition.size[2]);
     const point = (v: readonly number[]) => new THREE.Vector3(v[0], v[1], v[2]).multiply(scale);
     const h = definition.handling, centre = point(h.centerOfMass), mass = h.mass;
-    const wheels = definition.wheels.map(w => ({ at: point(w.position), radius: w.radius * scale.y, mass: 0, steer: w.steer, drive: w.drive, handbrake: w.handbrake, pair: -1 }));
+    const { craft } = definition, chassis = point(definition.chassis.center), half = point(definition.chassis.size).multiplyScalar(0.5);
+    let wheels = definition.wheels.map(w => ({ at: point(w.position), radius: w.radius * scale.y, mass: 0, steer: w.steer, drive: w.drive && !craft, handbrake: w.handbrake, pair: -1 }));
+    const skids = craft?.kind === 'hull' || wheels.length < 3;
+    if (skids) {
+      // Skids reach the bottom of the vehicle; a hull rests just under its own box.
+      const radius = Math.min(0.12, half.y * 0.5), y = (craft?.kind === 'rotor' ? Math.min(-size.y / 2, chassis.y - half.y - 0.04) : chassis.y - half.y - 0.04) + radius;
+      wheels = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => ({ at: new THREE.Vector3(chassis.x + x * half.x * 0.85, y, chassis.z + z * half.z * 0.75), radius, mass: 0, steer: false, drive: false, handbrake: false, pair: -1 }));
+    }
     // Share of the weight on each wheel: the flattest spread that keeps the centre of mass where it is.
     const m = new THREE.Matrix3(), s = [0, 0, 0, 0, 0, 0];
     for (const w of wheels) { const x = w.at.x, z = w.at.z; s[0]++; s[1] += x; s[2] += z; s[3] += x * x; s[4] += x * z; s[5] += z * z; }
@@ -107,12 +127,12 @@ export class WheeledPhysics {
     for (const w of wheels) total += w.mass = Math.max(mass * 0.04, spread.x + spread.y * w.at.x + spread.z * w.at.z);
     for (const w of wheels) w.mass *= mass / total;
     wheels.forEach((w, i) => { w.pair = wheels.findIndex((o, j) => j !== i && Math.abs(o.at.z - w.at.z) < 0.25 && o.at.x * w.at.x < 0); });
-    const chassis = point(definition.chassis.center), half = point(definition.chassis.size).multiplyScalar(0.5);
     const [ix, iy, iz] = [half.x * 2, Math.max(half.y * 2, size.y * 0.6), half.z * 2];
     const front = Math.min(...wheels.map(w => w.at.z)), back = Math.max(...wheels.map(w => w.at.z));
     return { definition, scale, com: centre, chassis, half, mass, wheels, wheelbase: Math.max(0.5, back - front),
       inverseInertia: new THREE.Vector3(12 / (mass * (iy * iy + iz * iz)), 12 / (mass * (ix * ix + iz * iz)), 12 / (mass * (ix * ix + iy * iy))),
-      driveMass: wheels.reduce((sum, w) => sum + (w.drive ? w.mass : 0), 0) || mass, handbrakes: wheels.some(w => w.handbrake) };
+      driveMass: wheels.reduce((sum, w) => sum + (w.drive ? w.mass : 0), 0) || mass, handbrakes: wheels.some(w => w.handbrake), craft, skids,
+      bump: skids ? 0.07 : h.bump * scale.y, droop: skids ? 0.05 : h.droop * scale.y, omega: 2 * Math.PI * (skids ? 3.4 : h.springHz), rolling: craft ? 0.4 : h.engineBrake };
   }
 
   private state(vehicle: THREE.Object3D, speed: number, verticalSpeed: number): State {
@@ -126,7 +146,7 @@ export class WheeledPhysics {
     const wheels = rig.wheels.map((): WheelState => ({ contact: false, length: 0, spin: 0, steer: 0, slip: 0, load: 0, point: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0), ground: null }));
     if (state && state.body === body) {
       // The rig changed while driving: keep the motion.
-      state.rig = rig; state.raw = raw;
+      state.rig = rig; state.raw = raw; Object.assign(state.hull, { mass: rig.mass, chassis: rig.chassis, half: rig.half, scale: rig.scale });
       if (state.wheels.length !== wheels.length) state.wheels = wheels;
       return state;
     }
@@ -135,8 +155,11 @@ export class WheeledPhysics {
       shownPosition: vehicle.position.clone(), shownRotation: vehicle.quaternion.clone(),
       velocity: this.initial.get(vehicle)?.clone() ?? new THREE.Vector3(0, 0, -speed).applyQuaternion(vehicle.quaternion).addScaledVector(vehicleUp(vehicle), verticalSpeed),
       angular: new THREE.Vector3(), acceleration: new THREE.Vector3(), frame: vehicleGravity(vehicle).frame.clone(),
-      time: 0, steer: 0, speed, grounded: false, jumpTime: 0, downTime: 0, stillTime: 0, reversing: false, crashLatch: 0,
+      time: 0, steer: 0, speed, grounded: false, jumpTime: 0, downTime: 0, stillTime: 0, reversing: false, crashLatch: 0, craft: { ...newCraftState(), power: this.startPower.get(vehicle) ?? 0 }, hull: null!,
     };
+    const own = state;
+    // The same vectors the steps move, under the names the craft forces use.
+    own.hull = { velocity: own.velocity, angular: own.angular, rotation: own.rotation, position: own.position, com, up: bodyUp, forward: bodyForward, mass: rig.mass, grounded: false, chassis: rig.chassis, half: rig.half, scale: rig.scale, push: (impulse, at) => this.push(own, impulse, at) };
     this.initial.delete(vehicle);
     this.states.set(vehicle, state);
     return state;
@@ -196,7 +219,7 @@ export class WheeledPhysics {
       state.velocity.addScaledVector(bodyUp, Math.max(0, controls.jump - state.velocity.dot(bodyUp)));
       state.jumpTime = 0.15;
     }
-    const idle = !controls.throttle && !controls.brake && !controls.steering && !controls.jump && !controls.boost && !controls.pitch && !controls.yaw && !controls.roll;
+    const idle = !controls.throttle && !controls.brake && !controls.steering && !controls.jump && !controls.boost && !controls.pitch && !controls.yaw && !controls.roll && !(controls.engine && state.rig.craft);
     if (!idle) state.stillTime = 0;
     state.time += Math.min(dt, 0.25);
     const start = v1.copy(state.position).clone();
@@ -235,12 +258,12 @@ export class WheeledPhysics {
     bodyUp.set(0, 1, 0).applyQuaternion(state.rotation); bodyForward.set(0, 0, -1).applyQuaternion(state.rotation);
     com.copy(rig.com).applyQuaternion(state.rotation).add(state.position);
     state.jumpTime = Math.max(0, state.jumpTime - dt); state.crashLatch = Math.max(0, state.crashLatch - dt);
-    const speed = state.velocity.dot(bodyForward), fast = Math.abs(speed);
-    const throttle = clamp(controls.throttle ?? 0, -1, 1), pulled = controls.handbrake === true;
+    const speed = state.velocity.dot(bodyForward), fast = Math.abs(speed), { craft } = rig;
+    const throttle = craft ? 0 : clamp(controls.throttle ?? 0, -1, 1), pulled = controls.handbrake === true;
     // Backwards on the stick brakes first and only reverses once it has nearly stopped.
     if (throttle >= 0 || speed > 1) state.reversing = false; else if (speed < 0.4) state.reversing = true;
     const opposed = (throttle < 0 && !state.reversing) || (throttle > 0 && speed < -0.6);
-    const brake = Math.max(clamp(controls.brake ?? 0, 0, 1), opposed ? Math.abs(throttle) : 0);
+    const brake = rig.skids ? 1 : Math.max(clamp(controls.brake ?? 0, 0, 1), opposed ? Math.abs(throttle) : 0);
     const push = opposed || brake > 0.9 || (pulled && !rig.wheels.some(w => w.drive && !w.handbrake)) ? 0
       : throttle > 0 ? throttle * power * clamp((maxSpeed - speed) / Math.max(1, maxSpeed * 0.06), 0, 1) : state.reversing ? throttle * power * 0.7 * clamp((reverseSpeed + speed) / 1, 0, 1) : 0;
 
@@ -254,7 +277,7 @@ export class WheeledPhysics {
     state.steer += (wanted - state.steer) * (1 - Math.exp(-h.steerResponse * dt * 1.6));
 
     // Springs. Every wheel is a circle resting on the highest of three points under it, so kerbs lift it progressively.
-    const omega = 2 * Math.PI * h.springHz, bump = h.bump * rig.scale.y, droop = h.droop * rig.scale.y;
+    const { omega, bump, droop } = rig;
     let touching = 0, down = v1.set(0, 0, 0).clone();
     rig.wheels.forEach((wheel, i) => {
       const out = state.wheels[i], lift = wheel.radius * 0.6, reach = lift + bump + droop + wheel.radius;
@@ -298,9 +321,14 @@ export class WheeledPhysics {
     const wasGrounded = state.grounded;
     state.grounded = touching > 0;
     if (touching) down.normalize();
+    if (craft && !turning) {
+      state.hull.grounded = state.grounded;
+      applyCraft(craft, state.hull, state.craft, { engine: controls.engine === true, throttle: clamp(controls.throttle ?? 0, -1, 1), steering: clamp(controls.steering ?? 0, -1, 1), lift: clamp(controls.lift ?? 0, -1, 1), brake }, h, { maxSpeed, reverseSpeed, acceleration: power, braking, gravity: GRAVITY }, up, this.water, dt);
+      if (state.craft.wet > 0.15) state.grounded = true;
+    }
 
     // Tyres. Two passes so four wheels agree on what is left to stop.
-    const parked = !throttle && fast < 0.6, used = rig.wheels.map(() => [0, 0]);
+    const parked = !throttle && fast < 0.6 && !(craft && state.craft.power > 0.02 && !rig.skids), used = rig.wheels.map(() => [0, 0]);
     for (let pass = 0; pass < 2; pass++) rig.wheels.forEach((wheel, i) => {
       const out = state.wheels[i];
       if (!out.contact || out.load <= 0) { if (!pass) { out.slip *= 0.9; out.spin += speed / wheel.radius * dt; } return; }
@@ -320,14 +348,14 @@ export class WheeledPhysics {
       if (locked) force = clamp(stopping, -1, 1) === stopping ? stopping : Math.sign(stopping) * Math.min(Math.abs(stopping), wheel.mass * braking * 0.55 * dt);
       else if (brake > 0 || parked) force = Math.sign(stopping) * Math.min(Math.abs(stopping), wheel.mass * (parked ? 40 : braking * brake) * dt);
       else if (push && wheel.drive) force = rig.mass * push * (wheel.mass / rig.driveMass) * dt;
-      else force = push ? 0 : Math.sign(stopping) * Math.min(Math.abs(stopping), wheel.mass * h.engineBrake * dt);
-      if (!push && throttle > 0 && speed > maxSpeed) force = -wheel.mass * h.engineBrake * dt;
+      else force = push ? 0 : Math.sign(stopping) * Math.min(Math.abs(stopping), wheel.mass * rig.rolling * dt);
+      if (!push && throttle > 0 && speed > maxSpeed) force = -wheel.mass * rig.rolling * dt;
       const wantedPush = Math.abs(force);
       const tally = used[i];
       // Totals of both passes are what the friction circle limits.
       const isDrive = Boolean(push && wheel.drive && !brake && !locked);
       let x = isDrive ? force : tally[0] + force;
-      if (!isDrive) { const most = wheel.mass * (parked ? 40 : locked ? braking * 0.55 : brake > 0 ? braking * brake : h.engineBrake) * dt; x = clamp(x, -most, most); }
+      if (!isDrive) { const most = wheel.mass * (parked ? 40 : locked ? braking * 0.55 : brake > 0 ? braking * brake : rig.rolling) * dt; x = clamp(x, -most, most); }
       let y = tally[1] - side / this.give(state, across, arm);
       y = clamp(y, -limit * bite, limit * bite);
       x = clamp(x, -limit * 0.95, limit * 0.95);
@@ -344,14 +372,14 @@ export class WheeledPhysics {
     });
 
     // Bounded help, never a hand that holds it upright.
-    if (touching > 1 && !pulled && fast > 2) {
+    if (touching > 1 && !pulled && fast > 2 && !rig.skids) {
       const limit = h.grip * GRAVITY / fast, target = clamp(speed * Math.tan(state.steer - counter * 0.8) / rig.wheelbase, -limit, limit);
       state.angular.addScaledVector(bodyUp, clamp((target - state.angular.dot(bodyUp)) * h.stability * 5, -9, 9) * dt);
     }
     // A drift opens up to a point; past it the nose stops running away from the direction of travel.
     const yaw = state.angular.dot(bodyUp);
-    if (touching > 1 && fast > 2 && yaw * drift < 0) state.angular.addScaledVector(bodyUp, -yaw * smooth(Math.abs(drift), 0.35, 1) * 14 * dt);
-    if (!touching) {
+    if (touching > 1 && fast > 2 && yaw * drift < 0 && !rig.skids) state.angular.addScaledVector(bodyUp, -yaw * smooth(Math.abs(drift), 0.35, 1) * 14 * dt);
+    if (!touching && !craft) {
       v1.set(controls.pitch ?? 0, controls.yaw ?? 0, controls.roll ?? 0);
       const input = v1.lengthSq() > 0;
       if (input) state.angular.lerp(v1.multiplyScalar(3.6 * h.airControl).applyQuaternion(state.rotation), 1 - Math.exp(-5 * h.airControl * dt));
@@ -418,7 +446,7 @@ export class WheeledPhysics {
       if (props.autoStabilize !== false) this.righten(vehicle, state, up, 2.6 * dt, skip, filter);
       else vehicle.userData.vehicleToppled = true;
     }
-    const still = touching === rig.wheels.length && state.velocity.lengthSq() < 0.0016 && state.angular.lengthSq() < 0.0016 && !state.wheels.some(o => o.ground?.parent() && !o.ground.parent()!.isFixed());
+    const still = (touching === rig.wheels.length || state.craft.wet > 0.4) && state.velocity.lengthSq() < 0.0016 && state.angular.lengthSq() < 0.0016 && !state.wheels.some(o => o.ground?.parent() && !o.ground.parent()!.isFixed());
     state.stillTime = still && wasGrounded ? state.stillTime + dt : 0;
     if (state.stillTime > 0.4) { state.velocity.set(0, 0, 0); state.angular.set(0, 0, 0); }
     if (crash > CRASH_SPEED && state.crashLatch === 0) { state.crashLatch = 0.6; return true; }

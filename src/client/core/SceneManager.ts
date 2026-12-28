@@ -75,6 +75,7 @@ export class SceneManager {
   private pendingDeathScene: { config: DeathCubeEnvironmentConfig; reducedMotion: boolean; signature: string } | null = null;
   private deathSceneRefreshTimer: number | null = null;
   private renderScale = 1;
+  private still = false;
   private shadowCentre = new THREE.Vector3();
   private stillShadow: StillShadow | null = null;
   private frameMsAverage = 16.7;
@@ -457,8 +458,17 @@ export class SceneManager {
     this.cameraShaders.resize(width, height);
   }
 
+  /** A picture that is not moving is drawn once with every pixel of the screen. */
+  sharpen(on: boolean) {
+    if (this.still === on) return;
+    this.still = on;
+    const ratio = on ? Math.min(2, Math.max(1, window.devicePixelRatio || 1)) : this.renderScale;
+    if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
+  }
+
   /** Adjust only the 3D drawing buffer; DOM controls and HUD keep full resolution. */
   updateAdaptiveRenderScale(frameSeconds: number) {
+    if (this.still) return;
     if (!Number.isFinite(frameSeconds) || frameSeconds <= 0) return;
     const frameMs = Math.min(500, frameSeconds * 1000);
     this.frameMsAverage += (frameMs - this.frameMsAverage) * 0.18;

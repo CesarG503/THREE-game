@@ -1,0 +1,17 @@
+{
+  "uuid": "moto-historica",
+  "type": "motorbike",
+  "originalScale": { "x": 0.85, "y": 1.25, "z": 2.4 },
+  "logicProperties": {
+    "maxSpeed": 37.5,
+    "jumpForce": 13.25,
+    "seatHeight": 1.43,
+    "passengerSeatHeight": 1.71,
+    "seatOffsetZ": -0.12,
+    "passengerSeatOffsetZ": 0.91,
+    "maxConsumableUse": 143,
+    "consumableUse": 41,
+    "fuelConsumption": 2.3,
+    "unknownField": { "label": "sintético", "values": [7, 11] }
+  }
+}

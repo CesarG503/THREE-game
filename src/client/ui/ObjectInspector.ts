@@ -1,4 +1,4 @@
-import { VEHICLE_SURFACES } from "../vehicles/vehicleSurface"
+import { VEHICLE_SURFACES, WATER_SURFACE } from "../vehicles/vehicleSurface"
 import { portalGeometry } from "../editor/PortalSize"
 import { RANDOM_AREA, radiusGuide } from "../placement/RandomArea";
 import { randomAreaPanel, membership } from "./RandomAreaPanel";
@@ -1079,6 +1079,7 @@ export class ObjectInspector {
             const surface = this.vehicleSurfaceSelect = document.createElement('select');
             surface.style.cssText = 'background:#222; color:#fff; border:1px solid #444; border-radius:4px; padding:4px;';
             for (const [id, { name }] of Object.entries(VEHICLE_SURFACES)) surface.add(new Option(name, id));
+            surface.add(new Option(WATER_SURFACE.name, WATER_SURFACE.id));
             surface.onchange = () => this.updateVehicleSurface(surface.value);
             ground.appendChild(surface);
             section.appendChild(ground);
@@ -3179,12 +3180,20 @@ export class ObjectInspector {
         }
     }
 
+    setTraversable(target, traversable: boolean) {
+        const body = target.userData.rigidBody;
+        if (body?.isValid?.()) for (let i = 0; i < body.numColliders(); i++) body.collider(i).setSensor(traversable);
+    }
+
     updateVehicleSurface(surface) {
         for (const target of this.editTargets) {
-            const { vehicleSurface: _old, ...rest } = target.userData.logicProperties ?? {};
+            const { vehicleSurface: old, ...rest } = target.userData.logicProperties ?? {};
+            // Water is also crossed by people and cameras, which is what a traversable object already is everywhere.
+            if (old === WATER_SURFACE.id && surface !== old) delete rest.isTraversable;
             // Asphalt is what everything already is: nothing to store.
-            const next = surface === 'road' ? rest : { ...rest, vehicleSurface: surface };
+            const next = surface === 'road' ? rest : { ...rest, vehicleSurface: surface, ...(surface === WATER_SURFACE.id ? { isTraversable: true } : {}) };
             target.userData.logicProperties = Object.keys(next).length ? next : undefined;
+            if (surface === WATER_SURFACE.id || old === WATER_SURFACE.id) this.setTraversable(target, surface === WATER_SURFACE.id);
             this.game.broadcastObjectUpdate?.(target);
         }
     }

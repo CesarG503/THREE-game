@@ -1,0 +1,124 @@
+import { PART_SHAPES, VEHICLE_FAMILIES, VEHICLE_LIMITS, VEHICLE_SEATS, type PartShape, type Vec3, type VehicleCamera, type VehicleWheel } from "../../../../server/shared/vehicleContract";
+import type { ModelTreeNode } from "../../vehicles/VehicleModel";
+import { button, el, icon } from "../actors/actorUi";
+import { SEAT_NAMES } from "./vehicleChecks";
+import { fold, num, type Child } from "./vehicleUi";
+import { isSupport } from "./vehicleDraft";
+import { AID_COLORS } from "./VehicleStage";
+import type { VehicleStudio } from "./VehicleStudio";
+
+export const SHAPES: Record<PartShape, [string, string]> = {
+	box: ["Bloque", '<rect x="5" y="8" width="14" height="10" rx="1"/>'], cylinder: ["Cilindro", '<ellipse cx="12" cy="6" rx="6" ry="2.5"/><path d="M6 6v12c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V6"/>'], wedge: ["Cuña", '<path d="M4 18h16V7z"/>'], sphere: ["Esfera", '<circle cx="12" cy="12" r="7.5"/><ellipse cx="12" cy="12" rx="7.5" ry="2.6"/>'],
+	tube: ["Tubo", '<path d="M4 15 17 6l3 3L7 18z"/>'], panel: ["Panel", '<path d="m3 14 8-6 10 4-8 6z"/>'], profile: ["Perfil", '<path d="M4 18V11l5-1 3-4h5l3 5v7z"/>'], lathe: ["Torno", '<path d="M9 4h6l-1 5 4 5-2 6H8l-2-6 4-5z"/>'],
+};
+const STEP = 120;
+/** Names that programs write on their own say nothing to whoever builds. */
+const EMPTY_NAME = /^(?:(?:object|mesh|node|material|primitive|group|geometry|cube|cylinder|polysurface)[\s_.-]*\d*|gltf.*|sketchfab.*|root.*|scene.*|\d+|)$/i;
+
+interface Branch { node: ModelTreeNode; label: string; children: Branch[]; triangles: number }
+/** The pieces of the file as somebody would list them: no wrappers, and a readable name for each. */
+export function branches(tree: readonly ModelTreeNode[]): Branch[] {
+	const children = new Map<string | undefined, ModelTreeNode[]>(); for (const n of tree) { const list = children.get(n.parent); if (list) list.push(n); else children.set(n.parent, [n]); }
+	let count = 0;
+	const visit = (node: ModelTreeNode): Branch[] => {
+		const below = (children.get(node.ref) ?? []).flatMap(visit);
+		// An empty group around one thing, or around nothing, only adds a step.
+		if (!node.isMesh && below.length < 2) return below;
+		return [{ node, children: below, triangles: node.triangles + below.reduce((sum, b) => sum + b.triangles, 0), label: "" }];
+	};
+	const top = (children.get(undefined) ?? []).flatMap(visit), roots = top.length === 1 && !top[0].node.isMesh ? top[0].children : top;
+	const name = (list: Branch[]) => { for (const b of list) { const raw = b.node.name.replace(/[_.]+/g, " ").trim(); b.label = EMPTY_NAME.test(b.node.name) ? `${b.children.length ? "Grupo" : "Pieza"} ${++count}` : raw; name(b.children); } };
+	name(roots); return roots;
+}
+
+/** Left side: what the vehicle is made of. Lists are only built again when something in them changed, never for a movement of the handles. */
+export class VehicleOutline {
+	private search = "";
+	private limit = STEP;
+	private open = new Set<string>();
+	private built = new WeakMap<object, Branch[]>();
+	private kept: { key: string; nodes: HTMLElement } | null = null;
+	private ids = new WeakMap<object, number>();
+	private nextId = 0;
+	constructor(private studio: VehicleStudio) {}
+
+	private identity(thing: object) { let id = this.ids.get(thing); if (!id) this.ids.set(thing, id = ++this.nextId); return id; }
+	private list(key: string, make: () => HTMLElement) { if (this.kept?.key !== key) this.kept = { key, nodes: make() }; return this.kept.nodes; }
+	private item(kind: Parameters<VehicleStudio["select"]>[0], id: string, name: string, detail: string, mark: Node, extra?: Child, hover = false) {
+		const s = this.studio, on = s.selection?.kind === kind && s.selection.ids.includes(id);
+		const row = el("div", { class: `vv-item ${on ? "on" : ""}` }, el("button", { key: `${kind}:${id}`, attrs: { "aria-pressed": String(on) }, on: { click: (e: MouseEvent) => s.select(kind, id, e.shiftKey || e.ctrlKey), dblclick: () => s.frameSelection() } }, mark, el("span", {}, name), detail && el("small", {}, detail)), extra);
+		if (hover) { row.addEventListener("pointerenter", () => s.hint(kind as "part" | "node", id)); row.addEventListener("pointerleave", () => s.hint(null)); }
+		return row;
+	}
+	private dot(color: string) { const i = el("i", { class: "vv-dot" }); i.style.background = color; return i; }
+	private title(text: string, extra?: Child) { return el("div", { class: "vv-title" }, el("h2", {}, text), extra); }
+	private found(name: string) { return !this.search || name.toLowerCase().includes(this.search.toLowerCase()); }
+	private finder() { const input = el("input", { key: "search", class: "va-input", attrs: { type: "search", placeholder: "Buscar…", "aria-label": "Buscar parte" } }); input.value = this.search; input.addEventListener("input", () => { this.search = input.value; this.limit = STEP; this.studio.refresh(); }); return input; }
+
+	build(): Child[] {
+		const { area } = this.studio;
+		return area === "design" ? this.design() : area === "seats" ? this.seats() : area === "cameras" ? this.cameras() : this.rig();
+	}
+	private design(): Child[] {
+		const s = this.studio, d = s.definition, look = d.look, chosen = s.selection?.ids.join() ?? "";
+		if (look.kind === "parts") return [
+			this.title("Piezas", el("small", {}, `${look.parts.length} de ${VEHICLE_LIMITS.parts}`)),
+			fold("add-part", "Añadir pieza", "plus", el("div", { class: "vv-shapes" }, ...PART_SHAPES.map((shape) => { const b = el("button", { title: SHAPES[shape][0], key: `add-${shape}`, disabled: look.parts.length >= VEHICLE_LIMITS.parts, on: { click: () => { const id = s.draft.addPart(shape, [0, d.size[1] / 2 + 0.2, 0]); if (id) s.select("part", id); } } }); b.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">${SHAPES[shape][1]}</svg><span>${SHAPES[shape][0]}</span>`; return b; }))),
+			look.parts.length > 8 && this.finder(),
+			this.list(JSON.stringify(["parts", chosen, this.search, look.parts.map((p) => [p.id, p.name, p.shape, p.color, p.mirror])]), () => {
+				const names = new Map<string, number>(), seen = new Map<string, number>(); for (const p of look.parts) { const n = p.name || SHAPES[p.shape][0]; names.set(n, (names.get(n) ?? 0) + 1); }
+				return el("div", { class: "vv-items" }, ...look.parts.map((p) => { const n = p.name || SHAPES[p.shape][0], at = (seen.get(n) ?? 0) + 1; seen.set(n, at); return { p, name: names.get(n)! > 1 ? `${n} ${at}` : n }; }).filter(({ name }) => this.found(name)).map(({ p, name }) => this.item("part", p.id, name, p.mirror ? "×2" : "", this.dot(p.color), null, true)));
+			})];
+		if (look.kind === "glb") {
+			const tree = s.modelTree; let roots = tree.length ? this.built.get(tree) : []; if (!roots) this.built.set(tree, roots = branches(tree));
+			const wheels = new Set(d.wheels.map((w) => w.node)), rotors = new Set(d.rotors?.map((r) => r.node));
+			return [this.title("Partes del modelo", tree.length > 0 && el("small", {}, `${num(tree.reduce((a, n) => a + n.triangles, 0))} triángulos`)), s.loadError ? el("p", { class: "vv-note warn" }, s.loadError) : !s.modelReady && el("p", { class: "vv-hint" }, "Cargando el modelo…"), tree.length > 8 && this.finder(),
+				this.list(JSON.stringify(["tree", this.identity(tree), chosen, this.search, this.limit, [...this.open], look.hidden, look.names, [...wheels], [...rotors]]), () => {
+					const rows: HTMLElement[] = []; let more = 0;
+					const add = (b: Branch, depth: number) => {
+						const { ref, name } = b.node, label = look.names?.[ref] ?? b.label, folder = b.children.length > 0, hits = this.found(label) || this.found(name), open = !!this.search || this.open.has(ref) || (depth === 0 && roots!.length < 4);
+						if (hits) { if (rows.length >= this.limit) more++; else {
+							const off = look.hidden.includes(ref), role = wheels.has(ref) ? "rueda" : rotors.has(ref) ? "rotor" : "";
+							const fold = folder && !this.search ? button(open ? `Plegar ${label}` : `Desplegar ${label}`, () => { if (this.open.has(ref)) this.open.delete(ref); else this.open.add(ref); s.refresh(); }, { icon: open ? "chevron-down" : "chevron-right", iconOnly: true, class: "ghost small", key: `fold-${ref}` }) : null;
+							const row = this.item("node", ref, label, role || (folder ? String(b.children.length) : ""), icon(folder ? "folder" : "box", 14), el("span", { class: "vv-ends" }, fold, button(off ? `Mostrar ${label}` : `Ocultar ${label}`, () => s.hideNodes([ref], !off), { icon: off ? "eye-off" : "eye", iconOnly: true, class: "ghost small" })), true);
+							row.title = name && name !== label ? `En el archivo: ${name}` : ""; row.classList.toggle("off", off); row.style.paddingLeft = `${this.search ? 0 : depth * 12}px`; rows.push(row);
+						} }
+						if (open || this.search) for (const child of b.children) add(child, depth + 1);
+					};
+					for (const b of roots!) add(b, 0);
+					return el("div", { class: "vv-items" }, ...rows, more > 0 && button(`Mostrar ${Math.min(more, STEP)} más`, () => { this.limit += STEP; s.refresh(); }, { class: "ghost", key: "tree-more" }), tree.length > 0 && !rows.length && el("p", { class: "vv-hint" }, "Ninguna parte se llama así."));
+				})];
+		}
+		return [this.title("Modelo"), el("p", { class: "vv-hint" }, "Es la moto original de VIPER: se ajustan su tamaño y su manejo. Para cambiar pieza por pieza, empezá desde la Café Racer o abrí su modelo."), button("Abrir su modelo como GLB", () => void s.openGameModel("/assets/vehiculos/Motorbike.glb", d.name), { icon: "box", class: "wide" })];
+	}
+	private seats(): Child[] {
+		const s = this.studio, d = s.definition, original = d.look.kind === "motorbike" && !d.seats.length;
+		return [this.title("Asientos", el("small", {}, `${original ? 2 : d.seats.length} de 4`)), original ? el("p", { class: "vv-hint" }, "La moto original usa sus dos asientos de siempre.") : el("div", { class: "vv-items" }, ...d.seats.map((seat) => this.item("seat", seat.id, SEAT_NAMES[seat.id], seat.pose === "sit" ? "sentado" : "montado", this.dot(seat.id === "driver" ? "#5fe08a" : "#7db8ff")))),
+			d.seats.length < 4 && button(d.seats.length ? "Añadir asiento" : "Personalizar asientos", () => this.addSeat(), { icon: "plus", class: "wide", key: "add-seat" })];
+	}
+	private addSeat() { const s = this.studio, d = s.definition, id = VEHICLE_SEATS.find((x) => !d.seats.some((seat) => seat.id === x)); if (!id) return; const last = d.seats.at(-1), cabin = d.controller !== "motorbike"; s.draft.edit((x) => x.definition.seats.push({ id, pose: cabin ? "sit" : "ride", position: last ? cabin && d.seats.length % 2 ? [-last.position[0], last.position[1], last.position[2]] : [d.seats[0].position[0], last.position[1], last.position[2] + (cabin ? 0.85 : 0.42)] : [0, d.size[1] * (cabin ? -0.1 : 0.22), 0.1] })); s.select("seat", id); }
+	private cameras(): Child[] {
+		const s = this.studio, d = s.definition;
+		return [this.title("Cámaras", el("small", {}, `${d.cameras.length} de ${VEHICLE_LIMITS.cameras}`)), el("div", { class: "vv-items" }, ...d.cameras.map((c) => this.item("camera", c.id, c.name, c.kind === "chase" ? "sigue" : "fija", this.dot(AID_COLORS.cameras), button(s.through === c.id ? "Dejar de mirar" : `Mirar desde ${c.name}`, () => { s.select("camera", c.id); s.lookThrough(s.through === c.id ? null : c.id); }, { icon: s.through === c.id ? "eye-off" : "eye", iconOnly: true, class: "ghost small" })))),
+			!d.cameras.length && el("p", { class: "vv-hint" }, "Sin cámaras propias usa la del mapa."), d.cameras.length < VEHICLE_LIMITS.cameras && fold("add-camera", "Añadir cámara", "plus", el("div", { class: "vv-shapes three" }, ...CAMERA_PRESETS.map((p) => button(p.name, () => this.addCamera(p), { key: `cam-${p.name}`, class: "small" }))))];
+	}
+	private addCamera(preset: (typeof CAMERA_PRESETS)[number]) { const s = this.studio, d = s.definition; let n = 1; while (d.cameras.some((c) => c.id === `camara-${n}`)) n++; const id = `camara-${n}`, { name, make } = preset; s.draft.edit((x) => x.definition.cameras.push({ id, name, yaw: 0, ...make(d.size, d.seats[0]?.position ?? [0, d.size[1] * 0.2, 0]) })); s.select("camera", id); s.lookThrough(id); }
+	private rig(): Child[] {
+		const s = this.studio, d = s.definition, { look, controller, craft } = d, wheels = controller !== "boat" || d.wheels.length > 0;
+		return [this.title("Rig", el("small", {}, VEHICLE_FAMILIES[controller].name)), controller !== "motorbike" && el("div", { class: "vv-items" }, this.item("chassis", "chassis", craft?.kind === "hull" ? "Casco" : "Chasis", "choca", this.dot(AID_COLORS.chassis)), this.item("com", "com", "Centro de masa", "", this.dot(AID_COLORS.com)),
+				craft?.kind === "hull" && this.item("propeller", "propeller", "Hélice", "empuja", this.dot(AID_COLORS.rotors)), ...(d.rotors ?? []).map((r) => this.item("rotor", r.id, r.axis === "y" ? "Rotor principal" : r.axis === "z" ? "Hélice" : "Rotor de cola", r.node ? "del modelo" : "", this.dot(AID_COLORS.rotors)))),
+			(controller === "helicopter" || controller === "plane") && (d.rotors?.length ?? 0) < VEHICLE_LIMITS.rotors && button("Añadir rotor", () => this.addRotor(), { icon: "plus", class: "wide", key: "add-rotor" }),
+			wheels && this.title("Ruedas", el("small", {}, String(d.wheels.length))), look.kind === "motorbike" ? el("p", { class: "vv-hint" }, "Las ruedas de la moto original ya vienen en su modelo.") : d.wheels.length > 0 && el("div", { class: "vv-items" }, ...d.wheels.map((w) => this.item("wheel", w.id, wheelName(w, d.wheels), [isSupport(w) && "invisible", w.drive && controller === "wheeled" && "tracción", w.steer && "gira"].filter(Boolean).join(" · "), this.dot(AID_COLORS.wheels)))),
+			look.kind !== "motorbike" && controller !== "boat" && button("Añadir rueda", () => { const id = s.draft.addWheel(); if (id) s.select("wheel", id); }, { icon: "plus", class: "wide", key: "add-wheel", disabled: d.wheels.length >= VEHICLE_LIMITS.wheels }), look.kind === "glb" && controller !== "boat" && button("Buscar ruedas en el modelo", () => s.redetectWheels(), { icon: "search", class: "wide", key: "detect", disabled: !s.modelReady })];
+	}
+	private addRotor() {
+		const s = this.studio, d = s.definition, list = d.rotors ?? [], main = d.controller === "plane" ? "z" as const : "y" as const, axis = list.some((r) => r.axis === main) ? "x" as const : main; let n = 1; while (list.some((r) => r.id === `rotor-${n}`)) n++;
+		const position: Vec3 = axis === "y" ? [0, d.size[1] / 2, 0] : axis === "z" ? [0, 0, -d.size[2] / 2] : [0, d.size[1] * 0.2, d.size[2] / 2];
+		s.draft.edit((x) => { (x.definition.rotors ??= []).push({ id: `rotor-${n}`, axis, position, radius: axis === "y" ? Math.max(1, d.size[2] * 0.5) : 0.5, speed: 7 }); }); s.select("rotor", `rotor-${n}`);
+	}
+}
+const CAMERA_PRESETS: { name: string; make(size: Vec3, seat: Vec3): Omit<VehicleCamera, "id" | "name" | "yaw"> }[] = [
+	{ name: "Seguimiento", make: (s) => ({ kind: "chase", position: [0, 1.1, Math.min(14, Math.max(4, s[2] * 1.9))], pitch: -9, fov: 68 }) }, { name: "Cabina", make: (_, p) => ({ kind: "mount", position: [p[0], p[1] + 0.78, p[2] - 0.06], pitch: -4, fov: 80 }) }, { name: "Capó", make: (s) => ({ kind: "mount", position: [0, s[1] * 0.1, -s[2] * 0.22], pitch: -3, fov: 78 }) },
+	{ name: "Copiloto", make: (_, p) => ({ kind: "mount", position: [-p[0], p[1] + 0.78, p[2] - 0.06], pitch: -4, fov: 80, seat: "passenger" }) }, { name: "Cine", make: (s) => ({ kind: "mount", position: [-s[0] * 1.1, -s[1] * 0.1, s[2] * 0.75], pitch: -4, fov: 60 }) },
+];
+export function wheelName(wheel: VehicleWheel, wheels: VehicleWheel[]): string { if (isSupport(wheel)) return `Apoyo ${wheelName({ ...wheel, id: "" }, wheels).toLowerCase()}`; const mid = wheels.reduce((s, w) => s + w.position[2], 0) / (wheels.length || 1), z = wheel.position[2] - mid, x = wheel.position[0]; return `${Math.abs(z) < 0.1 ? "Central" : z < 0 ? "Delantera" : "Trasera"}${Math.abs(x) < 0.05 ? "" : x < 0 ? " izquierda" : " derecha"}`; }

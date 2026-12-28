@@ -37,7 +37,7 @@ export class ActorShots {
 	talk(uuid: string, shot: ActorShot | undefined) {
 		this.talking = uuid;
 		this.onRoute = false;
-		if (shot && !this.busy) this.director.play(shot, this.subjects(uuid), null); else this.director.stop();
+		if (shot && !this.busy && !(this.game.actorStudio?.isOpen && !this.game.actorStudio.showsShots)) this.director.play(shot, this.subjects(uuid), null); else this.director.stop();
 		this.game.actorSystem.poseForShot(uuid, shot?.emoteId ?? null);
 	}
 	endTalk() { if (this.talking) { this.talking = null; this.director.stop(); } }

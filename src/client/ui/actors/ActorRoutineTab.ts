@@ -42,6 +42,14 @@ export class ActorRoutineTab implements ActorPanelTab {
 	private placeSessions = new Map<string, EditSession<ActorPlace[]>>();
 	/** Something else is asking for a click on the map; the view from above waits for it. */
 	private otherPick = false;
+	private freeActive = false;
+	private focusTimer: ReturnType<typeof setTimeout> | null = null;
+	private resumeFocus: (() => void) | null = null;
+	private clearFocusResume() {
+		if (this.resumeFocus) window.removeEventListener("focus", this.resumeFocus);
+		if (this.focusTimer !== null) clearTimeout(this.focusTimer);
+		this.resumeFocus = null; this.focusTimer = null;
+	}
 
 	constructor(private ctx: ActorPanelContext) { this.checker = new RouteChecker(ctx.game.world); }
 
@@ -56,7 +64,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 		if (this.ctx.activeTab !== this.id) this.ctx.openTab(this.id); else this.ctx.refresh();
 		this.ctx.scrollTo(`point:${id}`);
 	}
-	reset() { this.closeDirector(); this.routineId = MAIN_ROUTINE_ID; this.pointId = this.actionId = this.menuFor = null; this.notice = ""; this.checker.clear(); this.routeSession = null; this.placeSessions.clear(); }
+	reset() { this.freeActive = false; this.clearFocusResume(); this.closeDirector(); this.routineId = MAIN_ROUTINE_ID; this.pointId = this.actionId = this.menuFor = null; this.notice = ""; this.checker.clear(); this.routeSession = null; this.placeSessions.clear(); }
 
 	/** What Actors Studio shows in its sequence bar. */
 	get focus() { return { routineId: this.routine.id, pointId: this.pointId, actionId: this.actionId }; }
@@ -135,6 +143,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 
 	// ---- from above ----
 	private get director() { return this.ctx.game.actorDirector; }
+	get routePoints(): THREE.Vector3[] { return this.routeSpots(); }
 	private routeSpots(): THREE.Vector3[] {
 		const { object } = this.ctx;
 		return [object.position.clone(), ...this.routine.points.flatMap((point) => { const spot = pointSpot(point, this.findObject); return spot ? [spot.at] : []; })];
@@ -158,6 +167,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 		this.ctx.refresh();
 	}
 	closeDirector() {
+		this.clearFocusResume();
 		if (!this.director?.active) return;
 		this.director.onChange = null;
 		this.director.close();
@@ -169,20 +179,44 @@ export class ActorRoutineTab implements ActorPanelTab {
 		if (this.ctx.object) this.ctx.refresh();
 	}
 	private directorDraw(): boolean {
+		return this.startFreeDraw(false);
+	}
+	get drawing() { return this.freeActive; }
+	drawFree(): boolean {
+		this.clearFocusResume();
+		const started = this.startFreeDraw(true);
+		this.freeActive = started;
+		return started;
+	}
+	private startFreeDraw(studio: boolean): boolean {
 		return this.ctx.overlay.pick({
 			free: true, standing: this.ctx.definition.scale,
 			hint: "Hacé clic en el suelo para sumar un punto. Arrastrá los números para moverlos.",
-			controls: () => this.directorControls(),
+			controls: () => studio ? [] : this.directorControls(),
 			onFloor: (at) => {
 				if (this.ctx.game.actorSystem.previewState.status !== "stopped") { this.ctx.game.actorSystem.stopPreview(); return; }
 				if (this.routine.points.length >= ACTOR_LIMITS.points) { this.notice = `Una ruta puede tener hasta ${ACTOR_LIMITS.points} puntos.`; this.ctx.refresh(); return; }
 				this.edit("Agregar punto", addPoint(this.ctx.definition, this.routine.id, { pos: { x: at.x, y: at.y, z: at.z } }));
 			},
 			onEnd: () => {
-				if (this.otherPick || !this.director?.active) return;
-				// Changing windows ends every gesture; coming back must not lose the view.
-				if (!document.hasFocus()) { window.addEventListener("focus", () => setTimeout(() => { if (this.director?.active && !this.ctx.overlay.picking && !this.directorDraw()) this.closeDirector(); }), { once: true }); return; }
-				this.closeDirector();
+				if (this.otherPick) return;
+				const active = () => studio ? this.freeActive && this.ctx.game.actorStudio?.isOpen : !!this.director?.active;
+				if (!active()) { this.freeActive = false; return; }
+				if (!document.hasFocus()) {
+					const tool = this.ctx.game.actorStudio?.tool;
+					this.clearFocusResume();
+					this.resumeFocus = () => {
+						this.resumeFocus = null;
+						this.focusTimer = setTimeout(() => {
+							this.focusTimer = null;
+							if (!active() || this.ctx.overlay.picking || (studio && this.ctx.game.actorStudio?.tool !== tool)) return;
+							if (!this.startFreeDraw(studio) && !studio) this.closeDirector();
+						}, 0);
+					};
+					window.addEventListener("focus", this.resumeFocus, { once: true });
+					return;
+				}
+				if (studio) this.freeActive = false; else this.closeDirector();
 			},
 		});
 	}
@@ -203,7 +237,11 @@ export class ActorRoutineTab implements ActorPanelTab {
 		const started = this.ctx.overlay.pick({ ...mode, onEnd: () => {
 			this.otherPick = false;
 			mode.onEnd?.();
-			if (this.director?.active) queueMicrotask(() => { if (this.director?.active && !this.ctx.overlay.picking) this.directorDraw(); });
+			if (this.director?.active || this.freeActive) queueMicrotask(() => {
+				if (this.ctx.overlay.picking) return;
+				if (this.director?.active) this.directorDraw();
+				else if (this.freeActive && this.ctx.game.actorStudio?.isOpen) this.startFreeDraw(true);
+			});
 		} });
 		if (!started) this.otherPick = false;
 		return started;
@@ -263,9 +301,10 @@ export class ActorRoutineTab implements ActorPanelTab {
 			definition.gait === "still" && routine.points.length ? el("div", { class: "va-note warn" }, "Está quieto: hace las acciones sin moverse. ", button("Que camine", () => this.edit("Cambiar movilidad", { ...definition, gait: "walk" }))) : null,
 			...blocked.map(({ leg, check }) => el("div", { class: "va-note warn" }, leg.label.includes("→") ? `El tramo ${leg.label} ${check.reason}. Mové un punto o agregá otro para rodearlo.` : `En ${leg.label}, ${check.reason}. Mové «Llega» o «Usa».`)),
 			...routine.points.map((point, index) => this.pointCard(point, index, issues, blocked.some((item) => item.leg.pointId === point.id), now)),
-			this.director && button(this.director.active ? "Volver a la vista normal" : "Editar ruta desde arriba", () => (this.director.active ? this.closeDirector() : this.openDirector()), { icon: "camera", class: `wide ${this.director.active ? "on" : "primary"}`, key: "director" }),
+			!game.actorStudio?.isOpen && button("Dirigir en 3D con Actors Studio", () => { game.actorStudio?.open(this.ctx.object.userData.uuid); game.actorStudio?.setTool("route"); }, { icon: "maximize", class: "wide primary", key: "studio-route" }),
+			this.director && button(this.director.active ? "Volver a la vista normal" : "Editar ruta desde arriba", () => game.actorStudio?.isOpen ? game.actorStudio.routeFromAbove?.() : (this.director.active ? this.closeDirector() : this.openDirector()), { icon: "camera", class: this.director.active ? "wide on" : "wide", key: "director" }),
 			!this.director?.active && el("div", { class: "va-row" },
-				button(routine.points.length ? "Seguir dibujando" : "Dibujar ruta", () => this.draw(), { icon: "edit", class: "wide", key: "draw" })),
+				button(routine.points.length ? "Seguir dibujando" : "Dibujar ruta", () => game.actorStudio?.isOpen ? game.actorStudio.setTool("route") : this.draw(), { icon: "edit", class: "wide", key: "draw" })),
 			button("Usar un objeto", () => this.addPlacePoint(), { icon: "box", class: "wide", key: "use-object" }),
 		];
 	}

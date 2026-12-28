@@ -975,7 +975,7 @@ export class Game {
 					}
 
 					if (this.actorStudio?.isOpen) {
-						this.actorStudio.pick(selectEditableObjectFromPointer(e)?.target);
+						this.actorStudio.pick(e);
 						return;
 					}
 

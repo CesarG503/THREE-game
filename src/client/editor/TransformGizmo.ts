@@ -36,6 +36,11 @@ function clampDimension(value: number) {
 }
 
 export class TransformGizmo {
+	space: "local" | "world" = "local";
+	setSpace(space: "local" | "world") {
+		this.space = space;
+		this.controls.setSpace(this.sessionMode === "curvature" || this.sessionMode === "scale" ? "local" : space);
+	}
 	game: any;
 	inspector: any;
 	controls: TransformControls;
@@ -262,7 +267,7 @@ export class TransformGizmo {
 		this.curvatureActive = mode === "curvature";
 		this.modeIndex = supported.indexOf(mode);
 		this.controls.setMode(mode === "curvature" ? "translate" : mode);
-		this.controls.setSpace("local");
+		this.controls.setSpace(mode === "curvature" || mode === "scale" ? "local" : this.space);
 		this.controls.setColors(...(this.curvatureActive ? (this.curvatureOriginEditing ? [0x48ddff, 0x48ddff, 0x48ddff, 0xffffff] : [0xffbd45, 0xffbd45, 0xffbd45, 0xffffff]) : [0xff4d4d, 0x4dff6d, 0x4d8dff, 0xffd84d]) as [number, number, number, number]);
 		this.syncProxyFromTarget(true);
 		this.inspector.syncCurvatureInputs?.();

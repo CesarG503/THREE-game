@@ -103,6 +103,7 @@ export class ActorWorldOverlay {
 		const options = { capture: true, signal: this.events.signal };
 		for (const type of ["pointerdown", "mousedown", "click"] as const) window.addEventListener(type, (event) => this.onCanvas(event as MouseEvent), options);
 	}
+	private get cut() { return this.game.actorStudio?.isOpen ? this.game.actorStudio.section : this.game.actorDirector; }
 	get isDragging() { return !!this.dragging; }
 	get picking() { return !!this.pickMode; }
 	get busyPicking() { return !!this.pickMode && !this.pickMode.free; }
@@ -169,6 +170,7 @@ export class ActorWorldOverlay {
 	}
 	private onCanvas(event: MouseEvent) {
 		if (event.button !== 0 || event.target !== this.game.sceneManager.renderer.domElement) return;
+		if (this.game.actorStudio?.isOpen && (event.altKey || this.game.actorStudio.camera?.navigating)) return;
 		if (!this.pickMode) { this.selectActorUnder(event); return; }
 		event.preventDefault();
 		event.stopImmediatePropagation();
@@ -179,7 +181,7 @@ export class ActorWorldOverlay {
 			const hit = this.objectUnder();
 			if (hit) reason = mode.onObject(hit) || ""; else reason = "Hacé clic sobre un objeto que hayas construido";
 		} else {
-			const from = this.game.actorDirector?.floorRay(ray) ?? ray;
+			const from = this.cut?.floorRay(ray) ?? ray;
 			const floor = mode.standing ? pickStandable(this.game.world, from, mode.standing) : pickFloor(this.game.world, from);
 			if (floor.point) mode.onFloor?.(floor.point); else reason = floor.reason;
 		}
@@ -188,12 +190,13 @@ export class ActorWorldOverlay {
 	}
 
 	/** The map object under the pointer. Guide lines and the reach of a light are drawn, but they are not there to be clicked. */
+	objectAt(event: MouseEvent): THREE.Object3D | null { this.rayAt(event); return this.objectUnder(); }
 	private objectUnder(): THREE.Object3D | null {
 		for (const { object: hit } of this.raycaster.intersectObjects(this.game.sceneManager.scene.children, true)) {
 			if (hit.userData.ignoreRaycast || !(hit as THREE.Mesh).isMesh) continue;
 			let object: THREE.Object3D | null = hit;
 			while (object && !object.userData.isEditableMapObject) object = object.parent;
-			if (object && !this.game.actorDirector?.isCutAway(object)) return object;
+			if (object && !this.cut?.isCutAway(object)) return object;
 		}
 		return null;
 	}
@@ -222,7 +225,7 @@ export class ActorWorldOverlay {
 		const node = el("button", { class: "va-mark" });
 		const handle = () => this.nodes.get(id)?.handle;
 		node.addEventListener("pointerdown", (event) => {
-			if (event.button !== 0) return;
+			if (event.button !== 0 || (this.game.actorStudio?.isOpen && (event.altKey || this.game.actorStudio.camera?.navigating))) return;
 			event.stopPropagation();
 			this.dragging = { id, x: event.clientX, y: event.clientY, moved: false, last: null };
 			node.setPointerCapture(event.pointerId);
@@ -232,7 +235,7 @@ export class ActorWorldOverlay {
 			if (drag?.id !== id || !current?.onDrag || this.busyPicking) return;
 			if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < DRAG_PIXELS) return;
 			drag.moved = true;
-			const ray = this.rayAt(event), floor = pickFloor(this.game.world, this.game.actorDirector?.floorRay(ray) ?? ray);
+			const ray = this.rayAt(event), floor = pickFloor(this.game.world, this.cut?.floorRay(ray) ?? ray);
 			node.classList.toggle("bad", !floor.point);
 			if (floor.point) { drag.last = floor.point; current.onDrag(floor.point, false); }
 		});

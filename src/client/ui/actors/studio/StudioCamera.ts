@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { axisAngles, fitBox, type StudioAxis, type Insets } from "./studioViews";
 import { ActorShotDirector } from "../../../camera/ActorShotDirector";
 import { createCameraRaycast } from "../../../camera/CameraRaycast";
 
@@ -8,8 +9,10 @@ export interface StudioCameraSettings {
 	/** Metres per second. */
 	speed: number;
 	sensitivity: number;
-	/** W and S go where the camera looks instead of staying at the same height. */
-	followLook: boolean;
+	/** W and S keep the height instead of going where the camera looks. */
+	level: boolean;
+	/** Eases in and out of the movement for an instant. */
+	smooth: boolean;
 	/** Stops at walls instead of flying through them. */
 	solid: boolean;
 }
@@ -30,7 +33,7 @@ const WHEEL_TAU = 0.09;
 /** Seconds a wall in between takes to bring the camera closer. */
 const WALL_TAU = 0.05;
 const FOLLOW_TAU = 0.12;
-const FAST = 3;
+const FAST = 4;
 const EMPTY_DISTANCE = 10;
 const MIN_ORBIT = 1;
 const MAX_ORBIT = 60;
@@ -38,6 +41,7 @@ const LENS_RADIUS = 0.35;
 /** Degrees tried around the character, closest to the current view first. */
 const FOCUS_TURNS = [0, 30, -30, 60, -60, 90, -90, 135, -135, 180];
 const MOVE_KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE"];
+const ARROWS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 const UP = new THREE.Vector3(0, 1, 0);
 const { clamp } = THREE.MathUtils;
 
@@ -46,7 +50,7 @@ const { clamp } = THREE.MathUtils;
  * only receives them: a shot being previewed may move the scene camera, and nothing of that comes back here.
  */
 export class StudioCamera {
-	readonly settings: StudioCameraSettings = { speed: 8, sensitivity: 1, followLook: false, solid: false };
+	readonly settings: StudioCameraSettings = { speed: 8, sensitivity: 1, level: false, smooth: true, solid: false };
 	onChange: (() => void) | null = null;
 	private camera: THREE.PerspectiveCamera;
 	private canvas: HTMLCanvasElement;
@@ -68,12 +72,17 @@ export class StudioCamera {
 	private blend: { position: THREE.Vector3; quaternion: THREE.Quaternion; elapsed: number; seconds: number } | null = null;
 
 	private keys = new Set<string>();
+	private touchKeys = new Set<string>();
 	private velocity = new THREE.Vector3();
 	/** Wheel travel still to be covered. */
 	private pending = new THREE.Vector3();
 	private gesture: { kind: "look" | "pan" | "orbit"; pointer: number; x: number; y: number; depth: number; pivot: THREE.Vector3; reach: number } | null = null;
 	private swallowClick = false;
 	private insets = { left: 0, right: 0, top: 0, bottom: 0 };
+	private free: Insets = { left: 0, right: 0, top: 0, bottom: 0 };
+	private currentAxis: StudioAxis | null = null;
+	private freePose: { position: THREE.Vector3; yaw: number; pitch: number } | null = null;
+	private releasedPointer: number | null = null;
 	private hidden: { model: THREE.Object3D; visible: boolean } | null = null;
 
 	constructor(private game: any, private hooks: Hooks) {
@@ -83,7 +92,10 @@ export class StudioCamera {
 	}
 	get active() { return this.saved !== null; }
 	get mode() { return this.currentMode; }
-	get navigating() { return !!this.gesture || MOVE_KEYS.some((key) => this.keys.has(key)); }
+	get navigating() { return !!this.gesture || [...MOVE_KEYS, ...ARROWS].some((key) => this.keys.has(key) || this.touchKeys.has(key)); }
+	get flying() { return this.gesture?.kind === "look"; }
+	get axis() { return this.currentAxis; }
+	get yawPitch() { return { yaw: this.yaw, pitch: this.pitch }; }
 
 	// ---- life ----
 	open() {
@@ -94,6 +106,8 @@ export class StudioCamera {
 			near: camera.near, far: camera.far, zoom: camera.zoom, view: camera.view ? { ...camera.view } : null,
 		};
 		this.currentMode = "free";
+		this.currentAxis = null;
+		this.freePose = null;
 		this.suspended = false;
 		this.position.copy(camera.position);
 		this.takeAngles(camera.quaternion);
@@ -167,6 +181,7 @@ export class StudioCamera {
 		if (!width || !height) return;
 		this.camera.setViewOffset(width, height, (insets.right - insets.left) / 2, (insets.bottom - insets.top) / 2, width, height);
 	}
+	setFree(insets: Insets) { this.free = { ...insets }; }
 
 	// ---- settings ----
 	configure(patch: Partial<StudioCameraSettings>) {
@@ -176,9 +191,10 @@ export class StudioCamera {
 	}
 	private accept(patch: any) {
 		const { settings } = this;
-		if (Number.isFinite(patch?.speed)) settings.speed = clamp(patch.speed, 0.5, 60);
+		if (Number.isFinite(patch?.speed)) settings.speed = clamp(patch.speed, 0.2, 200);
 		if (Number.isFinite(patch?.sensitivity)) settings.sensitivity = clamp(patch.sensitivity, 0.2, 4);
-		if (typeof patch?.followLook === "boolean") settings.followLook = patch.followLook;
+		if (typeof patch?.level === "boolean") settings.level = patch.level;
+		if (typeof patch?.smooth === "boolean") settings.smooth = patch.smooth;
 		if (typeof patch?.solid === "boolean") settings.solid = patch.solid;
 	}
 
@@ -188,6 +204,8 @@ export class StudioCamera {
 		if (mode !== "free" && !subject) return false;
 		if (mode === this.currentMode) return true;
 		this.afterRender();
+		this.currentAxis = null;
+		this.freePose = null;
 		if (mode === "free") { this.toFree(); return true; }
 		this.startBlend();
 		this.stopTravel();
@@ -211,6 +229,11 @@ export class StudioCamera {
 		const subject = this.hooks.subject();
 		if (!subject) return false;
 		if (this.currentMode === "pov") this.toFree();
+		if (this.currentAxis) {
+			const half = subject.height * 0.3;
+			this.frameBox(new THREE.Box3(subject.position.clone().add(new THREE.Vector3(-half, 0, -half)), subject.position.clone().add(new THREE.Vector3(half, subject.height, half))));
+			return true;
+		}
 		this.startBlend();
 		this.stopTravel();
 		this.target.copy(this.chest(subject));
@@ -219,6 +242,47 @@ export class StudioCamera {
 		this.distance = this.room(subject, this.wantedDistance);
 		this.placeAround();
 		return true;
+	}
+	private pivot() {
+		const subject = this.hooks.subject();
+		if (subject) {
+			const point = this.chest(subject), local = point.clone().sub(this.position).applyQuaternion(this.rotation().invert());
+			const projected = point.clone().project(this.camera);
+			if (local.z < 0 && Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1) return point;
+		}
+		const rect = this.canvas.getBoundingClientRect();
+		const ray = this.rayAt(rect.left + rect.width / 2, rect.top + rect.height / 2);
+		return ray.at(this.surfaceAt(ray), new THREE.Vector3());
+	}
+	setAxis(axis: StudioAxis) {
+		if (this.currentMode !== "free") { this.position.copy(this.camera.position); this.takeAngles(this.camera.quaternion); this.toFree(); }
+		const pivot = this.pivot();
+		if (!this.currentAxis) this.freePose = { position: this.position.clone(), yaw: this.yaw, pitch: this.pitch };
+		this.startBlend(); this.stopTravel();
+		const distance = Math.max(this.position.distanceTo(pivot), axis === "top" || axis === "bottom" ? 14 : 8);
+		({ yaw: this.yaw, pitch: this.pitch } = axisAngles(axis, this.yaw, MAX_PITCH));
+		this.position.copy(pivot).addScaledVector(this.forward(), -distance);
+		this.currentAxis = axis; this.onChange?.();
+	}
+	/** Back from an axis view to where the creator was. Already looking freely, nothing moves. */
+	perspective(): boolean {
+		if (!this.currentAxis) return false;
+		const pivot = this.pivot(), saved = this.freePose;
+		this.startBlend(); this.stopTravel();
+		if (saved) { this.position.copy(saved.position); this.yaw = saved.yaw; this.pitch = saved.pitch; }
+		else { const distance = this.position.distanceTo(pivot); this.yaw += Math.PI / 4; this.pitch = -Math.PI / 6; this.position.copy(pivot).addScaledVector(this.forward(), -distance); }
+		this.freePose = null; this.currentAxis = null; this.onChange?.();
+		return !!saved;
+	}
+	frameBox(box: THREE.Box3, options: { pitch?: number; minimum?: number } = {}) {
+		if (box.isEmpty()) return;
+		if (this.currentMode !== "free") this.toFree();
+		this.startBlend(); this.stopTravel();
+		if (options.pitch !== undefined && !this.currentAxis) this.pitch = clamp(options.pitch, -MAX_PITCH, MAX_PITCH);
+		const { width, height } = this.canvas.getBoundingClientRect();
+		if (!width || !height) return;
+		this.camera.updateProjectionMatrix();
+		this.position.copy(fitBox(box, this.rotation(), this.camera, width, height, this.free, clamp(options.minimum ?? 2, 2, 900)).position);
 	}
 	private chest(subject: StudioSubject) { return subject.position.clone().addScaledVector(UP, subject.height * 0.55); }
 	/** The direction closest to the current one from which the character can be seen whole. */
@@ -333,18 +397,19 @@ export class StudioCamera {
 		camera.updateMatrixWorld();
 	}
 	private travel(dt: number) {
-		const held = (key: string) => Number(this.keys.has(key));
-		const right = held("KeyD") - held("KeyA"), ahead = held("KeyW") - held("KeyS"), up = held("KeyE") - held("KeyQ");
+		const held = (key: string) => Number(this.keys.has(key) || this.touchKeys.has(key));
+		const right = held("KeyD") - held("KeyA") + held("ArrowRight") - held("ArrowLeft"), ahead = held("KeyW") - held("KeyS") + held("ArrowUp") - held("ArrowDown"), up = held("KeyE") - held("KeyQ");
 		const wanted = new THREE.Vector3();
 		if (right || ahead || up) {
-			const forward = this.settings.followLook ? this.forward() : new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+			let forward = this.settings.level ? new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)) : this.forward();
+			if (Math.abs(this.pitch) > THREE.MathUtils.degToRad(80) && (this.currentAxis === "top" || this.currentAxis === "bottom")) forward = new THREE.Vector3(0, 1, 0).applyQuaternion(this.rotation()).setY(0).normalize();
 			wanted.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).multiplyScalar(right).addScaledVector(forward, ahead).addScaledVector(UP, up);
 			const fast = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
 			if (wanted.lengthSq() > 1e-8) wanted.normalize().multiplyScalar(this.settings.speed * (fast ? FAST : 1));
 		}
 		// The exact travel of an exponential approach, so every frame rate covers the same ground.
-		const tau = wanted.lengthSq() ? START_TAU : STOP_TAU, decay = Math.exp(-dt / tau);
-		const step = wanted.clone().multiplyScalar(dt).addScaledVector(this.velocity.clone().sub(wanted), tau * (1 - decay));
+		const tau = wanted.lengthSq() ? START_TAU : STOP_TAU, decay = this.settings.smooth ? Math.exp(-dt / tau) : 0;
+		const step = wanted.clone().multiplyScalar(dt).addScaledVector(this.velocity.clone().sub(wanted), this.settings.smooth ? tau * (1 - decay) : 0);
 		this.velocity.lerp(wanted, 1 - decay);
 		if (this.velocity.lengthSq() < 1e-6 && !wanted.lengthSq()) this.velocity.set(0, 0, 0);
 		const share = 1 - Math.exp(-dt / WHEEL_TAU);
@@ -378,7 +443,9 @@ export class StudioCamera {
 
 	// ---- input ----
 	releaseInput() {
+		if (this.gesture?.kind === "look") this.releasedPointer = this.gesture.pointer;
 		this.keys.clear();
+		this.touchKeys.clear();
 		this.stopTravel();
 		this.endGesture();
 	}
@@ -401,11 +468,15 @@ export class StudioCamera {
 	private surfaceAt(ray: THREE.Ray): number { return createCameraRaycast(this.game)?.(ray.origin, ray.direction, 500) ?? EMPTY_DISTANCE; }
 
 	private onKeyDown = (event: KeyboardEvent) => {
-		const moves = MOVE_KEYS.includes(event.code);
-		if (this.suspended || (!moves && !/^Shift/.test(event.code)) || event.ctrlKey || event.metaKey || this.typing()) return;
+		if (event.code === "Escape") { this.releaseInput(); return; }
+		const moves = MOVE_KEYS.includes(event.code), arrow = ARROWS.includes(event.code), shift = /^Shift/.test(event.code);
+		const target = event.target as HTMLElement | null;
+		const panel = !!target?.closest?.("#viper-actor-studio, #viper-actor-overlay, input, textarea, select, [contenteditable=true]");
+		if (this.suspended || event.ctrlKey || event.metaKey || this.typing() || panel || (!arrow && !shift && !(moves && this.flying))) return;
+		if (shift && !this.flying && !ARROWS.some((key) => this.keys.has(key))) { this.keys.add(event.code); return; }
 		this.consume(event);
 		this.keys.add(event.code);
-		if (!moves || event.repeat) return;
+		if (!moves && !arrow) return;
 		if (this.currentMode !== "free") {
 			this.position.copy(this.camera.position);
 			this.takeAngles(this.camera.quaternion);
@@ -413,9 +484,10 @@ export class StudioCamera {
 		} else this.interruptBlend();
 	};
 	/** For fingers: the same as holding the key. */
-	press(code: string, on: boolean) { if (on && !this.suspended) { this.interruptBlend(); this.keys.add(code); } else this.keys.delete(code); }
+	press(code: string, on: boolean) { if (on && !this.suspended) { this.interruptBlend(); this.touchKeys.add(code); } else this.touchKeys.delete(code); }
 	private onPointerDown = (event: PointerEvent) => {
 		this.swallowClick = false;
+		this.releasedPointer = null;
 		if (this.suspended || event.target !== this.canvas) return;
 		if (this.gesture) { this.consume(event); return; }
 		const kind = event.button === 2 ? "look" : event.button === 1 ? "pan" : event.button === 0 && event.altKey ? "orbit" : null;
@@ -429,13 +501,11 @@ export class StudioCamera {
 		let depth = 0;
 		if (kind === "pan") depth = this.surfaceAt(ray) * ray.direction.dot(this.forward());
 		if (kind === "orbit") {
-			const subject = this.hooks.subject();
-			if (subject) pivot.copy(this.chest(subject));
-			else pivot.copy(this.position).addScaledVector(this.forward(), this.surfaceAt(new THREE.Ray(this.position.clone(), this.forward())));
+			pivot.copy(this.pivot());
 		}
 		// Seen without a wall in between, it stays that way while it turns; from outside a building it does not jump in.
 		let reach = 0;
-		if (kind === "orbit" && this.hooks.subject() && this.currentMode === "free") {
+		if (kind === "orbit" && this.hooks.subject() && pivot.distanceTo(this.chest(this.hooks.subject()!)) < 1e-6 && this.currentMode === "free") {
 			const away = this.position.clone().sub(pivot), length = away.length();
 			if (length > MIN_ORBIT && this.room(this.hooks.subject()!, length, away.normalize()) >= length - 0.01) reach = length;
 		}
@@ -452,6 +522,12 @@ export class StudioCamera {
 		const dx = locked ? event.movementX : event.clientX - gesture.x, dy = locked ? event.movementY : event.clientY - gesture.y;
 		gesture.x = event.clientX;
 		gesture.y = event.clientY;
+		if ((dx || dy) && gesture.kind !== "pan" && this.currentAxis) {
+			// From here on it is a view of its own, and the one from before is no longer what "perspective" means.
+			this.currentAxis = null;
+			this.freePose = null;
+			this.onChange?.();
+		}
 		if (gesture.kind === "pan") this.pan(dx, dy, gesture.depth);
 		else {
 			const angle = RADIANS_PER_PIXEL * this.settings.sensitivity;
@@ -487,25 +563,30 @@ export class StudioCamera {
 		this.position.copy(pivot).add(offset);
 	}
 	private onPointerUp = (event: PointerEvent) => {
-		if (!this.gesture || event.pointerId !== this.gesture.pointer) return;
+		if (!this.gesture || event.pointerId !== this.gesture.pointer) {
+			if (event.pointerId === this.releasedPointer) this.consume(event);
+			return;
+		}
 		this.consume(event);
+		if (this.gesture.kind === "look") { for (const key of MOVE_KEYS) this.keys.delete(key); this.velocity.set(0, 0, 0); }
 		this.endGesture();
 		this.onChange?.();
 	};
 	private onMouse = (event: MouseEvent) => {
 		if (this.suspended) return;
-		if (this.gesture || (this.swallowClick && event.type !== "mousemove")) this.consume(event);
+		if (this.gesture || (this.releasedPointer !== null && event.type === "auxclick" && event.target === this.canvas) || (this.swallowClick && event.type !== "mousemove")) this.consume(event);
 		if (event.type === "click") this.swallowClick = false;
 	};
-	private onContextMenu = (event: Event) => { if (!this.suspended && event.target === this.canvas) this.consume(event); };
+	private onContextMenu = (event: Event) => { if (event.target === this.canvas) this.consume(event); };
 	private onWheel = (event: WheelEvent) => {
 		if (this.suspended || event.target !== this.canvas) return;
 		this.consume(event);
-		if (this.hooks.blocked(event) || this.currentMode === "pov") return;
+		if (this.hooks.blocked(event)) return;
 		const pixels = event.deltaY * (event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? 800 : 1);
 		const notches = clamp(pixels / 100, -3, 3);
 		if (!notches) return;
-		if (this.currentMode === "free" && (this.gesture?.kind === "look" || this.navigating)) { this.configure({ speed: this.settings.speed * 1.15 ** -notches }); return; }
+		if (this.flying || ARROWS.some((key) => this.keys.has(key))) { this.configure({ speed: this.settings.speed * 1.15 ** -notches }); return; }
+		if (this.currentMode === "pov") return;
 		if (this.currentMode !== "free") { this.wantedDistance = clamp(this.wantedDistance * 1.12 ** notches, MIN_ORBIT, MAX_ORBIT); return; }
 		this.interruptBlend();
 		const ray = this.rayAt(event.clientX, event.clientY);

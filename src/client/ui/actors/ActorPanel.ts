@@ -1,3 +1,4 @@
+import type * as THREE from "three";
 import { ACTOR_LIMITS, ACTOR_OBJECT_TYPE, normalizeActor, type ActorDefinition } from "../../../../server/shared/actorContract";
 import { createActorEditor, type EditSession } from "./actorEditing";
 import { ActorPortrait } from "./ActorPortrait";
@@ -219,7 +220,10 @@ export class ActorPanel implements ActorPanelContext {
 	showRoutine(pointId: string | null, actionId: string | null) { this.routine.show(pointId, actionId); }
 	showConversation(conversationId: string, nodeId: string) { this.talk.show(conversationId); this.scrollTo(`node:${nodeId}`); }
 	setRoutine(id: string) { this.routine.setRoutine(id); }
-	drawRoute() { this.openTab("routine"); this.routine.draw(); }
+	get routePoints(): THREE.Vector3[] { return this.routine.routePoints; }
+	drawRoute() { this.openTab("routine"); if (this.docked) { this.routine.drawFree(); this.refresh(); } else this.routine.draw(); }
+	/** Drawing a route from inside Actors Studio, also while it waits for another click. */
+	get drawing() { return this.routine.drawing; }
 	pickPlace() { this.openTab("routine"); this.routine.addPlacePoint(); }
 	openRouteView() { this.active = "routine"; this.routine.openDirector(); }
 	closeRouteView() { this.routine.closeDirector(); }

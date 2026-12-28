@@ -33,16 +33,17 @@ function setup() {
 }
 function travel(fps) {
   const { camera, studio } = setup(); const initial = camera.position.clone();
+  event('pointerdown', { button: 2 });
   event('keydown', { code: 'KeyW' });
   for (let n = 0; n < fps; n++) studio.update(1 / fps);
   event('keyup', { code: 'KeyW' });
   for (let n = 0; n < fps; n++) studio.update(1 / fps);
   const result = camera.position.clone().sub(initial); studio.close(); return result;
 }
-test('movement is frame independent and horizontal, and stops', () => {
+test('movement follows the view, is frame independent, and stops', () => {
   const values = [30, 60, 144].map(travel);
-  for (const value of values) { assert.ok(Math.abs(value.y) < 1e-8); assert.ok(value.distanceTo(values[0]) < 0.01); }
-  const { camera, studio } = setup(); event('keydown', { code: 'KeyW' }); studio.update(0.1); event('keyup', { code: 'KeyW' });
+  for (const value of values) { assert.ok(value.y < 0); assert.ok(value.distanceTo(values[0]) < 0.01); }
+  const { camera, studio } = setup(); event('pointerdown', { button: 2 }); event('keydown', { code: 'KeyW' }); studio.update(0.1); event('keyup', { code: 'KeyW' });
   for (let i = 0; i < 100; i++) studio.update(0.1);
   const stopped = camera.position.clone(); studio.update(0.1); assert.ok(camera.position.distanceTo(stopped) < 1e-8); studio.close();
 });
@@ -87,7 +88,7 @@ test('orbit and follow keep the character at the same distance, and flying from 
   const chest = () => subject.position.clone().add(new THREE.Vector3(0, subject.height * 0.55, 0)), distance = camera.position.distanceTo(chest());
   for (let i = 0; i < 200; i++) { subject.position.x += 0.03; subject.yaw += 0.1; studio.update(1 / 60); }
   assert.ok(Math.abs(camera.position.distanceTo(chest()) - distance) < 0.4); const at = camera.position.clone();
-  event('keydown', { code: 'KeyD' }); studio.update(1 / 60); assert.equal(studio.mode, 'free'); assert.ok(camera.position.distanceTo(at) < 0.2); studio.close();
+  event('pointerdown', { button: 2 }); event('keydown', { code: 'KeyD' }); studio.update(1 / 60); assert.equal(studio.mode, 'free'); assert.ok(camera.position.distanceTo(at) < 0.2); studio.close();
 });
 test.after(async () => { await server.close(); });
 
@@ -97,4 +98,29 @@ test('suspension restores the studio pose and POV visibility is scoped to render
   assert.equal(studio.update(0.1), false); studio.resume(); studio.update(0.016); assert.ok(camera.position.distanceTo(studioPosition) < 1e-9);
   assert.equal(studio.setMode('pov'), true); studio.update(0.1); studio.beforeRender(); assert.equal(subject.model.visible, false);
   studio.afterRender(); assert.equal(subject.model.visible, true); studio.beforeRender(); studio.close(); assert.equal(subject.model.visible, true);
+});
+
+
+test('flight requires right button and release forgets movement', () => {
+  const { camera, studio } = setup(); const start = camera.position.clone();
+  assert.equal(event('keydown', { code: 'KeyW' }).prevented, undefined); studio.update(0.1); assert.ok(camera.position.equals(start));
+  event('pointerdown', { button: 2 }); event('keydown', { code: 'KeyW', repeat: true }); studio.update(0.1); assert.ok(camera.position.y < start.y);
+  event('pointerup', { button: 2 }); const stopped = camera.position.clone(); studio.update(0.1); assert.ok(camera.position.equals(stopped));
+  event('pointerdown', { button: 2 }); studio.update(0.1); assert.ok(camera.position.equals(stopped)); studio.close();
+});
+test('diagonal movement is normalized and smooth false stops immediately', () => {
+  function move(diagonal) { const { camera, studio } = setup(); studio.configure({ smooth: false }); const start = camera.position.clone(); event('pointerdown', { button: 2 }); event('keydown', { code: 'KeyW' }); if (diagonal) event('keydown', { code: 'KeyD' }); studio.update(0.1); const distance = camera.position.distanceTo(start); event('keyup', { code: 'KeyW' }); event('keyup', { code: 'KeyD' }); const stopped = camera.position.clone(); studio.update(0.1); assert.ok(camera.position.equals(stopped)); studio.close(); return distance; }
+  assert.ok(Math.abs(move(false) - move(true)) < 1e-8);
+});
+test('axis views restore free pose and rotation clears axis', () => {
+  const { studio } = setup(); const pose = studio.pose(); studio.setAxis('top'); studio.update(1); studio.setAxis('front'); studio.update(1); assert.equal(studio.perspective(), true); studio.update(1); assert.ok(studio.pose().position.distanceTo(pose.position) < 1e-8); assert.ok(studio.pose().quaternion.angleTo(pose.quaternion) < 1e-7);
+  studio.setAxis('top'); event('pointerdown', { button: 2 }); event('pointermove', { clientX: 520 }); assert.equal(studio.axis, null); studio.close();
+});
+test('frameBox fits all corners inside the free area', () => {
+  const { camera, studio } = setup(); studio.setInsets({ left: 100, right: 200, top: 20, bottom: 30 }); studio.setFree({ left: 300, right: 120, top: 100, bottom: 80 });
+  const box = new THREE.Box3(new THREE.Vector3(-5, -2, -3), new THREE.Vector3(8, 6, 4)); studio.frameBox(box); studio.update(1);
+  for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) { const p = new THREE.Vector3(x, y, z).project(camera); assert.ok(p.x >= -0.5 - 1e-7 && p.x <= 0.8 + 1e-7 && p.y >= -0.8 - 1e-7 && p.y <= 0.75 + 1e-7, p.toArray()); } studio.close();
+});
+test('offscreen subject is not used as orbit pivot', () => {
+  const { camera, studio, subject } = setup(); subject.position.set(1000, 0, 0); const before = camera.position.clone(); event('pointerdown', { button: 0, altKey: true }); event('pointermove', { clientX: 510 }); studio.update(0); assert.ok(camera.position.distanceTo(before) < 1); studio.close();
 });

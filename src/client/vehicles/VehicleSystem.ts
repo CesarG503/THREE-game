@@ -523,6 +523,7 @@ export class VehicleSystem {
 
     this.tireTracks.update(dt);
     const exposed = this.bikes.filter(bike => !(recovering && bike === this.mounted) && !this.recoverySensors.has(bike));
+    if (this.awaited?.size) this.settle();
     this.durability.update(exposed, dt);
     this.damageEffects.update(this.bikes, dt);
     this.speedTrails.update(this.bikes, dt, this.game.cameraController?.camera);
@@ -1296,10 +1297,19 @@ export class VehicleSystem {
     if (!operationOf(bike) || !state.operation) return;
     receiveOperation(bike, state.operation); this.body.receiveDoors(bike, state.operation.doors);
   }
+  /** What the room told of vehicles that were not here yet. */
+  private awaited = new Map<string, any>();
+  private awaitedBy = '';
+  private await(state: any) { const me = this.game.networkManager?.playerId ?? ''; if (me !== this.awaitedBy) { this.awaited.clear(); this.awaitedBy = me; } if (this.awaited.size < 256) this.awaited.set(state.uuid, state); }
+  private settle() {
+    if (this.awaitedBy !== (this.game.networkManager?.playerId ?? '')) { this.awaited.clear(); return; }
+    for (const bike of this.bikes) { const state = this.awaited.get(bike.userData.uuid); if (!state || !bike.userData.rigidBody?.isValid()) continue; this.awaited.delete(state.uuid); if (state.position) this.receivePark('', state); else this.receiveDurability('', state); }
+  }
   receivePark(playerId: string, state: any) {
     if (!this.validNetworkState(state)) return;
     const bike = this.bikes.find(candidate => candidate.userData.uuid === state.uuid);
-    if (!bike) return;
+    // Told on arrival, before the map has finished loading.
+    if (!bike) { if (playerId === '') this.await(state); return; }
     const player = this.game.networkManager?.remotePlayers.get(playerId);
     // A coasting-complete packet has no seat; it cannot release an active rider. At the wheel of another vehicle it is one they pushed.
     if (state.seat === undefined && player?.state.motorbike?.seat !== undefined && player.state.motorbike.uuid === state.uuid) return;
@@ -1310,7 +1320,7 @@ export class VehicleSystem {
     // A departing passenger must never park or rewind a motorcycle that still has a driver.
     if (bike.userData.vehicleDriver || (bike === this.mounted && this.isDriver)) return;
     if (state.pushed === true) bike.userData.vehicleMover = playerId; else delete bike.userData.vehicleMover;
-    this.durability.receive(bike, state);
+    this.durability.receive(bike, state, playerId);
     this.boost.receive(bike, state.turbo, 0.25);
     this.receiveOperation(bike, state);
     this.remoteMotionSamples.delete(bike);
@@ -1344,6 +1354,7 @@ export class VehicleSystem {
   }
 
   receiveDurability(playerId: string, state: any) {
+    if (playerId === '' && typeof state?.uuid === 'string' && !this.bikes.some(bike => bike.userData.uuid === state.uuid)) { this.await(state); return; }
     this.durability.receiveAction(playerId, state, this.bikes);
   }
 
@@ -1422,7 +1433,7 @@ export class VehicleSystem {
         if (bike === this.lastDriven && bike.userData.vehicleDriver) this.lastDriven = null;
         const state = owner.state.motorbike;
         bike.userData.vehicleLinkRemote = state;
-        this.durability.receive(bike, state);
+        this.durability.receive(bike, state, authority);
         this.coasting.delete(bike);
         const frameDt = Math.max(0, Math.min(dt, 0.1));
         this.boost.receive(bike, state.turbo, dt);
@@ -1471,7 +1482,9 @@ export class VehicleSystem {
         this.coasting.delete(bike);
       } else if (!bike.userData.vehicleDriver && !this.coasting.has(bike) && (previousDriver || (authority === this.playerId && bike.userData.rigidBody?.isKinematic()))) {
         const motion = bike.userData.vehicleMotion;
-        this.startCoasting(bike, motion?.speed ?? 0, motion?.verticalSpeed ?? 0, authority === this.playerId);
+        // Whoever lost the connection will never tell where it stops: whoever answers for it now does.
+        const orphan = previousDriver && previousDriver !== this.playerId && !network.remotePlayers.has(previousDriver);
+        this.startCoasting(bike, motion?.speed ?? 0, motion?.verticalSpeed ?? 0, authority === this.playerId || !!orphan && this.durability.answers(bike));
       }
       for (const [id, player] of remote) {
         const seat = seats.get(id);

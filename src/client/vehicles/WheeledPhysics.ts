@@ -110,7 +110,8 @@ export class WheeledPhysics {
   releaseRider(vehicle: THREE.Object3D, collider: RAPIER.Collider) { this.departing.set(vehicle, { collider, remaining: 0.4 }); }
   reset(vehicle: THREE.Object3D, velocity?: number[]) {
     this.states.delete(vehicle);
-    if (velocity) this.initial.set(vehicle, new THREE.Vector3().fromArray(velocity));
+    // Without one it starts from its speed: never from what an earlier word left waiting.
+    if (velocity) this.initial.set(vehicle, new THREE.Vector3().fromArray(velocity)); else this.initial.delete(vehicle);
   }
   applyImpulse(vehicle: THREE.Object3D, force: THREE.Vector3) {
     const state = this.states.get(vehicle);

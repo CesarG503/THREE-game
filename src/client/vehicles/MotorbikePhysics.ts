@@ -54,7 +54,7 @@ export class MotorbikePhysics {
   releaseRider(bike: THREE.Object3D, collider: RAPIER.Collider) { this.departingRiders.set(bike, { collider, remaining: 0.4 }); }
   velocity(bike: THREE.Object3D) { return this.states.get(bike)?.velocity.clone(); }
   surfaceSupported(bike: THREE.Object3D) { return this.states.get(bike)?.surfaceSupported === true; }
-  reset(bike: THREE.Object3D, velocity?: number[]) { this.states.delete(bike); if (velocity) this.initialVelocities.set(bike, new THREE.Vector3().fromArray(velocity)); }
+  reset(bike: THREE.Object3D, velocity?: number[]) { this.states.delete(bike); if (velocity) this.initialVelocities.set(bike, new THREE.Vector3().fromArray(velocity)); else this.initialVelocities.delete(bike); }
   applyImpulse(bike: THREE.Object3D, force: THREE.Vector3) {
     let state = this.states.get(bike);
     const gravityUp = vehicleUp(bike);

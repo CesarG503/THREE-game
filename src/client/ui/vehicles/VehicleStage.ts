@@ -7,10 +7,12 @@ import type { VehicleSelection } from "./vehicleDraft";
 import { VehicleHandles, handlesFor, type HandleKind, type HandleSpec, type RigTool } from "./VehicleHandles";
 
 export type GizmoMode = "translate" | "rotate" | "scale";
-export type RigAid = "chassis" | "wheels" | "seats" | "cameras" | "com" | "rotors" | "water" | "doors";
-export const AID_COLORS: Record<RigAid, string> = { chassis: "#ff9d3c", wheels: "#35d3ff", seats: "#5fe08a", cameras: "#c58bff", com: "#ffe14d", rotors: "#ff7fa8", water: "#4aa8ff", doors: "#ffd27a" };
+export type RigAid = "chassis" | "wheels" | "seats" | "cameras" | "com" | "rotors" | "water" | "doors" | "lights" | "links";
+export const AID_COLORS: Record<RigAid, string> = { chassis: "#ff9d3c", wheels: "#35d3ff", seats: "#5fe08a", cameras: "#c58bff", com: "#ffe14d", rotors: "#ff7fa8", water: "#4aa8ff", doors: "#ffd27a", lights: "#fff0a8", links: "#7ee0c0" };
 export interface GizmoMove { position: Vec3; quaternion: THREE.Quaternion; scale: Vec3; /** From where the drag began. */ delta: THREE.Matrix4; turned: THREE.Quaternion; start: THREE.Vector3 }
 const material = (color: string, opacity = 1) => new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthTest: false });
+/** Standing still: what goes both ways is in the middle. */
+export const REST = { values: { steering: 0, throttle: 0, heading: 0 } };
 const BOX = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1));
 
 /** The table where the vehicle stands: light, floor, guides and handles. The vehicle's own space is the world's. */
@@ -85,7 +87,7 @@ export class VehicleStage {
 			this.visual = createVehicleModel(size, definition); this.visual.onLoad = (error) => { this.tree = this.visual?.model ? readModelTree(this.visual.model) : []; this.callbacks.loaded(error); };
 			this.scene.add(this.visual);
 		} else { this.visual.setDefinition(definition); this.visual.resizeMotorbike(size); }
-		if (definition.look.kind !== "glb") this.tree = [];
+		if (definition.look.kind !== "glb") this.tree = []; this.visual.setLinks(REST);
 		const low = definition.craft?.kind === "hull" ? definition.chassis.center[1] - definition.chassis.size[1] / 2 - 0.02 : definition.look.kind !== "motorbike" && definition.wheels.length ? Math.min(...definition.wheels.map((w) => w.position[1] - w.radius)) : -definition.size[1] / 2;
 		this.floor.position.y = low - 0.004; this.grid.position.y = low; const long = THREE.MathUtils.clamp(definition.size[2] * 0.17, 0.35, 0.9); this.front.scale.setScalar(long); this.front.position.set(0, low + 0.004, -definition.size[2] / 2 - 0.15);
 	}
@@ -123,6 +125,16 @@ export class VehicleStage {
 			const [x, y, z] = door.hinge, on = picked("door", door.id), up = door.axis === "x" ? [0.4, 0, 0] : door.axis === "y" ? [0, 0.4, 0] : [0, 0, 0.4], pin = new THREE.Mesh(this.unit("ball"), this.solids.doors); pin.position.set(x, y, z); pin.scale.setScalar(on ? 0.15 : 0.11);
 			this.aids.add(lines([x - up[0], y - up[1], z - up[2], x + up[0], y + up[1], z + up[2]], on ? this.chosen : this.lines.doors), handle(pin, "door", door.id));
 			if (on) this.aids.add(lines(this.sweep(door), this.chosen));
+		}
+		if (aids.has("lights")) for (const light of definition.lights ?? []) {
+			const on = picked("light", light.id), node = new THREE.Group(), reach = 0.9, r = Math.tan(light.angle * Math.PI / 180) * reach, points = [0, 0, 0, 0, 0, -reach];
+			if (on) for (let i = 0; i < 20; i++) for (const a of [i / 10 * Math.PI, (i + 1) / 10 * Math.PI]) points.push(Math.cos(a) * r, Math.sin(a) * r, -reach);
+			const pin = new THREE.Mesh(this.unit("ball"), this.solids.lights); pin.scale.setScalar(on ? 0.12 : 0.09); node.add(lines(points, on ? this.chosen : this.lines.lights), pin);
+			node.position.set(...light.position); node.rotation.set(light.pitch * Math.PI / 180, light.yaw * Math.PI / 180, 0, "YXZ"); this.aids.add(handle(node, "light", light.id));
+		}
+		if (aids.has("links")) for (const link of definition.links ?? []) {
+			const [x, y, z] = link.pivot, on = picked("link", link.id), k = 0.14, a: Vec3 = [link.axis === "x" ? k : 0, link.axis === "y" ? k : 0, link.axis === "z" ? k : 0], pin = new THREE.Mesh(this.unit("ball"), this.solids.links); pin.position.set(x, y, z); pin.scale.setScalar(on ? 0.05 : 0.035);
+			this.aids.add(lines([x - a[0], y - a[1], z - a[2], x + a[0], y + a[1], z + a[2]], on ? this.chosen : this.lines.links), handle(pin, "link", link.id));
 		}
 		if (aids.has("water") && definition.craft?.kind === "hull") {
 			// The waterline, and the six points that push up.
@@ -182,8 +194,11 @@ export class VehicleStage {
 		if (onSprings(d.controller) || d.controller === "plane") v.poseWheels(d.wheels.map((w, i) => { const wave = Math.sin(t * 3.1 + i * 1.7); return { length: wave * (wave > 0 ? bump : droop) * 0.7, steer: w.steer ? turn * d.handling.steerAngle * Math.PI / 180 : 0, spin: spin * 0.33 / w.radius } as any; }), -turn);
 		else if (!craft) v.animateMotorbike(dt * 3, -turn, 0); else v.poseWheels(null, -turn);
 		if (d.rotors?.length) v.spinRotors?.(Math.min(1, t / 2.5), dt);
-		v.setLamps({ on: t % 6 > 1, braking: t % 3 > 2.2, turbo: t % 6 > 4 }); for (const door of d.doors ?? []) v.openDoor(door.id, 0.5 - 0.5 * Math.cos(t * 1.1));
+		v.setLamps({ on: t % 6 > 1, high: t % 6 > 4, braking: t % 3 > 2.2, turbo: t % 6 > 4, reverse: t % 8 > 6, turn: t % 8 < 2 ? -1 : t % 8 < 4 ? 1 : 0, cabin: t % 6 > 3, engine: true, time: t }); for (const door of d.doors ?? []) v.openDoor(door.id, 0.5 - 0.5 * Math.cos(t * 1.1));
+		this.tryLinks(d, Object.fromEntries((d.links ?? []).map((l) => [l.source, 0.5 + 0.5 * Math.sin(t * 1.3)])));
 	}
+	/** From 0 to 1, whatever each piece measures. */
+	tryLinks(d: VehicleDefinition, at: Record<string, number>) { this.visual?.setLinks({ values: Object.fromEntries((d.links ?? []).filter((l) => l.source in at).map((l) => { const lo = l.min ?? 0, hi = l.max ?? 1; return [l.source, lo + (hi - lo) * at[l.source]]; })), ranges: Object.fromEntries((d.links ?? []).filter((l) => l.source in at).map((l) => [l.source, [0, 1] as const])) }); }
 	/** The chosen door is seen open, so that its hinge and its angle can be judged. */
 	showDoor(d: VehicleDefinition, id: string | null) {
 		for (const door of d.doors ?? []) this.visual?.openDoor(door.id, door.id === id ? 1 : 0);
@@ -199,7 +214,7 @@ export class VehicleStage {
 		const out: number[] = [], spot = (t: number) => arm.clone().applyAxisAngle(around, angle * t * Math.PI / 180).add(at).toArray();
 		for (let i = 0; i < 16; i++) out.push(...spot(i / 16), ...spot((i + 1) / 16)); out.push(...hinge, ...spot(0), ...hinge, ...spot(1)); return out;
 	}
-	rest(d: VehicleDefinition) { const v = this.visual; if (!v) return; v.poseWheels(null, 0); v.animateMotorbike(0, 0, 0); v.spinRotors?.(0, 0); v.setLamps({ on: false, braking: false, turbo: false }); for (const door of d.doors ?? []) v.openDoor(door.id, 0); }
+	rest(d: VehicleDefinition) { const v = this.visual; if (!v) return; v.poseWheels(null, 0); v.animateMotorbike(0, 0, 0); v.spinRotors?.(0, 0); v.setLamps({ on: false, braking: false, turbo: false }); v.setLinks(REST); for (const door of d.doors ?? []) v.openDoor(door.id, 0); }
 	/** Where a grip and an arrow meet, the grip wins. */
 	yieldGizmo(on: boolean) { if (this.grabbed) return; this.gizmo.enabled = !on; if (on) this.gizmo.axis = null; }
 	/** Grips of the chosen thing; none while looking through a camera or trying it. */

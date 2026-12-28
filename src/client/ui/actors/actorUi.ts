@@ -91,9 +91,10 @@ export function textField(options: { label: string; key: string; value: string; 
 	return input;
 }
 
-export function select(options: { label: string; key: string; value: string; choices: { value: string; label: string }[]; onPick(value: string): void }): HTMLSelectElement {
+export function select(options: { label: string; key: string; value: string; choices: { value: string; label: string; group?: string }[]; onPick(value: string): void }): HTMLSelectElement {
 	const node = el("select", { key: options.key, class: "va-input", attrs: { "aria-label": options.label } });
-	for (const choice of options.choices) node.append(el("option", { attrs: { value: choice.value } }, choice.label));
+	let host: HTMLElement = node, group = "";
+	for (const choice of options.choices) { if ((choice.group ?? "") !== group) { group = choice.group ?? ""; host = node; if (group) node.append(host = el("optgroup", { attrs: { label: group } })); } host.append(el("option", { attrs: { value: choice.value } }, choice.label)); }
 	// A broken reference stays visible instead of silently showing the first option.
 	if (!options.choices.some((choice) => choice.value === options.value)) node.prepend(el("option", { attrs: { value: options.value } }, options.value ? "Ya no existe: elegí otra opción" : "Elegí una opción"));
 	node.value = options.value;

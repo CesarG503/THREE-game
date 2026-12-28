@@ -12,14 +12,18 @@ export function isMotorbikeBroken(props: any) {
 }
 
 /** Each vehicle has independent damage intervals; only its network owner applies damage. */
-/** Days of repairs without a word fit in it. */
+/** Days of repairs without a word fit in it: only for the first time somebody is heard. */
 const MAX_REVISION_JUMP = 1e7;
+/** While repairing it goes up once per frame, so between two words of the same person it cannot jump more than this. */
+const REVISIONS_PER_SECOND = 500;
 
 export class VehicleDurability {
   private elapsed = 0;
   private explosions = new WeakMap<MotorbikeVisual, number>();
   private lastHits = new WeakMap<MotorbikeVisual, WeakMap<THREE.Object3D, number>>();
   private revisions = new WeakMap<MotorbikeVisual, number>();
+  /** Who the last count came from. Each person keeps their own: another one starts from what they say. */
+  private speaker = new WeakMap<MotorbikeVisual, { id: string; at: number }>();
   private told = new WeakMap<THREE.Object3D, number>();
   private blows = new WeakMap<MotorbikeVisual, { at: Map<unknown, number>; last: number }>();
   constructor(private game: any, private onDamage?: (bike: MotorbikeVisual) => void) {}
@@ -45,16 +49,24 @@ export class VehicleDurability {
     return peers.sort()[0];
   }
 
+  /** Whether this client is the one who tells the others about it. */
+  answers(bike: MotorbikeVisual) { return this.authority(bike) === (this.game.networkManager?.playerId || 'local'); }
+  /** One more change, told by this client. */
+  private mine(bike: MotorbikeVisual) { this.revisions.set(bike, (this.revisions.get(bike) ?? 0) + 1); this.speaker.delete(bike); }
   state(bike: MotorbikeVisual) {
     return { durability: bike.userData.logicProperties.durability, durabilityRevision: this.revisions.get(bike) ?? 0 };
   }
 
-  receive(bike: MotorbikeVisual, state: any) {
+  /** `from` is whoever answers for the vehicle now; without it, only the count decides. */
+  receive(bike: MotorbikeVisual, state: any, from?: string) {
     if (typeof state?.durability !== 'number' || !Number.isFinite(state.durability) || state.durability < 0 ||
         !Number.isSafeInteger(state.durabilityRevision) || state.durabilityRevision < 0 ||
-        state.durabilityRevision <= (this.revisions.get(bike) ?? -1) ||
-        // A made-up number would leave everybody deaf to the true ones that follow.
-        state.durabilityRevision > (this.revisions.get(bike) ?? 0) + MAX_REVISION_JUMP) return;
+        state.durabilityRevision > Number.MAX_SAFE_INTEGER / 2) return;
+    const known = this.revisions.get(bike), last = this.speaker.get(bike), same = from === undefined || last?.id === from;
+    // A made-up number would leave everybody deaf to the true ones that follow: it is not believed, and it ends with whoever said it.
+    if (same && (state.durabilityRevision <= (known ?? -1) ||
+        state.durabilityRevision > (known ?? 0) + (last && known !== undefined ? 1000 + REVISIONS_PER_SECOND * (this.elapsed - last.at) : MAX_REVISION_JUMP))) return;
+    if (from !== undefined) this.speaker.set(bike, { id: from, at: this.elapsed });
     const props = normalizeMotorbikeSettings(bike.userData.logicProperties);
     if (props.durabilityEnabled && state.durability < props.durability) this.onDamage?.(bike);
     bike.userData.logicProperties.durability = Math.min(props.maxDurability, state.durability);
@@ -63,9 +75,10 @@ export class VehicleDurability {
 
   receiveAction(playerId: string, state: any, bikes: MotorbikeVisual[]) {
     const bike = bikes.find(b => b.userData.uuid === state?.uuid);
-    if (!bike || playerId !== this.authority(bike)) return;
+    // With no name it is the room telling whoever has just arrived.
+    if (!bike || (playerId !== '' && playerId !== this.authority(bike))) return;
     const before = bike.userData.logicProperties?.durability, impact = state.blow === true ? normalizeImpact(bike.userData.logicProperties?.impact) : null;
-    this.receive(bike, state);
+    this.receive(bike, state, playerId);
     if (impact) this.shake(bike, impact, before - bike.userData.logicProperties.durability);
   }
 
@@ -73,7 +86,7 @@ export class VehicleDurability {
     const props = normalizeMotorbikeSettings(bike.userData.logicProperties);
     if (!props.durabilityEnabled || props.durability >= props.maxDurability) return;
     bike.userData.logicProperties.durability = props.maxDurability;
-    this.revisions.set(bike, (this.revisions.get(bike) ?? 0) + 1);
+    this.mine(bike);
   }
 
   /** Each player answers for their own health, the one who drives and the ones who ride along. */
@@ -107,7 +120,7 @@ export class VehicleDurability {
     const props = normalizeMotorbikeSettings(bike.userData.logicProperties);
     if (isMotorbikeBroken(props)) return false;
     Object.assign(bike.userData.logicProperties, props, { durability: Math.max(0, props.durability - amount) });
-    this.revisions.set(bike, (this.revisions.get(bike) ?? 0) + 1);
+    this.mine(bike);
     this.onDamage?.(bike);
     this.game.floatingTextManager?.spawnText(`-${amount}`, bike.position.clone().addScaledVector(vehicleUp(bike), 1), '#FF9933', 2);
     if (this.game.networkManager?.isConnected) {
@@ -183,7 +196,7 @@ export class VehicleDurability {
       const impact = normalizeImpact(bike.userData.logicProperties.impact);
       if (impact?.repair && props.durability < props.maxDurability && this.elapsed - (this.blows.get(bike)?.last ?? -Infinity) > 5) {
         bike.userData.logicProperties.durability = Math.min(props.maxDurability, props.durability + props.maxDurability * impact.repair / 100 * dt);
-        this.revisions.set(bike, (this.revisions.get(bike) ?? 0) + 1);
+        this.mine(bike);
         // Whoever drives already tells it with every movement; a parked one is told once a second, and when it is done.
         if (!bike.userData.vehicleDriver && this.game.networkManager?.isConnected && (this.elapsed - (this.told.get(bike) ?? -Infinity) >= 1 || bike.userData.logicProperties.durability >= props.maxDurability)) {
           this.told.set(bike, this.elapsed); this.game.networkManager.sendPlayerAction('motorbikeDurability', { uuid: bike.userData.uuid, ...this.state(bike) });

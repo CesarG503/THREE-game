@@ -20,7 +20,7 @@ import { length, num, type Child } from "./vehicleUi";
 
 const AREAS: { id: StudioArea; icon: StudioIconName }[] = [{ id: "design", icon: "box" }, { id: "rig", icon: "disc" }, { id: "drive", icon: "sliders" }, { id: "seats", icon: "user" }, { id: "cameras", icon: "camera" }];
 const DRIVING = { land: "Conducción", air: "Vuelo", water: "Navegación" };
-const AID_NAMES: Record<RigAid, string> = { chassis: "Chasis", wheels: "Ruedas y suspensión", com: "Centro de masa", rotors: "Rotores y hélices", water: "Línea de agua", doors: "Puertas", seats: "Asientos", cameras: "Cámaras" };
+const AID_NAMES: Record<RigAid, string> = { chassis: "Chasis", wheels: "Ruedas y suspensión", com: "Centro de masa", rotors: "Rotores y hélices", water: "Línea de agua", doors: "Puertas", lights: "Luces", links: "Piezas que se mueven", seats: "Asientos", cameras: "Cámaras" };
 const TOP = 52;
 const PART_NAMES: Record<RigPart, [name: string, hint: string]> = { driving: ["Manejo", "Motor, suspensión, agarre y sonido"], wheels: ["Función de las ruedas", "Cuáles giran, empujan y frenan"], seats: ["Asientos", "Lugares, posturas y salidas"], cameras: ["Cámaras", "Vistas y distancias"], gameplay: ["Ajustes de juego", "Turbo, daños y resistencia"] };
 /** What each vehicle feels like, for whoever only knows how it should drive. */

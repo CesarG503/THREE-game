@@ -6,7 +6,7 @@ import { zoneResource } from "../map/MapVisualZones";
 import { getAssetFileBlob } from "../platform/api";
 import { createMotorbikeModel, type MotorbikeVisual } from "./MotorbikeModel";
 import { buildParts, lampLevel, lampMaterials, partGroups, shareVehicleGeometry, wheelGeometry, type PartsMesh, type VehicleLamps } from "./vehicleParts";
-import { TrackBelt } from "./trackBelt";
+import { beltThickness, TrackBelt } from "./trackBelt";
 import { aplicar, disposeLinks, prepareGlow, type LinkBinding, type VehicleLinkState } from "./vehicleLinks";
 
 export interface WheelPose { length: number; spin: number; steer: number }
@@ -146,7 +146,7 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 			const node = wheel.node && root.model ? findNode(root.model, wheel.node) : null;
 			if (node) { pivot.updateWorldMatrix(true, true); borrow(node, spin); continue; }
 			if (wheel.style === "none" || wheel.node) continue;
-			const { style, radius, width, color } = wheel;
+			const { style, width, color } = wheel, radius = definition.tracks?.style === "link" ? wheel.radius - beltThickness(wheel.radius) * 1.05 : wheel.radius;
 			const roller = !!definition.tracks, geometry = shareVehicleGeometry(`${roller ? "roller" : "wheel"} ${style} ${radius} ${width} ${color}`, () => wheelGeometry(style, radius, width, color, roller));
 			if (definition.wheels.length > 4) { shared.set(geometry, [...(shared.get(geometry) ?? []), spins.length - 1]); continue; }
 			const mesh = new THREE.Mesh(geometry, wheelMaterial);

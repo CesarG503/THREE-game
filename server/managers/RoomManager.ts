@@ -6,6 +6,7 @@ import type { ExtendedWebSocket, GroundItemRecord, OutgoingMessage, PlayerData, 
 import { logger } from "../utils/Logger.js"
 import { CombatTracker } from "../game/CombatTracker.js"
 import { VehicleSeats, type SeatClaim } from "../game/VehicleSeats.js"
+import { VehicleMemory } from "../game/VehicleMemory.js"
 import { ActorRoom } from "../game/ActorRoom.js"
 import { MatchTracker, type MatchConfig, type MatchSnapshot } from "../game/MatchTracker.js"
 
@@ -45,6 +46,7 @@ export class RoomManager {
   private matches = new Map<string, MatchTracker>()
   private actorRooms = new Map<string, ActorRoom>()
   private vehicleSeats = new Map<string, VehicleSeats>()
+  private vehicleMemory = new Map<string, VehicleMemory>()
 
   /** Decides who sits where. False: that seat belongs to somebody else and the claim must not reach the others. */
   claimSeat(roomId: string, playerId: string, state: SeatClaim | null | undefined): boolean {
@@ -60,6 +62,17 @@ export class RoomManager {
   }
   mayMoveVehicle(roomId: string, playerId: string, uuid: string) { return this.vehicleSeats.get(roomId)?.mayMove(playerId, uuid) ?? true }
   seatOf(roomId: string, playerId: string) { return this.vehicleSeats.get(roomId)?.vehicleOf(playerId) }
+  /** What the room knows of the vehicles nobody drives, for whoever arrives later. */
+  vehiclesOf(roomId: string) {
+    let memory = this.vehicleMemory.get(roomId)
+    if (!memory) this.vehicleMemory.set(roomId, memory = new VehicleMemory())
+    return memory
+  }
+  sendVehicles(roomId: string, playerId: string) {
+    const driven = this.vehicleSeats.get(roomId)?.snapshot() ?? {}
+    for (const told of this.vehicleMemory.get(roomId)?.tell((uuid) => !!driven[uuid]?.driver) ?? [])
+      this.sendToPlayer(roomId, playerId, { type: "playerAction", playerId: "", ...told })
+  }
   sendSeats(roomId: string, playerId: string) {
     this.sendToPlayer(roomId, playerId, { type: "vehicleSeats", vehicles: this.vehicleSeats.get(roomId)?.snapshot() ?? {} })
   }
@@ -102,6 +115,7 @@ export class RoomManager {
   }
 
   resetStage(roomId:string) {
+    this.vehicleMemory.delete(roomId)
     if(this.vehicleSeats.delete(roomId))this.broadcast(roomId,{type:"vehicleSeats",vehicles:{}})
     this.matches.delete(roomId)
     this.actorRooms.delete(roomId)
@@ -300,6 +314,9 @@ export class RoomManager {
     }
     room?.delete(playerId)
     sockets?.delete(playerId)
+    // Whoever loses the connection at the wheel never gets to say where the vehicle stayed.
+    const driven = player?.state.motorbike
+    if (driven && (driven.seat ?? "driver") === "driver" && this.seatOf(roomId, playerId) === driven.uuid) this.vehiclesOf(roomId).left({ ...driven, speed: 0, verticalSpeed: 0 })
     this.claimSeat(roomId, playerId, null)
     this.combat.removePlayer(roomId, playerId)
     this.sessions.get(roomId)?.leave(playerId)
@@ -318,6 +335,7 @@ export class RoomManager {
       this.sessions.delete(roomId)
       this.resumes.delete(roomId)
       this.vehicleSeats.delete(roomId)
+      this.vehicleMemory.delete(roomId)
       this.paint.delete(roomId)
       this.races.delete(roomId)
       this.roomSockets.delete(roomId)

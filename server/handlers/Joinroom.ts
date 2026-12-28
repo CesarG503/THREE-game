@@ -88,6 +88,8 @@ export async function handleJoinRoom(
   if (resume?.state?.motorbike && !room.getPlayer?.(roomId, playerId)?.state?.motorbike) room.claimSeat?.(roomId, playerId, null)
   room.paint?.get(roomId)?.snapshot(m=>room.send(ws,m))
   room.sendSeats?.(roomId, playerId)
+  // Whoever edits takes the map as it is saved, not as somebody left it while playing.
+  if (!ws.editor) room.sendVehicles?.(roomId, playerId)
 
   // 2. Send them the current game state
   if (existingPlayers.length > 0) {

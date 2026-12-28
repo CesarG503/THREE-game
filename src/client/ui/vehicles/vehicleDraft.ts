@@ -1,8 +1,9 @@
 import * as THREE from "three";
+import { clearRole } from "./pieceRoles";
 import { CRAFT_KIND, DEFAULT_HANDLING, familyProfiles, fourWheels, isSupportedVehicle, normalizeVehicle, trackRollers, VEHICLE_FAMILIES, VEHICLE_LIMITS, type VehicleCraft, type VehicleRotor, type PartShape, type Vec3, type VehicleDefinition, type VehicleLook, type VehiclePart, type VehicleProfileId, type VehicleWheel } from "../../../../server/shared/vehicleContract";
 import type { DriveDocument } from "../../vehicles/TestDrive";
 
-export type SelectionKind = "part" | "node" | "wheel" | "seat" | "camera" | "chassis" | "com" | "rotor" | "propeller" | "door";
+export type SelectionKind = "part" | "node" | "wheel" | "seat" | "camera" | "chassis" | "com" | "rotor" | "propeller" | "door" | "light" | "link";
 /** keep: looks the same, with unseen supports when it could not stand. manual: only what it already has. template: wheels of VIPER. */
 export type RigPlan = "keep" | "manual" | "template";
 export interface VehicleSelection { kind: SelectionKind; ids: string[] }
@@ -136,7 +137,7 @@ export class VehicleDraft {
 		this.edit((d) => { const parts = (d.definition.look as any).parts as VehiclePart[]; for (const p of chosen) { const id = freeId(parts, p.shape); made.push(id); parts.push({ ...structuredClone(p), id, position: roundVec([p.position[0] + 0.1, p.position[1], p.position[2] + 0.1]) }); } });
 		return made;
 	}
-	removeParts(ids: string[]) { this.edit((d) => { const look = d.definition.look as any; look.parts = look.parts.filter((p: VehiclePart) => !ids.includes(p.id)); }); }
+	removeParts(ids: string[]) { this.edit((d) => { clearRole(d.definition, ids); const look = d.definition.look as any; look.parts = look.parts.filter((p: VehiclePart) => !ids.includes(p.id)); }); }
 	editParts(ids: string[], change: (part: VehiclePart) => void, key = "") { this.edit((d) => { for (const p of (d.definition.look as any).parts ?? []) if (ids.includes(p.id)) change(p); }, key); }
 
 	// ---- rig ----
@@ -167,6 +168,9 @@ export class VehicleDraft {
 			if (def.craft?.kind === "hull") { def.craft.propeller = v(def.craft.propeller); def.craft.draft = round(def.craft.draft * k); }
 			for (const s of def.seats) { s.position = v(s.position); if (s.exit) s.exit = v(s.exit); if (s.entry) s.entry = v(s.entry); }
 			for (const door of def.doors ?? []) door.hinge = v(door.hinge);
+			for (const light of def.lights ?? []) light.position = v(light.position);
+			for (const link of def.links ?? []) { link.pivot = v(link.pivot); if (link.motion === "slide") { link.from = round(link.from * k); link.to = round(link.to * k); } }
+			if (def.tracks) def.tracks.width = round(def.tracks.width * k);
 			for (const c of def.cameras) c.position = v(c.position);
 			if (def.look.kind === "parts") for (const p of def.look.parts) { p.position = v(p.position); p.size = v(p.size); if (p.bevel) p.bevel = round(p.bevel * k); }
 			if (def.look.kind === "glb") { def.look.scale = round(def.look.scale * k, 6); def.look.offset = v(def.look.offset); }
@@ -183,7 +187,9 @@ export class VehicleDraft {
 			def.size = swap(def.size); def.chassis = { center: q(def.chassis.center), size: swap(def.chassis.size) }; def.handling.centerOfMass = q(def.handling.centerOfMass);
 			for (const w of def.wheels) w.position = q(w.position);
 			for (const s of def.seats) { s.position = q(s.position); if (s.exit) s.exit = q(s.exit); if (s.entry) s.entry = q(s.entry); }
-			for (const door of def.doors ?? []) { door.hinge = q(door.hinge); if (door.axis !== "y") door.axis = door.axis === "x" ? "z" : "x"; }
+			for (const door of def.doors ?? []) { door.hinge = q(door.hinge); if (door.axis === "x") { door.axis = "z"; door.angle = -door.angle; } else if (door.axis === "z") door.axis = "x"; }
+			for (const light of def.lights ?? []) { light.position = q(light.position); light.yaw = ((light.yaw + 90 + 540) % 360) - 180; }
+			for (const link of def.links ?? []) { link.pivot = q(link.pivot); if (link.axis === "x") { link.axis = "z"; if (link.motion !== "glow") { link.from = -link.from; link.to = -link.to; } } else if (link.axis === "z") link.axis = "x"; }
 			for (const r of def.rotors ?? []) { r.position = q(r.position); if (r.axis !== "y") r.axis = r.axis === "x" ? "z" : "x"; }
 			if (def.craft?.kind === "hull") def.craft.propeller = q(def.craft.propeller);
 			const middle = def.wheels.reduce((s, w) => s + w.position[2], 0) / (def.wheels.length || 1);
